@@ -41,7 +41,6 @@ qt_add_resources(appVelixHost "icon"
     BASE assets
     FILES
         assets/icon/app-icon.png
-        assets/icon/velix-mark.svg
 )
 
 # 应用程序图标(Dock、Finder、任务栏)，由操作系统读取，不走 Qt 的资源系统，

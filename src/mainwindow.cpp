@@ -68,11 +68,11 @@ void MainWindow::setupToolBar()
     m_connectButton = new QPushButton(bar);
     m_connectButton->setObjectName(QStringLiteral("connectButton"));
 
-    // 左上角：标志图案 + VELIX 字样。
-    // pixmap 按屏幕像素密度渲染(Retina 屏是 2 倍)，SVG 缩放后不会糊
+    // 左上角：应用图标 + VELIX 字样。
+    // pixmap 按屏幕像素密度取图(Retina 屏是 2 倍)，缩小后不会糊
     auto *logo = new QLabel(bar);
-    logo->setPixmap(QIcon(QStringLiteral(":/icon/velix-mark.svg"))
-                        .pixmap(QSize(24, 24), devicePixelRatioF()));
+    logo->setPixmap(QIcon(QStringLiteral(":/icon/app-icon.png"))
+                        .pixmap(QSize(28, 28), devicePixelRatioF()));
 
     auto *brand = new QLabel(QStringLiteral("VELIX"), bar);
     brand->setObjectName(QStringLiteral("brand"));
