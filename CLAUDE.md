@@ -21,6 +21,8 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 - `src/comm/`、`src/data/` 编进静态库 `velixcore`，**不能 include 任何 Widgets 相关的头文件**，单元测试要能不开界面跑
 - 新数据源 = `DataSource` 子类；新协议 = `ProtocolParser` 子类；新控件 = `Tile` 子类，不要在别处加特判
+- 新控件要在 `workspace.cpp` 的 `kTileKinds` 和 `createTile` 登记；控件的设置都要实现 `saveSettings` / `loadSettings`，
+  不然重启就丢了。布局 JSON 带 `version`，改格式时要能读旧文件(用户的布局不能因为升级就没了)
 - `ChannelStore` 只放通道数据，"哪个图显示哪些通道"这类显示状态归控件自己；
   所有波形图的横轴(显示点数、暂停)共用 `TimeWindow`
 - 各部分之间只用信号与槽连接，连线集中在 `MainWindow::connectDataFlow()`

@@ -16,9 +16,15 @@
   - FireWater 数字行(`1.5,2,3` 或 `前缀:1.5,2,3`) → 波形和通道列表
   - 普通文字行 → 命令行
   - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
-- **工作台**：放多个波形图，上下排列(分隔条可拖)或两列网格；「＋ 波形」添加，标题栏 ✕ 关闭
-- **实时波形**：每个图在标题栏「通道」菜单里独立选择显示哪些通道，纵轴各自自适应；
-  所有图共用显示点数和暂停，横轴同步；最大最小值降采样，20 万点也流畅
+- **工作台**：多个页面(标签页)，右上角「＋」新建空白页面，双击标签改名。
+  每个页面是 12 列的网格，控件按住标题栏拖动、拖右下角改大小，松手自动吸附到格子；
+  右键空白处或点「＋ 添加」放控件
+- **控件**：
+  - **波形**：标题栏「通道」菜单独立选择显示哪些通道，纵轴各自自适应；所有波形图共用显示点数和暂停，
+    横轴同步；最大最小值降采样，20 万点也流畅
+  - **按钮**：点一下发一条命令，⚙ 里设置按钮文字、命令和行尾
+  - **数值显示**：大字显示某个通道的实时数值和单位
+- **自动保存**：退出时保存所有页面和控件(位置、大小、设置)，以及串口、波特率、窗口大小，下次打开原样恢复
 - **通道列表**：颜色、名称、实时数值、单位
 - **命令行**：显示设备的文字回复，输入命令发送，可选行尾 `\r\n` / `\n` / 不加
 - **链路统计**(状态栏)：每秒帧数、文字行数、未识别字节、数据量，判断有没有丢数据
@@ -71,18 +77,23 @@ src/
 ├── data/                   数据中心(不含界面代码)
 │   ├── ringbuffer.h          环形缓冲区(模板)
 │   ├── channelstore.*        所有通道的名称、颜色、数据
-│   └── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停
+│   ├── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停
+│   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪
 ├── ui/                     界面
 │   ├── mainwindow.*          主窗口：拼装各部分，连接数据流
-│   ├── workspace.*           工作台：添加、关闭、排列控件
-│   ├── tile.*                控件基类：标题栏 + 内容，所有控件都继承它
+│   ├── workspace.*           工作台：页面、添加控件、保存恢复布局
+│   ├── tilecanvas.*          一个页面的网格画布：摆放、拖动、缩放
+│   ├── tile.*                控件基类：标题栏、缩放把手、存取 JSON，所有控件都继承它
 │   ├── waveformtile.*        波形控件：标题栏的「通道」菜单
 │   ├── waveformview.*        波形绘制(QPainter)
+│   ├── buttontile.*          按钮控件
+│   ├── valuetile.*           数值显示控件
+│   ├── lineending.*          行尾选项(命令行和按钮共用)
 │   ├── channelpanel.*        通道列表
 │   ├── channellistmodel.*    通道列表的数据模型
 │   ├── consolepanel.*        命令行
 │   └── theme.*               深色主题
-└── style/                  样式表(dark.qss)和箭头图标
+└── style/                  样式表(dark.qss)和图标(箭头、关闭)
 tests/                      单元测试
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/images/                文档用的截图
@@ -97,17 +108,18 @@ docs/images/                文档用的截图
    │ 字节
    ▼
 StreamDecoder：JustFloatParser、TextLineParser
-   ├─ 数据帧 ─► ChannelStore ─┬─► Workspace：多个 WaveformTile，共用一个 TimeWindow
+   ├─ 数据帧 ─► ChannelStore ─┬─► Workspace：多个页面，每页的控件(波形、数值……)从这里读数据
    │                         └─► ChannelListModel：通道列表
    └─ 文字 ───► ConsolePanel：命令行
-                   │ 命令
+                   │ 命令(按钮控件的命令也走这里)
                    ▼
               当前打开的数据源
 ```
 
 - **加一种数据源**(TCP、UDP、CAN)：写一个 `DataSource` 的子类
 - **加一种协议**：写一个 `ProtocolParser` 的子类，在 `StreamDecoder` 里登记
-- **加一种控件**(数值显示、仪表盘、滑条……)：写一个 `Tile` 的子类，在 `Workspace` 里加添加入口
+- **加一种控件**(滑条、仪表盘……)：写一个 `Tile` 的子类，实现类型名、默认大小、`saveSettings` / `loadSettings`，
+  再在 `workspace.cpp` 的 `kTileKinds` 加一行、`createTile` 加一个分支
 - `ChannelStore` 只放数据；哪个图显示哪些通道由各个控件自己记住
 - 各部分之间只用信号与槽连接，连线都在 `MainWindow::connectDataFlow()` 里
 
@@ -119,6 +131,18 @@ StreamDecoder：JustFloatParser、TextLineParser
 2. 都是"可能是"，选最短的：先把短的那条切走，剩下的还能继续判断
 3. 都不是，但有人说数据没收全：等下一批
 4. 谁都不认识：跳过开头一个字节，计入"未识别"
+
+## 布局文件
+
+退出时工作台布局存成 JSON(格式见 `Workspace::saveLayout` 上面的注释)：
+
+| 系统 | 位置 |
+|---|---|
+| macOS | `~/Library/Application Support/Velix/VelixHost/workspace.json` |
+| Windows | `%APPDATA%\Velix\VelixHost\workspace.json` |
+| Linux | `~/.local/share/Velix/VelixHost/workspace.json` |
+
+把这个文件删掉，下次打开就回到默认布局(一个页面、一个波形图)。
 
 ## 设备自描述通道(#CH)
 
