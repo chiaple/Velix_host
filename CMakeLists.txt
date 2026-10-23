@@ -30,6 +30,8 @@ qt_add_library(velixcore STATIC
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp
+    src/data/timewindow.h
+    src/data/timewindow.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
@@ -49,8 +51,12 @@ qt_add_executable(appVelixHost
     src/ui/channelpanel.cpp
     src/ui/waveformview.h
     src/ui/waveformview.cpp
-    src/ui/waveformpanel.h
-    src/ui/waveformpanel.cpp
+    src/ui/tile.h
+    src/ui/tile.cpp
+    src/ui/waveformtile.h
+    src/ui/waveformtile.cpp
+    src/ui/workspace.h
+    src/ui/workspace.cpp
     src/ui/theme.h
     src/ui/theme.cpp
 )

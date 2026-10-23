@@ -12,7 +12,7 @@ ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
     , m_store(store)
     , m_rows(store->count())
 {
-    // 通道数量、名称、可见性变了：整张表重新来过
+    // 通道数量、名称变了：整张表重新来过
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         beginResetModel();
         m_rows = m_store->count();
@@ -44,8 +44,6 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             return channel.name;
         if (role == Qt::DecorationRole)
             return channel.color;  // 名称前面的小色块
-        if (role == Qt::CheckStateRole)
-            return channel.visible ? Qt::Checked : Qt::Unchecked;
         break;
 
     case ValueColumn:
@@ -68,24 +66,6 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         break;
     }
     return {};
-}
-
-// 用户点了名称前面的勾选框
-bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, int role)
-{
-    if (!index.isValid() || index.column() != NameColumn || role != Qt::CheckStateRole)
-        return false;
-
-    m_store->setVisible(index.row(), value.toInt() == Qt::Checked);
-    return true;
-}
-
-Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
-{
-    Qt::ItemFlags result = Qt::ItemIsEnabled | Qt::ItemIsSelectable;
-    if (index.column() == NameColumn)
-        result |= Qt::ItemIsUserCheckable;
-    return result;
 }
 
 QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, int role) const

@@ -243,6 +243,80 @@ QPushButton[size="small"] {
     font-size: 12px;
 }
 
+/* ---------- 工作台里的控件(Tile) ---------- */
+
+QFrame[role="tile"] {
+    background: #1b1c20;
+    border: 1px solid #2a2d32;
+    border-radius: 8px;
+}
+
+QLabel[role="tileTitle"] {
+    color: #e6e8eb;
+    font-weight: 600;
+    padding-left: 2px;
+}
+
+/* 控件标题栏里的小按钮：平时透明，鼠标放上去才显出底色 */
+QToolButton {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    color: #8a9099;
+    padding: 3px 8px;
+}
+
+QToolButton:hover {
+    background: #26292e;
+    color: #e6e8eb;
+}
+
+QToolButton::menu-indicator {
+    image: url(:/style/chevron-down.svg);
+    width: 8px;
+    height: 5px;
+    subcontrol-position: right center;
+    subcontrol-origin: padding;
+    right: 4px;
+}
+
+QToolButton[popupMode="2"] {
+    padding-right: 18px;  /* 给右边的小箭头留位置 */
+}
+
+QToolButton#closeButton:hover {
+    background: rgba(229, 72, 77, 0.15);
+    color: #e5484d;
+}
+
+/* ---------- 菜单 ---------- */
+
+/* 菜单是单独的弹出窗口，圆角会在四角露出黑底，所以用直角 */
+QMenu {
+    background: #1f2125;
+    border: 1px solid #2f3338;
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 5px 16px 5px 8px;
+    border-radius: 4px;
+}
+
+QMenu::item:selected {
+    background: #26354f;
+}
+
+QMenu::item:disabled {
+    color: #5a5f66;
+}
+
+QMenu::separator {
+    height: 1px;
+    background: #2f3338;
+    margin: 4px 6px;
+}
+
 /* ---------- 表格(通道列表) ---------- */
 
 QTableView {

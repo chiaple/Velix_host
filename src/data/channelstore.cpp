@@ -50,15 +50,7 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
     emit channelsChanged();
 }
 
-void ChannelStore::setVisible(int index, bool visible)
-{
-    if (index < 0 || index >= count() || m_channels[size_t(index)].visible == visible)
-        return;
-    m_channels[size_t(index)].visible = visible;
-    emit channelsChanged();
-}
-
-// 清空数据，保留通道的名称、颜色、可见性
+// 清空数据，保留通道的名称、单位、颜色
 void ChannelStore::clear()
 {
     for (Channel &channel : m_channels)

@@ -9,8 +9,9 @@
 #include "comm/protocolparser.h"
 #include "data/ringbuffer.h"
 
-// 通道数据中心：所有通道的名称、单位、颜色、是否显示，以及每个通道最近的数据。
+// 通道数据中心：所有通道的名称、单位、颜色，以及每个通道最近的数据。
 // 波形、通道列表，以及以后的数值、仪表盘等控件，都从这里读数据。
+// 哪个图显示哪些通道不归这里管，由各个波形图自己记住。
 //
 // 所有通道的缓冲区始终一样长：一帧数据给每个通道各存一个值，
 // 这一帧没带到的通道存 NaN(画波形时跳过)，这样同一个下标在各通道里就是同一时刻
@@ -26,7 +27,6 @@ public:
         QString name;
         QString unit;
         QColor color;
-        bool visible = true;
         RingBuffer<float> samples;
     };
 
@@ -42,11 +42,10 @@ public:
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
-    void setVisible(int index, bool visible);
     void clear();
 
 signals:
-    void channelsChanged();  // 通道数量、名称、单位、颜色、可见性变了
+    void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
 
 private:
     void ensureChannels(int count);

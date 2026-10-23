@@ -9,6 +9,7 @@
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/ringbuffer.h"
+#include "data/timewindow.h"
 
 namespace {
 
@@ -51,6 +52,7 @@ private slots:
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
+    void timeWindowFollowsAndPauses();
 };
 
 void TestStreamDecoder::justFloatDetectsChannelCount()
@@ -251,6 +253,39 @@ void TestStreamDecoder::storeAlignsChannels()
     store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
     QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
     QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+}
+
+void TestStreamDecoder::timeWindowFollowsAndPauses()
+{
+    ChannelStore store(100);  // 缓冲区只存 100 帧
+    TimeWindow window(&store);
+    window.setSize(20);
+
+    auto appendFrames = [&store](int n) {
+        QList<QList<float>> frames;
+        for (int i = 0; i < n; ++i)
+            frames.append(QList<float>{float(i)});  // 写明类型：光写 {…} 编译器分不清是一个元素还是一个列表
+        store.appendFrames(frames);
+    };
+
+    appendFrames(50);
+    TimeWindow::Range range = window.currentRange();
+    QCOMPARE(range.count, 20);  // 跟着最新的 20 帧
+    QCOMPARE(range.first, 30);
+    QCOMPARE(range.firstFrameNumber, 30);
+
+    window.setPaused(true);
+    appendFrames(10);  // 暂停后又来了 10 帧
+    range = window.currentRange();
+    QCOMPARE(range.firstFrameNumber, 30);  // 画面不动
+    QCOMPARE(range.count, 20);
+
+    appendFrames(100);  // 暂停那段数据已经被新数据覆盖了
+    QCOMPARE(window.currentRange().count, 0);
+
+    window.setPaused(false);
+    range = window.currentRange();
+    QCOMPARE(range.firstFrameNumber, 160 - 20);  // 继续后跳回最新
 }
 
 QTEST_GUILESS_MAIN(TestStreamDecoder)

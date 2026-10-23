@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "data/channelstore.h"
+#include "data/timewindow.h"
 
 namespace {
 
@@ -56,39 +57,50 @@ struct Trace
 
 } // namespace
 
-WaveformView::WaveformView(ChannelStore *store, QWidget *parent)
+WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
+    , m_window(window)
 {
-    setMinimumSize(300, 160);
+    setMinimumSize(200, 120);
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &WaveformView::onTick);
     timer->start(kRefreshIntervalMs);
 
-    // 勾选/取消通道、清空数据时马上重画
+    // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, qOverload<>(&QWidget::update));
+    connect(m_window, &TimeWindow::changed, this, qOverload<>(&QWidget::update));
 
     m_fpsClock.start();
 }
 
-void WaveformView::setWindowSize(qsizetype frames)
+void WaveformView::setShowAllChannels(bool showAll)
 {
-    m_windowSize = qMax<qsizetype>(2, frames);
+    m_showAll = showAll;
+    m_shown.clear();
     update();
 }
 
-void WaveformView::setPaused(bool paused)
+void WaveformView::setChannelShown(int index, bool shown)
 {
-    m_paused = paused;
-    m_pausedTotal = m_store->totalFrames();
+    // 从"显示全部"里去掉一个：先把现有通道都列出来，再去掉这一个
+    if (m_showAll && !shown) {
+        m_showAll = false;
+        for (int i = 0; i < m_store->count(); ++i)
+            m_shown.insert(i);
+    }
+    if (shown)
+        m_shown.insert(index);
+    else
+        m_shown.remove(index);
     update();
 }
 
 // 定时器到了：有新数据才重画。update() 只是"预约"一次重画，Qt 会合并多次预约，在合适的时候调 paintEvent
 void WaveformView::onTick()
 {
-    if (!m_paused && m_store->totalFrames() != m_lastPaintedTotal)
+    if (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal)
         update();
 
     // 没有新数据时也要让 FPS 读数归零
@@ -105,6 +117,12 @@ void WaveformView::countFrameRate()
     }
 }
 
+void WaveformView::drawHint(QPainter &painter, const QString &text)
+{
+    painter.setPen(kAxisText);
+    painter.drawText(rect(), Qt::AlignCenter, text);
+}
+
 void WaveformView::paintEvent(QPaintEvent *)
 {
     ++m_paintsThisSecond;
@@ -116,22 +134,17 @@ void WaveformView::paintEvent(QPaintEvent *)
 
     const QRectF plot = QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
 
-    // ---- 1. 算出这次要画哪一段：缓冲区里最新的 windowSize 帧，暂停时停在暂停那一刻 ----
-    const qint64 total = m_store->totalFrames();
-    const qsizetype buffered = m_store->bufferedFrames();
-    m_lastPaintedTotal = total;
+    // ---- 1. 这次画哪一段：由共用的时间窗口决定，几个图画的是同一段 ----
+    m_lastPaintedTotal = m_store->totalFrames();
+    const TimeWindow::Range range = m_window->currentRange();
+    const qsizetype first = range.first;
+    const qsizetype count = range.count;
+    const qint64 firstFrameNumber = range.firstFrameNumber;
 
-    // 暂停之后又来了多少帧(暂停时点了清空，total 会比暂停时还小，按 0 算)
-    const qint64 lag = m_paused ? qMax<qint64>(0, total - m_pausedTotal) : 0;
-    const qsizetype end = qsizetype(qMax<qint64>(0, buffered - lag));  // 这一段的末尾在缓冲区里的位置
-    const qsizetype count = qMin(m_windowSize, end);
-    const qsizetype first = end - count;
-    const qint64 firstFrameNumber = total - buffered + first;   // 这一段第一帧的编号，横轴刻度用
-
-    if (count < 2 || plot.width() < 20 || plot.height() < 20) {
-        painter.setPen(kAxisText);
-        painter.drawText(rect(), Qt::AlignCenter,
-                         tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
+    if (plot.width() < 20 || plot.height() < 20)
+        return;
+    if (count < 2) {
+        drawHint(painter, tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
         return;
     }
 
@@ -150,9 +163,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     };
 
     for (int c = 0; c < m_store->count(); ++c) {
-        const ChannelStore::Channel &channel = m_store->channel(c);
-        if (!channel.visible)
+        if (!isChannelShown(c))
             continue;
+        const ChannelStore::Channel &channel = m_store->channel(c);
 
         Trace trace;
         trace.color = channel.color;
@@ -184,7 +197,11 @@ void WaveformView::paintEvent(QPaintEvent *)
         traces.push_back(std::move(trace));
     }
 
-    if (yMin > yMax) {  // 没有可见通道，或者全是 NaN
+    if (traces.empty()) {
+        drawHint(painter, tr("这个图还没有选择通道\n点标题栏的「通道」选择要显示的通道"));
+        return;
+    }
+    if (yMin > yMax) {  // 选中的通道全是 NaN
         yMin = -1.0f;
         yMax = 1.0f;
     }
@@ -263,7 +280,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setPen(kAxisText);
     painter.drawText(QRectF(plot.left(), 2, plot.width(), kMarginTop - 4), Qt::AlignRight | Qt::AlignVCenter,
                      tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size()));
-    if (m_paused) {
+    if (m_window->isPaused()) {
         painter.setPen(kPausedText);
         painter.drawText(QRectF(plot.left(), 2, plot.width(), kMarginTop - 4), Qt::AlignLeft | Qt::AlignVCenter,
                          tr("已暂停"));

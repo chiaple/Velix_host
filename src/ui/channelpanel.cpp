@@ -1,9 +1,7 @@
 #include "ui/channelpanel.h"
 
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QPushButton>
 #include <QTableView>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -13,17 +11,9 @@
 
 ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     : QWidget(parent)
-    , m_store(store)
 {
     auto *title = new QLabel(tr("通道"), this);
     title->setProperty("role", "sectionTitle");
-
-    auto *showAll = new QPushButton(tr("全选"), this);
-    auto *hideAll = new QPushButton(tr("全不选"), this);
-    showAll->setProperty("size", "small");
-    hideAll->setProperty("size", "small");
-    connect(showAll, &QPushButton::clicked, this, [this] { setAllVisible(true); });
-    connect(hideAll, &QPushButton::clicked, this, [this] { setAllVisible(false); });
 
     auto *model = new ChannelListModel(store, this);
 
@@ -46,9 +36,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     auto *hint = new QLabel(tr("还没有通道\n连接后收到数据会自动出现"), this);
     hint->setProperty("role", "hint");
     hint->setAlignment(Qt::AlignCenter);
-    auto updateHint = [this, hint, table] {
-        hint->setVisible(m_store->count() == 0);
-        table->setVisible(m_store->count() > 0);
+    auto updateHint = [store, hint, table, title] {
+        hint->setVisible(store->count() == 0);
+        table->setVisible(store->count() > 0);
+        title->setText(store->count() > 0 ? tr("通道 %1").arg(store->count()) : tr("通道"));
     };
     connect(store, &ChannelStore::channelsChanged, this, updateHint);
     updateHint();
@@ -58,22 +49,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     connect(timer, &QTimer::timeout, model, &ChannelListModel::refreshValues);
     timer->start(100);
 
-    auto *header = new QHBoxLayout;
-    header->addWidget(title);
-    header->addStretch();
-    header->addWidget(showAll);
-    header->addWidget(hideAll);
-
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addLayout(header);
+    layout->addWidget(title);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
-}
-
-void ChannelPanel::setAllVisible(bool visible)
-{
-    for (int i = 0; i < m_store->count(); ++i)
-        m_store->setVisible(i, visible);
 }

@@ -15,7 +15,7 @@
 #include "ui/channelpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/theme.h"
-#include "ui/waveformpanel.h"
+#include "ui/workspace.h"
 
 #include <algorithm>
 
@@ -105,7 +105,7 @@ void MainWindow::setupToolBar()
 
 // 布局：
 //   ┌────────────────────────────┬──────────┐
-//   │           波形区            │          │
+//   │   工作台(一个或多个波形图)   │          │
 //   ├────────────────────────────┤  通道列表 │
 //   │           命令行            │          │
 //   └────────────────────────────┴──────────┘
@@ -116,10 +116,10 @@ void MainWindow::setupCentralArea()
 
     auto *middle = new QSplitter(Qt::Vertical, this);
     middle->setHandleWidth(10);  // 分隔条透明，宽度就是面板之间的间距
-    middle->addWidget(new WaveformPanel(m_store, middle));
+    middle->addWidget(new Workspace(m_store, middle));
     middle->addWidget(m_console);
     middle->setSizes({480, 180});     // 初始高度，像素
-    middle->setStretchFactor(0, 1);   // 之后窗口变高时，多出来的高度只给波形区
+    middle->setStretchFactor(0, 1);   // 之后窗口变高时，多出来的高度只给工作台
 
     auto *channels = new ChannelPanel(m_store, this);
     channels->setMinimumWidth(240);
