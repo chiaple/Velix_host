@@ -10,7 +10,14 @@ class TimeWindow;
 // 实时波形：用 QPainter 自己画。画哪一段由共用的 TimeWindow 决定，画哪些通道由这个图自己记住。
 //
 // 数据比屏幕像素多很多时(比如 20 万点画在 1000 像素宽里)，每个像素列只画这一列的最大值和最小值，
-// 点数降到屏幕宽度那么多，尖峰也不会丢，这叫"最大最小值降采样"
+// 点数降到屏幕宽度那么多，尖峰也不会丢，这叫"最大最小值降采样"。
+//
+// 鼠标操作：
+//   滚轮                        缩放横轴(改共用的 TimeWindow，所有波形图一起变)
+//   左侧刻度上滚轮 / ⌥ 或 ⌘ 滚轮  缩放纵轴，以鼠标处的值为中心，纵轴变成手动
+//   上下拖动                    平移纵轴
+//   暂停时左右拖动              往回翻看历史
+//   双击                        纵轴恢复自适应
 class WaveformView : public QWidget
 {
     Q_OBJECT
@@ -28,13 +35,27 @@ public:
     // 不是"显示全部"时选中的通道编号，保存布局用
     QList<int> shownChannels() const;
 
+    // 纵轴：默认自适应；滚轮缩放、上下拖动之后变成手动范围
+    bool isAutoY() const { return m_autoY; }
+    double yMin() const { return m_yMin; }
+    double yMax() const { return m_yMax; }
+    void setAutoY();
+    void setManualYRange(double min, double max);
+
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
 
 private:
     void onTick();
     void countFrameRate();
     void drawHint(QPainter &painter, const QString &text);
+    QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
+    void zoomY(double factor, double y);  // 以像素高度 y 处的值为中心缩放纵轴
 
     ChannelStore *m_store;
     TimeWindow *m_window;
@@ -43,6 +64,19 @@ private:
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号
 
     qint64 m_lastPaintedTotal = -1;  // 上次画的时候一共收到了多少帧，没新数据就不重画
+
+    // 纵轴范围。自适应时每次画完记下当时的范围，切到手动时就从看到的样子接着调
+    bool m_autoY = true;
+    double m_yMin = -1.0;
+    double m_yMax = 1.0;
+
+    // 鼠标拖动：先看往哪个方向拖，再锁定只动那一个轴，免得手抖两个轴一起动
+    enum class DragAxis { None, Undecided, Horizontal, Vertical };
+    DragAxis m_dragAxis = DragAxis::None;
+    QPointF m_dragStart;
+    double m_dragStartYMin = 0.0;
+    double m_dragStartYMax = 0.0;
+    double m_dragLastX = 0.0;  // 左右拖时，上次已经换算成帧数的位置
 
     QElapsedTimer m_fpsClock;
     int m_paintsThisSecond = 0;

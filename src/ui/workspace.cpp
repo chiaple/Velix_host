@@ -9,10 +9,14 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
+#include <iterator>
 
 #include "data/channelstore.h"
 #include "data/timewindow.h"
@@ -39,6 +43,9 @@ const TileKind kTileKinds[] = {
 
 constexpr int kLayoutVersion = 1;
 
+// "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
+constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
+
 } // namespace
 
 Workspace::Workspace(ChannelStore *store, QWidget *parent)
@@ -61,14 +68,16 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     addButton->setObjectName(QStringLiteral("addButton"));
     addButton->setMenu(addMenu);
 
-    // 显示最近多少帧。数据中心默认存 20 万帧，最大就到这里
-    for (int frames : {1000, 5000, 20000, 100000, 200000})
+    // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
+    for (int frames : kWindowPresets)
         m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
-    m_windowBox->setCurrentIndex(1);
-    m_window->setSize(m_windowBox->currentData().toLongLong());
+    m_windowBox->setToolTip(tr("也可以在波形图上用滚轮缩放"));
+    m_window->setSize(5000);
+    syncWindowBox();
     connect(m_windowBox, &QComboBox::currentIndexChanged, this, [this] {
         m_window->setSize(m_windowBox->currentData().toLongLong());
     });
+    connect(m_window, &TimeWindow::changed, this, &Workspace::syncWindowBox);
 
     auto *pause = new QPushButton(tr("暂停"), this);
     pause->setCheckable(true);  // 按一下按下去，再按一下弹起来
@@ -300,9 +309,33 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
 
     m_pages->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_pages->count() - 1));
-    const int frames = m_windowBox->findData(layout.value("windowFrames").toInt(5000));
-    if (frames >= 0)
-        m_windowBox->setCurrentIndex(frames);
+    m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
+}
+
+// 让下拉框显示时间窗口当前的点数。滚轮缩放出来的点数不在预设里，就在末尾临时加一项
+void Workspace::syncWindowBox()
+{
+    // QSignalBlocker：这个对象活着的时候，下拉框不发信号；函数结束它被销毁，自动恢复。
+    // 免得这里改下拉框，又触发 currentIndexChanged 回头去设时间窗口
+    const QSignalBlocker blocker(m_windowBox);
+
+    const int size = int(m_window->size());
+    const auto isPreset = [](int frames) {
+        return std::find(std::begin(kWindowPresets), std::end(kWindowPresets), frames) != std::end(kWindowPresets);
+    };
+
+    // 先删掉上次临时加的那一项
+    for (int i = m_windowBox->count() - 1; i >= 0; --i) {
+        if (!isPreset(m_windowBox->itemData(i).toInt()))
+            m_windowBox->removeItem(i);
+    }
+
+    int index = m_windowBox->findData(size);
+    if (index < 0) {
+        m_windowBox->addItem(tr("%L1 点").arg(size), size);
+        index = m_windowBox->count() - 1;
+    }
+    m_windowBox->setCurrentIndex(index);
 }
 
 void Workspace::resetToDefault()

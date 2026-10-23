@@ -1,9 +1,12 @@
 #include "ui/waveformview.h"
 
 #include <QFontDatabase>
+#include <QFontMetrics>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QTimer>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +23,7 @@ const QColor kBackground(0x14, 0x15, 0x18);
 const QColor kGrid(0x24, 0x27, 0x2c);
 const QColor kAxisText(0x8a, 0x90, 0x99);
 const QColor kPausedText(0xf5, 0xa5, 0x24);
+const QColor kManualText(0x3b, 0x82, 0xf6);
 
 // 绘图区四周留给坐标轴文字的空间
 constexpr int kMarginLeft = 64;
@@ -28,6 +32,10 @@ constexpr int kMarginTop = 24;
 constexpr int kMarginBottom = 24;
 
 constexpr int kRefreshIntervalMs = 16;  // 约 60 帧/秒
+
+constexpr double kZoomPerNotch = 1.25;  // 滚轮滚一格缩放多少倍
+constexpr double kNotch = 120.0;        // 鼠标滚轮"一格"的读数(Qt 规定)
+constexpr int kDragThreshold = 4;       // 拖动超过几个像素才算开始拖，防止点一下也被当成拖
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 
@@ -63,6 +71,10 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_window(window)
 {
     setMinimumSize(200, 120);
+    setToolTip(tr("滚轮：缩放横轴(所有波形图一起)\n"
+                  "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
+                  "上下拖动：平移纵轴；暂停时左右拖动：往回翻看\n"
+                  "双击：纵轴恢复自适应"));
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &WaveformView::onTick);
@@ -87,6 +99,23 @@ QList<int> WaveformView::shownChannels() const
     QList<int> channels(m_shown.cbegin(), m_shown.cend());
     std::sort(channels.begin(), channels.end());  // QSet 没有顺序，排一下存出来好看
     return channels;
+}
+
+void WaveformView::setAutoY()
+{
+    m_autoY = true;
+    update();
+}
+
+void WaveformView::setManualYRange(double min, double max)
+{
+    // 范围太小(放大过头)或者不合法就不改。!(a > b) 的写法也能挡住 NaN：NaN 跟谁比都是 false
+    if (!(max - min > 1e-9 * qMax(1.0, qMax(std::abs(min), std::abs(max)))))
+        return;
+    m_autoY = false;
+    m_yMin = min;
+    m_yMax = max;
+    update();
 }
 
 void WaveformView::setChannelShown(int index, bool shown)
@@ -130,6 +159,106 @@ void WaveformView::drawHint(QPainter &painter, const QString &text)
     painter.drawText(rect(), Qt::AlignCenter, text);
 }
 
+QRectF WaveformView::plotRect() const
+{
+    return QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
+}
+
+// ---------- 鼠标操作 ----------
+
+void WaveformView::wheelEvent(QWheelEvent *event)
+{
+    const int delta = event->angleDelta().y();
+    if (delta == 0) {
+        event->ignore();  // 横向滚动不处理，交给外面
+        return;
+    }
+
+    // 往上滚(delta > 0)是放大，范围变小。用 pow 算倍数：鼠标滚一格正好 1.25 倍，
+    // 触控板一次只报很小的 delta，算出来的倍数也很小，连续滑动就很顺
+    const double factor = std::pow(kZoomPerNotch, -delta / kNotch);
+
+    const QPointF pos = event->position();
+    const bool onYAxis = pos.x() < plotRect().left();
+    const bool modifier = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier);  // Mac 上 ⌘ 在 Qt 里叫 Control
+    if (onYAxis || modifier)
+        zoomY(factor, pos.y());
+    else
+        m_window->setSize(qsizetype(std::llround(double(m_window->size()) * factor)));
+
+    event->accept();  // 吃掉滚轮事件，不然外面的页面也会跟着滚
+}
+
+void WaveformView::zoomY(double factor, double y)
+{
+    const QRectF plot = plotRect();
+    const double py = qBound(plot.top(), y, plot.bottom());
+    const double center = m_yMax - (py - plot.top()) / plot.height() * (m_yMax - m_yMin);  // 鼠标处的值
+
+    // 鼠标处的值不动，上下两边按比例缩放
+    setManualYRange(center - (center - m_yMin) * factor, center + (m_yMax - center) * factor);
+}
+
+void WaveformView::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton || !plotRect().contains(event->position())) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    m_dragAxis = DragAxis::Undecided;
+    m_dragStart = event->position();
+    m_dragStartYMin = m_yMin;
+    m_dragStartYMax = m_yMax;
+    m_dragLastX = event->position().x();
+}
+
+void WaveformView::mouseMoveEvent(QMouseEvent *event)
+{
+    if (m_dragAxis == DragAxis::None)
+        return;
+
+    const QPointF pos = event->position();
+    const QPointF moved = pos - m_dragStart;
+
+    // 第一次拖出几个像素时，看哪个方向动得多，就锁定哪个方向
+    if (m_dragAxis == DragAxis::Undecided) {
+        if (moved.manhattanLength() < kDragThreshold)
+            return;
+        m_dragAxis = std::abs(moved.x()) > std::abs(moved.y()) ? DragAxis::Horizontal : DragAxis::Vertical;
+        setCursor(m_dragAxis == DragAxis::Horizontal ? Qt::SizeHorCursor : Qt::SizeVerCursor);
+    }
+
+    const QRectF plot = plotRect();
+    if (m_dragAxis == DragAxis::Vertical) {
+        // 曲线跟着鼠标走：往下拖，看到的范围往上移
+        const double shift = moved.y() / plot.height() * (m_dragStartYMax - m_dragStartYMin);
+        setManualYRange(m_dragStartYMin + shift, m_dragStartYMax + shift);
+    } else if (m_window->isPaused()) {
+        // 往右拖看更早的数据。像素换算成帧数，不够一帧的部分留到下次
+        const double framesPerPixel = double(m_window->currentRange().count) / plot.width();
+        const auto frames = qint64(std::llround((pos.x() - m_dragLastX) * framesPerPixel));
+        if (frames != 0) {
+            m_window->scrollBy(frames);
+            m_dragLastX += double(frames) / framesPerPixel;
+        }
+    }
+}
+
+void WaveformView::mouseReleaseEvent(QMouseEvent *event)
+{
+    m_dragAxis = DragAxis::None;
+    unsetCursor();
+    QWidget::mouseReleaseEvent(event);
+}
+
+void WaveformView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton)
+        setAutoY();
+}
+
+// ---------- 绘制 ----------
+
 void WaveformView::paintEvent(QPaintEvent *)
 {
     ++m_paintsThisSecond;
@@ -139,7 +268,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.fillRect(rect(), kBackground);
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
-    const QRectF plot = QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
+    const QRectF plot = plotRect();
 
     // ---- 1. 这次画哪一段：由共用的时间窗口决定，几个图画的是同一段 ----
     m_lastPaintedTotal = m_store->totalFrames();
@@ -155,7 +284,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         return;
     }
 
-    // ---- 2. 取出每个可见通道的数据，同时找出纵轴范围 ----
+    // ---- 2. 取出每个可见通道的数据，同时找出纵轴范围(手动纵轴时找出来也不用) ----
     const int columns = int(plot.width());
     const bool decimate = count > qsizetype(columns) * 2;  // 点比像素多很多才降采样
 
@@ -208,33 +337,40 @@ void WaveformView::paintEvent(QPaintEvent *)
         drawHint(painter, tr("这个图还没有选择通道\n点标题栏的「通道」选择要显示的通道"));
         return;
     }
-    if (yMin > yMax) {  // 选中的通道全是 NaN
-        yMin = -1.0f;
-        yMax = 1.0f;
+    if (m_autoY) {
+        if (yMin > yMax) {  // 选中的通道全是 NaN
+            yMin = -1.0f;
+            yMax = 1.0f;
+        }
+        if (yMax - yMin < 1e-9f) {  // 一条水平直线：上下各留一点
+            yMin -= 1.0f;
+            yMax += 1.0f;
+        }
+        const float padding = (yMax - yMin) * 0.05f;
+        m_yMin = double(yMin - padding);  // 记下来：用户开始手动调时，从现在看到的范围接着调
+        m_yMax = double(yMax + padding);
     }
-    if (yMax - yMin < 1e-9f) {  // 一条水平直线：上下各留一点
-        yMin -= 1.0f;
-        yMax += 1.0f;
-    }
-    const float padding = (yMax - yMin) * 0.05f;
-    yMin -= padding;
-    yMax += padding;
+    const double yLow = m_yMin;
+    const double yHigh = m_yMax;
 
     auto mapX = [&](double index) { return plot.left() + index * plot.width() / double(count - 1); };
-    auto mapY = [&](float v) { return plot.bottom() - double(v - yMin) * plot.height() / double(yMax - yMin); };
+    auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
 
     // ---- 3. 网格和刻度 ----
     painter.setPen(QPen(kGrid, 0));
     painter.drawRect(plot);
 
-    const double yStep = niceStep(yMax - yMin, 5);
-    for (double y = std::ceil(yMin / yStep) * yStep; y <= yMax; y += yStep) {
-        const double py = mapY(float(y));
+    const double yStep = niceStep(yHigh - yLow, 5);
+    // 有效数字位数跟着刻度间隔走：放大很多倍时 1.0001 和 1.0002 也要能分清
+    const double magnitude = qMax(std::abs(yLow), std::abs(yHigh));
+    const int digits = qBound(3, int(std::ceil(std::log10(magnitude / yStep))) + 2, 12);
+    for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
+        const double py = mapY(y);
         painter.setPen(QPen(kGrid, 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
         painter.setPen(kAxisText);
         painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter,
-                         QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', 5));
+                         QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
 
     const double xStep = niceStep(double(count), 6);
@@ -258,7 +394,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                 penDown = false;
                 return;
             }
-            const QPointF point(px, mapY(v));
+            const QPointF point(px, mapY(double(v)));
             if (penDown)
                 path.lineTo(point);
             else
@@ -283,13 +419,22 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 右上角：刷新率和点数；左上角：暂停提示 ----
+    // ---- 5. 右上角：刷新率和点数；左上角：暂停、往回翻、纵轴手动的提示 ----
+    const QRectF topLine(plot.left(), 2, plot.width(), kMarginTop - 4);
     painter.setPen(kAxisText);
-    painter.drawText(QRectF(plot.left(), 2, plot.width(), kMarginTop - 4), Qt::AlignRight | Qt::AlignVCenter,
+    painter.drawText(topLine, Qt::AlignRight | Qt::AlignVCenter,
                      tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size()));
+
+    double x = topLine.left();
+    auto drawTag = [&](const QString &text, const QColor &color) {
+        painter.setPen(color);
+        painter.drawText(QRectF(x, topLine.top(), topLine.width(), topLine.height()), Qt::AlignLeft | Qt::AlignVCenter, text);
+        x += painter.fontMetrics().horizontalAdvance(text) + 12;
+    };
     if (m_window->isPaused()) {
-        painter.setPen(kPausedText);
-        painter.drawText(QRectF(plot.left(), 2, plot.width(), kMarginTop - 4), Qt::AlignLeft | Qt::AlignVCenter,
-                         tr("已暂停"));
+        drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
+                kPausedText);
     }
+    if (!m_autoY)
+        drawTag(tr("纵轴手动 · 双击恢复自动"), kManualText);
 }

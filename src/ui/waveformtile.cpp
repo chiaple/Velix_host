@@ -94,13 +94,19 @@ void WaveformTile::rebuildChannelMenu()
     }
 }
 
-// 保存：{"showAll": false, "channels": [0, 1, 2]}
+// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5}
 QJsonObject WaveformTile::saveSettings() const
 {
     QJsonArray channels;
     for (int index : m_view->shownChannels())
         channels.append(index);
-    return {{"showAll", m_view->showsAllChannels()}, {"channels", channels}};
+
+    QJsonObject settings{{"showAll", m_view->showsAllChannels()}, {"channels", channels}, {"yAuto", m_view->isAutoY()}};
+    if (!m_view->isAutoY()) {
+        settings.insert("yMin", m_view->yMin());
+        settings.insert("yMax", m_view->yMax());
+    }
+    return settings;
 }
 
 void WaveformTile::loadSettings(const QJsonObject &settings)
@@ -109,6 +115,10 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     const QJsonArray channels = settings.value("channels").toArray();
     for (const QJsonValue &value : channels)
         m_view->setChannelShown(value.toInt(), true);
+
+    // 老版本存的布局没有 yAuto，默认就是自适应
+    if (!settings.value("yAuto").toBool(true))
+        m_view->setManualYRange(settings.value("yMin").toDouble(), settings.value("yMax").toDouble());
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。

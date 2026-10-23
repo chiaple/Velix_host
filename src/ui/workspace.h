@@ -48,6 +48,7 @@ private:
     void closePage(int index);
     void renamePage(int index);
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
+    void syncWindowBox();
 
     ChannelStore *m_store;
     TimeWindow *m_window;
