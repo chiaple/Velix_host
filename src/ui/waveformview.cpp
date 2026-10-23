@@ -40,7 +40,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_store(store)
     , m_window(window)
 {
-    setMinimumSize(200, 120);
+    setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
     setToolTip(tr("滚轮：缩放横轴(所有波形图一起)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
                   "上下拖动：平移纵轴；暂停时左右拖动：往回翻看\n"
@@ -330,7 +330,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setPen(QPen(kGrid, 0));
     painter.drawRect(plot);
 
-    const double yStep = niceStep(yHigh - yLow, 5);
+    const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
     // 有效数字位数跟着刻度间隔走：放大很多倍时 1.0001 和 1.0002 也要能分清
     const double magnitude = qMax(std::abs(yLow), std::abs(yHigh));
     const int digits = qBound(3, int(std::ceil(std::log10(magnitude / yStep))) + 2, 12);
