@@ -8,14 +8,16 @@
 
 ## 现在能做什么
 
-- **串口连接**：选串口和波特率(默认 2 Mbps，可手动输入)
+- **串口连接**：选串口和波特率(默认 2 Mbps，可手动输入)；USB 转串口排在最前面并默认选中，蓝牙等系统串口排最后
 - **协议自动识别**，同一个串口里不同格式的数据自动分开：
   - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
   - FireWater 数字行(`1.5,2,3` 或 `前缀:1.5,2,3`) → 波形和通道列表
   - 普通文字行 → 命令行
   - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
-- **实时波形**：最大最小值降采样，20 万点也流畅；可选显示点数、暂停、清空
-- **通道列表**：颜色、名称、实时数值、单位，勾选控制显示哪些通道
+- **工作台**：放多个波形图，上下排列(分隔条可拖)或两列网格；「＋ 波形」添加，标题栏 ✕ 关闭
+- **实时波形**：每个图在标题栏「通道」菜单里独立选择显示哪些通道，纵轴各自自适应；
+  所有图共用显示点数和暂停，横轴同步；最大最小值降采样，20 万点也流畅
+- **通道列表**：颜色、名称、实时数值、单位
 - **命令行**：显示设备的文字回复，输入命令发送，可选行尾 `\r\n` / `\n` / 不加
 - **链路统计**(状态栏)：每秒帧数、文字行数、未识别字节、数据量，判断有没有丢数据
 
@@ -65,10 +67,13 @@ src/
 │   └── streamdecoder.*       混合流分离：轮流问各个解析器，把消息切出来
 ├── data/                   数据中心(不含界面代码)
 │   ├── ringbuffer.h          环形缓冲区(模板)
-│   └── channelstore.*        所有通道的名称、颜色、数据
+│   ├── channelstore.*        所有通道的名称、颜色、数据
+│   └── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停
 ├── ui/                     界面
 │   ├── mainwindow.*          主窗口：拼装各部分，连接数据流
-│   ├── waveformpanel.*       波形区(操作栏 + 波形)
+│   ├── workspace.*           工作台：添加、关闭、排列控件
+│   ├── tile.*                控件基类：标题栏 + 内容，所有控件都继承它
+│   ├── waveformtile.*        波形控件：标题栏的「通道」菜单
 │   ├── waveformview.*        波形绘制(QPainter)
 │   ├── channelpanel.*        通道列表
 │   ├── channellistmodel.*    通道列表的数据模型
@@ -85,15 +90,18 @@ docs/images/                文档用的截图
 ## 架构
 
 ```
- SerialSource ──字节──► StreamDecoder ──数据帧──► ChannelStore ──► WaveformView
- (DataSource)           ├ JustFloatParser                      └─► ChannelListModel
-      ▲                 └ TextLineParser  ──文字──► ConsolePanel
-      │                                                  │
-      └──────────────────────── 命令 ◄───────────────────┘
+ SerialSource ──字节──► StreamDecoder ──数据帧──► ChannelStore ──► Workspace
+ (DataSource)           ├ JustFloatParser             │             ├ WaveformTile ─ WaveformView
+      ▲                 └ TextLineParser               │             ├ WaveformTile ─ WaveformView
+      │                         │                      │             └ ……(共用一个 TimeWindow)
+      │                         └──文字──► ConsolePanel └──► ChannelListModel
+      └──────────────────────── 命令 ◄──────────┘
 ```
 
 - **加一种数据源**(TCP、UDP、CAN)：写一个 `DataSource` 的子类
 - **加一种协议**：写一个 `ProtocolParser` 的子类，在 `StreamDecoder` 里登记
+- **加一种控件**(数值显示、仪表盘、滑条……)：写一个 `Tile` 的子类，在 `Workspace` 里加添加入口
+- `ChannelStore` 只放数据；哪个图显示哪些通道由各个控件自己记住
 - 各部分之间只用信号与槽连接，连线都在 `MainWindow::connectDataFlow()` 里
 
 ### 自动识别怎么选
