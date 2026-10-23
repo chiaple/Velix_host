@@ -42,6 +42,7 @@ private:
     QRect cellsToPixels(const QRect &cells) const;
     QList<QRect> occupiedExcept(const Tile *tile) const;
     void layoutTiles();
+    void growToMinimum(Tile *tile);
 
     void beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos);
     void updateDrag(const QPoint &globalPos);

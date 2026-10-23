@@ -43,6 +43,7 @@ public:
 
 signals:
     void closeRequested(Tile *tile);
+    void minimumGridSizeChanged();                  // 最小尺寸变了(比如波形打开了频谱)，页面会试着把控件拉大
     void commandRequested(const QByteArray &data);  // 按钮这类控件要发命令给设备
 
 protected:

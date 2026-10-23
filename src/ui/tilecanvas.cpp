@@ -70,6 +70,7 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
     tile->setGridRect(cells);
     tile->installEventFilter(this);                 // 标题栏拖动
     tile->resizeGrip()->installEventFilter(this);   // 右下角缩放
+    connect(tile, &Tile::minimumGridSizeChanged, this, [this, tile] { growToMinimum(tile); });
     m_tiles.append(tile);
 
     layoutTiles();
@@ -96,6 +97,19 @@ void TileCanvas::layoutTiles()
     if (m_dragMode != DragMode::None)
         rows += kExtraRows;
     setMinimumHeight(rows * (kRowHeight + kGap));
+}
+
+// 控件需要的最小尺寸变大了：往右、往下拉大到最小尺寸。那里被别的控件占着就不动，让用户自己挪
+void TileCanvas::growToMinimum(Tile *tile)
+{
+    if (!m_tiles.contains(tile))
+        return;
+    const QRect cells = tile->gridRect();
+    const QRect grown(cells.topLeft(), cells.size().expandedTo(tile->minimumGridSize()));
+    if (grown == cells || !GridPlacement::isFree(grown, occupiedExcept(tile), kColumns))
+        return;
+    tile->setGridRect(grown);
+    layoutTiles();
 }
 
 void TileCanvas::resizeEvent(QResizeEvent *event)
