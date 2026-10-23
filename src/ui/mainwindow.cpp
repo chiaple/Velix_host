@@ -11,6 +11,7 @@
 #include <QToolBar>
 
 #include "comm/serialsource.h"
+#include "comm/simulatedsource.h"
 #include "data/channelstore.h"
 #include "ui/channelpanel.h"
 #include "ui/consolepanel.h"
@@ -40,7 +41,8 @@ int portRank(const QSerialPortInfo &info)
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
-    , m_source(new SerialSource(this))
+    , m_serial(new SerialSource(this))
+    , m_simulated(new SimulatedSource(this))
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
 {
@@ -89,6 +91,11 @@ void MainWindow::setupToolBar()
     m_connectButton = new QPushButton(bar);
     m_connectButton->setObjectName(QStringLiteral("connectButton"));
 
+    // 不接硬件也能试：自己生成演示数据，走跟串口一样的流程
+    m_simulateButton = new QPushButton(tr("测试数据"), bar);
+    m_simulateButton->setCheckable(true);
+    m_simulateButton->setToolTip(tr("不接硬件，生成 6 路演示波形和几行文字，用来试用和检查上位机"));
+
     bar->addWidget(logo);
     bar->addWidget(brand);
     bar->addWidget(new QLabel(tr("串口"), bar));
@@ -101,6 +108,8 @@ void MainWindow::setupToolBar()
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_connectButton);
+    bar->addSeparator();
+    bar->addWidget(m_simulateButton);
 }
 
 // 布局：
@@ -156,14 +165,40 @@ void MainWindow::connectDataFlow()
     // 工具栏
     connect(m_refreshButton, &QPushButton::clicked, this, &MainWindow::refreshPorts);
     connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
+    connect(m_simulateButton, &QPushButton::clicked, this, &MainWindow::toggleSimulation);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, [this] {
         m_decoder->setMode(StreamDecoder::Mode(m_protocolBox->currentData().toInt()));
     });
 
-    // 数据源 -> 解码器 -> 数据中心 / 命令行
-    connect(m_source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
-        m_decoder->feed(data);
-    });
+    // 两种数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
+    const QList<DataSource *> sources = {m_serial, m_simulated};
+    for (DataSource *source : sources) {
+        // 数据源 -> 解码器
+        connect(source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
+            m_decoder->feed(data);
+        });
+
+        // 连接状态
+        connect(source, &DataSource::opened, this, [this, source] {
+            if (source != m_lastOpened)
+                m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
+            m_lastOpened = source;
+            m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
+            m_lastStats = m_decoder->stats();
+            m_console->appendInfo(tr("已连接 %1").arg(source->description()));
+            updateConnectionState();
+        });
+        connect(source, &DataSource::closed, this, [this] {
+            m_console->appendInfo(tr("已断开"));
+            updateConnectionState();
+        });
+        connect(source, &DataSource::errorOccurred, this, [this](const QString &message) {
+            statusBar()->showMessage(message, 5000);
+            m_console->appendInfo(message);
+        });
+    }
+
+    // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
     connect(m_decoder, &StreamDecoder::textReceived, m_console, &ConsolePanel::appendReceived);
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
@@ -173,22 +208,6 @@ void MainWindow::connectDataFlow()
 
     // 命令行 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
-
-    // 连接状态
-    connect(m_source, &DataSource::opened, this, [this] {
-        m_decoder->reset();  // 上次连接留下的半截数据和锁定的通道数不能带过来
-        m_lastStats = m_decoder->stats();
-        m_console->appendInfo(tr("已连接 %1").arg(m_source->description()));
-        updateConnectionState();
-    });
-    connect(m_source, &DataSource::closed, this, [this] {
-        m_console->appendInfo(tr("已断开"));
-        updateConnectionState();
-    });
-    connect(m_source, &DataSource::errorOccurred, this, [this](const QString &message) {
-        statusBar()->showMessage(message, 5000);
-        m_console->appendInfo(message);
-    });
 }
 
 void MainWindow::refreshPorts()
@@ -221,10 +240,19 @@ void MainWindow::refreshPorts()
     m_portBox->setCurrentIndex(index >= 0 ? index : 0);
 }
 
+DataSource *MainWindow::activeSource() const
+{
+    if (m_serial->isOpen())
+        return m_serial;
+    if (m_simulated->isOpen())
+        return m_simulated;
+    return nullptr;
+}
+
 void MainWindow::toggleConnection()
 {
-    if (m_source->isOpen()) {
-        m_source->close();
+    if (m_serial->isOpen()) {
+        m_serial->close();
         return;
     }
 
@@ -241,25 +269,39 @@ void MainWindow::toggleConnection()
         return;
     }
 
-    m_source->open(port, baud);
+    m_simulated->close();  // 两种数据源只开一个
+    m_serial->open(port, baud);
+}
+
+void MainWindow::toggleSimulation()
+{
+    if (m_simulated->isOpen()) {
+        m_simulated->close();
+        return;
+    }
+    m_serial->close();
+    m_simulated->open();
 }
 
 void MainWindow::updateConnectionState()
 {
-    const bool open = m_source->isOpen();
+    const bool serialOpen = m_serial->isOpen();
+    const DataSource *source = activeSource();
 
-    m_connectButton->setText(open ? tr("断开") : tr("连接"));
+    m_connectButton->setText(serialOpen ? tr("断开") : tr("连接"));
+    m_simulateButton->setChecked(m_simulated->isOpen());
+    m_simulateButton->setText(m_simulated->isOpen() ? tr("停止测试") : tr("测试数据"));
 
-    // 连接中不能换串口和波特率
-    m_portBox->setEnabled(!open);
-    m_baudBox->setEnabled(!open);
-    m_refreshButton->setEnabled(!open);
+    // 串口连接中不能换串口和波特率
+    m_portBox->setEnabled(!serialOpen);
+    m_baudBox->setEnabled(!serialOpen);
+    m_refreshButton->setEnabled(!serialOpen);
 
-    m_stateLabel->setText(open ? tr("● 已连接 %1").arg(m_source->description()) : tr("● 未连接"));
+    m_stateLabel->setText(source ? tr("● 已连接 %1").arg(source->description()) : tr("● 未连接"));
 
     // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
-    m_connectButton->setProperty("connected", open);
-    m_stateLabel->setProperty("connected", open);
+    m_connectButton->setProperty("connected", serialOpen);
+    m_stateLabel->setProperty("connected", source != nullptr);
     Theme::repolish(m_connectButton);
     Theme::repolish(m_stateLabel);
 
@@ -272,7 +314,7 @@ void MainWindow::updateLinkStats()
     const StreamDecoder::Stats now = m_decoder->stats();
     const StreamDecoder::Stats &last = m_lastStats;
 
-    if (m_source->isOpen()) {
+    if (activeSource()) {
         QString text = tr("%L1 帧/s · 文字 %L2 行/s · 未识别 %L3 B/s · %4 KB/s")
                            .arg(now.frames - last.frames)
                            .arg(now.lines - last.lines)
@@ -288,10 +330,11 @@ void MainWindow::updateLinkStats()
 void MainWindow::sendToDevice(const QByteArray &data)
 {
     const QString shown = QString::fromUtf8(data).trimmed();
-    if (!m_source->isOpen()) {
+    DataSource *source = activeSource();
+    if (!source) {
         m_console->appendInfo(tr("未连接，没有发送：%1").arg(shown));
         return;
     }
-    m_source->write(data);
+    source->write(data);
     m_console->appendSent(shown);
 }

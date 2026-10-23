@@ -89,6 +89,12 @@ QPushButton:pressed {
     background: #1d1f23;
 }
 
+/* 按下状态的开关按钮(测试数据、暂停) */
+QPushButton:checked {
+    background: #26354f;
+    border-color: #3b82f6;
+}
+
 QPushButton:disabled {
     color: #5a5f66;
     background: #1f2125;

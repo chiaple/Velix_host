@@ -11,12 +11,15 @@ class QLabel;
 class QPushButton;
 class ChannelStore;
 class ConsolePanel;
+class DataSource;
 class SerialSource;
+class SimulatedSource;
 
 // 主窗口：把各部分拼起来、连起来。数据流向：
-//   SerialSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
-//                                       --文字--> ConsolePanel
-//   ConsolePanel --命令--> SerialSource
+//   SerialSource / SimulatedSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
+//                                                        --文字--> ConsolePanel
+//   ConsolePanel --命令--> 当前打开的那个数据源
+// 两种数据源同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
 class MainWindow : public QMainWindow
 {
     Q_OBJECT  // 用到信号与槽的类都要加这个宏
@@ -32,12 +35,16 @@ private:
 
     void refreshPorts();
     void toggleConnection();
+    void toggleSimulation();
     void updateConnectionState();
     void updateLinkStats();
     void sendToDevice(const QByteArray &data);
+    DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 
     // 数据通路
-    SerialSource *m_source = nullptr;
+    SerialSource *m_serial = nullptr;
+    SimulatedSource *m_simulated = nullptr;
+    DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
 
@@ -48,6 +55,7 @@ private:
     QComboBox *m_protocolBox = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_connectButton = nullptr;
+    QPushButton *m_simulateButton = nullptr;
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
 
