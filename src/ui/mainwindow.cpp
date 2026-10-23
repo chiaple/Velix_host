@@ -17,6 +17,27 @@
 #include "ui/theme.h"
 #include "ui/waveformpanel.h"
 
+#include <algorithm>
+
+namespace {
+
+// 串口排序用：越像单片机串口排得越前面，数字越小越靠前
+//   0  USB 转串口(CH340、CP2102、FT232、ST-Link 虚拟串口……)，系统能读到 USB 厂商号
+//   1  其他
+//   2  蓝牙虚拟串口、macOS 的 debug-console 这类系统自带的，基本不会是要连的设备
+int portRank(const QSerialPortInfo &info)
+{
+    const QString name = info.portName();
+    if (name.contains(QLatin1String("Bluetooth"), Qt::CaseInsensitive)
+        || name.contains(QLatin1String("debug-console"), Qt::CaseInsensitive))
+        return 2;
+    if (info.hasVendorIdentifier() || name.contains(QLatin1String("usb"), Qt::CaseInsensitive))
+        return 0;
+    return 1;
+}
+
+} // namespace
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_source(new SerialSource(this))
@@ -175,7 +196,12 @@ void MainWindow::refreshPorts()
     const QString previous = m_portBox->currentData().toString();
     m_portBox->clear();
 
-    const QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
+    QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
+    // stable_sort：同一类里保持系统原来的顺序；比较规则用 lambda 现写
+    std::stable_sort(ports.begin(), ports.end(), [](const QSerialPortInfo &a, const QSerialPortInfo &b) {
+        return portRank(a) < portRank(b);
+    });
+
     for (const QSerialPortInfo &info : ports) {
 #ifdef Q_OS_MACOS
         // macOS 上同一个设备会出现 tty.* 和 cu.* 两项，主动连接惯例用 cu.*，只列这个
@@ -190,10 +216,9 @@ void MainWindow::refreshPorts()
         m_portBox->addItem(text, info.portName());
     }
 
-    // 刷新前选中的串口还在的话，保持选中它
+    // 刷新前选中的串口还在的话，保持选中它；否则选排在最前面的
     const int index = m_portBox->findData(previous);
-    if (index >= 0)
-        m_portBox->setCurrentIndex(index);
+    m_portBox->setCurrentIndex(index >= 0 ? index : 0);
 }
 
 void MainWindow::toggleConnection()
