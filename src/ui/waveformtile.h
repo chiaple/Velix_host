@@ -17,7 +17,13 @@ public:
 
     WaveformView *view() const { return m_view; }
 
+    QString typeName() const override { return QStringLiteral("waveform"); }
+    QSize defaultGridSize() const override { return {12, 6}; }  // 满宽，6 行高
+    QSize minimumGridSize() const override { return {3, 3}; }
+
 protected:
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:

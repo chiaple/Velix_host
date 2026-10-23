@@ -82,6 +82,13 @@ void WaveformView::setShowAllChannels(bool showAll)
     update();
 }
 
+QList<int> WaveformView::shownChannels() const
+{
+    QList<int> channels(m_shown.cbegin(), m_shown.cend());
+    std::sort(channels.begin(), channels.end());  // QSet 没有顺序，排一下存出来好看
+    return channels;
+}
+
 void WaveformView::setChannelShown(int index, bool shown)
 {
     // 从"显示全部"里去掉一个：先把现有通道都列出来，再去掉这一个

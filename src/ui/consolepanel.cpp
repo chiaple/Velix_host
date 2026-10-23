@@ -10,6 +10,8 @@
 #include <QTime>
 #include <QVBoxLayout>
 
+#include "ui/lineending.h"
+
 ConsolePanel::ConsolePanel(QWidget *parent)
     : QWidget(parent)
     , m_log(new QPlainTextEdit(this))
@@ -32,11 +34,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_input->setClearButtonEnabled(true);
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
 
-    // 命令末尾自动加的换行符，不同设备要求不同(比如 Velix 固件要 \r\n)
-    m_lineEnding->addItem(QStringLiteral("\\r\\n"), QByteArray("\r\n"));
-    m_lineEnding->addItem(QStringLiteral("\\n"), QByteArray("\n"));
-    m_lineEnding->addItem(tr("不加"), QByteArray());
-    m_lineEnding->setToolTip(tr("命令末尾自动加的换行符"));
+    LineEnding::populate(m_lineEnding);
 
     auto *sendButton = new QPushButton(tr("发送"), this);
     connect(sendButton, &QPushButton::clicked, this, &ConsolePanel::send);

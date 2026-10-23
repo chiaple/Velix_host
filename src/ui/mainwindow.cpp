@@ -1,11 +1,18 @@
 #include "ui/mainwindow.h"
 
+#include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QIcon>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
 #include <QSerialPortInfo>
+#include <QSettings>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -26,6 +33,12 @@ namespace {
 //   0  USB 转串口(CH340、CP2102、FT232、ST-Link 虚拟串口……)，系统能读到 USB 厂商号
 //   1  其他
 //   2  蓝牙虚拟串口、macOS 的 debug-console 这类系统自带的，基本不会是要连的设备
+// 工作台布局文件：macOS 上在 ~/Library/Application Support/Velix/VelixHost/workspace.json
+QString layoutFilePath()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/workspace.json");
+}
+
 int portRank(const QSerialPortInfo &info)
 {
     const QString name = info.portName();
@@ -55,7 +68,11 @@ MainWindow::MainWindow(QWidget *parent)
     connectDataFlow();
 
     refreshPorts();
+    restoreState();
     updateConnectionState();
+
+    // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveState);
 }
 
 void MainWindow::setupToolBar()
@@ -122,10 +139,11 @@ void MainWindow::setupToolBar()
 void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
+    m_workspace = new Workspace(m_store, this);
 
     auto *middle = new QSplitter(Qt::Vertical, this);
     middle->setHandleWidth(10);  // 分隔条透明，宽度就是面板之间的间距
-    middle->addWidget(new Workspace(m_store, middle));
+    middle->addWidget(m_workspace);
     middle->addWidget(m_console);
     middle->setSizes({480, 180});     // 初始高度，像素
     middle->setStretchFactor(0, 1);   // 之后窗口变高时，多出来的高度只给工作台
@@ -206,8 +224,9 @@ void MainWindow::connectDataFlow()
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
     });
 
-    // 命令行 -> 数据源
+    // 命令行、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
+    connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
 void MainWindow::refreshPorts()
@@ -337,4 +356,40 @@ void MainWindow::sendToDevice(const QByteArray &data)
     }
     source->write(data);
     m_console->appendSent(shown);
+}
+
+void MainWindow::restoreState()
+{
+    QSettings settings;  // 存在系统的设置里，位置由组织名和程序名决定(见 main.cpp)
+    restoreGeometry(settings.value("window/geometry").toByteArray());
+    m_baudBox->setCurrentText(settings.value("serial/baud", m_baudBox->currentText()).toString());
+    const int port = m_portBox->findData(settings.value("serial/port").toString());
+    if (port >= 0)
+        m_portBox->setCurrentIndex(port);
+    const int protocol = m_protocolBox->findData(settings.value("decoder/mode").toInt());
+    if (protocol >= 0)
+        m_protocolBox->setCurrentIndex(protocol);
+
+    // 布局文件不存在或者读不出来，就用默认布局
+    QFile file(layoutFilePath());
+    const QJsonDocument document = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll())
+                                                                  : QJsonDocument();
+    if (document.isObject())
+        m_workspace->restoreLayout(document.object());
+    else
+        m_workspace->resetToDefault();
+}
+
+void MainWindow::saveState() const
+{
+    QSettings settings;
+    settings.setValue("window/geometry", saveGeometry());
+    settings.setValue("serial/baud", m_baudBox->currentText());
+    settings.setValue("serial/port", m_portBox->currentData().toString());
+    settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
+
+    QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
+    QFile file(layoutFilePath());
+    if (file.open(QIODevice::WriteOnly))
+        file.write(QJsonDocument(m_workspace->saveLayout()).toJson());  // toJson() 默认带缩进，人也能看懂
 }

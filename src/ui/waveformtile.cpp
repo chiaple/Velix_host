@@ -1,6 +1,7 @@
 #include "ui/waveformtile.h"
 
 #include <QEvent>
+#include <QJsonArray>
 #include <QMenu>
 #include <QPainter>
 #include <QPixmap>
@@ -91,6 +92,23 @@ void WaveformTile::rebuildChannelMenu()
             action->setIcon(checkIcon(color, checked, dpr));  // 菜单不关，图标要跟着变
         });
     }
+}
+
+// 保存：{"showAll": false, "channels": [0, 1, 2]}
+QJsonObject WaveformTile::saveSettings() const
+{
+    QJsonArray channels;
+    for (int index : m_view->shownChannels())
+        channels.append(index);
+    return {{"showAll", m_view->showsAllChannels()}, {"channels", channels}};
+}
+
+void WaveformTile::loadSettings(const QJsonObject &settings)
+{
+    m_view->setShowAllChannels(settings.value("showAll").toBool());
+    const QJsonArray channels = settings.value("channels").toArray();
+    for (const QJsonValue &value : channels)
+        m_view->setChannelShown(value.toInt(), true);
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。

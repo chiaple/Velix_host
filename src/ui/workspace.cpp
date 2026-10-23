@@ -1,22 +1,43 @@
 #include "ui/workspace.h"
 
 #include <QComboBox>
-#include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QJsonArray>
 #include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
 #include <QPushButton>
-#include <QSplitter>
+#include <QScrollArea>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "data/channelstore.h"
 #include "data/timewindow.h"
+#include "ui/buttontile.h"
+#include "ui/tilecanvas.h"
+#include "ui/valuetile.h"
 #include "ui/waveformtile.h"
 #include "ui/waveformview.h"
 
 namespace {
 
-constexpr int kGridColumns = 2;
-constexpr int kSpacing = 10;
+// 能添加的控件：类型名和菜单里显示的名字。加一种新控件，在这里加一行，再在 createTile 里加一个分支
+struct TileKind
+{
+    const char *type;
+    const char *label;
+};
+
+const TileKind kTileKinds[] = {
+    {"waveform", QT_TR_NOOP("波形")},
+    {"button", QT_TR_NOOP("按钮")},
+    {"value", QT_TR_NOOP("数值显示")},
+};
+
+constexpr int kLayoutVersion = 1;
 
 } // namespace
 
@@ -24,31 +45,29 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
     , m_window(new TimeWindow(store, this))
-    , m_layout(new QVBoxLayout(this))
-    , m_emptyHint(new QLabel(tr("工作台是空的\n点上面的「＋ 波形」添加一个波形图"), this))
+    , m_pages(new QTabWidget(this))
+    , m_windowBox(new QComboBox(this))
 {
     auto *title = new QLabel(tr("工作台"), this);
     title->setProperty("role", "sectionTitle");
 
-    auto *addButton = new QPushButton(tr("＋ 波形"), this);
-    connect(addButton, &QPushButton::clicked, this, [this] { addWaveform(); });
-
-    auto *arrangementBox = new QComboBox(this);
-    arrangementBox->addItem(tr("上下排列"), int(Arrangement::Stack));
-    arrangementBox->addItem(tr("两列网格"), int(Arrangement::Grid));
-    connect(arrangementBox, &QComboBox::currentIndexChanged, this, [this, arrangementBox] {
-        m_arrangement = Arrangement(arrangementBox->currentData().toInt());
-        relayout();
-    });
+    // 「＋ 添加」：点开是控件列表
+    auto *addMenu = new QMenu(this);
+    for (const TileKind &kind : kTileKinds) {
+        const QString type = QString::fromLatin1(kind.type);
+        addMenu->addAction(tr(kind.label), this, [this, type] { addTile(type); });
+    }
+    auto *addButton = new QPushButton(tr("＋ 添加"), this);
+    addButton->setObjectName(QStringLiteral("addButton"));
+    addButton->setMenu(addMenu);
 
     // 显示最近多少帧。数据中心默认存 20 万帧，最大就到这里
-    auto *windowBox = new QComboBox(this);
     for (int frames : {1000, 5000, 20000, 100000, 200000})
-        windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
-    windowBox->setCurrentIndex(1);
-    m_window->setSize(windowBox->currentData().toLongLong());
-    connect(windowBox, &QComboBox::currentIndexChanged, this, [this, windowBox] {
-        m_window->setSize(windowBox->currentData().toLongLong());
+        m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
+    m_windowBox->setCurrentIndex(1);
+    m_window->setSize(m_windowBox->currentData().toLongLong());
+    connect(m_windowBox, &QComboBox::currentIndexChanged, this, [this] {
+        m_window->setSize(m_windowBox->currentData().toLongLong());
     });
 
     auto *pause = new QPushButton(tr("暂停"), this);
@@ -59,88 +78,237 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     });
 
     auto *clear = new QPushButton(tr("清空"), this);
+    clear->setToolTip(tr("清空所有通道的数据"));
     connect(clear, &QPushButton::clicked, store, &ChannelStore::clear);
+
+    // 标签页：右上角「＋」新建空白页面，双击标签改名，✕ 关闭
+    auto *addPageButton = new QToolButton(this);
+    addPageButton->setObjectName(QStringLiteral("addPageButton"));
+    addPageButton->setText(QStringLiteral("＋"));
+    addPageButton->setToolTip(tr("新建空白页面"));
+    connect(addPageButton, &QToolButton::clicked, this, [this] { addPage(); });
+    m_pages->setCornerWidget(addPageButton, Qt::TopRightCorner);
+    m_pages->setTabsClosable(true);
+    m_pages->setMovable(true);  // 标签可以拖动换顺序
+    connect(m_pages, &QTabWidget::tabCloseRequested, this, &Workspace::closePage);
+    connect(m_pages->tabBar(), &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
 
     auto *header = new QHBoxLayout;
     header->addWidget(title);
     header->addSpacing(8);
     header->addWidget(addButton);
-    header->addWidget(arrangementBox);
     header->addStretch();
     header->addWidget(new QLabel(tr("显示"), this));
-    header->addWidget(windowBox);
+    header->addWidget(m_windowBox);
     header->addWidget(pause);
     header->addWidget(clear);
 
-    m_emptyHint->setProperty("role", "hint");
-    m_emptyHint->setAlignment(Qt::AlignCenter);
-
-    m_layout->setContentsMargins(0, 0, 0, 0);
-    m_layout->setSpacing(8);
-    m_layout->addLayout(header);
-    m_layout->addWidget(m_emptyHint, 1);
-
-    addWaveform(true);  // 默认放一个显示全部通道的波形图
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+    layout->addLayout(header);
+    layout->addWidget(m_pages, 1);
 }
 
-void Workspace::addWaveform(bool showAllChannels)
-{
-    auto *tile = new WaveformTile(tr("波形 %1").arg(m_nextNumber++), m_store, m_window, this);
-    tile->view()->setShowAllChannels(showAllChannels);
-    connect(tile, &Tile::closeRequested, this, &Workspace::removeTile);
+// ---------- 页面 ----------
 
-    m_tiles.append(tile);
-    relayout();
+void Workspace::addPage(const QString &name)
+{
+    auto *canvas = new TileCanvas;
+    canvas->setContextMenuPolicy(Qt::CustomContextMenu);  // 右键时发信号，菜单由这里做
+    connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
+        showContextMenu(canvas, pos);
+    });
+
+    // 画布放进滚动区：控件多了可以往下滚
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);  // 画布宽度跟着滚动区走，高度由画布自己决定
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(canvas);
+
+    const QString pageName = name.isEmpty() ? tr("页面 %1").arg(m_nextPageNumber) : name;
+    ++m_nextPageNumber;
+    m_pages->setCurrentIndex(m_pages->addTab(scroll, pageName));
+}
+
+TileCanvas *Workspace::canvasAt(int index) const
+{
+    auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(index));
+    return scroll ? qobject_cast<TileCanvas *>(scroll->widget()) : nullptr;
+}
+
+TileCanvas *Workspace::currentCanvas() const
+{
+    return canvasAt(m_pages->currentIndex());
+}
+
+void Workspace::closePage(int index)
+{
+    TileCanvas *canvas = canvasAt(index);
+    if (canvas && !canvas->tiles().isEmpty()) {
+        const auto answer = QMessageBox::question(
+            this, tr("关闭页面"),
+            tr("「%1」上有 %2 个控件，关闭后一起删掉，确定吗？").arg(m_pages->tabText(index)).arg(canvas->tiles().size()));
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+
+    QWidget *page = m_pages->widget(index);
+    m_pages->removeTab(index);
+    page->deleteLater();
+
+    if (m_pages->count() == 0)
+        addPage();  // 至少留一个页面
+}
+
+void Workspace::renamePage(int index)
+{
+    if (index < 0)
+        return;
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("页面改名"), tr("页面名称："),
+                                               QLineEdit::Normal, m_pages->tabText(index), &ok);
+    if (ok && !name.trimmed().isEmpty())
+        m_pages->setTabText(index, name.trimmed());
+}
+
+void Workspace::removeAllPages()
+{
+    while (m_pages->count() > 0) {
+        QWidget *page = m_pages->widget(0);
+        m_pages->removeTab(0);
+        delete page;
+    }
+    m_nextPageNumber = 1;
+    m_counters.clear();
+}
+
+// ---------- 控件 ----------
+
+// 工厂：按类型名造控件。调用的人只需要知道类型名，不用 include 每种控件的头文件
+Tile *Workspace::createTile(const QString &type)
+{
+    const int number = ++m_counters[type];
+
+    Tile *tile = nullptr;
+    if (type == QLatin1String("waveform"))
+        tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window);
+    else if (type == QLatin1String("button"))
+        tile = new ButtonTile(tr("按钮 %1").arg(number));
+    else if (type == QLatin1String("value"))
+        tile = new ValueTile(tr("数值 %1").arg(number), m_store);
+
+    if (!tile)
+        return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)
+
+    connect(tile, &Tile::closeRequested, this, &Workspace::removeTile);
+    connect(tile, &Tile::commandRequested, this, &Workspace::commandRequested);
+    return tile;
+}
+
+Tile *Workspace::addTile(const QString &type, QRect cells)
+{
+    TileCanvas *canvas = currentCanvas();
+    Tile *tile = canvas ? createTile(type) : nullptr;
+    if (!tile)
+        return nullptr;
+
+    canvas->addTile(tile, cells);
+    return tile;
 }
 
 void Workspace::removeTile(Tile *tile)
 {
-    m_tiles.removeOne(tile);
+    if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget()))
+        canvas->removeTile(tile);
 
     // 这个函数是从控件自己的关闭按钮信号里调过来的，不能当场 delete 它
     // (按钮的处理函数还没返回)。deleteLater 等这一轮事件处理完再删，是 Qt 里删对象的安全做法
     tile->hide();
-    tile->setParent(this);  // 先挪出容器，免得下面 relayout 删容器时把它一起删了
     tile->deleteLater();
-
-    relayout();
 }
 
-// 按当前排列方式重新摆放所有控件：新建一个容器，把控件放进去，再删掉旧容器
-void Workspace::relayout()
+// 右键空白处：弹出控件列表，选中的控件放在点的那一格
+void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 {
-    // 先把控件从旧容器里拿出来，不然删旧容器时控件会跟着被删(父对象删除时会删掉所有子对象)
-    for (Tile *tile : m_tiles)
-        tile->setParent(this);
-    delete m_container;
-    m_container = nullptr;
+    QMenu menu(this);
+    menu.addSection(tr("在这里添加"));
+    for (const TileKind &kind : kTileKinds) {
+        const QString type = QString::fromLatin1(kind.type);
+        menu.addAction(tr(kind.label), this, [this, canvas, type, pos] {
+            Tile *tile = createTile(type);
+            canvas->addTile(tile, QRect(canvas->cellAt(pos), tile->defaultGridSize()));
+        });
+    }
+    menu.exec(canvas->mapToGlobal(pos));
+}
 
-    m_emptyHint->setVisible(m_tiles.isEmpty());
-    if (m_tiles.isEmpty())
-        return;
+// ---------- 保存 / 恢复 ----------
 
-    if (m_arrangement == Arrangement::Stack) {
-        auto *splitter = new QSplitter(Qt::Vertical, this);
-        splitter->setHandleWidth(kSpacing);
-        splitter->setChildrenCollapsible(false);
-        for (Tile *tile : m_tiles)
-            splitter->addWidget(tile);
-        splitter->setSizes(QList<int>(m_tiles.size(), 1000));  // 每个图一样高
-        m_container = splitter;
-    } else {
-        auto *grid = new QWidget(this);
-        auto *gridLayout = new QGridLayout(grid);
-        gridLayout->setContentsMargins(0, 0, 0, 0);
-        gridLayout->setSpacing(kSpacing);
-        for (int i = 0; i < m_tiles.size(); ++i) {
-            // 个数是奇数时，最后一个占满一整行
-            const bool lastAlone = (i == m_tiles.size() - 1) && (i % kGridColumns == 0);
-            gridLayout->addWidget(m_tiles[i], i / kGridColumns, i % kGridColumns, 1, lastAlone ? kGridColumns : 1);
+// 布局 JSON 的样子：
+// {
+//   "version": 1, "currentPage": 0, "windowFrames": 5000,
+//   "pages": [
+//     {"name": "页面 1", "tiles": [
+//         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 12, "h": 6, "settings": {...}},
+//         {"type": "button", "title": "按钮 1", "x": 0, "y": 6, "w": 3, "h": 2, "settings": {...}}
+//     ]}
+//   ]
+// }
+QJsonObject Workspace::saveLayout() const
+{
+    QJsonArray pages;
+    for (int i = 0; i < m_pages->count(); ++i) {
+        QJsonArray tiles;
+        if (TileCanvas *canvas = canvasAt(i)) {
+            for (const Tile *tile : canvas->tiles())
+                tiles.append(tile->toJson());
         }
-        m_container = grid;
+        pages.append(QJsonObject{{"name", m_pages->tabText(i)}, {"tiles", tiles}});
     }
 
-    m_layout->addWidget(m_container, 1);
-    for (Tile *tile : m_tiles)
-        tile->show();  // 换父对象会让控件隐藏，要重新显示
+    return {
+        {"version", kLayoutVersion},
+        {"currentPage", m_pages->currentIndex()},
+        {"windowFrames", int(m_window->size())},
+        {"pages", pages},
+    };
+}
+
+void Workspace::restoreLayout(const QJsonObject &layout)
+{
+    const QJsonArray pages = layout.value("pages").toArray();
+    if (pages.isEmpty()) {
+        resetToDefault();
+        return;
+    }
+
+    removeAllPages();
+    for (const QJsonValue &pageValue : pages) {
+        const QJsonObject page = pageValue.toObject();
+        addPage(page.value("name").toString());
+
+        const QJsonArray tiles = page.value("tiles").toArray();
+        for (const QJsonValue &tileValue : tiles) {
+            const QJsonObject json = tileValue.toObject();
+            Tile *tile = createTile(json.value("type").toString());
+            if (!tile)
+                continue;
+            tile->loadJson(json);
+            currentCanvas()->addTile(tile, tile->gridRect());
+        }
+    }
+
+    m_pages->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_pages->count() - 1));
+    const int frames = m_windowBox->findData(layout.value("windowFrames").toInt(5000));
+    if (frames >= 0)
+        m_windowBox->setCurrentIndex(frames);
+}
+
+void Workspace::resetToDefault()
+{
+    removeAllPages();
+    addPage();
+    if (auto *waveform = qobject_cast<WaveformTile *>(addTile(QStringLiteral("waveform"))))
+        waveform->view()->setShowAllChannels(true);
 }

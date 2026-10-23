@@ -14,11 +14,12 @@ class ConsolePanel;
 class DataSource;
 class SerialSource;
 class SimulatedSource;
+class Workspace;
 
 // 主窗口：把各部分拼起来、连起来。数据流向：
 //   SerialSource / SimulatedSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
 //                                                        --文字--> ConsolePanel
-//   ConsolePanel --命令--> 当前打开的那个数据源
+//   ConsolePanel / 工作台里的按钮 --命令--> 当前打开的那个数据源
 // 两种数据源同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
 class MainWindow : public QMainWindow
 {
@@ -41,6 +42,10 @@ private:
     void sendToDevice(const QByteArray &data);
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 
+    // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
+    void restoreState();
+    void saveState() const;
+
     // 数据通路
     SerialSource *m_serial = nullptr;
     SimulatedSource *m_simulated = nullptr;
@@ -50,6 +55,7 @@ private:
 
     // 界面
     ConsolePanel *m_console = nullptr;
+    Workspace *m_workspace = nullptr;
     QComboBox *m_portBox = nullptr;
     QComboBox *m_baudBox = nullptr;
     QComboBox *m_protocolBox = nullptr;
