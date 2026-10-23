@@ -15,45 +15,15 @@
 
 #include "data/channelstore.h"
 #include "data/timewindow.h"
+#include "ui/plotstyle.h"
+
+using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共用
 
 namespace {
 
-// 颜色跟 dark.qss 的配色一致
-const QColor kBackground(0x14, 0x15, 0x18);
-const QColor kGrid(0x24, 0x27, 0x2c);
-const QColor kAxisText(0x8a, 0x90, 0x99);
-const QColor kPausedText(0xf5, 0xa5, 0x24);
-const QColor kManualText(0x3b, 0x82, 0xf6);
-
-// 绘图区四周留给坐标轴文字的空间
-constexpr int kMarginLeft = 64;
-constexpr int kMarginRight = 12;
-constexpr int kMarginTop = 24;
-constexpr int kMarginBottom = 24;
-
 constexpr int kRefreshIntervalMs = 16;  // 约 60 帧/秒
 
-constexpr double kZoomPerNotch = 1.25;  // 滚轮滚一格缩放多少倍
-constexpr double kNotch = 120.0;        // 鼠标滚轮"一格"的读数(Qt 规定)
-constexpr int kDragThreshold = 4;       // 拖动超过几个像素才算开始拖，防止点一下也被当成拖
-
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-
-// 一个"好看"的刻度间隔：1、2、5 乘以 10 的整数次方，比如 0.2、50、1000
-double niceStep(double range, int targetTicks)
-{
-    const double raw = range / targetTicks;
-    const double magnitude = std::pow(10.0, std::floor(std::log10(raw)));
-    const double normalized = raw / magnitude;
-    double nice = 10.0;
-    if (normalized < 1.5)
-        nice = 1.0;
-    else if (normalized < 3.0)
-        nice = 2.0;
-    else if (normalized < 7.0)
-        nice = 5.0;
-    return nice * magnitude;
-}
 
 // 一个通道这次要画的数据。降采样时 lo/hi 是每个像素列的最小/最大值；不降采样时 lo 就是原始点
 struct Trace
