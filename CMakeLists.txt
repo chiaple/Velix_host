@@ -5,7 +5,7 @@ project(VelixHost VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 REQUIRED COMPONENTS Widgets SerialPort)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
@@ -13,6 +13,8 @@ qt_add_executable(appVelixHost
     src/main.cpp
     src/mainwindow.h
     src/mainwindow.cpp
+    src/seriallink.h
+    src/seriallink.cpp
 )
 
 # 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
@@ -28,7 +30,7 @@ set_target_properties(appVelixHost PROPERTIES
 )
 
 target_link_libraries(appVelixHost
-    PRIVATE Qt6::Widgets
+    PRIVATE Qt6::Widgets Qt6::SerialPort
 )
 
 include(GNUInstallDirs)
