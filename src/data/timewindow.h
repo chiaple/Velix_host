@@ -35,6 +35,10 @@ public:
     // 暂停时翻看历史：正数往更早的数据翻，负数往更新的数据翻。没暂停时不起作用
     void scrollBy(qint64 frames);
 
+    // 时间轴滑块用：最多能往回翻多少帧(窗口左边碰到最老的数据)，以及直接跳到往回第几帧
+    qint64 maxScrollBack() const;
+    void setScrollBack(qint64 frames);
+
     Range currentRange() const;
 
 signals:

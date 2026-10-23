@@ -333,6 +333,18 @@ void TestStreamDecoder::timeWindowZoomAndScroll()
     window.setPaused(false);  // 继续：回到最新
     QCOMPARE(window.currentRange().firstFrameNumber, 60);
     QCOMPARE(window.currentRange().scrolledBack, 0);
+
+    // 时间轴滑块：直接跳到某个位置
+    QCOMPARE(window.maxScrollBack(), 60);  // 80 帧数据、窗口 20 帧，最多往回 60 帧
+    window.setScrollBack(30);              // 没暂停，跳不了
+    QCOMPARE(window.currentRange().scrolledBack, 0);
+    window.setPaused(true);
+    window.setScrollBack(30);
+    QCOMPARE(window.currentRange().firstFrameNumber, 30);
+    window.setScrollBack(999);             // 超出：停在最老的数据
+    QCOMPARE(window.currentRange().firstFrameNumber, 0);
+    window.setScrollBack(-5);              // 负数：停在最新
+    QCOMPARE(window.currentRange().firstFrameNumber, 60);
 }
 
 // 测试数据源生成的字节流，交给解码器后应该干干净净地分成通道描述、波形帧、文字
