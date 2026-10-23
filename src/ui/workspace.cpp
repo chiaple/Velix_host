@@ -22,6 +22,7 @@
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
 #include "ui/tilecanvas.h"
+#include "ui/timelinebar.h"
 #include "ui/valuetile.h"
 #include "ui/waveformtile.h"
 #include "ui/waveformview.h"
@@ -81,9 +82,13 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
 
     auto *pause = new QPushButton(tr("暂停"), this);
     pause->setCheckable(true);  // 按一下按下去，再按一下弹起来
-    connect(pause, &QPushButton::toggled, this, [this, pause](bool paused) {
-        m_window->setPaused(paused);
-        pause->setText(paused ? tr("继续") : tr("暂停"));
+    connect(pause, &QPushButton::toggled, this, [this](bool paused) { m_window->setPaused(paused); });
+
+    // 暂停不只这个按钮能触发(拖时间轴也会自动暂停)，所以按钮的样子跟着时间窗口的状态走
+    connect(m_window, &TimeWindow::changed, pause, [this, pause] {
+        const QSignalBlocker blocker(pause);  // 只改样子，不要再触发 toggled
+        pause->setChecked(m_window->isPaused());
+        pause->setText(m_window->isPaused() ? tr("继续") : tr("暂停"));
     });
 
     auto *clear = new QPushButton(tr("清空"), this);
@@ -117,6 +122,7 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     layout->setSpacing(6);
     layout->addLayout(header);
     layout->addWidget(m_pages, 1);
+    layout->addWidget(new TimelineBar(store, m_window, this));  // 底部时间轴，所有页面共用
 }
 
 // ---------- 页面 ----------

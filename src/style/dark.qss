@@ -402,6 +402,35 @@ QTabBar::close-button:hover {
     background: rgba(229, 72, 77, 0.2);
 }
 
+/* ---------- 时间轴滑块 ---------- */
+
+/* 比普通滚动条粗一些、有底色，一眼能看出是可以拖的时间轴 */
+QScrollBar#timeline:horizontal {
+    background: #1f2125;
+    border: 1px solid #2a2d32;
+    border-radius: 7px;
+    height: 14px;
+}
+
+QScrollBar#timeline::handle:horizontal {
+    background: #3b82f6;
+    border-radius: 5px;
+    margin: 2px;
+    min-width: 24px;
+}
+
+QScrollBar#timeline::handle:horizontal:hover {
+    background: #4b8ef7;
+}
+
+QScrollBar#timeline::handle:horizontal:disabled {
+    background: #2f3338;
+}
+
+QLabel[role="timelineLabel"] {
+    color: #8a9099;
+}
+
 /* ---------- 表格(通道列表) ---------- */
 
 QTableView {
