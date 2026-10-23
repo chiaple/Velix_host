@@ -4,11 +4,15 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QSerialPortInfo>
+#include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
 
+#include "consolepanel.h"
+#include "controlpanel.h"
 #include "seriallink.h"
+#include "statuspanel.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -18,12 +22,8 @@ MainWindow::MainWindow(QWidget *parent)
     resize(1000, 640);
 
     setupToolBar();
+    setupCentralArea();
     setupStatusBar();
-
-    // 控件创建时指定父对象(this)，父对象销毁时会自动 delete 它，不用手动释放
-    auto *placeholder = new QLabel(tr("波形区（还没做）"), this);
-    placeholder->setAlignment(Qt::AlignCenter);
-    setCentralWidget(placeholder);
 
     // 信号与槽：左边的对象发出信号时，自动调用右边的函数
     connect(m_refreshButton, &QPushButton::clicked, this, &MainWindow::refreshPorts);
@@ -72,6 +72,42 @@ void MainWindow::setupToolBar()
     bar->addWidget(new QLabel(tr("波特率 "), bar));
     bar->addWidget(m_baudBox);
     bar->addWidget(m_connectButton);
+}
+
+// 布局：
+//   ┌──────────┬────────────────────┬──────────┐
+//   │          │       波形区        │          │
+//   │ 控制面板  ├────────────────────┤ 状态面板  │
+//   │          │       命令行        │          │
+//   └──────────┴────────────────────┴──────────┘
+// 用 QSplitter 分隔，中间的分隔条可以用鼠标拖动调整大小
+void MainWindow::setupCentralArea()
+{
+    // 控件创建时指定父对象，父对象销毁时会自动 delete 它，不用手动释放
+    auto *waveform = new QLabel(tr("波形区（还没做）"), this);
+    waveform->setAlignment(Qt::AlignCenter);
+    waveform->setFrameShape(QFrame::StyledPanel);
+
+    auto *middle = new QSplitter(Qt::Vertical, this);
+    middle->addWidget(waveform);
+    middle->addWidget(new ConsolePanel(middle));
+    middle->setSizes({430, 150});     // 初始高度，像素
+    middle->setStretchFactor(0, 1);   // 之后窗口变高时，多出来的高度只给波形区
+
+    auto *controls = new ControlPanel(this);
+    controls->setMinimumWidth(260);
+
+    auto *status = new StatusPanel(this);
+    status->setMinimumWidth(220);
+
+    auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->addWidget(controls);
+    splitter->addWidget(middle);
+    splitter->addWidget(status);
+    splitter->setStretchFactor(1, 1);  // 窗口变宽时，多出来的宽度只给中间
+    splitter->setChildrenCollapsible(false);
+
+    setCentralWidget(splitter);
 }
 
 void MainWindow::setupStatusBar()

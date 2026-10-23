@@ -15,6 +15,12 @@ qt_add_executable(appVelixHost
     src/mainwindow.cpp
     src/seriallink.h
     src/seriallink.cpp
+    src/controlpanel.h
+    src/controlpanel.cpp
+    src/consolepanel.h
+    src/consolepanel.cpp
+    src/statuspanel.h
+    src/statuspanel.cpp
 )
 
 # 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读

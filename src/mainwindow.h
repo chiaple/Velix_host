@@ -19,6 +19,7 @@ public:
 
 private:
     void setupToolBar();
+    void setupCentralArea();
     void setupStatusBar();
 
     void refreshPorts();
