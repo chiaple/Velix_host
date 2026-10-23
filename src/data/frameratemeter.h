@@ -1,0 +1,41 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QList>
+#include <QObject>
+
+class ChannelStore;
+
+// 实测帧率：看最近几秒一共收到多少帧，算出平均每秒多少帧。频谱的横轴(Hz)靠它换算。
+//
+// 只用长时间的平均值，不看每一帧是什么时候到的：USB 转串口是攒一包发一包，
+// 单看一帧的到达时刻会抖好几毫秒；但 5 秒平均下来，抖动摊得很小
+// (比如 1250 帧/秒，5 秒差一包十几帧，误差 0.3%)。
+// 设备丢帧也不影响频谱的频率：这里数的是实际收到的帧，跟频谱用的数据是同一批
+class FrameRateMeter : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit FrameRateMeter(ChannelStore *store, QObject *parent = nullptr);
+
+    // 每秒多少帧，还没测出来是 0。数据停了保持最后测到的值，暂停后看频谱也有数
+    double rate() const { return m_rate; }
+
+    // 记一笔"到第 ms 毫秒时一共收到 totalFrames 帧"。
+    // 内部定时器每 200 ms 调一次；单元测试直接调它，自己编时间，不用真等
+    void addSample(qint64 ms, qint64 totalFrames);
+
+private:
+    struct Sample
+    {
+        qint64 ms;
+        qint64 frames;
+    };
+
+    ChannelStore *m_store;
+    QElapsedTimer m_clock;
+    QList<Sample> m_history;  // 最近几秒里帧数有变化的时刻
+    qint64 m_lastFrames = 0;
+    double m_rate = 0.0;
+};

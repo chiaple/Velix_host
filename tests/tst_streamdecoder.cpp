@@ -11,6 +11,7 @@
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/frameratemeter.h"
 #include "data/gridplacement.h"
 #include "data/ringbuffer.h"
 #include "data/timewindow.h"
@@ -60,6 +61,7 @@ private slots:
     void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
+    void frameRateMeterAverages();
 
     void spectrumFindsSinePeaks();
     void spectrumHandlesEdgeCases();
@@ -410,6 +412,39 @@ void TestStreamDecoder::gridPlacementFindsFreeSpots()
 
     QCOMPARE(bottomRow({}), 0);
     QCOMPARE(bottomRow(occupied), 8);
+}
+
+void TestStreamDecoder::frameRateMeterAverages()
+{
+    ChannelStore store;
+    FrameRateMeter meter(&store);  // 自带的定时器要有事件循环才会跑，测试里不会打扰
+    QCOMPARE(meter.rate(), 0.0);
+
+    // 1250 帧/秒，但 USB 每 16 ms 才到一包，每 200 ms 看一次：5 秒平均下来误差很小
+    qint64 ms = 0;
+    qint64 total = 0;
+    for (; ms <= 6000; ms += 200) {
+        total = (ms / 16 * 16) * 1250 / 1000;
+        meter.addSample(ms, total);
+    }
+    QVERIFY2(std::abs(meter.rate() - 1250.0) < 1250.0 * 0.005, qPrintable(QString::number(meter.rate())));
+
+    // 停了 3 秒：保持最后测到的值
+    const double before = meter.rate();
+    for (; ms <= 9000; ms += 200)
+        meter.addSample(ms, total);
+    QCOMPARE(meter.rate(), before);
+
+    // 又来了，变成 500 帧/秒：停的那段不算进去，0.6 秒后就是新的帧率
+    const qint64 resumedAt = 9000;
+    const qint64 base = total;
+    for (; ms <= 9800; ms += 200)
+        meter.addSample(ms, base + (ms - resumedAt) * 500 / 1000);
+    QVERIFY2(std::abs(meter.rate() - 500.0) < 1.0, qPrintable(QString::number(meter.rate())));
+
+    // 数据清空了：重新测
+    meter.addSample(ms, 0);
+    QCOMPARE(meter.rate(), 0.0);
 }
 
 // 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度

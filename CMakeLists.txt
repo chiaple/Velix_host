@@ -34,6 +34,8 @@ qt_add_library(velixcore STATIC
     src/data/channelstore.cpp
     src/data/timewindow.h
     src/data/timewindow.cpp
+    src/data/frameratemeter.h
+    src/data/frameratemeter.cpp
     src/data/gridplacement.h
     src/data/gridplacement.cpp
     src/analysis/spectrum.h
