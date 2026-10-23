@@ -12,8 +12,8 @@ namespace {
 constexpr int kTimerIntervalMs = 20;
 constexpr double kTwoPi = 6.283185307179586;
 
-// 通道名和单位，跟 generate() 里生成的 6 路信号一一对应。量程故意不一样，方便试多个波形图
-const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV]\r\n";
+// 通道名和单位，跟 generate() 里生成的 7 路信号一一对应。量程故意不一样，方便试多个波形图
+const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A]\r\n";
 
 // 小数部分：frac(2.7) = 0.7，用来做周期信号
 double frac(double x)
@@ -101,6 +101,9 @@ void SimulatedSource::generate()
             float(4.0 * std::abs(frac(0.25 * t) - 0.5) - 1.0),         // 三角波，0.25 Hz，-1 ~ 1
             float(100.0 * frac(0.2 * t)),                              // 锯齿波，0.2 Hz，0 ~ 100
             float(500.0 + 100.0 * std::sin(kTwoPi * 0.1 * t) + noise), // 慢变化加噪声
+            // 像电机相电流：50 Hz 基波加 5 次、7 次谐波，打开频谱能看到 50 / 250 / 350 Hz 三根峰
+            float(std::sin(kTwoPi * 50.0 * t) + 0.15 * std::sin(kTwoPi * 250.0 * t)
+                  + 0.08 * std::sin(kTwoPi * 350.0 * t)),
         };
         appendJustFloat(bytes, values, int(std::size(values)));
     }

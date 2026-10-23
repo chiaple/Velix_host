@@ -111,7 +111,7 @@ void MainWindow::setupToolBar()
     // 不接硬件也能试：自己生成演示数据，走跟串口一样的流程
     m_simulateButton = new QPushButton(tr("测试数据"), bar);
     m_simulateButton->setCheckable(true);
-    m_simulateButton->setToolTip(tr("不接硬件，生成 6 路演示波形和几行文字，用来试用和检查上位机"));
+    m_simulateButton->setToolTip(tr("不接硬件，生成 7 路演示波形和几行文字，用来试用和检查上位机"));
 
     bar->addWidget(logo);
     bar->addWidget(brand);

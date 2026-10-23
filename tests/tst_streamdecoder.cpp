@@ -371,10 +371,10 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
     QTest::qWait(200);  // 让事件循环跑 200 ms，定时器才会触发
 
     QCOMPARE(infoSpy.size(), 1);
-    QCOMPARE(infoSpy[0][0].value<QList<ChannelMeta>>().size(), 6);
+    QCOMPARE(infoSpy[0][0].value<QList<ChannelMeta>>().size(), 7);
     const auto frames = collectFrames(frameSpy);
     QVERIFY(frames.size() > 100);  // 每秒 1000 帧，200 ms 应该有 200 帧左右
-    QCOMPARE(frames.first().size(), 6);
+    QCOMPARE(frames.first().size(), 7);
     QCOMPARE(decoder.stats().unknownBytes, 0);
 
     source.write("PING\r\n");  // 发命令，下一批数据里回显
