@@ -5,9 +5,36 @@ project(VelixHost VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets SerialPort Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets SerialPort Svg Test)
 
 qt_standard_project_setup(REQUIRES 6.10)
+
+# ---------- 核心库：通信、协议解析、数据中心 ----------
+# 不含任何界面代码，界面程序和单元测试都链接它
+qt_add_library(velixcore STATIC
+    src/comm/datasource.h
+    src/comm/serialsource.h
+    src/comm/serialsource.cpp
+    src/comm/protocolparser.h
+    src/comm/justfloatparser.h
+    src/comm/justfloatparser.cpp
+    src/comm/textlineparser.h
+    src/comm/textlineparser.cpp
+    src/comm/streamdecoder.h
+    src/comm/streamdecoder.cpp
+    src/data/ringbuffer.h
+    src/data/channelstore.h
+    src/data/channelstore.cpp
+)
+
+# PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
+target_include_directories(velixcore PUBLIC src)
+target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::SerialPort)
+
+# MSVC 按 UTF-8 读源文件
+if(MSVC)
+    target_compile_options(velixcore PRIVATE /utf-8)
+endif()
 
 qt_add_executable(appVelixHost
     src/main.cpp
@@ -77,3 +104,11 @@ install(TARGETS appVelixHost
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+
+# ---------- 单元测试 ----------
+# 构建后在构建目录里运行 ctest，或者直接运行 tst_streamdecoder
+enable_testing()
+
+qt_add_executable(tst_streamdecoder tests/tst_streamdecoder.cpp)
+target_link_libraries(tst_streamdecoder PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_streamdecoder COMMAND tst_streamdecoder)

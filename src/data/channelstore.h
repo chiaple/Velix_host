@@ -1,0 +1,57 @@
+#pragma once
+
+#include <QColor>
+#include <QObject>
+#include <QString>
+
+#include <vector>
+
+#include "comm/protocolparser.h"
+#include "data/ringbuffer.h"
+
+// 通道数据中心：所有通道的名称、单位、颜色、是否显示，以及每个通道最近的数据。
+// 波形、通道列表，以及以后的数值、仪表盘等控件，都从这里读数据。
+//
+// 所有通道的缓冲区始终一样长：一帧数据给每个通道各存一个值，
+// 这一帧没带到的通道存 NaN(画波形时跳过)，这样同一个下标在各通道里就是同一时刻
+class ChannelStore : public QObject
+{
+    Q_OBJECT
+
+public:
+    static constexpr int kMaxChannels = 64;
+
+    struct Channel
+    {
+        QString name;
+        QString unit;
+        QColor color;
+        bool visible = true;
+        RingBuffer<float> samples;
+    };
+
+    explicit ChannelStore(qsizetype capacity = 200000, QObject *parent = nullptr);
+
+    int count() const { return int(m_channels.size()); }
+    const Channel &channel(int index) const { return m_channels[size_t(index)]; }
+
+    // 缓冲区里现有多少帧(不超过容量)
+    qsizetype bufferedFrames() const;
+    // 从开始到现在一共收到多少帧，波形横轴的编号用它
+    qint64 totalFrames() const { return m_totalFrames; }
+
+    void appendFrames(const QList<QList<float>> &frames);
+    void applyMeta(const QList<ChannelMeta> &meta);
+    void setVisible(int index, bool visible);
+    void clear();
+
+signals:
+    void channelsChanged();  // 通道数量、名称、单位、颜色、可见性变了
+
+private:
+    void ensureChannels(int count);
+
+    std::vector<Channel> m_channels;
+    qsizetype m_capacity;
+    qint64 m_totalFrames = 0;
+};

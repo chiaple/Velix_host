@@ -1,0 +1,257 @@
+// 混合流分离和通道数据中心的单元测试。
+// 运行：构建后执行 ctest，或者直接运行 tst_streamdecoder 这个程序
+#include <QSignalSpy>
+#include <QTest>
+
+#include <cmath>
+#include <cstring>
+
+#include "comm/streamdecoder.h"
+#include "data/channelstore.h"
+#include "data/ringbuffer.h"
+
+namespace {
+
+// 按 JustFloat 格式打包一帧：N 个小端 float + 00 00 80 7F
+QByteArray justFloat(const QList<float> &values)
+{
+    QByteArray bytes(values.size() * 4, Qt::Uninitialized);
+    std::memcpy(bytes.data(), values.constData(), size_t(bytes.size()));
+    bytes.append("\x00\x00\x80\x7f", 4);
+    return bytes;
+}
+
+// 把 framesDecoded 信号收到的所有帧拼成一个列表
+QList<QList<float>> collectFrames(const QSignalSpy &spy)
+{
+    QList<QList<float>> all;
+    for (const QList<QVariant> &args : spy)
+        all += args.at(0).value<QList<QList<float>>>();
+    return all;
+}
+
+} // namespace
+
+class TestStreamDecoder : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    // 每个以 private slot 声明的函数都是一个测试用例，QTest 会逐个调用
+    void justFloatDetectsChannelCount();
+    void justFloatLocksAfterRepeats();
+    void textBetweenFrames();
+    void textWithFrameAlignedLength();
+    void fireWaterLines();
+    void channelInfoLine();
+    void bytesSplitAcrossFeeds();
+    void garbageIsSkipped();
+    void channelCountChangeRelocks();
+    void justFloatOnlyIgnoresText();
+
+    void ringBufferWrapsAround();
+    void storeAlignsChannels();
+};
+
+void TestStreamDecoder::justFloatDetectsChannelCount()
+{
+    StreamDecoder decoder;
+    QSignalSpy spy(&decoder, &StreamDecoder::framesDecoded);
+
+    decoder.feed(justFloat({1.0f, 2.0f, 3.0f}) + justFloat({4.0f, 5.0f, 6.0f}));
+
+    const auto frames = collectFrames(spy);
+    QCOMPARE(frames.size(), 2);
+    QCOMPARE(frames[0], (QList<float>{1.0f, 2.0f, 3.0f}));
+    QCOMPARE(frames[1], (QList<float>{4.0f, 5.0f, 6.0f}));
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+}
+
+void TestStreamDecoder::justFloatLocksAfterRepeats()
+{
+    StreamDecoder decoder;
+    decoder.feed(justFloat({1, 2}) + justFloat({3, 4}));
+    QCOMPARE(decoder.lockedChannels(), 0);  // 才出现 2 次，还没锁定
+    decoder.feed(justFloat({5, 6}));
+    QCOMPARE(decoder.lockedChannels(), 2);
+}
+
+// Velix 固件的情况：文字回复夹在波形帧中间
+void TestStreamDecoder::textBetweenFrames()
+{
+    StreamDecoder decoder;
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+
+    QByteArray stream;
+    for (int i = 0; i < 5; ++i)
+        stream += justFloat({float(i), 0.5f, -1.0f});
+    stream += "IDENT Rs=0.123 Ls=45uH ok\r\n";
+    for (int i = 0; i < 5; ++i)
+        stream += justFloat({float(i), 0.5f, -1.0f});
+    decoder.feed(stream);
+
+    QCOMPARE(collectFrames(frameSpy).size(), 10);
+    QCOMPARE(textSpy.size(), 1);
+    QCOMPARE(textSpy[0][0].toString(), QStringLiteral("IDENT Rs=0.123 Ls=45uH ok"));
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+}
+
+// 文字长度刚好是 4 的倍数时，"文字 + 后面一帧"整体看起来也像一个 JustFloat 帧，
+// 必须靠"选最短的"规则把文字先切出来
+void TestStreamDecoder::textWithFrameAlignedLength()
+{
+    StreamDecoder decoder;
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+
+    decoder.feed(QByteArray("ok\r\n") + justFloat({1, 2, 3}));
+
+    QCOMPARE(textSpy.size(), 1);
+    QCOMPARE(textSpy[0][0].toString(), QStringLiteral("ok"));
+    const auto frames = collectFrames(frameSpy);
+    QCOMPARE(frames.size(), 1);
+    QCOMPARE(frames[0], (QList<float>{1, 2, 3}));
+}
+
+void TestStreamDecoder::fireWaterLines()
+{
+    StreamDecoder decoder;
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+
+    decoder.feed("1.5,2,-3\n"
+                 "data: 4, 5\r\n"
+                 "LDQ START\r\n");
+
+    const auto frames = collectFrames(frameSpy);
+    QCOMPARE(frames.size(), 2);
+    QCOMPARE(frames[0], (QList<float>{1.5f, 2.0f, -3.0f}));
+    QCOMPARE(frames[1], (QList<float>{4.0f, 5.0f}));
+    QCOMPARE(textSpy.size(), 1);
+    QCOMPARE(textSpy[0][0].toString(), QStringLiteral("LDQ START"));
+}
+
+void TestStreamDecoder::channelInfoLine()
+{
+    StreamDecoder decoder;
+    QSignalSpy spy(&decoder, &StreamDecoder::channelInfoReceived);
+
+    decoder.feed("#CH Ia[A], Speed[rpm], Mode\r\n");
+
+    QCOMPARE(spy.size(), 1);
+    const auto channels = spy[0][0].value<QList<ChannelMeta>>();
+    QCOMPARE(channels.size(), 3);
+    QCOMPARE(channels[0].name, QStringLiteral("Ia"));
+    QCOMPARE(channels[0].unit, QStringLiteral("A"));
+    QCOMPARE(channels[1].name, QStringLiteral("Speed"));
+    QCOMPARE(channels[1].unit, QStringLiteral("rpm"));
+    QCOMPARE(channels[2].name, QStringLiteral("Mode"));
+    QVERIFY(channels[2].unit.isEmpty());
+}
+
+// 串口一次到达的字节数是随机的，一帧可能被拆成好几批
+void TestStreamDecoder::bytesSplitAcrossFeeds()
+{
+    QByteArray stream;
+    for (int i = 0; i < 4; ++i)
+        stream += justFloat({float(i), 2.0f});
+    stream += "hello\r\n";
+    stream += justFloat({9.0f, 8.0f});
+
+    StreamDecoder decoder;
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+    for (char byte : stream)
+        decoder.feed(QByteArrayView(&byte, 1));  // 最坏情况：一个字节一个字节地来
+
+    const auto frames = collectFrames(frameSpy);
+    QCOMPARE(frames.size(), 5);
+    QCOMPARE(frames.last(), (QList<float>{9.0f, 8.0f}));
+    QCOMPARE(textSpy.size(), 1);
+    QCOMPARE(textSpy[0][0].toString(), QStringLiteral("hello"));
+}
+
+// 刚连上时经常从一帧的中间开始收，前面是半截数据
+void TestStreamDecoder::garbageIsSkipped()
+{
+    StreamDecoder decoder;
+    QSignalSpy spy(&decoder, &StreamDecoder::framesDecoded);
+
+    QByteArray stream("\x01\x02\x03", 3);
+    for (int i = 0; i < 4; ++i)
+        stream += justFloat({1, 2, 3});
+    decoder.feed(stream);
+
+    // 开头 3 个字节跳过，4 帧一帧不丢
+    const auto frames = collectFrames(spy);
+    QCOMPARE(frames.size(), 4);
+    QCOMPARE(frames.first(), (QList<float>{1, 2, 3}));
+    QCOMPARE(decoder.stats().unknownBytes, 3);
+}
+
+void TestStreamDecoder::channelCountChangeRelocks()
+{
+    StreamDecoder decoder;
+    QByteArray stream;
+    for (int i = 0; i < 3; ++i)
+        stream += justFloat({1, 2, 3});
+    decoder.feed(stream);
+    QCOMPARE(decoder.lockedChannels(), 3);
+
+    stream.clear();
+    for (int i = 0; i < 3; ++i)
+        stream += justFloat({1, 2, 3, 4, 5});
+    decoder.feed(stream);
+    QCOMPARE(decoder.lockedChannels(), 5);
+}
+
+void TestStreamDecoder::justFloatOnlyIgnoresText()
+{
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+
+    decoder.feed(QByteArray("abc\n") + justFloat({1, 2}) + justFloat({1, 2}) + justFloat({1, 2}));
+
+    // 只认 JustFloat 时不会有文字输出。"abc\n" 正好 4 个字节，会被当成第一帧里的一个 float，
+    // 这是 JustFloat 协议本身没有帧头造成的，自动模式下有文字行解析器先把它认出来
+    QCOMPARE(textSpy.size(), 0);
+    QCOMPARE(decoder.stats().frames, 3);
+}
+
+void TestStreamDecoder::ringBufferWrapsAround()
+{
+    RingBuffer<int> buffer(3);
+    for (int i = 1; i <= 5; ++i)
+        buffer.push(i);  // 容量 3，最后留下 3 4 5
+
+    QCOMPARE(buffer.size(), 3);
+    QCOMPARE(buffer.at(0), 3);
+    QCOMPARE(buffer.last(), 5);
+
+    QList<int> seen;
+    buffer.forEach(0, 3, [&seen](int value) { seen.append(value); });
+    QCOMPARE(seen, (QList<int>{3, 4, 5}));
+}
+
+void TestStreamDecoder::storeAlignsChannels()
+{
+    ChannelStore store(100);
+    store.appendFrames({{1.0f}, {2.0f}});  // 先来两帧单通道
+    store.appendFrames({{3.0f, 30.0f}});   // 再来一帧双通道
+
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.bufferedFrames(), 3);
+    QCOMPARE(store.channel(1).samples.size(), 3);  // 新通道前面补了 NaN
+    QVERIFY(std::isnan(store.channel(1).samples.at(0)));
+    QCOMPARE(store.channel(1).samples.last(), 30.0f);
+    QCOMPARE(store.channel(1).name, QStringLiteral("CH1"));
+
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
+    QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+}
+
+QTEST_GUILESS_MAIN(TestStreamDecoder)
+#include "tst_streamdecoder.moc"

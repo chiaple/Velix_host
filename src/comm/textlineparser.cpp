@@ -1,0 +1,90 @@
+#include "comm/textlineparser.h"
+
+#include <QStringList>
+
+#include "comm/justfloatparser.h"
+
+namespace {
+
+// 能出现在文字行里的字节：可打印 ASCII、Tab、\r，以及 UTF-8 中文这类多字节字符(>= 0x80)。
+// 二进制数据里几乎总会有 0x00 这类控制字节，靠这一点和文字区分开
+bool isTextByte(uchar c)
+{
+    return c == '\t' || c == '\r' || (c >= 0x20 && c != 0x7f);
+}
+
+// "#CH " 后面的部分："Ia[A], Ib[A], Speed[rpm]"，方括号里是单位，可以省略
+QList<ChannelMeta> parseChannelInfo(const QString &spec)
+{
+    QList<ChannelMeta> channels;
+    const QStringList items = spec.split(QLatin1Char(','));
+    for (const QString &raw : items) {
+        const QString item = raw.trimmed();
+        ChannelMeta meta;
+        const qsizetype open = item.indexOf(QLatin1Char('['));
+        if (open >= 0 && item.endsWith(QLatin1Char(']'))) {
+            meta.name = item.left(open).trimmed();
+            meta.unit = item.mid(open + 1, item.size() - open - 2).trimmed();
+        } else {
+            meta.name = item;
+        }
+        channels.append(meta);
+    }
+    return channels;
+}
+
+// FireWater："1.5,2,3" 或 "前缀:1.5,2,3"，逗号分开的每一项都必须是数字
+bool parseFireWater(const QString &line, QList<float> &values)
+{
+    const qsizetype colon = line.indexOf(QLatin1Char(':'));
+    const QString payload = colon >= 0 ? line.mid(colon + 1) : line;
+    const QStringList items = payload.split(QLatin1Char(','));
+    if (items.size() > JustFloatParser::kMaxChannels)
+        return false;
+
+    values.clear();
+    for (const QString &item : items) {
+        bool ok = false;
+        const float value = item.trimmed().toFloat(&ok);
+        if (!ok)
+            return false;
+        values.append(value);
+    }
+    return true;
+}
+
+} // namespace
+
+Match TextLineParser::probe(QByteArrayView data) const
+{
+    const qsizetype limit = qMin<qsizetype>(data.size(), kMaxLineLength);
+    for (qsizetype i = 0; i < limit; ++i) {
+        const auto c = uchar(data[i]);
+        if (c == '\n')
+            return {Match::Weak, i + 1};
+        if (!isTextByte(c))
+            return {};
+    }
+
+    // 还没看到换行：行可能还没收完；超过最大长度就不认为是文字了
+    if (data.size() < kMaxLineLength)
+        return {Match::NeedMore, 0};
+    return {};
+}
+
+Message TextLineParser::take(QByteArrayView data, qsizetype length)
+{
+    const QString line = QString::fromUtf8(data.first(length)).trimmed();  // 去掉结尾的 \r\n
+
+    Message message;
+    if (line.startsWith(QLatin1String("#CH "))) {
+        message.kind = Message::Kind::ChannelInfo;
+        message.channels = parseChannelInfo(line.mid(4));
+    } else if (!line.isEmpty() && parseFireWater(line, message.values)) {
+        message.kind = Message::Kind::Frame;
+    } else {
+        message.kind = Message::Kind::Text;
+        message.text = line;
+    }
+    return message;
+}

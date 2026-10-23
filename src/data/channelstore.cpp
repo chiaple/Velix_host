@@ -1,0 +1,87 @@
+#include "data/channelstore.h"
+
+#include <limits>
+
+namespace {
+
+// 通道颜色，按顺序循环使用。在深色背景上都看得清，相邻两个颜色差别明显
+constexpr QRgb kPalette[] = {
+    0x3b82f6, 0xf97316, 0x22c55e, 0xeab308, 0xa855f7, 0x06b6d4,
+    0xef4444, 0xec4899, 0x84cc16, 0x14b8a6, 0xf59e0b, 0x8b5cf6,
+};
+constexpr int kPaletteSize = int(sizeof(kPalette) / sizeof(kPalette[0]));
+
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+} // namespace
+
+ChannelStore::ChannelStore(qsizetype capacity, QObject *parent)
+    : QObject(parent)
+    , m_capacity(capacity)
+{
+}
+
+qsizetype ChannelStore::bufferedFrames() const
+{
+    return m_channels.empty() ? 0 : m_channels.front().samples.size();
+}
+
+void ChannelStore::appendFrames(const QList<QList<float>> &frames)
+{
+    for (const QList<float> &frame : frames) {
+        ensureChannels(int(qMin<qsizetype>(frame.size(), kMaxChannels)));
+
+        for (int i = 0; i < count(); ++i)
+            m_channels[size_t(i)].samples.push(i < frame.size() ? frame[i] : kNaN);
+        ++m_totalFrames;
+    }
+}
+
+void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
+{
+    ensureChannels(int(qMin<qsizetype>(meta.size(), kMaxChannels)));
+
+    for (int i = 0; i < count() && i < meta.size(); ++i) {
+        Channel &channel = m_channels[size_t(i)];
+        if (!meta[i].name.isEmpty())
+            channel.name = meta[i].name;
+        channel.unit = meta[i].unit;
+    }
+    emit channelsChanged();
+}
+
+void ChannelStore::setVisible(int index, bool visible)
+{
+    if (index < 0 || index >= count() || m_channels[size_t(index)].visible == visible)
+        return;
+    m_channels[size_t(index)].visible = visible;
+    emit channelsChanged();
+}
+
+// 清空数据，保留通道的名称、颜色、可见性
+void ChannelStore::clear()
+{
+    for (Channel &channel : m_channels)
+        channel.samples.clear();
+    m_totalFrames = 0;
+    emit channelsChanged();
+}
+
+void ChannelStore::ensureChannels(int wanted)
+{
+    if (wanted <= count())
+        return;
+
+    // 新通道先补上 NaN，跟老通道的缓冲区一样长，下标才对得上
+    const qsizetype backlog = bufferedFrames();
+    while (count() < wanted) {
+        Channel channel;
+        channel.name = QStringLiteral("CH%1").arg(count());
+        channel.color = QColor(kPalette[count() % kPaletteSize]);
+        channel.samples.setCapacity(m_capacity);
+        for (qsizetype i = 0; i < backlog; ++i)
+            channel.samples.push(kNaN);
+        m_channels.push_back(std::move(channel));
+    }
+    emit channelsChanged();
+}

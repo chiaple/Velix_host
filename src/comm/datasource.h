@@ -1,0 +1,29 @@
+#pragma once
+
+#include <QObject>
+
+// 数据源接口：串口、TCP、UDP、CAN 都是"一条能收发字节的通道"。
+// 上层(协议解析、界面)只认这个接口，不关心字节具体从哪来。
+//
+// 这是一个抽象类：带 "= 0" 的是纯虚函数，基类不实现，每个子类必须自己实现。
+// 怎么打开各不相同(串口要端口和波特率，TCP 要地址和端口)，所以 open 不放在接口里，由子类各自提供
+class DataSource : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;  // 直接沿用 QObject 的构造函数
+
+    virtual void close() = 0;
+    virtual bool isOpen() const = 0;
+    virtual qint64 write(const QByteArray &data) = 0;
+
+    // 给人看的描述，比如 "cu.usbserial-110 @ 2000000"
+    virtual QString description() const = 0;
+
+signals:
+    void opened();
+    void closed();
+    void errorOccurred(const QString &message);
+    void bytesReceived(const QByteArray &data);
+};
