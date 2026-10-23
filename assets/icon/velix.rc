@@ -1,0 +1,2 @@
+// Windows 程序图标：exe 文件、任务栏、Alt+Tab 里显示的图标
+IDI_ICON1 ICON "velix.ico"

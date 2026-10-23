@@ -35,6 +35,27 @@ qt_add_resources(appVelixHost "theme"
         src/style/chevron-up.svg
 )
 
+# 窗口里用的图标(窗口标题栏、工具栏左上角的标志)，代码里用 ":/icon/velix.svg" 读取
+qt_add_resources(appVelixHost "icon"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/icon/velix.svg
+        assets/icon/velix-mark.svg
+)
+
+# 应用程序图标(Dock、Finder、任务栏)，由操作系统读取，不走 Qt 的资源系统，
+# 图标文件由 assets/icon/gen_icons.py 生成
+if(APPLE)
+    set(app_icon "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/velix.icns")
+    # 打包时把 icns 复制到 VelixHost.app/Contents/Resources/ 里
+    set_source_files_properties(${app_icon} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    target_sources(appVelixHost PRIVATE ${app_icon})
+    set_target_properties(appVelixHost PROPERTIES MACOSX_BUNDLE_ICON_FILE velix.icns)
+elseif(WIN32)
+    target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
+endif()
+
 # 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
 if(MSVC)
     target_compile_options(appVelixHost PRIVATE /utf-8)
