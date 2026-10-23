@@ -304,6 +304,12 @@ QToolButton:hover {
     color: #e6e8eb;
 }
 
+/* 按下状态的开关(波形图的「频域」)：跟工具栏的开关按钮一样是蓝底 */
+QToolButton:checked {
+    background: #26354f;
+    color: #e6e8eb;
+}
+
 QToolButton::menu-indicator {
     image: url(:/style/chevron-down.svg);
     width: 8px;
@@ -460,6 +466,12 @@ QHeaderView::section {
 
 QSplitter::handle {
     background: transparent;
+}
+
+/* 控件里(波形和频谱之间)的分隔条：鼠标放上去显出来，提示可以拖 */
+QFrame[role="tile"] QSplitter::handle:hover {
+    background: #2f3338;
+    border-radius: 2px;
 }
 
 QScrollBar:vertical {

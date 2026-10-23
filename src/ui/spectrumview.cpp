@@ -1,0 +1,505 @@
+#include "ui/spectrumview.h"
+
+#include <QFontDatabase>
+#include <QFontMetrics>
+#include <QLocale>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QTimer>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+
+#include "data/channelstore.h"
+#include "data/frameratemeter.h"
+#include "data/timewindow.h"
+#include "ui/plotstyle.h"
+
+using namespace PlotStyle;
+
+namespace {
+
+constexpr int kRefreshIntervalMs = 100;     // 频谱每秒更新 10 次就够看了，FFT 比画波形费劲
+constexpr qsizetype kMaxPoints = 65536;     // 一次 FFT 最多用多少个点，再多就只算最近的这么多
+constexpr int kMaxLegendLines = 6;          // 左上角最多列几个通道的峰值
+constexpr double kDecibelRange = 100.0;     // dB 模式纵轴显示多大的范围
+constexpr double kMinAmplitude = 1e-12;     // dB 模式里 0 换算成这个，免得 log(0)
+
+const QColor kLegendBackground(0x14, 0x15, 0x18, 210);  // 半透明，曲线从图例下面透出来
+const QColor kLegendText(0xe6, 0xe8, 0xeb);
+
+// 频率显示几位小数：分辨率越细，小数越多
+int frequencyDecimals(double resolutionHz)
+{
+    if (!(resolutionHz > 0.0))
+        return 1;
+    return qBound(0, int(std::ceil(-std::log10(resolutionHz))) + 1, 4);
+}
+
+} // namespace
+
+SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMeter *meter, QWidget *parent)
+    : QWidget(parent)
+    , m_store(store)
+    , m_window(window)
+    , m_meter(meter)
+{
+    setMinimumSize(200, 80);
+    setMouseTracking(true);  // 不按鼠标键移动也收到 mouseMoveEvent，悬停读数要用
+    setToolTip(tr("频谱：上面波形图正在显示的那一段数据\n"
+                  "滚轮：缩放频率轴；左右拖动：平移；双击：显示全部频率\n"
+                  "左上角的峰值是当前显示的频率范围里最高的那个"));
+
+    auto *timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &SpectrumView::onTick);
+    timer->start(kRefreshIntervalMs);
+
+    // 通道变了、数据清空了：马上丢掉旧结果再重算。换数据源时通道会全删掉，
+    // 旧结果里的通道编号可能已经不存在了，留到下次定时器再算的话，中间重画一次就越界
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_traces.clear();
+        m_dirty = true;
+        onTick();
+    });
+}
+
+void SpectrumView::setChannelFilter(ChannelFilter filter)
+{
+    m_filter = std::move(filter);
+    m_dirty = true;
+}
+
+void SpectrumView::setManualSampleRate(double hz)
+{
+    m_manualRate = hz > 0.0 ? hz : 0.0;
+    m_dirty = true;
+    update();
+}
+
+void SpectrumView::setDecibel(bool decibel)
+{
+    m_decibel = decibel;
+    update();
+}
+
+double SpectrumView::sampleRate() const
+{
+    return m_manualRate > 0.0 ? m_manualRate : m_meter->rate();
+}
+
+double SpectrumView::maxFrequency() const
+{
+    return sampleRate() / 2.0;
+}
+
+// 刚显示出来：马上算一次，不用等定时器
+void SpectrumView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    m_dirty = true;
+    onTick();
+}
+
+// 定时器到了：看要不要重算。藏起来的时候什么都不做，不占 CPU
+void SpectrumView::onTick()
+{
+    if (!isVisible())
+        return;
+
+    const TimeWindow::Range range = m_window->currentRange();
+    QList<int> channels;
+    for (int c = 0; c < m_store->count(); ++c) {
+        if (m_filter && m_filter(c))
+            channels.append(c);
+    }
+    const double rate = sampleRate();
+
+    // 实测帧率每次都会有一点点变化，变化不到千分之一不算变
+    const bool rateChanged = std::abs(rate - m_lastRate) > 1e-3 * std::max(rate, m_lastRate);
+    if (!m_dirty && !rateChanged && range.firstFrameNumber == m_lastFirstFrame && range.count == m_lastCount
+        && channels == m_lastChannels)
+        return;
+
+    m_dirty = false;
+    m_lastFirstFrame = range.firstFrameNumber;
+    m_lastCount = range.count;
+    m_lastChannels = channels;
+    m_lastRate = rate;
+    recompute();
+    update();
+}
+
+void SpectrumView::recompute()
+{
+    m_traces.clear();
+    const TimeWindow::Range range = m_window->currentRange();
+    const double rate = sampleRate();
+    m_rangePoints = range.count;
+    m_usedPoints = std::min(range.count, kMaxPoints);
+    if (rate <= 0.0 || m_usedPoints < 8)
+        return;
+
+    // 点太多时只算这一段最右边(最新)的部分
+    const qsizetype from = range.first + range.count - m_usedPoints;
+    std::vector<float> samples;
+    samples.reserve(size_t(m_usedPoints));
+    for (int c : m_lastChannels) {
+        samples.clear();
+        m_store->channel(c).samples.forEach(from, m_usedPoints, [&](float v) { samples.push_back(v); });
+
+        Trace trace;
+        trace.channel = c;
+        trace.spectrum = Spectrum::compute(samples, rate);
+        if (trace.spectrum.sampleCount > 0)
+            m_traces.push_back(std::move(trace));
+    }
+}
+
+QRectF SpectrumView::plotRect() const
+{
+    return QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
+}
+
+void SpectrumView::viewRange(double &low, double &high) const
+{
+    const double top = maxFrequency();
+    if (m_fullRange) {
+        low = 0.0;
+        high = top;
+    } else {
+        high = std::min(m_high, top);
+        low = std::clamp(m_low, 0.0, high);
+    }
+}
+
+void SpectrumView::setViewRange(double low, double high)
+{
+    const double top = maxFrequency();
+    if (!(top > 0.0))
+        return;
+
+    // 最多放大到几个频点宽，再放大也只是把同一根线拉长
+    double minSpan = top * 1e-4;
+    if (!m_traces.empty())
+        minSpan = std::max(minSpan, m_traces.front().spectrum.binHz * 4.0);
+
+    double span = std::max(high - low, minSpan);
+    if (span >= top) {  // 缩小到比全部还大：就是全部
+        m_fullRange = true;
+        update();
+        return;
+    }
+    low = std::clamp(low, 0.0, top - span);  // 不超出 0 ~ 最高频率，挪回来而不是截短
+    m_fullRange = false;
+    m_low = low;
+    m_high = low + span;
+    update();
+}
+
+double SpectrumView::toDisplay(float amplitude) const
+{
+    if (!m_decibel)
+        return double(amplitude);
+    return 20.0 * std::log10(std::max(double(amplitude), kMinAmplitude));
+}
+
+// ---------- 鼠标 ----------
+
+void SpectrumView::wheelEvent(QWheelEvent *event)
+{
+    const QRectF plot = plotRect();
+    if (!(maxFrequency() > 0.0) || plot.width() < 1.0) {
+        event->ignore();
+        return;
+    }
+    double low = 0.0;
+    double high = 0.0;
+    viewRange(low, high);
+
+    // 以鼠标处的频率为中心缩放：缩放前后，鼠标下面还是同一个频率
+    const double ratio = std::clamp((event->position().x() - plot.left()) / plot.width(), 0.0, 1.0);
+    const double anchor = low + ratio * (high - low);
+    const double factor = std::pow(kZoomPerNotch, -event->angleDelta().y() / kNotch);
+    const double span = (high - low) * factor;
+    setViewRange(anchor - ratio * span, anchor - ratio * span + span);
+    event->accept();
+}
+
+void SpectrumView::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton) {
+        QWidget::mousePressEvent(event);
+        return;
+    }
+    m_dragging = true;
+    m_dragStartX = event->position().x();
+    viewRange(m_dragStartLow, m_dragStartHigh);
+}
+
+void SpectrumView::mouseMoveEvent(QMouseEvent *event)
+{
+    const QRectF plot = plotRect();
+    const double x = event->position().x();
+    m_hoverX = plot.contains(event->position()) ? x : -1.0;
+
+    if (m_dragging && std::abs(x - m_dragStartX) >= kDragThreshold && plot.width() >= 1.0) {
+        setCursor(Qt::SizeHorCursor);
+        // 往右拖，看到的是更低的频率：跟拖动地图一样，手往哪拖，图就往哪走
+        const double shift = (x - m_dragStartX) / plot.width() * (m_dragStartHigh - m_dragStartLow);
+        setViewRange(m_dragStartLow - shift, m_dragStartHigh - shift);
+    }
+    update();
+}
+
+void SpectrumView::mouseReleaseEvent(QMouseEvent *event)
+{
+    m_dragging = false;
+    unsetCursor();
+    QWidget::mouseReleaseEvent(event);
+}
+
+void SpectrumView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_fullRange = true;
+        update();
+    }
+}
+
+void SpectrumView::leaveEvent(QEvent *event)
+{
+    m_hoverX = -1.0;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+// ---------- 绘制 ----------
+
+void SpectrumView::drawHint(QPainter &painter, const QString &text)
+{
+    painter.setPen(kAxisText);
+    painter.drawText(rect(), Qt::AlignCenter, text);
+}
+
+void SpectrumView::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.fillRect(rect(), kBackground);
+    painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+
+    const QRectF plot = plotRect();
+    if (plot.width() < 20 || plot.height() < 20)
+        return;
+
+    // ---- 1. 算不出来的情况：说清楚为什么 ----
+    const double rate = sampleRate();
+    if (!(rate > 0.0)) {
+        drawHint(painter, tr("频谱：正在测量采样率…\n也可以在 ⚙ 里手动填"));
+        return;
+    }
+    if (m_lastChannels.isEmpty()) {
+        drawHint(painter, tr("频谱：上面的波形图还没有选择通道"));
+        return;
+    }
+    if (m_traces.empty()) {
+        drawHint(painter, tr("频谱：数据太少"));
+        return;
+    }
+
+    double low = 0.0;
+    double high = 0.0;
+    viewRange(low, high);
+    if (!(high > low))
+        return;
+
+    // ---- 2. 纵轴范围：看得见的频率范围里最高的那个点 ----
+    float visibleMax = 0.0f;
+    for (const Trace &trace : m_traces) {
+        const std::vector<float> &a = trace.spectrum.amplitude;
+        const auto first = size_t(std::floor(low / trace.spectrum.binHz));
+        const auto last = std::min(a.size() - 1, size_t(std::ceil(high / trace.spectrum.binHz)));
+        for (size_t k = std::max<size_t>(first, 1); k <= last; ++k)  // 0 Hz 已经减掉了，不算
+            visibleMax = std::max(visibleMax, a[k]);
+    }
+    double yLow = 0.0;
+    double yHigh = 0.0;
+    if (m_decibel) {
+        yHigh = std::ceil((toDisplay(visibleMax) + 3.0) / 10.0) * 10.0;  // 往上取整到 10 dB
+        yLow = yHigh - kDecibelRange;
+    } else {
+        yHigh = visibleMax > 0.0f ? double(visibleMax) * 1.1 : 1.0;
+    }
+
+    auto mapX = [&](double f) { return plot.left() + (f - low) * plot.width() / (high - low); };
+    auto mapY = [&](double v) {
+        return plot.bottom() - (std::clamp(v, yLow, yHigh) - yLow) * plot.height() / (yHigh - yLow);
+    };
+
+    // ---- 3. 网格和刻度 ----
+    painter.setPen(QPen(kGrid, 0));
+    painter.drawRect(plot);
+
+    const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
+    const int yDigits = qBound(3, int(std::ceil(std::log10(std::max(std::abs(yLow), std::abs(yHigh)) / yStep))) + 2, 12);
+    for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
+        const double py = mapY(y);
+        painter.setPen(QPen(kGrid, 0));
+        painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
+        painter.setPen(kAxisText);
+        painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter,
+                         QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', yDigits));
+    }
+
+    // 横轴刻度数跟着宽度走，窄的图上数字不会挤在一起
+    const double xStep = niceStep(high - low, qBound(2, int(plot.width() / 90), 8));
+    const int xDigits = qBound(3, int(std::ceil(std::log10(std::max(high, 1e-9) / xStep))) + 2, 12);
+    for (double f = std::ceil(low / xStep) * xStep; f <= high; f += xStep) {
+        const double px = mapX(f);
+        painter.setPen(QPen(kGrid, 0));
+        painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
+        painter.setPen(kAxisText);
+        painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
+                         QString::number(f, 'g', xDigits));
+    }
+    // 横轴单位写在左下角，纵轴单位(dB)写在左上角
+    painter.drawText(QRectF(0, plot.bottom() + 4, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignTop,
+                     QStringLiteral("Hz"));
+    if (m_decibel)
+        painter.drawText(QRectF(0, 2, kMarginLeft - 8, kMarginTop - 4), Qt::AlignRight | Qt::AlignVCenter,
+                         QStringLiteral("dB"));
+
+    // ---- 4. 画曲线：频点比像素多时，每个像素列取这一列里最高的频点，尖峰不会丢 ----
+    painter.save();
+    painter.setClipRect(plot);
+    for (const Trace &trace : m_traces) {
+        const std::vector<float> &a = trace.spectrum.amplitude;
+        const double binHz = trace.spectrum.binHz;
+        const double firstBin = low / binHz;
+        const double binsPerPixel = (high - low) / binHz / plot.width();
+
+        QPainterPath path;
+        bool started = false;
+        auto addPoint = [&](double px, float amplitude) {
+            const QPointF point(px, mapY(toDisplay(amplitude)));
+            if (started) {
+                path.lineTo(point);
+            } else {
+                path.moveTo(point);
+                started = true;
+            }
+        };
+
+        if (binsPerPixel > 2.0) {
+            const int columns = int(plot.width());
+            for (int column = 0; column < columns; ++column) {
+                const auto from = size_t(firstBin + column * binsPerPixel);
+                if (from >= a.size())
+                    break;
+                const auto to = std::min(a.size(), std::max(from + 1, size_t(firstBin + (column + 1) * binsPerPixel)));
+                addPoint(plot.left() + column + 0.5, *std::max_element(a.begin() + qsizetype(from), a.begin() + qsizetype(to)));
+            }
+        } else {
+            const auto first = size_t(std::max(0.0, std::floor(firstBin)));
+            const auto last = std::min(a.size() - 1, size_t(std::ceil(high / binHz)));
+            for (size_t k = first; k <= last; ++k)
+                addPoint(mapX(double(k) * binHz), a[k]);
+        }
+
+        painter.setPen(QPen(m_store->channel(trace.channel).color, 0));
+        painter.drawPath(path);
+    }
+    painter.restore();
+
+    // ---- 5. 右上角：采样率、分辨率。图窄的时候从长到短挑一个放得下的 ----
+    const QFontMetrics metrics = painter.fontMetrics();
+    const Spectrum::Result &first = m_traces.front().spectrum;
+    const int decimals = frequencyDecimals(first.resolutionHz);
+    const QString rateText = tr("%1 Hz(%2)").arg(QLocale().toString(rate, 'f', rate >= 100.0 ? 0 : 2),
+                                                 m_manualRate > 0.0 ? tr("手动") : tr("实测"));
+    const QString full = tr("采样率 %1 · 分辨率 %2 Hz").arg(rateText, QString::number(first.resolutionHz, 'f', decimals));
+    const QStringList candidates = {
+        m_usedPoints < m_rangePoints ? full + tr(" · 只算最近 %L1 点").arg(m_usedPoints) : full,
+        full,
+        tr("采样率 %1").arg(rateText),
+        rateText,
+    };
+    const QRectF topLine(plot.left(), 2, plot.width(), kMarginTop - 4);
+    for (const QString &info : candidates) {
+        if (metrics.horizontalAdvance(info) <= topLine.width()) {
+            painter.setPen(kAxisText);
+            painter.drawText(topLine, Qt::AlignRight | Qt::AlignVCenter, info);
+            break;
+        }
+    }
+
+    // ---- 6. 左上角图例：每个通道在看得见的频率范围里最高的峰。最多占绘图区六成高，不把曲线全盖住 ----
+    const int lineHeight = metrics.height();
+    const int maxLines = std::min(kMaxLegendLines + 1, int((plot.height() * 0.6 - 8) / lineHeight));
+    struct LegendLine
+    {
+        QString text;
+        QColor color;  // 无效颜色(没设置)就不画色块
+    };
+    QList<LegendLine> lines;
+    for (size_t i = 0; i < m_traces.size() && lines.size() < maxLines; ++i) {
+        const Trace &trace = m_traces[i];
+        const int remaining = int(m_traces.size() - i);  // 包括这个在内还剩几个没列
+        if (remaining > 1 && maxLines > 1 && lines.size() == maxLines - 1) {
+            lines.append({tr("…还有 %1 个通道").arg(remaining), QColor()});
+            break;
+        }
+        const ChannelStore::Channel &channel = m_store->channel(trace.channel);
+        const Spectrum::Peak peak = Spectrum::findPeak(trace.spectrum, low, high);
+        if (!(peak.amplitude > 0.0)) {
+            lines.append({tr("%1  没有峰").arg(channel.name), channel.color});
+            continue;
+        }
+        QString amplitude = m_decibel ? tr("%1 dB").arg(toDisplay(float(peak.amplitude)), 0, 'f', 1)
+                                      : QString::number(peak.amplitude, 'g', 4);
+        if (!m_decibel && !channel.unit.isEmpty())
+            amplitude += QLatin1Char(' ') + channel.unit;
+        lines.append({tr("%1  %2 Hz  %3").arg(channel.name, QString::number(peak.frequency, 'f', decimals), amplitude),
+                      channel.color});
+    }
+
+    int legendWidth = 0;
+    for (const LegendLine &line : lines)
+        legendWidth = std::max(legendWidth, metrics.horizontalAdvance(line.text));
+    const QRectF legend(plot.left() + 6, plot.top() + 6, legendWidth + 24, lineHeight * lines.size() + 8);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(kLegendBackground);
+    if (!lines.isEmpty())
+        painter.drawRoundedRect(legend, 4, 4);
+    for (int i = 0; i < lines.size(); ++i) {
+        const LegendLine &line = lines.at(i);
+        const double y = legend.top() + 4 + i * lineHeight;
+        if (line.color.isValid()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(line.color);
+            painter.drawRoundedRect(QRectF(legend.left() + 6, y + lineHeight / 2.0 - 4, 8, 8), 2, 2);
+        }
+        painter.setPen(line.color.isValid() ? kLegendText : kAxisText);
+        painter.drawText(QRectF(legend.left() + 18, y, legendWidth + 4, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
+                         line.text);
+    }
+
+    // ---- 7. 鼠标悬停：竖线和那里的频率 ----
+    if (m_hoverX >= plot.left() && m_hoverX <= plot.right() && !m_dragging) {
+        const double f = low + (m_hoverX - plot.left()) / plot.width() * (high - low);
+        painter.setPen(QPen(kAxisText, 0, Qt::DashLine));
+        painter.drawLine(QPointF(m_hoverX, plot.top()), QPointF(m_hoverX, plot.bottom()));
+
+        const QString text = tr("%1 Hz").arg(f, 0, 'f', decimals);
+        const double width = metrics.horizontalAdvance(text) + 12;
+        // 靠右边时标签放到竖线左边，免得超出去
+        const double x = m_hoverX + width + 4 > plot.right() ? m_hoverX - width - 4 : m_hoverX + 4;
+        const QRectF label(x, plot.bottom() - lineHeight - 8, width, lineHeight + 4);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(kLegendBackground);
+        painter.drawRoundedRect(label, 4, 4);
+        painter.setPen(kLegendText);
+        painter.drawText(label, Qt::AlignCenter, text);
+    }
+}

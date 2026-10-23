@@ -19,6 +19,7 @@
 #include <iterator>
 
 #include "data/channelstore.h"
+#include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
 #include "ui/tilecanvas.h"
@@ -53,6 +54,7 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
     , m_window(new TimeWindow(store, this))
+    , m_rateMeter(new FrameRateMeter(store, this))
     , m_pages(new QTabWidget(this))
     , m_windowBox(new QComboBox(this))
 {
@@ -207,7 +209,7 @@ Tile *Workspace::createTile(const QString &type)
 
     Tile *tile = nullptr;
     if (type == QLatin1String("waveform"))
-        tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window);
+        tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button"))
         tile = new ButtonTile(tr("按钮 %1").arg(number));
     else if (type == QLatin1String("value"))

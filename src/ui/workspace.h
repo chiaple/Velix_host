@@ -9,6 +9,7 @@ class QComboBox;
 class QPoint;
 class QTabWidget;
 class ChannelStore;
+class FrameRateMeter;
 class Tile;
 class TileCanvas;
 class TimeWindow;
@@ -18,7 +19,7 @@ class TimeWindow;
 //   - 标签页：右上角「＋」加空白页面，双击标签改名，✕ 关闭
 //   - 右键页面空白处也能添加控件，放在点的位置
 //   - 底部时间轴滑块：拖动跳到任意时间，所有页面共用
-// 所有波形图共用一个 TimeWindow，横轴同步
+// 所有波形图共用一个 TimeWindow，横轴同步；共用一个 FrameRateMeter，频谱换算 Hz
 class Workspace : public QWidget
 {
     Q_OBJECT
@@ -53,6 +54,7 @@ private:
 
     ChannelStore *m_store;
     TimeWindow *m_window;
+    FrameRateMeter *m_rateMeter;
     QTabWidget *m_pages;
     QComboBox *m_windowBox;
 

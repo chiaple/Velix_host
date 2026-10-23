@@ -1,13 +1,22 @@
 #include "ui/waveformtile.h"
 
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMenu>
 #include <QPainter>
 #include <QPixmap>
+#include <QSplitter>
 #include <QToolButton>
 
 #include "data/channelstore.h"
+#include "data/frameratemeter.h"
+#include "ui/spectrumview.h"
 #include "ui/waveformview.h"
 
 namespace {
@@ -40,10 +49,15 @@ QIcon checkIcon(const QColor &color, bool checked, qreal devicePixelRatio)
 
 } // namespace
 
-WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow *window, QWidget *parent)
+WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow *window, FrameRateMeter *meter,
+                           QWidget *parent)
     : Tile(title, parent)
     , m_store(store)
+    , m_meter(meter)
     , m_view(new WaveformView(store, window, this))
+    , m_spectrum(new SpectrumView(store, window, meter, this))
+    , m_splitter(new QSplitter(Qt::Vertical, this))
+    , m_spectrumButton(new QToolButton(this))
     , m_channelMenu(new QMenu(this))
 {
     // 菜单每次打开前现做：通道数量和名称随时会变
@@ -58,8 +72,90 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     channelButton->setMenu(m_channelMenu);
     channelButton->setPopupMode(QToolButton::InstantPopup);  // 点按钮直接弹菜单
 
+    // 频谱画哪些通道跟波形图一样：把"去问波形图"这件事写成 lambda 交给频谱图，
+    // 频谱图不用知道波形图是谁，也不用另外记一份通道选择
+    m_spectrum->setChannelFilter([this](int index) { return m_view->isChannelShown(index); });
+
+    m_spectrumButton->setText(tr("频域"));
+    m_spectrumButton->setCheckable(true);  // 按一下按下去、再按一下弹起来，样式表里按下时是蓝底
+    m_spectrumButton->setToolTip(tr("在波形下面显示频谱(FFT)"));
+    connect(m_spectrumButton, &QToolButton::toggled, this, &WaveformTile::setSpectrumShown);
+
+    // QSplitter：几块控件排在一起，中间夹着可以拖的分隔条，拖它改各块的大小
+    m_splitter->addWidget(m_view);
+    m_splitter->addWidget(m_spectrum);
+    m_splitter->setChildrenCollapsible(false);  // 拖到头也不会把某一块完全压没
+    m_spectrum->hide();
+    connect(m_splitter, &QSplitter::splitterMoved, this, [this] {
+        const QList<int> sizes = m_splitter->sizes();
+        if (sizes.size() == 2 && sizes[0] + sizes[1] > 0)
+            m_spectrumShare = double(sizes[1]) / (sizes[0] + sizes[1]);
+    });
+
     addHeaderWidget(channelButton);
-    setContent(m_view);
+    addHeaderWidget(m_spectrumButton);
+    addSettingsButton();
+    setContent(m_splitter);
+}
+
+QSize WaveformTile::minimumGridSize() const
+{
+    return m_spectrumButton->isChecked() ? QSize(3, 5) : QSize(3, 3);
+}
+
+void WaveformTile::setSpectrumShown(bool shown)
+{
+    m_spectrum->setVisible(shown);
+    if (shown) {
+        // setSizes 的数字只看比例：分隔条按 1000 份里各占多少分，Qt 会换算成实际像素
+        const int spectrum = qRound(1000 * m_spectrumShare);
+        m_splitter->setSizes({1000 - spectrum, spectrum});
+    }
+    emit minimumGridSizeChanged();  // 打开频谱要 5 行高，太矮的话页面会把它往下拉高
+}
+
+// 设置对话框：频谱的采样率和纵轴刻度
+void WaveformTile::openSettings()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("波形设置"));
+
+    auto *rate = new QDoubleSpinBox(&dialog);
+    rate->setRange(0.0, 100e6);
+    rate->setDecimals(2);
+    rate->setSuffix(tr(" Hz"));
+    // specialValueText：数值等于最小值(这里是 0)时不显示数字，显示这段文字，正好用来表示"自动"
+    rate->setSpecialValueText(tr("自动(用实测帧率)"));
+    rate->setValue(m_spectrum->manualSampleRate());
+    rate->setMinimumWidth(220);
+
+    const double measured = m_meter->rate();
+    auto *rateHint = new QLabel(tr("每秒发多少帧。比如每 0.8 ms 发一帧就是 1250 Hz\n%1")
+                                    .arg(measured > 0.0 ? tr("现在实测 %L1 帧/秒").arg(measured, 0, 'f', 1)
+                                                        : tr("现在还没有数据，测不出帧率")),
+                                &dialog);
+    rateHint->setProperty("role", "hint");
+
+    auto *scale = new QComboBox(&dialog);
+    scale->addItem(tr("线性(跟原数据同单位)"), false);
+    scale->addItem(tr("dB(小的谐波也看得见)"), true);
+    scale->setCurrentIndex(m_spectrum->isDecibel() ? 1 : 0);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("频谱采样率"), rate);
+    form->addRow(QString(), rateHint);
+    form->addRow(tr("频谱纵轴"), scale);
+    form->addRow(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    m_spectrum->setManualSampleRate(rate->value());
+    m_spectrum->setDecibel(scale->currentData().toBool());
 }
 
 void WaveformTile::rebuildChannelMenu()
@@ -94,7 +190,8 @@ void WaveformTile::rebuildChannelMenu()
     }
 }
 
-// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5}
+// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5,
+//        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false}}
 QJsonObject WaveformTile::saveSettings() const
 {
     QJsonArray channels;
@@ -106,6 +203,12 @@ QJsonObject WaveformTile::saveSettings() const
         settings.insert("yMin", m_view->yMin());
         settings.insert("yMax", m_view->yMax());
     }
+    settings.insert("spectrum", QJsonObject{
+                                    {"shown", m_spectrumButton->isChecked()},
+                                    {"share", m_spectrumShare},
+                                    {"sampleRate", m_spectrum->manualSampleRate()},
+                                    {"db", m_spectrum->isDecibel()},
+                                });
     return settings;
 }
 
@@ -119,6 +222,13 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     // 老版本存的布局没有 yAuto，默认就是自适应
     if (!settings.value("yAuto").toBool(true))
         m_view->setManualYRange(settings.value("yMin").toDouble(), settings.value("yMax").toDouble());
+
+    // 老版本存的布局没有 spectrum：不显示频谱，采样率自动
+    const QJsonObject spectrum = settings.value("spectrum").toObject();
+    m_spectrumShare = qBound(0.15, spectrum.value("share").toDouble(m_spectrumShare), 0.85);
+    m_spectrum->setManualSampleRate(spectrum.value("sampleRate").toDouble());
+    m_spectrum->setDecibel(spectrum.value("db").toBool());
+    m_spectrumButton->setChecked(spectrum.value("shown").toBool());  // 会发 toggled，显示出来
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
