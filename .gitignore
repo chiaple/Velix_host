@@ -1,0 +1,14 @@
+# 构建目录
+build/
+cmake-build-*/
+
+# Qt Creator 个人配置
+*.user
+*.user.*
+.qtcreator/
+
+# CLion
+.idea/
+
+# macOS
+.DS_Store
