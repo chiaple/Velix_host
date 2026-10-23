@@ -55,6 +55,7 @@ private slots:
     void ringBufferWrapsAround();
     void storeAlignsChannels();
     void timeWindowFollowsAndPauses();
+    void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
 };
@@ -297,6 +298,41 @@ void TestStreamDecoder::timeWindowFollowsAndPauses()
     window.setPaused(false);
     range = window.currentRange();
     QCOMPARE(range.firstFrameNumber, 160 - 20);  // 继续后跳回最新
+}
+
+void TestStreamDecoder::timeWindowZoomAndScroll()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 80; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);  // 编号 0 ~ 79
+
+    window.setSize(5);
+    QCOMPARE(window.size(), TimeWindow::kMinSize);  // 放大有下限
+    window.setSize(100000);
+    QCOMPARE(window.size(), 100);                   // 缩小不超过缓冲区容量
+
+    window.setSize(20);
+    window.scrollBy(10);  // 没暂停，翻不了
+    QCOMPARE(window.currentRange().firstFrameNumber, 60);
+
+    window.setPaused(true);
+    window.scrollBy(10);  // 往前翻 10 帧
+    QCOMPARE(window.currentRange().firstFrameNumber, 50);
+    QCOMPARE(window.currentRange().scrolledBack, 10);
+
+    window.scrollBy(1000);  // 翻过头：停在最老的数据
+    QCOMPARE(window.currentRange().firstFrameNumber, 0);
+    QCOMPARE(window.currentRange().scrolledBack, 60);
+
+    window.scrollBy(-15);  // 翻过头之后往回翻，马上就动(没有把 1000 攒起来)
+    QCOMPARE(window.currentRange().firstFrameNumber, 15);
+
+    window.setPaused(false);  // 继续：回到最新
+    QCOMPARE(window.currentRange().firstFrameNumber, 60);
+    QCOMPARE(window.currentRange().scrolledBack, 0);
 }
 
 // 测试数据源生成的字节流，交给解码器后应该干干净净地分成通道描述、波形帧、文字

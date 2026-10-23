@@ -35,7 +35,8 @@ public:
     int count() const { return int(m_channels.size()); }
     const Channel &channel(int index) const { return m_channels[size_t(index)]; }
 
-    // 缓冲区里现有多少帧(不超过容量)
+    // 缓冲区最多存多少帧，以及现在存了多少帧(不超过容量)
+    qsizetype capacity() const { return m_capacity; }
     qsizetype bufferedFrames() const;
     // 从开始到现在一共收到多少帧，波形横轴的编号用它
     qint64 totalFrames() const { return m_totalFrames; }
