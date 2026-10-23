@@ -2,33 +2,25 @@ cmake_minimum_required(VERSION 3.16)
 
 project(VelixHost VERSION 0.1 LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Quick)
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
-# Content of downloaded design from Figma to Qt or similar
-if (EXISTS "${CMAKE_CURRENT_LIST_DIR}/importedcontent/CMakeLists.txt")
-    add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/importedcontent)
+qt_add_executable(appVelixHost
+    src/main.cpp
+    src/mainwindow.h
+    src/mainwindow.cpp
+)
+
+# 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
+if(MSVC)
+    target_compile_options(appVelixHost PRIVATE /utf-8)
 endif()
 
-qt_add_executable(appVelixHost
-    main.cpp
-)
-
-qt_add_qml_module(appVelixHost
-    URI VelixHost
-    QML_FILES
-        Main.qml
-        RESOURCES .gitignore
-)
-
-# Qt for iOS sets MACOSX_BUNDLE_GUI_IDENTIFIER automatically since Qt 6.1.
-# If you are developing for iOS or macOS you should consider setting an
-# explicit, fixed bundle identifier manually though.
 set_target_properties(appVelixHost PROPERTIES
-#    MACOSX_BUNDLE_GUI_IDENTIFIER com.example.appVelixHost
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     MACOSX_BUNDLE TRUE
@@ -36,9 +28,10 @@ set_target_properties(appVelixHost PROPERTIES
 )
 
 target_link_libraries(appVelixHost
-    PRIVATE Qt6::Quick
+    PRIVATE Qt6::Widgets
 )
 
+include(GNUInstallDirs)
 install(TARGETS appVelixHost
     BUNDLE DESTINATION .
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
