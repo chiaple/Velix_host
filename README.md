@@ -8,6 +8,8 @@
 
 ## 现在能做什么
 
+- **测试数据**：不接硬件，点工具栏的「测试数据」就能试。生成 6 路演示波形(正弦、余弦、方波、三角波、
+  锯齿波、带噪声)，中间夹着文字行，从命令行发命令会回显；数据走的是跟真串口完全一样的流程
 - **串口连接**：选串口和波特率(默认 2 Mbps，可手动输入)；USB 转串口排在最前面并默认选中，蓝牙等系统串口排最后
 - **协议自动识别**，同一个串口里不同格式的数据自动分开：
   - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
@@ -27,7 +29,7 @@
 
 需要 **Qt 6.10 或更高版本**，并装有这几个模块：Qt Widgets、Qt Serial Port、Qt SVG、Qt Test(Qt 安装器的 Maintenance Tool 里勾选)。
 
-**Qt Creator**：打开 `CMakeLists.txt`，点运行。
+**Qt Creator**：打开 `CMakeLists.txt`，点运行。运行后点工具栏的「测试数据」，不接板子也能看到波形。
 
 **CLion**：Settings → Build → CMake → CMake options 里加上 Qt 的路径，比如
 
@@ -61,6 +63,7 @@ src/
 ├── comm/                   通信和协议解析(不含界面代码)
 │   ├── datasource.h          数据源接口：串口、TCP、CAN……都实现它
 │   ├── serialsource.*        串口数据源
+│   ├── simulatedsource.*     测试数据源：自己生成演示数据
 │   ├── protocolparser.h      解析器接口：每种协议格式一个子类
 │   ├── justfloatparser.*     JustFloat
 │   ├── textlineparser.*      文字行、FireWater、#CH
@@ -90,12 +93,16 @@ docs/images/                文档用的截图
 ## 架构
 
 ```
- SerialSource ──字节──► StreamDecoder ──数据帧──► ChannelStore ──► Workspace
- (DataSource)           ├ JustFloatParser             │             ├ WaveformTile ─ WaveformView
-      ▲                 └ TextLineParser               │             ├ WaveformTile ─ WaveformView
-      │                         │                      │             └ ……(共用一个 TimeWindow)
-      │                         └──文字──► ConsolePanel └──► ChannelListModel
-      └──────────────────────── 命令 ◄──────────┘
+数据源 DataSource：SerialSource(串口) / SimulatedSource(测试数据)
+   │ 字节
+   ▼
+StreamDecoder：JustFloatParser、TextLineParser
+   ├─ 数据帧 ─► ChannelStore ─┬─► Workspace：多个 WaveformTile，共用一个 TimeWindow
+   │                         └─► ChannelListModel：通道列表
+   └─ 文字 ───► ConsolePanel：命令行
+                   │ 命令
+                   ▼
+              当前打开的数据源
 ```
 
 - **加一种数据源**(TCP、UDP、CAN)：写一个 `DataSource` 的子类
