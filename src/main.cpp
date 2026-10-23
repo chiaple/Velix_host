@@ -9,7 +9,7 @@ int main(int argc, char *argv[])
     // 整个程序只有一个 QApplication，负责事件循环(鼠标、键盘、定时器、串口数据都从这里分发)
     QApplication app(argc, argv);
     Theme::apply(app);
-    app.setWindowIcon(QIcon(QStringLiteral(":/icon/velix.svg")));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 
     MainWindow window;
     window.show();

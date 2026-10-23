@@ -10,5 +10,8 @@ cmake-build-*/
 # CLion
 .idea/
 
+# Python 缓存
+__pycache__/
+
 # macOS
 .DS_Store

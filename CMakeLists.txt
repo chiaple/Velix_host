@@ -35,12 +35,12 @@ qt_add_resources(appVelixHost "theme"
         src/style/chevron-up.svg
 )
 
-# 窗口里用的图标(窗口标题栏、工具栏左上角的标志)，代码里用 ":/icon/velix.svg" 读取
+# 窗口里用的图标(窗口标题栏、工具栏左上角的标志)，代码里用 ":/icon/app-icon.png" 这样的路径读取
 qt_add_resources(appVelixHost "icon"
     PREFIX "/"
     BASE assets
     FILES
-        assets/icon/velix.svg
+        assets/icon/app-icon.png
         assets/icon/velix-mark.svg
 )
 
