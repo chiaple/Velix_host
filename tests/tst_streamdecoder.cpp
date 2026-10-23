@@ -1,11 +1,13 @@
-// 混合流分离和通道数据中心的单元测试。
+// 核心库 velixcore 的单元测试：混合流分离、通道数据中心、频谱计算。
 // 运行：构建后执行 ctest，或者直接运行 tst_streamdecoder 这个程序
 #include <QSignalSpy>
 #include <QTest>
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 
+#include "analysis/spectrum.h"
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
@@ -58,6 +60,9 @@ private slots:
     void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
+
+    void spectrumFindsSinePeaks();
+    void spectrumHandlesEdgeCases();
 };
 
 void TestStreamDecoder::justFloatDetectsChannelCount()
@@ -405,6 +410,67 @@ void TestStreamDecoder::gridPlacementFindsFreeSpots()
 
     QCOMPARE(bottomRow({}), 0);
     QCOMPARE(bottomRow(occupied), 8);
+}
+
+// 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度
+void TestStreamDecoder::spectrumFindsSinePeaks()
+{
+    constexpr double kRate = 1250.0;  // 跟 Velix 固件一样：20 kHz / 16
+    constexpr double kTwoPi = 6.283185307179586;
+    std::vector<float> samples(5000);  // 不是 2 的整数次方，要补 0
+    for (size_t i = 0; i < samples.size(); ++i) {
+        const double t = double(i) / kRate;
+        samples[i] = float(0.7 + 1.5 * std::sin(kTwoPi * 93.3 * t) + 0.3 * std::sin(kTwoPi * 466.5 * t));
+    }
+
+    const Spectrum::Result spectrum = Spectrum::compute(samples, kRate);
+    QCOMPARE(spectrum.sampleCount, 5000);
+    QCOMPARE(spectrum.amplitude.size(), size_t(8192 / 2 + 1));
+    QCOMPARE(spectrum.binHz, kRate / 8192);
+    QCOMPARE(spectrum.resolutionHz, kRate / 5000);
+    QVERIFY(spectrum.amplitude[0] < 0.01f);  // 直流 0.7 已经减掉了
+
+    // 整个频段最高的是 93.3 Hz、幅值 1.5 的那个
+    const Spectrum::Peak main = Spectrum::findPeak(spectrum);
+    QVERIFY2(std::abs(main.frequency - 93.3) < 0.05, qPrintable(QString::number(main.frequency)));
+    QVERIFY2(std::abs(main.amplitude - 1.5) < 1.5 * 0.02, qPrintable(QString::number(main.amplitude)));
+
+    // 只看 300 ~ 600 Hz：找到小的那个
+    const Spectrum::Peak small = Spectrum::findPeak(spectrum, 300.0, 600.0);
+    QVERIFY2(std::abs(small.frequency - 466.5) < 0.05, qPrintable(QString::number(small.frequency)));
+    QVERIFY2(std::abs(small.amplitude - 0.3) < 0.3 * 0.02, qPrintable(QString::number(small.amplitude)));
+}
+
+void TestStreamDecoder::spectrumHandlesEdgeCases()
+{
+    // FFT 本身：一个脉冲的频谱处处是 1
+    std::vector<std::complex<double>> impulse(8);
+    impulse[0] = 1.0;
+    Spectrum::fft(impulse);
+    for (const std::complex<double> &value : impulse) {
+        QVERIFY(std::abs(value.real() - 1.0) < 1e-12);
+        QVERIFY(std::abs(value.imag()) < 1e-12);
+    }
+
+    // 点太少、采样率不知道：算不出来
+    QCOMPARE(Spectrum::compute(std::vector<float>(4, 1.0f), 1000.0).sampleCount, 0);
+    QCOMPARE(Spectrum::compute(std::vector<float>(100, 1.0f), 0.0).sampleCount, 0);
+    QCOMPARE(Spectrum::findPeak(Spectrum::Result{}).amplitude, 0.0);
+
+    // 一条直线：减掉平均值就什么都没有了，找不到峰
+    const Spectrum::Result flat = Spectrum::compute(std::vector<float>(100, 3.0f), 1000.0);
+    QCOMPARE(flat.sampleCount, 100);
+    QCOMPARE(Spectrum::findPeak(flat).amplitude, 0.0);
+
+    // 夹着 NaN(这一帧没带到这个通道)：照样能算，结果是有限的数
+    std::vector<float> withGaps(256);
+    for (size_t i = 0; i < withGaps.size(); ++i)
+        withGaps[i] = (i % 10 == 0) ? std::numeric_limits<float>::quiet_NaN() : float(std::sin(double(i) * 0.5));
+    const Spectrum::Result gaps = Spectrum::compute(withGaps, 1000.0);
+    QCOMPARE(gaps.sampleCount, 256);
+    for (float a : gaps.amplitude)
+        QVERIFY(std::isfinite(a));
+    QVERIFY(Spectrum::findPeak(gaps).amplitude > 0.5);
 }
 
 QTEST_GUILESS_MAIN(TestStreamDecoder)

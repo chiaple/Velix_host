@@ -14,7 +14,7 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-# ---------- 核心库：通信、协议解析、数据中心 ----------
+# ---------- 核心库：通信、协议解析、数据中心、分析计算 ----------
 # 不含任何界面代码，界面程序和单元测试都链接它
 qt_add_library(velixcore STATIC
     src/comm/datasource.h
@@ -36,6 +36,8 @@ qt_add_library(velixcore STATIC
     src/data/timewindow.cpp
     src/data/gridplacement.h
     src/data/gridplacement.cpp
+    src/analysis/spectrum.h
+    src/analysis/spectrum.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
