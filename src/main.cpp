@@ -1,11 +1,13 @@
 #include <QApplication>
 
 #include "mainwindow.h"
+#include "theme.h"
 
 int main(int argc, char *argv[])
 {
     // 整个程序只有一个 QApplication，负责事件循环(鼠标、键盘、定时器、串口数据都从这里分发)
     QApplication app(argc, argv);
+    Theme::apply(app);
 
     MainWindow window;
     window.show();

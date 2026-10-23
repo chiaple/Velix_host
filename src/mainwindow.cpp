@@ -13,6 +13,7 @@
 #include "controlpanel.h"
 #include "seriallink.h"
 #include "statuspanel.h"
+#include "theme.h"
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -64,12 +65,17 @@ void MainWindow::setupToolBar()
     m_baudBox->addItems({"2000000", "1000000", "921600", "115200"});
 
     m_connectButton = new QPushButton(bar);
+    m_connectButton->setObjectName(QStringLiteral("connectButton"));
 
-    bar->addWidget(new QLabel(tr("串口 "), bar));
+    auto *brand = new QLabel(QStringLiteral("VELIX"), bar);
+    brand->setObjectName(QStringLiteral("brand"));
+
+    bar->addWidget(brand);
+    bar->addWidget(new QLabel(tr("串口"), bar));
     bar->addWidget(m_portBox);
     bar->addWidget(m_refreshButton);
     bar->addSeparator();
-    bar->addWidget(new QLabel(tr("波特率 "), bar));
+    bar->addWidget(new QLabel(tr("波特率"), bar));
     bar->addWidget(m_baudBox);
     bar->addWidget(m_connectButton);
 }
@@ -85,10 +91,11 @@ void MainWindow::setupCentralArea()
 {
     // 控件创建时指定父对象，父对象销毁时会自动 delete 它，不用手动释放
     auto *waveform = new QLabel(tr("波形区（还没做）"), this);
+    waveform->setProperty("role", "placeholder");  // 外观在 dark.qss 里按 role 定义
     waveform->setAlignment(Qt::AlignCenter);
-    waveform->setFrameShape(QFrame::StyledPanel);
 
     auto *middle = new QSplitter(Qt::Vertical, this);
+    middle->setHandleWidth(10);  // 分隔条透明，宽度就是面板之间的间距
     middle->addWidget(waveform);
     middle->addWidget(new ConsolePanel(middle));
     middle->setSizes({430, 150});     // 初始高度，像素
@@ -101,6 +108,8 @@ void MainWindow::setupCentralArea()
     status->setMinimumWidth(220);
 
     auto *splitter = new QSplitter(Qt::Horizontal, this);
+    splitter->setHandleWidth(12);
+    splitter->setContentsMargins(12, 12, 12, 12);
     splitter->addWidget(controls);
     splitter->addWidget(middle);
     splitter->addWidget(status);
@@ -113,6 +122,7 @@ void MainWindow::setupCentralArea()
 void MainWindow::setupStatusBar()
 {
     m_stateLabel = new QLabel(this);
+    m_stateLabel->setObjectName(QStringLiteral("connectionState"));
     m_rateLabel = new QLabel(this);
     statusBar()->addWidget(m_stateLabel);
     statusBar()->addPermanentWidget(m_rateLabel);  // 靠右，不会被临时消息盖住
@@ -178,7 +188,13 @@ void MainWindow::updateConnectionState()
     m_baudBox->setEnabled(!open);
     m_refreshButton->setEnabled(!open);
 
-    m_stateLabel->setText(open ? tr("已连接 %1").arg(m_link->portName()) : tr("未连接"));
+    m_stateLabel->setText(open ? tr("● 已连接 %1").arg(m_link->portName()) : tr("● 未连接"));
+
+    // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
+    m_connectButton->setProperty("connected", open);
+    m_stateLabel->setProperty("connected", open);
+    Theme::repolish(m_connectButton);
+    Theme::repolish(m_stateLabel);
     m_rateLabel->clear();
     m_rxBytes = 0;
 }

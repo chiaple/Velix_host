@@ -50,13 +50,9 @@ ControlPanel::ControlPanel(QWidget *parent)
 {
     // 停止按钮放在最上面、做得最显眼，任何页面下都能一下点到
     auto *stopButton = new QPushButton(tr("停止  STOP"), this);
-    stopButton->setMinimumHeight(44);
+    stopButton->setObjectName(QStringLiteral("stopButton"));  // dark.qss 里按这个名字定义红色外观
     stopButton->setToolTip(tr("停机，同时中止正在进行的 LDQ / COGCAL / FLUXID / ENCSPIN。\n"
                               "停机时三相短接刹车，手转有阻力"));
-    stopButton->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #c62828; color: white; font-weight: bold;"
-        "              font-size: 15px; border-radius: 6px; }"
-        "QPushButton:pressed { background: #8e0000; }"));
 
     auto *tabs = new QTabWidget(this);
     tabs->addTab(createRunPage(), tr("运行"));
@@ -66,6 +62,7 @@ ControlPanel::ControlPanel(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
     layout->addWidget(stopButton);
     layout->addWidget(tabs);
 }
@@ -176,6 +173,7 @@ QWidget *ControlPanel::createDiagnosticPage()
     encoderLayout->addWidget(makeButton(tr("耦合验证  ENCSPIN"),
                                         tr("开环强拖正反各一次(约 4 秒)，看编码器跟不跟转"), encoder));
     auto *warning = new QLabel(tr("⚠️ ENCSPIN 电机会真的转，轴上别挂东西"), encoder);
+    warning->setProperty("role", "warning");
     warning->setWordWrap(true);
     encoderLayout->addWidget(warning);
 

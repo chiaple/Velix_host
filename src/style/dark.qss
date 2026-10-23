@@ -1,0 +1,332 @@
+/*
+ * Velix 上位机深色主题
+ *
+ * 写法和网页 CSS 一样：
+ *   QPushButton            所有按钮
+ *   #stopButton            objectName 为 stopButton 的控件(代码里 setObjectName)
+ *   QLabel[role="value"]   role 属性为 value 的标签(代码里 setProperty("role", "value"))
+ *   QPushButton:hover      鼠标悬停时
+ *
+ * 配色(样式表不支持变量，改颜色时全局搜索替换)：
+ *   #17181b 窗口背景    #1f2125 卡片      #26292e 按钮      #111214 输入框
+ *   #2f3338 边框        #e6e8eb 主要文字  #8a9099 次要文字  #5a5f66 禁用文字
+ *   #3b82f6 强调(蓝)    #e5484d 危险(红)  #30a46c 正常(绿)  #f5a524 警告(黄)
+ */
+
+QWidget {
+    color: #e6e8eb;
+}
+
+QMainWindow {
+    background: #17181b;
+}
+
+/* ---------- 工具栏 ---------- */
+
+QToolBar {
+    background: #1f2125;
+    border: none;
+    border-bottom: 1px solid #2f3338;
+    padding: 8px 12px;
+    spacing: 8px;
+}
+
+QToolBar::separator {
+    width: 1px;
+    background: #2f3338;
+    margin: 4px 8px;
+}
+
+QToolBar QLabel {
+    color: #8a9099;
+}
+
+QLabel#brand {
+    color: #e6e8eb;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 3px;
+    padding-right: 12px;
+}
+
+/* ---------- 状态栏 ---------- */
+
+QStatusBar {
+    background: #1f2125;
+    border-top: 1px solid #2f3338;
+    color: #8a9099;
+}
+
+QStatusBar::item {
+    border: none;
+}
+
+QStatusBar QLabel {
+    color: #8a9099;
+    padding: 2px 8px;
+}
+
+QLabel#connectionState[connected="true"] {
+    color: #30a46c;
+}
+
+/* ---------- 按钮 ---------- */
+
+QPushButton {
+    background: #26292e;
+    border: 1px solid #33373d;
+    border-radius: 6px;
+    padding: 6px 14px;
+    min-height: 18px;
+}
+
+QPushButton:hover {
+    background: #2e3238;
+    border-color: #41464d;
+}
+
+QPushButton:pressed {
+    background: #1d1f23;
+}
+
+QPushButton:disabled {
+    color: #5a5f66;
+    background: #1f2125;
+    border-color: #2a2d31;
+}
+
+/* 连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
+QPushButton#connectButton {
+    background: #3b82f6;
+    border-color: #3b82f6;
+    color: white;
+    font-weight: 600;
+    min-width: 64px;
+}
+
+QPushButton#connectButton:hover {
+    background: #4b8ef7;
+}
+
+QPushButton#connectButton:pressed {
+    background: #2f6fd6;
+}
+
+QPushButton#connectButton[connected="true"] {
+    background: transparent;
+    border-color: #e5484d;
+    color: #e5484d;
+}
+
+QPushButton#connectButton[connected="true"]:hover {
+    background: rgba(229, 72, 77, 0.12);
+}
+
+QPushButton#stopButton {
+    background: #e5484d;
+    border: none;
+    border-radius: 8px;
+    color: white;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    min-height: 46px;
+}
+
+QPushButton#stopButton:hover {
+    background: #ec5d61;
+}
+
+QPushButton#stopButton:pressed {
+    background: #c93a3f;
+}
+
+/* ---------- 输入框、下拉框、数值框 ---------- */
+
+QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit {
+    background: #111214;
+    border: 1px solid #2f3338;
+    border-radius: 6px;
+    padding: 5px 8px;
+    selection-background-color: #3b82f6;
+    selection-color: white;
+}
+
+QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus {
+    border-color: #3b82f6;
+}
+
+QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {
+    color: #5a5f66;
+    background: #18191c;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+
+/* 箭头图标是 SVG 矢量图，Retina 屏上也清晰；":/" 开头表示编进程序的资源文件 */
+QComboBox::down-arrow {
+    image: url(:/style/chevron-down.svg);
+    width: 10px;
+    height: 6px;
+}
+
+QComboBox QAbstractItemView {
+    background: #1f2125;
+    border: 1px solid #2f3338;
+    selection-background-color: #3b82f6;
+    outline: none;
+}
+
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    border: none;
+    width: 18px;
+}
+
+QAbstractSpinBox::up-arrow {
+    image: url(:/style/chevron-up.svg);
+    width: 8px;
+    height: 5px;
+}
+
+QAbstractSpinBox::down-arrow {
+    image: url(:/style/chevron-down.svg);
+    width: 8px;
+    height: 5px;
+}
+
+/* ---------- 分组卡片 ---------- */
+
+/* 标题放在卡片外面上方，像小节标题 */
+QGroupBox {
+    background: #1f2125;
+    border: 1px solid #2a2d32;
+    border-radius: 8px;
+    margin-top: 24px;
+    padding: 10px;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 2px;
+    top: 2px;
+    color: #8a9099;
+    font-weight: 600;
+}
+
+/* ---------- 分页 ---------- */
+
+QTabWidget::pane {
+    border: none;
+}
+
+QTabBar::tab {
+    background: transparent;
+    color: #8a9099;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 8px 14px;
+    margin-right: 2px;
+}
+
+QTabBar::tab:hover {
+    color: #e6e8eb;
+}
+
+QTabBar::tab:selected {
+    color: #e6e8eb;
+    border-bottom-color: #3b82f6;
+}
+
+/* ---------- 读数卡片、占位区、提示文字 ---------- */
+
+QFrame[role="card"] {
+    background: #1f2125;
+    border: 1px solid #2a2d32;
+    border-radius: 8px;
+}
+
+QLabel[role="sectionTitle"] {
+    color: #8a9099;
+    font-weight: 600;
+}
+
+QLabel[role="caption"] {
+    color: #8a9099;
+    font-size: 12px;
+}
+
+QLabel[role="value"] {
+    font-size: 24px;
+    font-weight: 600;
+}
+
+QLabel[role="unit"] {
+    color: #8a9099;
+    font-size: 12px;
+}
+
+QLabel[role="placeholder"] {
+    background: #1b1c20;
+    border: 1px dashed #33373d;
+    border-radius: 8px;
+    color: #5a5f66;
+}
+
+QLabel[role="warning"] {
+    color: #f5a524;
+}
+
+/* ---------- 分隔条、滚动条、提示框 ---------- */
+
+QSplitter::handle {
+    background: transparent;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 10px;
+}
+
+QScrollBar::handle {
+    background: #3a3f45;
+    border-radius: 3px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    min-height: 30px;
+}
+
+QScrollBar::handle:horizontal {
+    min-width: 30px;
+}
+
+QScrollBar::handle:hover {
+    background: #4a5058;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: none;
+}
+
+QToolTip {
+    background: #26292e;
+    color: #e6e8eb;
+    border: 1px solid #3a3f45;
+    border-radius: 6px;
+    padding: 6px 8px;
+}
