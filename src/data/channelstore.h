@@ -42,7 +42,8 @@ public:
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
-    void clear();
+    void clear();  // 清空数据，保留通道
+    void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)
 
 signals:
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空

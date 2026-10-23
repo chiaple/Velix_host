@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/ringbuffer.h"
@@ -53,6 +54,7 @@ private slots:
     void ringBufferWrapsAround();
     void storeAlignsChannels();
     void timeWindowFollowsAndPauses();
+    void simulatedSourceThroughDecoder();
 };
 
 void TestStreamDecoder::justFloatDetectsChannelCount()
@@ -253,6 +255,13 @@ void TestStreamDecoder::storeAlignsChannels()
     store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
     QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
     QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+
+    store.clear();  // 清空数据，通道还在
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.bufferedFrames(), 0);
+    store.reset();  // 通道也删掉
+    QCOMPARE(store.count(), 0);
+    QCOMPARE(store.totalFrames(), 0);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()
@@ -286,6 +295,40 @@ void TestStreamDecoder::timeWindowFollowsAndPauses()
     window.setPaused(false);
     range = window.currentRange();
     QCOMPARE(range.firstFrameNumber, 160 - 20);  // 继续后跳回最新
+}
+
+// 测试数据源生成的字节流，交给解码器后应该干干净净地分成通道描述、波形帧、文字
+void TestStreamDecoder::simulatedSourceThroughDecoder()
+{
+    SimulatedSource source;
+    StreamDecoder decoder;
+    connect(&source, &DataSource::bytesReceived, &decoder, [&decoder](const QByteArray &data) {
+        decoder.feed(data);
+    });
+    QSignalSpy infoSpy(&decoder, &StreamDecoder::channelInfoReceived);
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+
+    source.open();
+    QVERIFY(source.isOpen());
+    QTest::qWait(200);  // 让事件循环跑 200 ms，定时器才会触发
+
+    QCOMPARE(infoSpy.size(), 1);
+    QCOMPARE(infoSpy[0][0].value<QList<ChannelMeta>>().size(), 6);
+    const auto frames = collectFrames(frameSpy);
+    QVERIFY(frames.size() > 100);  // 每秒 1000 帧，200 ms 应该有 200 帧左右
+    QCOMPARE(frames.first().size(), 6);
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+
+    source.write("PING\r\n");  // 发命令，下一批数据里回显
+    QTest::qWait(60);
+    bool echoed = false;
+    for (const QList<QVariant> &args : textSpy)
+        echoed = echoed || args.at(0).toString() == QStringLiteral("收到命令：PING");
+    QVERIFY(echoed);
+
+    source.close();
+    QVERIFY(!source.isOpen());
 }
 
 QTEST_GUILESS_MAIN(TestStreamDecoder)

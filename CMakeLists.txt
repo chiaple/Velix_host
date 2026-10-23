@@ -20,6 +20,8 @@ qt_add_library(velixcore STATIC
     src/comm/datasource.h
     src/comm/serialsource.h
     src/comm/serialsource.cpp
+    src/comm/simulatedsource.h
+    src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
     src/comm/justfloatparser.h
     src/comm/justfloatparser.cpp

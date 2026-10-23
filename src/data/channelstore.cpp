@@ -59,6 +59,13 @@ void ChannelStore::clear()
     emit channelsChanged();
 }
 
+void ChannelStore::reset()
+{
+    m_channels.clear();
+    m_totalFrames = 0;
+    emit channelsChanged();
+}
+
 void ChannelStore::ensureChannels(int wanted)
 {
     if (wanted <= count())

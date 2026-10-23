@@ -1,0 +1,117 @@
+#include "comm/simulatedsource.h"
+
+#include <QRandomGenerator>
+#include <QTimer>
+
+#include <cmath>
+#include <iterator>
+#include <utility>
+
+namespace {
+
+constexpr int kTimerIntervalMs = 20;
+constexpr double kTwoPi = 6.283185307179586;
+
+// 通道名和单位，跟 generate() 里生成的 6 路信号一一对应。量程故意不一样，方便试多个波形图
+const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV]\r\n";
+
+// 小数部分：frac(2.7) = 0.7，用来做周期信号
+double frac(double x)
+{
+    return x - std::floor(x);
+}
+
+// 按 JustFloat 格式追加一帧：N 个小端 float + 帧尾 00 00 80 7F
+void appendJustFloat(QByteArray &bytes, const float *values, int count)
+{
+    bytes.append(reinterpret_cast<const char *>(values), qsizetype(count * sizeof(float)));
+    bytes.append("\x00\x00\x80\x7f", 4);
+}
+
+} // namespace
+
+SimulatedSource::SimulatedSource(QObject *parent)
+    : DataSource(parent)
+    , m_timer(new QTimer(this))
+{
+    connect(m_timer, &QTimer::timeout, this, &SimulatedSource::generate);
+}
+
+void SimulatedSource::open()
+{
+    if (isOpen())
+        return;
+
+    m_clock.start();
+    m_framesSent = 0;
+    m_secondsReported = 0;
+    m_pending = kChannelInfo;  // 一开始先告诉上位机通道叫什么
+
+    m_timer->start(kTimerIntervalMs);
+    emit opened();
+}
+
+void SimulatedSource::close()
+{
+    if (!isOpen())
+        return;
+
+    m_timer->stop();
+    m_pending.clear();
+    emit closed();
+}
+
+bool SimulatedSource::isOpen() const
+{
+    return m_timer->isActive();
+}
+
+// 假装是设备：收到什么命令就回一行，下一批数据里发出去
+qint64 SimulatedSource::write(const QByteArray &data)
+{
+    if (!isOpen())
+        return -1;
+
+    m_pending += tr("收到命令：%1\r\n").arg(QString::fromUtf8(data).trimmed()).toUtf8();
+    return data.size();
+}
+
+QString SimulatedSource::description() const
+{
+    return tr("测试数据 · %1 帧/秒").arg(kFrameRate);
+}
+
+void SimulatedSource::generate()
+{
+    // 定时器不会分毫不差地每 20 ms 触发一次。按实际过去了多少时间算"应该发到第几帧"，
+    // 少发的这次补上，长时间跑下来速率才准
+    const qint64 due = m_clock.elapsed() * kFrameRate / 1000;
+
+    // std::exchange：把 m_pending 的内容拿出来，同时把它清空
+    QByteArray bytes = std::exchange(m_pending, QByteArray());
+
+    for (; m_framesSent < due; ++m_framesSent) {
+        const double t = double(m_framesSent) / kFrameRate;  // 这一帧的时间，秒
+        const double noise = QRandomGenerator::global()->bounded(40.0) - 20.0;
+
+        const float values[] = {
+            float(std::sin(kTwoPi * 1.0 * t)),                         // 正弦，1 Hz
+            float(std::cos(kTwoPi * 1.0 * t)),                         // 余弦，1 Hz
+            frac(0.5 * t) < 0.5 ? 1.0f : -1.0f,                        // 方波，0.5 Hz
+            float(4.0 * std::abs(frac(0.25 * t) - 0.5) - 1.0),         // 三角波，0.25 Hz，-1 ~ 1
+            float(100.0 * frac(0.2 * t)),                              // 锯齿波，0.2 Hz，0 ~ 100
+            float(500.0 + 100.0 * std::sin(kTwoPi * 0.1 * t) + noise), // 慢变化加噪声
+        };
+        appendJustFloat(bytes, values, int(std::size(values)));
+    }
+
+    // 每过一秒发一行文字，演示文字和波形混在同一条数据流里
+    const qint64 seconds = m_clock.elapsed() / 1000;
+    if (seconds > m_secondsReported) {
+        m_secondsReported = seconds;
+        bytes += tr("测试数据：已运行 %1 秒\r\n").arg(seconds).toUtf8();
+    }
+
+    if (!bytes.isEmpty())
+        emit bytesReceived(bytes);
+}
