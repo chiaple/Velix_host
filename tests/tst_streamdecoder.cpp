@@ -9,6 +9,7 @@
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/gridplacement.h"
 #include "data/ringbuffer.h"
 #include "data/timewindow.h"
 
@@ -55,6 +56,7 @@ private slots:
     void storeAlignsChannels();
     void timeWindowFollowsAndPauses();
     void simulatedSourceThroughDecoder();
+    void gridPlacementFindsFreeSpots();
 };
 
 void TestStreamDecoder::justFloatDetectsChannelCount()
@@ -329,6 +331,32 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
 
     source.close();
     QVERIFY(!source.isOpen());
+}
+
+void TestStreamDecoder::gridPlacementFindsFreeSpots()
+{
+    using namespace GridPlacement;
+    constexpr int kColumns = 12;
+
+    // 空网格：放在左上角
+    QCOMPARE(findFreeSpot(QSize(12, 6), {}, kColumns), QPoint(0, 0));
+
+    // 第一行被一个满宽的波形占了：放到它下面
+    QList<QRect> occupied = {QRect(0, 0, 12, 6)};
+    QCOMPARE(findFreeSpot(QSize(3, 2), occupied, kColumns), QPoint(0, 6));
+
+    // 下面已经有一个按钮：同一行往右挪
+    occupied.append(QRect(0, 6, 3, 2));
+    QCOMPARE(findFreeSpot(QSize(3, 2), occupied, kColumns), QPoint(3, 6));
+
+    // 超出右边界、在第 0 行上面、跟别的重叠，都不行
+    QVERIFY(!isFree(QRect(10, 10, 3, 2), occupied, kColumns));
+    QVERIFY(!isFree(QRect(0, -1, 3, 2), occupied, kColumns));
+    QVERIFY(!isFree(QRect(2, 5, 3, 2), occupied, kColumns));
+    QVERIFY(isFree(QRect(9, 6, 3, 2), occupied, kColumns));
+
+    QCOMPARE(bottomRow({}), 0);
+    QCOMPARE(bottomRow(occupied), 8);
 }
 
 QTEST_GUILESS_MAIN(TestStreamDecoder)

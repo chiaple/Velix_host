@@ -34,6 +34,8 @@ qt_add_library(velixcore STATIC
     src/data/channelstore.cpp
     src/data/timewindow.h
     src/data/timewindow.cpp
+    src/data/gridplacement.h
+    src/data/gridplacement.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
