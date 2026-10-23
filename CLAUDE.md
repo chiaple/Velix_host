@@ -1,0 +1,59 @@
+# Velix 上位机协作约定
+
+## 回答语言
+
+跟用户的所有对话一律用中文回答，包括中途的进度说明。代码标识符、协议格式这类本来是英文的照常。
+
+## 用户在学 C++
+
+用户第一次用 Qt 和 C++，边做功能边学。所以：
+
+- 代码注释用中文，解释"为什么这么写"；第一次出现的 C++ / Qt 概念(虚函数、模板、信号与槽、模型/视图……)在注释里用一两句话说明
+- 能用单片机里的东西打比方就打比方(用户写过 STM32 固件，熟悉 C)
+- 每次改完，回复里讲清楚改了什么、用到了哪些新概念、该看哪几处代码
+
+## 方向(已定，别改)
+
+做**通用**、可配置的上位机(像 EricTool / Synex)，不做 Velix 专用。不要在代码里写死某个设备的命令或通道。
+Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2。
+
+## 代码结构规则
+
+- `src/comm/`、`src/data/` 编进静态库 `velixcore`，**不能 include 任何 Widgets 相关的头文件**，单元测试要能不开界面跑
+- 新数据源 = `DataSource` 子类；新协议 = `ProtocolParser` 子类，不要在别处加特判
+- 各部分之间只用信号与槽连接，连线集中在 `MainWindow::connectDataFlow()`
+- 外观写在 `src/style/dark.qss`，C++ 里只设 `objectName` / `role` 属性，不写颜色(波形绘制这类 QPainter 代码除外)
+- 新增 `.cpp` / `.h` 要加进 `CMakeLists.txt`，并更新 README 的目录结构
+
+## 改完之后
+
+1. 本地编译无警告(`-Wall -Wextra`)
+2. `ctest` 全部通过；改了 `comm/` 或 `data/` 就补对应的测试
+3. 改了界面就截图看一眼，确认没有错位
+4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
+
+## 提交和推送
+
+- 提交信息用中文。作者用仓库主人的身份，每次会话开始先设：
+
+  ```sh
+  git config user.name  "chiaple"
+  git config user.email "chiaple.lei@icloud.com"
+  ```
+
+- `Co-Authored-By: Claude` 那行照常保留
+- 一个提交只做一件事，每个提交都要能编译通过
+- 用户同意直接推 `main`；同时推一份到会话指定的开发分支。推之前先 `git pull --rebase`
+- 用户本地的远程名叫 `host`，跟用户说命令时写 `git pull host main`
+
+## 待办和记录
+
+- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划
+- 做完 Issue 里的一项就勾一项；关 Issue 要等用户确认，不要在提交信息里写 `fixes` / `closes`
+- 提交跟某个 Issue 有关，提交信息第一行末尾写 `#编号`
+- 发到 Issue 的留言结尾带 Claude Code 署名
+
+## 用户明确说过的事
+
+- 应用图标用 `assets/icon/source.png`，**保持原图的透明效果，不要加底色、圆角或阴影**
+- 工具栏左上角也用这个图标

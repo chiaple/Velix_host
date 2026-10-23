@@ -1,0 +1,129 @@
+# Velix 上位机
+
+通用的嵌入式调试上位机：接串口，看实时波形，收发命令。目标是做成 [EricTool / Synex](https://www.erictool.online/) 那样可以自由拼装控件的调试台，同时跨平台(macOS / Windows / Linux)。
+
+用 C++17 + Qt 6 Widgets 编写。作者边做边学 C++，代码注释会解释第一次出现的 C++ / Qt 概念。
+
+![主界面](docs/images/main-window.png)
+
+## 现在能做什么
+
+- **串口连接**：选串口和波特率(默认 2 Mbps，可手动输入)
+- **协议自动识别**，同一个串口里不同格式的数据自动分开：
+  - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
+  - FireWater 数字行(`1.5,2,3` 或 `前缀:1.5,2,3`) → 波形和通道列表
+  - 普通文字行 → 命令行
+  - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
+- **实时波形**：最大最小值降采样，20 万点也流畅；可选显示点数、暂停、清空
+- **通道列表**：颜色、名称、实时数值、单位，勾选控制显示哪些通道
+- **命令行**：显示设备的文字回复，输入命令发送，可选行尾 `\r\n` / `\n` / 不加
+- **链路统计**(状态栏)：每秒帧数、文字行数、未识别字节、数据量，判断有没有丢数据
+
+后续计划见 [Issue #2](https://github.com/chiaple/Velix_host/issues/2)。
+
+## 构建
+
+需要 **Qt 6.10 或更高版本**，并装有这几个模块：Qt Widgets、Qt Serial Port、Qt SVG、Qt Test(Qt 安装器的 Maintenance Tool 里勾选)。
+
+**Qt Creator**：打开 `CMakeLists.txt`，点运行。
+
+**CLion**：Settings → Build → CMake → CMake options 里加上 Qt 的路径，比如
+
+```
+-DCMAKE_PREFIX_PATH=/Users/<你>/Qt/6.12.0/macos
+```
+
+**命令行**：
+
+```sh
+cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt 路径>
+cmake --build build
+```
+
+## 测试
+
+协议解析和数据中心有单元测试(`tests/`)，不需要界面和硬件：
+
+```sh
+cd build && ctest --output-on-failure
+```
+
+也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder` 这个目标。
+
+## 目录结构
+
+```
+CMakeLists.txt
+src/
+├── main.cpp                程序入口
+├── comm/                   通信和协议解析(不含界面代码)
+│   ├── datasource.h          数据源接口：串口、TCP、CAN……都实现它
+│   ├── serialsource.*        串口数据源
+│   ├── protocolparser.h      解析器接口：每种协议格式一个子类
+│   ├── justfloatparser.*     JustFloat
+│   ├── textlineparser.*      文字行、FireWater、#CH
+│   └── streamdecoder.*       混合流分离：轮流问各个解析器，把消息切出来
+├── data/                   数据中心(不含界面代码)
+│   ├── ringbuffer.h          环形缓冲区(模板)
+│   └── channelstore.*        所有通道的名称、颜色、数据
+├── ui/                     界面
+│   ├── mainwindow.*          主窗口：拼装各部分，连接数据流
+│   ├── waveformpanel.*       波形区(操作栏 + 波形)
+│   ├── waveformview.*        波形绘制(QPainter)
+│   ├── channelpanel.*        通道列表
+│   ├── channellistmodel.*    通道列表的数据模型
+│   ├── consolepanel.*        命令行
+│   └── theme.*               深色主题
+└── style/                  样式表(dark.qss)和箭头图标
+tests/                      单元测试
+assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
+docs/images/                文档用的截图
+```
+
+`comm/` 和 `data/` 编成静态库 `velixcore`，界面程序和单元测试都链接它，所以这两层不能依赖任何界面类。
+
+## 架构
+
+```
+ SerialSource ──字节──► StreamDecoder ──数据帧──► ChannelStore ──► WaveformView
+ (DataSource)           ├ JustFloatParser                      └─► ChannelListModel
+      ▲                 └ TextLineParser  ──文字──► ConsolePanel
+      │                                                  │
+      └──────────────────────── 命令 ◄───────────────────┘
+```
+
+- **加一种数据源**(TCP、UDP、CAN)：写一个 `DataSource` 的子类
+- **加一种协议**：写一个 `ProtocolParser` 的子类，在 `StreamDecoder` 里登记
+- 各部分之间只用信号与槽连接，连线都在 `MainWindow::connectDataFlow()` 里
+
+### 自动识别怎么选
+
+每收到一批字节，`StreamDecoder` 问每个解析器"开头这段是不是你的"，回答有四种：肯定是(Strong)、可能是(Weak)、数据没收全(NeedMore)、不是(NoMatch)。
+
+1. 有"肯定是"的，选它。JustFloat 连续 3 帧通道数一样就锁定，之后在预期位置看到帧尾就是"肯定是"
+2. 都是"可能是"，选最短的：先把短的那条切走，剩下的还能继续判断
+3. 都不是，但有人说数据没收全：等下一批
+4. 谁都不认识：跳过开头一个字节，计入"未识别"
+
+## 设备自描述通道(#CH)
+
+设备可以发一行文字，告诉上位机每个通道叫什么、单位是什么：
+
+```
+#CH Ia[A],Ib[A],Iq[A],Speed[rpm]
+```
+
+- 以 `#CH ` 开头(注意有一个空格)，以换行结尾
+- 通道之间用逗号分开，按顺序对应 CH0、CH1……
+- 方括号里是单位，可以省略：`#CH Ia[A],Mode`
+- 切换模式、通道含义变了时，再发一行新的即可
+
+不发这一行也能用，通道名默认是 CH0、CH1……
+
+单片机端示例：
+
+```c
+// 上电或切换模式时发一次，跟波形走同一个串口就行
+const char *names = "#CH Ia[A],Ib[A],Iq[A],Speed[rpm]\r\n";
+UART_Send((const uint8_t *)names, strlen(names));
+```
