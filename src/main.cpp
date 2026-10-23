@@ -1,8 +1,8 @@
 #include <QApplication>
 #include <QIcon>
 
-#include "mainwindow.h"
-#include "theme.h"
+#include "ui/mainwindow.h"
+#include "ui/theme.h"
 
 int main(int argc, char *argv[])
 {

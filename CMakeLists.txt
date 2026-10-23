@@ -9,6 +9,11 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets SerialPort Svg Test)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
+# 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 # ---------- 核心库：通信、协议解析、数据中心 ----------
 # 不含任何界面代码，界面程序和单元测试都链接它
 qt_add_library(velixcore STATIC
@@ -31,25 +36,23 @@ qt_add_library(velixcore STATIC
 target_include_directories(velixcore PUBLIC src)
 target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::SerialPort)
 
-# MSVC 按 UTF-8 读源文件
-if(MSVC)
-    target_compile_options(velixcore PRIVATE /utf-8)
-endif()
-
+# ---------- 界面程序 ----------
 qt_add_executable(appVelixHost
     src/main.cpp
-    src/mainwindow.h
-    src/mainwindow.cpp
-    src/seriallink.h
-    src/seriallink.cpp
-    src/controlpanel.h
-    src/controlpanel.cpp
-    src/consolepanel.h
-    src/consolepanel.cpp
-    src/statuspanel.h
-    src/statuspanel.cpp
-    src/theme.h
-    src/theme.cpp
+    src/ui/mainwindow.h
+    src/ui/mainwindow.cpp
+    src/ui/consolepanel.h
+    src/ui/consolepanel.cpp
+    src/ui/channellistmodel.h
+    src/ui/channellistmodel.cpp
+    src/ui/channelpanel.h
+    src/ui/channelpanel.cpp
+    src/ui/waveformview.h
+    src/ui/waveformview.cpp
+    src/ui/waveformpanel.h
+    src/ui/waveformpanel.cpp
+    src/ui/theme.h
+    src/ui/theme.cpp
 )
 
 # 样式表和图标编进程序里，代码里用 ":/style/dark.qss" 这样的路径读取
@@ -82,11 +85,6 @@ elseif(WIN32)
     target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
 endif()
 
-# 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
-if(MSVC)
-    target_compile_options(appVelixHost PRIVATE /utf-8)
-endif()
-
 set_target_properties(appVelixHost PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
@@ -95,7 +93,7 @@ set_target_properties(appVelixHost PROPERTIES
 )
 
 target_link_libraries(appVelixHost
-    PRIVATE Qt6::Widgets Qt6::SerialPort Qt6::Svg
+    PRIVATE velixcore Qt6::Widgets Qt6::Svg
 )
 
 include(GNUInstallDirs)

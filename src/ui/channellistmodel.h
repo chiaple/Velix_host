@@ -1,0 +1,33 @@
+#pragma once
+
+#include <QAbstractTableModel>
+
+class ChannelStore;
+
+// 通道列表的数据模型：把 ChannelStore 里的通道包装成一张表(通道 | 数值 | 单位)交给 QTableView 显示。
+//
+// Qt 的"模型/视图"：模型只管回答"第几行第几列显示什么"，视图只管画出来。
+// 视图通过 data() 一格一格地问，模型数据变了就发信号通知视图重画
+class ChannelListModel : public QAbstractTableModel
+{
+    Q_OBJECT
+
+public:
+    enum Column { NameColumn, ValueColumn, UnitColumn, ColumnCount };
+
+    explicit ChannelListModel(ChannelStore *store, QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    int columnCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    bool setData(const QModelIndex &index, const QVariant &value, int role) override;
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+
+    // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来
+    void refreshValues();
+
+private:
+    ChannelStore *m_store;
+    int m_rows = 0;
+};
