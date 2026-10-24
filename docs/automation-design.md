@@ -49,17 +49,18 @@ src/ui/
 ```
 串口 ─► DataSource ─► StreamDecoder ─┬─ 波形帧 ─► ChannelStore(不变)
                                      └─ 文字行 ─► ConsolePanel(不变)
-                                               └─► LineFeed(新)：给每行编号 seq
-                                                     ├─► RuleEngine：规则满足 ─► 启动流程
-                                                     └─► FlowRunner：正在等响应的话，拿来匹配
+                                               ├─► RuleEngine：规则满足 ─► 启动流程
+                                               └─► FlowRunner：正在等响应的话，拿来匹配
 
 FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► 串口
            ─ 日志、当前步骤、结果 ─► 界面
 ```
 
 - 连线照旧集中在 `MainWindow::connectDataFlow()`
-- **行编号 seq**：每收到一行加 1。等待步骤开始时记下当时的 seq，**只匹配之后收到的行**，
-  上一阶段的旧数据不会被误判(需求 6)
+- **旧数据不误判**(需求 6)：FlowRunner 只在"正在等待"时拿进来的行去匹配，
+  延时期间、上一步之前收到的行直接忽略。程序是单线程的，"发送"和紧接着的"等待"之间
+  不会插进别的行，所以不需要给每行编号(原计划的行编号 seq 实现时去掉了，效果一样、更简单)。
+  回复快到"发送的信号还没返回就来了"时先排队，进入等待后再匹配，不会错过
 - 文件传输期间要拿原始字节而不是"行"：传输步骤运行时，`DataSource` 的字节改送给传输模块，
   传输结束再交回解码器(第六阶段再细化)
 
@@ -117,18 +118,29 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 | `type` | 作用 | 主要参数 |
 |---|---|---|
-| `send` | 发送 | `command`(指令台里的指令编号) 或 `data` + `format`(text/hex) + `lineEnding` |
-| `wait` | 等一行满足条件的数据 | `extract`、`condition`、`timeoutMs`、`retries`、`resend`(重试时重发哪一步) |
-| `if` | 条件分支 | 条件来源：`variable` 或"最近匹配的那一行"；`then`、`else` |
-| `delay` | 延时 | `ms` |
-| `call` | 调用子流程 | `flow`、`onFail`(continue / fail) |
-| `log` | 写日志 | `message`(可用变量) |
-| `notify` | 弹出提示 | `message` |
-| `return` | 结束当前流程并返回结果 | `result`：success / fail，可带 `message` |
-| `repeat` | 循环 | `times` 或 `until`(条件)，`steps` |
-| `transfer` | 文件传输(第六阶段) | `protocol`、`file` |
+已实现(第三阶段，`src/automation/flow.*`)：
 
-每一步都可以写 `timeoutMs`、`onTimeout`(`fail` / `continue` / `goto:<步骤id>`)。
+| `type` | 作用 | 参数 |
+|---|---|---|
+| `send` | 发送 | `command`(指令台里的指令编号) 或 `data` + `format`(text / hex) + `lineEnding`(默认 `\r\n`) |
+| `wait` | 等一行满足条件的数据 | `extract` + `condition`，或简写 `match`(整行包含)；`timeoutMs`(默认 1000)、`retries`、`resend`(重试前把上一次发送再发一遍)、`onTimeout`(`fail` 默认 / `continue`) |
+| `if` | 条件分支 | 拿"最近等到的那一行"按 `extract` + `condition` 判断；`then`、`else` 里可以放任何步骤 |
+| `delay` | 延时 | `ms` |
+| `call` | 调用子流程 | `flow`、`onFail`(`fail` 默认 / `continue`) |
+| `log` | 写日志 | `message` |
+| `return` | 结束当前流程并返回结果 | `result`：`success` / `fail`，可带 `message` |
+
+每一步都可以写 `id`，日志和当前位置里显示它(「设备升级 › Flash 升级 › 等待握手」)。
+
+后面再做(第五、六阶段)：
+
+| `type` | 作用 | 参数 |
+|---|---|---|
+| `notify` | 弹出提示 | `message` |
+| `repeat` | 循环 | `times` 或 `until`(条件)，`steps` |
+| `transfer` | 文件传输 | `protocol`、`file` |
+| 变量 | `wait` 加 `saveAs`，后面用 `${名字}`；`if` 可以判断变量 | — |
+| `goto` | `onTimeout: "goto:<步骤id>"` 跳到同一层的某一步 | — |
 
 ### 6.2 执行引擎(FlowRunner)是个状态机
 
@@ -195,7 +207,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 |---|---|---|
 | 1 | `\r` 换行；`extractor`、`condition` + 测试(✅ b1c5ab8、c2ac713) | 只有测试，界面不变 |
 | 2 | `rule` + RuleEngine + 测试(✅) | 只有测试 |
-| 3 | 接收行编号；`FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试 | 只有测试 |
+| 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试(✅ f8cfcce) | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「流程」标签：列表、运行 / 停止、状态、编辑 JSON、日志 | **第一版能用** |
 | 5 | `repeat`、`goto`、变量、notify；树形编辑器 | 不用手写 JSON |
 | 6 | 文件传输 | 能自动烧录 |
