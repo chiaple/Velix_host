@@ -369,6 +369,14 @@ QFrame[role="tile"] {
     border-radius: 8px;
 }
 
+/* 鼠标移到控件上才浮出来的标题栏：底色跟控件一样，上面两个角跟控件一起圆 */
+QWidget[role="tileHeader"] {
+    background: #1b1c20;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    border-bottom: 1px solid #2a2d32;
+}
+
 QLabel[role="tileTitle"] {
     color: #e6e8eb;
     font-weight: 600;

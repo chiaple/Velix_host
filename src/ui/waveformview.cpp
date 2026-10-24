@@ -424,7 +424,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 浮在绘图区里的提示：左上角暂停、往回翻、纵轴手动；右上角刷新率和点数(鼠标在控件上时才画) ----
+    // ---- 5. 浮在绘图区里的提示：左上角暂停、往回翻、纵轴手动；鼠标在控件上时右下角再加刷新率和点数。
+    //         鼠标在控件上时标题栏浮出来盖住了图的最上面，左上角的提示也一起挪到下边 ----
     // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
     const QFontMetrics metrics = painter.fontMetrics();
     const double tagHeight = metrics.height() + 4;
@@ -436,10 +437,11 @@ void WaveformView::paintEvent(QPaintEvent *)
         painter.drawText(box, Qt::AlignCenter, text);
     };
 
+    const double tagTop = m_infoVisible ? plot.bottom() - 6 - tagHeight : plot.top() + 6;
     double x = plot.left() + 6;
     auto drawTag = [&](const QString &text, const QColor &color) {
         const double width = metrics.horizontalAdvance(text) + 12;
-        drawOverlay(QRectF(x, plot.top() + 6, width, tagHeight), text, color);
+        drawOverlay(QRectF(x, tagTop, width, tagHeight), text, color);
         x += width + 6;
     };
     if (m_window->isPaused()) {
@@ -452,9 +454,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (m_infoVisible) {
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
         const double width = metrics.horizontalAdvance(info) + 12;
-        QRectF box(plot.right() - 6 - width, plot.top() + 6, width, tagHeight);
-        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
-            box.translate(0, tagHeight + 4);
+        QRectF box(plot.right() - 6 - width, tagTop, width, tagHeight);
+        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：往上挪一行
+            box.translate(0, -(tagHeight + 4));
         drawOverlay(box, info, kAxisText);
     }
 }
