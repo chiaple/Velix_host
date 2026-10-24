@@ -65,6 +65,8 @@
 - **链路统计**(状态栏)：每秒帧数、文字行数、未识别字节、数据量，判断有没有丢数据
 
 后续计划见 [Issue #2](https://github.com/chiaple/Velix_host/issues/2)。
+正在设计**串口自动化流程引擎**(按配置自动判断设备回复、发指令、调用子流程、烧录)，
+见 [需求](docs/automation-requirements.md)、[设计说明](docs/automation-design.md) 和 [Issue #3](https://github.com/chiaple/Velix_host/issues/3)。
 
 ## 构建
 
@@ -158,7 +160,10 @@ src/
 └── style/                  样式表(dark.qss)和图标(箭头、关闭)
 tests/                      单元测试
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
-docs/images/                文档用的截图
+docs/
+├── images/                 文档用的截图
+├── automation-requirements.md  串口自动化流程引擎：需求(Issue #3)
+└── automation-design.md        串口自动化流程引擎：设计说明
 ```
 
 `comm/`、`data/`、`analysis/` 编成静态库 `velixcore`，界面程序和单元测试都链接它，所以这几层不能依赖任何界面类。
