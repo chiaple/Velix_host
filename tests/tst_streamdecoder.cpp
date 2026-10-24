@@ -298,6 +298,23 @@ void TestStreamDecoder::idleTextWithoutNewline()
     QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
     QCOMPARE(text.size(), 1);  // 后面没有剩下的，不会多出一行
 
+    // 命令行显示：先显示半截(没结束)，后面的字接着同一行，换行才结束。一直发的 C 显示成 "CCC"
+    QSignalSpy shown(&decoder, &StreamDecoder::textDisplayed);
+    decoder.feed("CC");
+    QVERIFY(shown.wait(1000));
+    decoder.feed("C");
+    QVERIFY(shown.wait(1000));
+    decoder.feed("Inverter Driver\r\n");
+    decoder.feed("OK");
+    QVERIFY(shown.wait(1000));
+    decoder.feed("\r\n");  // 单独来的换行：只是把那半截行结束掉
+    QCOMPARE(shown.size(), 5);
+    QCOMPARE(shown[0], (QList<QVariant>{"CC", false}));
+    QCOMPARE(shown[1], (QList<QVariant>{"C", false}));
+    QCOMPARE(shown[2], (QList<QVariant>{"Inverter Driver", true}));  // 接在 CCC 后面，这一行结束
+    QCOMPARE(shown[3], (QList<QVariant>{"OK", false}));
+    QCOMPARE(shown[4], (QList<QVariant>{"", true}));
+
     // 半截的波形帧不是文字，不交出去
     text.clear();
     decoder.feed(justFloat({1, 2, 3}).left(7));

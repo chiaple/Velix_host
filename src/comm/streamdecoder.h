@@ -20,7 +20,10 @@ class QTimer;
 //   4. 谁都不认识：跳过开头一个字节，计入"未识别字节"
 //
 // 没有换行的文字：设备打印提示符("> ")、Bootloader 一直发 'C' 这类都不换行，
-// 一直等换行就永远显示不出来。所以数据停了 kIdleFlushMs 还没等到换行，就把攒着的文字当成一行先交出去
+// 一直等换行就永远显示不出来。所以数据停了 kIdleFlushMs 还没等到换行，就把攒着的文字先交出去：
+//   textReceived  给规则、流程：这一段当成一行，"Password:" 这种不换行的提示也能等到
+//   textDisplayed 给命令行：lineEnded 为 false，命令行接在同一行后面显示，
+//                 一直发的 C 显示成 "CCCC"，跟超级终端一样，等真正换行了才另起一行
 class StreamDecoder : public QObject
 {
     Q_OBJECT
@@ -64,6 +67,8 @@ signals:
     // 一次 feed 里解析出的所有数据帧一起发出，2 Mbps 下每秒上万帧，逐帧发信号太浪费
     void framesDecoded(const QList<QList<float>> &frames);
     void textReceived(const QString &line);
+    // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 100 ms 先显示出来的)，后面的字接着显示在同一行
+    void textDisplayed(const QString &text, bool lineEnded);
     void channelInfoReceived(const QList<ChannelMeta> &channels);
 
 private:
@@ -76,4 +81,5 @@ private:
     QByteArray m_buffer;  // 还没解析完的字节
     Stats m_stats;
     QTimer *m_idleTimer;
+    bool m_lineOpen = false;  // 命令行上有一行还没完(先显示了半截)
 };

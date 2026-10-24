@@ -17,7 +17,9 @@ class ConsolePanel : public QWidget
 public:
     explicit ConsolePanel(QWidget *parent = nullptr);
 
-    void appendReceived(const QString &line);  // ← 设备发来的
+    void appendReceived(const QString &line);  // ← 设备发来的一整行
+    // ← 设备发来的文字，可能是半截：lineEnded 为 false 时这一行先不结束，下一段接在后面
+    void appendReceivedText(const QString &text, bool lineEnded);
     void appendSent(const QString &line);      // → 发给设备的
     void appendInfo(const QString &line);      // • 上位机自己的提示
     void appendAutomation(const QString &line);  // ⚙ 自动化流程的运行日志
@@ -37,5 +39,6 @@ private:
     QPlainTextEdit *m_log;
     QLineEdit *m_input;
     QComboBox *m_lineEnding;
+    bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
     const FileStore *m_files = nullptr;
 };

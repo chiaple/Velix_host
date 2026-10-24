@@ -284,7 +284,7 @@ void MainWindow::connectDataFlow()
 
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
-    connect(m_decoder, &StreamDecoder::textReceived, m_console, &ConsolePanel::appendReceived);
+    connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, &SideBar::noteReceived);  // 看不见时记未读
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);

@@ -30,6 +30,7 @@ void StreamDecoder::reset()
 {
     m_idleTimer->stop();
     m_buffer.clear();
+    m_lineOpen = false;
     m_justFloat.reset();
     m_textLine.reset();
 }
@@ -38,6 +39,7 @@ void StreamDecoder::discardPending()
 {
     m_idleTimer->stop();
     m_buffer.clear();
+    m_lineOpen = false;
 }
 
 void StreamDecoder::flushIdleText()
@@ -56,6 +58,8 @@ void StreamDecoder::flushIdleText()
     if (line.isEmpty())
         return;
     ++m_stats.lines;
+    m_lineOpen = true;
+    emit textDisplayed(line, false);  // 还没换行：命令行接着这一行显示
     emit textReceived(line);
 }
 
@@ -112,11 +116,16 @@ void StreamDecoder::feed(QByteArrayView bytes)
                 ++m_stats.frames;
                 break;
             case Message::Kind::Text:
-                // 空行(比如 \r 和 \n 分成两批到时多出来的那个 \n)不显示，也不算一行
+                // 空行(比如 \r 和 \n 分成两批到时多出来的那个 \n)不显示，也不算一行；
+                // 但先显示了半截的那一行到这里才真正结束，告诉命令行一声
                 if (!message.text.isEmpty()) {
                     ++m_stats.lines;
+                    emit textDisplayed(message.text, true);
                     emit textReceived(message.text);
+                } else if (m_lineOpen) {
+                    emit textDisplayed(QString(), true);
                 }
+                m_lineOpen = false;
                 break;
             case Message::Kind::ChannelInfo:
                 emit channelInfoReceived(message.channels);

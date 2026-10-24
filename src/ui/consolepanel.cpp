@@ -7,6 +7,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTextCursor>
 #include <QTime>
 #include <QVBoxLayout>
 
@@ -78,7 +79,20 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
 void ConsolePanel::appendReceived(const QString &line)
 {
-    appendLine(QStringLiteral("←"), QStringLiteral("#30a46c"), line);
+    appendReceivedText(line, true);
+}
+
+void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
+{
+    if (m_lineOpen) {
+        // 接在最后一行后面。QTextCursor：文档里的"光标"，移到末尾插入文字，跟在编辑器里打字一样
+        QTextCursor cursor(m_log->document());
+        cursor.movePosition(QTextCursor::End);
+        cursor.insertText(text);
+    } else if (!text.isEmpty() || !lineEnded) {
+        appendLine(QStringLiteral("←"), QStringLiteral("#30a46c"), text);
+    }
+    m_lineOpen = !lineEnded;
 }
 
 void ConsolePanel::appendSent(const QString &line)
@@ -110,6 +124,7 @@ void ConsolePanel::send()
 // 一行记录：灰色时间 + 彩色箭头 + 内容。用 HTML 上色，内容要转义，免得里面的 < > 被当成标签
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
 {
+    m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
     const QString time = QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));
     // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
     // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
