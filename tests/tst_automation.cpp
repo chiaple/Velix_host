@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
@@ -155,6 +156,7 @@ private slots:
     void flowIgnoresStaleLines();
     void flowFastReplyNotMissed();
     void flowStop();
+    void startWithDelay();
     void flowCommandReference();
     void flowParseErrors();
     void flowValidation();
@@ -962,6 +964,51 @@ void TestAutomation::transferStepFailsOrStops()
     QCOMPARE(finished.last().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
     runner.transferFinished(true, "迟到的结果");
     QVERIFY(!runner.isRunning());
+}
+
+// 规则的"触发后延时"：板子菜单还没打完就发命令会被吃掉，等一会儿再开始
+void TestAutomation::startWithDelay()
+{
+    // 配置读写
+    const Rule rule = makeRule(R"({"id": "r", "startFlow": "Up", "trigger": {"mode": "once", "delayMs": 300},
+        "extract": {"mode": "whole_line"}, "condition": {"op": "contains", "expected": "Inverter Driver"}})");
+    QCOMPARE(rule.delayMs, 300);
+    Rule copy;
+    QVERIFY(Rule::fromJson(rule.toJson(), copy, nullptr));
+    QCOMPARE(copy.delayMs, 300);
+    QVERIFY(copy.once);
+    QString error;
+    QVERIFY(!Rule::fromJson(QJsonDocument::fromJson(R"({"id": "r", "startFlow": "Up", "trigger": {"delayMs": -1},
+        "condition": {"op": "exists"}})").object(), copy, &error));
+    QVERIFY(error.contains("delayMs"));
+
+    // 延时期间已经算运行中；收到的行不当成回复；到点才执行第一步
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"([{"id": "Up", "name": "升级", "steps": [
+        {"type": "send", "data": "f", "lineEnding": ""},
+        {"type": "wait", "match": "OK", "timeoutMs": 500}]}])"));
+    FakeDevice device(runner);
+    device.replies.insert("f", {"OK"});
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QElapsedTimer clock;
+    clock.start();
+    QVERIFY(runner.start("Up", 100));
+    QVERIFY(runner.isRunning());
+    QVERIFY(device.received.isEmpty());  // 还没发
+    runner.feedLine("OK");                // 延时期间来的，不算
+    QVERIFY(finished.wait(2000));
+    QCOMPARE(finished.first().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+    QVERIFY(clock.elapsed() >= 100);
+    QCOMPARE(device.received, (QList<QByteArray>{"f"}));
+
+    // 延时期间停止：按取消结束，什么都没发
+    device.received.clear();
+    finished.clear();
+    QVERIFY(runner.start("Up", 1000));
+    runner.stop();
+    QCOMPARE(finished.first().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+    QTest::qWait(50);
+    QVERIFY(device.received.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

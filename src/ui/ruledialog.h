@@ -18,7 +18,7 @@ class MatchEditor;
 
 // 新建 / 修改一条触发规则：
 //   名称、哪一行满足什么条件(MatchEditor，带「试一下」)、
-//   怎么算触发(每次满足 / 累计 N 次 / 连续 N 次，可选只触发一次)、触发后启动哪个流程
+//   怎么算触发(每次满足 / 累计 N 次 / 连续 N 次，可选只触发一次)、触发后等多久、启动哪个流程
 //
 // 跟流程编辑窗口一样：改的是副本，点「保存」交给 apply，返回问题就显示出来、窗口不关
 class RuleDialog : public QDialog
@@ -43,6 +43,7 @@ private:
     QComboBox *m_trigger;
     QSpinBox *m_count;
     QCheckBox *m_once;
+    QSpinBox *m_delay;
     QComboBox *m_flow;
     QCheckBox *m_enabled;
     QLabel *m_error;

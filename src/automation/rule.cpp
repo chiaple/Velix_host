@@ -30,6 +30,9 @@ bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
     const QString mode = trigger.value("mode").toString(QStringLiteral("every"));
     rule.once = trigger.value("once").toBool(false);
     rule.n = trigger.value("n").toInt(1);
+    rule.delayMs = trigger.value("delayMs").toInt(0);
+    if (rule.delayMs < 0)
+        return fail(QObject::tr("规则「%1」的触发后延时 delayMs 不能是负数").arg(rule.name));
     if (mode == QLatin1String("every")) {
         rule.trigger = Trigger::Every;
     } else if (mode == QLatin1String("once")) {
@@ -68,6 +71,8 @@ QJsonObject Rule::toJson() const
     }
     if (once)
         trigger.insert("once", true);
+    if (delayMs > 0)
+        trigger.insert("delayMs", delayMs);
 
     return {
         {"id", id},

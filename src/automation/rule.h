@@ -30,12 +30,13 @@ struct Rule
     Trigger trigger = Trigger::Every;
     int n = 1;           // Count / Consecutive 的次数
     bool once = false;   // 触发过一次就不再触发，直到重新连接或手动复位
+    int delayMs = 0;     // 触发后等多久再启动流程(设备还在打印时，等它打完)
     QString startFlow;   // 触发后启动哪个流程
 
     // 配置写法：
     // {"id": "upgrade", "name": "...", "enabled": true,
     //  "extract": {...}, "condition": {...},
-    //  "trigger": {"mode": "every" | "count" | "consecutive" | "once", "n": 3, "once": true},
+    //  "trigger": {"mode": "every" | "count" | "consecutive" | "once", "n": 3, "once": true, "delayMs": 300},
     //  "startFlow": "DeviceUpgrade"}
     // "mode": "once" 是 every + once 的简写
     static bool fromJson(const QJsonObject &json, Rule &out, QString *error);

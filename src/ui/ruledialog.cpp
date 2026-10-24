@@ -27,6 +27,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     , m_trigger(new QComboBox(this))
     , m_count(new QSpinBox(this))
     , m_once(new QCheckBox(tr("只触发一次(重新连接设备后才会再触发)"), this))
+    , m_delay(new QSpinBox(this))
     , m_flow(new QComboBox(this))
     , m_enabled(new QCheckBox(tr("启用"), this))
     , m_error(new QLabel(this))
@@ -45,6 +46,13 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_count->setValue(rule.n);
     m_once->setChecked(rule.once);
     m_once->setToolTip(tr("设备每次重启都会打印，但流程只想跑一遍时勾上，免得一遍遍启动"));
+    m_delay->setRange(0, 600000);
+    m_delay->setSingleStep(100);
+    m_delay->setSuffix(QStringLiteral(" ms"));
+    m_delay->setSpecialValueText(tr("马上启动"));  // 0 显示成这几个字
+    m_delay->setValue(rule.delayMs);
+    m_delay->setToolTip(tr("条件满足后等多久再启动流程。\n"
+                           "设备还在打印(比如菜单才打了一半)时，等它打完再发命令"));
 
     for (const Flow &flow : flows)
         m_flow->addItem(flow.name, flow.id);
@@ -71,6 +79,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     form->addRow(m_match);  // 取值方式、条件、试一下
     form->addRow(tr("触发"), triggerRow);
     form->addRow(QString(), m_once);
+    form->addRow(tr("触发后延时"), m_delay);
     form->addRow(tr("启动流程"), m_flow);
     form->addRow(QString(), m_enabled);
     form->addRow(m_error);
@@ -106,6 +115,7 @@ void RuleDialog::save()
     rule.trigger = Rule::Trigger(m_trigger->currentData().toInt());
     rule.n = m_count->value();
     rule.once = m_once->isChecked();
+    rule.delayMs = m_delay->value();
     rule.startFlow = m_flow->currentData().toString();
     rule.enabled = m_enabled->isChecked();
 

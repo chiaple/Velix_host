@@ -328,13 +328,17 @@ QWidget *FlowPanel::createRuleRow(int index)
     auto *name = new QLabel(rule.name, row);
     name->setProperty("role", "commandName");
     name->setWordWrap(true);
-    const QString detailText = tr("%1 → 启动「%2」")
-                                   .arg(Automation::describeCheck(rule.extract, rule.condition),
-                                        target ? target->name : rule.startFlow);
+    const QString flowName = target ? target->name : rule.startFlow;
+    const QString detailText = rule.delayMs > 0
+                                   ? tr("%1 → %2 ms 后启动「%3」")
+                                         .arg(Automation::describeCheck(rule.extract, rule.condition))
+                                         .arg(rule.delayMs)
+                                         .arg(flowName)
+                                   : tr("%1 → 启动「%2」").arg(Automation::describeCheck(rule.extract, rule.condition), flowName);
     auto *detail = new QLabel(detailText, row);
     detail->setProperty("role", "commandContent");
     detail->setToolTip(detailText);
-    detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    detail->setWordWrap(true);  // 条件、延时、要启动的流程都写在这一行，侧边栏窄，折行显示全
 
     // 按下去(蓝底)是启用，弹起来是停用
     auto *toggle = new QToolButton(row);

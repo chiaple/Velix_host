@@ -39,7 +39,7 @@ void FlowRunner::setFlows(const QList<Flow> &flows)
         m_flows.insert(flow.id, flow);
 }
 
-bool FlowRunner::start(const QString &flowId)
+bool FlowRunner::start(const QString &flowId, int delayMs)
 {
     if (isRunning() || !m_flows.contains(flowId))
         return false;
@@ -51,8 +51,15 @@ bool FlowRunner::start(const QString &flowId)
 
     const Flow &flow = m_flows[flowId];
     m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, 0}}});
-    emit logMessage(tr("开始流程「%1」").arg(flow.name));
     emit runningChanged(true);
+    if (delayMs > 0) {
+        // 跟延时步骤一样：开定时器，到了 onTimer 里接着 advance()。这期间收到的行不拿去匹配
+        emit logMessage(tr("%1 ms 后开始流程「%2」").arg(delayMs).arg(flow.name));
+        m_waiting = Waiting::Delay;
+        m_timer->start(delayMs);
+        return true;
+    }
+    emit logMessage(tr("开始流程「%1」").arg(flow.name));
     advance();
     return true;
 }

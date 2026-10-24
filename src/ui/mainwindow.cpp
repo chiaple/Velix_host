@@ -298,9 +298,13 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::textReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
             [this](const QString &ruleId, const QString &flowId, const QString &line) {
-                Q_UNUSED(ruleId)
                 m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
-                startFlow(flowId);
+                int delayMs = 0;
+                for (const Automation::Rule &rule : m_automation->rules()) {
+                    if (rule.id == ruleId)
+                        delayMs = rule.delayMs;
+                }
+                startFlow(flowId, delayMs);
             });
     connect(m_ruleEngine, &Automation::RuleEngine::suppressed, this, [this](const QString &ruleId, const QString &reason) {
         if (!m_suppressedRules.contains(ruleId)) {
@@ -351,7 +355,8 @@ void MainWindow::connectDataFlow()
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
         m_runner->setFlows(m_automation->flows());
     });
-    connect(m_flowPanel, &FlowPanel::runRequested, this, &MainWindow::startFlow);
+    // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值
+    connect(m_flowPanel, &FlowPanel::runRequested, this, [this](const QString &flowId) { startFlow(flowId); });
     connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
 
     // 文件：文件区的「发送」、命令行「文件」菜单里选的 -> 传输；菜单里的「添加文件…」 -> 切到文件标签添加
@@ -547,7 +552,7 @@ void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
     m_console->appendSent(shown);
 }
 
-void MainWindow::startFlow(const QString &flowId)
+void MainWindow::startFlow(const QString &flowId, int delayMs)
 {
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
@@ -557,7 +562,7 @@ void MainWindow::startFlow(const QString &flowId)
         statusBar()->showMessage(tr("先连接设备(或者打开「测试数据」)再运行流程"), 3000);
         return;
     }
-    m_runner->start(flowId);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
+    m_runner->start(flowId, delayMs);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
 }
 
 void MainWindow::sendFile(const QString &fileId)
