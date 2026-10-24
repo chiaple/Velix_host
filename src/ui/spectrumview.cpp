@@ -27,7 +27,6 @@ constexpr int kMaxLegendLines = 6;          // 左上角最多列几个通道的
 constexpr double kDecibelRange = 100.0;     // dB 模式纵轴显示多大的范围
 constexpr double kMinAmplitude = 1e-12;     // dB 模式里 0 换算成这个，免得 log(0)
 
-const QColor kLegendText(0xe6, 0xe8, 0xeb);
 
 // 频率显示几位小数：分辨率越细，小数越多
 int frequencyDecimals(double resolutionHz)
@@ -286,14 +285,14 @@ void SpectrumView::leaveEvent(QEvent *event)
 
 void SpectrumView::drawHint(QPainter &painter, const QString &text)
 {
-    painter.setPen(kAxisText);
+    painter.setPen(axisText());
     painter.drawText(rect(), Qt::AlignCenter, text);
 }
 
 void SpectrumView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), kBackground);
+    painter.fillRect(rect(), background());
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
@@ -345,16 +344,16 @@ void SpectrumView::paintEvent(QPaintEvent *)
     };
 
     // ---- 3. 网格和刻度 ----
-    painter.setPen(QPen(kGrid, 0));
+    painter.setPen(QPen(grid(), 0));
     painter.drawRect(plot);
 
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
     const int yDigits = qBound(3, int(std::ceil(std::log10(std::max(std::abs(yLow), std::abs(yHigh)) / yStep))) + 2, 12);
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
-        painter.setPen(QPen(kGrid, 0));
+        painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
-        painter.setPen(kAxisText);
+        painter.setPen(axisText());
         QString label = QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', yDigits);
         if (m_decibel)
             label += QStringLiteral(" dB");  // 上面不留单独一行了，单位直接跟在刻度数字后面
@@ -366,9 +365,9 @@ void SpectrumView::paintEvent(QPaintEvent *)
     const int xDigits = qBound(3, int(std::ceil(std::log10(std::max(high, 1e-9) / xStep))) + 2, 12);
     for (double f = std::ceil(low / xStep) * xStep; f <= high; f += xStep) {
         const double px = mapX(f);
-        painter.setPen(QPen(kGrid, 0));
+        painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
-        painter.setPen(kAxisText);
+        painter.setPen(axisText());
         painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
                          QString::number(f, 'g', xDigits));
     }
@@ -457,7 +456,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
         legendWidth = std::max(legendWidth, metrics.horizontalAdvance(line.text));
     const QRectF legend(plot.left() + 6, plot.top() + 6, legendWidth + 24, lineHeight * lines.size() + 8);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(kOverlayBackground);
+    painter.setBrush(overlayBackground());
     if (!lines.isEmpty())
         painter.drawRoundedRect(legend, 4, 4);
     for (int i = 0; i < lines.size(); ++i) {
@@ -468,7 +467,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
             painter.setBrush(line.color);
             painter.drawRoundedRect(QRectF(legend.left() + 6, y + lineHeight / 2.0 - 4, 8, 8), 2, 2);
         }
-        painter.setPen(line.color.isValid() ? kLegendText : kAxisText);
+        painter.setPen(line.color.isValid() ? legendText() : axisText());
         painter.drawText(QRectF(legend.left() + 18, y, legendWidth + 4, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
                          line.text);
     }
@@ -492,9 +491,9 @@ void SpectrumView::paintEvent(QPaintEvent *)
             if (!lines.isEmpty() && box.intersects(legend))  // 跟图例撞上了：放到右下角
                 box.moveBottom(plot.bottom() - 6);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(kOverlayBackground);
+            painter.setBrush(overlayBackground());
             painter.drawRoundedRect(box, 4, 4);
-            painter.setPen(kAxisText);
+            painter.setPen(axisText());
             painter.drawText(box, Qt::AlignCenter, info);
             break;
         }
@@ -503,7 +502,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
     // ---- 7. 鼠标悬停：竖线和那里的频率 ----
     if (m_hoverX >= plot.left() && m_hoverX <= plot.right() && !m_dragging) {
         const double f = low + (m_hoverX - plot.left()) / plot.width() * (high - low);
-        painter.setPen(QPen(kAxisText, 0, Qt::DashLine));
+        painter.setPen(QPen(axisText(), 0, Qt::DashLine));
         painter.drawLine(QPointF(m_hoverX, plot.top()), QPointF(m_hoverX, plot.bottom()));
 
         const QString text = tr("%1 Hz").arg(f, 0, 'f', decimals);
@@ -512,9 +511,9 @@ void SpectrumView::paintEvent(QPaintEvent *)
         const double x = m_hoverX + width + 4 > plot.right() ? m_hoverX - width - 4 : m_hoverX + 4;
         const QRectF label(x, plot.bottom() - lineHeight - 8, width, lineHeight + 4);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(kOverlayBackground);
+        painter.setBrush(overlayBackground());
         painter.drawRoundedRect(label, 4, 4);
-        painter.setPen(kLegendText);
+        painter.setPen(legendText());
         painter.drawText(label, Qt::AlignCenter, text);
     }
 }

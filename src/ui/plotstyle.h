@@ -2,6 +2,8 @@
 
 #include <QColor>
 
+#include "ui/theme.h"
+
 #include <cmath>
 
 // 波形图和频谱图共用的绘图参数：配色、四周留白、鼠标手感、刻度间隔。
@@ -11,13 +13,15 @@
 // 不会报"重复定义"。跟 C 里头文件写 extern 声明、某个 .c 里再定义一次是一个目的，但省了一步
 namespace PlotStyle {
 
-// 颜色跟 dark.qss 的配色一致
-inline const QColor kBackground(0x14, 0x15, 0x18);
-inline const QColor kGrid(0x24, 0x27, 0x2c);
-inline const QColor kAxisText(0x8a, 0x90, 0x99);
-inline const QColor kPausedText(0xf5, 0xa5, 0x24);
-inline const QColor kManualText(0x3b, 0x82, 0xf6);
-inline const QColor kOverlayBackground(0x14, 0x15, 0x18, 210);  // 浮在曲线上的文字底色，半透明，曲线从下面透出来
+// 颜色从当前外观(Theme)里取，切换白天 / 夜间或者在「外观」里改了颜色，下次重画就是新颜色。
+// 写成函数而不是常量：常量在程序启动时就定死了，函数每次画的时候现取
+inline QColor background() { return Theme::color(QStringLiteral("plotBg")); }
+inline QColor grid() { return Theme::color(QStringLiteral("plotGrid")); }
+inline QColor axisText() { return Theme::color(QStringLiteral("mutedText")); }
+inline QColor pausedText() { return Theme::color(QStringLiteral("warning")); }
+inline QColor manualText() { return Theme::color(QStringLiteral("accent")); }
+inline QColor overlayBackground() { return Theme::color(QStringLiteral("overlayBg")); }  // 浮在曲线上的文字底色，半透明，曲线从下面透出来
+inline QColor legendText() { return Theme::color(QStringLiteral("text")); }
 
 // 绘图区四周留给坐标轴文字的空间
 inline constexpr int kMarginLeft = 64;

@@ -1,5 +1,5 @@
 /*
- * Velix 上位机深色主题
+ * Velix 上位机样式表(夜间 / 白天共用一份)
  *
  * 写法和网页 CSS 一样：
  *   QPushButton            所有按钮
@@ -7,42 +7,41 @@
  *   QLabel[role="hint"]    role 属性为 hint 的标签(代码里 setProperty("role", "hint"))
  *   QPushButton:hover      鼠标悬停时
  *
- * 配色(样式表不支持变量，改颜色时全局搜索替换)：
- *   #17181b 窗口背景    #1f2125 卡片      #26292e 按钮      #111214 输入框
- *   #2f3338 边框        #e6e8eb 主要文字  #8a9099 次要文字  #5a5f66 禁用文字
- *   #3b82f6 强调(蓝)    #e5484d 危险(红)  #30a46c 正常(绿)  #f5a524 警告(黄)
+ * 颜色不直接写，写成 @名字(比如 @accent)：程序启动和切换外观时，Theme 按当前是夜间还是白天，
+ * 把 @名字 换成 colors.json 里的颜色(用户在「外观」里改过的用改过的)。
+ * 要加新颜色：先在 colors.json 里登记名字、中文说明、夜间和白天的默认值，再在这里用
  */
 
 QWidget {
-    color: #e6e8eb;
+    color: @text;
 }
 
 QMainWindow {
-    background: #17181b;
+    background: @windowBg;
 }
 
 /* ---------- 工具栏 ---------- */
 
 QToolBar {
-    background: #1f2125;
+    background: @surfaceBg;
     border: none;
-    border-bottom: 1px solid #2f3338;
+    border-bottom: 1px solid @border;
     padding: 8px 12px;
     spacing: 8px;
 }
 
 QToolBar::separator {
     width: 1px;
-    background: #2f3338;
+    background: @border;
     margin: 4px 8px;
 }
 
 QToolBar QLabel {
-    color: #8a9099;
+    color: @mutedText;
 }
 
 QLabel#brand {
-    color: #e6e8eb;
+    color: @text;
     font-size: 16px;
     font-weight: 700;
     letter-spacing: 3px;
@@ -52,9 +51,9 @@ QLabel#brand {
 /* ---------- 状态栏 ---------- */
 
 QStatusBar {
-    background: #1f2125;
-    border-top: 1px solid #2f3338;
-    color: #8a9099;
+    background: @surfaceBg;
+    border-top: 1px solid @border;
+    color: @mutedText;
 }
 
 QStatusBar::item {
@@ -62,25 +61,25 @@ QStatusBar::item {
 }
 
 QStatusBar QLabel {
-    color: #8a9099;
+    color: @mutedText;
     padding: 2px 8px;
 }
 
 QLabel#connectionState[connected="true"] {
-    color: #30a46c;
+    color: @success;
 }
 
 /* 连上设备：整条状态栏变成绿底白字(像 VS Code)。比强调绿深一点，白字看得清 */
 QStatusBar[connected="true"] {
-    background: #238551;
-    border-top: 1px solid #238551;
-    color: #ffffff;
+    background: @connectedBg;
+    border-top: 1px solid @connectedBg;
+    color: @onConnected;
 }
 
 QStatusBar[connected="true"] QLabel,
 QStatusBar[connected="true"] QLabel#connectionState[connected="true"],
 QStatusBar[connected="true"] QToolButton {
-    color: #ffffff;
+    color: @onConnected;
 }
 
 QStatusBar[connected="true"] QToolButton:hover {
@@ -94,13 +93,13 @@ QStatusBar[connected="true"] QProgressBar {
 }
 
 QStatusBar[connected="true"] QProgressBar::chunk {
-    background: #ffffff;
+    background: @onConnected;
 }
 
 QStatusBar[connected="true"] QPushButton {
     background: rgba(0, 0, 0, 0.2);
     border: 1px solid rgba(255, 255, 255, 0.35);
-    color: #ffffff;
+    color: @onConnected;
 }
 
 /* ---------- 勾选框 ---------- */
@@ -113,47 +112,47 @@ QCheckBox {
 QCheckBox::indicator {
     width: 14px;
     height: 14px;
-    border: 1px solid #3a3f45;
+    border: 1px solid @strongBorder;
     border-radius: 4px;
-    background: #111214;
+    background: @inputBg;
 }
 
 QCheckBox::indicator:hover {
-    border-color: #3b82f6;
+    border-color: @accent;
 }
 
 QCheckBox::indicator:checked {
-    background: #3b82f6;
-    border-color: #3b82f6;
+    background: @accent;
+    border-color: @accent;
     image: url(:/style/check.svg);
 }
 
 QCheckBox::indicator:disabled {
-    border-color: #2f3338;
-    background: #17181b;
+    border-color: @border;
+    background: @windowBg;
 }
 
 QCheckBox:disabled {
-    color: #5a5f66;
+    color: @disabledText;
 }
 
 /* ---------- 按钮 ---------- */
 
 QPushButton {
-    background: #26292e;
-    border: 1px solid #33373d;
+    background: @buttonBg;
+    border: 1px solid @buttonBorder;
     border-radius: 6px;
     padding: 6px 14px;
     min-height: 18px;
 }
 
 QPushButton:hover {
-    background: #2e3238;
-    border-color: #41464d;
+    background: @buttonHoverBg;
+    border-color: @buttonHoverBorder;
 }
 
 QPushButton:pressed {
-    background: #1d1f23;
+    background: @buttonPressedBg;
 }
 
 /* 带下拉菜单的按钮(「＋ 添加」)：右边的小箭头 */
@@ -172,91 +171,91 @@ QPushButton#addButton {
 
 /* 按钮控件里的大按钮 */
 QPushButton#commandButton {
-    background: #26354f;
-    border: 1px solid #3b82f6;
+    background: @accentSoft;
+    border: 1px solid @accent;
     border-radius: 6px;
     font-size: 15px;
     font-weight: 600;
 }
 
 QPushButton#commandButton:hover {
-    background: #2d4066;
+    background: @accentSoftHover;
 }
 
 QPushButton#commandButton:pressed {
-    background: #3b82f6;
+    background: @accent;
 }
 
 /* 按下状态的开关按钮(测试数据、暂停) */
 QPushButton:checked {
-    background: #26354f;
-    border-color: #3b82f6;
+    background: @accentSoft;
+    border-color: @accent;
 }
 
 QPushButton:disabled {
-    color: #5a5f66;
-    background: #1f2125;
-    border-color: #2a2d31;
+    color: @disabledText;
+    background: @surfaceBg;
+    border-color: @buttonDisabledBorder;
 }
 
 /* 连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
 /* 对话框里最主要的那个按钮(比如格式说明的「复制给 AI」)：跟「连接」一样的蓝色 */
 QPushButton[role="primary"] {
-    background: #3b82f6;
-    border-color: #3b82f6;
-    color: white;
+    background: @accent;
+    border-color: @accent;
+    color: @onAccent;
     font-weight: 600;
 }
 
 QPushButton[role="primary"]:hover {
-    background: #2f74e6;
-    border-color: #2f74e6;
+    background: @primaryHover;
+    border-color: @primaryHover;
 }
 
 QPushButton#connectButton {
-    background: #3b82f6;
-    border-color: #3b82f6;
-    color: white;
+    background: @accent;
+    border-color: @accent;
+    color: @onAccent;
     font-weight: 600;
     min-width: 64px;
 }
 
 QPushButton#connectButton:hover {
-    background: #4b8ef7;
+    background: @accentHover;
 }
 
 QPushButton#connectButton:pressed {
-    background: #2f6fd6;
+    background: @accentPressed;
 }
 
 QPushButton#connectButton[connected="true"] {
     background: transparent;
-    border-color: #e5484d;
-    color: #e5484d;
+    border-color: @danger;
+    color: @danger;
 }
 
 QPushButton#connectButton[connected="true"]:hover {
-    background: rgba(229, 72, 77, 0.12);
+    background: @dangerSoft;
 }
 
 /* ---------- 输入框、下拉框、数值框 ---------- */
 
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextBrowser {
-    background: #111214;
-    border: 1px solid #2f3338;
+    background: @inputBg;
+    border: 1px solid @border;
     border-radius: 6px;
     padding: 5px 8px;
-    selection-background-color: #3b82f6;
-    selection-color: white;
+    selection-background-color: @accent;
+    selection-color: @onAccent;
 }
 
 QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus, QPlainTextEdit:focus {
-    border-color: #3b82f6;
+    border-color: @accent;
 }
 
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled {
-    color: #5a5f66;
-    background: #18191c;
+    color: @disabledText;
+    background: @inputDisabledBg;
 }
 
 QComboBox::drop-down {
@@ -272,9 +271,9 @@ QComboBox::down-arrow {
 }
 
 QComboBox QAbstractItemView {
-    background: #1f2125;
-    border: 1px solid #2f3338;
-    selection-background-color: #3b82f6;
+    background: @surfaceBg;
+    border: 1px solid @border;
+    selection-background-color: @accent;
     outline: none;
 }
 
@@ -299,8 +298,8 @@ QAbstractSpinBox::down-arrow {
 
 /* 标题放在卡片外面上方，像小节标题 */
 QGroupBox {
-    background: #1f2125;
-    border: 1px solid #2a2d32;
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
     border-radius: 8px;
     margin-top: 24px;
     padding: 10px;
@@ -311,7 +310,7 @@ QGroupBox::title {
     subcontrol-position: top left;
     left: 2px;
     top: 2px;
-    color: #8a9099;
+    color: @mutedText;
     font-weight: 600;
 }
 
@@ -319,7 +318,7 @@ QGroupBox::title {
 
 QTabBar::tab {
     background: transparent;
-    color: #8a9099;
+    color: @mutedText;
     border: none;
     border-bottom: 2px solid transparent;
     padding: 8px 14px;
@@ -327,7 +326,7 @@ QTabBar::tab {
 }
 
 QTabBar::tab:hover {
-    color: #e6e8eb;
+    color: @text;
 }
 
 /* 侧边栏的标签：五个挤在一起，左右留白收窄 */
@@ -336,22 +335,22 @@ QTabWidget#sidebarTabs > QTabBar::tab {
 }
 
 QTabBar::tab:selected {
-    color: #e6e8eb;
-    border-bottom-color: #3b82f6;
+    color: @text;
+    border-bottom-color: @accent;
 }
 
 /* ---------- 小标题、提示文字 ---------- */
 
 QLabel[role="sectionTitle"] {
-    color: #8a9099;
+    color: @mutedText;
     font-weight: 600;
 }
 
 QLabel[role="hint"] {
-    background: #1b1c20;
-    border: 1px dashed #33373d;
+    background: @tileBg;
+    border: 1px dashed @buttonBorder;
     border-radius: 8px;
-    color: #5a5f66;
+    color: @disabledText;
 }
 
 /* 面板标题栏里的小按钮 */
@@ -364,18 +363,18 @@ QPushButton[size="small"] {
 /* ---------- 工作台里的控件(Tile) ---------- */
 
 QFrame[role="tile"] {
-    background: #1b1c20;
-    border: 1px solid #2a2d32;
+    background: @tileBg;
+    border: 1px solid @cardBorder;
     border-radius: 8px;
 }
 
 /* 控件名字：浮在内容角上的小标签，半透明底色，压在曲线、日志上也看得清 */
 QLabel[role="tileTitle"] {
-    color: #e6e8eb;
+    color: @text;
     font-weight: 600;
     font-size: 12px;
-    background: rgba(20, 21, 24, 0.82);
-    border: 1px solid #2a2d32;
+    background: @overlayBg;
+    border: 1px solid @cardBorder;
     border-radius: 4px;
     padding: 1px 6px;
 }
@@ -385,19 +384,19 @@ QToolButton {
     background: transparent;
     border: none;
     border-radius: 5px;
-    color: #8a9099;
+    color: @mutedText;
     padding: 3px 8px;
 }
 
 QToolButton:hover {
-    background: #26292e;
-    color: #e6e8eb;
+    background: @buttonBg;
+    color: @text;
 }
 
 /* 按下状态的开关(波形图的「频域」)：跟工具栏的开关按钮一样是蓝底 */
 QToolButton:checked {
-    background: #26354f;
-    color: #e6e8eb;
+    background: @accentSoft;
+    color: @text;
 }
 
 QToolButton::menu-indicator {
@@ -414,16 +413,16 @@ QToolButton[popupMode="2"] {
 }
 
 QToolButton#closeButton:hover {
-    background: rgba(229, 72, 77, 0.15);
-    color: #e5484d;
+    background: @dangerSoft;
+    color: @danger;
 }
 
 /* ---------- 菜单 ---------- */
 
 /* 菜单是单独的弹出窗口，圆角会在四角露出黑底，所以用直角 */
 QMenu {
-    background: #1f2125;
-    border: 1px solid #2f3338;
+    background: @surfaceBg;
+    border: 1px solid @border;
     padding: 4px;
 }
 
@@ -433,28 +432,28 @@ QMenu::item {
 }
 
 QMenu::item:selected {
-    background: #26354f;
+    background: @accentSoft;
 }
 
 QMenu::item:disabled {
-    color: #5a5f66;
+    color: @disabledText;
 }
 
 QMenu::separator {
     height: 1px;
-    background: #2f3338;
+    background: @border;
     margin: 4px 6px;
 }
 
 /* 数值显示控件 */
 QLabel[role="bigValue"] {
-    color: #e6e8eb;
+    color: @text;
     font-size: 26px;
     font-weight: 600;
 }
 
 QLabel[role="unit"] {
-    color: #8a9099;
+    color: @mutedText;
     font-size: 13px;
     padding-bottom: 4px;
 }
@@ -468,7 +467,7 @@ QScrollArea, QScrollArea > QWidget > QWidget {
 
 QTabWidget::pane {
     border: none;
-    border-top: 1px solid #2a2d32;
+    border-top: 1px solid @cardBorder;
     padding-top: 8px;
 }
 
@@ -486,19 +485,19 @@ QToolButton#addPageButton {
 
 /* 工具栏串口设置、命令行设置的 ⚙：跟旁边的按钮一样有底色和边框，图标放大，一眼看得出能点 */
 QToolButton#settingsButton {
-    background: #26292e;
-    border: 1px solid #33373d;
+    background: @buttonBg;
+    border: 1px solid @buttonBorder;
     border-radius: 6px;
-    color: #c2c7ce;
+    color: @iconText;
     font-size: 16px;
     padding: 4px 9px;
     min-height: 20px;
 }
 
 QToolButton#settingsButton:hover {
-    background: #2e3238;
-    border-color: #41464d;
-    color: #e6e8eb;
+    background: @buttonHoverBg;
+    border-color: @buttonHoverBorder;
+    color: @text;
 }
 
 /* 侧边栏的收起 » 和展开 « */
@@ -510,8 +509,8 @@ QToolButton#sidebarToggle {
 
 /* 侧边栏收起后，窄边上的未读数 */
 QLabel[role="unreadBadge"] {
-    background: #3b82f6;
-    color: white;
+    background: @accent;
+    color: @onAccent;
     border-radius: 8px;
     padding: 1px 5px;
     font-size: 11px;
@@ -529,20 +528,20 @@ QTabBar::close-button {
 }
 
 QTabBar::close-button:hover {
-    background: rgba(229, 72, 77, 0.2);
+    background: @dangerSoft;
 }
 
 /* ---------- 指令列表(侧边栏的「指令」标签) ---------- */
 
 /* 一条指令一张小卡片，跟工作台的控件同一种底色和圆角 */
 QFrame[role="commandRow"] {
-    background: #1f2125;
-    border: 1px solid #2a2d32;
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
     border-radius: 8px;
 }
 
 QFrame[role="commandRow"]:hover {
-    border-color: #3a3f45;
+    border-color: @strongBorder;
 }
 
 QLabel[role="commandName"] {
@@ -550,13 +549,13 @@ QLabel[role="commandName"] {
 }
 
 QLabel[role="commandContent"] {
-    color: #8a9099;
+    color: @mutedText;
 }
 
 /* 名字旁边的小标签：HEX，或者行尾 \r\n */
 QLabel[role="commandTag"] {
-    color: #8a9099;
-    border: 1px solid #2f3338;
+    color: @mutedText;
+    border: 1px solid @border;
     border-radius: 4px;
     padding: 0 4px;
     font-size: 11px;
@@ -564,53 +563,53 @@ QLabel[role="commandTag"] {
 
 /* 表单里一行设置下面的说明：灰色小字，不带框(带虚线框的 hint 是"这里还空着"的提示) */
 QLabel[role="note"] {
-    color: #8a9099;
+    color: @mutedText;
     font-size: 12px;
     margin-bottom: 6px;
 }
 
 /* 提示文字出错时变红(新建指令时十六进制写错了) */
 QLabel[role="hint"][error="true"] {
-    color: #e5484d;
+    color: @danger;
 }
 
 /* ---------- 时间轴滑块 ---------- */
 
 /* 比普通滚动条粗一些、有底色，一眼能看出是可以拖的时间轴 */
 QScrollBar#timeline:horizontal {
-    background: #1f2125;
-    border: 1px solid #2a2d32;
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
     border-radius: 7px;
     height: 14px;
 }
 
 QScrollBar#timeline::handle:horizontal {
-    background: #3b82f6;
+    background: @accent;
     border-radius: 5px;
     margin: 2px;
     min-width: 24px;
 }
 
 QScrollBar#timeline::handle:horizontal:hover {
-    background: #4b8ef7;
+    background: @accentHover;
 }
 
 QScrollBar#timeline::handle:horizontal:disabled {
-    background: #2f3338;
+    background: @border;
 }
 
 QLabel[role="timelineLabel"] {
-    color: #8a9099;
+    color: @mutedText;
 }
 
 /* ---------- 表格(通道列表) ---------- */
 
 QTableView {
-    background: #1f2125;
-    border: 1px solid #2a2d32;
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
     border-radius: 8px;
-    selection-background-color: #26354f;
-    selection-color: #e6e8eb;
+    selection-background-color: @accentSoft;
+    selection-color: @text;
     outline: none;
 }
 
@@ -620,10 +619,10 @@ QTableView::item {
 }
 
 QHeaderView::section {
-    background: #1f2125;
-    color: #8a9099;
+    background: @surfaceBg;
+    color: @mutedText;
     border: none;
-    border-bottom: 1px solid #2f3338;
+    border-bottom: 1px solid @border;
     padding: 6px 8px;
     font-weight: 600;
 }
@@ -636,7 +635,7 @@ QSplitter::handle {
 
 /* 控件里(波形和频谱之间)的分隔条：鼠标放上去显出来，提示可以拖 */
 QFrame[role="tile"] QSplitter::handle:hover {
-    background: #2f3338;
+    background: @border;
     border-radius: 2px;
 }
 
@@ -651,7 +650,7 @@ QScrollBar:horizontal {
 }
 
 QScrollBar::handle {
-    background: #3a3f45;
+    background: @strongBorder;
     border-radius: 3px;
     margin: 2px;
 }
@@ -665,7 +664,7 @@ QScrollBar::handle:horizontal {
 }
 
 QScrollBar::handle:hover {
-    background: #4a5058;
+    background: @scrollHover;
 }
 
 QScrollBar::add-line, QScrollBar::sub-line {
@@ -678,9 +677,9 @@ QScrollBar::add-page, QScrollBar::sub-page {
 }
 
 QToolTip {
-    background: #26292e;
-    color: #e6e8eb;
-    border: 1px solid #3a3f45;
+    background: @buttonBg;
+    color: @text;
+    border: 1px solid @strongBorder;
     border-radius: 6px;
     padding: 6px 8px;
 }
@@ -689,79 +688,79 @@ QToolTip {
 
 /* 最上面的状态卡片，跟指令卡片同一种底色 */
 QFrame[role="flowStatus"] {
-    background: #1f2125;
-    border: 1px solid #2a2d32;
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
     border-radius: 8px;
 }
 
 QLabel[role="flowState"] {
-    color: #8a9099;
+    color: @mutedText;
     font-weight: 600;
 }
 
 QLabel[role="flowState"][running="true"] {
-    color: #3b82f6;
+    color: @accent;
 }
 
 /* 上次运行的结果：成功绿色，失败、超时、取消红色 */
 QLabel[role="flowResult"] {
-    color: #e5484d;
+    color: @danger;
 }
 
 QLabel[role="flowResult"][success="true"] {
-    color: #30a46c;
+    color: @success;
 }
 
 /* 停止正在运行的流程：跟「断开」一样是红色边框 */
 QPushButton#stopFlowButton {
     background: transparent;
-    border-color: #e5484d;
-    color: #e5484d;
+    border-color: @danger;
+    color: @danger;
 }
 
 QPushButton#stopFlowButton:hover {
-    background: rgba(229, 72, 77, 0.15);
+    background: @dangerSoft;
 }
 
 /* 规则的启用开关：平时有边框(看得出能点)，启用时蓝底 */
 QToolButton[role="ruleToggle"] {
-    border: 1px solid #2f3338;
+    border: 1px solid @border;
 }
 
 QToolButton[role="ruleToggle"]:checked {
-    border-color: #3b82f6;
+    border-color: @accent;
 }
 
 /* 取值条件的「试一下」结果：满足绿色，不满足灰色，写错了 / 比较不了红色 */
 QLabel[role="matchResult"] {
-    color: #8a9099;
+    color: @mutedText;
 }
 
 QLabel[role="matchResult"][state="ok"] {
-    color: #30a46c;
+    color: @success;
 }
 
 QLabel[role="matchResult"][state="error"] {
-    color: #e5484d;
+    color: @danger;
 }
 
 /* ---------- 文件区、文件传输 ---------- */
 
 /* 文件不在了这类出错的说明文字 */
 QLabel[role="hintError"] {
-    color: #e5484d;
+    color: @danger;
 }
 
 /* 状态栏里的传输进度条 */
 QProgressBar {
-    background: #111214;
-    border: 1px solid #2f3338;
+    background: @inputBg;
+    border: 1px solid @border;
     border-radius: 4px;
     max-height: 10px;
     min-width: 160px;
 }
 
 QProgressBar::chunk {
-    background: #3b82f6;
+    background: @accent;
     border-radius: 3px;
 }

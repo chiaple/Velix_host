@@ -151,12 +151,13 @@ qt_add_executable(appVelixHost
     src/ui/theme.cpp
 )
 
-# 样式表和图标编进程序里，代码里用 ":/style/dark.qss" 这样的路径读取
+# 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
 qt_add_resources(appVelixHost "theme"
     PREFIX "/"
     BASE src
     FILES
-        src/style/dark.qss
+        src/style/theme.qss
+        src/style/colors.json
         src/style/chevron-down.svg
         src/style/chevron-up.svg
         src/style/close.svg

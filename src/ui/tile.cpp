@@ -10,6 +10,8 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "ui/theme.h"
+
 namespace {
 
 constexpr int kGripSize = 14;
@@ -32,7 +34,7 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor(0x5a, 0x5f, 0x66), 1.2));
+        painter.setPen(QPen(Theme::color(QStringLiteral("disabledText")), 1.2));
         for (int offset : {4, 8, 12})
             painter.drawLine(QPointF(kGripSize - 2, kGripSize - offset), QPointF(kGripSize - offset, kGripSize - 2));
     }
@@ -47,7 +49,7 @@ Tile::Tile(const QString &title, QWidget *parent)
     , m_layout(new QVBoxLayout(this))
     , m_grip(new ResizeGrip(this))
 {
-    setProperty("role", "tile");  // 外观在 dark.qss 里按 role 定义
+    setProperty("role", "tile");  // 外观在 theme.qss 里按 role 定义
     m_title->setProperty("role", "tileTitle");  // 半透明底色的小标签，压在内容上也看得清
     m_title->setCursor(Qt::OpenHandCursor);     // 提示：按住名字可以拖动
     m_title->setToolTip(tr("按住拖动，双击改名，右键看更多操作"));

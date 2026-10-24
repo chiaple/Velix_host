@@ -1,13 +1,73 @@
 #pragma once
 
+#include <QColor>
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QString>
+
 class QApplication;
 class QWidget;
 
-// 全局外观：Fusion 风格 + 深色调色板 + style/dark.qss 样式表。
+// 全局外观：Fusion 风格 + 调色板 + style/theme.qss 样式表，夜间 / 白天两套配色。
+//
+// 颜色都登记在 style/colors.json 里：每个颜色一个名字(比如 accent)、一句中文说明、夜间和白天的默认值。
+// theme.qss 里写 @accent，apply 时换成真正的颜色；波形图、仪表这些用 QPainter 自己画的地方调 Theme::color("accent")。
+// 用户在「外观」里改过的颜色存在 Settings 里，盖住默认值。
+//
 // namespace 把相关的函数归到一组，调用时写 Theme::apply(...)
 namespace Theme {
 
+enum class Mode { Dark, Light, System };  // 夜间、白天、跟随系统
+
+// colors.json 里登记的一个颜色
+struct ColorInfo
+{
+    QString key;    // 名字，样式表里写 @key
+    QString label;  // 中文说明，「外观」里显示
+    QString group;  // 分组：背景、按钮、文字……
+    QColor dark;    // 夜间默认值
+    QColor light;   // 白天默认值
+};
+
+// 登记过的所有颜色，按 colors.json 里的顺序
+const QList<ColorInfo> &colorInfos();
+
+// 用户的外观设置，存进 QSettings
+struct Settings
+{
+    Mode mode = Mode::Dark;
+    QHash<QString, QColor> dark;   // 夜间改过的颜色(没改的不在里面，用默认值)
+    QHash<QString, QColor> light;  // 白天改过的颜色
+
+    QJsonObject toJson() const;
+    static Settings fromJson(const QJsonObject &json);
+};
+
+// 启动时调一次：读保存的外观设置，套上
 void apply(QApplication &app);
+
+Settings settings();
+// 换一套设置并当场生效(样式表、调色板、所有自己画的控件重画)。save 为 false 时只预览不保存
+void setSettings(const Settings &settings, bool save = true);
+
+bool isDark();  // 现在用的是不是夜间配色(跟随系统时看系统)
+// 现在这套配色里某个颜色：用户改过用改过的，没改用默认值。名字写错会得到品红色，一眼看得出来
+QColor color(const QString &key);
+
+// 外观变了会发 changed 信号。用 QPainter 自己画、又不会被样式表触发重画的控件可以连它
+class Notifier : public QObject
+{
+    Q_OBJECT
+
+public:
+    using QObject::QObject;
+
+signals:
+    void changed();
+};
+Notifier *notifier();
 
 // 样式表里用到了控件属性(比如 [connected="true"])，代码改了属性之后
 // 样式不会自动刷新，要调这个函数让它重新套一遍样式

@@ -1,0 +1,75 @@
+{
+    "_说明": "界面上所有颜色的默认值。theme.qss 里写的 @名字 和波形图、仪表这些自己画的地方都从这里取色。每个颜色有夜间(dark)和白天(light)两个默认值，用户在「外观」里改过的会覆盖默认值。颜色写 #rrggbb；要半透明写 #aarrggbb(前两位是不透明度，00 全透明、ff 不透明)",
+    "groups": [
+        {
+            "name": "背景",
+            "colors": [
+                { "key": "windowBg", "label": "窗口背景", "dark": "#17181b", "light": "#eef0f3" },
+                { "key": "surfaceBg", "label": "面板(工具栏、状态栏、表格、菜单)", "dark": "#1f2125", "light": "#ffffff" },
+                { "key": "tileBg", "label": "工作台控件", "dark": "#1b1c20", "light": "#ffffff" },
+                { "key": "inputBg", "label": "输入框、命令行", "dark": "#111214", "light": "#f7f8fa" },
+                { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" }
+            ]
+        },
+        {
+            "name": "按钮",
+            "colors": [
+                { "key": "buttonBg", "label": "按钮", "dark": "#26292e", "light": "#f2f4f7" },
+                { "key": "buttonHoverBg", "label": "按钮(鼠标悬停)", "dark": "#2e3238", "light": "#e8ebf0" },
+                { "key": "buttonPressedBg", "label": "按钮(按下)", "dark": "#1d1f23", "light": "#dde2e8" },
+                { "key": "buttonBorder", "label": "按钮边框", "dark": "#33373d", "light": "#d3d8df" },
+                { "key": "buttonHoverBorder", "label": "按钮边框(鼠标悬停)", "dark": "#41464d", "light": "#bfc5ce" },
+                { "key": "buttonDisabledBorder", "label": "按钮边框(不能用时)", "dark": "#2a2d31", "light": "#e3e6eb" },
+                { "key": "iconText", "label": "设置按钮上的 ⚙", "dark": "#c2c7ce", "light": "#4b5563" }
+            ]
+        },
+        {
+            "name": "边框和线",
+            "colors": [
+                { "key": "border", "label": "分隔线、输入框边框", "dark": "#2f3338", "light": "#d8dce2" },
+                { "key": "cardBorder", "label": "卡片、控件边框", "dark": "#2a2d32", "light": "#e1e4e9" },
+                { "key": "strongBorder", "label": "勾选框、滚动条", "dark": "#3a3f45", "light": "#c2c8d0" },
+                { "key": "scrollHover", "label": "滚动条(鼠标悬停)", "dark": "#4a5058", "light": "#9aa2ad" }
+            ]
+        },
+        {
+            "name": "文字",
+            "colors": [
+                { "key": "text", "label": "主要文字", "dark": "#e6e8eb", "light": "#1f2328" },
+                { "key": "mutedText", "label": "次要文字、坐标轴数字", "dark": "#8a9099", "light": "#5f6773" },
+                { "key": "disabledText", "label": "不能用的文字、刻度", "dark": "#5a5f66", "light": "#9ca3af" }
+            ]
+        },
+        {
+            "name": "强调色",
+            "colors": [
+                { "key": "accent", "label": "强调色(连接按钮、选中、进度)", "dark": "#3b82f6", "light": "#2563eb" },
+                { "key": "accentHover", "label": "强调色(鼠标悬停)", "dark": "#4b8ef7", "light": "#3b82f6" },
+                { "key": "accentPressed", "label": "强调色(按下)", "dark": "#2f6fd6", "light": "#1d4ed8" },
+                { "key": "primaryHover", "label": "对话框主按钮(鼠标悬停)", "dark": "#2f74e6", "light": "#1e5ad8" },
+                { "key": "accentSoft", "label": "选中项、按下的开关的底色", "dark": "#26354f", "light": "#dbe6fe" },
+                { "key": "accentSoftHover", "label": "按钮控件(鼠标悬停)", "dark": "#2d4066", "light": "#c7d8fd" },
+                { "key": "onAccent", "label": "强调色上的文字", "dark": "#ffffff", "light": "#ffffff" }
+            ]
+        },
+        {
+            "name": "状态",
+            "colors": [
+                { "key": "danger", "label": "危险(断开、关闭、出错)", "dark": "#e5484d", "light": "#dc2626" },
+                { "key": "dangerSoft", "label": "危险按钮的悬停底色", "dark": "#26e5484d", "light": "#26dc2626" },
+                { "key": "success", "label": "成功、正常", "dark": "#30a46c", "light": "#16a34a" },
+                { "key": "warning", "label": "警告(已暂停)", "dark": "#f5a524", "light": "#d97706" },
+                { "key": "connectedBg", "label": "连上设备后的状态栏", "dark": "#238551", "light": "#15803d" },
+                { "key": "onConnected", "label": "连上设备后状态栏的文字", "dark": "#ffffff", "light": "#ffffff" }
+            ]
+        },
+        {
+            "name": "波形图",
+            "colors": [
+                { "key": "plotBg", "label": "绘图区背景", "dark": "#141518", "light": "#fbfbfc" },
+                { "key": "plotGrid", "label": "网格线", "dark": "#24272c", "light": "#e6e8ec" },
+                { "key": "overlayBg", "label": "浮在图上的标签底色", "dark": "#d1141518", "light": "#e0ffffff" }
+            ]
+        }
+    ]
+}

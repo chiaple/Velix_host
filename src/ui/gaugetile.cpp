@@ -18,6 +18,7 @@
 
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -25,12 +26,13 @@ namespace {
 constexpr double kStartDeg = 225.0;
 constexpr double kSweepDeg = 270.0;
 
-const QColor kTrack(0x2f, 0x33, 0x38);   // 没填到的圆弧
-const QColor kTick(0x3a, 0x3f, 0x45);       // 小刻度
-const QColor kTickMajor(0x5a, 0x5f, 0x66);  // 主刻度
-const QColor kText(0xe6, 0xe8, 0xeb);
-const QColor kDanger(0xe5, 0x48, 0x4d);  // 警戒区
-const QColor kAccent(0x3b, 0x82, 0xf6);  // 通道还没有颜色时用
+// 颜色从当前外观里现取(见 Theme::color)，切换白天 / 夜间后下次重画就变
+QColor trackColor() { return Theme::color(QStringLiteral("border")); }            // 没填到的圆弧
+QColor tickColor() { return Theme::color(QStringLiteral("strongBorder")); }       // 小刻度
+QColor tickMajorColor() { return Theme::color(QStringLiteral("disabledText")); }  // 主刻度
+QColor textColor() { return Theme::color(QStringLiteral("text")); }
+QColor dangerColor() { return Theme::color(QStringLiteral("danger")); }  // 警戒区
+QColor accentColor() { return Theme::color(QStringLiteral("accent")); }  // 通道还没有颜色时用
 
 } // namespace
 
@@ -56,7 +58,7 @@ public:
     double value = 0.0;
     QString name;
     QString unit;
-    QColor color = kAccent;
+    QColor color = accentColor();
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -90,11 +92,11 @@ protected:
         };
 
         // 1. 底下灰色的整圈；警戒区在圆弧外侧贴一条细红线
-        drawArc(0, 1, kTrack, ring);
+        drawArc(0, 1, trackColor(), ring);
         const bool warnShown = warnEnabled && span > 0 && warn < maximum;
         if (warnShown) {
             const double outer = arcRadius + ring * 1.5;
-            painter.setPen(QPen(kDanger, ring * 0.8, Qt::SolidLine, Qt::FlatCap));
+            painter.setPen(QPen(dangerColor(), ring * 0.8, Qt::SolidLine, Qt::FlatCap));
             painter.drawArc(QRectF(center.x() - outer, center.y() - outer, 2 * outer, 2 * outer),
                             int((kStartDeg - fraction(warn) * kSweepDeg) * 16),
                             int(-(1 - fraction(warn)) * kSweepDeg * 16));
@@ -102,7 +104,7 @@ protected:
 
         // 2. 从最小值填到现在的值，两头是圆头
         const bool alarm = hasValue && warnEnabled && value >= warn;
-        const QColor fill = alarm ? kDanger : color;
+        const QColor fill = alarm ? dangerColor() : color;
         if (hasValue) {
             const double f = fraction(value);
             if (f > 0.001) {
@@ -130,11 +132,11 @@ protected:
                 const bool major = std::abs(std::remainder(v, step)) < minor * 1e-3;
                 const QPointF dir = direction(fraction(v));
                 const bool danger = warnShown && v >= warn - minor * 1e-6;
-                painter.setPen(QPen(danger ? kDanger : (major ? kTickMajor : kTick), major ? 1.2 : 1.0));
+                painter.setPen(QPen(danger ? dangerColor() : (major ? tickMajorColor() : tickColor()), major ? 1.2 : 1.0));
                 painter.drawLine(center + dir * tickInner, center + dir * (tickInner + (major ? majorLength : minorLength)));
                 if (!major || !showLabels)
                     continue;
-                painter.setPen(danger ? kDanger : PlotStyle::kAxisText);
+                painter.setPen(danger ? dangerColor() : PlotStyle::axisText());
                 const QString label = QString::number(std::abs(v) < minor * 1e-3 ? 0.0 : v, 'g', 4);
                 const QRectF box(center + dir * labelRadius - QPointF(30, 10), QSizeF(60, 20));
                 painter.drawText(box, Qt::AlignCenter, label);
@@ -146,7 +148,7 @@ protected:
         big.setPixelSize(qMax(12, int(side * 0.12)));
         big.setWeight(QFont::Light);
         painter.setFont(big);
-        painter.setPen(alarm ? kDanger : kText);
+        painter.setPen(alarm ? dangerColor() : textColor());
         const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
         painter.drawText(QRectF(center.x() - arcRadius, center.y() - side * 0.11, 2 * arcRadius, side * 0.16), Qt::AlignCenter, text);
 
@@ -154,7 +156,7 @@ protected:
         small.setPixelSize(qMax(9, int(side * 0.045)));
         small.setWeight(QFont::Normal);
         painter.setFont(small);
-        painter.setPen(PlotStyle::kAxisText);
+        painter.setPen(PlotStyle::axisText());
         const QString caption = unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
         painter.drawText(QRectF(center.x() - arcRadius, center.y() + side * 0.06, 2 * arcRadius, side * 0.08), Qt::AlignCenter, caption);
     }

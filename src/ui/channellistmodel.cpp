@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "data/channelstore.h"
+#include "ui/theme.h"
 
 ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
     : QAbstractTableModel(parent)
@@ -62,7 +63,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::DisplayRole)
             return channel.unit;
         if (role == Qt::ForegroundRole)
-            return QColor(0x8a9099);
+            return Theme::color(QStringLiteral("mutedText"));
         break;
     }
     return {};

@@ -26,7 +26,8 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - `ChannelStore` 只放通道数据，"哪个图显示哪些通道"这类显示状态归控件自己；
   所有波形图的横轴(显示点数、暂停)共用 `TimeWindow`
 - 各部分之间只用信号与槽连接，连线集中在 `MainWindow::connectDataFlow()`
-- 外观写在 `src/style/dark.qss`，C++ 里只设 `objectName` / `role` 属性，不写颜色(波形绘制这类 QPainter 代码除外)
+- 外观写在 `src/style/theme.qss`，颜色写成 `@名字`，名字和夜间 / 白天的默认值登记在 `src/style/colors.json`。
+  C++ 里只设 `objectName` / `role` 属性，不写颜色；波形绘制这类 QPainter 代码用 `Theme::color("名字")` 取色，也不写死颜色
 - 新增 `.cpp` / `.h` 要加进 `CMakeLists.txt`，并更新 README 的目录结构
 
 ## 改完之后
@@ -62,4 +63,4 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - 应用图标用 `assets/icon/source.png`，**保持原图的透明效果，不要加底色、圆角或阴影**
 - 工具栏左上角也用这个图标
 - **现在的界面风格用户很满意**：深灰底、圆角卡片、蓝色强调、红色只留给危险操作(断开、关闭)。
-  新加的界面(控件、对话框、菜单)都沿用这套配色和 `dark.qss` 里的写法，不要另起一套风格
+  新加的界面(控件、对话框、菜单)都沿用这套配色和 `theme.qss` 里的写法，不要另起一套风格

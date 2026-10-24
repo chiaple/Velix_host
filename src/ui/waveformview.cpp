@@ -152,7 +152,7 @@ void WaveformView::countFrameRate()
 
 void WaveformView::drawHint(QPainter &painter, const QString &text)
 {
-    painter.setPen(kAxisText);
+    painter.setPen(axisText());
     painter.drawText(rect(), Qt::AlignCenter, text);
 }
 
@@ -276,7 +276,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     countFrameRate();
 
     QPainter painter(this);
-    painter.fillRect(rect(), kBackground);
+    painter.fillRect(rect(), background());
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
@@ -368,7 +368,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
 
     // ---- 3. 网格和刻度 ----
-    painter.setPen(QPen(kGrid, 0));
+    painter.setPen(QPen(grid(), 0));
     painter.drawRect(plot);
 
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
@@ -377,9 +377,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     const int digits = qBound(3, int(std::ceil(std::log10(magnitude / yStep))) + 2, 12);
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
-        painter.setPen(QPen(kGrid, 0));
+        painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
-        painter.setPen(kAxisText);
+        painter.setPen(axisText());
         painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter,
                          QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
@@ -387,9 +387,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double xStep = niceStep(double(count), 6);
     for (double x = std::ceil(firstFrameNumber / xStep) * xStep; x < firstFrameNumber + count; x += xStep) {
         const double px = mapX(x - firstFrameNumber);
-        painter.setPen(QPen(kGrid, 0));
+        painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
-        painter.setPen(kAxisText);
+        painter.setPen(axisText());
         painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
                          QString::number(qint64(x)));
     }
@@ -437,7 +437,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double tagHeight = metrics.height() + 4;
     auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
         painter.setPen(Qt::NoPen);
-        painter.setBrush(kOverlayBackground);
+        painter.setBrush(overlayBackground());
         painter.drawRoundedRect(box, 4, 4);
         painter.setPen(color);
         painter.drawText(box, Qt::AlignCenter, text);
@@ -452,10 +452,10 @@ void WaveformView::paintEvent(QPaintEvent *)
     };
     if (m_window->isPaused()) {
         drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
-                kPausedText);
+                pausedText());
     }
     if (!m_autoY)
-        drawTag(tr("纵轴手动 · 双击恢复自动"), kManualText);
+        drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
 
     if (m_infoVisible) {
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
@@ -463,6 +463,6 @@ void WaveformView::paintEvent(QPaintEvent *)
         QRectF box(plot.right() - 6 - width, tagTop, width, tagHeight);
         if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
             box.translate(0, tagHeight + 4);
-        drawOverlay(box, info, kAxisText);
+        drawOverlay(box, info, axisText());
     }
 }

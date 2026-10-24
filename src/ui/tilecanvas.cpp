@@ -6,16 +6,18 @@
 #include <cmath>
 
 #include "data/gridplacement.h"
+#include "ui/theme.h"
 #include "ui/tile.h"
 
 namespace {
 
 constexpr int kExtraRows = 6;  // 拖动时画布底下多留几行空白，方便把控件往下拖
 
-const QColor kHint(0x5a, 0x5f, 0x66);
-const QColor kGridDot(0x2f, 0x33, 0x38);
-const QColor kPreviewOk(0x3b, 0x82, 0xf6);
-const QColor kPreviewBlocked(0xe5, 0x48, 0x4d);
+// 颜色从当前外观里现取(见 Theme::color)
+QColor hintColor() { return Theme::color(QStringLiteral("disabledText")); }
+QColor gridDotColor() { return Theme::color(QStringLiteral("border")); }
+QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
+QColor previewBlockedColor() { return Theme::color(QStringLiteral("danger")); }
 
 } // namespace
 
@@ -145,7 +147,7 @@ void TileCanvas::paintEvent(QPaintEvent *)
     if (m_tiles.isEmpty()) {
         if (m_emptyWidget)
             return;  // 说明文字在 m_emptyWidget 里
-        painter.setPen(kHint);
+        painter.setPen(hintColor());
         painter.drawText(rect(), Qt::AlignCenter, tr("空白页面\n右键空白处，或者点上面的「＋ 添加」放控件"));
         return;
     }
@@ -155,7 +157,7 @@ void TileCanvas::paintEvent(QPaintEvent *)
 
     // 拖动时：画出所有格子的位置(小点)，再画松手后的落点
     painter.setPen(Qt::NoPen);
-    painter.setBrush(kGridDot);
+    painter.setBrush(gridDotColor());
     const int rows = height() / (kRowHeight + kGap) + 1;
     for (int row = 0; row < rows; ++row) {
         for (int column = 0; column < kColumns; ++column) {
@@ -164,7 +166,7 @@ void TileCanvas::paintEvent(QPaintEvent *)
         }
     }
 
-    const QColor color = m_previewFree ? kPreviewOk : kPreviewBlocked;
+    const QColor color = m_previewFree ? previewOkColor() : previewBlockedColor();
     QColor fill = color;
     fill.setAlpha(40);
     painter.setPen(QPen(color, 1.5, Qt::DashLine));

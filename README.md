@@ -247,7 +247,7 @@ src/
 │   ├── filepanel.*           文件区(侧边栏的「文件」标签)：添加、修改、移除、发送
 │   ├── transferoptionseditor.* 选传输方式的表单，文件区和流程的传输步骤共用
 │   └── theme.*               深色主题
-└── style/                  样式表(dark.qss)和图标(箭头、关闭)
+└── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
 tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/
