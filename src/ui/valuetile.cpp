@@ -25,7 +25,7 @@ ValueTile::ValueTile(const QString &title, ChannelStore *store, QWidget *parent)
 
     auto *content = new QWidget(this);
     auto *layout = new QHBoxLayout(content);
-    layout->setContentsMargins(4, 0, 18, 0);  // 右边给缩放把手留位置
+    layout->setContentsMargins(4, 0, 4, 0);  // 缩放把手平时藏着、移上来才浮在角上，不用另外留位置
     layout->setSpacing(6);
     layout->addWidget(m_value, 1);
     layout->addWidget(m_unit, 0, Qt::AlignBottom);

@@ -9,7 +9,7 @@ ConsoleTile::ConsoleTile(const QString &title, ConsolePanel *source, QWidget *pa
     , m_console(new ConsolePanel(this))
 {
     m_console->followConsole(source);
-    m_console->setContentsMargins(0, 0, 12, 4);  // 右下角给缩放把手留位置
+    // 不用给右下角的缩放把手留位置：把手平时藏着，鼠标移上来才浮在角上
     setContent(m_console);
 }
 
