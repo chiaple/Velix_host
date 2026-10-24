@@ -1,5 +1,6 @@
 // 自动化流程引擎(src/automation/)的单元测试。
 // 运行：构建后执行 ctest，或者直接运行 tst_automation 这个程序
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -168,6 +169,7 @@ private slots:
     void storeExampleRunsWithTestData();
     void profilesSwitchAndSave();
     void profilesImportExport();
+    void referenceExamplesLoad();
     void describeSteps();
     void transferStep();
     void transferStepFailsOrStops();
@@ -1154,6 +1156,36 @@ void TestAutomation::profilesImportExport()
     errors.clear();
     QCOMPARE(profiles.importProfile(QJsonObject{{"velixProfile", 99}}, "x", &errors), -1);
     QVERIFY(!errors.isEmpty());
+}
+
+// 格式说明(docs/automation-json-reference.md)里标了 velix 的完整例子都要能读进来：
+// 改了格式忘了改文档，这里会报错
+void TestAutomation::referenceExamplesLoad()
+{
+    QFile file(QStringLiteral(VELIX_DOCS_DIR "/automation-json-reference.md"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QString text = QString::fromUtf8(file.readAll());
+
+    int examples = 0;
+    qsizetype at = 0;
+    const QString open = QStringLiteral("```json velix\n");
+    while ((at = text.indexOf(open, at)) >= 0) {
+        const qsizetype start = at + open.size();
+        const qsizetype end = text.indexOf(QStringLiteral("\n```"), start);
+        QVERIFY(end > start);
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(text.mid(start, end - start).toUtf8(), &parseError);
+        QVERIFY2(parseError.error == QJsonParseError::NoError,
+                 qPrintable(QStringLiteral("第 %1 个例子 JSON 写错了：%2").arg(examples + 1).arg(parseError.errorString())));
+        CommandStore commands;
+        AutomationStore store;
+        QStringList errors;
+        QVERIFY2(store.load(document.object(), &commands, &errors),
+                 qPrintable(QStringLiteral("第 %1 个例子读不进来：%2").arg(examples + 1).arg(errors.join(QLatin1Char(' ')))));
+        ++examples;
+        at = end;
+    }
+    QVERIFY(examples >= 3);
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

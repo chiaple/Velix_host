@@ -96,7 +96,7 @@
       「关键字后面」填从关键字后第几位起、取几位，空格和冒号都算一位，原样数
     - 规则取到的值比较不了(比如按数值比却不是数字)，命令行里用 ⚙ 提示原因
     - 「编辑 JSON」改整份配置，边改边检查(JSON 格式第几行第几列、调用了不存在的流程、循环调用……)，有错不能保存。
-      写法见 [设计说明](docs/automation-design.md)
+      每个字段怎么写见 [JSON 格式参考](docs/automation-json-reference.md)，可以连同需求一起发给 AI 让它生成
     - 第一次用点「加入示例」：握手测试 + 调用子流程 + 判断，开「测试数据」就能直接跑通
     - 运行日志以黄色 ⚙ 写进命令行。设备正在连续打印(启动信息、菜单)时先攒着，等这一段打完
       (设备停了 150 ms，命令行设置里可改)再显示，时间戳还是实际发生的时间，
@@ -243,7 +243,8 @@ assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/
 ├── images/                 文档用的截图
 ├── automation-requirements.md  串口自动化流程引擎：需求(Issue #3)
-└── automation-design.md        串口自动化流程引擎：设计说明
+├── automation-design.md        串口自动化流程引擎：设计说明
+└── automation-json-reference.md  流程 JSON 格式参考(写给人和 AI，例子由单元测试核对)
 ```
 
 `comm/`、`data/`、`analysis/`、`automation/` 编成静态库 `velixcore`，界面程序和单元测试都链接它，所以这几层不能依赖任何界面类。
