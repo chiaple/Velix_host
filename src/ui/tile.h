@@ -7,10 +7,12 @@
 
 class QHBoxLayout;
 class QLabel;
+class QMenu;
+class QToolButton;
 class QVBoxLayout;
 
-// 工作台里的一块控件：内容占满整块；标题栏(标题 + 子类自己的按钮 + 关闭)和右下角的缩放把手
-// 平时藏起来，鼠标移到控件上时才浮出来，盖在内容的最上面，不占内容的地方。
+// 工作台里的一块控件：上面一行窄标题栏(名字常驻，✕ 鼠标移上来才出现)，下面是内容，右下角是缩放把手(也是移上来才出现)。
+// 控件自己的操作(波形的通道、频域，各种设置)都放在右键菜单里，标题栏不再挤一排按钮。
 // 波形、按钮、数值显示都继承它，以后的滑条、仪表盘也一样。
 // 页面(TileCanvas)只认 Tile，不关心具体是哪一种：用虚函数问它类型名、默认尺寸、怎么存取设置
 class Tile : public QFrame
@@ -34,7 +36,7 @@ public:
     QRect gridRect() const { return m_gridRect; }
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
 
-    // 鼠标位置(控件自己的坐标)是不是在标题栏上：页面靠它判断"按住这里可以拖动"。标题栏藏起来时总是 false
+    // 鼠标位置(控件自己的坐标)是不是在标题栏上：页面靠它判断"按住这里可以拖动"
     bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
 
@@ -49,27 +51,32 @@ signals:
 
 protected:
     // protected：只有子类能调用，外面用不到
-    void addHeaderWidget(QWidget *widget);  // 放在标题栏右侧、关闭按钮左边
-    void addSettingsButton();               // 加一个 ⚙，点了调用 openSettings()
+    void enableSettings();  // 右键菜单里加一项「设置…」，点了调用 openSettings()
     void setContent(QWidget *content);
+
+    // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
+    virtual void fillContextMenu(QMenu *) {}
 
     virtual QJsonObject saveSettings() const { return {}; }
     virtual void loadSettings(const QJsonObject &) {}
     virtual void openSettings() {}
 
     void resizeEvent(QResizeEvent *event) override;
-    // 鼠标进来显示标题栏和缩放把手，出去藏起来。子类重写时记得调用 Tile 的版本
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    // 鼠标进来显示 ✕ 和缩放把手，出去藏起来。子类重写时记得调用 Tile 的版本
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    void setChromeVisible(bool visible);  // 标题栏和缩放把手一起显示 / 隐藏
+    void setChromeVisible(bool visible);  // ✕ 和缩放把手一起显示 / 隐藏
+    void rename();
 
-    QWidget *m_headerBar;  // 标题栏：不放进布局，自己摆在最上面，盖住内容
     QLabel *m_title;
+    QToolButton *m_close;
     QHBoxLayout *m_header;
     QVBoxLayout *m_layout;
     QWidget *m_grip;
     QRect m_gridRect;
+    bool m_hasSettings = false;
 };

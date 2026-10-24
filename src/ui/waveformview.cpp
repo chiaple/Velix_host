@@ -339,7 +339,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (traces.empty()) {
-        drawHint(painter, tr("这个图还没有选择通道\n点标题栏的「通道」选择要显示的通道"));
+        drawHint(painter, tr("这个图还没有选择通道\n右键选「通道」，勾上要显示的通道"));
         return;
     }
     if (m_autoY) {
@@ -424,8 +424,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 浮在绘图区里的提示：左上角暂停、往回翻、纵轴手动；鼠标在控件上时右下角再加刷新率和点数。
-    //         鼠标在控件上时标题栏浮出来盖住了图的最上面，左上角的提示也一起挪到下边 ----
+    // ---- 5. 浮在绘图区里的提示：左上角暂停、往回翻、纵轴手动；右上角刷新率和点数(鼠标在控件上时才画) ----
     // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
     const QFontMetrics metrics = painter.fontMetrics();
     const double tagHeight = metrics.height() + 4;
@@ -437,7 +436,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         painter.drawText(box, Qt::AlignCenter, text);
     };
 
-    const double tagTop = m_infoVisible ? plot.bottom() - 6 - tagHeight : plot.top() + 6;
+    const double tagTop = plot.top() + 6;
     double x = plot.left() + 6;
     auto drawTag = [&](const QString &text, const QColor &color) {
         const double width = metrics.horizontalAdvance(text) + 12;
@@ -455,8 +454,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
         const double width = metrics.horizontalAdvance(info) + 12;
         QRectF box(plot.right() - 6 - width, tagTop, width, tagHeight);
-        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：往上挪一行
-            box.translate(0, -(tagHeight + 4));
+        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
+            box.translate(0, tagHeight + 4);
         drawOverlay(box, info, kAxisText);
     }
 }

@@ -5,7 +5,7 @@
 class QPushButton;
 
 // 按钮控件：点一下发一条命令给设备，比如 "STOP"。
-// 按钮文字、命令、行尾在 ⚙ 里设置；还没设置命令时，点按钮会直接打开设置
+// 按钮文字、命令、行尾在右键「设置…」里改；还没设置命令时，点按钮会直接打开设置
 class ButtonTile : public Tile
 {
     Q_OBJECT

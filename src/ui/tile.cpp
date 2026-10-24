@@ -1,10 +1,12 @@
 #include "ui/tile.h"
 
+#include <QContextMenuEvent>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -41,37 +43,36 @@ protected:
 
 Tile::Tile(const QString &title, QWidget *parent)
     : QFrame(parent)
-    , m_headerBar(new QWidget(this))
-    , m_title(new QLabel(title, m_headerBar))
-    , m_header(new QHBoxLayout(m_headerBar))
+    , m_title(new QLabel(title, this))
+    , m_close(new QToolButton(this))
+    , m_header(new QHBoxLayout)
     , m_layout(new QVBoxLayout(this))
     , m_grip(new ResizeGrip(this))
 {
     setProperty("role", "tile");  // 外观在 dark.qss 里按 role 定义
     m_title->setProperty("role", "tileTitle");
     m_title->setCursor(Qt::OpenHandCursor);  // 提示：按住标题可以拖动
-    m_title->setToolTip(tr("按住拖动，双击改名"));
+    m_title->setToolTip(tr("按住拖动，双击改名，右键看更多操作"));
     m_title->installEventFilter(this);       // 双击标题改名，见 eventFilter
 
-    m_headerBar->setProperty("role", "tileHeader");  // 底色在 dark.qss 里，跟控件一样，盖在内容上面看不出接缝
-    m_headerBar->setAttribute(Qt::WA_StyledBackground);  // 普通 QWidget 默认不画 qss 里的背景，要打开这个
-
-    auto *close = new QToolButton(m_headerBar);
-    close->setObjectName(QStringLiteral("closeButton"));
-    close->setText(QStringLiteral("✕"));
-    close->setToolTip(tr("关闭"));
+    m_close->setObjectName(QStringLiteral("closeButton"));
+    m_close->setText(QStringLiteral("✕"));
+    m_close->setToolTip(tr("关闭"));
+    // 藏起来时也占着位置：不然 ✕ 一出一没，标题栏高度跟着变，内容会上下跳
+    QSizePolicy keep = m_close->sizePolicy();
+    keep.setRetainSizeWhenHidden(true);
+    m_close->setSizePolicy(keep);
     // 只发信号，删不删由页面决定：控件不应该自己删自己
-    connect(close, &QToolButton::clicked, this, [this] { emit closeRequested(this); });
+    connect(m_close, &QToolButton::clicked, this, [this] { emit closeRequested(this); });
 
-    m_header->setContentsMargins(8, 4, 8, 4);
     m_header->setSpacing(2);
     m_header->addWidget(m_title);
     m_header->addStretch();
-    m_header->addWidget(close);
+    m_header->addWidget(m_close);
 
-    // 布局里只有内容。标题栏不在布局里，所以它显示 / 隐藏时内容不会跟着上下跳
-    m_layout->setContentsMargins(8, 8, 8, 8);
-    m_layout->setSpacing(4);
+    m_layout->setContentsMargins(8, 2, 8, 8);
+    m_layout->setSpacing(2);
+    m_layout->addLayout(m_header);
 
     setChromeVisible(false);
 }
@@ -88,28 +89,18 @@ void Tile::setTitle(const QString &title)
 
 bool Tile::isInHeader(const QPoint &pos) const
 {
-    return m_headerBar->isVisible() && m_headerBar->geometry().contains(pos);
+    return m_header->geometry().contains(pos);
 }
 
-void Tile::addHeaderWidget(QWidget *widget)
+void Tile::enableSettings()
 {
-    m_header->insertWidget(m_header->count() - 1, widget);  // 最后一个是关闭按钮，插在它前面
-}
-
-void Tile::addSettingsButton()
-{
-    auto *settings = new QToolButton(m_headerBar);
-    settings->setText(QStringLiteral("⚙"));
-    settings->setToolTip(tr("设置"));
-    connect(settings, &QToolButton::clicked, this, [this] { openSettings(); });
-    addHeaderWidget(settings);
+    m_hasSettings = true;
 }
 
 void Tile::setContent(QWidget *content)
 {
     m_layout->addWidget(content, 1);
-    m_headerBar->raise();  // 标题栏和把手要盖在内容上面
-    m_grip->raise();
+    m_grip->raise();  // 把手要盖在内容上面
 }
 
 QJsonObject Tile::toJson() const
@@ -134,24 +125,40 @@ void Tile::loadJson(const QJsonObject &json)
     loadSettings(json.value("settings").toObject());
 }
 
-// 控件大小变了：标题栏跟着变宽(左右上各让出 1 像素，不盖住边框)，把手挪到右下角
+// 控件大小变了，把手跟着挪到右下角
 void Tile::resizeEvent(QResizeEvent *event)
 {
     QFrame::resizeEvent(event);
-    m_headerBar->setGeometry(1, 1, width() - 2, m_headerBar->sizeHint().height());
     m_grip->move(width() - kGripSize - 2, height() - kGripSize - 2);
-    m_headerBar->raise();
     m_grip->raise();
+}
+
+// 右键菜单。contextMenuEvent 是"有人在这里点了右键"时 Qt 调用的虚函数：
+// 里面的波形图、仪表这些自己不处理右键，事件就一层层往外交，最后到这里。
+// 这里处理掉(默认就是 accept)，页面就不会再弹它自己的「添加控件」菜单
+void Tile::contextMenuEvent(QContextMenuEvent *event)
+{
+    QMenu menu(this);
+    fillContextMenu(&menu);
+    if (!menu.isEmpty())
+        menu.addSeparator();
+    if (m_hasSettings)
+        menu.addAction(tr("设置…"), this, [this] { openSettings(); });
+    menu.addAction(tr("改名…"), this, &Tile::rename);
+    menu.addSeparator();
+    QAction *close = menu.addAction(tr("关闭"));
+    // exec：弹出菜单，等用户选完(或点别处取消)才返回，返回选中的那一项
+    if (menu.exec(event->globalPos()) == close)
+        emit closeRequested(this);  // 菜单关掉之后再发：页面收到信号会删掉这个控件
 }
 
 void Tile::setChromeVisible(bool visible)
 {
-    m_headerBar->setVisible(visible);
+    m_close->setVisible(visible);
     m_grip->setVisible(visible);
 }
 
-// 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了。
-// 点开标题栏里的菜单时 Qt 也会发一次"离开"，标题栏先藏起来；菜单关掉时鼠标还在控件上，会再收到"进来"
+// 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了
 void Tile::enterEvent(QEnterEvent *event)
 {
     setChromeVisible(true);
@@ -164,14 +171,18 @@ void Tile::leaveEvent(QEvent *event)
     QFrame::leaveEvent(event);
 }
 
+void Tile::rename()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("改名"), tr("控件名称："), QLineEdit::Normal, title(), &ok);
+    if (ok && !name.trimmed().isEmpty())
+        setTitle(name.trimmed());
+}
+
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_title && event->type() == QEvent::MouseButtonDblClick) {
-        bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("改名"), tr("控件名称："),
-                                                   QLineEdit::Normal, title(), &ok);
-        if (ok && !name.trimmed().isEmpty())
-            setTitle(name.trimmed());
+        rename();
         return true;
     }
     return QFrame::eventFilter(watched, event);

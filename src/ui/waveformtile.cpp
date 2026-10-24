@@ -1,5 +1,6 @@
 #include "ui/waveformtile.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -13,7 +14,6 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QSplitter>
-#include <QToolButton>
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
@@ -58,7 +58,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_view(new WaveformView(store, window, this))
     , m_spectrum(new SpectrumView(store, window, meter, this))
     , m_splitter(new QSplitter(Qt::Vertical, this))
-    , m_spectrumButton(new QToolButton(this))
+    , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
     , m_channelMenu(new QMenu(this))
 {
     // 菜单每次打开前现做：通道数量和名称随时会变
@@ -68,19 +68,15 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 在菜单处理鼠标松开之前截住它，自己切换勾选状态，菜单就不关了
     m_channelMenu->installEventFilter(this);
 
-    auto *channelButton = new QToolButton(this);
-    channelButton->setText(tr("通道"));
-    channelButton->setMenu(m_channelMenu);
-    channelButton->setPopupMode(QToolButton::InstantPopup);  // 点按钮直接弹菜单
+    m_channelMenu->setTitle(tr("通道"));
 
     // 频谱画哪些通道跟波形图一样：把"去问波形图"这件事写成 lambda 交给频谱图，
     // 频谱图不用知道波形图是谁，也不用另外记一份通道选择
     m_spectrum->setChannelFilter([this](int index) { return m_view->isChannelShown(index); });
 
-    m_spectrumButton->setText(tr("频域"));
-    m_spectrumButton->setCheckable(true);  // 按一下按下去、再按一下弹起来，样式表里按下时是蓝底
-    m_spectrumButton->setToolTip(tr("在波形下面显示频谱(FFT)"));
-    connect(m_spectrumButton, &QToolButton::toggled, this, &WaveformTile::setSpectrumShown);
+    // QAction：菜单里的"一项"。设成可勾选，点一下勾上、再点一下取消，跟原来按下 / 弹起的开关按钮一样
+    m_spectrumAction->setCheckable(true);
+    connect(m_spectrumAction, &QAction::toggled, this, &WaveformTile::setSpectrumShown);
 
     // QSplitter：几块控件排在一起，中间夹着可以拖的分隔条，拖它改各块的大小
     m_splitter->addWidget(m_view);
@@ -93,15 +89,13 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
             m_spectrumShare = double(sizes[1]) / (sizes[0] + sizes[1]);
     });
 
-    addHeaderWidget(channelButton);
-    addHeaderWidget(m_spectrumButton);
-    addSettingsButton();
+    enableSettings();
     setContent(m_splitter);
 }
 
 QSize WaveformTile::minimumGridSize() const
 {
-    return m_spectrumButton->isChecked() ? QSize(6, 10) : QSize(6, 6);
+    return m_spectrumAction->isChecked() ? QSize(6, 10) : QSize(6, 6);
 }
 
 void WaveformTile::setSpectrumShown(bool shown)
@@ -205,7 +199,7 @@ QJsonObject WaveformTile::saveSettings() const
         settings.insert("yMax", m_view->yMax());
     }
     settings.insert("spectrum", QJsonObject{
-                                    {"shown", m_spectrumButton->isChecked()},
+                                    {"shown", m_spectrumAction->isChecked()},
                                     {"share", m_spectrumShare},
                                     {"sampleRate", m_spectrum->manualSampleRate()},
                                     {"db", m_spectrum->isDecibel()},
@@ -229,13 +223,20 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     m_spectrumShare = qBound(0.15, spectrum.value("share").toDouble(m_spectrumShare), 0.85);
     m_spectrum->setManualSampleRate(spectrum.value("sampleRate").toDouble());
     m_spectrum->setDecibel(spectrum.value("db").toBool());
-    m_spectrumButton->setChecked(spectrum.value("shown").toBool());  // 会发 toggled，显示出来
+    m_spectrumAction->setChecked(spectrum.value("shown").toBool());  // 会发 toggled，显示出来
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
+// 右键菜单上半截：「通道」子菜单和「频域」开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
+void WaveformTile::fillContextMenu(QMenu *menu)
+{
+    menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
+    menu->addAction(m_spectrumAction);
+}
+
 // enterEvent / leaveEvent：鼠标进出这个控件时 Qt 自动调用的虚函数，有点像 EXTI 的上升沿 / 下降沿中断。
-// 基类 Tile 在这里显示 / 藏起标题栏，波形控件再顺带打开 / 关掉图上的帧率提示
+// 基类 Tile 在这里显示 / 藏起 ✕ 和缩放把手，波形控件再顺带打开 / 关掉图上的帧率提示
 void WaveformTile::enterEvent(QEnterEvent *event)
 {
     m_view->setInfoVisible(true);

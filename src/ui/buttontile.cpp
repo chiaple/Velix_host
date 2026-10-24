@@ -19,7 +19,7 @@ ButtonTile::ButtonTile(const QString &title, QWidget *parent)
     m_button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);  // 撑满整个控件
     connect(m_button, &QPushButton::clicked, this, &ButtonTile::press);
 
-    addSettingsButton();
+    enableSettings();
     setContent(m_button);
     refreshButton();
 }

@@ -303,7 +303,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
     // ---- 1. 算不出来的情况：说清楚为什么 ----
     const double rate = sampleRate();
     if (!(rate > 0.0)) {
-        drawHint(painter, tr("频谱：正在测量采样率…\n也可以在 ⚙ 里手动填"));
+        drawHint(painter, tr("频谱：正在测量采样率…\n也可以右键「设置…」手动填"));
         return;
     }
     if (m_lastChannels.isEmpty()) {

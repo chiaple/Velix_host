@@ -165,7 +165,7 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
     , m_store(store)
     , m_view(new GaugeView(this))
 {
-    addSettingsButton();
+    enableSettings();
     setContent(m_view);
 
     auto *timer = new QTimer(this);

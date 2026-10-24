@@ -30,7 +30,7 @@ ValueTile::ValueTile(const QString &title, ChannelStore *store, QWidget *parent)
     layout->addWidget(m_value, 1);
     layout->addWidget(m_unit, 0, Qt::AlignBottom);
 
-    addSettingsButton();
+    enableSettings();
     setContent(content);
 
     auto *timer = new QTimer(this);
