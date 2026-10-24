@@ -1,0 +1,69 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QStringList>
+
+#include "automation/flow.h"
+#include "automation/rule.h"
+
+class CommandStore;
+
+namespace Automation {
+
+// 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
+// {"manualSend": "ask", "rules": [...], "flows": [...]}
+//
+// 读进来时整体校验，有错就不改动现在的配置(要么全换，要么不换)，免得一半新一半旧。
+// 启动时从文件读，万一读不进来(手改坏了、或者是以后新版本写的)，原样保留那份 JSON，
+// 保存时照写回去，用户的配置不会因为这次读不懂就被清空
+class AutomationStore : public QObject
+{
+    Q_OBJECT
+
+public:
+    // 流程正在运行时，用户在命令行 / 指令台 / 按钮上手动发送：
+    enum class ManualSend {
+        Ask,    // 弹窗问一下，确认了才发(默认)
+        Allow,  // 不问，直接发
+    };
+
+    explicit AutomationStore(QObject *parent = nullptr);
+
+    const QList<Rule> &rules() const { return m_rules; }
+    const QList<Flow> &flows() const { return m_flows; }
+    const Flow *findFlow(const QString &id) const;
+
+    ManualSend manualSend() const { return m_manualSend; }
+    void setManualSend(ManualSend mode);
+
+    void setRuleEnabled(const QString &ruleId, bool enabled);
+
+    // 读一份配置。有错返回 false、errors 里每条一个问题，现在的配置不变。
+    // 指令台里找不到的指令只算提醒(warnings)，不挡着保存：运行到那一步时再报失败
+    bool load(const QJsonObject &json, const CommandStore *commands, QStringList *errors,
+              QStringList *warnings = nullptr);
+    QJsonObject toJson() const;
+
+    // 启动时从文件恢复：读不进来就原样保留，返回读不进来的原因(读进来了返回空)
+    QStringList restore(const QJsonObject &json, const CommandStore *commands);
+
+    // 一份能直接用「测试数据」跑的示例：握手测试、调用子流程，再加一条(默认停用的)规则
+    static QJsonObject example();
+
+signals:
+    // 有任何变化(保存配置文件用)
+    void changed();
+    // 分开发，免得牵连：只是启用 / 停用一条规则，正在运行的流程不该被打断
+    void rulesChanged();
+    void flowsChanged();
+
+private:
+    QList<Rule> m_rules;
+    QList<Flow> m_flows;
+    ManualSend m_manualSend = ManualSend::Ask;
+    QJsonObject m_unparsed;  // 读不进来的那份配置，原样存回去
+};
+
+} // namespace Automation

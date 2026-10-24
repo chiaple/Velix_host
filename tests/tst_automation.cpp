@@ -7,6 +7,7 @@
 #include <QTest>
 #include <QTimer>
 
+#include "automation/automationstore.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
 #include "automation/flow.h"
@@ -155,6 +156,10 @@ private slots:
     void flowCommandReference();
     void flowParseErrors();
     void flowValidation();
+
+    void storeLoadAndSave();
+    void storeKeepsUnreadableConfig();
+    void storeExampleRunsWithTestData();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -687,6 +692,100 @@ void TestAutomation::flowValidation()
         chain.append(QJsonObject{{"id", QString("F%1").arg(i)}, {"steps", steps}});
     }
     QVERIFY(problems(QJsonDocument(chain).toJson().constData()).contains("超过 16 层"));
+}
+
+void TestAutomation::storeLoadAndSave()
+{
+    AutomationStore store;
+    QSignalSpy changed(&store, &AutomationStore::changed);
+    QStringList errors;
+    QVERIFY2(store.load(AutomationStore::example(), nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.flows().size(), 2);
+    QCOMPARE(store.rules().size(), 1);
+    QVERIFY(store.findFlow("PingTest"));
+    QCOMPARE(store.manualSend(), AutomationStore::ManualSend::Ask);
+    QCOMPARE(changed.size(), 1);
+
+    // 存出来再读回去，一样
+    AutomationStore copy;
+    QVERIFY(copy.load(store.toJson(), nullptr, nullptr));
+    QCOMPARE(copy.toJson(), store.toJson());
+
+    store.setManualSend(AutomationStore::ManualSend::Allow);
+    QSignalSpy flowsChanged(&store, &AutomationStore::flowsChanged);
+    QSignalSpy rulesChanged(&store, &AutomationStore::rulesChanged);
+    store.setRuleEnabled("AfterFiveSeconds", true);
+    QCOMPARE(rulesChanged.size(), 1);
+    QCOMPARE(flowsChanged.size(), 0);  // 只是启用一条规则，流程没变，正在运行的流程不该被打断
+    QCOMPARE(store.toJson().value("manualSend").toString(), QString("allow"));
+    QVERIFY(store.rules().first().enabled);
+
+    // 有错整个不换：规则要启动的流程不存在、规则编号重复、流程循环调用、manualSend 写错
+    const QJsonObject bad = QJsonDocument::fromJson(R"json({"manualSend": "maybe",
+        "flows": [{"id": "A", "steps": [{"type": "call", "flow": "A"}]}],
+        "rules": [{"id": "r", "startFlow": "Nope", "condition": {"op": "exists"}},
+                  {"id": "r", "startFlow": "A", "condition": {"op": "exists"}}]})json").object();
+    QVERIFY(!store.load(bad, nullptr, &errors));
+    const QString all = errors.join('\n');
+    QVERIFY(all.contains("manualSend"));
+    QVERIFY(all.contains("「Nope」不存在"));
+    QVERIFY(all.contains("编号都是「r」"));
+    QVERIFY(all.contains("循环调用"));
+    QCOMPARE(store.flows().size(), 2);  // 还是原来的
+
+    // 指令台里没有的指令只提醒，不挡着
+    CommandStore commands;
+    QStringList warnings;
+    QVERIFY(store.load(QJsonDocument::fromJson(R"json({"flows": [{"id": "A", "steps": [{"type": "send", "command": "gone"}]}]})json").object(),
+                       &commands, &errors, &warnings));
+    QCOMPARE(warnings.size(), 1);
+    QVERIFY(warnings.first().contains("「gone」"));
+}
+
+// 文件里的配置读不懂(手改坏了，或者以后的新版本写的)：不能因为这次读不懂就把它清空
+void TestAutomation::storeKeepsUnreadableConfig()
+{
+    const QJsonObject future = QJsonDocument::fromJson(R"json({"manualSend": "allow",
+        "flows": [{"id": "A", "steps": [{"type": "teleport"}]}]})json").object();
+    AutomationStore store;
+    const QStringList errors = store.restore(future, nullptr);
+    QVERIFY(!errors.isEmpty());
+    QVERIFY(store.flows().isEmpty());
+    QCOMPARE(store.manualSend(), AutomationStore::ManualSend::Allow);
+    QCOMPARE(store.toJson(), future);  // 保存时原样写回去
+
+    // 之后读进一份好的，就换成好的
+    QVERIFY(store.load(AutomationStore::example(), nullptr, nullptr));
+    QCOMPARE(store.flows().size(), 2);
+    QVERIFY(store.toJson() != future);
+
+    QVERIFY(store.restore(QJsonObject(), nullptr).isEmpty());  // 老文件没有 automation：空配置
+    QVERIFY(store.flows().isEmpty());
+}
+
+// 示例流程按「测试数据」的回显方式(收到命令：xxx)跑一遍，规则也能触发
+void TestAutomation::storeExampleRunsWithTestData()
+{
+    AutomationStore store;
+    QVERIFY(store.load(AutomationStore::example(), nullptr, nullptr));
+
+    FlowRunner runner;
+    runner.setFlows(store.flows());
+    FakeDevice device(runner);
+    device.replies.insert("PING\r\n", {"收到命令：PING"});
+    device.replies.insert("VERSION\r\n", {"收到命令：VERSION"});
+
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Main", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("设备有回应"));
+    QVERIFY(log.contains("版本号对得上"));
+    QVERIFY(log.contains("全部完成"));
+
+    store.setRuleEnabled("AfterFiveSeconds", true);
+    RuleEngine rules;
+    rules.setRules(store.rules());
+    QCOMPARE(feed(rules, {"测试数据：已运行 4 秒", "测试数据：已运行 5 秒", "测试数据：已运行 6 秒"}),
+             (QList<int>{0, 1, 1}));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
