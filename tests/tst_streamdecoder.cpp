@@ -51,6 +51,7 @@ private slots:
     void textBetweenFrames();
     void textWithFrameAlignedLength();
     void fireWaterLines();
+    void carriageReturnLines();
     void channelInfoLine();
     void bytesSplitAcrossFeeds();
     void garbageIsSkipped();
@@ -150,6 +151,26 @@ void TestStreamDecoder::fireWaterLines()
     QCOMPARE(frames[1], (QList<float>{4.0f, 5.0f}));
     QCOMPARE(textSpy.size(), 1);
     QCOMPARE(textSpy[0][0].toString(), QStringLiteral("LDQ START"));
+}
+
+// 只用 \r 换行的设备，以及 \r\n 被拆成两批收到
+void TestStreamDecoder::carriageReturnLines()
+{
+    StreamDecoder decoder;
+    QSignalSpy textSpy(&decoder, &StreamDecoder::textReceived);
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+
+    decoder.feed(QByteArray("OK\rREADY\rdata:1,2\r"));
+    decoder.feed(QByteArray("HELLO\r"));          // \r 是这一批最后一个字节：不等下一批
+    decoder.feed(QByteArray("\nWORLD\r\nEND\n"));  // 开头的 \n 跟上一批的 \r 是一对，不多出空行
+
+    QStringList lines;
+    for (const QList<QVariant> &args : textSpy)
+        lines.append(args.at(0).toString());
+    QCOMPARE(lines, (QStringList{"OK", "READY", "HELLO", "WORLD", "END"}));
+    QCOMPARE(collectFrames(frameSpy), (QList<QList<float>>{{1, 2}}));
+    QCOMPARE(decoder.stats().lines, 5);  // 空行不算
+    QCOMPARE(decoder.stats().unknownBytes, 0);
 }
 
 void TestStreamDecoder::channelInfoLine()

@@ -62,6 +62,14 @@ Match TextLineParser::probe(QByteArrayView data) const
         const auto c = uchar(data[i]);
         if (c == '\n')
             return {Match::Weak, i + 1};
+        // 有的设备只用 \r 换行。\r 后面紧跟 \n 就连在一起算一个行尾；
+        // \r 正好是这一批的最后一个字节时不等下一批，直接当行尾：
+        // 只用 \r 的设备发完一行可能就停了，等下去这一行就一直出不来。
+        // 万一下一批开头是 \n，那就是一个空行，解码器会忽略
+        if (c == '\r') {
+            const bool crlf = i + 1 < data.size() && data[i + 1] == '\n';
+            return {Match::Weak, i + (crlf ? 2 : 1)};
+        }
         if (!isTextByte(c))
             return {};
     }

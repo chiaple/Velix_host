@@ -78,9 +78,11 @@ void StreamDecoder::feed(QByteArrayView bytes)
                 ++m_stats.frames;
                 break;
             case Message::Kind::Text:
-                ++m_stats.lines;
-                if (!message.text.isEmpty())
+                // 空行(比如 \r 和 \n 分成两批到时多出来的那个 \n)不显示，也不算一行
+                if (!message.text.isEmpty()) {
+                    ++m_stats.lines;
                     emit textReceived(message.text);
+                }
                 break;
             case Message::Kind::ChannelInfo:
                 emit channelInfoReceived(message.channels);
