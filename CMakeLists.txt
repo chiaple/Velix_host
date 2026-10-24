@@ -104,6 +104,8 @@ qt_add_executable(appVelixHost
     src/ui/consoletile.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
+    src/ui/gaugetile.h
+    src/ui/gaugetile.cpp
     src/ui/serialsettingsdialog.h
     src/ui/serialsettingsdialog.cpp
     src/ui/splashscreen.h

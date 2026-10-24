@@ -23,6 +23,7 @@
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
 #include "ui/consoletile.h"
+#include "ui/gaugetile.h"
 #include "ui/tilecanvas.h"
 #include "ui/timelinebar.h"
 #include "ui/valuetile.h"
@@ -42,6 +43,7 @@ const TileKind kTileKinds[] = {
     {"waveform", QT_TR_NOOP("波形")},
     {"button", QT_TR_NOOP("按钮")},
     {"value", QT_TR_NOOP("数值显示")},
+    {"gauge", QT_TR_NOOP("仪表")},
     {"console", QT_TR_NOOP("命令行")},
 };
 
@@ -305,6 +307,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ButtonTile(tr("按钮 %1").arg(number));
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
+    else if (type == QLatin1String("gauge"))
+        tile = new GaugeTile(tr("仪表 %1").arg(number), m_store);
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("命令行 %1").arg(number), m_console);
 

@@ -1,0 +1,32 @@
+#pragma once
+
+#include "ui/tile.h"
+
+class ChannelStore;
+class GaugeView;
+
+// 仪表控件：一段 270° 的圆弧，从最小值填到现在的值(颜色跟通道一样)，中间大字显示数值和单位。
+// 可以设一个警戒值：圆弧上超过警戒值的那段标成红色，数值超过时中间的字也变红。
+// 通道、量程(最小 / 最大)、警戒值、小数位数在 ⚙ 里设置，每秒刷新 20 次
+class GaugeTile : public Tile
+{
+    Q_OBJECT
+
+public:
+    GaugeTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
+
+    QString typeName() const override { return QStringLiteral("gauge"); }
+    QSize defaultGridSize() const override { return {6, 10}; }
+    QSize minimumGridSize() const override { return {4, 6}; }
+
+protected:
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
+    void openSettings() override;
+
+private:
+    void refresh();  // 把最新值交给表盘
+
+    ChannelStore *m_store;
+    GaugeView *m_view;
+};

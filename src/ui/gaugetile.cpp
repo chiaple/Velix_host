@@ -1,0 +1,272 @@
+#include "ui/gaugetile.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTimer>
+
+#include <cmath>
+
+#include "data/channelstore.h"
+#include "ui/plotstyle.h"
+
+namespace {
+
+// 表盘从左下(225°)顺时针转到右下(-45°)，一共 270°。Qt 的角度 0° 在 3 点钟方向、逆时针为正
+constexpr double kStartDeg = 225.0;
+constexpr double kSweepDeg = 270.0;
+
+const QColor kTrack(0x2f, 0x33, 0x38);   // 没填到的圆弧
+const QColor kTick(0x5a, 0x5f, 0x66);
+const QColor kText(0xe6, 0xe8, 0xeb);
+const QColor kDanger(0xe5, 0x48, 0x4d);  // 警戒区
+const QColor kAccent(0x3b, 0x82, 0xf6);  // 通道还没有颜色时用
+
+} // namespace
+
+// 表盘本身：只管画，数据由 GaugeTile 定时塞进来
+class GaugeView : public QWidget
+{
+public:
+    explicit GaugeView(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+    }
+
+    // 量程和警戒值(设置里改)
+    double minimum = -1.0;
+    double maximum = 1.0;
+    bool warnEnabled = false;
+    double warn = 0.8;
+    int decimals = 3;
+    int channel = 0;
+
+    // 现在显示的内容(每次刷新更新)
+    bool hasValue = false;
+    double value = 0.0;
+    QString name;
+    QString unit;
+    QColor color = kAccent;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+
+        // 正方形表盘放在正中间。圆弧下面缺一角(270°)，所以圆心往下挪一点，上下留白才均匀
+        const double side = qMin<double>(width(), height() * 1.12) - 12.0;
+        if (side < 40)
+            return;
+        const double radius = side / 2.0;
+        const QPointF center(width() / 2.0, height() / 2.0 + radius * 0.12);
+        const double ring = qMax(5.0, side * 0.06);  // 圆弧粗细
+        const double arcRadius = radius * 0.72;      // 圆弧缩进去一圈，外面放刻度和数字
+        const QRectF arcRect(center.x() - arcRadius, center.y() - arcRadius, 2 * arcRadius, 2 * arcRadius);
+        const bool showLabels = side >= 150;  // 太小了数字挤成一团，只画刻度
+
+        // 数值 → 角度(0 在起点，1 在终点)
+        const double span = maximum - minimum;
+        auto fraction = [&](double v) { return span > 0 ? qBound(0.0, (v - minimum) / span, 1.0) : 0.0; };
+        // Qt 画弧的角度单位是 1/16 度，顺时针画是负的
+        auto drawArc = [&](double from, double to, const QColor &c, double width) {
+            painter.setPen(QPen(c, width, Qt::SolidLine, Qt::FlatCap));
+            painter.drawArc(arcRect, int((kStartDeg - from * kSweepDeg) * 16), int(-(to - from) * kSweepDeg * 16));
+        };
+
+        // 1. 底下灰色的整圈，警戒区画成暗红
+        drawArc(0, 1, kTrack, ring);
+        const bool warnShown = warnEnabled && span > 0 && warn < maximum;
+        if (warnShown)
+            drawArc(fraction(warn), 1, QColor(kDanger.red(), kDanger.green(), kDanger.blue(), 90), ring);
+
+        // 2. 从最小值填到现在的值
+        const bool alarm = hasValue && warnEnabled && value >= warn;
+        if (hasValue) {
+            painter.setPen(QPen(alarm ? kDanger : color, ring, Qt::SolidLine, Qt::RoundCap));
+            const double f = fraction(value);
+            if (f > 0.001)
+                painter.drawArc(arcRect, int(kStartDeg * 16), int(-f * kSweepDeg * 16));
+        }
+
+        // 3. 刻度和数字：1、2、5 × 10ⁿ 这种好看的间隔，大概 5 格
+        if (span > 0) {
+            const double step = PlotStyle::niceStep(span, 5);
+            QFont font = painter.font();
+            font.setPixelSize(qMax(9, int(side * 0.05)));
+            painter.setFont(font);
+            // 刻度在圆弧外面一点，数字再往外
+            const double tickInner = arcRadius + ring / 2 + 3;
+            const double tickOuter = tickInner + ring * 0.6;
+            const double labelRadius = tickOuter + side * 0.07;
+            for (double v = std::ceil(minimum / step) * step; v <= maximum + step * 1e-6; v += step) {
+                const double angle = qDegreesToRadians(kStartDeg - fraction(v) * kSweepDeg);
+                const QPointF dir(std::cos(angle), -std::sin(angle));  // 屏幕的 y 轴朝下，所以 sin 取负
+                painter.setPen(QPen(warnShown && v >= warn ? kDanger : kTick, 1.5));
+                painter.drawLine(center + dir * tickInner, center + dir * tickOuter);
+                if (!showLabels)
+                    continue;
+                const QString label = QString::number(std::abs(v) < step * 1e-6 ? 0.0 : v, 'g', 4);
+                const QRectF box(center + dir * labelRadius - QPointF(30, 10), QSizeF(60, 20));
+                painter.drawText(box, Qt::AlignCenter, label);
+            }
+        }
+
+        // 4. 中间：数值(大字)、单位、通道名
+        QFont big = painter.font();
+        big.setPixelSize(qMax(12, int(side * 0.13)));
+        big.setBold(true);
+        painter.setFont(big);
+        painter.setPen(alarm ? kDanger : kText);
+        const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
+        painter.drawText(QRectF(center.x() - arcRadius, center.y() - side * 0.11, 2 * arcRadius, side * 0.16), Qt::AlignCenter, text);
+
+        QFont small = painter.font();
+        small.setPixelSize(qMax(9, int(side * 0.05)));
+        small.setBold(false);
+        painter.setFont(small);
+        painter.setPen(PlotStyle::kAxisText);
+        const QString caption = unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
+        painter.drawText(QRectF(center.x() - arcRadius, center.y() + side * 0.06, 2 * arcRadius, side * 0.08), Qt::AlignCenter, caption);
+    }
+};
+
+GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
+    : Tile(title, parent)
+    , m_store(store)
+    , m_view(new GaugeView(this))
+{
+    addSettingsButton();
+    setContent(m_view);
+
+    auto *timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &GaugeTile::refresh);
+    timer->start(50);  // 20 次 / 秒，指示变化看着顺，又不至于太费
+    refresh();
+}
+
+void GaugeTile::refresh()
+{
+    const int channel = m_view->channel;
+    if (channel < m_store->count() && !m_store->channel(channel).samples.isEmpty()) {
+        const ChannelStore::Channel &data = m_store->channel(channel);
+        m_view->hasValue = true;
+        m_view->value = data.samples.last();
+        m_view->name = data.name;
+        m_view->unit = data.unit;
+        if (data.color.isValid())
+            m_view->color = data.color;
+    } else {
+        m_view->hasValue = false;
+        m_view->name = channel < m_store->count() ? m_store->channel(channel).name : QStringLiteral("CH%1").arg(channel);
+        m_view->unit.clear();
+    }
+    m_view->update();
+}
+
+void GaugeTile::openSettings()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("仪表设置"));
+
+    auto *channelBox = new QComboBox(&dialog);
+    const int count = qMax(m_store->count(), m_view->channel + 1);
+    for (int i = 0; i < count; ++i) {
+        const QString name = i < m_store->count() ? m_store->channel(i).name : QStringLiteral("CH%1").arg(i);
+        channelBox->addItem(QStringLiteral("%1  (CH%2)").arg(name).arg(i), i);
+    }
+    channelBox->setCurrentIndex(m_view->channel);
+
+    // 数值输入框：范围放得很宽，小数 4 位够用
+    auto number = [&dialog](double value) {
+        auto *box = new QDoubleSpinBox(&dialog);
+        box->setRange(-1e9, 1e9);
+        box->setDecimals(4);
+        box->setValue(value);
+        return box;
+    };
+    auto *minimum = number(m_view->minimum);
+    auto *maximum = number(m_view->maximum);
+    auto *warn = number(m_view->warn);
+    auto *warnEnabled = new QCheckBox(tr("超过就标红"), &dialog);
+    warnEnabled->setChecked(m_view->warnEnabled);
+    warn->setEnabled(m_view->warnEnabled);
+    connect(warnEnabled, &QCheckBox::toggled, warn, &QWidget::setEnabled);
+    auto *warnRow = new QHBoxLayout;
+    warnRow->addWidget(warn, 1);
+    warnRow->addWidget(warnEnabled);
+
+    auto *decimals = new QSpinBox(&dialog);
+    decimals->setRange(0, 6);
+    decimals->setValue(m_view->decimals);
+
+    auto *error = new QLabel(&dialog);
+    error->setProperty("role", "hint");
+    error->setProperty("error", true);
+    error->hide();
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        if (maximum->value() <= minimum->value()) {  // 量程反了：不关窗口，说清楚
+            error->setText(tr("最大值要比最小值大"));
+            error->show();
+            return;
+        }
+        dialog.accept();
+    });
+
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("通道"), channelBox);
+    form->addRow(tr("最小值"), minimum);
+    form->addRow(tr("最大值"), maximum);
+    form->addRow(tr("警戒值"), warnRow);
+    form->addRow(tr("小数位数"), decimals);
+    form->addRow(error);
+    form->addRow(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const int channel = channelBox->currentData().toInt();
+    if (channel != m_view->channel && channel < m_store->count())
+        setTitle(m_store->channel(channel).name);  // 换了通道，标题跟着换成通道名
+    m_view->channel = channel;
+    m_view->minimum = minimum->value();
+    m_view->maximum = maximum->value();
+    m_view->warnEnabled = warnEnabled->isChecked();
+    m_view->warn = warn->value();
+    m_view->decimals = decimals->value();
+    refresh();
+}
+
+// 保存：{"channel": 0, "min": -1, "max": 1, "warnEnabled": true, "warn": 0.8, "decimals": 3}
+QJsonObject GaugeTile::saveSettings() const
+{
+    return {{"channel", m_view->channel},       {"min", m_view->minimum},  {"max", m_view->maximum},
+            {"warnEnabled", m_view->warnEnabled}, {"warn", m_view->warn}, {"decimals", m_view->decimals}};
+}
+
+void GaugeTile::loadSettings(const QJsonObject &settings)
+{
+    m_view->channel = qMax(0, settings.value("channel").toInt());
+    m_view->minimum = settings.value("min").toDouble(-1.0);
+    m_view->maximum = settings.value("max").toDouble(1.0);
+    if (m_view->maximum <= m_view->minimum)  // 手改坏了：恢复默认量程
+        m_view->maximum = m_view->minimum + 1.0;
+    m_view->warnEnabled = settings.value("warnEnabled").toBool(false);
+    m_view->warn = settings.value("warn").toDouble(0.8);
+    m_view->decimals = qBound(0, settings.value("decimals").toInt(3), 6);
+    refresh();
+}
