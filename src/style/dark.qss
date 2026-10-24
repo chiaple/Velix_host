@@ -103,6 +103,40 @@ QStatusBar[connected="true"] QPushButton {
     color: #ffffff;
 }
 
+/* ---------- 勾选框 ---------- */
+
+/* 默认的勾选框在深色底上几乎看不见：画成带边框的深色方框，勾上是蓝底白勾 */
+QCheckBox {
+    spacing: 6px;
+}
+
+QCheckBox::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1px solid #3a3f45;
+    border-radius: 4px;
+    background: #111214;
+}
+
+QCheckBox::indicator:hover {
+    border-color: #3b82f6;
+}
+
+QCheckBox::indicator:checked {
+    background: #3b82f6;
+    border-color: #3b82f6;
+    image: url(:/style/check.svg);
+}
+
+QCheckBox::indicator:disabled {
+    border-color: #2f3338;
+    background: #17181b;
+}
+
+QCheckBox:disabled {
+    color: #5a5f66;
+}
+
 /* ---------- 按钮 ---------- */
 
 QPushButton {

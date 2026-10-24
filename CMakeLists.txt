@@ -104,6 +104,8 @@ qt_add_executable(appVelixHost
     src/ui/consoletile.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
+    src/ui/serialsettingsdialog.h
+    src/ui/serialsettingsdialog.cpp
     src/ui/splashscreen.h
     src/ui/splashscreen.cpp
     src/ui/lineending.h
@@ -143,6 +145,7 @@ qt_add_resources(appVelixHost "theme"
         src/style/chevron-down.svg
         src/style/chevron-up.svg
         src/style/close.svg
+        src/style/check.svg
 )
 
 # 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
