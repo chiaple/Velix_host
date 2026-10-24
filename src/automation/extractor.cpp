@@ -91,6 +91,13 @@ std::optional<QString> extract(const Extract &rule, const QString &line)
         const qsizetype at = rule.keyword.isEmpty() ? -1 : line.indexOf(rule.keyword, 0, cs);
         if (at < 0)
             return std::nullopt;
+        if (rule.position >= 1) {
+            // 按位置原样取：关键字后面第 1 个字符就是第 1 位，空格、冒号都算
+            const QString after = line.mid(at + rule.keyword.size());
+            if (rule.position > after.size())
+                return std::nullopt;  // 关键字后面没这么多字符
+            return after.mid(rule.position - 1, rule.length);  // length 为 -1 时 mid 取到末尾
+        }
         QString rest = line.mid(at + rule.keyword.size()).trimmed();
         // 跳过分隔符：配置了就跳过配置的；没配置就跳过一个 : 或 =(中文冒号也算)
         if (!rule.delimiter.isEmpty()) {
@@ -154,11 +161,16 @@ bool Extract::fromJson(const QJsonObject &json, Extract &out, QString *error)
     rule.pattern = json.value("pattern").toString();
     rule.path = json.value("path").toString();
     rule.caseSensitive = json.value("caseSensitive").toBool(true);
+    rule.position = json.value("position").toInt(0);  // 没写的是老配置：自动跳过空格和冒号
 
     switch (rule.mode) {
     case Mode::AfterKeyword:
         if (rule.keyword.isEmpty())
             return fail(QObject::tr("\"关键字之后\"要填关键字 keyword"));
+        if (rule.position < 0)
+            return fail(QObject::tr("从第几位 position 不能是负数(从 1 数；0 表示自动跳过空格和冒号)"));
+        if (rule.position > 0 && (rule.length == 0 || rule.length < -1))
+            return fail(QObject::tr("取几位 length 要大于 0(取到行尾写 -1)"));
         break;
     case Mode::Split:
         if (rule.delimiter.isEmpty())
@@ -198,7 +210,10 @@ QJsonObject Extract::toJson() const
     switch (mode) {
     case Mode::AfterKeyword:
         json.insert("keyword", keyword);
-        if (!delimiter.isEmpty())
+        json.insert("position", position);
+        if (position > 0)
+            json.insert("length", length);
+        else if (!delimiter.isEmpty())
             json.insert("delimiter", delimiter);
         if (!caseSensitive)
             json.insert("caseSensitive", false);

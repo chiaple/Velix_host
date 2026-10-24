@@ -79,7 +79,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 | `mode` | 参数 | 例子：`INV Flash CRC :0xb76a` |
 |---|---|---|
-| `after_keyword` | `keyword`，可选 `delimiter`(默认 `:` 和 `=`) | keyword=`INV Flash CRC` → `0xb76a` |
+| `after_keyword` | `keyword`；`position`(关键字后第几位起，从 1 数，空格、冒号都算一位，原样数)、`length`(取几位，-1 到行尾)。`position` 为 0 或不写：老写法，跳过空格和一个 `:` / `=`(或 `delimiter`)取到行尾 | `INV Flash CRC    :0xb76a`，position=6、length=6 → `0xb76a` |
 | `split` | `delimiter`、`index` | delimiter=`:`、index=1 → `0xb76a` |
 | `fixed` | `offset`、`length` | offset=15、length=6 → `0xb76a` |
 | `regex` | `pattern`(取第 1 个括号) | `CRC\s*:\s*(0x[0-9a-f]+)` → `0xb76a` |

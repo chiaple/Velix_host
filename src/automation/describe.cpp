@@ -28,7 +28,11 @@ QString describeExtract(const Extract &extract)
     case Extract::Mode::WholeLine:
         return QObject::tr("整行");
     case Extract::Mode::AfterKeyword:
-        return extract.keyword;  // 「INV Flash CRC」本身就说明了取的是它后面的值
+        if (extract.position <= 0)
+            return extract.keyword;  // 「INV Flash CRC」本身就说明了取的是它后面的值
+        return extract.length < 0
+                   ? QObject::tr("%1 后第 %2 位起").arg(extract.keyword).arg(extract.position)
+                   : QObject::tr("%1 后第 %2 位起 %3 位").arg(extract.keyword).arg(extract.position).arg(extract.length);
     case Extract::Mode::Split:
         return QObject::tr("按「%1」切开第 %2 段").arg(extract.delimiter).arg(extract.index);
     case Extract::Mode::Fixed:

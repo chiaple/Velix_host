@@ -186,6 +186,32 @@ void TestAutomation::extractAfterKeyword()
 
     // 关键字后面什么都没有：取到了，只是空的("字段存在")
     QCOMPARE(extract(crc, "INV Flash CRC :"), QString(""));
+
+    // 按位置取：关键字后面原样数，空格、冒号都算一位(用户板子的输出，CRC 后面 4 个空格)
+    const QString board = "INV Flash CRC    :0xb76a";
+    const Extract byPosition = makeExtract(R"({"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 6, "length": 6})");
+    QCOMPARE(extract(byPosition, board), QString("0xb76a"));
+    QCOMPARE(extract(makeExtract(R"({"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 1, "length": 5})"), board),
+             QString("    :"));  // 不跳过
+    QCOMPARE(extract(makeExtract(R"({"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 8})"), board),
+             QString("b76a"));  // 不写 length：取到行尾
+    QCOMPARE(extract(makeExtract(R"({"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 20, "length": 2})"), board),
+             std::nullopt);  // 后面没这么多字符
+    QCOMPARE(extract(crc, board), QString("0xb76a"));  // 老配置没写 position：照旧跳过空格和冒号
+
+    // 存出来再读回去，位置还在；老配置存回去还是老写法
+    Extract copy;
+    QVERIFY(Extract::fromJson(byPosition.toJson(), copy, nullptr));
+    QCOMPARE(copy.position, 6);
+    QCOMPARE(copy.length, 6);
+    QVERIFY(Extract::fromJson(crc.toJson(), copy, nullptr));
+    QCOMPARE(copy.position, 0);
+    QCOMPARE(describeExtract(byPosition), QString("INV Flash CRC 后第 6 位起 6 位"));
+
+    QString error;
+    QVERIFY(!Extract::fromJson(QJsonDocument::fromJson(
+        R"({"mode": "after_keyword", "keyword": "A", "position": 2, "length": 0})").object(), copy, &error));
+    QVERIFY(error.contains("取几位"));
 }
 
 void TestAutomation::extractSplitFixedRegex()

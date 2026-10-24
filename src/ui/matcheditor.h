@@ -15,6 +15,7 @@ class QSpinBox;
 //
 //   取值方式 [关键字后面 ▾]
 //   关键字   [INV Flash CRC]
+//   从第几位 [6]   取几位 [6]     (关键字后面的空格、冒号都算一位，原样数)
 //   条件     [不等于 ▾]  [0x1234]  [按数值 ▾]
 //   试一下   [把设备发的一行粘贴到这里]
 //            取到 "0xb76a" → 满足
@@ -43,6 +44,7 @@ private:
     QFormLayout *m_form;
     QComboBox *m_mode;
     QLineEdit *m_keyword;
+    QSpinBox *m_position;  // 关键字后面第几位(从 1 数)
     QLineEdit *m_delimiter;
     QSpinBox *m_index;
     QSpinBox *m_offset;

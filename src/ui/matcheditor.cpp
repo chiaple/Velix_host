@@ -56,6 +56,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     , m_form(new QFormLayout(this))
     , m_mode(new QComboBox(this))
     , m_keyword(new QLineEdit(this))
+    , m_position(new QSpinBox(this))
     , m_delimiter(new QLineEdit(this))
     , m_index(new QSpinBox(this))
     , m_offset(new QSpinBox(this))
@@ -79,12 +80,18 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_mode->setToolTip(tr("从设备发来的一行里取出要判断的那部分"));
 
     m_keyword->setPlaceholderText(tr("比如 INV Flash CRC"));
-    m_keyword->setToolTip(tr("取关键字后面的内容，自动跳过空格和一个 : 或 =，有几个空格都没关系"));
+    m_keyword->setToolTip(tr("取关键字后面的内容"));
+    m_position->setRange(0, 9999);
+    m_position->setValue(1);
+    m_position->setSpecialValueText(tr("自动(跳过空格和 : =)"));  // 0：老配置的取法
+    m_position->setToolTip(tr("关键字后面第 1 个字符算第 1 位，空格、冒号都算，原样数。\n"
+                              "比如「INV Flash CRC    :0xb76a」：第 1~4 位是空格，第 5 位是冒号，第 6 位起是 0xb76a\n"
+                              "选到最小是「自动」：跳过空格和一个 : 或 =，取到行尾"));
     m_delimiter->setPlaceholderText(tr("比如 ,"));
     m_index->setRange(-99, 99);
     m_index->setToolTip(tr("从 0 数起；-1 是最后一段"));
     m_offset->setRange(0, 9999);
-    m_offset->setToolTip(tr("从 0 数起"));
+    m_offset->setToolTip(tr("从 0 数起：一行的第 1 个字符是第 0 个"));
     m_length->setRange(-1, 9999);
     m_length->setValue(-1);
     m_length->setSpecialValueText(tr("到行尾"));  // 值是 -1(最小值)时显示这几个字
@@ -118,10 +125,11 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_form->setContentsMargins(0, 0, 0, 0);
     m_form->addRow(tr("取值方式"), m_mode);
     m_form->addRow(tr("关键字"), m_keyword);
+    m_form->addRow(tr("从第几位"), m_position);
     m_form->addRow(tr("分隔符"), m_delimiter);
     m_form->addRow(tr("第几段"), m_index);
     m_form->addRow(tr("从第几个字符"), m_offset);
-    m_form->addRow(tr("取几个字符"), m_length);
+    m_form->addRow(tr("取几位"), m_length);
     m_form->addRow(tr("正则"), m_pattern);
     m_form->addRow(tr("字段路径"), m_path);
     m_form->addRow(tr("条件"), conditionRow);
@@ -133,7 +141,7 @@ MatchEditor::MatchEditor(QWidget *parent)
         connect(edit, &QLineEdit::textChanged, this, &MatchEditor::refresh);
     for (QComboBox *box : {m_mode, m_op, m_compare})
         connect(box, &QComboBox::currentIndexChanged, this, &MatchEditor::refresh);
-    for (QSpinBox *spin : {m_index, m_offset, m_length})
+    for (QSpinBox *spin : {m_index, m_offset, m_length, m_position})
         connect(spin, &QSpinBox::valueChanged, this, &MatchEditor::refresh);
 
     refresh();
@@ -146,6 +154,7 @@ void MatchEditor::setValue(const Extract &extract, const Condition &condition)
     const QJsonObject c = condition.toJson();
     m_mode->setCurrentIndex(qMax(0, m_mode->findData(e.value("mode").toString())));
     m_keyword->setText(extract.keyword);
+    m_position->setValue(extract.position);
     m_delimiter->setText(extract.delimiter);
     m_index->setValue(extract.index);
     m_offset->setValue(extract.offset);
@@ -166,6 +175,8 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
     QJsonObject e{{"mode", mode}};
     if (mode == QLatin1String("after_keyword")) {
         e.insert("keyword", m_keyword->text());
+        e.insert("position", m_position->value());
+        e.insert("length", m_length->value());
     } else if (mode == QLatin1String("split")) {
         e.insert("delimiter", m_delimiter->text());
         e.insert("index", m_index->value());
@@ -205,11 +216,14 @@ void MatchEditor::refresh()
 {
     // 只显示当前取值方式要填的项。setRowVisible：Qt 6.4 起有，整行(标签 + 输入框)一起藏
     const QString mode = m_mode->currentData().toString();
-    m_form->setRowVisible(m_keyword, mode == QLatin1String("after_keyword"));
+    const bool keyword = mode == QLatin1String("after_keyword");
+    m_form->setRowVisible(m_keyword, keyword);
+    m_form->setRowVisible(m_position, keyword);
     m_form->setRowVisible(m_delimiter, mode == QLatin1String("split"));
     m_form->setRowVisible(m_index, mode == QLatin1String("split"));
     m_form->setRowVisible(m_offset, mode == QLatin1String("fixed"));
-    m_form->setRowVisible(m_length, mode == QLatin1String("fixed"));
+    // 取几位：固定位置要填；关键字后面按位置取时要填，「自动」时取到行尾，不用填
+    m_form->setRowVisible(m_length, mode == QLatin1String("fixed") || (keyword && m_position->value() > 0));
     m_form->setRowVisible(m_pattern, mode == QLatin1String("regex"));
     m_form->setRowVisible(m_path, mode == QLatin1String("json"));
 

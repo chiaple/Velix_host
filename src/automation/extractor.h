@@ -15,7 +15,7 @@ struct Extract
 {
     enum class Mode {
         WholeLine,     // 整行
-        AfterKeyword,  // 关键字之后：跳过空格和分隔符(默认 : 或 =)，取到行尾
+        AfterKeyword,  // 关键字之后：从关键字后第 position 位起取 length 位(position 为 0 时是老写法：跳过空格和 : =，取到行尾)
         Split,         // 按分隔符切开，取第 index 段(负数从后往前数，-1 是最后一段)
         Fixed,         // 从第 offset 个字符起取 length 个(length 为 -1 取到行尾)
         Regex,         // 正则：有括号取第 1 个括号里的，没有括号取整个匹配
@@ -24,10 +24,15 @@ struct Extract
 
     Mode mode = Mode::WholeLine;
     QString keyword;    // AfterKeyword
-    QString delimiter;  // AfterKeyword(可空)、Split(必填)
+    QString delimiter;  // AfterKeyword(可空，只有 position 为 0 时用)、Split(必填)
     int index = 0;      // Split
-    int offset = 0;     // Fixed
-    int length = -1;    // Fixed
+    int offset = 0;     // Fixed，从 0 数
+    int length = -1;    // Fixed、AfterKeyword：取几个字符，-1 取到行尾
+    // AfterKeyword：从关键字后面第几位开始取，从 1 数，空格、冒号都算一位，不跳过。
+    //   "INV Flash CRC    :0xb76a" 关键字 INV Flash CRC，第 6 位起取 6 位 = "0xb76a"
+    // 0 是老写法：自动跳过空格和一个 : 或 =，取到行尾。配置文件里没写 position 的按 0 读，老配置意思不变；
+    // 新建的默认是 1(原样取，不跳过)
+    int position = 1;
     QString pattern;    // Regex
     QString path;       // Json
     bool caseSensitive = true;  // AfterKeyword 找关键字时分不分大小写
