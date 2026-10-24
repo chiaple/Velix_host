@@ -1,5 +1,6 @@
 #include "ui/splashscreen.h"
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLabel>
@@ -114,6 +115,10 @@ void SplashScreen::prepare()
     // 拍截图：WA_DontShowOnScreen 让窗口"显示"一下(布局、样式都算好)但不真的出现在屏幕上
     window->setAttribute(Qt::WA_DontShowOnScreen, true);
     window->show();
+    // 先把排着队的事都做完再拍：布局要等事件循环跑一下才算好，
+    // 主窗口还有用 singleShot(0) 推迟的事(恢复侧边栏宽度)，不等的话截图跟真窗口对不上
+    for (int i = 0; i < 3; ++i)
+        QCoreApplication::processEvents();
     const QPixmap shot = window->grab();
     QRect logoGlobal;
     if (auto *logo = window->findChild<QLabel *>(QStringLiteral("brandLogo")))
@@ -208,6 +213,16 @@ void SplashScreen::showTitleBar()
     window->show();
     window->activateWindow();
     raise();  // 动画层留在真窗口上面
+
+    // 真窗口(还是全透明的)再拍一张，换掉动画层上的截图：焦点框、系统摆窗口时的位置微调
+    // 这些只有真显示了才有，换成这张，动画层撤掉时跟真窗口一模一样，不会跳
+    QCoreApplication::processEvents();
+    const QPixmap shot = window->grab();
+    if (!shot.isNull()) {
+        m_snapshot = shot.toImage();
+        m_client = window->geometry().translated(-geometry().topLeft());
+        repaint();
+    }
     auto *fade = new QPropertyAnimation(window, "windowOpacity", this);
     fade->setStartValue(0.0);
     fade->setEndValue(1.0);
