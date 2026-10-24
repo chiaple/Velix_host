@@ -10,7 +10,7 @@
 
 namespace {
 
-constexpr int kExtraRows = 3;  // 拖动时画布底下多留几行空白，方便把控件往下拖
+constexpr int kExtraRows = 6;  // 拖动时画布底下多留几行空白，方便把控件往下拖
 
 const QColor kHint(0x5a, 0x5f, 0x66);
 const QColor kGridDot(0x2f, 0x33, 0x38);
@@ -22,7 +22,7 @@ const QColor kPreviewBlocked(0xe5, 0x48, 0x4d);
 TileCanvas::TileCanvas(QWidget *parent)
     : QWidget(parent)
 {
-    setMinimumWidth(kColumns * 24);
+    setMinimumWidth(kColumns * 12);
 }
 
 double TileCanvas::columnWidth() const

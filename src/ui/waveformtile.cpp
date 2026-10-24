@@ -100,7 +100,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
 
 QSize WaveformTile::minimumGridSize() const
 {
-    return m_spectrumButton->isChecked() ? QSize(3, 5) : QSize(3, 3);
+    return m_spectrumButton->isChecked() ? QSize(6, 10) : QSize(6, 6);
 }
 
 void WaveformTile::setSpectrumShown(bool shown)
@@ -111,7 +111,7 @@ void WaveformTile::setSpectrumShown(bool shown)
         const int spectrum = qRound(1000 * m_spectrumShare);
         m_splitter->setSizes({1000 - spectrum, spectrum});
     }
-    emit minimumGridSizeChanged();  // 打开频谱要 5 行高，太矮的话页面会把它往下拉高
+    emit minimumGridSizeChanged();  // 打开频谱要 10 行高，太矮的话页面会把它往下拉高
 }
 
 // 设置对话框：频谱的采样率和纵轴刻度

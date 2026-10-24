@@ -45,7 +45,8 @@ const TileKind kTileKinds[] = {
     {"console", QT_TR_NOOP("命令行")},
 };
 
-constexpr int kLayoutVersion = 1;
+// 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
+constexpr int kLayoutVersion = 2;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
@@ -369,11 +370,11 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 
 // 布局 JSON 的样子：
 // {
-//   "version": 1, "currentPage": 0, "windowFrames": 5000,
+//   "version": 2, "currentPage": 0, "windowFrames": 5000,   版本 1 的格子是现在的两倍大
 //   "pages": [
 //     {"name": "页面 1", "tiles": [
-//         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 12, "h": 6, "settings": {...}},
-//         {"type": "button", "title": "按钮 1", "x": 0, "y": 6, "w": 3, "h": 2, "settings": {...}}
+//         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 24, "h": 12, "settings": {...}},
+//         {"type": "button", "title": "按钮 1", "x": 0, "y": 12, "w": 6, "h": 4, "settings": {...}}
 //     ]}
 //   ],
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
@@ -408,6 +409,9 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         return;
     }
 
+    // 旧版本(1)的布局：格子是现在的两倍大，位置和大小都乘 2，摆出来跟原来一模一样
+    const int scale = layout.value("version").toInt(1) < 2 ? 2 : 1;
+
     removeAllPages();
     for (const QJsonValue &pageValue : pages) {
         const QJsonObject page = pageValue.toObject();
@@ -420,7 +424,8 @@ void Workspace::restoreLayout(const QJsonObject &layout)
             if (!tile)
                 continue;
             tile->loadJson(json);
-            currentCanvas()->addTile(tile, tile->gridRect());
+            const QRect cells = tile->gridRect();
+            currentCanvas()->addTile(tile, QRect(cells.topLeft() * scale, cells.size() * scale));
         }
     }
 

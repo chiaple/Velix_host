@@ -14,8 +14,8 @@ public:
     explicit ButtonTile(const QString &title, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("button"); }
-    QSize defaultGridSize() const override { return {3, 2}; }
-    QSize minimumGridSize() const override { return {2, 2}; }
+    QSize defaultGridSize() const override { return {6, 4}; }
+    QSize minimumGridSize() const override { return {3, 3}; }
 
 protected:
     QJsonObject saveSettings() const override;

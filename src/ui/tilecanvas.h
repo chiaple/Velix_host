@@ -16,8 +16,10 @@ class TileCanvas : public QWidget
     Q_OBJECT
 
 public:
-    static constexpr int kColumns = 12;
-    static constexpr int kRowHeight = 40;  // 一格的高度，像素
+    // 24 列、一格 15 像素高(间距 10)：跟以前 12 列、40 像素高相比，每格正好是原来的一半，
+    // 控件能停的位置细一倍。旧布局里的格子数乘 2 就是原来的大小(见 Workspace::restoreLayout)
+    static constexpr int kColumns = 24;
+    static constexpr int kRowHeight = 15;  // 一格的高度，像素
     static constexpr int kGap = 10;        // 格子之间的间距，像素
 
     explicit TileCanvas(QWidget *parent = nullptr);
