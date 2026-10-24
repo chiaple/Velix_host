@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 
 #include "comm/datasource.h"
+#include "comm/simulatedbootloader.h"
 
 class QTimer;
 
@@ -15,6 +16,9 @@ class QTimer;
 //   JustFloat 波形帧            每秒 kFrameRate 帧
 //   每秒一行文字                "测试数据：已运行 N 秒"
 //   发给它的命令                回一行 "收到命令：xxx"
+//
+// 发 f 给它，它就像板子的 Bootloader 一样进入升级模式：波形停下，每秒发一个 'C'，
+// 用 XMODEM / YMODEM 收文件，收完回一行文件名、大小、CRC32，再回到平时的样子。不接板子也能试传文件
 class SimulatedSource : public DataSource
 {
     Q_OBJECT
@@ -39,4 +43,6 @@ private:
     qint64 m_framesSent = 0;
     qint64 m_secondsReported = 0;
     QByteArray m_pending;         // 下一批跟波形一起发出去的文字(通道描述、命令回显)
+    SimulatedBootloader m_bootloader;
+    qint64 m_lastPollMs = 0;      // 升级模式下上次发 'C' 的时间
 };

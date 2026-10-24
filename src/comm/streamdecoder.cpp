@@ -25,6 +25,11 @@ void StreamDecoder::reset()
     m_textLine.reset();
 }
 
+void StreamDecoder::discardPending()
+{
+    m_buffer.clear();
+}
+
 QList<ProtocolParser *> StreamDecoder::activeParsers()
 {
     switch (m_mode) {

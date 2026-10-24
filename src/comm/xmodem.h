@@ -23,7 +23,7 @@ public:
     XmodemTransfer(Variant variant, int handshakeTimeoutMs, QObject *parent = nullptr);
 
     void start(const QByteArray &data, const QString &fileName) override;
-    void feed(QByteArrayView bytes) override;
+    qsizetype feed(QByteArrayView bytes) override;
     void cancel() override;
 
     // CRC16-CCITT(XMODEM 用的那种：多项式 0x1021，初值 0)

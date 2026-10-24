@@ -58,6 +58,7 @@ private slots:
     void channelCountChangeRelocks();
     void strayFrameKeepsChannelCount();
     void justFloatOnlyIgnoresText();
+    void discardPendingKeepsLock();
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
@@ -271,6 +272,27 @@ void TestStreamDecoder::strayFrameKeepsChannelCount()
         QCOMPARE(frame, values);
     QCOMPARE(decoder.lockedChannels(), 7);
     QVERIFY(decoder.stats().unknownBytes > 0);
+}
+
+// 传文件前：设备一直发的 "CCC" 没有换行，攒在缓冲区里。扔掉它，但锁定的通道数留着，
+// 传完以后波形帧接着正常解，不会因为重新识别把头几帧当成乱码文字
+void TestStreamDecoder::discardPendingKeepsLock()
+{
+    StreamDecoder decoder;
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    const QList<float> values = {1, 2, 3};
+    decoder.feed(justFloat(values) + justFloat(values) + justFloat(values));
+    QCOMPARE(decoder.lockedChannels(), 3);
+
+    decoder.feed("CCCC");
+    decoder.discardPending();
+    QCOMPARE(decoder.lockedChannels(), 3);
+
+    decoder.feed(QByteArray("done\r\n") + justFloat(values));
+    QCOMPARE(text.size(), 1);
+    QCOMPARE(text.first().at(0).toString(), QString("done"));  // 没跟 CCCC 粘在一起
+    QCOMPARE(collectFrames(frames).size(), 4);
 }
 
 void TestStreamDecoder::justFloatOnlyIgnoresText()

@@ -33,6 +33,8 @@ qt_add_library(velixcore STATIC
     src/comm/filetransfer.cpp
     src/comm/xmodem.h
     src/comm/xmodem.cpp
+    src/comm/simulatedbootloader.h
+    src/comm/simulatedbootloader.cpp
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp

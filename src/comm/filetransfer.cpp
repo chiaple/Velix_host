@@ -110,9 +110,11 @@ FileTransfer *FileTransfer::create(const TransferOptions &options, QObject *pare
     return nullptr;
 }
 
-void FileTransfer::feed(QByteArrayView bytes)
+qsizetype FileTransfer::feed(QByteArrayView bytes)
 {
-    Q_UNUSED(bytes)  // 原样发送不看接收方回什么
+    // 原样发送不看接收方回什么：一个都不用，设备这时打印的文字照常交给解码器、显示在命令行
+    Q_UNUSED(bytes)
+    return 0;
 }
 
 QString FileTransfer::resultText(Result result)

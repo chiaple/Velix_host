@@ -48,8 +48,9 @@ public:
 
     // 开始传。fileName 只有 YMODEM 用得到(第 0 块里告诉接收方文件名)
     virtual void start(const QByteArray &data, const QString &fileName) = 0;
-    // 接收方回的字节(ACK、NAK、'C'……)
-    virtual void feed(QByteArrayView bytes);
+    // 接收方回的字节(ACK、NAK、'C'……)。返回用掉了几个：传输在这一批中间结束时，
+    // 后面的字节(比如设备紧接着打印的"收到文件……")不属于传输，调用方要交回给解码器
+    virtual qsizetype feed(QByteArrayView bytes);
     // 取消：通知接收方(XMODEM 发两个 CAN)，按"已取消"结束
     virtual void cancel() = 0;
 

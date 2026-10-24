@@ -39,14 +39,16 @@ void XmodemTransfer::start(const QByteArray &data, const QString &fileName)
     armTimer(m_handshakeTimeoutMs);
 }
 
-void XmodemTransfer::feed(QByteArrayView bytes)
+qsizetype XmodemTransfer::feed(QByteArrayView bytes)
 {
-    // 一次可能来好几个字节(比如 ACK 和 'C' 一起到)，一个个处理
-    for (char byte : bytes) {
+    // 一次可能来好几个字节(比如 ACK 和 'C' 一起到)，一个个处理。
+    // 处理完某个字节传输就结束了(最后的 ACK)，后面的字节不归传输管，返回用掉的个数
+    for (qsizetype i = 0; i < bytes.size(); ++i) {
         if (!m_active)
-            return;
-        handleByte(byte);
+            return i;
+        handleByte(bytes[i]);
     }
+    return bytes.size();
 }
 
 void XmodemTransfer::handleByte(char byte)

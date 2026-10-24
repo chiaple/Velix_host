@@ -7,6 +7,7 @@
 #include <QTest>
 
 #include "comm/filetransfer.h"
+#include "comm/simulatedbootloader.h"
 #include "comm/xmodem.h"
 #include "data/filestore.h"
 
@@ -143,6 +144,9 @@ private slots:
     void rawChunks();
     void optionsJson();
     void fileStore();
+    void againstSimulatedBootloader_data();
+    void againstSimulatedBootloader();
+    void leftoverBytesAfterFinish();
 };
 
 void TestFileTransfer::checksums()
@@ -320,6 +324,61 @@ void TestFileTransfer::fileStore()
     QString error;
     QVERIFY(!copy.at(0).read(&data, &error));
     QVERIFY(error.contains("文件不在了"));
+}
+
+// 「测试数据」里的假 Bootloader 跟发送方对一遍：三种协议都要能收全，收到的 CRC32 跟原文件一样
+void TestFileTransfer::againstSimulatedBootloader_data()
+{
+    QTest::addColumn<int>("variant");
+    QTest::addColumn<int>("size");
+    QTest::newRow("xmodem") << int(XmodemTransfer::Variant::Xmodem) << 1000;
+    QTest::newRow("xmodem1k") << int(XmodemTransfer::Variant::Xmodem1K) << 5000;
+    QTest::newRow("ymodem") << int(XmodemTransfer::Variant::Ymodem) << 5000;
+    QTest::newRow("ymodem-256blocks") << int(XmodemTransfer::Variant::Ymodem) << 300 * 1024;  // 块号绕回 0
+}
+
+void TestFileTransfer::againstSimulatedBootloader()
+{
+    QFETCH(int, variant);
+    QFETCH(int, size);
+    XmodemTransfer transfer(XmodemTransfer::Variant(variant), 1000);
+    SimulatedBootloader bootloader;
+    bootloader.begin();
+
+    QByteArrayList outbox{bootloader.poll()};  // 开头的 'C'
+    QObject::connect(&transfer, &FileTransfer::sendRequested, [&](const QByteArray &bytes) {
+        outbox.append(bootloader.feed(bytes));
+    });
+    QSignalSpy finished(&transfer, &FileTransfer::finished);
+    QByteArray data = sampleData(size);
+    data.append(XmodemTransfer::PAD);  // 文件本身以 0x1A 结尾：YMODEM 按大小截，不能误删
+    if (variant == int(XmodemTransfer::Variant::Xmodem) || variant == int(XmodemTransfer::Variant::Xmodem1K))
+        data.chop(1);  // XMODEM 不带大小，接收方只能去掉末尾的 0x1A，这种文件本来就分不清
+    transfer.start(data, "fw.bin");
+    for (int guard = 0; transfer.isActive() && guard < 100000 && !outbox.isEmpty(); ++guard)
+        transfer.feed(outbox.takeFirst());
+
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(0).value<FileTransfer::Result>(), FileTransfer::Result::Success);
+    QVERIFY(!bootloader.isReceiving());
+    const QString report = bootloader.takeReport();
+    QVERIFY2(report.contains(QString("%1 字节").arg(data.size())), qPrintable(report));
+    QVERIFY2(report.contains(QString("%1").arg(FileEntry::crc32(data), 8, 16, QLatin1Char('0')).toUpper()), qPrintable(report));
+}
+
+// 设备把最后的 ACK 和"收到文件……"一起发过来：传输只用掉 ACK，后面的文字交回解码器
+void TestFileTransfer::leftoverBytesAfterFinish()
+{
+    XmodemTransfer transfer(XmodemTransfer::Variant::Xmodem, 1000);
+    transfer.start(sampleData(10), "a.bin");
+    QCOMPARE(transfer.feed("C"), qsizetype(1));     // 发出第 1 块
+    QCOMPARE(transfer.feed("\x06"), qsizetype(1));  // ACK，发出 EOT
+    QCOMPARE(transfer.feed("\x06OK\r\n"), qsizetype(1));  // ACK 结束，后面 4 个字节不归它
+    QVERIFY(!transfer.isActive());
+
+    RawTransfer raw(256, 0);
+    raw.start(sampleData(10), "a.bin");
+    QCOMPARE(raw.feed("hello"), qsizetype(0));  // 原样发送不看回复，设备的文字照常显示
 }
 
 QTEST_GUILESS_MAIN(TestFileTransfer)

@@ -43,6 +43,9 @@ public:
 
     // 重新连接时调用：清掉缓冲区里的半截数据和 JustFloat 锁定的通道数
     void reset();
+    // 只扔掉缓冲区里的半截数据，锁定的通道数留着。
+    // 传文件前用：设备一直发的 "CCC" 没有换行，攒在缓冲区里，不扔掉会跟传完后的第一行粘在一起
+    void discardPending();
 
     void feed(QByteArrayView bytes);
 

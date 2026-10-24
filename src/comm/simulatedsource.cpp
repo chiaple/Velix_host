@@ -77,6 +77,11 @@ qint64 SimulatedSource::write(const QByteArray &data)
     if (!isOpen())
         return -1;
 
+    if (m_bootloader.isReceiving()) {  // 升级模式：字节交给假 Bootloader，它的回复下一批发出去
+        m_pending += m_bootloader.feed(data);
+        return data.size();
+    }
+
     const QString text = QString::fromUtf8(data).trimmed();
     // QChar::ReplacementCharacter 是 "�"：fromUtf8 碰到不是 UTF-8 的字节就换成它
     const bool printable = std::all_of(text.cbegin(), text.cend(), [](QChar c) {
@@ -86,6 +91,13 @@ qint64 SimulatedSource::write(const QByteArray &data)
         m_pending += tr("收到命令：%1\r\n").arg(text).toUtf8();
     else
         m_pending += tr("收到命令(十六进制)：%1\r\n").arg(QString::fromLatin1(data.toHex(' ').toUpper())).toUtf8();
+
+    if (text.compare(QLatin1String("f"), Qt::CaseInsensitive) == 0) {
+        m_pending += tr("进入升级模式，等待 XMODEM / YMODEM 文件(10 秒没收到就退出)\r\n").toUtf8();
+        m_bootloader.begin();
+        m_lastPollMs = m_clock.elapsed();
+        m_pending += m_bootloader.poll();  // 马上发第一个 'C'
+    }
     return data.size();
 }
 
@@ -102,6 +114,26 @@ void SimulatedSource::generate()
 
     // std::exchange：把 m_pending 的内容拿出来，同时把它清空
     QByteArray bytes = std::exchange(m_pending, QByteArray());
+
+    // 升级模式：只发 Bootloader 的回复和每秒一个 'C'，不发波形和文字(真板子这时也只顾着收文件)
+    if (m_bootloader.isReceiving()) {
+        if (m_clock.elapsed() - m_lastPollMs >= 1000) {
+            m_lastPollMs = m_clock.elapsed();
+            bytes += m_bootloader.poll();
+        }
+    }
+    const QString report = m_bootloader.takeReport();
+    if (!report.isEmpty()) {
+        bytes += (report + QStringLiteral("\r\n")).toUtf8();
+        // 回到平时：升级期间没发的波形不补，从现在接着发
+        m_framesSent = due;
+        m_secondsReported = m_clock.elapsed() / 1000;
+    }
+    if (m_bootloader.isReceiving()) {
+        if (!bytes.isEmpty())
+            emit bytesReceived(bytes);
+        return;
+    }
 
     for (; m_framesSent < due; ++m_framesSent) {
         const double t = double(m_framesSent) / kFrameRate;  // 这一帧的时间，秒
