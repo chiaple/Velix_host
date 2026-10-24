@@ -1,0 +1,47 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QString>
+
+#include <optional>
+
+// 自动化流程引擎(见 docs/automation-design.md)。src/automation/ 下的东西都放在这个命名空间里
+namespace Automation {
+
+// 字段提取：从设备回的一行文字里取出要判断的那部分。
+// 比如 "INV Flash CRC :0xb76a"，按"关键字 INV Flash CRC 之后"取出 "0xb76a"。
+// 怎么取由用户配置，代码里不写死任何设备的字段名
+struct Extract
+{
+    enum class Mode {
+        WholeLine,     // 整行
+        AfterKeyword,  // 关键字之后：跳过空格和分隔符(默认 : 或 =)，取到行尾
+        Split,         // 按分隔符切开，取第 index 段(负数从后往前数，-1 是最后一段)
+        Fixed,         // 从第 offset 个字符起取 length 个(length 为 -1 取到行尾)
+        Regex,         // 正则：有括号取第 1 个括号里的，没有括号取整个匹配
+        Json,          // 这一行是 JSON：按路径取，比如 "inv.crc"、"list.0"
+    };
+
+    Mode mode = Mode::WholeLine;
+    QString keyword;    // AfterKeyword
+    QString delimiter;  // AfterKeyword(可空)、Split(必填)
+    int index = 0;      // Split
+    int offset = 0;     // Fixed
+    int length = -1;    // Fixed
+    QString pattern;    // Regex
+    QString path;       // Json
+    bool caseSensitive = true;  // AfterKeyword 找关键字时分不分大小写
+
+    // 从配置读。写错了(模式不认识、必填项没填、正则写错)返回 false，error 里写原因
+    static bool fromJson(const QJsonObject &json, Extract &out, QString *error);
+    QJsonObject toJson() const;
+};
+
+// 按规则从 line 里取值。取不到(关键字不在这一行、段数不够……)返回空的 optional，
+// 后面的条件判断里就是"字段不存在"。
+//
+// std::optional<QString>(C++17)：要么装着一个 QString，要么什么都没有。
+// 比返回空字符串表达得清楚："取到了一个空值"和"根本没取到"是两回事
+std::optional<QString> extract(const Extract &rule, const QString &line);
+
+} // namespace Automation

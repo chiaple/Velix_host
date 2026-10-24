@@ -42,6 +42,10 @@ qt_add_library(velixcore STATIC
     src/data/commandstore.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
+    src/automation/extractor.h
+    src/automation/extractor.cpp
+    src/automation/condition.h
+    src/automation/condition.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
@@ -138,9 +142,13 @@ install(TARGETS appVelixHost
 )
 
 # ---------- 单元测试 ----------
-# 构建后在构建目录里运行 ctest，或者直接运行 tst_streamdecoder
+# 构建后在构建目录里运行 ctest，或者直接运行 tst_streamdecoder / tst_automation
 enable_testing()
 
 qt_add_executable(tst_streamdecoder tests/tst_streamdecoder.cpp)
 target_link_libraries(tst_streamdecoder PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_streamdecoder COMMAND tst_streamdecoder)
+
+qt_add_executable(tst_automation tests/tst_automation.cpp)
+target_link_libraries(tst_automation PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_automation COMMAND tst_automation)
