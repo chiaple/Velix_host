@@ -62,6 +62,8 @@ signals:
     void sendRequested(const QByteArray &data);
     void progress(qint64 done, qint64 total);
     void logMessage(const QString &text);
+    // 收到了接收方的握手(比如 'C')。传输期间收到的字节不经过解码器，命令行靠它显示 ← C
+    void received(const QString &shown);
     void finished(FileTransfer::Result result, const QString &message);
 
 protected:

@@ -324,10 +324,12 @@ void MainWindow::connectDataFlow()
         }
     });
     // 流程发命令：直接写给设备，不走下面手动发送那一套(那是给人点的)。日志里已经写了「发送：xxx」
-    connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data) {
+    connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data, const QString &shown) {
         m_console->flushPending();  // 先把攒着的流程日志(包括「发送：xxx」)显示出来，再发，顺序跟实际一致
-        if (DataSource *source = activeSource())
+        if (DataSource *source = activeSource()) {
             source->write(data);
+            m_console->appendSent(shown);  // 跟手动发送一样记一行 →，发往设备的东西都看得到
+        }
     });
     connect(m_runner, &Automation::FlowRunner::logMessage, m_console, &ConsolePanel::appendAutomation);
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
@@ -624,6 +626,7 @@ bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, 
             current->write(bytes);
     });
     connect(m_transfer, &FileTransfer::logMessage, m_console, &ConsolePanel::appendInfo);
+    connect(m_transfer, &FileTransfer::received, m_console, &ConsolePanel::appendReceived);
     connect(m_transfer, &FileTransfer::progress, this, [this](qint64 done, qint64 total) {
         m_transferProgress->setValue(total > 0 ? int(done * 1000 / total) : 1000);
         m_transferText->setText(tr("%1  %2 / %3").arg(m_transferLabel, QLocale().formattedDataSize(done),

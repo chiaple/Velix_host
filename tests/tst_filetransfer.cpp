@@ -161,6 +161,7 @@ void TestFileTransfer::xmodemCrc()
     XmodemTransfer transfer(XmodemTransfer::Variant::Xmodem, 1000);
     FakeReceiver receiver;
     QSignalSpy progress(&transfer, &FileTransfer::progress);
+    QSignalSpy handshake(&transfer, &FileTransfer::received);
     const QByteArray data = sampleData(300);
     QCOMPARE(run(transfer, receiver, data), FileTransfer::Result::Success);
 
@@ -169,6 +170,8 @@ void TestFileTransfer::xmodemCrc()
     QCOMPARE(receiver.file.left(300), data);
     QCOMPARE(receiver.file.mid(300), QByteArray(84, XmodemTransfer::PAD));
     QCOMPARE(receiver.eots, 1);
+    QCOMPARE(handshake.size(), 1);  // 收到的握手 'C' 报出来，命令行显示成 ← C
+    QCOMPARE(handshake.first().at(0).toString(), QString("C"));
     QCOMPARE(progress.last().at(0).toLongLong(), 300);
 }
 

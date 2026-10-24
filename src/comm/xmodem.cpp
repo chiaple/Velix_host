@@ -70,6 +70,8 @@ void XmodemTransfer::handleByte(char byte)
     case State::WaitStart:
         if (byte == CRC_REQUEST || (byte == NAK && m_variant == Variant::Xmodem)) {
             m_useCrc = byte == CRC_REQUEST;
+            // 握手的 'C' 交给了传输协议，不会经过解码器，在这里报一下，命令行照样显示成 ← C
+            emit received(m_useCrc ? QStringLiteral("C") : QStringLiteral("NAK"));
             if (!m_useCrc)
                 emit logMessage(tr("接收方要累加和校验"));
             if (m_variant == Variant::Ymodem)
