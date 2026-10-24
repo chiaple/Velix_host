@@ -22,6 +22,7 @@
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
+#include "ui/consoletile.h"
 #include "ui/tilecanvas.h"
 #include "ui/timelinebar.h"
 #include "ui/valuetile.h"
@@ -41,6 +42,7 @@ const TileKind kTileKinds[] = {
     {"waveform", QT_TR_NOOP("波形")},
     {"button", QT_TR_NOOP("按钮")},
     {"value", QT_TR_NOOP("数值显示")},
+    {"console", QT_TR_NOOP("命令行")},
 };
 
 constexpr int kLayoutVersion = 1;
@@ -214,6 +216,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ButtonTile(tr("按钮 %1").arg(number));
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
+    else if (type == QLatin1String("console") && m_console)
+        tile = new ConsoleTile(tr("命令行 %1").arg(number), m_console);
 
     if (!tile)
         return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)

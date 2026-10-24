@@ -9,6 +9,7 @@ class QComboBox;
 class QPoint;
 class QTabWidget;
 class ChannelStore;
+class ConsolePanel;
 class FrameRateMeter;
 class Tile;
 class TileCanvas;
@@ -37,6 +38,9 @@ public:
     void restoreLayout(const QJsonObject &layout);
     void resetToDefault();  // 一个页面，放一个显示全部通道的波形图
 
+    // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
+    void setConsole(ConsolePanel *console) { m_console = console; }
+
 signals:
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
 
@@ -53,6 +57,7 @@ private:
     void syncWindowBox();
 
     ChannelStore *m_store;
+    ConsolePanel *m_console = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabWidget *m_pages;

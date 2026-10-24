@@ -60,7 +60,12 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
     auto *clearButton = new QPushButton(tr("清空"), this);
     clearButton->setToolTip(tr("清空收发记录"));
-    connect(clearButton, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
+    connect(clearButton, &QPushButton::clicked, this, [this] {
+        if (m_source)
+            m_source->clearLog();  // 镜子：清侧边栏那份，它再通知所有镜子
+        else
+            clearLog();
+    });
 
     // 「文件」：点开是文件区里的文件，选一个就按它设好的方式(YMODEM、XMODEM……)发出去
     auto *fileButton = new QPushButton(tr("文件"), this);
@@ -99,6 +104,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     commandButton->setMenu(commandMenu);
 
     auto *settingsButton = new QToolButton(this);
+    m_settingsButton = settingsButton;
     settingsButton->setText(QStringLiteral("⚙"));
     settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
     connect(settingsButton, &QToolButton::clicked, this, &ConsolePanel::openSettings);
@@ -129,9 +135,7 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
 {
     if (m_lineOpen) {
         // 接在最后一行后面。QTextCursor：文档里的"光标"，移到末尾插入文字，跟在编辑器里打字一样
-        QTextCursor cursor(m_log->document());
-        cursor.movePosition(QTextCursor::End);
-        cursor.insertText(text);
+        appendToLastLine(text);
     } else if (!text.isEmpty() || !lineEnded) {
         // 设备的输出马上显示，不排队
         writeLine(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), QStringLiteral("←"),
@@ -280,8 +284,64 @@ void ConsolePanel::writeLine(const QString &time, const QString &marker, const Q
     m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
     // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
     // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
-    m_log->appendHtml(QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;"
-                                     "<span style=\"color:%2\">%3</span>&nbsp;"
-                                     "<span style=\"white-space:pre-wrap\">%4</span>")
-                          .arg(time, markerColor, marker, text.toHtmlEscaped()));
+    const QString html = QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;"
+                                        "<span style=\"color:%2\">%3</span>&nbsp;"
+                                        "<span style=\"white-space:pre-wrap\">%4</span>")
+                             .arg(time, markerColor, marker, text.toHtmlEscaped());
+    m_log->appendHtml(html);
+    emit lineWritten(html);
+}
+
+void ConsolePanel::appendToLastLine(const QString &text)
+{
+    // 接在最后一行后面。QTextCursor：文档里的"光标"，移到末尾插入文字，跟在编辑器里打字一样
+    QTextCursor cursor(m_log->document());
+    cursor.movePosition(QTextCursor::End);
+    cursor.insertText(text);
+    emit textAppended(text);
+}
+
+void ConsolePanel::clearLog()
+{
+    m_log->clear();
+    emit logCleared();
+}
+
+QByteArray ConsolePanel::lineEnding() const
+{
+    return m_lineEnding->currentData().toByteArray();
+}
+
+void ConsolePanel::setLineEnding(const QByteArray &ending)
+{
+    const int index = m_lineEnding->findData(ending);
+    if (index >= 0)
+        m_lineEnding->setCurrentIndex(index);
+}
+
+void ConsolePanel::followConsole(ConsolePanel *source)
+{
+    m_source = source;
+    m_files = source->m_files;
+    m_commands = source->m_commands;
+    m_settingsButton->hide();
+
+    // 先把侧边栏已有的记录照抄过来，以后它写一行这边也写一行
+    m_log->document()->setHtml(source->m_log->document()->toHtml());
+    m_log->moveCursor(QTextCursor::End);
+    // 镜子里不再加工(不攒、不加时间)，照着显示就行。这里的 lambda 写的是镜子自己的 m_log，
+    // 不能调 appendToLastLine / clearLog，那两个还会再发信号
+    connect(source, &ConsolePanel::lineWritten, this, [this](const QString &html) { m_log->appendHtml(html); });
+    connect(source, &ConsolePanel::textAppended, this, [this](const QString &text) {
+        QTextCursor cursor(m_log->document());
+        cursor.movePosition(QTextCursor::End);
+        cursor.insertText(text);
+    });
+    connect(source, &ConsolePanel::logCleared, m_log, &QPlainTextEdit::clear);
+
+    // 镜子上的发送、发文件、发指令：信号直接连信号，等于侧边栏那个发出来的，主窗口那边的连线不用改
+    connect(this, &ConsolePanel::sendRequested, source, &ConsolePanel::sendRequested);
+    connect(this, &ConsolePanel::sendFileRequested, source, &ConsolePanel::sendFileRequested);
+    connect(this, &ConsolePanel::sendCommandRequested, source, &ConsolePanel::sendCommandRequested);
+    connect(this, &ConsolePanel::addFileRequested, source, &ConsolePanel::addFileRequested);
 }

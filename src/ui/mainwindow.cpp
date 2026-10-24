@@ -36,6 +36,7 @@
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
 #include "ui/sidebar.h"
@@ -170,6 +171,7 @@ void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
+    m_workspace->setConsole(m_console);  // 工作台的「命令行」控件跟侧边栏的命令行显示同一份记录
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
@@ -294,7 +296,13 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
     connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
-    connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, &SideBar::noteReceived);  // 看不见时记未读
+    // 命令行看不见时记未读。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记
+    connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, [this](const QString &line) {
+        const QList<ConsoleTile *> tiles = m_workspace->findChildren<ConsoleTile *>();
+        const bool seen = std::any_of(tiles.cbegin(), tiles.cend(), [](const ConsoleTile *tile) { return tile->isVisible(); });
+        if (!seen)
+            m_sidebar->noteReceived(line);
+    });
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));

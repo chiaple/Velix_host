@@ -18,6 +18,10 @@ class FileStore;
 // 等设备停了 quietMs(默认 150 ms)再一起显示，不插在设备那段输出的中间。时间戳还是实际发生的时间。
 // 上位机要发东西时(手动发送、流程发送)先把攒着的显示出来，保证"发送"排在设备的回复前面
 //
+// 工作台上的「命令行」控件(ConsoleTile)里也是一个 ConsolePanel，调用 followConsole 变成"镜子"：
+// 显示跟侧边栏这个一模一样的内容，在它上面发的东西交给侧边栏这个发出去，清空也是两边一起清。
+// 记录只有侧边栏这一份(攒提示、时间戳都在这里做)，镜子只照着显示
+//
 // 「⚙」按钮打开命令行设置，两个时间都能改(不同设备打印快慢不一样)，存进布局文件：
 //   quietMs      上面说的"设备停了多久算打完"，0 = 不攒，提示马上显示
 //   idleFlushMs  没换行的文字停了多久先显示(StreamDecoder 用的)，0 = 一直等换行。
@@ -49,6 +53,15 @@ public:
     QJsonObject saveSettings() const;
     void loadSettings(const QJsonObject &json);
 
+    // 变成 source 的镜子(见上面的说明)。镜子没有 ⚙：设置只在侧边栏那个上改
+    void followConsole(ConsolePanel *source);
+
+    // 行尾下拉框选的是哪个(工作台的命令行控件存进布局用)
+    QByteArray lineEnding() const;
+    void setLineEnding(const QByteArray &ending);
+
+    void clearLog();  // 清空记录(镜子也跟着清)
+
     // 「文件」按钮的菜单列出文件区里的文件
     void setFileStore(const FileStore *files) { m_files = files; }
     // 「指令」按钮的菜单列出指令台里的指令
@@ -61,9 +74,15 @@ signals:
     void addFileRequested();                       // 菜单里点了「添加文件…」
     void idleFlushMsChanged(int ms);
 
+    // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
+    void lineWritten(const QString &html);
+    void textAppended(const QString &text);
+    void logCleared();
+
 private:
     void send();
     void openSettings();  // 「⚙」：两个时间的设置窗口
+    void appendToLastLine(const QString &text);
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
     void appendLine(const QString &marker, const QString &markerColor, const QString &text);
     void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text);
@@ -74,6 +93,8 @@ private:
     bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
     const FileStore *m_files = nullptr;
     const CommandStore *m_commands = nullptr;
+    QWidget *m_settingsButton = nullptr;
+    ConsolePanel *m_source = nullptr;  // 是镜子的话，照着哪个显示
 
     // 攒着还没显示的一行
     struct PendingLine
