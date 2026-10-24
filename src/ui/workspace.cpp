@@ -169,6 +169,7 @@ void Workspace::addPage(const QString &name)
     const QString pageName = name.isEmpty() ? tr("页面 %1").arg(m_nextPageNumber) : name;
     ++m_nextPageNumber;
     m_pages->setCurrentIndex(m_pages->addTab(scroll, pageName));
+    updateCloseButtons();
 }
 
 TileCanvas *Workspace::canvasAt(int index) const
@@ -195,10 +196,24 @@ void Workspace::closePage(int index)
 
     QWidget *page = m_pages->widget(index);
     m_pages->removeTab(index);
+    updateCloseButtons();
     page->deleteLater();
 
     if (m_pages->count() == 0)
         addPage();  // 至少留一个页面
+}
+
+// 至少要留一个页面：只剩一页时把它的 ✕ 藏起来，不然点了只会关掉再新建一页，看着像删不掉
+void Workspace::updateCloseButtons()
+{
+    const bool closable = m_pages->count() > 1;
+    for (int i = 0; i < m_pages->count(); ++i) {
+        // ✕ 在标签哪一边看系统风格(macOS 默认在左边)，两边都看一下
+        for (QTabBar::ButtonPosition side : {QTabBar::LeftSide, QTabBar::RightSide}) {
+            if (QWidget *button = m_pages->tabBar()->tabButton(i, side))
+                button->setVisible(closable);
+        }
+    }
 }
 
 void Workspace::renamePage(int index)

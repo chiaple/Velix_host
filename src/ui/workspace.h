@@ -53,6 +53,7 @@ private:
     void fillPage(TileCanvas *canvas, const QString &type);  // 空页面上的快捷按钮：放一个占满页面的控件
     void removeAllPages();
     void closePage(int index);
+    void updateCloseButtons();  // 只剩一页时藏起 ✕
     void renamePage(int index);
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
     void syncWindowBox();
