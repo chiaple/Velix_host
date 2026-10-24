@@ -20,6 +20,8 @@ qt_add_library(velixcore STATIC
     src/comm/datasource.h
     src/comm/serialsource.h
     src/comm/serialsource.cpp
+    src/comm/serialoptions.h
+    src/comm/serialoptions.cpp
     src/comm/simulatedsource.h
     src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
@@ -197,3 +199,7 @@ add_test(NAME tst_automation COMMAND tst_automation)
 qt_add_executable(tst_filetransfer tests/tst_filetransfer.cpp)
 target_link_libraries(tst_filetransfer PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_filetransfer COMMAND tst_filetransfer)
+
+qt_add_executable(tst_serialoptions tests/tst_serialoptions.cpp)
+target_link_libraries(tst_serialoptions PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_serialoptions COMMAND tst_serialoptions)

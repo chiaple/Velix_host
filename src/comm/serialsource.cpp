@@ -9,17 +9,18 @@ SerialSource::SerialSource(QObject *parent)
     connect(m_port, &QSerialPort::errorOccurred, this, &SerialSource::onError);
 }
 
-bool SerialSource::open(const QString &portName, qint32 baudRate)
+bool SerialSource::open(const QString &portName, qint32 baudRate, const SerialOptions &options)
 {
     close();
 
-    // 8N1、无流控，绝大多数单片机串口的默认配置
+    // 默认 8N1、无流控，绝大多数单片机串口都是这样；要别的在「串口设置」里改
+    m_options = options;
     m_port->setPortName(portName);
     m_port->setBaudRate(baudRate);
-    m_port->setDataBits(QSerialPort::Data8);
-    m_port->setParity(QSerialPort::NoParity);
-    m_port->setStopBits(QSerialPort::OneStop);
-    m_port->setFlowControl(QSerialPort::NoFlowControl);
+    m_port->setDataBits(options.dataBits);
+    m_port->setParity(options.parity);
+    m_port->setStopBits(options.stopBits);
+    m_port->setFlowControl(options.flowControl);
 
     if (!m_port->open(QIODevice::ReadWrite)) {
         emit errorOccurred(tr("打开 %1 失败：%2").arg(portName, m_port->errorString()));
@@ -28,6 +29,38 @@ bool SerialSource::open(const QString &portName, qint32 baudRate)
 
     emit opened();
     return true;
+}
+
+bool SerialSource::setOptions(const SerialOptions &options)
+{
+    m_options = options;
+    if (!m_port->isOpen())
+        return true;
+    // QSerialPort 打开着也能改，当场生效
+    return m_port->setDataBits(options.dataBits) && m_port->setParity(options.parity)
+           && m_port->setStopBits(options.stopBits) && m_port->setFlowControl(options.flowControl);
+}
+
+bool SerialSource::setDtr(bool on)
+{
+    return m_port->isOpen() && m_port->setDataTerminalReady(on);
+}
+
+bool SerialSource::setRts(bool on)
+{
+    if (!m_port->isOpen() || m_port->flowControl() == QSerialPort::HardwareControl)
+        return false;
+    return m_port->setRequestToSend(on);
+}
+
+bool SerialSource::dtr() const
+{
+    return m_port->isOpen() && m_port->isDataTerminalReady();
+}
+
+bool SerialSource::rts() const
+{
+    return m_port->isOpen() && m_port->isRequestToSend();
 }
 
 void SerialSource::close()
@@ -51,7 +84,7 @@ qint64 SerialSource::write(const QByteArray &data)
 
 QString SerialSource::description() const
 {
-    return QStringLiteral("%1 @ %2").arg(m_port->portName()).arg(m_port->baudRate());
+    return QStringLiteral("%1 @ %2 %3").arg(m_port->portName()).arg(m_port->baudRate()).arg(m_options.summary());
 }
 
 void SerialSource::onReadyRead()

@@ -173,6 +173,7 @@ src/
 ├── comm/                   通信和协议解析(不含界面代码)
 │   ├── datasource.h          数据源接口：串口、TCP、CAN……都实现它
 │   ├── serialsource.*        串口数据源
+│   ├── serialoptions.*       串口参数：数据位、校验、停止位、流控，说明文字("8N1")和存取
 │   ├── simulatedsource.*     测试数据源：自己生成演示数据
 │   ├── simulatedbootloader.* 测试数据里假装的 Bootloader：用 XMODEM / YMODEM 收文件
 │   ├── filetransfer.*        文件传输基类、传输方式设置、原样发送
