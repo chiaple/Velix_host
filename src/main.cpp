@@ -2,6 +2,7 @@
 #include <QIcon>
 
 #include "ui/mainwindow.h"
+#include "ui/splashscreen.h"
 #include "ui/theme.h"
 
 int main(int argc, char *argv[])
@@ -14,8 +15,11 @@ int main(int argc, char *argv[])
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 
+    // 主窗口先建好(读设置、布局都在这时候)，但先不显示：
+    // 启动画面放完 logo 的淡入淡出，再让主窗口淡入
     MainWindow window;
-    window.show();
+    auto *splash = new SplashScreen;  // 放完会自己删掉
+    splash->play(&window);
 
     // 进入事件循环，直到最后一个窗口关闭才返回
     return QApplication::exec();

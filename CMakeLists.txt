@@ -102,6 +102,8 @@ qt_add_executable(appVelixHost
     src/ui/consoletile.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
+    src/ui/splashscreen.h
+    src/ui/splashscreen.cpp
     src/ui/lineending.h
     src/ui/lineending.cpp
     src/ui/workspace.h
@@ -141,12 +143,13 @@ qt_add_resources(appVelixHost "theme"
         src/style/close.svg
 )
 
-# 窗口里用的图标(窗口标题栏、工具栏左上角的标志)，代码里用 ":/icon/app-icon.png" 这样的路径读取
+# 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
 qt_add_resources(appVelixHost "icon"
     PREFIX "/"
     BASE assets
     FILES
         assets/icon/app-icon.png
+        assets/icon/source.png
 )
 
 # 应用程序图标(Dock、Finder、任务栏)，由操作系统读取，不走 Qt 的资源系统，
