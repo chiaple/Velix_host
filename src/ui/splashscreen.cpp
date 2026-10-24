@@ -15,10 +15,10 @@
 namespace {
 
 constexpr int kLogoSize = 280;       // 大 logo 的直径(逻辑像素)
-constexpr int kFadeInMs = 400;       // 1. 圆 logo 淡入
-constexpr int kHoldMs = 500;         // 2. 停多久
-constexpr int kMorphMs = 750;        // 3. 缩小、飞到左上角、界面展开
-constexpr int kTitleFadeMs = 250;    // 4. 标题栏淡入
+constexpr int kFadeInMs = 650;       // 1. 圆 logo 淡入
+constexpr int kHoldMs = 800;         // 2. 停多久
+constexpr int kMorphMs = 1200;       // 3. 缩小、飞到左上角、界面展开
+constexpr int kTitleFadeMs = 400;    // 4. 标题栏淡入
 
 // 一段 0 → 1 的动画，每一帧把当前值交给 apply。
 // QVariantAnimation：按时间算出中间值，自己不改任何属性，值怎么用由 valueChanged 决定。
