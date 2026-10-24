@@ -416,6 +416,14 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
         echoed = echoed || args.at(0).toString() == QStringLiteral("收到命令：PING");
     QVERIFY(echoed);
 
+    // 不是文字的命令按十六进制回显
+    source.write(QByteArray("\xAA\x55\x01", 3));
+    QTest::qWait(60);
+    echoed = false;
+    for (const QList<QVariant> &args : textSpy)
+        echoed = echoed || args.at(0).toString() == QStringLiteral("收到命令(十六进制)：AA 55 01");
+    QVERIFY(echoed);
+
     source.close();
     QVERIFY(!source.isOpen());
 }

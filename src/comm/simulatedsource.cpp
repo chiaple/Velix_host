@@ -3,6 +3,7 @@
 #include <QRandomGenerator>
 #include <QTimer>
 
+#include <algorithm>
 #include <cmath>
 #include <iterator>
 #include <utility>
@@ -66,13 +67,22 @@ bool SimulatedSource::isOpen() const
     return m_timer->isActive();
 }
 
-// 假装是设备：收到什么命令就回一行，下一批数据里发出去
+// 假装是设备：收到什么命令就回一行，下一批数据里发出去。
+// 收到的不是文字(比如十六进制指令 AA 55 01)就按十六进制回，免得回一串乱码
 qint64 SimulatedSource::write(const QByteArray &data)
 {
     if (!isOpen())
         return -1;
 
-    m_pending += tr("收到命令：%1\r\n").arg(QString::fromUtf8(data).trimmed()).toUtf8();
+    const QString text = QString::fromUtf8(data).trimmed();
+    // QChar::ReplacementCharacter 是 "�"：fromUtf8 碰到不是 UTF-8 的字节就换成它
+    const bool printable = std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+        return c.isPrint() && c != QChar::ReplacementCharacter;
+    });
+    if (printable)
+        m_pending += tr("收到命令：%1\r\n").arg(text).toUtf8();
+    else
+        m_pending += tr("收到命令(十六进制)：%1\r\n").arg(QString::fromLatin1(data.toHex(' ').toUpper())).toUtf8();
     return data.size();
 }
 
