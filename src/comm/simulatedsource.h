@@ -17,7 +17,7 @@ class QTimer;
 //   每秒一行文字                "测试数据：已运行 N 秒"
 //   发给它的命令                回一行 "收到命令：xxx"
 //
-// 发 f 给它，它就像板子的 Bootloader 一样进入升级模式：波形停下，每秒发一个 'C'，
+// 发 f 或 e 给它，它就像板子的 Bootloader 一样进入升级模式：波形停下，每秒发一个 'C'，
 // 用 XMODEM / YMODEM 收文件，收完回一行文件名、大小、CRC32，再回到平时的样子。不接板子也能试传文件
 class SimulatedSource : public DataSource
 {

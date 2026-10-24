@@ -92,7 +92,8 @@ qint64 SimulatedSource::write(const QByteArray &data)
     else
         m_pending += tr("收到命令(十六进制)：%1\r\n").arg(QString::fromLatin1(data.toHex(' ').toUpper())).toUtf8();
 
-    if (text.compare(QLatin1String("f"), Qt::CaseInsensitive) == 0) {
+    // f(Flash 升级)、e(EEPROM 升级)都进升级模式，跟用户的板子菜单一样
+    if (text.compare(QLatin1String("f"), Qt::CaseInsensitive) == 0 || text.compare(QLatin1String("e"), Qt::CaseInsensitive) == 0) {
         m_pending += tr("进入升级模式，等待 XMODEM / YMODEM 文件(10 秒没收到就退出)\r\n").toUtf8();
         m_bootloader.begin();
         m_lastPollMs = m_clock.elapsed();
