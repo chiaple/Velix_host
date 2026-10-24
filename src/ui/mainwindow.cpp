@@ -109,6 +109,7 @@ void MainWindow::setupToolBar()
     // 左上角：应用图标 + VELIX 字样。
     // pixmap 按屏幕像素密度取图(Retina 屏是 2 倍)，缩小后不会糊
     auto *logo = new QLabel(bar);
+    logo->setObjectName(QStringLiteral("brandLogo"));  // 启动动画按名字找它：圆 logo 最后飞到这里
     logo->setPixmap(QIcon(QStringLiteral(":/icon/app-icon.png"))
                         .pixmap(QSize(28, 28), devicePixelRatioF()));
 
