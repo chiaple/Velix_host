@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include "automation/automationstore.h"
+#include "automation/describe.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
 #include "automation/flow.h"
@@ -161,6 +162,7 @@ private slots:
     void storeLoadAndSave();
     void storeKeepsUnreadableConfig();
     void storeExampleRunsWithTestData();
+    void describeSteps();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -810,6 +812,45 @@ void TestAutomation::storeExampleRunsWithTestData()
     rules.setRules(store.rules());
     QCOMPARE(feed(rules, {"测试数据：已运行 4 秒", "测试数据：已运行 5 秒", "测试数据：已运行 6 秒"}),
              (QList<int>{0, 1, 1}));
+}
+
+
+// 流程编辑界面的步骤卡片靠它显示每一步是什么，说法要看得懂
+void TestAutomation::describeSteps()
+{
+    const QList<Flow> flows = makeFlows(R"([{"id": "A", "steps": [
+        {"type": "send", "data": "f", "lineEnding": ""},
+        {"type": "send", "data": "STOP"},
+        {"type": "send", "data": "AA 55", "format": "hex"},
+        {"type": "send", "command": "gone"},
+        {"type": "wait", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+         "condition": {"op": "!=", "expected": "0x1234"}, "timeoutMs": 500, "retries": 2, "resend": true},
+        {"type": "wait", "match": "OK", "onTimeout": "continue"},
+        {"type": "delay", "ms": 200},
+        {"type": "return", "result": "fail", "message": "CRC 不对"},
+        {"type": "call", "flow": "A", "onFail": "continue"}]}])");
+    const std::vector<Step> &steps = flows.first().steps;
+    QCOMPARE(describeStep(steps[0], nullptr), QString("f"));
+    QCOMPARE(describeStep(steps[1], nullptr), QString("STOP  \\r\\n"));
+    QCOMPARE(describeStep(steps[2], nullptr), QString("HEX AA 55"));
+    QCOMPARE(describeStep(steps[3], nullptr), QString("指令「gone」(指令台里没有)"));
+    QCOMPARE(describeStep(steps[4], nullptr), QString("INV Flash CRC != \"0x1234\" · 500 ms · 重发重试 2 次"));
+    QCOMPARE(describeStep(steps[5], nullptr), QString("整行 包含 \"OK\" · 1000 ms · 超时也继续"));
+    QCOMPARE(describeStep(steps[6], nullptr), QString("200 ms"));
+    QCOMPARE(describeStep(steps[7], nullptr), QString("失败：CRC 不对"));
+    QCOMPARE(describeStep(steps[8], nullptr), QString("「A」· 失败也继续"));
+    QCOMPARE(stepTypeTitle(Step::Type::If), QString("判断"));
+
+    // 指令台里有这条指令：显示指令名
+    CommandStore commands;
+    Command stop;
+    stop.name = "停止";
+    stop.content = "STOP";
+    commands.add(stop);
+    Step send;
+    send.type = Step::Type::Send;
+    send.command = commands.at(0).id;
+    QCOMPARE(describeStep(send, &commands), QString("指令「停止」"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

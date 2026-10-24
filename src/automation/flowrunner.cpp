@@ -4,42 +4,11 @@
 
 #include <utility>
 
+#include "automation/describe.h"
 #include "automation/flowvalidator.h"
 #include "data/commandstore.h"
 
 namespace Automation {
-
-namespace {
-
-// 日志里描述"在等什么 / 在判断什么"，比如「INV Flash CRC != 0x1234」「包含 "C"」
-QString checkText(const Extract &extract, const Condition &condition)
-{
-    QString subject;
-    switch (extract.mode) {
-    case Extract::Mode::AfterKeyword: subject = extract.keyword; break;
-    case Extract::Mode::Json: subject = extract.path; break;
-    case Extract::Mode::WholeLine: subject = QObject::tr("整行"); break;
-    default: subject = QObject::tr("提取值"); break;
-    }
-
-    const QString expected = QStringLiteral("\"%1\"").arg(condition.expected);
-    switch (condition.op) {
-    case Condition::Op::Equal: return subject + QStringLiteral(" == ") + expected;
-    case Condition::Op::NotEqual: return subject + QStringLiteral(" != ") + expected;
-    case Condition::Op::Contains: return subject + QObject::tr(" 包含 ") + expected;
-    case Condition::Op::NotContains: return subject + QObject::tr(" 不包含 ") + expected;
-    case Condition::Op::Greater: return subject + QStringLiteral(" > ") + expected;
-    case Condition::Op::Less: return subject + QStringLiteral(" < ") + expected;
-    case Condition::Op::GreaterEqual: return subject + QStringLiteral(" >= ") + expected;
-    case Condition::Op::LessEqual: return subject + QStringLiteral(" <= ") + expected;
-    case Condition::Op::Exists: return subject + QObject::tr(" 存在");
-    case Condition::Op::NotExists: return subject + QObject::tr(" 不存在");
-    case Condition::Op::Regex: return subject + QObject::tr(" 匹配 ") + expected;
-    }
-    return subject;
-}
-
-} // namespace
 
 FlowRunner::FlowRunner(QObject *parent)
     : QObject(parent)
@@ -191,7 +160,7 @@ void FlowRunner::execute(const Step &step)
         return;
     case Step::Type::If: {
         const Evaluation result = evaluate(step.condition, extract(step.extract, m_lastLine));
-        emit logMessage(tr("判断 %1：%2").arg(checkText(step.extract, step.condition),
+        emit logMessage(tr("判断 %1：%2").arg(describeCheck(step.extract, step.condition),
                                                result.matched ? tr("满足") : tr("不满足")));
         const std::vector<Step> &branch = result.matched ? step.thenSteps : step.elseSteps;
         m_stack.last().blocks.append(Block{&branch, 0});
@@ -225,11 +194,11 @@ void FlowRunner::startWaitAttempt()
     const Step &step = *m_waitStep;
     const int attempts = step.retries + 1;
     emit logMessage(attempts > 1 ? tr("等待 %1(%2 ms，第 %3/%4 次)")
-                                       .arg(checkText(step.extract, step.condition))
+                                       .arg(describeCheck(step.extract, step.condition))
                                        .arg(step.timeoutMs)
                                        .arg(m_attempt)
                                        .arg(attempts)
-                                 : tr("等待 %1(%2 ms)").arg(checkText(step.extract, step.condition)).arg(step.timeoutMs));
+                                 : tr("等待 %1(%2 ms)").arg(describeCheck(step.extract, step.condition)).arg(step.timeoutMs));
     m_waiting = Waiting::Line;
     m_timer->start(step.timeoutMs);
 }
@@ -264,7 +233,7 @@ void FlowRunner::onTimer()
         return;
 
     const Step &step = *m_waitStep;
-    const QString what = checkText(step.extract, step.condition);
+    const QString what = describeCheck(step.extract, step.condition);
     if (m_attempt <= step.retries) {  // 还有重试次数
         ++m_attempt;
         emit logMessage(tr("没等到 %1，重试").arg(what));

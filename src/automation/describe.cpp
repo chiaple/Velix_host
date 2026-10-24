@@ -1,0 +1,105 @@
+#include "automation/describe.h"
+
+#include <QObject>
+
+#include "data/commandstore.h"
+
+namespace Automation {
+
+QString stepTypeTitle(Step::Type type)
+{
+    switch (type) {
+    case Step::Type::Send: return QObject::tr("发送");
+    case Step::Type::Wait: return QObject::tr("等待");
+    case Step::Type::Delay: return QObject::tr("延时");
+    case Step::Type::If: return QObject::tr("判断");
+    case Step::Type::Log: return QObject::tr("日志");
+    case Step::Type::Return: return QObject::tr("返回");
+    case Step::Type::Call: return QObject::tr("调用");
+    }
+    return QString();
+}
+
+QString describeExtract(const Extract &extract)
+{
+    switch (extract.mode) {
+    case Extract::Mode::WholeLine:
+        return QObject::tr("整行");
+    case Extract::Mode::AfterKeyword:
+        return extract.keyword;  // 「INV Flash CRC」本身就说明了取的是它后面的值
+    case Extract::Mode::Split:
+        return QObject::tr("按「%1」切开第 %2 段").arg(extract.delimiter).arg(extract.index);
+    case Extract::Mode::Fixed:
+        return extract.length < 0 ? QObject::tr("第 %1 个字符起到行尾").arg(extract.offset)
+                                  : QObject::tr("第 %1 个字符起 %2 个").arg(extract.offset).arg(extract.length);
+    case Extract::Mode::Regex:
+        return QObject::tr("正则 %1").arg(extract.pattern);
+    case Extract::Mode::Json:
+        return extract.path;
+    }
+    return QString();
+}
+
+QString describeCheck(const Extract &extract, const Condition &condition)
+{
+    const QString subject = describeExtract(extract);
+    const QString expected = QStringLiteral("\"%1\"").arg(condition.expected);
+    switch (condition.op) {
+    case Condition::Op::Equal: return subject + QStringLiteral(" == ") + expected;
+    case Condition::Op::NotEqual: return subject + QStringLiteral(" != ") + expected;
+    case Condition::Op::Contains: return subject + QObject::tr(" 包含 ") + expected;
+    case Condition::Op::NotContains: return subject + QObject::tr(" 不包含 ") + expected;
+    case Condition::Op::Greater: return subject + QStringLiteral(" > ") + expected;
+    case Condition::Op::Less: return subject + QStringLiteral(" < ") + expected;
+    case Condition::Op::GreaterEqual: return subject + QStringLiteral(" >= ") + expected;
+    case Condition::Op::LessEqual: return subject + QStringLiteral(" <= ") + expected;
+    case Condition::Op::Exists: return subject + QObject::tr(" 存在");
+    case Condition::Op::NotExists: return subject + QObject::tr(" 不存在");
+    case Condition::Op::Regex: return subject + QObject::tr(" 匹配 ") + expected;
+    }
+    return subject;
+}
+
+QString describeStep(const Step &step, const CommandStore *commands)
+{
+    switch (step.type) {
+    case Step::Type::Send: {
+        if (!step.command.isEmpty()) {
+            const int index = commands ? commands->indexOf(step.command) : -1;
+            return index >= 0 ? QObject::tr("指令「%1」").arg(commands->at(index).name)
+                              : QObject::tr("指令「%1」(指令台里没有)").arg(step.command);
+        }
+        const Command &command = step.inlineCommand;
+        if (command.format == Command::Format::Hex)
+            return QObject::tr("HEX %1").arg(command.content);
+        // 文字后面标出行尾，"f" 和 "f\r\n" 对设备来说不一样
+        QString ending = QString::fromLatin1(command.lineEnding);
+        ending.replace(QLatin1Char('\r'), QStringLiteral("\\r")).replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+        return ending.isEmpty() ? command.content : QStringLiteral("%1  %2").arg(command.content, ending);
+    }
+    case Step::Type::Wait: {
+        QStringList parts = {describeCheck(step.extract, step.condition), QObject::tr("%1 ms").arg(step.timeoutMs)};
+        if (step.retries > 0)
+            parts.append(step.resendOnRetry ? QObject::tr("重发重试 %1 次").arg(step.retries)
+                                            : QObject::tr("重试 %1 次").arg(step.retries));
+        if (step.continueOnTimeout)
+            parts.append(QObject::tr("超时也继续"));
+        return parts.join(QStringLiteral(" · "));
+    }
+    case Step::Type::Delay:
+        return QObject::tr("%1 ms").arg(step.ms);
+    case Step::Type::If:
+        return describeCheck(step.extract, step.condition);
+    case Step::Type::Log:
+        return step.message;
+    case Step::Type::Return: {
+        const QString result = step.success ? QObject::tr("成功") : QObject::tr("失败");
+        return step.message.isEmpty() ? result : QStringLiteral("%1：%2").arg(result, step.message);
+    }
+    case Step::Type::Call:
+        return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(step.flow) : QObject::tr("「%1」").arg(step.flow);
+    }
+    return QString();
+}
+
+} // namespace Automation
