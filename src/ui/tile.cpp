@@ -3,7 +3,6 @@
 #include <QContextMenuEvent>
 #include <QEnterEvent>
 #include <QEvent>
-#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
@@ -45,34 +44,23 @@ Tile::Tile(const QString &title, QWidget *parent)
     : QFrame(parent)
     , m_title(new QLabel(title, this))
     , m_close(new QToolButton(this))
-    , m_header(new QHBoxLayout)
     , m_layout(new QVBoxLayout(this))
     , m_grip(new ResizeGrip(this))
 {
     setProperty("role", "tile");  // 外观在 dark.qss 里按 role 定义
-    m_title->setProperty("role", "tileTitle");
-    m_title->setCursor(Qt::OpenHandCursor);  // 提示：按住标题可以拖动
+    m_title->setProperty("role", "tileTitle");  // 半透明底色的小标签，压在内容上也看得清
+    m_title->setCursor(Qt::OpenHandCursor);     // 提示：按住名字可以拖动
     m_title->setToolTip(tr("按住拖动，双击改名，右键看更多操作"));
-    m_title->installEventFilter(this);       // 双击标题改名，见 eventFilter
+    m_title->installEventFilter(this);          // 双击名字改名，见 eventFilter
 
     m_close->setObjectName(QStringLiteral("closeButton"));
     m_close->setText(QStringLiteral("✕"));
     m_close->setToolTip(tr("关闭"));
-    // 藏起来时也占着位置：不然 ✕ 一出一没，标题栏高度跟着变，内容会上下跳
-    QSizePolicy keep = m_close->sizePolicy();
-    keep.setRetainSizeWhenHidden(true);
-    m_close->setSizePolicy(keep);
     // 只发信号，删不删由页面决定：控件不应该自己删自己
     connect(m_close, &QToolButton::clicked, this, [this] { emit closeRequested(this); });
 
-    m_header->setSpacing(2);
-    m_header->addWidget(m_title);
-    m_header->addStretch();
-    m_header->addWidget(m_close);
-
-    m_layout->setContentsMargins(8, 2, 8, 8);
-    m_layout->setSpacing(2);
-    m_layout->addLayout(m_header);
+    // 布局里只有内容。名字、✕、把手都不在布局里，自己摆位置盖在内容上，所以不占一点高度
+    m_layout->setContentsMargins(8, 8, 8, 8);
 
     setChromeVisible(false);
 }
@@ -85,11 +73,39 @@ QString Tile::title() const
 void Tile::setTitle(const QString &title)
 {
     m_title->setText(title);
+    placeOverlays();
+    titleSizeChanged(m_title->size());
+}
+
+QSize Tile::titleSize() const
+{
+    return m_title->sizeHint();
 }
 
 bool Tile::isInHeader(const QPoint &pos) const
 {
-    return m_header->geometry().contains(pos);
+    return m_title->isVisible() && m_title->geometry().contains(pos);
+}
+
+QPoint Tile::titlePosition(const QSize &) const
+{
+    return {12, 12};  // 内容的左上角往里一点
+}
+
+void Tile::placeOverlays()
+{
+    // 名字常不常驻是子类的虚函数决定的。构造函数里调虚函数只会调到基类版本，
+    // 所以显示 / 隐藏放在这里：子类构造时调 setContent 会走到这，那时已经是子类的版本了
+    m_title->setVisible(m_hovered || isTitleAlwaysShown());
+    m_title->adjustSize();  // 标签不在布局里，没人帮它算大小，要自己按文字(和 qss 里的内边距)调一下
+    m_title->move(titlePosition(m_title->size()));
+    m_close->adjustSize();
+    m_close->move(width() - m_close->width() - 4, 4);
+    m_grip->move(width() - kGripSize - 2, height() - kGripSize - 2);
+    // raise：叠在同一个父控件里的子控件，后 raise 的在最上面，跟画图时后画的盖住先画的一样
+    m_title->raise();
+    m_close->raise();
+    m_grip->raise();
 }
 
 void Tile::enableSettings()
@@ -100,7 +116,7 @@ void Tile::enableSettings()
 void Tile::setContent(QWidget *content)
 {
     m_layout->addWidget(content, 1);
-    m_grip->raise();  // 把手要盖在内容上面
+    placeOverlays();  // 名字、✕、把手要盖在内容上面
 }
 
 QJsonObject Tile::toJson() const
@@ -125,12 +141,11 @@ void Tile::loadJson(const QJsonObject &json)
     loadSettings(json.value("settings").toObject());
 }
 
-// 控件大小变了，把手跟着挪到右下角
+// 控件大小变了：✕ 跟着挪到右上角，把手挪到右下角，名字按子类说的位置重新摆
 void Tile::resizeEvent(QResizeEvent *event)
 {
     QFrame::resizeEvent(event);
-    m_grip->move(width() - kGripSize - 2, height() - kGripSize - 2);
-    m_grip->raise();
+    placeOverlays();
 }
 
 // 右键菜单。contextMenuEvent 是"有人在这里点了右键"时 Qt 调用的虚函数：
@@ -154,8 +169,10 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
 
 void Tile::setChromeVisible(bool visible)
 {
+    m_hovered = visible;
     m_close->setVisible(visible);
     m_grip->setVisible(visible);
+    placeOverlays();
 }
 
 // 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了

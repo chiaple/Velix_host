@@ -369,10 +369,15 @@ QFrame[role="tile"] {
     border-radius: 8px;
 }
 
+/* 控件名字：浮在内容角上的小标签，半透明底色，压在曲线、日志上也看得清 */
 QLabel[role="tileTitle"] {
     color: #e6e8eb;
     font-weight: 600;
-    padding-left: 2px;
+    font-size: 12px;
+    background: rgba(20, 21, 24, 0.82);
+    border: 1px solid #2a2d32;
+    border-radius: 4px;
+    padding: 1px 6px;
 }
 
 /* 控件标题栏里的小按钮：平时透明，鼠标放上去才显出底色 */

@@ -18,6 +18,9 @@ public:
     QSize minimumGridSize() const override { return {3, 3}; }
 
 protected:
+    bool isTitleAlwaysShown() const override { return false; }  // 按钮上本来就写着字，名字移上来才出现
+
+protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

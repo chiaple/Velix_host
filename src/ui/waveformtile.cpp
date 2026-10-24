@@ -17,6 +17,7 @@
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
+#include "ui/plotstyle.h"
 #include "ui/spectrumview.h"
 #include "ui/waveformview.h"
 
@@ -91,6 +92,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
 
     enableSettings();
     setContent(m_splitter);
+    titleSizeChanged(titleSize());  // 基类构造时调不到这个子类版本，这里补一次
 }
 
 QSize WaveformTile::minimumGridSize() const
@@ -233,6 +235,17 @@ void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
+}
+
+QPoint WaveformTile::titlePosition(const QSize &) const
+{
+    // 内容区从 (8, 8) 开始，波形图在内容区最上面；绘图区再往里缩进坐标轴留白。跟「纵轴手动」提示对齐
+    return {8 + PlotStyle::kMarginLeft + 6, 8 + PlotStyle::kMarginTop + 6};
+}
+
+void WaveformTile::titleSizeChanged(const QSize &size)
+{
+    m_view->setTitleReserve(size.width() + 6);
 }
 
 // enterEvent / leaveEvent：鼠标进出这个控件时 Qt 自动调用的虚函数，有点像 EXTI 的上升沿 / 下降沿中断。

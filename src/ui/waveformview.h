@@ -45,6 +45,8 @@ public:
 
     // 右上角的"帧率 · 点数 · 通道数"：平时不画，鼠标移到控件上时由控件打开(跟标题栏的按钮一样，用的时候才出来)
     void setInfoVisible(bool visible);
+    // 控件名字标签浮在绘图区左上角，占了多宽：左上角的「已暂停」「纵轴手动」从它右边接着画
+    void setTitleReserve(int width);
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -86,6 +88,7 @@ private:
     double m_dragLastX = 0.0;  // 左右拖时，上次已经换算成帧数的位置
 
     bool m_infoVisible = false;
+    int m_titleReserve = 0;
 
     QElapsedTimer m_fpsClock;
     int m_paintsThisSecond = 0;

@@ -5,14 +5,14 @@
 #include <QRect>
 #include <QSize>
 
-class QHBoxLayout;
 class QLabel;
 class QMenu;
 class QToolButton;
 class QVBoxLayout;
 
-// 工作台里的一块控件：上面一行窄标题栏(名字常驻，✕ 鼠标移上来才出现)，下面是内容，右下角是缩放把手(也是移上来才出现)。
-// 控件自己的操作(波形的通道、频域，各种设置)都放在右键菜单里，标题栏不再挤一排按钮。
+// 工作台里的一块控件：内容占满整块，没有单独的标题栏。
+// 名字是一块小标签，浮在内容的一个角上(在哪个角由子类决定)，按住它拖动、双击改名；
+// ✕ 和右下角的缩放把手鼠标移上来才出现。控件自己的操作(波形的通道、频域，各种设置)都在右键菜单里。
 // 波形、按钮、数值显示都继承它，以后的滑条、仪表盘也一样。
 // 页面(TileCanvas)只认 Tile，不关心具体是哪一种：用虚函数问它类型名、默认尺寸、怎么存取设置
 class Tile : public QFrame
@@ -36,7 +36,7 @@ public:
     QRect gridRect() const { return m_gridRect; }
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
 
-    // 鼠标位置(控件自己的坐标)是不是在标题栏上：页面靠它判断"按住这里可以拖动"
+    // 鼠标位置(控件自己的坐标)是不是在名字标签上：页面靠它判断"按住这里可以拖动"
     bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
 
@@ -54,6 +54,15 @@ protected:
     void enableSettings();  // 右键菜单里加一项「设置…」，点了调用 openSettings()
     void setContent(QWidget *content);
 
+    // 名字标签放在哪：返回标签左上角在控件里的坐标。默认是内容的左上角，子类可以换个不挡东西的地方
+    virtual QPoint titlePosition(const QSize &titleSize) const;
+    // false：名字平时不显示，鼠标移上来才出现(按钮上本来就写着字，名字再常驻就重复了)
+    virtual bool isTitleAlwaysShown() const { return true; }
+    // 名字标签的大小变了(改名了)。波形图靠它把左上角的提示往右让
+    virtual void titleSizeChanged(const QSize &) {}
+    QSize titleSize() const;
+    void placeOverlays();  // 摆名字、✕、缩放把手的位置。子类内容区的布局变了也可以调
+
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
     virtual void fillContextMenu(QMenu *) {}
 
@@ -69,14 +78,14 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    void setChromeVisible(bool visible);  // ✕ 和缩放把手一起显示 / 隐藏
+    void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
     void rename();
 
     QLabel *m_title;
     QToolButton *m_close;
-    QHBoxLayout *m_header;
     QVBoxLayout *m_layout;
     QWidget *m_grip;
     QRect m_gridRect;
     bool m_hasSettings = false;
+    bool m_hovered = false;
 };

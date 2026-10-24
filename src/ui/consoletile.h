@@ -23,6 +23,8 @@ protected:
     // 只存行尾：记录本身在侧边栏那份里，不存
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    // 名字放在文字区右上角：日志从左边开始写，右上角最不挡字；再空出滚动条和 ✕ 的位置
+    QPoint titlePosition(const QSize &titleSize) const override;
 
 private:
     ConsolePanel *m_console;
