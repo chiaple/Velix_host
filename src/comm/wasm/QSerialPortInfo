@@ -1,0 +1,16 @@
+#pragma once
+
+#include <QList>
+#include <QString>
+
+// 浏览器版(WebAssembly)用的替身，说明见同目录的 QSerialPort：
+// 网页里列不出电脑上的串口，availablePorts() 总是空的
+class QSerialPortInfo
+{
+public:
+    static QList<QSerialPortInfo> availablePorts() { return {}; }
+
+    QString portName() const { return {}; }
+    QString description() const { return {}; }
+    bool hasVendorIdentifier() const { return false; }
+};

@@ -1,0 +1,15 @@
+#pragma once
+
+// 浏览器版(WebAssembly)用的替身：Qt 的网页版没有 SerialPort 模块，
+// 这里只把 SerialOptions、串口设置对话框用到的几个枚举照抄一份，让代码能编译。
+// 只有 CMakeLists.txt 里 EMSCRIPTEN 分支会把这个目录加进头文件搜索路径，桌面版用的还是真的 <QSerialPort>。
+// 数值跟 Qt 的一致，存进布局文件的设置在桌面版和浏览器版之间通用
+class QSerialPort
+{
+public:
+    enum DataBits { Data5 = 5, Data6 = 6, Data7 = 7, Data8 = 8 };
+    enum Parity { NoParity = 0, EvenParity = 2, OddParity = 3, SpaceParity = 4, MarkParity = 5 };
+    enum StopBits { OneStop = 1, OneAndHalfStop = 3, TwoStop = 2 };
+    enum FlowControl { NoFlowControl, HardwareControl, SoftwareControl };
+    enum SerialPortError { NoError };
+};

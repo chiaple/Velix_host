@@ -5,7 +5,13 @@ project(VelixHost VERSION 0.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets SerialPort Svg Test)
+# EMSCRIPTEN：用 Qt for WebAssembly 编译成网页版(在浏览器里打开)。
+# Qt 网页版没有 SerialPort 模块，串口换成什么都不做的替身(见 src/comm/wasm/ 和 serialsource_wasm.cpp)；单元测试也不编
+if(EMSCRIPTEN)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg)
+else()
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets SerialPort Svg Test)
+endif()
 
 qt_standard_project_setup(REQUIRES 6.10)
 
@@ -19,7 +25,6 @@ endif()
 qt_add_library(velixcore STATIC
     src/comm/datasource.h
     src/comm/serialsource.h
-    src/comm/serialsource.cpp
     src/comm/serialoptions.h
     src/comm/serialoptions.cpp
     src/comm/simulatedsource.h
@@ -74,7 +79,15 @@ qt_add_library(velixcore STATIC
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
 target_include_directories(velixcore PUBLIC src)
-target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::SerialPort)
+if(EMSCRIPTEN)
+    # 替身头文件 <QSerialPort> / <QSerialPortInfo> 放在 src/comm/wasm/，只有网页版加进搜索路径
+    target_sources(velixcore PRIVATE src/comm/serialsource_wasm.cpp)
+    target_include_directories(velixcore PUBLIC src/comm/wasm)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui)
+else()
+    target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::SerialPort)
+endif()
 
 # ---------- 界面程序 ----------
 qt_add_executable(appVelixHost
@@ -189,6 +202,12 @@ target_link_libraries(appVelixHost
     PRIVATE velixcore Qt6::Widgets Qt6::Svg
 )
 
+if(EMSCRIPTEN)
+    # 设置、编辑流程这些对话框用 exec() 打开：代码停在那里等用户点确定。
+    # 浏览器默认不许这样"停下来等"，ASYNCIFY 让编译器把代码改写成能暂停、再接着跑的样子(网页会大一些)
+    target_link_options(appVelixHost PRIVATE -sASYNCIFY -Os)
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS appVelixHost
     BUNDLE DESTINATION .
@@ -198,6 +217,11 @@ install(TARGETS appVelixHost
 
 # ---------- 单元测试 ----------
 # 构建后在构建目录里运行 ctest，或者直接运行 tst_streamdecoder / tst_automation
+# 网页版不编测试：测试在桌面上跑就够了
+if(EMSCRIPTEN)
+    return()
+endif()
+
 enable_testing()
 
 qt_add_executable(tst_streamdecoder tests/tst_streamdecoder.cpp)
