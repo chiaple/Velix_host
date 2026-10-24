@@ -31,6 +31,7 @@ class Workspace;
 namespace Automation {
 class AutomationStore;
 class FlowRunner;
+class ProfileStore;
 class RuleEngine;
 }
 
@@ -100,6 +101,9 @@ private:
     QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
     QSet<QString> m_unevaluableRules;   // 这次连接中已经提示过"比较不了"的规则，也是每条只提示一次
     FileStore *m_files = nullptr;       // 文件区，也存在布局文件里
+    // 方案：一套流程 + 规则 + 文件区。当前方案的内容就在上面的 m_automation、m_files 里
+    Automation::ProfileStore *m_profiles = nullptr;
+    QString m_currentProfileId;         // 换了方案时在命令行记一笔
     FileTransfer *m_transfer = nullptr; // 正在进行的传输，没有就是空
     QString m_transferLabel;            // "固件 · YMODEM"，进度和日志里用
     bool m_transferFromFlow = false;    // 是流程发起的：传完要把结果告诉执行引擎

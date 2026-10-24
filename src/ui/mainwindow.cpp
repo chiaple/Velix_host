@@ -24,6 +24,7 @@
 #include <QToolButton>
 
 #include "automation/automationstore.h"
+#include "automation/profilestore.h"
 #include "automation/flowrunner.h"
 #include "automation/rule.h"
 #include "comm/filetransfer.h"
@@ -80,6 +81,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_ruleEngine(new Automation::RuleEngine(this))
     , m_runner(new Automation::FlowRunner(this))
     , m_files(new FileStore(this))
+    , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
     setWindowTitle(tr("Velix 上位机"));
@@ -169,7 +171,7 @@ void MainWindow::setupCentralArea()
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
     m_commandPanel = new CommandPanel(m_commands, this);
-    m_flowPanel = new FlowPanel(m_automation, m_commands, m_files, this);
+    m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, m_filePanel, this);
@@ -363,6 +365,13 @@ void MainWindow::connectDataFlow()
     });
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
         m_runner->setFlows(m_automation->flows());
+    });
+    // 换了方案：在命令行记一笔，回头看日志知道当时用的是哪套流程
+    connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {
+        const QString id = m_profiles->at(m_profiles->currentIndex()).id;
+        if (!m_currentProfileId.isEmpty() && id != m_currentProfileId)
+            m_console->appendAutomation(tr("切换到方案「%1」").arg(m_profiles->currentName()));
+        m_currentProfileId = id;
     });
     // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值
     connect(m_flowPanel, &FlowPanel::runRequested, this, [this](const QString &flowId) { startFlow(flowId); });
@@ -733,15 +742,15 @@ void MainWindow::restoreState()
     if (document.isObject()) {
         m_workspace->restoreLayout(document.object());
         m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
-        m_files->loadJson(document.object().value("files").toArray());
         m_console->loadSettings(document.object().value("console").toObject());  // 老文件没有：用默认值
-        // 流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
-        const QStringList errors = m_automation->restore(document.object().value("automation").toObject(), m_commands);
+        // 方案(流程、规则、文件区)。流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
+        const QStringList errors = m_profiles->restore(document.object());
         for (const QString &error : errors)
             m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));
     } else {
         m_workspace->resetToDefault();
     }
+    m_currentProfileId = m_profiles->at(m_profiles->currentIndex()).id;
 }
 
 void MainWindow::saveState() const
@@ -760,8 +769,7 @@ void MainWindow::saveState() const
     if (file.open(QIODevice::WriteOnly)) {
         QJsonObject layout = m_workspace->saveLayout();
         layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
-        layout.insert("automation", m_automation->toJson());
-        layout.insert("files", m_files->toJson());
+        m_profiles->save(&layout);  // "profiles"，再加上当前方案的 "automation"、"files"
         layout.insert("console", m_console->saveSettings());  // 跟设备有关的时间，分享布局时跟着走
         file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
     }

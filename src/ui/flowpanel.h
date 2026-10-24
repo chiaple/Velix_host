@@ -13,10 +13,12 @@ class FileStore;
 
 namespace Automation {
 class AutomationStore;
+class ProfileStore;
 }
 
 // 自动化流程(侧边栏的「流程」标签)：
-//   - 最上面一张状态卡片：空闲 / 正在运行哪个流程的哪一步，上次运行的结果，「停止」
+//   - 最上面：方案下拉框(一套流程 + 规则 + 文件区)和「管理」菜单(新建、改名、删除、导入、导出)
+//   - 状态卡片：空闲 / 正在运行哪个流程的哪一步，上次运行的结果，「停止」
 //   - 「＋ 新建流程」：打开流程编辑窗口(FlowDialog)，一步步添加，不用手写 JSON
 //   - 流程列表：每个流程一行，点「运行」手动启动，⚙ 修改、✕ 删除
 //   - 触发规则列表：每条规则一行，可以单独启用 / 停用，⚙ 修改、✕ 删除；「＋ 新建规则」打开 RuleDialog
@@ -29,8 +31,8 @@ class FlowPanel : public QWidget
     Q_OBJECT
 
 public:
-    FlowPanel(Automation::AutomationStore *store, const CommandStore *commands, const FileStore *files,
-              QWidget *parent = nullptr);
+    FlowPanel(Automation::AutomationStore *store, Automation::ProfileStore *profiles, const CommandStore *commands,
+              const FileStore *files, QWidget *parent = nullptr);
 
     // 运行状态。path 是「示例主流程 › 等版本号」这样的当前位置，没在运行时不用
     void setRunState(bool running, const QString &path);
@@ -55,7 +57,20 @@ private:
     // 流程正在运行时先问一下，因为换配置会停掉它
     QStringList applyConfig(const QJsonObject &json);
 
+    // ---- 方案 ----
+    void rebuildProfiles();      // 下拉框按方案列表重新填
+    void switchProfile(int index);
+    // 换方案会停掉正在运行的流程：运行中先问一下，返回 true 表示可以继续
+    bool confirmStop(const QString &action);
+    void newProfile();
+    void renameProfile();
+    void removeProfile();
+    void importProfile();
+    void exportProfile();
+    void reportMissingFiles();   // 换过去的方案里有文件在这台电脑上找不到：提醒一下
+
     Automation::AutomationStore *m_store;
+    Automation::ProfileStore *m_profiles;
     const CommandStore *m_commands;
     const FileStore *m_files;
     bool m_running = false;
@@ -70,4 +85,5 @@ private:
     QWidget *m_createRow;    // 「＋ 新建流程」「＋ 新建规则」那一行；配置读不进来时藏起来
     QComboBox *m_manualSend;
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程
+    QComboBox *m_profileBox;
 };

@@ -3,12 +3,18 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -20,12 +26,15 @@
 
 #include "automation/automationstore.h"
 #include "automation/describe.h"
+#include "automation/profilestore.h"
+#include "data/filestore.h"
 #include "ui/flowdialog.h"
 #include "ui/ruledialog.h"
 #include "ui/theme.h"
 
 using Automation::AutomationStore;
 using Automation::Flow;
+using Automation::ProfileStore;
 using Automation::Rule;
 
 namespace {
@@ -89,9 +98,11 @@ QString prettyJson(const QJsonValue &value, int indent = 0)
 
 } // namespace
 
-FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, const FileStore *files, QWidget *parent)
+FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const CommandStore *commands, const FileStore *files,
+                     QWidget *parent)
     : QWidget(parent)
     , m_store(store)
+    , m_profiles(profiles)
     , m_commands(commands)
     , m_files(files)
     , m_stateLabel(new QLabel(this))
@@ -103,7 +114,31 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, const
     , m_empty(new QWidget(this))
     , m_createRow(new QWidget(this))
     , m_manualSend(new QComboBox(this))
+    , m_profileBox(new QComboBox(this))
 {
+    // ---- 方案：下拉框切换，「管理」菜单新建 / 改名 / 删除 / 导入 / 导出 ----
+    m_profileBox->setToolTip(tr("方案 = 一套流程、规则和文件区。\n"
+                                "只有当前方案的规则会自动触发，别的方案互不干扰"));
+    m_profileBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // activated 只在用户自己选的时候发；程序里 setCurrentIndex 不发，免得重填下拉框时又切一次
+    connect(m_profileBox, &QComboBox::activated, this, &FlowPanel::switchProfile);
+
+    auto *manageButton = new QPushButton(tr("管理"), this);
+    manageButton->setToolTip(tr("新建、改名、删除方案，导入或导出方案文件"));
+    auto *manageMenu = new QMenu(manageButton);
+    connect(manageMenu->addAction(tr("新建方案…")), &QAction::triggered, this, &FlowPanel::newProfile);
+    connect(manageMenu->addAction(tr("重命名…")), &QAction::triggered, this, &FlowPanel::renameProfile);
+    connect(manageMenu->addAction(tr("删除这个方案…")), &QAction::triggered, this, &FlowPanel::removeProfile);
+    manageMenu->addSeparator();
+    connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
+    connect(manageMenu->addAction(tr("导出这个方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
+    manageButton->setMenu(manageMenu);
+
+    auto *profileRow = new QHBoxLayout;
+    profileRow->addWidget(new QLabel(tr("方案"), this));
+    profileRow->addWidget(m_profileBox, 1);
+    profileRow->addWidget(manageButton);
+
     // ---- 状态卡片 ----
     auto *status = new QFrame(this);
     status->setProperty("role", "flowStatus");
@@ -190,6 +225,7 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, const
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
+    layout->addLayout(profileRow);
     layout->addWidget(status);
     layout->addWidget(m_createRow);
     layout->addWidget(m_empty, 1);
@@ -197,7 +233,9 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, const
     layout->addLayout(bottom);
 
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
+    connect(m_profiles, &ProfileStore::changed, this, &FlowPanel::rebuildProfiles);
     rebuild();
+    rebuildProfiles();
     setRunState(false, QString());
 }
 
@@ -583,4 +621,158 @@ void FlowPanel::removeRule(const QString &id)
     const QStringList errors = applyConfig(json);
     if (!errors.isEmpty())
         QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
+}
+
+// ---------- 方案 ----------
+
+void FlowPanel::rebuildProfiles()
+{
+    const QSignalBlocker blocker(m_profileBox);
+    m_profileBox->clear();
+    for (int i = 0; i < m_profiles->count(); ++i)
+        m_profileBox->addItem(m_profiles->at(i).name);
+    m_profileBox->setCurrentIndex(m_profiles->currentIndex());
+}
+
+bool FlowPanel::confirmStop(const QString &action)
+{
+    if (!m_running)
+        return true;
+    return QMessageBox::question(this, tr("流程正在运行"), tr("%1会停止正在运行的流程，继续吗？").arg(action))
+           == QMessageBox::Yes;
+}
+
+void FlowPanel::switchProfile(int index)
+{
+    if (index == m_profiles->currentIndex())
+        return;
+    if (!confirmStop(tr("切换方案"))) {
+        rebuildProfiles();  // 下拉框退回原来的方案
+        return;
+    }
+    const QStringList errors = m_profiles->switchTo(index);
+    if (!errors.isEmpty()) {
+        QMessageBox::warning(this, tr("流程配置读不进来"),
+                             tr("方案「%1」的流程配置有问题，先原样留着，点「编辑 JSON」改好以后才能用：\n\n%2")
+                                 .arg(m_profiles->currentName(), errors.join('\n')));
+    }
+    reportMissingFiles();
+}
+
+void FlowPanel::newProfile()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("新建方案"),
+                                               tr("方案名字(比如 产线烧录、老化测试)："),
+                                               QLineEdit::Normal, QString(), &ok);
+    if (!ok)
+        return;
+    QString error;
+    const int index = m_profiles->create(name, &error);
+    if (index < 0) {
+        QMessageBox::warning(this, tr("没有新建"), error);
+        return;
+    }
+    switchProfile(index);  // 新建是为了马上往里加流程，直接换过去
+}
+
+void FlowPanel::renameProfile()
+{
+    const int index = m_profiles->currentIndex();
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("重命名方案"), tr("新名字："), QLineEdit::Normal,
+                                               m_profiles->currentName(), &ok);
+    if (!ok)
+        return;
+    QString error;
+    if (!m_profiles->rename(index, name, &error))
+        QMessageBox::warning(this, tr("没有改名"), error);
+}
+
+void FlowPanel::removeProfile()
+{
+    if (m_profiles->count() == 1) {
+        QMessageBox::information(this, tr("没有删除"), tr("至少要留一个方案"));
+        return;
+    }
+    const QString name = m_profiles->currentName();
+    if (QMessageBox::question(this, tr("删除方案"),
+                              tr("删除方案「%1」？\n\n里面的流程、规则和文件区列表都会删掉"
+                                 "(电脑上的文件本身不受影响)。想留个备份可以先「导出」。").arg(name))
+        != QMessageBox::Yes)
+        return;
+    if (!confirmStop(tr("删除正在用的方案")))
+        return;
+    QString error;
+    if (!m_profiles->remove(m_profiles->currentIndex(), &error))
+        QMessageBox::warning(this, tr("没有删除"), error);
+    reportMissingFiles();
+}
+
+// 导入成一个新方案，再换过去。文件可以是导出的方案，也可以是只有流程和规则的配置
+void FlowPanel::importProfile()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("导入方案"), QString(),
+                                                      tr("方案或流程配置 (*.json);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("没有导入"), tr("打不开文件：%1").arg(file.errorString()));
+        return;
+    }
+    const QString text = QString::fromUtf8(file.readAll());
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        QMessageBox::warning(this, tr("没有导入"),
+                             parseError.error != QJsonParseError::NoError ? jsonErrorText(text, parseError)
+                                                                          : tr("最外面要是一个 { } 对象"));
+        return;
+    }
+
+    QStringList errors;
+    // completeBaseName：文件名去掉最后的扩展名，boot5.json → boot5。文件里没写方案名字时用它
+    const int index = m_profiles->importProfile(document.object(), QFileInfo(path).completeBaseName(), &errors);
+    if (index < 0) {
+        QMessageBox::warning(this, tr("没有导入"), errors.join('\n'));
+        return;
+    }
+    if (!confirmStop(tr("换到导入的方案"))) {
+        QMessageBox::information(this, tr("已导入"),
+                                 tr("已导入为方案「%1」，在上面的下拉框里可以换过去").arg(m_profiles->at(index).name));
+        return;
+    }
+    switchProfile(index);
+}
+
+void FlowPanel::exportProfile()
+{
+    const QString name = m_profiles->currentName();
+    const QString path = QFileDialog::getSaveFileName(this, tr("导出方案"), name + QStringLiteral(".json"),
+                                                      tr("方案 (*.json)"));
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("没有导出"), tr("写不了文件：%1").arg(file.errorString()));
+        return;
+    }
+    file.write(prettyJson(m_profiles->exportProfile(m_profiles->currentIndex())).toUtf8());
+}
+
+// 方案从别的电脑拷过来时，文件区里记的路径在这台电脑上多半不存在
+void FlowPanel::reportMissingFiles()
+{
+    QStringList missing;
+    for (int i = 0; i < m_files->count(); ++i) {
+        if (!QFileInfo::exists(m_files->at(i).path))
+            missing.append(tr("「%1」 %2").arg(m_files->at(i).name, m_files->at(i).path));
+    }
+    if (missing.isEmpty())
+        return;
+    QMessageBox::information(this, tr("有文件找不到"),
+                             tr("方案「%1」文件区里这些文件在这台电脑上找不到，"
+                                "到「文件」标签里点 ⚙ 重新选一下：\n\n%2")
+                                 .arg(m_profiles->currentName(), missing.join('\n')));
 }
