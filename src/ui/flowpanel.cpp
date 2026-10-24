@@ -1,0 +1,392 @@
+#include "ui/flowpanel.h"
+
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFontDatabase>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include "automation/automationstore.h"
+#include "ui/theme.h"
+
+using Automation::AutomationStore;
+using Automation::Flow;
+using Automation::Rule;
+
+namespace {
+
+// 列表里的小标题：「流程」「触发规则」
+QLabel *sectionTitle(const QString &text)
+{
+    auto *label = new QLabel(text);
+    label->setProperty("role", "sectionTitle");
+    return label;
+}
+
+// 把 JSON 解析出错的位置(第几个字符)换成"第几行第几列"，手改配置时好找
+QString jsonErrorText(const QString &text, const QJsonParseError &error)
+{
+    const QByteArray utf8 = text.toUtf8();
+    const QByteArray before = utf8.left(error.offset);
+    const int line = before.count('\n') + 1;
+    const int column = QString::fromUtf8(before.mid(before.lastIndexOf('\n') + 1)).size() + 1;
+    return QObject::tr("JSON 格式不对(第 %1 行第 %2 列)：%3").arg(line).arg(column).arg(error.errorString());
+}
+
+// 排版 JSON 给人改。QJsonDocument::toJson 会把键按字母排，"type" 跑到每一步的最后，不好读；
+// 这里把编号、名字、类型这几个放最前面，其余的照字母顺序
+QString prettyJson(const QJsonValue &value, int indent = 0)
+{
+    const QString pad(indent * 2, ' ');
+    const QString inner((indent + 1) * 2, ' ');
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        if (object.isEmpty())
+            return QStringLiteral("{}");
+        static const QStringList kFirst = {"id", "name", "type", "manualSend"};
+        QStringList keys;
+        for (const QString &key : kFirst) {
+            if (object.contains(key))
+                keys.append(key);
+        }
+        for (const QString &key : object.keys()) {
+            if (!kFirst.contains(key))
+                keys.append(key);
+        }
+        QStringList parts;
+        for (const QString &key : std::as_const(keys))
+            parts.append(inner + prettyJson(key) + QStringLiteral(": ") + prettyJson(object.value(key), indent + 1));
+        return QStringLiteral("{\n") + parts.join(QStringLiteral(",\n")) + QStringLiteral("\n") + pad + QStringLiteral("}");
+    }
+    if (value.isArray()) {
+        const QJsonArray array = value.toArray();
+        if (array.isEmpty())
+            return QStringLiteral("[]");
+        QStringList parts;
+        for (const QJsonValue &item : array)
+            parts.append(inner + prettyJson(item, indent + 1));
+        return QStringLiteral("[\n") + parts.join(QStringLiteral(",\n")) + QStringLiteral("\n") + pad + QStringLiteral("]");
+    }
+    // 字符串、数字、true/false：借 QJsonDocument 转义(引号、换行这些)，包成一个元素的数组再去掉两边的 [ ]
+    const QByteArray compact = QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact);
+    return QString::fromUtf8(compact.mid(1, compact.size() - 2));
+}
+
+} // namespace
+
+FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidget *parent)
+    : QWidget(parent)
+    , m_store(store)
+    , m_commands(commands)
+    , m_stateLabel(new QLabel(this))
+    , m_pathLabel(new QLabel(this))
+    , m_resultLabel(new QLabel(this))
+    , m_stopButton(new QPushButton(tr("停止"), this))
+    , m_rows(new QVBoxLayout)
+    , m_scroll(new QScrollArea(this))
+    , m_empty(new QWidget(this))
+    , m_manualSend(new QComboBox(this))
+{
+    // ---- 状态卡片 ----
+    auto *status = new QFrame(this);
+    status->setProperty("role", "flowStatus");
+
+    m_stateLabel->setProperty("role", "flowState");
+    m_pathLabel->setProperty("role", "commandContent");
+    m_pathLabel->setWordWrap(true);
+    m_resultLabel->setProperty("role", "flowResult");
+    m_resultLabel->setWordWrap(true);
+    m_resultLabel->hide();  // 还没跑过就不显示
+
+    m_stopButton->setObjectName(QStringLiteral("stopFlowButton"));  // 红色边框：危险操作
+    m_stopButton->setProperty("size", "small");
+    m_stopButton->setToolTip(tr("取消正在进行的等待，整个流程按「已取消」结束"));
+    connect(m_stopButton, &QPushButton::clicked, this, &FlowPanel::stopRequested);
+
+    auto *statusLayout = new QGridLayout(status);
+    statusLayout->setContentsMargins(10, 8, 8, 8);
+    statusLayout->setVerticalSpacing(4);
+    statusLayout->addWidget(m_stateLabel, 0, 0);
+    statusLayout->addWidget(m_stopButton, 0, 1, Qt::AlignRight);
+    statusLayout->addWidget(m_pathLabel, 1, 0, 1, 2);
+    statusLayout->addWidget(m_resultLabel, 2, 0, 1, 2);
+
+    // ---- 流程、规则列表(多了能上下滚) ----
+    auto *list = new QWidget;
+    m_rows->setContentsMargins(0, 0, 0, 0);
+    m_rows->setSpacing(8);
+    m_rows->addStretch();
+    list->setLayout(m_rows);
+    m_scroll->setWidget(list);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    // ---- 还没有配置时：说明 + 「加入示例」 ----
+    auto *emptyHint = new QLabel(m_empty);
+    emptyHint->setObjectName(QStringLiteral("emptyHint"));
+    emptyHint->setProperty("role", "hint");
+    emptyHint->setAlignment(Qt::AlignCenter);
+    emptyHint->setWordWrap(true);
+    auto *exampleButton = new QPushButton(tr("加入示例"), m_empty);
+    exampleButton->setObjectName(QStringLiteral("exampleButton"));
+    exampleButton->setToolTip(tr("加入一份握手测试的示例，开「测试数据」就能直接运行"));
+    connect(exampleButton, &QPushButton::clicked, this, &FlowPanel::loadExample);
+    auto *emptyLayout = new QVBoxLayout(m_empty);
+    emptyLayout->setContentsMargins(0, 0, 0, 0);
+    emptyLayout->addWidget(emptyHint, 1);
+    emptyLayout->addWidget(exampleButton);
+
+    // ---- 最下面：手动发送的处理方式、编辑 JSON ----
+    m_manualSend->addItem(tr("先提示"), int(AutomationStore::ManualSend::Ask));
+    m_manualSend->addItem(tr("直接发送"), int(AutomationStore::ManualSend::Allow));
+    m_manualSend->setToolTip(tr("流程运行时，在命令行、指令、按钮上手动发送：\n"
+                                "先提示 —— 弹窗确认了才发，免得打乱流程\n"
+                                "直接发送 —— 不问，照常发"));
+    connect(m_manualSend, &QComboBox::currentIndexChanged, this, [this] {
+        m_store->setManualSend(AutomationStore::ManualSend(m_manualSend->currentData().toInt()));
+    });
+
+    auto *editButton = new QPushButton(tr("编辑 JSON"), this);
+    editButton->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见 docs/automation-design.md"));
+    connect(editButton, &QPushButton::clicked, this, &FlowPanel::editJson);
+
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(new QLabel(tr("运行时手动发送"), this));
+    bottom->addWidget(m_manualSend);
+    bottom->addStretch();
+    bottom->addWidget(editButton);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    layout->addWidget(status);
+    layout->addWidget(m_empty, 1);
+    layout->addWidget(m_scroll, 1);
+    layout->addLayout(bottom);
+
+    connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
+    rebuild();
+    setRunState(false, QString());
+}
+
+void FlowPanel::setRunState(bool running, const QString &path)
+{
+    m_running = running;
+    m_stateLabel->setText(running ? tr("● 运行中") : tr("● 空闲"));
+    m_stateLabel->setProperty("running", running);
+    Theme::repolish(m_stateLabel);  // 样式表按 running 属性换颜色
+    m_pathLabel->setText(running ? path : tr("在下面点「运行」，或者等规则触发"));
+    m_stopButton->setVisible(running);
+    for (QPushButton *button : std::as_const(m_runButtons))
+        button->setEnabled(!running);
+}
+
+void FlowPanel::setLastResult(const QString &text, bool success)
+{
+    m_resultLabel->setText(tr("上次：%1").arg(text));
+    m_resultLabel->setProperty("success", success);
+    Theme::repolish(m_resultLabel);
+    m_resultLabel->show();
+}
+
+// 跟指令列表一样，配置一变就整个重做，规则、流程一般就几条
+void FlowPanel::rebuild()
+{
+    while (m_rows->count() > 1) {  // 最后一个是弹簧
+        QLayoutItem *item = m_rows->takeAt(0);
+        if (QWidget *widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();  // 点的是某一行里的按钮时，这一行还在执行代码，不能立刻删
+        }
+        delete item;
+    }
+    m_runButtons.clear();
+
+    int position = 0;
+    if (!m_store->flows().isEmpty()) {
+        m_rows->insertWidget(position++, sectionTitle(tr("流程")));
+        for (int i = 0; i < m_store->flows().size(); ++i)
+            m_rows->insertWidget(position++, createFlowRow(i));
+    }
+    if (!m_store->rules().isEmpty()) {
+        m_rows->insertWidget(position++, sectionTitle(tr("触发规则")));
+        for (int i = 0; i < m_store->rules().size(); ++i)
+            m_rows->insertWidget(position++, createRuleRow(i));
+    }
+
+    const bool empty = position == 0;
+    m_scroll->setVisible(!empty);
+    m_empty->setVisible(empty);
+    // 配置文件读不进来时也是空的，但这时不能让人点「加入示例」把原来那份盖掉
+    auto *hint = m_empty->findChild<QLabel *>(QStringLiteral("emptyHint"));
+    hint->setText(m_store->hasUnparsed()
+                      ? tr("保存的流程配置读不进来\n\n原因写在命令行里。点「编辑 JSON」改好以后才能用，"
+                           "改好之前那份配置原样保留")
+                      : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
+                           "规则在设备的回复满足条件时自动启动流程。\n\n"
+                           "点「编辑 JSON」自己写，或者先加入示例看看"));
+    m_empty->findChild<QPushButton *>(QStringLiteral("exampleButton"))->setVisible(!m_store->hasUnparsed());
+
+    {
+        // QSignalBlocker：这一段里下拉框不发信号，免得"按配置设下拉框"又反过来改一遍配置
+        const QSignalBlocker blocker(m_manualSend);
+        m_manualSend->setCurrentIndex(m_manualSend->findData(int(m_store->manualSend())));
+    }
+    setRunState(m_running, m_pathLabel->text());
+}
+
+// 一行：
+//   握手测试                 [运行]
+//   PingTest · 3 步
+QWidget *FlowPanel::createFlowRow(int index)
+{
+    const Flow &flow = m_store->flows().at(index);
+    const QString id = flow.id;
+
+    auto *row = new QFrame;
+    row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
+
+    auto *name = new QLabel(flow.name, row);
+    name->setProperty("role", "commandName");
+    auto *detail = new QLabel(tr("%1 · %2 步").arg(flow.id).arg(flow.steps.size()), row);
+    detail->setProperty("role", "commandContent");
+    detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    auto *run = new QPushButton(tr("运行"), row);
+    run->setProperty("size", "small");
+    connect(run, &QPushButton::clicked, this, [this, id] { emit runRequested(id); });
+    m_runButtons.append(run);
+
+    auto *grid = new QGridLayout(row);
+    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setVerticalSpacing(2);
+    grid->addWidget(name, 0, 0);
+    grid->setColumnStretch(0, 1);
+    grid->addWidget(run, 0, 1);
+    grid->addWidget(detail, 1, 0, 1, 2);
+    return row;
+}
+
+// 一行：
+//   测试数据运行到第 5 秒时…   [启用]
+//   满足后启动「握手测试」
+QWidget *FlowPanel::createRuleRow(int index)
+{
+    const Rule &rule = m_store->rules().at(index);
+    const QString id = rule.id;
+    const Flow *target = m_store->findFlow(rule.startFlow);
+
+    auto *row = new QFrame;
+    row->setProperty("role", "commandRow");
+
+    auto *name = new QLabel(rule.name, row);
+    name->setProperty("role", "commandName");
+    name->setWordWrap(true);
+    auto *detail = new QLabel(tr("满足后启动「%1」").arg(target ? target->name : rule.startFlow), row);
+    detail->setProperty("role", "commandContent");
+    detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    // 按下去(蓝底)是启用，弹起来是停用
+    auto *toggle = new QToolButton(row);
+    toggle->setProperty("role", "ruleToggle");  // 带边框，看得出是能点的开关
+    toggle->setCheckable(true);
+    toggle->setChecked(rule.enabled);
+    toggle->setText(rule.enabled ? tr("已启用") : tr("已停用"));
+    toggle->setToolTip(tr("停用的规则不会自动启动流程"));
+    connect(toggle, &QToolButton::toggled, this, [this, id](bool on) { m_store->setRuleEnabled(id, on); });
+
+    auto *grid = new QGridLayout(row);
+    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setVerticalSpacing(2);
+    grid->addWidget(name, 0, 0);
+    grid->setColumnStretch(0, 1);
+    grid->addWidget(toggle, 0, 1, Qt::AlignTop);
+    grid->addWidget(detail, 1, 0, 1, 2);
+    return row;
+}
+
+// 编辑整份配置。一边改一边检查：JSON 格式、步骤写法、调用关系有错就红字提示，「保存」变灰
+void FlowPanel::editJson()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("编辑流程和规则"));
+    dialog.resize(620, 560);
+
+    auto *editor = new QPlainTextEdit(&dialog);
+    editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    editor->setLineWrapMode(QPlainTextEdit::NoWrap);
+    editor->setPlainText(prettyJson(m_store->toJson()));
+
+    auto *message = new QLabel(&dialog);
+    message->setProperty("role", "hint");
+    message->setWordWrap(true);
+    message->setTextInteractionFlags(Qt::TextSelectableByMouse);  // 报错能选中复制
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    QJsonObject parsed;
+    auto check = [&] {
+        QJsonParseError parseError;
+        const QJsonDocument document = QJsonDocument::fromJson(editor->toPlainText().toUtf8(), &parseError);
+        QStringList errors;
+        QStringList warnings;
+        if (parseError.error != QJsonParseError::NoError) {
+            errors.append(jsonErrorText(editor->toPlainText(), parseError));
+        } else if (!document.isObject()) {
+            errors.append(tr("最外面要是一个 { } 对象"));
+        } else {
+            parsed = document.object();
+            // 先读进一个临时的存储里试一下，真正的配置要点了「保存」才换
+            AutomationStore trial;
+            trial.load(parsed, m_commands, &errors, &warnings);
+        }
+
+        QStringList lines;
+        if (!errors.isEmpty()) {
+            lines = errors;
+        } else {
+            lines.append(tr("没有问题，可以保存"));
+            for (const QString &warning : std::as_const(warnings))
+                lines.append(tr("提醒：%1").arg(warning));
+            if (m_running)
+                lines.append(tr("保存会停止正在运行的流程"));
+        }
+        message->setText(lines.join('\n'));
+        message->setProperty("error", !errors.isEmpty());
+        Theme::repolish(message);
+        buttons->button(QDialogButtonBox::Save)->setEnabled(errors.isEmpty());
+    };
+    connect(editor, &QPlainTextEdit::textChanged, &dialog, check);
+    check();
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(editor, 1);
+    layout->addWidget(message);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QStringList errors;
+    if (!m_store->load(parsed, m_commands, &errors))  // 上面检查过，正常不会走到这里
+        QMessageBox::warning(this, tr("没有保存"), errors.join('\n'));
+}
+
+void FlowPanel::loadExample()
+{
+    m_store->load(AutomationStore::example(), m_commands, nullptr);
+}

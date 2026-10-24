@@ -98,6 +98,8 @@ qt_add_executable(appVelixHost
     src/ui/sidebar.cpp
     src/ui/commandpanel.h
     src/ui/commandpanel.cpp
+    src/ui/flowpanel.h
+    src/ui/flowpanel.cpp
     src/ui/theme.h
     src/ui/theme.cpp
 )

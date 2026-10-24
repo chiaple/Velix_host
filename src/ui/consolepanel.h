@@ -19,6 +19,7 @@ public:
     void appendReceived(const QString &line);  // ← 设备发来的
     void appendSent(const QString &line);      // → 发给设备的
     void appendInfo(const QString &line);      // • 上位机自己的提示
+    void appendAutomation(const QString &line);  // ⚙ 自动化流程的运行日志
 
 signals:
     void sendRequested(const QByteArray &data);

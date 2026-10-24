@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QSet>
 
 #include "comm/streamdecoder.h"
 
@@ -16,15 +17,23 @@ class CommandPanel;
 class CommandStore;
 class ConsolePanel;
 class DataSource;
+class FlowPanel;
 class SerialSource;
 class SideBar;
 class SimulatedSource;
 class Workspace;
 
+namespace Automation {
+class AutomationStore;
+class FlowRunner;
+class RuleEngine;
+}
+
 // 主窗口：把各部分拼起来、连起来。数据流向：
 //   SerialSource / SimulatedSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
 //                                                        --文字--> ConsolePanel
 //   ConsolePanel / CommandPanel(指令列表) / 工作台里的按钮 --命令--> 当前打开的那个数据源
+//   文字 --> FlowRunner(正在等回复的流程)、RuleEngine(满足条件就启动流程)；流程发的命令也走数据源
 // 两种数据源同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
 class MainWindow : public QMainWindow
 {
@@ -48,6 +57,7 @@ private:
     void sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
     void applySidebarWidth();
+    void startFlow(const QString &flowId);  // 手动点「运行」或者规则触发，没连接设备时不跑
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 
     // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
@@ -61,10 +71,16 @@ private:
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
     CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
+    Automation::AutomationStore *m_automation = nullptr;  // 流程和规则，也存在布局文件里
+    Automation::RuleEngine *m_ruleEngine = nullptr;
+    Automation::FlowRunner *m_runner = nullptr;
+    QString m_runningFlowName;          // 正在跑的流程叫什么，结束时显示"握手测试 成功"用
+    QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
 
     // 界面
     ConsolePanel *m_console = nullptr;
     CommandPanel *m_commandPanel = nullptr;
+    FlowPanel *m_flowPanel = nullptr;
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
     QSplitter *m_mainSplitter = nullptr;  // 左边工作台、右边侧边栏

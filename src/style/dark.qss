@@ -570,3 +570,50 @@ QToolTip {
     border-radius: 6px;
     padding: 6px 8px;
 }
+
+/* ---------- 流程(侧边栏的「流程」标签) ---------- */
+
+/* 最上面的状态卡片，跟指令卡片同一种底色 */
+QFrame[role="flowStatus"] {
+    background: #1f2125;
+    border: 1px solid #2a2d32;
+    border-radius: 8px;
+}
+
+QLabel[role="flowState"] {
+    color: #8a9099;
+    font-weight: 600;
+}
+
+QLabel[role="flowState"][running="true"] {
+    color: #3b82f6;
+}
+
+/* 上次运行的结果：成功绿色，失败、超时、取消红色 */
+QLabel[role="flowResult"] {
+    color: #e5484d;
+}
+
+QLabel[role="flowResult"][success="true"] {
+    color: #30a46c;
+}
+
+/* 停止正在运行的流程：跟「断开」一样是红色边框 */
+QPushButton#stopFlowButton {
+    background: transparent;
+    border-color: #e5484d;
+    color: #e5484d;
+}
+
+QPushButton#stopFlowButton:hover {
+    background: rgba(229, 72, 77, 0.15);
+}
+
+/* 规则的启用开关：平时有边框(看得出能点)，启用时蓝底 */
+QToolButton[role="ruleToggle"] {
+    border: 1px solid #2f3338;
+}
+
+QToolButton[role="ruleToggle"]:checked {
+    border-color: #3b82f6;
+}

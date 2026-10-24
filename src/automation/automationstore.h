@@ -48,6 +48,8 @@ public:
 
     // 启动时从文件恢复：读不进来就原样保留，返回读不进来的原因(读进来了返回空)
     QStringList restore(const QJsonObject &json, const CommandStore *commands);
+    // 现在用的是不是一份读不进来、原样留着的配置(这时不能随手用示例把它盖掉)
+    bool hasUnparsed() const { return !m_unparsed.isEmpty(); }
 
     // 一份能直接用「测试数据」跑的示例：握手测试、调用子流程，再加一条(默认停用的)规则
     static QJsonObject example();

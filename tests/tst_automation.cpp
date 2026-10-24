@@ -753,11 +753,13 @@ void TestAutomation::storeKeepsUnreadableConfig()
     QVERIFY(store.flows().isEmpty());
     QCOMPARE(store.manualSend(), AutomationStore::ManualSend::Allow);
     QCOMPARE(store.toJson(), future);  // 保存时原样写回去
+    QVERIFY(store.hasUnparsed());
 
     // 之后读进一份好的，就换成好的
     QVERIFY(store.load(AutomationStore::example(), nullptr, nullptr));
     QCOMPARE(store.flows().size(), 2);
     QVERIFY(store.toJson() != future);
+    QVERIFY(!store.hasUnparsed());
 
     QVERIFY(store.restore(QJsonObject(), nullptr).isEmpty());  // 老文件没有 automation：空配置
     QVERIFY(store.flows().isEmpty());

@@ -18,6 +18,9 @@
 #include <QToolBar>
 #include <QToolButton>
 
+#include "automation/automationstore.h"
+#include "automation/flowrunner.h"
+#include "automation/rule.h"
 #include "comm/serialsource.h"
 #include "comm/simulatedsource.h"
 #include "data/channelstore.h"
@@ -25,6 +28,7 @@
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/flowpanel.h"
 #include "ui/sidebar.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
@@ -63,7 +67,11 @@ MainWindow::MainWindow(QWidget *parent)
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
     , m_commands(new CommandStore(this))
+    , m_automation(new Automation::AutomationStore(this))
+    , m_ruleEngine(new Automation::RuleEngine(this))
+    , m_runner(new Automation::FlowRunner(this))
 {
+    m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
     setWindowTitle(tr("Velix 上位机"));
     resize(1200, 760);
 
@@ -136,18 +144,19 @@ void MainWindow::setupToolBar()
 
 // 布局：
 //   ┌──────────────────────────────┬────────────────┐
-//   │                              │通道│命令行│指令 │
+//   │                              │通道│命令行│指令│流程│
 //   │   工作台(一个或多个页面)       ├────────────────┤
 //   │                              │  当前标签的内容  │
 //   └──────────────────────────────┴────────────────┘
-// 通道列表、命令行、指令列表放在右边切换，工作台占满左边整个高度；侧边栏收起后工作台占满整个窗口。
+// 通道列表、命令行、指令列表、流程放在右边切换，工作台占满左边整个高度；侧边栏收起后工作台占满整个窗口。
 // 中间用 QSplitter 分隔，分隔条可以用鼠标拖动调整侧边栏宽度
 void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
     m_commandPanel = new CommandPanel(m_commands, this);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, this);
+    m_flowPanel = new FlowPanel(m_automation, m_commands, this);
+    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, this);
 
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
     m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
@@ -217,10 +226,15 @@ void MainWindow::connectDataFlow()
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
             m_lastStats = m_decoder->stats();
+            m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
             updateConnectionState();
         });
         connect(source, &DataSource::closed, this, [this] {
+            if (m_runner->isRunning()) {  // 设备都断了，流程再等也等不到回复
+                m_console->appendAutomation(tr("设备断开，停止流程"));
+                m_runner->stop();
+            }
             m_console->appendInfo(tr("已断开"));
             updateConnectionState();
         });
@@ -238,6 +252,56 @@ void MainWindow::connectDataFlow()
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
     });
+
+    // 自动化：设备发来的每一行先给正在等回复的流程，再给规则。
+    // 顺序有讲究：同一个槽按连接的先后调用。要是先给规则，规则刚启动的流程会把触发它的那一行
+    // 当成自己在等的回复
+    connect(m_decoder, &StreamDecoder::textReceived, m_runner, &Automation::FlowRunner::feedLine);
+    connect(m_decoder, &StreamDecoder::textReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
+    connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
+            [this](const QString &ruleId, const QString &flowId, const QString &line) {
+                Q_UNUSED(ruleId)
+                m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
+                startFlow(flowId);
+            });
+    connect(m_ruleEngine, &Automation::RuleEngine::suppressed, this, [this](const QString &ruleId, const QString &reason) {
+        if (!m_suppressedRules.contains(ruleId)) {
+            m_suppressedRules.insert(ruleId);
+            m_console->appendAutomation(reason);
+        }
+    });
+    // 流程发命令：直接写给设备，不走下面手动发送那一套(那是给人点的)。日志里已经写了「发送：xxx」
+    connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data) {
+        if (DataSource *source = activeSource())
+            source->write(data);
+    });
+    connect(m_runner, &Automation::FlowRunner::logMessage, m_console, &ConsolePanel::appendAutomation);
+    connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
+        m_flowPanel->setRunState(true, path);
+    });
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        m_ruleEngine->setBusy(running);  // 有流程在跑，规则先不启动新的
+        m_suppressedRules.clear();
+        m_flowPanel->setRunState(running, m_runner->currentPath());
+    });
+    connect(m_runner, &Automation::FlowRunner::finished, this,
+            [this](Automation::FlowRunner::Result result, const QString &message) {
+                const bool ok = result == Automation::FlowRunner::Result::Success;
+                QString text = tr("「%1」%2").arg(m_runningFlowName, Automation::FlowRunner::resultText(result));
+                if (!message.isEmpty() && !ok)
+                    text += tr("：%1").arg(message);
+                m_flowPanel->setLastResult(text, ok);
+                statusBar()->showMessage(tr("流程%1").arg(text), 5000);
+            });
+    // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
+    connect(m_automation, &Automation::AutomationStore::rulesChanged, this, [this] {
+        m_ruleEngine->setRules(m_automation->rules());
+    });
+    connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
+        m_runner->setFlows(m_automation->flows());
+    });
+    connect(m_flowPanel, &FlowPanel::runRequested, this, &MainWindow::startFlow);
+    connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
 
     // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 展开并切到命令行
     connect(m_sidebar, &SideBar::unreadChanged, this, &MainWindow::showUnreadReply);
@@ -392,6 +456,20 @@ void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
     m_console->appendSent(shown);
 }
 
+void MainWindow::startFlow(const QString &flowId)
+{
+    const Automation::Flow *flow = m_automation->findFlow(flowId);
+    if (!flow)
+        return;
+    if (!activeSource()) {
+        m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flow->name));
+        statusBar()->showMessage(tr("先连接设备(或者打开「测试数据」)再运行流程"), 3000);
+        return;
+    }
+    m_runningFlowName = flow->name;
+    m_runner->start(flowId);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
+}
+
 // 状态栏：命令行看不见时显示最新一条回复和未读条数；count 为 0(都看过了)就藏起来
 void MainWindow::showUnreadReply(int count, const QString &line)
 {
@@ -416,7 +494,7 @@ void MainWindow::restoreState()
         m_protocolBox->setCurrentIndex(protocol);
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
-    m_sidebarWidth = qMax(240, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebarWidth = qMax(280, settings.value("sidebar/width", m_sidebarWidth).toInt());
     m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行
@@ -429,6 +507,10 @@ void MainWindow::restoreState()
     if (document.isObject()) {
         m_workspace->restoreLayout(document.object());
         m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
+        // 流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
+        const QStringList errors = m_automation->restore(document.object().value("automation").toObject(), m_commands);
+        for (const QString &error : errors)
+            m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));
     } else {
         m_workspace->resetToDefault();
     }
@@ -450,6 +532,7 @@ void MainWindow::saveState() const
     if (file.open(QIODevice::WriteOnly)) {
         QJsonObject layout = m_workspace->saveLayout();
         layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
+        layout.insert("automation", m_automation->toJson());
         file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
     }
 }

@@ -69,6 +69,12 @@ void ConsolePanel::appendInfo(const QString &line)
     appendLine(QStringLiteral("•"), QStringLiteral("#8a9099"), line);
 }
 
+// 黄色的 ⚙，跟手动收发一眼分开：流程自己发的命令也记在这里(写成「发送：xxx」)
+void ConsolePanel::appendAutomation(const QString &line)
+{
+    appendLine(QStringLiteral("⚙"), QStringLiteral("#f5a524"), line);
+}
+
 void ConsolePanel::send()
 {
     const QString text = m_input->text();
