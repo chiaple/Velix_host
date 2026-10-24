@@ -90,9 +90,14 @@ void Tile::setTitleSuppressed(bool suppressed)
     m_title->setVisible((m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed);
 }
 
+// 能按住拖动的地方：名字标签，或者控件四周 8 像素的边(内容外面那一圈)。
+// 名字藏起来、或者不好按的时候，抓边也能拖
 bool Tile::isInHeader(const QPoint &pos) const
 {
-    return m_title->isVisible() && m_title->geometry().contains(pos);
+    if (m_title->isVisible() && m_title->geometry().contains(pos))
+        return true;
+    const QMargins margins = m_layout->contentsMargins();
+    return rect().contains(pos) && !rect().marginsRemoved(margins).contains(pos);
 }
 
 QPoint Tile::titlePosition(const QSize &) const

@@ -36,7 +36,7 @@ public:
     QRect gridRect() const { return m_gridRect; }
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
 
-    // 鼠标位置(控件自己的坐标)是不是在名字标签上：页面靠它判断"按住这里可以拖动"
+    // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"
     bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
 
