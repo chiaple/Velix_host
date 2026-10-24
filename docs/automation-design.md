@@ -184,7 +184,13 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 - 设备发来的每一行先给 FlowRunner 再给 RuleEngine(连接顺序决定)，规则刚启动的流程不会把触发它的那一行当成回复
 - 存在 `workspace.json` 的 `"automation"` 里：`{"manualSend": "ask", "rules": [...], "flows": [...]}`；
   读不进来(手改坏了、以后的新版本写的)就原样保留，保存时照写回去，原因写进命令行
-- 树形的可视化编辑器放到第五阶段
+- 可视化编辑(第五阶段先做了这一项)：
+  - 「＋ 新建流程」/ ⚙ 打开 `FlowDialog`：每一步一张卡片(`describeStep` 翻成中文)，↑ ↓ ⚙ ✕；
+    判断步骤下面缩进两个分支，各有「＋ 添加步骤」，可以再嵌套
+  - `StepDialog` 按步骤类型显示表单；`RuleDialog` 填规则；取值和条件都用 `MatchEditor`，带「试一下」
+  - 表单拼成 JSON 交给引擎自己的 `fromJson` / `AutomationStore::load` 检查，界面不重复写校验；
+    改的是副本，点「保存」整体换上，有问题窗口不关、红字显示
+  - 流程、规则的编号自动取 `flow1`、`rule1`……，不在界面上改(规则和调用子流程按编号找)，名字随便改
 
 ## 8. 手动发送和自动流程(已定)
 
@@ -218,7 +224,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 | 2 | `rule` + RuleEngine + 测试(✅) | 只有测试 |
 | 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试(✅ f8cfcce) | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「流程」标签：列表、运行 / 停止、状态、编辑 JSON、日志；手动发送先提示 / 直接发送(✅) | **第一版能用** |
-| 5 | `repeat`、`goto`、变量、notify；树形编辑器 | 不用手写 JSON |
+| 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；`repeat`、`goto`、变量、notify(未做) | 不用手写 JSON |
 | 6 | 文件传输 | 能自动烧录 |
 | 7 | 运行监视完善、异常恢复 | — |
 
