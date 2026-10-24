@@ -21,7 +21,9 @@
 #include "comm/serialsource.h"
 #include "comm/simulatedsource.h"
 #include "data/channelstore.h"
+#include "data/commandstore.h"
 #include "ui/channelpanel.h"
+#include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/sidebar.h"
 #include "ui/theme.h"
@@ -60,6 +62,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_simulated(new SimulatedSource(this))
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
+    , m_commands(new CommandStore(this))
 {
     setWindowTitle(tr("Velix 上位机"));
     resize(1200, 760);
@@ -133,17 +136,18 @@ void MainWindow::setupToolBar()
 
 // 布局：
 //   ┌──────────────────────────────┬────────────────┐
-//   │                              │ 通道 │ 命令行   │
+//   │                              │通道│命令行│指令 │
 //   │   工作台(一个或多个页面)       ├────────────────┤
 //   │                              │  当前标签的内容  │
 //   └──────────────────────────────┴────────────────┘
-// 命令行和通道列表放在右边切换，工作台占满左边整个高度；侧边栏收起后工作台占满整个窗口。
+// 通道列表、命令行、指令列表放在右边切换，工作台占满左边整个高度；侧边栏收起后工作台占满整个窗口。
 // 中间用 QSplitter 分隔，分隔条可以用鼠标拖动调整侧边栏宽度
 void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, this);
+    m_commandPanel = new CommandPanel(m_commands, this);
+    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, this);
 
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
     m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
@@ -246,8 +250,9 @@ void MainWindow::connectDataFlow()
     });
     connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::applySidebarWidth);
 
-    // 命令行、工作台里的按钮 -> 数据源
+    // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
+    connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendBytes);
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
@@ -370,10 +375,17 @@ void MainWindow::updateLinkStats()
 
 void MainWindow::sendToDevice(const QByteArray &data)
 {
-    const QString shown = QString::fromUtf8(data).trimmed();
+    sendBytes(data, QString::fromUtf8(data).trimmed());
+}
+
+// shown：命令行里怎么显示。十六进制指令传 "AA 55 01" 进来，不然显示出来是一堆乱码
+void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
+{
     DataSource *source = activeSource();
     if (!source) {
         m_console->appendInfo(tr("未连接，没有发送：%1").arg(shown));
+        // 从「指令」标签或者按钮控件发的时候命令行可能看不见，状态栏也提示一下
+        statusBar()->showMessage(tr("未连接，没有发送：%1").arg(shown), 3000);
         return;
     }
     source->write(data);
@@ -414,10 +426,12 @@ void MainWindow::restoreState()
     QFile file(layoutFilePath());
     const QJsonDocument document = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll())
                                                                   : QJsonDocument();
-    if (document.isObject())
+    if (document.isObject()) {
         m_workspace->restoreLayout(document.object());
-    else
+        m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
+    } else {
         m_workspace->resetToDefault();
+    }
 }
 
 void MainWindow::saveState() const
@@ -433,6 +447,9 @@ void MainWindow::saveState() const
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
     QFile file(layoutFilePath());
-    if (file.open(QIODevice::WriteOnly))
-        file.write(QJsonDocument(m_workspace->saveLayout()).toJson());  // toJson() 默认带缩进，人也能看懂
+    if (file.open(QIODevice::WriteOnly)) {
+        QJsonObject layout = m_workspace->saveLayout();
+        layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
+        file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
+    }
 }

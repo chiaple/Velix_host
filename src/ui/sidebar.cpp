@@ -6,6 +6,7 @@
 #include <QVBoxLayout>
 
 #include "ui/channelpanel.h"
+#include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 
 namespace {
@@ -15,7 +16,7 @@ constexpr int kStripWidth = 32;  // 收起后窄边的宽度
 
 } // namespace
 
-SideBar::SideBar(ChannelPanel *channels, ConsolePanel *console, QWidget *parent)
+SideBar::SideBar(ChannelPanel *channels, ConsolePanel *console, CommandPanel *commands, QWidget *parent)
     : QWidget(parent)
     , m_tabs(new QTabWidget(this))
     , m_strip(new QWidget(this))
@@ -24,6 +25,7 @@ SideBar::SideBar(ChannelPanel *channels, ConsolePanel *console, QWidget *parent)
     // addTab 会把面板的父对象改成标签页控件，面板跟着侧边栏一起显示、一起销毁
     m_tabs->addTab(channels, tr("通道"));
     m_tabs->addTab(console, tr("命令行"));
+    m_tabs->addTab(commands, tr("指令"));
 
     // 通道数写在标签上，跟原来面板标题里的"通道 7"一样
     connect(channels, &ChannelPanel::countChanged, this, [this](int count) {

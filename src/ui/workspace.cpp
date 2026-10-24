@@ -270,7 +270,8 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 12, "h": 6, "settings": {...}},
 //         {"type": "button", "title": "按钮 1", "x": 0, "y": 6, "w": 3, "h": 2, "settings": {...}}
 //     ]}
-//   ]
+//   ],
+//   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
 // }
 QJsonObject Workspace::saveLayout() const
 {

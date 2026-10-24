@@ -12,6 +12,8 @@ class QPushButton;
 class QSplitter;
 class QToolButton;
 class ChannelStore;
+class CommandPanel;
+class CommandStore;
 class ConsolePanel;
 class DataSource;
 class SerialSource;
@@ -22,7 +24,7 @@ class Workspace;
 // 主窗口：把各部分拼起来、连起来。数据流向：
 //   SerialSource / SimulatedSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
 //                                                        --文字--> ConsolePanel
-//   ConsolePanel / 工作台里的按钮 --命令--> 当前打开的那个数据源
+//   ConsolePanel / CommandPanel(指令列表) / 工作台里的按钮 --命令--> 当前打开的那个数据源
 // 两种数据源同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
 class MainWindow : public QMainWindow
 {
@@ -43,6 +45,7 @@ private:
     void updateConnectionState();
     void updateLinkStats();
     void sendToDevice(const QByteArray &data);
+    void sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
     void applySidebarWidth();
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
@@ -57,9 +60,11 @@ private:
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
+    CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
 
     // 界面
     ConsolePanel *m_console = nullptr;
+    CommandPanel *m_commandPanel = nullptr;
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
     QSplitter *m_mainSplitter = nullptr;  // 左边工作台、右边侧边栏
