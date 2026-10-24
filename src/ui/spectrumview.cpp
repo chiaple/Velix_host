@@ -27,7 +27,6 @@ constexpr int kMaxLegendLines = 6;          // 左上角最多列几个通道的
 constexpr double kDecibelRange = 100.0;     // dB 模式纵轴显示多大的范围
 constexpr double kMinAmplitude = 1e-12;     // dB 模式里 0 换算成这个，免得 log(0)
 
-const QColor kLegendBackground(0x14, 0x15, 0x18, 210);  // 半透明，曲线从图例下面透出来
 const QColor kLegendText(0xe6, 0xe8, 0xeb);
 
 // 频率显示几位小数：分辨率越细，小数越多
@@ -155,6 +154,14 @@ void SpectrumView::recompute()
         if (trace.spectrum.sampleCount > 0)
             m_traces.push_back(std::move(trace));
     }
+}
+
+void SpectrumView::setInfoVisible(bool visible)
+{
+    if (m_infoVisible == visible)
+        return;
+    m_infoVisible = visible;
+    update();
 }
 
 QRectF SpectrumView::plotRect() const
@@ -348,8 +355,10 @@ void SpectrumView::paintEvent(QPaintEvent *)
         painter.setPen(QPen(kGrid, 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
         painter.setPen(kAxisText);
-        painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter,
-                         QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', yDigits));
+        QString label = QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', yDigits);
+        if (m_decibel)
+            label += QStringLiteral(" dB");  // 上面不留单独一行了，单位直接跟在刻度数字后面
+        painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter, label);
     }
 
     // 横轴刻度数跟着宽度走，窄的图上数字不会挤在一起
@@ -363,12 +372,9 @@ void SpectrumView::paintEvent(QPaintEvent *)
         painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
                          QString::number(f, 'g', xDigits));
     }
-    // 横轴单位写在左下角，纵轴单位(dB)写在左上角
+    // 横轴单位写在左下角
     painter.drawText(QRectF(0, plot.bottom() + 4, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignTop,
                      QStringLiteral("Hz"));
-    if (m_decibel)
-        painter.drawText(QRectF(0, 2, kMarginLeft - 8, kMarginTop - 4), Qt::AlignRight | Qt::AlignVCenter,
-                         QStringLiteral("dB"));
 
     // ---- 4. 画曲线：频点比像素多时，每个像素列取这一列里最高的频点，尖峰不会丢 ----
     painter.save();
@@ -412,29 +418,11 @@ void SpectrumView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 右上角：采样率、分辨率。图窄的时候从长到短挑一个放得下的 ----
     const QFontMetrics metrics = painter.fontMetrics();
     const Spectrum::Result &first = m_traces.front().spectrum;
     const int decimals = frequencyDecimals(first.resolutionHz);
-    const QString rateText = tr("%1 Hz(%2)").arg(QLocale().toString(rate, 'f', rate >= 100.0 ? 0 : 2),
-                                                 m_manualRate > 0.0 ? tr("手动") : tr("实测"));
-    const QString full = tr("采样率 %1 · 分辨率 %2 Hz").arg(rateText, QString::number(first.resolutionHz, 'f', decimals));
-    const QStringList candidates = {
-        m_usedPoints < m_rangePoints ? full + tr(" · 只算最近 %L1 点").arg(m_usedPoints) : full,
-        full,
-        tr("采样率 %1").arg(rateText),
-        rateText,
-    };
-    const QRectF topLine(plot.left(), 2, plot.width(), kMarginTop - 4);
-    for (const QString &info : candidates) {
-        if (metrics.horizontalAdvance(info) <= topLine.width()) {
-            painter.setPen(kAxisText);
-            painter.drawText(topLine, Qt::AlignRight | Qt::AlignVCenter, info);
-            break;
-        }
-    }
 
-    // ---- 6. 左上角图例：每个通道在看得见的频率范围里最高的峰。最多占绘图区六成高，不把曲线全盖住 ----
+    // ---- 5. 左上角图例：每个通道在看得见的频率范围里最高的峰。最多占绘图区六成高，不把曲线全盖住 ----
     const int lineHeight = metrics.height();
     const int maxLines = std::min(kMaxLegendLines + 1, int((plot.height() * 0.6 - 8) / lineHeight));
     struct LegendLine
@@ -469,7 +457,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
         legendWidth = std::max(legendWidth, metrics.horizontalAdvance(line.text));
     const QRectF legend(plot.left() + 6, plot.top() + 6, legendWidth + 24, lineHeight * lines.size() + 8);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(kLegendBackground);
+    painter.setBrush(kOverlayBackground);
     if (!lines.isEmpty())
         painter.drawRoundedRect(legend, 4, 4);
     for (int i = 0; i < lines.size(); ++i) {
@@ -485,6 +473,33 @@ void SpectrumView::paintEvent(QPaintEvent *)
                          line.text);
     }
 
+    // ---- 6. 右上角：采样率、分辨率(鼠标在控件上时才画)。图窄的时候从长到短挑一个放得下的 ----
+    if (m_infoVisible) {
+        const QString rateText = tr("%1 Hz(%2)").arg(QLocale().toString(rate, 'f', rate >= 100.0 ? 0 : 2),
+                                                     m_manualRate > 0.0 ? tr("手动") : tr("实测"));
+        const QString full = tr("采样率 %1 · 分辨率 %2 Hz").arg(rateText, QString::number(first.resolutionHz, 'f', decimals));
+        const QStringList candidates = {
+            m_usedPoints < m_rangePoints ? full + tr(" · 只算最近 %L1 点").arg(m_usedPoints) : full,
+            full,
+            tr("采样率 %1").arg(rateText),
+            rateText,
+        };
+        for (const QString &info : candidates) {
+            const double width = metrics.horizontalAdvance(info) + 12;
+            if (width > plot.width() - 12)
+                continue;
+            QRectF box(plot.right() - 6 - width, plot.top() + 6, width, lineHeight + 4);
+            if (!lines.isEmpty() && box.intersects(legend))  // 跟图例撞上了：放到右下角
+                box.moveBottom(plot.bottom() - 6);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(kOverlayBackground);
+            painter.drawRoundedRect(box, 4, 4);
+            painter.setPen(kAxisText);
+            painter.drawText(box, Qt::AlignCenter, info);
+            break;
+        }
+    }
+
     // ---- 7. 鼠标悬停：竖线和那里的频率 ----
     if (m_hoverX >= plot.left() && m_hoverX <= plot.right() && !m_dragging) {
         const double f = low + (m_hoverX - plot.left()) / plot.width() * (high - low);
@@ -497,7 +512,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
         const double x = m_hoverX + width + 4 > plot.right() ? m_hoverX - width - 4 : m_hoverX + 4;
         const QRectF label(x, plot.bottom() - lineHeight - 8, width, lineHeight + 4);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(kLegendBackground);
+        painter.setBrush(kOverlayBackground);
         painter.drawRoundedRect(label, 4, 4);
         painter.setPen(kLegendText);
         painter.drawText(label, Qt::AlignCenter, text);

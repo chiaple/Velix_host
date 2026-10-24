@@ -33,6 +33,9 @@ protected:
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    // 鼠标进出整个控件(包括标题栏)：进来时图上才显示帧率、采样率这些，平时让给曲线
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
     void rebuildChannelMenu();

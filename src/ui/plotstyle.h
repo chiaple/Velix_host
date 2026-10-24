@@ -17,11 +17,13 @@ inline const QColor kGrid(0x24, 0x27, 0x2c);
 inline const QColor kAxisText(0x8a, 0x90, 0x99);
 inline const QColor kPausedText(0xf5, 0xa5, 0x24);
 inline const QColor kManualText(0x3b, 0x82, 0xf6);
+inline const QColor kOverlayBackground(0x14, 0x15, 0x18, 210);  // 浮在曲线上的文字底色，半透明，曲线从下面透出来
 
 // 绘图区四周留给坐标轴文字的空间
 inline constexpr int kMarginLeft = 64;
 inline constexpr int kMarginRight = 12;
-inline constexpr int kMarginTop = 24;
+// 上面只留出最上面那个纵轴刻度数字的一半高度：帧率、"纵轴手动"这些提示都浮在绘图区里，不单独占一行
+inline constexpr int kMarginTop = 10;
 inline constexpr int kMarginBottom = 24;
 
 inline constexpr double kZoomPerNotch = 1.25;  // 滚轮滚一格缩放多少倍

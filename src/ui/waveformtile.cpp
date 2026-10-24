@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEnterEvent>
 #include <QEvent>
 #include <QFormLayout>
 #include <QJsonArray>
@@ -233,6 +234,22 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
+// enterEvent / leaveEvent：鼠标进出这个控件时 Qt 自动调用的虚函数，有点像 EXTI 的上升沿 / 下降沿中断。
+// 鼠标直接移到里面的波形图上，外面的控件也会收到"进来"，所以在这里管一次就够
+void WaveformTile::enterEvent(QEnterEvent *event)
+{
+    m_view->setInfoVisible(true);
+    m_spectrum->setInfoVisible(true);
+    Tile::enterEvent(event);
+}
+
+void WaveformTile::leaveEvent(QEvent *event)
+{
+    m_view->setInfoVisible(false);
+    m_spectrum->setInfoVisible(false);
+    Tile::leaveEvent(event);
+}
+
 bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_channelMenu && event->type() == QEvent::MouseButtonRelease) {

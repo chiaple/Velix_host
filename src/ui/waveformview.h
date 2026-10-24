@@ -43,6 +43,9 @@ public:
     void setAutoY();
     void setManualYRange(double min, double max);
 
+    // 右上角的"帧率 · 点数 · 通道数"：平时不画，鼠标移到控件上时由控件打开(跟标题栏的按钮一样，用的时候才出来)
+    void setInfoVisible(bool visible);
+
 protected:
     void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
@@ -81,6 +84,8 @@ private:
     double m_dragStartYMin = 0.0;
     double m_dragStartYMax = 0.0;
     double m_dragLastX = 0.0;  // 左右拖时，上次已经换算成帧数的位置
+
+    bool m_infoVisible = false;
 
     QElapsedTimer m_fpsClock;
     int m_paintsThisSecond = 0;

@@ -44,6 +44,9 @@ public:
     bool isDecibel() const { return m_decibel; }
     void setDecibel(bool decibel);
 
+    // 右上角的采样率、分辨率：平时不画，鼠标移到控件上时由控件打开
+    void setInfoVisible(bool visible);
+
     // 现在用的采样率，0 表示还不知道
     double sampleRate() const;
 
@@ -80,6 +83,7 @@ private:
 
     double m_manualRate = 0.0;
     bool m_decibel = false;
+    bool m_infoVisible = false;
 
     // 算好的频谱。数据、通道、采样率都没变就不重算(暂停时不用一遍遍算同样的东西)
     std::vector<Trace> m_traces;

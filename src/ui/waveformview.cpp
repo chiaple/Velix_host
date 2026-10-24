@@ -156,6 +156,14 @@ void WaveformView::drawHint(QPainter &painter, const QString &text)
     painter.drawText(rect(), Qt::AlignCenter, text);
 }
 
+void WaveformView::setInfoVisible(bool visible)
+{
+    if (m_infoVisible == visible)
+        return;
+    m_infoVisible = visible;
+    update();
+}
+
 QRectF WaveformView::plotRect() const
 {
     return QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
@@ -416,17 +424,23 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 右上角：刷新率和点数；左上角：暂停、往回翻、纵轴手动的提示 ----
-    const QRectF topLine(plot.left(), 2, plot.width(), kMarginTop - 4);
-    painter.setPen(kAxisText);
-    painter.drawText(topLine, Qt::AlignRight | Qt::AlignVCenter,
-                     tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size()));
-
-    double x = topLine.left();
-    auto drawTag = [&](const QString &text, const QColor &color) {
+    // ---- 5. 浮在绘图区里的提示：左上角暂停、往回翻、纵轴手动；右上角刷新率和点数(鼠标在控件上时才画) ----
+    // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
+    const QFontMetrics metrics = painter.fontMetrics();
+    const double tagHeight = metrics.height() + 4;
+    auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(kOverlayBackground);
+        painter.drawRoundedRect(box, 4, 4);
         painter.setPen(color);
-        painter.drawText(QRectF(x, topLine.top(), topLine.width(), topLine.height()), Qt::AlignLeft | Qt::AlignVCenter, text);
-        x += painter.fontMetrics().horizontalAdvance(text) + 12;
+        painter.drawText(box, Qt::AlignCenter, text);
+    };
+
+    double x = plot.left() + 6;
+    auto drawTag = [&](const QString &text, const QColor &color) {
+        const double width = metrics.horizontalAdvance(text) + 12;
+        drawOverlay(QRectF(x, plot.top() + 6, width, tagHeight), text, color);
+        x += width + 6;
     };
     if (m_window->isPaused()) {
         drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
@@ -434,4 +448,13 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     if (!m_autoY)
         drawTag(tr("纵轴手动 · 双击恢复自动"), kManualText);
+
+    if (m_infoVisible) {
+        const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
+        const double width = metrics.horizontalAdvance(info) + 12;
+        QRectF box(plot.right() - 6 - width, plot.top() + 6, width, tagHeight);
+        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
+            box.translate(0, tagHeight + 4);
+        drawOverlay(box, info, kAxisText);
+    }
 }
