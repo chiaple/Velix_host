@@ -1,6 +1,7 @@
 #include "ui/mainwindow.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -8,6 +9,7 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSerialPortInfo>
 #include <QSettings>
@@ -282,6 +284,8 @@ void MainWindow::connectDataFlow()
     connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
         m_ruleEngine->setBusy(running);  // 有流程在跑，规则先不启动新的
         m_suppressedRules.clear();
+        if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
+            m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
         m_flowPanel->setRunState(running, m_runner->currentPath());
     });
     connect(m_runner, &Automation::FlowRunner::finished, this,
@@ -316,7 +320,7 @@ void MainWindow::connectDataFlow()
 
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
-    connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendBytes);
+    connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
@@ -439,7 +443,39 @@ void MainWindow::updateLinkStats()
 
 void MainWindow::sendToDevice(const QByteArray &data)
 {
-    sendBytes(data, QString::fromUtf8(data).trimmed());
+    sendManual(data, QString::fromUtf8(data).trimmed());
+}
+
+void MainWindow::sendManual(const QByteArray &data, const QString &shown)
+{
+    if (confirmManualSend(shown))
+        sendBytes(data, shown);
+}
+
+// 流程正在等设备回复时，手动插一条命令可能让设备回别的东西，流程就等不到了。
+// 设成「先提示」时弹窗确认；勾上"以后不再询问"就改成「直接发送」(在「流程」标签里能改回来)
+bool MainWindow::confirmManualSend(const QString &shown)
+{
+    if (!m_runner->isRunning() || m_automation->manualSend() == Automation::AutomationStore::ManualSend::Allow)
+        return true;
+
+    // 这里不用 QMessageBox::question() 那种一行的写法，因为要往对话框里加一个勾选框
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr("流程正在运行"));
+    box.setText(tr("流程「%1」正在运行，手动发送「%2」可能打乱它。\n还要发送吗？").arg(m_runningFlowName, shown));
+    QPushButton *send = box.addButton(tr("发送"), QMessageBox::AcceptRole);
+    box.addButton(tr("取消"), QMessageBox::RejectRole);
+    box.setDefaultButton(send);
+    auto *dontAsk = new QCheckBox(tr("以后不再询问(在「流程」标签里能改回来)"), &box);
+    box.setCheckBox(dontAsk);  // QMessageBox 自带一个放勾选框的位置
+    box.exec();
+
+    if (box.clickedButton() != send)
+        return false;
+    if (dontAsk->isChecked())
+        m_automation->setManualSend(Automation::AutomationStore::ManualSend::Allow);
+    return true;
 }
 
 // shown：命令行里怎么显示。十六进制指令传 "AA 55 01" 进来，不然显示出来是一堆乱码
@@ -466,7 +502,6 @@ void MainWindow::startFlow(const QString &flowId)
         statusBar()->showMessage(tr("先连接设备(或者打开「测试数据」)再运行流程"), 3000);
         return;
     }
-    m_runningFlowName = flow->name;
     m_runner->start(flowId);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
 }
 

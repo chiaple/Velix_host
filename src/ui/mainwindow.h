@@ -53,7 +53,11 @@ private:
     void toggleSimulation();
     void updateConnectionState();
     void updateLinkStats();
+    // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
+    // 流程自己发的命令不走这里
     void sendToDevice(const QByteArray &data);
+    void sendManual(const QByteArray &data, const QString &shown);
+    bool confirmManualSend(const QString &shown);
     void sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
     void applySidebarWidth();
