@@ -38,6 +38,8 @@ qt_add_library(velixcore STATIC
     src/data/frameratemeter.cpp
     src/data/gridplacement.h
     src/data/gridplacement.cpp
+    src/data/commandstore.h
+    src/data/commandstore.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
 )

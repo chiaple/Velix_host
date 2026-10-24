@@ -1,5 +1,6 @@
-// 核心库 velixcore 的单元测试：混合流分离、通道数据中心、频谱计算。
+// 核心库 velixcore 的单元测试：混合流分离、通道数据中心、频谱计算、自定义指令。
 // 运行：构建后执行 ctest，或者直接运行 tst_streamdecoder 这个程序
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -11,6 +12,7 @@
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/commandstore.h"
 #include "data/frameratemeter.h"
 #include "data/gridplacement.h"
 #include "data/ringbuffer.h"
@@ -65,6 +67,9 @@ private slots:
 
     void spectrumFindsSinePeaks();
     void spectrumHandlesEdgeCases();
+
+    void commandPayloads();
+    void commandStoreKeepsIdsAndSaves();
 };
 
 void TestStreamDecoder::justFloatDetectsChannelCount()
@@ -506,6 +511,92 @@ void TestStreamDecoder::spectrumHandlesEdgeCases()
     for (float a : gaps.amplitude)
         QVERIFY(std::isfinite(a));
     QVERIFY(Spectrum::findPeak(gaps).amplitude > 0.5);
+}
+
+void TestStreamDecoder::commandPayloads()
+{
+    // 文本：内容 + 行尾
+    Command text;
+    text.content = QStringLiteral("STOP");
+    QCOMPARE(text.payload(), QByteArray("STOP\r\n"));
+    text.lineEnding = QByteArray();
+    QCOMPARE(text.payload(), QByteArray("STOP"));
+
+    // 十六进制：几种写法都是同样的字节，行尾不加
+    Command hex;
+    hex.format = Command::Format::Hex;
+    for (const char *written : {"AA 55 01", "aa5501", "0xAA, 0x55, 0x1", "  AA,55  01 "}) {
+        hex.content = QString::fromLatin1(written);
+        bool ok = false;
+        QCOMPARE(hex.payload(&ok), QByteArray("\xAA\x55\x01", 3));
+        QVERIFY2(ok, written);
+    }
+
+    // 写错了：单数位、不是十六进制的字符、中文
+    for (const QString &wrong : {QStringLiteral("ABC"), QStringLiteral("GG"), QStringLiteral("AA 停")}) {
+        bool ok = true;
+        QVERIFY(Command::parseHex(wrong, &ok).isEmpty());
+        QVERIFY2(!ok, qPrintable(wrong));
+    }
+
+    // 空的不算错，只是没有字节
+    bool ok = false;
+    QVERIFY(Command::parseHex(QString(), &ok).isEmpty());
+    QVERIFY(ok);
+}
+
+void TestStreamDecoder::commandStoreKeepsIdsAndSaves()
+{
+    CommandStore store;
+    QSignalSpy changed(&store, &CommandStore::changed);
+
+    Command stop;
+    stop.name = QStringLiteral("停止");
+    stop.content = QStringLiteral("STOP");
+    const QString stopId = store.add(stop);
+    Command hello;
+    hello.name = QStringLiteral("握手");
+    hello.content = QStringLiteral("AA 55");
+    hello.format = Command::Format::Hex;
+    const QString helloId = store.add(hello);
+
+    QVERIFY(!stopId.isEmpty());
+    QVERIFY(stopId != helloId);
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.indexOf(helloId), 1);
+    QCOMPARE(store.indexOf(QStringLiteral("没有这个")), -1);
+
+    // 改内容、改名：编号不变(以后绑定在按钮上的指令靠编号找)
+    Command renamed = store.at(0);
+    renamed.name = QStringLiteral("急停");
+    renamed.id = QStringLiteral("想改编号也改不了");
+    store.update(0, renamed);
+    QCOMPARE(store.at(0).id, stopId);
+    QCOMPARE(store.at(0).name, QStringLiteral("急停"));
+
+    // 存成 JSON 再读回来，内容、格式、行尾、编号都一样
+    Command withNewline = store.at(0);
+    withNewline.lineEnding = "\n";
+    store.update(0, withNewline);
+    CommandStore copy;
+    copy.loadJson(store.toJson());
+    QCOMPARE(copy.count(), 2);
+    QCOMPARE(copy.at(0).id, stopId);
+    QCOMPARE(copy.at(0).lineEnding, QByteArray("\n"));
+    QCOMPARE(copy.at(1).format, Command::Format::Hex);
+    QCOMPARE(copy.at(1).payload(), QByteArray("\xAA\x55", 2));
+
+    // 手改坏的文件：缺编号、编号重复，都补上新的
+    copy.loadJson(QJsonArray{QJsonObject{{"name", "a"}}, QJsonObject{{"id", "x"}}, QJsonObject{{"id", "x"}}});
+    QCOMPARE(copy.count(), 3);
+    QVERIFY(!copy.at(0).id.isEmpty());
+    QVERIFY(copy.at(1).id != copy.at(2).id);
+    QCOMPARE(copy.at(0).lineEnding, QByteArray("\r\n"));  // 缺了就用默认
+
+    store.remove(0);
+    QCOMPARE(store.count(), 1);
+    QCOMPARE(store.at(0).id, helloId);
+    QCOMPARE(changed.size(), 5);  // 加 2 次、改 2 次、删 1 次
 }
 
 QTEST_GUILESS_MAIN(TestStreamDecoder)
