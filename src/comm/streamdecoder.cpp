@@ -85,6 +85,9 @@ void StreamDecoder::feed(QByteArrayView bytes)
             case Message::Kind::ChannelInfo:
                 emit channelInfoReceived(message.channels);
                 break;
+            case Message::Kind::Discarded:
+                m_stats.unknownBytes += best.length;
+                break;
             }
             continue;
         }

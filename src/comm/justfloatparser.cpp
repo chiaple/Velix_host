@@ -64,6 +64,13 @@ Message JustFloatParser::take(QByteArrayView data, qsizetype length)
         m_candidate = count;
         m_repeats = 1;
     }
+
+    // 已经锁定了，这一帧的通道数却不一样，而且还没连续出现够次数：不能信，丢掉
+    if (m_locked > 0 && count != m_locked && m_repeats < kLockRepeats) {
+        message.kind = Message::Kind::Discarded;
+        message.values.clear();
+        return message;
+    }
     if (m_repeats >= kLockRepeats)
         m_locked = count;
 

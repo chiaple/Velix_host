@@ -55,6 +55,7 @@ private slots:
     void bytesSplitAcrossFeeds();
     void garbageIsSkipped();
     void channelCountChangeRelocks();
+    void strayFrameKeepsChannelCount();
     void justFloatOnlyIgnoresText();
 
     void ringBufferWrapsAround();
@@ -223,6 +224,32 @@ void TestStreamDecoder::channelCountChangeRelocks()
         stream += justFloat({1, 2, 3, 4, 5});
     decoder.feed(stream);
     QCOMPARE(decoder.lockedChannels(), 5);
+}
+
+// 锁定 7 通道以后，夹进一行带控制字节的文字(测试数据回显十六进制命令时就是这样)：
+// 文字解析器不认它，解码器逐字节跳过，JustFloat 会把剩下的半截文字和下一帧拼成一个 12 通道的"帧"。
+// 这一帧不能交出去，不然通道列表会多出 5 个、波形里冒出 1e22 这种怪值
+void TestStreamDecoder::strayFrameKeepsChannelCount()
+{
+    StreamDecoder decoder;
+    QSignalSpy spy(&decoder, &StreamDecoder::framesDecoded);
+    const QList<float> values = {1, 2, 3, 4, 5, 6, 7};
+
+    QByteArray stream;
+    for (int i = 0; i < 3; ++i)
+        stream += justFloat(values);
+    // 收到命令：�U 加一个 0x01 控制字节，再加 \r\n
+    stream += QByteArray("\xe6\x94\xb6\xe5\x88\xb0\xe5\x91\xbd\xe4\xbb\xa4\xef\xbc\x9a\xef\xbf\xbd" "U\x01\r\n");
+    for (int i = 0; i < 4; ++i)
+        stream += justFloat(values);
+    decoder.feed(stream);
+
+    const auto frames = collectFrames(spy);
+    QVERIFY(frames.size() >= 6);  // 夹着垃圾的那一帧可能跟着丢掉，其余都在
+    for (const QList<float> &frame : frames)
+        QCOMPARE(frame, values);
+    QCOMPARE(decoder.lockedChannels(), 7);
+    QVERIFY(decoder.stats().unknownBytes > 0);
 }
 
 void TestStreamDecoder::justFloatOnlyIgnoresText()
