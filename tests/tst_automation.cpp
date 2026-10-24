@@ -1,13 +1,19 @@
 // 自动化流程引擎(src/automation/)的单元测试。
 // 运行：构建后执行 ctest，或者直接运行 tst_automation 这个程序
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimer>
 
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "automation/flow.h"
+#include "automation/flowrunner.h"
+#include "automation/flowvalidator.h"
 #include "automation/rule.h"
+#include "data/commandstore.h"
 
 using namespace Automation;
 
@@ -44,6 +50,69 @@ QList<int> feed(RuleEngine &engine, const QStringList &lines)
     return counts;
 }
 
+// 一组流程，用 JSON 数组写
+QList<Flow> makeFlows(const char *json)
+{
+    QList<Flow> flows;
+    const QJsonArray array = QJsonDocument::fromJson(json).array();
+    for (const QJsonValue &value : array) {
+        Flow flow;
+        QString error;
+        if (!Flow::fromJson(value.toObject(), flow, &error))
+            qFatal("测试里的流程写错了：%s", qPrintable(error));
+        flows.append(flow);
+    }
+    return flows;
+}
+
+// 假设备：收到某条命令，过几毫秒回几行(跟真设备一样是"之后"才回)。
+// ignoreFirst：前几次收到命令装作没听见，用来测超时重试
+struct FakeDevice
+{
+    explicit FakeDevice(FlowRunner &runner)
+    {
+        QObject::connect(&runner, &FlowRunner::sendRequested, &context, [this, &runner](const QByteArray &data) {
+            received.append(data);
+            if (ignoreFirst > 0) {
+                --ignoreFirst;
+                return;
+            }
+            const QStringList lines = replies.value(data);
+            if (immediate) {  // 在发送的信号里就直接回：测"回复快到还没开始等"
+                for (const QString &line : lines)
+                    runner.feedLine(line);
+                return;
+            }
+            QTimer::singleShot(5, &context, [&runner, lines] {
+                for (const QString &line : lines)
+                    runner.feedLine(line);
+            });
+        });
+    }
+
+    QObject context;  // 信号连接和定时器挂在它上面，FakeDevice 没了连接就自动断开
+    QHash<QByteArray, QStringList> replies;
+    QList<QByteArray> received;
+    int ignoreFirst = 0;
+    bool immediate = false;
+};
+
+// 运行一个流程直到结束，返回结果；日志放进 log
+FlowRunner::Result runFlow(FlowRunner &runner, const QString &flowId, QStringList *log = nullptr)
+{
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QSignalSpy logs(&runner, &FlowRunner::logMessage);
+    if (!runner.start(flowId))
+        qFatal("流程 %s 启动不了", qPrintable(flowId));
+    if (finished.isEmpty() && !finished.wait(3000))
+        qFatal("流程 %s 3 秒内没结束", qPrintable(flowId));
+    if (log) {
+        for (const QList<QVariant> &args : logs)
+            log->append(args.at(0).toString());
+    }
+    return finished.at(0).at(0).value<FlowRunner::Result>();
+}
+
 Condition makeCondition(const char *json)
 {
     Condition condition;
@@ -74,6 +143,18 @@ private slots:
     void ruleIgnoresUnrelatedLines();
     void ruleOnceAndBusy();
     void ruleConfigErrors();
+
+    void flowSendAndWait();
+    void flowRetryAndResend();
+    void flowIfBranch();
+    void flowSubflowResults();
+    void flowRequirementExample();
+    void flowIgnoresStaleLines();
+    void flowFastReplyNotMissed();
+    void flowStop();
+    void flowCommandReference();
+    void flowParseErrors();
+    void flowValidation();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -337,6 +418,275 @@ void TestAutomation::ruleConfigErrors()
     QCOMPARE(copy.once, true);
     QCOMPARE(copy.extract.keyword, QString("T"));
     QCOMPARE(copy.condition.expected, QString("80"));
+}
+
+void TestAutomation::flowSendAndWait()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Hello", "steps": [
+        {"type": "send", "data": "ping"},
+        {"type": "wait", "match": "pong", "timeoutMs": 500},
+        {"type": "log", "message": "设备在线"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("ping\r\n", {"boot...", "pong"});
+
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Hello", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received, (QList<QByteArray>{"ping\r\n"}));
+    QVERIFY(log.contains("等到：pong"));
+    QVERIFY(log.contains("设备在线"));
+    QVERIFY(!runner.isRunning());
+}
+
+// 设备前两次没反应，第三次才回：重试时重发
+void TestAutomation::flowRetryAndResend()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "ThreeTimes", "steps": [{"type": "send", "data": "f"},
+            {"type": "wait", "match": "C", "timeoutMs": 40, "retries": 2, "resend": true}]},
+        {"id": "TwoTimes", "steps": [{"type": "send", "data": "f"},
+            {"type": "wait", "match": "C", "timeoutMs": 40, "retries": 1, "resend": true}]},
+        {"id": "GiveUpAndGoOn", "steps": [{"type": "send", "data": "f"},
+            {"type": "wait", "match": "C", "timeoutMs": 40, "onTimeout": "continue"},
+            {"type": "log", "message": "没等到也继续"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("f\r\n", {"C"});
+
+    device.ignoreFirst = 2;
+    QCOMPARE(runFlow(runner, "ThreeTimes"), FlowRunner::Result::Success);
+    QCOMPARE(device.received.size(), 3);  // 发了一次，重发了两次
+
+    device.received.clear();
+    device.ignoreFirst = 2;
+    QCOMPARE(runFlow(runner, "TwoTimes"), FlowRunner::Result::Timeout);  // 只能等两次，不够
+    QCOMPARE(device.received.size(), 2);
+
+    device.ignoreFirst = 5;
+    QStringList log;
+    QCOMPARE(runFlow(runner, "GiveUpAndGoOn", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("没等到也继续"));
+}
+
+// if 拿"最近等到的那一行"判断
+void TestAutomation::flowIfBranch()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Check", "steps": [
+        {"type": "send", "data": "info"},
+        {"type": "wait", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+                         "condition": {"op": "exists"}, "timeoutMs": 500},
+        {"type": "if", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+                       "condition": {"op": "!=", "expected": "0x1234", "compare": "number"},
+                       "then": [{"type": "log", "message": "需要升级"}],
+                       "else": [{"type": "log", "message": "跳过升级"}]}]}])json"));
+    FakeDevice device(runner);
+
+    device.replies.insert("info\r\n", {"INV EEPROM CRC :0x0001", "INV Flash CRC :0xb76a"});
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Check", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("需要升级"));
+    QVERIFY(!log.contains("跳过升级"));
+
+    device.replies.insert("info\r\n", {"INV Flash CRC :0x1234"});
+    log.clear();
+    QCOMPARE(runFlow(runner, "Check", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("跳过升级"));
+}
+
+void TestAutomation::flowSubflowResults()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Broken", "steps": [{"type": "return", "result": "fail", "message": "握手失败"}]},
+        {"id": "Strict", "steps": [{"type": "call", "flow": "Broken"}, {"type": "log", "message": "不该走到这"}]},
+        {"id": "Tolerant", "steps": [{"type": "call", "flow": "Broken", "onFail": "continue"},
+                                     {"type": "log", "message": "子流程失败了也继续"}]},
+        {"id": "Outer", "steps": [{"type": "call", "flow": "Strict"}]}])json"));
+
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Strict", &log), FlowRunner::Result::Failed);
+    QVERIFY(!log.contains("不该走到这"));
+
+    log.clear();
+    QCOMPARE(runFlow(runner, "Tolerant", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("子流程失败了也继续"));
+
+    // 失败一层层往外传：Broken → Strict → Outer
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QCOMPARE(runFlow(runner, "Outer"), FlowRunner::Result::Failed);
+    QCOMPARE(finished.at(0).at(1).toString(), QString("握手失败"));
+}
+
+// 需求文档 5.3 的例子(文件传输先用"等确认"代替)
+void TestAutomation::flowRequirementExample()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "DeviceUpgrade", "name": "设备升级", "steps": [
+            {"type": "send", "data": "info"},
+            {"type": "wait", "id": "读 CRC", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+                             "condition": {"op": "exists"}, "timeoutMs": 500},
+            {"type": "if", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+                           "condition": {"op": "!=", "expected": "0x1234", "compare": "number"},
+                           "then": [{"type": "call", "flow": "FlashUpgrade"}],
+                           "else": [{"type": "log", "message": "Flash 正常，跳过"}]},
+            {"type": "log", "message": "升级流程结束"}]},
+        {"id": "FlashUpgrade", "name": "Flash 升级", "steps": [
+            {"type": "send", "data": "f"},
+            {"type": "wait", "id": "等待握手", "match": "C", "timeoutMs": 500, "retries": 2, "resend": true},
+            {"type": "send", "data": "AA 55", "format": "hex"},
+            {"type": "wait", "match": "BURN OK", "timeoutMs": 500},
+            {"type": "return", "result": "success"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("info\r\n", {"INV Flash CRC :0xb76a"});
+    device.replies.insert("f\r\n", {"C"});
+    device.replies.insert(QByteArray("\xAA\x55", 2), {"BURN OK"});
+
+    QStringList paths;
+    connect(&runner, &FlowRunner::stepChanged, this, [&paths](const QString &path) { paths.append(path); });
+    QStringList log;
+    QCOMPARE(runFlow(runner, "DeviceUpgrade", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received, (QList<QByteArray>{"info\r\n", "f\r\n", QByteArray("\xAA\x55", 2)}));
+    QVERIFY(log.contains("调用子流程「Flash 升级」"));
+    QVERIFY(log.contains("发送：AA 55"));
+    QVERIFY(log.contains("升级流程结束"));
+    QVERIFY(paths.contains("设备升级 › Flash 升级 › 等待握手"));  // 界面上显示当前在哪一步
+}
+
+// 需求 6："避免上一阶段的旧数据被误判为当前阶段响应"：延时期间来的 OK 不算
+void TestAutomation::flowIgnoresStaleLines()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Stale", "steps": [
+        {"type": "send", "data": "ping"},
+        {"type": "delay", "ms": 60},
+        {"type": "wait", "match": "OK", "timeoutMs": 60}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("ping\r\n", {"OK"});  // 5 ms 后就回了，那时还在延时
+    QCOMPARE(runFlow(runner, "Stale"), FlowRunner::Result::Timeout);
+}
+
+// 回复快到"发送的信号还没返回就来了"，也不能错过
+void TestAutomation::flowFastReplyNotMissed()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Fast", "steps": [
+        {"type": "send", "data": "ping"}, {"type": "wait", "match": "pong", "timeoutMs": 200}]}])json"));
+    FakeDevice device(runner);
+    device.immediate = true;
+    device.replies.insert("ping\r\n", {"pong"});
+    QCOMPARE(runFlow(runner, "Fast"), FlowRunner::Result::Success);
+}
+
+void TestAutomation::flowStop()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Long", "steps": [{"type": "wait", "match": "never", "timeoutMs": 5000}]}])json"));
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Long"));
+    QVERIFY(!runner.start("Long"));  // 同一时间只跑一个
+    QTimer::singleShot(20, &runner, [&runner] { runner.stop(); });
+    QVERIFY(finished.wait(1000));
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+    QTest::qWait(50);
+    QCOMPARE(finished.size(), 1);  // 停了以后定时器不会再响
+    QVERIFY(!runner.isRunning());
+    QVERIFY(!runner.start("NoSuchFlow"));
+}
+
+// send 引用指令台里的指令(按编号)
+void TestAutomation::flowCommandReference()
+{
+    CommandStore commands;
+    Command hello;
+    hello.id = "cmd-hello";
+    hello.content = "AA 01";
+    hello.format = Command::Format::Hex;
+    commands.add(hello);
+
+    FlowRunner runner;
+    runner.setCommandStore(&commands);
+    runner.setFlows(makeFlows(R"json([
+        {"id": "UseCommand", "steps": [{"type": "send", "command": "cmd-hello"}]},
+        {"id": "Missing", "steps": [{"type": "send", "command": "cmd-gone"}]}])json"));
+    FakeDevice device(runner);
+
+    QCOMPARE(runFlow(runner, "UseCommand"), FlowRunner::Result::Success);
+    QCOMPARE(device.received, (QList<QByteArray>{QByteArray("\xAA\x01", 2)}));
+    QCOMPARE(runFlow(runner, "Missing"), FlowRunner::Result::Failed);
+}
+
+void TestAutomation::flowParseErrors()
+{
+    auto error = [](const char *json) {
+        Flow flow;
+        QString message;
+        return Flow::fromJson(QJsonDocument::fromJson(json).object(), flow, &message) ? QString() : message;
+    };
+    QVERIFY(error(R"json({"steps": []})json").contains("id"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "jump"}]})json").contains("步骤类型"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "send"}]})json").contains("发什么"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "send", "data": "GG", "format": "hex"}]})json").contains("十六进制"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "wait", "match": "C", "timeoutMs": 0}]})json").contains("timeoutMs"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "wait"}]})json").contains("等什么"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "delay"}]})json").contains("ms"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "call"}]})json").contains("flow"));
+
+    // 出错位置写清楚：哪个流程、第几步、在哪个分支里
+    const QString nested = error(R"json({"id": "Main", "steps": [{"type": "log"},
+        {"type": "if", "condition": {"op": "exists"}, "then": [{"type": "wait", "match": "C", "retries": -1}]}]})json");
+    QVERIFY2(nested.contains("流程「Main」第 2 步") && nested.contains("then 第 1 步") && nested.contains("retries"),
+             qPrintable(nested));
+
+    // 存出来再读回去，再存一次，两次一样
+    const QList<Flow> flows = makeFlows(R"json([{"id": "Round", "name": "来回", "steps": [
+        {"type": "send", "data": "f", "lineEnding": "\n"},
+        {"type": "wait", "match": "C", "timeoutMs": 300, "retries": 2, "resend": true, "onTimeout": "continue"},
+        {"type": "if", "condition": {"op": "exists"}, "then": [{"type": "call", "flow": "X", "onFail": "continue"}],
+         "else": [{"type": "return", "result": "fail", "message": "不行"}]},
+        {"type": "delay", "ms": 10}]}])json");
+    Flow copy;
+    QVERIFY(Flow::fromJson(flows.first().toJson(), copy, nullptr));
+    QCOMPARE(copy.toJson(), flows.first().toJson());
+}
+
+void TestAutomation::flowValidation()
+{
+    // 没问题的
+    QVERIFY(validateFlows(makeFlows(R"json([{"id": "A", "steps": [{"type": "call", "flow": "B"}]},
+                                            {"id": "B", "steps": []}])json"), nullptr).isEmpty());
+
+    auto problems = [](const char *json, const CommandStore *commands = nullptr) {
+        return validateFlows(makeFlows(json), commands).join('\n');
+    };
+    QVERIFY(problems(R"json([{"id": "A", "steps": []}, {"id": "A", "steps": []}])json").contains("编号都是「A」"));
+    QVERIFY(problems(R"json([{"id": "A", "steps": [{"type": "call", "flow": "Nope"}]}])json").contains("「Nope」不存在"));
+
+    // A → B → C → A 绕成环；if 分支里的调用也要查
+    const QString cycle = problems(R"json([
+        {"id": "A", "steps": [{"type": "call", "flow": "B"}]},
+        {"id": "B", "steps": [{"type": "if", "condition": {"op": "exists"}, "then": [{"type": "call", "flow": "C"}]}]},
+        {"id": "C", "steps": [{"type": "call", "flow": "A"}]}])json");
+    QVERIFY2(cycle.contains("循环调用") && cycle.contains("A → B → C → A"), qPrintable(cycle));
+
+    // 自己调自己
+    QVERIFY(problems(R"json([{"id": "Self", "steps": [{"type": "call", "flow": "Self"}]}])json").contains("循环调用"));
+
+    // 引用了指令台里没有的指令
+    CommandStore commands;
+    QVERIFY(problems(R"json([{"id": "A", "steps": [{"type": "send", "command": "gone"}]}])json", &commands)
+                .contains("「gone」在指令台里不存在"));
+
+    // 一条 18 层的调用链：超过 16 层
+    QJsonArray chain;
+    for (int i = 0; i < 18; ++i) {
+        QJsonArray steps;
+        if (i < 17)
+            steps.append(QJsonObject{{"type", "call"}, {"flow", QString("F%1").arg(i + 1)}});
+        chain.append(QJsonObject{{"id", QString("F%1").arg(i)}, {"steps", steps}});
+    }
+    QVERIFY(problems(QJsonDocument(chain).toJson().constData()).contains("超过 16 层"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
