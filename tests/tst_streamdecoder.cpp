@@ -59,6 +59,7 @@ private slots:
     void strayFrameKeepsChannelCount();
     void justFloatOnlyIgnoresText();
     void discardPendingKeepsLock();
+    void idleTextWithoutNewline();
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
@@ -276,6 +277,42 @@ void TestStreamDecoder::strayFrameKeepsChannelCount()
 
 // 传文件前：设备一直发的 "CCC" 没有换行，攒在缓冲区里。扔掉它，但锁定的通道数留着，
 // 传完以后波形帧接着正常解，不会因为重新识别把头几帧当成乱码文字
+// 没有换行的文字(Bootloader 一直发的 C、提示符 "> ")：停 100 ms 后当成一行交出去
+void TestStreamDecoder::idleTextWithoutNewline()
+{
+    StreamDecoder decoder;
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+
+    decoder.feed("CCC");
+    QCOMPARE(text.size(), 0);  // 还不知道后面有没有，先不交
+    QVERIFY(text.wait(1000));
+    QCOMPARE(text.first().at(0).toString(), QString("CCC"));
+
+    // 中间停顿没超过 100 ms：还是一整行
+    text.clear();
+    decoder.feed("abc");
+    QTest::qWait(20);
+    decoder.feed("def\r\n");
+    QCOMPARE(text.size(), 1);
+    QCOMPARE(text.first().at(0).toString(), QString("abcdef"));
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
+    QCOMPARE(text.size(), 1);  // 后面没有剩下的，不会多出一行
+
+    // 半截的波形帧不是文字，不交出去
+    text.clear();
+    decoder.feed(justFloat({1, 2, 3}).left(7));
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
+    QCOMPARE(text.size(), 0);
+
+    // 只收 JustFloat 时也不交
+    StreamDecoder floatsOnly;
+    floatsOnly.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy floatText(&floatsOnly, &StreamDecoder::textReceived);
+    floatsOnly.feed("CCC");
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
+    QCOMPARE(floatText.size(), 0);
+}
+
 void TestStreamDecoder::discardPendingKeepsLock()
 {
     StreamDecoder decoder;

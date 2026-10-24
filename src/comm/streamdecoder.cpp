@@ -1,5 +1,9 @@
 #include "comm/streamdecoder.h"
 
+#include <QTimer>
+
+#include <algorithm>
+
 namespace {
 
 // 有解析器在等数据时，最多攒这么多字节；再多还认不出来，说明开头是垃圾数据
@@ -9,7 +13,11 @@ constexpr qsizetype kMaxPending = 4096;
 
 StreamDecoder::StreamDecoder(QObject *parent)
     : QObject(parent)
+    , m_idleTimer(new QTimer(this))
 {
+    m_idleTimer->setSingleShot(true);
+    m_idleTimer->setInterval(kIdleFlushMs);
+    connect(m_idleTimer, &QTimer::timeout, this, &StreamDecoder::flushIdleText);
 }
 
 void StreamDecoder::setMode(Mode mode)
@@ -20,6 +28,7 @@ void StreamDecoder::setMode(Mode mode)
 
 void StreamDecoder::reset()
 {
+    m_idleTimer->stop();
     m_buffer.clear();
     m_justFloat.reset();
     m_textLine.reset();
@@ -27,7 +36,27 @@ void StreamDecoder::reset()
 
 void StreamDecoder::discardPending()
 {
+    m_idleTimer->stop();
     m_buffer.clear();
+}
+
+void StreamDecoder::flushIdleText()
+{
+    if (m_buffer.isEmpty() || m_mode == Mode::JustFloatOnly)
+        return;
+    // 只交出确实是文字的：半截的波形帧里几乎总有 0x00 这类控制字节，不能当成文字显示
+    const bool text = std::all_of(m_buffer.cbegin(), m_buffer.cend(), [](char c) {
+        const uchar u = uchar(c);
+        return u == '\t' || u == '\r' || (u >= 0x20 && u != 0x7f);
+    });
+    if (!text)
+        return;
+    const QString line = QString::fromUtf8(m_buffer).remove(QLatin1Char('\r'));
+    m_buffer.clear();
+    if (line.isEmpty())
+        return;
+    ++m_stats.lines;
+    emit textReceived(line);
 }
 
 QList<ProtocolParser *> StreamDecoder::activeParsers()
@@ -109,6 +138,12 @@ void StreamDecoder::feed(QByteArrayView bytes)
     }
 
     m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
+
+    // 还剩半截：重新开始计时，这么久没有新数据就把它当成一行先交出去(见 flushIdleText)
+    if (m_buffer.isEmpty())
+        m_idleTimer->stop();
+    else
+        m_idleTimer->start();
 
     if (!frames.isEmpty())
         emit framesDecoded(frames);

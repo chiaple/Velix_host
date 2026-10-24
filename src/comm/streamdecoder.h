@@ -7,6 +7,8 @@
 #include "comm/justfloatparser.h"
 #include "comm/textlineparser.h"
 
+class QTimer;
+
 // 混合流分离：同一条字节流里可能同时有二进制波形帧、文字回复、FireWater 数字行，
 // 每收到一批字节，就轮流问各个解析器"开头这段是不是你的"，把消息一条条切出来：
 //   数据帧 -> framesDecoded，文字 -> textReceived，通道描述 -> channelInfoReceived
@@ -16,6 +18,9 @@
 //   2. 都是 Weak(可能)，选最短的：先把短的那条切走，剩下的还能继续判断
 //   3. 都不是，但有人说数据没收全：先停下等下一批
 //   4. 谁都不认识：跳过开头一个字节，计入"未识别字节"
+//
+// 没有换行的文字：设备打印提示符("> ")、Bootloader 一直发 'C' 这类都不换行，
+// 一直等换行就永远显示不出来。所以数据停了 kIdleFlushMs 还没等到换行，就把攒着的文字当成一行先交出去
 class StreamDecoder : public QObject
 {
     Q_OBJECT
@@ -43,6 +48,9 @@ public:
 
     // 重新连接时调用：清掉缓冲区里的半截数据和 JustFloat 锁定的通道数
     void reset();
+    // 数据停了这么久还没等到换行，就把半截文字当成一行交出去
+    static constexpr int kIdleFlushMs = 100;
+
     // 只扔掉缓冲区里的半截数据，锁定的通道数留着。
     // 传文件前用：设备一直发的 "CCC" 没有换行，攒在缓冲区里，不扔掉会跟传完后的第一行粘在一起
     void discardPending();
@@ -59,6 +67,7 @@ signals:
     void channelInfoReceived(const QList<ChannelMeta> &channels);
 
 private:
+    void flushIdleText();  // 定时器到了：缓冲区里剩下的全是文字的话，当成一行交出去
     QList<ProtocolParser *> activeParsers();
 
     JustFloatParser m_justFloat;
@@ -66,4 +75,5 @@ private:
     Mode m_mode = Mode::Auto;
     QByteArray m_buffer;  // 还没解析完的字节
     Stats m_stats;
+    QTimer *m_idleTimer;
 };
