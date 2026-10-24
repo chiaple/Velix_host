@@ -139,7 +139,7 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     collapse->setToolTip(tr("收起工作台，侧边栏占满整个窗口"));
     connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
 
-    auto *header = new QHBoxLayout;
+    auto *header = m_header = new QHBoxLayout;
     header->addWidget(collapse);
     header->addWidget(title);
     header->addSpacing(8);
@@ -193,6 +193,11 @@ void Workspace::setCollapsed(bool collapsed)
     setMinimumWidth(collapsed ? kStripWidth : 0);
     setMaximumWidth(collapsed ? kStripWidth : QWIDGETSIZE_MAX);
     emit collapsedChanged(collapsed);
+}
+
+void Workspace::addHeaderWidget(QWidget *widget)
+{
+    m_header->addWidget(widget);
 }
 
 bool Workspace::isCollapsed() const

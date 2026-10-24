@@ -6,6 +6,7 @@
 #include <QWidget>
 
 class QComboBox;
+class QHBoxLayout;
 class QPoint;
 class QStackedWidget;
 class QTabBar;
@@ -47,6 +48,9 @@ public:
     void setCollapsed(bool collapsed);
     bool isCollapsed() const;
 
+    // 标题栏最右边放一个别人给的控件(主窗口放"展开侧边栏"的 «)
+    void addHeaderWidget(QWidget *widget);
+
 signals:
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
     void collapsedChanged(bool collapsed);
@@ -72,6 +76,7 @@ private:
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行
     QStackedWidget *m_stack;  // 页面内容，跟标签一一对应
     QComboBox *m_windowBox;
+    QHBoxLayout *m_header = nullptr;  // 标题栏那一行
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
     QWidget *m_strip = nullptr;  // 收起后的窄边
 

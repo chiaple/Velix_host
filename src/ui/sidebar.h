@@ -33,6 +33,9 @@ public:
     bool isCollapsed() const { return m_collapsed; }
     void setCollapsed(bool collapsed);
 
+    // 标签栏最左边放一个别人给的控件(主窗口放"展开工作台"的 »)
+    void setLeftCornerWidget(QWidget *widget);
+
     // 设备发来一行文字。命令行正看着就不管，看不见就记成未读
     void noteReceived(const QString &line);
 

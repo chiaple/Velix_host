@@ -187,6 +187,38 @@ void MainWindow::setupCentralArea()
     m_console->setCommandStore(m_commands);
     m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, m_filePanel, this);
 
+    // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
+    auto *expandWorkspace = new QToolButton(this);
+    expandWorkspace->setObjectName(QStringLiteral("sidebarToggle"));
+    expandWorkspace->setText(QStringLiteral("»"));
+    expandWorkspace->setToolTip(tr("展开工作台(波形、按钮、数值……)"));
+    connect(expandWorkspace, &QToolButton::clicked, this, [this] { m_workspace->setCollapsed(false); });
+    m_expandWorkspace = expandWorkspace;
+    m_expandWorkspace->hide();
+    m_sidebar->setLeftCornerWidget(m_expandWorkspace);
+
+    m_expandSidebar = new QWidget(this);
+    auto *expandSidebar = new QToolButton(m_expandSidebar);
+    expandSidebar->setObjectName(QStringLiteral("sidebarToggle"));
+    expandSidebar->setText(QStringLiteral("«"));
+    expandSidebar->setToolTip(tr("展开侧边栏(通道、命令行、指令、流程、文件)"));
+    connect(expandSidebar, &QToolButton::clicked, this, [this] { m_sidebar->setCollapsed(false); });
+    auto *unreadBadge = new QLabel(m_expandSidebar);  // 侧边栏收着时命令行的未读数，原来在窄边上
+    unreadBadge->setProperty("role", "unreadBadge");
+    unreadBadge->setToolTip(tr("设备回复还没看，点 « 展开"));
+    unreadBadge->hide();
+    connect(m_sidebar, &SideBar::unreadChanged, unreadBadge, [unreadBadge](int count) {
+        unreadBadge->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
+        unreadBadge->setVisible(count > 0);
+    });
+    auto *expandLayout = new QHBoxLayout(m_expandSidebar);
+    expandLayout->setContentsMargins(0, 0, 0, 0);
+    expandLayout->setSpacing(2);
+    expandLayout->addWidget(unreadBadge);
+    expandLayout->addWidget(expandSidebar);
+    m_expandSidebar->hide();
+    m_workspace->addHeaderWidget(m_expandSidebar);
+
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
     m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
     m_mainSplitter->setContentsMargins(12, 12, 12, 12);
@@ -202,22 +234,28 @@ void MainWindow::setupCentralArea()
 // 重新分配分隔条两边的宽度：展开时侧边栏回到记下的宽度，收起时只留窄边，其余都给工作台。
 // 侧边栏收起后自己变窄了，但 QSplitter 不会自动把空出来的宽度分给工作台，要这里分一次
 // 工作台收起时反过来：工作台只留窄边，其余都给侧边栏
+//
+// 只收起一边时，收起的那边整个藏起来(QSplitter 不给藏起来的控件分地方)，
+// 展开按钮放到另一边的标题栏里；两边都收起时才留两条窄边(不然展开按钮没地方放)
 void MainWindow::applySidebarWidth()
 {
+    const bool workspaceCollapsed = m_workspace->isCollapsed();
+    const bool sidebarCollapsed = m_sidebar->isCollapsed();
+    m_workspace->setVisible(!workspaceCollapsed || sidebarCollapsed);
+    m_sidebar->setVisible(!sidebarCollapsed || workspaceCollapsed);
+    m_expandWorkspace->setVisible(workspaceCollapsed && !sidebarCollapsed);
+    m_expandSidebar->setVisible(sidebarCollapsed && !workspaceCollapsed);
+    if (workspaceCollapsed != sidebarCollapsed)
+        return;  // 只剩一边显示着，整个宽度都是它的
+
     const int available = m_mainSplitter->contentsRect().width() - m_mainSplitter->handleWidth();
-    if (m_workspace->isCollapsed() && m_sidebar->isCollapsed()) {
+    if (workspaceCollapsed && sidebarCollapsed) {
         // 两边都收着：两边都限宽的话整块地方会被挤窄，所以让工作台这边不限宽，窄边靠左、其余空着
         m_workspace->setMaximumWidth(QWIDGETSIZE_MAX);
         m_mainSplitter->setSizes({available - m_sidebar->minimumWidth(), m_sidebar->minimumWidth()});
         return;
     }
-    if (m_workspace->isCollapsed()) {
-        m_workspace->setMaximumWidth(m_workspace->minimumWidth());  // 上面可能放开过，收回窄边宽
-        m_mainSplitter->setSizes({m_workspace->minimumWidth(), available - m_workspace->minimumWidth()});
-        return;
-    }
-    const int sidebar = m_sidebar->isCollapsed() ? m_sidebar->minimumWidth() : m_sidebarWidth;
-    m_mainSplitter->setSizes({available - sidebar, sidebar});
+    m_mainSplitter->setSizes({available - m_sidebarWidth, m_sidebarWidth});
 }
 
 void MainWindow::setupStatusBar()

@@ -98,6 +98,11 @@ void SideBar::setCollapsed(bool collapsed)
     emit collapsedChanged(collapsed);
 }
 
+void SideBar::setLeftCornerWidget(QWidget *widget)
+{
+    m_tabs->setCornerWidget(widget, Qt::TopLeftCorner);
+}
+
 int SideBar::currentTab() const
 {
     return m_tabs->currentIndex();
