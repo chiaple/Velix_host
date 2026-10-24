@@ -165,8 +165,10 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     if (!step.id.isEmpty())
         text = QStringLiteral("%1 · %2").arg(step.id, text);
     auto *content = new QLabel(text, card);
-    content->setToolTip(text);
-    content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 太长就截掉，不把窗口撑宽
+    // 太长就换行显示，卡片跟着变高；水平方向设成 Ignored，长文字不会把窗口撑宽。
+    // 换行的 QLabel 按"给多宽就算出要多高"(heightForWidth)排版，网格布局会照这个高度给它留地方
+    content->setWordWrap(true);
+    content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     auto *up = cardButton(QStringLiteral("↑"), tr("上移"), card);
     auto *down = cardButton(QStringLiteral("↓"), tr("下移"), card);
