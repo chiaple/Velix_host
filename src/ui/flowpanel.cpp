@@ -1,5 +1,6 @@
 #include "ui/flowpanel.h"
 
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -8,6 +9,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -19,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -132,6 +135,14 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     manageMenu->addSeparator();
     connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
     connect(manageMenu->addAction(tr("导出这个方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
+    manageMenu->addSeparator();
+    connect(manageMenu->addAction(tr("复制给 AI(格式说明 + 当前配置)")), &QAction::triggered, this, [this] {
+        copyForAi();
+        QMessageBox::information(this, tr("已复制"),
+                                 tr("格式说明和当前方案的配置已经复制到剪贴板。\n"
+                                    "粘贴给 AI，在最后写上设备打印的原样文字和你要做的事，"
+                                    "再把它生成的 JSON 贴进「编辑 JSON」"));
+    });
     manageButton->setMenu(manageMenu);
 
     auto *profileRow = new QHBoxLayout;
@@ -432,6 +443,16 @@ void FlowPanel::editJson()
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    // 左下角「复制给 AI」：AI 生成的 JSON 就是贴回这里，所以放在这里最顺手
+    auto *copyButton = new QPushButton(tr("复制给 AI"), &dialog);
+    copyButton->setToolTip(tr("把格式说明和当前配置复制到剪贴板，粘贴给 AI 再写上需求，让它照着生成"));
+    buttons->addButton(copyButton, QDialogButtonBox::ResetRole);  // ResetRole 的按钮排在左边
+    connect(copyButton, &QPushButton::clicked, &dialog, [this, copyButton] {
+        copyForAi();
+        copyButton->setText(tr("已复制 ✓"));
+        QTimer::singleShot(2000, copyButton, [copyButton] { copyButton->setText(QObject::tr("复制给 AI")); });
+    });
 
     QJsonObject parsed;
     auto check = [&] {
@@ -775,4 +796,21 @@ void FlowPanel::reportMissingFiles()
                              tr("方案「%1」文件区里这些文件在这台电脑上找不到，"
                                 "到「文件」标签里点 ⚙ 重新选一下：\n\n%2")
                                  .arg(m_profiles->currentName(), missing.join('\n')));
+}
+
+// 复制到剪贴板的内容：
+//   格式说明全文(程序里打包了一份 docs/automation-json-reference.md)
+//   当前方案的配置(AI 可以在它的基础上改，也能照着学写法)
+//   最后留一段让用户填需求
+void FlowPanel::copyForAi()
+{
+    QFile reference(QStringLiteral(":/docs/automation-json-reference.md"));
+    const QString guide = reference.open(QIODevice::ReadOnly) ? QString::fromUtf8(reference.readAll())
+                                                              : tr("(格式说明没打包进程序，见 docs/automation-json-reference.md)");
+    const QString text = guide
+                         + tr("\n\n---\n\n## 当前方案「%1」的配置(可以在这个基础上改，也可以参考写法)\n\n```json\n%2\n```\n\n"
+                              "## 我的需求\n\n设备打印的原样文字(空格不要改)：\n\n\n我要做的事：\n\n\n文件区里的文件名字：\n")
+                               .arg(m_profiles->currentName(), prettyJson(m_store->toJson()));
+    // QClipboard：系统剪贴板，跟 ⌘C / Ctrl+C 复制的是同一个
+    QGuiApplication::clipboard()->setText(text);
 }
