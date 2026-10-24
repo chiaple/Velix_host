@@ -394,6 +394,23 @@ QToolButton#addPageButton {
     margin-bottom: 2px;
 }
 
+/* 侧边栏的收起 » 和展开 « */
+QToolButton#sidebarToggle {
+    font-size: 16px;
+    padding: 2px 8px;
+    margin-bottom: 2px;
+}
+
+/* 侧边栏收起后，窄边上的未读数 */
+QLabel[role="unreadBadge"] {
+    background: #3b82f6;
+    color: white;
+    border-radius: 8px;
+    padding: 1px 5px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
 /* 页面标签上的关闭按钮 */
 QTabBar::close-button {
     image: url(:/style/close.svg);

@@ -137,7 +137,7 @@ void MainWindow::setupToolBar()
 //   │   工作台(一个或多个页面)       ├────────────────┤
 //   │                              │  当前标签的内容  │
 //   └──────────────────────────────┴────────────────┘
-// 命令行和通道列表放在右边切换，工作台占满左边整个高度。
+// 命令行和通道列表放在右边切换，工作台占满左边整个高度；侧边栏收起后工作台占满整个窗口。
 // 中间用 QSplitter 分隔，分隔条可以用鼠标拖动调整侧边栏宽度
 void MainWindow::setupCentralArea()
 {
@@ -145,16 +145,25 @@ void MainWindow::setupCentralArea()
     m_workspace = new Workspace(m_store, this);
     m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, this);
 
-    auto *splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
-    splitter->setContentsMargins(12, 12, 12, 12);
-    splitter->addWidget(m_workspace);
-    splitter->addWidget(m_sidebar);
-    splitter->setSizes({880, 300});
-    splitter->setStretchFactor(0, 1);  // 窗口变宽时，多出来的宽度只给工作台
-    splitter->setChildrenCollapsible(false);
+    m_mainSplitter = new QSplitter(Qt::Horizontal, this);
+    m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
+    m_mainSplitter->setContentsMargins(12, 12, 12, 12);
+    m_mainSplitter->addWidget(m_workspace);
+    m_mainSplitter->addWidget(m_sidebar);
+    m_mainSplitter->setSizes({1000 - m_sidebarWidth, m_sidebarWidth});
+    m_mainSplitter->setStretchFactor(0, 1);  // 窗口变宽时，多出来的宽度只给工作台
+    m_mainSplitter->setChildrenCollapsible(false);
 
-    setCentralWidget(splitter);
+    setCentralWidget(m_mainSplitter);
+}
+
+// 重新分配分隔条两边的宽度：展开时侧边栏回到记下的宽度，收起时只留窄边，其余都给工作台。
+// 侧边栏收起后自己变窄了，但 QSplitter 不会自动把空出来的宽度分给工作台，要这里分一次
+void MainWindow::applySidebarWidth()
+{
+    const int available = m_mainSplitter->contentsRect().width() - m_mainSplitter->handleWidth();
+    const int sidebar = m_sidebar->isCollapsed() ? m_sidebar->minimumWidth() : m_sidebarWidth;
+    m_mainSplitter->setSizes({available - sidebar, sidebar});
 }
 
 void MainWindow::setupStatusBar()
@@ -226,9 +235,16 @@ void MainWindow::connectDataFlow()
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
     });
 
-    // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 切到命令行
+    // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 展开并切到命令行
     connect(m_sidebar, &SideBar::unreadChanged, this, &MainWindow::showUnreadReply);
     connect(m_replyButton, &QToolButton::clicked, m_sidebar, &SideBar::showConsole);
+
+    // 侧边栏宽度：拖分隔条时记下来；收起再展开时恢复
+    connect(m_mainSplitter, &QSplitter::splitterMoved, this, [this] {
+        if (!m_sidebar->isCollapsed())
+            m_sidebarWidth = m_mainSplitter->sizes().value(1);
+    });
+    connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::applySidebarWidth);
 
     // 命令行、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
@@ -387,6 +403,13 @@ void MainWindow::restoreState()
     if (protocol >= 0)
         m_protocolBox->setCurrentIndex(protocol);
 
+    // 侧边栏：停在哪个标签、多宽、收没收起来
+    m_sidebarWidth = qMax(240, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
+    m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
+    // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行
+    QTimer::singleShot(0, this, &MainWindow::applySidebarWidth);
+
     // 布局文件不存在或者读不出来，就用默认布局
     QFile file(layoutFilePath());
     const QJsonDocument document = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll())
@@ -404,6 +427,9 @@ void MainWindow::saveState() const
     settings.setValue("serial/baud", m_baudBox->currentText());
     settings.setValue("serial/port", m_portBox->currentData().toString());
     settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
+    settings.setValue("sidebar/width", m_sidebarWidth);
+    settings.setValue("sidebar/tab", m_sidebar->currentTab());
+    settings.setValue("sidebar/collapsed", m_sidebar->isCollapsed());
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
     QFile file(layoutFilePath());

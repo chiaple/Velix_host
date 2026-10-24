@@ -9,6 +9,7 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QSplitter;
 class QToolButton;
 class ChannelStore;
 class ConsolePanel;
@@ -43,6 +44,7 @@ private:
     void updateLinkStats();
     void sendToDevice(const QByteArray &data);
     void showUnreadReply(int count, const QString &line);
+    void applySidebarWidth();
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 
     // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
@@ -60,6 +62,8 @@ private:
     ConsolePanel *m_console = nullptr;
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
+    QSplitter *m_mainSplitter = nullptr;  // 左边工作台、右边侧边栏
+    int m_sidebarWidth = 300;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_portBox = nullptr;
     QComboBox *m_baudBox = nullptr;
     QComboBox *m_protocolBox = nullptr;
