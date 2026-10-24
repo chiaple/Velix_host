@@ -21,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTextCursor>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -58,6 +59,34 @@ QString jsonErrorText(const QString &text, const QJsonParseError &error)
     const int line = before.count('\n') + 1;
     const int column = QString::fromUtf8(before.mid(before.lastIndexOf('\n') + 1)).size() + 1;
     return QObject::tr("JSON 格式不对(第 %1 行第 %2 列)：%3").arg(line).arg(column).arg(error.errorString());
+}
+
+// 去掉整行以 // 开头的注释行(前面可以有空格)。只认整行的，免得把字符串里的 "http://" 当成注释。
+// 换成空行而不是删掉：JSON 出错时报的"第几行"还对得上编辑框里的行号
+QString stripCommentLines(const QString &text)
+{
+    QStringList lines = text.split(QLatin1Char('\n'));
+    for (QString &line : lines) {
+        if (line.trimmed().startsWith(QLatin1String("//")))
+            line.clear();
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+// 格式说明(打包在程序里的 docs/automation-json-reference.md)，每行前面加 // 变成注释。
+// 新建的空方案打开「编辑 JSON」时放在最上面：整个编辑框复制给 AI，说明和配置就一起带过去了
+QString commentedReference()
+{
+    QFile file(QStringLiteral(":/docs/automation-json-reference.md"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QStringList lines{QObject::tr("// ===== 格式说明(写给 AI 和人看的)。// 开头的行都是注释，保存时会忽略 ====="),
+                      QObject::tr("// 用法：把整个编辑框全选复制给 AI，在最后写上需求；AI 生成的 JSON 再整个贴回来"),
+                      QStringLiteral("//")};
+    for (const QString &line : QString::fromUtf8(file.readAll()).split(QLatin1Char('\n')))
+        lines.append(line.isEmpty() ? QStringLiteral("//") : QStringLiteral("// ") + line);
+    lines.append(QObject::tr("// ===== 说明到这里结束，下面是这个方案现在的配置 ====="));
+    return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 
 // 排版 JSON 给人改。QJsonDocument::toJson 会把键按字母排，"type" 跑到每一步的最后，不好读；
@@ -431,7 +460,11 @@ void FlowPanel::editJson()
     auto *editor = new QPlainTextEdit(&dialog);
     editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-    editor->setPlainText(prettyJson(m_store->toJson()));
+    // 新建的空方案：最上面带一份格式说明(注释)，不知道怎么写时看它，或者整个复制给 AI
+    const bool empty = m_store->flows().isEmpty() && m_store->rules().isEmpty() && !m_store->hasUnparsed();
+    editor->setPlainText((empty ? commentedReference() : QString()) + prettyJson(m_store->toJson()));
+    if (empty)  // 光标放到最后：一打开看到的就是下面的配置，往上翻是说明
+        editor->moveCursor(QTextCursor::End);
 
     auto *message = new QLabel(&dialog);
     message->setProperty("role", "hint");
@@ -457,11 +490,13 @@ void FlowPanel::editJson()
     QJsonObject parsed;
     auto check = [&] {
         QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(editor->toPlainText().toUtf8(), &parseError);
+        // 整行 // 开头的注释先去掉(格式说明、AI 写的注释)，剩下的才是 JSON
+        const QString text = stripCommentLines(editor->toPlainText());
+        const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8(), &parseError);
         QStringList errors;
         QStringList warnings;
         if (parseError.error != QJsonParseError::NoError) {
-            errors.append(jsonErrorText(editor->toPlainText(), parseError));
+            errors.append(jsonErrorText(text, parseError));
         } else if (!document.isObject()) {
             errors.append(tr("最外面要是一个 { } 对象"));
         } else {
@@ -742,7 +777,7 @@ void FlowPanel::importProfile()
         QMessageBox::warning(this, tr("没有导入"), tr("打不开文件：%1").arg(file.errorString()));
         return;
     }
-    const QString text = QString::fromUtf8(file.readAll());
+    const QString text = stripCommentLines(QString::fromUtf8(file.readAll()));  // AI 生成的文件可能带 // 注释行
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
