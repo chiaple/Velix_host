@@ -200,6 +200,19 @@ QPushButton:disabled {
 }
 
 /* 连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
+/* 对话框里最主要的那个按钮(比如格式说明的「复制给 AI」)：跟「连接」一样的蓝色 */
+QPushButton[role="primary"] {
+    background: #3b82f6;
+    border-color: #3b82f6;
+    color: white;
+    font-weight: 600;
+}
+
+QPushButton[role="primary"]:hover {
+    background: #2f74e6;
+    border-color: #2f74e6;
+}
+
 QPushButton#connectButton {
     background: #3b82f6;
     border-color: #3b82f6;
@@ -228,7 +241,7 @@ QPushButton#connectButton[connected="true"]:hover {
 
 /* ---------- 输入框、下拉框、数值框 ---------- */
 
-QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit {
+QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextBrowser {
     background: #111214;
     border: 1px solid #2f3338;
     border-radius: 6px;

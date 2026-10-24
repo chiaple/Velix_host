@@ -21,12 +21,14 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 #include "automation/automationstore.h"
 #include "automation/describe.h"
@@ -73,17 +75,22 @@ QString stripCommentLines(const QString &text)
     return lines.join(QLatin1Char('\n'));
 }
 
-// 格式说明(打包在程序里的 docs/automation-json-reference.md)，每行前面加 // 变成注释。
+// 格式说明全文(打包在程序里的 docs/automation-json-reference.md)
+QString referenceText()
+{
+    QFile file(QStringLiteral(":/docs/automation-json-reference.md"));
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll())
+                                          : QObject::tr("(格式说明没打包进程序，见 docs/automation-json-reference.md)");
+}
+
+// 格式说明每行前面加 // 变成注释。
 // 新建的空方案打开「编辑 JSON」时放在最上面：整个编辑框复制给 AI，说明和配置就一起带过去了
 QString commentedReference()
 {
-    QFile file(QStringLiteral(":/docs/automation-json-reference.md"));
-    if (!file.open(QIODevice::ReadOnly))
-        return {};
     QStringList lines{QObject::tr("// ===== 格式说明(写给 AI 和人看的)。// 开头的行都是注释，保存时会忽略 ====="),
                       QObject::tr("// 用法：把整个编辑框全选复制给 AI，在最后写上需求；AI 生成的 JSON 再整个贴回来"),
                       QStringLiteral("//")};
-    for (const QString &line : QString::fromUtf8(file.readAll()).split(QLatin1Char('\n')))
+    for (const QString &line : referenceText().split(QLatin1Char('\n')))
         lines.append(line.isEmpty() ? QStringLiteral("//") : QStringLiteral("// ") + line);
     lines.append(QObject::tr("// ===== 说明到这里结束，下面是这个方案现在的配置 ====="));
     return lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
@@ -165,13 +172,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
     connect(manageMenu->addAction(tr("导出这个方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
     manageMenu->addSeparator();
-    connect(manageMenu->addAction(tr("复制给 AI(格式说明 + 当前配置)")), &QAction::triggered, this, [this] {
-        copyForAi();
-        QMessageBox::information(this, tr("已复制"),
-                                 tr("格式说明和当前方案的配置已经复制到剪贴板。\n"
-                                    "粘贴给 AI，在最后写上设备打印的原样文字和你要做的事，"
-                                    "再把它生成的 JSON 贴进「编辑 JSON」"));
-    });
+    connect(manageMenu->addAction(tr("格式说明(可复制给 AI)…")), &QAction::triggered, this, [this] { showReference(this); });
     manageButton->setMenu(manageMenu);
 
     auto *profileRow = new QHBoxLayout;
@@ -477,15 +478,11 @@ void FlowPanel::editJson()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    // 左下角「复制给 AI」：AI 生成的 JSON 就是贴回这里，所以放在这里最顺手
-    auto *copyButton = new QPushButton(tr("复制给 AI"), &dialog);
-    copyButton->setToolTip(tr("把格式说明和当前配置复制到剪贴板，粘贴给 AI 再写上需求，让它照着生成"));
-    buttons->addButton(copyButton, QDialogButtonBox::ResetRole);  // ResetRole 的按钮排在左边
-    connect(copyButton, &QPushButton::clicked, &dialog, [this, copyButton] {
-        copyForAi();
-        copyButton->setText(tr("已复制 ✓"));
-        QTimer::singleShot(2000, copyButton, [copyButton] { copyButton->setText(QObject::tr("复制给 AI")); });
-    });
+    // 左下角「格式说明」：预览说明、复制给 AI。AI 生成的 JSON 就是贴回这里，所以放在这里最顺手
+    auto *referenceButton = new QPushButton(tr("格式说明"), &dialog);
+    referenceButton->setToolTip(tr("看每个字段怎么写；可以连同当前配置一起复制给 AI"));
+    buttons->addButton(referenceButton, QDialogButtonBox::ResetRole);  // ResetRole 的按钮排在左边
+    connect(referenceButton, &QPushButton::clicked, &dialog, [this, &dialog] { showReference(&dialog); });
 
     QJsonObject parsed;
     auto check = [&] {
@@ -833,19 +830,62 @@ void FlowPanel::reportMissingFiles()
                                  .arg(m_profiles->currentName(), missing.join('\n')));
 }
 
-// 复制到剪贴板的内容：
-//   格式说明全文(程序里打包了一份 docs/automation-json-reference.md)
+// 「复制给 AI」的内容：
+//   格式说明全文
 //   当前方案的配置(AI 可以在它的基础上改，也能照着学写法)
 //   最后留一段让用户填需求
-void FlowPanel::copyForAi()
+QString FlowPanel::aiText() const
 {
-    QFile reference(QStringLiteral(":/docs/automation-json-reference.md"));
-    const QString guide = reference.open(QIODevice::ReadOnly) ? QString::fromUtf8(reference.readAll())
-                                                              : tr("(格式说明没打包进程序，见 docs/automation-json-reference.md)");
-    const QString text = guide
-                         + tr("\n\n---\n\n## 当前方案「%1」的配置(可以在这个基础上改，也可以参考写法)\n\n```json\n%2\n```\n\n"
-                              "## 我的需求\n\n设备打印的原样文字(空格不要改)：\n\n\n我要做的事：\n\n\n文件区里的文件名字：\n")
-                               .arg(m_profiles->currentName(), prettyJson(m_store->toJson()));
-    // QClipboard：系统剪贴板，跟 ⌘C / Ctrl+C 复制的是同一个
-    QGuiApplication::clipboard()->setText(text);
+    return referenceText()
+           + tr("\n\n---\n\n## 当前方案「%1」的配置(可以在这个基础上改，也可以参考写法)\n\n```json\n%2\n```\n\n"
+                "## 我的需求\n\n设备打印的原样文字(空格不要改)：\n\n\n我要做的事：\n\n\n文件区里的文件名字：\n")
+                 .arg(m_profiles->currentName(), prettyJson(m_store->toJson()));
+}
+
+// 预览格式说明。QTextBrowser 能直接显示 Markdown(setMarkdown)：标题、表格、代码块都排好版
+void FlowPanel::showReference(QWidget *parent)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle(tr("流程 JSON 格式说明"));
+    dialog.resize(760, 680);
+
+    auto *browser = new QTextBrowser(&dialog);
+    browser->setOpenExternalLinks(true);
+    browser->setMarkdown(referenceText());
+
+    // 复制按钮：点了按钮上的字变成「已复制 ✓」，2 秒后变回来
+    auto copyButton = [&dialog](const QString &text, const QString &tip, std::function<QString()> content) {
+        auto *button = new QPushButton(text, &dialog);
+        button->setToolTip(tip);
+        QObject::connect(button, &QPushButton::clicked, &dialog, [button, text, content] {
+            // QClipboard：系统剪贴板，跟 ⌘C / Ctrl+C 复制的是同一个
+            QGuiApplication::clipboard()->setText(content());
+            button->setText(QObject::tr("已复制 ✓"));
+            QTimer::singleShot(2000, button, [button, text] { button->setText(text); });
+        });
+        return button;
+    };
+    QPushButton *forAi = copyButton(tr("复制给 AI"),
+                                    tr("说明 + 当前方案的配置 + 写需求的地方。粘贴给 AI，在最后写上需求"),
+                                    [this] { return aiText(); });
+    forAi->setProperty("role", "primary");
+    QPushButton *guideOnly = copyButton(tr("只复制说明"), tr("只复制这份说明"), [] { return referenceText(); });
+    auto *close = new QPushButton(tr("关闭"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+
+    auto *hint = new QLabel(tr("「复制给 AI」会带上当前方案的配置和一段写需求的地方。AI 生成的 JSON 贴回「编辑 JSON」"), &dialog);
+    hint->setProperty("role", "note");
+    hint->setWordWrap(true);
+
+    auto *row = new QHBoxLayout;
+    row->addWidget(forAi);
+    row->addWidget(guideOnly);
+    row->addStretch();
+    row->addWidget(close);
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(browser, 1);
+    layout->addWidget(hint);
+    layout->addLayout(row);
+    dialog.exec();
 }

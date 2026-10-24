@@ -17,7 +17,7 @@ class ProfileStore;
 }
 
 // 自动化流程(侧边栏的「流程」标签)：
-//   - 最上面：方案下拉框(一套流程 + 规则 + 文件区)和「管理」菜单(新建、改名、删除、导入、导出、复制给 AI)
+//   - 最上面：方案下拉框(一套流程 + 规则 + 文件区)和「管理」菜单(新建、改名、删除、导入、导出、格式说明)
 //   - 状态卡片：空闲 / 正在运行哪个流程的哪一步，上次运行的结果，「停止」
 //   - 「＋ 新建流程」：打开流程编辑窗口(FlowDialog)，一步步添加，不用手写 JSON
 //   - 流程列表：每个流程一行，点「运行」手动启动，⚙ 修改、✕ 删除
@@ -69,8 +69,11 @@ private:
     void exportProfile();
     void reportMissingFiles();   // 换过去的方案里有文件在这台电脑上找不到：提醒一下
 
-    // 「复制给 AI」：格式说明 + 当前方案的配置 + 写需求的地方，一起放进剪贴板，粘贴给 AI 就能让它照着写
-    void copyForAi();
+    // 「格式说明」：预览格式说明(排好版)，底下两个复制按钮：
+    //   复制给 AI —— 说明 + 当前方案的配置 + 写需求的地方，粘贴给 AI 就能让它照着写
+    //   只复制说明
+    void showReference(QWidget *parent);
+    QString aiText() const;  // 「复制给 AI」复制的内容
 
     Automation::AutomationStore *m_store;
     Automation::ProfileStore *m_profiles;
