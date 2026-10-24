@@ -9,7 +9,10 @@
 #include <QPushButton>
 #include <QTextCursor>
 #include <QTime>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <utility>
 
 #include "data/filestore.h"
 #include "ui/lineending.h"
@@ -19,7 +22,12 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     , m_log(new QPlainTextEdit(this))
     , m_input(new QLineEdit(this))
     , m_lineEnding(new QComboBox(this))
+    , m_quietTimer(new QTimer(this))
 {
+    m_quietTimer->setSingleShot(true);
+    m_quietTimer->setInterval(kQuietMs);
+    connect(m_quietTimer, &QTimer::timeout, this, &ConsolePanel::flushPending);
+
     // 等宽字体，设备回的数值能上下对齐
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 
@@ -90,14 +98,20 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
         cursor.movePosition(QTextCursor::End);
         cursor.insertText(text);
     } else if (!text.isEmpty() || !lineEnded) {
-        appendLine(QStringLiteral("←"), QStringLiteral("#30a46c"), text);
+        // 设备的输出马上显示，不排队
+        writeLine(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), QStringLiteral("←"),
+                  QStringLiteral("#30a46c"), text);
     }
     m_lineOpen = !lineEnded;
+    m_quietTimer->start();  // 设备正在打印：重新计时，这期间上位机的提示先攒着
 }
 
 void ConsolePanel::appendSent(const QString &line)
 {
-    appendLine(QStringLiteral("→"), QStringLiteral("#3b82f6"), line);
+    // 发送是"因"，设备接下来的回复是"果"：先把攒着的显示出来，发送马上显示，不排队
+    flushPending();
+    writeLine(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), QStringLiteral("→"),
+              QStringLiteral("#3b82f6"), line);
 }
 
 void ConsolePanel::appendInfo(const QString &line)
@@ -121,11 +135,29 @@ void ConsolePanel::send()
     m_input->clear();
 }
 
-// 一行记录：灰色时间 + 彩色箭头 + 内容。用 HTML 上色，内容要转义，免得里面的 < > 被当成标签
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
 {
+    const QString time = QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));  // 记下实际发生的时间
+    if (m_quietTimer->isActive()) {
+        m_pending.append({time, marker, markerColor, text});  // 设备还在打印：攒着，打完再显示
+        return;
+    }
+    flushPending();
+    writeLine(time, marker, markerColor, text);
+}
+
+void ConsolePanel::flushPending()
+{
+    // std::exchange：拿出攒着的，同时清空。写的过程中不会再往里加，但这样写更稳妥
+    const QList<PendingLine> pending = std::exchange(m_pending, {});
+    for (const PendingLine &line : pending)
+        writeLine(line.time, line.marker, line.color, line.text);
+}
+
+// 一行记录：灰色时间 + 彩色箭头 + 内容。用 HTML 上色，内容要转义，免得里面的 < > 被当成标签
+void ConsolePanel::writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text)
+{
     m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
-    const QString time = QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));
     // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
     // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
     m_log->appendHtml(QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;"

@@ -325,6 +325,7 @@ void MainWindow::connectDataFlow()
     });
     // 流程发命令：直接写给设备，不走下面手动发送那一套(那是给人点的)。日志里已经写了「发送：xxx」
     connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data) {
+        m_console->flushPending();  // 先把攒着的流程日志(包括「发送：xxx」)显示出来，再发，顺序跟实际一致
         if (DataSource *source = activeSource())
             source->write(data);
     });
@@ -639,6 +640,7 @@ bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, 
     m_statsLabel->hide();  // 传输时链路统计没什么用，状态栏的位置让给进度
     m_console->appendInfo(tr("开始传输 %1(%2，%3 字节)").arg(label, fileName).arg(data.size()));
     m_transfer->start(data, fileName);
+    m_console->flushPending();  // 传输开始了：这几行提示马上显示，排在设备之后的回复前面
     return true;
 }
 
@@ -647,6 +649,7 @@ void MainWindow::onTransferFinished(int result, const QString &message)
     const auto outcome = FileTransfer::Result(result);
     const QString text = tr("传输 %1 %2：%3").arg(m_transferLabel, FileTransfer::resultText(outcome), message);
     m_console->appendInfo(text);
+    m_console->flushPending();  // 传输结果马上显示，设备紧接着打印的文字(收完的报告)排在它后面
     statusBar()->showMessage(text, 8000);
     m_transferBar->hide();
     m_statsLabel->show();
