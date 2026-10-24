@@ -4,6 +4,8 @@
 #include <QWidget>
 
 class QComboBox;
+class QHBoxLayout;
+class QPushButton;
 class QLineEdit;
 class QPlainTextEdit;
 class QTimer;
@@ -79,10 +81,15 @@ signals:
     void textAppended(const QString &text);
     void logCleared();
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private:
     void send();
     void openSettings();  // 「⚙」：两个时间的设置窗口
     void appendToLastLine(const QString &text);
+    // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行
+    void arrangeButtons();
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
     void appendLine(const QString &marker, const QString &markerColor, const QString &text);
     void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text);
@@ -94,6 +101,12 @@ private:
     const FileStore *m_files = nullptr;
     const CommandStore *m_commands = nullptr;
     QWidget *m_settingsButton = nullptr;
+    QPushButton *m_commandButton = nullptr;
+    QPushButton *m_fileButton = nullptr;
+    QHBoxLayout *m_buttonRow = nullptr;  // 行尾、⚙、(指令、文件)、清空、发送
+    QHBoxLayout *m_extraRow = nullptr;   // 窄的时候「指令」「文件」挪到这一行
+    QList<QWidget *> m_rowWidgets;       // 排成一行时的所有按钮，算一行要多宽用
+    bool m_twoRows = false;
     ConsolePanel *m_source = nullptr;  // 是镜子的话，照着哪个显示
 
     // 攒着还没显示的一行

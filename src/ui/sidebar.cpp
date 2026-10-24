@@ -13,7 +13,7 @@
 
 namespace {
 
-constexpr int kExpandedMinWidth = 380;  // 五个标签、命令行底下那排按钮都要放得下
+constexpr int kExpandedMinWidth = 320;  // 五个标签都要放得下(命令行的按钮太窄会自己分两行)
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度
 
 } // namespace

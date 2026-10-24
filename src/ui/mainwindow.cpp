@@ -740,7 +740,7 @@ void MainWindow::restoreState()
         m_protocolBox->setCurrentIndex(protocol);
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
-    m_sidebarWidth = qMax(380, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
     m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行

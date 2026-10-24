@@ -11,6 +11,7 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSpinBox>
 #include <QTextCursor>
 #include <QTime>
@@ -109,21 +110,66 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
     connect(settingsButton, &QToolButton::clicked, this, &ConsolePanel::openSettings);
 
-    auto *buttonRow = new QHBoxLayout;
-    buttonRow->addWidget(m_lineEnding);
-    buttonRow->addWidget(settingsButton);
-    buttonRow->addStretch();
-    buttonRow->addWidget(commandButton);
-    buttonRow->addWidget(fileButton);
-    buttonRow->addWidget(clearButton);
-    buttonRow->addWidget(sendButton);
+    m_commandButton = commandButton;
+    m_fileButton = fileButton;
+    m_rowWidgets = {m_lineEnding, settingsButton, commandButton, fileButton, clearButton, sendButton};
+
+    m_buttonRow = new QHBoxLayout;
+    m_buttonRow->addWidget(m_lineEnding);
+    m_buttonRow->addWidget(settingsButton);
+    m_buttonRow->addStretch();
+    m_buttonRow->addWidget(commandButton);
+    m_buttonRow->addWidget(fileButton);
+    m_buttonRow->addWidget(clearButton);
+    m_buttonRow->addWidget(sendButton);
+    m_extraRow = new QHBoxLayout;  // 平时是空的，空的布局不占地方
+    m_extraRow->addStretch();
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(m_log, 1);
     layout->addWidget(m_input);
-    layout->addLayout(buttonRow);
+    layout->addLayout(m_buttonRow);
+    layout->addLayout(m_extraRow);
+}
+
+void ConsolePanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    arrangeButtons();
+}
+
+// 排成一行要多宽：每个按钮想要的宽度(sizeHint)加上按钮之间的间距。
+// 比现在的宽度大就分两行。侧边栏可以拉得很窄，工作台上的命令行控件也可能很窄，这样哪种都放得下
+void ConsolePanel::arrangeButtons()
+{
+    int oneRow = 0;
+    int shown = 0;
+    for (QWidget *widget : std::as_const(m_rowWidgets)) {
+        if (widget->isVisibleTo(this) || widget == m_commandButton || widget == m_fileButton) {
+            oneRow += widget->sizeHint().width();
+            ++shown;
+        }
+    }
+    oneRow += (shown - 1) * m_buttonRow->spacing();
+    const bool twoRows = width() < oneRow;
+    if (twoRows == m_twoRows)
+        return;
+    m_twoRows = twoRows;
+
+    // 一个控件同一时间只能在一个布局里：从这边拿出来，放进那边
+    m_buttonRow->removeWidget(m_commandButton);
+    m_buttonRow->removeWidget(m_fileButton);
+    m_extraRow->removeWidget(m_commandButton);
+    m_extraRow->removeWidget(m_fileButton);
+    if (twoRows) {
+        m_extraRow->insertWidget(0, m_commandButton);  // 第二行靠左：指令、文件
+        m_extraRow->insertWidget(1, m_fileButton);
+    } else {
+        m_buttonRow->insertWidget(3, m_commandButton);  // 放回弹簧后面：行尾、⚙、弹簧、指令、文件、清空、发送
+        m_buttonRow->insertWidget(4, m_fileButton);
+    }
 }
 
 void ConsolePanel::appendReceived(const QString &line)
