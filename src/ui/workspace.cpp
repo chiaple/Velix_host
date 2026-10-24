@@ -70,6 +70,9 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
         const QString type = QString::fromLatin1(kind.type);
         addMenu->addAction(tr(kind.label), this, [this, type] { addTile(type); });
     }
+    // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
+    addMenu->addSeparator();
+    addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
     auto *addButton = new QPushButton(tr("＋ 添加"), this);
     addButton->setObjectName(QStringLiteral("addButton"));
     addButton->setMenu(addMenu);
@@ -108,6 +111,7 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     connect(addPageButton, &QToolButton::clicked, this, [this] { addPage(); });
     m_pages->setCornerWidget(addPageButton, Qt::TopRightCorner);
     m_pages->setTabsClosable(true);
+    m_pages->setTabBarAutoHide(true);  // 只有一页时不显示标签栏，多于一页才出来
     m_pages->setMovable(true);  // 标签可以拖动换顺序
     connect(m_pages, &QTabWidget::tabCloseRequested, this, &Workspace::closePage);
     connect(m_pages->tabBar(), &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
