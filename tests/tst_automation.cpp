@@ -839,6 +839,9 @@ void TestAutomation::describeSteps()
     QCOMPARE(describeStep(steps[6], nullptr), QString("200 ms"));
     QCOMPARE(describeStep(steps[7], nullptr), QString("失败：CRC 不对"));
     QCOMPARE(describeStep(steps[8], nullptr), QString("「A」· 失败也继续"));
+    QList<Flow> named = flows;
+    named.first().name = "升级";
+    QCOMPARE(describeStep(steps[8], nullptr, &named), QString("「升级」· 失败也继续"));  // 有流程表就显示名字
     QCOMPARE(stepTypeTitle(Step::Type::If), QString("判断"));
 
     // 指令台里有这条指令：显示指令名

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QWidget>
 
 class QComboBox;
@@ -15,7 +16,8 @@ class AutomationStore;
 
 // 自动化流程(侧边栏的「流程」标签)：
 //   - 最上面一张状态卡片：空闲 / 正在运行哪个流程的哪一步，上次运行的结果，「停止」
-//   - 流程列表：每个流程一行，点「运行」手动启动
+//   - 「＋ 新建流程」：打开流程编辑窗口(FlowDialog)，一步步添加，不用手写 JSON
+//   - 流程列表：每个流程一行，点「运行」手动启动，⚙ 修改、✕ 删除
 //   - 触发规则列表：每条规则一行，可以单独启用 / 停用
 //   - 最下面：流程运行时手动发送要不要先提示；「编辑 JSON」改整份配置
 //
@@ -43,6 +45,11 @@ private:
     QWidget *createRuleRow(int index);
     void editJson();
     void loadExample();
+    void editFlow(const QString &id);  // id 为空表示新建
+    void removeFlow(const QString &id);
+    // 换一份配置(界面上改流程 / 规则都走这里)：有问题返回问题列表，配置不变。
+    // 流程正在运行时先问一下，因为换配置会停掉它
+    QStringList applyConfig(const QJsonObject &json);
 
     Automation::AutomationStore *m_store;
     const CommandStore *m_commands;
@@ -55,6 +62,7 @@ private:
     QVBoxLayout *m_rows;     // 流程、规则的行，最后是个弹簧
     QScrollArea *m_scroll;
     QWidget *m_empty;        // 还没有配置时的说明和「加入示例」
+    QWidget *m_createRow;    // 「＋ 新建流程」那一行；配置读不进来时藏起来
     QComboBox *m_manualSend;
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程
 };

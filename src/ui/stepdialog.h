@@ -1,0 +1,67 @@
+#pragma once
+
+#include <QDialog>
+#include <QJsonObject>
+#include <QList>
+
+#include "automation/flow.h"
+
+class QCheckBox;
+class QComboBox;
+class QDialogButtonBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+class QSpinBox;
+class CommandStore;
+class MatchEditor;
+
+// 修改流程里的一步。步骤类型在打开前就定了(添加时从菜单里选的)，这里只显示这种类型要填的项：
+//   发送：直接写内容(文本 / 十六进制、行尾)，或者选指令台里的指令
+//   等待：取值 + 条件、超时、重试、重试时重发、超时后怎么办
+//   延时：多少毫秒
+//   判断：取值 + 条件(分支里的步骤在流程编辑窗口里加)
+//   日志 / 返回 / 调用子流程
+//
+// 填的内容拼成配置 JSON，用引擎的 Step::fromJson 检查，有错「确定」是灰的。
+// 校验只在引擎里写一份，界面不重复
+class StepDialog : public QDialog
+{
+    Q_OBJECT
+
+public:
+    // flows：所有流程(调用子流程时选)；selfId：正在编辑的流程，不能调用自己
+    StepDialog(const Automation::Step &step, const QList<Automation::Flow> &flows, const QString &selfId,
+               const CommandStore *commands, QWidget *parent = nullptr);
+
+    Automation::Step step() const { return m_step; }
+
+private:
+    void refresh();
+    QJsonObject buildJson() const;  // 按现在填的内容拼出这一步的配置
+
+    Automation::Step m_step;  // 一开始是传进来的那一步；判断步骤的分支原样留着
+    const CommandStore *m_commands;
+    QFormLayout *m_form;
+
+    // 每种类型只建自己用到的控件，没用到的保持空指针
+    QLineEdit *m_id;
+    QComboBox *m_source = nullptr;   // 发送：直接写 / 用指令台里的指令
+    QComboBox *m_command = nullptr;
+    QLineEdit *m_content = nullptr;
+    QComboBox *m_format = nullptr;
+    QComboBox *m_ending = nullptr;
+    QLabel *m_preview = nullptr;     // 发送：实际发哪些字节
+    MatchEditor *m_match = nullptr;  // 等待、判断
+    QSpinBox *m_timeout = nullptr;
+    QSpinBox *m_retries = nullptr;
+    QCheckBox *m_resend = nullptr;
+    QComboBox *m_onTimeout = nullptr;
+    QSpinBox *m_ms = nullptr;        // 延时
+    QLineEdit *m_message = nullptr;  // 日志、返回
+    QComboBox *m_success = nullptr;  // 返回：成功 / 失败
+    QComboBox *m_flow = nullptr;     // 调用
+    QComboBox *m_onFail = nullptr;
+    QLabel *m_error;
+    QDialogButtonBox *m_buttons;
+};

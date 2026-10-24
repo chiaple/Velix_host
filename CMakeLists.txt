@@ -102,6 +102,12 @@ qt_add_executable(appVelixHost
     src/ui/commandpanel.cpp
     src/ui/flowpanel.h
     src/ui/flowpanel.cpp
+    src/ui/flowdialog.h
+    src/ui/flowdialog.cpp
+    src/ui/stepdialog.h
+    src/ui/stepdialog.cpp
+    src/ui/matcheditor.h
+    src/ui/matcheditor.cpp
     src/ui/theme.h
     src/ui/theme.cpp
 )

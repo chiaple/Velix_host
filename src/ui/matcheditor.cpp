@@ -1,0 +1,249 @@
+#include "ui/matcheditor.h"
+
+#include <QComboBox>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QSpinBox>
+
+#include "ui/theme.h"
+
+using Automation::Condition;
+using Automation::Extract;
+
+namespace {
+
+// 运算符：下拉框里显示的中文 + 配置里的写法
+struct OpItem
+{
+    const char *text;
+    const char *op;
+};
+
+const OpItem kOps[] = {
+    {QT_TRANSLATE_NOOP("MatchEditor", "存在(取到了就算)"), "exists"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "不存在"), "not_exists"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "等于"), "=="},
+    {QT_TRANSLATE_NOOP("MatchEditor", "不等于"), "!="},
+    {QT_TRANSLATE_NOOP("MatchEditor", "包含"), "contains"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "不包含"), "not_contains"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "大于"), ">"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "小于"), "<"},
+    {QT_TRANSLATE_NOOP("MatchEditor", "大于等于"), ">="},
+    {QT_TRANSLATE_NOOP("MatchEditor", "小于等于"), "<="},
+    {QT_TRANSLATE_NOOP("MatchEditor", "匹配正则"), "regex"},
+};
+
+bool needsExpected(const QString &op)
+{
+    return op != QLatin1String("exists") && op != QLatin1String("not_exists");
+}
+
+// 只有这几种运算符有"按文字比还是按数值比"的区别
+bool comparesValues(const QString &op)
+{
+    static const QStringList kOps = {"==", "!=", ">", "<", ">=", "<="};
+    return kOps.contains(op);
+}
+
+} // namespace
+
+MatchEditor::MatchEditor(QWidget *parent)
+    : QWidget(parent)
+    , m_form(new QFormLayout(this))
+    , m_mode(new QComboBox(this))
+    , m_keyword(new QLineEdit(this))
+    , m_delimiter(new QLineEdit(this))
+    , m_index(new QSpinBox(this))
+    , m_offset(new QSpinBox(this))
+    , m_length(new QSpinBox(this))
+    , m_pattern(new QLineEdit(this))
+    , m_path(new QLineEdit(this))
+    , m_op(new QComboBox(this))
+    , m_expected(new QLineEdit(this))
+    , m_compare(new QComboBox(this))
+    , m_sample(new QLineEdit(this))
+    , m_result(new QLabel(this))
+{
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+
+    m_mode->addItem(tr("整行"), "whole_line");
+    m_mode->addItem(tr("关键字后面"), "after_keyword");
+    m_mode->addItem(tr("按分隔符切开，取第几段"), "split");
+    m_mode->addItem(tr("固定位置"), "fixed");
+    m_mode->addItem(tr("正则表达式"), "regex");
+    m_mode->addItem(tr("JSON 字段"), "json");
+    m_mode->setToolTip(tr("从设备发来的一行里取出要判断的那部分"));
+
+    m_keyword->setPlaceholderText(tr("比如 INV Flash CRC"));
+    m_keyword->setToolTip(tr("取关键字后面的内容，自动跳过空格和一个 : 或 =，有几个空格都没关系"));
+    m_delimiter->setPlaceholderText(tr("比如 ,"));
+    m_index->setRange(-99, 99);
+    m_index->setToolTip(tr("从 0 数起；-1 是最后一段"));
+    m_offset->setRange(0, 9999);
+    m_offset->setToolTip(tr("从 0 数起"));
+    m_length->setRange(-1, 9999);
+    m_length->setValue(-1);
+    m_length->setSpecialValueText(tr("到行尾"));  // 值是 -1(最小值)时显示这几个字
+    m_pattern->setFont(mono);
+    m_pattern->setPlaceholderText(tr("比如 CRC\\s*:\\s*(0x[0-9a-fA-F]+)"));
+    m_pattern->setToolTip(tr("有括号取第一个括号里的，没有括号取整个匹配"));
+    m_path->setPlaceholderText(tr("比如 inv.crc"));
+
+    for (const OpItem &item : kOps)
+        m_op->addItem(tr(item.text), item.op);
+    m_expected->setPlaceholderText(tr("目标值，比如 0x1234"));
+    m_compare->addItem(tr("自动"), QString());
+    m_compare->addItem(tr("按文字"), "text");
+    m_compare->addItem(tr("按数值"), "number");
+    m_compare->setToolTip(tr("按数值：0x1234、0X1234、4660 都算相等\n"
+                             "自动：大于小于按数值，等于不等于按文字"));
+
+    m_sample->setFont(mono);
+    m_sample->setMinimumWidth(320);
+    m_sample->setPlaceholderText(tr("把设备发的一行粘贴到这里，看取到什么"));
+    m_result->setProperty("role", "matchResult");
+    m_result->setWordWrap(true);
+    m_result->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto *conditionRow = new QHBoxLayout;
+    conditionRow->setContentsMargins(0, 0, 0, 0);
+    conditionRow->addWidget(m_op);
+    conditionRow->addWidget(m_expected, 1);
+    conditionRow->addWidget(m_compare);
+
+    m_form->setContentsMargins(0, 0, 0, 0);
+    m_form->addRow(tr("取值方式"), m_mode);
+    m_form->addRow(tr("关键字"), m_keyword);
+    m_form->addRow(tr("分隔符"), m_delimiter);
+    m_form->addRow(tr("第几段"), m_index);
+    m_form->addRow(tr("从第几个字符"), m_offset);
+    m_form->addRow(tr("取几个字符"), m_length);
+    m_form->addRow(tr("正则"), m_pattern);
+    m_form->addRow(tr("字段路径"), m_path);
+    m_form->addRow(tr("条件"), conditionRow);
+    m_form->addRow(tr("试一下"), m_sample);
+    m_form->addRow(QString(), m_result);
+
+    // 改了任何一项都刷新。textChanged 这些信号带参数，refresh() 不要参数也能连：Qt 会把多出来的参数丢掉
+    for (QLineEdit *edit : {m_keyword, m_delimiter, m_pattern, m_path, m_expected, m_sample})
+        connect(edit, &QLineEdit::textChanged, this, &MatchEditor::refresh);
+    for (QComboBox *box : {m_mode, m_op, m_compare})
+        connect(box, &QComboBox::currentIndexChanged, this, &MatchEditor::refresh);
+    for (QSpinBox *spin : {m_index, m_offset, m_length})
+        connect(spin, &QSpinBox::valueChanged, this, &MatchEditor::refresh);
+
+    refresh();
+}
+
+void MatchEditor::setValue(const Extract &extract, const Condition &condition)
+{
+    // 借 toJson 拿到配置里的写法(模式名、运算符名)，跟下拉框里存的数据对上
+    const QJsonObject e = extract.toJson();
+    const QJsonObject c = condition.toJson();
+    m_mode->setCurrentIndex(qMax(0, m_mode->findData(e.value("mode").toString())));
+    m_keyword->setText(extract.keyword);
+    m_delimiter->setText(extract.delimiter);
+    m_index->setValue(extract.index);
+    m_offset->setValue(extract.offset);
+    m_length->setValue(extract.length);
+    m_pattern->setText(extract.pattern);
+    m_path->setText(extract.path);
+    m_op->setCurrentIndex(qMax(0, m_op->findData(c.value("op").toString())));
+    m_expected->setText(condition.expected);
+    m_compare->setCurrentIndex(qMax(0, m_compare->findData(c.value("compare").toString())));
+    refresh();
+}
+
+bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) const
+{
+    // 拼成跟配置文件一样的 JSON，再用引擎自己的 fromJson 读一遍：
+    // 校验规则只写一份(引擎里)，界面不用再抄一遍"什么情况算填错"
+    const QString mode = m_mode->currentData().toString();
+    QJsonObject e{{"mode", mode}};
+    if (mode == QLatin1String("after_keyword")) {
+        e.insert("keyword", m_keyword->text());
+    } else if (mode == QLatin1String("split")) {
+        e.insert("delimiter", m_delimiter->text());
+        e.insert("index", m_index->value());
+    } else if (mode == QLatin1String("fixed")) {
+        e.insert("offset", m_offset->value());
+        e.insert("length", m_length->value());
+    } else if (mode == QLatin1String("regex")) {
+        e.insert("pattern", m_pattern->text());
+    } else if (mode == QLatin1String("json")) {
+        e.insert("path", m_path->text());
+    }
+
+    const QString op = m_op->currentData().toString();
+    QJsonObject c{{"op", op}};
+    if (needsExpected(op))
+        c.insert("expected", m_expected->text());
+    if (comparesValues(op) && !m_compare->currentData().toString().isEmpty())
+        c.insert("compare", m_compare->currentData().toString());
+
+    Extract parsedExtract;
+    Condition parsedCondition;
+    if (!Extract::fromJson(e, parsedExtract, error) || !Condition::fromJson(c, parsedCondition, error))
+        return false;
+    if (extract)
+        *extract = parsedExtract;
+    if (condition)
+        *condition = parsedCondition;
+    return true;
+}
+
+void MatchEditor::setSampleLine(const QString &line)
+{
+    m_sample->setText(line);
+}
+
+void MatchEditor::refresh()
+{
+    // 只显示当前取值方式要填的项。setRowVisible：Qt 6.4 起有，整行(标签 + 输入框)一起藏
+    const QString mode = m_mode->currentData().toString();
+    m_form->setRowVisible(m_keyword, mode == QLatin1String("after_keyword"));
+    m_form->setRowVisible(m_delimiter, mode == QLatin1String("split"));
+    m_form->setRowVisible(m_index, mode == QLatin1String("split"));
+    m_form->setRowVisible(m_offset, mode == QLatin1String("fixed"));
+    m_form->setRowVisible(m_length, mode == QLatin1String("fixed"));
+    m_form->setRowVisible(m_pattern, mode == QLatin1String("regex"));
+    m_form->setRowVisible(m_path, mode == QLatin1String("json"));
+
+    const QString op = m_op->currentData().toString();
+    m_expected->setVisible(needsExpected(op));
+    m_compare->setVisible(comparesValues(op));
+    m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式") : tr("目标值，比如 0x1234"));
+
+    // 试一下
+    QString text;
+    QString state;  // 样式表按它换颜色：ok 绿、no 灰、error 红
+    Extract extract;
+    Condition condition;
+    QString error;
+    if (!value(&extract, &condition, &error)) {
+        text = error;
+        state = QStringLiteral("error");
+    } else if (!m_sample->text().isEmpty()) {
+        const std::optional<QString> got = Automation::extract(extract, m_sample->text());
+        const Automation::Evaluation result = Automation::evaluate(condition, got);
+        const QString gotText = got ? tr("取到 \"%1\"").arg(*got) : tr("没取到");
+        if (result.matched) {
+            text = tr("%1 → 满足").arg(gotText);
+            state = QStringLiteral("ok");
+        } else {
+            text = result.reason.isEmpty() ? tr("%1 → 不满足").arg(gotText)
+                                           : tr("%1 → 不满足(%2)").arg(gotText, result.reason);
+            state = result.invalid ? QStringLiteral("error") : QStringLiteral("no");
+        }
+    }
+    m_result->setText(text);
+    m_result->setVisible(!text.isEmpty());
+    m_result->setProperty("state", state);
+    Theme::repolish(m_result);
+
+    emit changed();
+}

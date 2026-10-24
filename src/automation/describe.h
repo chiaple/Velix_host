@@ -20,7 +20,7 @@ QString describeExtract(const Extract &extract);
 QString describeCheck(const Extract &extract, const Condition &condition);
 
 // 一步的内容(不含类型名)，比如等待步骤："整行 包含 "OK" · 1000 ms · 重试 2 次"。
-// commands 用来把指令编号换成指令名，可以传空
-QString describeStep(const Step &step, const CommandStore *commands);
+// commands、flows 用来把指令编号、流程编号换成名字，可以传空
+QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows = nullptr);
 
 } // namespace Automation

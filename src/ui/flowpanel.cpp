@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 
 #include "automation/automationstore.h"
+#include "ui/flowdialog.h"
 #include "ui/theme.h"
 
 using Automation::AutomationStore;
@@ -95,6 +96,7 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidg
     , m_rows(new QVBoxLayout)
     , m_scroll(new QScrollArea(this))
     , m_empty(new QWidget(this))
+    , m_createRow(new QWidget(this))
     , m_manualSend(new QComboBox(this))
 {
     // ---- 状态卡片 ----
@@ -147,6 +149,15 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidg
     emptyLayout->addWidget(emptyHint, 1);
     emptyLayout->addWidget(exampleButton);
 
+    // ---- 新建 ----
+    auto *newFlow = new QPushButton(tr("＋ 新建流程"), m_createRow);
+    newFlow->setToolTip(tr("一步步添加：发送、等待、判断、调用子流程……"));
+    connect(newFlow, &QPushButton::clicked, this, [this] { editFlow(QString()); });
+    auto *createLayout = new QHBoxLayout(m_createRow);
+    createLayout->setContentsMargins(0, 0, 0, 0);
+    createLayout->addWidget(newFlow);
+    createLayout->addStretch();
+
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
     m_manualSend->addItem(tr("先提示"), int(AutomationStore::ManualSend::Ask));
     m_manualSend->addItem(tr("直接发送"), int(AutomationStore::ManualSend::Allow));
@@ -171,6 +182,7 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidg
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(status);
+    layout->addWidget(m_createRow);
     layout->addWidget(m_empty, 1);
     layout->addWidget(m_scroll, 1);
     layout->addLayout(bottom);
@@ -235,8 +247,9 @@ void FlowPanel::rebuild()
                            "改好之前那份配置原样保留")
                       : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
                            "规则在设备的回复满足条件时自动启动流程。\n\n"
-                           "点「编辑 JSON」自己写，或者先加入示例看看"));
+                           "点「＋ 新建流程」一步步添加，或者先加入示例看看"));
     m_empty->findChild<QPushButton *>(QStringLiteral("exampleButton"))->setVisible(!m_store->hasUnparsed());
+    m_createRow->setVisible(!m_store->hasUnparsed());
 
     {
         // QSignalBlocker：这一段里下拉框不发信号，免得"按配置设下拉框"又反过来改一遍配置
@@ -247,7 +260,7 @@ void FlowPanel::rebuild()
 }
 
 // 一行：
-//   握手测试                 [运行]
+//   握手测试                 [运行] ⚙ ✕
 //   PingTest · 3 步
 QWidget *FlowPanel::createFlowRow(int index)
 {
@@ -268,13 +281,26 @@ QWidget *FlowPanel::createFlowRow(int index)
     connect(run, &QPushButton::clicked, this, [this, id] { emit runRequested(id); });
     m_runButtons.append(run);
 
+    auto *edit = new QToolButton(row);
+    edit->setText(QStringLiteral("⚙"));
+    edit->setToolTip(tr("修改"));
+    connect(edit, &QToolButton::clicked, this, [this, id] { editFlow(id); });
+    auto *remove = new QToolButton(row);
+    remove->setObjectName(QStringLiteral("closeButton"));
+    remove->setText(QStringLiteral("✕"));
+    remove->setToolTip(tr("删除"));
+    connect(remove, &QToolButton::clicked, this, [this, id] { removeFlow(id); });
+
     auto *grid = new QGridLayout(row);
     grid->setContentsMargins(10, 8, 6, 8);
+    grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
     grid->setColumnStretch(0, 1);
     grid->addWidget(run, 0, 1);
-    grid->addWidget(detail, 1, 0, 1, 2);
+    grid->addWidget(edit, 0, 2);
+    grid->addWidget(remove, 0, 3);
+    grid->addWidget(detail, 1, 0, 1, 4);
     return row;
 }
 
@@ -389,4 +415,70 @@ void FlowPanel::editJson()
 void FlowPanel::loadExample()
 {
     m_store->load(AutomationStore::example(), m_commands, nullptr);
+}
+
+QStringList FlowPanel::applyConfig(const QJsonObject &json)
+{
+    if (m_running) {
+        const auto answer = QMessageBox::question(this, tr("流程正在运行"), tr("保存会停止正在运行的流程，继续吗？"));
+        if (answer != QMessageBox::Yes)
+            return {tr("没有保存：流程正在运行")};
+    }
+    QStringList errors;
+    m_store->load(json, m_commands, &errors);  // 整体校验，有错配置不变
+    return errors;
+}
+
+void FlowPanel::editFlow(const QString &id)
+{
+    Flow flow;
+    if (const Flow *existing = m_store->findFlow(id)) {
+        flow = *existing;
+    } else {
+        // 新流程：编号自动取 flow1、flow2……里没用过的。规则、调用子流程按编号找它，名字随便改
+        int n = 1;
+        while (m_store->findFlow(QStringLiteral("flow%1").arg(n)))
+            ++n;
+        flow.id = QStringLiteral("flow%1").arg(n);
+        flow.name = tr("新流程 %1").arg(n);
+    }
+
+    // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
+    FlowDialog dialog(flow, m_store->flows(), m_commands, [this](const Flow &edited) {
+        QJsonObject json = m_store->toJson();
+        QJsonArray flows = json.value("flows").toArray();
+        bool replaced = false;
+        for (int i = 0; i < flows.size(); ++i) {
+            if (flows.at(i).toObject().value("id").toString() == edited.id) {
+                flows.replace(i, edited.toJson());
+                replaced = true;
+            }
+        }
+        if (!replaced)
+            flows.append(edited.toJson());
+        json.insert("flows", flows);
+        return applyConfig(json);
+    }, this);
+    dialog.exec();
+}
+
+void FlowPanel::removeFlow(const QString &id)
+{
+    const Flow *flow = m_store->findFlow(id);
+    if (!flow)
+        return;
+    if (QMessageBox::question(this, tr("删除流程"), tr("删除流程「%1」？").arg(flow->name)) != QMessageBox::Yes)
+        return;
+
+    QJsonObject json = m_store->toJson();
+    QJsonArray flows;
+    for (const QJsonValue &value : json.value("flows").toArray()) {
+        if (value.toObject().value("id").toString() != id)
+            flows.append(value);
+    }
+    json.insert("flows", flows);
+    // 还有规则要启动它、或者别的流程调用它，就删不了，告诉用户是哪个
+    const QStringList errors = applyConfig(json);
+    if (!errors.isEmpty())
+        QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
 }

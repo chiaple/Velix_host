@@ -617,3 +617,16 @@ QToolButton[role="ruleToggle"] {
 QToolButton[role="ruleToggle"]:checked {
     border-color: #3b82f6;
 }
+
+/* 取值条件的「试一下」结果：满足绿色，不满足灰色，写错了 / 比较不了红色 */
+QLabel[role="matchResult"] {
+    color: #8a9099;
+}
+
+QLabel[role="matchResult"][state="ok"] {
+    color: #30a46c;
+}
+
+QLabel[role="matchResult"][state="error"] {
+    color: #e5484d;
+}

@@ -60,7 +60,7 @@ QString describeCheck(const Extract &extract, const Condition &condition)
     return subject;
 }
 
-QString describeStep(const Step &step, const CommandStore *commands)
+QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows)
 {
     switch (step.type) {
     case Step::Type::Send: {
@@ -96,8 +96,14 @@ QString describeStep(const Step &step, const CommandStore *commands)
         const QString result = step.success ? QObject::tr("成功") : QObject::tr("失败");
         return step.message.isEmpty() ? result : QStringLiteral("%1：%2").arg(result, step.message);
     }
-    case Step::Type::Call:
-        return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(step.flow) : QObject::tr("「%1」").arg(step.flow);
+    case Step::Type::Call: {
+        QString name = step.flow;
+        for (int i = 0; flows && i < flows->size(); ++i) {
+            if (flows->at(i).id == step.flow)
+                name = flows->at(i).name;
+        }
+        return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(name) : QObject::tr("「%1」").arg(name);
+    }
     }
     return QString();
 }
