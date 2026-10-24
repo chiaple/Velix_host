@@ -97,6 +97,25 @@ void TileCanvas::layoutTiles()
     if (m_dragMode != DragMode::None)
         rows += kExtraRows;
     setMinimumHeight(rows * (kRowHeight + kGap));
+    placeEmptyWidget();
+}
+
+void TileCanvas::setEmptyWidget(QWidget *widget)
+{
+    m_emptyWidget = widget;
+    widget->setParent(this);
+    placeEmptyWidget();
+}
+
+void TileCanvas::placeEmptyWidget()
+{
+    if (!m_emptyWidget)
+        return;
+    m_emptyWidget->setVisible(m_tiles.isEmpty());
+    m_emptyWidget->adjustSize();  // 按内容算出合适的大小
+    QRect area(QPoint(0, 0), m_emptyWidget->size());
+    area.moveCenter(rect().center());
+    m_emptyWidget->setGeometry(area);
 }
 
 // 控件需要的最小尺寸变大了：往右、往下拉大到最小尺寸。那里被别的控件占着就不动，让用户自己挪
@@ -124,6 +143,8 @@ void TileCanvas::paintEvent(QPaintEvent *)
     painter.setRenderHint(QPainter::Antialiasing);
 
     if (m_tiles.isEmpty()) {
+        if (m_emptyWidget)
+            return;  // 说明文字在 m_emptyWidget 里
         painter.setPen(kHint);
         painter.drawText(rect(), Qt::AlignCenter, tr("空白页面\n右键空白处，或者点上面的「＋ 添加」放控件"));
         return;

@@ -30,6 +30,9 @@ public:
     // 像素位置对应哪一格
     QPoint cellAt(const QPoint &pos) const;
 
+    // 页面空着时显示在正中间的东西(说明文字 + 快捷按钮)，由工作台做好交进来；放了控件就藏起来
+    void setEmptyWidget(QWidget *widget);
+
 protected:
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
@@ -43,12 +46,14 @@ private:
     QList<QRect> occupiedExcept(const Tile *tile) const;
     void layoutTiles();
     void growToMinimum(Tile *tile);
+    void placeEmptyWidget();
 
     void beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos);
     void updateDrag(const QPoint &globalPos);
     void endDrag();
 
     QList<Tile *> m_tiles;
+    QWidget *m_emptyWidget = nullptr;
 
     // 拖动中的状态
     DragMode m_dragMode = DragMode::None;

@@ -50,6 +50,7 @@ private:
     TileCanvas *currentCanvas() const;
 
     void removeTile(Tile *tile);
+    void fillPage(TileCanvas *canvas, const QString &type);  // 空页面上的快捷按钮：放一个占满页面的控件
     void removeAllPages();
     void closePage(int index);
     void renamePage(int index);

@@ -139,6 +139,27 @@ void Workspace::addPage(const QString &name)
         showContextMenu(canvas, pos);
     });
 
+    // 空页面：说明 + 快捷按钮，点一下放一个占满页面的命令行 / 波形
+    auto *empty = new QWidget;
+    auto *hint = new QLabel(tr("空白页面\n右键空白处，或者点上面的「＋ 添加」放控件"), empty);
+    hint->setProperty("role", "note");
+    hint->setAlignment(Qt::AlignCenter);
+    auto *addConsole = new QPushButton(tr("放一个命令行"), empty);
+    addConsole->setToolTip(tr("占满这一页的命令行，跟侧边栏的命令行显示同样的内容"));
+    connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
+    auto *addWaveform = new QPushButton(tr("放一个波形"), empty);
+    connect(addWaveform, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("waveform")); });
+    auto *emptyButtons = new QHBoxLayout;
+    emptyButtons->addStretch();
+    emptyButtons->addWidget(addConsole);
+    emptyButtons->addWidget(addWaveform);
+    emptyButtons->addStretch();
+    auto *emptyLayout = new QVBoxLayout(empty);
+    emptyLayout->setSpacing(10);
+    emptyLayout->addWidget(hint);
+    emptyLayout->addLayout(emptyButtons);
+    canvas->setEmptyWidget(empty);
+
     // 画布放进滚动区：控件多了可以往下滚
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);  // 画布宽度跟着滚动区走，高度由画布自己决定
@@ -236,6 +257,19 @@ Tile *Workspace::addTile(const QString &type, QRect cells)
 
     canvas->addTile(tile, cells);
     return tile;
+}
+
+// 放一个控件，宽度占满、高度占满现在看得到的这一页
+void Workspace::fillPage(TileCanvas *canvas, const QString &type)
+{
+    Tile *tile = createTile(type);
+    if (!tile)
+        return;
+    // 画布在滚动区里，滚动区的可见部分(viewport)多高，就放多少行
+    const int visible = canvas->parentWidget() ? canvas->parentWidget()->height() : 0;
+    const int rows = qMax(tile->defaultGridSize().height(),
+                          (visible + TileCanvas::kGap) / (TileCanvas::kRowHeight + TileCanvas::kGap));
+    canvas->addTile(tile, QRect(0, 0, TileCanvas::kColumns, rows));
 }
 
 void Workspace::removeTile(Tile *tile)
