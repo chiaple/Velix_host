@@ -9,7 +9,10 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QHBoxLayout>
+#include <QLocale>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSerialPortInfo>
 #include <QSettings>
@@ -23,13 +26,16 @@
 #include "automation/automationstore.h"
 #include "automation/flowrunner.h"
 #include "automation/rule.h"
+#include "comm/filetransfer.h"
 #include "comm/serialsource.h"
 #include "comm/simulatedsource.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
+#include "data/filestore.h"
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/filepanel.h"
 #include "ui/flowpanel.h"
 #include "ui/sidebar.h"
 #include "ui/theme.h"
@@ -72,6 +78,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_automation(new Automation::AutomationStore(this))
     , m_ruleEngine(new Automation::RuleEngine(this))
     , m_runner(new Automation::FlowRunner(this))
+    , m_files(new FileStore(this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
     setWindowTitle(tr("Velix 上位机"));
@@ -146,7 +153,7 @@ void MainWindow::setupToolBar()
 
 // 布局：
 //   ┌──────────────────────────────┬────────────────┐
-//   │                              │通道│命令行│指令│流程│
+//   │                              │通道│命令行│指令│流程│文件│
 //   │   工作台(一个或多个页面)       ├────────────────┤
 //   │                              │  当前标签的内容  │
 //   └──────────────────────────────┴────────────────┘
@@ -158,7 +165,9 @@ void MainWindow::setupCentralArea()
     m_workspace = new Workspace(m_store, this);
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_commands, this);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, this);
+    m_filePanel = new FilePanel(m_files, this);
+    m_console->setFileStore(m_files);
+    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, m_filePanel, this);
 
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
     m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
@@ -196,6 +205,25 @@ void MainWindow::setupStatusBar()
     m_replyButton->hide();
     statusBar()->addWidget(m_replyButton);
 
+    // 传文件时的进度：「固件 · YMODEM  ▓▓▓▓░░  21.6 / 48.0 KB  取消」，靠右放，不会被临时消息盖住
+    m_transferBar = new QWidget(this);
+    m_transferText = new QLabel(m_transferBar);
+    m_transferProgress = new QProgressBar(m_transferBar);
+    m_transferProgress->setTextVisible(false);  // 数字写在旁边的文字里
+    auto *cancel = new QPushButton(tr("取消"), m_transferBar);
+    cancel->setProperty("size", "small");
+    connect(cancel, &QPushButton::clicked, this, [this] {
+        if (m_transfer)
+            m_transfer->cancel();
+    });
+    auto *transferLayout = new QHBoxLayout(m_transferBar);
+    transferLayout->setContentsMargins(0, 0, 8, 0);
+    transferLayout->addWidget(m_transferText);
+    transferLayout->addWidget(m_transferProgress);
+    transferLayout->addWidget(cancel);
+    m_transferBar->hide();
+    statusBar()->addPermanentWidget(m_transferBar);
+
     // 每秒刷新一次链路统计
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &MainWindow::updateLinkStats);
@@ -216,9 +244,13 @@ void MainWindow::connectDataFlow()
     // 两种数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
     const QList<DataSource *> sources = {m_serial, m_simulated};
     for (DataSource *source : sources) {
-        // 数据源 -> 解码器
+        // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
         connect(source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
-            m_decoder->feed(data);
+            qsizetype used = 0;
+            if (m_transfer)
+                used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
+            if (used < data.size())
+                m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
         });
 
         // 连接状态
@@ -234,6 +266,8 @@ void MainWindow::connectDataFlow()
             updateConnectionState();
         });
         connect(source, &DataSource::closed, this, [this] {
+            if (m_transfer)
+                m_transfer->cancel();  // 设备断了，传不下去了
             if (m_runner->isRunning()) {  // 设备都断了，流程再等也等不到回复
                 m_console->appendAutomation(tr("设备断开，停止流程"));
                 m_runner->stop();
@@ -315,6 +349,14 @@ void MainWindow::connectDataFlow()
     });
     connect(m_flowPanel, &FlowPanel::runRequested, this, &MainWindow::startFlow);
     connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
+
+    // 文件：文件区的「发送」、命令行「文件」菜单里选的 -> 传输；菜单里的「添加文件…」 -> 切到文件标签添加
+    connect(m_filePanel, &FilePanel::sendRequested, this, &MainWindow::sendFile);
+    connect(m_console, &ConsolePanel::sendFileRequested, this, &MainWindow::sendFile);
+    connect(m_console, &ConsolePanel::addFileRequested, this, [this] {
+        m_sidebar->setCurrentTab(SideBar::FilesTab);
+        m_filePanel->addFile();
+    });
 
     // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 展开并切到命令行
     connect(m_sidebar, &SideBar::unreadChanged, this, &MainWindow::showUnreadReply);
@@ -514,6 +556,80 @@ void MainWindow::startFlow(const QString &flowId)
     m_runner->start(flowId);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
 }
 
+void MainWindow::sendFile(const QString &fileId)
+{
+    const int index = m_files->indexOf(fileId);
+    if (index < 0)
+        return;
+    const FileEntry &file = m_files->at(index);
+    const QString label = tr("%1 · %2").arg(file.name, file.options.describe());
+    if (!confirmManualSend(label))  // 流程正在跑时，跟手动发命令一样先问一下
+        return;
+
+    QByteArray data;
+    QString error;
+    if (!file.read(&data, &error) || !startTransfer(data, file.fileName(), file.options, label, &error)) {
+        m_console->appendInfo(tr("没有发送文件：%1").arg(error));
+        statusBar()->showMessage(tr("没有发送文件：%1").arg(error), 5000);
+    }
+}
+
+bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, const TransferOptions &options,
+                               const QString &label, QString *error)
+{
+    DataSource *source = activeSource();
+    if (!source) {
+        *error = tr("未连接");
+        return false;
+    }
+    if (m_transfer) {
+        *error = tr("「%1」还没传完").arg(m_transferLabel);
+        return false;
+    }
+
+    m_transfer = FileTransfer::create(options, this);
+    m_transferLabel = label;
+    m_decoder->discardPending();  // 解码器里攒着的半截文字(比如设备一直发的 CCC)不要了
+
+    // 传输协议要发的字节直接写给设备，不进命令行(都是二进制)；进度、结果显示在状态栏和命令行
+    connect(m_transfer, &FileTransfer::sendRequested, this, [this](const QByteArray &bytes) {
+        if (DataSource *current = activeSource())
+            current->write(bytes);
+    });
+    connect(m_transfer, &FileTransfer::logMessage, m_console, &ConsolePanel::appendInfo);
+    connect(m_transfer, &FileTransfer::progress, this, [this](qint64 done, qint64 total) {
+        m_transferProgress->setValue(total > 0 ? int(done * 1000 / total) : 1000);
+        m_transferText->setText(tr("%1  %2 / %3").arg(m_transferLabel, QLocale().formattedDataSize(done),
+                                                        QLocale().formattedDataSize(total)));
+    });
+    connect(m_transfer, &FileTransfer::finished, this, [this](FileTransfer::Result result, const QString &message) {
+        onTransferFinished(int(result), message);
+    });
+
+    m_transferProgress->setRange(0, 1000);
+    m_transferProgress->setValue(0);
+    m_transferText->setText(tr("%1  %2").arg(label, QLocale().formattedDataSize(data.size())));
+    m_transferBar->show();
+    m_statsLabel->hide();  // 传输时链路统计没什么用，状态栏的位置让给进度
+    m_console->appendInfo(tr("开始传输 %1(%2，%3 字节)").arg(label, fileName).arg(data.size()));
+    m_transfer->start(data, fileName);
+    return true;
+}
+
+void MainWindow::onTransferFinished(int result, const QString &message)
+{
+    const auto outcome = FileTransfer::Result(result);
+    const QString text = tr("传输 %1 %2：%3").arg(m_transferLabel, FileTransfer::resultText(outcome), message);
+    m_console->appendInfo(text);
+    statusBar()->showMessage(text, 8000);
+    m_transferBar->hide();
+    m_statsLabel->show();
+
+    // 传输对象正在发 finished 信号，不能马上 delete，等这次事件处理完再删
+    m_transfer->deleteLater();
+    m_transfer = nullptr;
+}
+
 // 状态栏：命令行看不见时显示最新一条回复和未读条数；count 为 0(都看过了)就藏起来
 void MainWindow::showUnreadReply(int count, const QString &line)
 {
@@ -538,7 +654,7 @@ void MainWindow::restoreState()
         m_protocolBox->setCurrentIndex(protocol);
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
-    m_sidebarWidth = qMax(280, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
     m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行
@@ -551,6 +667,7 @@ void MainWindow::restoreState()
     if (document.isObject()) {
         m_workspace->restoreLayout(document.object());
         m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
+        m_files->loadJson(document.object().value("files").toArray());
         // 流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
         const QStringList errors = m_automation->restore(document.object().value("automation").toObject(), m_commands);
         for (const QString &error : errors)
@@ -577,6 +694,7 @@ void MainWindow::saveState() const
         QJsonObject layout = m_workspace->saveLayout();
         layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
         layout.insert("automation", m_automation->toJson());
+        layout.insert("files", m_files->toJson());
         file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
     }
 }

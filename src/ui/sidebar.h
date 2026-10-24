@@ -7,9 +7,10 @@ class QTabWidget;
 class ChannelPanel;
 class CommandPanel;
 class ConsolePanel;
+class FilePanel;
 class FlowPanel;
 
-// 右侧边栏：「通道」「命令行」「指令」「流程」四个标签页竖着放，左边的工作台就能占满整个高度。
+// 右侧边栏：「通道」「命令行」「指令」「流程」「文件」五个标签页竖着放，左边的工作台就能占满整个高度。
 // 右上角 » 收起成一条窄边，工作台占满整个窗口；窄边上的 « 再展开。
 //
 // 停在「通道」标签或者收起来的时候，设备发来的文字照样进命令行，只是看不见。所以记一个未读条数：
@@ -19,9 +20,9 @@ class SideBar : public QWidget
     Q_OBJECT
 
 public:
-    enum Tab { ChannelsTab = 0, ConsoleTab = 1, CommandsTab = 2, FlowsTab = 3 };
+    enum Tab { ChannelsTab = 0, ConsoleTab = 1, CommandsTab = 2, FlowsTab = 3, FilesTab = 4 };
 
-    SideBar(ChannelPanel *channels, ConsolePanel *console, CommandPanel *commands, FlowPanel *flows,
+    SideBar(ChannelPanel *channels, ConsolePanel *console, CommandPanel *commands, FlowPanel *flows, FilePanel *files,
             QWidget *parent = nullptr);
 
     int currentTab() const;

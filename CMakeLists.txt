@@ -110,6 +110,10 @@ qt_add_executable(appVelixHost
     src/ui/commandpanel.cpp
     src/ui/flowpanel.h
     src/ui/flowpanel.cpp
+    src/ui/filepanel.h
+    src/ui/filepanel.cpp
+    src/ui/transferoptionseditor.h
+    src/ui/transferoptionseditor.cpp
     src/ui/flowdialog.h
     src/ui/flowdialog.cpp
     src/ui/ruledialog.h

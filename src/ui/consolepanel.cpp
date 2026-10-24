@@ -4,11 +4,13 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTime>
 #include <QVBoxLayout>
 
+#include "data/filestore.h"
 #include "ui/lineending.h"
 
 ConsolePanel::ConsolePanel(QWidget *parent)
@@ -40,9 +42,29 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     clearButton->setToolTip(tr("清空收发记录"));
     connect(clearButton, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
 
+    // 「文件」：点开是文件区里的文件，选一个就按它设好的方式(YMODEM、XMODEM……)发出去
+    auto *fileButton = new QPushButton(tr("文件"), this);
+    fileButton->setToolTip(tr("发送文件区里的文件(固件、配置……)"));
+    auto *fileMenu = new QMenu(fileButton);
+    // aboutToShow：菜单每次弹出来之前发。在这里按文件区现在的内容重新填，增删文件后菜单自然是新的
+    connect(fileMenu, &QMenu::aboutToShow, this, [this, fileMenu] {
+        fileMenu->clear();
+        for (int i = 0; m_files && i < m_files->count(); ++i) {
+            const FileEntry &file = m_files->at(i);
+            const QString id = file.id;
+            QAction *action = fileMenu->addAction(tr("%1  ·  %2").arg(file.name, file.options.describe()));
+            connect(action, &QAction::triggered, this, [this, id] { emit sendFileRequested(id); });
+        }
+        if (!fileMenu->isEmpty())
+            fileMenu->addSeparator();
+        connect(fileMenu->addAction(tr("添加文件…")), &QAction::triggered, this, &ConsolePanel::addFileRequested);
+    });
+    fileButton->setMenu(fileMenu);
+
     auto *buttonRow = new QHBoxLayout;
     buttonRow->addWidget(m_lineEnding);
     buttonRow->addStretch();
+    buttonRow->addWidget(fileButton);
     buttonRow->addWidget(clearButton);
     buttonRow->addWidget(sendButton);
 

@@ -1,0 +1,37 @@
+#pragma once
+
+#include <QWidget>
+
+#include "comm/filetransfer.h"
+
+class QComboBox;
+class QFormLayout;
+class QSpinBox;
+
+// 选传输方式的表单：文件区里设文件的默认传法、流程的「传输文件」步骤都用它。
+//   传输方式 [YMODEM ▾]
+//   等接收方 [30 秒]          (XMODEM / YMODEM：最多等多久接收方发 'C')
+//   每块     [256 字节]       (原样发送)
+//   间隔     [10 ms]          (原样发送)
+class TransferOptionsEditor : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit TransferOptionsEditor(QWidget *parent = nullptr);
+
+    void setValue(const TransferOptions &options);
+    TransferOptions value() const;
+
+signals:
+    void changed();
+
+private:
+    void refresh();
+
+    QFormLayout *m_form;
+    QComboBox *m_protocol;
+    QSpinBox *m_handshake;
+    QSpinBox *m_chunk;
+    QSpinBox *m_interval;
+};

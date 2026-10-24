@@ -250,6 +250,11 @@ QTabBar::tab:hover {
     color: #e6e8eb;
 }
 
+/* 侧边栏的标签：五个挤在一起，左右留白收窄 */
+QTabWidget#sidebarTabs > QTabBar::tab {
+    padding: 8px 9px;
+}
+
 QTabBar::tab:selected {
     color: #e6e8eb;
     border-bottom-color: #3b82f6;
@@ -629,4 +634,25 @@ QLabel[role="matchResult"][state="ok"] {
 
 QLabel[role="matchResult"][state="error"] {
     color: #e5484d;
+}
+
+/* ---------- 文件区、文件传输 ---------- */
+
+/* 文件不在了这类出错的说明文字 */
+QLabel[role="hintError"] {
+    color: #e5484d;
+}
+
+/* 状态栏里的传输进度条 */
+QProgressBar {
+    background: #111214;
+    border: 1px solid #2f3338;
+    border-radius: 4px;
+    max-height: 10px;
+    min-width: 160px;
+}
+
+QProgressBar::chunk {
+    background: #3b82f6;
+    border-radius: 3px;
 }

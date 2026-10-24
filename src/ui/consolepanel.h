@@ -5,6 +5,7 @@
 class QComboBox;
 class QLineEdit;
 class QPlainTextEdit;
+class FileStore;
 
 // 命令行(侧边栏的「命令行」标签)：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
 // 下面输入命令发给设备。侧边栏是竖长条，所以输入框单独一行，行尾、清空、发送放在它下面。
@@ -21,8 +22,13 @@ public:
     void appendInfo(const QString &line);      // • 上位机自己的提示
     void appendAutomation(const QString &line);  // ⚙ 自动化流程的运行日志
 
+    // 「文件」按钮的菜单列出文件区里的文件
+    void setFileStore(const FileStore *files) { m_files = files; }
+
 signals:
     void sendRequested(const QByteArray &data);
+    void sendFileRequested(const QString &fileId);  // 从「文件」菜单里选了一个
+    void addFileRequested();                       // 菜单里点了「添加文件…」
 
 private:
     void send();
@@ -31,4 +37,5 @@ private:
     QPlainTextEdit *m_log;
     QLineEdit *m_input;
     QComboBox *m_lineEnding;
+    const FileStore *m_files = nullptr;
 };
