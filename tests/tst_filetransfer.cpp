@@ -186,10 +186,12 @@ void TestFileTransfer::xmodem1kBlockSizes()
 {
     XmodemTransfer transfer(XmodemTransfer::Variant::Xmodem1K, 1000);
     FakeReceiver receiver;
-    const QByteArray data = sampleData(2100);  // 1024 + 1024 + 52：最后剩得少，用 128 的小块
+    const QByteArray data = sampleData(2100);  // 1024 + 1024 + 52：最后一块也是 1024，跟超级终端一样
     QCOMPARE(run(transfer, receiver, data), FileTransfer::Result::Success);
-    QCOMPARE(receiver.headers, (QList<char>{XmodemTransfer::STX, XmodemTransfer::STX, XmodemTransfer::SOH}));
+    QCOMPARE(receiver.headers, (QList<char>{XmodemTransfer::STX, XmodemTransfer::STX, XmodemTransfer::STX}));
+    QCOMPARE(receiver.file.size(), 3072);
     QCOMPARE(receiver.file.left(2100), data);
+    QCOMPARE(receiver.file.mid(2100), QByteArray(972, XmodemTransfer::PAD));
 }
 
 void TestFileTransfer::ymodem()

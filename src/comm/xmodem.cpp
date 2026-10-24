@@ -185,10 +185,11 @@ void XmodemTransfer::sendHeaderBlock(bool last)
 
 void XmodemTransfer::sendDataBlock()
 {
-    // XMODEM 每块 128；1K 和 YMODEM 每块 1024，最后剩不到 128 字节时用 128 的小块，少发点填充
+    // XMODEM 每块 128；XMODEM-1K 每块都是 1024，最后不够也补满(跟 Windows 超级终端一样，
+    // 有的 Bootloader 只认 1024 的块)；YMODEM 每块 1024，最后剩不到 128 字节时用 128 的小块，少发点填充
     const qint64 remaining = m_data.size() - m_offset;
     int size = m_variant == Variant::Xmodem ? 128 : 1024;
-    if (remaining <= 128)
+    if (m_variant == Variant::Ymodem && remaining <= 128)
         size = 128;
     const QByteArrayView payload = QByteArrayView(m_data).sliced(m_offset, qMin<qint64>(size, remaining));
     m_blockLength = payload.size();
