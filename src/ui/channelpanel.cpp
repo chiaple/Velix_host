@@ -12,9 +12,6 @@
 ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     : QWidget(parent)
 {
-    auto *title = new QLabel(tr("通道"), this);
-    title->setProperty("role", "sectionTitle");
-
     auto *model = new ChannelListModel(store, this);
 
     auto *table = new QTableView(this);
@@ -36,10 +33,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     auto *hint = new QLabel(tr("还没有通道\n连接后收到数据会自动出现"), this);
     hint->setProperty("role", "hint");
     hint->setAlignment(Qt::AlignCenter);
-    auto updateHint = [store, hint, table, title] {
+    auto updateHint = [this, store, hint, table] {
         hint->setVisible(store->count() == 0);
         table->setVisible(store->count() > 0);
-        title->setText(store->count() > 0 ? tr("通道 %1").arg(store->count()) : tr("通道"));
+        emit countChanged(store->count());
     };
     connect(store, &ChannelStore::channelsChanged, this, updateHint);
     updateHint();
@@ -52,7 +49,6 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addWidget(title);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
 }

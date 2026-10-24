@@ -6,7 +6,8 @@ class QComboBox;
 class QLineEdit;
 class QPlainTextEdit;
 
-// 命令行：上面是收发记录(设备的文字回复、发出的命令、连接状态)，下面输入命令发给设备。
+// 命令行(侧边栏的「命令行」标签)：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
+// 下面输入命令发给设备。侧边栏是竖长条，所以输入框单独一行，行尾、清空、发送放在它下面。
 // 只负责显示和输入，真正发送由主窗口接 sendRequested 信号去做
 class ConsolePanel : public QWidget
 {

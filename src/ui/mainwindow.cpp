@@ -16,12 +16,14 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 
 #include "comm/serialsource.h"
 #include "comm/simulatedsource.h"
 #include "data/channelstore.h"
 #include "ui/channelpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/sidebar.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
 
@@ -130,34 +132,26 @@ void MainWindow::setupToolBar()
 }
 
 // 布局：
-//   ┌────────────────────────────┬──────────┐
-//   │   工作台(一个或多个波形图)   │          │
-//   ├────────────────────────────┤  通道列表 │
-//   │           命令行            │          │
-//   └────────────────────────────┴──────────┘
-// 用 QSplitter 分隔，分隔条可以用鼠标拖动调整大小
+//   ┌──────────────────────────────┬────────────────┐
+//   │                              │ 通道 │ 命令行   │
+//   │   工作台(一个或多个页面)       ├────────────────┤
+//   │                              │  当前标签的内容  │
+//   └──────────────────────────────┴────────────────┘
+// 命令行和通道列表放在右边切换，工作台占满左边整个高度。
+// 中间用 QSplitter 分隔，分隔条可以用鼠标拖动调整侧边栏宽度
 void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
-
-    auto *middle = new QSplitter(Qt::Vertical, this);
-    middle->setHandleWidth(10);  // 分隔条透明，宽度就是面板之间的间距
-    middle->addWidget(m_workspace);
-    middle->addWidget(m_console);
-    middle->setSizes({480, 180});     // 初始高度，像素
-    middle->setStretchFactor(0, 1);   // 之后窗口变高时，多出来的高度只给工作台
-
-    auto *channels = new ChannelPanel(m_store, this);
-    channels->setMinimumWidth(240);
+    m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, this);
 
     auto *splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->setHandleWidth(12);
+    splitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
     splitter->setContentsMargins(12, 12, 12, 12);
-    splitter->addWidget(middle);
-    splitter->addWidget(channels);
-    splitter->setSizes({900, 280});
-    splitter->setStretchFactor(0, 1);  // 窗口变宽时，多出来的宽度只给波形
+    splitter->addWidget(m_workspace);
+    splitter->addWidget(m_sidebar);
+    splitter->setSizes({880, 300});
+    splitter->setStretchFactor(0, 1);  // 窗口变宽时，多出来的宽度只给工作台
     splitter->setChildrenCollapsible(false);
 
     setCentralWidget(splitter);
@@ -170,6 +164,13 @@ void MainWindow::setupStatusBar()
     m_statsLabel = new QLabel(this);
     statusBar()->addWidget(m_stateLabel);
     statusBar()->addPermanentWidget(m_statsLabel);  // 靠右，不会被临时消息盖住
+
+    // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
+    m_replyButton = new QToolButton(this);
+    m_replyButton->setObjectName(QStringLiteral("latestReply"));
+    m_replyButton->setToolTip(tr("点一下打开命令行"));
+    m_replyButton->hide();
+    statusBar()->addWidget(m_replyButton);
 
     // 每秒刷新一次链路统计
     auto *timer = new QTimer(this);
@@ -219,10 +220,15 @@ void MainWindow::connectDataFlow()
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
     connect(m_decoder, &StreamDecoder::textReceived, m_console, &ConsolePanel::appendReceived);
+    connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, &SideBar::noteReceived);  // 看不见时记未读
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
     });
+
+    // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 切到命令行
+    connect(m_sidebar, &SideBar::unreadChanged, this, &MainWindow::showUnreadReply);
+    connect(m_replyButton, &QToolButton::clicked, m_sidebar, &SideBar::showConsole);
 
     // 命令行、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
@@ -356,6 +362,17 @@ void MainWindow::sendToDevice(const QByteArray &data)
     }
     source->write(data);
     m_console->appendSent(shown);
+}
+
+// 状态栏：命令行看不见时显示最新一条回复和未读条数；count 为 0(都看过了)就藏起来
+void MainWindow::showUnreadReply(int count, const QString &line)
+{
+    m_replyButton->setVisible(count > 0);
+    if (count == 0)
+        return;
+    // elidedText：太长就截断，末尾加"…"，免得一行很长的回复把状态栏撑开
+    const QString shown = m_replyButton->fontMetrics().elidedText(line, Qt::ElideRight, 360);
+    m_replyButton->setText(count > 1 ? tr("← %1 · %2 条未读").arg(shown).arg(count) : tr("← %1").arg(shown));
 }
 
 void MainWindow::restoreState()

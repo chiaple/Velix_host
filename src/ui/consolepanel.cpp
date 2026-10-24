@@ -3,7 +3,6 @@
 #include <QComboBox>
 #include <QFontDatabase>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -21,13 +20,11 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     // 等宽字体，设备回的数值能上下对齐
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 
-    auto *title = new QLabel(tr("命令行"), this);
-    title->setProperty("role", "sectionTitle");
-
     m_log->setReadOnly(true);
     m_log->setFont(mono);
     m_log->setMaximumBlockCount(5000);  // 最多保留 5000 行，一直跑也不会越占越多内存
     m_log->setPlaceholderText(tr("设备发来的文字、发出的命令会显示在这里"));
+    m_log->setLineWrapMode(QPlainTextEdit::WidgetWidth);  // 侧边栏窄，长的回复折行显示，不用左右滚
 
     m_input->setFont(mono);
     m_input->setPlaceholderText(tr("输入命令，回车发送"));
@@ -40,24 +37,21 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     connect(sendButton, &QPushButton::clicked, this, &ConsolePanel::send);
 
     auto *clearButton = new QPushButton(tr("清空"), this);
+    clearButton->setToolTip(tr("清空收发记录"));
     connect(clearButton, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
 
-    auto *header = new QHBoxLayout;
-    header->addWidget(title);
-    header->addStretch();
-    header->addWidget(clearButton);
-
-    auto *inputRow = new QHBoxLayout;
-    inputRow->addWidget(m_input, 1);
-    inputRow->addWidget(m_lineEnding);
-    inputRow->addWidget(sendButton);
+    auto *buttonRow = new QHBoxLayout;
+    buttonRow->addWidget(m_lineEnding);
+    buttonRow->addStretch();
+    buttonRow->addWidget(clearButton);
+    buttonRow->addWidget(sendButton);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addLayout(header);
     layout->addWidget(m_log, 1);
-    layout->addLayout(inputRow);
+    layout->addWidget(m_input);
+    layout->addLayout(buttonRow);
 }
 
 void ConsolePanel::appendReceived(const QString &line)

@@ -9,10 +9,12 @@
 class QComboBox;
 class QLabel;
 class QPushButton;
+class QToolButton;
 class ChannelStore;
 class ConsolePanel;
 class DataSource;
 class SerialSource;
+class SideBar;
 class SimulatedSource;
 class Workspace;
 
@@ -40,6 +42,7 @@ private:
     void updateConnectionState();
     void updateLinkStats();
     void sendToDevice(const QByteArray &data);
+    void showUnreadReply(int count, const QString &line);
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 
     // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
@@ -56,6 +59,7 @@ private:
     // 界面
     ConsolePanel *m_console = nullptr;
     Workspace *m_workspace = nullptr;
+    SideBar *m_sidebar = nullptr;
     QComboBox *m_portBox = nullptr;
     QComboBox *m_baudBox = nullptr;
     QComboBox *m_protocolBox = nullptr;
@@ -64,6 +68,7 @@ private:
     QPushButton *m_simulateButton = nullptr;
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
+    QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
 
     StreamDecoder::Stats m_lastStats;  // 上一秒的累计统计，前后相减得到每秒速率
 };
