@@ -1,0 +1,141 @@
+#include "automation/rule.h"
+
+namespace Automation {
+
+bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
+{
+    auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+
+    Rule rule;
+    rule.id = json.value("id").toString().trimmed();
+    if (rule.id.isEmpty())
+        return fail(QObject::tr("规则要有编号 id"));
+    rule.name = json.value("name").toString(rule.id);
+    rule.enabled = json.value("enabled").toBool(true);
+    rule.startFlow = json.value("startFlow").toString().trimmed();
+    if (rule.startFlow.isEmpty())
+        return fail(QObject::tr("规则「%1」没写触发后启动哪个流程 startFlow").arg(rule.name));
+
+    QString detail;
+    if (!Extract::fromJson(json.value("extract").toObject(), rule.extract, &detail))
+        return fail(QObject::tr("规则「%1」的提取方式：%2").arg(rule.name, detail));
+    if (!Condition::fromJson(json.value("condition").toObject(), rule.condition, &detail))
+        return fail(QObject::tr("规则「%1」的条件：%2").arg(rule.name, detail));
+
+    const QJsonObject trigger = json.value("trigger").toObject();
+    const QString mode = trigger.value("mode").toString(QStringLiteral("every"));
+    rule.once = trigger.value("once").toBool(false);
+    rule.n = trigger.value("n").toInt(1);
+    if (mode == QLatin1String("every")) {
+        rule.trigger = Trigger::Every;
+    } else if (mode == QLatin1String("once")) {
+        rule.trigger = Trigger::Every;
+        rule.once = true;
+    } else if (mode == QLatin1String("count")) {
+        rule.trigger = Trigger::Count;
+    } else if (mode == QLatin1String("consecutive")) {
+        rule.trigger = Trigger::Consecutive;
+    } else {
+        return fail(QObject::tr("规则「%1」的触发方式 \"%2\" 不认识，可以用 every、once、count、consecutive")
+                        .arg(rule.name, mode));
+    }
+    if (rule.trigger != Trigger::Every && rule.n < 1)
+        return fail(QObject::tr("规则「%1」的次数 n 要大于 0").arg(rule.name));
+
+    out = rule;
+    return true;
+}
+
+QJsonObject Rule::toJson() const
+{
+    QJsonObject trigger;
+    switch (this->trigger) {
+    case Trigger::Every:
+        trigger.insert("mode", "every");
+        break;
+    case Trigger::Count:
+        trigger.insert("mode", "count");
+        trigger.insert("n", n);
+        break;
+    case Trigger::Consecutive:
+        trigger.insert("mode", "consecutive");
+        trigger.insert("n", n);
+        break;
+    }
+    if (once)
+        trigger.insert("once", true);
+
+    return {
+        {"id", id},
+        {"name", name},
+        {"enabled", enabled},
+        {"extract", extract.toJson()},
+        {"condition", condition.toJson()},
+        {"trigger", trigger},
+        {"startFlow", startFlow},
+    };
+}
+
+RuleEngine::RuleEngine(QObject *parent)
+    : QObject(parent)
+{
+}
+
+void RuleEngine::setRules(const QList<Rule> &rules)
+{
+    m_rules = rules;
+    m_states.clear();
+}
+
+void RuleEngine::reset()
+{
+    m_states.clear();
+}
+
+void RuleEngine::feedLine(const QString &line)
+{
+    // 先复制一份再遍历：triggered 发出去以后，接收方可能马上换规则(setRules)，
+    // 直接遍历 m_rules 的话正在遍历的表就被换掉了。
+    // Qt 的容器是"隐式共享"的：复制时只是多一个引用，没人改就不会真的拷贝，几乎不花时间
+    const QList<Rule> rules = m_rules;
+    for (const Rule &rule : rules) {
+        if (!rule.enabled)
+            continue;
+        // m_states[id]：表里没有这一项时会自动建一个默认值(计数 0、没触发过)
+        State &state = m_states[rule.id];
+        if (rule.once && state.fired)
+            continue;
+
+        const std::optional<QString> value = extract(rule.extract, line);
+        // 提取不到这个字段的行跟这条规则无关：不算满足，也不打断"连续"
+        // (只有"字段不存在"这种条件本来就是要看提取不到的行)
+        if (!value && rule.condition.op != Condition::Op::NotExists)
+            continue;
+
+        if (!evaluate(rule.condition, value).matched) {
+            if (rule.trigger == Rule::Trigger::Consecutive)
+                state.matches = 0;  // 断了，从头数
+            continue;
+        }
+
+        if (m_busy) {
+            emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
+            continue;
+        }
+
+        ++state.matches;
+        if (rule.trigger != Rule::Trigger::Every && state.matches < rule.n)
+            continue;
+
+        state.matches = 0;
+        if (rule.once)
+            state.fired = true;
+        emit triggered(rule.id, rule.startFlow, line);
+    }
+}
+
+} // namespace Automation

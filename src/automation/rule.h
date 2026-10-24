@@ -1,0 +1,90 @@
+#pragma once
+
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QString>
+
+#include "automation/condition.h"
+#include "automation/extractor.h"
+
+namespace Automation {
+
+// 一条规则：设备每发来一行，就按"提取 → 判断"检查一遍，满足触发条件就启动指定的流程。
+// 比如"看到 INV Flash CRC 这一行(只触发一次) → 启动 DeviceUpgrade 流程"
+struct Rule
+{
+    // 什么时候触发
+    enum class Trigger {
+        Every,        // 每次满足都触发
+        Count,        // 累计满足 n 次触发一次(然后重新数)
+        Consecutive,  // 连续 n 次满足才触发一次(中间有一次不满足就从头数)
+    };
+
+    QString id;    // 唯一编号，规则的计数状态按它记
+    QString name;  // 给人看的名字
+    bool enabled = true;
+    Extract extract;
+    Condition condition;
+    Trigger trigger = Trigger::Every;
+    int n = 1;           // Count / Consecutive 的次数
+    bool once = false;   // 触发过一次就不再触发，直到重新连接或手动复位
+    QString startFlow;   // 触发后启动哪个流程
+
+    // 配置写法：
+    // {"id": "upgrade", "name": "...", "enabled": true,
+    //  "extract": {...}, "condition": {...},
+    //  "trigger": {"mode": "every" | "count" | "consecutive" | "once", "n": 3, "once": true},
+    //  "startFlow": "DeviceUpgrade"}
+    // "mode": "once" 是 every + once 的简写
+    static bool fromJson(const QJsonObject &json, Rule &out, QString *error);
+    QJsonObject toJson() const;
+};
+
+// 规则引擎：主窗口把设备发来的每一行交给 feedLine()，满足条件的规则发 triggered 信号。
+//
+// "连续"怎么算：只看提取得到字段的那些行。设备中间夹着别的输出(提取不到这个字段的行)
+// 不打断计数；提取到了但条件不满足才算断开。
+//
+// 需求 4.3"避免设备重复输出相同数据时重复启动烧录"：
+//   - 流程正在运行时(setBusy(true))，规则只记一条 suppressed，不触发，也不计数
+//   - 需要的话给规则加 once，触发一次后就停用
+class RuleEngine : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit RuleEngine(QObject *parent = nullptr);
+
+    void setRules(const QList<Rule> &rules);  // 换规则时计数全部清零
+    const QList<Rule> &rules() const { return m_rules; }
+
+    // 有流程在跑时设为 true，规则不再启动新流程
+    void setBusy(bool busy) { m_busy = busy; }
+    bool isBusy() const { return m_busy; }
+
+    // 计数清零，once 规则重新可以触发。重新连接设备时调用
+    void reset();
+
+    void feedLine(const QString &line);
+
+signals:
+    void triggered(const QString &ruleId, const QString &flowId, const QString &line);
+    // 满足了但没触发(有流程在跑)，运行日志里写一条，方便知道为什么没反应
+    void suppressed(const QString &ruleId, const QString &reason);
+
+private:
+    // 每条规则的计数状态，按规则编号存
+    struct State
+    {
+        int matches = 0;  // Count：累计满足了几次；Consecutive：连续满足了几次
+        bool fired = false;  // once 规则触发过了
+    };
+
+    QList<Rule> m_rules;
+    QHash<QString, State> m_states;  // QHash：按键查值的表，跟 Python 的 dict 一样
+    bool m_busy = false;
+};
+
+} // namespace Automation

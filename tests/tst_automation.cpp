@@ -2,10 +2,12 @@
 // 运行：构建后执行 ctest，或者直接运行 tst_automation 这个程序
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTest>
 
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "automation/rule.h"
 
 using namespace Automation;
 
@@ -19,6 +21,27 @@ Extract makeExtract(const char *json)
     if (!Extract::fromJson(QJsonDocument::fromJson(json).object(), rule, &error))
         qFatal("测试里的提取规则写错了：%s", qPrintable(error));
     return rule;
+}
+
+Rule makeRule(const char *json)
+{
+    Rule rule;
+    QString error;
+    if (!Rule::fromJson(QJsonDocument::fromJson(json).object(), rule, &error))
+        qFatal("测试里的规则写错了：%s", qPrintable(error));
+    return rule;
+}
+
+// 给规则引擎喂几行，返回每一行之后累计触发了几次
+QList<int> feed(RuleEngine &engine, const QStringList &lines)
+{
+    QSignalSpy spy(&engine, &RuleEngine::triggered);
+    QList<int> counts;
+    for (const QString &line : lines) {
+        engine.feedLine(line);
+        counts.append(int(spy.size()));
+    }
+    return counts;
 }
 
 Condition makeCondition(const char *json)
@@ -46,6 +69,11 @@ private slots:
     void conditionOtherOperators();
     void conditionConfigErrors();
     void requirementExample();
+
+    void ruleTriggerModes();
+    void ruleIgnoresUnrelatedLines();
+    void ruleOnceAndBusy();
+    void ruleConfigErrors();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -207,6 +235,108 @@ void TestAutomation::requirementExample()
     QVERIFY(evaluate(needsUpgrade, extract(rule, "INV Flash CRC :0xb76a")).matched);   // 不一样：要升级
     QVERIFY(!evaluate(needsUpgrade, extract(rule, "INV Flash CRC :0x1234")).matched);  // 一样：跳过
     QVERIFY(!evaluate(needsUpgrade, extract(rule, "INV EEPROM CRC :0xb76a")).matched); // 不是这一行
+}
+
+// 温度超过 80 的规则，三种触发方式
+void TestAutomation::ruleTriggerModes()
+{
+    const QStringList lines = {"T=85", "T=90", "T=70", "T=81", "T=82", "T=83"};
+    //                          满足    满足    不满足   满足    满足    满足
+
+    RuleEngine every;
+    every.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool",
+        "extract": {"mode": "after_keyword", "keyword": "T"}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(every, lines), (QList<int>{1, 2, 2, 3, 4, 5}));
+
+    // 累计 3 次触发一次，然后重新数：第 3 个满足(T=81)、第 6 个满足(还没有)
+    RuleEngine count;
+    count.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "count", "n": 3},
+        "extract": {"mode": "after_keyword", "keyword": "T"}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(count, lines), (QList<int>{0, 0, 0, 1, 1, 1}));
+
+    // 连续 3 次：T=70 打断了前面两次，后面 81、82、83 连着三次才触发
+    RuleEngine consecutive;
+    consecutive.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "consecutive", "n": 3},
+        "extract": {"mode": "after_keyword", "keyword": "T"}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(consecutive, lines), (QList<int>{0, 0, 0, 0, 0, 1}));
+
+    // 触发时带上规则编号、流程名和那一行
+    QSignalSpy spy(&every, &RuleEngine::triggered);
+    every.feedLine("T=99");
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QString("hot"));
+    QCOMPARE(spy.at(0).at(1).toString(), QString("Cool"));
+    QCOMPARE(spy.at(0).at(2).toString(), QString("T=99"));
+}
+
+// 设备中间夹着别的输出：既不算满足，也不打断"连续"
+void TestAutomation::ruleIgnoresUnrelatedLines()
+{
+    // 关键字是"在这一行里找这段文字"，太短会误中别的行(比如 "T" 会找到 "BOOT" 里的 T)，所以用 TEMP
+    RuleEngine engine;
+    engine.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "consecutive", "n": 2},
+        "extract": {"mode": "after_keyword", "keyword": "TEMP"}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(engine, {"TEMP=85", "BOOT OK", "speed 1500", "TEMP=86"}), (QList<int>{0, 0, 0, 1}));
+
+    // 停用的规则不触发
+    Rule disabled = engine.rules().first();
+    disabled.enabled = false;
+    engine.setRules({disabled});
+    QCOMPARE(feed(engine, {"TEMP=85", "TEMP=86"}), (QList<int>{0, 0}));
+}
+
+// 需求 4.3：设备每次重启都打印 CRC，烧录流程不能被一遍遍启动
+void TestAutomation::ruleOnceAndBusy()
+{
+    RuleEngine engine;
+    engine.setRules({makeRule(R"({"id": "upgrade", "startFlow": "DeviceUpgrade", "trigger": {"mode": "once"},
+        "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+        "condition": {"op": "!=", "expected": "0x1234", "compare": "number"}})")});
+
+    const QStringList boots = {"INV Flash CRC :0xb76a", "INV Flash CRC :0xb76a", "INV Flash CRC :0xb76a"};
+    QCOMPARE(feed(engine, boots), (QList<int>{1, 1, 1}));  // once：只触发第一次
+
+    engine.reset();  // 重新连接设备：又可以触发了
+    QCOMPARE(feed(engine, boots.mid(0, 1)), (QList<int>{1}));
+
+    // 不带 once、但有流程在跑：只记 suppressed，不触发也不计数
+    engine.setRules({makeRule(R"({"id": "upgrade", "startFlow": "DeviceUpgrade",
+        "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"}, "condition": {"op": "exists"}})")});
+    QSignalSpy suppressed(&engine, &RuleEngine::suppressed);
+    engine.setBusy(true);
+    QCOMPARE(feed(engine, boots), (QList<int>{0, 0, 0}));
+    QCOMPARE(suppressed.size(), 3);
+    QVERIFY(suppressed.at(0).at(1).toString().contains("DeviceUpgrade"));
+    engine.setBusy(false);
+    QCOMPARE(feed(engine, boots.mid(0, 1)), (QList<int>{1}));
+}
+
+void TestAutomation::ruleConfigErrors()
+{
+    auto error = [](const char *json) {
+        Rule rule;
+        QString message;
+        const bool ok = Rule::fromJson(QJsonDocument::fromJson(json).object(), rule, &message);
+        return ok ? QString() : message;
+    };
+    QVERIFY(error(R"({"startFlow": "A", "condition": {"op": "exists"}})").contains("id"));
+    QVERIFY(error(R"({"id": "r", "condition": {"op": "exists"}})").contains("startFlow"));
+    QVERIFY(error(R"({"id": "r", "startFlow": "A", "condition": {"op": "=="}, "extract": {"mode": "nope"}})").contains("提取方式"));
+    QVERIFY(error(R"({"id": "r", "startFlow": "A", "condition": {"op": "?"}})").contains("条件"));
+    QVERIFY(error(R"({"id": "r", "startFlow": "A", "condition": {"op": "exists"}, "trigger": {"mode": "twice"}})").contains("触发方式"));
+    QVERIFY(error(R"({"id": "r", "startFlow": "A", "condition": {"op": "exists"}, "trigger": {"mode": "count", "n": 0}})").contains("n"));
+
+    // 存出来再读回去不变
+    const Rule original = makeRule(R"({"id": "r", "name": "过热", "startFlow": "Cool", "trigger": {"mode": "consecutive", "n": 3, "once": true},
+        "extract": {"mode": "after_keyword", "keyword": "T"}, "condition": {"op": ">", "expected": 80}})");
+    Rule copy;
+    QVERIFY(Rule::fromJson(original.toJson(), copy, nullptr));
+    QCOMPARE(copy.name, QString("过热"));
+    QCOMPARE(copy.trigger, Rule::Trigger::Consecutive);
+    QCOMPARE(copy.n, 3);
+    QCOMPARE(copy.once, true);
+    QCOMPARE(copy.extract.keyword, QString("T"));
+    QCOMPARE(copy.condition.expected, QString("80"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

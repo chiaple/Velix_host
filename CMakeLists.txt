@@ -46,6 +46,8 @@ qt_add_library(velixcore STATIC
     src/automation/extractor.cpp
     src/automation/condition.h
     src/automation/condition.cpp
+    src/automation/rule.h
+    src/automation/rule.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
