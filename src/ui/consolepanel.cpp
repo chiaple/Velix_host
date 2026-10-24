@@ -89,7 +89,10 @@ void ConsolePanel::send()
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
 {
     const QString time = QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));
+    // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
+    // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
     m_log->appendHtml(QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;"
-                                     "<span style=\"color:%2\">%3</span>&nbsp;%4")
+                                     "<span style=\"color:%2\">%3</span>&nbsp;"
+                                     "<span style=\"white-space:pre-wrap\">%4</span>")
                           .arg(time, markerColor, marker, text.toHtmlEscaped()));
 }
