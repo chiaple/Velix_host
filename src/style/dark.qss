@@ -70,6 +70,39 @@ QLabel#connectionState[connected="true"] {
     color: #30a46c;
 }
 
+/* 连上设备：整条状态栏变成绿底白字(像 VS Code)。比强调绿深一点，白字看得清 */
+QStatusBar[connected="true"] {
+    background: #238551;
+    border-top: 1px solid #238551;
+    color: #ffffff;
+}
+
+QStatusBar[connected="true"] QLabel,
+QStatusBar[connected="true"] QLabel#connectionState[connected="true"],
+QStatusBar[connected="true"] QToolButton {
+    color: #ffffff;
+}
+
+QStatusBar[connected="true"] QToolButton:hover {
+    background: rgba(255, 255, 255, 0.15);
+}
+
+/* 传文件时状态栏里的进度条和「取消」：在绿底上用半透明的深色底、白色进度 */
+QStatusBar[connected="true"] QProgressBar {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+
+QStatusBar[connected="true"] QProgressBar::chunk {
+    background: #ffffff;
+}
+
+QStatusBar[connected="true"] QPushButton {
+    background: rgba(0, 0, 0, 0.2);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #ffffff;
+}
+
 /* ---------- 按钮 ---------- */
 
 QPushButton {

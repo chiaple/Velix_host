@@ -531,8 +531,9 @@ void MainWindow::updateConnectionState()
     // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
     m_connectButton->setProperty("connected", serialOpen);
     m_stateLabel->setProperty("connected", source != nullptr);
+    statusBar()->setProperty("connected", source != nullptr);  // 连上了整条状态栏变绿(像 VS Code 那样)
     Theme::repolish(m_connectButton);
-    Theme::repolish(m_stateLabel);
+    Theme::repolishTree(statusBar());
 
     m_statsLabel->clear();
 }

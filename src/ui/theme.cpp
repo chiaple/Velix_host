@@ -49,4 +49,11 @@ void repolish(QWidget *widget)
     widget->style()->polish(widget);
 }
 
+void repolishTree(QWidget *widget)
+{
+    repolish(widget);
+    for (QWidget *child : widget->findChildren<QWidget *>())
+        repolish(child);
+}
+
 } // namespace Theme
