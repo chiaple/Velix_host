@@ -114,6 +114,10 @@ void MainWindow::setupToolBar()
 
     m_portBox = new QComboBox(bar);
     m_portBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    // 可编辑：列表里没有的串口(socat 建的虚拟串口 /dev/ttys003 这类)可以直接输入路径
+    m_portBox->setEditable(true);
+    m_portBox->setInsertPolicy(QComboBox::NoInsert);  // 输入的不加进列表，下次刷新照样按系统里有的列
+    m_portBox->setToolTip(tr("选一个串口，或者直接输入串口路径(比如虚拟串口 /dev/ttys003)"));
 
     m_refreshButton = new QPushButton(tr("刷新"), bar);
 
@@ -384,9 +388,16 @@ void MainWindow::connectDataFlow()
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
+QString MainWindow::selectedPort() const
+{
+    // 编辑框里的文字跟列表里某一项一样：用那一项背后的端口名(显示的文字带着"(USB-SERIAL CH340)"这类说明)
+    const int index = m_portBox->findText(m_portBox->currentText());
+    return index >= 0 ? m_portBox->itemData(index).toString() : m_portBox->currentText().trimmed();
+}
+
 void MainWindow::refreshPorts()
 {
-    const QString previous = m_portBox->currentData().toString();
+    const QString previous = selectedPort();
     m_portBox->clear();
 
     QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
@@ -409,9 +420,14 @@ void MainWindow::refreshPorts()
         m_portBox->addItem(text, info.portName());
     }
 
-    // 刷新前选中的串口还在的话，保持选中它；否则选排在最前面的
+    // 刷新前选中的串口还在的话，保持选中它；手动输入的(列表里没有)保留输入的文字；都没有就选排在最前面的
     const int index = m_portBox->findData(previous);
-    m_portBox->setCurrentIndex(index >= 0 ? index : 0);
+    if (index >= 0)
+        m_portBox->setCurrentIndex(index);
+    else if (!previous.isEmpty())
+        m_portBox->setEditText(previous);
+    else
+        m_portBox->setCurrentIndex(0);
 }
 
 DataSource *MainWindow::activeSource() const
@@ -430,7 +446,7 @@ void MainWindow::toggleConnection()
         return;
     }
 
-    const QString port = m_portBox->currentData().toString();
+    const QString port = selectedPort();
     if (port.isEmpty()) {
         statusBar()->showMessage(tr("没有可用的串口"), 3000);
         return;
@@ -685,9 +701,12 @@ void MainWindow::restoreState()
     QSettings settings;  // 存在系统的设置里，位置由组织名和程序名决定(见 main.cpp)
     restoreGeometry(settings.value("window/geometry").toByteArray());
     m_baudBox->setCurrentText(settings.value("serial/baud", m_baudBox->currentText()).toString());
-    const int port = m_portBox->findData(settings.value("serial/port").toString());
+    const QString savedPort = settings.value("serial/port").toString();
+    const int port = m_portBox->findData(savedPort);
     if (port >= 0)
         m_portBox->setCurrentIndex(port);
+    else if (!savedPort.isEmpty())
+        m_portBox->setEditText(savedPort);  // 上次手动输入的串口路径
     const int protocol = m_protocolBox->findData(settings.value("decoder/mode").toInt());
     if (protocol >= 0)
         m_protocolBox->setCurrentIndex(protocol);
@@ -721,7 +740,7 @@ void MainWindow::saveState() const
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("serial/baud", m_baudBox->currentText());
-    settings.setValue("serial/port", m_portBox->currentData().toString());
+    settings.setValue("serial/port", selectedPort());
     settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
     settings.setValue("sidebar/width", m_sidebarWidth);
     settings.setValue("sidebar/tab", m_sidebar->currentTab());

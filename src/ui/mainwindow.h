@@ -55,6 +55,9 @@ private:
     void connectDataFlow();
 
     void refreshPorts();
+    // 要连的串口名：选的是列表里的就用它背后的端口名；手动输入的(列表里没有，比如虚拟串口
+    // /dev/ttys003)就用输入的文字
+    QString selectedPort() const;
     void toggleConnection();
     void toggleSimulation();
     void updateConnectionState();
