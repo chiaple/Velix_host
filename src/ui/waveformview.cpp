@@ -5,8 +5,10 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QScreen>
 #include <QTimer>
 #include <QWheelEvent>
+#include <QWindow>
 
 #include <algorithm>
 #include <cmath>
@@ -21,7 +23,11 @@ using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共�
 
 namespace {
 
-constexpr int kRefreshIntervalMs = 16;  // 约 60 帧/秒
+// 每秒重画几次跟着屏幕刷新率走(60 Hz 屏 60 次，144 Hz 屏 144 次)，再快屏幕也显示不出来。
+// 读不到刷新率时按 60；限制在 30 ~ 240，免得读到怪数
+constexpr double kDefaultRefreshRate = 60.0;
+constexpr double kMinRefreshRate = 30.0;
+constexpr double kMaxRefreshRate = 240.0;
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 
@@ -46,9 +52,12 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
                   "上下拖动：平移纵轴；暂停时左右拖动：往回翻看\n"
                   "双击：纵轴恢复自适应"));
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &WaveformView::onTick);
-    timer->start(kRefreshIntervalMs);
+    // PreciseTimer：精确定时。默认的 CoarseTimer 为了省电允许 5% 误差，还会跟别的定时器凑到一起触发，
+    // 16 ms 一次实际只有 50 次左右；精确定时才能稳在屏幕刷新率上
+    m_timer = new QTimer(this);
+    m_timer->setTimerType(Qt::PreciseTimer);
+    connect(m_timer, &QTimer::timeout, this, &WaveformView::onTick);
+    updateRefreshRate();
 
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, qOverload<>(&QWidget::update));
@@ -101,6 +110,24 @@ void WaveformView::setChannelShown(int index, bool shown)
     else
         m_shown.remove(index);
     update();
+}
+
+// 按所在屏幕的刷新率设重画间隔
+void WaveformView::updateRefreshRate()
+{
+    const QScreen *s = screen();
+    const double rate = s && s->refreshRate() > 1.0 ? s->refreshRate() : kDefaultRefreshRate;
+    const double clamped = qBound(kMinRefreshRate, rate, kMaxRefreshRate);
+    m_timer->start(qMax(1, qRound(1000.0 / clamped)));  // 已经在跑的定时器再 start 会按新间隔重新开始
+}
+
+// 刚显示出来时才有窗口句柄(QWindow)，这时接上"换了屏幕"的信号：窗口拖到另一块屏上，按那块屏的刷新率重新设
+void WaveformView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (QWindow *handle = window()->windowHandle())
+        connect(handle, &QWindow::screenChanged, this, &WaveformView::updateRefreshRate, Qt::UniqueConnection);
+    updateRefreshRate();
 }
 
 // 定时器到了：有新数据才重画。update() 只是"预约"一次重画，Qt 会合并多次预约，在合适的时候调 paintEvent

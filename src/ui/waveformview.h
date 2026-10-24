@@ -4,6 +4,7 @@
 #include <QSet>
 #include <QWidget>
 
+class QTimer;
 class ChannelStore;
 class TimeWindow;
 
@@ -43,6 +44,7 @@ public:
     void setManualYRange(double min, double max);
 
 protected:
+    void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -52,6 +54,7 @@ protected:
 
 private:
     void onTick();
+    void updateRefreshRate();
     void countFrameRate();
     void drawHint(QPainter &painter, const QString &text);
     QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
@@ -59,6 +62,7 @@ private:
 
     ChannelStore *m_store;
     TimeWindow *m_window;
+    QTimer *m_timer;  // 定时重画
 
     bool m_showAll = false;
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号
