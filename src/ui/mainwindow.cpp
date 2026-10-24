@@ -132,6 +132,7 @@ void MainWindow::setupToolBar()
 
     // ⚙：除波特率以外的参数(数据位、校验、停止位、流控)，和 DTR / RTS 两根控制线
     m_serialSettingsButton = new QToolButton(bar);
+    m_serialSettingsButton->setObjectName(QStringLiteral("settingsButton"));
     m_serialSettingsButton->setText(QStringLiteral("⚙"));
     connect(m_serialSettingsButton, &QToolButton::clicked, this, &MainWindow::openSerialSettings);
 

@@ -466,6 +466,23 @@ QToolButton#addPageButton {
     margin-bottom: 2px;
 }
 
+/* 工具栏串口设置、命令行设置的 ⚙：跟旁边的按钮一样有底色和边框，图标放大，一眼看得出能点 */
+QToolButton#settingsButton {
+    background: #26292e;
+    border: 1px solid #33373d;
+    border-radius: 6px;
+    color: #c2c7ce;
+    font-size: 16px;
+    padding: 4px 9px;
+    min-height: 20px;
+}
+
+QToolButton#settingsButton:hover {
+    background: #2e3238;
+    border-color: #41464d;
+    color: #e6e8eb;
+}
+
 /* 侧边栏的收起 » 和展开 « */
 QToolButton#sidebarToggle {
     font-size: 16px;

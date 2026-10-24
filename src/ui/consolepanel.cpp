@@ -105,6 +105,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     commandButton->setMenu(commandMenu);
 
     auto *settingsButton = new QToolButton(this);
+    settingsButton->setObjectName(QStringLiteral("settingsButton"));  // 样式表里画成跟旁边按钮一样大
     m_settingsButton = settingsButton;
     settingsButton->setText(QStringLiteral("⚙"));
     settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
