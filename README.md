@@ -85,6 +85,24 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH=<Qt 路径>
 cmake --build build
 ```
 
+### Windows
+
+1. 从 Qt 官网下载在线安装器(Qt Online Installer)，登录 Qt 账号后选 **Qt 6.12.0**，勾这几项：
+   - **MinGW 64-bit**(Qt 本体，用 MinGW 编译器编好的那一份)
+   - **Additional Libraries → Qt Serial Port**
+   - **Developer and Designer Tools → MinGW 64-bit** 编译器和 **Qt Creator**(一般默认勾着)
+
+   MinGW 是安装器自带的编译器，不用另外装 Visual Studio。
+2. 拿代码：`git clone -o host https://github.com/chiaple/Velix_host.git`
+   (`-o host` 让远程也叫 host，跟 Mac 上一样用 `git pull host main` 更新)
+3. Qt Creator 打开 `CMakeLists.txt`，选 `Desktop Qt 6.12.0 MinGW 64-bit` 这个 Kit，点运行
+4. 串口在 Windows 上叫 `COM3` 这种名字；USB 转串口没出现的话，先装 CH340 / CP2102 的驱动
+
+**CLion**：Qt 路径写成 `-DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/mingw_64`，
+Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际为准)，要跟编 Qt 的那个编译器一致。
+从 CLion 直接运行如果提示找不到 `Qt6Core.dll`，在运行配置的环境变量里把 `C:\Qt\6.12.0\mingw_64\bin` 加到 `PATH`
+(Qt Creator 会自动处理，不用管)。
+
 ## 测试
 
 协议解析、数据中心、频谱计算、自定义指令有单元测试(`tests/`)，不需要界面和硬件：
