@@ -12,6 +12,7 @@ class QLabel;
 class QLineEdit;
 class QVBoxLayout;
 class CommandStore;
+class FileStore;
 
 // 编辑一个流程：名字 + 一串步骤，每一步一张小卡片，可以上下移、修改、删除。
 // 判断步骤下面缩进显示两个分支「满足时」「不满足时」，分支里也能再加步骤(包括再嵌一个判断)。
@@ -37,7 +38,7 @@ public:
     using Apply = std::function<QStringList(const Automation::Flow &)>;
 
     FlowDialog(const Automation::Flow &flow, const QList<Automation::Flow> &allFlows, const CommandStore *commands,
-               Apply apply, QWidget *parent = nullptr);
+               const FileStore *files, Apply apply, QWidget *parent = nullptr);
 
 private:
     void rebuild();
@@ -52,6 +53,7 @@ private:
     Automation::Flow m_flow;  // 正在编辑的副本
     QList<Automation::Flow> m_allFlows;
     const CommandStore *m_commands;
+    const FileStore *m_files;
     Apply m_apply;
 
     QLineEdit *m_name;

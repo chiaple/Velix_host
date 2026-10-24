@@ -89,10 +89,11 @@ QString prettyJson(const QJsonValue &value, int indent = 0)
 
 } // namespace
 
-FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidget *parent)
+FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, const FileStore *files, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
     , m_commands(commands)
+    , m_files(files)
     , m_stateLabel(new QLabel(this))
     , m_pathLabel(new QLabel(this))
     , m_resultLabel(new QLabel(this))
@@ -469,7 +470,7 @@ void FlowPanel::editFlow(const QString &id)
     }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
-    FlowDialog dialog(flow, m_store->flows(), m_commands, [this](const Flow &edited) {
+    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, [this](const Flow &edited) {
         QJsonObject json = m_store->toJson();
         QJsonArray flows = json.value("flows").toArray();
         bool replaced = false;

@@ -18,7 +18,7 @@ struct TypeName
 constexpr TypeName kTypeNames[] = {
     {Step::Type::Send, "send"},     {Step::Type::Wait, "wait"},     {Step::Type::Delay, "delay"},
     {Step::Type::If, "if"},         {Step::Type::Log, "log"},       {Step::Type::Return, "return"},
-    {Step::Type::Call, "call"},
+    {Step::Type::Call, "call"},     {Step::Type::Transfer, "transfer"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -67,7 +67,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     const auto found = std::find_if(std::begin(kTypeNames), std::end(kTypeNames),
                                     [&](const TypeName &item) { return typeText == QLatin1String(item.name); });
     if (found == std::end(kTypeNames))
-        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call"));
+        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer"));
     step.type = found->type;
     step.id = json.value("id").toString();
 
@@ -159,6 +159,21 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.continueOnFail = onFail == QLatin1String("continue");
         break;
     }
+    case Type::Transfer: {
+        step.file = json.value("file").toString().trimmed();
+        if (step.file.isEmpty())
+            return fail(QObject::tr("要写传哪个文件 file(文件区里的文件)"));
+        if (json.contains("transfer")) {  // 不写就用文件区里设好的
+            step.ownTransferOptions = true;
+            if (!TransferOptions::fromJson(json.value("transfer").toObject(), step.transferOptions, &detail))
+                return fail(detail);
+        }
+        const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
+        if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
+            return fail(QObject::tr("onFail 只能是 fail 或 continue"));
+        step.continueOnFail = onFail == QLatin1String("continue");
+        break;
+    }
     }
 
     out = std::move(step);
@@ -213,6 +228,13 @@ QJsonObject Step::toJson() const
         break;
     case Type::Call:
         json.insert("flow", flow);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    case Type::Transfer:
+        json.insert("file", file);
+        if (ownTransferOptions)
+            json.insert("transfer", transferOptions.toJson());
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;

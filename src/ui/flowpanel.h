@@ -9,6 +9,7 @@ class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 class CommandStore;
+class FileStore;
 
 namespace Automation {
 class AutomationStore;
@@ -28,7 +29,8 @@ class FlowPanel : public QWidget
     Q_OBJECT
 
 public:
-    FlowPanel(Automation::AutomationStore *store, const CommandStore *commands, QWidget *parent = nullptr);
+    FlowPanel(Automation::AutomationStore *store, const CommandStore *commands, const FileStore *files,
+              QWidget *parent = nullptr);
 
     // 运行状态。path 是「示例主流程 › 等版本号」这样的当前位置，没在运行时不用
     void setRunState(bool running, const QString &path);
@@ -55,6 +57,7 @@ private:
 
     Automation::AutomationStore *m_store;
     const CommandStore *m_commands;
+    const FileStore *m_files;
     bool m_running = false;
 
     QLabel *m_stateLabel;    // ● 空闲 / ● 运行中

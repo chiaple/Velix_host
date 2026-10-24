@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -51,6 +52,10 @@ public:
     // 设备发来的每一行都交给它
     void feedLine(const QString &line);
 
+    // 「传输文件」步骤发出 transferRequested 后，主窗口传完了用这个告诉它结果，流程接着往下走。
+    // 没在等传输时调用不起作用(比如流程已经停了)
+    void transferFinished(bool success, const QString &message);
+
     // 当前在哪：「设备升级 › Flash 升级 › 等待握手」
     QString currentPath() const;
 
@@ -58,6 +63,9 @@ public:
 
 signals:
     void sendRequested(const QByteArray &data, const QString &shown);
+    // 要传文件区里的文件 file。ownOptions 为 false 用文件区里设好的传输方式，否则用 options(TransferOptions 的 JSON)。
+    // 执行引擎不碰串口和文件，真正传由主窗口做，传完调 transferFinished
+    void transferRequested(const QString &file, bool ownOptions, const QJsonObject &options);
     void logMessage(const QString &text);
     void stepChanged(const QString &path);
     void runningChanged(bool running);
@@ -77,7 +85,7 @@ private:
         const Step *callStep = nullptr;  // 调用它的那个 call 步骤(最外层是空的)
         QList<Block> blocks;
     };
-    enum class Waiting { None, Line, Delay };
+    enum class Waiting { None, Line, Delay, Transfer };
 
     void advance();
     void execute(const Step &step);

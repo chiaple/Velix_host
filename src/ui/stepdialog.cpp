@@ -13,9 +13,11 @@
 
 #include "automation/describe.h"
 #include "data/commandstore.h"
+#include "data/filestore.h"
 #include "ui/lineending.h"
 #include "ui/matcheditor.h"
 #include "ui/theme.h"
+#include "ui/transferoptionseditor.h"
 
 using Automation::Flow;
 using Automation::Step;
@@ -36,7 +38,7 @@ QSpinBox *msSpin(int value, int minimum, QWidget *parent)
 } // namespace
 
 StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString &selfId, const CommandStore *commands,
-                       QWidget *parent)
+                       const FileStore *files, QWidget *parent)
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
@@ -158,6 +160,36 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("子流程失败时"), m_onFail);
         break;
     }
+    case Step::Type::Transfer: {
+        m_file = new QComboBox(this);
+        for (int i = 0; files && i < files->count(); ++i) {
+            const FileEntry &file = files->at(i);
+            m_file->addItem(tr("%1  ·  %2").arg(file.name, file.options.describe()), file.id);
+            if (file.id == step.file || file.name == step.file)
+                m_file->setCurrentIndex(i);
+        }
+        m_ownOptions = new QCheckBox(tr("这一步单独设传输方式(不勾就用文件区里设好的)"), this);
+        m_ownOptions->setChecked(step.ownTransferOptions);
+        m_transfer = new TransferOptionsEditor(this);
+        m_transfer->setValue(step.transferOptions);
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("XMODEM / YMODEM 会自己等设备发 'C' 再开始，前面不用加「等待」"), this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+
+        m_form->addRow(tr("文件"), m_file);
+        m_form->addRow(QString(), m_ownOptions);
+        m_form->addRow(m_transfer);
+        m_form->addRow(tr("传输失败时"), m_onFail);
+        m_form->addRow(note);
+        connect(m_file, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_ownOptions, &QCheckBox::toggled, this, &StepDialog::refresh);
+        connect(m_transfer, &TransferOptionsEditor::changed, this, &StepDialog::refresh);
+        break;
+    }
     }
 
     m_error->setProperty("role", "hint");
@@ -231,6 +263,14 @@ QJsonObject StepDialog::buildJson() const
         json.insert("flow", m_flow->currentData().toString());
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
+    case Step::Type::Transfer:
+        json.insert("file", m_file->currentData().toString());
+        if (m_ownOptions->isChecked())
+            json.insert("transfer", m_transfer->value().toJson());
+        else
+            json.remove("transfer");
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
     }
     return json;
 }
@@ -254,6 +294,11 @@ void StepDialog::refresh()
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
         error = tr("还没有别的流程可以调用，先新建一个");
+    if (m_step.type == Step::Type::Transfer) {
+        m_transfer->setVisible(m_ownOptions->isChecked());
+        if (m_file->count() == 0)
+            error = tr("文件区里还没有文件，先到「文件」标签添加");
+    }
     if (m_match && error.isEmpty())
         m_match->value(nullptr, nullptr, &error);
 

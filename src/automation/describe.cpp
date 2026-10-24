@@ -3,6 +3,7 @@
 #include <QObject>
 
 #include "data/commandstore.h"
+#include "data/filestore.h"
 
 namespace Automation {
 
@@ -16,6 +17,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Log: return QObject::tr("日志");
     case Step::Type::Return: return QObject::tr("返回");
     case Step::Type::Call: return QObject::tr("调用");
+    case Step::Type::Transfer: return QObject::tr("传输");
     }
     return QString();
 }
@@ -60,7 +62,7 @@ QString describeCheck(const Extract &extract, const Condition &condition)
     return subject;
 }
 
-QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows)
+QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows, const FileStore *files)
 {
     switch (step.type) {
     case Step::Type::Send: {
@@ -103,6 +105,23 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                 name = flows->at(i).name;
         }
         return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(name) : QObject::tr("「%1」").arg(name);
+    }
+    case Step::Type::Transfer: {
+        // 文件区里找得到就显示名字和它设好的传输方式；手写 JSON 时 file 也可以直接写文件名
+        const FileEntry *entry = nullptr;
+        for (int i = 0; files && i < files->count(); ++i) {
+            if (files->at(i).id == step.file || files->at(i).name == step.file)
+                entry = &files->at(i);
+        }
+        QString text = entry ? QObject::tr("「%1」").arg(entry->name)
+                             : (files ? QObject::tr("「%1」(文件区里没有)").arg(step.file) : QObject::tr("「%1」").arg(step.file));
+        if (step.ownTransferOptions)
+            text += QStringLiteral(" · ") + step.transferOptions.describe();
+        else if (entry)
+            text += QStringLiteral(" · ") + entry->options.describe();
+        if (step.continueOnFail)
+            text += QObject::tr(" · 失败也继续");
+        return text;
     }
     }
     return QString();

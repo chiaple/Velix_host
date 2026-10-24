@@ -9,6 +9,7 @@
 
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "comm/filetransfer.h"
 #include "data/commandstore.h"
 
 namespace Automation {
@@ -25,6 +26,7 @@ struct Step
         Log,     // 写一条运行日志
         Return,  // 结束当前流程，返回成功或失败
         Call,    // 调用子流程，拿到它的结果再决定往下走还是一起失败
+        Transfer,  // 传输文件区里的一个文件(XMODEM / YMODEM / 原样发送)，传完再往下走
     };
 
     Type type = Type::Log;
@@ -59,7 +61,12 @@ struct Step
 
     // Call
     QString flow;
-    bool continueOnFail = false;  // 子流程失败了：false 一起失败，true 记一笔接着往下走
+    bool continueOnFail = false;  // 子流程失败了：false 一起失败，true 记一笔接着往下走(Transfer 也用)
+
+    // Transfer
+    QString file;                     // 文件区里文件的编号(手写 JSON 时写文件名也行)
+    bool ownTransferOptions = false;  // false：用文件区里给这个文件设好的传输方式
+    TransferOptions transferOptions;  // ownTransferOptions 为 true 时用这个
 
     // 读配置。where 是这一步的位置，出错时拼进 error，比如"第 2 步(if) → then 第 1 步"
     static bool fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error);

@@ -42,6 +42,7 @@
 #include "ui/workspace.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -164,7 +165,7 @@ void MainWindow::setupCentralArea()
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
     m_commandPanel = new CommandPanel(m_commands, this);
-    m_flowPanel = new FlowPanel(m_automation, m_commands, this);
+    m_flowPanel = new FlowPanel(m_automation, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, m_filePanel, this);
@@ -323,7 +324,10 @@ void MainWindow::connectDataFlow()
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
         m_flowPanel->setRunState(true, path);
     });
+    connect(m_runner, &Automation::FlowRunner::transferRequested, this, &MainWindow::startFlowTransfer);
     connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        if (!running && m_transfer && m_transferFromFlow)
+            m_transfer->cancel();  // 流程停了(手动停止、断开)：它发起的传输也取消
         m_ruleEngine->setBusy(running);  // 有流程在跑，规则先不启动新的
         m_suppressedRules.clear();
         if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
@@ -568,14 +572,14 @@ void MainWindow::sendFile(const QString &fileId)
 
     QByteArray data;
     QString error;
-    if (!file.read(&data, &error) || !startTransfer(data, file.fileName(), file.options, label, &error)) {
+    if (!file.read(&data, &error) || !startTransfer(data, file.fileName(), file.options, label, false, &error)) {
         m_console->appendInfo(tr("没有发送文件：%1").arg(error));
         statusBar()->showMessage(tr("没有发送文件：%1").arg(error), 5000);
     }
 }
 
 bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, const TransferOptions &options,
-                               const QString &label, QString *error)
+                               const QString &label, bool fromFlow, QString *error)
 {
     DataSource *source = activeSource();
     if (!source) {
@@ -589,6 +593,7 @@ bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, 
 
     m_transfer = FileTransfer::create(options, this);
     m_transferLabel = label;
+    m_transferFromFlow = fromFlow;
     m_decoder->discardPending();  // 解码器里攒着的半截文字(比如设备一直发的 CCC)不要了
 
     // 传输协议要发的字节直接写给设备，不进命令行(都是二进制)；进度、结果显示在状态栏和命令行
@@ -628,6 +633,35 @@ void MainWindow::onTransferFinished(int result, const QString &message)
     // 传输对象正在发 finished 信号，不能马上 delete，等这次事件处理完再删
     m_transfer->deleteLater();
     m_transfer = nullptr;
+
+    // 流程发起的：告诉执行引擎结果，流程接着往下走(放在最后：它可能马上又发起下一次传输)
+    if (std::exchange(m_transferFromFlow, false))
+        m_runner->transferFinished(outcome == FileTransfer::Result::Success, message);
+}
+
+void MainWindow::startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options)
+{
+    // 先按编号找，找不到再按名字找(手写 JSON 时写名字方便)
+    int index = m_files->indexOf(file);
+    for (int i = 0; index < 0 && i < m_files->count(); ++i) {
+        if (m_files->at(i).name == file)
+            index = i;
+    }
+    QString error;
+    if (index < 0) {
+        m_runner->transferFinished(false, tr("文件区里没有「%1」").arg(file));
+        return;
+    }
+    const FileEntry &entry = m_files->at(index);
+    TransferOptions transfer = entry.options;
+    if (ownOptions && !TransferOptions::fromJson(options, transfer, &error)) {
+        m_runner->transferFinished(false, error);
+        return;
+    }
+    QByteArray data;
+    const QString label = tr("%1 · %2").arg(entry.name, transfer.describe());
+    if (!entry.read(&data, &error) || !startTransfer(data, entry.fileName(), transfer, label, true, &error))
+        m_runner->transferFinished(false, error);
 }
 
 // 状态栏：命令行看不见时显示最新一条回复和未读条数；count 为 0(都看过了)就藏起来

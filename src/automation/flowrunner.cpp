@@ -186,6 +186,13 @@ void FlowRunner::execute(const Step &step)
         m_stack.append(Frame{&*found, &step, {Block{&found->steps, 0}}});
         return;
     }
+    case Step::Type::Transfer:
+        // 先标成"在等传输"再发信号：主窗口可能当场就失败(没连接、文件不在了)并马上调 transferFinished
+        m_waitStep = &step;
+        m_waiting = Waiting::Transfer;
+        emit transferRequested(step.file, step.ownTransferOptions,
+                               step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject());
+        return;
     }
 }
 
@@ -220,6 +227,20 @@ void FlowRunner::feedLine(const QString &line)
     m_lastLine = line;
     emit logMessage(tr("等到：%1").arg(line));
     advance();
+}
+
+void FlowRunner::transferFinished(bool success, const QString &message)
+{
+    if (m_waiting != Waiting::Transfer)
+        return;
+    m_waiting = Waiting::None;
+    if (!success) {
+        if (m_waitStep->continueOnFail)
+            emit logMessage(tr("传输没成功(%1)，按配置继续往下").arg(message));
+        else
+            finishFrame(Result::Failed, tr("传输文件失败：%1").arg(message));
+    }
+    advance();  // 当场失败时正在 advance 里面，这次调用直接返回，外层的循环接着走
 }
 
 void FlowRunner::onTimer()

@@ -16,6 +16,7 @@
 #include <utility>
 
 #include "automation/describe.h"
+#include "data/filestore.h"
 #include "ui/stepdialog.h"
 
 using Automation::Flow;
@@ -43,12 +44,13 @@ QLabel *branchTitle(const QString &text)
 
 } // namespace
 
-FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands, Apply apply,
-                       QWidget *parent)
+FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands,
+                       const FileStore *files, Apply apply, QWidget *parent)
     : QDialog(parent)
     , m_flow(flow)
     , m_allFlows(allFlows)
     , m_commands(commands)
+    , m_files(files)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
     , m_list(nullptr)
@@ -159,7 +161,7 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     type->setProperty("role", "commandTag");
     type->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-    QString text = Automation::describeStep(step, m_commands, &m_allFlows);
+    QString text = Automation::describeStep(step, m_commands, &m_allFlows, m_files);
     if (!step.id.isEmpty())
         text = QStringLiteral("%1 · %2").arg(step.id, text);
     auto *content = new QLabel(text, card);
@@ -216,6 +218,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据")},
         {Step::Type::Delay, tr("延时")},
         {Step::Type::If, tr("判断 —— 按等到的那一行分两路")},
+        {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
         {Step::Type::Call, tr("调用 —— 执行另一个流程")},
         {Step::Type::Log, tr("日志 —— 在命令行写一句话")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
@@ -239,6 +242,10 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
     case Step::Type::Delay:
         step.ms = 500;
         break;
+    case Step::Type::Transfer:
+        if (m_files && m_files->count() > 0)
+            step.file = m_files->at(0).id;
+        break;
     case Step::Type::Call:
         for (const Flow &flow : std::as_const(m_allFlows)) {
             if (flow.id != m_flow.id) {
@@ -258,7 +265,7 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
 
 bool FlowDialog::editStep(Step &step)
 {
-    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, this);
+    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, this);
     if (dialog.exec() != QDialog::Accepted)
         return false;
     step = dialog.step();

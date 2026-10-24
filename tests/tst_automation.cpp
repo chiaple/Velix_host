@@ -163,6 +163,8 @@ private slots:
     void storeKeepsUnreadableConfig();
     void storeExampleRunsWithTestData();
     void describeSteps();
+    void transferStep();
+    void transferStepFailsOrStops();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -854,6 +856,86 @@ void TestAutomation::describeSteps()
     send.type = Step::Type::Send;
     send.command = commands.at(0).id;
     QCOMPARE(describeStep(send, &commands), QString("指令「停止」"));
+}
+
+// 「传输文件」：执行引擎发 transferRequested 后停下来等，主窗口传完调 transferFinished 才往下走
+void TestAutomation::transferStep()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"([{"id": "Up", "name": "升级", "steps": [
+        {"type": "send", "data": "f", "lineEnding": ""},
+        {"type": "transfer", "file": "固件"},
+        {"type": "transfer", "file": "配置", "transfer": {"protocol": "raw", "chunkSize": 64, "intervalMs": 5}},
+        {"type": "log", "message": "都传完了"}]}])"));
+
+    QList<QList<QVariant>> requests;
+    QObject context;
+    QObject::connect(&runner, &FlowRunner::transferRequested, &context,
+                     [&](const QString &file, bool own, const QJsonObject &options) {
+                         requests.append({file, own, options});
+                         // 过一会儿"传完"：模拟真的在传
+                         QTimer::singleShot(10, &context, [&runner] { runner.transferFinished(true, "传完"); });
+                     });
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Up", &log), FlowRunner::Result::Success);
+    QCOMPARE(requests.size(), 2);
+    QCOMPARE(requests[0][0].toString(), QString("固件"));
+    QCOMPARE(requests[0][1].toBool(), false);  // 用文件区里设好的传输方式
+    QCOMPARE(requests[1][1].toBool(), true);
+    QCOMPARE(requests[1][2].toJsonObject().value("protocol").toString(), QString("raw"));
+    QVERIFY(log.contains("都传完了"));
+
+    // 存出来再读回去，传输设置还在
+    const QJsonObject json = makeFlows(R"([{"id": "A", "steps": [
+        {"type": "transfer", "file": "x", "transfer": {"protocol": "xmodem1k"}, "onFail": "continue"}]}])").first().toJson();
+    Flow copy;
+    QVERIFY(Flow::fromJson(json, copy, nullptr));
+    QCOMPARE(copy.steps[0].transferOptions.protocol, TransferOptions::Protocol::Xmodem1K);
+    QVERIFY(copy.steps[0].continueOnFail);
+    QCOMPARE(describeStep(copy.steps[0], nullptr), QString("「x」 · XMODEM-1K · 失败也继续"));
+
+    // 写错了：没写文件、传输方式不认识
+    QString error;
+    QVERIFY(!Flow::fromJson(QJsonDocument::fromJson(R"({"id": "B", "steps": [{"type": "transfer"}]})").object(), copy, &error));
+    QVERIFY(error.contains("file"));
+    QVERIFY(!Flow::fromJson(QJsonDocument::fromJson(
+        R"({"id": "B", "steps": [{"type": "transfer", "file": "x", "transfer": {"protocol": "zmodem"}}]})").object(), copy, &error));
+    QVERIFY(error.contains("zmodem"));
+}
+
+void TestAutomation::transferStepFailsOrStops()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"([
+        {"id": "Fail", "steps": [{"type": "transfer", "file": "固件"}, {"type": "log", "message": "不该走到这"}]},
+        {"id": "Go", "steps": [{"type": "transfer", "file": "固件", "onFail": "continue"}, {"type": "log", "message": "接着走"}]},
+        {"id": "Hang", "steps": [{"type": "transfer", "file": "固件"}]}])"));
+
+    // 当场失败(比如没连接、文件不在了)：主窗口在信号里就调 transferFinished(false)
+    bool failNow = true;
+    QObject context;
+    QObject::connect(&runner, &FlowRunner::transferRequested, &context, [&] {
+        if (failNow)
+            runner.transferFinished(false, "文件不在了");
+    });
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Fail", &log), FlowRunner::Result::Failed);
+    QVERIFY(!log.contains("不该走到这"));
+    QVERIFY(log.join('\n').contains("文件不在了"));
+
+    log.clear();
+    QCOMPARE(runFlow(runner, "Go", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("接着走"));
+
+    // 传到一半手动停止：按取消结束，之后再报结果也不起作用
+    failNow = false;
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Hang"));
+    QVERIFY(runner.isRunning());
+    runner.stop();
+    QCOMPARE(finished.last().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+    runner.transferFinished(true, "迟到的结果");
+    QVERIFY(!runner.isRunning());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
