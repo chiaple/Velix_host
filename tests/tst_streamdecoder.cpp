@@ -60,6 +60,7 @@ private slots:
     void justFloatOnlyIgnoresText();
     void discardPendingKeepsLock();
     void idleTextWithoutNewline();
+    void idleFlushConfigurable();
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
@@ -328,6 +329,43 @@ void TestStreamDecoder::idleTextWithoutNewline()
     floatsOnly.feed("CCC");
     QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
     QCOMPARE(floatText.size(), 0);
+}
+
+// 「没换行的文字多久先显示」可以改：改长了要等更久，0 = 一直等换行
+void TestStreamDecoder::idleFlushConfigurable()
+{
+    StreamDecoder decoder;
+    QCOMPARE(decoder.idleFlushMs(), StreamDecoder::kIdleFlushMs);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+
+    decoder.setIdleFlushMs(300);
+    decoder.feed("CCC");
+    QTest::qWait(150);
+    QCOMPARE(text.size(), 0);  // 默认的 100 ms 过了，但现在要等 300 ms
+    QVERIFY(text.wait(1000));
+    QCOMPARE(text.first().at(0).toString(), QString("CCC"));
+
+    // 0：不提前交出去，等到换行才算一行
+    text.clear();
+    decoder.setIdleFlushMs(0);
+    QCOMPARE(decoder.idleFlushMs(), 0);
+    decoder.feed("Password:");
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 3);
+    QCOMPARE(text.size(), 0);
+    decoder.feed(" ok\r\n");
+    QCOMPARE(text.size(), 1);
+    QCOMPARE(text.first().at(0).toString(), QString("Password: ok"));
+
+    // 正在计时的时候改成 0：这次也不交
+    text.clear();
+    decoder.setIdleFlushMs(100);
+    decoder.feed("abc");
+    decoder.setIdleFlushMs(0);
+    QTest::qWait(250);
+    QCOMPARE(text.size(), 0);
+
+    decoder.setIdleFlushMs(-5);  // 负数当 0
+    QCOMPARE(decoder.idleFlushMs(), 0);
 }
 
 void TestStreamDecoder::discardPendingKeepsLock()

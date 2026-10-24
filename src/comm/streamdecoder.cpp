@@ -16,8 +16,16 @@ StreamDecoder::StreamDecoder(QObject *parent)
     , m_idleTimer(new QTimer(this))
 {
     m_idleTimer->setSingleShot(true);
-    m_idleTimer->setInterval(kIdleFlushMs);
+    m_idleTimer->setInterval(m_idleFlushMs);
     connect(m_idleTimer, &QTimer::timeout, this, &StreamDecoder::flushIdleText);
+}
+
+void StreamDecoder::setIdleFlushMs(int ms)
+{
+    m_idleFlushMs = qMax(0, ms);
+    m_idleTimer->setInterval(m_idleFlushMs);
+    if (m_idleFlushMs == 0)
+        m_idleTimer->stop();  // 0：不提前交出去，正在计的也取消
 }
 
 void StreamDecoder::setMode(Mode mode)
@@ -149,7 +157,7 @@ void StreamDecoder::feed(QByteArrayView bytes)
     m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
 
     // 还剩半截：重新开始计时，这么久没有新数据就把它当成一行先交出去(见 flushIdleText)
-    if (m_buffer.isEmpty())
+    if (m_buffer.isEmpty() || m_idleFlushMs == 0)
         m_idleTimer->stop();
     else
         m_idleTimer->start();

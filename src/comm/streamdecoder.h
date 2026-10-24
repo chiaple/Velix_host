@@ -20,7 +20,7 @@ class QTimer;
 //   4. 谁都不认识：跳过开头一个字节，计入"未识别字节"
 //
 // 没有换行的文字：设备打印提示符("> ")、Bootloader 一直发 'C' 这类都不换行，
-// 一直等换行就永远显示不出来。所以数据停了 kIdleFlushMs 还没等到换行，就把攒着的文字先交出去：
+// 一直等换行就永远显示不出来。所以数据停了 idleFlushMs(默认 100 ms)还没等到换行，就把攒着的文字先交出去：
 //   textReceived  给规则、流程：这一段当成一行，"Password:" 这种不换行的提示也能等到
 //   textDisplayed 给命令行：lineEnded 为 false，命令行接在同一行后面显示，
 //                 一直发的 C 显示成 "CCCC"，跟超级终端一样，等真正换行了才另起一行
@@ -51,8 +51,11 @@ public:
 
     // 重新连接时调用：清掉缓冲区里的半截数据和 JustFloat 锁定的通道数
     void reset();
-    // 数据停了这么久还没等到换行，就把半截文字当成一行交出去
+    // 数据停了这么久还没等到换行，就把半截文字当成一行交出去。默认 kIdleFlushMs，可以改；
+    // 设成 0 表示不提前交出去，一直等到换行
     static constexpr int kIdleFlushMs = 100;
+    void setIdleFlushMs(int ms);
+    int idleFlushMs() const { return m_idleFlushMs; }
 
     // 只扔掉缓冲区里的半截数据，锁定的通道数留着。
     // 传文件前用：设备一直发的 "CCC" 没有换行，攒在缓冲区里，不扔掉会跟传完后的第一行粘在一起
@@ -67,7 +70,7 @@ signals:
     // 一次 feed 里解析出的所有数据帧一起发出，2 Mbps 下每秒上万帧，逐帧发信号太浪费
     void framesDecoded(const QList<QList<float>> &frames);
     void textReceived(const QString &line);
-    // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 100 ms 先显示出来的)，后面的字接着显示在同一行
+    // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 idleFlushMs 先显示出来的)，后面的字接着显示在同一行
     void textDisplayed(const QString &text, bool lineEnded);
     void channelInfoReceived(const QList<ChannelMeta> &channels);
 
@@ -81,5 +84,6 @@ private:
     QByteArray m_buffer;  // 还没解析完的字节
     Stats m_stats;
     QTimer *m_idleTimer;
+    int m_idleFlushMs = kIdleFlushMs;
     bool m_lineOpen = false;  // 命令行上有一行还没完(先显示了半截)
 };
