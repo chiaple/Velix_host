@@ -7,7 +7,8 @@
 
 class QComboBox;
 class QPoint;
-class QTabWidget;
+class QStackedWidget;
+class QTabBar;
 class ChannelStore;
 class ConsolePanel;
 class FrameRateMeter;
@@ -17,7 +18,7 @@ class TimeWindow;
 
 // 工作台：多个页面(标签页)，每个页面是一张网格画布，上面自由摆放控件。
 //   - 标题栏：「＋ 添加」控件，显示多少点、暂停、清空(对所有波形图生效)
-//   - 标签页：右上角「＋」加空白页面，双击标签改名，✕ 关闭
+//   - 页面标签放在标题栏同一行：「＋」加空白页面，双击标签改名，✕ 关闭；只有一页时不显示标签
 //   - 右键页面空白处也能添加控件，放在点的位置
 //   - 底部时间轴滑块：拖动跳到任意时间，所有页面共用
 //   - 左上角 « 收起成一条窄边，侧边栏铺满窗口；窄边上的 » 再展开
@@ -68,7 +69,8 @@ private:
     ConsolePanel *m_console = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
-    QTabWidget *m_pages;
+    QTabBar *m_tabBar;        // 页面标签，在标题栏那一行
+    QStackedWidget *m_stack;  // 页面内容，跟标签一一对应
     QComboBox *m_windowBox;
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
     QWidget *m_strip = nullptr;  // 收起后的窄边

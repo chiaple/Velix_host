@@ -11,7 +11,7 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabBar>
-#include <QTabWidget>
+#include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -61,7 +61,8 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     , m_store(store)
     , m_window(new TimeWindow(store, this))
     , m_rateMeter(new FrameRateMeter(store, this))
-    , m_pages(new QTabWidget(this))
+    , m_tabBar(new QTabBar(this))
+    , m_stack(new QStackedWidget(this))
     , m_windowBox(new QComboBox(this))
 {
     auto *title = new QLabel(tr("工作台"), this);
@@ -106,18 +107,30 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     clear->setToolTip(tr("清空所有通道的数据"));
     connect(clear, &QPushButton::clicked, store, &ChannelStore::clear);
 
-    // 标签页：右上角「＋」新建空白页面，双击标签改名，✕ 关闭
+    // 页面标签放在标题栏同一行(省一整行高度)：标签栏 m_tabBar 管标签，m_stack 管页面内容，
+    // 两边按同样的顺序一一对应。QTabWidget 本来就是这两样拼起来的，拆开才能把标签栏放进标题栏。
+    // ＋ 新建空白页面，双击标签改名，✕ 关闭，拖动换顺序
     auto *addPageButton = new QToolButton(this);
     addPageButton->setObjectName(QStringLiteral("addPageButton"));
     addPageButton->setText(QStringLiteral("＋"));
     addPageButton->setToolTip(tr("新建空白页面"));
     connect(addPageButton, &QToolButton::clicked, this, [this] { addPage(); });
-    m_pages->setCornerWidget(addPageButton, Qt::TopRightCorner);
-    m_pages->setTabsClosable(true);
-    m_pages->setTabBarAutoHide(true);  // 只有一页时不显示标签栏，多于一页才出来
-    m_pages->setMovable(true);  // 标签可以拖动换顺序
-    connect(m_pages, &QTabWidget::tabCloseRequested, this, &Workspace::closePage);
-    connect(m_pages->tabBar(), &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
+    m_tabBar->setTabsClosable(true);
+    m_tabBar->setAutoHide(true);   // 只有一页时不显示标签，多于一页才出来
+    m_tabBar->setMovable(true);
+    m_tabBar->setExpanding(false);  // 标签按文字宽度，不撑满
+    m_tabBar->setUsesScrollButtons(true);  // 页面多了放不下时两边出箭头
+    m_tabBar->setElideMode(Qt::ElideRight);
+    connect(m_tabBar, &QTabBar::currentChanged, m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
+        // 拖动标签换了顺序：页面内容也跟着挪，保持一一对应
+        QWidget *page = m_stack->widget(from);
+        m_stack->removeWidget(page);
+        m_stack->insertWidget(to, page);
+        m_stack->setCurrentIndex(m_tabBar->currentIndex());
+    });
+    connect(m_tabBar, &QTabBar::tabCloseRequested, this, &Workspace::closePage);
+    connect(m_tabBar, &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
 
     // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用命令行、流程的时候)
     auto *collapse = new QToolButton(this);
@@ -131,6 +144,9 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     header->addWidget(title);
     header->addSpacing(8);
     header->addWidget(addButton);
+    header->addSpacing(8);
+    header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
+    header->addWidget(addPageButton);  // ＋ 紧跟在最后一个标签后面
     header->addStretch();
     header->addWidget(new QLabel(tr("显示"), this));
     header->addWidget(m_windowBox);
@@ -143,7 +159,7 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(6);
     bodyLayout->addLayout(header);
-    bodyLayout->addWidget(m_pages, 1);
+    bodyLayout->addWidget(m_stack, 1);
     bodyLayout->addWidget(new TimelineBar(store, m_window, this));  // 底部时间轴，所有页面共用
 
     // 收起后的窄边：最上面一个 »
@@ -223,19 +239,20 @@ void Workspace::addPage(const QString &name)
 
     const QString pageName = name.isEmpty() ? tr("页面 %1").arg(m_nextPageNumber) : name;
     ++m_nextPageNumber;
-    m_pages->setCurrentIndex(m_pages->addTab(scroll, pageName));
+    m_stack->addWidget(scroll);
+    m_tabBar->setCurrentIndex(m_tabBar->addTab(pageName));
     updateCloseButtons();
 }
 
 TileCanvas *Workspace::canvasAt(int index) const
 {
-    auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(index));
+    auto *scroll = qobject_cast<QScrollArea *>(m_stack->widget(index));
     return scroll ? qobject_cast<TileCanvas *>(scroll->widget()) : nullptr;
 }
 
 TileCanvas *Workspace::currentCanvas() const
 {
-    return canvasAt(m_pages->currentIndex());
+    return canvasAt(m_tabBar->currentIndex());
 }
 
 void Workspace::closePage(int index)
@@ -244,28 +261,30 @@ void Workspace::closePage(int index)
     if (canvas && !canvas->tiles().isEmpty()) {
         const auto answer = QMessageBox::question(
             this, tr("关闭页面"),
-            tr("「%1」上有 %2 个控件，关闭后一起删掉，确定吗？").arg(m_pages->tabText(index)).arg(canvas->tiles().size()));
+            tr("「%1」上有 %2 个控件，关闭后一起删掉，确定吗？").arg(m_tabBar->tabText(index)).arg(canvas->tiles().size()));
         if (answer != QMessageBox::Yes)
             return;
     }
 
-    QWidget *page = m_pages->widget(index);
-    m_pages->removeTab(index);
+    // 先把页面内容拿掉再删标签：删标签会切到别的页，那时内容那边要已经对得上
+    QWidget *page = m_stack->widget(index);
+    m_stack->removeWidget(page);
+    m_tabBar->removeTab(index);
     updateCloseButtons();
     page->deleteLater();
 
-    if (m_pages->count() == 0)
+    if (m_tabBar->count() == 0)
         addPage();  // 至少留一个页面
 }
 
 // 至少要留一个页面：只剩一页时把它的 ✕ 藏起来，不然点了只会关掉再新建一页，看着像删不掉
 void Workspace::updateCloseButtons()
 {
-    const bool closable = m_pages->count() > 1;
-    for (int i = 0; i < m_pages->count(); ++i) {
+    const bool closable = m_tabBar->count() > 1;
+    for (int i = 0; i < m_tabBar->count(); ++i) {
         // ✕ 在标签哪一边看系统风格(macOS 默认在左边)，两边都看一下
         for (QTabBar::ButtonPosition side : {QTabBar::LeftSide, QTabBar::RightSide}) {
-            if (QWidget *button = m_pages->tabBar()->tabButton(i, side))
+            if (QWidget *button = m_tabBar->tabButton(i, side))
                 button->setVisible(closable);
         }
     }
@@ -277,16 +296,17 @@ void Workspace::renamePage(int index)
         return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("页面改名"), tr("页面名称："),
-                                               QLineEdit::Normal, m_pages->tabText(index), &ok);
+                                               QLineEdit::Normal, m_tabBar->tabText(index), &ok);
     if (ok && !name.trimmed().isEmpty())
-        m_pages->setTabText(index, name.trimmed());
+        m_tabBar->setTabText(index, name.trimmed());
 }
 
 void Workspace::removeAllPages()
 {
-    while (m_pages->count() > 0) {
-        QWidget *page = m_pages->widget(0);
-        m_pages->removeTab(0);
+    while (m_tabBar->count() > 0) {
+        QWidget *page = m_stack->widget(0);
+        m_stack->removeWidget(page);
+        m_tabBar->removeTab(0);
         delete page;
     }
     m_nextPageNumber = 1;
@@ -388,18 +408,18 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 QJsonObject Workspace::saveLayout() const
 {
     QJsonArray pages;
-    for (int i = 0; i < m_pages->count(); ++i) {
+    for (int i = 0; i < m_tabBar->count(); ++i) {
         QJsonArray tiles;
         if (TileCanvas *canvas = canvasAt(i)) {
             for (const Tile *tile : canvas->tiles())
                 tiles.append(tile->toJson());
         }
-        pages.append(QJsonObject{{"name", m_pages->tabText(i)}, {"tiles", tiles}});
+        pages.append(QJsonObject{{"name", m_tabBar->tabText(i)}, {"tiles", tiles}});
     }
 
     return {
         {"version", kLayoutVersion},
-        {"currentPage", m_pages->currentIndex()},
+        {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
         {"pages", pages},
     };
@@ -433,7 +453,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         }
     }
 
-    m_pages->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_pages->count() - 1));
+    m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
 }
 
