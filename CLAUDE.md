@@ -19,7 +19,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## 代码结构规则
 
-- `src/comm/`、`src/data/`、`src/analysis/` 编进静态库 `velixcore`，**不能 include 任何 Widgets 相关的头文件**，单元测试要能不开界面跑
+- `src/comm/`、`src/data/`、`src/analysis/`、`src/automation/` 编进静态库 `velixcore`，**不能 include 任何 Widgets 相关的头文件**，单元测试要能不开界面跑
 - 新数据源 = `DataSource` 子类；新协议 = `ProtocolParser` 子类；新控件 = `Tile` 子类，不要在别处加特判
 - 新控件要在 `workspace.cpp` 的 `kTileKinds` 和 `createTile` 登记；控件的设置都要实现 `saveSettings` / `loadSettings`，
   不然重启就丢了。布局 JSON 带 `version`，改格式时要能读旧文件(用户的布局不能因为升级就没了)
@@ -32,7 +32,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 ## 改完之后
 
 1. 本地编译无警告(`-Wall -Wextra`)
-2. `ctest` 全部通过；改了 `comm/`、`data/` 或 `analysis/` 就补对应的测试
+2. `ctest` 全部通过；改了 `comm/`、`data/`、`analysis/` 或 `automation/` 就补对应的测试
 3. 改了界面就截图看一眼，确认没有错位
 4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
 

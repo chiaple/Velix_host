@@ -15,7 +15,7 @@
 - **协议自动识别**，同一个串口里不同格式的数据自动分开：
   - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
   - FireWater 数字行(`1.5,2,3` 或 `前缀:1.5,2,3`) → 波形和通道列表
-  - 普通文字行 → 命令行
+  - 普通文字行(`\n`、`\r\n` 或单独 `\r` 结尾都行) → 命令行
   - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
 - **工作台**：多个页面(标签页)，右上角「＋」新建空白页面，双击标签改名。
   每个页面是 12 列的网格，控件按住标题栏拖动、拖右下角改大小，松手自动吸附到格子；
@@ -107,13 +107,13 @@ Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际
 
 ## 测试
 
-协议解析、数据中心、频谱计算、自定义指令有单元测试(`tests/`)，不需要界面和硬件：
+协议解析、数据中心、频谱计算、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
 
 ```sh
 cd build && ctest --output-on-failure
 ```
 
-也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder` 这个目标。
+也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_automation` 这两个目标。
 
 ## 目录结构
 
@@ -138,6 +138,9 @@ src/
 │   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪
 ├── analysis/               分析计算(不含界面代码)
 │   └── spectrum.*            频谱：FFT、汉宁窗、幅值谱、找峰
+├── automation/             串口自动化流程引擎(不含界面代码，开发中，见 Issue #3)
+│   ├── extractor.*           字段提取：从一行文字里取值(关键字后、分隔符、固定位置、正则、JSON)
+│   └── condition.*           条件判断：文本 / 数值(十进制、十六进制)比较
 ├── ui/                     界面
 │   ├── mainwindow.*          主窗口：拼装各部分，连接数据流
 │   ├── workspace.*           工作台：页面、添加控件、保存恢复布局
@@ -158,7 +161,7 @@ src/
 │   ├── commandpanel.*        指令列表(侧边栏的「指令」标签)：新建、修改、删除、发送
 │   └── theme.*               深色主题
 └── style/                  样式表(dark.qss)和图标(箭头、关闭)
-tests/                      单元测试
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/
 ├── images/                 文档用的截图
@@ -166,7 +169,7 @@ docs/
 └── automation-design.md        串口自动化流程引擎：设计说明
 ```
 
-`comm/`、`data/`、`analysis/` 编成静态库 `velixcore`，界面程序和单元测试都链接它，所以这几层不能依赖任何界面类。
+`comm/`、`data/`、`analysis/`、`automation/` 编成静态库 `velixcore`，界面程序和单元测试都链接它，所以这几层不能依赖任何界面类。
 
 ## 架构
 

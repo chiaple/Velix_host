@@ -193,9 +193,9 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 | 阶段 | 内容 | 能看到的效果 |
 |---|---|---|
-| 1 | `\r` 换行、行编号；`extractor`、`condition` + 测试 | 只有测试，界面不变 |
+| 1 | `\r` 换行；`extractor`、`condition` + 测试(✅ b1c5ab8、c2ac713) | 只有测试，界面不变 |
 | 2 | `rule` + RuleEngine + 测试 | 只有测试 |
-| 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试 | 只有测试 |
+| 3 | 接收行编号；`FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试 | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「流程」标签：列表、运行 / 停止、状态、编辑 JSON、日志 | **第一版能用** |
 | 5 | `repeat`、`goto`、变量、notify；树形编辑器 | 不用手写 JSON |
 | 6 | 文件传输 | 能自动烧录 |
