@@ -39,6 +39,7 @@
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
+#include "ui/serialsettingsdialog.h"
 #include "ui/sidebar.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
@@ -127,7 +128,12 @@ void MainWindow::setupToolBar()
     // 可编辑：列表外的波特率直接输入
     m_baudBox = new QComboBox(bar);
     m_baudBox->setEditable(true);
-    m_baudBox->addItems({"2000000", "1000000", "921600", "460800", "115200"});
+    m_baudBox->addItems({"2000000", "1000000", "921600", "460800", "115200", "57600", "38400", "19200", "9600"});
+
+    // ⚙：除波特率以外的参数(数据位、校验、停止位、流控)，和 DTR / RTS 两根控制线
+    m_serialSettingsButton = new QToolButton(bar);
+    m_serialSettingsButton->setText(QStringLiteral("⚙"));
+    connect(m_serialSettingsButton, &QToolButton::clicked, this, &MainWindow::openSerialSettings);
 
     // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定
     m_protocolBox = new QComboBox(bar);
@@ -151,6 +157,7 @@ void MainWindow::setupToolBar()
     bar->addSeparator();
     bar->addWidget(new QLabel(tr("波特率"), bar));
     bar->addWidget(m_baudBox);
+    bar->addWidget(m_serialSettingsButton);
     bar->addSeparator();
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
@@ -499,7 +506,18 @@ void MainWindow::toggleConnection()
     }
 
     m_simulated->close();  // 两种数据源只开一个
-    m_serial->open(port, baud);
+    m_serial->open(port, baud, m_serialOptions);
+}
+
+void MainWindow::openSerialSettings()
+{
+    SerialSettingsDialog dialog(m_serialOptions, m_serial, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_serialOptions = dialog.options();
+    if (!m_serial->setOptions(m_serialOptions))  // 串口开着就当场生效
+        m_console->appendInfo(tr("串口参数没改成功，断开重新连接试试"));
+    updateConnectionState();  // 状态栏、⚙ 的提示里写着现在的参数
 }
 
 void MainWindow::toggleSimulation()
@@ -527,6 +545,8 @@ void MainWindow::updateConnectionState()
     m_refreshButton->setEnabled(!serialOpen);
 
     m_stateLabel->setText(source ? tr("● 已连接 %1").arg(source->description()) : tr("● 未连接"));
+    m_serialSettingsButton->setToolTip(tr("串口设置：数据位、校验、停止位、流控、DTR / RTS\n现在：%1")
+                                           .arg(m_serialOptions.summary()));
 
     // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
     m_connectButton->setProperty("connected", serialOpen);
@@ -744,6 +764,8 @@ void MainWindow::restoreState()
     QSettings settings;  // 存在系统的设置里，位置由组织名和程序名决定(见 main.cpp)
     restoreGeometry(settings.value("window/geometry").toByteArray());
     m_baudBox->setCurrentText(settings.value("serial/baud", m_baudBox->currentText()).toString());
+    m_serialOptions = SerialOptions::fromJson(
+        QJsonDocument::fromJson(settings.value("serial/options").toByteArray()).object());
     const QString savedPort = settings.value("serial/port").toString();
     const int port = m_portBox->findData(savedPort);
     if (port >= 0)
@@ -785,6 +807,7 @@ void MainWindow::saveState() const
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("serial/baud", m_baudBox->currentText());
+    settings.setValue("serial/options", QJsonDocument(m_serialOptions.toJson()).toJson(QJsonDocument::Compact));
     settings.setValue("serial/port", selectedPort());
     settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
     settings.setValue("sidebar/width", m_sidebarWidth);

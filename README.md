@@ -14,6 +14,9 @@
   发 `f` 或 `e` 它会像 Bootloader 一样进入升级模式：每秒发 'C'，用 XMODEM / YMODEM 收文件，
   收完回一行文件名、大小和 CRC32，不接板子也能试传文件
 - **串口连接**：选串口和波特率(默认 2 Mbps，可手动输入)；USB 转串口排在最前面并默认选中，蓝牙等系统串口排最后。
+  波特率旁边的 ⚙ 是串口设置：数据位、校验、停止位、流控(无 / RTS/CTS / XON/XOFF)，默认 8N1、无流控，
+  连着也能改、当场生效；DTR、RTS 两根控制线勾选一下马上拉高 / 拉低(手动复位板子、进 Bootloader 用)。
+  打开串口时不动 DTR / RTS，免得复位脚接在上面的板子一连接就被复位。
   串口框也能直接输入路径，连列表里没有的虚拟串口(比如 socat 建的 `/tmp/velix-host`)
 - **协议自动识别**，同一个串口里不同格式的数据自动分开：
   - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
@@ -162,7 +165,7 @@ Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际
 cd build && ctest --output-on-failure
 ```
 
-也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_automation`、`tst_filetransfer` 这三个目标。
+也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
 
 ## 目录结构
 
@@ -216,6 +219,7 @@ src/
 │   ├── buttontile.*          按钮控件
 │   ├── valuetile.*           数值显示控件
 │   ├── consoletile.*         命令行控件(侧边栏命令行的"镜子")
+│   ├── serialsettingsdialog.* 串口设置：数据位、校验、停止位、流控、DTR / RTS
 │   ├── splashscreen.*        启动动画：logo 淡入淡出，再让主窗口淡入
 │   ├── lineending.*          行尾选项(命令行和按钮共用)
 │   ├── channelpanel.*        通道列表(侧边栏的「通道」标签)
@@ -231,7 +235,7 @@ src/
 │   ├── transferoptionseditor.* 选传输方式的表单，文件区和流程的传输步骤共用
 │   └── theme.*               深色主题
 └── style/                  样式表(dark.qss)和图标(箭头、关闭)
-tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/
 ├── images/                 文档用的截图

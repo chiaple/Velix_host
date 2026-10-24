@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QSet>
 
+#include "comm/serialoptions.h"
 #include "comm/streamdecoder.h"
 
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
@@ -61,6 +62,7 @@ private:
     QString selectedPort() const;
     void toggleConnection();
     void toggleSimulation();
+    void openSerialSettings();  // 波特率旁边的 ⚙
     void updateConnectionState();
     void updateLinkStats();
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
@@ -122,6 +124,8 @@ private:
     int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_portBox = nullptr;
     QComboBox *m_baudBox = nullptr;
+    QToolButton *m_serialSettingsButton = nullptr;  // 波特率旁边的 ⚙：数据位、校验、停止位、流控、DTR/RTS
+    SerialOptions m_serialOptions;                  // 存进设置，每次打开串口都用
     QComboBox *m_protocolBox = nullptr;
     QPushButton *m_refreshButton = nullptr;
     QPushButton *m_connectButton = nullptr;
