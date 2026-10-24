@@ -184,7 +184,7 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
         appendToLastLine(text);
     } else if (!text.isEmpty() || !lineEnded) {
         // 设备的输出马上显示，不排队
-        writeLine(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), QStringLiteral("←"),
+        writeLine(timeText(), QStringLiteral("←"),
                   QStringLiteral("#30a46c"), text);
     }
     m_lineOpen = !lineEnded;
@@ -196,7 +196,7 @@ void ConsolePanel::appendSent(const QString &line)
 {
     // 发送是"因"，设备接下来的回复是"果"：先把攒着的显示出来，发送马上显示，不排队
     flushPending();
-    writeLine(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), QStringLiteral("→"),
+    writeLine(timeText(), QStringLiteral("→"),
               QStringLiteral("#3b82f6"), line);
 }
 
@@ -239,13 +239,18 @@ void ConsolePanel::setIdleFlushMs(int ms)
 
 QJsonObject ConsolePanel::saveSettings() const
 {
-    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}};
+    const char *time = m_timeFormat == TimeFormat::Seconds ? "s" : m_timeFormat == TimeFormat::None ? "none" : "ms";
+    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}};
 }
 
 void ConsolePanel::loadSettings(const QJsonObject &json)
 {
     setQuietMs(json.value("quietMs").toInt(kDefaultQuietMs));
     setIdleFlushMs(json.value("idleFlushMs").toInt(StreamDecoder::kIdleFlushMs));
+    const QString time = json.value("time").toString();
+    m_timeFormat = time == QLatin1String("s")      ? TimeFormat::Seconds
+                   : time == QLatin1String("none") ? TimeFormat::None
+                                                   : TimeFormat::Milliseconds;
 }
 
 // 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
@@ -282,14 +287,23 @@ void ConsolePanel::openSettings()
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     QPushButton *defaults = buttons->button(QDialogButtonBox::RestoreDefaults);
     defaults->setText(tr("恢复默认"));
-    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle] {
+    auto *time = new QComboBox(&dialog);
+    time->addItem(tr("时:分:秒.毫秒"), int(TimeFormat::Milliseconds));
+    time->addItem(tr("时:分:秒"), int(TimeFormat::Seconds));
+    time->addItem(tr("不显示"), int(TimeFormat::None));
+    time->setCurrentIndex(time->findData(int(m_timeFormat)));
+
+    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time] {
         quiet->setValue(kDefaultQuietMs);
         idle->setValue(StreamDecoder::kIdleFlushMs);
+        time->setCurrentIndex(0);
     });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("每行前面的时间"), time);
+    form->addRow(hint(tr("侧边栏窄的时候可以只显示到秒，或者不显示。只影响之后的新记录")));
     form->addRow(tr("设备停多久算打完"), quiet);
     form->addRow(hint(tr("设备连续打印时(启动信息、菜单)，上位机的提示和流程日志先攒着，"
                          "设备停了这么久再显示，不插在中间。要比设备两行之间的间隔长。")));
@@ -303,11 +317,12 @@ void ConsolePanel::openSettings()
         return;
     setQuietMs(quiet->value());
     setIdleFlushMs(idle->value());
+    m_timeFormat = TimeFormat(time->currentData().toInt());
 }
 
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
 {
-    const QString time = QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));  // 记下实际发生的时间
+    const QString time = timeText();  // 记下实际发生的时间
     if (m_quietTimer->isActive()) {
         m_pending.append({time, marker, markerColor, text});  // 设备还在打印：攒着，打完再显示
         return;
@@ -330,12 +345,28 @@ void ConsolePanel::writeLine(const QString &time, const QString &marker, const Q
     m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
     // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
     // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
-    const QString html = QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;"
-                                        "<span style=\"color:%2\">%3</span>&nbsp;"
-                                        "<span style=\"white-space:pre-wrap\">%4</span>")
-                             .arg(time, markerColor, marker, text.toHtmlEscaped());
+    // 时间不显示时整段省掉，箭头顶格
+    const QString timeHtml = time.isEmpty() ? QString()
+                                            : QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;").arg(time);
+    const QString html = timeHtml
+                         + QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;"
+                                          "<span style=\"white-space:pre-wrap\">%3</span>")
+                               .arg(markerColor, marker, text.toHtmlEscaped());
     m_log->appendHtml(html);
     emit lineWritten(html);
+}
+
+QString ConsolePanel::timeText() const
+{
+    switch (m_timeFormat) {
+    case TimeFormat::Seconds:
+        return QTime::currentTime().toString(QStringLiteral("HH:mm:ss"));
+    case TimeFormat::None:
+        return {};
+    case TimeFormat::Milliseconds:
+        break;
+    }
+    return QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz"));
 }
 
 void ConsolePanel::appendToLastLine(const QString &text)

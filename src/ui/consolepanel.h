@@ -45,6 +45,11 @@ public:
     // 把攒着的提示马上显示出来。流程往设备发东西之前调用，让日志的先后顺序跟实际一致
     void flushPending();
 
+    // 每行前面的时间：带毫秒(默认)、只到秒、不显示。侧边栏窄，不需要毫秒时可以省点地方
+    enum class TimeFormat { Milliseconds, Seconds, None };
+    void setTimeFormat(TimeFormat format) { m_timeFormat = format; }
+    TimeFormat timeFormat() const { return m_timeFormat; }
+
     static constexpr int kDefaultQuietMs = 150;  // 设备停了这么久，就算这一段打完了
     void setQuietMs(int ms);
     int quietMs() const { return m_quietMs; }
@@ -88,6 +93,7 @@ private:
     void send();
     void openSettings();  // 「⚙」：两个时间的设置窗口
     void appendToLastLine(const QString &text);
+    QString timeText() const;  // 现在的时间，按设置的格式；不显示时是空的
     // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行
     void arrangeButtons();
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
@@ -121,4 +127,5 @@ private:
     QTimer *m_quietTimer;  // 设备每来一段就重新计时，到点说明设备停了
     int m_quietMs = kDefaultQuietMs;
     int m_idleFlushMs;  // 构造时取 StreamDecoder 的默认值
+    TimeFormat m_timeFormat = TimeFormat::Milliseconds;
 };
