@@ -154,12 +154,14 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     stripLayout->setContentsMargins(0, 0, 0, 0);
     stripLayout->addWidget(expand, 0, Qt::AlignHCenter);
     stripLayout->addStretch();
+    m_strip->setFixedWidth(kStripWidth);
     m_strip->hide();
 
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(m_body);
+    layout->addWidget(m_body, 1);
     layout->addWidget(m_strip);
+    layout->addStretch();  // 跟侧边栏一起收起时工作台这块会变宽：窄边靠左，右边空着
 }
 
 void Workspace::setCollapsed(bool collapsed)

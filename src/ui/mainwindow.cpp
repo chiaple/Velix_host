@@ -197,7 +197,14 @@ void MainWindow::setupCentralArea()
 void MainWindow::applySidebarWidth()
 {
     const int available = m_mainSplitter->contentsRect().width() - m_mainSplitter->handleWidth();
+    if (m_workspace->isCollapsed() && m_sidebar->isCollapsed()) {
+        // 两边都收着：两边都限宽的话整块地方会被挤窄，所以让工作台这边不限宽，窄边靠左、其余空着
+        m_workspace->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_mainSplitter->setSizes({available - m_sidebar->minimumWidth(), m_sidebar->minimumWidth()});
+        return;
+    }
     if (m_workspace->isCollapsed()) {
+        m_workspace->setMaximumWidth(m_workspace->minimumWidth());  // 上面可能放开过，收回窄边宽
         m_mainSplitter->setSizes({m_workspace->minimumWidth(), available - m_workspace->minimumWidth()});
         return;
     }
@@ -408,17 +415,9 @@ void MainWindow::connectDataFlow()
         if (!m_sidebar->isCollapsed() && !m_workspace->isCollapsed())
             m_sidebarWidth = m_mainSplitter->sizes().value(1);
     });
-    // 两边不能同时收起(窗口就空了)：收起一边时，另一边要是收着就展开它
-    connect(m_sidebar, &SideBar::collapsedChanged, this, [this](bool collapsed) {
-        if (collapsed)
-            m_workspace->setCollapsed(false);
-        applySidebarWidth();
-    });
-    connect(m_workspace, &Workspace::collapsedChanged, this, [this](bool collapsed) {
-        if (collapsed)
-            m_sidebar->setCollapsed(false);
-        applySidebarWidth();
-    });
+    // 两边可以同时收起(只剩两条窄边)，各自点 » / « 展开
+    connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::applySidebarWidth);
+    connect(m_workspace, &Workspace::collapsedChanged, this, &MainWindow::applySidebarWidth);
 
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
