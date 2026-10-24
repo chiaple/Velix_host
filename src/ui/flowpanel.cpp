@@ -16,8 +16,12 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "automation/automationstore.h"
+#include "automation/describe.h"
 #include "ui/flowdialog.h"
+#include "ui/ruledialog.h"
 #include "ui/theme.h"
 
 using Automation::AutomationStore;
@@ -156,6 +160,10 @@ FlowPanel::FlowPanel(AutomationStore *store, const CommandStore *commands, QWidg
     auto *createLayout = new QHBoxLayout(m_createRow);
     createLayout->setContentsMargins(0, 0, 0, 0);
     createLayout->addWidget(newFlow);
+    auto *newRule = new QPushButton(tr("＋ 新建规则"), m_createRow);
+    newRule->setToolTip(tr("设备发来的某一行满足条件时，自动启动一个流程"));
+    connect(newRule, &QPushButton::clicked, this, [this] { editRule(QString()); });
+    createLayout->addWidget(newRule);
     createLayout->addStretch();
 
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
@@ -305,8 +313,8 @@ QWidget *FlowPanel::createFlowRow(int index)
 }
 
 // 一行：
-//   测试数据运行到第 5 秒时…   [启用]
-//   满足后启动「握手测试」
+//   测试数据运行到第 5 秒时…   [已启用] ⚙ ✕
+//   正则 已运行 (\d+) 秒 >= "5" → 启动「握手测试」
 QWidget *FlowPanel::createRuleRow(int index)
 {
     const Rule &rule = m_store->rules().at(index);
@@ -319,8 +327,12 @@ QWidget *FlowPanel::createRuleRow(int index)
     auto *name = new QLabel(rule.name, row);
     name->setProperty("role", "commandName");
     name->setWordWrap(true);
-    auto *detail = new QLabel(tr("满足后启动「%1」").arg(target ? target->name : rule.startFlow), row);
+    const QString detailText = tr("%1 → 启动「%2」")
+                                   .arg(Automation::describeCheck(rule.extract, rule.condition),
+                                        target ? target->name : rule.startFlow);
+    auto *detail = new QLabel(detailText, row);
     detail->setProperty("role", "commandContent");
+    detail->setToolTip(detailText);
     detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     // 按下去(蓝底)是启用，弹起来是停用
@@ -332,13 +344,26 @@ QWidget *FlowPanel::createRuleRow(int index)
     toggle->setToolTip(tr("停用的规则不会自动启动流程"));
     connect(toggle, &QToolButton::toggled, this, [this, id](bool on) { m_store->setRuleEnabled(id, on); });
 
+    auto *edit = new QToolButton(row);
+    edit->setText(QStringLiteral("⚙"));
+    edit->setToolTip(tr("修改"));
+    connect(edit, &QToolButton::clicked, this, [this, id] { editRule(id); });
+    auto *remove = new QToolButton(row);
+    remove->setObjectName(QStringLiteral("closeButton"));
+    remove->setText(QStringLiteral("✕"));
+    remove->setToolTip(tr("删除"));
+    connect(remove, &QToolButton::clicked, this, [this, id] { removeRule(id); });
+
     auto *grid = new QGridLayout(row);
     grid->setContentsMargins(10, 8, 6, 8);
+    grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
     grid->setColumnStretch(0, 1);
     grid->addWidget(toggle, 0, 1, Qt::AlignTop);
-    grid->addWidget(detail, 1, 0, 1, 2);
+    grid->addWidget(edit, 0, 2, Qt::AlignTop);
+    grid->addWidget(remove, 0, 3, Qt::AlignTop);
+    grid->addWidget(detail, 1, 0, 1, 4);
     return row;
 }
 
@@ -467,6 +492,18 @@ void FlowPanel::removeFlow(const QString &id)
     const Flow *flow = m_store->findFlow(id);
     if (!flow)
         return;
+    // 有规则要启动它：先说清楚是哪条，不然删了规则就指向一个不存在的流程
+    QStringList users;
+    for (const Rule &rule : m_store->rules()) {
+        if (rule.startFlow == id)
+            users.append(tr("「%1」").arg(rule.name));
+    }
+    if (!users.isEmpty()) {
+        QMessageBox::information(this, tr("没有删除"),
+                                 tr("规则 %1 要启动流程「%2」，先把规则删掉或者改成启动别的流程")
+                                     .arg(users.join(QStringLiteral("、")), flow->name));
+        return;
+    }
     if (QMessageBox::question(this, tr("删除流程"), tr("删除流程「%1」？").arg(flow->name)) != QMessageBox::Yes)
         return;
 
@@ -478,6 +515,66 @@ void FlowPanel::removeFlow(const QString &id)
     }
     json.insert("flows", flows);
     // 还有规则要启动它、或者别的流程调用它，就删不了，告诉用户是哪个
+    const QStringList errors = applyConfig(json);
+    if (!errors.isEmpty())
+        QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
+}
+
+void FlowPanel::editRule(const QString &id)
+{
+    Rule rule;
+    bool found = false;
+    for (const Rule &existing : m_store->rules()) {
+        if (existing.id == id) {
+            rule = existing;
+            found = true;
+        }
+    }
+    if (!found) {
+        int n = 1;
+        auto taken = [this](const QString &candidate) {
+            return std::any_of(m_store->rules().cbegin(), m_store->rules().cend(),
+                               [&](const Rule &r) { return r.id == candidate; });
+        };
+        while (taken(QStringLiteral("rule%1").arg(n)))
+            ++n;
+        rule.id = QStringLiteral("rule%1").arg(n);
+        rule.name = tr("新规则 %1").arg(n);
+        rule.condition.op = Automation::Condition::Op::Contains;  // 最常用的：整行包含某段文字
+    }
+
+    RuleDialog dialog(rule, m_store->flows(), [this](const Rule &edited) {
+        QJsonObject json = m_store->toJson();
+        QJsonArray rules = json.value("rules").toArray();
+        bool replaced = false;
+        for (int i = 0; i < rules.size(); ++i) {
+            if (rules.at(i).toObject().value("id").toString() == edited.id) {
+                rules.replace(i, edited.toJson());
+                replaced = true;
+            }
+        }
+        if (!replaced)
+            rules.append(edited.toJson());
+        json.insert("rules", rules);
+        return applyConfig(json);
+    }, this);
+    dialog.exec();
+}
+
+void FlowPanel::removeRule(const QString &id)
+{
+    QJsonObject json = m_store->toJson();
+    QJsonArray rules;
+    QString name;
+    for (const QJsonValue &value : json.value("rules").toArray()) {
+        if (value.toObject().value("id").toString() == id)
+            name = value.toObject().value("name").toString();
+        else
+            rules.append(value);
+    }
+    if (QMessageBox::question(this, tr("删除规则"), tr("删除规则「%1」？").arg(name)) != QMessageBox::Yes)
+        return;
+    json.insert("rules", rules);
     const QStringList errors = applyConfig(json);
     if (!errors.isEmpty())
         QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
