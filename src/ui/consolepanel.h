@@ -7,10 +7,11 @@ class QComboBox;
 class QLineEdit;
 class QPlainTextEdit;
 class QTimer;
+class CommandStore;
 class FileStore;
 
 // 命令行(侧边栏的「命令行」标签)：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
-// 下面输入命令发给设备。侧边栏是竖长条，所以输入框单独一行，行尾、清空、发送放在它下面。
+// 下面输入命令发给设备。侧边栏是竖长条，所以输入框单独一行，行尾、⚙ 设置、指令、文件、清空、发送放在它下面。
 // 只负责显示和输入，真正发送由主窗口接 sendRequested 信号去做。
 //
 // 设备正在连续打印时(一段启动信息、一个菜单)，上位机自己的提示(• 和 ⚙ 流程日志)先攒着，
@@ -50,10 +51,13 @@ public:
 
     // 「文件」按钮的菜单列出文件区里的文件
     void setFileStore(const FileStore *files) { m_files = files; }
+    // 「指令」按钮的菜单列出指令台里的指令
+    void setCommandStore(const CommandStore *commands) { m_commands = commands; }
 
 signals:
     void sendRequested(const QByteArray &data);
     void sendFileRequested(const QString &fileId);  // 从「文件」菜单里选了一个
+    void sendCommandRequested(const QString &commandId);  // 从「指令」菜单里选了一条
     void addFileRequested();                       // 菜单里点了「添加文件…」
     void idleFlushMsChanged(int ms);
 
@@ -69,6 +73,7 @@ private:
     QComboBox *m_lineEnding;
     bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
     const FileStore *m_files = nullptr;
+    const CommandStore *m_commands = nullptr;
 
     // 攒着还没显示的一行
     struct PendingLine

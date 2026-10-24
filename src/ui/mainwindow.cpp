@@ -174,6 +174,7 @@ void MainWindow::setupCentralArea()
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
+    m_console->setCommandStore(m_commands);
     m_sidebar = new SideBar(new ChannelPanel(m_store, this), m_console, m_commandPanel, m_flowPanel, m_filePanel, this);
 
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
@@ -399,6 +400,8 @@ void MainWindow::connectDataFlow()
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
+    // 命令行的「指令」菜单：跟在「指令」标签里点「发送」一样
+    connect(m_console, &ConsolePanel::sendCommandRequested, m_commandPanel, &CommandPanel::send);
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
@@ -729,7 +732,7 @@ void MainWindow::restoreState()
         m_protocolBox->setCurrentIndex(protocol);
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
-    m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebarWidth = qMax(380, settings.value("sidebar/width", m_sidebarWidth).toInt());
     m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行

@@ -119,7 +119,7 @@ private:
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
     QSplitter *m_mainSplitter = nullptr;  // 左边工作台、右边侧边栏
-    int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
+    int m_sidebarWidth = 380;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_portBox = nullptr;
     QComboBox *m_baudBox = nullptr;
     QComboBox *m_protocolBox = nullptr;

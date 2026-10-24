@@ -18,6 +18,9 @@ class CommandPanel : public QWidget
 public:
     explicit CommandPanel(CommandStore *store, QWidget *parent = nullptr);
 
+    // 发送一条指令(列表里的「发送」、命令行的「指令」菜单都走这里)。内容是空的或写错了就打开修改
+    void send(const QString &id);
+
 signals:
     // shown 是命令行里显示的样子：文本指令显示文字，十六进制指令显示 "AA 55 01"
     void sendRequested(const QByteArray &data, const QString &shown);
@@ -25,7 +28,6 @@ signals:
 private:
     void rebuild();  // 指令有变化就把列表整个重做一遍，几十条以内很快，比逐条增删简单
     QWidget *createRow(int index);
-    void send(const QString &id);
     void edit(const QString &id);  // id 为空表示新建
     void remove(const QString &id);
 

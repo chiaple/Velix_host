@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "comm/streamdecoder.h"
+#include "data/commandstore.h"
 #include "data/filestore.h"
 #include "ui/lineending.h"
 
@@ -51,6 +52,8 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
 
     LineEnding::populate(m_lineEnding);
+    // Fixed：侧边栏窄的时候别把它挤扁(\r\n 只剩半截)，要挤就挤中间的空白
+    m_lineEnding->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
     auto *sendButton = new QPushButton(tr("发送"), this);
     connect(sendButton, &QPushButton::clicked, this, &ConsolePanel::send);
@@ -78,6 +81,23 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     });
     fileButton->setMenu(fileMenu);
 
+    // 「指令」：点开是指令台里存好的指令，选一条就发，不用切到「指令」标签
+    auto *commandButton = new QPushButton(tr("指令"), this);
+    commandButton->setToolTip(tr("发送指令台里存好的指令"));
+    auto *commandMenu = new QMenu(commandButton);
+    connect(commandMenu, &QMenu::aboutToShow, this, [this, commandMenu] {
+        commandMenu->clear();
+        for (int i = 0; m_commands && i < m_commands->count(); ++i) {
+            const Command &command = m_commands->at(i);
+            const QString id = command.id;
+            QAction *action = commandMenu->addAction(tr("%1  ·  %2").arg(command.name, command.content));
+            connect(action, &QAction::triggered, this, [this, id] { emit sendCommandRequested(id); });
+        }
+        if (commandMenu->isEmpty())
+            commandMenu->addAction(tr("还没有指令，到「指令」标签里新建"))->setEnabled(false);
+    });
+    commandButton->setMenu(commandMenu);
+
     auto *settingsButton = new QToolButton(this);
     settingsButton->setText(QStringLiteral("⚙"));
     settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
@@ -87,6 +107,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     buttonRow->addWidget(m_lineEnding);
     buttonRow->addWidget(settingsButton);
     buttonRow->addStretch();
+    buttonRow->addWidget(commandButton);
     buttonRow->addWidget(fileButton);
     buttonRow->addWidget(clearButton);
     buttonRow->addWidget(sendButton);
