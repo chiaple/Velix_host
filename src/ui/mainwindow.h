@@ -80,6 +80,7 @@ private:
     Automation::FlowRunner *m_runner = nullptr;
     QString m_runningFlowName;          // 正在跑的流程叫什么，结束时显示"握手测试 成功"用
     QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
+    QSet<QString> m_unevaluableRules;   // 这次连接中已经提示过"比较不了"的规则，也是每条只提示一次
 
     // 界面
     ConsolePanel *m_console = nullptr;

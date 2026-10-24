@@ -229,6 +229,7 @@ void MainWindow::connectDataFlow()
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
             m_lastStats = m_decoder->stats();
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
+            m_unevaluableRules.clear();
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
             updateConnectionState();
         });
@@ -272,6 +273,13 @@ void MainWindow::connectDataFlow()
             m_console->appendAutomation(reason);
         }
     });
+    // 规则取到的值比较不了(比如按数值比却不是数字)：多半是提取方式写错了，提示一次
+    connect(m_ruleEngine, &Automation::RuleEngine::cannotEvaluate, this, [this](const QString &ruleId, const QString &reason) {
+        if (!m_unevaluableRules.contains(ruleId)) {
+            m_unevaluableRules.insert(ruleId);
+            m_console->appendAutomation(reason);
+        }
+    });
     // 流程发命令：直接写给设备，不走下面手动发送那一套(那是给人点的)。日志里已经写了「发送：xxx」
     connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data) {
         if (DataSource *source = activeSource())
@@ -300,6 +308,7 @@ void MainWindow::connectDataFlow()
     // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
     connect(m_automation, &Automation::AutomationStore::rulesChanged, this, [this] {
         m_ruleEngine->setRules(m_automation->rules());
+        m_unevaluableRules.clear();  // 规则改过了，有问题的话再提示一次
     });
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
         m_runner->setFlows(m_automation->flows());

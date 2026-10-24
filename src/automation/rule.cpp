@@ -116,7 +116,10 @@ void RuleEngine::feedLine(const QString &line)
         if (!value && rule.condition.op != Condition::Op::NotExists)
             continue;
 
-        if (!evaluate(rule.condition, value).matched) {
+        const Evaluation evaluation = evaluate(rule.condition, value);
+        if (evaluation.invalid)
+            emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, line, evaluation.reason));
+        if (!evaluation.matched) {
             if (rule.trigger == Rule::Trigger::Consecutive)
                 state.matches = 0;  // 断了，从头数
             continue;

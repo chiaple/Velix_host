@@ -73,6 +73,8 @@ signals:
     void triggered(const QString &ruleId, const QString &flowId, const QString &line);
     // 满足了但没触发(有流程在跑)，运行日志里写一条，方便知道为什么没反应
     void suppressed(const QString &ruleId, const QString &reason);
+    // 提取到了值，但比较不了(比如按数值比却不是数字)：多半是提取方式写错了，不说的话只会默默地不触发
+    void cannotEvaluate(const QString &ruleId, const QString &reason);
 
 private:
     // 每条规则的计数状态，按规则编号存

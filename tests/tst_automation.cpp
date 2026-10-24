@@ -144,6 +144,7 @@ private slots:
     void ruleIgnoresUnrelatedLines();
     void ruleOnceAndBusy();
     void ruleConfigErrors();
+    void ruleReportsUnevaluableValue();
 
     void flowSendAndWait();
     void flowRetryAndResend();
@@ -395,6 +396,27 @@ void TestAutomation::ruleOnceAndBusy()
     QVERIFY(suppressed.at(0).at(1).toString().contains("DeviceUpgrade"));
     engine.setBusy(false);
     QCOMPARE(feed(engine, boots.mid(0, 1)), (QList<int>{1}));
+}
+
+// 设备在 CRC 和冒号之间有两个空格，按位置取到的是 ":0xb76"：不是数字比较不了，
+// 规则不触发，但要发 cannotEvaluate 说出原因，不能默默地没反应
+void TestAutomation::ruleReportsUnevaluableValue()
+{
+    RuleEngine engine;
+    // 正则里的 (.{6})" 会提前结束 R"(...)"，所以用 R"re(...)re"
+    engine.setRules({makeRule(R"re({"id": "crc", "name": "CRC", "startFlow": "Write",
+        "extract": {"mode": "regex", "pattern": "INV Flash CRC.{2}(.{6})"},
+        "condition": {"op": "!=", "expected": "0x1234", "compare": "number"}})re")});
+    QSignalSpy problems(&engine, &RuleEngine::cannotEvaluate);
+
+    QCOMPARE(feed(engine, {"INV Flash CRC  :0xb76a"}), (QList<int>{0}));
+    QCOMPARE(problems.size(), 1);
+    QCOMPARE(problems.at(0).at(0).toString(), QString("crc"));
+    QVERIFY(problems.at(0).at(1).toString().contains("\":0xb76\" 不是数字"));
+
+    // 取到的是数字：照常比较，不报
+    QCOMPARE(feed(engine, {"INV Flash CRC :0xb76a", "INV Flash CRC :0x1234"}), (QList<int>{1, 1}));
+    QCOMPARE(problems.size(), 1);
 }
 
 void TestAutomation::ruleConfigErrors()

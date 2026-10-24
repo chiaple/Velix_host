@@ -51,6 +51,9 @@ struct Evaluation
 {
     bool matched = false;
     QString reason;
+    // 根本比较不了(比如按数值比，提取到的却不是数字)。跟"比了、不满足"分开，
+    // 规则引擎靠它在命令行提示，不然配置写错了只会默默地不触发
+    bool invalid = false;
 };
 
 // value 是 extract() 的结果，没提取到就是空的 optional

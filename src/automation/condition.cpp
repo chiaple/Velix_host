@@ -129,9 +129,9 @@ Evaluation evaluate(const Condition &condition, const std::optional<QString> &va
     const std::optional<double> actual = parseNumber(text);
     const std::optional<double> expected = parseNumber(condition.expected);
     if (!actual)
-        return result(false, QObject::tr("提取到的 \"%1\" 不是数字").arg(text));
+        return {false, QObject::tr("提取到的 \"%1\" 不是数字").arg(text), true};
     if (!expected)
-        return result(false, QObject::tr("目标值 \"%1\" 不是数字").arg(condition.expected));
+        return {false, QObject::tr("目标值 \"%1\" 不是数字").arg(condition.expected), true};
     switch (condition.op) {
     case Op::Equal: return result(*actual == *expected);
     case Op::NotEqual: return result(*actual != *expected);
