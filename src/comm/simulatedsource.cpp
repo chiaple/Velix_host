@@ -10,7 +10,9 @@
 
 namespace {
 
-constexpr int kTimerIntervalMs = 20;
+// 每 5 ms 发一批，跟 USB 转串口差不多(它每 1~2 ms 到一批)。
+// 原来 20 ms 一批，一秒只有 50 批，波形图有新数据才重画，所以最多只能画 50 次/秒
+constexpr int kTimerIntervalMs = 5;
 constexpr double kTwoPi = 6.283185307179586;
 
 // 通道名和单位，跟 generate() 里生成的 7 路信号一一对应。量程故意不一样，方便试多个波形图
@@ -48,6 +50,7 @@ void SimulatedSource::open()
     m_secondsReported = 0;
     m_pending = kChannelInfo;  // 一开始先告诉上位机通道叫什么
 
+    m_timer->setTimerType(Qt::PreciseTimer);  // 默认的粗略定时 5 ms 会被拖成 10 多 ms
     m_timer->start(kTimerIntervalMs);
     emit opened();
 }
