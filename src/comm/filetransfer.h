@@ -1,0 +1,91 @@
+#pragma once
+
+#include <QByteArray>
+#include <QByteArrayView>
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+
+class QTimer;
+
+// 文件怎么传。存在文件区的每个文件上(默认用哪种)，流程的「传输文件」步骤也可以自己指定
+struct TransferOptions
+{
+    enum class Protocol {
+        Raw,       // 原样发送：按块直接发出去，块与块之间可以隔一会儿。自己写的简单 Bootloader 常用
+        Xmodem,    // XMODEM：每块 128 字节 + CRC(接收方开头发 NAK 时用累加和)，收到 ACK 再发下一块
+        Xmodem1K,  // XMODEM-1K：每块 1024 字节，其余跟 XMODEM 一样
+        Ymodem,    // YMODEM：先发一块文件名和大小，再按 1K 发数据，最后发一个空的结束块
+    };
+
+    Protocol protocol = Protocol::Ymodem;
+    int chunkSize = 256;               // 原样发送：每块多少字节
+    int intervalMs = 10;               // 原样发送：块与块之间隔多久
+    int handshakeTimeoutMs = 30000;    // XMODEM / YMODEM：等接收方发第一个 'C' 最多等多久
+
+    static QString protocolName(Protocol protocol);  // 配置里的写法："raw"、"xmodem"、"xmodem1k"、"ymodem"
+    static bool protocolFromName(const QString &name, Protocol *protocol);
+    QString describe() const;  // 给人看的："YMODEM"、"原样发送 · 每块 256 字节 · 间隔 10 ms"
+
+    // {"protocol": "ymodem", "chunkSize": 256, "intervalMs": 10, "handshakeTimeoutMs": 30000}
+    QJsonObject toJson() const;
+    static bool fromJson(const QJsonObject &json, TransferOptions &out, QString *error);
+};
+
+// 一次文件传输。数据源跟平时一样收发字节，传输期间主窗口把收到的字节交给它(feed)，
+// 它要发的字节通过 sendRequested 交给主窗口写出去。所以协议类不碰串口，用假接收方就能测。
+//
+// 新协议 = FileTransfer 的子类，在 create() 里登记，跟 ProtocolParser 一个思路
+class FileTransfer : public QObject
+{
+    Q_OBJECT
+
+public:
+    enum class Result { Success, Failed, Cancelled };
+    Q_ENUM(Result)
+
+    static FileTransfer *create(const TransferOptions &options, QObject *parent = nullptr);
+
+    // 开始传。fileName 只有 YMODEM 用得到(第 0 块里告诉接收方文件名)
+    virtual void start(const QByteArray &data, const QString &fileName) = 0;
+    // 接收方回的字节(ACK、NAK、'C'……)
+    virtual void feed(QByteArrayView bytes);
+    // 取消：通知接收方(XMODEM 发两个 CAN)，按"已取消"结束
+    virtual void cancel() = 0;
+
+    bool isActive() const { return m_active; }
+
+    static QString resultText(Result result);  // "成功"、"失败"、"已取消"
+
+signals:
+    void sendRequested(const QByteArray &data);
+    void progress(qint64 done, qint64 total);
+    void logMessage(const QString &text);
+    void finished(FileTransfer::Result result, const QString &message);
+
+protected:
+    explicit FileTransfer(QObject *parent = nullptr);
+    void finish(Result result, const QString &message);  // 只结束一次
+
+    bool m_active = false;
+};
+
+// 原样发送：按块发，块与块之间用定时器隔开。不等接收方回复，所以不知道对方收没收全
+class RawTransfer : public FileTransfer
+{
+    Q_OBJECT
+
+public:
+    RawTransfer(int chunkSize, int intervalMs, QObject *parent = nullptr);
+
+    void start(const QByteArray &data, const QString &fileName) override;
+    void cancel() override;
+
+private:
+    void sendNext();
+
+    int m_chunkSize;
+    QTimer *m_timer;
+    QByteArray m_data;
+    qint64 m_offset = 0;
+};

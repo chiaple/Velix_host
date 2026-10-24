@@ -29,6 +29,10 @@ qt_add_library(velixcore STATIC
     src/comm/textlineparser.cpp
     src/comm/streamdecoder.h
     src/comm/streamdecoder.cpp
+    src/comm/filetransfer.h
+    src/comm/filetransfer.cpp
+    src/comm/xmodem.h
+    src/comm/xmodem.cpp
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp
@@ -40,6 +44,8 @@ qt_add_library(velixcore STATIC
     src/data/gridplacement.cpp
     src/data/commandstore.h
     src/data/commandstore.cpp
+    src/data/filestore.h
+    src/data/filestore.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
     src/automation/extractor.h
@@ -174,3 +180,7 @@ add_test(NAME tst_streamdecoder COMMAND tst_streamdecoder)
 qt_add_executable(tst_automation tests/tst_automation.cpp)
 target_link_libraries(tst_automation PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_automation COMMAND tst_automation)
+
+qt_add_executable(tst_filetransfer tests/tst_filetransfer.cpp)
+target_link_libraries(tst_filetransfer PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_filetransfer COMMAND tst_filetransfer)
