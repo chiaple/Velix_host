@@ -82,6 +82,14 @@ QSize Tile::titleSize() const
     return m_title->sizeHint();
 }
 
+void Tile::setTitleSuppressed(bool suppressed)
+{
+    if (m_titleSuppressed == suppressed)
+        return;
+    m_titleSuppressed = suppressed;
+    m_title->setVisible((m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed);
+}
+
 bool Tile::isInHeader(const QPoint &pos) const
 {
     return m_title->isVisible() && m_title->geometry().contains(pos);
@@ -96,7 +104,7 @@ void Tile::placeOverlays()
 {
     // 名字常不常驻是子类的虚函数决定的。构造函数里调虚函数只会调到基类版本，
     // 所以显示 / 隐藏放在这里：子类构造时调 setContent 会走到这，那时已经是子类的版本了
-    m_title->setVisible(m_hovered || isTitleAlwaysShown());
+    m_title->setVisible((m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed);
     m_title->adjustSize();  // 标签不在布局里，没人帮它算大小，要自己按文字(和 qss 里的内边距)调一下
     m_title->move(titlePosition(m_title->size()));
     m_close->adjustSize();

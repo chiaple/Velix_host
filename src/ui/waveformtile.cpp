@@ -11,6 +11,7 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QSplitter>
@@ -68,6 +69,11 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 菜单默认点一下就关，选多个通道要反复打开很烦。装一个事件过滤器，
     // 在菜单处理鼠标松开之前截住它，自己切换勾选状态，菜单就不关了
     m_channelMenu->installEventFilter(this);
+
+    // 鼠标没按键移动时，波形图默认收不到 mouseMoveEvent；打开 mouseTracking 才收得到。
+    // 用事件过滤器在这里看一眼鼠标位置，决定名字要不要露出来(见 eventFilter)
+    m_view->setMouseTracking(true);
+    m_view->installEventFilter(this);
 
     m_channelMenu->setTitle(tr("通道"));
 
@@ -249,23 +255,37 @@ void WaveformTile::titleSizeChanged(const QSize &size)
 }
 
 // enterEvent / leaveEvent：鼠标进出这个控件时 Qt 自动调用的虚函数，有点像 EXTI 的上升沿 / 下降沿中断。
-// 基类 Tile 在这里显示 / 藏起 ✕ 和缩放把手，波形控件再顺带打开 / 关掉图上的帧率提示
+// 鼠标不在控件上：名字和帧率都显示，扫一眼知道是哪个图、刷得怎么样；
+// 鼠标移上来：说明要细看波形了，名字和帧率都藏起来(暂停、纵轴手动这些状态提示不藏)
 void WaveformTile::enterEvent(QEnterEvent *event)
 {
-    m_view->setInfoVisible(true);
-    m_spectrum->setInfoVisible(true);
+    m_view->setInfoVisible(false);
+    m_spectrum->setInfoVisible(false);
     Tile::enterEvent(event);
+    setTitleSuppressed(!titleHotZone().contains(event->position().toPoint()));
 }
 
 void WaveformTile::leaveEvent(QEvent *event)
 {
-    m_view->setInfoVisible(false);
-    m_spectrum->setInfoVisible(false);
+    m_view->setInfoVisible(true);
+    m_spectrum->setInfoVisible(true);
+    setTitleSuppressed(false);
     Tile::leaveEvent(event);
+}
+
+// 名字原来在的地方再往外扩一点：鼠标移到这里名字重新出来，才能按住它拖动
+QRect WaveformTile::titleHotZone() const
+{
+    return QRect(titlePosition(titleSize()), titleSize()).adjusted(-6, -6, 6, 6);
 }
 
 bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
 {
+    // 鼠标在波形图上移动(没按键也会收到，见构造函数里的 setMouseTracking)：靠近名字的位置就把名字放出来
+    if (watched == m_view && event->type() == QEvent::MouseMove) {
+        const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
+        setTitleSuppressed(!titleHotZone().contains(pos));
+    }
     if (watched == m_channelMenu && event->type() == QEvent::MouseButtonRelease) {
         QAction *action = m_channelMenu->activeAction();  // 鼠标下面的那一项
         if (action && action->isCheckable() && action->isEnabled()) {

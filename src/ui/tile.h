@@ -61,6 +61,8 @@ protected:
     // 名字标签的大小变了(改名了)。波形图靠它把左上角的提示往右让
     virtual void titleSizeChanged(const QSize &) {}
     QSize titleSize() const;
+    // 暂时藏起名字(波形图：鼠标在图上时藏起来，方便看波形)。藏起来时也不能按住名字拖动
+    void setTitleSuppressed(bool suppressed);
     void placeOverlays();  // 摆名字、✕、缩放把手的位置。子类内容区的布局变了也可以调
 
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
@@ -88,4 +90,5 @@ private:
     QRect m_gridRect;
     bool m_hasSettings = false;
     bool m_hovered = false;
+    bool m_titleSuppressed = false;
 };

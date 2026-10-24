@@ -431,7 +431,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.restore();
 
     // ---- 5. 浮在绘图区里的提示：左上角(控件名字的右边)暂停、往回翻、纵轴手动；
-    //         右下角刷新率和点数(鼠标在控件上时才画；右上角留给鼠标移上来才出现的 ✕) ----
+    //         右上角刷新率和点数(鼠标不在控件上时才画；鼠标移上来时那里换成 ✕) ----
     // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
     const QFontMetrics metrics = painter.fontMetrics();
     const double tagHeight = metrics.height() + 4;
@@ -460,6 +460,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (m_infoVisible) {
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
         const double width = metrics.horizontalAdvance(info) + 12;
-        drawOverlay(QRectF(plot.right() - 6 - width, plot.bottom() - 6 - tagHeight, width, tagHeight), info, kAxisText);
+        QRectF box(plot.right() - 6 - width, tagTop, width, tagHeight);
+        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
+            box.translate(0, tagHeight + 4);
+        drawOverlay(box, info, kAxisText);
     }
 }

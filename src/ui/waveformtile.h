@@ -36,12 +36,13 @@ protected:
     void fillContextMenu(QMenu *menu) override;
     QPoint titlePosition(const QSize &titleSize) const override;  // 名字放在绘图区左上角，不压坐标轴数字
     void titleSizeChanged(const QSize &size) override;
-    // 鼠标进出整个控件(包括标题栏)：进来时图上才显示帧率、采样率这些，平时让给曲线
+    // 鼠标进出整个控件：进来时藏起名字和帧率、采样率，方便细看波形；出去再显示
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
 
 private:
     void rebuildChannelMenu();
+    QRect titleHotZone() const;  // 鼠标在这一块里时名字露出来(可以按住拖动)
     void setSpectrumShown(bool shown);
 
     ChannelStore *m_store;
