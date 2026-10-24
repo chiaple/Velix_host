@@ -272,6 +272,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //     ]}
 //   ],
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
+//   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 // }
 QJsonObject Workspace::saveLayout() const
 {

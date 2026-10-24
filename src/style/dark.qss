@@ -460,6 +460,13 @@ QLabel[role="commandTag"] {
     font-size: 11px;
 }
 
+/* 表单里一行设置下面的说明：灰色小字，不带框(带虚线框的 hint 是"这里还空着"的提示) */
+QLabel[role="note"] {
+    color: #8a9099;
+    font-size: 12px;
+    margin-bottom: 6px;
+}
+
 /* 提示文字出错时变红(新建指令时十六进制写错了) */
 QLabel[role="hint"][error="true"] {
     color: #e5484d;

@@ -1,19 +1,26 @@
 #include "ui/consolepanel.h"
 
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTextCursor>
 #include <QTime>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <utility>
 
+#include "comm/streamdecoder.h"
 #include "data/filestore.h"
 #include "ui/lineending.h"
 
@@ -23,9 +30,10 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     , m_input(new QLineEdit(this))
     , m_lineEnding(new QComboBox(this))
     , m_quietTimer(new QTimer(this))
+    , m_idleFlushMs(StreamDecoder::kIdleFlushMs)
 {
     m_quietTimer->setSingleShot(true);
-    m_quietTimer->setInterval(kQuietMs);
+    m_quietTimer->setInterval(m_quietMs);
     connect(m_quietTimer, &QTimer::timeout, this, &ConsolePanel::flushPending);
 
     // 等宽字体，设备回的数值能上下对齐
@@ -70,8 +78,14 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     });
     fileButton->setMenu(fileMenu);
 
+    auto *settingsButton = new QToolButton(this);
+    settingsButton->setText(QStringLiteral("⚙"));
+    settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
+    connect(settingsButton, &QToolButton::clicked, this, &ConsolePanel::openSettings);
+
     auto *buttonRow = new QHBoxLayout;
     buttonRow->addWidget(m_lineEnding);
+    buttonRow->addWidget(settingsButton);
     buttonRow->addStretch();
     buttonRow->addWidget(fileButton);
     buttonRow->addWidget(clearButton);
@@ -103,7 +117,8 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
                   QStringLiteral("#30a46c"), text);
     }
     m_lineOpen = !lineEnded;
-    m_quietTimer->start();  // 设备正在打印：重新计时，这期间上位机的提示先攒着
+    if (m_quietMs > 0)
+        m_quietTimer->start();  // 设备正在打印：重新计时，这期间上位机的提示先攒着
 }
 
 void ConsolePanel::appendSent(const QString &line)
@@ -133,6 +148,90 @@ void ConsolePanel::send()
 
     emit sendRequested(text.toUtf8() + m_lineEnding->currentData().toByteArray());
     m_input->clear();
+}
+
+void ConsolePanel::setQuietMs(int ms)
+{
+    m_quietMs = qMax(0, ms);
+    m_quietTimer->setInterval(m_quietMs);
+    if (m_quietMs == 0) {  // 改成不攒了：正在攒的马上显示
+        m_quietTimer->stop();
+        flushPending();
+    }
+}
+
+void ConsolePanel::setIdleFlushMs(int ms)
+{
+    m_idleFlushMs = qMax(0, ms);
+    emit idleFlushMsChanged(m_idleFlushMs);
+}
+
+QJsonObject ConsolePanel::saveSettings() const
+{
+    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}};
+}
+
+void ConsolePanel::loadSettings(const QJsonObject &json)
+{
+    setQuietMs(json.value("quietMs").toInt(kDefaultQuietMs));
+    setIdleFlushMs(json.value("idleFlushMs").toInt(StreamDecoder::kIdleFlushMs));
+}
+
+// 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
+// exec()：弹出来等用户点完按钮才返回(模态)，返回值说明点的是保存还是取消
+void ConsolePanel::openSettings()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("命令行设置"));
+
+    auto *quiet = new QSpinBox(&dialog);
+    quiet->setRange(0, 5000);
+    quiet->setSingleStep(10);
+    quiet->setSuffix(QStringLiteral(" ms"));
+    quiet->setSpecialValueText(tr("不攒，马上显示"));  // 0 显示成这几个字
+    quiet->setValue(m_quietMs);
+
+    auto *idle = new QSpinBox(&dialog);
+    idle->setRange(0, 5000);
+    idle->setSingleStep(10);
+    idle->setSuffix(QStringLiteral(" ms"));
+    idle->setSpecialValueText(tr("一直等换行"));
+    idle->setValue(m_idleFlushMs);
+
+    auto hint = [&dialog](const QString &text) {
+        auto *label = new QLabel(text, &dialog);
+        label->setProperty("role", "note");
+        label->setWordWrap(true);
+        return label;
+    };
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel
+                                             | QDialogButtonBox::RestoreDefaults, &dialog);
+    buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    QPushButton *defaults = buttons->button(QDialogButtonBox::RestoreDefaults);
+    defaults->setText(tr("恢复默认"));
+    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle] {
+        quiet->setValue(kDefaultQuietMs);
+        idle->setValue(StreamDecoder::kIdleFlushMs);
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("设备停多久算打完"), quiet);
+    form->addRow(hint(tr("设备连续打印时(启动信息、菜单)，上位机的提示和流程日志先攒着，"
+                         "设备停了这么久再显示，不插在中间。要比设备两行之间的间隔长。")));
+    form->addRow(tr("没换行的文字多久先显示"), idle);
+    form->addRow(hint(tr("设备发了文字但一直不换行(比如 Bootloader 一直发 C、提示符 \"> \")，"
+                         "停了这么久就先显示出来，规则和流程也能等到它。")));
+    form->addRow(buttons);
+    dialog.setMinimumWidth(440);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    setQuietMs(quiet->value());
+    setIdleFlushMs(idle->value());
 }
 
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)

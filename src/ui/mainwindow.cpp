@@ -289,6 +289,8 @@ void MainWindow::connectDataFlow()
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
+    // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
+    connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
     connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, &SideBar::noteReceived);  // 看不见时记未读
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
@@ -732,6 +734,7 @@ void MainWindow::restoreState()
         m_workspace->restoreLayout(document.object());
         m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
         m_files->loadJson(document.object().value("files").toArray());
+        m_console->loadSettings(document.object().value("console").toObject());  // 老文件没有：用默认值
         // 流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
         const QStringList errors = m_automation->restore(document.object().value("automation").toObject(), m_commands);
         for (const QString &error : errors)
@@ -759,6 +762,7 @@ void MainWindow::saveState() const
         layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
         layout.insert("automation", m_automation->toJson());
         layout.insert("files", m_files->toJson());
+        layout.insert("console", m_console->saveSettings());  // 跟设备有关的时间，分享布局时跟着走
         file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
     }
 }
