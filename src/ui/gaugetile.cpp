@@ -150,7 +150,7 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &GaugeTile::refresh);
-    timer->start(50);  // 20 次 / 秒，指示变化看着顺，又不至于太费
+    timer->start(16);  // 约 60 次 / 秒，跟屏幕刷新一样快；值没变就不重画(见 refresh)
     refresh();
 }
 
@@ -159,8 +159,12 @@ void GaugeTile::refresh()
     const int channel = m_view->channel;
     if (channel < m_store->count() && !m_store->channel(channel).samples.isEmpty()) {
         const ChannelStore::Channel &data = m_store->channel(channel);
+        const double value = data.samples.last();
+        // 数据没变(比如断开了、暂停了)就不重画，一秒 60 次也不白费 CPU
+        if (m_view->hasValue && value == m_view->value && m_view->name == data.name)
+            return;
         m_view->hasValue = true;
-        m_view->value = data.samples.last();
+        m_view->value = value;
         m_view->name = data.name;
         m_view->unit = data.unit;
         if (data.color.isValid())
@@ -249,6 +253,7 @@ void GaugeTile::openSettings()
     m_view->warn = warn->value();
     m_view->decimals = decimals->value();
     refresh();
+    m_view->update();  // 量程、警戒值变了：值没变也要重画
 }
 
 // 保存：{"channel": 0, "min": -1, "max": 1, "warnEnabled": true, "warn": 0.8, "decimals": 3}
@@ -269,4 +274,5 @@ void GaugeTile::loadSettings(const QJsonObject &settings)
     m_view->warn = settings.value("warn").toDouble(0.8);
     m_view->decimals = qBound(0, settings.value("decimals").toInt(3), 6);
     refresh();
+    m_view->update();
 }
