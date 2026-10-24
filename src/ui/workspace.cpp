@@ -46,6 +46,7 @@ const TileKind kTileKinds[] = {
 };
 
 constexpr int kLayoutVersion = 1;
+constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
 constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
@@ -111,7 +112,15 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     connect(m_pages, &QTabWidget::tabCloseRequested, this, &Workspace::closePage);
     connect(m_pages->tabBar(), &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
 
+    // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用命令行、流程的时候)
+    auto *collapse = new QToolButton(this);
+    collapse->setObjectName(QStringLiteral("sidebarToggle"));  // 跟侧边栏的 » « 一个样子
+    collapse->setText(QStringLiteral("«"));
+    collapse->setToolTip(tr("收起工作台，侧边栏占满整个窗口"));
+    connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
+
     auto *header = new QHBoxLayout;
+    header->addWidget(collapse);
     header->addWidget(title);
     header->addSpacing(8);
     header->addWidget(addButton);
@@ -121,12 +130,49 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     header->addWidget(pause);
     header->addWidget(clear);
 
-    auto *layout = new QVBoxLayout(this);
+    // 平时显示的全部东西放进 m_body，收起时整个藏起来，换成窄边
+    m_body = new QWidget(this);
+    auto *bodyLayout = new QVBoxLayout(m_body);
+    bodyLayout->setContentsMargins(0, 0, 0, 0);
+    bodyLayout->setSpacing(6);
+    bodyLayout->addLayout(header);
+    bodyLayout->addWidget(m_pages, 1);
+    bodyLayout->addWidget(new TimelineBar(store, m_window, this));  // 底部时间轴，所有页面共用
+
+    // 收起后的窄边：最上面一个 »
+    m_strip = new QWidget(this);
+    auto *expand = new QToolButton(m_strip);
+    expand->setObjectName(QStringLiteral("sidebarToggle"));
+    expand->setText(QStringLiteral("»"));
+    expand->setToolTip(tr("展开工作台(波形、按钮、数值……)"));
+    connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
+    auto *stripLayout = new QVBoxLayout(m_strip);
+    stripLayout->setContentsMargins(0, 0, 0, 0);
+    stripLayout->addWidget(expand, 0, Qt::AlignHCenter);
+    stripLayout->addStretch();
+    m_strip->hide();
+
+    auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
-    layout->addLayout(header);
-    layout->addWidget(m_pages, 1);
-    layout->addWidget(new TimelineBar(store, m_window, this));  // 底部时间轴，所有页面共用
+    layout->addWidget(m_body);
+    layout->addWidget(m_strip);
+}
+
+void Workspace::setCollapsed(bool collapsed)
+{
+    if (collapsed == isCollapsed())
+        return;
+    m_body->setVisible(!collapsed);
+    m_strip->setVisible(collapsed);
+    // 收起时宽度固定成窄边那么宽，分隔条就只能给它这么多(跟侧边栏一样)
+    setMinimumWidth(collapsed ? kStripWidth : 0);
+    setMaximumWidth(collapsed ? kStripWidth : QWIDGETSIZE_MAX);
+    emit collapsedChanged(collapsed);
+}
+
+bool Workspace::isCollapsed() const
+{
+    return m_strip->isVisibleTo(this);
 }
 
 // ---------- 页面 ----------

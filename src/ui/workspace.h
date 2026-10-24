@@ -20,6 +20,7 @@ class TimeWindow;
 //   - 标签页：右上角「＋」加空白页面，双击标签改名，✕ 关闭
 //   - 右键页面空白处也能添加控件，放在点的位置
 //   - 底部时间轴滑块：拖动跳到任意时间，所有页面共用
+//   - 左上角 « 收起成一条窄边，侧边栏铺满窗口；窄边上的 » 再展开
 // 所有波形图共用一个 TimeWindow，横轴同步；共用一个 FrameRateMeter，频谱换算 Hz
 class Workspace : public QWidget
 {
@@ -41,8 +42,13 @@ public:
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }
 
+    // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
+    void setCollapsed(bool collapsed);
+    bool isCollapsed() const;
+
 signals:
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
+    void collapsedChanged(bool collapsed);
 
 private:
     Tile *createTile(const QString &type);  // 工厂：按类型名造出对应的控件
@@ -64,6 +70,8 @@ private:
     FrameRateMeter *m_rateMeter;
     QTabWidget *m_pages;
     QComboBox *m_windowBox;
+    QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
+    QWidget *m_strip = nullptr;  // 收起后的窄边
 
     QHash<QString, int> m_counters;  // 每种控件已经建了几个，新控件的标题编号用
     int m_nextPageNumber = 1;

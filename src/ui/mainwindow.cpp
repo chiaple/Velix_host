@@ -193,9 +193,14 @@ void MainWindow::setupCentralArea()
 
 // 重新分配分隔条两边的宽度：展开时侧边栏回到记下的宽度，收起时只留窄边，其余都给工作台。
 // 侧边栏收起后自己变窄了，但 QSplitter 不会自动把空出来的宽度分给工作台，要这里分一次
+// 工作台收起时反过来：工作台只留窄边，其余都给侧边栏
 void MainWindow::applySidebarWidth()
 {
     const int available = m_mainSplitter->contentsRect().width() - m_mainSplitter->handleWidth();
+    if (m_workspace->isCollapsed()) {
+        m_mainSplitter->setSizes({m_workspace->minimumWidth(), available - m_workspace->minimumWidth()});
+        return;
+    }
     const int sidebar = m_sidebar->isCollapsed() ? m_sidebar->minimumWidth() : m_sidebarWidth;
     m_mainSplitter->setSizes({available - sidebar, sidebar});
 }
@@ -400,10 +405,20 @@ void MainWindow::connectDataFlow()
 
     // 侧边栏宽度：拖分隔条时记下来；收起再展开时恢复
     connect(m_mainSplitter, &QSplitter::splitterMoved, this, [this] {
-        if (!m_sidebar->isCollapsed())
+        if (!m_sidebar->isCollapsed() && !m_workspace->isCollapsed())
             m_sidebarWidth = m_mainSplitter->sizes().value(1);
     });
-    connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::applySidebarWidth);
+    // 两边不能同时收起(窗口就空了)：收起一边时，另一边要是收着就展开它
+    connect(m_sidebar, &SideBar::collapsedChanged, this, [this](bool collapsed) {
+        if (collapsed)
+            m_workspace->setCollapsed(false);
+        applySidebarWidth();
+    });
+    connect(m_workspace, &Workspace::collapsedChanged, this, [this](bool collapsed) {
+        if (collapsed)
+            m_sidebar->setCollapsed(false);
+        applySidebarWidth();
+    });
 
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
@@ -743,6 +758,7 @@ void MainWindow::restoreState()
     m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
     m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
+    m_workspace->setCollapsed(settings.value("workspace/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行
     QTimer::singleShot(0, this, &MainWindow::applySidebarWidth);
 
@@ -774,6 +790,7 @@ void MainWindow::saveState() const
     settings.setValue("sidebar/width", m_sidebarWidth);
     settings.setValue("sidebar/tab", m_sidebar->currentTab());
     settings.setValue("sidebar/collapsed", m_sidebar->isCollapsed());
+    settings.setValue("workspace/collapsed", m_workspace->isCollapsed());
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
     QFile file(layoutFilePath());
