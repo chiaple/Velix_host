@@ -33,6 +33,7 @@
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "ui/appearancedialog.h"
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
@@ -165,6 +166,18 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_connectButton);
     bar->addSeparator();
     bar->addWidget(m_simulateButton);
+
+    // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
+    auto *spacer = new QWidget(bar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto *appearance = new QPushButton(tr("外观"), bar);
+    appearance->setToolTip(tr("白天 / 夜间模式、界面颜色"));
+    connect(appearance, &QPushButton::clicked, this, [this] {
+        AppearanceDialog dialog(this);
+        dialog.exec();
+    });
+    bar->addWidget(spacer);
+    bar->addWidget(appearance);
 }
 
 // 布局：

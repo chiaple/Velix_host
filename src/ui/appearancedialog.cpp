@@ -1,0 +1,251 @@
+#include "ui/appearancedialog.h"
+
+#include <QButtonGroup>
+#include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QTabBar>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace {
+
+// 色块图标：圆角方块填上颜色。半透明的颜色底下垫灰白格子，看得出是透明的(跟画图软件一样)
+QIcon swatchIcon(const QColor &color, qreal devicePixelRatio)
+{
+    const QSize size(28, 16);
+    QPixmap pixmap(size * devicePixelRatio);
+    pixmap.setDevicePixelRatio(devicePixelRatio);
+    pixmap.fill(Qt::transparent);
+
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath shape;
+    shape.addRoundedRect(QRectF(0.5, 0.5, size.width() - 1, size.height() - 1), 3, 3);
+    painter.setClipPath(shape);
+    if (color.alpha() < 255) {
+        for (int y = 0; y < size.height(); y += 4) {
+            for (int x = 0; x < size.width(); x += 4)
+                painter.fillRect(x, y, 4, 4, ((x + y) / 4) % 2 ? QColor(0xcc, 0xcc, 0xcc) : Qt::white);
+        }
+    }
+    painter.fillRect(QRectF(0, 0, size.width(), size.height()), color);
+    painter.setClipping(false);
+    painter.setPen(QPen(QColor(128, 128, 128, 160), 1));
+    painter.drawPath(shape);
+    return QIcon(pixmap);
+}
+
+QString colorText(const QColor &color)
+{
+    return color.alpha() == 255 ? color.name(QColor::HexRgb).toUpper()
+                                : QStringLiteral("%1 · %2%").arg(color.name(QColor::HexRgb).toUpper())
+                                                             .arg(qRound(color.alphaF() * 100));
+}
+
+} // namespace
+
+AppearanceDialog::AppearanceDialog(QWidget *parent)
+    : QDialog(parent)
+    , m_original(Theme::settings())
+    , m_edited(m_original)
+    , m_modeGroup(new QButtonGroup(this))
+    , m_paletteTabs(new QTabBar(this))
+{
+    setWindowTitle(tr("外观"));
+    resize(560, 720);
+
+    // ---- 模式：三个按钮只能按下一个。QButtonGroup 管"互斥"，像单选框一样 ----
+    auto *modeRow = new QHBoxLayout;
+    modeRow->addWidget(new QLabel(tr("模式"), this));
+    const QList<QPair<QString, Theme::Mode>> modes = {
+        {tr("夜间"), Theme::Mode::Dark},
+        {tr("白天"), Theme::Mode::Light},
+        {tr("跟随系统"), Theme::Mode::System},
+    };
+    for (const auto &[text, mode] : modes) {
+        auto *button = new QPushButton(text, this);
+        button->setCheckable(true);
+        button->setChecked(m_edited.mode == mode);
+        m_modeGroup->addButton(button, int(mode));
+        modeRow->addWidget(button);
+    }
+    modeRow->addStretch();
+
+    // ---- 编辑哪一套配色 ----
+    m_paletteTabs->addTab(tr("夜间配色"));
+    m_paletteTabs->addTab(tr("白天配色"));
+    m_paletteTabs->setCurrentIndex(Theme::isDark() ? 0 : 1);
+
+    auto *note = new QLabel(tr("点色块改颜色，改的时候当场预览；改过的颜色右边有 ↺，点一下恢复默认"), this);
+    note->setProperty("role", "note");
+    note->setWordWrap(true);
+
+    // ---- 颜色列表：按 colors.json 里的分组，一组一张卡片 ----
+    auto *list = new QWidget;
+    auto *listLayout = new QVBoxLayout(list);
+    listLayout->setContentsMargins(0, 0, 8, 0);
+    QGroupBox *box = nullptr;
+    QGridLayout *grid = nullptr;
+    for (const Theme::ColorInfo &info : Theme::colorInfos()) {
+        if (!box || box->title() != info.group) {
+            box = new QGroupBox(info.group, list);
+            grid = new QGridLayout(box);
+            grid->setColumnStretch(0, 1);
+            listLayout->addWidget(box);
+        }
+        auto *swatch = new QToolButton(box);
+        swatch->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        swatch->setIconSize(QSize(28, 16));
+        swatch->setMinimumWidth(150);  // 各组的色块列对齐
+        swatch->setToolTip(tr("点一下选颜色"));
+        auto *reset = new QToolButton(box);
+        reset->setText(QStringLiteral("↺"));
+        reset->setToolTip(tr("恢复默认颜色"));
+        // 藏起来也占着位置，不然有的行有 ↺ 有的行没有，色块对不齐
+        QSizePolicy keep = reset->sizePolicy();
+        keep.setRetainSizeWhenHidden(true);
+        reset->setSizePolicy(keep);
+
+        const QString key = info.key;
+        connect(swatch, &QToolButton::clicked, this, [this, key] { pickColor(key); });
+        connect(reset, &QToolButton::clicked, this, [this, key] { resetColor(key); });
+
+        const int row = grid->rowCount();
+        grid->addWidget(new QLabel(info.label, box), row, 0);
+        grid->addWidget(swatch, row, 1);
+        grid->addWidget(reset, row, 2);
+        m_rows.insert(key, {swatch, reset});
+    }
+    listLayout->addStretch();
+
+    // 颜色有三十多个，放进可以上下滚的区域
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidget(list);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    // ---- 底部按钮 ----
+    auto *resetAllButton = new QPushButton(tr("这套全部恢复默认"), this);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+    Theme::repolish(buttons->button(QDialogButtonBox::Ok));  // 按钮建出来时已经套过样式，改了属性要重新套
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(resetAllButton);
+    bottom->addStretch();
+    bottom->addWidget(buttons);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addLayout(modeRow);
+    layout->addSpacing(8);
+    layout->addWidget(m_paletteTabs);
+    layout->addWidget(note);
+    layout->addWidget(scroll, 1);
+    layout->addLayout(bottom);
+
+    // 选了模式：编辑的那一套也跟过去(跟随系统就看系统现在是哪个)
+    connect(m_modeGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        m_edited.mode = Theme::Mode(id);
+        if (m_edited.mode != Theme::Mode::System)
+            m_paletteTabs->setCurrentIndex(m_edited.mode == Theme::Mode::Dark ? 0 : 1);
+        preview();
+    });
+    connect(m_paletteTabs, &QTabBar::currentChanged, this, [this] {
+        refreshRows();
+        preview();
+    });
+    connect(resetAllButton, &QPushButton::clicked, this, &AppearanceDialog::resetAll);
+    connect(buttons, &QDialogButtonBox::accepted, this, &AppearanceDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
+
+    refreshRows();
+}
+
+void AppearanceDialog::accept()
+{
+    Theme::setSettings(m_edited);  // 保存，并按选的模式套上
+    QDialog::accept();
+}
+
+void AppearanceDialog::reject()
+{
+    Theme::setSettings(m_original, false);  // 预览过的都不算，退回打开前的样子
+    QDialog::reject();
+}
+
+bool AppearanceDialog::editingDark() const
+{
+    return m_paletteTabs->currentIndex() == 0;
+}
+
+QHash<QString, QColor> &AppearanceDialog::editedColors()
+{
+    return editingDark() ? m_edited.dark : m_edited.light;
+}
+
+QColor AppearanceDialog::effectiveColor(const QString &key) const
+{
+    const QHash<QString, QColor> &colors = editingDark() ? m_edited.dark : m_edited.light;
+    if (colors.contains(key))
+        return colors.value(key);
+    for (const Theme::ColorInfo &info : Theme::colorInfos()) {
+        if (info.key == key)
+            return editingDark() ? info.dark : info.light;
+    }
+    return {};
+}
+
+void AppearanceDialog::pickColor(const QString &key)
+{
+    // QColorDialog::getColor：弹出系统的取色窗口，选完返回颜色；点取消返回无效颜色。
+    // ShowAlphaChannel：可以调不透明度(浮在图上的标签底色这类本来就是半透明的)
+    const QColor chosen = QColorDialog::getColor(effectiveColor(key), this, tr("选颜色"),
+                                                 QColorDialog::ShowAlphaChannel);
+    if (!chosen.isValid())
+        return;
+    editedColors().insert(key, chosen);
+    refreshRows();
+    preview();
+}
+
+void AppearanceDialog::resetColor(const QString &key)
+{
+    editedColors().remove(key);
+    refreshRows();
+    preview();
+}
+
+void AppearanceDialog::resetAll()
+{
+    editedColors().clear();
+    refreshRows();
+    preview();
+}
+
+void AppearanceDialog::refreshRows()
+{
+    const QHash<QString, QColor> &colors = editedColors();
+    for (auto it = m_rows.begin(); it != m_rows.end(); ++it) {
+        const QColor color = effectiveColor(it.key());
+        it->swatch->setIcon(swatchIcon(color, devicePixelRatioF()));
+        it->swatch->setText(colorText(color));
+        it->reset->setVisible(colors.contains(it.key()));
+    }
+}
+
+void AppearanceDialog::preview()
+{
+    // 编辑哪一套就先显示哪一套，不然在夜间模式下改白天配色看不到效果
+    Theme::Settings shown = m_edited;
+    shown.mode = editingDark() ? Theme::Mode::Dark : Theme::Mode::Light;
+    Theme::setSettings(shown, false);
+}

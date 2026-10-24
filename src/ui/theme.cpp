@@ -182,6 +182,14 @@ void apply(QApplication &app)
     const QByteArray saved = QSettings().value(kSettingsKey).toByteArray();
     g_settings = Settings::fromJson(QJsonDocument::fromJson(saved).object());
     rebuild();
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    // 系统切换了深色 / 浅色(macOS 的「外观」设置，或者到点自动切换)：选了「跟随系统」就跟着重新套一遍
+    QObject::connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, &app, [] {
+        if (g_settings.mode == Mode::System)
+            rebuild();
+    });
+#endif
 }
 
 Settings settings()
