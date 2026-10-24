@@ -100,16 +100,20 @@ protected:
                             int(-(1 - fraction(warn)) * kSweepDeg * 16));
         }
 
-        // 2. 从最小值填到现在的值，值的位置画一条细标线(比圆弧长一点，看得出精确在哪)
+        // 2. 从最小值填到现在的值(圆头)，头上放一个小圆点标出现在的值
         const bool alarm = hasValue && warnEnabled && value >= warn;
         const QColor fill = alarm ? kDanger : color;
         if (hasValue) {
             const double f = fraction(value);
-            if (f > 0.001)
-                drawArc(0, f, fill, ring);
-            const QPointF dir = direction(f);
-            painter.setPen(QPen(fill, qMax(1.5, ring * 0.8), Qt::SolidLine, Qt::FlatCap));
-            painter.drawLine(center + dir * (arcRadius - ring * 4), center + dir * (arcRadius + ring * 2.5));
+            if (f > 0.001) {
+                painter.setPen(QPen(fill, ring, Qt::SolidLine, Qt::RoundCap));
+                painter.drawArc(arcRect, int(kStartDeg * 16), int(-f * kSweepDeg * 16));
+            }
+            const double dot = qMax(3.0, ring * 1.8);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(fill);
+            painter.drawEllipse(center + direction(f) * arcRadius, dot, dot);
+            painter.setBrush(Qt::NoBrush);
         }
 
         // 3. 刻度：主刻度(1、2、5 × 10ⁿ 这种好看的间隔，大概 5 格)带数字，中间各 4 条小刻度
