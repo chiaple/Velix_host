@@ -23,9 +23,15 @@ src/automation/                      (velixcore，不含界面)
 ├── flow.*             流程的数据结构(Flow、Step)，JSON 读写
 ├── flowvalidator.*    配置校验：字段合法、引用的流程 / 指令存在、子流程不能循环调用、嵌套深度上限
 ├── flowrunner.*       执行引擎：一个状态机，一步一步执行流程，处理等待、超时、重试、子流程返回
-├── transfer.*         (第六阶段)文件传输接口 + 各协议实现
 └── automationstore.*  所有规则和流程，整体校验后读入，存取 JSON，示例；
                        发 changed(保存用)、rulesChanged、flowsChanged(只启用规则时不打断正在跑的流程)
+
+src/comm/(第六阶段已实现，传输协议不碰串口，放在通信层)
+├── filetransfer.*     FileTransfer 基类 + TransferOptions(传输方式) + RawTransfer(原样分块发送)
+├── xmodem.*           XmodemTransfer：XMODEM / XMODEM-1K / YMODEM 发送方
+└── simulatedbootloader.*  「测试数据」里假装的接收端
+
+src/data/filestore.*   文件区：名字、路径、默认传输方式
 
 src/ui/
 ├── flowpanel.*        侧边栏第 4 个标签「流程」：流程列表、运行 / 停止、当前步骤和状态
@@ -41,7 +47,7 @@ src/ui/
 | ProtocolParser | 现有接口；JSON / 分隔符解析放进 `extractor`，二进制协议跟 Issue #2 第四阶段"自定义协议"合并 |
 | RuleEngine | `rule.*` |
 | FlowEngine + ActionExecutor | `flowrunner.*`(动作是状态机里的步骤，不单独成类) |
-| TransferManager | `transfer.*` |
+| TransferManager | `comm/filetransfer.*`、`comm/xmodem.*`；`MainWindow::startTransfer` 管同一时间只传一个 |
 | FlowConfigManager | `automationstore.*` + `flowvalidator.*` |
 | ExecutionMonitor | `flowpanel.*` + 日志 |
 
@@ -62,8 +68,10 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
   延时期间、上一步之前收到的行直接忽略。程序是单线程的，"发送"和紧接着的"等待"之间
   不会插进别的行，所以不需要给每行编号(原计划的行编号 seq 实现时去掉了，效果一样、更简单)。
   回复快到"发送的信号还没返回就来了"时先排队，进入等待后再匹配，不会错过
-- 文件传输期间要拿原始字节而不是"行"：传输步骤运行时，`DataSource` 的字节改送给传输模块，
-  传输结束再交回解码器(第六阶段再细化)
+- 文件传输期间要拿原始字节而不是"行"：传输时 `DataSource` 的字节改送给 `FileTransfer::feed`，
+  它返回用掉了几个字节；传输在一批字节中间结束时(最后的 ACK 后面紧跟着设备打印的文字)，
+  剩下的交回解码器，不会被吞掉。传输开始前 `StreamDecoder::discardPending()` 扔掉攒着的半截文字
+  (设备一直发的 `CCC` 没有换行)，JustFloat 锁定的通道数留着。原样发送不看回复，一个字节都不用
 
 ## 4. 字段提取和条件判断
 
@@ -128,6 +136,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 | `if` | 条件分支 | 拿"最近等到的那一行"按 `extract` + `condition` 判断；`then`、`else` 里可以放任何步骤 |
 | `delay` | 延时 | `ms` |
 | `call` | 调用子流程 | `flow`、`onFail`(`fail` 默认 / `continue`) |
+| `transfer` | 传输文件区里的文件(第六阶段) | `file`(文件区的编号或名字)；`transfer`(可选，不写就用文件区里设好的)：`{"protocol": "ymodem" / "xmodem1k" / "xmodem" / "raw", "handshakeTimeoutMs", "chunkSize", "intervalMs"}`；`onFail` |
 | `log` | 写日志 | `message` |
 | `return` | 结束当前流程并返回结果 | `result`：`success` / `fail`，可带 `message` |
 
@@ -139,7 +148,6 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 |---|---|---|
 | `notify` | 弹出提示 | `message` |
 | `repeat` | 循环 | `times` 或 `until`(条件)，`steps` |
-| `transfer` | 文件传输 | `protocol`、`file` |
 | 变量 | `wait` 加 `saveAs`，后面用 `${名字}`；`if` 可以判断变量 | — |
 | `goto` | `onTimeout: "goto:<步骤id>"` 跳到同一层的某一步 | — |
 
@@ -202,12 +210,20 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 只管人手动发的(`MainWindow::sendManual`)，流程自己发的命令不受影响
 
-## 9. 文件传输(第六阶段)
+## 9. 文件传输(第六阶段，已实现)
 
-- 接口 `TransferProtocol`(跟 `ProtocolParser` 一个思路)，每种协议一个子类：
-  分块原样发送、XMODEM(128 / 1K、CRC)、YMODEM……按你的设备需要的先做
-- 传输期间直接拿原始字节，进度、ACK/NAK、超时重传都在协议类里，结果返回给流程
-- **需要你提供**：设备 Bootloader 的协议文档，或者抓一段实际通信的数据
+用户的板子按 `f` 后一直发 `C`，所以是 XMODEM 或 YMODEM，三种都做了，用的时候选。
+
+- `FileTransfer` 基类(跟 `ProtocolParser` 一个思路)：`start(data, fileName)`、`feed(bytes)`、`cancel()`，
+  要发的字节走 `sendRequested`，结果走 `finished(Success / Failed / Cancelled, message)`。不碰串口，用假接收方就能测
+- `XmodemTransfer`：等 `C`(XMODEM 收到 NAK 就用累加和)；块 = 头 + 块号 + 反码 + 数据(补 0x1A) + CRC16；
+  NAK 或超时(5 秒)重发，同一块 10 次失败就放弃并发两个 CAN；接收方连发两个 CAN 表示取消；
+  1K 和 YMODEM 最后剩不到 128 字节用小块；YMODEM 先发第 0 块(文件名\0大小\0)，结尾 EOT(NAK 后再发)、空的第 0 块
+- `RawTransfer`：定时器一块块发，块大小、间隔可设
+- 文件区 `FileStore`：只记路径，发送前才读，重新编译覆盖后发的是新的
+- 流程的 `transfer` 步骤：`FlowRunner` 发 `transferRequested` 后停下来等(`Waiting::Transfer`)，
+  主窗口传完调 `transferFinished(ok, message)`；当场失败也能马上报回；流程停了，它发起的传输一起取消
+- 「测试数据」发 `f` 进入假的升级模式(`SimulatedBootloader`)，收完打印文件名、大小、CRC32，不接板子也能跑通整个升级流程
 
 ## 10. 测试
 
@@ -225,7 +241,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 | 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试(✅ f8cfcce) | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「流程」标签：列表、运行 / 停止、状态、编辑 JSON、日志；手动发送先提示 / 直接发送(✅) | **第一版能用** |
 | 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；`repeat`、`goto`、变量、notify(未做) | 不用手写 JSON |
-| 6 | 文件传输 | 能自动烧录 |
+| 6 | 文件传输：文件区、XMODEM / XMODEM-1K / YMODEM / 原样发送、命令行发文件、流程的传输步骤(✅) | 能自动烧录 |
 | 7 | 运行监视完善、异常恢复 | — |
 
 做完 1~4 就满足需求文档第十二节的第一版验收标准(文件传输除外)。
@@ -233,5 +249,5 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 ## 12. 待你确认
 
 1. 第一版的使用场景：给哪个设备、做什么(例子里的 "INV Flash CRC" 是哪块板子？)
-2. 第 9 节：Bootloader 用什么传输协议
+2. 第 9 节：板子按 `f` 后一直发 `C`，是 XMODEM 还是 YMODEM 要上板试(三种都做了)
 3. 排期：放在网页版(WebAssembly)、性能优化前面吗
