@@ -9,10 +9,13 @@
 ## 现在能做什么
 
 - **连接方式**：工具栏最左边的下拉框选怎么连设备，后面那段参数跟着换；各方式的参数各存各的，切回来还是原来填的。
-  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「测试数据」，蓝牙等在做(见 Issue #4)。「协议」和「连接 / 断开」所有方式共用：
+  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「回放文件」「测试数据」，蓝牙等在做(见 Issue #4)。「协议」和「连接 / 断开」所有方式共用：
   - **TCP 客户端**：填设备的地址和端口主动连(ESP32 开热点时一般是 192.168.4.1)，连上前命令行提示「正在连接」
   - **TCP 服务器**：本机开一个端口等设备连上来，可以同时连好几个：收到的合在一起，发的发给所有设备，设备连上 / 断开在命令行记一笔
   - **UDP**：本地端口收数据报；发给填的对方地址和端口，不填就回给最后发来数据的那一方
+  - **录制 / 回放文件**：「连接」旁边的「录制」把收到的原始字节连同时间存成 `.vxrec`，按钮上显示录了多久；
+    连接方式选「回放文件」按原来的节奏重放(0.25 ~ 10 倍速或最快，可以循环)，解析、波形、流程跟真设备一样。
+    先点「录制」再连接能录到开头(设备上电打印、通道名称)；中途开始录，开头可能落在一帧波形中间，会有一小段乱码
 - **测试数据**：不接硬件，连接方式选「测试数据」再点「连接」就能试。生成 7 路演示波形(正弦、余弦、方波、三角波、
   锯齿波、带噪声，以及 50 Hz 加 5 次、7 次谐波的「谐波」，看频谱用)，中间夹着文字行，
   从命令行发命令会回显；数据走的是跟真串口完全一样的流程。
@@ -208,6 +211,8 @@ src/
 │   ├── tcpclientsource.*     TCP 客户端数据源
 │   ├── tcpserversource.*     TCP 服务器数据源：等设备连上来，可以连好几个
 │   ├── udpsource.*           UDP 数据源
+│   ├── recording.*           录制文件(.vxrec)：存原始字节和到达时间，读回来
+│   ├── replaysource.*        回放文件数据源：按原来的间隔重放，倍速、循环
 │   ├── simulatedsource.*     测试数据源：自己生成演示数据
 │   ├── simulatedbootloader.* 测试数据里假装的 Bootloader：用 XMODEM / YMODEM 收文件
 │   ├── filetransfer.*        文件传输基类、传输方式设置、原样发送
@@ -257,6 +262,7 @@ src/
 │   │   ├── connectionpanel.h   面板基类：参数、打开、存取设置
 │   │   ├── serialpanel.*       串口：端口、刷新、波特率、⚙
 │   │   ├── networkpanels.*     TCP 客户端、TCP 服务器、UDP
+│   │   ├── replaypanel.*       回放文件：选文件、倍速、循环
 │   │   └── simulatedpanel.*    测试数据
 │   ├── splashscreen.*        启动动画：logo 淡入淡出，再让主窗口淡入
 │   ├── lineending.*          行尾选项(命令行和按钮共用)
@@ -276,7 +282,7 @@ src/
 │   ├── configdialog.*        导出 / 导入配置时勾选要哪几部分
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 docs/
 ├── images/                 文档用的截图

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -33,6 +34,7 @@
 #include "automation/rule.h"
 #include "comm/filetransfer.h"
 #include "comm/datasource.h"
+#include "comm/recording.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
@@ -42,6 +44,7 @@
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
 #include "ui/connection/networkpanels.h"
+#include "ui/connection/replaypanel.h"
 #include "ui/connection/serialpanel.h"
 #include "ui/connection/simulatedpanel.h"
 #include "ui/consoletile.h"
@@ -73,14 +76,15 @@ MainWindow::MainWindow(QWidget *parent)
     , m_ruleEngine(new Automation::RuleEngine(this))
     , m_runner(new Automation::FlowRunner(this))
     , m_files(new FileStore(this))
+    , m_recorder(new Recorder(this))
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
-    m_panels = {new SerialPanel(this),    new TcpClientPanel(this), new TcpServerPanel(this),
-                new UdpPanel(this),       new SimulatedPanel(this)};
+    m_panels = {new SerialPanel(this), new TcpClientPanel(this), new TcpServerPanel(this),
+                new UdpPanel(this),    new ReplayPanel(this),    new SimulatedPanel(this)};
     resize(1200, 760);
 
     setupToolBar();
@@ -341,6 +345,12 @@ void MainWindow::setupToolBar()
     m_connectButton = new QPushButton(bar);
     m_connectButton->setObjectName(QStringLiteral("connectButton"));
 
+    // 录制：把收到的原始字节连同时间存成 .vxrec，以后连接方式选「回放文件」按原来的节奏重放
+    m_recordButton = new QPushButton(tr("录制"), bar);
+    m_recordButton->setCheckable(true);
+    m_recordButton->setToolTip(tr("把收到的数据原样录下来(.vxrec)，以后用连接方式里的「回放文件」重放"));
+    connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
+
     bar->addWidget(logo);
     bar->addWidget(brand);
     bar->addWidget(m_connectionBox);
@@ -349,6 +359,7 @@ void MainWindow::setupToolBar()
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_connectButton);
+    bar->addWidget(m_recordButton);
 
     // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
     auto *spacer = new QWidget(bar);
@@ -502,6 +513,38 @@ void MainWindow::setupStatusBar()
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &MainWindow::updateLinkStats);
     timer->start(1000);
+    connect(timer, &QTimer::timeout, this, &MainWindow::updateRecordButton);
+}
+
+void MainWindow::toggleRecording()
+{
+    if (m_recorder->isRecording()) {
+        m_recorder->stop();
+        m_console->appendInfo(tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded()));
+        updateRecordButton();
+        return;
+    }
+    const QString name = QStringLiteral("/Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
+    const QString path = QFileDialog::getSaveFileName(this, tr("录制到"), QDir::homePath() + name, tr("Velix 录制 (*.vxrec)"));
+    QString error;
+    if (path.isEmpty() || !m_recorder->start(path, &error)) {
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));
+        updateRecordButton();
+        return;
+    }
+    m_console->appendInfo(tr("开始录制到 %1").arg(path));
+    updateRecordButton();
+}
+
+void MainWindow::updateRecordButton()
+{
+    const bool recording = m_recorder->isRecording();
+    m_recordButton->setChecked(recording);
+    const qint64 seconds = m_recorder->elapsedMs() / 1000;
+    m_recordButton->setText(recording ? tr("停止录制 %1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0'))
+                                            .arg(seconds % 60, 2, 10, QLatin1Char('0'))
+                                      : tr("录制"));
 }
 
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数
@@ -520,6 +563,7 @@ void MainWindow::connectDataFlow()
         connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
         connect(source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
+            m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空

@@ -33,6 +33,10 @@ qt_add_library(velixcore STATIC
     src/comm/tcpserversource.cpp
     src/comm/udpsource.h
     src/comm/udpsource.cpp
+    src/comm/recording.h
+    src/comm/recording.cpp
+    src/comm/replaysource.h
+    src/comm/replaysource.cpp
     src/comm/simulatedsource.h
     src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
@@ -170,6 +174,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/simulatedpanel.cpp
     src/ui/connection/networkpanels.h
     src/ui/connection/networkpanels.cpp
+    src/ui/connection/replaypanel.h
+    src/ui/connection/replaypanel.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
@@ -271,3 +277,7 @@ add_test(NAME tst_configbundle COMMAND tst_configbundle)
 qt_add_executable(tst_network tests/tst_network.cpp)
 target_link_libraries(tst_network PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_network COMMAND tst_network)
+
+qt_add_executable(tst_recording tests/tst_recording.cpp)
+target_link_libraries(tst_recording PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_recording COMMAND tst_recording)

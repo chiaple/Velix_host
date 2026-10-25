@@ -25,6 +25,7 @@ class FileTransfer;
 struct TransferOptions;
 class FlowPanel;
 class ConnectionPanel;
+class Recorder;
 class QStackedWidget;
 class SideBar;
 class Workspace;
@@ -61,6 +62,8 @@ private:
     void connectDataFlow();
 
     void toggleConnection();
+    void toggleRecording();     // 工具栏「录制」：开始 / 停止把收到的数据录成 .vxrec
+    void updateRecordButton();  // 录制中按钮上显示录了多久
     ConnectionPanel *currentPanel() const;  // 「连接方式」下拉框选的那种
     // 各连接方式的参数，按 key 存成一个 JSON：存设置、导出配置用
     QJsonObject panelSettings() const;
@@ -115,6 +118,7 @@ private:
     QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
     QSet<QString> m_unevaluableRules;   // 这次连接中已经提示过"比较不了"的规则，也是每条只提示一次
     FileStore *m_files = nullptr;       // 文件区，也存在布局文件里
+    Recorder *m_recorder = nullptr;     // 录制收到的原始字节
     // 方案：一套流程 + 规则 + 文件区。当前方案的内容就在上面的 m_automation、m_files 里
     Automation::ProfileStore *m_profiles = nullptr;
     QString m_currentProfileId;         // 换了方案时在命令行记一笔
@@ -141,6 +145,7 @@ private:
     QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
     QComboBox *m_protocolBox = nullptr;
     QPushButton *m_connectButton = nullptr;
+    QPushButton *m_recordButton = nullptr;
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示

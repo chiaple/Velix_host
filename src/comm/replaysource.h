@@ -1,0 +1,39 @@
+#pragma once
+
+#include <QList>
+
+#include "comm/datasource.h"
+#include "comm/recording.h"
+
+class QTimer;
+
+// 回放文件：把录制的 .vxrec 按原来的时间间隔重新"收"一遍，后面的解析、波形、命令行、流程跟真设备完全一样。
+// 速度可以调(0.5 倍、2 倍……，0 表示不等，越快越好)；放完可以从头再放
+class ReplaySource : public DataSource
+{
+    Q_OBJECT
+
+public:
+    explicit ReplaySource(QObject *parent = nullptr);
+
+    // speed：倍速，0 = 不等直接全放完
+    bool open(const QString &path, double speed, bool loop);
+    int progressPercent() const;
+
+    void close() override;
+    bool isOpen() const override { return m_open; }
+    qint64 write(const QByteArray &data) override;  // 回放时发不出去，提示一下
+    QString description() const override;
+
+private:
+    void playNext();
+    void scheduleNext();
+
+    QTimer *m_timer;
+    QList<Recording::Chunk> m_chunks;
+    qsizetype m_next = 0;  // 下一段要放第几段
+    double m_speed = 1.0;
+    bool m_loop = false;
+    bool m_open = false;
+    QString m_name;
+};
