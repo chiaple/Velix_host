@@ -1164,7 +1164,9 @@ void TestAutomation::referenceExamplesLoad()
 {
     QFile file(QStringLiteral(VELIX_DOCS_DIR "/automation-json-reference.md"));
     QVERIFY(file.open(QIODevice::ReadOnly));
-    const QString text = QString::fromUtf8(file.readAll());
+    // Windows 上 git 取代码时会把换行改成 \r\n，统一回 \n 再找例子(不然一个都找不到)
+    QString text = QString::fromUtf8(file.readAll());
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 
     int examples = 0;
     qsizetype at = 0;
