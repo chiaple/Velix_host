@@ -259,7 +259,7 @@ qt_add_resources(appVelixHost "docs"
 # 图标文件由 assets/icon/gen_icons.py 生成
 if(APPLE)
     set(app_icon "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/velix.icns")
-    # 打包时把 icns 复制到 VelixHost.app/Contents/Resources/ 里
+    # 打包时把 icns 复制到 Velix.app/Contents/Resources/ 里
     set_source_files_properties(${app_icon} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     target_sources(appVelixHost PRIVATE ${app_icon})
     set_target_properties(appVelixHost PROPERTIES MACOSX_BUNDLE_ICON_FILE velix.icns)
@@ -267,7 +267,11 @@ elseif(WIN32)
     target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
 endif()
 
+# 编出来的程序叫 Velix(macOS 上是 Velix.app，Windows 上是 Velix.exe)；CMake 里的目标名还叫 appVelixHost，IDE 里的运行配置不用改
 set_target_properties(appVelixHost PROPERTIES
+    OUTPUT_NAME Velix
+    MACOSX_BUNDLE_BUNDLE_NAME Velix
+    MACOSX_BUNDLE_GUI_IDENTIFIER com.chiaple.velix
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     MACOSX_BUNDLE TRUE
