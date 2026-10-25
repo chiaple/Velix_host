@@ -91,10 +91,12 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
 
-      # vcpkg 装 libssh 要从源码编 OpenSSL，第一次要二十分钟左右；编好的存进缓存，以后直接取
+      # vcpkg 装 libssh 要从源码编 OpenSSL，第一次要二十分钟左右；编好的存进缓存，以后直接取。
+      # 取和存分成两步：actions/cache 一步到位的写法要整个任务成功才存，后面测试一失败就白编了
       - name: 取 vcpkg 缓存 (Windows)
+        id: vcpkg-cache
         if: runner.os == 'Windows'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:/vcpkg/installed
           key: vcpkg-libssh-x64-windows-v1
@@ -103,6 +105,14 @@ jobs:
         if: runner.os == 'Windows'
         # 写明用 C:/vcpkg 里那份：准备 MSVC 环境那一步会让 VS 自带的另一份 vcpkg 也出现在 PATH 里，装到别处就对不上缓存
         run: '& "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libssh:x64-windows'
+
+      - name: 存 vcpkg 缓存 (Windows)
+        # 缓存里本来没有才存(有了再存会报「已存在」)
+        if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:/vcpkg/installed
+          key: vcpkg-libssh-x64-windows-v1
 
       - name: 编译 (Windows)
         if: runner.os == 'Windows'
