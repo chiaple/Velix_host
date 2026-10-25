@@ -4,6 +4,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QImageReader>
+#include <QTransform>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -26,7 +28,8 @@ const QString kSettingsKey = QStringLiteral("appearance");
 QApplication *g_app = nullptr;
 Settings g_settings;
 QHash<QString, QColor> g_current;  // 现在这套配色里每个颜色的最终值(默认值 + 用户改过的)
-QString g_backgroundPath;          // 背景图是从哪读的，路径没变就不重读
+QString g_backgroundPath;          // 背景图是从哪读的、转了多少度，都没变就不重读
+int g_backgroundRotation = 0;
 
 // 背景图，读一次存着。QPixmap 必须在 QApplication 建好之后才能创建，
 // 不能写成全局变量(全局变量在 main 之前就构造了，程序一启动就崩)，所以放在函数里，第一次用到时才创建
@@ -96,9 +99,10 @@ void rebuild()
         g_current.insert(info.key, overrides.value(info.key, dark ? info.dark : info.light));
 
     // 背景图：路径变了才重新读
-    if (g_backgroundPath != g_settings.backgroundImage) {
+    if (g_backgroundPath != g_settings.backgroundImage || g_backgroundRotation != g_settings.imageRotation) {
         g_backgroundPath = g_settings.backgroundImage;
-        background() = g_backgroundPath.isEmpty() ? QPixmap() : QPixmap(g_backgroundPath);
+        g_backgroundRotation = g_settings.imageRotation;
+        background() = g_backgroundPath.isEmpty() ? QPixmap() : loadImage(g_backgroundPath, g_backgroundRotation);
     }
 
     // 两个不让用户直接改、跟着别的颜色算出来的：
@@ -197,6 +201,7 @@ QJsonObject Settings::toJson() const
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"background", QJsonObject{{"image", backgroundImage},
+                                       {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
                                        {"dim", imageDim},
                                        {"cardOpacity", cardOpacity}}}};
@@ -214,6 +219,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.light = colorsFromJson(json.value("light").toObject());
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
+    settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270
     const QJsonArray crop = background.value("crop").toArray();
     if (crop.size() == 4) {
         const QRectF rect(crop[0].toDouble(), crop[1].toDouble(), crop[2].toDouble(), crop[3].toDouble());
@@ -270,6 +276,20 @@ bool isDark()
 #endif
 }
 
+QPixmap loadImage(const QString &path, int rotation)
+{
+    // QImageReader 比直接 QPixmap(path) 多一个本事：setAutoTransform 会按照片里记录的方向(EXIF)摆正，
+    // 手机竖着拍的照片不会躺着
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    QImage image = reader.read();
+    if (image.isNull())
+        return {};
+    if (rotation % 360 != 0)
+        image = image.transformed(QTransform().rotate(rotation));
+    return QPixmap::fromImage(image);
+}
+
 const QPixmap &backgroundImage()
 {
     return background();
@@ -286,7 +306,7 @@ QString importBackgroundImage(const QString &sourcePath)
                                .arg(dir)
                                .arg(QDateTime::currentMSecsSinceEpoch())
                                .arg(QFileInfo(sourcePath).suffix().toLower());
-    if (QPixmap(sourcePath).isNull() || !QFile::copy(sourcePath, target))
+    if (loadImage(sourcePath).isNull() || !QFile::copy(sourcePath, target))
         return {};
     // 旧的背景图删掉，免得越攒越多
     for (const QFileInfo &old : QDir(dir).entryInfoList({QStringLiteral("background-*")}, QDir::Files)) {

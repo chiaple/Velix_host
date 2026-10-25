@@ -8,6 +8,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSlider>
+#include <QTransform>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -31,6 +32,12 @@ CropView::CropView(const QPixmap &image, double aspect, QWidget *parent)
 {
     setMinimumSize(480, 320);
     setCursor(Qt::OpenHandCursor);
+}
+
+void CropView::setImage(const QPixmap &image)
+{
+    m_image = image;
+    setCrop({});
 }
 
 QSizeF CropView::cropSize() const
@@ -158,22 +165,30 @@ void CropView::wheelEvent(QWheelEvent *event)
     setZoom(m_zoom * std::pow(kZoomPerNotch, notches));
 }
 
-ImageCropDialog::ImageCropDialog(const QPixmap &image, double aspect, const QRectF &crop, QWidget *parent)
+ImageCropDialog::ImageCropDialog(const QPixmap &source, int rotation, double aspect, const QRectF &crop,
+                                 QWidget *parent)
     : QDialog(parent)
-    , m_view(new CropView(image, aspect, this))
+    , m_source(source)
+    , m_rotation(rotation)
+    , m_view(new CropView(source.transformed(QTransform().rotate(rotation)), aspect, this))
     , m_zoom(new QSlider(Qt::Horizontal, this))
 {
     setWindowTitle(tr("裁剪背景图"));
     resize(760, 560);
 
-    auto *note = new QLabel(tr("框的长宽比跟主窗口一样，框住的部分就是背景显示的部分。拖动框换位置，滚轮或下面的滑条调大小"),
+    auto *note = new QLabel(tr("框的长宽比跟主窗口一样，框住的部分就是背景显示的部分。图片方向不对先转一下；拖动框换位置，滚轮或下面的滑条调大小"),
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
 
     m_zoom->setRange(kSliderScale, int(CropView::kMaxZoom * kSliderScale));
     auto *reset = new QPushButton(tr("用整张图"), this);
+    auto *rotateLeft = new QPushButton(tr("向左转 90°"), this);
+    auto *rotateRight = new QPushButton(tr("向右转 90°"), this);
     auto *zoomRow = new QHBoxLayout;
+    zoomRow->addWidget(rotateLeft);
+    zoomRow->addWidget(rotateRight);
+    zoomRow->addSpacing(12);
     zoomRow->addWidget(new QLabel(tr("放大"), this));
     zoomRow->addWidget(m_zoom, 1);
     zoomRow->addWidget(reset);
@@ -198,10 +213,19 @@ ImageCropDialog::ImageCropDialog(const QPixmap &image, double aspect, const QRec
     });
     connect(m_zoom, &QSlider::valueChanged, this, [this](int value) { m_view->setZoom(double(value) / kSliderScale); });
     connect(reset, &QPushButton::clicked, this, [this] { m_view->setCrop({}); });
+    connect(rotateLeft, &QPushButton::clicked, this, [this] { rotate(-90); });
+    connect(rotateRight, &QPushButton::clicked, this, [this] { rotate(90); });
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     m_view->setCrop(crop);
+}
+
+void ImageCropDialog::rotate(int degrees)
+{
+    m_rotation = ((m_rotation + degrees) % 360 + 360) % 360;  // 保持在 0 ~ 270
+    // 每次都从原图转，不在转过的图上再转：转 4 次回到原样，也不会越转越糊
+    m_view->setImage(m_source.transformed(QTransform().rotate(m_rotation)));
 }
 
 QRectF ImageCropDialog::crop() const

@@ -17,6 +17,8 @@ class CropView : public QWidget
 public:
     CropView(const QPixmap &image, double aspect, QWidget *parent = nullptr);
 
+    void setImage(const QPixmap &image);  // 换一张图(比如转过之后)，框回到最大、居中
+
     QRectF crop() const;               // 现在框住的部分(相对比例)
     void setCrop(const QRectF &crop);  // 空的或无效的就是"整张图里最大的那一块，居中"
 
@@ -50,17 +52,24 @@ private:
     QPointF m_dragStartCenter; // 按下时框的中心
 };
 
-// 裁剪背景图：拖框选用哪一块，滑条或滚轮调框的大小。框的长宽比跟主窗口一样，所以框住什么，背景就显示什么
+// 裁剪背景图：先转到正的方向(每次 90°)，再拖框选用哪一块，滑条或滚轮调框的大小。
+// 框的长宽比跟主窗口一样，所以框住什么，背景就显示什么
 class ImageCropDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    ImageCropDialog(const QPixmap &image, double aspect, const QRectF &crop, QWidget *parent = nullptr);
+    // source：没转过的原图(已经按拍摄方向摆正)；rotation、crop：上次的设置
+    ImageCropDialog(const QPixmap &source, int rotation, double aspect, const QRectF &crop, QWidget *parent = nullptr);
 
     QRectF crop() const;
+    int rotation() const { return m_rotation; }
 
 private:
+    void rotate(int degrees);  // 正数顺时针
+
+    QPixmap m_source;
+    int m_rotation;
     CropView *m_view;
     QSlider *m_zoom;
 };

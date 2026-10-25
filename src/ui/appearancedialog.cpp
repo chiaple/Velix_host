@@ -237,6 +237,7 @@ void AppearanceDialog::chooseImage()
     }
     m_edited.backgroundImage = imported;
     m_edited.imageCrop = {};
+    m_edited.imageRotation = 0;
     refreshBackground();
     preview();
     cropImage();  // 新选的图先裁一下：选用哪一块
@@ -244,15 +245,16 @@ void AppearanceDialog::chooseImage()
 
 void AppearanceDialog::cropImage()
 {
-    const QPixmap image(m_edited.backgroundImage);
+    const QPixmap image = Theme::loadImage(m_edited.backgroundImage);  // 没转过的原图，旋转在裁剪窗口里做
     if (image.isNull())
         return;
     // 框的长宽比跟主窗口一样(这个对话框是从主窗口打开的，parentWidget 就是主窗口)
     QWidget *main = parentWidget() ? parentWidget()->window() : nullptr;
     const double aspect = main && main->height() > 0 ? double(main->width()) / main->height() : 16.0 / 10.0;
-    ImageCropDialog dialog(image, aspect, m_edited.imageCrop, this);
+    ImageCropDialog dialog(image, m_edited.imageRotation, aspect, m_edited.imageCrop, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
+    m_edited.imageRotation = dialog.rotation();
     m_edited.imageCrop = dialog.crop();
     preview();
 }
