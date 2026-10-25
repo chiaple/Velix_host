@@ -25,5 +25,7 @@ signals:
     void opened();
     void closed();
     void errorOccurred(const QString &message);
+    // 不是错误、但值得在命令行里记一笔的事：TCP 服务器有客户端连上 / 断开、蓝牙找到了设备……
+    void notice(const QString &message);
     void bytesReceived(const QByteArray &data);
 };

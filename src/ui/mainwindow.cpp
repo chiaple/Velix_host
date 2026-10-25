@@ -41,6 +41,7 @@
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
+#include "ui/connection/networkpanels.h"
 #include "ui/connection/serialpanel.h"
 #include "ui/connection/simulatedpanel.h"
 #include "ui/consoletile.h"
@@ -78,7 +79,8 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
-    m_panels = {new SerialPanel(this), new SimulatedPanel(this)};
+    m_panels = {new SerialPanel(this),    new TcpClientPanel(this), new TcpServerPanel(this),
+                new UdpPanel(this),       new SimulatedPanel(this)};
     resize(1200, 760);
 
     setupToolBar();
@@ -551,6 +553,7 @@ void MainWindow::connectDataFlow()
             statusBar()->showMessage(message, 5000);
             m_console->appendInfo(message);
         });
+        connect(source, &DataSource::notice, m_console, &ConsolePanel::appendInfo);
     }
 
     // 解码器 -> 数据中心 / 命令行

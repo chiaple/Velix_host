@@ -8,9 +8,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # EMSCRIPTEN：用 Qt for WebAssembly 编译成网页版(在浏览器里打开)。
 # Qt 网页版没有 SerialPort 模块，串口换成什么都不做的替身(见 src/comm/wasm/ 和 serialsource_wasm.cpp)；单元测试也不编
 if(EMSCRIPTEN)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets Svg)
 else()
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets SerialPort Svg Test)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets SerialPort Svg Test)
 endif()
 
 qt_standard_project_setup(REQUIRES 6.10)
@@ -27,6 +27,12 @@ qt_add_library(velixcore STATIC
     src/comm/serialsource.h
     src/comm/serialoptions.h
     src/comm/serialoptions.cpp
+    src/comm/tcpclientsource.h
+    src/comm/tcpclientsource.cpp
+    src/comm/tcpserversource.h
+    src/comm/tcpserversource.cpp
+    src/comm/udpsource.h
+    src/comm/udpsource.cpp
     src/comm/simulatedsource.h
     src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
@@ -85,10 +91,10 @@ if(EMSCRIPTEN)
     # 替身头文件 <QSerialPort> / <QSerialPortInfo> 放在 src/comm/wasm/，只有网页版加进搜索路径
     target_sources(velixcore PRIVATE src/comm/serialsource_wasm.cpp)
     target_include_directories(velixcore PUBLIC src/comm/wasm)
-    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
 else()
     target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
-    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::SerialPort)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::SerialPort)
 endif()
 
 # ---------- 界面程序 ----------
@@ -162,6 +168,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/serialpanel.cpp
     src/ui/connection/simulatedpanel.h
     src/ui/connection/simulatedpanel.cpp
+    src/ui/connection/networkpanels.h
+    src/ui/connection/networkpanels.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
@@ -259,3 +267,7 @@ add_test(NAME tst_serialoptions COMMAND tst_serialoptions)
 qt_add_executable(tst_configbundle tests/tst_configbundle.cpp)
 target_link_libraries(tst_configbundle PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_configbundle COMMAND tst_configbundle)
+
+qt_add_executable(tst_network tests/tst_network.cpp)
+target_link_libraries(tst_network PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_network COMMAND tst_network)

@@ -1,0 +1,125 @@
+// 网络数据源：TCP 客户端、TCP 服务器、UDP。在本机自己连自己(127.0.0.1)，测收发和断开
+#include <QNetworkDatagram>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTest>
+#include <QUdpSocket>
+
+#include "comm/tcpclientsource.h"
+#include "comm/tcpserversource.h"
+#include "comm/udpsource.h"
+
+class TestNetwork : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void tcpClientSendsAndReceives();
+    void tcpClientReportsRefused();
+    void tcpServerTalksToClients();
+    void udpRepliesToLastSender();
+};
+
+void TestNetwork::tcpClientSendsAndReceives()
+{
+    QTcpServer device;  // 假装是设备开的服务器
+    QVERIFY(device.listen(QHostAddress::LocalHost));
+
+    TcpClientSource source;
+    QSignalSpy opened(&source, &DataSource::opened);
+    QSignalSpy received(&source, &DataSource::bytesReceived);
+    QSignalSpy closed(&source, &DataSource::closed);
+    source.open(QStringLiteral("127.0.0.1"), device.serverPort());
+    QVERIFY(opened.wait(3000));
+    QVERIFY(source.isOpen());
+    QTRY_VERIFY(device.hasPendingConnections());  // 上面等 opened 时连接已经进来了
+    QTcpSocket *peer = device.nextPendingConnection();
+
+    peer->write("hello\n");
+    QVERIFY(received.wait(3000));
+    QCOMPARE(received.first().first().toByteArray(), QByteArray("hello\n"));
+
+    source.write("ping");
+    QTRY_COMPARE(peer->bytesAvailable(), qint64(4));
+    QCOMPARE(peer->readAll(), QByteArray("ping"));
+
+    peer->disconnectFromHost();  // 设备那边断开：上位机要发 closed
+    QVERIFY(closed.wait(3000));
+    QVERIFY(!source.isOpen());
+}
+
+void TestNetwork::tcpClientReportsRefused()
+{
+    QTcpServer probe;  // 先占一个端口再关掉，保证这个端口上没人
+    QVERIFY(probe.listen(QHostAddress::LocalHost));
+    const quint16 port = probe.serverPort();
+    probe.close();
+
+    TcpClientSource source;
+    QSignalSpy error(&source, &DataSource::errorOccurred);
+    QSignalSpy closed(&source, &DataSource::closed);
+    source.open(QStringLiteral("127.0.0.1"), port);
+    QVERIFY(error.wait(3000));
+    QVERIFY(!source.isOpen());
+    QVERIFY(!source.isConnecting());  // 可以重新点连接
+    QCOMPARE(closed.count(), 0);       // 没连上过，不算"断开"
+}
+
+void TestNetwork::tcpServerTalksToClients()
+{
+    TcpServerSource source;
+    QSignalSpy received(&source, &DataSource::bytesReceived);
+    QSignalSpy notice(&source, &DataSource::notice);
+    QVERIFY(source.open(0));  // 0：让系统随便挑一个空端口
+    QVERIFY(source.isOpen());
+    QCOMPARE(source.write("nobody"), qint64(-1));  // 还没有设备连上来
+
+    // 两个"设备"连上来
+    const quint16 port = quint16(source.description().section(':', 1).section(' ', 0, 0).toInt());
+    QVERIFY(port != 0);
+    QTcpSocket a, b;
+    a.connectToHost(QHostAddress::LocalHost, port);
+    b.connectToHost(QHostAddress::LocalHost, port);
+    QVERIFY(a.waitForConnected(3000));
+    QVERIFY(b.waitForConnected(3000));
+    QTRY_COMPARE(source.clientCount(), 2);
+
+    a.write("from a");
+    QVERIFY(received.wait(3000));
+    QCOMPARE(received.last().first().toByteArray(), QByteArray("from a"));
+
+    source.write("all");  // 发给所有连着的
+    QTRY_COMPARE(a.bytesAvailable(), qint64(3));
+    QTRY_COMPARE(b.bytesAvailable(), qint64(3));
+
+    b.disconnectFromHost();
+    QTRY_COMPARE(source.clientCount(), 1);
+    source.close();
+    QVERIFY(!source.isOpen());
+}
+
+void TestNetwork::udpRepliesToLastSender()
+{
+    UdpSource source;
+    QSignalSpy received(&source, &DataSource::bytesReceived);
+    QVERIFY(source.open(0, QString(), 0));  // 不填对方：回给最后发来的
+    QVERIFY(source.isOpen());
+    const quint16 port = quint16(source.description().section(':', 1).toInt());
+    QVERIFY(port != 0);
+
+    QUdpSocket device;
+    QVERIFY(device.bind(QHostAddress::LocalHost, 0));
+    device.writeDatagram("adc=12\n", QHostAddress::LocalHost, port);
+    QVERIFY(received.wait(3000));
+    QCOMPARE(received.first().first().toByteArray(), QByteArray("adc=12\n"));
+
+    source.write("ok");
+    QTRY_VERIFY(device.hasPendingDatagrams());
+    QCOMPARE(device.receiveDatagram().data(), QByteArray("ok"));
+
+    QVERIFY(!source.open(0, QStringLiteral("not-an-ip"), 1));  // 对方地址写错
+}
+
+QTEST_GUILESS_MAIN(TestNetwork)
+#include "tst_network.moc"
