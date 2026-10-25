@@ -3,7 +3,8 @@
   Velix 的介绍和下载页。纯静态：一个 HTML + assets/ 里的图标和截图，放到任何静态网站都能用。
 
   下载按钮的地址由页面打开时现查，发新版本不用改这个页面：
-    1. 先读同一个网站上的 download/latest.json(打包发布时 release.yml 传到服务器的，写着最新版本和文件名)，
+1. 先读同一个网站上的 download/latest.json(打包发布时 release.yml 传到服务器的，写着最新版本和文件名)，
+
        按钮从服务器下载；latest.json 里有 GitHub 页面的话，下面再加一个「从 GitHub 下载」
     2. 读不到(服务器上还没有安装包、本地直接打开这个文件)：问 GitHub 公开发布仓库(GITHUB_REPO)的最新 Release
     3. 都查不到：按钮跳到 GitHub 的 Releases 页面
@@ -11,157 +12,160 @@
 -->
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Velix 上位机</title>
-<meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程。支持 macOS 和 Windows。">
-<link rel="icon" type="image/png" href="assets/favicon.png">
-<style>
-  /* 配色跟上位机一样(src/style/colors.json)：深灰底、圆角卡片、蓝色强调；跟着系统的白天 / 夜间切换 */
-  :root {
-    --bg: #17181b;
-    --surface: #1f2125;
-    --card: #1b1c20;
-    --border: #2a2d32;
-    --text: #e6e8eb;
-    --muted: #8a9099;
-    --accent: #3b82f6;
-    --accent-hover: #4b8ef7;
-    --accent-soft: #26354f;
-    --on-accent: #ffffff;
-    --success: #30a46c;
-    --button: #26292e;
-    --button-hover: #2e3238;
-    --button-border: #33373d;
-    --code: #111214;
-    color-scheme: dark;
-  }
-  @media (prefers-color-scheme: light) {
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velix 上位机</title>
+  <meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程。支持 macOS 和 Windows。">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <style>
+    /* 配色跟上位机一样(src/style/colors.json)：深灰底、圆角卡片、蓝色强调；跟着系统的白天 / 夜间切换 */
     :root {
-      --bg: #eef0f3;
-      --surface: #ffffff;
-      --card: #ffffff;
-      --border: #e1e4e9;
-      --text: #1f2328;
-      --muted: #5f6773;
-      --accent: #2563eb;
-      --accent-hover: #3b82f6;
-      --accent-soft: #dbe6fe;
-      --success: #16a34a;
-      --button: #f2f4f7;
-      --button-hover: #e8ebf0;
-      --button-border: #d3d8df;
-      --code: #f7f8fa;
-      color-scheme: light;
+      --bg: #17181b;
+      --surface: #1f2125;
+      --card: #1b1c20;
+      --border: #2a2d32;
+      --text: #e6e8eb;
+      --muted: #8a9099;
+      --accent: #3b82f6;
+      --accent-hover: #4b8ef7;
+      --accent-soft: #26354f;
+      --on-accent: #ffffff;
+      --success: #30a46c;
+      --button: #26292e;
+      --button-hover: #2e3238;
+      --button-border: #33373d;
+      --code: #111214;
+      color-scheme: dark;
     }
-  }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #eef0f3;
+        --surface: #ffffff;
+        --card: #ffffff;
+        --border: #e1e4e9;
+        --text: #1f2328;
+        --muted: #5f6773;
+        --accent: #2563eb;
+        --accent-hover: #3b82f6;
+        --accent-soft: #dbe6fe;
+        --success: #16a34a;
+        --button: #f2f4f7;
+        --button-hover: #e8ebf0;
+        --button-border: #d3d8df;
+        --code: #f7f8fa;
+        color-scheme: light;
+      }
+    }
 
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
-    -webkit-font-smoothing: antialiased;
-  }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  code {
-    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    font-size: .88em;
-    background: var(--code);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 1px 6px;
-  }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: .88em;
+      background: var(--code);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 1px 6px;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 
-  /* 顶栏 */
-  header {
-    position: sticky; top: 0; z-index: 10;
-    background: color-mix(in srgb, var(--surface) 88%, transparent);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-bottom: 1px solid var(--border);
-  }
-  header .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
-  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: .18em; }
-  .brand:hover { text-decoration: none; }
-  .brand img { width: 30px; height: 30px; }
-  nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
-  nav a { color: var(--muted); }
-  nav a:hover { color: var(--text); text-decoration: none; }
+    /* 顶栏 */
+    header {
+      position: sticky; top: 0; z-index: 10;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    header .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+    .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: .18em; }
+    .brand:hover { text-decoration: none; }
+    .brand img { width: 30px; height: 30px; }
+    nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 15px; }
+    nav a { color: var(--muted); }
+    nav a:hover { color: var(--text); text-decoration: none; }
+    /* 导航栏的 GitHub 图标样式 */
+    nav a.github-icon { display: inline-flex; align-items: center; color: var(--text); }
+    nav a.github-icon svg { width: 20px; height: 20px; }
 
-  /* 按钮 */
-  .btn {
-    display: inline-flex; align-items: center; gap: 10px;
-    padding: 12px 22px;
-    border-radius: 10px;
-    border: 1px solid var(--button-border);
-    background: var(--button);
-    color: var(--text);
-    font-size: 16px; font-weight: 600;
-    transition: background .15s, border-color .15s, transform .15s;
-  }
-  .btn:hover { background: var(--button-hover); text-decoration: none; transform: translateY(-1px); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-  .btn svg { width: 20px; height: 20px; flex: none; }
-  .btn small { font-weight: 400; opacity: .8; font-size: 13px; }
+    /* 按钮 */
+    .btn {
+      display: inline-flex; align-items: center; gap: 10px;
+      padding: 12px 22px;
+      border-radius: 10px;
+      border: 1px solid var(--button-border);
+      background: var(--button);
+      color: var(--text);
+      font-size: 16px; font-weight: 600;
+      transition: background .15s, border-color .15s, transform .15s;
+    }
+    .btn:hover { background: var(--button-hover); text-decoration: none; transform: translateY(-1px); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn svg { width: 20px; height: 20px; flex: none; }
+    .btn small { font-weight: 400; opacity: .8; font-size: 13px; }
 
-  /* 首屏 */
-  .hero { text-align: center; padding: 72px 0 40px; }
-  .hero .logo { width: 112px; height: 112px; }
-  /* 图标是黑色线稿、透明底(按要求不加底色)，夜间深色背景上看不清：只沿着线条加一圈淡白色外发光，透明效果不变 */
-  .brand img, .hero .logo { filter: drop-shadow(0 0 1px rgba(255, 255, 255, .55)) drop-shadow(0 0 10px rgba(255, 255, 255, .18)); }
-  @media (prefers-color-scheme: light) {
-    .brand img, .hero .logo { filter: none; }
-  }
-  .hero h1 { font-size: clamp(36px, 6vw, 56px); margin: 12px 0 8px; letter-spacing: .12em; }
-  .hero .tagline { font-size: clamp(17px, 2.4vw, 21px); color: var(--muted); margin: 0 auto 32px; max-width: 680px; }
-  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-  .meta { margin-top: 16px; color: var(--muted); font-size: 14px; min-height: 1.6em; }
+    /* 首屏 */
+    .hero { text-align: center; padding: 72px 0 40px; }
+    .hero .logo { width: 112px; height: 112px; }
+    /* 图标是黑色线稿、透明底(按要求不加底色)，夜间深色背景上看不清：只沿着线条加一圈淡白色外发光，透明效果不变 */
+    .brand img, .hero .logo { filter: drop-shadow(0 0 1px rgba(255, 255, 255, .55)) drop-shadow(0 0 10px rgba(255, 255, 255, .18)); }
+    @media (prefers-color-scheme: light) {
+      .brand img, .hero .logo { filter: none; }
+    }
+    .hero h1 { font-size: clamp(36px, 6vw, 56px); margin: 12px 0 8px; letter-spacing: .12em; }
+    .hero .tagline { font-size: clamp(17px, 2.4vw, 21px); color: var(--muted); margin: 0 auto 32px; max-width: 680px; }
+    .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    .meta { margin-top: 16px; color: var(--muted); font-size: 14px; min-height: 1.6em; }
 
-  .shot {
-    margin: 48px auto 0;
-    border-radius: 14px;
-    border: 1px solid var(--border);
-    overflow: hidden;
-    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .55);
-    background: var(--card);
-  }
-  .shot img { display: block; width: 100%; height: auto; }
+    .shot {
+      margin: 48px auto 0;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .55);
+      background: var(--card);
+    }
+    .shot img { display: block; width: 100%; height: auto; }
 
-  /* 分节 */
-  section { padding: 72px 0 0; }
-  section h2 { font-size: 30px; margin: 0 0 8px; text-align: center; }
-  section .lead { color: var(--muted); text-align: center; margin: 0 auto 36px; max-width: 640px; }
+    /* 分节 */
+    section { padding: 72px 0 0; }
+    section h2 { font-size: 30px; margin: 0 0 8px; text-align: center; }
+    section .lead { color: var(--muted); text-align: center; margin: 0 auto 36px; max-width: 640px; }
 
-  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
-  .card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 22px 22px 18px;
-  }
-  .card h3 { margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
-  .card p { margin: 0; color: var(--muted); font-size: 15px; }
-  .card .icon {
-    width: 34px; height: 34px; border-radius: 9px;
-    display: inline-grid; place-items: center;
-    background: var(--accent-soft); color: var(--accent);
-    flex: none;
-  }
-  .card .icon svg { width: 19px; height: 19px; }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 22px 18px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+    .card .icon {
+      width: 34px; height: 34px; border-radius: 9px;
+      display: inline-grid; place-items: center;
+      background: var(--accent-soft); color: var(--accent);
+      flex: none;
+    }
+    .card .icon svg { width: 19px; height: 19px; }
 
-  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
-  .chip {
-    padding: 8px 16px; border-radius: 999px;
-    background: var(--card); border: 1px solid var(--border);
-    font-size: 15px;
-  }
-  .chip.soon { color: var(--muted); border-style: dashed; }
+    .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    .chip {
+      padding: 8px 16px; border-radius: 999px;
+      background: var(--card); border: 1px solid var(--border);
+      font-size: 15px;
+    }
+    .chip.soon { color: var(--muted); border-style: dashed; }
 
   /* 敬请期待：虚线边框，标题旁边一个小标签，跟已经做好的功能区分开 */
   .card.soon { border-style: dashed; position: relative; }
@@ -173,28 +177,29 @@
     color: var(--accent); background: var(--accent-soft);
   }
 
-  /* 下载 */
-  .downloads { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-  .download h3 { font-size: 20px; }
-  .download .req { margin: 4px 0 18px; }
-  .download .file { margin-top: 12px; font-size: 13px; color: var(--muted); word-break: break-all; }
-  .download.current { border-color: var(--accent); }
-  .download .alt { display: inline-block; margin-top: 10px; font-size: 14px; }
-  .download .alt[hidden] { display: none; }
-  .tips { margin-top: 16px; }
-  .tips h3 { font-size: 16px; }
-  .tips ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
-  .tips li + li { margin-top: 6px; }
+    /* 下载 */
+    .downloads { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .download h3 { font-size: 20px; }
+    .download .req { margin: 4px 0 18px; }
+    .download .file { margin-top: 12px; font-size: 13px; color: var(--muted); word-break: break-all; }
+    .download.current { border-color: var(--accent); }
+    .download .alt { display: inline-block; margin-top: 10px; font-size: 14px; }
+    .download .alt[hidden] { display: none; }
+    .tips { margin-top: 16px; }
+    .tips h3 { font-size: 16px; }
+    .tips ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
+    .tips li + li { margin-top: 6px; }
 
-  footer { margin-top: 88px; padding: 28px 0 40px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+    footer { margin-top: 88px; padding: 28px 0 40px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; }
+    footer .footer-links { display: flex; gap: 20px; }
 
-  @media (max-width: 640px) {
-    nav { display: none; }
-    .hero { padding-top: 48px; }
-    .btn { width: 100%; justify-content: center; }
-  }
-</style>
+    @media (max-width: 640px) {
+      nav { display: none; }
+      .hero { padding-top: 48px; }
+      .btn { width: 100%; justify-content: center; }
+    }
+  </style>
 </head>
 <body>
 
@@ -206,6 +211,10 @@
       <a href="#connections">连接方式</a>
       <a href="#upcoming">敬请期待</a>
       <a href="#download">下载</a>
+      <!-- 顶栏导航加入 GitHub 源码链接（带 GitHub 图标） -->
+      <a id="nav-github" class="github-icon" href="#" target="_blank" rel="noopener" title="GitHub 源码">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+      </a>
     </nav>
   </div>
 </header>
@@ -394,7 +403,7 @@
       <div class="card">
         <h3>Windows 第一次打开</h3>
         <ol>
-          <li>把 .zip 解压到任意文件夹(不要直接在压缩包里双击运行)。</li>
+          <li>把 .zip 解压到任意文件夹(不要直接在压缩包里双吉运行)。</li>
           <li>双击文件夹里的 <code>Velix.exe</code>。</li>
           <li>如果弹出「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。</li>
         </ol>
@@ -415,7 +424,10 @@
 <footer>
   <div class="wrap">
     <span>Velix 上位机 · 用 Qt 6 和 C++ 编写</span>
-    <a id="all-releases" href="#">所有版本和更新记录</a>
+    <div class="footer-links">
+      <a id="footer-github" href="#" target="_blank" rel="noopener">GitHub 源码</a>
+      <a id="all-releases" href="#">所有版本和更新记录</a>
+    </div>
   </div>
 </footer>
 
@@ -424,6 +436,12 @@
   const GITHUB_REPO = 'chiaple/Velix-releases';
   const releasesPage = `https://github.com/${GITHUB_REPO}/releases`;
   const latestPage = `${releasesPage}/latest`;
+  // 如果你的源码仓库和发布仓库是同一个，可以直接用下面这个；如果源码在另一个仓库（例如 chiaple/Velix），可以单独修改这里
+  const sourceRepoUrl = `https://github.com/${GITHUB_REPO}`;
+
+  // 自动把顶栏和底栏的 GitHub 链接指向仓库主页
+  document.getElementById('nav-github').href = sourceRepoUrl;
+  document.getElementById('footer-github').href = sourceRepoUrl;
 
   function formatSize(bytes) {
     return (bytes / 1024 / 1024).toFixed(1) + ' MB';
@@ -453,9 +471,9 @@
   //   { version: 'v0.1.0', date: 'ISO 时间', files: [{ name, size, url }], github: '这个版本在 GitHub 上的页面，没有就是空' }
   function show(release) {
     document.getElementById('hero-meta').textContent =
-      `最新版本 ${release.version} · ${formatDate(release.date)} · macOS · Windows`;
+            `最新版本 ${release.version} · ${formatDate(release.date)} · macOS · Windows`;
     document.getElementById('download-lead').textContent =
-      `最新版本 ${release.version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
+            `最新版本 ${release.version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
 
     document.querySelectorAll('[data-asset]').forEach(a => {
       const suffix = a.dataset.asset;
@@ -473,7 +491,7 @@
       if (isMine) {
         document.getElementById('hero-download').href = file.url;
         document.getElementById('hero-download-text').textContent =
-          `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
+                `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
       }
     });
   }
@@ -481,34 +499,34 @@
   // 1. 自己服务器上的 download/latest.json(no-store：每次都拿最新的，不用浏览器缓存的旧版本号)
   function fromServer() {
     return fetch('download/latest.json', { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(latest => ({
-        version: latest.version,
-        date: latest.date,
-        files: latest.files.map(f => ({ ...f, url: `download/${latest.path}${encodeURIComponent(f.name)}` })),
-        github: latest.github,
-      }));
+            .then(r => r.ok ? r.json() : Promise.reject(r.status))
+            .then(latest => ({
+              version: latest.version,
+              date: latest.date,
+              files: latest.files.map(f => ({ ...f, url: `download/${latest.path}${encodeURIComponent(f.name)}` })),
+              github: latest.github,
+            }));
   }
 
   // 2. GitHub 公开发布仓库的最新 Release
   function fromGitHub() {
     return fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`)
-      .then(r => r.ok ? r.json() : Promise.reject(r.status))
-      .then(release => ({
-        version: release.tag_name,
-        date: release.published_at,
-        files: release.assets.map(x => ({ name: x.name, size: x.size, url: x.browser_download_url })),
-        github: '',  // 按钮本身就是 GitHub 的，不用再加一个
-      }));
+            .then(r => r.ok ? r.json() : Promise.reject(r.status))
+            .then(release => ({
+              version: release.tag_name,
+              date: release.published_at,
+              files: release.assets.map(x => ({ name: x.name, size: x.size, url: x.browser_download_url })),
+              github: '',  // 按钮本身就是 GitHub 的，不用再加一个
+            }));
   }
 
   fromServer()
-    .catch(fromGitHub)
-    .then(show)
-    .catch(() => {
-      document.getElementById('hero-meta').innerHTML =
-        `macOS · Windows · <a href="${latestPage}">在 GitHub 上下载</a>`;
-    });
+          .catch(fromGitHub)
+          .then(show)
+          .catch(() => {
+            document.getElementById('hero-meta').innerHTML =
+                    `macOS · Windows · <a href="${latestPage}">在 GitHub 上下载</a>`;
+          });
 </script>
 </body>
 </html>
