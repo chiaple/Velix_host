@@ -41,6 +41,9 @@
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "ui/appearancedialog.h"
+#ifdef Q_OS_MACOS
+#include "ui/macwindow.h"
+#endif
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
@@ -414,6 +417,8 @@ void MainWindow::setupTitleBar(QToolBar *bar)
     setWindowFlag(Qt::NoTitleBarBackgroundHint);
     // 顶层窗口默认把内容往里缩，躲开标题栏(「安全区」)；关掉它，工具栏才能顶到最上面
     setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+    // 标题栏透明后，系统还会在正中画窗口名，跟工具栏上的东西叠在一起：不画它
+    MacWindow::hideTitleText(this);
 
     // 红黄绿按钮在左上角，工具栏最左边空出这么宽给它们
     constexpr int kTrafficLightsWidth = 72;

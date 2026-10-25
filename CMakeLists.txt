@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(VelixHost VERSION 0.1 LANGUAGES CXX)
+# macOS 上还有一个 Objective-C++ 文件(src/ui/macwindow.mm，调系统原生的窗口接口)
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -263,6 +267,10 @@ if(APPLE)
     set_source_files_properties(${app_icon} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
     target_sources(appVelixHost PRIVATE ${app_icon})
     set_target_properties(appVelixHost PROPERTIES MACOSX_BUNDLE_ICON_FILE velix.icns)
+
+    # macOS 原生窗口设置(标题栏不画窗口名)：Objective-C++ 写的(开头打开了 OBJCXX 语言)，要链接 AppKit
+    target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
+    target_link_libraries(appVelixHost PRIVATE "-framework AppKit")
 elseif(WIN32)
     target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
 endif()
