@@ -221,7 +221,26 @@ git push host v0.1.0
 ## 下载网页
 
 `website/` 是介绍和下载页：一个 `index.html` 加 `assets/` 里的图标和截图，纯静态，不用编译。
-本地直接双击 `index.html` 就能看；部署时把整个 `website/` 文件夹传到服务器(nginx 等)的网站目录。
+本地直接双击 `index.html` 就能看。
+
+**自动部署到自己的服务器**：`.github/workflows/website.yml` 在 `main` 上 `website/` 有改动时，
+用 SSH + rsync 把它同步到服务器(Actions 页面「部署下载网页」→ Run workflow 也能手动部署)。第一次要设置：
+
+1. 在 Mac 上生成一对部署专用的密钥(不设密码)，把公钥加到服务器：
+   ```sh
+   ssh-keygen -t ed25519 -f ~/.ssh/velix_deploy -N "" -C velix-deploy
+   ssh-copy-id -i ~/.ssh/velix_deploy.pub 用户名@服务器地址
+   ```
+2. 服务器上建好网页目录，交给登录用户：
+   `ssh 用户名@服务器地址 "sudo mkdir -p /var/www/velix && sudo chown \$USER /var/www/velix"`
+3. 源码仓库 Settings → Secrets and variables → Actions → New repository secret，加：
+   - `DEPLOY_HOST` 服务器地址，`DEPLOY_USER` 用户名
+   - `DEPLOY_SSH_KEY`：`pbcopy < ~/.ssh/velix_deploy` 复制私钥全文粘进去
+   - `DEPLOY_KNOWN_HOSTS`：`ssh-keyscan 服务器地址 | pbcopy` 的结果(防止连到假冒的服务器)
+   - SSH 端口不是 22 就加 `DEPLOY_PORT`；目录不是 `/var/www/velix` 就加 `DEPLOY_PATH`
+4. 服务器上配一次 nginx，`root` 指向这个目录(工作流只同步文件，不改 nginx)
+
+没设置这几项时工作流跳过部署，只给一条提示。
 
 下载按钮的地址是页面打开时问 GitHub 查的：读公开发布仓库最新 Release 里的文件，按文件名结尾
 `-macOS.dmg` / `-Windows.zip` 对上，版本号、日期、文件大小也一起显示，所以发新版本不用改网页。
@@ -244,6 +263,7 @@ cd build && ctest --output-on-failure
 ```
 CMakeLists.txt
 .github/workflows/release.yml  打包发布：推 v 开头的标签，在 GitHub 上编 macOS(.dmg)和 Windows(.zip)并发布到 Releases
+.github/workflows/website.yml  部署下载网页：website/ 有改动时用 SSH + rsync 同步到自己的服务器
 website/                    介绍和下载页(纯静态)：index.html + assets/ 里的图标、截图
 src/
 ├── main.cpp                程序入口
