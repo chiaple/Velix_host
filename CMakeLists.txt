@@ -13,6 +13,10 @@ else()
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets SerialPort Svg Test)
 endif()
 
+# 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
+#   WebSockets  → WebSocket 客户端
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets)
+
 qt_standard_project_setup(REQUIRES 6.10)
 
 # 源码里有中文字符串，MSVC 默认按本地编码(GBK)读源文件会乱码，强制按 UTF-8 读
@@ -37,6 +41,10 @@ qt_add_library(velixcore STATIC
     src/comm/recording.cpp
     src/comm/replaysource.h
     src/comm/replaysource.cpp
+    src/comm/mqttcodec.h
+    src/comm/mqttcodec.cpp
+    src/comm/mqttsource.h
+    src/comm/mqttsource.cpp
     src/comm/simulatedsource.h
     src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
@@ -99,6 +107,13 @@ if(EMSCRIPTEN)
 else()
     target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
     target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::SerialPort)
+endif()
+
+# 可选模块：找到了就把对应的数据源编进来，并定义 VELIX_HAS_xxx，界面那边据此决定登不登记这种连接方式
+if(TARGET Qt6::WebSockets)
+    target_sources(velixcore PRIVATE src/comm/websocketsource.h src/comm/websocketsource.cpp)
+    target_link_libraries(velixcore PUBLIC Qt6::WebSockets)
+    target_compile_definitions(velixcore PUBLIC VELIX_HAS_WEBSOCKETS)
 endif()
 
 # ---------- 界面程序 ----------
@@ -176,6 +191,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/networkpanels.cpp
     src/ui/connection/replaypanel.h
     src/ui/connection/replaypanel.cpp
+    src/ui/connection/mqttpanel.h
+    src/ui/connection/mqttpanel.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
@@ -229,6 +246,9 @@ set_target_properties(appVelixHost PROPERTIES
 target_link_libraries(appVelixHost
     PRIVATE velixcore Qt6::Widgets Qt6::Svg
 )
+if(TARGET Qt6::WebSockets)
+    target_sources(appVelixHost PRIVATE src/ui/connection/websocketpanel.h src/ui/connection/websocketpanel.cpp)
+endif()
 
 if(EMSCRIPTEN)
     # 设置、编辑流程这些对话框用 exec() 打开：代码停在那里等用户点确定。
@@ -281,3 +301,7 @@ add_test(NAME tst_network COMMAND tst_network)
 qt_add_executable(tst_recording tests/tst_recording.cpp)
 target_link_libraries(tst_recording PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_recording COMMAND tst_recording)
+
+qt_add_executable(tst_mqtt tests/tst_mqtt.cpp)
+target_link_libraries(tst_mqtt PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_mqtt COMMAND tst_mqtt)

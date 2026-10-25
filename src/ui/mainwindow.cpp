@@ -43,10 +43,14 @@
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
+#include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
 #include "ui/connection/serialpanel.h"
 #include "ui/connection/simulatedpanel.h"
+#ifdef VELIX_HAS_WEBSOCKETS
+#include "ui/connection/websocketpanel.h"
+#endif
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
@@ -83,8 +87,13 @@ MainWindow::MainWindow(QWidget *parent)
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
-    m_panels = {new SerialPanel(this), new TcpClientPanel(this), new TcpServerPanel(this),
-                new UdpPanel(this),    new ReplayPanel(this),    new SimulatedPanel(this)};
+    m_panels = {new SerialPanel(this), new TcpClientPanel(this), new TcpServerPanel(this), new UdpPanel(this)};
+#ifdef VELIX_HAS_WEBSOCKETS
+    m_panels.append(new WebSocketPanel(this));  // 装了 Qt WebSockets 模块才有
+#endif
+    m_panels.append(new MqttPanel(this));
+    m_panels.append(new ReplayPanel(this));
+    m_panels.append(new SimulatedPanel(this));
     resize(1200, 760);
 
     setupToolBar();
