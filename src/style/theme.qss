@@ -21,23 +21,19 @@ QMainWindow {
     background: @mainWindowBg;
 }
 
-/* ---------- 工具栏 ---------- */
+/* ---------- 顶部栏 ---------- */
 
-QToolBar {
+QWidget#topBar {
     background: @toolbarBg;
-    border: none;
     border-bottom: 1px solid @border;
-    padding: 8px 12px;
-    spacing: 8px;
 }
 
-QToolBar::separator {
-    width: 1px;
+QFrame#topBarSeparator {
     background: @border;
-    margin: 4px 8px;
+    margin: 4px 0;
 }
 
-QToolBar QLabel {
+QWidget#topBar QLabel {
     color: @mutedText;
 }
 

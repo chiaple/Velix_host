@@ -26,7 +26,7 @@
 #include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
-#include <QToolBar>
+#include <QFrame>
 #include <QToolButton>
 #include <QWindow>
 
@@ -321,10 +321,18 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
 
 void MainWindow::setupToolBar()
 {
-    QToolBar *bar = addToolBar(tr("连接"));
-    bar->setMovable(false);
+    // 顶部栏用普通控件 + 横向布局(QHBoxLayout)，不用 QToolBar：QToolBar 放不下时会把后面的控件直接藏起来，
+    // 窗口一窄，「连接」「配置」「外观」就看不见了。横向布局放不下时先压缩能压缩的(中间的连接参数、长说明文字)，
+    // 按钮保持原样，压到最小以后窗口就不能再缩小
+    auto *bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("topBar"));
+    // 普通 QWidget 默认不画样式表里写的背景，要打开这个属性(QToolBar 这类控件自己会画)
+    bar->setAttribute(Qt::WA_StyledBackground);
+    auto *layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(12, 8, 12, 8);
+    layout->setSpacing(8);
     m_toolBar = bar;
-    setupTitleBar(bar);
+    setupTitleBar(layout);
 
     // 左上角：应用图标 + VELIX 字样。
     // pixmap 按屏幕像素密度取图(Retina 屏是 2 倍)，缩小后不会糊
@@ -373,19 +381,25 @@ void MainWindow::setupToolBar()
     m_recordButton->setToolTip(tr("把收到的数据原样录下来(.vxrec)，以后用连接方式里的「回放文件」重放"));
     connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
 
-    bar->addWidget(logo);
-    bar->addWidget(brand);
-    bar->addWidget(m_connectionBox);
-    bar->addWidget(m_connectionStack);
-    bar->addSeparator();
-    bar->addWidget(new QLabel(tr("协议"), bar));
-    bar->addWidget(m_protocolBox);
-    bar->addWidget(m_connectButton);
-    bar->addWidget(m_recordButton);
+    // 分隔线：一条 1 像素宽的竖线，颜色在样式表里(QFrame#topBarSeparator)
+    auto *separator = new QFrame(bar);
+    separator->setObjectName(QStringLiteral("topBarSeparator"));
+    separator->setFixedWidth(1);
 
-    // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
-    auto *spacer = new QWidget(bar);
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    layout->addWidget(logo);
+    layout->addWidget(brand);
+    layout->addWidget(m_connectionBox);
+    // 连接参数是最先被压缩的：最小宽度由当前那种连接方式的面板决定(长说明文字可以截短)
+    layout->addWidget(m_connectionStack);
+    layout->addSpacing(8);
+    layout->addWidget(separator);
+    layout->addSpacing(8);
+    layout->addWidget(new QLabel(tr("协议"), bar));
+    layout->addWidget(m_protocolBox);
+    layout->addWidget(m_connectButton);
+    layout->addWidget(m_recordButton);
+
+    // 最右边：配置、外观。中间加一段会撑开的空白(addStretch)，把它们挤到最右
     auto *appearance = new QPushButton(tr("外观"), bar);
     appearance->setToolTip(tr("白天 / 夜间模式、界面颜色"));
     connect(appearance, &QPushButton::clicked, this, [this] {
@@ -401,44 +415,48 @@ void MainWindow::setupToolBar()
     configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
     config->setMenu(configMenu);
 
-    bar->addWidget(spacer);
-    bar->addWidget(config);
-    bar->addWidget(appearance);
+    layout->addStretch();
+    layout->addWidget(config);
+    layout->addWidget(appearance);
+
+    // setMenuWidget：放在窗口最上面、占满整个宽度(本来是放菜单栏的位置)；
+    // 它的最小宽度会算进窗口的最小宽度，所以窗口缩不到让按钮放不下
+    setMenuWidget(bar);
 }
 
-void MainWindow::setupTitleBar(QToolBar *bar)
+void MainWindow::setupTitleBar(QHBoxLayout *layout)
 {
     // 只在 macOS 上做，要 Qt 6.9 以上(这两个窗口标志是 6.9 新加的)。
     // Windows 上标题栏照常显示，颜色跟着白天 / 夜间(在 Theme 里设置)；以后再做合并
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     // ExpandedClientAreaHint：窗口内容延伸到标题栏底下；NoTitleBarBackgroundHint：标题栏不画背景(透明)。
-    // 两个合起来，系统标题栏就只剩红黄绿三个按钮，浮在工具栏上
+    // 两个合起来，系统标题栏就只剩红黄绿三个按钮，浮在顶部栏上
     setWindowFlag(Qt::ExpandedClientAreaHint);
     setWindowFlag(Qt::NoTitleBarBackgroundHint);
-    // 顶层窗口默认把内容往里缩，躲开标题栏(「安全区」)；关掉它，工具栏才能顶到最上面
+    // 顶层窗口默认把内容往里缩，躲开标题栏(「安全区」)；关掉它，顶部栏才能顶到最上面
     setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
-    // 标题栏透明后，系统还会在正中画窗口名，跟工具栏上的东西叠在一起：不画它；
-    // 再让红黄绿按钮跟工具栏上下居中
+    // 标题栏透明后，系统还会在正中画窗口名，跟顶部栏上的东西叠在一起：不画它；
+    // 再让红黄绿按钮跟顶部栏上下居中
     MacWindow::adjustTitleBar(this);
 
-    // 红黄绿按钮在左上角，工具栏最左边空出这么宽给它们
+    // 红黄绿按钮在左上角，顶部栏最左边空出这么宽给它们
     constexpr int kTrafficLightsWidth = 72;
-    auto *inset = new QWidget(bar);
-    inset->setFixedWidth(kTrafficLightsWidth);
-    // 鼠标穿透：点在这段空白上等于点在工具栏上，照样能拖动窗口
-    inset->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_titleBarInset = bar->addWidget(inset);  // 工具栏里的控件要通过它的 QAction 显示 / 隐藏
+    m_titleBarInset = new QWidget(m_toolBar);
+    m_titleBarInset->setFixedWidth(kTrafficLightsWidth);
+    // 鼠标穿透：点在这段空白上等于点在顶部栏上，照样能拖动窗口
+    m_titleBarInset->setAttribute(Qt::WA_TransparentForMouseEvents);
+    layout->addWidget(m_titleBarInset);
 
-    // 标题栏没了，拖动窗口、双击放大要靠工具栏：事件先经过 MainWindow::eventFilter
-    bar->installEventFilter(this);
+    // 标题栏没了，拖动窗口、双击放大要靠顶部栏：事件先经过 MainWindow::eventFilter
+    m_toolBar->installEventFilter(this);
 #else
-    Q_UNUSED(bar);
+    Q_UNUSED(layout);
 #endif
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    // 只有点在工具栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到工具栏本身；
+    // 只有点在顶部栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到顶部栏本身；
     // 点在按钮、下拉框上的，它们自己就处理掉了，不会到这里
     if (watched == m_toolBar) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
