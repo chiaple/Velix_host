@@ -316,7 +316,7 @@ src/
 │   └── describe.*            把步骤、条件翻成中文一句话，编辑界面的卡片和运行日志共用
 ├── ui/                     界面
 │   ├── mainwindow.*          主窗口：拼装各部分，连接数据流
-│   ├── macwindow.*           macOS 专用(Objective-C++)：标题栏不画窗口名
+│   ├── macwindow.*           macOS 专用(Objective-C++)：标题栏不画窗口名、红黄绿按钮上下居中
 │   ├── workspace.*           工作台：页面、添加控件、保存恢复布局
 │   ├── timelinebar.*         工作台底部的时间轴滑块
 │   ├── sidebar.*             右侧边栏：通道 / 命令行 / 指令 / 流程 / 文件五个标签、收起展开、未读条数
