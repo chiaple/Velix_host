@@ -163,6 +163,16 @@
   }
   .chip.soon { color: var(--muted); border-style: dashed; }
 
+  /* 敬请期待：虚线边框，标题旁边一个小标签，跟已经做好的功能区分开 */
+  .card.soon { border-style: dashed; position: relative; }
+  .card.soon h3 { padding-right: 80px; }
+  .badge {
+    position: absolute; top: 20px; right: 20px;
+    font-size: 12px; font-weight: 600;
+    padding: 2px 10px; border-radius: 999px;
+    color: var(--accent); background: var(--accent-soft);
+  }
+
   /* 下载 */
   .downloads { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
   .download h3 { font-size: 20px; }
@@ -194,6 +204,7 @@
     <nav>
       <a href="#features">功能</a>
       <a href="#connections">连接方式</a>
+      <a href="#upcoming">敬请期待</a>
       <a href="#download">下载</a>
     </nav>
   </div>
@@ -278,9 +289,63 @@
       <span class="chip">SSH</span>
       <span class="chip">回放录制文件</span>
       <span class="chip">测试数据</span>
-      <span class="chip soon">蓝牙(开发中)</span>
-      <span class="chip soon">CAN(开发中)</span>
-      <span class="chip soon">Modbus(开发中)</span>
+      <span class="chip soon">蓝牙 BLE(敬请期待)</span>
+      <span class="chip soon">CAN(敬请期待)</span>
+      <span class="chip soon">Modbus(敬请期待)</span>
+      <span class="chip soon">USB HID(敬请期待)</span>
+      <span class="chip soon">J-Link RTT(敬请期待)</span>
+    </div>
+  </section>
+
+  <section id="upcoming">
+    <h2>敬请期待</h2>
+    <p class="lead">正在路上的功能。做好一个，就从这里挪到上面。</p>
+    <div class="grid">
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>控件插件 SDK</h3>
+        <p>公开插件接口和示例，任何人都能用 C++ 开发自己的工作台控件，编译成插件放进来就能用，也可以开源分享给大家。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>蓝牙 BLE</h3>
+        <p>扫描、连接低功耗蓝牙设备，订阅特征值收数据、写特征值发命令，不插线也能调试。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>CAN 总线</h3>
+        <p>接 USB-CAN 适配器收发报文，按 CANopen / J1939 把报文翻译成看得懂的信号。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>Modbus</h3>
+        <p>作为 Modbus RTU / TCP 主站，定时读写寄存器，读到的值直接画成波形。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>USB HID</h3>
+        <p>免驱动的 USB HID 设备直接收发报告，不用虚拟串口。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>J-Link RTT 和读内存</h3>
+        <p>通过调试器实时读单片机里的变量：J-Link RTT 收日志，配合 ELF 符号表按变量名直接看。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>3D 姿态视图</h3>
+        <p>用收到的角度数据驱动 2D 截面和 3D 模型，转子、云台、飞控的姿态一眼看清。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>Linux 版</h3>
+        <p>打包成 AppImage，下载后直接运行，常见发行版都能用。</p>
+      </div>
+      <div class="card soon">
+        <span class="badge">敬请期待</span>
+        <h3>手机版</h3>
+        <p>先做安卓：通过网络或蓝牙连设备，看波形、发指令的精简版。</p>
+      </div>
     </div>
   </section>
 
