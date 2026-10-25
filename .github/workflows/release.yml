@@ -125,8 +125,15 @@ jobs:
         run: |
           ctest --test-dir build --output-on-failure
           if ($LASTEXITCODE -ne 0) {
-            # 有测试没过：把没过的再跑一遍，-V 打出完整输出(哪个用例、哪一行)，方便看原因
-            ctest --test-dir build --rerun-failed -V
+            # 有测试没过，ctest 却没打出任何输出：直接运行没过的测试程序，让 QTest 把结果写进文件(-o 文件,txt)再打印，
+            # 同时打印退出码(-1073741515 表示缺 DLL，程序根本没启动)
+            $failed = Get-Content build/Testing/Temporary/LastTestsFailed.log | ForEach-Object { ($_ -split ':')[1] }
+            foreach ($t in $failed) {
+              Write-Host "==================== $t ===================="
+              & "build/$t.exe" -o "build/$t.txt,txt"
+              Write-Host "退出码: $LASTEXITCODE"
+              if (Test-Path "build/$t.txt") { Get-Content "build/$t.txt" } else { Write-Host "(没有生成结果文件)" }
+            }
             exit 1
           }
 
