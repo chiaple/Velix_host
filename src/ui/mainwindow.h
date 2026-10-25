@@ -50,6 +50,10 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
 
+protected:
+    // 设了背景图时，在所有东西最底下画背景图，再盖一层窗口背景色(「图片暗化」)
+    void paintEvent(QPaintEvent *event) override;
+
 private:
     void setupToolBar();
     void setupCentralArea();
@@ -91,6 +95,11 @@ private:
 
     // 数据通路
     SerialSource *m_serial = nullptr;
+
+    // 缩放好的背景图：窗口大小或图片变了才重新缩放(缩放大图很慢，不能每次重画都做)
+    QPixmap m_scaledBackground;
+    QSize m_scaledFor;
+    qint64 m_scaledKey = 0;
     SimulatedSource *m_simulated = nullptr;
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;

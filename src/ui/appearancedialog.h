@@ -6,6 +6,9 @@
 #include "ui/theme.h"
 
 class QButtonGroup;
+class QLabel;
+class QPushButton;
+class QSlider;
 class QTabBar;
 class QToolButton;
 class QVBoxLayout;
@@ -13,6 +16,7 @@ class QVBoxLayout;
 // 外观设置(工具栏右边的「外观」)：
 //   - 模式：夜间、白天、跟随系统(macOS 切换外观时自动跟着变)
 //   - 配色：夜间、白天两套各自改，colors.json 里登记的每个颜色都能改；改过的颜色旁边有 ↺ 可以单独恢复默认
+//   - 背景图：铺满整个窗口，面板、控件变半透明透出图片；可调图片暗化和卡片不透明度
 //   - 改的时候当场预览：编辑哪一套就先显示哪一套。点「确定」保存，点「取消」退回打开前的样子
 class AppearanceDialog : public QDialog
 {
@@ -33,6 +37,8 @@ private:
     void resetAll();
     void refreshRows();  // 色块和 ↺ 按钮跟着现在的值走
     void preview();      // 把正在编辑的这一套先套上看效果(不保存)
+    void chooseImage();
+    void refreshBackground();  // 背景图那几行跟着现在的设置走
 
     Theme::Settings m_original;  // 打开时的设置，取消时退回去
     Theme::Settings m_edited;
@@ -45,4 +51,11 @@ private:
         QToolButton *reset;   // ↺，改过才显示
     };
     QHash<QString, Row> m_rows;
+
+    QLabel *m_imageName;
+    QPushButton *m_clearImage;
+    QSlider *m_dim;
+    QSlider *m_opacity;
+    QLabel *m_dimValue;
+    QLabel *m_opacityValue;
 };

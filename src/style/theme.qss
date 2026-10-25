@@ -16,8 +16,9 @@ QWidget {
     color: @text;
 }
 
+/* 主窗口背景：设了背景图时是透明的，图片由 MainWindow 自己画 */
 QMainWindow {
-    background: @windowBg;
+    background: @mainWindowBg;
 }
 
 /* ---------- 工具栏 ---------- */
@@ -270,8 +271,9 @@ QComboBox::down-arrow {
     height: 6px;
 }
 
+/* 下拉列表、右键菜单是单独的弹出窗口，底色不能半透明(会透出黑底)，用 @popupBg：跟面板同色但总是不透明 */
 QComboBox QAbstractItemView {
-    background: @surfaceBg;
+    background: @popupBg;
     border: 1px solid @border;
     selection-background-color: @accent;
     outline: none;
@@ -421,7 +423,7 @@ QToolButton#closeButton:hover {
 
 /* 菜单是单独的弹出窗口，圆角会在四角露出黑底，所以用直角 */
 QMenu {
-    background: @surfaceBg;
+    background: @popupBg;
     border: 1px solid @border;
     padding: 4px;
 }

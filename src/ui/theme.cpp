@@ -1,12 +1,16 @@
 #include "ui/theme.h"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
@@ -22,6 +26,15 @@ const QString kSettingsKey = QStringLiteral("appearance");
 QApplication *g_app = nullptr;
 Settings g_settings;
 QHash<QString, QColor> g_current;  // 现在这套配色里每个颜色的最终值(默认值 + 用户改过的)
+QString g_backgroundPath;          // 背景图是从哪读的，路径没变就不重读
+
+// 背景图，读一次存着。QPixmap 必须在 QApplication 建好之后才能创建，
+// 不能写成全局变量(全局变量在 main 之前就构造了，程序一启动就崩)，所以放在函数里，第一次用到时才创建
+QPixmap &background()
+{
+    static QPixmap pixmap;
+    return pixmap;
+}
 
 QString modeName(Mode mode)
 {
@@ -81,6 +94,30 @@ void rebuild()
     g_current.clear();
     for (const ColorInfo &info : colorInfos())
         g_current.insert(info.key, overrides.value(info.key, dark ? info.dark : info.light));
+
+    // 背景图：路径变了才重新读
+    if (g_backgroundPath != g_settings.backgroundImage) {
+        g_backgroundPath = g_settings.backgroundImage;
+        background() = g_backgroundPath.isEmpty() ? QPixmap() : QPixmap(g_backgroundPath);
+    }
+
+    // 两个不让用户直接改、跟着别的颜色算出来的：
+    //   popupBg：右键菜单、下拉列表的底色，跟面板一样但总是不透明(弹出窗口半透明会透出黑底)
+    //   mainWindowBg：主窗口底色，有背景图时透明，图由 MainWindow 自己画
+    QColor popup = g_current.value(QStringLiteral("surfaceBg"));
+    popup.setAlpha(255);
+    g_current.insert(QStringLiteral("popupBg"), popup);
+    g_current.insert(QStringLiteral("mainWindowBg"),
+                     background().isNull() ? g_current.value(QStringLiteral("windowBg")) : QColor(Qt::transparent));
+
+    // 有背景图时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图
+    if (!background().isNull()) {
+        const double opacity = qBound(30, g_settings.cardOpacity, 100) / 100.0;
+        for (const char *key : {"surfaceBg", "tileBg", "plotBg", "inputBg"}) {
+            QColor &color = g_current[QString::fromLatin1(key)];
+            color.setAlphaF(color.alphaF() * opacity);
+        }
+    }
 
     if (!g_app)
         return;
@@ -156,7 +193,10 @@ const QList<ColorInfo> &colorInfos()
 
 QJsonObject Settings::toJson() const
 {
-    return {{"mode", modeName(mode)}, {"dark", colorsToJson(dark)}, {"light", colorsToJson(light)}};
+    return {{"mode", modeName(mode)},
+            {"dark", colorsToJson(dark)},
+            {"light", colorsToJson(light)},
+            {"background", QJsonObject{{"image", backgroundImage}, {"dim", imageDim}, {"cardOpacity", cardOpacity}}}};
 }
 
 Settings Settings::fromJson(const QJsonObject &json)
@@ -169,6 +209,10 @@ Settings Settings::fromJson(const QJsonObject &json)
         settings.mode = Mode::System;
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
+    const QJsonObject background = json.value("background").toObject();
+    settings.backgroundImage = background.value("image").toString();
+    settings.imageDim = qBound(0, background.value("dim").toInt(settings.imageDim), 90);
+    settings.cardOpacity = qBound(30, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
     return settings;
 }
 
@@ -214,6 +258,33 @@ bool isDark()
 #else
     return true;
 #endif
+}
+
+const QPixmap &backgroundImage()
+{
+    return background();
+}
+
+QString importBackgroundImage(const QString &sourcePath)
+{
+    // 存到 macOS 的 ~/Library/Application Support/Velix/VelixHost/ 下面，名字固定叫 background.扩展名
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!QDir().mkpath(dir))
+        return {};
+    // 每次换图都用新名字(带时间)：名字不变的话 rebuild 会以为图没换，不重新读
+    const QString target = QStringLiteral("%1/background-%2.%3")
+                               .arg(dir)
+                               .arg(QDateTime::currentMSecsSinceEpoch())
+                               .arg(QFileInfo(sourcePath).suffix().toLower());
+    if (QPixmap(sourcePath).isNull() || !QFile::copy(sourcePath, target))
+        return {};
+    // 旧的背景图删掉，免得越攒越多
+    for (const QFileInfo &old : QDir(dir).entryInfoList({QStringLiteral("background-*")}, QDir::Files)) {
+        if (old.absoluteFilePath() != QFileInfo(target).absoluteFilePath()
+            && old.absoluteFilePath() != QFileInfo(g_settings.backgroundImage).absoluteFilePath())
+            QFile::remove(old.absoluteFilePath());
+    }
+    return target;
 }
 
 QColor color(const QString &key)

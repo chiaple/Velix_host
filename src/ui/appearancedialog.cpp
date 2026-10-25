@@ -3,6 +3,7 @@
 #include <QButtonGroup>
 #include <QColorDialog>
 #include <QDialogButtonBox>
+#include <QFileDialog>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -11,6 +12,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSlider>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -58,9 +60,15 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_edited(m_original)
     , m_modeGroup(new QButtonGroup(this))
     , m_paletteTabs(new QTabBar(this))
+    , m_imageName(new QLabel(this))
+    , m_clearImage(new QPushButton(tr("不用背景图"), this))
+    , m_dim(new QSlider(Qt::Horizontal, this))
+    , m_opacity(new QSlider(Qt::Horizontal, this))
+    , m_dimValue(new QLabel(this))
+    , m_opacityValue(new QLabel(this))
 {
     setWindowTitle(tr("外观"));
-    resize(560, 720);
+    resize(560, 820);
 
     // ---- 模式：三个按钮只能按下一个。QButtonGroup 管"互斥"，像单选框一样 ----
     auto *modeRow = new QHBoxLayout;
@@ -78,6 +86,46 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
         modeRow->addWidget(button);
     }
     modeRow->addStretch();
+
+    // ---- 背景图：白天、夜间共用一张 ----
+    auto *backgroundBox = new QGroupBox(tr("背景图"), this);
+    auto *chooseImage = new QPushButton(tr("选择图片…"), backgroundBox);
+    m_imageName->setProperty("role", "note");
+    // QSlider：滑条，拖动时发 valueChanged，像单片机里读一个电位器
+    m_dim->setRange(0, 90);
+    m_dim->setValue(m_edited.imageDim);
+    m_opacity->setRange(30, 100);
+    m_opacity->setValue(m_edited.cardOpacity);
+    auto *imageRow = new QHBoxLayout;
+    imageRow->addWidget(chooseImage);
+    imageRow->addWidget(m_clearImage);
+    imageRow->addWidget(m_imageName, 1);
+    auto *backgroundGrid = new QGridLayout(backgroundBox);
+    backgroundGrid->addLayout(imageRow, 0, 0, 1, 3);
+    backgroundGrid->addWidget(new QLabel(tr("图片暗化"), backgroundBox), 1, 0);
+    backgroundGrid->addWidget(m_dim, 1, 1);
+    backgroundGrid->addWidget(m_dimValue, 1, 2);
+    backgroundGrid->addWidget(new QLabel(tr("卡片不透明度"), backgroundBox), 2, 0);
+    backgroundGrid->addWidget(m_opacity, 2, 1);
+    backgroundGrid->addWidget(m_opacityValue, 2, 2);
+    backgroundGrid->setColumnStretch(1, 1);
+
+    connect(chooseImage, &QPushButton::clicked, this, &AppearanceDialog::chooseImage);
+    connect(m_clearImage, &QPushButton::clicked, this, [this] {
+        m_edited.backgroundImage.clear();
+        refreshBackground();
+        preview();
+    });
+    connect(m_dim, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.imageDim = value;
+        refreshBackground();
+        preview();
+    });
+    connect(m_opacity, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.cardOpacity = value;
+        refreshBackground();
+        preview();
+    });
 
     // ---- 编辑哪一套配色 ----
     m_paletteTabs->addTab(tr("夜间配色"));
@@ -146,7 +194,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(modeRow);
-    layout->addSpacing(8);
+    layout->addWidget(backgroundBox);
+    layout->addSpacing(4);
     layout->addWidget(m_paletteTabs);
     layout->addWidget(note);
     layout->addWidget(scroll, 1);
@@ -168,6 +217,35 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
 
     refreshRows();
+    refreshBackground();
+}
+
+void AppearanceDialog::chooseImage()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("选择背景图"), QString(),
+                                                      tr("图片 (*.png *.jpg *.jpeg *.bmp *.webp)"));
+    if (path.isEmpty())
+        return;
+    const QString imported = Theme::importBackgroundImage(path);
+    if (imported.isEmpty()) {
+        m_imageName->setText(tr("这张图读不出来，换一张试试"));
+        return;
+    }
+    m_edited.backgroundImage = imported;
+    refreshBackground();
+    preview();
+}
+
+void AppearanceDialog::refreshBackground()
+{
+    const bool hasImage = !m_edited.backgroundImage.isEmpty();
+    m_imageName->setText(hasImage ? tr("已设置背景图") : tr("没有背景图"));
+    m_clearImage->setEnabled(hasImage);
+    // 没有背景图时这两个滑条不起作用，灰掉
+    m_dim->setEnabled(hasImage);
+    m_opacity->setEnabled(hasImage);
+    m_dimValue->setText(QStringLiteral("%1%").arg(m_edited.imageDim));
+    m_opacityValue->setText(QStringLiteral("%1%").arg(m_edited.cardOpacity));
 }
 
 void AppearanceDialog::accept()

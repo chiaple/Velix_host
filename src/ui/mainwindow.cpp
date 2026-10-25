@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSerialPortInfo>
@@ -95,12 +96,42 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     connectDataFlow();
 
+    // 外观变了(换了背景图、调了暗化)：重画一遍窗口底层
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
+
     refreshPorts();
     restoreState();
     updateConnectionState();
 
     // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveState);
+}
+
+void MainWindow::paintEvent(QPaintEvent *event)
+{
+    const QPixmap &image = Theme::backgroundImage();
+    if (image.isNull()) {
+        QMainWindow::paintEvent(event);  // 没设背景图：照常，底色由样式表画
+        return;
+    }
+
+    // 按"铺满"缩放：图片等比放大到盖住整个窗口，多出来的部分裁掉(跟桌面壁纸的"填充"一样)
+    if (m_scaledFor != size() || m_scaledKey != image.cacheKey()) {
+        m_scaledBackground = image.scaled(size() * devicePixelRatioF(), Qt::KeepAspectRatioByExpanding,
+                                          Qt::SmoothTransformation);
+        m_scaledBackground.setDevicePixelRatio(devicePixelRatioF());
+        m_scaledFor = size();
+        m_scaledKey = image.cacheKey();
+    }
+
+    QPainter painter(this);
+    const QSizeF shown = m_scaledBackground.deviceIndependentSize();
+    painter.drawPixmap(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), m_scaledBackground);
+
+    // 暗化：盖一层窗口背景色。夜间是深色，图变暗；白天是浅色，图变淡。都是为了让上面的字看得清
+    QColor veil = Theme::color(QStringLiteral("windowBg"));
+    veil.setAlphaF(qBound(0, Theme::settings().imageDim, 90) / 100.0);
+    painter.fillRect(rect(), veil);
 }
 
 void MainWindow::setupToolBar()

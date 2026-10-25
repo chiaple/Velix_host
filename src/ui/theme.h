@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QPixmap>
 #include <QString>
 
 class QApplication;
@@ -41,6 +42,11 @@ struct Settings
     QHash<QString, QColor> dark;   // 夜间改过的颜色(没改的不在里面，用默认值)
     QHash<QString, QColor> light;  // 白天改过的颜色
 
+    // 背景图(夜间、白天共用)。路径是复制到程序数据目录里的那一份，原图删了也不影响
+    QString backgroundImage;  // 空 = 不用背景图
+    int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
+    int cardOpacity = 85;     // 面板、控件、波形图的不透明度(30 ~ 100%)：越小越透出背景图
+
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);
 };
@@ -53,6 +59,10 @@ Settings settings();
 void setSettings(const Settings &settings, bool save = true);
 
 bool isDark();  // 现在用的是不是夜间配色(跟随系统时看系统)
+// 现在用的背景图(没设或者读不出来是空的)。主窗口自己把它画在最底下
+const QPixmap &backgroundImage();
+// 把用户选的图片复制到程序数据目录，返回复制后的路径(失败返回空)。以后原图挪走、删掉也不影响
+QString importBackgroundImage(const QString &sourcePath);
 // 现在这套配色里某个颜色：用户改过用改过的，没改用默认值。名字写错会得到品红色，一眼看得出来
 QColor color(const QString &key);
 
