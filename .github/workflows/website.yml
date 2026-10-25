@@ -68,7 +68,8 @@ jobs:
           SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
           # 先建好目标目录(第一次部署时可能还没有)
           $SSH "$USER@$HOST" "mkdir -p '$TARGET'"
-          rsync -az --delete --chmod=D755,F644 -e "$SSH" website/ "$USER@$HOST:$TARGET/"
+          # --exclude：1Panel 建网站时生成的 404.html(页面不存在时显示)website/ 里没有，不让 --delete 删掉它
+          rsync -az --delete --exclude=/404.html --chmod=D755,F644 -e "$SSH" website/ "$USER@$HOST:$TARGET/"
           echo "已部署到 $HOST:$TARGET"
 
       - name: 删掉密钥
