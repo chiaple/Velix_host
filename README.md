@@ -197,6 +197,22 @@ Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际
 从 CLion 直接运行如果提示找不到 `Qt6Core.dll`，在运行配置的环境变量里把 `C:\Qt\6.12.0\mingw_64\bin` 加到 `PATH`
 (Qt Creator 会自动处理，不用管)。
 
+## 打包发布
+
+推一个 `v` 开头的标签，GitHub Actions 就在 Mac 和 Windows 机器上各编译、跑单元测试、打包，发布到仓库的 Releases 页面：
+
+```sh
+git tag v0.1.0
+git push host v0.1.0
+```
+
+- macOS：`Velix-0.1.0-macOS.dmg`(macdeployqt 打包，本地签名；第一次打开要右键 →「打开」)
+- Windows：`Velix-0.1.0-Windows.zip`(windeployqt 打包，解压后双击 Velix.exe)
+- 只想试打包不发布：GitHub 网页 → Actions →「打包发布」→ Run workflow，安装包在那次运行的 Artifacts 里
+
+本机手动打包(macOS，Release 编译之后)：
+`~/Qt/6.12.0/macos/bin/macdeployqt <构建目录>/Velix.app -libpath=$HOME/Qt/6.12.0/macos/lib -codesign=- -dmg`
+
 ## 测试
 
 协议解析、数据中心、频谱计算、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
@@ -211,6 +227,7 @@ cd build && ctest --output-on-failure
 
 ```
 CMakeLists.txt
+.github/workflows/release.yml  打包发布：推 v 开头的标签，在 GitHub 上编 macOS(.dmg)和 Windows(.zip)并发布到 Releases
 src/
 ├── main.cpp                程序入口
 ├── comm/                   通信和协议解析(不含界面代码)
