@@ -218,6 +218,17 @@ git push host v0.1.0
 再生成一个只能写它的令牌(Settings → Developer settings → Fine-grained tokens，仓库只选它，权限 Contents 读写)，
 填到源码仓库 Settings → Secrets and variables → Actions 的 `RELEASES_TOKEN`。没填就跳过这一步。
 
+## 下载网页
+
+`website/` 是介绍和下载页：一个 `index.html` 加 `assets/` 里的图标和截图，纯静态，不用编译。
+本地直接双击 `index.html` 就能看；部署时把整个 `website/` 文件夹传到服务器(nginx 等)的网站目录。
+
+下载按钮的地址是页面打开时问 GitHub 查的：读公开发布仓库最新 Release 里的文件，按文件名结尾
+`-macOS.dmg` / `-Windows.zip` 对上，版本号、日期、文件大小也一起显示，所以发新版本不用改网页。
+发布仓库在 `index.html` 最下面的 `FALLBACK_REPO` 里改；查不到时(没网、还没发过版本)按钮跳到那个仓库的 Releases 页面。
+截图是用「测试数据」跑出来的，界面变了可以重新截一张换掉 `assets/screenshot-dark.png` / `screenshot-light.png`
+(访问者的系统是白天模式就显示白天那张)。
+
 ## 测试
 
 协议解析、数据中心、频谱计算、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
@@ -233,6 +244,7 @@ cd build && ctest --output-on-failure
 ```
 CMakeLists.txt
 .github/workflows/release.yml  打包发布：推 v 开头的标签，在 GitHub 上编 macOS(.dmg)和 Windows(.zip)并发布到 Releases
+website/                    介绍和下载页(纯静态)：index.html + assets/ 里的图标、截图
 src/
 ├── main.cpp                程序入口
 ├── comm/                   通信和协议解析(不含界面代码)

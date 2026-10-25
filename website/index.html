@@ -1,0 +1,424 @@
+<!doctype html>
+<!--
+  Velix 的介绍和下载页。纯静态：一个 HTML + assets/ 里的图标和截图，放到任何静态网站(GitHub Pages)都能用。
+
+  下载按钮的地址由页面打开时现查：问 GitHub「发布仓库的最新 Release 里有哪些文件」，
+  按文件名结尾(-macOS.dmg / -Windows.zip)找到对应的安装包。所以发新版本不用改这个页面。
+
+  发布仓库是哪个：
+    - 页面放在 GitHub Pages 上(地址是 <用户名>.github.io/<仓库名>/)时，自动用这个仓库
+    - 别的地方(本地直接打开、自己的域名)用下面 FALLBACK_REPO 写的
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Velix 上位机</title>
+<meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程。支持 macOS 和 Windows。">
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<style>
+  /* 配色跟上位机一样(src/style/colors.json)：深灰底、圆角卡片、蓝色强调；跟着系统的白天 / 夜间切换 */
+  :root {
+    --bg: #17181b;
+    --surface: #1f2125;
+    --card: #1b1c20;
+    --border: #2a2d32;
+    --text: #e6e8eb;
+    --muted: #8a9099;
+    --accent: #3b82f6;
+    --accent-hover: #4b8ef7;
+    --accent-soft: #26354f;
+    --on-accent: #ffffff;
+    --success: #30a46c;
+    --button: #26292e;
+    --button-hover: #2e3238;
+    --button-border: #33373d;
+    --code: #111214;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #eef0f3;
+      --surface: #ffffff;
+      --card: #ffffff;
+      --border: #e1e4e9;
+      --text: #1f2328;
+      --muted: #5f6773;
+      --accent: #2563eb;
+      --accent-hover: #3b82f6;
+      --accent-soft: #dbe6fe;
+      --success: #16a34a;
+      --button: #f2f4f7;
+      --button-hover: #e8ebf0;
+      --button-border: #d3d8df;
+      --code: #f7f8fa;
+      color-scheme: light;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: .88em;
+    background: var(--code);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1px 6px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+  /* 顶栏 */
+  header {
+    position: sticky; top: 0; z-index: 10;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  header .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; letter-spacing: .18em; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 30px; height: 30px; }
+  nav { margin-left: auto; display: flex; gap: 22px; font-size: 15px; }
+  nav a { color: var(--muted); }
+  nav a:hover { color: var(--text); text-decoration: none; }
+
+  /* 按钮 */
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 12px 22px;
+    border-radius: 10px;
+    border: 1px solid var(--button-border);
+    background: var(--button);
+    color: var(--text);
+    font-size: 16px; font-weight: 600;
+    transition: background .15s, border-color .15s, transform .15s;
+  }
+  .btn:hover { background: var(--button-hover); text-decoration: none; transform: translateY(-1px); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .btn svg { width: 20px; height: 20px; flex: none; }
+  .btn small { font-weight: 400; opacity: .8; font-size: 13px; }
+
+  /* 首屏 */
+  .hero { text-align: center; padding: 72px 0 40px; }
+  .hero .logo { width: 112px; height: 112px; }
+  /* 图标是黑色线稿、透明底(按要求不加底色)，夜间深色背景上看不清：只沿着线条加一圈淡白色外发光，透明效果不变 */
+  .brand img, .hero .logo { filter: drop-shadow(0 0 1px rgba(255, 255, 255, .55)) drop-shadow(0 0 10px rgba(255, 255, 255, .18)); }
+  @media (prefers-color-scheme: light) {
+    .brand img, .hero .logo { filter: none; }
+  }
+  .hero h1 { font-size: clamp(36px, 6vw, 56px); margin: 12px 0 8px; letter-spacing: .12em; }
+  .hero .tagline { font-size: clamp(17px, 2.4vw, 21px); color: var(--muted); margin: 0 auto 32px; max-width: 680px; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+  .meta { margin-top: 16px; color: var(--muted); font-size: 14px; min-height: 1.6em; }
+
+  .shot {
+    margin: 48px auto 0;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    overflow: hidden;
+    box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .55);
+    background: var(--card);
+  }
+  .shot img { display: block; width: 100%; height: auto; }
+
+  /* 分节 */
+  section { padding: 72px 0 0; }
+  section h2 { font-size: 30px; margin: 0 0 8px; text-align: center; }
+  section .lead { color: var(--muted); text-align: center; margin: 0 auto 36px; max-width: 640px; }
+
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px 22px 18px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .card .icon {
+    width: 34px; height: 34px; border-radius: 9px;
+    display: inline-grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent);
+    flex: none;
+  }
+  .card .icon svg { width: 19px; height: 19px; }
+
+  .chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  .chip {
+    padding: 8px 16px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--border);
+    font-size: 15px;
+  }
+  .chip.soon { color: var(--muted); border-style: dashed; }
+
+  /* 下载 */
+  .downloads { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .download h3 { font-size: 20px; }
+  .download .req { margin: 4px 0 18px; }
+  .download .file { margin-top: 12px; font-size: 13px; color: var(--muted); word-break: break-all; }
+  .download.current { border-color: var(--accent); }
+  .tips { margin-top: 16px; }
+  .tips h3 { font-size: 16px; }
+  .tips ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
+  .tips li + li { margin-top: 6px; }
+
+  footer { margin-top: 88px; padding: 28px 0 40px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; }
+
+  @media (max-width: 640px) {
+    nav { display: none; }
+    .hero { padding-top: 48px; }
+    .btn { width: 100%; justify-content: center; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="">VELIX</a>
+    <nav>
+      <a href="#features">功能</a>
+      <a href="#connections">连接方式</a>
+      <a href="#download">下载</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="hero">
+    <img class="logo" src="assets/icon.png" alt="Velix 图标">
+    <h1>VELIX</h1>
+    <p class="tagline">通用的嵌入式调试上位机。接上设备，看实时波形和频谱，收发命令，把调试台拼成你想要的样子。</p>
+    <div class="actions" id="hero-actions">
+      <a class="btn primary" id="hero-download" href="#download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+        <span id="hero-download-text">免费下载</span>
+      </a>
+      <a class="btn" href="#features">看看能做什么</a>
+    </div>
+    <div class="meta" id="hero-meta">macOS · Windows</div>
+
+    <div class="shot">
+      <picture>
+        <source srcset="assets/screenshot-light.png" media="(prefers-color-scheme: light)">
+        <img src="assets/screenshot-dark.png" width="1440" height="860" alt="Velix 主界面：实时波形、频谱、仪表、命令行">
+      </picture>
+    </div>
+  </div>
+
+  <section id="features">
+    <h2>功能</h2>
+    <p class="lead">从看波形到批量烧录，调板子常做的事放在一个窗口里。</p>
+    <div class="grid">
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-8 4 16 3-8h5"/></svg></span>实时波形</h3>
+        <p>每秒上千帧也流畅。滚轮缩放、拖动平移、暂停后往回翻看，每个波形图自己选显示哪些通道。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-4"/></svg></span>频谱分析</h3>
+        <p>波形图一键打开频域，自动测采样率，标出最高的峰，鼠标指到哪里就读出那里的频率和幅值，查谐波、找噪声很方便。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg></span>自由拼装的调试台</h3>
+        <p>波形、仪表、数值、按钮、命令行，按需添加，拖动摆放、拉伸大小，分成多个页面，关掉再开还是原样。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14"/></svg></span>协议自动识别</h3>
+        <p>JustFloat、FireWater 波形帧和普通文字混在一起发也能自动分开；设备发一行描述就能给通道起名、加单位。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l12 8-12 8z"/></svg></span>自动化流程</h3>
+        <p>发命令、等回复(超时自动重试)、判断分支、调用子流程、传文件，点几下拼成一个流程；还能设触发规则，收到某句话就自动执行。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6m0 0-3 3m3-3 3 3"/></svg></span>固件传输</h3>
+        <p>XMODEM、XMODEM-1K、YMODEM 和原样发送，带进度和 CRC 校验，对接常见的 Bootloader。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></span>录制和回放</h3>
+        <p>把收到的数据连同时间录下来，之后按原来的节奏重放，不接板子也能复现现场、反复分析。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2-2.4-2H16a2 2 0 0 1-1.6-3.2l.4-.5C16 4.6 14.5 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/></svg></span>外观随你改</h3>
+        <p>白天、夜间、跟随系统；两套配色每个颜色都能改，还能用自己的图片做背景。</p>
+      </div>
+      <div class="card">
+        <h3><span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14v7m0 0 3-3m-3 3-3-3"/></svg></span>指令和配置导出</h3>
+        <p>常用命令存成按钮一点就发；调试台、指令、流程、外观可以打包成一个文件，带到别的电脑或分给同事。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="connections">
+    <h2>连接方式</h2>
+    <p class="lead">工具栏选一种连接方式就能用，波形、命令行、流程对所有连接方式都一样。</p>
+    <div class="chips">
+      <span class="chip">串口</span>
+      <span class="chip">TCP 客户端</span>
+      <span class="chip">TCP 服务器</span>
+      <span class="chip">UDP</span>
+      <span class="chip">WebSocket</span>
+      <span class="chip">MQTT</span>
+      <span class="chip">SSH</span>
+      <span class="chip">回放录制文件</span>
+      <span class="chip">测试数据</span>
+      <span class="chip soon">蓝牙(开发中)</span>
+      <span class="chip soon">CAN(开发中)</span>
+      <span class="chip soon">Modbus(开发中)</span>
+    </div>
+  </section>
+
+  <section id="download">
+    <h2>下载</h2>
+    <p class="lead" id="download-lead">免费使用，下载后直接打开，不需要安装 Qt 或其他环境。</p>
+    <div class="downloads">
+      <div class="card download" data-os="mac">
+        <h3>
+          <span class="icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.3 3-2.5 1-1.4 1.4-2.8 1.4-2.8s-2.4-1-2.4-4.2zM13.9 4.9c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1.1 3 1.1.1 2.3-.6 3-1.4z"/></svg></span>
+          macOS
+        </h3>
+        <p class="req">macOS 14 或更新，Apple 芯片(M1 / M2 / M3 / M4)</p>
+        <a class="btn primary" data-asset="-macOS.dmg" href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+          下载 .dmg
+        </a>
+        <div class="file" data-file="-macOS.dmg"></div>
+      </div>
+
+      <div class="card download" data-os="win">
+        <h3>
+          <span class="icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zm0-15.4v7.2h10V3z"/></svg></span>
+          Windows
+        </h3>
+        <p class="req">Windows 10 / 11，64 位</p>
+        <a class="btn primary" data-asset="-Windows.zip" href="#">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+          下载 .zip
+        </a>
+        <div class="file" data-file="-Windows.zip"></div>
+      </div>
+    </div>
+
+    <div class="grid tips">
+      <div class="card">
+        <h3>macOS 第一次打开</h3>
+        <ol>
+          <li>打开 .dmg，把 Velix 拖进「应用程序」。</li>
+          <li>第一次打开如果提示「无法验证开发者」：到「系统设置 → 隐私与安全性」，在下面点「仍要打开」。</li>
+          <li>如果提示「已损坏」：在「终端」里运行 <code>xattr -dr com.apple.quarantine /Applications/Velix.app</code> 后再打开。</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>Windows 第一次打开</h3>
+        <ol>
+          <li>把 .zip 解压到任意文件夹(不要直接在压缩包里双击运行)。</li>
+          <li>双击文件夹里的 <code>Velix.exe</code>。</li>
+          <li>如果弹出「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3>没有板子？</h3>
+        <ol>
+          <li>连接方式选「测试数据」，点「连接」。</li>
+          <li>会生成 7 路演示波形和文字，所有功能都能先试一遍。</li>
+          <li>发 <code>f</code> 还能模拟 Bootloader，试试传固件。</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Velix 上位机 · 用 Qt 6 和 C++ 编写</span>
+    <a id="all-releases" href="#">所有版本和更新记录</a>
+  </div>
+</footer>
+
+<script>
+  // 发布仓库：页面在 GitHub Pages(<用户名>.github.io/<仓库名>/)上时自动推出来，否则用这个
+  const FALLBACK_REPO = 'chiaple/Velix-releases';
+
+  function releaseRepo() {
+    const host = location.hostname;
+    const first = location.pathname.split('/').filter(Boolean)[0];
+    if (host.endsWith('.github.io') && first)
+      return host.replace('.github.io', '') + '/' + first;
+    return FALLBACK_REPO;
+  }
+
+  const repo = releaseRepo();
+  const releasesPage = `https://github.com/${repo}/releases`;
+  const latestPage = `${releasesPage}/latest`;
+
+  function formatSize(bytes) {
+    return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  }
+
+  function formatDate(iso) {
+    const d = new Date(iso);
+    return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }
+
+  // 猜访问者用的系统，把对应的下载卡片标出来，首屏按钮直接下载这个系统的版本
+  function detectOs() {
+    const ua = navigator.userAgent;
+    if (/Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)) return 'mac';
+    if (/Windows/i.test(ua)) return 'win';
+    return null;
+  }
+
+  const os = detectOs();
+  if (os) document.querySelector(`.download[data-os="${os}"]`).classList.add('current');
+
+  // 先把链接都指向 Releases 页面：查询失败(没网、GitHub 限流)时点了也能下
+  document.querySelectorAll('[data-asset]').forEach(a => a.href = latestPage);
+  document.getElementById('all-releases').href = releasesPage;
+
+  fetch(`https://api.github.com/repos/${repo}/releases/latest`)
+    .then(r => r.ok ? r.json() : Promise.reject(r.status))
+    .then(release => {
+      const version = release.tag_name;
+      document.getElementById('hero-meta').textContent =
+        `最新版本 ${version} · ${formatDate(release.published_at)} · macOS · Windows`;
+      document.getElementById('download-lead').textContent =
+        `最新版本 ${version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
+
+      document.querySelectorAll('[data-asset]').forEach(a => {
+        const suffix = a.dataset.asset;
+        const asset = release.assets.find(x => x.name.endsWith(suffix));
+        if (!asset) return;
+        a.href = asset.browser_download_url;
+        const file = document.querySelector(`[data-file="${suffix}"]`);
+        file.textContent = `${asset.name} · ${formatSize(asset.size)}`;
+
+        const isMine = (os === 'mac' && suffix.includes('macOS')) || (os === 'win' && suffix.includes('Windows'));
+        if (isMine) {
+          document.getElementById('hero-download').href = asset.browser_download_url;
+          document.getElementById('hero-download-text').textContent =
+            `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
+        }
+      });
+    })
+    .catch(() => {
+      document.getElementById('hero-meta').innerHTML =
+        `macOS · Windows · <a href="${latestPage}">在 GitHub 上下载</a>`;
+    });
+</script>
+</body>
+</html>
