@@ -296,14 +296,7 @@ QHash<QString, QColor> &AppearanceDialog::editedColors()
 
 QColor AppearanceDialog::effectiveColor(const QString &key) const
 {
-    const QHash<QString, QColor> &colors = editingDark() ? m_edited.dark : m_edited.light;
-    if (colors.contains(key))
-        return colors.value(key);
-    for (const Theme::ColorInfo &info : Theme::colorInfos()) {
-        if (info.key == key)
-            return editingDark() ? info.dark : info.light;
-    }
-    return {};
+    return Theme::resolvedColor(key, editingDark() ? m_edited.dark : m_edited.light, editingDark());
 }
 
 void AppearanceDialog::pickColor(const QString &key)

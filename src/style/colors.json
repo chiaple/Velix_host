@@ -5,7 +5,8 @@
             "name": "背景",
             "colors": [
                 { "key": "windowBg", "label": "窗口背景", "dark": "#17181b", "light": "#eef0f3" },
-                { "key": "surfaceBg", "label": "面板(工具栏、状态栏、表格、菜单)", "dark": "#1f2125", "light": "#ffffff" },
+                { "key": "toolbarBg", "label": "顶部工具栏(没改过就跟着「面板」)", "dark": "#1f2125", "light": "#ffffff" },
+                { "key": "surfaceBg", "label": "面板(状态栏、表格、菜单)", "dark": "#1f2125", "light": "#ffffff" },
                 { "key": "tileBg", "label": "工作台控件", "dark": "#1b1c20", "light": "#ffffff" },
                 { "key": "inputBg", "label": "输入框、命令行", "dark": "#111214", "light": "#f7f8fa" },
                 { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" }

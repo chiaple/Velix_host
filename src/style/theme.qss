@@ -24,7 +24,7 @@ QMainWindow {
 /* ---------- 工具栏 ---------- */
 
 QToolBar {
-    background: @surfaceBg;
+    background: @toolbarBg;
     border: none;
     border-bottom: 1px solid @border;
     padding: 8px 12px;

@@ -36,6 +36,10 @@ struct ColorInfo
 // 登记过的所有颜色，按 colors.json 里的顺序
 const QList<ColorInfo> &colorInfos();
 
+// 一套颜色(夜间或白天)里，key 这个颜色实际用哪个：用户改过就用改过的，没改过用默认值。
+// 有的颜色没改过时跟着另一个颜色走(顶部工具栏跟着「面板」)，也在这里处理
+QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark);
+
 // 用户的外观设置，存进 QSettings
 struct Settings
 {

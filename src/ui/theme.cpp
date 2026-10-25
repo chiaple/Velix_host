@@ -96,7 +96,7 @@ void rebuild()
     const QHash<QString, QColor> &overrides = dark ? g_settings.dark : g_settings.light;
     g_current.clear();
     for (const ColorInfo &info : colorInfos())
-        g_current.insert(info.key, overrides.value(info.key, dark ? info.dark : info.light));
+        g_current.insert(info.key, resolvedColor(info.key, overrides, dark));
 
     // 背景图：路径变了才重新读
     if (g_backgroundPath != g_settings.backgroundImage || g_backgroundRotation != g_settings.imageRotation) {
@@ -117,7 +117,7 @@ void rebuild()
     // 有背景图时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图
     if (!background().isNull()) {
         const double opacity = qBound(30, g_settings.cardOpacity, 100) / 100.0;
-        for (const char *key : {"surfaceBg", "tileBg", "plotBg", "inputBg"}) {
+        for (const char *key : {"toolbarBg", "surfaceBg", "tileBg", "plotBg", "inputBg"}) {
             QColor &color = g_current[QString::fromLatin1(key)];
             color.setAlphaF(color.alphaF() * opacity);
         }
@@ -193,6 +193,21 @@ const QList<ColorInfo> &colorInfos()
         return list;
     }();
     return infos;
+}
+
+QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark)
+{
+    if (overrides.contains(key))
+        return overrides.value(key);
+    // 顶部工具栏原来跟「面板」共用一个颜色，后来才单独拿出来：没单独改过它、但改过「面板」的，
+    // 继续跟着「面板」，升级后顶部栏不会突然变色
+    if (key == QLatin1String("toolbarBg") && overrides.contains(QStringLiteral("surfaceBg")))
+        return overrides.value(QStringLiteral("surfaceBg"));
+    for (const ColorInfo &info : colorInfos()) {
+        if (info.key == key)
+            return dark ? info.dark : info.light;
+    }
+    return {};
 }
 
 QJsonObject Settings::toJson() const
