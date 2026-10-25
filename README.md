@@ -245,9 +245,9 @@ git push host v0.1.0
 
 没设置这几项时工作流跳过部署，只给一条提示。
 
-下载按钮的地址是页面打开时问 GitHub 查的：读公开发布仓库最新 Release 里的文件，按文件名结尾
-`-macOS.dmg` / `-Windows.zip` 对上，版本号、日期、文件大小也一起显示，所以发新版本不用改网页。
-发布仓库在 `index.html` 最下面的 `FALLBACK_REPO` 里改；查不到时(没网、还没发过版本)按钮跳到那个仓库的 Releases 页面。
+下载按钮的地址是页面打开时现查的，发新版本不用改网页：先读同一个网站上的 `download/latest.json`(打包发布时传上去的)，
+按钮从自己的服务器下载，下面再给一个「从 GitHub 下载」；读不到时问 GitHub 公开发布仓库的最新 Release；都查不到时按钮跳到那个仓库的 Releases 页面。
+安装包按文件名结尾 `-macOS.dmg` / `-Windows.zip` 对上按钮。公开发布仓库在 `index.html` 最下面的 `GITHUB_REPO` 里改。
 截图是用「测试数据」跑出来的，界面变了可以重新截一张换掉 `assets/screenshot-dark.png` / `screenshot-light.png`
 (访问者的系统是白天模式就显示白天那张)。
 

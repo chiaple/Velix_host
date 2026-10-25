@@ -1,13 +1,13 @@
 <!doctype html>
 <!--
-  Velix 的介绍和下载页。纯静态：一个 HTML + assets/ 里的图标和截图，放到任何静态网站(GitHub Pages)都能用。
+  Velix 的介绍和下载页。纯静态：一个 HTML + assets/ 里的图标和截图，放到任何静态网站都能用。
 
-  下载按钮的地址由页面打开时现查：问 GitHub「发布仓库的最新 Release 里有哪些文件」，
-  按文件名结尾(-macOS.dmg / -Windows.zip)找到对应的安装包。所以发新版本不用改这个页面。
-
-  发布仓库是哪个：
-    - 页面放在 GitHub Pages 上(地址是 <用户名>.github.io/<仓库名>/)时，自动用这个仓库
-    - 别的地方(本地直接打开、自己的域名)用下面 FALLBACK_REPO 写的
+  下载按钮的地址由页面打开时现查，发新版本不用改这个页面：
+    1. 先读同一个网站上的 download/latest.json(打包发布时 release.yml 传到服务器的，写着最新版本和文件名)，
+       按钮从服务器下载；latest.json 里有 GitHub 页面的话，下面再加一个「从 GitHub 下载」
+    2. 读不到(服务器上还没有安装包、本地直接打开这个文件)：问 GitHub 公开发布仓库(GITHUB_REPO)的最新 Release
+    3. 都查不到：按钮跳到 GitHub 的 Releases 页面
+  安装包按文件名结尾(-macOS.dmg / -Windows.zip)对上按钮。
 -->
 <html lang="zh-CN">
 <head>
@@ -169,6 +169,8 @@
   .download .req { margin: 4px 0 18px; }
   .download .file { margin-top: 12px; font-size: 13px; color: var(--muted); word-break: break-all; }
   .download.current { border-color: var(--accent); }
+  .download .alt { display: inline-block; margin-top: 10px; font-size: 14px; }
+  .download .alt[hidden] { display: none; }
   .tips { margin-top: 16px; }
   .tips h3 { font-size: 16px; }
   .tips ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 15px; }
@@ -297,6 +299,7 @@
           下载 .dmg
         </a>
         <div class="file" data-file="-macOS.dmg"></div>
+        <a class="alt" data-github="-macOS.dmg" href="#" hidden>从 GitHub 下载</a>
       </div>
 
       <div class="card download" data-os="win">
@@ -310,6 +313,7 @@
           下载 .zip
         </a>
         <div class="file" data-file="-Windows.zip"></div>
+        <a class="alt" data-github="-Windows.zip" href="#" hidden>从 GitHub 下载</a>
       </div>
     </div>
 
@@ -351,19 +355,9 @@
 </footer>
 
 <script>
-  // 发布仓库：页面在 GitHub Pages(<用户名>.github.io/<仓库名>/)上时自动推出来，否则用这个
-  const FALLBACK_REPO = 'chiaple/Velix-releases';
-
-  function releaseRepo() {
-    const host = location.hostname;
-    const first = location.pathname.split('/').filter(Boolean)[0];
-    if (host.endsWith('.github.io') && first)
-      return host.replace('.github.io', '') + '/' + first;
-    return FALLBACK_REPO;
-  }
-
-  const repo = releaseRepo();
-  const releasesPage = `https://github.com/${repo}/releases`;
+  // GitHub 上的公开发布仓库：服务器上没有安装包时从这里查，也用在「从 GitHub 下载」和页脚链接
+  const GITHUB_REPO = 'chiaple/Velix-releases';
+  const releasesPage = `https://github.com/${GITHUB_REPO}/releases`;
   const latestPage = `${releasesPage}/latest`;
 
   function formatSize(bytes) {
@@ -386,35 +380,66 @@
   const os = detectOs();
   if (os) document.querySelector(`.download[data-os="${os}"]`).classList.add('current');
 
-  // 先把链接都指向 Releases 页面：查询失败(没网、GitHub 限流)时点了也能下
+  // 先把链接都指向 Releases 页面：下面都查不到时点了也能去找
   document.querySelectorAll('[data-asset]').forEach(a => a.href = latestPage);
   document.getElementById('all-releases').href = releasesPage;
 
-  fetch(`https://api.github.com/repos/${repo}/releases/latest`)
-    .then(r => r.ok ? r.json() : Promise.reject(r.status))
-    .then(release => {
-      const version = release.tag_name;
-      document.getElementById('hero-meta').textContent =
-        `最新版本 ${version} · ${formatDate(release.published_at)} · macOS · Windows`;
-      document.getElementById('download-lead').textContent =
-        `最新版本 ${version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
+  // 查到版本后统一用这个填页面。release 的样子：
+  //   { version: 'v0.1.0', date: 'ISO 时间', files: [{ name, size, url }], github: '这个版本在 GitHub 上的页面，没有就是空' }
+  function show(release) {
+    document.getElementById('hero-meta').textContent =
+      `最新版本 ${release.version} · ${formatDate(release.date)} · macOS · Windows`;
+    document.getElementById('download-lead').textContent =
+      `最新版本 ${release.version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
 
-      document.querySelectorAll('[data-asset]').forEach(a => {
-        const suffix = a.dataset.asset;
-        const asset = release.assets.find(x => x.name.endsWith(suffix));
-        if (!asset) return;
-        a.href = asset.browser_download_url;
-        const file = document.querySelector(`[data-file="${suffix}"]`);
-        file.textContent = `${asset.name} · ${formatSize(asset.size)}`;
+    document.querySelectorAll('[data-asset]').forEach(a => {
+      const suffix = a.dataset.asset;
+      const file = release.files.find(x => x.name.endsWith(suffix));
+      if (!file) return;
+      a.href = file.url;
+      document.querySelector(`[data-file="${suffix}"]`).textContent = `${file.name} · ${formatSize(file.size)}`;
+      if (release.github) {
+        const alt = document.querySelector(`[data-github="${suffix}"]`);
+        alt.href = release.github;
+        alt.hidden = false;
+      }
 
-        const isMine = (os === 'mac' && suffix.includes('macOS')) || (os === 'win' && suffix.includes('Windows'));
-        if (isMine) {
-          document.getElementById('hero-download').href = asset.browser_download_url;
-          document.getElementById('hero-download-text').textContent =
-            `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
-        }
-      });
-    })
+      const isMine = (os === 'mac' && suffix.includes('macOS')) || (os === 'win' && suffix.includes('Windows'));
+      if (isMine) {
+        document.getElementById('hero-download').href = file.url;
+        document.getElementById('hero-download-text').textContent =
+          `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
+      }
+    });
+  }
+
+  // 1. 自己服务器上的 download/latest.json(no-store：每次都拿最新的，不用浏览器缓存的旧版本号)
+  function fromServer() {
+    return fetch('download/latest.json', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(latest => ({
+        version: latest.version,
+        date: latest.date,
+        files: latest.files.map(f => ({ ...f, url: `download/${latest.path}${encodeURIComponent(f.name)}` })),
+        github: latest.github,
+      }));
+  }
+
+  // 2. GitHub 公开发布仓库的最新 Release
+  function fromGitHub() {
+    return fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`)
+      .then(r => r.ok ? r.json() : Promise.reject(r.status))
+      .then(release => ({
+        version: release.tag_name,
+        date: release.published_at,
+        files: release.assets.map(x => ({ name: x.name, size: x.size, url: x.browser_download_url })),
+        github: '',  // 按钮本身就是 GitHub 的，不用再加一个
+      }));
+  }
+
+  fromServer()
+    .catch(fromGitHub)
+    .then(show)
     .catch(() => {
       document.getElementById('hero-meta').innerHTML =
         `macOS · Windows · <a href="${latestPage}">在 GitHub 上下载</a>`;
