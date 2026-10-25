@@ -17,8 +17,31 @@ endif()
 #   WebSockets  → WebSocket 客户端
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets)
 #   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh) → SSH
-#   libssh 自带 CMake 配置文件；Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 不一定找得到，提示一下位置
-find_package(libssh CONFIG QUIET HINTS /opt/homebrew /usr/local)
+#   Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 启动的 CMake 不一定会去那里找，所以写明位置。
+#   先按 libssh 自带的 CMake 配置文件找；找不到再直接找头文件和库文件，自己包成一个叫 ssh 的目标
+find_package(libssh CONFIG QUIET HINTS /opt/homebrew /usr/local /opt/homebrew/opt/libssh /usr/local/opt/libssh)
+if(NOT TARGET ssh)
+    find_path(LIBSSH_INCLUDE_DIR libssh/libssh.h
+              HINTS /opt/homebrew/include /usr/local/include /opt/homebrew/opt/libssh/include /usr/local/opt/libssh/include)
+    find_library(LIBSSH_LIBRARY NAMES ssh
+                 HINTS /opt/homebrew/lib /usr/local/lib /opt/homebrew/opt/libssh/lib /usr/local/opt/libssh/lib)
+    if(LIBSSH_INCLUDE_DIR AND LIBSSH_LIBRARY)
+        add_library(ssh UNKNOWN IMPORTED)
+        set_target_properties(ssh PROPERTIES IMPORTED_LOCATION "${LIBSSH_LIBRARY}"
+                                             INTERFACE_INCLUDE_DIRECTORIES "${LIBSSH_INCLUDE_DIR}")
+    endif()
+endif()
+# 在 CMake 的输出里写一行，找没找到一眼看得出来(Qt Creator 在「概要信息」/「编译输出」里)
+if(TARGET ssh)
+    message(STATUS "Velix：找到 libssh，连接方式里会有 SSH")
+else()
+    message(STATUS "Velix：没找到 libssh，不编 SSH。macOS 上 brew install libssh 后重新运行 CMake")
+endif()
+if(TARGET Qt6::WebSockets)
+    message(STATUS "Velix：找到 Qt WebSockets，连接方式里会有 WebSocket")
+else()
+    message(STATUS "Velix：没找到 Qt WebSockets，不编 WebSocket(Qt 安装器 Additional Libraries 里可以装)")
+endif()
 
 qt_standard_project_setup(REQUIRES 6.10)
 
