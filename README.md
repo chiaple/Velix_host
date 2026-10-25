@@ -213,6 +213,11 @@ git push host v0.1.0
 本机手动打包(macOS，Release 编译之后)：
 `~/Qt/6.12.0/macos/bin/macdeployqt <构建目录>/Velix.app -libpath=$HOME/Qt/6.12.0/macos/lib -codesign=- -dmg`
 
+源码仓库是私有的，外人下载不了这里的 Releases。安装包可以同时发到一个只放安装包的**公开仓库**
+(`release.yml` 里的 `PUBLIC_REPO`，默认 `chiaple/Velix-releases`)：先在 GitHub 建好这个公开仓库，
+再生成一个只能写它的令牌(Settings → Developer settings → Fine-grained tokens，仓库只选它，权限 Contents 读写)，
+填到源码仓库 Settings → Secrets and variables → Actions 的 `RELEASES_TOKEN`。没填就跳过这一步。
+
 ## 测试
 
 协议解析、数据中心、频谱计算、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
