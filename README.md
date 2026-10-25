@@ -218,6 +218,9 @@ git push host v0.1.0
 再生成一个只能写它的令牌(Settings → Developer settings → Fine-grained tokens，仓库只选它，权限 Contents 读写)，
 填到源码仓库 Settings → Secrets and variables → Actions 的 `RELEASES_TOKEN`。没填就跳过这一步。
 
+设置了下面「下载网页」那几个 `DEPLOY_*` 的话，安装包还会传到自己的服务器：网站目录下的 `download/v0.1.0/` 放安装包，
+`download/latest.json` 写最新版本和文件名(网页读它)。旧版本的目录留着，不要了到服务器上手动删。
+
 ## 下载网页
 
 `website/` 是介绍和下载页：一个 `index.html` 加 `assets/` 里的图标和截图，纯静态，不用编译。

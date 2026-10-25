@@ -1,7 +1,9 @@
 # 打包发布：在 GitHub 的 Mac 和 Windows 机器上各编译一次，打成安装包。
 #
 #   推一个 v 开头的标签(git tag v0.1.0 && git push host v0.1.0)：打包，并发布到仓库的 Releases 页面；
-#     设置了公开发布仓库(见下面 PUBLIC_REPO)的话，安装包同时发一份过去，下载网页用的就是那里的
+#     另外(设置了对应的 Secrets 才做)：
+#       - 发一份到公开发布仓库(PUBLIC_REPO)，外人能在 GitHub 上下载
+#       - 传到自己的服务器(跟 website.yml 用同一套 DEPLOY_* Secrets)，下载网页优先从这里下
 #   在 GitHub 网页的 Actions 页面手动点「Run workflow」：只打包不发布，安装包在那次运行的 Artifacts 里下载，用来试流程
 #
 # 每一步做什么都写在 name 里，在 Actions 页面点进一次运行就能看到卡在哪一步
@@ -145,8 +147,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')  # 只有推标签时才发布，手动运行不发布
     runs-on: ubuntu-latest
     env:
-      # secrets 不能直接写在 if 里，先算出有没有设置令牌
+      # secrets 不能直接写在 if 里，先算出有没有设置
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+      HAS_DEPLOY: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_USER != '' && secrets.DEPLOY_SSH_KEY != '' }}
     steps:
       - name: 取两边的安装包
         uses: actions/download-artifact@v4
@@ -169,3 +172,64 @@ jobs:
           files: dist/*
           # 公开仓库里没有源码提交，不能自动生成更新记录；只写一句话，想写详细的到那边的 Release 页面编辑
           body: Velix 上位机 ${{ github.ref_name }}。macOS 下载 .dmg，Windows 下载 .zip。
+
+      # ---------- 传到自己的服务器 ----------
+      # 服务器上的目录：<网站目录>/download/v0.1.0/ 放这个版本的安装包，<网站目录>/download/latest.json 写最新版本是哪个，
+      # 下载网页读 latest.json 决定按钮指向哪里。旧版本的目录留着，不想要了到服务器上手动删
+      - name: 生成 latest.json
+        if: env.HAS_DEPLOY == 'true'
+        env:
+          GITHUB_PAGE: ${{ env.HAS_RELEASES_TOKEN == 'true' && format('https://github.com/{0}/releases/tag/{1}', env.PUBLIC_REPO, github.ref_name) || '' }}
+        shell: python
+        run: |
+          import json, os, datetime
+          tag = os.environ['GITHUB_REF_NAME']
+          files = [{'name': n, 'size': os.path.getsize(os.path.join('dist', n))} for n in sorted(os.listdir('dist'))]
+          latest = {
+              'version': tag,
+              'date': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+              'path': tag + '/',          # 安装包在 download/ 下的哪个目录
+              'files': files,
+              'github': os.environ['GITHUB_PAGE'],  # 公开仓库里这个版本的页面，没发过去就是空的
+          }
+          with open('latest.json', 'w', encoding='utf-8') as f:
+              json.dump(latest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(latest, ensure_ascii=False, indent=2))
+
+      - name: 准备 SSH 密钥和服务器指纹
+        if: env.HAS_DEPLOY == 'true'
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::没有设置 DEPLOY_KNOWN_HOSTS，这次现场读取服务器指纹(不能防假冒服务器)，建议补上"
+            ssh-keyscan -p "$PORT" "$HOST" > ~/.ssh/known_hosts
+          fi
+
+      - name: 传到服务器
+        if: env.HAS_DEPLOY == 'true'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER: ${{ secrets.DEPLOY_USER }}
+          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          TARGET: ${{ secrets.DEPLOY_PATH || '/var/www/velix' }}
+        run: |
+          SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          DIR="$TARGET/download/$GITHUB_REF_NAME"
+          $SSH "$USER@$HOST" "mkdir -p '$DIR'"
+          rsync -a --chmod=D755,F644 -e "$SSH" dist/ "$USER@$HOST:$DIR/"
+          # 安装包传完再换 latest.json，网页不会指向还没传完的文件
+          rsync -a --chmod=F644 -e "$SSH" latest.json "$USER@$HOST:$TARGET/download/latest.json"
+          echo "已传到 $HOST:$DIR"
+
+      - name: 删掉密钥
+        if: always() && env.HAS_DEPLOY == 'true'
+        run: rm -f ~/.ssh/deploy_key
