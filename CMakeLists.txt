@@ -352,3 +352,9 @@ add_test(NAME tst_recording COMMAND tst_recording)
 qt_add_executable(tst_mqtt tests/tst_mqtt.cpp)
 target_link_libraries(tst_mqtt PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_mqtt COMMAND tst_mqtt)
+
+# qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
+# ctest 只知道失败、不知道为什么。测试程序改成控制台程序
+set_target_properties(tst_streamdecoder tst_automation tst_filetransfer tst_serialoptions
+                      tst_configbundle tst_network tst_recording tst_mqtt
+                      PROPERTIES WIN32_EXECUTABLE FALSE)
