@@ -3,7 +3,7 @@
 #   推一个 v 开头的标签(git tag v0.1.0 && git push host v0.1.0)：打包，并发布到仓库的 Releases 页面；
 #     另外(设置了对应的 Secrets 才做)：
 #       - 发一份到公开发布仓库(PUBLIC_REPO)，外人能在 GitHub 上下载
-#       - 传到自己的服务器(跟 website.yml 用同一套 DEPLOY_* Secrets)，下载网页优先从这里下
+#       - 传到自己的服务器(跟 website.yml 用同一套 DEPLOY_* / DEPLOY2_* Secrets，两台都传)，下载网页优先从这里下
 #   在 GitHub 网页的 Actions 页面手动点「Run workflow」：只打包不发布，安装包在那次运行的 Artifacts 里下载，用来试流程
 #
 # 每一步做什么都写在 name 里，在 Actions 页面点进一次运行就能看到卡在哪一步
@@ -159,7 +159,6 @@ jobs:
     env:
       # secrets 不能直接写在 if 里，先算出有没有设置
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
-      HAS_DEPLOY: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_USER != '' && secrets.DEPLOY_SSH_KEY != '' }}
     steps:
       - name: 取两边的安装包
         uses: actions/download-artifact@v4
@@ -183,11 +182,44 @@ jobs:
           # 公开仓库里没有源码提交，不能自动生成更新记录；只写一句话，想写详细的到那边的 Release 页面编辑
           body: Velix 上位机 ${{ github.ref_name }}。macOS 下载 .dmg，Windows 下载 .zip。
 
-      # ---------- 传到自己的服务器 ----------
-      # 服务器上的目录：<网站目录>/download/v0.1.0/ 放这个版本的安装包，<网站目录>/download/latest.json 写最新版本是哪个，
-      # 下载网页读 latest.json 决定按钮指向哪里。旧版本的目录留着，不想要了到服务器上手动删
+  # ---------- 传到自己的服务器(国内、海外各一台) ----------
+  # 服务器上的目录：<网站目录>/download/v0.1.0/ 放这个版本的安装包，<网站目录>/download/latest.json 写最新版本是哪个，
+  # 下载网页读 latest.json 决定按钮指向哪里。旧版本的目录留着，不想要了到服务器上手动删。
+  # 等「发布到 Releases」做完再传：latest.json 里「从 GitHub 下载」的链接那时才打得开
+  server:
+    name: 传到服务器 (${{ matrix.name }})
+    needs: release
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false  # 一台连不上，另一台照样传
+      matrix:
+        include:
+          - name: 国内
+            prefix: DEPLOY
+          - name: 海外
+            prefix: DEPLOY2
+    env:
+      # secrets[名字]：按算出来的名字取 Secret，同一套步骤给两台用(DEPLOY_HOST / DEPLOY2_HOST ……)
+      HOST: ${{ secrets[format('{0}_HOST', matrix.prefix)] }}
+      USER: ${{ secrets[format('{0}_USER', matrix.prefix)] }}
+      PORT: ${{ secrets[format('{0}_PORT', matrix.prefix)] || '22' }}
+      TARGET: ${{ secrets[format('{0}_PATH', matrix.prefix)] || '/var/www/velix' }}
+      CONFIGURED: ${{ secrets[format('{0}_HOST', matrix.prefix)] != '' && secrets[format('{0}_USER', matrix.prefix)] != '' && secrets[format('{0}_SSH_KEY', matrix.prefix)] != '' }}
+      HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+    steps:
+      - name: 没有配置这台服务器
+        if: env.CONFIGURED != 'true'
+        run: echo "::notice::没有设置 ${{ matrix.prefix }}_HOST / ${{ matrix.prefix }}_USER / ${{ matrix.prefix }}_SSH_KEY，跳过${{ matrix.name }}服务器"
+
+      - name: 取两边的安装包
+        if: env.CONFIGURED == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: 生成 latest.json
-        if: env.HAS_DEPLOY == 'true'
+        if: env.CONFIGURED == 'true'
         env:
           GITHUB_PAGE: ${{ env.HAS_RELEASES_TOKEN == 'true' && format('https://github.com/{0}/releases/tag/{1}', env.PUBLIC_REPO, github.ref_name) || '' }}
         shell: python
@@ -207,12 +239,10 @@ jobs:
           print(json.dumps(latest, ensure_ascii=False, indent=2))
 
       - name: 准备 SSH 密钥和服务器指纹
-        if: env.HAS_DEPLOY == 'true'
+        if: env.CONFIGURED == 'true'
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          SSH_KEY: ${{ secrets[format('{0}_SSH_KEY', matrix.prefix)] }}
+          KNOWN_HOSTS: ${{ secrets[format('{0}_KNOWN_HOSTS', matrix.prefix)] }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
@@ -220,17 +250,12 @@ jobs:
           if [ -n "$KNOWN_HOSTS" ]; then
             printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           else
-            echo "::warning::没有设置 DEPLOY_KNOWN_HOSTS，这次现场读取服务器指纹(不能防假冒服务器)，建议补上"
+            echo "::warning::没有设置 ${{ matrix.prefix }}_KNOWN_HOSTS，这次现场读取服务器指纹(不能防假冒服务器)，建议补上"
             ssh-keyscan -p "$PORT" "$HOST" > ~/.ssh/known_hosts
           fi
 
       - name: 传到服务器
-        if: env.HAS_DEPLOY == 'true'
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-          TARGET: ${{ secrets.DEPLOY_PATH || '/var/www/velix' }}
+        if: env.CONFIGURED == 'true'
         run: |
           SSH="ssh -i $HOME/.ssh/deploy_key -p $PORT -o UserKnownHostsFile=$HOME/.ssh/known_hosts -o StrictHostKeyChecking=yes -o BatchMode=yes"
           DIR="$TARGET/download/$GITHUB_REF_NAME"
@@ -241,5 +266,5 @@ jobs:
           echo "已传到 $HOST:$DIR"
 
       - name: 删掉密钥
-        if: always() && env.HAS_DEPLOY == 'true'
+        if: always() && env.CONFIGURED == 'true'
         run: rm -f ~/.ssh/deploy_key

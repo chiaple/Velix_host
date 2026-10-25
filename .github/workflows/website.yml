@@ -1,15 +1,16 @@
-# 部署下载网页：把 website/ 用 rsync 同步到你自己的服务器。
+# 部署下载网页：把 website/ 用 rsync 同步到自己的服务器，可以是两台(国内一台、海外一台，DNS 按境内 / 境外分流)。
 #
 #   main 分支上 website/ 有改动时自动部署；也可以在 Actions 页面手动点「Run workflow」
 #
-# 服务器信息都放在仓库 Settings → Secrets and variables → Actions → Secrets 里(只有仓库主人看得到)：
+# 服务器信息都放在仓库 Settings → Secrets and variables → Actions → Secrets 里(只有仓库主人看得到)。
+# 第一台用 DEPLOY_ 开头的，第二台用 DEPLOY2_ 开头的，后面的名字一样：
 #   DEPLOY_HOST         服务器地址(IP 或域名)                         必填
 #   DEPLOY_USER         SSH 登录用户名                                必填
 #   DEPLOY_SSH_KEY      部署专用私钥的全文(-----BEGIN 到 END-----)     必填
 #   DEPLOY_KNOWN_HOSTS  服务器指纹(ssh-keyscan 的输出)，防止连到假冒的服务器   建议填
 #   DEPLOY_PORT         SSH 端口，不填就是 22
 #   DEPLOY_PATH         网页放在服务器哪个目录，不填就是 /var/www/velix
-# 没填必填的几项就跳过部署，不算失败。nginx 只需要在服务器上配一次，这里只负责同步文件。
+# 哪台没填必填的几项就跳过哪台，不算失败。nginx 只需要在服务器上配一次，这里只负责同步文件。
 
 name: 部署下载网页
 
@@ -23,15 +24,28 @@ concurrency: website-deploy  # 连着推好几次时排队一个个来，不会�
 
 jobs:
   deploy:
-    name: 同步到服务器
+    name: 同步到服务器 (${{ matrix.name }})
+    strategy:
+      fail-fast: false  # 一台连不上，另一台照样部署
+      matrix:
+        include:
+          - name: 国内
+            prefix: DEPLOY
+          - name: 海外
+            prefix: DEPLOY2
     runs-on: ubuntu-latest
     env:
+      # secrets[名字]：按算出来的名字取 Secret，同一套步骤给两台用(DEPLOY_HOST / DEPLOY2_HOST ……)
+      HOST: ${{ secrets[format('{0}_HOST', matrix.prefix)] }}
+      USER: ${{ secrets[format('{0}_USER', matrix.prefix)] }}
+      PORT: ${{ secrets[format('{0}_PORT', matrix.prefix)] || '22' }}
+      TARGET: ${{ secrets[format('{0}_PATH', matrix.prefix)] || '/var/www/velix' }}
       # secrets 不能直接写在 if 里，先算出有没有配好
-      CONFIGURED: ${{ secrets.DEPLOY_HOST != '' && secrets.DEPLOY_USER != '' && secrets.DEPLOY_SSH_KEY != '' }}
+      CONFIGURED: ${{ secrets[format('{0}_HOST', matrix.prefix)] != '' && secrets[format('{0}_USER', matrix.prefix)] != '' && secrets[format('{0}_SSH_KEY', matrix.prefix)] != '' }}
     steps:
-      - name: 没有配置服务器
+      - name: 没有配置这台服务器
         if: env.CONFIGURED != 'true'
-        run: echo "::warning::没有设置 DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY，网页没有部署。设置方法见 README「下载网页」"
+        run: echo "::notice::没有设置 ${{ matrix.prefix }}_HOST / ${{ matrix.prefix }}_USER / ${{ matrix.prefix }}_SSH_KEY，跳过${{ matrix.name }}服务器"
 
       - name: 取代码
         if: env.CONFIGURED == 'true'
@@ -40,10 +54,8 @@ jobs:
       - name: 准备 SSH 密钥和服务器指纹
         if: env.CONFIGURED == 'true'
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          SSH_KEY: ${{ secrets[format('{0}_SSH_KEY', matrix.prefix)] }}
+          KNOWN_HOSTS: ${{ secrets[format('{0}_KNOWN_HOSTS', matrix.prefix)] }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
@@ -51,17 +63,12 @@ jobs:
           if [ -n "$KNOWN_HOSTS" ]; then
             printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           else
-            echo "::warning::没有设置 DEPLOY_KNOWN_HOSTS，这次现场读取服务器指纹(不能防假冒服务器)，建议补上"
+            echo "::warning::没有设置 ${{ matrix.prefix }}_KNOWN_HOSTS，这次现场读取服务器指纹(不能防假冒服务器)，建议补上"
             ssh-keyscan -p "$PORT" "$HOST" > ~/.ssh/known_hosts
           fi
 
       - name: 同步 website/ 到服务器
         if: env.CONFIGURED == 'true'
-        env:
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          USER: ${{ secrets.DEPLOY_USER }}
-          PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-          TARGET: ${{ secrets.DEPLOY_PATH || '/var/www/velix' }}
         run: |
           # -a 保留时间等属性、递归；-z 传输时压缩；--delete 本地删掉的文件服务器上也删，两边保持一样
           # 密钥和指纹都写明路径，只认上一步准备的这两个文件；指纹对不上直接拒绝连接

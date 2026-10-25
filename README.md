@@ -247,6 +247,13 @@ git push host v0.1.0
 
 没设置这几项时工作流跳过部署，只给一条提示。
 
+**两台服务器、按境内 / 境外分流**：第二台(比如海外那台)照上面的步骤再配一遍，Secrets 名字换成 `DEPLOY2_` 开头
+(`DEPLOY2_HOST`、`DEPLOY2_USER`、`DEPLOY2_SSH_KEY`、`DEPLOY2_KNOWN_HOSTS`、`DEPLOY2_PATH`，私钥可以跟第一台用同一把)。
+之后网页和打包发布的安装包两台都传，一台连不上不影响另一台。DNS 里同一个主机记录加两条 A 记录，
+「解析线路」一条选「境内」填国内服务器、一条选「境外」填海外服务器。
+两台的 HTTPS 证书都要用 **DNS 验证**申请(1Panel：证书 → DNS 账户里加阿里云的 AccessKey)：
+分流以后 Let's Encrypt 的验证请求从国外来、会被解析到海外那台，国内那台用 HTTP 验证会申请 / 续期失败。
+
 下载按钮的地址是页面打开时现查的，发新版本不用改网页：先读同一个网站上的 `download/latest.json`(打包发布时传上去的)，
 按钮从自己的服务器下载，下面再给一个「从 GitHub 下载」；读不到时问 GitHub 公开发布仓库的最新 Release；都查不到时按钮跳到那个仓库的 Releases 页面。
 安装包按文件名结尾 `-macOS.dmg` / `-Windows.zip` 对上按钮。公开发布仓库在 `index.html` 最下面的 `GITHUB_REPO` 里改。
