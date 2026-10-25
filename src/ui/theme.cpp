@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
+#include <QProxyStyle>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -21,6 +22,24 @@
 namespace Theme {
 
 namespace {
+
+// 在 Fusion 风格上改一点点。QProxyStyle 是「包一层」的风格：没改的都交给里面那个风格(Fusion)去做。
+// pixelMetric 是风格里的虚函数(virtual)：子类重写(override)以后，Qt 问尺寸时就调到我们这个版本，
+// 跟 STM32 HAL 里重写 __weak 回调函数有点像
+class VelixStyle : public QProxyStyle
+{
+public:
+    using QProxyStyle::QProxyStyle;  // 构造函数直接用父类的
+
+    int pixelMetric(PixelMetric metric, const QStyleOption *option, const QWidget *widget) const override
+    {
+        // 顶部工具栏放不下时，最右边会出现一个「»」按钮，点开显示放不下的控件。
+        // Fusion 里它只有 12 像素宽，几乎看不见；样式表改不了这个宽度，只能在这里改
+        if (metric == PM_ToolBarExtensionExtent)
+            return 34;
+        return QProxyStyle::pixelMetric(metric, option, widget);
+    }
+};
 
 const QString kSettingsKey = QStringLiteral("appearance");
 
@@ -282,7 +301,7 @@ void apply(QApplication &app)
     g_app = &app;
     // Fusion 是 Qt 自带的跨平台风格，每个系统上画出来都一样，样式表在它上面效果最稳定。
     // macOS 原生风格会忽略一部分样式表规则，混着用反而难看
-    app.setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    app.setStyle(new VelixStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
 
     const QByteArray saved = QSettings().value(kSettingsKey).toByteArray();
     g_settings = Settings::fromJson(QJsonDocument::fromJson(saved).object());

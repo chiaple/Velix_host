@@ -37,6 +37,26 @@ QToolBar::separator {
     margin: 4px 8px;
 }
 
+/* 工具栏放不下时最右边的「»」：点开显示放不下的控件(宽度在 theme.cpp 的 VelixStyle 里) */
+QToolBar QToolButton#qt_toolbar_ext_button {
+    qproperty-icon: url(:/style/chevrons-right.svg);
+    qproperty-iconSize: 12px 10px;
+    background: @buttonBg;
+    border: 1px solid @buttonBorder;
+    border-radius: 6px;
+}
+
+QToolBar QToolButton#qt_toolbar_ext_button:hover {
+    background: @buttonHoverBg;
+    border-color: @buttonHoverBorder;
+}
+
+QToolBar QToolButton#qt_toolbar_ext_button:checked,
+QToolBar QToolButton#qt_toolbar_ext_button:pressed {
+    background: @accentSoft;
+    border-color: @accent;
+}
+
 QToolBar QLabel {
     color: @mutedText;
 }

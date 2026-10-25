@@ -239,6 +239,7 @@ qt_add_resources(appVelixHost "theme"
         src/style/colors.json
         src/style/chevron-down.svg
         src/style/chevron-up.svg
+        src/style/chevrons-right.svg
         src/style/close.svg
         src/style/check.svg
 )
