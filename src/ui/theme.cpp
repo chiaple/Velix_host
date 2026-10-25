@@ -89,9 +89,39 @@ QJsonObject colorsToJson(const QHash<QString, QColor> &colors)
     return json;
 }
 
+// 让系统画的部分(macOS / Windows 的窗口标题栏)也跟着程序的白天 / 夜间走。
+// 不设的话，程序选了夜间而系统是浅色模式时，标题栏还是白的，跟下面的深色界面接不上。
+// 要 Qt 6.8 以上(setColorScheme 是 6.8 新加的)
+void syncSystemColorScheme()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QStyleHints *hints = QGuiApplication::styleHints();
+    switch (g_settings.mode) {
+    case Mode::Dark:
+        hints->setColorScheme(Qt::ColorScheme::Dark);
+        break;
+    case Mode::Light:
+        hints->setColorScheme(Qt::ColorScheme::Light);
+        break;
+    case Mode::System:
+        hints->unsetColorScheme();  // 交还给系统，isDark() 读到的才是系统真正的设置
+        break;
+    }
+#endif
+}
+
 // 按现在的设置算出每个颜色的最终值，套上调色板和样式表
 void rebuild()
 {
+    // 先同步标题栏：切到「跟随系统」时要先交还给系统，下面 isDark() 才读得到系统的设置。
+    // 同步时会发 colorSchemeChanged，apply() 里接了它会再调 rebuild，用 rebuilding 挡住重入
+    static bool rebuilding = false;
+    if (rebuilding)
+        return;
+    rebuilding = true;
+    syncSystemColorScheme();
+    rebuilding = false;
+
     const bool dark = isDark();
     const QHash<QString, QColor> &overrides = dark ? g_settings.dark : g_settings.light;
     g_current.clear();

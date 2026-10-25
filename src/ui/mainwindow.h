@@ -29,6 +29,8 @@ class Recorder;
 class QStackedWidget;
 class SideBar;
 class Workspace;
+class QAction;
+class QToolBar;
 
 namespace Automation {
 class AutomationStore;
@@ -54,9 +56,15 @@ public:
 protected:
     // 设了背景图时，在所有东西最底下画背景图，再盖一层窗口背景色(「图片暗化」)
     void paintEvent(QPaintEvent *event) override;
+    // 事件过滤器：别的控件收到事件前先经过这里。用来接住工具栏空白处的按下 / 双击(拖动窗口、放大)
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    // 窗口状态变了(进出全屏)：全屏时 macOS 收起红黄绿按钮，工具栏左边不用再让出位置
+    void changeEvent(QEvent *event) override;
 
 private:
     void setupToolBar();
+    // macOS：标题栏和工具栏合成一条(标题栏透明、工具栏顶到最上面)，返回给红黄绿按钮让位的那段空白
+    void setupTitleBar(QToolBar *bar);
     void setupCentralArea();
     void setupStatusBar();
     void connectDataFlow();
@@ -149,6 +157,8 @@ private:
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
+    QToolBar *m_toolBar = nullptr;
+    QAction *m_titleBarInset = nullptr;  // macOS 工具栏最左边给红黄绿按钮让位的空白，其他系统没有
 
     StreamDecoder::Stats m_lastStats;  // 上一秒的累计统计，前后相减得到每秒速率
 };

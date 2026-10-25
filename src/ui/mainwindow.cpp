@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QFileDialog>
 #include <QIcon>
 #include <QJsonDocument>
@@ -27,6 +28,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QWindow>
 
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
@@ -318,6 +320,8 @@ void MainWindow::setupToolBar()
 {
     QToolBar *bar = addToolBar(tr("连接"));
     bar->setMovable(false);
+    m_toolBar = bar;
+    setupTitleBar(bar);
 
     // 左上角：应用图标 + VELIX 字样。
     // pixmap 按屏幕像素密度取图(Retina 屏是 2 倍)，缩小后不会糊
@@ -397,6 +401,59 @@ void MainWindow::setupToolBar()
     bar->addWidget(spacer);
     bar->addWidget(config);
     bar->addWidget(appearance);
+}
+
+void MainWindow::setupTitleBar(QToolBar *bar)
+{
+    // 只在 macOS 上做，要 Qt 6.9 以上(这两个窗口标志是 6.9 新加的)。
+    // Windows 上标题栏照常显示，颜色跟着白天 / 夜间(在 Theme 里设置)；以后再做合并
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    // ExpandedClientAreaHint：窗口内容延伸到标题栏底下；NoTitleBarBackgroundHint：标题栏不画背景(透明)。
+    // 两个合起来，系统标题栏就只剩红黄绿三个按钮，浮在工具栏上
+    setWindowFlag(Qt::ExpandedClientAreaHint);
+    setWindowFlag(Qt::NoTitleBarBackgroundHint);
+    // 顶层窗口默认把内容往里缩，躲开标题栏(「安全区」)；关掉它，工具栏才能顶到最上面
+    setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+
+    // 红黄绿按钮在左上角，工具栏最左边空出这么宽给它们
+    constexpr int kTrafficLightsWidth = 72;
+    auto *inset = new QWidget(bar);
+    inset->setFixedWidth(kTrafficLightsWidth);
+    // 鼠标穿透：点在这段空白上等于点在工具栏上，照样能拖动窗口
+    inset->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_titleBarInset = bar->addWidget(inset);  // 工具栏里的控件要通过它的 QAction 显示 / 隐藏
+
+    // 标题栏没了，拖动窗口、双击放大要靠工具栏：事件先经过 MainWindow::eventFilter
+    bar->installEventFilter(this);
+#else
+    Q_UNUSED(bar);
+#endif
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    // 只有点在工具栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到工具栏本身；
+    // 点在按钮、下拉框上的，它们自己就处理掉了，不会到这里
+    if (watched == m_toolBar) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (event->type() == QEvent::MouseButtonDblClick && mouse->button() == Qt::LeftButton) {
+            isMaximized() ? showNormal() : showMaximized();  // 跟双击系统标题栏一样：放大 / 还原
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+            // startSystemMove：让系统接手拖动窗口，跟拖标题栏的手感一样(贴边、分屏都照常)
+            if (windowHandle() && windowHandle()->startSystemMove())
+                return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    if (event->type() == QEvent::WindowStateChange && m_titleBarInset)
+        m_titleBarInset->setVisible(!isFullScreen());
+    QMainWindow::changeEvent(event);
 }
 
 // 布局：
