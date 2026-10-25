@@ -60,7 +60,8 @@ void TestNetwork::tcpClientReportsRefused()
     QSignalSpy error(&source, &DataSource::errorOccurred);
     QSignalSpy closed(&source, &DataSource::closed);
     source.open(QStringLiteral("127.0.0.1"), port);
-    QVERIFY(error.wait(3000));
+    // Linux / macOS 上被拒绝马上报错；Windows 被拒绝后还会重试几次，2 秒多才报，留足时间
+    QVERIFY(error.wait(10000));
     QVERIFY(!source.isOpen());
     QVERIFY(!source.isConnecting());  // 可以重新点连接
     QCOMPARE(closed.count(), 0);       // 没连上过，不算"断开"
