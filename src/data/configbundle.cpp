@@ -77,7 +77,7 @@ QString label(Part part)
     case Part::Connection:
         break;
     }
-    return QCoreApplication::translate("ConfigBundle", "串口参数和命令行设置");
+    return QCoreApplication::translate("ConfigBundle", "连接设置(各连接方式的参数)和命令行设置");
 }
 
 QJsonObject parts(const QJsonObject &file, QString *error)

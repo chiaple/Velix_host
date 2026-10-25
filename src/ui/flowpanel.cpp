@@ -223,7 +223,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     emptyHint->setWordWrap(true);
     auto *exampleButton = new QPushButton(tr("加入示例"), m_empty);
     exampleButton->setObjectName(QStringLiteral("exampleButton"));
-    exampleButton->setToolTip(tr("加入一份握手测试的示例，开「测试数据」就能直接运行"));
+    exampleButton->setToolTip(tr("加入一份握手测试的示例，连接方式选「测试数据」连上就能直接运行"));
     connect(exampleButton, &QPushButton::clicked, this, &FlowPanel::loadExample);
     auto *emptyLayout = new QVBoxLayout(m_empty);
     emptyLayout->setContentsMargins(0, 0, 0, 0);

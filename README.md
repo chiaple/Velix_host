@@ -8,7 +8,9 @@
 
 ## 现在能做什么
 
-- **测试数据**：不接硬件，点工具栏的「测试数据」就能试。生成 7 路演示波形(正弦、余弦、方波、三角波、
+- **连接方式**：工具栏最左边的下拉框选怎么连设备，后面那段参数跟着换；各方式的参数各存各的，切回来还是原来填的。
+  现在有「串口」「测试数据」，网络、蓝牙等在做(见 Issue #4)。「协议」和「连接 / 断开」所有方式共用
+- **测试数据**：不接硬件，连接方式选「测试数据」再点「连接」就能试。生成 7 路演示波形(正弦、余弦、方波、三角波、
   锯齿波、带噪声，以及 50 Hz 加 5 次、7 次谐波的「谐波」，看频谱用)，中间夹着文字行，
   从命令行发命令会回显；数据走的是跟真串口完全一样的流程。
   发 `f` 或 `e` 它会像 Bootloader 一样进入升级模式：每秒发 'C'，用 XMODEM / YMODEM 收文件，
@@ -147,7 +149,7 @@
 
 需要 **Qt 6.10 或更高版本**，并装有这几个模块：Qt Widgets、Qt Serial Port、Qt SVG、Qt Test(Qt 安装器的 Maintenance Tool 里勾选)。
 
-**Qt Creator**：打开 `CMakeLists.txt`，点运行。运行后点工具栏的「测试数据」，不接板子也能看到波形。
+**Qt Creator**：打开 `CMakeLists.txt`，点运行。运行后连接方式选「测试数据」点「连接」，不接板子也能看到波形。
 
 **CLion**：Settings → Build → CMake → CMake options 里加上 Qt 的路径，比如
 
@@ -245,6 +247,10 @@ src/
 │   ├── gaugetile.*           仪表控件(圆弧表盘)
 │   ├── consoletile.*         命令行控件(侧边栏命令行的"镜子")
 │   ├── serialsettingsdialog.* 串口设置：数据位、校验、停止位、流控、DTR / RTS
+│   ├── connection/           工具栏上每种连接方式的参数面板
+│   │   ├── connectionpanel.h   面板基类：参数、打开、存取设置
+│   │   ├── serialpanel.*       串口：端口、刷新、波特率、⚙
+│   │   └── simulatedpanel.*    测试数据
 │   ├── splashscreen.*        启动动画：logo 淡入淡出，再让主窗口淡入
 │   ├── lineending.*          行尾选项(命令行和按钮共用)
 │   ├── channelpanel.*        通道列表(侧边栏的「通道」标签)
@@ -277,7 +283,8 @@ docs/
 ## 架构
 
 ```
-数据源 DataSource：SerialSource(串口) / SimulatedSource(测试数据)
+数据源 DataSource：SerialSource(串口) / SimulatedSource(测试数据)……
+   (每种连接方式 = 一个 DataSource 子类 + 一个 ConnectionPanel 子类，工具栏的「连接方式」下拉框里选)
    │ 字节
    ▼
 StreamDecoder：JustFloatParser、TextLineParser

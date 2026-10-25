@@ -157,6 +157,11 @@ qt_add_executable(appVelixHost
     src/ui/imagecropdialog.cpp
     src/ui/configdialog.h
     src/ui/configdialog.cpp
+    src/ui/connection/connectionpanel.h
+    src/ui/connection/serialpanel.h
+    src/ui/connection/serialpanel.cpp
+    src/ui/connection/simulatedpanel.h
+    src/ui/connection/simulatedpanel.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取

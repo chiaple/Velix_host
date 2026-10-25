@@ -20,7 +20,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 ## 代码结构规则
 
 - `src/comm/`、`src/data/`、`src/analysis/`、`src/automation/` 编进静态库 `velixcore`，**不能 include 任何 Widgets 相关的头文件**，单元测试要能不开界面跑
-- 新数据源 = `DataSource` 子类；新协议 = `ProtocolParser` 子类；新控件 = `Tile` 子类，不要在别处加特判
+- 新数据源 = `DataSource` 子类 + `src/ui/connection/` 里的 `ConnectionPanel` 子类(在 `MainWindow` 构造函数的 `m_panels` 登记)；新协议 = `ProtocolParser` 子类；新控件 = `Tile` 子类，不要在别处加特判
 - 新控件要在 `workspace.cpp` 的 `kTileKinds` 和 `createTile` 登记；控件的设置都要实现 `saveSettings` / `loadSettings`，
   不然重启就丢了。布局 JSON 带 `version`，改格式时要能读旧文件(用户的布局不能因为升级就没了)
 - `ChannelStore` 只放通道数据，"哪个图显示哪些通道"这类显示状态归控件自己；
@@ -53,7 +53,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## 待办和记录
 
-- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)
+- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)，#4 串口之外的连接方式和协议
 - 做完 Issue 里的一项就勾一项；关 Issue 要等用户确认，不要在提交信息里写 `fixes` / `closes`
 - 提交跟某个 Issue 有关，提交信息第一行末尾写 `#编号`
 - 发到 Issue 的留言结尾带 Claude Code 署名

@@ -13,7 +13,7 @@ SerialSource::SerialSource(QObject *parent)
 bool SerialSource::open(const QString &, qint32, const SerialOptions &options)
 {
     m_options = options;
-    emit errorOccurred(tr("浏览器版暂不支持串口，可以先点「测试数据」看效果"));
+    emit errorOccurred(tr("浏览器版暂不支持串口，可以先把连接方式换成「测试数据」看效果"));
     return false;
 }
 

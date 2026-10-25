@@ -3,7 +3,6 @@
 #include <QMainWindow>
 #include <QSet>
 
-#include "comm/serialoptions.h"
 #include "data/configbundle.h"
 #include "comm/streamdecoder.h"
 
@@ -25,9 +24,9 @@ class FileStore;
 class FileTransfer;
 struct TransferOptions;
 class FlowPanel;
-class SerialSource;
+class ConnectionPanel;
+class QStackedWidget;
 class SideBar;
-class SimulatedSource;
 class Workspace;
 
 namespace Automation {
@@ -38,12 +37,12 @@ class RuleEngine;
 }
 
 // 主窗口：把各部分拼起来、连起来。数据流向：
-//   SerialSource / SimulatedSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
+//   某种连接方式的 DataSource --字节--> StreamDecoder --帧--> ChannelStore --> 波形、通道列表
 //                                                        --文字--> ConsolePanel
 //   ConsolePanel / CommandPanel(指令列表) / 工作台里的按钮 --命令--> 当前打开的那个数据源
 //   文字 --> FlowRunner(正在等回复的流程)、RuleEngine(满足条件就启动流程)；流程发的命令也走数据源
 //   传文件时：数据源收到的字节改交给 FileTransfer(要看 ACK / NAK 这些单字节)，传完再交回解码器
-// 两种数据源同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
+// 各种连接方式同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
 class MainWindow : public QMainWindow
 {
     Q_OBJECT  // 用到信号与槽的类都要加这个宏
@@ -61,13 +60,11 @@ private:
     void setupStatusBar();
     void connectDataFlow();
 
-    void refreshPorts();
-    // 要连的串口名：选的是列表里的就用它背后的端口名；手动输入的(列表里没有，比如虚拟串口
-    // /dev/ttys003)就用输入的文字
-    QString selectedPort() const;
     void toggleConnection();
-    void toggleSimulation();
-    void openSerialSettings();  // 波特率旁边的 ⚙
+    ConnectionPanel *currentPanel() const;  // 「连接方式」下拉框选的那种
+    // 各连接方式的参数，按 key 存成一个 JSON：存设置、导出配置用
+    QJsonObject panelSettings() const;
+    void loadPanelSettings(const QJsonObject &panels, const QString &kind);
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
     void importConfig();
@@ -100,14 +97,13 @@ private:
     void saveState() const;
 
     // 数据通路
-    SerialSource *m_serial = nullptr;
+    QList<ConnectionPanel *> m_panels;  // 每种连接方式一个面板(里面带着它的数据源)
 
     // 缩放好的背景图：窗口大小或图片变了才重新缩放(缩放大图很慢，不能每次重画都做)
     QPixmap m_scaledBackground;
     QSize m_scaledFor;
     qint64 m_scaledKey = 0;
     QRectF m_scaledCrop;
-    SimulatedSource *m_simulated = nullptr;
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
@@ -141,14 +137,10 @@ private:
     QWidget *m_expandWorkspace = nullptr;  // 侧边栏标签栏最左边的 »
     QWidget *m_expandSidebar = nullptr;    // 工作台标题栏最右边的 «(带未读数)  // 左边工作台、右边侧边栏
     int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
-    QComboBox *m_portBox = nullptr;
-    QComboBox *m_baudBox = nullptr;
-    QToolButton *m_serialSettingsButton = nullptr;  // 波特率旁边的 ⚙：数据位、校验、停止位、流控、DTR/RTS
-    SerialOptions m_serialOptions;                  // 存进设置，每次打开串口都用
+    QComboBox *m_connectionBox = nullptr;           // 连接方式
+    QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
     QComboBox *m_protocolBox = nullptr;
-    QPushButton *m_refreshButton = nullptr;
     QPushButton *m_connectButton = nullptr;
-    QPushButton *m_simulateButton = nullptr;
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示

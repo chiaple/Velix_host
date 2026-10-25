@@ -18,10 +18,10 @@
 #include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QSerialPortInfo>
 #include <QSettings>
 #include <QSplitter>
 #include <QStandardPaths>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
@@ -32,8 +32,7 @@
 #include "automation/flowrunner.h"
 #include "automation/rule.h"
 #include "comm/filetransfer.h"
-#include "comm/serialsource.h"
-#include "comm/simulatedsource.h"
+#include "comm/datasource.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
@@ -42,10 +41,11 @@
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
+#include "ui/connection/serialpanel.h"
+#include "ui/connection/simulatedpanel.h"
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
-#include "ui/serialsettingsdialog.h"
 #include "ui/sidebar.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
@@ -55,33 +55,16 @@
 
 namespace {
 
-// 串口排序用：越像单片机串口排得越前面，数字越小越靠前
-//   0  USB 转串口(CH340、CP2102、FT232、ST-Link 虚拟串口……)，系统能读到 USB 厂商号
-//   1  其他
-//   2  蓝牙虚拟串口、macOS 的 debug-console 这类系统自带的，基本不会是要连的设备
 // 工作台布局文件：macOS 上在 ~/Library/Application Support/Velix/VelixHost/workspace.json
 QString layoutFilePath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/workspace.json");
 }
 
-int portRank(const QSerialPortInfo &info)
-{
-    const QString name = info.portName();
-    if (name.contains(QLatin1String("Bluetooth"), Qt::CaseInsensitive)
-        || name.contains(QLatin1String("debug-console"), Qt::CaseInsensitive))
-        return 2;
-    if (info.hasVendorIdentifier() || name.contains(QLatin1String("usb"), Qt::CaseInsensitive))
-        return 0;
-    return 1;
-}
-
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
-    , m_serial(new SerialSource(this))
-    , m_simulated(new SimulatedSource(this))
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
     , m_commands(new CommandStore(this))
@@ -93,6 +76,9 @@ MainWindow::MainWindow(QWidget *parent)
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
     setWindowTitle(tr("Velix 上位机"));
+
+    // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
+    m_panels = {new SerialPanel(this), new SimulatedPanel(this)};
     resize(1200, 760);
 
     setupToolBar();
@@ -103,7 +89,6 @@ MainWindow::MainWindow(QWidget *parent)
     // 外观变了(换了背景图、调了暗化)：重画一遍窗口底层
     connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
 
-    refreshPorts();
     restoreState();
     updateConnectionState();
 
@@ -185,8 +170,8 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             value = ConfigBundle::filesPart(profiles);
             break;
         case Part::Connection:
-            value = QJsonObject{{"baud", m_baudBox->currentText()},
-                                {"serialOptions", m_serialOptions.toJson()},
+            value = QJsonObject{{"kind", currentPanel()->key()},
+                                {"panels", panelSettings()},
                                 {"protocol", m_protocolBox->currentData().toInt()},
                                 {"console", m_console->saveSettings()}};
             break;
@@ -276,9 +261,12 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
 
     if (selected.contains(Part::Connection)) {
         const QJsonObject connection = value(Part::Connection).toObject();
-        if (connection.contains("baud"))
-            m_baudBox->setCurrentText(connection.value("baud").toString());
-        m_serialOptions = SerialOptions::fromJson(connection.value("serialOptions").toObject());
+        // 老版本导出的文件只有串口参数(baud、serialOptions)，照样认
+        QJsonObject panels = connection.value("panels").toObject();
+        if (panels.isEmpty() && connection.contains("baud"))
+            panels.insert("serial", QJsonObject{{"baud", connection.value("baud")},
+                                                {"options", connection.value("serialOptions")}});
+        loadPanelSettings(panels, connection.value("kind").toString());
         const int protocol = m_protocolBox->findData(connection.value("protocol").toInt());
         if (protocol >= 0)
             m_protocolBox->setCurrentIndex(protocol);
@@ -319,25 +307,28 @@ void MainWindow::setupToolBar()
     auto *brand = new QLabel(QStringLiteral("VELIX"), bar);
     brand->setObjectName(QStringLiteral("brand"));
 
-    m_portBox = new QComboBox(bar);
-    m_portBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    // 可编辑：列表里没有的串口(socat 建的虚拟串口 /dev/ttys003 这类)可以直接输入路径
-    m_portBox->setEditable(true);
-    m_portBox->setInsertPolicy(QComboBox::NoInsert);  // 输入的不加进列表，下次刷新照样按系统里有的列
-    m_portBox->setToolTip(tr("选一个串口，或者直接输入串口路径(比如虚拟串口 /dev/ttys003)"));
-
-    m_refreshButton = new QPushButton(tr("刷新"), bar);
-
-    // 可编辑：列表外的波特率直接输入
-    m_baudBox = new QComboBox(bar);
-    m_baudBox->setEditable(true);
-    m_baudBox->addItems({"2000000", "1000000", "921600", "460800", "115200", "57600", "38400", "19200", "9600"});
-
-    // ⚙：除波特率以外的参数(数据位、校验、停止位、流控)，和 DTR / RTS 两根控制线
-    m_serialSettingsButton = new QToolButton(bar);
-    m_serialSettingsButton->setObjectName(QStringLiteral("settingsButton"));
-    m_serialSettingsButton->setText(QStringLiteral("⚙"));
-    connect(m_serialSettingsButton, &QToolButton::clicked, this, &MainWindow::openSerialSettings);
+    // 连接方式：选哪种，后面就显示哪种的参数。QStackedWidget 像一叠卡片，一次只露出一张
+    m_connectionBox = new QComboBox(bar);
+    m_connectionBox->setToolTip(tr("连接方式"));
+    m_connectionStack = new QStackedWidget(bar);
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        m_connectionBox->addItem(panel->title(), panel->key());
+        m_connectionStack->addWidget(panel);
+    }
+    // 每张卡片宽度不同：只按当前这张算大小(别的设成 Ignored，不参与计算)，不然串口那张会被别的撑宽
+    auto showPanel = [this](int index) {
+        for (int i = 0; i < m_connectionStack->count(); ++i) {
+            const QSizePolicy::Policy policy = i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored;
+            m_connectionStack->widget(i)->setSizePolicy(policy, policy);
+        }
+        m_connectionStack->setCurrentIndex(index);
+        m_connectionStack->adjustSize();
+    };
+    showPanel(0);
+    connect(m_connectionBox, &QComboBox::currentIndexChanged, this, [this, showPanel](int index) {
+        showPanel(index);
+        updateConnectionState();
+    });
 
     // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定
     m_protocolBox = new QComboBox(bar);
@@ -348,26 +339,14 @@ void MainWindow::setupToolBar()
     m_connectButton = new QPushButton(bar);
     m_connectButton->setObjectName(QStringLiteral("connectButton"));
 
-    // 不接硬件也能试：自己生成演示数据，走跟串口一样的流程
-    m_simulateButton = new QPushButton(tr("测试数据"), bar);
-    m_simulateButton->setCheckable(true);
-    m_simulateButton->setToolTip(tr("不接硬件，生成 7 路演示波形和几行文字，用来试用和检查上位机"));
-
     bar->addWidget(logo);
     bar->addWidget(brand);
-    bar->addWidget(new QLabel(tr("串口"), bar));
-    bar->addWidget(m_portBox);
-    bar->addWidget(m_refreshButton);
-    bar->addSeparator();
-    bar->addWidget(new QLabel(tr("波特率"), bar));
-    bar->addWidget(m_baudBox);
-    bar->addWidget(m_serialSettingsButton);
+    bar->addWidget(m_connectionBox);
+    bar->addWidget(m_connectionStack);
     bar->addSeparator();
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_connectButton);
-    bar->addSeparator();
-    bar->addWidget(m_simulateButton);
 
     // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
     auto *spacer = new QWidget(bar);
@@ -527,16 +506,16 @@ void MainWindow::setupStatusBar()
 void MainWindow::connectDataFlow()
 {
     // 工具栏
-    connect(m_refreshButton, &QPushButton::clicked, this, &MainWindow::refreshPorts);
     connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
-    connect(m_simulateButton, &QPushButton::clicked, this, &MainWindow::toggleSimulation);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, [this] {
         m_decoder->setMode(StreamDecoder::Mode(m_protocolBox->currentData().toInt()));
     });
 
-    // 两种数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
-    const QList<DataSource *> sources = {m_serial, m_simulated};
-    for (DataSource *source : sources) {
+    // 每种连接方式的数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        DataSource *source = panel->source();
+        connect(panel, &ConnectionPanel::message, m_console, &ConsolePanel::appendInfo);
+        connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
         connect(source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
             qsizetype used = 0;
@@ -698,122 +677,66 @@ void MainWindow::connectDataFlow()
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 
-QString MainWindow::selectedPort() const
+ConnectionPanel *MainWindow::currentPanel() const
 {
-    // 编辑框里的文字跟列表里某一项一样：用那一项背后的端口名(显示的文字带着"(USB-SERIAL CH340)"这类说明)
-    const int index = m_portBox->findText(m_portBox->currentText());
-    return index >= 0 ? m_portBox->itemData(index).toString() : m_portBox->currentText().trimmed();
-}
-
-void MainWindow::refreshPorts()
-{
-    const QString previous = selectedPort();
-    m_portBox->clear();
-
-    QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
-    // stable_sort：同一类里保持系统原来的顺序；比较规则用 lambda 现写
-    std::stable_sort(ports.begin(), ports.end(), [](const QSerialPortInfo &a, const QSerialPortInfo &b) {
-        return portRank(a) < portRank(b);
-    });
-
-    for (const QSerialPortInfo &info : ports) {
-#ifdef Q_OS_MACOS
-        // macOS 上同一个设备会出现 tty.* 和 cu.* 两项，主动连接惯例用 cu.*，只列这个
-        if (info.portName().startsWith(QLatin1String("tty.")))
-            continue;
-#endif
-        QString text = info.portName();
-        if (!info.description().isEmpty())
-            text += QStringLiteral("  (%1)").arg(info.description());
-
-        // 下拉框每一项存两样东西：显示的文字，和背后的数据(真正的端口名)
-        m_portBox->addItem(text, info.portName());
-    }
-
-    // 刷新前选中的串口还在的话，保持选中它；手动输入的(列表里没有)保留输入的文字；都没有就选排在最前面的
-    const int index = m_portBox->findData(previous);
-    if (index >= 0)
-        m_portBox->setCurrentIndex(index);
-    else if (!previous.isEmpty())
-        m_portBox->setEditText(previous);
-    else
-        m_portBox->setCurrentIndex(0);
+    return m_panels.value(m_connectionBox->currentIndex(), m_panels.first());
 }
 
 DataSource *MainWindow::activeSource() const
 {
-    if (m_serial->isOpen())
-        return m_serial;
-    if (m_simulated->isOpen())
-        return m_simulated;
+    for (ConnectionPanel *panel : m_panels) {
+        if (panel->source()->isOpen())
+            return panel->source();
+    }
     return nullptr;
 }
 
 void MainWindow::toggleConnection()
 {
-    if (m_serial->isOpen()) {
-        m_serial->close();
+    // 连着就断开(不管是哪种)；没连就按下拉框选的方式打开
+    if (DataSource *source = activeSource()) {
+        source->close();
         return;
     }
-
-    const QString port = selectedPort();
-    if (port.isEmpty()) {
-        statusBar()->showMessage(tr("没有可用的串口"), 3000);
-        return;
-    }
-
-    bool ok = false;
-    const qint32 baud = m_baudBox->currentText().toInt(&ok);
-    if (!ok || baud <= 0) {
-        statusBar()->showMessage(tr("波特率无效"), 3000);
-        return;
-    }
-
-    m_simulated->close();  // 两种数据源只开一个
-    m_serial->open(port, baud, m_serialOptions);
+    QString error;
+    if (!currentPanel()->open(&error) && !error.isEmpty())
+        statusBar()->showMessage(error, 3000);
 }
 
-void MainWindow::openSerialSettings()
+QJsonObject MainWindow::panelSettings() const
 {
-    SerialSettingsDialog dialog(m_serialOptions, m_serial, this);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    m_serialOptions = dialog.options();
-    if (!m_serial->setOptions(m_serialOptions))  // 串口开着就当场生效
-        m_console->appendInfo(tr("串口参数没改成功，断开重新连接试试"));
-    updateConnectionState();  // 状态栏、⚙ 的提示里写着现在的参数
+    QJsonObject panels;
+    for (ConnectionPanel *panel : m_panels)
+        panels.insert(panel->key(), panel->saveSettings());
+    return panels;
 }
 
-void MainWindow::toggleSimulation()
+void MainWindow::loadPanelSettings(const QJsonObject &panels, const QString &kind)
 {
-    if (m_simulated->isOpen()) {
-        m_simulated->close();
-        return;
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        if (panels.contains(panel->key()))
+            panel->loadSettings(panels.value(panel->key()).toObject());
     }
-    m_serial->close();
-    m_simulated->open();
+    const int index = m_connectionBox->findData(kind);
+    if (index >= 0 && !activeSource())  // 连着的时候不换(导入配置时可能正连着)
+        m_connectionBox->setCurrentIndex(index);
 }
 
 void MainWindow::updateConnectionState()
 {
-    const bool serialOpen = m_serial->isOpen();
     const DataSource *source = activeSource();
+    const bool open = source != nullptr;
 
-    m_connectButton->setText(serialOpen ? tr("断开") : tr("连接"));
-    m_simulateButton->setChecked(m_simulated->isOpen());
-    m_simulateButton->setText(m_simulated->isOpen() ? tr("停止测试") : tr("测试数据"));
-
-    // 串口连接中不能换串口和波特率
-    m_portBox->setEnabled(!serialOpen);
-    m_baudBox->setEnabled(!serialOpen);
-    m_refreshButton->setEnabled(!serialOpen);
+    m_connectButton->setText(open ? tr("断开") : tr("连接"));
+    // 连着的时候不能换连接方式、不能改参数
+    m_connectionBox->setEnabled(!open);
+    for (ConnectionPanel *panel : std::as_const(m_panels))
+        panel->setConnected(panel->source()->isOpen());
 
     m_stateLabel->setText(source ? tr("● 已连接 %1").arg(source->description()) : tr("● 未连接"));
-    m_serialSettingsButton->setToolTip(tr("串口设置：数据位、校验、停止位、流控、DTR / RTS\n现在：%1")
-                                           .arg(m_serialOptions.summary()));
 
     // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
-    m_connectButton->setProperty("connected", serialOpen);
+    m_connectButton->setProperty("connected", open);
     m_stateLabel->setProperty("connected", source != nullptr);
     statusBar()->setProperty("connected", source != nullptr);  // 连上了整条状态栏变绿(像 VS Code 那样)
     Theme::repolish(m_connectButton);
@@ -899,7 +822,7 @@ void MainWindow::startFlow(const QString &flowId, int delayMs)
         return;
     if (!activeSource()) {
         m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flow->name));
-        statusBar()->showMessage(tr("先连接设备(或者打开「测试数据」)再运行流程"), 3000);
+        statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
         return;
     }
     m_runner->start(flowId, delayMs);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
@@ -1027,15 +950,15 @@ void MainWindow::restoreState()
 {
     QSettings settings;  // 存在系统的设置里，位置由组织名和程序名决定(见 main.cpp)
     restoreGeometry(settings.value("window/geometry").toByteArray());
-    m_baudBox->setCurrentText(settings.value("serial/baud", m_baudBox->currentText()).toString());
-    m_serialOptions = SerialOptions::fromJson(
-        QJsonDocument::fromJson(settings.value("serial/options").toByteArray()).object());
-    const QString savedPort = settings.value("serial/port").toString();
-    const int port = m_portBox->findData(savedPort);
-    if (port >= 0)
-        m_portBox->setCurrentIndex(port);
-    else if (!savedPort.isEmpty())
-        m_portBox->setEditText(savedPort);  // 上次手动输入的串口路径
+    // 各连接方式的参数。老版本只存了串口的三项(serial/port、baud、options)，照样认
+    QJsonObject panels = QJsonDocument::fromJson(settings.value("connection/panels").toByteArray()).object();
+    if (!panels.contains("serial") && settings.contains("serial/baud")) {
+        panels.insert("serial", QJsonObject{
+            {"port", settings.value("serial/port").toString()},
+            {"baud", settings.value("serial/baud").toString()},
+            {"options", QJsonDocument::fromJson(settings.value("serial/options").toByteArray()).object()}});
+    }
+    loadPanelSettings(panels, settings.value("connection/kind").toString());
     const int protocol = m_protocolBox->findData(settings.value("decoder/mode").toInt());
     if (protocol >= 0)
         m_protocolBox->setCurrentIndex(protocol);
@@ -1070,9 +993,8 @@ void MainWindow::saveState() const
 {
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
-    settings.setValue("serial/baud", m_baudBox->currentText());
-    settings.setValue("serial/options", QJsonDocument(m_serialOptions.toJson()).toJson(QJsonDocument::Compact));
-    settings.setValue("serial/port", selectedPort());
+    settings.setValue("connection/kind", currentPanel()->key());
+    settings.setValue("connection/panels", QJsonDocument(panelSettings()).toJson(QJsonDocument::Compact));
     settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
     settings.setValue("sidebar/width", m_sidebarWidth);
     settings.setValue("sidebar/tab", m_sidebar->currentTab());
