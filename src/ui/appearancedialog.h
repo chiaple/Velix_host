@@ -38,6 +38,7 @@ private:
     void refreshRows();  // 色块和 ↺ 按钮跟着现在的值走
     void preview();      // 把正在编辑的这一套先套上看效果(不保存)
     void chooseImage();
+    void cropImage();  // 打开裁剪窗口，选用图片的哪一块
     void refreshBackground();  // 背景图那几行跟着现在的设置走
 
     Theme::Settings m_original;  // 打开时的设置，取消时退回去
@@ -54,6 +55,7 @@ private:
 
     QLabel *m_imageName;
     QPushButton *m_clearImage;
+    QPushButton *m_cropImage;
     QSlider *m_dim;
     QSlider *m_opacity;
     QLabel *m_dimValue;

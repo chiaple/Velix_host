@@ -100,6 +100,7 @@ private:
     QPixmap m_scaledBackground;
     QSize m_scaledFor;
     qint64 m_scaledKey = 0;
+    QRectF m_scaledCrop;
     SimulatedSource *m_simulated = nullptr;
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;

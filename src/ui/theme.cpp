@@ -196,7 +196,10 @@ QJsonObject Settings::toJson() const
     return {{"mode", modeName(mode)},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
-            {"background", QJsonObject{{"image", backgroundImage}, {"dim", imageDim}, {"cardOpacity", cardOpacity}}}};
+            {"background", QJsonObject{{"image", backgroundImage},
+                                       {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
+                                       {"dim", imageDim},
+                                       {"cardOpacity", cardOpacity}}}};
 }
 
 Settings Settings::fromJson(const QJsonObject &json)
@@ -211,6 +214,13 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.light = colorsFromJson(json.value("light").toObject());
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
+    const QJsonArray crop = background.value("crop").toArray();
+    if (crop.size() == 4) {
+        const QRectF rect(crop[0].toDouble(), crop[1].toDouble(), crop[2].toDouble(), crop[3].toDouble());
+        // 只认落在整张图范围里的框，存坏了就当没裁剪
+        if (!rect.isEmpty() && QRectF(0, 0, 1, 1).adjusted(-1e-6, -1e-6, 1e-6, 1e-6).contains(rect))
+            settings.imageCrop = rect;
+    }
     settings.imageDim = qBound(0, background.value("dim").toInt(settings.imageDim), 90);
     settings.cardOpacity = qBound(30, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
     return settings;

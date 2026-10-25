@@ -6,6 +6,7 @@
 #include <QList>
 #include <QObject>
 #include <QPixmap>
+#include <QRectF>
 #include <QString>
 
 class QApplication;
@@ -44,6 +45,7 @@ struct Settings
 
     // 背景图(夜间、白天共用)。路径是复制到程序数据目录里的那一份，原图删了也不影响
     QString backgroundImage;  // 空 = 不用背景图
+    QRectF imageCrop;         // 用图片的哪一块(相对比例，(0,0,1,1) 是整张图)；空的 = 整张图居中铺满
     int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
     int cardOpacity = 85;     // 面板、控件、波形图的不透明度(30 ~ 100%)：越小越透出背景图
 

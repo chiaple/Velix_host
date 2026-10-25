@@ -115,13 +115,21 @@ void MainWindow::paintEvent(QPaintEvent *event)
         return;
     }
 
-    // 按"铺满"缩放：图片等比放大到盖住整个窗口，多出来的部分裁掉(跟桌面壁纸的"填充"一样)
-    if (m_scaledFor != size() || m_scaledKey != image.cacheKey()) {
-        m_scaledBackground = image.scaled(size() * devicePixelRatioF(), Qt::KeepAspectRatioByExpanding,
-                                          Qt::SmoothTransformation);
+    // 先取用户在「裁剪」里框的那一块，再按"铺满"缩放：等比放大到盖住整个窗口，多出来的部分裁掉
+    // (框的长宽比是按当时的窗口定的，窗口拉长拉扁后两边或上下会再多裁一点)
+    const QRectF crop = Theme::settings().imageCrop;
+    if (m_scaledFor != size() || m_scaledKey != image.cacheKey() || m_scaledCrop != crop) {
+        const QPixmap part = crop.isEmpty()
+                                 ? image
+                                 : image.copy(QRectF(crop.x() * image.width(), crop.y() * image.height(),
+                                                     crop.width() * image.width(), crop.height() * image.height())
+                                                  .toRect());
+        m_scaledBackground = part.scaled(size() * devicePixelRatioF(), Qt::KeepAspectRatioByExpanding,
+                                         Qt::SmoothTransformation);
         m_scaledBackground.setDevicePixelRatio(devicePixelRatioF());
         m_scaledFor = size();
         m_scaledKey = image.cacheKey();
+        m_scaledCrop = crop;
     }
 
     QPainter painter(this);

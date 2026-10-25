@@ -1,4 +1,5 @@
 #include "ui/appearancedialog.h"
+#include "ui/imagecropdialog.h"
 
 #include <QButtonGroup>
 #include <QColorDialog>
@@ -62,6 +63,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_paletteTabs(new QTabBar(this))
     , m_imageName(new QLabel(this))
     , m_clearImage(new QPushButton(tr("不用背景图"), this))
+    , m_cropImage(new QPushButton(tr("裁剪…"), this))
     , m_dim(new QSlider(Qt::Horizontal, this))
     , m_opacity(new QSlider(Qt::Horizontal, this))
     , m_dimValue(new QLabel(this))
@@ -98,6 +100,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     m_opacity->setValue(m_edited.cardOpacity);
     auto *imageRow = new QHBoxLayout;
     imageRow->addWidget(chooseImage);
+    imageRow->addWidget(m_cropImage);
     imageRow->addWidget(m_clearImage);
     imageRow->addWidget(m_imageName, 1);
     auto *backgroundGrid = new QGridLayout(backgroundBox);
@@ -111,6 +114,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     backgroundGrid->setColumnStretch(1, 1);
 
     connect(chooseImage, &QPushButton::clicked, this, &AppearanceDialog::chooseImage);
+    connect(m_cropImage, &QPushButton::clicked, this, &AppearanceDialog::cropImage);
     connect(m_clearImage, &QPushButton::clicked, this, [this] {
         m_edited.backgroundImage.clear();
         refreshBackground();
@@ -232,7 +236,24 @@ void AppearanceDialog::chooseImage()
         return;
     }
     m_edited.backgroundImage = imported;
+    m_edited.imageCrop = {};
     refreshBackground();
+    preview();
+    cropImage();  // 新选的图先裁一下：选用哪一块
+}
+
+void AppearanceDialog::cropImage()
+{
+    const QPixmap image(m_edited.backgroundImage);
+    if (image.isNull())
+        return;
+    // 框的长宽比跟主窗口一样(这个对话框是从主窗口打开的，parentWidget 就是主窗口)
+    QWidget *main = parentWidget() ? parentWidget()->window() : nullptr;
+    const double aspect = main && main->height() > 0 ? double(main->width()) / main->height() : 16.0 / 10.0;
+    ImageCropDialog dialog(image, aspect, m_edited.imageCrop, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    m_edited.imageCrop = dialog.crop();
     preview();
 }
 
@@ -241,6 +262,7 @@ void AppearanceDialog::refreshBackground()
     const bool hasImage = !m_edited.backgroundImage.isEmpty();
     m_imageName->setText(hasImage ? tr("已设置背景图") : tr("没有背景图"));
     m_clearImage->setEnabled(hasImage);
+    m_cropImage->setEnabled(hasImage);
     // 没有背景图时这两个滑条不起作用，灰掉
     m_dim->setEnabled(hasImage);
     m_opacity->setEnabled(hasImage);

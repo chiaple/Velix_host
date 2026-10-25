@@ -151,6 +151,8 @@ qt_add_executable(appVelixHost
     src/ui/theme.cpp
     src/ui/appearancedialog.h
     src/ui/appearancedialog.cpp
+    src/ui/imagecropdialog.h
+    src/ui/imagecropdialog.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
