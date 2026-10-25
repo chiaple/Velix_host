@@ -51,6 +51,9 @@
 #ifdef VELIX_HAS_WEBSOCKETS
 #include "ui/connection/websocketpanel.h"
 #endif
+#ifdef VELIX_HAS_LIBSSH
+#include "ui/connection/sshpanel.h"
+#endif
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
@@ -92,6 +95,9 @@ MainWindow::MainWindow(QWidget *parent)
     m_panels.append(new WebSocketPanel(this));  // 装了 Qt WebSockets 模块才有
 #endif
     m_panels.append(new MqttPanel(this));
+#ifdef VELIX_HAS_LIBSSH
+    m_panels.append(new SshPanel(this));  // 装了 libssh 才有
+#endif
     m_panels.append(new ReplayPanel(this));
     m_panels.append(new SimulatedPanel(this));
     resize(1200, 760);

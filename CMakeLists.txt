@@ -16,6 +16,9 @@ endif()
 # 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
 #   WebSockets  → WebSocket 客户端
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets)
+#   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh) → SSH
+#   libssh 自带 CMake 配置文件；Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 不一定找得到，提示一下位置
+find_package(libssh CONFIG QUIET HINTS /opt/homebrew /usr/local)
 
 qt_standard_project_setup(REQUIRES 6.10)
 
@@ -114,6 +117,11 @@ if(TARGET Qt6::WebSockets)
     target_sources(velixcore PRIVATE src/comm/websocketsource.h src/comm/websocketsource.cpp)
     target_link_libraries(velixcore PUBLIC Qt6::WebSockets)
     target_compile_definitions(velixcore PUBLIC VELIX_HAS_WEBSOCKETS)
+endif()
+if(TARGET ssh)
+    target_sources(velixcore PRIVATE src/comm/sshsource.h src/comm/sshsource.cpp)
+    target_link_libraries(velixcore PUBLIC ssh)
+    target_compile_definitions(velixcore PUBLIC VELIX_HAS_LIBSSH)
 endif()
 
 # ---------- 界面程序 ----------
@@ -248,6 +256,9 @@ target_link_libraries(appVelixHost
 )
 if(TARGET Qt6::WebSockets)
     target_sources(appVelixHost PRIVATE src/ui/connection/websocketpanel.h src/ui/connection/websocketpanel.cpp)
+endif()
+if(TARGET ssh)
+    target_sources(appVelixHost PRIVATE src/ui/connection/sshpanel.h src/ui/connection/sshpanel.cpp)
 endif()
 
 if(EMSCRIPTEN)
