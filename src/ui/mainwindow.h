@@ -29,7 +29,8 @@ class Recorder;
 class QStackedWidget;
 class SideBar;
 class Workspace;
-class QHBoxLayout;
+class QAction;
+class QToolBar;
 
 namespace Automation {
 class AutomationStore;
@@ -62,8 +63,8 @@ protected:
 
 private:
     void setupToolBar();
-    // macOS：标题栏和顶部栏合成一条(标题栏透明、顶部栏顶到最上面)，顶部栏最左边给红黄绿按钮让位
-    void setupTitleBar(QHBoxLayout *layout);
+    // macOS：标题栏和工具栏合成一条(标题栏透明、工具栏顶到最上面)，返回给红黄绿按钮让位的那段空白
+    void setupTitleBar(QToolBar *bar);
     void setupCentralArea();
     void setupStatusBar();
     void connectDataFlow();
@@ -156,8 +157,8 @@ private:
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
-    QWidget *m_toolBar = nullptr;        // 顶部栏(连接方式、协议、连接、配置、外观)
-    QWidget *m_titleBarInset = nullptr;  // macOS 顶部栏最左边给红黄绿按钮让位的空白，其他系统没有
+    QToolBar *m_toolBar = nullptr;
+    QAction *m_titleBarInset = nullptr;  // macOS 工具栏最左边给红黄绿按钮让位的空白，其他系统没有
 
     StreamDecoder::Stats m_lastStats;  // 上一秒的累计统计，前后相减得到每秒速率
 };

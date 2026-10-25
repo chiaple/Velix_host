@@ -40,8 +40,6 @@ SerialPanel::SerialPanel(QWidget *parent)
     , m_settingsButton(new QToolButton(this))
 {
     m_portBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-    // 平时按串口名的长度显示；窗口窄的时候可以压到这么窄(名字显示不全，点开下拉框看得到全名)
-    m_portBox->setMinimumWidth(120);
     // 可编辑：列表里没有的串口(socat 建的虚拟串口 /dev/ttys003 这类)可以直接输入路径
     m_portBox->setEditable(true);
     m_portBox->setInsertPolicy(QComboBox::NoInsert);  // 输入的不加进列表，下次刷新照样按系统里有的列

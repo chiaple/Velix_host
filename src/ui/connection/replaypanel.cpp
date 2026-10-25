@@ -25,9 +25,6 @@ ReplayPanel::ReplayPanel(QWidget *parent)
     m_speed->setCurrentIndex(2);
     m_speed->setToolTip(tr("按录制时的节奏放；倍速越大放得越快，「最快」不等直接全放完"));
 
-    // 文件名可能很长：窗口窄的时候先压缩它，放不下的部分被截掉
-    m_name->setMinimumWidth(40);
-
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
