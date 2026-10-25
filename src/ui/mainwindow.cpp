@@ -6,6 +6,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QTemporaryDir>
+#include <QMenu>
+#include <QFileDialog>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
@@ -38,6 +41,7 @@
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
+#include "ui/configdialog.h"
 #include "ui/consoletile.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
@@ -142,6 +146,165 @@ void MainWindow::paintEvent(QPaintEvent *event)
     painter.fillRect(rect(), veil);
 }
 
+// 按勾选的部分收集配置，每部分一个 JSON(格式见 ConfigBundle)
+QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) const
+{
+    using ConfigBundle::Part;
+    QJsonObject profiles;
+    {
+        QJsonObject layout;
+        m_profiles->save(&layout);  // 所有方案的流程和文件区
+        profiles = layout.value("profiles").toObject();
+    }
+
+    QJsonObject result;
+    for (Part part : parts) {
+        QJsonValue value;
+        switch (part) {
+        case Part::Appearance: {
+            QJsonObject appearance = Theme::settings().toJson();
+            // 背景图直接塞进文件里(base64 是把二进制换成文字的编码)，到别的电脑上导入也有图
+            QFile image(Theme::settings().backgroundImage);
+            if (!Theme::settings().backgroundImage.isEmpty() && image.open(QIODevice::ReadOnly)) {
+                appearance.insert("imageData", QString::fromLatin1(image.readAll().toBase64()));
+                appearance.insert("imageSuffix", QFileInfo(image.fileName()).suffix());
+            }
+            value = appearance;
+            break;
+        }
+        case Part::Workspace:
+            value = m_workspace->saveLayout();
+            break;
+        case Part::Commands:
+            value = m_commands->toJson();
+            break;
+        case Part::Flows:
+            value = ConfigBundle::flowsPart(profiles);
+            break;
+        case Part::Files:
+            value = ConfigBundle::filesPart(profiles);
+            break;
+        case Part::Connection:
+            value = QJsonObject{{"baud", m_baudBox->currentText()},
+                                {"serialOptions", m_serialOptions.toJson()},
+                                {"protocol", m_protocolBox->currentData().toInt()},
+                                {"console", m_console->saveSettings()}};
+            break;
+        }
+        result.insert(ConfigBundle::key(part), value);
+    }
+    return result;
+}
+
+void MainWindow::exportConfig()
+{
+    ConfigDialog dialog(ConfigDialog::Mode::Export, ConfigBundle::allParts(), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QString path = QFileDialog::getSaveFileName(this, tr("导出配置"),
+                                                QDir::homePath() + QStringLiteral("/Velix 配置.velix"),
+                                                tr("Velix 配置 (*.velix)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".velix"), Qt::CaseInsensitive))
+        path += QStringLiteral(".velix");
+
+    QFile file(path);
+    const QByteArray data = QJsonDocument(ConfigBundle::makeFile(collectConfig(dialog.selected()))).toJson();
+    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
+        QMessageBox::warning(this, tr("导出配置"), tr("写不进 %1：%2").arg(path, file.errorString()));
+        return;
+    }
+    m_console->appendInfo(tr("配置已导出到 %1").arg(path));
+}
+
+void MainWindow::importConfig()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
+                                                      tr("Velix 配置 (*.velix);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+
+    QFile file(path);
+    QJsonParseError parseError;
+    const QJsonDocument document =
+        file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll(), &parseError) : QJsonDocument();
+    QString error = file.isOpen() ? parseError.errorString() : file.errorString();
+    const QJsonObject parts = document.isObject() ? ConfigBundle::parts(document.object(), &error) : QJsonObject();
+    if (parts.isEmpty()) {
+        QMessageBox::warning(this, tr("导入配置"), tr("读不出 %1：%2").arg(path, error));
+        return;
+    }
+
+    // 文件里有哪几部分，只有这些能勾
+    QList<ConfigBundle::Part> available;
+    for (ConfigBundle::Part part : ConfigBundle::allParts()) {
+        if (parts.contains(ConfigBundle::key(part)))
+            available.append(part);
+    }
+    ConfigDialog dialog(ConfigDialog::Mode::Import, available, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    applyConfig(parts, dialog.selected());
+    saveState();  // 马上存下来，万一程序异常退出也不丢
+    m_console->appendInfo(tr("已从 %1 导入配置").arg(path));
+}
+
+void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected)
+{
+    using ConfigBundle::Part;
+    auto value = [&parts](Part part) { return parts.value(ConfigBundle::key(part)); };
+
+    if (selected.contains(Part::Appearance)) {
+        const QJsonObject appearance = value(Part::Appearance).toObject();
+        Theme::Settings settings = Theme::Settings::fromJson(appearance);
+        settings.backgroundImage.clear();  // 文件里的路径是别人电脑上的，不能用
+        const QByteArray image = QByteArray::fromBase64(appearance.value("imageData").toString().toLatin1());
+        if (!image.isEmpty()) {
+            // 先写到临时文件，再走跟「选择图片」一样的流程复制到程序数据目录
+            QTemporaryDir temp;
+            const QString imagePath = temp.filePath(QStringLiteral("background.") + appearance.value("imageSuffix").toString());
+            QFile out(imagePath);
+            if (temp.isValid() && out.open(QIODevice::WriteOnly) && out.write(image) == image.size()) {
+                out.close();
+                settings.backgroundImage = Theme::importBackgroundImage(imagePath);
+            }
+        }
+        Theme::setSettings(settings);
+    }
+
+    if (selected.contains(Part::Connection)) {
+        const QJsonObject connection = value(Part::Connection).toObject();
+        if (connection.contains("baud"))
+            m_baudBox->setCurrentText(connection.value("baud").toString());
+        m_serialOptions = SerialOptions::fromJson(connection.value("serialOptions").toObject());
+        const int protocol = m_protocolBox->findData(connection.value("protocol").toInt());
+        if (protocol >= 0)
+            m_protocolBox->setCurrentIndex(protocol);
+        m_console->loadSettings(connection.value("console").toObject());
+    }
+
+    // 指令要在流程前面：流程里的 send 可以引用指令的名字
+    if (selected.contains(Part::Commands))
+        m_commands->loadJson(value(Part::Commands).toArray());
+    if (selected.contains(Part::Workspace))
+        m_workspace->restoreLayout(value(Part::Workspace).toObject());
+
+    const bool flows = selected.contains(Part::Flows);
+    const bool files = selected.contains(Part::Files);
+    if (flows || files) {
+        QJsonObject layout;
+        m_profiles->save(&layout);
+        const QJsonObject merged = ConfigBundle::mergeProfiles(layout.value("profiles").toObject(),
+                                                               flows ? value(Part::Flows).toObject() : QJsonObject(),
+                                                               files ? value(Part::Files).toObject() : QJsonObject());
+        const QStringList errors = m_profiles->restore(QJsonObject{{"profiles", merged}});
+        for (const QString &error : errors)
+            m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));
+    }
+}
+
 void MainWindow::setupToolBar()
 {
     QToolBar *bar = addToolBar(tr("连接"));
@@ -215,7 +378,17 @@ void MainWindow::setupToolBar()
         AppearanceDialog dialog(this);
         dialog.exec();
     });
+    // 配置：导出 / 导入。按钮带下拉菜单，点开选导出还是导入
+    auto *config = new QPushButton(tr("配置"), bar);
+    config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
+    config->setToolTip(tr("把外观、工作台、指令、流程、文件区这些配置导出成一个 .velix 文件，或者从文件导入"));
+    auto *configMenu = new QMenu(config);
+    configMenu->addAction(tr("导出配置…"), this, &MainWindow::exportConfig);
+    configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
+    config->setMenu(configMenu);
+
     bar->addWidget(spacer);
+    bar->addWidget(config);
     bar->addWidget(appearance);
 }
 

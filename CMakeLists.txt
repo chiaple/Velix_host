@@ -55,6 +55,8 @@ qt_add_library(velixcore STATIC
     src/data/commandstore.cpp
     src/data/filestore.h
     src/data/filestore.cpp
+    src/data/configbundle.h
+    src/data/configbundle.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
     src/automation/extractor.h
@@ -153,6 +155,8 @@ qt_add_executable(appVelixHost
     src/ui/appearancedialog.cpp
     src/ui/imagecropdialog.h
     src/ui/imagecropdialog.cpp
+    src/ui/configdialog.h
+    src/ui/configdialog.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
@@ -246,3 +250,7 @@ add_test(NAME tst_filetransfer COMMAND tst_filetransfer)
 qt_add_executable(tst_serialoptions tests/tst_serialoptions.cpp)
 target_link_libraries(tst_serialoptions PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_serialoptions COMMAND tst_serialoptions)
+
+qt_add_executable(tst_configbundle tests/tst_configbundle.cpp)
+target_link_libraries(tst_configbundle PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_configbundle COMMAND tst_configbundle)

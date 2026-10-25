@@ -4,6 +4,7 @@
 #include <QSet>
 
 #include "comm/serialoptions.h"
+#include "data/configbundle.h"
 #include "comm/streamdecoder.h"
 
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
@@ -67,6 +68,11 @@ private:
     void toggleConnection();
     void toggleSimulation();
     void openSerialSettings();  // 波特率旁边的 ⚙
+    // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
+    void exportConfig();
+    void importConfig();
+    QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
+    void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
     void updateLinkStats();
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
