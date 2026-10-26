@@ -1,47 +1,46 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="dark scroll-smooth">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Velix 上位机 | 通用嵌入式调试与可视化平台</title>
   <meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程。支持 macOS 和 Windows。">
   <link rel="icon" type="image/png" href="assets/favicon.png">
-  
+
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
-      darkMode: 'media',
+      darkMode: 'class',
       theme: {
         extend: {
           fontFamily: {
-            sans: ['-apple-system', 'BlinkMacSystemFont', '"Inter"', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'sans-serif'],
-            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"SF Pro Text"', '"PingFang SC"', '"Hiragino Sans GB"', '"Microsoft YaHei"', 'sans-serif'],
+            mono: ['"SF Mono"', 'ui-monospace', 'Menlo', 'Monaco', 'Consolas', 'monospace']
           },
           colors: {
-            brand: {
-              50: '#eff6ff',
-              100: '#dbeafe',
-              400: '#60a5fa',
-              500: '#3b82f6',
-              600: '#2563eb',
-              900: '#1e3a8a',
-              glow: '#3b82f6'
+            apple: {
+              bg: '#000000',
+              surface: '#0d0d0f',
+              card: 'rgba(22, 22, 26, 0.65)',
+              border: 'rgba(255, 255, 255, 0.08)',
+              glow: '#2997ff',
+              cyan: '#64ccc5',
+              purple: '#bf5af2'
             }
           },
           animation: {
-            'pulse-slow': 'pulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-            'float': 'float 6s ease-in-out infinite',
-            'glow-pulse': 'glowPulse 3s ease-in-out infinite alternate',
+            'glow-pulse': 'glowPulse 4s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+            'float-slow': 'float 8s ease-in-out infinite'
           },
           keyframes: {
+            glowPulse: {
+              '0%, 100%': { opacity: '0.3', filter: 'blur(30px)' },
+              '50%': { opacity: '0.75', filter: 'blur(50px)' }
+            },
             float: {
               '0%, 100%': { transform: 'translateY(0px)' },
-              '50%': { transform: 'translateY(-8px)' },
-            },
-            glowPulse: {
-              '0%': { opacity: '0.4', filter: 'drop-shadow(0 0 15px rgba(59, 130, 246, 0.4))' },
-              '100%': { opacity: '0.8', filter: 'drop-shadow(0 0 35px rgba(59, 130, 246, 0.8))' }
+              '50%': { transform: 'translateY(-12px)' }
             }
           }
         }
@@ -50,213 +49,193 @@
   </script>
 
   <style>
-    /* CSS Custom Properties & Glassmorphism Theme Architecture */
+    /* Premium Apple Glass & Smooth Depth System */
     :root {
-      --bg: #0b0c10;
-      --bg-surface: #12141a;
-      --card-bg: rgba(23, 25, 33, 0.7);
-      --card-border: rgba(255, 255, 255, 0.08);
-      --card-border-hover: rgba(59, 130, 246, 0.4);
-      --text-main: #f3f4f6;
-      --text-muted: #9ca3af;
-      --accent-glow: rgba(59, 130, 246, 0.18);
-      --grid-line: rgba(255, 255, 255, 0.03);
-      --code-bg: #161822;
-      color-scheme: dark;
-    }
-
-    @media (prefers-color-scheme: light) {
-      :root {
-        --bg: #f8fafc;
-        --bg-surface: #ffffff;
-        --card-bg: rgba(255, 255, 255, 0.8);
-        --card-border: rgba(0, 0, 0, 0.08);
-        --card-border-hover: rgba(37, 99, 235, 0.4);
-        --text-main: #0f172a;
-        --text-muted: #64748b;
-        --accent-glow: rgba(37, 99, 235, 0.12);
-        --grid-line: rgba(0, 0, 0, 0.04);
-        --code-bg: #f1f5f9;
-        color-scheme: light;
-      }
+      --apple-accent: #2997ff;
+      --apple-border: rgba(255, 255, 255, 0.09);
+      --glass-bg: rgba(18, 18, 22, 0.6);
+      --glass-blur: blur(30px);
     }
 
     body {
-      background-color: var(--bg);
-      color: var(--text-main);
+      background-color: #000000;
+      color: #f5f5f7;
       overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
     }
 
-    /* Ambient Mesh Gradient Background */
-    .ambient-bg {
-      position: fixed;
-      top: 0; left: 0; width: 100vw; height: 100vh;
-      pointer-events: none;
-      z-index: -2;
-      background: 
-        radial-gradient(circle at 20% 15%, rgba(59, 130, 246, 0.12), transparent 45%),
-        radial-gradient(circle at 80% 60%, rgba(147, 51, 234, 0.08), transparent 45%),
-        radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.06), transparent 50%);
+    /* Spatial Canvas Grid Background */
+    .spatial-grid {
+      background-image:
+              radial-gradient(circle at 50% 30%, rgba(41, 151, 255, 0.12), transparent 60%),
+              radial-gradient(circle at 80% 80%, rgba(191, 90, 242, 0.08), transparent 50%),
+              linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+              linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
     }
 
-    .grid-overlay {
-      position: fixed;
-      top: 0; left: 0; width: 100vw; height: 100vh;
-      pointer-events: none;
-      z-index: -1;
-      background-image: 
-        linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-        linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-      background-size: 40px 40px;
+    /* Apple-style Frosted Glass Card */
+    .apple-glass {
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      border: 1px solid var(--apple-border);
+      box-shadow: 0 30px 60px -12px rgba(0, 0, 0, 0.56);
+      transition: border-color 0.4s cubic-bezier(0.16, 1, 0.3, 1), transform 0.4s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.4s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
-    /* Custom Scrollbar */
-    ::-webkit-scrollbar { width: 8px; }
-    ::-webkit-scrollbar-track { background: var(--bg); }
-    ::-webkit-scrollbar-thumb { background: rgba(156, 163, 175, 0.3); border-radius: 4px; }
-    ::-webkit-scrollbar-thumb:hover { background: rgba(156, 163, 175, 0.5); }
-
-    /* Glassmorphism Cards */
-    .glass-card {
-      background: var(--card-bg);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--card-border);
-      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-    
-    .glass-card:hover {
-      border-color: var(--card-border-hover);
-      box-shadow: 0 12px 30px -10px var(--accent-glow);
-      transform: translateY(-2px);
+    .apple-glass:hover {
+      border-color: rgba(41, 151, 255, 0.4);
+      box-shadow: 0 40px 80px -15px rgba(41, 151, 255, 0.18);
     }
 
-    .glass-nav {
-      background: color-mix(in srgb, var(--bg-surface) 75%, transparent);
-      backdrop-filter: blur(20px);
-      -webkit-backdrop-filter: blur(20px);
-      border-bottom: 1px solid var(--card-border);
-    }
-
-    /* Code styling */
+    /* Code Block Styling */
     code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.875em;
-      background: var(--code-bg);
-      border: 1px solid var(--card-border);
+      font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.85em;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 6px;
-      padding: 2px 6px;
+      padding: 2px 7px;
+      color: #90caf9;
     }
 
-    /* Scroll Reveal Animation Classes */
-    .reveal-init {
-      opacity: 0;
-      transform: translateY(24px);
-      transition: opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1), transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
-    }
-    .reveal-active {
-      opacity: 1;
-      transform: translateY(0);
-    }
+    /* Hide scrollbar for smooth custom feel */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #000; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.4); }
 
     /* Target badge for OS recommendation */
     .download.current {
-      border-color: rgba(59, 130, 246, 0.8) !important;
-      box-shadow: 0 0 25px rgba(59, 130, 246, 0.25);
+      border-color: rgba(41, 151, 255, 0.8) !important;
+      background: rgba(41, 151, 255, 0.08) !important;
+      box-shadow: 0 0 35px rgba(41, 151, 255, 0.25);
+    }
+
+    /* Apple Keynote Text Gradient */
+    .text-gradient-apple {
+      background: linear-gradient(180deg, #ffffff 0%, #a1a1a6 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .text-gradient-blue {
+      background: linear-gradient(135deg, #2997ff 0%, #90caf9 50%, #64ccc5 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    /* Perspective Container for 3D Hero Screen Reveal */
+    .perspective-container {
+      perspective: 1200px;
+    }
+    .hero-spatial-card {
+      transform-style: preserve-3d;
+      will-change: transform, opacity;
+    }
+
+    /* Smooth Scroll Trigger Fade In */
+    .scroll-reveal {
+      opacity: 0;
+      transform: translateY(40px) scale(0.96);
+      transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1), transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .scroll-reveal.visible {
+      opacity: 1;
+      transform: translateY(0) scale(1);
     }
   </style>
 </head>
-<body class="selection:bg-brand-500 selection:text-white">
+<body class="selection:bg-apple-glow selection:text-white">
 
-  <!-- Ambient Light Gradients -->
-  <div class="ambient-bg"></div>
-  <div class="grid-overlay"></div>
+<!-- Ambient Light Mesh Background -->
+<div class="fixed inset-0 spatial-grid pointer-events-none -z-10"></div>
+<div class="fixed top-1/4 left-1/2 -translate-x-1/2 w-[800px] h-[400px] bg-blue-600/15 rounded-full animate-glow-pulse pointer-events-none -z-10"></div>
 
-  <!-- Sticky Glass Navbar -->
-  <header class="sticky top-0 z-50 glass-nav transition-all duration-300">
-    <div class="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-      <a class="brand flex items-center gap-3 font-bold tracking-widest text-lg text-current hover:opacity-80 transition-opacity" href="#">
-        <img src="assets/icon.png" alt="Velix Icon" class="w-8 h-8 rounded-lg shadow-sm drop-shadow-[0_0_8px_rgba(59,130,246,0.5)]" onerror="this.src='https://placehold.co/64x64/2563eb/ffffff?text=V'">
-        <span class="bg-gradient-to-r from-blue-400 via-brand-400 to-indigo-300 bg-clip-text text-transparent">VELIX</span>
+<!-- Sticky Apple Header -->
+<header class="sticky top-0 z-50 backdrop-blur-2xl bg-black/60 border-b border-white/10 transition-all duration-300">
+  <div class="max-w-6xl mx-auto px-6 h-14 flex items-center justify-between">
+    <a class="brand flex items-center gap-3 font-semibold tracking-wider text-base hover:opacity-80 transition-opacity" href="#">
+      <img src="assets/icon.png" alt="Velix Icon" class="w-7 h-7 rounded-lg shadow-md shadow-blue-500/20" onerror="this.src='https://placehold.co/64x64/2997ff/ffffff?text=V'">
+      <span class="tracking-widest text-gradient-blue font-bold">VELIX</span>
+    </a>
+
+    <nav class="hidden md:flex items-center gap-8 text-xs font-medium text-gray-400">
+      <a href="#features" class="hover:text-white transition-colors">功能</a>
+      <a href="#connections" class="hover:text-white transition-colors">连接方式</a>
+      <a href="#upcoming" class="hover:text-white transition-colors">敬请期待</a>
+      <a href="#download" class="hover:text-white transition-colors">下载</a>
+      <a id="nav-github" class="github-icon flex items-center gap-2 text-gray-300 hover:text-white transition-colors" href="#" target="_blank" rel="noopener" title="GitHub 源码">
+        <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
       </a>
+    </nav>
+  </div>
+</header>
 
-      <nav class="hidden md:flex items-center gap-8 text-sm font-medium text-gray-400">
-        <a href="#features" class="hover:text-white transition-colors">功能</a>
-        <a href="#connections" class="hover:text-white transition-colors">连接方式</a>
-        <a href="#upcoming" class="hover:text-white transition-colors">敬请期待</a>
-        <a href="#download" class="hover:text-white transition-colors">下载</a>
-        <a id="nav-github" class="github-icon flex items-center gap-2 text-gray-300 hover:text-white transition-colors" href="#" target="_blank" rel="noopener" title="GitHub 源码">
-          <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-        </a>
-      </nav>
+<main class="max-w-6xl mx-auto px-6">
+
+  <!-- Hero Product Reveal Section -->
+  <section class="hero pt-24 pb-16 text-center relative">
+    <div class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-blue-400 mb-8 backdrop-blur-lg animate-float-slow">
+      <span class="w-2 h-2 rounded-full bg-blue-400 animate-pulse"></span>
+      通用嵌入式调试上位机 · 重磅发布
     </div>
-  </header>
 
-  <main class="max-w-6xl mx-auto px-6">
+    <h1 class="text-5xl sm:text-7xl font-extrabold tracking-tight mb-6 text-gradient-apple leading-tight">
+      重新定义<br><span class="text-gradient-blue">嵌入式调试体验</span>
+    </h1>
 
-    <!-- Hero Section -->
-    <section class="hero pt-16 pb-12 text-center relative">
-      <div class="flex justify-center mb-6">
-        <div class="relative group">
-          <div class="absolute -inset-1 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-2xl blur-lg opacity-75 group-hover:opacity-100 transition duration-1000 group-hover:duration-200 animate-pulse-slow"></div>
-          <img class="logo relative w-24 h-24 md:w-28 md:h-28 rounded-2xl p-2 bg-gray-950/80 border border-white/10" src="assets/icon.png" alt="Velix 图标" onerror="this.src='https://placehold.co/112x112/1e3a8a/ffffff?text=Velix'">
-        </div>
-      </div>
+    <p class="tagline text-lg sm:text-2xl text-gray-400 max-w-3xl mx-auto mb-10 font-light leading-relaxed">
+      接上设备，看实时波形与频谱，自动化下发命令。把专业调试台拼成你想要的极简姿态。
+    </p>
 
-      <h1 class="text-4xl sm:text-6xl font-extrabold tracking-tight mb-4 bg-gradient-to-b from-white via-gray-100 to-gray-400 bg-clip-text text-transparent">
-        VELIX
-      </h1>
+    <div class="actions flex flex-wrap justify-center gap-5 mb-6" id="hero-actions">
+      <a class="btn primary group relative inline-flex items-center gap-3 px-8 py-4 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-medium text-base shadow-2xl shadow-blue-500/30 hover:shadow-blue-500/50 hover:scale-105 active:scale-95 transition-all duration-300" id="hero-download" href="#download">
+        <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+        <span id="hero-download-text">免费下载</span>
+      </a>
+      <a class="btn inline-flex items-center gap-2 px-8 py-4 rounded-full apple-glass text-gray-300 font-medium text-base hover:text-white hover:border-gray-400 hover:scale-105 active:scale-95 transition-all" href="#features">
+        探索更多功能
+      </a>
+    </div>
 
-      <p class="tagline text-lg sm:text-xl text-gray-400 max-w-2xl mx-auto mb-8 font-light leading-relaxed">
-        通用的嵌入式调试上位机。接上设备，看实时波形和频谱，收发命令，把调试台拼成你想要的样子。
-      </p>
+    <div class="meta text-xs text-gray-500 font-mono tracking-wider min-h-[1.5rem]" id="hero-meta">
+      macOS · Windows
+    </div>
 
-      <div class="actions flex flex-wrap justify-center gap-4 mb-4" id="hero-actions">
-        <a class="btn primary group relative inline-flex items-center gap-3 px-8 py-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold text-base shadow-lg shadow-blue-500/25 hover:shadow-blue-500/40 hover:scale-[1.02] active:scale-[0.98] transition-all duration-200" id="hero-download" href="#download">
-          <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
-          <span id="hero-download-text">免费下载</span>
-        </a>
-        <a class="btn inline-flex items-center gap-2 px-7 py-3.5 rounded-xl glass-card text-gray-200 font-semibold text-base hover:text-white hover:border-gray-500 hover:scale-[1.02] active:scale-[0.98] transition-all" href="#features">
-          看看能做什么
-        </a>
-      </div>
+    <!-- 3D Spatial Interactive Hero Oscilloscope Display Card -->
+    <div class="perspective-container mt-16 mb-12">
+      <div id="spatial-card" class="hero-spatial-card apple-glass rounded-3xl overflow-hidden shadow-[0_50px_100px_-20px_rgba(0,0,0,0.9)] border border-white/15 relative transition-transform duration-200 ease-out">
 
-      <div class="meta text-sm text-gray-400 min-h-[1.5rem]" id="hero-meta">
-        macOS · Windows
-      </div>
-
-      <!-- Live Oscilloscope & FFT Interactive Canvas Card Frame -->
-      <div class="shot mt-12 rounded-2xl glass-card overflow-hidden shadow-2xl relative border border-white/10 group">
-        
-        <!-- Live Visualizer Header Control Bar -->
-        <div class="bg-gray-950/80 px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-4">
+        <!-- Keynote Oscilloscope Header Bar -->
+        <div class="bg-black/80 px-5 py-3.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-4">
           <div class="flex items-center gap-2">
             <span class="w-3 h-3 rounded-full bg-red-500/80"></span>
             <span class="w-3 h-3 rounded-full bg-yellow-500/80"></span>
             <span class="w-3 h-3 rounded-full bg-green-500/80"></span>
-            <span class="ml-2 text-xs font-mono text-gray-400 hidden sm:inline">Velix Interactive Live Oscilloscope Preview</span>
+            <span class="ml-3 text-xs font-mono text-gray-400">Velix Real-time DSP Oscilloscope Visualizer</span>
           </div>
 
-          <div class="flex items-center gap-3 text-xs font-mono">
-            <div class="flex items-center gap-1.5 bg-gray-900 px-2.5 py-1 rounded-md border border-white/5">
-              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-              <span class="text-emerald-400">CH1: Sine Wave</span>
+          <div class="flex items-center gap-4 text-xs font-mono">
+            <div class="flex items-center gap-2 bg-white/5 px-3 py-1 rounded-full border border-white/10">
+              <span class="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+              <span class="text-cyan-400">CH1: 50.0Hz Sine</span>
             </div>
-            <div class="flex items-center gap-1.5 bg-gray-900 px-2.5 py-1 rounded-md border border-white/5 hidden md:flex">
-              <span class="w-2 h-2 rounded-full bg-blue-400"></span>
-              <span class="text-blue-400">CH2: Noise + FFT</span>
+            <div class="flex items-center gap-2 bg-white/5 px-3 py-1 rounded-full border border-white/10 hidden sm:flex">
+              <span class="w-2 h-2 rounded-full bg-purple-400"></span>
+              <span class="text-purple-400">CH2: FFT Spectrum</span>
             </div>
-            <button id="toggle-wave-type" class="px-2.5 py-1 rounded bg-blue-600/30 hover:bg-blue-600/50 text-blue-300 border border-blue-500/30 transition-colors">
-              波形模式: <span id="wave-mode-label">实时正弦 + 噪声</span>
+            <button id="toggle-wave-type" class="px-3 py-1 rounded-full bg-blue-500/20 hover:bg-blue-500/40 text-blue-300 border border-blue-400/30 transition-all active:scale-95">
+              信号模式: <span id="wave-mode-label">双通道正弦 + 频谱</span>
             </button>
           </div>
         </div>
 
-        <!-- Interactive Signal Canvas -->
-        <div class="relative w-full h-[320px] sm:h-[420px] bg-black/90">
+        <!-- Live Interactive Canvas -->
+        <div class="relative w-full h-[360px] sm:h-[480px] bg-black">
           <canvas id="hero-canvas" class="w-full h-full block cursor-crosshair"></canvas>
-          
-          <!-- Fallback Image if Canvas Fails or for Static SEO Preview -->
+
           <noscript>
             <picture>
               <source srcset="assets/screenshot-light.png" media="(prefers-color-scheme: light)">
@@ -264,559 +243,620 @@
             </picture>
           </noscript>
 
-          <!-- Floating Overlay Controls -->
-          <div class="absolute bottom-4 right-4 bg-gray-950/80 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 text-xs font-mono text-gray-300 flex items-center gap-3 shadow-lg pointer-events-none sm:pointer-events-auto">
+          <!-- Floating Spatial Telemetry HUD Overlay -->
+          <div class="absolute bottom-6 right-6 backdrop-blur-2xl bg-black/70 px-4 py-2 rounded-2xl border border-white/10 text-xs font-mono text-gray-300 flex items-center gap-4 shadow-2xl pointer-events-none">
             <span>Freq: <strong class="text-blue-400" id="live-freq">50.0 Hz</strong></span>
-            <span>Vpp: <strong class="text-emerald-400">3.3 V</strong></span>
-            <span>Sample: <strong>1.2 kS/s</strong></span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Features Section -->
-    <section id="features" class="py-20 reveal-init">
-      <div class="text-center mb-16">
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">功能</h2>
-        <p class="lead text-gray-400 max-w-xl mx-auto font-light">
-          从看波形到批量烧录，调板子常做的事放在一个窗口里。
-        </p>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <!-- Feature Card 1 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-8 4 16 3-8h5"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">实时波形</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">每秒上千帧也流畅。滚轮缩放、拖动平移、暂停后往回翻看，每个波形图自己选显示哪些通道。</p>
+            <span>Vpp: <strong class="text-cyan-400">3.3 V</strong></span>
+            <span>Sampling: <strong class="text-emerald-400">2.4 kS/s</strong></span>
+            <span>Scroll Shift: <strong class="text-purple-400" id="scroll-hud">0%</strong></span>
           </div>
         </div>
 
-        <!-- Feature Card 2 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-4"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">频谱分析</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">波形图一键打开频域，自动测采样率，标出最高的峰，鼠标指到哪里就读出那里的频率和幅值，查谐波、找噪声很方便。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 3 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">自由拼装的调试台</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">波形、仪表、数值、按钮、命令行，按需添加，拖动摆放、拉伸大小，分成多个页面，关掉再开还是原样。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 4 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">协议自动识别</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">JustFloat、FireWater 波形帧和普通文字混在一起发也能自动分开；设备发一行描述就能给通道起名、加单位。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 5 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l12 8-12 8z"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">自动化流程</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">发命令、等回复(超时自动重试)、判断分支、调用子流程、传文件，点几下拼成一个流程；还能设触发规则，收到某句话就自动执行。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 6 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6m0 0-3 3m3-3 3 3"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">固件传输</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">XMODEM、XMODEM-1K、YMODEM 和原样发送，带进度和 CRC 校验，对接常见的 Bootloader。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 7 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">录制和回放</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">把收到的数据连同时间录下来，之后按原来的节奏重放，不接板子也能复现现场、反复分析。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 8 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-pink-500/10 border border-pink-500/20 text-pink-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2-2.4-2H16a2 2 0 0 1-1.6-3.2l.4-.5C16 4.6 14.5 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">外观随你改</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">白天、夜间、跟随系统；两套配色每个颜色都能改，还能用自己的图片做背景。</p>
-          </div>
-        </div>
-
-        <!-- Feature Card 9 -->
-        <div class="glass-card rounded-2xl p-6 flex flex-col justify-between">
-          <div>
-            <div class="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center mb-4">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14v7m0 0 3-3m-3 3-3-3"/></svg>
-            </div>
-            <h3 class="text-lg font-semibold mb-2">指令和配置导出</h3>
-            <p class="text-gray-400 text-sm leading-relaxed">常用命令存成按钮一点就发；调试台、指令、流程、外观可以打包成一个文件，带到别的电脑或分给同事。</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Connections Chips Section -->
-    <section id="connections" class="py-16 reveal-init">
-      <div class="text-center mb-12">
-        <h2 class="text-3xl font-bold tracking-tight mb-3">连接方式</h2>
-        <p class="lead text-gray-400 max-w-xl mx-auto font-light">
-          工具栏选一种连接方式就能用，波形、命令行、流程对所有连接方式都一样。
-        </p>
-      </div>
-
-      <div class="chips flex flex-wrap justify-center gap-3 max-w-4xl mx-auto">
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">串口</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">TCP 客户端</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">TCP 服务器</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">UDP</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">WebSocket</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">MQTT</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">SSH</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">回放录制文件</span>
-        <span class="px-4 py-2 rounded-xl glass-card text-sm font-medium hover:border-blue-500/50 cursor-default">测试数据</span>
-        
-        <span class="px-4 py-2 rounded-xl border border-dashed border-gray-700/80 bg-gray-900/30 text-gray-500 text-sm font-medium">蓝牙 BLE (敬请期待)</span>
-        <span class="px-4 py-2 rounded-xl border border-dashed border-gray-700/80 bg-gray-900/30 text-gray-500 text-sm font-medium">CAN (敬请期待)</span>
-        <span class="px-4 py-2 rounded-xl border border-dashed border-gray-700/80 bg-gray-900/30 text-gray-500 text-sm font-medium">Modbus (敬请期待)</span>
-        <span class="px-4 py-2 rounded-xl border border-dashed border-gray-700/80 bg-gray-900/30 text-gray-500 text-sm font-medium">USB HID (敬请期待)</span>
-        <span class="px-4 py-2 rounded-xl border border-dashed border-gray-700/80 bg-gray-900/30 text-gray-500 text-sm font-medium">J-Link RTT (敬请期待)</span>
-      </div>
-    </section>
-
-    <!-- Upcoming Section -->
-    <section id="upcoming" class="py-20 reveal-init">
-      <div class="text-center mb-16">
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">敬请期待</h2>
-        <p class="lead text-gray-400 max-w-xl mx-auto font-light">
-          正在路上的功能。做好一个，就从这里挪到上面。
-        </p>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">控件插件 SDK</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">公开插件接口和示例，任何人都能用 C++ 开发自己的工作台控件，编译成插件放进来就能用，也可以开源分享给大家。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">蓝牙 BLE</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">扫描、连接低功耗蓝牙设备，订阅特征值收数据、写特征值发命令，不插线也能调试。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">CAN 总线</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">接 USB-CAN 适配器收发报文，按 CANopen / J1939 把报文翻译成看得懂的信号。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">Modbus</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">作为 Modbus RTU / TCP 主站，定时读写寄存器，读到的值直接画成波形。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">USB HID</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">免驱动的 USB HID 设备直接收发报告，不用虚拟串口。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">J-Link RTT 和读内存</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">通过调试器实时读单片机里的变量：J-Link RTT 收日志，配合 ELF 符号表按变量名直接看。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">3D 姿态视图</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">用收到的角度数据驱动 2D 截面和 3D 模型，转子、云台、飞控的姿态一眼看清。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">Linux 版</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">打包成 AppImage，下载后直接运行，常见发行版都能用。</p>
-        </div>
-
-        <div class="glass-card soon relative rounded-2xl p-6 border-dashed border-gray-800">
-          <span class="badge absolute top-5 right-5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">敬请期待</span>
-          <h3 class="text-lg font-semibold mb-2 pr-20">手机版</h3>
-          <p class="text-gray-400 text-sm leading-relaxed">先做安卓：通过网络或蓝牙连设备，看波形、发指令的精简版。</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- Download Section -->
-    <section id="download" class="py-20 reveal-init">
-      <div class="text-center mb-16">
-        <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">下载</h2>
-        <p class="lead text-gray-400 max-w-2xl mx-auto font-light" id="download-lead">
-          免费使用，下载后直接打开，不需要安装 Qt 或其他环境。
-        </p>
-      </div>
-
-      <div class="downloads grid grid-cols-1 md:grid-cols-2 gap-8 mb-16">
-        <!-- macOS Download Card -->
-        <div class="card download glass-card rounded-2xl p-8 relative flex flex-col justify-between" data-os="mac">
-          <div>
-            <h3 class="text-2xl font-bold flex items-center gap-3 mb-2">
-              <span class="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-current">
-                <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.3 3-2.5 1-1.4 1.4-2.8 1.4-2.8s-2.4-1-2.4-4.2zM13.9 4.9c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1.1 3 1.1.1 2.3-.6 3-1.4z"/></svg>
-              </span>
-              macOS
-            </h3>
-            <p class="req text-sm text-gray-400 mb-6">macOS 14 或更新，Apple 芯片 (M1 / M2 / M3 / M4)</p>
-          </div>
-
-          <div>
-            <a class="btn primary group w-full justify-center inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-all shadow-lg shadow-blue-500/20" data-asset="-macOS.dmg" href="#">
-              <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
-              下载 .dmg
-            </a>
-            <div class="file mt-3 text-xs font-mono text-gray-500 break-all" data-file="-macOS.dmg"></div>
-            <a class="alt inline-block mt-2 text-sm text-blue-400 hover:underline" data-github="-macOS.dmg" href="#" hidden>从 GitHub 下载</a>
-          </div>
-        </div>
-
-        <!-- Windows Download Card -->
-        <div class="card download glass-card rounded-2xl p-8 relative flex flex-col justify-between" data-os="win">
-          <div>
-            <h3 class="text-2xl font-bold flex items-center gap-3 mb-2">
-              <span class="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-current">
-                <svg class="w-6 h-6 fill-current" viewBox="0 0 24 24"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zm0-15.4v7.2h10V3z"/></svg>
-              </span>
-              Windows
-            </h3>
-            <p class="req text-sm text-gray-400 mb-6">Windows 10 / 11，64 位</p>
-          </div>
-
-          <div>
-            <a class="btn primary group w-full justify-center inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-all shadow-lg shadow-blue-500/20" data-asset="-Windows.zip" href="#">
-              <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
-              下载 .zip
-            </a>
-            <div class="file mt-3 text-xs font-mono text-gray-500 break-all" data-file="-Windows.zip"></div>
-            <a class="alt inline-block mt-2 text-sm text-blue-400 hover:underline" data-github="-Windows.zip" href="#" hidden>从 GitHub 下载</a>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tips Guides Grid -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div class="glass-card rounded-2xl p-6">
-          <h3 class="font-bold text-base mb-3 flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-blue-400"></span> macOS 第一次打开
-          </h3>
-          <ol class="text-sm text-gray-400 space-y-2 list-decimal list-inside leading-relaxed">
-            <li>打开 .dmg，把 Velix 拖进「应用程序」。</li>
-            <li>若提示「无法验证开发者」：到「系统设置 → 隐私与安全性」点「仍要打开」。</li>
-            <li>若提示「已损坏」：终端运行 <code>xattr -dr com.apple.quarantine /Applications/Velix.app</code>。</li>
-          </ol>
-        </div>
-
-        <div class="glass-card rounded-2xl p-6">
-          <h3 class="font-bold text-base mb-3 flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-indigo-400"></span> Windows 第一次打开
-          </h3>
-          <ol class="text-sm text-gray-400 space-y-2 list-decimal list-inside leading-relaxed">
-            <li>把 .zip 解压到任意文件夹 (不要直接在压缩包运行)。</li>
-            <li>双击文件夹里的 <code>Velix.exe</code>。</li>
-            <li>若弹出「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。</li>
-          </ol>
-        </div>
-
-        <div class="glass-card rounded-2xl p-6">
-          <h3 class="font-bold text-base mb-3 flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 没有板子？
-          </h3>
-          <ol class="text-sm text-gray-400 space-y-2 list-decimal list-inside leading-relaxed">
-            <li>连接方式选「测试数据」，点「连接」。</li>
-            <li>自动生成 7 路演示波形和日志文字，即刻体验全套功能。</li>
-            <li>发送 <code>f</code> 模拟 Bootloader，测试固件传输流程。</li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-  </main>
-
-  <footer class="mt-24 py-8 border-t border-white/10 text-sm text-gray-500">
-    <div class="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
-      <span>Velix 上位机 · 基于 Qt 6 和 C++ 构建</span>
-      <div class="footer-links flex items-center gap-6">
-        <a id="footer-github" href="#" target="_blank" rel="noopener" class="hover:text-gray-300 transition-colors">GitHub 源码</a>
-        <a id="all-releases" href="#" class="hover:text-gray-300 transition-colors">所有版本和更新记录</a>
       </div>
     </div>
-  </footer>
+  </section>
 
-  <script>
-    // GitHub 上的公开发布仓库：服务器上没有安装包时从这里查，也用在「从 GitHub 下载」和页脚链接
-    const GITHUB_REPO = 'chiaple/Velix-releases';
-    const releasesPage = `https://github.com/${GITHUB_REPO}/releases`;
-    const latestPage = `${releasesPage}/latest`;
-    const sourceRepoUrl = `https://github.com/${GITHUB_REPO}`;
+  <!-- Features Section -->
+  <section id="features" class="py-24 scroll-reveal">
+    <div class="text-center mb-20">
+      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">极致功能。全能调校。</h2>
+      <p class="lead text-gray-400 max-w-2xl mx-auto font-light text-lg">
+        从看波形到批量烧录，调板子常做的事，全收录在一个优雅的窗口里。
+      </p>
+    </div>
 
-    // 自动把顶栏和底栏的 GitHub 链接指向仓库主页
-    document.getElementById('nav-github').href = sourceRepoUrl;
-    document.getElementById('footer-github').href = sourceRepoUrl;
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+      <!-- Feature 1 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-8 4 16 3-8h5"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">实时波形</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">每秒上千帧流畅渲染。支持滚轮无级缩放、平滑拖动平移、暂停后回溯翻看，且每个图形面板均可独立挑选渲染通道。</p>
+        </div>
+      </div>
 
-    function formatSize(bytes) {
-      return (bytes / 1024 / 1024).toFixed(1) + ' MB';
-    }
+      <!-- Feature 2 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-4"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">频谱分析</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">一键开启频域视图，自动估算采样率并精准标识最高峰值。鼠标悬停即可读出谐波点频率与幅值，快速定位电源噪声。</p>
+        </div>
+      </div>
 
-    function formatDate(iso) {
-      const d = new Date(iso);
-      return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
-    }
+      <!-- Feature 3 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">自由拼装的工作台</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">波形、仪表、数值、自定义按钮与命令行随意组装。自由拖拽拉伸布局、分层多页面，重启后完全还原现场。</p>
+        </div>
+      </div>
 
-    // 猜访问者用的系统，把对应的下载卡片标出来，首屏按钮直接下载这个系统的版本
-    function detectOs() {
-      const ua = navigator.userAgent;
-      if (/Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)) return 'mac';
-      if (/Windows/i.test(ua)) return 'win';
-      return null;
-    }
+      <!-- Feature 4 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">协议自动识别</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">智能分离 JustFloat、FireWater 波形数据流与打印日志。只需设备输出一行格式化描述，即可自动为通道绑定命名与单位。</p>
+        </div>
+      </div>
 
-    const os = detectOs();
-    if (os) {
-      const targetCard = document.querySelector(`.download[data-os="${os}"]`);
-      if (targetCard) targetCard.classList.add('current');
-    }
+      <!-- Feature 5 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l12 8-12 8z"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">自动化流程引擎</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">指令交互、超时自动重试、条件分支判断与文件传输可视化编排。支持正则触发器，收到特定报文即可自动响应。</p>
+        </div>
+      </div>
 
-    // 先把链接都指向 Releases 页面：下面都查不到时点了也能去找
-    document.querySelectorAll('[data-asset]').forEach(a => a.href = latestPage);
-    document.getElementById('all-releases').href = releasesPage;
+      <!-- Feature 6 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6m0 0-3 3m3-3 3 3"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">固件传输</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">原生内置 XMODEM、XMODEM-1K、YMODEM 协议，集成 CRC 校验与实时传输进度，完美对接主流 Bootloader。</p>
+        </div>
+      </div>
 
-    // 查到版本后统一用这个填页面
-    function show(release) {
-      document.getElementById('hero-meta').textContent =
-        `最新版本 ${release.version} · ${formatDate(release.date)} · macOS · Windows`;
-      document.getElementById('download-lead').textContent =
-        `最新版本 ${release.version}，免费使用，下载后直接打开，不需要安装 Qt 或其他环境。`;
+      <!-- Feature 7 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">录制与高保真回放</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">完整录制包含高精度时间戳的原始数据包，支持等时间间隔回放。离开实验现场也能精确重现异常与复盘数据。</p>
+        </div>
+      </div>
 
-      document.querySelectorAll('[data-asset]').forEach(a => {
-        const suffix = a.dataset.asset;
-        const file = release.files.find(x => x.name.endsWith(suffix));
-        if (!file) return;
-        a.href = file.url;
-        
-        const fileLabel = document.querySelector(`[data-file="${suffix}"]`);
-        if (fileLabel) fileLabel.textContent = `${file.name} · ${formatSize(file.size)}`;
+      <!-- Feature 8 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-pink-500/10 border border-pink-500/20 text-pink-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2-2.4-2H16a2 2 0 0 1-1.6-3.2l.4-.5C16 4.6 14.5 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">定制化美学主题</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">夜间黑金、白天极简或跟随 macOS/Windows 系统外观。色盘全面开放自定义，支持将个性背景图片注入视界。</p>
+        </div>
+      </div>
 
-        if (release.github) {
-          const alt = document.querySelector(`[data-github="${suffix}"]`);
-          if (alt) {
-            alt.href = release.github;
-            alt.hidden = false;
-          }
+      <!-- Feature 9 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14v7m0 0 3-3m-3 3-3-3"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">配置打包与共享</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">快速将常用指令固定为快捷按钮。整个工作台布局、快捷指令集与自定义主题可一键导出为单一配置文件。</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Connections Section -->
+  <section id="connections" class="py-20 scroll-reveal">
+    <div class="text-center mb-16">
+      <h2 class="text-4xl font-extrabold tracking-tight mb-4 text-gradient-apple">广泛兼容。无缝串联。</h2>
+      <p class="lead text-gray-400 max-w-xl mx-auto font-light text-base">
+        工具栏切换连接类型，波形、命令行与自动化流程无缝兼容所有接口。
+      </p>
+    </div>
+
+    <div class="chips flex flex-wrap justify-center gap-3.5 max-w-4xl mx-auto">
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">串口 (UART)</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">TCP Client</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">TCP Server</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">UDP Single/Multicast</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">WebSocket</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">MQTT</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">SSH Terminal</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">离线录制回放</span>
+      <span class="px-5 py-2.5 rounded-full apple-glass text-sm font-medium hover:border-blue-400 transition-all cursor-default text-gray-200">内置测试数据源</span>
+
+      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">蓝牙 BLE (敬请期待)</span>
+      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">CAN 总线 (敬请期待)</span>
+      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">Modbus RTU/TCP (敬请期待)</span>
+      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">USB HID (敬请期待)</span>
+      <span class="px-5 py-2.5 rounded-full border border-dashed border-gray-800 bg-gray-950/40 text-gray-500 text-sm font-medium">J-Link RTT (敬请期待)</span>
+    </div>
+  </section>
+
+  <!-- Upcoming Section -->
+  <section id="upcoming" class="py-24 scroll-reveal">
+    <div class="text-center mb-20">
+      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">敬请期待。演进不息。</h2>
+      <p class="lead text-gray-400 max-w-xl mx-auto font-light text-lg">
+        即将发布的革新特性。每一个新功能的完成，都将推进行业效率边界。
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">SDK Roadmap</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">控件插件 SDK</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">开放全套 C++ 控件 API 与样例程序，任何开发者均可编译原生 UI 控件扩展，丰富社区生态。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Wireless</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">蓝牙 BLE</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">扫描并无缝绑定低功耗蓝牙设备，实时订阅 Characteristic 接收波形或写入调参指令。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Automotive</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">CAN 总线</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">对接 USB-CAN 适配器，解包 CANopen / J1939 报文，直接解析为可视化物理信号波形。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Industrial</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">Modbus RTU / TCP</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">主站模式下自动轮询保持寄存器，读取工业传感器数据并实时绘制多曲线走势。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Driverless</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">USB HID</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">无需安装任何虚拟串口驱动，直接收发免驱 USB HID 报告数据包，提升连接可靠度。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Debugger</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">J-Link RTT 与内存直读</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">通过 SWD 调试通道高速抓取 RTT 动态日志；载入 ELF 符号表后直接按变量名监控内存。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Spatial 3D</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">3D 姿态解算视图</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">使用四元数或欧拉角驱动 3D 悬浮模型，实时观测转子、无刷云台与飞控姿态。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Cross-Platform</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">Linux 版</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">原生构建 AppImage 独立软件包，开箱即用无缝支持 Ubuntu、Arch 等常见发行版。</p>
+      </div>
+
+      <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Mobile</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">移动轻量版</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">率先支持 Android：通过 Wi-Fi/网络或蓝牙轻松查看离线波形与快捷控制下发。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Downloads Section -->
+  <section id="download" class="py-24 scroll-reveal">
+    <div class="text-center mb-16">
+      <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">立即体验 Velix</h2>
+      <p class="lead text-gray-400 max-w-2xl mx-auto font-light text-lg" id="download-lead">
+        免费使用，下载后直接打开，无需配置 Qt 或任何运行时环境。
+      </p>
+    </div>
+
+    <div class="downloads grid grid-cols-1 md:grid-cols-2 gap-8 mb-16">
+      <!-- macOS Download Card -->
+      <div class="card download apple-glass rounded-3xl p-10 relative flex flex-col justify-between transition-all" data-os="mac">
+        <div>
+          <h3 class="text-3xl font-bold flex items-center gap-4 mb-3 text-white">
+              <span class="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-current shadow-lg">
+                <svg class="w-7 h-7 fill-current" viewBox="0 0 24 24"><path d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.3 3-2.5 1-1.4 1.4-2.8 1.4-2.8s-2.4-1-2.4-4.2zM13.9 4.9c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1.1 3 1.1.1 2.3-.6 3-1.4z"/></svg>
+              </span>
+            macOS
+          </h3>
+          <p class="req text-sm text-gray-400 mb-8 font-light">macOS 14 或更新，支持 Apple Silicon (M1 / M2 / M3 / M4)</p>
+        </div>
+
+        <div>
+          <a class="btn primary group w-full justify-center inline-flex items-center gap-3 px-8 py-4 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-all shadow-xl shadow-blue-500/25 active:scale-95" data-asset="-macOS.dmg" href="#">
+            <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+            下载 macOS 安装包 (.dmg)
+          </a>
+          <div class="file mt-4 text-xs font-mono text-gray-500 break-all text-center" data-file="-macOS.dmg"></div>
+          <div class="text-center mt-2">
+            <a class="alt inline-block text-xs text-blue-400 hover:underline font-mono" data-github="-macOS.dmg" href="#" hidden>从 GitHub Releases 镜像下载</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Windows Download Card -->
+      <div class="card download apple-glass rounded-3xl p-10 relative flex flex-col justify-between transition-all" data-os="win">
+        <div>
+          <h3 class="text-3xl font-bold flex items-center gap-4 mb-3 text-white">
+              <span class="w-12 h-12 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-current shadow-lg">
+                <svg class="w-7 h-7 fill-current" viewBox="0 0 24 24"><path d="M3 5.5 10 4.5v7H3zm0 13 7 1v-7H3zm8 1.2 10 1.3v-8.5H11zm0-15.4v7.2h10V3z"/></svg>
+              </span>
+            Windows
+          </h3>
+          <p class="req text-sm text-gray-400 mb-8 font-light">Windows 10 / 11，64 位系统架构</p>
+        </div>
+
+        <div>
+          <a class="btn primary group w-full justify-center inline-flex items-center gap-3 px-8 py-4 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-semibold transition-all shadow-xl shadow-blue-500/25 active:scale-95" data-asset="-Windows.zip" href="#">
+            <svg class="w-5 h-5 transition-transform group-hover:translate-y-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg>
+            下载 Windows 便携包 (.zip)
+          </a>
+          <div class="file mt-4 text-xs font-mono text-gray-500 break-all text-center" data-file="-Windows.zip"></div>
+          <div class="text-center mt-2">
+            <a class="alt inline-block text-xs text-blue-400 hover:underline font-mono" data-github="-Windows.zip" href="#" hidden>从 GitHub Releases 镜像下载</a>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Installation Tips Guides -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+      <div class="apple-glass rounded-3xl p-6">
+        <h3 class="font-bold text-base mb-3 flex items-center gap-2 text-white">
+          <span class="w-2 h-2 rounded-full bg-blue-400"></span> macOS 首次运行指南
+        </h3>
+        <ol class="text-xs text-gray-400 space-y-2 list-decimal list-inside leading-relaxed font-light">
+          <li>打开 <code>.dmg</code> 镜像，将 Velix 图标拖入「应用程序」。</li>
+          <li>若出现「无法验证开发者」警告：前往「系统设置 → 隐私与安全性」点击「仍要打开」。</li>
+          <li>若提示「已损坏」：在终端运行 <code>xattr -dr com.apple.quarantine /Applications/Velix.app</code>。</li>
+        </ol>
+      </div>
+
+      <div class="apple-glass rounded-3xl p-6">
+        <h3 class="font-bold text-base mb-3 flex items-center gap-2 text-white">
+          <span class="w-2 h-2 rounded-full bg-purple-400"></span> Windows 首次运行指南
+        </h3>
+        <ol class="text-xs text-gray-400 space-y-2 list-decimal list-inside leading-relaxed font-light">
+          <li>将 <code>.zip</code> 压缩包解压至任意目录 (请勿直接在压缩包内解压运行)。</li>
+          <li>双击文件夹内的 <code>Velix.exe</code> 启动应用程序。</li>
+          <li>若触发 SmartScreen 防护：点击「更多信息」→ 选择「仍要运行」。</li>
+        </ol>
+      </div>
+
+      <div class="apple-glass rounded-3xl p-6">
+        <h3 class="font-bold text-base mb-3 flex items-center gap-2 text-white">
+          <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 快速上手 (无硬件模式)
+        </h3>
+        <ol class="text-xs text-gray-400 space-y-2 list-decimal list-inside leading-relaxed font-light">
+          <li>在主界面顶部连接方式切换为「测试数据」，点击「连接」。</li>
+          <li>系统将自动仿真生成 7 通道高频演示波形与日志文本。</li>
+          <li>在终端发送 <code>f</code> 模拟 Bootloader 握手，体验固件烧录。</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="mt-32 py-10 border-t border-white/10 text-xs text-gray-500">
+  <div class="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
+    <span>Velix 上位机 · 基于 Qt 6 和 C++ 卓越驱动</span>
+    <div class="footer-links flex items-center gap-8">
+      <a id="footer-github" href="#" target="_blank" rel="noopener" class="hover:text-gray-300 transition-colors">GitHub 源码</a>
+      <a id="all-releases" href="#" class="hover:text-gray-300 transition-colors">所有历史版本与 Changelog</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // GitHub 发布配置与路径绑定
+  const GITHUB_REPO = 'chiaple/Velix-releases';
+  const releasesPage = `https://github.com/${GITHUB_REPO}/releases`;
+  const latestPage = `${releasesPage}/latest`;
+  const sourceRepoUrl = `https://github.com/${GITHUB_REPO}`;
+
+  document.getElementById('nav-github').href = sourceRepoUrl;
+  document.getElementById('footer-github').href = sourceRepoUrl;
+
+  function formatSize(bytes) {
+    return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  }
+
+  function formatDate(iso) {
+    const d = new Date(iso);
+    return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }
+
+  // OS 自动感知绑定
+  function detectOs() {
+    const ua = navigator.userAgent;
+    if (/Mac/i.test(ua) && !/iPhone|iPad/i.test(ua)) return 'mac';
+    if (/Windows/i.test(ua)) return 'win';
+    return null;
+  }
+
+  const os = detectOs();
+  if (os) {
+    const targetCard = document.querySelector(`.download[data-os="${os}"]`);
+    if (targetCard) targetCard.classList.add('current');
+  }
+
+  document.querySelectorAll('[data-asset]').forEach(a => a.href = latestPage);
+  document.getElementById('all-releases').href = releasesPage;
+
+  // 发布信息展示渲染
+  function show(release) {
+    document.getElementById('hero-meta').textContent =
+            `最新版本 ${release.version} · ${formatDate(release.date)} · macOS · Windows`;
+    document.getElementById('download-lead').textContent =
+            `最新版本 ${release.version}，免费使用，下载后直接打开，无需安装 Qt 或其他环境。`;
+
+    document.querySelectorAll('[data-asset]').forEach(a => {
+      const suffix = a.dataset.asset;
+      const file = release.files.find(x => x.name.endsWith(suffix));
+      if (!file) return;
+      a.href = file.url;
+
+      const fileLabel = document.querySelector(`[data-file="${suffix}"]`);
+      if (fileLabel) fileLabel.textContent = `${file.name} · ${formatSize(file.size)}`;
+
+      if (release.github) {
+        const alt = document.querySelector(`[data-github="${suffix}"]`);
+        if (alt) {
+          alt.href = release.github;
+          alt.hidden = false;
         }
+      }
 
-        const isMine = (os === 'mac' && suffix.includes('macOS')) || (os === 'win' && suffix.includes('Windows'));
-        if (isMine) {
-          document.getElementById('hero-download').href = file.url;
-          document.getElementById('hero-download-text').textContent =
-            `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 版`;
-        }
+      const isMine = (os === 'mac' && suffix.includes('macOS')) || (os === 'win' && suffix.includes('Windows'));
+      if (isMine) {
+        document.getElementById('hero-download').href = file.url;
+        document.getElementById('hero-download-text').textContent =
+                `下载 ${os === 'mac' ? 'macOS' : 'Windows'} 安装包`;
+      }
+    });
+  }
+
+  // 1. 本地服务器 json 拉取
+  function fromServer() {
+    return fetch('download/latest.json', { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : Promise.reject(r.status))
+            .then(latest => {
+              let pathPrefix = latest.path || '';
+              if (pathPrefix && !pathPrefix.endsWith('/')) pathPrefix += '/';
+              return {
+                version: latest.version,
+                date: latest.date,
+                files: latest.files.map(f => ({ ...f, url: `download/${pathPrefix}${encodeURIComponent(f.name)}` })),
+                github: latest.github,
+              };
+            });
+  }
+
+  // 2. GitHub API 兜底
+  function fromGitHub() {
+    return fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`)
+            .then(r => r.ok ? r.json() : Promise.reject(r.status))
+            .then(release => ({
+              version: release.tag_name,
+              date: release.published_at,
+              files: release.assets.map(x => ({ name: x.name, size: x.size, url: x.browser_download_url })),
+              github: '',
+            }));
+  }
+
+  fromServer()
+          .catch(fromGitHub)
+          .then(show)
+          .catch(() => {
+            document.getElementById('hero-meta').innerHTML =
+                    `macOS · Windows · <a href="${latestPage}" class="text-blue-400 hover:underline">在 GitHub 上下载</a>`;
+          });
+
+  // -------------------------------------------------------------
+  // Apple-Style Smooth Scroll-Driven Animations & 3D Spatial Transforms
+  // -------------------------------------------------------------
+  const spatialCard = document.getElementById('spatial-card');
+  const scrollHud = document.getElementById('scroll-hud');
+
+  let scrollProgress = 0;
+
+  function handleScrollAnimations() {
+    const scrollY = window.scrollY || window.pageYOffset;
+    const windowH = window.innerHeight;
+
+    // Calculate scroll ratio relative to hero height
+    scrollProgress = Math.min(Math.max(scrollY / (windowH * 0.8), 0), 1);
+
+    if (spatialCard) {
+      // Apple Keynote dynamic scale & 3D tilt interaction on scroll
+      const rotateX = (1 - scrollProgress) * 12; // Starts tilted, flattens as you scroll down
+      const scale = 0.92 + (scrollProgress * 0.08); // Scales up smoothly from 0.92 to 1.0
+      const opacity = 0.6 + (scrollProgress * 0.4);
+
+      spatialCard.style.transform = `rotateX(${rotateX}deg) scale(${scale})`;
+      spatialCard.style.opacity = opacity;
+    }
+
+    if (scrollHud) {
+      scrollHud.textContent = `${Math.round(scrollProgress * 100)}%`;
+    }
+  }
+
+  window.addEventListener('scroll', handleScrollAnimations, { passive: true });
+  handleScrollAnimations();
+
+  // Scroll Observer for section cards reveal
+  const revealObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        entry.target.classList.add('visible');
+      }
+    });
+  }, { threshold: 0.12 });
+
+  document.querySelectorAll('.scroll-reveal').forEach(el => revealObserver.observe(el));
+
+  // Interactive Gyroscope Hover Tilt Effect on Cards
+  document.querySelectorAll('.tilt-card').forEach(card => {
+    card.addEventListener('mousemove', (e) => {
+      const rect = card.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const centerX = rect.width / 2;
+      const centerY = rect.height / 2;
+      const rotateX = ((y - centerY) / centerY) * -6;
+      const rotateY = ((x - centerX) / centerX) * 6;
+
+      card.style.transform = `perspective(1000px) rotateX(${rotateX}deg) rotateY(${rotateY}deg) translateY(-4px)`;
+    });
+
+    card.addEventListener('mouseleave', () => {
+      card.style.transform = 'perspective(1000px) rotateX(0deg) rotateY(0deg) translateY(0px)';
+    });
+  });
+
+  // -------------------------------------------------------------
+  // Apple Live DSP Waveform & Spectrum Visualizer Canvas Engine
+  // -------------------------------------------------------------
+  (function initOscilloscopeCanvas() {
+    const canvas = document.getElementById('hero-canvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    let waveMode = 0;
+    const modeBtn = document.getElementById('toggle-wave-type');
+    const modeLabel = document.getElementById('wave-mode-label');
+    const freqLabel = document.getElementById('live-freq');
+
+    const modes = [
+      { name: '双通道正弦 + 频谱', freq: '50.0 Hz' },
+      { name: '方波响应 + 噪声', freq: '100.0 Hz' },
+      { name: '扫频调制与 FFT 谐波', freq: '142.8 Hz' }
+    ];
+
+    if (modeBtn) {
+      modeBtn.addEventListener('click', () => {
+        waveMode = (waveMode + 1) % modes.length;
+        modeLabel.textContent = modes[waveMode].name;
+        freqLabel.textContent = modes[waveMode].freq;
       });
     }
 
-    // 1. 自己服务器上的 download/latest.json
-    function fromServer() {
-      return fetch('download/latest.json', { cache: 'no-store' })
-        .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(latest => {
-          let pathPrefix = latest.path || '';
-          if (pathPrefix && !pathPrefix.endsWith('/')) pathPrefix += '/';
-          return {
-            version: latest.version,
-            date: latest.date,
-            files: latest.files.map(f => ({ ...f, url: `download/${pathPrefix}${encodeURIComponent(f.name)}` })),
-            github: latest.github,
-          };
-        });
+    function resizeCanvas() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      canvas.width = rect.width * (window.devicePixelRatio || 1);
+      canvas.height = rect.height * (window.devicePixelRatio || 1);
+    }
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    let t = 0;
+    function renderLoop() {
+      // Dynamic speed based on scroll speed ratio
+      t += 0.025 + (scrollProgress * 0.03);
+      const w = canvas.width;
+      const h = canvas.height;
+      const cy = h / 2;
+
+      ctx.fillStyle = '#050508';
+      ctx.fillRect(0, 0, w, h);
+
+      // Grid lines
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.lineWidth = 1;
+      const gridStepX = w / 12;
+      const gridStepY = h / 8;
+
+      for (let x = 0; x < w; x += gridStepX) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      for (let y = 0; y < h; y += gridStepY) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+
+      // Mid Zero Line
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+      ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
+
+      // Oscilloscope Wave 1: Cyan High Frequency Sine Signal
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = '#2997ff';
+      ctx.strokeStyle = '#2997ff';
+      ctx.lineWidth = 3 * (window.devicePixelRatio || 1);
+      ctx.beginPath();
+
+      const scrollFreqMultiplier = 1 + (scrollProgress * 1.5);
+
+      for (let x = 0; x < w; x++) {
+        const normX = x / w;
+        let y = cy;
+
+        if (waveMode === 0) {
+          y += Math.sin(normX * 14 * scrollFreqMultiplier + t) * (h * 0.24) + (Math.random() - 0.5) * 4;
+        } else if (waveMode === 1) {
+          const sq = Math.sin(normX * 10 * scrollFreqMultiplier + t) > 0 ? 1 : -1;
+          y += sq * (h * 0.22) + (Math.random() - 0.5) * 8;
+        } else {
+          y += Math.sin(normX * (6 + normX * 30 * scrollFreqMultiplier) + t) * (h * 0.25);
+        }
+
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Oscilloscope Wave 2: Purple Secondary Signal
+      ctx.shadowBlur = 10;
+      ctx.shadowColor = '#bf5af2';
+      ctx.strokeStyle = 'rgba(191, 90, 242, 0.75)';
+      ctx.lineWidth = 2 * (window.devicePixelRatio || 1);
+      ctx.beginPath();
+
+      for (let x = 0; x < w; x += 2) {
+        const normX = x / w;
+        let y = cy + Math.cos(normX * 18 * scrollFreqMultiplier - t * 1.4) * (h * 0.16);
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // FFT Frequency Spectrum Bars (Bottom Layer)
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = 'rgba(41, 151, 255, 0.18)';
+      const barCount = 40;
+      const barWidth = w / barCount;
+      for (let i = 0; i < barCount; i++) {
+        const barHeight = Math.abs(Math.sin(i * 0.3 + t * 1.5)) * (h * 0.22) * (1 + scrollProgress * 0.5);
+        ctx.fillRect(i * barWidth + 2, h - barHeight, barWidth - 4, barHeight);
+      }
+
+      requestAnimationFrame(renderLoop);
     }
 
-    // 2. GitHub 公开发布仓库的最新 Release
-    function fromGitHub() {
-      return fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`)
-        .then(r => r.ok ? r.json() : Promise.reject(r.status))
-        .then(release => ({
-          version: release.tag_name,
-          date: release.published_at,
-          files: release.assets.map(x => ({ name: x.name, size: x.size, url: x.browser_download_url })),
-          github: '',
-        }));
-    }
-
-    fromServer()
-      .catch(fromGitHub)
-      .then(show)
-      .catch(() => {
-        document.getElementById('hero-meta').innerHTML =
-          `macOS · Windows · <a href="${latestPage}" class="text-blue-400 hover:underline">在 GitHub 上下载</a>`;
-      });
-
-    // Intersection Observer for scroll reveal animations
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('reveal-active');
-        }
-      });
-    }, { threshold: 0.1 });
-
-    document.querySelectorAll('.reveal-init').forEach(el => observer.observe(el));
-
-    // Interactive Hero Canvas: Real-time Oscilloscope & FFT spectrum simulation
-    (function initOscilloscope() {
-      const canvas = document.getElementById('hero-canvas');
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      let animationFrameId;
-      let waveMode = 0; // 0: Dual Sine, 1: Square + Noise, 2: Sweep + FFT
-      
-      const modeBtn = document.getElementById('toggle-wave-type');
-      const modeLabel = document.getElementById('wave-mode-label');
-      const freqLabel = document.getElementById('live-freq');
-
-      const modes = [
-        { name: '实时正弦 + 噪声', freq: '50.0 Hz' },
-        { name: '方波响应 + 谐波', freq: '100.0 Hz' },
-        { name: '扫频与频谱分析', freq: '120.5 Hz' }
-      ];
-
-      if (modeBtn) {
-        modeBtn.addEventListener('click', () => {
-          waveMode = (waveMode + 1) % modes.length;
-          modeLabel.textContent = modes[waveMode].name;
-          freqLabel.textContent = modes[waveMode].freq;
-        });
-      }
-
-      function resizeCanvas() {
-        const rect = canvas.parentElement.getBoundingClientRect();
-        canvas.width = rect.width * (window.devicePixelRatio || 1);
-        canvas.height = rect.height * (window.devicePixelRatio || 1);
-      }
-      resizeCanvas();
-      window.addEventListener('resize', resizeCanvas);
-
-      let t = 0;
-      function draw() {
-        t += 0.03;
-        const w = canvas.width;
-        const h = canvas.height;
-        const cy = h / 2;
-
-        ctx.fillStyle = '#06070a';
-        ctx.fillRect(0, 0, w, h);
-
-        // Draw Oscilloscope Grid Lines
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-        ctx.lineWidth = 1;
-        const gridStepX = w / 10;
-        const gridStepY = h / 8;
-
-        for (let x = 0; x < w; x += gridStepX) {
-          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-        }
-        for (let y = 0; y < h; y += gridStepY) {
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-        }
-
-        // Draw Center Zero Line
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-        ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(w, cy); ctx.stroke();
-
-        // Waveform 1: Primary Channel (Cyan Glowing Line)
-        ctx.shadowBlur = 12;
-        ctx.shadowColor = '#38bdf8';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2.5 * (window.devicePixelRatio || 1);
-        ctx.beginPath();
-
-        for (let x = 0; x < w; x++) {
-          const normX = x / w;
-          let y = cy;
-
-          if (waveMode === 0) {
-            y += Math.sin(normX * 12 + t) * (h * 0.25) + (Math.random() - 0.5) * 6;
-          } else if (waveMode === 1) {
-            const sq = Math.sin(normX * 10 + t) > 0 ? 1 : -1;
-            y += sq * (h * 0.22) + (Math.random() - 0.5) * 8;
-          } else {
-            y += Math.sin(normX * (5 + normX * 25) + t) * (h * 0.26);
-          }
-
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-
-        // Waveform 2: Secondary Channel / FFT Bars (Emerald / Indigo Accent)
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = '#10b981';
-        ctx.strokeStyle = 'rgba(16, 185, 129, 0.6)';
-        ctx.lineWidth = 1.5 * (window.devicePixelRatio || 1);
-        ctx.beginPath();
-
-        for (let x = 0; x < w; x += 3) {
-          const normX = x / w;
-          let y = cy + Math.cos(normX * 18 - t * 1.5) * (h * 0.15);
-          if (x === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-
-        // Draw Simulated FFT Spectrum Bars at Bottom
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.2)';
-        const barCount = 32;
-        const barWidth = w / barCount;
-        for (let i = 0; i < barCount; i++) {
-          const barHeight = Math.abs(Math.sin(i * 0.4 + t)) * (h * 0.2);
-          ctx.fillRect(i * barWidth + 2, h - barHeight, barWidth - 4, barHeight);
-        }
-
-        animationFrameId = requestAnimationFrame(draw);
-      }
-
-      draw();
-    })();
-  </script>
+    renderLoop();
+  })();
+</script>
 </body>
 </html>
