@@ -53,6 +53,7 @@ struct Settings
     QRectF imageCrop;         // 用图片的哪一块(转过之后的图)(相对比例，(0,0,1,1) 是整张图)；空的 = 整张图居中铺满
     int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
     int cardOpacity = 85;     // 面板、控件、波形图的不透明度(30 ~ 100%)：越小越透出背景图
+    int windowOpacity = 100;   // 整个窗口的不透明度(20 ~ 100%)：越小越透出后面的桌面
 
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);
