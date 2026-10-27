@@ -264,6 +264,7 @@ QJsonObject Settings::toJson() const
     return {{"mode", modeName(mode)},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
+            {"windowOpacity", windowOpacity},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -281,6 +282,7 @@ Settings Settings::fromJson(const QJsonObject &json)
         settings.mode = Mode::System;
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
+    settings.windowOpacity = qBound(20, json.value("windowOpacity").toInt(settings.windowOpacity), 100);
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270

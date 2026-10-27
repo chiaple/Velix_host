@@ -66,8 +66,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_cropImage(new QPushButton(tr("裁剪…"), this))
     , m_dim(new QSlider(Qt::Horizontal, this))
     , m_opacity(new QSlider(Qt::Horizontal, this))
+    , m_windowOpacity(new QSlider(Qt::Horizontal, this))
     , m_dimValue(new QLabel(this))
     , m_opacityValue(new QLabel(this))
+    , m_windowOpacityValue(new QLabel(this))
 {
     setWindowTitle(tr("外观"));
     resize(560, 820);
@@ -88,6 +90,21 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
         modeRow->addWidget(button);
     }
     modeRow->addStretch();
+
+    // ---- 窗口透明度 ----
+    m_windowOpacity->setRange(20, 100);
+    m_windowOpacity->setValue(m_edited.windowOpacity);
+    auto *windowOpacityRow = new QHBoxLayout;
+    windowOpacityRow->addWidget(new QLabel(tr("窗口透明度"), this));
+    windowOpacityRow->addWidget(m_windowOpacity);
+    windowOpacityRow->addWidget(m_windowOpacityValue);
+    m_windowOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.windowOpacity));
+
+    connect(m_windowOpacity, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.windowOpacity = value;
+        m_windowOpacityValue->setText(QStringLiteral("%1%").arg(value));
+        preview();
+    });
 
     // ---- 背景图：白天、夜间共用一张 ----
     auto *backgroundBox = new QGroupBox(tr("背景图"), this);
@@ -198,6 +215,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(modeRow);
+    layout->addLayout(windowOpacityRow);
+    layout->addSpacing(8);
     layout->addWidget(backgroundBox);
     layout->addSpacing(4);
     layout->addWidget(m_paletteTabs);
