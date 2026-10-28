@@ -3,6 +3,8 @@
 #include <QObject>
 #include <QRegularExpression>
 
+#include "automation/variables.h"
+
 #include <algorithm>
 #include <iterator>
 
@@ -173,14 +175,16 @@ bool Condition::fromJson(const QJsonObject &json, Condition &out, QString *error
         return fail(QObject::tr("比较方式 \"%1\" 不认识，可以用 text 或 number").arg(compare));
     condition.caseSensitive = json.value("caseSensitive").toBool(true);
 
-    // 用到目标值的运算符，目标值要能用
+    // 用到目标值的运算符，目标值要能用。
+    // 目标值里有 ${变量} 时先不查是不是数字、正则对不对：换成变量的值以后再查(AutomationStore 读配置时)
+    const bool deferred = hasVariable(condition.expected);
     const bool needsExpected = condition.op != Op::Exists && condition.op != Op::NotExists;
     if (needsExpected && condition.expected.isEmpty() && condition.op != Op::Equal && condition.op != Op::NotEqual)
         return fail(QObject::tr("运算符 %1 要填目标值 expected").arg(op));
-    if (comparesValues(condition.op) && condition.effectiveCompare() == Compare::Number
+    if (!deferred && comparesValues(condition.op) && condition.effectiveCompare() == Compare::Number
         && !parseNumber(condition.expected))
         return fail(QObject::tr("按数值比较，但目标值 \"%1\" 不是数字").arg(condition.expected));
-    if (condition.op == Op::Regex) {
+    if (!deferred && condition.op == Op::Regex) {
         const QRegularExpression re(condition.expected);
         if (!re.isValid())
             return fail(QObject::tr("正则表达式写错了：%1").arg(re.errorString()));

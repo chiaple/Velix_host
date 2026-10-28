@@ -7,13 +7,19 @@
 
 #include "automation/flow.h"
 #include "automation/rule.h"
+#include "automation/variables.h"
 
 class CommandStore;
 
 namespace Automation {
 
 // 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
-// {"manualSend": "ask", "rules": [...], "flows": [...]}
+// {"manualSend": "ask", "variables": {...}, "rules": [...], "flows": [...]}
+//
+// 规则、流程各存两份：
+//   rules() / flows()               配置里写的样子，${变量} 原样留着。编辑界面、保存文件用
+//   runtimeRules() / runtimeFlows() 变量换成值以后的。交给规则引擎和执行引擎运行
+// 读配置时两份一起做好，变量没定义、换完以后写法不对(比如目标值不是数字)都算错，整份不换
 //
 // 读进来时整体校验，有错就不改动现在的配置(要么全换，要么不换)，免得一半新一半旧。
 // 启动时从文件读，万一读不进来(手改坏了、或者是以后新版本写的)，原样保留那份 JSON，
@@ -34,6 +40,9 @@ public:
     const QList<Rule> &rules() const { return m_rules; }
     const QList<Flow> &flows() const { return m_flows; }
     const Flow *findFlow(const QString &id) const;
+    const Variables &variables() const { return m_variables; }
+    const QList<Rule> &runtimeRules() const { return m_runtimeRules; }
+    const QList<Flow> &runtimeFlows() const { return m_runtimeFlows; }
 
     ManualSend manualSend() const { return m_manualSend; }
     void setManualSend(ManualSend mode);
@@ -64,6 +73,9 @@ signals:
 private:
     QList<Rule> m_rules;
     QList<Flow> m_flows;
+    Variables m_variables;
+    QList<Rule> m_runtimeRules;
+    QList<Flow> m_runtimeFlows;
     ManualSend m_manualSend = ManualSend::Ask;
     QJsonObject m_unparsed;  // 读不进来的那份配置，原样存回去
 };

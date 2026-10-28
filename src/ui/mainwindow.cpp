@@ -783,11 +783,11 @@ void MainWindow::connectDataFlow()
             });
     // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
     connect(m_automation, &Automation::AutomationStore::rulesChanged, this, [this] {
-        m_ruleEngine->setRules(m_automation->rules());
+        m_ruleEngine->setRules(m_automation->runtimeRules());
         m_unevaluableRules.clear();  // 规则改过了，有问题的话再提示一次
     });
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
-        m_runner->setFlows(m_automation->flows());
+        m_runner->setFlows(m_automation->runtimeFlows());
     });
     // 换了方案：在命令行记一笔，回头看日志知道当时用的是哪套流程
     connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {

@@ -18,6 +18,7 @@
 #include "automation/flowrunner.h"
 #include "automation/flowvalidator.h"
 #include "automation/rule.h"
+#include "automation/variables.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
 
@@ -173,6 +174,8 @@ private slots:
     void describeSteps();
     void transferStep();
     void transferStepFailsOrStops();
+    void variablesExpand();
+    void storeVariables();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1188,6 +1191,102 @@ void TestAutomation::referenceExamplesLoad()
         at = end;
     }
     QVERIFY(examples >= 3);
+}
+
+
+void TestAutomation::variablesExpand()
+{
+    const Variables vars{{"FLASH_TARGET", "0x1234"}, {"N", "3"}};
+    QStringList missing;
+    QCOMPARE(expandVariables(QString("CRC=${FLASH_TARGET}"), vars, &missing), QString("CRC=0x1234"));
+    QCOMPARE(expandVariables(QString("${N}-${ N }-${N}"), vars, &missing), QString("3-3-3"));  // 名字两边的空格不算
+    QCOMPARE(expandVariables(QString("没有变量 $N {N}"), vars, &missing), QString("没有变量 $N {N}"));
+    QVERIFY(missing.isEmpty());
+    QCOMPARE(expandVariables(QString("${NOPE}/${NOPE}"), vars, &missing), QString("${NOPE}/${NOPE}"));  // 没定义的原样留着
+    QCOMPARE(missing, QStringList{"NOPE"});  // 只记一次
+
+    // JSON：所有字符串值都换，键名、数字不换
+    const QJsonObject json = QJsonDocument::fromJson(
+        R"({"${N}": "${N}", "list": ["${FLASH_TARGET}", 5], "inner": {"file": "${FLASH_TARGET}"}})").object();
+    const QJsonObject expanded = expandVariables(json, vars, nullptr).toObject();
+    QCOMPARE(expanded.value("${N}").toString(), QString("3"));
+    QCOMPARE(expanded.value("list").toArray().at(0).toString(), QString("0x1234"));
+    QCOMPARE(expanded.value("list").toArray().at(1).toInt(), 5);
+    QCOMPARE(expanded.value("inner").toObject().value("file").toString(), QString("0x1234"));
+
+    QVERIFY(isValidVariableName("FLASH_TARGET"));
+    QVERIFY(isValidVariableName("_a1"));
+    QVERIFY(!isValidVariableName("1A"));
+    QVERIFY(!isValidVariableName("A-B"));
+    QVERIFY(!isValidVariableName(""));
+
+    // 有变量的目标值，读配置时先不查是不是数字
+    Condition condition;
+    QVERIFY(Condition::fromJson(QJsonDocument::fromJson(R"({"op": "==", "compare": "number", "expected": "${X}"})").object(),
+                                condition, nullptr));
+    QString error;
+    QVERIFY(!Condition::fromJson(QJsonDocument::fromJson(R"({"op": "==", "compare": "number", "expected": "X"})").object(),
+                                 condition, &error));
+}
+
+void TestAutomation::storeVariables()
+{
+    // 用户的场景：目标 CRC 写在变量里，条件和要传的文件(文件区里按 CRC 命名)都用它
+    const char *config = R"json({
+      "variables": {"FLASH_TARGET": "0x1234"},
+      "flows": [{"id": "Boot", "name": "检查固件", "steps": [
+        {"type": "wait", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+         "condition": {"op": "!=", "compare": "number", "expected": "${FLASH_TARGET}"}, "timeoutMs": 1000},
+        {"type": "transfer", "file": "${FLASH_TARGET}"},
+        {"type": "log", "message": "已更新到 ${FLASH_TARGET}"}]}],
+      "rules": [{"id": "OnBoot", "name": "上电", "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC"},
+                 "condition": {"op": "!=", "compare": "number", "expected": "${FLASH_TARGET}"}, "startFlow": "Boot"}]
+    })json";
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(QJsonDocument::fromJson(config).object(), nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.variables().value("FLASH_TARGET"), QString("0x1234"));
+
+    // 编辑、保存用的那份保留 ${...}；运行用的那份换成了值
+    QCOMPARE(store.flows().first().steps[1].file, QString("${FLASH_TARGET}"));
+    QCOMPARE(store.runtimeFlows().first().steps[0].condition.expected, QString("0x1234"));
+    QCOMPARE(store.runtimeFlows().first().steps[1].file, QString("0x1234"));
+    QCOMPARE(store.runtimeFlows().first().steps[2].message, QString("已更新到 0x1234"));
+    QCOMPARE(store.runtimeRules().first().condition.expected, QString("0x1234"));
+    const QJsonObject saved = store.toJson();
+    QCOMPARE(saved.value("variables").toObject().value("FLASH_TARGET").toString(), QString("0x1234"));
+    QVERIFY(QJsonDocument(saved).toJson().contains("${FLASH_TARGET}"));
+
+    // 运行用的那份真的能跑：规则按变量的值判断，流程传的是变量指向的文件
+    RuleEngine engine;
+    engine.setRules(store.runtimeRules());
+    QCOMPARE(feed(engine, {"INV Flash CRC :0x1234", "INV Flash CRC :0xc722"}), (QList<int>{0, 1}));
+
+    // 停用规则：两份都跟着变
+    store.setRuleEnabled("OnBoot", false);
+    QVERIFY(!store.rules().first().enabled);
+    QVERIFY(!store.runtimeRules().first().enabled);
+
+    // 改变量：换一份只改了 variables 的配置，条件和文件一起变
+    QJsonObject changed = saved;
+    changed.insert("variables", QJsonObject{{"FLASH_TARGET", "0xc722"}});
+    QVERIFY(store.load(changed, nullptr, &errors));
+    QCOMPARE(store.runtimeFlows().first().steps[1].file, QString("0xc722"));
+    QCOMPARE(store.runtimeRules().first().condition.expected, QString("0xc722"));
+
+    // 出错整份不换：变量没定义、换完以后不是数字、变量名不合法
+    QJsonObject bad = saved;
+    bad.remove("variables");
+    QVERIFY(!store.load(bad, nullptr, &errors));
+    QVERIFY(errors.join('\n').contains("FLASH_TARGET"));
+    QVERIFY(errors.join('\n').contains("没有定义"));
+    bad.insert("variables", QJsonObject{{"FLASH_TARGET", "abc"}});
+    QVERIFY(!store.load(bad, nullptr, &errors));
+    QVERIFY2(errors.join('\n').contains("代入变量后"), qPrintable(errors.join('\n')));
+    bad.insert("variables", QJsonObject{{"FLASH_TARGET", "0x1"}, {"9x", "1"}});
+    QVERIFY(!store.load(bad, nullptr, &errors));
+    QVERIFY(errors.join('\n').contains("9x"));
+    QCOMPARE(store.runtimeFlows().first().steps[1].file, QString("0xc722"));  // 还是上一份
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

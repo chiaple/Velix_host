@@ -34,6 +34,10 @@ void AutomationStore::setManualSend(ManualSend mode)
 
 void AutomationStore::setRuleEnabled(const QString &ruleId, bool enabled)
 {
+    for (Rule &rule : m_runtimeRules) {
+        if (rule.id == ruleId)
+            rule.enabled = enabled;
+    }
     for (Rule &rule : m_rules) {
         if (rule.id == ruleId && rule.enabled != enabled) {
             rule.enabled = enabled;
@@ -56,6 +60,19 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         manualSend = ManualSend::Allow;
     else if (mode != QLatin1String("ask"))
         problems.append(tr("manualSend 只能是 ask(先提示)或 allow(直接发送)"));
+
+    Variables variables;
+    const QJsonObject variablesJson = json.value("variables").toObject();
+    for (auto it = variablesJson.begin(); it != variablesJson.end(); ++it) {
+        if (!isValidVariableName(it.key()))
+            problems.append(tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(it.key()));
+        else if (it.value().isString())
+            variables.insert(it.key(), it.value().toString());
+        else if (it.value().isDouble())  // 写成数字也行
+            variables.insert(it.key(), QString::number(it.value().toDouble(), 'g', 15));
+        else
+            problems.append(tr("变量「%1」的值要写成文字或数字").arg(it.key()));
+    }
 
     QList<Flow> flows;
     for (const QJsonValue &value : json.value("flows").toArray()) {
@@ -80,19 +97,47 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         rules.append(rule);
     }
 
+    // 换上变量的值再读一遍，得到运行用的那份。
+    // 先转回 JSON 换字符串，再用同一个 fromJson 读：数字、正则这些检查不用再写一份
+    QList<Flow> runtimeFlows;
+    for (const Flow &flow : std::as_const(flows)) {
+        QStringList missing;
+        const QJsonObject expanded = expandVariables(flow.toJson(), variables, &missing).toObject();
+        Flow runtime;
+        if (!missing.isEmpty())
+            problems.append(tr("流程「%1」用到的变量 %2 没有定义").arg(flow.id, missing.join(QStringLiteral("、"))));
+        else if (!Flow::fromJson(expanded, runtime, &error))
+            problems.append(tr("代入变量后，%1").arg(error));
+        else
+            runtimeFlows.append(runtime);
+    }
+    QList<Rule> runtimeRules;
+    for (const Rule &rule : std::as_const(rules)) {
+        QStringList missing;
+        const QJsonObject expanded = expandVariables(rule.toJson(), variables, &missing).toObject();
+        Rule runtime;
+        if (!missing.isEmpty())
+            problems.append(tr("规则「%1」用到的变量 %2 没有定义").arg(rule.name, missing.join(QStringLiteral("、"))));
+        else if (!Rule::fromJson(expanded, runtime, &error))
+            problems.append(tr("代入变量后，规则「%1」：%2").arg(rule.name, error));
+        else
+            runtimeRules.append(runtime);
+    }
+
     // 结构上的问题(编号重复、调用不存在的流程、循环调用)挡着不让用；
-    // 指令台里找不到的指令只提醒：指令可能待会儿才加
-    const QStringList structural = validateFlows(flows, nullptr);
+    // 指令台里找不到的指令只提醒：指令可能待会儿才加。
+    // 查的是换过变量的那份：调用的流程、发的指令也可以写成变量
+    const QStringList structural = validateFlows(runtimeFlows, nullptr);
     problems += structural;
     if (warnings) {
         warnings->clear();
-        for (const QString &item : validateFlows(flows, commands)) {
+        for (const QString &item : validateFlows(runtimeFlows, commands)) {
             if (!structural.contains(item))
                 warnings->append(item);
         }
     }
-    for (const Rule &rule : std::as_const(rules)) {
-        const bool exists = std::any_of(flows.cbegin(), flows.cend(), [&](const Flow &f) { return f.id == rule.startFlow; });
+    for (const Rule &rule : std::as_const(runtimeRules)) {
+        const bool exists = std::any_of(runtimeFlows.cbegin(), runtimeFlows.cend(), [&](const Flow &f) { return f.id == rule.startFlow; });
         if (!exists)
             problems.append(tr("规则「%1」要启动的流程「%2」不存在").arg(rule.name, rule.startFlow));
     }
@@ -105,6 +150,9 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
 
     m_rules = rules;
     m_flows = flows;
+    m_variables = variables;
+    m_runtimeRules = runtimeRules;
+    m_runtimeFlows = runtimeFlows;
     m_manualSend = manualSend;
     m_unparsed = QJsonObject();
     emit rulesChanged();
@@ -128,7 +176,14 @@ QJsonObject AutomationStore::toJson() const
     QJsonArray flows;
     for (const Flow &flow : m_flows)
         flows.append(flow.toJson());
-    return {{"manualSend", mode}, {"rules", rules}, {"flows", flows}};
+    QJsonObject json{{"manualSend", mode}, {"rules", rules}, {"flows", flows}};
+    if (!m_variables.isEmpty()) {
+        QJsonObject variables;
+        for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it)
+            variables.insert(it.key(), it.value());
+        json.insert("variables", variables);
+    }
+    return json;
 }
 
 QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore *commands)
@@ -140,6 +195,9 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     // 读不进来：现在什么规则、流程都不用，但那份配置留着，保存时原样写回去
     m_rules.clear();
     m_flows.clear();
+    m_variables.clear();
+    m_runtimeRules.clear();
+    m_runtimeFlows.clear();
     m_manualSend = json.value("manualSend").toString() == QLatin1String("allow") ? ManualSend::Allow : ManualSend::Ask;
     m_unparsed = json;
     emit rulesChanged();

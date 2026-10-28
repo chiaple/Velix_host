@@ -2,6 +2,8 @@
 
 #include <QObject>
 
+#include "automation/variables.h"
+
 #include <algorithm>
 #include <iterator>
 
@@ -105,7 +107,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("要写发什么：command(指令台里的指令编号)或者 data"));
         bool ok = false;
         step.inlineCommand.payload(&ok);
-        if (!ok)
+        if (!ok && !hasVariable(step.inlineCommand.content))  // 有 ${变量} 的换完再查
             return fail(QObject::tr("十六进制 \"%1\" 写错了").arg(step.inlineCommand.content));
         break;
     }
