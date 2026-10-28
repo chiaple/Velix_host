@@ -211,6 +211,8 @@ qt_add_executable(appVelixHost
     src/ui/stepdialog.cpp
     src/ui/matcheditor.h
     src/ui/matcheditor.cpp
+    src/ui/variablebutton.h
+    src/ui/variablebutton.cpp
     src/ui/theme.h
     src/ui/theme.cpp
     src/ui/appearancedialog.h

@@ -403,6 +403,17 @@ QLabel[dropTarget="true"] {
     border: 1px dashed @accent;
 }
 
+/* 输入框旁边的「变量 ▾」：带边框，看得出能点；小三角写在文字里，去掉自带的 */
+QToolButton[role="variableButton"] {
+    border: 1px solid @buttonBorder;
+    padding: 3px 8px;
+}
+
+QToolButton[role="variableButton"]::menu-indicator {
+    image: none;
+    width: 0;
+}
+
 QToolButton[role="folderMore"]::menu-indicator {
     image: none;
     width: 0;

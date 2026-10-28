@@ -4,19 +4,21 @@
 
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "automation/variables.h"
 
 class QComboBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
+class VariableButton;
 
 // "从一行里取什么、跟什么比"的表单：等待步骤、判断步骤、触发规则都用它。
 //
 //   取值方式 [关键字后面 ▾]
 //   关键字   [INV Flash CRC]
 //   从第几位 [6]   取几位 [6]     (关键字后面的空格、冒号都算一位，原样数)
-//   条件     [不等于 ▾]  [0x1234]  [按数值 ▾]
+//   条件     [不等于 ▾]  [0x1234]  [变量 ▾] [按数值 ▾]   (「变量」点开选一个变量插进目标值)
 //   试一下   [把设备发的一行粘贴到这里]
 //            取到 "0xb76a" → 满足
 //
@@ -34,6 +36,8 @@ public:
     bool value(Automation::Extract *extract, Automation::Condition *condition, QString *error) const;
 
     void setSampleLine(const QString &line);  // 「试一下」里预先填一行(比如命令行里最近收到的)
+    // 能插入的变量(kinds：绑定文件的变量写明是哪种，菜单里标出来)。「试一下」时目标值里的变量换成现在的值再判断
+    void setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds = {});
 
 signals:
     void changed();
@@ -53,6 +57,8 @@ private:
     QLineEdit *m_path;
     QComboBox *m_op;
     QLineEdit *m_expected;
+    VariableButton *m_expectedVariable;
+    Automation::Variables m_variables;
     QComboBox *m_compare;
     QLineEdit *m_sample;
     QLabel *m_result;

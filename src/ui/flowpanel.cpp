@@ -263,8 +263,8 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     connect(newRule, &QPushButton::clicked, this, [this] { editRule(QString()); });
     createLayout->addWidget(newRule);
     auto *newVar = new QPushButton(tr("＋ 变量"), m_createRow);
-    newVar->setToolTip(tr("几个地方要用同一个值(比如目标 CRC)时，定义成变量，在流程里写 ${名字}。\n"
-                          "改一下变量，用到它的地方全跟着变"));
+    newVar->setToolTip(tr("几个地方要用同一个值(比如目标 CRC)时，定义成变量；编辑步骤、规则时点「变量」插入。\n"
+                          "改一下变量，用到它的地方全跟着变。也可以绑定文件区的文件，「传输文件」里直接选它"));
     connect(newVar, &QPushButton::clicked, this, &FlowPanel::newVariable);
     createLayout->addWidget(newVar);
     createLayout->addStretch();
@@ -499,42 +499,58 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 
     const FileStore::Match fileBy = m_store->variableFileBy(name);
 
-    // 按什么找文件。选「标签」：下拉框只列标签，运行时也只按标签找，不会被同名的文件抢走
-    auto *source = new QComboBox(row);
-    source->addItem(tr("标签"), int(FileStore::Match::Tag));
-    source->addItem(tr("文件名"), int(FileStore::Match::Name));
-    source->addItem(tr("不限"), int(FileStore::Match::Any));
-    source->setCurrentIndex(source->findData(int(fileBy)));
-    source->setToolTip(tr("这个变量拿来找文件时按什么找：\n"
-                          "标签 —— 只按文件的标签找，下拉框只列标签\n"
-                          "文件名 —— 只按文件名找，下拉框只列文件名\n"
-                          "不限 —— 先按名字、再按标签找(不拿来找文件时选这个)"));
+    // 变量类型：默认是普通文本；也可以绑定一个文件(按标签或文件名找)。
+    // 绑定文件的变量在「传输文件」里代表那个文件，在条件、发送里代表它的值(比如 0x1234)
+    auto *kind = new QComboBox(row);
+    kind->addItem(tr("文本"), int(FileStore::Match::Any));
+    kind->addItem(tr("文件 · 按标签"), int(FileStore::Match::Tag));
+    kind->addItem(tr("文件 · 按文件名"), int(FileStore::Match::Name));
+    kind->setCurrentIndex(qMax(0, kind->findData(int(fileBy))));
+    kind->setToolTip(tr("文本 —— 普通变量，值是一段文字\n"
+                        "文件 · 按标签 —— 值从文件区的标签里选，「传输文件」用它时只按标签找文件\n"
+                        "文件 · 按文件名 —— 值从文件区的文件名里选，「传输文件」用它时只按文件名找"));
 
-    auto *box = new QComboBox(row);
-    box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
-    box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
-    // std::make_shared：几个 lambda 共用同一张表，最后一个 lambda 没了表才释放
-    const auto values = std::make_shared<QHash<QString, QString>>(fillVariableBox(box, fileBy));
-    box->setCurrentText(value);
-    box->setToolTip(tr("可以直接改、从下拉框里选，也可以打几个字搜索(标签、文件名、文件夹都行)"));
-    box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    box->setMinimumContentsLength(6);
-    // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，
-    // 所以两个信号都来也只换一次配置
-    // 选中的是「0x1234    主控固件」这样的显示文字，换回真正的值「0x1234」再存
-    auto commit = [this, name, box, source, values] {
-        const QString text = box->currentText();
-        const QString value = values->value(text, text);
-        if (value != text)
-            box->setEditText(value);
-        setVariable(name, value, FileStore::Match(source->currentData().toInt()));
-    };
-    connect(box, &QComboBox::activated, this, commit);
-    connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
-    // 搜索候选里选了一项：它先把整行文字填进输入框，等它填完(下一轮事件循环)再换成值
-    connect(box->completer(), qOverload<const QString &>(&QCompleter::activated), this,
-            [box, commit] { QTimer::singleShot(0, box, commit); });
-    connect(source, &QComboBox::activated, this, commit);
+    // 值：文本类型就是普通输入框；文件类型是可搜索的下拉框(按文件夹分组)
+    QWidget *valueWidget = nullptr;
+    std::function<QString()> currentValue;  // 取现在填的值(两种控件取法不一样)
+    if (fileBy == FileStore::Match::Any) {
+        auto *edit = new QLineEdit(value, row);
+        edit->setPlaceholderText(tr("变量的值"));
+        connect(edit, &QLineEdit::editingFinished, this, [this, name, edit, kind] {
+            setVariable(name, edit->text(), FileStore::Match(kind->currentData().toInt()));
+        });
+        currentValue = [edit] { return edit->text(); };
+        valueWidget = edit;
+    } else {
+        auto *box = new QComboBox(row);
+        box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
+        box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
+        // std::make_shared：几个 lambda 共用同一张表，最后一个 lambda 没了表才释放
+        const auto values = std::make_shared<QHash<QString, QString>>(fillVariableBox(box, fileBy));
+        box->setCurrentText(value);
+        box->setToolTip(tr("从下拉框里选，也可以打几个字搜索(标签、文件名、文件夹都行)"));
+        box->setMinimumContentsLength(6);
+        // 选中的是「0x1234    主控固件」这样的显示文字，换回真正的值「0x1234」
+        currentValue = [box, values] { return values->value(box->currentText(), box->currentText()); };
+        // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，几个信号都来也只换一次配置
+        auto commit = [this, name, box, kind, currentValue] {
+            const QString v = currentValue();
+            if (v != box->currentText())
+                box->setEditText(v);
+            setVariable(name, v, FileStore::Match(kind->currentData().toInt()));
+        };
+        connect(box, &QComboBox::activated, this, commit);
+        connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
+        // 搜索候选里选了一项：它先把整行文字填进输入框，等它填完(下一轮事件循环)再换成值
+        connect(box->completer(), qOverload<const QString &>(&QCompleter::activated), this,
+                [box, commit] { QTimer::singleShot(0, box, commit); });
+        valueWidget = box;
+    }
+    valueWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // 换类型：值先留着(比如从文本改成按标签，原来写的 0x1234 正好是标签)
+    connect(kind, &QComboBox::activated, this, [this, name, kind, currentValue] {
+        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()));
+    });
 
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
@@ -542,24 +558,37 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
-    const QString how = fileBy == FileStore::Match::Tag    ? tr(" · 按标签找文件")
-                        : fileBy == FileStore::Match::Name ? tr(" · 按文件名找文件")
-                                                           : QString();
-    auto *usage = new QLabel(tr("流程里写 ${%1}").arg(name) + how, row);
+    auto *usage = new QLabel(fileBy == FileStore::Match::Any
+                                 ? tr("在条件、发送内容旁边点「变量」插入")
+                                 : tr("「传输文件」里选它就是这个文件；在条件里用是它的值"),
+                             row);
     usage->setProperty("role", "commandContent");
-    usage->setTextInteractionFlags(Qt::TextSelectableByMouse);  // 能选中复制
+    usage->setWordWrap(true);  // 侧边栏窄，说明折行显示全
 
     auto *grid = new QGridLayout(row);
     grid->setContentsMargins(10, 8, 6, 8);
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(2);
     grid->addWidget(label, 0, 0);
-    grid->addWidget(source, 0, 1);
-    grid->addWidget(box, 0, 2);
+    grid->addWidget(kind, 0, 1);
+    grid->addWidget(valueWidget, 0, 2);
     grid->setColumnStretch(2, 1);
     grid->addWidget(remove, 0, 3);
     grid->addWidget(usage, 1, 0, 1, 4);
     return row;
+}
+
+QHash<QString, QString> FlowPanel::variableKinds() const
+{
+    QHash<QString, QString> kinds;
+    for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it) {
+        const FileStore::Match by = m_store->variableFileBy(it.key());
+        if (by == FileStore::Match::Tag)
+            kinds.insert(it.key(), tr("文件 · 按标签"));
+        else if (by == FileStore::Match::Name)
+            kinds.insert(it.key(), tr("文件 · 按文件名"));
+    }
+    return kinds;
 }
 
 QHash<QString, QString> FlowPanel::fillVariableBox(QComboBox *box, FileStore::Match fileBy) const
@@ -638,12 +667,7 @@ void FlowPanel::newVariable()
         return;
     }
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    // 文件区里有标签就默认「按标签找」，值先填第一个标签；没有标签就不限，填第一个文件名
-    const QStringList tags = m_files ? m_files->allTags() : QStringList();
-    if (!tags.isEmpty())
-        variables.insert(name, QJsonObject{{"value", tags.first()}, {"fileBy", FileStore::matchKey(FileStore::Match::Tag)}});
-    else
-        variables.insert(name, m_files && m_files->count() > 0 ? m_files->at(0).name : QString());
+    variables.insert(name, QString());  // 默认是普通文本变量，值在那一行里填；要绑定文件就把类型改成「文件」
     applyVariables(variables, tr("没有新建"));
 }
 
@@ -815,7 +839,8 @@ void FlowPanel::editFlow(const QString &id)
     }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
-    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(), [this](const Flow &edited) {
+    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(), variableKinds(),
+                      [this](const Flow &edited) {
         QJsonObject json = m_store->toJson();
         QJsonArray flows = json.value("flows").toArray();
         bool replaced = false;
@@ -904,6 +929,7 @@ void FlowPanel::editRule(const QString &id)
         json.insert("rules", rules);
         return applyConfig(json);
     }, this);
+    dialog.setVariables(m_store->variables(), variableKinds());
     dialog.exec();
 }
 

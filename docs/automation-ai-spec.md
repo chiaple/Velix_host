@@ -14,7 +14,9 @@ the user's language may be Chinese — keep `name`/`message` in the user's langu
 
 ## Field reference
 The JSON Schema appended below is authoritative for fields, types, enums and defaults. Notes it cannot express:
-- Variables: any JSON string in flows/rules may contain `${NAME}` (substring OK: `"SET ${N}"`); numeric fields cannot.
+- Variables: plain text (`"NAME": "value"`) or file-bound (`{"value": tag-or-name, "fileBy": "tag"|"name"}`).
+  Any JSON string in flows/rules may contain `${NAME}` (substring OK: `"SET ${N}"`); numeric fields cannot.
+  A file-bound variable means its bound file when used as exactly `transfer.file: "${NAME}"`, and its value elsewhere.
   Undefined variable, or invalid after substitution (e.g. numeric compare against non-number) → config rejected.
   Use one when a value is needed in several places, e.g. target CRC in `condition.expected` AND as `transfer.file`
   (user tags the firmware file with its CRC; variable `{"value":"0x1234","fileBy":"tag"}`).

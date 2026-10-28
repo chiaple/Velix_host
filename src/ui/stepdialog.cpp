@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -18,6 +19,7 @@
 #include "ui/matcheditor.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
+#include "ui/variablebutton.h"
 
 using Automation::Flow;
 using Automation::Step;
@@ -38,7 +40,8 @@ QSpinBox *msSpin(int value, int minimum, QWidget *parent)
 } // namespace
 
 StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString &selfId, const CommandStore *commands,
-                       const FileStore *files, const Automation::Variables &variables, QWidget *parent)
+                       const FileStore *files, const Automation::Variables &variables,
+                       const QHash<QString, QString> &variableKinds, QWidget *parent)
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
@@ -48,6 +51,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     , m_buttons(new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this))
 {
     setWindowTitle(tr("%1步骤").arg(Automation::stepTypeTitle(step.type)));
+    m_variables = variables;
     m_id->setPlaceholderText(tr("可以不填；写了会显示在运行日志里，比如「等握手」"));
     m_id->setMinimumWidth(340);  // 对话框跟着内容定大小，给输入框一个最小宽度，免得提示文字被截掉
 
@@ -81,7 +85,14 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 
         m_form->addRow(tr("发什么"), m_source);
         m_form->addRow(tr("指令"), m_command);
-        m_form->addRow(tr("内容"), m_content);
+        m_contentRow = new QHBoxLayout;  // 内容 + 「变量」按钮
+        auto *contentRow = m_contentRow;
+        contentRow->setContentsMargins(0, 0, 0, 0);
+        contentRow->addWidget(m_content, 1);
+        auto *contentVariable = new VariableButton(m_content, this);
+        contentVariable->setVariables(variables, variableKinds);
+        contentRow->addWidget(contentVariable);
+        m_form->addRow(tr("内容"), contentRow);
         m_form->addRow(tr("格式"), m_format);
         m_form->addRow(tr("行尾"), m_ending);
         m_form->addRow(QString(), m_preview);
@@ -95,6 +106,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Wait:
     case Step::Type::If: {
         m_match = new MatchEditor(this);
+        m_match->setVariables(variables, variableKinds);
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
         if (step.type == Step::Type::If) {
@@ -132,7 +144,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("延时"), m_ms);
         break;
     case Step::Type::Log:
-    case Step::Type::Return:
+    case Step::Type::Return: {  // 大括号：这个分支里声明了变量，不加的话后面的 case 会跳过它们的初始化
         if (step.type == Step::Type::Return) {
             m_success = new QComboBox(this);
             m_success->addItem(tr("成功"));
@@ -142,9 +154,16 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         }
         m_message = new QLineEdit(step.message, this);
         m_message->setPlaceholderText(step.type == Step::Type::Log ? tr("写进运行日志的话") : tr("可以不填，比如「CRC 不对」"));
-        m_form->addRow(step.type == Step::Type::Log ? tr("内容") : tr("说明"), m_message);
+        auto *messageRow = new QHBoxLayout;
+        messageRow->setContentsMargins(0, 0, 0, 0);
+        messageRow->addWidget(m_message, 1);
+        auto *messageVariable = new VariableButton(m_message, this);
+        messageVariable->setVariables(variables, variableKinds);
+        messageRow->addWidget(messageVariable);
+        m_form->addRow(step.type == Step::Type::Log ? tr("内容") : tr("说明"), messageRow);
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
         break;
+    }
     case Step::Type::Call: {
         m_flow = new QComboBox(this);
         for (const Flow &flow : flows) {
@@ -184,7 +203,9 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         // 文件区里的固件按 CRC 打标签(或者命名)，改一下变量就换了要传的固件
         for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
             const QString reference = QStringLiteral("${%1}").arg(it.key());
-            m_file->addItem(tr("变量 %1  ·  现在是「%2」").arg(reference, it.value()), reference);
+            // 绑定文件的变量写明是哪种；普通文本变量的值也可以是文件名或标签
+            const QString kind = variableKinds.value(it.key(), tr("文本"));
+            m_file->addItem(tr("变量 %1  ·  %2「%3」").arg(it.key(), kind, it.value()), reference);
             if (step.file == reference)
                 m_file->setCurrentIndex(m_file->count() - 1);
         }
@@ -303,7 +324,7 @@ void StepDialog::refresh()
         const bool useCommand = m_source->currentIndex() == 1;
         const bool hex = m_format->currentIndex() == 1;
         m_form->setRowVisible(m_command, useCommand);
-        m_form->setRowVisible(m_content, !useCommand);
+        m_form->setRowVisible(m_contentRow, !useCommand);  // 内容那一行是个布局(输入框 + 变量按钮)
         m_form->setRowVisible(m_format, !useCommand);
         m_form->setRowVisible(m_ending, !useCommand && !hex);  // 十六进制按写的字节原样发，不加行尾
         m_content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 f"));
@@ -333,7 +354,11 @@ void StepDialog::refresh()
     if (m_preview) {
         m_preview->clear();
         if (error.isEmpty() && parsed.command.isEmpty()) {
-            const QByteArray bytes = parsed.inlineCommand.payload();
+            // 内容里有变量：按变量现在的值算实际发什么(运行时也是这样换)
+            Command expanded = parsed.inlineCommand;
+            QStringList missing;
+            expanded.content = Automation::expandVariables(expanded.content, m_variables, &missing);
+            const QByteArray bytes = expanded.payload();
             m_preview->setText(tr("实际发送 %1 字节：%2").arg(bytes.size()).arg(QString::fromLatin1(bytes.toHex(' ').toUpper())));
         }
         m_preview->setVisible(!m_preview->text().isEmpty());

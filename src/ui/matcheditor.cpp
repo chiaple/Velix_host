@@ -10,6 +10,7 @@
 #include <QSpinBox>
 
 #include "ui/theme.h"
+#include "ui/variablebutton.h"
 
 using Automation::Condition;
 using Automation::Extract;
@@ -65,6 +66,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     , m_path(new QLineEdit(this))
     , m_op(new QComboBox(this))
     , m_expected(new QLineEdit(this))
+    , m_expectedVariable(new VariableButton(m_expected, this))
     , m_compare(new QComboBox(this))
     , m_sample(new QLineEdit(this))
     , m_result(new QLabel(this))
@@ -120,6 +122,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     conditionRow->setContentsMargins(0, 0, 0, 0);
     conditionRow->addWidget(m_op);
     conditionRow->addWidget(m_expected, 1);
+    conditionRow->addWidget(m_expectedVariable);
     conditionRow->addWidget(m_compare);
 
     m_form->setContentsMargins(0, 0, 0, 0);
@@ -207,6 +210,13 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
     return true;
 }
 
+void MatchEditor::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+{
+    m_variables = variables;
+    m_expectedVariable->setVariables(variables, kinds);
+    refresh();
+}
+
 void MatchEditor::setSampleLine(const QString &line)
 {
     m_sample->setText(line);
@@ -229,6 +239,7 @@ void MatchEditor::refresh()
 
     const QString op = m_op->currentData().toString();
     m_expected->setVisible(needsExpected(op));
+    m_expectedVariable->setVisible(needsExpected(op) && !m_variables.isEmpty());
     m_compare->setVisible(comparesValues(op));
     m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式") : tr("目标值，比如 0x1234"));
 
@@ -242,6 +253,9 @@ void MatchEditor::refresh()
         text = error;
         state = QStringLiteral("error");
     } else if (!m_sample->text().isEmpty()) {
+        // 目标值里有变量：换成现在的值再试(跟运行时一样)
+        QStringList missing;
+        condition.expected = Automation::expandVariables(condition.expected, m_variables, &missing);
         const std::optional<QString> got = Automation::extract(extract, m_sample->text());
         const Automation::Evaluation result = Automation::evaluate(condition, got);
         const QString gotText = got ? tr("取到 \"%1\"").arg(*got) : tr("没取到");

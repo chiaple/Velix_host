@@ -92,6 +92,11 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     refresh();
 }
 
+void RuleDialog::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+{
+    m_match->setVariables(variables, kinds);
+}
+
 void RuleDialog::refresh()
 {
     m_count->setVisible(Rule::Trigger(m_trigger->currentData().toInt()) != Rule::Trigger::Every);

@@ -51,6 +51,8 @@ private:
     QWidget *createFlowRow(int index);
     QWidget *createRuleRow(int index);
     QWidget *createVariableRow(const QString &name, const QString &value);
+    // 绑定了文件的变量 → 「文件 · 按标签」这样的说明。编辑步骤、规则时「变量」菜单里标出来
+    QHash<QString, QString> variableKinds() const;
     void editJson();
     void loadExample();
     void editFlow(const QString &id);  // id 为空表示新建

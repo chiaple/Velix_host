@@ -11,6 +11,7 @@ class QCheckBox;
 class QComboBox;
 class QDialogButtonBox;
 class QFormLayout;
+class QHBoxLayout;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
@@ -37,7 +38,7 @@ public:
     // flows：所有流程(调用子流程时选)；selfId：正在编辑的流程，不能调用自己
     StepDialog(const Automation::Step &step, const QList<Automation::Flow> &flows, const QString &selfId,
                const CommandStore *commands, const FileStore *files, const Automation::Variables &variables,
-               QWidget *parent = nullptr);
+               const QHash<QString, QString> &variableKinds, QWidget *parent = nullptr);
 
     Automation::Step step() const { return m_step; }
 
@@ -56,6 +57,8 @@ private:
     QLineEdit *m_content = nullptr;
     QComboBox *m_format = nullptr;
     QComboBox *m_ending = nullptr;
+    QHBoxLayout *m_contentRow = nullptr;  // 内容输入框 + 「变量」按钮那一行
+    Automation::Variables m_variables;  // 发送预览时把变量换成现在的值
     QLabel *m_preview = nullptr;     // 发送：实际发哪些字节
     MatchEditor *m_match = nullptr;  // 等待、判断
     QSpinBox *m_timeout = nullptr;
