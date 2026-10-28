@@ -176,6 +176,7 @@ private slots:
     void transferStepFailsOrStops();
     void variablesExpand();
     void storeVariables();
+    void fileTags();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1287,6 +1288,54 @@ void TestAutomation::storeVariables()
     QVERIFY(!store.load(bad, nullptr, &errors));
     QVERIFY(errors.join('\n').contains("9x"));
     QCOMPARE(store.runtimeFlows().first().steps[1].file, QString("0xc722"));  // 还是上一份
+}
+
+void TestAutomation::fileTags()
+{
+    QCOMPARE(FileStore::parseTags(" 0x1234, Flash，Flash  v2 "), (QStringList{"0x1234", "Flash", "v2"}));
+    QVERIFY(FileStore::parseTags("  ").isEmpty());
+
+    FileStore files;
+    FileEntry flash;
+    flash.name = "主控固件";
+    flash.path = "/tmp/a.bin";
+    flash.tags = {"0x1234", "Flash"};
+    const QString flashId = files.add(flash);
+    FileEntry eeprom;
+    eeprom.name = "EEPROM";
+    eeprom.path = "/tmp/b.bin";
+    eeprom.tags = {"0xc722", "Flash"};
+    files.add(eeprom);
+
+    // 按编号、名字、标签都能找到
+    QCOMPARE(files.find(flashId), 0);
+    QCOMPARE(files.find("EEPROM"), 1);
+    QCOMPARE(files.find("0x1234"), 0);
+    QCOMPARE(files.find("0xc722"), 1);
+    // 两个文件带同一个标签：不知道传哪个，报错
+    QString error;
+    QCOMPARE(files.find("Flash", &error), -1);
+    QVERIFY2(error.contains("2 个文件") && error.contains("主控固件"), qPrintable(error));
+    QCOMPARE(files.find("0x9999", &error), -1);
+    QVERIFY(error.contains("0x9999"));
+    QCOMPARE(files.allTags(), (QStringList{"0x1234", "Flash", "0xc722"}));
+
+    // 存出来再读回去，标签还在；没有标签的不写 "tags"(以前的布局文件照样读)
+    FileStore copy;
+    copy.loadJson(files.toJson());
+    QCOMPARE(copy.at(0).tags, flash.tags);
+    FileEntry plain;
+    plain.name = "x";
+    FileStore one;
+    one.add(plain);
+    QVERIFY(!one.toJson().at(0).toObject().contains("tags"));
+
+    // 流程里的传输步骤写变量，变量的值是标签：显示成运行时再找
+    Flow flow;
+    QVERIFY(Flow::fromJson(QJsonDocument::fromJson(R"({"id": "A", "steps": [
+        {"type": "transfer", "file": "${FLASH_TARGET}"}, {"type": "transfer", "file": "0x1234"}]})").object(), flow, nullptr));
+    QCOMPARE(describeStep(flow.steps[0], nullptr, nullptr, &files), QString("「${FLASH_TARGET}」"));  // 运行时才知道是哪个文件
+    QCOMPARE(describeStep(flow.steps[1], nullptr, nullptr, &files), QString("标签「0x1234」→「主控固件」 · YMODEM"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

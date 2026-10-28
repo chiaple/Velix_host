@@ -5,6 +5,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include "comm/filetransfer.h"
 
@@ -16,6 +17,9 @@ struct FileEntry
 {
     QString id;    // 唯一编号，流程的「传输文件」步骤认它
     QString name;  // 列表里显示的名字，比如"固件"
+    // 标签，可以有好几个，比如 {"0x1234", "Flash"}。流程按标签找文件，名字就能随便起。
+    // 固件按 CRC 打标签，流程变量写 CRC，改一下变量就换了要传的固件
+    QStringList tags;
     QString path;  // 电脑上的完整路径
     TransferOptions options;  // 默认的传输方式
 
@@ -38,6 +42,14 @@ public:
     int count() const { return int(m_files.size()); }
     const FileEntry &at(int index) const { return m_files.at(index); }
     int indexOf(const QString &id) const;  // 找不到返回 -1
+    // 流程的「传输文件」步骤按 key 找文件：先按编号，再按名字，最后按标签。
+    // 找不到、或者有好几个文件同名 / 带同一个标签(不知道传哪个)，返回 -1，error 里写原因
+    int find(const QString &key, QString *error = nullptr) const;
+    // 所有文件用到的标签，去掉重复，按第一次出现的顺序
+    QStringList allTags() const;
+
+    // 用户输入的「0x1234, Flash」拆成标签：中英文逗号、空格都能分隔，去掉空的和重复的
+    static QStringList parseTags(const QString &text);
 
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
     void update(int index, const FileEntry &file);

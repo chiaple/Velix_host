@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QUuid>
 
 #include <array>
@@ -60,6 +61,60 @@ int FileStore::indexOf(const QString &id) const
     return -1;
 }
 
+int FileStore::find(const QString &key, QString *error) const
+{
+    if (const int index = indexOf(key); index >= 0)  // C++17：if 里先声明变量，只在 if 里能用
+        return index;
+
+    // 按名字找，没有再按标签找。同一种找到不止一个就报错，免得传错固件
+    for (const bool byTag : {false, true}) {
+        QList<int> matches;
+        for (int i = 0; i < count(); ++i) {
+            const FileEntry &file = m_files.at(i);
+            if (byTag ? file.tags.contains(key) : file.name == key)
+                matches.append(i);
+        }
+        if (matches.size() == 1)
+            return matches.first();
+        if (matches.size() > 1) {
+            QStringList names;
+            for (int i : std::as_const(matches))
+                names.append(QObject::tr("「%1」").arg(m_files.at(i).name));
+            if (error)
+                *error = byTag ? QObject::tr("文件区里有 %1 个文件都带标签「%2」：%3，不知道传哪个")
+                                     .arg(matches.size()).arg(key, names.join(QStringLiteral("、")))
+                               : QObject::tr("文件区里有 %1 个文件都叫「%2」，不知道传哪个").arg(matches.size()).arg(key);
+            return -1;
+        }
+    }
+    if (error)
+        *error = QObject::tr("文件区里没有名字或标签是「%1」的文件").arg(key);
+    return -1;
+}
+
+QStringList FileStore::allTags() const
+{
+    QStringList tags;
+    for (const FileEntry &file : m_files) {
+        for (const QString &tag : file.tags) {
+            if (!tags.contains(tag))
+                tags.append(tag);
+        }
+    }
+    return tags;
+}
+
+QStringList FileStore::parseTags(const QString &text)
+{
+    static const QRegularExpression separators(QStringLiteral("[,，\\s]+"));
+    QStringList tags;
+    for (const QString &part : text.split(separators, Qt::SkipEmptyParts)) {
+        if (!tags.contains(part))
+            tags.append(part);
+    }
+    return tags;
+}
+
 QString FileStore::add(FileEntry file)
 {
     if (file.id.isEmpty() || indexOf(file.id) >= 0)
@@ -87,12 +142,17 @@ void FileStore::remove(int index)
     emit changed();
 }
 
-// 每个存成 {"id": "...", "name": "固件", "path": "E:/fw/app.bin", "transfer": {"protocol": "ymodem", ...}}
+// 每个存成 {"id": "...", "name": "固件", "path": "E:/fw/app.bin", "tags": ["0x1234"], "transfer": {"protocol": "ymodem", ...}}
+// 没有标签就不写 "tags"，以前的布局文件照样能读
 QJsonArray FileStore::toJson() const
 {
     QJsonArray array;
-    for (const FileEntry &file : m_files)
-        array.append(QJsonObject{{"id", file.id}, {"name", file.name}, {"path", file.path}, {"transfer", file.options.toJson()}});
+    for (const FileEntry &file : m_files) {
+        QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}, {"transfer", file.options.toJson()}};
+        if (!file.tags.isEmpty())
+            json.insert("tags", QJsonArray::fromStringList(file.tags));
+        array.append(json);
+    }
     return array;
 }
 
@@ -105,6 +165,11 @@ void FileStore::loadJson(const QJsonArray &array)
         file.id = json.value("id").toString();
         file.name = json.value("name").toString();
         file.path = json.value("path").toString();
+        for (const QJsonValue &tag : json.value("tags").toArray()) {
+            const QString text = tag.toString().trimmed();
+            if (!text.isEmpty() && !file.tags.contains(text))
+                file.tags.append(text);
+        }
         // 传输方式写坏了就用默认的，文件本身留着
         TransferOptions::fromJson(json.value("transfer").toObject(), file.options, nullptr);
         if (file.id.isEmpty() || indexOf(file.id) >= 0)

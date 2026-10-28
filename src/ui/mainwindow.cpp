@@ -1064,15 +1064,11 @@ void MainWindow::onTransferFinished(int result, const QString &message)
 
 void MainWindow::startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options)
 {
-    // 先按编号找，找不到再按名字找(手写 JSON 时写名字方便)
-    int index = m_files->indexOf(file);
-    for (int i = 0; index < 0 && i < m_files->count(); ++i) {
-        if (m_files->at(i).name == file)
-            index = i;
-    }
+    // 按编号、名字、标签依次找；找不到或者有好几个对得上，流程这一步失败并说明原因
     QString error;
+    const int index = m_files->find(file, &error);
     if (index < 0) {
-        m_runner->transferFinished(false, tr("文件区里没有「%1」").arg(file));
+        m_runner->transferFinished(false, error);
         return;
     }
     const FileEntry &entry = m_files->at(index);

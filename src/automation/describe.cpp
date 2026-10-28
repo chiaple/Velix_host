@@ -3,6 +3,7 @@
 #include <QObject>
 
 #include "data/commandstore.h"
+#include "automation/variables.h"
 #include "data/filestore.h"
 
 namespace Automation {
@@ -111,14 +112,22 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(name) : QObject::tr("「%1」").arg(name);
     }
     case Step::Type::Transfer: {
-        // 文件区里找得到就显示名字和它设好的传输方式；手写 JSON 时 file 也可以直接写文件名
+        // 文件区里找得到就显示名字和它设好的传输方式。file 可以写编号、名字、标签，也可以是变量
         const FileEntry *entry = nullptr;
-        for (int i = 0; files && i < files->count(); ++i) {
-            if (files->at(i).id == step.file || files->at(i).name == step.file)
-                entry = &files->at(i);
+        QString text;
+        if (hasVariable(step.file)) {
+            text = QObject::tr("「%1」").arg(step.file);  // 运行时才知道是哪个文件
+        } else {
+            QString error;
+            const int index = files ? files->find(step.file, &error) : -1;
+            entry = index >= 0 ? &files->at(index) : nullptr;
+            if (!entry)
+                text = files ? QObject::tr("「%1」(%2)").arg(step.file, error) : QObject::tr("「%1」").arg(step.file);
+            else if (entry->id == step.file || entry->name == step.file)
+                text = QObject::tr("「%1」").arg(entry->name);
+            else
+                text = QObject::tr("标签「%1」→「%2」").arg(step.file, entry->name);
         }
-        QString text = entry ? QObject::tr("「%1」").arg(entry->name)
-                             : (files ? QObject::tr("「%1」(文件区里没有)").arg(step.file) : QObject::tr("「%1」").arg(step.file));
         if (step.ownTransferOptions)
             text += QStringLiteral(" · ") + step.transferOptions.describe();
         else if (entry)
