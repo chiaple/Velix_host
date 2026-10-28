@@ -91,10 +91,12 @@ void SplashScreen::finish()
     hide();
 
     if (m_mainWindow) {
+        // 淡入到主窗口原来的透明度(「外观」里可以把窗口调成半透明)，不是固定淡到 1，不然设置被盖掉
+        const qreal target = m_mainWindow->windowOpacity();
         m_mainWindow->setWindowOpacity(0.0);
         m_mainWindow->show();
         // 动画挂在主窗口上，跟着主窗口活；放完自己删掉(DeleteWhenStopped)
-        fade(m_mainWindow, 0.0, 1.0, kMainFadeInMs)->start(QAbstractAnimation::DeleteWhenStopped);
+        fade(m_mainWindow, 0.0, target, kMainFadeInMs)->start(QAbstractAnimation::DeleteWhenStopped);
     }
     deleteLater();  // 启动画面用完了
 }
