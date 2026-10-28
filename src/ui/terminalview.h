@@ -35,11 +35,13 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     bool event(QEvent *event) override;           // 抢在快捷键前面拿到按键(见 .cpp)
     bool focusNextPrevChild(bool next) override;  // Tab 键留给终端(补全)，不用来切换焦点
 
 private:
+    void takeSizeIfNeeded(bool force);  // 该不该由这个窗口决定终端行列数(见 .cpp)
     void applySize();  // 按自己的大小改终端的行列数
     QSize cellSize() const;
     // 窗口坐标 → (行, 列)。行是"绝对行"：历史从 -historySize 开始，屏幕从 0 开始

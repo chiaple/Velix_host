@@ -62,20 +62,36 @@ void TerminalView::applySize()
     m_screen->resize((height() - 2 * margin) / cell.height(), (width() - 2 * margin) / cell.width());
 }
 
+// 终端屏幕的行列数只能听一个窗口的(侧边栏、工作台可能同时有终端显示同一块屏幕，大小不一样)。
+// 规则：最后点过的那个说了算；它看不见了(被藏起来、切到别的标签)，就换成看得见的这个。
+// 行列数要跟服务器(SSH)以为的一样，不然 vi、Claude Code 这类重画界面的程序会画乱
+void TerminalView::takeSizeIfNeeded(bool force)
+{
+    if (!isVisible())
+        return;  // 自己都看不见：大小不作数
+    auto *driver = qobject_cast<QWidget *>(m_screen->property(kDriverProperty).value<QObject *>());
+    if (force || !driver || driver == this || !driver->isVisible()) {
+        m_screen->setProperty(kDriverProperty, QVariant::fromValue<QObject *>(this));
+        applySize();
+    }
+}
+
 void TerminalView::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    // 只有"正在用的"窗口改行列数；还没有人用过的话谁都可以
-    const QObject *driver = m_screen->property(kDriverProperty).value<QObject *>();
-    if (!driver || driver == this)
-        applySize();
+    takeSizeIfNeeded(false);
+}
+
+void TerminalView::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    takeSizeIfNeeded(false);
 }
 
 void TerminalView::focusInEvent(QFocusEvent *event)
 {
     QWidget::focusInEvent(event);
-    m_screen->setProperty(kDriverProperty, QVariant::fromValue<QObject *>(this));
-    applySize();
+    takeSizeIfNeeded(true);
     update();
 }
 

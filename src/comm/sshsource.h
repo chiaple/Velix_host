@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMutex>
+#include <QPointer>
 #include <QThread>
 
 #include "comm/datasource.h"
@@ -43,7 +44,8 @@ private:
     void stopThread();
 
     QThread *m_thread = nullptr;
-    SshWorker *m_worker = nullptr;
+    // QPointer：会话结束后 SSH 线程把 worker 删掉，指针自动变空，不会用到已经删掉的对象
+    QPointer<SshWorker> m_worker;
     Options m_options;
     bool m_open = false;
     // 终端：连接时决定向服务器要哪种终端(终端类型开 shell 时就定了，中途改不了)

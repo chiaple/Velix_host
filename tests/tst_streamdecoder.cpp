@@ -70,6 +70,7 @@ private slots:
     void gridPlacementFindsFreeSpots();
     void gridPlacementSnapsToNeighbors();
     void terminalPassthroughSkipsFrames();
+    void terminalPassthroughKeepsEveryByte();
     void frameRateMeterAverages();
 
     void spectrumFindsSinePeaks();
@@ -671,6 +672,39 @@ void TestStreamDecoder::terminalPassthroughSkipsFrames()
     decoder.feed(frame.left(5));
     decoder.feed(frame.mid(5) + QByteArray("ok\n"));
     QCOMPARE(terminal, QByteArray("ok\n"));
+}
+
+void TestStreamDecoder::terminalPassthroughKeepsEveryByte()
+{
+    // 像 Claude Code、npm 这类命令行界面那样重画菜单：光标上移、擦掉整行、重新打印，带颜色。
+    // 不管字节怎么被切成小块到达，经过解码器交给终端的字节必须一个不少、一个不多、顺序不变
+    QByteArray stream;
+    for (int frame = 0; frame < 30; ++frame) {
+        if (frame > 0)
+            stream += QByteArray("\x1b[2K\x1b[1A").repeated(3) + "\x1b[2K\x1b[G";
+        stream += QByteArray("\x1b[36m\xe2\x9d\xaf\x1b[39m ") + (frame % 2 ? "No, exit" : "Yes, I trust this folder") + "\r\n";
+        stream += "  \x1b[2mother option\x1b[22m\r\n";
+        stream += QByteArray("\x1b[?2026l\x1b[?25l") + "Enter to confirm \xc2\xb7 Esc to cancel";
+        stream += QByteArray("\x0f\x0e\x0b\x0c\x05", 5);  // 少见的控制字节也要原样交
+    }
+
+    quint32 seed = 7;
+    auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    for (int round = 0; round < 50; ++round) {
+        StreamDecoder decoder;
+        decoder.setTerminalPassthrough(true);
+        QByteArray terminal;
+        connect(&decoder, &StreamDecoder::terminalBytes, &decoder, [&](const QByteArray &bytes) { terminal += bytes; });
+        for (qsizetype pos = 0; pos < stream.size();) {
+            const qsizetype size = qMin<qsizetype>(1 + next() % 300, stream.size() - pos);
+            decoder.feed(QByteArrayView(stream).sliced(pos, size));
+            pos += size;
+        }
+        QTest::qWait(decoder.idleFlushMs() + 50);  // 最后半截等空闲定时器
+        decoder.feed(QByteArray("\x00", 1) + QByteArray(5000, 'x'));  // 把攒着的挤出来
+        QVERIFY2(terminal.startsWith(stream), qPrintable(QStringLiteral("round %1: %2 / %3 bytes")
+                                                             .arg(round).arg(terminal.size()).arg(stream.size())));
+    }
 }
 
 void TestStreamDecoder::frameRateMeterAverages()

@@ -85,7 +85,8 @@ void SshSource::setTerminal(bool enabled, int rows, int cols)
         emit notice(enabled ? tr("SSH：终端类型在连接时就定了，断开重连后清屏、颜色、全屏程序才能用")
                             : tr("SSH：断开重连后换回普通命令行的输出(不带颜色控制码)"));
     m_terminal = enabled;
-    if (m_open && m_worker && m_sessionTerminal)
+    // 正在连接(还没 m_open)时也要告诉 SSH 线程：它开 shell 时用最新的大小
+    if (m_worker && m_sessionTerminal)
         m_worker->resizeTerminal(rows, cols);
 }
 
@@ -203,7 +204,15 @@ void SshWorker::run()
     channel = ssh_channel_new(session);
     if (!channel || ssh_channel_open_session(channel) != SSH_OK)
         return fail(tr("开不了通道"));
-    const int ptyOk = m_terminal ? ssh_channel_request_pty_size(channel, "xterm-256color", m_cols, m_rows)
+    int ptyRows = 0;
+    int ptyCols = 0;
+    {
+        QMutexLocker locker(&m_mutex);  // 连接期间界面可能改过大小，取最新的
+        ptyRows = m_rows;
+        ptyCols = m_cols;
+        m_resized = false;
+    }
+    const int ptyOk = m_terminal ? ssh_channel_request_pty_size(channel, "xterm-256color", ptyCols, ptyRows)
                                  : ssh_channel_request_pty_size(channel, "dumb", 160, 48);
     if (ptyOk != SSH_OK || ssh_channel_request_shell(channel) != SSH_OK)
         return fail(tr("开不了 shell"));
