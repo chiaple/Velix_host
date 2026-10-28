@@ -14,8 +14,8 @@ public:
     explicit ButtonTile(const QString &title, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("button"); }
-    QSize defaultGridSize() const override { return {6, 4}; }
-    QSize minimumGridSize() const override { return {3, 3}; }
+    QSize defaultGridSize() const override { return {60, 20}; }
+    QSize minimumGridSize() const override { return {30, 15}; }
 
 protected:
     bool isTitleAlwaysShown() const override { return false; }  // 按钮上本来就写着字，名字移上来才出现

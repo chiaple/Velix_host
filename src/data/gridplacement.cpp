@@ -1,5 +1,6 @@
 #include "data/gridplacement.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -21,10 +22,19 @@ QPoint findFreeSpot(QSize size, const QList<QRect> &occupied, int columns)
 {
     const int width = qMin(size.width(), columns);
 
-    // 最坏情况放在所有控件的最下面，所以只需要找到 bottomRow 这一行
-    for (int row = 0; row <= bottomRow(occupied); ++row) {
-        for (int column = 0; column + width <= columns; ++column) {
-            if (isFree(QRect(QPoint(column, row), QSize(width, size.height())), occupied, columns))
+    // 最上、最左的空位，左边一定贴着画布左边或者某个控件的右边，上边一定贴着第 0 行或者某个控件的下边
+    // (不然还能再往上、往左挪)。所以只试这些位置就够了，不用一格一格试(格子很细，一格一格试太慢)
+    QList<int> xs = {0};
+    QList<int> ys = {0, bottomRow(occupied)};
+    for (const QRect &other : occupied) {
+        xs << other.right() + 1;
+        ys << other.bottom() + 1;
+    }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    for (int row : std::as_const(ys)) {
+        for (int column : std::as_const(xs)) {
+            if (column + width <= columns && isFree(QRect(QPoint(column, row), QSize(width, size.height())), occupied, columns))
                 return {column, row};
         }
     }
@@ -80,15 +90,22 @@ QRect nearestFree(const QRect &cells, const QList<QRect> &occupied, int columns,
     if (isFree(cells, occupied, columns))
         return cells;
 
-    // 挨个试所有位置，取离得最近的。网格很小(24 列、几十行)，全试一遍也很快。
-    // 最下面那行再往下一定是空的，所以试到 bottomRow 就一定找得到
+    // 最近的空位，横坐标要么就是想放的位置，要么贴着某个控件的边(或者画布边)；纵坐标同理。
+    // 不然还能再往想放的位置挪近一点。所以只试这些组合，控件不多，很快
     const int width = qMin(cells.width(), columns);
-    const int lastRow = qMax(bottomRow(occupied), cells.top());
-    QRect best(QPoint(0, bottomRow(occupied)), QSize(width, cells.height()));
+    const int height = cells.height();
+    QList<int> xs = {qBound(0, cells.left(), columns - width), 0, columns - width};
+    QList<int> ys = {qMax(0, cells.top()), 0, bottomRow(occupied)};
+    for (const QRect &other : occupied) {
+        xs << other.left() - width << other.right() + 1;
+        ys << other.top() - height << other.bottom() + 1;
+    }
+
+    QRect best(QPoint(xs.first(), bottomRow(occupied)), QSize(width, height));  // 最下面一定空着
     double bestDistance = std::numeric_limits<double>::max();
-    for (int row = 0; row <= lastRow; ++row) {
-        for (int column = 0; column + width <= columns; ++column) {
-            const QRect candidate(QPoint(column, row), QSize(width, cells.height()));
+    for (int row : std::as_const(ys)) {
+        for (int column : std::as_const(xs)) {
+            const QRect candidate(QPoint(column, row), QSize(width, height));
             const double dx = (column - cells.left()) * weight.width();
             const double dy = (row - cells.top()) * weight.height();
             const double distance = dx * dx + dy * dy;
@@ -122,17 +139,26 @@ QSize largestFree(QPoint topLeft, QSize size, QSize minimum, const QList<QRect> 
     if (isFree(QRect(topLeft, size), occupied, columns))
         return size;
 
+    // 能放下的最大尺寸，右边一定顶着某个控件的左边(或者就是想要的宽度)，下边同理。只试这些
+    QList<int> widths = {size.width(), minimum.width()};
+    QList<int> heights = {size.height(), minimum.height()};
+    for (const QRect &other : occupied) {
+        widths << other.left() - topLeft.x();
+        heights << other.top() - topLeft.y();
+    }
+
     QSize best = minimum;
     double bestDistance = std::numeric_limits<double>::max();
-    for (int width = size.width(); width >= minimum.width(); --width) {
-        for (int height = size.height(); height >= minimum.height(); --height) {
+    for (int width : std::as_const(widths)) {
+        for (int height : std::as_const(heights)) {
+            if (width < minimum.width() || width > size.width() || height < minimum.height() || height > size.height())
+                continue;
             const double dx = (size.width() - width) * weight.width();
             const double dy = (size.height() - height) * weight.height();
             const double distance = dx * dx + dy * dy;
             if (distance < bestDistance && isFree(QRect(topLeft, QSize(width, height)), occupied, columns)) {
                 bestDistance = distance;
                 best = QSize(width, height);
-                break;  // 这个宽度下最高的已经找到，再矮只会更远
             }
         }
     }

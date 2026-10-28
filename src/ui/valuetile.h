@@ -15,8 +15,8 @@ public:
     ValueTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("value"); }
-    QSize defaultGridSize() const override { return {6, 4}; }
-    QSize minimumGridSize() const override { return {4, 3}; }
+    QSize defaultGridSize() const override { return {60, 20}; }
+    QSize minimumGridSize() const override { return {40, 15}; }
 
 protected:
     QJsonObject saveSettings() const override;

@@ -12,14 +12,12 @@
 
 namespace {
 
-constexpr int kExtraRows = 6;  // 拖动时画布底下多留几行空白，方便把控件往下拖
-// 吸附距离(格)：边离邻居的边不到这么远就吸过去。比半格大，才比四舍五入"粘"
-const QSizeF kSnapThreshold(0.75, 1.0);
-constexpr int kSettleMs = 220;  // 松手后滑到位的时间
+constexpr int kExtraPixels = 150;  // 拖动时画布底下多留一些空白，方便把控件往下拖
+constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
+constexpr int kSettleMs = 200;      // 松手后滑到位的时间
 
 // 颜色从当前外观里现取(见 Theme::color)
 QColor hintColor() { return Theme::color(QStringLiteral("disabledText")); }
-QColor gridDotColor() { return Theme::color(QStringLiteral("border")); }
 QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
 
 } // namespace
@@ -27,29 +25,27 @@ QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
 TileCanvas::TileCanvas(QWidget *parent)
     : QWidget(parent)
 {
-    setMinimumWidth(kColumns * 12);
+    setMinimumWidth(300);
 }
 
 double TileCanvas::columnWidth() const
 {
-    return (width() - (kColumns - 1) * kGap) / double(kColumns);
+    return width() / double(kColumns);
 }
 
-// 格子 -> 像素：第 c 列的左边 = c × (列宽 + 间距)
+// 格子 -> 像素：先算出格子占的那块，再四周各缩进半个间距
 QRect TileCanvas::cellsToPixels(const QRect &cells) const
 {
     const double column = columnWidth();
-    const int x = int(std::round(cells.x() * (column + kGap)));
-    const int y = cells.y() * (kRowHeight + kGap);
-    const int w = int(std::round(cells.width() * column + (cells.width() - 1) * kGap));
-    const int h = cells.height() * kRowHeight + (cells.height() - 1) * kGap;
-    return {x, y, w, h};
+    const int left = int(std::round(cells.x() * column));
+    const int right = int(std::round((cells.x() + cells.width()) * column));
+    const QRect area(left, cells.y() * kRowHeight, right - left, cells.height() * kRowHeight);
+    return area.adjusted(kGap / 2, kGap / 2, -kGap / 2, -kGap / 2);
 }
 
 QPoint TileCanvas::cellAt(const QPoint &pos) const
 {
-    return {qBound(0, int(pos.x() / (columnWidth() + kGap)), kColumns - 1),
-            qMax(0, pos.y() / (kRowHeight + kGap))};
+    return {qBound(0, int(pos.x() / columnWidth()), kColumns - 1), qMax(0, pos.y() / kRowHeight)};
 }
 
 QList<QRect> TileCanvas::occupiedExcept(const Tile *tile) const
@@ -105,10 +101,10 @@ void TileCanvas::layoutTiles()
     }
 
     // 平时刚好放下所有控件；拖动时多留几行，才能往下拖到新的一行
-    int rows = GridPlacement::bottomRow(occupiedExcept(nullptr));
+    int height = GridPlacement::bottomRow(occupiedExcept(nullptr)) * kRowHeight;
     if (m_dragMode != DragMode::None)
-        rows += kExtraRows;
-    setMinimumHeight(rows * (kRowHeight + kGap));
+        height += kExtraPixels;
+    setMinimumHeight(height);
     placeEmptyWidget();
 }
 
@@ -165,24 +161,15 @@ void TileCanvas::paintEvent(QPaintEvent *)
     if (m_dragMode == DragMode::None)
         return;
 
-    // 拖动时：画出所有格子的位置(小点)，再画松手后的落点
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(gridDotColor());
-    const int rows = height() / (kRowHeight + kGap) + 1;
-    for (int row = 0; row < rows; ++row) {
-        for (int column = 0; column < kColumns; ++column) {
-            const QRect cell = cellsToPixels(QRect(column, row, 1, 1));
-            painter.drawEllipse(QPointF(cell.center()), 1.5, 1.5);
-        }
-    }
-
-    // 落点(总是空位，所以总是蓝色)
+    // 落点：只在想放的地方被占了、松手后控件会滑到别处时画出来
     const QColor color = previewOkColor();
-    QColor fill = color;
-    fill.setAlpha(40);
-    painter.setPen(QPen(color, 1.5, Qt::DashLine));
-    painter.setBrush(fill);
-    painter.drawRoundedRect(QRectF(cellsToPixels(m_preview)).adjusted(1, 1, -1, -1), 8, 8);
+    if (previewShown()) {
+        QColor fill = color;
+        fill.setAlpha(40);
+        painter.setPen(QPen(color, 1.5, Qt::DashLine));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(cellsToPixels(m_preview)).adjusted(1, 1, -1, -1), 8, 8);
+    }
 
     // 对齐参考线：画在格子之间的空隙正中，不会被控件挡住
     painter.setPen(Qt::NoPen);
@@ -193,22 +180,35 @@ void TileCanvas::paintEvent(QPaintEvent *)
 
 QRect TileCanvas::guideToPixels(const GridPlacement::Guide &guide) const
 {
-    const double columnStride = columnWidth() + kGap;
-    const int rowStride = kRowHeight + kGap;
-    // 第 e 条格线在第 e-1 格和第 e 格之间的空隙正中；最外面的两条贴着画布边
+    // 格线正好在两个控件之间的空隙正中(控件四周各缩进半个间距)；最外面的贴着画布边
+    const double column = columnWidth();
     if (guide.orientation == Qt::Vertical) {
-        const int x = qBound(0, int(std::round(guide.position * columnStride - kGap / 2.0)), width() - 1);
-        const int top = guide.from * rowStride;
-        return {x, top, 1, guide.to * rowStride - kGap - top};
+        const int x = qBound(0, int(std::round(guide.position * column)), width() - 1);
+        const int top = guide.from * kRowHeight + kGap / 2;
+        return {x, top, 1, guide.to * kRowHeight - kGap / 2 - top};
     }
-    const int y = qMax(0, guide.position * rowStride - kGap / 2);
-    const int left = int(std::round(guide.from * columnStride));
-    return {left, y, int(std::round(guide.to * columnStride - kGap)) - left, 1};
+    const int y = qMax(0, guide.position * kRowHeight);
+    const int left = int(std::round(guide.from * column)) + kGap / 2;
+    return {left, y, int(std::round(guide.to * column)) - kGap / 2 - left, 1};
+}
+
+bool TileCanvas::previewShown() const
+{
+    if (!m_dragTile)
+        return false;
+    // 差不到 16 像素(吸附、取整造成的)：控件自己就快在那儿了，不用画框
+    const QRect target = cellsToPixels(m_preview);
+    const QRect now = m_dragTile->geometry();
+    const QPoint offset = target.topLeft() - now.topLeft();
+    const QSize grow = target.size() - now.size();
+    return offset.manhattanLength() > 16 || qAbs(grow.width()) + qAbs(grow.height()) > 16;
 }
 
 QRect TileCanvas::dragOverlayRect() const
 {
-    QRect area = cellsToPixels(m_preview).adjusted(-2, -2, 2, 2);
+    QRect area;
+    if (previewShown())
+        area = cellsToPixels(m_preview).adjusted(-2, -2, 2, 2);
     for (const GridPlacement::Guide &guide : m_guides)
         area |= guideToPixels(guide).adjusted(-1, -1, 1, 1);
     return area;
@@ -270,9 +270,9 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
 void TileCanvas::updateDrag(const QPoint &globalPos)
 {
     const QPoint delta = globalPos - m_dragStartMouse;
-    const double columnStride = columnWidth() + kGap;
-    const int rowStride = kRowHeight + kGap;
-    const QSizeF weight(columnStride, rowStride);  // 比远近时按像素算，横竖一格不一样大
+    const double column = columnWidth();
+    const QSizeF weight(column, kRowHeight);  // 比远近时按像素算，横竖一格不一样大
+    const QSizeF threshold(kSnapPixels / column, kSnapPixels / kRowHeight);  // 吸附距离换算成格
     const QRect start = m_dragTile->gridRect();
     const QList<QRect> occupied = occupiedExcept(m_dragTile);
     const QRect oldOverlay = dragOverlayRect();
@@ -282,16 +282,17 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
         const QRect moved = m_dragStartGeometry.translated(delta);
         m_dragTile->move(moved.topLeft());
 
-        const QPointF desired(moved.x() / columnStride, double(moved.y()) / rowStride);
-        const QPoint topLeft = GridPlacement::snapMove(desired, start.size(), occupied, kColumns, kSnapThreshold);
+        // 控件的像素位置往外扩半个间距，就是它格子的位置
+        const QPointF desired((moved.x() - kGap / 2) / column, double(moved.y() - kGap / 2) / kRowHeight);
+        const QPoint topLeft = GridPlacement::snapMove(desired, start.size(), occupied, kColumns, threshold);
         m_preview = GridPlacement::nearestFree(QRect(topLeft, start.size()), occupied, kColumns, weight);
     } else {
         // 想拉到多大(小数格)；右边、下边先吸到邻居的边上，再在不碰到邻居的范围里取最近的
         const QSize mouse = m_dragStartGeometry.size() + QSize(delta.x(), delta.y());
-        const QSizeF desired((mouse.width() + kGap) / columnStride, double(mouse.height() + kGap) / rowStride);
+        const QSizeF desired((mouse.width() + kGap) / column, double(mouse.height() + kGap) / kRowHeight);
         const QSize minimum = m_dragTile->minimumGridSize();
         const QSize snapped = GridPlacement::snapResize(start.topLeft(), desired, minimum, occupied, kColumns,
-                                                        kSnapThreshold);
+                                                        threshold);
         const QSize size = GridPlacement::largestFree(start.topLeft(), snapped, minimum, occupied, kColumns, weight);
         m_preview = QRect(start.topLeft(), size);
 

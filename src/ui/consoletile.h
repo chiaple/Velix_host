@@ -16,8 +16,8 @@ public:
     ConsoleTile(const QString &title, ConsolePanel *source, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("console"); }
-    QSize defaultGridSize() const override { return {12, 16}; }
-    QSize minimumGridSize() const override { return {8, 8}; }
+    QSize defaultGridSize() const override { return {120, 80}; }
+    QSize minimumGridSize() const override { return {80, 40}; }
 
 protected:
     // 只存行尾：记录本身在侧边栏那份里，不存

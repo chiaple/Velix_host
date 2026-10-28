@@ -30,7 +30,7 @@ public:
 
     // 尺寸都以"格"为单位
     virtual QSize defaultGridSize() const = 0;
-    virtual QSize minimumGridSize() const { return {2, 2}; }
+    virtual QSize minimumGridSize() const { return {20, 10}; }
 
     // 在页面网格里占的格子，由页面负责摆放
     QRect gridRect() const { return m_gridRect; }

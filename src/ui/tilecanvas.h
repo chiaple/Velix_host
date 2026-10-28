@@ -11,9 +11,10 @@
 class QPropertyAnimation;
 class Tile;
 
-// 一个页面的画布：kColumns 列、往下延伸的网格，控件按格子摆放。
-//   - 按住控件标题栏拖动：移动。控件跟着鼠标走，蓝框是松手后落在哪：总是一块空位(想放的地方被占了就落到最近的空位)，
-//     控件之间不会重叠；松手后控件滑到蓝框的位置
+// 一个页面的画布：控件的位置和大小存成很细的格子(240 列，一行 5 像素)，看起来就是像素级的，放在哪停在哪；
+// 格子横向按画布宽度等分，所以窗口变宽变窄时控件跟着按比例伸缩。
+//   - 按住控件标题栏拖动：移动。控件跟着鼠标走，松手就停在那里；想放的地方被占了，显示一个蓝框，
+//     松手后控件滑到蓝框(最近的空位)，控件之间不会重叠
 //   - 按住控件右下角把手拖动：改大小，碰到邻居就停住
 //   - 移动和缩放时，边靠近邻居的边会吸过去对齐(左对左、紧挨着……)，对齐的边画一条参考线
 // 画布本身不知道有哪些控件类型，添加控件由工作台(Workspace)负责
@@ -22,11 +23,12 @@ class TileCanvas : public QWidget
     Q_OBJECT
 
 public:
-    // 24 列、一格 15 像素高(间距 10)：跟以前 12 列、40 像素高相比，每格正好是原来的一半，
-    // 控件能停的位置细一倍。旧布局里的格子数乘 2 就是原来的大小(见 Workspace::restoreLayout)
-    static constexpr int kColumns = 24;
-    static constexpr int kRowHeight = 15;  // 一格的高度，像素
-    static constexpr int kGap = 10;        // 格子之间的间距，像素
+    // 240 列、一行 5 像素。控件之间的间距不占格子：每个控件四周各缩进 kGap / 2，
+    // 两个控件格子紧挨着时，中间正好空出 kGap。
+    // 旧布局(版本 2：24 列、一行 15 像素 + 间距 10)换算成现在的格子见 Workspace::restoreLayout
+    static constexpr int kColumns = 240;
+    static constexpr int kRowHeight = 5;  // 一行的高度，像素
+    static constexpr int kGap = 10;       // 控件之间的间距，像素
 
     explicit TileCanvas(QWidget *parent = nullptr);
 
@@ -54,6 +56,7 @@ private:
     QList<QRect> occupiedExcept(const Tile *tile) const;
     QRect guideToPixels(const GridPlacement::Guide &guide) const;
     QRect dragOverlayRect() const;  // 拖动时画布上要重画的那块(落点框 + 参考线)
+    bool previewShown() const;      // 落点离控件现在的位置远(想放的地方被占了)才画落点框
     void settle(Tile *tile);        // 控件从现在的位置滑到它格子的位置
     void layoutTiles();
     void growToMinimum(Tile *tile);

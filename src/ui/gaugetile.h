@@ -16,8 +16,8 @@ public:
     GaugeTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("gauge"); }
-    QSize defaultGridSize() const override { return {6, 10}; }
-    QSize minimumGridSize() const override { return {4, 6}; }
+    QSize defaultGridSize() const override { return {60, 50}; }
+    QSize minimumGridSize() const override { return {40, 30}; }
 
 protected:
     QJsonObject saveSettings() const override;

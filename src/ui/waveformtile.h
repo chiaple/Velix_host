@@ -25,7 +25,7 @@ public:
     SpectrumView *spectrum() const { return m_spectrum; }
 
     QString typeName() const override { return QStringLiteral("waveform"); }
-    QSize defaultGridSize() const override { return {24, 12}; }  // 满宽，12 行高
+    QSize defaultGridSize() const override { return {240, 60}; }  // 满宽，300 像素高
     QSize minimumGridSize() const override;                     // 显示频谱时要高一点
 
 protected:

@@ -48,7 +48,7 @@ const TileKind kTileKinds[] = {
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
-constexpr int kLayoutVersion = 2;
+constexpr int kLayoutVersion = 3;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
@@ -364,8 +364,7 @@ void Workspace::fillPage(TileCanvas *canvas, const QString &type)
         return;
     // 画布在滚动区里，滚动区的可见部分(viewport)多高，就放多少行
     const int visible = canvas->parentWidget() ? canvas->parentWidget()->height() : 0;
-    const int rows = qMax(tile->defaultGridSize().height(),
-                          (visible + TileCanvas::kGap) / (TileCanvas::kRowHeight + TileCanvas::kGap));
+    const int rows = qMax(tile->defaultGridSize().height(), visible / TileCanvas::kRowHeight);
     canvas->addTile(tile, QRect(0, 0, TileCanvas::kColumns, rows));
 }
 
@@ -399,11 +398,11 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 
 // 布局 JSON 的样子：
 // {
-//   "version": 2, "currentPage": 0, "windowFrames": 5000,   版本 1 的格子是现在的两倍大
+//   "version": 3, "currentPage": 0, "windowFrames": 5000,   旧版本的格子大，读的时候换算(见 restoreLayout)
 //   "pages": [
 //     {"name": "页面 1", "tiles": [
-//         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 24, "h": 12, "settings": {...}},
-//         {"type": "button", "title": "按钮 1", "x": 0, "y": 12, "w": 6, "h": 4, "settings": {...}}
+//         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 240, "h": 60, "settings": {...}},
+//         {"type": "button", "title": "按钮 1", "x": 0, "y": 60, "w": 60, "h": 20, "settings": {...}}
 //     ]}
 //   ],
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
@@ -438,8 +437,11 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         return;
     }
 
-    // 旧版本(1)的布局：格子是现在的两倍大，位置和大小都乘 2，摆出来跟原来一模一样
-    const int scale = layout.value("version").toInt(1) < 2 ? 2 : 1;
+    // 旧版本的格子大，换算成现在的细格子，摆出来跟原来一样：
+    //   版本 2：24 列，一行 15 像素 + 间距 10 = 25 像素 → 横着一格 = 现在 10 列，竖着一格 = 现在 5 行
+    //   版本 1：格子又是版本 2 的两倍
+    const int version = layout.value("version").toInt(1);
+    const QSize scale = version >= 3 ? QSize(1, 1) : version == 2 ? QSize(10, 5) : QSize(20, 10);
 
     removeAllPages();
     for (const QJsonValue &pageValue : pages) {
@@ -454,7 +456,8 @@ void Workspace::restoreLayout(const QJsonObject &layout)
                 continue;
             tile->loadJson(json);
             const QRect cells = tile->gridRect();
-            currentCanvas()->addTile(tile, QRect(cells.topLeft() * scale, cells.size() * scale));
+            currentCanvas()->addTile(tile, QRect(cells.x() * scale.width(), cells.y() * scale.height(),
+                                                 cells.width() * scale.width(), cells.height() * scale.height()));
         }
     }
 
