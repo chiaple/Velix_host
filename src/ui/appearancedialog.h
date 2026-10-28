@@ -7,7 +7,6 @@
 
 class QButtonGroup;
 class QCheckBox;
-class QComboBox;
 class QLabel;
 class QPushButton;
 class QSlider;
@@ -65,8 +64,5 @@ private:
     QLabel *m_blurValue;
     QLabel *m_opacityValue;
     QCheckBox *m_glass;      // 窗口毛玻璃
-    QComboBox *m_glassMaterial;  // 毛玻璃材质
-    QSlider *m_glassTint;        // 毛玻璃底色浓度
-    QLabel *m_glassTintValue;
     QLabel *m_glassNote;     // 毛玻璃下面的提示(要重启、被背景图盖住、这个系统不支持)
 };

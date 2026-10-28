@@ -141,7 +141,7 @@ void MainWindow::updateGlass()
 #ifdef Q_OS_MACOS
     // 启动时没开毛玻璃的话，窗口不是按可以透明的方式建的，加了也看不到，不用管
     if (Theme::glassReady())
-        MacWindow::setBehindWindowBlur(this, Theme::glassActive(), Theme::settings().glassMaterial);
+        MacWindow::setBehindWindowBlur(this, Theme::glassActive());
 #endif
 }
 

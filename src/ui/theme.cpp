@@ -162,13 +162,8 @@ void rebuild()
     popup.setAlpha(255);
     g_current.insert(QStringLiteral("popupBg"), popup);
     const bool seeThrough = !background().isNull() || glassActive();
-    QColor mainBg = g_current.value(QStringLiteral("windowBg"));
-    if (seeThrough) {
-        // 毛玻璃上可以再盖一层窗口底色(「底色浓度」)，桌面透出得淡一些；背景图是 MainWindow 自己画的，这里保持透明
-        const bool tinted = glassActive() && background().isNull();
-        mainBg.setAlphaF(tinted ? qBound(0, g_settings.glassTint, 90) / 100.0 : 0.0);
-    }
-    g_current.insert(QStringLiteral("mainWindowBg"), mainBg);
+    g_current.insert(QStringLiteral("mainWindowBg"),
+                     seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
 
     // 有背景图或毛玻璃时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图 / 毛玻璃
     if (seeThrough) {
@@ -266,27 +261,12 @@ QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides
     return {};
 }
 
-QList<QPair<QString, QString>> glassMaterials()
-{
-    // 按"透出桌面多→少"大致排一下。名字用 macOS 里用到这种材质的地方，方便对照着想象
-    return {
-        {QStringLiteral("window"), QObject::tr("窗口(默认)")},
-        {QStringLiteral("sidebar"), QObject::tr("侧边栏(访达左边那种)")},
-        {QStringLiteral("fullscreen"), QObject::tr("全屏界面(更通透)")},
-        {QStringLiteral("menu"), QObject::tr("菜单")},
-        {QStringLiteral("popover"), QObject::tr("弹出框")},
-        {QStringLiteral("hud"), QObject::tr("深色浮层(更暗)")},
-    };
-}
-
 QJsonObject Settings::toJson() const
 {
     return {{"mode", modeName(mode)},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"glass", systemGlass},
-            {"glassMaterial", glassMaterial},
-            {"glassTint", glassTint},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -306,12 +286,6 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
     settings.systemGlass = json.value("glass").toBool(settings.systemGlass);
-    const QString material = json.value("glassMaterial").toString();
-    for (const auto &item : glassMaterials()) {
-        if (item.first == material)
-            settings.glassMaterial = material;  // 不认识的(手改坏了、以后版本加的)就用默认的
-    }
-    settings.glassTint = qBound(0, json.value("glassTint").toInt(settings.glassTint), 90);
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270

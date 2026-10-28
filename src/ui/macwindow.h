@@ -1,6 +1,5 @@
 #pragma once
 
-class QString;
 class QWidget;
 
 // macOS 专用的窗口小设置(标题栏、毛玻璃)，Qt 没有直接的接口，要调 macOS 自己的 AppKit。
@@ -15,8 +14,7 @@ void adjustTitleBar(QWidget *window);
 
 // 窗口毛玻璃：在窗口所有内容的最底下垫一层系统的模糊效果(NSVisualEffectView，访达侧边栏就是它)，
 // 透出后面被模糊过的桌面。on 为 false 时藏起来。
-// material 是 Theme::glassMaterials() 里的 key(窗口、侧边栏、菜单……)，不同材质模糊和着色不一样。
 // 要看得到，窗口得在创建前设了 Qt::WA_TranslucentBackground，而且主窗口底色是透明的
-void setBehindWindowBlur(QWidget *window, bool on, const QString &material);
+void setBehindWindowBlur(QWidget *window, bool on);
 
 } // namespace MacWindow

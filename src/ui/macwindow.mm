@@ -30,7 +30,7 @@ void adjustTitleBar(QWidget *window)
     nsWindow.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 }
 
-void setBehindWindowBlur(QWidget *window, bool on, const QString &material)
+void setBehindWindowBlur(QWidget *window, bool on)
 {
     NSView *view = reinterpret_cast<NSView *>(window->winId());
     // view 是 Qt 画界面的那一层；它的上一层(superview)是窗口最外层的视图，标题栏、内容都装在里面。
@@ -53,23 +53,12 @@ void setBehindWindowBlur(QWidget *window, bool on, const QString &material)
         glass.identifier = kIdentifier;
         glass.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // 跟着窗口一起变大变小
         glass.blendingMode = NSVisualEffectBlendingModeBehindWindow;         // 模糊窗口后面的东西(桌面、别的窗口)
+        // 「全屏界面」材质：几种系统材质里最通透的(用户比较过选的这个)，跟着深色 / 浅色变
+        glass.material = NSVisualEffectMaterialFullScreenUI;
         glass.state = NSVisualEffectStateActive;                             // 窗口不在最前面时也保持模糊
         [frame addSubview:glass positioned:NSWindowBelow relativeTo:view];
         [glass release];  // 最外层视图已经持有它了
     }
-    // 材质：设置里存的 key 换成系统的材质。都跟着深色 / 浅色变
-    NSVisualEffectMaterial nsMaterial = NSVisualEffectMaterialUnderWindowBackground;  // 「窗口」，默认
-    if (material == QLatin1String("sidebar"))
-        nsMaterial = NSVisualEffectMaterialSidebar;
-    else if (material == QLatin1String("fullscreen"))
-        nsMaterial = NSVisualEffectMaterialFullScreenUI;
-    else if (material == QLatin1String("menu"))
-        nsMaterial = NSVisualEffectMaterialMenu;
-    else if (material == QLatin1String("popover"))
-        nsMaterial = NSVisualEffectMaterialPopover;
-    else if (material == QLatin1String("hud"))
-        nsMaterial = NSVisualEffectMaterialHUDWindow;
-    glass.material = nsMaterial;
     glass.hidden = !on;
 }
 
