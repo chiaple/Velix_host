@@ -1,7 +1,11 @@
 #pragma once
 
+#include <QPoint>
+#include <QPointer>
 #include <QSet>
 #include <QWidget>
+
+class QMimeData;
 
 class QLabel;
 class QLineEdit;
@@ -18,6 +22,9 @@ class FileStore;
 //   固件  [YMODEM]                [发送] ⚙ ✕
 //   app.bin · 48.0 KB · CRC32 1A2B3C4D
 //   [0x1234]                                ← 标签
+//
+// 拖动：按住文件那一行拖到文件夹标题(或者那个文件夹里的任意一行)上，就挪进那个文件夹；
+// 从访达 / 资源管理器拖文件进来，放在哪个文件夹就添加到哪个文件夹。
 //
 // 文件夹是软件里的分类(不会在电脑上建文件夹)，只有一层，没放进文件夹的在「未分类」；
 // 一个文件夹都没有时不显示分组。
@@ -40,6 +47,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent *event) override;  // 切到这个标签时重新读文件信息
+    // 事件过滤器：文件那一行、文件夹标题的鼠标和拖放事件先到这里，不用给每种行写一个子类
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void rebuild();
@@ -50,6 +59,12 @@ private:
     void newFolder();
     void renameFolder(const QString &folder);
     void removeFolder(const QString &folder);
+    // 让 widget 能接住拖过来的东西，放下就进 folder(空的是未分类)。
+    // externalOnly：只接从电脑上拖进来的文件(空白处、还没有文件时的提示)，文件区里的文件拖到这不挪
+    void makeDropTarget(QWidget *widget, const QString &folder, bool externalOnly = false);
+    bool canDrop(const QWidget *target, const QMimeData *mime) const;
+    void drop(const QMimeData *mime, const QString &folder);
+    void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
 
     FileStore *m_store;
@@ -59,4 +74,7 @@ private:
     QLineEdit *m_search;
     QLabel *m_noMatch;               // 搜不到时的提示
     QSet<QString> m_collapsed;       // 折叠起来的文件夹(记在 QSettings 里，下次打开还是折叠的)
+    // 拖动：按下时在哪一行、按在哪。QPointer：那一行被删掉后自动变成空指针，不会指向已经释放的内存
+    QPointer<QWidget> m_pressedRow;
+    QPoint m_pressPos;
 };

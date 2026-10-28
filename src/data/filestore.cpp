@@ -158,6 +158,12 @@ QStringList FileStore::folders() const
     return named;
 }
 
+void FileStore::rememberFolder(const QString &folder)
+{
+    if (!folder.isEmpty() && !m_folders.contains(folder))
+        m_folders.append(folder);
+}
+
 bool FileStore::addFolder(const QString &name)
 {
     const QString n = name.trimmed();
@@ -205,8 +211,7 @@ void FileStore::moveToFolder(const QString &fileId, const QString &folder)
     if (index < 0 || m_files.at(index).folder == folder)
         return;
     m_files[index].folder = folder.trimmed();
-    if (!m_files[index].folder.isEmpty() && !m_folders.contains(m_files[index].folder))
-        m_folders.append(m_files[index].folder);
+    rememberFolder(m_files[index].folder);
     emit changed();
 }
 
@@ -235,6 +240,7 @@ QString FileStore::add(FileEntry file)
 {
     if (file.id.isEmpty() || indexOf(file.id) >= 0)
         file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    rememberFolder(file.folder);
     m_files.append(file);
     emit changed();
     return file.id;
@@ -247,6 +253,7 @@ void FileStore::update(int index, const FileEntry &file)
     const QString id = m_files.at(index).id;
     m_files[index] = file;
     m_files[index].id = id;
+    rememberFolder(file.folder);
     emit changed();
 }
 
@@ -307,6 +314,7 @@ void FileStore::loadJson(const QJsonArray &array)
         TransferOptions::fromJson(json.value("transfer").toObject(), file.options, nullptr);
         if (file.id.isEmpty() || indexOf(file.id) >= 0)
             file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        rememberFolder(file.folder);
         m_files.append(file);
     }
     emit changed();

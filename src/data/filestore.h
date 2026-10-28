@@ -90,5 +90,8 @@ signals:
 
 private:
     QList<FileEntry> m_files;
-    QStringList m_folders;  // 新建过的文件夹(空的也留着)；文件里写的文件夹不在这里也照样算
+    // 所有文件夹(空的也留着，直到删除文件夹)。文件放进一个新名字的文件夹时也记进来，
+    // 不然把最后一个文件拖走，文件夹就跟着没了
+    QStringList m_folders;
+    void rememberFolder(const QString &folder);
 };

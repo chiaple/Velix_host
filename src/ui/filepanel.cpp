@@ -2,7 +2,16 @@
 
 #include <QDateTime>
 #include <QDialog>
+#include <QApplication>
 #include <QComboBox>
+#include <QDrag>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QTimer>
+#include <QUrl>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -22,11 +31,16 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 #include "data/filestore.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 
 namespace {
+
+// 拖动文件区里的文件时，拖的数据里放文件编号，用这个类型(只有本程序认)
+constexpr char kFileMime[] = "application/x-velix-file-id";
 
 // 列表里文件那一行的说明：在的话写名字、大小、CRC32(修改时间放在鼠标提示里，侧边栏窄)；不在了写出来(红字)
 QString fileInfoText(const FileEntry &entry, bool *missing)
@@ -79,7 +93,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
     m_hint->setText(tr("还没有文件\n\n点「＋ 添加文件」选一个要发给设备的文件(比如固件)，"
-                       "设好用 YMODEM、XMODEM 还是原样发送。\n\n"
+                       "设好用 YMODEM、XMODEM 还是原样发送；也可以直接把文件拖进来。\n\n"
                        "这里只记文件的位置，重新编译覆盖以后发的就是新的"));
 
     auto *list = new QWidget;
@@ -88,6 +102,9 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_rows->addStretch();
     list->setLayout(m_rows);
     m_scroll->setWidget(list);
+    // 从电脑上拖文件进来：拖到列表空白处、或者还没有文件时的提示上，都加到「未分类」
+    makeDropTarget(list, QString(), true);
+    makeDropTarget(m_hint, QString(), true);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -137,8 +154,11 @@ void FilePanel::rebuild()
         if (members.isEmpty() && searching)
             continue;  // 搜索时整组都对不上，组标题也不显示
         shown += int(members.size());
-        if (grouped)
-            m_rows->insertWidget(position++, createFolderHeader(folder, int(members.size())));
+        if (grouped) {
+            QWidget *header = createFolderHeader(folder, int(members.size()));
+            makeDropTarget(header, folder);  // 折叠着也能往里拖
+            m_rows->insertWidget(position++, header);
+        }
         if (grouped && !searching && m_collapsed.contains(folder))
             continue;  // 折叠了：只显示标题
         if (members.isEmpty()) {  // 新建的空文件夹：提示怎么往里放文件
@@ -146,10 +166,14 @@ void FilePanel::rebuild()
             empty->setProperty("role", "commandContent");
             empty->setWordWrap(true);
             empty->setContentsMargins(14, 0, 0, 4);
+            makeDropTarget(empty, folder);
             m_rows->insertWidget(position++, empty);
         }
-        for (int i : std::as_const(members))
-            m_rows->insertWidget(position++, createRow(i));
+        for (int i : std::as_const(members)) {
+            QWidget *row = createRow(i);
+            makeDropTarget(row, folder);  // 拖到某个文件上 = 拖进它所在的文件夹
+            m_rows->insertWidget(position++, row);
+        }
     }
     m_noMatch->setText(tr("没有对得上「%1」的文件").arg(query.trimmed()));
     m_noMatch->setVisible(searching && shown == 0);
@@ -200,7 +224,8 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     more->setMenu(menu);
     more->setProperty("role", "folderMore");  // 样式表里去掉右下角的小三角
 
-    auto *bar = new QWidget;
+    auto *bar = new QFrame;
+    bar->setProperty("role", "folderBar");  // 拖到上面时样式表画个蓝框
     auto *barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(0, 0, 0, 0);
     barLayout->setSpacing(0);
@@ -216,6 +241,8 @@ QWidget *FilePanel::createRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
+    row->setProperty("fileId", id);          // 拖动时知道拖的是哪个文件
+    row->setToolTip(tr("按住拖到文件夹上，就挪进那个文件夹"));
 
     auto *name = new QLabel(entry.name, row);
     name->setProperty("role", "commandName");
@@ -272,6 +299,130 @@ QWidget *FilePanel::createRow(int index)
         grid->addLayout(tags, 2, 0, 1, 6);
     }
     return row;
+}
+
+void FilePanel::makeDropTarget(QWidget *widget, const QString &folder, bool externalOnly)
+{
+    widget->setAcceptDrops(true);
+    widget->setProperty("dropFolder", folder);
+    widget->setProperty("dropExternalOnly", externalOnly);
+    widget->installEventFilter(this);
+}
+
+bool FilePanel::canDrop(const QWidget *target, const QMimeData *mime) const
+{
+    if (!target->property("dropFolder").isValid())
+        return false;
+    if (mime->hasFormat(QLatin1String(kFileMime)))
+        return !target->property("dropExternalOnly").toBool();
+    // 从访达 / 资源管理器拖进来的：至少有一个是电脑上的文件(不是文件夹、网址)
+    const QList<QUrl> urls = mime->urls();
+    return std::any_of(urls.cbegin(), urls.cend(),
+                       [](const QUrl &url) { return url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile(); });
+}
+
+void FilePanel::drop(const QMimeData *mime, const QString &folder)
+{
+    if (mime->hasFormat(QLatin1String(kFileMime))) {
+        m_store->moveToFolder(QString::fromUtf8(mime->data(QLatin1String(kFileMime))), folder);
+        return;
+    }
+    QStringList paths;
+    for (const QUrl &url : mime->urls()) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isFile())
+            paths.append(url.toLocalFile());
+    }
+    // 拖放还没结束时弹对话框，macOS 上访达会一直卡在"拖着"的状态：等这一轮事件处理完再弹
+    QTimer::singleShot(0, this, [this, paths, folder] {
+        if (paths.size() == 1) {
+            edit(QString(), paths.first(), folder);  // 一个文件：跟「添加文件」一样，起名字、打标签
+            return;
+        }
+        for (const QString &path : paths) {  // 好几个：直接加进来，名字用文件名，回头再点 ⚙ 改
+            FileEntry entry;
+            entry.path = path;
+            entry.name = QFileInfo(path).completeBaseName();
+            entry.folder = folder;
+            m_store->add(entry);
+        }
+    });
+}
+
+void FilePanel::setDropHighlight(QWidget *widget, bool on)
+{
+    widget->setProperty("dropTarget", on);
+    Theme::repolish(widget);
+}
+
+bool FilePanel::eventFilter(QObject *watched, QEvent *event)
+{
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (!widget)
+        return QWidget::eventFilter(watched, event);
+
+    switch (event->type()) {
+    // ---- 拖出去：在文件那一行按下，移动超过系统规定的距离才算开始拖(免得点一下也变成拖) ----
+    case QEvent::MouseButtonPress: {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton && widget->property("fileId").isValid()) {
+            m_pressedRow = widget;
+            m_pressPos = mouse->globalPosition().toPoint();
+        }
+        break;
+    }
+    case QEvent::MouseMove: {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (m_pressedRow != widget || !(mouse->buttons() & Qt::LeftButton))
+            break;
+        if ((mouse->globalPosition().toPoint() - m_pressPos).manhattanLength() < QApplication::startDragDistance())
+            break;
+        m_pressedRow = nullptr;
+        auto *mime = new QMimeData;
+        mime->setData(QLatin1String(kFileMime), widget->property("fileId").toString().toUtf8());
+        // QDrag：一次拖放。拖的时候鼠标下面跟着这一行的截图(半透明)
+        auto *drag = new QDrag(widget);
+        drag->setMimeData(mime);
+        QPixmap image = widget->grab();
+        QPixmap faded(image.size());
+        faded.setDevicePixelRatio(image.devicePixelRatio());
+        faded.fill(Qt::transparent);
+        QPainter painter(&faded);
+        painter.setOpacity(0.7);
+        painter.drawPixmap(0, 0, image);
+        painter.end();
+        drag->setPixmap(faded);
+        drag->setHotSpot(widget->mapFromGlobal(m_pressPos));
+        drag->exec(Qt::MoveAction);  // 一直到松开鼠标才返回
+        return true;
+    }
+    // ---- 拖进来 ----
+    case QEvent::DragEnter:
+    case QEvent::DragMove: {
+        auto *drag = static_cast<QDragMoveEvent *>(event);
+        if (!canDrop(widget, drag->mimeData()))
+            break;
+        // 文件区里的文件：挪动；外面拖进来的：复制(只是记下位置，原文件不动)
+        drag->setDropAction(drag->mimeData()->hasFormat(QLatin1String(kFileMime)) ? Qt::MoveAction : Qt::CopyAction);
+        drag->accept();
+        setDropHighlight(widget, true);
+        return true;
+    }
+    case QEvent::DragLeave:
+        setDropHighlight(widget, false);
+        break;
+    case QEvent::Drop: {
+        auto *dropEvent = static_cast<QDropEvent *>(event);
+        setDropHighlight(widget, false);
+        if (!canDrop(widget, dropEvent->mimeData()))
+            break;
+        dropEvent->acceptProposedAction();
+        drop(dropEvent->mimeData(), widget->property("dropFolder").toString());
+        return true;
+    }
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void FilePanel::addFile(const QString &folder)

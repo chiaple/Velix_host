@@ -378,6 +378,17 @@ QPushButton[role="folderHeader"] {
     padding: 4px 2px;
 }
 
+/* 拖文件时，鼠标下面的文件夹标题 / 文件画个蓝框，看得出会放进哪个文件夹 */
+QFrame[role="folderBar"][dropTarget="true"] {
+    border: 1px dashed @accent;
+    border-radius: 6px;
+}
+
+QFrame[role="commandRow"][dropTarget="true"],
+QLabel[dropTarget="true"] {
+    border: 1px dashed @accent;
+}
+
 QToolButton[role="folderMore"]::menu-indicator {
     image: none;
     width: 0;

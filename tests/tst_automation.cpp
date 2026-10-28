@@ -1472,6 +1472,11 @@ void TestAutomation::fileFoldersAndSearch()
 
     files.moveToFolder(v1, "老化测试");
     QCOMPARE(files.at(0).folder, QString("老化测试"));
+    // 「主控」里最后一个文件被挪走：文件夹还在(变成空的)，要删除文件夹才没
+    QVERIFY(files.folders().contains("主控"));
+    files.moveToFolder(files.at(3).id, "新建的");   // 挪进一个新名字：文件夹自动有了
+    QVERIFY(files.folders().contains("新建的"));
+    QVERIFY(files.folders().contains("主控"));
     files.removeFolder("老化测试");
     QCOMPARE(files.at(0).folder, QString());     // 文件还在，挪到未分类
     QCOMPARE(files.count(), 4);
