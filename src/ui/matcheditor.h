@@ -11,14 +11,14 @@ class QFormLayout;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
-class VariableButton;
+class VariableField;
 
 // "从一行里取什么、跟什么比"的表单：等待步骤、判断步骤、触发规则都用它。
 //
 //   取值方式 [关键字后面 ▾]
 //   关键字   [INV Flash CRC]
 //   从第几位 [6]   取几位 [6]     (关键字后面的空格、冒号都算一位，原样数)
-//   条件     [不等于 ▾]  [0x1234]  [变量 ▾] [按数值 ▾]   (「变量」点开选一个变量插进目标值)
+//   条件     [不等于 ▾]  [0x1234]  [变量 ▾] [按数值 ▾]   (「变量」选了，目标值那格变成「变量 X · 现在是 …」)
 //   试一下   [把设备发的一行粘贴到这里]
 //            取到 "0xb76a" → 满足
 //
@@ -56,8 +56,7 @@ private:
     QLineEdit *m_pattern;
     QLineEdit *m_path;
     QComboBox *m_op;
-    QLineEdit *m_expected;
-    VariableButton *m_expectedVariable;
+    VariableField *m_expected;  // 目标值：手写，或者选一个变量
     Automation::Variables m_variables;
     QComboBox *m_compare;
     QLineEdit *m_sample;

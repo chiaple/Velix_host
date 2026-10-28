@@ -21,6 +21,10 @@ bool isValidVariableName(const QString &name);
 // 这段文字里有没有 ${...}。有的话，读配置时先不检查"是不是数字"这类，等换完再查
 bool hasVariable(const QString &text);
 
+// 整段正好是一个变量("${FLASH_TARGET}")：返回变量名；不是(没有变量、或者跟别的字拼在一起)返回空。
+// 界面上用它决定显示成「选了变量 FLASH_TARGET」还是普通文字
+QString wholeVariable(const QString &text);
+
 // 把 ${名字} 换成值。表里没有的名字原样留着，并记进 missing(不重复)
 QString expandVariables(const QString &text, const Variables &variables, QStringList *missing);
 

@@ -18,6 +18,7 @@
 #include "automation/describe.h"
 #include "data/filestore.h"
 #include "ui/stepdialog.h"
+#include "ui/variablebutton.h"
 
 using Automation::Flow;
 using Automation::Step;
@@ -167,7 +168,9 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     QString text = Automation::describeStep(step, m_commands, &m_allFlows, m_files);
     if (!step.id.isEmpty())
         text = QStringLiteral("%1 · %2").arg(step.id, text);
-    auto *content = new QLabel(text, card);
+    // 说明里的 ${变量} 显示成强调色的变量名加现在的值(富文本)，不用看一串 ${...}
+    auto *content = new QLabel(variablesRichText(text, m_variables), card);
+    content->setTextFormat(Qt::RichText);
     // 太长就换行显示，卡片跟着变高；水平方向设成 Ignored，长文字不会把窗口撑宽。
     // 换行的 QLabel 按"给多宽就算出要多高"(heightForWidth)排版，网格布局会照这个高度给它留地方
     content->setWordWrap(true);

@@ -404,6 +404,14 @@ QLabel[dropTarget="true"] {
 }
 
 /* 输入框旁边的「变量 ▾」：带边框，看得出能点；小三角写在文字里，去掉自带的 */
+/* 条件目标值选了变量时，那一格显示「变量 X · 现在是 …」：跟输入框一样大，强调色边框，看得出是选出来的 */
+QLabel[role="variableChip"] {
+    background: @inputBg;
+    border: 1px solid @accent;
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
 QToolButton[role="variableButton"] {
     border: 1px solid @buttonBorder;
     padding: 3px 8px;

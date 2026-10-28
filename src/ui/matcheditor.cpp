@@ -65,8 +65,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     , m_pattern(new QLineEdit(this))
     , m_path(new QLineEdit(this))
     , m_op(new QComboBox(this))
-    , m_expected(new QLineEdit(this))
-    , m_expectedVariable(new VariableButton(m_expected, this))
+    , m_expected(new VariableField(this))
     , m_compare(new QComboBox(this))
     , m_sample(new QLineEdit(this))
     , m_result(new QLabel(this))
@@ -122,7 +121,6 @@ MatchEditor::MatchEditor(QWidget *parent)
     conditionRow->setContentsMargins(0, 0, 0, 0);
     conditionRow->addWidget(m_op);
     conditionRow->addWidget(m_expected, 1);
-    conditionRow->addWidget(m_expectedVariable);
     conditionRow->addWidget(m_compare);
 
     m_form->setContentsMargins(0, 0, 0, 0);
@@ -140,7 +138,8 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_form->addRow(QString(), m_result);
 
     // 改了任何一项都刷新。textChanged 这些信号带参数，refresh() 不要参数也能连：Qt 会把多出来的参数丢掉
-    for (QLineEdit *edit : {m_keyword, m_delimiter, m_pattern, m_path, m_expected, m_sample})
+    connect(m_expected, &VariableField::textChanged, this, &MatchEditor::refresh);
+    for (QLineEdit *edit : {m_keyword, m_delimiter, m_pattern, m_path, m_sample})
         connect(edit, &QLineEdit::textChanged, this, &MatchEditor::refresh);
     for (QComboBox *box : {m_mode, m_op, m_compare})
         connect(box, &QComboBox::currentIndexChanged, this, &MatchEditor::refresh);
@@ -213,7 +212,7 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
 void MatchEditor::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
 {
     m_variables = variables;
-    m_expectedVariable->setVariables(variables, kinds);
+    m_expected->setVariables(variables, kinds);
     refresh();
 }
 
@@ -239,7 +238,6 @@ void MatchEditor::refresh()
 
     const QString op = m_op->currentData().toString();
     m_expected->setVisible(needsExpected(op));
-    m_expectedVariable->setVisible(needsExpected(op) && !m_variables.isEmpty());
     m_compare->setVisible(comparesValues(op));
     m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式") : tr("目标值，比如 0x1234"));
 

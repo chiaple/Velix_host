@@ -50,7 +50,10 @@ QString describeExtract(const Extract &extract)
 QString describeCheck(const Extract &extract, const Condition &condition)
 {
     const QString subject = describeExtract(extract);
-    const QString expected = QStringLiteral("\"%1\"").arg(condition.expected);
+    // 目标值整个是一个变量时不加引号：界面上会显示成变量名(加了引号像是在跟 "${...}" 这几个字比)
+    const QString expected = wholeVariable(condition.expected).isEmpty()
+                                 ? QStringLiteral("\"%1\"").arg(condition.expected)
+                                 : condition.expected;
     switch (condition.op) {
     case Condition::Op::Equal: return subject + QStringLiteral(" == ") + expected;
     case Condition::Op::NotEqual: return subject + QStringLiteral(" != ") + expected;
@@ -116,7 +119,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         const FileEntry *entry = nullptr;
         QString text;
         if (hasVariable(step.file)) {
-            text = QObject::tr("「%1」").arg(step.file);  // 运行时才知道是哪个文件
+            text = step.file;  // 运行时才知道是哪个文件；界面上显示成变量名
         } else {
             QString error;
             const int index = files ? files->find(step.file, step.fileBy, &error) : -1;

@@ -1349,6 +1349,11 @@ void TestAutomation::variablesExpand()
     QCOMPARE(expanded.value("list").toArray().at(1).toInt(), 5);
     QCOMPARE(expanded.value("inner").toObject().value("file").toString(), QString("0x1234"));
 
+    QCOMPARE(wholeVariable(" ${ FLASH_TARGET } "), QString("FLASH_TARGET"));
+    QVERIFY(wholeVariable("SET ${N}").isEmpty());   // 跟别的字拼在一起：不算
+    QVERIFY(wholeVariable("${A}${B}").isEmpty());
+    QVERIFY(wholeVariable("0x1234").isEmpty());
+
     QVERIFY(isValidVariableName("FLASH_TARGET"));
     QVERIFY(isValidVariableName("_a1"));
     QVERIFY(!isValidVariableName("1A"));
@@ -1468,7 +1473,7 @@ void TestAutomation::fileTags()
     Flow flow;
     QVERIFY(Flow::fromJson(QJsonDocument::fromJson(R"({"id": "A", "steps": [
         {"type": "transfer", "file": "${FLASH_TARGET}"}, {"type": "transfer", "file": "0x1234"}]})").object(), flow, nullptr));
-    QCOMPARE(describeStep(flow.steps[0], nullptr, nullptr, &files), QString("「${FLASH_TARGET}」"));  // 运行时才知道是哪个文件
+    QCOMPARE(describeStep(flow.steps[0], nullptr, nullptr, &files), QString("${FLASH_TARGET}"));  // 运行时才知道是哪个文件
     QCOMPARE(describeStep(flow.steps[1], nullptr, nullptr, &files), QString("标签「0x1234」→「主控固件」 · YMODEM"));
 }
 

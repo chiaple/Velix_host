@@ -42,6 +42,7 @@
 #include "ui/flowdialog.h"
 #include "ui/ruledialog.h"
 #include "ui/theme.h"
+#include "ui/variablebutton.h"
 
 using Automation::AutomationStore;
 using Automation::Flow;
@@ -448,7 +449,9 @@ QWidget *FlowPanel::createRuleRow(int index)
                                          .arg(rule.delayMs)
                                          .arg(flowName)
                                    : tr("%1 → 启动「%2」").arg(Automation::describeCheck(rule.extract, rule.condition), flowName);
-    auto *detail = new QLabel(detailText, row);
+    // 条件里的 ${变量} 显示成变量名加现在的值
+    auto *detail = new QLabel(variablesRichText(detailText, m_store->variables()), row);
+    detail->setTextFormat(Qt::RichText);
     detail->setProperty("role", "commandContent");
     detail->setToolTip(detailText);
     detail->setWordWrap(true);  // 条件、延时、要启动的流程都写在这一行，侧边栏窄，折行显示全

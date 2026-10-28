@@ -28,6 +28,13 @@ bool hasVariable(const QString &text)
     return text.contains(variablePattern());
 }
 
+QString wholeVariable(const QString &text)
+{
+    static const QRegularExpression re(QStringLiteral(R"(^\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}$)"));
+    const QRegularExpressionMatch match = re.match(text.trimmed());
+    return match.hasMatch() ? match.captured(1) : QString();
+}
+
 QString expandVariables(const QString &text, const Variables &variables, QStringList *missing)
 {
     if (!text.contains(QLatin1String("${")))
