@@ -46,6 +46,7 @@ const QString kSettingsKey = QStringLiteral("appearance");
 // 这几个变量只在这个文件里用，相当于 C 里的 static 全局变量
 QApplication *g_app = nullptr;
 Settings g_settings;
+bool g_glassReady = false;  // 见 theme.h 里 glassReady 的说明
 QHash<QString, QColor> g_current;  // 现在这套配色里每个颜色的最终值(默认值 + 用户改过的)
 QString g_backgroundPath;          // 背景图是从哪读的、转了多少度，都没变就不重读
 int g_backgroundRotation = 0;
@@ -156,15 +157,16 @@ void rebuild()
 
     // 两个不让用户直接改、跟着别的颜色算出来的：
     //   popupBg：右键菜单、下拉列表的底色，跟面板一样但总是不透明(弹出窗口半透明会透出黑底)
-    //   mainWindowBg：主窗口底色，有背景图时透明，图由 MainWindow 自己画
+    //   mainWindowBg：主窗口底色，有背景图或毛玻璃时透明(图由 MainWindow 自己画，毛玻璃由系统画在窗口底下)
     QColor popup = g_current.value(QStringLiteral("surfaceBg"));
     popup.setAlpha(255);
     g_current.insert(QStringLiteral("popupBg"), popup);
+    const bool seeThrough = !background().isNull() || glassActive();
     g_current.insert(QStringLiteral("mainWindowBg"),
-                     background().isNull() ? g_current.value(QStringLiteral("windowBg")) : QColor(Qt::transparent));
+                     seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
 
-    // 有背景图时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图
-    if (!background().isNull()) {
+    // 有背景图或毛玻璃时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图 / 毛玻璃
+    if (seeThrough) {
         const double opacity = qBound(30, g_settings.cardOpacity, 100) / 100.0;
         for (const char *key : {"toolbarBg", "surfaceBg", "tileBg", "plotBg", "inputBg"}) {
             QColor &color = g_current[QString::fromLatin1(key)];
@@ -265,6 +267,7 @@ QJsonObject Settings::toJson() const
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"windowOpacity", windowOpacity},
+            {"glass", systemGlass},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -284,6 +287,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
     settings.windowOpacity = qBound(20, json.value("windowOpacity").toInt(settings.windowOpacity), 100);
+    settings.systemGlass = json.value("glass").toBool(settings.systemGlass);
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270
@@ -331,6 +335,31 @@ void setSettings(const Settings &settings, bool save)
     if (save)
         QSettings().setValue(kSettingsKey, QJsonDocument(settings.toJson()).toJson(QJsonDocument::Compact));
     rebuild();
+}
+
+bool glassSupported()
+{
+#ifdef Q_OS_MACOS
+    return true;
+#else
+    return false;
+#endif
+}
+
+void setGlassReady(bool ready)
+{
+    g_glassReady = ready;
+    rebuild();  // 准备好了，毛玻璃要用的半透明颜色才能套上
+}
+
+bool glassReady()
+{
+    return g_glassReady;
+}
+
+bool glassActive()
+{
+    return g_glassReady && g_settings.systemGlass && background().isNull();
 }
 
 bool isDark()

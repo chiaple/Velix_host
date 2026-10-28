@@ -2,7 +2,7 @@
 
 class QWidget;
 
-// macOS 专用的窗口小设置，Qt 没有直接的接口，要调 macOS 自己的 AppKit。
+// macOS 专用的窗口小设置(标题栏、毛玻璃)，Qt 没有直接的接口，要调 macOS 自己的 AppKit。
 // 只在 macOS 上编译(macwindow.mm)，调用的地方用 #ifdef Q_OS_MACOS 包起来
 namespace MacWindow {
 
@@ -11,5 +11,10 @@ namespace MacWindow {
 //   - 红黄绿按钮上下居中：系统标题栏只有 28pt 高，按钮贴在顶上；挂一个空的「统一工具栏」，
 //     系统就把标题栏区域当成 52pt 高的工具栏，按钮放在正中，跟下面的工具栏对齐
 void adjustTitleBar(QWidget *window);
+
+// 窗口毛玻璃：在窗口所有内容的最底下垫一层系统的模糊效果(NSVisualEffectView，访达侧边栏就是它)，
+// 透出后面被模糊过的桌面。on 为 false 时藏起来。
+// 要看得到，窗口得在创建前设了 Qt::WA_TranslucentBackground，而且主窗口底色是透明的
+void setBehindWindowBlur(QWidget *window, bool on);
 
 } // namespace MacWindow

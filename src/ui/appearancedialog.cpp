@@ -2,6 +2,7 @@
 #include "ui/imagecropdialog.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -72,6 +73,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_blurValue(new QLabel(this))
     , m_opacityValue(new QLabel(this))
     , m_windowOpacityValue(new QLabel(this))
+    , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
+    , m_glassNote(new QLabel(this))
 {
     setWindowTitle(tr("外观"));
     resize(560, 820);
@@ -97,11 +100,33 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     m_windowOpacity->setRange(20, 100);  // 最低 20%：再低就看不清，找不回这个设置了
     m_windowOpacity->setToolTip(tr("100% 完全不透明；越小越透出后面的桌面(连字一起变淡)"));
     m_windowOpacity->setValue(m_edited.windowOpacity);
-    auto *windowOpacityRow = new QHBoxLayout;
-    windowOpacityRow->addWidget(new QLabel(tr("窗口不透明度"), this));
-    windowOpacityRow->addWidget(m_windowOpacity);
-    windowOpacityRow->addWidget(m_windowOpacityValue);
     m_windowOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.windowOpacity));
+
+    // 卡片不透明度：背景图和毛玻璃共用，越小面板、控件越透出底下的图 / 毛玻璃
+    m_opacity->setRange(30, 100);
+    m_opacity->setValue(m_edited.cardOpacity);
+    m_opacity->setToolTip(tr("面板、控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
+
+    m_glass->setChecked(m_edited.systemGlass);
+    m_glassNote->setProperty("role", "note");
+    m_glassNote->setWordWrap(true);
+
+    auto *windowGrid = new QGridLayout;
+    windowGrid->addWidget(new QLabel(tr("窗口不透明度"), this), 0, 0);
+    windowGrid->addWidget(m_windowOpacity, 0, 1);
+    windowGrid->addWidget(m_windowOpacityValue, 0, 2);
+    windowGrid->addWidget(new QLabel(tr("卡片不透明度"), this), 1, 0);
+    windowGrid->addWidget(m_opacity, 1, 1);
+    windowGrid->addWidget(m_opacityValue, 1, 2);
+    windowGrid->addWidget(m_glass, 2, 0, 1, 3);
+    windowGrid->addWidget(m_glassNote, 3, 0, 1, 3);
+    windowGrid->setColumnStretch(1, 1);
+
+    connect(m_glass, &QCheckBox::toggled, this, [this](bool on) {
+        m_edited.systemGlass = on;
+        refreshBackground();
+        preview();
+    });
 
     connect(m_windowOpacity, &QSlider::valueChanged, this, [this](int value) {
         m_edited.windowOpacity = value;
@@ -119,8 +144,6 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     m_blur->setRange(0, 30);
     m_blur->setValue(m_edited.imageBlur);
     m_blur->setToolTip(tr("把背景图模糊，透过半透明的卡片看像毛玻璃；0 不模糊"));
-    m_opacity->setRange(30, 100);
-    m_opacity->setValue(m_edited.cardOpacity);
     auto *imageRow = new QHBoxLayout;
     imageRow->addWidget(chooseImage);
     imageRow->addWidget(m_cropImage);
@@ -134,9 +157,6 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     backgroundGrid->addWidget(new QLabel(tr("图片模糊"), backgroundBox), 2, 0);
     backgroundGrid->addWidget(m_blur, 2, 1);
     backgroundGrid->addWidget(m_blurValue, 2, 2);
-    backgroundGrid->addWidget(new QLabel(tr("卡片不透明度"), backgroundBox), 3, 0);
-    backgroundGrid->addWidget(m_opacity, 3, 1);
-    backgroundGrid->addWidget(m_opacityValue, 3, 2);
     backgroundGrid->setColumnStretch(1, 1);
 
     connect(chooseImage, &QPushButton::clicked, this, &AppearanceDialog::chooseImage);
@@ -229,7 +249,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(modeRow);
-    layout->addLayout(windowOpacityRow);
+    layout->addLayout(windowGrid);
     layout->addSpacing(8);
     layout->addWidget(backgroundBox);
     layout->addSpacing(4);
@@ -301,7 +321,19 @@ void AppearanceDialog::refreshBackground()
     // 没有背景图时这两个滑条不起作用，灰掉
     m_dim->setEnabled(hasImage);
     m_blur->setEnabled(hasImage);
-    m_opacity->setEnabled(hasImage);
+    // 卡片不透明度：有背景图或开了毛玻璃才起作用
+    m_opacity->setEnabled(hasImage || (Theme::glassSupported() && m_edited.systemGlass));
+
+    // 毛玻璃的提示：只说现在要注意的那一件事
+    m_glass->setEnabled(Theme::glassSupported());
+    if (!Theme::glassSupported())
+        m_glassNote->setText(tr("目前只支持 macOS，Windows 11 的云母效果以后再做"));
+    else if (m_edited.systemGlass && hasImage)
+        m_glassNote->setText(tr("设了背景图时，图会把毛玻璃整个盖住；想用毛玻璃先点「不用背景图」"));
+    else if (m_edited.systemGlass && !Theme::glassReady())
+        m_glassNote->setText(tr("重启程序后生效(窗口要在打开时就设成可以透明)"));
+    else
+        m_glassNote->setText(tr("面板透出多少用上面的「卡片不透明度」调"));
     m_dimValue->setText(QStringLiteral("%1%").arg(m_edited.imageDim));
     m_blurValue->setText(QString::number(m_edited.imageBlur));
     m_opacityValue->setText(QStringLiteral("%1%").arg(m_edited.cardOpacity));

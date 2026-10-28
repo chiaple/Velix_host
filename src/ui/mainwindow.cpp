@@ -108,6 +108,15 @@ MainWindow::MainWindow(QWidget *parent)
     m_panels.append(new SimulatedPanel(this));
     resize(1200, 760);
 
+#ifdef Q_OS_MACOS
+    // 窗口毛玻璃：窗口必须在创建之前就设成「可以透明」(WA_TranslucentBackground)，建好以后再改不了。
+    // 所以开关是在启动时看的：打开开关后要重启程序才生效(外观对话框里有提示)
+    if (Theme::settings().systemGlass) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        Theme::setGlassReady(true);
+    }
+#endif
+
     setupToolBar();
     setupCentralArea();
     setupStatusBar();
@@ -116,16 +125,27 @@ MainWindow::MainWindow(QWidget *parent)
     // 外观变了(换了背景图、调了暗化)：重画一遍窗口底层
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
         setWindowOpacity(Theme::settings().windowOpacity / 100.0);
+        updateGlass();
         update();
     });
-    // 启动时先按保存的设置设一次透明度
+    // 启动时先按保存的设置设一次透明度、毛玻璃
     setWindowOpacity(Theme::settings().windowOpacity / 100.0);
+    updateGlass();
 
     restoreState();
     updateConnectionState();
 
     // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveState);
+}
+
+void MainWindow::updateGlass()
+{
+#ifdef Q_OS_MACOS
+    // 启动时没开毛玻璃的话，窗口不是按可以透明的方式建的，加了也看不到，不用管
+    if (Theme::glassReady())
+        MacWindow::setBehindWindowBlur(this, Theme::glassActive());
+#endif
 }
 
 void MainWindow::paintEvent(QPaintEvent *event)

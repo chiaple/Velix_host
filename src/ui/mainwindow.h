@@ -63,6 +63,8 @@ protected:
 
 private:
     void setupToolBar();
+    // 窗口毛玻璃(macOS)：按现在的外观设置显示 / 藏起系统的模糊层
+    void updateGlass();
     // macOS：标题栏和工具栏合成一条(标题栏透明、工具栏顶到最上面)，返回给红黄绿按钮让位的那段空白
     void setupTitleBar(QToolBar *bar);
     void setupCentralArea();
