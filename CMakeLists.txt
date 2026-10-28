@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(VelixHost VERSION 0.1 LANGUAGES CXX)
+project(VelixHost VERSION 0.1 LANGUAGES C CXX)  # C：third_party/libvterm 是 C 写的
 # macOS 上还有一个 Objective-C++ 文件(src/ui/macwindow.mm，调系统原生的窗口接口)
 if(APPLE)
     enable_language(OBJCXX)
@@ -56,6 +56,29 @@ endif()
 
 # ---------- 核心库：通信、协议解析、数据中心、分析计算 ----------
 # 不含任何界面代码，界面程序和单元测试都链接它
+# ---------- 第三方：libvterm(终端解析，MIT 协议) ----------
+# 命令行的「终端」模式用它解析设备发来的 ANSI / VT100 控制码(颜色、光标、清屏……)。
+# 源码直接放在 third_party/libvterm(来源和版本见那里的 README.velix.md)，各平台打包都不用另外安装
+add_library(vterm STATIC
+    third_party/libvterm/src/encoding.c
+    third_party/libvterm/src/keyboard.c
+    third_party/libvterm/src/mouse.c
+    third_party/libvterm/src/parser.c
+    third_party/libvterm/src/pen.c
+    third_party/libvterm/src/screen.c
+    third_party/libvterm/src/state.c
+    third_party/libvterm/src/unicode.c
+    third_party/libvterm/src/vterm.c
+)
+target_include_directories(vterm PUBLIC third_party/libvterm/include)
+set_target_properties(vterm PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+# 别人的代码，警告不归我们管：关掉，免得混在我们自己的警告里
+if(MSVC)
+    target_compile_options(vterm PRIVATE /w)
+else()
+    target_compile_options(vterm PRIVATE -w)
+endif()
+
 qt_add_library(velixcore STATIC
     src/comm/datasource.h
     src/comm/serialsource.h
@@ -103,6 +126,8 @@ qt_add_library(velixcore STATIC
     src/data/commandstore.cpp
     src/data/filestore.h
     src/data/filestore.cpp
+    src/data/terminalscreen.h
+    src/data/terminalscreen.cpp
     src/data/configbundle.h
     src/data/configbundle.cpp
     src/analysis/spectrum.h
@@ -131,6 +156,7 @@ qt_add_library(velixcore STATIC
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
 target_include_directories(velixcore PUBLIC src)
+target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
 if(EMSCRIPTEN)
     # 替身头文件 <QSerialPort> / <QSerialPortInfo> 放在 src/comm/wasm/，只有网页版加进搜索路径
     target_sources(velixcore PRIVATE src/comm/serialsource_wasm.cpp)
@@ -371,8 +397,12 @@ qt_add_executable(tst_mqtt tests/tst_mqtt.cpp)
 target_link_libraries(tst_mqtt PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_mqtt COMMAND tst_mqtt)
 
+qt_add_executable(tst_terminal tests/tst_terminal.cpp)
+target_link_libraries(tst_terminal PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_terminal COMMAND tst_terminal)
+
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_automation tst_filetransfer tst_serialoptions
-                      tst_configbundle tst_network tst_recording tst_mqtt
+                      tst_configbundle tst_network tst_recording tst_mqtt tst_terminal
                       PROPERTIES WIN32_EXECUTABLE FALSE)
