@@ -115,6 +115,11 @@
     行尾旁边的 ⚙ 是命令行设置，两个时间按设备改，存进布局文件：
     「设备停多久算打完」(默认 150 ms，0 = 提示马上显示、不攒)、
     「没换行的文字多久先显示」(默认 100 ms，0 = 一直等换行)，「每行前面的时间」(带毫秒 / 只到秒 / 不显示，侧边栏窄时省地方)
+    - **终端模式**：底下的「终端」开关打开后，命令行变成一个完整终端(用 libvterm 解释控制序列)：每按一个键马上发给设备，
+      Tab 补全、方向键翻历史、Ctrl+C、颜色、光标移动、全屏程序(top、vi)都能用，跟 PuTTY / SecureCRT 一样。
+      滚轮往上翻历史(最多 5000 行)，鼠标拖选后 ⌘C(Windows / Linux 上 Ctrl+Shift+C)复制、⌘V 粘贴，「清空」清屏。
+      ⚙ 里设回车发 `\r` / `\r\n` / `\n`、退格发 DEL / BS、要不要自己显示敲的字(设备不回显时)。
+      终端模式下解析照常：波形、通道、流程规则不受影响；工作台上的命令行控件跟着一起切
   - **指令**：跟 VOFA 的"命令"一样，把常用命令存下来，点「发送」就发。
     格式可选文本(末尾加行尾)或十六进制(`AA 55 01`、`0xAA,0x55` 都行，原样发出去)，
     新建时下面实时显示实际发送的字节。指令跟工作台布局存在同一个文件里
@@ -331,6 +336,7 @@ src/
 │   ├── frameratemeter.*      实测帧率：最近 5 秒平均每秒多少帧，频谱换算 Hz 用
 │   ├── commandstore.*        自定义指令：文本 / 十六进制、编号、存取 JSON
 │   ├── filestore.*           文件区：名字、路径、默认传输方式，读文件、CRC32
+│   ├── terminalscreen.*      终端屏幕：把设备发来的字节(带控制序列)交给 libvterm，得到每一格的字和颜色；按键翻成要发的字节
 │   ├── configbundle.*        导出配置文件(.velix)的打包、拆包，流程和文件区按方案合并
 │   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪
 ├── analysis/               分析计算(不含界面代码)
@@ -377,6 +383,7 @@ src/
 │   ├── channelpanel.*        通道列表(侧边栏的「通道」标签)
 │   ├── channellistmodel.*    通道列表的数据模型
 │   ├── consolepanel.*        命令行(侧边栏的「命令行」标签)
+│   ├── terminalview.*        终端显示：画终端屏幕的格子和光标，键盘输入、滚轮翻历史、选中复制、粘贴
 │   ├── commandpanel.*        指令列表(侧边栏的「指令」标签)：新建、修改、删除、发送
 │   ├── flowpanel.*           流程(侧边栏的「流程」标签)：运行状态、变量、流程和规则列表、新建 / 修改 / 删除
 │   ├── flowdialog.*          流程编辑窗口：步骤卡片、上下移、判断的两个分支
@@ -392,7 +399,8 @@ src/
 │   ├── configdialog.*        导出 / 导入配置时勾选要哪几部分
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)
+third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
 docs/

@@ -24,7 +24,9 @@
 #include "comm/streamdecoder.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "data/terminalscreen.h"
 #include "ui/lineending.h"
+#include "ui/terminalview.h"
 
 ConsolePanel::ConsolePanel(QWidget *parent)
     : QWidget(parent)
@@ -56,13 +58,37 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     // Fixed：侧边栏窄的时候别把它挤扁(\r\n 只剩半截)，要挤就挤中间的空白
     m_lineEnding->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
+    // 终端：侧边栏这个自己有一块终端屏幕(镜子在 followConsole 里换成显示侧边栏那块)
+    m_terminal = new TerminalScreen(24, 80, this);
+    m_terminalView = new TerminalView(m_terminal, this);
+    m_terminalView->hide();
+    connect(m_terminal, &TerminalScreen::output, this, [this](const QByteArray &bytes) {
+        emit terminalInput(bytes);
+        if (m_localEcho)  // 设备不回显：自己显示一份(回车只回到行首的话看不出换行，补一个 \n)
+            m_terminal->feed(bytes == "\r" ? QByteArray("\r\n") : bytes);
+    });
+    m_terminalButton = new QPushButton(tr("终端"), this);
+    m_terminalButton->setCheckable(true);
+    m_terminalButton->setToolTip(tr("终端模式：每按一个键就发给设备，能用设备的命令行(Tab 补全、方向键、Ctrl+C、颜色)。\n"
+                                    "回车、退格发什么在 ⚙ 里设"));
+    connect(m_terminalButton, &QPushButton::toggled, this, [this](bool on) {
+        if (m_source)
+            m_source->setTerminalMode(on);  // 镜子：切侧边栏那个，它再通知所有镜子
+        else
+            setTerminalMode(on);
+    });
+
     auto *sendButton = new QPushButton(tr("发送"), this);
+    m_sendButton = sendButton;
     connect(sendButton, &QPushButton::clicked, this, &ConsolePanel::send);
 
     auto *clearButton = new QPushButton(tr("清空"), this);
     clearButton->setToolTip(tr("清空收发记录"));
     connect(clearButton, &QPushButton::clicked, this, [this] {
-        if (m_source)
+        ConsolePanel *owner = m_source ? m_source : this;
+        if (owner->m_terminalMode)
+            owner->m_terminal->reset();  // 终端模式：清屏(镜子显示的是同一块，一起清了)
+        else if (m_source)
             m_source->clearLog();  // 镜子：清侧边栏那份，它再通知所有镜子
         else
             clearLog();
@@ -113,11 +139,12 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
     m_commandButton = commandButton;
     m_fileButton = fileButton;
-    m_rowWidgets = {m_lineEnding, settingsButton, commandButton, fileButton, clearButton, sendButton};
+    m_rowWidgets = {m_lineEnding, settingsButton, m_terminalButton, commandButton, fileButton, clearButton, sendButton};
 
     m_buttonRow = new QHBoxLayout;
     m_buttonRow->addWidget(m_lineEnding);
     m_buttonRow->addWidget(settingsButton);
+    m_buttonRow->addWidget(m_terminalButton);
     m_buttonRow->addStretch();
     m_buttonRow->addWidget(commandButton);
     m_buttonRow->addWidget(fileButton);
@@ -127,9 +154,11 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_extraRow->addStretch();
 
     auto *layout = new QVBoxLayout(this);
+    m_mainLayout = layout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(m_log, 1);
+    layout->addWidget(m_terminalView, 1);  // 跟收发记录同一个位置，两个只显示一个
     layout->addWidget(m_input);
     layout->addLayout(m_buttonRow);
     layout->addLayout(m_extraRow);
@@ -168,8 +197,8 @@ void ConsolePanel::arrangeButtons()
         m_extraRow->insertWidget(0, m_commandButton);  // 第二行靠左：指令、文件
         m_extraRow->insertWidget(1, m_fileButton);
     } else {
-        m_buttonRow->insertWidget(3, m_commandButton);  // 放回弹簧后面：行尾、⚙、弹簧、指令、文件、清空、发送
-        m_buttonRow->insertWidget(4, m_fileButton);
+        m_buttonRow->insertWidget(4, m_commandButton);  // 放回弹簧后面：行尾、⚙、终端、弹簧、指令、文件、清空、发送
+        m_buttonRow->insertWidget(5, m_fileButton);
     }
 }
 
@@ -241,7 +270,14 @@ void ConsolePanel::setIdleFlushMs(int ms)
 QJsonObject ConsolePanel::saveSettings() const
 {
     const char *time = m_timeFormat == TimeFormat::Seconds ? "s" : m_timeFormat == TimeFormat::None ? "none" : "ms";
-    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}};
+    const char *enter = m_terminal->enter() == TerminalScreen::Enter::CRLF ? "\r\n"
+                        : m_terminal->enter() == TerminalScreen::Enter::LF ? "\n"
+                                                                            : "\r";
+    const QJsonObject terminal{{"on", m_terminalMode},
+                               {"enter", enter},
+                               {"backspace", m_terminal->backspace() == TerminalScreen::Backspace::Bs ? "bs" : "del"},
+                               {"localEcho", m_localEcho}};
+    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}, {"terminal", terminal}};
 }
 
 void ConsolePanel::loadSettings(const QJsonObject &json)
@@ -252,6 +288,16 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
     m_timeFormat = time == QLatin1String("s")      ? TimeFormat::Seconds
                    : time == QLatin1String("none") ? TimeFormat::None
                                                    : TimeFormat::Milliseconds;
+    // 终端(老布局没有这一项：默认关着，回车 \r、退格 DEL、不回显)
+    const QJsonObject terminal = json.value("terminal").toObject();
+    const QString enter = terminal.value("enter").toString(QStringLiteral("\r"));
+    m_terminal->setEnter(enter == QLatin1String("\r\n") ? TerminalScreen::Enter::CRLF
+                         : enter == QLatin1String("\n")  ? TerminalScreen::Enter::LF
+                                                          : TerminalScreen::Enter::CR);
+    m_terminal->setBackspace(terminal.value("backspace").toString() == QLatin1String("bs") ? TerminalScreen::Backspace::Bs
+                                                                                           : TerminalScreen::Backspace::Del);
+    m_localEcho = terminal.value("localEcho").toBool(false);
+    setTerminalMode(terminal.value("on").toBool(false));
 }
 
 // 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
@@ -294,10 +340,28 @@ void ConsolePanel::openSettings()
     time->addItem(tr("不显示"), int(TimeFormat::None));
     time->setCurrentIndex(time->findData(int(m_timeFormat)));
 
-    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time] {
+    // 终端模式的三个选项：设备那边的命令行习惯不一样，不对的话回车不执行、退格删不掉
+    auto *enter = new QComboBox(&dialog);
+    enter->addItem(QStringLiteral("\\r"), int(TerminalScreen::Enter::CR));
+    enter->addItem(QStringLiteral("\\r\\n"), int(TerminalScreen::Enter::CRLF));
+    enter->addItem(QStringLiteral("\\n"), int(TerminalScreen::Enter::LF));
+    enter->setCurrentIndex(enter->findData(int(m_terminal->enter())));
+    auto *backspace = new QComboBox(&dialog);
+    backspace->addItem(tr("DEL (0x7F)"), int(TerminalScreen::Backspace::Del));
+    backspace->addItem(tr("BS (0x08)"), int(TerminalScreen::Backspace::Bs));
+    backspace->setCurrentIndex(backspace->findData(int(m_terminal->backspace())));
+    auto *echo = new QComboBox(&dialog);
+    echo->addItem(tr("不显示(设备会回显)"), false);
+    echo->addItem(tr("自己显示一份"), true);
+    echo->setCurrentIndex(echo->findData(m_localEcho));
+
+    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time, enter, backspace, echo] {
         quiet->setValue(kDefaultQuietMs);
         idle->setValue(StreamDecoder::kIdleFlushMs);
         time->setCurrentIndex(0);
+        enter->setCurrentIndex(0);
+        backspace->setCurrentIndex(0);
+        echo->setCurrentIndex(0);
     });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -311,6 +375,11 @@ void ConsolePanel::openSettings()
     form->addRow(tr("没换行的文字多久先显示"), idle);
     form->addRow(hint(tr("设备发了文字但一直不换行(比如 Bootloader 一直发 C、提示符 \"> \")，"
                          "停了这么久就先显示出来，规则和流程也能等到它。")));
+    form->addRow(tr("终端：回车发"), enter);
+    form->addRow(tr("终端：退格发"), backspace);
+    form->addRow(tr("终端：敲的字"), echo);
+    form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
+                         "回车没反应试 \\r\\n，退格删不掉试 BS，敲字看不到就选「自己显示一份」。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 
@@ -319,6 +388,9 @@ void ConsolePanel::openSettings()
     setQuietMs(quiet->value());
     setIdleFlushMs(idle->value());
     m_timeFormat = TimeFormat(time->currentData().toInt());
+    m_terminal->setEnter(TerminalScreen::Enter(enter->currentData().toInt()));
+    m_terminal->setBackspace(TerminalScreen::Backspace(backspace->currentData().toInt()));
+    m_localEcho = echo->currentData().toBool();
 }
 
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
@@ -379,6 +451,32 @@ void ConsolePanel::appendToLastLine(const QString &text)
     emit textAppended(text);
 }
 
+void ConsolePanel::setTerminalMode(bool on)
+{
+    if (on == m_terminalMode)
+        return;
+    m_terminalMode = on;
+    {
+        const QSignalBlocker blocker(m_terminalButton);  // 按程序设置按钮状态，不要再触发 toggled
+        m_terminalButton->setChecked(on);
+    }
+    // 终端模式：收发记录、输入框、行尾、发送都藏起来(打字直接在终端里)；指令、文件照样能用
+    m_log->setVisible(!on);
+    m_input->setVisible(!on);
+    m_lineEnding->setVisible(!on);
+    m_sendButton->setVisible(!on);
+    m_terminalView->setVisible(on);
+    if (on)
+        m_terminalView->setFocus();
+    arrangeButtons();
+    emit terminalModeChanged(on);
+}
+
+void ConsolePanel::feedTerminal(const QByteArray &data)
+{
+    m_terminal->feed(data);
+}
+
 void ConsolePanel::clearLog()
 {
     m_log->clear();
@@ -422,4 +520,13 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     connect(this, &ConsolePanel::sendFileRequested, source, &ConsolePanel::sendFileRequested);
     connect(this, &ConsolePanel::sendCommandRequested, source, &ConsolePanel::sendCommandRequested);
     connect(this, &ConsolePanel::addFileRequested, source, &ConsolePanel::addFileRequested);
+
+    // 终端：换成显示侧边栏那块屏幕，模式跟着侧边栏切
+    auto *view = new TerminalView(source->m_terminal, this);
+    m_mainLayout->replaceWidget(m_terminalView, view);
+    m_terminalView->deleteLater();
+    m_terminalView = view;
+    m_terminalView->setVisible(false);
+    connect(source, &ConsolePanel::terminalModeChanged, this, &ConsolePanel::setTerminalMode);
+    setTerminalMode(source->m_terminalMode);
 }

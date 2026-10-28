@@ -239,6 +239,8 @@ qt_add_executable(appVelixHost
     src/ui/matcheditor.cpp
     src/ui/variablebutton.h
     src/ui/variablebutton.cpp
+    src/ui/terminalview.h
+    src/ui/terminalview.cpp
     src/ui/theme.h
     src/ui/theme.cpp
     src/ui/appearancedialog.h

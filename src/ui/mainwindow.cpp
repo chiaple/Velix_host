@@ -708,8 +708,14 @@ void MainWindow::connectDataFlow()
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
-            if (used < data.size())
-                m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
+            if (used < data.size()) {
+                const QByteArrayView rest = QByteArrayView(data).sliced(used);
+                m_decoder->feed(rest);  // 剩下的(比如设备打印的结果)照常显示
+                // 终端模式：原样的字节(带光标移动、颜色这些控制序列)交给终端屏幕去"画"；
+                // 解码器照样喂，通道数据和流程规则不受影响
+                if (m_console->terminalMode())
+                    m_console->feedTerminal(rest.toByteArray());
+            }
         });
 
         // 连接状态
@@ -862,6 +868,11 @@ void MainWindow::connectDataFlow()
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
     // 命令行的「指令」菜单：跟在「指令」标签里点「发送」一样
     connect(m_console, &ConsolePanel::sendCommandRequested, m_commandPanel, &CommandPanel::send);
+    // 终端里敲的键：已经是要发的原始字节(方向键是 ESC [ A 这种)，直接写给设备，不记「发送」日志
+    connect(m_console, &ConsolePanel::terminalInput, this, [this](const QByteArray &bytes) {
+        if (DataSource *source = activeSource())
+            source->write(bytes);
+    });
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
 }
 

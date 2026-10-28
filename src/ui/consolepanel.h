@@ -5,9 +5,12 @@
 
 class QComboBox;
 class QHBoxLayout;
+class QVBoxLayout;
 class QPushButton;
 class QLineEdit;
 class QPlainTextEdit;
+class TerminalScreen;
+class TerminalView;
 class QTimer;
 class CommandStore;
 class FileStore;
@@ -69,6 +72,14 @@ public:
 
     void clearLog();  // 清空记录(镜子也跟着清)
 
+    // ---- 终端模式 ----
+    // 打开后收发记录换成终端(TerminalView)：设备发来的原始字节喂给终端，按键直接发给设备，
+    // 能用设备的命令行 shell(Tab 补全、方向键翻历史、Ctrl+C、颜色)。镜子跟着侧边栏这个一起切
+    bool terminalMode() const { return m_terminalMode; }
+    void setTerminalMode(bool on);
+    void feedTerminal(const QByteArray &data);  // 设备发来的原始字节(终端模式时主窗口调)
+    TerminalScreen *terminalScreen() const { return m_terminal; }
+
     // 「文件」按钮的菜单列出文件区里的文件
     void setFileStore(const FileStore *files) { m_files = files; }
     // 「指令」按钮的菜单列出指令台里的指令
@@ -80,6 +91,8 @@ signals:
     void sendCommandRequested(const QString &commandId);  // 从「指令」菜单里选了一条
     void addFileRequested();                       // 菜单里点了「添加文件…」
     void idleFlushMsChanged(int ms);
+    void terminalInput(const QByteArray &data);  // 终端里按的键(翻好的字节)，直接发给设备
+    void terminalModeChanged(bool on);
 
     // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
     void lineWritten(const QString &html);
@@ -114,6 +127,15 @@ private:
     QList<QWidget *> m_rowWidgets;       // 排成一行时的所有按钮，算一行要多宽用
     bool m_twoRows = false;
     ConsolePanel *m_source = nullptr;  // 是镜子的话，照着哪个显示
+
+    // 终端模式
+    TerminalScreen *m_terminal;        // 侧边栏这个自己的；镜子显示的是侧边栏那个的
+    TerminalView *m_terminalView;
+    QPushButton *m_terminalButton;     // 「终端」开关
+    QPushButton *m_sendButton = nullptr;
+    QVBoxLayout *m_mainLayout = nullptr;
+    bool m_terminalMode = false;
+    bool m_localEcho = false;          // 设备不回显时打开：按的键自己也显示一份
 
     // 攒着还没显示的一行
     struct PendingLine
