@@ -185,8 +185,9 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                 warnings->append(item);
         }
     }
+    // 按原样读进来的流程查：流程只是代入变量后出错的话上面已经报过了，这里不再连带报「不存在」(会误导人)
     for (const Rule &rule : std::as_const(runtimeRules)) {
-        const bool exists = std::any_of(runtimeFlows.cbegin(), runtimeFlows.cend(), [&](const Flow &f) { return f.id == rule.startFlow; });
+        const bool exists = std::any_of(flows.cbegin(), flows.cend(), [&](const Flow &f) { return f.id == rule.startFlow; });
         if (!exists)
             problems.append(tr("规则「%1」要启动的流程「%2」不存在").arg(rule.name, rule.startFlow));
     }

@@ -182,8 +182,17 @@ bool Condition::fromJson(const QJsonObject &json, Condition &out, QString *error
     if (needsExpected && condition.expected.isEmpty() && condition.op != Op::Equal && condition.op != Op::NotEqual)
         return fail(QObject::tr("运算符 %1 要填目标值 expected").arg(op));
     if (!deferred && comparesValues(condition.op) && condition.effectiveCompare() == Compare::Number
-        && !parseNumber(condition.expected))
-        return fail(QObject::tr("按数值比较，但目标值 \"%1\" 不是数字").arg(condition.expected));
+        && !parseNumber(condition.expected)) {
+        // 像 b76a 这种：是十六进制但没写 0x(不带 0x 的话分不清 1234 是十进制还是十六进制)。
+        // 两种改法都说：写成 0x…，或者取值时跳过 0x、改成按文字比
+        static const QRegularExpression hexDigits(QStringLiteral("^[0-9A-Fa-f]+$"));
+        const QString hint = hexDigits.match(condition.expected.trimmed()).hasMatch()
+                                 ? QObject::tr("。按数值比较时十六进制要写 0x 开头(0x%1)；"
+                                               "要比 %1 这样的文字，把比较方式改成「按文字」")
+                                       .arg(condition.expected.trimmed())
+                                 : QString();
+        return fail(QObject::tr("按数值比较，但目标值 \"%1\" 不是数字%2").arg(condition.expected, hint));
+    }
     if (!deferred && condition.op == Op::Regex) {
         const QRegularExpression re(condition.expected);
         if (!re.isValid())

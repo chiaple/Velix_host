@@ -1423,6 +1423,10 @@ void TestAutomation::storeVariables()
     bad.insert("variables", QJsonObject{{"FLASH_TARGET", "abc"}});
     QVERIFY(!store.load(bad, nullptr, &errors));
     QVERIFY2(errors.join('\n').contains("代入变量后"), qPrintable(errors.join('\n')));
+    // 只报变量的错，不连带报「规则要启动的流程不存在」(流程其实在，只是代入变量后不对)
+    QVERIFY2(!errors.join('\n').contains("不存在"), qPrintable(errors.join('\n')));
+    // 十六进制没写 0x：提示两种改法(写 0x，或者按文字比)
+    QVERIFY2(errors.join('\n').contains("0xabc") && errors.join('\n').contains("按文字"), qPrintable(errors.join('\n')));
     bad.insert("variables", QJsonObject{{"FLASH_TARGET", "0x1"}, {"9x", "1"}});
     QVERIFY(!store.load(bad, nullptr, &errors));
     QVERIFY(errors.join('\n').contains("9x"));
