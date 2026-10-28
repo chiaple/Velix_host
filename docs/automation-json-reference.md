@@ -57,6 +57,9 @@
 ```
 
 - 变量名只能用字母、数字、下划线，不能以数字开头。值写成字符串(写数字也行)
+- 变量要拿来找文件时，可以写成对象，规定按什么找：
+  `"FLASH_TARGET": {"value": "0x1234", "fileBy": "tag"}`。`fileBy` 是 `"tag"`(只按标签找)或 `"name"`(只按文件名找)，
+  不写就两种都找。`transfer` 的 `file` 正好写成 `"${FLASH_TARGET}"` 时就按这个找
 - 流程和规则里**任何字符串**都可以写 `${变量名}`，运行前换成变量的值：条件的 `expected`、`send` 的 `data`、
   `log` / `return` 的 `message`、`transfer` 的 `file`、`extract` 的 `keyword` 等。可以和别的字拼在一起，比如 `"data": "SET ${N}"`
 - 只换字符串：`timeoutMs`、`retries` 这类数字字段不能写变量
@@ -181,6 +184,7 @@
 | 字段 | 说明 |
 |---|---|
 | `file` | 文件区里文件的**名字或标签**(比如 `"固件"`、`"0x1234"`)，按 名字 → 标签 的顺序找；也可以写变量(比如 `"${FLASH_TARGET}"`，文件区里的固件按 CRC 打标签)。有好几个文件同名或带同一个标签时这一步失败。文件本身由用户在「文件」标签里添加 |
+| `fileBy` | 可以不写。`"tag"` 只按标签找，`"name"` 只按文件名找；不写时 `file` 是变量就照变量的设置，否则名字、标签都找 |
 | `transfer` | 不写就用文件区里给这个文件设好的传输方式。写了就用这里的，见下表 |
 | `onFail` | `"fail"`(默认)或 `"continue"` |
 
@@ -289,13 +293,17 @@ INV EEPROM CRC   :0x9999
 需求：Flash CRC 不是 0x1234 就发 `f`、用 XMODEM-1K 传 Flash 固件；EEPROM CRC 不是 0xc722 就发 `e`、传 EEPROM 数据；
 烧完后板子会刷新打印一次，这次不理会，下一次打印再检查；两个都对什么都不发。
 
-目标 CRC 写成变量：文件区里的固件按 CRC 打标签(「0x1234」「0xc722」，也可以直接这样命名)，`transfer` 的 `file` 也写同一个变量。
+目标 CRC 写成变量：文件区里的固件按 CRC 打标签(「0x1234」「0xc722」)，`transfer` 的 `file` 也写同一个变量；
+变量设成 `"fileBy": "tag"`，只按标签找，文件名随便起。
 换一版固件时，把新文件加进文件区、打上它的 CRC 标签，再把变量改成这个 CRC，判断和要传的文件就一起换了。
 
 ```json velix
 {
   "manualSend": "ask",
-  "variables": {"FLASH_TARGET": "0x1234", "EEPROM_TARGET": "0xc722"},
+  "variables": {
+    "FLASH_TARGET": {"value": "0x1234", "fileBy": "tag"},
+    "EEPROM_TARGET": {"value": "0xc722", "fileBy": "tag"}
+  },
   "flows": [
     {
       "id": "BootCheck",

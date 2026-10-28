@@ -104,7 +104,8 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 配置最外层的 `"variables": {"FLASH_TARGET": "0x1234"}`，流程和规则里任何字符串都能写 `${FLASH_TARGET}`。
 用户的场景：目标 CRC 既要拿来判断、又决定传哪个固件。文件区里的固件按 CRC 打标签(`FileEntry::tags`；
-`FileStore::find` 按 编号 → 名字 → 标签 找，同名或同标签不止一个就报错)，
+`FileStore::find` 按 编号 → 名字 → 标签 找，同名或同标签不止一个就报错；变量可以设 `fileBy` 只按标签 / 名字找，
+读配置时给 `file` 正好是 `${这个变量}` 的传输步骤补上 `fileBy`)，
 条件的 `expected` 和传输步骤的 `file` 都写同一个变量，改一处两边一起变(不在代码里写死"CRC → 文件"的对应关系)。
 
 做法：`AutomationStore` 读配置时存两份。原样的(`${...}` 留着)给编辑界面和保存用；
