@@ -119,7 +119,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             text = QObject::tr("「%1」").arg(step.file);  // 运行时才知道是哪个文件
         } else {
             QString error;
-            const int index = files ? files->find(step.file, &error) : -1;
+            const int index = files ? files->find(step.file, step.fileBy, &error) : -1;
             entry = index >= 0 ? &files->at(index) : nullptr;
             if (!entry)
                 text = files ? QObject::tr("「%1」(%2)").arg(step.file, error) : QObject::tr("「%1」").arg(step.file);

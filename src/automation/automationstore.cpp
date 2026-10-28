@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -9,6 +10,35 @@
 #include "automation/flowvalidator.h"
 
 namespace Automation {
+
+namespace {
+
+// 「传输文件」的 file 正好是 "${变量}"、自己又没写 fileBy 时，按变量的设置补上 fileBy。
+// 在换变量之前做(换完就看不出用的是哪个变量了)；if 的分支里也要找
+void applyFileBy(QJsonArray &steps, const QMap<QString, FileStore::Match> &fileBy)
+{
+    static const QRegularExpression whole(QStringLiteral(R"(^\$\{\s*([^}]*?)\s*\}$)"));
+    for (qsizetype i = 0; i < steps.size(); ++i) {
+        QJsonObject step = steps.at(i).toObject();
+        if (step.value("type").toString() == QLatin1String("transfer") && !step.contains("fileBy")) {
+            const QRegularExpressionMatch match = whole.match(step.value("file").toString());
+            const FileStore::Match by = match.hasMatch() ? fileBy.value(match.captured(1), FileStore::Match::Any)
+                                                         : FileStore::Match::Any;
+            if (by != FileStore::Match::Any)
+                step.insert("fileBy", FileStore::matchKey(by));
+        }
+        for (const char *branch : {"then", "else"}) {
+            if (step.contains(QLatin1String(branch))) {
+                QJsonArray inner = step.value(QLatin1String(branch)).toArray();
+                applyFileBy(inner, fileBy);
+                step.insert(QLatin1String(branch), inner);
+            }
+        }
+        steps.replace(i, step);
+    }
+}
+
+} // namespace
 
 AutomationStore::AutomationStore(QObject *parent)
     : QObject(parent)
@@ -61,12 +91,27 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     else if (mode != QLatin1String("ask"))
         problems.append(tr("manualSend 只能是 ask(先提示)或 allow(直接发送)"));
 
+    // 变量可以直接写值 "0x1234"，也可以写成 {"value": "0x1234", "fileBy": "tag"}(拿来找文件时只按标签找)
     Variables variables;
+    QMap<QString, FileStore::Match> variableFileBy;
     const QJsonObject variablesJson = json.value("variables").toObject();
     for (auto it = variablesJson.begin(); it != variablesJson.end(); ++it) {
-        if (!isValidVariableName(it.key()))
+        if (!isValidVariableName(it.key())) {
             problems.append(tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(it.key()));
-        else if (it.value().isString())
+        } else if (it.value().isObject()) {
+            const QJsonObject object = it.value().toObject();
+            FileStore::Match by = FileStore::Match::Any;
+            if (!object.value("value").isString() && !object.value("value").isDouble())
+                problems.append(tr("变量「%1」要写 value(变量的值)").arg(it.key()));
+            else if (!FileStore::matchFromKey(object.value("fileBy").toString(), &by))
+                problems.append(tr("变量「%1」的 fileBy 只能是 name(按名字找文件)或 tag(按标签找文件)").arg(it.key()));
+            else {
+                const QJsonValue value = object.value("value");
+                variables.insert(it.key(), value.isDouble() ? QString::number(value.toDouble(), 'g', 15) : value.toString());
+                if (by != FileStore::Match::Any)
+                    variableFileBy.insert(it.key(), by);
+            }
+        } else if (it.value().isString())
             variables.insert(it.key(), it.value().toString());
         else if (it.value().isDouble())  // 写成数字也行
             variables.insert(it.key(), QString::number(it.value().toDouble(), 'g', 15));
@@ -102,7 +147,11 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     QList<Flow> runtimeFlows;
     for (const Flow &flow : std::as_const(flows)) {
         QStringList missing;
-        const QJsonObject expanded = expandVariables(flow.toJson(), variables, &missing).toObject();
+        QJsonObject withFileBy = flow.toJson();
+        QJsonArray steps = withFileBy.value("steps").toArray();
+        applyFileBy(steps, variableFileBy);
+        withFileBy.insert("steps", steps);
+        const QJsonObject expanded = expandVariables(withFileBy, variables, &missing).toObject();
         Flow runtime;
         if (!missing.isEmpty())
             problems.append(tr("流程「%1」用到的变量 %2 没有定义").arg(flow.id, missing.join(QStringLiteral("、"))));
@@ -151,6 +200,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_rules = rules;
     m_flows = flows;
     m_variables = variables;
+    m_variableFileBy = variableFileBy;
     m_runtimeRules = runtimeRules;
     m_runtimeFlows = runtimeFlows;
     m_manualSend = manualSend;
@@ -179,8 +229,13 @@ QJsonObject AutomationStore::toJson() const
     QJsonObject json{{"manualSend", mode}, {"rules", rules}, {"flows", flows}};
     if (!m_variables.isEmpty()) {
         QJsonObject variables;
-        for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it)
-            variables.insert(it.key(), it.value());
+        for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it) {
+            const FileStore::Match by = variableFileBy(it.key());
+            if (by == FileStore::Match::Any)
+                variables.insert(it.key(), it.value());  // 只有值：照以前的简单写法
+            else
+                variables.insert(it.key(), QJsonObject{{"value", it.value()}, {"fileBy", FileStore::matchKey(by)}});
+        }
         json.insert("variables", variables);
     }
     return json;
@@ -196,6 +251,7 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     m_rules.clear();
     m_flows.clear();
     m_variables.clear();
+    m_variableFileBy.clear();
     m_runtimeRules.clear();
     m_runtimeFlows.clear();
     m_manualSend = json.value("manualSend").toString() == QLatin1String("allow") ? ManualSend::Allow : ManualSend::Ask;

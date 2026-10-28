@@ -198,7 +198,7 @@ void FlowRunner::execute(const Step &step)
         m_waitStep = &step;
         m_waiting = Waiting::Transfer;
         emit transferRequested(step.file, step.ownTransferOptions,
-                               step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject());
+                               step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject(), step.fileBy);
         return;
     }
 }

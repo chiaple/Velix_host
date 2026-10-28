@@ -11,6 +11,7 @@
 #include "automation/extractor.h"
 #include "comm/filetransfer.h"
 #include "data/commandstore.h"
+#include "data/filestore.h"
 
 namespace Automation {
 
@@ -64,7 +65,8 @@ struct Step
     bool continueOnFail = false;  // 子流程失败了：false 一起失败，true 记一笔接着往下走(Transfer 也用)
 
     // Transfer
-    QString file;                     // 文件区里文件的编号(手写 JSON 时写文件名也行)
+    QString file;                     // 文件区里文件的编号、名字或标签
+    FileStore::Match fileBy = FileStore::Match::Any;  // 只按名字 / 只按标签找；不写两种都找
     bool ownTransferOptions = false;  // false：用文件区里给这个文件设好的传输方式
     TransferOptions transferOptions;  // ownTransferOptions 为 true 时用这个
 

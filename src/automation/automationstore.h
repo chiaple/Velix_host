@@ -41,6 +41,9 @@ public:
     const QList<Flow> &flows() const { return m_flows; }
     const Flow *findFlow(const QString &id) const;
     const Variables &variables() const { return m_variables; }
+    // 变量拿来找文件时按什么找(只按标签 / 只按名字)，没设过的是 Any(都找)。
+    // 「传输文件」的 file 正好写成 "${这个变量}" 时，运行用的那份步骤带上这个设置
+    FileStore::Match variableFileBy(const QString &name) const { return m_variableFileBy.value(name, FileStore::Match::Any); }
     const QList<Rule> &runtimeRules() const { return m_runtimeRules; }
     const QList<Flow> &runtimeFlows() const { return m_runtimeFlows; }
 
@@ -74,6 +77,7 @@ private:
     QList<Rule> m_rules;
     QList<Flow> m_flows;
     Variables m_variables;
+    QMap<QString, FileStore::Match> m_variableFileBy;  // 只存不是 Any 的
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
     ManualSend m_manualSend = ManualSend::Ask;

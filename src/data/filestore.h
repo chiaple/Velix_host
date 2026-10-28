@@ -37,14 +37,21 @@ class FileStore : public QObject
     Q_OBJECT
 
 public:
+    // 按什么找文件：都找(先名字后标签)、只按名字、只按标签
+    enum class Match { Any, Name, Tag };
+    // 跟配置里的写法互换："name"、"tag"，Any 是空字符串(不写)。认不出来的返回 false
+    static QString matchKey(Match match);
+    static bool matchFromKey(const QString &key, Match *match);
+
     explicit FileStore(QObject *parent = nullptr);
 
     int count() const { return int(m_files.size()); }
     const FileEntry &at(int index) const { return m_files.at(index); }
     int indexOf(const QString &id) const;  // 找不到返回 -1
-    // 流程的「传输文件」步骤按 key 找文件：先按编号，再按名字，最后按标签。
+    // 流程的「传输文件」步骤按 key 找文件：先按编号，再按名字，最后按标签；
+    // match 是 Name / Tag 时只按名字 / 只按标签找(编号总是认)。
     // 找不到、或者有好几个文件同名 / 带同一个标签(不知道传哪个)，返回 -1，error 里写原因
-    int find(const QString &key, QString *error = nullptr) const;
+    int find(const QString &key, Match match = Match::Any, QString *error = nullptr) const;
     // 所有文件用到的标签，去掉重复，按第一次出现的顺序
     QStringList allTags() const;
 

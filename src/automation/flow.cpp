@@ -165,6 +165,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.file = json.value("file").toString().trimmed();
         if (step.file.isEmpty())
             return fail(QObject::tr("要写传哪个文件 file(文件区里的文件)"));
+        if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
+            return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
         if (json.contains("transfer")) {  // 不写就用文件区里设好的
             step.ownTransferOptions = true;
             if (!TransferOptions::fromJson(json.value("transfer").toObject(), step.transferOptions, &detail))
@@ -235,6 +237,8 @@ QJsonObject Step::toJson() const
         break;
     case Type::Transfer:
         json.insert("file", file);
+        if (fileBy != FileStore::Match::Any)
+            json.insert("fileBy", FileStore::matchKey(fileBy));
         if (ownTransferOptions)
             json.insert("transfer", transferOptions.toJson());
         if (continueOnFail)

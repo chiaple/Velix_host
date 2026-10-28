@@ -4,6 +4,7 @@
 #include <QSet>
 
 #include "data/configbundle.h"
+#include "data/filestore.h"
 #include "comm/streamdecoder.h"
 
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
@@ -101,7 +102,7 @@ private:
     bool startTransfer(const QByteArray &data, const QString &fileName, const TransferOptions &options,
                        const QString &label, bool fromFlow, QString *error);
     // 流程的「传输文件」步骤：file 是文件区里的编号或名字，ownOptions 为 false 用文件区里设好的传输方式
-    void startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options);
+    void startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options, FileStore::Match fileBy);
     void onTransferFinished(int result, const QString &message);
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
 

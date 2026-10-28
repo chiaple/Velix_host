@@ -1062,11 +1062,12 @@ void MainWindow::onTransferFinished(int result, const QString &message)
         m_runner->transferFinished(outcome == FileTransfer::Result::Success, message);
 }
 
-void MainWindow::startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options)
+void MainWindow::startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options,
+                                   FileStore::Match fileBy)
 {
     // 按编号、名字、标签依次找；找不到或者有好几个对得上，流程这一步失败并说明原因
     QString error;
-    const int index = m_files->find(file, &error);
+    const int index = m_files->find(file, fileBy, &error);
     if (index < 0) {
         m_runner->transferFinished(false, error);
         return;

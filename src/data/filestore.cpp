@@ -61,13 +61,36 @@ int FileStore::indexOf(const QString &id) const
     return -1;
 }
 
-int FileStore::find(const QString &key, QString *error) const
+QString FileStore::matchKey(Match match)
+{
+    switch (match) {
+    case Match::Name: return QStringLiteral("name");
+    case Match::Tag: return QStringLiteral("tag");
+    case Match::Any: break;
+    }
+    return QString();
+}
+
+bool FileStore::matchFromKey(const QString &key, Match *match)
+{
+    for (const Match candidate : {Match::Any, Match::Name, Match::Tag}) {
+        if (key == matchKey(candidate)) {
+            *match = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+int FileStore::find(const QString &key, Match match, QString *error) const
 {
     if (const int index = indexOf(key); index >= 0)  // C++17：if 里先声明变量，只在 if 里能用
         return index;
 
-    // 按名字找，没有再按标签找。同一种找到不止一个就报错，免得传错固件
+    // 按名字找，没有再按标签找(只按其中一种时跳过另一种)。同一种找到不止一个就报错，免得传错固件
     for (const bool byTag : {false, true}) {
+        if ((byTag && match == Match::Name) || (!byTag && match == Match::Tag))
+            continue;
         QList<int> matches;
         for (int i = 0; i < count(); ++i) {
             const FileEntry &file = m_files.at(i);
@@ -87,8 +110,12 @@ int FileStore::find(const QString &key, QString *error) const
             return -1;
         }
     }
-    if (error)
-        *error = QObject::tr("文件区里没有名字或标签是「%1」的文件").arg(key);
+    if (error) {
+        const QString what = match == Match::Name  ? QObject::tr("名字")
+                             : match == Match::Tag ? QObject::tr("标签")
+                                                   : QObject::tr("名字或标签");
+        *error = QObject::tr("文件区里没有%1是「%2」的文件").arg(what, key);
+    }
     return -1;
 }
 

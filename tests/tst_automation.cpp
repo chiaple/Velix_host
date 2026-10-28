@@ -177,6 +177,7 @@ private slots:
     void variablesExpand();
     void storeVariables();
     void fileTags();
+    void variableFileBy();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1314,9 +1315,9 @@ void TestAutomation::fileTags()
     QCOMPARE(files.find("0xc722"), 1);
     // 两个文件带同一个标签：不知道传哪个，报错
     QString error;
-    QCOMPARE(files.find("Flash", &error), -1);
+    QCOMPARE(files.find("Flash", FileStore::Match::Any, &error), -1);
     QVERIFY2(error.contains("2 个文件") && error.contains("主控固件"), qPrintable(error));
-    QCOMPARE(files.find("0x9999", &error), -1);
+    QCOMPARE(files.find("0x9999", FileStore::Match::Any, &error), -1);
     QVERIFY(error.contains("0x9999"));
     QCOMPARE(files.allTags(), (QStringList{"0x1234", "Flash", "0xc722"}));
 
@@ -1336,6 +1337,76 @@ void TestAutomation::fileTags()
         {"type": "transfer", "file": "${FLASH_TARGET}"}, {"type": "transfer", "file": "0x1234"}]})").object(), flow, nullptr));
     QCOMPARE(describeStep(flow.steps[0], nullptr, nullptr, &files), QString("「${FLASH_TARGET}」"));  // 运行时才知道是哪个文件
     QCOMPARE(describeStep(flow.steps[1], nullptr, nullptr, &files), QString("标签「0x1234」→「主控固件」 · YMODEM"));
+}
+
+void TestAutomation::variableFileBy()
+{
+    // 文件名和标签撞了：只按标签找时，不会被同名文件抢走
+    FileStore files;
+    FileEntry named;
+    named.name = "0x1234";
+    files.add(named);
+    FileEntry tagged;
+    tagged.name = "主控固件";
+    tagged.tags = {"0x1234"};
+    files.add(tagged);
+    QCOMPARE(files.find("0x1234"), 0);                            // 都找：名字优先
+    QCOMPARE(files.find("0x1234", FileStore::Match::Tag), 1);     // 只按标签
+    QCOMPARE(files.find("主控固件", FileStore::Match::Name), 1);
+    QString error;
+    QCOMPARE(files.find("主控固件", FileStore::Match::Tag, &error), -1);
+    QVERIFY(error.contains("标签"));
+
+    // 变量写成 {"value", "fileBy"}：用它的传输步骤(包括 if 分支里的)运行时只按标签找
+    const char *config = R"json({
+      "variables": {"FLASH_TARGET": {"value": "0x1234", "fileBy": "tag"}, "OTHER": "x"},
+      "flows": [{"id": "Boot", "steps": [
+        {"type": "transfer", "file": "${FLASH_TARGET}"},
+        {"type": "transfer", "file": "${OTHER}"},
+        {"type": "transfer", "file": "${ FLASH_TARGET }", "fileBy": "name"},
+        {"type": "if", "condition": {"op": "exists"}, "then": [{"type": "transfer", "file": "${FLASH_TARGET}"}]}]}]
+    })json";
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(QJsonDocument::fromJson(config).object(), nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.variables().value("FLASH_TARGET"), QString("0x1234"));
+    QCOMPARE(store.variableFileBy("FLASH_TARGET"), FileStore::Match::Tag);
+    QCOMPARE(store.variableFileBy("OTHER"), FileStore::Match::Any);
+    const Flow &runtime = store.runtimeFlows().first();
+    QCOMPARE(runtime.steps[0].file, QString("0x1234"));
+    QCOMPARE(runtime.steps[0].fileBy, FileStore::Match::Tag);
+    QCOMPARE(runtime.steps[1].fileBy, FileStore::Match::Any);
+    QCOMPARE(runtime.steps[2].fileBy, FileStore::Match::Name);  // 步骤自己写了就用自己的
+    QCOMPARE(runtime.steps[3].thenSteps[0].fileBy, FileStore::Match::Tag);
+    QCOMPARE(store.flows().first().steps[0].fileBy, FileStore::Match::Any);  // 原样那份不动
+
+    // 保存：设了 fileBy 的写成对象，没设的还是简单写法；读回来一样
+    const QJsonObject saved = store.toJson().value("variables").toObject();
+    QCOMPARE(saved.value("FLASH_TARGET").toObject().value("fileBy").toString(), QString("tag"));
+    QCOMPARE(saved.value("OTHER").toString(), QString("x"));
+    AutomationStore copy;
+    QVERIFY(copy.load(store.toJson(), nullptr, nullptr));
+    QCOMPARE(copy.toJson(), store.toJson());
+
+    // 执行引擎把 fileBy 交给主窗口
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    QList<FileStore::Match> requested;
+    QObject context;
+    QObject::connect(&runner, &FlowRunner::transferRequested, &context,
+                     [&](const QString &, bool, const QJsonObject &, FileStore::Match by) {
+                         requested.append(by);
+                         QTimer::singleShot(0, &context, [&runner] { runner.transferFinished(true, QString()); });
+                     });
+    QCOMPARE(runFlow(runner, "Boot"), FlowRunner::Result::Success);
+    QCOMPARE(requested, (QList<FileStore::Match>{FileStore::Match::Tag, FileStore::Match::Any, FileStore::Match::Name,
+                                                  FileStore::Match::Tag}));
+
+    // 写错了
+    QJsonObject bad = QJsonDocument::fromJson(config).object();
+    bad.insert("variables", QJsonObject{{"FLASH_TARGET", QJsonObject{{"value", "1"}, {"fileBy", "path"}}}, {"OTHER", "x"}});
+    QVERIFY(!store.load(bad, nullptr, &errors));
+    QVERIFY(errors.join('\n').contains("fileBy"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
