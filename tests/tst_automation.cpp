@@ -1165,36 +1165,41 @@ void TestAutomation::profilesImportExport()
     QVERIFY(!errors.isEmpty());
 }
 
-// 格式说明(docs/automation-json-reference.md)里标了 velix 的完整例子都要能读进来：
+// 格式说明里标了 velix 的完整例子都要能读进来(中文版 automation-json-reference.md、给 AI 的 automation-ai-spec.md)：
 // 改了格式忘了改文档，这里会报错
 void TestAutomation::referenceExamplesLoad()
 {
-    QFile file(QStringLiteral(VELIX_DOCS_DIR "/automation-json-reference.md"));
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    // Windows 上 git 取代码时会把换行改成 \r\n，统一回 \n 再找例子(不然一个都找不到)
-    QString text = QString::fromUtf8(file.readAll());
-    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    // {文件名, 至少几个例子}
+    const QList<QPair<QString, int>> docs = {{QStringLiteral("automation-json-reference.md"), 3},
+                                            {QStringLiteral("automation-ai-spec.md"), 1}};
+    for (const auto &[name, minimum] : docs) {
+        QFile file(QStringLiteral(VELIX_DOCS_DIR "/") + name);
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(name));
+        // Windows 上 git 取代码时会把换行改成 \r\n，统一回 \n 再找例子(不然一个都找不到)
+        QString text = QString::fromUtf8(file.readAll());
+        text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
 
-    int examples = 0;
-    qsizetype at = 0;
-    const QString open = QStringLiteral("```json velix\n");
-    while ((at = text.indexOf(open, at)) >= 0) {
-        const qsizetype start = at + open.size();
-        const qsizetype end = text.indexOf(QStringLiteral("\n```"), start);
-        QVERIFY(end > start);
-        QJsonParseError parseError;
-        const QJsonDocument document = QJsonDocument::fromJson(text.mid(start, end - start).toUtf8(), &parseError);
-        QVERIFY2(parseError.error == QJsonParseError::NoError,
-                 qPrintable(QStringLiteral("第 %1 个例子 JSON 写错了：%2").arg(examples + 1).arg(parseError.errorString())));
-        CommandStore commands;
-        AutomationStore store;
-        QStringList errors;
-        QVERIFY2(store.load(document.object(), &commands, &errors),
-                 qPrintable(QStringLiteral("第 %1 个例子读不进来：%2").arg(examples + 1).arg(errors.join(QLatin1Char(' ')))));
-        ++examples;
-        at = end;
+        int examples = 0;
+        qsizetype at = 0;
+        const QString open = QStringLiteral("```json velix\n");
+        while ((at = text.indexOf(open, at)) >= 0) {
+            const qsizetype start = at + open.size();
+            const qsizetype end = text.indexOf(QStringLiteral("\n```"), start);
+            QVERIFY(end > start);
+            QJsonParseError parseError;
+            const QJsonDocument document = QJsonDocument::fromJson(text.mid(start, end - start).toUtf8(), &parseError);
+            QVERIFY2(parseError.error == QJsonParseError::NoError,
+                     qPrintable(QStringLiteral("%1 第 %2 个例子 JSON 写错了：%3").arg(name).arg(examples + 1).arg(parseError.errorString())));
+            CommandStore commands;
+            AutomationStore store;
+            QStringList errors;
+            QVERIFY2(store.load(document.object(), &commands, &errors),
+                     qPrintable(QStringLiteral("%1 第 %2 个例子读不进来：%3").arg(name).arg(examples + 1).arg(errors.join(QLatin1Char(' ')))));
+            ++examples;
+            at = end;
+        }
+        QVERIFY2(examples >= minimum, qPrintable(name));
     }
-    QVERIFY(examples >= 3);
 }
 
 

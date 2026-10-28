@@ -257,11 +257,13 @@ qt_add_resources(appVelixHost "icon"
         assets/icon/source.png
 )
 
-# 流程 JSON 格式参考：「复制给 AI」时连同当前配置一起复制，代码里用 ":/docs/automation-json-reference.md" 读取
+# 流程 JSON 格式说明：中文版给人看(「格式说明」窗口)，英文精简版给 AI(「复制给 AI」时连同当前配置一起复制)。
+# 代码里用 ":/docs/automation-json-reference.md"、":/docs/automation-ai-spec.md" 读取
 qt_add_resources(appVelixHost "docs"
     PREFIX "/"
     FILES
         docs/automation-json-reference.md
+        docs/automation-ai-spec.md
 )
 
 # 应用程序图标(Dock、Finder、任务栏)，由操作系统读取，不走 Qt 的资源系统，
