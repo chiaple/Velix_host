@@ -378,6 +378,11 @@ QPushButton[role="folderHeader"] {
     padding: 4px 2px;
 }
 
+QToolButton[role="folderMore"]::menu-indicator {
+    image: none;
+    width: 0;
+}
+
 QPushButton[role="folderHeader"]:hover {
     color: @text;
 }

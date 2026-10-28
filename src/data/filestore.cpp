@@ -143,7 +143,7 @@ int FileStore::tagOwner(const QString &tag, const QString &exceptId) const
 
 QStringList FileStore::folders() const
 {
-    QStringList named;
+    QStringList named = m_folders;
     bool unfiled = false;
     for (const FileEntry &file : m_files) {
         if (file.folder.isEmpty())
@@ -156,6 +156,58 @@ QStringList FileStore::folders() const
     if (unfiled)
         named.append(QString());
     return named;
+}
+
+bool FileStore::addFolder(const QString &name)
+{
+    const QString n = name.trimmed();
+    if (n.isEmpty() || folders().contains(n))
+        return false;
+    m_folders.append(n);
+    emit changed();
+    return true;
+}
+
+bool FileStore::renameFolder(const QString &from, const QString &to)
+{
+    const QString n = to.trimmed();
+    if (from.isEmpty() || n.isEmpty())
+        return false;
+    if (n == from)
+        return true;
+    if (folders().contains(n))
+        return false;
+    m_folders.removeAll(from);
+    m_folders.append(n);
+    for (FileEntry &file : m_files) {
+        if (file.folder == from)
+            file.folder = n;
+    }
+    emit changed();
+    return true;
+}
+
+void FileStore::removeFolder(const QString &name)
+{
+    if (name.isEmpty())
+        return;
+    m_folders.removeAll(name);
+    for (FileEntry &file : m_files) {
+        if (file.folder == name)
+            file.folder.clear();
+    }
+    emit changed();
+}
+
+void FileStore::moveToFolder(const QString &fileId, const QString &folder)
+{
+    const int index = indexOf(fileId);
+    if (index < 0 || m_files.at(index).folder == folder)
+        return;
+    m_files[index].folder = folder.trimmed();
+    if (!m_files[index].folder.isEmpty() && !m_folders.contains(m_files[index].folder))
+        m_folders.append(m_files[index].folder);
+    emit changed();
 }
 
 bool FileStore::matches(const FileEntry &file, const QString &text)
@@ -208,9 +260,16 @@ void FileStore::remove(int index)
 
 // 每个存成 {"id": "...", "name": "固件", "path": "E:/fw/app.bin", "tags": ["0x1234"], "transfer": {"protocol": "ymodem", ...}}
 // 没有标签就不写 "tags"，以前的布局文件照样能读
+//
+// 文件夹也放在这个数组里(在最前面)：{"type": "folder", "name": "主控 Flash"}。
+// 不另开一项，是因为方案、导出文件里都只带这一个数组，空文件夹也要跟着走
 QJsonArray FileStore::toJson() const
 {
     QJsonArray array;
+    for (const QString &folder : folders()) {
+        if (!folder.isEmpty())
+            array.append(QJsonObject{{"type", "folder"}, {"name", folder}});
+    }
     for (const FileEntry &file : m_files) {
         QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}, {"transfer", file.options.toJson()}};
         if (!file.tags.isEmpty())
@@ -225,8 +284,15 @@ QJsonArray FileStore::toJson() const
 void FileStore::loadJson(const QJsonArray &array)
 {
     m_files.clear();
+    m_folders.clear();
     for (const QJsonValue &value : array) {
         const QJsonObject json = value.toObject();
+        if (json.value("type").toString() == QLatin1String("folder")) {
+            const QString name = json.value("name").toString().trimmed();
+            if (!name.isEmpty() && !m_folders.contains(name))
+                m_folders.append(name);
+            continue;
+        }
         FileEntry file;
         file.id = json.value("id").toString();
         file.name = json.value("name").toString();

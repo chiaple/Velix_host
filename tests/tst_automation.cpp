@@ -1452,7 +1452,30 @@ void TestAutomation::fileFoldersAndSearch()
     FileStore copy;
     copy.loadJson(files.toJson());
     QCOMPARE(copy.at(0).folder, QString("主控 Flash"));
-    QVERIFY(!files.toJson().at(2).toObject().contains("folder"));
+    const QJsonArray saved = files.toJson();
+    QVERIFY(!saved.at(saved.size() - 2).toObject().contains("folder"));  // 「临时」没有文件夹
+
+    // 软件里的文件夹：新建空文件夹、改名(里面的文件跟着改)、删除(文件挪到未分类)
+    QVERIFY(files.addFolder("老化测试"));
+    QVERIFY(!files.addFolder("老化测试"));   // 重名
+    QVERIFY(!files.addFolder("  "));
+    QVERIFY(files.folders().contains("老化测试"));  // 空的也在
+    FileStore withEmpty;
+    withEmpty.loadJson(files.toJson());          // 空文件夹也存得下来
+    QVERIFY(withEmpty.folders().contains("老化测试"));
+    QCOMPARE(withEmpty.count(), 4);              // 文件夹不算文件
+
+    QVERIFY(files.renameFolder("主控 Flash", "主控"));
+    QCOMPARE(files.at(0).folder, QString("主控"));
+    QVERIFY(!files.folders().contains("主控 Flash"));
+    QVERIFY(!files.renameFolder("主控", "EEPROM"));  // 新名字已经有了
+
+    files.moveToFolder(v1, "老化测试");
+    QCOMPARE(files.at(0).folder, QString("老化测试"));
+    files.removeFolder("老化测试");
+    QCOMPARE(files.at(0).folder, QString());     // 文件还在，挪到未分类
+    QCOMPARE(files.count(), 4);
+    QVERIFY(!files.folders().contains("老化测试"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

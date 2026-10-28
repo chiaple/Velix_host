@@ -20,7 +20,8 @@ struct FileEntry
     // 标签，可以有好几个，比如 {"0x1234", "Flash"}。流程按标签找文件，名字就能随便起。
     // 固件按 CRC 打标签，流程变量写 CRC，改一下变量就换了要传的固件
     QStringList tags;
-    // 文件夹：只用来在「文件」标签里分组、在下拉框里分组，流程找文件不看它。空的算「未分类」
+    // 所在的文件夹(软件里的分类，不是电脑上的文件夹)：只用来在「文件」标签和下拉框里分组，
+    // 流程找文件不看它。空的算「未分类」
     QString folder;
     QString path;  // 电脑上的完整路径
     TransferOptions options;  // 默认的传输方式
@@ -59,8 +60,17 @@ public:
     // 哪个文件带着这个标签(不看编号是 exceptId 的那个，编辑文件时排除它自己)。没有返回 -1。
     // 打标签时用：同一个标签只能打在一个文件上，不然流程不知道传哪个
     int tagOwner(const QString &tag, const QString &exceptId = QString()) const;
-    // 所有文件夹，按名字排序；有没分类的文件时最后是一个空字符串(界面上显示「未分类」)
+    // 所有文件夹(包括还没放文件的空文件夹)，按名字排序；有没分类的文件时最后是一个空字符串(界面上显示「未分类」)
     QStringList folders() const;
+    // 文件夹是软件里的分类，不会在电脑上建文件夹。
+    // 新建：名字是空的或者已经有了返回 false
+    bool addFolder(const QString &name);
+    // 改名：里面的文件跟着改；新名字已经有了返回 false
+    bool renameFolder(const QString &from, const QString &to);
+    // 删除文件夹：里面的文件不删，挪到「未分类」
+    void removeFolder(const QString &name);
+    // 把文件挪到另一个文件夹(空字符串是未分类)
+    void moveToFolder(const QString &fileId, const QString &folder);
 
     // 搜索：名字、标签、文件夹、电脑上的文件名里有没有 text(不分大小写)。text 是空的算匹配
     static bool matches(const FileEntry &file, const QString &text);
@@ -80,4 +90,5 @@ signals:
 
 private:
     QList<FileEntry> m_files;
+    QStringList m_folders;  // 新建过的文件夹(空的也留着)；文件里写的文件夹不在这里也照样算
 };

@@ -13,6 +13,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QInputDialog>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
@@ -65,7 +67,13 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
 
     auto *addButton = new QPushButton(tr("＋ 添加文件"), this);
     addButton->setToolTip(tr("固件、配置文件……添加后命令行和流程都能选"));
-    connect(addButton, &QPushButton::clicked, this, &FilePanel::addFile);
+    connect(addButton, &QPushButton::clicked, this, [this] { addFile(); });
+    auto *folderButton = new QPushButton(tr("＋ 文件夹"), this);
+    folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
+    connect(folderButton, &QPushButton::clicked, this, &FilePanel::newFolder);
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(addButton, 1);
+    buttons->addWidget(folderButton);
 
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
@@ -87,7 +95,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addWidget(addButton);
+    layout->addLayout(buttons);
     layout->addWidget(m_search);
     layout->addWidget(m_noMatch);
     layout->addWidget(m_hint, 1);
@@ -126,20 +134,27 @@ void FilePanel::rebuild()
             if (m_store->at(i).folder == folder && FileStore::matches(m_store->at(i), query))
                 members.append(i);
         }
-        if (members.isEmpty())
+        if (members.isEmpty() && searching)
             continue;  // 搜索时整组都对不上，组标题也不显示
         shown += int(members.size());
         if (grouped)
             m_rows->insertWidget(position++, createFolderHeader(folder, int(members.size())));
         if (grouped && !searching && m_collapsed.contains(folder))
             continue;  // 折叠了：只显示标题
+        if (members.isEmpty()) {  // 新建的空文件夹：提示怎么往里放文件
+            auto *empty = new QLabel(tr("空文件夹。点右边的 ⋯ →「在这里添加文件」，\n或者在文件的 ⚙ 里把「文件夹」改成它"));
+            empty->setProperty("role", "commandContent");
+            empty->setWordWrap(true);
+            empty->setContentsMargins(14, 0, 0, 4);
+            m_rows->insertWidget(position++, empty);
+        }
         for (int i : std::as_const(members))
             m_rows->insertWidget(position++, createRow(i));
     }
     m_noMatch->setText(tr("没有对得上「%1」的文件").arg(query.trimmed()));
     m_noMatch->setVisible(searching && shown == 0);
 
-    const bool empty = m_store->count() == 0;
+    const bool empty = m_store->count() == 0 && folders.isEmpty();
     m_search->setVisible(!empty);
     m_hint->setVisible(empty);
     m_scroll->setVisible(!empty);
@@ -169,7 +184,29 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
         QSettings().setValue("files/collapsedFolders", QStringList(m_collapsed.cbegin(), m_collapsed.cend()));
         rebuild();
     });
-    return header;
+
+    // 右边的 ⋯：在这里添加文件、改名、删除(「未分类」只能添加文件)
+    auto *more = new QToolButton;
+    more->setText(QStringLiteral("⋯"));
+    more->setToolTip(tr("文件夹操作"));
+    more->setPopupMode(QToolButton::InstantPopup);  // 一点就弹出菜单
+    auto *menu = new QMenu(more);
+    connect(menu->addAction(tr("在这里添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
+    if (!folder.isEmpty()) {
+        connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
+        menu->addSeparator();
+        connect(menu->addAction(tr("删除文件夹…")), &QAction::triggered, this, [this, folder] { removeFolder(folder); });
+    }
+    more->setMenu(menu);
+    more->setProperty("role", "folderMore");  // 样式表里去掉右下角的小三角
+
+    auto *bar = new QWidget;
+    auto *barLayout = new QHBoxLayout(bar);
+    barLayout->setContentsMargins(0, 0, 0, 0);
+    barLayout->setSpacing(0);
+    barLayout->addWidget(header, 1);
+    barLayout->addWidget(more);
+    return bar;
 }
 
 QWidget *FilePanel::createRow(int index)
@@ -237,7 +274,7 @@ QWidget *FilePanel::createRow(int index)
     return row;
 }
 
-void FilePanel::addFile()
+void FilePanel::addFile(const QString &folder)
 {
     // 记住上次从哪个文件夹选的，下次直接打开那里
     QSettings settings;
@@ -246,13 +283,52 @@ void FilePanel::addFile()
     if (path.isEmpty())
         return;
     settings.setValue("files/lastDir", QFileInfo(path).absolutePath());
-    edit(QString(), path);
+    edit(QString(), path, folder);
 }
 
-void FilePanel::edit(const QString &id, const QString &newPath)
+void FilePanel::newFolder()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("新建文件夹"),
+                                               tr("文件夹名字(只是文件区里的分类，不会在电脑上建文件夹)："),
+                                               QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    if (!m_store->addFolder(name))
+        QMessageBox::warning(this, tr("没有新建"), tr("已经有文件夹「%1」了").arg(name));
+}
+
+void FilePanel::renameFolder(const QString &folder)
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名字："), QLineEdit::Normal, folder, &ok).trimmed();
+    if (!ok || name.isEmpty() || name == folder)
+        return;
+    if (!m_store->renameFolder(folder, name)) {
+        QMessageBox::warning(this, tr("没有改名"), tr("已经有文件夹「%1」了").arg(name));
+        return;
+    }
+    if (m_collapsed.remove(folder))  // 折叠状态跟着新名字走
+        m_collapsed.insert(name);
+}
+
+void FilePanel::removeFolder(const QString &folder)
+{
+    int count = 0;
+    for (int i = 0; i < m_store->count(); ++i)
+        count += m_store->at(i).folder == folder ? 1 : 0;
+    const QString question = count == 0 ? tr("删除文件夹「%1」？").arg(folder)
+                                        : tr("删除文件夹「%1」？\n里面的 %2 个文件不会删，挪到「未分类」").arg(folder).arg(count);
+    if (QMessageBox::question(this, tr("删除文件夹"), question) == QMessageBox::Yes)
+        m_store->removeFolder(folder);
+}
+
+void FilePanel::edit(const QString &id, const QString &newPath, const QString &newFolder)
 {
     const int index = m_store->indexOf(id);
     FileEntry entry = index >= 0 ? m_store->at(index) : FileEntry();
+    if (index < 0)
+        entry.folder = newFolder;
     if (!newPath.isEmpty()) {
         entry.path = newPath;
         entry.name = QFileInfo(newPath).completeBaseName();  // 默认用文件名(不带扩展名)当名字
