@@ -395,6 +395,8 @@ QWidget *FlowPanel::createFlowRow(int index)
 
     auto *name = new QLabel(flow.name, row);
     name->setProperty("role", "commandName");
+    name->setWordWrap(true);  // 名字长就折行，不把侧边栏撑宽
+    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *detail = new QLabel(tr("%1 · %2 步").arg(flow.id).arg(flow.steps.size()), row);
     detail->setProperty("role", "commandContent");
     detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -509,6 +511,9 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     kind->addItem(tr("文件 · 按标签"), int(FileStore::Match::Tag));
     kind->addItem(tr("文件 · 按文件名"), int(FileStore::Match::Name));
     kind->setCurrentIndex(qMax(0, kind->findData(int(fileBy))));
+    // 宽度按「最少显示几个字」算，不按最长的选项撑开：侧边栏窄时能缩
+    kind->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    kind->setMinimumContentsLength(4);
     kind->setToolTip(tr("文本 —— 普通变量，值是一段文字\n"
                         "文件 · 按标签 —— 值从文件区的标签里选，「传输文件」用它时只按标签找文件\n"
                         "文件 · 按文件名 —— 值从文件区的文件名里选，「传输文件」用它时只按文件名找"));
@@ -533,6 +538,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         box->setCurrentText(value);
         box->setToolTip(tr("从下拉框里选，也可以打几个字搜索(标签、文件名、文件夹都行)"));
         box->setMinimumContentsLength(6);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         // 选中的是「0x1234    主控固件」这样的显示文字，换回真正的值「0x1234」
         currentValue = [box, values] { return values->value(box->currentText(), box->currentText()); };
         // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，几个信号都来也只换一次配置
@@ -572,12 +578,19 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     grid->setContentsMargins(10, 8, 6, 8);
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(2);
+    // 分两排：侧边栏窄，变量名 + 类型 + 值 + ✕ 排一行会比侧边栏还宽，把整个列表撑出去(右边被裁掉)
+    //   FLASH_TARGET                 ✕
+    //   [文件 · 按标签 ▾] [0x1234     ▾]
+    //   说明
+    auto *values = new QHBoxLayout;
+    values->setSpacing(6);
+    values->addWidget(kind, 1);  // 两个平分第二排的宽度
+    values->addWidget(valueWidget, 1);
     grid->addWidget(label, 0, 0);
-    grid->addWidget(kind, 0, 1);
-    grid->addWidget(valueWidget, 0, 2);
-    grid->setColumnStretch(2, 1);
-    grid->addWidget(remove, 0, 3);
-    grid->addWidget(usage, 1, 0, 1, 4);
+    grid->setColumnStretch(0, 1);
+    grid->addWidget(remove, 0, 1);
+    grid->addLayout(values, 1, 0, 1, 2);
+    grid->addWidget(usage, 2, 0, 1, 2);
     return row;
 }
 

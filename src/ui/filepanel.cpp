@@ -293,6 +293,9 @@ QWidget *FilePanel::createRow(int index)
 
     auto *name = new QLabel(entry.name, row);
     name->setProperty("role", "commandName");
+    // 名字长就折行，不按整个名字的宽度撑开(侧边栏窄，撑开了右边的按钮会被挤出去)
+    name->setWordWrap(true);
+    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *tag = new QLabel(TransferOptions::protocolName(entry.options.protocol).toUpper(), row);
     tag->setProperty("role", "commandTag");
     tag->setToolTip(entry.options.describe());
@@ -326,7 +329,7 @@ QWidget *FilePanel::createRow(int index)
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
     grid->addWidget(tag, 0, 1, Qt::AlignVCenter);
-    grid->setColumnStretch(2, 1);
+    grid->setColumnStretch(0, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
     grid->addWidget(send, 0, 3);
     grid->addWidget(editButton, 0, 4);
     grid->addWidget(removeButton, 0, 5);
