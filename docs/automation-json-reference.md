@@ -1,7 +1,8 @@
 # 自动化流程 JSON 格式参考
 
 这份文档写给人看。要让 AI 写配置，点「格式说明」窗口里的「复制给 AI」：复制的是另一份英文精简版
-([automation-ai-spec.md](automation-ai-spec.md)，AI 读起来更省)，连同当前配置和填需求的地方。
+([automation-ai-spec.md](automation-ai-spec.md)，加上字段的精确定义 [automation.schema.json](automation.schema.json))，
+连同当前配置、文件区清单和填需求的地方。AI 写的配置贴回「编辑 JSON」有错时，点「复制错误给 AI」让它改。
 生成好的 JSON 有两种用法：
 
 - 「流程」标签底部「编辑 JSON」，整份粘贴进去，有错会红字提示是哪一行、哪个字段

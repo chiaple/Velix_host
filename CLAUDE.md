@@ -41,8 +41,9 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
      (2026-10 文件夹拖动崩溃就是这样漏掉的：放下时列表重建删掉了被拖的控件，`exec()` 返回后还在用它)
 4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
 5. 改了自动化配置格式(字段、取值、默认值、执行规则)，两份说明都要改：
-   `docs/automation-json-reference.md`(中文，给人看)和 `docs/automation-ai-spec.md`(英文精简，「复制给 AI」用，
-   保持 `字段: 类型 = 默认值 — 说明` 的写法，不写给人看的解释)
+   `docs/automation-json-reference.md`(中文，给人看)、`docs/automation.schema.json`(字段、类型、取值的精确定义)
+   和 `docs/automation-ai-spec.md`(英文，只写 Schema 表达不了的执行规则，不写给人看的解释)。
+   tst_automation 的 schemaMatchesEngine 会核对 Schema 跟引擎一致、文档例子都符合 Schema
 
 ## Windows 上容易踩的坑
 

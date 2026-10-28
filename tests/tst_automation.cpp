@@ -1,6 +1,7 @@
 // 自动化流程引擎(src/automation/)的单元测试。
 // 运行：构建后执行 ctest，或者直接运行 tst_automation 这个程序
 #include <QFile>
+#include <QRegularExpression>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -8,6 +9,9 @@
 #include <QSignalSpy>
 #include <QTest>
 #include <QTimer>
+
+#include <algorithm>
+#include <cmath>
 
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
@@ -27,6 +31,127 @@ using namespace Automation;
 namespace {
 
 // 用 JSON 写提取规则，跟用户在配置文件里写的一样
+// 极简的 JSON Schema 校验：只支持 docs/automation.schema.json 用到的那几样
+// ($ref、anyOf、type、enum、const、required、properties、additionalProperties、propertyNames、items、
+//  minLength、minimum、exclusiveMinimum)。用来保证文档里的 Schema 跟引擎一致
+void checkSchema(const QJsonValue &value, const QJsonObject &schema, const QJsonObject &root, const QString &path,
+                 QStringList *errors)
+{
+    if (schema.contains("$ref")) {
+        const QString ref = schema.value("$ref").toString();  // 只有 "#/$defs/名字" 这种
+        checkSchema(value, root.value("$defs").toObject().value(ref.section('/', -1)).toObject(), root, path, errors);
+        return;
+    }
+    if (schema.contains("anyOf")) {
+        bool any = false;
+        QStringList firstErrors;
+        for (const QJsonValue &branch : schema.value("anyOf").toArray()) {
+            QStringList branchErrors;
+            checkSchema(value, branch.toObject(), root, path, &branchErrors);
+            if (branchErrors.isEmpty()) {
+                any = true;
+                break;
+            }
+            if (firstErrors.isEmpty() || branchErrors.size() < firstErrors.size())
+                firstErrors = branchErrors;
+        }
+        if (!any)
+            errors->append(QStringLiteral("%1: no anyOf branch matches (closest: %2)").arg(path, firstErrors.join("; ")));
+    }
+    if (schema.contains("type")) {
+        const QJsonValue type = schema.value("type");
+        const QStringList types = type.isArray() ? QVariant(type.toArray().toVariantList()).toStringList()
+                                                 : QStringList{type.toString()};
+        auto is = [&](const QString &t) {
+            if (t == "object") return value.isObject();
+            if (t == "array") return value.isArray();
+            if (t == "string") return value.isString();
+            if (t == "boolean") return value.isBool();
+            if (t == "number") return value.isDouble();
+            if (t == "integer") return value.isDouble() && value.toDouble() == std::floor(value.toDouble());
+            return false;
+        };
+        if (std::none_of(types.cbegin(), types.cend(), is)) {
+            errors->append(QStringLiteral("%1: expected %2").arg(path, types.join('|')));
+            return;
+        }
+    }
+    if (schema.contains("const") && value != schema.value("const"))
+        errors->append(QStringLiteral("%1: must be %2").arg(path, schema.value("const").toString()));
+    if (schema.contains("enum") && !schema.value("enum").toArray().contains(value))
+        errors->append(QStringLiteral("%1: %2 not in enum").arg(path, value.toVariant().toString()));
+    if (value.isString() && schema.contains("minLength") && value.toString().size() < schema.value("minLength").toInt())
+        errors->append(QStringLiteral("%1: too short").arg(path));
+    if (value.isDouble()) {
+        if (schema.contains("minimum") && value.toDouble() < schema.value("minimum").toDouble())
+            errors->append(QStringLiteral("%1: below minimum").arg(path));
+        if (schema.contains("exclusiveMinimum") && value.toDouble() <= schema.value("exclusiveMinimum").toDouble())
+            errors->append(QStringLiteral("%1: not above exclusiveMinimum").arg(path));
+    }
+    if (value.isObject()) {
+        const QJsonObject object = value.toObject();
+        for (const QJsonValue &key : schema.value("required").toArray()) {
+            if (!object.contains(key.toString()))
+                errors->append(QStringLiteral("%1: missing %2").arg(path, key.toString()));
+        }
+        const QJsonObject properties = schema.value("properties").toObject();
+        const QJsonValue additional = schema.value("additionalProperties");
+        const QRegularExpression namePattern(schema.value("propertyNames").toObject().value("pattern").toString());
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            const QString childPath = path + '.' + it.key();
+            if (schema.contains("propertyNames") && !namePattern.match(it.key()).hasMatch())
+                errors->append(QStringLiteral("%1: bad property name").arg(childPath));
+            if (properties.contains(it.key()))
+                checkSchema(it.value(), properties.value(it.key()).toObject(), root, childPath, errors);
+            else if (additional.isBool() && !additional.toBool())
+                errors->append(QStringLiteral("%1: unknown field").arg(childPath));
+            else if (additional.isObject())
+                checkSchema(it.value(), additional.toObject(), root, childPath, errors);
+        }
+    }
+    if (value.isArray() && schema.contains("items")) {
+        const QJsonArray array = value.toArray();
+        for (qsizetype i = 0; i < array.size(); ++i)
+            checkSchema(array.at(i), schema.value("items").toObject(), root, QStringLiteral("%1[%2]").arg(path).arg(i), errors);
+    }
+}
+
+QJsonObject loadSchema()
+{
+    QFile file(QStringLiteral(VELIX_DOCS_DIR "/automation.schema.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+QStringList schemaErrors(const QJsonObject &config)
+{
+    const QJsonObject schema = loadSchema();
+    QStringList errors;
+    checkSchema(config, schema, schema, QStringLiteral("$"), &errors);
+    return errors;
+}
+
+// 文档里标了 velix 的完整例子
+QList<QJsonObject> docExamples(const QString &name)
+{
+    QFile file(QStringLiteral(VELIX_DOCS_DIR "/") + name);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    QString text = QString::fromUtf8(file.readAll());
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    QList<QJsonObject> examples;
+    qsizetype at = 0;
+    const QString open = QStringLiteral("```json velix\n");
+    while ((at = text.indexOf(open, at)) >= 0) {
+        const qsizetype start = at + open.size();
+        const qsizetype end = text.indexOf(QStringLiteral("\n```"), start);
+        examples.append(QJsonDocument::fromJson(text.mid(start, end - start).toUtf8()).object());
+        at = end;
+    }
+    return examples;
+}
+
 Extract makeExtract(const char *json)
 {
     Extract rule;
@@ -180,6 +305,7 @@ private slots:
     void variableFileBy();
     void fileFoldersAndSearch();
     void nestedFolders();
+    void schemaMatchesEngine();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1546,6 +1672,73 @@ void TestAutomation::nestedFolders()
     FileStore copy;
     copy.loadJson(files.toJson());
     QCOMPARE(copy.folders(), files.folders());
+}
+
+// docs/automation.schema.json(给 AI 的字段说明)要跟引擎一致：
+//   1. 文档里的例子、内置示例、以及它们读进来再存出去的样子，都符合 Schema(Schema 不比引擎严)
+//   2. Schema 里列出的步骤类型、运算符、取值方式、传输协议，引擎都认；步骤类型一个不少(Schema 不漏)
+//   3. 校验器自己也真的会报错(防止它什么都放过)
+void TestAutomation::schemaMatchesEngine()
+{
+    const QJsonObject schema = loadSchema();
+    QVERIFY(!schema.isEmpty());
+
+    QList<QJsonObject> configs = docExamples("automation-json-reference.md") + docExamples("automation-ai-spec.md");
+    configs.append(AutomationStore::example());
+    QVERIFY(configs.size() >= 5);
+    for (const QJsonObject &config : std::as_const(configs)) {
+        QStringList errors = schemaErrors(config);
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+        AutomationStore store;
+        QVERIFY(store.load(config, nullptr, nullptr));
+        errors = schemaErrors(store.toJson());  // 程序自己存出来的也要符合
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+    }
+
+    // 步骤类型：Schema 里的 = 引擎里的
+    const QJsonObject defs = schema.value("$defs").toObject();
+    QStringList schemaTypes;
+    for (const QJsonValue &ref : defs.value("step").toObject().value("anyOf").toArray()) {
+        const QString def = ref.toObject().value("$ref").toString().section('/', -1);
+        schemaTypes.append(defs.value(def).toObject().value("properties").toObject().value("type").toObject().value("const").toString());
+    }
+    QStringList engineTypes;
+    for (int t = int(Step::Type::Send); t <= int(Step::Type::Transfer); ++t)
+        engineTypes.append(stepTypeName(Step::Type(t)));
+    schemaTypes.sort();
+    engineTypes.sort();
+    QCOMPARE(schemaTypes, engineTypes);
+
+    // 运算符、取值方式、传输协议：Schema 里的引擎都认
+    const QJsonObject conditionProps = defs.value("condition").toObject().value("properties").toObject();
+    for (const QJsonValue &op : conditionProps.value("op").toObject().value("enum").toArray()) {
+        Condition c;
+        QString error;
+        QVERIFY2(Condition::fromJson(QJsonObject{{"op", op}, {"expected", "1"}}, c, &error), qPrintable(op.toString() + error));
+    }
+    const QHash<QString, QJsonObject> extractSamples = {
+        {"whole_line", {}}, {"after_keyword", {{"keyword", "K"}}}, {"split", {{"delimiter", ","}}},
+        {"fixed", {}}, {"regex", {{"pattern", "a"}}}, {"json", {{"path", "a"}}}};
+    const QJsonObject extractProps = defs.value("extract").toObject().value("properties").toObject();
+    for (const QJsonValue &mode : extractProps.value("mode").toObject().value("enum").toArray()) {
+        QVERIFY2(extractSamples.contains(mode.toString()), qPrintable(mode.toString()));
+        QJsonObject json = extractSamples.value(mode.toString());
+        json.insert("mode", mode);
+        Extract e;
+        QString error;
+        QVERIFY2(Extract::fromJson(json, e, &error), qPrintable(mode.toString() + error));
+    }
+    const QJsonObject transferProps = defs.value("transferOptions").toObject().value("properties").toObject();
+    for (const QJsonValue &protocol : transferProps.value("protocol").toObject().value("enum").toArray()) {
+        TransferOptions options;
+        QVERIFY2(TransferOptions::fromJson(QJsonObject{{"protocol", protocol}}, options, nullptr), qPrintable(protocol.toString()));
+    }
+
+    // 校验器会报错：多写的字段、不认识的运算符、wait 什么都没写
+    const QJsonObject bad = QJsonDocument::fromJson(R"({"flows": [{"id": "A", "bogus": 1, "steps": [
+        {"type": "wait"}, {"type": "if", "condition": {"op": "~="}}]}]})").object();
+    const QString errors = schemaErrors(bad).join('\n');
+    QVERIFY2(errors.contains("bogus") && errors.contains("steps[0]") && errors.contains("steps[1]"), qPrintable(errors));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

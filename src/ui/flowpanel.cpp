@@ -94,10 +94,14 @@ QString referenceText()
     return docText(QStringLiteral("automation-json-reference.md"));
 }
 
-// 给 AI 的版本：英文、只有字段和规则，AI 读起来更省、更不容易理解偏(复制给 AI、空方案的「编辑 JSON」用)
+// 给 AI 的版本：英文的执行规则 + JSON Schema(字段、类型、取值的精确定义，没有歧义)。
+// Schema 压成一行再给：去掉缩进空格，AI 照样读，省一半长度。复制给 AI、空方案的「编辑 JSON」用
 QString aiSpecText()
 {
-    return docText(QStringLiteral("automation-ai-spec.md"));
+    const QJsonDocument schema = QJsonDocument::fromJson(docText(QStringLiteral("automation.schema.json")).toUtf8());
+    return docText(QStringLiteral("automation-ai-spec.md"))
+           + QStringLiteral("\n## JSON Schema (draft 2020-12)\n\n```json\n%1\n```\n")
+                 .arg(QString::fromUtf8(schema.toJson(QJsonDocument::Compact)));
 }
 
 // 格式说明每行前面加 // 变成注释。
@@ -712,6 +716,22 @@ void FlowPanel::editJson()
     buttons->addButton(referenceButton, QDialogButtonBox::ResetRole);  // ResetRole 的按钮排在左边
     connect(referenceButton, &QPushButton::clicked, &dialog, [this, &dialog] { showReference(&dialog); });
 
+    // 有错时出现「复制错误给 AI」：AI 写的配置读不进来，把错误和这份配置一起复制，贴回给 AI 让它改。
+    // 程序的检查比任何说明都准，一般来回一两次就对了
+    auto *fixButton = new QPushButton(tr("复制错误给 AI"), &dialog);
+    fixButton->setToolTip(tr("把下面的错误和编辑框里的配置一起复制，粘贴给 AI 让它改好再贴回来"));
+    buttons->addButton(fixButton, QDialogButtonBox::ResetRole);
+    QStringList currentErrors;
+    connect(fixButton, &QPushButton::clicked, &dialog, [&, fixButton] {
+        QGuiApplication::clipboard()->setText(
+            QStringLiteral("Velix rejected this automation config. Fix ALL errors below and output the complete corrected "
+                           "JSON only (no explanation). Error messages are in Chinese; they name the flow / step / field.\n\n"
+                           "## Errors\n\n- %1\n\n## Config\n\n```json\n%2\n```\n")
+                .arg(currentErrors.join(QStringLiteral("\n- ")), stripCommentLines(editor->toPlainText()).trimmed()));
+        fixButton->setText(tr("已复制 ✓"));
+        QTimer::singleShot(2000, fixButton, [fixButton] { fixButton->setText(QObject::tr("复制错误给 AI")); });
+    });
+
     QJsonObject parsed;
     auto check = [&] {
         QJsonParseError parseError;
@@ -743,6 +763,8 @@ void FlowPanel::editJson()
         }
         message->setText(lines.join('\n'));
         message->setProperty("error", !errors.isEmpty());
+        currentErrors = errors;
+        fixButton->setVisible(!errors.isEmpty());
         Theme::repolish(message);
         buttons->button(QDialogButtonBox::Save)->setEnabled(errors.isEmpty());
     };

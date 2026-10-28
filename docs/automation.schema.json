@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Velix automation config",
+  "description": "Field reference for docs/automation-ai-spec.md. Kept in sync with src/automation by tests/tst_automation.cpp (schemaMatchesEngine).",
+  "type": "object",
+  "required": ["flows"],
+  "additionalProperties": false,
+  "properties": {
+    "manualSend": {"enum": ["ask", "allow"], "default": "ask", "description": "user's manual sends while a flow runs: confirm first / send directly"},
+    "variables": {
+      "type": "object",
+      "description": "Any string in flows/rules may contain ${NAME}; replaced before running",
+      "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+      "additionalProperties": {
+        "anyOf": [
+          {"type": "string"},
+          {"type": "number"},
+          {
+            "type": "object",
+            "required": ["value"],
+            "additionalProperties": false,
+            "properties": {
+              "value": {"type": ["string", "number"]},
+              "fileBy": {"enum": ["tag", "name"], "description": "transfer steps whose file is exactly \"${NAME}\" look up files only by tag / only by name"}
+            }
+          }
+        ]
+      }
+    },
+    "flows": {"type": "array", "items": {"$ref": "#/$defs/flow"}},
+    "rules": {"type": "array", "items": {"$ref": "#/$defs/rule"}}
+  },
+  "$defs": {
+    "flow": {
+      "type": "object",
+      "required": ["id", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1, "description": "ASCII; referenced by rule.startFlow and call.flow"},
+        "name": {"type": "string"},
+        "steps": {"$ref": "#/$defs/steps"}
+      }
+    },
+    "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+    "step": {
+      "anyOf": [
+        {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
+        {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"}
+      ]
+    },
+    "send": {
+      "type": "object",
+      "required": ["type"],
+      "anyOf": [{"required": ["data"]}, {"required": ["command"]}],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "send"},
+        "id": {"type": "string", "description": "label shown in logs"},
+        "data": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1, "description": "id of an entry in the user's command list; keep existing ones, never invent (use data)"},
+        "format": {"enum": ["text", "hex"], "default": "text", "description": "hex: \"AA 55 01\" or \"0xAA,0x55\", sent raw without line ending"},
+        "lineEnding": {"type": "string", "default": "\r\n", "description": "single-letter menu keys usually need \"\""}
+      }
+    },
+    "wait": {
+      "type": "object",
+      "required": ["type"],
+      "anyOf": [{"required": ["match"]}, {"required": ["condition"]}],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "wait"},
+        "id": {"type": "string"},
+        "match": {"type": "string", "minLength": 1, "description": "shorthand: whole line contains this (case-sensitive); use instead of extract+condition"},
+        "extract": {"$ref": "#/$defs/extract"},
+        "condition": {"$ref": "#/$defs/condition"},
+        "timeoutMs": {"type": "integer", "exclusiveMinimum": 0, "default": 1000},
+        "retries": {"type": "integer", "minimum": 0, "default": 0},
+        "resend": {"type": "boolean", "default": false, "description": "resend the last send before each retry"},
+        "onTimeout": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "delay": {
+      "type": "object",
+      "required": ["type", "ms"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "delay"},
+        "id": {"type": "string"},
+        "ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "if": {
+      "type": "object",
+      "required": ["type", "condition"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "if"},
+        "id": {"type": "string"},
+        "extract": {"$ref": "#/$defs/extract"},
+        "condition": {"$ref": "#/$defs/condition"},
+        "then": {"$ref": "#/$defs/steps"},
+        "else": {"$ref": "#/$defs/steps"}
+      }
+    },
+    "log": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "log"},
+        "id": {"type": "string"},
+        "message": {"type": "string"}
+      }
+    },
+    "return": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "return"},
+        "id": {"type": "string"},
+        "result": {"enum": ["success", "fail"], "default": "success"},
+        "message": {"type": "string"}
+      }
+    },
+    "call": {
+      "type": "object",
+      "required": ["type", "flow"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "call"},
+        "id": {"type": "string"},
+        "flow": {"type": "string", "minLength": 1, "description": "flow id; no cycles; depth <= 16"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "transfer": {
+      "type": "object",
+      "required": ["type", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "transfer"},
+        "id": {"type": "string"},
+        "file": {"type": "string", "minLength": 1, "description": "name or tag of a file in the user's file area, or ${VARIABLE}"},
+        "fileBy": {"enum": ["name", "tag"], "description": "omitted: name then tag (or the variable's fileBy)"},
+        "transfer": {"$ref": "#/$defs/transferOptions"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "transferOptions": {
+      "type": "object",
+      "description": "omitted: use the file's own setting",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {"enum": ["ymodem", "xmodem", "xmodem1k", "raw"], "default": "ymodem"},
+        "handshakeTimeoutMs": {"type": "integer", "minimum": 1, "default": 30000},
+        "chunkSize": {"type": "integer", "minimum": 1, "default": 256, "description": "raw only"},
+        "intervalMs": {"type": "integer", "minimum": 0, "default": 10, "description": "raw only"}
+      }
+    },
+    "extract": {
+      "type": "object",
+      "description": "default {\"mode\":\"whole_line\"}",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"enum": ["whole_line", "after_keyword", "split", "fixed", "regex", "json"], "default": "whole_line"},
+        "keyword": {"type": "string", "description": "after_keyword"},
+        "position": {"type": "integer", "minimum": 0, "description": "after_keyword: 1-based right after keyword; spaces and ':' count; 0/omitted = legacy auto-skip"},
+        "length": {"type": "integer", "minimum": -1, "default": -1, "description": "after_keyword / fixed; -1 = to end of line"},
+        "delimiter": {"type": "string", "description": "split (required); after_keyword legacy skip chars"},
+        "index": {"type": "integer", "description": "split: 0-based, negative from end"},
+        "offset": {"type": "integer", "minimum": 0, "description": "fixed: 0-based from line start"},
+        "pattern": {"type": "string", "description": "regex: group 1 if present, else whole match"},
+        "path": {"type": "string", "description": "json: e.g. \"inv.crc\", \"list.0\""},
+        "caseSensitive": {"type": "boolean", "default": true}
+      }
+    },
+    "condition": {
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"enum": ["==", "!=", "contains", "not_contains", ">", "<", ">=", "<=", "exists", "not_exists", "regex"]},
+        "expected": {"type": ["string", "number"], "description": "required except exists/not_exists"},
+        "compare": {"enum": ["number", "text"], "description": "default: number for > < >= <=, text otherwise; use number for hex CRCs"},
+        "caseSensitive": {"type": "boolean", "default": true}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "condition", "startFlow"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "enabled": {"type": "boolean", "default": true},
+        "extract": {"$ref": "#/$defs/extract"},
+        "condition": {"$ref": "#/$defs/condition"},
+        "trigger": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {"enum": ["every", "once", "count", "consecutive"], "default": "every", "description": "once = every + once:true"},
+            "n": {"type": "integer", "minimum": 1, "default": 1, "description": "count / consecutive"},
+            "once": {"type": "boolean", "default": false, "description": "fire once until reconnect"},
+            "delayMs": {"type": "integer", "minimum": 0, "default": 0, "description": "wait before starting the flow"}
+          }
+        },
+        "startFlow": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
