@@ -72,7 +72,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## 待办和记录
 
-- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)，#4 串口之外的连接方式和协议，#5 控件插件 SDK(已定用 C++ 插件，QPluginLoader 加载)
+- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)，#4 串口之外的连接方式和协议，#5 插件 SDK(已定用 C++ 插件、QPluginLoader 加载；控件、协议、信号处理三种)，#6 用户自定义协议(表单 + JavaScript)，#7 function 模块：用户写 JavaScript 处理信号(QJSEngine)。普通用户自定义用 JavaScript(#6、#7)，开发者做固定功能用 C++ 插件(#5)
 - 做完 Issue 里的一项就勾一项；关 Issue 要等用户确认，不要在提交信息里写 `fixes` / `closes`
 - 提交跟某个 Issue 有关，提交信息第一行末尾写 `#编号`
 - 发到 Issue 的留言结尾带 Claude Code 署名
