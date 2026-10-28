@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 #include <QUuid>
 
+#include <algorithm>
 #include <array>
 
 QString FileEntry::fileName() const
@@ -131,6 +132,42 @@ QStringList FileStore::allTags() const
     return tags;
 }
 
+int FileStore::tagOwner(const QString &tag, const QString &exceptId) const
+{
+    for (int i = 0; i < count(); ++i) {
+        if (m_files.at(i).id != exceptId && m_files.at(i).tags.contains(tag))
+            return i;
+    }
+    return -1;
+}
+
+QStringList FileStore::folders() const
+{
+    QStringList named;
+    bool unfiled = false;
+    for (const FileEntry &file : m_files) {
+        if (file.folder.isEmpty())
+            unfiled = true;
+        else if (!named.contains(file.folder))
+            named.append(file.folder);
+    }
+    // localeAwareCompare：按系统语言的习惯排序(中文按拼音)，跟访达 / 资源管理器里看到的顺序一样
+    std::sort(named.begin(), named.end(), [](const QString &a, const QString &b) { return QString::localeAwareCompare(a, b) < 0; });
+    if (unfiled)
+        named.append(QString());
+    return named;
+}
+
+bool FileStore::matches(const FileEntry &file, const QString &text)
+{
+    const QString t = text.trimmed();
+    if (t.isEmpty())
+        return true;
+    const auto has = [&](const QString &s) { return s.contains(t, Qt::CaseInsensitive); };
+    return has(file.name) || has(file.folder) || has(file.fileName())
+           || std::any_of(file.tags.cbegin(), file.tags.cend(), has);
+}
+
 QStringList FileStore::parseTags(const QString &text)
 {
     static const QRegularExpression separators(QStringLiteral("[,，\\s]+"));
@@ -178,6 +215,8 @@ QJsonArray FileStore::toJson() const
         QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}, {"transfer", file.options.toJson()}};
         if (!file.tags.isEmpty())
             json.insert("tags", QJsonArray::fromStringList(file.tags));
+        if (!file.folder.isEmpty())
+            json.insert("folder", file.folder);
         array.append(json);
     }
     return array;
@@ -192,6 +231,7 @@ void FileStore::loadJson(const QJsonArray &array)
         file.id = json.value("id").toString();
         file.name = json.value("name").toString();
         file.path = json.value("path").toString();
+        file.folder = json.value("folder").toString().trimmed();
         for (const QJsonValue &tag : json.value("tags").toArray()) {
             const QString text = tag.toString().trimmed();
             if (!text.isEmpty() && !file.tags.contains(text))

@@ -178,6 +178,7 @@ private slots:
     void storeVariables();
     void fileTags();
     void variableFileBy();
+    void fileFoldersAndSearch();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1407,6 +1408,51 @@ void TestAutomation::variableFileBy()
     bad.insert("variables", QJsonObject{{"FLASH_TARGET", QJsonObject{{"value", "1"}, {"fileBy", "path"}}}, {"OTHER", "x"}});
     QVERIFY(!store.load(bad, nullptr, &errors));
     QVERIFY(errors.join('\n').contains("fileBy"));
+}
+
+void TestAutomation::fileFoldersAndSearch()
+{
+    FileStore files;
+    auto add = [&](const QString &name, const QString &folder, const QStringList &tags, const QString &path) {
+        FileEntry e;
+        e.name = name;
+        e.folder = folder;
+        e.tags = tags;
+        e.path = path;
+        return files.add(e);
+    };
+    const QString v1 = add("主控固件 v1", "主控 Flash", {"0x1234"}, "/fw/app_v1.bin");
+    add("EEPROM 默认", "EEPROM", {"0x7613"}, "/fw/ee.bin");
+    add("临时", "", {}, "/tmp/test.hex");
+    add("主控固件 v2", "主控 Flash", {"0x5678"}, "/fw/app_v2.bin");
+
+    // 文件夹按名字排，未分类(空字符串)在最后
+    QCOMPARE(files.folders(), (QStringList{"EEPROM", "主控 Flash", ""}));
+
+    // 搜索：名字、标签、文件夹、电脑上的文件名，不分大小写
+    auto found = [&](const QString &text) {
+        QStringList names;
+        for (int i = 0; i < files.count(); ++i) {
+            if (FileStore::matches(files.at(i), text))
+                names.append(files.at(i).name);
+        }
+        return names;
+    };
+    QCOMPARE(found("56"), QStringList{"主控固件 v2"});        // 标签
+    QCOMPARE(found("flash"), (QStringList{"主控固件 v1", "主控固件 v2"}));  // 文件夹
+    QCOMPARE(found(".HEX"), QStringList{"临时"});             // 电脑上的文件名
+    QCOMPARE(found("  ").size(), 4);                          // 空的都显示
+
+    // 标签打在谁身上：编辑文件时排除自己
+    QCOMPARE(files.tagOwner("0x1234"), 0);
+    QCOMPARE(files.tagOwner("0x1234", v1), -1);
+    QCOMPARE(files.tagOwner("0x9999"), -1);
+
+    // 文件夹存进去、读回来；没有文件夹的不写 "folder"
+    FileStore copy;
+    copy.loadJson(files.toJson());
+    QCOMPARE(copy.at(0).folder, QString("主控 Flash"));
+    QVERIFY(!files.toJson().at(2).toObject().contains("folder"));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

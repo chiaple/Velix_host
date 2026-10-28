@@ -20,6 +20,8 @@ struct FileEntry
     // 标签，可以有好几个，比如 {"0x1234", "Flash"}。流程按标签找文件，名字就能随便起。
     // 固件按 CRC 打标签，流程变量写 CRC，改一下变量就换了要传的固件
     QStringList tags;
+    // 文件夹：只用来在「文件」标签里分组、在下拉框里分组，流程找文件不看它。空的算「未分类」
+    QString folder;
     QString path;  // 电脑上的完整路径
     TransferOptions options;  // 默认的传输方式
 
@@ -54,6 +56,14 @@ public:
     int find(const QString &key, Match match = Match::Any, QString *error = nullptr) const;
     // 所有文件用到的标签，去掉重复，按第一次出现的顺序
     QStringList allTags() const;
+    // 哪个文件带着这个标签(不看编号是 exceptId 的那个，编辑文件时排除它自己)。没有返回 -1。
+    // 打标签时用：同一个标签只能打在一个文件上，不然流程不知道传哪个
+    int tagOwner(const QString &tag, const QString &exceptId = QString()) const;
+    // 所有文件夹，按名字排序；有没分类的文件时最后是一个空字符串(界面上显示「未分类」)
+    QStringList folders() const;
+
+    // 搜索：名字、标签、文件夹、电脑上的文件名里有没有 text(不分大小写)。text 是空的算匹配
+    static bool matches(const FileEntry &file, const QString &text);
 
     // 用户输入的「0x1234, Flash」拆成标签：中英文逗号、空格都能分隔，去掉空的和重复的
     static QStringList parseTags(const QString &text);
