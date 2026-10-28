@@ -1,23 +1,26 @@
 #include "ui/tilecanvas.h"
 
+#include <QEasingCurve>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPropertyAnimation>
 
 #include <cmath>
 
-#include "data/gridplacement.h"
 #include "ui/theme.h"
 #include "ui/tile.h"
 
 namespace {
 
 constexpr int kExtraRows = 6;  // 拖动时画布底下多留几行空白，方便把控件往下拖
+// 吸附距离(格)：边离邻居的边不到这么远就吸过去。比半格大，才比四舍五入"粘"
+const QSizeF kSnapThreshold(0.75, 1.0);
+constexpr int kSettleMs = 220;  // 松手后滑到位的时间
 
 // 颜色从当前外观里现取(见 Theme::color)
 QColor hintColor() { return Theme::color(QStringLiteral("disabledText")); }
 QColor gridDotColor() { return Theme::color(QStringLiteral("border")); }
 QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
-QColor previewBlockedColor() { return Theme::color(QStringLiteral("danger")); }
 
 } // namespace
 
@@ -81,6 +84,8 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
 
 void TileCanvas::removeTile(Tile *tile)
 {
+    if (QPropertyAnimation *animation = m_settling.take(tile))
+        animation->stop();  // DeleteWhenStopped：停下就删
     m_tiles.removeOne(tile);
     layoutTiles();
     update();
@@ -90,8 +95,13 @@ void TileCanvas::removeTile(Tile *tile)
 void TileCanvas::layoutTiles()
 {
     for (Tile *tile : m_tiles) {
-        if (tile != m_dragTile)  // 正在拖的那个跟着鼠标走，不归这里摆
-            tile->setGeometry(cellsToPixels(tile->gridRect()));
+        if (tile == m_dragTile)
+            continue;  // 正在拖的那个跟着鼠标走，不归这里摆
+        const QRect target = cellsToPixels(tile->gridRect());
+        if (QPropertyAnimation *animation = m_settling.value(tile))
+            animation->setEndValue(target);  // 正在滑：改终点(比如画布宽度变了)，接着滑
+        else
+            tile->setGeometry(target);
     }
 
     // 平时刚好放下所有控件；拖动时多留几行，才能往下拖到新的一行
@@ -166,12 +176,42 @@ void TileCanvas::paintEvent(QPaintEvent *)
         }
     }
 
-    const QColor color = m_previewFree ? previewOkColor() : previewBlockedColor();
+    // 落点(总是空位，所以总是蓝色)
+    const QColor color = previewOkColor();
     QColor fill = color;
     fill.setAlpha(40);
     painter.setPen(QPen(color, 1.5, Qt::DashLine));
     painter.setBrush(fill);
     painter.drawRoundedRect(QRectF(cellsToPixels(m_preview)).adjusted(1, 1, -1, -1), 8, 8);
+
+    // 对齐参考线：画在格子之间的空隙正中，不会被控件挡住
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    for (const GridPlacement::Guide &guide : std::as_const(m_guides))
+        painter.drawRect(guideToPixels(guide));
+}
+
+QRect TileCanvas::guideToPixels(const GridPlacement::Guide &guide) const
+{
+    const double columnStride = columnWidth() + kGap;
+    const int rowStride = kRowHeight + kGap;
+    // 第 e 条格线在第 e-1 格和第 e 格之间的空隙正中；最外面的两条贴着画布边
+    if (guide.orientation == Qt::Vertical) {
+        const int x = qBound(0, int(std::round(guide.position * columnStride - kGap / 2.0)), width() - 1);
+        const int top = guide.from * rowStride;
+        return {x, top, 1, guide.to * rowStride - kGap - top};
+    }
+    const int y = qMax(0, guide.position * rowStride - kGap / 2);
+    const int left = int(std::round(guide.from * columnStride));
+    return {left, y, int(std::round(guide.to * columnStride - kGap)) - left, 1};
+}
+
+QRect TileCanvas::dragOverlayRect() const
+{
+    QRect area = cellsToPixels(m_preview).adjusted(-2, -2, 2, 2);
+    for (const GridPlacement::Guide &guide : m_guides)
+        area |= guideToPixels(guide).adjusted(-1, -1, 1, 1);
+    return area;
 }
 
 // 控件和它的缩放把手收到的鼠标事件都先到这里
@@ -212,7 +252,13 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
     m_dragStartMouse = globalPos;
     m_dragStartGeometry = tile->geometry();
     m_preview = tile->gridRect();
-    m_previewFree = true;
+    m_guides.clear();
+
+    // 上一次松手后还没滑到位：停在半路，从那里接着拖
+    if (QPropertyAnimation *animation = m_settling.take(tile)) {
+        animation->stop();
+        m_dragStartGeometry = tile->geometry();
+    }
 
     tile->raise();  // 拖动的控件放到最上层
     if (mode == DragMode::Move)
@@ -226,40 +272,75 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
     const QPoint delta = globalPos - m_dragStartMouse;
     const double columnStride = columnWidth() + kGap;
     const int rowStride = kRowHeight + kGap;
+    const QSizeF weight(columnStride, rowStride);  // 比远近时按像素算，横竖一格不一样大
     const QRect start = m_dragTile->gridRect();
+    const QList<QRect> occupied = occupiedExcept(m_dragTile);
+    const QRect oldOverlay = dragOverlayRect();
 
     if (m_dragMode == DragMode::Move) {
-        // 控件跟着鼠标走；落点 = 离控件左上角最近的格子
+        // 控件跟着鼠标走(不取整，所以是顺滑的)；落点 = 先跟邻居吸附对齐，再找最近的空位
         const QRect moved = m_dragStartGeometry.translated(delta);
         m_dragTile->move(moved.topLeft());
 
-        const int column = qBound(0, int(std::round(moved.x() / columnStride)), kColumns - start.width());
-        const int row = qMax(0, int(std::round(double(moved.y()) / rowStride)));
-        m_preview = QRect(QPoint(column, row), start.size());
+        const QPointF desired(moved.x() / columnStride, double(moved.y()) / rowStride);
+        const QPoint topLeft = GridPlacement::snapMove(desired, start.size(), occupied, kColumns, kSnapThreshold);
+        m_preview = GridPlacement::nearestFree(QRect(topLeft, start.size()), occupied, kColumns, weight);
     } else {
-        // 控件跟着鼠标变大变小；格数 = 离像素尺寸最近的整格数，不小于最小尺寸、不超出右边界
-        const QSize size = m_dragStartGeometry.size() + QSize(delta.x(), delta.y());
-        m_dragTile->resize(size.expandedTo(QSize(40, 40)));
-
+        // 想拉到多大(小数格)；右边、下边先吸到邻居的边上，再在不碰到邻居的范围里取最近的
+        const QSize mouse = m_dragStartGeometry.size() + QSize(delta.x(), delta.y());
+        const QSizeF desired((mouse.width() + kGap) / columnStride, double(mouse.height() + kGap) / rowStride);
         const QSize minimum = m_dragTile->minimumGridSize();
-        const int columns = qBound(minimum.width(), int(std::round((size.width() + kGap) / columnStride)),
-                                   kColumns - start.x());
-        const int rows = qMax(minimum.height(), int(std::round(double(size.height() + kGap) / rowStride)));
-        m_preview = QRect(start.topLeft(), QSize(columns, rows));
+        const QSize snapped = GridPlacement::snapResize(start.topLeft(), desired, minimum, occupied, kColumns,
+                                                        kSnapThreshold);
+        const QSize size = GridPlacement::largestFree(start.topLeft(), snapped, minimum, occupied, kColumns, weight);
+        m_preview = QRect(start.topLeft(), size);
+
+        // 控件本身跟着鼠标变大变小，但碰到邻居(或者画布右边)就停住，不盖到别人身上：
+        // 算出这一行高度下最多能多宽、这个宽度下最多能多高
+        const int wantRows = qMax(size.height(), int(std::ceil(desired.height()))) + 1;
+        const int maxColumns = GridPlacement::largestFree(start.topLeft(), QSize(kColumns - start.x(), size.height()),
+                                                          size, occupied, kColumns, weight).width();
+        const int maxRows = GridPlacement::largestFree(start.topLeft(), QSize(size.width(), wantRows),
+                                                       size, occupied, kColumns, weight).height();
+        const QSize limit = cellsToPixels(QRect(start.topLeft(), QSize(maxColumns, maxRows))).size();
+        m_dragTile->resize(mouse.boundedTo(limit).expandedTo(QSize(40, 40)));
     }
 
-    m_previewFree = GridPlacement::isFree(m_preview, occupiedExcept(m_dragTile), kColumns);
-    update();
+    m_guides = GridPlacement::alignmentGuides(m_preview, occupied);
+    // 只重画落点框和参考线变了的地方：整块画布重画的话，底下的波形控件也得跟着重画，拖起来会卡
+    update(oldOverlay | dragOverlayRect());
 }
 
 void TileCanvas::endDrag()
 {
-    if (m_previewFree)
-        m_dragTile->setGridRect(m_preview);  // 落点空着：放下；被占了：什么都不改，下面会弹回原位
+    Tile *tile = m_dragTile;
+    // 落点总是空位，直接放下。唯一的例外：控件的最小尺寸比现在大又没地方长(见 growToMinimum)，那就不改
+    if (GridPlacement::isFree(m_preview, occupiedExcept(tile), kColumns))
+        tile->setGridRect(m_preview);
 
     m_dragMode = DragMode::None;
     m_dragTile = nullptr;
+    m_guides.clear();
     unsetCursor();
+    settle(tile);   // 从松手的位置滑过去，不是一下跳过去
     layoutTiles();
     update();
+}
+
+void TileCanvas::settle(Tile *tile)
+{
+    const QRect target = cellsToPixels(tile->gridRect());
+    if (tile->geometry() == target)
+        return;
+    // QPropertyAnimation：在一段时间里把某个属性(这里是控件的 geometry)从起点一点点改到终点，
+    // 每一帧由 Qt 的定时器推动，跟单片机里用定时器中断做斜坡给定一个意思。
+    // OutCubic：开始快、快到了慢下来，像 macOS 里东西"落"到位的感觉
+    auto *animation = new QPropertyAnimation(tile, "geometry", this);
+    animation->setDuration(kSettleMs);
+    animation->setEasingCurve(QEasingCurve::OutCubic);
+    animation->setStartValue(tile->geometry());
+    animation->setEndValue(target);
+    connect(animation, &QPropertyAnimation::finished, this, [this, tile] { m_settling.remove(tile); });
+    m_settling.insert(tile, animation);
+    animation->start(QAbstractAnimation::DeleteWhenStopped);  // 放完自己删掉
 }

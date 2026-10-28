@@ -68,6 +68,7 @@ private slots:
     void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
+    void gridPlacementSnapsToNeighbors();
     void terminalPassthroughSkipsFrames();
     void frameRateMeterAverages();
 
@@ -588,6 +589,50 @@ void TestStreamDecoder::gridPlacementFindsFreeSpots()
 
     QCOMPARE(bottomRow({}), 0);
     QCOMPARE(bottomRow(occupied), 8);
+}
+
+void TestStreamDecoder::gridPlacementSnapsToNeighbors()
+{
+    using namespace GridPlacement;
+    constexpr int kColumns = 24;
+    const QSizeF threshold(0.8, 1.0);
+    const QSizeF weight(40, 25);  // 一格 40 像素宽、25 像素高
+    // 左边一个 8×10 的波形
+    const QList<QRect> occupied = {QRect(0, 0, 8, 10)};
+
+    // 移动：左边离波形右边 0.6 格 → 吸过去紧挨着；离得远就照常四舍五入
+    QCOMPARE(snapMove(QPointF(8.6, 0.3), QSize(4, 4), occupied, kColumns, threshold), QPoint(8, 0));
+    QCOMPARE(snapMove(QPointF(11.4, 2.4), QSize(4, 4), occupied, kColumns, threshold), QPoint(11, 2));
+    // 下边离波形下边 0.7 行 → 下对下(10 - 4 = 6)
+    QCOMPARE(snapMove(QPointF(12.0, 5.3), QSize(4, 4), occupied, kColumns, threshold), QPoint(12, 6));
+    // 不超出左右边界、不在第 0 行上面
+    QCOMPARE(snapMove(QPointF(22.5, -3.0), QSize(4, 4), occupied, kColumns, threshold), QPoint(20, 0));
+
+    // 最近的空位：想放在波形上面 → 挪到最近的不重叠的地方(右边紧挨着，比挪到下面近)
+    QCOMPARE(nearestFree(QRect(6, 2, 4, 4), occupied, kColumns, weight), QRect(8, 2, 4, 4));
+    QCOMPARE(nearestFree(QRect(12, 2, 4, 4), occupied, kColumns, weight), QRect(12, 2, 4, 4));
+    // 满宽的放不到旁边，只能放到下面
+    QCOMPARE(nearestFree(QRect(0, 3, 24, 4), occupied, kColumns, weight), QRect(0, 10, 24, 4));
+
+    // 缩放：右边吸到画布右边，下边吸到波形下边
+    QCOMPARE(snapResize(QPoint(10, 0), QSizeF(13.5, 9.4), QSize(2, 2), occupied, kColumns, threshold), QSize(14, 10));
+    // 不小于最小尺寸
+    QCOMPARE(snapResize(QPoint(10, 0), QSizeF(0.5, 0.2), QSize(2, 2), occupied, kColumns, threshold), QSize(2, 2));
+
+    // 撞到邻居就停：左右各一个控件，中间的往右拉，碰到右边那个就停
+    const QList<QRect> row = {QRect(0, 0, 8, 10), QRect(16, 0, 8, 10)};
+    QCOMPARE(largestFree(QPoint(8, 0), QSize(12, 6), QSize(2, 2), row, kColumns, weight), QSize(8, 6));
+    QCOMPARE(largestFree(QPoint(8, 0), QSize(6, 6), QSize(2, 2), row, kColumns, weight), QSize(6, 6));
+
+    // 对齐参考线：上对上、下对下
+    const QList<Guide> guides = alignmentGuides(QRect(8, 0, 8, 10), occupied);
+    QCOMPARE(guides.size(), 2);
+    QCOMPARE(guides.at(0).orientation, Qt::Horizontal);
+    QCOMPARE(guides.at(0).position, 0);
+    QCOMPARE(guides.at(0).from, 0);
+    QCOMPARE(guides.at(0).to, 16);
+    QCOMPARE(guides.at(1).position, 10);
+    QVERIFY(alignmentGuides(QRect(9, 1, 4, 4), occupied).isEmpty());
 }
 
 void TestStreamDecoder::terminalPassthroughSkipsFrames()

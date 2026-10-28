@@ -1,15 +1,21 @@
 #pragma once
 
+#include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QRect>
 #include <QWidget>
 
+#include "data/gridplacement.h"
+
+class QPropertyAnimation;
 class Tile;
 
 // 一个页面的画布：kColumns 列、往下延伸的网格，控件按格子摆放。
-//   - 按住控件标题栏拖动：移动
-//   - 按住控件右下角把手拖动：改大小
-//   - 拖动时显示松手后会落在哪些格子(蓝色)，落点被占了显示红色，松手弹回原位
+//   - 按住控件标题栏拖动：移动。控件跟着鼠标走，蓝框是松手后落在哪：总是一块空位(想放的地方被占了就落到最近的空位)，
+//     控件之间不会重叠；松手后控件滑到蓝框的位置
+//   - 按住控件右下角把手拖动：改大小，碰到邻居就停住
+//   - 移动和缩放时，边靠近邻居的边会吸过去对齐(左对左、紧挨着……)，对齐的边画一条参考线
 // 画布本身不知道有哪些控件类型，添加控件由工作台(Workspace)负责
 class TileCanvas : public QWidget
 {
@@ -46,6 +52,9 @@ private:
     double columnWidth() const;
     QRect cellsToPixels(const QRect &cells) const;
     QList<QRect> occupiedExcept(const Tile *tile) const;
+    QRect guideToPixels(const GridPlacement::Guide &guide) const;
+    QRect dragOverlayRect() const;  // 拖动时画布上要重画的那块(落点框 + 参考线)
+    void settle(Tile *tile);        // 控件从现在的位置滑到它格子的位置
     void layoutTiles();
     void growToMinimum(Tile *tile);
     void placeEmptyWidget();
@@ -62,6 +71,9 @@ private:
     Tile *m_dragTile = nullptr;
     QPoint m_dragStartMouse;     // 按下时鼠标的全局位置
     QRect m_dragStartGeometry;   // 按下时控件的像素位置
-    QRect m_preview;             // 松手后会落到哪些格子
-    bool m_previewFree = false;  // 那些格子是不是空的
+    QRect m_preview;             // 松手后会落到哪些格子(总是空着的)
+    QList<GridPlacement::Guide> m_guides;  // 落点跟邻居对齐的边
+
+    // 正在滑向格子位置的控件和它的动画。QPointer：动画放完自己删掉，指针自动变空
+    QHash<Tile *, QPointer<QPropertyAnimation>> m_settling;
 };
