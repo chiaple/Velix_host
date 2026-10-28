@@ -167,7 +167,7 @@ void rebuild()
 
     // 有背景图或毛玻璃时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图 / 毛玻璃
     if (seeThrough) {
-        const double opacity = qBound(30, g_settings.cardOpacity, 100) / 100.0;
+        const double opacity = qBound(0, g_settings.cardOpacity, 100) / 100.0;
         for (const char *key : {"toolbarBg", "surfaceBg", "tileBg", "plotBg", "inputBg"}) {
             QColor &color = g_current[QString::fromLatin1(key)];
             color.setAlphaF(color.alphaF() * opacity);
@@ -298,7 +298,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     }
     settings.imageDim = qBound(0, background.value("dim").toInt(settings.imageDim), 90);
     settings.imageBlur = qBound(0, background.value("blur").toInt(settings.imageBlur), 30);
-    settings.cardOpacity = qBound(30, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
+    settings.cardOpacity = qBound(0, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
     return settings;
 }
 

@@ -95,7 +95,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     modeRow->addStretch();
 
     // 卡片不透明度：背景图和毛玻璃共用，越小面板、控件越透出底下的图 / 毛玻璃
-    m_opacity->setRange(30, 100);
+    m_opacity->setRange(0, 100);  // 0：卡片完全透明，只剩文字和边框
     m_opacity->setValue(m_edited.cardOpacity);
     m_opacity->setToolTip(tr("面板、控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
 
