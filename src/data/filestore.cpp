@@ -7,6 +7,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <functional>
 #include <array>
 
 QString FileEntry::fileName() const
@@ -143,66 +144,179 @@ int FileStore::tagOwner(const QString &tag, const QString &exceptId) const
 
 QStringList FileStore::folders() const
 {
-    QStringList named = m_folders;
-    bool unfiled = false;
-    for (const FileEntry &file : m_files) {
-        if (file.folder.isEmpty())
-            unfiled = true;
-        else if (!named.contains(file.folder))
-            named.append(file.folder);
-    }
-    // localeAwareCompare：按系统语言的习惯排序(中文按拼音)，跟访达 / 资源管理器里看到的顺序一样
-    std::sort(named.begin(), named.end(), [](const QString &a, const QString &b) { return QString::localeAwareCompare(a, b) < 0; });
+    // 按树的顺序排：一个文件夹后面紧跟着它的子文件夹(深度优先)，同一层按 m_folders 里的先后(用户拖出来的顺序)
+    QStringList ordered;
+    std::function<void(const QString &)> visit = [&](const QString &parent) {
+        for (const QString &folder : m_folders) {
+            if (folderParent(folder) == parent && !ordered.contains(folder)) {
+                ordered.append(folder);
+                visit(folder);
+            }
+        }
+    };
+    visit(QString());
+    const bool unfiled = std::any_of(m_files.cbegin(), m_files.cend(), [](const FileEntry &f) { return f.folder.isEmpty(); });
     if (unfiled)
-        named.append(QString());
-    return named;
+        ordered.append(QString());
+    return ordered;
 }
+
+QString FileStore::folderName(const QString &path)
+{
+    return path.section(QLatin1Char('/'), -1);
+}
+
+QString FileStore::folderParent(const QString &path)
+{
+    const qsizetype slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash < 0 ? QString() : path.left(slash);
+}
+
+int FileStore::folderDepth(const QString &path)
+{
+    return path.isEmpty() ? 0 : int(path.count(QLatin1Char('/')));
+}
+
+namespace {
+
+QString joinFolder(const QString &parent, const QString &name)
+{
+    return parent.isEmpty() ? name : parent + QLatin1Char('/') + name;
+}
+
+// path 是不是 folder 自己或者它里面的(子文件夹、子文件夹的子文件夹……)
+bool inside(const QString &path, const QString &folder)
+{
+    return path == folder || path.startsWith(folder + QLatin1Char('/'));
+}
+
+// 把 path 里开头的 from 换成 to：主控/Flash/旧 → 产线/Flash/旧
+QString rebase(const QString &path, const QString &from, const QString &to)
+{
+    if (path == from)
+        return to;
+    const QString rest = path.mid(from.size() + 1);
+    return to.isEmpty() ? rest : to + QLatin1Char('/') + rest;
+}
+
+} // namespace
 
 void FileStore::rememberFolder(const QString &folder)
 {
-    if (!folder.isEmpty() && !m_folders.contains(folder))
+    if (folder.isEmpty())
+        return;
+    rememberFolder(folderParent(folder));  // 先记上一层：「主控/Flash」要先有「主控」
+    if (!m_folders.contains(folder))
         m_folders.append(folder);
 }
 
-bool FileStore::addFolder(const QString &name)
+QString FileStore::addFolder(const QString &name, const QString &parent)
 {
     const QString n = name.trimmed();
-    if (n.isEmpty() || folders().contains(n))
-        return false;
-    m_folders.append(n);
+    if (n.isEmpty() || n.contains(QLatin1Char('/')))
+        return QString();
+    const QString path = joinFolder(parent, n);
+    if (m_folders.contains(path))
+        return QString();
+    rememberFolder(path);
     emit changed();
-    return true;
+    return path;
 }
 
-bool FileStore::renameFolder(const QString &from, const QString &to)
+bool FileStore::renameFolder(const QString &path, const QString &newName)
 {
-    const QString n = to.trimmed();
-    if (from.isEmpty() || n.isEmpty())
+    const QString n = newName.trimmed();
+    if (path.isEmpty() || n.isEmpty() || n.contains(QLatin1Char('/')))
         return false;
-    if (n == from)
+    const QString target = joinFolder(folderParent(path), n);
+    if (target == path)
         return true;
-    if (folders().contains(n))
+    if (m_folders.contains(target))
         return false;
-    m_folders.removeAll(from);
-    m_folders.append(n);
+    // 位置不变，只换名字；里面的子文件夹、文件跟着换
+    for (QString &folder : m_folders) {
+        if (inside(folder, path))
+            folder = rebase(folder, path, target);
+    }
     for (FileEntry &file : m_files) {
-        if (file.folder == from)
-            file.folder = n;
+        if (inside(file.folder, path))
+            file.folder = rebase(file.folder, path, target);
     }
     emit changed();
     return true;
 }
 
-void FileStore::removeFolder(const QString &name)
+void FileStore::removeFolder(const QString &path)
 {
-    if (name.isEmpty())
+    if (path.isEmpty() || !m_folders.contains(path))
         return;
-    m_folders.removeAll(name);
+    // 文件夹拆掉，里面的东西往上挪一层：子文件夹变成上一层的子文件夹，文件放进上一层
+    const QString parent = folderParent(path);
+    const qsizetype at = m_folders.indexOf(path);
+    m_folders.removeAt(at);
+    QStringList moved;
+    for (qsizetype i = 0; i < m_folders.size();) {
+        if (inside(m_folders.at(i), path)) {
+            moved.append(rebase(m_folders.at(i), path, parent));
+            m_folders.removeAt(i);
+        } else {
+            ++i;
+        }
+    }
+    // 挪上来的子文件夹放在原来那个文件夹的位置；上一层已经有同名的就合并
+    qsizetype insertAt = std::min(at, m_folders.size());
+    for (const QString &folder : std::as_const(moved)) {
+        if (!m_folders.contains(folder))
+            m_folders.insert(insertAt++, folder);
+    }
     for (FileEntry &file : m_files) {
-        if (file.folder == name)
-            file.folder.clear();
+        if (inside(file.folder, path))
+            file.folder = file.folder == path ? parent : rebase(file.folder, path, parent);
     }
     emit changed();
+}
+
+bool FileStore::moveFolder(const QString &path, const QString &newParent, const QString &anchor, bool after)
+{
+    if (path.isEmpty() || !m_folders.contains(path))
+        return false;
+    if (inside(newParent, path))
+        return false;  // 不能挪进自己或者自己的子文件夹里
+    if (!anchor.isEmpty() && inside(anchor, path))
+        return anchor == path;  // 放在自己前后 = 没动
+    const QString target = joinFolder(newParent, folderName(path));
+    if (target != path && m_folders.contains(target))
+        return false;  // 那一层已经有同名的
+
+    // 先把这个文件夹连同里面的子文件夹整块拿出来、换好名字
+    QStringList block;
+    for (qsizetype i = 0; i < m_folders.size();) {
+        if (inside(m_folders.at(i), path)) {
+            block.append(rebase(m_folders.at(i), path, target));
+            m_folders.removeAt(i);
+        } else {
+            ++i;
+        }
+    }
+    // 放回去：anchor 前面 / 后面(后面要跳过 anchor 自己的子文件夹)，没有 anchor 就放最后
+    qsizetype insertAt = m_folders.size();
+    if (!anchor.isEmpty() && m_folders.contains(anchor)) {
+        insertAt = m_folders.indexOf(anchor);
+        if (after) {
+            ++insertAt;
+            while (insertAt < m_folders.size() && inside(m_folders.at(insertAt), anchor))
+                ++insertAt;
+        }
+    }
+    for (const QString &folder : std::as_const(block))
+        m_folders.insert(insertAt++, folder);
+    rememberFolder(newParent);
+    for (FileEntry &file : m_files) {
+        if (inside(file.folder, path))
+            file.folder = rebase(file.folder, path, target);
+    }
+    emit changed();
+    return true;
 }
 
 void FileStore::moveToFolder(const QString &fileId, const QString &folder)
@@ -295,9 +409,7 @@ void FileStore::loadJson(const QJsonArray &array)
     for (const QJsonValue &value : array) {
         const QJsonObject json = value.toObject();
         if (json.value("type").toString() == QLatin1String("folder")) {
-            const QString name = json.value("name").toString().trimmed();
-            if (!name.isEmpty() && !m_folders.contains(name))
-                m_folders.append(name);
+            rememberFolder(json.value("name").toString().trimmed());
             continue;
         }
         FileEntry file;

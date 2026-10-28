@@ -60,15 +60,26 @@ public:
     // 哪个文件带着这个标签(不看编号是 exceptId 的那个，编辑文件时排除它自己)。没有返回 -1。
     // 打标签时用：同一个标签只能打在一个文件上，不然流程不知道传哪个
     int tagOwner(const QString &tag, const QString &exceptId = QString()) const;
-    // 所有文件夹(包括还没放文件的空文件夹)，按名字排序；有没分类的文件时最后是一个空字符串(界面上显示「未分类」)
+    // 文件夹(软件里的分类，不会在电脑上建文件夹)可以一层套一层，用路径表示：「主控/Flash」是「主控」里的「Flash」。
+    // 所以文件夹名字里不能有 "/"。
+    //
+    // 所有文件夹(包括空的)，按树的顺序：每个文件夹后面紧跟着它的子文件夹，同一层按用户排的顺序；
+    // 有没分类的文件时最后是一个空字符串(界面上显示「未分类」)
     QStringList folders() const;
-    // 文件夹是软件里的分类，不会在电脑上建文件夹。
-    // 新建：名字是空的或者已经有了返回 false
-    bool addFolder(const QString &name);
-    // 改名：里面的文件跟着改；新名字已经有了返回 false
-    bool renameFolder(const QString &from, const QString &to);
-    // 删除文件夹：里面的文件不删，挪到「未分类」
-    void removeFolder(const QString &name);
+    static QString folderName(const QString &path);    // 主控/Flash → Flash
+    static QString folderParent(const QString &path);  // 主控/Flash → 主控；最上层的返回空
+    static int folderDepth(const QString &path);       // 主控 → 0，主控/Flash → 1
+
+    // 新建：在 parent 里(空的是最上层)建一个叫 name 的文件夹，返回它的路径。
+    // 名字是空的、带 "/"、那一层已经有了，返回空字符串
+    QString addFolder(const QString &name, const QString &parent = QString());
+    // 改名(位置不变)：里面的子文件夹、文件跟着改；新名字那一层已经有了返回 false
+    bool renameFolder(const QString &path, const QString &newName);
+    // 删除文件夹：里面的东西往上挪一层(子文件夹、文件都放进上一层；最上层的文件放进未分类)，不删文件
+    void removeFolder(const QString &path);
+    // 挪文件夹(连同里面的东西)：放进 newParent，排在 anchor 前面(after 为 true 是后面)；anchor 为空就排最后。
+    // 挪进自己里面、那一层已经有同名的，返回 false
+    bool moveFolder(const QString &path, const QString &newParent, const QString &anchor = QString(), bool after = false);
     // 把文件挪到另一个文件夹(空字符串是未分类)
     void moveToFolder(const QString &fileId, const QString &folder);
 
@@ -90,8 +101,8 @@ signals:
 
 private:
     QList<FileEntry> m_files;
-    // 所有文件夹(空的也留着，直到删除文件夹)。文件放进一个新名字的文件夹时也记进来，
-    // 不然把最后一个文件拖走，文件夹就跟着没了
+    // 所有文件夹(空的也留着，直到删除文件夹)，同一层里的先后就是显示的顺序。
+    // 文件放进一个新名字的文件夹时也记进来(连同上面几层)，不然把最后一个文件拖走，文件夹就跟着没了
     QStringList m_folders;
     void rememberFolder(const QString &folder);
 };

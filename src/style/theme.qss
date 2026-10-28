@@ -384,6 +384,20 @@ QFrame[role="folderBar"][dropTarget="true"] {
     border-radius: 6px;
 }
 
+/* 拖文件夹：落在上沿画上边线(排在前面)，下沿画下边线(排在后面)，中间画虚线框(放进去) */
+QFrame[role="folderBar"][dropZone="before"] {
+    border-top: 2px solid @accent;
+}
+
+QFrame[role="folderBar"][dropZone="after"] {
+    border-bottom: 2px solid @accent;
+}
+
+QFrame[role="folderBar"][dropZone="into"] {
+    border: 1px dashed @accent;
+    border-radius: 6px;
+}
+
 QFrame[role="commandRow"][dropTarget="true"],
 QLabel[dropTarget="true"] {
     border: 1px dashed @accent;

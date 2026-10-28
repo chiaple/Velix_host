@@ -26,7 +26,9 @@ class FileStore;
 // 拖动：按住文件那一行拖到文件夹标题(或者那个文件夹里的任意一行)上，就挪进那个文件夹；
 // 从访达 / 资源管理器拖文件进来，放在哪个文件夹就添加到哪个文件夹。
 //
-// 文件夹是软件里的分类(不会在电脑上建文件夹)，只有一层，没放进文件夹的在「未分类」；
+// 文件夹也能拖：拖到别的文件夹标题上沿 / 下沿是排在它前面 / 后面，拖到中间是放进它里面(变成子文件夹)。
+//
+// 文件夹是软件里的分类(不会在电脑上建文件夹)，可以一层套一层(子文件夹缩进)，没放进文件夹的在「未分类」；
 // 一个文件夹都没有时不显示分组。
 // 搜索时只显示对得上的文件，所有文件夹都展开。
 //
@@ -56,7 +58,7 @@ private:
     QWidget *createFolderHeader(const QString &folder, int count);
     // id 为空表示新建；folder 是新建时默认放进的文件夹
     void edit(const QString &id, const QString &newPath = QString(), const QString &folder = QString());
-    void newFolder();
+    void newFolder(const QString &parent = QString());  // parent 为空：建在最外面
     void renameFolder(const QString &folder);
     void removeFolder(const QString &folder);
     // 让 widget 能接住拖过来的东西，放下就进 folder(空的是未分类)。

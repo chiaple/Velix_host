@@ -41,6 +41,17 @@ namespace {
 
 // 拖动文件区里的文件时，拖的数据里放文件编号，用这个类型(只有本程序认)
 constexpr char kFileMime[] = "application/x-velix-file-id";
+// 拖动文件夹：放文件夹路径
+constexpr char kFolderMime[] = "application/x-velix-folder";
+
+// 文件夹拖到另一个文件夹标题上，按落点分三种：上沿排在前面、下沿排在后面、中间放进里面
+enum class FolderDrop { Before, After, Into };
+
+FolderDrop folderDropZone(const QWidget *bar, qreal y)
+{
+    const qreal h = bar->height();
+    return y < h * 0.3 ? FolderDrop::Before : y > h * 0.7 ? FolderDrop::After : FolderDrop::Into;
+}
 
 // 列表里文件那一行的说明：在的话写名字、大小、CRC32(修改时间放在鼠标提示里，侧边栏窄)；不在了写出来(红字)
 QString fileInfoText(const FileEntry &entry, bool *missing)
@@ -84,7 +95,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(addButton, &QPushButton::clicked, this, [this] { addFile(); });
     auto *folderButton = new QPushButton(tr("＋ 文件夹"), this);
     folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
-    connect(folderButton, &QPushButton::clicked, this, &FilePanel::newFolder);
+    connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(addButton, 1);
     buttons->addWidget(folderButton);
@@ -138,11 +149,20 @@ void FilePanel::rebuild()
         }
         delete item;
     }
-    // 按文件夹分组。一个文件夹都没有(全是未分类)时不显示组标题，跟以前一样
+    // 按文件夹分组，子文件夹缩进。一个文件夹都没有(全是未分类)时不显示组标题，跟以前一样。
+    // 搜索时不分层：只列有对得上的文件的文件夹，标题写完整路径(主控 / Flash)
     const QString query = m_search->text();
     const bool searching = !query.trimmed().isEmpty();
     const QStringList folders = m_store->folders();
     const bool grouped = !(folders.size() == 1 && folders.first().isEmpty());
+    // 上面哪一层折叠了，这个文件夹就藏起来
+    auto hiddenByParent = [&](const QString &folder) {
+        for (QString parent = FileStore::folderParent(folder); !parent.isEmpty(); parent = FileStore::folderParent(parent)) {
+            if (m_collapsed.contains(parent))
+                return true;
+        }
+        return false;
+    };
     int position = 0;
     int shown = 0;
     for (const QString &folder : folders) {
@@ -153,26 +173,41 @@ void FilePanel::rebuild()
         }
         if (members.isEmpty() && searching)
             continue;  // 搜索时整组都对不上，组标题也不显示
+        if (!searching && hiddenByParent(folder))
+            continue;
         shown += int(members.size());
+        const int indent = searching || folder.isEmpty() ? 0 : FileStore::folderDepth(folder) * 16;
         if (grouped) {
             QWidget *header = createFolderHeader(folder, int(members.size()));
+            header->setContentsMargins(indent, 0, 0, 0);
             makeDropTarget(header, folder);  // 折叠着也能往里拖
             m_rows->insertWidget(position++, header);
         }
         if (grouped && !searching && m_collapsed.contains(folder))
             continue;  // 折叠了：只显示标题
-        if (members.isEmpty()) {  // 新建的空文件夹：提示怎么往里放文件
-            auto *empty = new QLabel(tr("空文件夹。点右边的 ⋯ →「在这里添加文件」，\n或者在文件的 ⚙ 里把「文件夹」改成它"));
+        const bool hasChildren = std::any_of(folders.cbegin(), folders.cend(), [&](const QString &f) {
+            return !folder.isEmpty() && FileStore::folderParent(f) == folder;
+        });
+        if (members.isEmpty() && !hasChildren) {  // 空文件夹：提示怎么往里放文件
+            auto *empty = new QLabel(tr("空文件夹。把文件拖到这里，或者点右边的 ⋯ →「在这里添加文件」"));
             empty->setProperty("role", "commandContent");
             empty->setWordWrap(true);
-            empty->setContentsMargins(14, 0, 0, 4);
+            empty->setContentsMargins(indent + 14, 0, 0, 4);
             makeDropTarget(empty, folder);
             m_rows->insertWidget(position++, empty);
         }
         for (int i : std::as_const(members)) {
             QWidget *row = createRow(i);
             makeDropTarget(row, folder);  // 拖到某个文件上 = 拖进它所在的文件夹
-            m_rows->insertWidget(position++, row);
+            if (indent > 0) {  // 子文件夹里的文件跟着缩进：外面套一层留出左边距
+                auto *wrap = new QWidget;
+                auto *wrapLayout = new QHBoxLayout(wrap);
+                wrapLayout->setContentsMargins(indent, 0, 0, 0);
+                wrapLayout->addWidget(row);
+                m_rows->insertWidget(position++, wrap);
+            } else {
+                m_rows->insertWidget(position++, row);
+            }
         }
     }
     m_noMatch->setText(tr("没有对得上「%1」的文件").arg(query.trimmed()));
@@ -192,11 +227,22 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     auto *header = new QPushButton;
     header->setProperty("role", "folderHeader");
     header->setCursor(Qt::PointingHandCursor);
+    // 平时只写文件夹自己的名字(层级看缩进)；搜索时不分层，写完整路径
+    const bool searching = !m_search->text().trimmed().isEmpty();
+    const QString title = folder.isEmpty() ? tr("未分类")
+                          : searching      ? QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "))
+                                           : FileStore::folderName(folder);
     header->setText(QStringLiteral("%1  %2  %3")
-                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
-                             folder.isEmpty() ? tr("未分类") : folder)
+                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"), title)
                         .arg(count));
-    header->setToolTip(collapsed ? tr("展开") : tr("折叠"));
+    header->setToolTip(folder.isEmpty() ? (collapsed ? tr("展开") : tr("折叠"))
+                                        : tr("点一下%1。\n按住拖到别的文件夹标题上：拖到上沿 / 下沿是排在它前面 / 后面，"
+                                             "拖到中间是放进它里面")
+                                              .arg(collapsed ? tr("展开") : tr("折叠")));
+    if (!folder.isEmpty()) {  // 文件夹能拖：按住标题拖
+        header->setProperty("folderPath", folder);
+        header->installEventFilter(this);
+    }
     header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(header, &QPushButton::clicked, this, [this, folder] {
         if (!m_search->text().trimmed().isEmpty())
@@ -217,6 +263,7 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     auto *menu = new QMenu(more);
     connect(menu->addAction(tr("在这里添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     if (!folder.isEmpty()) {
+        connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
         menu->addSeparator();
         connect(menu->addAction(tr("删除文件夹…")), &QAction::triggered, this, [this, folder] { removeFolder(folder); });
@@ -313,6 +360,13 @@ bool FilePanel::canDrop(const QWidget *target, const QMimeData *mime) const
 {
     if (!target->property("dropFolder").isValid())
         return false;
+    if (mime->hasFormat(QLatin1String(kFolderMime))) {
+        // 文件夹只能拖到别的文件夹标题上；不能拖到自己或者自己的子文件夹上
+        const QString dragged = QString::fromUtf8(mime->data(QLatin1String(kFolderMime)));
+        const QString folder = target->property("dropFolder").toString();
+        return target->property("role").toString() == QLatin1String("folderBar") && !folder.isEmpty()
+               && folder != dragged && !folder.startsWith(dragged + QLatin1Char('/'));
+    }
     if (mime->hasFormat(QLatin1String(kFileMime)))
         return !target->property("dropExternalOnly").toBool();
     // 从访达 / 资源管理器拖进来的：至少有一个是电脑上的文件(不是文件夹、网址)
@@ -351,6 +405,7 @@ void FilePanel::drop(const QMimeData *mime, const QString &folder)
 void FilePanel::setDropHighlight(QWidget *widget, bool on)
 {
     widget->setProperty("dropTarget", on);
+    widget->setProperty("dropZone", QString());
     Theme::repolish(widget);
 }
 
@@ -364,7 +419,8 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
     // ---- 拖出去：在文件那一行按下，移动超过系统规定的距离才算开始拖(免得点一下也变成拖) ----
     case QEvent::MouseButtonPress: {
         auto *mouse = static_cast<QMouseEvent *>(event);
-        if (mouse->button() == Qt::LeftButton && widget->property("fileId").isValid()) {
+        if (mouse->button() == Qt::LeftButton
+            && (widget->property("fileId").isValid() || widget->property("folderPath").isValid())) {
             m_pressedRow = widget;
             m_pressPos = mouse->globalPosition().toPoint();
         }
@@ -378,11 +434,17 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             break;
         m_pressedRow = nullptr;
         auto *mime = new QMimeData;
-        mime->setData(QLatin1String(kFileMime), widget->property("fileId").toString().toUtf8());
+        const bool isFolder = widget->property("folderPath").isValid();
+        if (isFolder)
+            mime->setData(QLatin1String(kFolderMime), widget->property("folderPath").toString().toUtf8());
+        else
+            mime->setData(QLatin1String(kFileMime), widget->property("fileId").toString().toUtf8());
+        // 文件夹拖的是整条标题(连同右边的 ⋯)
+        QWidget *shown = isFolder ? widget->parentWidget() : widget;
         // QDrag：一次拖放。拖的时候鼠标下面跟着这一行的截图(半透明)
         auto *drag = new QDrag(widget);
         drag->setMimeData(mime);
-        QPixmap image = widget->grab();
+        QPixmap image = shown->grab();
         QPixmap faded(image.size());
         faded.setDevicePixelRatio(image.devicePixelRatio());
         faded.fill(Qt::transparent);
@@ -391,8 +453,10 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         painter.drawPixmap(0, 0, image);
         painter.end();
         drag->setPixmap(faded);
-        drag->setHotSpot(widget->mapFromGlobal(m_pressPos));
+        drag->setHotSpot(shown->mapFromGlobal(m_pressPos));
         drag->exec(Qt::MoveAction);  // 一直到松开鼠标才返回
+        if (auto *button = qobject_cast<QPushButton *>(widget))
+            button->setDown(false);  // 按下的标题按钮松开了(松开事件被拖放用掉了，它自己不知道)
         return true;
     }
     // ---- 拖进来 ----
@@ -401,10 +465,20 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         auto *drag = static_cast<QDragMoveEvent *>(event);
         if (!canDrop(widget, drag->mimeData()))
             break;
-        // 文件区里的文件：挪动；外面拖进来的：复制(只是记下位置，原文件不动)
-        drag->setDropAction(drag->mimeData()->hasFormat(QLatin1String(kFileMime)) ? Qt::MoveAction : Qt::CopyAction);
+        // 文件区里的文件、文件夹：挪动；外面拖进来的：复制(只是记下位置，原文件不动)
+        const bool external = !drag->mimeData()->hasFormat(QLatin1String(kFileMime))
+                              && !drag->mimeData()->hasFormat(QLatin1String(kFolderMime));
+        drag->setDropAction(external ? Qt::CopyAction : Qt::MoveAction);
         drag->accept();
-        setDropHighlight(widget, true);
+        if (drag->mimeData()->hasFormat(QLatin1String(kFolderMime))) {
+            // 文件夹：按落点画线(上沿 / 下沿)或者虚线框(中间，放进去)
+            const FolderDrop zone = folderDropZone(widget, drag->position().y());
+            widget->setProperty("dropZone", zone == FolderDrop::Before ? "before" : zone == FolderDrop::After ? "after" : "into");
+            widget->setProperty("dropTarget", false);
+            Theme::repolish(widget);
+        } else {
+            setDropHighlight(widget, true);
+        }
         return true;
     }
     case QEvent::DragLeave:
@@ -416,6 +490,24 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         if (!canDrop(widget, dropEvent->mimeData()))
             break;
         dropEvent->acceptProposedAction();
+        if (dropEvent->mimeData()->hasFormat(QLatin1String(kFolderMime))) {
+            const QString dragged = QString::fromUtf8(dropEvent->mimeData()->data(QLatin1String(kFolderMime)));
+            const QString target = widget->property("dropFolder").toString();
+            const FolderDrop zone = folderDropZone(widget, dropEvent->position().y());
+            const bool ok = zone == FolderDrop::Into
+                                ? m_store->moveFolder(dragged, target)
+                                : m_store->moveFolder(dragged, FileStore::folderParent(target), target, zone == FolderDrop::After);
+            if (!ok) {
+                // 那一层已经有同名的文件夹：等拖放结束再弹窗(理由同上)
+                QTimer::singleShot(0, this, [this, dragged] {
+                    QMessageBox::warning(this, tr("没有挪动"),
+                                         tr("那里已经有一个叫「%1」的文件夹了").arg(FileStore::folderName(dragged)));
+                });
+            } else if (zone == FolderDrop::Into) {
+                m_collapsed.remove(target);  // 放进去了：展开，让人看到
+            }
+            return true;
+        }
         drop(dropEvent->mimeData(), widget->property("dropFolder").toString());
         return true;
     }
@@ -437,39 +529,52 @@ void FilePanel::addFile(const QString &folder)
     edit(QString(), path, folder);
 }
 
-void FilePanel::newFolder()
+void FilePanel::newFolder(const QString &parent)
 {
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("新建文件夹"),
-                                               tr("文件夹名字(只是文件区里的分类，不会在电脑上建文件夹)："),
-                                               QLineEdit::Normal, QString(), &ok).trimmed();
+    const QString prompt = parent.isEmpty()
+                               ? tr("文件夹名字(只是文件区里的分类，不会在电脑上建文件夹)：")
+                               : tr("在「%1」里新建文件夹，名字：").arg(FileStore::folderName(parent));
+    const QString name = QInputDialog::getText(this, tr("新建文件夹"), prompt, QLineEdit::Normal, QString(), &ok).trimmed();
     if (!ok || name.isEmpty())
         return;
-    if (!m_store->addFolder(name))
-        QMessageBox::warning(this, tr("没有新建"), tr("已经有文件夹「%1」了").arg(name));
+    if (name.contains(QLatin1Char('/'))) {
+        QMessageBox::warning(this, tr("没有新建"), tr("文件夹名字里不能有 /"));
+        return;
+    }
+    if (m_store->addFolder(name, parent).isEmpty()) {
+        QMessageBox::warning(this, tr("没有新建"), tr("这里已经有文件夹「%1」了").arg(name));
+        return;
+    }
+    m_collapsed.remove(parent);  // 在折叠着的文件夹里建了子文件夹：展开，让人看到
 }
 
 void FilePanel::renameFolder(const QString &folder)
 {
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名字："), QLineEdit::Normal, folder, &ok).trimmed();
-    if (!ok || name.isEmpty() || name == folder)
+    const QString oldName = FileStore::folderName(folder);
+    const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名字："), QLineEdit::Normal, oldName, &ok).trimmed();
+    if (!ok || name.isEmpty() || name == oldName)
         return;
-    if (!m_store->renameFolder(folder, name)) {
-        QMessageBox::warning(this, tr("没有改名"), tr("已经有文件夹「%1」了").arg(name));
+    if (name.contains(QLatin1Char('/'))) {
+        QMessageBox::warning(this, tr("没有改名"), tr("文件夹名字里不能有 /"));
         return;
     }
+    if (!m_store->renameFolder(folder, name)) {
+        QMessageBox::warning(this, tr("没有改名"), tr("这里已经有文件夹「%1」了").arg(name));
+        return;
+    }
+    const QString parent = FileStore::folderParent(folder);
     if (m_collapsed.remove(folder))  // 折叠状态跟着新名字走
-        m_collapsed.insert(name);
+        m_collapsed.insert(parent.isEmpty() ? name : parent + QLatin1Char('/') + name);
 }
 
 void FilePanel::removeFolder(const QString &folder)
 {
-    int count = 0;
-    for (int i = 0; i < m_store->count(); ++i)
-        count += m_store->at(i).folder == folder ? 1 : 0;
-    const QString question = count == 0 ? tr("删除文件夹「%1」？").arg(folder)
-                                        : tr("删除文件夹「%1」？\n里面的 %2 个文件不会删，挪到「未分类」").arg(folder).arg(count);
+    const QString parent = FileStore::folderParent(folder);
+    const QString where = parent.isEmpty() ? tr("「未分类」") : tr("上一层「%1」").arg(FileStore::folderName(parent));
+    const QString question = tr("删除文件夹「%1」？\n里面的文件和子文件夹不会删，挪到%2")
+                                 .arg(FileStore::folderName(folder), parent.isEmpty() ? tr("最外面(文件放进「未分类」)") : where);
     if (QMessageBox::question(this, tr("删除文件夹"), question) == QMessageBox::Yes)
         m_store->removeFolder(folder);
 }

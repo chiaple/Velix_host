@@ -576,7 +576,8 @@ QHash<QString, QString> FlowPanel::fillVariableBox(QComboBox *box, FileStore::Ma
         }
         if (choices.isEmpty())
             continue;
-        const QString folderName = folder.isEmpty() ? tr("未分类") : folder;
+        // 子文件夹写完整路径：主控 / Flash
+        const QString folderName = folder.isEmpty() ? tr("未分类") : QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "));
         if (grouped) {
             // 组标题：灰的、点不了。QComboBox 默认的数据模型是 QStandardItemModel，能单独设每一项
             box->addItem(tr("── %1 ──").arg(folderName));

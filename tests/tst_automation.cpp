@@ -179,6 +179,7 @@ private slots:
     void fileTags();
     void variableFileBy();
     void fileFoldersAndSearch();
+    void nestedFolders();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1426,8 +1427,8 @@ void TestAutomation::fileFoldersAndSearch()
     add("临时", "", {}, "/tmp/test.hex");
     add("主控固件 v2", "主控 Flash", {"0x5678"}, "/fw/app_v2.bin");
 
-    // 文件夹按名字排，未分类(空字符串)在最后
-    QCOMPARE(files.folders(), (QStringList{"EEPROM", "主控 Flash", ""}));
+    // 文件夹按出现的先后(用户可以拖动调整)，未分类(空字符串)在最后
+    QCOMPARE(files.folders(), (QStringList{"主控 Flash", "EEPROM", ""}));
 
     // 搜索：名字、标签、文件夹、电脑上的文件名，不分大小写
     auto found = [&](const QString &text) {
@@ -1456,9 +1457,10 @@ void TestAutomation::fileFoldersAndSearch()
     QVERIFY(!saved.at(saved.size() - 2).toObject().contains("folder"));  // 「临时」没有文件夹
 
     // 软件里的文件夹：新建空文件夹、改名(里面的文件跟着改)、删除(文件挪到未分类)
-    QVERIFY(files.addFolder("老化测试"));
-    QVERIFY(!files.addFolder("老化测试"));   // 重名
-    QVERIFY(!files.addFolder("  "));
+    QCOMPARE(files.addFolder("老化测试"), QString("老化测试"));
+    QVERIFY(files.addFolder("老化测试").isEmpty());   // 重名
+    QVERIFY(files.addFolder("  ").isEmpty());
+    QVERIFY(files.addFolder("a/b").isEmpty());        // 名字里不能有 /
     QVERIFY(files.folders().contains("老化测试"));  // 空的也在
     FileStore withEmpty;
     withEmpty.loadJson(files.toJson());          // 空文件夹也存得下来
@@ -1481,6 +1483,64 @@ void TestAutomation::fileFoldersAndSearch()
     QCOMPARE(files.at(0).folder, QString());     // 文件还在，挪到未分类
     QCOMPARE(files.count(), 4);
     QVERIFY(!files.folders().contains("老化测试"));
+}
+
+void TestAutomation::nestedFolders()
+{
+    FileStore files;
+    QCOMPARE(files.addFolder("主控"), QString("主控"));
+    QCOMPARE(files.addFolder("Flash", "主控"), QString("主控/Flash"));
+    QCOMPARE(files.addFolder("EEPROM", "主控"), QString("主控/EEPROM"));
+    QCOMPARE(files.addFolder("驱动板"), QString("驱动板"));
+    QCOMPARE(FileStore::folderName("主控/Flash"), QString("Flash"));
+    QCOMPARE(FileStore::folderParent("主控/Flash"), QString("主控"));
+    QCOMPARE(FileStore::folderDepth("主控/Flash"), 1);
+    QCOMPARE(files.folders(), (QStringList{"主控", "主控/Flash", "主控/EEPROM", "驱动板"}));
+
+    FileEntry fw;
+    fw.name = "固件";
+    fw.folder = "主控/Flash";
+    const QString fwId = files.add(fw);
+    FileEntry deep;
+    deep.name = "深处";
+    deep.folder = "驱动板/备份/旧版";  // 放进还没建的几层：上面几层自动有了
+    files.add(deep);
+    QVERIFY(files.folders().contains("驱动板/备份"));
+
+    // 调顺序：驱动板挪到主控前面；EEPROM 挪到 Flash 前面
+    QVERIFY(files.moveFolder("驱动板", QString(), "主控"));
+    QCOMPARE(files.folders().first(), QString("驱动板"));
+    QVERIFY(files.moveFolder("主控/EEPROM", "主控", "主控/Flash"));
+    QCOMPARE(files.folders(), (QStringList{"驱动板", "驱动板/备份", "驱动板/备份/旧版", "主控", "主控/EEPROM", "主控/Flash"}));
+    // 放到后面：驱动板放到主控后面(跳过主控的子文件夹)
+    QVERIFY(files.moveFolder("驱动板", QString(), "主控", true));
+    QCOMPARE(files.folders().mid(0, 3), (QStringList{"主控", "主控/EEPROM", "主控/Flash"}));
+
+    // 挪进去：Flash 连同里面的文件挪进驱动板
+    QVERIFY(files.moveFolder("主控/Flash", "驱动板"));
+    QCOMPARE(files.at(files.indexOf(fwId)).folder, QString("驱动板/Flash"));
+    // 不能挪进自己里面；那一层已经有同名的不行
+    QVERIFY(!files.moveFolder("驱动板", "驱动板/备份"));
+    files.addFolder("Flash", "主控");
+    QVERIFY(!files.moveFolder("驱动板/Flash", "主控"));
+
+    // 改名：子文件夹、文件跟着改
+    QVERIFY(files.renameFolder("驱动板", "驱动"));
+    QCOMPARE(files.at(files.indexOf(fwId)).folder, QString("驱动/Flash"));
+    QVERIFY(files.folders().contains("驱动/备份/旧版"));
+    QVERIFY(!files.renameFolder("驱动", "主控"));
+
+    // 删除：里面的东西往上挪一层
+    files.removeFolder("驱动/备份");
+    QVERIFY(files.folders().contains("驱动/旧版"));
+    QCOMPARE(files.at(1).folder, QString("驱动/旧版"));
+    files.removeFolder("驱动");
+    QCOMPARE(files.at(files.indexOf(fwId)).folder, QString("Flash"));  // 驱动/Flash → Flash(最上层)
+
+    // 存进去、读回来：层级和顺序都在
+    FileStore copy;
+    copy.loadJson(files.toJson());
+    QCOMPARE(copy.folders(), files.folders());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
