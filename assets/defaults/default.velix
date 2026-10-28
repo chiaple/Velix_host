@@ -1,0 +1,24 @@
+{
+    "parts": {
+        "appearance": {
+            "background": {
+                "blur": 0,
+                "cardOpacity": 87,
+                "dim": 40,
+                "image": "",
+                "rotation": 0
+            },
+            "dark": {
+                "inputBg": "#001a0500",
+                "plotBg": "#38141518",
+                "surfaceBg": "#000000",
+                "tileBg": "#001b1c20",
+                "windowBg": "#000000"
+            },
+            "glass": true,
+            "light": {},
+            "mode": "system"
+        }
+    },
+    "velixConfig": 1
+}

@@ -259,6 +259,15 @@ qt_add_resources(appVelixHost "icon"
         assets/icon/source.png
 )
 
+# 第一次打开时的默认配置(跟「配置 → 导出」的 .velix 同一个格式)，代码里用 ":/defaults/default.velix" 读取。
+# 现在只用其中的外观部分：用户还没改过外观时用它
+qt_add_resources(appVelixHost "defaults"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/defaults/default.velix
+)
+
 # 流程 JSON 格式说明：中文版给人看(「格式说明」窗口)，英文精简版 + JSON Schema 给 AI(「复制给 AI」时连同当前配置一起复制)。
 # 代码里用 ":/docs/文件名" 读取
 qt_add_resources(appVelixHost "docs"

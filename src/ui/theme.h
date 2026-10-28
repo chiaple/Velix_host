@@ -60,6 +60,9 @@ struct Settings
     static Settings fromJson(const QJsonObject &json);
 };
 
+// 程序里带的默认外观(assets/defaults/default.velix 的 appearance 部分)。用户还没改过外观时用它
+QJsonObject defaultAppearance();
+
 // 启动时调一次：读保存的外观设置，套上
 void apply(QApplication &app);
 

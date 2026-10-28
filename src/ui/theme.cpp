@@ -1,4 +1,5 @@
 #include "ui/theme.h"
+#include "data/configbundle.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -302,6 +303,17 @@ Settings Settings::fromJson(const QJsonObject &json)
     return settings;
 }
 
+QJsonObject defaultAppearance()
+{
+    // assets/defaults/default.velix：跟「配置 → 导出」同一个格式，取其中的 appearance 部分
+    QFile file(QStringLiteral(":/defaults/default.velix"));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return ConfigBundle::parts(QJsonDocument::fromJson(file.readAll()).object(), nullptr)
+        .value(ConfigBundle::key(ConfigBundle::Part::Appearance))
+        .toObject();
+}
+
 void apply(QApplication &app)
 {
     g_app = &app;
@@ -309,8 +321,10 @@ void apply(QApplication &app)
     // macOS 原生风格会忽略一部分样式表规则，混着用反而难看
     app.setStyle(new VelixStyle(QStyleFactory::create(QStringLiteral("Fusion"))));
 
+    // 用户改过外观就用保存的；还没改过(第一次打开)用程序里带的默认配置。
+    // 默认配置不写进用户的设置里：以后换了默认值，没改过外观的用户也会跟着换
     const QByteArray saved = QSettings().value(kSettingsKey).toByteArray();
-    g_settings = Settings::fromJson(QJsonDocument::fromJson(saved).object());
+    g_settings = Settings::fromJson(saved.isEmpty() ? defaultAppearance() : QJsonDocument::fromJson(saved).object());
     rebuild();
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)

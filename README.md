@@ -179,6 +179,9 @@
 - **链路统计**(状态栏)：每秒帧数、文字行数、未识别字节、数据量，判断有没有丢数据。
   连上设备(串口或测试数据)时整条状态栏变成绿色，断开变回灰色
 
+- **第一次打开的默认外观**：`assets/defaults/default.velix`(跟「配置 → 导出」同一个格式)打包在程序里，
+  还没改过外观时用其中的外观部分；不写进用户设置，改过外观的用户不受影响
+
 后续计划见 [Issue #2](https://github.com/chiaple/Velix_host/issues/2)。
 **串口自动化流程引擎**已经能用(侧边栏「流程」标签，可视化编辑、文件传输、变量都有了)，后面还有循环、通知，
 见 [需求](docs/automation-requirements.md)、[设计说明](docs/automation-design.md) 和 [Issue #3](https://github.com/chiaple/Velix_host/issues/3)。
@@ -391,6 +394,7 @@ src/
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
 tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
+assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
 docs/
 ├── images/                 文档用的截图
 ├── automation-requirements.md  串口自动化流程引擎：需求(Issue #3)
