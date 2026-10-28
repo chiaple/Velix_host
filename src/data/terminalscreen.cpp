@@ -288,6 +288,27 @@ bool TerminalScreen::sendKey(int key, Qt::KeyboardModifiers modifiers, const QSt
     return false;
 }
 
+QByteArray TerminalScreen::localEcho(const QByteArray &sent)
+{
+    if (sent.contains('\x1b'))
+        return {};  // 控制序列：方向键、功能键、终端应答
+    QByteArray echo;
+    for (qsizetype i = 0; i < sent.size(); ++i) {
+        const auto c = uchar(sent.at(i));
+        if (c == '\r' || c == '\n') {
+            echo += "\r\n";
+            if (c == '\r' && i + 1 < sent.size() && sent.at(i + 1) == '\n')
+                ++i;  // \r\n 只算一次换行
+        } else if (c == 0x7f || c == 0x08) {
+            echo += "\b \b";  // 退一格、用空格盖掉、再退回来
+        } else if (c >= 0x20) {
+            echo += char(c);  // 看得见的字(包括 UTF-8 中文的各个字节)
+        }
+        // 其它控制字节(Tab、Ctrl+C 等)：不显示
+    }
+    return echo;
+}
+
 void TerminalScreen::sendText(const QString &text)
 {
     // 粘贴：换行统一换成回车键发的东西，其余原样(UTF-8)

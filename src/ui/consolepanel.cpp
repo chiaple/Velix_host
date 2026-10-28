@@ -63,8 +63,11 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_terminal = new TerminalScreen(24, 80, this);
     m_terminalView = new TerminalView(m_terminal, this);
     m_terminalView->hide();
-    // 跟正常终端一样：敲的字发给设备，屏幕上显示的全是设备发回来的(设备的回显)
-    connect(m_terminal, &TerminalScreen::output, this, &ConsolePanel::terminalInput);
+    connect(m_terminal, &TerminalScreen::output, this, [this](const QByteArray &bytes) {
+        emit terminalInput(bytes);
+        if (m_localEcho)  // 设备不回显：自己显示一份，只显示看得见的字(见 TerminalScreen::localEcho)
+            m_terminal->feed(TerminalScreen::localEcho(bytes));
+    });
     m_terminalButton = new QPushButton(tr("终端"), this);
     m_terminalButton->setCheckable(true);
     m_terminalButton->setToolTip(tr("终端模式：每按一个键就发给设备，能用设备的命令行(Tab 补全、方向键、Ctrl+C、颜色)。\n"
@@ -300,7 +303,8 @@ QJsonObject ConsolePanel::saveSettings() const
                                                                             : "\r";
     const QJsonObject terminal{{"on", m_terminalMode},
                                {"enter", enter},
-                               {"backspace", m_terminal->backspace() == TerminalScreen::Backspace::Bs ? "bs" : "del"}};
+                               {"backspace", m_terminal->backspace() == TerminalScreen::Backspace::Bs ? "bs" : "del"},
+                               {"localEcho", m_localEcho}};
     return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}, {"terminal", terminal}};
 }
 
@@ -312,7 +316,7 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
     m_timeFormat = time == QLatin1String("s")      ? TimeFormat::Seconds
                    : time == QLatin1String("none") ? TimeFormat::None
                                                    : TimeFormat::Milliseconds;
-    // 终端(老布局没有这一项：默认关着，回车 \r、退格 DEL。以前的 localEcho 已经去掉，读到也不管)
+    // 终端(老布局没有这一项：默认关着，回车 \r、退格 DEL、不回显)
     const QJsonObject terminal = json.value("terminal").toObject();
     const QString enter = terminal.value("enter").toString(QStringLiteral("\r"));
     m_terminal->setEnter(enter == QLatin1String("\r\n") ? TerminalScreen::Enter::CRLF
@@ -320,6 +324,7 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
                                                           : TerminalScreen::Enter::CR);
     m_terminal->setBackspace(terminal.value("backspace").toString() == QLatin1String("bs") ? TerminalScreen::Backspace::Bs
                                                                                            : TerminalScreen::Backspace::Del);
+    m_localEcho = terminal.value("localEcho").toBool(false);
     setTerminalMode(terminal.value("on").toBool(false));
 }
 
@@ -373,13 +378,18 @@ void ConsolePanel::openSettings()
     backspace->addItem(tr("DEL (0x7F)"), int(TerminalScreen::Backspace::Del));
     backspace->addItem(tr("BS (0x08)"), int(TerminalScreen::Backspace::Bs));
     backspace->setCurrentIndex(backspace->findData(int(m_terminal->backspace())));
+    auto *echo = new QComboBox(&dialog);
+    echo->addItem(tr("不显示(设备会回显)"), false);
+    echo->addItem(tr("自己显示一份"), true);
+    echo->setCurrentIndex(echo->findData(m_localEcho));
 
-    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time, enter, backspace] {
+    connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time, enter, backspace, echo] {
         quiet->setValue(kDefaultQuietMs);
         idle->setValue(StreamDecoder::kIdleFlushMs);
         time->setCurrentIndex(0);
         enter->setCurrentIndex(0);
         backspace->setCurrentIndex(0);
+        echo->setCurrentIndex(0);
     });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -395,9 +405,10 @@ void ConsolePanel::openSettings()
                          "停了这么久就先显示出来，规则和流程也能等到它。")));
     form->addRow(tr("终端：回车发"), enter);
     form->addRow(tr("终端：退格发"), backspace);
+    form->addRow(tr("终端：敲的字"), echo);
     form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
-                         "回车没反应试 \\r\\n，退格删不掉试 BS。"
-                         "敲的字看不到说明设备不回显，这种设备用普通命令行(关掉「终端」)更合适。")));
+                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲的字看不到(对方不回显)就选「自己显示一份」，"
+                         "字显示了两遍就改回来。注意：开着时输密码(比如 sudo)也会显示出来。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 
@@ -408,6 +419,7 @@ void ConsolePanel::openSettings()
     m_timeFormat = TimeFormat(time->currentData().toInt());
     m_terminal->setEnter(TerminalScreen::Enter(enter->currentData().toInt()));
     m_terminal->setBackspace(TerminalScreen::Backspace(backspace->currentData().toInt()));
+    m_localEcho = echo->currentData().toBool();
 }
 
 void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
