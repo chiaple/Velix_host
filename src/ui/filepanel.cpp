@@ -378,7 +378,9 @@ bool FilePanel::canDrop(const QWidget *target, const QMimeData *mime) const
 void FilePanel::drop(const QMimeData *mime, const QString &folder)
 {
     if (mime->hasFormat(QLatin1String(kFileMime))) {
-        m_store->moveToFolder(QString::fromUtf8(mime->data(QLatin1String(kFileMime))), folder);
+        // 挪动会让列表整个重建、删掉现在的行，而拖放这时还没结束(被拖的那一行还在用)：等拖放结束再挪
+        const QString id = QString::fromUtf8(mime->data(QLatin1String(kFileMime)));
+        QTimer::singleShot(0, this, [this, id, folder] { m_store->moveToFolder(id, folder); });
         return;
     }
     QStringList paths;
@@ -442,7 +444,9 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         // 文件夹拖的是整条标题(连同右边的 ⋯)
         QWidget *shown = isFolder ? widget->parentWidget() : widget;
         // QDrag：一次拖放。拖的时候鼠标下面跟着这一行的截图(半透明)
-        auto *drag = new QDrag(widget);
+        // QDrag 挂在面板上，不挂在这一行上：放下时列表会重建，这一行会被删掉，
+        // 挂在它上面的话拖放对象跟着被删，exec() 还没返回就崩溃
+        auto *drag = new QDrag(this);
         drag->setMimeData(mime);
         QPixmap image = shown->grab();
         QPixmap faded(image.size());
@@ -454,8 +458,11 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
         painter.end();
         drag->setPixmap(faded);
         drag->setHotSpot(shown->mapFromGlobal(m_pressPos));
+        // QPointer：exec() 期间这个控件可能已经被删了(列表重建)，删了它会自动变成空指针
+        const QPointer<QWidget> source(widget);
         drag->exec(Qt::MoveAction);  // 一直到松开鼠标才返回
-        if (auto *button = qobject_cast<QPushButton *>(widget))
+        drag->deleteLater();
+        if (auto *button = qobject_cast<QPushButton *>(source.data()))
             button->setDown(false);  // 按下的标题按钮松开了(松开事件被拖放用掉了，它自己不知道)
         return true;
     }
@@ -494,18 +501,20 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             const QString dragged = QString::fromUtf8(dropEvent->mimeData()->data(QLatin1String(kFolderMime)));
             const QString target = widget->property("dropFolder").toString();
             const FolderDrop zone = folderDropZone(widget, dropEvent->position().y());
-            const bool ok = zone == FolderDrop::Into
-                                ? m_store->moveFolder(dragged, target)
-                                : m_store->moveFolder(dragged, FileStore::folderParent(target), target, zone == FolderDrop::After);
-            if (!ok) {
-                // 那一层已经有同名的文件夹：等拖放结束再弹窗(理由同上)
-                QTimer::singleShot(0, this, [this, dragged] {
+            // 跟挪文件一样，等拖放结束再挪：挪完列表重建，现在的标题(包括被拖的那个)都会被删掉
+            QTimer::singleShot(0, this, [this, dragged, target, zone] {
+                const bool ok = zone == FolderDrop::Into
+                                    ? m_store->moveFolder(dragged, target)
+                                    : m_store->moveFolder(dragged, FileStore::folderParent(target), target,
+                                                          zone == FolderDrop::After);
+                if (!ok) {
                     QMessageBox::warning(this, tr("没有挪动"),
                                          tr("那里已经有一个叫「%1」的文件夹了").arg(FileStore::folderName(dragged)));
-                });
-            } else if (zone == FolderDrop::Into) {
-                m_collapsed.remove(target);  // 放进去了：展开，让人看到
-            }
+                } else if (zone == FolderDrop::Into) {
+                    m_collapsed.remove(target);  // 放进去了：展开，让人看到
+                    rebuild();
+                }
+            });
             return true;
         }
         drop(dropEvent->mimeData(), widget->property("dropFolder").toString());
