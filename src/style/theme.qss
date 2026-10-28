@@ -368,6 +368,20 @@ QLabel[role="sectionTitle"] {
     font-weight: 600;
 }
 
+/* 文件区的文件夹标题：▾ 主控 Flash  2，整行能点(折叠 / 展开) */
+QPushButton[role="folderHeader"] {
+    background: transparent;
+    border: none;
+    color: @mutedText;
+    font-weight: 600;
+    text-align: left;
+    padding: 4px 2px;
+}
+
+QPushButton[role="folderHeader"]:hover {
+    color: @text;
+}
+
 QLabel[role="hint"] {
     background: @tileBg;
     border: 1px dashed @buttonBorder;

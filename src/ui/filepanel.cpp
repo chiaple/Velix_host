@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QDialog>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -49,7 +50,19 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     , m_rows(new QVBoxLayout)
     , m_scroll(new QScrollArea(this))
     , m_hint(new QLabel(this))
+    , m_search(new QLineEdit(this))
+    , m_noMatch(new QLabel(this))
 {
+    m_search->setPlaceholderText(tr("搜索名字、标签、文件夹"));
+    m_search->setClearButtonEnabled(true);  // 右边带个 ×，一点就清空
+    connect(m_search, &QLineEdit::textChanged, this, &FilePanel::rebuild);
+    m_noMatch->setProperty("role", "commandContent");
+    m_noMatch->setAlignment(Qt::AlignCenter);
+
+    // QSettings 存的是字符串列表，转成 QSet 方便查
+    const QStringList collapsed = QSettings().value("files/collapsedFolders").toStringList();
+    m_collapsed = QSet<QString>(collapsed.cbegin(), collapsed.cend());
+
     auto *addButton = new QPushButton(tr("＋ 添加文件"), this);
     addButton->setToolTip(tr("固件、配置文件……添加后命令行和流程都能选"));
     connect(addButton, &QPushButton::clicked, this, &FilePanel::addFile);
@@ -75,6 +88,8 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(addButton);
+    layout->addWidget(m_search);
+    layout->addWidget(m_noMatch);
     layout->addWidget(m_hint, 1);
     layout->addWidget(m_scroll, 1);
 
@@ -98,12 +113,63 @@ void FilePanel::rebuild()
         }
         delete item;
     }
-    for (int i = 0; i < m_store->count(); ++i)
-        m_rows->insertWidget(i, createRow(i));
+    // 按文件夹分组。一个文件夹都没有(全是未分类)时不显示组标题，跟以前一样
+    const QString query = m_search->text();
+    const bool searching = !query.trimmed().isEmpty();
+    const QStringList folders = m_store->folders();
+    const bool grouped = !(folders.size() == 1 && folders.first().isEmpty());
+    int position = 0;
+    int shown = 0;
+    for (const QString &folder : folders) {
+        QList<int> members;
+        for (int i = 0; i < m_store->count(); ++i) {
+            if (m_store->at(i).folder == folder && FileStore::matches(m_store->at(i), query))
+                members.append(i);
+        }
+        if (members.isEmpty())
+            continue;  // 搜索时整组都对不上，组标题也不显示
+        shown += int(members.size());
+        if (grouped)
+            m_rows->insertWidget(position++, createFolderHeader(folder, int(members.size())));
+        if (grouped && !searching && m_collapsed.contains(folder))
+            continue;  // 折叠了：只显示标题
+        for (int i : std::as_const(members))
+            m_rows->insertWidget(position++, createRow(i));
+    }
+    m_noMatch->setText(tr("没有对得上「%1」的文件").arg(query.trimmed()));
+    m_noMatch->setVisible(searching && shown == 0);
 
     const bool empty = m_store->count() == 0;
+    m_search->setVisible(!empty);
     m_hint->setVisible(empty);
     m_scroll->setVisible(!empty);
+}
+
+// 文件夹标题：▾ 主控 Flash  2，点一下折叠 / 展开
+QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
+{
+    const bool collapsed = m_collapsed.contains(folder) && m_search->text().trimmed().isEmpty();
+    // 用 QPushButton 不用 QToolButton：样式表的 text-align: left 只对 QPushButton 起作用
+    auto *header = new QPushButton;
+    header->setProperty("role", "folderHeader");
+    header->setCursor(Qt::PointingHandCursor);
+    header->setText(QStringLiteral("%1  %2  %3")
+                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
+                             folder.isEmpty() ? tr("未分类") : folder)
+                        .arg(count));
+    header->setToolTip(collapsed ? tr("展开") : tr("折叠"));
+    header->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    connect(header, &QPushButton::clicked, this, [this, folder] {
+        if (!m_search->text().trimmed().isEmpty())
+            return;  // 搜索时都是展开的，点了不折叠
+        if (m_collapsed.contains(folder))
+            m_collapsed.remove(folder);
+        else
+            m_collapsed.insert(folder);
+        QSettings().setValue("files/collapsedFolders", QStringList(m_collapsed.cbegin(), m_collapsed.cend()));
+        rebuild();
+    });
+    return header;
 }
 
 QWidget *FilePanel::createRow(int index)
@@ -197,6 +263,16 @@ void FilePanel::edit(const QString &id, const QString &newPath)
 
     auto *name = new QLineEdit(entry.name, &dialog);
     name->setPlaceholderText(tr("比如 固件"));
+    // 文件夹：可编辑的下拉框，选已有的，或者打一个新名字就是新文件夹
+    auto *folder = new QComboBox(&dialog);
+    folder->setEditable(true);
+    folder->setInsertPolicy(QComboBox::NoInsert);
+    for (const QString &existing : m_store->folders()) {
+        if (!existing.isEmpty())
+            folder->addItem(existing);
+    }
+    folder->setCurrentText(entry.folder);
+    folder->lineEdit()->setPlaceholderText(tr("可以不填；选一个，或者打个新名字"));
     auto *tags = new QLineEdit(entry.tags.join(QStringLiteral(", ")), &dialog);
     tags->setPlaceholderText(tr("可以不填；比如 0x1234, Flash(逗号或空格分开)"));
     tags->setToolTip(tr("流程的「传输文件」可以写标签，按标签找文件。\n"
@@ -226,7 +302,11 @@ void FilePanel::edit(const QString &id, const QString &newPath)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
-    // 路径一改就重新看文件在不在，不在就不让确定
+    auto *tagError = new QLabel(&dialog);
+    tagError->setProperty("role", "hintError");
+    tagError->setWordWrap(true);
+
+    // 路径一改就重新看文件在不在；标签一改就看有没有打在别的文件上。有问题就不让确定
     auto refresh = [&] {
         FileEntry probe;
         probe.path = path->text().trimmed();
@@ -235,14 +315,27 @@ void FilePanel::edit(const QString &id, const QString &newPath)
         missing = missing || probe.path.isEmpty();
         info->setProperty("role", missing ? "hintError" : "commandContent");
         Theme::repolish(info);
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(!missing);
+
+        // 同一个标签只能打在一个文件上，不然流程按标签找时不知道传哪个
+        QStringList taken;
+        for (const QString &tag : FileStore::parseTags(tags->text())) {
+            const int owner = m_store->tagOwner(tag, entry.id);
+            if (owner >= 0)
+                taken.append(tr("「%1」已经打在「%2」上了").arg(tag, m_store->at(owner).name));
+        }
+        tagError->setText(taken.join('\n') + (taken.isEmpty() ? QString() : tr("\n同一个标签只能打在一个文件上，先把那边的去掉")));
+        tagError->setVisible(!taken.isEmpty());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!missing && taken.isEmpty());
     };
     connect(path, &QLineEdit::textChanged, &dialog, refresh);
+    connect(tags, &QLineEdit::textChanged, &dialog, refresh);
     refresh();
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("名称"), name);
+    form->addRow(tr("文件夹"), folder);
     form->addRow(tr("标签"), tags);
+    form->addRow(QString(), tagError);
     form->addRow(tr("文件"), pathRow);
     form->addRow(QString(), info);
     form->addRow(options);
@@ -254,6 +347,7 @@ void FilePanel::edit(const QString &id, const QString &newPath)
     entry.path = path->text().trimmed();
     entry.name = name->text().trimmed().isEmpty() ? QFileInfo(entry.path).fileName() : name->text().trimmed();
     entry.tags = FileStore::parseTags(tags->text());
+    entry.folder = folder->currentText().trimmed();
     entry.options = options->value();
     if (index >= 0)
         m_store->update(index, entry);
