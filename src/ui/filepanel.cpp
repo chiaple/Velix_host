@@ -154,6 +154,20 @@ QWidget *FilePanel::createRow(int index)
     grid->addWidget(editButton, 0, 4);
     grid->addWidget(removeButton, 0, 5);
     grid->addWidget(info, 1, 0, 1, 6);
+
+    // 标签一个个排成小方块，跟上面的协议标签同一种样子
+    if (!entry.tags.isEmpty()) {
+        auto *tags = new QHBoxLayout;
+        tags->setSpacing(4);
+        for (const QString &text : entry.tags) {
+            auto *chip = new QLabel(text, row);
+            chip->setProperty("role", "commandTag");
+            chip->setToolTip(tr("流程的「传输文件」可以用标签找到这个文件"));
+            tags->addWidget(chip);
+        }
+        tags->addStretch();
+        grid->addLayout(tags, 2, 0, 1, 6);
+    }
     return row;
 }
 
@@ -183,6 +197,10 @@ void FilePanel::edit(const QString &id, const QString &newPath)
 
     auto *name = new QLineEdit(entry.name, &dialog);
     name->setPlaceholderText(tr("比如 固件"));
+    auto *tags = new QLineEdit(entry.tags.join(QStringLiteral(", ")), &dialog);
+    tags->setPlaceholderText(tr("可以不填；比如 0x1234, Flash(逗号或空格分开)"));
+    tags->setToolTip(tr("流程的「传输文件」可以写标签，按标签找文件。\n"
+                        "比如固件按 CRC 打标签，流程里用变量写目标 CRC，改一下变量就换了要传的固件"));
     auto *path = new QLineEdit(entry.path, &dialog);
     path->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     path->setMinimumWidth(360);
@@ -224,6 +242,7 @@ void FilePanel::edit(const QString &id, const QString &newPath)
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("名称"), name);
+    form->addRow(tr("标签"), tags);
     form->addRow(tr("文件"), pathRow);
     form->addRow(QString(), info);
     form->addRow(options);
@@ -234,6 +253,7 @@ void FilePanel::edit(const QString &id, const QString &newPath)
         return;
     entry.path = path->text().trimmed();
     entry.name = name->text().trimmed().isEmpty() ? QFileInfo(entry.path).fileName() : name->text().trimmed();
+    entry.tags = FileStore::parseTags(tags->text());
     entry.options = options->value();
     if (index >= 0)
         m_store->update(index, entry);

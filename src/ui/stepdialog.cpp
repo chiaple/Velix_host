@@ -162,14 +162,26 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     }
     case Step::Type::Transfer: {
         m_file = new QComboBox(this);
+        bool matched = false;  // 已经按编号 / 名字选中了，后面的标签、变量就不再抢
         for (int i = 0; files && i < files->count(); ++i) {
             const FileEntry &file = files->at(i);
             m_file->addItem(tr("%1  ·  %2").arg(file.name, file.options.describe()), file.id);
-            if (file.id == step.file || file.name == step.file)
+            if (!matched && (file.id == step.file || file.name == step.file)) {
                 m_file->setCurrentIndex(i);
+                matched = true;
+            }
         }
-        // 变量排在文件后面：选了变量，运行时按变量的值(文件名)去文件区找。
-        // 文件区里的固件按 CRC 命名，改一下变量就换了要传的固件
+        // 文件后面是标签：选了标签，运行时传带这个标签的文件(有好几个带同一个标签会报错)
+        const QStringList tags = files ? files->allTags() : QStringList();
+        for (const QString &tag : tags) {
+            m_file->addItem(tr("标签 %1").arg(tag), tag);
+            if (!matched && step.file == tag) {
+                m_file->setCurrentIndex(m_file->count() - 1);
+                matched = true;
+            }
+        }
+        // 再后面是变量：选了变量，运行时按变量的值(标签或文件名)去文件区找。
+        // 文件区里的固件按 CRC 打标签(或者命名)，改一下变量就换了要传的固件
         for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
             const QString reference = QStringLiteral("${%1}").arg(it.key());
             m_file->addItem(tr("变量 %1  ·  现在是「%2」").arg(reference, it.value()), reference);

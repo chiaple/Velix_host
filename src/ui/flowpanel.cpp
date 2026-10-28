@@ -468,7 +468,7 @@ QWidget *FlowPanel::createRuleRow(int index)
 // 一行：
 //   FLASH_TARGET  [0x1234        ▾] ✕
 //   流程里写 ${FLASH_TARGET}
-// 下拉框可以直接打字，也可以选文件区里的文件名(文件按 CRC 命名时，选一个就同时定了目标 CRC 和要传的固件)
+// 下拉框可以直接打字，也可以选文件区里的标签或文件名(固件按 CRC 打标签时，选一个就同时定了目标 CRC 和要传的固件)
 QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 {
     auto *row = new QFrame;
@@ -480,10 +480,15 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *box = new QComboBox(row);
     box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
     box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
-    for (int i = 0; m_files && i < m_files->count(); ++i)
-        box->addItem(m_files->at(i).name);
+    // 下拉框里先列标签，再列文件名(去掉重复)：流程按名字、标签都能找到文件
+    QStringList choices = m_files ? m_files->allTags() : QStringList();
+    for (int i = 0; m_files && i < m_files->count(); ++i) {
+        if (!choices.contains(m_files->at(i).name))
+            choices.append(m_files->at(i).name);
+    }
+    box->addItems(choices);
     box->setCurrentText(value);
-    box->setToolTip(tr("可以直接改，也可以从下拉框选文件区里的文件名"));
+    box->setToolTip(tr("可以直接改，也可以从下拉框选文件区里的标签或文件名"));
     box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     box->setMinimumContentsLength(6);
     // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里值没变就不动，
