@@ -269,6 +269,7 @@ QJsonObject Settings::toJson() const
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
                                        {"dim", imageDim},
+                                       {"blur", imageBlur},
                                        {"cardOpacity", cardOpacity}}}};
 }
 
@@ -294,6 +295,7 @@ Settings Settings::fromJson(const QJsonObject &json)
             settings.imageCrop = rect;
     }
     settings.imageDim = qBound(0, background.value("dim").toInt(settings.imageDim), 90);
+    settings.imageBlur = qBound(0, background.value("blur").toInt(settings.imageBlur), 30);
     settings.cardOpacity = qBound(30, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
     return settings;
 }

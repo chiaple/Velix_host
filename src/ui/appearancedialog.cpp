@@ -65,9 +65,11 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_clearImage(new QPushButton(tr("不用背景图"), this))
     , m_cropImage(new QPushButton(tr("裁剪…"), this))
     , m_dim(new QSlider(Qt::Horizontal, this))
+    , m_blur(new QSlider(Qt::Horizontal, this))
     , m_opacity(new QSlider(Qt::Horizontal, this))
     , m_windowOpacity(new QSlider(Qt::Horizontal, this))
     , m_dimValue(new QLabel(this))
+    , m_blurValue(new QLabel(this))
     , m_opacityValue(new QLabel(this))
     , m_windowOpacityValue(new QLabel(this))
 {
@@ -114,6 +116,9 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     // QSlider：滑条，拖动时发 valueChanged，像单片机里读一个电位器
     m_dim->setRange(0, 90);
     m_dim->setValue(m_edited.imageDim);
+    m_blur->setRange(0, 30);
+    m_blur->setValue(m_edited.imageBlur);
+    m_blur->setToolTip(tr("把背景图模糊，透过半透明的卡片看像毛玻璃；0 不模糊"));
     m_opacity->setRange(30, 100);
     m_opacity->setValue(m_edited.cardOpacity);
     auto *imageRow = new QHBoxLayout;
@@ -126,9 +131,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     backgroundGrid->addWidget(new QLabel(tr("图片暗化"), backgroundBox), 1, 0);
     backgroundGrid->addWidget(m_dim, 1, 1);
     backgroundGrid->addWidget(m_dimValue, 1, 2);
-    backgroundGrid->addWidget(new QLabel(tr("卡片不透明度"), backgroundBox), 2, 0);
-    backgroundGrid->addWidget(m_opacity, 2, 1);
-    backgroundGrid->addWidget(m_opacityValue, 2, 2);
+    backgroundGrid->addWidget(new QLabel(tr("图片模糊"), backgroundBox), 2, 0);
+    backgroundGrid->addWidget(m_blur, 2, 1);
+    backgroundGrid->addWidget(m_blurValue, 2, 2);
+    backgroundGrid->addWidget(new QLabel(tr("卡片不透明度"), backgroundBox), 3, 0);
+    backgroundGrid->addWidget(m_opacity, 3, 1);
+    backgroundGrid->addWidget(m_opacityValue, 3, 2);
     backgroundGrid->setColumnStretch(1, 1);
 
     connect(chooseImage, &QPushButton::clicked, this, &AppearanceDialog::chooseImage);
@@ -140,6 +148,11 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     });
     connect(m_dim, &QSlider::valueChanged, this, [this](int value) {
         m_edited.imageDim = value;
+        refreshBackground();
+        preview();
+    });
+    connect(m_blur, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.imageBlur = value;
         refreshBackground();
         preview();
     });
@@ -287,8 +300,10 @@ void AppearanceDialog::refreshBackground()
     m_cropImage->setEnabled(hasImage);
     // 没有背景图时这两个滑条不起作用，灰掉
     m_dim->setEnabled(hasImage);
+    m_blur->setEnabled(hasImage);
     m_opacity->setEnabled(hasImage);
     m_dimValue->setText(QStringLiteral("%1%").arg(m_edited.imageDim));
+    m_blurValue->setText(QString::number(m_edited.imageBlur));
     m_opacityValue->setText(QStringLiteral("%1%").arg(m_edited.cardOpacity));
 }
 

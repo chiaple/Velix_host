@@ -215,6 +215,8 @@ qt_add_executable(appVelixHost
     src/ui/appearancedialog.cpp
     src/ui/imagecropdialog.h
     src/ui/imagecropdialog.cpp
+    src/ui/imageeffects.h
+    src/ui/imageeffects.cpp
     src/ui/configdialog.h
     src/ui/configdialog.cpp
     src/ui/connection/connectionpanel.h

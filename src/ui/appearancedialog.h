@@ -57,9 +57,11 @@ private:
     QPushButton *m_clearImage;
     QPushButton *m_cropImage;
     QSlider *m_dim;
+    QSlider *m_blur;
     QSlider *m_opacity;
     QSlider *m_windowOpacity;
     QLabel *m_dimValue;
+    QLabel *m_blurValue;
     QLabel *m_opacityValue;
     QLabel *m_windowOpacityValue;
 };

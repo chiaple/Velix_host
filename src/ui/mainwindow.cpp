@@ -41,6 +41,7 @@
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "ui/appearancedialog.h"
+#include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
 #include "ui/macwindow.h"
 #endif
@@ -138,18 +139,22 @@ void MainWindow::paintEvent(QPaintEvent *event)
     // 先取用户在「裁剪」里框的那一块，再按"铺满"缩放：等比放大到盖住整个窗口，多出来的部分裁掉
     // (框的长宽比是按当时的窗口定的，窗口拉长拉扁后两边或上下会再多裁一点)
     const QRectF crop = Theme::settings().imageCrop;
-    if (m_scaledFor != size() || m_scaledKey != image.cacheKey() || m_scaledCrop != crop) {
-        const QPixmap part = crop.isEmpty()
-                                 ? image
-                                 : image.copy(QRectF(crop.x() * image.width(), crop.y() * image.height(),
-                                                     crop.width() * image.width(), crop.height() * image.height())
-                                                  .toRect());
+    const int blur = Theme::settings().imageBlur;
+    if (m_scaledFor != size() || m_scaledKey != image.cacheKey() || m_scaledCrop != crop || m_scaledBlur != blur) {
+        // 先裁剪、模糊(毛玻璃)，再缩放到窗口大小。模糊在缩小的图上做，很快
+        const QPixmap part = ImageEffects::blurred(
+            crop.isEmpty() ? image
+                           : image.copy(QRectF(crop.x() * image.width(), crop.y() * image.height(),
+                                               crop.width() * image.width(), crop.height() * image.height())
+                                            .toRect()),
+            blur);
         m_scaledBackground = part.scaled(size() * devicePixelRatioF(), Qt::KeepAspectRatioByExpanding,
                                          Qt::SmoothTransformation);
         m_scaledBackground.setDevicePixelRatio(devicePixelRatioF());
         m_scaledFor = size();
         m_scaledKey = image.cacheKey();
         m_scaledCrop = crop;
+        m_scaledBlur = blur;
     }
 
     QPainter painter(this);
