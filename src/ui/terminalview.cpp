@@ -6,6 +6,7 @@
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QPainter>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include "data/terminalscreen.h"
@@ -15,6 +16,7 @@ namespace {
 
 // 同一个终端屏幕，现在由哪个窗口决定行列数(最后获得焦点的那个)。存在屏幕对象的属性里，几个窗口都能看到
 const char *const kDriverProperty = "velixTerminalDriver";
+constexpr int kSizeHintMs = 1500;
 
 bool isCopy(const QKeyEvent *event)
 {
@@ -47,6 +49,12 @@ TerminalView::TerminalView(TerminalScreen *screen, QWidget *parent)
     setMinimumSize(120, 60);
     // 屏幕内容变了就重画；有新输出时，往上翻着的话保持看的位置不动(历史变多了，往上翻的行数跟着加)
     connect(m_screen, &TerminalScreen::changed, this, qOverload<>(&QWidget::update));
+    // 行列数变了：显示 1.5 秒「列 × 行」，到时间再重画一次把它去掉
+    connect(m_screen, &TerminalScreen::sizeChanged, this, [this] {
+        m_sizeShown.start();
+        update();
+        QTimer::singleShot(kSizeHintMs + 50, this, qOverload<>(&QWidget::update));
+    });
 }
 
 QSize TerminalView::cellSize() const
@@ -169,6 +177,25 @@ void TerminalView::paintEvent(QPaintEvent *)
             painter.setPen(cursorColor);
             painter.drawRect(box.adjusted(0, 0, -1, -1));
         }
+    }
+
+    // 刚改过大小：中间显示「列 × 行」
+    if (m_sizeShown.isValid() && m_sizeShown.elapsed() < kSizeHintMs) {
+        const QString text = QStringLiteral("%1 × %2").arg(m_screen->cols()).arg(m_screen->rows());
+        QFont font = m_font;
+        font.setPointSizeF(m_font.pointSizeF() * 1.6);
+        const QRect box = QFontMetrics(font).boundingRect(text).adjusted(-14, -8, 14, 8);
+        QRect area = box;
+        area.moveCenter(rect().center());
+        QColor back = Theme::color(QStringLiteral("surfaceBg"));
+        back.setAlphaF(0.9);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(back);
+        painter.drawRoundedRect(area, 8, 8);
+        painter.setFont(font);
+        painter.setPen(defaultFg);
+        painter.drawText(area, Qt::AlignCenter, text);
     }
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QWidget>
 
@@ -54,6 +55,7 @@ private:
     TerminalScreen *m_screen;
     QFont m_font;
     int m_scroll = 0;       // 往上翻了多少行(0 = 在最底下)
+    QElapsedTimer m_sizeShown;  // 行列数变了以后在中间显示一会儿「列 × 行」(跟 iTerm 一样)，对照服务器上的 stty size
     QPoint m_selStart{0, 0};  // 选中范围(x 列、y 绝对行)；起点等于终点 = 没选中
     QPoint m_selEnd{0, 0};
     bool m_selecting = false;
