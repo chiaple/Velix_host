@@ -23,7 +23,9 @@ src/automation/                      (velixcore，不含界面)
 ├── flow.*             流程的数据结构(Flow、Step)，JSON 读写
 ├── flowvalidator.*    配置校验：字段合法、引用的流程 / 指令存在、子流程不能循环调用、嵌套深度上限
 ├── flowrunner.*       执行引擎：一个状态机，一步一步执行流程，处理等待、超时、重试、子流程返回
+├── variables.*        流程变量：${名字} 换成值(整段 JSON 里的字符串都换)
 └── automationstore.*  所有规则和流程，整体校验后读入，存取 JSON，示例；
+                       存两份：原样的(编辑、保存)和换过变量的(交给引擎跑)；
                        发 changed(保存用)、rulesChanged、flowsChanged(只启用规则时不打断正在跑的流程)
 
 src/comm/(第六阶段已实现，传输协议不碰串口，放在通信层)
@@ -98,10 +100,18 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
   - 不写时：`>` `<` 这类默认 `number`，`==` 默认 `text`
 - `0xB76A` 和 `0xb76a`：`number` 下相等，`text` 下不相等 —— 这正是需求 4.2 说的"明确区别"
 
-### 4.3 变量
+### 4.3 变量(已实现全局变量)
 
-提取出来的值可以存成变量(`saveAs: "flashCrc"`)，后面的步骤用 `${flashCrc}` 引用，
-比如写日志、拼进发送内容。文件路径也是变量(`${firmwarePath}`)，运行前在界面上选。
+配置最外层的 `"variables": {"FLASH_TARGET": "0x1234"}`，流程和规则里任何字符串都能写 `${FLASH_TARGET}`。
+用户的场景：目标 CRC 既要拿来判断、又决定传哪个固件。文件区里的固件按 CRC 命名，
+条件的 `expected` 和传输步骤的 `file` 都写同一个变量，改一处两边一起变(不在代码里写死"CRC → 文件"的对应关系)。
+
+做法：`AutomationStore` 读配置时存两份。原样的(`${...}` 留着)给编辑界面和保存用；
+把每个流程、规则转回 JSON、换掉字符串里的变量、再用同一个 `fromJson` 读一遍，得到运行用的那份交给引擎。
+这样数值、正则的检查只写一份：`Condition` / `send` 碰到带 `${` 的值先跳过检查，换完再查。
+变量没定义、换完不合法都算配置错误，整份不换。界面上改变量也是拼一份新配置走 `load`，跟改流程同一条路。
+
+还没做：运行中改变量(`wait` 的 `saveAs` 把提取到的值存进变量、`set` 步骤)，要等有实际需要再加。
 
 ## 5. 规则引擎
 
@@ -260,7 +270,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 | 2 | `rule` + RuleEngine + 测试(✅) | 只有测试 |
 | 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试(✅ f8cfcce) | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「流程」标签：列表、运行 / 停止、状态、编辑 JSON、日志；手动发送先提示 / 直接发送(✅) | **第一版能用** |
-| 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；`repeat`、`goto`、变量、notify(未做) | 不用手写 JSON |
+| 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；全局变量(✅)；`repeat`、`goto`、运行中改变量、notify(未做) | 不用手写 JSON |
 | 6 | 文件传输：文件区、XMODEM / XMODEM-1K / YMODEM / 原样发送、命令行发文件、流程的传输步骤(✅) | 能自动烧录 |
 | 7 | 运行监视完善、异常恢复 | — |
 

@@ -35,6 +35,7 @@
 ```json
 {
   "manualSend": "ask",
+  "variables": { ... },
   "flows": [ ... ],
   "rules": [ ... ]
 }
@@ -43,8 +44,24 @@
 | 字段 | 说明 |
 |---|---|
 | `manualSend` | 流程运行时手动在命令行 / 按钮发送：`"ask"` 先弹窗确认(默认)，`"allow"` 直接发 |
+| `variables` | 变量，可以没有。见下面 2.1 |
 | `flows` | 流程列表 |
 | `rules` | 规则列表，可以没有(只手动点「运行」) |
+
+### 2.1 变量 `variables`
+
+几个地方要用同一个值(比如目标 CRC 既要拿来判断、又是要传的文件名)时，定义成变量：
+
+```json
+"variables": {"FLASH_TARGET": "0x1234", "EEPROM_TARGET": "0xc722"}
+```
+
+- 变量名只能用字母、数字、下划线，不能以数字开头。值写成字符串(写数字也行)
+- 流程和规则里**任何字符串**都可以写 `${变量名}`，运行前换成变量的值：条件的 `expected`、`send` 的 `data`、
+  `log` / `return` 的 `message`、`transfer` 的 `file`、`extract` 的 `keyword` 等。可以和别的字拼在一起，比如 `"data": "SET ${N}"`
+- 只换字符串：`timeoutMs`、`retries` 这类数字字段不能写变量
+- 用到了没定义的变量，或者换完以后不合法(比如按数值比较，变量的值却不是数)，整份配置保存不了
+- 用户在「流程」标签的「变量」里改值，可以直接打字，也可以从下拉框选文件区里的文件名
 
 ## 3. 流程
 
@@ -163,7 +180,7 @@
 
 | 字段 | 说明 |
 |---|---|
-| `file` | 文件区里文件的**名字**(比如 `"固件"`)。文件本身由用户在「文件」标签里添加 |
+| `file` | 文件区里文件的**名字**(比如 `"固件"`)，也可以写变量(比如 `"${FLASH_TARGET}"`，文件区里的文件按 CRC 命名)。文件本身由用户在「文件」标签里添加 |
 | `transfer` | 不写就用文件区里给这个文件设好的传输方式。写了就用这里的，见下表 |
 | `onFail` | `"fail"`(默认)或 `"continue"` |
 
@@ -269,12 +286,16 @@ INV EEPROM CRC   :0x9999
 3.EEPROM Upgrade       (e)
 ```
 
-需求：Flash CRC 不是 0x1234 就发 `f`、用 XMODEM-1K 传「固件」；EEPROM CRC 不是 0xc722 就发 `e`、传「EEPROM」；
+需求：Flash CRC 不是 0x1234 就发 `f`、用 XMODEM-1K 传 Flash 固件；EEPROM CRC 不是 0xc722 就发 `e`、传 EEPROM 数据；
 烧完后板子会刷新打印一次，这次不理会，下一次打印再检查；两个都对什么都不发。
+
+目标 CRC 写成变量：文件区里的固件按 CRC 命名(「0x1234」「0xc722」)，`transfer` 的 `file` 也写同一个变量。
+换一版固件时，把新文件加进文件区、按它的 CRC 命名，再把变量改成这个 CRC，判断和要传的文件就一起换了。
 
 ```json velix
 {
   "manualSend": "ask",
+  "variables": {"FLASH_TARGET": "0x1234", "EEPROM_TARGET": "0xc722"},
   "flows": [
     {
       "id": "BootCheck",
@@ -285,18 +306,18 @@ INV EEPROM CRC   :0x9999
          "condition": {"op": "exists"}, "timeoutMs": 2000},
         {"type": "if",
          "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 6, "length": 6},
-         "condition": {"op": "!=", "expected": "0x1234", "compare": "number"},
+         "condition": {"op": "!=", "expected": "${FLASH_TARGET}", "compare": "number"},
          "then": [
            {"type": "log", "message": "Flash CRC 不对，升级 Flash"},
            {"type": "wait", "id": "等菜单打完", "match": "EEPROM Upgrade", "timeoutMs": 2000},
            {"type": "send", "data": "f", "lineEnding": ""},
-           {"type": "transfer", "id": "传 Flash 固件", "file": "固件", "transfer": {"protocol": "xmodem1k"}},
+           {"type": "transfer", "id": "传 Flash 固件", "file": "${FLASH_TARGET}", "transfer": {"protocol": "xmodem1k"}},
            {"type": "wait", "id": "等烧完后刷新的 Flash CRC",
             "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 6, "length": 6},
             "condition": {"op": "exists"}, "timeoutMs": 15000},
            {"type": "if",
             "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 6, "length": 6},
-            "condition": {"op": "!=", "expected": "0x1234", "compare": "number"},
+            "condition": {"op": "!=", "expected": "${FLASH_TARGET}", "compare": "number"},
             "then": [
               {"type": "return", "result": "fail", "message": "烧完后 Flash CRC 还是不对，烧录没成功"}
             ]},
@@ -311,18 +332,18 @@ INV EEPROM CRC   :0x9999
          "condition": {"op": "exists"}, "timeoutMs": 2000},
         {"type": "if",
          "extract": {"mode": "after_keyword", "keyword": "INV EEPROM CRC", "position": 5, "length": 6},
-         "condition": {"op": "!=", "expected": "0xc722", "compare": "number"},
+         "condition": {"op": "!=", "expected": "${EEPROM_TARGET}", "compare": "number"},
          "then": [
            {"type": "log", "message": "EEPROM CRC 不对，升级 EEPROM"},
            {"type": "wait", "id": "等菜单打完", "match": "EEPROM Upgrade", "timeoutMs": 2000},
            {"type": "send", "data": "e", "lineEnding": ""},
-           {"type": "transfer", "id": "传 EEPROM 数据", "file": "EEPROM", "transfer": {"protocol": "xmodem1k"}},
+           {"type": "transfer", "id": "传 EEPROM 数据", "file": "${EEPROM_TARGET}", "transfer": {"protocol": "xmodem1k"}},
            {"type": "wait", "id": "等烧完后刷新的 EEPROM CRC",
             "extract": {"mode": "after_keyword", "keyword": "INV EEPROM CRC", "position": 5, "length": 6},
             "condition": {"op": "exists"}, "timeoutMs": 15000},
            {"type": "if",
             "extract": {"mode": "after_keyword", "keyword": "INV EEPROM CRC", "position": 5, "length": 6},
-            "condition": {"op": "!=", "expected": "0xc722", "compare": "number"},
+            "condition": {"op": "!=", "expected": "${EEPROM_TARGET}", "compare": "number"},
             "then": [
               {"type": "return", "result": "fail", "message": "烧完后 EEPROM CRC 还是不对，烧录没成功"}
             ]},
@@ -350,6 +371,7 @@ INV EEPROM CRC   :0x9999
 ```
 
 要点：
+- 目标 CRC 只在 `variables` 里写一次，条件的 `expected` 和要传的 `file` 都用 `${...}`
 - 规则在第一行 `Inverter Driver` 就启动流程；流程里先 `wait` 等 CRC 那一行，再 `if` 判断
 - 发命令之前先等菜单最后一行 `EEPROM Upgrade`，不在设备打印到一半时发
 - 烧完后流程不马上结束，继续等刷新打印的 CRC 和菜单：这段时间流程在运行，规则被忽略，刷新的那次打印就不会再触发
