@@ -407,8 +407,8 @@ void ConsolePanel::openSettings()
     form->addRow(tr("终端：退格发"), backspace);
     form->addRow(tr("终端：敲的字"), echo);
     form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
-                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲字看不到(设备不回显)才选「自己显示一份」；"
-                         "SSH、Linux 板子自己会回显，开了字会显示两遍。")));
+                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲的字看不到(对方不回显)就选「自己显示一份」，"
+                         "字显示了两遍就改回来。注意：开着时输密码(比如 sudo)也会显示出来。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 
