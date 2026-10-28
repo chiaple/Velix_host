@@ -19,6 +19,7 @@ private slots:
     void repliesToDevice();
     void resizeKeepsText();
     void garbageAndResizeDoNotCrash();
+    void localEchoShowsOnlyText();
 };
 
 // 收集 output 信号发出的字节
@@ -208,6 +209,21 @@ void TestTerminal::garbageAndResizeDoNotCrash()
         screen.resize(2 + int(next() % 60), 10 + int(next() % 150));
     }
     QVERIFY(screen.rows() >= 2);
+}
+
+void TestTerminal::localEchoShowsOnlyText()
+{
+    QCOMPARE(TerminalScreen::localEcho("ls"), QByteArray("ls"));
+    QCOMPARE(TerminalScreen::localEcho("\r"), QByteArray("\r\n"));
+    QCOMPARE(TerminalScreen::localEcho("a\r\nb"), QByteArray("a\r\nb"));
+    QCOMPARE(TerminalScreen::localEcho("\x7f"), QByteArray("\b \b"));
+    QCOMPARE(TerminalScreen::localEcho("\xe4\xb8\xad"), QByteArray("\xe4\xb8\xad"));  // 中文
+    // 方向键、终端应答、Tab、Ctrl+C：不显示。方向键原样显示的话，自己的光标会动，设备的重画就全错位了
+    QVERIFY(TerminalScreen::localEcho("\x1b[B").isEmpty());
+    QVERIFY(TerminalScreen::localEcho("\x1bOA").isEmpty());
+    QVERIFY(TerminalScreen::localEcho("\x1b[?1;2c").isEmpty());
+    QVERIFY(TerminalScreen::localEcho("\t").isEmpty());
+    QVERIFY(TerminalScreen::localEcho("\x03").isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestTerminal)

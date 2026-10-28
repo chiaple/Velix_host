@@ -64,6 +64,11 @@ public:
     bool sendKey(int key, Qt::KeyboardModifiers modifiers, const QString &text);
     void sendText(const QString &text);  // 粘贴：原样发(换行换成回车键发的东西)
 
+    // 本地回显：设备不回显时，把发出去的东西在自己屏幕上显示成什么。只显示看得见的字：
+    // 回车 → 换行，退格 → 退一格并擦掉；方向键这类控制序列(ESC 开头)、终端自己的应答、Ctrl 组合键都不显示。
+    // 原样显示的话，方向键 ESC [ B 在自己屏幕上就是"光标下移一行"，之后设备的重画全部错位
+    static QByteArray localEcho(const QByteArray &sent);
+
     void setEnter(Enter enter) { m_enter = enter; }
     Enter enter() const { return m_enter; }
     void setBackspace(Backspace backspace) { m_backspace = backspace; }

@@ -65,8 +65,8 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_terminalView->hide();
     connect(m_terminal, &TerminalScreen::output, this, [this](const QByteArray &bytes) {
         emit terminalInput(bytes);
-        if (m_localEcho)  // 设备不回显：自己显示一份(回车只回到行首的话看不出换行，补一个 \n)
-            m_terminal->feed(bytes == "\r" ? QByteArray("\r\n") : bytes);
+        if (m_localEcho)  // 设备不回显：自己显示一份，只显示看得见的字(见 TerminalScreen::localEcho)
+            m_terminal->feed(TerminalScreen::localEcho(bytes));
     });
     m_terminalButton = new QPushButton(tr("终端"), this);
     m_terminalButton->setCheckable(true);
@@ -407,7 +407,8 @@ void ConsolePanel::openSettings()
     form->addRow(tr("终端：退格发"), backspace);
     form->addRow(tr("终端：敲的字"), echo);
     form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
-                         "回车没反应试 \\r\\n，退格删不掉试 BS，敲字看不到就选「自己显示一份」。")));
+                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲字看不到(设备不回显)才选「自己显示一份」；"
+                         "SSH、Linux 板子自己会回显，开了字会显示两遍。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 
