@@ -36,6 +36,9 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 1. 本地编译无警告(`-Wall -Wextra`)
 2. `ctest` 全部通过；改了 `comm/`、`data/`、`analysis/` 或 `automation/` 就补对应的测试
 3. 改了界面就截图看一眼，确认没有错位
+   - 截图用的 offscreen 平台不支持真正的拖放(`QDrag::exec()` 马上返回)，直接发拖放事件也绕过了 `exec()` 里的事件循环。
+     改了拖放就用 `xvfb-run` + xcb 平台，用 QTest 发鼠标按下 / 移动 / 松开真拖一次，最好开 AddressSanitizer。
+     (2026-10 文件夹拖动崩溃就是这样漏掉的：放下时列表重建删掉了被拖的控件，`exec()` 返回后还在用它)
 4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
 
 ## Windows 上容易踩的坑
