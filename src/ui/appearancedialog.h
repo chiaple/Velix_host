@@ -60,11 +60,9 @@ private:
     QSlider *m_dim;
     QSlider *m_blur;
     QSlider *m_opacity;
-    QSlider *m_windowOpacity;
     QLabel *m_dimValue;
     QLabel *m_blurValue;
     QLabel *m_opacityValue;
-    QLabel *m_windowOpacityValue;
     QCheckBox *m_glass;      // 窗口毛玻璃
     QLabel *m_glassNote;     // 毛玻璃下面的提示(要重启、被背景图盖住、这个系统不支持)
 };

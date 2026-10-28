@@ -266,7 +266,6 @@ QJsonObject Settings::toJson() const
     return {{"mode", modeName(mode)},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
-            {"windowOpacity", windowOpacity},
             {"glass", systemGlass},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
@@ -286,7 +285,6 @@ Settings Settings::fromJson(const QJsonObject &json)
         settings.mode = Mode::System;
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
-    settings.windowOpacity = qBound(20, json.value("windowOpacity").toInt(settings.windowOpacity), 100);
     settings.systemGlass = json.value("glass").toBool(settings.systemGlass);
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();

@@ -122,15 +122,12 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     connectDataFlow();
 
-    // 外观变了(换了背景图、调了暗化)：重画一遍窗口底层
+    // 外观变了(换了背景图、调了暗化、开关毛玻璃)：重画一遍窗口底层
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
-        setWindowOpacity(Theme::settings().windowOpacity / 100.0);
         updateGlass();
         update();
     });
-    // 启动时先按保存的设置设一次透明度、毛玻璃
-    setWindowOpacity(Theme::settings().windowOpacity / 100.0);
-    updateGlass();
+    updateGlass();  // 启动时按保存的设置显示 / 藏起毛玻璃
 
     restoreState();
     updateConnectionState();

@@ -91,7 +91,7 @@ void SplashScreen::finish()
     hide();
 
     if (m_mainWindow) {
-        // 淡入到主窗口原来的透明度(「外观」里可以把窗口调成半透明)，不是固定淡到 1，不然设置被盖掉
+        // 淡入到主窗口原来的透明度，不是固定淡到 1(主窗口要是事先设成了半透明，固定淡到 1 会把它盖掉)
         const qreal target = m_mainWindow->windowOpacity();
         m_mainWindow->setWindowOpacity(0.0);
         m_mainWindow->show();

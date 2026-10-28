@@ -68,11 +68,9 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_dim(new QSlider(Qt::Horizontal, this))
     , m_blur(new QSlider(Qt::Horizontal, this))
     , m_opacity(new QSlider(Qt::Horizontal, this))
-    , m_windowOpacity(new QSlider(Qt::Horizontal, this))
     , m_dimValue(new QLabel(this))
     , m_blurValue(new QLabel(this))
     , m_opacityValue(new QLabel(this))
-    , m_windowOpacityValue(new QLabel(this))
     , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
     , m_glassNote(new QLabel(this))
 {
@@ -96,12 +94,6 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     }
     modeRow->addStretch();
 
-    // ---- 窗口不透明度：整个窗口(连同上面的字)一起变透明，透出后面的桌面 ----
-    m_windowOpacity->setRange(20, 100);  // 最低 20%：再低就看不清，找不回这个设置了
-    m_windowOpacity->setToolTip(tr("100% 完全不透明；越小越透出后面的桌面(连字一起变淡)"));
-    m_windowOpacity->setValue(m_edited.windowOpacity);
-    m_windowOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.windowOpacity));
-
     // 卡片不透明度：背景图和毛玻璃共用，越小面板、控件越透出底下的图 / 毛玻璃
     m_opacity->setRange(30, 100);
     m_opacity->setValue(m_edited.cardOpacity);
@@ -112,25 +104,16 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     m_glassNote->setWordWrap(true);
 
     auto *windowGrid = new QGridLayout;
-    windowGrid->addWidget(new QLabel(tr("窗口不透明度"), this), 0, 0);
-    windowGrid->addWidget(m_windowOpacity, 0, 1);
-    windowGrid->addWidget(m_windowOpacityValue, 0, 2);
-    windowGrid->addWidget(new QLabel(tr("卡片不透明度"), this), 1, 0);
-    windowGrid->addWidget(m_opacity, 1, 1);
-    windowGrid->addWidget(m_opacityValue, 1, 2);
-    windowGrid->addWidget(m_glass, 2, 0, 1, 3);
-    windowGrid->addWidget(m_glassNote, 3, 0, 1, 3);
+    windowGrid->addWidget(new QLabel(tr("卡片不透明度"), this), 0, 0);
+    windowGrid->addWidget(m_opacity, 0, 1);
+    windowGrid->addWidget(m_opacityValue, 0, 2);
+    windowGrid->addWidget(m_glass, 1, 0, 1, 3);
+    windowGrid->addWidget(m_glassNote, 2, 0, 1, 3);
     windowGrid->setColumnStretch(1, 1);
 
     connect(m_glass, &QCheckBox::toggled, this, [this](bool on) {
         m_edited.systemGlass = on;
         refreshBackground();
-        preview();
-    });
-
-    connect(m_windowOpacity, &QSlider::valueChanged, this, [this](int value) {
-        m_edited.windowOpacity = value;
-        m_windowOpacityValue->setText(QStringLiteral("%1%").arg(value));
         preview();
     });
 

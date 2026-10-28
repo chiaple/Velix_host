@@ -54,7 +54,6 @@ struct Settings
     int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
     int imageBlur = 0;        // 图片模糊多少(0 ~ 30)：0 不模糊，大一点透过半透明的卡片看像毛玻璃
     int cardOpacity = 85;     // 面板、控件、波形图的不透明度(30 ~ 100%)：越小越透出背景图
-    int windowOpacity = 100;   // 整个窗口的不透明度(20 ~ 100%)：越小越透出后面的桌面
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(目前只有 macOS)
 
     QJsonObject toJson() const;
