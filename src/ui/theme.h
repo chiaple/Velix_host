@@ -55,10 +55,17 @@ struct Settings
     int imageBlur = 0;        // 图片模糊多少(0 ~ 30)：0 不模糊，大一点透过半透明的卡片看像毛玻璃
     int cardOpacity = 85;     // 面板、控件、波形图的不透明度(0 ~ 100%)：越小越透出背景图，0 是完全透明
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(目前只有 macOS)
+    // 毛玻璃用系统的哪种材质(glassMaterials() 里的 key)。不同材质模糊程度、着色不一样。
+    // 苹果没有公开「模糊半径」的接口，想要更糊 / 更清楚就换材质
+    QString glassMaterial = QStringLiteral("window");
+    int glassTint = 0;        // 毛玻璃上盖一层窗口底色，盖多少(0 ~ 90%)：越大桌面透出得越淡
 
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);
 };
+
+// 毛玻璃能选的材质：{key, 中文名}，key 存进设置，macwindow.mm 按 key 换成系统的材质
+QList<QPair<QString, QString>> glassMaterials();
 
 // 启动时调一次：读保存的外观设置，套上
 void apply(QApplication &app);

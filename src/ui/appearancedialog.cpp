@@ -3,6 +3,7 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -72,6 +73,9 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_blurValue(new QLabel(this))
     , m_opacityValue(new QLabel(this))
     , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
+    , m_glassMaterial(new QComboBox(this))
+    , m_glassTint(new QSlider(Qt::Horizontal, this))
+    , m_glassTintValue(new QLabel(this))
     , m_glassNote(new QLabel(this))
 {
     setWindowTitle(tr("外观"));
@@ -100,6 +104,14 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     m_opacity->setToolTip(tr("面板、控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
 
     m_glass->setChecked(m_edited.systemGlass);
+    // 毛玻璃的模糊程度苹果不让调，换材质看效果；再用底色浓度调桌面透出多少
+    for (const auto &[key, label] : Theme::glassMaterials())
+        m_glassMaterial->addItem(label, key);
+    m_glassMaterial->setCurrentIndex(qMax(0, m_glassMaterial->findData(m_edited.glassMaterial)));
+    m_glassMaterial->setToolTip(tr("系统现成的几种毛玻璃，模糊程度和颜色不一样，选了当场就能看到"));
+    m_glassTint->setRange(0, 90);
+    m_glassTint->setValue(m_edited.glassTint);
+    m_glassTint->setToolTip(tr("在毛玻璃上盖一层窗口底色：0 桌面透得最多，越大桌面越淡、字越清楚"));
     m_glassNote->setProperty("role", "note");
     m_glassNote->setWordWrap(true);
 
@@ -108,11 +120,25 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     windowGrid->addWidget(m_opacity, 0, 1);
     windowGrid->addWidget(m_opacityValue, 0, 2);
     windowGrid->addWidget(m_glass, 1, 0, 1, 3);
-    windowGrid->addWidget(m_glassNote, 2, 0, 1, 3);
+    windowGrid->addWidget(new QLabel(tr("毛玻璃材质"), this), 2, 0);
+    windowGrid->addWidget(m_glassMaterial, 2, 1, 1, 2);
+    windowGrid->addWidget(new QLabel(tr("毛玻璃底色"), this), 3, 0);
+    windowGrid->addWidget(m_glassTint, 3, 1);
+    windowGrid->addWidget(m_glassTintValue, 3, 2);
+    windowGrid->addWidget(m_glassNote, 4, 0, 1, 3);
     windowGrid->setColumnStretch(1, 1);
 
     connect(m_glass, &QCheckBox::toggled, this, [this](bool on) {
         m_edited.systemGlass = on;
+        refreshBackground();
+        preview();
+    });
+    connect(m_glassMaterial, &QComboBox::currentIndexChanged, this, [this] {
+        m_edited.glassMaterial = m_glassMaterial->currentData().toString();
+        preview();
+    });
+    connect(m_glassTint, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.glassTint = value;
         refreshBackground();
         preview();
     });
@@ -309,6 +335,11 @@ void AppearanceDialog::refreshBackground()
 
     // 毛玻璃的提示：只说现在要注意的那一件事
     m_glass->setEnabled(Theme::glassSupported());
+    // 材质和底色只在毛玻璃开着、没被背景图盖住时起作用
+    const bool glassOn = Theme::glassSupported() && m_edited.systemGlass && !hasImage;
+    m_glassMaterial->setEnabled(glassOn);
+    m_glassTint->setEnabled(glassOn);
+    m_glassTintValue->setText(QStringLiteral("%1%").arg(m_edited.glassTint));
     if (!Theme::glassSupported())
         m_glassNote->setText(tr("目前只支持 macOS，Windows 11 的云母效果以后再做"));
     else if (m_edited.systemGlass && hasImage)
