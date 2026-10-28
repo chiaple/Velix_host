@@ -91,11 +91,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     }
     modeRow->addStretch();
 
-    // ---- 窗口透明度 ----
-    m_windowOpacity->setRange(20, 100);
+    // ---- 窗口不透明度：整个窗口(连同上面的字)一起变透明，透出后面的桌面 ----
+    m_windowOpacity->setRange(20, 100);  // 最低 20%：再低就看不清，找不回这个设置了
+    m_windowOpacity->setToolTip(tr("100% 完全不透明；越小越透出后面的桌面(连字一起变淡)"));
     m_windowOpacity->setValue(m_edited.windowOpacity);
     auto *windowOpacityRow = new QHBoxLayout;
-    windowOpacityRow->addWidget(new QLabel(tr("窗口透明度"), this));
+    windowOpacityRow->addWidget(new QLabel(tr("窗口不透明度"), this));
     windowOpacityRow->addWidget(m_windowOpacity);
     windowOpacityRow->addWidget(m_windowOpacityValue);
     m_windowOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.windowOpacity));
