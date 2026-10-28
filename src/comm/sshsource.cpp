@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QMutexLocker>
+#include <QtEndian>
 
 #include <libssh/libssh.h>
 
@@ -96,6 +97,62 @@ QString SshSource::description() const
 }
 
 // ---------- SSH 线程 ----------
+
+namespace {
+
+// 开 pty(服务器那边的"终端")，同时告诉服务器这个终端的设置。
+// libssh 0.11 起，不指定的话会把本程序标准输入那个终端的设置原样发过去：从终端窗口或 IDE 里启动程序时，
+// 那个终端的「回显」可能正关着，服务器上的 bash 就不显示敲的字(跟输密码时一样)。
+// 所以明确发一份跟 OpenSSH 客户端差不多的标准设置。0.10 及以前不发设置，服务器用它的默认值(回显开)，不用管
+int requestPty(ssh_channel channel, const char *term, int cols, int rows)
+{
+#if LIBSSH_VERSION_INT >= SSH_VERSION_INT(0, 11, 0)
+    // RFC 4254 第 8 节的格式：每项 1 字节编号 + 4 字节数值(大端)，最后一个字节 0 表示结束
+    struct Mode
+    {
+        uchar opcode;
+        quint32 value;
+    };
+    static constexpr Mode kModes[] = {
+        {1, 3},       // VINTR：Ctrl+C 中断
+        {3, 0x7f},    // VERASE：退格键发的是 DEL(0x7F)
+        {4, 0x15},    // VKILL：Ctrl+U 删整行
+        {5, 4},       // VEOF：Ctrl+D
+        {10, 0x1a},   // VSUSP：Ctrl+Z
+        {36, 1},      // ICRNL：回车当换行
+        {38, 1},      // IXON
+        {42, 1},      // IUTF8：按 UTF-8 处理输入(退格能删掉整个中文字)
+        {50, 1},      // ISIG：Ctrl+C 这些发信号
+        {51, 1},      // ICANON：行编辑
+        {53, 1},      // ECHO：回显(关掉的话 bash 不显示敲的字)
+        {54, 1},      // ECHOE
+        {55, 1},      // ECHOK
+        {59, 1},      // IEXTEN
+        {60, 1},      // ECHOCTL：Ctrl+C 显示成 ^C
+        {61, 1},      // ECHOKE
+        {70, 1},      // OPOST：输出处理
+        {72, 1},      // ONLCR：输出的 \n 变成 \r\n
+        {91, 1},      // CS8：8 位字符
+        {128, 38400}, // 输入波特率(对 pty 没意义，惯例填一个)
+        {129, 38400}, // 输出波特率
+    };
+    QByteArray modes;
+    for (const Mode &mode : kModes) {
+        modes.append(char(mode.opcode));
+        char value[4];
+        qToBigEndian(mode.value, value);
+        modes.append(value, 4);
+    }
+    modes.append('\0');  // TTY_OP_END
+    return ssh_channel_request_pty_size_modes(channel, term, cols, rows,
+                                              reinterpret_cast<const unsigned char *>(modes.constData()),
+                                              size_t(modes.size()));
+#else
+    return ssh_channel_request_pty_size(channel, term, cols, rows);
+#endif
+}
+
+} // namespace
 
 void SshWorker::enqueue(const QByteArray &data)
 {
@@ -212,8 +269,8 @@ void SshWorker::run()
         ptyCols = m_cols;
         m_resized = false;
     }
-    const int ptyOk = m_terminal ? ssh_channel_request_pty_size(channel, "xterm-256color", ptyCols, ptyRows)
-                                 : ssh_channel_request_pty_size(channel, "dumb", 160, 48);
+    const int ptyOk = m_terminal ? requestPty(channel, "xterm-256color", ptyCols, ptyRows)
+                                 : requestPty(channel, "dumb", 160, 48);
     if (ptyOk != SSH_OK || ssh_channel_request_shell(channel) != SSH_OK)
         return fail(tr("开不了 shell"));
     emit connected();
