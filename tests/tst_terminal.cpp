@@ -18,6 +18,7 @@ private slots:
     void enterAndBackspaceSettings();
     void repliesToDevice();
     void resizeKeepsText();
+    void garbageAndResizeDoNotCrash();
 };
 
 // 收集 output 信号发出的字节
@@ -191,6 +192,22 @@ void TestTerminal::resizeKeepsText()
     QCOMPARE(screen.lineText(0), QString("second"));
     QCOMPARE(screen.lineText(1), QString("third"));
     QCOMPARE(screen.lineText(-1), QString("first"));
+}
+
+void TestTerminal::garbageAndResizeDoNotCrash()
+{
+    // 串口上的乱码(波形帧之类)喂进去，再来回改大小：原版 libvterm 有时会直接 abort()(见 README.velix.md)
+    TerminalScreen screen(24, 80);
+    quint32 seed = 12345;
+    auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };  // 固定种子，每次结果一样
+    for (int round = 0; round < 300; ++round) {
+        QByteArray junk(int(next() % 400), Qt::Uninitialized);
+        for (char &c : junk)
+            c = char(next() & 0xff);
+        screen.feed(junk);
+        screen.resize(2 + int(next() % 60), 10 + int(next() % 150));
+    }
+    QVERIFY(screen.rows() >= 2);
 }
 
 QTEST_GUILESS_MAIN(TestTerminal)

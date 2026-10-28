@@ -708,14 +708,8 @@ void MainWindow::connectDataFlow()
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
-            if (used < data.size()) {
-                const QByteArrayView rest = QByteArrayView(data).sliced(used);
-                m_decoder->feed(rest);  // 剩下的(比如设备打印的结果)照常显示
-                // 终端模式：原样的字节(带光标移动、颜色这些控制序列)交给终端屏幕去"画"；
-                // 解码器照样喂，通道数据和流程规则不受影响
-                if (m_console->terminalMode())
-                    m_console->feedTerminal(rest.toByteArray());
-            }
+            if (used < data.size())
+                m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
         });
 
         // 连接状态
@@ -728,6 +722,7 @@ void MainWindow::connectDataFlow()
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_unevaluableRules.clear();
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
+            m_console->focusTerminal();  // 终端模式：连上就能直接打字
             updateConnectionState();
         });
         connect(source, &DataSource::closed, this, [this] {
@@ -750,6 +745,11 @@ void MainWindow::connectDataFlow()
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
+    // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
+    // 不能直接把收到的原始字节给终端：波形帧里碰巧有的控制字节会把屏幕搞乱(打的字都看不见了)
+    connect(m_decoder, &StreamDecoder::terminalBytes, m_console, &ConsolePanel::feedTerminal);
+    connect(m_console, &ConsolePanel::terminalModeChanged, m_decoder, &StreamDecoder::setTerminalPassthrough);
+    m_decoder->setTerminalPassthrough(m_console->terminalMode());
     // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
     connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
     // 命令行看不见时记未读。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记

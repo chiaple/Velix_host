@@ -68,6 +68,7 @@ private slots:
     void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
+    void terminalPassthroughSkipsFrames();
     void frameRateMeterAverages();
 
     void spectrumFindsSinePeaks();
@@ -587,6 +588,44 @@ void TestStreamDecoder::gridPlacementFindsFreeSpots()
 
     QCOMPARE(bottomRow({}), 0);
     QCOMPARE(bottomRow(occupied), 8);
+}
+
+void TestStreamDecoder::terminalPassthroughSkipsFrames()
+{
+    StreamDecoder decoder;
+    QByteArray terminal;
+    connect(&decoder, &StreamDecoder::terminalBytes, &decoder, [&](const QByteArray &bytes) { terminal += bytes; });
+
+    // 没开：不交
+    decoder.feed(QByteArray("abc\n"));
+    QVERIFY(terminal.isEmpty());
+
+    // 先连发几帧，让 JustFloat 锁定通道数(实际设备一直在发波形，很快就锁定了)
+    const QByteArray frame = justFloat({1.0f, 0.0f, 2.5f});
+    for (int i = 0; i < 5; ++i)
+        decoder.feed(frame);
+    QCOMPARE(decoder.lockedChannels(), 3);
+
+    decoder.setTerminalPassthrough(true);
+    // 波形帧不交，前后的文字(带颜色控制序列)原样交
+    decoder.feed(frame + QByteArray("\x1b[32mmsh />\x1b[0m ") + frame);
+    QCOMPARE(terminal, QByteArray("\x1b[32mmsh />\x1b[0m "));
+
+    // 打字的回显：一个字一个字来，没有换行也马上交
+    terminal.clear();
+    decoder.feed(QByteArray("p"));
+    QCOMPARE(terminal, QByteArray("p"));
+    decoder.feed(QByteArray("s"));
+    QCOMPARE(terminal, QByteArray("ps"));
+    // 换行到了，这一行被认成文字：前面已经交过的不再交
+    decoder.feed(QByteArray("\r\n"));
+    QCOMPARE(terminal, QByteArray("ps\r\n"));
+
+    // 半截波形帧(带 0x00)先留着，认出是帧以后也不交
+    terminal.clear();
+    decoder.feed(frame.left(5));
+    decoder.feed(frame.mid(5) + QByteArray("ok\n"));
+    QCOMPARE(terminal, QByteArray("ok\n"));
 }
 
 void TestStreamDecoder::frameRateMeterAverages()

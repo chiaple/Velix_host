@@ -505,6 +505,13 @@ void ConsolePanel::feedTerminal(const QByteArray &data)
     m_terminal->feed(data);
 }
 
+void ConsolePanel::focusTerminal()
+{
+    if (m_terminalMode && m_terminalView->isVisible())
+        m_terminalView->setFocus();
+    emit terminalFocusRequested();
+}
+
 void ConsolePanel::clearLog()
 {
     m_log->clear();
@@ -556,5 +563,9 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     m_terminalView = view;
     m_terminalView->setVisible(false);
     connect(source, &ConsolePanel::terminalModeChanged, this, &ConsolePanel::setTerminalMode);
+    connect(source, &ConsolePanel::terminalFocusRequested, this, [this] {
+        if (m_terminalMode && m_terminalView->isVisible())
+            m_terminalView->setFocus();
+    });
     setTerminalMode(source->m_terminalMode);
 }

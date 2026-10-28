@@ -77,7 +77,9 @@ public:
     // 能用设备的命令行 shell(Tab 补全、方向键翻历史、Ctrl+C、颜色)。镜子跟着侧边栏这个一起切
     bool terminalMode() const { return m_terminalMode; }
     void setTerminalMode(bool on);
-    void feedTerminal(const QByteArray &data);  // 设备发来的原始字节(终端模式时主窗口调)
+    void feedTerminal(const QByteArray &data);
+    // 让看得见的终端拿到键盘焦点(连接成功后调：不然焦点还在「连接」按钮上，打的字发不到终端)
+    void focusTerminal();  // 设备发来的原始字节(终端模式时主窗口调)
     TerminalScreen *terminalScreen() const { return m_terminal; }
 
     // 「文件」按钮的菜单列出文件区里的文件
@@ -93,6 +95,7 @@ signals:
     void idleFlushMsChanged(int ms);
     void terminalInput(const QByteArray &data);  // 终端里按的键(翻好的字节)，直接发给设备
     void terminalModeChanged(bool on);
+    void terminalFocusRequested();  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
 
     // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
     void lineWritten(const QString &html);

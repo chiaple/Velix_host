@@ -9,6 +9,14 @@ namespace {
 // 有解析器在等数据时，最多攒这么多字节；再多还认不出来，说明开头是垃圾数据
 constexpr qsizetype kMaxPending = 4096;
 
+// 终端里常见的字节：文字(含 UTF-8)、Tab、回车换行、退格、响铃、ESC(颜色、光标控制序列的开头)。
+// 波形帧里几乎总有 0x00 这类不在其中的字节
+bool isTerminalByte(char c)
+{
+    const uchar u = uchar(c);
+    return u >= 0x20 || u == '\t' || u == '\r' || u == '\n' || u == 0x08 || u == 0x07 || u == 0x1b;
+}
+
 } // namespace
 
 StreamDecoder::StreamDecoder(QObject *parent)
@@ -34,9 +42,26 @@ void StreamDecoder::setMode(Mode mode)
     reset();
 }
 
+void StreamDecoder::setTerminalPassthrough(bool on)
+{
+    m_passthrough = on;
+    m_passed = m_buffer.size();  // 切换前攒着的不补交，免得半截东西突然冒出来
+}
+
+// 把 m_buffer 里 [from, to) 还没交过的部分加到 out
+void StreamDecoder::passThrough(qsizetype from, qsizetype to, QByteArray &out)
+{
+    from = qMax(from, m_passed);
+    if (!m_passthrough || from >= to)
+        return;
+    out.append(m_buffer.constData() + from, to - from);
+    m_passed = to;
+}
+
 void StreamDecoder::reset()
 {
     m_idleTimer->stop();
+    m_passed = 0;
     m_buffer.clear();
     m_lineOpen = false;
     m_justFloat.reset();
@@ -46,6 +71,7 @@ void StreamDecoder::reset()
 void StreamDecoder::discardPending()
 {
     m_idleTimer->stop();
+    m_passed = 0;
     m_buffer.clear();
     m_lineOpen = false;
 }
@@ -63,6 +89,7 @@ void StreamDecoder::flushIdleText()
         return;
     const QString line = QString::fromUtf8(m_buffer).remove(QLatin1Char('\r'));
     m_buffer.clear();
+    m_passed = 0;  // 全是文字的话收到时早就交给终端了
     if (line.isEmpty())
         return;
     ++m_stats.lines;
@@ -91,6 +118,7 @@ void StreamDecoder::feed(QByteArrayView bytes)
 
     const QList<ProtocolParser *> parsers = activeParsers();
     QList<QList<float>> frames;
+    QByteArray terminal;  // 这一批要交给终端的
     qsizetype pos = 0;  // 已经处理到缓冲区的哪里
 
     while (pos < m_buffer.size()) {
@@ -115,7 +143,17 @@ void StreamDecoder::feed(QByteArrayView bytes)
         }
 
         if (chosen) {
+            const int locked = m_justFloat.lockedChannels();
             Message message = chosen->take(rest, best.length);
+            // 终端只不要 JustFloat 波形帧；文字、FireWater 数字行、#CH 都是设备打出来的字，照样显示
+            if (chosen != &m_justFloat) {
+                passThrough(pos, pos + best.length, terminal);
+            } else if (message.kind == Message::Kind::Discarded && locked > 0) {
+                // 通道数对不上被丢掉的"帧"：多半是一段文字(比如带颜色的提示符，文字行不认 ESC)后面紧跟一帧真的波形。
+                // 最后那一帧的长度是锁定的通道数，去掉它，前面的交给终端
+                const qsizetype frameSize = qsizetype(locked) * 4 + 4;
+                passThrough(pos, pos + best.length - frameSize, terminal);
+            }
             pos += best.length;
 
             switch (message.kind) {
@@ -149,12 +187,19 @@ void StreamDecoder::feed(QByteArrayView bytes)
         if (needMore && rest.size() < kMaxPending)
             break;
 
-        // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断
+        // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。
+        // 终端照样要它(比如颜色控制序列开头的 ESC，文字行不认它)
+        passThrough(pos, pos + 1, terminal);
         ++pos;
         ++m_stats.unknownBytes;
     }
 
+    // 剩下还没认出来的：看着像终端文字就先交出去(打字的回显、不换行的提示符不能等)
+    if (m_passthrough && std::all_of(m_buffer.cbegin() + qMax(pos, m_passed), m_buffer.cend(), isTerminalByte))
+        passThrough(pos, m_buffer.size(), terminal);
+
     m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
+    m_passed = qMax<qsizetype>(0, m_passed - pos);
 
     // 还剩半截：重新开始计时，这么久没有新数据就把它当成一行先交出去(见 flushIdleText)
     if (m_buffer.isEmpty() || m_idleFlushMs == 0)
@@ -164,4 +209,6 @@ void StreamDecoder::feed(QByteArrayView bytes)
 
     if (!frames.isEmpty())
         emit framesDecoded(frames);
+    if (!terminal.isEmpty())
+        emit terminalBytes(terminal);
 }

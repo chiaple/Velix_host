@@ -63,6 +63,12 @@ public:
 
     void feed(QByteArrayView bytes);
 
+    // 终端模式：除了 JustFloat 波形帧以外的字节，原样(带颜色、光标这些控制序列)从 terminalBytes 交出去，
+    // 而且不等换行，收到就交(打字的回显不能等)。波形帧要是也交给终端，里面碰巧有的控制字节会把屏幕搞乱。
+    // 还没认出来的半截数据：全是终端里常见的字节(文字、ESC、回车换行……)就先交出去；
+    // 有 0x00 这类就当成波形帧的一部分先留着，等认出来再说
+    void setTerminalPassthrough(bool on);
+
     const Stats &stats() const { return m_stats; }
     int lockedChannels() const { return m_justFloat.lockedChannels(); }
 
@@ -73,6 +79,7 @@ signals:
     // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 idleFlushMs 先显示出来的)，后面的字接着显示在同一行
     void textDisplayed(const QString &text, bool lineEnded);
     void channelInfoReceived(const QList<ChannelMeta> &channels);
+    void terminalBytes(const QByteArray &bytes);  // 只在 setTerminalPassthrough(true) 时发
 
 private:
     void flushIdleText();  // 定时器到了：缓冲区里剩下的全是文字的话，当成一行交出去
@@ -86,4 +93,8 @@ private:
     QTimer *m_idleTimer;
     int m_idleFlushMs = kIdleFlushMs;
     bool m_lineOpen = false;  // 命令行上有一行还没完(先显示了半截)
+    bool m_passthrough = false;
+    // m_buffer 开头有多少字节已经交给终端了(半截数据先交了，后来认出是文字时不再交第二遍)
+    qsizetype m_passed = 0;
+    void passThrough(qsizetype from, qsizetype to, QByteArray &out);
 };

@@ -673,8 +673,12 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
 
   /* We really expect the cursor position to be set by now */
   if(active && (new_cursor.row == -1 || new_cursor.col == -1)) {
-    fprintf(stderr, "screen_resize failed to update cursor position\n");
-    abort();
+    /* Velix local patch: upstream aborts here. Some byte sequences (e.g. binary
+     * noise on a serial line) reach this; keep the cursor on screen instead. */
+    if(new_cursor.row == -1)
+      new_cursor.row = new_rows - 1;
+    if(new_cursor.col == -1)
+      new_cursor.col = 0;
   }
 
   if(old_row >= 0 && bufidx == BUFIDX_PRIMARY) {
