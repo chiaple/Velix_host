@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QWidget>
 
@@ -58,8 +59,9 @@ private:
     void removeRule(const QString &id);
     void newVariable();
     void setVariable(const QString &name, const QString &value, FileStore::Match fileBy);
-    // 变量下拉框里列什么：按标签找就只列标签，按名字找就只列文件名，不限就都列
-    QStringList variableChoices(FileStore::Match fileBy) const;
+    // 填变量的下拉框：按文件夹分组，按标签找就只列标签(后面跟着文件名)，按名字找就只列文件名，不限就都列。
+    // 返回「显示的文字 → 变量的值」，选了一项或者搜索选中以后，用它换回真正的值
+    QHash<QString, QString> fillVariableBox(QComboBox *box, FileStore::Match fileBy) const;
     void removeVariable(const QString &name);
     // 改了变量表的配置交给 applyConfig；有问题弹窗说明，返回是否换上了
     bool applyVariables(const QJsonObject &variables, const QString &failTitle);

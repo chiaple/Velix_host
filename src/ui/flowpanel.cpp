@@ -2,6 +2,8 @@
 
 #include <QClipboard>
 #include <QComboBox>
+#include <QCompleter>
+#include <QAbstractItemView>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
@@ -22,6 +24,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QStandardItemModel>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
@@ -30,6 +33,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 
 #include "automation/automationstore.h"
 #include "automation/describe.h"
@@ -493,18 +497,27 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *box = new QComboBox(row);
     box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
     box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
-    box->addItems(variableChoices(fileBy));
+    // std::make_shared：几个 lambda 共用同一张表，最后一个 lambda 没了表才释放
+    const auto values = std::make_shared<QHash<QString, QString>>(fillVariableBox(box, fileBy));
     box->setCurrentText(value);
-    box->setToolTip(tr("可以直接改，也可以从下拉框里选"));
+    box->setToolTip(tr("可以直接改、从下拉框里选，也可以打几个字搜索(标签、文件名、文件夹都行)"));
     box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     box->setMinimumContentsLength(6);
     // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，
     // 所以两个信号都来也只换一次配置
-    auto commit = [this, name, box, source] {
-        setVariable(name, box->currentText(), FileStore::Match(source->currentData().toInt()));
+    // 选中的是「0x1234    主控固件」这样的显示文字，换回真正的值「0x1234」再存
+    auto commit = [this, name, box, source, values] {
+        const QString text = box->currentText();
+        const QString value = values->value(text, text);
+        if (value != text)
+            box->setEditText(value);
+        setVariable(name, value, FileStore::Match(source->currentData().toInt()));
     };
     connect(box, &QComboBox::activated, this, commit);
     connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
+    // 搜索候选里选了一项：它先把整行文字填进输入框，等它填完(下一轮事件循环)再换成值
+    connect(box->completer(), qOverload<const QString &>(&QCompleter::activated), this,
+            [box, commit] { QTimer::singleShot(0, box, commit); });
     connect(source, &QComboBox::activated, this, commit);
 
     auto *remove = new QToolButton(row);
@@ -533,20 +546,62 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     return row;
 }
 
-QStringList FlowPanel::variableChoices(FileStore::Match fileBy) const
+QHash<QString, QString> FlowPanel::fillVariableBox(QComboBox *box, FileStore::Match fileBy) const
 {
-    QStringList choices;
+    QHash<QString, QString> values;
     if (!m_files)
-        return choices;
-    if (fileBy != FileStore::Match::Name)
-        choices = m_files->allTags();
-    if (fileBy != FileStore::Match::Tag) {
+        return values;
+
+    // 每一项：显示的文字、真正的值、所在的文件夹
+    struct Choice
+    {
+        QString text;
+        QString value;
+    };
+    const QStringList folders = m_files->folders();
+    const bool grouped = !(folders.size() == 1 && folders.first().isEmpty());
+    auto *completerModel = new QStandardItemModel(box);  // 搜索用：每项带上文件夹，打文件夹名也能搜到
+    for (const QString &folder : folders) {
+        QList<Choice> choices;
         for (int i = 0; i < m_files->count(); ++i) {
-            if (!choices.contains(m_files->at(i).name))
-                choices.append(m_files->at(i).name);
+            const FileEntry &file = m_files->at(i);
+            if (file.folder != folder)
+                continue;
+            if (fileBy != FileStore::Match::Name) {
+                for (const QString &tag : file.tags)
+                    choices.append({tr("%1    %2").arg(tag, file.name), tag});
+            }
+            if (fileBy != FileStore::Match::Tag)
+                choices.append({file.name, file.name});
+        }
+        if (choices.isEmpty())
+            continue;
+        const QString folderName = folder.isEmpty() ? tr("未分类") : folder;
+        if (grouped) {
+            // 组标题：灰的、点不了。QComboBox 默认的数据模型是 QStandardItemModel，能单独设每一项
+            box->addItem(tr("── %1 ──").arg(folderName));
+            if (auto *model = qobject_cast<QStandardItemModel *>(box->model()))
+                model->item(box->count() - 1)->setEnabled(false);
+        }
+        for (const Choice &choice : std::as_const(choices)) {
+            box->addItem(choice.text, choice.value);
+            values.insert(choice.text, choice.value);
+            const QString searchText = grouped ? tr("%1    · %2").arg(choice.text, folderName) : choice.text;
+            auto *item = new QStandardItem(searchText);
+            completerModel->appendRow(item);
+            values.insert(searchText, choice.value);
         }
     }
-    return choices;
+
+    // 打字搜索：QCompleter 是输入框下面弹出的候选列表。MatchContains：包含就算，不用从头对上
+    auto *completer = new QCompleter(completerModel, box);
+    completer->setFilterMode(Qt::MatchContains);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->setCompletionMode(QCompleter::PopupCompletion);
+    box->setCompleter(completer);
+    // 下拉列表按最长的一项定宽，标签后面的文件名不被截掉
+    box->view()->setMinimumWidth(box->view()->sizeHintForColumn(0) + 24);
+    return values;
 }
 
 void FlowPanel::newVariable()
