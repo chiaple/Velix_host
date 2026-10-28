@@ -316,7 +316,7 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
     m_timeFormat = time == QLatin1String("s")      ? TimeFormat::Seconds
                    : time == QLatin1String("none") ? TimeFormat::None
                                                    : TimeFormat::Milliseconds;
-    // 终端(老布局没有这一项：默认关着，回车 \r、退格 DEL、不回显)
+    // 终端(老布局没有这一项：默认关着，回车 \r、退格 DEL、本地回显开)
     const QJsonObject terminal = json.value("terminal").toObject();
     const QString enter = terminal.value("enter").toString(QStringLiteral("\r"));
     m_terminal->setEnter(enter == QLatin1String("\r\n") ? TerminalScreen::Enter::CRLF
@@ -324,7 +324,7 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
                                                           : TerminalScreen::Enter::CR);
     m_terminal->setBackspace(terminal.value("backspace").toString() == QLatin1String("bs") ? TerminalScreen::Backspace::Bs
                                                                                            : TerminalScreen::Backspace::Del);
-    m_localEcho = terminal.value("localEcho").toBool(false);
+    m_localEcho = terminal.value("localEcho").toBool(true);
     setTerminalMode(terminal.value("on").toBool(false));
 }
 
@@ -379,8 +379,8 @@ void ConsolePanel::openSettings()
     backspace->addItem(tr("BS (0x08)"), int(TerminalScreen::Backspace::Bs));
     backspace->setCurrentIndex(backspace->findData(int(m_terminal->backspace())));
     auto *echo = new QComboBox(&dialog);
-    echo->addItem(tr("不显示(设备会回显)"), false);
     echo->addItem(tr("自己显示一份"), true);
+    echo->addItem(tr("不显示(设备会回显)"), false);
     echo->setCurrentIndex(echo->findData(m_localEcho));
 
     connect(defaults, &QPushButton::clicked, &dialog, [quiet, idle, time, enter, backspace, echo] {
@@ -407,8 +407,8 @@ void ConsolePanel::openSettings()
     form->addRow(tr("终端：退格发"), backspace);
     form->addRow(tr("终端：敲的字"), echo);
     form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
-                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲的字看不到(对方不回显)就选「自己显示一份」，"
-                         "字显示了两遍就改回来。注意：开着时输密码(比如 sudo)也会显示出来。")));
+                         "回车没反应试 \\r\\n，退格删不掉试 BS。敲的字默认自己显示一份；"
+                         "设备也会回显、每个字显示了两遍的话，选「不显示」。注意：自己显示时输密码(比如 sudo)也会显示出来。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 

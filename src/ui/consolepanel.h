@@ -138,7 +138,7 @@ private:
     QPushButton *m_sendButton = nullptr;
     QVBoxLayout *m_mainLayout = nullptr;
     bool m_terminalMode = false;
-    bool m_localEcho = false;          // 设备不回显时打开：按的键自己也显示一份
+    bool m_localEcho = true;           // 本地回显(默认开)：敲的字自己也显示一份，设备也回显的话会显示两遍，那时关掉
 
     // 攒着还没显示的一行
     struct PendingLine
