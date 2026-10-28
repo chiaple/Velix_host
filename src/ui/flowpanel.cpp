@@ -326,7 +326,7 @@ void FlowPanel::rebuild()
     if (!variables.isEmpty()) {
         m_rows->insertWidget(position++, sectionTitle(tr("变量")));
         for (auto it = variables.cbegin(); it != variables.cend(); ++it)
-            m_rows->insertWidget(position++, createVariableRow(it.key(), it.value()));
+            m_rows->insertWidget(position++, createVariableRow(it.key(), it.value()));  // 按什么找在里面问 m_store
     }
     if (!m_store->flows().isEmpty()) {
         m_rows->insertWidget(position++, sectionTitle(tr("流程")));
@@ -477,25 +477,35 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *label = new QLabel(name, row);
     label->setProperty("role", "commandName");
 
+    const FileStore::Match fileBy = m_store->variableFileBy(name);
+
+    // 按什么找文件。选「标签」：下拉框只列标签，运行时也只按标签找，不会被同名的文件抢走
+    auto *source = new QComboBox(row);
+    source->addItem(tr("标签"), int(FileStore::Match::Tag));
+    source->addItem(tr("文件名"), int(FileStore::Match::Name));
+    source->addItem(tr("不限"), int(FileStore::Match::Any));
+    source->setCurrentIndex(source->findData(int(fileBy)));
+    source->setToolTip(tr("这个变量拿来找文件时按什么找：\n"
+                          "标签 —— 只按文件的标签找，下拉框只列标签\n"
+                          "文件名 —— 只按文件名找，下拉框只列文件名\n"
+                          "不限 —— 先按名字、再按标签找(不拿来找文件时选这个)"));
+
     auto *box = new QComboBox(row);
     box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
     box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
-    // 下拉框里先列标签，再列文件名(去掉重复)：流程按名字、标签都能找到文件
-    QStringList choices = m_files ? m_files->allTags() : QStringList();
-    for (int i = 0; m_files && i < m_files->count(); ++i) {
-        if (!choices.contains(m_files->at(i).name))
-            choices.append(m_files->at(i).name);
-    }
-    box->addItems(choices);
+    box->addItems(variableChoices(fileBy));
     box->setCurrentText(value);
-    box->setToolTip(tr("可以直接改，也可以从下拉框选文件区里的标签或文件名"));
+    box->setToolTip(tr("可以直接改，也可以从下拉框里选"));
     box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     box->setMinimumContentsLength(6);
-    // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里值没变就不动，
+    // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，
     // 所以两个信号都来也只换一次配置
-    connect(box, &QComboBox::activated, this, [this, name, box] { setVariable(name, box->currentText()); });
-    connect(box->lineEdit(), &QLineEdit::editingFinished, this,
-            [this, name, box] { setVariable(name, box->currentText()); });
+    auto commit = [this, name, box, source] {
+        setVariable(name, box->currentText(), FileStore::Match(source->currentData().toInt()));
+    };
+    connect(box, &QComboBox::activated, this, commit);
+    connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
+    connect(source, &QComboBox::activated, this, commit);
 
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
@@ -503,7 +513,10 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
-    auto *usage = new QLabel(tr("流程里写 ${%1}").arg(name), row);
+    const QString how = fileBy == FileStore::Match::Tag    ? tr(" · 按标签找文件")
+                        : fileBy == FileStore::Match::Name ? tr(" · 按文件名找文件")
+                                                           : QString();
+    auto *usage = new QLabel(tr("流程里写 ${%1}").arg(name) + how, row);
     usage->setProperty("role", "commandContent");
     usage->setTextInteractionFlags(Qt::TextSelectableByMouse);  // 能选中复制
 
@@ -512,11 +525,28 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(2);
     grid->addWidget(label, 0, 0);
-    grid->addWidget(box, 0, 1);
-    grid->setColumnStretch(1, 1);
-    grid->addWidget(remove, 0, 2);
-    grid->addWidget(usage, 1, 0, 1, 3);
+    grid->addWidget(source, 0, 1);
+    grid->addWidget(box, 0, 2);
+    grid->setColumnStretch(2, 1);
+    grid->addWidget(remove, 0, 3);
+    grid->addWidget(usage, 1, 0, 1, 4);
     return row;
+}
+
+QStringList FlowPanel::variableChoices(FileStore::Match fileBy) const
+{
+    QStringList choices;
+    if (!m_files)
+        return choices;
+    if (fileBy != FileStore::Match::Name)
+        choices = m_files->allTags();
+    if (fileBy != FileStore::Match::Tag) {
+        for (int i = 0; i < m_files->count(); ++i) {
+            if (!choices.contains(m_files->at(i).name))
+                choices.append(m_files->at(i).name);
+        }
+    }
+    return choices;
 }
 
 void FlowPanel::newVariable()
@@ -536,20 +566,27 @@ void FlowPanel::newVariable()
         return;
     }
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    // 先给个值：文件区有文件就用第一个的名字，免得是空的
-    variables.insert(name, m_files && m_files->count() > 0 ? m_files->at(0).name : QString());
+    // 文件区里有标签就默认「按标签找」，值先填第一个标签；没有标签就不限，填第一个文件名
+    const QStringList tags = m_files ? m_files->allTags() : QStringList();
+    if (!tags.isEmpty())
+        variables.insert(name, QJsonObject{{"value", tags.first()}, {"fileBy", FileStore::matchKey(FileStore::Match::Tag)}});
+    else
+        variables.insert(name, m_files && m_files->count() > 0 ? m_files->at(0).name : QString());
     applyVariables(variables, tr("没有新建"));
 }
 
-void FlowPanel::setVariable(const QString &name, const QString &value)
+void FlowPanel::setVariable(const QString &name, const QString &value, FileStore::Match fileBy)
 {
-    if (m_settingVariable || m_store->variables().value(name) == value)
+    if (m_settingVariable || (m_store->variables().value(name) == value && m_store->variableFileBy(name) == fileBy))
         return;
     // QScopedValueRollback：这个函数结束时(不管从哪返回)把 m_settingVariable 改回原来的值，
     // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
     const QScopedValueRollback guard(m_settingVariable, true);
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    variables.insert(name, value);
+    if (fileBy == FileStore::Match::Any)
+        variables.insert(name, value);
+    else
+        variables.insert(name, QJsonObject{{"value", value}, {"fileBy", FileStore::matchKey(fileBy)}});
     if (!applyVariables(variables, tr("没有改")))
         rebuild();  // 换不上：下拉框里还是刚才打的字，按配置重新显示
 }

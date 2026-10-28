@@ -3,13 +3,14 @@
 #include <QJsonObject>
 #include <QWidget>
 
+#include "data/filestore.h"  // 要用里面的 FileStore::Match，光写 class FileStore; 不够
+
 class QComboBox;
 class QLabel;
 class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
 class CommandStore;
-class FileStore;
 
 namespace Automation {
 class AutomationStore;
@@ -56,7 +57,9 @@ private:
     void editRule(const QString &id);  // id 为空表示新建
     void removeRule(const QString &id);
     void newVariable();
-    void setVariable(const QString &name, const QString &value);
+    void setVariable(const QString &name, const QString &value, FileStore::Match fileBy);
+    // 变量下拉框里列什么：按标签找就只列标签，按名字找就只列文件名，不限就都列
+    QStringList variableChoices(FileStore::Match fileBy) const;
     void removeVariable(const QString &name);
     // 改了变量表的配置交给 applyConfig；有问题弹窗说明，返回是否换上了
     bool applyVariables(const QJsonObject &variables, const QString &failTitle);
