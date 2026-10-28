@@ -20,6 +20,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -241,6 +242,11 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     newRule->setToolTip(tr("设备发来的某一行满足条件时，自动启动一个流程"));
     connect(newRule, &QPushButton::clicked, this, [this] { editRule(QString()); });
     createLayout->addWidget(newRule);
+    auto *newVar = new QPushButton(tr("＋ 变量"), m_createRow);
+    newVar->setToolTip(tr("几个地方要用同一个值(比如目标 CRC)时，定义成变量，在流程里写 ${名字}。\n"
+                          "改一下变量，用到它的地方全跟着变"));
+    connect(newVar, &QPushButton::clicked, this, &FlowPanel::newVariable);
+    createLayout->addWidget(newVar);
     createLayout->addStretch();
 
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
@@ -274,6 +280,8 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     layout->addLayout(bottom);
 
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
+    if (m_files)  // 文件区加了、改名了文件：变量的下拉框跟着更新
+        connect(m_files, &FileStore::changed, this, &FlowPanel::rebuild);
     connect(m_profiles, &ProfileStore::changed, this, &FlowPanel::rebuildProfiles);
     rebuild();
     rebuildProfiles();
@@ -314,6 +322,12 @@ void FlowPanel::rebuild()
     m_runButtons.clear();
 
     int position = 0;
+    const Automation::Variables &variables = m_store->variables();
+    if (!variables.isEmpty()) {
+        m_rows->insertWidget(position++, sectionTitle(tr("变量")));
+        for (auto it = variables.cbegin(); it != variables.cend(); ++it)
+            m_rows->insertWidget(position++, createVariableRow(it.key(), it.value()));
+    }
     if (!m_store->flows().isEmpty()) {
         m_rows->insertWidget(position++, sectionTitle(tr("流程")));
         for (int i = 0; i < m_store->flows().size(); ++i)
@@ -451,6 +465,110 @@ QWidget *FlowPanel::createRuleRow(int index)
     return row;
 }
 
+// 一行：
+//   FLASH_TARGET  [0x1234        ▾] ✕
+//   流程里写 ${FLASH_TARGET}
+// 下拉框可以直接打字，也可以选文件区里的文件名(文件按 CRC 命名时，选一个就同时定了目标 CRC 和要传的固件)
+QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
+{
+    auto *row = new QFrame;
+    row->setProperty("role", "commandRow");
+
+    auto *label = new QLabel(name, row);
+    label->setProperty("role", "commandName");
+
+    auto *box = new QComboBox(row);
+    box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
+    box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
+    for (int i = 0; m_files && i < m_files->count(); ++i)
+        box->addItem(m_files->at(i).name);
+    box->setCurrentText(value);
+    box->setToolTip(tr("可以直接改，也可以从下拉框选文件区里的文件名"));
+    box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    box->setMinimumContentsLength(6);
+    // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里值没变就不动，
+    // 所以两个信号都来也只换一次配置
+    connect(box, &QComboBox::activated, this, [this, name, box] { setVariable(name, box->currentText()); });
+    connect(box->lineEdit(), &QLineEdit::editingFinished, this,
+            [this, name, box] { setVariable(name, box->currentText()); });
+
+    auto *remove = new QToolButton(row);
+    remove->setObjectName(QStringLiteral("closeButton"));
+    remove->setText(QStringLiteral("✕"));
+    remove->setToolTip(tr("删除"));
+    connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
+
+    auto *usage = new QLabel(tr("流程里写 ${%1}").arg(name), row);
+    usage->setProperty("role", "commandContent");
+    usage->setTextInteractionFlags(Qt::TextSelectableByMouse);  // 能选中复制
+
+    auto *grid = new QGridLayout(row);
+    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setHorizontalSpacing(6);
+    grid->setVerticalSpacing(2);
+    grid->addWidget(label, 0, 0);
+    grid->addWidget(box, 0, 1);
+    grid->setColumnStretch(1, 1);
+    grid->addWidget(remove, 0, 2);
+    grid->addWidget(usage, 1, 0, 1, 3);
+    return row;
+}
+
+void FlowPanel::newVariable()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("新建变量"),
+                                               tr("变量名(字母、数字、下划线，比如 FLASH_TARGET)："),
+                                               QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    if (!Automation::isValidVariableName(name)) {
+        QMessageBox::warning(this, tr("没有新建"), tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
+        return;
+    }
+    if (m_store->variables().contains(name)) {
+        QMessageBox::warning(this, tr("没有新建"), tr("已经有变量「%1」了").arg(name));
+        return;
+    }
+    QJsonObject variables = m_store->toJson().value("variables").toObject();
+    // 先给个值：文件区有文件就用第一个的名字，免得是空的
+    variables.insert(name, m_files && m_files->count() > 0 ? m_files->at(0).name : QString());
+    applyVariables(variables, tr("没有新建"));
+}
+
+void FlowPanel::setVariable(const QString &name, const QString &value)
+{
+    if (m_settingVariable || m_store->variables().value(name) == value)
+        return;
+    // QScopedValueRollback：这个函数结束时(不管从哪返回)把 m_settingVariable 改回原来的值，
+    // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
+    const QScopedValueRollback guard(m_settingVariable, true);
+    QJsonObject variables = m_store->toJson().value("variables").toObject();
+    variables.insert(name, value);
+    if (!applyVariables(variables, tr("没有改")))
+        rebuild();  // 换不上：下拉框里还是刚才打的字，按配置重新显示
+}
+
+void FlowPanel::removeVariable(const QString &name)
+{
+    if (QMessageBox::question(this, tr("删除变量"), tr("删除变量「%1」？").arg(name)) != QMessageBox::Yes)
+        return;
+    QJsonObject variables = m_store->toJson().value("variables").toObject();
+    variables.remove(name);
+    applyVariables(variables, tr("没有删除"));  // 还有流程在用的话会说是哪个
+}
+
+bool FlowPanel::applyVariables(const QJsonObject &variables, const QString &failTitle)
+{
+    QJsonObject json = m_store->toJson();
+    json.insert("variables", variables);
+    const QStringList errors = applyConfig(json);
+    if (errors.isEmpty())
+        return true;
+    QMessageBox::warning(this, failTitle, errors.join('\n'));
+    return false;
+}
+
 // 编辑整份配置。一边改一边检查：JSON 格式、步骤写法、调用关系有错就红字提示，「保存」变灰
 void FlowPanel::editJson()
 {
@@ -565,7 +683,7 @@ void FlowPanel::editFlow(const QString &id)
     }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
-    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, [this](const Flow &edited) {
+    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(), [this](const Flow &edited) {
         QJsonObject json = m_store->toJson();
         QJsonArray flows = json.value("flows").toArray();
         bool replaced = false;

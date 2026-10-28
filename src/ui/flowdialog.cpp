@@ -45,12 +45,13 @@ QLabel *branchTitle(const QString &text)
 } // namespace
 
 FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands,
-                       const FileStore *files, Apply apply, QWidget *parent)
+                       const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent)
     : QDialog(parent)
     , m_flow(flow)
     , m_allFlows(allFlows)
     , m_commands(commands)
     , m_files(files)
+    , m_variables(variables)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
     , m_list(nullptr)
@@ -267,7 +268,7 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
 
 bool FlowDialog::editStep(Step &step)
 {
-    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, this);
+    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, this);
     if (dialog.exec() != QDialog::Accepted)
         return false;
     step = dialog.step();

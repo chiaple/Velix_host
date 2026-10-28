@@ -5,6 +5,7 @@
 #include <QList>
 
 #include "automation/flow.h"
+#include "automation/variables.h"
 
 class QCheckBox;
 class QComboBox;
@@ -24,7 +25,7 @@ class TransferOptionsEditor;
 //   延时：多少毫秒
 //   判断：取值 + 条件(分支里的步骤在流程编辑窗口里加)
 //   日志 / 返回 / 调用子流程
-//   传输：选文件区里的文件，用它设好的传输方式，或者这一步单独指定
+//   传输：选文件区里的文件(或者一个变量，变量的值是文件名)，用它设好的传输方式，或者这一步单独指定
 //
 // 填的内容拼成配置 JSON，用引擎的 Step::fromJson 检查，有错「确定」是灰的。
 // 校验只在引擎里写一份，界面不重复
@@ -35,7 +36,8 @@ class StepDialog : public QDialog
 public:
     // flows：所有流程(调用子流程时选)；selfId：正在编辑的流程，不能调用自己
     StepDialog(const Automation::Step &step, const QList<Automation::Flow> &flows, const QString &selfId,
-               const CommandStore *commands, const FileStore *files, QWidget *parent = nullptr);
+               const CommandStore *commands, const FileStore *files, const Automation::Variables &variables,
+               QWidget *parent = nullptr);
 
     Automation::Step step() const { return m_step; }
 

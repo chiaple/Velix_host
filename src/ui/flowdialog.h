@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "automation/flow.h"
+#include "automation/variables.h"
 
 class QLabel;
 class QLineEdit;
@@ -38,7 +39,7 @@ public:
     using Apply = std::function<QStringList(const Automation::Flow &)>;
 
     FlowDialog(const Automation::Flow &flow, const QList<Automation::Flow> &allFlows, const CommandStore *commands,
-               const FileStore *files, Apply apply, QWidget *parent = nullptr);
+               const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr);
 
 private:
     void rebuild();
@@ -54,6 +55,7 @@ private:
     QList<Automation::Flow> m_allFlows;
     const CommandStore *m_commands;
     const FileStore *m_files;
+    Automation::Variables m_variables;  // 传输步骤选文件时，也能选「用变量」
     Apply m_apply;
 
     QLineEdit *m_name;

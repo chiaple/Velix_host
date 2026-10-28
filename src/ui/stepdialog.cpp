@@ -38,7 +38,7 @@ QSpinBox *msSpin(int value, int minimum, QWidget *parent)
 } // namespace
 
 StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString &selfId, const CommandStore *commands,
-                       const FileStore *files, QWidget *parent)
+                       const FileStore *files, const Automation::Variables &variables, QWidget *parent)
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
@@ -167,6 +167,14 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_file->addItem(tr("%1  ·  %2").arg(file.name, file.options.describe()), file.id);
             if (file.id == step.file || file.name == step.file)
                 m_file->setCurrentIndex(i);
+        }
+        // 变量排在文件后面：选了变量，运行时按变量的值(文件名)去文件区找。
+        // 文件区里的固件按 CRC 命名，改一下变量就换了要传的固件
+        for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
+            const QString reference = QStringLiteral("${%1}").arg(it.key());
+            m_file->addItem(tr("变量 %1  ·  现在是「%2」").arg(reference, it.value()), reference);
+            if (step.file == reference)
+                m_file->setCurrentIndex(m_file->count() - 1);
         }
         m_ownOptions = new QCheckBox(tr("这一步单独设传输方式(不勾就用文件区里设好的)"), this);
         m_ownOptions->setChecked(step.ownTransferOptions);

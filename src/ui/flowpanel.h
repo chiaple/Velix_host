@@ -20,6 +20,7 @@ class ProfileStore;
 //   - 最上面：方案下拉框(一套流程 + 规则 + 文件区)和「管理」菜单(新建、改名、删除、导入、导出、格式说明)
 //   - 状态卡片：空闲 / 正在运行哪个流程的哪一步，上次运行的结果，「停止」
 //   - 「＋ 新建流程」：打开流程编辑窗口(FlowDialog)，一步步添加，不用手写 JSON
+//   - 变量：每个变量一行，值可以直接改，也可以从下拉框里选文件区的文件名
 //   - 流程列表：每个流程一行，点「运行」手动启动，⚙ 修改、✕ 删除
 //   - 触发规则列表：每条规则一行，可以单独启用 / 停用，⚙ 修改、✕ 删除；「＋ 新建规则」打开 RuleDialog
 //   - 最下面：流程运行时手动发送要不要先提示；「编辑 JSON」改整份配置
@@ -47,12 +48,18 @@ private:
     void rebuild();
     QWidget *createFlowRow(int index);
     QWidget *createRuleRow(int index);
+    QWidget *createVariableRow(const QString &name, const QString &value);
     void editJson();
     void loadExample();
     void editFlow(const QString &id);  // id 为空表示新建
     void removeFlow(const QString &id);
     void editRule(const QString &id);  // id 为空表示新建
     void removeRule(const QString &id);
+    void newVariable();
+    void setVariable(const QString &name, const QString &value);
+    void removeVariable(const QString &name);
+    // 改了变量表的配置交给 applyConfig；有问题弹窗说明，返回是否换上了
+    bool applyVariables(const QJsonObject &variables, const QString &failTitle);
     // 换一份配置(界面上改流程 / 规则都走这里)：有问题返回问题列表，配置不变。
     // 流程正在运行时先问一下，因为换配置会停掉它
     QStringList applyConfig(const QJsonObject &json);
@@ -80,6 +87,7 @@ private:
     const CommandStore *m_commands;
     const FileStore *m_files;
     bool m_running = false;
+    bool m_settingVariable = false;  // 正在换变量：弹窗抢走焦点时输入框又发一次「改完了」，不能再换一次
 
     QLabel *m_stateLabel;    // ● 空闲 / ● 运行中
     QLabel *m_pathLabel;     // 当前在哪一步
