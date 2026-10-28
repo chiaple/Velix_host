@@ -40,6 +40,7 @@
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "data/terminalscreen.h"
 #include "ui/appearancedialog.h"
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
@@ -750,6 +751,15 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::terminalBytes, m_console, &ConsolePanel::feedTerminal);
     connect(m_console, &ConsolePanel::terminalModeChanged, m_decoder, &StreamDecoder::setTerminalPassthrough);
     m_decoder->setTerminalPassthrough(m_console->terminalMode());
+    // 终端模式和终端大小告诉每个数据源(SSH 靠它向服务器要能清屏、有颜色的终端；其它数据源不管)
+    auto tellSources = [this] {
+        const TerminalScreen *screen = m_console->terminalScreen();
+        for (ConnectionPanel *panel : std::as_const(m_panels))
+            panel->source()->setTerminal(m_console->terminalMode(), screen->rows(), screen->cols());
+    };
+    connect(m_console, &ConsolePanel::terminalModeChanged, this, tellSources);
+    connect(m_console->terminalScreen(), &TerminalScreen::sizeChanged, this, tellSources);
+    tellSources();
     // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
     connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
     // 命令行看不见时记未读。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记

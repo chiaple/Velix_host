@@ -75,6 +75,7 @@ signals:
     void output(const QByteArray &bytes);  // 要发给设备的(按键、终端自己的应答)
     void changed();                        // 屏幕内容变了，界面重画
     void bell();                           // 设备响铃(\a)
+    void sizeChanged(int rows, int cols);  // 行列数变了(SSH 要告诉服务器)
 
 private:
     struct Private;  // libvterm 的东西都在 .cpp 里，头文件不用 include 它

@@ -5,6 +5,8 @@
 
 #include <libssh/libssh.h>
 
+#include <utility>
+
 SshSource::SshSource(QObject *parent)
     : DataSource(parent)
 {
@@ -23,7 +25,8 @@ void SshSource::open(const Options &options)
     emit notice(tr("正在连接 SSH %1@%2:%3…").arg(options.user, options.host).arg(options.port));
 
     m_thread = new QThread(this);
-    m_worker = new SshWorker(options);
+    m_sessionTerminal = m_terminal;
+    m_worker = new SshWorker(options, m_terminal, m_rows, m_cols);
     m_worker->moveToThread(m_thread);  // 这个对象以后的槽都在 SSH 线程里执行
 
     // 线程里发出的信号，连到界面线程的对象上：Qt 自动排队，等界面线程空下来再处理(跨线程安全)
@@ -74,6 +77,18 @@ qint64 SshSource::write(const QByteArray &data)
     return data.size();
 }
 
+void SshSource::setTerminal(bool enabled, int rows, int cols)
+{
+    m_rows = rows;
+    m_cols = cols;
+    if (enabled != m_terminal && m_open)
+        emit notice(enabled ? tr("SSH：终端类型在连接时就定了，断开重连后清屏、颜色、全屏程序才能用")
+                            : tr("SSH：断开重连后换回普通命令行的输出(不带颜色控制码)"));
+    m_terminal = enabled;
+    if (m_open && m_worker && m_sessionTerminal)
+        m_worker->resizeTerminal(rows, cols);
+}
+
 QString SshSource::description() const
 {
     return tr("SSH %1@%2:%3").arg(m_options.user, m_options.host).arg(m_options.port);
@@ -85,6 +100,14 @@ void SshWorker::enqueue(const QByteArray &data)
 {
     QMutexLocker locker(&m_mutex);  // 上锁，出了这个作用域自动解锁
     m_outgoing += data;
+}
+
+void SshWorker::resizeTerminal(int rows, int cols)
+{
+    QMutexLocker locker(&m_mutex);
+    m_rows = rows;
+    m_cols = cols;
+    m_resized = true;
 }
 
 void SshWorker::run()
@@ -175,11 +198,14 @@ void SshWorker::run()
         return cleanup();
     }
 
-    // 开一个交互式 shell。终端类型用 dumb：告诉对方这边不认颜色、光标控制这些转义码，输出尽量是干净的文字
+    // 开一个交互式 shell。终端模式要 xterm-256color：服务器就会发清屏、颜色、光标控制，clear、top、vi 都能用；
+    // 普通命令行要 dumb：告诉对方这边不认这些转义码，输出尽量是干净的文字
     channel = ssh_channel_new(session);
     if (!channel || ssh_channel_open_session(channel) != SSH_OK)
         return fail(tr("开不了通道"));
-    if (ssh_channel_request_pty_size(channel, "dumb", 160, 48) != SSH_OK || ssh_channel_request_shell(channel) != SSH_OK)
+    const int ptyOk = m_terminal ? ssh_channel_request_pty_size(channel, "xterm-256color", m_cols, m_rows)
+                                 : ssh_channel_request_pty_size(channel, "dumb", 160, 48);
+    if (ptyOk != SSH_OK || ssh_channel_request_shell(channel) != SSH_OK)
         return fail(tr("开不了 shell"));
     emit connected();
 
@@ -187,10 +213,18 @@ void SshWorker::run()
     char buffer[4096];
     while (!m_stopping.loadRelaxed()) {
         QByteArray outgoing;
+        bool resized = false;
+        int rows = 0;
+        int cols = 0;
         {
             QMutexLocker locker(&m_mutex);
             outgoing.swap(m_outgoing);
+            resized = std::exchange(m_resized, false);  // 取出来并清掉标志
+            rows = m_rows;
+            cols = m_cols;
         }
+        if (resized)
+            ssh_channel_change_pty_size(channel, cols, rows);  // 服务器上的程序(vi、top)会按新大小重画
         if (!outgoing.isEmpty() && ssh_channel_write(channel, outgoing.constData(), uint32_t(outgoing.size())) < 0)
             return fail(tr("发送失败"));
 

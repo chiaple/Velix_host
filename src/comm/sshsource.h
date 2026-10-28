@@ -37,6 +37,7 @@ public:
     bool isOpen() const override { return m_open; }
     qint64 write(const QByteArray &data) override;
     QString description() const override;
+    void setTerminal(bool enabled, int rows, int cols) override;
 
 private:
     void stopThread();
@@ -45,6 +46,11 @@ private:
     SshWorker *m_worker = nullptr;
     Options m_options;
     bool m_open = false;
+    // 终端：连接时决定向服务器要哪种终端(终端类型开 shell 时就定了，中途改不了)
+    bool m_terminal = false;
+    bool m_sessionTerminal = false;  // 这次连接实际用的是不是终端类型
+    int m_rows = 24;
+    int m_cols = 80;
 };
 
 // 在 SSH 线程里跑的那一半。只在 sshsource.cpp 里用，放在头文件是因为 Qt 的信号要 moc 处理
@@ -53,14 +59,20 @@ class SshWorker : public QObject
     Q_OBJECT
 
 public:
-    explicit SshWorker(const SshSource::Options &options)
+    // terminal：开 shell 时要 xterm-256color(能清屏、有颜色、光标控制，给终端模式用)，
+    // 否则要 dumb(服务器尽量只发干净的文字，给普通命令行用)
+    SshWorker(const SshSource::Options &options, bool terminal, int rows, int cols)
         : m_options(options)
+        , m_terminal(terminal)
+        , m_rows(rows)
+        , m_cols(cols)
     {
     }
 
     void run();                              // 连接、登录、开 shell，然后一直收发，直到 stop
     void stop() { m_stopping.storeRelaxed(1); }
     void enqueue(const QByteArray &data);    // 界面线程调：要发的数据放进缓冲区
+    void resizeTerminal(int rows, int cols); // 界面线程调：终端窗口改了大小，SSH 线程下一轮告诉服务器
 
 signals:
     void connected();
@@ -71,7 +83,11 @@ signals:
 
 private:
     SshSource::Options m_options;
+    bool m_terminal;
+    int m_rows;
+    int m_cols;
+    bool m_resized = false;  // 有新的窗口大小要告诉服务器(m_mutex 保护)
     QAtomicInt m_stopping;  // 原子变量：两个线程同时读写也不会出错，像单片机里关中断访问的标志位
-    QMutex m_mutex;         // 保护 m_outgoing：两个线程都会碰它
+    QMutex m_mutex;         // 保护 m_outgoing 和窗口大小：两个线程都会碰它
     QByteArray m_outgoing;
 };

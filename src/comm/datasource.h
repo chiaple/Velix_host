@@ -21,6 +21,16 @@ public:
     // 给人看的描述，比如 "cu.usbserial-110 @ 2000000"
     virtual QString description() const = 0;
 
+    // 命令行切到终端模式、或者终端窗口改了大小时告诉数据源。大多数数据源用不着(串口只管收发字节)，
+    // 默认什么都不做；SSH 要靠它告诉服务器"这边是能清屏、有颜色的终端，多少行多少列"。
+    // virtual 但不是纯虚函数：子类想管就重写，不想管就不用写
+    virtual void setTerminal(bool enabled, int rows, int cols)
+    {
+        Q_UNUSED(enabled)
+        Q_UNUSED(rows)
+        Q_UNUSED(cols)
+    }
+
 signals:
     void opened();
     void closed();

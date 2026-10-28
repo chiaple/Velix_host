@@ -156,6 +156,7 @@ void TerminalScreen::resize(int rows, int cols)
     vterm_set_size(d->vt, rows, cols);
     vterm_screen_flush_damage(d->screen);
     emit changed();
+    emit sizeChanged(rows, cols);
 }
 
 void TerminalScreen::feed(const QByteArray &data)
