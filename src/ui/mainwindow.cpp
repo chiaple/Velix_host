@@ -147,11 +147,19 @@ void MainWindow::updateGlass()
 
 void MainWindow::paintEvent(QPaintEvent *event)
 {
-    const QPixmap &image = Theme::backgroundImage();
-    if (image.isNull()) {
+    if (Theme::backgroundImage().isNull()) {
         QMainWindow::paintEvent(event);  // 没设背景图：照常，底色由样式表画
         return;
     }
+    QPainter painter(this);
+    paintBackground(painter);
+}
+
+void MainWindow::paintBackground(QPainter &painter)
+{
+    const QPixmap &image = Theme::backgroundImage();
+    if (image.isNull())
+        return;
 
     // 先取用户在「裁剪」里框的那一块，再按"铺满"缩放：等比放大到盖住整个窗口，多出来的部分裁掉
     // (框的长宽比是按当时的窗口定的，窗口拉长拉扁后两边或上下会再多裁一点)
@@ -174,7 +182,6 @@ void MainWindow::paintEvent(QPaintEvent *event)
         m_scaledBlur = blur;
     }
 
-    QPainter painter(this);
     const QSizeF shown = m_scaledBackground.deviceIndependentSize();
     painter.drawPixmap(QPointF((width() - shown.width()) / 2, (height() - shown.height()) / 2), m_scaledBackground);
 
@@ -434,13 +441,14 @@ void MainWindow::setupToolBar()
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
     // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 卡片不透明度)，展开那部分会透出底下的标签页，
-    // 所以展开时打上 expanded 属性，样式表换成不透明的底色；收起来恢复。
+    // 所以展开时打上 expanded 属性，eventFilter 里先把这块换成窗口背景再画工具栏(跟顶部一样透明)；收起来恢复。
     // » 是 Qt 自己建的按钮，名字固定叫 qt_toolbar_ext_button，点一下切换展开 / 收起(toggled)
     if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"))) {
         connect(extension, &QToolButton::toggled, bar, [bar](bool expanded) {
             bar->setProperty("expanded", expanded);
-            Theme::repolish(bar);
+            bar->update();
         });
+        bar->installEventFilter(this);  // 展开时在 eventFilter 里先画背景
     }
 }
 
@@ -478,6 +486,22 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     // 只有点在工具栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到工具栏本身；
     // 点在按钮、下拉框上的，它们自己就处理掉了，不会到这里
+    // 工具栏点 » 展开、盖在下面的内容上时：先把自己这块"擦掉"再重画窗口背景，
+    // 然后照常画工具栏(样式表里半透明的底色、按钮)。这样展开部分跟顶部一样透明，
+    // 透出的是背景图 / 毛玻璃，不是底下的标签页
+    if (watched == m_toolBar && event->type() == QEvent::Paint && m_toolBar->property("expanded").toBool()) {
+        QPainter painter(m_toolBar);
+        // CompositionMode_Source：直接用画的颜色替换掉原来的像素(包括已经画在这里的标签页)，不是叠在上面。
+        // 换成全透明：开了毛玻璃时，透出的就是系统的毛玻璃
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.fillRect(m_toolBar->rect(), Qt::transparent);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        // 设了背景图：把窗口背景对应这一块画回来(坐标从窗口换到工具栏)
+        painter.translate(-m_toolBar->mapTo(this, QPoint(0, 0)));
+        paintBackground(painter);
+        return false;  // 不拦下：接着让工具栏照常画自己
+    }
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (watched == m_toolBar) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         if (event->type() == QEvent::MouseButtonDblClick && mouse->button() == Qt::LeftButton) {
@@ -490,6 +514,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
                 return true;
         }
     }
+#endif
     return QMainWindow::eventFilter(watched, event);
 }
 

@@ -291,11 +291,6 @@ QComboBox::down-arrow {
     height: 6px;
 }
 
-/* 工具栏放不下、点 » 展开时盖在下面的内容上：换成不透明的底色，不透出底下的标签页 */
-QToolBar[expanded="true"] {
-    background: @popupBg;
-}
-
 /* 下拉列表、右键菜单是单独的弹出窗口，底色不能半透明(会透出黑底)，用 @popupBg：跟面板同色但总是不透明 */
 QComboBox QAbstractItemView {
     background: @popupBg;
