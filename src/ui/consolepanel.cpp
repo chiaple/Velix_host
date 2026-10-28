@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -100,12 +101,39 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     auto *fileMenu = new QMenu(fileButton);
     // aboutToShow：菜单每次弹出来之前发。在这里按文件区现在的内容重新填，增删文件后菜单自然是新的
     connect(fileMenu, &QMenu::aboutToShow, this, [this, fileMenu] {
-        fileMenu->clear();
-        for (int i = 0; m_files && i < m_files->count(); ++i) {
-            const FileEntry &file = m_files->at(i);
-            const QString id = file.id;
-            QAction *action = fileMenu->addAction(tr("%1  ·  %2").arg(file.name, file.options.describe()));
-            connect(action, &QAction::triggered, this, [this, id] { emit sendFileRequested(id); });
+        fileMenu->clear();  // clear() 会删掉上次建的子菜单(它们的父对象是 fileMenu)
+        if (m_files) {
+            // 文件夹做成子菜单，跟「文件」标签里一样一层套一层。folders() 已经按树的顺序排好，
+            // 父文件夹总在子文件夹前面，所以建子菜单时父菜单一定已经有了
+            QHash<QString, QMenu *> menus;  // 文件夹路径 → 它的子菜单；未分类("")就是最外层
+            menus.insert(QString(), fileMenu);
+            const QStringList folders = m_files->folders();
+            for (const QString &folder : folders) {
+                if (folder.isEmpty())
+                    continue;
+                QMenu *parentMenu = menus.value(FileStore::folderParent(folder), fileMenu);
+                menus.insert(folder, parentMenu->addMenu(FileStore::folderName(folder)));
+            }
+            for (int i = 0; i < m_files->count(); ++i) {
+                const FileEntry &file = m_files->at(i);
+                const QString id = file.id;
+                QAction *action = menus.value(file.folder, fileMenu)
+                                      ->addAction(tr("%1  ·  %2").arg(file.name, file.options.describe()));
+                connect(action, &QAction::triggered, this, [this, id] { emit sendFileRequested(id); });
+            }
+            // 空文件夹(里面和子文件夹里都没有文件)点开什么都没有，灰掉。倒着查：先查到子文件夹
+            for (auto it = folders.crbegin(); it != folders.crend(); ++it) {
+                QMenu *menu = it->isEmpty() ? nullptr : menus.value(*it);
+                if (!menu)
+                    continue;
+                bool hasFile = false;
+                for (const QAction *action : menu->actions())
+                    hasFile = hasFile || action->isEnabled();
+                if (!hasFile) {
+                    menu->menuAction()->setEnabled(false);
+                    menu->setTitle(tr("%1(空)").arg(menu->title()));
+                }
+            }
         }
         if (!fileMenu->isEmpty())
             fileMenu->addSeparator();
