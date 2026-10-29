@@ -17,6 +17,7 @@ namespace {
 // 同一个终端屏幕，现在由哪个窗口决定行列数(最后获得焦点的那个)。存在屏幕对象的属性里，几个窗口都能看到
 const char *const kDriverProperty = "velixTerminalDriver";
 constexpr int kSizeHintMs = 1500;
+constexpr int kNoticeMs = 3000;  // 底部提示显示多久
 
 bool isCopy(const QKeyEvent *event)
 {
@@ -179,6 +180,24 @@ void TerminalView::paintEvent(QPaintEvent *)
         }
     }
 
+    // 底部提示：一行，太长的话尾巴变成 …
+    if (m_noticeShown.isValid() && m_noticeShown.elapsed() < kNoticeMs && !m_notice.isEmpty()) {
+        const QFont font = QWidget::font();  // 提示用界面字体，跟终端的等宽字区分开
+        const QFontMetrics metrics(font);
+        const QString text = metrics.elidedText(m_notice, Qt::ElideRight, width() - 60);
+        QRect area = metrics.boundingRect(text).adjusted(-12, -6, 12, 6);
+        area.moveCenter(QPoint(width() / 2, height() - area.height() / 2 - 12));
+        QColor back = Theme::color(QStringLiteral("surfaceBg"));
+        back.setAlphaF(0.92);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Theme::color(QStringLiteral("border")), 1));
+        painter.setBrush(back);
+        painter.drawRoundedRect(area, 8, 8);
+        painter.setFont(font);
+        painter.setPen(defaultFg);
+        painter.drawText(area, Qt::AlignCenter, text);
+    }
+
     // 刚改过大小：中间显示「列 × 行」
     if (m_sizeShown.isValid() && m_sizeShown.elapsed() < kSizeHintMs) {
         const QString text = QStringLiteral("%1 × %2").arg(m_screen->cols()).arg(m_screen->rows());
@@ -197,6 +216,14 @@ void TerminalView::paintEvent(QPaintEvent *)
         painter.setPen(defaultFg);
         painter.drawText(area, Qt::AlignCenter, text);
     }
+}
+
+void TerminalView::showNotice(const QString &text)
+{
+    m_notice = text;
+    m_noticeShown.start();
+    update();
+    QTimer::singleShot(kNoticeMs + 50, this, qOverload<>(&QWidget::update));  // 到时间重画一次把它去掉
 }
 
 bool TerminalView::event(QEvent *event)

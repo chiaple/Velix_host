@@ -22,6 +22,10 @@ class TerminalView : public QWidget
     Q_OBJECT
 
 public:
+    // 在终端底部浮出一行提示，几秒后消失(「未连接，没有发送」「已断开」这类)。
+    // 不写进终端屏幕：写进去会打乱 vim、Claude Code 这类程序自己画的界面
+    void showNotice(const QString &text);
+
     explicit TerminalView(TerminalScreen *screen, QWidget *parent = nullptr);
 
     TerminalScreen *screen() const { return m_screen; }
@@ -55,6 +59,8 @@ private:
     TerminalScreen *m_screen;
     QFont m_font;
     int m_scroll = 0;       // 往上翻了多少行(0 = 在最底下)
+    QString m_notice;
+    QElapsedTimer m_noticeShown;
     QElapsedTimer m_sizeShown;  // 行列数变了以后在中间显示一会儿「列 × 行」(跟 iTerm 一样)，对照服务器上的 stty size
     QPoint m_selStart{0, 0};  // 选中范围(x 列、y 绝对行)；起点等于终点 = 没选中
     QPoint m_selEnd{0, 0};

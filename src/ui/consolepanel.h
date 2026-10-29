@@ -95,7 +95,8 @@ signals:
     void idleFlushMsChanged(int ms);
     void terminalInput(const QByteArray &data);  // 终端里按的键(翻好的字节)，直接发给设备
     void terminalModeChanged(bool on);
-    void terminalFocusRequested();  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
+    void terminalFocusRequested();
+    void terminalNotice(const QString &text);  // 终端模式下的提示，发给镜子：各自在终端底部浮出来  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
 
     // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
     void lineWritten(const QString &html);
@@ -106,6 +107,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    void noticeInTerminal(const QString &text);  // 终端模式下：记录藏起来了，提示改成在终端底部浮出来
     void send();
     void openSettings();  // 「⚙」：两个时间的设置窗口
     void appendToLastLine(const QString &text);

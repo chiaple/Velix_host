@@ -253,17 +253,28 @@ void ConsolePanel::appendSent(const QString &line)
     flushPending();
     writeLine(timeText(), QStringLiteral("→"),
               QStringLiteral("#3b82f6"), line);
+    noticeInTerminal(QStringLiteral("→ ") + line);
 }
 
 void ConsolePanel::appendInfo(const QString &line)
 {
     appendLine(QStringLiteral("•"), QStringLiteral("#8a9099"), line);
+    noticeInTerminal(line);
 }
 
 // 黄色的 ⚙，跟手动收发一眼分开：流程自己发的命令也记在这里(写成「发送：xxx」)
 void ConsolePanel::appendAutomation(const QString &line)
 {
     appendLine(QStringLiteral("⚙"), QStringLiteral("#f5a524"), line);
+    noticeInTerminal(QStringLiteral("⚙ ") + line);
+}
+
+void ConsolePanel::noticeInTerminal(const QString &text)
+{
+    if (!m_terminalMode)
+        return;  // 普通命令行：记录里看得到，不用另外提示
+    m_terminalView->showNotice(text);
+    emit terminalNotice(text);
 }
 
 void ConsolePanel::send()
@@ -552,6 +563,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     m_terminalView = view;
     m_terminalView->setVisible(false);
     connect(source, &ConsolePanel::terminalModeChanged, this, &ConsolePanel::setTerminalMode);
+    connect(source, &ConsolePanel::terminalNotice, this, [this](const QString &text) { m_terminalView->showNotice(text); });
     connect(source, &ConsolePanel::terminalFocusRequested, this, [this] {
         if (m_terminalMode && m_terminalView->isVisible())
             m_terminalView->setFocus();
