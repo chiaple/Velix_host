@@ -215,6 +215,13 @@ QPushButton#commandButton:pressed {
     background: @accent;
 }
 
+/* 开关控件：拨动开关旁边的字，跟按钮控件上的字一样大 */
+QLabel[role="switchText"] {
+    color: @text;
+    font-size: 15px;
+    font-weight: 600;
+}
+
 /* 按下状态的开关按钮(测试数据、暂停) */
 QPushButton:checked {
     background: @accentSoft;
