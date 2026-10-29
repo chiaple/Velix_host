@@ -61,6 +61,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_spectrum(new SpectrumView(store, window, meter, this))
     , m_splitter(new QSplitter(Qt::Vertical, this))
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
+    , m_smoothAction(new QAction(tr("纵轴平滑"), this))
     , m_channelMenu(new QMenu(this))
 {
     // 菜单每次打开前现做：通道数量和名称随时会变
@@ -84,6 +85,15 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // QAction：菜单里的"一项"。设成可勾选，点一下勾上、再点一下取消，跟原来按下 / 弹起的开关按钮一样
     m_spectrumAction->setCheckable(true);
     connect(m_spectrumAction, &QAction::toggled, this, &WaveformTile::setSpectrumShown);
+
+    // 「纵轴平滑」：默认勾上，纵轴的范围变了时滑过去；取消勾选就跟以前一样一下跳过去。波形和频谱一起开关
+    m_smoothAction->setCheckable(true);
+    m_smoothAction->setChecked(true);
+    m_smoothAction->setToolTip(tr("自动纵轴的范围变了时，在零点几秒里滑过去，不一下跳过去"));
+    connect(m_smoothAction, &QAction::toggled, this, [this](bool on) {
+        m_view->setYSmoothing(on);
+        m_spectrum->setYSmoothing(on);
+    });
 
     // QSplitter：几块控件排在一起，中间夹着可以拖的分隔条，拖它改各块的大小
     m_splitter->addWidget(m_view);
@@ -193,7 +203,7 @@ void WaveformTile::rebuildChannelMenu()
     }
 }
 
-// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5,
+// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5, "ySmooth": true,
 //        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false}}
 QJsonObject WaveformTile::saveSettings() const
 {
@@ -201,7 +211,10 @@ QJsonObject WaveformTile::saveSettings() const
     for (int index : m_view->shownChannels())
         channels.append(index);
 
-    QJsonObject settings{{"showAll", m_view->showsAllChannels()}, {"channels", channels}, {"yAuto", m_view->isAutoY()}};
+    QJsonObject settings{{"showAll", m_view->showsAllChannels()},
+                         {"channels", channels},
+                         {"yAuto", m_view->isAutoY()},
+                         {"ySmooth", m_smoothAction->isChecked()}};
     if (!m_view->isAutoY()) {
         settings.insert("yMin", m_view->yMin());
         settings.insert("yMax", m_view->yMax());
@@ -226,6 +239,9 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     if (!settings.value("yAuto").toBool(true))
         m_view->setManualYRange(settings.value("yMin").toDouble(), settings.value("yMax").toDouble());
 
+    // 老版本存的布局没有 ySmooth：默认平滑
+    m_smoothAction->setChecked(settings.value("ySmooth").toBool(true));  // 会发 toggled，波形和频谱一起设
+
     // 老版本存的布局没有 spectrum：不显示频谱，采样率自动
     const QJsonObject spectrum = settings.value("spectrum").toObject();
     m_spectrumShare = qBound(0.15, spectrum.value("share").toDouble(m_spectrumShare), 0.85);
@@ -236,11 +252,12 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
-// 右键菜单上半截：「通道」子菜单和「频域」开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
+// 右键菜单上半截：「通道」子菜单、「频域」和「纵轴平滑」两个开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
 void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
+    menu->addAction(m_smoothAction);
 }
 
 QPoint WaveformTile::titlePosition(const QSize &) const

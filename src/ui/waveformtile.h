@@ -51,6 +51,7 @@ private:
     SpectrumView *m_spectrum;
     QSplitter *m_splitter;
     QAction *m_spectrumAction;  // 右键菜单里的「频域」，可勾选；勾没勾就是频谱显不显示
+    QAction *m_smoothAction;    // 右键菜单里的「纵轴平滑」，可勾选，默认勾上
     QMenu *m_channelMenu;
 
     double m_spectrumShare = 0.45;  // 频谱占多少高度，拖分隔条会变，存进布局

@@ -43,6 +43,13 @@ public:
     double yMin() const { return m_yMin; }
     double yMax() const { return m_yMax; }
     void setAutoY();
+    // 自动纵轴的范围变了时滑过去还是一下跳过去(右键「纵轴平滑」)
+    bool ySmoothing() const { return m_ySmoother.isEnabled(); }
+    void setYSmoothing(bool on)
+    {
+        m_ySmoother.setEnabled(on);
+        update();
+    }
     void setManualYRange(double min, double max);
 
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形

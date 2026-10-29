@@ -12,7 +12,7 @@ void AxisSmoother::setCurrent(double low, double high)
 
 bool AxisSmoother::step(double targetLow, double targetHigh, double elapsedMs)
 {
-    if (!m_valid || !std::isfinite(m_low) || !std::isfinite(m_high)) {
+    if (!m_valid || !m_enabled || !std::isfinite(m_low) || !std::isfinite(m_high)) {
         setCurrent(targetLow, targetHigh);
         return false;
     }

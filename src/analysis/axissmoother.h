@@ -19,6 +19,10 @@ public:
     bool isValid() const { return m_valid; }
     void reset() { m_valid = false; }
 
+    // 关掉平滑(波形控件右键「纵轴平滑」)：每一步都直接到目标，跟以前一样一下跳过去
+    void setEnabled(bool enabled) { m_enabled = enabled; }
+    bool isEnabled() const { return m_enabled; }
+
     // 从这个范围开始滑(比如手动纵轴双击恢复自动：从现在看到的范围滑到自动算出的范围)
     void setCurrent(double low, double high);
 
@@ -30,6 +34,7 @@ public:
 
 private:
     bool m_valid = false;
+    bool m_enabled = true;
     double m_low = 0.0;
     double m_high = 0.0;
 };

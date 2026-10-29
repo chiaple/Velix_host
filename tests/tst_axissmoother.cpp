@@ -16,6 +16,7 @@ private slots:
     void settlesAndStops();
     void startsFromCurrent();
     void noTimeNoMove();
+    void disabledJumpsStraightThere();
 };
 
 void TestAxisSmoother::firstStepJumpsToTarget()
@@ -101,6 +102,21 @@ void TestAxisSmoother::noTimeNoMove()
     QCOMPARE(smoother.high(), 1.0);
     smoother.step(0.0, 10.0, -5.0);  // 时间倒着走(不该发生)：当成 0
     QCOMPARE(smoother.high(), 1.0);
+}
+
+void TestAxisSmoother::disabledJumpsStraightThere()
+{
+    // 右键关掉「纵轴平滑」：一步到位，不要求接着画
+    AxisSmoother smoother;
+    smoother.setCurrent(0.0, 1.0);
+    smoother.setEnabled(false);
+    QVERIFY(!smoother.step(0.0, 10.0, 16.0));
+    QCOMPARE(smoother.high(), 10.0);
+
+    // 再打开：接着从现在的范围滑
+    smoother.setEnabled(true);
+    QVERIFY(smoother.step(0.0, 1.0, 16.0));
+    QVERIFY(smoother.high() < 10.0 && smoother.high() > 1.0);
 }
 
 QTEST_GUILESS_MAIN(TestAxisSmoother)

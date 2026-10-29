@@ -45,6 +45,13 @@ public:
     // 纵轴用 dB(20·log₁₀ 幅值)：小的谐波也看得见
     bool isDecibel() const { return m_decibel; }
     void setDecibel(bool decibel);
+    // 自动纵轴的范围变了时滑过去还是一下跳过去(右键「纵轴平滑」)
+    bool ySmoothing() const { return m_ySmoother.isEnabled(); }
+    void setYSmoothing(bool on)
+    {
+        m_ySmoother.setEnabled(on);
+        update();
+    }
 
     // 右上角的采样率、分辨率：平时显示，鼠标移到控件上时由控件关掉
     void setInfoVisible(bool visible);
