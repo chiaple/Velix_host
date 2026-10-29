@@ -1,5 +1,6 @@
-# 构建目录
+# 构建目录(build-wasm 这类按平台分开的也算)
 build/
+build-*/
 cmake-build-*/
 
 # Qt Creator 个人配置
