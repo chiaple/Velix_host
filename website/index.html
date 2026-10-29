@@ -196,6 +196,54 @@
     .caret { display: inline-block; width: 8px; height: 15px; background: #2997ff; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
     @keyframes blink { 50% { opacity: 0; } }
 
+    /* 工作台：拖着的控件慢慢靠过去，吸附后出现蓝色对齐线 */
+    .mini-canvas {
+      background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+      background-size: 14px 14px;
+    }
+    .mini-tile {
+      position: absolute;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 10px 12px;
+      font-size: 11px;
+      color: #8e8e93;
+    }
+    .mini-tile.dragging {
+      transition: left 0.25s ease-out, top 0.25s ease-out, transform 0.3s ease, box-shadow 0.3s ease;
+      box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.7);
+      border-color: rgba(41, 151, 255, 0.55);
+      transform: scale(1.03);
+    }
+    .mini-tile.dragging.snapped { transform: none; box-shadow: none; }
+    .snap-guide { position: absolute; background: #2997ff; opacity: 0; transition: opacity 0.3s ease; }
+    .snap-target { position: absolute; border: 1.5px dashed rgba(41, 151, 255, 0.6); border-radius: 14px; opacity: 0; transition: opacity 0.3s ease; }
+
+    /* 控件：仪表圆弧、按下的按钮 */
+    .gauge-value { transition: stroke 0.3s ease; }
+    .mini-button { transition: background 0.2s ease, transform 0.2s ease; }
+    .mini-button.pressed { background: rgba(41, 151, 255, 0.45); transform: scale(0.95); }
+
+    /* 外观：同一个小窗口在夜间、白天、毛玻璃 + 背景图之间切换 */
+    .mini-win {
+      --win-bg: #1c1c1e; --win-bar: #2c2c2e; --win-card: #2a2a2d; --win-line: #3a3a3c; --win-text: #f5f5f7;
+      background: var(--win-bg);
+      transition: background 0.6s ease;
+    }
+    .mini-win.light { --win-bg: #f2f2f7; --win-bar: #ffffff; --win-card: #ffffff; --win-line: #d1d1d6; --win-text: #1c1c1e; }
+    .mini-win.glass {
+      --win-bar: rgba(255, 255, 255, 0.08); --win-card: rgba(255, 255, 255, 0.1); --win-line: rgba(255, 255, 255, 0.18);
+      background: radial-gradient(circle at 20% 20%, #5e5ce6 0%, transparent 55%),
+                  radial-gradient(circle at 85% 80%, #2997ff 0%, transparent 50%), #101018;
+    }
+    .mini-win .win-bar, .mini-win .win-card { transition: background 0.6s ease, border-color 0.6s ease; border: 1px solid var(--win-line); }
+    .mini-win .win-bar { background: var(--win-bar); }
+    .mini-win .win-card { background: var(--win-card); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+    .mini-win .win-text { color: var(--win-text); transition: color 0.6s ease; }
+    .theme-chip { transition: background 0.3s ease, color 0.3s ease, border-color 0.3s ease; }
+    .theme-chip.on { background: rgba(41, 151, 255, 0.2); color: #64b5ff; border-color: rgba(41, 151, 255, 0.4); }
+
     /* 手机上：屏幕窄，只显示当前这一步的文字 */
     @media (max-width: 767px) {
       .story-step:not(.active) { display: none; }
@@ -527,6 +575,137 @@
     <div class="statement-sticky">
       <p id="statement-text" class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-snug max-w-4xl mx-auto text-center"
          data-text="从看波形、调参数，到批量烧录、自动化测试。调板子常做的事，|Velix| 在一个窗口里全部搞定。"></p>
+    </div>
+  </section>
+
+  <!-- 第二组钉住的分段展示：工作台、控件、频域、外观 -->
+  <section class="pt-24 pb-6 text-center scroll-reveal">
+    <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">工作台，随你搭。</h2>
+    <p class="lead text-gray-400 max-w-2xl mx-auto font-light text-lg">每块控件都能拖、能缩放、能改设置。电机调试、产线烧录、传感器标定，各搭各的界面。</p>
+  </section>
+
+  <section id="workbench" class="story relative">
+    <div class="story-sticky flex items-center">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-16 w-full items-center">
+        <div class="space-y-6">
+          <div class="story-step" data-step="0">
+            <div class="text-xs font-mono text-blue-400 mb-2">05 / 工作台</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">像摆桌面窗口一样摆控件。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">按住控件拖到哪停到哪，靠近邻居自动吸附、对齐线一目了然，控件之间绝不重叠。多个页面，调电机一页、烧录一页。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="1">
+            <div class="text-xs font-mono text-blue-400 mb-2">06 / 控件</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">仪表、数值、按钮，随手放。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">波形、仪表、数值显示、按钮、命令行，右键就能设通道、量程、警戒值。按钮点一下发一条命令，超过警戒值的圆弧自动标红。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="2">
+            <div class="text-xs font-mono text-blue-400 mb-2">07 / 频域</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">噪声藏不住。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">波形下面一键展开 FFT 频谱，自动标出每个通道的最高峰。按实测帧率换算频率，纵轴可切 dB，小谐波也看得清。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="3">
+            <div class="text-xs font-mono text-blue-400 mb-2">08 / 外观</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">夜间、白天，还有你的背景。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">夜间、白天、跟随系统，每个颜色都能改。macOS 与 Windows 11 毛玻璃，背景图可裁剪、模糊、暗化，整套外观一键导出分享。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+        </div>
+
+        <div class="story-stage apple-glass rounded-3xl relative overflow-hidden h-[42vh] md:h-[58vh]">
+          <!-- 05 工作台：一个仪表控件被拖过去、吸附到左边对齐 -->
+          <div class="story-panel mini-canvas" data-panel="0" data-anim="snap">
+            <div class="mini-tile" style="left: 4%; top: 6%; width: 56%; height: 52%;">
+              <div class="mb-1">电流波形</div>
+              <svg class="w-full" style="height: calc(100% - 18px)" viewBox="0 0 200 80" preserveAspectRatio="none">
+                <path fill="none" stroke="#2997ff" stroke-width="2" d="M0 40 C 17 5, 33 5, 50 40 S 83 75, 100 40 S 133 5, 150 40 S 183 75, 200 40"/>
+                <path fill="none" stroke="#bf5af2" stroke-width="1.5" opacity="0.8" d="M0 50 C 17 75, 33 75, 50 50 S 83 25, 100 50 S 133 75, 150 50 S 183 25, 200 50"/>
+              </svg>
+            </div>
+            <div class="mini-tile" style="left: 64%; top: 6%; width: 32%; height: 24%;">
+              <div>转速</div><div class="text-white text-xl font-bold mt-1">1520 <span class="text-xs text-gray-500 font-normal">rpm</span></div>
+            </div>
+            <div class="mini-tile flex items-center justify-center text-blue-300 text-sm" style="left: 64%; top: 34%; width: 32%; height: 24%;">启动电机</div>
+            <div class="mini-tile" style="left: 64%; top: 64%; width: 32%; height: 30%;">
+              <div>命令行</div><div class="font-mono text-[10px] text-gray-400 mt-1 leading-4">&gt; speed 1500<br>OK</div>
+            </div>
+            <div class="snap-target" style="left: 4%; top: 64%; width: 56%; height: 30%;"></div>
+            <div class="snap-guide" style="left: 4%; top: 2%; width: 2px; height: 96%;"></div>
+            <div class="snap-guide" style="left: 2%; top: calc(94% - 1px); width: 96%; height: 2px;"></div>
+            <div class="mini-tile dragging flex items-center gap-3" style="left: 34%; top: 74%; width: 56%; height: 30%;" data-from="34,74" data-to="4,64">
+              <svg class="h-full" viewBox="0 0 100 100"><circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="9" stroke-dasharray="179 239" transform="rotate(135 50 50)"/><circle cx="50" cy="50" r="38" fill="none" stroke="#2997ff" stroke-width="9" stroke-linecap="round" stroke-dasharray="120 239" transform="rotate(135 50 50)"/></svg>
+              <div><div>母线电压</div><div class="text-white text-lg font-bold">24.1 V</div></div>
+            </div>
+          </div>
+
+          <!-- 06 控件：仪表随滚动转上去，超过警戒值变红；按钮按下发命令 -->
+          <div class="story-panel p-6 flex flex-col justify-center gap-5" data-panel="1" data-anim="gauge">
+            <div class="flex items-center justify-center gap-6">
+              <svg class="w-44 h-44 shrink-0" viewBox="0 0 200 200">
+                <!-- 270° 圆弧：周长 2π×80≈502.7，取 3/4 是 377 -->
+                <circle cx="100" cy="100" r="80" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="14" stroke-dasharray="377 503" transform="rotate(135 100 100)"/>
+                <!-- 警戒区：3500 ~ 4000 rpm，最后 1/8 段 -->
+                <circle cx="100" cy="100" r="80" fill="none" stroke="rgba(255,69,58,0.25)" stroke-width="14" stroke-dasharray="0 330 47 503" transform="rotate(135 100 100)"/>
+                <circle class="gauge-value" cx="100" cy="100" r="80" fill="none" stroke="#2997ff" stroke-width="14" stroke-linecap="round" stroke-dasharray="0 503" transform="rotate(135 100 100)"/>
+                <text class="gauge-text" x="100" y="104" text-anchor="middle" fill="#f5f5f7" font-size="34" font-weight="800">0</text>
+                <text x="100" y="128" text-anchor="middle" fill="#8e8e93" font-size="12">rpm</text>
+              </svg>
+              <div class="space-y-3 w-40">
+                <div class="apple-glass rounded-2xl px-4 py-3">
+                  <div class="text-[11px] text-gray-500">Iq 电流</div>
+                  <div class="text-white text-2xl font-bold"><span class="iq-text">0.00</span> <span class="text-xs text-gray-500 font-normal">A</span></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-sm">
+                  <div class="mini-button start-button rounded-xl py-2 text-center bg-blue-500/15 text-blue-300 border border-blue-400/25">启动</div>
+                  <div class="mini-button rounded-xl py-2 text-center bg-white/5 text-gray-300 border border-white/10">停止</div>
+                </div>
+              </div>
+            </div>
+            <div class="font-mono text-[11px] text-gray-500 text-center h-4 send-log opacity-0 transition-opacity">→ 已发送 motor start\r\n</div>
+          </div>
+
+          <!-- 07 频域：频谱柱随滚动长出来，标出最高峰 -->
+          <div class="story-panel p-6 flex flex-col" data-panel="2" data-anim="fft">
+            <div class="flex justify-between text-[11px] font-mono mb-2">
+              <span class="text-gray-500">频谱 · 汉宁窗 · dB</span>
+              <span class="fft-peak text-blue-300 opacity-0 transition-opacity">CH1 最高峰 50.0 Hz</span>
+            </div>
+            <svg class="flex-1 w-full" viewBox="0 0 590 210" preserveAspectRatio="none">
+              <defs><linearGradient id="fftGrad" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#2997ff"/><stop offset="1" stop-color="#5ac8fa"/></linearGradient></defs>
+              <g stroke="rgba(255,255,255,0.05)"><line x1="0" y1="50" x2="590" y2="50"/><line x1="0" y1="100" x2="590" y2="100"/><line x1="0" y1="150" x2="590" y2="150"/></g>
+              <g fill="url(#fftGrad)"><rect class="fft-bar" x="8" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="20" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="32" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="44" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="56" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="68" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="80" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="92" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="104" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="116" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="128" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="140" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="152" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="164" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="176" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="188" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="200" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="212" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="224" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="236" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="248" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="260" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="272" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="284" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="296" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="308" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="320" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="332" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="344" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="356" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="368" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="380" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="392" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="404" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="416" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="428" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="440" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="452" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="464" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="476" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="488" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="500" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="512" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="524" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="536" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="548" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="560" y="200" width="8" height="0" rx="2"/><rect class="fft-bar" x="572" y="200" width="8" height="0" rx="2"/></g>
+            </svg>
+            <div class="flex justify-between text-[10px] font-mono text-gray-600 mt-1"><span>0 Hz</span><span>300</span><span>600</span><span>900</span><span>1.2 kHz</span></div>
+          </div>
+
+          <!-- 08 外观：小窗口依次换成夜间、白天、毛玻璃 + 背景图 -->
+          <div class="story-panel p-6 flex flex-col gap-4" data-panel="3" data-anim="theme">
+            <div class="flex gap-2 text-[11px] justify-center">
+              <span class="theme-chip px-3 py-1 rounded-full border border-white/10 text-gray-500">夜间</span>
+              <span class="theme-chip px-3 py-1 rounded-full border border-white/10 text-gray-500">白天</span>
+              <span class="theme-chip px-3 py-1 rounded-full border border-white/10 text-gray-500">毛玻璃 + 背景图</span>
+            </div>
+            <div class="mini-win flex-1 rounded-2xl overflow-hidden flex flex-col p-2 gap-2">
+              <div class="win-bar rounded-lg h-7 flex items-center gap-1.5 px-2">
+                <span class="w-2 h-2 rounded-full bg-[#ff5f57]"></span><span class="w-2 h-2 rounded-full bg-[#febc2e]"></span><span class="w-2 h-2 rounded-full bg-[#28c840]"></span>
+                <span class="win-text text-[10px] font-semibold ml-2">Velix</span>
+              </div>
+              <div class="flex-1 grid grid-cols-3 gap-2">
+                <div class="win-card col-span-2 rounded-xl p-2 flex flex-col">
+                  <span class="win-text text-[10px] opacity-70">波形</span>
+                  <svg class="flex-1 w-full" viewBox="0 0 200 80" preserveAspectRatio="none"><path fill="none" stroke="#2997ff" stroke-width="2.5" d="M0 40 C 17 5, 33 5, 50 40 S 83 75, 100 40 S 133 5, 150 40 S 183 75, 200 40"/></svg>
+                </div>
+                <div class="grid grid-rows-2 gap-2">
+                  <div class="win-card rounded-xl p-2"><span class="win-text text-[10px] opacity-70">转速</span><div class="win-text font-bold">1520</div></div>
+                  <div class="win-card rounded-xl p-2"><span class="win-text text-[10px] opacity-70">温度</span><div class="win-text font-bold">41.5°</div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -868,14 +1047,86 @@
   }
 
   // ---- 钉住的分段展示、大字点亮：都按"这一段滚到了百分之几"来算 ----
-  const story = document.getElementById('story');
-  const storySteps = story ? [...story.querySelectorAll('.story-step')] : [];
-  const storyPanels = story ? [...story.querySelectorAll('.story-panel')] : [];
-  const flowNodes = story ? [...story.querySelectorAll('.flow-node')] : [];
-  const termLines = story ? [...story.querySelectorAll('.term-line')] : [];
-  const transferBar = document.getElementById('story-transfer');
-  const transferText = document.getElementById('story-transfer-text');
-  const transferDone = document.getElementById('story-transfer-done');
+  // 页面上有两组(#story、#workbench)，每组各算各的
+  const stories = [...document.querySelectorAll('.story')].map(section => ({
+    steps: [...section.querySelectorAll('.story-step')],
+    panels: [...section.querySelectorAll('.story-panel')],
+    section,
+  }));
+  const clamp01 = v => Math.min(Math.max(v, 0), 1);
+  const easeInOut = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+  // 频谱柱的高度：底噪 + 50 Hz 基波和几个谐波，只算一次
+  const fftHeights = Array.from({ length: 48 }, (_, i) => {
+    const peaks = { 2: 190, 6: 120, 10: 78, 14: 46, 22: 30 };  // 每格 25 Hz：第 2 格 = 50 Hz
+    const near = peaks[i - 1] || peaks[i + 1] ? 26 : 0;
+    return peaks[i] || near || 8 + ((i * 37) % 17);
+  });
+
+  // 每种画面怎么随滚动变：t 是这一步里滚到了百分之几(已经过去的步 = 1，还没到的 = 0)
+  const panelAnimations = {
+    // 终端：一行行打出来
+    terminal(panel, t) {
+      const lines = panel.querySelectorAll('.term-line');
+      lines.forEach((el, i) => el.classList.toggle('shown', t > 0 && t >= i / lines.length * 0.8));
+    },
+    // 自动化：一个个节点亮起来
+    flow(panel, t) {
+      const nodes = panel.querySelectorAll('.flow-node');
+      nodes.forEach((el, i) => el.classList.toggle('lit', t > 0 && t >= i / nodes.length * 0.8));
+    },
+    // 烧录：进度条跟着滚
+    transfer(panel, t) {
+      const sent = Math.min(t / 0.85, 1);
+      panel.querySelector('#story-transfer').style.width = `${sent * 100}%`;
+      panel.querySelector('#story-transfer-text').textContent = `${(sent * 48).toFixed(1)} / 48.0 KB`;
+      panel.querySelector('#story-transfer-done').style.opacity = sent >= 1 ? 1 : 0;
+    },
+    // 工作台：控件从右下拖到左边，靠近时吸过去，出现对齐线
+    snap(panel, t) {
+      const tile = panel.querySelector('.dragging');
+      const [fx, fy] = tile.dataset.from.split(',').map(Number);
+      const [tx, ty] = tile.dataset.to.split(',').map(Number);
+      const snapped = t >= 0.7;
+      const k = snapped ? 1 : easeInOut(clamp01((t - 0.08) / 0.62)) * 0.9;  // 没吸附前停在差一点的地方
+      tile.style.left = `${fx + (tx - fx) * k}%`;
+      tile.style.top = `${fy + (ty - fy) * k}%`;
+      tile.classList.toggle('snapped', snapped);
+      panel.querySelector('.snap-target').style.opacity = t > 0.25 && !snapped ? 1 : 0;
+      panel.querySelectorAll('.snap-guide').forEach(el => { el.style.opacity = snapped && t < 0.95 ? 1 : 0; });
+    },
+    // 控件：仪表转上去(超过 3500 变红)，中途按一下「启动」
+    gauge(panel, t) {
+      const rpm = 3800 * easeInOut(clamp01(t / 0.85));
+      const arc = panel.querySelector('.gauge-value');
+      arc.setAttribute('stroke-dasharray', `${(rpm / 4000 * 377).toFixed(1)} 503`);
+      arc.setAttribute('stroke', rpm > 3500 ? '#ff453a' : '#2997ff');
+      const text = panel.querySelector('.gauge-text');
+      text.textContent = Math.round(rpm);
+      text.setAttribute('fill', rpm > 3500 ? '#ff453a' : '#f5f5f7');
+      panel.querySelector('.iq-text').textContent = (rpm / 1520 * 2.31 * 0.4).toFixed(2);
+      panel.querySelector('.start-button').classList.toggle('pressed', t > 0.05 && t < 0.2);
+      panel.querySelector('.send-log').style.opacity = t > 0.05 ? 1 : 0;
+    },
+    // 频域：柱子长出来，最后标出最高峰
+    fft(panel, t) {
+      const grow = easeInOut(clamp01(t / 0.7));
+      panel.querySelectorAll('.fft-bar').forEach((el, i) => {
+        const h = fftHeights[i] * grow;
+        el.setAttribute('y', 205 - h);
+        el.setAttribute('height', h);
+      });
+      panel.querySelector('.fft-peak').style.opacity = t > 0.6 ? 1 : 0;
+    },
+    // 外观：夜间 → 白天 → 毛玻璃 + 背景图
+    theme(panel, t) {
+      const mode = t < 0.34 ? 0 : t < 0.67 ? 1 : 2;
+      const win = panel.querySelector('.mini-win');
+      win.classList.toggle('light', mode === 1);
+      win.classList.toggle('glass', mode === 2);
+      panel.querySelectorAll('.theme-chip').forEach((el, i) => el.classList.toggle('on', i === mode));
+    },
+  };
 
   // 大字拆成一个个字，|Velix| 这样用竖线括起来的部分用蓝色
   const statement = document.getElementById('statement-text');
@@ -899,24 +1150,18 @@
     return scrollable > 0 ? Math.min(Math.max(-rect.top / scrollable, 0), 1) : 1;
   }
 
-  function updateStory() {
-    if (!story) return;
-    const p = sectionProgress(story);
-    const count = storySteps.length;
+  function updateStory({ section, steps, panels }) {
+    const p = sectionProgress(section);
+    const count = steps.length;
     const step = Math.min(count - 1, Math.floor(p * count));
-    const local = Math.min(Math.max(p * count - step, 0), 1);  // 这一步里滚到了百分之几
-    storySteps.forEach((el, i) => el.classList.toggle('active', i === step));
-    storyPanels.forEach((el, i) => {
+    const local = clamp01(p * count - step);  // 这一步里滚到了百分之几
+    steps.forEach((el, i) => el.classList.toggle('active', i === step));
+    panels.forEach((el, i) => {
       el.classList.toggle('active', i === step);
       el.classList.toggle('past', i < step);
+      const animate = panelAnimations[el.dataset.anim];
+      if (animate) animate(el, i < step ? 1 : i > step ? 0 : local);
     });
-    // 终端：一行行打出来；自动化：一个个节点亮起来；烧录：进度条跟着滚
-    termLines.forEach((el, i) => el.classList.toggle('shown', step > 1 || (step === 1 && local >= i / termLines.length * 0.8)));
-    flowNodes.forEach((el, i) => el.classList.toggle('lit', step > 2 || (step === 2 && local >= i / flowNodes.length * 0.8)));
-    const sent = step < 3 ? 0 : Math.min(local / 0.85, 1);
-    if (transferBar) transferBar.style.width = `${sent * 100}%`;
-    if (transferText) transferText.textContent = `${(sent * 48).toFixed(1)} / 48.0 KB`;
-    if (transferDone) transferDone.style.opacity = sent >= 1 ? 1 : 0;
   }
 
   function updateStatement() {
@@ -935,14 +1180,14 @@
     requestAnimationFrame(() => {
       scrollQueued = false;
       handleScrollAnimations();
-      updateStory();
+      stories.forEach(updateStory);
       updateStatement();
     });
   }
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onScroll);
   handleScrollAnimations();
-  updateStory();
+  stories.forEach(updateStory);
   updateStatement();
 
   // Scroll Observer for section cards reveal
