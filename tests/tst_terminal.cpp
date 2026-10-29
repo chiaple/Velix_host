@@ -196,18 +196,32 @@ void TestTerminal::resizeKeepsText()
 
 void TestTerminal::garbageAndResizeDoNotCrash()
 {
-    // 串口上的乱码(波形帧之类)喂进去，再来回改大小：原版 libvterm 有时会直接 abort()(见 README.velix.md)
-    TerminalScreen screen(24, 80);
-    quint32 seed = 12345;
-    auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };  // 固定种子，每次结果一样
-    for (int round = 0; round < 300; ++round) {
-        QByteArray junk(int(next() % 400), Qt::Uninitialized);
-        for (char &c : junk)
-            c = char(next() & 0xff);
-        screen.feed(junk);
-        screen.resize(2 + int(next() % 60), 10 + int(next() % 150));
+    // 串口上的乱码(波形帧之类)和会折行的长行喂进去，再来回改大小。原版 libvterm 在这里会
+    // abort() 退出、或者越界读内存(Windows 上直接崩溃)，见 third_party/libvterm/README.velix.md。
+    // 固定的几个种子，每次跑的内容一样；最好在 AddressSanitizer 下也跑一遍
+    for (quint32 seed = 1; seed <= 20; ++seed) {
+        TerminalScreen screen(24, 80);
+        auto next = [&seed] { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+        for (int round = 0; round < 150; ++round) {
+            QByteArray data;
+            switch (next() % 3) {
+            case 0:  // 乱码
+                data.resize(int(next() % 400));
+                for (char &c : data)
+                    c = char(next() & 0xff);
+                break;
+            case 1:  // 很长的一行(会折成好几行)
+                data = QByteArray(int(next() % 600), char('a' + next() % 26)) + "\r\n";
+                break;
+            default:  // 中文(宽字)和换行
+                data = QByteArray("中文宽字测试").repeated(int(next() % 30)) + (next() % 2 ? "\r\n" : "");
+                break;
+            }
+            screen.feed(data);
+            screen.resize(2 + int(next() % 60), 10 + int(next() % 150));
+        }
+        QVERIFY(screen.rows() >= 2);
     }
-    QVERIFY(screen.rows() >= 2);
 }
 
 QTEST_GUILESS_MAIN(TestTerminal)

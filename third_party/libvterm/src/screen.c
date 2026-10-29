@@ -546,7 +546,10 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
   while(old_row >= 0) {
     int old_row_end = old_row;
     /* TODO: Stop if dwl or dhl */
-    while(screen->reflow && old_lineinfo && old_row >= 0 && old_lineinfo[old_row].continuation)
+    /* Velix local patch: upstream tests old_row >= 0 here, so when row 0 is a
+     * continuation (the start of the line already scrolled into scrollback)
+     * old_row becomes -1 and old_buffer is read out of bounds below. */
+    while(screen->reflow && old_lineinfo && old_row > 0 && old_lineinfo[old_row].continuation)
       old_row--;
     int old_row_start = old_row;
 
