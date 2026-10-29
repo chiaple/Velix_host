@@ -40,6 +40,14 @@ const QList<ColorInfo> &colorInfos();
 // 有的颜色没改过时跟着另一个颜色走(顶部工具栏跟着「面板」)，也在这里处理
 QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark);
 
+// 有背景图或毛玻璃时，哪些颜色还要乘上「不透明度」滑条的值
+enum class OpacityGroup {
+    None,   // 不受影响(按钮、文字、边框……)
+    Tile,   // 乘「控件不透明度」
+    Panel,  // 乘「面板不透明度」
+};
+OpacityGroup opacityGroup(const QString &key);
+
 // 用户的外观设置，存进 QSettings
 struct Settings
 {
@@ -53,7 +61,10 @@ struct Settings
     QRectF imageCrop;         // 用图片的哪一块(转过之后的图)(相对比例，(0,0,1,1) 是整张图)；空的 = 整张图居中铺满
     int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
     int imageBlur = 0;        // 图片模糊多少(0 ~ 30)：0 不模糊，大一点透过半透明的卡片看像毛玻璃
-    int cardOpacity = 85;     // 面板、控件、波形图的不透明度(0 ~ 100%)：越小越透出背景图，0 是完全透明
+    // 有背景图或毛玻璃时，卡片透出多少(0 ~ 100%)：越小越透，0 是完全透明。分两组各调各的，
+    // 可以控件不透明、侧边栏透明。哪个颜色归哪组见 opacityGroup
+    int tileOpacity = 85;     // 控件：工作台控件、波形图的绘图区
+    int panelOpacity = 85;    // 面板：顶部工具栏、侧边栏和状态栏这些面板、输入框和命令行
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(macOS、Windows 11)
 
     QJsonObject toJson() const;

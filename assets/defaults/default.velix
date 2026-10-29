@@ -3,10 +3,11 @@
         "appearance": {
             "background": {
                 "blur": 0,
-                "cardOpacity": 0,
                 "dim": 40,
                 "image": "",
-                "rotation": 0
+                "panelOpacity": 0,
+                "rotation": 0,
+                "tileOpacity": 0
             },
             "dark": {
                 "inputBg": "#001a0500",

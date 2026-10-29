@@ -529,7 +529,7 @@ void MainWindow::setupToolBar()
     bar->addWidget(appearance);
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
-    // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 卡片不透明度)，展开那部分会透出底下的标签页，
+    // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 面板不透明度)，展开那部分会透出底下的标签页，
     // 所以展开时打上 expanded 属性，eventFilter 里先把这块换成窗口背景再画工具栏(跟顶部一样透明)；收起来恢复。
     // » 是 Qt 自己建的按钮，名字固定叫 qt_toolbar_ext_button，点一下切换展开 / 收起(toggled)
     if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"))) {

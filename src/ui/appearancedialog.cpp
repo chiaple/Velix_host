@@ -67,10 +67,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_cropImage(new QPushButton(tr("裁剪…"), this))
     , m_dim(new QSlider(Qt::Horizontal, this))
     , m_blur(new QSlider(Qt::Horizontal, this))
-    , m_opacity(new QSlider(Qt::Horizontal, this))
+    , m_tileOpacity(new QSlider(Qt::Horizontal, this))
+    , m_panelOpacity(new QSlider(Qt::Horizontal, this))
     , m_dimValue(new QLabel(this))
     , m_blurValue(new QLabel(this))
-    , m_opacityValue(new QLabel(this))
+    , m_tileOpacityValue(new QLabel(this))
+    , m_panelOpacityValue(new QLabel(this))
     , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
     , m_glassNote(new QLabel(this))
 {
@@ -94,21 +96,27 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     }
     modeRow->addStretch();
 
-    // 卡片不透明度：背景图和毛玻璃共用，越小面板、控件越透出底下的图 / 毛玻璃
-    m_opacity->setRange(0, 100);  // 0：卡片完全透明，只剩文字和边框
-    m_opacity->setValue(m_edited.cardOpacity);
-    m_opacity->setToolTip(tr("面板、控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
+    // 控件、面板的不透明度：背景图和毛玻璃共用，越小越透出底下的图 / 毛玻璃。分开调：可以控件不透明、侧边栏透明
+    m_tileOpacity->setRange(0, 100);  // 0：完全透明，只剩文字和边框
+    m_tileOpacity->setValue(m_edited.tileOpacity);
+    m_tileOpacity->setToolTip(tr("工作台控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
+    m_panelOpacity->setRange(0, 100);
+    m_panelOpacity->setValue(m_edited.panelOpacity);
+    m_panelOpacity->setToolTip(tr("顶部工具栏、侧边栏、状态栏、输入框透出底下背景图或毛玻璃的程度：越小越透"));
 
     m_glass->setChecked(m_edited.systemGlass);
     m_glassNote->setProperty("role", "note");
     m_glassNote->setWordWrap(true);
 
     auto *windowGrid = new QGridLayout;
-    windowGrid->addWidget(new QLabel(tr("卡片不透明度"), this), 0, 0);
-    windowGrid->addWidget(m_opacity, 0, 1);
-    windowGrid->addWidget(m_opacityValue, 0, 2);
-    windowGrid->addWidget(m_glass, 1, 0, 1, 3);
-    windowGrid->addWidget(m_glassNote, 2, 0, 1, 3);
+    windowGrid->addWidget(new QLabel(tr("控件不透明度"), this), 0, 0);
+    windowGrid->addWidget(m_tileOpacity, 0, 1);
+    windowGrid->addWidget(m_tileOpacityValue, 0, 2);
+    windowGrid->addWidget(new QLabel(tr("面板不透明度"), this), 1, 0);
+    windowGrid->addWidget(m_panelOpacity, 1, 1);
+    windowGrid->addWidget(m_panelOpacityValue, 1, 2);
+    windowGrid->addWidget(m_glass, 2, 0, 1, 3);
+    windowGrid->addWidget(m_glassNote, 3, 0, 1, 3);
     windowGrid->setColumnStretch(1, 1);
 
     connect(m_glass, &QCheckBox::toggled, this, [this](bool on) {
@@ -159,8 +167,13 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
         refreshBackground();
         preview();
     });
-    connect(m_opacity, &QSlider::valueChanged, this, [this](int value) {
-        m_edited.cardOpacity = value;
+    connect(m_tileOpacity, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.tileOpacity = value;
+        refreshBackground();
+        preview();
+    });
+    connect(m_panelOpacity, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.panelOpacity = value;
         refreshBackground();
         preview();
     });
@@ -204,11 +217,18 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
         connect(swatch, &QToolButton::clicked, this, [this, key] { pickColor(key); });
         connect(reset, &QToolButton::clicked, this, [this, key] { resetColor(key); });
 
+        // 提示放在颜色下面单独一行，平时藏着(藏起来的那一行不占高度)
+        auto *hint = new QLabel(box);
+        hint->setProperty("role", "note");
+        hint->setWordWrap(true);
+        hint->hide();
+
         const int row = grid->rowCount();
         grid->addWidget(new QLabel(info.label, box), row, 0);
         grid->addWidget(swatch, row, 1);
         grid->addWidget(reset, row, 2);
-        m_rows.insert(key, {swatch, reset});
+        grid->addWidget(hint, row + 1, 0, 1, 3);
+        m_rows.insert(key, {swatch, reset, hint});
     }
     listLayout->addStretch();
 
@@ -304,8 +324,9 @@ void AppearanceDialog::refreshBackground()
     // 没有背景图时这两个滑条不起作用，灰掉
     m_dim->setEnabled(hasImage);
     m_blur->setEnabled(hasImage);
-    // 卡片不透明度：有背景图或开了毛玻璃才起作用
-    m_opacity->setEnabled(hasImage || (Theme::glassSupported() && m_edited.systemGlass));
+    // 控件、面板的不透明度：有背景图或开了毛玻璃才起作用
+    m_tileOpacity->setEnabled(seeThrough());
+    m_panelOpacity->setEnabled(seeThrough());
 
     // 毛玻璃的提示：只说现在要注意的那一件事
     m_glass->setEnabled(Theme::glassSupported());
@@ -316,10 +337,17 @@ void AppearanceDialog::refreshBackground()
     else if (m_edited.systemGlass && !Theme::glassReady())
         m_glassNote->setText(tr("重启程序后生效(窗口要在打开时就设成可以透明)"));
     else
-        m_glassNote->setText(tr("面板透出多少用上面的「卡片不透明度」调"));
+        m_glassNote->setText(tr("控件、面板透出多少用上面两个「不透明度」各自调"));
     m_dimValue->setText(QStringLiteral("%1%").arg(m_edited.imageDim));
     m_blurValue->setText(QString::number(m_edited.imageBlur));
-    m_opacityValue->setText(QStringLiteral("%1%").arg(m_edited.cardOpacity));
+    m_tileOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.tileOpacity));
+    m_panelOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.panelOpacity));
+    refreshRows();  // 颜色下面的提示跟着不透明度、毛玻璃开关变
+}
+
+bool AppearanceDialog::seeThrough() const
+{
+    return !m_edited.backgroundImage.isEmpty() || (Theme::glassSupported() && m_edited.systemGlass);
 }
 
 void AppearanceDialog::accept()
@@ -384,6 +412,21 @@ void AppearanceDialog::refreshRows()
         it->swatch->setIcon(swatchIcon(color, devicePixelRatioF()));
         it->swatch->setText(colorText(color));
         it->reset->setVisible(colors.contains(it.key()));
+
+        // 提示：改了颜色却看不见的两种原因，和半透明时实际显示得比选的淡
+        QString hint;
+        const Theme::OpacityGroup group = Theme::opacityGroup(it.key());
+        const bool tile = group == Theme::OpacityGroup::Tile;
+        const int opacity = tile ? m_edited.tileOpacity : m_edited.panelOpacity;
+        const QString slider = tile ? tr("控件不透明度") : tr("面板不透明度");
+        if (color.alpha() == 0)
+            hint = tr("这个颜色本身是全透明的(0%)，看不见：点色块选颜色时把不透明度(Alpha)调上去");
+        else if (group != Theme::OpacityGroup::None && seeThrough() && opacity == 0)
+            hint = tr("「%1」是 0%，这个颜色现在看不见：把上面的「%1」往右拉").arg(slider);
+        else if (group != Theme::OpacityGroup::None && seeThrough() && opacity < 100)
+            hint = tr("开着毛玻璃 / 背景图：显示时还要乘上「%1」%2%").arg(slider).arg(opacity);
+        it->hint->setText(hint);
+        it->hint->setVisible(!hint.isEmpty());
     }
 }
 

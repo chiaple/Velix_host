@@ -17,7 +17,7 @@ class QVBoxLayout;
 // 外观设置(工具栏右边的「外观」)：
 //   - 模式：夜间、白天、跟随系统(macOS 切换外观时自动跟着变)
 //   - 配色：夜间、白天两套各自改，colors.json 里登记的每个颜色都能改；改过的颜色旁边有 ↺ 可以单独恢复默认
-//   - 背景图：铺满整个窗口，面板、控件变半透明透出图片；可调图片暗化和卡片不透明度
+//   - 背景图：铺满整个窗口，面板、控件变半透明透出图片；可调图片暗化，控件、面板的不透明度各调各的
 //   - 改的时候当场预览：编辑哪一套就先显示哪一套。点「确定」保存，点「取消」退回打开前的样子
 class AppearanceDialog : public QDialog
 {
@@ -36,7 +36,8 @@ private:
     void pickColor(const QString &key);
     void resetColor(const QString &key);
     void resetAll();
-    void refreshRows();  // 色块和 ↺ 按钮跟着现在的值走
+    void refreshRows();  // 色块、↺ 按钮、颜色下面的提示跟着现在的值走
+    bool seeThrough() const;  // 现在的设置下控件、面板是不是半透明的(有背景图，或者开了毛玻璃)
     void preview();      // 把正在编辑的这一套先套上看效果(不保存)
     void chooseImage();
     void cropImage();  // 打开裁剪窗口，选用图片的哪一块
@@ -51,6 +52,7 @@ private:
     {
         QToolButton *swatch;  // 色块，点了选颜色
         QToolButton *reset;   // ↺，改过才显示
+        QLabel *hint;         // 颜色下面一行小字：这个颜色现在为什么看不见、还要乘上哪个不透明度
     };
     QHash<QString, Row> m_rows;
 
@@ -59,10 +61,12 @@ private:
     QPushButton *m_cropImage;
     QSlider *m_dim;
     QSlider *m_blur;
-    QSlider *m_opacity;
+    QSlider *m_tileOpacity;   // 控件不透明度：工作台控件、绘图区
+    QSlider *m_panelOpacity;  // 面板不透明度：顶部工具栏、侧边栏、状态栏、输入框
     QLabel *m_dimValue;
     QLabel *m_blurValue;
-    QLabel *m_opacityValue;
+    QLabel *m_tileOpacityValue;
+    QLabel *m_panelOpacityValue;
     QCheckBox *m_glass;      // 窗口毛玻璃
     QLabel *m_glassNote;     // 毛玻璃下面的提示(要重启、被背景图盖住、这个系统不支持)
 };

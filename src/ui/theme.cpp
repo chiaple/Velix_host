@@ -167,12 +167,15 @@ void rebuild()
     g_current.insert(QStringLiteral("mainWindowBg"),
                      seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
 
-    // 有背景图或毛玻璃时，面板、控件、波形图、输入框按「卡片不透明度」变成半透明，透出底下的图 / 毛玻璃
+    // 有背景图或毛玻璃时，控件和面板按各自的「不透明度」变成半透明，透出底下的图 / 毛玻璃。
+    // 颜色本身的不透明度(取色时的 Alpha)再乘上滑条的值：两个都是 100% 才完全不透明
     if (seeThrough) {
-        const double opacity = qBound(0, g_settings.cardOpacity, 100) / 100.0;
-        for (const char *key : {"toolbarBg", "surfaceBg", "tileBg", "plotBg", "inputBg"}) {
-            QColor &color = g_current[QString::fromLatin1(key)];
-            color.setAlphaF(color.alphaF() * opacity);
+        const double tile = qBound(0, g_settings.tileOpacity, 100) / 100.0;
+        const double panel = qBound(0, g_settings.panelOpacity, 100) / 100.0;
+        for (auto it = g_current.begin(); it != g_current.end(); ++it) {
+            const OpacityGroup group = opacityGroup(it.key());
+            if (group != OpacityGroup::None)
+                it->setAlphaF(it->alphaF() * (group == OpacityGroup::Tile ? tile : panel));
         }
     }
 
@@ -263,6 +266,15 @@ QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides
     return {};
 }
 
+OpacityGroup opacityGroup(const QString &key)
+{
+    if (key == QLatin1String("tileBg") || key == QLatin1String("plotBg"))
+        return OpacityGroup::Tile;
+    if (key == QLatin1String("toolbarBg") || key == QLatin1String("surfaceBg") || key == QLatin1String("inputBg"))
+        return OpacityGroup::Panel;
+    return OpacityGroup::None;
+}
+
 QJsonObject Settings::toJson() const
 {
     return {{"mode", modeName(mode)},
@@ -274,7 +286,10 @@ QJsonObject Settings::toJson() const
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
                                        {"dim", imageDim},
                                        {"blur", imageBlur},
-                                       {"cardOpacity", cardOpacity}}}};
+                                       {"tileOpacity", tileOpacity},
+                                       {"panelOpacity", panelOpacity},
+                                       // 旧版本只认一个 cardOpacity：拿到新版本导出的文件时用面板的值
+                                       {"cardOpacity", panelOpacity}}}};
 }
 
 Settings Settings::fromJson(const QJsonObject &json)
@@ -300,7 +315,10 @@ Settings Settings::fromJson(const QJsonObject &json)
     }
     settings.imageDim = qBound(0, background.value("dim").toInt(settings.imageDim), 90);
     settings.imageBlur = qBound(0, background.value("blur").toInt(settings.imageBlur), 30);
-    settings.cardOpacity = qBound(0, background.value("cardOpacity").toInt(settings.cardOpacity), 100);
+    // 旧版本的文件只有一个 cardOpacity(控件和面板共用)：两个都用它，升级后外观不变
+    const int legacy = background.value("cardOpacity").toInt(settings.tileOpacity);
+    settings.tileOpacity = qBound(0, background.value("tileOpacity").toInt(legacy), 100);
+    settings.panelOpacity = qBound(0, background.value("panelOpacity").toInt(legacy), 100);
     return settings;
 }
 
