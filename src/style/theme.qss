@@ -583,6 +583,29 @@ QLabel[role="unit"] {
     padding-bottom: 4px;
 }
 
+/* 枚举显示控件：数值换成的文字。每一项可以选一种颜色，代码里只设 state 属性 */
+QLabel[role="enumText"] {
+    color: @text;
+    font-size: 24px;
+    font-weight: 600;
+}
+
+QLabel[role="enumText"][state="accent"] {
+    color: @accent;
+}
+
+QLabel[role="enumText"][state="success"] {
+    color: @success;
+}
+
+QLabel[role="enumText"][state="warning"] {
+    color: @warning;
+}
+
+QLabel[role="enumText"][state="danger"] {
+    color: @danger;
+}
+
 /* ---------- 工作台页面 ---------- */
 
 /* 页面的滚动区透明，露出窗口背景 */
