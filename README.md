@@ -261,6 +261,27 @@ Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际
 从 CLion 直接运行如果提示找不到 `Qt6Core.dll`，在运行配置的环境变量里把 `C:\Qt\6.12.0\mingw_64\bin` 加到 `PATH`
 (Qt Creator 会自动处理，不用管)。
 
+### 网页版(试验)
+
+同一份代码可以用 Qt for WebAssembly 编成网页版，在浏览器里打开。还在试验，功能不全：
+
+- 串口用不了：Qt 网页版没有 Serial Port 模块，串口换成了一个替身(`src/comm/serialsource_wasm.cpp`)，连接时只提示「暂不支持」。
+  以后要接串口，可以在替身里改用浏览器的 Web Serial 接口(只有 Chrome / Edge 有)
+- 浏览器不让网页直接开 TCP / UDP 连接，这类连接方式在网页版里也连不上设备；SSH 要 libssh，网页版没有
+- 「测试数据」能用，可以看波形、工作台、流程的效果
+- 单元测试不编(在桌面版上跑就够了)
+- 对话框用 `exec()` 打开(代码停在那里等用户点确定)，浏览器默认不许这样停下来等，所以链接时加了 `-sASYNCIFY`，网页会大一些
+
+要先装 Qt 安装器里的 **WebAssembly (single-threaded)**，再按 Qt 文档装上对应版本的 Emscripten(emsdk)。然后用 Qt 自带的 `qt-cmake` 配置：
+
+```sh
+~/Qt/6.12.0/wasm_singlethread/bin/qt-cmake -S . -B build-wasm
+cmake --build build-wasm
+```
+
+编出来的 `Velix.html` 要通过网页服务器打开(直接双击打不开)，比如 Qt 自带的 `emrun`，或者在 `build-wasm` 里运行
+`python3 -m http.server`，再用浏览器访问 `http://localhost:8000/Velix.html`。
+
 ## 打包发布
 
 推一个 `v` 开头的标签，GitHub Actions 就在 Mac 和 Windows 机器上各编译、跑单元测试、打包，发布到仓库的 Releases 页面。
@@ -347,6 +368,8 @@ src/
 ├── comm/                   通信和协议解析(不含界面代码)
 │   ├── datasource.h          数据源接口：串口、TCP、CAN……都实现它
 │   ├── serialsource.*        串口数据源
+│   ├── serialsource_wasm.cpp 网页版的串口数据源：Qt 网页版没有串口模块，打开时只提示「暂不支持」
+│   ├── wasm/                 网页版用的替身头文件 <QSerialPort> / <QSerialPortInfo>，只有网页版加进搜索路径
 │   ├── serialoptions.*       串口参数：数据位、校验、停止位、流控，说明文字("8N1")和存取
 │   ├── tcpclientsource.*     TCP 客户端数据源
 │   ├── tcpserversource.*     TCP 服务器数据源：等设备连上来，可以连好几个
