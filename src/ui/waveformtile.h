@@ -11,7 +11,9 @@ class SpectrumView;
 class TimeWindow;
 class WaveformView;
 
-// 波形控件：右键菜单里「通道」独立选择这个图显示哪些通道；
+// 波形控件：左上角的标签不显示控件名，显示这个图正在画的通道(带颜色的小方块)，没选通道时显示「待绑定」；
+// 按住标签拖动，双击标签弹出选通道的菜单。
+// 右键菜单里「通道」独立选择这个图显示哪些通道；
 // 勾上「频域」在波形下面显示频谱，中间的分隔条可以上下拖；「设置…」里设置频谱的采样率和纵轴
 class WaveformTile : public Tile
 {
@@ -35,6 +37,9 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void fillContextMenu(QMenu *menu) override;
     QPoint titlePosition(const QSize &titleSize) const override;  // 名字放在绘图区左上角，不压坐标轴数字
+    QString titleText() const override;  // 标签显示正在画的通道
+    bool canRename() const override { return false; }  // 标签不显示控件名，改了也看不到
+    void titleDoubleClicked() override;  // 双击标签：选通道
     void titleSizeChanged(const QSize &size) override;
     // 鼠标进出整个控件：进来时藏起名字和帧率、采样率，方便细看波形；出去再显示
     void enterEvent(QEnterEvent *event) override;

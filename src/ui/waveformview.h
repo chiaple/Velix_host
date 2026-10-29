@@ -37,12 +37,19 @@ public:
 
     // 不是"显示全部"时选中的通道编号，保存布局用
     QList<int> shownChannels() const;
+    // 现在画的通道编号(显示全部时是现有的所有通道)，按编号排好
+    QList<int> visibleChannels() const;
 
     // 纵轴：默认自适应；滚轮缩放、上下拖动之后变成手动范围
     bool isAutoY() const { return m_autoY; }
     double yMin() const { return m_yMin; }
     double yMax() const { return m_yMax; }
     void setAutoY();
+
+signals:
+    void shownChannelsChanged();  // 选了 / 取消了通道，或者切换了"显示全部"
+
+public:
     // 自动纵轴的范围变了时滑过去还是一下跳过去(右键「纵轴平滑」)
     bool ySmoothing() const { return m_ySmoother.isEnabled(); }
     void setYSmoothing(bool on)

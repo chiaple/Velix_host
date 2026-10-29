@@ -71,6 +71,17 @@ void WaveformView::setShowAllChannels(bool showAll)
     m_showAll = showAll;
     m_shown.clear();
     update();
+    emit shownChannelsChanged();
+}
+
+QList<int> WaveformView::visibleChannels() const
+{
+    if (!m_showAll)
+        return shownChannels();
+    QList<int> all;
+    for (int i = 0; i < m_store->count(); ++i)
+        all.append(i);
+    return all;
 }
 
 QList<int> WaveformView::shownChannels() const
@@ -112,6 +123,7 @@ void WaveformView::setChannelShown(int index, bool shown)
     else
         m_shown.remove(index);
     update();
+    emit shownChannelsChanged();
 }
 
 // 按所在屏幕的刷新率设重画间隔

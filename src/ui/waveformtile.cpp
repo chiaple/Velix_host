@@ -10,6 +10,7 @@
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QCursor>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -94,6 +95,12 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
         m_view->setYSmoothing(on);
         m_spectrum->setYSmoothing(on);
     });
+
+    // 左上角的标签显示正在画的通道：选的通道变了、通道名字或数量变了，都重新取一次
+    connect(m_view, &WaveformView::shownChannelsChanged, this, [this] { refreshTitle(); });
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] { refreshTitle(); });
+    setTitleToolTip(tr("这个图画的通道。按住拖动，双击选通道，右键看更多操作"));
+    refreshTitle();
 
     // QSplitter：几块控件排在一起，中间夹着可以拖的分隔条，拖它改各块的大小
     m_splitter->addWidget(m_view);
@@ -264,6 +271,36 @@ QPoint WaveformTile::titlePosition(const QSize &) const
 {
     // 内容区从 (8, 8) 开始，波形图在内容区最上面；绘图区再往里缩进坐标轴留白。跟「纵轴手动」提示对齐
     return {8 + PlotStyle::kMarginLeft + 6, 8 + PlotStyle::kMarginTop + 6};
+}
+
+QString WaveformTile::titleText() const
+{
+    const QList<int> channels = m_view->visibleChannels();
+    if (channels.isEmpty())
+        return tr("待绑定");
+
+    // 每个通道：通道颜色的小方块 + 名字。最多列 4 个，再多标签太长，压住波形
+    constexpr int kMaxListed = 4;
+    QStringList parts;
+    for (int i = 0; i < channels.size() && i < kMaxListed; ++i) {
+        const int index = channels[i];
+        if (index >= m_store->count()) {  // 选了但还没收到这个通道的数据
+            parts << QStringLiteral("CH%1").arg(index);
+            continue;
+        }
+        const ChannelStore::Channel &channel = m_store->channel(index);
+        parts << QStringLiteral("<span style=\"color:%1\">■</span>&nbsp;%2")
+                     .arg(channel.color.name(), channel.name.toHtmlEscaped());  // 名字里有 < & 要转义，不然被当成 HTML
+    }
+    QString text = parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;"));
+    if (channels.size() > kMaxListed)
+        text += tr("&nbsp;&nbsp;…共 %1 个").arg(channels.size());
+    return text;
+}
+
+void WaveformTile::titleDoubleClicked()
+{
+    m_channelMenu->exec(QCursor::pos());  // 在鼠标那里弹出「通道」菜单，勾选画哪些通道
 }
 
 void WaveformTile::titleSizeChanged(const QSize &size)

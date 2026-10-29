@@ -54,6 +54,17 @@ protected:
     void enableSettings();  // 右键菜单里加一项「设置…」，点了调用 openSettings()
     void setContent(QWidget *content);
 
+    // 名字标签上显示什么。默认是控件名；波形图换成它正在画的通道。标签按 HTML 显示(可以带颜色的小方块)，
+    // 普通文字里的 < & 要转义(toHtmlEscaped)。
+    // 显示的东西变了，子类调 refreshTitle() 重新取
+    virtual QString titleText() const { return m_name.toHtmlEscaped(); }
+    void refreshTitle();
+    // 能不能改名。标签上不显示控件名的(波形图)，改了也看不到，就不给改：右键没有「改名…」
+    virtual bool canRename() const { return true; }
+    // 双击名字标签：默认改名，子类可以换成别的(波形图：弹出选通道的菜单)
+    virtual void titleDoubleClicked();
+    void setTitleToolTip(const QString &tip);
+
     // 名字标签放在哪：返回标签左上角在控件里的坐标。默认是内容的左上角，子类可以换个不挡东西的地方
     virtual QPoint titlePosition(const QSize &titleSize) const;
     // false：名字平时不显示，鼠标移上来才出现(按钮上本来就写着字，名字再常驻就重复了)
@@ -83,7 +94,8 @@ private:
     void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
     void rename();
 
-    QLabel *m_title;
+    QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
+    QLabel *m_title;  // 浮在角上的名字标签
     QToolButton *m_close;
     QVBoxLayout *m_layout;
     QWidget *m_grip;

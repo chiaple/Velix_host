@@ -44,6 +44,7 @@ protected:
 
 Tile::Tile(const QString &title, QWidget *parent)
     : QFrame(parent)
+    , m_name(title)
     , m_title(new QLabel(title, this))
     , m_close(new QToolButton(this))
     , m_layout(new QVBoxLayout(this))
@@ -51,6 +52,8 @@ Tile::Tile(const QString &title, QWidget *parent)
 {
     setProperty("role", "tile");  // 外观在 theme.qss 里按 role 定义
     m_title->setProperty("role", "tileTitle");  // 半透明底色的小标签，压在内容上也看得清
+    m_title->setTextFormat(Qt::RichText);       // 按 HTML 显示：波形图在通道名前面画带颜色的小方块
+    m_title->setText(m_name.toHtmlEscaped());
     m_title->setCursor(Qt::OpenHandCursor);     // 提示：按住名字可以拖动
     m_title->setToolTip(tr("按住拖动，双击改名，右键看更多操作"));
     m_title->installEventFilter(this);          // 双击名字改名，见 eventFilter
@@ -69,14 +72,33 @@ Tile::Tile(const QString &title, QWidget *parent)
 
 QString Tile::title() const
 {
-    return m_title->text();
+    return m_name;
 }
 
 void Tile::setTitle(const QString &title)
 {
-    m_title->setText(title);
+    m_name = title;
+    refreshTitle();
+}
+
+void Tile::refreshTitle()
+{
+    const QString text = titleText();  // 虚函数：子类可以显示别的(波形图显示通道名)
+    if (m_title->text() == text)
+        return;
+    m_title->setText(text);
     placeOverlays();
     titleSizeChanged(m_title->size());
+}
+
+void Tile::titleDoubleClicked()
+{
+    rename();
+}
+
+void Tile::setTitleToolTip(const QString &tip)
+{
+    m_title->setToolTip(tip);
 }
 
 QSize Tile::titleSize() const
@@ -174,7 +196,8 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
         menu.addSeparator();
     if (m_hasSettings)
         menu.addAction(tr("设置…"), this, [this] { openSettings(); });
-    menu.addAction(tr("改名…"), this, &Tile::rename);
+    if (canRename())
+        menu.addAction(tr("改名…"), this, &Tile::rename);
     menu.addSeparator();
     QAction *close = menu.addAction(tr("关闭"));
     // exec：弹出菜单，等用户选完(或点别处取消)才返回，返回选中的那一项
@@ -214,7 +237,7 @@ void Tile::rename()
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_title && event->type() == QEvent::MouseButtonDblClick) {
-        rename();
+        titleDoubleClicked();  // 虚函数：默认改名
         return true;
     }
     return QFrame::eventFilter(watched, event);
