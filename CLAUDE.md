@@ -40,6 +40,9 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
      改了拖放就用 `xvfb-run` + xcb 平台，用 QTest 发鼠标按下 / 移动 / 松开真拖一次，最好开 AddressSanitizer。
      (2026-10 文件夹拖动崩溃就是这样漏掉的：放下时列表重建删掉了被拖的控件，`exec()` 返回后还在用它)
 4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
+   - 改了 `third_party/libvterm`：用 AddressSanitizer 编一份跑 tst_terminal(Linux 上不崩不代表 Windows 上不崩，
+     2026-10 改大小越界就是 Linux 过了、Windows 崩)，本地修改记进 `third_party/libvterm/README.velix.md`
+   - moc 看不懂写在宏参数里的原始字符串：`QVERIFY(f(R"(...)"))` 会编译失败，先放进变量
 5. 改了自动化配置格式(字段、取值、默认值、执行规则)，两份说明都要改：
    `docs/automation-json-reference.md`(中文，给人看)、`docs/automation.schema.json`(字段、类型、取值的精确定义)
    和 `docs/automation-ai-spec.md`(英文，只写 Schema 表达不了的执行规则，不写给人看的解释)。
@@ -47,7 +50,9 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## Windows 上容易踩的坑
 
-本地(Mac / Linux 容器)编不了也跑不了 Windows 版，Windows 只能靠 GitHub Actions 的「打包发布」验证。
+云端容器(Linux)编不了也跑不了 Windows 版。用户在 Windows 上用 CLion(Qt 自带的 MinGW)本地编译、试效果；
+要验证 MSVC 编译和打包就靠 GitHub Actions 的「打包发布」。写了 Windows 专用代码(`#ifdef Q_OS_WIN`)，
+至少用假的头文件做一次语法检查，再请用户在 Windows 上编译。
 2026-10 第一次在 Windows 上跑单元测试，折腾了好几轮才通过，记下来：
 
 - **验证 Windows**：Actions 页面选「打包发布」→ Run workflow(分支 main)。不要在旧的运行里点 Re-run，
@@ -62,6 +67,8 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
   `WIN32_EXECUTABLE FALSE` 那一行的列表
 - **libssh**：Windows 上用 vcpkg 装，第一次要从源码编 OpenSSL(约 20 分钟)，之后走缓存。
   缓存键是 `vcpkg-libssh-x64-windows-v1`，要强制重编就把 v1 改成 v2
+- **可选的库**：libssh(SSH)、Qt WebSockets(WebSocket)、Qt Multimedia(提示音放声音)找不到就自动跳过，
+  不报错。用户本地编出来「少了某个功能」先看 CMake 输出里「Velix：没找到……」那几行；发布版都带着
 
 ## 提交和推送
 
@@ -75,7 +82,26 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - `Co-Authored-By: Claude` 那行照常保留
 - 一个提交只做一件事，每个提交都要能编译通过
 - 用户同意直接推 `main`；同时推一份到会话指定的开发分支。推之前先 `git pull --rebase`
-- 用户本地的远程名叫 `host`，跟用户说命令时写 `git pull host main`
+- 用户本地的远程名：Mac 上叫 `host`(`git pull host main`)，Windows 上叫 `origin`(`git pull origin main`)。
+  跟用户说命令时问清楚在哪台电脑上，或者两种都写
+
+## 发布新版本
+
+- 发版前写好 `docs/releases/<标签>.md`(更新说明，发布页面和 `latest.json` 用它，程序「检查更新」时显示)，
+  只写这个版本真的包含的东西(看标签打在哪个提交上)；`CMakeLists.txt` 的 `project(... VERSION x.y.z)` 跟着改
+- **云端会话推不了标签**(代理拒绝，403)，不要绕过。把命令给用户，让用户在自己电脑上推：
+  `git pull <远程> main` → `git tag vX.Y.Z` → `git push <远程> vX.Y.Z`。
+  标签打错了(比如 pull 失败后打在旧提交上)：`git tag -d vX.Y.Z`、`git push <远程> :refs/tags/vX.Y.Z` 删掉再重打
+- 推标签就会跑「打包发布」，耗 Actions 额度。跑完看结果，失败了看日志修好再重打
+
+## 排查方法(这次会话里好用的)
+
+- **用户那边复现不了的显示问题**：请用户点「录制」录一段 `.vxrec`(收到的原始字节和时间)，在容器里原样回放进
+  解码器 / 终端屏幕，对比哪一步不对。SSH 终端上下移动内容重复，就是回放后发现是本地回显把方向键喂给了自己的屏幕
+- **SSH、终端**：容器里可以起一个临时 sshd(端口 2223，公钥文件放 scratchpad，**不要改 /root/.ssh**)真连测试；
+  在终端里跑 Claude Code 能测重画类界面
+- **容器的限制**：没有声卡(Qt Multimedia 的 GStreamer 后端一建播放器就崩，播放器要在第一次放声音时才建)；
+  访问不了用户的网站 velixhost.chiaple.xyz；推不了标签
 
 ## 待办和记录
 
@@ -90,5 +116,11 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - 工具栏左上角也用这个图标
 - macOS 窗口毛玻璃固定用「全屏界面」材质(`NSVisualEffectMaterialFullScreenUI`)。用户比较过几种材质后只要这一种，
   「材质」下拉框和「毛玻璃底色」滑块都不要(2026-10 加过又撤掉了)
+- 终端跟正常终端一样：屏幕上只显示设备 / 服务器发回来的，**不要「本地回显」选项**(加过又撤掉了)。
+  SSH 终端模式开 shell 时明确发终端设置(回显开)、终端大小变了同步给服务器
+- 侧边栏第 4 个标签叫「**自动化**」(原来叫「流程」)，里面的「流程」「触发规则」小标题不变
+- 默认外观(`assets/defaults/default.velix`)：毛玻璃开、卡片不透明度 0%；Windows 11 的毛玻璃用亚克力(Acrylic)
+- 工作台控件是像素级拖动(240 列、一行 5 像素)，不重叠、靠近邻居自动吸附对齐
+- 检查更新只提示、打开下载页面，**不自动下载安装**。先查 `https://velixhost.chiaple.xyz/download/latest.json`，再查 GitHub
 - **现在的界面风格用户很满意**：深灰底、圆角卡片、蓝色强调、红色只留给危险操作(断开、关闭)。
   新加的界面(控件、对话框、菜单)都沿用这套配色和 `theme.qss` 里的写法，不要另起一套风格
