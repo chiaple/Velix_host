@@ -3,7 +3,7 @@
         "appearance": {
             "background": {
                 "blur": 0,
-                "cardOpacity": 87,
+                "cardOpacity": 0,
                 "dim": 40,
                 "image": "",
                 "rotation": 0
