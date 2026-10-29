@@ -29,9 +29,11 @@ inline QColor legendText() { return Theme::color(QStringLiteral("text")); }
 
 // 绘图区四周留给坐标轴文字的空间。
 // 纵轴刻度数字画在绘图区里面的左边(见 drawYLabel)，左、右、上都不留白，曲线能用满整个宽度；
-// 只有下面留一条放横轴刻度数字
+// 只有下面留一条放横轴刻度数字。
+// 右边留 1 像素：宽 w 的控件，像素是第 0 ~ w-1 列，绘图区右边要是正好到 w，最新的那个点(画在最右边)
+// 就落在画面外，刚来的突变数据看不见
 inline constexpr int kMarginLeft = 0;
-inline constexpr int kMarginRight = 0;
+inline constexpr int kMarginRight = 1;
 inline constexpr int kMarginTop = 0;
 inline constexpr int kMarginBottom = 24;
 
