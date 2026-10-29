@@ -145,6 +145,78 @@
       opacity: 1;
       transform: translateY(0) scale(1);
     }
+
+    /* 卡片一张接一张浮上来：每张自己判断进没进屏幕，延迟由 JS 按所在列设置 */
+    .reveal-item {
+      opacity: 0;
+      transform: translateY(48px) scale(0.97);
+      transition: opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1), transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .reveal-item.visible {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* ---------- 钉住的分段展示(苹果官网那种)：区块很高，里面的画面粘在屏幕上，滚动只切换内容 ---------- */
+    .story { height: 420vh; }
+    .story-sticky { position: sticky; top: 3.5rem; height: calc(100vh - 3.5rem); }
+    .story-step {
+      opacity: 0.28;
+      transform: translateX(0);
+      transition: opacity 0.5s ease, transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .story-step.active { opacity: 1; transform: translateX(8px); }
+    /* 只有当前这一步展开说明文字，其余只留标题(笔记本屏幕矮也放得下)；切换时文字展开、收起 */
+    .story-step p {
+      max-height: 0;
+      opacity: 0;
+      overflow: hidden;
+      transition: max-height 0.6s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.4s ease;
+    }
+    .story-step.active p { max-height: 10em; opacity: 1; }
+    .story-step .bar { width: 0; }
+    .story-step.active .bar { width: 100%; }
+    .story-panel {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      transform: translateY(40px) scale(0.96);
+      transition: opacity 0.6s ease, transform 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+      pointer-events: none;
+    }
+    .story-panel.past { transform: translateY(-40px) scale(0.96); }
+    .story-panel.active { opacity: 1; transform: none; }
+    .flow-node { opacity: 0.25; transform: translateY(10px); transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.16, 1, 0.3, 1); }
+    .flow-node.lit { opacity: 1; transform: none; }
+    .wave-path { stroke-dasharray: 1400; stroke-dashoffset: 1400; animation: drawWave 2.8s ease-out forwards infinite; }
+    .story-panel:not(.active) .wave-path { animation: none; }
+    @keyframes drawWave { 0% { stroke-dashoffset: 1400; } 60%, 100% { stroke-dashoffset: 0; } }
+    .term-line { opacity: 0; transform: translateY(6px); transition: opacity 0.35s ease, transform 0.35s ease; }
+    .term-line.shown { opacity: 1; transform: none; }
+    .caret { display: inline-block; width: 8px; height: 15px; background: #2997ff; vertical-align: -2px; animation: blink 1s steps(1) infinite; }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* 手机上：屏幕窄，只显示当前这一步的文字 */
+    @media (max-width: 767px) {
+      .story-step:not(.active) { display: none; }
+    }
+
+    /* ---------- 一句大字随滚动一个字一个字亮起来 ---------- */
+    .statement { height: 220vh; }
+    .statement-sticky { position: sticky; top: 3.5rem; height: calc(100vh - 3.5rem); display: flex; align-items: center; }
+    .statement .ch { color: rgba(255, 255, 255, 0.14); transition: color 0.25s ease; }
+    .statement .ch.lit { color: #f5f5f7; }
+    .statement .ch.lit.accent { color: #2997ff; }
+
+    /* 系统设置了「减少动态效果」：不钉住、不做位移动画，内容直接显示 */
+    @media (prefers-reduced-motion: reduce) {
+      .story, .statement { height: auto; }
+      .story-sticky, .statement-sticky { position: static; height: auto; padding: 4rem 0; }
+      .reveal-item, .story-step, .story-panel, .flow-node, .term-line { transition: none; }
+      .reveal-item { opacity: 1; transform: none; }
+      .story-step p { max-height: none; opacity: 1; }
+      .statement .ch { color: #f5f5f7; }
+    }
   </style>
 </head>
 <body class="selection:bg-apple-glow selection:text-white">
@@ -256,8 +328,91 @@
     </div>
   </section>
 
+  <!-- 钉住的分段展示：往下滚，左边的文字一条条切换，右边的画面跟着变 -->
+  <section id="story" class="story relative">
+    <div class="story-sticky flex items-center">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-10 md:gap-16 w-full items-center">
+        <div class="space-y-6">
+          <div class="story-step" data-step="0">
+            <div class="text-xs font-mono text-blue-400 mb-2">01 / 波形</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">看清每一个波形。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">每秒上千帧实时绘制，滚轮缩放、拖动平移、暂停回看。打开频域，一眼找到噪声在哪个频率。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="1">
+            <div class="text-xs font-mono text-blue-400 mb-2">02 / 终端</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">完整的终端。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">串口、SSH 一键切换成真正的终端：Tab 补全、方向键、颜色、vim、top 都能用。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="2">
+            <div class="text-xs font-mono text-blue-400 mb-2">03 / 自动化</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">让流程自己跑。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">等回复、判断、发命令、传文件、响一声提示，可视化拖拽编排。设备一上电，规则自动启动流程。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+          <div class="story-step" data-step="3">
+            <div class="text-xs font-mono text-blue-400 mb-2">04 / 烧录</div>
+            <h3 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white mb-3">固件，一键送达。</h3>
+            <p class="text-gray-400 font-light leading-relaxed">内置 XMODEM、XMODEM-1K、YMODEM，按 CRC 标签自动挑对固件，传完自动核对。</p>
+            <div class="h-px bg-white/10 mt-5 overflow-hidden"><div class="bar h-px bg-blue-500 transition-all duration-700"></div></div>
+          </div>
+        </div>
+
+        <div class="story-stage apple-glass rounded-3xl relative overflow-hidden h-[42vh] md:h-[58vh]">
+          <!-- 01 波形 -->
+          <div class="story-panel p-6 flex flex-col" data-panel="0">
+            <div class="flex gap-3 text-[11px] font-mono mb-3">
+              <span class="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-400/20">CH1 正弦</span>
+              <span class="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-400/20">CH2 谐波</span>
+            </div>
+            <svg class="flex-1 w-full" viewBox="0 0 600 300" preserveAspectRatio="none">
+              <g stroke="rgba(255,255,255,0.05)">
+                <line x1="0" y1="75" x2="600" y2="75"/><line x1="0" y1="150" x2="600" y2="150"/><line x1="0" y1="225" x2="600" y2="225"/>
+                <line x1="150" y1="0" x2="150" y2="300"/><line x1="300" y1="0" x2="300" y2="300"/><line x1="450" y1="0" x2="450" y2="300"/>
+              </g>
+              <path class="wave-path" fill="none" stroke="#2997ff" stroke-width="3" d="M0 150 C 50 40, 100 40, 150 150 S 250 260, 300 150 S 400 40, 450 150 S 550 260, 600 150"/>
+              <path class="wave-path" style="animation-delay: .25s" fill="none" stroke="#bf5af2" stroke-width="2.5" opacity="0.85" d="M0 170 C 25 110, 50 230, 75 170 S 125 110, 150 170 S 200 230, 225 170 S 275 110, 300 170 S 350 230, 375 170 S 425 110, 450 170 S 500 230, 525 170 S 575 110, 600 170"/>
+            </svg>
+          </div>
+          <!-- 02 终端 -->
+          <div class="story-panel p-6 font-mono text-[13px] leading-6 text-gray-300" data-panel="1">
+            <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># ls</div>
+            <div class="term-line"><span class="text-blue-400">firmware</span>  <span class="text-blue-400">logs</span>  config.ini  motor.bin</div>
+            <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># cat /proc/loadavg</div>
+            <div class="term-line">0.12 0.08 0.05 1/96 1024</div>
+            <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># ./motor --status</div>
+            <div class="term-line"><span class="text-amber-300">speed</span>=1520rpm  <span class="text-amber-300">iq</span>=2.31A  <span class="text-emerald-400">OK</span></div>
+            <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># <span class="caret"></span></div>
+          </div>
+          <!-- 03 自动化 -->
+          <div class="story-panel p-6 flex flex-col justify-center gap-3" data-panel="2">
+            <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-blue-400 font-mono text-xs mr-2">等待</span>INV Flash CRC 后面 4 位</div>
+            <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-purple-400 font-mono text-xs mr-2">判断</span>CRC != c722 → 升级</div>
+            <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-cyan-400 font-mono text-xs mr-2">传输</span>标签 c722 的固件 · YMODEM</div>
+            <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-emerald-400 font-mono text-xs mr-2">提示音</span>完成 · 放一遍</div>
+          </div>
+          <!-- 04 烧录 -->
+          <div class="story-panel p-8 flex flex-col justify-center" data-panel="3">
+            <div class="flex items-center gap-4 mb-6">
+              <div class="w-14 h-14 rounded-2xl bg-blue-500/15 border border-blue-400/25 flex items-center justify-center text-blue-300 font-mono text-xs">BIN</div>
+              <div>
+                <div class="text-white font-semibold">motor_c722.bin</div>
+                <div class="text-xs text-gray-500 font-mono">YMODEM · 48.0 KB</div>
+              </div>
+            </div>
+            <div class="h-2 rounded-full bg-white/10 overflow-hidden"><div id="story-transfer" class="h-full bg-gradient-to-r from-blue-500 to-cyan-400" style="width: 0%"></div></div>
+            <div class="flex justify-between text-xs font-mono text-gray-500 mt-2">
+              <span id="story-transfer-text">0.0 / 48.0 KB</span><span id="story-transfer-done" class="text-emerald-400 opacity-0 transition-opacity">CRC 核对通过 ✓</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Features Section -->
-  <section id="features" class="py-24 scroll-reveal">
+  <section id="features" class="py-24">
     <div class="text-center mb-20">
       <h2 class="text-4xl sm:text-5xl font-extrabold tracking-tight mb-4 text-gradient-apple">极致功能。全能调校。</h2>
       <p class="lead text-gray-400 max-w-2xl mx-auto font-light text-lg">
@@ -267,7 +422,7 @@
 
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
       <!-- Feature 1 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l3-8 4 16 3-8h5"/></svg>
@@ -278,7 +433,7 @@
       </div>
 
       <!-- Feature 2 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-purple-500/10 border border-purple-500/20 text-purple-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M9 20V4M14 20v-7M19 20v-4"/></svg>
@@ -289,7 +444,7 @@
       </div>
 
       <!-- Feature 3 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
@@ -300,7 +455,7 @@
       </div>
 
       <!-- Feature 4 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13 5l-2 14"/></svg>
@@ -311,7 +466,7 @@
       </div>
 
       <!-- Feature 5 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l12 8-12 8z"/></svg>
@@ -322,7 +477,7 @@
       </div>
 
       <!-- Feature 6 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6m0 0-3 3m3-3 3 3"/></svg>
@@ -333,7 +488,7 @@
       </div>
 
       <!-- Feature 7 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
@@ -344,7 +499,7 @@
       </div>
 
       <!-- Feature 8 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-pink-500/10 border border-pink-500/20 text-pink-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9c0-1.5-1.2-2-2.4-2H16a2 2 0 0 1-1.6-3.2l.4-.5C16 4.6 14.5 3 12 3z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/></svg>
@@ -355,7 +510,7 @@
       </div>
 
       <!-- Feature 9 -->
-      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card">
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
         <div>
           <div class="w-12 h-12 rounded-2xl bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center mb-6">
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/><path d="M17 14v7m0 0 3-3m-3 3-3-3"/></svg>
@@ -364,6 +519,14 @@
           <p class="text-gray-400 text-sm leading-relaxed font-light">快速将常用指令固定为快捷按钮。整个工作台布局、快捷指令集与自定义主题可一键导出为单一配置文件。</p>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- 一句大字：往下滚，一个字一个字亮起来 -->
+  <section class="statement">
+    <div class="statement-sticky">
+      <p id="statement-text" class="text-3xl sm:text-5xl font-extrabold tracking-tight leading-snug max-w-4xl mx-auto text-center"
+         data-text="从看波形、调参数，到批量烧录、自动化测试。调板子常做的事，|Velix| 在一个窗口里全部搞定。"></p>
     </div>
   </section>
 
@@ -704,8 +867,83 @@
     }
   }
 
-  window.addEventListener('scroll', handleScrollAnimations, { passive: true });
+  // ---- 钉住的分段展示、大字点亮：都按"这一段滚到了百分之几"来算 ----
+  const story = document.getElementById('story');
+  const storySteps = story ? [...story.querySelectorAll('.story-step')] : [];
+  const storyPanels = story ? [...story.querySelectorAll('.story-panel')] : [];
+  const flowNodes = story ? [...story.querySelectorAll('.flow-node')] : [];
+  const termLines = story ? [...story.querySelectorAll('.term-line')] : [];
+  const transferBar = document.getElementById('story-transfer');
+  const transferText = document.getElementById('story-transfer-text');
+  const transferDone = document.getElementById('story-transfer-done');
+
+  // 大字拆成一个个字，|Velix| 这样用竖线括起来的部分用蓝色
+  const statement = document.getElementById('statement-text');
+  const statementChars = [];
+  if (statement) {
+    statement.dataset.text.split('|').forEach((part, i) => {
+      for (const ch of part) {
+        const span = document.createElement('span');
+        span.className = 'ch' + (i % 2 ? ' accent' : '');
+        span.textContent = ch;
+        statement.appendChild(span);
+        statementChars.push(span);
+      }
+    });
+  }
+
+  // 一个区块滚过了多少：区块顶到屏幕顶时是 0，区块底到屏幕底时是 1
+  function sectionProgress(el) {
+    const rect = el.getBoundingClientRect();
+    const scrollable = rect.height - window.innerHeight;
+    return scrollable > 0 ? Math.min(Math.max(-rect.top / scrollable, 0), 1) : 1;
+  }
+
+  function updateStory() {
+    if (!story) return;
+    const p = sectionProgress(story);
+    const count = storySteps.length;
+    const step = Math.min(count - 1, Math.floor(p * count));
+    const local = Math.min(Math.max(p * count - step, 0), 1);  // 这一步里滚到了百分之几
+    storySteps.forEach((el, i) => el.classList.toggle('active', i === step));
+    storyPanels.forEach((el, i) => {
+      el.classList.toggle('active', i === step);
+      el.classList.toggle('past', i < step);
+    });
+    // 终端：一行行打出来；自动化：一个个节点亮起来；烧录：进度条跟着滚
+    termLines.forEach((el, i) => el.classList.toggle('shown', step > 1 || (step === 1 && local >= i / termLines.length * 0.8)));
+    flowNodes.forEach((el, i) => el.classList.toggle('lit', step > 2 || (step === 2 && local >= i / flowNodes.length * 0.8)));
+    const sent = step < 3 ? 0 : Math.min(local / 0.85, 1);
+    if (transferBar) transferBar.style.width = `${sent * 100}%`;
+    if (transferText) transferText.textContent = `${(sent * 48).toFixed(1)} / 48.0 KB`;
+    if (transferDone) transferDone.style.opacity = sent >= 1 ? 1 : 0;
+  }
+
+  function updateStatement() {
+    if (!statement) return;
+    const section = statement.closest('.statement');
+    // 前 85% 的滚动用来点亮，留一点时间让人读完整句
+    const lit = Math.round(Math.min(sectionProgress(section) / 0.85, 1) * statementChars.length);
+    statementChars.forEach((el, i) => el.classList.toggle('lit', i < lit));
+  }
+
+  // 滚动事件很密：攒到下一帧再一起算，一帧只算一次(requestAnimationFrame)
+  let scrollQueued = false;
+  function onScroll() {
+    if (scrollQueued) return;
+    scrollQueued = true;
+    requestAnimationFrame(() => {
+      scrollQueued = false;
+      handleScrollAnimations();
+      updateStory();
+      updateStatement();
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
   handleScrollAnimations();
+  updateStory();
+  updateStatement();
 
   // Scroll Observer for section cards reveal
   const revealObserver = new IntersectionObserver((entries) => {
@@ -717,6 +955,26 @@
   }, { threshold: 0.12 });
 
   document.querySelectorAll('.scroll-reveal').forEach(el => revealObserver.observe(el));
+
+  // 功能卡片一张接一张：同一行里越靠右的晚一点出来(三列，每列晚 0.12 秒)
+  const itemObserver = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const card = entry.target;
+        card.classList.add('visible');
+        itemObserver.unobserve(card);  // 出来一次就够了，不用再看
+        // 浮完以后去掉浮现用的慢速过渡，鼠标悬停的倾斜效果才跟手
+        setTimeout(() => {
+          card.classList.remove('reveal-item', 'visible');
+          card.style.transitionDelay = '';
+        }, 1300);
+      }
+    });
+  }, { threshold: 0.15, rootMargin: '0px 0px -8% 0px' });
+  document.querySelectorAll('.reveal-item').forEach((el, i) => {
+    el.style.transitionDelay = `${(i % 3) * 0.12}s`;
+    itemObserver.observe(el);
+  });
 
   // Interactive Gyroscope Hover Tilt Effect on Cards
   document.querySelectorAll('.tilt-card').forEach(card => {
