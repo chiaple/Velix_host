@@ -215,7 +215,7 @@ void SwitchTile::openSettings()
     auto *feedbackHint = new QLabel(tr("设备把开关的真实状态当一路通道发回来时选它：0 是关，1 是开(四舍五入后不是 0 都算开)。\n"
                                        "开关只显示设备说的状态，点了只发命令，等设备回报了才变"),
                                     &dialog);
-    feedbackHint->setProperty("role", "hint");
+    feedbackHint->setProperty("role", "note");
     feedbackHint->setWordWrap(true);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);

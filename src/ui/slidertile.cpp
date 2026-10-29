@@ -60,6 +60,20 @@ QString checkRange(double minimum, double maximum, double step, int decimals)
     return {};
 }
 
+// 设置里填数的输入框：最多 6 位小数，但不补零(显示 10 而不是 10.000000)。
+// 继承 QDoubleSpinBox，只重写"数值 → 显示的文字"这一个虚函数，别的(输入、上下箭头)照旧
+class NumberBox : public QDoubleSpinBox
+{
+public:
+    using QDoubleSpinBox::QDoubleSpinBox;  // 构造函数直接用父类的
+
+protected:
+    QString textFromValue(double value) const override
+    {
+        return QString::number(value, 'g', 12);  // 'g'：去掉末尾的 0，12 位有效数字
+    }
+};
+
 } // namespace
 
 SliderTile::SliderTile(const QString &title, QWidget *parent)
@@ -227,7 +241,7 @@ void SliderTile::openSettings()
 
     // 数值输入框：范围放得很宽，6 位小数够用
     auto number = [&dialog](double value) {
-        auto *box = new QDoubleSpinBox(&dialog);
+        auto *box = new NumberBox(&dialog);
         box->setRange(-1e9, 1e9);
         box->setDecimals(6);
         box->setValue(value);
@@ -254,7 +268,6 @@ void SliderTile::openSettings()
 
     // 下面一行实时显示：现在的值填进去会发什么；填错了显示原因
     auto *preview = new QLabel(&dialog);
-    preview->setProperty("role", "hint");
     preview->setWordWrap(true);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
@@ -278,8 +291,9 @@ void SliderTile::openSettings()
         } else {
             preview->setText(error);
         }
-        preview->setProperty("error", !error.isEmpty());
-        Theme::repolish(preview);  // "error" 属性变了，让样式表重新套一遍(变红 / 恢复)
+        // 平时是灰色小字(note)，填错了变红(hintError)。属性改了要让样式表重新套一遍
+        preview->setProperty("role", error.isEmpty() ? "note" : "hintError");
+        Theme::repolish(preview);
         save->setEnabled(error.isEmpty());
     };
     for (QDoubleSpinBox *box : {minimum, maximum, step})
