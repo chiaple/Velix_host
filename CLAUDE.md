@@ -31,6 +31,26 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
   C++ 里只设 `objectName` / `role` 属性，不写颜色；波形绘制这类 QPainter 代码用 `Theme::color("名字")` 取色，也不写死颜色
 - 新增 `.cpp` / `.h` 要加进 `CMakeLists.txt`，并更新 README 的目录结构
 
+## 云端容器里编译
+
+- Qt 6.12.0(跟用户电脑上同一版)装在 `/opt/velix-qt`，是云端环境的设置脚本从 conda-forge 装的
+  (Qt 官方下载站和镜像都被网络策略挡了，PyPI 和 conda-forge 能连)。
+  没有这个目录就是设置脚本没配或没跑成：pip 装 `py-rattler`，用它从 conda-forge 装 `qt6-main 6.12.0.*`、`qt6-serialport`、
+  `qt6-multimedia`、`libssh`、`cxx-compiler`、`c-compiler`、`cmake`、`ninja`、`pkg-config`、`libgl-devel`、`libegl-devel`
+  到 `/opt/velix-qt`(约 2.2 GB，20 秒左右)。WebSockets 在 `qt6-main` 里
+- 编译器、CMake 都用 `/opt/velix-qt/bin` 里的，不要跟系统的 g++ 混用。CMakeLists.txt 没加 `-Wall -Wextra`，配置时自己带上：
+
+  ```sh
+  export PATH=/opt/velix-qt/bin:$PATH
+  cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/velix-qt \
+    -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++ \
+    -DCMAKE_CXX_FLAGS="-Wall -Wextra"
+  cmake --build build -j4
+  ```
+
+- `ctest` 前设 `QT_QPA_PLATFORM=offscreen`；看界面用 `xvfb-run` + xcb 平台启动，`import -window root` 截图
+  (Xvfb、ImageMagick、文泉驿中文字体容器里都有)。启动前把 `HOME` 指到 scratchpad 里的空目录，不读旧设置
+
 ## 改完之后
 
 1. 本地编译无警告(`-Wall -Wextra`)
