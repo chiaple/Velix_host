@@ -4,6 +4,8 @@
 #include <QSet>
 #include <QWidget>
 
+#include "analysis/axissmoother.h"
+
 class QTimer;
 class ChannelStore;
 class TimeWindow;
@@ -78,6 +80,10 @@ private:
     bool m_autoY = true;
     double m_yMin = -1.0;
     double m_yMax = 1.0;
+    // 自适应时纵轴不一下跳到新范围，而是滑过去(见 AxisSmoother)。还在滑的时候没有新数据也要接着重画
+    AxisSmoother m_ySmoother;
+    QElapsedTimer m_ySmoothClock;  // 两次重画隔了多久，平滑按时间走，跟刷新率无关
+    bool m_yAnimating = false;
 
     // 鼠标拖动：先看往哪个方向拖，再锁定只动那一个轴，免得手抖两个轴一起动
     enum class DragAxis { None, Undecided, Horizontal, Vertical };

@@ -140,6 +140,8 @@ qt_add_library(velixcore STATIC
     src/data/configbundle.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
+    src/analysis/axissmoother.h
+    src/analysis/axissmoother.cpp
     src/automation/extractor.h
     src/automation/extractor.cpp
     src/automation/condition.h
@@ -447,8 +449,12 @@ qt_add_executable(tst_terminal tests/tst_terminal.cpp)
 target_link_libraries(tst_terminal PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_terminal COMMAND tst_terminal)
 
+qt_add_executable(tst_axissmoother tests/tst_axissmoother.cpp)
+target_link_libraries(tst_axissmoother PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_axissmoother COMMAND tst_axissmoother)
+
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_automation tst_filetransfer tst_serialoptions
-                      tst_configbundle tst_network tst_recording tst_mqtt tst_terminal
+                      tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       PROPERTIES WIN32_EXECUTABLE FALSE)

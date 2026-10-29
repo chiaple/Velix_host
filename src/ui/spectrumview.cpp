@@ -60,6 +60,7 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
     // 旧结果里的通道编号可能已经不存在了，留到下次定时器再算的话，中间重画一次就越界
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         m_traces.clear();
+        m_ySmoother.reset();  // 通道换了：新数据的纵轴直接到位
         m_dirty = true;
         onTick();
     });
@@ -81,6 +82,7 @@ void SpectrumView::setManualSampleRate(double hz)
 void SpectrumView::setDecibel(bool decibel)
 {
     m_decibel = decibel;
+    m_ySmoother.reset();  // 单位变了(幅值 ↔ dB)，从一种范围滑到另一种没有意义，直接到位
     update();
 }
 
@@ -119,8 +121,11 @@ void SpectrumView::onTick()
     // 实测帧率每次都会有一点点变化，变化不到千分之一不算变
     const bool rateChanged = std::abs(rate - m_lastRate) > 1e-3 * std::max(rate, m_lastRate);
     if (!m_dirty && !rateChanged && range.firstFrameNumber == m_lastFirstFrame && range.count == m_lastCount
-        && channels == m_lastChannels)
+        && channels == m_lastChannels) {
+        if (m_yAnimating)
+            update();  // 数据没变，但纵轴还在往新范围滑：接着画
         return;
+    }
 
     m_dirty = false;
     m_lastFirstFrame = range.firstFrameNumber;
@@ -298,6 +303,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
+    m_yAnimating = false;  // 先当成不用接着画；画到纵轴那一步再按平滑器的结果改。中途画不了提前返回时就不会一直重画
     if (plot.width() < 20 || plot.height() < 20)
         return;
 
@@ -339,6 +345,12 @@ void SpectrumView::paintEvent(QPaintEvent *)
     } else {
         yHigh = visibleMax > 0.0f ? double(visibleMax) * 1.1 : 1.0;
     }
+    // 上面算的是目标范围，显示的范围往它滑过去(两次重画之间最多按 50 ms 算，见波形图里同样的写法)
+    if (!m_ySmoothClock.isValid())
+        m_ySmoothClock.start();
+    m_yAnimating = m_ySmoother.step(yLow, yHigh, double(std::min<qint64>(m_ySmoothClock.restart(), 50)));
+    yLow = m_ySmoother.low();
+    yHigh = m_ySmoother.high();
 
     auto mapX = [&](double f) { return plot.left() + (f - low) * plot.width() / (high - low); };
     auto mapY = [&](double v) {

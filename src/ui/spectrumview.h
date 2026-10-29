@@ -1,11 +1,13 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QList>
 #include <QWidget>
 
 #include <functional>
 #include <vector>
 
+#include "analysis/axissmoother.h"
 #include "analysis/spectrum.h"
 
 class ChannelStore;
@@ -83,6 +85,10 @@ private:
 
     double m_manualRate = 0.0;
     bool m_decibel = false;
+    // 纵轴不一下跳到新范围，而是滑过去(跟波形图一样，见 AxisSmoother)
+    AxisSmoother m_ySmoother;
+    QElapsedTimer m_ySmoothClock;
+    bool m_yAnimating = false;  // 还在滑：没有新数据也要接着重画
     bool m_infoVisible = true;
 
     // 算好的频谱。数据、通道、采样率都没变就不重算(暂停时不用一遍遍算同样的东西)

@@ -82,6 +82,8 @@ QList<int> WaveformView::shownChannels() const
 
 void WaveformView::setAutoY()
 {
+    if (!m_autoY)
+        m_ySmoother.setCurrent(m_yMin, m_yMax);  // 从手动时看到的范围滑到自动算出的范围
     m_autoY = true;
     update();
 }
@@ -133,7 +135,8 @@ void WaveformView::showEvent(QShowEvent *event)
 // 定时器到了：有新数据才重画。update() 只是"预约"一次重画，Qt 会合并多次预约，在合适的时候调 paintEvent
 void WaveformView::onTick()
 {
-    if (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal)
+    // 纵轴还在往新范围滑：没有新数据(或者暂停了)也接着画，一直画到滑到位
+    if (m_yAnimating || (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal))
         update();
 
     // 没有新数据时也要让 FPS 读数归零
@@ -281,6 +284,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
+    m_yAnimating = false;  // 先当成不用接着画；画到纵轴那一步再按平滑器的结果改。中途提前返回时就不会一直重画
 
     // ---- 1. 这次画哪一段：由共用的时间窗口决定，几个图画的是同一段 ----
     m_lastPaintedTotal = m_store->totalFrames();
@@ -292,6 +296,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (plot.width() < 20 || plot.height() < 20)
         return;
     if (count < 2) {
+        m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
         drawHint(painter, tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
         return;
     }
@@ -346,6 +351,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (traces.empty()) {
+        m_ySmoother.reset();
         drawHint(painter, tr("这个图还没有选择通道\n右键选「通道」，勾上要显示的通道"));
         return;
     }
@@ -359,8 +365,16 @@ void WaveformView::paintEvent(QPaintEvent *)
             yMax += 1.0f;
         }
         const float padding = (yMax - yMin) * 0.05f;
-        m_yMin = double(yMin - padding);  // 记下来：用户开始手动调时，从现在看到的范围接着调
-        m_yMax = double(yMax + padding);
+        // 算出来的是目标范围，显示的范围往它滑过去，来了个很大的数也不会一下跳过去。
+        // 两次重画之间最多按 50 ms 算：数据停了一阵再来，也照样滑过去，不会因为隔得久直接跳到位
+        if (!m_ySmoothClock.isValid())
+            m_ySmoothClock.start();
+        const double elapsed = double(std::min<qint64>(m_ySmoothClock.restart(), 50));
+        m_yAnimating = m_ySmoother.step(double(yMin - padding), double(yMax + padding), elapsed);
+        m_yMin = m_ySmoother.low();  // 记下来：用户开始手动调时，从现在看到的范围接着调
+        m_yMax = m_ySmoother.high();
+    } else {
+        m_yAnimating = false;
     }
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
