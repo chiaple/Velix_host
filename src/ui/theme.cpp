@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QOperatingSystemVersion>
 #include <QTransform>
 #include <QFile>
 #include <QJsonArray>
@@ -353,6 +354,9 @@ bool glassSupported()
 {
 #ifdef Q_OS_MACOS
     return true;
+#elif defined(Q_OS_WIN)
+    // Windows 11 22H2 起才有亚克力的接口(见 WinWindow::backdropSupported，这里不 include 界面以外的头文件，直接比版本)
+    return QOperatingSystemVersion::current() >= QOperatingSystemVersion(QOperatingSystemVersion::Windows, 10, 0, 22621);
 #else
     return false;
 #endif

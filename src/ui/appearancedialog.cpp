@@ -310,7 +310,7 @@ void AppearanceDialog::refreshBackground()
     // 毛玻璃的提示：只说现在要注意的那一件事
     m_glass->setEnabled(Theme::glassSupported());
     if (!Theme::glassSupported())
-        m_glassNote->setText(tr("目前只支持 macOS，Windows 11 的云母效果以后再做"));
+        m_glassNote->setText(tr("要 macOS 或 Windows 11(22H2 以上)，这台电脑的系统不支持"));
     else if (m_edited.systemGlass && hasImage)
         m_glassNote->setText(tr("设了背景图时，图会把毛玻璃整个盖住；想用毛玻璃先点「不用背景图」"));
     else if (m_edited.systemGlass && !Theme::glassReady())

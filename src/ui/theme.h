@@ -54,7 +54,7 @@ struct Settings
     int imageDim = 50;        // 图片上盖一层窗口背景色，盖多少(0 ~ 90%)：越大图越暗(白天是越淡)，字越清楚
     int imageBlur = 0;        // 图片模糊多少(0 ~ 30)：0 不模糊，大一点透过半透明的卡片看像毛玻璃
     int cardOpacity = 85;     // 面板、控件、波形图的不透明度(0 ~ 100%)：越小越透出背景图，0 是完全透明
-    bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(目前只有 macOS)
+    bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(macOS、Windows 11)
 
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);
@@ -73,7 +73,7 @@ void setSettings(const Settings &settings, bool save = true);
 bool isDark();  // 现在用的是不是夜间配色(跟随系统时看系统)
 
 // 窗口毛玻璃。窗口得在创建前就设成「可以透明」，所以分三层：
-//   glassSupported：这个系统能不能做(目前只有 macOS)
+//   glassSupported：这个系统能不能做(macOS；Windows 11 22H2 以上)
 //   glassReady：这次启动时开关是开着的，主窗口已经按可以透明的方式建好了(主窗口启动时调 setGlassReady)
 //   glassActive：现在真的在显示毛玻璃 = 准备好了 + 开关开着 + 没用背景图(背景图会把毛玻璃整个盖住)
 bool glassSupported();

@@ -46,6 +46,9 @@
 #ifdef Q_OS_MACOS
 #include "ui/macwindow.h"
 #endif
+#ifdef Q_OS_WIN
+#include "ui/winwindow.h"
+#endif
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
@@ -109,14 +112,12 @@ MainWindow::MainWindow(QWidget *parent)
     m_panels.append(new SimulatedPanel(this));
     resize(1200, 760);
 
-#ifdef Q_OS_MACOS
-    // 窗口毛玻璃：窗口必须在创建之前就设成「可以透明」(WA_TranslucentBackground)，建好以后再改不了。
-    // 所以开关是在启动时看的：打开开关后要重启程序才生效(外观对话框里有提示)
-    if (Theme::settings().systemGlass) {
+    // 窗口毛玻璃(macOS、Windows 11)：窗口必须在创建之前就设成「可以透明」(WA_TranslucentBackground)，
+    // 建好以后再改不了。所以开关是在启动时看的：打开开关后要重启程序才生效(外观对话框里有提示)
+    if (Theme::glassSupported() && Theme::settings().systemGlass) {
         setAttribute(Qt::WA_TranslucentBackground);
         Theme::setGlassReady(true);
     }
-#endif
 
     setupToolBar();
     setupCentralArea();
@@ -139,10 +140,13 @@ MainWindow::MainWindow(QWidget *parent)
 
 void MainWindow::updateGlass()
 {
-#ifdef Q_OS_MACOS
     // 启动时没开毛玻璃的话，窗口不是按可以透明的方式建的，加了也看不到，不用管
-    if (Theme::glassReady())
-        MacWindow::setBehindWindowBlur(this, Theme::glassActive());
+    if (!Theme::glassReady())
+        return;
+#ifdef Q_OS_MACOS
+    MacWindow::setBehindWindowBlur(this, Theme::glassActive());
+#elif defined(Q_OS_WIN)
+    WinWindow::setBackdrop(this, Theme::glassActive(), Theme::isDark());
 #endif
 }
 

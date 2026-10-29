@@ -320,6 +320,9 @@ if(APPLE)
     target_link_libraries(appVelixHost PRIVATE "-framework AppKit")
 elseif(WIN32)
     target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
+    # Windows 11 的窗口毛玻璃(亚克力)：调 DWM 的接口，要链接 dwmapi(系统自带的库)
+    target_sources(appVelixHost PRIVATE src/ui/winwindow.h src/ui/winwindow.cpp)
+    target_link_libraries(appVelixHost PRIVATE dwmapi)
 endif()
 
 # 编出来的程序叫 Velix(macOS 上是 Velix.app，Windows 上是 Velix.exe)；CMake 里的目标名还叫 appVelixHost，IDE 里的运行配置不用改
