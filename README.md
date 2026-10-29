@@ -23,7 +23,8 @@
     普通命令行模式下终端类型是 dumb(不带颜色控制码)，对方会回显你发的命令，所以命令行里能看到两遍；
     命令行打开「终端」开关后再连接，终端类型是 xterm-256color，clear、颜色、top、vi 都能用，窗口大小跟着终端走
     (连着的时候切换开关，要断开重连才生效)。
-    要 libssh(macOS：`brew install libssh`)，没装就不出现这一项
+    要 libssh(macOS：`brew install libssh`；Windows：用 vcpkg 装，见下面「本地编译 → Windows」)，没装就不出现这一项。
+    从 GitHub 下载的发布版已经带着
   - **录制 / 回放文件**：「连接」旁边的「录制」把收到的原始字节连同时间存成 `.vxrec`，按钮上显示录了多久；
     连接方式选「回放文件」按原来的节奏重放(0.25 ~ 10 倍速或最快，可以循环)，解析、波形、流程跟真设备一样。
     先点「录制」再连接能录到开头(设备上电打印、通道名称)；中途开始录，开头可能落在一帧波形中间，会有一小段乱码
@@ -223,6 +224,7 @@ cmake --build build
 1. 从 Qt 官网下载在线安装器(Qt Online Installer)，登录 Qt 账号后选 **Qt 6.12.0**，勾这几项：
    - **MinGW 64-bit**(Qt 本体，用 MinGW 编译器编好的那一份)
    - **Additional Libraries → Qt Serial Port**
+   - **Additional Libraries → Qt WebSockets**(可选，不勾就没有 WebSocket 连接方式)
    - **Developer and Designer Tools → MinGW 64-bit** 编译器和 **Qt Creator**(一般默认勾着)
 
    MinGW 是安装器自带的编译器，不用另外装 Visual Studio。
@@ -230,6 +232,21 @@ cmake --build build
    (`-o host` 让远程也叫 host，跟 Mac 上一样用 `git pull host main` 更新)
 3. Qt Creator 打开 `CMakeLists.txt`，选 `Desktop Qt 6.12.0 MinGW 64-bit` 这个 Kit，点运行
 4. 串口在 Windows 上叫 `COM3` 这种名字；USB 转串口没出现的话，先装 CH340 / CP2102 的驱动
+5. (可选)SSH 要 libssh，Windows 上没有现成的，用 vcpkg(微软的 C/C++ 库管理工具)装一份 MinGW 版。
+   不装也能编译运行，只是连接方式里没有 SSH。在「命令提示符」里：
+
+   ```bat
+   git clone https://github.com/microsoft/vcpkg C:\vcpkg
+   C:\vcpkg\bootstrap-vcpkg.bat
+   set PATH=C:\Qt\Tools\mingw1310_64\bin;%PATH%
+   C:\vcpkg\vcpkg install libssh:x64-mingw-dynamic
+   ```
+
+   第三行让 vcpkg 用 Qt 自带的 MinGW 编译(文件夹名以实际为准)。第一次要连 OpenSSL 一起从源码编，大概二十分钟。
+   装好后在 Qt Creator 的「项目 → 构建 → CMake」里加两个参数，再「重新运行 CMake」：
+   `-DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake`、`-DVCPKG_TARGET_TRIPLET=x64-mingw-dynamic`。
+   编译输出里出现「找到 libssh，连接方式里会有 SSH」就成了。运行时提示找不到 `libssh.dll`，
+   在「项目 → 运行 → 环境」里把 `C:\vcpkg\installed\x64-mingw-dynamic\bin` 加到 `PATH`
 
 **CLion**：Qt 路径写成 `-DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/mingw_64`，
 Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际为准)，要跟编 Qt 的那个编译器一致。

@@ -20,7 +20,7 @@ endif()
 # 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
 #   WebSockets  → WebSocket 客户端
 find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets)
-#   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh) → SSH
+#   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh；Windows 上用 vcpkg 装，见 README) → SSH
 #   Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 启动的 CMake 不一定会去那里找，所以写明位置。
 #   先按 libssh 自带的 CMake 配置文件找；找不到再直接找头文件和库文件，自己包成一个叫 ssh 的目标
 find_package(libssh CONFIG QUIET HINTS /opt/homebrew /usr/local /opt/homebrew/opt/libssh /usr/local/opt/libssh)
@@ -39,7 +39,7 @@ endif()
 if(TARGET ssh)
     message(STATUS "Velix：找到 libssh，连接方式里会有 SSH")
 else()
-    message(STATUS "Velix：没找到 libssh，不编 SSH。macOS 上 brew install libssh 后重新运行 CMake")
+    message(STATUS "Velix：没找到 libssh，不编 SSH。macOS 上 brew install libssh，Windows 上用 vcpkg 装(见 README)，然后重新运行 CMake")
 endif()
 if(TARGET Qt6::WebSockets)
     message(STATUS "Velix：找到 Qt WebSockets，连接方式里会有 WebSocket")
