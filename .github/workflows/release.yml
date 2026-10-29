@@ -167,6 +167,23 @@ jobs:
       # secrets 不能直接写在 if 里，先算出有没有设置
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
     steps:
+      # 更新说明写在 docs/releases/<标签>.md(比如 v0.2.0.md)，要取代码才读得到
+      - name: 取代码(读更新说明)
+        uses: actions/checkout@v4
+
+      - name: 找更新说明
+        id: notes
+        shell: bash
+        run: |
+          # 有这个版本的更新说明就用它；没有的话只写一句话，避免发布失败
+          file="docs/releases/${GITHUB_REF_NAME}.md"
+          if [[ ! -f "$file" ]]; then
+            echo "::warning::没有 $file，更新说明只写一句话"
+            file="release-notes.md"
+            echo "Velix 上位机 ${GITHUB_REF_NAME}。macOS 下载 .dmg，Windows 下载 .zip。" > "$file"
+          fi
+          echo "path=$file" >> "$GITHUB_OUTPUT"
+
       - name: 取两边的安装包
         uses: actions/download-artifact@v4
         with:
@@ -177,7 +194,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true  # 自动列出这个版本和上个版本之间的提交
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: true  # 更新说明后面再自动列出这个版本和上个版本之间的提交
 
       - name: 发一份到公开发布仓库
         if: env.HAS_RELEASES_TOKEN == 'true'
@@ -186,8 +204,8 @@ jobs:
           repository: ${{ env.PUBLIC_REPO }}
           token: ${{ secrets.RELEASES_TOKEN }}
           files: dist/*
-          # 公开仓库里没有源码提交，不能自动生成更新记录；只写一句话，想写详细的到那边的 Release 页面编辑
-          body: Velix 上位机 ${{ github.ref_name }}。macOS 下载 .dmg，Windows 下载 .zip。
+          # 公开仓库里没有源码提交，不能自动生成提交列表，只放更新说明
+          body_path: ${{ steps.notes.outputs.path }}
 
   # ---------- 传到自己的服务器(国内、海外各一台) ----------
   # 服务器上的目录：<网站目录>/download/v0.1.0/ 放这个版本的安装包，<网站目录>/download/latest.json 写最新版本是哪个，

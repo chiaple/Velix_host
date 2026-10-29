@@ -255,7 +255,9 @@ Toolchain 选 Qt 自带的 MinGW(`C:/Qt/Tools/mingw1310_64`，版本号以实际
 
 ## 打包发布
 
-推一个 `v` 开头的标签，GitHub Actions 就在 Mac 和 Windows 机器上各编译、跑单元测试、打包，发布到仓库的 Releases 页面：
+推一个 `v` 开头的标签，GitHub Actions 就在 Mac 和 Windows 机器上各编译、跑单元测试、打包，发布到仓库的 Releases 页面。
+打标签前先写好这个版本的更新说明 `docs/releases/<标签>.md`(比如 `docs/releases/v0.2.0.md`)，发布页面用它，后面再自动列出提交记录；
+没写的话只有一句话。`CMakeLists.txt` 里 `project(... VERSION x.y ...)` 也跟着改(macOS 的「关于」里显示它)：
 
 ```sh
 git tag v0.1.0
@@ -431,6 +433,7 @@ assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
 docs/
 ├── images/                 文档用的截图
+├── releases/               每个版本的更新说明(发布时贴到 Releases 页面)
 ├── automation-requirements.md  串口自动化流程引擎：需求(Issue #3)
 ├── automation-design.md        串口自动化流程引擎：设计说明
 ├── automation-json-reference.md  流程 JSON 格式参考(中文，写给人看，例子由单元测试核对)
