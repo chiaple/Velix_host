@@ -26,6 +26,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyle>
+#include <QStyleOptionToolBar>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStackedWidget>
@@ -530,15 +532,11 @@ void MainWindow::setupToolBar()
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
     // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 面板不透明度)，展开那部分会透出底下的标签页，
-    // 所以展开时打上 expanded 属性，eventFilter 里先把这块换成窗口背景再画工具栏(跟顶部一样透明)；收起来恢复。
-    // » 是 Qt 自己建的按钮，名字固定叫 qt_toolbar_ext_button，点一下切换展开 / 收起(toggled)
-    if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"))) {
-        connect(extension, &QToolButton::toggled, bar, [bar](bool expanded) {
-            bar->setProperty("expanded", expanded);
-            bar->update();
-        });
-        bar->installEventFilter(this);  // 展开时在 eventFilter 里先画背景
-    }
+    // 所以工具栏的底色在 eventFilter 里自己画：先把这块换成窗口背景再画工具栏底色(跟顶部一样透明)。
+    // » 是 Qt 自己建的按钮，名字固定叫 qt_toolbar_ext_button，点一下切换展开 / 收起(toggled)，切换时整条重画
+    if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button")))
+        connect(extension, &QToolButton::toggled, bar, qOverload<>(&QWidget::update));
+    bar->installEventFilter(this);  // 工具栏的底色在 eventFilter 里画
 }
 
 void MainWindow::setupTitleBar(QToolBar *bar)
@@ -575,20 +573,36 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
     // 只有点在工具栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到工具栏本身；
     // 点在按钮、下拉框上的，它们自己就处理掉了，不会到这里
-    // 工具栏点 » 展开、盖在下面的内容上时：先把自己这块"擦掉"再重画窗口背景，
-    // 然后照常画工具栏(样式表里半透明的底色、按钮)。这样展开部分跟顶部一样透明，
-    // 透出的是背景图 / 毛玻璃，不是底下的标签页
-    if (watched == m_toolBar && event->type() == QEvent::Paint && m_toolBar->property("expanded").toBool()) {
+    // 工具栏的底色由这里画，不交给 QToolBar 自己画：
+    //   - 点 » 展开、盖在下面的内容上时，先把自己这块"擦掉"再重画窗口背景，展开部分才跟顶部一样透明，
+    //     透出的是背景图 / 毛玻璃，不是底下的标签页
+    //   - QToolBar::paintEvent 在展开时(和展开 / 收起的动画中间)会先用调色板的窗口色把整块填一遍
+    //     (Qt 源码里的注释说"有的风格需要")，样式表又把这个颜色设成了工具栏底色。底色是半透明的，
+    //     叠两层就比收起时暗一截，点 » 时颜色会跳一下。所以整个底色都自己画，只画一层
+    // 收起的时候也走这里：擦掉再画回来的窗口背景跟原来一模一样，展开、收起、动画中间颜色都不会变
+    if (watched == m_toolBar && event->type() == QEvent::Paint) {
         QPainter painter(m_toolBar);
         // CompositionMode_Source：直接用画的颜色替换掉原来的像素(包括已经画在这里的标签页)，不是叠在上面。
         // 换成全透明：开了毛玻璃时，透出的就是系统的毛玻璃
         painter.setCompositionMode(QPainter::CompositionMode_Source);
         painter.fillRect(m_toolBar->rect(), Qt::transparent);
         painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        // 设了背景图：把窗口背景对应这一块画回来(坐标从窗口换到工具栏)
+        // 把主窗口本来画在这里的东西画回来：先是主窗口的底色(样式表里的 @mainWindowBg：
+        // 普通窗口是窗口背景色，开了毛玻璃或设了背景图时是透明的)，再是背景图(坐标从窗口换到工具栏)
+        painter.fillRect(m_toolBar->rect(), Theme::color(QStringLiteral("mainWindowBg")));
+        painter.save();
         painter.translate(-m_toolBar->mapTo(this, QPoint(0, 0)));
         paintBackground(painter);
-        return false;  // 不拦下：接着让工具栏照常画自己
+        painter.restore();
+        // 再画样式表里的工具栏底色和下边线(@toolbarBg、@border)，只画这一层。
+        // QStyleOptionToolBar：告诉风格"要画的是一条什么样的工具栏"(大小、横竖、在窗口哪一边)
+        QStyleOptionToolBar option;
+        option.initFrom(m_toolBar);
+        option.state |= QStyle::State_Horizontal;
+        option.toolBarArea = Qt::TopToolBarArea;
+        option.lineWidth = m_toolBar->style()->pixelMetric(QStyle::PM_ToolBarFrameWidth, nullptr, m_toolBar);
+        m_toolBar->style()->drawControl(QStyle::CE_ToolBar, &option, &painter, m_toolBar);
+        return true;  // 拦下：QToolBar 自己的 paintEvent 不再画(按钮这些子控件各画各的，不受影响)
     }
 #if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     if (watched == m_toolBar) {
