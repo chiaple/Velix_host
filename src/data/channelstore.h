@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QHash>
 #include <QObject>
 #include <QString>
 
@@ -22,9 +23,12 @@ class ChannelStore : public QObject
 public:
     static constexpr int kMaxChannels = 64;
 
+    // 通道名字有三个来源，按这个顺序用：用户在通道列表里改的名字 → 设备发的 #CH → 默认的 CH0、CH1……
+    // 用户改的名字按通道编号记着，设备重新发 #CH、换了数据源都不会盖掉它
     struct Channel
     {
-        QString name;
+        QString name;        // 显示的名字(用户改过就是改的，没改过就是 deviceName)
+        QString deviceName;  // 设备给的名字(#CH 里的)，没给就是 CH0 这种
         QString unit;
         QColor color;
         RingBuffer<float> samples;
@@ -44,14 +48,23 @@ public:
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
     void clear();  // 清空数据，保留通道
-    void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)
+    void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)。用户改的名字留着
+
+    // 用户给通道改名。名字空 = 不用自己的名字了，恢复设备给的名字。还没有这个通道也能先记着，通道出来时就用上
+    void setAlias(int index, const QString &alias);
+    QString alias(int index) const { return m_aliases.value(index); }
+    // 全部用户改的名字(编号 → 名字)，存布局、读布局用
+    QHash<int, QString> aliases() const { return m_aliases; }
+    void setAliases(const QHash<int, QString> &aliases);
 
 signals:
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
 
 private:
     void ensureChannels(int count);
+    void refreshName(int index);  // 按"用户改的 → 设备给的"重新定显示的名字
 
+    QHash<int, QString> m_aliases;  // QHash：键 → 值的表，跟 Python 的 dict 一样
     std::vector<Channel> m_channels;
     qsizetype m_capacity;
     qint64 m_totalFrames = 0;

@@ -21,6 +21,9 @@ public:
     int columnCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+    // 名字那一列可以改：flags 告诉视图这一格能编辑，改完视图调 setData 把新名字交回来
+    Qt::ItemFlags flags(const QModelIndex &index) const override;
+    bool setData(const QModelIndex &index, const QVariant &value, int role) override;
 
     // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来
     void refreshValues();

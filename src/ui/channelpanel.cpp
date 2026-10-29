@@ -2,6 +2,7 @@
 
 #include <QHeaderView>
 #include <QLabel>
+#include <QMenu>
 #include <QTableView>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -20,7 +21,25 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     table->setWordWrap(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    // 双击名字、或者选中后按 F2：就地改名(只有名字那一列能改，见 ChannelListModel::flags)
+    table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+
+    // 右键：改名、恢复设备给的名字
+    table->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(table, &QTableView::customContextMenuRequested, this, [table, store](const QPoint &pos) {
+        const QModelIndex index = table->indexAt(pos);
+        if (!index.isValid())
+            return;
+        const int row = index.row();
+        QMenu menu(table);
+        menu.addAction(tr("改名…"), table, [table, index] {
+            table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
+        });
+        QAction *restore = menu.addAction(tr("恢复设备给的名字(%1)").arg(store->channel(row).deviceName), store,
+                                          [store, row] { store->setAlias(row, QString()); });
+        restore->setEnabled(!store->alias(row).isEmpty());
+        menu.exec(table->viewport()->mapToGlobal(pos));
+    });
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(26);
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::NameColumn, QHeaderView::Stretch);

@@ -417,6 +417,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //         {"type": "button", "title": "按钮 1", "x": 0, "y": 60, "w": 60, "h": 20, "settings": {...}}
 //     ]}
 //   ],
+//   "channelNames": {"0": "电流", "3": "转速"}   用户在通道列表里改的名字(按通道编号)，没改过的不写
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
 //   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 //   "profiles": {...}, "automation": {...}, "files": [...]   方案和当前方案的流程、文件区(见 ProfileStore::save)
@@ -433,16 +434,36 @@ QJsonObject Workspace::saveLayout() const
         pages.append(QJsonObject{{"name", m_tabBar->tabText(i)}, {"tiles", tiles}});
     }
 
-    return {
+    QJsonObject layout{
         {"version", kLayoutVersion},
         {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
         {"pages", pages},
     };
+    // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
+    const QHash<int, QString> aliases = m_store->aliases();
+    if (!aliases.isEmpty()) {
+        QJsonObject names;
+        for (auto it = aliases.cbegin(); it != aliases.cend(); ++it)
+            names.insert(QString::number(it.key()), it.value());  // JSON 的键只能是文字
+        layout.insert("channelNames", names);
+    }
+    return layout;
 }
 
 void Workspace::restoreLayout(const QJsonObject &layout)
 {
+    // 用户改的通道名(旧布局没有这一项：都没改过)
+    QHash<int, QString> aliases;
+    const QJsonObject names = layout.value("channelNames").toObject();
+    for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        if (ok)
+            aliases.insert(index, it.value().toString());
+    }
+    m_store->setAliases(aliases);
+
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {
         resetToDefault();

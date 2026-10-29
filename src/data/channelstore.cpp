@@ -44,8 +44,9 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
     for (int i = 0; i < count() && i < meta.size(); ++i) {
         Channel &channel = m_channels[size_t(i)];
         if (!meta[i].name.isEmpty())
-            channel.name = meta[i].name;
+            channel.deviceName = meta[i].name;
         channel.unit = meta[i].unit;
+        refreshName(i);
     }
     emit channelsChanged();
 }
@@ -57,6 +58,38 @@ void ChannelStore::clear()
         channel.samples.clear();
     m_totalFrames = 0;
     emit channelsChanged();
+}
+
+void ChannelStore::setAlias(int index, const QString &alias)
+{
+    if (index < 0 || index >= kMaxChannels)
+        return;
+    const QString trimmed = alias.trimmed();
+    if (trimmed.isEmpty())
+        m_aliases.remove(index);
+    else
+        m_aliases.insert(index, trimmed);
+    if (index < count())
+        refreshName(index);
+    emit channelsChanged();
+}
+
+void ChannelStore::setAliases(const QHash<int, QString> &aliases)
+{
+    m_aliases.clear();
+    for (auto it = aliases.cbegin(); it != aliases.cend(); ++it) {
+        if (it.key() >= 0 && it.key() < kMaxChannels && !it.value().trimmed().isEmpty())
+            m_aliases.insert(it.key(), it.value().trimmed());
+    }
+    for (int i = 0; i < count(); ++i)
+        refreshName(i);
+    emit channelsChanged();
+}
+
+void ChannelStore::refreshName(int index)
+{
+    Channel &channel = m_channels[size_t(index)];
+    channel.name = m_aliases.value(index, channel.deviceName);  // 没改过名就用设备给的
 }
 
 void ChannelStore::reset()
@@ -75,7 +108,8 @@ void ChannelStore::ensureChannels(int wanted)
     const qsizetype backlog = bufferedFrames();
     while (count() < wanted) {
         Channel channel;
-        channel.name = QStringLiteral("CH%1").arg(count());
+        channel.deviceName = QStringLiteral("CH%1").arg(count());
+        channel.name = m_aliases.value(count(), channel.deviceName);
         channel.color = QColor(kPalette[count() % kPaletteSize]);
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)

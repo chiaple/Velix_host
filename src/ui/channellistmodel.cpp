@@ -41,10 +41,15 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     switch (index.column()) {
     case NameColumn:
-        if (role == Qt::DisplayRole)
+        if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
         if (role == Qt::DecorationRole)
             return channel.color;  // 名称前面的小色块
+        if (role == Qt::ToolTipRole) {
+            return channel.name == channel.deviceName
+                       ? tr("双击改名")
+                       : tr("双击改名，名字清空就恢复设备给的名字(%1)").arg(channel.deviceName);
+        }
         break;
 
     case ValueColumn:
@@ -67,6 +72,25 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         break;
     }
     return {};
+}
+
+Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
+{
+    Qt::ItemFlags flags = QAbstractTableModel::flags(index);
+    if (index.column() == NameColumn)
+        flags |= Qt::ItemIsEditable;
+    return flags;
+}
+
+bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, int role)
+{
+    if (role != Qt::EditRole || index.column() != NameColumn || index.row() >= m_rows)
+        return false;
+    // 改回跟设备给的一样、或者清空：都当成不用自己的名字了
+    const QString name = value.toString().trimmed();
+    const ChannelStore::Channel &channel = m_store->channel(index.row());
+    m_store->setAlias(index.row(), name == channel.deviceName ? QString() : name);
+    return true;
 }
 
 QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, int role) const

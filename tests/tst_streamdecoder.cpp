@@ -64,6 +64,7 @@ private slots:
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
+    void storeKeepsUserNames();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void simulatedSourceThroughDecoder();
@@ -442,6 +443,43 @@ void TestStreamDecoder::storeAlignsChannels()
     store.reset();  // 通道也删掉
     QCOMPARE(store.count(), 0);
     QCOMPARE(store.totalFrames(), 0);
+}
+
+// 用户改的通道名：比设备给的优先，设备重新发 #CH、换数据源都不盖掉；清空名字就恢复设备给的
+void TestStreamDecoder::storeKeepsUserNames()
+{
+    ChannelStore store(100);
+    store.setAlias(2, QStringLiteral("还没有的通道"));  // 通道还没出来也能先记着
+    store.appendFrames({{1.0f, 2.0f, 3.0f}});
+    QCOMPARE(store.channel(2).name, QStringLiteral("还没有的通道"));
+
+    store.setAlias(0, QStringLiteral("  电流  "));  // 前后空格去掉
+    QCOMPARE(store.channel(0).name, QStringLiteral("电流"));
+    QCOMPARE(store.channel(0).deviceName, QStringLiteral("CH0"));
+
+    // 设备发 #CH：只改设备给的名字，用户改过的照样显示用户的
+    store.applyMeta({{QStringLiteral("Ia"), QString()}, {QStringLiteral("Ib"), QString()}});
+    QCOMPARE(store.channel(0).name, QStringLiteral("电流"));
+    QCOMPARE(store.channel(0).deviceName, QStringLiteral("Ia"));
+    QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
+
+    store.setAlias(0, QString());  // 清空：恢复设备给的
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
+
+    // 换数据源(reset)：通道删掉，用户改的名字留着，新通道出来就用上
+    store.setAlias(1, QStringLiteral("电压"));
+    store.reset();
+    store.appendFrames({{1.0f, 2.0f}});
+    QCOMPARE(store.channel(1).name, QStringLiteral("电压"));
+    QCOMPARE(store.channel(0).name, QStringLiteral("CH0"));
+
+    // 存出来再整个换掉(读布局)
+    QHash<int, QString> saved = store.aliases();
+    QCOMPARE(saved.size(), 2);
+    store.setAliases({{0, QStringLiteral("A")}, {99, QStringLiteral("超出范围的不要")}});
+    QCOMPARE(store.channel(0).name, QStringLiteral("A"));
+    QCOMPARE(store.channel(1).name, QStringLiteral("CH1"));  // 不在新表里的恢复设备给的
+    QCOMPARE(store.aliases().size(), 1);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()
