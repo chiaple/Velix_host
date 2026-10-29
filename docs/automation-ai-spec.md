@@ -22,6 +22,8 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
   (user tags the firmware file with its CRC; variable `{"value":"0x1234","fileBy":"tag"}`).
 - `send`: prefer `data`; `command` refers to ids you don't know — keep existing ones, never invent.
 - `wait`: either `match` or `extract`+`condition`. `if`: `extract`+`condition` only.
+- `sound`: plays a notification and continues immediately (never waits). Typical: last step before `return`,
+  `done` on success, `error` on failure.
 - `transfer`: XMODEM/YMODEM wait for the receiver's 'C' themselves — send the menu key, then `transfer` directly.
   `file` lookup: name, then tag (one tag belongs to one file); folders don't matter.
 - `extract.after_keyword` with `position`: count from 1 right after the keyword; spaces and ':' COUNT.

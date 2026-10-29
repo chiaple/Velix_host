@@ -68,6 +68,7 @@
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
 #include "ui/sidebar.h"
+#include "ui/soundplayer.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
 
@@ -815,6 +816,10 @@ void MainWindow::connectDataFlow()
         }
     });
     connect(m_runner, &Automation::FlowRunner::logMessage, m_console, &ConsolePanel::appendAutomation);
+    // 流程要放提示音：引擎只说放哪个、放多久，这里真正放；放不出来记进运行日志
+    m_sound = new SoundPlayer(this);
+    connect(m_runner, &Automation::FlowRunner::soundRequested, m_sound, &SoundPlayer::play);
+    connect(m_sound, &SoundPlayer::problem, m_console, &ConsolePanel::appendAutomation);
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
         m_flowPanel->setRunState(true, path);
     });

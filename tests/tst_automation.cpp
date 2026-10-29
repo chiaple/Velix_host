@@ -278,6 +278,7 @@ private slots:
     void ruleReportsUnevaluableValue();
 
     void flowSendAndWait();
+    void flowSoundStep();
     void flowRetryAndResend();
     void flowIfBranch();
     void flowSubflowResults();
@@ -634,6 +635,35 @@ void TestAutomation::flowSendAndWait()
     QVERIFY(log.contains("等到：pong"));
     QVERIFY(log.contains("设备在线"));
     QVERIFY(!runner.isRunning());
+}
+
+// 提示音：引擎发出放哪个、放多久，不等声音放完，接着走下一步
+void TestAutomation::flowSoundStep()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Done", "steps": [
+        {"type": "sound"},
+        {"type": "sound", "sound": "我的铃声.mp3", "durationMs": 3000},
+        {"type": "log", "message": "放完了"}]}])json"));
+    QSignalSpy sounds(&runner, &FlowRunner::soundRequested);
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Done", &log), FlowRunner::Result::Success);
+    QCOMPARE(sounds.size(), 2);
+    QCOMPARE(sounds.at(0).at(0).toString(), QString("done"));  // 不写 sound 默认「完成」
+    QCOMPARE(sounds.at(0).at(1).toInt(), 0);                   // 不写时长：放一遍
+    QCOMPARE(sounds.at(1).at(0).toString(), QString("我的铃声.mp3"));
+    QCOMPARE(sounds.at(1).at(1).toInt(), 3000);
+    QVERIFY(log.contains("放完了"));
+
+    // 存回 JSON：放一遍时不写 durationMs
+    Step step;
+    QString error;
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "sound"}, {"sound", "chime"}}, step, "第 1 步", &error));
+    QCOMPARE(step.toJson(), (QJsonObject{{"type", "sound"}, {"sound", "chime"}}));
+    // 时长不能是负数、不能超过 10 分钟；声音名字不能是空的
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "sound"}, {"durationMs", -1}}, step, "第 1 步", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "sound"}, {"durationMs", 700000}}, step, "第 1 步", &error));
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "sound"}, {"sound", ""}}, step, "第 1 步", &error));
 }
 
 // 设备前两次没反应，第三次才回：重试时重发
@@ -1712,7 +1742,7 @@ void TestAutomation::schemaMatchesEngine()
         schemaTypes.append(defs.value(def).toObject().value("properties").toObject().value("type").toObject().value("const").toString());
     }
     QStringList engineTypes;
-    for (int t = int(Step::Type::Send); t <= int(Step::Type::Transfer); ++t)
+    for (int t = int(Step::Type::Send); t <= int(Step::Type::Sound); ++t)
         engineTypes.append(stepTypeName(Step::Type(t)));
     schemaTypes.sort();
     engineTypes.sort();

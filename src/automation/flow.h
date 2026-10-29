@@ -28,6 +28,7 @@ struct Step
         Return,  // 结束当前流程，返回成功或失败
         Call,    // 调用子流程，拿到它的结果再决定往下走还是一起失败
         Transfer,  // 传输文件区里的一个文件(XMODEM / YMODEM / 原样发送)，传完再往下走
+        Sound,     // 放提示音(比如流程完成了提醒一下)，不等声音放完就往下走
     };
 
     Type type = Type::Log;
@@ -63,6 +64,11 @@ struct Step
     // Call
     QString flow;
     bool continueOnFail = false;  // 子流程失败了：false 一起失败，true 记一笔接着往下走(Transfer 也用)
+
+    // Sound：引擎只说"放哪个、放多久"，真正放声音的是界面(SoundPlayer)
+    QString sound = QStringLiteral("done");  // 内置的(done、error、notice、alarm、chime)，或者用户导入的文件名
+    int durationMs = 0;                      // 0：放一遍；大于 0：循环放这么久再停
+    static constexpr int kMaxSoundMs = 600000;  // 最长 10 分钟
 
     // Transfer
     QString file;                     // 文件区里文件的编号、名字或标签

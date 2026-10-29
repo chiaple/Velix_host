@@ -11,8 +11,13 @@ namespace Automation {
 
 // 把配置翻成给人看的一句话。流程编辑界面的步骤卡片、运行日志都用它，说法保持一致
 
-// 步骤类型的中文名：发送、等待、延时、判断、日志、返回、调用、传输
+// 步骤类型的中文名：发送、等待、延时、判断、日志、返回、调用、传输、提示音
 QString stepTypeTitle(Step::Type type);
+
+// 内置提示音：配置里写的名字(done、error……)按顺序列出，和对应的中文名(完成、出错……)。
+// 不是内置的(用户导入的文件名)返回空字符串
+QStringList builtinSounds();
+QString builtinSoundTitle(const QString &sound);
 
 // 取的是哪部分：「INV Flash CRC」后面、整行、按「,」切开的第 2 段……
 QString describeExtract(const Extract &extract);

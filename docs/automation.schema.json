@@ -45,7 +45,8 @@
     "step": {
       "anyOf": [
         {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
-        {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"}
+        {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
+        {"$ref": "#/$defs/sound"}
       ]
     },
     "send": {
@@ -110,6 +111,19 @@
         "type": {"const": "log"},
         "id": {"type": "string"},
         "message": {"type": "string"}
+      }
+    },
+    "sound": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "sound"},
+        "id": {"type": "string"},
+        "sound": {"type": "string", "minLength": 1, "default": "done",
+                  "description": "built-in done|error|notice|alarm|chime, or the exact file name of a sound the user imported (never invent one)"},
+        "durationMs": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 0,
+                       "description": "0 = play once; >0 = loop for this long. The flow does not wait for it"}
       }
     },
     "return": {

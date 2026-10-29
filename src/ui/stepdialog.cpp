@@ -3,6 +3,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QMessageBox>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -17,6 +20,7 @@
 #include "data/filestore.h"
 #include "ui/lineending.h"
 #include "ui/matcheditor.h"
+#include "ui/soundplayer.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/variablebutton.h"
@@ -164,6 +168,57 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
         break;
     }
+    case Step::Type::Sound: {
+        m_sound = new QComboBox(this);
+        fillSounds(step.sound);
+        // 选到最后一项「导入…」：弹出选文件，导入后选中它；取消的话回到原来那个
+        connect(m_sound, &QComboBox::activated, this, [this](int index) {
+            if (m_sound->itemData(index).isValid())
+                return;
+            const QString path = QFileDialog::getOpenFileName(this, tr("导入提示音"), QString(), SoundPlayer::fileFilter());
+            QString error;
+            const QString name = path.isEmpty() ? QString() : SoundPlayer::importSound(path, &error);
+            if (!error.isEmpty())
+                QMessageBox::warning(this, tr("导入提示音"), error);
+            fillSounds(name.isEmpty() ? m_step.sound : name);
+            refresh();
+        });
+        connect(m_sound, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+
+        // 时长：0 显示成「放一遍」；大于 0 是循环放多少秒
+        m_soundSeconds = new QDoubleSpinBox(this);
+        m_soundSeconds->setRange(0, Step::kMaxSoundMs / 1000.0);
+        m_soundSeconds->setDecimals(1);
+        m_soundSeconds->setSingleStep(1);
+        m_soundSeconds->setSuffix(tr(" 秒"));
+        m_soundSeconds->setSpecialValueText(tr("放一遍"));
+        m_soundSeconds->setValue(step.durationMs / 1000.0);
+
+        m_player = new SoundPlayer(this);
+        auto *listen = new QPushButton(tr("试听"), this);
+        auto *stopListen = new QPushButton(tr("停"), this);
+        connect(listen, &QPushButton::clicked, this, [this] {
+            if (m_sound->currentData().isValid())
+                m_player->play(m_sound->currentData().toString(), qRound(m_soundSeconds->value() * 1000));
+        });
+        connect(stopListen, &QPushButton::clicked, m_player, &SoundPlayer::stop);
+        connect(m_player, &SoundPlayer::problem, this, [this](const QString &message) { m_error->setText(message); });
+
+        auto *soundRow = new QHBoxLayout;
+        soundRow->setContentsMargins(0, 0, 0, 0);
+        soundRow->addWidget(m_sound, 1);
+        soundRow->addWidget(listen);
+        soundRow->addWidget(stopListen);
+        m_form->addRow(tr("声音"), soundRow);
+        m_form->addRow(tr("时长"), m_soundSeconds);
+        auto *note = new QLabel(tr("「放一遍」就是声音本身的长度；填秒数就一直循环放，到时间停(人不在电脑旁边时有用)。\n"
+                                   "流程不等声音放完，马上走下一步。导入的声音复制到程序的数据文件夹里，导出配置时不带，换电脑要重新导入"),
+                                this);
+        note->setProperty("role", "note");
+        note->setWordWrap(true);
+        m_form->addRow(note);
+        break;
+    }
     case Step::Type::Call: {
         m_flow = new QComboBox(this);
         for (const Flow &flow : flows) {
@@ -300,6 +355,10 @@ QJsonObject StepDialog::buildJson() const
         json.insert("result", m_success->currentIndex() == 0 ? "success" : "fail");
         json.insert("message", m_message->text());
         break;
+    case Step::Type::Sound:
+        json.insert("sound", m_sound->currentData().toString());
+        json.insert("durationMs", qRound(m_soundSeconds->value() * 1000));
+        break;
     case Step::Type::Call:
         json.insert("flow", m_flow->currentData().toString());
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
@@ -314,6 +373,25 @@ QJsonObject StepDialog::buildJson() const
         break;
     }
     return json;
+}
+
+void StepDialog::fillSounds(const QString &select)
+{
+    const QSignalBlocker blocker(m_sound);  // 重新填的时候不触发 refresh
+    m_sound->clear();
+    for (const QString &sound : Automation::builtinSounds())
+        m_sound->addItem(tr("%1(内置)").arg(SoundPlayer::title(sound)), sound);
+    const QStringList imported = SoundPlayer::userSounds();
+    if (!imported.isEmpty())
+        m_sound->insertSeparator(m_sound->count());
+    for (const QString &sound : imported)
+        m_sound->addItem(sound, sound);
+    // 配置里写的声音找不到(导入的文件被删了)：也列出来，让人看得到是哪个
+    if (m_sound->findData(select) < 0 && !select.isEmpty())
+        m_sound->addItem(tr("%1(找不到文件)").arg(select), select);
+    m_sound->insertSeparator(m_sound->count());
+    m_sound->addItem(tr("导入声音文件…"));  // 没有 data：选到它就是要导入
+    m_sound->setCurrentIndex(qMax(0, m_sound->findData(select)));
 }
 
 void StepDialog::refresh()

@@ -60,7 +60,7 @@ jobs:
         with:
           version: ${{ env.QT_VERSION }}
           arch: ${{ matrix.qt_arch }}
-          modules: 'qtserialport qtwebsockets'
+          modules: 'qtserialport qtwebsockets qtmultimedia'
           cache: true
 
       # ---------- macOS ----------

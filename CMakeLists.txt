@@ -19,7 +19,8 @@ endif()
 
 # 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
 #   WebSockets  → WebSocket 客户端
-find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets)
+#   Multimedia  → 流程「提示音」步骤放声音(内置的和导入的音频文件)；没装就退回系统的"嘀"一声
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets Multimedia)
 #   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh；Windows 上用 vcpkg 装，见 README) → SSH
 #   Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 启动的 CMake 不一定会去那里找，所以写明位置。
 #   先按 libssh 自带的 CMake 配置文件找；找不到再直接找头文件和库文件，自己包成一个叫 ssh 的目标
@@ -45,6 +46,11 @@ if(TARGET Qt6::WebSockets)
     message(STATUS "Velix：找到 Qt WebSockets，连接方式里会有 WebSocket")
 else()
     message(STATUS "Velix：没找到 Qt WebSockets，不编 WebSocket(Qt 安装器 Additional Libraries 里可以装)")
+endif()
+if(TARGET Qt6::Multimedia)
+    message(STATUS "Velix：找到 Qt Multimedia，提示音能放声音文件")
+else()
+    message(STATUS "Velix：没找到 Qt Multimedia，提示音只能用系统的「嘀」一声(Qt 安装器 Additional Libraries 里可以装)")
 endif()
 
 qt_standard_project_setup(REQUIRES 6.10)
@@ -239,6 +245,8 @@ qt_add_executable(appVelixHost
     src/ui/matcheditor.cpp
     src/ui/variablebutton.h
     src/ui/variablebutton.cpp
+    src/ui/soundplayer.h
+    src/ui/soundplayer.cpp
     src/ui/terminalview.h
     src/ui/terminalview.cpp
     src/ui/theme.h
@@ -296,6 +304,18 @@ qt_add_resources(appVelixHost "defaults"
         assets/defaults/default.velix
 )
 
+# 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
+qt_add_resources(appVelixHost "sounds"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/sounds/done.wav
+        assets/sounds/error.wav
+        assets/sounds/notice.wav
+        assets/sounds/alarm.wav
+        assets/sounds/chime.wav
+)
+
 # 流程 JSON 格式说明：中文版给人看(「格式说明」窗口)，英文精简版 + JSON Schema 给 AI(「复制给 AI」时连同当前配置一起复制)。
 # 代码里用 ":/docs/文件名" 读取
 qt_add_resources(appVelixHost "docs"
@@ -344,6 +364,10 @@ if(TARGET Qt6::WebSockets)
 endif()
 if(TARGET ssh)
     target_sources(appVelixHost PRIVATE src/ui/connection/sshpanel.h src/ui/connection/sshpanel.cpp)
+endif()
+if(TARGET Qt6::Multimedia)
+    target_link_libraries(appVelixHost PRIVATE Qt6::Multimedia)
+    target_compile_definitions(appVelixHost PRIVATE VELIX_HAS_MULTIMEDIA)
 endif()
 
 if(EMSCRIPTEN)

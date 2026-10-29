@@ -229,6 +229,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
         {Step::Type::Call, tr("调用 —— 执行另一个流程")},
         {Step::Type::Log, tr("日志 —— 在命令行写一句话")},
+        {Step::Type::Sound, tr("提示音 —— 响一声，比如流程完成时提醒你")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
     };
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量

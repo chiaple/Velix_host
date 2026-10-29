@@ -20,7 +20,7 @@ struct TypeName
 constexpr TypeName kTypeNames[] = {
     {Step::Type::Send, "send"},     {Step::Type::Wait, "wait"},     {Step::Type::Delay, "delay"},
     {Step::Type::If, "if"},         {Step::Type::Log, "log"},       {Step::Type::Return, "return"},
-    {Step::Type::Call, "call"},     {Step::Type::Transfer, "transfer"},
+    {Step::Type::Call, "call"},     {Step::Type::Transfer, "transfer"}, {Step::Type::Sound, "sound"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -69,7 +69,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     const auto found = std::find_if(std::begin(kTypeNames), std::end(kTypeNames),
                                     [&](const TypeName &item) { return typeText == QLatin1String(item.name); });
     if (found == std::end(kTypeNames))
-        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer"));
+        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer、sound"));
     step.type = found->type;
     step.id = json.value("id").toString();
 
@@ -142,6 +142,15 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     case Type::Log:
         step.message = json.value("message").toString();
+        break;
+    case Type::Sound:
+        // 写了不存在的声音(比如导入的文件被删了)不算配置错：运行时放不出来就退回系统提示音，日志里写一笔
+        step.sound = json.value("sound").toString(QStringLiteral("done"));
+        if (step.sound.isEmpty())
+            return fail(QObject::tr("sound 不能是空的"));
+        step.durationMs = json.value("durationMs").toInt(0);
+        if (step.durationMs < 0 || step.durationMs > Step::kMaxSoundMs)
+            return fail(QObject::tr("durationMs 要在 0 ~ %1 之间(0 表示放一遍)").arg(Step::kMaxSoundMs));
         break;
     case Type::Return: {
         const QString result = json.value("result").toString(QStringLiteral("success"));
@@ -224,6 +233,11 @@ QJsonObject Step::toJson() const
         break;
     case Type::Log:
         json.insert("message", message);
+        break;
+    case Type::Sound:
+        json.insert("sound", sound);
+        if (durationMs > 0)
+            json.insert("durationMs", durationMs);
         break;
     case Type::Return:
         json.insert("result", success ? "success" : "fail");

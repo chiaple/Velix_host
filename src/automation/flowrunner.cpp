@@ -176,6 +176,10 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Log:
         emit logMessage(step.message);
         return;
+    case Step::Type::Sound:
+        emit logMessage(tr("提示音 %1").arg(describeStep(step, nullptr)));
+        emit soundRequested(step.sound, step.durationMs);
+        return;
     case Step::Type::Return:
         finishFrame(step.success ? Result::Success : Result::Failed, step.message);
         return;

@@ -19,7 +19,29 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Return: return QObject::tr("返回");
     case Step::Type::Call: return QObject::tr("调用");
     case Step::Type::Transfer: return QObject::tr("传输");
+    case Step::Type::Sound: return QObject::tr("提示音");
     }
+    return QString();
+}
+
+QStringList builtinSounds()
+{
+    return {QStringLiteral("done"), QStringLiteral("error"), QStringLiteral("notice"), QStringLiteral("alarm"),
+            QStringLiteral("chime")};
+}
+
+QString builtinSoundTitle(const QString &sound)
+{
+    if (sound == QLatin1String("done"))
+        return QObject::tr("完成");
+    if (sound == QLatin1String("error"))
+        return QObject::tr("出错");
+    if (sound == QLatin1String("notice"))
+        return QObject::tr("提醒");
+    if (sound == QLatin1String("alarm"))
+        return QObject::tr("警报");
+    if (sound == QLatin1String("chime"))
+        return QObject::tr("铃声");
     return QString();
 }
 
@@ -102,6 +124,12 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return describeCheck(step.extract, step.condition);
     case Step::Type::Log:
         return step.message;
+    case Step::Type::Sound: {
+        const QString name = builtinSoundTitle(step.sound);
+        const QString shown = name.isEmpty() ? QStringLiteral("「%1」").arg(step.sound) : name;
+        return step.durationMs > 0 ? QObject::tr("%1 · 循环 %2 秒").arg(shown).arg(step.durationMs / 1000.0)
+                                   : QObject::tr("%1 · 放一遍").arg(shown);
+    }
     case Step::Type::Return: {
         const QString result = step.success ? QObject::tr("成功") : QObject::tr("失败");
         return step.message.isEmpty() ? result : QStringLiteral("%1：%2").arg(result, step.message);

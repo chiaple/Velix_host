@@ -71,6 +71,8 @@ signals:
     // 执行引擎不碰串口和文件，真正传由主窗口做，传完调 transferFinished
     void transferRequested(const QString &file, bool ownOptions, const QJsonObject &options, FileStore::Match fileBy);
     void logMessage(const QString &text);
+    // 要放提示音：sound 是内置的名字或者导入的文件名，durationMs 为 0 放一遍。引擎不等它放完，接着往下走
+    void soundRequested(const QString &sound, int durationMs);
     void stepChanged(const QString &path);
     void runningChanged(bool running);
     void finished(Automation::FlowRunner::Result result, const QString &message);

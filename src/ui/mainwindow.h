@@ -23,6 +23,7 @@ class DataSource;
 class FilePanel;
 class FileStore;
 class FileTransfer;
+class SoundPlayer;
 struct TransferOptions;
 class FlowPanel;
 class ConnectionPanel;
@@ -138,6 +139,7 @@ private:
     Automation::ProfileStore *m_profiles = nullptr;
     QString m_currentProfileId;         // 换了方案时在命令行记一笔
     FileTransfer *m_transfer = nullptr; // 正在进行的传输，没有就是空
+    SoundPlayer *m_sound = nullptr;     // 流程的「提示音」步骤
     QString m_transferLabel;            // "固件 · YMODEM"，进度和日志里用
     bool m_transferFromFlow = false;    // 是流程发起的：传完要把结果告诉执行引擎
 

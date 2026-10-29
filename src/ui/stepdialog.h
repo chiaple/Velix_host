@@ -9,6 +9,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QDialogButtonBox;
 class QFormLayout;
 class QHBoxLayout;
@@ -18,6 +19,7 @@ class QSpinBox;
 class CommandStore;
 class FileStore;
 class MatchEditor;
+class SoundPlayer;
 class TransferOptionsEditor;
 
 // 修改流程里的一步。步骤类型在打开前就定了(添加时从菜单里选的)，这里只显示这种类型要填的项：
@@ -27,6 +29,7 @@ class TransferOptionsEditor;
 //   判断：取值 + 条件(分支里的步骤在流程编辑窗口里加)
 //   日志 / 返回 / 调用子流程
 //   传输：选文件区里的文件(或者一个变量，变量的值是文件名)，用它设好的传输方式，或者这一步单独指定
+//   提示音：选内置的或导入的声音、放一遍还是循环几秒，可以试听
 //
 // 填的内容拼成配置 JSON，用引擎的 Step::fromJson 检查，有错「确定」是灰的。
 // 校验只在引擎里写一份，界面不重复
@@ -44,6 +47,7 @@ public:
 
 private:
     void refresh();
+    void fillSounds(const QString &select);  // 提示音下拉框：内置的、导入的，最后是「导入…」
     QJsonObject buildJson() const;  // 按现在填的内容拼出这一步的配置
 
     Automation::Step m_step;  // 一开始是传进来的那一步；判断步骤的分支原样留着
@@ -73,6 +77,9 @@ private:
     QComboBox *m_file = nullptr;     // 传输
     QCheckBox *m_ownOptions = nullptr;
     TransferOptionsEditor *m_transfer = nullptr;
+    QComboBox *m_sound = nullptr;          // 提示音
+    QDoubleSpinBox *m_soundSeconds = nullptr;
+    SoundPlayer *m_player = nullptr;       // 试听
     QLabel *m_error;
     QDialogButtonBox *m_buttons;
 };

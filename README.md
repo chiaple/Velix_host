@@ -141,9 +141,13 @@
     - 最上面显示正在运行哪个流程的哪一步(`示例主流程 › 等版本号`)、上次的结果，「停止」取消
     - 流程列表点「运行」手动启动(要先连接设备或打开「测试数据」)；规则可以单独启用 / 停用
     - **不用写 JSON**：「＋ 新建流程」打开编辑窗口，每一步一张卡片，可以上下移、修改、删除；
-      「＋ 添加步骤」选发送、等待、延时、判断、调用、日志、返回，每种步骤有自己的表单。
+      「＋ 添加步骤」选发送、等待、延时、判断、传输文件、调用、日志、提示音、返回，每种步骤有自己的表单。
       判断步骤下面缩进显示「满足时」「不满足时」两个分支，分支里还能再加步骤。
       「＋ 新建规则」用表单填：哪一行满足什么条件、每次 / 累计 / 连续 N 次、只触发一次、触发后延时多久、启动哪个流程
+    - **提示音**步骤：流程完成或出错时响一声，提醒在旁边干别的事的人。内置完成、出错、提醒、警报、铃声五种，
+      也可以导入自己的声音文件(wav、mp3、m4a……，复制到程序的数据文件夹里，导出配置时不带)；
+      可以放一遍，也可以循环放几秒(人不在电脑旁边时有用)，编辑时能试听。流程不等声音放完就往下走。
+      要 Qt Multimedia 模块(Qt 安装器 Additional Libraries 里勾)，没装的话只能"嘀"一声；发布版已经带着
     - 等待、判断、规则的条件都有「**试一下**」：把设备发的一行粘贴进去，马上显示取到什么、满不满足
       (比如设备在关键字后面有好几个空格，按位置取就会取错，一试就知道)。
       「关键字后面」填从关键字后第几位起、取几位，空格和冒号都算一位，原样数
@@ -225,6 +229,7 @@ cmake --build build
    - **MinGW 64-bit**(Qt 本体，用 MinGW 编译器编好的那一份)
    - **Additional Libraries → Qt Serial Port**
    - **Additional Libraries → Qt WebSockets**(可选，不勾就没有 WebSocket 连接方式)
+   - **Additional Libraries → Qt Multimedia**(可选，不勾的话流程的提示音只能"嘀"一声)
    - **Developer and Designer Tools → MinGW 64-bit** 编译器和 **Qt Creator**(一般默认勾着)
 
    MinGW 是安装器自带的编译器，不用另外装 Visual Studio。
@@ -372,7 +377,7 @@ src/
 │   ├── extractor.*           字段提取：从一行文字里取值(关键字后、分隔符、固定位置、正则、JSON)
 │   ├── condition.*           条件判断：文本 / 数值(十进制、十六进制)比较
 │   ├── rule.*                规则引擎：每来一行检查规则，满足就启动流程(每次 / 累计 / 连续 N 次、只触发一次)
-│   ├── flow.*                流程和步骤：send / wait / delay / if / log / return / call / transfer，JSON 读写
+│   ├── flow.*                流程和步骤：send / wait / delay / if / log / return / call / transfer / sound，JSON 读写
 │   ├── flowvalidator.*       流程校验：编号重复、引用不存在、子流程循环调用、嵌套层数
 │   ├── flowrunner.*          执行引擎：非阻塞状态机，超时重试、子流程返回结果、停止
 │   ├── variables.*           流程变量：把 ${名字} 换成值
@@ -419,6 +424,7 @@ src/
 │   ├── ruledialog.*          触发规则的表单
 │   ├── matcheditor.*         取值方式 + 条件 + 「试一下」，等待、判断、规则共用
 │   ├── variablebutton.*      「变量 ▾」按钮、「手写或选变量」的输入格、把 ${名字} 显示成变量名的富文本
+│   ├── soundplayer.*         放提示音：内置的、导入的声音文件，放一遍或循环几秒(Qt Multimedia)
 │   ├── filepanel.*           文件区(侧边栏的「文件」标签)：文件夹分组、搜索、添加、修改、移除、发送
 │   ├── transferoptionseditor.* 选传输方式的表单，文件区和流程的传输步骤共用
 │   ├── appearancedialog.*    「外观」设置：夜间 / 白天 / 跟随系统，两套配色的每个颜色
@@ -431,6 +437,7 @@ tests/                      单元测试：tst_streamdecoder(通信和数据)、
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
+assets/sounds/              内置提示音(gen_sounds.py 用 Python 标准库合成的 .wav)
 docs/
 ├── images/                 文档用的截图
 ├── releases/               每个版本的更新说明(发布时贴到 Releases 页面)
