@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
@@ -349,15 +351,16 @@ void SpectrumView::paintEvent(QPaintEvent *)
 
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
     const int yDigits = qBound(3, int(std::ceil(std::log10(std::max(std::abs(yLow), std::abs(yHigh)) / yStep))) + 2, 12);
+    // 网格线先画；刻度数字等曲线、图例画完再画(见第 5 步)，压在曲线上面，又不跟图例撞
+    std::vector<std::pair<double, QString>> yLabels;
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
         painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
-        painter.setPen(axisText());
         QString label = QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', yDigits);
         if (m_decibel)
             label += QStringLiteral(" dB");  // 上面不留单独一行了，单位直接跟在刻度数字后面
-        painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter, label);
+        yLabels.emplace_back(py, label);
     }
 
     // 横轴刻度数跟着宽度走，窄的图上数字不会挤在一起
@@ -367,13 +370,12 @@ void SpectrumView::paintEvent(QPaintEvent *)
         const double px = mapX(f);
         painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
-        painter.setPen(axisText());
-        painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
-                         QString::number(f, 'g', xDigits));
+        // 横轴单位跟在最后一个刻度数字后面(左边不留白了，原来写在左下角的地方没有了)
+        QString label = QString::number(f, 'g', xDigits);
+        if (f + xStep > high)
+            label += QStringLiteral(" Hz");
+        drawXLabel(painter, px, plot.bottom() + 4, label, 0, width());
     }
-    // 横轴单位写在左下角
-    painter.drawText(QRectF(0, plot.bottom() + 4, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignTop,
-                     QStringLiteral("Hz"));
 
     // ---- 4. 画曲线：频点比像素多时，每个像素列取这一列里最高的频点，尖峰不会丢 ----
     painter.save();
@@ -471,6 +473,10 @@ void SpectrumView::paintEvent(QPaintEvent *)
         painter.drawText(QRectF(legend.left() + 18, y, legendWidth + 4, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
                          line.text);
     }
+
+    // 纵轴刻度数字：在绘图区里面的左边，跟图例撞上的不画
+    for (const auto &[py, text] : yLabels)  // 结构化绑定：把 pair 的两个成员拆成两个变量
+        drawYLabel(painter, plot, py, text, lines.isEmpty() ? QRectF() : legend.adjusted(0, -2, 0, 2));
 
     // ---- 6. 右上角：采样率、分辨率(鼠标在控件上时才画)。图窄的时候从长到短挑一个放得下的 ----
     if (m_infoVisible) {

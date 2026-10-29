@@ -1,13 +1,17 @@
 #pragma once
 
 #include <QColor>
+#include <QFontMetricsF>
+#include <QPainter>
+#include <QRectF>
 
 #include "ui/theme.h"
 
+#include <algorithm>
 #include <cmath>
 
-// 波形图和频谱图共用的绘图参数：配色、四周留白、鼠标手感、刻度间隔。
-// 两个图上下摆在一起，左边留白一样宽，绘图区才对得齐。
+// 波形图和频谱图共用的绘图参数：配色、四周留白、鼠标手感、刻度间隔、刻度数字怎么画。
+// 两个图上下摆在一起，左右留白一样，绘图区才对得齐。
 //
 // inline 变量(C++17)：写在头文件里、被好几个 .cpp 包含，整个程序里也只有一份，
 // 不会报"重复定义"。跟 C 里头文件写 extern 声明、某个 .c 里再定义一次是一个目的，但省了一步
@@ -23,11 +27,12 @@ inline QColor manualText() { return Theme::color(QStringLiteral("accent")); }
 inline QColor overlayBackground() { return Theme::color(QStringLiteral("overlayBg")); }  // 浮在曲线上的文字底色，半透明，曲线从下面透出来
 inline QColor legendText() { return Theme::color(QStringLiteral("text")); }
 
-// 绘图区四周留给坐标轴文字的空间
-inline constexpr int kMarginLeft = 64;
-inline constexpr int kMarginRight = 12;
-// 上面只留出最上面那个纵轴刻度数字的一半高度：帧率、"纵轴手动"这些提示都浮在绘图区里，不单独占一行
-inline constexpr int kMarginTop = 10;
+// 绘图区四周留给坐标轴文字的空间。
+// 纵轴刻度数字画在绘图区里面的左边(见 drawYLabel)，左、右、上都不留白，曲线能用满整个宽度；
+// 只有下面留一条放横轴刻度数字
+inline constexpr int kMarginLeft = 0;
+inline constexpr int kMarginRight = 0;
+inline constexpr int kMarginTop = 0;
 inline constexpr int kMarginBottom = 24;
 
 inline constexpr double kZoomPerNotch = 1.25;  // 滚轮滚一格缩放多少倍
@@ -48,6 +53,38 @@ inline double niceStep(double range, int targetTicks)
     else if (normalized < 7.0)
         nice = 5.0;
     return nice * magnitude;
+}
+
+// 纵轴刻度数字：画在绘图区里面的左边，挨着那条横网格线，底下垫一块半透明圆角底色，压在曲线上也看得清。
+// 最上、最下的刻度在绘图区边上，往里挪一点不出界。跟 avoid 撞上(名字、图例那些)就不画，返回空的；
+// 画了返回底色占的地方
+inline QRectF drawYLabel(QPainter &painter, const QRectF &plot, double y, const QString &text, const QRectF &avoid)
+{
+    const QFontMetricsF metrics(painter.font());
+    const double height = metrics.height() + 2;
+    QRectF box(plot.left() + 4, y - height / 2, metrics.horizontalAdvance(text) + 10, height);
+    if (box.top() < plot.top() + 2)
+        box.moveTop(plot.top() + 2);
+    if (box.bottom() > plot.bottom() - 2)
+        box.moveBottom(plot.bottom() - 2);
+    if (box.intersects(avoid))
+        return {};
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(box, 3, 3);
+    painter.setPen(axisText());
+    painter.drawText(box, Qt::AlignCenter, text);
+    return box;
+}
+
+// 横轴刻度数字：在 x 正下方居中；靠两头的往里挪，整个数字留在 [left, right] 里面(左右不留白了，不挪会被切掉一半)
+inline void drawXLabel(QPainter &painter, double x, double top, const QString &text, double left, double right)
+{
+    const QFontMetricsF metrics(painter.font());
+    const double width = metrics.horizontalAdvance(text);
+    const double start = std::clamp(x - width / 2, left, std::max(left, right - width));
+    painter.setPen(axisText());
+    painter.drawText(QRectF(start, top, width + 1, metrics.height()), Qt::AlignLeft | Qt::AlignTop, text);
 }
 
 } // namespace PlotStyle

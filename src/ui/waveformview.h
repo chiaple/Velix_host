@@ -89,6 +89,7 @@ private:
 
     bool m_infoVisible = true;
     int m_titleReserve = 0;
+    double m_yAxisRight = 48;  // 纵轴刻度数字那一条的右边：鼠标在它左边滚轮缩放纵轴(每次重画时更新)
 
     QElapsedTimer m_fpsClock;
     int m_paintsThisSecond = 0;

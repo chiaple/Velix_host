@@ -190,7 +190,8 @@ void WaveformView::wheelEvent(QWheelEvent *event)
     const double factor = std::pow(kZoomPerNotch, -delta / kNotch);
 
     const QPointF pos = event->position();
-    const bool onYAxis = pos.x() < plotRect().left();
+    // 纵轴刻度数字那一条(绘图区里面的左边)上滚：缩放纵轴
+    const bool onYAxis = pos.x() < m_yAxisRight;
     const bool modifier = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier);  // Mac 上 ⌘ 在 Qt 里叫 Control
     if (onYAxis || modifier)
         zoomY(factor, pos.y());
@@ -375,13 +376,13 @@ void WaveformView::paintEvent(QPaintEvent *)
     // 有效数字位数跟着刻度间隔走：放大很多倍时 1.0001 和 1.0002 也要能分清
     const double magnitude = qMax(std::abs(yLow), std::abs(yHigh));
     const int digits = qBound(3, int(std::ceil(std::log10(magnitude / yStep))) + 2, 12);
+    // 网格线先画；刻度数字等曲线画完再画(见第 5 步)，压在曲线上面才看得清
+    std::vector<std::pair<double, QString>> yLabels;
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
         painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
-        painter.setPen(axisText());
-        painter.drawText(QRectF(0, py - 8, kMarginLeft - 8, 16), Qt::AlignRight | Qt::AlignVCenter,
-                         QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
+        yLabels.emplace_back(py, QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
 
     const double xStep = niceStep(double(count), 6);
@@ -389,9 +390,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         const double px = mapX(x - firstFrameNumber);
         painter.setPen(QPen(grid(), 0));
         painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
-        painter.setPen(axisText());
-        painter.drawText(QRectF(px - 50, plot.bottom() + 4, 100, 16), Qt::AlignHCenter | Qt::AlignTop,
-                         QString::number(qint64(x)));
+        drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
     }
 
     // ---- 4. 画曲线：遇到 NaN 断开 ----
@@ -430,11 +429,21 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     painter.restore();
 
-    // ---- 5. 浮在绘图区里的提示：左上角(控件名字的右边)暂停、往回翻、纵轴手动；
-    //         右上角刷新率和点数(鼠标不在控件上时才画；鼠标移上来时那里换成 ✕) ----
-    // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
     const QFontMetrics metrics = painter.fontMetrics();
     const double tagHeight = metrics.height() + 4;
+    const double tagTop = plot.top() + 6;
+
+    // ---- 5. 纵轴刻度数字：在绘图区里面的左边。最上面一行留给名字、暂停这些提示和帧率，撞上的刻度不画 ----
+    const QRectF topRow(plot.left(), plot.top(), plot.width(), tagTop + tagHeight + 2 - plot.top());
+    m_yAxisRight = plot.left() + 48;  // 一个刻度都没画出来时，左边 48 像素也算刻度那一条
+    for (const auto &[py, text] : yLabels) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
+        const QRectF box = drawYLabel(painter, plot, py, text, topRow);
+        m_yAxisRight = std::max(m_yAxisRight, box.right());
+    }
+
+    // ---- 6. 浮在绘图区里的提示：左上角(控件名字的右边)暂停、往回翻、纵轴手动；
+    //         右上角刷新率和点数(鼠标不在控件上时才画；鼠标移上来时那里换成 ✕) ----
+    // 每条文字底下垫一块半透明圆角底色，压在曲线上也看得清
     auto drawOverlay = [&](const QRectF &box, const QString &text, const QColor &color) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(overlayBackground());
@@ -443,7 +452,6 @@ void WaveformView::paintEvent(QPaintEvent *)
         painter.drawText(box, Qt::AlignCenter, text);
     };
 
-    const double tagTop = plot.top() + 6;
     double x = plot.left() + 6 + m_titleReserve;
     auto drawTag = [&](const QString &text, const QColor &color) {
         const double width = metrics.horizontalAdvance(text) + 12;
