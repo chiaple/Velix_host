@@ -30,6 +30,8 @@ public:
 
     void close() override;
     bool isOpen() const override { return m_open; }
+    // TCP 在连，或者 TCP 连上了、还在等服务器回 CONNACK
+    bool isConnecting() const override;
     qint64 write(const QByteArray &data) override;
     QString description() const override;
 

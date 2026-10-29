@@ -11,6 +11,8 @@ TcpClientSource::TcpClientSource(QObject *parent)
         emit opened();
     });
     connect(m_socket, &QTcpSocket::readyRead, this, [this] { emit bytesReceived(m_socket->readAll()); });
+    // 套接字的状态(查地址、连接中、已连接、没连)一变就告诉界面：开始连、连上、失败、取消都会改状态
+    connect(m_socket, &QTcpSocket::stateChanged, this, &DataSource::connectingChanged);
     connect(m_socket, &QTcpSocket::disconnected, this, [this] {
         if (m_wasOpen) {
             m_wasOpen = false;

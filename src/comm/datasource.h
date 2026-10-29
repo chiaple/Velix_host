@@ -14,8 +14,11 @@ class DataSource : public QObject
 public:
     using QObject::QObject;  // 直接沿用 QObject 的构造函数
 
-    virtual void close() = 0;
+    virtual void close() = 0;  // 连着就断开；还在连就放弃
     virtual bool isOpen() const = 0;
+    // 正在连接：已经开始连了，还没连上(TCP、SSH、MQTT 这些要等对方回应的，要几秒)。
+    // 这时候也不能再连别的，不然两边都连上就乱了。串口、UDP 这种马上就打开的，默认一直是 false
+    virtual bool isConnecting() const { return false; }
     virtual qint64 write(const QByteArray &data) = 0;
 
     // 给人看的描述，比如 "cu.usbserial-110 @ 2000000"
@@ -34,6 +37,7 @@ public:
 signals:
     void opened();
     void closed();
+    void connectingChanged();  // 开始连接、连接结束(连上、失败、取消)时发，界面据此刷新按钮和状态
     void errorOccurred(const QString &message);
     // 不是错误、但值得在命令行里记一笔的事：TCP 服务器有客户端连上 / 断开、蓝牙找到了设备……
     void notice(const QString &message);

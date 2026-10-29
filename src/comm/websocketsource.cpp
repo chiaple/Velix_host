@@ -23,6 +23,7 @@ WebSocketSource::WebSocketSource(QObject *parent)
         emit bytesReceived(data);
     });
     connect(m_socket, &QWebSocket::binaryMessageReceived, this, &DataSource::bytesReceived);
+    connect(m_socket, &QWebSocket::stateChanged, this, &DataSource::connectingChanged);
     auto onError = [this](QAbstractSocket::SocketError) {
         emit errorOccurred(tr("WebSocket %1：%2").arg(m_url, m_socket->errorString()));
     };
@@ -52,6 +53,12 @@ void WebSocketSource::close()
 bool WebSocketSource::isOpen() const
 {
     return m_socket->state() == QAbstractSocket::ConnectedState;
+}
+
+bool WebSocketSource::isConnecting() const
+{
+    return m_socket->state() == QAbstractSocket::HostLookupState
+           || m_socket->state() == QAbstractSocket::ConnectingState;
 }
 
 qint64 WebSocketSource::write(const QByteArray &data)

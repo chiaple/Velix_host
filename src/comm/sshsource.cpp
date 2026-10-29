@@ -33,6 +33,7 @@ void SshSource::open(const Options &options)
     // 线程里发出的信号，连到界面线程的对象上：Qt 自动排队，等界面线程空下来再处理(跨线程安全)
     connect(m_thread, &QThread::started, m_worker, &SshWorker::run);
     connect(m_worker, &SshWorker::connected, this, [this] {
+        m_connecting = false;
         m_open = true;
         emit opened();
     });
@@ -41,13 +42,21 @@ void SshSource::open(const Options &options)
     connect(m_worker, &SshWorker::failed, this, &DataSource::errorOccurred);
     connect(m_worker, &SshWorker::finished, this, [this] {
         const bool wasOpen = m_open;
+        const bool wasConnecting = m_connecting;
         m_open = false;
+        m_connecting = false;
+        if (wasConnecting)
+            emit connectingChanged();  // 没连上就结束了(登录失败、取消)
         if (m_thread)
             m_thread->quit();
         if (wasOpen)
             emit closed();
     });
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    // 线程跑完就退出。直接连 worker → 线程，连接中取消时(见 close)断开的是 worker → 这个对象的信号，这条不受影响
+    connect(m_worker, &SshWorker::finished, m_thread, &QThread::quit);
+    m_connecting = true;
+    emit connectingChanged();
     m_thread->start();
 }
 
@@ -66,8 +75,22 @@ void SshSource::stopThread()
 
 void SshSource::close()
 {
-    if (m_worker)
-        m_worker->stop();  // SSH 线程下一轮循环看到就退出，然后发 finished → closed
+    if (!m_worker)
+        return;
+    m_worker->stop();  // SSH 线程下一轮循环(或者卡住的那一步做完)看到就退出，然后发 finished → closed
+    if (!m_connecting)
+        return;
+
+    // 还在连就点了取消：ssh_connect 等服务器回话时会卡住，最多要 10 秒才返回，不等它。
+    // 断开它发给这个对象的信号(之后它连上了也不理)，界面马上回到「没连」；
+    // 线程交给它自己收尾：跑完退出，再把自己删掉(m_thread、m_worker 清空，下次连接另开一个新线程，不用等它)
+    disconnect(m_worker, nullptr, this, nullptr);
+    m_thread->setParent(nullptr);  // 不再归这个对象管：这个对象先没了，也不会去删一个还在跑的线程
+    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    m_thread = nullptr;
+    m_worker = nullptr;
+    m_connecting = false;
+    emit connectingChanged();
 }
 
 qint64 SshSource::write(const QByteArray &data)
@@ -197,8 +220,13 @@ void SshWorker::run()
     ssh_options_set(session, SSH_OPTIONS_USER, user.constData());
     ssh_options_set(session, SSH_OPTIONS_TIMEOUT, &timeout);
 
+    // 连接中点了「取消」：ssh_connect 这种会卡住的调用中途停不下来，每一步做完都看一眼，被取消了就收尾，不再往下登录
+    auto cancelled = [this] { return m_stopping.loadRelaxed() != 0; };
+
     if (ssh_connect(session) != SSH_OK)
-        return fail(tr("连不上"));
+        return cancelled() ? cleanup() : fail(tr("连不上"));
+    if (cancelled())
+        return cleanup();
 
     // 核对服务器的身份(防止有人冒充)：跟系统 ssh 命令共用 ~/.ssh/known_hosts
     switch (ssh_session_is_known_server(session)) {
@@ -251,6 +279,8 @@ void SshWorker::run()
     }
     if (!authed && !m_options.password.isEmpty())
         authed = ssh_userauth_password(session, nullptr, m_options.password.toUtf8().constData()) == SSH_AUTH_SUCCESS;
+    if (cancelled())
+        return cleanup();
     if (!authed) {
         emit failed(tr("SSH：登录 %1@%2 失败(用户名、密码或私钥不对)").arg(m_options.user, m_options.host));
         return cleanup();
@@ -273,6 +303,8 @@ void SshWorker::run()
                                  : requestPty(channel, "dumb", 160, 48);
     if (ptyOk != SSH_OK || ssh_channel_request_shell(channel) != SSH_OK)
         return fail(tr("开不了 shell"));
+    if (cancelled())
+        return cleanup();
     emit connected();
 
     // 收发循环：每次最多等 50 ms 看有没有数据，顺便把要发的发出去

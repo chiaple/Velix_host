@@ -17,6 +17,7 @@ public:
 
     void close() override;
     bool isOpen() const override;
+    bool isConnecting() const override;
     qint64 write(const QByteArray &data) override;
     QString description() const override;
 

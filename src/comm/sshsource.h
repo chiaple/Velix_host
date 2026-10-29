@@ -36,6 +36,7 @@ public:
 
     void close() override;
     bool isOpen() const override { return m_open; }
+    bool isConnecting() const override { return m_connecting; }  // SSH 线程在连接、登录，还没开出 shell
     qint64 write(const QByteArray &data) override;
     QString description() const override;
     void setTerminal(bool enabled, int rows, int cols) override;
@@ -48,6 +49,7 @@ private:
     QPointer<SshWorker> m_worker;
     Options m_options;
     bool m_open = false;
+    bool m_connecting = false;
     // 终端：连接时决定向服务器要哪种终端(终端类型开 shell 时就定了，中途改不了)
     bool m_terminal = false;
     bool m_sessionTerminal = false;  // 这次连接实际用的是不是终端类型

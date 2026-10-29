@@ -115,6 +115,7 @@ private:
     void startFlowTransfer(const QString &file, bool ownOptions, const QJsonObject &options, FileStore::Match fileBy);
     void onTransferFinished(int result, const QString &message);
     DataSource *activeSource() const;  // 当前打开的数据源，都没开时返回 nullptr
+    DataSource *connectingSource() const;  // 正在连接(还没连上)的数据源，没有就返回 nullptr
 
     // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
     void restoreState();

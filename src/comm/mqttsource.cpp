@@ -31,6 +31,13 @@ MqttSource::MqttSource(QObject *parent)
         fail(tr("MQTT %1:%2：%3").arg(m_options.host).arg(m_options.port).arg(m_socket->errorString()));
     });
     connect(m_ping, &QTimer::timeout, this, [this] { m_socket->write(Mqtt::pingPacket()); });
+    // 连上(收到 CONNACK)时发 opened，界面也会刷新；这里管 TCP 那一层的开始、失败、取消
+    connect(m_socket, &QTcpSocket::stateChanged, this, &DataSource::connectingChanged);
+}
+
+bool MqttSource::isConnecting() const
+{
+    return !m_open && m_socket->state() != QAbstractSocket::UnconnectedState;
 }
 
 void MqttSource::open(const Options &options)

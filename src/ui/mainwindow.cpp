@@ -850,6 +850,8 @@ void MainWindow::connectDataFlow()
             m_console->appendInfo(message);
         });
         connect(source, &DataSource::notice, m_console, &ConsolePanel::appendInfo);
+        // 开始连接、连接失败、取消：按钮(连接 / 取消)、下拉框、状态栏跟着变
+        connect(source, &DataSource::connectingChanged, this, &MainWindow::updateConnectionState);
     }
 
     // 解码器 -> 数据中心 / 命令行
@@ -1013,11 +1015,27 @@ DataSource *MainWindow::activeSource() const
     return nullptr;
 }
 
+DataSource *MainWindow::connectingSource() const
+{
+    for (ConnectionPanel *panel : m_panels) {
+        if (panel->source()->isConnecting())
+            return panel->source();
+    }
+    return nullptr;
+}
+
 void MainWindow::toggleConnection()
 {
-    // 连着就断开(不管是哪种)；没连就按下拉框选的方式打开
+    // 连着就断开(不管是哪种)；正在连就取消；没连就按下拉框选的方式打开。
+    // 正在连的时候不能再开别的：不然两个都连上，数据混在一起，后连上的还会把通道名清掉
     if (DataSource *source = activeSource()) {
         source->close();
+        return;
+    }
+    if (DataSource *source = connectingSource()) {
+        source->close();
+        m_console->appendInfo(tr("已取消连接"));
+        updateConnectionState();
         return;
     }
     QString error;
@@ -1047,15 +1065,22 @@ void MainWindow::loadPanelSettings(const QJsonObject &panels, const QString &kin
 void MainWindow::updateConnectionState()
 {
     const DataSource *source = activeSource();
+    const DataSource *pending = source ? nullptr : connectingSource();
     const bool open = source != nullptr;
 
-    m_connectButton->setText(open ? tr("断开") : tr("连接"));
-    // 连着的时候不能换连接方式、不能改参数
-    m_connectionBox->setEnabled(!open);
+    // 正在连的时候按钮是「取消」：点了放弃这次连接
+    m_connectButton->setText(open ? tr("断开") : pending ? tr("取消") : tr("连接"));
+    // 连着、正在连的时候都不能换连接方式、不能改参数
+    m_connectionBox->setEnabled(!open && !pending);
     for (ConnectionPanel *panel : std::as_const(m_panels))
-        panel->setConnected(panel->source()->isOpen());
+        panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
 
-    m_stateLabel->setText(source ? tr("● 已连接 %1").arg(source->description()) : tr("● 未连接"));
+    if (source)
+        m_stateLabel->setText(tr("● 已连接 %1").arg(source->description()));
+    else if (pending)
+        m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
+    else
+        m_stateLabel->setText(tr("● 未连接"));
 
     // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
     m_connectButton->setProperty("connected", open);

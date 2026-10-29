@@ -14,10 +14,10 @@ public:
     explicit TcpClientSource(QObject *parent = nullptr);
 
     void open(const QString &host, quint16 port);
-    bool isConnecting() const;  // 正在连(还没连上)
 
     void close() override;
     bool isOpen() const override;
+    bool isConnecting() const override;
     qint64 write(const QByteArray &data) override;
     QString description() const override;
 
