@@ -17,6 +17,7 @@
 #include <QSpinBox>
 #include <QHBoxLayout>
 #include <QTimer>
+#include <QToolTip>
 
 #include <cmath>
 
@@ -117,6 +118,7 @@ SliderTile::SliderTile(const QString &title, QWidget *parent)
     enableSettings();
     setContent(content);
     titleSizeChanged(titleSize());  // 基类构造时调不到这个子类版本，这里补一次
+    refreshToolTip();
     applyRange();
 }
 
@@ -129,6 +131,19 @@ int SliderTile::positionOf(double value) const
 double SliderTile::valueAt(int position) const
 {
     return qMin(m_maximum, m_minimum + position * m_step);
+}
+
+QString SliderTile::noCommandHint()
+{
+    return tr("还没设置命令，拖滑条不会发送。右键「设置…」填上命令");
+}
+
+void SliderTile::refreshToolTip()
+{
+    // 鼠标停在滑条、数值框上时显示：会发什么命令
+    const QString tip = m_command.isEmpty() ? noCommandHint() : tr("发送：%1").arg(m_command);
+    m_slider->setToolTip(tip);
+    m_box->setToolTip(tip);
 }
 
 QString SliderTile::valueText() const
@@ -194,8 +209,8 @@ void SliderTile::scheduleSend()
 void SliderTile::sendValue(bool force)
 {
     if (m_command.isEmpty()) {
-        m_lastSent.clear();
-        openSettings();  // 还没设置命令，先去设置
+        // 还没设置命令：滑条照样能拖，只是不发。在滑条旁边浮出一行提示(不弹设置窗口：随手拖一下就弹窗太打扰)
+        QToolTip::showText(m_slider->mapToGlobal(QPoint(0, m_slider->height())), noCommandHint(), m_slider);
         return;
     }
     const QString text = valueText();
@@ -324,6 +339,7 @@ void SliderTile::openSettings()
     m_lineEnding = ending->currentData().toByteArray();
     m_sendWhileDragging = whileDragging->isChecked();
     m_lastSent.clear();  // 命令可能改了：下次值变了一定发
+    refreshToolTip();
     applyRange();
 }
 
@@ -360,5 +376,6 @@ void SliderTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_sendWhileDragging = settings.value("sendWhileDragging").toBool(false);
     m_value = settings.value("value").toDouble(m_minimum);
+    refreshToolTip();
     applyRange();
 }

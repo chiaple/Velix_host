@@ -43,6 +43,8 @@ private:
     void scheduleSend();           // 100 ms 后发(已经在等了就不重新计时)，连续变化时最多每 100 ms 发一条
     void sendValue(bool force = false);  // 把现在的值填进命令发出去；force：值没变也发
     QString valueText() const;     // 现在的值按小数位数写成文字，填进命令的就是它
+    void refreshToolTip();         // 鼠标停在滑条上显示会发什么命令(还没设置命令时显示怎么设置)
+    static QString noCommandHint();
 
     // 滑条只认整数：位置 0, 1, 2… 对应 最小值, 最小值 + 步长, 最小值 + 2 × 步长…
     int positionOf(double value) const;
