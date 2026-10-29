@@ -18,6 +18,7 @@ class TestNetwork : public QObject
 private slots:
     void tcpClientSendsAndReceives();
     void tcpClientReportsRefused();
+    void tcpClientReportsConnecting();
     void tcpServerTalksToClients();
     void udpRepliesToLastSender();
     void updateVersionsAndFormats();
@@ -68,6 +69,37 @@ void TestNetwork::tcpClientReportsRefused()
     QVERIFY(!source.isOpen());
     QVERIFY(!source.isConnecting());  // 可以重新点连接
     QCOMPARE(closed.count(), 0);       // 没连上过，不算"断开"
+}
+
+// 正在连接：发起连接后马上是「正在连」(界面靠它把按钮换成「取消」、不让再连别的)，连上后就不是了；
+// 中途 close 就是取消，回到都不是
+void TestNetwork::tcpClientReportsConnecting()
+{
+    QTcpServer device;
+    QVERIFY(device.listen(QHostAddress::LocalHost));
+
+    TcpClientSource source;
+    QVERIFY(!source.isConnecting());
+    QSignalSpy connecting(&source, &DataSource::connectingChanged);
+    QSignalSpy opened(&source, &DataSource::opened);
+    source.open(QStringLiteral("127.0.0.1"), device.serverPort());
+    QVERIFY(source.isConnecting());
+    QVERIFY(!source.isOpen());
+    QVERIFY(connecting.size() >= 1);
+    QVERIFY(opened.wait(3000));
+    QVERIFY(source.isOpen());
+    QVERIFY(!source.isConnecting());
+    source.close();
+    QTRY_VERIFY(!source.isOpen());
+
+    // 连接中途取消
+    source.open(QStringLiteral("127.0.0.1"), device.serverPort());
+    QVERIFY(source.isConnecting());
+    connecting.clear();
+    source.close();
+    QVERIFY(!source.isConnecting());
+    QVERIFY(!source.isOpen());
+    QVERIFY(connecting.size() >= 1);  // 取消也要通知界面，按钮才会从「取消」变回「连接」
 }
 
 void TestNetwork::tcpServerTalksToClients()
