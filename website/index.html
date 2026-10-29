@@ -424,7 +424,7 @@
             </svg>
           </div>
           <!-- 02 终端 -->
-          <div class="story-panel p-6 font-mono text-[13px] leading-6 text-gray-300" data-panel="1">
+          <div class="story-panel p-6 font-mono text-[13px] leading-6 text-gray-300" data-panel="1" data-anim="terminal">
             <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># ls</div>
             <div class="term-line"><span class="text-blue-400">firmware</span>  <span class="text-blue-400">logs</span>  config.ini  motor.bin</div>
             <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># cat /proc/loadavg</div>
@@ -434,14 +434,14 @@
             <div class="term-line"><span class="text-emerald-400">root@board</span>:<span class="text-blue-400">~</span># <span class="caret"></span></div>
           </div>
           <!-- 03 自动化 -->
-          <div class="story-panel p-6 flex flex-col justify-center gap-3" data-panel="2">
+          <div class="story-panel p-6 flex flex-col justify-center gap-3" data-panel="2" data-anim="flow">
             <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-blue-400 font-mono text-xs mr-2">等待</span>INV Flash CRC 后面 4 位</div>
             <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-purple-400 font-mono text-xs mr-2">判断</span>CRC != c722 → 升级</div>
             <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-cyan-400 font-mono text-xs mr-2">传输</span>标签 c722 的固件 · YMODEM</div>
             <div class="flow-node apple-glass rounded-2xl px-4 py-3 text-sm"><span class="text-emerald-400 font-mono text-xs mr-2">提示音</span>完成 · 放一遍</div>
           </div>
           <!-- 04 烧录 -->
-          <div class="story-panel p-8 flex flex-col justify-center" data-panel="3">
+          <div class="story-panel p-8 flex flex-col justify-center" data-panel="3" data-anim="transfer">
             <div class="flex items-center gap-4 mb-6">
               <div class="w-14 h-14 rounded-2xl bg-blue-500/15 border border-blue-400/25 flex items-center justify-center text-blue-300 font-mono text-xs">BIN</div>
               <div>
