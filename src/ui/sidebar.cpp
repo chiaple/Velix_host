@@ -30,7 +30,7 @@ SideBar::SideBar(ChannelPanel *channels, ConsolePanel *console, CommandPanel *co
     m_tabs->addTab(channels, tr("通道"));
     m_tabs->addTab(console, tr("命令行"));
     m_tabs->addTab(commands, tr("指令"));
-    m_tabs->addTab(flows, tr("流程"));
+    m_tabs->addTab(flows, tr("自动化"));
     m_tabs->addTab(files, tr("文件"));
 
     // 通道数写在标签上，跟原来面板标题里的"通道 7"一样

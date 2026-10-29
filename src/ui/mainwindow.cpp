@@ -994,7 +994,7 @@ void MainWindow::sendManual(const QByteArray &data, const QString &shown)
 }
 
 // 流程正在等设备回复时，手动插一条命令可能让设备回别的东西，流程就等不到了。
-// 设成「先提示」时弹窗确认；勾上"以后不再询问"就改成「直接发送」(在「流程」标签里能改回来)
+// 设成「先提示」时弹窗确认；勾上"以后不再询问"就改成「直接发送」(在「自动化」标签里能改回来)
 bool MainWindow::confirmManualSend(const QString &shown)
 {
     if (!m_runner->isRunning() || m_automation->manualSend() == Automation::AutomationStore::ManualSend::Allow)
@@ -1008,7 +1008,7 @@ bool MainWindow::confirmManualSend(const QString &shown)
     QPushButton *send = box.addButton(tr("发送"), QMessageBox::AcceptRole);
     box.addButton(tr("取消"), QMessageBox::RejectRole);
     box.setDefaultButton(send);
-    auto *dontAsk = new QCheckBox(tr("以后不再询问(在「流程」标签里能改回来)"), &box);
+    auto *dontAsk = new QCheckBox(tr("以后不再询问(在「自动化」标签里能改回来)"), &box);
     box.setCheckBox(dontAsk);  // QMessageBox 自带一个放勾选框的位置
     box.exec();
 
