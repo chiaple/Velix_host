@@ -213,6 +213,8 @@ qt_add_executable(appVelixHost
     src/ui/buttontile.cpp
     src/ui/switchtile.h
     src/ui/switchtile.cpp
+    src/ui/slidertile.h
+    src/ui/slidertile.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
     src/ui/valuetile.h

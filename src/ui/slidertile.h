@@ -1,0 +1,66 @@
+#pragma once
+
+#include "ui/tile.h"
+
+class QDoubleSpinBox;
+class QHBoxLayout;
+class QSlider;
+class QTimer;
+
+// 滑条控件：一根滑条配一个数值框，拖滑条或者在框里输入数，把值填进命令发给设备，
+// 比如命令写 "SPEED ${value}"，拖到 1500 就发 "SPEED 1500"。
+// 最小值、最大值、步长、小数位数、命令、行尾在右键「设置…」里改。
+//
+// 什么时候发：默认拖动时不发、松手才发一次，免得一路发几百条把设备串口塞满；
+// 设置里勾「拖动时也发送」的话边拖边发，但最多每 100 ms 一条。
+// 键盘方向键、滚轮(先点一下滑条才能用，免得鼠标路过误碰)、数值框里回车改的值，最多每 100 ms 发一条
+class SliderTile : public Tile
+{
+    Q_OBJECT
+
+public:
+    explicit SliderTile(const QString &title, QWidget *parent = nullptr);
+
+    QString typeName() const override { return QStringLiteral("slider"); }
+    QSize defaultGridSize() const override { return {80, 16}; }
+    QSize minimumGridSize() const override { return {40, 12}; }
+
+protected:
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
+    void openSettings() override;
+    void fillContextMenu(QMenu *menu) override;
+    // 名字放在左边、竖直居中，跟滑条排成一行(放左上角会压住滑条的左端)；滑条从名字右边开始
+    QPoint titlePosition(const QSize &titleSize) const override;
+    void titleSizeChanged(const QSize &titleSize) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 没点过的滑条不吃滚轮
+
+private:
+    void applyRange();             // 按最小值、最大值、步长、小数位数设置滑条和数值框
+    void setValue(double value);   // 滑条和数值框一起改，不触发发送
+    void sliderMoved(int position);
+    void valueEdited(double value);
+    void scheduleSend();           // 100 ms 后发(已经在等了就不重新计时)，连续变化时最多每 100 ms 发一条
+    void sendValue(bool force = false);  // 把现在的值填进命令发出去；force：值没变也发
+    QString valueText() const;     // 现在的值按小数位数写成文字，填进命令的就是它
+
+    // 滑条只认整数：位置 0, 1, 2… 对应 最小值, 最小值 + 步长, 最小值 + 2 × 步长…
+    int positionOf(double value) const;
+    double valueAt(int position) const;
+
+    QHBoxLayout *m_row;
+    QSlider *m_slider;
+    QDoubleSpinBox *m_box;
+    QTimer *m_sendTimer;  // 攒一下再发：100 ms 内的多次变化只发最后一个值
+
+    double m_minimum = 0;
+    double m_maximum = 100;
+    double m_step = 1;
+    int m_decimals = 0;
+    QString m_command;
+    QByteArray m_lineEnding = "\r\n";
+    bool m_sendWhileDragging = false;
+
+    double m_value = 0;
+    QString m_lastSent;  // 上次发出去的值(按小数位数写成的文字)，没变就不重复发；空 = 还没发过
+};

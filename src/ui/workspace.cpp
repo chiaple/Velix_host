@@ -24,6 +24,7 @@
 #include "ui/buttontile.h"
 #include "ui/consoletile.h"
 #include "ui/gaugetile.h"
+#include "ui/slidertile.h"
 #include "ui/switchtile.h"
 #include "ui/tilecanvas.h"
 #include "ui/timelinebar.h"
@@ -44,6 +45,7 @@ const TileKind kTileKinds[] = {
     {"waveform", QT_TR_NOOP("波形")},
     {"button", QT_TR_NOOP("按钮")},
     {"switch", QT_TR_NOOP("开关")},
+    {"slider", QT_TR_NOOP("滑条")},
     {"value", QT_TR_NOOP("数值显示")},
     {"gauge", QT_TR_NOOP("仪表")},
     {"console", QT_TR_NOOP("命令行")},
@@ -334,6 +336,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ButtonTile(tr("按钮 %1").arg(number));
     else if (type == QLatin1String("switch"))
         tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
+    else if (type == QLatin1String("slider"))
+        tile = new SliderTile(tr("滑条 %1").arg(number));
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))

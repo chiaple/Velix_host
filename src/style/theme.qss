@@ -222,6 +222,31 @@ QLabel[role="switchText"] {
     font-weight: 600;
 }
 
+/* 滑条控件：细槽，左边已经划过的一段是强调色，圆形把手。只管工作台控件里的，对话框里的滑条照旧 */
+QFrame[role="tile"] QSlider::groove:horizontal {
+    height: 4px;
+    background: @border;
+    border-radius: 2px;
+}
+
+QFrame[role="tile"] QSlider::sub-page:horizontal {
+    background: @accent;
+    border-radius: 2px;
+}
+
+QFrame[role="tile"] QSlider::handle:horizontal {
+    width: 14px;
+    height: 14px;
+    margin: -6px 0;  /* 把手比槽高：上下各伸出去 6 像素 */
+    border-radius: 8px;
+    background: @text;
+    border: 1px solid @strongBorder;
+}
+
+QFrame[role="tile"] QSlider::handle:horizontal:hover {
+    border-color: @accent;
+}
+
 /* 按下状态的开关按钮(测试数据、暂停) */
 QPushButton:checked {
     background: @accentSoft;
