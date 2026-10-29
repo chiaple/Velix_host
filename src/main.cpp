@@ -12,6 +12,8 @@ int main(int argc, char *argv[])
     // 组织名和程序名决定设置和布局文件存在哪里
     QApplication::setOrganizationName(QStringLiteral("Velix"));
     QApplication::setApplicationName(QStringLiteral("VelixHost"));
+    // 版本号由 CMake 传进来(VELIX_VERSION)，「检查更新」拿它跟最新版本比，「配置」菜单里也显示
+    QApplication::setApplicationVersion(QStringLiteral(VELIX_VERSION));
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 

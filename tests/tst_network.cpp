@@ -9,6 +9,7 @@
 #include "comm/tcpclientsource.h"
 #include "comm/tcpserversource.h"
 #include "comm/udpsource.h"
+#include "comm/updatechecker.h"
 
 class TestNetwork : public QObject
 {
@@ -19,6 +20,8 @@ private slots:
     void tcpClientReportsRefused();
     void tcpServerTalksToClients();
     void udpRepliesToLastSender();
+    void updateVersionsAndFormats();
+    void updateCheckFallsBack();
 };
 
 void TestNetwork::tcpClientSendsAndReceives()
@@ -120,6 +123,63 @@ void TestNetwork::udpRepliesToLastSender()
     QCOMPARE(device.receiveDatagram().data(), QByteArray("ok"));
 
     QVERIFY(!source.open(0, QStringLiteral("not-an-ip"), 1));  // 对方地址写错
+}
+
+// 检查更新：比版本号、两种格式
+void TestNetwork::updateVersionsAndFormats()
+{
+    QVERIFY(UpdateChecker::compareVersions("v0.10.0", "0.9.3") > 0);  // 按数字比，不是按字符串
+    QCOMPARE(UpdateChecker::compareVersions("v0.2", "0.2.0"), 0);      // 缺的段算 0
+    QVERIFY(UpdateChecker::compareVersions("v0.2.0", "v0.2.1") < 0);
+
+    ReleaseInfo release;
+    // JSON 先放进变量：写在 QVERIFY 括号里的话，moc 看不懂 R"(...)" 这种字符串
+    const QByteArray latestJson = R"({"version": "v0.3.0", "date": "2026-11-02T08:00:00+00:00", "notes": "## 新功能"})";
+    const QByteArray gitHubJson = R"({"tag_name": "v0.3.1", "body": "修复", "html_url": "https://x/r"})";
+    QVERIFY(UpdateChecker::parseLatestJson(latestJson, &release));
+    QCOMPARE(release.version, QString("v0.3.0"));
+    QCOMPARE(release.date, QString("2026-11-02"));
+    QCOMPARE(release.notes, QString("## 新功能"));
+    QVERIFY(UpdateChecker::parseGitHubJson(gitHubJson, &release));
+    QCOMPARE(release.version, QString("v0.3.1"));
+    QCOMPARE(release.page, QUrl("https://x/r"));
+    QVERIFY(!UpdateChecker::parseLatestJson("<html>出错页面</html>", &release));
+}
+
+// 第一个地方连不上，换第二个(GitHub 格式)查到新版本；再查一次，当前已经是最新
+void TestNetwork::updateCheckFallsBack()
+{
+    // 假的更新服务器：不管问什么都回 GitHub 格式的 v0.3.0
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        QTcpSocket *socket = server.nextPendingConnection();
+        connect(socket, &QTcpSocket::readyRead, socket, [socket] {
+            const QByteArray body = R"({"tag_name": "v0.3.0", "body": "更新说明"})";
+            socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                          + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+            socket->disconnectFromHost();
+        });
+    });
+    // 第一个地址：本机一个没人监听的端口(马上被拒绝)
+    QTcpServer closed;
+    QVERIFY(closed.listen(QHostAddress::LocalHost));
+    const quint16 deadPort = closed.serverPort();
+    closed.close();
+
+    UpdateChecker checker;
+    checker.setSources({QUrl(QStringLiteral("http://127.0.0.1:%1/latest.json").arg(deadPort)),
+                        QUrl(QStringLiteral("http://127.0.0.1:%1/release").arg(server.serverPort()))});
+    QSignalSpy found(&checker, &UpdateChecker::newVersion);
+    QSignalSpy latest(&checker, &UpdateChecker::upToDate);
+    QSignalSpy failed(&checker, &UpdateChecker::failed);
+    checker.check("0.2.0");
+    QTRY_COMPARE_WITH_TIMEOUT(found.size(), 1, 15000);  // Windows 上连接被拒绝要 2 秒多才报错
+    QCOMPARE(found.at(0).at(0).value<ReleaseInfo>().version, QString("v0.3.0"));
+
+    checker.check("0.3.0");
+    QTRY_COMPARE_WITH_TIMEOUT(latest.size(), 1, 15000);
+    QCOMPARE(failed.size(), 0);
 }
 
 QTEST_GUILESS_MAIN(TestNetwork)

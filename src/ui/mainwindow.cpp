@@ -1,6 +1,11 @@
 #include "ui/mainwindow.h"
 
 #include <QApplication>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QTextBrowser>
+#include <QVBoxLayout>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -34,6 +39,7 @@
 #include "automation/profilestore.h"
 #include "automation/flowrunner.h"
 #include "automation/rule.h"
+#include "comm/updatechecker.h"
 #include "comm/filetransfer.h"
 #include "comm/datasource.h"
 #include "comm/recording.h"
@@ -133,6 +139,18 @@ MainWindow::MainWindow(QWidget *parent)
     updateGlass();  // 启动时按保存的设置显示 / 藏起毛玻璃
 
     restoreState();
+
+    // 检查更新：启动后等几秒再悄悄查(不跟启动抢网络和时间)，有新版本状态栏右边会出现提示
+    m_updates = new UpdateChecker(this);
+    connect(m_updates, &UpdateChecker::newVersion, this, [this](const ReleaseInfo &release) {
+        m_updateButton->setText(tr("有新版本 %1").arg(release.version));
+        m_updateButton->setToolTip(tr("点一下看更新说明，去下载"));
+        m_updateButton->disconnect();  // 去掉上一次查到时连的(再查一次可能是更新的版本)
+        connect(m_updateButton, &QToolButton::clicked, this, [this, release] { showUpdate(release); });
+        m_updateButton->show();
+    });
+    if (QSettings().value(QStringLiteral("checkUpdates"), true).toBool())
+        QTimer::singleShot(5000, this, [this] { checkForUpdates(true); });
     updateConnectionState();
 
     // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
@@ -245,6 +263,62 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
         result.insert(ConfigBundle::key(part), value);
     }
     return result;
+}
+
+void MainWindow::checkForUpdates(bool quiet)
+{
+    if (quiet) {
+        m_updates->check(QCoreApplication::applicationVersion());
+        return;
+    }
+    // 从菜单点的：查完不管结果都说一声。这三个连接只用这一次：都挂在 context 这个临时对象上，
+    // 哪个结果先来都把 context 删掉，三个连接就一起断了(connect 的第三个参数：这个对象没了，连接自动断开)
+    auto *context = new QObject(this);
+    auto done = [context] { context->deleteLater(); };
+    connect(m_updates, &UpdateChecker::newVersion, context, [this, done](const ReleaseInfo &release) {
+        done();
+        showUpdate(release);
+    });
+    connect(m_updates, &UpdateChecker::upToDate, context, [this, done](const QString &latest) {
+        done();
+        QMessageBox::information(this, tr("检查更新"),
+                                 tr("已经是最新版本(v%1，最新发布的是 %2)").arg(QCoreApplication::applicationVersion(), latest));
+    });
+    connect(m_updates, &UpdateChecker::failed, context, [this, done](const QString &error) {
+        done();
+        QMessageBox::warning(this, tr("检查更新"), tr("没查到最新版本：%1\n可以直接打开 https://velixhost.chiaple.xyz 看").arg(error));
+    });
+    m_updates->check(QCoreApplication::applicationVersion());
+}
+
+// 有新版本：显示版本号和更新说明，「去下载」打开下载页面(不在程序里下载、替换，自己下载解压覆盖)
+void MainWindow::showUpdate(const ReleaseInfo &release)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("有新版本"));
+    auto *title = new QLabel(tr("<b>%1</b>  %2<br>现在用的是 v%3")
+                                 .arg(release.version, release.date, QCoreApplication::applicationVersion()),
+                             &dialog);
+    // QTextBrowser：只读的富文本框，setMarkdown 直接把 Markdown 显示成标题、列表、粗体
+    auto *notes = new QTextBrowser(&dialog);
+    notes->setOpenExternalLinks(true);
+    if (release.notes.isEmpty())
+        notes->setPlainText(tr("这个版本没有写更新说明，下载页面上可能有"));
+    else
+        notes->setMarkdown(release.notes);
+    auto *buttons = new QDialogButtonBox(&dialog);
+    QPushButton *download = buttons->addButton(tr("去下载"), QDialogButtonBox::AcceptRole);
+    download->setProperty("role", "primary");
+    buttons->addButton(tr("以后再说"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(title);
+    layout->addWidget(notes, 1);
+    layout->addWidget(buttons);
+    dialog.resize(560, 480);
+    if (dialog.exec() == QDialog::Accepted)
+        QDesktopServices::openUrl(release.page);  // 用系统默认浏览器打开
 }
 
 void MainWindow::exportConfig()
@@ -439,6 +513,15 @@ void MainWindow::setupToolBar()
     auto *configMenu = new QMenu(config);
     configMenu->addAction(tr("导出配置…"), this, &MainWindow::exportConfig);
     configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
+    configMenu->addSeparator();
+    configMenu->addAction(tr("检查更新…"), this, [this] { checkForUpdates(false); });
+    // 可以勾选的菜单项：存进设置，下次启动还记得
+    auto *autoCheck = configMenu->addAction(tr("启动时自动检查更新"));
+    autoCheck->setCheckable(true);
+    autoCheck->setChecked(QSettings().value(QStringLiteral("checkUpdates"), true).toBool());
+    connect(autoCheck, &QAction::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("checkUpdates"), on); });
+    configMenu->addSeparator();
+    configMenu->addAction(tr("当前版本 v%1").arg(QCoreApplication::applicationVersion()))->setEnabled(false);
     config->setMenu(configMenu);
 
     bar->addWidget(spacer);
@@ -636,6 +719,13 @@ void MainWindow::setupStatusBar()
     m_replyButton->setToolTip(tr("点一下打开命令行"));
     m_replyButton->hide();
     statusBar()->addWidget(m_replyButton);
+
+    // 有新版本时显示，点了看更新说明(查更新在 checkForUpdates)
+    m_updateButton = new QToolButton(this);
+    m_updateButton->setObjectName(QStringLiteral("updateNotice"));
+    m_updateButton->setCursor(Qt::PointingHandCursor);
+    m_updateButton->hide();
+    statusBar()->addPermanentWidget(m_updateButton);
 
     // 传文件时的进度：「固件 · YMODEM  ▓▓▓▓░░  21.6 / 48.0 KB  取消」，靠右放，不会被临时消息盖住
     m_transferBar = new QWidget(this);

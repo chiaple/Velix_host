@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(VelixHost VERSION 0.2 LANGUAGES C CXX)  # C：third_party/libvterm 是 C 写的
+project(VelixHost VERSION 0.2.0 LANGUAGES C CXX)  # C：third_party/libvterm 是 C 写的
 # macOS 上还有一个 Objective-C++ 文件(src/ui/macwindow.mm，调系统原生的窗口接口)
 if(APPLE)
     enable_language(OBJCXX)
@@ -112,6 +112,8 @@ qt_add_library(velixcore STATIC
     src/comm/textlineparser.h
     src/comm/textlineparser.cpp
     src/comm/streamdecoder.h
+    src/comm/updatechecker.h
+    src/comm/updatechecker.cpp
     src/comm/streamdecoder.cpp
     src/comm/filetransfer.h
     src/comm/filetransfer.cpp
@@ -365,6 +367,15 @@ endif()
 if(TARGET ssh)
     target_sources(appVelixHost PRIVATE src/ui/connection/sshpanel.h src/ui/connection/sshpanel.cpp)
 endif()
+# 程序的版本号(「检查更新」拿它跟最新版本比)。打包发布时用标签的版本(-DVELIX_RELEASE_VERSION=0.3.0)，
+# 平时用上面 project() 里写的
+if(VELIX_RELEASE_VERSION)
+    set(VELIX_VERSION ${VELIX_RELEASE_VERSION})
+else()
+    set(VELIX_VERSION ${PROJECT_VERSION})
+endif()
+target_compile_definitions(appVelixHost PRIVATE VELIX_VERSION="${VELIX_VERSION}")
+
 if(TARGET Qt6::Multimedia)
     target_link_libraries(appVelixHost PRIVATE Qt6::Multimedia)
     target_compile_definitions(appVelixHost PRIVATE VELIX_HAS_MULTIMEDIA)

@@ -90,6 +90,14 @@ QLabel#connectionState[connected="true"] {
     color: @success;
 }
 
+/* 状态栏右边的「有新版本 v0.3.0」：蓝色字，点了看更新说明 */
+QToolButton#updateNotice {
+    color: @accent;
+    font-weight: bold;
+    border: none;
+    padding: 2px 8px;
+}
+
 /* 连上设备：整条状态栏变成绿底白字(像 VS Code)。比强调绿深一点，白字看得清 */
 QStatusBar[connected="true"] {
     background: @connectedBg;

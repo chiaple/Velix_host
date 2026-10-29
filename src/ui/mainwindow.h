@@ -48,6 +48,9 @@ class RuleEngine;
 //   文字 --> FlowRunner(正在等回复的流程)、RuleEngine(满足条件就启动流程)；流程发的命令也走数据源
 //   传文件时：数据源收到的字节改交给 FileTransfer(要看 ACK / NAK 这些单字节)，传完再交回解码器
 // 各种连接方式同一时间只开一个，后面的流程完全一样，不区分字节是从哪来的
+class UpdateChecker;
+struct ReleaseInfo;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT  // 用到信号与槽的类都要加这个宏
@@ -85,6 +88,9 @@ private:
     void loadPanelSettings(const QJsonObject &panels, const QString &kind);
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
+    // 检查更新：quiet 为 true 是启动时悄悄查(没新版本、查不到都不打扰)，false 是从菜单点的(结果都弹窗说)
+    void checkForUpdates(bool quiet);
+    void showUpdate(const ReleaseInfo &release);
     void importConfig();
     QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
@@ -166,6 +172,8 @@ private:
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
+    UpdateChecker *m_updates = nullptr;
+    QToolButton *m_updateButton = nullptr;  // 状态栏右边「有新版本」，查到新版本才显示
     QToolBar *m_toolBar = nullptr;
     QAction *m_titleBarInset = nullptr;  // macOS 工具栏最左边给红黄绿按钮让位的空白，其他系统没有
 

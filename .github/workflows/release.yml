@@ -71,7 +71,7 @@ jobs:
       - name: 编译 (macOS)
         if: runner.os == 'macOS'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELIX_RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.version.outputs.version || '' }}
           cmake --build build
 
       - name: 单元测试 (macOS)
@@ -117,7 +117,7 @@ jobs:
       - name: 编译 (Windows)
         if: runner.os == 'Windows'
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DVELIX_RELEASE_VERSION=${{ startsWith(github.ref, 'refs/tags/v') && steps.version.outputs.version || '' }} -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           cmake --build build
 
       - name: 单元测试 (Windows)
@@ -236,6 +236,11 @@ jobs:
         if: env.CONFIGURED != 'true'
         run: echo "::notice::没有设置 ${{ matrix.prefix }}_HOST / ${{ matrix.prefix }}_USER / ${{ matrix.prefix }}_SSH_KEY，跳过${{ matrix.name }}服务器"
 
+      # 更新说明 docs/releases/<标签>.md 写进 latest.json，程序「检查更新」时直接显示
+      - name: 取代码(读更新说明)
+        if: env.CONFIGURED == 'true'
+        uses: actions/checkout@v4
+
       - name: 取两边的安装包
         if: env.CONFIGURED == 'true'
         uses: actions/download-artifact@v4
@@ -252,12 +257,16 @@ jobs:
           import json, os, datetime
           tag = os.environ['GITHUB_REF_NAME']
           files = [{'name': n, 'size': os.path.getsize(os.path.join('dist', n))} for n in sorted(os.listdir('dist'))]
+          notes_path = os.path.join('docs', 'releases', tag + '.md')
+          notes = open(notes_path, encoding='utf-8').read() if os.path.exists(notes_path) else ''
+
           latest = {
               'version': tag,
               'date': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
               'path': tag + '/',          # 安装包在 download/ 下的哪个目录
               'files': files,
               'github': os.environ['GITHUB_PAGE'],  # 公开仓库里这个版本的页面，没发过去就是空的
+              'notes': notes,             # 更新说明(Markdown)，程序「检查更新」时显示
           }
           with open('latest.json', 'w', encoding='utf-8') as f:
               json.dump(latest, f, ensure_ascii=False, indent=2)
