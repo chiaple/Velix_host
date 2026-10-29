@@ -86,7 +86,7 @@ SliderTile::SliderTile(const QString &title, QWidget *parent)
 {
     // keyboardTracking 关掉：在框里打 "1500" 的过程中不会先后收到 1、15、150，回车或者离开输入框才算改完
     m_box->setKeyboardTracking(false);
-    m_box->setMinimumWidth(90);
+    m_box->setMinimumWidth(72);
     m_box->setAlignment(Qt::AlignRight);
 
     m_sendTimer->setSingleShot(true);  // 只响一次，不是每 100 ms 一直响
@@ -108,7 +108,7 @@ SliderTile::SliderTile(const QString &title, QWidget *parent)
         widget->installEventFilter(this);
     }
 
-    // 左边留出名字的位置(见 titleSizeChanged)，滑条占满中间，数值框在右边，竖直方向居中
+    // 上面留出名字的位置(见 titleSizeChanged)，下面一行：滑条占满左边，数值框在右边
     auto *content = new QWidget(this);
     m_row = new QHBoxLayout(content);
     m_row->setSpacing(12);
@@ -221,15 +221,16 @@ void SliderTile::sendValue(bool force)
     emit commandRequested(command.replace(kPlaceholder, text).toUtf8() + m_lineEnding);
 }
 
-QPoint SliderTile::titlePosition(const QSize &titleSize) const
+QPoint SliderTile::titlePosition(const QSize &) const
 {
-    return {12, (height() - titleSize.height()) / 2};
+    return {12, 8};
 }
 
 void SliderTile::titleSizeChanged(const QSize &titleSize)
 {
+    // 内容区从控件的 (8, 8) 开始，名字从 y = 8 开始，所以上边留出名字的高度再空 2 像素
     if (m_row)  // 基类构造时就会调一次，那时还没建好
-        m_row->setContentsMargins(12 + titleSize.width() + 6, 0, 12, 0);
+        m_row->setContentsMargins(4, titleSize.height() + 2, 4, 0);
 }
 
 bool SliderTile::eventFilter(QObject *watched, QEvent *event)

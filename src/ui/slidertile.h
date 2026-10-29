@@ -23,14 +23,15 @@ public:
 
     QString typeName() const override { return QStringLiteral("slider"); }
     QSize defaultGridSize() const override { return {80, 16}; }
-    QSize minimumGridSize() const override { return {40, 12}; }
+    QSize minimumGridSize() const override { return {50, 16}; }  // 名字一行 + 滑条一行；再窄滑条就被数值框挤没了
 
 protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     void fillContextMenu(QMenu *menu) override;
-    // 名字放在左边、竖直居中，跟滑条排成一行(放左上角会压住滑条的左端)；滑条从名字右边开始
+    // 名字放在左上角，滑条和数值框排在名字下面、占满整个宽度。
+    // 名字一直显示，用的是上面本来空着的地方，不占滑条的宽度
     QPoint titlePosition(const QSize &titleSize) const override;
     void titleSizeChanged(const QSize &titleSize) override;
     bool eventFilter(QObject *watched, QEvent *event) override;  // 没点过的滑条不吃滚轮
