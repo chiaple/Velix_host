@@ -18,6 +18,7 @@ ButtonTile::ButtonTile(const QString &title, QWidget *parent)
     m_button->setObjectName(QStringLiteral("commandButton"));
     m_button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);  // 撑满整个控件
     connect(m_button, &QPushButton::clicked, this, &ButtonTile::press);
+    setDragHandle(m_button);  // 按住按钮移动就是拖控件(见 Tile::setDragHandle)
 
     enableSettings();
     setContent(m_button);
@@ -36,8 +37,8 @@ void ButtonTile::press()
 void ButtonTile::refreshButton()
 {
     m_button->setText(m_label);
-    m_button->setToolTip(m_command.isEmpty() ? tr("还没设置命令，点一下去设置")
-                                             : tr("发送：%1").arg(m_command));
+    m_button->setToolTip(m_command.isEmpty() ? tr("还没设置命令，点一下去设置。按住拖动可以移动")
+                                             : tr("发送：%1\n按住拖动可以移动").arg(m_command));
 }
 
 // 设置对话框：现做现用，exec() 会等用户点了确定或取消才返回

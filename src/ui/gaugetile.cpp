@@ -167,6 +167,7 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
     , m_store(store)
     , m_view(new GaugeView(this))
 {
+    m_view->setCursor(Qt::OpenHandCursor);  // 提示：按住可以拖
     enableSettings();
     setContent(m_view);
 

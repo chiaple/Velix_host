@@ -1,11 +1,14 @@
 #include "ui/tile.h"
 
+#include <QAbstractButton>
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QEnterEvent>
 #include <QEvent>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -114,13 +117,20 @@ void Tile::setTitleSuppressed(bool suppressed)
     if (m_titleSuppressed == suppressed)
         return;
     m_titleSuppressed = suppressed;
-    m_title->setVisible((m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed);
+    m_title->setVisible(titleVisible());
+}
+
+bool Tile::titleVisible() const
+{
+    return showsTitle() && (m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed;
 }
 
 // 能按住拖动的地方：名字标签，或者控件四周 8 像素的边(内容外面那一圈)。
 // 名字藏起来、或者不好按的时候，抓边也能拖
 bool Tile::isInHeader(const QPoint &pos) const
 {
+    if (isDragAnywhere() && rect().contains(pos))
+        return true;
     if (m_title->isVisible() && m_title->geometry().contains(pos))
         return true;
     const QMargins margins = m_layout->contentsMargins();
@@ -136,7 +146,7 @@ void Tile::placeOverlays()
 {
     // 名字常不常驻是子类的虚函数决定的。构造函数里调虚函数只会调到基类版本，
     // 所以显示 / 隐藏放在这里：子类构造时调 setContent 会走到这，那时已经是子类的版本了
-    m_title->setVisible((m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed);
+    m_title->setVisible(titleVisible());
     m_title->adjustSize();  // 标签不在布局里，没人帮它算大小，要自己按文字(和 qss 里的内边距)调一下
     m_title->move(titlePosition(m_title->size()));
     m_close->adjustSize();
@@ -237,11 +247,59 @@ void Tile::rename()
         setTitle(name.trimmed());
 }
 
+void Tile::setDragHandle(QWidget *handle)
+{
+    m_dragHandle = handle;
+    handle->installEventFilter(this);  // 它收到的鼠标事件先到 eventFilter 看一眼
+}
+
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_title && event->type() == QEvent::MouseButtonDblClick) {
         titleDoubleClicked();  // 虚函数：默认改名
         return true;
+    }
+
+    // 拖动把手(按钮)：按下照常交给它(按钮显示按下的样子)；移动超过几个像素才算拖，
+    // 开始拖时取消按钮的按下状态，之后的移动、松手都由这里交给页面，按钮收不到，也就不会发命令
+    if (watched == m_dragHandle) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            if (mouse->button() == Qt::LeftButton) {
+                m_handlePressed = true;
+                m_handlePress = mouse->globalPosition().toPoint();
+            }
+            break;
+        case QEvent::MouseMove: {
+            if (!m_handlePressed)
+                break;
+            const QPoint global = mouse->globalPosition().toPoint();
+            if (!m_handleDragging) {
+                // startDragDistance：系统规定的"移动多少像素才算拖"，一般是 10 像素左右，手抖不会误判
+                if ((global - m_handlePress).manhattanLength() < QApplication::startDragDistance())
+                    break;
+                m_handleDragging = true;
+                if (auto *button = qobject_cast<QAbstractButton *>(m_dragHandle))
+                    button->setDown(false);  // 按钮弹起来：这次不算点击
+                emit handleDragStarted(this, m_handlePress);
+            }
+            emit handleDragMoved(global);
+            return true;
+        }
+        case QEvent::MouseButtonRelease:
+            if (mouse->button() != Qt::LeftButton)
+                break;
+            m_handlePressed = false;
+            if (m_handleDragging) {
+                m_handleDragging = false;
+                emit handleDragFinished();
+                return true;  // 拖过了：松手不交给按钮，不发命令
+            }
+            break;
+        default:
+            break;
+        }
     }
     return QFrame::eventFilter(watched, event);
 }

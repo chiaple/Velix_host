@@ -36,7 +36,8 @@ public:
     QRect gridRect() const { return m_gridRect; }
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
 
-    // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"
+    // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
+    // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
     bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
 
@@ -48,6 +49,10 @@ signals:
     void closeRequested(Tile *tile);
     void minimumGridSizeChanged();                  // 最小尺寸变了(比如波形打开了频谱)，页面会试着把控件拉大
     void commandRequested(const QByteArray &data);  // 按钮这类控件要发命令给设备
+    // 按住拖动把手(见 setDragHandle)移动了：页面照着拖。globalStart 是按下时鼠标的位置(屏幕坐标)
+    void handleDragStarted(Tile *tile, const QPoint &globalStart);
+    void handleDragMoved(const QPoint &globalPos);
+    void handleDragFinished();
 
 protected:
     // protected：只有子类能调用，外面用不到
@@ -64,6 +69,14 @@ protected:
     // 双击名字标签：默认改名，子类可以换成别的(波形图：弹出选通道的菜单)
     virtual void titleDoubleClicked();
     void setTitleToolTip(const QString &tip);
+
+    // false：完全不显示名字标签(鼠标移上来也不显示)。按钮上写着字、仪表数字下面写着通道名，名字就多余了
+    virtual bool showsTitle() const { return true; }
+    // true：按住控件哪里都能拖(仪表：表盘本身不响应点击)
+    virtual bool isDragAnywhere() const { return false; }
+    // 拖动把手：本身要响应点击的子控件(按钮)，按下后移动超过几个像素才算拖动，
+    // 拖了就不算点击(松手不发命令)；按下不动直接松开，照常是一次点击
+    void setDragHandle(QWidget *handle);
 
     // 名字标签放在哪：返回标签左上角在控件里的坐标。默认是内容的左上角，子类可以换个不挡东西的地方
     virtual QPoint titlePosition(const QSize &titleSize) const;
@@ -103,4 +116,10 @@ private:
     bool m_hasSettings = false;
     bool m_hovered = false;
     bool m_titleSuppressed = false;
+    // 拖动把手(setDragHandle)：按下的位置、是不是已经开始拖了
+    QWidget *m_dragHandle = nullptr;
+    QPoint m_handlePress;  // 屏幕坐标
+    bool m_handlePressed = false;
+    bool m_handleDragging = false;
+    bool titleVisible() const;
 };

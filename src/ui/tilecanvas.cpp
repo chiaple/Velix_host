@@ -72,6 +72,18 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
     tile->installEventFilter(this);                 // 标题栏拖动
     tile->resizeGrip()->installEventFilter(this);   // 右下角缩放
     connect(tile, &Tile::minimumGridSizeChanged, this, [this, tile] { growToMinimum(tile); });
+    // 按住按钮这种拖动把手移动：鼠标事件被按钮接住了，上面的事件过滤器收不到，由控件转告这里
+    connect(tile, &Tile::handleDragStarted, this, [this](Tile *dragged, const QPoint &start) {
+        beginDrag(dragged, DragMode::Move, start);
+    });
+    connect(tile, &Tile::handleDragMoved, this, [this](const QPoint &pos) {
+        if (m_dragMode != DragMode::None)
+            updateDrag(pos);
+    });
+    connect(tile, &Tile::handleDragFinished, this, [this] {
+        if (m_dragMode != DragMode::None)
+            endDrag();
+    });
     m_tiles.append(tile);
 
     layoutTiles();
