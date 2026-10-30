@@ -69,11 +69,16 @@ void TestRecording::replayFastest()
 
 void TestRecording::replayKeepsTiming()
 {
+    // 先把录制文件做好再开始计时：makeRecording 录的时候自己就要等 200 ms，还要写文件
+    // (Windows 上新文件还要过一遍杀毒软件)，这些都不是回放的时间。以前计时包含了它们，Windows 上超过 600 ms 失败过
+    const QString path = makeRecording("timing.vxrec");
+    QVERIFY(!path.isEmpty());
+
     ReplaySource source;
     QSignalSpy closed(&source, &DataSource::closed);
     QElapsedTimer clock;
     clock.start();
-    QVERIFY(source.open(makeRecording("timing.vxrec"), 2.0, false));  // 2 倍速：约 100 ms 放完
+    QVERIFY(source.open(path, 2.0, false));  // 2 倍速：约 100 ms 放完
     QVERIFY(closed.wait(2000));
     QVERIFY2(clock.elapsed() >= 70 && clock.elapsed() < 600, qPrintable(QString::number(clock.elapsed())));
 }
