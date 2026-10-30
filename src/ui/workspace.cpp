@@ -343,7 +343,7 @@ Tile *Workspace::createTile(const QString &type)
     else if (type == QLatin1String("switch"))
         tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
     else if (type == QLatin1String("slider"))
-        tile = new SliderTile(tr("滑条 %1").arg(number));
+        tile = new SliderTile(tr("滑条 %1").arg(number), m_commands);
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))

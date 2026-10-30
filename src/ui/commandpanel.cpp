@@ -219,7 +219,9 @@ void CommandPanel::edit(const QString &id)
     auto refresh = [&] {
         const Command edited = current();
         const bool hex = edited.format == Command::Format::Hex;
-        content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 STOP"));
+        // 文本指令可以写 ${value}：工作台的滑条绑定这条指令后，发送时换成滑条的值
+        content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 STOP；给滑条用写 SPEED ${value}"));
+        content->setToolTip(hex ? QString() : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
         ending->setEnabled(!hex);  // 十六进制按写的字节原样发，不加行尾
 
         bool ok = false;

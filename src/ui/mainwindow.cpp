@@ -641,6 +641,7 @@ void MainWindow::setupCentralArea()
     m_console = new ConsolePanel(this);
     m_workspace = new Workspace(m_store, this);
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件跟侧边栏的命令行显示同一份记录
+    m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);

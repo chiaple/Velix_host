@@ -11,6 +11,7 @@ class QPoint;
 class QStackedWidget;
 class QTabBar;
 class ChannelStore;
+class CommandStore;
 class ConsolePanel;
 class FrameRateMeter;
 class Tile;
@@ -43,6 +44,8 @@ public:
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }
+    // 侧边栏「指令」里的指令：滑条可以绑定其中一条，把值填进去发
+    void setCommandStore(CommandStore *commands) { m_commands = commands; }
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -71,6 +74,7 @@ private:
 
     ChannelStore *m_store;
     ConsolePanel *m_console = nullptr;
+    CommandStore *m_commands = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行

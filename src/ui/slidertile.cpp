@@ -21,6 +21,7 @@
 
 #include <cmath>
 
+#include "data/commandstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
@@ -77,13 +78,22 @@ protected:
 
 } // namespace
 
-SliderTile::SliderTile(const QString &title, QWidget *parent)
+SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *parent)
     : Tile(title, parent)
     , m_row(nullptr)
     , m_slider(new QSlider(Qt::Horizontal, this))
     , m_box(new QDoubleSpinBox(this))
     , m_sendTimer(new QTimer(this))
+    , m_commands(commands)
 {
+    // 侧边栏里改了、删了指令：提示文字跟着变；下次值变了一定发(内容可能变了)
+    if (m_commands) {
+        connect(m_commands, &CommandStore::changed, this, [this] {
+            m_lastSent.clear();
+            refreshToolTip();
+        });
+    }
+
     // keyboardTracking 关掉：在框里打 "1500" 的过程中不会先后收到 1、15、150，回车或者离开输入框才算改完
     m_box->setKeyboardTracking(false);
     m_box->setMinimumWidth(72);
@@ -138,10 +148,51 @@ QString SliderTile::noCommandHint()
     return tr("还没设置命令，拖滑条不会发送。右键「设置…」填上命令");
 }
 
+const Command *SliderTile::boundCommand() const
+{
+    if (m_commandId.isEmpty() || !m_commands)
+        return nullptr;
+    const int index = m_commands->indexOf(m_commandId);
+    return index < 0 ? nullptr : &m_commands->at(index);
+}
+
+bool SliderTile::hasTarget() const
+{
+    return m_commandId.isEmpty() ? !m_command.isEmpty() : boundCommand() != nullptr;
+}
+
+QByteArray SliderTile::payloadFor(const QString &value, QString *error) const
+{
+    if (m_commandId.isEmpty()) {
+        QString command = m_command;
+        return command.replace(kPlaceholder, value).toUtf8() + m_lineEnding;
+    }
+    const Command *bound = boundCommand();
+    if (!bound) {
+        *error = tr("绑定的指令已经在侧边栏里删掉了，右键「设置…」重新选");
+        return {};
+    }
+    // 复制一份再填值，不改侧边栏里的那条。十六进制指令没法填值，原样发
+    Command command = *bound;
+    if (command.format == Command::Format::Text)
+        command.content.replace(kPlaceholder, value);
+    bool ok = false;
+    const QByteArray payload = command.payload(&ok);
+    if (!ok)
+        *error = tr("指令「%1」的十六进制写错了").arg(command.name);
+    return payload;
+}
+
 void SliderTile::refreshToolTip()
 {
     // 鼠标停在滑条、数值框上时显示：会发什么命令
-    const QString tip = m_command.isEmpty() ? noCommandHint() : tr("发送：%1").arg(m_command);
+    QString tip;
+    if (m_commandId.isEmpty())
+        tip = m_command.isEmpty() ? noCommandHint() : tr("发送：%1").arg(m_command);
+    else if (const Command *bound = boundCommand())
+        tip = tr("发送指令「%1」：%2").arg(bound->name, bound->content);
+    else
+        tip = tr("绑定的指令已经在侧边栏里删掉了，右键「设置…」重新选");
     m_slider->setToolTip(tip);
     m_box->setToolTip(tip);
 }
@@ -208,17 +259,26 @@ void SliderTile::scheduleSend()
 
 void SliderTile::sendValue(bool force)
 {
-    if (m_command.isEmpty()) {
-        // 还没设置命令：滑条照样能拖，只是不发。在滑条旁边浮出一行提示(不弹设置窗口：随手拖一下就弹窗太打扰)
-        QToolTip::showText(m_slider->mapToGlobal(QPoint(0, m_slider->height())), noCommandHint(), m_slider);
+    // 还没设置命令、绑定的指令删了、十六进制写错：滑条照样能拖，只是不发。
+    // 在滑条旁边浮出一行提示(不弹设置窗口：随手拖一下就弹窗太打扰)
+    auto complain = [this](const QString &message) {
+        QToolTip::showText(m_slider->mapToGlobal(QPoint(0, m_slider->height())), message, m_slider);
+    };
+    if (m_commandId.isEmpty() && m_command.isEmpty()) {
+        complain(noCommandHint());
         return;
     }
     const QString text = valueText();
     if (text == m_lastSent && !force)
         return;  // 跟上次发的一样(比如来回拖了一圈又回到原处)，不重复发
+    QString error;
+    const QByteArray payload = payloadFor(text, &error);
+    if (!error.isEmpty()) {
+        complain(error);
+        return;
+    }
     m_lastSent = text;
-    QString command = m_command;
-    emit commandRequested(command.replace(kPlaceholder, text).toUtf8() + m_lineEnding);
+    emit commandRequested(payload);
 }
 
 QPoint SliderTile::titlePosition(const QSize &) const
@@ -247,7 +307,7 @@ bool SliderTile::eventFilter(QObject *watched, QEvent *event)
 void SliderTile::fillContextMenu(QMenu *menu)
 {
     // 比如设备重启了、刚连上：值没变，但想让设备再收一次
-    menu->addAction(tr("再发一次当前值"), this, [this] { sendValue(true); })->setEnabled(!m_command.isEmpty());
+    menu->addAction(tr("再发一次当前值"), this, [this] { sendValue(true); })->setEnabled(hasTarget());
 }
 
 void SliderTile::openSettings()
@@ -271,6 +331,26 @@ void SliderTile::openSettings()
     decimals->setRange(0, 6);
     decimals->setValue(m_decimals);
 
+    // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号，空 = 自己填
+    auto *source = new QComboBox(&dialog);
+    source->addItem(tr("自己填写命令"), QString());
+    if (m_commands) {
+        for (int i = 0; i < m_commands->count(); ++i) {
+            const Command &item = m_commands->at(i);
+            source->addItem(tr("指令：%1").arg(item.name), item.id);
+        }
+    }
+    if (!m_commandId.isEmpty()) {
+        int index = source->findData(m_commandId);
+        if (index < 0) {  // 绑定的指令删掉了：列一项出来，不然一打开设置就悄悄换成「自己填写」
+            source->addItem(tr("(已删除的指令)"), m_commandId);
+            index = source->count() - 1;
+        }
+        source->setCurrentIndex(index);
+    }
+    source->setToolTip(tr("用侧边栏「指令」里的指令：在指令里写 ${value}，发送时换成滑条的值。\n"
+                          "以后在侧边栏里改了指令，滑条发的跟着变"));
+
     auto *command = new QLineEdit(m_command, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     command->setPlaceholderText(tr("比如 SPEED ${value}"));
@@ -293,17 +373,36 @@ void SliderTile::openSettings()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
+    auto *form = new QFormLayout(&dialog);
+
     auto refresh = [&] {
         QString error = checkRange(minimum->value(), maximum->value(), step->value(), decimals->value());
-        const QString text = command->text().trimmed();
-        if (error.isEmpty() && !text.isEmpty() && !text.contains(kPlaceholder))
-            error = tr("命令里要有 ${value}，发送时换成滑条的值");
+        const QString id = source->currentData().toString();
+        // 用指令时，自己填的命令和行尾用不上，藏起来(行尾跟着指令走，在侧边栏里改)
+        form->setRowVisible(command, id.isEmpty());
+        form->setRowVisible(ending, id.isEmpty());
+
+        const Command *bound = nullptr;
+        if (!id.isEmpty() && m_commands && m_commands->indexOf(id) >= 0)
+            bound = &m_commands->at(m_commands->indexOf(id));
+        const QString text = id.isEmpty() ? command->text().trimmed() : (bound ? bound->content : QString());
+        // 十六进制指令没法填值，原样发(下面预览里说明)，不要求写 ${value}
+        const bool hex = bound && bound->format == Command::Format::Hex;
+        if (error.isEmpty() && !id.isEmpty() && !bound)
+            error = tr("这条指令已经在侧边栏里删掉了，换一条");
+        else if (error.isEmpty() && !hex && !text.isEmpty() && !text.contains(kPlaceholder))
+            error = bound ? tr("指令「%1」里没有 ${value}：到侧边栏「指令」里改一下，写上 ${value}").arg(bound->name)
+                          : tr("命令里要有 ${value}，发送时换成滑条的值");
         if (error.isEmpty()) {
             const double value = qBound(minimum->value(), m_value, maximum->value());
             QString sample = text;
             sample.replace(kPlaceholder, QString::number(value, 'f', decimals->value()));
-            preview->setText(text.isEmpty() ? tr("还没填命令：拖滑条不会发送")
-                                            : tr("现在的值会发送：%1").arg(sample));
+            if (text.isEmpty())
+                preview->setText(tr("还没填命令：拖滑条不会发送"));
+            else if (hex)
+                preview->setText(tr("十六进制指令没法填值，每次原样发送：%1").arg(text));
+            else
+                preview->setText(tr("现在的值会发送：%1").arg(sample));
         } else {
             preview->setText(error);
         }
@@ -316,18 +415,19 @@ void SliderTile::openSettings()
         connect(box, &QDoubleSpinBox::valueChanged, &dialog, refresh);
     connect(decimals, &QSpinBox::valueChanged, &dialog, refresh);
     connect(command, &QLineEdit::textChanged, &dialog, refresh);
-    refresh();
+    connect(source, &QComboBox::currentIndexChanged, &dialog, refresh);
 
-    auto *form = new QFormLayout(&dialog);
     form->addRow(tr("最小值"), minimum);
     form->addRow(tr("最大值"), maximum);
     form->addRow(tr("步长"), step);
     form->addRow(tr("小数位数"), decimals);
-    form->addRow(tr("发送命令"), command);
+    form->addRow(tr("发送"), source);
+    form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
     form->addRow(QString(), whileDragging);
     form->addRow(preview);
     form->addRow(buttons);
+    refresh();  // 表单排好之后再刷一次：要按选的发送方式藏起不用的行
 
     if (dialog.exec() != QDialog::Accepted)
         return;
@@ -336,7 +436,8 @@ void SliderTile::openSettings()
     m_maximum = maximum->value();
     m_step = step->value();
     m_decimals = decimals->value();
-    m_command = command->text().trimmed();
+    m_commandId = source->currentData().toString();
+    m_command = command->text().trimmed();  // 选了指令也留着自己填的，切回「自己填写」时还在
     m_lineEnding = ending->currentData().toByteArray();
     m_sendWhileDragging = whileDragging->isChecked();
     m_lastSent.clear();  // 命令可能改了：下次值变了一定发
@@ -345,7 +446,8 @@ void SliderTile::openSettings()
 }
 
 // 保存：{"min": 0, "max": 100, "step": 1, "decimals": 0, "command": "SPEED ${value}", "lineEnding": "\r\n",
-//        "sendWhileDragging": false, "value": 50}
+//        "commandId": "", "sendWhileDragging": false, "value": 50}
+// commandId：绑定的侧边栏指令的编号，空 = 用 command 自己填的命令(老版本存的布局没有这一项，也是空)
 // 现在的值也存：重启后滑条停在上次的位置(只显示，不会自己发给设备)
 QJsonObject SliderTile::saveSettings() const
 {
@@ -356,6 +458,7 @@ QJsonObject SliderTile::saveSettings() const
         {"decimals", m_decimals},
         {"command", m_command},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
+        {"commandId", m_commandId},
         {"sendWhileDragging", m_sendWhileDragging},
         {"value", m_value},
     };
@@ -375,6 +478,7 @@ void SliderTile::loadSettings(const QJsonObject &settings)
     }
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
+    m_commandId = settings.value("commandId").toString();
     m_sendWhileDragging = settings.value("sendWhileDragging").toBool(false);
     m_value = settings.value("value").toDouble(m_minimum);
     refreshToolTip();

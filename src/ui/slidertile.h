@@ -2,6 +2,8 @@
 
 #include "ui/tile.h"
 
+struct Command;
+class CommandStore;
 class QDoubleSpinBox;
 class QHBoxLayout;
 class QSlider;
@@ -10,6 +12,8 @@ class QTimer;
 // 滑条控件：一根滑条配一个数值框，拖滑条或者在框里输入数，把值填进命令发给设备，
 // 比如命令写 "SPEED ${value}"，拖到 1500 就发 "SPEED 1500"。
 // 最小值、最大值、步长、小数位数、命令、行尾在右键「设置…」里改。
+// 命令可以自己填，也可以绑定侧边栏「指令」里的一条(在指令里写 ${value})：
+// 绑定记的是指令的编号，在侧边栏里改了指令的名字、内容、行尾，滑条发的跟着变。
 //
 // 什么时候发：默认拖动时不发、松手才发一次，免得一路发几百条把设备串口塞满；
 // 设置里勾「拖动时也发送」的话边拖边发，但最多每 100 ms 一条。
@@ -19,7 +23,8 @@ class SliderTile : public Tile
     Q_OBJECT
 
 public:
-    explicit SliderTile(const QString &title, QWidget *parent = nullptr);
+    // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
+    explicit SliderTile(const QString &title, CommandStore *commands, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("slider"); }
     QSize defaultGridSize() const override { return {80, 16}; }
@@ -46,6 +51,11 @@ private:
     QString valueText() const;     // 现在的值按小数位数写成文字，填进命令的就是它
     void refreshToolTip();         // 鼠标停在滑条上显示会发什么命令(还没设置命令时显示怎么设置)
     static QString noCommandHint();
+    // 绑定的那条指令；没绑定、或者绑定的指令在侧边栏里删掉了，返回空指针
+    const Command *boundCommand() const;
+    bool hasTarget() const;        // 有东西可发：绑定的指令还在，或者自己填了命令
+    // 把值填进去，得出要发的字节。出错(绑定的指令删了、十六进制写错)返回空，原因写进 error
+    QByteArray payloadFor(const QString &value, QString *error) const;
 
     // 滑条只认整数：位置 0, 1, 2… 对应 最小值, 最小值 + 步长, 最小值 + 2 × 步长…
     int positionOf(double value) const;
@@ -55,11 +65,13 @@ private:
     QSlider *m_slider;
     QDoubleSpinBox *m_box;
     QTimer *m_sendTimer;  // 攒一下再发：100 ms 内的多次变化只发最后一个值
+    CommandStore *m_commands;
 
     double m_minimum = 0;
     double m_maximum = 100;
     double m_step = 1;
     int m_decimals = 0;
+    QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;
     QByteArray m_lineEnding = "\r\n";
     bool m_sendWhileDragging = false;
