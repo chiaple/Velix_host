@@ -25,15 +25,21 @@ StreamDecoder::StreamDecoder(QObject *parent)
 {
     m_idleTimer->setSingleShot(true);
     m_idleTimer->setInterval(m_idleFlushMs);
-    connect(m_idleTimer, &QTimer::timeout, this, &StreamDecoder::flushIdleText);
+    connect(m_idleTimer, &QTimer::timeout, this, &StreamDecoder::onIdle);
 }
 
 void StreamDecoder::setIdleFlushMs(int ms)
 {
     m_idleFlushMs = qMax(0, ms);
-    m_idleTimer->setInterval(m_idleFlushMs);
-    if (m_idleFlushMs == 0)
-        m_idleTimer->stop();  // 0：不提前交出去，正在计的也取消
+    // 0：没换行的文字不提前交出去。但"停了一会儿就跳过开头的垃圾字节"照样要做，按默认的时间算
+    m_idleTimer->setInterval(m_idleFlushMs > 0 ? m_idleFlushMs : kIdleFlushMs);
+}
+
+void StreamDecoder::onIdle()
+{
+    process(true);
+    if (m_idleFlushMs > 0)
+        flushIdleText();
 }
 
 void StreamDecoder::setMode(Mode mode)
@@ -115,7 +121,17 @@ void StreamDecoder::feed(QByteArrayView bytes)
 {
     m_stats.bytes += bytes.size();
     m_buffer.append(bytes);
+    process(false);
 
+    // 还剩半截：重新开始计时，这么久没有新数据就按收完了再过一遍(见 onIdle)
+    if (m_buffer.isEmpty())
+        m_idleTimer->stop();
+    else
+        m_idleTimer->start();
+}
+
+void StreamDecoder::process(bool settled)
+{
     const QList<ProtocolParser *> parsers = activeParsers();
     QList<QList<float>> frames;
     QByteArray terminal;  // 这一批要交给终端的
@@ -127,6 +143,7 @@ void StreamDecoder::feed(QByteArrayView bytes)
         ProtocolParser *chosen = nullptr;
         Match best;
         bool needMore = false;
+        bool textNeedsMore = false;  // 文字行在等换行(这种停了也要接着等，由 flushIdleText 决定什么时候交)
         for (ProtocolParser *parser : parsers) {
             const Match match = parser->probe(rest);
             if (match.status == Match::Strong) {
@@ -138,8 +155,10 @@ void StreamDecoder::feed(QByteArrayView bytes)
                 chosen = parser;
                 best = match;
             }
-            if (match.status == Match::NeedMore)
+            if (match.status == Match::NeedMore) {
                 needMore = true;
+                textNeedsMore = textNeedsMore || parser == &m_textLine;
+            }
         }
 
         if (chosen) {
@@ -183,8 +202,10 @@ void StreamDecoder::feed(QByteArrayView bytes)
             continue;
         }
 
-        // 有解析器在等数据，而且攒的还不算多：先停下，等下一批字节
-        if (needMore && rest.size() < kMaxPending)
+        // 有解析器在等数据，而且攒的还不算多：先停下，等下一批字节。
+        // 数据已经停了(settled)：只有文字行在等换行才接着等；只是 JustFloat 在等帧尾的话，
+        // 开头这个字节就不是波形帧的开头(一帧是一口气发完的)，往下走，当成认不出的字节跳过
+        if (needMore && rest.size() < kMaxPending && (!settled || textNeedsMore))
             break;
 
         // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。
@@ -200,12 +221,6 @@ void StreamDecoder::feed(QByteArrayView bytes)
 
     m_buffer.remove(0, pos);  // 处理完的字节一次性删掉，剩下的留到下一批
     m_passed = qMax<qsizetype>(0, m_passed - pos);
-
-    // 还剩半截：重新开始计时，这么久没有新数据就把它当成一行先交出去(见 flushIdleText)
-    if (m_buffer.isEmpty() || m_idleFlushMs == 0)
-        m_idleTimer->stop();
-    else
-        m_idleTimer->start();
 
     if (!frames.isEmpty())
         emit framesDecoded(frames);

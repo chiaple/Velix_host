@@ -61,6 +61,7 @@ private slots:
     void discardPendingKeepsLock();
     void idleTextWithoutNewline();
     void idleFlushConfigurable();
+    void junkByteDoesNotHoldText();
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
@@ -336,6 +337,43 @@ void TestStreamDecoder::idleTextWithoutNewline()
 }
 
 // 「没换行的文字多久先显示」可以改：改长了要等更久，0 = 一直等换行
+// 用户实测的 bug：板子复位时 TX 线上冒出一个 0x00，后面紧跟着菜单(不到 260 字节)。
+// JustFloat 说"这可能是一帧波形的开头，还没收全"，解码器就停下来等，整个菜单都扣着不显示，
+// 等下一次菜单来了凑够一帧最长的长度，上一次的菜单才一下冒出来。
+// 数据停了一会儿还没等到帧尾，就不是波形帧(一帧是一口气发完的)：跳过开头认不出的字节，后面的文字照常交出去
+void TestStreamDecoder::junkByteDoesNotHoldText()
+{
+    const QByteArray menu = "Inverter Driver\r\n"
+                            "INV Bootloader   :v4.1\r\n"
+                            "INV HW           :v08020002(Nof)\r\n"
+                            "INV Flash CRC    :0x7583\r\n"
+                            "INV EEPROM CRC   :0xde14\r\n"
+                            "1.Normal               (n)\r\n"
+                            "2.INV Flash Upgrade    (f)\r\n"
+                            "3.EEPROM Upgrade       (e)\r\n"
+                            "> ";
+    QVERIFY(menu.size() + 1 < JustFloatParser::kMaxChannels * 4 + 4);  // 比一帧最长的还短：就是会卡住的情况
+
+    StreamDecoder decoder;
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    decoder.feed(QByteArray(1, '\0') + menu);
+    // 停一会儿(idleFlushMs)以内：8 行菜单 + 不换行的提示符 ">"，都要出来
+    QTRY_COMPARE_WITH_TIMEOUT(text.size(), 9, 1000);
+    QCOMPARE(text.first().at(0).toString(), QString("Inverter Driver"));
+    QCOMPARE(text.at(7).at(0).toString(), QString("3.EEPROM Upgrade       (e)"));
+    QCOMPARE(text.last().at(0).toString(), QString("> "));  // 没换行的提示符原样交出去(后面的空格也在)
+    QCOMPARE(decoder.stats().unknownBytes, 1);  // 那个 0x00 计入未识别
+
+    // 「没换行的文字多久先显示」设成 0(一直等换行)：开头的垃圾字节照样会被跳过，有换行的几行照样出来
+    StreamDecoder waiting;
+    waiting.setIdleFlushMs(0);
+    QSignalSpy lines(&waiting, &StreamDecoder::textReceived);
+    waiting.feed(QByteArray(1, '\0') + menu);
+    QTRY_COMPARE_WITH_TIMEOUT(lines.size(), 8, 1000);  // 提示符 ">" 没换行，等换行才交
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 2);
+    QCOMPARE(lines.size(), 8);
+}
+
 void TestStreamDecoder::idleFlushConfigurable()
 {
     StreamDecoder decoder;

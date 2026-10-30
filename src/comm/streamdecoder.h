@@ -19,6 +19,10 @@ class QTimer;
 //   3. 都不是，但有人说数据没收全：先停下等下一批
 //   4. 谁都不认识：跳过开头一个字节，计入"未识别字节"
 //
+// 开头有认不出的字节(比如板子复位时 TX 线上冒出的 0x00)：JustFloat 会说"可能是一帧波形的开头，还没收全"，
+// 解码器只好停下来等，后面的文字也跟着扣住。一帧波形是一口气发完的，数据停了 idleFlushMs 还没等到帧尾，
+// 就不是波形：按"数据已经收完"再过一遍(见 onIdle)，跳过认不出的字节，后面的文字照常交出去。
+//
 // 没有换行的文字：设备打印提示符("> ")、Bootloader 一直发 'C' 这类都不换行，
 // 一直等换行就永远显示不出来。所以数据停了 idleFlushMs(默认 100 ms)还没等到换行，就把攒着的文字先交出去：
 //   textReceived  给规则、流程：这一段当成一行，"Password:" 这种不换行的提示也能等到
@@ -82,7 +86,11 @@ signals:
     void terminalBytes(const QByteArray &bytes);  // 只在 setTerminalPassthrough(true) 时发
 
 private:
-    void flushIdleText();  // 定时器到了：缓冲区里剩下的全是文字的话，当成一行交出去
+    // 把缓冲区里能认出来的都切出来交出去。settled：数据已经停了一会儿，不会再有后续，
+    // 这时只有文字行"还没换行"才接着等；JustFloat 说"帧还没收全"不算数(一帧是一口气发完的)
+    void process(bool settled);
+    void onIdle();         // 定时器到了(数据停了一会儿)：按收完了再过一遍，再交出没换行的文字
+    void flushIdleText();  // 缓冲区里剩下的全是文字的话，当成一行交出去
     QList<ProtocolParser *> activeParsers();
 
     JustFloatParser m_justFloat;
