@@ -75,6 +75,7 @@ private:
     QPoint m_dragStartMouse;     // 按下时鼠标的全局位置
     QRect m_dragStartGeometry;   // 按下时控件的像素位置
     QRect m_preview;             // 松手后会落到哪些格子(总是空着的)
+    int m_dragBottom = 0;        // 拖动中的控件和落点框最低到哪(像素)，画布至少要这么高
     QList<GridPlacement::Guide> m_guides;  // 落点跟邻居对齐的边
 
     // 正在滑向格子位置的控件和它的动画。QPointer：动画放完自己删掉，指针自动变空

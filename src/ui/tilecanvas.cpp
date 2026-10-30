@@ -12,7 +12,6 @@
 
 namespace {
 
-constexpr int kExtraPixels = 150;  // 拖动时画布底下多留一些空白，方便把控件往下拖
 constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
 constexpr int kSettleMs = 200;      // 松手后滑到位的时间
 
@@ -112,10 +111,12 @@ void TileCanvas::layoutTiles()
             tile->setGeometry(target);
     }
 
-    // 平时刚好放下所有控件；拖动时多留几行，才能往下拖到新的一行
+    // 平时刚好放下所有控件；拖动时还要放得下正在拖的控件和落点框，往下拖到新的一行时画布跟着变高。
+    // 以前是一开始拖就多留 150 像素，内容本来快占满时，多出来的高度让滚动区冒出竖直滚动条，
+    // 滚动条占掉十几像素宽，画布变窄、所有控件跟着往左缩一点。现在只在真拖到底下时才变高
     int height = GridPlacement::bottomRow(occupiedExcept(nullptr)) * kRowHeight;
     if (m_dragMode != DragMode::None)
-        height += kExtraPixels;
+        height = qMax(height, m_dragBottom);
     setMinimumHeight(height);
     placeEmptyWidget();
 }
@@ -264,6 +265,7 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
     m_dragStartMouse = globalPos;
     m_dragStartGeometry = tile->geometry();
     m_preview = tile->gridRect();
+    m_dragBottom = 0;
     m_guides.clear();
 
     // 上一次松手后还没滑到位：停在半路，从那里接着拖
@@ -275,7 +277,6 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
     tile->raise();  // 拖动的控件放到最上层
     if (mode == DragMode::Move)
         setCursor(Qt::ClosedHandCursor);
-    layoutTiles();  // 画布底下多留几行
     update();
 }
 
@@ -320,6 +321,11 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
     }
 
     m_guides = GridPlacement::alignmentGuides(m_preview, occupied);
+
+    // 控件或落点框拖到了画布底下：画布加高，放得下才能落到新的一行
+    m_dragBottom = qMax(m_dragTile->geometry().bottom(), cellsToPixels(m_preview).bottom()) + kGap;
+    if (m_dragBottom > minimumHeight())
+        setMinimumHeight(m_dragBottom);
     // 只重画落点框和参考线变了的地方：整块画布重画的话，底下的波形控件也得跟着重画，拖起来会卡
     update(oldOverlay | dragOverlayRect());
 }
