@@ -15,10 +15,12 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QSignalBlocker>
 #include <QSplitter>
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
+#include "data/timewindow.h"
 #include "ui/plotstyle.h"
 #include "ui/spectrumview.h"
 #include "ui/waveformview.h"
@@ -63,6 +65,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_splitter(new QSplitter(Qt::Vertical, this))
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
     , m_smoothAction(new QAction(tr("纵轴平滑"), this))
+    , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
     , m_channelMenu(new QMenu(this))
 {
     // 菜单每次打开前现做：通道数量和名称随时会变
@@ -95,6 +98,18 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
         m_view->setYSmoothing(on);
         m_spectrum->setYSmoothing(on);
     });
+
+    // 「测量游标」：游标记在共用的 TimeWindow 里，所有波形图共用一对。
+    // 在哪个图上打开 / 关掉，别的图的勾选也跟着变：TimeWindow 一变就把勾同步过来。
+    // QSignalBlocker 在同步时暂时不让 toggled 发出去，免得"同步勾选 → toggled → 又去设 TimeWindow"绕圈
+    m_cursorAction->setCheckable(true);
+    m_cursorAction->setToolTip(tr("两条竖线量两处的值和差。拖动竖线移动，点一下波形图后 ← / → 一次挪一帧"));
+    connect(m_cursorAction, &QAction::toggled, window, &TimeWindow::setCursorsShown);
+    connect(window, &TimeWindow::changed, this, [this, window] {
+        const QSignalBlocker blocker(m_cursorAction);
+        m_cursorAction->setChecked(window->cursorsShown());
+    });
+    m_cursorAction->setChecked(window->cursorsShown());
 
     // 左上角的标签显示正在画的通道：选的通道变了、通道名字或数量变了，都重新取一次
     connect(m_view, &WaveformView::shownChannelsChanged, this, [this] { refreshTitle(); });
@@ -259,12 +274,13 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
-// 右键菜单上半截：「通道」子菜单、「频域」和「纵轴平滑」两个开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
+// 右键菜单上半截：「通道」子菜单、「频域」「纵轴平滑」「测量游标」三个开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
 void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
     menu->addAction(m_smoothAction);
+    menu->addAction(m_cursorAction);
 }
 
 QPoint WaveformTile::titlePosition(const QSize &) const

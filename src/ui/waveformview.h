@@ -5,10 +5,10 @@
 #include <QWidget>
 
 #include "analysis/axissmoother.h"
+#include "data/timewindow.h"
 
 class QTimer;
 class ChannelStore;
-class TimeWindow;
 
 // 实时波形：用 QPainter 自己画。画哪一段由共用的 TimeWindow 决定，画哪些通道由这个图自己记住。
 //
@@ -21,6 +21,11 @@ class TimeWindow;
 //   上下拖动                    平移纵轴
 //   暂停时左右拖动              往回翻看历史
 //   双击                        纵轴恢复自适应
+//
+// 测量：
+//   鼠标悬停    十字虚线，旁边列出这一帧每个通道的准确值(原始数据，不是降采样后的)
+//   测量游标    右键打开 A / B 两条竖线(所有波形图共用一对，记在 TimeWindow 里)，拖动竖线移动，
+//               ← / → 一次挪一帧(按住 Shift 一次 10 帧)；右上角列出两处的值和差
 class WaveformView : public QWidget
 {
     Q_OBJECT
@@ -72,6 +77,9 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    bool event(QEvent *event) override;  // 只为了管住提示框(见 cpp)
 
 private:
     void onTick();
@@ -80,6 +88,17 @@ private:
     void drawHint(QPainter &painter, const QString &text);
     QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
     void zoomY(double factor, double y);  // 以像素高度 y 处的值为中心缩放纵轴
+
+    // 帧编号 ↔ 横坐标像素，值 ↔ 纵坐标像素。跟画曲线用的换算一样，鼠标操作和画游标都用它
+    double xOfFrame(const TimeWindow::Range &range, qint64 frame) const;
+    qint64 frameAtX(const TimeWindow::Range &range, double x) const;
+    double yOfValue(double value) const;
+    double valueAtY(double y) const;
+    // 横坐标 x 附近(几个像素以内)有没有测量游标：有就返回是哪条，没有返回 -1
+    int cursorNear(double x) const;
+
+    void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels, double top);
+    void drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
 
     ChannelStore *m_store;
     TimeWindow *m_window;
@@ -106,6 +125,13 @@ private:
     double m_dragStartYMin = 0.0;
     double m_dragStartYMax = 0.0;
     double m_dragLastX = 0.0;  // 左右拖时，上次已经换算成帧数的位置
+
+    // 鼠标悬停读数：鼠标在不在图上、在哪
+    bool m_hovering = false;
+    QPointF m_hoverPos;
+    // 正在拖哪条测量游标(-1 = 没在拖)；← / → 挪的是最后点过的那条
+    int m_dragCursor = -1;
+    TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
 
     bool m_infoVisible = true;
     int m_titleReserve = 0;

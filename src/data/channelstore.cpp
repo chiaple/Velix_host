@@ -26,6 +26,15 @@ qsizetype ChannelStore::bufferedFrames() const
     return m_channels.empty() ? 0 : m_channels.front().samples.size();
 }
 
+float ChannelStore::valueAt(int index, qint64 frameNumber) const
+{
+    // 缓冲区里最老的一帧是第 (总帧数 - 存着的帧数) 帧，换算成缓冲区里的下标
+    const qint64 offset = frameNumber - (m_totalFrames - bufferedFrames());
+    if (index < 0 || index >= count() || offset < 0 || offset >= bufferedFrames())
+        return kNaN;
+    return channel(index).samples.at(qsizetype(offset));
+}
+
 void ChannelStore::appendFrames(const QList<QList<float>> &frames)
 {
     for (const QList<float> &frame : frames) {

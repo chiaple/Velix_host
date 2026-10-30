@@ -75,3 +75,28 @@ TimeWindow::Range TimeWindow::currentRange() const
     range.firstFrameNumber = total - buffered + range.first;
     return range;
 }
+
+void TimeWindow::setCursorsShown(bool shown)
+{
+    if (shown == m_cursorsShown)
+        return;
+    if (shown) {
+        if (!m_paused)
+            setPaused(true);
+        const Range range = currentRange();
+        m_cursorFrame[CursorA] = range.firstFrameNumber + range.count / 3;
+        m_cursorFrame[CursorB] = range.firstFrameNumber + range.count * 2 / 3;
+    }
+    m_cursorsShown = shown;
+    emit changed();
+}
+
+void TimeWindow::setCursorFrame(Cursor cursor, qint64 frame)
+{
+    // 不能放到第 0 帧之前，也不能放到还没收到的帧上
+    frame = qBound<qint64>(0, frame, qMax<qint64>(0, m_store->totalFrames() - 1));
+    if (frame == m_cursorFrame[cursor])
+        return;
+    m_cursorFrame[cursor] = frame;
+    emit changed();
+}

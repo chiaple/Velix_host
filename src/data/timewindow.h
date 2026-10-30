@@ -41,6 +41,15 @@ public:
 
     Range currentRange() const;
 
+    // 测量游标 A / B：两条竖线，各自停在某一帧上(记的是帧编号，往回翻、缩放时跟着数据走)。
+    // 放在这里而不是放在各个波形图里：几个图共用一对游标，量的是同一时刻，跟横轴共用 TimeWindow 一个道理
+    enum Cursor { CursorA = 0, CursorB = 1 };
+    bool cursorsShown() const { return m_cursorsShown; }
+    // 打开时把两条游标放在当前画面的 1/3、2/3 处。还在滚动的波形没法量，没暂停就先暂停
+    void setCursorsShown(bool shown);
+    qint64 cursorFrame(Cursor cursor) const { return m_cursorFrame[cursor]; }
+    void setCursorFrame(Cursor cursor, qint64 frame);
+
 signals:
     void changed();
 
@@ -50,4 +59,6 @@ private:
     bool m_paused = false;
     qint64 m_pausedTotal = 0;  // 暂停那一刻一共收到了多少帧
     qint64 m_scrollBack = 0;   // 暂停后往回翻了多少帧
+    bool m_cursorsShown = false;
+    qint64 m_cursorFrame[2] = {0, 0};
 };

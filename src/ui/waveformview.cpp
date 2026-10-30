@@ -2,11 +2,13 @@
 
 #include <QFontDatabase>
 #include <QFontMetrics>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScreen>
 #include <QTimer>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <QWindow>
 
@@ -16,7 +18,6 @@
 #include <vector>
 
 #include "data/channelstore.h"
-#include "data/timewindow.h"
 #include "ui/plotstyle.h"
 
 using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共用
@@ -34,10 +35,41 @@ constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 // 一个通道这次要画的数据。降采样时 lo/hi 是每个像素列的最小/最大值；不降采样时 lo 就是原始点
 struct Trace
 {
+    int channel = 0;  // 通道编号
     QColor color;
     std::vector<float> lo;
     std::vector<float> hi;
 };
+
+constexpr double kCursorGrab = 5.0;  // 鼠标离测量游标几个像素以内算"抓住"了它
+constexpr int kMaxListedChannels = 8;  // 读数框里最多列几个通道，再多框就太高了
+
+// 读数用的数字：7 位有效数字(float 本来就只有 7 位左右是准的)，没有值(NaN)显示 —
+QString formatValue(double value)
+{
+    return std::isfinite(value) ? QString::number(value, 'g', 7) : QStringLiteral("—");
+}
+
+// 两个值的差：小数位数按两个值里大的那个定。2011.53 - 2009.82 直接算出来是 -1.7100219…，
+// 后面那串是 float 本身的误差，不是真的有那么准；按原值的精度留 3 位小数，再去掉末尾的 0
+QString formatDelta(double a, double b)
+{
+    if (!std::isfinite(a) || !std::isfinite(b))
+        return QStringLiteral("—");
+    const double magnitude = std::max(std::abs(a), std::abs(b));
+    const int intDigits = magnitude >= 1.0 ? int(std::floor(std::log10(magnitude))) + 1 : 1;
+    const int decimals = std::clamp(7 - intDigits, 0, 6);
+    QString text = QString::number(b - a, 'f', decimals);
+    if (text.contains(u'.')) {
+        while (text.endsWith(u'0'))
+            text.chop(1);
+        if (text.endsWith(u'.'))
+            text.chop(1);
+    }
+    if (text == QStringLiteral("-0"))
+        text = QStringLiteral("0");
+    return (b - a > 0 && text != QStringLiteral("0") ? QStringLiteral("+") : QString()) + text;
+}
 
 } // namespace
 
@@ -50,7 +82,10 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     setToolTip(tr("滚轮：缩放横轴(所有波形图一起)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
                   "上下拖动：平移纵轴；暂停时左右拖动：往回翻看\n"
-                  "双击：纵轴恢复自适应"));
+                  "双击：纵轴恢复自适应\n"
+                  "右键「测量游标」：A / B 两条竖线量两处的差，拖动竖线移动，← / → 一次挪一帧"));
+    // 点一下波形图就拿到键盘焦点，← / → 才能挪测量游标。ClickFocus：只有点它才拿，按 Tab 切换时跳过它
+    setFocusPolicy(Qt::ClickFocus);
 
     // PreciseTimer：精确定时。默认的 CoarseTimer 为了省电允许 5% 误差，还会跟别的定时器凑到一起触发，
     // 16 ms 一次实际只有 50 次左右；精确定时才能稳在屏幕刷新率上
@@ -190,6 +225,53 @@ QRectF WaveformView::plotRect() const
     return QRectF(rect()).adjusted(kMarginLeft, kMarginTop, -kMarginRight, -kMarginBottom);
 }
 
+// 这一段的第一帧画在绘图区最左边，最后一帧画在最右边，中间均匀分开
+double WaveformView::xOfFrame(const TimeWindow::Range &range, qint64 frame) const
+{
+    const QRectF plot = plotRect();
+    return plot.left() + double(frame - range.firstFrameNumber) * plot.width() / double(qMax<qsizetype>(1, range.count - 1));
+}
+
+// 反过来：横坐标 x 离哪一帧最近。超出两头就算最边上那一帧
+qint64 WaveformView::frameAtX(const TimeWindow::Range &range, double x) const
+{
+    const QRectF plot = plotRect();
+    const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.count - 1)) / plot.width();
+    return range.firstFrameNumber + qBound<qint64>(0, std::llround(index), qMax<qsizetype>(0, range.count - 1));
+}
+
+double WaveformView::yOfValue(double value) const
+{
+    const QRectF plot = plotRect();
+    return plot.bottom() - (value - m_yMin) * plot.height() / (m_yMax - m_yMin);
+}
+
+double WaveformView::valueAtY(double y) const
+{
+    const QRectF plot = plotRect();
+    return m_yMin + (plot.bottom() - y) / plot.height() * (m_yMax - m_yMin);
+}
+
+int WaveformView::cursorNear(double x) const
+{
+    if (!m_window->cursorsShown())
+        return -1;
+    const TimeWindow::Range range = m_window->currentRange();
+    if (range.count < 2)
+        return -1;
+    // 两条都在附近(挨得很近)：挑离鼠标近的那条
+    int best = -1;
+    double bestDistance = kCursorGrab;
+    for (int which : {TimeWindow::CursorA, TimeWindow::CursorB}) {
+        const double distance = std::abs(xOfFrame(range, m_window->cursorFrame(TimeWindow::Cursor(which))) - x);
+        if (distance <= bestDistance) {
+            best = which;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
 // ---------- 鼠标操作 ----------
 
 void WaveformView::wheelEvent(QWheelEvent *event)
@@ -232,6 +314,14 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
         QWidget::mousePressEvent(event);
         return;
     }
+    // 按在测量游标上：拖的是游标，不是平移波形
+    const int cursor = cursorNear(event->position().x());
+    if (cursor >= 0) {
+        m_dragCursor = cursor;
+        m_activeCursor = TimeWindow::Cursor(cursor);
+        update();
+        return;
+    }
     m_dragAxis = DragAxis::Undecided;
     m_dragStart = event->position();
     m_dragStartYMin = m_yMin;
@@ -241,10 +331,25 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
 
 void WaveformView::mouseMoveEvent(QMouseEvent *event)
 {
-    if (m_dragAxis == DragAxis::None)
-        return;
-
     const QPointF pos = event->position();
+    // 没按键也会收到(控件打开了 mouseTracking)：记下鼠标在哪，重画十字线和读数
+    m_hoverPos = pos;
+    m_hovering = true;
+    update();
+
+    if (m_dragCursor >= 0) {
+        m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(m_window->currentRange(), pos.x()));
+        return;
+    }
+    if (m_dragAxis == DragAxis::None) {
+        // 移到测量游标上：光标变成左右箭头，提示这条线能拖
+        if (cursorNear(pos.x()) >= 0 && plotRect().contains(pos))
+            setCursor(Qt::SizeHorCursor);
+        else
+            unsetCursor();
+        return;
+    }
+
     const QPointF moved = pos - m_dragStart;
 
     // 第一次拖出几个像素时，看哪个方向动得多，就锁定哪个方向
@@ -274,6 +379,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
 void WaveformView::mouseReleaseEvent(QMouseEvent *event)
 {
     m_dragAxis = DragAxis::None;
+    m_dragCursor = -1;
     unsetCursor();
     QWidget::mouseReleaseEvent(event);
 }
@@ -282,6 +388,42 @@ void WaveformView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton)
         setAutoY();
+}
+
+void WaveformView::leaveEvent(QEvent *event)
+{
+    m_hovering = false;
+    update();
+    QWidget::leaveEvent(event);
+}
+
+// ← / →：把最后点过的测量游标挪一帧，按住 Shift 一次挪 10 帧。鼠标放大到看得清每一个点之前，
+// 拖动很难正好停在想要的那一帧上，键盘一帧一帧挪才准
+void WaveformView::keyPressEvent(QKeyEvent *event)
+{
+    const int key = event->key();
+    if (!m_window->cursorsShown() || (key != Qt::Key_Left && key != Qt::Key_Right)) {
+        QWidget::keyPressEvent(event);  // 不是我们要的键：交给父控件
+        return;
+    }
+    const qint64 step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+    const qint64 frame = m_window->cursorFrame(m_activeCursor);
+    m_window->setCursorFrame(m_activeCursor, key == Qt::Key_Left ? frame - step : frame + step);
+}
+
+// event()：控件收到的所有事件都先经过这里，再分给 paintEvent、mousePressEvent 这些。
+// 鼠标停住不动一会儿，Qt 会发一个 ToolTip 事件来弹提示框。在曲线上停住是在看读数，
+// 弹出来的操作说明会把读数挡住，所以只在左边纵轴刻度那一条和下面横轴数字那一条上才弹
+bool WaveformView::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        const QPointF pos = static_cast<QHelpEvent *>(event)->pos();
+        if (plotRect().contains(pos) && pos.x() > m_yAxisRight) {
+            QToolTip::hideText();
+            return true;  // 处理过了(其实是不弹)
+        }
+    }
+    return QWidget::event(event);
 }
 
 // ---------- 绘制 ----------
@@ -333,6 +475,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         const ChannelStore::Channel &channel = m_store->channel(c);
 
         Trace trace;
+        trace.channel = c;
         trace.color = channel.color;
 
         if (decimate) {
@@ -498,5 +641,206 @@ void WaveformView::paintEvent(QPaintEvent *)
         if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
             box.translate(0, tagHeight + 4);
         drawOverlay(box, info, axisText());
+    }
+
+    // ---- 7. 测量游标和鼠标十字线：最后画，压在所有东西上面 ----
+    QList<int> channels;
+    for (const Trace &trace : traces)
+        channels.append(trace.channel);
+    if (m_window->cursorsShown())
+        drawCursors(painter, range, channels, tagTop + tagHeight + 4);
+    if (m_hovering && m_dragAxis == DragAxis::None && plot.contains(m_hoverPos))
+        drawHover(painter, range, channels);
+}
+
+// 测量游标：两条竖线 + 底下的 A / B 小标签，右上角一张表列出两处的帧号、各通道的值和差(B - A)
+void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
+                               double top)
+{
+    const QRectF plot = plotRect();
+    const QFontMetricsF metrics(painter.font());
+    const qint64 frames[2] = {m_window->cursorFrame(TimeWindow::CursorA), m_window->cursorFrame(TimeWindow::CursorB)};
+    const qint64 lastFrame = range.firstFrameNumber + range.count - 1;
+    const QString names[2] = {QStringLiteral("A"), QStringLiteral("B")};
+
+    // 竖线：在画面里才画。最后点过的那条颜色实一点，另一条淡一点，← / → 挪的是实的那条。
+    // 都画实线：鼠标十字线是虚线，两种线一眼分得开
+    for (int i = 0; i < 2; ++i) {
+        if (frames[i] < range.firstFrameNumber || frames[i] > lastFrame)
+            continue;
+        const double x = xOfFrame(range, frames[i]);
+        QColor color = measureCursor();
+        if (i != m_activeCursor)
+            color.setAlphaF(color.alphaF() * 0.5f);
+        painter.setPen(QPen(color, 0));
+        painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
+
+        const QRectF tag(x - 9, plot.bottom() - metrics.height() - 6, 18, metrics.height() + 2);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawRoundedRect(tag, 3, 3);
+        painter.setPen(background());  // 实心标签上的字用背景色，正好反过来
+        painter.drawText(tag, Qt::AlignCenter, names[i]);
+    }
+
+    // 表格：第一行是表头，第二行帧号，下面每个通道一行。游标在画面外时表头加个箭头，告诉用户它在哪边
+    auto header = [&](int i) {
+        if (frames[i] < range.firstFrameNumber)
+            return QStringLiteral("◀ ") + names[i];
+        if (frames[i] > lastFrame)
+            return names[i] + QStringLiteral(" ▶");
+        return names[i];
+    };
+    struct Row
+    {
+        QColor color;  // 通道颜色；无效(帧号、表头那行)就不画色块
+        QString cells[4];
+    };
+    std::vector<Row> rows;
+    rows.push_back({QColor(), {QString(), header(0), header(1), QStringLiteral("B − A")}});
+    rows.push_back({QColor(), {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
+                               formatDelta(double(frames[0]), double(frames[1]))}});
+    for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
+        const int c = channels[i];
+        const double a = double(m_store->valueAt(c, frames[0]));
+        const double b = double(m_store->valueAt(c, frames[1]));
+        rows.push_back({m_store->channel(c).color,
+                        {m_store->channel(c).name, formatValue(a), formatValue(b), formatDelta(a, b)}});
+    }
+    if (channels.size() > kMaxListedChannels)
+        rows.push_back({QColor(), {tr("…共 %1 个").arg(channels.size()), QString(), QString(), QString()}});
+
+    const double swatch = metrics.height() * 0.6;  // 通道颜色小方块
+    double widths[4] = {0, 0, 0, 0};
+    for (const Row &row : rows) {
+        for (int col = 0; col < 4; ++col) {
+            double w = metrics.horizontalAdvance(row.cells[col]);
+            if (col == 0 && row.color.isValid())
+                w += swatch + 4;
+            widths[col] = std::max(widths[col], w);
+        }
+    }
+    constexpr double kPad = 6.0;
+    constexpr double kGap = 14.0;
+    const double lineHeight = metrics.height() + 2;
+    const double tableWidth = widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
+    const QRectF box(plot.right() - 6 - tableWidth, top, tableWidth, lineHeight * double(rows.size()) + 2 * kPad - 2);
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(box, 4, 4);
+
+    double y = box.top() + kPad;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const Row &row = rows[r];
+        double x = box.left() + kPad;
+        for (int col = 0; col < 4; ++col) {
+            QRectF cell(x, y, widths[col], lineHeight);
+            if (col == 0 && row.color.isValid()) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(row.color);
+                painter.drawRoundedRect(QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+                cell.setLeft(x + swatch + 4);
+            }
+            // 表头和差那一列用主要文字色，其他用次要文字色，一眼看到要的数
+            painter.setPen(r == 0 || col == 3 ? legendText() : axisText());
+            painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
+            x += widths[col] + kGap;
+        }
+        y += lineHeight;
+    }
+}
+
+// 鼠标悬停：十字虚线 + 鼠标处的纵轴值(左边) + 离鼠标最近那一帧各通道的值(鼠标旁边)。
+// 值是从缓冲区里按帧号直接取的原始数据：20 万点挤在一千个像素里时，画出来的是每列的最大最小值，
+// 读数照样是那一帧准确的值
+void WaveformView::drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
+{
+    const QRectF plot = plotRect();
+    const QFontMetricsF metrics(painter.font());
+    const qint64 frame = frameAtX(range, m_hoverPos.x());
+    const double x = xOfFrame(range, frame);  // 竖线吸到这一帧上，不是鼠标的位置
+    const double mouseY = m_hoverPos.y();
+
+    painter.setPen(QPen(crosshair(), 0, Qt::DashLine));
+    painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
+    painter.drawLine(QPointF(plot.left(), mouseY), QPointF(plot.right(), mouseY));
+
+    // 鼠标那一高度的纵轴值，贴着左边画，盖住那里的刻度数字
+    const QString yText = formatValue(valueAtY(mouseY));
+    const double labelHeight = metrics.height() + 2;
+    QRectF yBox(plot.left() + 4, mouseY - labelHeight / 2, metrics.horizontalAdvance(yText) + 10, labelHeight);
+    painter.setPen(QPen(crosshair(), 0));
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(yBox, 3, 3);
+    painter.setPen(legendText());
+    painter.drawText(yBox, Qt::AlignCenter, yText);
+
+    // 每条曲线在这一帧的位置画个小圆点
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (int c : channels) {
+        const double v = double(m_store->valueAt(c, frame));
+        if (!std::isfinite(v))
+            continue;
+        painter.setPen(QPen(background(), 1.5));
+        painter.setBrush(m_store->channel(c).color);
+        painter.drawEllipse(QPointF(x, yOfValue(v)), 3.5, 3.5);
+    }
+    painter.setRenderHint(QPainter::Antialiasing, false);
+
+    // 读数框：第一行帧号，下面每个通道"色块 名字 值"
+    QStringList names{tr("第 %1 帧").arg(frame)};
+    QStringList values{QString()};
+    QList<QColor> colors{QColor()};
+    for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
+        const int c = channels[i];
+        names << m_store->channel(c).name;
+        values << formatValue(double(m_store->valueAt(c, frame)));
+        colors << m_store->channel(c).color;
+    }
+    const double swatch = metrics.height() * 0.6;
+    double nameWidth = 0;
+    double valueWidth = 0;
+    for (int i = 0; i < names.size(); ++i) {
+        // 第一行(帧号)没有值那一列，可以占满整行，不算进名字那一列的宽度
+        if (i == 0)
+            continue;
+        nameWidth = std::max(nameWidth, metrics.horizontalAdvance(names[i]) + swatch + 4);
+        valueWidth = std::max(valueWidth, metrics.horizontalAdvance(values[i]));
+    }
+    constexpr double kPad = 6.0;
+    constexpr double kGap = 14.0;
+    const double lineHeight = metrics.height() + 2;
+    const double width = std::max(metrics.horizontalAdvance(names[0]), nameWidth + kGap + valueWidth) + 2 * kPad;
+    const double height = lineHeight * double(names.size()) + 2 * kPad - 2;
+
+    // 放在鼠标右下方；右边、下边放不下就翻到另一边，不跑出绘图区
+    QRectF box(x + 12, mouseY + 12, width, height);
+    if (box.right() > plot.right() - 2)
+        box.moveRight(x - 12);
+    if (box.bottom() > plot.bottom() - 2)
+        box.moveBottom(mouseY - 12);
+    if (box.top() < plot.top() + 2)
+        box.moveTop(plot.top() + 2);
+
+    painter.setPen(QPen(crosshair(), 0));
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(box, 4, 4);
+
+    double y = box.top() + kPad;
+    for (int i = 0; i < names.size(); ++i) {
+        double left = box.left() + kPad;
+        if (colors[i].isValid()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(colors[i]);
+            painter.drawRoundedRect(QRectF(left, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+            left += swatch + 4;
+        }
+        painter.setPen(i == 0 ? axisText() : legendText());
+        painter.drawText(QRectF(left, y, box.right() - kPad - left, lineHeight), Qt::AlignLeft | Qt::AlignVCenter,
+                         names[i]);
+        painter.drawText(QRectF(box.left() + kPad, y, width - 2 * kPad, lineHeight), Qt::AlignRight | Qt::AlignVCenter,
+                         values[i]);
+        y += lineHeight;
     }
 }

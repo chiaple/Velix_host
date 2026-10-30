@@ -68,6 +68,8 @@ private slots:
     void storeKeepsUserNames();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
+    void storeValueAtFrame();
+    void timeWindowCursors();
     void simulatedSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
     void gridPlacementSnapsToNeighbors();
@@ -601,6 +603,60 @@ void TestStreamDecoder::timeWindowZoomAndScroll()
 }
 
 // 测试数据源生成的字节流，交给解码器后应该干干净净地分成通道描述、波形帧、文字
+void TestStreamDecoder::storeValueAtFrame()
+{
+    ChannelStore store(10);  // 只存 10 帧
+    QList<QList<float>> frames;
+    for (int i = 0; i < 25; ++i)
+        frames.append(QList<float>{float(i), float(i * 10)});
+    store.appendFrames(frames);  // 编号 0 ~ 24，缓冲区里只剩 15 ~ 24
+
+    QCOMPARE(store.valueAt(0, 15), 15.0f);
+    QCOMPARE(store.valueAt(1, 24), 240.0f);
+    QVERIFY(std::isnan(store.valueAt(0, 14)));  // 已经被挤出去了
+    QVERIFY(std::isnan(store.valueAt(0, 25)));  // 还没收到
+    QVERIFY(std::isnan(store.valueAt(2, 20)));  // 没有这个通道
+    QVERIFY(std::isnan(store.valueAt(-1, 20)));
+}
+
+void TestStreamDecoder::timeWindowCursors()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 300; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);  // 编号 0 ~ 299
+    window.setSize(90);          // 画面是 210 ~ 299
+
+    QSignalSpy changed(&window, &TimeWindow::changed);
+    window.setCursorsShown(true);
+    QVERIFY(window.cursorsShown());
+    QVERIFY(window.isPaused());  // 还在滚动时打开：先暂停
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorA), 240);  // 画面的 1/3
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorB), 270);  // 画面的 2/3
+    QVERIFY(changed.count() > 0);
+
+    window.setCursorFrame(TimeWindow::CursorA, 100);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorA), 100);
+    window.setCursorFrame(TimeWindow::CursorB, 5000);  // 还没收到的帧：停在最新的一帧
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorB), 299);
+    window.setCursorFrame(TimeWindow::CursorA, -7);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorA), 0);
+
+    // 游标跟着数据走：往回翻，帧编号不变
+    window.scrollBy(50);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorB), 299);
+
+    changed.clear();
+    window.setCursorFrame(TimeWindow::CursorB, 299);  // 没变：不发信号
+    QCOMPARE(changed.count(), 0);
+
+    window.setCursorsShown(false);
+    QVERIFY(!window.cursorsShown());
+    QVERIFY(window.isPaused());  // 关掉游标不自动继续，用户可能还要接着看
+}
+
 void TestStreamDecoder::simulatedSourceThroughDecoder()
 {
     SimulatedSource source;

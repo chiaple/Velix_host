@@ -26,6 +26,8 @@ inline QColor pausedText() { return Theme::color(QStringLiteral("warning")); }
 inline QColor manualText() { return Theme::color(QStringLiteral("accent")); }
 inline QColor overlayBackground() { return Theme::color(QStringLiteral("overlayBg")); }  // 浮在曲线上的文字底色，半透明，曲线从下面透出来
 inline QColor legendText() { return Theme::color(QStringLiteral("text")); }
+inline QColor measureCursor() { return Theme::color(QStringLiteral("measureCursor")); }  // 波形图的测量游标 A / B
+inline QColor crosshair() { return Theme::color(QStringLiteral("crosshair")); }          // 鼠标悬停时的十字虚线
 
 // 绘图区四周留给坐标轴文字的空间。
 // 纵轴刻度数字画在绘图区里面的左边(见 drawYLabel)，左、右、上都不留白，曲线能用满整个宽度；

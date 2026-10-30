@@ -44,6 +44,9 @@ public:
     qsizetype bufferedFrames() const;
     // 从开始到现在一共收到多少帧，波形横轴的编号用它
     qint64 totalFrames() const { return m_totalFrames; }
+    // 第 frameNumber 帧(跟 totalFrames 一样从连接开始数)第 index 个通道的值。
+    // 这一帧已经被新数据挤出缓冲区、还没收到，或者没有这个通道：返回 NaN。波形图的游标读数用
+    float valueAt(int index, qint64 frameNumber) const;
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
