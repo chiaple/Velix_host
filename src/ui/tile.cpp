@@ -53,6 +53,9 @@ Tile::Tile(const QString &title, QWidget *parent)
     setProperty("role", "tile");  // 外观在 theme.qss 里按 role 定义
     m_title->setProperty("role", "tileTitle");  // 半透明底色的小标签，压在内容上也看得清
     m_title->setTextFormat(Qt::RichText);       // 按 HTML 显示：波形图在通道名前面画带颜色的小方块
+    // 按 HTML 显示的标签默认会自己接住鼠标按下(为了点文字里的链接)，按下传不到页面，就按住名字拖不动了。
+    // 标签里没有链接，不要它处理鼠标：按下照常交给页面去拖动(双击改名由 eventFilter 处理，不受影响)
+    m_title->setTextInteractionFlags(Qt::NoTextInteraction);
     m_title->setText(m_name.toHtmlEscaped());
     m_title->setCursor(Qt::OpenHandCursor);     // 提示：按住名字可以拖动
     m_title->setToolTip(tr("按住拖动，双击改名，右键看更多操作"));
