@@ -248,8 +248,9 @@ void Workspace::addPage(const QString &name)
     scroll->setWidgetResizable(true);  // 画布宽度跟着滚动区走，高度由画布自己决定
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(canvas);
-    // 滚动条浮在画布上面，不占宽度：控件多到超出一屏时，控件不会因为冒出滚动条被挤窄
-    new OverlayScrollBar(scroll);  // 父控件是 scroll，跟着它一起删，不用自己 delete
+    // 滚动条放在工作台右边那条 12 像素的缝里(主窗口分隔条的宽度 / 右边距，见 MainWindow::setupCentralArea)，
+    // 不占画布的宽度：控件多到超出一屏时，不会因为冒出滚动条被挤窄。滚动区删掉时它自己跟着删
+    new OverlayScrollBar(scroll, 12);
 
     const QString pageName = name.isEmpty() ? tr("页面 %1").arg(m_nextPageNumber) : name;
     ++m_nextPageNumber;

@@ -681,7 +681,9 @@ void MainWindow::setupCentralArea()
     m_workspace->addHeaderWidget(m_expandSidebar);
 
     m_mainSplitter = new QSplitter(Qt::Horizontal, this);
-    m_mainSplitter->setHandleWidth(12);  // 分隔条透明，宽度就是两边之间的间距
+    // 分隔条透明，宽度就是两边之间的间距。工作台的滚动条就放在这条缝(侧边栏收起时是右边距)里，
+    // 改这里的 12 也要改 Workspace::addPage 里 OverlayScrollBar 的 12
+    m_mainSplitter->setHandleWidth(12);
     m_mainSplitter->setContentsMargins(12, 12, 12, 12);
     m_mainSplitter->addWidget(m_workspace);
     m_mainSplitter->addWidget(m_sidebar);
