@@ -766,6 +766,11 @@ QTableView::item {
     border: none;
 }
 
+/* 双击格子改名时的输入框：盖在格子上面，底色必须不透明，不然面板透明时原来的名字会透出来 */
+QAbstractItemView QLineEdit {
+    background: @inputSolidBg;
+}
+
 QHeaderView::section {
     background: @surfaceBg;
     color: @mutedText;

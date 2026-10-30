@@ -157,12 +157,17 @@ void rebuild()
         background() = g_backgroundPath.isEmpty() ? QPixmap() : loadImage(g_backgroundPath, g_backgroundRotation);
     }
 
-    // 两个不让用户直接改、跟着别的颜色算出来的：
+    // 几个不让用户直接改、跟着别的颜色算出来的：
     //   popupBg：右键菜单、下拉列表的底色，跟面板一样但总是不透明(弹出窗口半透明会透出黑底)
     //   mainWindowBg：主窗口底色，有背景图或毛玻璃时透明(图由 MainWindow 自己画，毛玻璃由系统画在窗口底下)
     QColor popup = g_current.value(QStringLiteral("surfaceBg"));
     popup.setAlpha(255);
     g_current.insert(QStringLiteral("popupBg"), popup);
+    //   inputSolidBg：表格里改名时弹出的输入框底色，跟输入框一样但总是不透明。
+    //   输入框是直接盖在格子上面的，面板不透明度调低后它变透明，底下格子里原来的名字就透出来，跟输入的字叠在一起
+    QColor inputSolid = g_current.value(QStringLiteral("inputBg"));
+    inputSolid.setAlpha(255);
+    g_current.insert(QStringLiteral("inputSolidBg"), inputSolid);
     const bool seeThrough = !background().isNull() || glassActive();
     g_current.insert(QStringLiteral("mainWindowBg"),
                      seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
