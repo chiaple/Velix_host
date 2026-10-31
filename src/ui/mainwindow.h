@@ -10,6 +10,8 @@
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
+class QGraphicsDropShadowEffect;
+class QPropertyAnimation;
 class QProgressBar;
 class QLabel;
 class QPushButton;
@@ -95,6 +97,8 @@ private:
     QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
+    // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
+    void updateBrandGlow();
     void updateLinkStats();
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
     // 流程自己发的命令不走这里
@@ -168,7 +172,12 @@ private:
     QComboBox *m_connectionBox = nullptr;           // 连接方式
     QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
     QComboBox *m_protocolBox = nullptr;
-    QPushButton *m_connectButton = nullptr;
+    QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态
+    QGraphicsDropShadowEffect *m_brandGlow = nullptr;  // VELIX 外面那层光晕(0 偏移的阴影，看起来像发光)
+    QPropertyAnimation *m_brandGlowPulse = nullptr;    // 连接中 / 已连接时让光晕慢慢呼吸的动画
+    bool m_brandHovered = false;                       // 鼠标是不是在 VELIX 上(决定光晕颜色)
+    bool m_brandGlowPulsing = false;                   // 呼吸动画现在跑着没有
+    QString m_brandGlowKey;                            // 现在呼吸的是什么颜色(换状态时按它判断要不要重启动画)
     QPushButton *m_recordButton = nullptr;
     QLabel *m_stateLabel = nullptr;
     QLabel *m_statsLabel = nullptr;

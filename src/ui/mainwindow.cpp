@@ -19,6 +19,8 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QGraphicsDropShadowEffect>
+#include <QPropertyAnimation>
 #include <QHBoxLayout>
 #include <QLocale>
 #include <QMessageBox>
@@ -133,9 +135,10 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     connectDataFlow();
 
-    // 外观变了(换了背景图、调了暗化、开关毛玻璃)：重画一遍窗口底层
+    // 外观变了(换了背景图、调了暗化、开关毛玻璃)：重画一遍窗口底层，光晕颜色也跟着新配色换
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
         updateGlass();
+        updateBrandGlow();
         update();
     });
     updateGlass();  // 启动时按保存的设置显示 / 藏起毛玻璃
@@ -288,7 +291,8 @@ void MainWindow::checkForUpdates(bool quiet)
     });
     connect(m_updates, &UpdateChecker::failed, context, [this, done](const QString &error) {
         done();
-        QMessageBox::warning(this, tr("检查更新"), tr("没查到最新版本：%1\n可以直接打开 https://velixhost.chiaple.xyz 看").arg(error));
+        QMessageBox::warning(this, tr("检查更新"),
+                             tr("没查到最新版本：%1\n可以直接打开 %2 看").arg(error, UpdateChecker::website().toString()));
     });
     m_updates->check(QCoreApplication::applicationVersion());
 }
@@ -448,8 +452,32 @@ void MainWindow::setupToolBar()
     logo->setPixmap(QIcon(QStringLiteral(":/icon/app-icon.png"))
                         .pixmap(QSize(28, 28), devicePixelRatioF()));
 
-    auto *brand = new QLabel(QStringLiteral("VELIX"), bar);
+    // 左上角的 VELIX 就是连接按钮：点一下连接 / 取消 / 断开。
+    // 用 QToolButton 而不是 QLabel，因为它自带 hover / 点击；状态颜色见 theme.qss 的 QToolButton#brand
+    auto *brand = new QToolButton(bar);
+    m_brand = brand;
     brand->setObjectName(QStringLiteral("brand"));
+    brand->setText(QStringLiteral("VELIX"));
+    brand->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    brand->setCursor(Qt::PointingHandCursor);
+    brand->setFocusPolicy(Qt::NoFocus);  // 点一下就连 / 断，不参与 Tab 键切换
+    brand->setToolTip(tr("点击连接设备"));
+    brand->setAccessibleName(tr("VELIX 连接按钮"));
+
+    // 光晕：QGraphicsDropShadowEffect 默认在文字下面投一层影子，偏移设成 (0,0) 就变成四周一圈柔光。
+    // 颜色跟着状态变，见 updateBrandGlow()；鼠标进出靠事件过滤器换颜色
+    m_brandGlow = new QGraphicsDropShadowEffect(brand);
+    m_brandGlow->setOffset(0, 0);
+    m_brandGlow->setBlurRadius(30);
+    m_brandGlow->setColor(Qt::transparent);
+    brand->setGraphicsEffect(m_brandGlow);
+    brand->installEventFilter(this);
+
+    // 连上 / 连接中时让光晕在暗和亮之间慢慢来回，像呼吸一样；只在需要时启动
+    m_brandGlowPulse = new QPropertyAnimation(m_brandGlow, "color", this);
+    m_brandGlowPulse->setDuration(2000);
+    m_brandGlowPulse->setLoopCount(-1);
+    m_brandGlowPulse->setEasingCurve(QEasingCurve::InOutSine);
 
     // 连接方式：选哪种，后面就显示哪种的参数。QStackedWidget 像一叠卡片，一次只露出一张
     m_connectionBox = new QComboBox(bar);
@@ -480,9 +508,6 @@ void MainWindow::setupToolBar()
     m_protocolBox->addItem(tr("仅 JustFloat"), int(StreamDecoder::Mode::JustFloatOnly));
     m_protocolBox->addItem(tr("仅文字 / FireWater"), int(StreamDecoder::Mode::TextOnly));
 
-    m_connectButton = new QPushButton(bar);
-    m_connectButton->setObjectName(QStringLiteral("connectButton"));
-
     // 录制：把收到的原始字节连同时间存成 .vxrec，以后连接方式选「回放文件」按原来的节奏重放
     m_recordButton = new QPushButton(tr("录制"), bar);
     m_recordButton->setCheckable(true);
@@ -496,7 +521,6 @@ void MainWindow::setupToolBar()
     bar->addSeparator();
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
-    bar->addWidget(m_connectButton);
     bar->addWidget(m_recordButton);
 
     // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
@@ -571,6 +595,12 @@ void MainWindow::setupTitleBar(QToolBar *bar)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // VELIX 的鼠标进出：只换光晕颜色(字本身的 hover 变色由样式表管)，事件照常往下传
+    if (watched == m_brand && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
+        m_brandHovered = event->type() == QEvent::Enter;
+        updateBrandGlow();
+    }
+
     // 只有点在工具栏空白处(或者文字标签这种不处理鼠标的控件上)，事件才会传到工具栏本身；
     // 点在按钮、下拉框上的，它们自己就处理掉了，不会到这里
     // 工具栏的底色由这里画，不交给 QToolBar 自己画：
@@ -805,7 +835,7 @@ void MainWindow::updateRecordButton()
 void MainWindow::connectDataFlow()
 {
     // 工具栏
-    connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
+    connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, [this] {
         m_decoder->setMode(StreamDecoder::Mode(m_protocolBox->currentData().toInt()));
     });
@@ -1071,28 +1101,92 @@ void MainWindow::updateConnectionState()
     const DataSource *pending = source ? nullptr : connectingSource();
     const bool open = source != nullptr;
 
-    // 正在连的时候按钮是「取消」：点了放弃这次连接
-    m_connectButton->setText(open ? tr("断开") : pending ? tr("取消") : tr("连接"));
-    // 连着、正在连的时候都不能换连接方式、不能改参数
+    // VELIX 就是连接按钮：颜色表示状态(没连白、正在连橙、连上绿)，点一下连接 / 取消 / 断开
     m_connectionBox->setEnabled(!open && !pending);
     for (ConnectionPanel *panel : std::as_const(m_panels))
         panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
 
-    if (source)
+    if (source) {
         m_stateLabel->setText(tr("● 已连接 %1").arg(source->description()));
-    else if (pending)
+        m_brand->setToolTip(tr("已连接 %1，点一下断开").arg(source->description()));
+    } else if (pending) {
         m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
-    else
+        m_brand->setToolTip(tr("正在连接 %1… 点一下取消").arg(pending->description()));
+    } else {
         m_stateLabel->setText(tr("● 未连接"));
+        m_brand->setToolTip(tr("点击连接设备"));
+    }
 
-    // 样式表里按 connected 属性给按钮和状态文字换颜色，改完属性要刷新样式
-    m_connectButton->setProperty("connected", open);
+    // 样式表里按 connected / connecting 属性给 VELIX 和状态文字换颜色，改完属性要刷新样式
+    m_brand->setProperty("connected", open);
+    m_brand->setProperty("connecting", pending != nullptr);
     m_stateLabel->setProperty("connected", source != nullptr);
     statusBar()->setProperty("connected", source != nullptr);  // 连上了整条状态栏变绿(像 VS Code 那样)
-    Theme::repolish(m_connectButton);
+    Theme::repolish(m_brand);
     Theme::repolishTree(statusBar());
+    updateBrandGlow();  // 字色变了，外面的光晕也跟着换颜色
 
     m_statsLabel->clear();
+}
+
+// VELIX 外面那圈光晕的颜色：
+//   没连、鼠标不在上面 -> 不发光；移上去 -> 强调蓝(告诉用户能点)
+//   正在连接 -> 橙色；连上 -> 绿色(不用移鼠标也看得见)
+//   连上 / 连接中鼠标移上去 -> 红色(点一下会断开 / 取消)
+void MainWindow::updateBrandGlow()
+{
+    if (!m_brand || !m_brandGlow)
+        return;
+
+    const bool connected = m_brand->property("connected").toBool();
+    const bool connecting = m_brand->property("connecting").toBool();
+
+    QString key;
+    if (connected)
+        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("success");
+    else if (connecting)
+        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("warning");
+    else if (m_brandHovered)
+        key = QStringLiteral("accent");
+
+    QColor color = key.isEmpty() ? QColor(Qt::transparent) : Theme::color(key);
+    if (!color.isValid())
+        color = QColor(Qt::transparent);
+    if (!key.isEmpty())
+        color = color.lighter(135);  // 光晕比字本身亮一点，在深色底上才看得出来
+    // 光晕半透明：太实会糊成一团，看不清字
+    color.setAlpha(color.alpha() == 0 ? 0 : 255);
+
+    // 连上 / 连接中、鼠标不在上面时让光晕“呼吸”：一眼就看得出现在是活的
+    const bool pulse = !m_brandHovered && (connected || connecting);
+    if (pulse) {
+        if (!m_brandGlowPulsing || m_brandGlowKey != key) {
+            m_brandGlowPulse->stop();
+            QColor dim = color;
+            QColor bright = color;
+            dim.setAlpha(120);
+            bright.setAlpha(255);
+            // 一个循环里：暗 -> 亮 -> 暗。只在两端之间单向插值的话，循环回到开头时会从最亮
+            // 一下跳回最暗(看起来就是"直接变暗")；中间加一个最亮的帧，回来和出去都是渐变的
+            m_brandGlowPulse->setStartValue(dim);
+            m_brandGlowPulse->setKeyValueAt(0.5, bright);
+            m_brandGlowPulse->setEndValue(dim);
+            m_brandGlowPulse->start();
+            m_brandGlowPulsing = true;
+            m_brandGlowKey = key;
+        }
+        m_brandGlow->setEnabled(true);
+        return;
+    }
+
+    // 没连 / 鼠标在上面：停掉呼吸，用固定颜色(没连不发光，hover 蓝，连上后 hover 红)
+    if (m_brandGlowPulsing) {
+        m_brandGlowPulse->stop();
+        m_brandGlowPulsing = false;
+    }
+    m_brandGlowKey.clear();
+    m_brandGlow->setColor(color);
+    m_brandGlow->setEnabled(color.alpha() > 0);
 }
 
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量
