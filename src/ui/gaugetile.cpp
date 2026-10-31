@@ -66,20 +66,44 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
 
-        // 正方形表盘放在正中间。圆弧下面缺一角(270°)，所以圆心往下挪一点，上下留白才均匀
-        const double side = qMin<double>(width(), height() * 1.12) - 12.0;
+        const double pad = 4.0;  // 离控件边缘留一点，圆头和抗锯齿不会被切掉
+        const double innerW = width() - pad * 2.0;
+        const double innerH = height() - pad * 2.0;
+        const double side = qMin(innerW, innerH);
         if (side < 40)
             return;
-        const double radius = side / 2.0;
-        const QPointF center(width() / 2.0, height() / 2.0 + radius * 0.12);
-        const double ring = qMax(2.0, side * 0.018);  // 圆弧粗细：细一点，像仪器的表盘
-        const double arcRadius = radius * 0.74;       // 圆弧缩进去一圈，外面放刻度和数字
-        const QRectF arcRect(center.x() - arcRadius, center.y() - arcRadius, 2 * arcRadius, 2 * arcRadius);
-        const bool showLabels = side >= 150;  // 太小了数字挤成一团，只画刻度
 
         // 数值 → 角度(0 在起点，1 在终点)
         const double span = maximum - minimum;
         auto fraction = [&](double v) { return span > 0 ? qBound(0.0, (v - minimum) / span, 1.0) : 0.0; };
+        const double step = span > 0 ? PlotStyle::niceStep(span, 5) : 1.0;
+        const double minor = step / 5.0;
+        auto labelText = [&](double v) {
+            return QString::number(std::abs(v) < minor * 1e-3 ? 0.0 : v, 'g', 4);
+        };
+
+        // 刻度数字的字号先定下来：圆弧的半径要把数字占的地方让出来，才不会被切掉
+        QFont tickFont = painter.font();
+        tickFont.setPixelSize(qMax(9, int(side * 0.045)));
+        const QFontMetricsF tickMetrics(tickFont);
+        const double halfLabel = span > 0
+                                     ? qMax(tickMetrics.horizontalAdvance(labelText(minimum)),
+                                            tickMetrics.horizontalAdvance(labelText(maximum)))
+                                           / 2.0
+                                     : 0.0;
+        const double labelGap = qMax(3.0, side * 0.015);
+
+        // 圆弧尽量大，只给外面的刻度数字留一条。横向要用上左右两边，纵向注意 270° 圆弧上下不对称：
+        // 上面到圆心上方 R，下面只到圆心下方 0.707R，总高 1.707R
+        const double bandX = labelGap + tickMetrics.height() / 2.0 + halfLabel;
+        const double bandY = labelGap + tickMetrics.height() / 2.0;
+        const double arcRadius = qMax(10.0, qMin(innerW / 2.0 - bandX, (innerH - 2.0 * bandY) / 1.70710678));
+        // 圆心往下挪一点，上下留白才均匀(270° 圆弧下面缺一角)
+        const QPointF center(width() / 2.0, height() / 2.0 + arcRadius * 0.1465);
+        const double ring = qMax(2.0, side * 0.02);  // 圆弧粗细：细一点，像仪器的表盘
+        const QRectF arcRect(center.x() - arcRadius, center.y() - arcRadius, 2 * arcRadius, 2 * arcRadius);
+        const bool showLabels = side >= 110;  // 太小了数字挤成一团，只画刻度
+
         // 表盘上某个比例处的方向。屏幕的 y 轴朝下，所以 sin 取负
         auto direction = [&](double f) {
             const double angle = qDegreesToRadians(kStartDeg - f * kSweepDeg);
@@ -91,14 +115,12 @@ protected:
             painter.drawArc(arcRect, int((kStartDeg - from * kSweepDeg) * 16), int(-(to - from) * kSweepDeg * 16));
         };
 
-        // 1. 底下灰色的整圈；警戒区在圆弧外侧贴一条细红线
+        // 1. 底下灰色的整圈；警戒区那段在圆弧上标红(还没填到的地方也看得见，不用再往外贴一条线)
         drawArc(0, 1, trackColor(), ring);
         const bool warnShown = warnEnabled && span > 0 && warn < maximum;
         if (warnShown) {
-            const double outer = arcRadius + ring * 1.5;
-            painter.setPen(QPen(dangerColor(), ring * 0.8, Qt::SolidLine, Qt::FlatCap));
-            painter.drawArc(QRectF(center.x() - outer, center.y() - outer, 2 * outer, 2 * outer),
-                            int((kStartDeg - fraction(warn) * kSweepDeg) * 16),
+            painter.setPen(QPen(dangerColor(), ring * 0.65, Qt::SolidLine, Qt::FlatCap));
+            painter.drawArc(arcRect, int((kStartDeg - fraction(warn) * kSweepDeg) * 16),
                             int(-(1 - fraction(warn)) * kSweepDeg * 16));
         }
 
@@ -113,17 +135,14 @@ protected:
             }
         }
 
-        // 3. 刻度：主刻度(1、2、5 × 10ⁿ 这种好看的间隔，大概 5 格)带数字，中间各 4 条小刻度
+        // 3. 刻度：主刻度(1、2、5 × 10ⁿ 这种好看的间隔，大概 5 格)带数字，中间各 4 条小刻度。
+        //    圆弧已经贴着控件边缘，刻度朝圆心方向画，画在外面会被切掉
         if (span > 0) {
-            const double step = PlotStyle::niceStep(span, 5);
-            const double minor = step / 5;
-            QFont font = painter.font();
-            font.setPixelSize(qMax(9, int(side * 0.042)));
-            painter.setFont(font);
-            const double tickInner = arcRadius + ring * 2.5;  // 刻度从圆弧外侧往外画
+            painter.setFont(tickFont);
+            const double tickOuter = arcRadius - ring * 0.5;
             const double majorLength = qMax(5.0, side * 0.035);
             const double minorLength = majorLength * 0.5;
-            const double labelRadius = tickInner + majorLength + side * 0.055;
+            const double labelRadius = arcRadius + labelGap + tickMetrics.height() / 2.0;
             const double first = std::ceil(minimum / minor - 1e-6) * minor;
             for (int i = 0;; ++i) {
                 const double v = first + i * minor;
@@ -133,32 +152,53 @@ protected:
                 const QPointF dir = direction(fraction(v));
                 const bool danger = warnShown && v >= warn - minor * 1e-6;
                 painter.setPen(QPen(danger ? dangerColor() : (major ? tickMajorColor() : tickColor()), major ? 1.2 : 1.0));
-                painter.drawLine(center + dir * tickInner, center + dir * (tickInner + (major ? majorLength : minorLength)));
+                painter.drawLine(center + dir * tickOuter,
+                                 center + dir * (tickOuter - (major ? majorLength : minorLength)));
                 if (!major || !showLabels)
                     continue;
                 painter.setPen(danger ? dangerColor() : PlotStyle::axisText());
-                const QString label = QString::number(std::abs(v) < minor * 1e-3 ? 0.0 : v, 'g', 4);
-                const QRectF box(center + dir * labelRadius - QPointF(30, 10), QSizeF(60, 20));
+                const QString label = labelText(v);
+                const double textWidth = tickMetrics.horizontalAdvance(label);
+                QRectF box(center + dir * labelRadius - QPointF(textWidth / 2.0 + 2.0, tickMetrics.height() / 2.0 + 1.0),
+                           QSizeF(textWidth + 4.0, tickMetrics.height() + 2.0));
+                // 极端位置的数字(左右两头)往控件里挪一点，保证整个数字都在画面里
+                box.moveLeft(qBound(1.0, box.left(), qMax(1.0, width() - box.width() - 1.0)));
+                box.moveTop(qBound(1.0, box.top(), qMax(1.0, height() - box.height() - 1.0)));
                 painter.drawText(box, Qt::AlignCenter, label);
             }
         }
 
         // 4. 中间：数值(细一点的大字)、单位、通道名
+        const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
         QFont big = painter.font();
-        big.setPixelSize(qMax(12, int(side * 0.12)));
         big.setWeight(QFont::Light);
+        // 数值能占的宽度：两边要避开圆弧和朝里的刻度
+        const double maxTextWidth =
+            qMax(20.0, 2.0 * arcRadius - 2.0 * (ring + qMax(5.0, side * 0.035)) - side * 0.06);
+        int pixelSize = qMax(12, int(side * 0.19));
+        auto valueTextWidth = [&](int pixels) {
+            QFont font = big;
+            font.setPixelSize(pixels);
+            return QFontMetricsF(font).horizontalAdvance(text);
+        };
+        while (pixelSize > 10 && valueTextWidth(pixelSize) > maxTextWidth)
+            --pixelSize;  // 数值太长(比如 -12345.678)就缩字号，不让它压到圆弧上
+        big.setPixelSize(pixelSize);
         painter.setFont(big);
         painter.setPen(alarm ? dangerColor() : textColor());
-        const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
-        painter.drawText(QRectF(center.x() - arcRadius, center.y() - side * 0.11, 2 * arcRadius, side * 0.16), Qt::AlignCenter, text);
+        painter.drawText(QRectF(center.x() - arcRadius, center.y() - side * 0.14, 2 * arcRadius, side * 0.24),
+                         Qt::AlignCenter, text);
 
         QFont small = painter.font();
-        small.setPixelSize(qMax(9, int(side * 0.045)));
+        small.setPixelSize(qMax(9, int(side * 0.058)));
         small.setWeight(QFont::Normal);
         painter.setFont(small);
         painter.setPen(PlotStyle::axisText());
         const QString caption = unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
-        painter.drawText(QRectF(center.x() - arcRadius, center.y() + side * 0.06, 2 * arcRadius, side * 0.08), Qt::AlignCenter, caption);
+        const QFontMetricsF smallMetrics(small);
+        const QString captionText = smallMetrics.elidedText(caption, Qt::ElideRight, 2.0 * arcRadius - side * 0.06);
+        painter.drawText(QRectF(center.x() - arcRadius, center.y() + side * 0.105, 2 * arcRadius, side * 0.09),
+                         Qt::AlignCenter, captionText);
     }
 };
 
