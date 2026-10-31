@@ -66,16 +66,21 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
 
-        // 正方形表盘放在正中间。圆弧下面缺一角(270°)，所以圆心往下挪一点，上下留白才均匀
-        const double side = qMin<double>(width(), height() * 1.12) - 12.0;
+        // 正方形表盘尽量占满控件：只留 4 像素。高度乘 1.12，控件扁一点时圆弧也能画大些
+        const double side = qMin<double>(width(), height() * 1.12) - 8.0;
         if (side < 40)
             return;
         const double radius = side / 2.0;
-        const QPointF center(width() / 2.0, height() / 2.0 + radius * 0.12);
-        const double ring = qMax(2.0, side * 0.018);  // 圆弧粗细：细一点，像仪器的表盘
-        const double arcRadius = radius * 0.74;       // 圆弧缩进去一圈，外面放刻度和数字
+
+        // 刻度数字太小会挤成一团：小控件不写一圈数字，只在圆弧两头写最小值 / 最大值(见第 4 步)
+        const bool showLabels = side >= 170;
+
+        const double ring = qMax(3.0, side * 0.018);  // 圆弧粗细：细一点，像仪器的表盘
+        // 没有一圈数字要放时，圆弧不用在外面留出那一圈，可以再大一圈，方块里就少空一块
+        const double arcRadius = radius * (showLabels ? 0.72 : 0.82);
+        // 270° 的圆弧上面比下面高出 (1 - 0.707) 个半径，圆心往下挪一半，上下留白才均匀
+        const QPointF center(width() / 2.0, height() / 2.0 + arcRadius * 0.146);
         const QRectF arcRect(center.x() - arcRadius, center.y() - arcRadius, 2 * arcRadius, 2 * arcRadius);
-        const bool showLabels = side >= 150;  // 太小了数字挤成一团，只画刻度
 
         // 数值 → 角度(0 在起点，1 在终点)
         const double span = maximum - minimum;
@@ -95,7 +100,7 @@ protected:
         drawArc(0, 1, trackColor(), ring);
         const bool warnShown = warnEnabled && span > 0 && warn < maximum;
         if (warnShown) {
-            const double outer = arcRadius + ring * 1.5;
+            const double outer = arcRadius + ring * 1.2;
             painter.setPen(QPen(dangerColor(), ring * 0.8, Qt::SolidLine, Qt::FlatCap));
             painter.drawArc(QRectF(center.x() - outer, center.y() - outer, 2 * outer, 2 * outer),
                             int((kStartDeg - fraction(warn) * kSweepDeg) * 16),
@@ -120,10 +125,11 @@ protected:
             QFont font = painter.font();
             font.setPixelSize(qMax(9, int(side * 0.042)));
             painter.setFont(font);
-            const double tickInner = arcRadius + ring * 2.5;  // 刻度从圆弧外侧往外画
-            const double majorLength = qMax(5.0, side * 0.035);
-            const double minorLength = majorLength * 0.5;
-            const double labelRadius = tickInner + majorLength + side * 0.055;
+            const QFontMetricsF tickMetrics(font);
+            const double tickInner = arcRadius + ring * 2.0;  // 刻度从圆弧外侧往外画
+            const double majorLength = qMax(5.0, side * 0.032);
+            const double minorLength = majorLength * 0.55;
+            const double labelRadius = tickInner + majorLength + tickMetrics.height() * 0.75;
             const double first = std::ceil(minimum / minor - 1e-6) * minor;
             for (int i = 0;; ++i) {
                 const double v = first + i * minor;
@@ -138,27 +144,78 @@ protected:
                     continue;
                 painter.setPen(danger ? dangerColor() : PlotStyle::axisText());
                 const QString label = QString::number(std::abs(v) < minor * 1e-3 ? 0.0 : v, 'g', 4);
-                const QRectF box(center + dir * labelRadius - QPointF(30, 10), QSizeF(60, 20));
+                // 数字框以刻度外侧为中心；贴到控件边上时往里挪一点，别被切掉
+                const double textWidth = tickMetrics.horizontalAdvance(label);
+                QRectF box(center + dir * labelRadius - QPointF(textWidth / 2.0, tickMetrics.height() / 2.0),
+                           QSizeF(textWidth, tickMetrics.height()));
+                box.moveLeft(qBound(0.0, box.left(), width() - box.width()));
+                box.moveTop(qBound(0.0, box.top(), height() - box.height()));
                 painter.drawText(box, Qt::AlignCenter, label);
             }
         }
 
-        // 4. 中间：数值(细一点的大字)、单位、通道名
-        QFont big = painter.font();
-        big.setPixelSize(qMax(12, int(side * 0.12)));
-        big.setWeight(QFont::Light);
-        painter.setFont(big);
-        painter.setPen(alarm ? dangerColor() : textColor());
-        const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
-        painter.drawText(QRectF(center.x() - arcRadius, center.y() - side * 0.11, 2 * arcRadius, side * 0.16), Qt::AlignCenter, text);
+        // 4. 小控件：没有一圈刻度数字，就在圆弧两头写最小值、最大值 —— 左下、右下这两个角本来空着，
+        //    正好用上；看一眼也知道现在这个数在量程里的位置
+        if (!showLabels && span > 0) {
+            QFont endFont = painter.font();
+            endFont.setPixelSize(qMax(9, int(arcRadius * 0.17)));
+            painter.setFont(endFont);
+            const QFontMetricsF metrics(endFont);
+            const double endX = arcRadius * 0.707;  // 圆弧两个端点在横向上的偏移
+            const double endY = center.y() + endX;  // 竖向也是 0.707 个半径，在圆心下面
+            // 两个端点下面各写一个数，宽度最多到中间，不会挤在一起，也不会被控件边缘切掉
+            const double labelWidth = qMax(10.0, 2 * endX - 8.0);
+            const double textTop = qMin(endY + ring * 0.8 + metrics.height() * 0.2,
+                                        height() - metrics.height() - 1.0);
+            const QString minText = metrics.elidedText(QString::number(minimum, 'g', 4), Qt::ElideRight, labelWidth);
+            const QString maxText = metrics.elidedText(QString::number(maximum, 'g', 4), Qt::ElideRight, labelWidth);
+            painter.setPen(PlotStyle::axisText());
+            painter.drawText(QRectF(center.x() - endX - labelWidth / 2, textTop, labelWidth, metrics.height()),
+                             Qt::AlignCenter, minText);
+            // 最大值一定落在警戒区里(警戒值比最大值小)，跟着刻度一起标红
+            painter.setPen(warnShown ? dangerColor() : PlotStyle::axisText());
+            painter.drawText(QRectF(center.x() + endX - labelWidth / 2, textTop, labelWidth, metrics.height()),
+                             Qt::AlignCenter, maxText);
+        }
 
-        QFont small = painter.font();
-        small.setPixelSize(qMax(9, int(side * 0.045)));
-        small.setWeight(QFont::Normal);
-        painter.setFont(small);
-        painter.setPen(PlotStyle::axisText());
+        // 5. 中间：数值(细一点的大字)，下面一行是通道名和单位
+        const QString text = hasValue && std::isfinite(value) ? QString::number(value, 'f', decimals) : QStringLiteral("—");
+        const double maxTextWidth = 2 * arcRadius - ring * 2.0 - 6.0;  // 圆弧内圈能放字的宽度
+
+        QFont valueFont = painter.font();
+        valueFont.setWeight(QFont::Light);
+        double valueSize = qMax(12.0, arcRadius * 0.37);
+        valueFont.setPixelSize(int(valueSize));
+        // 数值很长(比如 -12345.678)时按宽度缩小字号，别顶到圆弧上
+        QFontMetricsF valueMetrics(valueFont);
+        const double measured = valueMetrics.horizontalAdvance(text);
+        if (measured > maxTextWidth && measured > 0) {
+            valueSize = qMax(9.0, valueSize * maxTextWidth / measured);
+            valueFont.setPixelSize(int(valueSize));
+            valueMetrics = QFontMetricsF(valueFont);
+        }
+
+        QFont captionFont = valueFont;
+        captionFont.setWeight(QFont::Normal);
+        captionFont.setPixelSize(qMax(9, int(arcRadius * 0.14)));
+        const QFontMetricsF captionMetrics(captionFont);
         const QString caption = unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
-        painter.drawText(QRectF(center.x() - arcRadius, center.y() + side * 0.06, 2 * arcRadius, side * 0.08), Qt::AlignCenter, caption);
+        // 通道名字很长时用省略号收尾，不要盖到圆弧上
+        const QString captionShown =
+            captionMetrics.elidedText(caption, Qt::ElideRight, qMax(10.0, 2 * arcRadius - ring * 2.0));
+
+        // 数值和下面那行字当成一整块，放在圆心的上下正中间
+        const double blockGap = qMax(1.0, arcRadius * 0.02);
+        const double blockTop = center.y() - (valueMetrics.height() + blockGap + captionMetrics.height()) / 2.0;
+        painter.setFont(valueFont);
+        painter.setPen(alarm ? dangerColor() : textColor());
+        painter.drawText(QRectF(center.x() - arcRadius, blockTop, 2 * arcRadius, valueMetrics.height()),
+                         Qt::AlignCenter, text);
+        painter.setFont(captionFont);
+        painter.setPen(PlotStyle::axisText());
+        painter.drawText(QRectF(center.x() - arcRadius, blockTop + valueMetrics.height() + blockGap, 2 * arcRadius,
+                                captionMetrics.height()),
+                         Qt::AlignCenter, captionShown);
     }
 };
 
