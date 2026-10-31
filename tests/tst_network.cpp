@@ -164,6 +164,10 @@ void TestNetwork::updateVersionsAndFormats()
     QCOMPARE(UpdateChecker::compareVersions("v0.2", "0.2.0"), 0);      // 缺的段算 0
     QVERIFY(UpdateChecker::compareVersions("v0.2.0", "v0.2.1") < 0);
 
+    // 官网地址：界面左上角的 VELIX 点开用，必须是有效的 https 地址
+    QVERIFY(UpdateChecker::website().isValid());
+    QCOMPARE(UpdateChecker::website().scheme(), QStringLiteral("https"));
+
     ReleaseInfo release;
     // JSON 先放进变量：写在 QVERIFY 括号里的话，moc 看不懂 R"(...)" 这种字符串
     const QByteArray latestJson = R"({"version": "v0.3.0", "date": "2026-11-02T08:00:00+00:00", "notes": "## 新功能"})";

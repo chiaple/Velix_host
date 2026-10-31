@@ -42,6 +42,9 @@ public:
     // 测试时换成本机的假服务器
     void setSources(const QList<QUrl> &sources) { m_sources = sources; }
 
+    // 官网地址：界面左上角的 VELIX 点开、查更新失败时提示用
+    static QUrl website();
+
     // 开始查。结果用下面三个信号之一告诉你，查的时候界面不会卡
     void check(const QString &currentVersion);
     bool isChecking() const { return m_reply != nullptr; }

@@ -22,6 +22,11 @@ UpdateChecker::UpdateChecker(QObject *parent)
 {
 }
 
+QUrl UpdateChecker::website()
+{
+    return kWebsite;
+}
+
 int UpdateChecker::compareVersions(const QString &a, const QString &b)
 {
     auto parts = [](QString text) {
