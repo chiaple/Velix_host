@@ -382,13 +382,15 @@ git push host v0.1.0
 
 ## 测试
 
-协议解析、数据中心、频谱计算、纵轴平滑、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
+协议解析（含自定义协议）、数据中心、频谱计算、纵轴平滑、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
 
 ```sh
 cd build && ctest --output-on-failure
 ```
 
-也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
+也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_protocol`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
+
+自定义协议的 JSON 格式见 [docs/custom-protocol.md](docs/custom-protocol.md)（现在只有核心解析器和测试，界面还没接）。
 
 ## 目录结构
 
@@ -421,6 +423,7 @@ src/
 │   ├── protocolparser.h      解析器接口：每种协议格式一个子类
 │   ├── justfloatparser.*     JustFloat
 │   ├── textlineparser.*      文字行、FireWater、#CH
+│   ├── customprotocol.*      自定义协议：按 JSON 定义(帧头、长度、字段、校验)拆帧
 │   ├── streamdecoder.*       混合流分离：轮流问各个解析器，把消息切出来
 │   └── updatechecker.*       检查更新：查最新版本(下载网站 / GitHub)、比版本号
 ├── data/                   数据中心(不含界面代码)
@@ -500,7 +503,7 @@ src/
 │   ├── configdialog.*        导出 / 导入配置时勾选要哪几部分
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_protocol(自定义协议)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)

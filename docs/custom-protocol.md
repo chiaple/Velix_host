@@ -1,0 +1,255 @@
+# 自定义协议（表单）格式说明
+
+设备发过来的字节流，除了 JustFloat、FireWater、普通文字行这些内置格式，还可以用一份 **JSON 定义**
+描述它长什么样：帧头是什么、多长、每个通道在哪个位置、怎么缩放、怎么校验。
+
+这份说明对应代码里的 `CustomProtocolDefinition` 和 `CustomProtocolParser`
+（`src/comm/customprotocol.*`），解析器已经能用，单元测试在 `tests/tst_protocol.cpp`。
+
+> 现在只是核心解析器，**界面、协议管理和 `.velix` 导出还没接**。这一版先支持"表单能表达"的常见格式，
+> 变长字段、位域、条件结构、特殊加密以后用 JavaScript 补（Issue #6、#7）。
+
+## 一帧是怎么拆的
+
+```
+帧头 header
+  ↓
+长度（固定，或者从帧里某个字段读）
+  ↓
+字段 1、字段 2……（偏移 + 类型 + 字节序 + 缩放）
+  ↓
+校验（可选）
+  ↓
+帧尾 tail（可选）
+```
+
+`CustomProtocolParser::probe()` 先判断"开头这段像不像我的帧、整帧多长"，`take()` 再真正解析；
+半截帧、坏校验、帧尾不对的情况都在 `probe()` / `take()` 里处理，交给 `StreamDecoder` 重试或跳过。
+
+## 顶层字段
+
+| 键 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `version` | 整数 | 否 | 定义格式版本，现在固定写 `1` |
+| `name` | 字符串 | 是 | 协议名，不能为空 |
+| `header` | 字符串 | 否 | 帧头，十六进制，比如 `"AA 55"`；不写表示没有帧头 |
+| `tail` | 字符串 | 否 | 帧尾，十六进制；不写表示没有帧尾 |
+| `length` | 对象 | 是 | 帧长怎么算，见下面 |
+| `fields` | 数组 | 是 | 至少一个字段 |
+| `checksum` | 对象 | 否 | 校验；不写或 `{"type":"none"}` 表示不校验 |
+| `notes` | 字符串 | 否 | 备注，导出 / 界面上显示 |
+
+十六进制可以写 `AA 55`、`AA55`、`0xAA, 0x55`，大小写都行。
+
+### length：帧长怎么算
+
+**固定长度：**
+
+```json
+"length": { "mode": "fixed", "frame": 8 }
+```
+
+`frame` 是整帧字节数（包含帧头、校验、帧尾）。
+
+**长度写在帧里：**
+
+```json
+"length": {
+  "mode": "field",
+  "offset": 2,
+  "size": 1,
+  "endian": "little",
+  "includesHeader": true
+}
+```
+
+| 键 | 必填 | 说明 |
+|---|---|---|
+| `offset` | 是 | 长度字段在帧里的偏移（从帧头算，不能为负） |
+| `size` | 是 | 1、2 或 4 字节 |
+| `endian` | 否 | `little`（默认）或 `big` |
+| `includesHeader` | 否 | `true`（默认）：这个值就是整帧长度；`false`：它是 payload 的长度 |
+| `payloadStart` | `includesHeader=false` 时 | payload 从第几字节开始，默认等于帧头长度 |
+| `trailerLength` | `includesHeader=false` 时 | payload 后面还有几字节（校验 + 帧尾） |
+
+`includesHeader=false` 时：
+
+```
+整帧长度 = payloadStart + 长度字段的值 + trailerLength
+```
+
+所以 `trailerLength` 要写够：至少包含帧尾，校验值在帧尾倒数时也要算进去。
+
+### fields：通道字段
+
+```json
+{ "name": "电压", "unit": "V", "type": "u16", "offset": 2,
+  "endian": "little", "scale": 0.001, "bias": 0 }
+```
+
+| 键 | 必填 | 说明 |
+|---|---|---|
+| `name` | 否 | 通道名，不写就是 `CH0`、`CH1`…… |
+| `unit` | 否 | 单位，显示在通道列表、仪表、数值控件里 |
+| `type` | 是 | 见下面的类型表 |
+| `offset` | 是 | 从帧头算的偏移；**负数从帧尾倒数**（`-1` 是最后一字节） |
+| `endian` | 否 | `little`（默认）或 `big` |
+| `scale` | 否 | 实际值 = 原始值 × `scale` + `bias`，默认 1 |
+| `bias` | 否 | 默认 0 |
+
+类型：
+
+| 名字 | 字节 | 说明 |
+|---|---|---|
+| `u8` / `uint8` | 1 | 无符号 8 位 |
+| `i8` / `int8` | 1 | 有符号 8 位 |
+| `u16` / `uint16` | 2 | 无符号 16 位 |
+| `i16` / `int16` | 2 | 有符号 16 位 |
+| `u32` / `uint32` | 4 | 无符号 32 位 |
+| `i32` / `int32` | 4 | 有符号 32 位 |
+| `f32` / `float` | 4 | IEEE 754 单精度 |
+| `f64` / `double` | 8 | IEEE 754 双精度 |
+
+浮点也会乘 `scale` / 加 `bias`，一般留默认就行。
+
+### checksum：校验
+
+```json
+"checksum": {
+  "type": "crc16-modbus",
+  "offset": -4,
+  "from": 0,
+  "to": -4,
+  "endian": "little"
+}
+```
+
+| 键 | 必填 | 说明 |
+|---|---|---|
+| `type` | 是 | 见下表；`none` 表示不校验 |
+| `offset` | 是 | 校验值在帧里的位置；负数从帧尾倒数（CRC16 一般写 `-4` 到 `-2` 之间） |
+| `size` | 否 | 校验值占几字节；不写就按类型推断 |
+| `endian` | 否 | 校验值本身的字节序，默认 `little` |
+| `from` | 是 | 参与计算的第一个字节（从帧头算） |
+| `to` | 是 | 参与计算的结束位置（**不含**这一字节；负数从帧尾倒数） |
+| `complement` | 否 | 算完按位取反，默认 `false` |
+
+`from` / `to` 是 `[from, to)` 半开区间。比如校验值在最后 2 字节、前面全参与：
+
+```json
+"from": 0, "to": -2
+```
+
+校验类型：
+
+| `type` | 字节 | 算法 |
+|---|---|---|
+| `sum8` | 1 | 所有字节相加，取低 8 位 |
+| `xor8` | 1 | 所有字节异或 |
+| `crc8` | 1 | 多项式 `0x07`，初值 0 |
+| `crc16-modbus` | 2 | 反射多项式 `0xA001`，初值 `0xFFFF` |
+| `crc16-ccitt` | 2 | 多项式 `0x1021`，初值 `0xFFFF`（CCITT-FALSE） |
+| `crc32` | 4 | 反射多项式 `0xEDB88320`，初值 / 结果异或都是 `0xFFFFFFFF` |
+
+## 三个完整的例子
+
+### 1. 固定 8 字节
+
+```json
+{
+  "version": 1,
+  "name": "固定 8 字节",
+  "header": "AA 55",
+  "length": { "mode": "fixed", "frame": 8 },
+  "fields": [
+    { "name": "电压", "unit": "V", "type": "u16", "offset": 2, "endian": "little", "scale": 0.001 },
+    { "name": "电流", "unit": "A", "type": "i16", "offset": 4, "endian": "big", "scale": 0.01 }
+  ],
+  "checksum": { "type": "none" }
+}
+```
+
+数据 `AA 55 39 30 FE 0C 00 00`：
+
+- 电压：`39 30` 小端 = 12345，×0.001 = **12.345 V**
+- 电流：`FE 0C` 大端 = -500，×0.01 = **-5.00 A**
+
+### 2. 长度字段 + 校验和
+
+```json
+{
+  "version": 1,
+  "name": "长度 + 校验和",
+  "header": "AA 55",
+  "length": { "mode": "field", "offset": 2, "size": 1, "includesHeader": true },
+  "fields": [
+    { "name": "温度", "unit": "°C", "type": "i8", "offset": 3, "scale": 0.5 },
+    { "name": "湿度", "unit": "%", "type": "u8", "offset": 4 }
+  ],
+  "checksum": { "type": "sum8", "offset": -1, "from": 0, "to": -1 }
+}
+```
+
+数据 `AA 55 06 14 32 4B`：
+
+- 第 2 字节 `06`：整帧 6 字节
+- 温度：`14` = 20，×0.5 = **10.0 °C**
+- 湿度：`32` = **50 %**
+- 校验：前 5 字节相加，低 8 位 = `4B`
+
+### 3. payload 长度 + CRC16 + 帧尾
+
+```json
+{
+  "version": 1,
+  "name": "payload 长度 + CRC16 + 帧尾",
+  "header": "AA 55",
+  "tail": "0D 0A",
+  "length": {
+    "mode": "field", "offset": 2, "size": 1, "includesHeader": false,
+    "payloadStart": 3, "trailerLength": 4
+  },
+  "fields": [
+    { "name": "转速", "unit": "rpm", "type": "u16", "offset": 3, "endian": "little" }
+  ],
+  "checksum": { "type": "crc16-modbus", "offset": -4, "from": 0, "to": -4 }
+}
+```
+
+数据 `AA 55 02 F4 01 0B 14 0D 0A`：
+
+- 第 2 字节 `02`：payload 2 字节
+- 整帧：`payloadStart 3 + 2 + trailerLength 4 = 9`
+- 转速：`F4 01` 小端 = 500 rpm
+- CRC16-Modbus 算前 5 字节 = `0x140B`，小端存成 `0B 14`
+- 帧尾 `0D 0A`
+
+## 半截帧、坏数据怎么处理
+
+- 帧头 / 长度还没收全：`probe()` 返回 `NeedMore`，`StreamDecoder` 等下一批数据；
+- 帧头不对：返回 `NoMatch`，解码器跳过开头一个字节重新找帧头；
+- 帧尾不对：返回 `NoMatch`（可能是假帧，宁可跳一个字节重新同步）；
+- 收齐了但校验不对：`probe()` 仍然按长度交出去，`take()` 返回 `Discarded`，
+  这一帧的字节算"未识别"，不会污染通道数据；
+- 长度字段的值太小 / 太大（超过 1 MiB）：当作不合法，返回 `NoMatch`。
+
+## 校验规则（写定义时会检查）
+
+- 协议名不能为空，至少一个字段；
+- 固定长度要大于 0，且不能比帧头 / 帧尾短；
+- 固定帧里，字段和校验值不能超出帧范围；
+- `checksum.type != none` 时必须写 `offset`、`from`、`to`，范围不能是空的；
+- 字段的 `offset` 可以是负数（从帧尾倒数），固定帧里会换算后检查；
+- `includesHeader=false` 时，`payloadStart` 不能小于帧头长度，`trailerLength` 不能比帧尾短，
+  校验值在帧尾倒数时也不能超出 `trailerLength`。
+
+## 现在还不支持
+
+- 位域（一个字节拆成几个开关）、数组、重复字段；
+- 条件字段、变长 payload、字符串；
+- 异或 / 加密 / 特殊 CRC（不在列表里的）；
+- 在「自动识别」里和内置协议一起抢着判断（第一版会做成显式选择，避免误判）；
+- 界面：协议列表、表单、测试区、`.velix` 导出还没接。
+
+这些后面用 JavaScript（Issue #6 的第二层、#7）补，**不用改数据流主干**：
+`ProtocolParser` 还是 `probe()` / `take()` 两个函数，`StreamDecoder` 照常轮询。

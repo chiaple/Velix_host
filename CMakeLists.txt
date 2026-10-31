@@ -111,6 +111,8 @@ qt_add_library(velixcore STATIC
     src/comm/justfloatparser.cpp
     src/comm/textlineparser.h
     src/comm/textlineparser.cpp
+    src/comm/customprotocol.h
+    src/comm/customprotocol.cpp
     src/comm/streamdecoder.h
     src/comm/updatechecker.h
     src/comm/updatechecker.cpp
@@ -417,6 +419,10 @@ qt_add_executable(tst_streamdecoder tests/tst_streamdecoder.cpp)
 target_link_libraries(tst_streamdecoder PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_streamdecoder COMMAND tst_streamdecoder)
 
+qt_add_executable(tst_protocol tests/tst_protocol.cpp)
+target_link_libraries(tst_protocol PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_protocol COMMAND tst_protocol)
+
 qt_add_executable(tst_automation tests/tst_automation.cpp)
 target_link_libraries(tst_automation PRIVATE velixcore Qt6::Test)
 # 测试要读 docs 里的格式说明，核对里面的完整例子都能读进来
@@ -457,6 +463,6 @@ add_test(NAME tst_axissmoother COMMAND tst_axissmoother)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
-set_target_properties(tst_streamdecoder tst_automation tst_filetransfer tst_serialoptions
+set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       PROPERTIES WIN32_EXECUTABLE FALSE)
