@@ -523,10 +523,10 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
 
-    // 最右边：配置。外观、导出 / 导入、检查更新都收在这一个菜单里，工具栏少一个按钮
+    // 最右边：设置。外观、导出 / 导入、检查更新都收在这一个菜单里，工具栏少一个按钮
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto *config = new QPushButton(tr("配置"), bar);
+    auto *config = new QPushButton(tr("设置"), bar);
     config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
     config->setToolTip(tr("外观、导出 / 导入配置、检查更新"));
     auto *configMenu = new QMenu(config);
