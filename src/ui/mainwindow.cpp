@@ -523,20 +523,18 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
 
-    // 最右边：外观(白天 / 夜间、颜色)。中间放一个会撑开的空白，把它挤到最右
+    // 最右边：配置。外观、导出 / 导入、检查更新都收在这一个菜单里，工具栏少一个按钮
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    auto *appearance = new QPushButton(tr("外观"), bar);
-    appearance->setToolTip(tr("白天 / 夜间模式、界面颜色"));
-    connect(appearance, &QPushButton::clicked, this, [this] {
+    auto *config = new QPushButton(tr("配置"), bar);
+    config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
+    config->setToolTip(tr("外观、导出 / 导入配置、检查更新"));
+    auto *configMenu = new QMenu(config);
+    configMenu->addAction(tr("外观…"), this, [this] {
         AppearanceDialog dialog(this);
         dialog.exec();
     });
-    // 配置：导出 / 导入。按钮带下拉菜单，点开选导出还是导入
-    auto *config = new QPushButton(tr("配置"), bar);
-    config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
-    config->setToolTip(tr("把外观、工作台、指令、流程、文件区这些配置导出成一个 .velix 文件，或者从文件导入"));
-    auto *configMenu = new QMenu(config);
+    configMenu->addSeparator();
     configMenu->addAction(tr("导出配置…"), this, &MainWindow::exportConfig);
     configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
     configMenu->addSeparator();
@@ -552,7 +550,6 @@ void MainWindow::setupToolBar()
 
     bar->addWidget(spacer);
     bar->addWidget(config);
-    bar->addWidget(appearance);
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
     // 平时工具栏底色可能是半透明的(背景图 / 毛玻璃 + 面板不透明度)，展开那部分会透出底下的标签页，
