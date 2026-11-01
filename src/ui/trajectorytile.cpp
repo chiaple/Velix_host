@@ -1235,6 +1235,15 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
     grid->addWidget(m_buttonBar, 0, 0, Qt::AlignRight | Qt::AlignTop);
 
+    // 图例区当拖动把手：3D 控件没有标题标签，这里按住就能移动控件
+    auto *dragArea = new QWidget(content);
+    dragArea->setFixedSize(340, 30);
+    dragArea->setCursor(Qt::OpenHandCursor);
+    dragArea->setAttribute(Qt::WA_NoSystemBackground);
+    dragArea->setAttribute(Qt::WA_TranslucentBackground);
+    setDragHandle(dragArea);
+    grid->addWidget(dragArea, 0, 0, Qt::AlignLeft | Qt::AlignTop);
+
     m_buttonOpacity = new QGraphicsOpacityEffect(m_buttonBar);
     m_buttonOpacity->setOpacity(0.0);
     m_buttonBar->setGraphicsEffect(m_buttonOpacity);
