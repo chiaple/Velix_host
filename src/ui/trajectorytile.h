@@ -29,6 +29,8 @@ protected:
     bool showsTitle() const override { return false; }
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
+    // 3D 控件只认左上角 setDragHandle 的把手，页面的“点控件/边缘拖动”路径完全关掉
+    bool isInHeader(const QPoint &pos) const override { Q_UNUSED(pos); return false; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

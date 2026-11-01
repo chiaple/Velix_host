@@ -38,7 +38,7 @@ public:
 
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
-    bool isInHeader(const QPoint &pos) const;
+    virtual bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
 
     // 保存 / 恢复布局：基类负责类型、标题、位置，子类只管自己的设置(saveSettings / loadSettings)

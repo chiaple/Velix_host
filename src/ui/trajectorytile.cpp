@@ -1237,7 +1237,8 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
 
     // 图例区当拖动把手：3D 控件没有标题标签，这里按住就能移动控件
     auto *dragArea = new QWidget(content);
-    dragArea->setFixedSize(300, 30);
+    dragArea->setFixedSize(260, 30);
+    dragArea->setObjectName(QStringLiteral("trajectoryDragArea"));
     dragArea->setCursor(Qt::OpenHandCursor);
     dragArea->setAttribute(Qt::WA_NoSystemBackground);
     dragArea->setAttribute(Qt::WA_TranslucentBackground);
