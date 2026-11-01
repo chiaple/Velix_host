@@ -133,6 +133,8 @@ bool Tile::isInHeader(const QPoint &pos) const
         return true;
     if (m_title->isVisible() && m_title->geometry().contains(pos))
         return true;
+    if (!allowsEdgeDrag())
+        return false;
     const QMargins margins = m_layout->contentsMargins();
     return rect().contains(pos) && !rect().marginsRemoved(margins).contains(pos);
 }

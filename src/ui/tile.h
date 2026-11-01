@@ -59,6 +59,9 @@ protected:
     void enableSettings();  // 右键菜单里加一项「设置…」，点了调用 openSettings()
     void setContent(QWidget *content);
 
+    // 是否允许从控件四周 8px 的边拖动。默认允许；3D 轨迹只允许左上角图例把手
+    virtual bool allowsEdgeDrag() const { return true; }
+
     // 名字标签上显示什么。默认是控件名；波形图换成它正在画的通道。标签按 HTML 显示(可以带颜色的小方块)，
     // 普通文字里的 < & 要转义(toHtmlEscaped)。
     // 显示的东西变了，子类调 refreshTitle() 重新取

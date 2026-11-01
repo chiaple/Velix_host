@@ -28,6 +28,7 @@ public:
 protected:
     bool showsTitle() const override { return false; }
     bool canRename() const override { return false; }
+    bool allowsEdgeDrag() const override { return false; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
