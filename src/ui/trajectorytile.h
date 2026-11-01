@@ -7,8 +7,10 @@ class FrameRateMeter;
 class TimeWindow;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
+class QLabel;
 class QWidget;
 class TrajectoryView;
+class WaveformView;
 
 // 3D 轨迹：X / Y 是两个通道的值，Z 是时间（最近 N 帧）。
 // 鼠标拖动绕 3D 看，滚轮缩放，双击复位；X/Y 自动范围平滑，时间轴按实测帧率换算成秒。
@@ -36,16 +38,26 @@ protected:
     void openSettings() override;
     void fillContextMenu(QMenu *menu) override;
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     void updateButtonVisibility();
     void showViewButtons();
     void hideViewButtons();
+    void showTimeView();
+    void show3DView();
+    void updateTimeChannels();
 
     ChannelStore *m_store;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     TrajectoryView *m_view;
+    WaveformView *m_timeView = nullptr;
+    QLabel *m_timeLabel = nullptr;
     QWidget *m_buttonBar = nullptr;
     QGraphicsOpacityEffect *m_buttonOpacity = nullptr;
     QPropertyAnimation *m_buttonFade = nullptr;
+    bool m_timeMode = false;
+    bool m_timeFitted = false;
 };

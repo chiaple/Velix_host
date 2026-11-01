@@ -33,6 +33,7 @@
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
+#include "ui/waveformview.h"
 #include "ui/theme.h"
 
 namespace {
@@ -1214,6 +1215,17 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     grid->setSpacing(0);
     grid->addWidget(m_view, 0, 0);
 
+    // 时间视角直接嵌入真正的 WaveformView，所有坐标轴、测量、十字、拖动、缩放都复用波形控件
+    m_timeView = new WaveformView(store, window, content);
+    m_timeView->setShowAllChannels(false);
+    m_timeView->setTitleReserve(260);
+    m_timeView->setInfoVisible(true);
+    m_timeView->setMouseTracking(true);
+    m_timeView->installEventFilter(this);
+    m_timeView->hide();
+    grid->addWidget(m_timeView, 0, 0);
+    connect(m_store, &ChannelStore::channelsChanged, this, &TrajectoryTile::updateTimeChannels);
+
     // 按钮浮在画布右上角，不占画布高度；右边留 34px 避开控件的关闭按钮
     m_buttonBar = new QWidget(content);
     m_buttonBar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -1231,8 +1243,14 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     }
     xyButton->setToolTip(tr("正对 X-Y 平面，时间方向压扁"));
     timeButton->setToolTip(tr("时间横向、Y 竖向；X 方向变成深度"));
-    connect(xyButton, &QPushButton::clicked, this, [this] { m_view->setViewXY(); });
-    connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
+    connect(xyButton, &QPushButton::clicked, this, [this] {
+        m_view->setViewXY();
+        show3DView();
+    });
+    connect(timeButton, &QPushButton::clicked, this, [this] {
+        m_view->setViewTime();
+        showTimeView();
+    });
     grid->addWidget(m_buttonBar, 0, 0, Qt::AlignRight | Qt::AlignTop);
 
     // 图例区当拖动把手：3D 控件没有标题标签，这里按住就能移动控件
@@ -1244,6 +1262,14 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     dragArea->setAttribute(Qt::WA_TranslucentBackground);
     setDragHandle(dragArea);
     grid->addWidget(dragArea, 0, 0, Qt::AlignLeft | Qt::AlignTop);
+
+    m_timeLabel = new QLabel(dragArea);
+    m_timeLabel->setProperty("role", "tileTitle");
+    m_timeLabel->setTextFormat(Qt::RichText);
+    m_timeLabel->setTextInteractionFlags(Qt::NoTextInteraction);
+    m_timeLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_timeLabel->setGeometry(0, 0, 260, 30);
+    m_timeLabel->hide();
 
     m_buttonOpacity = new QGraphicsOpacityEffect(m_buttonBar);
     m_buttonOpacity->setOpacity(0.0);
@@ -1268,6 +1294,72 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     timer->start(16);
     if (m_window)
         connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
+
+    updateTimeChannels();
+}
+
+void TrajectoryTile::showTimeView()
+{
+    m_timeMode = true;
+    m_timeFitted = false;
+    m_view->hide();
+    m_timeView->show();
+    m_timeLabel->show();
+    updateTimeChannels();
+}
+
+void TrajectoryTile::show3DView()
+{
+    m_timeMode = false;
+    m_timeView->hide();
+    m_timeLabel->hide();
+    m_view->show();
+}
+
+void TrajectoryTile::updateTimeChannels()
+{
+    if (!m_timeView)
+        return;
+
+    const int x = m_view->xChannel;
+    const int y = m_view->yChannel;
+    m_timeView->setShowAllChannels(false);
+    const int count = qMax(qMax(m_store->count(), x + 1), y + 1);
+    for (int i = 0; i < count; ++i)
+        m_timeView->setChannelShown(i, i == x || i == y);
+
+    QStringList parts;
+    for (const int channel : {x, y}) {
+        if (channel < 0 || channel >= m_store->count()) {
+            if (std::find(parts.begin(), parts.end(), QStringLiteral("CH%1").arg(channel)) == parts.end())
+                parts << QStringLiteral("CH%1").arg(channel);
+            continue;
+        }
+        if (channel == y && x == y && !parts.isEmpty())
+            continue;
+        const ChannelStore::Channel &info = m_store->channel(channel);
+        parts << QStringLiteral("<span style=\"color:%1\">■</span>&nbsp;%2")
+                     .arg(info.color.name(), info.name.toHtmlEscaped());
+    }
+    m_timeLabel->setText(parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;")));
+}
+
+bool TrajectoryTile::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_timeView && event->type() == QEvent::MouseButtonDblClick) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            if (!m_timeFitted) {
+                m_timeFitted = true;  // 第一下让 WaveformView 自己恢复自动纵轴
+                return false;
+            }
+            m_timeFitted = false;
+            show3DView();
+            m_view->resetCamera();
+            return true;
+        }
+    }
+    return Tile::eventFilter(watched, event);
 }
 
 void TrajectoryTile::updateButtonVisibility()
@@ -1330,8 +1422,10 @@ void TrajectoryTile::fillContextMenu(QMenu *menu)
     connect(cursors, &QAction::toggled, this, [this](bool on) {
         if (!m_window)
             return;
-        if (on)
-            m_view->ensureTimeView();  // 测量线只在时间视角画，打开时自动切过去
+        if (on) {
+            m_view->setViewTime();
+            showTimeView();  // 测量在嵌入的波形时间视角里
+        }
         m_window->setCursorsShown(on);
     });
 }
@@ -1377,6 +1471,7 @@ void TrajectoryTile::openSettings()
     m_view->xChannel = xBox->currentData().toInt();
     m_view->yChannel = yBox->currentData().toInt();
     m_view->resetAutoRange();
+    updateTimeChannels();
 }
 
 QJsonObject TrajectoryTile::saveSettings() const
@@ -1390,4 +1485,5 @@ void TrajectoryTile::loadSettings(const QJsonObject &settings)
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->resetAutoRange();
+    updateTimeChannels();
 }
