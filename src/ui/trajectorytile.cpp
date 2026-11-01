@@ -996,6 +996,19 @@ protected:
             return;
         }
 
+        // 3D / XY 视角：Command(mac) / Ctrl(Windows) + 滚轮调时间轴，
+        // 普通滚轮仍然缩放相机
+        if (viewTarget != ViewTarget::Time && m_window
+            && (event->modifiers() & Qt::ControlModifier)) {
+            const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
+            const qsizetype size = qMax(TimeWindow::kMinSize,
+                                        qsizetype(std::llround(double(m_window->size()) * factor)));
+            m_window->setSize(size);
+            update();
+            event->accept();
+            return;
+        }
+
         m_fitAnimating = false;
         if (m_orthoMix < 0.5)
             m_perspectiveZoom = qBound(0.5, m_perspectiveZoom * std::exp(delta / 900.0), 3.0);
@@ -1039,7 +1052,7 @@ private:
         QColor hint = Theme::color(QStringLiteral("mutedText"));
         hint.setAlpha(170);
         painter.setPen(hint);
-        QString text = tr("拖动旋转 · 滚轮缩放 · 双击复位");
+        QString text = tr("拖动旋转 · 滚轮缩放 · Ctrl/⌘+滚轮缩时间 · 双击复位");
         if (viewTarget != ViewTarget::Free)
             text = axisFitted ? tr("双击回 3D · 拖动旋转") : tr("双击适应范围 · 再双击回 3D");
         painter.drawText(QRectF(6, height() - 20, width() - 12, 16),
