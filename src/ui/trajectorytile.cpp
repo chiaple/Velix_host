@@ -43,6 +43,8 @@ QString formatValue(double value)
 class TrajectoryView : public QWidget
 {
 public:
+    enum class ViewTarget { Free, XY, Time };
+
     explicit TrajectoryView(ChannelStore *store, FrameRateMeter *rateMeter, QWidget *parent = nullptr)
         : QWidget(parent)
         , m_store(store)
@@ -62,16 +64,22 @@ public:
 
     void resetCamera()
     {
+        viewTarget = ViewTarget::Free;
+        axisFitted = false;
         animateTo(35.0, 20.0, 0.0);
     }
 
     void setViewXY()
     {
+        viewTarget = ViewTarget::XY;
+        axisFitted = false;
         animateTo(0.0, 0.0, 1.0);
     }
 
     void setViewTime()
     {
+        viewTarget = ViewTarget::Time;
+        axisFitted = false;
         animateTo(-90.0, 0.0, 1.0);
     }
 
@@ -377,8 +385,21 @@ protected:
             QWidget::mouseMoveEvent(event);
             return;
         }
-        const QPointF delta = event->position() - m_lastMouse;
-        m_lastMouse = event->position();
+        QPointF delta;
+        if (!m_dragStarted) {
+            // 双击时手会轻微抖一下，别把两下之间的 1~2 像素当成拖动；
+            // 但慢速拖动要能累加，所以没越过阈值时不能更新 m_lastMouse
+            delta = event->position() - m_dragStart;
+            if (delta.manhattanLength() < 3.0)
+                return;
+            m_dragStarted = true;
+            viewTarget = ViewTarget::Free;
+            axisFitted = false;
+            m_lastMouse = event->position();
+        } else {
+            delta = event->position() - m_lastMouse;
+            m_lastMouse = event->position();
+        }
         cameraYaw -= delta.x() * 0.45;
         cameraPitch = qBound(-80.0, cameraPitch + delta.y() * 0.45, 80.0);
         update();
@@ -389,6 +410,7 @@ protected:
     {
         if (event->button() == Qt::LeftButton && m_dragging) {
             m_dragging = false;
+            m_dragStarted = false;
             setCursor(Qt::OpenHandCursor);
             event->accept();
             return;
@@ -398,12 +420,24 @@ protected:
 
     void mouseDoubleClickEvent(QMouseEvent *event) override
     {
-        if (event->button() == Qt::LeftButton) {
-            resetCamera();
-            event->accept();
+        if (event->button() != Qt::LeftButton) {
+            QWidget::mouseDoubleClickEvent(event);
             return;
         }
-        QWidget::mouseDoubleClickEvent(event);
+
+        if (viewTarget == ViewTarget::Free) {
+            resetCamera();
+        } else if (!axisFitted) {
+            // 第一下：留在当前视角，把缩放和自动范围拉回数据
+            m_orthoZoom = 1.0;
+            cameraDistance = 7.0;
+            resetAutoRange();
+            axisFitted = true;
+        } else {
+            // 第二下：回 3D
+            resetCamera();
+        }
+        event->accept();
     }
 
     void wheelEvent(QWheelEvent *event) override
@@ -417,6 +451,7 @@ protected:
             cameraDistance = qBound(3.5, cameraDistance * std::exp(-delta / 900.0), 15.0);
         else
             m_orthoZoom = qBound(0.5, m_orthoZoom * std::exp(delta / 900.0), 2.5);
+        axisFitted = false;
         update();
         event->accept();
     }
@@ -452,9 +487,11 @@ private:
         QColor hint = Theme::color(QStringLiteral("mutedText"));
         hint.setAlpha(170);
         painter.setPen(hint);
+        QString text = tr("拖动旋转 · 滚轮缩放 · 双击复位");
+        if (viewTarget != ViewTarget::Free)
+            text = axisFitted ? tr("双击回 3D · 拖动旋转") : tr("双击适应范围 · 再双击回 3D");
         painter.drawText(QRectF(6, height() - 20, width() - 12, 16),
-                         Qt::AlignRight | Qt::AlignBottom,
-                         tr("拖动旋转 · 滚轮缩放 · 双击复位"));
+                         Qt::AlignRight | Qt::AlignBottom, text);
     }
 
     void drawLegend(QPainter &painter, const ChannelStore::Channel *xInfo,
@@ -532,6 +569,8 @@ private:
             m_animating = false;
     }
 
+    ViewTarget viewTarget = ViewTarget::Free;
+    bool axisFitted = false;
     QElapsedTimer m_paintClock;
     Pose m_animFrom{35.0, 20.0, 0.0};
     Pose m_animTo{35.0, 20.0, 0.0};
@@ -540,6 +579,8 @@ private:
     double m_orthoMix = 0.0;
     double m_orthoZoom = 1.0;
     bool m_dragging = false;
+    bool m_dragStarted = false;
+    QPointF m_dragStart;
     QPointF m_lastMouse;
 };
 
@@ -577,6 +618,7 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
 
     layout->addWidget(bar);
     layout->addWidget(m_view, 1);
+    m_view->setObjectName(QStringLiteral("trajectoryView"));
     setContent(content);
 
     auto *timer = new QTimer(this);
