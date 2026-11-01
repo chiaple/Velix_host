@@ -16,6 +16,7 @@
 #include <QLinearGradient>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -1078,6 +1079,12 @@ void AttitudeTile::refresh()
         m_view->update();
     else if (m_view->showEffects)
         m_view->update();  // 没有新数据时，喷焰 / 灯光 / 尾迹也要继续动
+}
+
+// 右键菜单最上面加「重置视角」；基类后面接「设置… / 改名… / 关闭」
+void AttitudeTile::fillContextMenu(QMenu *menu)
+{
+    menu->addAction(tr("重置视角"), this, [this] { m_view->resetCamera(); });
 }
 
 void AttitudeTile::openSettings()
