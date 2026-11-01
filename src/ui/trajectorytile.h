@@ -48,4 +48,5 @@ private:
     QWidget *m_buttonBar = nullptr;
     QGraphicsOpacityEffect *m_buttonOpacity = nullptr;
     QPropertyAnimation *m_buttonFade = nullptr;
+    qint64 m_lastPaintedFrames = -1;
 };

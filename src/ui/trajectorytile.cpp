@@ -121,6 +121,11 @@ public:
         update();
     }
 
+    bool needsContinuousUpdate() const
+    {
+        return m_animating || m_fitAnimating || m_autoAnimating;
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override
     {
@@ -388,38 +393,55 @@ protected:
             visible[i] = project(normalized(points[i]), &screenPoints[i]);
         }
 
-        // 地面上的影子，帮助看出时间深度；越接近正交时间越扁，影子也跟着淡出
-        QPainterPath shadow;
-        bool shadowStarted = false;
-        for (size_t i = 0; i < points.size(); ++i) {
-            if (!std::isfinite(points[i].x))
-                continue;
-            QPointF p;
-            const Model3D::Vec3 n = normalized(points[i]);
-            if (!project({n.x, ground, n.z}, &p))
-                continue;
-            if (!shadowStarted) {
-                shadow.moveTo(p);
-                shadowStarted = true;
-            } else {
-                shadow.lineTo(p);
+        // 地面影子只在 3D 透视下有意义；时间/XY 正交视角里它是透明的，
+        // 之前仍然逐点投影并画一条 5000 段的路径，纯浪费
+        if (m_orthoMix < 0.995) {
+            QPainterPath shadow;
+            bool shadowStarted = false;
+            for (size_t i = 0; i < points.size(); ++i) {
+                if (!std::isfinite(points[i].x))
+                    continue;
+                QPointF p;
+                const Model3D::Vec3 n = normalized(points[i]);
+                if (!project({n.x, ground, n.z}, &p))
+                    continue;
+                if (!shadowStarted) {
+                    shadow.moveTo(p);
+                    shadowStarted = true;
+                } else {
+                    shadow.lineTo(p);
+                }
             }
+            QColor shadowColor = PlotStyle::axisText();
+            shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
+            painter.setPen(QPen(shadowColor, 1.0));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPath(shadow);
         }
-        QColor shadowColor = PlotStyle::axisText();
-        shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
-        painter.setPen(QPen(shadowColor, 1.0));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(shadow);
 
+        // 点比屏幕像素多很多时，相邻投影点可能落在同一像素上；
+        // 跳过几乎重合的点，减少 QPainter 路径段数（尖峰依然会画出来）
         std::array<QPainterPath, kTrailBuckets> paths;
-        for (size_t i = 1; i < points.size(); ++i) {
-            if (!visible[i] || !visible[i - 1])
+        QPointF lastPoint;
+        bool lastValid = false;
+        for (size_t i = 0; i < points.size(); ++i) {
+            if (!visible[i]) {
+                lastValid = false;
+                continue;
+            }
+            if (!lastValid) {
+                lastPoint = screenPoints[i];
+                lastValid = true;
+                continue;
+            }
+            if ((screenPoints[i] - lastPoint).manhattanLength() < 0.45)
                 continue;
             const int age = int(points.size() - 1 - i);
             const int bucket = std::min(kTrailBuckets - 1,
                                         age * kTrailBuckets / qMax(1, int(points.size())));
-            paths[bucket].moveTo(screenPoints[i - 1]);
+            paths[bucket].moveTo(lastPoint);
             paths[bucket].lineTo(screenPoints[i]);
+            lastPoint = screenPoints[i];
         }
 
         QColor trail = PlotStyle::manualText();
@@ -1198,6 +1220,7 @@ private:
     Pose m_animTo{35.0, 20.0, 0.0};
     bool m_animating = false;
     bool m_pendingFree = false;
+    bool m_autoAnimating = false;
     QElapsedTimer m_animClock;
     bool m_fitAnimating = false;
     QElapsedTimer m_fitClock;
@@ -1288,12 +1311,20 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
-        if (isVisible())
-            m_view->update();
+        if (!isVisible())
+            return;
+        const qint64 total = m_store->totalFrames();
+        const bool paused = m_window && m_window->isPaused();
+        const bool newData = !paused && total != m_lastPaintedFrames;
+        if (!newData && !m_view->needsContinuousUpdate())
+            return;
+        m_lastPaintedFrames = total;
+        m_view->update();
     });
     timer->start(16);
     if (m_window)
         connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
+    connect(m_store, &ChannelStore::channelsChanged, m_view, qOverload<>(&QWidget::update));
     connect(m_store, &ChannelStore::channelsChanged, this, [this] { refreshTitle(); });
     refreshTitle();
 }
