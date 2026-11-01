@@ -9,6 +9,7 @@
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
+#include <QMenu>
 #include <QGridLayout>
 #include <QLabel>
 #include <QMouseEvent>
@@ -16,6 +17,7 @@
 #include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QPushButton>
+#include <QStringList>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -118,6 +120,7 @@ protected:
         } else {
             range.count = std::min(xInfo->samples.size(), yInfo->samples.size());
             range.first = 0;
+            range.firstFrameNumber = m_store->totalFrames() - range.count;
         }
         const qsizetype count = std::min({range.count, xInfo->samples.size() - range.first,
                                           yInfo->samples.size() - range.first});
@@ -411,24 +414,190 @@ protected:
             break;
         }
 
+        if (viewTarget == ViewTarget::Time && count > 1) {
+            QPointF timeStart;
+            QPointF timeEnd;
+            if (project({xOrigin, ground, -1.0}, &timeStart)
+                && project({xOrigin, ground, 1.0}, &timeEnd)) {
+                m_timeStart = timeStart;
+                m_timeEnd = timeEnd;
+                m_timeFirstFrame = range.firstFrameNumber;
+                m_timeCount = count;
+                m_timeValid = true;
+
+                const double alpha = qBound(0.0, m_orthoMix, 1.0);
+                QColor tickColor = PlotStyle::axisText();
+                tickColor.setAlphaF(alpha);
+                QFont tickFont = painter.font();
+                tickFont.setPixelSize(9);
+                painter.setFont(tickFont);
+                const QFontMetricsF metrics(tickFont);
+
+                // X：帧号刻度，和波形横轴一样
+                const qint64 first = range.firstFrameNumber;
+                const qint64 last = first + count - 1;
+                const qint64 frameStep = qMax<qint64>(
+                    1, qint64(std::llround(PlotStyle::niceStep(double(count), 5))));
+                for (qint64 frame = ((first + frameStep - 1) / frameStep) * frameStep;
+                     frame <= last; frame += frameStep) {
+                    const double fraction = double(frame - first) / double(count - 1);
+                    const double x = timeStart.x() + fraction * (timeEnd.x() - timeStart.x());
+                    const QString text = QString::number(frame);
+                    const double w = metrics.horizontalAdvance(text);
+                    const double tx = qBound(2.0, x - w / 2.0, std::max(2.0, width() - w - 2.0));
+                    const double ty = qMin(height() - 14.0, timeStart.y() + 4.0);
+                    painter.setPen(tickColor);
+                    painter.drawText(QRectF(tx, ty, w + 1, 12), Qt::AlignLeft | Qt::AlignTop, text);
+                }
+
+                // Y：数值刻度
+                const double yStep = PlotStyle::niceStep(yHigh - yLow, 5);
+                if (yStep > 0) {
+                    for (double value = std::ceil(yLow / yStep) * yStep; value <= yHigh; value += yStep) {
+                        const double norm = (value - yLow) / (yHigh - yLow) * 2.0 - 1.0;
+                        QPointF p;
+                        if (!project({xOrigin, norm, -1.0}, &p))
+                            continue;
+                        const QString text = formatValue(value);
+                        const double w = metrics.horizontalAdvance(text);
+                        const double tx = qMax(2.0, timeStart.x() - 6.0 - w);
+                        const double ty = qBound(metrics.height(), p.y(), height() - 2.0);
+                        painter.setPen(tickColor);
+                        painter.drawText(QRectF(tx, ty - metrics.height() / 2.0, w + 1, metrics.height()),
+                                         Qt::AlignRight | Qt::AlignVCenter, text);
+                    }
+                }
+
+                // A / B 测量游标 + 读数
+                if (m_window && m_window->cursorsShown()) {
+                    QColor cursorColor = PlotStyle::measureCursor();
+                    cursorColor.setAlphaF(alpha);
+                    for (int i = 0; i < 2; ++i) {
+                        const qint64 frame = m_window->cursorFrame(TimeWindow::Cursor(i));
+                        if (frame < first || frame > last)
+                            continue;
+                        const double fraction = double(frame - first) / double(count - 1);
+                        const double z = -1.0 + fraction * 2.0;
+                        QPointF top;
+                        QPointF bottom;
+                        if (!project({xOrigin, 1.0, z}, &top)
+                            || !project({xOrigin, -1.0, z}, &bottom))
+                            continue;
+                        painter.setPen(QPen(cursorColor, 1.4));
+                        painter.drawLine(top, bottom);
+                        painter.setPen(cursorColor);
+                        const double labelY = qMax(22.0, top.y() - 16.0);
+                        painter.drawText(QRectF(top.x() - 6, labelY, 20, 14),
+                                         Qt::AlignLeft | Qt::AlignTop, i == 0 ? tr("A") : tr("B"));
+                    }
+
+                    const qint64 frameA = m_window->cursorFrame(TimeWindow::CursorA);
+                    const qint64 frameB = m_window->cursorFrame(TimeWindow::CursorB);
+                    const float valueA = m_store->valueAt(yChannel, frameA);
+                    const float valueB = m_store->valueAt(yChannel, frameB);
+                    auto valueText = [](float value) {
+                        return std::isfinite(value) ? QString::number(value, 'g', 4)
+                                                    : QStringLiteral("—");
+                    };
+                    const double deltaValue = (std::isfinite(valueA) && std::isfinite(valueB))
+                                                  ? double(valueB) - double(valueA)
+                                                  : std::numeric_limits<double>::quiet_NaN();
+                    const QStringList lines = {
+                        tr("A  %1  %2").arg(frameA).arg(valueText(valueA)),
+                        tr("B  %1  %2").arg(frameB).arg(valueText(valueB)),
+                        tr("Δ  %1  %2").arg(frameB - frameA).arg(
+                            std::isfinite(deltaValue) ? QString::number(deltaValue, 'g', 4)
+                                                      : QStringLiteral("—")),
+                    };
+                    double boxWidth = 0;
+                    for (const QString &line : lines)
+                        boxWidth = std::max(boxWidth, metrics.horizontalAdvance(line));
+                    const double lineHeight = metrics.height();
+                    const QRectF box(qMax(2.0, width() - boxWidth - 22), 44, boxWidth + 14,
+                                     lineHeight * 3 + 8);
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(PlotStyle::overlayBackground());
+                    painter.drawRoundedRect(box, 4, 4);
+                    painter.setPen(PlotStyle::axisText());
+                    for (int i = 0; i < lines.size(); ++i)
+                        painter.drawText(QRectF(box.left() + 7, box.top() + 4 + i * lineHeight,
+                                                box.width() - 10, lineHeight),
+                                         Qt::AlignLeft | Qt::AlignVCenter, lines[i]);
+                }
+            } else {
+                m_timeValid = false;
+            }
+        } else {
+            m_timeValid = false;
+        }
+
         drawLegend(painter, xInfo, yInfo, newestText);
         drawHintText(painter);
     }
 
+    qint64 frameAtX(double x) const
+    {
+        if (!m_timeValid || m_timeCount < 2 || m_timeEnd.x() == m_timeStart.x())
+            return m_timeFirstFrame;
+        const double fraction = qBound(0.0, (x - m_timeStart.x()) / (m_timeEnd.x() - m_timeStart.x()), 1.0);
+        return m_timeFirstFrame + qint64(std::llround(fraction * double(m_timeCount - 1)));
+    }
+
+    int cursorNear(double x) const
+    {
+        if (!m_timeValid || !m_window || !m_window->cursorsShown())
+            return -1;
+        int best = -1;
+        double bestDistance = 7.0;
+        for (int i = 0; i < 2; ++i) {
+            const qint64 frame = m_window->cursorFrame(TimeWindow::Cursor(i));
+            if (frame < m_timeFirstFrame || frame >= m_timeFirstFrame + m_timeCount)
+                continue;
+            const double fraction = double(frame - m_timeFirstFrame)
+                                    / double(qMax<qsizetype>(1, m_timeCount - 1));
+            const double frameX = m_timeStart.x() + fraction * (m_timeEnd.x() - m_timeStart.x());
+            const double distance = std::abs(frameX - x);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     void mousePressEvent(QMouseEvent *event) override
     {
-        if (event->button() == Qt::LeftButton) {
-            m_dragging = true;
-            m_lastMouse = event->position();
-            setCursor(Qt::ClosedHandCursor);
+        if (event->button() != Qt::LeftButton) {
+            QWidget::mousePressEvent(event);
+            return;
+        }
+        const int cursor = viewTarget == ViewTarget::Time ? cursorNear(event->position().x()) : -1;
+        if (cursor >= 0) {
+            m_dragCursor = cursor;
+            setCursor(Qt::SplitHCursor);
             event->accept();
             return;
         }
-        QWidget::mousePressEvent(event);
+        m_dragCursor = -1;
+        m_animating = false;
+        m_fitAnimating = false;
+        m_dragging = true;
+        m_dragStarted = false;
+        m_dragStart = event->position();
+        m_lastMouse = event->position();
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
     }
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
+        if (m_dragCursor >= 0) {
+            if (m_window)
+                m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(event->position().x()));
+            update();
+            event->accept();
+            return;
+        }
         if (!m_dragging) {
             QWidget::mouseMoveEvent(event);
             return;
@@ -460,6 +629,12 @@ protected:
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
+        if (event->button() == Qt::LeftButton && m_dragCursor >= 0) {
+            m_dragCursor = -1;
+            setCursor(Qt::OpenHandCursor);
+            event->accept();
+            return;
+        }
         if (event->button() == Qt::LeftButton && m_dragging) {
             m_dragging = false;
             m_dragStarted = false;
@@ -533,6 +708,8 @@ private:
 
     void drawHintText(QPainter &painter)
     {
+        if (viewTarget == ViewTarget::Time)
+            return;  // 时间视角底部要给帧号刻度让位
         QFont font = painter.font();
         font.setPixelSize(9);
         painter.setFont(font);
@@ -560,24 +737,28 @@ private:
                                                              yInfo->unit.isEmpty() ? QString()
                                                                                    : QStringLiteral(" [%1]").arg(yInfo->unit));
         const QString timeLine = tr("时间  %1").arg(timeText);
-        const double width = std::max({metrics.horizontalAdvance(xText),
-                                       metrics.horizontalAdvance(yText),
-                                       metrics.horizontalAdvance(timeLine)}) + 14;
-        const double height = metrics.height() * 3 + 10;
+        const double xWidth = metrics.horizontalAdvance(xText);
+        const double yWidth = metrics.horizontalAdvance(yText);
+        const double timeWidth = metrics.horizontalAdvance(timeLine);
+        const double gap = 10;
+        const double width = xWidth + yWidth + timeWidth + gap * 2 + 14;
+        const double height = metrics.height() + 8;
         const QRectF box(6, 4, width, height);
         painter.setPen(Qt::NoPen);
         painter.setBrush(PlotStyle::overlayBackground());
         painter.drawRoundedRect(box, 4, 4);
+        const double textTop = box.top() + 4;
+        double x = box.left() + 7;
         painter.setPen(xInfo->color);
-        painter.drawText(QRectF(box.left() + 7, box.top() + 3, box.width() - 10, metrics.height()),
+        painter.drawText(QRectF(x, textTop, xWidth, metrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter, xText);
+        x += xWidth + gap;
         painter.setPen(yInfo->color);
-        painter.drawText(QRectF(box.left() + 7, box.top() + 3 + metrics.height(), box.width() - 10,
-                                metrics.height()),
+        painter.drawText(QRectF(x, textTop, yWidth, metrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter, yText);
+        x += yWidth + gap;
         painter.setPen(PlotStyle::axisText());
-        painter.drawText(QRectF(box.left() + 7, box.top() + 3 + metrics.height() * 2, box.width() - 10,
-                                metrics.height()),
+        painter.drawText(QRectF(x, textTop, timeWidth, metrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter, timeLine);
     }
 
@@ -669,6 +850,12 @@ private:
     bool m_dragStarted = false;
     QPointF m_dragStart;
     QPointF m_lastMouse;
+    QPointF m_timeStart;
+    QPointF m_timeEnd;
+    qint64 m_timeFirstFrame = 0;
+    qsizetype m_timeCount = 0;
+    bool m_timeValid = false;
+    int m_dragCursor = -1;
 };
 
 TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWindow *window,
@@ -778,6 +965,18 @@ void TrajectoryTile::hideViewButtons()
     m_buttonFade->setStartValue(m_buttonOpacity->opacity());
     m_buttonFade->setEndValue(0.0);
     m_buttonFade->start();
+}
+
+void TrajectoryTile::fillContextMenu(QMenu *menu)
+{
+    QAction *cursors = menu->addAction(tr("测量游标"));
+    cursors->setCheckable(true);
+    cursors->setEnabled(m_window != nullptr);
+    cursors->setChecked(m_window && m_window->cursorsShown());
+    connect(cursors, &QAction::toggled, this, [this](bool on) {
+        if (m_window)
+            m_window->setCursorsShown(on);
+    });
 }
 
 void TrajectoryTile::openSettings()
