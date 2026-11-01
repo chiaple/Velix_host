@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QEnterEvent>
 #include <QFontMetricsF>
+#include <QKeyEvent>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
 #include <QMenu>
@@ -63,6 +64,7 @@ public:
     {
         setCursor(Qt::ArrowCursor);
         setMouseTracking(true);
+        setFocusPolicy(Qt::ClickFocus);
         m_paintClock.start();
     }
 
@@ -1008,6 +1010,20 @@ protected:
         event->accept();
     }
 
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        const int key = event->key();
+        if (viewTarget != ViewTarget::Time || !m_window || !m_window->cursorsShown()
+            || (key != Qt::Key_Left && key != Qt::Key_Right)) {
+            QWidget::keyPressEvent(event);
+            return;
+        }
+        const qint64 step = (event->modifiers() & Qt::ShiftModifier) ? 10 : 1;
+        const qint64 frame = m_window->cursorFrame(m_activeCursor);
+        m_window->setCursorFrame(m_activeCursor, key == Qt::Key_Left ? frame - step : frame + step);
+        event->accept();
+    }
+
     void wheelEvent(QWheelEvent *event) override
     {
         const int delta = event->angleDelta().y();
@@ -1270,6 +1286,7 @@ private:
     QPointF m_lastMouse;
     QPointF m_timeStart;
     QPointF m_timeEnd;
+    TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
     qint64 m_timeFirstFrame = 0;
     qsizetype m_timeCount = 0;
     bool m_timeValid = false;
