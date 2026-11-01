@@ -634,7 +634,6 @@ protected:
             m_timeValid = false;
         }
 
-        drawLegend(painter, xInfo, yInfo, newestText);
         drawHintText(painter);
 
         // 时间视角的十字测量：虚线十字 + 左侧 Y 值 + 鼠标旁帧号和通道值
@@ -1255,16 +1254,6 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
     grid->addWidget(m_buttonBar, 0, 0, Qt::AlignRight | Qt::AlignTop);
 
-    // 图例区当拖动把手：3D 控件没有标题标签，这里按住就能移动控件
-    auto *dragArea = new QWidget(content);
-    dragArea->setFixedSize(260, 30);
-    dragArea->setObjectName(QStringLiteral("trajectoryDragArea"));
-    dragArea->setCursor(Qt::OpenHandCursor);
-    dragArea->setAttribute(Qt::WA_NoSystemBackground);
-    dragArea->setAttribute(Qt::WA_TranslucentBackground);
-    setDragHandle(dragArea);
-    grid->addWidget(dragArea, 0, 0, Qt::AlignLeft | Qt::AlignTop);
-
     m_buttonOpacity = new QGraphicsOpacityEffect(m_buttonBar);
     m_buttonOpacity->setOpacity(0.0);
     m_buttonBar->setGraphicsEffect(m_buttonOpacity);
@@ -1288,6 +1277,27 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     timer->start(16);
     if (m_window)
         connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] { refreshTitle(); });
+    refreshTitle();
+}
+
+QString TrajectoryTile::titleText() const
+{
+    QStringList parts;
+    const int x = m_view->xChannel;
+    const int y = m_view->yChannel;
+    for (const int channel : {x, y}) {
+        if (channel < 0 || channel >= m_store->count()) {
+            parts << QStringLiteral("CH%1").arg(channel);
+            continue;
+        }
+        if (channel == y && x == y && parts.size() > 1)
+            continue;
+        const ChannelStore::Channel &info = m_store->channel(channel);
+        parts << QStringLiteral("<span style=\"color:%1\">■</span>&nbsp;%2")
+                     .arg(info.color.name(), info.name.toHtmlEscaped());
+    }
+    return parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;"));
 }
 
 void TrajectoryTile::updateButtonVisibility()
@@ -1397,6 +1407,7 @@ void TrajectoryTile::openSettings()
     m_view->xChannel = xBox->currentData().toInt();
     m_view->yChannel = yBox->currentData().toInt();
     m_view->resetAutoRange();
+    refreshTitle();
 }
 
 QJsonObject TrajectoryTile::saveSettings() const
@@ -1410,4 +1421,5 @@ void TrajectoryTile::loadSettings(const QJsonObject &settings)
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->resetAutoRange();
+    refreshTitle();
 }

@@ -26,11 +26,10 @@ public:
     QSize minimumGridSize() const override { return {55, 45}; }
 
 protected:
-    bool showsTitle() const override { return false; }
+    bool showsTitle() const override { return true; }
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
-    // 3D 控件只认左上角 setDragHandle 的把手，页面的“点控件/边缘拖动”路径完全关掉
-    bool isInHeader(const QPoint &pos) const override { Q_UNUSED(pos); return false; }
+    QString titleText() const override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
