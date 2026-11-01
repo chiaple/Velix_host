@@ -61,7 +61,7 @@ public:
         , m_window(window)
         , m_rateMeter(rateMeter)
     {
-        setCursor(Qt::OpenHandCursor);
+        setCursor(Qt::ArrowCursor);
         setMouseTracking(true);
         m_paintClock.start();
     }
@@ -855,7 +855,7 @@ protected:
             m_timeDragYLow = m_yViewLow;
             m_timeDragYHigh = m_yViewHigh;
             m_timeDragLastX = event->position().x();
-            setCursor(Qt::OpenHandCursor);
+            unsetCursor();
             event->accept();
             return;
         }
@@ -879,6 +879,11 @@ protected:
         m_hoverPos = event->position();
         if (m_dragCursor < 0 && m_timeDrag == TimeDragAxis::None && !m_dragging) {
             m_hovering = viewTarget == ViewTarget::Time && m_timeValid;
+            if (viewTarget == ViewTarget::Time && m_timeValid
+                && cursorNear(event->position().x()) >= 0)
+                setCursor(Qt::SizeHorCursor);
+            else
+                unsetCursor();
             update();
         }
         if (m_dragCursor >= 0) {
@@ -956,20 +961,20 @@ protected:
     {
         if (event->button() == Qt::LeftButton && m_dragCursor >= 0) {
             m_dragCursor = -1;
-            setCursor(Qt::OpenHandCursor);
+            unsetCursor();
             event->accept();
             return;
         }
         if (event->button() == Qt::LeftButton && m_timeDrag != TimeDragAxis::None) {
             m_timeDrag = TimeDragAxis::None;
-            setCursor(Qt::OpenHandCursor);
+            unsetCursor();
             event->accept();
             return;
         }
         if (event->button() == Qt::LeftButton && m_dragging) {
             m_dragging = false;
             m_dragStarted = false;
-            setCursor(Qt::OpenHandCursor);
+            unsetCursor();
             event->accept();
             return;
         }
