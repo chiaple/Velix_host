@@ -74,7 +74,11 @@ public:
 
     void resetCamera()
     {
-        viewTarget = ViewTarget::Free;
+        // 从时间视角回 3D 时先保留 viewTarget=Time，让时间刻度和测量表
+        // 跟着 m_orthoMix 慢慢淡出；相机动画结束再真正切到 Free
+        m_pendingFree = viewTarget == ViewTarget::Time;
+        if (!m_pendingFree)
+            viewTarget = ViewTarget::Free;
         axisFitted = false;
         m_yManual = false;
         m_timeDrag = TimeDragAxis::None;
@@ -85,6 +89,7 @@ public:
     void setViewXY()
     {
         viewTarget = ViewTarget::XY;
+        m_pendingFree = false;
         axisFitted = false;
         m_yManual = false;
         m_timeDrag = TimeDragAxis::None;
@@ -94,6 +99,7 @@ public:
     void setViewTime()
     {
         viewTarget = ViewTarget::Time;
+        m_pendingFree = false;
         axisFitted = false;
         m_yManual = false;
         m_timeDrag = TimeDragAxis::None;
@@ -440,6 +446,8 @@ protected:
         }
 
         if (viewTarget == ViewTarget::Time && count > 1) {
+            const double previousOpacity = painter.opacity();
+            painter.setOpacity(previousOpacity * qBound(0.0, m_orthoMix, 1.0));
             QPointF timeStart;
             QPointF timeEnd;
             if (project({xOrigin, ground, -1.0}, &timeStart)
@@ -621,6 +629,7 @@ protected:
             } else {
                 m_timeValid = false;
             }
+            painter.setOpacity(previousOpacity);
         } else {
             m_timeValid = false;
         }
@@ -1118,7 +1127,12 @@ private:
 
     void fitView()
     {
-        m_yManual = false;
+        if (m_yManual) {
+            // 从手动 Y 平滑回到自动：把 smoother 当前值设成手动范围，
+            // 目标仍是数据自动范围，下一帧开始滑过去，不瞬间跳
+            m_ySmoother.setCurrent(m_yManualLow, m_yManualHigh);
+            m_yManual = false;
+        }
         m_fitFromZoom = m_orthoZoom;
         m_fitFromPerspective = m_perspectiveZoom;
         m_fitFromDistance = cameraDistance;
@@ -1153,8 +1167,13 @@ private:
         cameraYaw = m_animFrom.yaw + (m_animTo.yaw - m_animFrom.yaw) * eased;
         cameraPitch = m_animFrom.pitch + (m_animTo.pitch - m_animFrom.pitch) * eased;
         m_orthoMix = m_animFrom.ortho + (m_animTo.ortho - m_animFrom.ortho) * eased;
-        if (t >= 1.0)
+        if (t >= 1.0) {
             m_animating = false;
+            if (m_pendingFree) {
+                m_pendingFree = false;
+                viewTarget = ViewTarget::Free;
+            }
+        }
     }
 
     ViewTarget viewTarget = ViewTarget::Free;
@@ -1163,6 +1182,7 @@ private:
     Pose m_animFrom{35.0, 20.0, 0.0};
     Pose m_animTo{35.0, 20.0, 0.0};
     bool m_animating = false;
+    bool m_pendingFree = false;
     QElapsedTimer m_animClock;
     bool m_fitAnimating = false;
     QElapsedTimer m_fitClock;
