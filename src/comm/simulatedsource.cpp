@@ -151,9 +151,10 @@ void SimulatedSource::generate()
             // 像电机相电流：50 Hz 基波加 5 次、7 次谐波，打开频谱能看到 50 / 250 / 350 Hz 三根峰
             float(std::sin(kTwoPi * 50.0 * t) + 0.15 * std::sin(kTwoPi * 250.0 * t)
                   + 0.08 * std::sin(kTwoPi * 350.0 * t)),
-            float(25.0 * std::sin(kTwoPi * 0.08 * t)),        // 横滚，±25°
-            float(12.0 * std::sin(kTwoPi * 0.05 * t + 0.7)),  // 俯仰，±12°
-            float(360.0 * frac(0.02 * t)),                    // 航向，0~360° 慢慢转
+            // 姿态幅度大、转得快一点，3D 姿态控件看起来更明显
+            float(55.0 * std::sin(kTwoPi * 0.22 * t)),        // 横滚，±55°，约 4.5 秒一个来回
+            float(28.0 * std::sin(kTwoPi * 0.16 * t + 0.7)),  // 俯仰，±28°
+            float(360.0 * frac(0.06 * t)),                    // 航向，0~360°，约 29°/秒
         };
         appendJustFloat(bytes, values, int(std::size(values)));
     }

@@ -682,9 +682,9 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
     const auto frames = collectFrames(frameSpy);
     QVERIFY(frames.size() > 100);  // 每秒 1000 帧，200 ms 应该有 200 帧左右
     QCOMPARE(frames.first().size(), 10);
-    // 姿态三路在合理范围：横滚 ±25°、俯仰 ±12°、航向 0~360°
-    QVERIFY(frames.first().at(7) >= -26.0f && frames.first().at(7) <= 26.0f);
-    QVERIFY(frames.first().at(8) >= -13.0f && frames.first().at(8) <= 13.0f);
+    // 姿态三路在合理范围：横滚 ±55°、俯仰 ±28°、航向 0~360°
+    QVERIFY(frames.first().at(7) >= -56.0f && frames.first().at(7) <= 56.0f);
+    QVERIFY(frames.first().at(8) >= -29.0f && frames.first().at(8) <= 29.0f);
     QVERIFY(frames.first().at(9) >= 0.0f && frames.first().at(9) < 360.0f);
     QCOMPARE(decoder.stats().unknownBytes, 0);
 
