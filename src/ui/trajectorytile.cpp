@@ -43,8 +43,6 @@ QString formatValue(double value)
 class TrajectoryView : public QWidget
 {
 public:
-    enum class ViewMode { Perspective, XY, Time };
-
     explicit TrajectoryView(ChannelStore *store, FrameRateMeter *rateMeter, QWidget *parent = nullptr)
         : QWidget(parent)
         , m_store(store)
@@ -61,34 +59,20 @@ public:
     double cameraYaw = 35.0;
     double cameraPitch = 20.0;
     double cameraDistance = 7.0;
-    ViewMode viewMode = ViewMode::Perspective;
 
     void resetCamera()
     {
-        viewMode = ViewMode::Perspective;
-        cameraYaw = 35.0;
-        cameraPitch = 20.0;
-        cameraDistance = 7.0;
-        m_orthoZoom = 1.0;
-        update();
+        animateTo(35.0, 20.0, 0.0);
     }
 
     void setViewXY()
     {
-        viewMode = ViewMode::XY;
-        cameraYaw = 0.0;
-        cameraPitch = 0.0;
-        m_orthoZoom = 1.0;
-        update();
+        animateTo(0.0, 0.0, 1.0);
     }
 
     void setViewTime()
     {
-        viewMode = ViewMode::Time;
-        cameraYaw = -90.0;
-        cameraPitch = 0.0;
-        m_orthoZoom = 1.0;
-        update();
+        animateTo(-90.0, 0.0, 1.0);
     }
 
     void resetAutoRange()
@@ -104,6 +88,7 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.fillRect(rect(), PlotStyle::background());
+        stepAnimation();
 
         const ChannelStore::Channel *xInfo = channelInfo(xChannel);
         const ChannelStore::Channel *yInfo = channelInfo(yChannel);
@@ -176,23 +161,22 @@ protected:
         const double focal = std::min(width(), height()) * 1.25;
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
-        const bool orthographic = viewMode != ViewMode::Perspective;
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
-            if (orthographic) {
-                const Model3D::Vec3 relative = point - camera.position;
-                if (Model3D::dot(relative, camera.forward) <= 0.05)
-                    return false;
-                const double scale = std::min(width(), height()) * 0.32 * m_orthoZoom;
-                *screen = QPointF(center.x() + Model3D::dot(relative, camera.right) * scale,
-                                  center.y() - Model3D::dot(relative, camera.up) * scale);
-                return true;
-            }
+            const Model3D::Vec3 relative = point - camera.position;
+            if (Model3D::dot(relative, camera.forward) <= 0.05)
+                return false;
+
+            // 透视位置 + 正交位置按 m_orthoMix 混合。这样从 3D 转到正视时
+            // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去
             double x = 0;
             double y = 0;
             double z = 0;
             if (!Model3D::project(camera, point, focal, center.x(), center.y(), &x, &y, &z))
                 return false;
-            *screen = QPointF(x, y);
+            const double scale = std::min(width(), height()) * 0.32 * m_orthoZoom;
+            const double ox = center.x() + Model3D::dot(relative, camera.right) * scale;
+            const double oy = center.y() - Model3D::dot(relative, camera.up) * scale;
+            *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
             return true;
         };
         auto normalized = [&](const Model3D::Vec3 &point) {
@@ -233,70 +217,71 @@ protected:
             painter.drawText(screen + offset, text);
         };
 
-        if (viewMode == ViewMode::Perspective) {
-            // 地面网格（X-时间平面，y=-1）和框线，给 3D 一点参照
-            for (int i = 0; i <= 4; ++i) {
-                const double v = -1.0 + i * 0.5;
-                drawLine({-1, ground, v}, {1, ground, v}, grid, 1.0);
-                drawLine({v, ground, -1}, {v, ground, 1}, grid, 1.0);
-            }
-            for (const double x : {-1.0, 1.0}) {
-                for (const double y : {-1.0, 1.0}) {
-                    drawLine({x, y, -1}, {x, y, 1}, box, 1.0);
-                    drawLine({x, -1, y}, {x, 1, y}, box, 1.0);
-                }
-            }
-            for (const double z : {-1.0, 1.0}) {
-                for (const double y : {-1.0, 1.0})
-                    drawLine({-1, y, z}, {1, y, z}, box, 1.0);
-                for (const double x : {-1.0, 1.0})
-                    drawLine({x, -1, z}, {x, 1, z}, box, 1.0);
-            }
-
-            // 坐标轴：X、Y、时间
-            drawLine({-1, -1, -1}, {1, -1, -1}, axisColor, 1.6);  // X
-            drawLine({-1, -1, -1}, {-1, 1, -1}, axisColor, 1.6);  // Y
-            drawLine({1, -1, -1}, {1, -1, 1}, axisColor, 1.6);    // 时间
-
-            drawLabel({1.08, -1, -1}, tr("X"), xInfo->color, QPointF(2, 2));
-            drawLabel({-1, 1.08, -1}, tr("Y"), yInfo->color, QPointF(2, -2));
-            drawLabel({1.08, -1, 1.0}, tr("时间"), PlotStyle::manualText(), QPointF(2, 2));
-            drawLabel({1.02, -1.08, -1}, formatValue(xMax), PlotStyle::axisText(), QPointF(0, 8));
-            drawLabel({-1.08, 1.02, -1}, formatValue(yMax), PlotStyle::axisText(), QPointF(-30, -4));
-        } else if (viewMode == ViewMode::XY) {
-            // XY 正视：时间方向压扁，只画 X-Y 网格和两根轴
-            for (int i = 0; i <= 4; ++i) {
-                const double v = -1.0 + i * 0.5;
-                drawLine({v, -1, -1}, {v, 1, -1}, grid, 1.0);
-                drawLine({-1, v, -1}, {1, v, -1}, grid, 1.0);
-            }
-            if (xLow < 0 && xHigh > 0)
-                drawLine({0, -1, -1}, {0, 1, -1}, axisSoft, 1.2);
-            if (yLow < 0 && yHigh > 0)
-                drawLine({-1, 0, -1}, {1, 0, -1}, axisSoft, 1.2);
-            drawLine({-1, -1, -1}, {1, -1, -1}, axisColor, 1.6);
-            drawLine({-1, -1, -1}, {-1, 1, -1}, axisColor, 1.6);
-
-            drawLabel({1.08, -1, -1}, tr("X"), xInfo->color, QPointF(2, 2));
-            drawLabel({-1, 1.08, -1}, tr("Y"), yInfo->color, QPointF(2, -2));
-            drawLabel({1.02, -1.08, -1}, formatValue(xMax), PlotStyle::axisText(), QPointF(0, 8));
-            drawLabel({-1.08, 1.02, -1}, formatValue(yMax), PlotStyle::axisText(), QPointF(-30, -4));
-        } else {
-            // 时间轴视角：时间横过来，Y 仍竖向；X 方向变成深度
-            for (int i = 0; i <= 4; ++i) {
-                const double v = -1.0 + i * 0.5;
-                drawLine({-1, -1, v}, {-1, 1, v}, grid, 1.0);
-                drawLine({-1, v, -1}, {-1, v, 1}, grid, 1.0);
-            }
-            if (yLow < 0 && yHigh > 0)
-                drawLine({-1, 0, -1}, {-1, 0, 1}, axisSoft, 1.2);
-            drawLine({-1, -1, -1}, {-1, -1, 1}, axisColor, 1.6);  // 时间
-            drawLine({-1, -1, -1}, {-1, 1, -1}, axisColor, 1.6);  // Y
-
-            drawLabel({-1, -1, 1.08}, tr("时间"), PlotStyle::manualText(), QPointF(2, 2));
-            drawLabel({-1, 1.08, -1}, tr("Y"), yInfo->color, QPointF(2, -2));
-            drawLabel({-1.08, 1.02, -1}, formatValue(yMax), PlotStyle::axisText(), QPointF(-30, -4));
+        // 三个面的网格：地面(X-时间)、后墙(X-Y)、侧墙(时间-Y)。
+        // 转成正视时后墙/侧墙正好变成 2D 网格，不用在动画结束时突然换一套画法
+        for (int i = 0; i <= 4; ++i) {
+            const double v = -1.0 + i * 0.5;
+            drawLine({-1, ground, v}, {1, ground, v}, grid, 1.0);
+            drawLine({v, ground, -1}, {v, ground, 1}, grid, 1.0);
         }
+        QColor wall = PlotStyle::grid();
+        wall.setAlpha(65);
+        for (int i = 0; i <= 4; ++i) {
+            const double v = -1.0 + i * 0.5;
+            // 后墙 z=-1：X-Y
+            drawLine({v, -1, -1}, {v, 1, -1}, wall, 1.0);
+            drawLine({-1, v, -1}, {1, v, -1}, wall, 1.0);
+            // 侧墙 x=-1：时间-Y
+            drawLine({-1, -1, v}, {-1, 1, v}, wall, 1.0);
+            drawLine({-1, v, -1}, {-1, v, 1}, wall, 1.0);
+        }
+
+        // 框线
+        for (const double x : {-1.0, 1.0}) {
+            for (const double y : {-1.0, 1.0})
+                drawLine({x, y, -1}, {x, y, 1}, box, 1.0);
+            for (const double z : {-1.0, 1.0})
+                drawLine({x, -1, z}, {x, 1, z}, box, 1.0);
+        }
+        for (const double z : {-1.0, 1.0}) {
+            for (const double y : {-1.0, 1.0})
+                drawLine({-1, y, z}, {1, y, z}, box, 1.0);
+        }
+
+        // 坐标轴和标签。正对某根轴看时，那根轴会缩成一个点，标签也淡出，
+        // 避免 XY 视角里还挂着一个“时间”标签
+        auto faded = [&](QColor color, const Model3D::Vec3 &axis) {
+            const double align = std::abs(Model3D::dot(axis, camera.forward));
+            const double fade = qBound(0.0, (align - 0.72) / 0.28, 1.0) * m_orthoMix;
+            color.setAlphaF(color.alphaF() * (1.0 - fade));
+            return color;
+        };
+        const Model3D::Vec3 xAxis{1, 0, 0};
+        const Model3D::Vec3 yAxis{0, 1, 0};
+        const Model3D::Vec3 timeAxis{0, 0, 1};
+        const QColor xAxisColor = faded(axisColor, xAxis);
+        const QColor yAxisColor = faded(axisColor, yAxis);
+        const QColor timeAxisColor = faded(axisColor, timeAxis);
+        const QColor xLabelColor = faded(xInfo->color, xAxis);
+        const QColor yLabelColor = faded(yInfo->color, yAxis);
+        const QColor timeLabelColor = faded(PlotStyle::manualText(), timeAxis);
+
+        if (xLow < 0 && xHigh > 0)
+            drawLine({0, -1, -1}, {0, 1, -1}, faded(axisSoft, xAxis), 1.2);
+        if (yLow < 0 && yHigh > 0) {
+            drawLine({-1, 0, -1}, {1, 0, -1}, faded(axisSoft, yAxis), 1.2);
+            drawLine({-1, 0, -1}, {-1, 0, 1}, faded(axisSoft, yAxis), 1.2);
+        }
+
+        drawLine({-1, -1, -1}, {1, -1, -1}, xAxisColor, 1.6);
+        drawLine({-1, -1, -1}, {-1, 1, -1}, yAxisColor, 1.6);
+        drawLine({1, -1, -1}, {1, -1, 1}, timeAxisColor, 1.6);
+
+        drawLabel({1.08, -1, -1}, tr("X"), xLabelColor, QPointF(2, 2));
+        drawLabel({-1, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
+        drawLabel({1.08, -1, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
+        drawLabel({1.02, -1.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
+        drawLabel({-1.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
 
         const double duration = (m_rateMeter && m_rateMeter->rate() > 1.0)
                                     ? double(count - 1) / m_rateMeter->rate()
@@ -313,30 +298,28 @@ protected:
             visible[i] = project(normalized(points[i]), &screenPoints[i]);
         }
 
-        // 地面上的影子，帮助看出时间深度；正交视角里时间已经压扁，不画
-        if (viewMode == ViewMode::Perspective) {
-            QPainterPath shadow;
-            bool shadowStarted = false;
-            for (size_t i = 0; i < points.size(); ++i) {
-                if (!std::isfinite(points[i].x))
-                    continue;
-                QPointF p;
-                const Model3D::Vec3 n = normalized(points[i]);
-                if (!project({n.x, ground, n.z}, &p))
-                    continue;
-                if (!shadowStarted) {
-                    shadow.moveTo(p);
-                    shadowStarted = true;
-                } else {
-                    shadow.lineTo(p);
-                }
+        // 地面上的影子，帮助看出时间深度；越接近正交时间越扁，影子也跟着淡出
+        QPainterPath shadow;
+        bool shadowStarted = false;
+        for (size_t i = 0; i < points.size(); ++i) {
+            if (!std::isfinite(points[i].x))
+                continue;
+            QPointF p;
+            const Model3D::Vec3 n = normalized(points[i]);
+            if (!project({n.x, ground, n.z}, &p))
+                continue;
+            if (!shadowStarted) {
+                shadow.moveTo(p);
+                shadowStarted = true;
+            } else {
+                shadow.lineTo(p);
             }
-            QColor shadowColor = PlotStyle::axisText();
-            shadowColor.setAlpha(45);
-            painter.setPen(QPen(shadowColor, 1.0));
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPath(shadow);
         }
+        QColor shadowColor = PlotStyle::axisText();
+        shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
+        painter.setPen(QPen(shadowColor, 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawPath(shadow);
 
         std::array<QPainterPath, kTrailBuckets> paths;
         for (size_t i = 1; i < points.size(); ++i) {
@@ -397,7 +380,6 @@ protected:
         }
         const QPointF delta = event->position() - m_lastMouse;
         m_lastMouse = event->position();
-        viewMode = ViewMode::Perspective;
         cameraYaw -= delta.x() * 0.45;
         cameraPitch = qBound(-80.0, cameraPitch + delta.y() * 0.45, 80.0);
         update();
@@ -432,7 +414,7 @@ protected:
             event->ignore();
             return;
         }
-        if (viewMode == ViewMode::Perspective)
+        if (m_orthoMix < 0.5)
             cameraDistance = qBound(3.5, cameraDistance * std::exp(-delta / 900.0), 15.0);
         else
             m_orthoZoom = qBound(0.5, m_orthoZoom * std::exp(delta / 900.0), 2.5);
@@ -515,7 +497,48 @@ private:
     FrameRateMeter *m_rateMeter;
     AxisSmoother m_xSmoother;
     AxisSmoother m_ySmoother;
+    struct Pose
+    {
+        double yaw;
+        double pitch;
+        double ortho;
+    };
+
+    void animateTo(double yaw, double pitch, double ortho)
+    {
+        stepAnimation();
+        double targetYaw = yaw;
+        double delta = targetYaw - cameraYaw;
+        while (delta > 180.0)
+            delta -= 360.0;
+        while (delta < -180.0)
+            delta += 360.0;
+        m_animFrom = {cameraYaw, cameraPitch, m_orthoMix};
+        m_animTo = {cameraYaw + delta, pitch, ortho};
+        m_animating = true;
+        m_animClock.restart();
+        update();
+    }
+
+    void stepAnimation()
+    {
+        if (!m_animating)
+            return;
+        const double t = qBound(0.0, double(m_animClock.elapsed()) / 340.0, 1.0);
+        const double eased = t * t * (3.0 - 2.0 * t);  // smoothstep：两头慢、中间快
+        cameraYaw = m_animFrom.yaw + (m_animTo.yaw - m_animFrom.yaw) * eased;
+        cameraPitch = m_animFrom.pitch + (m_animTo.pitch - m_animFrom.pitch) * eased;
+        m_orthoMix = m_animFrom.ortho + (m_animTo.ortho - m_animFrom.ortho) * eased;
+        if (t >= 1.0)
+            m_animating = false;
+    }
+
     QElapsedTimer m_paintClock;
+    Pose m_animFrom{35.0, 20.0, 0.0};
+    Pose m_animTo{35.0, 20.0, 0.0};
+    bool m_animating = false;
+    QElapsedTimer m_animClock;
+    double m_orthoMix = 0.0;
     double m_orthoZoom = 1.0;
     bool m_dragging = false;
     QPointF m_lastMouse;
