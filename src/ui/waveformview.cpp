@@ -19,6 +19,7 @@
 
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
+#include "ui/plotvalue.h"
 
 using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共用
 
@@ -44,31 +45,14 @@ struct Trace
 constexpr double kCursorGrab = 5.0;  // 鼠标离测量游标几个像素以内算"抓住"了它
 constexpr int kMaxListedChannels = 8;  // 读数框里最多列几个通道，再多框就太高了
 
-// 读数用的数字：7 位有效数字(float 本来就只有 7 位左右是准的)，没有值(NaN)显示 —
 QString formatValue(double value)
 {
-    return std::isfinite(value) ? QString::number(value, 'g', 7) : QStringLiteral("—");
+    return PlotValue::formatValue(value);
 }
 
-// 两个值的差：小数位数按两个值里大的那个定。2011.53 - 2009.82 直接算出来是 -1.7100219…，
-// 后面那串是 float 本身的误差，不是真的有那么准；按原值的精度留 3 位小数，再去掉末尾的 0
 QString formatDelta(double a, double b)
 {
-    if (!std::isfinite(a) || !std::isfinite(b))
-        return QStringLiteral("—");
-    const double magnitude = std::max(std::abs(a), std::abs(b));
-    const int intDigits = magnitude >= 1.0 ? int(std::floor(std::log10(magnitude))) + 1 : 1;
-    const int decimals = std::clamp(7 - intDigits, 0, 6);
-    QString text = QString::number(b - a, 'f', decimals);
-    if (text.contains(u'.')) {
-        while (text.endsWith(u'0'))
-            text.chop(1);
-        if (text.endsWith(u'.'))
-            text.chop(1);
-    }
-    if (text == QStringLiteral("-0"))
-        text = QStringLiteral("0");
-    return (b - a > 0 && text != QStringLiteral("0") ? QStringLiteral("+") : QString()) + text;
+    return PlotValue::formatDelta(a, b);
 }
 
 } // namespace

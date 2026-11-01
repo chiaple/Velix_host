@@ -35,6 +35,7 @@
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
+#include "ui/plotvalue.h"
 #include "ui/theme.h"
 
 namespace {
@@ -42,7 +43,7 @@ constexpr int kTrailBuckets = 12;
 constexpr double kTimeZoomPerNotch = 1.25;
 constexpr double kNotch = 120.0;
 
-QString formatValue(double value)
+QString formatAxisValue(double value)
 {
     return QString::number(value, 'g', 4);
 }
@@ -403,8 +404,8 @@ protected:
         drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
         drawLabel({xOrigin, yOrigin, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
         if (viewTarget != ViewTarget::Time) {
-            drawLabel({1.02, yOrigin - 0.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
-            drawLabel({xOrigin - 0.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
+            drawLabel({1.02, yOrigin - 0.08, -1}, formatAxisValue(xMax), xAxisColor, QPointF(0, 8));
+            drawLabel({xOrigin - 0.08, 1.02, -1}, formatAxisValue(yMax), yAxisColor, QPointF(-30, -4));
         }
         if (zeroVisible)
             drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
@@ -552,7 +553,7 @@ protected:
                         QPointF p;
                         if (!project({xOrigin, norm, -1.0}, &p))
                             continue;
-                        const QString text = formatValue(value);
+                        const QString text = formatAxisValue(value);
                         const double w = metrics.horizontalAdvance(text);
                         const double tx = qMax(2.0, timeStart.x() - 6.0 - w);
                         const double ty = qBound(metrics.height(), p.y(), height() - 2.0);
@@ -582,7 +583,7 @@ protected:
                         QColor color = cursorColor;
                         if (i != int(m_activeCursor))
                             color.setAlphaF(color.alphaF() * 0.5f);
-                        painter.setPen(QPen(color, 1.4));
+                        painter.setPen(QPen(color, 0));
                         painter.drawLine(top, bottom);
 
                         const QRectF handle(bottom.x() - 9, bottom.y() - metrics.height() - 6,
@@ -595,35 +596,33 @@ protected:
                     }
 
                     // 右上角读数表：帧 / A / B / B−A，X 和 Y 两个通道各一行
-                    auto valueText = [](float value) {
-                        return std::isfinite(value) ? QString::number(value, 'g', 4)
-                                                    : QStringLiteral("—");
-                    };
-                    auto deltaText = [](float a, float b) {
-                        return (std::isfinite(a) && std::isfinite(b))
-                                   ? QString::number(double(b) - double(a), 'g', 4)
-                                   : QStringLiteral("—");
-                    };
                     struct Row
                     {
                         QColor color;
                         std::array<QString, 4> cells;
                     };
                     std::vector<Row> rows;
+                    auto header = [&](int i) {
+                        if (frames[i] < first)
+                            return QStringLiteral("◀ ") + names[i];
+                        if (frames[i] > last)
+                            return names[i] + QStringLiteral(" ▶");
+                        return names[i];
+                    };
                     rows.push_back({QColor(),
-                                    {QString(), QStringLiteral("A"), QStringLiteral("B"),
-                                     QStringLiteral("B − A")}});
+                                    {QString(), header(0), header(1), QStringLiteral("B − A")}});
                     rows.push_back({QColor(),
                                     {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
-                                     QString::number(frames[1] - frames[0])}});
+                                     PlotValue::formatDelta(double(frames[0]), double(frames[1]))}});
                     for (const int channel : {xChannel, yChannel}) {
                         if (channel < 0 || channel >= m_store->count())
                             continue;
                         const float a = m_store->valueAt(channel, frames[0]);
                         const float b = m_store->valueAt(channel, frames[1]);
                         rows.push_back({m_store->channel(channel).color,
-                                        {m_store->channel(channel).name, valueText(a), valueText(b),
-                                         deltaText(a, b)}});
+                                        {m_store->channel(channel).name,
+                                         PlotValue::formatValue(a), PlotValue::formatValue(b),
+                                         PlotValue::formatDelta(a, b)}});
                     }
 
                     const double swatch = metrics.height() * 0.6;
@@ -641,7 +640,7 @@ protected:
                     const double lineHeight = metrics.height() + 2;
                     const double tableWidth =
                         widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
-                    const QRectF table(qMax(2.0, this->width() - tableWidth - 22), 44, tableWidth,
+                    const QRectF table(qMax(2.0, this->width() - tableWidth - 6), 44, tableWidth,
                                        lineHeight * double(rows.size()) + 2 * kPad - 2);
                     painter.setPen(Qt::NoPen);
                     painter.setBrush(PlotStyle::overlayBackground());
@@ -721,7 +720,7 @@ protected:
 
                 const double t = (valueY - top) / std::max(1.0, bottom - top);
                 const double yValue = yHigh - t * (yHigh - yLow);
-                const QString yText = formatValue(yValue);
+                const QString yText = PlotValue::formatValue(yValue);
                 const QRectF yBox(left + 4, qBound(2.0, mouseY - metrics.height() / 2.0 - 2,
                                                    height() - metrics.height() - 2),
                                   metrics.horizontalAdvance(yText) + 10, metrics.height() + 4);
@@ -818,7 +817,7 @@ protected:
         if (!m_timeValid || !m_window || !m_window->cursorsShown())
             return -1;
         int best = -1;
-        double bestDistance = 7.0;
+        double bestDistance = 5.0;
         for (int i = 0; i < 2; ++i) {
             const qint64 frame = m_window->cursorFrame(TimeWindow::Cursor(i));
             if (frame < m_timeFirstFrame || frame >= m_timeFirstFrame + m_timeCount)

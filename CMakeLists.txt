@@ -213,6 +213,7 @@ qt_add_executable(appVelixHost
     src/ui/waveformview.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h
+    src/ui/plotvalue.h
     src/ui/spectrumview.h
     src/ui/spectrumview.cpp
     src/ui/tile.h
