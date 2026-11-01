@@ -168,7 +168,8 @@ protected:
             return;
 
         const QPointF center(width() / 2.0, height() / 2.0);
-        const double focal = std::min(width(), height()) * 1.9;
+        const double focalX = width() * 1.9;
+        const double focalY = height() * 1.9;
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
@@ -177,15 +178,15 @@ protected:
                 return false;
 
             // 透视位置 + 正交位置按 m_orthoMix 混合。这样从 3D 转到正视时
-            // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去
-            double x = 0;
-            double y = 0;
-            double z = 0;
-            if (!Model3D::project(camera, point, focal, center.x(), center.y(), &x, &y, &z))
-                return false;
-            const double scale = std::min(width(), height()) * 0.40 * m_orthoZoom;
-            const double ox = center.x() + Model3D::dot(relative, camera.right) * scale;
-            const double oy = center.y() - Model3D::dot(relative, camera.up) * scale;
+            // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去。
+            // 横纵分别按控件宽高铺满，宽控件就不会左右空一大片
+            const double depth = Model3D::dot(relative, camera.forward);
+            const double right = Model3D::dot(relative, camera.right);
+            const double up = Model3D::dot(relative, camera.up);
+            const double x = center.x() + right / depth * focalX;
+            const double y = center.y() - up / depth * focalY;
+            const double ox = center.x() + right * width() * 0.42 * m_orthoZoom;
+            const double oy = center.y() - up * height() * 0.42 * m_orthoZoom;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
             return true;
         };
@@ -221,8 +222,14 @@ protected:
             QPointF screen;
             if (!project(point, &screen))
                 return;
+            const QFontMetricsF metrics(painter.font());
+            const double textWidth = metrics.horizontalAdvance(text);
+            const double textHeight = metrics.height();
+            QPointF position = screen + offset;
+            position.setX(qBound(2.0, position.x(), std::max(2.0, width() - textWidth - 2.0)));
+            position.setY(qBound(textHeight, position.y(), std::max(textHeight, height() - 2.0)));
             painter.setPen(color);
-            painter.drawText(screen + offset, text);
+            painter.drawText(position, text);
         };
 
         // 三个面的网格：地面(X-时间)、后墙(X-Y)、侧墙(时间-Y)。
