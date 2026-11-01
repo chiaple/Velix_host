@@ -38,7 +38,8 @@ QJsonObject onlyField(const QJsonObject &profiles, const QString &field, bool wi
 
 QList<Part> allParts()
 {
-    return {Part::Appearance, Part::Workspace, Part::Commands, Part::Flows, Part::Files, Part::Connection};
+    return {Part::Appearance, Part::Workspace, Part::Commands, Part::Flows, Part::Files, Part::Protocols,
+            Part::Connection};
 }
 
 QString key(Part part)
@@ -54,6 +55,8 @@ QString key(Part part)
         return QStringLiteral("flows");
     case Part::Files:
         return QStringLiteral("files");
+    case Part::Protocols:
+        return QStringLiteral("protocols");
     case Part::Connection:
         break;
     }
@@ -74,6 +77,8 @@ QString label(Part part)
         return QCoreApplication::translate("ConfigBundle", "流程和触发规则(所有方案)");
     case Part::Files:
         return QCoreApplication::translate("ConfigBundle", "文件区(所有方案)");
+    case Part::Protocols:
+        return QCoreApplication::translate("ConfigBundle", "自定义协议(帧格式定义)");
     case Part::Connection:
         break;
     }

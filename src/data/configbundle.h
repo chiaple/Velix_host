@@ -15,6 +15,7 @@
 //       "appearance": {...}, "workspace": {...}, "commands": [...],
 //       "flows": {"current": "方案 id", "list": [{"id", "name", "automation"}]},
 //       "files": {"list": [{"id", "name", "files"}]},
+//       "protocols": [ {...自定义协议定义...} ],
 //       "connection": {...}
 //     }
 //   }
@@ -22,7 +23,7 @@
 // 这里只管 JSON 的拼和拆，不碰界面，放在 velixcore 里，单元测试不开窗口也能跑
 namespace ConfigBundle {
 
-enum class Part { Appearance, Workspace, Commands, Flows, Files, Connection };
+enum class Part { Appearance, Workspace, Commands, Flows, Files, Protocols, Connection };
 
 inline constexpr int kVersion = 1;
 

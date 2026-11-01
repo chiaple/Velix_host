@@ -275,6 +275,9 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
         case Part::Files:
             value = ConfigBundle::filesPart(profiles);
             break;
+        case Part::Protocols:
+            value = m_customProtocols->toJson();
+            break;
         case Part::Connection:
             value = QJsonObject{{"kind", currentPanel()->key()},
                                 {"panels", panelSettings()},
@@ -420,6 +423,17 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
             }
         }
         Theme::setSettings(settings);
+    }
+
+    // 自定义协议要在 Connection 前面：Connection 里可能选着一个自定义协议，定义得先就位
+    if (selected.contains(Part::Protocols)) {
+        QString protocolsError;
+        if (!m_customProtocols->fromJson(value(Part::Protocols).toArray(), &protocolsError)) {
+            m_console->appendInfo(tr("自定义协议导入失败：%1").arg(protocolsError));
+        } else {
+            m_customProtocols->save();
+            refreshProtocolBox();
+        }
     }
 
     if (selected.contains(Part::Connection)) {

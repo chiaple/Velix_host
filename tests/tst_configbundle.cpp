@@ -50,11 +50,14 @@ private slots:
 
 void TestConfigBundle::fileRoundTrip()
 {
-    const QJsonObject parts{{"commands", QJsonArray{QJsonObject{{"name", "复位"}}}}};
+    const QJsonObject parts{{"commands", QJsonArray{QJsonObject{{"name", "复位"}}}},
+                            {"protocols", QJsonArray{QJsonObject{{"name", "示例协议"}}}}};
     QString error;
     QCOMPARE(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error), parts);
     QVERIFY(error.isEmpty());
-    QCOMPARE(ConfigBundle::allParts().size(), 6);
+    QCOMPARE(ConfigBundle::allParts().size(), 7);
+    QCOMPARE(ConfigBundle::key(ConfigBundle::Part::Protocols), QStringLiteral("protocols"));
+    QVERIFY(ConfigBundle::label(ConfigBundle::Part::Protocols).contains(QStringLiteral("自定义协议")));
 }
 
 void TestConfigBundle::rejectsOtherFiles()
