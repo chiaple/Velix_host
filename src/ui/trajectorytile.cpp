@@ -385,21 +385,25 @@ protected:
             QWidget::mouseMoveEvent(event);
             return;
         }
-        QPointF delta;
         if (!m_dragStarted) {
-            // 双击时手会轻微抖一下，别把两下之间的 1~2 像素当成拖动；
-            // 但慢速拖动要能累加，所以没越过阈值时不能更新 m_lastMouse
-            delta = event->position() - m_dragStart;
-            if (delta.manhattanLength() < 3.0)
+            // 双击时手会轻微抖一下，别把两下之间的 1~2 像素当成拖动。
+            // 越过阈值的第一帧只用来“起拖”，不把按下后累计的位移一次性转过去，
+            // 否则刚开始拖的那一下会突然跳一个角度
+            const QPointF total = event->position() - m_dragStart;
+            if (total.manhattanLength() < 3.0) {
+                event->accept();
                 return;
+            }
             m_dragStarted = true;
             viewTarget = ViewTarget::Free;
             axisFitted = false;
             m_lastMouse = event->position();
-        } else {
-            delta = event->position() - m_lastMouse;
-            m_lastMouse = event->position();
+            event->accept();
+            return;
         }
+
+        const QPointF delta = event->position() - m_lastMouse;
+        m_lastMouse = event->position();
         cameraYaw -= delta.x() * 0.45;
         cameraPitch = qBound(-80.0, cameraPitch + delta.y() * 0.45, 80.0);
         update();
