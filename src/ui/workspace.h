@@ -50,8 +50,6 @@ public:
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
     bool isCollapsed() const;
-    // 两边都收起时，中间空白处显示自动旋转的待机 3D 模型
-    void setShowcaseVisible(bool visible);
 
     // 标题栏最右边放一个别人给的控件(主窗口放"展开侧边栏"的 «)
     void addHeaderWidget(QWidget *widget);
@@ -81,7 +79,6 @@ private:
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行
     QStackedWidget *m_stack;  // 页面内容，跟标签一一对应
-    QWidget *m_showcase = nullptr;  // 两边都收起时的待机 3D 展示
     QComboBox *m_windowBox;
     QHBoxLayout *m_header = nullptr;  // 标题栏那一行
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴

@@ -1,7 +1,5 @@
 #include "ui/workspace.h"
 
-#include "ui/model3dshowcase.h"
-
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -187,15 +185,11 @@ Workspace::Workspace(ChannelStore *store, QWidget *parent)
     m_strip->setFixedWidth(kStripWidth);
     m_strip->hide();
 
-    m_showcase = createModel3DShowcase(this);
-    m_showcase->hide();
-
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(m_body, 1);
     layout->addWidget(m_strip);
-    layout->addWidget(m_showcase, 1);  // 两边都收起时占满中间空白
-    layout->addStretch();  // 只收起工作台时工作台这块会变宽：窄边靠左，右边空着
+    layout->addStretch();  // 跟侧边栏一起收起时工作台这块会变宽：窄边靠左，右边空着
 }
 
 void Workspace::setCollapsed(bool collapsed)
@@ -220,11 +214,6 @@ bool Workspace::isCollapsed() const
     return m_strip->isVisibleTo(this);
 }
 
-void Workspace::setShowcaseVisible(bool visible)
-{
-    if (m_showcase)
-        m_showcase->setVisible(visible);
-}
 
 // ---------- 页面 ----------
 

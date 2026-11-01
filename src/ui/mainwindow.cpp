@@ -776,7 +776,6 @@ void MainWindow::applySidebarWidth()
     m_sidebar->setVisible(!sidebarCollapsed || workspaceCollapsed);
     m_expandWorkspace->setVisible(workspaceCollapsed && !sidebarCollapsed);
     m_expandSidebar->setVisible(sidebarCollapsed && !workspaceCollapsed);
-    m_workspace->setShowcaseVisible(workspaceCollapsed && sidebarCollapsed);
     if (workspaceCollapsed != sidebarCollapsed)
         return;  // 只剩一边显示着，整个宽度都是它的
 
