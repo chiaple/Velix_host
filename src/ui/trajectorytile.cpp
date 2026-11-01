@@ -171,23 +171,50 @@ protected:
             return;
 
         const QPointF center(width() / 2.0, height() / 2.0);
-        const double focalX = width() * 1.85;
-        const double focalY = height() * 1.85;
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
+
+        // 先看盒子 8 个角投到屏幕上的实际范围，再反算焦距：
+        // 不管从哪个角度看，盒子都铺满控件，而不是写死一个焦距听天由命
+        double minX = std::numeric_limits<double>::max();
+        double maxX = std::numeric_limits<double>::lowest();
+        double minY = std::numeric_limits<double>::max();
+        double maxY = std::numeric_limits<double>::lowest();
+        for (const double x : {-1.0, 1.0}) {
+            for (const double y : {-1.0, 1.0}) {
+                for (const double z : {-1.0, 1.0}) {
+                    const Model3D::Vec3 relative = Model3D::Vec3{x, y, z} - camera.position;
+                    const double depth = Model3D::dot(relative, camera.forward);
+                    if (depth <= 0.05)
+                        continue;
+                    const double nx = Model3D::dot(relative, camera.right) / depth;
+                    const double ny = Model3D::dot(relative, camera.up) / depth;
+                    minX = std::min(minX, nx);
+                    maxX = std::max(maxX, nx);
+                    minY = std::min(minY, ny);
+                    maxY = std::max(maxY, ny);
+                }
+            }
+        }
+        const double spanX = std::max(maxX - minX, 1e-6);
+        const double spanY = std::max(maxY - minY, 1e-6);
+        const double boxCenterX = (minX + maxX) * 0.5;
+        const double boxCenterY = (minY + maxY) * 0.5;
+        const double focalX = width() * 0.93 / spanX * m_perspectiveZoom;
+        const double focalY = height() * 0.93 / spanY * m_perspectiveZoom;
+
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
             const Model3D::Vec3 relative = point - camera.position;
-            if (Model3D::dot(relative, camera.forward) <= 0.05)
+            const double depth = Model3D::dot(relative, camera.forward);
+            if (depth <= 0.05)
                 return false;
 
             // 透视位置 + 正交位置按 m_orthoMix 混合。这样从 3D 转到正视时
             // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去。
-            // 横纵分别按控件宽高铺满，宽控件就不会左右空一大片
-            const double depth = Model3D::dot(relative, camera.forward);
             const double right = Model3D::dot(relative, camera.right);
             const double up = Model3D::dot(relative, camera.up);
-            const double x = center.x() + right / depth * focalX;
-            const double y = center.y() - up / depth * focalY;
+            const double x = center.x() + (right / depth - boxCenterX) * focalX;
+            const double y = center.y() - (up / depth - boxCenterY) * focalY;
             const double ox = center.x() + right * width() * 0.46 * m_orthoZoom;
             const double oy = center.y() - up * height() * 0.46 * m_orthoZoom;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
@@ -464,7 +491,7 @@ protected:
         }
         m_fitAnimating = false;
         if (m_orthoMix < 0.5)
-            cameraDistance = qBound(3.5, cameraDistance * std::exp(-delta / 900.0), 15.0);
+            m_perspectiveZoom = qBound(0.5, m_perspectiveZoom * std::exp(delta / 900.0), 3.0);
         else
             m_orthoZoom = qBound(0.5, m_orthoZoom * std::exp(delta / 900.0), 2.5);
         axisFitted = false;
@@ -576,6 +603,7 @@ private:
     void fitView()
     {
         m_fitFromZoom = m_orthoZoom;
+        m_fitFromPerspective = m_perspectiveZoom;
         m_fitFromDistance = cameraDistance;
         m_fitClock.restart();
         m_fitAnimating = true;
@@ -589,9 +617,11 @@ private:
         const double t = qBound(0.0, double(m_fitClock.elapsed()) / 300.0, 1.0);
         const double eased = t * t * (3.0 - 2.0 * t);
         m_orthoZoom = m_fitFromZoom + (1.0 - m_fitFromZoom) * eased;
+        m_perspectiveZoom = m_fitFromPerspective + (1.0 - m_fitFromPerspective) * eased;
         cameraDistance = m_fitFromDistance + (7.0 - m_fitFromDistance) * eased;
         if (t >= 1.0) {
             m_orthoZoom = 1.0;
+            m_perspectiveZoom = 1.0;
             cameraDistance = 7.0;
             m_fitAnimating = false;
         }
@@ -620,9 +650,11 @@ private:
     bool m_fitAnimating = false;
     QElapsedTimer m_fitClock;
     double m_fitFromZoom = 1.0;
+    double m_fitFromPerspective = 1.0;
     double m_fitFromDistance = 7.0;
     double m_orthoMix = 0.0;
     double m_orthoZoom = 1.0;
+    double m_perspectiveZoom = 1.0;
     bool m_dragging = false;
     bool m_dragStarted = false;
     QPointF m_dragStart;
