@@ -1,5 +1,7 @@
 #include "ui/attitudetile.h"
 
+#include "ui/model3dshowcase.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -21,6 +23,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QVBoxLayout>
 #include <QStandardPaths>
 #include <QPushButton>
 #include <QRadialGradient>
@@ -383,6 +386,8 @@ public:
         cameraDistance = 6.5;
         update();
     }
+
+    bool isCameraDragging() const { return m_dragging; }
 
     QString modelPath() const { return m_modelPath; }
     QString modelUpAxis() const { return m_modelUpAxis; }
@@ -1292,4 +1297,49 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     m_view->resetSmoothing();
     refresh();
     m_view->update();
+}
+
+namespace {
+
+// 待机展示：没有通道绑定，模型保持水平，相机自己慢慢绕着转。
+// 用户拖一下鼠标会暂停自动旋转，松手后继续；滚轮缩放、双击复位都还能用。
+class IdleModelShowcase : public QWidget
+{
+public:
+    explicit IdleModelShowcase(QWidget *parent = nullptr)
+        : QWidget(parent)
+        , m_view(new Model3DView(this))
+    {
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(m_view);
+
+        m_view->showValues = false;
+        m_view->showGrid = true;
+        m_view->showAxes = false;
+        m_view->showEffects = true;
+
+        auto *timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this] {
+            if (!isVisible())
+                return;
+            if (!m_view->isCameraDragging()) {
+                m_view->cameraYaw += 0.32;  // 30 帧/秒下大约 10°/秒
+                if (m_view->cameraYaw >= 360.0)
+                    m_view->cameraYaw -= 360.0;
+            }
+            m_view->update();
+        });
+        timer->start(33);
+    }
+
+private:
+    Model3DView *m_view;
+};
+
+} // namespace
+
+QWidget *createModel3DShowcase(QWidget *parent)
+{
+    return new IdleModelShowcase(parent);
 }
