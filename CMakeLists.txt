@@ -237,6 +237,8 @@ qt_add_executable(appVelixHost
     src/ui/attitudetile.cpp
     src/ui/xytile.h
     src/ui/xytile.cpp
+    src/ui/trajectorytile.h
+    src/ui/trajectorytile.cpp
     src/ui/enumtile.h
     src/ui/enumtile.cpp
     src/ui/serialsettingsdialog.h

@@ -27,6 +27,7 @@
 #include "ui/gaugetile.h"
 #include "ui/attitudetile.h"
 #include "ui/xytile.h"
+#include "ui/trajectorytile.h"
 #include "ui/overlayscrollbar.h"
 #include "ui/slidertile.h"
 #include "ui/switchtile.h"
@@ -54,6 +55,7 @@ const TileKind kTileKinds[] = {
     {"gauge", QT_TR_NOOP("仪表")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
     {"xy", QT_TR_NOOP("XY 散点")},
+    {"trajectory", QT_TR_NOOP("3D 轨迹")},
     {"enum", QT_TR_NOOP("枚举显示")},
     {"console", QT_TR_NOOP("命令行")},
 };
@@ -357,6 +359,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
     else if (type == QLatin1String("xy"))
         tile = new XYTile(tr("XY 散点 %1").arg(number), m_store);
+    else if (type == QLatin1String("trajectory"))
+        tile = new TrajectoryTile(tr("3D 轨迹 %1").arg(number), m_store, m_rateMeter);
     else if (type == QLatin1String("enum"))
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
     else if (type == QLatin1String("console") && m_console)
