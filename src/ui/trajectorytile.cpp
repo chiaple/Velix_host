@@ -37,6 +37,8 @@
 
 namespace {
 constexpr int kTrailBuckets = 12;
+constexpr double kTimeZoomPerNotch = 1.25;
+constexpr double kNotch = 120.0;
 
 QString formatValue(double value)
 {
@@ -673,6 +675,19 @@ protected:
             event->ignore();
             return;
         }
+
+        // 时间视角：滚轮缩放时间轴，跟波形控件一样改 TimeWindow 的显示点数。
+        // 底部「显示 N 点」、所有波形和 3D 时间轴会一起同步
+        if (viewTarget == ViewTarget::Time && m_window) {
+            const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
+            const qsizetype size = qMax(TimeWindow::kMinSize,
+                                        qsizetype(std::llround(double(m_window->size()) * factor)));
+            m_window->setSize(size);
+            update();
+            event->accept();
+            return;
+        }
+
         m_fitAnimating = false;
         if (m_orthoMix < 0.5)
             m_perspectiveZoom = qBound(0.5, m_perspectiveZoom * std::exp(delta / 900.0), 3.0);
