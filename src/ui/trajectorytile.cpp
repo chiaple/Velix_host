@@ -51,6 +51,7 @@ class TrajectoryView : public QWidget
 {
 public:
     enum class ViewTarget { Free, XY, Time };
+    enum class TimeDragAxis { None, Undecided, Horizontal, Vertical };
 
     explicit TrajectoryView(ChannelStore *store, TimeWindow *window, FrameRateMeter *rateMeter,
                              QWidget *parent = nullptr)
@@ -75,6 +76,7 @@ public:
         viewTarget = ViewTarget::Free;
         axisFitted = false;
         m_yManual = false;
+        m_timeDrag = TimeDragAxis::None;
         animateTo(35.0, 20.0, 0.0);
         fitView();  // 3D 双击也把相机距离/缩放拉回适应值
     }
@@ -84,6 +86,7 @@ public:
         viewTarget = ViewTarget::XY;
         axisFitted = false;
         m_yManual = false;
+        m_timeDrag = TimeDragAxis::None;
         animateTo(0.0, 0.0, 1.0);
     }
 
@@ -92,6 +95,7 @@ public:
         viewTarget = ViewTarget::Time;
         axisFitted = false;
         m_yManual = false;
+        m_timeDrag = TimeDragAxis::None;
         animateTo(-90.0, 0.0, 1.0);
     }
 
@@ -614,6 +618,25 @@ protected:
         m_dragCursor = -1;
         m_animating = false;
         m_fitAnimating = false;
+
+        // 时间视角：左键拖波形，不再转 3D。水平拖滚动时间（暂停时），竖直拖平移 Y 轴
+        if (viewTarget == ViewTarget::Time) {
+            m_timeDrag = TimeDragAxis::Undecided;
+            m_timeDragStart = event->position();
+            m_timeDragYLow = m_yViewLow;
+            m_timeDragYHigh = m_yViewHigh;
+            m_timeDragLastX = event->position().x();
+            setCursor(Qt::OpenHandCursor);
+            event->accept();
+            return;
+        }
+
+        // XY 视角也保持住，只有双击才回 3D；这里不做拖动旋转
+        if (viewTarget == ViewTarget::XY) {
+            event->accept();
+            return;
+        }
+
         m_dragging = true;
         m_dragStarted = false;
         m_dragStart = event->position();
@@ -631,6 +654,43 @@ protected:
             event->accept();
             return;
         }
+        if (m_timeDrag != TimeDragAxis::None) {
+            const QPointF moved = event->position() - m_timeDragStart;
+            if (m_timeDrag == TimeDragAxis::Undecided) {
+                if (moved.manhattanLength() < 4.0)
+                    return;
+                m_timeDrag = std::abs(moved.x()) > std::abs(moved.y())
+                                 ? TimeDragAxis::Horizontal
+                                 : TimeDragAxis::Vertical;
+                setCursor(m_timeDrag == TimeDragAxis::Horizontal ? Qt::SizeHorCursor
+                                                                  : Qt::SizeVerCursor);
+            }
+
+            if (m_timeDrag == TimeDragAxis::Vertical) {
+                const double plotHeight = (m_timeBottomY - m_timeTopY) > 1.0
+                                              ? (m_timeBottomY - m_timeTopY)
+                                              : double(height());
+                const double shift = moved.y() / plotHeight * (m_timeDragYHigh - m_timeDragYLow);
+                m_yManualLow = m_timeDragYLow + shift;
+                m_yManualHigh = m_timeDragYHigh + shift;
+                m_yManual = true;
+                axisFitted = false;
+                update();
+            } else if (m_window && m_window->isPaused()) {
+                const double plotWidth = std::abs(m_timeEnd.x() - m_timeStart.x()) > 1.0
+                                             ? std::abs(m_timeEnd.x() - m_timeStart.x())
+                                             : double(width());
+                const double framesPerPixel = double(m_window->currentRange().count) / plotWidth;
+                const qint64 frames = qint64(std::llround(
+                    (event->position().x() - m_timeDragLastX) * framesPerPixel));
+                if (frames != 0) {
+                    m_window->scrollBy(frames);
+                    m_timeDragLastX += double(frames) / framesPerPixel;
+                }
+            }
+            event->accept();
+            return;
+        }
         if (!m_dragging) {
             QWidget::mouseMoveEvent(event);
             return;
@@ -645,8 +705,6 @@ protected:
                 return;
             }
             m_dragStarted = true;
-            viewTarget = ViewTarget::Free;
-            axisFitted = false;
             m_lastMouse = event->position();
             event->accept();
             return;
@@ -664,6 +722,12 @@ protected:
     {
         if (event->button() == Qt::LeftButton && m_dragCursor >= 0) {
             m_dragCursor = -1;
+            setCursor(Qt::OpenHandCursor);
+            event->accept();
+            return;
+        }
+        if (event->button() == Qt::LeftButton && m_timeDrag != TimeDragAxis::None) {
+            m_timeDrag = TimeDragAxis::None;
             setCursor(Qt::OpenHandCursor);
             event->accept();
             return;
@@ -933,6 +997,11 @@ private:
     double m_yViewLow = 0.0;
     double m_yViewHigh = 1.0;
     int m_dragCursor = -1;
+    TimeDragAxis m_timeDrag = TimeDragAxis::None;
+    QPointF m_timeDragStart;
+    double m_timeDragYLow = 0.0;
+    double m_timeDragYHigh = 1.0;
+    double m_timeDragLastX = 0.0;
 };
 
 TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWindow *window,
