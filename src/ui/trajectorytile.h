@@ -9,6 +9,7 @@ class QGraphicsOpacityEffect;
 class QPropertyAnimation;
 class QWidget;
 class TrajectoryView;
+class WaveformView;
 
 // 3D 轨迹：X / Y 是两个通道的值，Z 是时间（最近 N 帧）。
 // 鼠标拖动绕 3D 看，滚轮缩放，双击复位；X/Y 自动范围平滑，时间轴按实测帧率换算成秒。
@@ -30,6 +31,9 @@ protected:
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
     QString titleText() const override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void titleSizeChanged(const QSize &size) override;
+    void resizeEvent(QResizeEvent *event) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
@@ -37,16 +41,23 @@ protected:
 
 private:
     QRect titleHotZone() const;
+    void placeButtonBar();
     void updateButtonVisibility();
     void showViewButtons();
     void hideViewButtons();
+    void showTimeView();
+    void show3DView();
+    void updateTimeChannels();
 
     ChannelStore *m_store;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     TrajectoryView *m_view;
+    WaveformView *m_timeView = nullptr;
     QWidget *m_buttonBar = nullptr;
     QGraphicsOpacityEffect *m_buttonOpacity = nullptr;
     QPropertyAnimation *m_buttonFade = nullptr;
     qint64 m_lastPaintedFrames = -1;
+    bool m_timeMode = false;
+    bool m_timeFitted = false;
 };
