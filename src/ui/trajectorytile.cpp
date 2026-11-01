@@ -126,6 +126,11 @@ public:
         return m_animating || m_fitAnimating || m_autoAnimating;
     }
 
+    bool isViewFitted() const
+    {
+        return !m_yManual && std::abs(m_orthoZoom - 1.0) < 0.02;
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override
     {
