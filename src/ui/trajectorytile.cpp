@@ -299,6 +299,30 @@ protected:
         QFont font = painter.font();
         font.setPixelSize(qBound(8, int(height() * 0.032), 11));
         painter.setFont(font);
+        auto drawArrow = [&](const Model3D::Vec3 &from, const Model3D::Vec3 &to,
+                             const QColor &color) {
+            QPointF a;
+            QPointF b;
+            if (!project(from, &a) || !project(to, &b))
+                return;
+            painter.setPen(QPen(color, 1.6));
+            painter.setBrush(Qt::NoBrush);
+            painter.drawLine(a, b);
+            const QPointF delta = b - a;
+            if (delta.manhattanLength() < 8.0)
+                return;
+            const double angle = std::atan2(-delta.y(), delta.x());
+            constexpr double size = 8.0;
+            constexpr double spread = 0.45;
+            QPointF p1 = b - QPointF(std::cos(angle - spread) * size,
+                                     -std::sin(angle - spread) * size);
+            QPointF p2 = b - QPointF(std::cos(angle + spread) * size,
+                                     -std::sin(angle + spread) * size);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawPolygon(QPolygonF{b, p1, p2});
+        };
+
         auto drawLabel = [&](const Model3D::Vec3 &point, const QString &text, const QColor &color,
                              const QPointF &offset) {
             QPointF screen;
@@ -369,9 +393,9 @@ protected:
         const double yOrigin = qBound(-1.0, (0.0 - yLow) / (yHigh - yLow) * 2.0 - 1.0, 1.0);
         const bool zeroVisible = xLow <= 0.0 && xHigh >= 0.0 && yLow <= 0.0 && yHigh >= 0.0;
 
-        drawLine({-1, yOrigin, -1}, {1, yOrigin, -1}, xAxisColor, 1.6);
-        drawLine({xOrigin, -1, -1}, {xOrigin, 1, -1}, yAxisColor, 1.6);
-        drawLine({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor, 1.6);
+        drawArrow({xOrigin, yOrigin, -1}, {1, yOrigin, -1}, xAxisColor);
+        drawArrow({xOrigin, yOrigin, -1}, {xOrigin, 1, -1}, yAxisColor);
+        drawArrow({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor);
 
         drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
         drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
