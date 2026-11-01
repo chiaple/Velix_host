@@ -841,10 +841,13 @@ protected:
             return;
         }
         m_hovering = false;
+        setFocus();
         const int cursor = viewTarget == ViewTarget::Time ? cursorNear(event->position().x()) : -1;
         if (cursor >= 0) {
             m_dragCursor = cursor;
-            setCursor(Qt::SplitHCursor);
+            m_activeCursor = TimeWindow::Cursor(cursor);  // 点哪条就选中哪条，键盘微调也跟着它
+            setCursor(Qt::SizeHorCursor);
+            update();
             event->accept();
             return;
         }
