@@ -61,6 +61,7 @@ public:
         , m_rateMeter(rateMeter)
     {
         setCursor(Qt::OpenHandCursor);
+        setMouseTracking(true);
         m_paintClock.start();
     }
 
@@ -626,6 +627,115 @@ protected:
 
         drawLegend(painter, xInfo, yInfo, newestText);
         drawHintText(painter);
+
+        // 时间视角的十字测量：虚线十字 + 左侧 Y 值 + 鼠标旁帧号和通道值
+        if (viewTarget == ViewTarget::Time && m_hovering && m_timeValid && count > 1
+            && m_dragCursor < 0 && m_timeDrag == TimeDragAxis::None) {
+            const double left = std::min(m_timeStart.x(), m_timeEnd.x());
+            const double right = std::max(m_timeStart.x(), m_timeEnd.x());
+            const double top = std::min(m_timeTopY, m_timeBottomY);
+            const double bottom = std::max(m_timeTopY, m_timeBottomY);
+            const QRectF plot(left, top, right - left, bottom - top);
+            if (right > left && bottom > top && plot.contains(m_hoverPos)) {
+                const qint64 frame = frameAtX(m_hoverPos.x());
+                const double fraction = double(frame - range.firstFrameNumber)
+                                        / double(qMax<qint64>(1, count - 1));
+                const double x = m_timeStart.x() + fraction * (m_timeEnd.x() - m_timeStart.x());
+                const double mouseY = qBound(top, m_hoverPos.y(), bottom);
+
+                painter.setPen(QPen(PlotStyle::crosshair(), 1.0, Qt::DashLine));
+                painter.drawLine(QPointF(x, top), QPointF(x, bottom));
+                painter.drawLine(QPointF(left, mouseY), QPointF(right, mouseY));
+
+                QFont font = painter.font();
+                font.setPixelSize(9);
+                painter.setFont(font);
+                const QFontMetricsF metrics(font);
+
+                const double t = (mouseY - top) / std::max(1.0, bottom - top);
+                const double yValue = yHigh - t * (yHigh - yLow);
+                const QString yText = formatValue(yValue);
+                const QRectF yBox(left + 4, qBound(top + 2, mouseY - metrics.height() / 2.0 - 2,
+                                                   bottom - metrics.height() - 2),
+                                  metrics.horizontalAdvance(yText) + 10, metrics.height() + 4);
+                painter.setPen(QPen(PlotStyle::crosshair(), 1.0));
+                painter.setBrush(PlotStyle::overlayBackground());
+                painter.drawRoundedRect(yBox, 3, 3);
+                painter.setPen(PlotStyle::legendText());
+                painter.drawText(yBox, Qt::AlignCenter, yText);
+
+                auto valueText = [](float value) {
+                    return std::isfinite(value) ? QString::number(value, 'g', 4)
+                                                : QStringLiteral("—");
+                };
+
+                const float ySample = m_store->valueAt(yChannel, frame);
+                if (std::isfinite(ySample)) {
+                    const double y = bottom - (double(ySample) - yLow) / (yHigh - yLow) * (bottom - top);
+                    painter.setPen(QPen(PlotStyle::background(), 1.5));
+                    painter.setBrush(yInfo->color);
+                    painter.drawEllipse(QPointF(x, y), 3.5, 3.5);
+                }
+
+                QStringList names{tr("第 %1 帧").arg(frame)};
+                QStringList values{QString()};
+                QList<QColor> colors{QColor()};
+                for (const int channel : {xChannel, yChannel}) {
+                    if (channel < 0 || channel >= m_store->count())
+                        continue;
+                    names << m_store->channel(channel).name;
+                    values << valueText(m_store->valueAt(channel, frame));
+                    colors << m_store->channel(channel).color;
+                }
+
+                const double swatch = metrics.height() * 0.6;
+                double nameWidth = 0;
+                double valueWidth = 0;
+                for (int i = 1; i < names.size(); ++i) {
+                    nameWidth = std::max(nameWidth,
+                                         metrics.horizontalAdvance(names[i]) + swatch + 4);
+                    valueWidth = std::max(valueWidth, metrics.horizontalAdvance(values[i]));
+                }
+                constexpr double kPad = 6.0;
+                constexpr double kGap = 14.0;
+                const double lineHeight = metrics.height() + 2;
+                const double boxWidth = std::max(metrics.horizontalAdvance(names[0]),
+                                                 nameWidth + kGap + valueWidth)
+                                        + 2 * kPad;
+                const double boxHeight = lineHeight * double(names.size()) + 2 * kPad - 2;
+                QRectF box(x + 12, mouseY + 12, boxWidth, boxHeight);
+                if (box.right() > right - 2)
+                    box.moveRight(x - 12);
+                if (box.bottom() > bottom - 2)
+                    box.moveBottom(mouseY - 12);
+                if (box.top() < top + 2)
+                    box.moveTop(top + 2);
+                if (box.left() < left + 2)
+                    box.moveLeft(left + 2);
+
+                painter.setPen(QPen(PlotStyle::crosshair(), 1.0));
+                painter.setBrush(PlotStyle::overlayBackground());
+                painter.drawRoundedRect(box, 4, 4);
+
+                double rowY = box.top() + kPad;
+                for (int i = 0; i < names.size(); ++i) {
+                    double rowX = box.left() + kPad;
+                    if (colors[i].isValid()) {
+                        painter.setPen(Qt::NoPen);
+                        painter.setBrush(colors[i]);
+                        painter.drawRoundedRect(QRectF(rowX, rowY + (lineHeight - swatch) / 2,
+                                                      swatch, swatch), 2, 2);
+                        rowX += swatch + 4;
+                    }
+                    painter.setPen(i == 0 ? PlotStyle::axisText() : PlotStyle::legendText());
+                    painter.drawText(QRectF(rowX, rowY, box.right() - kPad - rowX, lineHeight),
+                                     Qt::AlignLeft | Qt::AlignVCenter, names[i]);
+                    painter.drawText(QRectF(box.left() + kPad, rowY, boxWidth - 2 * kPad, lineHeight),
+                                     Qt::AlignRight | Qt::AlignVCenter, values[i]);
+                    rowY += lineHeight;
+                }
+            }
+        }
     }
 
     qint64 frameAtX(double x) const
@@ -664,6 +774,7 @@ protected:
             QWidget::mousePressEvent(event);
             return;
         }
+        m_hovering = false;
         const int cursor = viewTarget == ViewTarget::Time ? cursorNear(event->position().x()) : -1;
         if (cursor >= 0) {
             m_dragCursor = cursor;
@@ -703,6 +814,11 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
+        m_hoverPos = event->position();
+        if (m_dragCursor < 0 && m_timeDrag == TimeDragAxis::None && !m_dragging) {
+            m_hovering = viewTarget == ViewTarget::Time && m_timeValid;
+            update();
+        }
         if (m_dragCursor >= 0) {
             if (m_window)
                 m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(event->position().x()));
@@ -796,6 +912,13 @@ protected:
             return;
         }
         QWidget::mouseReleaseEvent(event);
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        m_hovering = false;
+        update();
+        QWidget::leaveEvent(event);
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override
@@ -1065,6 +1188,8 @@ private:
     double m_yManualHigh = 1.0;
     double m_yViewLow = 0.0;
     double m_yViewHigh = 1.0;
+    QPointF m_hoverPos;
+    bool m_hovering = false;
     int m_dragCursor = -1;
     TimeDragAxis m_timeDrag = TimeDragAxis::None;
     QPointF m_timeDragStart;
