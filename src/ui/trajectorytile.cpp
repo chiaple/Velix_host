@@ -99,6 +99,12 @@ public:
         animateTo(-90.0, 0.0, 1.0);
     }
 
+    void ensureTimeView()
+    {
+        if (viewTarget != ViewTarget::Time)
+            setViewTime();
+    }
+
     void resetAutoRange()
     {
         m_xSmoother.reset();
@@ -1120,8 +1126,11 @@ void TrajectoryTile::fillContextMenu(QMenu *menu)
     cursors->setEnabled(m_window != nullptr);
     cursors->setChecked(m_window && m_window->cursorsShown());
     connect(cursors, &QAction::toggled, this, [this](bool on) {
-        if (m_window)
-            m_window->setCursorsShown(on);
+        if (!m_window)
+            return;
+        if (on)
+            m_view->ensureTimeView();  // 测量线只在时间视角画，打开时自动切过去
+        m_window->setCursorsShown(on);
     });
 }
 
