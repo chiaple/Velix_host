@@ -51,7 +51,7 @@ const TileKind kTileKinds[] = {
     {"slider", QT_TR_NOOP("滑条")},
     {"value", QT_TR_NOOP("数值显示")},
     {"gauge", QT_TR_NOOP("仪表")},
-    {"attitude", QT_TR_NOOP("姿态仪")},
+    {"attitude", QT_TR_NOOP("3D 姿态")},
     {"enum", QT_TR_NOOP("枚举显示")},
     {"console", QT_TR_NOOP("命令行")},
 };
@@ -351,7 +351,7 @@ Tile *Workspace::createTile(const QString &type)
     else if (type == QLatin1String("gauge"))
         tile = new GaugeTile(tr("仪表 %1").arg(number), m_store);
     else if (type == QLatin1String("attitude"))
-        tile = new AttitudeTile(tr("姿态 %1").arg(number), m_store);
+        tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
     else if (type == QLatin1String("enum"))
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
     else if (type == QLatin1String("console") && m_console)

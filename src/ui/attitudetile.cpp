@@ -4,71 +4,261 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFontMetricsF>
 #include <QFormLayout>
 #include <QLabel>
-#include <QLineF>
-#include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
-#include <QRadialGradient>
 #include <QPushButton>
-#include <QSpinBox>
+#include <QRadialGradient>
 #include <QTimer>
-#include <QtMath>
+#include <QWheelEvent>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include "analysis/attitudemath.h"
+#include "analysis/model3dmath.h"
 #include "data/channelstore.h"
-#include "ui/plotstyle.h"
 #include "ui/theme.h"
 
 namespace {
 
-QColor skyColor() { return Theme::color(QStringLiteral("attitudeSky")); }
-QColor groundColor() { return Theme::color(QStringLiteral("attitudeGround")); }
-QColor bezelColor() { return Theme::color(QStringLiteral("attitudeBezel")); }
-QColor markerColor() { return Theme::color(QStringLiteral("warning")); }
+using Model3D::Vec3;
 
-// 一条刻度线的颜色：从主题颜色派生，不写死
-QColor shade(const QColor &base, int alpha, bool darker)
+constexpr double kPi = 3.14159265358979323846;
+
+// 模型分成几个部分，画的时候按部分取主题颜色；换主题不用重新建模型
+enum class Part { Body, Wing, Accent, Canopy };
+
+struct Face
 {
-    QColor color = darker ? base.darker(180) : base.lighter(170);
-    color.setAlpha(alpha);
+    std::vector<int> indices;
+    Part part = Part::Body;
+};
+
+struct Mesh
+{
+    std::vector<Vec3> vertices;
+    std::vector<Face> faces;
+};
+
+int addVertex(Mesh &mesh, const Vec3 &point)
+{
+    mesh.vertices.push_back(point);
+    return int(mesh.vertices.size()) - 1;
+}
+
+void addFace(Mesh &mesh, std::initializer_list<int> indices, Part part)
+{
+    mesh.faces.push_back({std::vector<int>(indices), part});
+}
+
+void addQuad(Mesh &mesh, int a, int b, int c, int d, Part part)
+{
+    addFace(mesh, {a, b, c, d}, part);
+}
+
+void addTriangle(Mesh &mesh, int a, int b, int c, Part part)
+{
+    addFace(mesh, {a, b, c}, part);
+}
+
+// 一片机翼 / 水平尾翼：根部一个剖面，翼尖一个剖面，做成扁扁的盒子
+void addSurface(Mesh &mesh, double sign, double rootX, double tipX,
+                double rootLeadZ, double rootTrailZ, double tipLeadZ, double tipTrailZ,
+                double rootTopY, double rootBottomY, double tipTopY, double tipBottomY,
+                Part part, Part tipPart)
+{
+    const int rootTopLead = addVertex(mesh, {rootX * sign, rootTopY, rootLeadZ});
+    const int rootTopTrail = addVertex(mesh, {rootX * sign, rootTopY, rootTrailZ});
+    const int rootBottomTrail = addVertex(mesh, {rootX * sign, rootBottomY, rootTrailZ});
+    const int rootBottomLead = addVertex(mesh, {rootX * sign, rootBottomY, rootLeadZ});
+    const int tipTopLead = addVertex(mesh, {tipX * sign, tipTopY, tipLeadZ});
+    const int tipTopTrail = addVertex(mesh, {tipX * sign, tipTopY, tipTrailZ});
+    const int tipBottomTrail = addVertex(mesh, {tipX * sign, tipBottomY, tipTrailZ});
+    const int tipBottomLead = addVertex(mesh, {tipX * sign, tipBottomY, tipLeadZ});
+
+    addQuad(mesh, rootTopLead, rootTopTrail, tipTopTrail, tipTopLead, part);
+    addQuad(mesh, rootBottomLead, tipBottomLead, tipBottomTrail, rootBottomTrail, part);
+    addQuad(mesh, rootTopLead, tipTopLead, tipBottomLead, rootBottomLead, part);
+    addQuad(mesh, rootTopTrail, rootBottomTrail, tipBottomTrail, tipTopTrail, part);
+    addQuad(mesh, tipTopLead, tipTopTrail, tipBottomTrail, tipBottomLead, tipPart);
+    addQuad(mesh, rootTopLead, rootBottomLead, rootBottomTrail, rootTopTrail, part);
+}
+
+// 低多边形小飞机：机身 + 机翼 + 尾翼 + 垂尾 + 座舱。机头朝 +Z，右翼朝 +X，上边朝 +Y
+Mesh buildAircraft()
+{
+    Mesh mesh;
+
+    // 机身：5 个八边形截面，从机头到机尾
+    struct Ring
+    {
+        double z;
+        double rx;
+        double ry;
+    };
+    const Ring rings[] = {
+        {1.30, 0.06, 0.06},
+        {0.95, 0.16, 0.16},
+        {0.25, 0.28, 0.24},
+        {-0.55, 0.24, 0.20},
+        {-1.10, 0.11, 0.13},
+    };
+    constexpr int kSegments = 8;
+    int ringIndex[5][kSegments];
+    for (int ring = 0; ring < 5; ++ring) {
+        for (int i = 0; i < kSegments; ++i) {
+            const double angle = 2.0 * kPi * i / kSegments;
+            ringIndex[ring][i] = addVertex(mesh, {rings[ring].rx * std::cos(angle),
+                                                   rings[ring].ry * std::sin(angle),
+                                                   rings[ring].z});
+        }
+    }
+    for (int ring = 0; ring < 4; ++ring) {
+        for (int i = 0; i < kSegments; ++i) {
+            const int next = (i + 1) % kSegments;
+            addQuad(mesh, ringIndex[ring][i], ringIndex[ring][next],
+                    ringIndex[ring + 1][next], ringIndex[ring + 1][i], Part::Body);
+        }
+    }
+
+    const int noseTip = addVertex(mesh, {0, 0, 1.55});
+    for (int i = 0; i < kSegments; ++i)
+        addTriangle(mesh, noseTip, ringIndex[0][i], ringIndex[0][(i + 1) % kSegments], Part::Accent);
+
+    const int tailCenter = addVertex(mesh, {0, 0, -1.12});
+    for (int i = 0; i < kSegments; ++i)
+        addTriangle(mesh, tailCenter, ringIndex[4][(i + 1) % kSegments], ringIndex[4][i], Part::Body);
+
+    // 主翼（左右各一片，翼尖用强调色）和水平尾翼
+    for (const double sign : {1.0, -1.0}) {
+        addSurface(mesh, sign, 0.18, 2.05, 0.45, -0.55, 0.08, -0.32,
+                   0.05, -0.04, 0.02, -0.015, Part::Wing, Part::Accent);
+        addSurface(mesh, sign, 0.08, 0.72, -0.75, -1.05, -0.82, -1.12,
+                   0.04, -0.03, 0.03, -0.02, Part::Wing, Part::Accent);
+    }
+
+    // 垂尾：薄薄一片，顶部用强调色
+    {
+        const double x = 0.035;
+        const int leftBottomFront = addVertex(mesh, {-x, 0.18, -0.65});
+        const int leftBottomBack = addVertex(mesh, {-x, 0.18, -1.02});
+        const int leftTopBack = addVertex(mesh, {-x, 0.78, -1.12});
+        const int leftTopFront = addVertex(mesh, {-x, 0.78, -0.88});
+        const int rightBottomFront = addVertex(mesh, {x, 0.18, -0.65});
+        const int rightBottomBack = addVertex(mesh, {x, 0.18, -1.02});
+        const int rightTopBack = addVertex(mesh, {x, 0.78, -1.12});
+        const int rightTopFront = addVertex(mesh, {x, 0.78, -0.88});
+
+        addQuad(mesh, leftBottomFront, leftBottomBack, leftTopBack, leftTopFront, Part::Body);
+        addQuad(mesh, rightBottomFront, rightTopFront, rightTopBack, rightBottomBack, Part::Body);
+        addQuad(mesh, leftBottomFront, leftTopFront, rightTopFront, rightBottomFront, Part::Body);
+        addQuad(mesh, leftBottomBack, rightBottomBack, rightTopBack, leftTopBack, Part::Body);
+        addQuad(mesh, leftTopFront, leftTopBack, rightTopBack, rightTopFront, Part::Accent);
+    }
+
+    // 座舱：机背上一小块深色玻璃
+    {
+        const int bottomFrontLeft = addVertex(mesh, {-0.16, 0.20, 0.62});
+        const int bottomFrontRight = addVertex(mesh, {0.16, 0.20, 0.62});
+        const int bottomBackRight = addVertex(mesh, {0.16, 0.20, 0.16});
+        const int bottomBackLeft = addVertex(mesh, {-0.16, 0.20, 0.16});
+        const int topFrontLeft = addVertex(mesh, {-0.08, 0.35, 0.52});
+        const int topFrontRight = addVertex(mesh, {0.08, 0.35, 0.52});
+        const int topBackRight = addVertex(mesh, {0.08, 0.35, 0.22});
+        const int topBackLeft = addVertex(mesh, {-0.08, 0.35, 0.22});
+
+        addQuad(mesh, topFrontLeft, topFrontRight, topBackRight, topBackLeft, Part::Canopy);
+        addQuad(mesh, bottomFrontLeft, topFrontLeft, topBackLeft, bottomBackLeft, Part::Canopy);
+        addQuad(mesh, bottomFrontRight, bottomBackRight, topBackRight, topFrontRight, Part::Canopy);
+        addQuad(mesh, bottomFrontLeft, bottomFrontRight, topFrontRight, topFrontLeft, Part::Canopy);
+        addQuad(mesh, bottomBackLeft, topBackLeft, topBackRight, bottomBackRight, Part::Canopy);
+    }
+
+    return mesh;
+}
+
+QColor partColor(Part part)
+{
+    switch (part) {
+    case Part::Body:
+        return Theme::color(QStringLiteral("modelBody"));
+    case Part::Wing:
+        return Theme::color(QStringLiteral("modelWing"));
+    case Part::Accent:
+        return Theme::color(QStringLiteral("modelAccent"));
+    case Part::Canopy:
+        return Theme::color(QStringLiteral("modelCanopy"));
+    }
+    return Theme::color(QStringLiteral("modelBody"));
+}
+
+// 按亮度因子调 HSV 的明度，保留色相和饱和度
+QColor shaded(const QColor &base, double factor)
+{
+    QColor color = base.toHsv();
+    color.setHsv(color.hue(), color.saturation(),
+                 qBound(0, int(std::lround(color.value() * factor)), 255), color.alpha());
+    return color;
+}
+
+QColor modelEdgeColor()
+{
+    QColor color = Theme::color(QStringLiteral("plotBg")).darker(180);
+    color.setAlpha(185);
     return color;
 }
 
 } // namespace
 
-// 表盘本身：只管画，数据由 AttitudeTile 定时塞进来
-class AttitudeView : public QWidget
+// 3D 视口：相机绕模型转，鼠标左键拖动改变方位角和俯仰角
+class Model3DView : public QWidget
 {
 public:
-    explicit AttitudeView(QWidget *parent = nullptr)
+    explicit Model3DView(QWidget *parent = nullptr)
         : QWidget(parent)
+        , m_mesh(buildAircraft())
     {
+        setMouseTracking(true);
+        setCursor(Qt::OpenHandCursor);
+        setMinimumSize(120, 100);
     }
 
-    // 设置里绑的通道和选项
     int rollChannel = 0;
     int pitchChannel = 1;
     int yawChannel = 2;
     bool invertRoll = false;
     bool invertPitch = false;
-    int pitchRange = 30;     // 纵向可见的角度范围（±多少度）
+    bool showGrid = true;
+    bool showAxes = false;
     bool showValues = true;
 
-    // 现在的姿态（平滑后的显示值，度）和通道有没有数据
     bool hasRoll = false;
     bool hasPitch = false;
     bool hasYaw = false;
     double roll = 0.0;
     double pitch = 0.0;
     double yaw = 0.0;
-    bool initialized = false;  // 第一次拿到数据时直接定位，不从 0 慢慢转过去
+    bool initialized = false;
+
+    double cameraYaw = 35.0;
+    double cameraPitch = 20.0;
+    double cameraDistance = 6.5;
 
     void resetSmoothing() { initialized = false; }
+
+    void resetCamera()
+    {
+        cameraYaw = 35.0;
+        cameraPitch = 20.0;
+        cameraDistance = 6.5;
+        update();
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -76,292 +266,314 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
 
-        // 下面要留一行写 R / P / Y；太小的控件就不写了
-        const bool valuesRow = showValues && height() >= 110;
-        const double reserve = valuesRow ? qBound(16.0, height() * 0.09, 26.0) : 0.0;
-        const double available = height() - reserve;
-        const double side = qMin<double>(width() - 10.0, available - 10.0);
-        if (side < 60.0)
+        const QPointF center(width() / 2.0, height() / 2.0);
+        const double focal = qMin(width(), height()) * 1.3;
+        const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
+                                                          Vec3{0, 0.05, 0});
+
+        // 中间亮一点、边上暗一点的背景，模型看起来更“浮”出来
+        QRadialGradient glow(center, qMax(width(), height()) * 0.7);
+        QColor backgroundColor = Theme::color(QStringLiteral("plotBg"));
+        backgroundColor.setAlpha(165);
+        glow.setColorAt(0.0, backgroundColor);
+        backgroundColor.setAlpha(0);
+        glow.setColorAt(1.0, backgroundColor);
+        painter.fillRect(rect(), glow);
+
+        if (showGrid)
+            drawGrid(painter, camera, focal, center);
+        if (showAxes)
+            drawAxes(painter, camera, focal, center);
+        drawShadow(painter, camera, focal, center);
+        drawModel(painter, camera, focal, center);
+        drawOverlay(painter);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            m_dragging = true;
+            m_lastMouse = event->pos();
+            setCursor(Qt::ClosedHandCursor);
+            event->accept();
             return;
-
-        const double radius = side / 2.0;
-        const QPointF center(width() / 2.0, available / 2.0);
-        const double bezel = qMax(5.0, radius * 0.07);  // 表框宽度
-        const double glassR = radius - bezel;
-        if (glassR < 20.0)
-            return;
-
-        // 1. 表框底下的影子 + 带高光的表框
-        QColor shadow = bezelColor().darker(220);
-        shadow.setAlpha(90);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(shadow);
-        painter.drawEllipse(center + QPointF(0, 3), radius, radius);
-
-        QPainterPath ring;
-        ring.setFillRule(Qt::OddEvenFill);
-        ring.addEllipse(center, radius, radius);
-        ring.addEllipse(center, glassR, glassR);
-        QLinearGradient bezelGradient(center.x() - radius, center.y() - radius,
-                                      center.x() + radius, center.y() + radius);
-        bezelGradient.setColorAt(0.0, bezelColor().lighter(155));
-        bezelGradient.setColorAt(0.45, bezelColor());
-        bezelGradient.setColorAt(1.0, bezelColor().darker(170));
-        painter.fillPath(ring, bezelGradient);
-        painter.setBrush(Qt::NoBrush);
-        painter.setPen(QPen(Theme::color(QStringLiteral("border")), 1.0));
-        painter.drawEllipse(center, radius, radius);
-        painter.drawEllipse(center, glassR, glassR);
-
-        // 2. 玻璃里面的天空 / 地面、俯仰刻度、地平线
-        QPainterPath glass;
-        glass.addEllipse(center, glassR, glassR);
-        painter.save();
-        painter.setClipPath(glass);
-
-        const double ppd = glassR / qMax(5, pitchRange);  // 每度多少像素
-        const double big = glassR * 3.0;
-        painter.save();
-        painter.translate(center);
-        painter.rotate(-roll);
-        painter.translate(0, AttitudeMath::clampPitch(pitch) * ppd);
-
-        QLinearGradient skyGradient(0, -big, 0, 0);
-        skyGradient.setColorAt(0.0, skyColor().lighter(120));
-        skyGradient.setColorAt(1.0, skyColor().darker(135));
-        painter.fillRect(QRectF(-big, -big, 2 * big, big), skyGradient);
-
-        QLinearGradient groundGradient(0, 0, 0, big);
-        groundGradient.setColorAt(0.0, groundColor().lighter(115));
-        groundGradient.setColorAt(1.0, groundColor().darker(145));
-        painter.fillRect(QRectF(-big, 0, 2 * big, big), groundGradient);
-
-        QColor horizon = Theme::color(QStringLiteral("text"));
-        horizon.setAlpha(220);
-        painter.setPen(QPen(horizon, qMax(1.0, glassR * 0.012)));
-        painter.drawLine(QPointF(-big, 0), QPointF(big, 0));
-
-        drawPitchLadder(painter, glassR, ppd);
-        painter.restore();
-
-        // 3. 航向带（不跟着横滚转）
-        drawHeadingTape(painter, center, glassR);
-
-        // 4. 玻璃的暗角和一道高光，看起来像弧面
-        QRadialGradient vignette(center, glassR);
-        vignette.setColorAt(0.62, Qt::transparent);
-        vignette.setColorAt(1.0, shade(bezelColor(), 100, true));
-        painter.fillPath(glass, vignette);
-
-        QColor highlight = shade(bezelColor(), 45, false);
-        painter.setPen(QPen(highlight, qMax(1.0, glassR * 0.02)));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawArc(QRectF(center.x() - glassR * 0.86, center.y() - glassR * 0.86,
-                               glassR * 1.72, glassR * 1.72),
-                        40 * 16, 80 * 16);
-        painter.restore();  // 取消玻璃裁剪
-
-        // 5. 顶部坡度刻度 + 指针
-        drawBankScale(painter, center, radius, glassR, bezel);
-
-        // 6. 中间固定的飞机符号
-        drawAircraft(painter, center, glassR);
-
-        // 7. 下面一行数值（或未绑定提示）
-        if (valuesRow) {
-            QFont font = painter.font();
-            font.setPixelSize(qBound(9, int(radius * 0.085), 14));
-            font.setWeight(QFont::Normal);
-            painter.setFont(font);
-            painter.setPen(Theme::color(QStringLiteral("mutedText")));
-
-            QString text;
-            if (hasRoll || hasPitch || hasYaw) {
-                const QString rollText = hasRoll ? QString::number(AttitudeMath::wrap180(roll), 'f', 1)
-                                                 : QStringLiteral("—");
-                const QString pitchText = hasPitch ? QString::number(AttitudeMath::clampPitch(pitch), 'f', 1)
-                                                   : QStringLiteral("—");
-                const QString yawText = hasYaw ? QString::number(AttitudeMath::wrap360(yaw), 'f', 1)
-                                               : QStringLiteral("—");
-                text = QStringLiteral("R %1°   P %2°   Y %3°").arg(rollText, pitchText, yawText);
-            } else {
-                text = tr("未绑定通道 · 右键设置");
-            }
-            painter.drawText(QRectF(0, height() - reserve, width(), reserve), Qt::AlignCenter, text);
         }
+        QWidget::mousePressEvent(event);  // 右键留给 Tile 的菜单
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_dragging) {
+            QWidget::mouseMoveEvent(event);
+            return;
+        }
+        const QPoint delta = event->pos() - m_lastMouse;
+        m_lastMouse = event->pos();
+        cameraYaw += delta.x() * 0.45;
+        cameraPitch = qBound(-80.0, cameraPitch - delta.y() * 0.45, 80.0);
+        update();
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && m_dragging) {
+            m_dragging = false;
+            setCursor(Qt::OpenHandCursor);
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            resetCamera();
+            event->accept();
+            return;
+        }
+        QWidget::mouseDoubleClickEvent(event);
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        const int delta = event->angleDelta().y();
+        if (delta == 0) {
+            QWidget::wheelEvent(event);
+            return;
+        }
+        cameraDistance = qBound(3.2, cameraDistance * std::exp(-delta / 900.0), 14.0);
+        update();
+        event->accept();
     }
 
 private:
-    // 俯仰刻度线：每 5° / 10° 一条，中间留出飞机符号的位置
-    void drawPitchLadder(QPainter &painter, double glassR, double ppd) const
+    void drawGrid(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
     {
-        QFont font = painter.font();
-        font.setPixelSize(qMax(8, int(glassR * 0.06)));
-        painter.setFont(font);
-
-        const int step = glassR < 110.0 ? 10 : 5;
-        for (int degrees = -60; degrees <= 60; degrees += step) {
-            if (degrees == 0)
-                continue;
-            const double y = (AttitudeMath::clampPitch(pitch) - degrees) * ppd;
-            if (std::abs(y) > glassR * 1.1)
-                continue;
-
-            const bool major = (degrees % 10 == 0);
-            const double half = major ? glassR * 0.50 : glassR * 0.38;
-            const double gap = glassR * 0.16;
-
-            QColor color = Theme::color(QStringLiteral("text"));
-            color.setAlpha(major ? 180 : 110);
-            painter.setPen(QPen(color, major ? 1.5 : 1.0));
-            painter.drawLine(QPointF(-half, y), QPointF(-gap, y));
-            painter.drawLine(QPointF(gap, y), QPointF(half, y));
-
-            if (!major || glassR < 80.0)
-                continue;
-            painter.setPen(Theme::color(QStringLiteral("mutedText")));
-            const QString label = QString::number(std::abs(degrees));
-            painter.drawText(QRectF(-half - glassR * 0.16, y - 8, glassR * 0.14, 16),
-                             Qt::AlignRight | Qt::AlignVCenter, label);
-            painter.drawText(QRectF(half + glassR * 0.02, y - 8, glassR * 0.14, 16),
-                             Qt::AlignLeft | Qt::AlignVCenter, label);
+        QPainterPath path;
+        const double ground = -1.25;
+        auto addLine = [&](const Vec3 &a, const Vec3 &b) {
+            double ax = 0;
+            double ay = 0;
+            double az = 0;
+            double bx = 0;
+            double by = 0;
+            double bz = 0;
+            if (Model3D::project(camera, a, focal, center.x(), center.y(), &ax, &ay, &az)
+                && Model3D::project(camera, b, focal, center.x(), center.y(), &bx, &by, &bz)) {
+                path.moveTo(ax, ay);
+                path.lineTo(bx, by);
+            }
+        };
+        for (int i = -8; i <= 8; ++i) {
+            const double v = i * 0.5;
+            addLine({-4, ground, v}, {4, ground, v});
+            addLine({v, ground, -4}, {v, ground, 4});
         }
+        QColor gridColor = Theme::color(QStringLiteral("plotGrid"));
+        gridColor.setAlpha(150);
+        painter.setPen(QPen(gridColor, 1.0));
+        painter.drawPath(path);
     }
 
-    // 底部的航向带：N / E / S / W 和 30° 刻度，随航向左右滑
-    void drawHeadingTape(QPainter &painter, const QPointF &center, double glassR) const
+    void drawAxes(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
     {
-        if (!hasYaw)
-            return;
-
-        const double tapeWidth = glassR * 1.15;
-        const double tapeHeight = glassR * 0.17;
-        const QRectF tape(center.x() - tapeWidth / 2.0, center.y() + glassR * 0.50 - tapeHeight / 2.0,
-                          tapeWidth, tapeHeight);
-
-        QPainterPath background;
-        background.addRoundedRect(tape, tapeHeight * 0.35, tapeHeight * 0.35);
-        painter.fillPath(background, Theme::color(QStringLiteral("surfaceBg")));  // 不透明：底下俯仰刻度的线不要透出来
-        painter.setPen(QPen(Theme::color(QStringLiteral("border")), 1.0));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(background);
-
-        QFont font = painter.font();
-        font.setPixelSize(qMax(8, int(glassR * 0.055)));
-        painter.setFont(font);
-
-        const double span = 45.0;  // 左右各显示多少度
-        const double pxPerDegree = (tape.width() / 2.0 - 5.0) / span;
-        for (int heading = 0; heading < 360; heading += 5) {
-            const double delta = AttitudeMath::shortestDelta(yaw, heading);
-            if (std::abs(delta) > span)
-                continue;
-            const double x = tape.center().x() + delta * pxPerDegree;
-            const bool major = (heading % 30 == 0);
-            const double length = tape.height() * (major ? 0.46 : 0.28);
-
-            QColor tick = Theme::color(major ? QStringLiteral("text") : QStringLiteral("mutedText"));
-            tick.setAlpha(major ? 220 : 150);
-            painter.setPen(QPen(tick, major ? 1.4 : 1.0));
-            painter.drawLine(QPointF(x, tape.top() + 2), QPointF(x, tape.top() + 2 + length));
-
-            if (!major)
-                continue;
-            QString label;
-            if (heading == 0)
-                label = QStringLiteral("N");
-            else if (heading == 90)
-                label = QStringLiteral("E");
-            else if (heading == 180)
-                label = QStringLiteral("S");
-            else if (heading == 270)
-                label = QStringLiteral("W");
-            else
-                label = QString::number(heading);
-            painter.setPen(Theme::color(QStringLiteral("text")));
-            painter.drawText(QRectF(x - 16, tape.bottom() - tape.height() * 0.5, 32, tape.height() * 0.45),
-                             Qt::AlignCenter, label);
-        }
-
-        // 中间的三角指针
-        QPolygonF marker;
-        marker << QPointF(tape.center().x(), tape.top() + 1)
-               << QPointF(tape.center().x() - 4, tape.top() - 5)
-               << QPointF(tape.center().x() + 4, tape.top() - 5);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(markerColor());
-        painter.drawPolygon(marker);
-    }
-
-    // 表框顶部的坡度刻度，指针指着现在的横滚
-    void drawBankScale(QPainter &painter, const QPointF &center, double radius, double glassR, double bezel) const
-    {
-        const double rInner = glassR + bezel * 0.15;
-        const double rOuter = radius - bezel * 0.20;
-        for (int bank = -60; bank <= 60; bank += 10) {
-            const double angle = qDegreesToRadians(90.0 - bank);
-            const QPointF direction(std::cos(angle), -std::sin(angle));
-            const bool major = (bank % 30 == 0);
-            QColor color = Theme::color(major ? QStringLiteral("text") : QStringLiteral("mutedText"));
-            color.setAlpha(major ? 220 : 180);
-            painter.setPen(QPen(color, major ? 1.6 : 1.0));
-            painter.drawLine(center + direction * rInner,
-                             center + direction * (major ? rOuter : rInner + (rOuter - rInner) * 0.6));
-        }
-
-        // 指针：横滚 30° 指向右上
-        const double angle = qDegreesToRadians(90.0 - roll);
-        const QPointF direction(std::cos(angle), -std::sin(angle));
-        const QPointF tangent(-direction.y(), direction.x());
-        QPolygonF pointer;
-        pointer << center + direction * (rInner + (rOuter - rInner) * 0.9)
-                << center + direction * (rInner + (rOuter - rInner) * 0.2) + tangent * 4
-                << center + direction * (rInner + (rOuter - rInner) * 0.2) - tangent * 4;
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(markerColor());
-        painter.drawPolygon(pointer);
-    }
-
-    // 固定在中间的飞机符号
-    void drawAircraft(QPainter &painter, const QPointF &center, double glassR) const
-    {
-        const double wing = glassR * 0.34;
-        const double arm = glassR * 0.06;
-        const QList<QLineF> lines{
-            QLineF(center.x() - wing, center.y(), center.x() - arm, center.y()),
-            QLineF(center.x() + arm, center.y(), center.x() + wing, center.y()),
-            QLineF(center.x() - wing, center.y(), center.x() - wing, center.y() + arm * 0.7),
-            QLineF(center.x() + wing, center.y(), center.x() + wing, center.y() + arm * 0.7),
+        struct Axis
+        {
+            Vec3 direction;
+            QColor color;
+            const char *label;
+        };
+        const Axis axes[] = {
+            {{2.0, 0, 0}, Theme::color(QStringLiteral("danger")), "X"},
+            {{0, 2.0, 0}, Theme::color(QStringLiteral("success")), "Y"},
+            {{0, 0, 2.0}, Theme::color(QStringLiteral("accent")), "Z"},
         };
 
-        // 先描一圈底色，深浅天空 / 地面上都看得清
-        QColor outline = Theme::color(QStringLiteral("windowBg"));
-        outline.setAlpha(220);
-        painter.setPen(QPen(outline, qMax(4.0, glassR * 0.035), Qt::SolidLine, Qt::RoundCap));
-        for (const QLineF &line : lines)
-            painter.drawLine(line);
-        painter.setPen(QPen(markerColor(), qMax(2.0, glassR * 0.018), Qt::SolidLine, Qt::RoundCap));
-        for (const QLineF &line : lines)
-            painter.drawLine(line);
+        double ox = 0;
+        double oy = 0;
+        double oz = 0;
+        if (!Model3D::project(camera, Vec3{}, focal, center.x(), center.y(), &ox, &oy, &oz))
+            return;
 
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(markerColor());
-        painter.drawEllipse(center, glassR * 0.025, glassR * 0.025);
+        QFont font = painter.font();
+        font.setPixelSize(qMax(8, int(qMin(width(), height()) * 0.045)));
+        painter.setFont(font);
+
+        for (const Axis &axis : axes) {
+            const Vec3 end = Model3D::rotateAttitude(axis.direction, roll, pitch, yaw);
+            double ex = 0;
+            double ey = 0;
+            double ez = 0;
+            if (!Model3D::project(camera, end, focal, center.x(), center.y(), &ex, &ey, &ez))
+                continue;
+            QColor color = axis.color;
+            color.setAlpha(210);
+            painter.setPen(QPen(color, 1.6));
+            painter.drawLine(QPointF(ox, oy), QPointF(ex, ey));
+            painter.setPen(color);
+            painter.drawText(QPointF(ex + 4, ey - 3), QString::fromLatin1(axis.label));
+        }
     }
+
+    void drawShadow(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
+    {
+        const double ground = -1.24;
+        const double radius = 1.15;
+        QPolygonF shadow;
+        for (int i = 0; i < 32; ++i) {
+            const double angle = 2.0 * kPi * i / 32.0;
+            const Vec3 point{radius * std::cos(angle), ground, radius * std::sin(angle)};
+            double x = 0;
+            double y = 0;
+            double z = 0;
+            if (!Model3D::project(camera, point, focal, center.x(), center.y(), &x, &y, &z))
+                return;
+            shadow << QPointF(x, y);
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Theme::color(QStringLiteral("modelShadow")));
+        painter.drawPolygon(shadow);
+    }
+
+    void drawModel(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
+    {
+        const size_t count = m_mesh.vertices.size();
+        std::vector<Vec3> world(count);
+        std::vector<QPointF> screen(count);
+        std::vector<double> depth(count);
+        std::vector<bool> visible(count);
+
+        for (size_t i = 0; i < count; ++i) {
+            world[i] = Model3D::rotateAttitude(m_mesh.vertices[i], roll, pitch, yaw);
+            double x = 0;
+            double y = 0;
+            double z = 0;
+            visible[i] = Model3D::project(camera, world[i], focal, center.x(), center.y(), &x, &y, &z);
+            screen[i] = QPointF(x, y);
+            depth[i] = z;
+        }
+
+        struct RenderFace
+        {
+            QPolygonF polygon;
+            QColor color;
+            double depth = 0;
+        };
+        std::vector<RenderFace> render;
+        render.reserve(m_mesh.faces.size());
+
+        constexpr double ambient = 0.38;
+        const Vec3 lightDirection = Model3D::normalized({-0.45, 0.85, 0.55});
+
+        for (const Face &face : m_mesh.faces) {
+            if (face.indices.size() < 3)
+                continue;
+
+            bool faceVisible = true;
+            double averageDepth = 0;
+            QPolygonF polygon;
+            for (const int index : face.indices) {
+                if (index < 0 || index >= int(count) || !visible[index]) {
+                    faceVisible = false;
+                    break;
+                }
+                polygon << screen[index];
+                averageDepth += depth[index];
+            }
+            if (!faceVisible)
+                continue;
+            averageDepth /= double(face.indices.size());
+
+            const Vec3 &a = world[face.indices[0]];
+            const Vec3 &b = world[face.indices[1]];
+            const Vec3 &c = world[face.indices[2]];
+            Vec3 normal = Model3D::normalized(Model3D::cross(b - a, c - a));
+            const Vec3 faceCenter = (a + b + c) * (1.0 / 3.0);
+            const Vec3 toCamera = Model3D::normalized(camera.position - faceCenter);
+            if (Model3D::dot(normal, toCamera) < 0)
+                normal = -normal;  // 背面的面也画（不做剔除），但按朝向相机的一面打光
+
+            const double diffuse = std::max(0.0, Model3D::dot(normal, lightDirection));
+            const double brightness = ambient + (1.0 - ambient) * diffuse;
+
+            render.push_back({polygon, shaded(partColor(face.part), brightness), averageDepth});
+        }
+
+        std::sort(render.begin(), render.end(), [](const RenderFace &left, const RenderFace &right) {
+            return left.depth > right.depth;  // 远的先画，近的盖上去
+        });
+
+        painter.setPen(QPen(modelEdgeColor(), 0.8));
+        for (const RenderFace &face : render) {
+            painter.setBrush(face.color);
+            painter.drawPolygon(face.polygon);
+        }
+    }
+
+    void drawOverlay(QPainter &painter)
+    {
+        QFont font = painter.font();
+        font.setPixelSize(qBound(9, int(height() * 0.038), 13));
+        painter.setFont(font);
+
+        QString values;
+        if (hasRoll || hasPitch || hasYaw) {
+            const QString rollText = hasRoll ? QString::number(AttitudeMath::wrap180(roll), 'f', 1)
+                                             : QStringLiteral("—");
+            const QString pitchText = hasPitch ? QString::number(AttitudeMath::clampPitch(pitch), 'f', 1)
+                                               : QStringLiteral("—");
+            const QString yawText = hasYaw ? QString::number(AttitudeMath::wrap360(yaw), 'f', 1)
+                                           : QStringLiteral("—");
+            values = QStringLiteral("R %1°   P %2°   Y %3°").arg(rollText, pitchText, yawText);
+        } else {
+            values = tr("未绑定通道 · 右键设置");
+        }
+
+        if (showValues) {
+            const QFontMetricsF metrics(font);
+            const double padX = 7.0;
+            const double padY = 4.0;
+            const double width = metrics.horizontalAdvance(values) + padX * 2;
+            const double height = metrics.height() + padY * 2;
+            const QRectF pill(8, this->height() - height - 8, width, height);
+            QPainterPath path;
+            path.addRoundedRect(pill, 6, 6);
+            painter.fillPath(path, Theme::color(QStringLiteral("overlayBg")));
+            painter.setPen(Theme::color(QStringLiteral("mutedText")));
+            painter.drawText(pill, Qt::AlignCenter, values);
+        }
+
+        if (this->width() > 360) {
+            QFont hintFont = painter.font();
+            hintFont.setPixelSize(9);
+            painter.setFont(hintFont);
+            QColor hint = Theme::color(QStringLiteral("mutedText"));
+            hint.setAlpha(170);
+            painter.setPen(hint);
+            painter.drawText(QRectF(8, this->height() - 20, this->width() - 16, 16),
+                             Qt::AlignRight | Qt::AlignBottom,
+                             tr("拖动旋转 · 滚轮缩放 · 双击复位"));
+        }
+    }
+
+    Mesh m_mesh;
+    bool m_dragging = false;
+    QPoint m_lastMouse;
 };
 
 AttitudeTile::AttitudeTile(const QString &title, ChannelStore *store, QWidget *parent)
     : Tile(title, parent)
     , m_store(store)
-    , m_view(new AttitudeView(this))
+    , m_view(new Model3DView(this))
 {
-    m_view->setCursor(Qt::OpenHandCursor);  // 提示：按住可以拖
     enableSettings();
     setContent(m_view);
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &AttitudeTile::refresh);
-    timer->start(16);  // 约 60 次 / 秒；值没变就不重画(见 refresh)
+    timer->start(16);
     refresh();
 }
 
@@ -405,7 +617,6 @@ void AttitudeTile::refresh()
 
     if (rollOk || pitchOk || yawOk) {
         if (!m_view->initialized) {
-            // 第一次拿到数据：直接摆到位，不从 0° 慢慢转过去
             if (rollOk)
                 m_view->roll = AttitudeMath::wrap360(roll);
             if (pitchOk)
@@ -414,7 +625,6 @@ void AttitudeTile::refresh()
                 m_view->yaw = AttitudeMath::wrap360(yaw);
             m_view->initialized = true;
         } else {
-            // 约 60 帧/秒下，0.18 大约 90 ms 跟上，看起来顺滑但不拖沓
             if (rollOk)
                 m_view->roll = AttitudeMath::smoothAngle(m_view->roll, roll, 0.18);
             if (pitchOk)
@@ -434,7 +644,7 @@ void AttitudeTile::refresh()
 void AttitudeTile::openSettings()
 {
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("姿态仪设置"));
+    dialog.setWindowTitle(tr("3D 姿态设置"));
 
     const int maxChannel = qMax(m_view->rollChannel, qMax(m_view->pitchChannel, m_view->yawChannel));
     const int count = qMax(qMax(m_store->count(), maxChannel + 1), 3);
@@ -457,15 +667,15 @@ void AttitudeTile::openSettings()
     auto *invertPitch = new QCheckBox(tr("俯仰反向"), &dialog);
     invertPitch->setChecked(m_view->invertPitch);
 
-    auto *pitchRange = new QSpinBox(&dialog);
-    pitchRange->setRange(10, 60);
-    pitchRange->setSingleStep(5);
-    pitchRange->setValue(m_view->pitchRange);
-    pitchRange->setSuffix(tr(" °"));
-    pitchRange->setToolTip(tr("表盘上下能显示多少度；数值越大，同样的俯仰角看起来越小"));
-
-    auto *showValues = new QCheckBox(tr("在下面显示横滚 / 俯仰 / 航向数值"), &dialog);
+    auto *showGrid = new QCheckBox(tr("显示地面网格"), &dialog);
+    showGrid->setChecked(m_view->showGrid);
+    auto *showAxes = new QCheckBox(tr("显示 X / Y / Z 坐标轴"), &dialog);
+    showAxes->setChecked(m_view->showAxes);
+    auto *showValues = new QCheckBox(tr("显示横滚 / 俯仰 / 航向数值"), &dialog);
     showValues->setChecked(m_view->showValues);
+
+    auto *resetView = new QPushButton(tr("重置视角"), &dialog);
+    connect(resetView, &QPushButton::clicked, m_view, &Model3DView::resetCamera);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
@@ -479,8 +689,10 @@ void AttitudeTile::openSettings()
     form->addRow(tr("俯仰通道"), pitchBox);
     form->addRow(QString(), invertPitch);
     form->addRow(tr("航向通道"), yawBox);
-    form->addRow(tr("俯仰刻度范围"), pitchRange);
+    form->addRow(QString(), showGrid);
+    form->addRow(QString(), showAxes);
     form->addRow(QString(), showValues);
+    form->addRow(resetView);
     form->addRow(buttons);
 
     if (dialog.exec() != QDialog::Accepted)
@@ -491,21 +703,27 @@ void AttitudeTile::openSettings()
     m_view->yawChannel = yawBox->currentData().toInt();
     m_view->invertRoll = invertRoll->isChecked();
     m_view->invertPitch = invertPitch->isChecked();
-    m_view->pitchRange = pitchRange->value();
+    m_view->showGrid = showGrid->isChecked();
+    m_view->showAxes = showAxes->isChecked();
     m_view->showValues = showValues->isChecked();
     m_view->resetSmoothing();
     refresh();
     m_view->update();
 }
 
-// 保存：{"roll": 0, "pitch": 1, "yaw": 2, "invertRoll": false, "invertPitch": false,
-//        "pitchRange": 30, "showValues": true}
 QJsonObject AttitudeTile::saveSettings() const
 {
-    return {{"roll", m_view->rollChannel},           {"pitch", m_view->pitchChannel},
-            {"yaw", m_view->yawChannel},             {"invertRoll", m_view->invertRoll},
-            {"invertPitch", m_view->invertPitch},    {"pitchRange", m_view->pitchRange},
-            {"showValues", m_view->showValues}};
+    return {{"roll", m_view->rollChannel},
+            {"pitch", m_view->pitchChannel},
+            {"yaw", m_view->yawChannel},
+            {"invertRoll", m_view->invertRoll},
+            {"invertPitch", m_view->invertPitch},
+            {"showGrid", m_view->showGrid},
+            {"showAxes", m_view->showAxes},
+            {"showValues", m_view->showValues},
+            {"cameraYaw", m_view->cameraYaw},
+            {"cameraPitch", m_view->cameraPitch},
+            {"cameraDistance", m_view->cameraDistance}};
 }
 
 void AttitudeTile::loadSettings(const QJsonObject &settings)
@@ -515,8 +733,12 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     m_view->yawChannel = qMax(0, settings.value("yaw").toInt(2));
     m_view->invertRoll = settings.value("invertRoll").toBool(false);
     m_view->invertPitch = settings.value("invertPitch").toBool(false);
-    m_view->pitchRange = qBound(10, settings.value("pitchRange").toInt(30), 60);
+    m_view->showGrid = settings.value("showGrid").toBool(true);
+    m_view->showAxes = settings.value("showAxes").toBool(false);
     m_view->showValues = settings.value("showValues").toBool(true);
+    m_view->cameraYaw = settings.value("cameraYaw").toDouble(35.0);
+    m_view->cameraPitch = qBound(-80.0, settings.value("cameraPitch").toDouble(20.0), 80.0);
+    m_view->cameraDistance = qBound(3.2, settings.value("cameraDistance").toDouble(6.5), 14.0);
     m_view->resetSmoothing();
     refresh();
     m_view->update();

@@ -148,6 +148,8 @@ qt_add_library(velixcore STATIC
     src/analysis/axissmoother.cpp
     src/analysis/attitudemath.h
     src/analysis/attitudemath.cpp
+    src/analysis/model3dmath.h
+    src/analysis/model3dmath.cpp
     src/automation/extractor.h
     src/automation/extractor.cpp
     src/automation/condition.h
