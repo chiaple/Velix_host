@@ -12,6 +12,7 @@
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "analysis/attitudemath.h"
@@ -97,6 +99,69 @@ void addSurface(Mesh &mesh, double sign, double rootX, double tipX,
     addQuad(mesh, rootTopTrail, rootBottomTrail, tipBottomTrail, tipTopTrail, part);
     addQuad(mesh, tipTopLead, tipTopTrail, tipBottomTrail, tipBottomLead, tipPart);
     addQuad(mesh, rootTopLead, rootBottomLead, rootBottomTrail, rootTopTrail, part);
+}
+
+// 按“连通部分”统一面的绕序：机身、左右机翼、尾翼、垂尾、座舱各自算一个中心，
+// 面法线朝外。不能用一个整体包围盒中心——机翼比垂尾低，用整体中心会把机翼的面判反
+void orientConnectedComponents(Mesh &mesh)
+{
+    const int count = int(mesh.vertices.size());
+    if (count == 0)
+        return;
+
+    std::vector<int> parent(count);
+    for (int i = 0; i < count; ++i)
+        parent[i] = i;
+    std::function<int(int)> find = [&](int index) {
+        while (parent[index] != index) {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        return index;
+    };
+    auto unite = [&](int a, int b) {
+        a = find(a);
+        b = find(b);
+        if (a != b)
+            parent[b] = a;
+    };
+
+    for (const Face &face : mesh.faces) {
+        for (size_t i = 1; i < face.indices.size(); ++i)
+            unite(face.indices[0], face.indices[i]);
+    }
+
+    std::vector<Vec3> centerSum(count);
+    std::vector<int> centerCount(count, 0);
+    for (const Face &face : mesh.faces) {
+        const int root = find(face.indices[0]);
+        for (const int index : face.indices) {
+            centerSum[root] = centerSum[root] + mesh.vertices[index];
+            ++centerCount[root];
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        if (centerCount[i] > 0)
+            centerSum[i] = centerSum[i] * (1.0 / double(centerCount[i]));
+    }
+
+    for (Face &face : mesh.faces) {
+        if (face.indices.size() < 3)
+            continue;
+        const int root = find(face.indices[0]);
+        const Vec3 &a = mesh.vertices[face.indices[0]];
+        const Vec3 &b = mesh.vertices[face.indices[1]];
+        const Vec3 &c = mesh.vertices[face.indices[2]];
+        const Vec3 normal = Model3D::cross(b - a, c - a);
+
+        Vec3 faceCenter;
+        for (const int index : face.indices)
+            faceCenter = faceCenter + mesh.vertices[index];
+        faceCenter = faceCenter * (1.0 / double(face.indices.size()));
+
+        if (Model3D::dot(normal, faceCenter - centerSum[root]) < 0)
+            std::reverse(face.indices.begin(), face.indices.end());
+    }
 }
 
 // 低多边形小飞机：机身 + 机翼 + 尾翼 + 垂尾 + 座舱。机头朝 +Z，右翼朝 +X，上边朝 +Y
@@ -189,6 +254,7 @@ Mesh buildAircraft()
         addQuad(mesh, bottomBackLeft, topBackLeft, topBackRight, bottomBackRight, Part::Canopy);
     }
 
+    orientConnectedComponents(mesh);
     return mesh;
 }
 
@@ -290,7 +356,7 @@ public:
     bool showGrid = true;
     bool showAxes = false;
     bool showValues = true;
-    bool doubleSided = false;  // 导入的模型默认只画正面；有破面 / 单面片时打开
+    bool doubleSided = false;  // 默认只画正面；有破面 / 单面片时打开
 
     bool hasRoll = false;
     bool hasPitch = false;
@@ -536,81 +602,167 @@ private:
 
     void drawModel(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
     {
-        const size_t count = m_mesh.vertices.size();
-        std::vector<Vec3> world(count);
-        std::vector<QPointF> screen(count);
-        std::vector<double> depth(count);
-        std::vector<bool> visible(count);
+        // 软件 z-buffer：每个像素记 1/z（越大越近）。这样机翼/机身/座舱这些相交的面也按真实深度遮挡，
+        // 不再依赖"按整面平均深度排序"——那种排序在相交处会翻面，看起来像模型在变形
+        const double scale = qMax(devicePixelRatioF(), 1.5);
+        const int imageWidth = qMax(1, int(std::lround(width() * scale)));
+        const int imageHeight = qMax(1, int(std::lround(height() * scale)));
+        QImage image(imageWidth, imageHeight, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        std::vector<float> depth(size_t(imageWidth) * size_t(imageHeight), 0.0f);
 
-        for (size_t i = 0; i < count; ++i) {
+        const double focalPixels = focal * scale;
+        const double centerX = center.x() * scale;
+        const double centerY = center.y() * scale;
+
+        const size_t vertexCount = m_mesh.vertices.size();
+        std::vector<Model3D::Vec3> world(vertexCount);
+        std::vector<QPointF> screen(vertexCount);
+        std::vector<double> inverseZ(vertexCount);
+        std::vector<bool> visible(vertexCount);
+
+        for (size_t i = 0; i < vertexCount; ++i) {
             world[i] = Model3D::rotateAttitude(m_mesh.vertices[i], roll, pitch, yaw);
             double x = 0;
             double y = 0;
             double z = 0;
-            visible[i] = Model3D::project(camera, world[i], focal, center.x(), center.y(), &x, &y, &z);
+            visible[i] = Model3D::project(camera, world[i], focalPixels, centerX, centerY, &x, &y, &z);
             screen[i] = QPointF(x, y);
-            depth[i] = z;
+            inverseZ[i] = 1.0 / z;
         }
 
-        struct RenderFace
+        struct ScreenFace
         {
-            QPolygonF polygon;
-            QColor color;
-            double depth = 0;
+            std::vector<QPointF> points;
+            std::vector<double> inverseZ;
+            QRgb color = 0;
+            QRgb edge = 0;
         };
-        std::vector<RenderFace> render;
-        render.reserve(m_mesh.faces.size());
+        std::vector<ScreenFace> faces;
+        faces.reserve(m_mesh.faces.size());
 
         constexpr double ambient = 0.38;
-        const Vec3 lightDirection = Model3D::normalized({-0.45, 0.85, 0.55});
+        const Model3D::Vec3 lightDirection = Model3D::normalized({-0.45, 0.85, 0.55});
 
         for (const Face &face : m_mesh.faces) {
             if (face.indices.size() < 3)
                 continue;
 
             bool faceVisible = true;
-            double averageDepth = 0;
-            QPolygonF polygon;
             for (const int index : face.indices) {
-                if (index < 0 || index >= int(count) || !visible[index]) {
+                if (index < 0 || index >= int(vertexCount) || !visible[index]) {
                     faceVisible = false;
                     break;
                 }
-                polygon << screen[index];
-                averageDepth += depth[index];
             }
             if (!faceVisible)
                 continue;
-            averageDepth /= double(face.indices.size());
 
-            const Vec3 &a = world[face.indices[0]];
-            const Vec3 &b = world[face.indices[1]];
-            const Vec3 &c = world[face.indices[2]];
-            Vec3 normal = Model3D::normalized(Model3D::cross(b - a, c - a));
-            const Vec3 faceCenter = (a + b + c) * (1.0 / 3.0);
-            const Vec3 toCamera = Model3D::normalized(camera.position - faceCenter);
+            const Model3D::Vec3 &a = world[face.indices[0]];
+            const Model3D::Vec3 &b = world[face.indices[1]];
+            const Model3D::Vec3 &c = world[face.indices[2]];
+            Model3D::Vec3 normal = Model3D::normalized(Model3D::cross(b - a, c - a));
+            const Model3D::Vec3 faceCenter = (a + b + c) * (1.0 / 3.0);
+            const Model3D::Vec3 toCamera = Model3D::normalized(camera.position - faceCenter);
             const double facing = Model3D::dot(normal, toCamera);
-            const bool cullBackfaces = m_usingImported && !doubleSided;
-            if (cullBackfaces && facing <= 0.0)
-                continue;  // 导入的模型默认剔除背面；转动时背面的面不会抢到前面
-            if (!cullBackfaces && facing < 0.0)
-                normal = -normal;  // 双面渲染（内置飞机 / 用户打开双面）按朝向相机的一面打光
+            if (!doubleSided && facing <= 0.0)
+                continue;
+            if (doubleSided && facing < 0.0)
+                normal = -normal;
 
             const double diffuse = std::max(0.0, Model3D::dot(normal, lightDirection));
             const double brightness = ambient + (1.0 - ambient) * diffuse;
+            const QColor color = shaded(partColor(face.part), brightness);
+            const QColor edgeColor = modelEdgeColor();
 
-            render.push_back({polygon, shaded(partColor(face.part), brightness), averageDepth});
+            ScreenFace screenFace;
+            screenFace.color = qRgba(color.red(), color.green(), color.blue(), 255);
+            screenFace.edge = qRgba(edgeColor.red(), edgeColor.green(), edgeColor.blue(), edgeColor.alpha());
+            screenFace.points.reserve(face.indices.size());
+            screenFace.inverseZ.reserve(face.indices.size());
+            for (const int index : face.indices) {
+                screenFace.points.push_back(screen[index]);
+                screenFace.inverseZ.push_back(inverseZ[index]);
+            }
+            faces.push_back(std::move(screenFace));
         }
 
-        std::sort(render.begin(), render.end(), [](const RenderFace &left, const RenderFace &right) {
-            return left.depth > right.depth;  // 远的先画，近的盖上去
-        });
+        const auto edgeFunction = [](const QPointF &a, const QPointF &b, double x, double y) {
+            return (x - a.x()) * (b.y() - a.y()) - (y - a.y()) * (b.x() - a.x());
+        };
 
-        painter.setPen(QPen(modelEdgeColor(), 0.8));
-        for (const RenderFace &face : render) {
-            painter.setBrush(face.color);
-            painter.drawPolygon(face.polygon);
+        // 1. 填三角形，按像素比较深度
+        for (const ScreenFace &face : faces) {
+            const size_t count = face.points.size();
+            for (size_t i = 1; i + 1 < count; ++i) {
+                const QPointF &a = face.points[0];
+                const QPointF &b = face.points[i];
+                const QPointF &c = face.points[i + 1];
+                const double za = face.inverseZ[0];
+                const double zb = face.inverseZ[i];
+                const double zc = face.inverseZ[i + 1];
+
+                const double area = edgeFunction(a, b, c.x(), c.y());
+                if (std::abs(area) < 1e-9)
+                    continue;
+
+                const int minX = std::max(0, int(std::floor(std::min({a.x(), b.x(), c.x()}))));
+                const int maxX = std::min(imageWidth - 1, int(std::ceil(std::max({a.x(), b.x(), c.x()}))));
+                const int minY = std::max(0, int(std::floor(std::min({a.y(), b.y(), c.y()}))));
+                const int maxY = std::min(imageHeight - 1, int(std::ceil(std::max({a.y(), b.y(), c.y()}))));
+
+                for (int y = minY; y <= maxY; ++y) {
+                    QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+                    for (int x = minX; x <= maxX; ++x) {
+                        const double px = x + 0.5;
+                        const double py = y + 0.5;
+                        const double w0 = edgeFunction(b, c, px, py) / area;
+                        const double w1 = edgeFunction(c, a, px, py) / area;
+                        const double w2 = edgeFunction(a, b, px, py) / area;
+                        if (w0 < 0.0 || w1 < 0.0 || w2 < 0.0)
+                            continue;
+
+                        const double value = w0 * za + w1 * zb + w2 * zc;
+                        const size_t index = size_t(y) * size_t(imageWidth) + size_t(x);
+                        if (value > depth[index]) {
+                            depth[index] = float(value);
+                            line[x] = face.color;
+                        }
+                    }
+                }
+            }
         }
+
+        // 2. 描边：同样做深度测试，只让看得见的边盖在面上
+        const auto drawEdge = [&](const QPointF &a, const QPointF &b, double za, double zb, QRgb color) {
+            const double dx = b.x() - a.x();
+            const double dy = b.y() - a.y();
+            const int steps = int(std::ceil(std::max(std::abs(dx), std::abs(dy))));
+            if (steps <= 0)
+                return;
+            for (int i = 0; i <= steps; ++i) {
+                const double t = double(i) / double(steps);
+                const int x = int(std::lround(a.x() + dx * t));
+                const int y = int(std::lround(a.y() + dy * t));
+                if (x < 0 || x >= imageWidth || y < 0 || y >= imageHeight)
+                    continue;
+                const double value = za + (zb - za) * t;
+                const size_t index = size_t(y) * size_t(imageWidth) + size_t(x);
+                if (value * 1.003 > depth[index]) {
+                    depth[index] = float(value);
+                    reinterpret_cast<QRgb *>(image.scanLine(y))[x] = color;
+                }
+            }
+        };
+        for (const ScreenFace &face : faces) {
+            for (size_t i = 0; i < face.points.size(); ++i) {
+                const size_t next = (i + 1) % face.points.size();
+                drawEdge(face.points[i], face.points[next], face.inverseZ[i], face.inverseZ[next], face.edge);
+            }
+        }
+
+        image.setDevicePixelRatio(scale);
+        painter.drawImage(QPointF(0, 0), image);
     }
 
     void drawOverlay(QPainter &painter)
@@ -831,7 +983,7 @@ void AttitudeTile::openSettings()
     showAxes->setChecked(m_view->showAxes);
     auto *showValues = new QCheckBox(tr("显示横滚 / 俯仰 / 航向数值"), &dialog);
     showValues->setChecked(m_view->showValues);
-    auto *doubleSided = new QCheckBox(tr("导入的模型双面渲染（有破面 / 单面片时用）"), &dialog);
+    auto *doubleSided = new QCheckBox(tr("双面渲染（模型有破面 / 单面片时用）"), &dialog);
     doubleSided->setChecked(m_view->doubleSided);
 
     auto *resetView = new QPushButton(tr("重置视角"), &dialog);
