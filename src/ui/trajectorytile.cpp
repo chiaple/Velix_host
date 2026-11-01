@@ -1237,7 +1237,7 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
 
     // 图例区当拖动把手：3D 控件没有标题标签，这里按住就能移动控件
     auto *dragArea = new QWidget(content);
-    dragArea->setFixedSize(340, 30);
+    dragArea->setFixedSize(300, 30);
     dragArea->setCursor(Qt::OpenHandCursor);
     dragArea->setAttribute(Qt::WA_NoSystemBackground);
     dragArea->setAttribute(Qt::WA_TranslucentBackground);
@@ -1288,10 +1288,14 @@ void TrajectoryTile::showViewButtons()
 {
     if (!m_buttonBar)
         return;
-    if (m_buttonOpacity->opacity() >= 0.995)
+    // 透明但还看得见（淡出到一半又移回来）时必须继续，把鼠标穿透关掉，
+    // 不能只看透明度就 return，不然按钮显示着却点不到
+    if (m_buttonOpacity->opacity() >= 0.995
+        && !m_buttonBar->testAttribute(Qt::WA_TransparentForMouseEvents))
         return;
     if (m_buttonFade->state() == QAbstractAnimation::Running
-        && m_buttonFade->endValue().toDouble() >= 0.99)
+        && m_buttonFade->endValue().toDouble() >= 0.99
+        && !m_buttonBar->testAttribute(Qt::WA_TransparentForMouseEvents))
         return;
 
     m_buttonFade->stop();
