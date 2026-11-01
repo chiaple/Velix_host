@@ -579,13 +579,16 @@ protected:
                         if (!project({xOrigin, 1.0, z}, &top)
                             || !project({xOrigin, -1.0, z}, &bottom))
                             continue;
-                        painter.setPen(QPen(cursorColor, 1.4));
+                        QColor color = cursorColor;
+                        if (i != int(m_activeCursor))
+                            color.setAlphaF(color.alphaF() * 0.5f);
+                        painter.setPen(QPen(color, 1.4));
                         painter.drawLine(top, bottom);
 
                         const QRectF handle(bottom.x() - 9, bottom.y() - metrics.height() - 6,
                                             18, metrics.height() + 2);
                         painter.setPen(Qt::NoPen);
-                        painter.setBrush(cursorColor);
+                        painter.setBrush(color);
                         painter.drawRoundedRect(handle, 3, 3);
                         painter.setPen(PlotStyle::background());
                         painter.drawText(handle, Qt::AlignCenter, names[i]);
