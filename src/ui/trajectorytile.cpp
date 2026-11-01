@@ -643,13 +643,15 @@ protected:
             const double right = std::max(m_timeStart.x(), m_timeEnd.x());
             const double top = std::min(m_timeTopY, m_timeBottomY);
             const double bottom = std::max(m_timeTopY, m_timeBottomY);
-            const QRectF plot(left, top, right - left, bottom - top);
-            if (right > left && bottom > top && plot.contains(m_hoverPos)) {
+            const QRectF hoverArea(0, 0, width(), height());
+            if (right > left && bottom > top && hoverArea.contains(m_hoverPos)) {
                 const qint64 frame = frameAtX(m_hoverPos.x());
                 const double fraction = double(frame - range.firstFrameNumber)
                                         / double(qMax<qint64>(1, count - 1));
                 const double x = m_timeStart.x() + fraction * (m_timeEnd.x() - m_timeStart.x());
-                const double mouseY = qBound(top, m_hoverPos.y(), bottom);
+                // 十字横线跟随鼠标整个控件范围；Y 读数用夹到绘图区内的值
+                const double mouseY = m_hoverPos.y();
+                const double valueY = qBound(top, mouseY, bottom);
 
                 painter.setPen(QPen(PlotStyle::crosshair(), 1.0, Qt::DashLine));
                 painter.drawLine(QPointF(x, top), QPointF(x, bottom));
@@ -660,11 +662,11 @@ protected:
                 painter.setFont(font);
                 const QFontMetricsF metrics(font);
 
-                const double t = (mouseY - top) / std::max(1.0, bottom - top);
+                const double t = (valueY - top) / std::max(1.0, bottom - top);
                 const double yValue = yHigh - t * (yHigh - yLow);
                 const QString yText = formatValue(yValue);
-                const QRectF yBox(left + 4, qBound(top + 2, mouseY - metrics.height() / 2.0 - 2,
-                                                   bottom - metrics.height() - 2),
+                const QRectF yBox(left + 4, qBound(2.0, mouseY - metrics.height() / 2.0 - 2,
+                                                   height() - metrics.height() - 2),
                                   metrics.horizontalAdvance(yText) + 10, metrics.height() + 4);
                 painter.setPen(QPen(PlotStyle::crosshair(), 1.0));
                 painter.setBrush(PlotStyle::overlayBackground());
@@ -712,14 +714,14 @@ protected:
                                         + 2 * kPad;
                 const double boxHeight = lineHeight * double(names.size()) + 2 * kPad - 2;
                 QRectF box(x + 12, mouseY + 12, boxWidth, boxHeight);
-                if (box.right() > right - 2)
+                if (box.right() > width() - 2)
                     box.moveRight(x - 12);
-                if (box.bottom() > bottom - 2)
+                if (box.bottom() > height() - 2)
                     box.moveBottom(mouseY - 12);
-                if (box.top() < top + 2)
-                    box.moveTop(top + 2);
-                if (box.left() < left + 2)
-                    box.moveLeft(left + 2);
+                if (box.top() < 2)
+                    box.moveTop(2);
+                if (box.left() < 2)
+                    box.moveLeft(2);
 
                 painter.setPen(QPen(PlotStyle::crosshair(), 1.0));
                 painter.setBrush(PlotStyle::overlayBackground());
