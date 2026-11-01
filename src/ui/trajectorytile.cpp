@@ -74,6 +74,7 @@ public:
     {
         viewTarget = ViewTarget::Free;
         axisFitted = false;
+        m_yManual = false;
         animateTo(35.0, 20.0, 0.0);
         fitView();  // 3D 双击也把相机距离/缩放拉回适应值
     }
@@ -82,6 +83,7 @@ public:
     {
         viewTarget = ViewTarget::XY;
         axisFitted = false;
+        m_yManual = false;
         animateTo(0.0, 0.0, 1.0);
     }
 
@@ -89,6 +91,7 @@ public:
     {
         viewTarget = ViewTarget::Time;
         axisFitted = false;
+        m_yManual = false;
         animateTo(-90.0, 0.0, 1.0);
     }
 
@@ -96,6 +99,7 @@ public:
     {
         m_xSmoother.reset();
         m_ySmoother.reset();
+        m_yManual = false;
         update();
     }
 
@@ -181,6 +185,12 @@ protected:
         xHigh = m_xSmoother.high();
         yLow = m_ySmoother.low();
         yHigh = m_ySmoother.high();
+        if (viewTarget == ViewTarget::Time && m_yManual) {
+            yLow = m_yManualLow;
+            yHigh = m_yManualHigh;
+        }
+        m_yViewLow = yLow;
+        m_yViewHigh = yHigh;
         if (!(xHigh > xLow) || !(yHigh > yLow))
             return;
 
@@ -338,8 +348,10 @@ protected:
         drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
         drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
         drawLabel({xOrigin, yOrigin, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
-        drawLabel({1.02, yOrigin - 0.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
-        drawLabel({xOrigin - 0.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
+        if (viewTarget != ViewTarget::Time) {
+            drawLabel({1.02, yOrigin - 0.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
+            drawLabel({xOrigin - 0.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
+        }
         if (zeroVisible)
             drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
 
@@ -425,6 +437,13 @@ protected:
                 m_timeEnd = timeEnd;
                 m_timeFirstFrame = range.firstFrameNumber;
                 m_timeCount = count;
+                QPointF timeTop;
+                QPointF timeBottom;
+                if (project({xOrigin, 1.0, 0.0}, &timeTop)
+                    && project({xOrigin, -1.0, 0.0}, &timeBottom)) {
+                    m_timeTopY = timeTop.y();
+                    m_timeBottomY = timeBottom.y();
+                }
                 m_timeValid = true;
 
                 const double alpha = qBound(0.0, m_orthoMix, 1.0);
@@ -525,6 +544,18 @@ protected:
                         painter.drawText(QRectF(box.left() + 7, box.top() + 4 + i * lineHeight,
                                                 box.width() - 10, lineHeight),
                                          Qt::AlignLeft | Qt::AlignVCenter, lines[i]);
+                }
+
+                if (m_yManual) {
+                    const QString text = tr("纵轴手动 · 双击恢复自动");
+                    const double tagWidth = metrics.horizontalAdvance(text) + 14;
+                    const QRectF tag(this->width() - tagWidth - 8, this->height() - 38,
+                                     tagWidth, metrics.height() + 6);
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(PlotStyle::overlayBackground());
+                    painter.drawRoundedRect(tag, 4, 4);
+                    painter.setPen(PlotStyle::manualText());
+                    painter.drawText(tag, Qt::AlignCenter, text);
                 }
             } else {
                 m_timeValid = false;
@@ -679,6 +710,29 @@ protected:
         // 时间视角：滚轮缩放时间轴，跟波形控件一样改 TimeWindow 的显示点数。
         // 底部「显示 N 点」、所有波形和 3D 时间轴会一起同步
         if (viewTarget == ViewTarget::Time && m_window) {
+            const bool onYAxis = m_timeValid && event->position().x() <= m_timeStart.x() + 6.0;
+            const bool modifier = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier);
+            if (modifier || onYAxis) {
+                // 和波形一样：Command/Alt + 滚轮，或鼠标在左侧纵轴刻度区，缩 Y 轴
+                const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
+                const double low = m_yViewLow;
+                const double high = m_yViewHigh;
+                const double top = m_timeValid ? m_timeTopY : 0.0;
+                const double bottom = m_timeValid ? m_timeBottomY : double(height());
+                const double t = qBound(0.0, (event->position().y() - top) / std::max(1.0, bottom - top), 1.0);
+                const double center = high - t * (high - low);
+                m_yManualLow = center - (center - low) * factor;
+                m_yManualHigh = center + (high - center) * factor;
+                if (m_yManualHigh <= m_yManualLow)
+                    m_yManualHigh = m_yManualLow + 1e-6;
+                m_yManual = true;
+                axisFitted = false;
+                update();
+                event->accept();
+                return;
+            }
+
+            // 普通滚轮：缩时间轴（TimeWindow 显示点数）
             const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
             const qsizetype size = qMax(TimeWindow::kMinSize,
                                         qsizetype(std::llround(double(m_window->size()) * factor)));
@@ -808,6 +862,7 @@ private:
 
     void fitView()
     {
+        m_yManual = false;
         m_fitFromZoom = m_orthoZoom;
         m_fitFromPerspective = m_perspectiveZoom;
         m_fitFromDistance = cameraDistance;
@@ -870,6 +925,13 @@ private:
     qint64 m_timeFirstFrame = 0;
     qsizetype m_timeCount = 0;
     bool m_timeValid = false;
+    double m_timeTopY = 0.0;
+    double m_timeBottomY = 1.0;
+    bool m_yManual = false;
+    double m_yManualLow = 0.0;
+    double m_yManualHigh = 1.0;
+    double m_yViewLow = 0.0;
+    double m_yViewHigh = 1.0;
     int m_dragCursor = -1;
 };
 
