@@ -97,6 +97,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         painter.fillRect(rect(), PlotStyle::background());
         stepAnimation();
+        stepFitAnimation();
 
         const ChannelStore::Channel *xInfo = channelInfo(xChannel);
         const ChannelStore::Channel *yInfo = channelInfo(yChannel);
@@ -432,10 +433,9 @@ protected:
         if (viewTarget == ViewTarget::Free) {
             resetCamera();
         } else if (!axisFitted) {
-            // 第一下：留在当前视角，把缩放和自动范围拉回数据
-            m_orthoZoom = 1.0;
-            cameraDistance = 7.0;
-            resetAutoRange();
+            // 第一下：留在当前视角，平滑缩放到适应范围。
+            // 自动范围本来就是一直跟随数据的，不 reset smoother，免得范围跳一下
+            fitView();
             axisFitted = true;
         } else {
             // 第二下：回 3D
@@ -451,6 +451,7 @@ protected:
             event->ignore();
             return;
         }
+        m_fitAnimating = false;
         if (m_orthoMix < 0.5)
             cameraDistance = qBound(3.5, cameraDistance * std::exp(-delta / 900.0), 15.0);
         else
@@ -547,6 +548,7 @@ private:
     void animateTo(double yaw, double pitch, double ortho)
     {
         stepAnimation();
+        m_fitAnimating = false;
         double targetYaw = yaw;
         double delta = targetYaw - cameraYaw;
         while (delta > 180.0)
@@ -558,6 +560,30 @@ private:
         m_animating = true;
         m_animClock.restart();
         update();
+    }
+
+    void fitView()
+    {
+        m_fitFromZoom = m_orthoZoom;
+        m_fitFromDistance = cameraDistance;
+        m_fitClock.restart();
+        m_fitAnimating = true;
+        update();
+    }
+
+    void stepFitAnimation()
+    {
+        if (!m_fitAnimating)
+            return;
+        const double t = qBound(0.0, double(m_fitClock.elapsed()) / 300.0, 1.0);
+        const double eased = t * t * (3.0 - 2.0 * t);
+        m_orthoZoom = m_fitFromZoom + (1.0 - m_fitFromZoom) * eased;
+        cameraDistance = m_fitFromDistance + (7.0 - m_fitFromDistance) * eased;
+        if (t >= 1.0) {
+            m_orthoZoom = 1.0;
+            cameraDistance = 7.0;
+            m_fitAnimating = false;
+        }
     }
 
     void stepAnimation()
@@ -580,6 +606,10 @@ private:
     Pose m_animTo{35.0, 20.0, 0.0};
     bool m_animating = false;
     QElapsedTimer m_animClock;
+    bool m_fitAnimating = false;
+    QElapsedTimer m_fitClock;
+    double m_fitFromZoom = 1.0;
+    double m_fitFromDistance = 7.0;
     double m_orthoMix = 0.0;
     double m_orthoZoom = 1.0;
     bool m_dragging = false;
