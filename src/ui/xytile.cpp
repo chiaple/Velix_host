@@ -4,12 +4,15 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QSpinBox>
 #include <QTimer>
+#include <QWheelEvent>
 
 #include <algorithm>
 #include <array>
@@ -17,15 +20,19 @@
 #include <limits>
 #include <vector>
 
+#include "analysis/axissmoother.h"
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
 
 namespace {
 constexpr int kTrailBuckets = 12;
+constexpr double kZoomPerNotch = 1.25;
+constexpr double kNotch = 120.0;
 }
 
-// 画布：只负责把最近 N 个 (X,Y) 点画出来，带一点余辉
+// 画布：只负责把最近 N 个 (X,Y) 点画出来，带一点余辉。
+// 自动范围用 AxisSmoother 滑过去（和波形纵轴一样）；滚轮缩放、左键拖动平移、双击恢复自动。
 class XYView : public QWidget
 {
 public:
@@ -33,12 +40,23 @@ public:
         : QWidget(parent)
         , m_store(store)
     {
+        setCursor(Qt::OpenHandCursor);
+        m_paintClock.start();
     }
 
     int xChannel = 0;
     int yChannel = 1;
     int sampleCount = 2000;
     bool equalAspect = true;
+
+    void resetAutoRange()
+    {
+        m_autoRange = true;
+        m_commonSmoother.reset();
+        m_xSmoother.reset();
+        m_ySmoother.reset();
+        update();
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -47,17 +65,8 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         painter.fillRect(rect(), PlotStyle::background());
 
-        const QRectF area = rect().adjusted(6, 6, -6, -6);
-        if (area.width() < 100 || area.height() < 80)
-            return;
-
-        const double left = 44;
-        const double bottom = 26;
-        const double top = 30;  // 给左上角浮着的控件名字留位置，别压在刻度上
-        const double right = 8;
-        QRectF plot(area.left() + left, area.top() + top,
-                    area.width() - left - right, area.height() - top - bottom);
-        if (plot.width() < 30 || plot.height() < 30)
+        const QRectF plot = plotRect();
+        if (plot.isEmpty())
             return;
 
         const ChannelStore::Channel *xChannelInfo = channelInfo(xChannel);
@@ -101,66 +110,63 @@ protected:
             return;
         }
 
-        // 坐标轴范围。等比例时 X/Y 用同一个范围，圆看起来才是圆
-        auto niceBounds = [](double low, double high, double *niceLow, double *niceHigh, double *step) {
+        const qint64 elapsed = m_paintClock.isValid() ? m_paintClock.restart() : 16;
+        const auto padRange = [](double low, double high, double *targetLow, double *targetHigh) {
             if (high - low < 1e-9) {
                 low -= 0.5;
                 high += 0.5;
             }
             const double padding = (high - low) * 0.08;
-            low -= padding;
-            high += padding;
-            double nice = PlotStyle::niceStep(high - low, 5);
-            if (!(nice > 0.0))
-                nice = 1.0;
-            *niceLow = std::floor(low / nice) * nice;
-            *niceHigh = std::ceil(high / nice) * nice;
-            if (*niceHigh - *niceLow < nice)
-                *niceHigh = *niceLow + nice;
-            *step = nice;
+            *targetLow = low - padding;
+            *targetHigh = high + padding;
         };
 
-        double step = 1.0;
-        double axisMinX = xMin;
-        double axisMaxX = xMax;
-        double axisMinY = yMin;
-        double axisMaxY = yMax;
-        if (equalAspect) {
-            const double low = std::min(xMin, yMin);
-            const double high = std::max(xMax, yMax);
-            niceBounds(low, high, &axisMinX, &axisMaxX, &step);
-            axisMinY = axisMinX;
-            axisMaxY = axisMaxX;
-        } else {
-            double stepX = 1.0;
-            double stepY = 1.0;
-            niceBounds(xMin, xMax, &axisMinX, &axisMaxX, &stepX);
-            niceBounds(yMin, yMax, &axisMinY, &axisMaxY, &stepY);
-            step = std::min(stepX, stepY);
+        if (m_autoRange) {
+            if (equalAspect) {
+                double targetLow = 0;
+                double targetHigh = 1;
+                padRange(std::min(xMin, yMin), std::max(xMax, yMax), &targetLow, &targetHigh);
+                m_commonSmoother.step(targetLow, targetHigh, elapsed);
+                m_lowX = m_lowY = m_commonSmoother.low();
+                m_highX = m_highY = m_commonSmoother.high();
+            } else {
+                double targetXLow = 0;
+                double targetXHigh = 1;
+                double targetYLow = 0;
+                double targetYHigh = 1;
+                padRange(xMin, xMax, &targetXLow, &targetXHigh);
+                padRange(yMin, yMax, &targetYLow, &targetYHigh);
+                m_xSmoother.step(targetXLow, targetXHigh, elapsed);
+                m_ySmoother.step(targetYLow, targetYHigh, elapsed);
+                m_lowX = m_xSmoother.low();
+                m_highX = m_xSmoother.high();
+                m_lowY = m_ySmoother.low();
+                m_highY = m_ySmoother.high();
+            }
         }
 
-        if (equalAspect) {
-            const double side = std::min(plot.width(), plot.height());
-            plot = QRectF(plot.center().x() - side / 2, plot.center().y() - side / 2, side, side);
-        }
+        if (!(m_highX > m_lowX) || !(m_highY > m_lowY))
+            return;
 
         QFont font = painter.font();
         font.setPixelSize(qBound(8, int(height() * 0.035), 11));
         painter.setFont(font);
 
         auto mapX = [&](double value) {
-            return plot.left() + (value - axisMinX) / (axisMaxX - axisMinX) * plot.width();
+            return plot.left() + (value - m_lowX) / (m_highX - m_lowX) * plot.width();
         };
         auto mapY = [&](double value) {
-            return plot.bottom() - (value - axisMinY) / (axisMaxY - axisMinY) * plot.height();
+            return plot.bottom() - (value - m_lowY) / (m_highY - m_lowY) * plot.height();
         };
 
+        const double stepX = PlotStyle::niceStep(m_highX - m_lowX, 5);
+        const double stepY = PlotStyle::niceStep(m_highY - m_lowY, 5);
+
         // 网格 + 刻度数字
-        painter.setPen(QPen(PlotStyle::grid(), 1.0));
         const int maxTicks = 40;
         int tickCount = 0;
-        for (double value = std::ceil(axisMinX / step) * step;
-             value <= axisMaxX + step * 0.01 && tickCount < maxTicks; value += step, ++tickCount) {
+        for (double value = std::ceil(m_lowX / stepX) * stepX;
+             value <= m_highX + stepX * 0.01 && tickCount < maxTicks; value += stepX, ++tickCount) {
             const double x = mapX(value);
             painter.setPen(QPen(PlotStyle::grid(), 1.0));
             painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
@@ -170,14 +176,14 @@ protected:
                              Qt::AlignHCenter | Qt::AlignTop, label);
         }
         tickCount = 0;
-        for (double value = std::ceil(axisMinY / step) * step;
-             value <= axisMaxY + step * 0.01 && tickCount < maxTicks; value += step, ++tickCount) {
+        for (double value = std::ceil(m_lowY / stepY) * stepY;
+             value <= m_highY + stepY * 0.01 && tickCount < maxTicks; value += stepY, ++tickCount) {
             const double y = mapY(value);
             painter.setPen(QPen(PlotStyle::grid(), 1.0));
             painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
             painter.setPen(PlotStyle::axisText());
             const QString label = QString::number(value, 'g', 4);
-            painter.drawText(QRectF(area.left(), y - 8, left - 6, 16),
+            painter.drawText(QRectF(rect().left() + 6, y - 8, 42, 16),
                              Qt::AlignRight | Qt::AlignVCenter, label);
         }
 
@@ -185,9 +191,9 @@ protected:
         QColor zero = PlotStyle::axisText();
         zero.setAlpha(120);
         painter.setPen(QPen(zero, 1.2));
-        if (axisMinX < 0 && axisMaxX > 0)
+        if (m_lowX < 0 && m_highX > 0)
             painter.drawLine(QPointF(mapX(0), plot.top()), QPointF(mapX(0), plot.bottom()));
-        if (axisMinY < 0 && axisMaxY > 0)
+        if (m_lowY < 0 && m_highY > 0)
             painter.drawLine(QPointF(plot.left(), mapY(0)), QPointF(plot.right(), mapY(0)));
 
         // 轨迹余辉：按新旧分成几层，旧的点透明度低
@@ -233,9 +239,118 @@ protected:
         drawLegend(painter, plot, xName, xUnit, yName, yUnit,
                    xChannelInfo ? xChannelInfo->color : PlotStyle::manualText(),
                    yChannelInfo ? yChannelInfo->color : PlotStyle::manualText());
+
+        if (!m_autoRange)
+            drawManualHint(painter, plot);
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        const int delta = event->angleDelta().y();
+        if (delta == 0) {
+            event->ignore();
+            return;
+        }
+        const QRectF plot = plotRect();
+        if (plot.isEmpty()) {
+            event->ignore();
+            return;
+        }
+
+        const double factor = std::pow(kZoomPerNotch, -double(delta) / kNotch);
+        const double px = qBound(plot.left(), event->position().x(), plot.right());
+        const double py = qBound(plot.top(), event->position().y(), plot.bottom());
+        const double centerX = m_lowX + (px - plot.left()) / plot.width() * (m_highX - m_lowX);
+        const double centerY = m_highY - (py - plot.top()) / plot.height() * (m_highY - m_lowY);
+
+        m_lowX = centerX - (centerX - m_lowX) * factor;
+        m_highX = centerX + (m_highX - centerX) * factor;
+        m_lowY = centerY - (centerY - m_lowY) * factor;
+        m_highY = centerY + (m_highY - centerY) * factor;
+        m_autoRange = false;
+        update();
+        event->accept();
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::LeftButton || !plotRect().contains(event->position())) {
+            QWidget::mousePressEvent(event);
+            return;
+        }
+        m_panning = true;
+        m_lastMouse = event->position();
+        setCursor(Qt::ClosedHandCursor);
+        event->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_panning) {
+            QWidget::mouseMoveEvent(event);
+            return;
+        }
+        const QRectF plot = plotRect();
+        if (plot.isEmpty())
+            return;
+        const QPointF delta = event->position() - m_lastMouse;
+        m_lastMouse = event->position();
+        const double scaleX = (m_highX - m_lowX) / plot.width();
+        const double scaleY = (m_highY - m_lowY) / plot.height();
+        m_lowX -= delta.x() * scaleX;
+        m_highX -= delta.x() * scaleX;
+        m_lowY += delta.y() * scaleY;
+        m_highY += delta.y() * scaleY;
+        m_autoRange = false;
+        update();
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && m_panning) {
+            m_panning = false;
+            setCursor(Qt::OpenHandCursor);
+            event->accept();
+            return;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && plotRect().contains(event->position())) {
+            m_autoRange = true;
+            if (equalAspect)
+                m_commonSmoother.setCurrent(m_lowX, m_highX);
+            else {
+                m_xSmoother.setCurrent(m_lowX, m_highX);
+                m_ySmoother.setCurrent(m_lowY, m_highY);
+            }
+            update();
+            event->accept();
+            return;
+        }
+        QWidget::mouseDoubleClickEvent(event);
     }
 
 private:
+    QRectF plotRect() const
+    {
+        const QRectF area = rect().adjusted(6, 6, -6, -6);
+        if (area.width() < 100 || area.height() < 80)
+            return {};
+        QRectF plot(area.left() + 44, area.top() + 30,
+                    area.width() - 44 - 8, area.height() - 30 - 26);
+        if (plot.width() < 30 || plot.height() < 30)
+            return {};
+        if (equalAspect) {
+            const double side = std::min(plot.width(), plot.height());
+            plot = QRectF(plot.center().x() - side / 2, plot.center().y() - side / 2, side, side);
+        }
+        return plot;
+    }
+
     const ChannelStore::Channel *channelInfo(int index) const
     {
         if (index < 0 || index >= m_store->count())
@@ -254,9 +369,24 @@ private:
         QFont font = painter.font();
         font.setPixelSize(qBound(9, int(height() * 0.04), 12));
         painter.setFont(font);
-        const QFontMetricsF metrics(font);
         const QRectF box(0, height() / 2.0 - 14, width(), 28);
         painter.setPen(Theme::color(QStringLiteral("mutedText")));
+        painter.drawText(box, Qt::AlignCenter, text);
+    }
+
+    void drawManualHint(QPainter &painter, const QRectF &plot)
+    {
+        QFont font = painter.font();
+        font.setPixelSize(9);
+        painter.setFont(font);
+        const QFontMetricsF metrics(font);
+        const QString text = tr("手动范围 · 双击恢复自动");
+        const QRectF box(plot.left() + 6, plot.top() + 6,
+                         metrics.horizontalAdvance(text) + 12, metrics.height() + 6);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(PlotStyle::overlayBackground());
+        painter.drawRoundedRect(box, 4, 4);
+        painter.setPen(PlotStyle::manualText());
         painter.drawText(box, Qt::AlignCenter, text);
     }
 
@@ -294,6 +424,17 @@ private:
     }
 
     ChannelStore *m_store;
+    bool m_autoRange = true;
+    double m_lowX = 0.0;
+    double m_highX = 1.0;
+    double m_lowY = 0.0;
+    double m_highY = 1.0;
+    AxisSmoother m_commonSmoother;
+    AxisSmoother m_xSmoother;
+    AxisSmoother m_ySmoother;
+    QElapsedTimer m_paintClock;
+    bool m_panning = false;
+    QPointF m_lastMouse;
 };
 
 XYTile::XYTile(const QString &title, ChannelStore *store, QWidget *parent)
@@ -359,7 +500,7 @@ void XYTile::openSettings()
     m_view->yChannel = yBox->currentData().toInt();
     m_view->sampleCount = points->value();
     m_view->equalAspect = equal->isChecked();
-    m_view->update();
+    m_view->resetAutoRange();
 }
 
 QJsonObject XYTile::saveSettings() const
@@ -376,5 +517,5 @@ void XYTile::loadSettings(const QJsonObject &settings)
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->sampleCount = qBound(100, settings.value("points").toInt(2000), 20000);
     m_view->equalAspect = settings.value("equal").toBool(true);
-    m_view->update();
+    m_view->resetAutoRange();
 }

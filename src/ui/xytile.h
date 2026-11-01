@@ -20,7 +20,6 @@ public:
     QSize minimumGridSize() const override { return {50, 40}; }
 
 protected:
-    bool isDragAnywhere() const override { return true; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
