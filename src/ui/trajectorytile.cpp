@@ -67,6 +67,7 @@ public:
         viewTarget = ViewTarget::Free;
         axisFitted = false;
         animateTo(35.0, 20.0, 0.0);
+        fitView();  // 3D 双击也把相机距离/缩放拉回适应值
     }
 
     void setViewXY()
@@ -167,7 +168,7 @@ protected:
             return;
 
         const QPointF center(width() / 2.0, height() / 2.0);
-        const double focal = std::min(width(), height()) * 1.25;
+        const double focal = std::min(width(), height()) * 1.9;
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
@@ -182,7 +183,7 @@ protected:
             double z = 0;
             if (!Model3D::project(camera, point, focal, center.x(), center.y(), &x, &y, &z))
                 return false;
-            const double scale = std::min(width(), height()) * 0.32 * m_orthoZoom;
+            const double scale = std::min(width(), height()) * 0.40 * m_orthoZoom;
             const double ox = center.x() + Model3D::dot(relative, camera.right) * scale;
             const double oy = center.y() - Model3D::dot(relative, camera.up) * scale;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
