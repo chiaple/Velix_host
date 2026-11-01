@@ -1107,6 +1107,17 @@ void MainWindow::toggleConnection()
         updateConnectionState();
         return;
     }
+    // 测试数据固定发 JustFloat / 文字。如果协议下拉框还停在某个自定义协议，
+    // 自定义解析器会一帧都认不出来，看起来就像"测试数据没数据"。连测试数据时切回自动识别
+    if (currentPanel()->key() == QLatin1String("simulated")
+        && m_protocolBox->currentData().toString().startsWith(QLatin1String("custom:"))) {
+        const int automatic = m_protocolBox->findData(QStringLiteral("auto"));
+        if (automatic >= 0) {
+            m_protocolBox->setCurrentIndex(automatic);
+            m_console->appendInfo(tr("测试数据固定发 JustFloat / 文字，协议已切回自动识别"));
+        }
+    }
+
     QString error;
     if (!currentPanel()->open(&error) && !error.isEmpty())
         statusBar()->showMessage(error, 3000);
