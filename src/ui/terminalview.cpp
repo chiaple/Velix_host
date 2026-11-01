@@ -49,13 +49,23 @@ TerminalView::TerminalView(TerminalScreen *screen, QWidget *parent)
     setCursor(Qt::IBeamCursor);
     setMinimumSize(120, 60);
     // 屏幕内容变了就重画；有新输出时，往上翻着的话保持看的位置不动(历史变多了，往上翻的行数跟着加)
-    connect(m_screen, &TerminalScreen::changed, this, qOverload<>(&QWidget::update));
+    connect(screen, &TerminalScreen::changed, this, qOverload<>(&QWidget::update));
     // 行列数变了：显示 1.5 秒「列 × 行」，到时间再重画一次把它去掉
-    connect(m_screen, &TerminalScreen::sizeChanged, this, [this] {
+    connect(screen, &TerminalScreen::sizeChanged, this, [this] {
         m_sizeShown.start();
         update();
         QTimer::singleShot(kSizeHintMs + 50, this, qOverload<>(&QWidget::update));
     });
+}
+
+TerminalView::~TerminalView()
+{
+    // 这个窗口可能是"决定行列数"的那个。如果它被删了(比如关掉命令行镜子)，
+    // 屏幕属性里还留着它的地址，下一个终端视图 show 时 qobject_cast 就会解引用悬空指针。
+    if (!m_screen)
+        return;
+    if (m_screen->property(kDriverProperty).value<QObject *>() == this)
+        m_screen->setProperty(kDriverProperty, QVariant());
 }
 
 QSize TerminalView::cellSize() const
@@ -66,6 +76,8 @@ QSize TerminalView::cellSize() const
 
 void TerminalView::applySize()
 {
+    if (!m_screen)
+        return;
     const QSize cell = cellSize();
     const int margin = 4;
     m_screen->resize((height() - 2 * margin) / cell.height(), (width() - 2 * margin) / cell.width());
@@ -76,8 +88,8 @@ void TerminalView::applySize()
 // 行列数要跟服务器(SSH)以为的一样，不然 vi、Claude Code 这类重画界面的程序会画乱
 void TerminalView::takeSizeIfNeeded(bool force)
 {
-    if (!isVisible())
-        return;  // 自己都看不见：大小不作数
+    if (!m_screen || !isVisible())
+        return;  // 屏幕没了 / 自己看不见：大小不作数
     auto *driver = qobject_cast<QWidget *>(m_screen->property(kDriverProperty).value<QObject *>());
     if (force || !driver || driver == this || !driver->isVisible()) {
         m_screen->setProperty(kDriverProperty, QVariant::fromValue<QObject *>(this));

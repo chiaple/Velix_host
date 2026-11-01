@@ -4,7 +4,7 @@
 #include <QPointer>
 #include <QWidget>
 
-class TerminalScreen;
+#include "data/terminalscreen.h"
 
 // 终端显示控件：把 TerminalScreen 的字符格子画出来，键盘输入交给它翻成字节发给设备。
 //
@@ -27,8 +27,9 @@ public:
     void showNotice(const QString &text);
 
     explicit TerminalView(TerminalScreen *screen, QWidget *parent = nullptr);
+    ~TerminalView() override;
 
-    TerminalScreen *screen() const { return m_screen; }
+    TerminalScreen *screen() const { return m_screen.data(); }
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -56,7 +57,7 @@ private:
     bool isSelected(int row, int col) const;
     void copySelection();
 
-    TerminalScreen *m_screen;
+    QPointer<TerminalScreen> m_screen;
     QFont m_font;
     int m_scroll = 0;       // 往上翻了多少行(0 = 在最底下)
     QString m_notice;
