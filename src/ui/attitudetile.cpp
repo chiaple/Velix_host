@@ -13,6 +13,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QLinearGradient>
 #include <QLabel>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -346,6 +347,7 @@ public:
         setMouseTracking(true);
         setCursor(Qt::OpenHandCursor);
         setMinimumSize(120, 100);
+        updateBounds();
     }
 
     int rollChannel = 0;
@@ -357,6 +359,7 @@ public:
     bool showAxes = false;
     bool showValues = true;
     bool doubleSided = false;  // 默认只画正面；有破面 / 单面片时打开
+    bool showEffects = true;   // 尾喷焰 / 航行灯
 
     bool hasRoll = false;
     bool hasPitch = false;
@@ -388,7 +391,7 @@ public:
         m_mesh = m_builtinMesh;
         m_modelPath.clear();
         m_modelUpAxis = QStringLiteral("y");
-        m_usingImported = false;
+        updateBounds();
         update();
     }
 
@@ -416,7 +419,7 @@ public:
         m_mesh = std::move(mesh);
         m_modelPath = path;
         m_modelUpAxis = upAxis;
-        m_usingImported = true;
+        updateBounds();
         update();
         return true;
     }
@@ -446,7 +449,11 @@ protected:
         if (showAxes)
             drawAxes(painter, camera, focal, center);
         drawShadow(painter, camera, focal, center);
+        if (showEffects)
+            drawEffectsBack(painter, camera, focal, center);
         drawModel(painter, camera, focal, center);
+        if (showEffects)
+            drawEffectsFront(painter, camera, focal, center);
         drawOverlay(painter);
     }
 
@@ -765,6 +772,176 @@ private:
         painter.drawImage(QPointF(0, 0), image);
     }
 
+    bool projectBody(const Model3D::Camera &camera, double focal, const QPointF &center,
+                     const Model3D::Vec3 &body, QPointF *screen, double *viewZ = nullptr) const
+    {
+        const Model3D::Vec3 world = Model3D::rotateAttitude(body, roll, pitch, yaw);
+        double x = 0;
+        double y = 0;
+        double z = 0;
+        if (!Model3D::project(camera, world, focal, center.x(), center.y(), &x, &y, &z))
+            return false;
+        *screen = QPointF(x, y);
+        if (viewZ)
+            *viewZ = z;
+        return true;
+    }
+
+    void updateBounds()
+    {
+        if (m_mesh.vertices.empty()) {
+            m_boundsMin = {};
+            m_boundsMax = {};
+            return;
+        }
+        m_boundsMin = m_boundsMax = m_mesh.vertices.front();
+        m_wingLeft = m_wingRight = m_mesh.vertices.front();
+        for (const Model3D::Vec3 &vertex : m_mesh.vertices) {
+            m_boundsMin.x = std::min(m_boundsMin.x, vertex.x);
+            m_boundsMin.y = std::min(m_boundsMin.y, vertex.y);
+            m_boundsMin.z = std::min(m_boundsMin.z, vertex.z);
+            m_boundsMax.x = std::max(m_boundsMax.x, vertex.x);
+            m_boundsMax.y = std::max(m_boundsMax.y, vertex.y);
+            m_boundsMax.z = std::max(m_boundsMax.z, vertex.z);
+            if (vertex.x < m_wingLeft.x)
+                m_wingLeft = vertex;
+            if (vertex.x > m_wingRight.x)
+                m_wingRight = vertex;
+        }
+    }
+
+    // 画在模型后面的：尾喷焰（模型会把喷口根部盖住）
+    void drawEffectsBack(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
+    {
+        if (m_mesh.vertices.empty())
+            return;
+
+        const double centerY = (m_boundsMin.y + m_boundsMax.y) * 0.5;
+        const double size = std::max({m_boundsMax.x - m_boundsMin.x,
+                                      m_boundsMax.y - m_boundsMin.y,
+                                      m_boundsMax.z - m_boundsMin.z});
+        if (size <= 1e-6)
+            return;
+
+        const double now = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+        const double flicker = 0.86 + 0.10 * std::sin(now * 27.0) + 0.05 * std::sin(now * 43.0 + 1.3);
+
+        QPointF tail;
+        if (!projectBody(camera, focal, center, {0, centerY, m_boundsMin.z}, &tail))
+            return;
+
+        // 尾喷焰：根部一个小圆，往 -Z 拉一个尖
+        const double rootRadius = size * 0.05;
+        QPointF top;
+        QPointF bottom;
+        if (!projectBody(camera, focal, center, {0, centerY + rootRadius, m_boundsMin.z}, &top)
+            || !projectBody(camera, focal, center, {0, centerY - rootRadius, m_boundsMin.z}, &bottom)) {
+            return;
+        }
+        const double length = size * (0.22 + 0.07 * flicker);
+        QPointF tip;
+        if (!projectBody(camera, focal, center,
+                         {0, centerY + size * 0.02 * std::sin(now * 31.0), m_boundsMin.z - length},
+                         &tip)) {
+            return;
+        }
+
+        QLinearGradient outerGradient(tail, tip);
+        QColor outer = Theme::color(QStringLiteral("danger"));
+        outer.setAlpha(150);
+        outerGradient.setColorAt(0.0, outer);
+        outer.setAlpha(0);
+        outerGradient.setColorAt(1.0, outer);
+        QPainterPath flame;
+        flame.moveTo(top);
+        flame.quadTo((top + tip) * 0.5 + QPointF(-size * 0.025, 0), tip);
+        flame.quadTo((bottom + tip) * 0.5 + QPointF(size * 0.025, 0), bottom);
+        flame.closeSubpath();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(outerGradient);
+        painter.drawPath(flame);
+
+        QLinearGradient innerGradient(tail, tip);
+        QColor inner = Theme::color(QStringLiteral("warning"));
+        inner.setAlpha(235);
+        innerGradient.setColorAt(0.0, inner);
+        inner.setAlpha(0);
+        innerGradient.setColorAt(1.0, inner);
+        const QPointF innerTip = tail + (tip - tail) * 0.72;
+        QPainterPath innerFlame;
+        innerFlame.moveTo(tail + (top - tail) * 0.42);
+        innerFlame.quadTo((innerTip + (tail + (top - tail) * 0.42)) * 0.5, innerTip);
+        innerFlame.quadTo((innerTip + (tail + (bottom - tail) * 0.42)) * 0.5,
+                          tail + (bottom - tail) * 0.42);
+        innerFlame.closeSubpath();
+        painter.setBrush(innerGradient);
+        painter.drawPath(innerFlame);
+    }
+
+    // 画在模型前面的：喷口辉光 + 左右航行灯 + 尾灯频闪
+    void drawEffectsFront(QPainter &painter, const Model3D::Camera &camera, double focal, const QPointF &center)
+    {
+        if (m_mesh.vertices.empty())
+            return;
+
+        const double centerY = (m_boundsMin.y + m_boundsMax.y) * 0.5;
+        const double centerZ = (m_boundsMin.z + m_boundsMax.z) * 0.5;
+        const double size = std::max({m_boundsMax.x - m_boundsMin.x,
+                                      m_boundsMax.y - m_boundsMin.y,
+                                      m_boundsMax.z - m_boundsMin.z});
+        if (size <= 1e-6)
+            return;
+
+        const double now = QDateTime::currentMSecsSinceEpoch() / 1000.0;
+
+        painter.save();
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter.setPen(Qt::NoPen);
+
+        auto glow = [&](const QPointF &point, const QColor &color, double radius, bool core) {
+            QColor inner = color;
+            inner.setAlpha(180);
+            QRadialGradient gradient(point, radius);
+            gradient.setColorAt(0.0, inner);
+            inner.setAlpha(0);
+            gradient.setColorAt(1.0, inner);
+            painter.setBrush(gradient);
+            painter.drawEllipse(point, radius, radius);
+            if (core) {
+                QColor centerColor = color;
+                centerColor.setAlpha(255);
+                painter.setBrush(centerColor);
+                painter.drawEllipse(point, radius * 0.20, radius * 0.20);
+            }
+        };
+
+        // 半径是模型世界单位，要按投影距离换成屏幕像素，否则只有 1 像素、根本看不见
+        auto glowAt = [&](const Model3D::Vec3 &body, const QColor &color, double worldRadius, bool core) {
+            QPointF point;
+            double z = 0;
+            if (!projectBody(camera, focal, center, body, &point, &z))
+                return;
+            glow(point, color, worldRadius * focal / z, core);
+        };
+
+        const double pulse = 0.9 + 0.1 * std::sin(now * 23.0);
+        glowAt({0, centerY, m_boundsMin.z}, Theme::color(QStringLiteral("warning")),
+               size * 0.14 * pulse, false);
+        glowAt({0, centerY, m_boundsMin.z}, Theme::color(QStringLiteral("text")),
+               size * 0.035, true);
+
+        // 航行灯直接放在左右最外侧的顶点上（机翼的翼尖），不要用包围盒中心去猜
+        glowAt(m_wingLeft, Theme::color(QStringLiteral("danger")), size * 0.06, true);
+        glowAt(m_wingRight, Theme::color(QStringLiteral("success")), size * 0.06, true);
+
+        if (std::fmod(now, 1.2) < 0.09) {
+            glowAt({0, m_boundsMax.y, centerZ}, Theme::color(QStringLiteral("text")),
+                   size * 0.06, true);
+        }
+
+        painter.restore();
+    }
+
     void drawOverlay(QPainter &painter)
     {
         QFont font = painter.font();
@@ -813,7 +990,10 @@ private:
 
     Mesh m_builtinMesh;
     Mesh m_mesh;
-    bool m_usingImported = false;
+    Model3D::Vec3 m_boundsMin;
+    Model3D::Vec3 m_boundsMax;
+    Model3D::Vec3 m_wingLeft;
+    Model3D::Vec3 m_wingRight;
     QString m_modelPath;
     QString m_modelUpAxis = QStringLiteral("y");
     bool m_dragging = false;
@@ -896,6 +1076,8 @@ void AttitudeTile::refresh()
     const double yawDelta = std::abs(AttitudeMath::shortestDelta(oldYaw, m_view->yaw));
     if (flagsChanged || rollDelta > 0.01 || pitchDelta > 0.01 || yawDelta > 0.01)
         m_view->update();
+    else if (m_view->showEffects)
+        m_view->update();  // 没有新数据时，喷焰 / 灯光 / 尾迹也要继续动
 }
 
 void AttitudeTile::openSettings()
@@ -948,7 +1130,7 @@ void AttitudeTile::openSettings()
     upAxis->addItem(tr("Z 轴朝上（CAD / STL 常见）"), QStringLiteral("z"));
     upAxis->setCurrentIndex(qMax(0, upAxis->findData(modelUpAxis)));
 
-    auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动居中缩放；材质 / 贴图不导入。"), &dialog);
+    auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动缩放；不带材质。"), &dialog);
     modelHint->setProperty("role", "hint");
     modelHint->setWordWrap(true);
     modelHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -983,6 +1165,8 @@ void AttitudeTile::openSettings()
     showAxes->setChecked(m_view->showAxes);
     auto *showValues = new QCheckBox(tr("显示横滚 / 俯仰 / 航向数值"), &dialog);
     showValues->setChecked(m_view->showValues);
+    auto *showEffectsBox = new QCheckBox(tr("显示特效（尾喷焰 / 航行灯）"), &dialog);
+    showEffectsBox->setChecked(m_view->showEffects);
     auto *doubleSided = new QCheckBox(tr("双面渲染（模型有破面 / 单面片时用）"), &dialog);
     doubleSided->setChecked(m_view->doubleSided);
 
@@ -1019,6 +1203,7 @@ void AttitudeTile::openSettings()
     form->addRow(QString(), showGrid);
     form->addRow(QString(), showAxes);
     form->addRow(QString(), showValues);
+    form->addRow(QString(), showEffectsBox);
     form->addRow(QString(), doubleSided);
     form->addRow(resetView);
     form->addRow(buttons);
@@ -1034,6 +1219,7 @@ void AttitudeTile::openSettings()
     m_view->showGrid = showGrid->isChecked();
     m_view->showAxes = showAxes->isChecked();
     m_view->showValues = showValues->isChecked();
+    m_view->showEffects = showEffectsBox->isChecked();
     m_view->doubleSided = doubleSided->isChecked();
     m_view->resetSmoothing();
     refresh();
@@ -1050,6 +1236,7 @@ QJsonObject AttitudeTile::saveSettings() const
             {"showGrid", m_view->showGrid},
             {"showAxes", m_view->showAxes},
             {"showValues", m_view->showValues},
+            {"showEffects", m_view->showEffects},
             {"doubleSided", m_view->doubleSided},
             {"model", m_view->modelPath()},
             {"modelUpAxis", m_view->modelUpAxis()},
@@ -1068,6 +1255,7 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     m_view->showGrid = settings.value("showGrid").toBool(true);
     m_view->showAxes = settings.value("showAxes").toBool(false);
     m_view->showValues = settings.value("showValues").toBool(true);
+    m_view->showEffects = settings.value("showEffects").toBool(true);
     m_view->doubleSided = settings.value("doubleSided").toBool(false);
 
     const QString modelPath = settings.value("model").toString();
