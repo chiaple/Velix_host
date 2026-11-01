@@ -194,7 +194,10 @@ protected:
             return;
         }
 
-        const qint64 elapsed = m_paintClock.isValid() ? m_paintClock.restart() : 16;
+        // 和波形一样把两次重画间隔截到 50ms：卡了一阵再回来时不会因为间隔太长直接跳到位
+        const qint64 elapsed = m_paintClock.isValid()
+                                   ? std::min<qint64>(50, m_paintClock.restart())
+                                   : 16;
         auto padRange = [](double low, double high, double *targetLow, double *targetHigh) {
             if (high - low < 1e-9) {
                 low -= 0.5;
@@ -210,8 +213,10 @@ protected:
         double yHigh = 1;
         padRange(xMin, xMax, &xLow, &xHigh);
         padRange(yMin, yMax, &yLow, &yHigh);
-        m_xSmoother.step(xLow, xHigh, elapsed);
-        m_ySmoother.step(yLow, yHigh, elapsed);
+        const bool xMoving = m_xSmoother.step(xLow, xHigh, elapsed);
+        const bool yMoving = m_ySmoother.step(yLow, yHigh, elapsed);
+        // 记录平滑器还在不在动：暂停/没新数据时，刷新定时器靠它继续排下一帧
+        m_autoAnimating = xMoving || (yMoving && !m_yManual);
         xLow = m_xSmoother.low();
         xHigh = m_xSmoother.high();
         yLow = m_ySmoother.low();
