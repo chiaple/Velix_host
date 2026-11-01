@@ -5,6 +5,10 @@
 #include <QList>
 #include <QtEndian>
 
+#include <map>
+#include <set>
+#include <tuple>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -16,20 +20,101 @@ using Model3D::Vec3;
 
 namespace {
 
-constexpr int kMaxFaces = 20000;                 // 软件渲染的实际上限；再大就会卡
+constexpr int kMaxInputFaces = 500000;          // 读入上限；再大先拒绝，免得内存爆掉
 constexpr qint64 kMaxBytes = 20 * 1024 * 1024;  // 20 MB
 
 bool addFace(Mesh &mesh, std::vector<int> indices, QString *error)
 {
     if (indices.size() < 3)
         return false;
-    if (int(mesh.faces.size()) >= kMaxFaces) {
+    if (int(mesh.faces.size()) >= kMaxInputFaces) {
         if (error)
-            *error = QStringLiteral("模型面数太多（最多 %1 个面）").arg(kMaxFaces);
+            *error = QStringLiteral("模型面数太多（最多 %1 个面）").arg(kMaxInputFaces);
         return false;
     }
     mesh.faces.push_back({std::move(indices)});
     return true;
+}
+
+// 顶点聚类：把空间切成 grid×grid×grid 的格子，同一格里的顶点合成一个，
+// 再丢掉重复 / 退化的面。比真正的边坍缩粗糙，但对显示够用，代码也短
+Mesh clusterMesh(const Mesh &mesh, int grid)
+{
+    Mesh result;
+    if (mesh.vertices.empty() || grid < 2)
+        return result;
+
+    Vec3 minimum = mesh.vertices.front();
+    Vec3 maximum = mesh.vertices.front();
+    for (const Vec3 &vertex : mesh.vertices) {
+        minimum.x = std::min(minimum.x, vertex.x);
+        minimum.y = std::min(minimum.y, vertex.y);
+        minimum.z = std::min(minimum.z, vertex.z);
+        maximum.x = std::max(maximum.x, vertex.x);
+        maximum.y = std::max(maximum.y, vertex.y);
+        maximum.z = std::max(maximum.z, vertex.z);
+    }
+
+    const auto cellSize = [&](double extent) {
+        return extent > 1e-9 ? extent / grid : 1.0;
+    };
+    const double cellX = cellSize(maximum.x - minimum.x);
+    const double cellY = cellSize(maximum.y - minimum.y);
+    const double cellZ = cellSize(maximum.z - minimum.z);
+
+    std::map<std::tuple<int, int, int>, int> cellIndex;
+    std::vector<int> remap(mesh.vertices.size(), -1);
+    std::vector<Vec3> sum;
+    std::vector<int> count;
+
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const Vec3 &vertex = mesh.vertices[i];
+        const int ix = std::clamp(int((vertex.x - minimum.x) / cellX), 0, grid - 1);
+        const int iy = std::clamp(int((vertex.y - minimum.y) / cellY), 0, grid - 1);
+        const int iz = std::clamp(int((vertex.z - minimum.z) / cellZ), 0, grid - 1);
+        const auto key = std::make_tuple(ix, iy, iz);
+        const auto found = cellIndex.find(key);
+        if (found == cellIndex.end()) {
+            const int index = int(sum.size());
+            cellIndex.emplace(key, index);
+            sum.push_back(vertex);
+            count.push_back(1);
+            remap[i] = index;
+        } else {
+            const int index = found->second;
+            sum[index] = sum[index] + vertex;
+            ++count[index];
+            remap[i] = index;
+        }
+    }
+
+    result.vertices.reserve(sum.size());
+    for (size_t i = 0; i < sum.size(); ++i)
+        result.vertices.push_back(sum[i] * (1.0 / double(count[i])));
+
+    std::set<std::vector<int>> seen;
+    for (const Face &face : mesh.faces) {
+        std::vector<int> indices;
+        indices.reserve(face.indices.size());
+        for (const int index : face.indices) {
+            if (index < 0 || index >= int(remap.size()))
+                continue;
+            const int mapped = remap[index];
+            if (indices.empty() || indices.back() != mapped)
+                indices.push_back(mapped);
+        }
+        while (indices.size() > 1 && indices.front() == indices.back())
+            indices.pop_back();
+        if (indices.size() < 3)
+            continue;
+
+        std::vector<int> key = indices;
+        std::sort(key.begin(), key.end());
+        if (!seen.insert(key).second)
+            continue;
+        result.faces.push_back({std::move(indices)});
+    }
+    return result;
 }
 
 } // namespace
@@ -121,9 +206,9 @@ Mesh loadStl(const QByteArray &data, QString *error)
                     *error = QStringLiteral("STL 里没有三角面");
                 return {};
             }
-            if (count > quint32(kMaxFaces)) {
+            if (count > quint32(kMaxInputFaces)) {
                 if (error)
-                    *error = QStringLiteral("模型面数太多（最多 %1 个面）").arg(kMaxFaces);
+                    *error = QStringLiteral("模型面数太多（最多 %1 个面）").arg(kMaxInputFaces);
                 return {};
             }
 
@@ -267,6 +352,41 @@ void normalize(Mesh &mesh, double targetSize, QString *error)
     const double scale = targetSize / extent;
     for (Vec3 &vertex : mesh.vertices)
         vertex = (vertex - center) * scale;
+}
+
+void simplify(Mesh &mesh, int maxFaces, QString *note)
+{
+    if (note)
+        note->clear();
+    if (maxFaces <= 0 || mesh.faces.empty())
+        return;
+    const int originalFaces = int(mesh.faces.size());
+    if (originalFaces <= maxFaces)
+        return;
+
+    Mesh best;
+    for (int grid = 96; grid >= 8; grid = int(grid * 0.75)) {
+        Mesh candidate = clusterMesh(mesh, grid);
+        if (candidate.faces.empty())
+            continue;
+        if (int(candidate.faces.size()) <= maxFaces) {
+            best = std::move(candidate);
+            break;
+        }
+    }
+
+    if (best.faces.empty()) {
+        if (note)
+            *note = QStringLiteral("模型面数太多（%1 个面），自动简化失败").arg(originalFaces);
+        return;
+    }
+
+    mesh = std::move(best);
+    if (note) {
+        *note = QStringLiteral("模型原来 %1 个面，显示时自动简化为 %2 个面")
+                    .arg(originalFaces)
+                    .arg(mesh.faces.size());
+    }
 }
 
 } // namespace ModelMesh

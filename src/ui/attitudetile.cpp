@@ -396,12 +396,19 @@ public:
         update();
     }
 
-    bool loadImported(const QString &path, const QString &upAxis, QString *error)
+    bool loadImported(const QString &path, const QString &upAxis, QString *error,
+                      QString *notice = nullptr)
     {
         ModelMesh::Mesh imported = ModelMesh::loadFile(path, error);
         if (imported.faces.empty())
             return false;
         ModelMesh::makeYUp(imported, upAxis == QLatin1String("z"));
+
+        // 软件渲染最多画 2 万面；高模先自动简化再显示
+        QString simplifyNote;
+        ModelMesh::simplify(imported, 20000, &simplifyNote);
+        if (notice)
+            *notice = simplifyNote;
 
         QString normalizeError;
         ModelMesh::normalize(imported, 3.0, &normalizeError);  // 留点边，太大的模型会顶到镜头
@@ -1137,7 +1144,7 @@ void AttitudeTile::openSettings()
     upAxis->addItem(tr("Z 轴朝上（CAD / STL 常见）"), QStringLiteral("z"));
     upAxis->setCurrentIndex(qMax(0, upAxis->findData(modelUpAxis)));
 
-    auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动缩放；不带材质。"), &dialog);
+    auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动缩放；面数太多会自动简化。"), &dialog);
     modelHint->setProperty("role", "hint");
     modelHint->setWordWrap(true);
     modelHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1189,10 +1196,13 @@ void AttitudeTile::openSettings()
             m_view->restoreBuiltin();
         } else {
             QString error;
-            if (!m_view->loadImported(modelPath, upAxis->currentData().toString(), &error)) {
+            QString notice;
+            if (!m_view->loadImported(modelPath, upAxis->currentData().toString(), &error, &notice)) {
                 QMessageBox::warning(&dialog, tr("3D 姿态"), tr("模型读不进来：%1").arg(error));
                 return;
             }
+            if (!notice.isEmpty())
+                QMessageBox::information(&dialog, tr("3D 姿态"), notice);
         }
         dialog.accept();
     });

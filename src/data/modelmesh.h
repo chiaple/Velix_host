@@ -35,4 +35,7 @@ void makeYUp(Mesh &mesh, bool zUp);
 // 平移到原点、等比缩放到 targetSize（最长边），让不同大小的模型都能放进相机
 void normalize(Mesh &mesh, double targetSize, QString *error);
 
+// 面数超过 maxFaces 时用顶点聚类自动简化；note 写原面数和简化后的面数
+void simplify(Mesh &mesh, int maxFaces, QString *note);
+
 } // namespace ModelMesh

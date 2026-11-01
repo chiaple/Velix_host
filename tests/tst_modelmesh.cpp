@@ -16,6 +16,7 @@ private slots:
     void asciiStl();
     void binaryStl();
     void normalizeAndUpAxis();
+    void simplifyHighPoly();
     void invalidInputs();
     void loadFileFromDisk();
 };
@@ -105,6 +106,37 @@ void TestModelMesh::normalizeAndUpAxis()
     ModelMesh::makeYUp(up, true);
     QVERIFY(qAbs(up.vertices[0].y - 2.0) < 1e-9);
     QVERIFY(qAbs(up.vertices[0].z + 1.0) < 1e-9);
+}
+
+void TestModelMesh::simplifyHighPoly()
+{
+    ModelMesh::Mesh mesh;
+    const int side = 40;
+    for (int y = 0; y <= side; ++y)
+        for (int x = 0; x <= side; ++x)
+            mesh.vertices.push_back({double(x), double(y), 0.0});
+    for (int y = 0; y < side; ++y) {
+        for (int x = 0; x < side; ++x) {
+            const int a = y * (side + 1) + x;
+            mesh.faces.push_back({{a, a + 1, a + side + 2, a + side + 1}});
+        }
+    }
+    QCOMPARE(mesh.faces.size(), size_t(1600));
+
+    QString note;
+    ModelMesh::simplify(mesh, 200, &note);
+    QVERIFY(!mesh.faces.empty());
+    QVERIFY(mesh.faces.size() <= size_t(200));
+    QVERIFY(!note.isEmpty());
+    QVERIFY(note.contains(QStringLiteral("简化")));
+
+    // 已经低于上限的不动
+    ModelMesh::Mesh small = ModelMesh::loadObj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", &note);
+    QCOMPARE(small.faces.size(), size_t(1));
+    note.clear();
+    ModelMesh::simplify(small, 200, &note);
+    QCOMPARE(small.faces.size(), size_t(1));
+    QVERIFY(note.isEmpty());
 }
 
 void TestModelMesh::invalidInputs()
