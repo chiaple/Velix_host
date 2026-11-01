@@ -15,8 +15,9 @@ namespace {
 constexpr int kTimerIntervalMs = 5;
 constexpr double kTwoPi = 6.283185307179586;
 
-// 通道名和单位，跟 generate() 里生成的 7 路信号一一对应。量程故意不一样，方便试多个波形图
-const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A]\r\n";
+// 通道名和单位，跟 generate() 里生成的 10 路信号一一对应。量程故意不一样，方便试多个波形图；
+// 最后三路是姿态（横滚 / 俯仰 / 航向，单位度），给姿态仪控件用
+const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°]\r\n";
 
 // 小数部分：frac(2.7) = 0.7，用来做周期信号
 double frac(double x)
@@ -150,6 +151,9 @@ void SimulatedSource::generate()
             // 像电机相电流：50 Hz 基波加 5 次、7 次谐波，打开频谱能看到 50 / 250 / 350 Hz 三根峰
             float(std::sin(kTwoPi * 50.0 * t) + 0.15 * std::sin(kTwoPi * 250.0 * t)
                   + 0.08 * std::sin(kTwoPi * 350.0 * t)),
+            float(25.0 * std::sin(kTwoPi * 0.08 * t)),        // 横滚，±25°
+            float(12.0 * std::sin(kTwoPi * 0.05 * t + 0.7)),  // 俯仰，±12°
+            float(360.0 * frac(0.02 * t)),                    // 航向，0~360° 慢慢转
         };
         appendJustFloat(bytes, values, int(std::size(values)));
     }

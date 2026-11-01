@@ -673,10 +673,19 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
     QTest::qWait(200);  // 让事件循环跑 200 ms，定时器才会触发
 
     QCOMPARE(infoSpy.size(), 1);
-    QCOMPARE(infoSpy[0][0].value<QList<ChannelMeta>>().size(), 7);
+    const QList<ChannelMeta> channels = infoSpy[0][0].value<QList<ChannelMeta>>();
+    QCOMPARE(channels.size(), 10);
+    QCOMPARE(channels.at(7).name, QStringLiteral("横滚"));
+    QCOMPARE(channels.at(7).unit, QStringLiteral("°"));
+    QCOMPARE(channels.at(8).name, QStringLiteral("俯仰"));
+    QCOMPARE(channels.at(9).name, QStringLiteral("航向"));
     const auto frames = collectFrames(frameSpy);
     QVERIFY(frames.size() > 100);  // 每秒 1000 帧，200 ms 应该有 200 帧左右
-    QCOMPARE(frames.first().size(), 7);
+    QCOMPARE(frames.first().size(), 10);
+    // 姿态三路在合理范围：横滚 ±25°、俯仰 ±12°、航向 0~360°
+    QVERIFY(frames.first().at(7) >= -26.0f && frames.first().at(7) <= 26.0f);
+    QVERIFY(frames.first().at(8) >= -13.0f && frames.first().at(8) <= 13.0f);
+    QVERIFY(frames.first().at(9) >= 0.0f && frames.first().at(9) < 360.0f);
     QCOMPARE(decoder.stats().unknownBytes, 0);
 
     source.write("PING\r\n");  // 发命令，下一批数据里回显

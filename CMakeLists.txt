@@ -146,6 +146,8 @@ qt_add_library(velixcore STATIC
     src/analysis/spectrum.cpp
     src/analysis/axissmoother.h
     src/analysis/axissmoother.cpp
+    src/analysis/attitudemath.h
+    src/analysis/attitudemath.cpp
     src/automation/extractor.h
     src/automation/extractor.cpp
     src/automation/condition.h
@@ -227,6 +229,8 @@ qt_add_executable(appVelixHost
     src/ui/valuetile.cpp
     src/ui/gaugetile.h
     src/ui/gaugetile.cpp
+    src/ui/attitudetile.h
+    src/ui/attitudetile.cpp
     src/ui/enumtile.h
     src/ui/enumtile.cpp
     src/ui/serialsettingsdialog.h
@@ -465,8 +469,13 @@ qt_add_executable(tst_axissmoother tests/tst_axissmoother.cpp)
 target_link_libraries(tst_axissmoother PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_axissmoother COMMAND tst_axissmoother)
 
+qt_add_executable(tst_attitude tests/tst_attitude.cpp)
+target_link_libraries(tst_attitude PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_attitude COMMAND tst_attitude)
+
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
+                      tst_attitude
                       PROPERTIES WIN32_EXECUTABLE FALSE)

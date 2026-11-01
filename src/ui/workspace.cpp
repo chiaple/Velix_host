@@ -25,6 +25,7 @@
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
 #include "ui/gaugetile.h"
+#include "ui/attitudetile.h"
 #include "ui/overlayscrollbar.h"
 #include "ui/slidertile.h"
 #include "ui/switchtile.h"
@@ -50,6 +51,7 @@ const TileKind kTileKinds[] = {
     {"slider", QT_TR_NOOP("滑条")},
     {"value", QT_TR_NOOP("数值显示")},
     {"gauge", QT_TR_NOOP("仪表")},
+    {"attitude", QT_TR_NOOP("姿态仪")},
     {"enum", QT_TR_NOOP("枚举显示")},
     {"console", QT_TR_NOOP("命令行")},
 };
@@ -348,6 +350,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))
         tile = new GaugeTile(tr("仪表 %1").arg(number), m_store);
+    else if (type == QLatin1String("attitude"))
+        tile = new AttitudeTile(tr("姿态 %1").arg(number), m_store);
     else if (type == QLatin1String("enum"))
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
     else if (type == QLatin1String("console") && m_console)

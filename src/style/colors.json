@@ -65,6 +65,14 @@
             ]
         },
         {
+            "name": "姿态仪",
+            "colors": [
+                { "key": "attitudeSky", "label": "姿态仪天空", "dark": "#1e3a8a", "light": "#bfdbfe" },
+                { "key": "attitudeGround", "label": "姿态仪地面", "dark": "#3f2d1e", "light": "#d6b98c" },
+                { "key": "attitudeBezel", "label": "姿态仪表框", "dark": "#2b2f36", "light": "#d5d9df" }
+            ]
+        },
+        {
             "name": "波形图",
             "colors": [
                 { "key": "plotBg", "label": "绘图区背景", "dark": "#141518", "light": "#fbfbfc" },
