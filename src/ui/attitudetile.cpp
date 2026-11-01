@@ -367,6 +367,8 @@ public:
     bool showValues = true;
     bool doubleSided = false;  // 默认只画正面；有破面 / 单面片时打开
     bool showEffects = true;   // 尾喷焰 / 航行灯
+    bool showEdges = true;     // 是否描边（PCB 这种面多的模型可以关掉换流畅）
+    double renderScale = 0.0;  // 0 = 跟随屏幕 DPI；1.0 = 按逻辑像素渲染，快 4 倍左右
     int maxDisplayFaces = 20000;  // 导入模型显示时简化到多少面
 
     bool hasRoll = false;
@@ -630,7 +632,7 @@ private:
     {
         // 软件 z-buffer：每个像素记 1/z（越大越近）。这样机翼/机身/座舱这些相交的面也按真实深度遮挡，
         // 不再依赖"按整面平均深度排序"——那种排序在相交处会翻面，看起来像模型在变形
-        const double scale = qMax(devicePixelRatioF(), 1.5);
+        const double scale = renderScale > 0.0 ? renderScale : qMax(devicePixelRatioF(), 1.5);
         const int imageWidth = qMax(1, int(std::lround(width() * scale)));
         const int imageHeight = qMax(1, int(std::lround(height() * scale)));
         QImage image(imageWidth, imageHeight, QImage::Format_ARGB32);
@@ -780,10 +782,12 @@ private:
                 }
             }
         };
-        for (const ScreenFace &face : faces) {
-            for (size_t i = 0; i < face.points.size(); ++i) {
-                const size_t next = (i + 1) % face.points.size();
-                drawEdge(face.points[i], face.points[next], face.inverseZ[i], face.inverseZ[next], face.edge);
+        if (showEdges) {
+            for (const ScreenFace &face : faces) {
+                for (size_t i = 0; i < face.points.size(); ++i) {
+                    const size_t next = (i + 1) % face.points.size();
+                    drawEdge(face.points[i], face.points[next], face.inverseZ[i], face.inverseZ[next], face.edge);
+                }
             }
         }
 
@@ -1328,7 +1332,8 @@ public:
         m_view->showcaseMode = true;
         m_view->homeDistance = 8.0;
         m_view->cameraDistance = 8.0;
-        m_view->maxDisplayFaces = 8000;  // 待机展示用低一点的精度，优先流畅
+        m_view->renderScale = 1.0;      // 默认按逻辑像素渲染，满屏时比 Retina 2x 快约 4 倍
+        m_view->maxDisplayFaces = 6000;  // 待机展示用低一点的精度，优先流畅
         m_view->installEventFilter(this);
         loadSettings();
 
@@ -1363,6 +1368,8 @@ private:
         m_modelPath = settings.value(QStringLiteral("showcase/model")).toString();
         m_upAxis = settings.value(QStringLiteral("showcase/upAxis"), QStringLiteral("y")).toString();
         m_view->showEffects = settings.value(QStringLiteral("showcase/effects"), true).toBool();
+        m_view->showEdges = settings.value(QStringLiteral("showcase/edges"), true).toBool();
+        m_view->renderScale = settings.value(QStringLiteral("showcase/highQuality"), false).toBool() ? 0.0 : 1.0;
 
         if (m_modelPath.isEmpty())
             return;
@@ -1380,6 +1387,8 @@ private:
         settings.setValue(QStringLiteral("showcase/model"), m_modelPath);
         settings.setValue(QStringLiteral("showcase/upAxis"), m_upAxis);
         settings.setValue(QStringLiteral("showcase/effects"), m_view->showEffects);
+        settings.setValue(QStringLiteral("showcase/edges"), m_view->showEdges);
+        settings.setValue(QStringLiteral("showcase/highQuality"), m_view->renderScale <= 0.0);
     }
 
     void showContextMenu(const QPoint &globalPos)
@@ -1401,6 +1410,24 @@ private:
         zUp->setCheckable(true);
         zUp->setChecked(m_upAxis == QLatin1String("z"));
         connect(zUp, &QAction::triggered, this, [this] { setUpAxis(QStringLiteral("z")); });
+
+        QAction *highQuality = menu.addAction(tr("高画质（更慢）"));
+        highQuality->setCheckable(true);
+        highQuality->setChecked(m_view->renderScale <= 0.0);
+        connect(highQuality, &QAction::toggled, this, [this](bool on) {
+            m_view->renderScale = on ? 0.0 : 1.0;
+            saveSettings();
+            m_view->update();
+        });
+
+        QAction *edges = menu.addAction(tr("显示边线"));
+        edges->setCheckable(true);
+        edges->setChecked(m_view->showEdges);
+        connect(edges, &QAction::toggled, this, [this](bool on) {
+            m_view->showEdges = on;
+            saveSettings();
+            m_view->update();
+        });
 
         QAction *effects = menu.addAction(tr("显示特效"));
         effects->setCheckable(true);
