@@ -290,6 +290,7 @@ public:
     bool showGrid = true;
     bool showAxes = false;
     bool showValues = true;
+    bool doubleSided = false;  // 导入的模型默认只画正面；有破面 / 单面片时打开
 
     bool hasRoll = false;
     bool hasPitch = false;
@@ -321,6 +322,7 @@ public:
         m_mesh = m_builtinMesh;
         m_modelPath.clear();
         m_modelUpAxis = QStringLiteral("y");
+        m_usingImported = false;
         update();
     }
 
@@ -348,6 +350,7 @@ public:
         m_mesh = std::move(mesh);
         m_modelPath = path;
         m_modelUpAxis = upAxis;
+        m_usingImported = true;
         update();
         return true;
     }
@@ -586,8 +589,12 @@ private:
             Vec3 normal = Model3D::normalized(Model3D::cross(b - a, c - a));
             const Vec3 faceCenter = (a + b + c) * (1.0 / 3.0);
             const Vec3 toCamera = Model3D::normalized(camera.position - faceCenter);
-            if (Model3D::dot(normal, toCamera) < 0)
-                normal = -normal;  // 背面的面也画（不做剔除），但按朝向相机的一面打光
+            const double facing = Model3D::dot(normal, toCamera);
+            const bool cullBackfaces = m_usingImported && !doubleSided;
+            if (cullBackfaces && facing <= 0.0)
+                continue;  // 导入的模型默认剔除背面；转动时背面的面不会抢到前面
+            if (!cullBackfaces && facing < 0.0)
+                normal = -normal;  // 双面渲染（内置飞机 / 用户打开双面）按朝向相机的一面打光
 
             const double diffuse = std::max(0.0, Model3D::dot(normal, lightDirection));
             const double brightness = ambient + (1.0 - ambient) * diffuse;
@@ -654,6 +661,7 @@ private:
 
     Mesh m_builtinMesh;
     Mesh m_mesh;
+    bool m_usingImported = false;
     QString m_modelPath;
     QString m_modelUpAxis = QStringLiteral("y");
     bool m_dragging = false;
@@ -823,6 +831,8 @@ void AttitudeTile::openSettings()
     showAxes->setChecked(m_view->showAxes);
     auto *showValues = new QCheckBox(tr("显示横滚 / 俯仰 / 航向数值"), &dialog);
     showValues->setChecked(m_view->showValues);
+    auto *doubleSided = new QCheckBox(tr("导入的模型双面渲染（有破面 / 单面片时用）"), &dialog);
+    doubleSided->setChecked(m_view->doubleSided);
 
     auto *resetView = new QPushButton(tr("重置视角"), &dialog);
     connect(resetView, &QPushButton::clicked, m_view, &Model3DView::resetCamera);
@@ -857,6 +867,7 @@ void AttitudeTile::openSettings()
     form->addRow(QString(), showGrid);
     form->addRow(QString(), showAxes);
     form->addRow(QString(), showValues);
+    form->addRow(QString(), doubleSided);
     form->addRow(resetView);
     form->addRow(buttons);
 
@@ -871,6 +882,7 @@ void AttitudeTile::openSettings()
     m_view->showGrid = showGrid->isChecked();
     m_view->showAxes = showAxes->isChecked();
     m_view->showValues = showValues->isChecked();
+    m_view->doubleSided = doubleSided->isChecked();
     m_view->resetSmoothing();
     refresh();
     m_view->update();
@@ -886,6 +898,7 @@ QJsonObject AttitudeTile::saveSettings() const
             {"showGrid", m_view->showGrid},
             {"showAxes", m_view->showAxes},
             {"showValues", m_view->showValues},
+            {"doubleSided", m_view->doubleSided},
             {"model", m_view->modelPath()},
             {"modelUpAxis", m_view->modelUpAxis()},
             {"cameraYaw", m_view->cameraYaw},
@@ -903,6 +916,7 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     m_view->showGrid = settings.value("showGrid").toBool(true);
     m_view->showAxes = settings.value("showAxes").toBool(false);
     m_view->showValues = settings.value("showValues").toBool(true);
+    m_view->doubleSided = settings.value("doubleSided").toBool(false);
 
     const QString modelPath = settings.value("model").toString();
     if (modelPath.isEmpty()) {
