@@ -4,6 +4,7 @@
 
 class ChannelStore;
 class FrameRateMeter;
+class TimeWindow;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
 class QWidget;
@@ -17,8 +18,8 @@ class TrajectoryTile : public Tile
     Q_OBJECT
 
 public:
-    TrajectoryTile(const QString &title, ChannelStore *store, FrameRateMeter *rateMeter,
-                   QWidget *parent = nullptr);
+    TrajectoryTile(const QString &title, ChannelStore *store, TimeWindow *window,
+                   FrameRateMeter *rateMeter, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("trajectory"); }
     QSize defaultGridSize() const override { return {85, 70}; }
@@ -37,6 +38,7 @@ private:
     void hideViewButtons();
 
     ChannelStore *m_store;
+    TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     TrajectoryView *m_view;
     QWidget *m_buttonBar = nullptr;

@@ -360,7 +360,7 @@ Tile *Workspace::createTile(const QString &type)
     else if (type == QLatin1String("xy"))
         tile = new XYTile(tr("XY 散点 %1").arg(number), m_store);
     else if (type == QLatin1String("trajectory"))
-        tile = new TrajectoryTile(tr("3D 轨迹 %1").arg(number), m_store, m_rateMeter);
+        tile = new TrajectoryTile(tr("3D 轨迹 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("enum"))
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
     else if (type == QLatin1String("console") && m_console)

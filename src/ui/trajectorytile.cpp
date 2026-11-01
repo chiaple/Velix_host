@@ -16,7 +16,6 @@
 #include <QPainterPath>
 #include <QPropertyAnimation>
 #include <QPushButton>
-#include <QSpinBox>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -30,6 +29,7 @@
 #include "analysis/model3dmath.h"
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
+#include "data/timewindow.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
 
@@ -48,9 +48,11 @@ class TrajectoryView : public QWidget
 public:
     enum class ViewTarget { Free, XY, Time };
 
-    explicit TrajectoryView(ChannelStore *store, FrameRateMeter *rateMeter, QWidget *parent = nullptr)
+    explicit TrajectoryView(ChannelStore *store, TimeWindow *window, FrameRateMeter *rateMeter,
+                             QWidget *parent = nullptr)
         : QWidget(parent)
         , m_store(store)
+        , m_window(window)
         , m_rateMeter(rateMeter)
     {
         setCursor(Qt::OpenHandCursor);
@@ -59,7 +61,6 @@ public:
 
     int xChannel = 0;
     int yChannel = 1;
-    int sampleCount = 2000;
 
     double cameraYaw = 35.0;
     double cameraPitch = 20.0;
@@ -110,15 +111,23 @@ protected:
             return;
         }
 
-        const qsizetype count = std::min({xInfo->samples.size(), yInfo->samples.size(),
-                                          qsizetype(sampleCount)});
+        // 跟波形共用同一个 TimeWindow：底部「显示 N 点」、暂停、时间滑块都从这里来
+        TimeWindow::Range range;
+        if (m_window) {
+            range = m_window->currentRange();
+        } else {
+            range.count = std::min(xInfo->samples.size(), yInfo->samples.size());
+            range.first = 0;
+        }
+        const qsizetype count = std::min({range.count, xInfo->samples.size() - range.first,
+                                          yInfo->samples.size() - range.first});
         if (count < 1) {
             drawHint(painter, tr("没有数据 · 右键设置通道"));
             return;
         }
 
-        const qsizetype xStart = xInfo->samples.size() - count;
-        const qsizetype yStart = yInfo->samples.size() - count;
+        const qsizetype xStart = range.first;
+        const qsizetype yStart = range.first;
         std::vector<Model3D::Vec3> points;
         points.reserve(size_t(count));
         double xMin = std::numeric_limits<double>::max();
@@ -573,6 +582,7 @@ private:
     }
 
     ChannelStore *m_store;
+    TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     AxisSmoother m_xSmoother;
     AxisSmoother m_ySmoother;
@@ -661,12 +671,13 @@ private:
     QPointF m_lastMouse;
 };
 
-TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameRateMeter *rateMeter,
-                               QWidget *parent)
+TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWindow *window,
+                               FrameRateMeter *rateMeter, QWidget *parent)
     : Tile(title, parent)
     , m_store(store)
+    , m_window(window)
     , m_rateMeter(rateMeter)
-    , m_view(new TrajectoryView(store, rateMeter, this))
+    , m_view(new TrajectoryView(store, window, rateMeter, this))
 {
     enableSettings();
 
@@ -718,6 +729,8 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
             m_view->update();
     });
     timer->start(16);
+    if (m_window)
+        connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
 }
 
 void TrajectoryTile::updateButtonVisibility()
@@ -787,14 +800,8 @@ void TrajectoryTile::openSettings()
     auto *xBox = makeChannelBox(m_view->xChannel);
     auto *yBox = makeChannelBox(m_view->yChannel);
 
-    auto *points = new QSpinBox(&dialog);
-    points->setRange(100, 20000);
-    points->setSingleStep(100);
-    points->setValue(m_view->sampleCount);
-    points->setSuffix(tr(" 点"));
-
-    auto *hint = new QLabel(tr("X/Y 自动范围；时间轴用最近 N 帧，按实测帧率换算成秒。\n"
-                               "鼠标拖动旋转视角，滚轮缩放，双击复位。"), &dialog);
+    auto *hint = new QLabel(tr("时间轴跟随工作台底部的「显示 N 点」、暂停和时间滑块；\n"
+                               "这里只设置 X / Y 通道。鼠标拖动旋转，滚轮缩放，双击复位。"), &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
 
@@ -805,7 +812,6 @@ void TrajectoryTile::openSettings()
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("X 通道"), xBox);
     form->addRow(tr("Y 通道"), yBox);
-    form->addRow(tr("时间点数"), points);
     form->addRow(hint);
     form->addRow(buttons);
 
@@ -814,21 +820,18 @@ void TrajectoryTile::openSettings()
 
     m_view->xChannel = xBox->currentData().toInt();
     m_view->yChannel = yBox->currentData().toInt();
-    m_view->sampleCount = points->value();
     m_view->resetAutoRange();
 }
 
 QJsonObject TrajectoryTile::saveSettings() const
 {
     return {{"x", m_view->xChannel},
-            {"y", m_view->yChannel},
-            {"points", m_view->sampleCount}};
+            {"y", m_view->yChannel}};
 }
 
 void TrajectoryTile::loadSettings(const QJsonObject &settings)
 {
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
-    m_view->sampleCount = qBound(100, settings.value("points").toInt(2000), 20000);
     m_view->resetAutoRange();
 }
