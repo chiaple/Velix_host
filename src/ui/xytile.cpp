@@ -1,13 +1,12 @@
 #include "ui/xytile.h"
 
-#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QFormLayout>
-#include <QMenu>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -48,11 +47,13 @@ public:
     int xChannel = 0;
     int yChannel = 1;
     int sampleCount = 2000;
-    bool equalAspect = false;  // 默认各轴独立；量程相同（比如正弦/余弦）时独立画也还是圆
+    bool xAuto = true;
+    bool yAuto = true;
 
     void resetAutoRange()
     {
-        m_autoRange = true;
+        xAuto = true;
+        yAuto = true;
         m_xSmoother.reset();
         m_ySmoother.reset();
         update();
@@ -121,44 +122,21 @@ protected:
             *targetHigh = high + padding;
         };
 
-        if (m_autoRange) {
-            if (equalAspect) {
-                // 等比例：X/Y 各用自己数据的中心，但共用“最大跨度”。
-                // 不能把两边的绝对范围并成 min/max——那样 X 是 400~550、Y 是 0~100 时会变成 0~600，
-                // 数据全挤在角落里
-                const double xCenter = (xMin + xMax) * 0.5;
-                const double yCenter = (yMin + yMax) * 0.5;
-                const double span = std::max(xMax - xMin, yMax - yMin);
-                const double half = std::max(span * 0.5, 0.5) * 1.08;
-                m_xSmoother.step(xCenter - half, xCenter + half, elapsed);
-                m_ySmoother.step(yCenter - half, yCenter + half, elapsed);
-                m_lowX = m_xSmoother.low();
-                m_highX = m_xSmoother.high();
-                m_lowY = m_ySmoother.low();
-                m_highY = m_ySmoother.high();
-
-                // 两个轴的平滑速度可能差一点；强制同宽，保证圆还是圆
-                const double width = std::max(m_highX - m_lowX, m_highY - m_lowY);
-                const double centerX = (m_lowX + m_highX) * 0.5;
-                const double centerY = (m_lowY + m_highY) * 0.5;
-                m_lowX = centerX - width * 0.5;
-                m_highX = centerX + width * 0.5;
-                m_lowY = centerY - width * 0.5;
-                m_highY = centerY + width * 0.5;
-            } else {
-                double targetXLow = 0;
-                double targetXHigh = 1;
-                double targetYLow = 0;
-                double targetYHigh = 1;
-                padRange(xMin, xMax, &targetXLow, &targetXHigh);
-                padRange(yMin, yMax, &targetYLow, &targetYHigh);
-                m_xSmoother.step(targetXLow, targetXHigh, elapsed);
-                m_ySmoother.step(targetYLow, targetYHigh, elapsed);
-                m_lowX = m_xSmoother.low();
-                m_highX = m_xSmoother.high();
-                m_lowY = m_ySmoother.low();
-                m_highY = m_ySmoother.high();
-            }
+        if (xAuto) {
+            double targetLow = 0;
+            double targetHigh = 1;
+            padRange(xMin, xMax, &targetLow, &targetHigh);
+            m_xSmoother.step(targetLow, targetHigh, elapsed);
+            m_lowX = m_xSmoother.low();
+            m_highX = m_xSmoother.high();
+        }
+        if (yAuto) {
+            double targetLow = 0;
+            double targetHigh = 1;
+            padRange(yMin, yMax, &targetLow, &targetHigh);
+            m_ySmoother.step(targetLow, targetHigh, elapsed);
+            m_lowY = m_ySmoother.low();
+            m_highY = m_ySmoother.high();
         }
 
         if (!(m_highX > m_lowX) || !(m_highY > m_lowY))
@@ -256,7 +234,7 @@ protected:
                    xChannelInfo ? xChannelInfo->color : PlotStyle::manualText(),
                    yChannelInfo ? yChannelInfo->color : PlotStyle::manualText());
 
-        if (!m_autoRange)
+        if (!xAuto || !yAuto)
             drawManualHint(painter, plot);
     }
 
@@ -274,16 +252,23 @@ protected:
         }
 
         const double factor = std::pow(kZoomPerNotch, -double(delta) / kNotch);
-        const double px = qBound(plot.left(), event->position().x(), plot.right());
-        const double py = qBound(plot.top(), event->position().y(), plot.bottom());
-        const double centerX = m_lowX + (px - plot.left()) / plot.width() * (m_highX - m_lowX);
-        const double centerY = m_highY - (py - plot.top()) / plot.height() * (m_highY - m_lowY);
 
-        m_lowX = centerX - (centerX - m_lowX) * factor;
-        m_highX = centerX + (m_highX - centerX) * factor;
-        m_lowY = centerY - (centerY - m_lowY) * factor;
-        m_highY = centerY + (m_highY - centerY) * factor;
-        m_autoRange = false;
+        // 和波形控件一样：滚轮默认缩 X；鼠标在左侧纵轴刻度区、或按住 Alt/Ctrl 时缩 Y
+        const bool onYAxis = event->position().x() < plot.left();
+        const bool modifier = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier);
+        if (onYAxis || modifier) {
+            const double py = qBound(plot.top(), event->position().y(), plot.bottom());
+            const double centerY = m_highY - (py - plot.top()) / plot.height() * (m_highY - m_lowY);
+            m_lowY = centerY - (centerY - m_lowY) * factor;
+            m_highY = centerY + (m_highY - centerY) * factor;
+            yAuto = false;
+        } else {
+            const double px = qBound(plot.left(), event->position().x(), plot.right());
+            const double centerX = m_lowX + (px - plot.left()) / plot.width() * (m_highX - m_lowX);
+            m_lowX = centerX - (centerX - m_lowX) * factor;
+            m_highX = centerX + (m_highX - centerX) * factor;
+            xAuto = false;
+        }
         update();
         event->accept();
     }
@@ -317,7 +302,8 @@ protected:
         m_highX -= delta.x() * scaleX;
         m_lowY += delta.y() * scaleY;
         m_highY += delta.y() * scaleY;
-        m_autoRange = false;
+        xAuto = false;
+        yAuto = false;
         update();
         event->accept();
     }
@@ -336,7 +322,8 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override
     {
         if (event->button() == Qt::LeftButton && plotRect().contains(event->position())) {
-            m_autoRange = true;
+            xAuto = true;
+            yAuto = true;
             m_xSmoother.setCurrent(m_lowX, m_highX);
             m_ySmoother.setCurrent(m_lowY, m_highY);
             update();
@@ -356,10 +343,6 @@ private:
                     area.width() - 44 - 8, area.height() - 36 - 26);
         if (plot.width() < 30 || plot.height() < 30)
             return {};
-        if (equalAspect) {
-            const double side = std::min(plot.width(), plot.height());
-            plot = QRectF(plot.center().x() - side / 2, plot.center().y() - side / 2, side, side);
-        }
         return plot;
     }
 
@@ -392,7 +375,12 @@ private:
         font.setPixelSize(9);
         painter.setFont(font);
         const QFontMetricsF metrics(font);
-        const QString text = tr("手动范围 · 双击恢复自动");
+        QString manual;
+        if (!xAuto)
+            manual += QStringLiteral("X");
+        if (!yAuto)
+            manual += QStringLiteral("Y");
+        const QString text = tr("%1 手动 · 双击恢复自动").arg(manual);
         const QRectF box(plot.left() + 6, plot.top() + 6,
                          metrics.horizontalAdvance(text) + 12, metrics.height() + 6);
         painter.setPen(Qt::NoPen);
@@ -436,7 +424,6 @@ private:
     }
 
     ChannelStore *m_store;
-    bool m_autoRange = true;
     double m_lowX = 0.0;
     double m_highX = 1.0;
     double m_lowY = 0.0;
@@ -490,8 +477,10 @@ void XYTile::openSettings()
     points->setValue(m_view->sampleCount);
     points->setSuffix(tr(" 点"));
 
-    auto *equal = new QCheckBox(tr("等比例（X / Y 量程不同时不要勾，会留白）"), &dialog);
-    equal->setChecked(m_view->equalAspect);
+    auto *hint = new QLabel(tr("滚轮在图上缩放 X；在左侧纵轴刻度区或按住 Alt/Ctrl 缩放 Y。\n"
+                               "左键拖动平移，双击恢复自动范围。"), &dialog);
+    hint->setProperty("role", "hint");
+    hint->setWordWrap(true);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -501,7 +490,7 @@ void XYTile::openSettings()
     form->addRow(tr("X 通道"), xBox);
     form->addRow(tr("Y 通道"), yBox);
     form->addRow(tr("轨迹点数"), points);
-    form->addRow(QString(), equal);
+    form->addRow(hint);
     form->addRow(buttons);
 
     if (dialog.exec() != QDialog::Accepted)
@@ -510,29 +499,14 @@ void XYTile::openSettings()
     m_view->xChannel = xBox->currentData().toInt();
     m_view->yChannel = yBox->currentData().toInt();
     m_view->sampleCount = points->value();
-    m_view->equalAspect = equal->isChecked();
     m_view->resetAutoRange();
-}
-
-void XYTile::fillContextMenu(QMenu *menu)
-{
-    QAction *equal = menu->addAction(tr("等比例"));
-    equal->setCheckable(true);
-    equal->setChecked(m_view->equalAspect);
-    equal->setToolTip(tr("X / Y 量程不同时关掉；量程相同（比如正弦 / 余弦）时勾上圆才是圆"));
-    connect(equal, &QAction::toggled, this, [this](bool on) {
-        m_view->equalAspect = on;
-        m_view->resetAutoRange();
-    });
 }
 
 QJsonObject XYTile::saveSettings() const
 {
     return {{"x", m_view->xChannel},
             {"y", m_view->yChannel},
-            {"points", m_view->sampleCount},
-            {"equal", m_view->equalAspect},
-            {"scaleMode", m_view->equalAspect ? QStringLiteral("equal") : QStringLiteral("separate")}};
+            {"points", m_view->sampleCount}};
 }
 
 void XYTile::loadSettings(const QJsonObject &settings)
@@ -540,14 +514,6 @@ void XYTile::loadSettings(const QJsonObject &settings)
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->sampleCount = qBound(100, settings.value("points").toInt(2000), 20000);
-
-    // 第一版所有 XY 控件默认 equal=true，老布局里多半只是默认值。
-    // 有 scaleMode 的才是用户在新版本里手动选过的，按它；没有的旧布局迁移到独立坐标，
-    // 免得 X/Y 量程差很多时一打开就左右一大片空白
-    if (settings.contains(QStringLiteral("scaleMode")))
-        m_view->equalAspect = settings.value(QStringLiteral("scaleMode")).toString() == QLatin1String("equal");
-    else
-        m_view->equalAspect = false;
 
     m_view->resetAutoRange();
 }
