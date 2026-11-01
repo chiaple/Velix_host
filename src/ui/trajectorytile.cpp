@@ -1,17 +1,20 @@
 #include "ui/trajectorytile.h"
 
 #include <QComboBox>
+#include <QCursor>
 #include <QHBoxLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QGraphicsOpacityEffect>
 #include <QGridLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPropertyAnimation>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
@@ -642,14 +645,14 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
     grid->addWidget(m_view, 0, 0);
 
     // 按钮浮在画布右上角，不占画布高度；右边留 34px 避开控件的关闭按钮
-    auto *bar = new QWidget(content);
-    bar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    auto *barLayout = new QHBoxLayout(bar);
+    m_buttonBar = new QWidget(content);
+    m_buttonBar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto *barLayout = new QHBoxLayout(m_buttonBar);
     barLayout->setContentsMargins(0, 6, 34, 0);
     barLayout->setSpacing(6);
 
-    auto *xyButton = new QPushButton(tr("XY 视角"), bar);
-    auto *timeButton = new QPushButton(tr("时间轴视角"), bar);
+    auto *xyButton = new QPushButton(tr("XY 视角"), m_buttonBar);
+    auto *timeButton = new QPushButton(tr("时间轴视角"), m_buttonBar);
     for (QPushButton *button : {xyButton, timeButton}) {
         button->setFixedHeight(26);
         button->setCursor(Qt::PointingHandCursor);
@@ -659,10 +662,22 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
     timeButton->setToolTip(tr("时间横向、Y 竖向；X 方向变成深度"));
     connect(xyButton, &QPushButton::clicked, this, [this] { m_view->setViewXY(); });
     connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
-    grid->addWidget(bar, 0, 0, Qt::AlignRight | Qt::AlignTop);
+    grid->addWidget(m_buttonBar, 0, 0, Qt::AlignRight | Qt::AlignTop);
+
+    m_buttonOpacity = new QGraphicsOpacityEffect(m_buttonBar);
+    m_buttonOpacity->setOpacity(0.0);
+    m_buttonBar->setGraphicsEffect(m_buttonOpacity);
+    m_buttonBar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+
+    m_buttonFade = new QPropertyAnimation(m_buttonOpacity, "opacity", this);
+    m_buttonFade->setDuration(140);
 
     m_view->setObjectName(QStringLiteral("trajectoryView"));
     setContent(content);
+
+    auto *hoverTimer = new QTimer(this);
+    connect(hoverTimer, &QTimer::timeout, this, &TrajectoryTile::updateButtonVisibility);
+    hoverTimer->start(80);
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] {
@@ -670,6 +685,53 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
             m_view->update();
     });
     timer->start(16);
+}
+
+void TrajectoryTile::updateButtonVisibility()
+{
+    if (!isVisible() || !m_view || !m_buttonBar)
+        return;
+
+    const QPoint local = m_view->mapFromGlobal(QCursor::pos());
+    const bool inside = m_view->rect().contains(local);
+    const int hotspotWidth = qMin(320, m_view->width());
+    const QRect hotspot(m_view->width() - hotspotWidth, 0, hotspotWidth, 76);
+    if (inside && hotspot.contains(local))
+        showViewButtons();
+    else
+        hideViewButtons();
+}
+
+void TrajectoryTile::showViewButtons()
+{
+    if (!m_buttonBar)
+        return;
+    if (m_buttonOpacity->opacity() >= 0.995)
+        return;
+    if (m_buttonFade->state() == QAbstractAnimation::Running
+        && m_buttonFade->endValue().toDouble() >= 0.99)
+        return;
+
+    m_buttonFade->stop();
+    m_buttonBar->setAttribute(Qt::WA_TransparentForMouseEvents, false);
+    m_buttonFade->setStartValue(m_buttonOpacity->opacity());
+    m_buttonFade->setEndValue(1.0);
+    m_buttonFade->start();
+}
+
+void TrajectoryTile::hideViewButtons()
+{
+    if (!m_buttonBar || m_buttonOpacity->opacity() <= 0.005)
+        return;
+    if (m_buttonFade->state() == QAbstractAnimation::Running
+        && m_buttonFade->endValue().toDouble() <= 0.01)
+        return;
+
+    m_buttonFade->stop();
+    m_buttonBar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_buttonFade->setStartValue(m_buttonOpacity->opacity());
+    m_buttonFade->setEndValue(0.0);
+    m_buttonFade->start();
 }
 
 void TrajectoryTile::openSettings()

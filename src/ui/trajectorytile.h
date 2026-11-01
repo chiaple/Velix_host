@@ -4,6 +4,9 @@
 
 class ChannelStore;
 class FrameRateMeter;
+class QGraphicsOpacityEffect;
+class QPropertyAnimation;
+class QWidget;
 class TrajectoryView;
 
 // 3D 轨迹：X / Y 是两个通道的值，Z 是时间（最近 N 帧）。
@@ -29,7 +32,14 @@ protected:
     void openSettings() override;
 
 private:
+    void updateButtonVisibility();
+    void showViewButtons();
+    void hideViewButtons();
+
     ChannelStore *m_store;
     FrameRateMeter *m_rateMeter;
     TrajectoryView *m_view;
+    QWidget *m_buttonBar = nullptr;
+    QGraphicsOpacityEffect *m_buttonOpacity = nullptr;
+    QPropertyAnimation *m_buttonFade = nullptr;
 };
