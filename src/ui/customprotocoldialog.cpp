@@ -1,108 +1,822 @@
 #include "ui/customprotocoldialog.h"
 
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
-#include <QJsonDocument>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QSet>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 #include "comm/customprotocolstore.h"
 
 namespace {
 
-// 第一次打开、还没有任何协议时给一个能直接改的例子
-const char kExample[] = R"([
-  {
-    "version": 1,
-    "name": "示例协议",
-    "header": "AA 55",
-    "length": { "mode": "fixed", "frame": 4 },
-    "fields": [
-      { "name": "电压", "unit": "V", "type": "u16", "offset": 2, "endian": "little", "scale": 0.001 }
-    ],
-    "checksum": { "type": "none" }
-  }
-]
-)";
+QComboBox *makeTypeCombo(QWidget *parent)
+{
+    auto *combo = new QComboBox(parent);
+    const QList<QPair<QString, QString>> types{
+        {QStringLiteral("u8"), QStringLiteral("u8")},     {QStringLiteral("i8"), QStringLiteral("i8")},
+        {QStringLiteral("u16"), QStringLiteral("u16")},   {QStringLiteral("i16"), QStringLiteral("i16")},
+        {QStringLiteral("u32"), QStringLiteral("u32")},   {QStringLiteral("i32"), QStringLiteral("i32")},
+        {QStringLiteral("f32"), QStringLiteral("f32")},   {QStringLiteral("f64"), QStringLiteral("f64")},
+    };
+    for (const auto &type : types)
+        combo->addItem(type.first, type.second);
+    return combo;
+}
+
+QComboBox *makeEndianCombo(QWidget *parent)
+{
+    auto *combo = new QComboBox(parent);
+    combo->addItem(QStringLiteral("小端 (little)"), QStringLiteral("little"));
+    combo->addItem(QStringLiteral("大端 (big)"), QStringLiteral("big"));
+    return combo;
+}
+
+QComboBox *makeSizeCombo(QWidget *parent)
+{
+    auto *combo = new QComboBox(parent);
+    combo->addItem(QStringLiteral("1 字节"), 1);
+    combo->addItem(QStringLiteral("2 字节"), 2);
+    combo->addItem(QStringLiteral("4 字节"), 4);
+    return combo;
+}
+
+QString checksumKey(CustomChecksum::Type type)
+{
+    switch (type) {
+    case CustomChecksum::Type::None:
+        return QStringLiteral("none");
+    case CustomChecksum::Type::Sum8:
+        return QStringLiteral("sum8");
+    case CustomChecksum::Type::Xor8:
+        return QStringLiteral("xor8");
+    case CustomChecksum::Type::Crc8:
+        return QStringLiteral("crc8");
+    case CustomChecksum::Type::Crc16Modbus:
+        return QStringLiteral("crc16-modbus");
+    case CustomChecksum::Type::Crc16Ccitt:
+        return QStringLiteral("crc16-ccitt");
+    case CustomChecksum::Type::Crc32:
+        return QStringLiteral("crc32");
+    }
+    return QStringLiteral("none");
+}
+
+QComboBox *makeChecksumCombo(QWidget *parent)
+{
+    auto *combo = new QComboBox(parent);
+    combo->addItem(QStringLiteral("不校验"), QStringLiteral("none"));
+    combo->addItem(QStringLiteral("和 (sum8)"), QStringLiteral("sum8"));
+    combo->addItem(QStringLiteral("异或 (xor8)"), QStringLiteral("xor8"));
+    combo->addItem(QStringLiteral("CRC8"), QStringLiteral("crc8"));
+    combo->addItem(QStringLiteral("CRC16 (Modbus)"), QStringLiteral("crc16-modbus"));
+    combo->addItem(QStringLiteral("CRC16 (CCITT)"), QStringLiteral("crc16-ccitt"));
+    combo->addItem(QStringLiteral("CRC32"), QStringLiteral("crc32"));
+    return combo;
+}
+
+void setComboData(QComboBox *combo, const QVariant &data)
+{
+    const int index = combo->findData(data);
+    if (index >= 0)
+        combo->setCurrentIndex(index);
+}
+
+// 把 "AA 55" / "0xAA, 0x55" 这种粘贴文本转成字节；格式不对返回 false
+bool parseHexBytes(const QString &text, QByteArray *out, QString *error)
+{
+    QString cleaned = text.trimmed();
+    cleaned.replace(QStringLiteral("0x"), QString(), Qt::CaseInsensitive);
+    QString digits;
+    digits.reserve(cleaned.size());
+    for (const QChar c : cleaned) {
+        if (c.isSpace() || c == QLatin1Char(',') || c == QLatin1Char('_') || c == QLatin1Char('-'))
+            continue;
+        const bool hex = c.isDigit() || (c >= QLatin1Char('a') && c <= QLatin1Char('f'))
+                         || (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
+        if (!hex) {
+            if (error)
+                *error = QStringLiteral("十六进制里出现了不认识的字符「%1」").arg(c);
+            return false;
+        }
+        digits.append(c);
+    }
+    if (digits.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("先粘一些十六进制字节");
+        return false;
+    }
+    if (digits.size() % 2 != 0) {
+        if (error)
+            *error = QStringLiteral("十六进制要写成完整字节，比如 AA 55");
+        return false;
+    }
+    *out = QByteArray::fromHex(digits.toLatin1());
+    if (out->size() * 2 != digits.size()) {
+        if (error)
+            *error = QStringLiteral("十六进制解析失败");
+        return false;
+    }
+    return true;
+}
 
 } // namespace
 
 CustomProtocolDialog::CustomProtocolDialog(const QJsonArray &protocols, QWidget *parent)
     : QDialog(parent)
-    , m_editor(new QPlainTextEdit(this))
-    , m_error(new QLabel(this))
-    , m_protocols(protocols)
 {
     setWindowTitle(tr("自定义协议"));
+    buildUi();
+    loadDefinitions(protocols);
+    if (m_definitions.isEmpty())
+        m_definitions.append(defaultDefinition());
+    refreshList(0);
+    resize(1100, 780);
+}
 
-    auto *hint = new QLabel(tr("用 JSON 数组描述一个或多个协议；保存前会检查格式。\n"
-                               "格式说明见 docs/custom-protocol.md；协议暂时存在本机设置里，"
-                               "跟 .velix 一起导出的功能下一步做。"),
+void CustomProtocolDialog::buildUi()
+{
+    auto *hint = new QLabel(tr("左边选一个协议，右边填帧格式；「解析测试」里可以粘设备实际发的字节验证。\n"
+                               "帧头 / 帧尾写十六进制；字段偏移可以是负数（从帧尾倒数）。"),
                             this);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
 
-    m_editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_editor->setTabStopDistance(32);
-    if (protocols.isEmpty())
-        m_editor->setPlainText(QString::fromUtf8(kExample));
-    else
-        m_editor->setPlainText(QString::fromUtf8(QJsonDocument(protocols).toJson(QJsonDocument::Indented)));
+    // 左边：协议列表 + 新建 / 复制 / 删除
+    m_list = new QListWidget(this);
+    m_list->setMinimumWidth(180);
+    m_list->setMaximumWidth(240);
+    auto *add = new QPushButton(tr("＋ 新建"), this);
+    auto *duplicate = new QPushButton(tr("复制"), this);
+    auto *remove = new QPushButton(tr("删除"), this);
+    auto *listButtons = new QHBoxLayout;
+    listButtons->addWidget(add);
+    listButtons->addWidget(duplicate);
+    listButtons->addWidget(remove);
+    auto *left = new QWidget(this);
+    auto *leftLayout = new QVBoxLayout(left);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    leftLayout->addWidget(new QLabel(tr("协议"), left));
+    leftLayout->addWidget(m_list, 1);
+    leftLayout->addLayout(listButtons);
 
+    // 右边：帧格式 + 解析测试
+    auto *tabs = new QTabWidget(this);
+    m_formPage = new QWidget;
+    auto *formLayout = new QVBoxLayout(m_formPage);
+    formLayout->setContentsMargins(8, 8, 8, 8);
+    formLayout->setSpacing(8);
+
+    // 基本信息
+    auto *basic = new QGroupBox(tr("基本信息"), m_formPage);
+    auto *basicForm = new QFormLayout(basic);
+    m_name = new QLineEdit(basic);
+    m_header = new QLineEdit(basic);
+    m_header->setPlaceholderText(tr("比如 AA 55；没有帧头就留空"));
+    m_tail = new QLineEdit(basic);
+    m_tail->setPlaceholderText(tr("比如 0D 0A；没有帧尾就留空"));
+    basicForm->addRow(tr("协议名"), m_name);
+    basicForm->addRow(tr("帧头"), m_header);
+    basicForm->addRow(tr("帧尾"), m_tail);
+    formLayout->addWidget(basic);
+
+    // 帧长
+    auto *lengthGroup = new QGroupBox(tr("帧长"), m_formPage);
+    auto *lengthLayout = new QVBoxLayout(lengthGroup);
+    m_lengthMode = new QComboBox(lengthGroup);
+    m_lengthMode->addItem(tr("固定长度"), int(CustomLength::Mode::Fixed));
+    m_lengthMode->addItem(tr("长度写在帧里"), int(CustomLength::Mode::Field));
+    auto *modeRow = new QHBoxLayout;
+    modeRow->addWidget(new QLabel(tr("怎么算"), lengthGroup));
+    modeRow->addWidget(m_lengthMode);
+    modeRow->addStretch();
+    lengthLayout->addLayout(modeRow);
+
+    // 用两个页面 show / hide，而不是 QStackedWidget：堆叠控件会按"最高的那页"留高度，
+    // 固定长度模式下半页会空一大块
+    m_fixedLengthPage = new QWidget(lengthGroup);
+    auto *fixedForm = new QFormLayout(m_fixedLengthPage);
+    m_frameLength = new QSpinBox(m_fixedLengthPage);
+    m_frameLength->setRange(1, CustomProtocolDefinition::kMaxFrameLength);
+    fixedForm->addRow(tr("整帧字节数"), m_frameLength);
+
+    m_fieldLengthPage = new QWidget(lengthGroup);
+    auto *fieldForm = new QFormLayout(m_fieldLengthPage);
+    m_lengthOffset = new QSpinBox(m_fieldLengthPage);
+    m_lengthOffset->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
+    m_lengthSize = makeSizeCombo(m_fieldLengthPage);
+    m_lengthEndian = makeEndianCombo(m_fieldLengthPage);
+    m_includesHeader = new QCheckBox(tr("这个值就是整帧长度"), m_fieldLengthPage);
+    m_includesHeader->setChecked(true);
+    m_payloadStart = new QSpinBox(m_fieldLengthPage);
+    m_payloadStart->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
+    m_trailerLength = new QSpinBox(m_fieldLengthPage);
+    m_trailerLength->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
+    fieldForm->addRow(tr("长度字段偏移"), m_lengthOffset);
+    fieldForm->addRow(tr("长度字段大小"), m_lengthSize);
+    fieldForm->addRow(tr("长度字段字节序"), m_lengthEndian);
+    fieldForm->addRow(QString(), m_includesHeader);
+    fieldForm->addRow(tr("payload 开始位置"), m_payloadStart);
+    fieldForm->addRow(tr("payload 后面字节数"), m_trailerLength);
+    lengthLayout->addWidget(m_fixedLengthPage);
+    lengthLayout->addWidget(m_fieldLengthPage);
+    formLayout->addWidget(lengthGroup);
+
+    // 字段
+    auto *fieldsGroup = new QGroupBox(tr("字段"), m_formPage);
+    auto *fieldsLayout = new QVBoxLayout(fieldsGroup);
+    m_fields = new QTableWidget(fieldsGroup);
+    m_fields->setColumnCount(7);
+    m_fields->setHorizontalHeaderLabels({tr("名字"), tr("单位"), tr("类型"), tr("字节序"), tr("偏移"),
+                                         tr("缩放"), tr("偏移量")});
+    m_fields->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    // 下拉框放在单元格里时 ResizeToContents 量不准，会把「类型」「字节序」挤成「u1」「小端 (lit」
+    const int widths[] = {55, 90, 120, 65, 75, 65};
+    for (int column = 1; column < 7; ++column) {
+        m_fields->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+        m_fields->setColumnWidth(column, widths[column - 1]);
+    }
+    m_fields->verticalHeader()->hide();
+    m_fields->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_fields->setMinimumHeight(140);
+    auto *addField = new QPushButton(tr("＋ 字段"), fieldsGroup);
+    m_removeField = new QPushButton(tr("－ 删除选中字段"), fieldsGroup);
+    auto *fieldButtons = new QHBoxLayout;
+    fieldButtons->addWidget(addField);
+    fieldButtons->addWidget(m_removeField);
+    fieldButtons->addStretch();
+    fieldsLayout->addWidget(m_fields);
+    fieldsLayout->addLayout(fieldButtons);
+    formLayout->addWidget(fieldsGroup);
+
+    // 校验
+    auto *checksumGroup = new QGroupBox(tr("校验"), m_formPage);
+    auto *checksumLayout = new QVBoxLayout(checksumGroup);
+    m_checksumType = makeChecksumCombo(checksumGroup);
+    auto *checksumTypeRow = new QHBoxLayout;
+    checksumTypeRow->addWidget(new QLabel(tr("类型"), checksumGroup));
+    checksumTypeRow->addWidget(m_checksumType);
+    checksumTypeRow->addStretch();
+    checksumLayout->addLayout(checksumTypeRow);
+
+    m_checksumDetails = new QWidget(checksumGroup);
+    auto *checksumForm = new QFormLayout(m_checksumDetails);
+    m_checksumOffset = new QSpinBox(m_checksumDetails);
+    m_checksumOffset->setRange(-CustomProtocolDefinition::kMaxFrameLength,
+                               CustomProtocolDefinition::kMaxFrameLength);
+    m_checksumFrom = new QSpinBox(m_checksumDetails);
+    m_checksumFrom->setRange(-CustomProtocolDefinition::kMaxFrameLength,
+                             CustomProtocolDefinition::kMaxFrameLength);
+    m_checksumTo = new QSpinBox(m_checksumDetails);
+    m_checksumTo->setRange(-CustomProtocolDefinition::kMaxFrameLength,
+                           CustomProtocolDefinition::kMaxFrameLength);
+    m_checksumEndian = makeEndianCombo(m_checksumDetails);
+    m_checksumComplement = new QCheckBox(tr("算完按位取反"), m_checksumDetails);
+    checksumForm->addRow(tr("校验值位置"), m_checksumOffset);
+    checksumForm->addRow(tr("参与计算从"), m_checksumFrom);
+    checksumForm->addRow(tr("参与计算到（不含）"), m_checksumTo);
+    checksumForm->addRow(tr("校验值字节序"), m_checksumEndian);
+    checksumForm->addRow(QString(), m_checksumComplement);
+    auto *checksumHint = new QLabel(tr("字节数按类型自动（和 / CRC8 = 1，CRC16 = 2，CRC32 = 4）"), m_checksumDetails);
+    checksumHint->setProperty("role", "hint");
+    checksumForm->addRow(checksumHint);
+    checksumLayout->addWidget(m_checksumDetails);
+    formLayout->addWidget(checksumGroup);
+    formLayout->addStretch();
+
+    auto *formScroll = new QScrollArea(tabs);
+    formScroll->setWidgetResizable(true);
+    formScroll->setWidget(m_formPage);
+    tabs->addTab(formScroll, tr("帧格式"));
+
+    // 解析测试
+    auto *testPage = new QWidget(tabs);
+    auto *testLayout = new QVBoxLayout(testPage);
+    auto *testHint = new QLabel(tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"), testPage);
+    testHint->setProperty("role", "hint");
+    m_testInput = new QPlainTextEdit(testPage);
+    m_testInput->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_testInput->setPlaceholderText(tr("AA 55 39 30 FE 0C 00 00"));
+    m_testInput->setMaximumHeight(140);
+    m_testOutput = new QPlainTextEdit(testPage);
+    m_testOutput->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_testOutput->setReadOnly(true);
+    auto *test = new QPushButton(tr("解析"), testPage);
+    auto *testButtonRow = new QHBoxLayout;
+    testButtonRow->addStretch();
+    testButtonRow->addWidget(test);
+    testLayout->addWidget(testHint);
+    testLayout->addWidget(m_testInput);
+    testLayout->addLayout(testButtonRow);
+    testLayout->addWidget(m_testOutput, 1);
+    tabs->addTab(testPage, tr("解析测试"));
+
+    auto *top = new QHBoxLayout;
+    top->addWidget(left);
+    top->addWidget(tabs, 1);
+
+    m_error = new QLabel(this);
     m_error->setProperty("role", "hint");
     m_error->setProperty("error", true);
     m_error->setWordWrap(true);
     m_error->hide();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    m_saveButton = buttons->button(QDialogButtonBox::Save);
+    m_saveButton->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    connect(buttons, &QDialogButtonBox::accepted, this, &CustomProtocolDialog::save);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(hint);
-    layout->addWidget(m_editor, 1);
+    layout->addLayout(top, 1);
     layout->addWidget(m_error);
     layout->addWidget(buttons);
-    resize(760, 560);
+
+    connect(add, &QPushButton::clicked, this, &CustomProtocolDialog::addProtocol);
+    connect(duplicate, &QPushButton::clicked, this, &CustomProtocolDialog::duplicateProtocol);
+    connect(remove, &QPushButton::clicked, this, &CustomProtocolDialog::deleteProtocol);
+    connect(m_list, &QListWidget::currentRowChanged, this, &CustomProtocolDialog::currentChanged);
+    connect(m_lengthMode, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateLengthRows);
+    connect(m_includesHeader, &QCheckBox::toggled, this, &CustomProtocolDialog::updateLengthRows);
+    connect(m_checksumType, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateChecksumRows);
+    connect(addField, &QPushButton::clicked, this, [this] {
+        CustomField field;
+        field.name = QStringLiteral("CH%1").arg(m_fields->rowCount());
+        field.offset = 0;
+        field.scale = 1.0;
+        field.bias = 0.0;
+        addFieldRow(field);
+    });
+    connect(m_removeField, &QPushButton::clicked, this, &CustomProtocolDialog::removeFieldRow);
+    connect(test, &QPushButton::clicked, this, &CustomProtocolDialog::parseTest);
+    connect(buttons, &QDialogButtonBox::accepted, this, &CustomProtocolDialog::save);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    updateLengthRows();
+    updateChecksumRows();
+}
+
+void CustomProtocolDialog::loadDefinitions(const QJsonArray &protocols)
+{
+    m_definitions.clear();
+    for (const QJsonValue &value : protocols) {
+        if (!value.isObject())
+            continue;
+        QString error;
+        const CustomProtocolDefinition definition = CustomProtocolDefinition::fromJson(value.toObject(), &error);
+        if (error.isEmpty())
+            m_definitions.append(definition);
+    }
+}
+
+CustomProtocolDefinition CustomProtocolDialog::defaultDefinition() const
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("示例协议");
+    definition.header = QByteArray::fromHex("AA55");
+    definition.length.mode = CustomLength::Mode::Fixed;
+    definition.length.frameLength = 4;
+    CustomField field;
+    field.name = QStringLiteral("电压");
+    field.unit = QStringLiteral("V");
+    field.type = CustomFieldType::UInt16;
+    field.offset = 2;
+    field.scale = 0.001;
+    definition.fields.append(field);
+    return definition;
+}
+
+QString CustomProtocolDialog::uniqueName(const QString &base) const
+{
+    QSet<QString> names;
+    for (const CustomProtocolDefinition &definition : m_definitions)
+        names.insert(definition.name);
+
+    QString name = base.trimmed().isEmpty() ? QStringLiteral("新协议") : base.trimmed();
+    if (!names.contains(name))
+        return name;
+    for (int i = 2;; ++i) {
+        const QString candidate = QStringLiteral("%1 %2").arg(name).arg(i);
+        if (!names.contains(candidate))
+            return candidate;
+    }
+}
+
+void CustomProtocolDialog::refreshList(int select)
+{
+    m_loading = true;
+    {
+        const QSignalBlocker blocker(m_list);
+        m_list->clear();
+        for (const CustomProtocolDefinition &definition : m_definitions)
+            m_list->addItem(definition.name);
+        if (select < 0 || select >= m_definitions.size())
+            select = m_definitions.isEmpty() ? -1 : 0;
+        m_current = select;
+        if (select >= 0)
+            m_list->setCurrentRow(select);
+    }
+
+    if (m_current >= 0)
+        loadDefinition(m_current);
+    m_formPage->setEnabled(m_current >= 0);
+    m_error->hide();
+    m_loading = false;
+}
+
+void CustomProtocolDialog::currentChanged(int row)
+{
+    if (m_loading || row < 0 || row == m_current)
+        return;
+
+    QString error;
+    if (!commitCurrent(&error)) {
+        showError(error);
+        const QSignalBlocker blocker(m_list);
+        m_list->setCurrentRow(m_current);
+        return;
+    }
+
+    m_current = row;
+    m_loading = true;
+    loadDefinition(row);
+    m_loading = false;
+    m_error->hide();
+}
+
+bool CustomProtocolDialog::commitCurrent(QString *error)
+{
+    if (m_current < 0 || m_current >= m_definitions.size()) {
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    CustomProtocolDefinition definition;
+    QString formError;
+    if (!formDefinition(&definition, &formError)) {
+        if (error)
+            *error = formError;
+        return false;
+    }
+    m_definitions[m_current] = definition;
+    if (QListWidgetItem *item = m_list->item(m_current))
+        item->setText(definition.name);
+    if (error)
+        error->clear();
+    return true;
+}
+
+void CustomProtocolDialog::loadDefinition(int index)
+{
+    if (index < 0 || index >= m_definitions.size())
+        return;
+
+    const CustomProtocolDefinition &definition = m_definitions.at(index);
+
+    m_name->setText(definition.name);
+    m_header->setText(QString::fromLatin1(definition.header.toHex(' ')).toUpper());
+    m_tail->setText(QString::fromLatin1(definition.tail.toHex(' ')).toUpper());
+
+    const bool fieldLength = definition.length.mode == CustomLength::Mode::Field;
+    m_lengthMode->setCurrentIndex(fieldLength ? 1 : 0);
+    m_frameLength->setValue(qMax(1, definition.length.frameLength));
+    m_lengthOffset->setValue(definition.length.offset);
+    setComboData(m_lengthSize, definition.length.size);
+    setComboData(m_lengthEndian, definition.length.endian == CustomEndianness::Big ? QStringLiteral("big")
+                                                                                     : QStringLiteral("little"));
+    m_includesHeader->setChecked(definition.length.includesHeader);
+    m_payloadStart->setValue(definition.length.payloadStart);
+    m_trailerLength->setValue(definition.length.trailerLength);
+
+    m_fields->setRowCount(0);
+    m_removeField->setEnabled(false);
+    for (const CustomField &field : definition.fields)
+        addFieldRow(field);
+
+    setComboData(m_checksumType, checksumKey(definition.checksum.type));
+    m_checksumOffset->setValue(definition.checksum.offset);
+    m_checksumFrom->setValue(definition.checksum.from);
+    m_checksumTo->setValue(definition.checksum.to);
+    setComboData(m_checksumEndian, definition.checksum.endian == CustomEndianness::Big ? QStringLiteral("big")
+                                                                                       : QStringLiteral("little"));
+    m_checksumComplement->setChecked(definition.checksum.complement);
+
+    updateLengthRows();
+    updateChecksumRows();
+    m_error->hide();
+}
+
+void CustomProtocolDialog::updateLengthRows()
+{
+    const bool fieldLength = m_lengthMode->currentIndex() == 1;
+    m_fixedLengthPage->setVisible(!fieldLength);
+    m_fieldLengthPage->setVisible(fieldLength);
+    const bool payload = fieldLength && !m_includesHeader->isChecked();
+    m_payloadStart->setEnabled(payload);
+    m_trailerLength->setEnabled(payload);
+}
+
+void CustomProtocolDialog::updateChecksumRows()
+{
+    const bool checked = m_checksumType->currentData().toString() != QLatin1String("none");
+    m_checksumDetails->setEnabled(checked);
+}
+
+void CustomProtocolDialog::addFieldRow(const CustomField &field)
+{
+    const int row = m_fields->rowCount();
+    m_fields->insertRow(row);
+    m_fields->setItem(row, 0, new QTableWidgetItem(field.name));
+    m_fields->setItem(row, 1, new QTableWidgetItem(field.unit));
+
+    auto *type = makeTypeCombo(m_fields);
+    setComboData(type, [] (CustomFieldType value) {
+        switch (value) {
+        case CustomFieldType::UInt8: return QStringLiteral("u8");
+        case CustomFieldType::Int8: return QStringLiteral("i8");
+        case CustomFieldType::UInt16: return QStringLiteral("u16");
+        case CustomFieldType::Int16: return QStringLiteral("i16");
+        case CustomFieldType::UInt32: return QStringLiteral("u32");
+        case CustomFieldType::Int32: return QStringLiteral("i32");
+        case CustomFieldType::Float32: return QStringLiteral("f32");
+        case CustomFieldType::Float64: return QStringLiteral("f64");
+        }
+        return QStringLiteral("u16");
+    }(field.type));
+    m_fields->setCellWidget(row, 2, type);
+
+    auto *endian = makeEndianCombo(m_fields);
+    setComboData(endian, field.endian == CustomEndianness::Big ? QStringLiteral("big") : QStringLiteral("little"));
+    m_fields->setCellWidget(row, 3, endian);
+
+    m_fields->setItem(row, 4, new QTableWidgetItem(QString::number(field.offset)));
+    m_fields->setItem(row, 5, new QTableWidgetItem(QString::number(field.scale, 'g', 10)));
+    m_fields->setItem(row, 6, new QTableWidgetItem(QString::number(field.bias, 'g', 10)));
+    m_fields->setRowHeight(row, 32);
+    m_removeField->setEnabled(true);
+}
+
+void CustomProtocolDialog::removeFieldRow()
+{
+    if (m_fields->rowCount() == 0)
+        return;
+    int row = m_fields->currentRow();
+    if (row < 0)
+        row = m_fields->rowCount() - 1;
+    m_fields->removeRow(row);
+    m_removeField->setEnabled(m_fields->rowCount() > 0);
+}
+
+void CustomProtocolDialog::addProtocol()
+{
+    QString error;
+    if (!commitCurrent(&error)) {
+        showError(error);
+        return;
+    }
+    CustomProtocolDefinition definition = defaultDefinition();
+    definition.name = uniqueName(tr("新协议"));
+    m_definitions.append(definition);
+    refreshList(m_definitions.size() - 1);
+    m_name->setFocus();
+    m_name->selectAll();
+}
+
+void CustomProtocolDialog::duplicateProtocol()
+{
+    if (m_current < 0)
+        return;
+    QString error;
+    if (!commitCurrent(&error)) {
+        showError(error);
+        return;
+    }
+    CustomProtocolDefinition definition = m_definitions.at(m_current);
+    definition.name = uniqueName(definition.name + tr(" 副本"));
+    m_definitions.append(definition);
+    refreshList(m_definitions.size() - 1);
+}
+
+void CustomProtocolDialog::deleteProtocol()
+{
+    if (m_current < 0)
+        return;
+    if (QMessageBox::question(this, tr("删除协议"),
+                              tr("删除「%1」？").arg(m_definitions.at(m_current).name))
+        != QMessageBox::Yes) {
+        return;
+    }
+    m_definitions.removeAt(m_current);
+    refreshList(qMin(m_current, m_definitions.size() - 1));
+}
+
+bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, QString *error) const
+{
+    QJsonObject json;
+    json[QStringLiteral("version")] = 1;
+    json[QStringLiteral("name")] = m_name->text().trimmed();
+    json[QStringLiteral("header")] = m_header->text();
+    json[QStringLiteral("tail")] = m_tail->text();
+
+    QJsonObject length;
+    if (m_lengthMode->currentIndex() == 1) {
+        length[QStringLiteral("mode")] = QStringLiteral("field");
+        length[QStringLiteral("offset")] = m_lengthOffset->value();
+        length[QStringLiteral("size")] = m_lengthSize->currentData().toInt();
+        length[QStringLiteral("endian")] = m_lengthEndian->currentData().toString();
+        length[QStringLiteral("includesHeader")] = m_includesHeader->isChecked();
+        length[QStringLiteral("payloadStart")] = m_payloadStart->value();
+        length[QStringLiteral("trailerLength")] = m_trailerLength->value();
+    } else {
+        length[QStringLiteral("mode")] = QStringLiteral("fixed");
+        length[QStringLiteral("frame")] = m_frameLength->value();
+    }
+    json[QStringLiteral("length")] = length;
+
+    QJsonArray fields;
+    for (int row = 0; row < m_fields->rowCount(); ++row) {
+        const auto *typeCombo = qobject_cast<QComboBox *>(m_fields->cellWidget(row, 2));
+        const auto *endianCombo = qobject_cast<QComboBox *>(m_fields->cellWidget(row, 3));
+        const QString offsetText = m_fields->item(row, 4) ? m_fields->item(row, 4)->text().trimmed() : QString();
+        const QString scaleText = m_fields->item(row, 5) ? m_fields->item(row, 5)->text().trimmed() : QString();
+        const QString biasText = m_fields->item(row, 6) ? m_fields->item(row, 6)->text().trimmed() : QString();
+
+        bool offsetOk = true;
+        const int offset = offsetText.isEmpty() ? 0 : offsetText.toInt(&offsetOk);
+        if (!offsetOk) {
+            if (error)
+                *error = tr("第 %1 个字段的偏移不是整数").arg(row + 1);
+            return false;
+        }
+        bool scaleOk = true;
+        const double scale = scaleText.isEmpty() ? 1.0 : scaleText.toDouble(&scaleOk);
+        if (!scaleOk) {
+            if (error)
+                *error = tr("第 %1 个字段的缩放不是数字").arg(row + 1);
+            return false;
+        }
+        bool biasOk = true;
+        const double bias = biasText.isEmpty() ? 0.0 : biasText.toDouble(&biasOk);
+        if (!biasOk) {
+            if (error)
+                *error = tr("第 %1 个字段的偏移量不是数字").arg(row + 1);
+            return false;
+        }
+
+        QJsonObject field;
+        field[QStringLiteral("name")] = m_fields->item(row, 0) ? m_fields->item(row, 0)->text().trimmed() : QString();
+        field[QStringLiteral("unit")] = m_fields->item(row, 1) ? m_fields->item(row, 1)->text().trimmed() : QString();
+        field[QStringLiteral("type")] = typeCombo ? typeCombo->currentData().toString() : QStringLiteral("u16");
+        field[QStringLiteral("endian")] = endianCombo ? endianCombo->currentData().toString() : QStringLiteral("little");
+        field[QStringLiteral("offset")] = offset;
+        field[QStringLiteral("scale")] = scale;
+        field[QStringLiteral("bias")] = bias;
+        fields.append(field);
+    }
+    json[QStringLiteral("fields")] = fields;
+
+    QJsonObject checksum;
+    const QString checksumType = m_checksumType->currentData().toString();
+    checksum[QStringLiteral("type")] = checksumType;
+    if (checksumType != QLatin1String("none")) {
+        checksum[QStringLiteral("offset")] = m_checksumOffset->value();
+        checksum[QStringLiteral("from")] = m_checksumFrom->value();
+        checksum[QStringLiteral("to")] = m_checksumTo->value();
+        checksum[QStringLiteral("endian")] = m_checksumEndian->currentData().toString();
+        checksum[QStringLiteral("complement")] = m_checksumComplement->isChecked();
+    }
+    json[QStringLiteral("checksum")] = checksum;
+
+    QString parseError;
+    const CustomProtocolDefinition parsed = CustomProtocolDefinition::fromJson(json, &parseError);
+    if (!parseError.isEmpty()) {
+        if (error)
+            *error = parseError;
+        return false;
+    }
+    *definition = parsed;
+    if (error)
+        error->clear();
+    return true;
+}
+
+void CustomProtocolDialog::parseTest()
+{
+    CustomProtocolDefinition definition;
+    QString error;
+    if (!formDefinition(&definition, &error)) {
+        showError(error);
+        m_testOutput->setPlainText(tr("表单里有错，先改好再测试：\n%1").arg(error));
+        return;
+    }
+
+    QByteArray data;
+    if (!parseHexBytes(m_testInput->toPlainText(), &data, &error)) {
+        m_testOutput->setPlainText(error);
+        showError(error);
+        return;
+    }
+    if (data.size() > CustomProtocolDefinition::kMaxFrameLength) {
+        m_testOutput->setPlainText(tr("数据太长了"));
+        return;
+    }
+
+    CustomProtocolParser parser(definition);
+    const QByteArrayView view(data.constData(), data.size());
+    const QList<ChannelMeta> channels = definition.channels();
+    QStringList lines;
+    qsizetype offset = 0;
+    int frameNumber = 0;
+    int discarded = 0;
+    qsizetype unknown = 0;
+
+    while (offset < data.size()) {
+        const QByteArrayView rest(data.constData() + offset, data.size() - offset);
+        const Match match = parser.probe(rest);
+        if (match.status == Match::NoMatch) {
+            ++offset;
+            ++unknown;
+            continue;
+        }
+        if (match.status == Match::NeedMore)
+            break;
+
+        const Message message = parser.take(rest, match.length);
+        if (message.kind == Message::Kind::Frame) {
+            ++frameNumber;
+            QStringList values;
+            for (int i = 0; i < message.values.size() && i < channels.size(); ++i) {
+                QString value = QString::number(message.values.at(i), 'g', 8);
+                if (!channels.at(i).unit.isEmpty())
+                    value += QLatin1Char(' ') + channels.at(i).unit;
+                values << QStringLiteral("%1 = %2").arg(channels.at(i).name, value);
+            }
+            lines << tr("第 %1 帧（%2 字节）：%3").arg(frameNumber).arg(match.length).arg(values.join(QStringLiteral(", ")));
+        } else {
+            ++discarded;
+            lines << tr("丢弃第 %1 段（%2 字节）：校验不对").arg(discarded).arg(match.length);
+        }
+        offset += match.length;
+    }
+
+    if (unknown > 0)
+        lines << tr("跳过 %1 个认不出的字节").arg(unknown);
+    if (offset < data.size())
+        lines << tr("剩下 %1 字节：帧还没收全").arg(data.size() - offset);
+    if (lines.isEmpty())
+        lines << tr("没有解析出帧");
+    m_testOutput->setPlainText(lines.join(QLatin1Char('\n')));
+    m_error->hide();
 }
 
 void CustomProtocolDialog::save()
 {
-    QJsonParseError parseError;
-    const QJsonDocument document = QJsonDocument::fromJson(m_editor->toPlainText().toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        showError(tr("JSON 有错：%1（第 %2 个字符）")
-                      .arg(parseError.errorString())
-                      .arg(parseError.offset));
-        return;
-    }
-    if (!document.isArray()) {
-        showError(tr("最外层要是一个 JSON 数组：[ { ... }, { ... } ]"));
-        return;
-    }
-
-    // 用真正的存储类检查一遍：名字不能重复、字段/校验不能越界……
-    CustomProtocolStore store;
     QString error;
-    if (!store.fromJson(document.array(), &error)) {
+    if (!commitCurrent(&error)) {
         showError(error);
         return;
     }
 
-    // 存规范化的版本（名字去掉首尾空格、字段补全默认值），下次打开格式一致
-    m_protocols = store.toJson();
-    m_error->hide();
+    CustomProtocolStore store;
+    if (!store.setDefinitions(m_definitions, &error)) {
+        showError(error);
+        return;
+    }
+    m_definitions = store.definitions();
     accept();
+}
+
+QJsonArray CustomProtocolDialog::protocols() const
+{
+    QJsonArray array;
+    for (const CustomProtocolDefinition &definition : m_definitions)
+        array.append(definition.toJson());
+    return array;
 }
 
 void CustomProtocolDialog::showError(const QString &message)
 {
     m_error->setText(message);
     m_error->show();
-    m_editor->setFocus();
 }

@@ -1230,7 +1230,7 @@ void MainWindow::applyCustomChannels()
     }
 }
 
-// 设置 → 自定义协议…：先是一个 JSON 编辑框，保存前检查格式；改完刷新协议下拉框
+// 设置 → 自定义协议…：列表 + 表单 + 解析测试；保存前检查格式，改完刷新协议下拉框
 void MainWindow::editCustomProtocols()
 {
     if (!m_customProtocols)
