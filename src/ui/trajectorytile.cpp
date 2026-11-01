@@ -201,8 +201,6 @@ protected:
         QColor box = PlotStyle::grid();
         box.setAlpha(70);
         const QColor axisColor = PlotStyle::axisText();
-        QColor axisSoft = axisColor;
-        axisSoft.setAlpha(150);
         const double ground = -1.0;
 
         QFont font = painter.font();
@@ -266,22 +264,23 @@ protected:
         const QColor yLabelColor = faded(yInfo->color, yAxis);
         const QColor timeLabelColor = faded(PlotStyle::manualText(), timeAxis);
 
-        if (xLow < 0 && xHigh > 0)
-            drawLine({0, -1, -1}, {0, 1, -1}, faded(axisSoft, xAxis), 1.2);
-        if (yLow < 0 && yHigh > 0) {
-            drawLine({-1, 0, -1}, {1, 0, -1}, faded(axisSoft, yAxis), 1.2);
-            drawLine({-1, 0, -1}, {-1, 0, 1}, faded(axisSoft, yAxis), 1.2);
-        }
+        // 三根轴交于同一个原点：X=0、Y=0、时间=0。
+        // 0 在量程里就放在 0 的位置；数据全正/全负时贴到最近的边界
+        const double xOrigin = qBound(-1.0, (0.0 - xLow) / (xHigh - xLow) * 2.0 - 1.0, 1.0);
+        const double yOrigin = qBound(-1.0, (0.0 - yLow) / (yHigh - yLow) * 2.0 - 1.0, 1.0);
+        const bool zeroVisible = xLow <= 0.0 && xHigh >= 0.0 && yLow <= 0.0 && yHigh >= 0.0;
 
-        drawLine({-1, -1, -1}, {1, -1, -1}, xAxisColor, 1.6);
-        drawLine({-1, -1, -1}, {-1, 1, -1}, yAxisColor, 1.6);
-        drawLine({1, -1, -1}, {1, -1, 1}, timeAxisColor, 1.6);
+        drawLine({-1, yOrigin, -1}, {1, yOrigin, -1}, xAxisColor, 1.6);
+        drawLine({xOrigin, -1, -1}, {xOrigin, 1, -1}, yAxisColor, 1.6);
+        drawLine({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor, 1.6);
 
-        drawLabel({1.08, -1, -1}, tr("X"), xLabelColor, QPointF(2, 2));
-        drawLabel({-1, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
-        drawLabel({1.08, -1, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
-        drawLabel({1.02, -1.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
-        drawLabel({-1.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
+        drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
+        drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
+        drawLabel({xOrigin, yOrigin, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
+        drawLabel({1.02, yOrigin - 0.08, -1}, formatValue(xMax), xAxisColor, QPointF(0, 8));
+        drawLabel({xOrigin - 0.08, 1.02, -1}, formatValue(yMax), yAxisColor, QPointF(-30, -4));
+        if (zeroVisible)
+            drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
 
         const double duration = (m_rateMeter && m_rateMeter->rate() > 1.0)
                                     ? double(count - 1) / m_rateMeter->rate()
