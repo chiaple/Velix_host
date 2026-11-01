@@ -2,8 +2,10 @@
 
 #include "ui/model3dshowcase.h"
 
+#include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -27,6 +29,7 @@
 #include <QStandardPaths>
 #include <QPushButton>
 #include <QRadialGradient>
+#include <QSettings>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -364,6 +367,7 @@ public:
     bool showValues = true;
     bool doubleSided = false;  // 默认只画正面；有破面 / 单面片时打开
     bool showEffects = true;   // 尾喷焰 / 航行灯
+    int maxDisplayFaces = 20000;  // 导入模型显示时简化到多少面
 
     bool hasRoll = false;
     bool hasPitch = false;
@@ -376,6 +380,8 @@ public:
     double cameraYaw = 35.0;
     double cameraPitch = 20.0;
     double cameraDistance = 6.5;
+    double homeDistance = 6.5;  // 双击 / 重置视角回到多远
+    bool showcaseMode = false;  // 待机展示：提示里多写“右键更换模型”
 
     void resetSmoothing() { initialized = false; }
 
@@ -383,7 +389,7 @@ public:
     {
         cameraYaw = 35.0;
         cameraPitch = 20.0;
-        cameraDistance = 6.5;
+        cameraDistance = homeDistance;
         update();
     }
 
@@ -409,9 +415,9 @@ public:
             return false;
         ModelMesh::makeYUp(imported, upAxis == QLatin1String("z"));
 
-        // 软件渲染最多画 2 万面；高模先自动简化再显示
+        // 软件渲染面数有限；高模先自动简化再显示
         QString simplifyNote;
-        ModelMesh::simplify(imported, 20000, &simplifyNote);
+        ModelMesh::simplify(imported, maxDisplayFaces, &simplifyNote);
         if (notice)
             *notice = simplifyNote;
 
@@ -997,7 +1003,9 @@ private:
             painter.setPen(hint);
             painter.drawText(QRectF(8, this->height() - 20, this->width() - 16, 16),
                              Qt::AlignRight | Qt::AlignBottom,
-                             tr("拖动旋转 · 滚轮缩放 · 双击复位"));
+                             showcaseMode
+                                 ? tr("拖动旋转 · 滚轮缩放 · 双击复位 · 右键更换模型")
+                                 : tr("拖动旋转 · 滚轮缩放 · 双击复位"));
         }
     }
 
@@ -1302,7 +1310,7 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
 namespace {
 
 // 待机展示：没有通道绑定，模型保持水平，相机自己慢慢绕着转。
-// 用户拖一下鼠标会暂停自动旋转，松手后继续；滚轮缩放、双击复位都还能用。
+// 右键可以换自己的 OBJ / STL、恢复内置、切模型朝上、开关特效；模型路径存在 QSettings 里。
 class IdleModelShowcase : public QWidget
 {
 public:
@@ -1317,7 +1325,12 @@ public:
         m_view->showValues = false;
         m_view->showGrid = true;
         m_view->showAxes = false;
-        m_view->showEffects = true;
+        m_view->showcaseMode = true;
+        m_view->homeDistance = 8.0;
+        m_view->cameraDistance = 8.0;
+        m_view->maxDisplayFaces = 8000;  // 待机展示用低一点的精度，优先流畅
+        m_view->installEventFilter(this);
+        loadSettings();
 
         auto *timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, [this] {
@@ -1333,8 +1346,134 @@ public:
         timer->start(33);
     }
 
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_view && event->type() == QEvent::ContextMenu) {
+            showContextMenu(static_cast<QContextMenuEvent *>(event)->globalPos());
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
 private:
+    void loadSettings()
+    {
+        QSettings settings;
+        m_modelPath = settings.value(QStringLiteral("showcase/model")).toString();
+        m_upAxis = settings.value(QStringLiteral("showcase/upAxis"), QStringLiteral("y")).toString();
+        m_view->showEffects = settings.value(QStringLiteral("showcase/effects"), true).toBool();
+
+        if (m_modelPath.isEmpty())
+            return;
+        QString error;
+        if (!m_view->loadImported(m_modelPath, m_upAxis, &error)) {
+            m_modelPath.clear();
+            m_view->restoreBuiltin();
+            saveSettings();
+        }
+    }
+
+    void saveSettings() const
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("showcase/model"), m_modelPath);
+        settings.setValue(QStringLiteral("showcase/upAxis"), m_upAxis);
+        settings.setValue(QStringLiteral("showcase/effects"), m_view->showEffects);
+    }
+
+    void showContextMenu(const QPoint &globalPos)
+    {
+        QMenu menu(this);
+
+        QAction *choose = menu.addAction(tr("更换模型…"));
+        connect(choose, &QAction::triggered, this, &IdleModelShowcase::chooseModel);
+        QAction *restore = menu.addAction(tr("恢复内置模型"));
+        connect(restore, &QAction::triggered, this, &IdleModelShowcase::restoreModel);
+
+        menu.addSeparator();
+        QMenu *upAxis = menu.addMenu(tr("模型朝上"));
+        QAction *yUp = upAxis->addAction(tr("Y 轴朝上"));
+        yUp->setCheckable(true);
+        yUp->setChecked(m_upAxis == QLatin1String("y"));
+        connect(yUp, &QAction::triggered, this, [this] { setUpAxis(QStringLiteral("y")); });
+        QAction *zUp = upAxis->addAction(tr("Z 轴朝上"));
+        zUp->setCheckable(true);
+        zUp->setChecked(m_upAxis == QLatin1String("z"));
+        connect(zUp, &QAction::triggered, this, [this] { setUpAxis(QStringLiteral("z")); });
+
+        QAction *effects = menu.addAction(tr("显示特效"));
+        effects->setCheckable(true);
+        effects->setChecked(m_view->showEffects);
+        connect(effects, &QAction::toggled, this, [this](bool on) {
+            m_view->showEffects = on;
+            saveSettings();
+            m_view->update();
+        });
+
+        QAction *reset = menu.addAction(tr("重置视角"));
+        connect(reset, &QAction::triggered, this, [this] { m_view->resetCamera(); });
+
+        menu.exec(globalPos);
+    }
+
+    void chooseModel()
+    {
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择待机展示模型"), QDir::homePath(),
+                                                           tr("3D 模型 (*.obj *.stl)"));
+        if (path.isEmpty())
+            return;
+
+        QString error;
+        const QString imported = importModelFile(path, &error);
+        if (imported.isEmpty()) {
+            QMessageBox::warning(this, tr("待机展示模型"), error);
+            return;
+        }
+
+        QString notice;
+        if (!m_view->loadImported(imported, m_upAxis, &error, &notice)) {
+            QMessageBox::warning(this, tr("待机展示模型"), tr("模型读不进来：%1").arg(error));
+            return;
+        }
+        m_modelPath = imported;
+        saveSettings();
+        m_view->resetCamera();
+        if (!notice.isEmpty())
+            QMessageBox::information(this, tr("待机展示模型"), notice);
+    }
+
+    void restoreModel()
+    {
+        m_view->restoreBuiltin();
+        m_modelPath.clear();
+        saveSettings();
+        m_view->resetCamera();
+    }
+
+    void setUpAxis(const QString &axis)
+    {
+        if (m_upAxis == axis)
+            return;
+        m_upAxis = axis;
+        saveSettings();
+        if (m_modelPath.isEmpty())
+            return;
+
+        QString error;
+        if (!m_view->loadImported(m_modelPath, m_upAxis, &error)) {
+            QMessageBox::warning(this, tr("待机展示模型"), tr("模型读不进来：%1").arg(error));
+            m_view->restoreBuiltin();
+            m_modelPath.clear();
+            saveSettings();
+        } else {
+            m_view->resetCamera();
+        }
+    }
+
     Model3DView *m_view;
+    QString m_modelPath;
+    QString m_upAxis = QStringLiteral("y");
 };
 
 } // namespace
