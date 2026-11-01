@@ -1280,7 +1280,6 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
 
     m_view->setObjectName(QStringLiteral("trajectoryView"));
     m_view->setMouseTracking(true);
-    m_view->installEventFilter(this);
     setContent(content);
 
     auto *hoverTimer = new QTimer(this);
@@ -1323,37 +1322,24 @@ QRect TrajectoryTile::titleHotZone() const
     return QRect(titlePosition(titleSize()), titleSize()).adjusted(-6, -6, 6, 6);
 }
 
-void TrajectoryTile::enterEvent(QEnterEvent *event)
-{
-    Tile::enterEvent(event);
-    setTitleSuppressed(!titleHotZone().contains(event->position().toPoint()));
-}
-
-void TrajectoryTile::leaveEvent(QEvent *event)
-{
-    setTitleSuppressed(false);
-    Tile::leaveEvent(event);
-}
-
-bool TrajectoryTile::eventFilter(QObject *watched, QEvent *event)
-{
-    if (watched == m_view && event->type() == QEvent::MouseMove) {
-        const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
-        setTitleSuppressed(!titleHotZone().contains(pos));
-    }
-    return Tile::eventFilter(watched, event);
-}
-
 void TrajectoryTile::updateButtonVisibility()
 {
     if (!isVisible() || !m_view || !m_buttonBar)
         return;
 
-    const QPoint local = m_view->mapFromGlobal(QCursor::pos());
-    const bool inside = m_view->rect().contains(local);
+    const QPoint pos = mapFromGlobal(QCursor::pos());
+    const bool inside = rect().contains(pos);
+    const bool nearTitle = titleHotZone().contains(pos);
+    const QRect viewRect(m_view->mapTo(this, QPoint(0, 0)), m_view->size());
     const int hotspotWidth = qMin(320, m_view->width());
-    const QRect hotspot(m_view->width() - hotspotWidth, 0, hotspotWidth, 76);
-    if (inside && hotspot.contains(local))
+    const QRect buttonHotspot(viewRect.right() - hotspotWidth + 1, viewRect.top(),
+                              hotspotWidth, 76);
+    const bool nearButtons = buttonHotspot.contains(pos);
+    const bool visible = !inside || nearTitle || nearButtons;
+
+    // 标题标签和右上角按钮用同一套显隐规则：一起出现、一起消失
+    setTitleSuppressed(!visible);
+    if (visible)
         showViewButtons();
     else
         hideViewButtons();
