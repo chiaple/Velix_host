@@ -499,15 +499,17 @@ protected:
                     }
                 }
 
-                // A / B 测量游标 + 读数
+                // A / B 测量游标：竖线 + 底部拖拽把手（和波形控件一样）
                 if (m_window && m_window->cursorsShown()) {
                     QColor cursorColor = PlotStyle::measureCursor();
                     cursorColor.setAlphaF(alpha);
+                    const qint64 frames[2] = {m_window->cursorFrame(TimeWindow::CursorA),
+                                              m_window->cursorFrame(TimeWindow::CursorB)};
+                    const QString names[2] = {QStringLiteral("A"), QStringLiteral("B")};
                     for (int i = 0; i < 2; ++i) {
-                        const qint64 frame = m_window->cursorFrame(TimeWindow::Cursor(i));
-                        if (frame < first || frame > last)
+                        if (frames[i] < first || frames[i] > last)
                             continue;
-                        const double fraction = double(frame - first) / double(count - 1);
+                        const double fraction = double(frames[i] - first) / double(count - 1);
                         const double z = -1.0 + fraction * 2.0;
                         QPointF top;
                         QPointF bottom;
@@ -516,44 +518,92 @@ protected:
                             continue;
                         painter.setPen(QPen(cursorColor, 1.4));
                         painter.drawLine(top, bottom);
-                        painter.setPen(cursorColor);
-                        const double labelY = qMax(22.0, top.y() - 16.0);
-                        painter.drawText(QRectF(top.x() - 6, labelY, 20, 14),
-                                         Qt::AlignLeft | Qt::AlignTop, i == 0 ? tr("A") : tr("B"));
+
+                        const QRectF handle(bottom.x() - 9, bottom.y() - metrics.height() - 6,
+                                            18, metrics.height() + 2);
+                        painter.setPen(Qt::NoPen);
+                        painter.setBrush(cursorColor);
+                        painter.drawRoundedRect(handle, 3, 3);
+                        painter.setPen(PlotStyle::background());
+                        painter.drawText(handle, Qt::AlignCenter, names[i]);
                     }
 
-                    const qint64 frameA = m_window->cursorFrame(TimeWindow::CursorA);
-                    const qint64 frameB = m_window->cursorFrame(TimeWindow::CursorB);
-                    const float valueA = m_store->valueAt(yChannel, frameA);
-                    const float valueB = m_store->valueAt(yChannel, frameB);
+                    // 右上角读数表：帧 / A / B / B−A，X 和 Y 两个通道各一行
                     auto valueText = [](float value) {
                         return std::isfinite(value) ? QString::number(value, 'g', 4)
                                                     : QStringLiteral("—");
                     };
-                    const double deltaValue = (std::isfinite(valueA) && std::isfinite(valueB))
-                                                  ? double(valueB) - double(valueA)
-                                                  : std::numeric_limits<double>::quiet_NaN();
-                    const QStringList lines = {
-                        tr("A  %1  %2").arg(frameA).arg(valueText(valueA)),
-                        tr("B  %1  %2").arg(frameB).arg(valueText(valueB)),
-                        tr("Δ  %1  %2").arg(frameB - frameA).arg(
-                            std::isfinite(deltaValue) ? QString::number(deltaValue, 'g', 4)
-                                                      : QStringLiteral("—")),
+                    auto deltaText = [](float a, float b) {
+                        return (std::isfinite(a) && std::isfinite(b))
+                                   ? QString::number(double(b) - double(a), 'g', 4)
+                                   : QStringLiteral("—");
                     };
-                    double boxWidth = 0;
-                    for (const QString &line : lines)
-                        boxWidth = std::max(boxWidth, metrics.horizontalAdvance(line));
-                    const double lineHeight = metrics.height();
-                    const QRectF box(qMax(2.0, width() - boxWidth - 22), 44, boxWidth + 14,
-                                     lineHeight * 3 + 8);
+                    struct Row
+                    {
+                        QColor color;
+                        std::array<QString, 4> cells;
+                    };
+                    std::vector<Row> rows;
+                    rows.push_back({QColor(),
+                                    {QString(), QStringLiteral("A"), QStringLiteral("B"),
+                                     QStringLiteral("B − A")}});
+                    rows.push_back({QColor(),
+                                    {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
+                                     QString::number(frames[1] - frames[0])}});
+                    for (const int channel : {xChannel, yChannel}) {
+                        if (channel < 0 || channel >= m_store->count())
+                            continue;
+                        const float a = m_store->valueAt(channel, frames[0]);
+                        const float b = m_store->valueAt(channel, frames[1]);
+                        rows.push_back({m_store->channel(channel).color,
+                                        {m_store->channel(channel).name, valueText(a), valueText(b),
+                                         deltaText(a, b)}});
+                    }
+
+                    const double swatch = metrics.height() * 0.6;
+                    double widths[4] = {0, 0, 0, 0};
+                    for (const Row &row : rows) {
+                        for (int col = 0; col < 4; ++col) {
+                            double w = metrics.horizontalAdvance(row.cells[col]);
+                            if (col == 0 && row.color.isValid())
+                                w += swatch + 4;
+                            widths[col] = std::max(widths[col], w);
+                        }
+                    }
+                    constexpr double kPad = 6.0;
+                    constexpr double kGap = 14.0;
+                    const double lineHeight = metrics.height() + 2;
+                    const double tableWidth =
+                        widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
+                    const QRectF table(qMax(2.0, this->width() - tableWidth - 22), 44, tableWidth,
+                                       lineHeight * double(rows.size()) + 2 * kPad - 2);
                     painter.setPen(Qt::NoPen);
                     painter.setBrush(PlotStyle::overlayBackground());
-                    painter.drawRoundedRect(box, 4, 4);
-                    painter.setPen(PlotStyle::axisText());
-                    for (int i = 0; i < lines.size(); ++i)
-                        painter.drawText(QRectF(box.left() + 7, box.top() + 4 + i * lineHeight,
-                                                box.width() - 10, lineHeight),
-                                         Qt::AlignLeft | Qt::AlignVCenter, lines[i]);
+                    painter.drawRoundedRect(table, 4, 4);
+
+                    double y = table.top() + kPad;
+                    for (size_t r = 0; r < rows.size(); ++r) {
+                        const Row &row = rows[r];
+                        double x = table.left() + kPad;
+                        for (int col = 0; col < 4; ++col) {
+                            QRectF cell(x, y, widths[col], lineHeight);
+                            if (col == 0 && row.color.isValid()) {
+                                painter.setPen(Qt::NoPen);
+                                painter.setBrush(row.color);
+                                painter.drawRoundedRect(
+                                    QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+                                cell.setLeft(x + swatch + 4);
+                            }
+                            painter.setPen(r == 0 || col == 3 ? PlotStyle::legendText()
+                                                              : PlotStyle::axisText());
+                            painter.drawText(cell,
+                                             (col == 0 ? Qt::AlignLeft : Qt::AlignRight)
+                                                 | Qt::AlignVCenter,
+                                             row.cells[col]);
+                            x += widths[col] + kGap;
+                        }
+                        y += lineHeight;
+                    }
                 }
 
                 if (m_yManual) {
@@ -899,6 +949,19 @@ private:
         painter.setPen(PlotStyle::axisText());
         painter.drawText(QRectF(x, textTop, timeWidth, metrics.height()),
                          Qt::AlignLeft | Qt::AlignVCenter, timeLine);
+
+        if (viewTarget == ViewTarget::Time && m_window && m_window->isPaused()) {
+            const QString pauseText = tr("已暂停");
+            const double pauseWidth = metrics.horizontalAdvance(pauseText) + 14;
+            QRectF tag(box.right() + 10, box.top(), pauseWidth, box.height());
+            if (tag.right() > this->width() - 40)
+                tag.moveRight(this->width() - 40);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(PlotStyle::overlayBackground());
+            painter.drawRoundedRect(tag, 4, 4);
+            painter.setPen(PlotStyle::pausedText());
+            painter.drawText(tag, Qt::AlignCenter, pauseText);
+        }
     }
 
     ChannelStore *m_store;
