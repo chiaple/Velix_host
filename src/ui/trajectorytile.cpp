@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QElapsedTimer>
+#include <QEnterEvent>
 #include <QFontMetricsF>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
@@ -1265,6 +1266,8 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     m_buttonFade->setDuration(140);
 
     m_view->setObjectName(QStringLiteral("trajectoryView"));
+    m_view->setMouseTracking(true);
+    m_view->installEventFilter(this);
     setContent(content);
 
     auto *hoverTimer = new QTimer(this);
@@ -1300,6 +1303,32 @@ QString TrajectoryTile::titleText() const
                      .arg(info.color.name(), info.name.toHtmlEscaped());
     }
     return parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;"));
+}
+
+QRect TrajectoryTile::titleHotZone() const
+{
+    return QRect(titlePosition(titleSize()), titleSize()).adjusted(-6, -6, 6, 6);
+}
+
+void TrajectoryTile::enterEvent(QEnterEvent *event)
+{
+    Tile::enterEvent(event);
+    setTitleSuppressed(!titleHotZone().contains(event->position().toPoint()));
+}
+
+void TrajectoryTile::leaveEvent(QEvent *event)
+{
+    setTitleSuppressed(false);
+    Tile::leaveEvent(event);
+}
+
+bool TrajectoryTile::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_view && event->type() == QEvent::MouseMove) {
+        const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
+        setTitleSuppressed(!titleHotZone().contains(pos));
+    }
+    return Tile::eventFilter(watched, event);
 }
 
 void TrajectoryTile::updateButtonVisibility()

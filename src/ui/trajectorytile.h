@@ -30,12 +30,16 @@ protected:
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
     QString titleText() const override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     void fillContextMenu(QMenu *menu) override;
 
 private:
+    QRect titleHotZone() const;
     void updateButtonVisibility();
     void showViewButtons();
     void hideViewButtons();
