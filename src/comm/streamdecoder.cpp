@@ -3,6 +3,7 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <utility>
 
 namespace {
 
@@ -48,6 +49,12 @@ void StreamDecoder::setMode(Mode mode)
     reset();
 }
 
+void StreamDecoder::setCustomParser(std::unique_ptr<ProtocolParser> parser)
+{
+    m_custom = std::move(parser);
+    reset();  // 换了解析器，旧格式留下的半截数据不能再用
+}
+
 void StreamDecoder::setTerminalPassthrough(bool on)
 {
     m_passthrough = on;
@@ -72,6 +79,8 @@ void StreamDecoder::reset()
     m_lineOpen = false;
     m_justFloat.reset();
     m_textLine.reset();
+    if (m_custom)
+        m_custom->reset();
 }
 
 void StreamDecoder::discardPending()
@@ -84,7 +93,8 @@ void StreamDecoder::discardPending()
 
 void StreamDecoder::flushIdleText()
 {
-    if (m_buffer.isEmpty() || m_mode == Mode::JustFloatOnly)
+    // 自定义协议可能是二进制帧，半截数据不能当文字交出去（JustFloat 同理）
+    if (m_buffer.isEmpty() || m_mode == Mode::JustFloatOnly || m_mode == Mode::Custom)
         return;
     // 只交出确实是文字的：半截的波形帧里几乎总有 0x00 这类控制字节，不能当成文字显示
     const bool text = std::all_of(m_buffer.cbegin(), m_buffer.cend(), [](char c) {
@@ -111,6 +121,10 @@ QList<ProtocolParser *> StreamDecoder::activeParsers()
         return {&m_justFloat};
     case Mode::TextOnly:
         return {&m_textLine};
+    case Mode::Custom:
+        if (m_custom)
+            return {m_custom.get()};
+        break;  // 没设解析器：退回自动识别
     case Mode::Auto:
         break;
     }
@@ -164,10 +178,10 @@ void StreamDecoder::process(bool settled)
         if (chosen) {
             const int locked = m_justFloat.lockedChannels();
             Message message = chosen->take(rest, best.length);
-            // 终端只不要 JustFloat 波形帧；文字、FireWater 数字行、#CH 都是设备打出来的字，照样显示
-            if (chosen != &m_justFloat) {
+            // 终端只不要波形帧（JustFloat / 自定义二进制帧）；文字、FireWater 数字行、#CH 都是设备打出来的字，照样显示
+            if (chosen != &m_justFloat && chosen != m_custom.get()) {
                 passThrough(pos, pos + best.length, terminal);
-            } else if (message.kind == Message::Kind::Discarded && locked > 0) {
+            } else if (chosen == &m_justFloat && message.kind == Message::Kind::Discarded && locked > 0) {
                 // 通道数对不上被丢掉的"帧"：多半是一段文字(比如带颜色的提示符，文字行不认 ESC)后面紧跟一帧真的波形。
                 // 最后那一帧的长度是锁定的通道数，去掉它，前面的交给终端
                 const qsizetype frameSize = qsizetype(locked) * 4 + 4;
@@ -205,7 +219,9 @@ void StreamDecoder::process(bool settled)
         // 有解析器在等数据，而且攒的还不算多：先停下，等下一批字节。
         // 数据已经停了(settled)：只有文字行在等换行才接着等；只是 JustFloat 在等帧尾的话，
         // 开头这个字节就不是波形帧的开头(一帧是一口气发完的)，往下走，当成认不出的字节跳过
-        if (needMore && rest.size() < kMaxPending && (!settled || textNeedsMore))
+        // 自定义协议可能是设备慢慢发的一帧，数据停一下不代表帧结束，接着等（到 kMaxPending 再放弃）
+        const bool customNeedsMore = m_mode == Mode::Custom && m_custom && needMore;
+        if (needMore && rest.size() < kMaxPending && (!settled || textNeedsMore || customNeedsMore))
             break;
 
         // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。

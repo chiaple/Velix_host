@@ -2,11 +2,15 @@
 // 运行：构建后执行 ctest，或者直接运行 tst_protocol
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <cmath>
+#include <memory>
 
 #include "comm/customprotocol.h"
+#include "comm/customprotocolstore.h"
+#include "comm/streamdecoder.h"
 
 namespace {
 
@@ -54,6 +58,8 @@ private slots:
     void ccittChecksum();
     void jsonRoundTrip();
     void invalidDefinitions();
+    void customProtocolThroughDecoder();
+    void storeValidation();
 };
 
 void TestProtocol::fixedFrame()
@@ -389,6 +395,100 @@ void TestProtocol::invalidDefinitions()
         "length": { "mode": "fixed", "frame": 4 },
         "fields": []
     })");
+}
+
+void TestProtocol::customProtocolThroughDecoder()
+{
+    const char *json = R"({
+        "version": 1,
+        "name": "经过解码器",
+        "header": "AA 55",
+        "length": { "mode": "fixed", "frame": 8 },
+        "fields": [
+            { "name": "电压", "type": "u16", "offset": 2, "scale": 0.001 },
+            { "name": "电流", "type": "i16", "offset": 4, "endian": "big", "scale": 0.01 }
+        ],
+        "checksum": { "type": "none" }
+    })";
+    QString error;
+    const CustomProtocolDefinition definition = definitionFrom(json, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    StreamDecoder decoder;
+    decoder.setCustomParser(std::make_unique<CustomProtocolParser>(definition));
+    decoder.setMode(StreamDecoder::Mode::Custom);
+
+    QSignalSpy framesSpy(&decoder, &StreamDecoder::framesDecoded);
+    const QByteArray frame = bytesFromHex("AA 55 39 30 FE 0C 00 00");
+
+    // 前半截先到：解码器应该等，不交帧
+    decoder.feed(frame.left(4));
+    QCOMPARE(framesSpy.count(), 0);
+
+    // 后半截到了：交出一帧
+    decoder.feed(frame.mid(4));
+    QCOMPARE(framesSpy.count(), 1);
+    const QList<QList<float>> first = framesSpy.at(0).at(0).value<QList<QList<float>>>();
+    QCOMPARE(first.size(), 1);
+    QVERIFY(qAbs(first.at(0).at(0) - 12.345) < 1e-3);
+    QVERIFY(qAbs(first.at(0).at(1) + 5.0) < 1e-3);
+
+    // 两帧一口气到：一次信号里两帧
+    decoder.feed(frame + frame);
+    QCOMPARE(framesSpy.count(), 2);
+    const QList<QList<float>> both = framesSpy.at(1).at(0).value<QList<QList<float>>>();
+    QCOMPARE(both.size(), 2);
+}
+
+void TestProtocol::storeValidation()
+{
+    const char *oneJson = R"({
+        "version": 1, "name": "固定 8 字节", "header": "AA 55",
+        "length": { "mode": "fixed", "frame": 8 },
+        "fields": [ { "type": "u16", "offset": 2 } ]
+    })";
+    const char *twoJson = R"({
+        "version": 1, "name": "长度 + 校验和", "header": "AA 55",
+        "length": { "mode": "field", "offset": 2, "size": 1, "includesHeader": true },
+        "fields": [ { "type": "u8", "offset": 3 } ],
+        "checksum": { "type": "sum8", "offset": -1, "from": 0, "to": -1 }
+    })";
+
+    QString error;
+    const CustomProtocolDefinition one = definitionFrom(oneJson, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const CustomProtocolDefinition two = definitionFrom(twoJson, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    CustomProtocolStore store;
+    QSignalSpy changed(&store, &CustomProtocolStore::changed);
+    QVERIFY2(store.setDefinitions({one, two}, &error), qPrintable(error));
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(changed.count(), 1);
+    QVERIFY(store.find(QStringLiteral("固定 8 字节")) != nullptr);
+    QVERIFY(store.find(QStringLiteral("不存在的协议")) == nullptr);
+
+    // JSON 往返
+    const QJsonArray saved = store.toJson();
+    CustomProtocolStore restored;
+    QVERIFY2(restored.fromJson(saved, &error), qPrintable(error));
+    QCOMPARE(restored.count(), 2);
+    QCOMPARE(restored.at(0).name, QStringLiteral("固定 8 字节"));
+    QCOMPARE(restored.at(1).name, QStringLiteral("长度 + 校验和"));
+
+    // 名字重复：整套不改
+    CustomProtocolDefinition duplicate = two;
+    duplicate.name = one.name;
+    QVERIFY(!store.setDefinitions({one, duplicate}, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(store.count(), 2);
+
+    // 定义不合法：整套不改
+    CustomProtocolDefinition invalid = one;
+    invalid.fields[0].offset = 100;
+    QVERIFY(!store.setDefinitions({invalid}, &error));
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(changed.count(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestProtocol)

@@ -17,6 +17,7 @@ class QLabel;
 class QPushButton;
 class QSplitter;
 class QToolButton;
+class CustomProtocolStore;
 class ChannelStore;
 class CommandPanel;
 class CommandStore;
@@ -97,6 +98,11 @@ private:
     QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
+    // 「协议」下拉框：内置的自动识别 / JustFloat / 文字，加上用户保存的自定义协议
+    void refreshProtocolBox();
+    void applyProtocol();         // 按下拉框的选择设置 StreamDecoder
+    void applyCustomChannels();   // 连上后把自定义协议的通道名 / 单位再套一次（连接时通道库被 reset 过）
+    void editCustomProtocols();   // 设置 → 自定义协议…
     // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
     void updateBrandGlow();
     void updateLinkStats();
@@ -172,6 +178,7 @@ private:
     QComboBox *m_connectionBox = nullptr;           // 连接方式
     QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
     QComboBox *m_protocolBox = nullptr;
+    CustomProtocolStore *m_customProtocols = nullptr;  // 用户保存的自定义协议
     QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态
     QGraphicsDropShadowEffect *m_brandGlow = nullptr;  // VELIX 外面那层光晕(0 偏移的阴影，看起来像发光)
     QPropertyAnimation *m_brandGlowPulse = nullptr;    // 连接中 / 已连接时让光晕慢慢呼吸的动画

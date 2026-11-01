@@ -44,6 +44,8 @@
 #include "automation/flowrunner.h"
 #include "automation/rule.h"
 #include "comm/updatechecker.h"
+#include "comm/customprotocol.h"
+#include "comm/customprotocolstore.h"
 #include "comm/filetransfer.h"
 #include "comm/datasource.h"
 #include "comm/recording.h"
@@ -63,6 +65,7 @@
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
+#include "ui/customprotocoldialog.h"
 #include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
@@ -83,6 +86,7 @@
 #include "ui/workspace.h"
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace {
@@ -91,6 +95,19 @@ namespace {
 QString layoutFilePath()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/workspace.json");
+}
+
+// 老版本的设置 / .velix 里，协议存的是一个整数(StreamDecoder::Mode)。读旧文件时换成新的字符串键
+QString protocolKeyFromLegacyMode(int mode)
+{
+    switch (mode) {
+    case 1:
+        return QStringLiteral("justfloat");
+    case 2:
+        return QStringLiteral("text");
+    default:
+        return QStringLiteral("auto");
+    }
 }
 
 } // namespace
@@ -261,7 +278,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
         case Part::Connection:
             value = QJsonObject{{"kind", currentPanel()->key()},
                                 {"panels", panelSettings()},
-                                {"protocol", m_protocolBox->currentData().toInt()},
+                                {"protocol", m_protocolBox->currentData().toString()},
                                 {"console", m_console->saveSettings()}};
             break;
         }
@@ -413,9 +430,13 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
             panels.insert("serial", QJsonObject{{"baud", connection.value("baud")},
                                                 {"options", connection.value("serialOptions")}});
         loadPanelSettings(panels, connection.value("kind").toString());
-        const int protocol = m_protocolBox->findData(connection.value("protocol").toInt());
-        if (protocol >= 0)
-            m_protocolBox->setCurrentIndex(protocol);
+        // 新文件里 protocol 是字符串（"auto" / "justfloat" / "text" / "custom:名字"）；
+        // 老文件里是整数，按旧的 StreamDecoder::Mode 换算
+        const QJsonValue protocolValue = connection.value("protocol");
+        const QString protocolKey = protocolValue.isString() ? protocolValue.toString()
+                                                             : protocolKeyFromLegacyMode(protocolValue.toInt());
+        const int protocol = m_protocolBox->findData(protocolKey);
+        m_protocolBox->setCurrentIndex(protocol >= 0 ? protocol : 0);
         m_console->loadSettings(connection.value("console").toObject());
     }
 
@@ -502,11 +523,15 @@ void MainWindow::setupToolBar()
         updateConnectionState();
     });
 
-    // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定
+    // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定。
+    // 用户保存的自定义协议也列在这里（设置 → 自定义协议…）
+    m_customProtocols = new CustomProtocolStore(this);
+    QString protocolError;
+    if (!m_customProtocols->load(&protocolError))
+        qWarning("自定义协议读取失败：%s", qPrintable(protocolError));
+
     m_protocolBox = new QComboBox(bar);
-    m_protocolBox->addItem(tr("自动识别"), int(StreamDecoder::Mode::Auto));
-    m_protocolBox->addItem(tr("仅 JustFloat"), int(StreamDecoder::Mode::JustFloatOnly));
-    m_protocolBox->addItem(tr("仅文字 / FireWater"), int(StreamDecoder::Mode::TextOnly));
+    refreshProtocolBox();
 
     // 录制：把收到的原始字节连同时间存成 .vxrec，以后连接方式选「回放文件」按原来的节奏重放
     m_recordButton = new QPushButton(tr("录制"), bar);
@@ -530,6 +555,7 @@ void MainWindow::setupToolBar()
     config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
     config->setToolTip(tr("外观、导出 / 导入配置、检查更新"));
     auto *configMenu = new QMenu(config);
+    configMenu->addAction(tr("自定义协议…"), this, &MainWindow::editCustomProtocols);
     configMenu->addAction(tr("外观…"), this, [this] {
         AppearanceDialog dialog(this);
         dialog.exec();
@@ -833,9 +859,7 @@ void MainWindow::connectDataFlow()
 {
     // 工具栏
     connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
-    connect(m_protocolBox, &QComboBox::currentIndexChanged, this, [this] {
-        m_decoder->setMode(StreamDecoder::Mode(m_protocolBox->currentData().toInt()));
-    });
+    connect(m_protocolBox, &QComboBox::currentIndexChanged, this, &MainWindow::applyProtocol);
 
     // 每种连接方式的数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
     for (ConnectionPanel *panel : std::as_const(m_panels)) {
@@ -858,6 +882,7 @@ void MainWindow::connectDataFlow()
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
+            applyCustomChannels(); // 上面 reset 了通道库：自定义协议的通道名 / 单位再套一遍
             m_lastStats = m_decoder->stats();
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_unevaluableRules.clear();
@@ -1124,6 +1149,91 @@ void MainWindow::updateConnectionState()
     updateBrandGlow();  // 字色变了，外面的光晕也跟着换颜色
 
     m_statsLabel->clear();
+}
+
+// 「协议」下拉框：内置三项 + 用户保存的自定义协议。
+// 重建时保留当前选择；如果选中的自定义协议被删了，退回自动识别
+void MainWindow::refreshProtocolBox()
+{
+    if (!m_protocolBox || !m_customProtocols)
+        return;
+
+    const QString current = m_protocolBox->currentData().toString();
+    {
+        const QSignalBlocker blocker(m_protocolBox);  // 重建时别触发 currentIndexChanged
+        m_protocolBox->clear();
+        m_protocolBox->addItem(tr("自动识别"), QStringLiteral("auto"));
+        m_protocolBox->addItem(tr("仅 JustFloat"), QStringLiteral("justfloat"));
+        m_protocolBox->addItem(tr("仅文字 / FireWater"), QStringLiteral("text"));
+        for (const CustomProtocolDefinition &definition : m_customProtocols->definitions())
+            m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
+
+        int index = m_protocolBox->findData(current);
+        if (index < 0)
+            index = 0;
+        m_protocolBox->setCurrentIndex(index);
+    }
+    applyProtocol();  // 信号被挡住了，这里手动应用一次
+}
+
+void MainWindow::applyProtocol()
+{
+    if (!m_protocolBox || !m_decoder)
+        return;
+
+    const QString key = m_protocolBox->currentData().toString();
+    if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
+        const QString name = key.mid(int(QLatin1String("custom:").size()));
+        if (const CustomProtocolDefinition *definition = m_customProtocols->find(name)) {
+            m_decoder->setCustomParser(std::make_unique<CustomProtocolParser>(*definition));
+            m_decoder->setMode(StreamDecoder::Mode::Custom);
+            applyCustomChannels();
+            return;
+        }
+    }
+
+    // 内置格式（或者选中的自定义协议已经不在了：退回自动识别）
+    m_decoder->setCustomParser(nullptr);
+    if (key == QLatin1String("justfloat"))
+        m_decoder->setMode(StreamDecoder::Mode::JustFloatOnly);
+    else if (key == QLatin1String("text"))
+        m_decoder->setMode(StreamDecoder::Mode::TextOnly);
+    else
+        m_decoder->setMode(StreamDecoder::Mode::Auto);
+}
+
+// 自定义协议的通道名 / 单位。连接时 ChannelStore 会 reset，所以连上之后要再套一次
+void MainWindow::applyCustomChannels()
+{
+    if (!m_protocolBox || !m_customProtocols || !m_store)
+        return;
+    const QString key = m_protocolBox->currentData().toString();
+    if (!key.startsWith(QLatin1String("custom:")))
+        return;
+    if (const CustomProtocolDefinition *definition =
+            m_customProtocols->find(key.mid(int(QLatin1String("custom:").size())))) {
+        m_store->applyMeta(definition->channels());
+    }
+}
+
+// 设置 → 自定义协议…：先是一个 JSON 编辑框，保存前检查格式；改完刷新协议下拉框
+void MainWindow::editCustomProtocols()
+{
+    if (!m_customProtocols)
+        return;
+
+    CustomProtocolDialog dialog(m_customProtocols->toJson(), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QString error;
+    if (!m_customProtocols->fromJson(dialog.protocols(), &error)) {
+        QMessageBox::warning(this, tr("自定义协议"), error);
+        return;
+    }
+    m_customProtocols->save();
+    refreshProtocolBox();
+    m_console->appendInfo(tr("自定义协议已更新"));
 }
 
 // VELIX 外面那圈光晕的颜色：
@@ -1397,9 +1507,12 @@ void MainWindow::restoreState()
             {"options", QJsonDocument::fromJson(settings.value("serial/options").toByteArray()).object()}});
     }
     loadPanelSettings(panels, settings.value("connection/kind").toString());
-    const int protocol = m_protocolBox->findData(settings.value("decoder/mode").toInt());
-    if (protocol >= 0)
-        m_protocolBox->setCurrentIndex(protocol);
+    // 新设置存字符串；老设置只有 decoder/mode 整数，按旧模式换算
+    QString protocolKey = settings.value("decoder/protocol").toString();
+    if (protocolKey.isEmpty())
+        protocolKey = protocolKeyFromLegacyMode(settings.value("decoder/mode").toInt());
+    const int protocol = m_protocolBox->findData(protocolKey);
+    m_protocolBox->setCurrentIndex(protocol >= 0 ? protocol : 0);
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
     m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
@@ -1433,7 +1546,7 @@ void MainWindow::saveState() const
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("connection/kind", currentPanel()->key());
     settings.setValue("connection/panels", QJsonDocument(panelSettings()).toJson(QJsonDocument::Compact));
-    settings.setValue("decoder/mode", m_protocolBox->currentData().toInt());
+    settings.setValue("decoder/protocol", m_protocolBox->currentData().toString());
     settings.setValue("sidebar/width", m_sidebarWidth);
     settings.setValue("sidebar/tab", m_sidebar->currentTab());
     settings.setValue("sidebar/collapsed", m_sidebar->isCollapsed());

@@ -48,6 +48,9 @@
   - 开头混进认不出的字节(比如板子复位时 TX 线上冒出的 `0x00`)：可能是一帧波形的开头，先等一下；
     数据停了 100 ms 还没等到帧尾就不是波形，跳过它(计入「未识别」)，后面的文字照常显示，不会扣到下一次数据来才出来
   - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
+- **自定义协议**：设置 → 自定义协议…，用 JSON 数组描述帧头、长度、字段(字节序、缩放、单位)、校验、帧尾；
+  保存后在工具栏「协议」下拉框里选它，通道名和单位会按定义创建。现在是 JSON 编辑(还不是表单)，
+  格式和限制见 [docs/custom-protocol.md](docs/custom-protocol.md)。协议暂时存在本机设置里，还没跟 `.velix` 一起导出
 - **外观**：工具栏最右边的「设置」菜单 → 外观…。模式选夜间、白天或跟随系统(macOS 切换外观时自动跟着变)；
   macOS 上系统标题栏跟顶部工具栏合成一条：红黄绿按钮浮在工具栏左边，拖工具栏空白处移动窗口、双击放大(要 Qt 6.9 以上)；
   Windows 上标题栏照常显示，颜色跟着程序的夜间 / 白天走(要 Qt 6.8 以上)。
@@ -390,7 +393,7 @@ cd build && ctest --output-on-failure
 
 也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_protocol`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
 
-自定义协议的 JSON 格式见 [docs/custom-protocol.md](docs/custom-protocol.md)（现在只有核心解析器和测试，界面还没接）。
+自定义协议的 JSON 格式见 [docs/custom-protocol.md](docs/custom-protocol.md)；在「设置 → 自定义协议…」里编辑。
 
 ## 目录结构
 
@@ -424,6 +427,7 @@ src/
 │   ├── justfloatparser.*     JustFloat
 │   ├── textlineparser.*      文字行、FireWater、#CH
 │   ├── customprotocol.*      自定义协议：按 JSON 定义(帧头、长度、字段、校验)拆帧
+│   ├── customprotocolstore.* 自定义协议列表：QSettings 存取、JSON 往返、名字查重
 │   ├── streamdecoder.*       混合流分离：轮流问各个解析器，把消息切出来
 │   └── updatechecker.*       检查更新：查最新版本(下载网站 / GitHub)、比版本号
 ├── data/                   数据中心(不含界面代码)
@@ -501,6 +505,7 @@ src/
 │   ├── imagecropdialog.*     裁剪背景图：转 90°、拖框选用图片的哪一块，滚轮调大小
 │   ├── imageeffects.*        背景图模糊(毛玻璃)
 │   ├── configdialog.*        导出 / 导入配置时勾选要哪几部分
+│   ├── customprotocoldialog.* 自定义协议管理（第一版：直接编辑 JSON 数组）
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
 tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_protocol(自定义协议)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)

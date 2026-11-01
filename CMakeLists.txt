@@ -113,6 +113,8 @@ qt_add_library(velixcore STATIC
     src/comm/textlineparser.cpp
     src/comm/customprotocol.h
     src/comm/customprotocol.cpp
+    src/comm/customprotocolstore.h
+    src/comm/customprotocolstore.cpp
     src/comm/streamdecoder.h
     src/comm/updatechecker.h
     src/comm/updatechecker.cpp
@@ -273,6 +275,8 @@ qt_add_executable(appVelixHost
     src/ui/imageeffects.cpp
     src/ui/configdialog.h
     src/ui/configdialog.cpp
+    src/ui/customprotocoldialog.h
+    src/ui/customprotocoldialog.cpp
     src/ui/connection/connectionpanel.h
     src/ui/connection/serialpanel.h
     src/ui/connection/serialpanel.cpp
