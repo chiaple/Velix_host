@@ -66,6 +66,7 @@ private slots:
     void ringBufferWrapsAround();
     void storeAlignsChannels();
     void storeKeepsUserNames();
+    void storeKeepsUserUnits();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void storeValueAtFrame();
@@ -520,6 +521,41 @@ void TestStreamDecoder::storeKeepsUserNames()
     QCOMPARE(store.channel(0).name, QStringLiteral("A"));
     QCOMPARE(store.channel(1).name, QStringLiteral("CH1"));  // 不在新表里的恢复设备给的
     QCOMPARE(store.aliases().size(), 1);
+}
+
+// 用户改的单位：比设备/协议给的优先，换数据源也不丢；清空就恢复设备单位
+void TestStreamDecoder::storeKeepsUserUnits()
+{
+    ChannelStore store(100);
+    store.setUnit(2, QStringLiteral("rpm"));  // 通道还没出来也能先记着
+    store.appendFrames({{1.0f, 2.0f, 3.0f}});
+    QCOMPARE(store.channel(2).unit, QStringLiteral("rpm"));
+
+    store.setUnit(0, QStringLiteral("  mA  "));
+    QCOMPARE(store.channel(0).unit, QStringLiteral("mA"));
+
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")},
+                     {QStringLiteral("Ib"), QStringLiteral("V")}});
+    QCOMPARE(store.channel(0).unit, QStringLiteral("mA"));       // 用户的优先
+    QCOMPARE(store.channel(0).deviceUnit, QStringLiteral("A"));  // 设备原单位留着，方便恢复
+    QCOMPARE(store.channel(1).unit, QStringLiteral("V"));
+
+    store.setUnit(0, QString());  // 清空：恢复设备给的
+    QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+    QCOMPARE(store.unitOverride(0), QString());
+
+    store.setUnit(1, QStringLiteral("rpm"));
+    store.reset();  // 换数据源，用户单位留着
+    store.appendFrames({{1.0f, 2.0f}});
+    QCOMPARE(store.channel(1).unit, QStringLiteral("rpm"));
+    QCOMPARE(store.channel(0).unit, QString());  // 设备还没给单位
+
+    const QHash<int, QString> saved = store.units();
+    QCOMPARE(saved.size(), 2);  // 1 和 2 都改过
+    store.setUnits({{0, QStringLiteral("A")}, {99, QStringLiteral("超出范围的不要")}});
+    QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+    QCOMPARE(store.channel(1).unit, QString());
+    QCOMPARE(store.units().size(), 1);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

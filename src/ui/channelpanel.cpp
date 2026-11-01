@@ -35,18 +35,25 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
         menu.addAction(tr("改名…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
         });
-        QAction *restore = menu.addAction(tr("恢复设备给的名字(%1)").arg(store->channel(row).deviceName), store,
-                                          [store, row] { store->setAlias(row, QString()); });
-        restore->setEnabled(!store->alias(row).isEmpty());
+        QAction *restoreName = menu.addAction(tr("恢复设备给的名字(%1)").arg(store->channel(row).deviceName),
+                                              store, [store, row] { store->setAlias(row, QString()); });
+        restoreName->setEnabled(!store->alias(row).isEmpty());
+        menu.addSeparator();
+        menu.addAction(tr("改单位…"), table, [table, index] {
+            table->edit(index.siblingAtColumn(ChannelListModel::UnitColumn));
+        });
+        QAction *restoreUnit = menu.addAction(tr("恢复设备给的单位(%1)").arg(store->channel(row).deviceUnit),
+                                              store, [store, row] { store->setUnit(row, QString()); });
+        restoreUnit->setEnabled(!store->unitOverride(row).isEmpty());
         menu.exec(table->viewport()->mapToGlobal(pos));
     });
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(26);
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::NameColumn, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::ValueColumn, QHeaderView::Fixed);
-    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::UnitColumn, QHeaderView::Fixed);
+    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::UnitColumn,
+                                                    QHeaderView::ResizeToContents);
     table->setColumnWidth(ChannelListModel::ValueColumn, 96);
-    table->setColumnWidth(ChannelListModel::UnitColumn, 48);
 
     // 没有数据时表格是空的，给个提示
     auto *hint = new QLabel(tr("还没有通道\n连接后收到数据会自动出现"), this);

@@ -435,6 +435,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //     ]}
 //   ],
 //   "channelNames": {"0": "电流", "3": "转速"}   用户在通道列表里改的名字(按通道编号)，没改过的不写
+//   "channelUnits": {"0": "A", "3": "rpm"}       用户改的单位，没改过的不写
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
 //   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 //   "profiles": {...}, "automation": {...}, "files": [...]   方案和当前方案的流程、文件区(见 ProfileStore::save)
@@ -465,6 +466,13 @@ QJsonObject Workspace::saveLayout() const
             names.insert(QString::number(it.key()), it.value());  // JSON 的键只能是文字
         layout.insert("channelNames", names);
     }
+    const QHash<int, QString> units = m_store->units();
+    if (!units.isEmpty()) {
+        QJsonObject unitMap;
+        for (auto it = units.cbegin(); it != units.cend(); ++it)
+            unitMap.insert(QString::number(it.key()), it.value());
+        layout.insert("channelUnits", unitMap);
+    }
     return layout;
 }
 
@@ -480,6 +488,17 @@ void Workspace::restoreLayout(const QJsonObject &layout)
             aliases.insert(index, it.value().toString());
     }
     m_store->setAliases(aliases);
+
+    // 用户改的单位，旧布局没有这一项就全用设备/协议给的
+    QHash<int, QString> units;
+    const QJsonObject unitMap = layout.value("channelUnits").toObject();
+    for (auto it = unitMap.constBegin(); it != unitMap.constEnd(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        if (ok)
+            units.insert(index, it.value().toString());
+    }
+    m_store->setUnits(units);
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {

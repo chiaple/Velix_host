@@ -54,8 +54,9 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
         Channel &channel = m_channels[size_t(i)];
         if (!meta[i].name.isEmpty())
             channel.deviceName = meta[i].name;
-        channel.unit = meta[i].unit;
+        channel.deviceUnit = meta[i].unit;
         refreshName(i);
+        refreshUnit(i);
     }
     emit channelsChanged();
 }
@@ -95,10 +96,42 @@ void ChannelStore::setAliases(const QHash<int, QString> &aliases)
     emit channelsChanged();
 }
 
+void ChannelStore::setUnit(int index, const QString &unit)
+{
+    if (index < 0 || index >= kMaxChannels)
+        return;
+    const QString trimmed = unit.trimmed();
+    if (trimmed.isEmpty())
+        m_units.remove(index);
+    else
+        m_units.insert(index, trimmed);
+    if (index < count())
+        refreshUnit(index);
+    emit channelsChanged();
+}
+
+void ChannelStore::setUnits(const QHash<int, QString> &units)
+{
+    m_units.clear();
+    for (auto it = units.cbegin(); it != units.cend(); ++it) {
+        if (it.key() >= 0 && it.key() < kMaxChannels && !it.value().trimmed().isEmpty())
+            m_units.insert(it.key(), it.value().trimmed());
+    }
+    for (int i = 0; i < count(); ++i)
+        refreshUnit(i);
+    emit channelsChanged();
+}
+
 void ChannelStore::refreshName(int index)
 {
     Channel &channel = m_channels[size_t(index)];
     channel.name = m_aliases.value(index, channel.deviceName);  // 没改过名就用设备给的
+}
+
+void ChannelStore::refreshUnit(int index)
+{
+    Channel &channel = m_channels[size_t(index)];
+    channel.unit = m_units.value(index, channel.deviceUnit);  // 没改过就用设备/协议给的
 }
 
 void ChannelStore::reset()
@@ -119,6 +152,7 @@ void ChannelStore::ensureChannels(int wanted)
         Channel channel;
         channel.deviceName = QStringLiteral("CH%1").arg(count());
         channel.name = m_aliases.value(count(), channel.deviceName);
+        channel.unit = m_units.value(count());
         channel.color = QColor(kPalette[count() % kPaletteSize]);
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)

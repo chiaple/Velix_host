@@ -65,10 +65,12 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         break;
 
     case UnitColumn:
-        if (role == Qt::DisplayRole)
+        if (role == Qt::DisplayRole || role == Qt::EditRole)
             return channel.unit;
         if (role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("mutedText"));
+        if (role == Qt::ToolTipRole)
+            return tr("双击改单位，清空恢复设备给的单位(%1)").arg(channel.deviceUnit);
         break;
     }
     return {};
@@ -77,20 +79,29 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 {
     Qt::ItemFlags flags = QAbstractTableModel::flags(index);
-    if (index.column() == NameColumn)
+    if (index.column() == NameColumn || index.column() == UnitColumn)
         flags |= Qt::ItemIsEditable;
     return flags;
 }
 
 bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    if (role != Qt::EditRole || index.column() != NameColumn || index.row() >= m_rows)
+    if (role != Qt::EditRole || index.row() >= m_rows)
         return false;
-    // 改回跟设备给的一样、或者清空：都当成不用自己的名字了
-    const QString name = value.toString().trimmed();
-    const ChannelStore::Channel &channel = m_store->channel(index.row());
-    m_store->setAlias(index.row(), name == channel.deviceName ? QString() : name);
-    return true;
+    if (index.column() == NameColumn) {
+        // 改回跟设备给的一样、或者清空：都当成不用自己的名字了
+        const QString name = value.toString().trimmed();
+        const ChannelStore::Channel &channel = m_store->channel(index.row());
+        m_store->setAlias(index.row(), name == channel.deviceName ? QString() : name);
+        return true;
+    }
+    if (index.column() == UnitColumn) {
+        const QString unit = value.toString().trimmed();
+        const ChannelStore::Channel &channel = m_store->channel(index.row());
+        m_store->setUnit(index.row(), unit == channel.deviceUnit ? QString() : unit);
+        return true;
+    }
+    return false;
 }
 
 QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, int role) const
