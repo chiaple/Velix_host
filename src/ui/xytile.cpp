@@ -52,7 +52,6 @@ public:
     void resetAutoRange()
     {
         m_autoRange = true;
-        m_commonSmoother.reset();
         m_xSmoother.reset();
         m_ySmoother.reset();
         update();
@@ -123,12 +122,28 @@ protected:
 
         if (m_autoRange) {
             if (equalAspect) {
-                double targetLow = 0;
-                double targetHigh = 1;
-                padRange(std::min(xMin, yMin), std::max(xMax, yMax), &targetLow, &targetHigh);
-                m_commonSmoother.step(targetLow, targetHigh, elapsed);
-                m_lowX = m_lowY = m_commonSmoother.low();
-                m_highX = m_highY = m_commonSmoother.high();
+                // 等比例：X/Y 各用自己数据的中心，但共用“最大跨度”。
+                // 不能把两边的绝对范围并成 min/max——那样 X 是 400~550、Y 是 0~100 时会变成 0~600，
+                // 数据全挤在角落里
+                const double xCenter = (xMin + xMax) * 0.5;
+                const double yCenter = (yMin + yMax) * 0.5;
+                const double span = std::max(xMax - xMin, yMax - yMin);
+                const double half = std::max(span * 0.5, 0.5) * 1.08;
+                m_xSmoother.step(xCenter - half, xCenter + half, elapsed);
+                m_ySmoother.step(yCenter - half, yCenter + half, elapsed);
+                m_lowX = m_xSmoother.low();
+                m_highX = m_xSmoother.high();
+                m_lowY = m_ySmoother.low();
+                m_highY = m_ySmoother.high();
+
+                // 两个轴的平滑速度可能差一点；强制同宽，保证圆还是圆
+                const double width = std::max(m_highX - m_lowX, m_highY - m_lowY);
+                const double centerX = (m_lowX + m_highX) * 0.5;
+                const double centerY = (m_lowY + m_highY) * 0.5;
+                m_lowX = centerX - width * 0.5;
+                m_highX = centerX + width * 0.5;
+                m_lowY = centerY - width * 0.5;
+                m_highY = centerY + width * 0.5;
             } else {
                 double targetXLow = 0;
                 double targetXHigh = 1;
@@ -321,12 +336,8 @@ protected:
     {
         if (event->button() == Qt::LeftButton && plotRect().contains(event->position())) {
             m_autoRange = true;
-            if (equalAspect)
-                m_commonSmoother.setCurrent(m_lowX, m_highX);
-            else {
-                m_xSmoother.setCurrent(m_lowX, m_highX);
-                m_ySmoother.setCurrent(m_lowY, m_highY);
-            }
+            m_xSmoother.setCurrent(m_lowX, m_highX);
+            m_ySmoother.setCurrent(m_lowY, m_highY);
             update();
             event->accept();
             return;
@@ -340,8 +351,8 @@ private:
         const QRectF area = rect().adjusted(6, 6, -6, -6);
         if (area.width() < 100 || area.height() < 80)
             return {};
-        QRectF plot(area.left() + 44, area.top() + 30,
-                    area.width() - 44 - 8, area.height() - 30 - 26);
+        QRectF plot(area.left() + 44, area.top() + 36,
+                    area.width() - 44 - 8, area.height() - 36 - 26);
         if (plot.width() < 30 || plot.height() < 30)
             return {};
         if (equalAspect) {
@@ -410,7 +421,7 @@ private:
         const double width = std::max(metrics.horizontalAdvance(xText),
                                       metrics.horizontalAdvance(yText)) + 14;
         const double height = metrics.height() * 2 + 8;
-        const QRectF box(plot.right() - width - 6, plot.top() + 6, width, height);
+        const QRectF box(plot.left() + 6, rect().top() + 4, width, height);
         painter.setPen(Qt::NoPen);
         painter.setBrush(PlotStyle::overlayBackground());
         painter.drawRoundedRect(box, 4, 4);
@@ -429,7 +440,6 @@ private:
     double m_highX = 1.0;
     double m_lowY = 0.0;
     double m_highY = 1.0;
-    AxisSmoother m_commonSmoother;
     AxisSmoother m_xSmoother;
     AxisSmoother m_ySmoother;
     QElapsedTimer m_paintClock;
