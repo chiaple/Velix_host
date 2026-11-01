@@ -654,6 +654,7 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
     auto *xyButton = new QPushButton(tr("XY 视角"), m_buttonBar);
     auto *timeButton = new QPushButton(tr("时间轴视角"), m_buttonBar);
     for (QPushButton *button : {xyButton, timeButton}) {
+        button->setProperty("role", "viewButton");
         button->setFixedHeight(26);
         button->setCursor(Qt::PointingHandCursor);
         barLayout->addWidget(button);

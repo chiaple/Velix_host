@@ -207,6 +207,27 @@ QPushButton:hover {
     border-color: @buttonHoverBorder;
 }
 
+/* 浮在图上的小按钮：跟波形右上角 FPS / 点数胶囊一个风格 */
+QPushButton[role="viewButton"] {
+    background: @overlayBg;
+    border: none;
+    border-radius: 7px;
+    color: @mutedText;
+    font-size: 12px;
+    padding: 3px 10px;
+    min-height: 16px;
+}
+
+QPushButton[role="viewButton"]:hover {
+    background: @buttonHoverBg;
+    color: @text;
+}
+
+QPushButton[role="viewButton"]:pressed {
+    background: @buttonPressedBg;
+    color: @text;
+}
+
 QPushButton:pressed {
     background: @buttonPressedBg;
 }
