@@ -401,8 +401,10 @@ protected:
         }
         const QPoint delta = event->pos() - m_lastMouse;
         m_lastMouse = event->pos();
-        cameraYaw += delta.x() * 0.45;
-        cameraPitch = qBound(-80.0, cameraPitch - delta.y() * 0.45, 80.0);
+        // 跟手：鼠标往右拖，机头往右转；往上拖，机头往上抬。
+        // （相机绕着模型转，所以相机方位角和模型看起来的方向是反的，这两个符号和直觉相反）
+        cameraYaw -= delta.x() * 0.45;
+        cameraPitch = qBound(-80.0, cameraPitch + delta.y() * 0.45, 80.0);
         update();
         event->accept();
     }
