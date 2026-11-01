@@ -531,7 +531,8 @@ QJsonObject XYTile::saveSettings() const
     return {{"x", m_view->xChannel},
             {"y", m_view->yChannel},
             {"points", m_view->sampleCount},
-            {"equal", m_view->equalAspect}};
+            {"equal", m_view->equalAspect},
+            {"scaleMode", m_view->equalAspect ? QStringLiteral("equal") : QStringLiteral("separate")}};
 }
 
 void XYTile::loadSettings(const QJsonObject &settings)
@@ -539,6 +540,14 @@ void XYTile::loadSettings(const QJsonObject &settings)
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->sampleCount = qBound(100, settings.value("points").toInt(2000), 20000);
-    m_view->equalAspect = settings.value("equal").toBool(false);
+
+    // 第一版所有 XY 控件默认 equal=true，老布局里多半只是默认值。
+    // 有 scaleMode 的才是用户在新版本里手动选过的，按它；没有的旧布局迁移到独立坐标，
+    // 免得 X/Y 量程差很多时一打开就左右一大片空白
+    if (settings.contains(QStringLiteral("scaleMode")))
+        m_view->equalAspect = settings.value(QStringLiteral("scaleMode")).toString() == QLatin1String("equal");
+    else
+        m_view->equalAspect = false;
+
     m_view->resetAutoRange();
 }
