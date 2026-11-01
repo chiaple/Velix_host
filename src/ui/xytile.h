@@ -25,6 +25,7 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    void fillContextMenu(QMenu *menu) override;
 
 private:
     ChannelStore *m_store;

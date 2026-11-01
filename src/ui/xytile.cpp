@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -47,7 +48,7 @@ public:
     int xChannel = 0;
     int yChannel = 1;
     int sampleCount = 2000;
-    bool equalAspect = true;
+    bool equalAspect = false;  // 默认各轴独立；量程相同（比如正弦/余弦）时独立画也还是圆
 
     void resetAutoRange()
     {
@@ -489,7 +490,7 @@ void XYTile::openSettings()
     points->setValue(m_view->sampleCount);
     points->setSuffix(tr(" 点"));
 
-    auto *equal = new QCheckBox(tr("等比例（圆看起来是圆，不是椭圆）"), &dialog);
+    auto *equal = new QCheckBox(tr("等比例（X / Y 量程不同时不要勾，会留白）"), &dialog);
     equal->setChecked(m_view->equalAspect);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -513,6 +514,18 @@ void XYTile::openSettings()
     m_view->resetAutoRange();
 }
 
+void XYTile::fillContextMenu(QMenu *menu)
+{
+    QAction *equal = menu->addAction(tr("等比例"));
+    equal->setCheckable(true);
+    equal->setChecked(m_view->equalAspect);
+    equal->setToolTip(tr("X / Y 量程不同时关掉；量程相同（比如正弦 / 余弦）时勾上圆才是圆"));
+    connect(equal, &QAction::toggled, this, [this](bool on) {
+        m_view->equalAspect = on;
+        m_view->resetAutoRange();
+    });
+}
+
 QJsonObject XYTile::saveSettings() const
 {
     return {{"x", m_view->xChannel},
@@ -526,6 +539,6 @@ void XYTile::loadSettings(const QJsonObject &settings)
     m_view->xChannel = qMax(0, settings.value("x").toInt(0));
     m_view->yChannel = qMax(0, settings.value("y").toInt(1));
     m_view->sampleCount = qBound(100, settings.value("points").toInt(2000), 20000);
-    m_view->equalAspect = settings.value("equal").toBool(true);
+    m_view->equalAspect = settings.value("equal").toBool(false);
     m_view->resetAutoRange();
 }
