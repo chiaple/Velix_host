@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -14,7 +15,6 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
-#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -168,8 +168,8 @@ protected:
             return;
 
         const QPointF center(width() / 2.0, height() / 2.0);
-        const double focalX = width() * 1.9;
-        const double focalY = height() * 1.9;
+        const double focalX = width() * 1.85;
+        const double focalY = height() * 1.85;
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
         auto project = [&](const Model3D::Vec3 &point, QPointF *screen) {
@@ -185,8 +185,8 @@ protected:
             const double up = Model3D::dot(relative, camera.up);
             const double x = center.x() + right / depth * focalX;
             const double y = center.y() - up / depth * focalY;
-            const double ox = center.x() + right * width() * 0.42 * m_orthoZoom;
-            const double oy = center.y() - up * height() * 0.42 * m_orthoZoom;
+            const double ox = center.x() + right * width() * 0.46 * m_orthoZoom;
+            const double oy = center.y() - up * height() * 0.46 * m_orthoZoom;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
             return true;
         };
@@ -636,13 +636,16 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
     enableSettings();
 
     auto *content = new QWidget(this);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(0);
+    auto *grid = new QGridLayout(content);
+    grid->setContentsMargins(0, 0, 0, 0);
+    grid->setSpacing(0);
+    grid->addWidget(m_view, 0, 0);
 
+    // 按钮浮在画布右上角，不占画布高度；右边留 34px 避开控件的关闭按钮
     auto *bar = new QWidget(content);
+    bar->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     auto *barLayout = new QHBoxLayout(bar);
-    barLayout->setContentsMargins(6, 4, 6, 0);
+    barLayout->setContentsMargins(0, 6, 34, 0);
     barLayout->setSpacing(6);
 
     auto *xyButton = new QPushButton(tr("XY 视角"), bar);
@@ -652,14 +655,12 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, FrameR
         button->setCursor(Qt::PointingHandCursor);
         barLayout->addWidget(button);
     }
-    barLayout->addStretch();
     xyButton->setToolTip(tr("正对 X-Y 平面，时间方向压扁"));
     timeButton->setToolTip(tr("时间横向、Y 竖向；X 方向变成深度"));
     connect(xyButton, &QPushButton::clicked, this, [this] { m_view->setViewXY(); });
     connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
+    grid->addWidget(bar, 0, 0, Qt::AlignRight | Qt::AlignTop);
 
-    layout->addWidget(bar);
-    layout->addWidget(m_view, 1);
     m_view->setObjectName(QStringLiteral("trajectoryView"));
     setContent(content);
 
