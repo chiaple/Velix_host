@@ -968,14 +968,13 @@ protected:
 
         if (viewTarget == ViewTarget::Free) {
             resetCamera();
-        } else if (!axisFitted) {
-            // 第一下：留在当前视角，平滑缩放到适应范围。
-            // 自动范围本来就是一直跟随数据的，不 reset smoother，免得范围跳一下
+        } else if (isViewFitted() || axisFitted) {
+            // 当前已经自适应，或刚点过适应：双击直接回 3D
+            resetCamera();
+        } else {
+            // 手动缩放/平移过：第一下先平滑恢复到自适应，下一次双击回 3D
             fitView();
             axisFitted = true;
-        } else {
-            // 第二下：回 3D
-            resetCamera();
         }
         event->accept();
     }
@@ -1081,7 +1080,8 @@ private:
         painter.setPen(hint);
         QString text = tr("拖动旋转 · 滚轮缩放 · Ctrl/⌘+滚轮缩时间 · 双击复位");
         if (viewTarget != ViewTarget::Free)
-            text = axisFitted ? tr("双击回 3D · 拖动旋转") : tr("双击适应范围 · 再双击回 3D");
+            text = (axisFitted || isViewFitted()) ? tr("双击回 3D · 拖动旋转")
+                                                  : tr("双击适应范围 · 再双击回 3D");
         painter.drawText(QRectF(6, height() - 20, width() - 12, 16),
                          Qt::AlignRight | Qt::AlignBottom, text);
     }
