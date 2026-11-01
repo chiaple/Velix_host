@@ -174,8 +174,10 @@ protected:
         const Model3D::Camera camera = Model3D::cameraFor(cameraYaw, cameraPitch, cameraDistance,
                                                           Model3D::Vec3{0, 0, 0});
 
-        // 先看盒子 8 个角投到屏幕上的实际范围，再反算焦距：
-        // 不管从哪个角度看，盒子都铺满控件，而不是写死一个焦距听天由命
+        // 焦距按“默认 3D 姿态”算一次固定值，而不是每帧按当前角度重算。
+        // 否则拖动旋转时盒子投影范围一变，焦距跟着变，看起来就像在缩放。
+        const Model3D::Camera fitCamera = Model3D::cameraFor(35.0, 20.0, 7.0,
+                                                             Model3D::Vec3{0, 0, 0});
         double minX = std::numeric_limits<double>::max();
         double maxX = std::numeric_limits<double>::lowest();
         double minY = std::numeric_limits<double>::max();
@@ -183,12 +185,12 @@ protected:
         for (const double x : {-1.0, 1.0}) {
             for (const double y : {-1.0, 1.0}) {
                 for (const double z : {-1.0, 1.0}) {
-                    const Model3D::Vec3 relative = Model3D::Vec3{x, y, z} - camera.position;
-                    const double depth = Model3D::dot(relative, camera.forward);
+                    const Model3D::Vec3 relative = Model3D::Vec3{x, y, z} - fitCamera.position;
+                    const double depth = Model3D::dot(relative, fitCamera.forward);
                     if (depth <= 0.05)
                         continue;
-                    const double nx = Model3D::dot(relative, camera.right) / depth;
-                    const double ny = Model3D::dot(relative, camera.up) / depth;
+                    const double nx = Model3D::dot(relative, fitCamera.right) / depth;
+                    const double ny = Model3D::dot(relative, fitCamera.up) / depth;
                     minX = std::min(minX, nx);
                     maxX = std::max(maxX, nx);
                     minY = std::min(minY, ny);
@@ -198,8 +200,6 @@ protected:
         }
         const double spanX = std::max(maxX - minX, 1e-6);
         const double spanY = std::max(maxY - minY, 1e-6);
-        const double boxCenterX = (minX + maxX) * 0.5;
-        const double boxCenterY = (minY + maxY) * 0.5;
         const double focalX = width() * 0.93 / spanX * m_perspectiveZoom;
         const double focalY = height() * 0.93 / spanY * m_perspectiveZoom;
 
@@ -213,8 +213,8 @@ protected:
             // 不会在最后一帧突然从透视换成正交，看起来是一路“压平”过去。
             const double right = Model3D::dot(relative, camera.right);
             const double up = Model3D::dot(relative, camera.up);
-            const double x = center.x() + (right / depth - boxCenterX) * focalX;
-            const double y = center.y() - (up / depth - boxCenterY) * focalY;
+            const double x = center.x() + right / depth * focalX;
+            const double y = center.y() - up / depth * focalY;
             const double ox = center.x() + right * width() * 0.46 * m_orthoZoom;
             const double oy = center.y() - up * height() * 0.46 * m_orthoZoom;
             *screen = QPointF(x + (ox - x) * m_orthoMix, y + (oy - y) * m_orthoMix);
