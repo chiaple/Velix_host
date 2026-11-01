@@ -70,7 +70,8 @@
                 { "key": "modelBody", "label": "机身", "dark": "#3b82f6", "light": "#2563eb" },
                 { "key": "modelWing", "label": "机翼 / 尾翼", "dark": "#cbd5e1", "light": "#64748b" },
                 { "key": "modelAccent", "label": "机头 / 翼尖", "dark": "#f5a524", "light": "#d97706" },
-                { "key": "modelCanopy", "label": "座舱玻璃", "dark": "#0b1220", "light": "#1e293b" },
+                { "key": "modelCanopy", "label": "座舱玻璃（内置飞机）", "dark": "#0b1220", "light": "#1e293b" },
+                { "key": "modelImported", "label": "导入的模型", "dark": "#94a3b8", "light": "#475569" },
                 { "key": "modelShadow", "label": "地面阴影", "dark": "#66000000", "light": "#3364748b" }
             ]
         },

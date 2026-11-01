@@ -2,15 +2,23 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFontMetricsF>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QStandardPaths>
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QTimer>
@@ -23,6 +31,7 @@
 #include "analysis/attitudemath.h"
 #include "analysis/model3dmath.h"
 #include "data/channelstore.h"
+#include "data/modelmesh.h"
 #include "ui/theme.h"
 
 namespace {
@@ -32,7 +41,7 @@ using Model3D::Vec3;
 constexpr double kPi = 3.14159265358979323846;
 
 // 模型分成几个部分，画的时候按部分取主题颜色；换主题不用重新建模型
-enum class Part { Body, Wing, Accent, Canopy };
+enum class Part { Body, Wing, Accent, Canopy, Imported };
 
 struct Face
 {
@@ -194,6 +203,8 @@ QColor partColor(Part part)
         return Theme::color(QStringLiteral("modelAccent"));
     case Part::Canopy:
         return Theme::color(QStringLiteral("modelCanopy"));
+    case Part::Imported:
+        return Theme::color(QStringLiteral("modelImported"));
     }
     return Theme::color(QStringLiteral("modelBody"));
 }
@@ -214,6 +225,47 @@ QColor modelEdgeColor()
     return color;
 }
 
+// 把用户选的模型复制到程序数据目录，布局里存这个副本的路径；原文件挪走 / 删掉也不影响
+QString importModelFile(const QString &source, QString *error)
+{
+    const QFileInfo info(source);
+    if (!info.isFile()) {
+        if (error)
+            *error = QStringLiteral("模型文件不存在：%1").arg(source);
+        return {};
+    }
+
+    const QString modelsDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                              + QStringLiteral("/models");
+    if (info.absolutePath() == modelsDir)
+        return info.absoluteFilePath();
+    if (!QDir().mkpath(modelsDir)) {
+        if (error)
+            *error = QStringLiteral("建不了模型目录：%1").arg(modelsDir);
+        return {};
+    }
+
+    const QString suffix = info.suffix().toLower();
+    QString target = QStringLiteral("%1/model-%2.%3")
+                         .arg(modelsDir)
+                         .arg(QDateTime::currentMSecsSinceEpoch())
+                         .arg(suffix);
+    int attempt = 1;
+    while (QFile::exists(target)) {
+        target = QStringLiteral("%1/model-%2-%3.%4")
+                     .arg(modelsDir)
+                     .arg(QDateTime::currentMSecsSinceEpoch())
+                     .arg(attempt++)
+                     .arg(suffix);
+    }
+    if (!QFile::copy(info.absoluteFilePath(), target)) {
+        if (error)
+            *error = QStringLiteral("复制不了模型到 %1").arg(target);
+        return {};
+    }
+    return target;
+}
+
 } // namespace
 
 // 3D 视口：相机绕模型转，鼠标左键拖动改变方位角和俯仰角
@@ -222,7 +274,8 @@ class Model3DView : public QWidget
 public:
     explicit Model3DView(QWidget *parent = nullptr)
         : QWidget(parent)
-        , m_mesh(buildAircraft())
+        , m_builtinMesh(buildAircraft())
+        , m_mesh(m_builtinMesh)
     {
         setMouseTracking(true);
         setCursor(Qt::OpenHandCursor);
@@ -258,6 +311,45 @@ public:
         cameraPitch = 20.0;
         cameraDistance = 6.5;
         update();
+    }
+
+    QString modelPath() const { return m_modelPath; }
+    QString modelUpAxis() const { return m_modelUpAxis; }
+
+    void restoreBuiltin()
+    {
+        m_mesh = m_builtinMesh;
+        m_modelPath.clear();
+        m_modelUpAxis = QStringLiteral("y");
+        update();
+    }
+
+    bool loadImported(const QString &path, const QString &upAxis, QString *error)
+    {
+        ModelMesh::Mesh imported = ModelMesh::loadFile(path, error);
+        if (imported.faces.empty())
+            return false;
+        ModelMesh::makeYUp(imported, upAxis == QLatin1String("z"));
+
+        QString normalizeError;
+        ModelMesh::normalize(imported, 3.0, &normalizeError);  // 留点边，太大的模型会顶到镜头
+        if (!normalizeError.isEmpty()) {
+            if (error)
+                *error = normalizeError;
+            return false;
+        }
+
+        Mesh mesh;
+        mesh.vertices = std::move(imported.vertices);
+        mesh.faces.reserve(imported.faces.size());
+        for (const ModelMesh::Face &face : imported.faces)
+            mesh.faces.push_back({face.indices, Part::Imported});
+
+        m_mesh = std::move(mesh);
+        m_modelPath = path;
+        m_modelUpAxis = upAxis;
+        update();
+        return true;
     }
 
 protected:
@@ -558,7 +650,10 @@ private:
         }
     }
 
+    Mesh m_builtinMesh;
     Mesh m_mesh;
+    QString m_modelPath;
+    QString m_modelUpAxis = QStringLiteral("y");
     bool m_dragging = false;
     QPoint m_lastMouse;
 };
@@ -662,6 +757,59 @@ void AttitudeTile::openSettings()
     auto *pitchBox = makeChannelBox(m_view->pitchChannel);
     auto *yawBox = makeChannelBox(m_view->yawChannel);
 
+    // 模型文件：显示现在用的模型，可以载入 OBJ / STL 或恢复内置飞机
+    QString modelPath = m_view->modelPath();
+    const QString modelUpAxis = m_view->modelUpAxis();
+
+    auto *modelRow = new QWidget(&dialog);
+    auto *modelRowLayout = new QVBoxLayout(modelRow);
+    modelRowLayout->setContentsMargins(0, 0, 0, 0);
+    modelRowLayout->setSpacing(4);
+    auto *modelLabel = new QLabel(modelRow);
+    modelLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto updateModelLabel = [modelLabel](const QString &path) {
+        modelLabel->setText(path.isEmpty() ? tr("内置飞机") : QFileInfo(path).fileName());
+        modelLabel->setToolTip(path);
+    };
+    updateModelLabel(modelPath);
+    auto *loadModel = new QPushButton(tr("加载模型…"), &dialog);
+    auto *restoreModel = new QPushButton(tr("恢复内置"), &dialog);
+    auto *modelButtons = new QHBoxLayout;
+    modelButtons->addWidget(loadModel);
+    modelButtons->addWidget(restoreModel);
+    modelButtons->addStretch();
+    modelRowLayout->addWidget(modelLabel);
+    modelRowLayout->addLayout(modelButtons);
+
+    auto *upAxis = new QComboBox(&dialog);
+    upAxis->addItem(tr("Y 轴朝上（Blender / OBJ 常见）"), QStringLiteral("y"));
+    upAxis->addItem(tr("Z 轴朝上（CAD / STL 常见）"), QStringLiteral("z"));
+    upAxis->setCurrentIndex(qMax(0, upAxis->findData(modelUpAxis)));
+
+    auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动居中缩放；材质 / 贴图不导入。"), &dialog);
+    modelHint->setProperty("role", "hint");
+    modelHint->setWordWrap(true);
+    modelHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    connect(loadModel, &QPushButton::clicked, &dialog, [&] {
+        const QString path = QFileDialog::getOpenFileName(&dialog, tr("选择 3D 模型"), QDir::homePath(),
+                                                           tr("3D 模型 (*.obj *.stl)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        const QString imported = importModelFile(path, &error);
+        if (imported.isEmpty()) {
+            QMessageBox::warning(&dialog, tr("3D 姿态"), error);
+            return;
+        }
+        modelPath = imported;
+        updateModelLabel(imported);
+    });
+    connect(restoreModel, &QPushButton::clicked, &dialog, [&] {
+        modelPath.clear();
+        updateModelLabel(QString());
+    });
+
     auto *invertRoll = new QCheckBox(tr("横滚反向"), &dialog);
     invertRoll->setChecked(m_view->invertRoll);
     auto *invertPitch = new QCheckBox(tr("俯仰反向"), &dialog);
@@ -680,10 +828,25 @@ void AttitudeTile::openSettings()
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        // 在这里加载，读不进来就留在对话框里改，不把坏路径存进布局
+        if (modelPath.isEmpty()) {
+            m_view->restoreBuiltin();
+        } else {
+            QString error;
+            if (!m_view->loadImported(modelPath, upAxis->currentData().toString(), &error)) {
+                QMessageBox::warning(&dialog, tr("3D 姿态"), tr("模型读不进来：%1").arg(error));
+                return;
+            }
+        }
+        dialog.accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("模型"), modelRow);
+    form->addRow(tr("模型朝上"), upAxis);
+    form->addRow(modelHint);
     form->addRow(tr("横滚通道"), rollBox);
     form->addRow(QString(), invertRoll);
     form->addRow(tr("俯仰通道"), pitchBox);
@@ -721,6 +884,8 @@ QJsonObject AttitudeTile::saveSettings() const
             {"showGrid", m_view->showGrid},
             {"showAxes", m_view->showAxes},
             {"showValues", m_view->showValues},
+            {"model", m_view->modelPath()},
+            {"modelUpAxis", m_view->modelUpAxis()},
             {"cameraYaw", m_view->cameraYaw},
             {"cameraPitch", m_view->cameraPitch},
             {"cameraDistance", m_view->cameraDistance}};
@@ -736,6 +901,18 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     m_view->showGrid = settings.value("showGrid").toBool(true);
     m_view->showAxes = settings.value("showAxes").toBool(false);
     m_view->showValues = settings.value("showValues").toBool(true);
+
+    const QString modelPath = settings.value("model").toString();
+    if (modelPath.isEmpty()) {
+        m_view->restoreBuiltin();
+    } else {
+        QString modelError;
+        if (!m_view->loadImported(modelPath, settings.value("modelUpAxis").toString(QStringLiteral("y")),
+                                  &modelError)) {
+            m_view->restoreBuiltin();
+        }
+    }
+
     m_view->cameraYaw = settings.value("cameraYaw").toDouble(35.0);
     m_view->cameraPitch = qBound(-80.0, settings.value("cameraPitch").toDouble(20.0), 80.0);
     m_view->cameraDistance = qBound(3.2, settings.value("cameraDistance").toDouble(6.5), 14.0);

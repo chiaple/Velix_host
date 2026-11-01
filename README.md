@@ -147,6 +147,8 @@
   - **3D 姿态**：低多边形飞机模型，真正的透视 3D，不是平面地平仪。横滚 / 俯仰 / 航向各绑一个通道(单位度)，
     模型按姿态转；鼠标左键拖动绕模型任意看，滚轮缩放，双击回到默认视角。底部显示 R / P / Y 数值(可以关掉)，
     右键「设置…」里绑通道、横滚 / 俯仰反向、地面网格 / 坐标轴 / 数值显示，也可以点「重置视角」。
+    同一页可以「加载模型…」换成自己的 OBJ / STL（自动居中缩放；模型会复制到程序数据目录，材质 / 贴图不导入；
+    `.velix` 里只存路径，不带模型文件，换电脑要重新加载）。
     相机的角度和距离会存进布局。测试数据里的三路姿态在 CH7 / CH8 / CH9
   - **枚举显示**：把通道的数值换成文字显示，比如设备用一路通道发状态码，0 = 停机、1 = 运行、2 = 故障(跟 C 的 enum 一个意思)。
     右键「设置…」里选通道、填对照表(数值 → 文字)，每一项可以选颜色：普通、蓝、绿(正常)、橙(警告)、红(故障)。
@@ -390,13 +392,13 @@ git push host v0.1.0
 
 ## 测试
 
-协议解析（含自定义协议）、数据中心、频谱计算、纵轴平滑、姿态角度 / 3D 投影、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
+协议解析（含自定义协议）、数据中心、频谱计算、纵轴平滑、姿态角度 / 3D 投影、OBJ / STL 模型解析、自定义指令、自动化流程有单元测试(`tests/`)，不需要界面和硬件：
 
 ```sh
 cd build && ctest --output-on-failure
 ```
 
-也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_protocol`、`tst_attitude`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
+也可以在 Qt Creator / CLion 里直接运行 `tst_streamdecoder`、`tst_protocol`、`tst_attitude`、`tst_modelmesh`、`tst_automation`、`tst_filetransfer`、`tst_serialoptions` 这几个目标。
 
 自定义协议的 JSON 格式见 [docs/custom-protocol.md](docs/custom-protocol.md)；在「设置 → 自定义协议…」里编辑。
 
@@ -444,6 +446,7 @@ src/
 │   ├── filestore.*           文件区：名字、路径、默认传输方式，读文件、CRC32
 │   ├── terminalscreen.*      终端屏幕：把设备发来的字节(带控制序列)交给 libvterm，得到每一格的字和颜色；按键翻成要发的字节
 │   ├── configbundle.*        导出配置文件(.velix)的打包、拆包，流程和文件区按方案合并
+│   ├── modelmesh.*           OBJ / STL 模型解析、Z 轴转 Y 轴、居中缩放
 │   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪、最近的空位、跟邻居吸附对齐、对齐参考线
 ├── analysis/               分析计算(不含界面代码)
 │   ├── spectrum.*            频谱：FFT、汉宁窗、幅值谱、找峰
@@ -516,7 +519,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)
+tests/                      单元测试：tst_streamdecoder(通信和数据)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(导出配置)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
