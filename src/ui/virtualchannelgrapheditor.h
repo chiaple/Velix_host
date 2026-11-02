@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QWidget>
+
+class ChannelStore;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QTableWidget;
+class QToolButton;
+
+// 虚拟通道的线性公式编辑器：信号源 → 若干加减乘除步骤 → 输出。
+// 生成的代码带一段 base64 JSON 和哈希；代码没被手改时，可以反解析回图形。
+class VirtualChannelGraphEditor : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit VirtualChannelGraphEditor(ChannelStore *store, QWidget *parent = nullptr);
+
+    void resetToDefault();
+    QString code() const;
+    bool applyCode(const QString &code);
+
+signals:
+    void graphChanged(const QString &code);
+
+private:
+    void refreshChannels();
+    void updateSourceFields();
+    void addStep(const QString &op = QStringLiteral("+"), const QString &value = QStringLiteral("1"));
+    void refreshStepValues();
+    void changed();
+    QString sourceExpression() const;
+    QString stepExpression(const QString &value) const;
+
+    ChannelStore *m_store;
+    QComboBox *m_source = nullptr;
+    QComboBox *m_channel = nullptr;
+    QDoubleSpinBox *m_amplitude = nullptr;
+    QDoubleSpinBox *m_frequency = nullptr;
+    QDoubleSpinBox *m_phase = nullptr;
+    QDoubleSpinBox *m_constant = nullptr;
+    QDoubleSpinBox *m_sampleRate = nullptr;
+    QTableWidget *m_steps = nullptr;
+    QToolButton *m_addStep = nullptr;
+    QToolButton *m_removeStep = nullptr;
+    bool m_loading = false;
+};

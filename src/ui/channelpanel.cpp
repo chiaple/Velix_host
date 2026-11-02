@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
 #include <QToolButton>
@@ -17,6 +18,7 @@
 #include "data/channelstore.h"
 #include "data/virtualchannelmanager.h"
 #include "ui/channellistmodel.h"
+#include "ui/virtualchannelgrapheditor.h"
 
 namespace {
 
@@ -33,6 +35,7 @@ public:
         m_name = new QLineEdit(this);
         m_unit = new QLineEdit(this);
         m_code = new QPlainTextEdit(this);
+        m_graph = new VirtualChannelGraphEditor(store, this);
         m_color = QColor(QStringLiteral("#3b82f6"));
 
         if (editIndex >= 0) {
@@ -41,18 +44,21 @@ public:
             m_unit->setText(channel.unit);
             m_color = channel.color;
             m_code->setPlainText(manager->code(editIndex));
+            m_graph->applyCode(m_code->toPlainText());
         } else {
             m_name->setText(QStringLiteral("虚拟通道"));
-            m_code->setPlainText(QStringLiteral(
-                "function tick(ctx) {\n"
-                "    // ctx.value(\"通道名\") 取实际通道当前帧的值\n"
-                "    // ctx.time 是秒，ctx.frame 是帧号，ctx.rate 是帧率\n"
-                "    return Math.sin(2 * Math.PI * 1 * ctx.time);\n"
-                "}\n"
-                "// 没有实际数据时虚拟定时器的采样率(Hz)\n"
-                "tick.sampleRate = 1000;"));
+            m_graph->resetToDefault();
+            m_code->setPlainText(m_graph->code());
         }
-        m_code->setMinimumSize(520, 220);
+        m_code->setMinimumSize(520, 260);
+
+        auto *tabs = new QTabWidget(this);
+        tabs->addTab(m_graph, tr("图形"));
+        tabs->addTab(m_code, tr("代码"));
+        m_syncHint = new QLabel(this);
+        m_syncHint->setProperty("role", "hint");
+        m_syncHint->setWordWrap(true);
+        m_syncHint->setText(tr("图形和代码双向同步；手动改代码后，如果还能识别，图形会跟着变，否则保留代码模式。"));
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {
@@ -73,9 +79,31 @@ public:
         auto *form = new QFormLayout;
         form->addRow(tr("名称"), m_name);
         form->addRow(tr("单位"), m_unit);
-        form->addRow(tr("代码"), m_code);
         auto *layout = new QVBoxLayout(this);
         layout->addLayout(form);
+        layout->addWidget(tabs, 1);
+        layout->addWidget(m_syncHint);
+
+        // 图形改完生成代码；代码改完尝试反解析回图形。m_syncing 防止两边互相触发死循环
+        connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this](const QString &generated) {
+            if (m_syncing)
+                return;
+            m_syncing = true;
+            m_code->setPlainText(generated);
+            m_syncing = false;
+            m_syncHint->setText(tr("图形和代码已同步。"));
+        });
+        connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
+            if (m_syncing)
+                return;
+            m_syncing = true;
+            const bool parsed = m_graph->applyCode(m_code->toPlainText());
+            m_syncing = false;
+            m_syncHint->setText(parsed
+                                    ? tr("图形和代码已同步。")
+                                    : tr("代码已手动修改：图形不会自动改它；再改图形会重新生成代码。"));
+        });
+
         layout->addWidget(buttons);
     }
 
@@ -85,6 +113,9 @@ private:
     QLineEdit *m_name = nullptr;
     QLineEdit *m_unit = nullptr;
     QPlainTextEdit *m_code = nullptr;
+    VirtualChannelGraphEditor *m_graph = nullptr;
+    QLabel *m_syncHint = nullptr;
+    bool m_syncing = false;
     QColor m_color;
     QString m_error;
 };

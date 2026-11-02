@@ -212,6 +212,8 @@ qt_add_executable(appVelixHost
     src/ui/channellistmodel.cpp
     src/ui/channelpanel.h
     src/ui/channelpanel.cpp
+    src/ui/virtualchannelgrapheditor.h
+    src/ui/virtualchannelgrapheditor.cpp
     src/ui/waveformview.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h
@@ -487,6 +489,13 @@ add_test(NAME tst_attitude COMMAND tst_attitude)
 qt_add_executable(tst_modelmesh tests/tst_modelmesh.cpp)
 target_link_libraries(tst_modelmesh PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modelmesh COMMAND tst_modelmesh)
+
+qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
+    src/ui/virtualchannelgrapheditor.cpp
+    src/ui/virtualchannelgrapheditor.h
+)
+target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
