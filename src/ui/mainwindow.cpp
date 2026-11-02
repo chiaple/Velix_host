@@ -1,5 +1,7 @@
 #include "ui/mainwindow.h"
 
+#include "comm/replaysource.h"
+
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDialog>
@@ -708,7 +710,7 @@ void MainWindow::changeEvent(QEvent *event)
 void MainWindow::setupCentralArea()
 {
     m_console = new ConsolePanel(this);
-    m_workspace = new Workspace(m_store, this);
+    m_workspace = new Workspace(m_store, m_virtualChannels, this);
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件跟侧边栏的命令行显示同一份记录
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_commandPanel = new CommandPanel(m_commands, this);
@@ -851,7 +853,10 @@ void MainWindow::toggleRecording()
     const QString name = QStringLiteral("/Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
     const QString path = QFileDialog::getSaveFileName(this, tr("录制到"), QDir::homePath() + name, tr("Velix 录制 (*.vxrec)"));
     QString error;
-    if (path.isEmpty() || !m_recorder->start(path, &error)) {
+    QJsonObject metadata;
+    if (m_virtualChannels)
+        metadata.insert(QStringLiteral("virtualChannels"), m_virtualChannels->definitions());
+    if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));
         updateRecordButton();
@@ -899,6 +904,14 @@ void MainWindow::connectDataFlow()
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 if (m_virtualChannels)
                     m_virtualChannels->clear();
+            }
+            // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义，实际帧到了再建通道
+            if (auto *replay = qobject_cast<ReplaySource *>(source)) {
+                const QJsonObject metadata = replay->metadata();
+                // 旧录制没有 virtualChannels 这一项，保留当前布局里的定义
+                if (m_virtualChannels && metadata.contains(QStringLiteral("virtualChannels")))
+                    m_virtualChannels->setDefinitions(
+                        metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来

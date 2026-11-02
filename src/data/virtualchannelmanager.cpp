@@ -1,6 +1,8 @@
 #include "data/virtualchannelmanager.h"
 
 #include <QJSEngine>
+#include <QJsonArray>
+#include <QJsonObject>
 
 #include <cmath>
 #include <limits>
@@ -71,6 +73,14 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
     entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
                                : int(kDefaultRate);
 
+    Definition definition;
+    definition.name = entry->name;
+    definition.unit = unit.trimmed();
+    definition.code = code;
+    definition.color = color;
+    m_definitions.push_back(definition);
+    entry->definitionIndex = int(m_definitions.size()) - 1;
+
     entry->storeIndex = m_store->addVirtualChannel(entry->name, unit, color);
     entry->function = function;
     entry->contextObject = contextObject;
@@ -83,6 +93,100 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
 void VirtualChannelManager::clear()
 {
     m_entries.clear();
+    updateIdleInterval();
+}
+
+bool VirtualChannelManager::hasActualChannels() const
+{
+    for (int i = 0; i < m_store->count(); ++i) {
+        if (!m_store->channel(i).virtualChannel)
+            return true;
+    }
+    return false;
+}
+
+void VirtualChannelManager::clearLiveChannels()
+{
+    for (auto it = m_entries.rbegin(); it != m_entries.rend(); ++it) {
+        if ((*it)->storeIndex >= 0)
+            m_store->removeVirtualChannel((*it)->storeIndex);
+    }
+    m_entries.clear();
+    updateIdleInterval();
+}
+
+QJsonArray VirtualChannelManager::definitions() const
+{
+    // 用户在通道列表里改了名字 / 单位时，以 ChannelStore 里的为准
+    std::vector<Definition> defs = m_definitions;
+    for (const auto &entry : m_entries) {
+        if (entry->definitionIndex < 0 || entry->definitionIndex >= int(defs.size()))
+            continue;
+        if (entry->storeIndex < 0 || entry->storeIndex >= m_store->count())
+            continue;
+        const ChannelStore::Channel &channel = m_store->channel(entry->storeIndex);
+        defs[size_t(entry->definitionIndex)].name = channel.name;
+        defs[size_t(entry->definitionIndex)].unit = channel.unit;
+        defs[size_t(entry->definitionIndex)].color = channel.color;
+    }
+
+    QJsonArray array;
+    for (const Definition &def : defs) {
+        array.append(QJsonObject{{QStringLiteral("name"), def.name},
+                                 {QStringLiteral("unit"), def.unit},
+                                 {QStringLiteral("color"), def.color.name()},
+                                 {QStringLiteral("code"), def.code}});
+    }
+    return array;
+}
+
+void VirtualChannelManager::setDefinitions(const QJsonArray &definitions)
+{
+    clearLiveChannels();
+    m_definitions.clear();
+    for (const QJsonValue &value : definitions) {
+        const QJsonObject object = value.toObject();
+        Definition def;
+        def.name = object.value(QStringLiteral("name")).toString().trimmed();
+        def.unit = object.value(QStringLiteral("unit")).toString();
+        def.code = object.value(QStringLiteral("code")).toString();
+        def.color = QColor(object.value(QStringLiteral("color")).toString());
+        if (!def.name.isEmpty() && !def.code.isEmpty())
+            m_definitions.push_back(def);
+    }
+    if (hasActualChannels())
+        materialize();
+}
+
+void VirtualChannelManager::materialize()
+{
+    if (!m_entries.empty() || m_definitions.empty() || !hasActualChannels())
+        return;
+    for (size_t di = 0; di < m_definitions.size(); ++di) {
+        const Definition &def = m_definitions[di];
+        auto entry = std::make_unique<Entry>();
+        entry->definitionIndex = int(di);
+        entry->name = def.name;
+        entry->engine = std::make_unique<QJSEngine>();
+        entry->context = new VirtualContext();
+        QJSValue contextObject = entry->engine->newQObject(entry->context);
+        entry->engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
+        const QJSValue result = entry->engine->evaluate(def.code);
+        if (result.isError() || entry->engine->hasError())
+            continue;
+        const QJSValue function = entry->engine->globalObject().property(QStringLiteral("tick"));
+        if (!function.isCallable())
+            continue;
+        const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
+        entry->sampleRate = rateValue.isNumber()
+                                ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
+                                : int(kDefaultRate);
+        entry->function = function;
+        entry->contextObject = contextObject;
+        entry->code = def.code;
+        entry->storeIndex = m_store->addVirtualChannel(def.name, def.unit, def.color);
+        m_entries.push_back(std::move(entry));
+    }
     updateIdleInterval();
 }
 
@@ -152,6 +256,13 @@ bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &
     entry->name = name.trimmed();
     entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
                                : int(kDefaultRate);
+    if (entry->definitionIndex >= 0 && entry->definitionIndex < int(m_definitions.size())) {
+        Definition &def = m_definitions[size_t(entry->definitionIndex)];
+        def.name = name.trimmed();
+        def.unit = unit.trimmed();
+        def.code = code;
+        def.color = color;
+    }
     m_store->updateVirtualChannel(storeIndex, name, unit, color);
     updateIdleInterval();
     return true;
@@ -180,7 +291,11 @@ void VirtualChannelManager::evaluate(Entry &entry, qint64 frame, double time,
 
 void VirtualChannelManager::processFrames(const QList<QList<float>> &frames)
 {
-    if (frames.isEmpty() || m_entries.empty())
+    if (frames.isEmpty())
+        return;
+    if (m_entries.empty())
+        materialize();
+    if (m_entries.empty())
         return;
 
     m_lastActual.restart();

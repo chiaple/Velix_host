@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -10,8 +11,10 @@
 // 录制文件(.vxrec)：把收到的原始字节连同到达时间存下来，以后用「回放文件」按原来的节奏重放。
 //
 // 文件格式(二进制，小端)：
-//   "VXREC1\n"                         开头 7 个字节，认文件用
+//   "VXREC2\n"                         开头 7 个字节
+//   uint32 元数据长度 · 元数据(UTF-8 JSON)   虚拟通道定义
 //   重复：uint32 距开始多少毫秒 · uint32 这一段多少字节 · 字节本身
+// 也兼容旧的 VXREC1(没有元数据)
 // 存原始字节而不是解析后的波形：回放时走跟真设备一样的解析流程，换了协议设置也能重新解析
 
 namespace Recording {
@@ -23,7 +26,8 @@ struct Chunk
 };
 
 // 读整个录制文件。不是录制文件、或者文件坏了(读到一半断了)返回 false，error 里写原因；坏的部分之前的照样返回
-bool load(const QString &path, QList<Chunk> *chunks, QString *error);
+bool load(const QString &path, QList<Chunk> *chunks, QString *error,
+          QJsonObject *metadata = nullptr);
 
 } // namespace Recording
 
@@ -36,6 +40,7 @@ public:
     using QObject::QObject;
 
     bool start(const QString &path, QString *error);
+    bool start(const QString &path, const QJsonObject &metadata, QString *error);
     void record(const QByteArray &data);
     void stop();
 
@@ -48,4 +53,5 @@ private:
     QFile m_file;
     QElapsedTimer m_clock;
     qint64 m_bytes = 0;
+    QJsonObject m_metadata;
 };

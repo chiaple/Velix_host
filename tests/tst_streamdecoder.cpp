@@ -19,6 +19,8 @@
 #include "data/timewindow.h"
 #include "data/virtualchannelmanager.h"
 
+#include <QJsonArray>
+
 namespace {
 
 // 按 JustFloat 格式打包一帧：N 个小端 float + 00 00 80 7F
@@ -594,6 +596,19 @@ void TestStreamDecoder::virtualChannelComputes()
     store.appendFrames({{5.0f}});
     manager.processFrames({{5.0f}});
     QCOMPARE(store.channel(1).samples.last(), 15.0f);
+
+    // 定义能存出来，换一个 ChannelStore / Manager 恢复后继续算
+    const QJsonArray definitions = manager.definitions();
+    QCOMPARE(definitions.size(), 1);
+    ChannelStore restoredStore(100);
+    restoredStore.applyMeta({{QStringLiteral("A相"), QStringLiteral("A")}});
+    VirtualChannelManager restored(&restoredStore);
+    restored.setDefinitions(definitions);
+    QCOMPARE(restoredStore.count(), 2);
+    QVERIFY(restoredStore.channel(1).virtualChannel);
+    restoredStore.appendFrames({{7.0f}});
+    restored.processFrames({{7.0f}});
+    QCOMPARE(restoredStore.channel(1).samples.last(), 21.0f);
 
     // 新代码语法错误：保留旧代码，返回值失败
     const bool bad = manager.updateVirtualChannel(1, QStringLiteral("坏代码"), QStringLiteral("V"),

@@ -1,6 +1,8 @@
 // 录制(.vxrec)和回放：录进去的字节和时间读得回来，回放按原来的间隔放、倍速、循环、坏文件
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -14,6 +16,7 @@ class TestRecording : public QObject
 
 private slots:
     void recordAndLoad();
+    void recordAndLoadMetadata();
     void replayFastest();
     void replayKeepsTiming();
     void replayLoops();
@@ -52,6 +55,33 @@ void TestRecording::recordAndLoad()
     QCOMPARE(chunks.at(2).data, QByteArray("def"));
     QVERIFY(chunks.at(1).timeMs >= 90 && chunks.at(1).timeMs < 400);  // 时间大致对
     QVERIFY(chunks.at(2).timeMs > chunks.at(1).timeMs);
+}
+
+void TestRecording::recordAndLoadMetadata()
+{
+    const QString path = m_dir.filePath("metadata.vxrec");
+    Recorder recorder;
+    QString error;
+    QJsonObject metadata{
+        {QStringLiteral("virtualChannels"),
+         QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("虚拟通道")},
+                                {QStringLiteral("unit"), QStringLiteral("V")},
+                                {QStringLiteral("color"), QStringLiteral("#3b82f6")},
+                                {QStringLiteral("code"), QStringLiteral("function tick(ctx) { return 1; }")}}}}};
+    QVERIFY(recorder.start(path, metadata, &error));
+    recorder.record("abc");
+    recorder.stop();
+
+    QList<Recording::Chunk> chunks;
+    QJsonObject loaded;
+    QVERIFY(Recording::load(path, &chunks, &error, &loaded));
+    QCOMPARE(chunks.size(), 1);
+    QCOMPARE(chunks.first().data, QByteArray("abc"));
+    QCOMPARE(loaded.value(QStringLiteral("virtualChannels")).toArray().size(), 1);
+
+    ReplaySource source;
+    QVERIFY(source.open(path, 0.0, false));
+    QCOMPARE(source.metadata().value(QStringLiteral("virtualChannels")).toArray().size(), 1);
 }
 
 void TestRecording::replayFastest()

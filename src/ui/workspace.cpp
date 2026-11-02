@@ -19,6 +19,7 @@
 #include <iterator>
 
 #include "data/channelstore.h"
+#include "data/virtualchannelmanager.h"
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
@@ -69,9 +70,10 @@ constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
 
 } // namespace
 
-Workspace::Workspace(ChannelStore *store, QWidget *parent)
+Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
+    , m_virtualChannels(virtualChannels)
     , m_window(new TimeWindow(store, this))
     , m_rateMeter(new FrameRateMeter(store, this))
     , m_tabBar(new QTabBar(this))
@@ -436,6 +438,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //   ],
 //   "channelNames": {"0": "电流", "3": "转速"}   用户在通道列表里改的名字(按通道编号)，没改过的不写
 //   "channelUnits": {"0": "A", "3": "rpm"}       用户改的单位，没改过的不写
+//   "virtualChannels": [...]                     虚拟通道的名称、单位、颜色、代码
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
 //   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 //   "profiles": {...}, "automation": {...}, "files": [...]   方案和当前方案的流程、文件区(见 ProfileStore::save)
@@ -473,6 +476,11 @@ QJsonObject Workspace::saveLayout() const
             unitMap.insert(QString::number(it.key()), it.value());
         layout.insert("channelUnits", unitMap);
     }
+    if (m_virtualChannels) {
+        const QJsonArray virtualChannels = m_virtualChannels->definitions();
+        if (!virtualChannels.isEmpty())
+            layout.insert("virtualChannels", virtualChannels);
+    }
     return layout;
 }
 
@@ -499,6 +507,10 @@ void Workspace::restoreLayout(const QJsonObject &layout)
             units.insert(index, it.value().toString());
     }
     m_store->setUnits(units);
+
+    // 虚拟通道定义要在恢复页面控件之前放好，控件里的通道下标才能对得上
+    if (m_virtualChannels)
+        m_virtualChannels->setDefinitions(layout.value("virtualChannels").toArray());
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {

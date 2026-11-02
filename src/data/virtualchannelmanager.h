@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJSValue>
+#include <QJsonArray>
 #include <QList>
 #include <QObject>
 #include <QString>
@@ -67,12 +68,25 @@ public:
                               QString *error = nullptr);
     QString code(int storeIndex) const;
 
+    // 保存 / 恢复虚拟通道定义(名称、单位、颜色、代码)。回放和布局都靠它
+    QJsonArray definitions() const;
+    void setDefinitions(const QJsonArray &definitions);
+
 public slots:
     void processFrames(const QList<QList<float>> &frames);
 
 private:
+    struct Definition
+    {
+        QString name;
+        QString unit;
+        QString code;
+        QColor color;
+    };
+
     struct Entry
     {
+        int definitionIndex = -1;
         int storeIndex = -1;
         QString name;
         QString code;
@@ -90,8 +104,12 @@ private:
                          double rate);
     void onIdle();
     void updateIdleInterval();
+    bool hasActualChannels() const;
+    void clearLiveChannels();
+    void materialize();
 
     ChannelStore *m_store;
+    std::vector<Definition> m_definitions;
     std::vector<std::unique_ptr<Entry>> m_entries;
     QTimer m_idleTimer;
     QElapsedTimer m_lastActual;

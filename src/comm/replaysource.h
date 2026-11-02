@@ -3,6 +3,8 @@
 #include <QList>
 
 #include "comm/datasource.h"
+
+#include <QJsonObject>
 #include "comm/recording.h"
 
 class QTimer;
@@ -24,6 +26,7 @@ public:
     bool isOpen() const override { return m_open; }
     qint64 write(const QByteArray &data) override;  // 回放时发不出去，提示一下
     QString description() const override;
+    QJsonObject metadata() const { return m_metadata; }
 
 private:
     void playNext();
@@ -36,4 +39,5 @@ private:
     bool m_loop = false;
     bool m_open = false;
     QString m_name;
+    QJsonObject m_metadata;
 };

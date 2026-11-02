@@ -18,7 +18,8 @@ bool ReplaySource::open(const QString &path, double speed, bool loop)
 {
     close();
     QString error;
-    if (!Recording::load(path, &m_chunks, &error)) {
+    m_metadata = QJsonObject();
+    if (!Recording::load(path, &m_chunks, &error, &m_metadata)) {
         if (m_chunks.isEmpty()) {
             emit errorOccurred(tr("回放打不开 %1：%2").arg(QFileInfo(path).fileName(), error));
             return false;
