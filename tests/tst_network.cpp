@@ -63,6 +63,7 @@ void TestNetwork::tcpClientReportsRefused()
     const quint16 port = probe.localPort();
 
     TcpClientSource source;
+    QSignalSpy opened(&source, &DataSource::opened);
     QSignalSpy error(&source, &DataSource::errorOccurred);
     QSignalSpy closed(&source, &DataSource::closed);
     source.open(QStringLiteral("127.0.0.1"), port);
@@ -70,7 +71,14 @@ void TestNetwork::tcpClientReportsRefused()
     QVERIFY(error.wait(10000));
     QVERIFY(!source.isOpen());
     QVERIFY(!source.isConnecting());  // 可以重新点连接
-    QCOMPARE(closed.count(), 0);       // 没连上过，不算"断开"
+    if (opened.isEmpty()) {
+        QCOMPARE(closed.count(), 0);  // 没连上过，不算"断开"
+    } else {
+        // 端口号可能刚好被别的本机 TCP 服务占用，连接短暂成功后又被关掉；
+        // 这种情况 closed 是正确行为，但仍然要求它只能跟着 opened 出现
+        QCOMPARE(opened.count(), 1);
+        QCOMPARE(closed.count(), 1);
+    }
 }
 
 // 正在连接：发起连接后马上是「正在连」(界面靠它把按钮换成「取消」、不让再连别的)，连上后就不是了；
