@@ -1,6 +1,7 @@
 #include "ui/channellistmodel.h"
 
 #include <QColor>
+#include <QFont>
 #include <QFontDatabase>
 
 #include <cmath>
@@ -21,9 +22,34 @@ ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
     });
 }
 
+int ChannelListModel::separatorRow() const
+{
+    int firstVirtual = -1;
+    for (int i = 0; i < m_rows && i < m_store->count(); ++i) {
+        if (m_store->channel(i).virtualChannel) {
+            firstVirtual = i;
+            break;
+        }
+    }
+    // 第一个通道就是虚拟通道(还没有实际通道)时，上面没有可分隔的实际通道
+    return firstVirtual > 0 ? firstVirtual : -1;
+}
+
+int ChannelListModel::channelIndexAt(int row) const
+{
+    const int separator = separatorRow();
+    if (row < 0 || row >= rowCount())
+        return -1;
+    if (separator >= 0 && row == separator)
+        return -1;
+    return separator >= 0 && row > separator ? row - 1 : row;
+}
+
 int ChannelListModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : m_rows;  // 表格没有子项，只有根节点下面有行
+    if (parent.isValid())
+        return 0;  // 表格没有子项，只有根节点下面有行
+    return m_rows + (separatorRow() >= 0 ? 1 : 0);
 }
 
 int ChannelListModel::columnCount(const QModelIndex &parent) const
@@ -34,10 +60,27 @@ int ChannelListModel::columnCount(const QModelIndex &parent) const
 // role 表示"问的是哪方面"：显示的文字、图标、勾选状态、对齐方式……
 QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 {
-    if (!index.isValid() || index.row() >= m_rows)
+    if (!index.isValid() || index.row() >= rowCount())
         return {};
 
-    const ChannelStore::Channel &channel = m_store->channel(index.row());
+    const int channelRow = channelIndexAt(index.row());
+    if (channelRow < 0) {
+        // 实际通道和虚拟通道之间的分隔行：跨列显示一行小标题
+        if (index.column() == NameColumn) {
+            if (role == Qt::DisplayRole)
+                return tr("虚拟通道");
+            if (role == Qt::ForegroundRole)
+                return Theme::color(QStringLiteral("mutedText"));
+            if (role == Qt::FontRole) {
+                QFont font;
+                font.setBold(true);
+                return font;
+            }
+        }
+        return {};
+    }
+
+    const ChannelStore::Channel &channel = m_store->channel(channelRow);
 
     switch (index.column()) {
     case NameColumn:
@@ -78,6 +121,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
 Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 {
+    if (channelIndexAt(index.row()) < 0)
+        return Qt::NoItemFlags;
     Qt::ItemFlags flags = QAbstractTableModel::flags(index);
     if (index.column() == NameColumn || index.column() == UnitColumn)
         flags |= Qt::ItemIsEditable;
@@ -86,19 +131,20 @@ Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 
 bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    if (role != Qt::EditRole || index.row() >= m_rows)
+    const int channelRow = channelIndexAt(index.row());
+    if (role != Qt::EditRole || channelRow < 0)
         return false;
     if (index.column() == NameColumn) {
         // 改回跟设备给的一样、或者清空：都当成不用自己的名字了
         const QString name = value.toString().trimmed();
-        const ChannelStore::Channel &channel = m_store->channel(index.row());
-        m_store->setAlias(index.row(), name == channel.deviceName ? QString() : name);
+        const ChannelStore::Channel &channel = m_store->channel(channelRow);
+        m_store->setAlias(channelRow, name == channel.deviceName ? QString() : name);
         return true;
     }
     if (index.column() == UnitColumn) {
         const QString unit = value.toString().trimmed();
-        const ChannelStore::Channel &channel = m_store->channel(index.row());
-        m_store->setUnit(index.row(), unit == channel.deviceUnit ? QString() : unit);
+        const ChannelStore::Channel &channel = m_store->channel(channelRow);
+        m_store->setUnit(channelRow, unit == channel.deviceUnit ? QString() : unit);
         return true;
     }
     return false;
@@ -122,6 +168,6 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
 
 void ChannelListModel::refreshValues()
 {
-    if (m_rows > 0)
-        emit dataChanged(index(0, ValueColumn), index(m_rows - 1, ValueColumn), {Qt::DisplayRole});
+    if (rowCount() > 0)
+        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn), {Qt::DisplayRole});
 }

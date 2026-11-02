@@ -28,6 +28,11 @@ public:
     // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来
     void refreshValues();
 
+    // 实际通道和虚拟通道之间的分隔行；没有虚拟通道或全是虚拟通道时返回 -1。
+    // 这个行不是通道，channelIndexAt() 会返回 -1
+    int separatorRow() const;
+    int channelIndexAt(int row) const;
+
 private:
     ChannelStore *m_store;
     int m_rows = 0;

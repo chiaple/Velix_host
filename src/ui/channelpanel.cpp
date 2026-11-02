@@ -84,11 +84,13 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [table, store](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [table, store, model](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
-        const int row = index.row();
+        const int row = model->channelIndexAt(index.row());
+        if (row < 0)
+            return;
         QMenu menu(table);
         menu.addAction(tr("改名…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
@@ -112,6 +114,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::UnitColumn,
                                                     QHeaderView::ResizeToContents);
     table->setColumnWidth(ChannelListModel::ValueColumn, 96);
+
+    // 分隔行跨所有列显示「虚拟通道」；模型重置后要重新设
+    auto updateSeparatorSpan = [table, model] {
+        table->clearSpans();
+        const int row = model->separatorRow();
+        if (row >= 0)
+            table->setSpan(row, 0, 1, ChannelListModel::ColumnCount);
+    };
+    connect(store, &ChannelStore::channelsChanged, this, updateSeparatorSpan);
+    connect(model, &QAbstractItemModel::modelReset, this, updateSeparatorSpan);
+    updateSeparatorSpan();
 
     auto *addVirtual = new QToolButton(this);
     addVirtual->setText(tr("＋ 虚拟通道"));
