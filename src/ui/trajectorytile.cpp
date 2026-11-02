@@ -1431,11 +1431,14 @@ void TrajectoryTile::placeButtonBar()
     const int barWidth = m_buttonBar->width();
     const int x = qMax(0, host->width() - barWidth);
     const QPoint titlePos = titlePosition(titleSize());
-    const int titleBottom = titlePos.y() + titleSize().height();
-    // 标题和按钮放不下同一行时，按钮下移到标题下面。
-    // 按钮条内部还有 6px 上边距，这里减掉，第二行才会紧贴标题而不是留一条大缝
-    const bool fits = x >= titlePos.x() + titleSize().width() + 12;
-    const int y = fits ? 0 : qMax(0, titleBottom - 4);
+    const QPoint hostOrigin = host->mapTo(this, QPoint(0, 0));
+    // 标题位置是 Tile 坐标，按钮条挂在内容层；减掉内容层偏移，才能算同一行 / 下一行
+    const int titleRightInHost = titlePos.x() + titleSize().width() - hostOrigin.x();
+    const int titleBottomInHost = titlePos.y() + titleSize().height() - hostOrigin.y();
+    const bool fits = x >= titleRightInHost + 12;
+    // 按钮条自己有上边距，减掉后按钮顶边正好在标题下沿 2px
+    const int topMargin = m_buttonBar->layout() ? m_buttonBar->layout()->contentsMargins().top() : 0;
+    const int y = fits ? 0 : qMax(0, titleBottomInHost - topMargin + 2);
     m_buttonBar->move(x, y);
     m_buttonBar->show();
     m_buttonBar->raise();
