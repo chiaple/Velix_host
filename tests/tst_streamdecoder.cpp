@@ -583,6 +583,25 @@ void TestStreamDecoder::virtualChannelComputes()
     store.appendFrames({{4.0f}});
     manager.processFrames({{4.0f}});
     QCOMPARE(store.channel(1).samples.last(), 8.0f);
+
+    // 改代码：先编译新引擎，成功才替换；名字和单位也一起更新
+    const QString triple = QStringLiteral(
+        "function tick(ctx) { return ctx.value(\"A相\") * 3; }");
+    QVERIFY2(manager.updateVirtualChannel(1, QStringLiteral("三倍"), QStringLiteral("V"),
+                                          QColor(QStringLiteral("#22c55e")), triple, &error),
+             qPrintable(error));
+    QCOMPARE(store.channel(1).name, QStringLiteral("三倍"));
+    store.appendFrames({{5.0f}});
+    manager.processFrames({{5.0f}});
+    QCOMPARE(store.channel(1).samples.last(), 15.0f);
+
+    // 新代码语法错误：保留旧代码，返回值失败
+    const bool bad = manager.updateVirtualChannel(1, QStringLiteral("坏代码"), QStringLiteral("V"),
+                                                  QColor(), QStringLiteral("function tick( {"), &error);
+    QVERIFY(!bad);
+    store.appendFrames({{6.0f}});
+    manager.processFrames({{6.0f}});
+    QCOMPARE(store.channel(1).samples.last(), 18.0f);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

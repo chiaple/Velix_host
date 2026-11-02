@@ -88,6 +88,20 @@ void ChannelStore::removeVirtualChannel(int index)
     emit channelsChanged();
 }
 
+void ChannelStore::updateVirtualChannel(int index, const QString &name, const QString &unit,
+                                        const QColor &color)
+{
+    if (index < 0 || index >= count() || !m_channels[size_t(index)].virtualChannel)
+        return;
+    Channel &channel = m_channels[size_t(index)];
+    channel.name = name.trimmed();
+    channel.deviceName = channel.name;
+    channel.unit = unit.trimmed();
+    channel.deviceUnit = channel.unit;
+    channel.color = color;
+    emit channelsChanged();
+}
+
 void ChannelStore::setSampleAtFrame(int index, qint64 frameNumber, float value)
 {
     if (index < 0 || index >= count())

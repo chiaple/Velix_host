@@ -62,6 +62,10 @@ public:
     bool addVirtualChannel(const QString &name, const QString &unit, const QColor &color,
                            const QString &code, QString *error = nullptr);
     void clear();
+    bool updateVirtualChannel(int storeIndex, const QString &name, const QString &unit,
+                              const QColor &color, const QString &code,
+                              QString *error = nullptr);
+    QString code(int storeIndex) const;
 
 public slots:
     void processFrames(const QList<QList<float>> &frames);
@@ -71,8 +75,10 @@ private:
     {
         int storeIndex = -1;
         QString name;
+        QString code;
+        // context 由 QJSEngine::newQObject 接管，不能再用 unique_ptr 删一次
+        VirtualContext *context = nullptr;
         std::unique_ptr<QJSEngine> engine;
-        std::unique_ptr<VirtualContext> context;
         QJSValue function;
         QJSValue contextObject;
     };

@@ -58,6 +58,7 @@ public:
     // 虚拟通道：追加在最后，缓冲区补齐到和实际通道一样长。返回它在 ChannelStore 里的下标
     int addVirtualChannel(const QString &name, const QString &unit, const QColor &color);
     void removeVirtualChannel(int index);
+    void updateVirtualChannel(int index, const QString &name, const QString &unit, const QColor &color);
     // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN
     void setSampleAtFrame(int index, qint64 frameNumber, float value);
     // 没有实际数据时由虚拟时钟补一帧：实际通道填 NaN，虚拟通道填 values 里的值

@@ -23,25 +23,44 @@ namespace {
 class VirtualChannelDialog : public QDialog
 {
 public:
-    explicit VirtualChannelDialog(QWidget *parent = nullptr)
+    VirtualChannelDialog(VirtualChannelManager *manager, ChannelStore *store, int editIndex,
+                         QWidget *parent = nullptr)
         : QDialog(parent)
+        , m_manager(manager)
+        , m_editIndex(editIndex)
     {
-        setWindowTitle(tr("新增虚拟通道"));
-        auto *name = new QLineEdit(QStringLiteral("虚拟通道"), this);
-        auto *unit = new QLineEdit(this);
-        auto *code = new QPlainTextEdit(this);
-        code->setPlainText(QStringLiteral(
-            "function tick(ctx) {\n"
-            "    // ctx.value(\"通道名\") 取实际通道当前帧的值\n"
-            "    // ctx.time 是秒，ctx.frame 是帧号，ctx.rate 是帧率\n"
-            "    return Math.sin(2 * Math.PI * 1 * ctx.time);\n"
-            "}"));
-        code->setMinimumSize(520, 220);
+        setWindowTitle(editIndex >= 0 ? tr("编辑虚拟通道") : tr("新增虚拟通道"));
+        m_name = new QLineEdit(this);
+        m_unit = new QLineEdit(this);
+        m_code = new QPlainTextEdit(this);
+        m_color = QColor(QStringLiteral("#3b82f6"));
+
+        if (editIndex >= 0) {
+            const ChannelStore::Channel &channel = store->channel(editIndex);
+            m_name->setText(channel.name);
+            m_unit->setText(channel.unit);
+            m_color = channel.color;
+            m_code->setPlainText(manager->code(editIndex));
+        } else {
+            m_name->setText(QStringLiteral("虚拟通道"));
+            m_code->setPlainText(QStringLiteral(
+                "function tick(ctx) {\n"
+                "    // ctx.value(\"通道名\") 取实际通道当前帧的值\n"
+                "    // ctx.time 是秒，ctx.frame 是帧号，ctx.rate 是帧率\n"
+                "    return Math.sin(2 * Math.PI * 1 * ctx.time);\n"
+                "}"));
+        }
+        m_code->setMinimumSize(520, 220);
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-        connect(buttons, &QDialogButtonBox::accepted, this, [this, name, unit, code] {
-            if (!m_manager->addVirtualChannel(name->text(), unit->text(), QColor(QStringLiteral("#3b82f6")),
-                                              code->toPlainText(), &m_error)) {
+        connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+            const bool ok = m_editIndex >= 0
+                                ? m_manager->updateVirtualChannel(m_editIndex, m_name->text(),
+                                                                 m_unit->text(), m_color,
+                                                                 m_code->toPlainText(), &m_error)
+                                : m_manager->addVirtualChannel(m_name->text(), m_unit->text(),
+                                                               m_color, m_code->toPlainText(), &m_error);
+            if (!ok) {
                 QMessageBox::warning(this, tr("虚拟通道"), m_error);
                 return;
             }
@@ -50,18 +69,21 @@ public:
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
         auto *form = new QFormLayout;
-        form->addRow(tr("名称"), name);
-        form->addRow(tr("单位"), unit);
-        form->addRow(tr("代码"), code);
+        form->addRow(tr("名称"), m_name);
+        form->addRow(tr("单位"), m_unit);
+        form->addRow(tr("代码"), m_code);
         auto *layout = new QVBoxLayout(this);
         layout->addLayout(form);
         layout->addWidget(buttons);
     }
 
-    void setManager(VirtualChannelManager *manager) { m_manager = manager; }
-
 private:
-    VirtualChannelManager *m_manager = nullptr;
+    VirtualChannelManager *m_manager;
+    int m_editIndex;
+    QLineEdit *m_name = nullptr;
+    QLineEdit *m_unit = nullptr;
+    QPlainTextEdit *m_code = nullptr;
+    QColor m_color;
     QString m_error;
 };
 
@@ -84,7 +106,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [table, store, model](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, virtualChannels](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
@@ -92,6 +114,13 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         if (row < 0)
             return;
         QMenu menu(table);
+        if (virtualChannels && store->channel(row).virtualChannel) {
+            menu.addAction(tr("编辑虚拟通道…"), this, [this, virtualChannels, store, row] {
+                VirtualChannelDialog dialog(virtualChannels, store, row, this);
+                dialog.exec();
+            });
+            menu.addSeparator();
+        }
         menu.addAction(tr("改名…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
         });
@@ -130,11 +159,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     addVirtual->setText(tr("＋ 虚拟通道"));
     addVirtual->setToolTip(tr("新增一个用 JavaScript 计算或生成的通道"));
     addVirtual->setEnabled(virtualChannels != nullptr);
-    connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels] {
+    connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels, store] {
         if (!virtualChannels)
             return;
-        VirtualChannelDialog dialog(this);
-        dialog.setManager(virtualChannels);
+        VirtualChannelDialog dialog(virtualChannels, store, -1, this);
         dialog.exec();
     });
 

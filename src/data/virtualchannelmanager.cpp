@@ -46,9 +46,8 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
     auto entry = std::make_unique<Entry>();
     entry->name = name.trimmed();
     entry->engine = std::make_unique<QJSEngine>();
-    entry->context = std::make_unique<VirtualContext>();
-
-    QJSValue contextObject = entry->engine->newQObject(entry->context.get());
+    entry->context = new VirtualContext();
+    QJSValue contextObject = entry->engine->newQObject(entry->context);
     entry->engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
     const QJSValue result = entry->engine->evaluate(code);
     if (result.isError() || entry->engine->hasError()) {
@@ -66,6 +65,7 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
     entry->storeIndex = m_store->addVirtualChannel(entry->name, unit, color);
     entry->function = function;
     entry->contextObject = contextObject;
+    entry->code = code;
     m_entries.push_back(std::move(entry));
     return true;
 }
@@ -73,6 +73,60 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
 void VirtualChannelManager::clear()
 {
     m_entries.clear();
+}
+
+QString VirtualChannelManager::code(int storeIndex) const
+{
+    for (const auto &entry : m_entries) {
+        if (entry->storeIndex == storeIndex)
+            return entry->code;
+    }
+    return {};
+}
+
+bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &name,
+                                                 const QString &unit, const QColor &color,
+                                                 const QString &code, QString *error)
+{
+    Entry *entry = nullptr;
+    for (const auto &candidate : m_entries) {
+        if (candidate->storeIndex == storeIndex) {
+            entry = candidate.get();
+            break;
+        }
+    }
+    if (!entry) {
+        if (error)
+            *error = tr("这个虚拟通道已经不存在");
+        return false;
+    }
+
+    // 先在新引擎里编译，成功才覆盖旧代码；写错了保留原来的
+    auto engine = std::make_unique<QJSEngine>();
+    auto *context = new VirtualContext();
+    QJSValue contextObject = engine->newQObject(context);
+    engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
+    const QJSValue result = engine->evaluate(code);
+    if (result.isError() || engine->hasError()) {
+        if (error)
+            *error = result.toString();
+        return false;
+    }
+    const QJSValue function = engine->globalObject().property(QStringLiteral("tick"));
+    if (!function.isCallable()) {
+        if (error)
+            *error = tr("代码里必须定义 function tick(ctx)");
+        return false;
+    }
+
+    entry->engine = std::move(engine);
+    entry->context = context;
+    entry->contextObject = contextObject;
+    entry->function = function;
+    entry->code = code;
+    entry->name = name.trimmed();
+    m_store->updateVirtualChannel(storeIndex, name, unit, color);
+    return true;
 }
 
 double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double time,
