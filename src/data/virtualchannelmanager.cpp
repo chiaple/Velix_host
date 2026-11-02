@@ -9,8 +9,10 @@
 
 namespace {
 constexpr double kDefaultRate = 1000.0;
-constexpr int kIdleIntervalMs = 20;
+constexpr int kDefaultIdleMs = 20;
 constexpr int kActualIdleMs = 150;
+constexpr int kMinVirtualRate = 1;
+constexpr int kMaxVirtualRate = 10000;
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 } // namespace
 
@@ -25,7 +27,8 @@ VirtualChannelManager::VirtualChannelManager(ChannelStore *store, QObject *paren
     : QObject(parent)
     , m_store(store)
 {
-    m_idleTimer.setInterval(kIdleIntervalMs);
+    m_idleTimer.setTimerType(Qt::PreciseTimer);
+    m_idleTimer.setInterval(kDefaultIdleMs);
     connect(&m_idleTimer, &QTimer::timeout, this, &VirtualChannelManager::onIdle);
     m_idleTimer.start();
     m_idleClock.start();
@@ -62,17 +65,37 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
         return false;
     }
 
+    // 代码里写 tick.sampleRate = 2000; 可以改虚拟定时器的采样率(Hz)
+    const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
+    const bool rateOk = rateValue.isNumber();
+    entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
+                               : int(kDefaultRate);
+
     entry->storeIndex = m_store->addVirtualChannel(entry->name, unit, color);
     entry->function = function;
     entry->contextObject = contextObject;
     entry->code = code;
     m_entries.push_back(std::move(entry));
+    updateIdleInterval();
     return true;
 }
 
 void VirtualChannelManager::clear()
 {
     m_entries.clear();
+    updateIdleInterval();
+}
+
+void VirtualChannelManager::updateIdleInterval()
+{
+    int maxRate = 0;
+    for (const auto &entry : m_entries)
+        maxRate = qMax(maxRate, entry->sampleRate);
+    if (maxRate <= 0) {
+        m_idleTimer.setInterval(kDefaultIdleMs);
+        return;
+    }
+    m_idleTimer.setInterval(qMax(1, 1000 / maxRate));
 }
 
 QString VirtualChannelManager::code(int storeIndex) const
@@ -119,22 +142,27 @@ bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &
         return false;
     }
 
+    const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
+    const bool rateOk = rateValue.isNumber();
     entry->engine = std::move(engine);
     entry->context = context;
     entry->contextObject = contextObject;
     entry->function = function;
     entry->code = code;
     entry->name = name.trimmed();
+    entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
+                               : int(kDefaultRate);
     m_store->updateVirtualChannel(storeIndex, name, unit, color);
+    updateIdleInterval();
     return true;
 }
 
 double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double time,
-                                            const QHash<QString, float> &values)
+                                            const QHash<QString, float> &values, double rate)
 {
     entry.context->setFrame(frame);
     entry.context->setTime(time);
-    entry.context->setRate(kDefaultRate);
+    entry.context->setRate(rate);
     entry.context->setValues(values);
     const QJSValue result = entry.function.call({entry.contextObject});
     entry.context->clearValues();
@@ -144,10 +172,10 @@ double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double t
 }
 
 void VirtualChannelManager::evaluate(Entry &entry, qint64 frame, double time,
-                                     const QHash<QString, float> &values)
+                                     const QHash<QString, float> &values, double rate)
 {
     m_store->setSampleAtFrame(entry.storeIndex, frame,
-                              float(evaluateValue(entry, frame, time, values)));
+                              float(evaluateValue(entry, frame, time, values, rate)));
 }
 
 void VirtualChannelManager::processFrames(const QList<QList<float>> &frames)
@@ -173,7 +201,7 @@ void VirtualChannelManager::processFrames(const QList<QList<float>> &frames)
         const double time = double(frame) / kDefaultRate;
         m_time = time;
         for (const auto &entry : m_entries)
-            evaluate(*entry, frame, time, values);
+            evaluate(*entry, frame, time, values, kDefaultRate);
     }
 }
 
@@ -192,7 +220,7 @@ void VirtualChannelManager::onIdle()
     QHash<int, float> values;
     const QHash<QString, float> empty;
     for (const auto &entry : m_entries) {
-        const double value = evaluateValue(*entry, frame, m_time, empty);
+        const double value = evaluateValue(*entry, frame, m_time, empty, entry->sampleRate);
         values.insert(entry->storeIndex, float(value));
     }
     m_store->appendVirtualFrame(values);

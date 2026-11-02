@@ -76,6 +76,7 @@ private:
         int storeIndex = -1;
         QString name;
         QString code;
+        int sampleRate = 1000;  // 没有实际数据时，虚拟定时器的采样率(Hz)
         // context 由 QJSEngine::newQObject 接管，不能再用 unique_ptr 删一次
         VirtualContext *context = nullptr;
         std::unique_ptr<QJSEngine> engine;
@@ -83,9 +84,12 @@ private:
         QJSValue contextObject;
     };
 
-    void evaluate(Entry &entry, qint64 frame, double time, const QHash<QString, float> &values);
-    double evaluateValue(Entry &entry, qint64 frame, double time, const QHash<QString, float> &values);
+    void evaluate(Entry &entry, qint64 frame, double time, const QHash<QString, float> &values,
+                  double rate);
+    double evaluateValue(Entry &entry, qint64 frame, double time, const QHash<QString, float> &values,
+                         double rate);
     void onIdle();
+    void updateIdleInterval();
 
     ChannelStore *m_store;
     std::vector<std::unique_ptr<Entry>> m_entries;

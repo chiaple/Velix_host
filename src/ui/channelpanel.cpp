@@ -48,7 +48,9 @@ public:
                 "    // ctx.value(\"通道名\") 取实际通道当前帧的值\n"
                 "    // ctx.time 是秒，ctx.frame 是帧号，ctx.rate 是帧率\n"
                 "    return Math.sin(2 * Math.PI * 1 * ctx.time);\n"
-                "}"));
+                "}\n"
+                "// 没有实际数据时虚拟定时器的采样率(Hz)\n"
+                "tick.sampleRate = 1000;"));
         }
         m_code->setMinimumSize(520, 220);
 
