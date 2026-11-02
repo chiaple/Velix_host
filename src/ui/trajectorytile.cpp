@@ -1432,8 +1432,10 @@ void TrajectoryTile::placeButtonBar()
     const int x = qMax(0, host->width() - barWidth);
     const QPoint titlePos = titlePosition(titleSize());
     const int titleBottom = titlePos.y() + titleSize().height();
-    // 标题和按钮放不下同一行时，按钮下移到标题下面，别压在一起
-    const int y = (x < titlePos.x() + titleSize().width() + 12) ? titleBottom + 2 : 0;
+    // 标题和按钮放不下同一行时，按钮下移到标题下面。
+    // 按钮条内部还有 6px 上边距，这里减掉，第二行才会紧贴标题而不是留一条大缝
+    const bool fits = x >= titlePos.x() + titleSize().width() + 12;
+    const int y = fits ? 0 : qMax(0, titleBottom - 4);
     m_buttonBar->move(x, y);
     m_buttonBar->show();
     m_buttonBar->raise();
@@ -1449,6 +1451,8 @@ void TrajectoryTile::updateButtonVisibility()
     if (!isVisible() || !m_view || !m_buttonBar)
         return;
 
+    // 控件宽度可能在构造 / 首次布局后才定下来；每次刷新都重新摆一次
+    placeButtonBar();
     const QPoint pos = mapFromGlobal(QCursor::pos());
     const bool inside = rect().contains(pos);
     const bool nearTitle = titleHotZone().contains(pos);
