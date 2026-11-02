@@ -1352,7 +1352,6 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     timeButton->setToolTip(tr("时间横向、Y 竖向；X 方向变成深度"));
     connect(xyButton, &QPushButton::clicked, this, [this] { m_view->setViewXY(); });
     connect(timeButton, &QPushButton::clicked, this, [this] { m_view->setViewTime(); });
-    grid->addWidget(m_buttonBar, 0, 0, Qt::AlignRight | Qt::AlignTop);
 
     m_buttonOpacity = new QGraphicsOpacityEffect(m_buttonBar);
     m_buttonOpacity->setOpacity(0.0);
@@ -1409,6 +1408,37 @@ QString TrajectoryTile::titleText() const
     return parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;"));
 }
 
+void TrajectoryTile::titleSizeChanged(const QSize &size)
+{
+    Q_UNUSED(size);
+    placeButtonBar();
+}
+
+void TrajectoryTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    placeButtonBar();
+}
+
+void TrajectoryTile::placeButtonBar()
+{
+    if (!m_buttonBar)
+        return;
+    m_buttonBar->adjustSize();
+    QWidget *host = m_buttonBar->parentWidget();
+    if (!host)
+        return;
+    const int barWidth = m_buttonBar->width();
+    const int x = qMax(0, host->width() - barWidth);
+    const QPoint titlePos = titlePosition(titleSize());
+    const int titleBottom = titlePos.y() + titleSize().height();
+    // 标题和按钮放不下同一行时，按钮下移到标题下面，别压在一起
+    const int y = (x < titlePos.x() + titleSize().width() + 12) ? titleBottom + 2 : 0;
+    m_buttonBar->move(x, y);
+    m_buttonBar->show();
+    m_buttonBar->raise();
+}
+
 QRect TrajectoryTile::titleHotZone() const
 {
     return QRect(titlePosition(titleSize()), titleSize()).adjusted(-6, -6, 6, 6);
@@ -1422,10 +1452,8 @@ void TrajectoryTile::updateButtonVisibility()
     const QPoint pos = mapFromGlobal(QCursor::pos());
     const bool inside = rect().contains(pos);
     const bool nearTitle = titleHotZone().contains(pos);
-    const QRect viewRect(m_view->mapTo(this, QPoint(0, 0)), m_view->size());
-    const int hotspotWidth = qMin(320, m_view->width());
-    const QRect buttonHotspot(viewRect.right() - hotspotWidth + 1, viewRect.top(),
-                              hotspotWidth, 76);
+    const QRect buttonHotspot = QRect(m_buttonBar->mapTo(this, QPoint(0, 0)),
+                                      m_buttonBar->size()).adjusted(-8, -8, 8, 8);
     const bool nearButtons = buttonHotspot.contains(pos);
     const bool visible = !inside || nearTitle || nearButtons;
 

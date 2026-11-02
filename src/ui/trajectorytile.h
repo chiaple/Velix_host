@@ -34,9 +34,12 @@ protected:
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     void fillContextMenu(QMenu *menu) override;
+    void titleSizeChanged(const QSize &size) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QRect titleHotZone() const;
+    void placeButtonBar();
     void updateButtonVisibility();
     void showViewButtons();
     void hideViewButtons();
