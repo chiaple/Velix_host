@@ -55,10 +55,12 @@ void TestNetwork::tcpClientSendsAndReceives()
 
 void TestNetwork::tcpClientReportsRefused()
 {
-    QTcpServer probe;  // 先占一个端口再关掉，保证这个端口上没人
-    QVERIFY(probe.listen(QHostAddress::LocalHost));
-    const quint16 port = probe.serverPort();
-    probe.close();
+    // 用一个 UDP socket 占住端口号：UDP 不监听 TCP，TCP 连这个端口会稳定被拒绝。
+    // 不能像以前那样开 QTcpServer 再 close()：macOS 15 上关闭监听后，端口还会短暂
+    // 接受连接，测试偶尔会先 opened 再 closed，被误判成“没连上却发断开”。
+    QUdpSocket probe;
+    QVERIFY(probe.bind(QHostAddress::LocalHost, 0));
+    const quint16 port = probe.localPort();
 
     TcpClientSource source;
     QSignalSpy error(&source, &DataSource::errorOccurred);
