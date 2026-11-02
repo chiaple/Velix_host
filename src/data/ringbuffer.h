@@ -50,6 +50,14 @@ public:
 
     const T &last() const { return at(m_size - 1); }
 
+    // 改已经写进去的第 index 个数据(0 是最老的)。虚拟通道补算当前帧的值时用
+    void setAt(qsizetype index, const T &value)
+    {
+        if (index < 0 || index >= m_size || m_data.empty())
+            return;
+        m_data[size_t((m_head - m_size + index + capacity()) % capacity())] = value;
+    }
+
     // 依次对第 from 个起的 count 个数据调用 func(value)。
     // 跟循环调用 at() 结果一样，但不用每个数据都算一次取模，画波形时要遍历几十万个点，快不少
     template <typename Func>

@@ -62,6 +62,51 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
 }
 
 // 清空数据，保留通道的名称、单位、颜色
+int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, const QColor &color)
+{
+    Channel channel;
+    channel.name = name;
+    channel.deviceName = name;
+    channel.unit = unit;
+    channel.deviceUnit = unit;
+    channel.virtualChannel = true;
+    channel.color = color;
+    channel.samples.setCapacity(m_capacity);
+    const qsizetype backlog = bufferedFrames();
+    for (qsizetype i = 0; i < backlog; ++i)
+        channel.samples.push(kNaN);
+    m_channels.push_back(std::move(channel));
+    emit channelsChanged();
+    return count() - 1;
+}
+
+void ChannelStore::removeVirtualChannel(int index)
+{
+    if (index < 0 || index >= count() || !m_channels[size_t(index)].virtualChannel)
+        return;
+    m_channels.erase(m_channels.begin() + index);
+    emit channelsChanged();
+}
+
+void ChannelStore::setSampleAtFrame(int index, qint64 frameNumber, float value)
+{
+    if (index < 0 || index >= count())
+        return;
+    const qint64 offset = frameNumber - (m_totalFrames - bufferedFrames());
+    if (offset < 0 || offset >= m_channels[size_t(index)].samples.size())
+        return;
+    m_channels[size_t(index)].samples.setAt(qsizetype(offset), value);
+}
+
+void ChannelStore::appendVirtualFrame(const QHash<int, float> &values)
+{
+    for (int i = 0; i < count(); ++i) {
+        Channel &channel = m_channels[size_t(i)];
+        channel.samples.push(channel.virtualChannel ? values.value(i, kNaN) : kNaN);
+    }
+    ++m_totalFrames;
+}
+
 void ChannelStore::clear()
 {
     for (Channel &channel : m_channels)

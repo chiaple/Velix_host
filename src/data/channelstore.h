@@ -31,6 +31,7 @@ public:
         QString deviceName;  // 设备给的名字(#CH 里的)，没给就是 CH0 这种
         QString unit;        // 显示的单位(用户改过就是改的，没改过就是 deviceUnit)
         QString deviceUnit;  // 设备/协议给的原始单位
+        bool virtualChannel = false;  // true：侧边栏新建的虚拟通道，不是设备发来的
         QColor color;
         RingBuffer<float> samples;
     };
@@ -53,6 +54,14 @@ public:
     void applyMeta(const QList<ChannelMeta> &meta);
     void clear();  // 清空数据，保留通道
     void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)。用户改的名字留着
+
+    // 虚拟通道：追加在最后，缓冲区补齐到和实际通道一样长。返回它在 ChannelStore 里的下标
+    int addVirtualChannel(const QString &name, const QString &unit, const QColor &color);
+    void removeVirtualChannel(int index);
+    // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN
+    void setSampleAtFrame(int index, qint64 frameNumber, float value);
+    // 没有实际数据时由虚拟时钟补一帧：实际通道填 NaN，虚拟通道填 values 里的值
+    void appendVirtualFrame(const QHash<int, float> &values);
 
     // 用户给通道改名。名字空 = 不用自己的名字了，恢复设备给的名字。还没有这个通道也能先记着，通道出来时就用上
     void setAlias(int index, const QString &alias);

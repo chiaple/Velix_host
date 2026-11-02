@@ -17,6 +17,7 @@
 #include "data/gridplacement.h"
 #include "data/ringbuffer.h"
 #include "data/timewindow.h"
+#include "data/virtualchannelmanager.h"
 
 namespace {
 
@@ -67,6 +68,7 @@ private slots:
     void storeAlignsChannels();
     void storeKeepsUserNames();
     void storeKeepsUserUnits();
+    void virtualChannelComputes();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void storeValueAtFrame();
@@ -556,6 +558,31 @@ void TestStreamDecoder::storeKeepsUserUnits()
     QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
     QCOMPARE(store.channel(1).unit, QString());
     QCOMPARE(store.units().size(), 1);
+}
+
+// 虚拟通道：JS 用实际通道当前帧的值算出输出，写回 ChannelStore
+void TestStreamDecoder::virtualChannelComputes()
+{
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("A相"), QStringLiteral("A")}});
+
+    VirtualChannelManager manager(&store);
+    QString error;
+    const QString code = QStringLiteral(
+        "function tick(ctx) { return ctx.value(\"A相\") * 2; }");
+    QVERIFY2(manager.addVirtualChannel(QStringLiteral("两倍"), QStringLiteral("V"),
+                                      QColor(QStringLiteral("#3b82f6")), code, &error),
+             qPrintable(error));
+    QCOMPARE(store.count(), 2);
+    QVERIFY(store.channel(1).virtualChannel);
+
+    store.appendFrames({{3.0f}});
+    manager.processFrames({{3.0f}});
+    QCOMPARE(store.channel(1).samples.last(), 6.0f);
+
+    store.appendFrames({{4.0f}});
+    manager.processFrames({{4.0f}});
+    QCOMPARE(store.channel(1).samples.last(), 8.0f);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

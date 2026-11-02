@@ -12,9 +12,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # EMSCRIPTEN：用 Qt for WebAssembly 编译成网页版(在浏览器里打开)。
 # Qt 网页版没有 SerialPort 模块，串口换成什么都不做的替身(见 src/comm/wasm/ 和 serialsource_wasm.cpp)；单元测试也不编
 if(EMSCRIPTEN)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets Svg)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Widgets Svg)
 else()
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Widgets SerialPort Svg Test)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Widgets SerialPort Svg Test)
 endif()
 
 # 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
@@ -128,6 +128,8 @@ qt_add_library(velixcore STATIC
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp
+    src/data/virtualchannelmanager.h
+    src/data/virtualchannelmanager.cpp
     src/data/timewindow.h
     src/data/timewindow.cpp
     src/data/frameratemeter.h
@@ -181,10 +183,10 @@ if(EMSCRIPTEN)
     # 替身头文件 <QSerialPort> / <QSerialPortInfo> 放在 src/comm/wasm/，只有网页版加进搜索路径
     target_sources(velixcore PRIVATE src/comm/serialsource_wasm.cpp)
     target_include_directories(velixcore PUBLIC src/comm/wasm)
-    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
 else()
     target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
-    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::SerialPort)
+    target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::SerialPort)
 endif()
 
 # 可选模块：找到了就把对应的数据源编进来，并定义 VELIX_HAS_xxx，界面那边据此决定登不登记这种连接方式

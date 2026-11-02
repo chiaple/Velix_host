@@ -1,16 +1,74 @@
 #include "ui/channelpanel.h"
 
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QTableView>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "data/channelstore.h"
+#include "data/virtualchannelmanager.h"
 #include "ui/channellistmodel.h"
 
-ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
+namespace {
+
+class VirtualChannelDialog : public QDialog
+{
+public:
+    explicit VirtualChannelDialog(QWidget *parent = nullptr)
+        : QDialog(parent)
+    {
+        setWindowTitle(tr("新增虚拟通道"));
+        auto *name = new QLineEdit(QStringLiteral("虚拟通道"), this);
+        auto *unit = new QLineEdit(this);
+        auto *code = new QPlainTextEdit(this);
+        code->setPlainText(QStringLiteral(
+            "function tick(ctx) {\n"
+            "    // ctx.value(\"通道名\") 取实际通道当前帧的值\n"
+            "    // ctx.time 是秒，ctx.frame 是帧号，ctx.rate 是帧率\n"
+            "    return Math.sin(2 * Math.PI * 1 * ctx.time);\n"
+            "}"));
+        code->setMinimumSize(520, 220);
+
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        connect(buttons, &QDialogButtonBox::accepted, this, [this, name, unit, code] {
+            if (!m_manager->addVirtualChannel(name->text(), unit->text(), QColor(QStringLiteral("#3b82f6")),
+                                              code->toPlainText(), &m_error)) {
+                QMessageBox::warning(this, tr("虚拟通道"), m_error);
+                return;
+            }
+            accept();
+        });
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+        auto *form = new QFormLayout;
+        form->addRow(tr("名称"), name);
+        form->addRow(tr("单位"), unit);
+        form->addRow(tr("代码"), code);
+        auto *layout = new QVBoxLayout(this);
+        layout->addLayout(form);
+        layout->addWidget(buttons);
+    }
+
+    void setManager(VirtualChannelManager *manager) { m_manager = manager; }
+
+private:
+    VirtualChannelManager *m_manager = nullptr;
+    QString m_error;
+};
+
+} // namespace
+
+ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualChannels,
+                           QWidget *parent)
     : QWidget(parent)
 {
     auto *model = new ChannelListModel(store, this);
@@ -55,6 +113,18 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
                                                     QHeaderView::ResizeToContents);
     table->setColumnWidth(ChannelListModel::ValueColumn, 96);
 
+    auto *addVirtual = new QToolButton(this);
+    addVirtual->setText(tr("＋ 虚拟通道"));
+    addVirtual->setToolTip(tr("新增一个用 JavaScript 计算或生成的通道"));
+    addVirtual->setEnabled(virtualChannels != nullptr);
+    connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels] {
+        if (!virtualChannels)
+            return;
+        VirtualChannelDialog dialog(this);
+        dialog.setManager(virtualChannels);
+        dialog.exec();
+    });
+
     // 没有数据时表格是空的，给个提示
     auto *hint = new QLabel(tr("还没有通道\n连接后收到数据会自动出现"), this);
     hint->setProperty("role", "hint");
@@ -75,6 +145,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
+    layout->addWidget(addVirtual, 0, Qt::AlignLeft);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
 }
