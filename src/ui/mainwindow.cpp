@@ -297,6 +297,21 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
 void MainWindow::checkForUpdates(bool quiet)
 {
     if (quiet) {
+        // 启动时自动查：只在第一次看到某个新版本时弹一次说明。
+        // 用户点「以后再说」后，右下角提示还在，下次启动不重复弹。
+        auto *context = new QObject(this);
+        auto done = [context] { context->deleteLater(); };
+        connect(m_updates, &UpdateChecker::newVersion, context, [this, done](const ReleaseInfo &release) {
+            done();
+            QSettings settings;
+            const QString key = QStringLiteral("notifiedUpdateVersion");
+            if (settings.value(key).toString() == release.version)
+                return;
+            settings.setValue(key, release.version);
+            showUpdate(release);
+        });
+        connect(m_updates, &UpdateChecker::upToDate, context, [done](const QString &) { done(); });
+        connect(m_updates, &UpdateChecker::failed, context, [done](const QString &) { done(); });
         m_updates->check(QCoreApplication::applicationVersion());
         return;
     }
