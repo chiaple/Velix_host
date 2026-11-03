@@ -134,6 +134,10 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
     m_measuredInterval = new QLabel(this);
     m_measuredInterval->setProperty("role", "measuredInterval");
+    m_measuredInterval->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // 固定宽度(按最长的样子「实测 999.9 µs」算)：数字从 470.1 µs 变到 1.003 ms 时宽度不变，旁边的滑条不跟着抖
+    m_measuredInterval->setMinimumWidth(
+        m_measuredInterval->fontMetrics().horizontalAdvance(tr("实测 %1").arg(QStringLiteral("999.9 µs"))) + 4);
     connect(m_window, &TimeWindow::changed, this, &Workspace::refreshIntervalLabels);
     auto *measureTimer = new QTimer(this);  // 实测帧率一直在变，每秒刷一次就够
     connect(measureTimer, &QTimer::timeout, this, &Workspace::refreshIntervalLabels);
@@ -673,8 +677,9 @@ void Workspace::refreshIntervalLabels()
 
     // 旁边的「实测」小字平时不显示(标题栏放不下，也不用一直盯着)；
     // 跟设的 Δt 差 5% 以上才用警告色(橙色)冒出来：Δt 可能填错了，或者设备在丢帧
+    // 暂停时不显示：画面停了，一直在变的实测值没用，它一变宽窄还会把左边的时间轴滑条挤得抖动
     const bool mismatched = FrameTime::mismatched(interval, measured);
-    m_measuredInterval->setVisible(mismatched);
+    m_measuredInterval->setVisible(mismatched && !m_window->isPaused());
     if (mismatched) {
         m_measuredInterval->setText(tr("实测 %1").arg(FrameTime::formatInterval(measured)));
         m_measuredInterval->setToolTip(tr("实测每帧约 %1(每秒 %L2 帧)，跟设的 Δt %3 差得比较多：Δt 可能填错了，或者设备在丢帧")
