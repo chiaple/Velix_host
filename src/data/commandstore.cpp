@@ -94,7 +94,57 @@ void CommandStore::remove(int index)
     emit changed();
 }
 
-// 每条存成 {"id": "...", "name": "停止", "content": "STOP", "format": "text", "lineEnding": "\r\n"}
+QStringList CommandStore::groups() const
+{
+    QStringList result;
+    for (const Command &command : m_commands) {
+        if (!result.contains(command.group))
+            result.append(command.group);
+    }
+    return result;
+}
+
+void CommandStore::moveTo(const QString &id, const QString &group, const QString &beforeId)
+{
+    const int from = indexOf(id);
+    if (from < 0 || id == beforeId)
+        return;
+    Command command = m_commands.takeAt(from);  // takeAt：取出来并从列表里删掉
+    command.group = group;
+
+    int to = beforeId.isEmpty() ? -1 : indexOf(beforeId);
+    if (to < 0) {
+        // 放到这个组最后一条的后面；组里没有别的指令就放到整个列表最后
+        to = int(m_commands.size());
+        for (int i = int(m_commands.size()) - 1; i >= 0; --i) {
+            if (m_commands.at(i).group == group) {
+                to = i + 1;
+                break;
+            }
+        }
+    }
+    m_commands.insert(to, command);
+    emit changed();
+}
+
+void CommandStore::renameGroup(const QString &oldName, const QString &newName)
+{
+    if (oldName == newName)
+        return;
+    bool any = false;
+    for (Command &command : m_commands) {
+        if (command.group == oldName) {
+            command.group = newName;
+            any = true;
+        }
+    }
+    if (any)
+        emit changed();
+}
+
+// 每条存成 {"id": "...", "name": "停止", "content": "STOP", "format": "text", "lineEnding": "\r\n",
+//          "group": "电机", "intervalMs": 1000}
+// group、intervalMs 是后来加的：老文件里没有，读出来就是未分组、1000 ms
 QJsonArray CommandStore::toJson() const
 {
     QJsonArray array;
@@ -105,6 +155,8 @@ QJsonArray CommandStore::toJson() const
             {"content", command.content},
             {"format", command.format == Command::Format::Hex ? "hex" : "text"},
             {"lineEnding", QString::fromLatin1(command.lineEnding)},
+            {"group", command.group},
+            {"intervalMs", command.intervalMs},
         });
     }
     return array;
@@ -122,6 +174,8 @@ void CommandStore::loadJson(const QJsonArray &array)
         command.format = json.value("format").toString() == QLatin1String("hex") ? Command::Format::Hex
                                                                                   : Command::Format::Text;
         command.lineEnding = json.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
+        command.group = json.value("group").toString().trimmed();
+        command.intervalMs = qMax(Command::kMinIntervalMs, json.value("intervalMs").toInt(1000));
         // 编号缺了或者重复了(手改过文件)，补一个新的
         if (command.id.isEmpty() || indexOf(command.id) >= 0)
             command.id = QUuid::createUuid().toString(QUuid::WithoutBraces);

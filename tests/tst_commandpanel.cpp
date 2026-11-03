@@ -1,0 +1,136 @@
+// 指令列表的拖动排序：用真的鼠标按下 / 移动 / 松开拖把手 ⠿。
+// 松手时 moveTo 会让列表整个重建、删掉正在被拖的那一行，这里专门检查这一步不崩(最好开 AddressSanitizer 跑)。
+// 要在 xcb 平台下跑(xvfb-run)，offscreen 下鼠标事件也能用，但真拖一次更接近实际
+#include <QLabel>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QTest>
+
+#include "data/commandloop.h"
+#include "data/commandstore.h"
+#include "ui/commandpanel.h"
+
+class TestCommandPanel : public QObject
+{
+    Q_OBJECT
+private slots:
+    void dragReordersWithinGroup();
+    void dragIntoOtherGroup();
+    void loopButtonFollowsState();
+};
+
+static QString addCommand(CommandStore &store, const QString &name, const QString &group = {})
+{
+    Command command;
+    command.name = name;
+    command.content = name;
+    command.group = group;
+    command.intervalMs = 100000;  // 测试里不想让它真的一直发
+    return store.add(command);
+}
+
+static QStringList names(const CommandStore &store)
+{
+    QStringList result;
+    for (int i = 0; i < store.count(); ++i)
+        result.append(store.at(i).name + QLatin1Char('/') + store.at(i).group);
+    return result;
+}
+
+// 找到某条指令那一行的拖动把手和那一行
+static QLabel *handleOf(CommandPanel &panel, const QString &id)
+{
+    for (QLabel *label : panel.findChildren<QLabel *>()) {
+        if (label->property("commandId").toString() == id && label->isVisible())
+            return label;
+    }
+    return nullptr;
+}
+
+// 按住 from 的把手，拖到 target 控件的 targetPos(target 自己的坐标)松开
+static void drag(QWidget *handle, QWidget *target, const QPoint &targetPos)
+{
+    const QPoint start = handle->rect().center();
+    const QPoint end = handle->mapFromGlobal(target->mapToGlobal(targetPos));
+    QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, start);
+    // 分几步挪过去，跟真的拖一样一路经过中间的行
+    for (int step = 1; step <= 5; ++step)
+        QTest::mouseMove(handle, start + (end - start) * step / 5, 10);
+    QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, end);
+    QTest::qWait(50);  // 让 deleteLater 真的执行，被拖的那一行在这时删掉
+}
+
+void TestCommandPanel::dragReordersWithinGroup()
+{
+    CommandStore store;
+    const QString a = addCommand(store, "a");
+    addCommand(store, "b");
+    const QString c = addCommand(store, "c");
+    CommandPanel panel(&store);
+    panel.resize(360, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    // c 拖到 a 的上半截：放在 a 前面
+    QLabel *handleC = handleOf(panel, c);
+    QWidget *rowA = handleOf(panel, a)->parentWidget();
+    QVERIFY(handleC && rowA);
+    drag(handleC, rowA, QPoint(rowA->width() / 2, 4));
+    QCOMPARE(names(store), (QStringList{"c/", "a/", "b/"}));
+
+    // 再把 c 拖到最下面
+    handleC = handleOf(panel, c);
+    QWidget *rowB = handleOf(panel, store.at(2).id)->parentWidget();
+    drag(handleC, rowB, QPoint(rowB->width() / 2, rowB->height() + 20));
+    QCOMPARE(names(store), (QStringList{"a/", "b/", "c/"}));
+}
+
+void TestCommandPanel::dragIntoOtherGroup()
+{
+    CommandStore store;
+    const QString a = addCommand(store, "a", "电机");
+    const QString b = addCommand(store, "b", "电机");
+    const QString c = addCommand(store, "c", "电源");
+    CommandPanel panel(&store);
+    panel.resize(360, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    // a 拖到 c 的上半截：进「电源」组，排在 c 前面
+    QWidget *rowC = handleOf(panel, c)->parentWidget();
+    drag(handleOf(panel, a), rowC, QPoint(rowC->width() / 2, 4));
+    QCOMPARE(names(store), (QStringList{"b/电机", "a/电源", "c/电源"}));
+
+    // c 拖到 b 的下半截(电机组最后，紧挨着「电源」标题上面)：进「电机」组最后
+    QWidget *rowB = handleOf(panel, b)->parentWidget();
+    drag(handleOf(panel, c), rowB, QPoint(rowB->width() / 2, rowB->height() - 4));
+    QCOMPARE(names(store), (QStringList{"b/电机", "c/电机", "a/电源"}));
+}
+
+void TestCommandPanel::loopButtonFollowsState()
+{
+    CommandStore store;
+    const QString a = addCommand(store, "a");
+    CommandPanel panel(&store);
+    QSignalSpy sent(&panel, &CommandPanel::loopSendRequested);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    QPushButton *loopButton = nullptr;
+    for (QPushButton *button : panel.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("循环"))
+            loopButton = button;
+    }
+    QVERIFY(loopButton);
+    loopButton->click();
+    QVERIFY(panel.loop()->isRunning(a));
+    QVERIFY(loopButton->isChecked());
+    QCOMPARE(sent.size(), 1);  // 开始时马上发一次
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("a\r\n"));
+
+    panel.stopAllLoops();  // 断开连接时主窗口这样调
+    QVERIFY(!loopButton->isChecked());
+}
+
+QTEST_MAIN(TestCommandPanel)
+#include "tst_commandpanel.moc"

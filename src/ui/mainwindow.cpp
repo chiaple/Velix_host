@@ -1170,6 +1170,16 @@ void MainWindow::connectDataFlow()
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
+    // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
+    connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
+        if (!activeSource()) {
+            m_commandPanel->stopAllLoops();
+            m_console->appendInfo(tr("未连接，循环发送已停止"));
+            statusBar()->showMessage(tr("先连接设备再循环发送"), 3000);
+            return;
+        }
+        sendBytes(data, shown);
+    });
     // 命令行的「指令」菜单：跟在「指令」标签里点「发送」一样
     connect(m_console, &ConsolePanel::sendCommandRequested, m_commandPanel, &CommandPanel::send);
     // 终端里敲的键：已经是要发的原始字节(方向键是 ESC [ A 这种)，直接写给设备，不记「发送」日志
@@ -1270,6 +1280,7 @@ void MainWindow::updateConnectionState()
         m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
         m_brand->setToolTip(tr("正在连接 %1… 点一下取消").arg(pending->description()));
     } else {
+        m_commandPanel->stopAllLoops();  // 断开了：循环发送停掉，重新连上不会自己接着发
         m_stateLabel->setText(tr("● 未连接"));
         m_brand->setToolTip(tr("点击连接设备"));
     }

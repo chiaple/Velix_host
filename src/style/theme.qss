@@ -714,6 +714,47 @@ QFrame[role="commandRow"]:hover {
     border-color: @strongBorder;
 }
 
+/* 正在循环发送的指令：边框换成强调色 */
+QFrame[role="commandRow"][looping="true"] {
+    border-color: @accent;
+}
+
+/* 正在被拖动的那一条：虚线边框，看得出是它在动 */
+QFrame[role="commandRow"][dragSource="true"] {
+    border-style: dashed;
+}
+
+/* 拖动把手 ⠿：灰色，不抢眼 */
+QLabel[role="commandHandle"] {
+    color: @mutedText;
+    padding: 0 2px;
+}
+
+/* 拖动时"放在这里"的插入线 */
+QFrame[role="dropLine"] {
+    background: @accent;
+    border: none;
+}
+
+/* 组标题：没有底色的一行小标题，点一下折叠 */
+QFrame[role="commandGroup"] {
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+QFrame[role="commandGroup"]:hover {
+    background: @surfaceBg;
+}
+
+QFrame[role="commandGroup"][dropTarget="true"] {
+    border: 1px dashed @accent;
+}
+
+QLabel[role="commandGroupTitle"] {
+    color: @mutedText;
+    font-weight: 600;
+}
+
 QLabel[role="commandName"] {
     font-weight: 600;
 }

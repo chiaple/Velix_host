@@ -233,6 +233,12 @@
     格式可选文本(末尾加行尾)或十六进制(`AA 55 01`、`0xAA,0x55` 都行，原样发出去)，
     新建时下面实时显示实际发送的字节。指令跟工作台布局存在同一个文件里。
     文本指令里可以写 `${value}`，给滑条绑定用(滑条设置里「发送」选这条指令，发送时换成滑条的值)
+    - **循环发送**：每条右边的「循环」按下去，马上发一次，然后每隔一段时间发一次(间隔在 ⚙ 里填，默认 1000 ms，最少 10 ms)，
+      再按一下停；正在循环的那条边框变蓝，可以同时开好几条。断开连接时全部自动停，重启程序后都是停的(不会一连上就自己发)。
+      流程运行时手动发送会先弹窗确认，循环发送不弹
+    - **分组**：⚙ 里「分组」选一个已有的组或者打个新名字。有分组时按组分段显示，组标题点一下折叠 / 展开，
+      右键改名(跟已有的组同名就合并)或解散(指令变成未分组)
+    - **拖动排序**：按住每条左边的 ⠿ 上下拖，蓝线表示放在哪；拖到别的组里就换组，拖到折叠的组标题上就放进那组最后
   - **流程**(串口自动化，第一版)：按配置自动发命令、等回复、判断、调用子流程；
     规则在设备的回复满足条件时自动启动流程。
     - **方案**：最上面的下拉框切换，一个方案 = 一套流程、规则和文件区(比如「产线烧录」「老化测试」「调试」)。
@@ -499,7 +505,8 @@ src/
 │   ├── virtualchannelmanager.* 虚拟通道：JavaScript 计算 / 生成通道
 │   ├── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停、测量游标 A / B
 │   ├── frameratemeter.*      实测帧率：最近 5 秒平均每秒多少帧，频谱换算 Hz 用
-│   ├── commandstore.*        自定义指令：文本 / 十六进制、编号、存取 JSON
+│   ├── commandstore.*        自定义指令：文本 / 十六进制、编号、分组、排序、存取 JSON
+│   ├── commandloop.*         指令循环发送：每条一个定时器，指令删了自动停、改了间隔马上生效
 │   ├── filestore.*           文件区：名字、路径、默认传输方式，读文件、CRC32
 │   ├── terminalscreen.*      终端屏幕：把设备发来的字节(带控制序列)交给 libvterm，得到每一格的字和颜色；按键翻成要发的字节
 │   ├── configbundle.*        导出配置文件(.velix)的打包、拆包，流程和文件区按方案合并
@@ -565,7 +572,7 @@ src/
 │   ├── channellistmodel.*    通道列表的数据模型
 │   ├── consolepanel.*        命令行(侧边栏的「命令行」标签)
 │   ├── terminalview.*        终端显示：画终端屏幕的格子和光标，键盘输入、滚轮翻历史、选中复制、粘贴
-│   ├── commandpanel.*        指令列表(侧边栏的「指令」标签)：新建、修改、删除、发送
+│   ├── commandpanel.*        指令列表(侧边栏的「指令」标签)：新建、修改、删除、发送、循环、分组、拖动排序
 │   ├── flowpanel.*           流程(侧边栏的「自动化」标签)：运行状态、变量、流程和规则列表、新建 / 修改 / 删除
 │   ├── flowdialog.*          流程编辑窗口：步骤卡片、上下移、判断的两个分支
 │   ├── stepdialog.*          一个步骤的表单(按类型显示要填的项)
@@ -583,7 +590,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)
+tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)

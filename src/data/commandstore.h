@@ -5,6 +5,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 // 一条自定义指令，跟 VOFA 的"命令"一样：起个名字、存好要发的内容，点一下就发。
 // 内容可以是文本(比如 STOP，末尾自动加换行)，也可以是十六进制字节(比如 AA 55 01，原样发出去)
@@ -17,6 +18,10 @@ struct Command
     QString content;                 // 文本："STOP"；十六进制："AA 55 01"
     Format format = Format::Text;
     QByteArray lineEnding = "\r\n";  // 只对文本有用；十六进制写什么字节就发什么字节
+    QString group;                   // 分组名字，空 = 未分组。侧边栏按组分段显示
+    int intervalMs = 1000;           // 循环发送时每隔多少毫秒发一次(循环开没开不存，重启后都是停的)
+
+    static constexpr int kMinIntervalMs = 10;  // 太快了串口和命令行都扛不住
 
     // 真正要发出去的字节。十六进制写错了返回空，ok 置成 false
     QByteArray payload(bool *ok = nullptr) const;
@@ -42,6 +47,14 @@ public:
     QString add(Command command);                     // 没有编号就分配一个，返回编号
     void update(int index, const Command &command);  // 编号保持原来的
     void remove(int index);
+
+    // 分组：按每个组第一次出现的顺序列出所有组名，未分组("")也算一个(有未分组的指令时)
+    QStringList groups() const;
+    // 拖动排序：把指令 id 挪到 group 组里、beforeId 这条的前面；beforeId 空 = 放到这个组最后。
+    // 组里还没有指令(新组)就放到整个列表最后
+    void moveTo(const QString &id, const QString &group, const QString &beforeId = {});
+    // 整组改名(改成已有的组名就是合并)；newName 空 = 这组的指令都变成未分组
+    void renameGroup(const QString &oldName, const QString &newName);
 
     // 存取布局文件里的 "commands" 数组
     QJsonArray toJson() const;

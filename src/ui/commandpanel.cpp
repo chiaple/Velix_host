@@ -1,19 +1,28 @@
 #include "ui/commandpanel.h"
 
+#include <QApplication>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "data/commandloop.h"
 #include "data/commandstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
@@ -41,9 +50,12 @@ QString hexText(const QByteArray &bytes)
 CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
+    , m_loop(new CommandLoop(store, this))
+    , m_list(new QWidget)
     , m_rows(new QVBoxLayout)
     , m_scroll(new QScrollArea(this))
     , m_hint(new QLabel(this))
+    , m_dropLine(new QFrame(m_list))
 {
     auto *addButton = new QPushButton(tr("＋ 新建指令"), this);
     addButton->setToolTip(tr("把常用的命令存下来，以后点一下就发"));
@@ -57,13 +69,17 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
 
     // 指令多了要能上下滚：列表放进 QScrollArea。
     // setWidgetResizable：里面的控件跟着滚动区变宽变窄，只在竖直方向滚
-    auto *list = new QWidget;
     m_rows->setContentsMargins(0, 0, 0, 0);
     m_rows->setSpacing(8);
     m_rows->addStretch();  // 最后放一个弹簧，指令少的时候都挤在上面
-    list->setLayout(m_rows);
+    m_list->setLayout(m_rows);
 
-    m_scroll->setWidget(list);
+    // 拖动时的插入线：不放进布局，直接按坐标摆在两行之间(浮在上面)
+    m_dropLine->setProperty("role", "dropLine");
+    m_dropLine->setFixedHeight(2);
+    m_dropLine->hide();
+
+    m_scroll->setWidget(m_list);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
     m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -76,13 +92,18 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     layout->addWidget(m_scroll, 1);
 
     connect(m_store, &CommandStore::changed, this, &CommandPanel::rebuild);
+    connect(m_loop, &CommandLoop::triggered, this, &CommandPanel::loopTriggered);
+    connect(m_loop, &CommandLoop::runningChanged, this, &CommandPanel::refreshLoopButtons);
     rebuild();
 }
 
 void CommandPanel::rebuild()
 {
+    if (m_dragging)
+        finishDrag(false);  // 拖到一半指令变了(比如导入配置)：取消这次拖动
+
     // 先拆掉旧的行。用 deleteLater 而不是直接 delete：
-    // 点某一行的 ✕ 时，正是那一行的按钮在执行代码，立刻删掉它会出事，等这次事件处理完再删
+    // 点某一行的 ✕、松开某一行的拖动把手时，正是那一行的控件在执行代码，立刻删掉它会出事，等这次事件处理完再删
     while (m_rows->count() > 1) {  // 最后一个是弹簧，留着
         QLayoutItem *item = m_rows->takeAt(0);
         if (QWidget *row = item->widget()) {
@@ -91,18 +112,68 @@ void CommandPanel::rebuild()
         }
         delete item;
     }
+    m_entries.clear();
+    m_loopButtons.clear();
 
-    for (int i = 0; i < m_store->count(); ++i)
-        m_rows->insertWidget(i, createRow(i));
+    // 有分组时按组分段，每段前面一个组标题；一个组都没有(全是未分组)就跟以前一样不显示标题
+    const QStringList groups = m_store->groups();
+    const bool showHeaders = !(groups.isEmpty() || (groups.size() == 1 && groups.first().isEmpty()));
+    for (const QString &group : groups) {
+        QList<int> members;
+        for (int i = 0; i < m_store->count(); ++i) {
+            if (m_store->at(i).group == group)
+                members.append(i);
+        }
+        if (showHeaders) {
+            QWidget *header = createGroupHeader(group, int(members.size()));
+            m_rows->insertWidget(m_rows->count() - 1, header);  // 插在弹簧前面
+            m_entries.append({header, group, QString()});
+        }
+        const bool collapsed = showHeaders && m_collapsed.contains(group);
+        for (int index : std::as_const(members)) {
+            QWidget *row = createRow(index);
+            row->setVisible(!collapsed);
+            m_rows->insertWidget(m_rows->count() - 1, row);
+            m_entries.append({row, group, m_store->at(index).id});
+        }
+    }
 
     const bool empty = m_store->count() == 0;
     m_hint->setVisible(empty);
     m_scroll->setVisible(!empty);
+    m_dropLine->raise();  // 插入线一直在所有行上面
+    refreshLoopButtons();
+}
+
+// 组标题：▾ 电机  3          点一下折叠 / 展开，右键改名、解散
+QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
+{
+    auto *header = new QFrame;
+    header->setProperty("role", "commandGroup");
+    header->setProperty("group", group);
+    header->setCursor(Qt::PointingHandCursor);
+    header->setToolTip(tr("点一下折叠 / 展开，右键改名或解散这个组"));
+    header->installEventFilter(this);  // 点击、右键在 eventFilter 里处理
+
+    const bool collapsed = m_collapsed.contains(group);
+    auto *title = new QLabel(QStringLiteral("%1 %2").arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
+                                                          group.isEmpty() ? tr("未分组") : group),
+                             header);
+    title->setProperty("role", "commandGroupTitle");
+    auto *number = new QLabel(QString::number(count), header);
+    number->setProperty("role", "commandTag");
+
+    auto *layout = new QHBoxLayout(header);
+    layout->setContentsMargins(4, 2, 4, 2);
+    layout->addWidget(title);
+    layout->addWidget(number);
+    layout->addStretch();
+    return header;
 }
 
 // 一行：
-//   停止  [\r\n]            [发送] ⚙ ✕
-//   STOP
+//   ⠿ 停止  [\r\n]       [循环] [发送] ⚙ ✕
+//     STOP
 QWidget *CommandPanel::createRow(int index)
 {
     const Command &command = m_store->at(index);
@@ -111,6 +182,14 @@ QWidget *CommandPanel::createRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
+
+    // 拖动把手：按住上下拖就能换位置、拖进别的组
+    auto *handle = new QLabel(QStringLiteral("⠿"), row);
+    handle->setProperty("role", "commandHandle");
+    handle->setProperty("commandId", id);
+    handle->setCursor(Qt::OpenHandCursor);
+    handle->setToolTip(tr("按住上下拖动，换位置或者拖进别的组"));
+    handle->installEventFilter(this);
 
     auto *name = new QLabel(command.name, row);
     name->setProperty("role", "commandName");
@@ -129,6 +208,13 @@ QWidget *CommandPanel::createRow(int index)
     // Ignored：不按文字长度要宽度，侧边栏窄的时候长内容直接截掉，不把整行撑宽
     content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
+    // 「循环」：按下去每隔 intervalMs 发一次，再按一下停。checkable：按钮能保持按下的状态，跟开关一样
+    auto *loopButton = new QPushButton(tr("循环"), row);
+    loopButton->setProperty("size", "small");
+    loopButton->setCheckable(true);
+    connect(loopButton, &QPushButton::clicked, this, [this, id] { m_loop->toggle(id); });
+    m_loopButtons.insert(id, loopButton);
+
     auto *sendButton = new QPushButton(tr("发送"), row);
     sendButton->setProperty("size", "small");
     connect(sendButton, &QPushButton::clicked, this, [this, id] { send(id); });
@@ -146,17 +232,267 @@ QWidget *CommandPanel::createRow(int index)
 
     // QGridLayout：按行、列摆放，(行, 列, 占几行, 占几列)
     auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setContentsMargins(4, 8, 6, 8);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
-    grid->addWidget(name, 0, 0);
-    grid->addWidget(tag, 0, 1, Qt::AlignVCenter);
-    grid->setColumnStretch(2, 1);
-    grid->addWidget(sendButton, 0, 3);
-    grid->addWidget(editButton, 0, 4);
-    grid->addWidget(removeButton, 0, 5);
-    grid->addWidget(content, 1, 0, 1, 6);
+    grid->addWidget(handle, 0, 0, 2, 1);  // 把手占两行高，竖着居中
+    grid->addWidget(name, 0, 1);
+    grid->addWidget(tag, 0, 2, Qt::AlignVCenter);
+    grid->setColumnStretch(3, 1);
+    grid->addWidget(loopButton, 0, 4);
+    grid->addWidget(sendButton, 0, 5);
+    grid->addWidget(editButton, 0, 6);
+    grid->addWidget(removeButton, 0, 7);
+    grid->addWidget(content, 1, 1, 1, 7);
     return row;
+}
+
+void CommandPanel::refreshLoopButtons()
+{
+    for (auto it = m_loopButtons.cbegin(); it != m_loopButtons.cend(); ++it) {
+        const int index = m_store->indexOf(it.key());
+        if (index < 0)
+            continue;
+        const bool running = m_loop->isRunning(it.key());
+        QPushButton *button = it.value();
+        button->setChecked(running);
+        button->setToolTip(running ? tr("正在每 %1 ms 发一次，点一下停止").arg(m_store->at(index).intervalMs)
+                                   : tr("每 %1 ms 发一次(间隔在 ⚙ 里改)").arg(m_store->at(index).intervalMs));
+        // 正在循环的那一行边框变成强调色，一眼看出哪些在发
+        QWidget *row = button->parentWidget();
+        if (row->property("looping").toBool() != running) {
+            row->setProperty("looping", running);
+            Theme::repolish(row);
+        }
+    }
+}
+
+void CommandPanel::stopAllLoops()
+{
+    m_loop->stopAll();
+}
+
+void CommandPanel::loopTriggered(const QString &id)
+{
+    const int index = m_store->indexOf(id);
+    if (index < 0)
+        return;
+    const Command &command = m_store->at(index);
+    bool ok = false;
+    const QByteArray data = command.payload(&ok);
+    if (!ok || data.isEmpty()) {
+        m_loop->stop(id);  // 内容空了或者写错了：停下来，不弹窗(循环里每次都弹太吵)
+        return;
+    }
+    emit loopSendRequested(data, command.format == Command::Format::Hex ? hexText(data) : command.content);
+}
+
+// 事件过滤器(eventFilter)：installEventFilter(this) 之后，那个控件收到的事件先送到这里，
+// 返回 true 就算处理掉了，控件自己收不到。好处是不用为把手、组标题各写一个子类
+bool CommandPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (!widget)
+        return QWidget::eventFilter(watched, event);
+
+    // 组标题：左键点一下折叠 / 展开，右键菜单
+    if (widget->property("role").toString() == QLatin1String("commandGroup")) {
+        const QString group = widget->property("group").toString();
+        if (event->type() == QEvent::MouseButtonRelease
+            && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+            if (m_collapsed.contains(group))
+                m_collapsed.remove(group);
+            else
+                m_collapsed.insert(group);
+            rebuild();  // 标题控件是 deleteLater 删的，这里返回时它还在
+            return true;
+        }
+        if (event->type() == QEvent::ContextMenu) {
+            groupMenu(group, static_cast<QContextMenuEvent *>(event)->globalPos());
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
+
+    // 拖动把手：按下记住起点，移动超过几个像素才算开始拖，松开时放下。
+    // 鼠标按下后，移动和松开事件都会继续发给按下的那个控件(Qt 自动"抓住"鼠标)，所以拖出把手也收得到
+    const QString id = widget->property("commandId").toString();
+    if (id.isEmpty())
+        return QWidget::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::MouseButtonPress: {
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() != Qt::LeftButton)
+            break;
+        m_dragId = id;
+        m_dragStart = mouse->globalPosition().toPoint();
+        m_dragRow = widget->parentWidget();
+        widget->setCursor(Qt::ClosedHandCursor);
+        return true;
+    }
+    case QEvent::MouseMove: {
+        if (m_dragId.isEmpty())
+            break;
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const QPoint global = mouse->globalPosition().toPoint();
+        if (!m_dragging && (global - m_dragStart).manhattanLength() < QApplication::startDragDistance())
+            return true;  // 还没挪够距离，可能只是手抖
+        if (!m_dragging) {
+            m_dragging = true;
+            if (m_dragRow) {
+                m_dragRow->setProperty("dragSource", true);
+                Theme::repolish(m_dragRow);
+            }
+        }
+        // 拖到滚动区上下边缘附近时自动滚动，指令多的时候也能拖到看不见的地方
+        const QPoint inViewport = m_scroll->viewport()->mapFromGlobal(global);
+        QScrollBar *bar = m_scroll->verticalScrollBar();
+        if (inViewport.y() < 24)
+            bar->setValue(bar->value() - 12);
+        else if (inViewport.y() > m_scroll->viewport()->height() - 24)
+            bar->setValue(bar->value() + 12);
+        showDropTarget(dropTargetAt(m_list->mapFromGlobal(global).y()));
+        return true;
+    }
+    case QEvent::MouseButtonRelease: {
+        if (m_dragId.isEmpty())
+            break;
+        widget->setCursor(Qt::OpenHandCursor);
+        finishDrag(m_dragging, static_cast<QMouseEvent *>(event)->globalPosition().toPoint());
+        return true;
+    }
+    default:
+        break;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+CommandPanel::DropTarget CommandPanel::dropTargetAt(int y) const
+{
+    const int gap = m_rows->spacing() / 2;
+    DropTarget target;
+    if (m_entries.isEmpty())
+        return target;
+
+    // 从上往下找鼠标落在哪里。prev 记住上一个看得见的项，鼠标在两组之间时放进上面那组的最后
+    QString prevGroup = m_entries.first().group;
+    const Entry *prevVisible = nullptr;
+    for (const Entry &entry : m_entries) {
+        if (!entry.widget->isVisible())
+            continue;  // 折叠起来的组里的指令
+        const QRect rect = entry.widget->geometry();
+        if (entry.id.isEmpty()) {  // 组标题
+            if (y < rect.top() && prevVisible) {
+                target.group = prevGroup;  // 在这个标题上面：放进上一组的最后
+                if (prevVisible->id.isEmpty())
+                    target.highlight = prevVisible->widget;  // 上一组折叠着：高亮它的标题
+                else
+                    target.lineY = prevVisible->widget->geometry().bottom() + gap;
+                return target;
+            }
+            if (y <= rect.bottom()) {
+                // 落在标题上：放进这个组的最前面；组折叠着就放最后，并高亮标题
+                target.group = entry.group;
+                if (m_collapsed.contains(entry.group)) {
+                    target.highlight = entry.widget;
+                    return target;
+                }
+                for (const Entry &member : m_entries) {
+                    if (!member.id.isEmpty() && member.group == entry.group) {
+                        target.beforeId = member.id;
+                        target.lineY = member.widget->geometry().top() - gap;
+                        break;
+                    }
+                }
+                if (target.beforeId.isEmpty())
+                    target.highlight = entry.widget;
+                return target;
+            }
+        } else if (y < rect.center().y()) {  // 在这条指令的上半截：放在它前面
+            target.group = entry.group;
+            target.beforeId = entry.id;
+            target.lineY = rect.top() - gap;
+            return target;
+        }
+        prevGroup = entry.group;
+        prevVisible = &entry;
+    }
+    // 比最后一项还靠下：放进最后一组的最后
+    target.group = prevGroup;
+    if (prevVisible && prevVisible->id.isEmpty())
+        target.highlight = prevVisible->widget;
+    else if (prevVisible)
+        target.lineY = prevVisible->widget->geometry().bottom() + gap;
+    return target;
+}
+
+void CommandPanel::showDropTarget(const DropTarget &target)
+{
+    if (m_highlighted != target.highlight) {
+        if (m_highlighted) {
+            m_highlighted->setProperty("dropTarget", false);
+            Theme::repolish(m_highlighted);
+        }
+        m_highlighted = target.highlight;
+        if (m_highlighted) {
+            m_highlighted->setProperty("dropTarget", true);
+            Theme::repolish(m_highlighted);
+        }
+    }
+    if (target.lineY >= 0) {
+        m_dropLine->setGeometry(0, target.lineY - 1, m_list->width(), 2);
+        m_dropLine->show();
+        m_dropLine->raise();
+    } else {
+        m_dropLine->hide();
+    }
+}
+
+void CommandPanel::finishDrag(bool drop, const QPoint &globalPos)
+{
+    const QString id = m_dragId;
+    DropTarget target;
+    if (drop && m_dragging)
+        target = dropTargetAt(m_list->mapFromGlobal(globalPos).y());
+
+    // 先把拖动状态清干净，再改数据：moveTo 会发 changed → rebuild，rebuild 看到还在拖会再调一次这里
+    m_dragId.clear();
+    const bool wasDragging = m_dragging;
+    m_dragging = false;
+    showDropTarget({});
+    if (m_dragRow) {
+        m_dragRow->setProperty("dragSource", false);
+        Theme::repolish(m_dragRow);
+    }
+    m_dragRow = nullptr;
+
+    if (drop && wasDragging)
+        m_store->moveTo(id, target.group, target.beforeId);
+}
+
+void CommandPanel::groupMenu(const QString &group, const QPoint &globalPos)
+{
+    QMenu menu(this);
+    QAction *rename = menu.addAction(tr("重命名分组…"));
+    QAction *dissolve = menu.addAction(tr("解散分组(指令变成未分组)"));
+    rename->setEnabled(!group.isEmpty());
+    dissolve->setEnabled(!group.isEmpty());
+    QAction *chosen = menu.exec(globalPos);
+    if (chosen == rename) {
+        bool ok = false;
+        const QString name =
+            QInputDialog::getText(this, tr("重命名分组"), tr("新名字(跟已有的组同名就合并到一起)"),
+                                  QLineEdit::Normal, group, &ok)
+                .trimmed();
+        if (ok && !name.isEmpty()) {
+            if (m_collapsed.remove(group))
+                m_collapsed.insert(name);  // 折叠状态跟着新名字走
+            m_store->renameGroup(group, name);
+        }
+    } else if (chosen == dissolve) {
+        m_collapsed.remove(group);
+        m_store->renameGroup(group, QString());
+    }
 }
 
 void CommandPanel::send(const QString &id)
@@ -198,12 +534,33 @@ void CommandPanel::edit(const QString &id)
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, command.lineEnding);
 
+    // 分组：可以从已有的组里选，也可以直接打一个新名字(editable 的下拉框)，空着就是未分组
+    auto *group = new QComboBox(&dialog);
+    group->setEditable(true);
+    for (const QString &existing : m_store->groups()) {
+        if (!existing.isEmpty())
+            group->addItem(existing);
+    }
+    group->setCurrentText(command.group);
+    group->lineEdit()->setPlaceholderText(tr("不分组就空着；打个新名字就是新建一组"));
+
+    // 循环间隔：点这一行的「循环」后每隔多久发一次
+    auto *interval = new QSpinBox(&dialog);
+    interval->setRange(Command::kMinIntervalMs, 3600000);
+    interval->setSingleStep(100);
+    interval->setSuffix(QStringLiteral(" ms"));
+    interval->setValue(command.intervalMs);
+    interval->setToolTip(tr("点指令右边的「循环」后，每隔这么久发一次"));
+
     auto *preview = new QLabel(&dialog);
     preview->setProperty("role", "hint");
     preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     preview->setWordWrap(true);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("保存"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
@@ -214,6 +571,8 @@ void CommandPanel::edit(const QString &id)
         edited.content = content->text().trimmed();
         edited.format = Command::Format(format->currentData().toInt());
         edited.lineEnding = ending->currentData().toByteArray();
+        edited.group = group->currentText().trimmed();
+        edited.intervalMs = interval->value();
         return edited;
     };
     auto refresh = [&] {
@@ -247,6 +606,8 @@ void CommandPanel::edit(const QString &id)
     form->addRow(tr("格式"), format);
     form->addRow(tr("内容"), content);
     form->addRow(tr("行尾"), ending);
+    form->addRow(tr("分组"), group);
+    form->addRow(tr("循环间隔"), interval);
     form->addRow(QString(), preview);
     form->addRow(buttons);
     // SetFixedSize：对话框大小始终跟着内容走。下面的提示从一行变成两行时，对话框自动变高，不会叠到按钮上
