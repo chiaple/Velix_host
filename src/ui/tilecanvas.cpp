@@ -67,6 +67,7 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
         cells.moveTopLeft(GridPlacement::findFreeSpot(cells.size(), occupied, kColumns));
 
     tile->setParent(this);
+    tile->setLayoutLocked(m_layoutLocked);
     tile->setGridRect(cells);
     tile->installEventFilter(this);                 // 标题栏拖动
     tile->resizeGrip()->installEventFilter(this);   // 右下角缩放
@@ -142,6 +143,8 @@ void TileCanvas::placeEmptyWidget()
 // 控件需要的最小尺寸变大了：往右、往下拉大到最小尺寸。那里被别的控件占着就不动，让用户自己挪
 void TileCanvas::growToMinimum(Tile *tile)
 {
+    if (m_layoutLocked)
+        return;
     if (!m_tiles.contains(tile))
         return;
     const QRect cells = tile->gridRect();
@@ -230,6 +233,8 @@ QRect TileCanvas::dragOverlayRect() const
 // 控件和它的缩放把手收到的鼠标事件都先到这里
 bool TileCanvas::eventFilter(QObject *watched, QEvent *event)
 {
+    if (m_layoutLocked)
+        return QWidget::eventFilter(watched, event);
     const QEvent::Type type = event->type();
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseMove && type != QEvent::MouseButtonRelease)
         return QWidget::eventFilter(watched, event);
@@ -260,6 +265,8 @@ bool TileCanvas::eventFilter(QObject *watched, QEvent *event)
 
 void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
 {
+    if (m_layoutLocked)
+        return;
     m_dragMode = mode;
     m_dragTile = tile;
     m_dragStartMouse = globalPos;
@@ -278,6 +285,17 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
     if (mode == DragMode::Move)
         setCursor(Qt::ClosedHandCursor);
     update();
+}
+
+void TileCanvas::setLayoutLocked(bool locked)
+{
+    if (locked && m_dragMode != DragMode::None)
+        endDrag();
+    m_layoutLocked = locked;
+    if (m_emptyWidget)
+        m_emptyWidget->setEnabled(!locked);
+    for (Tile *tile : std::as_const(m_tiles))
+        tile->setLayoutLocked(locked);
 }
 
 void TileCanvas::updateDrag(const QPoint &globalPos)

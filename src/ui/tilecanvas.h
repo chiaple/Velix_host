@@ -36,6 +36,7 @@ public:
     void addTile(Tile *tile, QRect cells = {});
     void removeTile(Tile *tile);
     const QList<Tile *> &tiles() const { return m_tiles; }
+    void setLayoutLocked(bool locked);
 
     // 像素位置对应哪一格
     QPoint cellAt(const QPoint &pos) const;
@@ -67,6 +68,7 @@ private:
     void endDrag();
 
     QList<Tile *> m_tiles;
+    bool m_layoutLocked = false;
     QWidget *m_emptyWidget = nullptr;
 
     // 拖动中的状态

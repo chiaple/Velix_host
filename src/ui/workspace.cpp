@@ -95,6 +95,12 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     auto *addButton = new QPushButton(tr("＋ 添加"), this);
     addButton->setObjectName(QStringLiteral("addButton"));
     addButton->setMenu(addMenu);
+    m_addButtons.append(addButton);
+    m_lockButton = new QPushButton(tr("锁定布局"), this);
+    m_lockButton->setObjectName(QStringLiteral("layoutLock"));
+    m_lockButton->setCheckable(true);
+    m_lockButton->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和波形操作不受影响"));
+    connect(m_lockButton, &QPushButton::toggled, this, &Workspace::setLayoutLocked);
 
     // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
     for (int frames : kWindowPresets)
@@ -107,7 +113,8 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     });
     connect(m_window, &TimeWindow::changed, this, &Workspace::syncWindowBox);
 
-    auto *pause = new QPushButton(tr("暂停"), this);
+    auto *pause = new QPushButton(tr("暂停显示"), this);
+    pause->setToolTip(tr("只暂停图表显示，数据仍继续接收和录制"));
     pause->setCheckable(true);  // 按一下按下去，再按一下弹起来
     connect(pause, &QPushButton::toggled, this, [this](bool paused) { m_window->setPaused(paused); });
 
@@ -115,7 +122,9 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     connect(m_window, &TimeWindow::changed, pause, [this, pause] {
         const QSignalBlocker blocker(pause);  // 只改样子，不要再触发 toggled
         pause->setChecked(m_window->isPaused());
-        pause->setText(m_window->isPaused() ? tr("继续") : tr("暂停"));
+        pause->setText(m_window->isPaused() ? tr("继续显示") : tr("暂停显示"));
+        pause->setToolTip(m_window->isPaused() ? tr("显示已暂停；数据仍继续接收和录制，点击回到最新")
+                                             : tr("只暂停图表显示，数据仍继续接收和录制"));
     });
 
     auto *clear = new QPushButton(tr("清空"), this);
@@ -126,6 +135,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 两边按同样的顺序一一对应。QTabWidget 本来就是这两样拼起来的，拆开才能把标签栏放进标题栏。
     // ＋ 新建空白页面，双击标签改名，✕ 关闭，拖动换顺序
     auto *addPageButton = new QToolButton(this);
+    m_addButtons.append(addPageButton);
     addPageButton->setObjectName(QStringLiteral("addPageButton"));
     addPageButton->setText(QStringLiteral("＋"));
     addPageButton->setToolTip(tr("新建空白页面"));
@@ -159,6 +169,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     header->addWidget(title);
     header->addSpacing(8);
     header->addWidget(addButton);
+    header->addWidget(m_lockButton);
     header->addSpacing(8);
     header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
     header->addWidget(addPageButton);  // ＋ 紧跟在最后一个标签后面
@@ -210,6 +221,22 @@ void Workspace::setCollapsed(bool collapsed)
     emit collapsedChanged(collapsed);
 }
 
+void Workspace::setLayoutLocked(bool locked)
+{
+    m_layoutLocked = locked;
+    const QSignalBlocker blocker(m_lockButton);
+    m_lockButton->setChecked(locked);
+    m_lockButton->setText(locked ? tr("布局已锁定") : tr("锁定布局"));
+    for (QWidget *button : std::as_const(m_addButtons))
+        button->setEnabled(!locked);
+    m_tabBar->setMovable(!locked);
+    for (int i = 0; i < m_stack->count(); ++i) {
+        if (auto *canvas = canvasAt(i))
+            canvas->setLayoutLocked(locked);
+    }
+    updateCloseButtons();
+}
+
 void Workspace::addHeaderWidget(QWidget *widget)
 {
     m_header->addWidget(widget);
@@ -225,6 +252,8 @@ bool Workspace::isCollapsed() const
 
 void Workspace::addPage(const QString &name)
 {
+    if (m_layoutLocked)
+        return;
     auto *canvas = new TileCanvas;
     canvas->setContextMenuPolicy(Qt::CustomContextMenu);  // 右键时发信号，菜单由这里做
     connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
@@ -281,6 +310,8 @@ TileCanvas *Workspace::currentCanvas() const
 
 void Workspace::closePage(int index)
 {
+    if (m_layoutLocked)
+        return;
     TileCanvas *canvas = canvasAt(index);
     if (canvas && !canvas->tiles().isEmpty()) {
         const auto answer = QMessageBox::question(
@@ -304,7 +335,7 @@ void Workspace::closePage(int index)
 // 至少要留一个页面：只剩一页时把它的 ✕ 藏起来，不然点了只会关掉再新建一页，看着像删不掉
 void Workspace::updateCloseButtons()
 {
-    const bool closable = m_tabBar->count() > 1;
+    const bool closable = m_tabBar->count() > 1 && !m_layoutLocked;
     for (int i = 0; i < m_tabBar->count(); ++i) {
         // ✕ 在标签哪一边看系统风格(macOS 默认在左边)，两边都看一下
         for (QTabBar::ButtonPosition side : {QTabBar::LeftSide, QTabBar::RightSide}) {
@@ -316,7 +347,7 @@ void Workspace::updateCloseButtons()
 
 void Workspace::renamePage(int index)
 {
-    if (index < 0)
+    if (index < 0 || m_layoutLocked)
         return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("页面改名"), tr("页面名称："),
@@ -378,6 +409,8 @@ Tile *Workspace::createTile(const QString &type)
 
 Tile *Workspace::addTile(const QString &type, QRect cells)
 {
+    if (m_layoutLocked)
+        return nullptr;
     TileCanvas *canvas = currentCanvas();
     Tile *tile = canvas ? createTile(type) : nullptr;
     if (!tile)
@@ -390,6 +423,8 @@ Tile *Workspace::addTile(const QString &type, QRect cells)
 // 放一个控件，宽度占满、高度占满现在看得到的这一页
 void Workspace::fillPage(TileCanvas *canvas, const QString &type)
 {
+    if (m_layoutLocked)
+        return;
     Tile *tile = createTile(type);
     if (!tile)
         return;
@@ -401,6 +436,8 @@ void Workspace::fillPage(TileCanvas *canvas, const QString &type)
 
 void Workspace::removeTile(Tile *tile)
 {
+    if (m_layoutLocked)
+        return;
     if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget()))
         canvas->removeTile(tile);
 
@@ -413,6 +450,8 @@ void Workspace::removeTile(Tile *tile)
 // 右键空白处：弹出控件列表，选中的控件放在点的那一格
 void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 {
+    if (m_layoutLocked)
+        return;
     QMenu menu(this);
     menu.addSection(tr("在这里添加"));
     for (const TileKind &kind : kTileKinds) {
@@ -457,6 +496,7 @@ QJsonObject Workspace::saveLayout() const
 
     QJsonObject layout{
         {"version", kLayoutVersion},
+        {"layoutLocked", m_layoutLocked},
         {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
         {"pages", pages},
@@ -486,6 +526,7 @@ QJsonObject Workspace::saveLayout() const
 
 void Workspace::restoreLayout(const QJsonObject &layout)
 {
+    setLayoutLocked(false); // 恢复时需要创建控件，完成后再应用保存的锁定状态
     // 用户改的通道名(旧布局没有这一项：都没改过)
     QHash<int, QString> aliases;
     const QJsonObject names = layout.value("channelNames").toObject();
@@ -515,6 +556,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {
         resetToDefault();
+        setLayoutLocked(layout.value("layoutLocked").toBool(false));
         return;
     }
 
@@ -544,6 +586,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
+    setLayoutLocked(layout.value("layoutLocked").toBool(false));
 }
 
 // 让下拉框显示时间窗口当前的点数。滚轮缩放出来的点数不在预设里，就在末尾临时加一项
@@ -574,6 +617,7 @@ void Workspace::syncWindowBox()
 
 void Workspace::resetToDefault()
 {
+    setLayoutLocked(false);
     removeAllPages();
     addPage();
     if (auto *waveform = qobject_cast<WaveformTile *>(addTile(QStringLiteral("waveform"))))

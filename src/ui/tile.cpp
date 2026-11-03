@@ -68,7 +68,10 @@ Tile::Tile(const QString &title, QWidget *parent)
     m_close->setText(QStringLiteral("✕"));
     m_close->setToolTip(tr("关闭"));
     // 只发信号，删不删由页面决定：控件不应该自己删自己
-    connect(m_close, &QToolButton::clicked, this, [this] { emit closeRequested(this); });
+    connect(m_close, &QToolButton::clicked, this, [this] {
+        if (!m_layoutLocked)
+            emit closeRequested(this);
+    });
 
     // 布局里只有内容。名字、✕、把手都不在布局里，自己摆位置盖在内容上，所以不占一点高度
     m_layout->setContentsMargins(8, 8, 8, 8);
@@ -129,6 +132,8 @@ bool Tile::titleVisible() const
 // 名字藏起来、或者不好按的时候，抓边也能拖
 bool Tile::isInHeader(const QPoint &pos) const
 {
+    if (m_layoutLocked)
+        return false;
     if (isDragAnywhere() && rect().contains(pos))
         return true;
     if (m_title->isVisible() && m_title->geometry().contains(pos))
@@ -211,21 +216,30 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
         menu.addSeparator();
     if (m_hasSettings)
         menu.addAction(tr("设置…"), this, [this] { openSettings(); });
-    if (canRename())
+    if (canRename() && !m_layoutLocked)
         menu.addAction(tr("改名…"), this, &Tile::rename);
     menu.addSeparator();
     QAction *close = menu.addAction(tr("关闭"));
+    close->setEnabled(!m_layoutLocked);
     // exec：弹出菜单，等用户选完(或点别处取消)才返回，返回选中的那一项
-    if (menu.exec(event->globalPos()) == close)
+    if (menu.exec(event->globalPos()) == close && !m_layoutLocked)
         emit closeRequested(this);  // 菜单关掉之后再发：页面收到信号会删掉这个控件
 }
 
 void Tile::setChromeVisible(bool visible)
 {
     m_hovered = visible;
-    m_close->setVisible(visible);
-    m_grip->setVisible(visible);
+    m_close->setVisible(visible && !m_layoutLocked);
+    m_grip->setVisible(visible && !m_layoutLocked);
     placeOverlays();
+}
+
+void Tile::setLayoutLocked(bool locked)
+{
+    m_layoutLocked = locked;
+    m_handlePressed = false;
+    m_handleDragging = false;
+    setChromeVisible(m_hovered);
 }
 
 // 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了
@@ -258,13 +272,14 @@ void Tile::setDragHandle(QWidget *handle)
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_title && event->type() == QEvent::MouseButtonDblClick) {
-        titleDoubleClicked();  // 虚函数：默认改名
+        if (!m_layoutLocked || !canRename())
+            titleDoubleClicked();  // 波形的通道选择在锁定时仍然可用
         return true;
     }
 
     // 拖动把手(按钮)：按下照常交给它(按钮显示按下的样子)；移动超过几个像素才算拖，
     // 开始拖时取消按钮的按下状态，之后的移动、松手都由这里交给页面，按钮收不到，也就不会发命令
-    if (watched == m_dragHandle) {
+    if (watched == m_dragHandle && !m_layoutLocked) {
         const auto *mouse = static_cast<QMouseEvent *>(event);
         switch (event->type()) {
         case QEvent::MouseButtonPress:

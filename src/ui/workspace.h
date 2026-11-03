@@ -10,6 +10,7 @@ class QHBoxLayout;
 class QPoint;
 class QStackedWidget;
 class QTabBar;
+class QPushButton;
 class ChannelStore;
 class VirtualChannelManager;
 class CommandStore;
@@ -43,6 +44,8 @@ public:
     QJsonObject saveLayout() const;
     void restoreLayout(const QJsonObject &layout);
     void resetToDefault();  // 一个页面，放一个显示全部通道的波形图
+    void setLayoutLocked(bool locked);
+    bool isLayoutLocked() const { return m_layoutLocked; }
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }
@@ -89,4 +92,7 @@ private:
 
     QHash<QString, int> m_counters;  // 每种控件已经建了几个，新控件的标题编号用
     int m_nextPageNumber = 1;
+    bool m_layoutLocked = false;
+    QPushButton *m_lockButton = nullptr;
+    QList<QWidget *> m_addButtons;
 };

@@ -35,6 +35,8 @@ public:
     // 在页面网格里占的格子，由页面负责摆放
     QRect gridRect() const { return m_gridRect; }
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
+    void setLayoutLocked(bool locked);
+    bool isLayoutLocked() const { return m_layoutLocked; }
 
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
@@ -117,6 +119,7 @@ private:
     QWidget *m_grip;
     QRect m_gridRect;
     bool m_hasSettings = false;
+    bool m_layoutLocked = false;
     bool m_hovered = false;
     bool m_titleSuppressed = false;
     // 拖动把手(setDragHandle)：按下的位置、是不是已经开始拖了
