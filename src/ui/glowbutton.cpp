@@ -1,6 +1,8 @@
 #include "ui/glowbutton.h"
 
+#include <QHelpEvent>
 #include <QPainter>
+#include <QToolTip>
 #include <QPainterPath>
 #include <QVariantAnimation>
 
@@ -43,6 +45,16 @@ void GlowButton::setGlowColor(const QColor &color)
         m_breath = 1.0;
     }
     update();
+}
+
+// event()：控件收到的所有事件都先经过这里。ToolTip 事件(鼠标停住一会儿)时自己弹提示
+bool GlowButton::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip && m_toolTipProvider) {
+        QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), m_toolTipProvider(), this);
+        return true;
+    }
+    return QPushButton::event(event);
 }
 
 void GlowButton::paintEvent(QPaintEvent *event)

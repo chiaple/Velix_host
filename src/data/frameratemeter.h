@@ -22,6 +22,11 @@ public:
     // 每秒多少帧，还没测出来是 0。数据停了保持最后测到的值，暂停后看频谱也有数
     double rate() const { return m_rate; }
 
+    // 数据还在来吗：最近 kReceivingMs 毫秒里收到过新帧。数据停了、断开了就是 false
+    // (rate() 那时还保持着最后的值，但已经不能拿来跟现在比了)
+    static constexpr qint64 kReceivingMs = 2000;
+    bool isReceiving() const { return m_lastChangeMs >= 0 && m_lastSampleMs - m_lastChangeMs <= kReceivingMs; }
+
     // 记一笔"到第 ms 毫秒时一共收到 totalFrames 帧"。
     // 内部定时器每 200 ms 调一次；单元测试直接调它，自己编时间，不用真等
     void addSample(qint64 ms, qint64 totalFrames);
@@ -37,5 +42,7 @@ private:
     QElapsedTimer m_clock;
     QList<Sample> m_history;  // 最近几秒里帧数有变化的时刻
     qint64 m_lastFrames = 0;
+    qint64 m_lastSampleMs = 0;   // 最近一次 addSample 的时刻
+    qint64 m_lastChangeMs = -1;  // 最近一次帧数有变化(收到新帧)的时刻，-1 = 还没收到过
     double m_rate = 0.0;
 };

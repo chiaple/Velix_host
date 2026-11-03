@@ -1184,11 +1184,14 @@ void TestStreamDecoder::frameRateMeterAverages()
     }
     QVERIFY2(std::abs(meter.rate() - 1250.0) < 1250.0 * 0.005, qPrintable(QString::number(meter.rate())));
 
-    // 停了 3 秒：保持最后测到的值
+    QVERIFY(meter.isReceiving());
+
+    // 停了 3 秒：保持最后测到的值，但"不在收数据了"(2 秒没新帧)
     const double before = meter.rate();
     for (; ms <= 9000; ms += 200)
         meter.addSample(ms, total);
     QCOMPARE(meter.rate(), before);
+    QVERIFY(!meter.isReceiving());
 
     // 又来了，变成 500 帧/秒：停的那段不算进去，0.6 秒后就是新的帧率
     const qint64 resumedAt = 9000;
@@ -1196,10 +1199,12 @@ void TestStreamDecoder::frameRateMeterAverages()
     for (; ms <= 9800; ms += 200)
         meter.addSample(ms, base + (ms - resumedAt) * 500 / 1000);
     QVERIFY2(std::abs(meter.rate() - 500.0) < 1.0, qPrintable(QString::number(meter.rate())));
+    QVERIFY(meter.isReceiving());  // 又来数据了
 
     // 数据清空了：重新测
     meter.addSample(ms, 0);
     QCOMPARE(meter.rate(), 0.0);
+    QVERIFY(!meter.isReceiving());
 }
 
 // 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度

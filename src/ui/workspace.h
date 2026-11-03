@@ -83,7 +83,8 @@ private:
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
     void syncWindowBox();
     void editFrameInterval();       // 「Δt」按钮：填每帧间隔
-    void refreshIntervalLabels();   // 「Δt」按钮上的字、旁边的实测值(每秒刷新一次)
+    void refreshIntervalLabels();   // 「Δt」按钮上的字、对不上时发光(每秒刷新一次)
+    QString intervalToolTip() const;  // 「Δt」的悬停提示：鼠标停上去时才算
 
     ChannelStore *m_store;
     VirtualChannelManager *m_virtualChannels;

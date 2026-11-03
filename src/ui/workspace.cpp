@@ -150,6 +150,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     m_intervalButton = new GlowButton(this);
     m_intervalButton->setProperty("size", "small");  // 放在底部时间轴上，跟「暂停」一样小
     connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
+    m_intervalButton->setToolTipProvider([this] { return intervalToolTip(); });
     connect(m_window, &TimeWindow::changed, this, &Workspace::refreshIntervalLabels);
     auto *measureTimer = new QTimer(this);  // 实测帧率一直在变，每秒刷一次就够
     connect(measureTimer, &QTimer::timeout, this, &Workspace::refreshIntervalLabels);
@@ -676,39 +677,48 @@ void Workspace::syncWindowBox()
 void Workspace::refreshIntervalLabels()
 {
     const double interval = m_window->frameIntervalUs();
-    // 实测：最近 5 秒平均每秒多少帧，换成间隔。还没收到数据是 0
-    const double rate = m_rateMeter->rate();
-    const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
-    const QString measuredText = measured > 0.0 ? tr("上位机实测每帧约 %1(每秒 %L2 帧，最近 5 秒平均)")
-                                                      .arg(FrameTime::formatInterval(measured))
-                                                      .arg(qRound(rate))
-                                                : tr("还没收到数据，测不出实际间隔");
-
     m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
-    m_intervalButton->setToolTip(
-        (interval > 0.0 ? tr("每帧间隔 %1：横轴、游标读数、导出的 CSV 按时间显示。点一下修改")
-                              .arg(FrameTime::formatInterval(interval))
-                        : tr("设每帧间隔(设备多久发一帧)，横轴就按时间显示，不设显示帧号"))
-        + QStringLiteral("\n") + measuredText);
+
+    // 实测：最近 5 秒平均每秒多少帧，换成间隔。数据停了(2 秒没新帧)、断开了就不拿来比：
+    // 帧率还保持着停之前的值，跟现在没关系，不然断开后按钮会一直红着
+    const double rate = m_rateMeter->rate();
+    const double measured = rate > 0.0 && m_rateMeter->isReceiving() ? 1e6 / rate : 0.0;
 
     // 对不上(差 5% 以上)：按钮发光(GlowButton：边框 + 内发光，缓慢呼吸)，颜色在主题的警告色(橙)
-    // 和危险色(红)之间按差多少渐变，差到一半以上就是红色。提示里写上差了多少。对得上就不发光
-    const bool mismatched = FrameTime::mismatched(interval, measured);
-    if (!mismatched)
+    // 和危险色(红)之间按差多少渐变，差到一半以上就是红色。对得上、没在收数据就不发光
+    if (!FrameTime::mismatched(interval, measured)) {
         m_intervalButton->setGlowColor(QColor());
-    if (mismatched) {
-        const double t = FrameTime::mismatchSeverity(interval, measured);
-        const QColor from = Theme::color(QStringLiteral("warning"));
-        const QColor to = Theme::color(QStringLiteral("danger"));
-        // 两个颜色按比例混合：t = 0 全是橙色，t = 1 全是红色
-        auto mix = [t](int a, int b) { return int(std::lround(a + (b - a) * t)); };
-        m_intervalButton->setGlowColor(QColor(mix(from.red(), to.red()), mix(from.green(), to.green()),
-                                              mix(from.blue(), to.blue())));
-        const int percent = qRound(std::abs(measured - interval) / interval * 100.0);
-        m_intervalButton->setToolTip(m_intervalButton->toolTip()
-                                     + tr("\n实测跟 Δt 差了 %1%：Δt 可能填错了，或者设备在丢帧(实测比 Δt 长)"
-                                          "、实际发得比 Δt 快(实测比 Δt 短)").arg(percent));
+        return;
     }
+    const double t = FrameTime::mismatchSeverity(interval, measured);
+    const QColor from = Theme::color(QStringLiteral("warning"));
+    const QColor to = Theme::color(QStringLiteral("danger"));
+    // 两个颜色按比例混合：t = 0 全是橙色，t = 1 全是红色
+    auto mix = [t](int a, int b) { return int(std::lround(a + (b - a) * t)); };
+    m_intervalButton->setGlowColor(
+        QColor(mix(from.red(), to.red()), mix(from.green(), to.green()), mix(from.blue(), to.blue())));
+}
+
+// 「Δt」的悬停提示：鼠标停上去时才算，第一行就是实测间隔
+QString Workspace::intervalToolTip() const
+{
+    const double interval = m_window->frameIntervalUs();
+    const double rate = m_rateMeter->rate();
+    const bool receiving = rate > 0.0 && m_rateMeter->isReceiving();
+    const double measured = receiving ? 1e6 / rate : 0.0;
+
+    QStringList lines;
+    lines << (receiving ? tr("实测间隔 %1(每秒 %L2 帧，最近 5 秒平均)").arg(FrameTime::formatInterval(measured)).arg(qRound(rate))
+                        : tr("实测间隔：最近没收到数据，测不出来"));
+    lines << (interval > 0.0 ? tr("设的 Δt %1：横轴、游标读数、导出的 CSV 按它算时间").arg(FrameTime::formatInterval(interval))
+                             : tr("Δt 未设：横轴显示帧号。设了就按时间显示"));
+    if (FrameTime::mismatched(interval, measured)) {
+        const int percent = qRound(std::abs(measured - interval) / interval * 100.0);
+        lines << (measured > interval ? tr("差了 %1%：实测比 Δt 长，Δt 可能填错了，或者设备在丢帧、发一阵停一阵").arg(percent)
+                                      : tr("差了 %1%：实测比 Δt 短，设备实际发得比 Δt 快，Δt 可能填错了").arg(percent));
+    }
+    lines << tr("点一下修改");
+    return lines.join(QLatin1Char('\n'));
 }
 
 // 「Δt」对话框：填数值、选单位；下面显示实测值，「用实测值」一键填进去

@@ -25,10 +25,14 @@ FrameRateMeter::FrameRateMeter(ChannelStore *store, QObject *parent)
 
 void FrameRateMeter::addSample(qint64 ms, qint64 totalFrames)
 {
+    m_lastSampleMs = ms;
     // 帧数变少了：数据被清空，或者换了数据源，之前测的不算数
     if (totalFrames < m_lastFrames) {
         m_history.clear();
         m_rate = 0.0;
+        m_lastChangeMs = -1;
+        m_lastFrames = totalFrames;
+        return;  // 清空不算收到新帧
     }
 
     if (totalFrames == m_lastFrames) {
@@ -39,6 +43,7 @@ void FrameRateMeter::addSample(qint64 ms, qint64 totalFrames)
         return;
     }
     m_lastFrames = totalFrames;
+    m_lastChangeMs = ms;
 
     m_history.append({ms, totalFrames});
     // 只留最近 5 秒：去掉最老的那笔之后还够 5 秒，就去掉它

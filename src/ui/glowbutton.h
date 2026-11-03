@@ -3,6 +3,8 @@
 #include <QColor>
 #include <QPushButton>
 
+#include <functional>
+
 class QVariantAnimation;
 
 // 会发光的按钮：在普通按钮上面叠画一圈光(边框 + 从四边往里渐淡的内发光)，亮度缓慢一明一暗("呼吸")。
@@ -19,11 +21,17 @@ public:
     void setGlowColor(const QColor &color);
     QColor glowColor() const { return m_color; }
 
+    // 悬停提示在鼠标停上去的那一刻才算(比如要写当时的实测值)，不用定时 setToolTip：
+    // 定时改提示文字，刚弹出来的提示可能被刷掉
+    void setToolTipProvider(std::function<QString()> provider) { m_toolTipProvider = std::move(provider); }
+
 protected:
     void paintEvent(QPaintEvent *event) override;
+    bool event(QEvent *event) override;
 
 private:
     QColor m_color;
     double m_breath = 1.0;            // 呼吸的亮度，0.45 ~ 1 之间来回变
     QVariantAnimation *m_animation;   // 驱动呼吸的动画，只在发光时跑
+    std::function<QString()> m_toolTipProvider;
 };
