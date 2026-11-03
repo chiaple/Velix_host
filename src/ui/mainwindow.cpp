@@ -784,17 +784,20 @@ void MainWindow::changeEvent(QEvent *event)
 // 中间用 QSplitter 分隔，分隔条可以用鼠标拖动调整侧边栏宽度
 void MainWindow::setupCentralArea()
 {
+    // 命令行的"本体"：不显示出来，只负责记录收发、提示和流程日志；工作台上的命令行控件都照着它显示
+    // (见 ConsolePanel::followConsole)。主窗口往命令行写东西、改设置都对着它
     m_console = new ConsolePanel(this);
+    m_console->hide();
     m_workspace = new Workspace(m_store, m_virtualChannels, this);
-    m_workspace->setConsole(m_console);  // 工作台的「命令行」控件跟侧边栏的命令行显示同一份记录
+    m_workspace->setConsole(m_console);  // 工作台的「命令行」控件都照着它显示
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_console->setCommandStore(m_commands);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, m_virtualChannels, this), m_console, m_commandPanel,
-                            m_flowPanel, m_filePanel, this);
+    m_sidebar = new SideBar(new ChannelPanel(m_store, m_virtualChannels, this), m_commandPanel, m_flowPanel,
+                            m_filePanel, this);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
     auto *expandWorkspace = new QToolButton(this);
@@ -810,20 +813,10 @@ void MainWindow::setupCentralArea()
     auto *expandSidebar = new QToolButton(m_expandSidebar);
     expandSidebar->setObjectName(QStringLiteral("sidebarToggle"));
     expandSidebar->setText(QStringLiteral("«"));
-    expandSidebar->setToolTip(tr("展开侧边栏(通道、命令行、指令、流程、文件)"));
+    expandSidebar->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
     connect(expandSidebar, &QToolButton::clicked, this, [this] { m_sidebar->setCollapsed(false); });
-    auto *unreadBadge = new QLabel(m_expandSidebar);  // 侧边栏收着时命令行的未读数，原来在窄边上
-    unreadBadge->setProperty("role", "unreadBadge");
-    unreadBadge->setToolTip(tr("设备回复还没看，点 « 展开"));
-    unreadBadge->hide();
-    connect(m_sidebar, &SideBar::unreadChanged, unreadBadge, [unreadBadge](int count) {
-        unreadBadge->setText(count > 99 ? QStringLiteral("99+") : QString::number(count));
-        unreadBadge->setVisible(count > 0);
-    });
     auto *expandLayout = new QHBoxLayout(m_expandSidebar);
     expandLayout->setContentsMargins(0, 0, 0, 0);
-    expandLayout->setSpacing(2);
-    expandLayout->addWidget(unreadBadge);
     expandLayout->addWidget(expandSidebar);
     m_expandSidebar->hide();
     m_workspace->addHeaderWidget(m_expandSidebar);
@@ -1056,13 +1049,22 @@ void MainWindow::connectDataFlow()
     tellSources();
     // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
     connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
-    // 命令行看不见时记未读。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记
-    connect(m_decoder, &StreamDecoder::textReceived, m_sidebar, [this](const QString &line) {
-        const QList<ConsoleTile *> tiles = m_workspace->findChildren<ConsoleTile *>();
-        const bool seen = std::any_of(tiles.cbegin(), tiles.cend(), [](const ConsoleTile *tile) { return tile->isVisible(); });
-        if (!seen)
-            m_sidebar->noteReceived(line);
+    // 命令行看不见时记未读，显示在状态栏。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (m_workspace->isConsoleVisible())
+            return;
+        ++m_unread;
+        showUnreadReply(m_unread, line);
     });
+    // 换了页、展开了工作台，命令行看得见了：都算看过了
+    auto markRead = [this] {
+        if (m_unread > 0 && m_workspace->isConsoleVisible()) {
+            m_unread = 0;
+            showUnreadReply(0, QString());
+        }
+    };
+    connect(m_workspace, &Workspace::pageChanged, this, markRead);
+    connect(m_workspace, &Workspace::collapsedChanged, this, markRead);
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
@@ -1195,9 +1197,12 @@ void MainWindow::connectDataFlow()
         m_filePanel->addFile();
     });
 
-    // 侧边栏的未读 -> 状态栏；点状态栏里的回复 -> 展开并切到命令行
-    connect(m_sidebar, &SideBar::unreadChanged, this, &MainWindow::showUnreadReply);
-    connect(m_replyButton, &QToolButton::clicked, m_sidebar, &SideBar::showConsole);
+    // 点状态栏里的回复 -> 跳到有命令行控件的那一页(没有就在当前页放一个)
+    connect(m_replyButton, &QToolButton::clicked, this, [this] {
+        m_workspace->revealConsole();
+        m_unread = 0;
+        showUnreadReply(0, QString());
+    });
 
     // 侧边栏宽度：拖分隔条时记下来；收起再展开时恢复
     connect(m_mainSplitter, &QSplitter::splitterMoved, this, [this] {
@@ -1719,7 +1724,12 @@ void MainWindow::restoreState()
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
     m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
-    m_sidebar->setCurrentTab(settings.value("sidebar/tab", SideBar::ChannelsTab).toInt());
+    // 标签的编号：命令行从侧边栏拿掉以前是 通道 0、命令行 1、指令 2、自动化 3、文件 4，现在少了命令行。
+    // 老设置(没有 sidebar/tabs4)按旧编号换算，停在命令行的换成通道
+    int tab = settings.value("sidebar/tab", SideBar::ChannelsTab).toInt();
+    if (!settings.value("sidebar/tabs4").toBool())
+        tab = tab <= 1 ? SideBar::ChannelsTab : tab - 1;
+    m_sidebar->setCurrentTab(tab);
     m_sidebar->setCollapsed(settings.value("sidebar/collapsed", false).toBool());
     m_workspace->setCollapsed(settings.value("workspace/collapsed", false).toBool());
     // 窗口显示出来、分隔条有了真实宽度以后再设宽度。singleShot(0)：等手头的事做完、窗口显示后马上执行
@@ -1753,6 +1763,7 @@ void MainWindow::saveState()
     settings.setValue("decoder/protocol", m_protocolBox->currentData().toString());
     settings.setValue("sidebar/width", m_sidebarWidth);
     settings.setValue("sidebar/tab", m_sidebar->currentTab());
+    settings.setValue("sidebar/tabs4", true);  // 新的编号(四个标签)
     settings.setValue("sidebar/collapsed", m_sidebar->isCollapsed());
     settings.setValue("workspace/collapsed", m_workspace->isCollapsed());
 

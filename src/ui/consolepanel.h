@@ -15,17 +15,17 @@ class QTimer;
 class CommandStore;
 class FileStore;
 
-// 命令行(侧边栏的「命令行」标签)：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
-// 下面输入命令发给设备。侧边栏是竖长条，所以输入框单独一行，行尾、⚙ 设置、指令、文件、清空、发送放在它下面。
+// 命令行：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
+// 下面输入命令发给设备。输入框单独一行，行尾、⚙ 设置、终端、HEX、指令、文件、清空、发送放在它下面。
 // 只负责显示和输入，真正发送由主窗口接 sendRequested 信号去做。
 //
 // 设备正在连续打印时(一段启动信息、一个菜单)，上位机自己的提示(• 和 ⚙ 流程日志)先攒着，
 // 等设备停了 quietMs(默认 150 ms)再一起显示，不插在设备那段输出的中间。时间戳还是实际发生的时间。
 // 上位机要发东西时(手动发送、流程发送)先把攒着的显示出来，保证"发送"排在设备的回复前面
 //
+// 主窗口里有一个不显示的 ConsolePanel 当"本体"，负责记录(攒提示、时间戳都在它这里做)。
 // 工作台上的「命令行」控件(ConsoleTile)里也是一个 ConsolePanel，调用 followConsole 变成"镜子"：
-// 显示跟侧边栏这个一模一样的内容，在它上面发的东西交给侧边栏这个发出去，清空也是两边一起清。
-// 记录只有侧边栏这一份(攒提示、时间戳都在这里做)，镜子只照着显示
+// 照着本体显示一模一样的内容，在它上面发的东西交给本体发出去，清空、改设置也是对本体做
 //
 // 「⚙」按钮打开命令行设置，两个时间都能改(不同设备打印快慢不一样)，存进布局文件：
 //   quietMs      上面说的"设备停了多久算打完"，0 = 不攒，提示马上显示
@@ -65,7 +65,7 @@ public:
     QJsonObject saveSettings() const;
     void loadSettings(const QJsonObject &json);
 
-    // 变成 source 的镜子(见上面的说明)。镜子没有 ⚙：设置只在侧边栏那个上改
+    // 变成 source 的镜子(见上面的说明)。镜子上的 ⚙ 改的是本体的设置
     void followConsole(ConsolePanel *source);
 
     // 行尾下拉框选的是哪个(工作台的命令行控件存进布局用)
@@ -121,7 +121,7 @@ protected:
 private:
     void noticeInTerminal(const QString &text);  // 终端模式下：记录藏起来了，提示改成在终端底部浮出来
     void send();
-    void openSettings();  // 「⚙」：两个时间的设置窗口
+    void openSettings(QWidget *anchor = nullptr);  // 「⚙」：设置窗口。anchor：在哪个控件上弹出来(镜子传自己)
     void appendToLastLine(const QString &text);
     QString timeText() const;  // 现在的时间，按设置的格式；不显示时是空的
     // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行

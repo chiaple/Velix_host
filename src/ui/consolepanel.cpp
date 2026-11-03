@@ -73,7 +73,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
                                     "回车、退格发什么在 ⚙ 里设"));
     connect(m_terminalButton, &QPushButton::toggled, this, [this](bool on) {
         if (m_source)
-            m_source->setTerminalMode(on);  // 镜子：切侧边栏那个，它再通知所有镜子
+            m_source->setTerminalMode(on);  // 镜子：切本体，它再通知所有镜子
         else
             setTerminalMode(on);
     });
@@ -84,7 +84,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_hexButton->setToolTip(tr("打开后收到的数据全部按十六进制显示(AA 55 01 …)，二进制波形帧也看得到；关掉回到文字"));
     connect(m_hexButton, &QPushButton::toggled, this, [this](bool on) {
         if (m_source)
-            m_source->setHexMode(on);  // 镜子：切侧边栏那个，它再通知所有镜子
+            m_source->setHexMode(on);  // 镜子：切本体，它再通知所有镜子
         else
             setHexMode(on);
     });
@@ -178,7 +178,8 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_settingsButton = settingsButton;
     settingsButton->setText(QStringLiteral("⚙"));
     settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
-    connect(settingsButton, &QToolButton::clicked, this, &ConsolePanel::openSettings);
+    // 镜子(工作台上的命令行控件)上点 ⚙：打开本体的设置，改的是同一份
+    connect(settingsButton, &QToolButton::clicked, this, [this] { (m_source ? m_source : this)->openSettings(this); });
 
     m_commandButton = commandButton;
     m_fileButton = fileButton;
@@ -419,9 +420,10 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
 
 // 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
 // exec()：弹出来等用户点完按钮才返回(模态)，返回值说明点的是保存还是取消
-void ConsolePanel::openSettings()
+void ConsolePanel::openSettings(QWidget *anchor)
 {
-    QDialog dialog(this);
+    // 本体是藏起来的，以它为父窗口的话对话框会弹到屏幕角落；以点 ⚙ 的那个(看得见的)为父窗口
+    QDialog dialog(anchor ? anchor : this);
     dialog.setWindowTitle(tr("命令行设置"));
 
     auto *quiet = new QSpinBox(&dialog);
@@ -618,7 +620,6 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     m_source = source;
     m_files = source->m_files;
     m_commands = source->m_commands;
-    m_settingsButton->hide();
 
     // 先把侧边栏已有的记录照抄过来，以后它写一行这边也写一行
     m_log->document()->setHtml(source->m_log->document()->toHtml());
@@ -633,7 +634,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     });
     connect(source, &ConsolePanel::logCleared, m_log, &QPlainTextEdit::clear);
 
-    // 镜子上的发送、发文件、发指令：信号直接连信号，等于侧边栏那个发出来的，主窗口那边的连线不用改
+    // 镜子上的发送、发文件、发指令：信号直接连信号，等于本体发出来的，主窗口那边的连线不用改
     connect(this, &ConsolePanel::sendRequested, source, &ConsolePanel::sendRequested);
     connect(this, &ConsolePanel::sendFileRequested, source, &ConsolePanel::sendFileRequested);
     connect(this, &ConsolePanel::sendCommandRequested, source, &ConsolePanel::sendCommandRequested);
@@ -652,7 +653,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
             m_terminalView->setFocus();
     });
     setTerminalMode(source->m_terminalMode);
-    // HEX：按钮状态跟着侧边栏那个(显示的内容本来就是照抄它的)
+    // HEX：按钮状态跟着本体(显示的内容本来就是照抄它的)
     connect(source, &ConsolePanel::hexModeChanged, this, &ConsolePanel::setHexMode);
     setHexMode(source->m_hexMode);
 }

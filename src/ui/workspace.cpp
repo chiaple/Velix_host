@@ -73,7 +73,8 @@ const TileKind kTileKinds[] = {
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
-constexpr int kLayoutVersion = 3;
+// 4：命令行从侧边栏拿掉，只有工作台上的命令行控件。读 3 及以前的布局时，一个命令行控件都没有就补一个
+constexpr int kLayoutVersion = 4;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
@@ -174,6 +175,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     m_tabBar->setUsesScrollButtons(true);  // 页面多了放不下时两边出箭头
     m_tabBar->setElideMode(Qt::ElideRight);
     connect(m_tabBar, &QTabBar::currentChanged, m_stack, &QStackedWidget::setCurrentIndex);
+    connect(m_tabBar, &QTabBar::currentChanged, this, &Workspace::pageChanged);  // 主窗口看命令行是不是看得见了
     connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
         // 拖动标签换了顺序：页面内容也跟着挪，保持一一对应
         QWidget *page = m_stack->widget(from);
@@ -184,7 +186,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     connect(m_tabBar, &QTabBar::tabCloseRequested, this, &Workspace::closePage);
     connect(m_tabBar, &QTabBar::tabBarDoubleClicked, this, &Workspace::renamePage);
 
-    // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用命令行、流程的时候)
+    // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用流程、指令的时候)
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));  // 跟侧边栏的 » « 一个样子
     collapse->setText(QStringLiteral("«"));
@@ -298,7 +300,7 @@ void Workspace::addPage(const QString &name)
     hint->setProperty("role", "note");
     hint->setAlignment(Qt::AlignCenter);
     auto *addConsole = new QPushButton(tr("放一个命令行"), empty);
-    addConsole->setToolTip(tr("占满这一页的命令行，跟侧边栏的命令行显示同样的内容"));
+    addConsole->setToolTip(tr("占满这一页的命令行。几个命令行控件显示的是同一份记录"));
     connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
     auto *addWaveform = new QPushButton(tr("放一个波形"), empty);
     connect(addWaveform, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("waveform")); });
@@ -623,6 +625,13 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
+    // 老布局(命令行还在侧边栏的时候)一个命令行控件都没有：在第一页补一个，不然升级后就看不到设备的回复了
+    if (version < 4 && !hasConsoleTile()) {
+        if (TileCanvas *first = canvasAt(0)) {
+            if (Tile *tile = createTile(QStringLiteral("console")))
+                first->addTile(tile, QRect());  // 空的区域 = 自动找空位
+        }
+    }
     m_window->setFrameIntervalUs(layout.value("frameIntervalUs").toDouble(0.0));  // 先设 Δt，下拉框才按时间列
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
     setLayoutLocked(layout.value("layoutLocked").toBool(false));
@@ -794,6 +803,41 @@ void Workspace::resetToDefault()
     setLayoutLocked(false);
     removeAllPages();
     addPage();
-    if (auto *waveform = qobject_cast<WaveformTile *>(addTile(QStringLiteral("waveform"))))
+    auto *waveform = qobject_cast<WaveformTile *>(addTile(QStringLiteral("waveform")));
+    if (waveform)
         waveform->view()->setShowAllChannels(true);
+    // 命令行只在工作台上，默认放一个：在波形下面，跟波形一样宽，高度 50 行(250 像素)
+    const int below = waveform ? waveform->gridRect().bottom() + 1 : 0;
+    addTile(QStringLiteral("console"), QRect(0, below, TileCanvas::kColumns, 50));
+}
+
+bool Workspace::hasConsoleTile() const
+{
+    return !findChildren<ConsoleTile *>().isEmpty();
+}
+
+bool Workspace::isConsoleVisible() const
+{
+    if (isCollapsed())
+        return false;
+    const QList<ConsoleTile *> tiles = findChildren<ConsoleTile *>();
+    return std::any_of(tiles.cbegin(), tiles.cend(), [](const ConsoleTile *tile) { return tile->isVisible(); });
+}
+
+// 状态栏里点设备的回复时调：跳到有命令行控件的那一页；哪页都没有，就在当前页放一个
+void Workspace::revealConsole()
+{
+    setCollapsed(false);
+    for (int i = 0; i < m_stack->count(); ++i) {
+        TileCanvas *canvas = canvasAt(i);
+        if (canvas && !canvas->findChildren<ConsoleTile *>().isEmpty()) {
+            m_tabBar->setCurrentIndex(i);
+            return;
+        }
+    }
+    // 锁定布局时 addTile 不放，这里是用户点了要看命令行，直接放
+    if (TileCanvas *canvas = currentCanvas()) {
+        if (Tile *tile = createTile(QStringLiteral("console")))
+            canvas->addTile(tile, QRect());  // 空的区域 = 自动找空位
+    }
 }

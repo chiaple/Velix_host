@@ -47,7 +47,12 @@ public:
     // 保存 / 恢复所有页面和控件(JSON)
     QJsonObject saveLayout() const;
     void restoreLayout(const QJsonObject &layout);
-    void resetToDefault();  // 一个页面，放一个显示全部通道的波形图
+    void resetToDefault();  // 一个页面，放一个显示全部通道的波形图和一个命令行
+
+    // 命令行只在工作台上(命令行控件)：有没有、现在看不看得见，以及"给我看命令行"
+    bool hasConsoleTile() const;
+    bool isConsoleVisible() const;
+    void revealConsole();  // 跳到有命令行控件的那一页；哪页都没有就在当前页放一个
     void setLayoutLocked(bool locked);
     bool isLayoutLocked() const { return m_layoutLocked; }
     // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
@@ -68,6 +73,7 @@ public:
 signals:
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
     void collapsedChanged(bool collapsed);
+    void pageChanged();  // 切换了页面
 
 private:
     Tile *createTile(const QString &type);  // 工厂：按类型名造出对应的控件

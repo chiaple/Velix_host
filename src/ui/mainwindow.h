@@ -179,7 +179,7 @@ private:
     QSplitter *m_mainSplitter = nullptr;
     // 只收起一边时，收起的那边整个让出来，展开按钮放在另一边的标题栏里(不留窄边)
     QWidget *m_expandWorkspace = nullptr;  // 侧边栏标签栏最左边的 »
-    QWidget *m_expandSidebar = nullptr;    // 工作台标题栏最右边的 «(带未读数)  // 左边工作台、右边侧边栏
+    QWidget *m_expandSidebar = nullptr;    // 工作台标题栏最右边的 «  // 左边工作台、右边侧边栏
     int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_connectionBox = nullptr;           // 连接方式
     QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
@@ -196,6 +196,7 @@ private:
     QElapsedTimer m_lastReceive;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
+    int m_unread = 0;                      // 命令行看不见时收到了几行
     UpdateChecker *m_updates = nullptr;
     QToolButton *m_updateButton = nullptr;  // 状态栏右边「有新版本」，查到新版本才显示
     QToolBar *m_toolBar = nullptr;
