@@ -642,10 +642,9 @@ void MainWindow::setupToolBar()
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *config = new QPushButton(tr("设置"), bar);
-    config->setObjectName(QStringLiteral("addButton"));  // 跟工作台的「工作台 ▾」一样，右边留出小箭头的位置
-    config->setToolTip(tr("外观、导出 / 导入配置、导出数据、检查更新"));
-    auto *configMenu = new QMenu(config);
-    configMenu->addAction(tr("设置…"), this, [this] {
+    config->setObjectName(QStringLiteral("settingsButton"));
+    config->setToolTip(tr("打开设置窗口"));
+    connect(config, &QPushButton::clicked, this, [this] {
         SettingsActions actions;
         actions.loadProtocols = [this] { return m_customProtocols->toJson(); };
         actions.saveProtocols = [this](const QJsonArray &array, QString *error) {
@@ -667,9 +666,6 @@ void MainWindow::setupToolBar()
         SettingsDialog dialog(actions, this);
         dialog.exec();
     });
-    configMenu->addSeparator();
-    configMenu->addAction(tr("当前版本 v%1").arg(QCoreApplication::applicationVersion()))->setEnabled(false);
-    config->setMenu(configMenu);
 
 
     bar->addWidget(spacer);
