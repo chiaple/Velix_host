@@ -86,9 +86,14 @@ void SpectrumView::setDecibel(bool decibel)
     update();
 }
 
+// 采样率按这个顺序取：频谱 ⚙ 里手填的 → 工作台设的 Δt(1 / Δt) → 实测帧率
 double SpectrumView::sampleRate() const
 {
-    return m_manualRate > 0.0 ? m_manualRate : m_meter->rate();
+    if (m_manualRate > 0.0)
+        return m_manualRate;
+    if (m_window->hasFrameInterval())
+        return 1e6 / m_window->frameIntervalUs();
+    return m_meter->rate();
 }
 
 double SpectrumView::maxFrequency() const
@@ -493,7 +498,9 @@ void SpectrumView::paintEvent(QPaintEvent *)
     // ---- 6. 右上角：采样率、分辨率(鼠标在控件上时才画)。图窄的时候从长到短挑一个放得下的 ----
     if (m_infoVisible) {
         const QString rateText = tr("%1 Hz(%2)").arg(QLocale().toString(rate, 'f', rate >= 100.0 ? 0 : 2),
-                                                     m_manualRate > 0.0 ? tr("手动") : tr("实测"));
+                                                     m_manualRate > 0.0            ? tr("手动")
+                                                     : m_window->hasFrameInterval() ? tr("按 Δt")
+                                                                                    : tr("实测"));
         const QString full = tr("采样率 %1 · 分辨率 %2 Hz").arg(rateText, QString::number(first.resolutionHz, 'f', decimals));
         const QStringList candidates = {
             m_usedPoints < m_rangePoints ? full + tr(" · 只算最近 %L1 点").arg(m_usedPoints) : full,

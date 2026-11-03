@@ -1,0 +1,73 @@
+// 横轴按时间显示：时间写成文字(单位、小数位)、设的 Δt 跟实测对不对得上、TimeWindow 存 Δt
+#include <QSignalSpy>
+#include <QTest>
+
+#include <limits>
+
+#include "data/channelstore.h"
+#include "data/frametime.h"
+#include "data/timewindow.h"
+
+class TestFrameTime : public QObject
+{
+    Q_OBJECT
+private slots:
+    void formatPicksUnit();
+    void formatFollowsResolution();
+    void mismatch();
+    void timeWindowInterval();
+};
+
+void TestFrameTime::formatPicksUnit()
+{
+    QCOMPARE(FrameTime::format(0.0001), QStringLiteral("100 µs"));
+    QCOMPARE(FrameTime::format(0.0025), QStringLiteral("2.5 ms"));
+    QCOMPARE(FrameTime::format(2.0), QStringLiteral("2 s"));
+    QCOMPARE(FrameTime::format(-0.003), QStringLiteral("-3 ms"));  // 游标 B 在 A 前面时差是负的
+    QCOMPARE(FrameTime::formatInterval(100), QStringLiteral("100 µs"));
+    QCOMPARE(FrameTime::formatInterval(1000), QStringLiteral("1 ms"));
+}
+
+void TestFrameTime::formatFollowsResolution()
+{
+    // 刻度间隔 0.5 ms：单位 ms、1 位小数
+    QCOMPARE(FrameTime::format(0.0125, 0.0005), QStringLiteral("12.5 ms"));
+    // 刻度间隔 2 ms：不要小数
+    QCOMPARE(FrameTime::format(0.014, 0.002), QStringLiteral("14 ms"));
+    // 跑了很久，刻度间隔 1 s：写秒
+    QCOMPARE(FrameTime::format(3725.0, 1.0), QStringLiteral("3725 s"));
+    // 刻度间隔 20 µs
+    QCOMPARE(FrameTime::format(0.00034, 0.00002), QStringLiteral("340 µs"));
+    // 浮点误差出来的很小的负数写成 0
+    QCOMPARE(FrameTime::format(-1e-12, 0.001), QStringLiteral("0 ms"));
+}
+
+void TestFrameTime::mismatch()
+{
+    QVERIFY(!FrameTime::mismatched(100, 102));  // 差 2%，测量误差以内
+    QVERIFY(FrameTime::mismatched(100, 120));
+    QVERIFY(FrameTime::mismatched(1000, 100));  // 填成了 ms，实际是 100 µs
+    QVERIFY(!FrameTime::mismatched(0, 100));    // 没设
+    QVERIFY(!FrameTime::mismatched(100, 0));    // 还没测出来
+}
+
+void TestFrameTime::timeWindowInterval()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    QVERIFY(!window.hasFrameInterval());
+    QSignalSpy changed(&window, &TimeWindow::changed);
+    window.setFrameIntervalUs(250);
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(window.hasFrameInterval());
+    QCOMPARE(window.secondsOfFrame(4000), 1.0);
+    window.setFrameIntervalUs(250);  // 一样的不再发 changed
+    QCOMPARE(changed.size(), 1);
+    window.setFrameIntervalUs(-5);   // 负数、NaN 都当成没设
+    QVERIFY(!window.hasFrameInterval());
+    window.setFrameIntervalUs(std::numeric_limits<double>::quiet_NaN());
+    QVERIFY(!window.hasFrameInterval());
+}
+
+QTEST_GUILESS_MAIN(TestFrameTime)
+#include "tst_frametime.moc"

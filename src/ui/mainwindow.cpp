@@ -58,6 +58,7 @@
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "data/terminalscreen.h"
+#include "data/timewindow.h"
 #include "ui/appearancedialog.h"
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
@@ -416,7 +417,8 @@ void MainWindow::exportCsv()
     QString error;
     if (!file.open(QIODevice::WriteOnly))
         error = file.errorString();
-    else if (!CsvExport::write(*m_store, channels, range, &file, &error) || !file.commit())
+    else if (!CsvExport::write(*m_store, channels, range, &file, &error, m_workspace->timeWindow()->frameIntervalUs())
+             || !file.commit())
         error = error.isEmpty() ? file.errorString() : error;
     if (!error.isEmpty()) {
         QMessageBox::warning(this, tr("导出数据"), tr("没能写入 %1：%2").arg(path, error));

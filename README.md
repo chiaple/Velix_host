@@ -94,7 +94,7 @@
   主文件无法解析时自动尝试恢复备份，并在命令行提示。保存失败会明确报告，不静默覆盖。
   导入前先备份完整配置，备份失败就停止导入；「设置 → 恢复导入前配置…」可选要恢复的部分。
 - **导出数据 (CSV)**：「设置」菜单 → 导出数据 (CSV)…。范围选缓冲区里的全部数据，或者测量游标 A ~ B 之间
-  (开着游标时默认选这个)；通道默认全勾，可以只勾要的。第一列是帧号(跟波形横轴、游标读数一样)，
+  (开着游标时默认选这个)；通道默认全勾，可以只勾要的。第一列是帧号(跟波形横轴、游标读数一样；设了 Δt 第二列是时间，单位秒)，
   后面每个通道一列，表头「名字 (单位)」；没有值的单元格留空。文件是带 BOM 的 UTF-8，Windows 上的 Excel 直接打开中文不乱码
 - **启动动画**：屏幕正中显示大 logo(保持原图透明)，淡入、停一会儿、淡出，然后主窗口淡入，大约 2 秒；点一下 logo 直接跳过
 - **工作台**：多个页面(标签页)，「＋ 添加」菜单里的「新建页面」或标签栏右边的「＋」新建空白页面，双击标签改名。
@@ -138,6 +138,12 @@
     游标记的是帧号，缩放、往回翻时跟着数据走，移出画面时表头标 ◀ / ▶ 告诉你在哪边。
     按住竖线拖动；点过的那条颜色实一点，点一下波形图后 ← / → 一次挪一帧(按住 Shift 一次 10 帧)，比拖动准。
     游标是临时的测量状态，跟暂停一样不存进布局
+    **横轴按时间显示**：工作台标题栏「Δt 未设」点开填每帧间隔(µs / ms / s)，横轴刻度就按时间写(0、10 ms、20 ms……)，
+    「显示」下拉框按时间选(10 ms、100 ms、1 s……，括号里是换算出来的点数)，悬停读数、底部时间轴也写时间，
+    游标表格多出「时间」一行和两处的差，还有一行「1 / Δ」把时间差换算成频率(两条游标卡住一个周期就读出多少 Hz)；
+    导出 CSV 多一列「时间 (s)」。时间是按 第 n 帧 × Δt 算的，设备丢帧时会偏短。
+    「Δt」旁边的灰色小字是上位机实测的间隔(最近 5 秒平均)，跟填的差 5% 以上变成橙色，填错了一眼看得出来；
+    对话框里「用实测值」一键填进去。Δt 存进布局，填 0 回到按帧号显示
 
     纵轴刻度数字画在绘图区里面的左边(垫一块半透明底色)，左右不留白，曲线用满整个宽度；频谱图也一样，横轴单位 Hz 跟在最后一个刻度后面。
     图上不单独留一行写提示：「已暂停」「纵轴手动 · 双击恢复自动」浮在绘图区左上角；
@@ -155,7 +161,7 @@
     | 双击 | 显示全部频率(0 ~ 采样率的一半) |
     | 鼠标悬停 | 竖线读出那里的频率 |
 
-    频率要知道每秒多少个点才能换算。默认用**实测帧率**(最近 5 秒平均收到多少帧)，
+    频率要知道每秒多少个点才能换算。工作台设了 Δt 就用 1 / Δt；没设用**实测帧率**(最近 5 秒平均收到多少帧)，
     这是接收速率估计，会受分包、延迟和丢帧影响；已知设备采样率时，在右键「设置…」里手动填采样率(1 / 每帧间隔)。
     「设置…」里还能把纵轴换成 dB，小的谐波也看得见。这些设置都存进布局
   - **按钮**：点一下发一条命令，右键「设置…」里改按钮文字、命令和行尾；按住按钮拖动就能移动。
@@ -512,7 +518,8 @@ src/
 │   ├── ringbuffer.h          环形缓冲区(模板)
 │   ├── channelstore.*        所有通道的名称、颜色、数据
 │   ├── virtualchannelmanager.* 虚拟通道：JavaScript 计算 / 生成通道
-│   ├── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停、测量游标 A / B
+│   ├── timewindow.*          所有波形图共用的时间窗口：显示多少点、暂停、测量游标 A / B、每帧间隔 Δt
+│   ├── frametime.*           横轴按时间显示：秒数写成带单位的文字、「显示」的时间预设、设的 Δt 跟实测对不对得上
 │   ├── frameratemeter.*      实测帧率：最近 5 秒平均每秒多少帧，频谱换算 Hz 用
 │   ├── commandstore.*        自定义指令：文本 / 十六进制、编号、分组、排序、存取 JSON
 │   ├── commandloop.*         指令循环发送：每条一个定时器，指令删了自动停、改了间隔马上生效
@@ -599,7 +606,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)
+tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)

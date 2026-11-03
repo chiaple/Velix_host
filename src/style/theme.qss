@@ -620,6 +620,16 @@ QLabel[role="enumText"][state="success"] {
     color: @success;
 }
 
+/* 工作台标题栏「Δt」旁边的实测间隔：灰色小字；跟设的对不上时变成警告色 */
+QLabel[role="measuredInterval"] {
+    color: @mutedText;
+    font-size: 12px;
+}
+
+QLabel[role="measuredInterval"][state="warning"] {
+    color: @warning;
+}
+
 QLabel[role="enumText"][state="warning"] {
     color: @warning;
 }

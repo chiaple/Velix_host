@@ -1,6 +1,11 @@
 #include "ui/workspace.h"
 
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -16,11 +21,13 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include "data/channelstore.h"
 #include "data/virtualchannelmanager.h"
 #include "data/frameratemeter.h"
+#include "data/frametime.h"
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
 #include "ui/consoletile.h"
@@ -37,6 +44,7 @@
 #include "ui/valuetile.h"
 #include "ui/waveformtile.h"
 #include "ui/waveformview.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -105,13 +113,24 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
     for (int frames : kWindowPresets)
         m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
-    m_windowBox->setToolTip(tr("也可以在波形图上用滚轮缩放"));
+    m_windowBox->setToolTip(tr("横轴显示多少。也可以在波形图上用滚轮缩放"));
     m_window->setSize(5000);
     syncWindowBox();
     connect(m_windowBox, &QComboBox::currentIndexChanged, this, [this] {
         m_window->setSize(m_windowBox->currentData().toLongLong());
     });
     connect(m_window, &TimeWindow::changed, this, &Workspace::syncWindowBox);
+
+    // 每帧间隔 Δt：设了以后横轴、游标读数、导出的 CSV 都按时间显示。旁边是上位机实测的间隔，填错了一眼能看出来
+    m_intervalButton = new QPushButton(this);
+    connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
+    m_measuredInterval = new QLabel(this);
+    m_measuredInterval->setProperty("role", "measuredInterval");
+    connect(m_window, &TimeWindow::changed, this, &Workspace::refreshIntervalLabels);
+    auto *measureTimer = new QTimer(this);  // 实测帧率一直在变，每秒刷一次就够
+    connect(measureTimer, &QTimer::timeout, this, &Workspace::refreshIntervalLabels);
+    measureTimer->start(1000);
+    refreshIntervalLabels();
 
     auto *pause = new QPushButton(tr("暂停显示"), this);
     pause->setToolTip(tr("只暂停图表显示，数据仍继续接收和录制"));
@@ -176,6 +195,8 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     header->addStretch();
     header->addWidget(new QLabel(tr("显示"), this));
     header->addWidget(m_windowBox);
+    header->addWidget(m_intervalButton);
+    header->addWidget(m_measuredInterval);
     header->addWidget(pause);
     header->addWidget(clear);
 
@@ -499,6 +520,7 @@ QJsonObject Workspace::saveLayout() const
         {"layoutLocked", m_layoutLocked},
         {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
+        {"frameIntervalUs", m_window->frameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
         {"pages", pages},
     };
     // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
@@ -585,34 +607,143 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
+    m_window->setFrameIntervalUs(layout.value("frameIntervalUs").toDouble(0.0));  // 先设 Δt，下拉框才按时间列
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
     setLayoutLocked(layout.value("layoutLocked").toBool(false));
 }
 
-// 让下拉框显示时间窗口当前的点数。滚轮缩放出来的点数不在预设里，就在末尾临时加一项
+// 让下拉框显示时间窗口当前的点数。没设 Δt 按点数列预设(1,000 点……)；
+// 设了 Δt 按时间列(10 ms、100 ms、1 s……)，背后还是换算成帧数。
+// 滚轮缩放出来的大小不在预设里，就在末尾临时加一项
 void Workspace::syncWindowBox()
 {
     // QSignalBlocker：这个对象活着的时候，下拉框不发信号；函数结束它被销毁，自动恢复。
     // 免得这里改下拉框，又触发 currentIndexChanged 回头去设时间窗口
     const QSignalBlocker blocker(m_windowBox);
+    m_windowBox->clear();
 
-    const int size = int(m_window->size());
-    const auto isPreset = [](int frames) {
-        return std::find(std::begin(kWindowPresets), std::end(kWindowPresets), frames) != std::end(kWindowPresets);
+    const qsizetype size = m_window->size();
+    const double interval = m_window->frameIntervalUs();
+    auto label = [&](qsizetype frames) {
+        return interval > 0.0 ? tr("%1(%L2 点)").arg(FrameTime::format(m_window->secondsOfFrame(double(frames))))
+                                    .arg(frames)
+                              : tr("%L1 点").arg(frames);
     };
-
-    // 先删掉上次临时加的那一项
-    for (int i = m_windowBox->count() - 1; i >= 0; --i) {
-        if (!isPreset(m_windowBox->itemData(i).toInt()))
-            m_windowBox->removeItem(i);
+    if (interval > 0.0) {
+        for (double seconds : FrameTime::windowPresets()) {
+            const qsizetype frames = qsizetype(std::llround(seconds * 1e6 / interval));
+            // 太少(不到最少点数)、超过缓冲区，或者跟上一项换算出来一样多的都不列
+            if (frames < TimeWindow::kMinSize || frames > m_store->capacity() || m_windowBox->findData(frames) >= 0)
+                continue;
+            m_windowBox->addItem(tr("%1(%L2 点)").arg(FrameTime::format(seconds)).arg(frames), frames);
+        }
+    } else {
+        for (int frames : kWindowPresets)
+            m_windowBox->addItem(label(frames), frames);
     }
 
     int index = m_windowBox->findData(size);
     if (index < 0) {
-        m_windowBox->addItem(tr("%L1 点").arg(size), size);
+        m_windowBox->addItem(label(size), size);
         index = m_windowBox->count() - 1;
     }
     m_windowBox->setCurrentIndex(index);
+}
+
+void Workspace::refreshIntervalLabels()
+{
+    const double interval = m_window->frameIntervalUs();
+    m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
+    m_intervalButton->setToolTip(interval > 0.0 ? tr("每帧间隔 %1：横轴、游标读数、导出的 CSV 按时间显示。点一下修改")
+                                                       .arg(FrameTime::formatInterval(interval))
+                                                : tr("设每帧间隔(设备多久发一帧)，横轴就按时间显示，不设显示帧号"));
+
+    // 实测：最近 5 秒平均每秒多少帧，换成间隔。还没收到数据就不显示
+    const double rate = m_rateMeter->rate();
+    const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
+    m_measuredInterval->setVisible(measured > 0.0);
+    m_measuredInterval->setText(tr("实测 %1").arg(FrameTime::formatInterval(measured)));
+    const bool mismatched = FrameTime::mismatched(interval, measured);
+    m_measuredInterval->setToolTip(
+        mismatched ? tr("实测每帧约 %1(每秒 %L2 帧)，跟设的 Δt 差得比较多：Δt 可能填错了，或者设备在丢帧")
+                         .arg(FrameTime::formatInterval(measured))
+                         .arg(qRound(rate))
+                   : tr("上位机实测每帧约 %1(每秒 %L2 帧，最近 5 秒平均)。USB 转串口攒包发送会有一点抖动")
+                         .arg(FrameTime::formatInterval(measured))
+                         .arg(qRound(rate)));
+    // 对不上时变成警告色(橙色)：属性变了要让样式表重新套一遍
+    if (m_measuredInterval->property("state").toString() != (mismatched ? "warning" : "")) {
+        m_measuredInterval->setProperty("state", mismatched ? "warning" : "");
+        Theme::repolish(m_measuredInterval);
+    }
+}
+
+// 「Δt」对话框：填数值、选单位；下面显示实测值，「用实测值」一键填进去
+void Workspace::editFrameInterval()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("每帧间隔 Δt"));
+
+    auto *note = new QLabel(tr("设备每隔多久发一帧。设了以后横轴、测量游标、导出的 CSV 都按时间显示(第 n 帧 = n × Δt)；"
+                               "填 0 就不按时间，显示帧号。\n设备丢帧时按 Δt 算出来的时间会偏短，对照下面的实测值检查"),
+                            &dialog);
+    note->setProperty("role", "note");
+    note->setWordWrap(true);
+
+    // 单位：数值框里填的数乘以单位的倍数就是微秒
+    auto *unit = new QComboBox(&dialog);
+    unit->addItem(QStringLiteral("µs"), 1.0);
+    unit->addItem(QStringLiteral("ms"), 1e3);
+    unit->addItem(QStringLiteral("s"), 1e6);
+    auto *value = new QDoubleSpinBox(&dialog);
+    value->setDecimals(3);
+    value->setRange(0.0, 1e6);
+    value->setSpecialValueText(tr("不设(显示帧号)"));
+    value->setMinimumWidth(160);
+
+    auto setMicroseconds = [unit, value](double us) {
+        const int index = us >= 1e6 ? 2 : us >= 1e3 ? 1 : 0;  // 选个看着顺眼的单位：1000 µs 写成 1 ms
+        unit->setCurrentIndex(index);
+        value->setValue(us / unit->itemData(index).toDouble());
+    };
+    setMicroseconds(m_window->frameIntervalUs());
+
+    const double rate = m_rateMeter->rate();
+    const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
+    auto *measuredLabel = new QLabel(measured > 0.0 ? tr("实测约 %1(每秒 %L2 帧，最近 5 秒平均)")
+                                                          .arg(FrameTime::formatInterval(measured))
+                                                          .arg(qRound(rate))
+                                                    : tr("还没收到数据，测不出来"),
+                                     &dialog);
+    auto *useMeasured = new QPushButton(tr("用实测值"), &dialog);
+    useMeasured->setEnabled(measured > 0.0);
+    connect(useMeasured, &QPushButton::clicked, &dialog, [setMicroseconds, measured] { setMicroseconds(measured); });
+
+    auto *valueRow = new QHBoxLayout;
+    valueRow->addWidget(value, 1);
+    valueRow->addWidget(unit);
+    auto *measuredRow = new QHBoxLayout;
+    measuredRow->addWidget(measuredLabel, 1);
+    measuredRow->addWidget(useMeasured);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("保存"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(note);
+    form->addRow(tr("每帧间隔"), valueRow);
+    form->addRow(tr("实测"), measuredRow);
+    form->addRow(buttons);
+    dialog.setMinimumWidth(460);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    // 显示的点数不变：画面上还是那些数据，只是横轴刻度按新的 Δt 换算
+    m_window->setFrameIntervalUs(value->value() * unit->currentData().toDouble());
 }
 
 void Workspace::resetToDefault()

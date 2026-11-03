@@ -160,7 +160,7 @@ void WaveformTile::openSettings()
     rate->setDecimals(2);
     rate->setSuffix(tr(" Hz"));
     // specialValueText：数值等于最小值(这里是 0)时不显示数字，显示这段文字，正好用来表示"自动"
-    rate->setSpecialValueText(tr("自动(用实测帧率)"));
+    rate->setSpecialValueText(tr("自动(设了 Δt 用 1/Δt，否则用实测帧率)"));
     rate->setValue(m_spectrum->manualSampleRate());
     rate->setMinimumWidth(220);
 

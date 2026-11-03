@@ -9,6 +9,7 @@
 #include <QTimer>
 
 #include "data/channelstore.h"
+#include "data/frametime.h"
 #include "data/timewindow.h"
 
 namespace {
@@ -79,8 +80,12 @@ void TimelineBar::refresh()
     } else {
         const qint64 first = range.firstFrameNumber;
         const qint64 last = first + range.count - 1;
-        m_label->setText(m_window->isPaused() ? tr("已暂停 · 第 %L1 ~ %L2 帧").arg(first).arg(last)
-                                              : tr("实时 · 第 %L1 ~ %L2 帧").arg(first).arg(last));
+        // 设了 Δt 写时间段，没设写帧号
+        const QString span = m_window->hasFrameInterval()
+                                 ? tr("%1 ~ %2").arg(FrameTime::format(m_window->secondsOfFrame(double(first))),
+                                                     FrameTime::format(m_window->secondsOfFrame(double(last))))
+                                 : tr("第 %L1 ~ %L2 帧").arg(first).arg(last);
+        m_label->setText((m_window->isPaused() ? tr("已暂停 · %1") : tr("实时 · %1")).arg(span));
     }
     m_latest->setEnabled(m_window->isPaused());
 }

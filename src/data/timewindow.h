@@ -41,6 +41,15 @@ public:
 
     Range currentRange() const;
 
+    // 每帧间隔(微秒)，用户在工作台标题栏「Δt」里填。0 = 没设，横轴显示帧号；
+    // 设了横轴显示时间(从连接开始算，第 n 帧就是 n × Δt)。内部照样按帧数算，这里只管换算
+    double frameIntervalUs() const { return m_frameIntervalUs; }
+    void setFrameIntervalUs(double microseconds);
+    bool hasFrameInterval() const { return m_frameIntervalUs > 0.0; }
+    // 第 frame 帧是第几秒(没设 Δt 时是 0)
+    double secondsOfFrame(double frame) const { return frame * m_frameIntervalUs * 1e-6; }
+    static constexpr double kMaxFrameIntervalUs = 3600e6;  // 一帧最长 1 小时，再长不合理
+
     // 测量游标 A / B：两条竖线，各自停在某一帧上(记的是帧编号，往回翻、缩放时跟着数据走)。
     // 放在这里而不是放在各个波形图里：几个图共用一对游标，量的是同一时刻，跟横轴共用 TimeWindow 一个道理
     enum Cursor { CursorA = 0, CursorB = 1 };
@@ -61,4 +70,5 @@ private:
     qint64 m_scrollBack = 0;   // 暂停后往回翻了多少帧
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
+    double m_frameIntervalUs = 0.0;
 };

@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "data/channelstore.h"
+#include "data/frametime.h"
 #include "ui/plotstyle.h"
 #include "ui/plotvalue.h"
 
@@ -538,12 +539,26 @@ void WaveformView::paintEvent(QPaintEvent *)
         yLabels.emplace_back(py, QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
 
-    const double xStep = niceStep(double(count), 6);
-    for (double x = std::ceil(firstFrameNumber / xStep) * xStep; x < firstFrameNumber + count; x += xStep) {
-        const double px = mapX(x - firstFrameNumber);
-        painter.setPen(QPen(grid(), 0));
-        painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
-        drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
+    if (m_window->hasFrameInterval()) {
+        // 设了 Δt：刻度按时间取整(0、0.5 ms、1 ms……)，再换回帧号算位置。刻度不一定正好落在某一帧上
+        const double dt = m_window->secondsOfFrame(1.0);  // 一帧多少秒
+        const double tStep = niceStep(double(count) * dt, 6);
+        const double tFirst = double(firstFrameNumber) * dt;
+        const double tLast = double(firstFrameNumber + count - 1) * dt;
+        for (double t = std::ceil(tFirst / tStep) * tStep; t <= tLast + tStep * 1e-9; t += tStep) {
+            const double px = mapX(t / dt - double(firstFrameNumber));
+            painter.setPen(QPen(grid(), 0));
+            painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
+            drawXLabel(painter, px, plot.bottom() + 4, FrameTime::format(t, tStep), 0, width());
+        }
+    } else {
+        const double xStep = niceStep(double(count), 6);
+        for (double x = std::ceil(firstFrameNumber / xStep) * xStep; x < firstFrameNumber + count; x += xStep) {
+            const double px = mapX(x - firstFrameNumber);
+            painter.setPen(QPen(grid(), 0));
+            painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
+            drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
+        }
     }
 
     // ---- 4. 画曲线：遇到 NaN 断开 ----
@@ -684,6 +699,19 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
     rows.push_back({QColor(), {QString(), header(0), header(1), QStringLiteral("B − A")}});
     rows.push_back({QColor(), {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
                                formatDelta(double(frames[0]), double(frames[1]))}});
+    if (m_window->hasFrameInterval()) {
+        // 设了 Δt：再加时间一行；B − A 那一格是两处相隔多久，再加一行换算成频率(量一个周期就知道多少 Hz)
+        const double dt = m_window->secondsOfFrame(1.0);
+        const double ta = m_window->secondsOfFrame(double(frames[0]));
+        const double tb = m_window->secondsOfFrame(double(frames[1]));
+        rows.push_back({QColor(), {tr("时间"), FrameTime::format(ta, dt), FrameTime::format(tb, dt),
+                                   FrameTime::format(tb - ta, dt)}});
+        if (frames[0] != frames[1]) {
+            const double hz = 1.0 / std::abs(tb - ta);
+            rows.push_back({QColor(), {tr("1 / Δ"), QString(), QString(),
+                                       QStringLiteral("%1 Hz").arg(QString::number(hz, 'g', 5))}});
+        }
+    }
     for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
         const int c = channels[i];
         const double a = double(m_store->valueAt(c, frames[0]));
@@ -773,7 +801,12 @@ void WaveformView::drawHover(QPainter &painter, const TimeWindow::Range &range, 
     painter.setRenderHint(QPainter::Antialiasing, false);
 
     // 读数框：第一行帧号，下面每个通道"色块 名字 值"
-    QStringList names{tr("第 %1 帧").arg(frame)};
+    // 设了 Δt 先写时间："12.35 ms · 第 1235 帧"
+    QStringList names{m_window->hasFrameInterval()
+                          ? tr("%1 · 第 %2 帧").arg(FrameTime::format(m_window->secondsOfFrame(double(frame)),
+                                                                     m_window->secondsOfFrame(1.0)))
+                                .arg(frame)
+                          : tr("第 %1 帧").arg(frame)};
     QStringList values{QString()};
     QList<QColor> colors{QColor()};
     for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {

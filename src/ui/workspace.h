@@ -7,6 +7,7 @@
 
 class QComboBox;
 class QHBoxLayout;
+class QLabel;
 class QPoint;
 class QStackedWidget;
 class QTabBar;
@@ -78,6 +79,8 @@ private:
     void renamePage(int index);
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
     void syncWindowBox();
+    void editFrameInterval();       // 「Δt」按钮：填每帧间隔
+    void refreshIntervalLabels();   // 「Δt」按钮上的字、旁边的实测值(每秒刷新一次)
 
     ChannelStore *m_store;
     VirtualChannelManager *m_virtualChannels;
@@ -88,6 +91,8 @@ private:
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行
     QStackedWidget *m_stack;  // 页面内容，跟标签一一对应
     QComboBox *m_windowBox;
+    QPushButton *m_intervalButton = nullptr;  // 「Δt 100 µs」
+    QLabel *m_measuredInterval = nullptr;     // 旁边灰色小字「实测 98 µs」，跟设的对不上时变橙色
     QHBoxLayout *m_header = nullptr;  // 标题栏那一行
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
     QWidget *m_strip = nullptr;  // 收起后的窄边

@@ -18,6 +18,7 @@ private slots:
     void rangeClampedToBuffer();
     void emptyStore();
     void largeExportIsComplete();
+    void timeColumn();
 };
 
 // 把 CSV 写进内存(QBuffer：当文件用的一块内存)，去掉 BOM，按行拆开
@@ -119,6 +120,18 @@ void TestCsvExport::largeExportIsComplete()
     const QStringList lines = exportLines(store, {0, 1, 2}, CsvExport::bufferedRange(store));
     QCOMPARE(lines.size(), frames + 1);
     QCOMPARE(lines.last(), QStringLiteral("59999,59999,29999.5,-59999"));
+}
+
+// 设了 Δt：帧号后面多一列时间(秒)
+void TestCsvExport::timeColumn()
+{
+    ChannelStore store(10);
+    store.appendFrames({{1.0f}, {2.0f}, {3.0f}});
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    QVERIFY(CsvExport::write(store, {0}, CsvExport::bufferedRange(store), &buffer, nullptr, 500.0));
+    const QStringList lines = QString::fromUtf8(buffer.data().mid(3)).split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
+    QCOMPARE(lines, (QStringList{"帧号,时间 (s),CH0", "0,0,1", "1,0.0005,2", "2,0.001,3"}));
 }
 
 QTEST_GUILESS_MAIN(TestCsvExport)

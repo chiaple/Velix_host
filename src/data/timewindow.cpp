@@ -1,5 +1,7 @@
 #include "data/timewindow.h"
 
+#include <cmath>
+
 #include "data/channelstore.h"
 
 TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
@@ -14,6 +16,16 @@ void TimeWindow::setSize(qsizetype frames)
     if (size == m_size)
         return;  // 没变就不发信号，免得下拉框和滚轮互相触发
     m_size = size;
+    emit changed();
+}
+
+void TimeWindow::setFrameIntervalUs(double microseconds)
+{
+    // NaN、负数都当成没设；std::isfinite 挡住 inf
+    const double value = std::isfinite(microseconds) ? qBound(0.0, microseconds, kMaxFrameIntervalUs) : 0.0;
+    if (value == m_frameIntervalUs)
+        return;
+    m_frameIntervalUs = value;
     emit changed();
 }
 

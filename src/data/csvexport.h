@@ -34,8 +34,9 @@ QString escape(const QString &cell);
 
 // 写表头和 range 里每一帧。channels 是 ChannelStore 里的下标，按这个顺序成列。
 // 文件开头写 UTF-8 的 BOM(EF BB BF 三个字节)：Windows 上的 Excel 靠它认出 UTF-8，不然中文通道名是乱码。
-// 写失败返回 false，error 里是原因
+// 写失败返回 false，error 里是原因。
+// frameIntervalUs > 0(工作台设了 Δt)：帧号后面多一列「时间 (s)」，第 n 帧 = n × Δt
 bool write(const ChannelStore &store, const QList<int> &channels, Range range, QIODevice *out,
-           QString *error = nullptr);
+           QString *error = nullptr, double frameIntervalUs = 0.0);
 
 }  // namespace CsvExport

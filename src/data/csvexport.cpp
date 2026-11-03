@@ -35,7 +35,8 @@ QString escape(const QString &cell)
     return QLatin1Char('"') + quoted + QLatin1Char('"');
 }
 
-bool write(const ChannelStore &store, const QList<int> &channels, Range range, QIODevice *out, QString *error)
+bool write(const ChannelStore &store, const QList<int> &channels, Range range, QIODevice *out, QString *error,
+           double frameIntervalUs)
 {
     // 先在内存里攒一批再写，比每个数字调一次 write 快得多(跟单片机攒满一个 DMA 缓冲再发一个道理)
     QByteArray buffer;
@@ -51,7 +52,10 @@ bool write(const ChannelStore &store, const QList<int> &channels, Range range, Q
     };
 
     buffer.append("\xEF\xBB\xBF");  // UTF-8 BOM
+    const bool withTime = frameIntervalUs > 0.0;
     QStringList header{QStringLiteral("帧号")};
+    if (withTime)
+        header.append(QStringLiteral("时间 (s)"));
     for (int index : channels) {
         const ChannelStore::Channel &channel = store.channel(index);
         header.append(escape(channel.unit.isEmpty() ? channel.name
@@ -62,6 +66,11 @@ bool write(const ChannelStore &store, const QList<int> &channels, Range range, Q
 
     for (qint64 frame = range.first; frame <= range.last; ++frame) {
         buffer.append(QByteArray::number(frame));
+        if (withTime) {
+            buffer.append(',');
+            // 秒，12 位有效数字：跑了几个小时、Δt 是微秒级也分得清
+            buffer.append(QByteArray::number(double(frame) * frameIntervalUs * 1e-6, 'g', 12));
+        }
         for (int index : channels) {
             buffer.append(',');
             const float value = store.valueAt(index, frame);

@@ -18,7 +18,7 @@ CsvExportDialog::CsvExportDialog(const ChannelStore *store, const TimeWindow *wi
     setWindowTitle(tr("导出数据 (CSV)"));
 
     auto *note = new QLabel(tr("导出成 CSV 表格，Excel、MATLAB、Python 都能直接打开。"
-                               "第一列是帧号，后面每个通道一列；没有值的单元格留空。"),
+                               "第一列是帧号(设了 Δt 第二列是时间，单位秒)，后面每个通道一列；没有值的单元格留空。"),
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);

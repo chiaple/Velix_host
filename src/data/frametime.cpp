@@ -1,0 +1,51 @@
+#include "data/frametime.h"
+
+#include <QObject>
+
+#include <cmath>
+
+namespace FrameTime {
+
+QString format(double seconds, double resolution)
+{
+    // 选单位：给了 resolution 就按它的 10 倍挑(刻度间隔 0.5 ms → ms，20 µs → µs)，
+    // 同一条横轴上的刻度单位就都一样；没给就按数值本身的大小
+    const double basis = resolution > 0.0 ? resolution * 10.0 : std::abs(seconds);
+    double scale = 1.0;
+    QString unit = QStringLiteral("s");
+    if (basis > 0.0 && basis < 1e-3) {
+        scale = 1e6;
+        unit = QStringLiteral("µs");
+    } else if (basis > 0.0 && basis < 1.0) {
+        scale = 1e3;
+        unit = QStringLiteral("ms");
+    }
+    const double value = seconds * scale;
+    if (resolution <= 0.0)
+        return QStringLiteral("%1 %2").arg(QString::number(value, 'g', 4), unit);
+    // 小数位刚好能分辨 resolution：刻度间隔 0.5 ms → 1 位小数，2 ms → 不要小数
+    const double step = resolution * scale;
+    const int decimals = qBound(0, int(std::ceil(-std::log10(step) - 1e-9)), 6);
+    // 很接近 0 的(浮点误差，比如 -0.0000001)写成 0，不写 "-0"
+    const double shown = std::abs(value) < step * 1e-6 ? 0.0 : value;
+    return QStringLiteral("%1 %2").arg(QString::number(shown, 'f', decimals), unit);
+}
+
+QString formatInterval(double microseconds)
+{
+    return format(microseconds * 1e-6);
+}
+
+QList<double> windowPresets()
+{
+    return {0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1, 2, 5, 10, 30, 60};
+}
+
+bool mismatched(double setMicroseconds, double measuredMicroseconds)
+{
+    if (setMicroseconds <= 0.0 || measuredMicroseconds <= 0.0)
+        return false;
+    return std::abs(measuredMicroseconds - setMicroseconds) > setMicroseconds * kMismatchRatio;
+}
+
+} // namespace FrameTime
