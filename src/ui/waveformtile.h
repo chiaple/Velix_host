@@ -5,6 +5,7 @@
 class QMenu;
 class QSplitter;
 class QAction;
+class QPushButton;
 class ChannelStore;
 class FrameRateMeter;
 class SpectrumView;
@@ -49,6 +50,10 @@ private:
     void rebuildChannelMenu();
     QRect titleHotZone() const;  // 鼠标在这一块里时名字露出来(可以按住拖动)
     void setSpectrumShown(bool shown);
+    void updateBindingButton();
+    void resizeEvent(QResizeEvent *event) override;
+    QPushButton *m_bindButton = nullptr;
+    QWidget *m_quickBar = nullptr;
 
     ChannelStore *m_store;
     FrameRateMeter *m_meter;

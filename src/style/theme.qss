@@ -16,6 +16,20 @@ QWidget {
     color: @text;
 }
 
+QWidget#waveformTools {
+    background: @surfaceBg;
+    border-radius: 5px;
+}
+
+QToolButton#layoutHistory {
+    background: @buttonBg;
+    border: 1px solid @buttonBorder;
+    border-radius: 5px;
+    padding: 5px 16px 5px 8px;
+}
+QToolButton#layoutHistory:hover { background: @buttonHoverBg; }
+QToolButton#layoutHistory::menu-button { width: 14px; }
+
 /* 主窗口背景：设了背景图时是透明的，图片由 MainWindow 自己画 */
 QMainWindow {
     background: @mainWindowBg;

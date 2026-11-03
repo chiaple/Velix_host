@@ -17,6 +17,9 @@
 #include <QPixmap>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QPushButton>
+#include <QToolButton>
+#include <QHBoxLayout>
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
@@ -68,6 +71,11 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
     , m_channelMenu(new QMenu(this))
 {
+    m_bindButton = new QPushButton(tr("选择通道"), this);
+    m_bindButton->setObjectName(QStringLiteral("bindChannels"));
+    connect(m_bindButton, &QPushButton::clicked, this, &WaveformTile::titleDoubleClicked);
+    connect(m_view, &WaveformView::shownChannelsChanged, this, &WaveformTile::updateBindingButton);
+    connect(store, &ChannelStore::channelsChanged, this, &WaveformTile::updateBindingButton);
     // 菜单每次打开前现做：通道数量和名称随时会变
     connect(m_channelMenu, &QMenu::aboutToShow, this, &WaveformTile::rebuildChannelMenu);
 
@@ -110,6 +118,35 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
         m_cursorAction->setChecked(window->cursorsShown());
     });
     m_cursorAction->setChecked(window->cursorsShown());
+    m_quickBar = new QWidget(this);
+    m_quickBar->setObjectName(QStringLiteral("waveformTools"));
+    auto *tools = new QHBoxLayout(m_quickBar);
+    tools->setContentsMargins(2, 2, 2, 2);
+    tools->setSpacing(2);
+    auto *channels = new QToolButton(m_quickBar);
+    channels->setText(tr("通道"));
+    channels->setToolTip(tr("选择此波形显示的通道"));
+    connect(channels, &QToolButton::clicked, this, &WaveformTile::titleDoubleClicked);
+    auto *cursors = new QToolButton(m_quickBar);
+    cursors->setText(tr("游标"));
+    cursors->setCheckable(true);
+    cursors->setChecked(m_cursorAction->isChecked());
+    cursors->setToolTip(m_cursorAction->toolTip());
+    connect(cursors, &QToolButton::toggled, m_cursorAction, &QAction::setChecked);
+    connect(m_cursorAction, &QAction::changed, cursors, [this, cursors] {
+        const QSignalBlocker blocker(cursors);
+        cursors->setChecked(m_cursorAction->isChecked());
+    });
+    connect(window, &TimeWindow::changed, cursors, [window, cursors] {
+        const QSignalBlocker blocker(cursors);
+        cursors->setChecked(window->cursorsShown());
+    });
+    auto *automatic = new QToolButton(m_quickBar);
+    automatic->setText(tr("自动缩放"));
+    automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围"));
+    connect(automatic, &QToolButton::clicked, m_view, &WaveformView::setAutoY);
+    for (auto *button : {channels, cursors, automatic}) tools->addWidget(button);
+    m_quickBar->hide();
 
     // 左上角的标签显示正在画的通道：选的通道变了、通道名字或数量变了，都重新取一次
     connect(m_view, &WaveformView::shownChannelsChanged, this, [this] { refreshTitle(); });
@@ -131,6 +168,29 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     enableSettings();
     setContent(m_splitter);
     titleSizeChanged(titleSize());  // 基类构造时调不到这个子类版本，这里补一次
+    updateBindingButton();
+}
+
+void WaveformTile::updateBindingButton()
+{
+    if (!m_bindButton)
+        return;
+    m_bindButton->setVisible(m_view->visibleChannels().isEmpty());
+    m_bindButton->adjustSize();
+    m_bindButton->move((width() - m_bindButton->width()) / 2, (height() - m_bindButton->height()) / 2);
+    m_bindButton->raise();
+    if (m_quickBar) {
+        m_quickBar->adjustSize();
+        // 顶部预留设置/关闭的位置，避开底部横轴刻度和上方读数表。
+        m_quickBar->move(qMax(8, width() - m_quickBar->width() - 84), 4);
+        m_quickBar->raise();
+    }
+}
+
+void WaveformTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    updateBindingButton();
 }
 
 QSize WaveformTile::minimumGridSize() const
@@ -329,6 +389,8 @@ void WaveformTile::titleSizeChanged(const QSize &size)
 // 鼠标移上来：说明要细看波形了，名字和帧率都藏起来(暂停、纵轴手动这些状态提示不藏)
 void WaveformTile::enterEvent(QEnterEvent *event)
 {
+    m_quickBar->show();
+    updateBindingButton();
     m_view->setInfoVisible(false);
     m_spectrum->setInfoVisible(false);
     Tile::enterEvent(event);
@@ -337,6 +399,7 @@ void WaveformTile::enterEvent(QEnterEvent *event)
 
 void WaveformTile::leaveEvent(QEvent *event)
 {
+    m_quickBar->hide();
     m_view->setInfoVisible(true);
     m_spectrum->setInfoVisible(true);
     setTitleSuppressed(false);
@@ -355,6 +418,7 @@ bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_view && event->type() == QEvent::MouseMove) {
         const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
         setTitleSuppressed(!titleHotZone().contains(pos));
+        m_quickBar->setVisible(!titleHotZone().contains(pos));
     }
     if (watched == m_channelMenu && event->type() == QEvent::MouseButtonRelease) {
         QAction *action = m_channelMenu->activeAction();  // 鼠标下面的那一项
