@@ -14,6 +14,7 @@ class TestFrameTime : public QObject
 private slots:
     void formatPicksUnit();
     void formatFollowsResolution();
+    void range();
     void mismatch();
     void timeWindowInterval();
 };
@@ -40,6 +41,18 @@ void TestFrameTime::formatFollowsResolution()
     QCOMPARE(FrameTime::format(0.00034, 0.00002), QStringLiteral("340 µs"));
     // 浮点误差出来的很小的负数写成 0
     QCOMPARE(FrameTime::format(-1e-12, 0.001), QStringLiteral("0 ms"));
+}
+
+void TestFrameTime::range()
+{
+    // 同一个单位、同样的小数位；数据往前跑时长度不跳
+    QCOMPARE(FrameTime::formatRange(30.0, 33.4), QStringLiteral("30.0 ~ 33.4 s"));
+    QCOMPARE(FrameTime::formatRange(30.12, 33.52), QStringLiteral("30.1 ~ 33.5 s"));
+    QCOMPARE(FrameTime::formatRange(99.38, 109.1).size(), FrameTime::formatRange(99.40, 109.12).size());
+    QCOMPARE(FrameTime::formatRange(0.2, 0.2999), QStringLiteral("200 ~ 300 ms"));
+    QCOMPARE(FrameTime::formatRange(1.25, 1.2599), QStringLiteral("1.250 ~ 1.260 s"));  // 很短的一段：小数多几位
+    QCOMPARE(FrameTime::formatRange(0.0, 0.0001), QStringLiteral("0 ~ 100 µs"));
+    QCOMPARE(FrameTime::formatRange(5.0, 5.0), QStringLiteral("5 ~ 5 s"));  // 只有一帧
 }
 
 void TestFrameTime::mismatch()

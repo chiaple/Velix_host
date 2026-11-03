@@ -2,6 +2,7 @@
 
 #include <QObject>
 
+#include <algorithm>
 #include <cmath>
 
 namespace FrameTime {
@@ -29,6 +30,26 @@ QString format(double seconds, double resolution)
     // 很接近 0 的(浮点误差，比如 -0.0000001)写成 0，不写 "-0"
     const double shown = std::abs(value) < step * 1e-6 ? 0.0 : value;
     return QStringLiteral("%1 %2").arg(QString::number(shown, 'f', decimals), unit);
+}
+
+QString formatRange(double first, double last)
+{
+    const double basis = std::max(std::abs(first), std::abs(last));
+    double scale = 1.0;
+    QString unit = QStringLiteral("s");
+    if (basis < 1e-3) {
+        scale = 1e6;
+        unit = QStringLiteral("µs");
+    } else if (basis < 1.0) {
+        scale = 1e3;
+        unit = QStringLiteral("ms");
+    }
+    // 这段有多长(换成选好的单位)，大约分辨到它的百分之一：长 3.4 s → 1 位小数，长 100 ms → 不要小数。
+    // 最多 3 位、最少 0 位
+    const double span = std::abs(last - first) * scale;
+    const int decimals = span > 0.0 ? qBound(0, int(std::ceil(-std::log10(span / 100.0))) - 1, 3) : 0;
+    return QStringLiteral("%1 ~ %2 %3")
+        .arg(QString::number(first * scale, 'f', decimals), QString::number(last * scale, 'f', decimals), unit);
 }
 
 QString formatInterval(double microseconds)

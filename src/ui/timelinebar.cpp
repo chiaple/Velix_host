@@ -1,6 +1,7 @@
 #include "ui/timelinebar.h"
 
 #include <QFontDatabase>
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -32,7 +33,9 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
 
     m_label->setProperty("role", "timelineLabel");
     m_label->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));  // 等宽，数字跳动时不晃
-    m_label->setMinimumWidth(260);
+    // 宽度按比较长的样子留够(等宽字体，按字数算)，文字变长变短时滑条不跟着抖
+    m_label->setMinimumWidth(QFontMetrics(m_label->font())
+                                 .horizontalAdvance(tr("已暂停 · %1").arg(QStringLiteral("9999.999 ~ 9999.999 ms"))));
     m_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
     m_pause->setProperty("size", "small");
@@ -82,8 +85,8 @@ void TimelineBar::refresh()
         const qint64 last = first + range.count - 1;
         // 设了 Δt 写时间段，没设写帧号
         const QString span = m_window->hasFrameInterval()
-                                 ? tr("%1 ~ %2").arg(FrameTime::format(m_window->secondsOfFrame(double(first))),
-                                                     FrameTime::format(m_window->secondsOfFrame(double(last))))
+                                 ? FrameTime::formatRange(m_window->secondsOfFrame(double(first)),
+                                                          m_window->secondsOfFrame(double(last)))
                                  : tr("第 %L1 ~ %L2 帧").arg(first).arg(last);
         m_label->setText((m_window->isPaused() ? tr("已暂停 · %1") : tr("实时 · %1")).arg(span));
     }

@@ -11,6 +11,10 @@ namespace FrameTime {
 // 比如横轴刻度间隔 0.5 ms 时传 0.0005，写出来是 "12.5 ms"；传 0 就按数值本身的大小选单位、留 4 位有效数字
 QString format(double seconds, double resolution = 0.0);
 
+// 一段时间 "30.0 s ~ 33.4 s"：两头用同一个单位(按 last 的大小选)、同样的小数位(按这段有多长定，
+// 大约分辨到长度的百分之一，最多 3 位)。数据在跑时小数位不会一会儿有一会儿没有，文字长短不跳
+QString formatRange(double first, double last);
+
 // 帧间隔(微秒)写成文字："100 µs"、"1 ms"、"2.5 ms"
 QString formatInterval(double microseconds);
 
