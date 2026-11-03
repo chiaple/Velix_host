@@ -3,6 +3,7 @@
 #include <QSignalSpy>
 
 #include "data/channelstore.h"
+#include "data/virtualchannelmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
 
@@ -14,7 +15,26 @@ private slots:
     void codeRoundTrip();
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
+    void scriptErrorIsVisible();
 };
+
+void TestVirtualGraphEditor::scriptErrorIsVisible()
+{
+    ChannelStore store;
+    VirtualChannelManager manager(&store);
+    ChannelListModel model(&store);
+    model.setVirtualChannels(&manager);
+    QVERIFY(manager.addVirtualChannel("bad", "", Qt::red,
+        "function tick(ctx) { throw new Error('broken'); }"));
+    manager.advanceIdleTo(0.1);
+    const auto value = model.index(0, ChannelListModel::ValueColumn);
+    QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("脚本出错"));
+    QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("broken"));
+    QVERIFY(manager.updateVirtualChannel(0, "fixed", "", Qt::red,
+        "function tick(ctx) { return 7; }"));
+    manager.advanceIdleTo(0.2);
+    QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QString("7"));
+}
 
 void TestVirtualGraphEditor::codeRoundTrip()
 {

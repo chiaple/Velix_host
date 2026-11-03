@@ -3,6 +3,11 @@
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QDeadlineTimer>
+#include <QMutex>
+#include <QThread>
+#include <QWaitCondition>
+#include <functional>
 
 #include <cmath>
 #include <limits>
@@ -19,6 +24,128 @@ constexpr int kMaxVirtualRate = 10000;
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 } // namespace
 
+// 类似单片机的看门狗：独立线程计时，主线程即使困在 JS 死循环里也能被打断。
+// 只有 setInterrupted 可跨线程调用；引擎、脚本和通道数据仍只在原线程访问。
+class ScriptWatchdog : private QThread
+{
+public:
+    ~ScriptWatchdog() override
+    {
+        { QMutexLocker lock(&m_mutex); m_stopping = true; m_changed.wakeAll(); }
+        wait();
+    }
+
+    bool execute(QJSEngine *engine, const std::function<void()> &operation, QString &error)
+    {
+#ifdef Q_OS_WASM
+        // 单线程网页版没有独立看门狗，不能假装具有超时保护。
+        Q_UNUSED(engine);
+        Q_UNUSED(operation);
+        error = QObject::tr("网页版暂不支持受保护的虚拟通道脚本，请使用桌面版");
+        return false;
+#else
+        {
+            QMutexLocker lock(&m_mutex);
+            if (!isRunning())
+                start();
+            engine->setInterrupted(false);
+            m_engine = engine;
+            m_deadline = QDeadlineTimer(100);
+            ++m_generation;
+            m_changed.wakeAll();
+        }
+        operation();
+        QMutexLocker lock(&m_mutex);
+        // 持锁撤销监控后引擎才可以销毁，防止看门狗碰到已经释放的指针。
+        m_engine = nullptr;
+        ++m_generation;
+        m_changed.wakeAll();
+        if (engine->isInterrupted())
+            error = QObject::tr("脚本执行超过 100 ms，已暂停；请检查死循环或减少计算量");
+        return error.isEmpty();
+#endif
+    }
+
+private:
+    void run() override
+    {
+        QMutexLocker lock(&m_mutex);
+        while (!m_stopping) {
+            if (!m_engine) {
+                m_changed.wait(&m_mutex);
+                continue;
+            }
+            const quint64 generation = m_generation;
+            if (!m_changed.wait(&m_mutex, m_deadline) && m_engine && generation == m_generation) {
+                m_engine->setInterrupted(true);
+                m_engine = nullptr;
+            }
+        }
+    }
+    QMutex m_mutex;
+    QWaitCondition m_changed;
+    QDeadlineTimer m_deadline;
+    QJSEngine *m_engine = nullptr;
+    quint64 m_generation = 0;
+    bool m_stopping = false;
+};
+
+namespace {
+QString scriptError(const QJSValue &value)
+{
+    const int line = value.property(QStringLiteral("lineNumber")).toInt();
+    QString message = value.toString();
+    if (message.isEmpty())
+        message = QObject::tr("脚本抛出空异常");
+    return line > 0 ? QObject::tr("第 %1 行：%2").arg(line).arg(message) : message;
+}
+}
+
+bool VirtualChannelManager::initialize(Entry &entry, const QString &code, QString &error)
+{
+    entry.code = code;
+    entry.engine = std::make_unique<QJSEngine>();
+    entry.context = new VirtualContext();
+    QJSEngine::setObjectOwnership(entry.context, QJSEngine::JavaScriptOwnership);
+    entry.contextObject = entry.engine->newQObject(entry.context);
+    entry.engine->globalObject().setProperty(QStringLiteral("ctx"), entry.contextObject);
+    return m_watchdog->execute(entry.engine.get(), [&] {
+        QStringList stack;
+        const QJSValue result = entry.engine->evaluate(code, QStringLiteral("virtual-channel.js"), 1, &stack);
+        if (result.isError() || entry.engine->hasError() || !stack.isEmpty()) {
+            error = scriptError(result);
+            return;
+        }
+        entry.function = entry.engine->globalObject().property(QStringLiteral("tick"));
+        if (!entry.function.isCallable()) {
+            error = tr("代码里必须定义 function tick(ctx)");
+            return;
+        }
+        // getter 也可能执行用户脚本，必须放在看门狗的保护范围内。
+        const QJSValue rate = entry.function.property(QStringLiteral("sampleRate"));
+        entry.sampleRate = rate.isNumber() ? qBound(kMinVirtualRate, rate.toInt(), kMaxVirtualRate)
+                                           : int(kDefaultRate);
+        if (entry.engine->hasError())
+            error = scriptError(entry.engine->catchError());
+        if (!error.isEmpty())
+            return;
+        // QJSValue::call 把 throw 的值也当作返回值；throw 字符串/数字不能靠 isError 识别。
+        // 用一层 try/catch 明确区分成功和异常，数值转换也在里面，行号仍来自原脚本。
+        const auto wrap = entry.engine->evaluate(QStringLiteral(R"JS(
+            (function(fn) {
+                return function(ctx) {
+                    try { return {ok: true, value: +fn(ctx)}; }
+                    catch (e) {
+                        try { return {ok: false, message: '' + e, line: +(e && e.lineNumber) || 0}; }
+                        catch (_) { return {ok: false, message: '脚本抛出无法读取的异常', line: 0}; }
+                    }
+                };
+            })
+        )JS"));
+        entry.function = wrap.call({entry.function});
+    }, error);
+}
+
 void VirtualContext::setValues(const QHash<QString, float> &values)
 {
     m_values.clear();
@@ -29,6 +156,7 @@ void VirtualContext::setValues(const QHash<QString, float> &values)
 VirtualChannelManager::VirtualChannelManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
+    , m_watchdog(std::make_unique<ScriptWatchdog>())
 {
     m_idleTimer.setTimerType(Qt::PreciseTimer);
     m_idleTimer.setInterval(kDefaultIdleMs);
@@ -59,29 +187,12 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
 
     auto entry = std::make_unique<Entry>();
     entry->name = name.trimmed();
-    entry->engine = std::make_unique<QJSEngine>();
-    entry->context = new VirtualContext();
-    QJSEngine::setObjectOwnership(entry->context, QJSEngine::JavaScriptOwnership);
-    QJSValue contextObject = entry->engine->newQObject(entry->context);
-    entry->engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
-    const QJSValue result = entry->engine->evaluate(code);
-    if (result.isError() || entry->engine->hasError()) {
+    QString failure;
+    if (!initialize(*entry, code, failure)) {
         if (error)
-            *error = result.toString();
+            *error = failure;
         return false;
     }
-    const QJSValue function = entry->engine->globalObject().property(QStringLiteral("tick"));
-    if (!function.isCallable()) {
-        if (error)
-            *error = tr("代码里必须定义 function tick(ctx)");
-        return false;
-    }
-
-    // 代码里写 tick.sampleRate = 2000; 可以改虚拟定时器的采样率(Hz)
-    const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
-    const bool rateOk = rateValue.isNumber();
-    entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
-                               : int(kDefaultRate);
 
     Definition definition;
     definition.name = entry->name;
@@ -93,9 +204,6 @@ bool VirtualChannelManager::addVirtualChannel(const QString &name, const QString
 
     entry->storeIndex = m_store->addVirtualChannel(entry->name, unit, color);
     m_definitions.back().storeIndex = entry->storeIndex;
-    entry->function = function;
-    entry->contextObject = contextObject;
-    entry->code = code;
     m_entries.push_back(std::move(entry));
     updateIdleInterval();
     return true;
@@ -185,24 +293,8 @@ void VirtualChannelManager::materialize()
         auto entry = std::make_unique<Entry>();
         entry->definitionIndex = int(di);
         entry->name = def.name;
-        entry->engine = std::make_unique<QJSEngine>();
-        entry->context = new VirtualContext();
-        QJSEngine::setObjectOwnership(entry->context, QJSEngine::JavaScriptOwnership);
-        QJSValue contextObject = entry->engine->newQObject(entry->context);
-        entry->engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
-        const QJSValue result = entry->engine->evaluate(def.code);
-        if (result.isError() || entry->engine->hasError())
-            continue;
-        const QJSValue function = entry->engine->globalObject().property(QStringLiteral("tick"));
-        if (!function.isCallable())
-            continue;
-        const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
-        entry->sampleRate = rateValue.isNumber()
-                                ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
-                                : int(kDefaultRate);
-        entry->function = function;
-        entry->contextObject = contextObject;
-        entry->code = def.code;
+        // 坏脚本也保留通道槽位和代码，用户可以直接编辑修复，不让后面的绑定错位。
+        initialize(*entry, def.code, entry->error);
         // 先补齐这个虚拟通道之前的实际槽位，再恢复它；不需要硬件已连接。
         const int slot = def.storeIndex < 0 ? -1
             : qMax(def.storeIndex, m_entries.empty() ? 0 : m_entries.back()->storeIndex + 1);
@@ -211,6 +303,8 @@ void VirtualChannelManager::materialize()
         entry->storeIndex = m_store->addVirtualChannel(def.name, def.unit, def.color, slot);
         actualCount = qMax(actualCount, def.actualChannelCount);
         m_entries.push_back(std::move(entry));
+        if (!m_entries.back()->error.isEmpty())
+            emit channelStateChanged(m_entries.back()->storeIndex, m_entries.back()->error);
     }
     m_store->ensureActualChannels(actualCount);
     updateIdleInterval();
@@ -231,6 +325,23 @@ QString VirtualChannelManager::code(int storeIndex) const
             return entry->code;
     }
     return {};
+}
+
+QString VirtualChannelManager::channelError(int storeIndex) const
+{
+    for (const auto &entry : m_entries) {
+        if (entry->storeIndex == storeIndex)
+            return entry->error;
+    }
+    return {};
+}
+
+bool VirtualChannelManager::restartChannel(int storeIndex, QString *error)
+{
+    if (storeIndex < 0 || storeIndex >= m_store->count())
+        return false;
+    const auto &channel = m_store->channel(storeIndex);
+    return updateVirtualChannel(storeIndex, channel.name, channel.unit, channel.color, code(storeIndex), error);
 }
 
 bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &name,
@@ -256,34 +367,23 @@ bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &
     }
 
     // 先在新引擎里编译，成功才覆盖旧代码；写错了保留原来的
-    auto engine = std::make_unique<QJSEngine>();
-    auto *context = new VirtualContext();
-    QJSEngine::setObjectOwnership(context, QJSEngine::JavaScriptOwnership);
-    QJSValue contextObject = engine->newQObject(context);
-    engine->globalObject().setProperty(QStringLiteral("ctx"), contextObject);
-    const QJSValue result = engine->evaluate(code);
-    if (result.isError() || engine->hasError()) {
+    Entry replacement;
+    QString failure;
+    if (!initialize(replacement, code, failure)) {
         if (error)
-            *error = result.toString();
+            *error = failure;
         return false;
     }
-    const QJSValue function = engine->globalObject().property(QStringLiteral("tick"));
-    if (!function.isCallable()) {
-        if (error)
-            *error = tr("代码里必须定义 function tick(ctx)");
-        return false;
-    }
-
-    const QJSValue rateValue = function.property(QStringLiteral("sampleRate"));
-    const bool rateOk = rateValue.isNumber();
-    entry->engine = std::move(engine);
-    entry->context = context;
-    entry->contextObject = contextObject;
-    entry->function = function;
+    entry->function = QJSValue();
+    entry->contextObject = QJSValue();
+    entry->engine = std::move(replacement.engine);
+    entry->context = replacement.context;
+    entry->contextObject = replacement.contextObject;
+    entry->function = replacement.function;
     entry->code = code;
     entry->name = name.trimmed();
-    entry->sampleRate = rateOk ? qBound(kMinVirtualRate, rateValue.toInt(), kMaxVirtualRate)
-                               : int(kDefaultRate);
+    entry->sampleRate = replacement.sampleRate;
+    entry->error.clear();
     if (entry->definitionIndex >= 0 && entry->definitionIndex < int(m_definitions.size())) {
         Definition &def = m_definitions[size_t(entry->definitionIndex)];
         def.name = name.trimmed();
@@ -292,6 +392,7 @@ bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &
         def.color = color;
     }
     m_store->updateVirtualChannel(storeIndex, name, unit, color);
+    emit channelStateChanged(storeIndex, {});
     updateIdleInterval();
     return true;
 }
@@ -299,15 +400,34 @@ bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &
 double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double time,
                                             const QHash<QString, float> &values, double rate)
 {
+    if (!entry.error.isEmpty())
+        return kNaN;
     entry.context->setFrame(frame);
     entry.context->setTime(time);
     entry.context->setRate(rate);
     entry.context->setValues(values);
-    const QJSValue result = entry.function.call({entry.contextObject});
+    double value = kNaN;
+    const bool ok = m_watchdog->execute(entry.engine.get(), [&] {
+        const QJSValue result = entry.function.call({entry.contextObject});
+        if (result.isError())
+            entry.error = scriptError(result);
+        else if (!result.property(QStringLiteral("ok")).toBool()) {
+            const QString message = result.property(QStringLiteral("message")).toString();
+            const int line = result.property(QStringLiteral("line")).toInt();
+            entry.error = line > 0 ? tr("第 %1 行：%2").arg(line).arg(message) : message;
+            if (entry.error.isEmpty())
+                entry.error = tr("脚本抛出空异常");
+        } else
+            value = result.property(QStringLiteral("value")).toNumber();
+        if (entry.engine->hasError())
+            entry.error = scriptError(entry.engine->catchError());
+    }, entry.error);
     entry.context->clearValues();
-    if (result.isError())
+    if (!ok) {
+        emit channelStateChanged(entry.storeIndex, entry.error);
         return kNaN;
-    return result.toNumber();
+    }
+    return value;
 }
 
 void VirtualChannelManager::evaluate(Entry &entry, qint64 frame, double time,

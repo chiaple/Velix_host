@@ -64,6 +64,13 @@ public:
         m_syncHint->setText(graphRecognized
             ? tr("修改图形会生成代码；手写代码保留在代码页。")
             : tr("当前是手写代码。修改图形会重新生成并替换代码。"));
+        m_errorLabel = new QLabel(this);
+        m_errorLabel->setObjectName(QStringLiteral("scriptError"));
+        m_errorLabel->setTextFormat(Qt::PlainText);
+        m_errorLabel->setWordWrap(true);
+        m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        m_errorLabel->setText(manager->channelError(editIndex));
+        m_errorLabel->setVisible(!m_errorLabel->text().isEmpty());
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {
@@ -74,7 +81,8 @@ public:
                                 : m_manager->addVirtualChannel(m_name->text(), m_unit->text(),
                                                                m_color, m_code->toPlainText(), &m_error);
             if (!ok) {
-                QMessageBox::warning(this, tr("虚拟通道"), m_error);
+                m_errorLabel->setText(m_error);
+                m_errorLabel->show();
                 return;
             }
             accept();
@@ -88,6 +96,7 @@ public:
         layout->addLayout(form);
         layout->addWidget(tabs, 1);
         layout->addWidget(m_syncHint);
+        layout->addWidget(m_errorLabel);
 
         // 图形改完生成代码；代码改完尝试反解析回图形。m_syncing 防止两边互相触发死循环
         connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this](const QString &generated) {
@@ -120,6 +129,7 @@ private:
     QPlainTextEdit *m_code = nullptr;
     VirtualChannelGraphEditor *m_graph = nullptr;
     QLabel *m_syncHint = nullptr;
+    QLabel *m_errorLabel = nullptr;
     bool m_syncing = false;
     QColor m_color;
     QString m_error;
@@ -132,6 +142,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     : QWidget(parent)
 {
     auto *model = new ChannelListModel(store, this);
+    model->setVirtualChannels(virtualChannels);
 
     auto *table = new QTableView(this);
     table->setModel(model);
@@ -157,6 +168,13 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
                 VirtualChannelDialog dialog(virtualChannels, store, row, this);
                 dialog.exec();
             });
+            if (!virtualChannels->channelError(row).isEmpty()) {
+                menu.addAction(tr("重新运行"), this, [this, virtualChannels, row] {
+                    QString error;
+                    if (!virtualChannels->restartChannel(row, &error))
+                        QMessageBox::warning(this, tr("虚拟通道"), error);
+                });
+            }
             menu.addSeparator();
         }
         menu.addAction(tr("改名…"), table, [table, index] {

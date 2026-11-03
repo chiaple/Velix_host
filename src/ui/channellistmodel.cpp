@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "data/channelstore.h"
+#include "data/virtualchannelmanager.h"
 #include "ui/theme.h"
 
 ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
@@ -83,6 +84,9 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     }
 
     const ChannelStore::Channel &channel = m_store->channel(channelRow);
+    const QString failure = m_virtualChannels ? m_virtualChannels->channelError(channelRow) : QString();
+    if (!failure.isEmpty() && role == Qt::ToolTipRole)
+        return tr("脚本已暂停：%1\n右键编辑虚拟通道，或重新运行").arg(failure);
 
     switch (index.column()) {
     case NameColumn:
@@ -99,6 +103,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     case ValueColumn:
         if (role == Qt::DisplayRole) {
+            if (!failure.isEmpty())
+                return tr("脚本出错");
             if (channel.samples.isEmpty() || !std::isfinite(channel.samples.last()))
                 return QStringLiteral("—");
             return QString::number(channel.samples.last(), 'g', 6);
@@ -171,5 +177,5 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
 void ChannelListModel::refreshValues()
 {
     if (rowCount() > 0)
-        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn), {Qt::DisplayRole});
+        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn), {Qt::DisplayRole, Qt::ToolTipRole});
 }

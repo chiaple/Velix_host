@@ -16,6 +16,7 @@
 class ChannelStore;
 class QJSEngine;
 class VirtualContext;
+class ScriptWatchdog;
 
 // 虚拟通道的一帧实际输入值。JS 里用 ctx.value("通道名") 取
 class VirtualContext : public QObject
@@ -67,6 +68,8 @@ public:
                               const QColor &color, const QString &code,
                               QString *error = nullptr);
     QString code(int storeIndex) const;
+    QString channelError(int storeIndex) const;
+    bool restartChannel(int storeIndex, QString *error = nullptr);
 
     // 保存 / 恢复虚拟通道定义(名称、单位、颜色、代码)。回放和布局都靠它
     QJsonArray definitions() const;
@@ -80,6 +83,9 @@ public:
 
 public slots:
     void processFrames(const QList<QList<float>> &frames);
+
+signals:
+    void channelStateChanged(int storeIndex, const QString &error);
 
 private:
     struct Definition
@@ -99,6 +105,7 @@ private:
         QString name;
         QString code;
         int sampleRate = 1000;  // 没有实际数据时，虚拟定时器的采样率(Hz)
+        QString error;  // 非空时暂停执行，避免每帧重复报错
         // context 由 QJSEngine::newQObject 接管，不能再用 unique_ptr 删一次
         VirtualContext *context = nullptr;
         std::unique_ptr<QJSEngine> engine;
@@ -114,8 +121,10 @@ private:
     void updateIdleInterval();
     void clearLiveChannels();
     void materialize();
+    bool initialize(Entry &entry, const QString &code, QString &error);
 
     ChannelStore *m_store;
+    std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<Definition> m_definitions;
     std::vector<std::unique_ptr<Entry>> m_entries;
     QTimer m_idleTimer;

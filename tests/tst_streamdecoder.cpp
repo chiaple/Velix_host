@@ -75,6 +75,8 @@ private slots:
     void virtualChannelsRestoreWithoutDevice();
     void virtualChannelsUseElapsedTime();
     void virtualChannelsUseActualTiming();
+    void virtualScriptsAreBounded();
+    void virtualScriptErrorsPauseAndRecover();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void storeValueAtFrame();
@@ -740,6 +742,79 @@ void TestStreamDecoder::virtualChannelsUseActualTiming()
     // 进入虚拟生成模式时不能把整个实际接收阶段的时间再加一遍。
     manager.advanceIdleTo(0.9);
     QVERIFY(store.channel(0).samples.last() <= 0.9f);
+}
+
+void TestStreamDecoder::virtualScriptsAreBounded()
+{
+    ChannelStore store(100);
+    VirtualChannelManager manager(&store);
+    QString error;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QVERIFY(!manager.addVirtualChannel("loop", "", Qt::red, "while (true) {}", &error));
+    QVERIFY(error.contains("100 ms"));
+    QCOMPARE(store.count(), 0);
+    QVERIFY(elapsed.elapsed() < 3000);
+    QVERIFY(!manager.addVirtualChannel("throw", "", Qt::red, "throw 'load failure';", &error));
+    QVERIFY(error.contains("load failure"));
+    QVERIFY(!manager.addVirtualChannel("empty throw", "", Qt::red, "throw '';", &error));
+    QVERIFY(!error.isEmpty());
+
+    // 加载时的 getter 和运行结果的 valueOf 也可能藏着死循环。
+    QVERIFY(!manager.addVirtualChannel("getter", "", Qt::red,
+        "function tick(ctx) { return 1; } Object.defineProperty(tick, 'sampleRate', {get() { while(true) {} }});", &error));
+    QVERIFY(error.contains("100 ms"));
+    QVERIFY(manager.addVirtualChannel("tick loop", "", Qt::red,
+        "function tick(ctx) { while(true) {} }"));
+    QVERIFY(manager.addVirtualChannel("conversion", "", Qt::blue,
+        "function tick(ctx) { return {valueOf() { while(true) {} }}; }"));
+    QVERIFY(manager.addVirtualChannel("healthy", "", Qt::green,
+        "function tick(ctx) { return 42; }"));
+    store.appendFrames({{1}});
+    manager.processFramesAt({{1}}, 1.0);
+    QVERIFY(manager.channelError(0).contains("100 ms"));
+    QVERIFY(manager.channelError(1).contains("100 ms"));
+    QCOMPARE(store.channel(2).samples.last(), 42.0f);
+    QVERIFY(elapsed.elapsed() < 3000);
+}
+
+void TestStreamDecoder::virtualScriptErrorsPauseAndRecover()
+{
+    ChannelStore store(100);
+    VirtualChannelManager manager(&store);
+    QSignalSpy errors(&manager, &VirtualChannelManager::channelStateChanged);
+    QVERIFY(manager.addVirtualChannel("broken", "", Qt::red,
+        "function tick(ctx) {\n throw new Error('bad input');\n}"));
+    manager.advanceIdleTo(0.1);
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(manager.channelError(0).contains("bad input"));
+    QVERIFY(manager.channelError(0).contains("2"));
+    manager.advanceIdleTo(0.2);
+    QCOMPARE(errors.size(), 1); // 不按每帧重复报告
+    QVERIFY(manager.updateVirtualChannel(0, "primitive", "", Qt::red,
+        "function tick(ctx) { throw 'plain failure'; }"));
+    store.appendFrames({{1}});
+    manager.processFramesAt({{1}}, 0.3);
+    QVERIFY(manager.channelError(0).contains("plain failure"));
+    QVERIFY(manager.updateVirtualChannel(0, "fixed", "", Qt::red,
+        "let n=0; function tick(ctx) { return ++n; }"));
+    QVERIFY(manager.channelError(0).isEmpty());
+    store.appendFrames({{1}});
+    manager.processFramesAt({{1}}, 1.0);
+    QCOMPARE(store.channel(0).samples.last(), 1.0f);
+    QVERIFY(manager.restartChannel(0));
+    store.appendFrames({{1}});
+    manager.processFramesAt({{1}}, 1.1);
+    QCOMPARE(store.channel(0).samples.last(), 1.0f); // 重启后脚本状态从头开始
+
+    auto definitions = manager.definitions();
+    auto broken = definitions.at(0).toObject();
+    broken.insert("code", "function tick( {");
+    definitions.replace(0, broken);
+    manager.setDefinitions(definitions);
+    QVERIFY(!manager.channelError(0).isEmpty());
+    QCOMPARE(manager.code(0), QString("function tick( {"));
+    QVERIFY(store.channel(0).virtualChannel); // 坏脚本不消失，也不让绑定错位
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()
