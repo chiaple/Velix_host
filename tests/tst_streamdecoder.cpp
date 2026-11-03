@@ -53,6 +53,7 @@ private slots:
     void justFloatDetectsChannelCount();
     void frameIntervalLine();
     void dataLinesAlsoShown();
+    void frameRateMeterStreaming();
     void justFloatLocksAfterRepeats();
     void textBetweenFrames();
     void textWithFrameAlignedLength();
@@ -1227,6 +1228,52 @@ void TestStreamDecoder::frameRateMeterAverages()
     meter.addSample(ms, 0);
     QCOMPARE(meter.rate(), 0.0);
     QVERIFY(!meter.isReceiving());
+}
+
+// 连续数据 vs 零散数据：每 0.2 秒都有新帧、持续 2 秒才算连续；中间有空档就从头算
+void TestStreamDecoder::frameRateMeterStreaming()
+{
+    ChannelStore store;
+    FrameRateMeter meter(&store);
+    qint64 total = 0;
+    qint64 ms = 0;
+    // 连续：每 200 ms 来 200 帧
+    for (; ms <= 1800; ms += 200) {
+        total += 200;
+        meter.addSample(ms, total);
+    }
+    QVERIFY(!meter.isStreaming());  // 才 1.8 秒
+    total += 200;
+    meter.addSample(ms, total);     // 2.0 秒
+    QVERIFY(meter.isStreaming());
+
+    // 零散：终端里偶尔来一行数字，隔几次采样才有一帧
+    ChannelStore store2;
+    FrameRateMeter sparse(&store2);
+    total = 0;
+    for (ms = 0; ms <= 6000; ms += 200) {
+        if (ms % 600 == 0)
+            ++total;
+        sparse.addSample(ms, total);
+        QVERIFY2(!sparse.isStreaming(), qPrintable(QString::number(ms)));
+    }
+    QVERIFY(sparse.isReceiving());  // 还在收(悬停提示照样显示实测)，只是不算连续
+
+    // 连续的数据停了一次采样那么久：从头算
+    ChannelStore store3;
+    FrameRateMeter gap(&store3);
+    total = 0;
+    for (ms = 0; ms <= 3000; ms += 200) {
+        if (ms != 1400)  // 1.4 秒那次没新帧
+            total += 100;
+        gap.addSample(ms, total);
+    }
+    QVERIFY(!gap.isStreaming());  // 1.6 秒重新开始，到 3.0 秒才 1.4 秒
+    for (; ms <= 3800; ms += 200) {
+        total += 100;
+        gap.addSample(ms, total);
+    }
+    QVERIFY(gap.isStreaming());
 }
 
 // 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度
