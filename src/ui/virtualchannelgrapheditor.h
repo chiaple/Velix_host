@@ -7,6 +7,7 @@ class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QWidget;
 class QTableWidget;
 class QToolButton;
 
@@ -47,6 +48,7 @@ private:
     QDoubleSpinBox *m_sampleRate = nullptr;
     QCheckBox *m_conditionEnabled = nullptr;
     QComboBox *m_conditionOp = nullptr;
+    QWidget *m_conditionFields = nullptr;
     QComboBox *m_conditionValue = nullptr;
     QComboBox *m_trueValue = nullptr;
     QComboBox *m_falseValue = nullptr;

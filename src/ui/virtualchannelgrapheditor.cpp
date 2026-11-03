@@ -96,6 +96,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_steps->setColumnWidth(0, 110);
     m_steps->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_steps->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_steps->setMinimumHeight(180);
 
     m_addStep = new QToolButton(this);
     m_addStep->setText(tr("＋ 步骤"));
@@ -137,10 +138,14 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_falseValue->setCurrentText(QStringLiteral("0"));
     auto *conditionForm = new QFormLayout(conditionBox);
     conditionForm->addRow(m_conditionEnabled);
-    conditionForm->addRow(tr("当前值比较"), m_conditionOp);
-    conditionForm->addRow(tr("比较对象"), m_conditionValue);
-    conditionForm->addRow(tr("条件成立时设为"), m_trueValue);
-    conditionForm->addRow(tr("条件不成立时设为"), m_falseValue);
+    m_conditionFields = new QWidget(conditionBox);
+    auto *conditionFieldsForm = new QFormLayout(m_conditionFields);
+    conditionFieldsForm->setContentsMargins(0, 0, 0, 0);
+    conditionFieldsForm->addRow(tr("当前值比较"), m_conditionOp);
+    conditionFieldsForm->addRow(tr("比较对象"), m_conditionValue);
+    conditionFieldsForm->addRow(tr("条件成立时设为"), m_trueValue);
+    conditionFieldsForm->addRow(tr("条件不成立时设为"), m_falseValue);
+    conditionForm->addRow(m_conditionFields);
     layout->addWidget(conditionBox);
 
     connect(m_source, &QComboBox::currentIndexChanged, this, [this] {
@@ -257,6 +262,8 @@ void VirtualChannelGraphEditor::updateConditionFields()
     m_conditionValue->setEnabled(on);
     m_trueValue->setEnabled(on);
     m_falseValue->setEnabled(on);
+    if (m_conditionFields)
+        m_conditionFields->setVisible(on);
 }
 
 void VirtualChannelGraphEditor::resetToDefault()

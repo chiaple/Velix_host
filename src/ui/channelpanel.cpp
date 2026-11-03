@@ -9,6 +9,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
@@ -54,7 +55,11 @@ public:
         m_code->setMinimumSize(520, 260);
 
         auto *tabs = new QTabWidget(this);
-        tabs->addTab(m_graph, tr("图形"));
+        auto *graphScroll = new QScrollArea(this);
+        graphScroll->setWidgetResizable(true);
+        graphScroll->setFrameShape(QFrame::NoFrame);
+        graphScroll->setWidget(m_graph);
+        tabs->addTab(graphScroll, tr("图形"));
         tabs->addTab(m_code, tr("代码"));
         if (!graphRecognized)
             tabs->setCurrentIndex(1);
@@ -95,6 +100,7 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->addLayout(form);
         layout->addWidget(tabs, 1);
+        resize(760, 760);
         layout->addWidget(m_syncHint);
         layout->addWidget(m_errorLabel);
 
