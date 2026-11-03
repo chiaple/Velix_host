@@ -958,6 +958,11 @@ void MainWindow::connectDataFlow()
             m_console->appendInfo(tr("虚拟通道「%1」已暂停：%2").arg(name, error));
         }
     });
+    // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
+    connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
+        if (!error.isEmpty())
+            m_console->appendInfo(tr("function「%1」已暂停：%2").arg(m_functions->definition(index).name, error));
+    });
     // 工具栏
     connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, &MainWindow::applyProtocol);
@@ -986,16 +991,12 @@ void MainWindow::connectDataFlow()
         connect(source, &DataSource::opened, this, [this, source] {
             m_lastReceive.invalidate();
             if (source != m_lastOpened) {
-                QJsonArray definitions = m_virtualChannels->definitions();
-                QJsonArray functionDefinitions = m_functions->functions();
-                if (functionDefinitions.isEmpty() && !definitions.isEmpty()) {
-                    functionDefinitions = FunctionDefinition::migrateLegacyVirtualChannels(definitions);
-                    definitions = QJsonArray();
-                }
+                const QJsonArray definitions = m_virtualChannels->definitions();
+                const QJsonArray functionDefinitions = m_functions->functions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_virtualChannels->clear();
                 m_virtualChannels->setDefinitions(definitions);
-                m_functions->clear();
+                m_functions->clear();  // 通道已经随 reset 没了，只清记录
                 m_functions->setDefinitions(functionDefinitions);
             }
             // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义并恢复通道槽位
@@ -1003,15 +1004,14 @@ void MainWindow::connectDataFlow()
                 const QJsonObject metadata = replay->metadata();
                 m_virtualChannels->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
                 // 旧录制没有 virtualChannels 这一项，保留当前布局里的定义
+                // 以前自动迁移成 function 的虚拟通道(legacy-…)还原回虚拟通道
                 QJsonArray recordingVirtuals = metadata.value(QStringLiteral("virtualChannels")).toArray();
                 QJsonArray recordingFunctions = metadata.value(QStringLiteral("functions")).toArray();
-                if (recordingFunctions.isEmpty() && !recordingVirtuals.isEmpty()) {
-                    recordingFunctions = FunctionDefinition::migrateLegacyVirtualChannels(recordingVirtuals);
-                    recordingVirtuals = QJsonArray();
-                }
-                if (metadata.contains(QStringLiteral("virtualChannels")))
+                for (const QJsonValue &value : FunctionDefinition::takeLegacyFunctions(recordingFunctions))
+                    recordingVirtuals.append(value);
+                if (metadata.contains(QStringLiteral("virtualChannels")) || !recordingVirtuals.isEmpty())
                     m_virtualChannels->setDefinitions(recordingVirtuals);
-                if (!recordingFunctions.isEmpty())
+                if (metadata.contains(QStringLiteral("functions")))
                     m_functions->setDefinitions(recordingFunctions);
             }
             m_lastOpened = source;

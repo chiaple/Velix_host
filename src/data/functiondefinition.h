@@ -28,7 +28,12 @@ struct FunctionDefinition
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &object, FunctionDefinition *out, QString *error = nullptr);
 
-    // 旧的单输出虚拟通道定义 -> 一个 function + 一个输出
+    // 旧的单输出虚拟通道定义 -> 一个 function + 一个输出。
+    // 现在不自动迁移(function 还不能在没有设备数据时生成信号)，留着以后补齐了再用
     static FunctionDefinition fromLegacyVirtualChannel(const QJsonObject &legacy);
     static QJsonArray migrateLegacyVirtualChannels(const QJsonArray &legacy);
+
+    // 反过来：从 functions 里拿出以前自动迁移过来的(id 是 "legacy-…"、只有一个输出 "value")，
+    // 还原成虚拟通道定义返回；functions 里只剩真正的 function。读布局、回放文件时用
+    static QJsonArray takeLegacyFunctions(QJsonArray &functions);
 };

@@ -8,6 +8,8 @@
 #include <cstring>
 #include <limits>
 
+#include <QElapsedTimer>
+
 #include "analysis/spectrum.h"
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
@@ -79,6 +81,12 @@ private slots:
     void virtualChannelComputes();
     void functionDefinitionRoundTrip();
     void functionManagerWritesMultipleOutputs();
+    void functionRemoveKeepsOtherIndices();
+    void functionUpdateWithBadCodeKeepsOld();
+    void functionInfiniteLoopIsInterrupted();
+    void functionSetDefinitionsReplaces();
+    void functionReadsDeviceValuesAfterOutputs();
+    void legacyFunctionsBackToVirtualChannels();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
     void virtualChannelsUseElapsedTime();
@@ -1344,6 +1352,165 @@ void TestStreamDecoder::frameRateMeterAverages()
     meter.addSample(ms, 0);
     QCOMPARE(meter.rate(), 0.0);
     QVERIFY(!meter.isReceiving());
+}
+
+
+namespace {
+// 一个输出的 function：输出的 key 叫 key，返回 code 里写的东西
+FunctionDefinition oneOutput(const QString &name, const QString &body, const QString &key = QStringLiteral("v"))
+{
+    FunctionDefinition def;
+    def.id = name;
+    def.name = name;
+    def.code = QStringLiteral("function tick(ctx) { %1 }").arg(body);
+    def.outputs = {{key, name, QString(), QColor("#3b82f6")}};
+    return def;
+}
+
+// 每个通道最后一个值，按名字找
+float lastOf(const ChannelStore &store, const QString &name)
+{
+    for (int i = 0; i < store.count(); ++i) {
+        if (store.channel(i).name == name)
+            return store.channel(i).samples.last();
+    }
+    return std::numeric_limits<float>::quiet_NaN();
+}
+} // namespace
+
+// 删掉一个 function 后，别的 function、虚拟通道还写自己的通道，设备通道不被盖掉
+void TestStreamDecoder::functionRemoveKeepsOtherIndices()
+{
+    ChannelStore store(100);
+    FunctionManager functions(&store);
+    VirtualChannelManager virtuals(&store);
+    QString error;
+    QVERIFY2(functions.addFunction(oneOutput("A", "return {v: 111};"), &error), qPrintable(error));
+    QVERIFY2(functions.addFunction(oneOutput("B", "return {v: 222};"), &error), qPrintable(error));
+    QVERIFY2(virtuals.addVirtualChannel("V", QString(), QColor("#22c55e"), "function tick(ctx) { return 333; }", &error),
+             qPrintable(error));
+    store.appendFrames({{5.0f, 6.0f}});  // 设备两路，排在 A、B、V 后面
+
+    QVERIFY(functions.removeFunction(0));  // 删掉 A：B、V、设备通道的编号都往前挪
+    const QList<QList<float>> frames{{7.0f, 8.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.0);
+    virtuals.processFramesAt(frames, 1.0);
+    QCOMPARE(lastOf(store, "B"), 222.0f);
+    QCOMPARE(lastOf(store, "V"), 333.0f);
+    QCOMPARE(lastOf(store, "CH0"), 7.0f);  // 设备数据没被盖掉
+    QCOMPARE(lastOf(store, "CH1"), 8.0f);
+
+    // 反过来：删虚拟通道 V(排在 B 后面、设备前面)，function B 和设备通道照样对
+    int vIndex = -1;
+    for (int i = 0; i < store.count(); ++i) {
+        if (store.channel(i).name == QStringLiteral("V"))
+            vIndex = i;
+    }
+    QVERIFY(virtuals.removeVirtualChannel(vIndex, &error));
+    const QList<QList<float>> more{{9.0f, 10.0f}};
+    store.appendFrames(more);
+    functions.processFramesAt(more, 2.0);
+    QCOMPARE(lastOf(store, "B"), 222.0f);
+    QCOMPARE(lastOf(store, "CH0"), 9.0f);
+    QCOMPARE(lastOf(store, "CH1"), 10.0f);
+}
+
+// 编辑时代码写错：原来的照常运行，报错写清楚第几行、什么错
+void TestStreamDecoder::functionUpdateWithBadCodeKeepsOld()
+{
+    ChannelStore store(100);
+    FunctionManager functions(&store);
+    QString error;
+    QVERIFY(functions.addFunction(oneOutput("A", "return {v: 1};"), &error));
+    QVERIFY(!functions.updateFunction(0, oneOutput("A", "return {v: "), &error));
+    QVERIFY2(error.contains("SyntaxError") || error.contains(QStringLiteral("第")), qPrintable(error));
+    QCOMPARE(functions.functionCount(), 1);
+    QCOMPARE(store.count(), 1);
+    store.appendFrames({{0.0f}});
+    functions.processFramesAt({{0.0f}}, 1.0);
+    QCOMPARE(lastOf(store, "A"), 1.0f);  // 还是原来的代码在跑
+
+    // 改对了：位置、输出通道编号不变，新代码生效
+    QVERIFY2(functions.updateFunction(0, oneOutput("A2", "return {v: 2};"), &error), qPrintable(error));
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.channel(0).name, QStringLiteral("A2"));
+    store.appendFrames({{0.0f}});
+    functions.processFramesAt({{0.0f}}, 2.0);
+    QCOMPARE(lastOf(store, "A2"), 2.0f);
+}
+
+// 死循环：看门狗 100 ms 打断，这个 function 暂停并报错，程序不卡死
+void TestStreamDecoder::functionInfiniteLoopIsInterrupted()
+{
+    ChannelStore store(100);
+    FunctionManager functions(&store);
+    QSignalSpy state(&functions, &FunctionManager::functionStateChanged);
+    QString error;
+    QVERIFY(functions.addFunction(oneOutput("L", "while (true) {}"), &error));
+    store.appendFrames({{1.0f}});
+    QElapsedTimer timer;
+    timer.start();
+    functions.processFramesAt({{1.0f}}, 1.0);
+    QVERIFY2(timer.elapsed() < 2000, qPrintable(QString::number(timer.elapsed())));
+    QVERIFY(!functions.functionError(0).isEmpty());
+    QCOMPARE(state.size(), 1);
+    // 已经暂停：后面的帧不再跑它
+    timer.restart();
+    functions.processFramesAt({{1.0f}}, 2.0);
+    QVERIFY(timer.elapsed() < 50);
+
+    // 代码最外层就是死循环：编译时也能打断，不会卡住
+    timer.restart();
+    FunctionDefinition outer = oneOutput("O", "return 1;");
+    outer.code = QStringLiteral("while (true) {} function tick(ctx) { return 1; }");
+    QVERIFY(!functions.addFunction(outer, &error));
+    QVERIFY(timer.elapsed() < 2000);
+}
+
+// 重新设一套定义(读布局、回放)：先删旧的输出通道，不会多出重复的
+void TestStreamDecoder::functionSetDefinitionsReplaces()
+{
+    ChannelStore store(100);
+    FunctionManager functions(&store);
+    const QJsonArray defs{oneOutput("A", "return {v: 1};").toJson(), oneOutput("B", "return {v: 2};").toJson()};
+    functions.setDefinitions(defs);
+    QCOMPARE(store.count(), 2);
+    functions.setDefinitions(defs);
+    QCOMPARE(store.count(), 2);
+    functions.setDefinitions({});
+    QCOMPARE(store.count(), 0);
+}
+
+// function 的输出排在设备通道前面(恢复布局时总是这样)：ctx.value 照样取到设备的值
+void TestStreamDecoder::functionReadsDeviceValuesAfterOutputs()
+{
+    ChannelStore store(100);
+    FunctionManager functions(&store);
+    QString error;
+    QVERIFY(functions.addFunction(oneOutput("D", "return {v: ctx.value('Ia') * 2};"), &error));
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
+    const QList<QList<float>> frames{{3.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.0);
+    QCOMPARE(lastOf(store, "D"), 6.0f);
+}
+
+// 以前自动迁移成 function 的虚拟通道(legacy-…)还原回虚拟通道；真正的 function 留着
+void TestStreamDecoder::legacyFunctionsBackToVirtualChannels()
+{
+    const QJsonArray legacyVirtuals{QJsonObject{{"name", "电压"}, {"unit", "V"}, {"color", "#ff0000"},
+                                                {"code", "function tick(ctx) { return 1; }"}}};
+    QJsonArray functions = FunctionDefinition::migrateLegacyVirtualChannels(legacyVirtuals);
+    functions.append(oneOutput("Real", "return {v: 1};").toJson());
+    const QJsonArray virtuals = FunctionDefinition::takeLegacyFunctions(functions);
+    QCOMPARE(functions.size(), 1);
+    QCOMPARE(functions.first().toObject().value("name").toString(), QStringLiteral("Real"));
+    QCOMPARE(virtuals.size(), 1);
+    const QJsonObject restored = virtuals.first().toObject();
+    QCOMPARE(restored.value("name").toString(), QStringLiteral("电压"));
+    QCOMPARE(restored.value("unit").toString(), QStringLiteral("V"));
+    QCOMPARE(restored.value("code").toString(), QStringLiteral("function tick(ctx) { return 1; }"));
 }
 
 // 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度

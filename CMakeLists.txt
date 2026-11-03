@@ -132,6 +132,8 @@ qt_add_library(velixcore STATIC
     src/data/channelstore.cpp
     src/data/csvexport.h
     src/data/frametime.h
+    src/data/scriptwatchdog.h
+    src/data/scriptwatchdog.cpp
     src/data/frametime.cpp
     src/data/commandloop.h
     src/data/commandloop.cpp

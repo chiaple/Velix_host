@@ -599,13 +599,12 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     m_store->setUnits(units);
 
     // 虚拟通道 / function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
-    // 旧布局只有 virtualChannels：迁移成单输出 function，避免两边同时建通道。
+    // 虚拟通道还是走虚拟通道(function 还不能在没有设备数据时生成信号，也不保留槽位)；
+    // 以前自动迁移成 function 的(id 是 legacy-…)还原回虚拟通道
     QJsonArray virtualDefinitions = layout.value("virtualChannels").toArray();
     QJsonArray functionDefinitions = layout.value("functions").toArray();
-    if (functionDefinitions.isEmpty() && !virtualDefinitions.isEmpty()) {
-        functionDefinitions = FunctionDefinition::migrateLegacyVirtualChannels(virtualDefinitions);
-        virtualDefinitions = QJsonArray();
-    }
+    for (const QJsonValue &value : FunctionDefinition::takeLegacyFunctions(functionDefinitions))
+        virtualDefinitions.append(value);
     if (m_virtualChannels)
         m_virtualChannels->setDefinitions(virtualDefinitions);
     if (m_functions)

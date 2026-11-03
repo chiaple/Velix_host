@@ -3,17 +3,13 @@
 #include <QJSEngine>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QDeadlineTimer>
-#include <QMutex>
-#include <QThread>
-#include <QWaitCondition>
-#include <functional>
 
 #include <cmath>
 #include <limits>
 #include <algorithm>
 
 #include "data/channelstore.h"
+#include "data/scriptwatchdog.h"
 
 namespace {
 constexpr double kDefaultRate = 1000.0;
@@ -24,82 +20,6 @@ constexpr int kMaxVirtualRate = 10000;
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 } // namespace
 
-// 类似单片机的看门狗：独立线程计时，主线程即使困在 JS 死循环里也能被打断。
-// 只有 setInterrupted 可跨线程调用；引擎、脚本和通道数据仍只在原线程访问。
-class ScriptWatchdog : private QThread
-{
-public:
-    ~ScriptWatchdog() override
-    {
-        { QMutexLocker lock(&m_mutex); m_stopping = true; m_changed.wakeAll(); }
-        wait();
-    }
-
-    bool execute(QJSEngine *engine, const std::function<void()> &operation, QString &error)
-    {
-#ifdef Q_OS_WASM
-        // 单线程网页版没有独立看门狗，不能假装具有超时保护。
-        Q_UNUSED(engine);
-        Q_UNUSED(operation);
-        error = QObject::tr("网页版暂不支持受保护的虚拟通道脚本，请使用桌面版");
-        return false;
-#else
-        {
-            QMutexLocker lock(&m_mutex);
-            if (!isRunning())
-                start();
-            engine->setInterrupted(false);
-            m_engine = engine;
-            m_deadline = QDeadlineTimer(100);
-            ++m_generation;
-            m_changed.wakeAll();
-        }
-        operation();
-        QMutexLocker lock(&m_mutex);
-        // 持锁撤销监控后引擎才可以销毁，防止看门狗碰到已经释放的指针。
-        m_engine = nullptr;
-        ++m_generation;
-        m_changed.wakeAll();
-        if (engine->isInterrupted())
-            error = QObject::tr("脚本执行超过 100 ms，已暂停；请检查死循环或减少计算量");
-        return error.isEmpty();
-#endif
-    }
-
-private:
-    void run() override
-    {
-        QMutexLocker lock(&m_mutex);
-        while (!m_stopping) {
-            if (!m_engine) {
-                m_changed.wait(&m_mutex);
-                continue;
-            }
-            const quint64 generation = m_generation;
-            if (!m_changed.wait(&m_mutex, m_deadline) && m_engine && generation == m_generation) {
-                m_engine->setInterrupted(true);
-                m_engine = nullptr;
-            }
-        }
-    }
-    QMutex m_mutex;
-    QWaitCondition m_changed;
-    QDeadlineTimer m_deadline;
-    QJSEngine *m_engine = nullptr;
-    quint64 m_generation = 0;
-    bool m_stopping = false;
-};
-
-namespace {
-QString scriptError(const QJSValue &value)
-{
-    const int line = value.property(QStringLiteral("lineNumber")).toInt();
-    QString message = value.toString();
-    if (message.isEmpty())
-        message = QObject::tr("脚本抛出空异常");
-    return line > 0 ? QObject::tr("第 %1 行：%2").arg(line).arg(message) : message;
-}
-}
 
 bool VirtualChannelManager::initialize(Entry &entry, const QString &code, QString &error)
 {
@@ -115,7 +35,7 @@ bool VirtualChannelManager::initialize(Entry &entry, const QString &code, QStrin
         QStringList stack;
         const QJSValue result = entry.engine->evaluate(code, QStringLiteral("virtual-channel.js"), 1, &stack);
         if (result.isError() || entry.engine->hasError() || !stack.isEmpty()) {
-            error = scriptError(result);
+            error = scriptErrorText(result);
             return;
         }
         entry.function = entry.engine->globalObject().property(QStringLiteral("tick"));
@@ -128,7 +48,7 @@ bool VirtualChannelManager::initialize(Entry &entry, const QString &code, QStrin
         entry.sampleRate = rate.isNumber() ? qBound(kMinVirtualRate, rate.toInt(), kMaxVirtualRate)
                                            : int(kDefaultRate);
         if (entry.engine->hasError())
-            error = scriptError(entry.engine->catchError());
+            error = scriptErrorText(entry.engine->catchError());
         if (!error.isEmpty())
             return;
         // QJSValue::call 把 throw 的值也当作返回值；throw 字符串/数字不能靠 isError 识别。
@@ -171,6 +91,14 @@ VirtualChannelManager::VirtualChannelManager(ChannelStore *store, QObject *paren
         if (m_legacyPending) {
             m_legacyPending = false;
             clearLiveChannels();
+        }
+    });
+    // 数据中心删了一个虚拟通道(不管是这里删的，还是 function 删了它的输出)：后面的通道编号都往前挪了一位，
+    // 记着的编号跟着减一，不然会写到别的通道上
+    connect(store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
+        for (auto &entry : m_entries) {
+            if (entry->storeIndex > index)
+                --entry->storeIndex;
         }
     });
 }
@@ -356,11 +284,10 @@ bool VirtualChannelManager::removeVirtualChannel(int storeIndex, QString *error)
         m_entries.erase(it);
         if (definitionIndex >= 0 && definitionIndex < int(m_definitions.size()))
             m_definitions.erase(m_definitions.begin() + definitionIndex);
+        // 后面通道的编号已经在 virtualChannelRemoved 里调整过了，这里只调定义的下标
         for (auto &entry : m_entries) {
             if (entry->definitionIndex > definitionIndex)
                 --entry->definitionIndex;
-            if (entry->storeIndex > storeIndex)
-                --entry->storeIndex;
         }
         updateIdleInterval();
         return true;
@@ -445,7 +372,7 @@ double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double t
     const bool ok = m_watchdog->execute(entry.engine.get(), [&] {
         const QJSValue result = entry.function.call({entry.contextObject});
         if (result.isError())
-            entry.error = scriptError(result);
+            entry.error = scriptErrorText(result);
         else if (!result.property(QStringLiteral("ok")).toBool()) {
             const QString message = result.property(QStringLiteral("message")).toString();
             const int line = result.property(QStringLiteral("line")).toInt();
@@ -455,7 +382,7 @@ double VirtualChannelManager::evaluateValue(Entry &entry, qint64 frame, double t
         } else
             value = result.property(QStringLiteral("value")).toNumber();
         if (entry.engine->hasError())
-            entry.error = scriptError(entry.engine->catchError());
+            entry.error = scriptErrorText(entry.engine->catchError());
     }, entry.error);
     entry.context->clearValues();
     if (!ok) {

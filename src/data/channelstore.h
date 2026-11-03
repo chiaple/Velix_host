@@ -64,7 +64,8 @@ public:
     int addVirtualChannel(const QString &name, const QString &unit, const QColor &color, int index = -1);
     void removeVirtualChannel(int index);
     void updateVirtualChannel(int index, const QString &name, const QString &unit, const QColor &color);
-    // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN
+    // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN。
+    // 只能写虚拟通道：编号记错了也不会把设备发来的真实数据盖掉
     void setSampleAtFrame(int index, qint64 frameNumber, float value);
     // 没有实际数据时由虚拟时钟补一帧：实际通道填 NaN，虚拟通道填 values 里的值
     void appendVirtualFrame(const QHash<int, float> &values);
@@ -86,6 +87,9 @@ public:
 signals:
     void actualInputStarting();
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
+    // 删掉了第 index 个(虚拟)通道，它后面的通道编号都往前挪了一位。
+    // 记着通道编号的(虚拟通道、function 的输出)都要按这个调整，不然会写到别的通道上
+    void virtualChannelRemoved(int index);
 
 private:
     void ensureChannels(int count);

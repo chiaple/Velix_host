@@ -104,6 +104,7 @@ void ChannelStore::removeVirtualChannel(int index)
         if (actual > index)
             --actual;
     }
+    emit virtualChannelRemoved(index);
     emit channelsChanged();
 }
 
@@ -123,7 +124,7 @@ void ChannelStore::updateVirtualChannel(int index, const QString &name, const QS
 
 void ChannelStore::setSampleAtFrame(int index, qint64 frameNumber, float value)
 {
-    if (index < 0 || index >= count())
+    if (index < 0 || index >= count() || !m_channels[size_t(index)].virtualChannel)
         return;
     const qint64 offset = frameNumber - (m_totalFrames - bufferedFrames());
     if (offset < 0 || offset >= m_channels[size_t(index)].samples.size())
