@@ -369,6 +369,7 @@ void Workspace::addPage(const QString &name)
         return;
     auto *canvas = new TileCanvas;
     m_undoGroup->addStack(canvas->undoStack());
+    connect(canvas->undoStack(), &QUndoStack::indexChanged, this, &Workspace::pageChanged);
     canvas->setContextMenuPolicy(Qt::CustomContextMenu);  // 右键时发信号，菜单由这里做
     connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
         showContextMenu(canvas, pos);
@@ -905,7 +906,13 @@ void Workspace::resetToDefault()
 
 bool Workspace::hasConsoleTile() const
 {
-    return !findChildren<ConsoleTile *>().isEmpty();
+    for (int i = 0; i < m_stack->count(); ++i) {
+        if (auto *canvas = canvasAt(i)) {
+            for (auto *tile : canvas->tiles())
+                if (qobject_cast<ConsoleTile *>(tile)) return true;
+        }
+    }
+    return false;
 }
 
 bool Workspace::isConsoleVisible() const
@@ -922,9 +929,13 @@ void Workspace::revealConsole()
     setCollapsed(false);
     for (int i = 0; i < m_stack->count(); ++i) {
         TileCanvas *canvas = canvasAt(i);
-        if (canvas && !canvas->findChildren<ConsoleTile *>().isEmpty()) {
-            m_tabBar->setCurrentIndex(i);
-            return;
+        if (canvas) {
+            for (auto *tile : canvas->tiles()) {
+                if (qobject_cast<ConsoleTile *>(tile)) {
+                    m_tabBar->setCurrentIndex(i);
+                    return;
+                }
+            }
         }
     }
     // 锁定布局时 addTile 不放，这里是用户点了要看命令行，直接放
