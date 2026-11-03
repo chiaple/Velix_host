@@ -25,62 +25,27 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## 云端容器里编译
 
-- Qt 6.12.0(跟用户电脑上同一版)装在 `/opt/velix-qt`，是云端环境的设置脚本从 conda-forge 装的
-  (Qt 官方下载站和镜像都被网络策略挡了，PyPI 和 conda-forge 能连)。
-  没有这个目录就是设置脚本没配或没跑成：pip 装 `py-rattler`，用它从 conda-forge 装 `qt6-main 6.12.0.*`、`qt6-serialport`、
-  `qt6-multimedia`、`libssh`、`cxx-compiler`、`c-compiler`、`cmake`、`ninja`、`pkg-config`、`libgl-devel`、`libegl-devel`
-  到 `/opt/velix-qt`(约 2.2 GB，20 秒左右)。WebSockets 在 `qt6-main` 里
-- 编译器、CMake 都用 `/opt/velix-qt/bin` 里的，不要跟系统的 g++ 混用。CMakeLists.txt 没加 `-Wall -Wextra`，配置时自己带上：
-
-  ```sh
-  export PATH=/opt/velix-qt/bin:$PATH
-  cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=/opt/velix-qt \
-    -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++ \
-    -DCMAKE_CXX_FLAGS="-Wall -Wextra"
-  cmake --build build -j4
-  ```
-
-- `ctest` 前设 `QT_QPA_PLATFORM=offscreen`；看界面用 `xvfb-run` + xcb 平台启动，`import -window root` 截图
-  (Xvfb、ImageMagick、文泉驿中文字体容器里都有)。启动前把 `HOME` 指到 scratchpad 里的空目录，不读旧设置
+- Qt 6.12.0(跟用户电脑上同一版)装在 `/opt/velix-qt`。**会话开始时没有这个目录，先跑 `bash tools/cloud-setup.sh`**
+  (从 conda-forge 装，约 20 秒；Qt 官方下载站被网络策略挡了)
+- 编译和测试用 `tools/build.sh`，只输出警告、错误和测试结果，别自己敲 cmake 看整屏日志：
+  `tools/build.sh`(只编译)、`tools/build.sh test`(全部测试)、`tools/build.sh test protocol`(只跑名字匹配的)。
+  完整日志在 `build/build.log`、`build/ctest.log`，出错时再去翻
+- 看界面用 `xvfb-run` + xcb 平台启动，`import -window root` 截图(Xvfb、ImageMagick、文泉驿中文字体容器里都有)。
+  启动前把 `HOME` 指到 scratchpad 里的空目录，不读旧设置
 
 ## 改完之后
 
-1. 本地编译无警告(`-Wall -Wextra`)
-2. `ctest` 全部通过；改了 `comm/`、`data/`、`analysis/` 或 `automation/` 就补对应的测试
-3. 改了界面就截图看一眼，确认没有错位
-   - 截图用的 offscreen 平台不支持真正的拖放(`QDrag::exec()` 马上返回)，直接发拖放事件也绕过了 `exec()` 里的事件循环。
-     改了拖放就用 `xvfb-run` + xcb 平台，用 QTest 发鼠标按下 / 移动 / 松开真拖一次，最好开 AddressSanitizer。
-     (2026-10 文件夹拖动崩溃就是这样漏掉的：放下时列表重建删掉了被拖的控件，`exec()` 返回后还在用它)
+1. 编译无警告(`tools/build.sh` 已带 `-Wall -Wextra`)
+2. 测试通过。开发中只跑相关的(`tools/build.sh test 名字`)，提交前跑一次全部；改了核心库就补对应的测试
+3. 改了布局、新加了界面才截图，一般只截一张(截图很费额度)。小的文字、颜色改动不用截
 4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
-   - 改了 `third_party/libvterm`：用 AddressSanitizer 编一份跑 tst_terminal(Linux 上不崩不代表 Windows 上不崩，
-     2026-10 改大小越界就是 Linux 过了、Windows 崩)，本地修改记进 `third_party/libvterm/README.velix.md`
-   - moc 看不懂写在宏参数里的原始字符串：`QVERIFY(f(R"(...)"))` 会编译失败，先放进变量
-5. 改了自动化配置格式(字段、取值、默认值、执行规则)，两份说明都要改：
-   `docs/automation-json-reference.md`(中文，给人看)、`docs/automation.schema.json`(字段、类型、取值的精确定义)
-   和 `docs/automation-ai-spec.md`(英文，只写 Schema 表达不了的执行规则，不写给人看的解释)。
-   tst_automation 的 schemaMatchesEngine 会核对 Schema 跟引擎一致、文档例子都符合 Schema
+5. 改了拖放、`third_party/libvterm`、自动化配置格式，或者测试里用原始字符串：先读 `docs/dev-notes.md` 第一节
 
-## Windows 上容易踩的坑
+## 特定任务先读 docs/dev-notes.md
 
-云端容器(Linux)编不了也跑不了 Windows 版。用户在 Windows 上用 CLion(Qt 自带的 MinGW)本地编译、试效果；
-要验证 MSVC 编译和打包就靠 GitHub Actions 的「打包发布」。写了 Windows 专用代码(`#ifdef Q_OS_WIN`)，
-至少用假的头文件做一次语法检查，再请用户在 Windows 上编译。
-2026-10 第一次在 Windows 上跑单元测试，折腾了好几轮才通过，记下来：
-
-- **验证 Windows**：Actions 页面选「打包发布」→ Run workflow(分支 main)。不要在旧的运行里点 Re-run，
-  那会用当时的旧代码重跑。只编译不发布，但很耗额度(macOS 按 10 倍、Windows 按 2 倍算)，跑之前先问用户
-- **Windows 上 ctest 看不到测试的输出**(加 -V 也是空的，原因没查清)。工作流里测试失败时会直接运行没过的测试程序，
-  用 QTest 的 `-o 文件,txt` 把结果写进文件再打印，还打印退出码：到「单元测试 (Windows)」那一步的日志里看
-- **换行**：Windows 上 git 取代码会把文本文件的换行改成 `\r\n`。测试或程序里按 `\n` 解析读进来的文本文件时，
-  先把 `\r\n` 换成 `\n`(tst_automation 读格式说明里的例子就栽在这)
-- **网络**：Windows 上连一个没人监听的端口，被拒绝后系统会重试，2 秒多才报错(Mac / Linux 马上报)。
-  测试里等「连接失败」这类信号至少给 10 秒
-- **测试程序要是控制台程序**：qt_add_executable 在 Windows 上默认是窗口程序。新增测试要加进 CMakeLists.txt 里
-  `WIN32_EXECUTABLE FALSE` 那一行的列表
-- **libssh**：Windows 上用 vcpkg 装，第一次要从源码编 OpenSSL(约 20 分钟)，之后走缓存。
-  缓存键是 `vcpkg-libssh-x64-windows-v1`，要强制重编就把 v1 改成 v2
-- **可选的库**：libssh(SSH)、Qt WebSockets(WebSocket)、Qt Multimedia(提示音放声音)找不到就自动跳过，
-  不报错。用户本地编出来「少了某个功能」先看 CMake 输出里「Velix：没找到……」那几行；发布版都带着
+- 写 Windows 专用代码、跑「打包发布」验证 Windows、Windows 上测试不过 → 「Windows 上容易踩的坑」
+- 发布新版本(写更新说明、打标签) → 「发布新版本」
+- 用户那边复现不了的问题、SSH / 终端问题、容器里缺东西 → 「排查方法」
 
 ## 提交和推送
 
@@ -96,24 +61,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - 用户同意直接推 `main`；同时推一份到会话指定的开发分支。推之前先 `git pull --rebase`
 - 用户本地的远程名：Mac 上叫 `host`(`git pull host main`)，Windows 上叫 `origin`(`git pull origin main`)。
   跟用户说命令时问清楚在哪台电脑上，或者两种都写
-
-## 发布新版本
-
-- 发版前写好 `docs/releases/<标签>.md`(更新说明，发布页面和 `latest.json` 用它，程序「检查更新」时显示)，
-  只写这个版本真的包含的东西(看标签打在哪个提交上)；`CMakeLists.txt` 的 `project(... VERSION x.y.z)` 跟着改
-- **云端会话推不了标签**(代理拒绝，403)，不要绕过。把命令给用户，让用户在自己电脑上推：
-  `git pull <远程> main` → `git tag vX.Y.Z` → `git push <远程> vX.Y.Z`。
-  标签打错了(比如 pull 失败后打在旧提交上)：`git tag -d vX.Y.Z`、`git push <远程> :refs/tags/vX.Y.Z` 删掉再重打
-- 推标签就会跑「打包发布」，耗 Actions 额度。跑完看结果，失败了看日志修好再重打
-
-## 排查方法(这次会话里好用的)
-
-- **用户那边复现不了的显示问题**：请用户点「录制」录一段 `.vxrec`(收到的原始字节和时间)，在容器里原样回放进
-  解码器 / 终端屏幕，对比哪一步不对。SSH 终端上下移动内容重复，就是回放后发现是本地回显把方向键喂给了自己的屏幕
-- **SSH、终端**：容器里可以起一个临时 sshd(端口 2223，公钥文件放 scratchpad，**不要改 /root/.ssh**)真连测试；
-  在终端里跑 Claude Code 能测重画类界面
-- **容器的限制**：没有声卡(Qt Multimedia 的 GStreamer 后端一建播放器就崩，播放器要在第一次放声音时才建)；
-  访问不了用户的网站 velixhost.chiaple.xyz；推不了标签
+- 云端推不了标签，发版的命令给用户在自己电脑上推(详见 `docs/dev-notes.md`)
 
 ## 待办和记录
 
