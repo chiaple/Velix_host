@@ -25,6 +25,7 @@ class VirtualContext : public QObject
     Q_PROPERTY(qint64 frame READ frame)
     Q_PROPERTY(double time READ time)
     Q_PROPERTY(double rate READ rate)
+    Q_PROPERTY(QJSValue state READ state)
 
 public:
     explicit VirtualContext(QObject *parent = nullptr)
@@ -36,11 +37,13 @@ public:
     qint64 frame() const { return m_frame; }
     double time() const { return m_time; }
     double rate() const { return m_rate; }
+    QJSValue state() const { return m_state; }
 
     void setFrame(qint64 frame) { m_frame = frame; }
     void setTime(double time) { m_time = time; }
     void setRate(double rate) { m_rate = rate; }
     void setValues(const QHash<QString, float> &values);
+    void setState(const QJSValue &state) { m_state = state; }
     void clearValues() { m_values.clear(); }
 
 private:
@@ -48,6 +51,7 @@ private:
     double m_time = 0.0;
     double m_rate = 0.0;
     QHash<QString, double> m_values;
+    QJSValue m_state;
 };
 
 // 侧边栏新增的虚拟通道：每个通道一段 JavaScript，function tick(ctx) { return ...; }

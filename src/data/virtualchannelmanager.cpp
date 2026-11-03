@@ -107,6 +107,8 @@ bool VirtualChannelManager::initialize(Entry &entry, const QString &code, QStrin
     entry.engine = std::make_unique<QJSEngine>();
     entry.context = new VirtualContext();
     QJSEngine::setObjectOwnership(entry.context, QJSEngine::JavaScriptOwnership);
+    // 跨帧状态：脚本里 ctx.state.xxx = ...，下一次 tick 还能读到
+    entry.context->setState(entry.engine->newObject());
     entry.contextObject = entry.engine->newQObject(entry.context);
     entry.engine->globalObject().setProperty(QStringLiteral("ctx"), entry.contextObject);
     return m_watchdog->execute(entry.engine.get(), [&] {
