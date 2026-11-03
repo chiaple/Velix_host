@@ -89,6 +89,15 @@ bool FunctionManager::removeFunction(int functionIndex, QString *error)
     return true;
 }
 
+int FunctionManager::functionForOutputChannel(int storeIndex) const
+{
+    for (int i = 0; i < int(m_functions.size()); ++i) {
+        if (m_functions[size_t(i)]->outputIndices.contains(storeIndex))
+            return i;
+    }
+    return -1;
+}
+
 bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition &definition,
                                      QString *error)
 {

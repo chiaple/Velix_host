@@ -968,6 +968,7 @@ void TestStreamDecoder::functionManagerWritesMultipleOutputs()
     manager.processFramesAt(frames, 0.0);
     QCOMPARE(store.channel(2).samples.last(), 3.0f);
     QVERIFY(std::abs(store.channel(3).samples.last() - float((3.0 + 8.0) / std::sqrt(3.0))) < 1e-5f);
+    QCOMPARE(manager.functionForOutputChannel(2), 0);
 
     // 编辑：换成一个输出；删除后输出通道也清掉
     FunctionDefinition single = def;
@@ -978,6 +979,7 @@ void TestStreamDecoder::functionManagerWritesMultipleOutputs()
     QCOMPARE(manager.definition(0).outputs.size(), 1);
     QVERIFY(manager.removeFunction(0));
     QCOMPARE(manager.functionCount(), 0);
+    QCOMPARE(manager.functionForOutputChannel(2), -1);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

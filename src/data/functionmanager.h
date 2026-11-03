@@ -31,6 +31,7 @@ public:
     FunctionDefinition definition(int functionIndex) const;
     bool updateFunction(int functionIndex, const FunctionDefinition &definition, QString *error = nullptr);
     bool removeFunction(int functionIndex, QString *error = nullptr);
+    int functionForOutputChannel(int storeIndex) const;
     void setDefinitions(const QJsonArray &functions);
 
     void processFramesAt(const QList<QList<float>> &frames, double seconds);

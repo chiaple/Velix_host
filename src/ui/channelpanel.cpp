@@ -165,7 +165,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, virtualChannels](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, virtualChannels, functions](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
@@ -173,6 +173,28 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         if (row < 0)
             return;
         QMenu menu(table);
+
+        // function 的输出通道也标记成虚拟通道，但它归所属 function 管，
+        // 不能走 VirtualChannelManager 的删除（那边不认识它）
+        const int functionIndex = functions ? functions->functionForOutputChannel(row) : -1;
+        if (functionIndex >= 0) {
+            menu.addAction(tr("编辑所属 function…"), this, [this, functions, functionIndex] {
+                FunctionDialog dialog(functions, functionIndex, this);
+                dialog.exec();
+            });
+            menu.addAction(tr("删除所属 function…"), this, [this, store, functions, functionIndex, row] {
+                if (QMessageBox::question(this, tr("删除 function"),
+                                          tr("删除「%1」以及它的所有输出通道吗？").arg(store->channel(row).name))
+                    != QMessageBox::Yes)
+                    return;
+                QString error;
+                if (!functions->removeFunction(functionIndex, &error))
+                    QMessageBox::warning(this, tr("删除 function"), error);
+            });
+            menu.exec(table->viewport()->mapToGlobal(pos));
+            return;
+        }
+
         if (virtualChannels && store->channel(row).virtualChannel) {
             menu.addAction(tr("编辑虚拟通道…"), this, [this, virtualChannels, store, row] {
                 VirtualChannelDialog dialog(virtualChannels, store, row, this);
