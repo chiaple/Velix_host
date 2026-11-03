@@ -63,6 +63,7 @@
 #include "data/timewindow.h"
 #include "data/frametime.h"
 #include "ui/appearancedialog.h"
+#include "ui/shortcutdialog.h"
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
 #include "ui/macwindow.h"
@@ -644,6 +645,10 @@ void MainWindow::setupToolBar()
     config->setToolTip(tr("外观、导出 / 导入配置、导出数据、检查更新"));
     auto *configMenu = new QMenu(config);
     configMenu->addAction(tr("自定义协议…"), this, &MainWindow::editCustomProtocols);
+    configMenu->addAction(tr("快捷键…"), this, [this] {
+        ShortcutDialog dialog(this);
+        dialog.exec();
+    });
     configMenu->addAction(tr("外观…"), this, [this] {
         AppearanceDialog dialog(this);
         dialog.exec();
