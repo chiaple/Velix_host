@@ -336,7 +336,10 @@ void VirtualChannelGraphEditor::rebuildStepCards()
                                     || key == QLatin1String("floor") || key == QLatin1String("ceil")
                                     || key == QLatin1String("square") || key == QLatin1String("sqrt");
             value->setVisible(!noArgument);
+            value->lineEdit()->setPlaceholderText(
+                key == QLatin1String("clamp") ? tr("限幅下限") : tr("常数，或选择通道名"));
             value2->setVisible(key == QLatin1String("clamp"));
+            value2->lineEdit()->setPlaceholderText(tr("限幅上限"));
         };
         updateFields();
         connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, updateFields] {
