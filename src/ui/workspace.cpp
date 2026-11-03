@@ -113,7 +113,8 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
     for (int frames : kWindowPresets)
         m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
-    m_windowBox->setToolTip(tr("横轴显示多少。也可以在波形图上用滚轮缩放"));
+    // 按内容定宽：「100 ms」「200,000 点」都完整显示，不被截掉
+    m_windowBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     m_window->setSize(5000);
     syncWindowBox();
     connect(m_windowBox, &QComboBox::currentIndexChanged, this, [this] {
@@ -624,10 +625,9 @@ void Workspace::syncWindowBox()
 
     const qsizetype size = m_window->size();
     const double interval = m_window->frameIntervalUs();
+    // 设了 Δt 只写时间("100 ms")，换算出来的点数放进悬停提示，标题栏那一行放得下
     auto label = [&](qsizetype frames) {
-        return interval > 0.0 ? tr("%1(%L2 点)").arg(FrameTime::format(m_window->secondsOfFrame(double(frames))))
-                                    .arg(frames)
-                              : tr("%L1 点").arg(frames);
+        return interval > 0.0 ? FrameTime::format(m_window->secondsOfFrame(double(frames))) : tr("%L1 点").arg(frames);
     };
     if (interval > 0.0) {
         for (double seconds : FrameTime::windowPresets()) {
@@ -635,7 +635,7 @@ void Workspace::syncWindowBox()
             // 太少(不到最少点数)、超过缓冲区，或者跟上一项换算出来一样多的都不列
             if (frames < TimeWindow::kMinSize || frames > m_store->capacity() || m_windowBox->findData(frames) >= 0)
                 continue;
-            m_windowBox->addItem(tr("%1(%L2 点)").arg(FrameTime::format(seconds)).arg(frames), frames);
+            m_windowBox->addItem(FrameTime::format(seconds), frames);
         }
     } else {
         for (int frames : kWindowPresets)
@@ -648,33 +648,40 @@ void Workspace::syncWindowBox()
         index = m_windowBox->count() - 1;
     }
     m_windowBox->setCurrentIndex(index);
+    m_windowBox->setToolTip(interval > 0.0 ? tr("横轴显示 %1(%L2 点)。也可以在波形图上用滚轮缩放")
+                                                 .arg(label(size))
+                                                 .arg(size)
+                                           : tr("横轴显示多少点。也可以在波形图上用滚轮缩放"));
 }
 
 void Workspace::refreshIntervalLabels()
 {
     const double interval = m_window->frameIntervalUs();
-    m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
-    m_intervalButton->setToolTip(interval > 0.0 ? tr("每帧间隔 %1：横轴、游标读数、导出的 CSV 按时间显示。点一下修改")
-                                                       .arg(FrameTime::formatInterval(interval))
-                                                : tr("设每帧间隔(设备多久发一帧)，横轴就按时间显示，不设显示帧号"));
-
-    // 实测：最近 5 秒平均每秒多少帧，换成间隔。还没收到数据就不显示
+    // 实测：最近 5 秒平均每秒多少帧，换成间隔。还没收到数据是 0
     const double rate = m_rateMeter->rate();
     const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
-    m_measuredInterval->setVisible(measured > 0.0);
-    m_measuredInterval->setText(tr("实测 %1").arg(FrameTime::formatInterval(measured)));
+    const QString measuredText = measured > 0.0 ? tr("上位机实测每帧约 %1(每秒 %L2 帧，最近 5 秒平均)")
+                                                      .arg(FrameTime::formatInterval(measured))
+                                                      .arg(qRound(rate))
+                                                : tr("还没收到数据，测不出实际间隔");
+
+    m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
+    m_intervalButton->setToolTip(
+        (interval > 0.0 ? tr("每帧间隔 %1：横轴、游标读数、导出的 CSV 按时间显示。点一下修改")
+                              .arg(FrameTime::formatInterval(interval))
+                        : tr("设每帧间隔(设备多久发一帧)，横轴就按时间显示，不设显示帧号"))
+        + QStringLiteral("\n") + measuredText);
+
+    // 旁边的「实测」小字平时不显示(标题栏放不下，也不用一直盯着)；
+    // 跟设的 Δt 差 5% 以上才用警告色(橙色)冒出来：Δt 可能填错了，或者设备在丢帧
     const bool mismatched = FrameTime::mismatched(interval, measured);
-    m_measuredInterval->setToolTip(
-        mismatched ? tr("实测每帧约 %1(每秒 %L2 帧)，跟设的 Δt 差得比较多：Δt 可能填错了，或者设备在丢帧")
-                         .arg(FrameTime::formatInterval(measured))
-                         .arg(qRound(rate))
-                   : tr("上位机实测每帧约 %1(每秒 %L2 帧，最近 5 秒平均)。USB 转串口攒包发送会有一点抖动")
-                         .arg(FrameTime::formatInterval(measured))
-                         .arg(qRound(rate)));
-    // 对不上时变成警告色(橙色)：属性变了要让样式表重新套一遍
-    if (m_measuredInterval->property("state").toString() != (mismatched ? "warning" : "")) {
-        m_measuredInterval->setProperty("state", mismatched ? "warning" : "");
-        Theme::repolish(m_measuredInterval);
+    m_measuredInterval->setVisible(mismatched);
+    if (mismatched) {
+        m_measuredInterval->setText(tr("实测 %1").arg(FrameTime::formatInterval(measured)));
+        m_measuredInterval->setToolTip(tr("实测每帧约 %1(每秒 %L2 帧)，跟设的 Δt %3 差得比较多：Δt 可能填错了，或者设备在丢帧")
+                                           .arg(FrameTime::formatInterval(measured))
+                                           .arg(qRound(rate))
+                                           .arg(FrameTime::formatInterval(interval)));
     }
 }
 
