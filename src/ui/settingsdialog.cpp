@@ -51,6 +51,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("快捷键"), m_shortcuts = new ShortcutDialog(m_pages, true)},
         {tr("协议"), m_protocols = new CustomProtocolDialog(
              actions.loadProtocols ? actions.loadProtocols() : QJsonArray(), m_pages, true)},
+        {tr("数据"), makeIntroPage(tr("数据"), tr("把当前缓冲区里的通道数据导出为 CSV。"),
+                                   tr("导出 CSV…"), actions.exportCsv)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},

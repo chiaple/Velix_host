@@ -657,6 +657,7 @@ void MainWindow::setupToolBar()
             return true;
         };
         actions.checkUpdates = [this] { checkForUpdates(false); };
+        actions.exportCsv = [this] { exportCsv(); };
         actions.exportConfig = [this] { exportConfig(); };
         actions.importConfig = [this] { importConfig(); };
         actions.restoreImport = [this] {
@@ -666,7 +667,6 @@ void MainWindow::setupToolBar()
         SettingsDialog dialog(actions, this);
         dialog.exec();
     });
-    configMenu->addAction(tr("导出数据 (CSV)…"), this, &MainWindow::exportCsv);
     configMenu->addSeparator();
     configMenu->addAction(tr("当前版本 v%1").arg(QCoreApplication::applicationVersion()))->setEnabled(false);
     config->setMenu(configMenu);

@@ -16,6 +16,7 @@ struct SettingsActions
     std::function<QJsonArray()> loadProtocols;
     std::function<bool(const QJsonArray &, QString *)> saveProtocols;
     std::function<void()> checkUpdates;
+    std::function<void()> exportCsv;
     std::function<void()> exportConfig;
     std::function<void()> importConfig;
     std::function<void()> restoreImport;
