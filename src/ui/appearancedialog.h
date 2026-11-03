@@ -24,8 +24,10 @@ class AppearanceDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit AppearanceDialog(QWidget *parent = nullptr);
+    explicit AppearanceDialog(QWidget *parent = nullptr, bool embedded = false);
 
+    void save();             // 保存当前编辑的外观
+    void restore();          // 退回打开前的样子
     void accept() override;  // 「确定」：保存
     void reject() override;  // 「取消」、Esc、关窗口：退回打开前的设置
 
@@ -43,6 +45,7 @@ private:
     void cropImage();  // 打开裁剪窗口，选用图片的哪一块
     void refreshBackground();  // 背景图那几行跟着现在的设置走
 
+    bool m_embedded = false;
     Theme::Settings m_original;  // 打开时的设置，取消时退回去
     Theme::Settings m_edited;
 

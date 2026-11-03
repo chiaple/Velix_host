@@ -6,6 +6,7 @@
 
 class QListWidget;
 class QStackedWidget;
+class AppearanceDialog;
 
 struct SettingsActions
 {
@@ -37,4 +38,5 @@ private:
 
     QListWidget *m_categories = nullptr;
     QStackedWidget *m_pages = nullptr;
+    AppearanceDialog *m_appearance = nullptr;
 };

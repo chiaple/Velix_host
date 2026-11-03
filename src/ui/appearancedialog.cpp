@@ -56,8 +56,9 @@ QString colorText(const QColor &color)
 
 } // namespace
 
-AppearanceDialog::AppearanceDialog(QWidget *parent)
+AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     : QDialog(parent)
+    , m_embedded(embedded)
     , m_original(Theme::settings())
     , m_edited(m_original)
     , m_modeGroup(new QButtonGroup(this))
@@ -76,7 +77,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
     , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
     , m_glassNote(new QLabel(this))
 {
-    setWindowTitle(tr("外观"));
+    if (m_embedded)
+        setWindowFlags(Qt::Widget);
+    else
+        setWindowTitle(tr("外观"));
     resize(560, 820);
 
     // ---- 模式：三个按钮只能按下一个。QButtonGroup 管"互斥"，像单选框一样 ----
@@ -240,15 +244,19 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
 
     // ---- 底部按钮 ----
     auto *resetAllButton = new QPushButton(tr("这套全部恢复默认"), this);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
-    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
-    Theme::repolish(buttons->button(QDialogButtonBox::Ok));  // 按钮建出来时已经套过样式，改了属性要重新套
-    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    QDialogButtonBox *buttons = nullptr;
+    if (!m_embedded) {
+        buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
+        buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+        Theme::repolish(buttons->button(QDialogButtonBox::Ok));
+        buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    }
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(resetAllButton);
     bottom->addStretch();
-    bottom->addWidget(buttons);
+    if (buttons)
+        bottom->addWidget(buttons);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(modeRow);
@@ -273,8 +281,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent)
         preview();
     });
     connect(resetAllButton, &QPushButton::clicked, this, &AppearanceDialog::resetAll);
-    connect(buttons, &QDialogButtonBox::accepted, this, &AppearanceDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
+    if (buttons) {
+        connect(buttons, &QDialogButtonBox::accepted, this, &AppearanceDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
+    }
 
     refreshRows();
     refreshBackground();
@@ -350,15 +360,25 @@ bool AppearanceDialog::seeThrough() const
     return !m_edited.backgroundImage.isEmpty() || (Theme::glassSupported() && m_edited.systemGlass);
 }
 
-void AppearanceDialog::accept()
+void AppearanceDialog::save()
 {
     Theme::setSettings(m_edited);  // 保存，并按选的模式套上
+}
+
+void AppearanceDialog::restore()
+{
+    Theme::setSettings(m_original, false);  // 预览过的都不算，退回打开前的样子
+}
+
+void AppearanceDialog::accept()
+{
+    save();
     QDialog::accept();
 }
 
 void AppearanceDialog::reject()
 {
-    Theme::setSettings(m_original, false);  // 预览过的都不算，退回打开前的样子
+    restore();
     QDialog::reject();
 }
 

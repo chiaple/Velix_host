@@ -14,6 +14,7 @@
 #include <QVBoxLayout>
 
 #include "comm/updatechecker.h"
+#include "ui/appearancedialog.h"
 
 namespace {
 QWidget *page(const QString &title, const QString &description, QWidget *parent)
@@ -35,15 +36,14 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("设置"));
-    resize(800, 560);
+    resize(980, 780);
 
     m_categories = new QListWidget(this);
     m_pages = new QStackedWidget(this);
 
     const QList<QPair<QString, QWidget *>> pages = {
         {tr("常规"), page(tr("常规"), tr("这里以后放启动行为、语言等常规选项。"), m_pages)},
-        {tr("外观"), makeIntroPage(tr("外观"), tr("配色、背景图、毛玻璃和界面不透明度。"),
-                                   tr("打开外观设置…"), actions.appearance)},
+        {tr("外观"), m_appearance = new AppearanceDialog(m_pages, true)},
         {tr("快捷键"), makeIntroPage(tr("快捷键"), tr("维护动作和按键；绑定功能还在接入。"),
                                      tr("打开快捷键设置…"), actions.shortcuts)},
         {tr("协议"), makeIntroPage(tr("协议"), tr("自定义协议的帧头、字段、校验和解析测试。"),
@@ -59,8 +59,22 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     connect(m_categories, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
     m_categories->setCurrentRow(1);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
+                                             | QDialogButtonBox::Apply, this);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+        if (m_appearance)
+            m_appearance->save();
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, [this] {
+        if (m_appearance)
+            m_appearance->restore();
+        reject();
+    });
+    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] {
+        if (m_appearance)
+            m_appearance->save();
+    });
 
     auto *content = new QHBoxLayout;
     content->addWidget(m_categories);
