@@ -158,7 +158,9 @@
     频率要知道每秒多少个点才能换算。默认用**实测帧率**(最近 5 秒平均收到多少帧)，
     这是接收速率估计，会受分包、延迟和丢帧影响；已知设备采样率时，在右键「设置…」里手动填采样率(1 / 每帧间隔)。
     「设置…」里还能把纵轴换成 dB，小的谐波也看得见。这些设置都存进布局
-  - **按钮**：点一下发一条命令，右键「设置…」里改按钮文字、命令和行尾；按住按钮拖动就能移动
+  - **按钮**：点一下发一条命令，右键「设置…」里改按钮文字、命令和行尾；按住按钮拖动就能移动。
+    「发送」可以选侧边栏「指令」里的一条：只记住是哪条，侧边栏里改了指令内容，按钮发的跟着变；
+    按钮文字留空就显示指令的名字(指令改名也跟着变)。绑定的指令被删掉了，点按钮会打开设置重新选
   - **开关**：拨动开关，拨到「开」发一条命令、拨到「关」发另一条(比如 `MOTOR ON` / `MOTOR OFF`)，
     右键「设置…」里改旁边的文字、两条命令和行尾。默认点了就切换；「状态跟着」选一个通道的话，
     开关只显示设备发回来的真实状态(0 = 关，1 = 开，四舍五入后不是 0 都算开)，点了只发命令，等设备回报了才变。开 / 关的状态不存，重启后从「关」开始
@@ -581,7 +583,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)
+tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)

@@ -516,6 +516,15 @@ qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
 )
 target_link_libraries(tst_layoutlock PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_layoutlock COMMAND tst_layoutlock)
+qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
+    src/ui/lineending.cpp src/ui/lineending.h
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/buttontile.cpp src/ui/buttontile.h
+    src/ui/theme.cpp src/ui/theme.h
+)
+target_link_libraries(tst_buttontile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_buttontile COMMAND tst_buttontile)
+
 qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
 target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_csvexport COMMAND tst_csvexport)
@@ -527,4 +536,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
+                      tst_buttontile
                       PROPERTIES WIN32_EXECUTABLE FALSE)

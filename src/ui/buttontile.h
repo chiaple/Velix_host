@@ -3,16 +3,20 @@
 #include "ui/tile.h"
 
 class QPushButton;
+struct Command;
+class CommandStore;
 
 // 按钮控件：点一下发一条命令给设备，比如 "STOP"。
 // 按钮文字、命令、行尾在右键「设置…」里改；还没设置命令时，点按钮会直接打开设置。
+// 也可以绑定侧边栏「指令」里的一条：只记指令编号，侧边栏里改了指令，按钮发的跟着变(跟滑条一样)
 // 不显示名字标签(按钮上本来就写着字)；按住按钮拖动就能移动控件，拖过了松手不发命令
 class ButtonTile : public Tile
 {
     Q_OBJECT
 
 public:
-    explicit ButtonTile(const QString &title, QWidget *parent = nullptr);
+    // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
+    explicit ButtonTile(const QString &title, CommandStore *commands = nullptr, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("button"); }
     QSize defaultGridSize() const override { return {60, 20}; }
@@ -30,9 +34,13 @@ protected:
 private:
     void press();
     void refreshButton();
+    const Command *boundCommand() const;  // 绑定的指令；没绑定或者已经删掉了返回空指针
+    QString displayLabel() const;         // 按钮上显示的字
 
     QPushButton *m_button;
-    QString m_label;
+    CommandStore *m_commands;
+    QString m_label;      // 空 = 绑定了指令时显示指令的名字，没绑定时显示「按钮」
+    QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;
     QByteArray m_lineEnding = "\r\n";
 };

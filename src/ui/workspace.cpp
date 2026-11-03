@@ -379,7 +379,7 @@ Tile *Workspace::createTile(const QString &type)
     if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button"))
-        tile = new ButtonTile(tr("按钮 %1").arg(number));
+        tile = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
     else if (type == QLatin1String("switch"))
         tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
     else if (type == QLatin1String("slider"))
