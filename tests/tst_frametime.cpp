@@ -16,6 +16,7 @@ private slots:
     void formatFollowsResolution();
     void range();
     void mismatch();
+    void parseWindow();
     void timeWindowInterval();
 };
 
@@ -70,6 +71,28 @@ void TestFrameTime::mismatch()
     QCOMPARE(FrameTime::mismatchSeverity(100, 150), 1.0);
     QCOMPARE(FrameTime::mismatchSeverity(100, 400), 1.0);
     QCOMPARE(FrameTime::mismatchSeverity(100, 70), FrameTime::mismatchSeverity(100, 130));  // 快了慢了一样算
+}
+
+void TestFrameTime::parseWindow()
+{
+    qint64 frames = 0;
+    // 设了 Δt = 500 µs：带单位按时间换算
+    QVERIFY(FrameTime::parseWindow("300 ms", 500, &frames));
+    QCOMPARE(frames, 600);
+    QVERIFY(FrameTime::parseWindow("2s", 500, &frames));
+    QCOMPARE(frames, 4000);
+    QVERIFY(FrameTime::parseWindow("1500us", 500, &frames));
+    QCOMPARE(frames, 3);
+    // 不带单位、写「点」、带千分位：按点数
+    QVERIFY(FrameTime::parseWindow("5000", 500, &frames));
+    QCOMPARE(frames, 5000);
+    QVERIFY(FrameTime::parseWindow("5,000 点", 0, &frames));
+    QCOMPARE(frames, 5000);
+    // 没设 Δt 写时间、乱写、0：都不认
+    QVERIFY(!FrameTime::parseWindow("300 ms", 0, &frames));
+    QVERIFY(!FrameTime::parseWindow("abc", 500, &frames));
+    QVERIFY(!FrameTime::parseWindow("0", 500, &frames));
+    QVERIFY(!FrameTime::parseWindow("10 min", 500, &frames));
 }
 
 void TestFrameTime::timeWindowInterval()

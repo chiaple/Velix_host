@@ -1,6 +1,7 @@
 #include "data/frametime.h"
 
 #include <QObject>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,33 @@ QString formatRange(double first, double last)
     const int decimals = span > 0.0 ? qBound(0, int(std::ceil(-std::log10(span / 100.0))) - 1, 3) : 0;
     return QStringLiteral("%1 ~ %2 %3")
         .arg(QString::number(first * scale, 'f', decimals), QString::number(last * scale, 'f', decimals), unit);
+}
+
+bool parseWindow(const QString &text, double intervalUs, qint64 *frames)
+{
+    QString cleaned = text.trimmed();
+    cleaned.remove(QLatin1Char(','));  // 千分位的逗号
+    // 数字(可以有小数) + 可选空格 + 可选单位
+    static const QRegularExpression pattern(QStringLiteral(R"(^([0-9]*\.?[0-9]+)\s*(us|µs|ms|s|点)?$)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = pattern.match(cleaned);
+    if (!match.hasMatch())
+        return false;
+    const double number = match.captured(1).toDouble();
+    const QString unit = match.captured(2).toLower();
+    double result = number;  // 没有单位、或者写了「点」：就是点数
+    if (unit == QLatin1String("s") || unit == QLatin1String("ms") || unit == QLatin1String("us")
+        || unit == QStringLiteral("µs")) {
+        if (intervalUs <= 0.0)
+            return false;  // 没设 Δt 不知道一帧多长，换算不了
+        const double us = number * (unit == QLatin1String("s") ? 1e6 : unit == QLatin1String("ms") ? 1e3 : 1.0);
+        result = us / intervalUs;
+    }
+    if (!std::isfinite(result) || result < 1.0 || result > 1e12)
+        return false;
+    if (frames)
+        *frames = qint64(std::llround(result));
+    return true;
 }
 
 QString formatInterval(double microseconds)

@@ -11,6 +11,7 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -122,10 +123,26 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
         m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
     // 按内容定宽：「100 ms」「200,000 点」都完整显示，不被截掉
     m_windowBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    // 可以直接打字：「300 ms」「2s」按时间(要设了 Δt)，「5000」「5000 点」按点数。
+    // NoInsert：打完回车不把打的字加成下拉列表里的新一项(列表只放预设)，由下面自己处理
+    m_windowBox->setEditable(true);
+    m_windowBox->setInsertPolicy(QComboBox::NoInsert);
     m_window->setSize(5000);
     syncWindowBox();
-    connect(m_windowBox, &QComboBox::currentIndexChanged, this, [this] {
-        m_window->setSize(m_windowBox->currentData().toLongLong());
+    // 从列表里选了一项(activated：用户点选的才算，程序改的不算)
+    connect(m_windowBox, &QComboBox::activated, this, [this](int index) {
+        m_window->setSize(m_windowBox->itemData(index).toLongLong());
+    });
+    // 打完字按回车或者点别处：认得出就用，认不出就恢复成原来的值
+    connect(m_windowBox->lineEdit(), &QLineEdit::editingFinished, this, [this] {
+        QLineEdit *edit = m_windowBox->lineEdit();
+        if (!edit->isModified())
+            return;  // 没打过字(只是点进去又点出来)
+        edit->setModified(false);
+        qint64 frames = 0;
+        if (FrameTime::parseWindow(edit->text(), m_window->frameIntervalUs(), &frames))
+            m_window->setSize(qsizetype(frames));  // 超出范围的会被截到 10 点 ~ 缓冲区大小
+        syncWindowBox();  // 按实际用上的值重新写一遍(换算、截过的)
     });
     connect(m_window, &TimeWindow::changed, this, &Workspace::syncWindowBox);
 
@@ -617,6 +634,9 @@ void Workspace::syncWindowBox()
 {
     // QSignalBlocker：这个对象活着的时候，下拉框不发信号；函数结束它被销毁，自动恢复。
     // 免得这里改下拉框，又触发 currentIndexChanged 回头去设时间窗口
+    // 用户正在框里打字(还没按回车)：先不动，不然打到一半被冲掉。打完会再调一次
+    if (m_windowBox->lineEdit() && m_windowBox->lineEdit()->isModified())
+        return;
     const QSignalBlocker blocker(m_windowBox);
     m_windowBox->clear();
 
@@ -645,10 +665,12 @@ void Workspace::syncWindowBox()
         index = m_windowBox->count() - 1;
     }
     m_windowBox->setCurrentIndex(index);
-    m_windowBox->setToolTip(interval > 0.0 ? tr("横轴显示 %1(%L2 点)。也可以在波形图上用滚轮缩放")
+    m_windowBox->lineEdit()->setModified(false);  // 程序改的文字不算用户打的
+    m_windowBox->setToolTip(interval > 0.0 ? tr("横轴显示 %1(%L2 点)。可以直接输入 300 ms、2 s 或点数，也可以在波形图上用滚轮缩放")
                                                  .arg(label(size))
                                                  .arg(size)
-                                           : tr("横轴显示多少点。也可以在波形图上用滚轮缩放"));
+                                           : tr("横轴显示多少点。可以直接输入点数，也可以在波形图上用滚轮缩放"));
+    m_windowBox->lineEdit()->setToolTip(m_windowBox->toolTip());
 }
 
 void Workspace::refreshIntervalLabels()

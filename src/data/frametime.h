@@ -15,6 +15,12 @@ QString format(double seconds, double resolution = 0.0);
 // 大约分辨到长度的百分之一，最多 3 位)。数据在跑时小数位不会一会儿有一会儿没有，文字长短不跳
 QString formatRange(double first, double last);
 
+// 「显示」框里手打的内容换成帧数：
+//   带单位按时间换算："300 ms"、"2s"、"500us"(要先设了 Δt，intervalUs > 0)
+//   不带单位按点数："5000"、"5000 点"、"5,000 点"
+// 认不出来(或者带了时间单位却没设 Δt)返回 false
+bool parseWindow(const QString &text, double intervalUs, qint64 *frames);
+
 // 帧间隔(微秒)写成文字："100 µs"、"1 ms"、"2.5 ms"
 QString formatInterval(double microseconds);
 
