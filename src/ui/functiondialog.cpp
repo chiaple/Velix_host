@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTableWidget>
@@ -14,11 +15,12 @@
 
 #include "data/functionmanager.h"
 
-FunctionDialog::FunctionDialog(FunctionManager *manager, QWidget *parent)
+FunctionDialog::FunctionDialog(FunctionManager *manager, int editIndex, QWidget *parent)
     : QDialog(parent)
     , m_manager(manager)
+    , m_editIndex(editIndex)
 {
-    setWindowTitle(tr("新增 function"));
+    setWindowTitle(editIndex >= 0 ? tr("编辑 function") : tr("新增 function"));
     resize(760, 620);
 
     m_name = new QLineEdit(QStringLiteral("function"), this);
@@ -37,8 +39,16 @@ FunctionDialog::FunctionDialog(FunctionManager *manager, QWidget *parent)
     m_outputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_outputs->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_outputs->verticalHeader()->hide();
-    addOutputRow(QStringLiteral("value"), QStringLiteral("值"), QString());
-    addOutputRow(QStringLiteral("doubled"), QStringLiteral("两倍"), QString());
+    if (editIndex >= 0) {
+        const FunctionDefinition existing = manager->definition(editIndex);
+        m_name->setText(existing.name);
+        m_code->setPlainText(existing.code);
+        for (const FunctionOutput &output : existing.outputs)
+            addOutputRow(output.key, output.name, output.unit);
+    } else {
+        addOutputRow(QStringLiteral("value"), QStringLiteral("值"), QString());
+        addOutputRow(QStringLiteral("doubled"), QStringLiteral("两倍"), QString());
+    }
 
     auto *add = new QPushButton(tr("＋ 输出"), this);
     auto *remove = new QPushButton(tr("－ 删除选中"), this);
@@ -58,6 +68,19 @@ FunctionDialog::FunctionDialog(FunctionManager *manager, QWidget *parent)
     m_error->hide();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    if (m_editIndex >= 0) {
+        QPushButton *removeFunction = buttons->addButton(tr("删除 function"), QDialogButtonBox::DestructiveRole);
+        connect(removeFunction, &QPushButton::clicked, this, [this] {
+            if (QMessageBox::question(this, tr("删除 function"), tr("确定删除这个 function 吗？"))
+                == QMessageBox::Yes) {
+                QString error;
+                if (!m_manager->removeFunction(m_editIndex, &error))
+                    QMessageBox::warning(this, tr("删除 function"), error);
+                else
+                    accept();
+            }
+        });
+    }
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         FunctionDefinition def;
@@ -78,7 +101,9 @@ FunctionDialog::FunctionDialog(FunctionManager *manager, QWidget *parent)
             def.outputs.append(output);
         }
         QString error;
-        if (!m_manager->addFunction(def, &error)) {
+        const bool ok = m_editIndex >= 0 ? m_manager->updateFunction(m_editIndex, def, &error)
+                                         : m_manager->addFunction(def, &error);
+        if (!ok) {
             m_error->setText(error);
             m_error->show();
             return;

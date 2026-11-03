@@ -968,6 +968,16 @@ void TestStreamDecoder::functionManagerWritesMultipleOutputs()
     manager.processFramesAt(frames, 0.0);
     QCOMPARE(store.channel(2).samples.last(), 3.0f);
     QVERIFY(std::abs(store.channel(3).samples.last() - float((3.0 + 8.0) / std::sqrt(3.0))) < 1e-5f);
+
+    // 编辑：换成一个输出；删除后输出通道也清掉
+    FunctionDefinition single = def;
+    single.outputs = {{QStringLiteral("one"), QStringLiteral("单输出"), QString(), QColor()}};
+    single.code = QStringLiteral("function tick(ctx) { return {one: ctx.value(\"Ia\") + 1}; }");
+    QVERIFY2(manager.updateFunction(0, single, &error), qPrintable(error));
+    QCOMPARE(manager.functionCount(), 1);
+    QCOMPARE(manager.definition(0).outputs.size(), 1);
+    QVERIFY(manager.removeFunction(0));
+    QCOMPARE(manager.functionCount(), 0);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

@@ -28,6 +28,9 @@ public:
     bool addFunction(const FunctionDefinition &definition, QString *error = nullptr);
     void clear();
     QJsonArray functions() const;
+    FunctionDefinition definition(int functionIndex) const;
+    bool updateFunction(int functionIndex, const FunctionDefinition &definition, QString *error = nullptr);
+    bool removeFunction(int functionIndex, QString *error = nullptr);
     void setDefinitions(const QJsonArray &functions);
 
     void processFramesAt(const QList<QList<float>> &frames, double seconds);

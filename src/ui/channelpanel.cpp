@@ -20,6 +20,8 @@
 #include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 #include "ui/functiondialog.h"
+
+#include <QMenu>
 #include "ui/channellistmodel.h"
 #include "ui/virtualchannelgrapheditor.h"
 
@@ -247,11 +249,26 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     addFunction->move(30, 2);
     addFunction->setEnabled(functions != nullptr);
     addFunction->raise();
-    connect(addFunction, &QToolButton::clicked, this, [this, functions] {
+    connect(addFunction, &QToolButton::clicked, this, [this, addFunction, functions] {
         if (!functions)
             return;
-        FunctionDialog dialog(functions, this);
-        dialog.exec();
+        QMenu menu(addFunction);
+        menu.addAction(tr("新增 function…"), this, [this, functions] {
+            FunctionDialog dialog(functions, -1, this);
+            dialog.exec();
+        });
+        if (functions->functionCount() > 0) {
+            menu.addSeparator();
+            const QJsonArray definitions = functions->functions();
+            for (int i = 0; i < definitions.size(); ++i) {
+                const QString name = definitions.at(i).toObject().value(QStringLiteral("name")).toString();
+                menu.addAction(name, this, [this, functions, i] {
+                    FunctionDialog dialog(functions, i, this);
+                    dialog.exec();
+                });
+            }
+        }
+        menu.exec(addFunction->mapToGlobal(QPoint(0, addFunction->height())));
     });
     connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels, store] {
         if (!virtualChannels)

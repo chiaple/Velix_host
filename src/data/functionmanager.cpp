@@ -68,6 +68,39 @@ bool FunctionManager::addFunction(const FunctionDefinition &definition, QString 
     return true;
 }
 
+FunctionDefinition FunctionManager::definition(int functionIndex) const
+{
+    if (functionIndex < 0 || functionIndex >= int(m_functions.size()))
+        return {};
+    return m_functions[size_t(functionIndex)]->definition;
+}
+
+bool FunctionManager::removeFunction(int functionIndex, QString *error)
+{
+    if (functionIndex < 0 || functionIndex >= int(m_functions.size())) {
+        if (error)
+            *error = tr("function 不存在");
+        return false;
+    }
+    const QList<int> indices = m_functions[size_t(functionIndex)]->outputIndices;
+    for (auto it = indices.crbegin(); it != indices.crend(); ++it)
+        m_store->removeVirtualChannel(*it);
+    m_functions.erase(m_functions.begin() + functionIndex);
+    return true;
+}
+
+bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition &definition,
+                                     QString *error)
+{
+    if (functionIndex < 0 || functionIndex >= int(m_functions.size())) {
+        if (error)
+            *error = tr("function 不存在");
+        return false;
+    }
+    removeFunction(functionIndex, error);
+    return addFunction(definition, error);
+}
+
 void FunctionManager::clear()
 {
     m_functions.clear();
