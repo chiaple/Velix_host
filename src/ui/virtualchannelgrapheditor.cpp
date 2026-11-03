@@ -6,15 +6,14 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLineEdit>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
-#include <QTableWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QSignalBlocker>
@@ -88,30 +87,23 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     sourceForm->addRow(tr("相位"), m_phase);
     sourceForm->addRow(tr("常数"), m_constant);
 
-    m_steps = new QTableWidget(0, 2, this);
-    m_steps->setHorizontalHeaderLabels({tr("运算"), tr("数值 / 通道")});
-    m_steps->verticalHeader()->hide();
-    m_steps->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
-    m_steps->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_steps->setColumnWidth(0, 110);
-    m_steps->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_steps->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_steps->setMinimumHeight(180);
+    m_stepCards = new QWidget(this);
+    m_stepLayout = new QVBoxLayout(m_stepCards);
+    m_stepLayout->setContentsMargins(0, 0, 0, 0);
+    m_stepLayout->setSpacing(6);
+    m_stepLayout->addStretch();
 
     m_addStep = new QToolButton(this);
-    m_addStep->setText(tr("＋ 步骤"));
-    m_removeStep = new QToolButton(this);
-    m_removeStep->setText(tr("－ 删除选中"));
+    m_addStep->setText(tr("＋ 添加处理步骤"));
     auto *stepButtons = new QHBoxLayout;
     stepButtons->addWidget(m_addStep);
-    stepButtons->addWidget(m_removeStep);
     stepButtons->addStretch();
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addLayout(sourceForm);
     layout->addWidget(new QLabel(tr("处理步骤（从上到下依次执行）"), this));
-    layout->addWidget(m_steps, 1);
+    layout->addWidget(m_stepCards, 1);
     layout->addLayout(stepButtons);
     auto *rateForm = new QFormLayout;
     rateForm->addRow(tr("虚拟采样率"), m_sampleRate);
@@ -163,13 +155,6 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     for (QComboBox *box : {m_conditionValue, m_trueValue, m_falseValue})
         connect(box, &QComboBox::currentTextChanged, this, [this] { changed(); });
     connect(m_addStep, &QToolButton::clicked, this, [this] { addStep(); changed(); });
-    connect(m_removeStep, &QToolButton::clicked, this, [this] {
-        const int row = m_steps->currentRow();
-        if (row >= 0) {
-            m_steps->removeRow(row);
-            changed();
-        }
-    });
 
     refreshChannels();
     if (m_store)
@@ -220,25 +205,7 @@ void VirtualChannelGraphEditor::refreshConditionValues()
 
 void VirtualChannelGraphEditor::refreshStepValues()
 {
-    QStringList channels;
-    if (m_store) {
-        for (int i = 0; i < m_store->count(); ++i) {
-            const ChannelStore::Channel &channel = m_store->channel(i);
-            if (!channel.virtualChannel)
-                channels << channel.name;
-        }
-    }
-    for (int row = 0; row < m_steps->rowCount(); ++row) {
-        auto *value = qobject_cast<QComboBox *>(m_steps->cellWidget(row, 1));
-        if (!value)
-            continue;
-        const QString current = value->currentText();
-        value->blockSignals(true);
-        value->clear();
-        value->addItems(channels);
-        value->setCurrentText(current);
-        value->blockSignals(false);
-    }
+    rebuildStepCards();
 }
 
 void VirtualChannelGraphEditor::updateSourceFields()
@@ -280,39 +247,107 @@ void VirtualChannelGraphEditor::resetToDefault()
     m_conditionValue->setCurrentText(QStringLiteral("0"));
     m_trueValue->setCurrentText(QStringLiteral("1"));
     m_falseValue->setCurrentText(QStringLiteral("0"));
-    m_steps->setRowCount(0);
+    m_steps.clear();
+    rebuildStepCards();
     m_loading = false;
     updateSourceFields();
 }
 
 void VirtualChannelGraphEditor::addStep(const QString &opKey, const QString &value)
 {
-    const int row = m_steps->rowCount();
-    m_steps->insertRow(row);
+    m_steps.push_back({opKey, value});
+    rebuildStepCards();
+    if (!m_loading)
+        changed();
+}
 
-    auto *op = new QComboBox(m_steps);
-    op->addItem(tr("加"), QStringLiteral("+"));
-    op->addItem(tr("减"), QStringLiteral("-"));
-    op->addItem(tr("乘"), QStringLiteral("*"));
-    op->addItem(tr("除"), QStringLiteral("/"));
-    op->setCurrentIndex(qMax(0, op->findData(opKey)));
+void VirtualChannelGraphEditor::rebuildStepCards()
+{
+    while (QLayoutItem *item = m_stepLayout->takeAt(0)) {
+        if (QWidget *widget = item->widget())
+            widget->deleteLater();
+        delete item;
+    }
 
-    auto *valueBox = new QComboBox(m_steps);
-    valueBox->setEditable(true);
+    QStringList channels;
     if (m_store) {
         for (int i = 0; i < m_store->count(); ++i) {
             const ChannelStore::Channel &channel = m_store->channel(i);
             if (!channel.virtualChannel)
-                valueBox->addItem(channel.name);
+                channels << channel.name;
         }
     }
-    valueBox->setCurrentText(value);
-    valueBox->lineEdit()->setPlaceholderText(tr("常数，或选择通道名"));
 
-    m_steps->setCellWidget(row, 0, op);
-    m_steps->setCellWidget(row, 1, valueBox);
-    connect(op, &QComboBox::currentIndexChanged, this, [this] { if (!m_loading) changed(); });
-    connect(valueBox, &QComboBox::currentTextChanged, this, [this] { if (!m_loading) changed(); });
+    for (int i = 0; i < int(m_steps.size()); ++i) {
+        auto *card = new QFrame(m_stepCards);
+        card->setFrameShape(QFrame::StyledPanel);
+        auto *row = new QHBoxLayout(card);
+        row->setContentsMargins(6, 4, 6, 4);
+
+        auto *op = new QComboBox(card);
+        op->addItem(tr("加"), QStringLiteral("+"));
+        op->addItem(tr("减"), QStringLiteral("-"));
+        op->addItem(tr("乘"), QStringLiteral("*"));
+        op->addItem(tr("除"), QStringLiteral("/"));
+        op->setCurrentIndex(qMax(0, op->findData(m_steps[size_t(i)].op)));
+
+        auto *value = new QComboBox(card);
+        value->setEditable(true);
+        value->addItems(channels);
+        value->setCurrentText(m_steps[size_t(i)].value);
+        value->lineEdit()->setPlaceholderText(tr("常数，或选择通道名"));
+
+        auto *up = new QToolButton(card);
+        up->setText(QStringLiteral("↑"));
+        up->setToolTip(tr("上移"));
+        up->setEnabled(i > 0);
+        auto *down = new QToolButton(card);
+        down->setText(QStringLiteral("↓"));
+        down->setToolTip(tr("下移"));
+        down->setEnabled(i + 1 < int(m_steps.size()));
+        auto *remove = new QToolButton(card);
+        remove->setText(QStringLiteral("✕"));
+        remove->setToolTip(tr("删除这一步"));
+
+        row->addWidget(op);
+        row->addWidget(value, 1);
+        row->addWidget(up);
+        row->addWidget(down);
+        row->addWidget(remove);
+        m_stepLayout->addWidget(card);
+
+        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op] {
+            m_steps[size_t(i)].op = op->currentData().toString();
+            if (!m_loading) changed();
+        });
+        connect(value, &QComboBox::currentTextChanged, this, [this, i](const QString &text) {
+            m_steps[size_t(i)].value = text;
+            if (!m_loading) changed();
+        });
+        connect(up, &QToolButton::clicked, this, [this, i] { moveStep(i, -1); });
+        connect(down, &QToolButton::clicked, this, [this, i] { moveStep(i, 1); });
+        connect(remove, &QToolButton::clicked, this, [this, i] { removeStep(i); });
+    }
+    m_stepLayout->addStretch();
+}
+
+void VirtualChannelGraphEditor::moveStep(int index, int delta)
+{
+    const int target = index + delta;
+    if (index < 0 || index >= int(m_steps.size()) || target < 0 || target >= int(m_steps.size()))
+        return;
+    std::swap(m_steps[size_t(index)], m_steps[size_t(target)]);
+    rebuildStepCards();
+    changed();
+}
+
+void VirtualChannelGraphEditor::removeStep(int index)
+{
+    if (index < 0 || index >= int(m_steps.size()))
+        return;
+    m_steps.erase(m_steps.begin() + index);
+    rebuildStepCards();
+    changed();
 }
 
 void VirtualChannelGraphEditor::changed()
@@ -365,15 +400,9 @@ QString VirtualChannelGraphEditor::code() const
     graph.insert(QStringLiteral("sampleRate"), m_sampleRate->value());
 
     QJsonArray steps;
-    for (int row = 0; row < m_steps->rowCount(); ++row) {
-        auto *op = qobject_cast<QComboBox *>(m_steps->cellWidget(row, 0));
-        auto *value = qobject_cast<QComboBox *>(m_steps->cellWidget(row, 1));
-        if (!op || !value)
-            continue;
-        QJsonObject step;
-        step.insert(QStringLiteral("op"), op->currentData().toString());
-        step.insert(QStringLiteral("value"), value->currentText());
-        steps.append(step);
+    for (const Step &step : m_steps) {
+        steps.append(QJsonObject{{QStringLiteral("op"), step.op},
+                                 {QStringLiteral("value"), step.value}});
     }
     graph.insert(QStringLiteral("steps"), steps);
     graph.insert(QStringLiteral("condition"),
@@ -384,13 +413,9 @@ QString VirtualChannelGraphEditor::code() const
                              {QStringLiteral("false"), m_falseValue->currentText()}});
 
     QString body = QStringLiteral("function tick(ctx) {\n    let value = %1;\n").arg(sourceExpression());
-    for (int row = 0; row < m_steps->rowCount(); ++row) {
-        auto *op = qobject_cast<QComboBox *>(m_steps->cellWidget(row, 0));
-        auto *value = qobject_cast<QComboBox *>(m_steps->cellWidget(row, 1));
-        if (!op || !value)
-            continue;
+    for (const Step &step : m_steps) {
         body += QStringLiteral("    value = value %1 %2;\n")
-                    .arg(op->currentData().toString(), stepExpression(value->currentText()));
+                    .arg(step.op, stepExpression(step.value));
     }
     if (m_conditionEnabled->isChecked()) {
         body += QStringLiteral("    if (value %1 %2) {\n")
@@ -463,12 +488,14 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     m_conditionValue->setCurrentText(condition.value(QStringLiteral("value")).toString(QStringLiteral("0")));
     m_trueValue->setCurrentText(condition.value(QStringLiteral("true")).toString(QStringLiteral("1")));
     m_falseValue->setCurrentText(condition.value(QStringLiteral("false")).toString(QStringLiteral("0")));
-    m_steps->setRowCount(0);
+    m_steps.clear();
     const QJsonArray steps = graph.value(QStringLiteral("steps")).toArray();
     for (const QJsonValue &stepValue : steps) {
         const QJsonObject step = stepValue.toObject();
-        addStep(step.value(QStringLiteral("op")).toString(), step.value(QStringLiteral("value")).toString());
+        m_steps.push_back({step.value(QStringLiteral("op")).toString(),
+                           step.value(QStringLiteral("value")).toString()});
     }
+    rebuildStepCards();
     m_loading = false;
     updateSourceFields();
     updateConditionFields();

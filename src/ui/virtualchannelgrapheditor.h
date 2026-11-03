@@ -2,6 +2,8 @@
 
 #include <QWidget>
 
+#include <vector>
+
 class ChannelStore;
 class QCheckBox;
 class QComboBox;
@@ -10,6 +12,7 @@ class QLabel;
 class QWidget;
 class QTableWidget;
 class QToolButton;
+class QVBoxLayout;
 
 // 虚拟通道的线性公式编辑器：信号源 → 若干加减乘除步骤 → 输出。
 // 生成的代码带一段 base64 JSON 和哈希；代码没被手改时，可以反解析回图形。
@@ -31,6 +34,9 @@ private:
     void refreshChannels();
     void updateSourceFields();
     void addStep(const QString &op = QStringLiteral("+"), const QString &value = QStringLiteral("1"));
+    void rebuildStepCards();
+    void moveStep(int index, int delta);
+    void removeStep(int index);
     void refreshStepValues();
     void refreshConditionValues();
     void updateConditionFields();
@@ -52,8 +58,14 @@ private:
     QComboBox *m_conditionValue = nullptr;
     QComboBox *m_trueValue = nullptr;
     QComboBox *m_falseValue = nullptr;
-    QTableWidget *m_steps = nullptr;
+    struct Step
+    {
+        QString op;
+        QString value;
+    };
+    std::vector<Step> m_steps;
+    QWidget *m_stepCards = nullptr;
+    QVBoxLayout *m_stepLayout = nullptr;
     QToolButton *m_addStep = nullptr;
-    QToolButton *m_removeStep = nullptr;
     bool m_loading = false;
 };

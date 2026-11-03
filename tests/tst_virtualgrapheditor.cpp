@@ -1,5 +1,6 @@
 #include <QCheckBox>
 #include <QTest>
+#include <QToolButton>
 #include <QComboBox>
 #include <QSignalSpy>
 
@@ -63,6 +64,19 @@ void TestVirtualGraphEditor::codeRoundTrip()
     VirtualChannelGraphEditor third(&store);
     QVERIFY(third.applyCode(conditional));
     QCOMPARE(third.code(), conditional);
+
+    // 步骤卡片也能往返
+    for (QToolButton *button : editor.findChildren<QToolButton *>()) {
+        if (button->text().contains(QStringLiteral("添加处理步骤"))) {
+            button->click();
+            break;
+        }
+    }
+    const QString withStep = editor.code();
+    QVERIFY(withStep.contains(QStringLiteral("value = value +")));
+    VirtualChannelGraphEditor fourth(&store);
+    QVERIFY(fourth.applyCode(withStep));
+    QCOMPARE(fourth.code(), withStep);
 }
 
 void TestVirtualGraphEditor::missingInputIsPreserved()
