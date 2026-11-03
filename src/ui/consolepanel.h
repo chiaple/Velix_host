@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QWidget>
 
+class QAction;
 class QComboBox;
 class QHBoxLayout;
 class QVBoxLayout;
@@ -150,7 +151,7 @@ private:
     // 终端模式
     TerminalScreen *m_terminal;        // 侧边栏这个自己的；镜子显示的是侧边栏那个的
     TerminalView *m_terminalView;
-    QPushButton *m_terminalButton;     // 「终端」开关
+    QAction *m_terminalAction = nullptr;  // ⚙ 菜单里的「终端模式」(可以打勾)
     QPushButton *m_hexButton;          // 「HEX」开关
     bool m_hexMode = false;
     // 显示限速：这一秒显示了几行、有几行没显示

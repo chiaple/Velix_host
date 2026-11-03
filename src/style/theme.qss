@@ -664,6 +664,12 @@ QToolButton#settingsButton {
     min-height: 20px;
 }
 
+/* ⚙ 点开是菜单，不画小箭头 */
+QToolButton#settingsButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+
 QToolButton#settingsButton:hover {
     background: @buttonHoverBg;
     border-color: @buttonHoverBorder;

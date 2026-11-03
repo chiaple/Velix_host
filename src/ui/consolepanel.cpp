@@ -67,16 +67,6 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_terminalView->hide();
     // 跟正常终端一样：敲的字发给设备，屏幕上显示的全是设备发回来的(设备的回显)
     connect(m_terminal, &TerminalScreen::output, this, &ConsolePanel::terminalInput);
-    m_terminalButton = new QPushButton(tr("终端"), this);
-    m_terminalButton->setCheckable(true);
-    m_terminalButton->setToolTip(tr("终端模式：每按一个键就发给设备，能用设备的命令行(Tab 补全、方向键、Ctrl+C、颜色)。\n"
-                                    "回车、退格发什么在 ⚙ 里设"));
-    connect(m_terminalButton, &QPushButton::toggled, this, [this](bool on) {
-        if (m_source)
-            m_source->setTerminalMode(on);  // 镜子：切本体，它再通知所有镜子
-        else
-            setTerminalMode(on);
-    });
 
     // 「HEX」：收到的字节按十六进制显示(调二进制协议、看 JustFloat 帧的原始字节用)
     m_hexButton = new QPushButton(QStringLiteral("HEX"), this);
@@ -177,19 +167,39 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     settingsButton->setObjectName(QStringLiteral("settingsButton"));  // 样式表里画成跟旁边按钮一样大
     m_settingsButton = settingsButton;
     settingsButton->setText(QStringLiteral("⚙"));
-    settingsButton->setToolTip(tr("命令行设置：设备停多久算打完、没换行的文字多久先显示"));
-    // 镜子(工作台上的命令行控件)上点 ⚙：打开本体的设置，改的是同一份
-    connect(settingsButton, &QToolButton::clicked, this, [this] { (m_source ? m_source : this)->openSettings(this); });
+    settingsButton->setToolTip(tr("终端模式、命令行设置"));
+    // ⚙ 点开是个小菜单：「终端模式」(打勾 = 开着；用得不多，不在底下常驻一个按钮)、「命令行设置…」。
+    // InstantPopup：点一下直接弹出菜单(默认要按住一会儿才弹)
+    auto *settingsMenu = new QMenu(settingsButton);
+    m_terminalAction = settingsMenu->addAction(tr("终端模式"));
+    m_terminalAction->setCheckable(true);
+    m_terminalAction->setToolTip(tr("每按一个键就发给设备，能用设备的命令行(Tab 补全、方向键、Ctrl+C、颜色)。"
+                                    "回车、退格发什么在「命令行设置…」里设"));
+    connect(m_terminalAction, &QAction::toggled, this, [this](bool on) {
+        if (m_source)
+            m_source->setTerminalMode(on);  // 镜子：切本体，它再通知所有镜子
+        else
+            setTerminalMode(on);
+    });
+    settingsMenu->addSeparator();
+    // 镜子(工作台上的命令行控件)上点：打开本体的设置，改的是同一份
+    settingsMenu->addAction(tr("命令行设置…"), this, [this] { (m_source ? m_source : this)->openSettings(this); });
+    settingsMenu->setToolTipsVisible(true);
+    settingsButton->setMenu(settingsMenu);
+    settingsButton->setPopupMode(QToolButton::InstantPopup);
 
     m_commandButton = commandButton;
     m_fileButton = fileButton;
-    m_rowWidgets = {m_lineEnding, settingsButton, m_terminalButton, m_hexButton, commandButton, fileButton, clearButton,
-                    sendButton};
+    m_rowWidgets = {settingsButton, m_hexButton, commandButton, fileButton, clearButton, sendButton};
+
+    // 输入框一行：输入框占满，行尾下拉框在它右边
+    auto *inputRow = new QHBoxLayout;
+    inputRow->setSpacing(6);
+    inputRow->addWidget(m_input, 1);
+    inputRow->addWidget(m_lineEnding);
 
     m_buttonRow = new QHBoxLayout;
-    m_buttonRow->addWidget(m_lineEnding);
     m_buttonRow->addWidget(settingsButton);
-    m_buttonRow->addWidget(m_terminalButton);
     m_buttonRow->addWidget(m_hexButton);
     m_buttonRow->addStretch();
     m_buttonRow->addWidget(commandButton);
@@ -205,7 +215,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     layout->setSpacing(8);
     layout->addWidget(m_log, 1);
     layout->addWidget(m_terminalView, 1);  // 跟收发记录同一个位置，两个只显示一个
-    layout->addWidget(m_input);
+    layout->addLayout(inputRow);
     layout->addLayout(m_buttonRow);
     layout->addLayout(m_extraRow);
 }
@@ -220,8 +230,8 @@ void ConsolePanel::resizeEvent(QResizeEvent *event)
 // 比现在的宽度大就分两行。侧边栏可以拉得很窄，工作台上的命令行控件也可能很窄，这样哪种都放得下
 void ConsolePanel::arrangeButtons()
 {
-    // 窄的时候挪到第二行的：终端、HEX、指令、文件(第一行留行尾、⚙、清空、发送)
-    const QList<QWidget *> movable = {m_terminalButton, m_hexButton, m_commandButton, m_fileButton};
+    // 窄的时候挪到第二行的：HEX、指令、文件(第一行留 ⚙、清空、发送)
+    const QList<QWidget *> movable = {m_hexButton, m_commandButton, m_fileButton};
     int oneRow = 0;
     int shown = 0;
     for (QWidget *widget : std::as_const(m_rowWidgets)) {
@@ -243,13 +253,12 @@ void ConsolePanel::arrangeButtons()
     }
     if (twoRows) {
         for (int i = 0; i < movable.size(); ++i)
-            m_extraRow->insertWidget(i, movable[i]);  // 第二行靠左：终端、HEX、指令、文件
+            m_extraRow->insertWidget(i, movable[i]);  // 第二行靠左：HEX、指令、文件
     } else {
-        // 放回第一行：行尾、⚙、终端、HEX、弹簧、指令、文件、清空、发送
-        m_buttonRow->insertWidget(2, m_terminalButton);
-        m_buttonRow->insertWidget(3, m_hexButton);
-        m_buttonRow->insertWidget(5, m_commandButton);
-        m_buttonRow->insertWidget(6, m_fileButton);
+        // 放回第一行：⚙、HEX、弹簧、指令、文件、清空、发送
+        m_buttonRow->insertWidget(1, m_hexButton);
+        m_buttonRow->insertWidget(3, m_commandButton);
+        m_buttonRow->insertWidget(4, m_fileButton);
     }
 }
 
@@ -570,8 +579,8 @@ void ConsolePanel::setTerminalMode(bool on)
         return;
     m_terminalMode = on;
     {
-        const QSignalBlocker blocker(m_terminalButton);  // 按程序设置按钮状态，不要再触发 toggled
-        m_terminalButton->setChecked(on);
+        const QSignalBlocker blocker(m_terminalAction);  // 按程序设置勾选状态，不要再触发 toggled
+        m_terminalAction->setChecked(on);
     }
     // 终端模式：收发记录、输入框、行尾、发送都藏起来(打字直接在终端里)；指令、文件照样能用
     m_log->setVisible(!on);
