@@ -19,6 +19,7 @@
 #include "data/ringbuffer.h"
 #include "data/timewindow.h"
 #include "data/functiondefinition.h"
+#include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 
 #include <QJsonArray>
@@ -77,6 +78,7 @@ private slots:
     void storeKeepsUserUnits();
     void virtualChannelComputes();
     void functionDefinitionRoundTrip();
+    void functionManagerWritesMultipleOutputs();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
     void virtualChannelsUseElapsedTime();
@@ -933,6 +935,32 @@ void TestStreamDecoder::functionDefinitionRoundTrip()
     QCOMPARE(legacy.outputs.size(), 1);
     QCOMPARE(legacy.outputs.first().key, QStringLiteral("value"));
     QCOMPARE(legacy.outputs.first().name, QStringLiteral("电压"));
+}
+
+void TestStreamDecoder::functionManagerWritesMultipleOutputs()
+{
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")},
+                     {QStringLiteral("Ib"), QStringLiteral("A")}});
+    FunctionManager manager(&store);
+    FunctionDefinition def;
+    def.id = QStringLiteral("clarke");
+    def.name = QStringLiteral("Clarke");
+    def.code = QStringLiteral(
+        "function tick(ctx) { const a = ctx.value(\"Ia\"); const b = ctx.value(\"Ib\");"
+        " ctx.state.n = (ctx.state.n || 0) + 1;"
+        " return {Ialpha: a, Ibeta: (a + 2 * b) / Math.sqrt(3)}; }");
+    def.outputs = {{QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A"), QColor("#3b82f6")},
+                   {QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"), QColor("#22c55e")}};
+    QString error;
+    QVERIFY2(manager.addFunction(def, &error), qPrintable(error));
+    QCOMPARE(store.count(), 4);
+
+    const QList<QList<float>> frames{{3.0f, 4.0f}};
+    store.appendFrames(frames);
+    manager.processFramesAt(frames, 0.0);
+    QCOMPARE(store.channel(2).samples.last(), 3.0f);
+    QVERIFY(std::abs(store.channel(3).samples.last() - float((3.0 + 8.0) / std::sqrt(3.0))) < 1e-5f);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()
