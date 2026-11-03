@@ -149,7 +149,6 @@ private:
     QWidget *m_settingsButton = nullptr;
     QPushButton *m_commandButton = nullptr;
     QPushButton *m_fileButton = nullptr;
-    QPushButton *m_clearButton = nullptr;
     QHBoxLayout *m_buttonRow = nullptr;  // 行尾、⚙、(指令、文件)、清空、发送
     QHBoxLayout *m_extraRow = nullptr;   // 窄的时候「指令」「文件」挪到这一行
     QList<QWidget *> m_rowWidgets;       // 排成一行时的所有按钮，算一行要多宽用

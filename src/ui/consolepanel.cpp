@@ -109,7 +109,6 @@ ConsolePanel::ConsolePanel(QWidget *parent)
         else
             clearLog();
     });
-    m_clearButton = clearButton;
 
     // 「文件」：点开是文件区里的文件，选一个就按它设好的方式(YMODEM、XMODEM……)发出去
     auto *fileButton = new QPushButton(tr("文件"), this);
@@ -424,7 +423,7 @@ void ConsolePanel::showHistoryMenu()
     menu.exec(m_input->mapToGlobal(QPoint(m_input->width(), m_input->height())) - QPoint(menu.sizeHint().width(), 0));
 }
 
-// 终端里右键：底下的按钮藏起来了，它们的功能都在这个菜单里
+// 终端里右键：只有一项「切换回命令行」(终端模式下底下的按钮都藏起来了，靠它切回去)
 void ConsolePanel::showTerminalMenu(const QPoint &globalPos)
 {
     QMenu menu(this);
@@ -434,17 +433,6 @@ void ConsolePanel::showTerminalMenu(const QPoint &globalPos)
         else
             setTerminalMode(false);
     });
-    menu.addSeparator();
-    // 「指令」「文件」两个按钮的菜单直接挂成子菜单：它们弹出前(aboutToShow)会按现在的内容重新填
-    QMenu *commands = m_commandButton->menu();
-    commands->setTitle(tr("发送指令"));
-    menu.addMenu(commands);
-    QMenu *files = m_fileButton->menu();
-    files->setTitle(tr("发送文件"));
-    menu.addMenu(files);
-    menu.addSeparator();
-    menu.addAction(tr("清屏"), m_clearButton, &QPushButton::click);
-    menu.addAction(tr("命令行设置…"), this, [this] { (m_source ? m_source : this)->openSettings(this); });
     menu.exec(globalPos);
 }
 
