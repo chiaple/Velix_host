@@ -142,10 +142,14 @@ bool parseHexBytes(const QString &text, QByteArray *out, QString *error)
 
 } // namespace
 
-CustomProtocolDialog::CustomProtocolDialog(const QJsonArray &protocols, QWidget *parent)
+CustomProtocolDialog::CustomProtocolDialog(const QJsonArray &protocols, QWidget *parent, bool embedded)
     : QDialog(parent)
+    , m_embedded(embedded)
 {
-    setWindowTitle(tr("自定义协议"));
+    if (embedded)
+        setWindowFlags(Qt::Widget);
+    else
+        setWindowTitle(tr("自定义协议"));
     buildUi();
     loadDefinitions(protocols);
     if (m_definitions.isEmpty())
@@ -341,16 +345,20 @@ void CustomProtocolDialog::buildUi()
     m_error->setWordWrap(true);
     m_error->hide();
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
-    m_saveButton = buttons->button(QDialogButtonBox::Save);
-    m_saveButton->setText(tr("保存"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    QDialogButtonBox *buttons = nullptr;
+    if (!m_embedded) {
+        buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, this);
+        m_saveButton = buttons->button(QDialogButtonBox::Save);
+        m_saveButton->setText(tr("保存"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    }
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(hint);
     layout->addLayout(top, 1);
     layout->addWidget(m_error);
-    layout->addWidget(buttons);
+    if (buttons)
+        layout->addWidget(buttons);
 
     connect(add, &QPushButton::clicked, this, &CustomProtocolDialog::addProtocol);
     connect(duplicate, &QPushButton::clicked, this, &CustomProtocolDialog::duplicateProtocol);
@@ -790,20 +798,24 @@ void CustomProtocolDialog::parseTest()
     m_error->hide();
 }
 
+bool CustomProtocolDialog::commit(QString *error)
+{
+    if (!commitCurrent(error))
+        return false;
+    CustomProtocolStore store;
+    if (!store.setDefinitions(m_definitions, error))
+        return false;
+    m_definitions = store.definitions();
+    return true;
+}
+
 void CustomProtocolDialog::save()
 {
     QString error;
-    if (!commitCurrent(&error)) {
+    if (!commit(&error)) {
         showError(error);
         return;
     }
-
-    CustomProtocolStore store;
-    if (!store.setDefinitions(m_definitions, &error)) {
-        showError(error);
-        return;
-    }
-    m_definitions = store.definitions();
     accept();
 }
 

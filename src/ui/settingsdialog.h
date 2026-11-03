@@ -1,18 +1,20 @@
 #pragma once
 
 #include <QDialog>
+#include <QJsonArray>
 
 #include <functional>
 
 class QListWidget;
 class QStackedWidget;
 class AppearanceDialog;
+class ShortcutDialog;
+class CustomProtocolDialog;
 
 struct SettingsActions
 {
-    std::function<void()> appearance;
-    std::function<void()> shortcuts;
-    std::function<void()> protocols;
+    std::function<QJsonArray()> loadProtocols;
+    std::function<bool(const QJsonArray &, QString *)> saveProtocols;
     std::function<void()> checkUpdates;
     std::function<void()> exportConfig;
     std::function<void()> importConfig;
@@ -39,4 +41,7 @@ private:
     QListWidget *m_categories = nullptr;
     QStackedWidget *m_pages = nullptr;
     AppearanceDialog *m_appearance = nullptr;
+    ShortcutDialog *m_shortcuts = nullptr;
+    CustomProtocolDialog *m_protocols = nullptr;
+    SettingsActions m_actions;
 };

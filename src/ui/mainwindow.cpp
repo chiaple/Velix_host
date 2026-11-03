@@ -647,15 +647,15 @@ void MainWindow::setupToolBar()
     auto *configMenu = new QMenu(config);
     configMenu->addAction(tr("设置…"), this, [this] {
         SettingsActions actions;
-        actions.appearance = [this] {
-            AppearanceDialog dialog(this);
-            dialog.exec();
+        actions.loadProtocols = [this] { return m_customProtocols->toJson(); };
+        actions.saveProtocols = [this](const QJsonArray &array, QString *error) {
+            if (!m_customProtocols->fromJson(array, error))
+                return false;
+            m_customProtocols->save();
+            refreshProtocolBox();
+            m_console->appendInfo(tr("自定义协议已更新"));
+            return true;
         };
-        actions.shortcuts = [this] {
-            ShortcutDialog dialog(this);
-            dialog.exec();
-        };
-        actions.protocols = [this] { editCustomProtocols(); };
         actions.checkUpdates = [this] { checkForUpdates(false); };
         actions.exportConfig = [this] { exportConfig(); };
         actions.importConfig = [this] { importConfig(); };

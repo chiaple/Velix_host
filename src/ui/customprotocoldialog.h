@@ -25,9 +25,11 @@ class CustomProtocolDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit CustomProtocolDialog(const QJsonArray &protocols, QWidget *parent = nullptr);
+    explicit CustomProtocolDialog(const QJsonArray &protocols, QWidget *parent = nullptr,
+                                  bool embedded = false);
 
     QJsonArray protocols() const;
+    bool commit(QString *error);
 
 private:
     void buildUi();
@@ -56,7 +58,8 @@ private:
 
     QList<CustomProtocolDefinition> m_definitions;
     int m_current = -1;
-    bool m_loading = false;  // 正在把定义填进表单，别让控件的信号反过来改数据
+    bool m_loading = false;
+    bool m_embedded = false;  // 正在把定义填进表单，别让控件的信号反过来改数据
 
     QListWidget *m_list = nullptr;
     QWidget *m_formPage = nullptr;

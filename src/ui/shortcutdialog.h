@@ -10,11 +10,11 @@ class ShortcutDialog : public QDialog
     Q_OBJECT
 
 public:
-    explicit ShortcutDialog(QWidget *parent = nullptr);
+    explicit ShortcutDialog(QWidget *parent = nullptr, bool embedded = false);
+    void save();
 
 private:
     void load();
-    void save();
     void addRow(const QString &name = {}, const QKeySequence &key = {});
     void removeSelected();
 

@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMessageBox>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
@@ -15,6 +16,8 @@
 
 #include "comm/updatechecker.h"
 #include "ui/appearancedialog.h"
+#include "ui/customprotocoldialog.h"
+#include "ui/shortcutdialog.h"
 
 namespace {
 QWidget *page(const QString &title, const QString &description, QWidget *parent)
@@ -34,6 +37,7 @@ QWidget *page(const QString &title, const QString &description, QWidget *parent)
 
 SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     : QDialog(parent)
+    , m_actions(actions)
 {
     setWindowTitle(tr("设置"));
     resize(980, 780);
@@ -44,10 +48,9 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     const QList<QPair<QString, QWidget *>> pages = {
         {tr("常规"), page(tr("常规"), tr("这里以后放启动行为、语言等常规选项。"), m_pages)},
         {tr("外观"), m_appearance = new AppearanceDialog(m_pages, true)},
-        {tr("快捷键"), makeIntroPage(tr("快捷键"), tr("维护动作和按键；绑定功能还在接入。"),
-                                     tr("打开快捷键设置…"), actions.shortcuts)},
-        {tr("协议"), makeIntroPage(tr("协议"), tr("自定义协议的帧头、字段、校验和解析测试。"),
-                                   tr("打开自定义协议…"), actions.protocols)},
+        {tr("快捷键"), m_shortcuts = new ShortcutDialog(m_pages, true)},
+        {tr("协议"), m_protocols = new CustomProtocolDialog(
+             actions.loadProtocols ? actions.loadProtocols() : QJsonArray(), m_pages, true)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
@@ -61,20 +64,35 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
                                              | QDialogButtonBox::Apply, this);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+    auto applyAll = [this] {
         if (m_appearance)
             m_appearance->save();
-        accept();
+        if (m_shortcuts)
+            m_shortcuts->save();
+        if (m_protocols) {
+            QString error;
+            if (!m_protocols->commit(&error)) {
+                QMessageBox::warning(this, tr("自定义协议"), error);
+                return false;
+            }
+            if (m_actions.saveProtocols
+                && !m_actions.saveProtocols(m_protocols->protocols(), &error)) {
+                QMessageBox::warning(this, tr("自定义协议"), error);
+                return false;
+            }
+        }
+        return true;
+    };
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, applyAll] {
+        if (applyAll())
+            accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, [this] {
         if (m_appearance)
             m_appearance->restore();
         reject();
     });
-    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, [this] {
-        if (m_appearance)
-            m_appearance->save();
-    });
+    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, applyAll);
 
     auto *content = new QHBoxLayout;
     content->addWidget(m_categories);

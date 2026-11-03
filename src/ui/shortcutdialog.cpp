@@ -16,10 +16,13 @@ namespace {
 constexpr char kSettingsKey[] = "shortcuts";
 }
 
-ShortcutDialog::ShortcutDialog(QWidget *parent)
+ShortcutDialog::ShortcutDialog(QWidget *parent, bool embedded)
     : QDialog(parent)
 {
-    setWindowTitle(tr("快捷键"));
+    if (embedded)
+        setWindowFlags(Qt::Widget);
+    else
+        setWindowTitle(tr("快捷键"));
     resize(680, 520);
 
     m_table = new QTableWidget(0, 2, this);
@@ -35,12 +38,15 @@ ShortcutDialog::ShortcutDialog(QWidget *parent)
     connect(add, &QPushButton::clicked, this, [this] { addRow(QStringLiteral("新快捷方式")); });
     connect(remove, &QPushButton::clicked, this, &ShortcutDialog::removeSelected);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] {
-        save();
-        accept();
-    });
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    QDialogButtonBox *buttons = nullptr;
+    if (!embedded) {
+        buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+        connect(buttons, &QDialogButtonBox::accepted, this, [this] {
+            save();
+            accept();
+        });
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    }
 
     auto *note = new QLabel(tr("快捷键暂时只保存，不会触发操作；绑定功能下一步接入。"), this);
     note->setProperty("role", "hint");
@@ -55,7 +61,8 @@ ShortcutDialog::ShortcutDialog(QWidget *parent)
     layout->addWidget(m_table, 1);
     layout->addLayout(row);
     layout->addWidget(note);
-    layout->addWidget(buttons);
+    if (buttons)
+        layout->addWidget(buttons);
 
     load();
 }
