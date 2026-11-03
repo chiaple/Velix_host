@@ -4,6 +4,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPropertyAnimation>
+#include <QUndoStack>
+#include <QUndoCommand>
+#include <functional>
 
 #include <cmath>
 
@@ -11,6 +14,22 @@
 #include "ui/tile.h"
 
 namespace {
+
+// 命令模式：每次编辑记住正向操作和反向操作，撤销时只恢复涉及的控件。
+class LayoutCommand : public QUndoCommand
+{
+public:
+    LayoutCommand(const QString &text, std::function<void()> forward, std::function<void()> backward,
+                  std::function<void()> cleanup = {}, bool alreadyApplied = false)
+        : QUndoCommand(text), m_forward(std::move(forward)), m_backward(std::move(backward)),
+          m_cleanup(std::move(cleanup)), m_skipFirst(alreadyApplied) {}
+    ~LayoutCommand() override { if (m_cleanup) m_cleanup(); }
+    void redo() override { if (m_skipFirst) m_skipFirst = false; else m_forward(); }
+    void undo() override { m_backward(); }
+private:
+    std::function<void()> m_forward, m_backward, m_cleanup;
+    bool m_skipFirst;
+};
 
 constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
 constexpr int kSettleMs = 200;      // 松手后滑到位的时间
@@ -23,7 +42,9 @@ QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
 
 TileCanvas::TileCanvas(QWidget *parent)
     : QWidget(parent)
+    , m_undoStack(new QUndoStack(this))
 {
+    m_undoStack->setUndoLimit(100);
     setMinimumWidth(300);
 }
 
@@ -57,7 +78,7 @@ QList<QRect> TileCanvas::occupiedExcept(const Tile *tile) const
     return occupied;
 }
 
-void TileCanvas::addTile(Tile *tile, QRect cells)
+void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
 {
     if (cells.isEmpty())
         cells = QRect(QPoint(0, 0), tile->defaultGridSize());
@@ -67,6 +88,17 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
         cells.moveTopLeft(GridPlacement::findFreeSpot(cells.size(), occupied, kColumns));
 
     tile->setParent(this);
+    if (record) {
+        const QPointer<Tile> guarded(tile);
+        m_undoStack->push(new LayoutCommand(tr("添加控件"), [this, guarded, cells] {
+            if (guarded) addTile(guarded, cells);
+        }, [this, guarded] {
+            if (guarded) { removeTile(guarded); guarded->hide(); }
+        }, [lifetime = retainTile(tile)] {
+            Q_UNUSED(lifetime);
+        }));
+        return;
+    }
     tile->setLayoutLocked(m_layoutLocked);
     tile->setGridRect(cells);
     tile->installEventFilter(this);                 // 标题栏拖动
@@ -92,9 +124,55 @@ void TileCanvas::addTile(Tile *tile, QRect cells)
 
 void TileCanvas::removeTile(Tile *tile)
 {
+    tile->removeEventFilter(this);
+    tile->resizeGrip()->removeEventFilter(this);
+    disconnect(tile, nullptr, this, nullptr);
     if (QPropertyAnimation *animation = m_settling.take(tile))
         animation->stop();  // DeleteWhenStopped：停下就删
     m_tiles.removeOne(tile);
+    layoutTiles();
+    update();
+}
+
+void TileCanvas::closeTile(Tile *tile)
+{
+    if (m_layoutLocked || !m_tiles.contains(tile))
+        return;
+    const QPointer<Tile> guarded(tile);
+    const QRect cells = tile->gridRect();
+    m_undoStack->push(new LayoutCommand(tr("关闭控件"), [this, guarded] {
+        if (guarded) { removeTile(guarded); guarded->hide(); }
+    }, [this, guarded, cells] {
+        if (guarded) addTile(guarded, cells);
+    }, [lifetime = retainTile(tile)] {
+        Q_UNUSED(lifetime);
+    }));
+}
+
+std::shared_ptr<Tile> TileCanvas::retainTile(Tile *tile)
+{
+    // 多个历史命令可能指向同一控件；最后一条引用释放时才回收关闭的控件。
+    // QPointer 防止页面已销毁时再次删除，deleteLater 避免在鼠标回调里释放。
+    for (auto it = m_historyTiles.begin(); it != m_historyTiles.end();) {
+        if (it.value().expired()) it = m_historyTiles.erase(it); else ++it;
+    }
+    auto lifetime = m_historyTiles.value(tile).lock();
+    if (!lifetime) {
+        lifetime = std::shared_ptr<Tile>(tile, [guarded = QPointer<Tile>(tile)](Tile *) {
+            if (guarded && guarded->isHidden()) guarded->deleteLater();
+        });
+        m_historyTiles.insert(tile, lifetime);
+    }
+    return lifetime;
+}
+
+void TileCanvas::restoreGeometry(Tile *tile, const QRect &cells)
+{
+    if (!tile || !m_tiles.contains(tile))
+        return;
+    if (QPropertyAnimation *animation = m_settling.take(tile))
+        animation->stop();
+    tile->setGridRect(cells);
     layoutTiles();
     update();
 }
@@ -351,6 +429,8 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
 void TileCanvas::endDrag()
 {
     Tile *tile = m_dragTile;
+    const QRect before = tile->gridRect();
+    const QString operation = m_dragMode == DragMode::Move ? tr("移动控件") : tr("缩放控件");
     // 落点总是空位，直接放下。唯一的例外：控件的最小尺寸比现在大又没地方长(见 growToMinimum)，那就不改
     if (GridPlacement::isFree(m_preview, occupiedExcept(tile), kColumns))
         tile->setGridRect(m_preview);
@@ -362,6 +442,14 @@ void TileCanvas::endDrag()
     settle(tile);   // 从松手的位置滑过去，不是一下跳过去
     layoutTiles();
     update();
+    const QRect after = tile->gridRect();
+    if (before != after) {
+        const QPointer<Tile> guarded(tile);
+        m_undoStack->push(new LayoutCommand(operation,
+            [this, guarded, after] { restoreGeometry(guarded, after); },
+            [this, guarded, before] { restoreGeometry(guarded, before); },
+            [lifetime = retainTile(tile)] { Q_UNUSED(lifetime); }, true));
+    }
 }
 
 void TileCanvas::settle(Tile *tile)

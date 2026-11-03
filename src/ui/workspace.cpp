@@ -1,4 +1,8 @@
 #include "ui/workspace.h"
+#include <QUndoGroup>
+#include <QUndoStack>
+#include <QTimer>
+#include <QCursor>
 
 #include <QAction>
 #include <QComboBox>
@@ -96,7 +100,37 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     , m_stack(new QStackedWidget(this))
     , m_windowBox(new QComboBox(this))
 {
-    // 「工作台 ▾」：标题和菜单合成一个按钮，点开是添加控件、新建页面、锁定布局
+    m_undoGroup = new QUndoGroup(this);
+    auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
+    auto *redo = m_undoGroup->createRedoAction(this, tr("重做"));
+    undo->setShortcut(QKeySequence::Undo);
+    redo->setShortcut(QKeySequence::Redo);
+    for (auto *action : {undo, redo}) {
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        addAction(action);
+    }
+    auto *history = new QToolButton(this);
+    history->setObjectName(QStringLiteral("layoutHistory"));
+    history->setText(tr("撤销"));
+    history->setPopupMode(QToolButton::MenuButtonPopup);
+    history->setToolTip(tr("撤销当前页面的布局编辑；下拉菜单可重做"));
+    connect(history, &QToolButton::clicked, m_undoGroup, &QUndoGroup::undo);
+    auto *historyMenu = new QMenu(history);
+    historyMenu->addAction(undo);
+    historyMenu->addAction(redo);
+    history->setMenu(historyMenu);
+    m_closeNotice = new QToolButton(this);
+    m_closeNotice->setText(tr("已关闭控件 · 撤销"));
+    m_closeNotice->hide();
+    m_noticeTimer = new QTimer(this);
+    m_noticeTimer->setSingleShot(true);
+    connect(m_noticeTimer, &QTimer::timeout, m_closeNotice, &QWidget::hide);
+    connect(m_closeNotice, &QToolButton::clicked, this, [this] {
+        if (!m_layoutLocked) m_undoGroup->undo();
+        m_closeNotice->hide();
+    });
+    connect(m_undoGroup, &QUndoGroup::indexChanged, m_closeNotice, &QWidget::hide);
+    // 保留统一的工作台菜单，撤销入口与之并列。
     auto *addMenu = new QMenu(this);
     for (const TileKind &kind : kTileKinds) {
         const QString type = QString::fromLatin1(kind.type);
@@ -180,6 +214,10 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     m_tabBar->setElideMode(Qt::ElideRight);
     connect(m_tabBar, &QTabBar::currentChanged, m_stack, &QStackedWidget::setCurrentIndex);
     connect(m_tabBar, &QTabBar::currentChanged, this, &Workspace::pageChanged);  // 主窗口看命令行是不是看得见了
+    connect(m_tabBar, &QTabBar::currentChanged, this, [this] {
+        m_closeNotice->hide();
+        m_undoGroup->setActiveStack(!m_layoutLocked && currentCanvas() ? currentCanvas()->undoStack() : nullptr);
+    });
     connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
         // 拖动标签换了顺序：页面内容也跟着挪，保持一一对应
         QWidget *page = m_stack->widget(from);
@@ -200,6 +238,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     auto *header = m_header = new QHBoxLayout;
     header->addWidget(collapse);
     header->addWidget(addButton);
+    header->addWidget(history);
     header->addSpacing(8);
     header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
     header->addWidget(addPageButton);  // ＋ 紧跟在最后一个标签后面
@@ -214,6 +253,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     bodyLayout->setSpacing(6);
     bodyLayout->addLayout(header);
     bodyLayout->addWidget(m_stack, 1);
+    bodyLayout->addWidget(m_closeNotice, 0, Qt::AlignLeft);
     // 底部时间轴，所有页面共用。「Δt」和对不上时的橙色「实测」放在它的时间段文字旁边(都跟时间有关)，
     // 暂停 / 继续也在它右边；标题栏只留「显示」
     auto *timeline = new TimelineBar(store, m_window, this);
@@ -256,6 +296,8 @@ void Workspace::setCollapsed(bool collapsed)
 void Workspace::setLayoutLocked(bool locked)
 {
     m_layoutLocked = locked;
+    m_closeNotice->hide();
+    m_undoGroup->setActiveStack(!locked && currentCanvas() ? currentCanvas()->undoStack() : nullptr);
     const QSignalBlocker blocker(m_lockAction);  // 只改勾选状态，不要再触发 toggled 绕回来
     m_lockAction->setChecked(locked);
     for (QWidget *button : std::as_const(m_addButtons))
@@ -280,6 +322,39 @@ void Workspace::addHeaderWidget(QWidget *widget)
     m_header->addWidget(widget);
 }
 
+void Workspace::bindChannels(const QList<int> &channels)
+{
+    auto *canvas = currentCanvas();
+    if (!canvas)
+        return;
+    QList<QPointer<WaveformTile>> plots;
+    for (Tile *tile : canvas->tiles()) {
+        if (auto *plot = qobject_cast<WaveformTile *>(tile))
+            plots.append(plot);
+    }
+    if (plots.isEmpty()) {
+        QMessageBox::information(this, tr("添加到波形"), tr("请先在当前页面添加一个波形控件。"));
+        return;
+    }
+    QPointer<WaveformTile> target = plots.first();
+    if (plots.size() > 1) {
+        QMenu menu(this);
+        menu.addSection(tr("选择当前页面的目标波形"));
+        for (int i = 0; i < plots.size(); ++i)
+            menu.addAction(tr("%1 · %2").arg(i + 1).arg(plots[i]->title()))->setData(i);
+        QAction *chosen = menu.exec(QCursor::pos());
+        if (!chosen)
+            return;
+        target = plots.value(chosen->data().toInt());
+    }
+    if (!target)
+        return;
+    for (int channel : channels) {
+        if (channel >= 0 && channel < m_store->count())
+            target->view()->setChannelShown(channel, true);
+    }
+}
+
 bool Workspace::isCollapsed() const
 {
     return m_strip->isVisibleTo(this);
@@ -293,6 +368,7 @@ void Workspace::addPage(const QString &name)
     if (m_layoutLocked)
         return;
     auto *canvas = new TileCanvas;
+    m_undoGroup->addStack(canvas->undoStack());
     canvas->setContextMenuPolicy(Qt::CustomContextMenu);  // 右键时发信号，菜单由这里做
     connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
         showContextMenu(canvas, pos);
@@ -454,7 +530,7 @@ Tile *Workspace::addTile(const QString &type, QRect cells)
     if (!tile)
         return nullptr;
 
-    canvas->addTile(tile, cells);
+    canvas->addTile(tile, cells, true);
     return tile;
 }
 
@@ -469,20 +545,18 @@ void Workspace::fillPage(TileCanvas *canvas, const QString &type)
     // 画布在滚动区里，滚动区的可见部分(viewport)多高，就放多少行
     const int visible = canvas->parentWidget() ? canvas->parentWidget()->height() : 0;
     const int rows = qMax(tile->defaultGridSize().height(), visible / TileCanvas::kRowHeight);
-    canvas->addTile(tile, QRect(0, 0, TileCanvas::kColumns, rows));
+    canvas->addTile(tile, QRect(0, 0, TileCanvas::kColumns, rows), true);
 }
 
 void Workspace::removeTile(Tile *tile)
 {
     if (m_layoutLocked)
         return;
-    if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget()))
-        canvas->removeTile(tile);
-
-    // 这个函数是从控件自己的关闭按钮信号里调过来的，不能当场 delete 它
-    // (按钮的处理函数还没返回)。deleteLater 等这一轮事件处理完再删，是 Qt 里删对象的安全做法
-    tile->hide();
-    tile->deleteLater();
+    if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget())) {
+        canvas->closeTile(tile);
+        m_closeNotice->show();
+        m_noticeTimer->start(5000);
+    }
 }
 
 // 右键空白处：弹出控件列表，选中的控件放在点的那一格
@@ -499,7 +573,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         const QString type = QString::fromLatin1(kind.type);
         menu.addAction(tr(kind.label), this, [this, canvas, type, pos] {
             Tile *tile = createTile(type);
-            canvas->addTile(tile, QRect(canvas->cellAt(pos), tile->defaultGridSize()));
+            canvas->addTile(tile, QRect(canvas->cellAt(pos), tile->defaultGridSize()), true);
         });
     }
     menu.addSeparator();
@@ -826,6 +900,7 @@ void Workspace::resetToDefault()
     // 命令行只在工作台上，默认放一个：在波形下面，跟波形一样宽，高度 50 行(250 像素)
     const int below = waveform ? waveform->gridRect().bottom() + 1 : 0;
     addTile(QStringLiteral("console"), QRect(0, below, TileCanvas::kColumns, 50));
+    if (currentCanvas()) currentCanvas()->undoStack()->clear();
 }
 
 bool Workspace::hasConsoleTile() const

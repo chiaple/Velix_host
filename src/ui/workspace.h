@@ -13,6 +13,9 @@ class QPoint;
 class QStackedWidget;
 class QTabBar;
 class QPushButton;
+class QUndoGroup;
+class QTimer;
+class QToolButton;
 class ChannelStore;
 class VirtualChannelManager;
 class FunctionManager;
@@ -58,6 +61,7 @@ public:
     bool isLayoutLocked() const { return m_layoutLocked; }
     // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
     TimeWindow *timeWindow() const { return m_window; }
+    void bindChannels(const QList<int> &channels);
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }
@@ -115,4 +119,7 @@ private:
     QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
     QAction *m_clearAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
     QList<QWidget *> m_addButtons;
+    QUndoGroup *m_undoGroup = nullptr;
+    QToolButton *m_closeNotice = nullptr;
+    QTimer *m_noticeTimer = nullptr;
 };
