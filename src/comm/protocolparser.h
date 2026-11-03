@@ -56,4 +56,6 @@ public:
 
     // 重新连接时清掉记住的状态(比如 JustFloat 锁定的通道数)
     virtual void reset() {}
+    // 不完整消息最多允许等待多少字节。各解析器按协议声明，避免长帧被通用上限截断。
+    virtual qsizetype maxPendingBytes() const { return 4096; }
 };

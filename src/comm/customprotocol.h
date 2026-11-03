@@ -121,6 +121,7 @@ struct CustomProtocolDefinition
 class CustomProtocolParser : public ProtocolParser
 {
 public:
+    qsizetype maxPendingBytes() const override { return CustomProtocolDefinition::kMaxFrameLength; }
     explicit CustomProtocolParser(CustomProtocolDefinition definition = {});
 
     void setDefinition(const CustomProtocolDefinition &definition) { m_definition = definition; }

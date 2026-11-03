@@ -7,9 +7,6 @@
 
 namespace {
 
-// 有解析器在等数据时，最多攒这么多字节；再多还认不出来，说明开头是垃圾数据
-constexpr qsizetype kMaxPending = 4096;
-
 // 终端里常见的字节：文字(含 UTF-8)、Tab、回车换行、退格、响铃、ESC(颜色、光标控制序列的开头)。
 // 波形帧里几乎总有 0x00 这类不在其中的字节
 bool isTerminalByte(char c)
@@ -158,6 +155,7 @@ void StreamDecoder::process(bool settled)
         Match best;
         bool needMore = false;
         bool textNeedsMore = false;  // 文字行在等换行(这种停了也要接着等，由 flushIdleText 决定什么时候交)
+        qsizetype pendingLimit = 0;
         for (ProtocolParser *parser : parsers) {
             const Match match = parser->probe(rest);
             if (match.status == Match::Strong) {
@@ -170,6 +168,7 @@ void StreamDecoder::process(bool settled)
                 best = match;
             }
             if (match.status == Match::NeedMore) {
+                pendingLimit = qMax(pendingLimit, parser->maxPendingBytes());
                 needMore = true;
                 textNeedsMore = textNeedsMore || parser == &m_textLine;
             }
@@ -219,9 +218,9 @@ void StreamDecoder::process(bool settled)
         // 有解析器在等数据，而且攒的还不算多：先停下，等下一批字节。
         // 数据已经停了(settled)：只有文字行在等换行才接着等；只是 JustFloat 在等帧尾的话，
         // 开头这个字节就不是波形帧的开头(一帧是一口气发完的)，往下走，当成认不出的字节跳过
-        // 自定义协议可能是设备慢慢发的一帧，数据停一下不代表帧结束，接着等（到 kMaxPending 再放弃）
+        // 自定义协议可能是设备慢慢发的一帧，按解析器声明的最大帧长等待。
         const bool customNeedsMore = m_mode == Mode::Custom && m_custom && needMore;
-        if (needMore && rest.size() < kMaxPending && (!settled || textNeedsMore || customNeedsMore))
+        if (needMore && rest.size() < pendingLimit && (!settled || textNeedsMore || customNeedsMore))
             break;
 
         // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。

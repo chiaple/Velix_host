@@ -59,8 +59,36 @@ private slots:
     void jsonRoundTrip();
     void invalidDefinitions();
     void customProtocolThroughDecoder();
+    void largeFramesAcrossFeeds();
     void storeValidation();
 };
+
+void TestProtocol::largeFramesAcrossFeeds()
+{
+    for (const int length : {5000, CustomProtocolDefinition::kMaxFrameLength}) {
+        CustomProtocolDefinition def;
+        def.name = "large";
+        def.header = QByteArray::fromHex("aa55");
+        def.length.frameLength = length;
+        CustomField field;
+        field.name = "value"; field.offset = 2; field.type = CustomFieldType::UInt8;
+        def.fields.append(field);
+        QString error;
+        QVERIFY2(def.validate(&error), qPrintable(error));
+        StreamDecoder decoder;
+        decoder.setCustomParser(std::make_unique<CustomProtocolParser>(def));
+        decoder.setMode(StreamDecoder::Mode::Custom);
+        QSignalSpy received(&decoder, &StreamDecoder::framesDecoded);
+        QByteArray frame(length, '\0');
+        frame[0] = char(0xaa); frame[1] = char(0x55); frame[2] = 42;
+        for (int offset = 0; offset < length; offset += 4096)
+            decoder.feed(QByteArrayView(frame).sliced(offset, qMin(4096, length - offset)));
+        QCOMPARE(received.size(), 1);
+        const auto values = received.first().first().value<QList<QList<float>>>();
+        QCOMPARE(values, (QList<QList<float>>{{42}}));
+        QCOMPARE(decoder.stats().unknownBytes, 0);
+    }
+}
 
 void TestProtocol::fixedFrame()
 {
