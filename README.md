@@ -2,7 +2,7 @@
 
 通用的嵌入式调试上位机：接串口，看实时波形，收发命令。目标是做成 [EricTool / Synex](https://www.erictool.online/) 那样可以自由拼装控件的调试台，同时跨平台(macOS / Windows / Linux)。
 
-用 C++17 + Qt 6 Widgets 编写。作者边做边学 C++，代码注释会解释第一次出现的 C++ / Qt 概念。
+用 C++17 + Qt 6 Widgets 编写。
 
 ![主界面](docs/images/main-window.png)
 
