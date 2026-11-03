@@ -62,6 +62,7 @@ private:
     {
         QString op;
         QString value;
+        QString value2;  // 限幅的上限
     };
     std::vector<Step> m_steps;
     QWidget *m_stepCards = nullptr;

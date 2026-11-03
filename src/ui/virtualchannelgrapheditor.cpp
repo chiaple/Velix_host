@@ -255,7 +255,7 @@ void VirtualChannelGraphEditor::resetToDefault()
 
 void VirtualChannelGraphEditor::addStep(const QString &opKey, const QString &value)
 {
-    m_steps.push_back({opKey, value});
+    m_steps.push_back({opKey, value, QString()});
     rebuildStepCards();
     if (!m_loading)
         changed();
@@ -289,6 +289,13 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         op->addItem(tr("减"), QStringLiteral("-"));
         op->addItem(tr("乘"), QStringLiteral("*"));
         op->addItem(tr("除"), QStringLiteral("/"));
+        op->addItem(tr("绝对值"), QStringLiteral("abs"));
+        op->addItem(tr("四舍五入"), QStringLiteral("round"));
+        op->addItem(tr("向下取整"), QStringLiteral("floor"));
+        op->addItem(tr("向上取整"), QStringLiteral("ceil"));
+        op->addItem(tr("平方"), QStringLiteral("square"));
+        op->addItem(tr("开方"), QStringLiteral("sqrt"));
+        op->addItem(tr("限幅"), QStringLiteral("clamp"));
         op->setCurrentIndex(qMax(0, op->findData(m_steps[size_t(i)].op)));
 
         auto *value = new QComboBox(card);
@@ -296,6 +303,12 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         value->addItems(channels);
         value->setCurrentText(m_steps[size_t(i)].value);
         value->lineEdit()->setPlaceholderText(tr("常数，或选择通道名"));
+
+        auto *value2 = new QComboBox(card);
+        value2->setEditable(true);
+        value2->addItems(channels);
+        value2->setCurrentText(m_steps[size_t(i)].value2);
+        value2->lineEdit()->setPlaceholderText(tr("限幅上限"));
 
         auto *up = new QToolButton(card);
         up->setText(QStringLiteral("↑"));
@@ -311,17 +324,32 @@ void VirtualChannelGraphEditor::rebuildStepCards()
 
         row->addWidget(op);
         row->addWidget(value, 1);
+        row->addWidget(value2, 1);
         row->addWidget(up);
         row->addWidget(down);
         row->addWidget(remove);
         m_stepLayout->addWidget(card);
 
-        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op] {
+        auto updateFields = [op, value, value2] {
+            const QString key = op->currentData().toString();
+            const bool noArgument = key == QLatin1String("abs") || key == QLatin1String("round")
+                                    || key == QLatin1String("floor") || key == QLatin1String("ceil")
+                                    || key == QLatin1String("square") || key == QLatin1String("sqrt");
+            value->setVisible(!noArgument);
+            value2->setVisible(key == QLatin1String("clamp"));
+        };
+        updateFields();
+        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, updateFields] {
             m_steps[size_t(i)].op = op->currentData().toString();
+            updateFields();
             if (!m_loading) changed();
         });
         connect(value, &QComboBox::currentTextChanged, this, [this, i](const QString &text) {
             m_steps[size_t(i)].value = text;
+            if (!m_loading) changed();
+        });
+        connect(value2, &QComboBox::currentTextChanged, this, [this, i](const QString &text) {
+            m_steps[size_t(i)].value2 = text;
             if (!m_loading) changed();
         });
         connect(up, &QToolButton::clicked, this, [this, i] { moveStep(i, -1); });
@@ -402,7 +430,8 @@ QString VirtualChannelGraphEditor::code() const
     QJsonArray steps;
     for (const Step &step : m_steps) {
         steps.append(QJsonObject{{QStringLiteral("op"), step.op},
-                                 {QStringLiteral("value"), step.value}});
+                                 {QStringLiteral("value"), step.value},
+                                 {QStringLiteral("value2"), step.value2}});
     }
     graph.insert(QStringLiteral("steps"), steps);
     graph.insert(QStringLiteral("condition"),
@@ -414,8 +443,25 @@ QString VirtualChannelGraphEditor::code() const
 
     QString body = QStringLiteral("function tick(ctx) {\n    let value = %1;\n").arg(sourceExpression());
     for (const Step &step : m_steps) {
-        body += QStringLiteral("    value = value %1 %2;\n")
-                    .arg(step.op, stepExpression(step.value));
+        if (step.op == QLatin1String("clamp")) {
+            body += QStringLiteral("    value = Math.min(%1, Math.max(%2, value));\n")
+                        .arg(stepExpression(step.value2), stepExpression(step.value));
+        } else if (step.op == QLatin1String("abs")) {
+            body += QStringLiteral("    value = Math.abs(value);\n");
+        } else if (step.op == QLatin1String("round")) {
+            body += QStringLiteral("    value = Math.round(value);\n");
+        } else if (step.op == QLatin1String("floor")) {
+            body += QStringLiteral("    value = Math.floor(value);\n");
+        } else if (step.op == QLatin1String("ceil")) {
+            body += QStringLiteral("    value = Math.ceil(value);\n");
+        } else if (step.op == QLatin1String("square")) {
+            body += QStringLiteral("    value = value * value;\n");
+        } else if (step.op == QLatin1String("sqrt")) {
+            body += QStringLiteral("    value = Math.sqrt(value);\n");
+        } else {
+            body += QStringLiteral("    value = value %1 %2;\n")
+                        .arg(step.op, stepExpression(step.value));
+        }
     }
     if (m_conditionEnabled->isChecked()) {
         body += QStringLiteral("    if (value %1 %2) {\n")
@@ -493,7 +539,8 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     for (const QJsonValue &stepValue : steps) {
         const QJsonObject step = stepValue.toObject();
         m_steps.push_back({step.value(QStringLiteral("op")).toString(),
-                           step.value(QStringLiteral("value")).toString()});
+                           step.value(QStringLiteral("value")).toString(),
+                           step.value(QStringLiteral("value2")).toString()});
     }
     rebuildStepCards();
     m_loading = false;
