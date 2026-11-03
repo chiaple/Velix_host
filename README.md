@@ -581,9 +581,13 @@ third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，�
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
 assets/sounds/              内置提示音(gen_sounds.py 用 Python 标准库合成的 .wav)
+tools/
+├── cloud-setup.sh          云端容器装 Qt 6.12.0 和编译工具到 /opt/velix-qt(conda-forge)
+└── build.sh                云端容器编译 + 跑测试，只输出警告、错误和测试结果
 docs/
 ├── images/                 文档用的截图
 ├── releases/               每个版本的更新说明(发布时贴到 Releases 页面)
+├── dev-notes.md            开发备忘：Windows 上的坑、发布流程、排查方法
 ├── automation-requirements.md  串口自动化流程引擎：需求(Issue #3)
 ├── automation-design.md        串口自动化流程引擎：设计说明
 ├── automation-json-reference.md  流程 JSON 格式参考(中文，写给人看，例子由单元测试核对)
