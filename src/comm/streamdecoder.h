@@ -90,6 +90,7 @@ signals:
     // 命令行显示用：lineEnded 为 false 表示这一行还没完(停了 idleFlushMs 先显示出来的)，后面的字接着显示在同一行
     void textDisplayed(const QString &text, bool lineEnded);
     void channelInfoReceived(const QList<ChannelMeta> &channels);
+    void frameIntervalReceived(double microseconds);  // 设备发了 "#DT 100us"
     void terminalBytes(const QByteArray &bytes);  // 只在 setTerminalPassthrough(true) 时发
 
 private:

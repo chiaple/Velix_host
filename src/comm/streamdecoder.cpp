@@ -208,6 +208,9 @@ void StreamDecoder::process(bool settled)
             case Message::Kind::ChannelInfo:
                 emit channelInfoReceived(message.channels);
                 break;
+            case Message::Kind::FrameInterval:
+                emit frameIntervalReceived(message.intervalUs);
+                break;
             case Message::Kind::Discarded:
                 m_stats.unknownBytes += best.length;
                 break;

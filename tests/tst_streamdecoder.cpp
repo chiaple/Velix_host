@@ -11,6 +11,7 @@
 #include "analysis/spectrum.h"
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
+#include "comm/textlineparser.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
 #include "data/frameratemeter.h"
@@ -50,6 +51,7 @@ class TestStreamDecoder : public QObject
 private slots:
     // 每个以 private slot 声明的函数都是一个测试用例，QTest 会逐个调用
     void justFloatDetectsChannelCount();
+    void frameIntervalLine();
     void justFloatLocksAfterRepeats();
     void textBetweenFrames();
     void textWithFrameAlignedLength();
@@ -210,6 +212,30 @@ void TestStreamDecoder::channelInfoLine()
     QCOMPARE(channels[1].unit, QStringLiteral("rpm"));
     QCOMPARE(channels[2].name, QStringLiteral("Mode"));
     QVERIFY(channels[2].unit.isEmpty());
+}
+
+// "#DT 100us"：设备告诉上位机每帧间隔。单位 us / µs / ms / s，不写按 µs；写错了当普通文字显示
+void TestStreamDecoder::frameIntervalLine()
+{
+    const QList<QPair<QString, double>> good = {
+        {"100us", 100}, {"100 us", 100}, {"0.5ms", 500}, {"1 MS", 1000}, {"2s", 2e6}, {"250", 250}, {"80µs", 80}, {"0", 0},
+    };
+    for (const auto &[spec, expected] : good) {
+        double us = -1;
+        QVERIFY2(TextLineParser::parseInterval(spec, &us), qPrintable(spec));
+        QCOMPARE(us, expected);
+    }
+    for (const QString bad : {"abc", "-5us", "10 min", "", "1e3us", "10us extra"})
+        QVERIFY2(!TextLineParser::parseInterval(bad, nullptr), qPrintable(bad));
+
+    StreamDecoder decoder;
+    QSignalSpy interval(&decoder, &StreamDecoder::frameIntervalReceived);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    decoder.feed("#DT 100us\r\n#DT abc\r\n");
+    QCOMPARE(interval.size(), 1);
+    QCOMPARE(interval[0][0].toDouble(), 100.0);
+    QCOMPARE(text.size(), 1);  // 写错的那行显示在命令行里
+    QCOMPARE(text[0][0].toString(), QStringLiteral("#DT abc"));
 }
 
 // 串口一次到达的字节数是随机的，一帧可能被拆成好几批

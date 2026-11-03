@@ -18,6 +18,7 @@ struct Message
         Frame,        // 一帧数据：每个通道一个值
         Text,         // 一行文字：显示到命令行
         ChannelInfo,  // 设备发来的通道名称和单位
+        FrameInterval,  // 设备发来的每帧间隔(#DT 100us)
         Discarded,    // 格式上像，但不能信(比如通道数对不上的一帧)：吃掉这些字节，计入"未识别"
     };
 
@@ -25,6 +26,7 @@ struct Message
     QList<float> values;          // Frame 用
     QString text;                 // Text 用
     QList<ChannelMeta> channels;  // ChannelInfo 用
+    double intervalUs = 0.0;      // FrameInterval 用：每帧多少微秒
 };
 
 // probe() 的判断结果

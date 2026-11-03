@@ -17,7 +17,9 @@ constexpr double kTwoPi = 6.283185307179586;
 
 // 通道名和单位，跟 generate() 里生成的 10 路信号一一对应。量程故意不一样，方便试多个波形图；
 // 最后三路是姿态（横滚 / 俯仰 / 航向，单位度），给姿态仪控件用
-const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°]\r\n";
+// 后面跟一行 #DT：每秒 kFrameRate(1000)帧，每帧 1 ms，横轴直接按时间显示
+const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°]\r\n"
+                            "#DT 1ms\r\n";
 
 // 小数部分：frac(2.7) = 0.7，用来做周期信号
 double frac(double x)

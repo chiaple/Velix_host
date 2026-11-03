@@ -1,6 +1,9 @@
 #include "comm/textlineparser.h"
 
+#include <QRegularExpression>
 #include <QStringList>
+
+#include <cmath>
 
 #include "comm/justfloatparser.h"
 
@@ -80,6 +83,25 @@ Match TextLineParser::probe(QByteArrayView data) const
     return {};
 }
 
+bool TextLineParser::parseInterval(const QString &spec, double *microseconds)
+{
+    // 数字(可以有小数) + 可选的空格 + 可选的单位。单位不分大小写，µs / us 都行
+    static const QRegularExpression pattern(QStringLiteral(R"(^\s*([0-9]*\.?[0-9]+)\s*(us|µs|ms|s)?\s*$)"),
+                                            QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = pattern.match(spec);
+    if (!match.hasMatch())
+        return false;
+    const double number = match.captured(1).toDouble();
+    const QString unit = match.captured(2).toLower();
+    const double scale = unit == QLatin1String("s") ? 1e6 : unit == QLatin1String("ms") ? 1e3 : 1.0;
+    const double value = number * scale;
+    if (!std::isfinite(value))
+        return false;
+    if (microseconds)
+        *microseconds = value;
+    return true;
+}
+
 Message TextLineParser::take(QByteArrayView data, qsizetype length)
 {
     const QString line = QString::fromUtf8(data.first(length)).trimmed();  // 去掉结尾的 \r\n
@@ -88,6 +110,9 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
     if (line.startsWith(QLatin1String("#CH "))) {
         message.kind = Message::Kind::ChannelInfo;
         message.channels = parseChannelInfo(line.mid(4));
+    } else if (line.startsWith(QLatin1String("#DT ")) && parseInterval(line.mid(4), &message.intervalUs)) {
+        // 写错了(比如 "#DT abc")就不当成间隔，照普通文字显示在命令行里，用户看得到哪里写错了
+        message.kind = Message::Kind::FrameInterval;
     } else if (!line.isEmpty() && parseFireWater(line, message.values)) {
         message.kind = Message::Kind::Frame;
     } else {

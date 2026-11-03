@@ -59,6 +59,7 @@
 #include "data/filestore.h"
 #include "data/terminalscreen.h"
 #include "data/timewindow.h"
+#include "data/frametime.h"
 #include "ui/appearancedialog.h"
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
@@ -1064,6 +1065,16 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
+    });
+    // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
+    connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {
+        TimeWindow *window = m_workspace->timeWindow();
+        if (window->frameIntervalUs() == microseconds)
+            return;
+        window->setFrameIntervalUs(microseconds);
+        m_console->appendInfo(microseconds > 0.0 ? tr("设备设了每帧间隔 Δt = %1，横轴按时间显示")
+                                                       .arg(FrameTime::formatInterval(microseconds))
+                                                 : tr("设备取消了每帧间隔，横轴按帧号显示"));
     });
 
     // 自动化：设备发来的每一行先给正在等回复的流程，再给规则。
