@@ -24,7 +24,7 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     , m_window(window)
     , m_bar(new QScrollBar(Qt::Horizontal, this))
     , m_label(new QLabel(this))
-    , m_latest(new QPushButton(tr("回到最新"), this))
+    , m_pause(new QPushButton(this))
 {
     // 借用 Qt 自带的滚动条当时间轴：它天生就有"滑轨 + 长度可变的滑块"，拖动、点滑轨翻页都现成
     m_bar->setObjectName(QStringLiteral("timeline"));
@@ -35,12 +35,12 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     m_label->setMinimumWidth(260);
     m_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
-    m_latest->setProperty("size", "small");
-    m_latest->setToolTip(tr("取消暂停，回到实时"));
+    m_pause->setProperty("size", "small");
 
     // valueChanged 只会在用户拖动或点击时发出：refresh() 里程序自己改滑块时用 QSignalBlocker 屏蔽了
     connect(m_bar, &QScrollBar::valueChanged, this, &TimelineBar::jumpTo);
-    connect(m_latest, &QPushButton::clicked, this, [this] { m_window->setPaused(false); });
+    // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
+    connect(m_pause, &QPushButton::clicked, this, [this] { m_window->setPaused(!m_window->isPaused()); });
 
     // 数据一直在来，时间轴要跟着变：定时刷新，时间窗口一变(缩放、暂停)也马上刷新
     auto *timer = new QTimer(this);
@@ -53,7 +53,7 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     layout->setSpacing(10);
     layout->addWidget(m_bar, 1);
     layout->addWidget(m_label);
-    layout->addWidget(m_latest);
+    layout->addWidget(m_pause);
 
     refresh();
 }
@@ -87,7 +87,16 @@ void TimelineBar::refresh()
                                  : tr("第 %L1 ~ %L2 帧").arg(first).arg(last);
         m_label->setText((m_window->isPaused() ? tr("已暂停 · %1") : tr("实时 · %1")).arg(span));
     }
-    m_latest->setEnabled(m_window->isPaused());
+    const bool paused = m_window->isPaused();
+    m_pause->setText(paused ? tr("继续") : tr("暂停"));
+    m_pause->setToolTip(paused ? tr("显示已暂停，数据仍在接收和录制。点一下回到最新、恢复实时")
+                               : tr("只暂停图表显示，数据仍继续接收和录制"));
+}
+
+void TimelineBar::addWidget(QWidget *widget)
+{
+    auto *box = static_cast<QHBoxLayout *>(layout());
+    box->insertWidget(box->indexOf(m_pause), widget);  // 插在「暂停」按钮前面
 }
 
 void TimelineBar::jumpTo(int position)

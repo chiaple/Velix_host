@@ -23,7 +23,8 @@ class TileCanvas;
 class TimeWindow;
 
 // 工作台：多个页面(标签页)，每个页面是一张网格画布，上面自由摆放控件。
-//   - 标题栏：「工作台」菜单(添加控件、新建页面、锁定布局)，显示多少点、Δt、暂停、清空(对所有波形图生效)
+//   - 标题栏：「工作台」菜单(添加控件、新建页面、清空数据、锁定布局)、显示多少点(对所有波形图生效)
+//   - 底部时间轴：拖动跳转、Δt、暂停 / 继续
 //   - 页面标签放在标题栏同一行：「＋」加空白页面，双击标签改名，✕ 关闭；只有一页时不显示标签
 //   - 右键页面空白处也能添加控件，放在点的位置
 //   - 底部时间轴滑块：拖动跳到任意时间，所有页面共用
@@ -103,5 +104,6 @@ private:
     bool m_layoutLocked = false;
     QPushButton *m_addButton = nullptr;  // 「工作台 ▾」
     QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
+    QAction *m_clearAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
     QList<QWidget *> m_addButtons;
 };

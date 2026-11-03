@@ -98,6 +98,10 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
+    // 清空数据：用得少、又会删数据，放菜单里不容易误点。只清数据，跟布局无关，锁定时也能用
+    addMenu->addSeparator();
+    m_clearAction = addMenu->addAction(tr("清空数据"), store, &ChannelStore::clear);
+    m_clearAction->setToolTip(tr("清空所有通道已经收到的数据(通道和布局都保留)"));
     // 锁定布局用得不多，不在标题栏常驻，放在这个菜单最下面(打勾 = 锁着)。
     // 锁定后「工作台」按钮照样能点开，只是上面添加的那些项变灰，在这里取消勾选就解锁
     addMenu->addSeparator();
@@ -108,7 +112,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     addMenu->setToolTipsVisible(true);
     auto *addButton = new QPushButton(tr("工作台"), this);
     addButton->setObjectName(QStringLiteral("addButton"));  // 样式表给它右边留出小箭头的位置
-    addButton->setToolTip(tr("添加控件、新建页面、锁定布局"));
+    addButton->setToolTip(tr("添加控件、新建页面、清空数据、锁定布局"));
     addButton->setMenu(addMenu);
     m_addButton = addButton;
 
@@ -126,6 +130,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
 
     // 每帧间隔 Δt：设了以后横轴、游标读数、导出的 CSV 都按时间显示。旁边是上位机实测的间隔，填错了一眼能看出来
     m_intervalButton = new QPushButton(this);
+    m_intervalButton->setProperty("size", "small");  // 放在底部时间轴上，跟「暂停」一样小
     connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
     m_measuredInterval = new QLabel(this);
     m_measuredInterval->setProperty("role", "measuredInterval");
@@ -135,23 +140,6 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     measureTimer->start(1000);
     refreshIntervalLabels();
 
-    auto *pause = new QPushButton(tr("暂停显示"), this);
-    pause->setToolTip(tr("只暂停图表显示，数据仍继续接收和录制"));
-    pause->setCheckable(true);  // 按一下按下去，再按一下弹起来
-    connect(pause, &QPushButton::toggled, this, [this](bool paused) { m_window->setPaused(paused); });
-
-    // 暂停不只这个按钮能触发(拖时间轴也会自动暂停)，所以按钮的样子跟着时间窗口的状态走
-    connect(m_window, &TimeWindow::changed, pause, [this, pause] {
-        const QSignalBlocker blocker(pause);  // 只改样子，不要再触发 toggled
-        pause->setChecked(m_window->isPaused());
-        pause->setText(m_window->isPaused() ? tr("继续显示") : tr("暂停显示"));
-        pause->setToolTip(m_window->isPaused() ? tr("显示已暂停；数据仍继续接收和录制，点击回到最新")
-                                             : tr("只暂停图表显示，数据仍继续接收和录制"));
-    });
-
-    auto *clear = new QPushButton(tr("清空"), this);
-    clear->setToolTip(tr("清空所有通道的数据"));
-    connect(clear, &QPushButton::clicked, store, &ChannelStore::clear);
 
     // 页面标签放在标题栏同一行(省一整行高度)：标签栏 m_tabBar 管标签，m_stack 管页面内容，
     // 两边按同样的顺序一一对应。QTabWidget 本来就是这两样拼起来的，拆开才能把标签栏放进标题栏。
@@ -195,10 +183,6 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     header->addStretch();
     header->addWidget(new QLabel(tr("显示"), this));
     header->addWidget(m_windowBox);
-    header->addWidget(m_intervalButton);
-    header->addWidget(m_measuredInterval);
-    header->addWidget(pause);
-    header->addWidget(clear);
 
     // 平时显示的全部东西放进 m_body，收起时整个藏起来，换成窄边
     m_body = new QWidget(this);
@@ -207,7 +191,12 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     bodyLayout->setSpacing(6);
     bodyLayout->addLayout(header);
     bodyLayout->addWidget(m_stack, 1);
-    bodyLayout->addWidget(new TimelineBar(store, m_window, this));  // 底部时间轴，所有页面共用
+    // 底部时间轴，所有页面共用。「Δt」和对不上时的橙色「实测」放在它的时间段文字旁边(都跟时间有关)，
+    // 暂停 / 继续也在它右边；标题栏只留「显示」
+    auto *timeline = new TimelineBar(store, m_window, this);
+    timeline->addWidget(m_measuredInterval);
+    timeline->addWidget(m_intervalButton);
+    bodyLayout->addWidget(timeline);
 
     // 收起后的窄边：最上面一个 »
     m_strip = new QWidget(this);
@@ -251,11 +240,11 @@ void Workspace::setLayoutLocked(bool locked)
         button->setEnabled(!locked);  // 标签栏旁边的「＋」新建页面
     // 「工作台」菜单：除了最后的「锁定布局」，其余各项锁定时都变灰
     for (QAction *action : m_addButton->menu()->actions()) {
-        if (action != m_lockAction)
+        if (action != m_lockAction && action != m_clearAction)
             action->setEnabled(!locked);
     }
     m_addButton->setToolTip(locked ? tr("布局已锁定：在这个菜单最下面取消「锁定布局」就能解锁")
-                                   : tr("添加控件、新建页面、锁定布局"));
+                                   : tr("添加控件、新建页面、清空数据、锁定布局"));
     m_tabBar->setMovable(!locked);
     for (int i = 0; i < m_stack->count(); ++i) {
         if (auto *canvas = canvasAt(i))

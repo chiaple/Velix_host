@@ -19,6 +19,9 @@ class TimelineBar : public QWidget
 public:
     TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *parent = nullptr);
 
+    // 在时间段文字和「暂停」按钮之间加一个控件(工作台把「Δt」放这里)
+    void addWidget(QWidget *widget);
+
 private:
     void refresh();
     void jumpTo(int position);
@@ -28,5 +31,5 @@ private:
 
     QScrollBar *m_bar;
     QLabel *m_label;
-    QPushButton *m_latest;
+    QPushButton *m_pause;  // 实时时写「暂停」，暂停后写「继续」(回到最新)
 };
