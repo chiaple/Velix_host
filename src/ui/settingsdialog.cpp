@@ -1,0 +1,137 @@
+#include "ui/settingsdialog.h"
+
+#include <QCheckBox>
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSettings>
+#include <QStackedWidget>
+#include <QVBoxLayout>
+
+#include "comm/updatechecker.h"
+
+namespace {
+QWidget *page(const QString &title, const QString &description, QWidget *parent)
+{
+    auto *widget = new QWidget(parent);
+    auto *layout = new QVBoxLayout(widget);
+    auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(title), widget);
+    auto *text = new QLabel(description, widget);
+    text->setWordWrap(true);
+    text->setProperty("role", "hint");
+    layout->addWidget(heading);
+    layout->addWidget(text);
+    layout->addStretch();
+    return widget;
+}
+}
+
+SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
+    : QDialog(parent)
+{
+    setWindowTitle(tr("设置"));
+    resize(800, 560);
+
+    m_categories = new QListWidget(this);
+    m_pages = new QStackedWidget(this);
+
+    const QList<QPair<QString, QWidget *>> pages = {
+        {tr("常规"), page(tr("常规"), tr("这里以后放启动行为、语言等常规选项。"), m_pages)},
+        {tr("外观"), makeIntroPage(tr("外观"), tr("配色、背景图、毛玻璃和界面不透明度。"),
+                                   tr("打开外观设置…"), actions.appearance)},
+        {tr("快捷键"), makeIntroPage(tr("快捷键"), tr("维护动作和按键；绑定功能还在接入。"),
+                                     tr("打开快捷键设置…"), actions.shortcuts)},
+        {tr("协议"), makeIntroPage(tr("协议"), tr("自定义协议的帧头、字段、校验和解析测试。"),
+                                   tr("打开自定义协议…"), actions.protocols)},
+        {tr("更新"), makeUpdatePage(actions)},
+        {tr("配置备份"), makeConfigPage(actions)},
+        {tr("关于"), makeAboutPage()},
+    };
+    for (const auto &[title, widget] : pages) {
+        m_categories->addItem(title);
+        m_pages->addWidget(widget);
+    }
+    connect(m_categories, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    m_categories->setCurrentRow(1);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+
+    auto *content = new QHBoxLayout;
+    content->addWidget(m_categories);
+    content->addWidget(m_pages, 1);
+    auto *layout = new QVBoxLayout(this);
+    layout->addLayout(content, 1);
+    layout->addWidget(buttons);
+}
+
+QWidget *SettingsDialog::makeIntroPage(const QString &title, const QString &description,
+                                       const QString &buttonText,
+                                       const std::function<void()> &action)
+{
+    auto *widget = page(title, description, m_pages);
+    auto *button = new QPushButton(buttonText, widget);
+    connect(button, &QPushButton::clicked, this, [action] { if (action) action(); });
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    layout->insertWidget(layout->count() - 1, button, 0, Qt::AlignLeft);
+    return widget;
+}
+
+QWidget *SettingsDialog::makeUpdatePage(const SettingsActions &actions)
+{
+    auto *widget = page(tr("更新"), tr("检查是否有新版本。检查结果只提示并打开下载页面。"), m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    auto *check = new QPushButton(tr("立即检查更新…"), widget);
+    connect(check, &QPushButton::clicked, this, [actions] {
+        if (actions.checkUpdates)
+            actions.checkUpdates();
+    });
+    auto *autoCheck = new QCheckBox(tr("启动时自动检查更新"), widget);
+    autoCheck->setChecked(QSettings().value(QStringLiteral("checkUpdates"), true).toBool());
+    connect(autoCheck, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("checkUpdates"), on);
+    });
+    layout->insertWidget(layout->count() - 1, check, 0, Qt::AlignLeft);
+    layout->insertWidget(layout->count() - 1, autoCheck);
+    return widget;
+}
+
+QWidget *SettingsDialog::makeConfigPage(const SettingsActions &actions)
+{
+    auto *widget = page(tr("配置备份"), tr("导出当前配置、从文件导入，或恢复上次导入前的备份。"), m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    auto *exportButton = new QPushButton(tr("导出配置…"), widget);
+    auto *importButton = new QPushButton(tr("导入配置…"), widget);
+    auto *restoreButton = new QPushButton(tr("恢复导入前配置…"), widget);
+    restoreButton->setEnabled(actions.restoreImportAvailable);
+    connect(exportButton, &QPushButton::clicked, this, [actions] { if (actions.exportConfig) actions.exportConfig(); });
+    connect(importButton, &QPushButton::clicked, this, [actions] { if (actions.importConfig) actions.importConfig(); });
+    connect(restoreButton, &QPushButton::clicked, this, [actions] { if (actions.restoreImport) actions.restoreImport(); });
+    auto *row = new QHBoxLayout;
+    row->addWidget(exportButton);
+    row->addWidget(importButton);
+    row->addWidget(restoreButton);
+    row->addStretch();
+    layout->insertLayout(layout->count() - 1, row);
+    return widget;
+}
+
+QWidget *SettingsDialog::makeAboutPage()
+{
+    auto *widget = page(tr("关于"),
+                        tr("Velix 上位机 v%1\n\n通用嵌入式调试上位机，支持串口、TCP、UDP、WebSocket、MQTT、SSH 和回放。")
+                            .arg(QCoreApplication::applicationVersion()),
+                        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    auto *website = new QPushButton(tr("打开项目网站"), widget);
+    connect(website, &QPushButton::clicked, this, [] {
+        QDesktopServices::openUrl(UpdateChecker::website());
+    });
+    layout->insertWidget(layout->count() - 1, website, 0, Qt::AlignLeft);
+    return widget;
+}

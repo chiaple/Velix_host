@@ -230,6 +230,8 @@ qt_add_executable(appVelixHost
     src/ui/functiondialog.cpp
     src/ui/shortcutdialog.h
     src/ui/shortcutdialog.cpp
+    src/ui/settingsdialog.h
+    src/ui/settingsdialog.cpp
     src/ui/waveformview.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h

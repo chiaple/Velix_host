@@ -63,6 +63,7 @@
 #include "data/timewindow.h"
 #include "data/frametime.h"
 #include "ui/appearancedialog.h"
+#include "ui/settingsdialog.h"
 #include "ui/shortcutdialog.h"
 #include "ui/imageeffects.h"
 #ifdef Q_OS_MACOS
@@ -644,36 +645,32 @@ void MainWindow::setupToolBar()
     config->setObjectName(QStringLiteral("addButton"));  // 跟工作台的「工作台 ▾」一样，右边留出小箭头的位置
     config->setToolTip(tr("外观、导出 / 导入配置、导出数据、检查更新"));
     auto *configMenu = new QMenu(config);
-    configMenu->addAction(tr("自定义协议…"), this, &MainWindow::editCustomProtocols);
-    configMenu->addAction(tr("快捷键…"), this, [this] {
-        ShortcutDialog dialog(this);
+    configMenu->addAction(tr("设置…"), this, [this] {
+        SettingsActions actions;
+        actions.appearance = [this] {
+            AppearanceDialog dialog(this);
+            dialog.exec();
+        };
+        actions.shortcuts = [this] {
+            ShortcutDialog dialog(this);
+            dialog.exec();
+        };
+        actions.protocols = [this] { editCustomProtocols(); };
+        actions.checkUpdates = [this] { checkForUpdates(false); };
+        actions.exportConfig = [this] { exportConfig(); };
+        actions.importConfig = [this] { importConfig(); };
+        actions.restoreImport = [this] {
+            importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
+        };
+        actions.restoreImportAvailable = QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix"));
+        SettingsDialog dialog(actions, this);
         dialog.exec();
     });
-    configMenu->addAction(tr("外观…"), this, [this] {
-        AppearanceDialog dialog(this);
-        dialog.exec();
-    });
-    configMenu->addSeparator();
-    configMenu->addAction(tr("导出配置…"), this, &MainWindow::exportConfig);
-    configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
-    auto *restoreImport = configMenu->addAction(tr("恢复导入前配置…"), this, [this] {
-        importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
-    });
-    connect(configMenu, &QMenu::aboutToShow, this, [restoreImport] {
-        restoreImport->setEnabled(QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix")));
-    });
-    configMenu->addSeparator();
-configMenu->addAction(tr("导出数据 (CSV)…"), this, &MainWindow::exportCsv);
-    configMenu->addSeparator();
-        configMenu->addAction(tr("检查更新…"), this, [this] { checkForUpdates(false); });
-    // 可以勾选的菜单项：存进设置，下次启动还记得
-    auto *autoCheck = configMenu->addAction(tr("启动时自动检查更新"));
-    autoCheck->setCheckable(true);
-    autoCheck->setChecked(QSettings().value(QStringLiteral("checkUpdates"), true).toBool());
-    connect(autoCheck, &QAction::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("checkUpdates"), on); });
+    configMenu->addAction(tr("导出数据 (CSV)…"), this, &MainWindow::exportCsv);
     configMenu->addSeparator();
     configMenu->addAction(tr("当前版本 v%1").arg(QCoreApplication::applicationVersion()))->setEnabled(false);
     config->setMenu(configMenu);
+
 
     bar->addWidget(spacer);
     bar->addWidget(config);

@@ -1,0 +1,40 @@
+#pragma once
+
+#include <QDialog>
+
+#include <functional>
+
+class QListWidget;
+class QStackedWidget;
+
+struct SettingsActions
+{
+    std::function<void()> appearance;
+    std::function<void()> shortcuts;
+    std::function<void()> protocols;
+    std::function<void()> checkUpdates;
+    std::function<void()> exportConfig;
+    std::function<void()> importConfig;
+    std::function<void()> restoreImport;
+    bool restoreImportAvailable = false;
+};
+
+// 统一设置窗口的第一步：左侧分类 + 右侧入口页。
+// 外观 / 快捷键 / 协议 / 配置暂时仍然打开原来的对话框，后续再逐页嵌进来。
+class SettingsDialog : public QDialog
+{
+    Q_OBJECT
+
+public:
+    explicit SettingsDialog(const SettingsActions &actions, QWidget *parent = nullptr);
+
+private:
+    QWidget *makeIntroPage(const QString &title, const QString &description,
+                           const QString &buttonText, const std::function<void()> &action);
+    QWidget *makeUpdatePage(const SettingsActions &actions);
+    QWidget *makeConfigPage(const SettingsActions &actions);
+    QWidget *makeAboutPage();
+
+    QListWidget *m_categories = nullptr;
+    QStackedWidget *m_pages = nullptr;
+};
