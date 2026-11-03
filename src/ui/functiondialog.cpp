@@ -12,6 +12,8 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <QRegularExpression>
+#include <QTextBlock>
 
 #include "data/functionmanager.h"
 
@@ -66,6 +68,17 @@ FunctionDialog::FunctionDialog(FunctionManager *manager, int editIndex, QWidget 
     m_error->setProperty("role", "hint");
     m_error->setWordWrap(true);
     m_error->hide();
+    m_error->setTextFormat(Qt::PlainText);
+    if (editIndex >= 0 && !manager->functionError(editIndex).isEmpty()) {
+        const QString error = manager->functionError(editIndex);
+        m_error->setText(error);
+        m_error->show();
+        const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(error);
+        if (match.hasMatch()) {
+            const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
+            if (block.isValid()) m_code->setTextCursor(QTextCursor(block));
+        }
+    }
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (m_editIndex >= 0) {

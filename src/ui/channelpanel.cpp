@@ -165,6 +165,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 {
     auto *model = new ChannelListModel(store, this);
     model->setVirtualChannels(virtualChannels);
+    model->setFunctions(functions);
 
     auto *table = new QTableView(this);
     table->setModel(model);
@@ -174,8 +175,15 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，再点击「添加到波形」"));
-    connect(table, &QTableView::clicked, this, [this, store, model, virtualChannels](const QModelIndex &index) {
+    connect(table, &QTableView::clicked, this, [this, store, model, virtualChannels, functions](const QModelIndex &index) {
         const int channel = model->channelIndexAt(index.row());
+        const int functionIndex = functions ? functions->functionForOutputChannel(channel) : -1;
+        if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && functionIndex >= 0
+            && !functions->functionError(functionIndex).isEmpty()) {
+            FunctionDialog dialog(functions, functionIndex, this);
+            dialog.exec();
+            return;
+        }
         if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && virtualChannels
             && !virtualChannels->channelError(channel).isEmpty()) {
             VirtualChannelDialog dialog(virtualChannels, store, channel, this);

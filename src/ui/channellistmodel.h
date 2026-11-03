@@ -4,6 +4,7 @@
 
 class ChannelStore;
 class VirtualChannelManager;
+class FunctionManager;
 
 // 通道列表的数据模型：把 ChannelStore 里的通道包装成一张表(通道 | 数值 | 单位)交给 QTableView 显示。
 //
@@ -18,6 +19,7 @@ public:
 
     explicit ChannelListModel(ChannelStore *store, QObject *parent = nullptr);
     void setVirtualChannels(VirtualChannelManager *manager) { m_virtualChannels = manager; }
+    void setFunctions(FunctionManager *manager) { m_functions = manager; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     int columnCount(const QModelIndex &parent = {}) const override;
@@ -38,5 +40,6 @@ public:
 private:
     ChannelStore *m_store;
     VirtualChannelManager *m_virtualChannels = nullptr;
+    FunctionManager *m_functions = nullptr;
     int m_rows = 0;
 };

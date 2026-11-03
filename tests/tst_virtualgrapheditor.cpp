@@ -14,6 +14,7 @@
 
 #include "data/channelstore.h"
 #include "data/virtualchannelmanager.h"
+#include "data/functionmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
 
@@ -28,7 +29,32 @@ private slots:
     void scriptErrorIsVisible();
     void channelSearchAndBatchBinding();
     void clickingErrorOpensEditor();
+    void functionErrorIsVisible();
 };
+
+void TestVirtualGraphEditor::functionErrorIsVisible()
+{
+    ChannelStore store;
+    FunctionManager functions(&store);
+    FunctionDefinition def;
+    def.id = "broken-function";
+    def.name = "broken";
+    def.code = "function tick(ctx) { throw new Error('function failed'); }";
+    def.outputs = {{"value", "output", "V", Qt::red}};
+    QVERIFY(functions.addFunction(def));
+    store.appendFrames({{1}});
+    functions.processFramesAt({{1}}, 1.0);
+    ChannelListModel model(&store);
+    model.setFunctions(&functions);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        if (model.channelIndexAt(row) != 0) continue;
+        const auto value = model.index(row, ChannelListModel::ValueColumn);
+        QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("脚本出错"));
+        QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("function failed"));
+        return;
+    }
+    QFAIL("function output missing");
+}
 
 void TestVirtualGraphEditor::channelSearchAndBatchBinding()
 {
