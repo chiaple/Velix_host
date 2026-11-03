@@ -790,7 +790,7 @@ void MainWindow::setupCentralArea()
     // (见 ConsolePanel::followConsole)。主窗口往命令行写东西、改设置都对着它
     m_console = new ConsolePanel(this);
     m_console->hide();
-    m_workspace = new Workspace(m_store, m_virtualChannels, this);
+    m_workspace = new Workspace(m_store, m_virtualChannels, m_functions, this);
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件都照着它显示
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_commandPanel = new CommandPanel(m_commands, this);
@@ -927,6 +927,7 @@ void MainWindow::toggleRecording()
     if (m_virtualChannels)
         metadata.insert(QStringLiteral("virtualChannels"), m_virtualChannels->definitions());
     metadata.insert(QStringLiteral("virtualTimeOrigin"), m_virtualChannels->currentTime());
+    metadata.insert(QStringLiteral("functions"), m_functions->functions());
     if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));
@@ -987,9 +988,12 @@ void MainWindow::connectDataFlow()
             m_lastReceive.invalidate();
             if (source != m_lastOpened) {
                 const QJsonArray definitions = m_virtualChannels->definitions();
+                const QJsonArray functionDefinitions = m_functions->functions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_virtualChannels->clear();
                 m_virtualChannels->setDefinitions(definitions);
+                m_functions->clear();
+                m_functions->setDefinitions(functionDefinitions);
             }
             // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义并恢复通道槽位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -999,6 +1003,8 @@ void MainWindow::connectDataFlow()
                 if (m_virtualChannels && metadata.contains(QStringLiteral("virtualChannels")))
                     m_virtualChannels->setDefinitions(
                         metadata.value(QStringLiteral("virtualChannels")).toArray());
+                if (metadata.contains(QStringLiteral("functions")))
+                    m_functions->setDefinitions(metadata.value(QStringLiteral("functions")).toArray());
             }
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来

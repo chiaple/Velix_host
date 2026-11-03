@@ -15,6 +15,7 @@ class QTabBar;
 class QPushButton;
 class ChannelStore;
 class VirtualChannelManager;
+class FunctionManager;
 class CommandStore;
 class ConsolePanel;
 class FrameRateMeter;
@@ -37,7 +38,7 @@ class Workspace : public QWidget
 
 public:
     explicit Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                       QWidget *parent = nullptr);
+                       FunctionManager *functions, QWidget *parent = nullptr);
 
     // 往当前页面加一个控件。type 是控件的类型名("waveform" / "button" / "value")，
     // cells 是想放的格子，空的就自动找空位
@@ -94,6 +95,7 @@ private:
 
     ChannelStore *m_store;
     VirtualChannelManager *m_virtualChannels;
+    FunctionManager *m_functions;
     ConsolePanel *m_console = nullptr;
     CommandStore *m_commands = nullptr;
     TimeWindow *m_window;

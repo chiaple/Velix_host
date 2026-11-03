@@ -27,6 +27,7 @@
 #include <iterator>
 
 #include "data/channelstore.h"
+#include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 #include "data/frameratemeter.h"
 #include "data/frametime.h"
@@ -82,10 +83,12 @@ constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
 
 } // namespace
 
-Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels, QWidget *parent)
+Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels,
+                     FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
     , m_virtualChannels(virtualChannels)
+    , m_functions(functions)
     , m_window(new TimeWindow(store, this))
     , m_rateMeter(new FrameRateMeter(store, this))
     , m_tabBar(new QTabBar(this))
@@ -561,6 +564,11 @@ QJsonObject Workspace::saveLayout() const
         if (!virtualChannels.isEmpty())
             layout.insert("virtualChannels", virtualChannels);
     }
+    if (m_functions) {
+        const QJsonArray functions = m_functions->functions();
+        if (!functions.isEmpty())
+            layout.insert("functions", functions);
+    }
     return layout;
 }
 
@@ -592,6 +600,8 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     // 虚拟通道定义要在恢复页面控件之前放好，控件里的通道下标才能对得上
     if (m_virtualChannels)
         m_virtualChannels->setDefinitions(layout.value("virtualChannels").toArray());
+    if (m_functions)
+        m_functions->setDefinitions(layout.value("functions").toArray());
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {
