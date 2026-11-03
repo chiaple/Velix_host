@@ -138,6 +138,8 @@ qt_add_library(velixcore STATIC
     src/data/csvexport.cpp
     src/data/virtualchannelmanager.h
     src/data/virtualchannelmanager.cpp
+    src/data/functiondefinition.h
+    src/data/functiondefinition.cpp
     src/data/timewindow.h
     src/data/timewindow.cpp
     src/data/frameratemeter.h
