@@ -220,10 +220,16 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     connect(model, &QAbstractItemModel::modelReset, this, updateSeparatorSpan);
     updateSeparatorSpan();
 
-    auto *addVirtual = new QToolButton(this);
-    addVirtual->setText(tr("＋ 虚拟通道"));
+    // 加号直接浮在表头最左边，不占一整行高度
+    table->horizontalHeader()->setMinimumHeight(30);
+    auto *addVirtual = new QToolButton(table->horizontalHeader());
+    addVirtual->setText(QStringLiteral("+"));
     addVirtual->setToolTip(tr("新增一个用 JavaScript 计算或生成的通道"));
+    addVirtual->setAutoRaise(true);
+    addVirtual->setFixedSize(26, 26);
+    addVirtual->move(2, 2);
     addVirtual->setEnabled(virtualChannels != nullptr);
+    addVirtual->raise();
     connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels, store] {
         if (!virtualChannels)
             return;
@@ -251,7 +257,6 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addWidget(addVirtual, 0, Qt::AlignLeft);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
 }
