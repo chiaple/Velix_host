@@ -88,6 +88,18 @@ void StreamDecoder::discardPending()
     m_lineOpen = false;
 }
 
+// 这一行是不是乱码：有认不出的字符(凑不成合法 UTF-8 的字节，解码后是 U+FFFD「◆」)，而且
+//   - 占四分之一及以上，或者
+//   - 这一行很短(12 个字以内)：二进制里碰巧像文字的片段大多是 "◆?}?u?=" 这种几个字的短行
+// 协议选错(比如二进制波形帧却选了「仅文字」)时会冒出一堆这样的行，显示出来既没用又会把命令行刷得很卡。
+// 正常文字(英文、中文)不会有这种字符；长的正常行里偶尔夹一两个也照常显示
+static bool looksLikeGarbage(const QString &line)
+{
+    constexpr qsizetype kShortLine = 12;
+    const qsizetype bad = line.count(QChar(QChar::ReplacementCharacter));
+    return bad > 0 && (bad * 4 >= line.size() || line.size() <= kShortLine);
+}
+
 void StreamDecoder::flushIdleText()
 {
     // 自定义协议可能是二进制帧，半截数据不能当文字交出去（JustFloat 同理）
@@ -101,10 +113,15 @@ void StreamDecoder::flushIdleText()
     if (!text)
         return;
     const QString line = QString::fromUtf8(m_buffer).remove(QLatin1Char('\r'));
+    const qsizetype bytes = m_buffer.size();
     m_buffer.clear();
     m_passed = 0;  // 全是文字的话收到时早就交给终端了
     if (line.isEmpty())
         return;
+    if (looksLikeGarbage(line)) {
+        m_stats.unknownBytes += bytes;  // 乱码：不显示，算进「未识别」
+        return;
+    }
     ++m_stats.lines;
     m_lineOpen = true;
     emit textDisplayed(line, false);  // 还没换行：命令行接着这一行显示
@@ -202,7 +219,11 @@ void StreamDecoder::process(bool settled)
             case Message::Kind::Text:
                 // 空行(比如 \r 和 \n 分成两批到时多出来的那个 \n)不显示，也不算一行；
                 // 但先显示了半截的那一行到这里才真正结束，告诉命令行一声
-                if (!message.text.isEmpty()) {
+                if (!message.text.isEmpty() && looksLikeGarbage(message.text)) {
+                    m_stats.unknownBytes += best.length;  // 乱码：不显示、不给流程、不算未读，算进「未识别」
+                    if (m_lineOpen)
+                        emit textDisplayed(QString(), true);  // 先显示了半截的那一行到此为止
+                } else if (!message.text.isEmpty()) {
                     ++m_stats.lines;
                     emit textDisplayed(message.text, true);
                     emit textReceived(message.text);

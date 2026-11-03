@@ -53,6 +53,7 @@ private slots:
     void justFloatDetectsChannelCount();
     void frameIntervalLine();
     void dataLinesAlsoShown();
+    void garbageLinesHidden();
     void justFloatLocksAfterRepeats();
     void textBetweenFrames();
     void textWithFrameAlignedLength();
@@ -258,6 +259,41 @@ void TestStreamDecoder::dataLinesAlsoShown()
     QCOMPARE(data.at(1).at(0).toString(), QStringLiteral("Version: 4.1"));
     QCOMPARE(text.size(), 1);  // 只有 hello 是普通文字
     QCOMPARE(collectFrames(frames), (QList<QList<float>>{{1.0f, 0.5f}, {4.1f}}));  // 照样拆成数据
+}
+
+// 乱码行(凑不成 UTF-8 的字节占四分之一以上)不显示、不算一行，算进「未识别」；
+// 正常的英文、中文，以及夹着一个怪字节的长行照常显示
+void TestStreamDecoder::garbageLinesHidden()
+{
+    StreamDecoder decoder;
+    QSignalSpy shown(&decoder, &StreamDecoder::textDisplayed);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    decoder.feed("\xff\xfe\xab Z\xcd\n");                      // 乱码
+    decoder.feed(QStringLiteral("中文 OK\n").toUtf8());           // 正常
+    decoder.feed("temperature is 36.5 degrees \xff today\n");     // 长行里一个怪字节：照常显示
+    QStringList lines;
+    for (const QList<QVariant> &args : shown)
+        lines.append(args.at(0).toString());
+    QCOMPARE(lines.size(), 2);
+    QCOMPARE(lines.at(0), QStringLiteral("中文 OK"));
+    QVERIFY(lines.at(1).startsWith(QStringLiteral("temperature")));
+    QCOMPARE(text.size(), 2);
+    QCOMPARE(decoder.stats().lines, 2);
+    QCOMPARE(decoder.stats().unknownBytes, 7);  // 乱码那行的 6 个字节 + 换行
+
+    // 协议选错的样子：「仅文字」收 JustFloat 波形(测试数据)，命令行不应该被乱码刷屏
+    StreamDecoder textOnly;
+    textOnly.setMode(StreamDecoder::Mode::TextOnly);
+    SimulatedSource source;
+    connect(&source, &DataSource::bytesReceived, &textOnly, [&textOnly](const QByteArray &data) { textOnly.feed(data); });
+    QSignalSpy wrongShown(&textOnly, &StreamDecoder::textDisplayed);
+    source.open();
+    QTest::qWait(500);
+    source.close();
+    int garbage = 0;
+    for (const QList<QVariant> &args : wrongShown)
+        garbage += args.at(0).toString().contains(QChar(QChar::ReplacementCharacter)) ? 1 : 0;
+    QVERIFY2(garbage <= 2, qPrintable(QString::number(garbage)));
 }
 
 // 串口一次到达的字节数是随机的，一帧可能被拆成好几批
