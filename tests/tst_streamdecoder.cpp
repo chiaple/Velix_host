@@ -18,6 +18,7 @@
 #include "data/gridplacement.h"
 #include "data/ringbuffer.h"
 #include "data/timewindow.h"
+#include "data/functiondefinition.h"
 #include "data/virtualchannelmanager.h"
 
 #include <QJsonArray>
@@ -75,6 +76,7 @@ private slots:
     void storeKeepsUserNames();
     void storeKeepsUserUnits();
     void virtualChannelComputes();
+    void functionDefinitionRoundTrip();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
     void virtualChannelsUseElapsedTime();
@@ -899,6 +901,38 @@ void TestStreamDecoder::virtualScriptErrorsPauseAndRecover()
     QVERIFY(!manager.channelError(0).isEmpty());
     QCOMPARE(manager.code(0), QString("function tick( {"));
     QVERIFY(store.channel(0).virtualChannel); // 坏脚本不消失，也不让绑定错位
+}
+
+void TestStreamDecoder::functionDefinitionRoundTrip()
+{
+    FunctionDefinition def;
+    def.id = QStringLiteral("clarke");
+    def.name = QStringLiteral("Clarke");
+    def.code = QStringLiteral("function tick(ctx) { return {Ialpha: 1, Ibeta: 2}; }");
+    def.outputs = {{QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A"), QColor("#3b82f6")},
+                   {QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"), QColor("#22c55e")}};
+    def.enabled = false;
+    def.sampleRate = 2000;
+
+    FunctionDefinition loaded;
+    QString error;
+    QVERIFY2(FunctionDefinition::fromJson(def.toJson(), &loaded, &error), qPrintable(error));
+    QCOMPARE(loaded.id, def.id);
+    QCOMPARE(loaded.name, def.name);
+    QCOMPARE(loaded.outputs.size(), 2);
+    QCOMPARE(loaded.outputs.at(1).key, QStringLiteral("Ibeta"));
+    QCOMPARE(loaded.outputs.at(1).unit, QStringLiteral("A"));
+    QCOMPARE(loaded.enabled, false);
+    QCOMPARE(loaded.sampleRate, 2000);
+
+    const FunctionDefinition legacy = FunctionDefinition::fromLegacyVirtualChannel(
+        QJsonObject{{QStringLiteral("name"), QStringLiteral("电压")},
+                    {QStringLiteral("unit"), QStringLiteral("V")},
+                    {QStringLiteral("color"), QStringLiteral("#3b82f6")},
+                    {QStringLiteral("code"), QStringLiteral("function tick(ctx) { return 1; }")}});
+    QCOMPARE(legacy.outputs.size(), 1);
+    QCOMPARE(legacy.outputs.first().key, QStringLiteral("value"));
+    QCOMPARE(legacy.outputs.first().name, QStringLiteral("电压"));
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()
