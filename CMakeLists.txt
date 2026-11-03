@@ -86,6 +86,8 @@ else()
 endif()
 
 qt_add_library(velixcore STATIC
+    src/data/safeconfigfile.cpp
+    src/data/safeconfigfile.h
     src/comm/datasource.h
     src/comm/serialsource.h
     src/comm/serialoptions.h

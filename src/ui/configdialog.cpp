@@ -16,7 +16,8 @@ ConfigDialog::ConfigDialog(Mode mode, const QList<ConfigBundle::Part> &available
 
     auto *note = new QLabel(exporting ? tr("勾选要导出的部分，全部存进一个文件，可以拿到别的电脑上导入。背景图也会一起存进去")
                                       : tr("灰色的是文件里没有的部分。勾上的部分会换成文件里的；"
-                                           "流程和文件区按方案合并：同一个方案更新，新方案加进来，现有的其他方案保留"),
+                                           "流程和文件区按方案合并：同一个方案更新，新方案加进来，现有的其他方案保留。"
+                                           "导入前会自动备份当前完整配置，可从设置菜单选择「恢复导入前配置…」。"),
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);

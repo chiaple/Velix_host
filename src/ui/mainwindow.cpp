@@ -53,6 +53,7 @@
 #include "comm/recording.h"
 #include "data/channelstore.h"
 #include "data/virtualchannelmanager.h"
+#include "data/safeconfigfile.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "data/terminalscreen.h"
@@ -380,10 +381,10 @@ void MainWindow::exportConfig()
     if (!path.endsWith(QLatin1String(".velix"), Qt::CaseInsensitive))
         path += QStringLiteral(".velix");
 
-    QFile file(path);
-    const QByteArray data = QJsonDocument(ConfigBundle::makeFile(collectConfig(dialog.selected()))).toJson();
-    if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size()) {
-        QMessageBox::warning(this, tr("导出配置"), tr("写不进 %1：%2").arg(path, file.errorString()));
+    const QJsonObject data = ConfigBundle::makeFile(collectConfig(dialog.selected()));
+    QString error;
+    if (!SafeConfigFile::write(path, data, &error, false)) {
+        QMessageBox::warning(this, tr("导出配置"), error);
         return;
     }
     m_console->appendInfo(tr("配置已导出到 %1").arg(path));
@@ -395,12 +396,17 @@ void MainWindow::importConfig()
                                                       tr("Velix 配置 (*.velix);;所有文件 (*)"));
     if (path.isEmpty())
         return;
+    importConfigFile(path);
+}
 
+void MainWindow::importConfigFile(const QString &path)
+{
     QFile file(path);
     QJsonParseError parseError;
     const QJsonDocument document =
         file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll(), &parseError) : QJsonDocument();
     QString error = file.isOpen() ? parseError.errorString() : file.errorString();
+    file.close();
     const QJsonObject parts = document.isObject() ? ConfigBundle::parts(document.object(), &error) : QJsonObject();
     if (parts.isEmpty()) {
         QMessageBox::warning(this, tr("导入配置"), tr("读不出 %1：%2").arg(path, error));
@@ -416,6 +422,14 @@ void MainWindow::importConfig()
     ConfigDialog dialog(ConfigDialog::Mode::Import, available, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
+    const QString backupPath = layoutFilePath() + QStringLiteral(".before-import.velix");
+    QDir().mkpath(QFileInfo(backupPath).absolutePath());
+    if (!SafeConfigFile::write(backupPath, ConfigBundle::makeFile(collectConfig(ConfigBundle::allParts())),
+                               &error, false)) {
+        QMessageBox::warning(this, tr("导入配置"), tr("未能备份当前配置，导入已取消。\n%1").arg(error));
+        return;
+    }
+    m_console->appendInfo(tr("导入前配置已备份到 %1，可通过「设置 → 恢复导入前配置」恢复").arg(backupPath));
     applyConfig(parts, dialog.selected());
     saveState();  // 马上存下来，万一程序异常退出也不丢
     m_console->appendInfo(tr("已从 %1 导入配置").arg(path));
@@ -596,6 +610,12 @@ void MainWindow::setupToolBar()
     configMenu->addSeparator();
     configMenu->addAction(tr("导出配置…"), this, &MainWindow::exportConfig);
     configMenu->addAction(tr("导入配置…"), this, &MainWindow::importConfig);
+    auto *restoreImport = configMenu->addAction(tr("恢复导入前配置…"), this, [this] {
+        importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
+    });
+    connect(configMenu, &QMenu::aboutToShow, this, [restoreImport] {
+        restoreImport->setEnabled(QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix")));
+    });
     configMenu->addSeparator();
     configMenu->addAction(tr("检查更新…"), this, [this] { checkForUpdates(false); });
     // 可以勾选的菜单项：存进设置，下次启动还记得
@@ -895,6 +915,14 @@ void MainWindow::updateRecordButton()
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数
 void MainWindow::connectDataFlow()
 {
+    connect(m_virtualChannels, &VirtualChannelManager::channelStateChanged, this,
+            [this](int index, const QString &error) {
+        if (!error.isEmpty()) {
+            const QString name = index >= 0 && index < m_store->count()
+                                     ? m_store->channel(index).name : QString::number(index);
+            m_console->appendInfo(tr("虚拟通道「%1」已暂停：%2").arg(name, error));
+        }
+    });
     // 工具栏
     connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, &MainWindow::applyProtocol);
@@ -906,6 +934,8 @@ void MainWindow::connectDataFlow()
         connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
         connect(source, &DataSource::bytesReceived, m_decoder, [this, source](const QByteArray &data) {
+            if (!data.isEmpty())
+                m_lastReceive.start();
             const auto *replay = qobject_cast<ReplaySource *>(source);
             m_virtualChannels->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
             m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
@@ -918,6 +948,7 @@ void MainWindow::connectDataFlow()
 
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source] {
+            m_lastReceive.invalidate();
             if (source != m_lastOpened) {
                 const QJsonArray definitions = m_virtualChannels->definitions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
@@ -1196,7 +1227,7 @@ void MainWindow::updateConnectionState()
         panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
 
     if (source) {
-        m_stateLabel->setText(tr("● 已连接 %1").arg(source->description()));
+        updateReceiveStatus();
         m_brand->setToolTip(tr("已连接 %1，点一下断开").arg(source->description()));
     } else if (pending) {
         m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
@@ -1366,6 +1397,7 @@ void MainWindow::updateBrandGlow()
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量
 void MainWindow::updateLinkStats()
 {
+    updateReceiveStatus();
     const StreamDecoder::Stats now = m_decoder->stats();
     const StreamDecoder::Stats &last = m_lastStats;
 
@@ -1380,6 +1412,17 @@ void MainWindow::updateLinkStats()
         m_statsLabel->setText(text);
     }
     m_lastStats = now;
+}
+
+void MainWindow::updateReceiveStatus()
+{
+    const DataSource *source = activeSource();
+    if (!source)
+        return; // 未连接/正在连接由 updateConnectionState 处理
+    const QString state = !m_lastReceive.isValid() ? tr("等待数据")
+        : m_lastReceive.elapsed() >= 2000 ? tr("暂无新数据") : tr("正在接收");
+    m_stateLabel->setText(tr("● 已连接 %1 · %2").arg(source->description(), state));
+    m_stateLabel->setToolTip(tr("连接状态与图表暂停互不影响；暂无新数据不代表连接已断开"));
 }
 
 void MainWindow::sendToDevice(const QByteArray &data)
@@ -1590,15 +1633,16 @@ void MainWindow::restoreState()
     QTimer::singleShot(0, this, &MainWindow::applySidebarWidth);
 
     // 布局文件不存在或者读不出来，就用默认布局
-    QFile file(layoutFilePath());
-    const QJsonDocument document = file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll())
-                                                                  : QJsonDocument();
-    if (document.isObject()) {
-        m_workspace->restoreLayout(document.object());
-        m_commands->loadJson(document.object().value("commands").toArray());  // 老文件没有这一项：没有指令
-        m_console->loadSettings(document.object().value("console").toObject());  // 老文件没有：用默认值
+    QString warning;
+    const QJsonObject layout = SafeConfigFile::read(layoutFilePath(), &warning);
+    if (!warning.isEmpty())
+        m_console->appendInfo(warning);
+    if (!layout.isEmpty()) {
+        m_workspace->restoreLayout(layout);
+        m_commands->loadJson(layout.value("commands").toArray());  // 老文件没有这一项：没有指令
+        m_console->loadSettings(layout.value("console").toObject());  // 老文件没有：用默认值
         // 方案(流程、规则、文件区)。流程要查指令，所以放在指令后面读。读不进来的原因写进命令行，那份配置原样留着
-        const QStringList errors = m_profiles->restore(document.object());
+        const QStringList errors = m_profiles->restore(layout);
         for (const QString &error : errors)
             m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));
     } else {
@@ -1607,7 +1651,7 @@ void MainWindow::restoreState()
     m_currentProfileId = m_profiles->at(m_profiles->currentIndex()).id;
 }
 
-void MainWindow::saveState() const
+void MainWindow::saveState()
 {
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -1620,12 +1664,13 @@ void MainWindow::saveState() const
     settings.setValue("workspace/collapsed", m_workspace->isCollapsed());
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
-    QFile file(layoutFilePath());
-    if (file.open(QIODevice::WriteOnly)) {
-        QJsonObject layout = m_workspace->saveLayout();
-        layout.insert("commands", m_commands->toJson());  // 指令跟布局存在一起，分享布局时指令跟着走
-        m_profiles->save(&layout);  // "profiles"，再加上当前方案的 "automation"、"files"
-        layout.insert("console", m_console->saveSettings());  // 跟设备有关的时间，分享布局时跟着走
-        file.write(QJsonDocument(layout).toJson());  // toJson() 默认带缩进，人也能看懂
+    QJsonObject layout = m_workspace->saveLayout();
+    layout.insert("commands", m_commands->toJson());
+    m_profiles->save(&layout);
+    layout.insert("console", m_console->saveSettings());
+    QString error;
+    if (!SafeConfigFile::write(layoutFilePath(), layout, &error)) {
+        m_console->appendInfo(error);
+        QMessageBox::warning(this, tr("配置保存失败"), error);
     }
 }

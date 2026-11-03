@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QElapsedTimer>
 #include <QSet>
 
 #include "data/configbundle.h"
@@ -96,6 +97,7 @@ private:
     void checkForUpdates(bool quiet);
     void showUpdate(const ReleaseInfo &release);
     void importConfig();
+    void importConfigFile(const QString &path);
     QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
@@ -130,7 +132,8 @@ private:
 
     // 启动时恢复、退出时保存：工作台布局存成 JSON 文件，串口、波特率、窗口大小存 QSettings
     void restoreState();
-    void saveState() const;
+    void saveState();
+    void updateReceiveStatus();
 
     // 数据通路
     QList<ConnectionPanel *> m_panels;  // 每种连接方式一个面板(里面带着它的数据源)
@@ -189,6 +192,7 @@ private:
     QString m_brandGlowKey;                            // 现在呼吸的是什么颜色(换状态时按它判断要不要重启动画)
     QPushButton *m_recordButton = nullptr;
     QLabel *m_stateLabel = nullptr;
+    QElapsedTimer m_lastReceive;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
     UpdateChecker *m_updates = nullptr;

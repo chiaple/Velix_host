@@ -1,8 +1,12 @@
 // 导出 / 导入配置文件：打包、拆包，以及流程、文件区按方案合并
 #include <QJsonArray>
 #include <QTest>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QDir>
 
 #include "data/configbundle.h"
+#include "data/safeconfigfile.h"
 
 namespace {
 
@@ -46,7 +50,49 @@ private slots:
     void mergeOnlyFlowsKeepsFiles();
     void mergeAddsNewProfiles();
     void mergeKeepsCurrentWhenFlowsNotImported();
+    void safeConfigRecoversBackup();
+    void backupFailureKeepsOriginal();
 };
+
+void TestConfigBundle::safeConfigRecoversBackup()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("layout.json");
+    const QJsonObject first{{"version", 3}, {"pages", QJsonArray()}};
+    const QJsonObject second{{"version", 3}, {"layoutLocked", true}};
+    QString error;
+    QVERIFY(SafeConfigFile::write(path, first, &error));
+    QVERIFY(SafeConfigFile::write(path, second, &error));
+    QCOMPARE(SafeConfigFile::read(path), second);
+    QVERIFY(SafeConfigFile::write(path, second, &error)); // 重复保存不挤掉上一版
+    QCOMPARE(SafeConfigFile::read(path + ".bak"), first);
+    QFile damaged(path);
+    QVERIFY(damaged.open(QIODevice::WriteOnly));
+    damaged.write("{truncated");
+    damaged.close();
+    QCOMPARE(SafeConfigFile::read(path, &error), first);
+    QVERIFY(error.contains(QStringLiteral("备份")));
+    QVERIFY(SafeConfigFile::write(path, second, &error));
+    QCOMPARE(SafeConfigFile::read(path + ".bak"), first); // 损坏主文件不污染备份
+    QVERIFY(!SafeConfigFile::write(path, {}, &error));
+    QCOMPARE(SafeConfigFile::read(path), second);
+}
+
+void TestConfigBundle::backupFailureKeepsOriginal()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("layout.json");
+    const QJsonObject first{{"version", 3}};
+    QVERIFY(SafeConfigFile::write(path, first));
+    // 用目录占住备份路径，可靠模拟写入失败（不受测试用户权限影响）。
+    QVERIFY(QDir().mkdir(path + ".bak"));
+    QString error;
+    QVERIFY(!SafeConfigFile::write(path, QJsonObject{{"version", 4}}, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(SafeConfigFile::read(path), first);
+}
 
 void TestConfigBundle::fileRoundTrip()
 {
