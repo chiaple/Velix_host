@@ -1,7 +1,10 @@
 #include <QTest>
+#include <QComboBox>
+#include <QSignalSpy>
 
 #include "data/channelstore.h"
 #include "ui/virtualchannelgrapheditor.h"
+#include "ui/channellistmodel.h"
 
 class TestVirtualGraphEditor : public QObject
 {
@@ -9,6 +12,8 @@ class TestVirtualGraphEditor : public QObject
 
 private slots:
     void codeRoundTrip();
+    void missingInputIsPreserved();
+    void channelRowsFollowStableSlots();
 };
 
 void TestVirtualGraphEditor::codeRoundTrip()
@@ -27,6 +32,42 @@ void TestVirtualGraphEditor::codeRoundTrip()
 
     // 手动改代码后哈希对不上，不能再反解析成图形
     QVERIFY(!other.applyCode(code + QStringLiteral("// manual change\n")));
+}
+
+void TestVirtualGraphEditor::missingInputIsPreserved()
+{
+    ChannelStore store;
+    store.applyMeta({{"A相", "V"}});
+    VirtualChannelGraphEditor editor(&store);
+    const QString code = editor.code(); // 默认实际通道 A相
+    ChannelStore empty;
+    VirtualChannelGraphEditor restored(&empty);
+    QVERIFY(restored.applyCode(code));
+    QCOMPARE(restored.code(), code);
+    QSignalSpy changed(&restored, &VirtualChannelGraphEditor::graphChanged);
+    empty.applyMeta({{"B相", "V"}});
+    QCOMPARE(restored.code(), code);
+    QCOMPARE(changed.count(), 0); // 数据源刷新不能悄悄覆盖用户的代码
+    auto *input = restored.findChild<QComboBox *>("virtualInputChannel");
+    QVERIFY(input->findText("A相") >= 0);
+    QVERIFY(input->findText("B相") >= 0);
+}
+
+void TestVirtualGraphEditor::channelRowsFollowStableSlots()
+{
+    ChannelStore store;
+    ChannelListModel model(&store);
+    store.addVirtualChannel("V", "", Qt::red);
+    store.applyMeta({{"A", "A"}, {"B", "V"}});
+    QCOMPARE(model.rowCount(), 4);
+    QCOMPARE(model.separatorRow(), 2);
+    QCOMPARE(model.channelIndexAt(0), 1);
+    QCOMPARE(model.channelIndexAt(1), 2);
+    QCOMPARE(model.channelIndexAt(2), -1);
+    QCOMPARE(model.channelIndexAt(3), 0);
+    QVERIFY(model.setData(model.index(3, ChannelListModel::NameColumn), "renamed V", Qt::EditRole));
+    QCOMPARE(store.channel(0).name, QString("renamed V"));
+    QCOMPARE(store.channel(1).name, QString("A"));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

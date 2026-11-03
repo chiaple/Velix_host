@@ -493,6 +493,10 @@ add_test(NAME tst_modelmesh COMMAND tst_modelmesh)
 qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/virtualchannelgrapheditor.cpp
     src/ui/virtualchannelgrapheditor.h
+    src/ui/channellistmodel.cpp
+    src/ui/channellistmodel.h
+    src/ui/theme.cpp
+    src/ui/theme.h
 )
 target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
@@ -501,5 +505,5 @@ add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
-                      tst_attitude tst_modelmesh
+                      tst_attitude tst_modelmesh tst_virtualgrapheditor
                       PROPERTIES WIN32_EXECUTABLE FALSE)

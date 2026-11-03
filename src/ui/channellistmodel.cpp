@@ -24,15 +24,8 @@ ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
 
 int ChannelListModel::separatorRow() const
 {
-    int firstVirtual = -1;
-    for (int i = 0; i < m_rows && i < m_store->count(); ++i) {
-        if (m_store->channel(i).virtualChannel) {
-            firstVirtual = i;
-            break;
-        }
-    }
-    // 第一个通道就是虚拟通道(还没有实际通道)时，上面没有可分隔的实际通道
-    return firstVirtual > 0 ? firstVirtual : -1;
+    const int actual = m_store->actualChannelCount();
+    return actual > 0 && actual < m_rows ? actual : -1;
 }
 
 int ChannelListModel::channelIndexAt(int row) const
@@ -42,7 +35,16 @@ int ChannelListModel::channelIndexAt(int row) const
         return -1;
     if (separator >= 0 && row == separator)
         return -1;
-    return separator >= 0 && row > separator ? row - 1 : row;
+    // 显示顺序按实际/虚拟分组，存储槽位保持稳定；后到的实际通道也不会混进虚拟组。
+    const int actual = m_store->actualChannelCount();
+    if (row < actual)
+        return m_store->actualChannelIndex(row);
+    int virtualRow = row - actual - (separator >= 0 ? 1 : 0);
+    for (int i = 0; i < m_store->count(); ++i) {
+        if (m_store->channel(i).virtualChannel && virtualRow-- == 0)
+            return i;
+    }
+    return -1;
 }
 
 int ChannelListModel::rowCount(const QModelIndex &parent) const

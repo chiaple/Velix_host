@@ -871,6 +871,7 @@ void MainWindow::toggleRecording()
     QJsonObject metadata;
     if (m_virtualChannels)
         metadata.insert(QStringLiteral("virtualChannels"), m_virtualChannels->definitions());
+    metadata.insert(QStringLiteral("virtualTimeOrigin"), m_virtualChannels->currentTime());
     if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));
@@ -904,7 +905,9 @@ void MainWindow::connectDataFlow()
         connect(panel, &ConnectionPanel::message, m_console, &ConsolePanel::appendInfo);
         connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
-        connect(source, &DataSource::bytesReceived, m_decoder, [this](const QByteArray &data) {
+        connect(source, &DataSource::bytesReceived, m_decoder, [this, source](const QByteArray &data) {
+            const auto *replay = qobject_cast<ReplaySource *>(source);
+            m_virtualChannels->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
             m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
             qsizetype used = 0;
             if (m_transfer)
@@ -916,13 +919,15 @@ void MainWindow::connectDataFlow()
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source] {
             if (source != m_lastOpened) {
+                const QJsonArray definitions = m_virtualChannels->definitions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
-                if (m_virtualChannels)
-                    m_virtualChannels->clear();
+                m_virtualChannels->clear();
+                m_virtualChannels->setDefinitions(definitions);
             }
-            // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义，实际帧到了再建通道
+            // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义并恢复通道槽位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
                 const QJsonObject metadata = replay->metadata();
+                m_virtualChannels->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
                 // 旧录制没有 virtualChannels 这一项，保留当前布局里的定义
                 if (m_virtualChannels && metadata.contains(QStringLiteral("virtualChannels")))
                     m_virtualChannels->setDefinitions(

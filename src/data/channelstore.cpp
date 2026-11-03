@@ -37,33 +37,44 @@ float ChannelStore::valueAt(int index, qint64 frameNumber) const
 
 void ChannelStore::appendFrames(const QList<QList<float>> &frames)
 {
+    if (!frames.isEmpty())
+        emit actualInputStarting();
     for (const QList<float> &frame : frames) {
         ensureChannels(int(qMin<qsizetype>(frame.size(), kMaxChannels)));
 
-        for (int i = 0; i < count(); ++i)
-            m_channels[size_t(i)].samples.push(i < frame.size() ? frame[i] : kNaN);
+        for (Channel &channel : m_channels)
+            channel.samples.push(kNaN);
+        for (int i = 0; i < actualChannelCount() && i < frame.size(); ++i) {
+            auto &samples = m_channels[size_t(actualChannelIndex(i))].samples;
+            samples.setAt(samples.size() - 1, frame[i]);
+        }
         ++m_totalFrames;
     }
 }
 
 void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
 {
+    if (!meta.isEmpty())
+        emit actualInputStarting();
     ensureChannels(int(qMin<qsizetype>(meta.size(), kMaxChannels)));
 
-    for (int i = 0; i < count() && i < meta.size(); ++i) {
-        Channel &channel = m_channels[size_t(i)];
+    for (int i = 0; i < actualChannelCount() && i < meta.size(); ++i) {
+        const int index = actualChannelIndex(i);
+        Channel &channel = m_channels[size_t(index)];
         if (!meta[i].name.isEmpty())
             channel.deviceName = meta[i].name;
         channel.deviceUnit = meta[i].unit;
-        refreshName(i);
-        refreshUnit(i);
+        refreshName(index);
+        refreshUnit(index);
     }
     emit channelsChanged();
 }
 
 // 清空数据，保留通道的名称、单位、颜色
-int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, const QColor &color)
+int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, const QColor &color, int index)
 {
+    if (index < 0 || index > count())
+        index = count();
     Channel channel;
     channel.name = name;
     channel.deviceName = name;
@@ -75,9 +86,13 @@ int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, co
     const qsizetype backlog = bufferedFrames();
     for (qsizetype i = 0; i < backlog; ++i)
         channel.samples.push(kNaN);
-    m_channels.push_back(std::move(channel));
+    m_channels.insert(m_channels.begin() + index, std::move(channel));
+    for (int &actual : m_actualIndices) {
+        if (actual >= index)
+            ++actual;
+    }
     emit channelsChanged();
-    return count() - 1;
+    return index;
 }
 
 void ChannelStore::removeVirtualChannel(int index)
@@ -85,6 +100,10 @@ void ChannelStore::removeVirtualChannel(int index)
     if (index < 0 || index >= count() || !m_channels[size_t(index)].virtualChannel)
         return;
     m_channels.erase(m_channels.begin() + index);
+    for (int &actual : m_actualIndices) {
+        if (actual > index)
+            --actual;
+    }
     emit channelsChanged();
 }
 
@@ -131,7 +150,7 @@ void ChannelStore::clear()
 
 void ChannelStore::setAlias(int index, const QString &alias)
 {
-    if (index < 0 || index >= kMaxChannels)
+    if (index < 0)
         return;
     const QString trimmed = alias.trimmed();
     if (trimmed.isEmpty())
@@ -147,7 +166,7 @@ void ChannelStore::setAliases(const QHash<int, QString> &aliases)
 {
     m_aliases.clear();
     for (auto it = aliases.cbegin(); it != aliases.cend(); ++it) {
-        if (it.key() >= 0 && it.key() < kMaxChannels && !it.value().trimmed().isEmpty())
+        if (it.key() >= 0 && !it.value().trimmed().isEmpty())
             m_aliases.insert(it.key(), it.value().trimmed());
     }
     for (int i = 0; i < count(); ++i)
@@ -157,7 +176,7 @@ void ChannelStore::setAliases(const QHash<int, QString> &aliases)
 
 void ChannelStore::setUnit(int index, const QString &unit)
 {
-    if (index < 0 || index >= kMaxChannels)
+    if (index < 0)
         return;
     const QString trimmed = unit.trimmed();
     if (trimmed.isEmpty())
@@ -173,7 +192,7 @@ void ChannelStore::setUnits(const QHash<int, QString> &units)
 {
     m_units.clear();
     for (auto it = units.cbegin(); it != units.cend(); ++it) {
-        if (it.key() >= 0 && it.key() < kMaxChannels && !it.value().trimmed().isEmpty())
+        if (it.key() >= 0 && !it.value().trimmed().isEmpty())
             m_units.insert(it.key(), it.value().trimmed());
     }
     for (int i = 0; i < count(); ++i)
@@ -196,26 +215,33 @@ void ChannelStore::refreshUnit(int index)
 void ChannelStore::reset()
 {
     m_channels.clear();
+    m_actualIndices.clear();
     m_totalFrames = 0;
     emit channelsChanged();
 }
 
+void ChannelStore::ensureActualChannels(int wanted)
+{
+    ensureChannels(qBound(0, wanted, kMaxChannels));
+}
+
 void ChannelStore::ensureChannels(int wanted)
 {
-    if (wanted <= count())
+    if (wanted <= actualChannelCount())
         return;
 
     // 新通道先补上 NaN，跟老通道的缓冲区一样长，下标才对得上
     const qsizetype backlog = bufferedFrames();
-    while (count() < wanted) {
+    while (actualChannelCount() < wanted) {
         Channel channel;
-        channel.deviceName = QStringLiteral("CH%1").arg(count());
+        channel.deviceName = QStringLiteral("CH%1").arg(actualChannelCount());
         channel.name = m_aliases.value(count(), channel.deviceName);
         channel.unit = m_units.value(count());
         channel.color = QColor(kPalette[count() % kPaletteSize]);
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)
             channel.samples.push(kNaN);
+        m_actualIndices.push_back(count());
         m_channels.push_back(std::move(channel));
     }
     emit channelsChanged();

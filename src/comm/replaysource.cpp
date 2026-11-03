@@ -68,8 +68,11 @@ void ReplaySource::playNext()
     // 不等的模式下(或者很多段挤在同一毫秒)：一次把到点的都放掉，免得定时器跑一万次
     QByteArray batch;
     const quint32 now = m_chunks.at(m_next).timeMs;
-    while (m_next < m_chunks.size() && (m_speed <= 0.0 || m_chunks.at(m_next).timeMs == now) && batch.size() < 65536)
+    // 最快回放也保留时间边界，虚拟通道才能按录制时间计算，而不是按机器运行速度计算。
+    while (m_next < m_chunks.size() && m_chunks.at(m_next).timeMs == now && batch.size() < 65536)
         batch += m_chunks.at(m_next++).data;
+    m_timestampSeconds = m_metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble()
+                         + double(now) / 1000.0;
     emit bytesReceived(batch);
     scheduleNext();
 }

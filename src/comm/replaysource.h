@@ -27,6 +27,7 @@ public:
     qint64 write(const QByteArray &data) override;  // 回放时发不出去，提示一下
     QString description() const override;
     QJsonObject metadata() const { return m_metadata; }
+    double timestampSeconds() const { return m_timestampSeconds; }
 
 private:
     void playNext();
@@ -40,4 +41,5 @@ private:
     bool m_open = false;
     QString m_name;
     QJsonObject m_metadata;
+    double m_timestampSeconds = 0.0;
 };

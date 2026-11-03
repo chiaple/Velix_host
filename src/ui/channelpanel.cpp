@@ -37,6 +37,7 @@ public:
         m_code = new QPlainTextEdit(this);
         m_graph = new VirtualChannelGraphEditor(store, this);
         m_color = QColor(QStringLiteral("#3b82f6"));
+        bool graphRecognized = true;
 
         if (editIndex >= 0) {
             const ChannelStore::Channel &channel = store->channel(editIndex);
@@ -44,7 +45,7 @@ public:
             m_unit->setText(channel.unit);
             m_color = channel.color;
             m_code->setPlainText(manager->code(editIndex));
-            m_graph->applyCode(m_code->toPlainText());
+            graphRecognized = m_graph->applyCode(m_code->toPlainText());
         } else {
             m_name->setText(QStringLiteral("虚拟通道"));
             m_graph->resetToDefault();
@@ -55,10 +56,14 @@ public:
         auto *tabs = new QTabWidget(this);
         tabs->addTab(m_graph, tr("图形"));
         tabs->addTab(m_code, tr("代码"));
+        if (!graphRecognized)
+            tabs->setCurrentIndex(1);
         m_syncHint = new QLabel(this);
         m_syncHint->setProperty("role", "hint");
         m_syncHint->setWordWrap(true);
-        m_syncHint->setText(tr("图形和代码双向同步；手动改代码后，如果还能识别，图形会跟着变，否则保留代码模式。"));
+        m_syncHint->setText(graphRecognized
+            ? tr("修改图形会生成代码；手写代码保留在代码页。")
+            : tr("当前是手写代码。修改图形会重新生成并替换代码。"));
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {

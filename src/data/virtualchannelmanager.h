@@ -45,12 +45,12 @@ public:
 private:
     qint64 m_frame = 0;
     double m_time = 0.0;
-    double m_rate = 1000.0;
+    double m_rate = 0.0;
     QHash<QString, double> m_values;
 };
 
 // 侧边栏新增的虚拟通道：每个通道一段 JavaScript，function tick(ctx) { return ...; }
-// 有实际帧时跟实际帧走；设备没数据时用 20ms 定时器补虚拟帧。
+// 有实际帧时跟实际帧走；设备没数据时每 20ms 按经过的时间批量补虚拟帧。
 class VirtualChannelManager : public QObject
 {
     Q_OBJECT
@@ -71,6 +71,12 @@ public:
     // 保存 / 恢复虚拟通道定义(名称、单位、颜色、代码)。回放和布局都靠它
     QJsonArray definitions() const;
     void setDefinitions(const QJsonArray &definitions);
+    // 与设备到达时间相同的单调时钟（秒）。回放可传录制时间；测试可传确定的时间。
+    void processFramesAt(const QList<QList<float>> &frames, double seconds);
+    void advanceIdleTo(double seconds);
+    // 负数切回实时；非负数为当前回放段的录制时间，禁止用墙上时间补帧。
+    void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
+    double currentTime() const;
 
 public slots:
     void processFrames(const QList<QList<float>> &frames);
@@ -82,6 +88,8 @@ private:
         QString unit;
         QString code;
         QColor color;
+        int storeIndex = -1;
+        int actualChannelCount = 0;
     };
 
     struct Entry
@@ -104,7 +112,6 @@ private:
                          double rate);
     void onIdle();
     void updateIdleInterval();
-    bool hasActualChannels() const;
     void clearLiveChannels();
     void materialize();
 
@@ -112,7 +119,11 @@ private:
     std::vector<Definition> m_definitions;
     std::vector<std::unique_ptr<Entry>> m_entries;
     QTimer m_idleTimer;
-    QElapsedTimer m_lastActual;
-    QElapsedTimer m_idleClock;
+    QElapsedTimer m_clock;
+    double m_lastActualTime = -1.0;
+    double m_lastIdleTime = 0.0;
+    double m_idleRemainder = 0.0;
+    bool m_legacyPending = false;
+    double m_inputTimestamp = -1.0;
     double m_time = 0.0;
 };

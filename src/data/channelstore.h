@@ -39,6 +39,11 @@ public:
     explicit ChannelStore(qsizetype capacity = 200000, QObject *parent = nullptr);
 
     int count() const { return int(m_channels.size()); }
+    // 设备帧里的第 n 路不一定是存储槽 n：虚拟通道可能先于设备通道创建。
+    // 已有槽位不挪动，图表保存的绑定编号就不会因设备增加通道而变。
+    int actualChannelCount() const { return int(m_actualIndices.size()); }
+    int actualChannelIndex(int number) const { return m_actualIndices.at(size_t(number)); }
+    void ensureActualChannels(int count);
     const Channel &channel(int index) const { return m_channels[size_t(index)]; }
 
     // 缓冲区最多存多少帧，以及现在存了多少帧(不超过容量)
@@ -56,7 +61,7 @@ public:
     void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)。用户改的名字留着
 
     // 虚拟通道：追加在最后，缓冲区补齐到和实际通道一样长。返回它在 ChannelStore 里的下标
-    int addVirtualChannel(const QString &name, const QString &unit, const QColor &color);
+    int addVirtualChannel(const QString &name, const QString &unit, const QColor &color, int index = -1);
     void removeVirtualChannel(int index);
     void updateVirtualChannel(int index, const QString &name, const QString &unit, const QColor &color);
     // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN
@@ -79,6 +84,7 @@ public:
     void setUnits(const QHash<int, QString> &units);
 
 signals:
+    void actualInputStarting();
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
 
 private:
@@ -89,6 +95,7 @@ private:
     QHash<int, QString> m_aliases;  // QHash：键 → 值的表，跟 Python 的 dict 一样
     QHash<int, QString> m_units;    // 用户改的单位，键是通道编号
     std::vector<Channel> m_channels;
+    std::vector<int> m_actualIndices;
     qsizetype m_capacity;
     qint64 m_totalFrames = 0;
 };

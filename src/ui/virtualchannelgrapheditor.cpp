@@ -15,6 +15,7 @@
 #include <QTableWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QSignalBlocker>
 
 #include "data/channelstore.h"
 
@@ -41,6 +42,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     , m_store(store)
 {
     m_source = new QComboBox(this);
+    m_source->setObjectName(QStringLiteral("virtualSource"));
     m_source->addItem(tr("实际通道"), QStringLiteral("channel"));
     m_source->addItem(tr("正弦波"), QStringLiteral("sine"));
     m_source->addItem(tr("方波"), QStringLiteral("square"));
@@ -49,6 +51,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_source->addItem(tr("常数"), QStringLiteral("constant"));
 
     m_channel = new QComboBox(this);
+    m_channel->setObjectName(QStringLiteral("virtualInputChannel"));
     m_amplitude = new QDoubleSpinBox(this);
     m_amplitude->setRange(-1e9, 1e9);
     m_amplitude->setDecimals(6);
@@ -72,7 +75,8 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_sampleRate->setDecimals(0);
     m_sampleRate->setValue(1000);
     m_sampleRate->setSuffix(tr(" Hz"));
-    m_sampleRate->setToolTip(tr("没有实际数据时，虚拟定时器的采样率"));
+    m_sampleRate->setToolTip(tr("没有实际数据时的采样率；多个虚拟通道共用其中最高的采样率。\n"
+                               "有实际数据时跟随输入，首批数据的 ctx.rate 为 0（尚未测得）。"));
 
     auto *sourceForm = new QFormLayout;
     sourceForm->addRow(tr("信号源"), m_source);
@@ -127,11 +131,14 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     });
 
     refreshChannels();
+    if (m_store)
+        connect(m_store, &ChannelStore::channelsChanged, this, &VirtualChannelGraphEditor::refreshChannels);
     updateSourceFields();
 }
 
 void VirtualChannelGraphEditor::refreshChannels()
 {
+    const QSignalBlocker blocker(m_channel);
     const QString current = m_channel->currentText();
     m_channel->clear();
     if (m_store) {
@@ -142,9 +149,9 @@ void VirtualChannelGraphEditor::refreshChannels()
         }
     }
     if (!current.isEmpty()) {
-        const int index = m_channel->findText(current);
-        if (index >= 0)
-            m_channel->setCurrentIndex(index);
+        if (m_channel->findText(current) < 0)
+            m_channel->addItem(current); // 设备暂未连接，仍保留公式引用的名称
+        m_channel->setCurrentText(current);
     }
     refreshStepValues();
 }
@@ -343,7 +350,10 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     const int sourceIndex = m_source->findData(graph.value(QStringLiteral("source")).toString());
     if (sourceIndex >= 0)
         m_source->setCurrentIndex(sourceIndex);
-    m_channel->setCurrentText(graph.value(QStringLiteral("channel")).toString());
+    const QString channelName = graph.value(QStringLiteral("channel")).toString();
+    if (!channelName.isEmpty() && m_channel->findText(channelName) < 0)
+        m_channel->addItem(channelName);
+    m_channel->setCurrentText(channelName);
     m_amplitude->setValue(graph.value(QStringLiteral("amplitude")).toDouble());
     m_frequency->setValue(graph.value(QStringLiteral("frequency")).toDouble());
     m_phase->setValue(graph.value(QStringLiteral("phase")).toDouble());

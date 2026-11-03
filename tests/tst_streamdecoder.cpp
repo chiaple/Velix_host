@@ -71,6 +71,10 @@ private slots:
     void storeKeepsUserNames();
     void storeKeepsUserUnits();
     void virtualChannelComputes();
+    void virtualChannelsKeepSlots();
+    void virtualChannelsRestoreWithoutDevice();
+    void virtualChannelsUseElapsedTime();
+    void virtualChannelsUseActualTiming();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void storeValueAtFrame();
@@ -521,7 +525,7 @@ void TestStreamDecoder::storeKeepsUserNames()
     // 存出来再整个换掉(读布局)
     QHash<int, QString> saved = store.aliases();
     QCOMPARE(saved.size(), 2);
-    store.setAliases({{0, QStringLiteral("A")}, {99, QStringLiteral("超出范围的不要")}});
+    store.setAliases({{0, QStringLiteral("A")}, {-1, QStringLiteral("无效编号不要")}});
     QCOMPARE(store.channel(0).name, QStringLiteral("A"));
     QCOMPARE(store.channel(1).name, QStringLiteral("CH1"));  // 不在新表里的恢复设备给的
     QCOMPARE(store.aliases().size(), 1);
@@ -556,7 +560,7 @@ void TestStreamDecoder::storeKeepsUserUnits()
 
     const QHash<int, QString> saved = store.units();
     QCOMPARE(saved.size(), 2);  // 1 和 2 都改过
-    store.setUnits({{0, QStringLiteral("A")}, {99, QStringLiteral("超出范围的不要")}});
+    store.setUnits({{0, QStringLiteral("A")}, {-1, QStringLiteral("无效编号不要")}});
     QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
     QCOMPARE(store.channel(1).unit, QString());
     QCOMPARE(store.units().size(), 1);
@@ -617,6 +621,125 @@ void TestStreamDecoder::virtualChannelComputes()
     store.appendFrames({{6.0f}});
     manager.processFrames({{6.0f}});
     QCOMPARE(store.channel(1).samples.last(), 18.0f);
+}
+
+void TestStreamDecoder::virtualChannelsKeepSlots()
+{
+    ChannelStore store(100);
+    store.appendFrames({{1}});
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("V", "V", Qt::red,
+                                      "function tick(ctx) { return ctx.value('CH1') * 2; }"));
+    store.setAlias(1, "virtual alias");
+    const QList<QList<float>> frames{{2, 99}, {3, 100}};
+    store.appendFrames(frames);
+    manager.processFramesAt(frames, 1.0);
+    QCOMPARE(store.actualChannelCount(), 2);
+    QCOMPARE(store.actualChannelIndex(1), 2);
+    QVERIFY(store.channel(1).virtualChannel);
+    QCOMPARE(store.valueAt(2, 1), 99.0f);
+    QCOMPARE(store.valueAt(1, 1), 198.0f);
+    QCOMPARE(store.valueAt(1, 2), 200.0f);
+    QVERIFY(std::isnan(store.valueAt(2, 0)));
+    store.applyMeta({{"A", "A"}, {"B", "B"}});
+    QCOMPARE(store.channel(2).name, QString("B"));
+    QCOMPARE(store.channel(1).name, QString("virtual alias"));
+
+    ChannelStore restored(100);
+    VirtualChannelManager other(&restored);
+    other.setDefinitions(manager.definitions());
+    QCOMPARE(restored.actualChannelIndex(1), 2);
+    QVERIFY(restored.channel(1).virtualChannel);
+    restored.appendFrames({{5, 6}});
+    other.processFramesAt({{5, 6}}, 2.0);
+    QCOMPARE(restored.channel(2).samples.last(), 6.0f);
+    QCOMPARE(restored.channel(1).samples.last(), 12.0f);
+}
+
+void TestStreamDecoder::virtualChannelsRestoreWithoutDevice()
+{
+    ChannelStore store(100);
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("V", "", Qt::red, "function tick(ctx) { return 42; }"));
+    ChannelStore restored(100);
+    VirtualChannelManager other(&restored);
+    other.setDefinitions(manager.definitions());
+    QCOMPARE(restored.count(), 1);
+    other.advanceIdleTo(0.1);
+    QVERIFY(restored.totalFrames() > 0);
+    QCOMPARE(restored.channel(0).samples.last(), 42.0f);
+    // 后接设备也不能占掉已绑定的虚拟槽位。
+    restored.appendFrames({{99}});
+    other.processFramesAt({{99}}, 0.2);
+    QCOMPARE(restored.actualChannelIndex(0), 1);
+    QCOMPARE(restored.channel(1).samples.last(), 99.0f);
+    QCOMPARE(restored.channel(0).samples.last(), 42.0f);
+
+    // 没有槽位字段的旧布局也能生成信号，首次输入后沿用旧版编号规则。
+    auto old = manager.definitions().first().toObject();
+    old.remove("storeIndex"); old.remove("actualChannelCount");
+    ChannelStore legacy(100);
+    VirtualChannelManager oldManager(&legacy);
+    oldManager.setDefinitions({old});
+    QCOMPARE(legacy.count(), 1);
+    legacy.appendFrames({{5}});
+    oldManager.processFramesAt({{5}}, 1.0);
+    QCOMPARE(legacy.actualChannelIndex(0), 0);
+    QVERIFY(legacy.channel(1).virtualChannel);
+}
+
+void TestStreamDecoder::virtualChannelsUseElapsedTime()
+{
+    ChannelStore store(20000);
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("time", "s", Qt::red,
+             "function tick(ctx) { return ctx.time; } tick.sampleRate=10000;"));
+    QVERIFY(manager.addVirtualChannel("rate", "Hz", Qt::blue,
+             "function tick(ctx) { return ctx.rate; } tick.sampleRate=100;"));
+    manager.advanceIdleTo(1.0);
+    const auto start = store.totalFrames();
+    // 非整数毫秒的唤醒间隔：余数要保留，不能丢小数帧。
+    for (int i = 1; i <= 7; ++i)
+        manager.advanceIdleTo(1.0 + double(i) / 7);
+    QCOMPARE(store.totalFrames() - start, 10000);
+    QCOMPARE(store.channel(1).samples.last(), 10000.0f);
+    const float dt = store.valueAt(0, start + 1) - store.valueAt(0, start);
+    QVERIFY(std::abs(dt - 0.0001f) < 1e-6f);
+    QVERIFY(std::abs(store.channel(0).samples.last() - 2.0f) < 0.0002f);
+
+    ChannelStore slowStore(200);
+    VirtualChannelManager slowManager(&slowStore);
+    QVERIFY(slowManager.addVirtualChannel("slow", "s", Qt::red,
+             "function tick(ctx) { return ctx.time; } tick.sampleRate=100;"));
+    slowManager.advanceIdleTo(10.0);
+    QCOMPARE(slowStore.totalFrames(), 100); // 长时间挂起后只补最后一秒
+    // 网格起点是创建通道的时刻，最后一帧与目标时间的差应小于一个采样周期。
+    QVERIFY(slowStore.channel(0).samples.last() <= 10.0f);
+    QVERIFY(slowStore.channel(0).samples.last() > 9.99f);
+}
+
+void TestStreamDecoder::virtualChannelsUseActualTiming()
+{
+    ChannelStore store(100);
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("time", "s", Qt::red, "function tick(ctx) { return ctx.time; }"));
+    QVERIFY(manager.addVirtualChannel("rate", "Hz", Qt::blue, "function tick(ctx) { return ctx.rate; }"));
+    store.appendFrames({{1}});
+    manager.processFramesAt({{1}}, 0.0);
+    QCOMPARE(store.channel(1).samples.last(), 0.0f); // 第一批帧率未知
+    for (int i = 1; i <= 5; ++i) {
+        store.appendFrames({{1}});
+        manager.processFramesAt({{1}}, i * 0.1);
+    }
+    QCOMPARE(store.channel(0).samples.last(), 0.5f);
+    QCOMPARE(store.channel(1).samples.last(), 10.0f);
+    store.appendFrames({{1}, {2}});
+    manager.processFramesAt({{1}, {2}}, 0.7);
+    QVERIFY(std::abs(store.valueAt(0, 6) - 0.6f) < 1e-6f);
+    QVERIFY(std::abs(store.valueAt(0, 7) - 0.7f) < 1e-6f);
+    // 进入虚拟生成模式时不能把整个实际接收阶段的时间再加一遍。
+    manager.advanceIdleTo(0.9);
+    QVERIFY(store.channel(0).samples.last() <= 0.9f);
 }
 
 void TestStreamDecoder::timeWindowFollowsAndPauses()

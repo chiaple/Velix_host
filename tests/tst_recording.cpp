@@ -6,9 +6,13 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <cmath>
 
 #include "comm/recording.h"
 #include "comm/replaysource.h"
+#include "comm/streamdecoder.h"
+#include "data/channelstore.h"
+#include "data/virtualchannelmanager.h"
 
 class TestRecording : public QObject
 {
@@ -20,6 +24,7 @@ private slots:
     void replayFastest();
     void replayKeepsTiming();
     void replayLoops();
+    void replayPreservesVirtualTime();
     void truncatedFile();
     void notARecording();
 
@@ -122,6 +127,43 @@ void TestRecording::replayLoops()
     QVERIFY(source.isOpen());                                // 循环：一直开着
     source.close();
     QVERIFY(!source.isOpen());
+}
+
+void TestRecording::replayPreservesVirtualTime()
+{
+    const QString path = m_dir.filePath("virtual-time.vxrec");
+    Recorder recorder;
+    QString error;
+    QVERIFY(recorder.start(path, QJsonObject{{"virtualTimeOrigin", 3.0}}, &error));
+    recorder.record("1\n");
+    QTest::qWait(40);
+    recorder.record("2\n");
+    QTest::qWait(40);
+    recorder.record("3\n");
+    recorder.stop();
+    QList<Recording::Chunk> chunks;
+    QVERIFY(Recording::load(path, &chunks, &error));
+    for (double speed : {0.0, 2.0}) {
+        ChannelStore store(100);
+        VirtualChannelManager manager(&store);
+        QVERIFY(manager.addVirtualChannel("time", "s", Qt::red,
+                                          "function tick(ctx) { return ctx.time; }"));
+        manager.setInputTimestamp(0.0);
+        StreamDecoder decoder;
+        ReplaySource source;
+        connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
+        connect(&decoder, &StreamDecoder::framesDecoded, &manager, &VirtualChannelManager::processFrames);
+        connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &bytes) {
+            manager.setInputTimestamp(source.timestampSeconds());
+            decoder.feed(bytes);
+        });
+        QSignalSpy closed(&source, &DataSource::closed);
+        QVERIFY(source.open(path, speed, false));
+        QVERIFY(closed.wait(2000));
+        QCOMPARE(store.totalFrames(), 3);
+        for (int i = 0; i < 3; ++i)
+            QVERIFY(std::abs(store.valueAt(0, i) - (3.0 + chunks[i].timeMs / 1000.0)) < 1e-6);
+    }
 }
 
 void TestRecording::truncatedFile()
