@@ -33,6 +33,9 @@ public:
         Q_UNUSED(rows)
         Q_UNUSED(cols)
     }
+    // 终端模式是不是只在连接时生效(SSH：终端类型开 shell 时就定了)。是的话，连着时切换终端模式，
+    // 主窗口会问要不要重新连接
+    virtual bool terminalFixedAtConnect() const { return false; }
 
 signals:
     void opened();

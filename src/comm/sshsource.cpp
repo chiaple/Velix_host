@@ -105,9 +105,7 @@ void SshSource::setTerminal(bool enabled, int rows, int cols)
 {
     m_rows = rows;
     m_cols = cols;
-    if (enabled != m_terminal && m_open)
-        emit notice(enabled ? tr("SSH：终端类型在连接时就定了，断开重连后清屏、颜色、全屏程序才能用")
-                            : tr("SSH：断开重连后换回普通命令行的输出(不带颜色控制码)"));
+    // 连着时切换终端模式，要重新开 shell 才生效：主窗口会弹窗问要不要重新连接(见 terminalFixedAtConnect)
     m_terminal = enabled;
     // 正在连接(还没 m_open)时也要告诉 SSH 线程：它开 shell 时用最新的大小
     if (m_worker && m_sessionTerminal)

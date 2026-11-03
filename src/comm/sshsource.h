@@ -40,6 +40,7 @@ public:
     qint64 write(const QByteArray &data) override;
     QString description() const override;
     void setTerminal(bool enabled, int rows, int cols) override;
+    bool terminalFixedAtConnect() const override { return true; }
 
 private:
     void stopThread();
