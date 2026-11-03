@@ -21,7 +21,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 - 各部分之间只用信号与槽连接，连线集中在 `MainWindow::connectDataFlow()`
 - 外观写在 `src/style/theme.qss`，颜色写成 `@名字`，名字和夜间 / 白天的默认值登记在 `src/style/colors.json`。
   C++ 里只设 `objectName` / `role` 属性，不写颜色；波形绘制这类 QPainter 代码用 `Theme::color("名字")` 取色，也不写死颜色
-- 新增 `.cpp` / `.h` 要加进 `CMakeLists.txt`，并更新 README 的目录结构
+- 新增 `.cpp` / `.h` 要加进 `CMakeLists.txt`(README 的目录结构发版时再补)
 
 ## 云端容器里编译
 
@@ -38,13 +38,14 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 1. 编译无警告(`tools/build.sh` 已带 `-Wall -Wextra`)
 2. 测试通过。开发中只跑相关的(`tools/build.sh test 名字`)，提交前跑一次全部；改了核心库就补对应的测试
 3. 改了布局、新加了界面才截图，一般只截一张(截图很费额度)。小的文字、颜色改动不用截
-4. README 里受影响的部分(功能列表、目录结构、协议约定)同步更新
+4. **平时不改 README**(用户的要求)，发版时一起更新，见 `docs/dev-notes.md`「发布新版本」。
+   设备协议约定(`#CH`、`#DT` 这类)也是发版时写进 README，平时写在提交信息和 Issue 里
 5. 改了拖放、`third_party/libvterm`、自动化配置格式，或者测试里用原始字符串：先读 `docs/dev-notes.md` 第一节
 
 ## 特定任务先读 docs/dev-notes.md
 
 - 写 Windows 专用代码、跑「打包发布」验证 Windows、Windows 上测试不过 → 「Windows 上容易踩的坑」
-- 发布新版本(写更新说明、打标签) → 「发布新版本」
+- 发布新版本(写更新说明、更新 README、打标签) → 「发布新版本」
 - 用户那边复现不了的问题、SSH / 终端问题、容器里缺东西 → 「排查方法」
 
 ## 提交和推送
