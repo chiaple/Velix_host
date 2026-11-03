@@ -93,6 +93,9 @@
   布局和导出文件先写临时文件、成功后再替换；布局另保留上一份有效的 `workspace.json.bak`，
   主文件无法解析时自动尝试恢复备份，并在命令行提示。保存失败会明确报告，不静默覆盖。
   导入前先备份完整配置，备份失败就停止导入；「设置 → 恢复导入前配置…」可选要恢复的部分。
+- **导出数据 (CSV)**：「设置」菜单 → 导出数据 (CSV)…。范围选缓冲区里的全部数据，或者测量游标 A ~ B 之间
+  (开着游标时默认选这个)；通道默认全勾，可以只勾要的。第一列是帧号(跟波形横轴、游标读数一样)，
+  后面每个通道一列，表头「名字 (单位)」；没有值的单元格留空。文件是带 BOM 的 UTF-8，Windows 上的 Excel 直接打开中文不乱码
 - **启动动画**：屏幕正中显示大 logo(保持原图透明)，淡入、停一会儿、淡出，然后主窗口淡入，大约 2 秒；点一下 logo 直接跳过
 - **工作台**：多个页面(标签页)，「＋ 添加」菜单里的「新建页面」或标签栏右边的「＋」新建空白页面，双击标签改名。
   页面标签就在「工作台 ＋添加」同一行(不单独占一行)，只有一个页面时不显示标签。
@@ -498,6 +501,7 @@ src/
 │   ├── filestore.*           文件区：名字、路径、默认传输方式，读文件、CRC32
 │   ├── terminalscreen.*      终端屏幕：把设备发来的字节(带控制序列)交给 libvterm，得到每一格的字和颜色；按键翻成要发的字节
 │   ├── configbundle.*        导出配置文件(.velix)的打包、拆包，流程和文件区按方案合并
+│   ├── csvexport.*           通道数据导出成 CSV：表头、空值、范围截到缓冲区
 │   ├── safeconfigfile.*      配置原子写入、上一版备份和损坏后恢复
 │   ├── modelmesh.*           OBJ / STL 模型解析、Z 轴转 Y 轴、居中缩放
 │   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪、最近的空位、跟邻居吸附对齐、对齐参考线
@@ -573,10 +577,11 @@ src/
 │   ├── imagecropdialog.*     裁剪背景图：转 90°、拖框选用图片的哪一块，滚轮调大小
 │   ├── imageeffects.*        背景图模糊(毛玻璃)
 │   ├── configdialog.*        导出 / 导入配置时勾选要哪几部分
+│   ├── csvexportdialog.*     导出 CSV 时选范围(全部 / 游标 A~B)和通道
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)
+tests/                      单元测试：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(虚拟通道编辑和错误显示)、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)

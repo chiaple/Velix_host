@@ -18,6 +18,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QFileDialog>
+#include <QSaveFile>
 #include <QIcon>
 #include <QJsonDocument>
 #include <QLabel>
@@ -69,6 +70,7 @@
 #include "ui/commandpanel.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
+#include "ui/csvexportdialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
@@ -390,6 +392,39 @@ void MainWindow::exportConfig()
     m_console->appendInfo(tr("配置已导出到 %1").arg(path));
 }
 
+// 导出 CSV：先选范围和通道，再选存到哪。
+// QSaveFile：先写进一个临时文件，全部写成功才换成正式文件名，写到一半出错不会留下半截文件
+void MainWindow::exportCsv()
+{
+    CsvExportDialog dialog(m_store, m_workspace->timeWindow(), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    QString path = QFileDialog::getSaveFileName(this, tr("导出数据"),
+                                                QDir::homePath() + QStringLiteral("/Velix 数据 %1.csv").arg(stamp),
+                                                tr("CSV 表格 (*.csv)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+        path += QStringLiteral(".csv");
+
+    // 对话框打开期间数据还在进来，最老的帧可能被挤出缓冲区：再截一次，保证每一行都有数据
+    const CsvExport::Range range = CsvExport::clampToBuffer(*m_store, dialog.range());
+    const QList<int> channels = dialog.channels();
+    QSaveFile file(path);
+    QString error;
+    if (!file.open(QIODevice::WriteOnly))
+        error = file.errorString();
+    else if (!CsvExport::write(*m_store, channels, range, &file, &error) || !file.commit())
+        error = error.isEmpty() ? file.errorString() : error;
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("导出数据"), tr("没能写入 %1：%2").arg(path, error));
+        return;
+    }
+    m_console->appendInfo(tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(channels.size()).arg(path));
+}
+
 void MainWindow::importConfig()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
@@ -600,7 +635,7 @@ void MainWindow::setupToolBar()
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *config = new QPushButton(tr("设置"), bar);
     config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
-    config->setToolTip(tr("外观、导出 / 导入配置、检查更新"));
+    config->setToolTip(tr("外观、导出 / 导入配置、导出数据、检查更新"));
     auto *configMenu = new QMenu(config);
     configMenu->addAction(tr("自定义协议…"), this, &MainWindow::editCustomProtocols);
     configMenu->addAction(tr("外观…"), this, [this] {
@@ -617,7 +652,9 @@ void MainWindow::setupToolBar()
         restoreImport->setEnabled(QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix")));
     });
     configMenu->addSeparator();
-    configMenu->addAction(tr("检查更新…"), this, [this] { checkForUpdates(false); });
+configMenu->addAction(tr("导出数据 (CSV)…"), this, &MainWindow::exportCsv);
+    configMenu->addSeparator();
+        configMenu->addAction(tr("检查更新…"), this, [this] { checkForUpdates(false); });
     // 可以勾选的菜单项：存进设置，下次启动还记得
     auto *autoCheck = configMenu->addAction(tr("启动时自动检查更新"));
     autoCheck->setCheckable(true);

@@ -46,6 +46,8 @@ public:
     void resetToDefault();  // 一个页面，放一个显示全部通道的波形图
     void setLayoutLocked(bool locked);
     bool isLayoutLocked() const { return m_layoutLocked; }
+    // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
+    TimeWindow *timeWindow() const { return m_window; }
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }

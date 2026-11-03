@@ -130,6 +130,8 @@ qt_add_library(velixcore STATIC
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp
+    src/data/csvexport.h
+    src/data/csvexport.cpp
     src/data/virtualchannelmanager.h
     src/data/virtualchannelmanager.cpp
     src/data/timewindow.h
@@ -294,6 +296,8 @@ qt_add_executable(appVelixHost
     src/ui/imageeffects.cpp
     src/ui/configdialog.h
     src/ui/configdialog.cpp
+    src/ui/csvexportdialog.h
+    src/ui/csvexportdialog.cpp
     src/ui/customprotocoldialog.h
     src/ui/customprotocoldialog.cpp
     src/ui/connection/connectionpanel.h
@@ -512,11 +516,15 @@ qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
 )
 target_link_libraries(tst_layoutlock PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_layoutlock COMMAND tst_layoutlock)
+qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
+target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_csvexport COMMAND tst_csvexport)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
-                      tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock
+                      tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       PROPERTIES WIN32_EXECUTABLE FALSE)

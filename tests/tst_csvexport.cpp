@@ -1,0 +1,125 @@
+// CSV 导出：表头(名字、单位、要转义的名字)、空值、范围截到缓冲区、写满一批后分批写
+#include <QBuffer>
+#include <QTest>
+
+#include <limits>
+
+#include "data/channelstore.h"
+#include "data/csvexport.h"
+
+class TestCsvExport : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void headerAndRows();
+    void missingValueIsEmptyCell();
+    void escapesSpecialNames();
+    void rangeClampedToBuffer();
+    void emptyStore();
+    void largeExportIsComplete();
+};
+
+// 把 CSV 写进内存(QBuffer：当文件用的一块内存)，去掉 BOM，按行拆开
+static QStringList exportLines(const ChannelStore &store, const QList<int> &channels, CsvExport::Range range)
+{
+    QBuffer buffer;
+    buffer.open(QIODevice::WriteOnly);
+    if (!CsvExport::write(store, channels, range, &buffer))
+        return {};
+    QByteArray data = buffer.data();
+    if (!data.startsWith("\xEF\xBB\xBF"))
+        return {QStringLiteral("缺 BOM")};
+    data.remove(0, 3);
+    QStringList lines = QString::fromUtf8(data).split(QStringLiteral("\r\n"));
+    if (lines.last().isEmpty())
+        lines.removeLast();  // 最后一行也有换行，拆完多一个空串
+    return lines;
+}
+
+void TestCsvExport::headerAndRows()
+{
+    ChannelStore store(100);
+    store.appendFrames({{1.0f, 10.0f}, {2.5f, -20.0f}, {3.0f, 0.125f}});
+    store.applyMeta({{QStringLiteral("电流"), QStringLiteral("A")}, {QStringLiteral("Speed"), QString()}});
+
+    const QStringList lines = exportLines(store, {0, 1}, CsvExport::bufferedRange(store));
+    const QStringList expected{
+        QStringLiteral("帧号,电流 (A),Speed"),
+        QStringLiteral("0,1,10"),
+        QStringLiteral("1,2.5,-20"),
+        QStringLiteral("2,3,0.125"),
+    };
+    QCOMPARE(lines, expected);
+
+    // 只导出第二个通道、只要第 1~2 帧，列的顺序跟传进去的一样
+    const QStringList part = exportLines(store, {1}, {1, 2});
+    QCOMPARE(part, (QStringList{QStringLiteral("帧号,Speed"), QStringLiteral("1,-20"), QStringLiteral("2,0.125")}));
+}
+
+void TestCsvExport::missingValueIsEmptyCell()
+{
+    ChannelStore store(100);
+    store.appendFrames({{1.0f}});                                   // 第一帧只有一个通道
+    store.appendFrames({{std::numeric_limits<float>::quiet_NaN(), 5.0f}});  // 第二帧第一个通道没值
+    const QStringList lines = exportLines(store, {0, 1}, CsvExport::bufferedRange(store));
+    QCOMPARE(lines, (QStringList{QStringLiteral("帧号,CH0,CH1"), QStringLiteral("0,1,"), QStringLiteral("1,,5")}));
+}
+
+void TestCsvExport::escapesSpecialNames()
+{
+    QCOMPARE(CsvExport::escape(QStringLiteral("plain")), QStringLiteral("plain"));
+    QCOMPARE(CsvExport::escape(QStringLiteral("a,b")), QStringLiteral("\"a,b\""));
+    QCOMPARE(CsvExport::escape(QStringLiteral("say \"hi\"")), QStringLiteral("\"say \"\"hi\"\"\""));
+
+    ChannelStore store(10);
+    store.appendFrames({{1.0f}});
+    store.applyMeta({{QStringLiteral("x,y"), QStringLiteral("m")}});
+    QCOMPARE(exportLines(store, {0}, CsvExport::bufferedRange(store)).first(),
+             QStringLiteral("帧号,\"x,y (m)\""));
+}
+
+void TestCsvExport::rangeClampedToBuffer()
+{
+    ChannelStore store(4);  // 只存最近 4 帧
+    for (int i = 0; i < 10; ++i)
+        store.appendFrames({{float(i)}});
+
+    const CsvExport::Range buffered = CsvExport::bufferedRange(store);
+    QCOMPARE(buffered.first, 6);
+    QCOMPARE(buffered.last, 9);
+    QCOMPARE(buffered.count(), 4);
+
+    // 游标 A 停在已经被挤掉的第 2 帧、B 在第 7 帧，而且 A、B 反着放
+    const CsvExport::Range clamped = CsvExport::clampToBuffer(store, {7, 2});
+    QCOMPARE(clamped.first, 6);
+    QCOMPARE(clamped.last, 7);
+
+    // 整段都已经被挤掉：空
+    QVERIFY(CsvExport::clampToBuffer(store, {0, 3}).isEmpty());
+}
+
+void TestCsvExport::emptyStore()
+{
+    ChannelStore store(10);
+    QVERIFY(CsvExport::bufferedRange(store).isEmpty());
+    QCOMPARE(exportLines(store, {}, CsvExport::bufferedRange(store)), QStringList{QStringLiteral("帧号")});
+}
+
+void TestCsvExport::largeExportIsComplete()
+{
+    // 超过一次攒的 1 MB，要分好几批写；检查一行没丢、最后一行对
+    const int frames = 60000;
+    ChannelStore store(frames);
+    QList<QList<float>> data;
+    for (int i = 0; i < frames; ++i)
+        data.append({float(i), float(i) * 0.5f, -float(i)});
+    store.appendFrames(data);
+
+    const QStringList lines = exportLines(store, {0, 1, 2}, CsvExport::bufferedRange(store));
+    QCOMPARE(lines.size(), frames + 1);
+    QCOMPARE(lines.last(), QStringLiteral("59999,59999,29999.5,-59999"));
+}
+
+QTEST_GUILESS_MAIN(TestCsvExport)
+#include "tst_csvexport.moc"
