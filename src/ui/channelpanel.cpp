@@ -175,6 +175,15 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
                         QMessageBox::warning(this, tr("虚拟通道"), error);
                 });
             }
+            menu.addAction(tr("删除虚拟通道…"), this, [this, store, virtualChannels, row] {
+                if (QMessageBox::question(this, tr("删除虚拟通道"),
+                                          tr("确定删除「%1」吗？").arg(store->channel(row).name))
+                    != QMessageBox::Yes)
+                    return;
+                QString error;
+                if (!virtualChannels->removeVirtualChannel(row, &error))
+                    QMessageBox::warning(this, tr("删除虚拟通道"), error);
+            });
             menu.addSeparator();
         }
         menu.addAction(tr("改名…"), table, [table, index] {
