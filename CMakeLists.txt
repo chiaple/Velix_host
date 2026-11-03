@@ -302,6 +302,8 @@ qt_add_executable(appVelixHost
     src/ui/configdialog.cpp
     src/ui/csvexportdialog.h
     src/ui/csvexportdialog.cpp
+    src/ui/glowbutton.h
+    src/ui/glowbutton.cpp
     src/ui/customprotocoldialog.h
     src/ui/customprotocoldialog.cpp
     src/ui/connection/connectionpanel.h
