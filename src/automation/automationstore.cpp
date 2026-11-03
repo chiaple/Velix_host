@@ -14,7 +14,7 @@ namespace Automation {
 namespace {
 
 // 「传输文件」的 file 正好是 "${变量}"、自己又没写 fileBy 时，按变量的设置补上 fileBy。
-// 在换变量之前做(换完就看不出用的是哪个变量了)；if 的分支里也要找
+// 在换变量之前做(换完就看不出用的是哪个变量了)；if 的分支、repeat 的循环体里也要找
 void applyFileBy(QJsonArray &steps, const QMap<QString, FileStore::Match> &fileBy)
 {
     static const QRegularExpression whole(QStringLiteral(R"(^\$\{\s*([^}]*?)\s*\}$)"));
@@ -27,7 +27,7 @@ void applyFileBy(QJsonArray &steps, const QMap<QString, FileStore::Match> &fileB
             if (by != FileStore::Match::Any)
                 step.insert("fileBy", FileStore::matchKey(by));
         }
-        for (const char *branch : {"then", "else"}) {
+        for (const char *branch : {"then", "else", "steps"}) {  // steps：repeat 的循环体
             if (step.contains(QLatin1String(branch))) {
                 QJsonArray inner = step.value(QLatin1String(branch)).toArray();
                 applyFileBy(inner, fileBy);
@@ -144,6 +144,19 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
 
     // 换上变量的值再读一遍，得到运行用的那份。
     // 先转回 JSON 换字符串，再用同一个 fromJson 读：数字、正则这些检查不用再写一份
+    // set、saveAs 改的变量(运行中的变量)读配置时不换：留着 ${名字}，运行到那一步再换成当时的值。
+    // 它们在全局变量里有同名的，全局的值就是每次运行开始时的初值
+    QStringList runtimeNames;
+    for (const Flow &flow : std::as_const(flows)) {
+        for (const QString &name : runtimeVariableNames(flow.steps)) {
+            if (!runtimeNames.contains(name))
+                runtimeNames.append(name);
+        }
+    }
+    Variables loadTime = variables;
+    for (const QString &name : std::as_const(runtimeNames))
+        loadTime.remove(name);
+
     QList<Flow> runtimeFlows;
     for (const Flow &flow : std::as_const(flows)) {
         QStringList missing;
@@ -151,7 +164,9 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         QJsonArray steps = withFileBy.value("steps").toArray();
         applyFileBy(steps, variableFileBy);
         withFileBy.insert("steps", steps);
-        const QJsonObject expanded = expandVariables(withFileBy, variables, &missing).toObject();
+        const QJsonObject expanded = expandVariables(withFileBy, loadTime, &missing).toObject();
+        for (const QString &name : std::as_const(runtimeNames))
+            missing.removeAll(name);  // 运行中的变量本来就要留到运行时
         Flow runtime;
         if (!missing.isEmpty())
             problems.append(tr("流程「%1」用到的变量 %2 没有定义").arg(flow.id, missing.join(QStringLiteral("、"))));

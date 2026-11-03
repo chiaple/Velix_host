@@ -29,7 +29,13 @@ struct Step
         Call,    // 调用子流程，拿到它的结果再决定往下走还是一起失败
         Transfer,  // 传输文件区里的一个文件(XMODEM / YMODEM / 原样发送)，传完再往下走
         Sound,     // 放提示音(比如流程完成了提醒一下)，不等声音放完就往下走
+        Repeat,    // 循环：把里面的步骤执行 times 次，或者执行到 until 满足为止
+        Goto,      // 跳到同一层或外层的某一步(按步骤 id 找)
+        Set,       // 运行中给变量赋值，后面的步骤用 ${名字} 取
+        Notify,    // 弹出提示；可以等用户点「继续」再往下走(比如"请插上下一块板子")
     };
+
+    static constexpr int kMaxRepeat = 100000;  // 循环次数上限
 
     Type type = Type::Log;
     QString id;  // 可选，日志里显示，方便认出是哪一步
@@ -38,14 +44,21 @@ struct Step
     QString command;  // 指令台里指令的编号；写了这个就不看下面三项
     Command inlineCommand;  // 直接写在步骤里的内容(复用指令的格式：文本 / 十六进制、行尾)
 
-    // Wait、If
+    // Wait、If、Repeat 的 until
     Extract extract;
     Condition condition;
+    // If、Repeat 的 until：判断这个变量的值，而不是"最近等到的那一行"。空 = 判断那一行
+    // Set：要赋值的变量名
+    QString variable;
+    // Wait：等到的那一行按 extract 取出来的值存进这个变量(运行中的变量)，空 = 不存
+    QString saveAs;
+    // Wait 的 onTimeout 为 goto 时、Goto 步骤：跳到 id 是这个的步骤
+    QString gotoTarget;
     // Wait
     int timeoutMs = 1000;
     int retries = 0;            // 超时后再等几次
     bool resendOnRetry = false;  // 重试前把上一次发送的内容再发一遍
-    bool continueOnTimeout = false;  // 次数用完：false 流程失败，true 记一笔接着往下走
+    bool continueOnTimeout = false;  // 次数用完：false 流程失败，true 记一笔接着往下走(gotoTarget 不空就跳过去)
 
     // Delay
     int ms = 0;
@@ -56,7 +69,18 @@ struct Step
     std::vector<Step> thenSteps;
     std::vector<Step> elseSteps;
 
-    // Log、Return
+    // Repeat：执行几次(0 = 不限次数，这时必须有 until)；hasUntil 时每执行完一遍判断一次，满足就结束循环
+    int times = 0;
+    bool hasUntil = false;
+    std::vector<Step> repeatSteps;
+
+    // Set：赋的值，可以带 ${别的变量}
+    QString value;
+
+    // Notify：true = 弹窗等用户点「继续」才往下走(点「停止」流程就取消)；false = 弹出来就接着往下走
+    bool waitForUser = false;
+
+    // Log、Return、Notify
     QString message;
     // Return
     bool success = true;
@@ -94,5 +118,8 @@ struct Flow
 };
 
 QString stepTypeName(Step::Type type);  // "send"、"wait"……日志和出错信息里用
+
+// 这些步骤里 set、wait 的 saveAs 用到的变量名(运行中会变的变量)，包括 if、repeat 里面的
+QStringList runtimeVariableNames(const std::vector<Step> &steps);
 
 } // namespace Automation

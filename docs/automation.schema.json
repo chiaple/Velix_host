@@ -9,7 +9,7 @@
     "manualSend": {"enum": ["ask", "allow"], "default": "ask", "description": "user's manual sends while a flow runs: confirm first / send directly"},
     "variables": {
       "type": "object",
-      "description": "Any string in flows/rules may contain ${NAME}; replaced before running",
+      "description": "Any string in flows/rules may contain ${NAME}; replaced before running (names also written by set/saveAs: replaced when the step runs, this value is the initial value)",
       "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
       "additionalProperties": {
         "anyOf": [
@@ -46,7 +46,8 @@
       "anyOf": [
         {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
-        {"$ref": "#/$defs/sound"}
+        {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
+        {"$ref": "#/$defs/notify"}
       ]
     },
     "send": {
@@ -77,7 +78,9 @@
         "timeoutMs": {"type": "integer", "exclusiveMinimum": 0, "default": 1000},
         "retries": {"type": "integer", "minimum": 0, "default": 0},
         "resend": {"type": "boolean", "default": false, "description": "resend the last send before each retry"},
-        "onTimeout": {"enum": ["fail", "continue"], "default": "fail"}
+        "onTimeout": {"enum": ["fail", "continue", "goto"], "default": "fail"},
+        "goto": {"type": "string", "minLength": 1, "description": "onTimeout goto: id of a step in the same or an enclosing step list"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the extracted value of the matched line in this runtime variable"}
       }
     },
     "delay": {
@@ -97,6 +100,7 @@
       "properties": {
         "type": {"const": "if"},
         "id": {"type": "string"},
+        "variable": {"$ref": "#/$defs/variableName", "description": "test this variable's current value instead of the last waited line"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
         "then": {"$ref": "#/$defs/steps"},
@@ -126,6 +130,62 @@
                        "description": "0 = play once; >0 = loop for this long. The flow does not wait for it"}
       }
     },
+    "repeat": {
+      "type": "object",
+      "required": ["type", "steps"],
+      "anyOf": [{"required": ["times"]}, {"required": ["until"]}],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "repeat"},
+        "id": {"type": "string"},
+        "times": {"type": "integer", "minimum": 0, "maximum": 100000, "default": 0, "description": "0 = unlimited (needs until)"},
+        "until": {
+          "type": "object",
+          "required": ["condition"],
+          "additionalProperties": false,
+          "description": "checked after each pass; true ends the loop",
+          "properties": {
+            "variable": {"$ref": "#/$defs/variableName", "description": "test this variable instead of the last waited line"},
+            "extract": {"$ref": "#/$defs/extract"},
+            "condition": {"$ref": "#/$defs/condition"}
+          }
+        },
+        "steps": {"$ref": "#/$defs/steps"}
+      }
+    },
+    "goto": {
+      "type": "object",
+      "required": ["type", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "goto"},
+        "id": {"type": "string"},
+        "target": {"type": "string", "minLength": 1, "description": "id of a step in the same or an enclosing step list (same flow)"}
+      }
+    },
+    "set": {
+      "type": "object",
+      "required": ["type", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "set"},
+        "id": {"type": "string"},
+        "name": {"$ref": "#/$defs/variableName"},
+        "value": {"type": "string", "default": "", "description": "may contain ${OTHER}"}
+      }
+    },
+    "notify": {
+      "type": "object",
+      "required": ["type", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "notify"},
+        "id": {"type": "string"},
+        "message": {"type": "string", "minLength": 1},
+        "wait": {"type": "boolean", "default": false, "description": "true: pause until the user clicks Continue (Stop cancels the flow)"}
+      }
+    },
+    "variableName": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
     "return": {
       "type": "object",
       "required": ["type"],

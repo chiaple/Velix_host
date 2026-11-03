@@ -113,7 +113,9 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 这样数值、正则的检查只写一份：`Condition` / `send` 碰到带 `${` 的值先跳过检查，换完再查。
 变量没定义、换完不合法都算配置错误，整份不换。界面上改变量也是拼一份新配置走 `load`，跟改流程同一条路。
 
-还没做：运行中改变量(`wait` 的 `saveAs` 把提取到的值存进变量、`set` 步骤)，要等有实际需要再加。
+运行中改变量(第五阶段)：`wait` 的 `saveAs` 把提取到的值存进变量、`set` 步骤赋值。被它们写的变量名
+(`runtimeVariableNames` 从所有流程里收集)读配置时不换，留着 `${名字}`；`FlowRunner` 每次 `start` 用全局变量的值做初值
+(没有就是空)，执行发送、日志、条件目标值、传输文件名、提示时才换成当时的值。`if` / `repeat.until` 写了 `variable` 就判断变量的值。
 
 ## 5. 规则引擎
 
@@ -155,14 +157,19 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 
 每一步都可以写 `id`，日志和当前位置里显示它(「设备升级 › Flash 升级 › 等待握手」)。
 
-后面再做(第五、六阶段)：
+第五阶段加的：
 
 | `type` | 作用 | 参数 |
 |---|---|---|
-| `notify` | 弹出提示 | `message` |
-| `repeat` | 循环 | `times` 或 `until`(条件)，`steps` |
-| 变量 | `wait` 加 `saveAs`，后面用 `${名字}`；`if` 可以判断变量 | — |
-| `goto` | `onTimeout: "goto:<步骤id>"` 跳到同一层的某一步 | — |
+| `repeat` | 循环 | `times`(0 = 不限，要配 `until`)、`until`(`extract` + `condition`，可写 `variable`)、`steps` |
+| `goto` | 跳到同一层或外层的某一步 | `target`(步骤 id)；`wait` 也可以 `"onTimeout": "goto"` + `"goto": id` |
+| `set` | 运行中给变量赋值 | `name`、`value`(可带 `${别的变量}`) |
+| `notify` | 弹出提示 | `message`、`wait`(true：等用户点「继续」，点「停止」取消流程) |
+| 变量 | `wait` 加 `saveAs` 存下取到的值；`if` 写 `variable` 判断变量 | — |
+
+执行引擎的实现：`repeat` 在当前层压一个带 `repeat` 标记的 Block，走完一遍判断 `until` / 次数，再来一遍就把下标归零；
+`goto` 从最里面的 Block 往外找目标 id，找到就弹掉里面的 Block、把下标设到目标。
+一次 `advance()` 里执行超过 10000 步(没碰到等待)就当死循环，整个运行按失败结束。
 
 ### 6.2 执行引擎(FlowRunner)是个状态机
 
@@ -189,7 +196,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 - 必填字段、类型、取值范围(`timeoutMs > 0` 这类)，出错时报出位置，比如 `DeviceUpgrade → 第 2 步 → then → 第 1 步：timeoutMs 必须大于 0`
 - 引用的子流程、指令都存在
 - 子流程调用关系里不能有环(A 调 B、B 又调 A)，用深度优先搜索检查；运行时嵌套深度上限 16
-- `goto` 只能跳到同一层里存在的步骤
+- `goto` 只能跳到同一层或外面几层里存在的步骤(`checkGotos`，跟执行时从里往外找的顺序一致)
 
 ## 7. 界面(第一版，第四阶段已实现)
 
@@ -272,7 +279,7 @@ FlowRunner ─ 要发送 ─► MainWindow::sendBytes ─► DataSource ─► �
 | 2 | `rule` + RuleEngine + 测试(✅) | 只有测试 |
 | 3 | `FlowRunner`：send / wait / delay / if / log / return / call，超时重试，校验 + 测试(✅ f8cfcce) | 只有测试 |
 | 4 | 存进 workspace.json；侧边栏「自动化」标签：列表、运行 / 停止、状态、编辑 JSON、日志；手动发送先提示 / 直接发送(✅) | **第一版能用** |
-| 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；全局变量(✅)；`repeat`、`goto`、运行中改变量、notify(未做) | 不用手写 JSON |
+| 5 | 可视化编辑：流程、步骤、规则的表单，条件「试一下」(✅)；全局变量(✅)；`repeat`、`goto`、运行中改变量、notify(✅) | 不用手写 JSON |
 | 6 | 文件传输：文件区、XMODEM / XMODEM-1K / YMODEM / 原样发送、命令行发文件、流程的传输步骤(✅) | 能自动烧录 |
 | 7 | 运行监视完善、异常恢复 | — |
 

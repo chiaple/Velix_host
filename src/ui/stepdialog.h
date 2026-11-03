@@ -30,6 +30,10 @@ class TransferOptionsEditor;
 //   日志 / 返回 / 调用子流程
 //   传输：选文件区里的文件(或者一个变量，变量的值是文件名)，用它设好的传输方式，或者这一步单独指定
 //   提示音：选内置的或导入的声音、放一遍还是循环几秒，可以试听
+//   循环：几遍 / 直到满足某个条件(循环里的步骤在流程编辑窗口里加)
+//   跳转：跳到流程里的哪一步(按备注名)
+//   设变量：变量名 + 值
+//   提示：提示的话，要不要等用户点「继续」
 //
 // 填的内容拼成配置 JSON，用引擎的 Step::fromJson 检查，有错「确定」是灰的。
 // 校验只在引擎里写一份，界面不重复
@@ -41,7 +45,10 @@ public:
     // flows：所有流程(调用子流程时选)；selfId：正在编辑的流程，不能调用自己
     StepDialog(const Automation::Step &step, const QList<Automation::Flow> &flows, const QString &selfId,
                const CommandStore *commands, const FileStore *files, const Automation::Variables &variables,
-               const QHash<QString, QString> &variableKinds, QWidget *parent = nullptr);
+               const QHash<QString, QString> &variableKinds, QWidget *parent = nullptr,
+               const QStringList &stepIds = {}, const QStringList &runtimeVariables = {});
+    // stepIds：这个流程里所有写了备注名的步骤(跳转选目标)；
+    // runtimeVariables：这个流程里 set / saveAs 写的变量名(插入变量、判断变量时也能选)
 
     Automation::Step step() const { return m_step; }
 
@@ -69,6 +76,16 @@ private:
     QSpinBox *m_retries = nullptr;
     QCheckBox *m_resend = nullptr;
     QComboBox *m_onTimeout = nullptr;
+    QComboBox *m_gotoTarget = nullptr;   // 等待超时跳到哪、跳转步骤的目标(可以手打)
+    QLineEdit *m_saveAs = nullptr;       // 等待：存进哪个变量
+    QComboBox *m_checkSource = nullptr;  // 判断、循环结束条件：判断那一行 / 判断变量
+    QComboBox *m_checkVariable = nullptr;
+    QSpinBox *m_times = nullptr;         // 循环
+    QCheckBox *m_until = nullptr;
+    QComboBox *m_setName = nullptr;      // 设变量
+    QLineEdit *m_setValue = nullptr;
+    QHBoxLayout *m_setValueRow = nullptr;
+    QCheckBox *m_waitForUser = nullptr;  // 提示
     QSpinBox *m_ms = nullptr;        // 延时
     QLineEdit *m_message = nullptr;  // 日志、返回
     QComboBox *m_success = nullptr;  // 返回：成功 / 失败

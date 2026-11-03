@@ -20,6 +20,10 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Call: return QObject::tr("调用");
     case Step::Type::Transfer: return QObject::tr("传输");
     case Step::Type::Sound: return QObject::tr("提示音");
+    case Step::Type::Repeat: return QObject::tr("循环");
+    case Step::Type::Goto: return QObject::tr("跳转");
+    case Step::Type::Set: return QObject::tr("设变量");
+    case Step::Type::Notify: return QObject::tr("提示");
     }
     return QString();
 }
@@ -114,16 +118,40 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (step.retries > 0)
             parts.append(step.resendOnRetry ? QObject::tr("重发重试 %1 次").arg(step.retries)
                                             : QObject::tr("重试 %1 次").arg(step.retries));
-        if (step.continueOnTimeout)
+        if (!step.gotoTarget.isEmpty())
+            parts.append(QObject::tr("超时跳到「%1」").arg(step.gotoTarget));
+        else if (step.continueOnTimeout)
             parts.append(QObject::tr("超时也继续"));
+        if (!step.saveAs.isEmpty())
+            parts.append(QObject::tr("存进 %1").arg(step.saveAs));
         return parts.join(QStringLiteral(" · "));
     }
     case Step::Type::Delay:
         return QObject::tr("%1 ms").arg(step.ms);
     case Step::Type::If:
-        return describeCheck(step.extract, step.condition);
+        // 判断变量时前面写上变量名：「变量 COUNT：整行 >= "3"」
+        return step.variable.isEmpty()
+                   ? describeCheck(step.extract, step.condition)
+                   : QObject::tr("变量 %1：%2").arg(step.variable, describeCheck(step.extract, step.condition));
     case Step::Type::Log:
         return step.message;
+    case Step::Type::Repeat: {
+        QStringList parts;
+        if (step.times > 0)
+            parts.append(QObject::tr("%1 遍").arg(step.times));
+        if (step.hasUntil) {
+            const QString check = describeCheck(step.extract, step.condition);
+            parts.append(step.variable.isEmpty() ? QObject::tr("直到 %1").arg(check)
+                                                 : QObject::tr("直到变量 %1：%2").arg(step.variable, check));
+        }
+        return parts.join(QStringLiteral(" · "));
+    }
+    case Step::Type::Goto:
+        return QObject::tr("跳到「%1」").arg(step.gotoTarget);
+    case Step::Type::Set:
+        return QStringLiteral("%1 = %2").arg(step.variable, step.value);
+    case Step::Type::Notify:
+        return step.waitForUser ? QObject::tr("%1 · 等用户点继续").arg(step.message) : step.message;
     case Step::Type::Sound: {
         const QString name = builtinSoundTitle(step.sound);
         const QString shown = name.isEmpty() ? QStringLiteral("「%1」").arg(step.sound) : name;

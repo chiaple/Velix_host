@@ -41,11 +41,41 @@ QSpinBox *msSpin(int value, int minimum, QWidget *parent)
     return spin;
 }
 
+// 跳转目标的下拉框里一个可选的都没有
+bool stepIdsEmpty(const QComboBox *box)
+{
+    return box->count() == 0;
+}
+
+// 选变量名的下拉框：列出已有的变量，也可以直接打一个新名字(editable)
+QComboBox *variableNameBox(const QStringList &names, const QString &current, QWidget *parent)
+{
+    auto *box = new QComboBox(parent);
+    box->setEditable(true);
+    box->addItems(names);
+    box->setCurrentText(current);
+    return box;
+}
+
+// 插入变量的下拉按钮放在输入框右边，排成一行
+QHBoxLayout *withVariableButton(QLineEdit *edit, const Automation::Variables &variables,
+                                const QHash<QString, QString> &kinds, QWidget *parent)
+{
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(edit, 1);
+    auto *button = new VariableButton(edit, parent);
+    button->setVariables(variables, kinds);
+    row->addWidget(button);
+    return row;
+}
+
 } // namespace
 
 StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString &selfId, const CommandStore *commands,
                        const FileStore *files, const Automation::Variables &variables,
-                       const QHash<QString, QString> &variableKinds, QWidget *parent)
+                       const QHash<QString, QString> &variableKinds, QWidget *parent, const QStringList &stepIds,
+                       const QStringList &runtimeVariables)
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
@@ -58,6 +88,36 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     m_variables = variables;
     m_id->setPlaceholderText(tr("可以不填；写了会显示在运行日志里，比如「等握手」"));
     m_id->setMinimumWidth(340);  // 对话框跟着内容定大小，给输入框一个最小宽度，免得提示文字被截掉
+
+    // 插入变量时能选的：全局变量 + 这个流程里运行中才赋值的(显示成「运行中赋值」)
+    Automation::Variables allVariables = variables;
+    for (const QString &name : runtimeVariables) {
+        if (!allVariables.contains(name))
+            allVariables.insert(name, tr("运行中赋值"));
+    }
+    const QStringList variableNames = allVariables.keys();
+    // 判断 / 循环结束条件：判断哪个(最近等到的那一行，或者一个变量)
+    auto addCheckSource = [&] {
+        m_checkSource = new QComboBox(this);
+        m_checkSource->addItem(tr("上一个「等待」等到的那一行"));
+        m_checkSource->addItem(tr("变量的值"));
+        m_checkSource->setCurrentIndex(step.variable.isEmpty() ? 0 : 1);
+        m_checkVariable = variableNameBox(variableNames, step.variable, this);
+        m_form->addRow(tr("判断"), m_checkSource);
+        m_form->addRow(tr("变量"), m_checkVariable);
+        connect(m_checkSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_checkVariable, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+    };
+    // 跳到哪一步：列出流程里写了备注名的步骤，也可以手打
+    auto makeGotoBox = [&] {
+        m_gotoTarget = new QComboBox(this);
+        m_gotoTarget->setEditable(true);
+        m_gotoTarget->addItems(stepIds);
+        m_gotoTarget->setCurrentText(step.gotoTarget);
+        m_gotoTarget->setToolTip(tr("要跳到的那一步得先在「备注名」里起个名字。\n"
+                                    "只能跳到同一层或者外面几层的步骤(比如从判断的分支里跳回前面、从循环里跳到循环后面)"));
+        connect(m_gotoTarget, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+    };
 
     switch (step.type) {
     case Step::Type::Send: {
@@ -114,11 +174,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
         if (step.type == Step::Type::If) {
-            auto *note = new QLabel(tr("判断的是上一个「等待」步骤等到的那一行。\n"
-                                       "满足 / 不满足时做什么，在流程编辑窗口里这一步下面添加"),
-                                    this);
+            auto *note = new QLabel(tr("满足 / 不满足时做什么，在流程编辑窗口里这一步下面添加"), this);
             note->setProperty("role", "commandContent");
             m_form->addRow(note);
+            addCheckSource();
             m_form->addRow(m_match);
             break;
         }
@@ -132,15 +191,86 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_onTimeout = new QComboBox(this);
         m_onTimeout->addItem(tr("流程失败"));
         m_onTimeout->addItem(tr("记一笔，继续往下"));
-        m_onTimeout->setCurrentIndex(step.continueOnTimeout ? 1 : 0);
+        m_onTimeout->addItem(tr("跳到某一步"));
+        m_onTimeout->setCurrentIndex(!step.gotoTarget.isEmpty() ? 2 : step.continueOnTimeout ? 1 : 0);
+        makeGotoBox();
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setPlaceholderText(tr("可以不填；填了后面用 ${名字} 取值"));
+        m_saveAs->setToolTip(tr("等到以后，把按上面的取值方式取出来的值存进这个变量(没设取值方式就是整行)"));
 
         m_form->addRow(m_match);
         m_form->addRow(tr("超时"), m_timeout);
         m_form->addRow(tr("超时后重试"), m_retries);
         m_form->addRow(QString(), m_resend);
         m_form->addRow(tr("都没等到"), m_onTimeout);
+        m_form->addRow(tr("跳到"), m_gotoTarget);
+        m_form->addRow(tr("存进变量"), m_saveAs);
         connect(m_timeout, &QSpinBox::valueChanged, this, &StepDialog::refresh);
         connect(m_retries, &QSpinBox::valueChanged, this, &StepDialog::refresh);
+        connect(m_onTimeout, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
+    case Step::Type::Repeat: {
+        m_times = new QSpinBox(this);
+        m_times->setRange(0, Step::kMaxRepeat);
+        m_times->setSuffix(tr(" 遍"));
+        m_times->setSpecialValueText(tr("不限次数"));  // 0 显示成这几个字
+        m_times->setValue(step.times);
+        m_until = new QCheckBox(tr("满足条件就结束循环(每执行完一遍判断一次)"), this);
+        m_until->setChecked(step.hasUntil);
+        m_match = new MatchEditor(this);
+        m_match->setVariables(allVariables, variableKinds);
+        m_match->setValue(step.extract, step.condition);
+        connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
+        auto *note = new QLabel(tr("循环里的步骤在流程编辑窗口里这一步下面添加。循环里要有「等待」或「延时」，"
+                                   "不然一口气执行太多步会被当成死循环停掉。提前结束循环：在判断里「跳转」到循环后面的一步"),
+                                this);
+        note->setProperty("role", "note");
+        note->setWordWrap(true);
+        m_form->addRow(tr("执行"), m_times);
+        m_form->addRow(QString(), m_until);
+        addCheckSource();
+        m_form->addRow(m_match);
+        m_form->addRow(note);
+        connect(m_times, &QSpinBox::valueChanged, this, &StepDialog::refresh);
+        connect(m_until, &QCheckBox::toggled, this, &StepDialog::refresh);
+        break;
+    }
+    case Step::Type::Goto: {
+        makeGotoBox();
+        auto *note = new QLabel(tr("只能跳到同一层或者外面几层的步骤；往回跳时中间要有「等待」或「延时」"), this);
+        note->setProperty("role", "note");
+        note->setWordWrap(true);
+        m_form->addRow(tr("跳到"), m_gotoTarget);
+        m_form->addRow(note);
+        break;
+    }
+    case Step::Type::Set: {
+        m_setName = variableNameBox(variableNames, step.variable, this);
+        m_setName->setToolTip(tr("可以选已有的变量，也可以打一个新名字(字母、数字、下划线，不以数字开头)"));
+        m_setValue = new QLineEdit(step.value, this);
+        m_setValue->setPlaceholderText(tr("比如 通过、fw-${VERSION}"));
+        m_setValueRow = withVariableButton(m_setValue, allVariables, variableKinds, this);
+        auto *note = new QLabel(tr("不做加减运算：写 ${N}+1 得到的是文字。每次流程开始时，变量回到「变量」里设的值(没设就是空的)"), this);
+        note->setProperty("role", "note");
+        note->setWordWrap(true);
+        m_form->addRow(tr("变量名"), m_setName);
+        m_form->addRow(tr("值"), m_setValueRow);
+        m_form->addRow(note);
+        connect(m_setName, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
+        connect(m_setValue, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
+    case Step::Type::Notify: {
+        m_message = new QLineEdit(step.message, this);
+        m_message->setPlaceholderText(tr("比如 插上下一块板子"));
+        m_waitForUser = new QCheckBox(tr("等用户点「继续」再往下走(点「停止流程」就取消)"), this);
+        m_waitForUser->setChecked(step.waitForUser);
+        m_form->addRow(tr("提示"), withVariableButton(m_message, allVariables, variableKinds, this));
+        m_form->addRow(QString(), m_waitForUser);
+        connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_waitForUser, &QCheckBox::toggled, this, &StepDialog::refresh);
         break;
     }
     case Step::Type::Delay:
@@ -337,14 +467,57 @@ QJsonObject StepDialog::buildJson() const
             json.insert("extract", extract.toJson());
             json.insert("condition", condition.toJson());
         }
-        if (m_step.type == Step::Type::If)
+        if (m_step.type == Step::Type::If) {
+            if (m_checkSource->currentIndex() == 1)
+                json.insert("variable", m_checkVariable->currentText().trimmed());
+            else
+                json.remove("variable");
             break;
+        }
         json.insert("timeoutMs", m_timeout->value());
         json.insert("retries", m_retries->value());
         json.insert("resend", m_resend->isChecked());
-        json.insert("onTimeout", m_onTimeout->currentIndex() == 1 ? "continue" : "fail");
+        json.remove("goto");
+        if (m_onTimeout->currentIndex() == 2) {
+            json.insert("onTimeout", "goto");
+            json.insert("goto", m_gotoTarget->currentText().trimmed());
+        } else {
+            json.insert("onTimeout", m_onTimeout->currentIndex() == 1 ? "continue" : "fail");
+        }
+        if (m_saveAs->text().trimmed().isEmpty())
+            json.remove("saveAs");
+        else
+            json.insert("saveAs", m_saveAs->text().trimmed());
         break;
     }
+    case Step::Type::Repeat: {
+        json.insert("times", m_times->value());
+        json.remove("until");
+        if (m_until->isChecked()) {
+            Automation::Extract extract;
+            Automation::Condition condition;
+            QJsonObject until;
+            if (m_match->value(&extract, &condition, nullptr)) {
+                until.insert("extract", extract.toJson());
+                until.insert("condition", condition.toJson());
+            }
+            if (m_checkSource->currentIndex() == 1)
+                until.insert("variable", m_checkVariable->currentText().trimmed());
+            json.insert("until", until);
+        }
+        break;
+    }
+    case Step::Type::Goto:
+        json.insert("target", m_gotoTarget->currentText().trimmed());
+        break;
+    case Step::Type::Set:
+        json.insert("name", m_setName->currentText().trimmed());
+        json.insert("value", m_setValue->text());
+        break;
+    case Step::Type::Notify:
+        json.insert("message", m_message->text());
+        json.insert("wait", m_waitForUser->isChecked());
+        break;
     case Step::Type::Delay:
         json.insert("ms", m_ms->value());
         break;
@@ -418,7 +591,24 @@ void StepDialog::refresh()
         if (m_file->count() == 0)
             error = tr("文件区里还没有文件，先到「文件」标签添加");
     }
-    if (m_match && error.isEmpty())
+    if (m_onTimeout)
+        m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
+    if (m_checkSource) {
+        // 循环：没勾「满足条件就结束」时，判断哪个、条件都藏起来
+        const bool checking = !m_until || m_until->isChecked();
+        m_form->setRowVisible(m_checkSource, checking);
+        m_form->setRowVisible(m_checkVariable, checking && m_checkSource->currentIndex() == 1);
+        m_form->setRowVisible(m_match, checking);
+        if (m_until && !m_until->isChecked() && m_times->value() == 0)
+            error = tr("「不限次数」要配「满足条件就结束循环」，不然停不下来");
+    }
+    if ((m_step.type == Step::Type::Goto || (m_onTimeout && m_onTimeout->currentIndex() == 2))
+        && m_gotoTarget->currentText().trimmed().isEmpty() && error.isEmpty())
+        error = stepIdsEmpty(m_gotoTarget) ? tr("流程里还没有起了备注名的步骤：先给要跳到的那一步填个「备注名」")
+                                           : tr("选要跳到哪一步");
+    if (m_step.type == Step::Type::Notify && m_message->text().trimmed().isEmpty() && error.isEmpty())
+        error = tr("填要提示的话");
+    if (m_match && error.isEmpty() && (!m_until || m_until->isChecked()))
         m_match->value(nullptr, nullptr, &error);
 
     // 上面那些常见的先用好懂的话说；其余交给引擎自己的检查

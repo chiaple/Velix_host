@@ -129,6 +129,18 @@ void FlowDialog::addStepList(std::vector<Step> *steps, const QString &numberPref
         layout->addWidget(createStepCard(steps, i, number));
 
         Step &step = (*steps)[i];
+        if (step.type == Step::Type::Repeat) {
+            // 循环：下面缩进放循环里的步骤 + 添加按钮
+            auto *body = new QWidget;
+            auto *bodyLayout = new QVBoxLayout(body);
+            bodyLayout->setContentsMargins(kBranchIndent, 0, 0, 4);
+            bodyLayout->setSpacing(6);
+            bodyLayout->addWidget(branchTitle(tr("循环里")));
+            addStepList(&step.repeatSteps, number + QStringLiteral("."), bodyLayout);
+            bodyLayout->addWidget(createAddButton(&step.repeatSteps), 0, Qt::AlignLeft);
+            layout->addWidget(body);
+            continue;
+        }
         if (step.type != Step::Type::If)
             continue;
         // 判断：下面缩进放两个分支，各自一串步骤 + 添加按钮
@@ -225,11 +237,15 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Send, tr("发送 —— 发一条命令")},
         {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据")},
         {Step::Type::Delay, tr("延时")},
-        {Step::Type::If, tr("判断 —— 按等到的那一行分两路")},
+        {Step::Type::If, tr("判断 —— 按等到的那一行(或者变量)分两路")},
+        {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者执行到满足条件")},
+        {Step::Type::Goto, tr("跳转 —— 跳到流程里的某一步")},
+        {Step::Type::Set, tr("设变量 —— 运行中给变量赋值，后面用 ${名字} 取")},
         {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
         {Step::Type::Call, tr("调用 —— 执行另一个流程")},
         {Step::Type::Log, tr("日志 —— 在命令行写一句话")},
         {Step::Type::Sound, tr("提示音 —— 响一声，比如流程完成时提醒你")},
+        {Step::Type::Notify, tr("提示 —— 弹一个提示框，可以等你点「继续」")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
     };
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
@@ -250,6 +266,9 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
         break;
     case Step::Type::Delay:
         step.ms = 500;
+        break;
+    case Step::Type::Repeat:
+        step.times = 3;
         break;
     case Step::Type::Transfer:
         if (m_files && m_files->count() > 0)
@@ -274,7 +293,20 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
 
 bool FlowDialog::editStep(Step &step)
 {
-    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, m_variableKinds, this);
+    // 跳转能选的目标：流程里所有起了备注名的步骤；能插入的变量还要加上运行中赋值的
+    QStringList ids;
+    std::function<void(const std::vector<Step> &)> collect = [&](const std::vector<Step> &steps) {
+        for (const Step &item : steps) {
+            if (!item.id.isEmpty() && !ids.contains(item.id))
+                ids.append(item.id);
+            collect(item.thenSteps);
+            collect(item.elseSteps);
+            collect(item.repeatSteps);
+        }
+    };
+    collect(m_flow.steps);
+    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, m_variableKinds, this, ids,
+                      Automation::runtimeVariableNames(m_flow.steps));
     if (dialog.exec() != QDialog::Accepted)
         return false;
     step = dialog.step();

@@ -1134,6 +1134,31 @@ void MainWindow::connectDataFlow()
     });
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
         m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());  // set / saveAs 改的变量每次运行从这里取初值
+    });
+    // 流程的「提示」步骤：弹一个不挡住主窗口的提示框(不用 exec()，流程照常收数据)。
+    // 要等用户的：按钮是「继续」「停止流程」，点了告诉执行引擎；流程先结束了(手动停止)就把框关掉
+    connect(m_runner, &Automation::FlowRunner::notifyRequested, this, [this](const QString &message, bool wait) {
+        auto *box = new QMessageBox(QMessageBox::Information, tr("流程提示"), message, QMessageBox::NoButton, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);  // 关掉就自动释放
+        box->setWindowModality(Qt::NonModal);
+        if (!wait) {
+            box->addButton(tr("知道了"), QMessageBox::AcceptRole);
+            box->show();
+            return;
+        }
+        QPushButton *proceed = box->addButton(tr("继续"), QMessageBox::AcceptRole);
+        proceed->setProperty("role", "primary");
+        box->addButton(tr("停止流程"), QMessageBox::RejectRole);
+        // buttonClicked：点了哪个按钮。点右上角关闭也算停止(不然流程会一直卡在这里)
+        connect(box, &QMessageBox::buttonClicked, m_runner,
+                [this, proceed](QAbstractButton *button) { m_runner->notifyAnswered(button == proceed); });
+        connect(box, &QMessageBox::rejected, m_runner, [this] { m_runner->notifyAnswered(false); });
+        connect(m_runner, &Automation::FlowRunner::runningChanged, box, [box](bool running) {
+            if (!running)
+                box->close();
+        });
+        box->show();
     });
     // 换了方案：在命令行记一笔，回头看日志知道当时用的是哪套流程
     connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {

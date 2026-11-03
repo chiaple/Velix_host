@@ -21,6 +21,8 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Send, "send"},     {Step::Type::Wait, "wait"},     {Step::Type::Delay, "delay"},
     {Step::Type::If, "if"},         {Step::Type::Log, "log"},       {Step::Type::Return, "return"},
     {Step::Type::Call, "call"},     {Step::Type::Transfer, "transfer"}, {Step::Type::Sound, "sound"},
+    {Step::Type::Repeat, "repeat"}, {Step::Type::Goto, "goto"},     {Step::Type::Set, "set"},
+    {Step::Type::Notify, "notify"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -45,7 +47,28 @@ QJsonArray stepsToJson(const std::vector<Step> &steps)
     return array;
 }
 
+void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
+{
+    for (const Step &step : steps) {
+        const QString name = step.type == Step::Type::Set ? step.variable
+                             : step.type == Step::Type::Wait ? step.saveAs
+                                                             : QString();
+        if (!name.isEmpty() && !names.contains(name))
+            names.append(name);
+        collectRuntimeNames(step.thenSteps, names);
+        collectRuntimeNames(step.elseSteps, names);
+        collectRuntimeNames(step.repeatSteps, names);
+    }
+}
+
 } // namespace
+
+QStringList runtimeVariableNames(const std::vector<Step> &steps)
+{
+    QStringList names;
+    collectRuntimeNames(steps, names);
+    return names;
+}
 
 QString stepTypeName(Step::Type type)
 {
@@ -58,6 +81,7 @@ QString stepTypeName(Step::Type type)
 
 bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error)
 {
+    const QJsonObject &json_ = json;  // readCheck 里的 json 可能是子对象，这个名字始终指整个步骤
     const QString typeText = json.value("type").toString();
     auto fail = [&](const QString &message) {
         if (error)
@@ -69,13 +93,21 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     const auto found = std::find_if(std::begin(kTypeNames), std::end(kTypeNames),
                                     [&](const TypeName &item) { return typeText == QLatin1String(item.name); });
     if (found == std::end(kTypeNames))
-        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer、sound"));
+        return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer、sound、"
+                                "repeat、goto、set、notify"));
     step.type = found->type;
     step.id = json.value("id").toString();
 
     QString detail;
     // wait 和 if 都要"提取 + 条件"。wait 可以简写成 "match": "C"，意思是"整行包含 C"
-    auto readCheck = [&](bool allowMatch) {
+    // source：从哪个对象里读(repeat 的 until 是一个子对象)。allowVariable：可以写 variable 判断变量
+    auto readCheck = [&](bool allowMatch, const QJsonObject &source = {}, bool allowVariable = false) {
+        const QJsonObject &json = source.isEmpty() ? json_ : source;
+        if (allowVariable) {
+            step.variable = json.value("variable").toString().trimmed();
+            if (!step.variable.isEmpty() && !isValidVariableName(step.variable))
+                return fail(QObject::tr("variable「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.variable));
+        }
         if (allowMatch && json.contains("match")) {
             step.extract = Extract();  // 整行
             step.condition.op = Condition::Op::Contains;
@@ -118,9 +150,18 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.retries = json.value("retries").toInt(0);
         step.resendOnRetry = json.value("resend").toBool(false);
         const QString onTimeout = json.value("onTimeout").toString(QStringLiteral("fail"));
-        if (onTimeout != QLatin1String("fail") && onTimeout != QLatin1String("continue"))
-            return fail(QObject::tr("onTimeout 只能是 fail 或 continue"));
-        step.continueOnTimeout = onTimeout == QLatin1String("continue");
+        if (onTimeout != QLatin1String("fail") && onTimeout != QLatin1String("continue")
+            && onTimeout != QLatin1String("goto"))
+            return fail(QObject::tr("onTimeout 只能是 fail、continue 或 goto"));
+        step.continueOnTimeout = onTimeout != QLatin1String("fail");
+        if (onTimeout == QLatin1String("goto")) {
+            step.gotoTarget = json.value("goto").toString().trimmed();
+            if (step.gotoTarget.isEmpty())
+                return fail(QObject::tr("onTimeout 是 goto 时要写跳到哪一步 goto(步骤的 id)"));
+        }
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("saveAs「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
         if (step.timeoutMs <= 0)
             return fail(QObject::tr("timeoutMs 要大于 0"));
         if (step.retries < 0)
@@ -133,7 +174,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("要写延时多少毫秒 ms"));
         break;
     case Type::If:
-        if (!readCheck(false))
+        if (!readCheck(false, {}, true))
             return false;
         if (!stepsFromJson(json.value("then").toArray(), step.thenSteps, where + QObject::tr(" → then "), error))
             return false;
@@ -142,6 +183,38 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     case Type::Log:
         step.message = json.value("message").toString();
+        break;
+    case Type::Repeat: {
+        step.times = json.value("times").toInt(0);
+        if (step.times < 0 || step.times > Step::kMaxRepeat)
+            return fail(QObject::tr("times 要在 0 ~ %1 之间(0 表示不限次数，要配 until)").arg(Step::kMaxRepeat));
+        if (json.contains("until")) {
+            step.hasUntil = true;
+            if (!readCheck(false, json.value("until").toObject(), true))
+                return false;
+        }
+        if (step.times == 0 && !step.hasUntil)
+            return fail(QObject::tr("要写循环几次 times，或者循环到什么时候 until"));
+        if (!stepsFromJson(json.value("steps").toArray(), step.repeatSteps, where + QObject::tr(" → 循环 "), error))
+            return false;
+        break;
+    }
+    case Type::Goto:
+        step.gotoTarget = json.value("target").toString().trimmed();
+        if (step.gotoTarget.isEmpty())
+            return fail(QObject::tr("要写跳到哪一步 target(步骤的 id)"));
+        break;
+    case Type::Set:
+        step.variable = json.value("name").toString().trimmed();
+        if (!isValidVariableName(step.variable))
+            return fail(QObject::tr("变量名 name「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.variable));
+        step.value = json.value("value").toString();
+        break;
+    case Type::Notify:
+        step.message = json.value("message").toString();
+        if (step.message.isEmpty())
+            return fail(QObject::tr("要写提示什么 message"));
+        step.waitForUser = json.value("wait").toBool(false);
         break;
     case Type::Sound:
         // 写了不存在的声音(比如导入的文件被删了)不算配置错：运行时放不出来就退回系统提示音，日志里写一笔
@@ -219,13 +292,21 @@ QJsonObject Step::toJson() const
             json.insert("retries", retries);
         if (resendOnRetry)
             json.insert("resend", true);
-        if (continueOnTimeout)
+        if (!gotoTarget.isEmpty()) {
+            json.insert("onTimeout", "goto");
+            json.insert("goto", gotoTarget);
+        } else if (continueOnTimeout) {
             json.insert("onTimeout", "continue");
+        }
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
         break;
     case Type::Delay:
         json.insert("ms", ms);
         break;
     case Type::If:
+        if (!variable.isEmpty())
+            json.insert("variable", variable);
         json.insert("extract", extract.toJson());
         json.insert("condition", condition.toJson());
         json.insert("then", stepsToJson(thenSteps));
@@ -233,6 +314,29 @@ QJsonObject Step::toJson() const
         break;
     case Type::Log:
         json.insert("message", message);
+        break;
+    case Type::Repeat:
+        if (times > 0)
+            json.insert("times", times);
+        if (hasUntil) {
+            QJsonObject until{{"extract", extract.toJson()}, {"condition", condition.toJson()}};
+            if (!variable.isEmpty())
+                until.insert("variable", variable);
+            json.insert("until", until);
+        }
+        json.insert("steps", stepsToJson(repeatSteps));
+        break;
+    case Type::Goto:
+        json.insert("target", gotoTarget);
+        break;
+    case Type::Set:
+        json.insert("name", variable);
+        json.insert("value", value);
+        break;
+    case Type::Notify:
+        json.insert("message", message);
+        if (waitForUser)
+            json.insert("wait", true);
         break;
     case Type::Sound:
         json.insert("sound", sound);

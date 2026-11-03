@@ -11,9 +11,17 @@ the user's language may be Chinese — keep `name`/`message` in the user's langu
 - Steps run top to bottom. `wait` sees only lines arriving AFTER it starts (the rule-trigger line is not seen).
 - `if` tests the line captured by the most recent `wait` (pattern: `wait` for the line, then `if` with the same `extract`).
 - `return` ends the current flow (inside `call`: ends only the subflow). Failure (timeout, failed subflow, `return fail`) stops the flow.
+- `repeat` runs `steps` `times` times and/or until `until` holds (checked after each pass, like `if`).
+- `goto` (and `wait` `onTimeout:"goto"`) jumps to a step id in the same step list or an enclosing one (same flow):
+  jumping out of a `repeat` ends it; never into another branch/loop. Ids used as targets must be unique.
+- 10000 steps in a row without a wait/delay/transfer/user prompt = endless loop → flow fails. Put a `wait` or `delay` in every loop.
+- `notify` with `wait:true` pauses until the user clicks Continue (Stop/close cancels the flow). Without `wait` it never pauses.
 
 ## Field reference
 The JSON Schema appended below is authoritative for fields, types, enums and defaults. Notes it cannot express:
+- Runtime variables: names written by `set` or `wait.saveAs` are substituted when each step runs, not at load;
+  they need no declaration (initial value = the `variables` entry, else ""). `set` does no arithmetic.
+  `if`/`until` with `variable` test that variable's value instead of the last waited line. Rules can't use runtime-only names.
 - Variables: plain text (`"NAME": "value"`) or file-bound (`{"value": tag-or-name, "fileBy": "tag"|"name"}`).
   Any JSON string in flows/rules may contain `${NAME}` (substring OK: `"SET ${N}"`); numeric fields cannot.
   A file-bound variable means its bound file when used as exactly `transfer.file: "${NAME}"`, and its value elsewhere.

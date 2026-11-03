@@ -35,8 +35,61 @@ void FlowRunner::setFlows(const QList<Flow> &flows)
     if (isRunning())
         stop();
     m_flows.clear();
-    for (const Flow &flow : flows)
+    m_runtimeNames.clear();
+    for (const Flow &flow : flows) {
         m_flows.insert(flow.id, flow);
+        for (const QString &name : runtimeVariableNames(flow.steps)) {
+            if (!m_runtimeNames.contains(name))
+                m_runtimeNames.append(name);
+        }
+    }
+}
+
+QString FlowRunner::expand(const QString &text) const
+{
+    if (!hasVariable(text))
+        return text;
+    QStringList missing;  // 不认识的名字原样留着(读配置时已经查过，这里一般不会有)
+    return expandVariables(text, m_vars, &missing);
+}
+
+Evaluation FlowRunner::check(const Step &step, const QString &line) const
+{
+    // 目标值里可以写 ${变量}：运行到这里才换成变量现在的值(比如上一步 saveAs 存下来的)
+    Condition condition = step.condition;
+    condition.expected = expand(condition.expected);
+    const QString input = step.variable.isEmpty() ? line : m_vars.value(step.variable);
+    return evaluate(condition, extract(step.extract, input));
+}
+
+bool FlowRunner::jumpTo(const QString &target)
+{
+    // 从最里面那一串往外找：先找同一层，找不到再去外面一层(跳出 if 分支、跳出循环)
+    Frame &frame = m_stack.last();
+    for (qsizetype b = frame.blocks.size() - 1; b >= 0; --b) {
+        const std::vector<Step> &steps = *frame.blocks[b].steps;
+        for (size_t i = 0; i < steps.size(); ++i) {
+            if (steps[i].id != target)
+                continue;
+            // 找到了：比它里面的那些串(分支、循环体)都不要了，从这一步接着执行
+            while (frame.blocks.size() > b + 1)
+                frame.blocks.removeLast();
+            frame.blocks[b].index = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+void FlowRunner::abort(const QString &message)
+{
+    m_timer->stop();
+    m_stack.clear();
+    m_waiting = Waiting::None;
+    m_currentStep = nullptr;
+    emit logMessage(tr("流程失败：%1").arg(message));
+    emit finished(Result::Failed, message);
+    emit runningChanged(false);
 }
 
 bool FlowRunner::start(const QString &flowId, int delayMs)
@@ -48,6 +101,12 @@ bool FlowRunner::start(const QString &flowId, int delayMs)
     m_lastSent.clear();
     m_lastLine.clear();
     m_pendingLines.clear();
+    // 运行中的变量每次都从头来：全局变量的值，再加上 set / saveAs 用到、但全局里没有的(空的)
+    m_vars = m_globals;
+    for (const QString &name : std::as_const(m_runtimeNames)) {
+        if (!m_vars.contains(name))
+            m_vars.insert(name, QString());
+    }
 
     const Flow &flow = m_flows[flowId];
     m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, 0}}});
@@ -99,15 +158,41 @@ void FlowRunner::advance()
         return;  // 已经在执行了(比如步骤里发出的信号绕回来又调到这里)，外层的循环会接着走
     m_advancing = true;
 
+    int executed = 0;  // 这一口气执行了几步(循环体重新开始也算一步)，超过上限当成死循环
     while (!m_stack.isEmpty() && m_waiting == Waiting::None) {
+        if (++executed > kMaxStepsWithoutWait) {
+            abort(tr("连续执行了 %1 步都没有等待或延时，可能是死循环(goto 跳回去、循环里没有等待)。"
+                     "在循环里加一个等待或延时").arg(kMaxStepsWithoutWait));
+            break;
+        }
         Frame &frame = m_stack.last();
         if (frame.blocks.isEmpty()) {  // 这个流程的步骤都走完了：成功返回
             finishFrame(Result::Success, QString());
             continue;
         }
         Block &block = frame.blocks.last();
-        if (block.index >= block.steps->size()) {  // 这一串(比如 if 的分支)走完了，回到外面那一串
-            frame.blocks.removeLast();
+        if (block.index >= block.steps->size()) {  // 这一串(比如 if 的分支)走完了
+            if (block.repeat) {  // 是循环体：看要不要再来一遍
+                const Step &repeat = *block.repeat;
+                bool done = false;
+                if (repeat.hasUntil) {
+                    const Evaluation result = check(repeat, m_lastLine);
+                    emit logMessage(tr("循环结束条件 %1：%2")
+                                        .arg(describeCheck(repeat.extract, repeat.condition),
+                                             result.matched ? tr("满足，结束循环") : tr("不满足")));
+                    done = result.matched;
+                }
+                if (!done && repeat.times > 0 && block.iteration >= repeat.times)
+                    done = true;
+                if (!done) {
+                    ++block.iteration;
+                    block.index = 0;
+                    emit logMessage(repeat.times > 0 ? tr("第 %1/%2 遍").arg(block.iteration).arg(repeat.times)
+                                                     : tr("第 %1 遍").arg(block.iteration));
+                    continue;
+                }
+            }
+            frame.blocks.removeLast();  // 回到外面那一串
             continue;
         }
         // 先把下标往后挪再执行：执行时可能往栈里压东西，frame、block 这两个引用之后就不能再用了
@@ -142,6 +227,7 @@ void FlowRunner::execute(const Step &step)
             }
             command = m_commands->at(index);
         }
+        command.content = expand(command.content);  // 发送的内容里可以有 ${运行中的变量}
         bool ok = false;
         m_lastSent = command.payload(&ok);
         if (!ok || m_lastSent.isEmpty()) {
@@ -166,7 +252,7 @@ void FlowRunner::execute(const Step &step)
         m_timer->start(step.ms);
         return;
     case Step::Type::If: {
-        const Evaluation result = evaluate(step.condition, extract(step.extract, m_lastLine));
+        const Evaluation result = check(step, m_lastLine);
         emit logMessage(tr("判断 %1：%2").arg(describeCheck(step.extract, step.condition),
                                                result.matched ? tr("满足") : tr("不满足")));
         const std::vector<Step> &branch = result.matched ? step.thenSteps : step.elseSteps;
@@ -174,14 +260,35 @@ void FlowRunner::execute(const Step &step)
         return;
     }
     case Step::Type::Log:
-        emit logMessage(step.message);
+        emit logMessage(expand(step.message));
+        return;
+    case Step::Type::Repeat:
+        emit logMessage(step.times > 0 ? tr("开始循环(共 %1 遍)").arg(step.times) : tr("开始循环"));
+        m_stack.last().blocks.append(Block{&step.repeatSteps, 0, &step, 1});
+        return;
+    case Step::Type::Goto:
+        emit logMessage(tr("跳到「%1」").arg(step.gotoTarget));
+        if (!jumpTo(step.gotoTarget))
+            abort(tr("找不到要跳到的步骤「%1」").arg(step.gotoTarget));  // 读配置时查过，一般不会走到
+        return;
+    case Step::Type::Set: {
+        const QString value = expand(step.value);
+        m_vars.insert(step.variable, value);
+        emit logMessage(tr("变量 %1 = %2").arg(step.variable, value));
+        return;
+    }
+    case Step::Type::Notify:
+        emit logMessage(tr("提示：%1").arg(expand(step.message)));
+        if (step.waitForUser)
+            m_waiting = Waiting::User;  // 先标成在等，再发信号：界面可能当场就回答
+        emit notifyRequested(expand(step.message), step.waitForUser);
         return;
     case Step::Type::Sound:
         emit logMessage(tr("提示音 %1").arg(describeStep(step, nullptr)));
         emit soundRequested(step.sound, step.durationMs);
         return;
     case Step::Type::Return:
-        finishFrame(step.success ? Result::Success : Result::Failed, step.message);
+        finishFrame(step.success ? Result::Success : Result::Failed, expand(step.message));
         return;
     case Step::Type::Call: {
         const auto found = m_flows.constFind(step.flow);
@@ -201,7 +308,7 @@ void FlowRunner::execute(const Step &step)
         // 先标成"在等传输"再发信号：主窗口可能当场就失败(没连接、文件不在了)并马上调 transferFinished
         m_waitStep = &step;
         m_waiting = Waiting::Transfer;
-        emit transferRequested(step.file, step.ownTransferOptions,
+        emit transferRequested(expand(step.file), step.ownTransferOptions,
                                step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject(), step.fileBy);
         return;
     }
@@ -230,13 +337,19 @@ void FlowRunner::feedLine(const QString &line)
     if (m_waiting != Waiting::Line)
         return;  // 没在等：这一行跟流程无关
 
-    if (!evaluate(m_waitStep->condition, extract(m_waitStep->extract, line)).matched)
+    if (!check(*m_waitStep, line).matched)
         return;
 
     m_timer->stop();
     m_waiting = Waiting::None;
     m_lastLine = line;
     emit logMessage(tr("等到：%1").arg(line));
+    if (!m_waitStep->saveAs.isEmpty()) {
+        // 存的是按 extract 取出来的那部分(没设提取方式就是整行)
+        const QString value = extract(m_waitStep->extract, line).value_or(QString());
+        m_vars.insert(m_waitStep->saveAs, value);
+        emit logMessage(tr("变量 %1 = %2").arg(m_waitStep->saveAs, value));
+    }
     advance();
 }
 
@@ -252,6 +365,18 @@ void FlowRunner::transferFinished(bool success, const QString &message)
             finishFrame(Result::Failed, tr("传输文件失败：%1").arg(message));
     }
     advance();  // 当场失败时正在 advance 里面，这次调用直接返回，外层的循环接着走
+}
+
+void FlowRunner::notifyAnswered(bool proceed)
+{
+    if (m_waiting != Waiting::User)
+        return;
+    m_waiting = Waiting::None;
+    if (!proceed) {
+        stop();  // 用户点了「停止流程」：跟手动停止一样，按取消结束
+        return;
+    }
+    advance();
 }
 
 void FlowRunner::onTimer()
@@ -278,7 +403,11 @@ void FlowRunner::onTimer()
     }
 
     m_waiting = Waiting::None;
-    if (step.continueOnTimeout) {
+    if (!step.gotoTarget.isEmpty()) {
+        emit logMessage(tr("没等到 %1，跳到「%2」").arg(what, step.gotoTarget));
+        if (!jumpTo(step.gotoTarget))
+            abort(tr("找不到要跳到的步骤「%1」").arg(step.gotoTarget));
+    } else if (step.continueOnTimeout) {
         emit logMessage(tr("没等到 %1，继续往下").arg(what));
     } else {
         finishFrame(Result::Timeout, tr("等待超时：%1").arg(what));

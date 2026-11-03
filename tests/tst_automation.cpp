@@ -307,6 +307,15 @@ private slots:
     void fileFoldersAndSearch();
     void nestedFolders();
     void schemaMatchesEngine();
+    void flowRepeatTimes();
+    void flowRepeatUntil();
+    void flowGotoOnTimeout();
+    void flowGotoOutOfRepeat();
+    void flowSetAndSaveAs();
+    void storeRuntimeVariables();
+    void flowNotify();
+    void flowEndlessLoopStops();
+    void flowNewStepErrors();
 };
 
 void TestAutomation::extractAfterKeyword()
@@ -1742,7 +1751,7 @@ void TestAutomation::schemaMatchesEngine()
         schemaTypes.append(defs.value(def).toObject().value("properties").toObject().value("type").toObject().value("const").toString());
     }
     QStringList engineTypes;
-    for (int t = int(Step::Type::Send); t <= int(Step::Type::Sound); ++t)
+    for (int t = int(Step::Type::Send); t <= int(Step::Type::Notify); ++t)
         engineTypes.append(stepTypeName(Step::Type(t)));
     schemaTypes.sort();
     engineTypes.sort();
@@ -1778,6 +1787,251 @@ void TestAutomation::schemaMatchesEngine()
         {"type": "wait"}, {"type": "if", "condition": {"op": "~="}}]}]})").object();
     const QString errors = schemaErrors(bad).join('\n');
     QVERIFY2(errors.contains("bogus") && errors.contains("steps[0]") && errors.contains("steps[1]"), qPrintable(errors));
+}
+
+
+// 循环 times 遍：里面的发送、等待执行 3 遍
+void TestAutomation::flowRepeatTimes()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Loop", "steps": [
+        {"type": "repeat", "times": 3, "steps": [
+            {"type": "send", "data": "ping"},
+            {"type": "wait", "match": "pong", "timeoutMs": 500}]},
+        {"type": "log", "message": "循环完了"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("ping\r\n", {"pong"});
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Loop", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received.size(), 3);
+    QVERIFY(log.contains("第 3/3 遍"));
+    QVERIFY(log.contains("循环完了"));
+}
+
+// 循环到 until 满足：设备前两次回 BUSY，第三次回 READY
+void TestAutomation::flowRepeatUntil()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Poll", "steps": [
+        {"type": "repeat", "until": {"condition": {"op": "contains", "expected": "READY"}}, "steps": [
+            {"type": "send", "data": "status"},
+            {"type": "wait", "match": "STATE", "timeoutMs": 500}]}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("status\r\n", {"STATE BUSY"});
+    int sends = 0;
+    QObject::connect(&runner, &FlowRunner::sendRequested, &device.context, [&] {
+        if (++sends == 2)
+            device.replies.insert("status\r\n", {"STATE READY"});  // 第 3 次发送起回 READY
+    });
+    QCOMPARE(runFlow(runner, "Poll"), FlowRunner::Result::Success);
+    QCOMPARE(device.received.size(), 3);
+}
+
+// 等待超时跳回前面重新发：第一次设备装没听见
+void TestAutomation::flowGotoOnTimeout()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Ask", "steps": [
+        {"type": "log", "id": "start", "message": "开始"},
+        {"type": "send", "id": "ask", "data": "status"},
+        {"type": "wait", "match": "OK", "timeoutMs": 50, "onTimeout": "goto", "goto": "ask"},
+        {"type": "log", "message": "收到"}]}])json"));
+    FakeDevice device(runner);
+    device.ignoreFirst = 1;
+    device.replies.insert("status\r\n", {"OK"});
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Ask", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received.size(), 2);
+    QCOMPARE(log.count("开始"), 1);  // 跳到 ask，不是从头来
+    QVERIFY(log.contains("收到"));
+}
+
+// goto 从循环里的判断分支跳出去：不用等 100 遍
+void TestAutomation::flowGotoOutOfRepeat()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Find", "steps": [
+        {"type": "repeat", "times": 100, "steps": [
+            {"type": "send", "data": "next"},
+            {"type": "wait", "match": "ITEM", "timeoutMs": 500},
+            {"type": "if", "condition": {"op": "contains", "expected": "done"},
+             "then": [{"type": "goto", "target": "after"}]}]},
+        {"type": "log", "message": "没找到"},
+        {"type": "log", "id": "after", "message": "找到了"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("next\r\n", {"ITEM a"});
+    int sends = 0;
+    QObject::connect(&runner, &FlowRunner::sendRequested, &device.context, [&] {
+        if (++sends == 3)
+            device.replies.insert("next\r\n", {"ITEM done"});
+    });
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Find", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received.size(), 4);
+    QVERIFY(log.contains("找到了"));
+    QVERIFY(!log.contains("没找到"));
+}
+
+// saveAs 存下取到的值，set 拼出新值，后面的发送、日志、判断都用运行时的值
+void TestAutomation::flowSetAndSaveAs()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Ver", "steps": [
+        {"type": "send", "data": "ver"},
+        {"type": "wait", "extract": {"mode": "after_keyword", "keyword": "VER ", "position": 1},
+         "condition": {"op": "exists"}, "timeoutMs": 500, "saveAs": "V"},
+        {"type": "set", "name": "TAG", "value": "fw-${V}"},
+        {"type": "send", "data": "check ${TAG}"},
+        {"type": "log", "message": "版本 ${V}"},
+        {"type": "if", "variable": "TAG", "condition": {"op": "==", "expected": "fw-1.2"},
+         "then": [{"type": "log", "message": "变量判断满足"}]},
+        {"type": "if", "variable": "V", "condition": {"op": ">=", "expected": "1.5"},
+         "then": [{"type": "log", "message": "不该满足"}]}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("ver\r\n", {"VER 1.2"});
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Ver", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received.last(), QByteArray("check fw-1.2\r\n"));
+    QVERIFY(log.contains("版本 1.2"));
+    QVERIFY(log.contains("变量判断满足"));
+    QVERIFY(!log.contains("不该满足"));
+    QCOMPARE(runner.variables().value("V"), QStringLiteral("1.2"));
+}
+
+// 全局变量也被 set 改的：读配置时不换，运行时全局的值是初值；每次运行重新从初值开始
+void TestAutomation::storeRuntimeVariables()
+{
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {"MODE": "A", "FIXED": "x"},
+        "flows": [{"id": "F", "steps": [
+            {"type": "log", "message": "before ${MODE} ${FIXED}"},
+            {"type": "set", "name": "MODE", "value": "B"},
+            {"type": "set", "name": "LOCAL", "value": "${MODE}${FIXED}"},
+            {"type": "log", "message": "after ${MODE} ${LOCAL}"}]}]})json").object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    for (int run = 0; run < 2; ++run) {
+        QStringList log;
+        QCOMPARE(runFlow(runner, "F", &log), FlowRunner::Result::Success);
+        QVERIFY2(log.contains("before A x"), qPrintable(log.join('|')));
+        QVERIFY(log.contains("after B Bx"));
+    }
+
+    // 没定义也没人 set 的变量照样报错
+    AutomationStore bad;
+    const QJsonObject undefinedVariable = QJsonDocument::fromJson(R"({"flows": [{"id": "F", "steps": [
+        {"type": "log", "message": "${NOPE}"}]}]})").object();
+    QVERIFY(!bad.load(undefinedVariable, nullptr, &errors));
+    QVERIFY(errors.join('\n').contains("NOPE"));
+}
+
+// 提示：不等的接着走；等的停在那里，点「继续」往下走，点「停止」按取消结束
+void TestAutomation::flowNotify()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Tell", "steps": [{"type": "notify", "message": "看一下"}, {"type": "log", "message": "接着走"}]},
+        {"id": "Ask", "steps": [{"type": "notify", "message": "插上板子", "wait": true},
+                                {"type": "log", "message": "用户点了继续"}]}])json"));
+    QSignalSpy notified(&runner, &FlowRunner::notifyRequested);
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Tell", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("接着走"));
+    QCOMPARE(notified.size(), 1);
+    QCOMPARE(notified.at(0).at(1).toBool(), false);
+
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Ask"));
+    QVERIFY(runner.isRunning());  // 停在提示这一步
+    QCOMPARE(notified.last().at(1).toBool(), true);
+    QTest::qWait(50);
+    QVERIFY(runner.isRunning());
+    runner.notifyAnswered(true);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+
+    QVERIFY(runner.start("Ask"));
+    runner.notifyAnswered(false);
+    QCOMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(1).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+}
+
+// goto 跳回去、中间没有等待：执行上限一到就停，不把界面卡死
+void TestAutomation::flowEndlessLoopStops()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Spin", "steps": [{"type": "log", "id": "top", "message": "转"}, {"type": "goto", "target": "top"}]},
+        {"id": "Empty", "steps": [{"type": "repeat", "until": {"condition": {"op": "contains", "expected": "x"}}, "steps": []}]}])json"));
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Spin"));
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Failed);
+    QVERIFY(finished.at(0).at(1).toString().contains("死循环"));
+    QVERIFY(!runner.isRunning());
+
+    QVERIFY(runner.start("Empty"));
+    QCOMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(1).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Failed);
+}
+
+void TestAutomation::flowNewStepErrors()
+{
+    auto stepError = [](const char *json) {
+        Step step;
+        QString error;
+        if (Step::fromJson(QJsonDocument::fromJson(json).object(), step, "这一步", &error))
+            return QString();
+        return error;
+    };
+    // {步骤 JSON, 出错信息里应该提到的字}。原始字符串不能直接写在 QVERIFY 里(moc 看不懂)，先放进表里
+    const QList<QPair<const char *, const char *>> cases = {
+        {R"({"type": "repeat", "steps": []})", "times"},
+        {R"({"type": "repeat", "times": -1, "steps": []})", "times"},
+        {R"({"type": "goto"})", "target"},
+        {R"({"type": "set", "name": "1abc", "value": "x"})", "变量名"},
+        {R"({"type": "wait", "match": "a", "onTimeout": "goto"})", "goto"},
+        {R"({"type": "wait", "match": "a", "saveAs": "a-b"})", "saveAs"},
+        {R"({"type": "notify"})", "message"},
+        {R"({"type": "if", "variable": "x y", "condition": {"op": "exists"}})", "variable"},
+    };
+    for (const auto &item : cases) {
+        const QString error = stepError(item.first);
+        QVERIFY2(error.contains(QString::fromUtf8(item.second)), qPrintable(QString::fromUtf8(item.first) + " → " + error));
+    }
+
+    // JSON 读进来再写出去不变
+    const QJsonObject repeat = QJsonDocument::fromJson(R"({"type": "repeat", "times": 5,
+        "until": {"variable": "N", "extract": {"mode": "whole_line"}, "condition": {"op": "==", "expected": "3"}},
+        "steps": [{"type": "set", "name": "N", "value": "3"}, {"type": "goto", "target": "x"},
+                  {"type": "notify", "message": "m", "wait": true},
+                  {"type": "wait", "match": "a", "onTimeout": "goto", "goto": "x", "saveAs": "S", "timeoutMs": 10}]})").object();
+    Step step;
+    QString error;
+    QVERIFY2(Step::fromJson(repeat, step, "x", &error), qPrintable(error));
+    Step again;
+    QVERIFY(Step::fromJson(step.toJson(), again, "x", &error));
+    QCOMPARE(again.toJson(), step.toJson());
+    QCOMPARE(again.repeatSteps.size(), size_t(4));
+    QCOMPARE(again.variable, QStringLiteral("N"));
+
+    // goto 只能跳到同一层或外面几层：跳进别的分支里不行
+    const QList<Flow> flows = makeFlows(R"json([{"id": "G", "steps": [
+        {"type": "if", "condition": {"op": "exists"},
+         "then": [{"type": "log", "id": "inside", "message": "a"}],
+         "else": [{"type": "goto", "target": "inside"}]},
+        {"type": "goto", "target": "nowhere"}]}])json");
+    const QString problems = validateFlows(flows, nullptr).join('\n');
+    QVERIFY2(problems.contains("inside") && problems.contains("nowhere"), qPrintable(problems));
+    const QList<Flow> good = makeFlows(R"json([{"id": "G", "steps": [
+        {"type": "log", "id": "top", "message": "a"},
+        {"type": "repeat", "times": 2, "steps": [{"type": "if", "condition": {"op": "exists"},
+            "then": [{"type": "goto", "target": "top"}]}]}]}])json");
+    QVERIFY(validateFlows(good, nullptr).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

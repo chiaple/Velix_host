@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "automation/flow.h"
+#include "automation/variables.h"
 
 class QTimer;
 class CommandStore;
@@ -42,6 +43,14 @@ public:
     void setFlows(const QList<Flow> &flows);
     // 发送步骤引用指令台的指令时，从这里查
     void setCommandStore(const CommandStore *commands) { m_commands = commands; }
+    // 全局变量(配置里的 "variables")。set、saveAs 改的变量每次开始运行时从这里取初值，没有初值就是空的；
+    // if / repeat 的 variable 也可以判断全局变量
+    void setVariables(const Variables &variables) { m_globals = variables; }
+    // 运行中变量现在的值(界面显示、测试用)
+    const Variables &variables() const { return m_vars; }
+
+    // 一口气执行这么多步还没碰到等待 / 延时，就当成死循环停掉(比如 goto 跳回去、中间没有等待)，免得界面卡死
+    static constexpr int kMaxStepsWithoutWait = 10000;
 
     bool isRunning() const { return !m_stack.isEmpty(); }
     // 开始运行。已经在运行、或者没有这个流程，返回 false。
@@ -58,6 +67,10 @@ public:
     // 没在等传输时调用不起作用(比如流程已经停了)
     void transferFinished(bool success, const QString &message);
 
+    // 「提示」步骤要等用户时(notifyRequested 的 wait 为 true)，用户点了按钮用这个告诉它：
+    // proceed 为 true 接着往下走，false 停止流程(按"取消"结束)
+    void notifyAnswered(bool proceed);
+
     // 当前在哪：「设备升级 › Flash 升级 › 等待握手」
     QString currentPath() const;
 
@@ -73,6 +86,8 @@ signals:
     void logMessage(const QString &text);
     // 要放提示音：sound 是内置的名字或者导入的文件名，durationMs 为 0 放一遍。引擎不等它放完，接着往下走
     void soundRequested(const QString &sound, int durationMs);
+    // 要弹出提示。wait 为 true：流程停在这里等用户点按钮，界面要调 notifyAnswered；false：只是提示，流程接着走
+    void notifyRequested(const QString &message, bool wait);
     void stepChanged(const QString &path);
     void runningChanged(bool running);
     void finished(Automation::FlowRunner::Result result, const QString &message);
@@ -83,6 +98,8 @@ private:
     {
         const std::vector<Step> *steps = nullptr;
         size_t index = 0;  // 下一步执行第几个
+        const Step *repeat = nullptr;  // 这一串是某个 repeat 的循环体：走完了要判断再来一遍还是结束
+        int iteration = 1;             // repeat：现在是第几遍
     };
     // 调用栈的一层：一个流程。if 分支在同一层里再压一个 Block
     struct Frame
@@ -91,13 +108,18 @@ private:
         const Step *callStep = nullptr;  // 调用它的那个 call 步骤(最外层是空的)
         QList<Block> blocks;
     };
-    enum class Waiting { None, Line, Delay, Transfer };
+    enum class Waiting { None, Line, Delay, Transfer, User };
 
     void advance();
     void execute(const Step &step);
     void startWaitAttempt();
     void onTimer();
     void finishFrame(Result result, const QString &message);
+    void abort(const QString &message);  // 整个运行按失败结束，不管有没有 call 的 onFail continue
+    bool jumpTo(const QString &target);  // goto：在当前流程里从里往外找这个 id 的步骤，找到就从那一步接着执行
+    QString expand(const QString &text) const;  // 把 ${名字} 换成运行中变量现在的值
+    // if / until / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
+    Evaluation check(const Step &step, const QString &line) const;
     QString stepLabel(const Step &step) const;
 
     QHash<QString, Flow> m_flows;
@@ -112,6 +134,10 @@ private:
     QString m_lastSentShown;
     QString m_lastLine;                // 最近等到的那一行，if 拿它判断
     QTimer *m_timer;
+
+    Variables m_globals;          // 配置里的全局变量
+    QStringList m_runtimeNames;   // set、saveAs 会改的变量名(setFlows 时从流程里收集)
+    Variables m_vars;             // 这次运行中变量的值，每次 start 重新从 m_globals 取
 
     // 执行步骤的过程中(比如发送时)要是又收到了行，先排队，进入等待以后再看。
     // 防止"回复来得太快，还没开始等就错过了"

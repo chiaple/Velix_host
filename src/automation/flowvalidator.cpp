@@ -23,7 +23,31 @@ void collect(const std::vector<Step> &steps, QStringList &calls, QStringList &co
             commands.append(step.command);
         collect(step.thenSteps, calls, commands);
         collect(step.elseSteps, calls, commands);
+        collect(step.repeatSteps, calls, commands);
     }
+}
+
+// 检查 goto(和等待的「超时跳到」)：目标只能是同一串里、或者外面几层里的步骤(从里往外找，跟执行时一样)。
+// ancestors：从流程最外层到当前这一串，一层一层的步骤列表
+void checkGotos(const std::vector<Step> &steps, QList<const std::vector<Step> *> &ancestors, const QString &flowId,
+                QStringList &problems)
+{
+    ancestors.append(&steps);
+    for (const Step &step : steps) {
+        const bool jumps = step.type == Step::Type::Goto || (step.type == Step::Type::Wait && !step.gotoTarget.isEmpty());
+        if (jumps) {
+            const bool found = std::any_of(ancestors.cbegin(), ancestors.cend(), [&](const std::vector<Step> *list) {
+                return std::any_of(list->cbegin(), list->cend(), [&](const Step &s) { return s.id == step.gotoTarget; });
+            });
+            if (!found)
+                problems.append(QObject::tr("流程「%1」里要跳到的步骤「%2」不存在(只能跳到同一层或者外面几层的步骤)")
+                                    .arg(flowId, step.gotoTarget));
+        }
+        checkGotos(step.thenSteps, ancestors, flowId, problems);
+        checkGotos(step.elseSteps, ancestors, flowId, problems);
+        checkGotos(step.repeatSteps, ancestors, flowId, problems);
+    }
+    ancestors.removeLast();
 }
 
 } // namespace
@@ -42,6 +66,8 @@ QStringList validateFlows(const QList<Flow> &flows, const CommandStore *commandS
         QStringList calls;
         QStringList commands;
         collect(flow.steps, calls, commands);
+        QList<const std::vector<Step> *> ancestors;
+        checkGotos(flow.steps, ancestors, flow.id, problems);
         callGraph.insert(flow.id, calls);
 
         for (const QString &target : std::as_const(calls)) {
