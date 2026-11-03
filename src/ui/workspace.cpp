@@ -89,10 +89,7 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     , m_stack(new QStackedWidget(this))
     , m_windowBox(new QComboBox(this))
 {
-    auto *title = new QLabel(tr("工作台"), this);
-    title->setProperty("role", "sectionTitle");
-
-    // 「＋ 添加」：点开是控件列表
+    // 「工作台 ▾」：标题和菜单合成一个按钮，点开是添加控件、新建页面、锁定布局
     auto *addMenu = new QMenu(this);
     for (const TileKind &kind : kTileKinds) {
         const QString type = QString::fromLatin1(kind.type);
@@ -102,15 +99,16 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
     // 锁定布局用得不多，不在标题栏常驻，放在这个菜单最下面(打勾 = 锁着)。
-    // 锁定后「＋ 添加」按钮照样能点开，只是上面添加的那些项变灰，在这里取消勾选就解锁
+    // 锁定后「工作台」按钮照样能点开，只是上面添加的那些项变灰，在这里取消勾选就解锁
     addMenu->addSeparator();
     m_lockAction = addMenu->addAction(tr("锁定布局"));
     m_lockAction->setCheckable(true);
     m_lockAction->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和波形操作不受影响"));
     connect(m_lockAction, &QAction::toggled, this, &Workspace::setLayoutLocked);
     addMenu->setToolTipsVisible(true);
-    auto *addButton = new QPushButton(tr("＋ 添加"), this);
-    addButton->setObjectName(QStringLiteral("addButton"));
+    auto *addButton = new QPushButton(tr("工作台"), this);
+    addButton->setObjectName(QStringLiteral("addButton"));  // 样式表给它右边留出小箭头的位置
+    addButton->setToolTip(tr("添加控件、新建页面、锁定布局"));
     addButton->setMenu(addMenu);
     m_addButton = addButton;
 
@@ -190,8 +188,6 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
 
     auto *header = m_header = new QHBoxLayout;
     header->addWidget(collapse);
-    header->addWidget(title);
-    header->addSpacing(8);
     header->addWidget(addButton);
     header->addSpacing(8);
     header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
@@ -253,12 +249,13 @@ void Workspace::setLayoutLocked(bool locked)
     m_lockAction->setChecked(locked);
     for (QWidget *button : std::as_const(m_addButtons))
         button->setEnabled(!locked);  // 标签栏旁边的「＋」新建页面
-    // 「＋ 添加」菜单：除了最后的「锁定布局」，其余各项锁定时都变灰
+    // 「工作台」菜单：除了最后的「锁定布局」，其余各项锁定时都变灰
     for (QAction *action : m_addButton->menu()->actions()) {
         if (action != m_lockAction)
             action->setEnabled(!locked);
     }
-    m_addButton->setToolTip(locked ? tr("布局已锁定：在这个菜单最下面取消「锁定布局」就能解锁") : QString());
+    m_addButton->setToolTip(locked ? tr("布局已锁定：在这个菜单最下面取消「锁定布局」就能解锁")
+                                   : tr("添加控件、新建页面、锁定布局"));
     m_tabBar->setMovable(!locked);
     for (int i = 0; i < m_stack->count(); ++i) {
         if (auto *canvas = canvasAt(i))
@@ -292,7 +289,7 @@ void Workspace::addPage(const QString &name)
 
     // 空页面：说明 + 快捷按钮，点一下放一个占满页面的命令行 / 波形
     auto *empty = new QWidget;
-    auto *hint = new QLabel(tr("空白页面\n右键空白处，或者点上面的「＋ 添加」放控件"), empty);
+    auto *hint = new QLabel(tr("空白页面\n右键空白处，或者点上面的「工作台」菜单放控件"), empty);
     hint->setProperty("role", "note");
     hint->setAlignment(Qt::AlignCenter);
     auto *addConsole = new QPushButton(tr("放一个命令行"), empty);

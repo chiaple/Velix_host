@@ -170,7 +170,7 @@ void TileCanvas::paintEvent(QPaintEvent *)
         if (m_emptyWidget)
             return;  // 说明文字在 m_emptyWidget 里
         painter.setPen(hintColor());
-        painter.drawText(rect(), Qt::AlignCenter, tr("空白页面\n右键空白处，或者点上面的「＋ 添加」放控件"));
+        painter.drawText(rect(), Qt::AlignCenter, tr("空白页面\n右键空白处，或者点上面的「工作台」菜单放控件"));
         return;
     }
 

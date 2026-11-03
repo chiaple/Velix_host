@@ -637,7 +637,7 @@ void MainWindow::setupToolBar()
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *config = new QPushButton(tr("设置"), bar);
-    config->setObjectName(QStringLiteral("addButton"));  // 跟「＋ 添加」一样，右边留出小箭头的位置
+    config->setObjectName(QStringLiteral("addButton"));  // 跟工作台的「工作台 ▾」一样，右边留出小箭头的位置
     config->setToolTip(tr("外观、导出 / 导入配置、导出数据、检查更新"));
     auto *configMenu = new QMenu(config);
     configMenu->addAction(tr("自定义协议…"), this, &MainWindow::editCustomProtocols);

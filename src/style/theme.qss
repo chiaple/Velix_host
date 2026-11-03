@@ -232,7 +232,7 @@ QPushButton:pressed {
     background: @buttonPressedBg;
 }
 
-/* 带下拉菜单的按钮(「＋ 添加」)：右边的小箭头 */
+/* 带下拉菜单的按钮(「工作台」「设置」)：右边的小箭头 */
 QPushButton::menu-indicator {
     image: url(:/style/chevron-down.svg);
     width: 8px;
