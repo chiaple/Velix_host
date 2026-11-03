@@ -91,6 +91,9 @@ signals:
     void textDisplayed(const QString &text, bool lineEnded);
     void channelInfoReceived(const QList<ChannelMeta> &channels);
     void frameIntervalReceived(double microseconds);  // 设备发了 "#DT 100us"
+    // 一行数字(FireWater "1.5,2,3" 或 "Version: 4.1")：拆成一帧数据的同时，原文也交出来。
+    // 自动化流程、规则照样能拿它判断；跟 textReceived 分开是为了侧边栏的「未读」不算它(看波形时会一直跳)
+    void dataLineReceived(const QString &line);
     void terminalBytes(const QByteArray &bytes);  // 只在 setTerminalPassthrough(true) 时发
 
 private:

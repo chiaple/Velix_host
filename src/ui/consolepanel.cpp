@@ -76,6 +76,22 @@ ConsolePanel::ConsolePanel(QWidget *parent)
             setTerminalMode(on);
     });
 
+    // 「HEX」：收到的字节按十六进制显示(调二进制协议、看 JustFloat 帧的原始字节用)
+    m_hexButton = new QPushButton(QStringLiteral("HEX"), this);
+    m_hexButton->setCheckable(true);
+    m_hexButton->setToolTip(tr("打开后收到的数据全部按十六进制显示(AA 55 01 …)，二进制波形帧也看得到；关掉回到文字"));
+    connect(m_hexButton, &QPushButton::toggled, this, [this](bool on) {
+        if (m_source)
+            m_source->setHexMode(on);  // 镜子：切侧边栏那个，它再通知所有镜子
+        else
+            setHexMode(on);
+    });
+
+    // 每秒看一次：上一秒因为太多没显示的行，补一行提示
+    m_rateTimer = new QTimer(this);
+    connect(m_rateTimer, &QTimer::timeout, this, &ConsolePanel::reportDropped);
+    m_rateTimer->start(1000);
+
     auto *sendButton = new QPushButton(tr("发送"), this);
     m_sendButton = sendButton;
     connect(sendButton, &QPushButton::clicked, this, &ConsolePanel::send);
@@ -164,12 +180,14 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
     m_commandButton = commandButton;
     m_fileButton = fileButton;
-    m_rowWidgets = {m_lineEnding, settingsButton, m_terminalButton, commandButton, fileButton, clearButton, sendButton};
+    m_rowWidgets = {m_lineEnding, settingsButton, m_terminalButton, m_hexButton, commandButton, fileButton, clearButton,
+                    sendButton};
 
     m_buttonRow = new QHBoxLayout;
     m_buttonRow->addWidget(m_lineEnding);
     m_buttonRow->addWidget(settingsButton);
     m_buttonRow->addWidget(m_terminalButton);
+    m_buttonRow->addWidget(m_hexButton);
     m_buttonRow->addStretch();
     m_buttonRow->addWidget(commandButton);
     m_buttonRow->addWidget(fileButton);
@@ -199,10 +217,12 @@ void ConsolePanel::resizeEvent(QResizeEvent *event)
 // 比现在的宽度大就分两行。侧边栏可以拉得很窄，工作台上的命令行控件也可能很窄，这样哪种都放得下
 void ConsolePanel::arrangeButtons()
 {
+    // 窄的时候挪到第二行的：终端、HEX、指令、文件(第一行留行尾、⚙、清空、发送)
+    const QList<QWidget *> movable = {m_terminalButton, m_hexButton, m_commandButton, m_fileButton};
     int oneRow = 0;
     int shown = 0;
     for (QWidget *widget : std::as_const(m_rowWidgets)) {
-        if (widget->isVisibleTo(this) || widget == m_commandButton || widget == m_fileButton) {
+        if (widget->isVisibleTo(this) || movable.contains(widget)) {
             oneRow += widget->sizeHint().width();
             ++shown;
         }
@@ -214,16 +234,19 @@ void ConsolePanel::arrangeButtons()
     m_twoRows = twoRows;
 
     // 一个控件同一时间只能在一个布局里：从这边拿出来，放进那边
-    m_buttonRow->removeWidget(m_commandButton);
-    m_buttonRow->removeWidget(m_fileButton);
-    m_extraRow->removeWidget(m_commandButton);
-    m_extraRow->removeWidget(m_fileButton);
+    for (QWidget *widget : movable) {
+        m_buttonRow->removeWidget(widget);
+        m_extraRow->removeWidget(widget);
+    }
     if (twoRows) {
-        m_extraRow->insertWidget(0, m_commandButton);  // 第二行靠左：指令、文件
-        m_extraRow->insertWidget(1, m_fileButton);
+        for (int i = 0; i < movable.size(); ++i)
+            m_extraRow->insertWidget(i, movable[i]);  // 第二行靠左：终端、HEX、指令、文件
     } else {
-        m_buttonRow->insertWidget(4, m_commandButton);  // 放回弹簧后面：行尾、⚙、终端、弹簧、指令、文件、清空、发送
-        m_buttonRow->insertWidget(5, m_fileButton);
+        // 放回第一行：行尾、⚙、终端、HEX、弹簧、指令、文件、清空、发送
+        m_buttonRow->insertWidget(2, m_terminalButton);
+        m_buttonRow->insertWidget(3, m_hexButton);
+        m_buttonRow->insertWidget(5, m_commandButton);
+        m_buttonRow->insertWidget(6, m_fileButton);
     }
 }
 
@@ -234,6 +257,13 @@ void ConsolePanel::appendReceived(const QString &line)
 
 void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
 {
+    if (m_hexMode)
+        return;  // HEX 模式：收到的东西由 appendReceivedBytes 按字节显示，文字不再另外显示一遍
+    if (!m_lineOpen && !allowReceivedLine()) {
+        if (m_quietMs > 0)
+            m_quietTimer->start();
+        return;  // 这一秒显示太多了：先不显示(数据照常收到)，每秒补一行提示
+    }
     if (m_lineOpen) {
         // 接在最后一行后面。QTextCursor：文档里的"光标"，移到末尾插入文字，跟在编辑器里打字一样
         appendToLastLine(text);
@@ -245,6 +275,54 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
     m_lineOpen = !lineEnded;
     if (m_quietMs > 0)
         m_quietTimer->start();  // 设备正在打印：重新计时，这期间上位机的提示先攒着
+}
+
+void ConsolePanel::appendReceivedBytes(const QByteArray &data)
+{
+    if (!m_hexMode || data.isEmpty())
+        return;
+    // 一批字节一行(太长就每 32 个字节折一行)，跟收到的先后一致
+    for (qsizetype i = 0; i < data.size(); i += kHexBytesPerLine) {
+        if (!allowReceivedLine())
+            continue;
+        const QByteArray part = data.mid(i, kHexBytesPerLine);
+        writeLine(timeText(), QStringLiteral("←"), QStringLiteral("#30a46c"),
+                  QString::fromLatin1(part.toHex(' ').toUpper()));
+    }
+    if (m_quietMs > 0)
+        m_quietTimer->start();
+}
+
+bool ConsolePanel::allowReceivedLine()
+{
+    if (m_shownThisSecond < kMaxReceivedLinesPerSecond) {
+        ++m_shownThisSecond;
+        return true;
+    }
+    ++m_droppedThisSecond;
+    return false;
+}
+
+void ConsolePanel::reportDropped()
+{
+    if (m_droppedThisSecond > 0)
+        writeLine(timeText(), QStringLiteral("•"), QStringLiteral("#8a9099"),
+                  tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，波形、录制不受影响)").arg(m_droppedThisSecond));
+    m_shownThisSecond = 0;
+    m_droppedThisSecond = 0;
+}
+
+void ConsolePanel::setHexMode(bool on)
+{
+    if (on == m_hexMode)
+        return;
+    m_hexMode = on;
+    {
+        const QSignalBlocker blocker(m_hexButton);  // 按程序设置按钮状态，不要再触发 toggled
+        m_hexButton->setChecked(on);
+    }
+    m_lineOpen = false;  // 切换时半截的那一行到此为止
+    emit hexModeChanged(on);
 }
 
 void ConsolePanel::appendSent(const QString &line)
@@ -312,7 +390,8 @@ QJsonObject ConsolePanel::saveSettings() const
     const QJsonObject terminal{{"on", m_terminalMode},
                                {"enter", enter},
                                {"backspace", m_terminal->backspace() == TerminalScreen::Backspace::Bs ? "bs" : "del"}};
-    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}, {"terminal", terminal}};
+    return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}, {"terminal", terminal},
+            {"hex", m_hexMode}};
 }
 
 void ConsolePanel::loadSettings(const QJsonObject &json)
@@ -332,6 +411,7 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
     m_terminal->setBackspace(terminal.value("backspace").toString() == QLatin1String("bs") ? TerminalScreen::Backspace::Bs
                                                                                            : TerminalScreen::Backspace::Del);
     setTerminalMode(terminal.value("on").toBool(false));
+    setHexMode(json.value("hex").toBool(false));  // 老布局没有这一项：文字显示
 }
 
 // 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
@@ -569,4 +649,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
             m_terminalView->setFocus();
     });
     setTerminalMode(source->m_terminalMode);
+    // HEX：按钮状态跟着侧边栏那个(显示的内容本来就是照抄它的)
+    connect(source, &ConsolePanel::hexModeChanged, this, &ConsolePanel::setHexMode);
+    setHexMode(source->m_hexMode);
 }

@@ -24,7 +24,7 @@ struct Message
 
     Kind kind = Kind::Text;
     QList<float> values;          // Frame 用
-    QString text;                 // Text 用
+    QString text;                 // Text 用；文字行解析出来的其它几种(数字行、#CH、#DT)也带着原文，命令行照样显示
     QList<ChannelMeta> channels;  // ChannelInfo 用
     double intervalUs = 0.0;      // FrameInterval 用：每帧多少微秒
 };

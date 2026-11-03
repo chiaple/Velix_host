@@ -979,6 +979,7 @@ void MainWindow::connectDataFlow()
             const auto *replay = qobject_cast<ReplaySource *>(source);
             m_virtualChannels->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
             m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
+            m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
@@ -1081,7 +1082,9 @@ void MainWindow::connectDataFlow()
     // 顺序有讲究：同一个槽按连接的先后调用。要是先给规则，规则刚启动的流程会把触发它的那一行
     // 当成自己在等的回复
     connect(m_decoder, &StreamDecoder::textReceived, m_runner, &Automation::FlowRunner::feedLine);
+    connect(m_decoder, &StreamDecoder::dataLineReceived, m_runner, &Automation::FlowRunner::feedLine);  // "Version: 4.1" 这种也能等
     connect(m_decoder, &StreamDecoder::textReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
+    connect(m_decoder, &StreamDecoder::dataLineReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
             [this](const QString &ruleId, const QString &flowId, const QString &line) {
                 m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));

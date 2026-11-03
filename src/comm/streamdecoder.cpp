@@ -192,6 +192,12 @@ void StreamDecoder::process(bool settled)
             case Message::Kind::Frame:
                 frames.append(std::move(message.values));  // move：直接把数组交出去，不拷贝
                 ++m_stats.frames;
+                // 文字形式的数字行(FireWater)：命令行也显示原文，流程也能拿它判断。二进制帧(JustFloat)没有原文
+                if (!message.text.isEmpty()) {
+                    emit textDisplayed(message.text, true);
+                    emit dataLineReceived(message.text);
+                    m_lineOpen = false;
+                }
                 break;
             case Message::Kind::Text:
                 // 空行(比如 \r 和 \n 分成两批到时多出来的那个 \n)不显示，也不算一行；
@@ -206,9 +212,13 @@ void StreamDecoder::process(bool settled)
                 m_lineOpen = false;
                 break;
             case Message::Kind::ChannelInfo:
+                emit textDisplayed(message.text, true);  // #CH、#DT 这两种描述行也是设备打的字，照样显示
+                m_lineOpen = false;
                 emit channelInfoReceived(message.channels);
                 break;
             case Message::Kind::FrameInterval:
+                emit textDisplayed(message.text, true);
+                m_lineOpen = false;
                 emit frameIntervalReceived(message.intervalUs);
                 break;
             case Message::Kind::Discarded:

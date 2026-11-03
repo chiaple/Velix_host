@@ -107,6 +107,7 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
     const QString line = QString::fromUtf8(data.first(length)).trimmed();  // 去掉结尾的 \r\n
 
     Message message;
+    message.text = line;  // 不管拆成哪种，原文都带着：命令行把收到的每一行都显示出来
     if (line.startsWith(QLatin1String("#CH "))) {
         message.kind = Message::Kind::ChannelInfo;
         message.channels = parseChannelInfo(line.mid(4));
@@ -117,7 +118,6 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
         message.kind = Message::Kind::Frame;
     } else {
         message.kind = Message::Kind::Text;
-        message.text = line;
     }
     return message;
 }

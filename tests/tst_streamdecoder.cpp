@@ -52,6 +52,7 @@ private slots:
     // 每个以 private slot 声明的函数都是一个测试用例，QTest 会逐个调用
     void justFloatDetectsChannelCount();
     void frameIntervalLine();
+    void dataLinesAlsoShown();
     void justFloatLocksAfterRepeats();
     void textBetweenFrames();
     void textWithFrameAlignedLength();
@@ -236,6 +237,27 @@ void TestStreamDecoder::frameIntervalLine()
     QCOMPARE(interval[0][0].toDouble(), 100.0);
     QCOMPARE(text.size(), 1);  // 写错的那行显示在命令行里
     QCOMPARE(text[0][0].toString(), QStringLiteral("#DT abc"));
+}
+
+// 数字行("1.0,0.5"、"Version: 4.1")拆成数据的同时，原文也交给命令行显示、交给流程判断；
+// #CH、#DT 也显示。只有文字行算进"未读"(textReceived)
+void TestStreamDecoder::dataLinesAlsoShown()
+{
+    StreamDecoder decoder;
+    QSignalSpy shown(&decoder, &StreamDecoder::textDisplayed);
+    QSignalSpy data(&decoder, &StreamDecoder::dataLineReceived);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    decoder.feed("#CH Ia[A]\r\n1.0,0.5\r\nVersion: 4.1\r\nhello\r\n");
+
+    QStringList shownLines;
+    for (const QList<QVariant> &args : shown)
+        shownLines.append(args.at(0).toString());
+    QCOMPARE(shownLines, (QStringList{"#CH Ia[A]", "1.0,0.5", "Version: 4.1", "hello"}));
+    QCOMPARE(data.size(), 2);
+    QCOMPARE(data.at(1).at(0).toString(), QStringLiteral("Version: 4.1"));
+    QCOMPARE(text.size(), 1);  // 只有 hello 是普通文字
+    QCOMPARE(collectFrames(frames), (QList<QList<float>>{{1.0f, 0.5f}, {4.1f}}));  // 照样拆成数据
 }
 
 // 串口一次到达的字节数是随机的，一帧可能被拆成好几批

@@ -41,6 +41,8 @@ public:
     void appendReceived(const QString &line);  // ← 设备发来的一整行
     // ← 设备发来的文字，可能是半截：lineEnded 为 false 时这一行先不结束，下一段接在后面
     void appendReceivedText(const QString &text, bool lineEnded);
+    // ← 收到的原始字节(HEX 模式下显示成 "AA 55 01"；文字模式下不管，文字由 appendReceivedText 显示)
+    void appendReceivedBytes(const QByteArray &data);
     void appendSent(const QString &line);      // → 发给设备的
     void appendInfo(const QString &line);      // • 上位机自己的提示
     void appendAutomation(const QString &line);  // ⚙ 自动化流程的运行日志
@@ -82,6 +84,15 @@ public:
     void focusTerminal();  // 设备发来的原始字节(终端模式时主窗口调)
     TerminalScreen *terminalScreen() const { return m_terminal; }
 
+    // ---- HEX 显示 ----
+    // 打开后收到的字节全部按十六进制显示(包括二进制波形帧)，文字不再另外显示；关掉回到文字。镜子跟着一起切
+    bool hexMode() const { return m_hexMode; }
+    void setHexMode(bool on);
+    // 命令行每秒最多显示多少行收到的东西。数据很快(每秒几千行)时多的不显示，每秒补一行提示，
+    // 不然文字框一直插行会把整个界面拖慢。数据本身照常收、照常画波形
+    static constexpr int kMaxReceivedLinesPerSecond = 500;
+    static constexpr int kHexBytesPerLine = 32;  // HEX 一行最多几个字节，一批来得多就折成几行
+
     // 「文件」按钮的菜单列出文件区里的文件
     void setFileStore(const FileStore *files) { m_files = files; }
     // 「指令」按钮的菜单列出指令台里的指令
@@ -95,6 +106,7 @@ signals:
     void idleFlushMsChanged(int ms);
     void terminalInput(const QByteArray &data);  // 终端里按的键(翻好的字节)，直接发给设备
     void terminalModeChanged(bool on);
+    void hexModeChanged(bool on);
     void terminalFocusRequested();
     void terminalNotice(const QString &text);  // 终端模式下的提示，发给镜子：各自在终端底部浮出来  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
 
@@ -117,6 +129,8 @@ private:
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
     void appendLine(const QString &marker, const QString &markerColor, const QString &text);
     void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text);
+    bool allowReceivedLine();  // 这一秒还能不能再显示一行收到的(超过上限就记一笔"没显示")
+    void reportDropped();      // 每秒一次：上一秒有没显示的，补一行提示
 
     QPlainTextEdit *m_log;
     QLineEdit *m_input;
@@ -137,6 +151,12 @@ private:
     TerminalScreen *m_terminal;        // 侧边栏这个自己的；镜子显示的是侧边栏那个的
     TerminalView *m_terminalView;
     QPushButton *m_terminalButton;     // 「终端」开关
+    QPushButton *m_hexButton;          // 「HEX」开关
+    bool m_hexMode = false;
+    // 显示限速：这一秒显示了几行、有几行没显示
+    int m_shownThisSecond = 0;
+    int m_droppedThisSecond = 0;
+    QTimer *m_rateTimer = nullptr;
     QPushButton *m_sendButton = nullptr;
     QVBoxLayout *m_mainLayout = nullptr;
     bool m_terminalMode = false;
