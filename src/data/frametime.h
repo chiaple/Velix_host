@@ -25,4 +25,9 @@ QList<double> windowPresets();
 constexpr double kMismatchRatio = 0.05;
 bool mismatched(double setMicroseconds, double measuredMicroseconds);
 
+// 差得有多严重：对得上是 0；差 5% 刚好开始算(接近 0，橙色)，差到 kSevereRatio(50%)及以上是 1(红色)，中间按比例。
+// 「Δt」按钮的光效颜色按它在警告色和危险色之间渐变
+constexpr double kSevereRatio = 0.5;
+double mismatchSeverity(double setMicroseconds, double measuredMicroseconds);
+
 } // namespace FrameTime

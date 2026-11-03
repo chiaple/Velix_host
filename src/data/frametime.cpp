@@ -69,4 +69,12 @@ bool mismatched(double setMicroseconds, double measuredMicroseconds)
     return std::abs(measuredMicroseconds - setMicroseconds) > setMicroseconds * kMismatchRatio;
 }
 
+double mismatchSeverity(double setMicroseconds, double measuredMicroseconds)
+{
+    if (!mismatched(setMicroseconds, measuredMicroseconds))
+        return 0.0;
+    const double ratio = std::abs(measuredMicroseconds - setMicroseconds) / setMicroseconds;
+    return std::clamp((ratio - kMismatchRatio) / (kSevereRatio - kMismatchRatio), 0.0, 1.0);
+}
+
 } // namespace FrameTime

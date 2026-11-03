@@ -8,6 +8,7 @@
 class QAction;
 class QComboBox;
 class QHBoxLayout;
+class QGraphicsDropShadowEffect;
 class QLabel;
 class QPoint;
 class QStackedWidget;
@@ -94,7 +95,7 @@ private:
     QStackedWidget *m_stack;  // 页面内容，跟标签一一对应
     QComboBox *m_windowBox;
     QPushButton *m_intervalButton = nullptr;  // 「Δt 100 µs」
-    QLabel *m_measuredInterval = nullptr;     // 旁边灰色小字「实测 98 µs」，跟设的对不上时变橙色
+    QGraphicsDropShadowEffect *m_intervalGlow = nullptr;  // 「Δt」跟实测对不上时的一圈光(橙 → 红)
     QHBoxLayout *m_header = nullptr;  // 标题栏那一行
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
     QWidget *m_strip = nullptr;  // 收起后的窄边

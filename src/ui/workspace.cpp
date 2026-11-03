@@ -6,6 +6,7 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGraphicsDropShadowEffect>
 #include <QTimer>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -132,12 +133,13 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     m_intervalButton = new QPushButton(this);
     m_intervalButton->setProperty("size", "small");  // 放在底部时间轴上，跟「暂停」一样小
     connect(m_intervalButton, &QPushButton::clicked, this, &Workspace::editFrameInterval);
-    m_measuredInterval = new QLabel(this);
-    m_measuredInterval->setProperty("role", "measuredInterval");
-    m_measuredInterval->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    // 固定宽度(按最长的样子「实测 999.9 µs」算)：数字从 470.1 µs 变到 1.003 ms 时宽度不变，旁边的滑条不跟着抖
-    m_measuredInterval->setMinimumWidth(
-        m_measuredInterval->fontMetrics().horizontalAdvance(tr("实测 %1").arg(QStringLiteral("999.9 µs"))) + 4);
+    // 设的 Δt 跟实测对不上时，按钮外圈发光：差得少橙色，越多越红(见 refreshIntervalLabels)。
+    // QGraphicsDropShadowEffect：给控件加一圈阴影，偏移设成 0、模糊半径大一点，看起来就是一圈光
+    m_intervalGlow = new QGraphicsDropShadowEffect(m_intervalButton);
+    m_intervalGlow->setOffset(0, 0);
+    m_intervalGlow->setBlurRadius(24);
+    m_intervalGlow->setEnabled(false);
+    m_intervalButton->setGraphicsEffect(m_intervalGlow);
     connect(m_window, &TimeWindow::changed, this, &Workspace::refreshIntervalLabels);
     auto *measureTimer = new QTimer(this);  // 实测帧率一直在变，每秒刷一次就够
     connect(measureTimer, &QTimer::timeout, this, &Workspace::refreshIntervalLabels);
@@ -198,7 +200,6 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 底部时间轴，所有页面共用。「Δt」和对不上时的橙色「实测」放在它的时间段文字旁边(都跟时间有关)，
     // 暂停 / 继续也在它右边；标题栏只留「显示」
     auto *timeline = new TimelineBar(store, m_window, this);
-    timeline->addWidget(m_measuredInterval);
     timeline->addWidget(m_intervalButton);
     bodyLayout->addWidget(timeline);
 
@@ -675,17 +676,22 @@ void Workspace::refreshIntervalLabels()
                         : tr("设每帧间隔(设备多久发一帧)，横轴就按时间显示，不设显示帧号"))
         + QStringLiteral("\n") + measuredText);
 
-    // 旁边的「实测」小字平时不显示(标题栏放不下，也不用一直盯着)；
-    // 跟设的 Δt 差 5% 以上才用警告色(橙色)冒出来：Δt 可能填错了，或者设备在丢帧
-    // 暂停时不显示：画面停了，一直在变的实测值没用，它一变宽窄还会把左边的时间轴滑条挤得抖动
+    // 对不上(差 5% 以上)：按钮外圈发光，颜色在主题的警告色(橙)和危险色(红)之间按差多少渐变，
+    // 差到一半以上就是红色。提示里写上差了多少。对得上就不发光
     const bool mismatched = FrameTime::mismatched(interval, measured);
-    m_measuredInterval->setVisible(mismatched && !m_window->isPaused());
+    m_intervalGlow->setEnabled(mismatched);
     if (mismatched) {
-        m_measuredInterval->setText(tr("实测 %1").arg(FrameTime::formatInterval(measured)));
-        m_measuredInterval->setToolTip(tr("实测每帧约 %1(每秒 %L2 帧)，跟设的 Δt %3 差得比较多：Δt 可能填错了，或者设备在丢帧")
-                                           .arg(FrameTime::formatInterval(measured))
-                                           .arg(qRound(rate))
-                                           .arg(FrameTime::formatInterval(interval)));
+        const double t = FrameTime::mismatchSeverity(interval, measured);
+        const QColor from = Theme::color(QStringLiteral("warning"));
+        const QColor to = Theme::color(QStringLiteral("danger"));
+        // 两个颜色按比例混合：t = 0 全是橙色，t = 1 全是红色
+        auto mix = [t](int a, int b) { return int(std::lround(a + (b - a) * t)); };
+        m_intervalGlow->setColor(QColor(mix(from.red(), to.red()), mix(from.green(), to.green()),
+                                        mix(from.blue(), to.blue())));
+        const int percent = qRound(std::abs(measured - interval) / interval * 100.0);
+        m_intervalButton->setToolTip(m_intervalButton->toolTip()
+                                     + tr("\n实测跟 Δt 差了 %1%：Δt 可能填错了，或者设备在丢帧(实测比 Δt 长)"
+                                          "、实际发得比 Δt 快(实测比 Δt 短)").arg(percent));
     }
 }
 

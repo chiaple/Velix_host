@@ -62,6 +62,14 @@ void TestFrameTime::mismatch()
     QVERIFY(FrameTime::mismatched(1000, 100));  // 填成了 ms，实际是 100 µs
     QVERIFY(!FrameTime::mismatched(0, 100));    // 没设
     QVERIFY(!FrameTime::mismatched(100, 0));    // 还没测出来
+
+    // 严重程度：对得上 0，差得越多越接近 1，差一半及以上就是 1
+    QCOMPARE(FrameTime::mismatchSeverity(100, 102), 0.0);
+    QVERIFY(FrameTime::mismatchSeverity(100, 110) > 0.0);
+    QVERIFY(FrameTime::mismatchSeverity(100, 110) < FrameTime::mismatchSeverity(100, 130));
+    QCOMPARE(FrameTime::mismatchSeverity(100, 150), 1.0);
+    QCOMPARE(FrameTime::mismatchSeverity(100, 400), 1.0);
+    QCOMPARE(FrameTime::mismatchSeverity(100, 70), FrameTime::mismatchSeverity(100, 130));  // 快了慢了一样算
 }
 
 void TestFrameTime::timeWindowInterval()
