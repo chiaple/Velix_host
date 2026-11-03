@@ -17,12 +17,13 @@ if [ ! -d /opt/velix-qt ]; then
 fi
 
 if [ ! -f "$BUILD_DIR/build.ninja" ]; then
+  mkdir -p "$BUILD_DIR"
   cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_PREFIX_PATH=/opt/velix-qt \
     -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++ \
     -DCMAKE_CXX_FLAGS="-Wall -Wextra ${CXXFLAGS_EXTRA:-}" \
-    -DCMAKE_EXE_LINKER_FLAGS="${CXXFLAGS_EXTRA:-}" > "$BUILD_DIR.cmake.log" 2>&1 \
-    || { tail -30 "$BUILD_DIR.cmake.log"; exit 1; }
-  grep "Velix：" "$BUILD_DIR.cmake.log"   # 可选库没找到的提示
+    -DCMAKE_EXE_LINKER_FLAGS="${CXXFLAGS_EXTRA:-}" > "$BUILD_DIR/cmake.log" 2>&1 \
+    || { tail -30 "$BUILD_DIR/cmake.log"; exit 1; }
+  grep "Velix：" "$BUILD_DIR/cmake.log"   # 可选库没找到的提示
 fi
 
 cmake --build "$BUILD_DIR" -j4 > "$LOG" 2>&1

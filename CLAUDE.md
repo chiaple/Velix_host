@@ -29,7 +29,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
   (从 conda-forge 装，约 20 秒；Qt 官方下载站被网络策略挡了)
 - 编译和测试用 `tools/build.sh`，只输出警告、错误和测试结果，别自己敲 cmake 看整屏日志：
   `tools/build.sh`(只编译)、`tools/build.sh test`(全部测试)、`tools/build.sh test protocol`(只跑名字匹配的)。
-  完整日志在 `build/build.log`、`build/ctest.log`，出错时再去翻
+  完整日志在 `build/` 里的 `cmake.log`、`build.log`、`ctest.log`，出错时再去翻
 - 看界面用 `xvfb-run` + xcb 平台启动，`import -window root` 截图(Xvfb、ImageMagick、文泉驿中文字体容器里都有)。
   启动前把 `HOME` 指到 scratchpad 里的空目录，不读旧设置
 
