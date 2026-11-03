@@ -49,6 +49,18 @@ bool FunctionDefinition::fromJson(const QJsonObject &object, FunctionDefinition 
     return true;
 }
 
+QJsonArray FunctionDefinition::migrateLegacyVirtualChannels(const QJsonArray &legacy)
+{
+    QJsonArray functions;
+    for (const QJsonValue &value : legacy) {
+        const QJsonObject object = value.toObject();
+        if (object.value(QStringLiteral("code")).toString().isEmpty())
+            continue;
+        functions.append(fromLegacyVirtualChannel(object).toJson());
+    }
+    return functions;
+}
+
 FunctionDefinition FunctionDefinition::fromLegacyVirtualChannel(const QJsonObject &legacy)
 {
     FunctionDefinition def;

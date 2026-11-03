@@ -53,6 +53,7 @@
 #include "comm/datasource.h"
 #include "comm/recording.h"
 #include "data/channelstore.h"
+#include "data/functiondefinition.h"
 #include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 #include "data/safeconfigfile.h"
@@ -987,8 +988,12 @@ void MainWindow::connectDataFlow()
         connect(source, &DataSource::opened, this, [this, source] {
             m_lastReceive.invalidate();
             if (source != m_lastOpened) {
-                const QJsonArray definitions = m_virtualChannels->definitions();
-                const QJsonArray functionDefinitions = m_functions->functions();
+                QJsonArray definitions = m_virtualChannels->definitions();
+                QJsonArray functionDefinitions = m_functions->functions();
+                if (functionDefinitions.isEmpty() && !definitions.isEmpty()) {
+                    functionDefinitions = FunctionDefinition::migrateLegacyVirtualChannels(definitions);
+                    definitions = QJsonArray();
+                }
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_virtualChannels->clear();
                 m_virtualChannels->setDefinitions(definitions);
@@ -1000,11 +1005,16 @@ void MainWindow::connectDataFlow()
                 const QJsonObject metadata = replay->metadata();
                 m_virtualChannels->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
                 // 旧录制没有 virtualChannels 这一项，保留当前布局里的定义
-                if (m_virtualChannels && metadata.contains(QStringLiteral("virtualChannels")))
-                    m_virtualChannels->setDefinitions(
-                        metadata.value(QStringLiteral("virtualChannels")).toArray());
-                if (metadata.contains(QStringLiteral("functions")))
-                    m_functions->setDefinitions(metadata.value(QStringLiteral("functions")).toArray());
+                QJsonArray recordingVirtuals = metadata.value(QStringLiteral("virtualChannels")).toArray();
+                QJsonArray recordingFunctions = metadata.value(QStringLiteral("functions")).toArray();
+                if (recordingFunctions.isEmpty() && !recordingVirtuals.isEmpty()) {
+                    recordingFunctions = FunctionDefinition::migrateLegacyVirtualChannels(recordingVirtuals);
+                    recordingVirtuals = QJsonArray();
+                }
+                if (metadata.contains(QStringLiteral("virtualChannels")))
+                    m_virtualChannels->setDefinitions(recordingVirtuals);
+                if (!recordingFunctions.isEmpty())
+                    m_functions->setDefinitions(recordingFunctions);
             }
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来

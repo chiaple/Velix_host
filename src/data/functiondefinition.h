@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -29,4 +30,5 @@ struct FunctionDefinition
 
     // 旧的单输出虚拟通道定义 -> 一个 function + 一个输出
     static FunctionDefinition fromLegacyVirtualChannel(const QJsonObject &legacy);
+    static QJsonArray migrateLegacyVirtualChannels(const QJsonArray &legacy);
 };

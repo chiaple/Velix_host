@@ -27,6 +27,7 @@
 #include <iterator>
 
 #include "data/channelstore.h"
+#include "data/functiondefinition.h"
 #include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 #include "data/frameratemeter.h"
@@ -597,11 +598,18 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
     m_store->setUnits(units);
 
-    // 虚拟通道定义要在恢复页面控件之前放好，控件里的通道下标才能对得上
+    // 虚拟通道 / function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
+    // 旧布局只有 virtualChannels：迁移成单输出 function，避免两边同时建通道。
+    QJsonArray virtualDefinitions = layout.value("virtualChannels").toArray();
+    QJsonArray functionDefinitions = layout.value("functions").toArray();
+    if (functionDefinitions.isEmpty() && !virtualDefinitions.isEmpty()) {
+        functionDefinitions = FunctionDefinition::migrateLegacyVirtualChannels(virtualDefinitions);
+        virtualDefinitions = QJsonArray();
+    }
     if (m_virtualChannels)
-        m_virtualChannels->setDefinitions(layout.value("virtualChannels").toArray());
+        m_virtualChannels->setDefinitions(virtualDefinitions);
     if (m_functions)
-        m_functions->setDefinitions(layout.value("functions").toArray());
+        m_functions->setDefinitions(functionDefinitions);
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {

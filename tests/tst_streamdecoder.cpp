@@ -935,6 +935,13 @@ void TestStreamDecoder::functionDefinitionRoundTrip()
     QCOMPARE(legacy.outputs.size(), 1);
     QCOMPARE(legacy.outputs.first().key, QStringLiteral("value"));
     QCOMPARE(legacy.outputs.first().name, QStringLiteral("电压"));
+
+    const QJsonArray migrated = FunctionDefinition::migrateLegacyVirtualChannels(
+        QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("旧通道")},
+                               {QStringLiteral("code"), QStringLiteral("function tick(ctx) { return 1; }")}}});
+    QCOMPARE(migrated.size(), 1);
+    QCOMPARE(migrated.first().toObject().value(QStringLiteral("name")).toString(),
+             QStringLiteral("旧通道"));
 }
 
 void TestStreamDecoder::functionManagerWritesMultipleOutputs()
