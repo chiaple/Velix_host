@@ -93,6 +93,7 @@ public:
     // 不然文字框一直插行会把整个界面拖慢。数据本身照常收、照常画波形
     static constexpr int kMaxReceivedLinesPerSecond = 500;
     static constexpr int kHexBytesPerLine = 32;  // HEX 一行最多几个字节，一批来得多就折成几行
+    static constexpr int kMaxHistory = 50;       // 发送过的命令最多记多少条
 
     // 「文件」按钮的菜单列出文件区里的文件
     void setFileStore(const FileStore *files) { m_files = files; }
@@ -118,10 +119,15 @@ signals:
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 输入框里 ↑ / ↓ 翻历史
 
 private:
     void noticeInTerminal(const QString &text);  // 终端模式下：记录藏起来了，提示改成在终端底部浮出来
     void send();
+    void sendText(const QString &text);  // 发一条(转义、加行尾)，记进历史
+    void addHistory(const QString &text);
+    void showHistoryMenu();              // 输入框右边小时钟点开的菜单
+    ConsolePanel *owner();               // 历史记录在本体里：镜子返回本体，本体返回自己
     void openSettings(QWidget *anchor = nullptr);  // 「⚙」：设置窗口。anchor：在哪个控件上弹出来(镜子传自己)
     void appendToLastLine(const QString &text);
     QString timeText() const;  // 现在的时间，按设置的格式；不显示时是空的
@@ -152,6 +158,8 @@ private:
     TerminalScreen *m_terminal;        // 侧边栏这个自己的；镜子显示的是侧边栏那个的
     TerminalView *m_terminalView;
     QAction *m_terminalAction = nullptr;  // ⚙ 菜单里的「终端模式」(可以打勾)
+    QStringList m_history;                // 发送过的命令，最新的在最前面(只有本体的有用)
+    int m_historyIndex = -1;              // ↑ / ↓ 翻到第几条，-1 = 没在翻
     QPushButton *m_hexButton;          // 「HEX」开关
     bool m_hexMode = false;
     // 显示限速：这一秒显示了几行、有几行没显示

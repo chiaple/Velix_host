@@ -9,6 +9,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QJsonArray>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -53,9 +55,15 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_input->setFont(mono);
     m_input->setPlaceholderText(tr("输入命令，回车发送"));
     m_input->setToolTip(tr("可以写转义字符：\\r 回车、\\n 换行、\\t Tab、\\0、\\xHH 任意一个字节(比如 \\x1B)、\\\\ 反斜杠本身。\n"
-                           "末尾的行尾在左下角选"));
+                           "末尾的行尾在右边选。↑ / ↓ 翻发送过的命令"));
     m_input->setClearButtonEnabled(true);
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
+    // 输入框里靠右的小时钟：点开是发送过的命令，点一条直接发。
+    // addAction(…, TrailingPosition)：在输入框里面的右端放一个可以点的小图标(跟清空的 ✕ 一样)
+    QAction *historyAction = m_input->addAction(QIcon(QStringLiteral(":/style/history.svg")), QLineEdit::TrailingPosition);
+    historyAction->setToolTip(tr("发送过的命令，点一条直接发送"));
+    connect(historyAction, &QAction::triggered, this, &ConsolePanel::showHistoryMenu);
+    m_input->installEventFilter(this);  // ↑ / ↓ 翻历史(见 eventFilter)
 
     LineEnding::populate(m_lineEnding);
     // Fixed：侧边栏窄的时候别把它挤扁(\r\n 只剩半截)，要挤就挤中间的空白
@@ -367,14 +375,76 @@ void ConsolePanel::noticeInTerminal(const QString &text)
     emit terminalNotice(text);
 }
 
+// 历史记录存在本体里(几个命令行控件共用一份)：镜子找本体
+ConsolePanel *ConsolePanel::owner()
+{
+    return m_source ? m_source : this;
+}
+
+void ConsolePanel::addHistory(const QString &text)
+{
+    QStringList &history = owner()->m_history;
+    history.removeAll(text);  // 发过的再发一次：挪到最上面，不记两遍
+    history.prepend(text);
+    while (history.size() > kMaxHistory)
+        history.removeLast();
+    m_historyIndex = -1;
+}
+
+void ConsolePanel::sendText(const QString &text)
+{
+    // 输入框里可以写转义字符：\r、\n、\t、\0、\xHH(任意字节)、\\(反斜杠本身)，发之前换成真正的字节
+    emit sendRequested(Command::unescape(text) + m_lineEnding->currentData().toByteArray());
+    addHistory(text);
+}
+
+void ConsolePanel::showHistoryMenu()
+{
+    QMenu menu(this);
+    const QStringList history = owner()->m_history;
+    if (history.isEmpty())
+        menu.addAction(tr("还没有发送过命令"))->setEnabled(false);
+    for (const QString &text : history) {
+        // 太长的截断显示；菜单项文字里的 & 会被当成快捷键标记，写成 && 才显示成 &
+        QString shown = fontMetrics().elidedText(text, Qt::ElideRight, 360);
+        shown.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        QAction *action = menu.addAction(shown);
+        action->setToolTip(text);
+        connect(action, &QAction::triggered, this, [this, text] { sendText(text); });  // 点了直接发，历史里还留着
+    }
+    if (!history.isEmpty()) {
+        menu.addSeparator();
+        menu.addAction(tr("清空历史"), this, [this] { owner()->m_history.clear(); });
+    }
+    menu.setToolTipsVisible(true);
+    // 菜单从输入框右下角往下弹(输入框在命令行底部，放不下 Qt 会自己往上弹)
+    menu.exec(m_input->mapToGlobal(QPoint(m_input->width(), m_input->height())) - QPoint(menu.sizeHint().width(), 0));
+}
+
+// 输入框里按 ↑：上一条发过的命令；↓：下一条，翻到底回到空白。跟终端里翻历史一样
+bool ConsolePanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_input && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        const QStringList &history = owner()->m_history;
+        if ((key == Qt::Key_Up || key == Qt::Key_Down) && !history.isEmpty()) {
+            if (key == Qt::Key_Up)
+                m_historyIndex = qMin(m_historyIndex + 1, int(history.size()) - 1);
+            else
+                m_historyIndex = qMax(m_historyIndex - 1, -1);
+            m_input->setText(m_historyIndex >= 0 ? history.at(m_historyIndex) : QString());
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void ConsolePanel::send()
 {
     const QString text = m_input->text();
     if (text.isEmpty())
         return;
-
-    // 输入框里可以写转义字符：\r、\n、\t、\0、\xHH(任意字节)、\\(反斜杠本身)，发之前换成真正的字节
-    emit sendRequested(Command::unescape(text) + m_lineEnding->currentData().toByteArray());
+    sendText(text);
     m_input->clear();
 }
 
@@ -404,7 +474,7 @@ QJsonObject ConsolePanel::saveSettings() const
                                {"enter", enter},
                                {"backspace", m_terminal->backspace() == TerminalScreen::Backspace::Bs ? "bs" : "del"}};
     return {{"quietMs", m_quietMs}, {"idleFlushMs", m_idleFlushMs}, {"time", time}, {"terminal", terminal},
-            {"hex", m_hexMode}};
+            {"hex", m_hexMode}, {"history", QJsonArray::fromStringList(m_history)}};
 }
 
 void ConsolePanel::loadSettings(const QJsonObject &json)
@@ -425,6 +495,11 @@ void ConsolePanel::loadSettings(const QJsonObject &json)
                                                                                            : TerminalScreen::Backspace::Del);
     setTerminalMode(terminal.value("on").toBool(false));
     setHexMode(json.value("hex").toBool(false));  // 老布局没有这一项：文字显示
+    m_history.clear();  // 发送过的命令(老布局没有：空的)
+    for (const QJsonValue &value : json.value("history").toArray()) {
+        if (m_history.size() < kMaxHistory && !value.toString().isEmpty())
+            m_history.append(value.toString());
+    }
 }
 
 // 设置窗口很小，就地搭一个 QDialog，不单独写一个类。
