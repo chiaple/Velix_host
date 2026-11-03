@@ -344,6 +344,39 @@ bool VirtualChannelManager::restartChannel(int storeIndex, QString *error)
     return updateVirtualChannel(storeIndex, channel.name, channel.unit, channel.color, code(storeIndex), error);
 }
 
+bool VirtualChannelManager::removeVirtualChannel(int storeIndex, QString *error)
+{
+    for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
+        if ((*it)->storeIndex != storeIndex)
+            continue;
+        const int definitionIndex = (*it)->definitionIndex;
+        m_store->removeVirtualChannel(storeIndex);
+        m_entries.erase(it);
+        if (definitionIndex >= 0 && definitionIndex < int(m_definitions.size()))
+            m_definitions.erase(m_definitions.begin() + definitionIndex);
+        for (auto &entry : m_entries) {
+            if (entry->definitionIndex > definitionIndex)
+                --entry->definitionIndex;
+            if (entry->storeIndex > storeIndex)
+                --entry->storeIndex;
+        }
+        updateIdleInterval();
+        return true;
+    }
+
+    // 还没恢复成真实通道(没有实际设备)时，也可以删定义
+    for (auto it = m_definitions.begin(); it != m_definitions.end(); ++it) {
+        if (it->storeIndex == storeIndex) {
+            m_definitions.erase(it);
+            updateIdleInterval();
+            return true;
+        }
+    }
+    if (error)
+        *error = tr("这个虚拟通道已经不存在");
+    return false;
+}
+
 bool VirtualChannelManager::updateVirtualChannel(int storeIndex, const QString &name,
                                                  const QString &unit, const QColor &color,
                                                  const QString &code, QString *error)

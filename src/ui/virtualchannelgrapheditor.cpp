@@ -1,9 +1,11 @@
 #include "ui/virtualchannelgrapheditor.h"
 
 #include <QCryptographicHash>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -114,6 +116,33 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     rateForm->addRow(tr("虚拟采样率"), m_sampleRate);
     layout->addLayout(rateForm);
 
+    // 条件分支：当前 value（已经过上面的处理步骤）比较后二选一
+    auto *conditionBox = new QGroupBox(tr("条件分支（可选）"), this);
+    m_conditionEnabled = new QCheckBox(tr("启用条件分支"), conditionBox);
+    m_conditionOp = new QComboBox(conditionBox);
+    m_conditionOp->addItem(QStringLiteral(">"), QStringLiteral(">"));
+    m_conditionOp->addItem(QStringLiteral(">="), QStringLiteral(">="));
+    m_conditionOp->addItem(QStringLiteral("<"), QStringLiteral("<"));
+    m_conditionOp->addItem(QStringLiteral("<="), QStringLiteral("<="));
+    m_conditionOp->addItem(QStringLiteral("=="), QStringLiteral("=="));
+    m_conditionOp->addItem(QStringLiteral("!="), QStringLiteral("!="));
+    m_conditionValue = new QComboBox(conditionBox);
+    m_conditionValue->setEditable(true);
+    m_conditionValue->setCurrentText(QStringLiteral("0"));
+    m_trueValue = new QComboBox(conditionBox);
+    m_trueValue->setEditable(true);
+    m_trueValue->setCurrentText(QStringLiteral("1"));
+    m_falseValue = new QComboBox(conditionBox);
+    m_falseValue->setEditable(true);
+    m_falseValue->setCurrentText(QStringLiteral("0"));
+    auto *conditionForm = new QFormLayout(conditionBox);
+    conditionForm->addRow(m_conditionEnabled);
+    conditionForm->addRow(tr("当前值比较"), m_conditionOp);
+    conditionForm->addRow(tr("比较对象"), m_conditionValue);
+    conditionForm->addRow(tr("条件成立时设为"), m_trueValue);
+    conditionForm->addRow(tr("条件不成立时设为"), m_falseValue);
+    layout->addWidget(conditionBox);
+
     connect(m_source, &QComboBox::currentIndexChanged, this, [this] {
         updateSourceFields();
         changed();
@@ -121,6 +150,13 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     for (QDoubleSpinBox *box : {m_amplitude, m_frequency, m_phase, m_constant, m_sampleRate})
         connect(box, &QDoubleSpinBox::valueChanged, this, [this] { changed(); });
     connect(m_channel, &QComboBox::currentIndexChanged, this, [this] { changed(); });
+    connect(m_conditionEnabled, &QCheckBox::toggled, this, [this] {
+        updateConditionFields();
+        changed();
+    });
+    connect(m_conditionOp, &QComboBox::currentIndexChanged, this, [this] { changed(); });
+    for (QComboBox *box : {m_conditionValue, m_trueValue, m_falseValue})
+        connect(box, &QComboBox::currentTextChanged, this, [this] { changed(); });
     connect(m_addStep, &QToolButton::clicked, this, [this] { addStep(); changed(); });
     connect(m_removeStep, &QToolButton::clicked, this, [this] {
         const int row = m_steps->currentRow();
@@ -154,6 +190,27 @@ void VirtualChannelGraphEditor::refreshChannels()
         m_channel->setCurrentText(current);
     }
     refreshStepValues();
+    refreshConditionValues();
+}
+
+void VirtualChannelGraphEditor::refreshConditionValues()
+{
+    QStringList channels;
+    if (m_store) {
+        for (int i = 0; i < m_store->count(); ++i) {
+            const ChannelStore::Channel &channel = m_store->channel(i);
+            if (!channel.virtualChannel)
+                channels << channel.name;
+        }
+    }
+    for (QComboBox *box : {m_conditionValue, m_trueValue, m_falseValue}) {
+        const QString current = box->currentText();
+        box->blockSignals(true);
+        box->clear();
+        box->addItems(channels);
+        box->setCurrentText(current);
+        box->blockSignals(false);
+    }
 }
 
 void VirtualChannelGraphEditor::refreshStepValues()
@@ -190,6 +247,16 @@ void VirtualChannelGraphEditor::updateSourceFields()
                             || source == QLatin1String("triangle"));
     m_phase->setEnabled(m_frequency->isEnabled());
     m_constant->setEnabled(source == QLatin1String("constant"));
+    updateConditionFields();
+}
+
+void VirtualChannelGraphEditor::updateConditionFields()
+{
+    const bool on = m_conditionEnabled->isChecked();
+    m_conditionOp->setEnabled(on);
+    m_conditionValue->setEnabled(on);
+    m_trueValue->setEnabled(on);
+    m_falseValue->setEnabled(on);
 }
 
 void VirtualChannelGraphEditor::resetToDefault()
@@ -201,6 +268,11 @@ void VirtualChannelGraphEditor::resetToDefault()
     m_phase->setValue(0.0);
     m_constant->setValue(1.0);
     m_sampleRate->setValue(1000.0);
+    m_conditionEnabled->setChecked(false);
+    m_conditionOp->setCurrentIndex(0);
+    m_conditionValue->setCurrentText(QStringLiteral("0"));
+    m_trueValue->setCurrentText(QStringLiteral("1"));
+    m_falseValue->setCurrentText(QStringLiteral("0"));
     m_steps->setRowCount(0);
     m_loading = false;
     updateSourceFields();
@@ -297,6 +369,12 @@ QString VirtualChannelGraphEditor::code() const
         steps.append(step);
     }
     graph.insert(QStringLiteral("steps"), steps);
+    graph.insert(QStringLiteral("condition"),
+                 QJsonObject{{QStringLiteral("enabled"), m_conditionEnabled->isChecked()},
+                             {QStringLiteral("op"), m_conditionOp->currentData().toString()},
+                             {QStringLiteral("value"), m_conditionValue->currentText()},
+                             {QStringLiteral("true"), m_trueValue->currentText()},
+                             {QStringLiteral("false"), m_falseValue->currentText()}});
 
     QString body = QStringLiteral("function tick(ctx) {\n    let value = %1;\n").arg(sourceExpression());
     for (int row = 0; row < m_steps->rowCount(); ++row) {
@@ -306,6 +384,17 @@ QString VirtualChannelGraphEditor::code() const
             continue;
         body += QStringLiteral("    value = value %1 %2;\n")
                     .arg(op->currentData().toString(), stepExpression(value->currentText()));
+    }
+    if (m_conditionEnabled->isChecked()) {
+        body += QStringLiteral("    if (value %1 %2) {\n")
+                    .arg(m_conditionOp->currentData().toString(),
+                         stepExpression(m_conditionValue->currentText()));
+        body += QStringLiteral("        value = %1;\n")
+                    .arg(stepExpression(m_trueValue->currentText()));
+        body += QStringLiteral("    } else {\n");
+        body += QStringLiteral("        value = %1;\n")
+                    .arg(stepExpression(m_falseValue->currentText()));
+        body += QStringLiteral("    }\n");
     }
     body += QStringLiteral("    return value;\n}\n");
     body += QStringLiteral("tick.sampleRate = %1;\n").arg(int(m_sampleRate->value()));
@@ -359,6 +448,14 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     m_phase->setValue(graph.value(QStringLiteral("phase")).toDouble());
     m_constant->setValue(graph.value(QStringLiteral("constant")).toDouble());
     m_sampleRate->setValue(graph.value(QStringLiteral("sampleRate")).toDouble(1000));
+    const QJsonObject condition = graph.value(QStringLiteral("condition")).toObject();
+    m_conditionEnabled->setChecked(condition.value(QStringLiteral("enabled")).toBool());
+    const int opIndex = m_conditionOp->findData(condition.value(QStringLiteral("op")).toString());
+    if (opIndex >= 0)
+        m_conditionOp->setCurrentIndex(opIndex);
+    m_conditionValue->setCurrentText(condition.value(QStringLiteral("value")).toString(QStringLiteral("0")));
+    m_trueValue->setCurrentText(condition.value(QStringLiteral("true")).toString(QStringLiteral("1")));
+    m_falseValue->setCurrentText(condition.value(QStringLiteral("false")).toString(QStringLiteral("0")));
     m_steps->setRowCount(0);
     const QJsonArray steps = graph.value(QStringLiteral("steps")).toArray();
     for (const QJsonValue &stepValue : steps) {
@@ -367,5 +464,6 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     }
     m_loading = false;
     updateSourceFields();
+    updateConditionFields();
     return true;
 }

@@ -1,3 +1,4 @@
+#include <QCheckBox>
 #include <QTest>
 #include <QComboBox>
 #include <QSignalSpy>
@@ -52,6 +53,16 @@ void TestVirtualGraphEditor::codeRoundTrip()
 
     // 手动改代码后哈希对不上，不能再反解析成图形
     QVERIFY(!other.applyCode(code + QStringLiteral("// manual change\n")));
+
+    // 加条件分支也能往返
+    auto *enabled = editor.findChild<QCheckBox *>();
+    QVERIFY(enabled);
+    enabled->setChecked(true);
+    const QString conditional = editor.code();
+    QVERIFY(conditional.contains(QStringLiteral("if (value")));
+    VirtualChannelGraphEditor third(&store);
+    QVERIFY(third.applyCode(conditional));
+    QCOMPARE(third.code(), conditional);
 }
 
 void TestVirtualGraphEditor::missingInputIsPreserved()

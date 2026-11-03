@@ -3,6 +3,7 @@
 #include <QWidget>
 
 class ChannelStore;
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
@@ -30,6 +31,8 @@ private:
     void updateSourceFields();
     void addStep(const QString &op = QStringLiteral("+"), const QString &value = QStringLiteral("1"));
     void refreshStepValues();
+    void refreshConditionValues();
+    void updateConditionFields();
     void changed();
     QString sourceExpression() const;
     QString stepExpression(const QString &value) const;
@@ -42,6 +45,11 @@ private:
     QDoubleSpinBox *m_phase = nullptr;
     QDoubleSpinBox *m_constant = nullptr;
     QDoubleSpinBox *m_sampleRate = nullptr;
+    QCheckBox *m_conditionEnabled = nullptr;
+    QComboBox *m_conditionOp = nullptr;
+    QComboBox *m_conditionValue = nullptr;
+    QComboBox *m_trueValue = nullptr;
+    QComboBox *m_falseValue = nullptr;
     QTableWidget *m_steps = nullptr;
     QToolButton *m_addStep = nullptr;
     QToolButton *m_removeStep = nullptr;

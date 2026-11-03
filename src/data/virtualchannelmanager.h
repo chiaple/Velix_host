@@ -70,6 +70,7 @@ public:
     QString code(int storeIndex) const;
     QString channelError(int storeIndex) const;
     bool restartChannel(int storeIndex, QString *error = nullptr);
+    bool removeVirtualChannel(int storeIndex, QString *error = nullptr);
 
     // 保存 / 恢复虚拟通道定义(名称、单位、颜色、代码)。回放和布局都靠它
     QJsonArray definitions() const;
