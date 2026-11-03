@@ -5,6 +5,7 @@
 #include <QRect>
 #include <QWidget>
 
+class QAction;
 class QComboBox;
 class QHBoxLayout;
 class QLabel;
@@ -100,6 +101,7 @@ private:
     QHash<QString, int> m_counters;  // 每种控件已经建了几个，新控件的标题编号用
     int m_nextPageNumber = 1;
     bool m_layoutLocked = false;
-    QPushButton *m_lockButton = nullptr;
+    QPushButton *m_addButton = nullptr;  // 「＋ 添加」
+    QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
     QList<QWidget *> m_addButtons;
 };
