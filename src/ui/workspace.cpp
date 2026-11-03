@@ -100,14 +100,22 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
+    // 锁定布局用得不多，放在菜单里；锁定后「＋ 添加」是灰的，解锁用标题栏冒出来的「布局已锁定」按钮
+    addMenu->addSeparator();
+    addMenu->addAction(tr("锁定布局"), this, [this] { setLayoutLocked(true); })
+        ->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和波形操作不受影响"));
+    addMenu->setToolTipsVisible(true);
     auto *addButton = new QPushButton(tr("＋ 添加"), this);
     addButton->setObjectName(QStringLiteral("addButton"));
     addButton->setMenu(addMenu);
     m_addButtons.append(addButton);
-    m_lockButton = new QPushButton(tr("锁定布局"), this);
+    // 「布局已锁定」：只在锁定时出现在标题栏，提醒现在为什么拖不动控件，点一下解锁。
+    // 没锁定时藏起来，标题栏省一个按钮的位置
+    m_lockButton = new QPushButton(tr("布局已锁定"), this);
     m_lockButton->setObjectName(QStringLiteral("layoutLock"));
     m_lockButton->setCheckable(true);
-    m_lockButton->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和波形操作不受影响"));
+    m_lockButton->setToolTip(tr("布局锁定中：不能添加、移动、缩放或关闭控件。点一下解锁"));
+    m_lockButton->hide();
     connect(m_lockButton, &QPushButton::toggled, this, &Workspace::setLayoutLocked);
 
     // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
@@ -248,7 +256,7 @@ void Workspace::setLayoutLocked(bool locked)
     m_layoutLocked = locked;
     const QSignalBlocker blocker(m_lockButton);
     m_lockButton->setChecked(locked);
-    m_lockButton->setText(locked ? tr("布局已锁定") : tr("锁定布局"));
+    m_lockButton->setVisible(locked);
     for (QWidget *button : std::as_const(m_addButtons))
         button->setEnabled(!locked);
     m_tabBar->setMovable(!locked);
@@ -472,9 +480,12 @@ void Workspace::removeTile(Tile *tile)
 // 右键空白处：弹出控件列表，选中的控件放在点的那一格
 void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 {
-    if (m_layoutLocked)
-        return;
     QMenu menu(this);
+    if (m_layoutLocked) {  // 锁定时右键只有一项：解锁
+        menu.addAction(tr("解锁布局"), this, [this] { setLayoutLocked(false); });
+        menu.exec(canvas->mapToGlobal(pos));
+        return;
+    }
     menu.addSection(tr("在这里添加"));
     for (const TileKind &kind : kTileKinds) {
         const QString type = QString::fromLatin1(kind.type);
@@ -483,6 +494,8 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
             canvas->addTile(tile, QRect(canvas->cellAt(pos), tile->defaultGridSize()));
         });
     }
+    menu.addSeparator();
+    menu.addAction(tr("锁定布局"), this, [this] { setLayoutLocked(true); });
     menu.exec(canvas->mapToGlobal(pos));
 }
 
