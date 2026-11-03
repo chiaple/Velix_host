@@ -17,7 +17,9 @@
 #include <QVBoxLayout>
 
 #include "data/channelstore.h"
+#include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
+#include "ui/functiondialog.h"
 #include "ui/channellistmodel.h"
 #include "ui/virtualchannelgrapheditor.h"
 
@@ -144,7 +146,7 @@ private:
 } // namespace
 
 ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                           QWidget *parent)
+                           FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
 {
     auto *model = new ChannelListModel(store, this);
@@ -236,6 +238,21 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     addVirtual->move(2, 2);
     addVirtual->setEnabled(virtualChannels != nullptr);
     addVirtual->raise();
+
+    auto *addFunction = new QToolButton(table->horizontalHeader());
+    addFunction->setText(QStringLiteral("ƒ"));
+    addFunction->setToolTip(tr("新增 function（一个脚本，多路输出）"));
+    addFunction->setAutoRaise(true);
+    addFunction->setFixedSize(26, 26);
+    addFunction->move(30, 2);
+    addFunction->setEnabled(functions != nullptr);
+    addFunction->raise();
+    connect(addFunction, &QToolButton::clicked, this, [this, functions] {
+        if (!functions)
+            return;
+        FunctionDialog dialog(functions, this);
+        dialog.exec();
+    });
     connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels, store] {
         if (!virtualChannels)
             return;

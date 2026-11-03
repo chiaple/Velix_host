@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QList>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 
@@ -30,6 +31,7 @@ public:
     void setDefinitions(const QJsonArray &functions);
 
     void processFramesAt(const QList<QList<float>> &frames, double seconds);
+    void processFrames(const QList<QList<float>> &frames);
 
     struct Runtime;
     const Runtime *runtime(int functionIndex) const;
@@ -37,5 +39,6 @@ public:
 
 private:
     ChannelStore *m_store;
+    QElapsedTimer m_clock;
     std::vector<std::unique_ptr<Runtime>> m_functions;
 };

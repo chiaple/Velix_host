@@ -53,6 +53,7 @@
 #include "comm/datasource.h"
 #include "comm/recording.h"
 #include "data/channelstore.h"
+#include "data/functionmanager.h"
 #include "data/virtualchannelmanager.h"
 #include "data/safeconfigfile.h"
 #include "data/commandstore.h"
@@ -125,6 +126,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
     , m_virtualChannels(new VirtualChannelManager(m_store, this))
+    , m_functions(new FunctionManager(m_store, this))
     , m_commands(new CommandStore(this))
     , m_automation(new Automation::AutomationStore(this))
     , m_ruleEngine(new Automation::RuleEngine(this))
@@ -796,7 +798,7 @@ void MainWindow::setupCentralArea()
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_console->setCommandStore(m_commands);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, m_virtualChannels, this), m_commandPanel, m_flowPanel,
+    m_sidebar = new SideBar(new ChannelPanel(m_store, m_virtualChannels, m_functions, this), m_commandPanel, m_flowPanel,
                             m_filePanel, this);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
@@ -1032,6 +1034,8 @@ void MainWindow::connectDataFlow()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖虚拟通道当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_virtualChannels,
             &VirtualChannelManager::processFrames);
+    connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
+            &FunctionManager::processFrames);
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
     // 不能直接把收到的原始字节给终端：波形帧里碰巧有的控制字节会把屏幕搞乱(打的字都看不见了)

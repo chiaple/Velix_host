@@ -226,6 +226,8 @@ qt_add_executable(appVelixHost
     src/ui/channelpanel.cpp
     src/ui/virtualchannelgrapheditor.h
     src/ui/virtualchannelgrapheditor.cpp
+    src/ui/functiondialog.h
+    src/ui/functiondialog.cpp
     src/ui/waveformview.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h

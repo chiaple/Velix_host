@@ -24,6 +24,7 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
 {
+    m_clock.start();
 }
 
 FunctionManager::~FunctionManager() = default;
@@ -89,6 +90,11 @@ void FunctionManager::setDefinitions(const QJsonArray &functions)
         if (FunctionDefinition::fromJson(value.toObject(), &definition, &error))
             addFunction(definition, &error);
     }
+}
+
+void FunctionManager::processFrames(const QList<QList<float>> &frames)
+{
+    processFramesAt(frames, double(m_clock.nsecsElapsed()) / 1e9);
 }
 
 const FunctionManager::Runtime *FunctionManager::runtime(int functionIndex) const

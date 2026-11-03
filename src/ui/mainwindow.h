@@ -20,6 +20,7 @@ class QSplitter;
 class QToolButton;
 class CustomProtocolStore;
 class ChannelStore;
+class FunctionManager;
 class VirtualChannelManager;
 class CommandPanel;
 class CommandStore;
@@ -149,6 +150,7 @@ private:
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
     VirtualChannelManager *m_virtualChannels = nullptr;
+    FunctionManager *m_functions = nullptr;
     CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
     Automation::AutomationStore *m_automation = nullptr;  // 流程和规则，也存在布局文件里
     Automation::RuleEngine *m_ruleEngine = nullptr;
