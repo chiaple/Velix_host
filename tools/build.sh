@@ -8,17 +8,18 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-export PATH=/opt/velix-qt/bin:$PATH
+QT_PREFIX=${QT_PREFIX:-/opt/velix-qt}
+export PATH="$QT_PREFIX/bin:$PATH"
 BUILD_DIR=${BUILD_DIR:-build}
 LOG=$BUILD_DIR/build.log
 
-if [ ! -d /opt/velix-qt ]; then
-  echo "没有 /opt/velix-qt：先跑 bash tools/cloud-setup.sh"; exit 1
+if [ ! -d "$QT_PREFIX" ]; then
+  echo "没有 $QT_PREFIX：先跑 bash tools/cloud-setup.sh，或通过 QT_PREFIX 指定已有工具链"; exit 1
 fi
 
 if [ ! -f "$BUILD_DIR/build.ninja" ]; then
   mkdir -p "$BUILD_DIR"
-  cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_PREFIX_PATH=/opt/velix-qt \
+  cmake -S . -B "$BUILD_DIR" -G Ninja -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
     -DCMAKE_C_COMPILER=x86_64-conda-linux-gnu-gcc -DCMAKE_CXX_COMPILER=x86_64-conda-linux-gnu-g++ \
     -DCMAKE_CXX_FLAGS="-Wall -Wextra ${CXXFLAGS_EXTRA:-}" \
     -DCMAKE_EXE_LINKER_FLAGS="${CXXFLAGS_EXTRA:-}" > "$BUILD_DIR/cmake.log" 2>&1 \
