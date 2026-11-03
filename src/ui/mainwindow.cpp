@@ -1516,7 +1516,11 @@ void MainWindow::updateReceiveStatus()
 
 void MainWindow::sendToDevice(const QByteArray &data)
 {
-    sendManual(data, QString::fromUtf8(data).trimmed());
+    // 命令行里显示发了什么：末尾的行尾不显示(跟以前一样)，中间的控制字符写成 \r、\x1B 这样看得见
+    QByteArray body = data;
+    while (body.endsWith('\n') || body.endsWith('\r'))
+        body.chop(1);
+    sendManual(data, Command::escapeForDisplay(body));
 }
 
 void MainWindow::sendManual(const QByteArray &data, const QString &shown)

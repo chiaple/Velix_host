@@ -29,6 +29,14 @@ struct Command
     // 十六进制文字 -> 字节。字节之间可以用空格、逗号隔开，可以带 0x：
     // "AA 55 01"、"AA5501"、"0xAA, 0x55, 0x1" 都是 AA 55 01。单个数字当一个字节("5" 是 05)
     static QByteArray parseHex(const QString &text, bool *ok = nullptr);
+
+    // 转义字符换成真正的字节(命令行输入框发送前用)：
+    //   \n 换行  \r 回车  \t Tab  \0 0x00  \xHH 任意一个字节(两位十六进制)  \\ 反斜杠本身
+    // 认不出的(比如 \q、\x 后面不是两位十六进制)原样保留，不吞字。其余文字按 UTF-8
+    static QByteArray unescape(const QString &text);
+    // 反过来：发出去的字节写成看得见的文字，命令行里显示用。
+    // 可打印的照原样，\r \n \t 写成转义，其余控制字节写成 \xHH；中文这类按 UTF-8 显示
+    static QString escapeForDisplay(const QByteArray &bytes);
 };
 
 // 所有自定义指令，按列表顺序排。

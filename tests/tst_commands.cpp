@@ -20,6 +20,8 @@ private slots:
     void loopStopsWhenCommandRemoved();
     void loopFollowsIntervalChange();
     void stopAll();
+    void unescape();
+    void escapeForDisplay();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {}, int intervalMs = 1000)
@@ -172,6 +174,32 @@ void TestCommands::stopAll()
     QCOMPARE(loop.runningCount(), 2);
     loop.stopAll();
     QCOMPARE(loop.runningCount(), 0);
+}
+
+// 命令行输入框的转义字符：\n \r \t \0 \xHH \\，认不出的原样留着
+void TestCommands::unescape()
+{
+    QCOMPARE(Command::unescape(QStringLiteral("AT\\r\\n")), QByteArray("AT\r\n"));
+    QCOMPARE(Command::unescape(QStringLiteral("a\\tb")), QByteArray("a\tb"));
+    QCOMPARE(Command::unescape(QStringLiteral("\\x1B[2J")), QByteArray("\x1b[2J"));
+    QCOMPARE(Command::unescape(QStringLiteral("\\xaa\\xFF")), QByteArray("\xaa\xff"));
+    QCOMPARE(Command::unescape(QStringLiteral("x\\0y")), QByteArray("x\0y", 3));
+    QCOMPARE(Command::unescape(QStringLiteral("C:\\\\dir")), QByteArray("C:\\dir"));  // \\ 是一个反斜杠
+    QCOMPARE(Command::unescape(QStringLiteral("\\q\\x4")), QByteArray("\\q\\x4"));     // 认不出：原样
+    QCOMPARE(Command::unescape(QStringLiteral("末尾\\")), QStringLiteral("末尾\\").toUtf8());
+    QCOMPARE(Command::unescape(QStringLiteral("中文\\n")), QStringLiteral("中文\n").toUtf8());
+}
+
+// 发出去的字节写成看得见的文字：控制字符写转义，中文照常，单独的高位字节写 \xHH
+void TestCommands::escapeForDisplay()
+{
+    QCOMPARE(Command::escapeForDisplay("AT\r\nOK"), QStringLiteral("AT\\r\\nOK"));
+    QCOMPARE(Command::escapeForDisplay("\x1b[2J"), QStringLiteral("\\x1B[2J"));
+    QCOMPARE(Command::escapeForDisplay(QStringLiteral("中文").toUtf8()), QStringLiteral("中文"));
+    QCOMPARE(Command::escapeForDisplay("a\xaa" "b"), QStringLiteral("a\\xAAb"));
+    QCOMPARE(Command::escapeForDisplay(QByteArray("x\0y", 3)), QStringLiteral("x\\x00y"));
+    // 转义再显示回来：跟输入的一样(大写十六进制)
+    QCOMPARE(Command::escapeForDisplay(Command::unescape(QStringLiteral("SET\\t1\\x00"))), QStringLiteral("SET\\t1\\x00"));
 }
 
 QTEST_GUILESS_MAIN(TestCommands)

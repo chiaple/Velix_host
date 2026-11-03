@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QStringDecoder>
 #include <QUuid>
 
 namespace {
@@ -50,6 +51,79 @@ QByteArray Command::parseHex(const QString &text, bool *ok)
     if (ok)
         *ok = true;
     return bytes;
+}
+
+QByteArray Command::unescape(const QString &text)
+{
+    QByteArray out;
+    const QByteArray utf8 = text.toUtf8();  // 先转成字节：中文是多字节，按字节处理不会拆坏(转义符都是 ASCII)
+    out.reserve(utf8.size());
+    for (qsizetype i = 0; i < utf8.size(); ++i) {
+        const char c = utf8[i];
+        if (c != '\\' || i + 1 >= utf8.size()) {  // 不是反斜杠，或者反斜杠是最后一个字：原样
+            out.append(c);
+            continue;
+        }
+        const char next = utf8[i + 1];
+        switch (next) {
+        case 'n': out.append('\n'); ++i; continue;
+        case 'r': out.append('\r'); ++i; continue;
+        case 't': out.append('\t'); ++i; continue;
+        case '0': out.append('\0'); ++i; continue;
+        case '\\': out.append('\\'); ++i; continue;
+        case 'x':
+        case 'X':
+            if (i + 3 < utf8.size() && isHexDigit(QChar(utf8[i + 2])) && isHexDigit(QChar(utf8[i + 3]))) {
+                out.append(char(QByteArray::fromHex(utf8.mid(i + 2, 2)).at(0)));
+                i += 3;
+                continue;
+            }
+            break;
+        default:
+            break;
+        }
+        out.append(c);  // 认不出的：反斜杠原样留着，后面的字下一轮照常处理
+    }
+    return out;
+}
+
+QString Command::escapeForDisplay(const QByteArray &bytes)
+{
+    auto hexByte = [](uchar c) { return QStringLiteral("\\x") + QStringLiteral("%1").arg(c, 2, 16, QLatin1Char('0')).toUpper(); };
+    QString shown;
+    qsizetype start = 0;  // 一段可以直接显示的文字从哪开始
+    // 把 [start, end) 这段攒着的可打印字节转成文字。是合法的 UTF-8(英文、中文)就照常显示；
+    // 不是(比如 \xAA 这种单独的高位字节)，高位字节逐个写成 \xHH，不显示成乱码
+    auto flush = [&](qsizetype end) {
+        const QByteArray part = bytes.mid(start, end - start);
+        QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+        const QString text = decoder(part);
+        if (!decoder.hasError()) {
+            shown += text;
+            return;
+        }
+        for (const char ch : part) {
+            const uchar c = uchar(ch);
+            shown += c < 0x80 ? QString(QLatin1Char(ch)) : hexByte(c);
+        }
+    };
+    for (qsizetype i = 0; i < bytes.size(); ++i) {
+        const uchar c = uchar(bytes[i]);
+        if (c >= 0x20 && c != 0x7f)
+            continue;  // 可打印的(包括中文的多字节，都 >= 0x80)：攒着一起转
+        flush(i);
+        start = i + 1;
+        if (c == '\n')
+            shown += QStringLiteral("\\n");
+        else if (c == '\r')
+            shown += QStringLiteral("\\r");
+        else if (c == '\t')
+            shown += QStringLiteral("\\t");
+        else
+            shown += hexByte(c);
+    }
+    flush(bytes.size());
+    return shown;
 }
 
 CommandStore::CommandStore(QObject *parent)

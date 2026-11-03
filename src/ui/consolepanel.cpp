@@ -52,6 +52,8 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
     m_input->setFont(mono);
     m_input->setPlaceholderText(tr("输入命令，回车发送"));
+    m_input->setToolTip(tr("可以写转义字符：\\r 回车、\\n 换行、\\t Tab、\\0、\\xHH 任意一个字节(比如 \\x1B)、\\\\ 反斜杠本身。\n"
+                           "末尾的行尾在左下角选"));
     m_input->setClearButtonEnabled(true);
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
 
@@ -361,7 +363,8 @@ void ConsolePanel::send()
     if (text.isEmpty())
         return;
 
-    emit sendRequested(text.toUtf8() + m_lineEnding->currentData().toByteArray());
+    // 输入框里可以写转义字符：\r、\n、\t、\0、\xHH(任意字节)、\\(反斜杠本身)，发之前换成真正的字节
+    emit sendRequested(Command::unescape(text) + m_lineEnding->currentData().toByteArray());
     m_input->clear();
 }
 
