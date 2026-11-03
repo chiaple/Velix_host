@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QContextMenuEvent>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QMenu>
@@ -73,6 +74,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     m_terminal = new TerminalScreen(24, 80, this);
     m_terminalView = new TerminalView(m_terminal, this);
     m_terminalView->hide();
+    m_terminalView->installEventFilter(this);  // 右键菜单(见 eventFilter)
     // 跟正常终端一样：敲的字发给设备，屏幕上显示的全是设备发回来的(设备的回显)
     connect(m_terminal, &TerminalScreen::output, this, &ConsolePanel::terminalInput);
 
@@ -103,10 +105,11 @@ ConsolePanel::ConsolePanel(QWidget *parent)
         if (owner->m_terminalMode)
             owner->m_terminal->reset();  // 终端模式：清屏(镜子显示的是同一块，一起清了)
         else if (m_source)
-            m_source->clearLog();  // 镜子：清侧边栏那份，它再通知所有镜子
+            m_source->clearLog();  // 镜子：清本体那份，它再通知所有镜子
         else
             clearLog();
     });
+    m_clearButton = clearButton;
 
     // 「文件」：点开是文件区里的文件，选一个就按它设好的方式(YMODEM、XMODEM……)发出去
     auto *fileButton = new QPushButton(tr("文件"), this);
@@ -421,9 +424,38 @@ void ConsolePanel::showHistoryMenu()
     menu.exec(m_input->mapToGlobal(QPoint(m_input->width(), m_input->height())) - QPoint(menu.sizeHint().width(), 0));
 }
 
+// 终端里右键：底下的按钮藏起来了，它们的功能都在这个菜单里
+void ConsolePanel::showTerminalMenu(const QPoint &globalPos)
+{
+    QMenu menu(this);
+    menu.addAction(tr("切换回命令行"), this, [this] {
+        if (m_source)
+            m_source->setTerminalMode(false);  // 镜子：切本体，它再通知所有镜子
+        else
+            setTerminalMode(false);
+    });
+    menu.addSeparator();
+    // 「指令」「文件」两个按钮的菜单直接挂成子菜单：它们弹出前(aboutToShow)会按现在的内容重新填
+    QMenu *commands = m_commandButton->menu();
+    commands->setTitle(tr("发送指令"));
+    menu.addMenu(commands);
+    QMenu *files = m_fileButton->menu();
+    files->setTitle(tr("发送文件"));
+    menu.addMenu(files);
+    menu.addSeparator();
+    menu.addAction(tr("清屏"), m_clearButton, &QPushButton::click);
+    menu.addAction(tr("命令行设置…"), this, [this] { (m_source ? m_source : this)->openSettings(this); });
+    menu.exec(globalPos);
+}
+
 // 输入框里按 ↑：上一条发过的命令；↓：下一条，翻到底回到空白。跟终端里翻历史一样
+// 终端屏幕上右键：弹出上面那个菜单
 bool ConsolePanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_terminalView && event->type() == QEvent::ContextMenu) {
+        showTerminalMenu(static_cast<QContextMenuEvent *>(event)->globalPos());
+        return true;
+    }
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         const int key = static_cast<QKeyEvent *>(event)->key();
         const QStringList &history = owner()->m_history;
@@ -663,6 +695,9 @@ void ConsolePanel::setTerminalMode(bool on)
     m_lineEnding->setVisible(!on);
     m_sendButton->setVisible(!on);
     m_terminalView->setVisible(on);
+    // 终端模式跟真的终端一样，底下那排按钮也全藏起来，只剩终端屏幕；按钮的功能在终端里右键(见 eventFilter)
+    for (QWidget *widget : std::as_const(m_rowWidgets))
+        widget->setVisible(!on);
     if (on)
         m_terminalView->setFocus();
     arrangeButtons();
@@ -730,6 +765,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     m_terminalView->deleteLater();
     m_terminalView = view;
     m_terminalView->setVisible(false);
+    m_terminalView->installEventFilter(this);  // 右键菜单(见 eventFilter)
     connect(source, &ConsolePanel::terminalModeChanged, this, &ConsolePanel::setTerminalMode);
     connect(source, &ConsolePanel::terminalNotice, this, [this](const QString &text) { m_terminalView->showNotice(text); });
     connect(source, &ConsolePanel::terminalFocusRequested, this, [this] {

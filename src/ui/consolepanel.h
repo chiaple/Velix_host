@@ -127,6 +127,7 @@ private:
     void sendText(const QString &text);  // 发一条(转义、加行尾)，记进历史
     void addHistory(const QString &text);
     void showHistoryMenu();              // 输入框右边小时钟点开的菜单
+    void showTerminalMenu(const QPoint &globalPos);  // 终端模式下右键的菜单
     ConsolePanel *owner();               // 历史记录在本体里：镜子返回本体，本体返回自己
     void openSettings(QWidget *anchor = nullptr);  // 「⚙」：设置窗口。anchor：在哪个控件上弹出来(镜子传自己)
     void appendToLastLine(const QString &text);
@@ -148,6 +149,7 @@ private:
     QWidget *m_settingsButton = nullptr;
     QPushButton *m_commandButton = nullptr;
     QPushButton *m_fileButton = nullptr;
+    QPushButton *m_clearButton = nullptr;
     QHBoxLayout *m_buttonRow = nullptr;  // 行尾、⚙、(指令、文件)、清空、发送
     QHBoxLayout *m_extraRow = nullptr;   // 窄的时候「指令」「文件」挪到这一行
     QList<QWidget *> m_rowWidgets;       // 排成一行时的所有按钮，算一行要多宽用
