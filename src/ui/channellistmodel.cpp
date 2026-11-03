@@ -86,7 +86,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     const ChannelStore::Channel &channel = m_store->channel(channelRow);
     const QString failure = m_virtualChannels ? m_virtualChannels->channelError(channelRow) : QString();
     if (!failure.isEmpty() && role == Qt::ToolTipRole)
-        return tr("脚本已暂停：%1\n右键编辑虚拟通道，或重新运行").arg(failure);
+        return tr("脚本已暂停：%1\n点击「脚本出错」直接编辑，右键可重新运行").arg(failure);
 
     switch (index.column()) {
     case NameColumn:
@@ -102,6 +102,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         break;
 
     case ValueColumn:
+        if (!failure.isEmpty() && role == Qt::ForegroundRole)
+            return Theme::color(QStringLiteral("accent"));
         if (role == Qt::DisplayRole) {
             if (!failure.isEmpty())
                 return tr("脚本出错");
@@ -111,8 +113,11 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         }
         if (role == Qt::TextAlignmentRole)
             return int(Qt::AlignRight | Qt::AlignVCenter);
-        if (role == Qt::FontRole)
-            return QFontDatabase::systemFont(QFontDatabase::FixedFont);  // 等宽，数字跳动时不晃
+        if (role == Qt::FontRole) {
+            QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            font.setUnderline(!failure.isEmpty()); // 可点击错误入口，不只靠颜色提示
+            return font;
+        }
         break;
 
     case UnitColumn:
@@ -177,5 +182,6 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
 void ChannelListModel::refreshValues()
 {
     if (rowCount() > 0)
-        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn), {Qt::DisplayRole, Qt::ToolTipRole});
+        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn),
+                         {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole, Qt::FontRole});
 }

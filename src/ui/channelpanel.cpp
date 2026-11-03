@@ -15,6 +15,10 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QTextBlock>
+#include <QRegularExpression>
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
@@ -80,6 +84,14 @@ public:
         m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_errorLabel->setText(manager->channelError(editIndex));
         m_errorLabel->setVisible(!m_errorLabel->text().isEmpty());
+        if (!m_errorLabel->text().isEmpty())
+            tabs->setCurrentIndex(1); // 图形生成的脚本出错时也直接显示代码位置
+        const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(m_errorLabel->text());
+        if (match.hasMatch()) {
+            const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
+            if (block.isValid())
+                m_code->setTextCursor(QTextCursor(block));
+        }
 
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] {
@@ -159,7 +171,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     table->setShowGrid(false);
     table->setWordWrap(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setObjectName(QStringLiteral("channelTable"));
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，再点击「添加到波形」"));
+    connect(table, &QTableView::clicked, this, [this, store, model, virtualChannels](const QModelIndex &index) {
+        const int channel = model->channelIndexAt(index.row());
+        if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && virtualChannels
+            && !virtualChannels->channelError(channel).isEmpty()) {
+            VirtualChannelDialog dialog(virtualChannels, store, channel, this);
+            dialog.exec();
+        }
+    });
     // 双击名字、或者选中后按 F2：就地改名(只有名字那一列能改，见 ChannelListModel::flags)
     table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
 
@@ -319,6 +341,75 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
+    auto *search = new QLineEdit(this);
+    search->setObjectName(QStringLiteral("channelSearch"));
+    search->setPlaceholderText(tr("搜索通道名称或单位"));
+    search->setClearButtonEnabled(true);
+    auto *actual = new QToolButton(this);
+    auto *generated = new QToolButton(this);
+    actual->setObjectName(QStringLiteral("actualChannels"));
+    generated->setObjectName(QStringLiteral("virtualChannels"));
+    for (auto *group : {actual, generated}) {
+        group->setCheckable(true);
+        group->setChecked(true);
+    }
+    auto *bind = new QPushButton(tr("添加到波形"), this);
+    auto *noMatches = new QLabel(tr("没有匹配的通道"), this);
+    noMatches->setProperty("role", "hint");
+    noMatches->setAlignment(Qt::AlignCenter);
+    bind->setObjectName(QStringLiteral("bindSelectedChannels"));
+    bind->setEnabled(false);
+    connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, this, [table, bind] {
+        bind->setEnabled(!table->selectionModel()->selectedRows().isEmpty());
+    });
+    connect(bind, &QPushButton::clicked, this, [this, model, table] {
+        QList<int> channels;
+        for (const auto &index : table->selectionModel()->selectedRows()) {
+            const int channel = model->channelIndexAt(index.row());
+            if (channel >= 0 && !table->isRowHidden(index.row()))
+                channels.append(channel);
+        }
+        if (!channels.isEmpty())
+            emit channelsRequested(channels);
+    });
+    auto filter = [store, model, table, search, actual, generated, noMatches] {
+        bool actualVisible = false, virtualVisible = false;
+        const QString query = search->text().trimmed();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const int channel = model->channelIndexAt(row);
+            if (channel < 0)
+                continue;
+            const auto &value = store->channel(channel);
+            const bool shown = (value.virtualChannel ? generated->isChecked() : actual->isChecked())
+                && (value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
+                    || value.deviceName.contains(query, Qt::CaseInsensitive));
+            table->setRowHidden(row, !shown);
+            if (!shown)
+                table->selectionModel()->select(model->index(row, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+            else if (value.virtualChannel)
+                virtualVisible = true;
+            else
+                actualVisible = true;
+        }
+        if (model->separatorRow() >= 0)
+            table->setRowHidden(model->separatorRow(), !actualVisible || !virtualVisible);
+        noMatches->setVisible(store->count() > 0 && !actualVisible && !virtualVisible);
+        actual->setText(QObject::tr("%1 实际 %2").arg(actual->isChecked() ? "▾" : "▸").arg(store->actualChannelCount()));
+        generated->setText(QObject::tr("%1 虚拟 %2").arg(generated->isChecked() ? "▾" : "▸").arg(store->count() - store->actualChannelCount()));
+    };
+    connect(search, &QLineEdit::textChanged, this, filter);
+    connect(actual, &QToolButton::toggled, this, filter);
+    connect(generated, &QToolButton::toggled, this, filter);
+    connect(model, &QAbstractItemModel::modelReset, this, filter);
+    filter();
+    auto *groups = new QHBoxLayout;
+    groups->addWidget(actual);
+    groups->addWidget(generated);
+    groups->addStretch();
+    layout->addWidget(search);
+    layout->addLayout(groups);
+    layout->addWidget(bind);
+    layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
 }

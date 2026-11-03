@@ -17,5 +17,6 @@ public:
                           FunctionManager *functions, QWidget *parent = nullptr);
 
 signals:
+    void channelsRequested(const QList<int> &channels);
     void countChanged(int count);  // 通道数变了，侧边栏写到标签上
 };

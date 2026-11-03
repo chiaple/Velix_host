@@ -3,6 +3,14 @@
 #include <QToolButton>
 #include <QComboBox>
 #include <QSignalSpy>
+#include <QTableView>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QToolButton>
+#include <QTimer>
+#include <QDialog>
+#include <QPlainTextEdit>
+#include "ui/channelpanel.h"
 
 #include "data/channelstore.h"
 #include "data/virtualchannelmanager.h"
@@ -18,7 +26,64 @@ private slots:
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
     void scriptErrorIsVisible();
+    void channelSearchAndBatchBinding();
+    void clickingErrorOpensEditor();
 };
+
+void TestVirtualGraphEditor::channelSearchAndBatchBinding()
+{
+    ChannelStore store;
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("virtual", "V", Qt::red, "function tick(ctx) { return 1; }"));
+    store.applyMeta({{"current", "A"}, {"speed", "rpm"}});
+    ChannelPanel panel(&store, &manager, nullptr);
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    auto *search = panel.findChild<QLineEdit *>("channelSearch");
+    auto *bind = panel.findChild<QPushButton *>("bindSelectedChannels");
+    QVERIFY(table && search && bind);
+    QSignalSpy selected(&panel, &ChannelPanel::channelsRequested);
+    auto *selection = table->selectionModel();
+    selection->select(table->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    selection->select(table->model()->index(3, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    bind->click();
+    QCOMPARE(selected.size(), 1);
+    const auto channels = qvariant_cast<QList<int>>(selected.first().first());
+    QVERIFY(channels.contains(0)); // 虚拟通道实际存储槽是 0，不是表格的第 3 行
+    QVERIFY(channels.contains(1));
+    search->setText("RPM");
+    QVERIFY(table->isRowHidden(0));
+    QVERIFY(!table->isRowHidden(1));
+    QVERIFY(table->isRowHidden(3));
+    QVERIFY(selection->selectedRows().isEmpty()); // 隐藏的通道不能被意外批量加入
+    search->clear();
+    panel.findChild<QToolButton *>("virtualChannels")->click();
+    QVERIFY(table->isRowHidden(3));
+    QVERIFY(!table->isRowHidden(0));
+}
+
+void TestVirtualGraphEditor::clickingErrorOpensEditor()
+{
+    ChannelStore store;
+    VirtualChannelManager manager(&store);
+    QVERIFY(manager.addVirtualChannel("broken", "", Qt::red, "function tick(ctx) {\n throw new Error('failed');\n}"));
+    manager.advanceIdleTo(0.1);
+    ChannelPanel panel(&store, &manager, nullptr);
+    panel.resize(420, 450);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    bool opened = false;
+    QTimer::singleShot(50, &panel, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *code = dialog->findChild<QPlainTextEdit *>();
+        opened = code && code->textCursor().blockNumber() == 1;
+        dialog->reject();
+    });
+    const auto index = table->model()->index(0, ChannelListModel::ValueColumn);
+    QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, table->visualRect(index).center());
+    QVERIFY(opened);
+}
 
 void TestVirtualGraphEditor::scriptErrorIsVisible()
 {

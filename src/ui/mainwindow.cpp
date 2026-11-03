@@ -950,6 +950,8 @@ void MainWindow::updateRecordButton()
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数
 void MainWindow::connectDataFlow()
 {
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::channelsRequested,
+            m_workspace, &Workspace::bindChannels);
     connect(m_virtualChannels, &VirtualChannelManager::channelStateChanged, this,
             [this](int index, const QString &error) {
         if (!error.isEmpty()) {

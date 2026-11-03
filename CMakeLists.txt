@@ -516,6 +516,7 @@ target_link_libraries(tst_modelmesh PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modelmesh COMMAND tst_modelmesh)
 
 qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
+    src/ui/channelpanel.cpp src/ui/channelpanel.h
     src/ui/virtualchannelgrapheditor.cpp
     src/ui/virtualchannelgrapheditor.h
     src/ui/channellistmodel.cpp
