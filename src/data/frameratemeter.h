@@ -27,12 +27,6 @@ public:
     static constexpr qint64 kReceivingMs = 2000;
     bool isReceiving() const { return m_lastChangeMs >= 0 && m_lastSampleMs - m_lastChangeMs <= kReceivingMs; }
 
-    // 是不是"连续数据"：最近 kStreamingMs 毫秒里，每次采样(0.2 秒一次)都有新帧。
-    // 波形设备一开始发就源源不断；终端输出、偶尔打印的数字行来一阵停一阵，中间有空档就从头算。
-    // 「Δt」跟实测比之前先看这个：零散数据算出来的"间隔"没意义，不该提示 Δt 不对
-    static constexpr qint64 kStreamingMs = 2000;
-    bool isStreaming() const { return m_streamStartMs >= 0 && m_lastSampleMs - m_streamStartMs >= kStreamingMs; }
-
     // 记一笔"到第 ms 毫秒时一共收到 totalFrames 帧"。
     // 内部定时器每 200 ms 调一次；单元测试直接调它，自己编时间，不用真等
     void addSample(qint64 ms, qint64 totalFrames);
@@ -50,6 +44,5 @@ private:
     qint64 m_lastFrames = 0;
     qint64 m_lastSampleMs = 0;   // 最近一次 addSample 的时刻
     qint64 m_lastChangeMs = -1;  // 最近一次帧数有变化(收到新帧)的时刻，-1 = 还没收到过
-    qint64 m_streamStartMs = -1; // 这一段"每次采样都有新帧"从什么时候开始，-1 = 现在没有
     double m_rate = 0.0;
 };

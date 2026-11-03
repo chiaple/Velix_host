@@ -679,12 +679,10 @@ void Workspace::refreshIntervalLabels()
     const double interval = m_window->frameIntervalUs();
     m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
 
-    // 实测：最近 5 秒平均每秒多少帧，换成间隔。数据停了、断开了就不拿来比：
+    // 实测：最近 5 秒平均每秒多少帧，换成间隔。数据停了(2 秒没新帧)、断开了就不拿来比：
     // 帧率还保持着停之前的值，跟现在没关系，不然断开后按钮会一直红着
     const double rate = m_rateMeter->rate();
-    // 只有"连续数据"(连着 2 秒、每 0.2 秒都有新帧)才比：终端输出、偶尔打印的数字行这种零散数据算出来的
-    // "间隔"没意义，不该提示 Δt 不对
-    const double measured = rate > 0.0 && m_rateMeter->isStreaming() ? 1e6 / rate : 0.0;
+    const double measured = rate > 0.0 && m_rateMeter->isReceiving() ? 1e6 / rate : 0.0;
 
     // 对不上(差 5% 以上)：按钮发光(GlowButton：边框 + 内发光，缓慢呼吸)，颜色在主题的警告色(橙)
     // 和危险色(红)之间按差多少渐变，差到一半以上就是红色。对得上、没在收数据就不发光
@@ -714,9 +712,7 @@ QString Workspace::intervalToolTip() const
                         : tr("实测间隔：最近没收到数据，测不出来"));
     lines << (interval > 0.0 ? tr("设的 Δt %1：横轴、游标读数、导出的 CSV 按它算时间").arg(FrameTime::formatInterval(interval))
                              : tr("Δt 未设：横轴显示帧号。设了就按时间显示"));
-    if (receiving && !m_rateMeter->isStreaming())
-        lines << tr("数据是零散来的(不是连续发的)，不拿来跟 Δt 比");
-    else if (FrameTime::mismatched(interval, measured)) {
+    if (FrameTime::mismatched(interval, measured)) {
         const int percent = qRound(std::abs(measured - interval) / interval * 100.0);
         lines << (measured > interval ? tr("差了 %1%：实测比 Δt 长，Δt 可能填错了，或者设备在丢帧、发一阵停一阵").arg(percent)
                                       : tr("差了 %1%：实测比 Δt 短，设备实际发得比 Δt 快，Δt 可能填错了").arg(percent));
