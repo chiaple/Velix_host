@@ -947,8 +947,9 @@ void MainWindow::updateRecordButton()
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数
 void MainWindow::connectDataFlow()
 {
-    connect(findChild<ChannelPanel *>(), &ChannelPanel::channelsRequested,
-            m_workspace, &Workspace::bindChannels);
+    // 直接连接：右键菜单弹出前工作台就要把目标波形填进子菜单
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::waveformMenuRequested,
+            m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
     connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
         if (!error.isEmpty())

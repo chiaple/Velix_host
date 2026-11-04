@@ -1,6 +1,5 @@
 #include "ui/channelpanel.h"
 
-#include <QAction>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -33,21 +32,15 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到波形」"));
 
-    // 「添加到波形」：把选中的通道一次加进当前页面的波形控件(只在右键菜单里)。
-    // 做成面板上的 QAction，右键菜单和测试用的是同一个
-    auto *bind = new QAction(tr("添加到波形"), this);
-    bind->setObjectName(QStringLiteral("bindSelectedChannels"));
-    addAction(bind);
-    connect(bind, &QAction::triggered, this, [this, model, table] {
+    m_selectedChannels = [model, table] {
         QList<int> channels;
         for (const auto &index : table->selectionModel()->selectedRows()) {
             const int channel = model->channelIndexAt(index.row());
             if (channel >= 0 && !table->isRowHidden(index.row()))
                 channels.append(channel);
         }
-        if (!channels.isEmpty())
-            emit channelsRequested(channels);
-    });
+        return channels;
+    };
     // 点「脚本出错」：直接打开所属 function 改代码
     connect(table, &QTableView::clicked, this, [this, store, model, functions](const QModelIndex &index) {
         const int channel = model->channelIndexAt(index.row());
@@ -63,7 +56,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, functions, bind](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, functions](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
@@ -74,9 +67,11 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         if (!table->selectionModel()->isRowSelected(index.row(), QModelIndex()))
             table->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         QMenu menu(table);
-        const int selected = int(table->selectionModel()->selectedRows().size());
-        bind->setText(selected > 1 ? tr("添加到波形(%1 个通道)").arg(selected) : tr("添加到波形"));
-        menu.addAction(bind);
+        // 「添加到波形」子菜单：工作台往里填当前页面的波形(打开时每个波形上显示编号)
+        const QList<int> channels = selectedChannels();
+        QMenu *targets = menu.addMenu(channels.size() > 1 ? tr("添加到波形(%1 个通道)").arg(channels.size())
+                                                          : tr("添加到波形"));
+        emit waveformMenuRequested(targets, channels);
         menu.addSeparator();
 
         // function 的输出通道：编辑 / 重新运行 / 删除整个 function，下面照样能改名、改单位
@@ -211,4 +206,9 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
+}
+
+QList<int> ChannelPanel::selectedChannels() const
+{
+    return m_selectedChannels ? m_selectedChannels() : QList<int>();
 }

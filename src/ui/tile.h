@@ -94,6 +94,12 @@ protected:
     void setTitleSuppressed(bool suppressed);
     void placeOverlays();  // 摆名字、✕、缩放把手的位置。子类内容区的布局变了也可以调
 
+public:
+    // 「添加到波形」选目标时用：控件中间显示一个大编号(text 空 = 不显示)，highlighted 时边框换成强调色
+    void setIdentifyBadge(const QString &text, bool highlighted);
+
+protected:
+
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
     virtual void fillContextMenu(QMenu *) {}
 
@@ -117,6 +123,7 @@ private:
     QToolButton *m_close;
     QVBoxLayout *m_layout;
     QWidget *m_grip;
+    QLabel *m_badge;  // 选目标时中间的大编号，平时藏着
     QRect m_gridRect;
     bool m_hasSettings = false;
     bool m_layoutLocked = false;

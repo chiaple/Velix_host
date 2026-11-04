@@ -2,8 +2,11 @@
 
 #include <QWidget>
 
+#include <functional>
+
 class ChannelStore;
 class FunctionManager;
+class QMenu;
 
 // 通道列表(侧边栏的「通道」标签)：颜色、名称、实时数值、单位。
 // 哪个波形图显示哪些通道，在各个图右键菜单的"通道"里选
@@ -14,7 +17,13 @@ class ChannelPanel : public QWidget
 public:
     explicit ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent = nullptr);
 
+    // 现在选中的通道(数据中心里的编号，隐藏的行不算)
+    QList<int> selectedChannels() const;
+
 signals:
-    void channelsRequested(const QList<int> &channels);
+    // 右键「添加到波形」：menu 是空的子菜单，接收方(工作台)往里面填目标波形。必须直接连接(同一线程，马上填好)
+    void waveformMenuRequested(QMenu *menu, const QList<int> &channels);
     void countChanged(int count);  // 通道数变了，侧边栏写到标签上
-};
+
+private:
+    std::function<QList<int>()> m_selectedChannels;};

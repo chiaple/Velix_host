@@ -66,15 +66,12 @@ void TestVirtualGraphEditor::channelSearchAndBatchBinding()
     ChannelPanel panel(&store, &manager);
     auto *table = panel.findChild<QTableView *>("channelTable");
     auto *search = panel.findChild<QLineEdit *>("channelSearch");
-    auto *bind = panel.findChild<QAction *>("bindSelectedChannels");
-    QVERIFY(table && search && bind);
-    QSignalSpy selected(&panel, &ChannelPanel::channelsRequested);
+    QVERIFY(table && search);
     auto *selection = table->selectionModel();
     selection->select(table->model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
     selection->select(table->model()->index(3, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
-    bind->trigger();
-    QCOMPARE(selected.size(), 1);
-    const auto channels = qvariant_cast<QList<int>>(selected.first().first());
+    const QList<int> channels = panel.selectedChannels();
+    QCOMPARE(channels.size(), 2);
     QVERIFY(channels.contains(0)); // 虚拟通道实际存储槽是 0，不是表格的第 3 行
     QVERIFY(channels.contains(1));
     search->setText("RPM");

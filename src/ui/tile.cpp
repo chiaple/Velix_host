@@ -1,5 +1,7 @@
 #include "ui/tile.h"
 
+#include <QStyle>
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -52,9 +54,14 @@ Tile::Tile(const QString &title, QWidget *parent)
     , m_close(new QToolButton(this))
     , m_layout(new QVBoxLayout(this))
     , m_grip(new ResizeGrip(this))
+    , m_badge(new QLabel(this))
 {
     setProperty("role", "tile");  // 外观在 theme.qss 里按 role 定义
     m_title->setProperty("role", "tileTitle");  // 半透明底色的小标签，压在内容上也看得清
+    m_badge->setProperty("role", "tileBadge");
+    m_badge->setAlignment(Qt::AlignCenter);
+    m_badge->setAttribute(Qt::WA_TransparentForMouseEvents);
+    m_badge->hide();
     m_title->setTextFormat(Qt::RichText);       // 按 HTML 显示：波形图在通道名前面画带颜色的小方块
     // 按 HTML 显示的标签默认会自己接住鼠标按下(为了点文字里的链接)，按下传不到页面，就按住名字拖不动了。
     // 标签里没有链接，不要它处理鼠标：按下照常交给页面去拖动(双击改名由 eventFilter 处理，不受影响)
@@ -163,6 +170,24 @@ void Tile::placeOverlays()
     m_title->raise();
     m_close->raise();
     m_grip->raise();
+    if (m_badge->isVisible()) {
+        m_badge->adjustSize();
+        m_badge->move((width() - m_badge->width()) / 2, (height() - m_badge->height()) / 2);
+        m_badge->raise();
+    }
+}
+
+void Tile::setIdentifyBadge(const QString &text, bool highlighted)
+{
+    m_badge->setText(text);
+    m_badge->setVisible(!text.isEmpty());
+    if (property("identified").toBool() != highlighted) {
+        setProperty("identified", highlighted);
+        // 动态属性变了，样式表不会自己重算：先取消再重新套一次
+        style()->unpolish(this);
+        style()->polish(this);
+    }
+    placeOverlays();
 }
 
 void Tile::enableSettings()

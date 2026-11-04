@@ -59,7 +59,9 @@ public:
     bool isLayoutLocked() const { return m_layoutLocked; }
     // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
     TimeWindow *timeWindow() const { return m_window; }
-    void bindChannels(const QList<int> &channels);
+    // 通道列表右键「添加到波形」的子菜单：列出当前页面的每个波形控件。
+    // 子菜单打开时每个波形中间显示编号，鼠标指着哪一项哪个控件就亮边框；选了就把 channels 加进去
+    void fillWaveformMenu(QMenu *menu, const QList<int> &channels);
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
     void setConsole(ConsolePanel *console) { m_console = console; }

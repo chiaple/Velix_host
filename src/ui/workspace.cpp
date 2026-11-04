@@ -317,37 +317,57 @@ void Workspace::addHeaderWidget(QWidget *widget)
     m_header->addWidget(widget);
 }
 
-void Workspace::bindChannels(const QList<int> &channels)
+void Workspace::fillWaveformMenu(QMenu *menu, const QList<int> &channels)
 {
     auto *canvas = currentCanvas();
-    if (!canvas)
-        return;
     QList<QPointer<WaveformTile>> plots;
-    for (Tile *tile : canvas->tiles()) {
-        if (auto *plot = qobject_cast<WaveformTile *>(tile))
-            plots.append(plot);
+    if (canvas) {
+        for (Tile *tile : canvas->tiles()) {
+            if (auto *plot = qobject_cast<WaveformTile *>(tile))
+                plots.append(plot);
+        }
     }
     if (plots.isEmpty()) {
-        QMessageBox::information(this, tr("添加到波形"), tr("请先在当前页面添加一个波形控件。"));
+        menu->addAction(tr("当前页面没有波形控件"))->setEnabled(false);
         return;
     }
-    QPointer<WaveformTile> target = plots.first();
-    if (plots.size() > 1) {
-        QMenu menu(this);
-        menu.addSection(tr("选择当前页面的目标波形"));
-        for (int i = 0; i < plots.size(); ++i)
-            menu.addAction(tr("%1 · %2").arg(i + 1).arg(plots[i]->title()))->setData(i);
-        QAction *chosen = menu.exec(QCursor::pos());
-        if (!chosen)
-            return;
-        target = plots.value(chosen->data().toInt());
+
+    // 编号显示在每个波形中间；highlighted 是鼠标正指着的那个(-1 = 都不亮)
+    auto showBadges = [plots](int highlighted) {
+        for (int i = 0; i < plots.size(); ++i) {
+            if (plots[i])
+                plots[i]->setIdentifyBadge(QString::number(i + 1), i == highlighted);
+        }
+    };
+    auto clearBadges = [plots] {
+        for (const auto &plot : plots) {
+            if (plot)
+                plot->setIdentifyBadge(QString(), false);
+        }
+    };
+    for (int i = 0; i < plots.size(); ++i) {
+        QAction *action = menu->addAction(tr("%1 · %2").arg(i + 1).arg(plots[i]->title()));
+        action->setData(i);
+        connect(action, &QAction::triggered, this, [this, plot = plots[i], channels] {
+            if (!plot)
+                return;
+            for (int channel : channels) {
+                if (channel >= 0 && channel < m_store->count())
+                    plot->view()->setChannelShown(channel, true);
+            }
+            // 加好了让它亮一下，看得出加到哪了
+            plot->setIdentifyBadge(QString(), true);
+            QTimer::singleShot(700, plot, [plot] {
+                if (plot)
+                    plot->setIdentifyBadge(QString(), false);
+            });
+        });
     }
-    if (!target)
-        return;
-    for (int channel : channels) {
-        if (channel >= 0 && channel < m_store->count())
-            target->view()->setChannelShown(channel, true);
-    }
+    connect(menu, &QMenu::aboutToShow, this, [showBadges] { showBadges(-1); });
+    connect(menu, &QMenu::hovered, this, [showBadges](QAction *action) {
+        showBadges(action->data().isValid() ? action->data().toInt() : -1);
+    });
+    connect(menu, &QMenu::aboutToHide, this, clearBadges);
 }
 
 bool Workspace::isCollapsed() const
