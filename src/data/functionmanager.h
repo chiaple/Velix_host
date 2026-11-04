@@ -91,7 +91,7 @@ public:
     QString functionError(int functionIndex) const;  // 空 = 正常运行
 
     // 与设备到达时间相同的单调时钟(秒)。回放时传录制时间；测试可传确定的时间
-    void processFramesAt(const QList<QList<float>> &frames, double seconds);
+    void processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame = -1);
     // 没有设备数据时补帧到这个时间(定时器每 20 ms 调一次；测试直接调)
     void advanceIdleTo(double seconds);
     // 负数切回实时；非负数为当前回放段的录制时间，禁止用墙上时间补帧
@@ -102,6 +102,7 @@ public slots:
     void processFrames(const QList<QList<float>> &frames);
 
 signals:
+    void definitionsChanged();  // 用户新增、修改或删除 function
     // function 出错暂停了(error 非空)，或者恢复正常(error 空)
     void functionStateChanged(int functionIndex, const QString &error);
     // setDefinitions 前后各发一次：中间先删光输出、再按保存的位置放回，

@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <QElapsedTimer>
 #include <QSet>
+#include <QJsonArray>
 
 #include "data/configbundle.h"
 #include "data/filestore.h"
@@ -38,6 +39,7 @@ class SideBar;
 class Workspace;
 class QAction;
 class QToolBar;
+namespace CsvImport { struct Result; }
 
 namespace Automation {
 class AutomationStore;
@@ -94,6 +96,7 @@ private:
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
     void exportCsv();  // 「设置」→「导出数据 (CSV)…」
+    void processCsvFunctions(const CsvImport::Result &data, bool appendFrames);
     // 检查更新：quiet 为 true 是启动时悄悄查(没新版本、查不到都不打扰)，false 是从菜单点的(结果都弹窗说)
     void checkForUpdates(bool quiet);
     void showUpdate(const ReleaseInfo &release);
@@ -146,6 +149,10 @@ private:
     QRectF m_scaledCrop;
     int m_scaledBlur = 0;
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
+    QJsonArray m_pendingCsvFunctions;  // CSV 通道建好后再恢复 function，才能按文件通道名计算
+    bool m_csvDataLoaded = false;
+    bool m_csvRebuilding = false;
+    bool m_csvReprocessQueued = false;
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
     FunctionManager *m_functions = nullptr;

@@ -183,6 +183,7 @@ bool FunctionManager::addFunction(const FunctionDefinition &definition, QString 
     m_functions.push_back(std::move(runtime));
     appendOutputs(*m_functions.back());
     resetIdle();
+    emit definitionsChanged();
     return true;
 }
 
@@ -226,6 +227,7 @@ bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition
     m_functions[size_t(functionIndex)] = std::move(fresh);
     resetIdle();
     emit functionStateChanged(functionIndex, QString());  // 改好了：之前要是出错暂停，现在恢复
+    emit definitionsChanged();
     return true;
 }
 
@@ -260,6 +262,7 @@ bool FunctionManager::removeFunction(int functionIndex, QString *error)
     }
     removeOutputs(*m_functions[size_t(functionIndex)]);
     m_functions.erase(m_functions.begin() + functionIndex);
+    emit definitionsChanged();
     return true;
 }
 
@@ -512,7 +515,7 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
     }
 }
 
-void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double seconds)
+void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame)
 {
     if (frames.isEmpty() || !std::isfinite(seconds) || seconds < 0)
         return;
@@ -544,7 +547,7 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         emit definitionsReplaced();
     }
 
-    const qint64 firstFrame = m_store->totalFrames() - frames.size();
+    if (firstFrame < 0) firstFrame = m_store->totalFrames() - frames.size();
     for (qsizetype fi = 0; fi < frames.size(); ++fi) {
         const QList<float> &row = frames.at(fi);
         // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找

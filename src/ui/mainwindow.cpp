@@ -436,6 +436,18 @@ void MainWindow::exportCsv()
     m_console->appendInfo(tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(channels.size()).arg(path));
 }
 
+void MainWindow::processCsvFunctions(const CsvImport::Result &data, bool appendFrames)
+{
+    const double secondsPerFrame = data.intervalUs * 1e-6;
+    for (int i = 0; i < data.frames.size();) {
+        const int count = i == 0 ? 1 : qMin(4096, data.frames.size() - i);
+        const auto frames = data.frames.mid(i, count);
+        if (appendFrames) m_store->appendFrames(frames);
+        m_functions->processFramesAt(frames, double(i + count - 1) * secondsPerFrame, i);
+        i += count;
+    }
+}
+
 void MainWindow::importConfig()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
@@ -960,6 +972,20 @@ void MainWindow::connectDataFlow()
         if (!error.isEmpty())
             m_console->appendInfo(tr("function「%1」已暂停：%2").arg(m_functions->definition(index).name, error));
     });
+    connect(m_functions, &FunctionManager::definitionsChanged, this, [this] {
+        if (!m_csvDataLoaded || m_csvRebuilding || m_csvReprocessQueued) return;
+        m_csvReprocessQueued = true;
+        QTimer::singleShot(0, this, [this] {
+            m_csvReprocessQueued = false;
+            auto *csv = qobject_cast<CsvSource *>(activeSource());
+            if (!csv || !m_csvDataLoaded) return;
+            m_csvRebuilding = true;
+            m_functions->setDefinitions(m_functions->functions()); // 从第一帧重算滤波器的状态
+            m_functions->setInputTimestamp(0.0);
+            processCsvFunctions(csv->data(), false);
+            m_csvRebuilding = false;
+        });
+    });
     // 工具栏
     connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
     connect(m_protocolBox, &QComboBox::currentIndexChanged, this, &MainWindow::applyProtocol);
@@ -988,8 +1014,10 @@ void MainWindow::connectDataFlow()
         connect(source, &DataSource::opened, this, [this, source] {
             m_lastReceive.invalidate();
             const bool csvFile = qobject_cast<CsvSource *>(source);
+            m_csvDataLoaded = false;
             if (source != m_lastOpened || csvFile) {
                 const QJsonArray functionDefinitions = m_functions->functions();
+                if (csvFile) m_pendingCsvFunctions = functionDefinitions;
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
                 if (csvFile) {
@@ -1016,7 +1044,8 @@ void MainWindow::connectDataFlow()
             m_console->focusTerminal();  // 终端模式：连上就能直接打字
             updateConnectionState();
         });
-        connect(source, &DataSource::closed, this, [this] {
+        connect(source, &DataSource::closed, this, [this, source] {
+            if (qobject_cast<CsvSource *>(source)) m_csvDataLoaded = false;
             if (m_transfer)
                 m_transfer->cancel();  // 设备断了，传不下去了
             if (m_runner->isRunning()) {  // 设备都断了，流程再等也等不到回复
@@ -1036,10 +1065,13 @@ void MainWindow::connectDataFlow()
         if (auto *csv = qobject_cast<CsvSource *>(source)) {
             connect(csv, &CsvSource::dataReady, this, [this](const CsvImport::Result &data) {
                 m_store->applyMeta(data.channels);
+                m_functions->setInputTimestamp(0.0);  // CSV 查看期间按文件时间算，不用墙上时间补帧
+                m_functions->setDefinitions(m_pendingCsvFunctions);
+                m_pendingCsvFunctions = {};
                 for (auto *view : m_workspace->findChildren<WaveformView *>())
                     view->removeMissingChannels();
-                for (int i = 0; i < data.frames.size(); i += 4096)
-                    m_store->appendFrames(data.frames.mid(i, 4096));
+                processCsvFunctions(data, true);
+                m_csvDataLoaded = true;
                 m_workspace->timeWindow()->setPaused(false);
                 m_workspace->timeWindow()->setFrameIntervalUs(data.intervalUs);
             });

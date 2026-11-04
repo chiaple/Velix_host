@@ -11,6 +11,8 @@
 #include "data/csvexport.h"
 #include "data/csvimport.h"
 #include "comm/csvsource.h"
+#include "data/functionmanager.h"
+#include "testfunctions.h"
 
 class TestCsvExport : public QObject
 {
@@ -27,7 +29,37 @@ private slots:
     void importRoundTrip();
     void importRejectsIrregularTime();
     void csvSourceCanOpenAndClose();
+    void csvFramesFeedFunctions();
 };
+
+void TestCsvExport::csvFramesFeedFunctions()
+{
+    ChannelStore store(20);
+    FunctionManager functions(&store);
+    store.applyMeta({{"A", "V"}});
+    QVERIFY(addSingle(functions, "double", "V", Qt::red,
+                      "function tick(ctx) { return ctx.value('A') * 2; }"));
+    const QJsonArray saved = functions.functions();
+    store.reset();
+    functions.clear();
+    store.applyMeta({{"A", "V"}});
+    functions.setInputTimestamp(0);
+    functions.setDefinitions(saved);
+    const QList<QList<float>> frames{{1}, {2}, {3}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 0.002, 0);
+    const int firstOutput = functions.functionForOutputChannel(1);
+    QVERIFY(firstOutput >= 0);
+    QCOMPARE(store.valueAt(1, 2), 6.0f);
+
+    QVERIFY(addSingle(functions, "triple", "V", Qt::green,
+                      "function tick(ctx) { return ctx.value('A') * 3; }"));
+    functions.setDefinitions(functions.functions());
+    functions.processFramesAt({frames.first()}, 0.0, 0);
+    functions.processFramesAt(frames.mid(1), 0.002, 1);
+    QCOMPARE(store.valueAt(1, 2), 6.0f);
+    QCOMPARE(store.valueAt(2, 2), 9.0f);
+}
 
 void TestCsvExport::csvSourceCanOpenAndClose()
 {
