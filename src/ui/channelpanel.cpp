@@ -10,6 +10,7 @@
 #include <QVBoxLayout>
 
 #include "data/channelstore.h"
+#include "data/channelsender.h"
 #include "data/functionmanager.h"
 #include "ui/functiondialog.h"
 
@@ -72,7 +73,9 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         QMenu *targets = menu.addMenu(channels.size() > 1 ? tr("添加到波形(%1 个通道)").arg(channels.size())
                                                           : tr("添加到波形"));
         emit waveformMenuRequested(targets, channels);
-        menu.addAction(tr("配置通道发送…"), this, [this, row] { emit channelSendRequested(row); });
+        // 「… · 已发送」记的是发出去的值，不能再拿来发送
+        if (!ChannelSender::isEchoChannelName(store->channel(row).name))
+            menu.addAction(tr("配置通道发送…"), this, [this, row] { emit channelSendRequested(row); });
         menu.addSeparator();
 
         // function 的输出通道：编辑 / 重新运行 / 删除整个 function，下面照样能改名、改单位
@@ -98,6 +101,16 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 QString error;
                 if (!functions->removeFunction(functionIndex, &error))
                     QMessageBox::warning(this, tr("删除 function"), error);
+            });
+            menu.addSeparator();
+        }
+        // 不属于任何 function 的生成通道(比如通道发送的「… · 已发送」)：可以直接删
+        if (functionIndex < 0 && store->channel(row).virtualChannel) {
+            menu.addAction(tr("删除通道…"), this, [this, store, row] {
+                if (QMessageBox::question(this, tr("删除通道"), tr("删除「%1」以及它记下的数据吗？").arg(store->channel(row).name))
+                    != QMessageBox::Yes)
+                    return;
+                store->removeVirtualChannel(row);  // 控件里记着的编号、function 的输出编号都会跟着挪
             });
             menu.addSeparator();
         }

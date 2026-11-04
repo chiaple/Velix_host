@@ -48,6 +48,10 @@ ChannelSender::ChannelSender(ChannelStore *store, QObject *parent)
 
 int ChannelSender::channelIndex(QString *error) const
 {
+    if (isEchoChannelName(m_config.channelName)) {
+        if (error) *error = tr("「%1」记的是已经发出去的值，不能再拿来发送，请选原来的通道").arg(m_config.channelName);
+        return -1;
+    }
     int found = -1;
     for (int i = 0; i < m_store->count(); ++i) {
         if (m_store->channel(i).name != m_config.channelName) continue;
@@ -64,6 +68,11 @@ int ChannelSender::channelIndex(QString *error) const
 QString ChannelSender::echoChannelName() const
 {
     return tr("%1 · 已发送").arg(m_config.channelName);
+}
+
+bool ChannelSender::isEchoChannelName(const QString &name)
+{
+    return name.endsWith(tr(" · 已发送"));
 }
 
 int ChannelSender::echoIndex(bool create)

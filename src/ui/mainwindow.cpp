@@ -492,8 +492,10 @@ void MainWindow::configureChannelSend(int channelIndex)
     dialog.setWindowTitle(tr("通道发送"));
     auto *form = new QFormLayout(&dialog);
     auto *channel = new QComboBox(&dialog);
-    for (int i = 0; i < m_store->count(); ++i)
-        channel->addItem(m_store->channel(i).name, i);
+    for (int i = 0; i < m_store->count(); ++i) {
+        if (!ChannelSender::isEchoChannelName(m_store->channel(i).name))  // 「… · 已发送」不能再拿来发送
+            channel->addItem(m_store->channel(i).name, i);
+    }
     if (channelIndex >= 0 && channelIndex < m_store->count())
         channel->setCurrentIndex(channel->findData(channelIndex));
     else

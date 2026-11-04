@@ -38,6 +38,8 @@ public:
     void onFramesReady(qint64 firstFrame, int count);
     // 「已发送」通道的名字(按现在配置的通道)
     QString echoChannelName() const;
+    // 这个名字是不是「… · 已发送」通道：它不能再拿来发送(不然会生成「已发送 · 已发送」)
+    static bool isEchoChannelName(const QString &name);
 
 signals:
     void runningChanged(bool running);

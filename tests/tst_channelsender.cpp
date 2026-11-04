@@ -27,6 +27,7 @@ class TestChannelSender : public QObject
 {
     Q_OBJECT
 private slots:
+    void echoChannelCannotBeSent();
     void echoChannelShowsSentValues();
     void intervalSkipsValuesBeforeStart();
     void sendsActualAndFunctionOutputs();
@@ -256,6 +257,23 @@ void TestChannelSender::echoChannelShowsSentValues()
     QTRY_COMPARE(source.writes.last(), QByteArray("8"));
     QCOMPARE(store.valueAt(index, frame), 8.0f);  // 发出 8 后，从取值那帧起记成 8
     sender.stop();
+}
+
+// 「… · 已发送」不能再拿来发送：不然会一层层生成「已发送 · 已发送」
+void TestChannelSender::echoChannelCannotBeSent()
+{
+    QVERIFY(ChannelSender::isEchoChannelName(QStringLiteral("电压 · 已发送")));
+    QVERIFY(!ChannelSender::isEchoChannelName(QStringLiteral("电压")));
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    store.addVirtualChannel(QStringLiteral("电压 · 已发送"), "V", Qt::blue);
+    TestSource source;
+    ChannelSender sender(&store);
+    sender.setConfig({"电压 · 已发送", "{value}", 10, {}, ChannelSender::Config::Mode::Interval});
+    QString error;
+    QVERIFY(!sender.start(&source, &error));
+    QVERIFY2(error.contains(QStringLiteral("不能再拿来发送")), qPrintable(error));
+    QCOMPARE(store.count(), 2);  // 没有多出「已发送 · 已发送」
 }
 
 QTEST_GUILESS_MAIN(TestChannelSender)
