@@ -73,13 +73,24 @@ bool ChannelSender::sendLatest(DataSource *source, bool requireNew, QString *err
     const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
     const qint64 first = requireNew ? qMax(oldest, m_lastScannedFrame + 1) : oldest;
     qint64 frame = -1;
-    float value = 0;
     for (qint64 candidate = newest; candidate >= first; --candidate) {
-        value = m_store->valueAt(index, candidate);
-        if (std::isfinite(value)) { frame = candidate; break; }
+        if (std::isfinite(m_store->valueAt(index, candidate))) { frame = candidate; break; }
     }
     if (requireNew) m_lastScannedFrame = newest;
     if (frame < 0) return false;
+    return sendFrame(source, frame, error);
+}
+
+bool ChannelSender::sendFrame(DataSource *source, qint64 frame, QString *error)
+{
+    if (!source || !source->isOpen()) {
+        if (error) *error = tr("当前没有可发送的连接");
+        return false;
+    }
+    const int index = channelIndex(error);
+    if (index < 0) return false;
+    const float value = m_store->valueAt(index, frame);
+    if (!std::isfinite(value)) return false;
     Command command;
     if (!prepareCommand(m_config, m_commands, &command, error)) return false;
     command.content.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
@@ -104,15 +115,17 @@ bool ChannelSender::start(DataSource *source, QString *error)
         return false;
     }
     Command command;
-    if (m_config.intervalMs < 10 || m_config.intervalMs > 60000
+    if ((m_config.mode == Config::Mode::Interval && (m_config.intervalMs < 10 || m_config.intervalMs > 60000))
         || !prepareCommand(m_config, m_commands, &command, error) || channelIndex(error) < 0) {
         if (error && error->isEmpty()) *error = tr("发送间隔或模板无效");
         return false;
     }
     stop();
     m_source = source;
-    m_lastScannedFrame = -1;
-    m_timer.start(m_config.intervalMs);
+    m_lastScannedFrame = m_config.mode == Config::Mode::FollowData ? m_store->totalFrames() - 1 : -1;
+    m_running = true;
+    if (m_config.mode == Config::Mode::Interval)
+        m_timer.start(m_config.intervalMs);
     emit runningChanged(true);
     return true;
 }
@@ -124,8 +137,27 @@ bool ChannelSender::sendOnce(DataSource *source, QString *error)
 
 void ChannelSender::stop()
 {
-    const bool wasRunning = m_timer.isActive();
+    const bool wasRunning = m_running;
+    m_running = false;
     m_timer.stop();
     m_source.clear();
     if (wasRunning) emit runningChanged(false);
+}
+
+void ChannelSender::onFramesReady(qint64 firstFrame, int count)
+{
+    if (!m_running || m_config.mode != Config::Mode::FollowData || count <= 0) return;
+    // 清空数据后帧号会从零开始，不能拿上一次连接的帧号过滤新数据。
+    if (firstFrame == 0 && m_lastScannedFrame >= 0) m_lastScannedFrame = -1;
+    const qint64 lastFrame = firstFrame + count - 1;
+    const qint64 firstNew = qMax(firstFrame, m_lastScannedFrame + 1);
+    for (qint64 frame = firstNew; frame <= lastFrame; ++frame) {
+        QString error;
+        if (!sendFrame(m_source, frame, &error) && !error.isEmpty()) {
+            stop();
+            emit failed(error);
+            return;
+        }
+    }
+    m_lastScannedFrame = lastFrame;
 }

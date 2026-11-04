@@ -153,6 +153,8 @@ MainWindow::MainWindow(QWidget *parent)
     sendConfig.format = sendSettings.value(QStringLiteral("channelSend/format"), sendConfig.format).toString();
     sendConfig.intervalMs = sendSettings.value(QStringLiteral("channelSend/intervalMs"), 20).toInt();
     sendConfig.commandId = sendSettings.value(QStringLiteral("channelSend/commandId")).toString();
+    sendConfig.mode = sendSettings.value(QStringLiteral("channelSend/mode")).toString() == QLatin1String("follow")
+                          ? ChannelSender::Config::Mode::FollowData : ChannelSender::Config::Mode::Interval;
     m_channelSender->setConfig(sendConfig);
     setWindowTitle(tr("Velix 上位机"));
 
@@ -465,6 +467,12 @@ void MainWindow::configureChannelSend(int channelIndex)
     interval->setRange(10, 60000);
     interval->setSuffix(tr(" ms"));
     interval->setValue(qBound(10, m_channelSender->config().intervalMs, 60000));
+    auto *sendMode = new QComboBox(&dialog);
+    sendMode->addItem(tr("跟随通道数据（每个有效点发送一次）"));
+    sendMode->addItem(tr("手动间隔（每次取最新点）"));
+    sendMode->setCurrentIndex(m_channelSender->config().mode == ChannelSender::Config::Mode::FollowData ? 0 : 1);
+    connect(sendMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
+            [form, interval, sendMode](int) { form->setRowVisible(interval, sendMode->currentIndex() == 1); });
     auto *format = new QLineEdit(m_channelSender->config().format, &dialog);
     format->setPlaceholderText(QStringLiteral("SET,{value}\\n"));
     format->setToolTip(tr("{value} 是通道值，{name} 是通道名；支持 \\n、\\r、\\t。按下位机协议填写。"));
@@ -497,9 +505,10 @@ void MainWindow::configureChannelSend(int channelIndex)
     };
     connect(templateSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
             [updateTemplateSource](int) { updateTemplateSource(); });
-    auto *note = new QLabel(tr("只在通道有新数据时发送；无有效值时跳过。连接断开后自动停止。"), &dialog);
+    auto *note = new QLabel(tr("跟随模式逐点发送；手动间隔只取检查时最新的有效点。无有效值时跳过，连接断开后自动停止。"), &dialog);
     note->setWordWrap(true);
     form->addRow(tr("通道"), channel);
+    form->addRow(tr("发送方式"), sendMode);
     form->addRow(tr("最短发送间隔"), interval);
     form->addRow(tr("发送内容来源"), templateSource);
     form->addRow(tr("发送模板"), format);
@@ -507,6 +516,7 @@ void MainWindow::configureChannelSend(int channelIndex)
     form->addRow(presetNote);
     form->addRow(note);
     updateTemplateSource();
+    form->setRowVisible(interval, sendMode->currentIndex() == 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
     auto *save = buttons->addButton(tr("保存配置"), QDialogButtonBox::ActionRole);
@@ -516,10 +526,12 @@ void MainWindow::configureChannelSend(int channelIndex)
     stop->setEnabled(m_channelSender->isRunning());
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
-    auto saveConfig = [this, &dialog, channel, interval, format, templateSource, preset]() -> bool {
+    auto saveConfig = [this, &dialog, channel, interval, sendMode, format, templateSource, preset]() -> bool {
         ChannelSender::Config config;
         config.channelName = channel->currentText();
         config.intervalMs = interval->value();
+        config.mode = sendMode->currentIndex() == 0 ? ChannelSender::Config::Mode::FollowData
+                                                     : ChannelSender::Config::Mode::Interval;
         config.format = format->text();
         if (templateSource->currentIndex() == 1) {
             config.commandId = preset->currentData().toString();
@@ -530,7 +542,7 @@ void MainWindow::configureChannelSend(int channelIndex)
         }
         const auto old = m_channelSender->config();
         if (old.channelName != config.channelName || old.intervalMs != config.intervalMs
-            || old.format != config.format || old.commandId != config.commandId)
+            || old.format != config.format || old.commandId != config.commandId || old.mode != config.mode)
             m_channelSender->stop();
         m_channelSender->setConfig(config);
         QSettings settings;
@@ -538,6 +550,8 @@ void MainWindow::configureChannelSend(int channelIndex)
         settings.setValue(QStringLiteral("channelSend/intervalMs"), config.intervalMs);
         settings.setValue(QStringLiteral("channelSend/format"), config.format);
         settings.setValue(QStringLiteral("channelSend/commandId"), config.commandId);
+        settings.setValue(QStringLiteral("channelSend/mode"), config.mode == ChannelSender::Config::Mode::FollowData
+                                                         ? QStringLiteral("follow") : QStringLiteral("interval"));
         return true;
     };
     auto physicalSource = [this]() -> DataSource * {
@@ -1256,6 +1270,7 @@ void MainWindow::connectDataFlow()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
+    connect(m_functions, &FunctionManager::framesReady, m_channelSender, &ChannelSender::onFramesReady);
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
     // 不能直接把收到的原始字节给终端：波形帧里碰巧有的控制字节会把屏幕搞乱(打的字都看不见了)

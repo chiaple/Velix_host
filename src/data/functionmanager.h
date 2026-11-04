@@ -102,6 +102,8 @@ public slots:
     void processFrames(const QList<QList<float>> &frames);
 
 signals:
+    // 一批帧及对应的 function 输出都已写好；通道发送可逐帧读取完整值。
+    void framesReady(qint64 firstFrame, int count);
     void definitionsChanged();  // 用户新增、修改或删除 function
     // function 出错暂停了(error 非空)，或者恢复正常(error 空)
     void functionStateChanged(int functionIndex, const QString &error);

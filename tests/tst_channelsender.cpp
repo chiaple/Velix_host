@@ -1,10 +1,13 @@
 #include <QSignalSpy>
 #include <QTest>
+#include <limits>
 
 #include "comm/datasource.h"
 #include "data/channelsender.h"
 #include "data/channelstore.h"
 #include "data/commandstore.h"
+#include "data/functionmanager.h"
+#include "testfunctions.h"
 
 class TestSource : public DataSource
 {
@@ -26,6 +29,9 @@ private slots:
     void sendsActualAndFunctionOutputs();
     void stopsOnFailedWrite();
     void followsPresetCommand();
+    void followsEveryReadyFrame();
+    void followsGeneratedFrames();
+    void followsActualFramesWithoutFunctions();
 };
 
 void TestChannelSender::sendsActualAndFunctionOutputs()
@@ -36,7 +42,7 @@ void TestChannelSender::sendsActualAndFunctionOutputs()
     TestSource source;
     ChannelSender sender(&store);
     QString error;
-    sender.setConfig({"电压", "V={value}\\n", 10, {}});
+    sender.setConfig({"电压", "V={value}\\n", 10, {}, ChannelSender::Config::Mode::Interval});
     QVERIFY(sender.start(&source, &error));
     QTest::qWait(25);
     QVERIFY(source.writes.isEmpty());
@@ -54,7 +60,7 @@ void TestChannelSender::sendsActualAndFunctionOutputs()
     QTest::qWait(30);
     QCOMPARE(source.writes.size(), 2); // 不能重发旧样本
     sender.stop();
-    sender.setConfig({"功率", "P={value}\\n", 10, {}});
+    sender.setConfig({"功率", "P={value}\\n", 10, {}, ChannelSender::Config::Mode::Interval});
     QVERIFY(sender.sendOnce(&source, &error));
     QCOMPARE(source.writes.last(), QByteArray("P=27\n"));
     source.close();
@@ -68,7 +74,7 @@ void TestChannelSender::stopsOnFailedWrite()
     store.appendFrames({{1}});
     TestSource source;
     ChannelSender sender(&store);
-    sender.setConfig({"A", "{value}", 10, {}});
+    sender.setConfig({"A", "{value}", 10, {}, ChannelSender::Config::Mode::Interval});
     QSignalSpy failed(&sender, &ChannelSender::failed);
     QVERIFY(sender.start(&source));
     source.m_open = false;
@@ -90,7 +96,7 @@ void TestChannelSender::followsPresetCommand()
     TestSource source;
     ChannelSender sender(&store);
     sender.setCommandStore(&commands);
-    sender.setConfig({"电压", "IGNORED,{value}", 20, id});
+    sender.setConfig({"电压", "IGNORED,{value}", 20, id, ChannelSender::Config::Mode::Interval});
     QString error;
     QVERIFY2(sender.sendOnce(&source, &error), qPrintable(error));
     QCOMPARE(source.writes.last(), QByteArray("SET,12.5\r\n"));
@@ -110,6 +116,66 @@ void TestChannelSender::followsPresetCommand()
     commands.remove(0);
     QVERIFY(!sender.sendOnce(&source, &error));
     QVERIFY(error.contains(QStringLiteral("找不到")));
+}
+
+void TestChannelSender::followsEveryReadyFrame()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    FunctionManager functions(&store);
+    QVERIFY(addSingle(functions, "两倍", "V", Qt::red,
+                      "function tick(ctx) { return ctx.value('电压') * 2; }", nullptr,
+                      FunctionDefinition::RunMode::FollowInput));
+    TestSource source;
+    ChannelSender sender(&store);
+    QObject::connect(&functions, &FunctionManager::framesReady, &sender, &ChannelSender::onFramesReady);
+    sender.setConfig({"两倍", "{value}\\n", 1, {}, ChannelSender::Config::Mode::FollowData});
+    QString error;
+    QVERIFY2(sender.start(&source, &error), qPrintable(error)); // 跟随模式不受手动间隔下限影响
+    const QList<QList<float>> frames{{1.0f}, {2.0f}, {3.0f}};
+    store.appendFrames(frames);
+    QVERIFY(source.writes.isEmpty()); // function 还没写好输出
+    functions.processFramesAt(frames, 1.0);
+    QCOMPARE(source.writes, (QList<QByteArray>{"2\n", "4\n", "6\n"}));
+    functions.advanceIdleTo(2.0);
+    QCOMPARE(source.writes.size(), 3); // 跟随输入的 function 在空闲时不补样本
+    sender.stop();
+    const QList<QList<float>> more{{4.0f}};
+    store.appendFrames(more);
+    functions.processFramesAt(more, 2.1);
+    QCOMPARE(source.writes.size(), 3);
+}
+
+void TestChannelSender::followsGeneratedFrames()
+{
+    ChannelStore store;
+    FunctionManager functions(&store);
+    QVERIFY(addSingle(functions, "生成", "V", Qt::blue,
+                      "function tick(ctx) { return ctx.frame; } tick.sampleRate = 10;"));
+    TestSource source;
+    ChannelSender sender(&store);
+    QObject::connect(&functions, &FunctionManager::framesReady, &sender, &ChannelSender::onFramesReady);
+    sender.setConfig({"生成", "{value}\\n", 20, {}, ChannelSender::Config::Mode::FollowData});
+    QVERIFY(sender.start(&source));
+    functions.advanceIdleTo(0.35);
+    QCOMPARE(source.writes, (QList<QByteArray>{"0\n", "1\n", "2\n"}));
+}
+
+void TestChannelSender::followsActualFramesWithoutFunctions()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    FunctionManager functions(&store);
+    TestSource source;
+    ChannelSender sender(&store);
+    QObject::connect(&functions, &FunctionManager::framesReady, &sender, &ChannelSender::onFramesReady);
+    sender.setConfig({"电压", "{value}\\n", 20, {}, ChannelSender::Config::Mode::FollowData});
+    QVERIFY(sender.start(&source));
+    const float invalid = std::numeric_limits<float>::quiet_NaN();
+    const QList<QList<float>> frames{{1.0f}, {invalid}, {3.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.0);
+    QCOMPARE(source.writes, (QList<QByteArray>{"1\n", "3\n"}));
 }
 
 QTEST_GUILESS_MAIN(TestChannelSender)

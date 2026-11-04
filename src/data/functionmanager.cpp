@@ -476,6 +476,7 @@ void FunctionManager::advanceIdleTo(double seconds)
             run(fn, frame, time, rate, empty, [&values](int index, float value) { values.insert(index, value); });
         }
         m_store->appendVirtualFrame(values);
+        emit framesReady(frame, 1);
     }
 }
 
@@ -533,11 +534,13 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
     m_lastActualTime = seconds;
     m_lastIdleTime = seconds;
     m_idleRemainder = 0.0;
+    if (firstFrame < 0) firstFrame = m_store->totalFrames() - frames.size();
     if (m_functions.empty()) {
         if (m_relocating) {  // 挪位置的 function 中途被删光了：也要说一声挪完了
             m_relocating = false;
             emit definitionsReplaced();
         }
+        emit framesReady(firstFrame, int(frames.size()));
         return;
     }
 
@@ -553,7 +556,6 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         emit definitionsReplaced();
     }
 
-    if (firstFrame < 0) firstFrame = m_store->totalFrames() - frames.size();
     for (qsizetype fi = 0; fi < frames.size(); ++fi) {
         const QList<float> &row = frames.at(fi);
         // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找
@@ -570,4 +572,5 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
                 [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
         }
     }
+    emit framesReady(firstFrame, int(frames.size()));
 }
