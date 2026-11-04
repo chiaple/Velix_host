@@ -12,6 +12,7 @@ QString stepTypeTitle(Step::Type type)
 {
     switch (type) {
     case Step::Type::Send: return QObject::tr("发送");
+    case Step::Type::ChannelSend: return QObject::tr("通道发送");
     case Step::Type::Wait: return QObject::tr("等待");
     case Step::Type::Delay: return QObject::tr("延时");
     case Step::Type::If: return QObject::tr("判断");
@@ -99,6 +100,10 @@ QString describeCheck(const Extract &extract, const Condition &condition)
 QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows, const FileStore *files)
 {
     switch (step.type) {
+    case Step::Type::ChannelSend:
+        return step.channelAction == QLatin1String("start") ? QObject::tr("启动已配置的通道发送")
+             : step.channelAction == QLatin1String("stop") ? QObject::tr("停止通道发送")
+                                                            : QObject::tr("发送一次当前通道值");
     case Step::Type::Send: {
         if (!step.command.isEmpty()) {
             const int index = commands ? commands->indexOf(step.command) : -1;

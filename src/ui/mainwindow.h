@@ -21,6 +21,7 @@ class QSplitter;
 class QToolButton;
 class CustomProtocolStore;
 class ChannelStore;
+class ChannelSender;
 class FunctionManager;
 class CommandPanel;
 class CommandStore;
@@ -96,6 +97,7 @@ private:
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
     void exportCsv();  // 「设置」→「导出数据 (CSV)…」
+    void configureChannelSend(int channelIndex);
     void processCsvFunctions(const CsvImport::Result &data, bool appendFrames);
     // 检查更新：quiet 为 true 是启动时悄悄查(没新版本、查不到都不打扰)，false 是从菜单点的(结果都弹窗说)
     void checkForUpdates(bool quiet);
@@ -156,6 +158,8 @@ private:
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
     FunctionManager *m_functions = nullptr;
+    ChannelSender *m_channelSender = nullptr;
+    bool m_channelSendStartedByFlow = false;
     CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
     Automation::AutomationStore *m_automation = nullptr;  // 流程和规则，也存在布局文件里
     Automation::RuleEngine *m_ruleEngine = nullptr;
@@ -200,6 +204,7 @@ private:
     QString m_brandGlowKey;                            // 现在呼吸的是什么颜色(换状态时按它判断要不要重启动画)
     QPushButton *m_recordButton = nullptr;
     QLabel *m_stateLabel = nullptr;
+    QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;
     QLabel *m_statsLabel = nullptr;
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示

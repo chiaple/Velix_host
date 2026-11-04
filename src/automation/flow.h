@@ -21,6 +21,7 @@ struct Step
 {
     enum class Type {
         Send,    // 发送：引用指令台里的指令(command)，或者直接写内容(data)
+        ChannelSend, // 控制已配置的通道发送：启动、停止、发送一次
         Wait,    // 等一行满足条件的数据，带超时和重试
         Delay,   // 延时
         If,      // 条件分支：拿"最近等到的那一行"判断，满足走 then，不满足走 else
@@ -43,6 +44,7 @@ struct Step
     // Send
     QString command;  // 指令台里指令的编号；写了这个就不看下面三项
     Command inlineCommand;  // 直接写在步骤里的内容(复用指令的格式：文本 / 十六进制、行尾)
+    QString channelAction = QStringLiteral("start");
 
     // Wait、If、Repeat 的 until
     Extract extract;

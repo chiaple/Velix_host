@@ -132,6 +132,8 @@ qt_add_library(velixcore STATIC
     src/data/ringbuffer.h
     src/data/channelstore.h
     src/data/channelstore.cpp
+    src/data/channelsender.h
+    src/data/channelsender.cpp
     src/data/csvexport.h
     src/data/frametime.h
     src/data/scriptwatchdog.h
@@ -571,6 +573,10 @@ add_test(NAME tst_frametime COMMAND tst_frametime)
 qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
 target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_csvexport COMMAND tst_csvexport)
+
+qt_add_executable(tst_channelsender tests/tst_channelsender.cpp)
+target_link_libraries(tst_channelsender PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_channelsender COMMAND tst_channelsender)
 
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 

@@ -120,6 +120,17 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     };
 
     switch (step.type) {
+    case Step::Type::ChannelSend: {
+        m_channelAction = new QComboBox(this);
+        m_channelAction->addItem(tr("启动持续发送"), QStringLiteral("start"));
+        m_channelAction->addItem(tr("停止持续发送"), QStringLiteral("stop"));
+        m_channelAction->addItem(tr("发送一次当前值"), QStringLiteral("once"));
+        m_channelAction->setCurrentIndex(qMax(0, m_channelAction->findData(step.channelAction)));
+        m_form->addRow(tr("操作"), m_channelAction);
+        m_form->addRow(new QLabel(tr("使用通道列表右键配置的通道、发送间隔和模板。"), this));
+        connect(m_channelAction, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Send: {
         m_source = new QComboBox(this);
         m_source->addItem(tr("直接写内容"));
@@ -446,6 +457,9 @@ QJsonObject StepDialog::buildJson() const
         json.insert("id", id);
 
     switch (m_step.type) {
+    case Step::Type::ChannelSend:
+        json.insert("action", m_channelAction->currentData().toString());
+        break;
     case Step::Type::Send:
         for (const char *key : {"command", "data", "format", "lineEnding"})
             json.remove(QLatin1String(key));

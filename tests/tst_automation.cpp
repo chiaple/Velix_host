@@ -278,6 +278,7 @@ private slots:
     void ruleReportsUnevaluableValue();
 
     void flowSendAndWait();
+    void flowControlsChannelSend();
     void flowSoundStep();
     void flowRetryAndResend();
     void flowIfBranch();
@@ -317,6 +318,34 @@ private slots:
     void flowEndlessLoopStops();
     void flowNewStepErrors();
 };
+
+void TestAutomation::flowControlsChannelSend()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id":"Channel","steps":[
+        {"type":"channelSend","action":"start"},
+        {"type":"channelSend","action":"once"},
+        {"type":"channelSend","action":"stop"}
+    ]}])json"));
+    QStringList actions;
+    connect(&runner, &FlowRunner::channelSendRequested, &runner,
+            [&actions](const QString &action, bool *ok, QString *) {
+        actions.append(action);
+        *ok = true;
+    });
+    QCOMPARE(runFlow(runner, "Channel"), FlowRunner::Result::Success);
+    QCOMPARE(actions, (QStringList{"start", "once", "stop"}));
+
+    QString error;
+    Step step;
+    QVERIFY(!Step::fromJson({{"type", "channelSend"}, {"action", "invalid"}}, step, "step", &error));
+    QVERIFY(error.contains("action"));
+    QVERIFY(!Step::fromJson({{"type", "channelSend"}}, step, "step", &error));
+
+    FlowRunner failing;
+    failing.setFlows(makeFlows(R"json([{"id":"Channel","steps":[{"type":"channelSend","action":"start"}]}])json"));
+    QCOMPARE(runFlow(failing, "Channel"), FlowRunner::Result::Failed);
+}
 
 void TestAutomation::extractAfterKeyword()
 {

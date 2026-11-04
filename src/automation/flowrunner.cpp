@@ -219,6 +219,18 @@ void FlowRunner::execute(const Step &step)
     emit stepChanged(currentPath());
 
     switch (step.type) {
+    case Step::Type::ChannelSend: {
+        bool ok = false;
+        QString error;
+        emit channelSendRequested(step.channelAction, &ok, &error);
+        if (!ok) {
+            finishFrame(Result::Failed, error.isEmpty() ? tr("通道发送不可用") : error);
+            return;
+        }
+        emit logMessage(tr("通道发送：%1").arg(step.channelAction == QLatin1String("start") ? tr("启动")
+                                           : step.channelAction == QLatin1String("stop") ? tr("停止") : tr("发送一次")));
+        return;
+    }
     case Step::Type::Send: {
         Command command = step.inlineCommand;
         if (!step.command.isEmpty()) {

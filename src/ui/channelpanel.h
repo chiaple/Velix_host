@@ -23,6 +23,7 @@ public:
 signals:
     // 右键「添加到波形」：menu 是空的子菜单，接收方(工作台)往里面填目标波形。必须直接连接(同一线程，马上填好)
     void waveformMenuRequested(QMenu *menu, const QList<int> &channels);
+    void channelSendRequested(int channelIndex);
     void countChanged(int count);  // 通道数变了，侧边栏写到标签上
 
 private:

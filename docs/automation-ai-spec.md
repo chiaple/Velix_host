@@ -29,6 +29,7 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
   Use one when a value is needed in several places, e.g. target CRC in `condition.expected` AND as `transfer.file`
   (user tags the firmware file with its CRC; variable `{"value":"0x1234","fileBy":"tag"}`).
 - `send`: prefer `data`; `command` refers to ids you don't know — keep existing ones, never invent.
+- `channelSend`: `{"type":"channelSend","action":"start"|"stop"|"once"}` controls the one channel-send configuration saved from the channel list. It requires an open physical connection. A flow-owned stream stops when the flow finishes or the connection closes. Use `delay` or `wait` between `start` and `stop`; do not create a tight loop of `once` steps.
 - `wait`: either `match` or `extract`+`condition`. `if`: `extract`+`condition` only.
 - `sound`: plays a notification and continues immediately (never waits). Typical: last step before `return`,
   `done` on success, `error` on failure.

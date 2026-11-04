@@ -23,6 +23,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Call, "call"},     {Step::Type::Transfer, "transfer"}, {Step::Type::Sound, "sound"},
     {Step::Type::Repeat, "repeat"}, {Step::Type::Goto, "goto"},     {Step::Type::Set, "set"},
     {Step::Type::Notify, "notify"},
+    {Step::Type::ChannelSend, "channelSend"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -94,7 +95,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                                     [&](const TypeName &item) { return typeText == QLatin1String(item.name); });
     if (found == std::end(kTypeNames))
         return fail(QObject::tr("步骤类型不认识，可以用 send、wait、delay、if、log、return、call、transfer、sound、"
-                                "repeat、goto、set、notify"));
+                                "repeat、goto、set、notify、channelSend"));
     step.type = found->type;
     step.id = json.value("id").toString();
 
@@ -127,6 +128,12 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     };
 
     switch (step.type) {
+    case Type::ChannelSend:
+        step.channelAction = json.value("action").toString();
+        if (step.channelAction != QLatin1String("start") && step.channelAction != QLatin1String("stop")
+            && step.channelAction != QLatin1String("once"))
+            return fail(QObject::tr("action 只能是 start、stop 或 once"));
+        break;
     case Type::Send: {
         step.command = json.value("command").toString();
         if (!step.command.isEmpty())
@@ -273,6 +280,9 @@ QJsonObject Step::toJson() const
         json.insert("id", id);
 
     switch (type) {
+    case Type::ChannelSend:
+        json.insert("action", channelAction);
+        break;
     case Type::Send:
         if (!command.isEmpty()) {
             json.insert("command", command);

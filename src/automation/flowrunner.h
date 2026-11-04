@@ -77,6 +77,8 @@ public:
     static QString resultText(Result result);  // "成功"、"失败"……
 
 signals:
+    // 同线程直接连接：主窗口填写执行结果，失败时流程立即停止。
+    void channelSendRequested(const QString &action, bool *ok, QString *error);
     void sendRequested(const QByteArray &data, const QString &shown);
     // 要传文件区里的文件 file(fileBy：按名字 / 标签 / 都找)。
     // ownOptions 为 false 用文件区里设好的传输方式，否则用 options(TransferOptions 的 JSON)。

@@ -6,6 +6,9 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QSpinBox>
+#include <QLineEdit>
 #include <QTextBrowser>
 #include <QVBoxLayout>
 #include <QCheckBox>
@@ -54,6 +57,7 @@
 #include "comm/datasource.h"
 #include "comm/recording.h"
 #include "data/channelstore.h"
+#include "data/channelsender.h"
 #include "comm/csvsource.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
@@ -132,6 +136,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
     , m_functions(new FunctionManager(m_store, this))
+    , m_channelSender(new ChannelSender(m_store, this))
     , m_commands(new CommandStore(this))
     , m_automation(new Automation::AutomationStore(this))
     , m_ruleEngine(new Automation::RuleEngine(this))
@@ -141,6 +146,12 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
+    QSettings sendSettings;
+    ChannelSender::Config sendConfig;
+    sendConfig.channelName = sendSettings.value(QStringLiteral("channelSend/name")).toString();
+    sendConfig.format = sendSettings.value(QStringLiteral("channelSend/format"), sendConfig.format).toString();
+    sendConfig.intervalMs = sendSettings.value(QStringLiteral("channelSend/intervalMs"), 20).toInt();
+    m_channelSender->setConfig(sendConfig);
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
@@ -434,6 +445,88 @@ void MainWindow::exportCsv()
         return;
     }
     m_console->appendInfo(tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(channels.size()).arg(path));
+}
+
+void MainWindow::configureChannelSend(int channelIndex)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("通道发送"));
+    auto *form = new QFormLayout(&dialog);
+    auto *channel = new QComboBox(&dialog);
+    for (int i = 0; i < m_store->count(); ++i)
+        channel->addItem(m_store->channel(i).name, i);
+    if (channelIndex >= 0 && channelIndex < m_store->count())
+        channel->setCurrentIndex(channel->findData(channelIndex));
+    else
+        channel->setCurrentText(m_channelSender->config().channelName);
+    auto *interval = new QSpinBox(&dialog);
+    interval->setRange(10, 60000);
+    interval->setSuffix(tr(" ms"));
+    interval->setValue(qBound(10, m_channelSender->config().intervalMs, 60000));
+    auto *format = new QLineEdit(m_channelSender->config().format, &dialog);
+    format->setPlaceholderText(QStringLiteral("SET,{value}\\n"));
+    format->setToolTip(tr("{value} 是通道值，{name} 是通道名；支持 \\n、\\r、\\t。按下位机协议填写。"));
+    auto *note = new QLabel(tr("只在通道有新数据时发送；无有效值时跳过。连接断开后自动停止。"), &dialog);
+    note->setWordWrap(true);
+    form->addRow(tr("通道"), channel);
+    form->addRow(tr("最短发送间隔"), interval);
+    form->addRow(tr("发送模板"), format);
+    form->addRow(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
+    auto *save = buttons->addButton(tr("保存配置"), QDialogButtonBox::ActionRole);
+    auto *start = buttons->addButton(tr("开始发送"), QDialogButtonBox::ActionRole);
+    auto *once = buttons->addButton(tr("发送一次"), QDialogButtonBox::ActionRole);
+    auto *stop = buttons->addButton(tr("停止发送"), QDialogButtonBox::ActionRole);
+    stop->setEnabled(m_channelSender->isRunning());
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    form->addRow(buttons);
+    auto saveConfig = [this, channel, interval, format] {
+        ChannelSender::Config config;
+        config.channelName = channel->currentText();
+        config.intervalMs = interval->value();
+        config.format = format->text();
+        const auto old = m_channelSender->config();
+        if (old.channelName != config.channelName || old.intervalMs != config.intervalMs
+            || old.format != config.format)
+            m_channelSender->stop();
+        m_channelSender->setConfig(config);
+        QSettings settings;
+        settings.setValue(QStringLiteral("channelSend/name"), config.channelName);
+        settings.setValue(QStringLiteral("channelSend/intervalMs"), config.intervalMs);
+        settings.setValue(QStringLiteral("channelSend/format"), config.format);
+    };
+    auto physicalSource = [this]() -> DataSource * {
+        DataSource *source = activeSource();
+        return qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source) ? nullptr : source;
+    };
+    connect(save, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig] {
+        m_channelSender->stop();
+        saveConfig();
+        dialog.accept();
+    });
+    connect(start, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
+        if (!confirmManualSend(tr("启动通道发送"))) return;
+        saveConfig();
+        QString error;
+        if (!m_channelSender->start(physicalSource(), &error))
+            QMessageBox::warning(&dialog, tr("通道发送"), error);
+        else { m_channelSendStartedByFlow = false; dialog.accept(); }
+    });
+    connect(once, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
+        if (!confirmManualSend(tr("发送一次通道值"))) return;
+        saveConfig();
+        QString error;
+        if (!m_channelSender->sendOnce(physicalSource(), &error))
+            QMessageBox::warning(&dialog, tr("通道发送"), error.isEmpty() ? tr("当前没有新的有效值") : error);
+        else dialog.accept();
+    });
+    connect(stop, &QPushButton::clicked, &dialog, [this, &dialog] {
+        m_channelSender->stop();
+        m_channelSendStartedByFlow = false;
+        dialog.accept();
+    });
+    dialog.exec();
 }
 
 void MainWindow::processCsvFunctions(const CsvImport::Result &data, bool appendFrames)
@@ -884,6 +977,10 @@ void MainWindow::setupStatusBar()
     m_stateLabel->setObjectName(QStringLiteral("connectionState"));
     m_statsLabel = new QLabel(this);
     statusBar()->addWidget(m_stateLabel);
+    m_channelSendLabel = new QLabel(tr("● 通道发送中"), this);
+    m_channelSendLabel->setToolTip(tr("右键通道可以停止或修改通道发送"));
+    statusBar()->addWidget(m_channelSendLabel);
+    m_channelSendLabel->hide();
     statusBar()->addPermanentWidget(m_statsLabel);  // 靠右，不会被临时消息盖住
 
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
@@ -967,6 +1064,39 @@ void MainWindow::connectDataFlow()
     // 直接连接：右键菜单弹出前工作台就要把目标波形填进子菜单
     connect(findChild<ChannelPanel *>(), &ChannelPanel::waveformMenuRequested,
             m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::channelSendRequested,
+            this, &MainWindow::configureChannelSend);
+    connect(m_channelSender, &ChannelSender::failed, this, [this](const QString &error) {
+        m_console->appendInfo(tr("通道发送已停止：%1").arg(error));
+        statusBar()->showMessage(error, 5000);
+    });
+    connect(m_channelSender, &ChannelSender::runningChanged, this, [this](bool running) {
+        m_console->appendInfo(running ? tr("通道发送已启动") : tr("通道发送已停止"));
+        m_channelSendLabel->setVisible(running);
+        if (!running) m_channelSendStartedByFlow = false;
+    });
+    connect(m_runner, &Automation::FlowRunner::channelSendRequested, this,
+            [this](const QString &action, bool *ok, QString *error) {
+        if (action == QLatin1String("stop")) {
+            m_channelSender->stop();
+            m_channelSendStartedByFlow = false;
+            *ok = true;
+            return;
+        }
+        DataSource *source = activeSource();
+        if (qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source)) source = nullptr;
+        if (action == QLatin1String("once")) {
+            *ok = m_channelSender->sendOnce(source, error);
+            if (!*ok && error->isEmpty()) *error = tr("通道还没有有效值");
+        } else {
+            *ok = m_channelSender->start(source, error);
+            if (*ok) m_channelSendStartedByFlow = true;
+        }
+    }, Qt::DirectConnection);
+    connect(m_runner, &Automation::FlowRunner::finished, this,
+            [this](Automation::FlowRunner::Result, const QString &) {
+        if (m_channelSendStartedByFlow) m_channelSender->stop();
+    });
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
     connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
         if (!error.isEmpty())
@@ -1045,6 +1175,7 @@ void MainWindow::connectDataFlow()
             updateConnectionState();
         });
         connect(source, &DataSource::closed, this, [this, source] {
+            m_channelSender->stop();
             if (qobject_cast<CsvSource *>(source)) m_csvDataLoaded = false;
             if (m_transfer)
                 m_transfer->cancel();  // 设备断了，传不下去了

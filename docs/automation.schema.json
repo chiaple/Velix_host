@@ -47,8 +47,18 @@
         {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
-        {"$ref": "#/$defs/notify"}
+        {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}
       ]
+    },
+    "channelSend": {
+      "type": "object",
+      "required": ["type", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "channelSend"},
+        "id": {"type": "string"},
+        "action": {"enum": ["start", "stop", "once"], "description": "Use the channel send configuration saved from the channel list context menu"}
+      }
     },
     "send": {
       "type": "object",

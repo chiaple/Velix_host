@@ -72,6 +72,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         QMenu *targets = menu.addMenu(channels.size() > 1 ? tr("添加到波形(%1 个通道)").arg(channels.size())
                                                           : tr("添加到波形"));
         emit waveformMenuRequested(targets, channels);
+        menu.addAction(tr("配置通道发送…"), this, [this, row] { emit channelSendRequested(row); });
         menu.addSeparator();
 
         // function 的输出通道：编辑 / 重新运行 / 删除整个 function，下面照样能改名、改单位
