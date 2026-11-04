@@ -146,6 +146,33 @@ void WaveformView::setChannelShown(int index, bool shown)
     emit shownChannelsChanged();
 }
 
+void WaveformView::channelRemoved(int index)
+{
+    QSet<int> shifted;
+    for (int channel : std::as_const(m_shown)) {
+        const int moved = channel > index ? channel - 1 : channel == index ? -1 : channel;
+        if (moved >= 0)
+            shifted.insert(moved);
+    }
+    if (shifted == m_shown)
+        return;
+    m_shown = shifted;
+    update();
+    emit shownChannelsChanged();
+}
+
+void WaveformView::channelInserted(int index)
+{
+    QSet<int> shifted;
+    for (int channel : std::as_const(m_shown))
+        shifted.insert(channel >= index ? channel + 1 : channel);
+    if (shifted == m_shown)
+        return;
+    m_shown = shifted;
+    update();
+    emit shownChannelsChanged();
+}
+
 // 按所在屏幕的刷新率设重画间隔
 void WaveformView::updateRefreshRate()
 {
@@ -492,7 +519,17 @@ void WaveformView::paintEvent(QPaintEvent *)
 
     if (traces.empty()) {
         m_ySmoother.reset();
-        drawHint(painter, tr("这个图还没有选择通道\n右键选「通道」，勾上要显示的通道"));
+        if (!m_showAll && !m_shown.isEmpty()) {
+            // 选了通道，只是这些通道现在还没有(设备没连、还没发到这么多路)：说清楚在等哪个
+            QStringList waiting;
+            for (int channel : shownChannels())
+                waiting << QStringLiteral("CH%1").arg(channel);
+            if (waiting.size() > 3)
+                waiting = waiting.mid(0, 3) << tr("…");
+            drawHint(painter, tr("等待 %1 的数据…\n设备发来这个通道就会画出来").arg(waiting.join(tr("、"))));
+        } else {
+            drawHint(painter, tr("这个图还没有选择通道\n右键选「通道」，勾上要显示的通道"));
+        }
         return;
     }
     if (m_autoY) {

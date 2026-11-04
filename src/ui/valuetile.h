@@ -19,6 +19,8 @@ public:
     QSize minimumGridSize() const override { return {40, 15}; }
 
 protected:
+    void channelRemoved(int index) override;
+    void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

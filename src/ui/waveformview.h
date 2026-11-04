@@ -39,6 +39,9 @@ public:
 
     bool isChannelShown(int index) const { return m_showAll || m_shown.contains(index); }
     void setChannelShown(int index, bool shown);
+    // 数据中心删了 / 插了一个通道：选中的编号跟着挪，被删的那个从选择里去掉
+    void channelRemoved(int index);
+    void channelInserted(int index);
 
     // 不是"显示全部"时选中的通道编号，保存布局用
     QList<int> shownChannels() const;

@@ -104,6 +104,10 @@ public slots:
 signals:
     // function 出错暂停了(error 非空)，或者恢复正常(error 空)
     void functionStateChanged(int functionIndex, const QString &error);
+    // setDefinitions 前后各发一次：中间先删光输出、再按保存的位置放回，
+    // 控件记着的通道编号不用跟着这些删 / 插挪(放回去还是原来的编号)
+    void definitionsReplacing();
+    void definitionsReplaced();
 
 private:
     struct Runtime;
@@ -130,4 +134,5 @@ private:
     double m_inputTimestamp = -1.0;
     // 很老的布局没存输出位置、又还没连设备：先临时放着，第一次收到设备数据时挪到设备通道后面
     bool m_legacyPending = false;
+    bool m_relocating = false;  // 老布局的输出正在挪到设备通道后面(发过 definitionsReplacing，还没发 Replaced)
 };

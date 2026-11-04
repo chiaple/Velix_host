@@ -27,6 +27,8 @@ public:
 protected:
     bool isTitleAlwaysShown() const override { return false; }  // 开关旁边本来就写着字，名字移上来才出现
 
+    void channelRemoved(int index) override;
+    void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

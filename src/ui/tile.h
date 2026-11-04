@@ -98,6 +98,18 @@ public:
     // 「添加到波形」选目标时用：控件中间显示一个大编号(text 空 = 不显示)，highlighted 时边框换成强调色
     void setIdentifyBadge(const QString &text, bool highlighted);
 
+    // 数据中心删掉 / 在中间插入了一个(function 的)通道，后面的通道编号挪了一位。
+    // 记着通道编号的控件要跟着改，不然会显示别的通道。工作台统一通知所有页面的控件
+    virtual void channelRemoved(int) {}
+    virtual void channelInserted(int) {}
+
+    // 编号跟着挪的小工具：删了 removed 号后 channel 变成几；channel 正好是被删的那个时返回 ifRemoved
+    static int afterRemoval(int channel, int removed, int ifRemoved)
+    {
+        return channel > removed ? channel - 1 : channel == removed ? ifRemoved : channel;
+    }
+    static int afterInsertion(int channel, int at) { return channel >= at ? channel + 1 : channel; }
+
 protected:
 
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」

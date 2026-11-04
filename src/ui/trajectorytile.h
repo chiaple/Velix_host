@@ -30,6 +30,8 @@ protected:
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
     QString titleText() const override;
+    void channelRemoved(int index) override;
+    void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

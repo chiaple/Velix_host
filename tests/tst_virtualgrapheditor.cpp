@@ -18,6 +18,9 @@
 #include "data/functionmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
+#include "ui/tile.h"
+#include "ui/waveformview.h"
+#include "data/timewindow.h"
 
 class TestVirtualGraphEditor : public QObject
 {
@@ -31,6 +34,7 @@ private slots:
     void channelSearchAndBatchBinding();
     void clickingErrorOpensEditor();
     void functionErrorIsVisible();
+    void bindingsFollowRemovedChannels();
 };
 
 void TestVirtualGraphEditor::functionErrorIsVisible()
@@ -201,6 +205,48 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QVERIFY(model.setData(model.index(3, ChannelListModel::NameColumn), "renamed V", Qt::EditRole));
     QCOMPARE(store.channel(0).name, QString("renamed V"));
     QCOMPARE(store.channel(1).name, QString("A"));
+}
+
+// 删掉一个 function 的输出：波形选的通道跟着往前挪，被删的那个去掉；中间插入时往后挪。
+// 整套换定义(读布局、回放)时 FunctionManager 前后各发一次信号，工作台那段时间不挪
+void TestVirtualGraphEditor::bindingsFollowRemovedChannels()
+{
+    ChannelStore store;
+    store.applyMeta({{"a", ""}, {"b", ""}});
+    FunctionManager functions(&store);
+    QVERIFY(addSingle(functions, "f1", "", Qt::red, "function tick(ctx) { return 1; }"));
+    QVERIFY(addSingle(functions, "f2", "", Qt::red, "function tick(ctx) { return 2; }"));
+    TimeWindow window(&store);
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(false);
+    view.setChannelShown(0, true);
+    view.setChannelShown(2, true);  // f1
+    view.setChannelShown(3, true);  // f2
+    QSignalSpy changed(&view, &WaveformView::shownChannelsChanged);
+
+    QVERIFY(functions.removeFunction(0));  // 删 f1(第 2 号)：f2 从 3 挪到 2
+    view.channelRemoved(2);
+    QCOMPARE(view.shownChannels(), (QList<int>{0, 2}));
+    QCOMPARE(changed.size(), 1);
+    view.channelInserted(1);
+    QCOMPARE(view.shownChannels(), (QList<int>{0, 3}));
+    view.channelRemoved(5);  // 跟自己无关：不变，也不发信号
+    QCOMPARE(changed.size(), 2);
+
+    // 单通道控件用的小工具：被删的是自己时由控件决定(数值显示保持原编号，开关改成 -1 不跟)
+    QCOMPARE(Tile::afterRemoval(4, 2, -1), 3);
+    QCOMPARE(Tile::afterRemoval(2, 2, -1), -1);
+    QCOMPARE(Tile::afterRemoval(1, 2, -1), 1);
+    QCOMPARE(Tile::afterInsertion(2, 2), 3);
+    QCOMPARE(Tile::afterInsertion(1, 2), 1);
+
+    QSignalSpy replacing(&functions, &FunctionManager::definitionsReplacing);
+    QSignalSpy replaced(&functions, &FunctionManager::definitionsReplaced);
+    functions.setDefinitions(functions.functions());
+    QCOMPARE(replacing.size(), 1);
+    QCOMPARE(replaced.size(), 1);
+    QVERIFY(functions.removeFunction(0));  // 平常删 function 不发这两个信号
+    QCOMPARE(replacing.size(), 1);
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

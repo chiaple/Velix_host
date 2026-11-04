@@ -429,3 +429,14 @@ bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
     }
     return Tile::eventFilter(watched, event);
 }
+
+// 删了 / 插了一个 function 通道：波形选的通道跟着挪，被删的那个去掉(shownChannelsChanged 会刷新标签)
+void WaveformTile::channelRemoved(int index)
+{
+    m_view->channelRemoved(index);
+}
+
+void WaveformTile::channelInserted(int index)
+{
+    m_view->channelInserted(index);
+}

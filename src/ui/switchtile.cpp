@@ -268,3 +268,16 @@ void SwitchTile::loadSettings(const QJsonObject &settings)
     refreshText();
     refreshFromChannel();
 }
+
+// 删了 / 插了一个 function 通道：跟着的通道编号跟着挪；跟着的正好是被删的那个，就改成不跟(-1)
+void SwitchTile::channelRemoved(int index)
+{
+    if (m_feedbackChannel >= 0)
+        m_feedbackChannel = afterRemoval(m_feedbackChannel, index, -1);
+}
+
+void SwitchTile::channelInserted(int index)
+{
+    if (m_feedbackChannel >= 0)
+        m_feedbackChannel = afterInsertion(m_feedbackChannel, index);
+}

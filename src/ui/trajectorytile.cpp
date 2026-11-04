@@ -1580,3 +1580,20 @@ void TrajectoryTile::loadSettings(const QJsonObject &settings)
     m_view->resetAutoRange();
     refreshTitle();
 }
+
+// 删了 / 插了一个 function 通道：记着的编号跟着挪。正好删的是自己的通道时编号不动(这类控件总得指着一个通道)
+void TrajectoryTile::channelRemoved(int index)
+{
+    m_view->xChannel = afterRemoval(m_view->xChannel, index, m_view->xChannel);
+    m_view->yChannel = afterRemoval(m_view->yChannel, index, m_view->yChannel);
+    refreshTitle();
+    update();
+}
+
+void TrajectoryTile::channelInserted(int index)
+{
+    m_view->xChannel = afterInsertion(m_view->xChannel, index);
+    m_view->yChannel = afterInsertion(m_view->yChannel, index);
+    refreshTitle();
+    update();
+}

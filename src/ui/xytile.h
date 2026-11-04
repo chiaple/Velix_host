@@ -22,6 +22,8 @@ public:
 protected:
     bool showsTitle() const override { return false; }
     bool canRename() const override { return false; }
+    void channelRemoved(int index) override;
+    void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

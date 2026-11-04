@@ -25,6 +25,8 @@ protected:
     bool showsTitle() const override { return false; }    // 数字下面已经写着通道名
     bool canRename() const override { return false; }
     bool isDragAnywhere() const override { return true; }  // 表盘不响应点击，按住哪里都能拖
+    void channelRemoved(int index) override;
+    void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

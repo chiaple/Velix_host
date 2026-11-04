@@ -356,3 +356,16 @@ void GaugeTile::loadSettings(const QJsonObject &settings)
     refresh();
     m_view->update();
 }
+
+// 删了 / 插了一个 function 通道：记着的编号跟着挪。正好删的是自己的通道时编号不动(这类控件总得指着一个通道)
+void GaugeTile::channelRemoved(int index)
+{
+    m_view->channel = afterRemoval(m_view->channel, index, m_view->channel);
+    update();
+}
+
+void GaugeTile::channelInserted(int index)
+{
+    m_view->channel = afterInsertion(m_view->channel, index);
+    update();
+}

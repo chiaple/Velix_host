@@ -280,3 +280,16 @@ void EnumTile::loadSettings(const QJsonObject &settings)
     }
     refresh();
 }
+
+// 删了 / 插了一个 function 通道：记着的编号跟着挪。正好删的是自己的通道时编号不动(这类控件总得指着一个通道)
+void EnumTile::channelRemoved(int index)
+{
+    m_channel = afterRemoval(m_channel, index, m_channel);
+    update();
+}
+
+void EnumTile::channelInserted(int index)
+{
+    m_channel = afterInsertion(m_channel, index);
+    update();
+}

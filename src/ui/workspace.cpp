@@ -98,6 +98,20 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     , m_stack(new QStackedWidget(this))
     , m_windowBox(new QComboBox(this))
 {
+    // function 的通道删了 / 插了：所有页面上记着通道编号的控件跟着挪(整套换定义时不挪，放回去编号不变)
+    connect(store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
+        if (!m_replacingFunctions)
+            forEachTile([index](Tile *tile) { tile->channelRemoved(index); });
+    });
+    connect(store, &ChannelStore::virtualChannelInserted, this, [this](int index) {
+        if (!m_replacingFunctions)
+            forEachTile([index](Tile *tile) { tile->channelInserted(index); });
+    });
+    if (functions) {
+        connect(functions, &FunctionManager::definitionsReplacing, this, [this] { m_replacingFunctions = true; });
+        connect(functions, &FunctionManager::definitionsReplaced, this, [this] { m_replacingFunctions = false; });
+    }
+
     m_undoGroup = new QUndoGroup(this);
     auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
     auto *redo = m_undoGroup->createRedoAction(this, tr("重做"));
@@ -428,6 +442,16 @@ void Workspace::addPage(const QString &name)
     m_stack->addWidget(scroll);
     m_tabBar->setCurrentIndex(m_tabBar->addTab(pageName));
     updateCloseButtons();
+}
+
+void Workspace::forEachTile(const std::function<void(Tile *)> &visit)
+{
+    for (int i = 0; i < m_stack->count(); ++i) {
+        if (TileCanvas *canvas = canvasAt(i)) {
+            for (Tile *tile : canvas->tiles())
+                visit(tile);
+        }
+    }
 }
 
 TileCanvas *Workspace::canvasAt(int index) const

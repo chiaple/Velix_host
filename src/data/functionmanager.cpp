@@ -79,6 +79,9 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
         if (!m_legacyPending)
             return;
         m_legacyPending = false;
+        // 挪位置跟整套换定义一样：控件记着的是挪完以后的编号，中间的删 / 加不用跟着挪
+        emit definitionsReplacing();
+        m_relocating = true;
         for (const auto &runtime : m_functions) {
             if (!runtime->legacySlotless)
                 continue;
@@ -285,6 +288,10 @@ int FunctionManager::functionForOutputChannel(int storeIndex) const
 
 void FunctionManager::clear()
 {
+    if (m_relocating) {
+        m_relocating = false;
+        emit definitionsReplaced();
+    }
     m_functions.clear();
     m_lastActualTime = -1.0;
     m_inputTimestamp = -1.0;
@@ -326,6 +333,7 @@ QJsonArray FunctionManager::functions() const
 
 void FunctionManager::setDefinitions(const QJsonArray &functions, const QJsonArray &legacyVirtualChannels)
 {
+    emit definitionsReplacing();
     // 先删掉现在的输出通道：不然读一次布局 / 回放一次就多出一套同名通道
     while (!m_functions.empty())
         removeFunction(int(m_functions.size()) - 1);
@@ -397,6 +405,7 @@ void FunctionManager::setDefinitions(const QJsonArray &functions, const QJsonArr
             emit functionStateChanged(i, m_functions[size_t(i)]->error);
     }
     resetIdle();
+    emit definitionsReplaced();
 }
 
 double FunctionManager::currentTime() const
@@ -515,8 +524,13 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
     m_lastActualTime = seconds;
     m_lastIdleTime = seconds;
     m_idleRemainder = 0.0;
-    if (m_functions.empty())
+    if (m_functions.empty()) {
+        if (m_relocating) {  // 挪位置的 function 中途被删光了：也要说一声挪完了
+            m_relocating = false;
+            emit definitionsReplaced();
+        }
         return;
+    }
 
     // 老布局的输出等设备通道建好了再放到后面(见 actualInputStarting)
     for (const auto &runtime : m_functions) {
@@ -524,6 +538,10 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
             runtime->needsOutputs = false;
             appendOutputs(*runtime);
         }
+    }
+    if (m_relocating) {
+        m_relocating = false;
+        emit definitionsReplaced();
     }
 
     const qint64 firstFrame = m_store->totalFrames() - frames.size();

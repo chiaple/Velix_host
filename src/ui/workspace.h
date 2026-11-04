@@ -5,6 +5,8 @@
 #include <QRect>
 #include <QWidget>
 
+#include <functional>
+
 class QAction;
 class QComboBox;
 class QHBoxLayout;
@@ -99,6 +101,8 @@ private:
 
     ChannelStore *m_store;
     FunctionManager *m_functions;
+    bool m_replacingFunctions = false;  // function 整套换定义时，通道编号不用跟着挪
+    void forEachTile(const std::function<void(Tile *)> &visit);
     ConsolePanel *m_console = nullptr;
     CommandStore *m_commands = nullptr;
     TimeWindow *m_window;

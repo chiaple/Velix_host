@@ -1294,3 +1294,20 @@ void AttitudeTile::loadSettings(const QJsonObject &settings)
     refresh();
     m_view->update();
 }
+
+// 删了 / 插了一个 function 通道：记着的编号跟着挪。正好删的是自己的通道时编号不动(这类控件总得指着一个通道)
+void AttitudeTile::channelRemoved(int index)
+{
+    m_view->rollChannel = afterRemoval(m_view->rollChannel, index, m_view->rollChannel);
+    m_view->pitchChannel = afterRemoval(m_view->pitchChannel, index, m_view->pitchChannel);
+    m_view->yawChannel = afterRemoval(m_view->yawChannel, index, m_view->yawChannel);
+    update();
+}
+
+void AttitudeTile::channelInserted(int index)
+{
+    m_view->rollChannel = afterInsertion(m_view->rollChannel, index);
+    m_view->pitchChannel = afterInsertion(m_view->pitchChannel, index);
+    m_view->yawChannel = afterInsertion(m_view->yawChannel, index);
+    update();
+}
