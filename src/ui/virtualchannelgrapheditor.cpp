@@ -296,6 +296,9 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         op->addItem(tr("平方"), QStringLiteral("square"));
         op->addItem(tr("开方"), QStringLiteral("sqrt"));
         op->addItem(tr("限幅"), QStringLiteral("clamp"));
+        op->addItem(tr("滑动平均"), QStringLiteral("movingAverage"));
+        op->addItem(tr("一阶低通"), QStringLiteral("lowPass"));
+        op->addItem(tr("一阶高通"), QStringLiteral("highPass"));
         op->setCurrentIndex(qMax(0, op->findData(m_steps[size_t(i)].op)));
 
         auto *value = new QComboBox(card);
@@ -336,14 +339,30 @@ void VirtualChannelGraphEditor::rebuildStepCards()
                                     || key == QLatin1String("floor") || key == QLatin1String("ceil")
                                     || key == QLatin1String("square") || key == QLatin1String("sqrt");
             value->setVisible(!noArgument);
-            value->lineEdit()->setPlaceholderText(
-                key == QLatin1String("clamp") ? tr("限幅下限") : tr("常数，或选择通道名"));
+            if (key == QLatin1String("movingAverage")) {
+                value->lineEdit()->setPlaceholderText(tr("窗口点数：2～1000"));
+                value->setToolTip(tr("对最近 N 个有效采样点求平均；开始时按已有点数计算。"));
+            } else if (key == QLatin1String("lowPass") || key == QLatin1String("highPass")) {
+                value->lineEdit()->setPlaceholderText(tr("平滑系数：0～1"));
+                value->setToolTip(tr("低通：越小越平滑；高通：越接近 1，保留的低频越多。"));
+            } else {
+                value->lineEdit()->setPlaceholderText(
+                    key == QLatin1String("clamp") ? tr("限幅下限") : tr("常数，或选择通道名"));
+                value->setToolTip(QString());
+            }
             value2->setVisible(key == QLatin1String("clamp"));
             value2->lineEdit()->setPlaceholderText(tr("限幅上限"));
         };
         updateFields();
-        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, updateFields] {
+        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, value, updateFields] {
             m_steps[size_t(i)].op = op->currentData().toString();
+            if (m_steps[size_t(i)].op == QLatin1String("movingAverage"))
+                m_steps[size_t(i)].value = QStringLiteral("5");
+            else if (m_steps[size_t(i)].op == QLatin1String("lowPass")
+                     || m_steps[size_t(i)].op == QLatin1String("highPass"))
+                m_steps[size_t(i)].value = QStringLiteral("0.2");
+            QSignalBlocker blocker(value);
+            value->setCurrentText(m_steps[size_t(i)].value);
             updateFields();
             if (!m_loading) changed();
         });
@@ -445,7 +464,9 @@ QString VirtualChannelGraphEditor::code() const
                              {QStringLiteral("false"), m_falseValue->currentText()}});
 
     QString body = QStringLiteral("function tick(ctx) {\n    let value = %1;\n").arg(sourceExpression());
-    for (const Step &step : m_steps) {
+    for (size_t i = 0; i < m_steps.size(); ++i) {
+        const Step &step = m_steps[i];
+        const QString state = QStringLiteral("ctx.state.f%1").arg(i);
         if (step.op == QLatin1String("clamp")) {
             body += QStringLiteral("    value = Math.min(%1, Math.max(%2, value));\n")
                         .arg(stepExpression(step.value2), stepExpression(step.value));
@@ -461,6 +482,27 @@ QString VirtualChannelGraphEditor::code() const
             body += QStringLiteral("    value = value * value;\n");
         } else if (step.op == QLatin1String("sqrt")) {
             body += QStringLiteral("    value = Math.sqrt(value);\n");
+        } else if (step.op == QLatin1String("movingAverage")) {
+            body += QStringLiteral("    { const n = Math.max(2, Math.min(1000, Math.round(Number(%1) || 5)));\n"
+                                   "      if (!%2 || !Array.isArray(%2.samples)) %2 = { samples: [], sum: 0 };\n"
+                                   "      if (Number.isFinite(value)) {\n"
+                                   "        %2.samples.push(value); %2.sum += value;\n"
+                                   "        while (%2.samples.length > n) %2.sum -= %2.samples.shift();\n"
+                                   "        value = %2.sum / %2.samples.length;\n"
+                                   "      }\n    }\n").arg(stepExpression(step.value), state);
+        } else if (step.op == QLatin1String("lowPass")) {
+            body += QStringLiteral("    { const a = Math.max(0, Math.min(1, Number(%1)));\n"
+                                   "      if (Number.isFinite(value) && Number.isFinite(a)) {\n"
+                                   "        %2 = Number.isFinite(%2) ? %2 + a * (value - %2) : value;\n"
+                                   "        value = %2;\n"
+                                   "      }\n    }\n").arg(stepExpression(step.value), state);
+        } else if (step.op == QLatin1String("highPass")) {
+            body += QStringLiteral("    { const a = Math.max(0, Math.min(1, Number(%1)));\n"
+                                   "      if (Number.isFinite(value) && Number.isFinite(a)) {\n"
+                                   "        if (!%2 || !Number.isFinite(%2.x)) %2 = { x: value, y: 0 };\n"
+                                   "        else %2 = { x: value, y: a * (%2.y + value - %2.x) };\n"
+                                   "        value = %2.y;\n"
+                                   "      }\n    }\n").arg(stepExpression(step.value), state);
         } else {
             body += QStringLiteral("    value = value %1 %2;\n")
                         .arg(step.op, stepExpression(step.value));

@@ -10,6 +10,7 @@
 #include <QToolButton>
 #include <QTimer>
 #include <QDialog>
+#include <QJSEngine>
 #include <QPlainTextEdit>
 #include "ui/channelpanel.h"
 
@@ -28,6 +29,7 @@ class TestVirtualGraphEditor : public QObject
 
 private slots:
     void codeRoundTrip();
+    void commonFilters();
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
     void scriptErrorIsVisible();
@@ -36,6 +38,53 @@ private slots:
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
 };
+
+void TestVirtualGraphEditor::commonFilters()
+{
+    ChannelStore store;
+    VirtualChannelGraphEditor editor(&store);
+    auto *add = [&editor] {
+        for (auto *button : editor.findChildren<QToolButton *>())
+            if (button->text().contains(QStringLiteral("添加处理步骤"))) return button;
+        return static_cast<QToolButton *>(nullptr);
+    }();
+    QVERIFY(add);
+    add->click();
+    for (const QString &op : {QStringLiteral("movingAverage"), QStringLiteral("lowPass"),
+                              QStringLiteral("highPass")}) {
+        auto *choice = [&editor, &op] {
+            for (auto *box : editor.findChildren<QComboBox *>())
+                if (box->findData(op) >= 0) return box;
+            return static_cast<QComboBox *>(nullptr);
+        }();
+        QVERIFY(choice);
+        choice->setCurrentIndex(choice->findData(op));
+        const QString code = editor.code();
+        VirtualChannelGraphEditor restored(&store);
+        QVERIFY(restored.applyCode(code));
+        QCOMPARE(restored.code(), code);
+
+        QJSEngine engine;
+        QVERIFY(!engine.evaluate(code).isError());
+        QVERIFY(!engine.evaluate(QStringLiteral("var ctx = { state: {}, value: function () { return input; } };"
+                                                "var input = 0;")).isError());
+        auto run = [&engine](int sample) {
+            engine.globalObject().setProperty(QStringLiteral("input"), sample);
+            return engine.evaluate(QStringLiteral("tick(ctx)")).toNumber();
+        };
+        if (op == QLatin1String("movingAverage")) {
+            QCOMPARE(run(10), 10.0);
+            QCOMPARE(run(20), 15.0);
+            QCOMPARE(run(30), 20.0);
+        } else if (op == QLatin1String("lowPass")) {
+            QCOMPARE(run(10), 10.0);
+            QCOMPARE(run(20), 12.0);
+        } else {
+            QCOMPARE(run(10), 0.0);
+            QCOMPARE(run(20), 2.0);
+        }
+    }
+}
 
 void TestVirtualGraphEditor::functionErrorIsVisible()
 {
