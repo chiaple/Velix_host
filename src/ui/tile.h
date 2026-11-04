@@ -115,7 +115,6 @@ private:
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
     QLabel *m_title;  // 浮在角上的名字标签
     QToolButton *m_close;
-    QToolButton *m_settings;
     QVBoxLayout *m_layout;
     QWidget *m_grip;
     QRect m_gridRect;

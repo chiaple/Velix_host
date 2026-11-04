@@ -50,7 +50,6 @@ Tile::Tile(const QString &title, QWidget *parent)
     , m_name(title)
     , m_title(new QLabel(title, this))
     , m_close(new QToolButton(this))
-    , m_settings(new QToolButton(this))
     , m_layout(new QVBoxLayout(this))
     , m_grip(new ResizeGrip(this))
 {
@@ -68,10 +67,6 @@ Tile::Tile(const QString &title, QWidget *parent)
     m_close->setObjectName(QStringLiteral("closeButton"));
     m_close->setText(QStringLiteral("✕"));
     m_close->setToolTip(tr("关闭"));
-    m_settings->setObjectName(QStringLiteral("tileSettings"));
-    m_settings->setText(QStringLiteral("⚙"));
-    m_settings->setToolTip(tr("设置此控件"));
-    connect(m_settings, &QToolButton::clicked, this, [this] { openSettings(); });
     // 只发信号，删不删由页面决定：控件不应该自己删自己
     connect(m_close, &QToolButton::clicked, this, [this] {
         if (!m_layoutLocked)
@@ -163,20 +158,16 @@ void Tile::placeOverlays()
     m_title->move(titlePosition(m_title->size()));
     m_close->adjustSize();
     m_close->move(width() - m_close->width() - 4, 4);
-    m_settings->adjustSize();
-    m_settings->move(m_close->x() - m_settings->width() - 4, 4);
     m_grip->move(width() - kGripSize - 2, height() - kGripSize - 2);
     // raise：叠在同一个父控件里的子控件，后 raise 的在最上面，跟画图时后画的盖住先画的一样
     m_title->raise();
     m_close->raise();
-    m_settings->raise();
     m_grip->raise();
 }
 
 void Tile::enableSettings()
 {
-    m_hasSettings = true;
-    m_settings->setVisible(m_hovered);
+    m_hasSettings = true;  // 设置只在右键菜单里(右上角不放 ⚙，免得挡住内容)
 }
 
 void Tile::setContent(QWidget *content)
@@ -239,7 +230,6 @@ void Tile::setChromeVisible(bool visible)
 {
     m_hovered = visible;
     m_close->setVisible(visible && !m_layoutLocked);
-    m_settings->setVisible(visible && m_hasSettings);
     m_grip->setVisible(visible && !m_layoutLocked);
     placeOverlays();
 }

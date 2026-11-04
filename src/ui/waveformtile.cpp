@@ -118,35 +118,6 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
         m_cursorAction->setChecked(window->cursorsShown());
     });
     m_cursorAction->setChecked(window->cursorsShown());
-    m_quickBar = new QWidget(this);
-    m_quickBar->setObjectName(QStringLiteral("waveformTools"));
-    auto *tools = new QHBoxLayout(m_quickBar);
-    tools->setContentsMargins(2, 2, 2, 2);
-    tools->setSpacing(2);
-    auto *channels = new QToolButton(m_quickBar);
-    channels->setText(tr("通道"));
-    channels->setToolTip(tr("选择此波形显示的通道"));
-    connect(channels, &QToolButton::clicked, this, &WaveformTile::titleDoubleClicked);
-    auto *cursors = new QToolButton(m_quickBar);
-    cursors->setText(tr("游标"));
-    cursors->setCheckable(true);
-    cursors->setChecked(m_cursorAction->isChecked());
-    cursors->setToolTip(m_cursorAction->toolTip());
-    connect(cursors, &QToolButton::toggled, m_cursorAction, &QAction::setChecked);
-    connect(m_cursorAction, &QAction::changed, cursors, [this, cursors] {
-        const QSignalBlocker blocker(cursors);
-        cursors->setChecked(m_cursorAction->isChecked());
-    });
-    connect(window, &TimeWindow::changed, cursors, [window, cursors] {
-        const QSignalBlocker blocker(cursors);
-        cursors->setChecked(window->cursorsShown());
-    });
-    auto *automatic = new QToolButton(m_quickBar);
-    automatic->setText(tr("自动缩放"));
-    automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围"));
-    connect(automatic, &QToolButton::clicked, m_view, &WaveformView::setAutoY);
-    for (auto *button : {channels, cursors, automatic}) tools->addWidget(button);
-    m_quickBar->hide();
 
     // 左上角的标签显示正在画的通道：选的通道变了、通道名字或数量变了，都重新取一次
     connect(m_view, &WaveformView::shownChannelsChanged, this, [this] { refreshTitle(); });
@@ -181,12 +152,6 @@ void WaveformTile::updateBindingButton()
     m_bindButton->adjustSize();
     m_bindButton->move((width() - m_bindButton->width()) / 2, (height() - m_bindButton->height()) / 2);
     m_bindButton->raise();
-    if (m_quickBar) {
-        m_quickBar->adjustSize();
-        // 顶部预留设置/关闭的位置，避开底部横轴刻度和上方读数表。
-        m_quickBar->move(qMax(8, width() - m_quickBar->width() - 84), 4);
-        m_quickBar->raise();
-    }
 }
 
 void WaveformTile::resizeEvent(QResizeEvent *event)
@@ -349,13 +314,18 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
-// 右键菜单上半截：「通道」子菜单、「频域」「纵轴平滑」「测量游标」三个开关。下面的「设置… / 改名… / 关闭」由基类 Tile 接上
+// 右键菜单上半截：「通道」子菜单、「频域」「纵轴平滑」「测量游标」三个开关、「纵轴自动缩放」。
+// 下面的「设置… / 改名… / 关闭」由基类 Tile 接上
 void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
     menu->addAction(m_smoothAction);
     menu->addAction(m_cursorAction);
+    // 拖过纵轴(手动范围)时才能点；双击波形也一样恢复
+    QAction *automatic = menu->addAction(tr("纵轴自动缩放"), m_view, &WaveformView::setAutoY);
+    automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围。双击波形也行"));
+    automatic->setEnabled(!m_view->isAutoY());
 }
 
 QPoint WaveformTile::titlePosition(const QSize &) const
@@ -404,8 +374,6 @@ void WaveformTile::titleSizeChanged(const QSize &size)
 // 鼠标移上来：说明要细看波形了，名字和帧率都藏起来(暂停、纵轴手动这些状态提示不藏)
 void WaveformTile::enterEvent(QEnterEvent *event)
 {
-    m_quickBar->show();
-    updateBindingButton();
     m_view->setInfoVisible(false);
     m_spectrum->setInfoVisible(false);
     Tile::enterEvent(event);
@@ -414,7 +382,6 @@ void WaveformTile::enterEvent(QEnterEvent *event)
 
 void WaveformTile::leaveEvent(QEvent *event)
 {
-    m_quickBar->hide();
     m_view->setInfoVisible(true);
     m_spectrum->setInfoVisible(true);
     setTitleSuppressed(false);
@@ -433,7 +400,6 @@ bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_view && event->type() == QEvent::MouseMove) {
         const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
         setTitleSuppressed(!titleHotZone().contains(pos));
-        m_quickBar->setVisible(!titleHotZone().contains(pos));
     }
     if (watched == m_channelMenu && event->type() == QEvent::MouseButtonRelease) {
         QAction *action = m_channelMenu->activeAction();  // 鼠标下面的那一项

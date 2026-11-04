@@ -53,7 +53,6 @@ private:
     void updateBindingButton();
     void resizeEvent(QResizeEvent *event) override;
     QPushButton *m_bindButton = nullptr;
-    QWidget *m_quickBar = nullptr;
 
     ChannelStore *m_store;
     FrameRateMeter *m_meter;

@@ -16,11 +16,6 @@ QWidget {
     color: @text;
 }
 
-QWidget#waveformTools {
-    background: @surfaceBg;
-    border-radius: 5px;
-}
-
 QToolButton#layoutHistory {
     background: @buttonBg;
     border: 1px solid @buttonBorder;
