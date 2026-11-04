@@ -66,7 +66,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
     setToolTip(tr("滚轮：缩放横轴(所有波形图一起)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
-                  "上下拖动：平移纵轴；暂停时左右拖动：往回翻看\n"
+                  "上下拖动：平移纵轴；左右拖动：往回翻看(会先暂停，点「继续」回到最新)\n"
                   "双击：纵轴恢复自适应\n"
                   "右键「测量游标」：A / B 两条竖线量两处的差，拖动竖线移动，← / → 一次挪一帧"));
     // 点一下波形图就拿到键盘焦点，← / → 才能挪测量游标。ClickFocus：只有点它才拿，按 Tab 切换时跳过它
@@ -391,8 +391,11 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         // 曲线跟着鼠标走：往下拖，看到的范围往上移
         const double shift = moved.y() / plot.height() * (m_dragStartYMax - m_dragStartYMin);
         setManualYRange(m_dragStartYMin + shift, m_dragStartYMax + shift);
-    } else if (m_window->isPaused()) {
-        // 往右拖看更早的数据。像素换算成帧数，不够一帧的也挪(TimeWindow 记着零头)，画面跟着鼠标走
+    } else {
+        // 往右拖看更早的数据。没暂停就先暂停(跟拖底部时间轴一样)：断开连接后数据停了、画面没暂停，也能直接拖。
+        // 像素换算成帧数，不够一帧的也挪(TimeWindow 记着零头)，画面跟着鼠标走
+        if (!m_window->isPaused())
+            m_window->setPaused(true);
         const double framesPerPixel = double(qMax<qsizetype>(1, m_window->currentRange().count - 1)) / plot.width();
         m_window->scrollByFrames((pos.x() - m_dragLastX) * framesPerPixel);
         m_dragLastX = pos.x();

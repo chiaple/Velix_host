@@ -927,7 +927,9 @@ protected:
                 m_yManual = true;
                 axisFitted = false;
                 update();
-            } else if (m_window && m_window->isPaused()) {
+            } else if (m_window) {
+                if (!m_window->isPaused())  // 没暂停先暂停，跟拖底部时间轴一样(断开连接后也能直接拖)
+                    m_window->setPaused(true);
                 const double plotWidth = std::abs(m_timeEnd.x() - m_timeStart.x()) > 1.0
                                              ? std::abs(m_timeEnd.x() - m_timeStart.x())
                                              : double(width());
