@@ -82,6 +82,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, qOverload<>(&QWidget::update));
     connect(m_window, &TimeWindow::changed, this, qOverload<>(&QWidget::update));
+    connect(m_window, &TimeWindow::transitionStep, this, qOverload<>(&QWidget::update));  // 继续时滑过去 / 淡入
 
     m_fpsClock.start();
 }
@@ -619,6 +620,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     // ---- 4. 画曲线：遇到 NaN 断开 ----
     painter.save();
     painter.setClipRect(plot);
+    painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
     for (const Trace &trace : traces) {
         QPainterPath path;
         bool penDown = false;

@@ -103,6 +103,7 @@ private slots:
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
     void timeWindowScrollsBySubFrames();
+    void timeWindowResumesSmoothly();
     void storeValueAtFrame();
     void timeWindowCursors();
     void simulatedSourceThroughDecoder();
@@ -1083,8 +1084,54 @@ void TestStreamDecoder::timeWindowScrollsBySubFrames()
     window.setScrollBack(5);  // 时间轴滑块按整帧跳：零头清掉
     QCOMPARE(window.currentRange().fraction, 0.0);
     window.scrollByFrames(0.5);
-    window.setPaused(false);  // 继续：回到最新，零头也清掉
+    window.setPaused(false);  // 继续：滑回最新，滑完零头也没了
+    QTRY_VERIFY(!window.isTransitioning());
     QCOMPARE(window.currentRange().fraction, 0.0);
+}
+
+// 继续时不一下跳过去：离最新 3 屏以内滑过去(先快后慢，0.3 秒)；离得更远直接到最新，曲线淡入；
+// 滑到一半又暂停，停在当时看到的位置
+void TestStreamDecoder::timeWindowResumesSmoothly()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 800; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    window.setSize(20);
+
+    window.setPaused(true);
+    window.scrollBy(30);  // 1.5 屏：滑
+    window.setPaused(false);
+    QVERIFY(!window.isPaused());
+    QVERIFY(window.isTransitioning());
+    QCOMPARE(window.transitionOpacity(), 1.0);
+    QVERIFY(window.currentRange().firstFrameNumber < 780);  // 刚开始还没到最新
+    QSignalSpy steps(&window, &TimeWindow::transitionStep);
+    QTRY_VERIFY(!window.isTransitioning());
+    QVERIFY(steps.size() >= 3);  // 中间一直在发重画
+    QCOMPARE(window.currentRange().firstFrameNumber, 780);
+    QCOMPARE(window.currentRange().fraction, 0.0);
+
+    window.setPaused(true);
+    window.scrollBy(500);  // 25 屏：太远，直接到最新、淡入
+    window.setPaused(false);
+    QCOMPARE(window.currentRange().firstFrameNumber, 780);
+    QVERIFY(window.transitionOpacity() < 1.0);
+    QTRY_VERIFY(!window.isTransitioning());
+    QCOMPARE(window.transitionOpacity(), 1.0);
+
+    // 滑到一半又暂停：停在现在看到的位置
+    window.setPaused(true);
+    window.scrollBy(40);
+    window.setPaused(false);
+    QTest::qWait(60);
+    const qint64 midway = window.currentRange().firstFrameNumber;
+    window.setPaused(true);
+    QVERIFY(!window.isTransitioning());
+    QVERIFY(qAbs(window.currentRange().firstFrameNumber - midway) <= 2);
+    QVERIFY(window.currentRange().firstFrameNumber < 780);
 }
 
 void TestStreamDecoder::timeWindowZoomAndScroll()
@@ -1117,8 +1164,8 @@ void TestStreamDecoder::timeWindowZoomAndScroll()
     window.scrollBy(-15);  // 翻过头之后往回翻，马上就动(没有把 1000 攒起来)
     QCOMPARE(window.currentRange().firstFrameNumber, 15);
 
-    window.setPaused(false);  // 继续：回到最新
-    QCOMPARE(window.currentRange().firstFrameNumber, 60);
+    window.setPaused(false);  // 继续：滑回最新
+    QTRY_COMPARE(window.currentRange().firstFrameNumber, 60);
     QCOMPARE(window.currentRange().scrolledBack, 0);
 
     // 时间轴滑块：直接跳到某个位置

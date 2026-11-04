@@ -1382,8 +1382,10 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
         m_view->update();
     });
     timer->start(16);
-    if (m_window)
+    if (m_window) {
         connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
+        connect(m_window, &TimeWindow::transitionStep, m_view, qOverload<>(&QWidget::update));
+    }
     connect(m_store, &ChannelStore::channelsChanged, m_view, qOverload<>(&QWidget::update));
     connect(m_store, &ChannelStore::channelsChanged, this, [this] { refreshTitle(); });
     refreshTitle();

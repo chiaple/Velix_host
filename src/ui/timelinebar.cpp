@@ -50,6 +50,7 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     connect(timer, &QTimer::timeout, this, &TimelineBar::refresh);
     timer->start(kRefreshIntervalMs);
     connect(m_window, &TimeWindow::changed, this, &TimelineBar::refresh);
+    connect(m_window, &TimeWindow::transitionStep, this, &TimelineBar::refresh);  // 滑块跟着滑回最新
 
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);

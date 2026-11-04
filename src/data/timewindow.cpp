@@ -8,6 +8,35 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
 {
+    m_transitionTimer.setInterval(16);  // 约 60 次 / 秒，跟屏幕刷新差不多
+    connect(&m_transitionTimer, &QTimer::timeout, this, &TimeWindow::onTransitionTick);
+}
+
+double TimeWindow::slideLag() const
+{
+    if (!m_sliding)
+        return 0.0;
+    const double t = qBound(0.0, double(m_transitionClock.elapsed()) / kSlideMs, 1.0);
+    const double eased = 1.0 - std::pow(1.0 - t, 3.0);  // 先快后慢
+    return m_slideFrom * (1.0 - eased);
+}
+
+double TimeWindow::transitionOpacity() const
+{
+    if (!m_fading)
+        return 1.0;
+    const double t = qBound(0.0, double(m_transitionClock.elapsed()) / kFadeMs, 1.0);
+    return 0.15 + 0.85 * t;
+}
+
+void TimeWindow::onTransitionTick()
+{
+    const qint64 elapsed = m_transitionClock.elapsed();
+    if ((m_sliding && elapsed >= kSlideMs) || (m_fading && elapsed >= kFadeMs)) {
+        m_sliding = m_fading = false;
+        m_transitionTimer.stop();
+    }
+    emit transitionStep();
 }
 
 void TimeWindow::setSize(qsizetype frames)
@@ -31,10 +60,40 @@ void TimeWindow::setFrameIntervalUs(double microseconds)
 
 void TimeWindow::setPaused(bool paused)
 {
-    m_paused = paused;
+    if (paused) {
+        // 滑到一半又暂停：停在现在看到的位置，不跳回最新
+        const double lag = slideLag();
+        m_sliding = m_fading = false;
+        m_transitionTimer.stop();
+        m_paused = true;
+        m_pausedTotal = m_store->totalFrames();
+        m_scrollBack = 0;
+        m_scrollFraction = 0.0;
+        scrollByFrames(lag);  // m_paused 已经是 true
+        emit changed();
+        return;
+    }
+    // 继续：先算出现在的画面离最新差多少帧，再决定滑过去还是淡入
+    double distance = 0.0;
+    if (m_paused) {
+        const Range range = currentRange();
+        distance = double(m_store->bufferedFrames() - (range.first + range.count)) + range.fraction;
+    }
+    m_paused = false;
     m_pausedTotal = m_store->totalFrames();
     m_scrollBack = 0;
     m_scrollFraction = 0.0;
+    m_sliding = m_fading = false;
+    if (distance > 0.0) {
+        if (distance <= double(m_size) * kMaxSlideScreens) {
+            m_sliding = true;
+            m_slideFrom = distance;
+        } else {
+            m_fading = true;
+        }
+        m_transitionClock.start();
+        m_transitionTimer.start();
+    }
     emit changed();
 }
 
@@ -102,10 +161,19 @@ TimeWindow::Range TimeWindow::currentRange() const
         if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
             range.fraction = m_scrollFraction;
         end -= range.scrolledBack;
+    } else if (m_sliding) {
+        // 继续后正在滑向最新：末尾比最新还差 lag 帧(整数部分挪窗口，零头交给 fraction)
+        const double lag = slideLag();
+        const qint64 maxBack = qMax<qint64>(0, end - m_size);
+        const qint64 whole = qint64(std::floor(lag));
+        end -= qMin(whole, maxBack);
+        range.fraction = whole < maxBack ? lag - std::floor(lag) : 0.0;
     }
 
     range.count = qMin(m_size, qsizetype(end));
     range.first = qsizetype(end) - range.count;
+    if (range.first == 0)
+        range.fraction = 0.0;  // 前面没有帧可补了
     range.firstFrameNumber = total - buffered + range.first;
     return range;
 }

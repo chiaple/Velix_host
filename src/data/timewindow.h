@@ -1,6 +1,8 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
+#include <QTimer>
 
 class ChannelStore;
 
@@ -31,9 +33,16 @@ public:
     qsizetype size() const { return m_size; }
     void setSize(qsizetype frames);
 
-    // 暂停：画面停在暂停那一刻，数据照样接收；继续时回到最新
+    // 暂停：画面停在暂停那一刻，数据照样接收；继续时回到最新。
+    // 继续时不一下跳过去：离最新 3 屏以内，0.3 秒里先快后慢滑过去(新数据照常进来，终点一直是最新)；
+    // 离得更远滑过去也只是一闪，就直接到最新，曲线在 0.25 秒里淡入(transitionOpacity)
     bool isPaused() const { return m_paused; }
     void setPaused(bool paused);
+    bool isTransitioning() const { return m_sliding || m_fading; }
+    double transitionOpacity() const;  // 曲线现在的不透明度(淡入时 < 1)
+    static constexpr int kSlideMs = 300;
+    static constexpr int kFadeMs = 250;
+    static constexpr int kMaxSlideScreens = 3;
 
     // 暂停时翻看历史：正数往更早的数据翻，负数往更新的数据翻。没暂停时不起作用
     void scrollBy(qint64 frames);
@@ -66,6 +75,8 @@ public:
 
 signals:
     void changed();
+    // 继续时滑过去 / 淡入的每一帧(约 60 次 / 秒)：只要重画，别的设置没变
+    void transitionStep();
 
 private:
     ChannelStore *m_store;
@@ -77,4 +88,12 @@ private:
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;
+
+    double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)
+    void onTransitionTick();
+    QTimer m_transitionTimer;
+    QElapsedTimer m_transitionClock;
+    bool m_sliding = false;
+    bool m_fading = false;
+    double m_slideFrom = 0.0;  // 开始滑时离最新多少帧
 };
