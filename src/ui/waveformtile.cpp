@@ -272,7 +272,7 @@ void WaveformTile::rebuildChannelMenu()
 
     m_channelMenu->addSeparator();
     const qreal dpr = devicePixelRatioF();
-    for (int i = 0; i < m_store->count(); ++i) {
+    auto addChannel = [this, dpr](int i) {
         const ChannelStore::Channel &channel = m_store->channel(i);
         const bool shown = m_view->isChannelShown(i);
         QAction *action = m_channelMenu->addAction(checkIcon(channel.color, shown, dpr), channel.name);
@@ -284,6 +284,19 @@ void WaveformTile::rebuildChannelMenu()
             m_view->setChannelShown(i, checked);
             action->setIcon(checkIcon(color, checked, dpr));  // 菜单不关，图标要跟着变
         });
+    };
+    // 跟侧边栏通道列表一样：先实际通道，再分隔开列 function(虚拟通道)
+    for (int k = 0; k < m_store->actualChannelCount(); ++k)
+        addChannel(m_store->actualChannelIndex(k));
+    bool sectionAdded = false;
+    for (int i = 0; i < m_store->count(); ++i) {
+        if (!m_store->channel(i).virtualChannel)
+            continue;
+        if (!sectionAdded) {
+            m_channelMenu->addSection(tr("function"));
+            sectionAdded = true;
+        }
+        addChannel(i);
     }
 }
 
