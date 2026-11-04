@@ -9,6 +9,7 @@
 #include <algorithm>
 
 #include "data/channelstore.h"
+#include "data/idleframesource.h"
 #include "data/scriptwatchdog.h"
 
 namespace {
@@ -99,6 +100,13 @@ VirtualChannelManager::VirtualChannelManager(ChannelStore *store, QObject *paren
         for (auto &entry : m_entries) {
             if (entry->storeIndex > index)
                 --entry->storeIndex;
+        }
+    });
+    // 别处(function 恢复布局)在中间插了一个通道：后面的编号往后挪
+    connect(store, &ChannelStore::virtualChannelInserted, this, [this](int index) {
+        for (auto &entry : m_entries) {
+            if (entry->storeIndex >= index)
+                ++entry->storeIndex;
         }
     });
 }
@@ -413,11 +421,8 @@ void VirtualChannelManager::processFramesAt(const QList<QList<float>> &frames, d
 {
     if (frames.isEmpty() || !std::isfinite(seconds) || seconds < 0)
         return;
-    if (m_entries.empty())
-        materialize();
-    if (m_entries.empty())
-        return;
 
+    // 先记下实际数据的时间：就算自己没有虚拟通道，空闲时钟(给 function 用)也要知道设备正在发数据
     const double span = m_lastActualTime >= 0 ? seconds - m_lastActualTime : 0.0;
     // 首批数据没有时间间隔可测，rate=0 表示未知，不能假装是 1000Hz。
     const double rate = span > 0 ? double(frames.size()) / span : 0.0;
@@ -425,6 +430,11 @@ void VirtualChannelManager::processFramesAt(const QList<QList<float>> &frames, d
     m_lastActualTime = seconds;
     m_lastIdleTime = seconds;
     m_idleRemainder = 0.0;
+
+    if (m_entries.empty())
+        materialize();
+    if (m_entries.empty())
+        return;
     const qint64 firstFrame = m_store->totalFrames() - frames.size();
 
     for (qsizetype fi = 0; fi < frames.size(); ++fi) {
@@ -444,6 +454,17 @@ void VirtualChannelManager::processFramesAt(const QList<QList<float>> &frames, d
     }
 }
 
+void VirtualChannelManager::addIdleSource(IdleFrameSource *source)
+{
+    if (source && std::find(m_idleSources.begin(), m_idleSources.end(), source) == m_idleSources.end())
+        m_idleSources.push_back(source);
+}
+
+void VirtualChannelManager::removeIdleSource(IdleFrameSource *source)
+{
+    m_idleSources.erase(std::remove(m_idleSources.begin(), m_idleSources.end(), source), m_idleSources.end());
+}
+
 void VirtualChannelManager::onIdle()
 {
     if (m_inputTimestamp >= 0)
@@ -457,15 +478,18 @@ void VirtualChannelManager::advanceIdleTo(double seconds)
         return;
     const double previous = m_lastIdleTime;
     m_lastIdleTime = seconds;
-    if (m_entries.empty())
+    // 所有通道共享帧号，因此虚拟信号使用各请求采样率中的最大值作为共同时间网格。
+    int rate = 0;
+    for (const auto &entry : m_entries)
+        rate = qMax(rate, entry->sampleRate);
+    for (IdleFrameSource *source : m_idleSources)
+        rate = qMax(rate, source->idleSampleRate());
+    if (rate <= 0)
         return;
+    rate = qBound(kMinVirtualRate, rate, kMaxVirtualRate);
     // 实际数据还在来：虚拟通道已经在 processFrames 里跟每一帧算过了，不再补虚拟帧
     if (m_lastActualTime >= 0 && seconds - m_lastActualTime < kActualIdleSeconds)
         return;
-    // 所有通道共享帧号，因此虚拟信号使用各请求采样率中的最大值作为共同时间网格。
-    int rate = kMinVirtualRate;
-    for (const auto &entry : m_entries)
-        rate = qMax(rate, entry->sampleRate);
     const double from = m_lastActualTime >= 0
                             ? qMax(previous, m_lastActualTime + kActualIdleSeconds) : previous;
     const double pending = qMax(0.0, seconds - from) * rate + m_idleRemainder;
@@ -481,6 +505,8 @@ void VirtualChannelManager::advanceIdleTo(double seconds)
             const double value = evaluateValue(*entry, frame, m_time, empty, rate);
             values.insert(entry->storeIndex, float(value));
         }
+        for (IdleFrameSource *source : m_idleSources)
+            source->generateIdleFrame(frame, m_time, rate, values);
         m_store->appendVirtualFrame(values);
     }
 }

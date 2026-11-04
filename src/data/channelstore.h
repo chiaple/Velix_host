@@ -90,6 +90,8 @@ signals:
     // 删掉了第 index 个(虚拟)通道，它后面的通道编号都往前挪了一位。
     // 记着通道编号的(虚拟通道、function 的输出)都要按这个调整，不然会写到别的通道上
     void virtualChannelRemoved(int index);
+    // 在第 index 个位置插入了一个虚拟通道(恢复布局时按原来的位置放回)，原来 index 及后面的编号都往后挪了一位
+    void virtualChannelInserted(int index);
 
 private:
     void ensureChannels(int count);

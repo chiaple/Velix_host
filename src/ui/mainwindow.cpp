@@ -139,6 +139,8 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
+    // function 跟虚拟通道共用空闲时钟：没有设备数据时也按 tick.sampleRate 生成
+    m_functions->attachIdleClock(m_virtualChannels);
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
@@ -997,9 +999,8 @@ void MainWindow::connectDataFlow()
                 const QJsonArray functionDefinitions = m_functions->functions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_virtualChannels->clear();
-                m_virtualChannels->setDefinitions(definitions);
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
-                m_functions->setDefinitions(functionDefinitions);
+                m_functions->restoreTogether(definitions, functionDefinitions);
             }
             // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义并恢复通道槽位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -1011,10 +1012,11 @@ void MainWindow::connectDataFlow()
                 QJsonArray recordingFunctions = metadata.value(QStringLiteral("functions")).toArray();
                 for (const QJsonValue &value : FunctionDefinition::takeLegacyFunctions(recordingFunctions))
                     recordingVirtuals.append(value);
-                if (metadata.contains(QStringLiteral("virtualChannels")) || !recordingVirtuals.isEmpty())
-                    m_virtualChannels->setDefinitions(recordingVirtuals);
-                if (metadata.contains(QStringLiteral("functions")))
-                    m_functions->setDefinitions(recordingFunctions);
+                const bool hasVirtuals = metadata.contains(QStringLiteral("virtualChannels")) || !recordingVirtuals.isEmpty();
+                const bool hasFunctions = metadata.contains(QStringLiteral("functions"));
+                if (hasVirtuals || hasFunctions)
+                    m_functions->restoreTogether(hasVirtuals ? recordingVirtuals : m_virtualChannels->definitions(),
+                                                 hasFunctions ? recordingFunctions : m_functions->functions());
             }
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来

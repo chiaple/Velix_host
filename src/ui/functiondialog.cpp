@@ -196,8 +196,8 @@ FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtu
 
 bool FunctionDialog::graphAvailable() const
 {
-    // 图形编辑只生成单个返回值，而且只给虚拟通道引擎用(采样率生成在那边)
-    return !m_multi && m_target != Target::Function && m_virtualChannels;
+    // 图形编辑只生成单个返回值：一路输出时能用(虚拟通道和一路输出的 function 都行)
+    return !m_multi && (m_target == Target::Function ? m_functions != nullptr : m_virtualChannels != nullptr);
 }
 
 void FunctionDialog::setMultiOutput(bool multi)

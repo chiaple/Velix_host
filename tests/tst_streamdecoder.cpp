@@ -86,6 +86,8 @@ private slots:
     void functionInfiniteLoopIsInterrupted();
     void functionSetDefinitionsReplaces();
     void functionReadsDeviceValuesAfterOutputs();
+    void functionGeneratesWithoutDevice();
+    void functionRestoreKeepsSlots();
     void legacyFunctionsBackToVirtualChannels();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
@@ -1494,6 +1496,79 @@ void TestStreamDecoder::functionReadsDeviceValuesAfterOutputs()
     store.appendFrames(frames);
     functions.processFramesAt(frames, 1.0);
     QCOMPARE(lastOf(store, "D"), 6.0f);
+}
+
+// 没有设备数据：function 跟虚拟通道共用空闲时钟，按两边最高的采样率往同一帧里填值
+void TestStreamDecoder::functionGeneratesWithoutDevice()
+{
+    ChannelStore store(1000);
+    VirtualChannelManager virtuals(&store);
+    FunctionManager functions(&store);
+    functions.attachIdleClock(&virtuals);
+    QString error;
+    FunctionDefinition def = oneOutput("F", "return {v: ctx.time};");
+    def.code += QStringLiteral("\ntick.sampleRate = 100;");
+    QVERIFY2(functions.addFunction(def, &error), qPrintable(error));
+    QVERIFY(virtuals.addVirtualChannel("V", "", Qt::red, "function tick(ctx) { return 7; }\ntick.sampleRate = 10;"));
+    QCOMPARE(functions.idleSampleRate(), 100);
+
+    virtuals.advanceIdleTo(1.0);  // 先对齐起点(加通道时空闲时钟会重新从当前时间算)
+    const qint64 start = store.totalFrames();
+    virtuals.advanceIdleTo(1.5);
+    QCOMPARE(store.totalFrames() - start, qint64(50));  // 按 100 Hz，不是虚拟通道的 10 Hz
+    QVERIFY(std::abs(lastOf(store, "F") - 1.5f) <= 0.0101f);  // ctx.time 就是这一帧的时间(落在 10 ms 的网格上)
+    QCOMPARE(lastOf(store, "V"), 7.0f);
+
+    // 设备在发数据：空闲时钟不再插帧(只有 function、没有虚拟通道时也一样)
+    QVERIFY(virtuals.removeVirtualChannel(1));
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
+    const QList<QList<float>> frames{{1.0f}};
+    store.appendFrames(frames);
+    virtuals.processFramesAt(frames, 1.6);
+    functions.processFramesAt(frames, 1.6);
+    const qint64 afterActual = store.totalFrames();
+    virtuals.advanceIdleTo(1.7);
+    QCOMPARE(store.totalFrames(), afterActual);
+}
+
+// 保存再恢复(没连设备)：function 和虚拟通道交错的位置跟原来一样，function 往自己的通道里写
+void TestStreamDecoder::functionRestoreKeepsSlots()
+{
+    QJsonArray virtualDefs, functionDefs;
+    {
+        ChannelStore store(100);
+        VirtualChannelManager virtuals(&store);
+        FunctionManager functions(&store);
+        functions.attachIdleClock(&virtuals);
+        store.applyMeta({{QStringLiteral("a"), QString()}, {QStringLiteral("b"), QString()}});
+        QString error;
+        QVERIFY(virtuals.addVirtualChannel("V1", "", Qt::red, "function tick(ctx) { return 1; }"));
+        QVERIFY(functions.addFunction(oneOutput("F", "return {v: 5};"), &error));
+        QVERIFY(virtuals.addVirtualChannel("V2", "", Qt::red, "function tick(ctx) { return 2; }"));
+        QCOMPARE(store.channel(3).name, QStringLiteral("F"));
+        virtualDefs = virtuals.definitions();
+        functionDefs = functions.functions();
+    }
+    ChannelStore store(100);
+    VirtualChannelManager virtuals(&store);
+    FunctionManager functions(&store);
+    functions.attachIdleClock(&virtuals);
+    functions.restoreTogether(virtualDefs, functionDefs);
+    QCOMPARE(store.count(), 5);
+    QCOMPARE(store.channel(2).name, QStringLiteral("V1"));
+    QCOMPARE(store.channel(3).name, QStringLiteral("F"));
+    QCOMPARE(store.channel(4).name, QStringLiteral("V2"));
+    QCOMPARE(functions.functionForOutputChannel(3), 0);  // 虚拟通道插在前面后，编号跟着挪了
+
+    virtuals.advanceIdleTo(1.0);
+    virtuals.advanceIdleTo(1.01);
+    QCOMPARE(store.channel(3).samples.last(), 5.0f);
+    QCOMPARE(store.channel(2).samples.last(), 1.0f);
+
+    // 再恢复一次：不会多出重复通道
+    functions.restoreTogether(virtuals.definitions(), functions.functions());
+    QCOMPARE(store.count(), 5);
+    QCOMPARE(store.channel(3).name, QStringLiteral("F"));
 }
 
 // 以前自动迁移成 function 的虚拟通道(legacy-…)还原回虚拟通道；真正的 function 留着

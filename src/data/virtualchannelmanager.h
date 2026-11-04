@@ -17,6 +17,7 @@ class ChannelStore;
 class QJSEngine;
 class VirtualContext;
 class ScriptWatchdog;
+class IdleFrameSource;
 
 // 虚拟通道的一帧实际输入值。JS 里用 ctx.value("通道名") 取
 class VirtualContext : public QObject
@@ -86,6 +87,10 @@ public:
     void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
     double currentTime() const;
 
+    // 空闲时钟也替别人(function)出数：没有设备数据时按大家要的最高采样率追加空闲帧，各方填自己的通道
+    void addIdleSource(IdleFrameSource *source);
+    void removeIdleSource(IdleFrameSource *source);
+
 public slots:
     void processFrames(const QList<QList<float>> &frames);
 
@@ -132,6 +137,7 @@ private:
     std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<Definition> m_definitions;
     std::vector<std::unique_ptr<Entry>> m_entries;
+    std::vector<IdleFrameSource *> m_idleSources;
     QTimer m_idleTimer;
     QElapsedTimer m_clock;
     double m_lastActualTime = -1.0;

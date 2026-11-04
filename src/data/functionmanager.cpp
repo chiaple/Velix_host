@@ -3,6 +3,7 @@
 #include <QJSEngine>
 #include <QJSValue>
 #include <QHash>
+#include <QJsonObject>
 
 #include <cmath>
 #include <limits>
@@ -20,7 +21,15 @@ struct FunctionManager::Runtime
     QJSValue contextObject;
     QJSValue function;  // 包了一层 try/catch 的 tick，见 compile
     QString error;      // 非空：出过错，暂停执行，避免每帧都报一遍
+    int sampleRate = 1000;  // 没有设备数据时的生成采样率：tick.sampleRate，没写就用定义里的
 };
+
+namespace {
+constexpr int kMinIdleRate = 1;
+constexpr int kMaxIdleRate = 10000;
+const QString kStoreIndex = QStringLiteral("storeIndex");
+const QString kActualChannelCount = QStringLiteral("actualChannelCount");
+}
 
 FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
@@ -40,9 +49,31 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
             }
         }
     });
+    // 别处在中间插了一个通道(虚拟通道恢复到原来的位置)：后面的编号往后挪
+    connect(store, &ChannelStore::virtualChannelInserted, this, [this](int index) {
+        for (const auto &runtime : m_functions) {
+            for (int &output : runtime->outputIndices) {
+                if (output >= index)
+                    ++output;
+            }
+        }
+    });
 }
 
-FunctionManager::~FunctionManager() = default;
+FunctionManager::~FunctionManager()
+{
+    if (m_idleClock)
+        m_idleClock->removeIdleSource(this);
+}
+
+void FunctionManager::attachIdleClock(VirtualChannelManager *clock)
+{
+    if (m_idleClock)
+        m_idleClock->removeIdleSource(this);
+    m_idleClock = clock;
+    if (clock)
+        clock->addIdleSource(this);
+}
 
 // 编译脚本：建一个独立的 JS 引擎，执行代码，找到 tick，再包一层 try/catch。
 // 全程在看门狗下面：代码最外层就写了死循环也能打断
@@ -75,6 +106,9 @@ bool FunctionManager::compile(const FunctionDefinition &definition, Runtime &run
             message = tr("代码里必须定义 function tick(ctx)");
             return;
         }
+        const QJSValue rate = tick.property(QStringLiteral("sampleRate"));
+        runtime.sampleRate = rate.isNumber() ? qBound(kMinIdleRate, rate.toInt(), kMaxIdleRate)
+                                             : qBound(kMinIdleRate, definition.sampleRate, kMaxIdleRate);
         // 包一层：区分正常返回和抛异常(throw 字符串、数字时 call 拿到的不是 Error，分不出来)；
         // 返回值在 JS 里就换成数字，getter 之类的用户代码也在看门狗保护范围内跑完。
         //   返回一个数        → {ok, single: 数}       只有一个输出时用
@@ -111,12 +145,26 @@ bool FunctionManager::addFunction(const FunctionDefinition &definition, QString 
     auto runtime = std::make_unique<Runtime>();
     if (!compile(definition, *runtime, error))
         return false;  // 脚本有错：不建通道，什么都不留下
-    for (const FunctionOutput &output : definition.outputs) {
-        runtime->outputIndices.append(
-            m_store->addVirtualChannel(output.name.isEmpty() ? output.key : output.name, output.unit, output.color));
-    }
+    addOutputs(*runtime, {});
     m_functions.push_back(std::move(runtime));
     return true;
+}
+
+void FunctionManager::addOutputs(Runtime &runtime, const QHash<QString, int> &outputSlots)
+{
+    for (const FunctionOutput &output : runtime.definition.outputs) {
+        const int before = m_store->count();
+        const int index = m_store->addVirtualChannel(output.name.isEmpty() ? output.key : output.name,
+                                                     output.unit, output.color, outputSlots.value(output.key, -1));
+        // runtime 还没放进 m_functions，收不到 virtualChannelInserted：自己前面的输出自己挪
+        if (index < before) {
+            for (int &previous : runtime.outputIndices) {
+                if (previous >= index)
+                    ++previous;
+            }
+        }
+        runtime.outputIndices.append(index);
+    }
 }
 
 bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition &definition, QString *error)
@@ -213,8 +261,30 @@ void FunctionManager::clear()
 QJsonArray FunctionManager::functions() const
 {
     QJsonArray array;
-    for (const auto &runtime : m_functions)
-        array.append(runtime->definition.toJson());
+    for (const auto &runtime : m_functions) {
+        FunctionDefinition definition = runtime->definition;
+        // 用户在通道列表里改了名字 / 单位 / 颜色时，以数据中心里的为准(跟虚拟通道一样)
+        for (int oi = 0; oi < definition.outputs.size() && oi < runtime->outputIndices.size(); ++oi) {
+            const int index = runtime->outputIndices.at(oi);
+            if (index < 0 || index >= m_store->count())
+                continue;
+            const ChannelStore::Channel &channel = m_store->channel(index);
+            definition.outputs[oi].name = channel.name;
+            definition.outputs[oi].unit = channel.unit;
+            definition.outputs[oi].color = channel.color;
+        }
+        QJsonObject object = definition.toJson();
+        // 记下每个输出在数据中心的位置，恢复时放回原位
+        QJsonArray outputs = object.value(QStringLiteral("outputs")).toArray();
+        for (int oi = 0; oi < outputs.size() && oi < runtime->outputIndices.size(); ++oi) {
+            QJsonObject output = outputs.at(oi).toObject();
+            output.insert(kStoreIndex, runtime->outputIndices.at(oi));
+            outputs.replace(oi, output);
+        }
+        object.insert(QStringLiteral("outputs"), outputs);
+        object.insert(kActualChannelCount, m_store->actualChannelCount());
+        array.append(object);
+    }
     return array;
 }
 
@@ -224,17 +294,112 @@ void FunctionManager::setDefinitions(const QJsonArray &functions)
     while (!m_functions.empty())
         removeFunction(int(m_functions.size()) - 1);
     m_lastActualTime = -1.0;
+
+    // 设备还没连上时先补齐保存时的实际通道数，输出才能放回原来的位置
+    int actualCount = 0;
+    for (const QJsonValue &value : functions)
+        actualCount = qMax(actualCount, value.toObject().value(kActualChannelCount).toInt());
+    m_store->ensureActualChannels(qMin(actualCount, int(ChannelStore::kMaxChannels)));
+
     for (const QJsonValue &value : functions) {
+        const QJsonObject object = value.toObject();
         FunctionDefinition definition;
         QString error;
-        if (FunctionDefinition::fromJson(value.toObject(), &definition, &error))
-            addFunction(definition, &error);
+        if (!FunctionDefinition::fromJson(object, &definition, &error))
+            continue;
+        QHash<QString, int> outputSlots;
+        for (const QJsonValue &output : object.value(QStringLiteral("outputs")).toArray()) {
+            const QJsonObject outputObject = output.toObject();
+            outputSlots.insert(outputObject.value(QStringLiteral("key")).toString().trimmed(),
+                         outputObject.value(kStoreIndex).toInt(-1));
+        }
+        auto runtime = std::make_unique<Runtime>();
+        if (!compile(definition, *runtime, &error)) {
+            // 坏脚本也放回通道和代码(跟虚拟通道一样)：用户能直接点开改，后面的通道不错位
+            runtime->definition = definition;
+            runtime->error = error.isEmpty() ? tr("脚本编译失败") : error;
+        }
+        addOutputs(*runtime, outputSlots);
+        m_functions.push_back(std::move(runtime));
+        if (!m_functions.back()->error.isEmpty())
+            emit functionStateChanged(int(m_functions.size()) - 1, m_functions.back()->error);
     }
+}
+
+void FunctionManager::restoreTogether(const QJsonArray &virtualChannels, const QJsonArray &functions)
+{
+    if (!m_idleClock) {
+        setDefinitions(functions);
+        return;
+    }
+    // 先两边都清空，function 先放(只补到保存时的实际通道数)，虚拟通道后放：
+    // 两边都按保存的位置插入，后放的插进去时先放的会自动往后挪，最后顺序跟保存时一样
+    m_idleClock->setDefinitions({});
+    setDefinitions(functions);
+    m_idleClock->setDefinitions(virtualChannels);
 }
 
 void FunctionManager::processFrames(const QList<QList<float>> &frames)
 {
-    processFramesAt(frames, double(m_clock.nsecsElapsed()) / 1e9);
+    // 跟虚拟通道用同一个时间(回放时是录制时间)，空闲帧和实际帧之间 ctx.time 是连续的
+    processFramesAt(frames, m_idleClock ? m_idleClock->currentTime() : double(m_clock.nsecsElapsed()) / 1e9);
+}
+
+int FunctionManager::idleSampleRate() const
+{
+    int rate = 0;
+    for (const auto &runtime : m_functions) {
+        if (runtime->definition.enabled && runtime->error.isEmpty())
+            rate = qMax(rate, runtime->sampleRate);
+    }
+    return rate;
+}
+
+void FunctionManager::generateIdleFrame(qint64 frame, double time, double rate, QHash<int, float> &values)
+{
+    const QHash<QString, float> empty;  // 没有设备数据：ctx.value 取到的都是 NaN
+    for (int fn = 0; fn < int(m_functions.size()); ++fn)
+        run(fn, frame, time, rate, empty, [&values](int index, float value) { values.insert(index, value); });
+}
+
+void FunctionManager::run(int functionIndex, qint64 frame, double time, double rate,
+                          const QHash<QString, float> &values, const std::function<void(int, float)> &write)
+{
+    Runtime &runtime = *m_functions[size_t(functionIndex)];
+    if (!runtime.definition.enabled || !runtime.error.isEmpty())
+        return;
+    runtime.context->setFrame(frame);
+    runtime.context->setTime(time);
+    runtime.context->setRate(rate);
+    runtime.context->setValues(values);
+    QJSValue result;
+    const bool ok = m_watchdog->execute(runtime.engine.get(), [&] {
+        result = runtime.function.call({runtime.contextObject});
+        if (result.isError())
+            runtime.error = scriptErrorText(result);
+        else if (!result.property(QStringLiteral("ok")).toBool()) {
+            const QString message = result.property(QStringLiteral("message")).toString();
+            const int line = result.property(QStringLiteral("line")).toInt();
+            runtime.error = line > 0 ? tr("第 %1 行：%2").arg(line).arg(message) : message;
+            if (runtime.error.isEmpty())
+                runtime.error = tr("脚本抛出空异常");
+        }
+    }, runtime.error);
+    runtime.context->clearValues();
+    if (!ok || !runtime.error.isEmpty()) {
+        emit functionStateChanged(functionIndex, runtime.error);  // 暂停，等用户改好代码(updateFunction 会恢复)
+        return;
+    }
+    // 返回一个数：写进第一个输出；返回对象：按每个输出的 key 取
+    const QJSValue single = result.property(QStringLiteral("single"));
+    const QJSValue outputs = result.property(QStringLiteral("values"));
+    for (int oi = 0; oi < runtime.definition.outputs.size() && oi < runtime.outputIndices.size(); ++oi) {
+        const QJSValue value = oi == 0 && single.isNumber()
+                                   ? single
+                                   : outputs.property(runtime.definition.outputs.at(oi).key);
+        if (value.isNumber() && runtime.outputIndices.at(oi) >= 0)
+            write(runtime.outputIndices.at(oi), float(value.toNumber()));
+    }
 }
 
 const FunctionManager::Runtime *FunctionManager::runtime(int functionIndex) const
@@ -268,41 +433,8 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         const qint64 frame = firstFrame + fi;
         const double time = rate > 0 ? start + double(fi + 1) / rate : seconds;
         for (int fn = 0; fn < int(m_functions.size()); ++fn) {
-            Runtime &runtime = *m_functions[size_t(fn)];
-            if (!runtime.definition.enabled || !runtime.error.isEmpty())
-                continue;
-            runtime.context->setFrame(frame);
-            runtime.context->setTime(time);
-            runtime.context->setRate(rate);
-            runtime.context->setValues(values);
-            QJSValue result;
-            const bool ok = m_watchdog->execute(runtime.engine.get(), [&] {
-                result = runtime.function.call({runtime.contextObject});
-                if (result.isError())
-                    runtime.error = scriptErrorText(result);
-                else if (!result.property(QStringLiteral("ok")).toBool()) {
-                    const QString message = result.property(QStringLiteral("message")).toString();
-                    const int line = result.property(QStringLiteral("line")).toInt();
-                    runtime.error = line > 0 ? tr("第 %1 行：%2").arg(line).arg(message) : message;
-                    if (runtime.error.isEmpty())
-                        runtime.error = tr("脚本抛出空异常");
-                }
-            }, runtime.error);
-            runtime.context->clearValues();
-            if (!ok || !runtime.error.isEmpty()) {
-                emit functionStateChanged(fn, runtime.error);  // 暂停，等用户改好代码(updateFunction 会恢复)
-                continue;
-            }
-            // 返回一个数：写进第一个输出；返回对象：按每个输出的 key 取
-            const QJSValue single = result.property(QStringLiteral("single"));
-            const QJSValue outputs = result.property(QStringLiteral("values"));
-            for (int oi = 0; oi < runtime.definition.outputs.size() && oi < runtime.outputIndices.size(); ++oi) {
-                const QJSValue value = oi == 0 && single.isNumber()
-                                           ? single
-                                           : outputs.property(runtime.definition.outputs.at(oi).key);
-                if (value.isNumber())
-                    m_store->setSampleAtFrame(runtime.outputIndices.at(oi), frame, float(value.toNumber()));
-            }
+            run(fn, frame, time, rate, values,
+                [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
         }
     }
 }

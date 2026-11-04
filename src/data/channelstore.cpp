@@ -86,11 +86,14 @@ int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, co
     const qsizetype backlog = bufferedFrames();
     for (qsizetype i = 0; i < backlog; ++i)
         channel.samples.push(kNaN);
+    const bool inserted = index < count();
     m_channels.insert(m_channels.begin() + index, std::move(channel));
     for (int &actual : m_actualIndices) {
         if (actual >= index)
             ++actual;
     }
+    if (inserted)
+        emit virtualChannelInserted(index);
     emit channelsChanged();
     return index;
 }

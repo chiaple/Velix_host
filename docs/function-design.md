@@ -39,9 +39,15 @@ function tick(ctx) {
 
 ## 兼容
 
+- 界面上只有「function」一个入口(2026-11)：一路输出存成虚拟通道，多路输出走 `FunctionManager`。
 - 旧虚拟通道**暂不迁移**，继续由 `VirtualChannelManager` 运行(2026-11 试过自动迁移，撤回了)。
-  function 还缺这几样，补齐之前迁移会让旧虚拟通道变差：没有设备数据时按 `tick.sampleRate` 自己生成信号、
-  恢复布局时保留虚拟通道的槽位(控件绑定靠它)。`FunctionDefinition::migrateLegacyVirtualChannels` 留着，补齐后再用；
+  function 已经补齐了两样(2026-11)：
+  - 没有设备数据时按 `tick.sampleRate` 生成：`VirtualChannelManager` 管唯一的空闲时钟，
+    `FunctionManager` 实现 `IdleFrameSource`，用 `attachIdleClock` 挂上去，往同一个空闲帧里填自己的输出；ctx.time 也用同一个时间
+  - 保存时每个输出记 `storeIndex`、function 记 `actualChannelCount`，恢复时放回原位。两边一起恢复走
+    `FunctionManager::restoreTogether`(先清两边，function 先放，虚拟通道后放)；中间插入通道时
+    `ChannelStore::virtualChannelInserted` 让两边记着的编号往后挪
+  下一步迁移：`FunctionDefinition::migrateLegacyVirtualChannels` 留着，迁移后删掉 `VirtualChannelManager`，空闲时钟搬进 `FunctionManager`；
   那段时间已经迁移过去的(id 是 `legacy-…`、只有一个输出 `value`)，读布局 / 回放时用 `takeLegacyFunctions` 还原回虚拟通道；
 - 脚本返回数字时仍按单输出处理；
 - 录制文件、布局里的旧 `virtualChannels` 能读；
@@ -74,7 +80,7 @@ function tick(ctx) {
 
 1. FunctionDefinition / FunctionManager 数据层和 JSON 迁移；
 2. 引擎执行一次、多输出写入 ChannelStore；
-3. 旧虚拟通道迁移和回归测试(暂缓：先补齐无数据时生成信号、槽位保留)；
+3. 旧虚拟通道迁移和回归测试(无数据时生成信号、槽位保留已补齐，下一步做)；
 4. UI 输出表和侧边栏入口；
 5. 录制 / 回放 / 布局持久化；
 6. 图形编辑器多输出映射；
