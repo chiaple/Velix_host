@@ -1,6 +1,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QTest>
+#include <QWheelEvent>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QSettings>
@@ -48,6 +49,7 @@ private slots:
     void bindingsFollowRemovedChannels();
     void runModeFollowsGraphSource();
     void shortcutsSaveAndConflict();
+    void zoomAroundMouseWhenPaused();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -386,6 +388,54 @@ void TestVirtualGraphEditor::shortcutsSaveAndConflict()
     QCOMPARE(keys.value("pause"), QKeySequence("F9"));
     QCOMPARE(keys.value("connect"), QKeySequence("Ctrl+Shift+K"));
     QSettings().clear();
+}
+
+// 滚轮缩放横轴：暂停时以鼠标那一帧为中心(两边都往鼠标处收)；实时滚动时右边(最新)不动
+void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
+{
+    ChannelStore store(5000);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 2000; ++i)
+        frames.append(QList<float>{float(i % 50)});
+    store.appendFrames(frames);
+    TimeWindow window(&store);
+    window.setSize(400);
+    WaveformView view(&store, &window);
+    view.resize(600, 240);
+    auto wheel = [&view](double x, int delta) {
+        const QPointF pos(x, view.height() / 2.0);
+        QWheelEvent event(pos, view.mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &event);
+    };
+    auto edges = [&window] {
+        const TimeWindow::Range r = window.currentRange();
+        const double left = double(r.first) - r.fraction;
+        return std::pair<double, double>(left, left + double(r.count - 1));
+    };
+
+    // 实时：右边是最新，放大后右边不动
+    auto [liveLeft, liveRight] = edges();
+    wheel(300, 120);
+    QVERIFY(window.size() < 400);
+    QCOMPARE(edges().second, liveRight);
+    Q_UNUSED(liveLeft);
+
+    // 暂停：鼠标放在中间放大，左右两边都往中间收，中间那一帧不动
+    window.setSize(400);
+    window.setPaused(true);
+    window.scrollBy(600);
+    const auto [l1, r1] = edges();
+    wheel(view.width() / 2.0, 120);
+    const auto [l2, r2] = edges();
+    QVERIFY(l2 > l1);   // 左边往右收
+    QVERIFY(r2 < r1);   // 右边往左收(以前右边不动)
+    const double ratio = (l2 - l1) / ((r1 - l1) - (r2 - l2));  // 由「鼠标那一帧不动」反推鼠标在第几成
+    QVERIFY2(ratio > 0.3 && ratio < 0.7, qPrintable(QString::number(ratio)));
+    // 缩小回去：鼠标那一帧还在原处
+    wheel(view.width() / 2.0, -120);
+    const auto [l3, r3] = edges();
+    QVERIFY(std::abs((l3 + ratio * (r3 - l3)) - (l1 + ratio * (r1 - l1))) < 1.5);
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

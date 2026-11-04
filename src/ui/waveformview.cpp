@@ -64,7 +64,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_window(window)
 {
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
-    setToolTip(tr("滚轮：缩放横轴(所有波形图一起)\n"
+    setToolTip(tr("滚轮：缩放横轴(所有波形图一起；暂停时以鼠标为中心)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
                   "上下拖动：平移纵轴；左右拖动：往回翻看(会先暂停，点「继续」回到最新)\n"
                   "双击：纵轴恢复自适应\n"
@@ -319,9 +319,36 @@ void WaveformView::wheelEvent(QWheelEvent *event)
     if (onYAxis || modifier)
         zoomY(factor, pos.y());
     else
-        m_window->setSize(qsizetype(std::llround(double(m_window->size()) * factor)));
+        zoomX(factor, pos.x());
 
     event->accept();  // 吃掉滚轮事件，不然外面的页面也会跟着滚
+}
+
+void WaveformView::zoomX(double factor, double x)
+{
+    const qsizetype newSize = qsizetype(std::llround(double(m_window->size()) * factor));
+    if (!m_window->isPaused()) {
+        // 实时滚动：右边是「现在」，以最右边为中心缩放，最新的数据一直看得到
+        m_window->setSize(newSize);
+        return;
+    }
+    // 暂停时以鼠标为中心：缩放前后，鼠标下面那一帧停在原来的位置。
+    // 位置都按缓冲区里的帧下标算(连续值)：画面左边是 first - fraction(往右挪了零头)，右边是左边 + (count - 1)
+    const QRectF plot = plotRect();
+    const double ratio = qBound(0.0, (x - plot.left()) / plot.width(), 1.0);  // 鼠标在横轴的第几成
+    const TimeWindow::Range before = m_window->currentRange();
+    if (before.count < 2) {
+        m_window->setSize(newSize);
+        return;
+    }
+    const double left = double(before.first) - before.fraction;
+    const double anchor = left + ratio * double(before.count - 1);  // 鼠标下面那一帧
+
+    m_window->setSize(newSize);  // 右边不动、左边伸缩
+    const TimeWindow::Range after = m_window->currentRange();
+    const double right = double(after.first) - after.fraction + double(after.count - 1);
+    const double wantedRight = anchor + (1.0 - ratio) * double(after.count - 1);
+    m_window->scrollByFrames(right - wantedRight);  // 正数往更早的数据挪(两头碰到就停住)
 }
 
 void WaveformView::zoomY(double factor, double y)

@@ -91,6 +91,7 @@ private:
     void countFrameRate();
     void drawHint(QPainter &painter, const QString &text);
     QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
+    void zoomX(double factor, double x);  // 缩放横轴：暂停时以鼠标 x 处为中心，实时滚动时以最右边为中心
     void zoomY(double factor, double y);  // 以像素高度 y 处的值为中心缩放纵轴
 
     // 帧编号 ↔ 横坐标像素，值 ↔ 纵坐标像素。跟画曲线用的换算一样，鼠标操作和画游标都用它
