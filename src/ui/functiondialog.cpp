@@ -19,24 +19,20 @@
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
-#include "data/virtualchannelmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 
 namespace {
 const QString kDefaultColor = QStringLiteral("#3b82f6");
 }
 
-FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                               FunctionManager *functions, Target target, int index, QWidget *parent)
+FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, int index, QWidget *parent)
     : QDialog(parent)
     , m_store(store)
-    , m_virtualChannels(virtualChannels)
     , m_functions(functions)
-    , m_target(target)
-    , m_index(index)
+    , m_index(functions && index >= 0 && index < functions->functionCount() ? index : -1)
     , m_color(kDefaultColor)
 {
-    setWindowTitle(target == Target::New ? tr("新增 function") : tr("编辑 function"));
+    setWindowTitle(m_index < 0 ? tr("新增 function") : tr("编辑 function"));
     resize(760, 760);
 
     m_name = new QLineEdit(this);
@@ -82,14 +78,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtu
     // 读现有定义
     QString initialError;
     bool startMulti = false;
-    if (target == Target::VirtualChannel && virtualChannels) {
-        const ChannelStore::Channel &channel = store->channel(index);
-        m_name->setText(channel.name);
-        m_unit->setText(channel.unit);
-        m_color = channel.color;
-        m_code->setPlainText(virtualChannels->code(index));
-        initialError = virtualChannels->channelError(index);
-    } else if (target == Target::Function && functions) {
+    if (m_index >= 0) {
         const FunctionDefinition existing = functions->definition(index);
         m_name->setText(existing.name);
         m_code->setPlainText(existing.code);
@@ -103,7 +92,6 @@ FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtu
             startMulti = true;
         }
     } else {
-        m_target = Target::New;
         m_name->setText(QStringLiteral("function"));
         m_graph->resetToDefault();
         m_code->setPlainText(m_graph->code());
@@ -129,7 +117,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtu
     m_error->hide();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    if (m_target != Target::New) {
+    if (m_index >= 0) {
         QPushButton *remove = buttons->addButton(tr("删除 function"), QDialogButtonBox::DestructiveRole);
         connect(remove, &QPushButton::clicked, this, [this] {
             if (QMessageBox::question(this, tr("删除 function"),
@@ -196,8 +184,8 @@ FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtu
 
 bool FunctionDialog::graphAvailable() const
 {
-    // 图形编辑只生成单个返回值：一路输出时能用(虚拟通道和一路输出的 function 都行)
-    return !m_multi && (m_target == Target::Function ? m_functions != nullptr : m_virtualChannels != nullptr);
+    // 图形编辑只生成单个返回值：只有一路输出时能用
+    return !m_multi;
 }
 
 void FunctionDialog::setMultiOutput(bool multi)
@@ -257,11 +245,7 @@ void FunctionDialog::showError(const QString &error)
 
 bool FunctionDialog::removeTarget(QString *error)
 {
-    if (m_target == Target::VirtualChannel)
-        return m_virtualChannels->removeVirtualChannel(m_index, error);
-    if (m_target == Target::Function)
-        return m_functions->removeFunction(m_index, error);
-    return false;
+    return m_index >= 0 && m_functions->removeFunction(m_index, error);
 }
 
 bool FunctionDialog::save(QString *error)
@@ -269,25 +253,17 @@ bool FunctionDialog::save(QString *error)
     const QString name = m_name->text().trimmed();
     const QString code = m_code->toPlainText();
 
-    // 一路输出：虚拟通道照旧走 VirtualChannelManager
-    if (!m_multi && m_target != Target::Function) {
-        if (!m_virtualChannels) {
-            *error = tr("没有可用的脚本引擎");
-            return false;
-        }
-        const QString unit = m_unit->text().trimmed();
-        return m_target == Target::VirtualChannel
-                   ? m_virtualChannels->updateVirtualChannel(m_index, name, unit, m_color, code, error)
-                   : m_virtualChannels->addVirtualChannel(name, unit, m_color, code, error);
-    }
-
     if (!m_functions) {
         *error = tr("没有可用的 function 引擎");
         return false;
     }
     FunctionDefinition def;
-    if (m_target == Target::Function)
-        def = m_functions->definition(m_index); // 沿用 id、颜色等
+    if (name.isEmpty()) {
+        *error = tr("名称不能为空");
+        return false;
+    }
+    if (m_index >= 0)
+        def = m_functions->definition(m_index); // 沿用 id、颜色、采样率等
     else
         def.id = QStringLiteral("function-%1").arg(QDateTime::currentMSecsSinceEpoch());
     const QList<FunctionOutput> previous = def.outputs;
@@ -320,7 +296,7 @@ bool FunctionDialog::save(QString *error)
             return false;
         }
     } else {
-        // 已有的 function 只剩一路输出：留在 FunctionManager，脚本返回一个数即可
+        // 一路输出：通道名就是 function 的名称，脚本返回一个数即可
         FunctionOutput output;
         output.key = previous.isEmpty() ? QStringLiteral("value") : previous.first().key;
         output.name = name;
@@ -329,14 +305,8 @@ bool FunctionDialog::save(QString *error)
         def.outputs.append(output);
     }
 
-    if (m_target == Target::Function)
-        return m_functions->updateFunction(m_index, def, error);
-    if (!m_functions->addFunction(def, error))
-        return false;
-    // 虚拟通道改成了多路输出：新的 function 建好之后再删掉原来的虚拟通道
-    if (m_target == Target::VirtualChannel)
-        m_virtualChannels->removeVirtualChannel(m_index, nullptr);
-    return true;
+    return m_index >= 0 ? m_functions->updateFunction(m_index, def, error)
+                        : m_functions->addFunction(def, error);
 }
 
 void FunctionDialog::addOutputRow(const QString &key, const QString &name, const QString &unit)

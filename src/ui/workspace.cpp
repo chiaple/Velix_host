@@ -33,7 +33,6 @@
 #include "data/channelstore.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
-#include "data/virtualchannelmanager.h"
 #include "data/frameratemeter.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
@@ -80,7 +79,8 @@ const TileKind kTileKinds[] = {
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
 // 4：命令行从侧边栏拿掉，只有工作台上的命令行控件。读 3 及以前的布局时，一个命令行控件都没有就补一个
-constexpr int kLayoutVersion = 4;
+// 5：虚拟通道并进 function，只写 "functions"。读 4 及以前的布局时 "virtualChannels" 转成一路输出的 function
+constexpr int kLayoutVersion = 5;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
@@ -88,11 +88,9 @@ constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
 
 } // namespace
 
-Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                     FunctionManager *functions, QWidget *parent)
+Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
-    , m_virtualChannels(virtualChannels)
     , m_functions(functions)
     , m_window(new TimeWindow(store, this))
     , m_rateMeter(new FrameRateMeter(store, this))
@@ -592,7 +590,8 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 //   ],
 //   "channelNames": {"0": "电流", "3": "转速"}   用户在通道列表里改的名字(按通道编号)，没改过的不写
 //   "channelUnits": {"0": "A", "3": "rpm"}       用户改的单位，没改过的不写
-//   "virtualChannels": [...]                     虚拟通道的名称、单位、颜色、代码
+//   "functions": [...]                           function 的名称、代码、输出(通道名、单位、颜色、位置)，见 FunctionManager::functions
+//                                                (版本 4 及以前还有 "virtualChannels"，读的时候转成 function)
 //   "commands": [...]   自定义指令，不归工作台管，主窗口保存时加进来(格式见 CommandStore::toJson)
 //   "console": {"quietMs": 150, "idleFlushMs": 100}   命令行设置，也是主窗口加进来(见 ConsolePanel::saveSettings)
 //   "profiles": {...}, "automation": {...}, "files": [...]   方案和当前方案的流程、文件区(见 ProfileStore::save)
@@ -632,11 +631,6 @@ QJsonObject Workspace::saveLayout() const
             unitMap.insert(QString::number(it.key()), it.value());
         layout.insert("channelUnits", unitMap);
     }
-    if (m_virtualChannels) {
-        const QJsonArray virtualChannels = m_virtualChannels->definitions();
-        if (!virtualChannels.isEmpty())
-            layout.insert("virtualChannels", virtualChannels);
-    }
     if (m_functions) {
         const QJsonArray functions = m_functions->functions();
         if (!functions.isEmpty())
@@ -670,18 +664,10 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
     m_store->setUnits(units);
 
-    // 虚拟通道 / function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
-    // 以前自动迁移成 function 的(id 是 legacy-…)还原回虚拟通道
-    QJsonArray virtualDefinitions = layout.value("virtualChannels").toArray();
-    QJsonArray functionDefinitions = layout.value("functions").toArray();
-    for (const QJsonValue &value : FunctionDefinition::takeLegacyFunctions(functionDefinitions))
-        virtualDefinitions.append(value);
-    if (m_functions && m_virtualChannels)
-        m_functions->restoreTogether(virtualDefinitions, functionDefinitions);
-    else if (m_virtualChannels)
-        m_virtualChannels->setDefinitions(virtualDefinitions);
-    else if (m_functions)
-        m_functions->setDefinitions(functionDefinitions);
+    // function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
+    // 老布局的虚拟通道一起转成 function，放回原来的位置
+    if (m_functions)
+        m_functions->setDefinitions(layout.value("functions").toArray(), layout.value("virtualChannels").toArray());
 
     const QJsonArray pages = layout.value("pages").toArray();
     if (pages.isEmpty()) {

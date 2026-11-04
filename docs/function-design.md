@@ -39,16 +39,13 @@ function tick(ctx) {
 
 ## 兼容
 
-- 界面上只有「function」一个入口(2026-11)：一路输出存成虚拟通道，多路输出走 `FunctionManager`。
-- 旧虚拟通道**暂不迁移**，继续由 `VirtualChannelManager` 运行(2026-11 试过自动迁移，撤回了)。
-  function 已经补齐了两样(2026-11)：
-  - 没有设备数据时按 `tick.sampleRate` 生成：`VirtualChannelManager` 管唯一的空闲时钟，
-    `FunctionManager` 实现 `IdleFrameSource`，用 `attachIdleClock` 挂上去，往同一个空闲帧里填自己的输出；ctx.time 也用同一个时间
-  - 保存时每个输出记 `storeIndex`、function 记 `actualChannelCount`，恢复时放回原位。两边一起恢复走
-    `FunctionManager::restoreTogether`(先清两边，function 先放，虚拟通道后放)；中间插入通道时
-    `ChannelStore::virtualChannelInserted` 让两边记着的编号往后挪
-  下一步迁移：`FunctionDefinition::migrateLegacyVirtualChannels` 留着，迁移后删掉 `VirtualChannelManager`，空闲时钟搬进 `FunctionManager`；
-  那段时间已经迁移过去的(id 是 `legacy-…`、只有一个输出 `value`)，读布局 / 回放时用 `takeLegacyFunctions` 还原回虚拟通道；
+- 界面上只有「function」一个入口，背后只有 `FunctionManager` 一套引擎(2026-11 合并完，`VirtualChannelManager` 已删除)。
+- 读布局(版本 4 及以前)、录制文件里的 `virtualChannels` 时，用 `FunctionDefinition::migrateLegacyVirtualChannels`
+  转成一路输出(key 是 `value`)的 function，通道位置(`storeIndex`、`actualChannelCount`)原样带过去；
+  `FunctionManager::setDefinitions(functions, legacyVirtualChannels)` 把两边合起来按位置从小到大插回去。保存只写 `functions`(布局版本 5)。
+- 很老的布局没存位置、恢复时又没连设备：输出先临时放着，第一次收到设备数据时挪到设备通道后面(旧版「设备通道在前」的规则)。
+- 没有设备数据时 `FunctionManager` 自己每 20 ms 按经过的时间补帧，采样率取所有 function 的 `tick.sampleRate` 里最高的(默认 1000 Hz)。
+- 一路输出时，脚本返回的不是带这个 key 的对象，就跟以前的虚拟通道一样用 `+r` 转成数。
 - 脚本返回数字时仍按单输出处理；
 - 录制文件、布局里的旧 `virtualChannels` 能读；
 - 现有控件仍然按 ChannelStore 通道下标/槽位绑定，输出通道只是普通通道。
@@ -57,7 +54,7 @@ function tick(ctx) {
 
 - 一个函数一个 QJSEngine、一个 `ctx.state`；
 - 每帧执行一次，返回对象后统一写多个输出；
-- 超时看门狗(`ScriptWatchdog`，跟虚拟通道共用)：编译和每次 tick 都在它下面跑，超过 100 ms 打断；
+- 超时看门狗(`ScriptWatchdog`)：编译和每次 tick 都在它下面跑，超过 100 ms 打断；
   出错(抛异常、超时)的 function 暂停并发 `functionStateChanged`，改好代码保存(`updateFunction`)就恢复；
 - 编辑先编译新代码，成功了才替换(位置、输出通道编号尽量不变)；失败时原来的照常运行；
 - 输出通道编号跟着 `ChannelStore::virtualChannelRemoved` 调整(删别的 function / 虚拟通道不会写错地方)，
@@ -80,7 +77,7 @@ function tick(ctx) {
 
 1. FunctionDefinition / FunctionManager 数据层和 JSON 迁移；
 2. 引擎执行一次、多输出写入 ChannelStore；
-3. 旧虚拟通道迁移和回归测试(无数据时生成信号、槽位保留已补齐，下一步做)；
+3. 旧虚拟通道迁移和回归测试(2026-11 完成)；
 4. UI 输出表和侧边栏入口；
 5. 录制 / 回放 / 布局持久化；
 6. 图形编辑器多输出映射；

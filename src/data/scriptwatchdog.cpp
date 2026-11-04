@@ -15,7 +15,7 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
     // 单线程网页版没有独立看门狗，不能假装具有超时保护。
     Q_UNUSED(engine);
     Q_UNUSED(operation);
-    error = QObject::tr("网页版暂不支持受保护的虚拟通道脚本，请使用桌面版");
+    error = QObject::tr("网页版暂不支持受保护的 function 脚本，请使用桌面版");
     return false;
 #else
     {

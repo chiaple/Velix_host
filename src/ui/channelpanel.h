@@ -3,7 +3,6 @@
 #include <QWidget>
 
 class ChannelStore;
-class VirtualChannelManager;
 class FunctionManager;
 
 // 通道列表(侧边栏的「通道」标签)：颜色、名称、实时数值、单位。
@@ -13,8 +12,7 @@ class ChannelPanel : public QWidget
     Q_OBJECT
 
 public:
-    explicit ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                          FunctionManager *functions, QWidget *parent = nullptr);
+    explicit ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent = nullptr);
 
 signals:
     void channelsRequested(const QList<int> &channels);

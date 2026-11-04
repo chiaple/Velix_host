@@ -11,7 +11,7 @@
 
 class QJSEngine;
 
-// 用户写的 JavaScript(虚拟通道、function)的超时保护，两边共用。
+// 用户写的 JavaScript(function)的超时保护。
 // 类似单片机的看门狗：独立线程计时，主线程即使困在 JS 死循环里也能被打断。
 // 只有 setInterrupted 可跨线程调用；引擎、脚本和通道数据仍只在原线程访问。
 class ScriptWatchdog : private QThread

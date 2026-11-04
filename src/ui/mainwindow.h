@@ -21,7 +21,6 @@ class QToolButton;
 class CustomProtocolStore;
 class ChannelStore;
 class FunctionManager;
-class VirtualChannelManager;
 class CommandPanel;
 class CommandStore;
 class ConsolePanel;
@@ -149,7 +148,6 @@ private:
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     StreamDecoder *m_decoder = nullptr;
     ChannelStore *m_store = nullptr;
-    VirtualChannelManager *m_virtualChannels = nullptr;
     FunctionManager *m_functions = nullptr;
     CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
     Automation::AutomationStore *m_automation = nullptr;  // 流程和规则，也存在布局文件里

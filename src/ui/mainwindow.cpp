@@ -55,7 +55,6 @@
 #include "data/channelstore.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
-#include "data/virtualchannelmanager.h"
 #include "data/safeconfigfile.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
@@ -128,7 +127,6 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_decoder(new StreamDecoder(this))
     , m_store(new ChannelStore(200000, this))
-    , m_virtualChannels(new VirtualChannelManager(m_store, this))
     , m_functions(new FunctionManager(m_store, this))
     , m_commands(new CommandStore(this))
     , m_automation(new Automation::AutomationStore(this))
@@ -139,8 +137,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
-    // function 跟虚拟通道共用空闲时钟：没有设备数据时也按 tick.sampleRate 生成
-    m_functions->attachIdleClock(m_virtualChannels);
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
@@ -791,7 +787,7 @@ void MainWindow::setupCentralArea()
     // (见 ConsolePanel::followConsole)。主窗口往命令行写东西、改设置都对着它
     m_console = new ConsolePanel(this);
     m_console->hide();
-    m_workspace = new Workspace(m_store, m_virtualChannels, m_functions, this);
+    m_workspace = new Workspace(m_store, m_functions, this);
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件都照着它显示
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_commandPanel = new CommandPanel(m_commands, this);
@@ -799,7 +795,7 @@ void MainWindow::setupCentralArea()
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_console->setCommandStore(m_commands);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, m_virtualChannels, m_functions, this), m_commandPanel, m_flowPanel,
+    m_sidebar = new SideBar(new ChannelPanel(m_store, m_functions, this), m_commandPanel, m_flowPanel,
                             m_filePanel, this);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
@@ -925,9 +921,8 @@ void MainWindow::toggleRecording()
     const QString path = QFileDialog::getSaveFileName(this, tr("录制到"), QDir::homePath() + name, tr("Velix 录制 (*.vxrec)"));
     QString error;
     QJsonObject metadata;
-    if (m_virtualChannels)
-        metadata.insert(QStringLiteral("virtualChannels"), m_virtualChannels->definitions());
-    metadata.insert(QStringLiteral("virtualTimeOrigin"), m_virtualChannels->currentTime());
+    // 名字沿用 virtualTimeOrigin：老版本的录制文件也是这个键
+    metadata.insert(QStringLiteral("virtualTimeOrigin"), m_functions->currentTime());
     metadata.insert(QStringLiteral("functions"), m_functions->functions());
     if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
@@ -954,14 +949,6 @@ void MainWindow::connectDataFlow()
 {
     connect(findChild<ChannelPanel *>(), &ChannelPanel::channelsRequested,
             m_workspace, &Workspace::bindChannels);
-    connect(m_virtualChannels, &VirtualChannelManager::channelStateChanged, this,
-            [this](int index, const QString &error) {
-        if (!error.isEmpty()) {
-            const QString name = index >= 0 && index < m_store->count()
-                                     ? m_store->channel(index).name : QString::number(index);
-            m_console->appendInfo(tr("function「%1」已暂停：%2").arg(name, error));
-        }
-    });
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
     connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
         if (!error.isEmpty())
@@ -981,7 +968,7 @@ void MainWindow::connectDataFlow()
             if (!data.isEmpty())
                 m_lastReceive.start();
             const auto *replay = qobject_cast<ReplaySource *>(source);
-            m_virtualChannels->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
+            m_functions->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
             m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
             m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
             qsizetype used = 0;
@@ -995,28 +982,19 @@ void MainWindow::connectDataFlow()
         connect(source, &DataSource::opened, this, [this, source] {
             m_lastReceive.invalidate();
             if (source != m_lastOpened) {
-                const QJsonArray definitions = m_virtualChannels->definitions();
                 const QJsonArray functionDefinitions = m_functions->functions();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
-                m_virtualChannels->clear();
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
-                m_functions->restoreTogether(definitions, functionDefinitions);
+                m_functions->setDefinitions(functionDefinitions);
             }
-            // 回放文件可能带着录制时的虚拟通道定义：用它替换当前定义并恢复通道槽位
+            // 回放文件可能带着录制时的 function 定义(老录制是 virtualChannels)：用它替换当前定义并放回原位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
                 const QJsonObject metadata = replay->metadata();
-                m_virtualChannels->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
-                // 旧录制没有 virtualChannels 这一项，保留当前布局里的定义
-                // 以前自动迁移成 function 的虚拟通道(legacy-…)还原回虚拟通道
-                QJsonArray recordingVirtuals = metadata.value(QStringLiteral("virtualChannels")).toArray();
-                QJsonArray recordingFunctions = metadata.value(QStringLiteral("functions")).toArray();
-                for (const QJsonValue &value : FunctionDefinition::takeLegacyFunctions(recordingFunctions))
-                    recordingVirtuals.append(value);
-                const bool hasVirtuals = metadata.contains(QStringLiteral("virtualChannels")) || !recordingVirtuals.isEmpty();
-                const bool hasFunctions = metadata.contains(QStringLiteral("functions"));
-                if (hasVirtuals || hasFunctions)
-                    m_functions->restoreTogether(hasVirtuals ? recordingVirtuals : m_virtualChannels->definitions(),
-                                                 hasFunctions ? recordingFunctions : m_functions->functions());
+                m_functions->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
+                // 更老的录制两项都没有：保留当前布局里的定义
+                if (metadata.contains(QStringLiteral("functions")) || metadata.contains(QStringLiteral("virtualChannels")))
+                    m_functions->setDefinitions(metadata.value(QStringLiteral("functions")).toArray(),
+                                                metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
@@ -1049,9 +1027,7 @@ void MainWindow::connectDataFlow()
 
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
-    // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖虚拟通道当前帧的值
-    connect(m_decoder, &StreamDecoder::framesDecoded, m_virtualChannels,
-            &VirtualChannelManager::processFrames);
+    // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);

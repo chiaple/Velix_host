@@ -13,7 +13,7 @@
 #include "ui/channelpanel.h"
 
 #include "data/channelstore.h"
-#include "data/virtualchannelmanager.h"
+#include "testfunctions.h"
 #include "data/functionmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
@@ -59,10 +59,10 @@ void TestVirtualGraphEditor::functionErrorIsVisible()
 void TestVirtualGraphEditor::channelSearchAndBatchBinding()
 {
     ChannelStore store;
-    VirtualChannelManager manager(&store);
-    QVERIFY(manager.addVirtualChannel("virtual", "V", Qt::red, "function tick(ctx) { return 1; }"));
+    FunctionManager manager(&store);
+    QVERIFY(addSingle(manager, "virtual", "V", Qt::red, "function tick(ctx) { return 1; }"));
     store.applyMeta({{"current", "A"}, {"speed", "rpm"}});
-    ChannelPanel panel(&store, &manager, nullptr);
+    ChannelPanel panel(&store, &manager);
     auto *table = panel.findChild<QTableView *>("channelTable");
     auto *search = panel.findChild<QLineEdit *>("channelSearch");
     auto *bind = panel.findChild<QPushButton *>("bindSelectedChannels");
@@ -89,10 +89,10 @@ void TestVirtualGraphEditor::channelSearchAndBatchBinding()
 void TestVirtualGraphEditor::clickingErrorOpensEditor()
 {
     ChannelStore store;
-    VirtualChannelManager manager(&store);
-    QVERIFY(manager.addVirtualChannel("broken", "", Qt::red, "function tick(ctx) {\n throw new Error('failed');\n}"));
-    manager.advanceIdleTo(0.1);
-    ChannelPanel panel(&store, &manager, nullptr);
+    FunctionManager manager(&store);
+    QVERIFY(addSingle(manager, "broken", "", Qt::red, "function tick(ctx) {\n throw new Error('failed');\n}"));
+    manager.advanceIdleTo(manager.currentTime() + 0.1);
+    ChannelPanel panel(&store, &manager);
     panel.resize(420, 450);
     panel.show();
     QVERIFY(QTest::qWaitForWindowExposed(&panel));
@@ -113,18 +113,18 @@ void TestVirtualGraphEditor::clickingErrorOpensEditor()
 void TestVirtualGraphEditor::scriptErrorIsVisible()
 {
     ChannelStore store;
-    VirtualChannelManager manager(&store);
+    FunctionManager manager(&store);
     ChannelListModel model(&store);
-    model.setVirtualChannels(&manager);
-    QVERIFY(manager.addVirtualChannel("bad", "", Qt::red,
+    model.setFunctions(&manager);
+    QVERIFY(addSingle(manager, "bad", "", Qt::red,
         "function tick(ctx) { throw new Error('broken'); }"));
-    manager.advanceIdleTo(0.1);
+    manager.advanceIdleTo(manager.currentTime() + 0.1);
     const auto value = model.index(0, ChannelListModel::ValueColumn);
     QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("脚本出错"));
     QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("broken"));
-    QVERIFY(manager.updateVirtualChannel(0, "fixed", "", Qt::red,
-        "function tick(ctx) { return 7; }"));
-    manager.advanceIdleTo(0.2);
+    QVERIFY(manager.updateFunction(0, singleFunction("fixed", "", Qt::red,
+        "function tick(ctx) { return 7; }")));
+    manager.advanceIdleTo(manager.currentTime() + 0.2);
     QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QString("7"));
 }
 

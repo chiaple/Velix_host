@@ -12,19 +12,16 @@
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
-#include "data/virtualchannelmanager.h"
 #include "ui/functiondialog.h"
 
 #include <QMenu>
 #include "ui/channellistmodel.h"
 
 
-ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                           FunctionManager *functions, QWidget *parent)
+ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
 {
     auto *model = new ChannelListModel(store, this);
-    model->setVirtualChannels(virtualChannels);
     model->setFunctions(functions);
 
     auto *table = new QTableView(this);
@@ -35,20 +32,13 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，再点击「添加到波形」"));
-    connect(table, &QTableView::clicked, this, [this, store, model, virtualChannels, functions](const QModelIndex &index) {
+    // 点「脚本出错」：直接打开所属 function 改代码
+    connect(table, &QTableView::clicked, this, [this, store, model, functions](const QModelIndex &index) {
         const int channel = model->channelIndexAt(index.row());
         const int functionIndex = functions ? functions->functionForOutputChannel(channel) : -1;
         if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && functionIndex >= 0
             && !functions->functionError(functionIndex).isEmpty()) {
-            FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::Function,
-                                  functionIndex, this);
-            dialog.exec();
-            return;
-        }
-        if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && virtualChannels
-            && !virtualChannels->channelError(channel).isEmpty()) {
-            FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::VirtualChannel,
-                                  channel, this);
+            FunctionDialog dialog(store, functions, functionIndex, this);
             dialog.exec();
         }
     });
@@ -57,7 +47,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, virtualChannels, functions](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, functions](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
@@ -66,48 +56,28 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
             return;
         QMenu menu(table);
 
-        // function 的输出通道也标记成虚拟通道，但它归所属 function 管，
-        // 不能走 VirtualChannelManager 的删除（那边不认识它）
+        // function 的输出通道：编辑 / 重新运行 / 删除整个 function，下面照样能改名、改单位
         const int functionIndex = functions ? functions->functionForOutputChannel(row) : -1;
         if (functionIndex >= 0) {
-            menu.addAction(tr("编辑 function…"), this, [this, store, virtualChannels, functions, functionIndex] {
-                FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::Function,
-                                      functionIndex, this);
+            menu.addAction(tr("编辑 function…"), this, [this, store, functions, functionIndex] {
+                FunctionDialog dialog(store, functions, functionIndex, this);
                 dialog.exec();
             });
-            menu.addAction(tr("删除 function…"), this, [this, store, functions, functionIndex, row] {
+            if (!functions->functionError(functionIndex).isEmpty()) {
+                menu.addAction(tr("重新运行"), this, [this, functions, functionIndex] {
+                    QString error;
+                    if (!functions->restartFunction(functionIndex, &error))
+                        QMessageBox::warning(this, tr("function"), error);
+                });
+            }
+            menu.addAction(tr("删除 function…"), this, [this, functions, functionIndex] {
                 if (QMessageBox::question(this, tr("删除 function"),
-                                          tr("删除「%1」以及它的所有输出通道吗？").arg(store->channel(row).name))
+                                          tr("删除「%1」以及它的所有输出通道吗？")
+                                              .arg(functions->definition(functionIndex).name))
                     != QMessageBox::Yes)
                     return;
                 QString error;
                 if (!functions->removeFunction(functionIndex, &error))
-                    QMessageBox::warning(this, tr("删除 function"), error);
-            });
-            menu.exec(table->viewport()->mapToGlobal(pos));
-            return;
-        }
-
-        if (virtualChannels && store->channel(row).virtualChannel) {
-            menu.addAction(tr("编辑 function…"), this, [this, virtualChannels, functions, store, row] {
-                FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::VirtualChannel,
-                                      row, this);
-                dialog.exec();
-            });
-            if (!virtualChannels->channelError(row).isEmpty()) {
-                menu.addAction(tr("重新运行"), this, [this, virtualChannels, row] {
-                    QString error;
-                    if (!virtualChannels->restartChannel(row, &error))
-                        QMessageBox::warning(this, tr("function"), error);
-                });
-            }
-            menu.addAction(tr("删除 function…"), this, [this, store, virtualChannels, row] {
-                if (QMessageBox::question(this, tr("删除 function"),
-                                          tr("确定删除「%1」吗？").arg(store->channel(row).name))
-                    != QMessageBox::Yes)
-                    return;
-                QString error;
-                if (!virtualChannels->removeVirtualChannel(row, &error))
                     QMessageBox::warning(this, tr("删除 function"), error);
             });
             menu.addSeparator();
@@ -135,7 +105,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
                                                     QHeaderView::ResizeToContents);
     table->setColumnWidth(ChannelListModel::ValueColumn, 96);
 
-    // 分隔行跨所有列显示「虚拟通道」；模型重置后要重新设
+    // 分隔行跨所有列显示「function」；模型重置后要重新设
     auto updateSeparatorSpan = [table, model] {
         table->clearSpans();
         const int row = model->separatorRow();
@@ -155,10 +125,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     addFunction->setAutoRaise(true);
     addFunction->setFixedSize(26, 26);
     addFunction->move(2, 2);
-    addFunction->setEnabled(virtualChannels != nullptr || functions != nullptr);
+    addFunction->setEnabled(functions != nullptr);
     addFunction->raise();
-    connect(addFunction, &QToolButton::clicked, this, [this, store, virtualChannels, functions] {
-        FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::New, -1, this);
+    connect(addFunction, &QToolButton::clicked, this, [this, store, functions] {
+        FunctionDialog dialog(store, functions, -1, this);
         dialog.exec();
     });
 

@@ -17,7 +17,6 @@ class QUndoGroup;
 class QTimer;
 class QToolButton;
 class ChannelStore;
-class VirtualChannelManager;
 class FunctionManager;
 class CommandStore;
 class ConsolePanel;
@@ -40,8 +39,7 @@ class Workspace : public QWidget
     Q_OBJECT
 
 public:
-    explicit Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels,
-                       FunctionManager *functions, QWidget *parent = nullptr);
+    explicit Workspace(ChannelStore *store, FunctionManager *functions, QWidget *parent = nullptr);
 
     // 往当前页面加一个控件。type 是控件的类型名("waveform" / "button" / "value")，
     // cells 是想放的格子，空的就自动找空位
@@ -98,7 +96,6 @@ private:
     QString intervalToolTip() const;  // 「Δt」的悬停提示：鼠标停上去时才算
 
     ChannelStore *m_store;
-    VirtualChannelManager *m_virtualChannels;
     FunctionManager *m_functions;
     ConsolePanel *m_console = nullptr;
     CommandStore *m_commands = nullptr;

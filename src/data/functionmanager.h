@@ -1,36 +1,68 @@
 #pragma once
 
+#include <QElapsedTimer>
+#include <QHash>
+#include <QJSValue>
 #include <QJsonArray>
 #include <QList>
-#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
+#include <QTimer>
 
 #include <functional>
 #include <memory>
 #include <vector>
 
-#include <QHash>
-#include <QPointer>
-
 #include "data/functiondefinition.h"
-#include "data/idleframesource.h"
 
 class ChannelStore;
 class QJSEngine;
 class ScriptWatchdog;
-class VirtualContext;
-class VirtualChannelManager;
-class QJSValue;
 
-// 多输出 function：一个脚本执行一次，返回对象的每个 key 写进一个 ChannelStore 通道。
-// 跟着实际帧算；没有设备数据时按 tick.sampleRate(默认 1000 Hz)自己生成(要先 attachIdleClock)。
-//
-// 跟虚拟通道一样的保护：
+// function 脚本里的 ctx：这一帧的设备数据(ctx.value("通道名"))、帧号、时间、采样率、跨帧状态
+class FunctionContext : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(qint64 frame READ frame)
+    Q_PROPERTY(double time READ time)
+    Q_PROPERTY(double rate READ rate)
+    Q_PROPERTY(QJSValue state READ state)
+
+public:
+    explicit FunctionContext(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+    }
+
+    Q_INVOKABLE double value(const QString &name) const { return m_values.value(name, 0.0); }
+    qint64 frame() const { return m_frame; }
+    double time() const { return m_time; }
+    double rate() const { return m_rate; }
+    QJSValue state() const { return m_state; }
+
+    void setFrame(qint64 frame) { m_frame = frame; }
+    void setTime(double time) { m_time = time; }
+    void setRate(double rate) { m_rate = rate; }
+    void setValues(const QHash<QString, float> &values);
+    void setState(const QJSValue &state) { m_state = state; }
+    void clearValues() { m_values.clear(); }
+
+private:
+    qint64 m_frame = 0;
+    double m_time = 0.0;
+    double m_rate = 0.0;
+    QHash<QString, double> m_values;
+    QJSValue m_state;
+};
+
+// function：一段 JavaScript(function tick(ctx))，执行一次，返回一个数(一路输出)或 {key: 值}(多路输出)，
+// 每路输出是 ChannelStore 里的一个通道。
+//   - 有设备数据时跟着每一帧算；没有设备数据时每 20 ms 按经过的时间、以 tick.sampleRate(默认 1000 Hz)补帧
 //   - 脚本放在看门狗(ScriptWatchdog)下执行，超过 100 ms 就打断，这个 function 暂停并发 functionStateChanged
 //   - 输出通道的编号跟着数据中心调整(virtualChannelRemoved / virtualChannelInserted)：删了别的通道也不会写错地方
 //   - 保存时记下每个输出在数据中心的位置，恢复布局 / 回放时放回原位，工作台上绑的通道不会错位
-class FunctionManager : public QObject, public IdleFrameSource
+// 以前的「虚拟通道」(布局、录制里的 virtualChannels)读进来时转成一路输出的 function，见 setDefinitions。
+class FunctionManager : public QObject
 {
     Q_OBJECT
 
@@ -43,11 +75,14 @@ public:
     // 改一个 function：先在一边编译新的，成功了才替换(位置不变，输出通道尽量沿用)；失败时原来的照旧
     bool updateFunction(int functionIndex, const FunctionDefinition &definition, QString *error = nullptr);
     bool removeFunction(int functionIndex, QString *error = nullptr);
+    // 出错暂停后重新运行(用原来的代码重新编译，ctx.state 从头开始)
+    bool restartFunction(int functionIndex, QString *error = nullptr);
 
-    // 数据中心刚整个 reset 过(换了数据源)：输出通道已经没了，只把记录清掉，不再去删通道
+    // 数据中心刚整个 reset 过(换了数据源)：输出通道已经没了，只把记录清掉，时间从 0 重新算
     void clear();
-    // 换一整套定义(读布局、回放文件)：先删掉现在的输出通道，再按新的建，不会多出重复的通道
-    void setDefinitions(const QJsonArray &functions);
+    // 换一整套定义(读布局、回放文件)：先删掉现在的输出通道，再按新的建，放回保存时的位置。
+    // legacyVirtualChannels 是老版本保存的虚拟通道，转成一路输出的 function 一起恢复
+    void setDefinitions(const QJsonArray &functions, const QJsonArray &legacyVirtualChannels = {});
 
     QJsonArray functions() const;
     FunctionDefinition definition(int functionIndex) const;
@@ -55,38 +90,44 @@ public:
     int functionCount() const { return int(m_functions.size()); }
     QString functionError(int functionIndex) const;  // 空 = 正常运行
 
+    // 与设备到达时间相同的单调时钟(秒)。回放时传录制时间；测试可传确定的时间
     void processFramesAt(const QList<QList<float>> &frames, double seconds);
+    // 没有设备数据时补帧到这个时间(定时器每 20 ms 调一次；测试直接调)
+    void advanceIdleTo(double seconds);
+    // 负数切回实时；非负数为当前回放段的录制时间，禁止用墙上时间补帧
+    void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
+    double currentTime() const;
+
+public slots:
     void processFrames(const QList<QList<float>> &frames);
-
-    // 跟虚拟通道共用空闲时钟和时间：没有设备数据时由它统一追加空闲帧，ctx.time 也用同一个时间。
-    // 两套引擎合并前的过渡做法，见 docs/function-design.md
-    void attachIdleClock(VirtualChannelManager *clock);
-    // 同时换掉虚拟通道和 function 的定义(读布局、换数据源、回放)。
-    // 两边的通道交错排在数据中心里，要先把两边都清掉、再按保存的位置放回，顺序不能乱
-    void restoreTogether(const QJsonArray &virtualChannels, const QJsonArray &functions);
-
-    int idleSampleRate() const override;
-    void generateIdleFrame(qint64 frame, double time, double rate, QHash<int, float> &values) override;
-
-    struct Runtime;
-    const Runtime *runtime(int functionIndex) const;
 
 signals:
     // function 出错暂停了(error 非空)，或者恢复正常(error 空)
     void functionStateChanged(int functionIndex, const QString &error);
 
 private:
+    struct Runtime;
+
     bool compile(const FunctionDefinition &definition, Runtime &runtime, QString *error);
     void removeOutputs(Runtime &runtime);
-    void addOutputs(Runtime &runtime, const QHash<QString, int> &outputSlots);
+    // 输出追加到最后。runtime 必须已经在 m_functions 里
+    void appendOutputs(Runtime &runtime);
+    int idleSampleRate() const;
+    void resetIdle();
+    void onIdle();
     // 跑一次 function，成功时把每个输出的值交给 write(输出在数据中心的编号, 值)
     void run(int functionIndex, qint64 frame, double time, double rate, const QHash<QString, float> &values,
              const std::function<void(int, float)> &write);
 
     ChannelStore *m_store;
     std::unique_ptr<ScriptWatchdog> m_watchdog;
-    QElapsedTimer m_clock;
-    QPointer<VirtualChannelManager> m_idleClock;
-    double m_lastActualTime = -1.0;
     std::vector<std::unique_ptr<Runtime>> m_functions;
+    QTimer m_idleTimer;
+    QElapsedTimer m_clock;
+    double m_lastActualTime = -1.0;
+    double m_lastIdleTime = 0.0;
+    double m_idleRemainder = 0.0;
+    double m_inputTimestamp = -1.0;
+    // 很老的布局没存输出位置、又还没连设备：先临时放着，第一次收到设备数据时挪到设备通道后面
+    bool m_legacyPending = false;
 };

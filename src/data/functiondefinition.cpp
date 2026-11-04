@@ -56,34 +56,17 @@ QJsonArray FunctionDefinition::migrateLegacyVirtualChannels(const QJsonArray &le
         const QJsonObject object = value.toObject();
         if (object.value(QStringLiteral("code")).toString().isEmpty())
             continue;
-        functions.append(fromLegacyVirtualChannel(object).toJson());
+        QJsonObject function = fromLegacyVirtualChannel(object).toJson();
+        // 通道位置原样带过去，恢复后工作台上绑的通道不错位
+        QJsonArray outputs = function.value(QStringLiteral("outputs")).toArray();
+        QJsonObject output = outputs.first().toObject();
+        output.insert(QStringLiteral("storeIndex"), object.value(QStringLiteral("storeIndex")).toInt(-1));
+        outputs.replace(0, output);
+        function.insert(QStringLiteral("outputs"), outputs);
+        function.insert(QStringLiteral("actualChannelCount"), object.value(QStringLiteral("actualChannelCount")).toInt());
+        functions.append(function);
     }
     return functions;
-}
-
-QJsonArray FunctionDefinition::takeLegacyFunctions(QJsonArray &functions)
-{
-    QJsonArray virtuals;
-    QJsonArray rest;
-    for (const QJsonValue &value : std::as_const(functions)) {
-        const QJsonObject object = value.toObject();
-        const QJsonArray outputs = object.value(QStringLiteral("outputs")).toArray();
-        const bool legacy = object.value(QStringLiteral("id")).toString().startsWith(QLatin1String("legacy-"))
-                            && outputs.size() == 1
-                            && outputs.first().toObject().value(QStringLiteral("key")).toString() == QLatin1String("value");
-        if (!legacy) {
-            rest.append(value);
-            continue;
-        }
-        const QJsonObject output = outputs.first().toObject();
-        virtuals.append(QJsonObject{{QStringLiteral("name"), output.value(QStringLiteral("name")).toString(
-                                                                 object.value(QStringLiteral("name")).toString())},
-                                    {QStringLiteral("unit"), output.value(QStringLiteral("unit"))},
-                                    {QStringLiteral("color"), output.value(QStringLiteral("color"))},
-                                    {QStringLiteral("code"), object.value(QStringLiteral("code"))}});
-    }
-    functions = rest;
-    return virtuals;
 }
 
 FunctionDefinition FunctionDefinition::fromLegacyVirtualChannel(const QJsonObject &legacy)

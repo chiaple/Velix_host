@@ -12,7 +12,7 @@
 #include "comm/replaysource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
-#include "data/virtualchannelmanager.h"
+#include "testfunctions.h"
 
 class TestRecording : public QObject
 {
@@ -145,14 +145,13 @@ void TestRecording::replayPreservesVirtualTime()
     QVERIFY(Recording::load(path, &chunks, &error));
     for (double speed : {0.0, 2.0}) {
         ChannelStore store(100);
-        VirtualChannelManager manager(&store);
-        QVERIFY(manager.addVirtualChannel("time", "s", Qt::red,
-                                          "function tick(ctx) { return ctx.time; }"));
+        FunctionManager manager(&store);
+        QVERIFY(addSingle(manager, "time", "s", Qt::red, "function tick(ctx) { return ctx.time; }"));
         manager.setInputTimestamp(0.0);
         StreamDecoder decoder;
         ReplaySource source;
         connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
-        connect(&decoder, &StreamDecoder::framesDecoded, &manager, &VirtualChannelManager::processFrames);
+        connect(&decoder, &StreamDecoder::framesDecoded, &manager, &FunctionManager::processFrames);
         connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &bytes) {
             manager.setInputTimestamp(source.timestampSeconds());
             decoder.feed(bytes);

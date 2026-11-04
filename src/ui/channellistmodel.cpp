@@ -7,7 +7,6 @@
 #include <cmath>
 
 #include "data/channelstore.h"
-#include "data/virtualchannelmanager.h"
 #include "data/functionmanager.h"
 #include "ui/theme.h"
 
@@ -86,8 +85,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     const ChannelStore::Channel &channel = m_store->channel(channelRow);
     const int functionIndex = m_functions ? m_functions->functionForOutputChannel(channelRow) : -1;
-    const QString failure = functionIndex >= 0 ? m_functions->functionError(functionIndex)
-        : m_virtualChannels ? m_virtualChannels->channelError(channelRow) : QString();
+    const QString failure = functionIndex >= 0 ? m_functions->functionError(functionIndex) : QString();
     if (!failure.isEmpty() && role == Qt::ToolTipRole)
         return tr("脚本已暂停：%1\n点击「脚本出错」直接编辑，右键可重新运行").arg(failure);
 

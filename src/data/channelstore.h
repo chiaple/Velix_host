@@ -31,7 +31,7 @@ public:
         QString deviceName;  // 设备给的名字(#CH 里的)，没给就是 CH0 这种
         QString unit;        // 显示的单位(用户改过就是改的，没改过就是 deviceUnit)
         QString deviceUnit;  // 设备/协议给的原始单位
-        bool virtualChannel = false;  // true：侧边栏新建的虚拟通道，不是设备发来的
+        bool virtualChannel = false;  // true：function 的输出通道，不是设备发来的
         QColor color;
         RingBuffer<float> samples;
     };
