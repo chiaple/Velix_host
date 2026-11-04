@@ -359,6 +359,25 @@ QString WaveformTile::titleText() const
     return text;
 }
 
+QString WaveformTile::channelSummary() const
+{
+    if (m_view->showsAllChannels())
+        return tr("显示全部通道");
+    const QList<int> channels = m_view->shownChannels();
+    if (channels.isEmpty())
+        return tr("还没选通道");
+    constexpr int kMaxListed = 3;  // 菜单项不要太长
+    QStringList names;
+    for (int i = 0; i < channels.size() && i < kMaxListed; ++i) {
+        const int index = channels[i];
+        names << (index < m_store->count() ? m_store->channel(index).name : QStringLiteral("CH%1").arg(index));
+    }
+    QString text = names.join(tr("、"));
+    if (channels.size() > kMaxListed)
+        text += tr(" …共 %1 个").arg(channels.size());
+    return text;
+}
+
 void WaveformTile::titleDoubleClicked()
 {
     m_channelMenu->exec(QCursor::pos());  // 在鼠标那里弹出「通道」菜单，勾选画哪些通道

@@ -346,7 +346,10 @@ void Workspace::fillWaveformMenu(QMenu *menu, const QList<int> &channels)
         }
     };
     for (int i = 0; i < plots.size(); ++i) {
-        QAction *action = menu->addAction(tr("%1 · %2").arg(i + 1).arg(plots[i]->title()));
+        // 后面写这个图在画哪些通道(控件名界面上看不到，写了没用)。
+        // 通道名里的 & 在菜单里会被当成快捷键标记，写成 && 才原样显示
+        const QString summary = plots[i]->channelSummary().replace(QLatin1Char('&'), QStringLiteral("&&"));
+        QAction *action = menu->addAction(tr("%1 · %2").arg(i + 1).arg(summary));
         action->setData(i);
         connect(action, &QAction::triggered, this, [this, plot = plots[i], channels] {
             if (!plot)

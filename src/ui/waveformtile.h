@@ -30,6 +30,8 @@ public:
     QString typeName() const override { return QStringLiteral("waveform"); }
     QSize defaultGridSize() const override { return {240, 60}; }  // 满宽，300 像素高
     QSize minimumGridSize() const override;                     // 显示频谱时要高一点
+    // 一句话说这个图在画什么(纯文字)：「正弦、余弦」「显示全部通道」「还没选通道」。「添加到波形」菜单里用
+    QString channelSummary() const;
 
 protected:
     QJsonObject saveSettings() const override;
