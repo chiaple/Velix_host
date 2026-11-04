@@ -424,8 +424,10 @@ void FunctionManager::processFrames(const QList<QList<float>> &frames)
 int FunctionManager::idleSampleRate() const
 {
     int rate = 0;
+    // 只有「持续生成」的 function 要空闲帧；全是「跟随输入」时设备一停，时间轴也停
     for (const auto &runtime : m_functions) {
-        if (runtime->definition.enabled && runtime->error.isEmpty())
+        if (runtime->definition.enabled && runtime->error.isEmpty()
+            && runtime->definition.runMode == FunctionDefinition::RunMode::Generate)
             rate = qMax(rate, runtime->sampleRate);
     }
     return rate;
@@ -467,8 +469,12 @@ void FunctionManager::advanceIdleTo(double seconds)
         const double time = seconds - (m_idleRemainder + count - 1 - i) / rate;
         const qint64 frame = m_store->totalFrames();
         QHash<int, float> values;
-        for (int fn = 0; fn < int(m_functions.size()); ++fn)
+        for (int fn = 0; fn < int(m_functions.size()); ++fn) {
+            // 跟随输入的 function 在空闲帧里不算，输出留空(NaN)
+            if (m_functions[size_t(fn)]->definition.runMode != FunctionDefinition::RunMode::Generate)
+                continue;
             run(fn, frame, time, rate, empty, [&values](int index, float value) { values.insert(index, value); });
+        }
         m_store->appendVirtualFrame(values);
     }
 }

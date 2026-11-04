@@ -1,5 +1,7 @@
 // 核心库 velixcore 的单元测试：混合流分离、通道数据中心、频谱计算、自定义指令。
 // 运行：构建后执行 ctest，或者直接运行 tst_streamdecoder 这个程序
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
@@ -89,6 +91,8 @@ private slots:
     void functionGeneratesWithoutDevice();
     void functionRestoreKeepsSlots();
     void legacyVirtualChannelsBecomeFunctions();
+    void functionRunModes();
+    void functionRunModeSavedAndInferred();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
     void virtualChannelsUseElapsedTime();
@@ -1379,6 +1383,7 @@ FunctionDefinition oneOutput(const QString &name, const QString &body, const QSt
     def.name = name;
     def.code = QStringLiteral("function tick(ctx) { %1 }").arg(body);
     def.outputs = {{key, name, QString(), QColor("#3b82f6")}};
+    def.runMode = FunctionDefinition::RunMode::Generate;  // 没有设备数据时也出数(有的测试靠它)
     return def;
 }
 
@@ -1622,6 +1627,86 @@ void TestStreamDecoder::legacyVirtualChannelsBecomeFunctions()
     QCOMPARE(store.channel(4).samples.last(), 9.0f);
     QCOMPARE(store.channel(5).samples.last(), 3.0f);
     QCOMPARE(functions.functions().size(), 4);  // 再存出来只有 functions
+}
+
+// 跟随输入：只在设备帧到达时算，设备停了不出数、不推动时间轴；
+// 持续生成：没有设备数据时按采样率出数。只要有一个持续生成的，空闲帧就会往前走(跟随输入的输出留空)
+void TestStreamDecoder::functionRunModes()
+{
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
+    FunctionManager functions(&store);
+    FunctionDefinition follow = oneOutput("跟随", "return ctx.value('Ia') * 2;");
+    follow.runMode = FunctionDefinition::RunMode::FollowInput;
+    QVERIFY(functions.addFunction(follow));
+
+    functions.advanceIdleTo(1.0);
+    functions.advanceIdleTo(2.0);
+    QCOMPARE(store.totalFrames(), qint64(0));  // 只有跟随输入的：设备不发，什么都不加
+
+    const QList<QList<float>> frames{{3.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 2.1);
+    QCOMPARE(lastOf(store, "跟随"), 6.0f);
+    functions.advanceIdleTo(3.0);
+    QCOMPARE(store.totalFrames(), qint64(1));  // 设备停了：还是只有那一帧
+
+    FunctionDefinition generate = oneOutput("生成", "return 7;");
+    generate.code += QStringLiteral("\ntick.sampleRate = 100;");
+    QVERIFY(functions.addFunction(generate));
+    functions.advanceIdleTo(4.0);
+    functions.advanceIdleTo(4.5);
+    QVERIFY(store.totalFrames() >= 50);  // 有一个持续生成的：时间轴照样往前走
+    QCOMPARE(lastOf(store, "生成"), 7.0f);
+    QVERIFY(std::isnan(lastOf(store, "跟随")));  // 跟随输入的在空闲帧里留空
+}
+
+namespace {
+// 跟图形编辑器生成的格式一样：图形 JSON(base64)+ 其余代码的哈希
+QString graphCode(const QString &source, const QString &body)
+{
+    const QByteArray graph = QJsonDocument(QJsonObject{{"source", source}}).toJson(QJsonDocument::Compact).toBase64();
+    const QByteArray hash = QCryptographicHash::hash(body.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("// velix-graph: %1\n// velix-graph-hash: %2\n%3")
+        .arg(QString::fromLatin1(graph), QString::fromLatin1(hash), body);
+}
+} // namespace
+
+// 运行方式存进 JSON；v0.7.0 及以前的定义没有这一项：图形选实际通道 → 跟随输入，其他 → 持续生成(以前的行为)
+void TestStreamDecoder::functionRunModeSavedAndInferred()
+{
+    using Mode = FunctionDefinition::RunMode;
+    FunctionDefinition def = oneOutput("F", "return 1;");
+    for (Mode mode : {Mode::FollowInput, Mode::Generate}) {
+        def.runMode = mode;
+        FunctionDefinition loaded;
+        QVERIFY(FunctionDefinition::fromJson(def.toJson(), &loaded));
+        QVERIFY(loaded.runMode == mode);
+    }
+    QVERIFY(FunctionDefinition().runMode == Mode::FollowInput);  // 新建默认跟随输入
+
+    const QString body = QStringLiteral("function tick(ctx) {\n    let value = ctx.value(\"Ia\");\n    return value;\n}\n");
+    const QString fromChannel = graphCode("channel", body);
+    QCOMPARE(FunctionDefinition::graphSource(fromChannel), QStringLiteral("channel"));
+    QVERIFY(FunctionDefinition::inferRunMode(fromChannel) == Mode::FollowInput);
+    QVERIFY(FunctionDefinition::inferRunMode(graphCode("sine", body)) == Mode::Generate);
+    QString edited = fromChannel;
+    edited.replace("return value;", "return value + 1;");  // 手改过：哈希对不上，算手写
+    QVERIFY(FunctionDefinition::graphSource(edited).isEmpty());
+    QVERIFY(FunctionDefinition::inferRunMode(edited) == Mode::Generate);
+    QVERIFY(FunctionDefinition::inferRunMode("function tick(ctx) { return 1; }") == Mode::Generate);
+
+    QJsonObject old = def.toJson();
+    old.remove("runMode");
+    old.insert("code", fromChannel);
+    FunctionDefinition loaded;
+    QVERIFY(FunctionDefinition::fromJson(old, &loaded));
+    QVERIFY(loaded.runMode == Mode::FollowInput);
+
+    const QJsonArray migrated = FunctionDefinition::migrateLegacyVirtualChannels(
+        {QJsonObject{{"name", "两倍"}, {"code", fromChannel}}, QJsonObject{{"name", "正弦"}, {"code", "function tick(ctx) { return Math.sin(ctx.time); }"}}});
+    QCOMPARE(migrated.at(0).toObject().value("runMode").toString(), QStringLiteral("input"));
+    QCOMPARE(migrated.at(1).toObject().value("runMode").toString(), QStringLiteral("generate"));
 }
 
 // 已知频率和幅值的正弦波叠在一起，频谱里应该在对的位置找到对的高度

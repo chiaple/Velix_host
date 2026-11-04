@@ -18,12 +18,19 @@ struct FunctionOutput
 
 struct FunctionDefinition
 {
+    // 运行方式：
+    //   FollowInput 跟随输入：只在收到设备帧时算；设备停发，这个 function 不出数，也不推动时间轴
+    //   Generate    持续生成：没有设备数据时按 tick.sampleRate 自己出数。工作台上只要有一个持续生成的 function，
+    //               共用的时间轴就一直往前走(这正是持续生成的意思)
+    enum class RunMode { FollowInput, Generate };
+
     QString id;
     QString name;
     QString code;
     QList<FunctionOutput> outputs;
     bool enabled = true;
     int sampleRate = 1000;
+    RunMode runMode = RunMode::FollowInput;  // 新建的默认跟随输入
 
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &object, FunctionDefinition *out, QString *error = nullptr);
@@ -32,4 +39,10 @@ struct FunctionDefinition
     // 读布局、录制文件里的 virtualChannels 时用；migrate 还带上保存时的通道位置(storeIndex、actualChannelCount)
     static FunctionDefinition fromLegacyVirtualChannel(const QJsonObject &legacy);
     static QJsonArray migrateLegacyVirtualChannels(const QJsonArray &legacy);
+
+    // 图形编辑生成、没被手改过的代码：返回图形里选的信号源("channel"、"sine"……)；手写的代码返回空
+    static QString graphSource(const QString &code);
+    // 老定义没存运行方式时怎么定：图形选的是实际通道 → 跟随输入；其他(图形生成的信号、手写代码) → 持续生成，
+    // 跟以前虚拟通道 / function 一直会自己出数的行为一样
+    static RunMode inferRunMode(const QString &code);
 };

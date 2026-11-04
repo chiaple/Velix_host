@@ -219,6 +219,11 @@ void VirtualChannelGraphEditor::updateSourceFields()
                             || source == QLatin1String("triangle"));
     m_phase->setEnabled(m_frequency->isEnabled());
     m_constant->setEnabled(source == QLatin1String("constant"));
+    // 信号源是实际通道：跟着设备帧算(跟随输入)，用不到虚拟采样率
+    m_sampleRate->setEnabled(source != QLatin1String("channel"));
+    m_sampleRate->setToolTip(source == QLatin1String("channel")
+        ? tr("信号源是实际通道：跟随设备帧计算，设备停发就停，用不到采样率。")
+        : tr("没有设备数据时的采样率；多个持续生成的 function 共用其中最高的采样率。"));
     updateConditionFields();
 }
 

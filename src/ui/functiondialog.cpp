@@ -1,5 +1,6 @@
 #include "ui/functiondialog.h"
 
+#include <QComboBox>
 #include <QDateTime>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -40,6 +41,21 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_code = new QPlainTextEdit(this);
     m_code->setMinimumSize(520, 260);
     m_graph = new VirtualChannelGraphEditor(store, this);
+
+    m_runMode = new QComboBox(this);
+    m_runMode->setObjectName(QStringLiteral("functionRunMode"));
+    m_runMode->addItem(tr("跟随输入"), int(FunctionDefinition::RunMode::FollowInput));
+    m_runMode->addItem(tr("持续生成"), int(FunctionDefinition::RunMode::Generate));
+    m_runMode->setToolTip(tr("跟随输入：只在收到设备数据时算，设备停发，这个 function 和时间轴都停。\n"
+                             "持续生成：没有设备数据时按 tick.sampleRate 自己出数。\n"
+                             "工作台上只要有一个 function 持续生成，共用的时间轴就会一直往前走。"));
+    m_runModeHint = new QLabel(this);
+    m_runModeHint->setProperty("role", "hint");
+    m_runModeHint->setWordWrap(true);
+    connect(m_runMode, &QComboBox::activated, this, [this](int index) {
+        m_manualRunMode = index;
+        updateRunMode();
+    });
 
     m_multiButton = new QPushButton(tr("＋ 多路输出"), this);
     m_multiButton->setToolTip(tr("一个脚本同时算出几个通道：脚本返回 {key: 值}，每个 key 一个通道"));
@@ -82,6 +98,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         const FunctionDefinition existing = functions->definition(index);
         m_name->setText(existing.name);
         m_code->setPlainText(existing.code);
+        m_manualRunMode = qMax(0, m_runMode->findData(int(existing.runMode)));
         initialError = functions->functionError(index);
         if (existing.outputs.size() == 1) {
             m_unit->setText(existing.outputs.first().unit);
@@ -144,6 +161,8 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_form = new QFormLayout;
     m_form->addRow(tr("名称"), m_name);
     m_form->addRow(tr("单位"), m_unit);
+    m_form->addRow(tr("运行方式"), m_runMode);
+    m_form->addRow(QString(), m_runModeHint);
     auto *multiRow = new QHBoxLayout;
     multiRow->addWidget(m_multiButton);
     multiRow->addStretch();
@@ -165,8 +184,11 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         m_code->setPlainText(generated);
         m_syncing = false;
         m_syncHint->setText(tr("图形和代码已同步。"));
+        updateRunMode();
     });
     connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
+        if (!m_syncing)
+            updateRunMode();
         if (m_syncing || !graphAvailable())
             return;
         m_syncing = true;
@@ -178,8 +200,32 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
 
     m_multi = !startMulti; // 让 setMultiOutput 一定刷新一次界面
     setMultiOutput(startMulti);
+    updateRunMode();
     if (!initialError.isEmpty())
         showError(initialError);
+}
+
+void FunctionDialog::updateRunMode()
+{
+    const QString source = m_multi ? QString() : FunctionDefinition::graphSource(m_code->toPlainText());
+    const bool fromGraph = !source.isEmpty();
+    if (fromGraph) {
+        const auto mode = source == QLatin1String("channel") ? FunctionDefinition::RunMode::FollowInput
+                                                             : FunctionDefinition::RunMode::Generate;
+        m_runMode->setCurrentIndex(m_runMode->findData(int(mode)));
+    } else {
+        if (m_runModeFromGraph)  // 刚从图形代码改成手写：先沿用图形定的方式(比如正弦还是持续生成)
+            m_manualRunMode = m_runMode->currentIndex();
+        m_runMode->setCurrentIndex(m_manualRunMode);
+    }
+    m_runModeFromGraph = fromGraph;
+    m_runMode->setEnabled(!fromGraph);
+    const bool generate = m_runMode->currentData().toInt() == int(FunctionDefinition::RunMode::Generate);
+    QString hint = generate ? tr("没有设备数据时按 tick.sampleRate 自己出数；只要有一个 function 持续生成，时间轴就会一直走。")
+                            : tr("只在收到设备数据时算；设备停发，这个 function 和时间轴都停。");
+    if (fromGraph)
+        hint = tr("图形模式按信号源决定：实际通道跟随输入，正弦 / 方波 / 三角 / 噪声 / 常数持续生成。") + hint;
+    m_runModeHint->setText(hint);
 }
 
 bool FunctionDialog::graphAvailable() const
@@ -275,6 +321,7 @@ bool FunctionDialog::save(QString *error)
     };
     def.name = name;
     def.code = code;
+    def.runMode = FunctionDefinition::RunMode(m_runMode->currentData().toInt());
     def.outputs.clear();
     if (m_multi) {
         for (int row = 0; row < m_outputs->rowCount(); ++row) {

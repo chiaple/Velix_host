@@ -1,6 +1,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QTest>
+#include <QDialogButtonBox>
 #include <QToolButton>
 #include <QComboBox>
 #include <QSignalSpy>
@@ -19,6 +20,7 @@
 #include "data/functionmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
+#include "ui/functiondialog.h"
 #include "ui/tile.h"
 #include "ui/waveformview.h"
 #include "data/timewindow.h"
@@ -37,6 +39,7 @@ private slots:
     void clickingErrorOpensEditor();
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
+    void runModeFollowsGraphSource();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -296,6 +299,40 @@ void TestVirtualGraphEditor::bindingsFollowRemovedChannels()
     QCOMPARE(replaced.size(), 1);
     QVERIFY(functions.removeFunction(0));  // 平常删 function 不发这两个信号
     QCOMPARE(replacing.size(), 1);
+}
+
+// 运行方式：图形里选正弦 → 持续生成、选实际通道 → 跟随输入(下拉框灰掉)；手写代码时自己选，默认跟随输入
+void TestVirtualGraphEditor::runModeFollowsGraphSource()
+{
+    ChannelStore store;
+    store.applyMeta({{"current", "A"}});
+    FunctionManager functions(&store);
+    FunctionDialog dialog(&store, &functions);
+    auto *mode = dialog.findChild<QComboBox *>("functionRunMode");
+    auto *source = dialog.findChild<QComboBox *>("virtualSource");
+    auto *code = dialog.findChild<QPlainTextEdit *>();
+    QVERIFY(mode && source && code);
+    // 新建默认图形是正弦：持续生成，不能改
+    QCOMPARE(mode->currentText(), QStringLiteral("持续生成"));
+    QVERIFY(!mode->isEnabled());
+    source->setCurrentIndex(source->findData("channel"));
+    QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
+    QVERIFY(!mode->isEnabled());
+
+    // 手改代码：能选了，先沿用图形定的(跟随输入)
+    code->setPlainText("function tick(ctx) { return Math.sin(ctx.time); }");
+    QVERIFY(mode->isEnabled());
+    QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
+    mode->setCurrentIndex(1);
+    emit mode->activated(1);
+    QCOMPARE(mode->currentText(), QStringLiteral("持续生成"));
+    dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    QCOMPARE(functions.functionCount(), 1);
+    QVERIFY(functions.definition(0).runMode == FunctionDefinition::RunMode::Generate);
+
+    // 再打开编辑：手写代码，下拉框是存下来的方式
+    FunctionDialog edit(&store, &functions, 0);
+    QCOMPARE(edit.findChild<QComboBox *>("functionRunMode")->currentText(), QStringLiteral("持续生成"));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

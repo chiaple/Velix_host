@@ -6,6 +6,7 @@
 class ChannelStore;
 class FunctionManager;
 class VirtualChannelGraphEditor;
+class QComboBox;
 class QFormLayout;
 class QLineEdit;
 class QPlainTextEdit;
@@ -30,6 +31,9 @@ private:
     void addOutputRow(const QString &key = {}, const QString &name = {}, const QString &unit = {});
     void setMultiOutput(bool multi);
     void showError(const QString &error);
+    // 运行方式：图形生成的代码按信号源定(实际通道 = 跟随输入，其他 = 持续生成)，下拉框灰掉；
+    // 手写代码 / 多路输出由用户选，默认跟随输入
+    void updateRunMode();
     bool save(QString *error);
     bool removeTarget(QString *error);
     bool graphAvailable() const;
@@ -44,6 +48,10 @@ private:
     QFormLayout *m_form = nullptr;
     QLineEdit *m_name = nullptr;
     QLineEdit *m_unit = nullptr;
+    QComboBox *m_runMode = nullptr;
+    QLabel *m_runModeHint = nullptr;
+    int m_manualRunMode = 0;  // 用户在代码模式下选的(下拉框的下标)，切回图形再切出来时还原
+    bool m_runModeFromGraph = false;  // 上一次是不是按图形定的：图形代码被手改时沿用图形定的方式，不跳回默认
     QPushButton *m_multiButton = nullptr;
     QWidget *m_outputsBox = nullptr;
     QTableWidget *m_outputs = nullptr;

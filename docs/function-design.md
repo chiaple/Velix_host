@@ -44,7 +44,15 @@ function tick(ctx) {
   转成一路输出(key 是 `value`)的 function，通道位置(`storeIndex`、`actualChannelCount`)原样带过去；
   `FunctionManager::setDefinitions(functions, legacyVirtualChannels)` 把两边合起来按位置从小到大插回去。保存只写 `functions`(布局版本 5)。
 - 很老的布局没存位置、恢复时又没连设备：输出先临时放着，第一次收到设备数据时挪到设备通道后面(旧版「设备通道在前」的规则)。
-- 没有设备数据时 `FunctionManager` 自己每 20 ms 按经过的时间补帧，采样率取所有 function 的 `tick.sampleRate` 里最高的(默认 1000 Hz)。
+- **运行方式**(`FunctionDefinition::runMode`，JSON 里 `"runMode": "input" | "generate"`)：
+  - 跟随输入(默认)：只在设备帧到达时算。设备停发，这个 function 不出数，也不推动时间轴
+  - 持续生成：没有设备数据时 `FunctionManager` 每 20 ms 按经过的时间补帧，采样率取所有持续生成的 function 的
+    `tick.sampleRate` 里最高的(默认 1000 Hz)。工作台上只要有一个持续生成的，共用的时间轴就一直往前走，
+    跟随输入的 function 在这些空闲帧里留空(NaN)——这正是持续生成的预期效果
+  - 图形模式按信号源自动定：实际通道 → 跟随输入；正弦 / 方波 / 三角 / 噪声 / 常数 → 持续生成(对话框里下拉框灰掉)。
+    手写代码可能既读通道又生成信号，软件判断不了意图，所以代码模式 / 多路输出由用户在「运行方式」里选
+  - v0.7.0 及以前保存的定义没有这一项：图形选的是实际通道 → 跟随输入，其他(图形生成的信号、手写代码) → 持续生成，
+    跟以前一直会自己出数的行为一样(`FunctionDefinition::inferRunMode`)
 - 一路输出时，脚本返回的不是带这个 key 的对象，就跟以前的虚拟通道一样用 `+r` 转成数。
 - 脚本返回数字时仍按单输出处理；
 - 录制文件、布局里的旧 `virtualChannels` 能读；
