@@ -92,6 +92,7 @@ private slots:
     void functionRestoreKeepsSlots();
     void legacyVirtualChannelsBecomeFunctions();
     void functionRunModes();
+    void functionReadsAutomationVariables();
     void functionsWithoutSlotsDontPad();
     void functionRunModeSavedAndInferred();
     void virtualChannelsKeepSlots();
@@ -1752,6 +1753,30 @@ void TestStreamDecoder::functionsWithoutSlotsDontPad()
     FunctionManager keepSlots(&padded);
     keepSlots.setDefinitions(saved);
     QCOMPARE(padded.count(), 11);  // 带着位置恢复：按设备的 10 路补齐(设备布局要这样，CSV 不要)
+}
+
+// function 里 ctx.var("名字") 读自动化的变量：像数的是数，其他是文字，没有的是 undefined
+void TestStreamDecoder::functionReadsAutomationVariables()
+{
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("温度"), QStringLiteral("C")}});
+    FunctionManager functions(&store);
+    QHash<QString, QString> vars{{"LIMIT", "80"}, {"MODE", "fast"}};
+    functions.setVariableReader([&vars](const QString &name) -> std::optional<QString> {
+        if (!vars.contains(name))
+            return std::nullopt;
+        return vars.value(name);
+    });
+    QVERIFY(functions.addFunction(oneOutput("超限",
+        "return ctx.value('温度') > ctx.var('LIMIT') && ctx.var('MODE') === 'fast' && ctx.var('NONE') === undefined ? 1 : 0;")));
+    const QList<QList<float>> frames{{85.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.0);
+    QCOMPARE(lastOf(store, "超限"), 1.0f);
+    vars.insert("LIMIT", "90");  // 流程改了阈值：function 下一帧就用新的
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.1);
+    QCOMPARE(lastOf(store, "超限"), 0.0f);
 }
 
 // 跟随输入：只在设备帧到达时算，设备停了不出数、不推动时间轴；

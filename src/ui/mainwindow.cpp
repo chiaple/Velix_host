@@ -182,6 +182,17 @@ MainWindow::MainWindow(QWidget *parent)
         return names;
     });
     m_runner->setChannelReader(readChannel);
+    // function 里 ctx.var("名字")：最近一次运行流程时的值(流程用「设变量」改阈值、切阶段，function 跟着变)；
+    // 没运行过的变量用「变量」里设的值
+    m_functions->setVariableReader([this](const QString &name) -> std::optional<QString> {
+        const Automation::Variables &running = m_runner->variables();
+        if (running.contains(name))
+            return running.value(name);
+        const Automation::Variables &globals = m_automation->variables();
+        if (globals.contains(name))
+            return globals.value(name);
+        return std::nullopt;
+    });
     m_channelSender->setCommandStore(m_commands);
     QSettings sendSettings;
     ChannelSender::Config sendConfig;

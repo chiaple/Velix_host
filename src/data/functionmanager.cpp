@@ -34,6 +34,18 @@ const QString kStoreIndex = QStringLiteral("storeIndex");
 const QString kActualChannelCount = QStringLiteral("actualChannelCount");
 } // namespace
 
+QJSValue FunctionContext::var(const QString &name) const
+{
+    const std::optional<QString> text = m_variableReader && *m_variableReader ? (*m_variableReader)(name) : std::nullopt;
+    if (!text)
+        return QJSValue(QJSValue::UndefinedValue);
+    bool ok = false;
+    const double number = text->trimmed().toDouble(&ok);
+    if (ok && !text->trimmed().isEmpty())
+        return QJSValue(number);
+    return QJSValue(*text);
+}
+
 void FunctionContext::setValues(const QHash<QString, float> &values)
 {
     m_values.clear();
@@ -106,6 +118,7 @@ bool FunctionManager::compile(const FunctionDefinition &definition, Runtime &run
     }
     runtime.engine = std::make_unique<QJSEngine>();
     runtime.context = new FunctionContext();
+    runtime.context->setVariableReader(&m_variableReader);
     QJSEngine::setObjectOwnership(runtime.context, QJSEngine::JavaScriptOwnership);
     runtime.context->setState(runtime.engine->newObject());  // ctx.state：跨帧保存的东西
     runtime.contextObject = runtime.engine->newQObject(runtime.context);

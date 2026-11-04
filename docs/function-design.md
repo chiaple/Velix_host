@@ -44,6 +44,9 @@ function tick(ctx) {
   转成一路输出(key 是 `value`)的 function，通道位置(`storeIndex`、`actualChannelCount`)原样带过去；
   `FunctionManager::setDefinitions(functions, legacyVirtualChannels)` 把两边合起来按位置从小到大插回去。保存只写 `functions`(布局版本 5)。
 - 很老的布局没存位置、恢复时又没连设备：输出先临时放着，第一次收到设备数据时挪到设备通道后面(旧版「设备通道在前」的规则)。
+- **读自动化的变量**：`ctx.var("阈值")`。值像数就是数，不然是文字，没有这个变量是 `undefined`。
+  是最近一次运行流程时的值(流程用「设变量」改阈值、切测试阶段，function 跟着变)，没运行过的用「变量」里设的值。
+  引擎不认识自动化：主窗口用 `FunctionManager::setVariableReader` 接上
 - **运行方式**(`FunctionDefinition::runMode`，JSON 里 `"runMode": "input" | "generate"`)：
   - 跟随输入(默认)：只在设备帧到达时算。设备停发，这个 function 不出数，也不推动时间轴
   - 持续生成：没有设备数据时 `FunctionManager` 每 20 ms 按经过的时间补帧，采样率取所有持续生成的 function 的

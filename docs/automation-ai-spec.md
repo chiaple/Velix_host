@@ -42,6 +42,8 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
 - Rule `consecutive`: counts only lines where extract finds a value; a found-but-failing line resets the count.
 - Rule `rising`: fires once when the condition goes from false to true (`n` = consecutive matches needed, debounce); stays quiet while it remains true; re-arms after it becomes false. Use it for alarms ("temp > 80" → handle once).
 - Flows started by a rule get `${TRIGGER_LINE}` (the triggering line, or "温度 = 85" for channel rules) and `${TRIGGER_VALUE}` (the extracted value). Empty for manual / onConnect runs. Use them to reply to what the device sent: rule `extract` picks the value, flow sends `"ACK ${TRIGGER_VALUE}"`.
+- `set` with `"calc": true`: `value` is a JavaScript expression; variables by bare name (`N + 1`), `ch("name")` = channel's latest value; result stored as text (numbers, `true`/`false`). Without `calc`, `"${N}+1"` is literal text.
+- Functions (waveform JavaScript) read automation variables with `ctx.var("NAME")` (latest run's value, else the configured initial value) — e.g. a flow `set`s THRESHOLD and the function uses it.
 - Top-level `onConnect: {"flow": "<id>", "delayMs": 500}` runs a flow every time a real device connection opens (not CSV / replay).
 - `extract.channel` (`{"mode":"channel","channel":"温度"}`): reads a waveform channel's numeric value instead of a text line.
   Rules and `wait` check it once per data frame (frames where the channel has no value are ignored; `consecutive` counts frames);

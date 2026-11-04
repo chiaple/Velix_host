@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "data/functiondefinition.h"
@@ -35,6 +36,11 @@ public:
     }
 
     Q_INVOKABLE double value(const QString &name) const { return m_values.value(name, 0.0); }
+    // 自动化的变量：ctx.var("阈值")。值像数就是数，不然是文字；没有这个变量是 undefined。
+    // 流程正在跑或跑过时是最近一次运行里的值，没跑过是「变量」里设的值(见 FunctionManager::setVariableReader)
+    Q_INVOKABLE QJSValue var(const QString &name) const;
+    using VariableReader = std::function<std::optional<QString>(const QString &name)>;
+    void setVariableReader(const VariableReader *reader) { m_variableReader = reader; }
     qint64 frame() const { return m_frame; }
     double time() const { return m_time; }
     double rate() const { return m_rate; }
@@ -53,6 +59,7 @@ private:
     double m_rate = 0.0;
     QHash<QString, double> m_values;
     QJSValue m_state;
+    const VariableReader *m_variableReader = nullptr;  // 指向 FunctionManager 里那一份
 };
 
 // function：一段 JavaScript(function tick(ctx))，执行一次，返回一个数(一路输出)或 {key: 值}(多路输出)，
@@ -89,6 +96,9 @@ public:
     int functionForOutputChannel(int storeIndex) const;
     int functionCount() const { return int(m_functions.size()); }
     QString functionError(int functionIndex) const;  // 空 = 正常运行
+
+    // function 里 ctx.var("名字") 读自动化的变量：主窗口接上(引擎不认识自动化)
+    void setVariableReader(const FunctionContext::VariableReader &reader) { m_variableReader = reader; }
 
     // 与设备到达时间相同的单调时钟(秒)。回放时传录制时间；测试可传确定的时间
     void processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame = -1);
@@ -129,6 +139,7 @@ private:
     ChannelStore *m_store;
     std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<std::unique_ptr<Runtime>> m_functions;
+    FunctionContext::VariableReader m_variableReader;
     QTimer m_idleTimer;
     QElapsedTimer m_clock;
     double m_lastActualTime = -1.0;
