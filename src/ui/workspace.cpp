@@ -628,7 +628,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 
 // 布局 JSON 的样子：
 // {
-//   "version": 3, "currentPage": 0, "windowFrames": 5000,   旧版本的格子大，读的时候换算(见 restoreLayout)
+//   "version": 5, "currentPage": 0, "windowFrames": 5000,   旧版本的格子大，读的时候换算(见 restoreLayout)
 //   "pages": [
 //     {"name": "页面 1", "tiles": [
 //         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 240, "h": 60, "settings": {...}},
