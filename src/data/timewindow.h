@@ -18,6 +18,9 @@ public:
         qsizetype count = 0;
         qint64 firstFrameNumber = 0;  // 这一段第一帧的编号(从连接开始数)，横轴刻度用
         qint64 scrolledBack = 0;      // 实际往回翻了多少帧(翻到最老的数据就停住)
+        // 往回翻时不足一帧的那部分(0 ~ 1)：画面整体再往右挪这么多帧，拖动时不用一帧一帧地跳。
+        // 要画的话还得用到 first 前面的那一帧(first 一定 > 0，不然翻不了这么多)
+        double fraction = 0.0;
     };
 
     static constexpr qsizetype kMinSize = 10;  // 横轴最少显示多少帧，再放大就没意义了
@@ -34,6 +37,8 @@ public:
 
     // 暂停时翻看历史：正数往更早的数据翻，负数往更新的数据翻。没暂停时不起作用
     void scrollBy(qint64 frames);
+    // 跟 scrollBy 一样，但可以挪不到一帧(左右拖动波形用)：画面跟着鼠标走，放大到一屏只有几十个点时也不一跳一跳
+    void scrollByFrames(double frames);
 
     // 时间轴滑块用：最多能往回翻多少帧(窗口左边碰到最老的数据)，以及直接跳到往回第几帧
     qint64 maxScrollBack() const;
@@ -68,6 +73,7 @@ private:
     bool m_paused = false;
     qint64 m_pausedTotal = 0;  // 暂停那一刻一共收到了多少帧
     qint64 m_scrollBack = 0;   // 暂停后往回翻了多少帧
+    double m_scrollFraction = 0.0;  // 再往回不足一帧的部分(0 ~ 1)，见 Range::fraction
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;

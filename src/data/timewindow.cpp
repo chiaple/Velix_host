@@ -34,6 +34,7 @@ void TimeWindow::setPaused(bool paused)
     m_paused = paused;
     m_pausedTotal = m_store->totalFrames();
     m_scrollBack = 0;
+    m_scrollFraction = 0.0;
     emit changed();
 }
 
@@ -43,11 +44,29 @@ void TimeWindow::scrollBy(qint64 frames)
     setScrollBack(currentRange().scrolledBack + frames);
 }
 
+void TimeWindow::scrollByFrames(double frames)
+{
+    if (!m_paused || !std::isfinite(frames))
+        return;
+    const Range range = currentRange();
+    const double maxBack = double(maxScrollBack());
+    const double target = qBound(0.0, double(range.scrolledBack) + range.fraction + frames, maxBack);
+    const double whole = std::floor(target);
+    const qint64 back = qint64(whole);
+    const double fraction = back >= maxScrollBack() ? 0.0 : target - whole;  // 翻到最老的数据就停住，不留零头
+    if (back == m_scrollBack && fraction == m_scrollFraction)
+        return;
+    m_scrollBack = back;
+    m_scrollFraction = fraction;
+    emit changed();
+}
+
 void TimeWindow::setScrollBack(qint64 frames)
 {
     if (!m_paused)
         return;
     m_scrollBack = qBound<qint64>(0, frames, maxScrollBack());
+    m_scrollFraction = 0.0;
     emit changed();
 }
 
@@ -78,7 +97,10 @@ TimeWindow::Range TimeWindow::currentRange() const
     // 往回翻：窗口整体往前挪，最多挪到窗口左边碰到最老的数据
     Range range;
     if (m_paused) {
-        range.scrolledBack = qBound<qint64>(0, m_scrollBack, maxScrollBack());
+        const qint64 maxBack = maxScrollBack();
+        range.scrolledBack = qBound<qint64>(0, m_scrollBack, maxBack);
+        if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
+            range.fraction = m_scrollFraction;
         end -= range.scrolledBack;
     }
 

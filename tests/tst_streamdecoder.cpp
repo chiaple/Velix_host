@@ -102,6 +102,7 @@ private slots:
     void virtualScriptErrorsPauseAndRecover();
     void timeWindowFollowsAndPauses();
     void timeWindowZoomAndScroll();
+    void timeWindowScrollsBySubFrames();
     void storeValueAtFrame();
     void timeWindowCursors();
     void simulatedSourceThroughDecoder();
@@ -1041,6 +1042,49 @@ void TestStreamDecoder::timeWindowFollowsAndPauses()
     window.setPaused(false);
     range = window.currentRange();
     QCOMPARE(range.firstFrameNumber, 160 - 20);  // 继续后跳回最新
+}
+
+// 左右拖动可以挪不到一帧：零头记在 fraction 里，累加够一帧再进位；翻到最老的数据就停住、不留零头
+void TestStreamDecoder::timeWindowScrollsBySubFrames()
+{
+    ChannelStore store(100);
+    TimeWindow window(&store);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 80; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    window.setSize(20);
+
+    window.scrollByFrames(0.4);  // 没暂停：不动
+    QCOMPARE(window.currentRange().fraction, 0.0);
+
+    window.setPaused(true);
+    window.scrollByFrames(0.4);
+    QCOMPARE(window.currentRange().scrolledBack, 0);
+    QVERIFY(std::abs(window.currentRange().fraction - 0.4) < 1e-9);
+    window.scrollByFrames(0.4);
+    window.scrollByFrames(0.4);  // 一共 1.2 帧
+    QCOMPARE(window.currentRange().scrolledBack, 1);
+    QVERIFY(std::abs(window.currentRange().fraction - 0.2) < 1e-9);
+    QCOMPARE(window.currentRange().firstFrameNumber, 59);
+    window.scrollByFrames(-0.5);  // 往回拖：借位
+    QCOMPARE(window.currentRange().scrolledBack, 0);
+    QVERIFY(std::abs(window.currentRange().fraction - 0.7) < 1e-9);
+    window.scrollByFrames(-5.0);  // 拖过最新：停在 0
+    QCOMPARE(window.currentRange().scrolledBack, 0);
+    QCOMPARE(window.currentRange().fraction, 0.0);
+
+    window.scrollByFrames(1000.5);  // 翻到最老的数据：停住，不留零头(前面没有帧可画了)
+    QCOMPARE(window.currentRange().scrolledBack, 60);
+    QCOMPARE(window.currentRange().fraction, 0.0);
+
+    window.scrollByFrames(-10.3);
+    QVERIFY(window.currentRange().fraction > 0.0);
+    window.setScrollBack(5);  // 时间轴滑块按整帧跳：零头清掉
+    QCOMPARE(window.currentRange().fraction, 0.0);
+    window.scrollByFrames(0.5);
+    window.setPaused(false);  // 继续：回到最新，零头也清掉
+    QCOMPARE(window.currentRange().fraction, 0.0);
 }
 
 void TestStreamDecoder::timeWindowZoomAndScroll()

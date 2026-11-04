@@ -128,7 +128,7 @@ private:
     QPointF m_dragStart;
     double m_dragStartYMin = 0.0;
     double m_dragStartYMax = 0.0;
-    double m_dragLastX = 0.0;  // 左右拖时，上次已经换算成帧数的位置
+    double m_dragLastX = 0.0;  // 左右拖时上一次鼠标的位置
 
     // 鼠标悬停读数：鼠标在不在图上、在哪
     bool m_hovering = false;

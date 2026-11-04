@@ -252,14 +252,16 @@ QRectF WaveformView::plotRect() const
 double WaveformView::xOfFrame(const TimeWindow::Range &range, qint64 frame) const
 {
     const QRectF plot = plotRect();
-    return plot.left() + double(frame - range.firstFrameNumber) * plot.width() / double(qMax<qsizetype>(1, range.count - 1));
+    // range.fraction：往回翻了不到一帧的零头，整体再往右挪这么多(拖动时画面跟手)
+    return plot.left() + (double(frame - range.firstFrameNumber) + range.fraction) * plot.width()
+                             / double(qMax<qsizetype>(1, range.count - 1));
 }
 
 // 反过来：横坐标 x 离哪一帧最近。超出两头就算最边上那一帧
 qint64 WaveformView::frameAtX(const TimeWindow::Range &range, double x) const
 {
     const QRectF plot = plotRect();
-    const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.count - 1)) / plot.width();
+    const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.count - 1)) / plot.width() - range.fraction;
     return range.firstFrameNumber + qBound<qint64>(0, std::llround(index), qMax<qsizetype>(0, range.count - 1));
 }
 
@@ -389,13 +391,10 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         const double shift = moved.y() / plot.height() * (m_dragStartYMax - m_dragStartYMin);
         setManualYRange(m_dragStartYMin + shift, m_dragStartYMax + shift);
     } else if (m_window->isPaused()) {
-        // 往右拖看更早的数据。像素换算成帧数，不够一帧的部分留到下次
-        const double framesPerPixel = double(m_window->currentRange().count) / plot.width();
-        const auto frames = qint64(std::llround((pos.x() - m_dragLastX) * framesPerPixel));
-        if (frames != 0) {
-            m_window->scrollBy(frames);
-            m_dragLastX += double(frames) / framesPerPixel;
-        }
+        // 往右拖看更早的数据。像素换算成帧数，不够一帧的也挪(TimeWindow 记着零头)，画面跟着鼠标走
+        const double framesPerPixel = double(qMax<qsizetype>(1, m_window->currentRange().count - 1)) / plot.width();
+        m_window->scrollByFrames((pos.x() - m_dragLastX) * framesPerPixel);
+        m_dragLastX = pos.x();
     }
 }
 
@@ -481,6 +480,10 @@ void WaveformView::paintEvent(QPaintEvent *)
     // ---- 2. 取出每个可见通道的数据，同时找出纵轴范围(手动纵轴时找出来也不用) ----
     const int columns = int(plot.width());
     const bool decimate = count > qsizetype(columns) * 2;  // 点比像素多很多才降采样
+    // 拖动时不足一帧的零头：整体往右挪 fraction 帧，左边空出来的那一点用前一帧补上(extra)。
+    // 降采样时一帧不到半个像素，挪不挪看不出来，不管它
+    const double fraction = decimate ? 0.0 : range.fraction;
+    const qsizetype extra = fraction > 0.0 && first > 0 ? 1 : 0;
 
     std::vector<Trace> traces;
     float yMin = std::numeric_limits<float>::max();
@@ -520,8 +523,8 @@ void WaveformView::paintEvent(QPaintEvent *)
             });
             std::for_each(trace.hi.begin(), trace.hi.end(), widenRange);
         } else {
-            trace.lo.reserve(size_t(count));
-            channel.samples.forEach(first, count, [&](float v) { trace.lo.push_back(v); });
+            trace.lo.reserve(size_t(count + extra));
+            channel.samples.forEach(first - extra, count + extra, [&](float v) { trace.lo.push_back(v); });
         }
         std::for_each(trace.lo.begin(), trace.lo.end(), widenRange);
 
@@ -567,7 +570,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
 
-    auto mapX = [&](double index) { return plot.left() + index * plot.width() / double(count - 1); };
+    auto mapX = [&](double index) { return plot.left() + (index + fraction) * plot.width() / double(count - 1); };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
 
     // ---- 3. 网格和刻度 ----
@@ -595,6 +598,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         const double tLast = double(firstFrameNumber + count - 1) * dt;
         for (double t = std::ceil(tFirst / tStep) * tStep; t <= tLast + tStep * 1e-9; t += tStep) {
             const double px = mapX(t / dt - double(firstFrameNumber));
+            if (px > plot.right() + 0.5)  // 往右挪了零点几帧：最右边那个刻度可能挪出去了
+                continue;
             painter.setPen(QPen(grid(), 0));
             painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
             drawXLabel(painter, px, plot.bottom() + 4, FrameTime::format(t, tStep), 0, width());
@@ -603,6 +608,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         const double xStep = niceStep(double(count), 6);
         for (double x = std::ceil(firstFrameNumber / xStep) * xStep; x < firstFrameNumber + count; x += xStep) {
             const double px = mapX(x - firstFrameNumber);
+            if (px > plot.right() + 0.5)
+                continue;
             painter.setPen(QPen(grid(), 0));
             painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
             drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
@@ -637,7 +644,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             }
         } else {
             for (size_t i = 0; i < trace.lo.size(); ++i)
-                addPoint(mapX(double(i)), trace.lo[i]);
+                addPoint(mapX(double(i) - double(extra)), trace.lo[i]);
         }
 
         painter.setPen(QPen(trace.color, 0));  // 宽度 0 = 1 像素细线，缩放也不变粗
