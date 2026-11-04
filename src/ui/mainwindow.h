@@ -87,6 +87,9 @@ private:
     void setupCentralArea();
     void setupStatusBar();
     void connectDataFlow();
+    // 快捷键：「设置 → 快捷键」里那张表的每个功能建一个窗口级 QAction，按键改了重新套(applyShortcuts)
+    void setupShortcuts();
+    void applyShortcuts();
 
     void toggleConnection();
     void toggleRecording();     // 工具栏「录制」：开始 / 停止把收到的数据录成 .vxrec
@@ -210,6 +213,8 @@ private:
     bool m_brandGlowPulsing = false;                   // 呼吸动画现在跑着没有
     QString m_brandGlowKey;                            // 现在呼吸的是什么颜色(换状态时按它判断要不要重启动画)
     QPushButton *m_recordButton = nullptr;
+    QPushButton *m_settingsButton = nullptr;
+    QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
     QLabel *m_stateLabel = nullptr;
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;

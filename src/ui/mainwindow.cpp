@@ -91,6 +91,7 @@
 #include "ui/connection/replaypanel.h"
 #include "ui/connection/csvpanel.h"
 #include "ui/matcheditor.h"
+#include "ui/shortcuts.h"
 #include "ui/waveformview.h"
 #include "ui/connection/serialpanel.h"
 #include "ui/connection/simulatedpanel.h"
@@ -218,6 +219,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupCentralArea();
     setupStatusBar();
     connectDataFlow();
+    setupShortcuts();
 
     // 外观变了(换了背景图、调了暗化、开关毛玻璃)：重画一遍窗口底层，光晕颜色也跟着新配色换
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
@@ -877,6 +879,7 @@ void MainWindow::setupToolBar()
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *config = new QPushButton(tr("设置"), bar);
     config->setObjectName(QStringLiteral("settingsButton"));
+    m_settingsButton = config;
     config->setToolTip(tr("打开设置窗口"));
     connect(config, &QPushButton::clicked, this, [this] {
         SettingsActions actions;
@@ -1182,6 +1185,42 @@ void MainWindow::updateRecordButton()
     m_recordButton->setText(recording ? tr("停止录制 %1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0'))
                                             .arg(seconds % 60, 2, 10, QLatin1Char('0'))
                                       : tr("录制"));
+}
+
+void MainWindow::setupShortcuts()
+{
+    TimeWindow *window = m_workspace->timeWindow();
+    const QHash<QString, std::function<void()>> handlers = {
+        {QStringLiteral("connect"), [this] { toggleConnection(); }},
+        {QStringLiteral("pause"), [window] { window->setPaused(!window->isPaused()); }},
+        {QStringLiteral("clear"), [this] { m_store->clear(); }},
+        {QStringLiteral("cursors"), [window] { window->setCursorsShown(!window->cursorsShown()); }},
+        {QStringLiteral("record"), [this] { toggleRecording(); }},
+        {QStringLiteral("exportCsv"), [this] { exportCsv(); }},
+        {QStringLiteral("settings"), [this] { if (m_settingsButton) m_settingsButton->click(); }},
+        {QStringLiteral("checkUpdates"), [this] { checkForUpdates(false); }},
+    };
+    for (const Shortcuts::Action &action : Shortcuts::actions()) {
+        auto *qaction = new QAction(action.title, this);
+        // 窗口级：焦点在命令行、侧边栏、控件里都能用(对话框开着时不触发)
+        qaction->setShortcutContext(Qt::WindowShortcut);
+        const auto handler = handlers.value(action.id);
+        connect(qaction, &QAction::triggered, this, [handler] {
+            if (handler)
+                handler();
+        });
+        addAction(qaction);  // 加到窗口上快捷键才生效(不放进任何菜单)
+        m_shortcutActions.insert(action.id, qaction);
+    }
+    applyShortcuts();
+    connect(Shortcuts::notifier(), &Shortcuts::Notifier::changed, this, &MainWindow::applyShortcuts);
+}
+
+void MainWindow::applyShortcuts()
+{
+    const QHash<QString, QKeySequence> keys = Shortcuts::load();
+    for (auto it = m_shortcutActions.cbegin(); it != m_shortcutActions.cend(); ++it)
+        it.value()->setShortcut(keys.value(it.key()));
 }
 
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数

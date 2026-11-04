@@ -236,6 +236,8 @@ qt_add_executable(appVelixHost
     src/ui/functiondialog.cpp
     src/ui/shortcutdialog.h
     src/ui/shortcutdialog.cpp
+    src/ui/shortcuts.h
+    src/ui/shortcuts.cpp
     src/ui/settingsdialog.h
     src/ui/settingsdialog.cpp
     src/ui/waveformview.h
@@ -532,6 +534,10 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/theme.h
     src/ui/waveformview.cpp
     src/ui/waveformview.h
+    src/ui/shortcuts.cpp
+    src/ui/shortcuts.h
+    src/ui/shortcutdialog.cpp
+    src/ui/shortcutdialog.h
 )
 target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)

@@ -1,6 +1,11 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QTest>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QSettings>
+#include <QKeySequenceEdit>
+#include <QTableWidget>
 #include <QDialogButtonBox>
 #include <QToolButton>
 #include <QComboBox>
@@ -21,6 +26,8 @@
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
 #include "ui/functiondialog.h"
+#include "ui/shortcutdialog.h"
+#include "ui/shortcuts.h"
 #include "ui/tile.h"
 #include "ui/waveformview.h"
 #include "data/timewindow.h"
@@ -40,6 +47,7 @@ private slots:
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
     void runModeFollowsGraphSource();
+    void shortcutsSaveAndConflict();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -333,6 +341,51 @@ void TestVirtualGraphEditor::runModeFollowsGraphSource()
     // 再打开编辑：手写代码，下拉框是存下来的方式
     FunctionDialog edit(&store, &functions, 0);
     QCOMPARE(edit.findChild<QComboBox *>("functionRunMode")->currentText(), QStringLiteral("持续生成"));
+}
+
+// 快捷键：没改过用默认；改了存起来马上通知；清空 = 不要；两项同一个按键时不保存；老版本按名字存的能接上
+void TestVirtualGraphEditor::shortcutsSaveAndConflict()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("shortcuts"));
+    QSettings().clear();
+
+    QHash<QString, QKeySequence> keys = Shortcuts::load();
+    QCOMPARE(keys.value("connect"), QKeySequence("Ctrl+Shift+K"));
+    QVERIFY(keys.value("checkUpdates").isEmpty());
+
+    QSignalSpy changed(Shortcuts::notifier(), &Shortcuts::Notifier::changed);
+    keys.insert("connect", QKeySequence("F5"));
+    keys.insert("pause", QKeySequence());  // 清掉
+    Shortcuts::save(keys);
+    QCOMPARE(changed.size(), 1);
+    keys = Shortcuts::load();
+    QCOMPARE(keys.value("connect"), QKeySequence("F5"));
+    QVERIFY(keys.value("pause").isEmpty());          // 清掉的不会变回默认
+    QCOMPARE(keys.value("clear"), QKeySequence("Ctrl+Shift+L"));
+
+    // 设置页：两项改成同一个按键 → 提示、不保存
+    ShortcutDialog dialog(nullptr, true);
+    auto *table = dialog.findChild<QTableWidget *>("shortcutTable");
+    QVERIFY(table);
+    QCOMPARE(table->rowCount(), int(Shortcuts::actions().size()));
+    qobject_cast<QKeySequenceEdit *>(table->cellWidget(1, 1))->setKeySequence(QKeySequence("F5"));
+    QString error;
+    QVERIFY(!dialog.save(&error));
+    QVERIFY2(error.contains(QStringLiteral("同一个快捷键")), qPrintable(error));
+    QCOMPARE(changed.size(), 1);
+    qobject_cast<QKeySequenceEdit *>(table->cellWidget(1, 1))->setKeySequence(QKeySequence("F6"));
+    QVERIFY(dialog.save(&error));
+    QCOMPARE(Shortcuts::load().value("pause"), QKeySequence("F6"));
+
+    // 老版本「只记不生效」时按名字存的：名字对得上的接着用
+    QSettings().clear();
+    QSettings().setValue("shortcuts", QJsonArray{QJsonObject{{"name", "暂停 / 继续"}, {"key", "F9"}},
+                                                 QJsonObject{{"name", "新快捷方式"}, {"key", "F10"}}});
+    keys = Shortcuts::load();
+    QCOMPARE(keys.value("pause"), QKeySequence("F9"));
+    QCOMPARE(keys.value("connect"), QKeySequence("Ctrl+Shift+K"));
+    QSettings().clear();
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

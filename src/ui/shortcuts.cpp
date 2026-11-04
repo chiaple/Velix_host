@@ -1,0 +1,79 @@
+#include "ui/shortcuts.h"
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSettings>
+
+namespace Shortcuts {
+
+namespace {
+constexpr char kSettingsKey[] = "shortcuts2";
+constexpr char kOldSettingsKey[] = "shortcuts";  // 以前「只记不生效」那一版：[{name, key}]
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("Shortcuts", text);
+}
+} // namespace
+
+QList<Action> actions()
+{
+    return {
+        {QStringLiteral("connect"), tr("连接 / 断开"), QKeySequence(QStringLiteral("Ctrl+Shift+K"))},
+        {QStringLiteral("pause"), tr("暂停 / 继续"), QKeySequence(QStringLiteral("Ctrl+Shift+P"))},
+        {QStringLiteral("clear"), tr("清空数据"), QKeySequence(QStringLiteral("Ctrl+Shift+L"))},
+        {QStringLiteral("cursors"), tr("测量游标 A / B"), QKeySequence(QStringLiteral("Ctrl+Shift+M"))},
+        {QStringLiteral("record"), tr("开始 / 停止录制"), QKeySequence(QStringLiteral("Ctrl+Shift+R"))},
+        {QStringLiteral("exportCsv"), tr("导出 CSV"), QKeySequence(QStringLiteral("Ctrl+Shift+E"))},
+        {QStringLiteral("settings"), tr("打开设置"), QKeySequence(QStringLiteral("Ctrl+,"))},
+        {QStringLiteral("checkUpdates"), tr("检查更新"), QKeySequence()},
+    };
+}
+
+QHash<QString, QKeySequence> load()
+{
+    QSettings settings;
+    QHash<QString, QKeySequence> keys;
+    for (const Action &action : actions())
+        keys.insert(action.id, action.defaultKey);
+
+    if (settings.contains(QString::fromLatin1(kSettingsKey))) {
+        const QJsonObject saved = settings.value(QString::fromLatin1(kSettingsKey)).toJsonObject();
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
+            if (keys.contains(it.key()))
+                keys.insert(it.key(), QKeySequence(it.value().toString(), QKeySequence::PortableText));
+        }
+        return keys;
+    }
+    // 老版本按名字存的：名字对得上的功能沿用当时填的按键(那时没填的保持默认)
+    const QJsonArray old = settings.value(QString::fromLatin1(kOldSettingsKey)).toJsonArray();
+    for (const QJsonValue &value : old) {
+        const QJsonObject object = value.toObject();
+        const QString key = object.value(QStringLiteral("key")).toString();
+        if (key.isEmpty())
+            continue;
+        for (const Action &action : actions()) {
+            if (action.title == object.value(QStringLiteral("name")).toString())
+                keys.insert(action.id, QKeySequence(key, QKeySequence::PortableText));
+        }
+    }
+    return keys;
+}
+
+void save(const QHash<QString, QKeySequence> &keys)
+{
+    QJsonObject object;
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it)
+        object.insert(it.key(), it.value().toString(QKeySequence::PortableText));
+    QSettings().setValue(QString::fromLatin1(kSettingsKey), object);
+    emit notifier()->changed();
+}
+
+Notifier *notifier()
+{
+    static Notifier instance;
+    return &instance;
+}
+
+} // namespace Shortcuts

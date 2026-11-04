@@ -70,8 +70,13 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     auto applyAll = [this] {
         if (m_appearance)
             m_appearance->save();
-        if (m_shortcuts)
-            m_shortcuts->save();
+        if (m_shortcuts) {
+            QString error;
+            if (!m_shortcuts->save(&error)) {  // 两项按键冲突：不保存，停在快捷键页
+                QMessageBox::warning(this, tr("快捷键"), error);
+                return false;
+            }
+        }
         if (m_protocols) {
             QString error;
             if (!m_protocols->commit(&error)) {
