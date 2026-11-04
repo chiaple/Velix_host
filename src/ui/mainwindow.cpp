@@ -1258,9 +1258,17 @@ void MainWindow::connectDataFlow()
             if (*ok) m_channelSendStartedByFlow = true;
         }
     }, Qt::DirectConnection);
+    // 流程启动的通道发送：流程正常跑完后继续发(可以用一个只有 start 的流程开、另一个只有 stop 的流程关，
+    // 配合规则做到「温度 > 80 时发、< 70 时停」)；流程失败、超时、被手动停止时多半出了问题，顺便停掉
     connect(m_runner, &Automation::FlowRunner::finished, this,
-            [this](Automation::FlowRunner::Result, const QString &) {
-        if (m_channelSendStartedByFlow) m_channelSender->stop();
+            [this](Automation::FlowRunner::Result result, const QString &) {
+        if (!m_channelSendStartedByFlow || !m_channelSender->isRunning())
+            return;
+        if (result == Automation::FlowRunner::Result::Success) {
+            m_console->appendAutomation(tr("流程已结束，通道发送继续(用「停止通道发送」步骤、通道列表右键或断开连接来停)"));
+            return;
+        }
+        m_channelSender->stop();
     });
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
     connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {

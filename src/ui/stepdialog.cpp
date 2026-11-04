@@ -127,7 +127,11 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_channelAction->addItem(tr("发送一次当前值"), QStringLiteral("once"));
         m_channelAction->setCurrentIndex(qMax(0, m_channelAction->findData(step.channelAction)));
         m_form->addRow(tr("操作"), m_channelAction);
-        m_form->addRow(new QLabel(tr("使用通道列表右键配置的通道、发送间隔和模板。"), this));
+        auto *channelNote = new QLabel(tr("使用通道列表右键配置的通道、发送方式和模板。\n"
+                                          "启动后流程正常跑完也继续发送，直到「停止持续发送」步骤、手动停止或断开连接；"
+                                          "流程失败或被停止时一起停。"), this);
+        channelNote->setWordWrap(true);
+        m_form->addRow(channelNote);
         connect(m_channelAction, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         break;
     }
