@@ -175,7 +175,9 @@ void WaveformTile::updateBindingButton()
 {
     if (!m_bindButton)
         return;
-    m_bindButton->setVisible(m_view->visibleChannels().isEmpty());
+    // 只在手动选通道、又一个都没选时出来。"显示全部通道"时还没数据也不出来：数据一来全部通道自动显示，
+    // 不用选(不然会挡住中间「等待数据…」的提示)
+    m_bindButton->setVisible(!m_view->showsAllChannels() && m_view->visibleChannels().isEmpty());
     m_bindButton->adjustSize();
     m_bindButton->move((width() - m_bindButton->width()) / 2, (height() - m_bindButton->height()) / 2);
     m_bindButton->raise();
