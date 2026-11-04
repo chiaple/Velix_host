@@ -777,7 +777,7 @@ void TestAutomation::keptVariablesSurviveRuns()
 
     // 存出去再读回来(重启、换方案)：还是 2，还是保留的
     const QJsonObject saved = store.toJson();
-    QCOMPARE(saved.value("variables").toObject().value("COUNT").toObject(), (QJsonObject{{"value", "2"}, {"keep", true}}));
+    QCOMPARE(saved.value("variables").toObject().value("COUNT").toObject(), (QJsonObject{{"value", "2"}, {"static", true}}));  // 旧写法 keep 读进来，存成 static
     AutomationStore reloaded;
     QVERIFY(reloaded.load(saved, nullptr, &errors));
     QCOMPARE(reloaded.variables().value("COUNT"), QString("2"));

@@ -607,10 +607,12 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
     });
 
-    // 保留：流程之间不重置，所有流程共用，流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它
-    auto *keep = new QCheckBox(tr("保留"), row);
+    // 静态变量(跟 C 的 static 一样：值一直留着，下次接着用)：流程之间不重置，所有流程共用，
+    // 流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它
+    auto *keep = new QCheckBox(tr("静态"), row);
     keep->setChecked(m_store->isKept(name));
-    keep->setToolTip(tr("勾上：每次流程开始不回到这里的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
+    keep->setToolTip(tr("静态变量(像 C 语言的 static)：每次流程开始不回到这里的值，接着用上次的值；"
+                        "所有流程共用，程序重启也保留。\n"
                         "流程改了它，这一格跟着变；在这里改值就是重置(比如计数清零)"));
     connect(keep, &QCheckBox::toggled, this, [this, name, kind, currentValue](bool checked) {
         setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), checked);
@@ -760,7 +762,7 @@ void FlowPanel::setVariable(const QString &name, const QString &value, FileStore
         if (fileBy != FileStore::Match::Any)
             object.insert("fileBy", FileStore::matchKey(fileBy));
         if (keep)
-            object.insert("keep", true);
+            object.insert("static", true);
         variables.insert(name, object);
     }
     if (!applyVariables(variables, tr("没有改")))

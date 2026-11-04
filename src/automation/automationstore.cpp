@@ -136,7 +136,8 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                 variables.insert(it.key(), value.isDouble() ? QString::number(value.toDouble(), 'g', 15) : value.toString());
                 if (by != FileStore::Match::Any)
                     variableFileBy.insert(it.key(), by);
-                if (object.value("keep").toBool(false))
+                // 静态变量："static": true(刚加这个功能时写的是 "keep": true，也认)
+                if (object.value("static").toBool(false) || object.value("keep").toBool(false))
                     keptVariables.insert(it.key());
             }
         } else if (it.value().isString())
@@ -296,7 +297,7 @@ QJsonObject AutomationStore::toJson() const
             if (by != FileStore::Match::Any)
                 object.insert("fileBy", FileStore::matchKey(by));
             if (isKept(it.key()))
-                object.insert("keep", true);
+                object.insert("static", true);
             variables.insert(it.key(), object);
         }
         json.insert("variables", variables);
