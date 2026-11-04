@@ -1,5 +1,6 @@
 #include "ui/channelpanel.h"
 
+#include <QAction>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -8,7 +9,6 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QPushButton>
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
@@ -31,7 +31,23 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，再点击「添加到波形」"));
+    table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到波形」"));
+
+    // 「添加到波形」：把选中的通道一次加进当前页面的波形控件(只在右键菜单里)。
+    // 做成面板上的 QAction，右键菜单和测试用的是同一个
+    auto *bind = new QAction(tr("添加到波形"), this);
+    bind->setObjectName(QStringLiteral("bindSelectedChannels"));
+    addAction(bind);
+    connect(bind, &QAction::triggered, this, [this, model, table] {
+        QList<int> channels;
+        for (const auto &index : table->selectionModel()->selectedRows()) {
+            const int channel = model->channelIndexAt(index.row());
+            if (channel >= 0 && !table->isRowHidden(index.row()))
+                channels.append(channel);
+        }
+        if (!channels.isEmpty())
+            emit channelsRequested(channels);
+    });
     // 点「脚本出错」：直接打开所属 function 改代码
     connect(table, &QTableView::clicked, this, [this, store, model, functions](const QModelIndex &index) {
         const int channel = model->channelIndexAt(index.row());
@@ -47,14 +63,21 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
 
     // 右键：改名、恢复设备给的名字
     table->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, functions](const QPoint &pos) {
+    connect(table, &QTableView::customContextMenuRequested, this, [this, table, store, model, functions, bind](const QPoint &pos) {
         const QModelIndex index = table->indexAt(pos);
         if (!index.isValid())
             return;
         const int row = model->channelIndexAt(index.row());
         if (row < 0)
             return;
+        // 右键点在没选中的行上：只选这一行(跟文件管理器一样)；点在选中的行上：保留多选
+        if (!table->selectionModel()->isRowSelected(index.row(), QModelIndex()))
+            table->selectionModel()->select(index, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
         QMenu menu(table);
+        const int selected = int(table->selectionModel()->selectedRows().size());
+        bind->setText(selected > 1 ? tr("添加到波形(%1 个通道)").arg(selected) : tr("添加到波形"));
+        menu.addAction(bind);
+        menu.addSeparator();
 
         // function 的输出通道：编辑 / 重新运行 / 删除整个 function，下面照样能改名、改单位
         const int functionIndex = functions ? functions->functionForOutputChannel(row) : -1;
@@ -156,25 +179,9 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     search->setObjectName(QStringLiteral("channelSearch"));
     search->setPlaceholderText(tr("搜索通道名称或单位"));
     search->setClearButtonEnabled(true);
-    auto *bind = new QPushButton(tr("添加到波形"), this);
     auto *noMatches = new QLabel(tr("没有匹配的通道"), this);
     noMatches->setProperty("role", "hint");
     noMatches->setAlignment(Qt::AlignCenter);
-    bind->setObjectName(QStringLiteral("bindSelectedChannels"));
-    bind->setEnabled(false);
-    connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, this, [table, bind] {
-        bind->setEnabled(!table->selectionModel()->selectedRows().isEmpty());
-    });
-    connect(bind, &QPushButton::clicked, this, [this, model, table] {
-        QList<int> channels;
-        for (const auto &index : table->selectionModel()->selectedRows()) {
-            const int channel = model->channelIndexAt(index.row());
-            if (channel >= 0 && !table->isRowHidden(index.row()))
-                channels.append(channel);
-        }
-        if (!channels.isEmpty())
-            emit channelsRequested(channels);
-    });
     auto filter = [store, model, table, search, noMatches] {
         bool actualVisible = false, virtualVisible = false;
         const QString query = search->text().trimmed();
@@ -201,7 +208,6 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     connect(model, &QAbstractItemModel::modelReset, this, filter);
     filter();
     layout->addWidget(search);
-    layout->addWidget(bind);
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
