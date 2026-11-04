@@ -130,6 +130,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     switch (step.type) {
     case Type::ChannelSend:
         step.channelAction = json.value("action").toString();
+        step.channelProfile = json.value("profile").toString();
         if (step.channelAction != QLatin1String("start") && step.channelAction != QLatin1String("stop")
             && step.channelAction != QLatin1String("once"))
             return fail(QObject::tr("action 只能是 start、stop 或 once"));
@@ -285,6 +286,7 @@ QJsonObject Step::toJson() const
     switch (type) {
     case Type::ChannelSend:
         json.insert("action", channelAction);
+        if (!channelProfile.isEmpty()) json.insert("profile", channelProfile);
         break;
     case Type::Send:
         if (!command.isEmpty()) {

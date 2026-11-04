@@ -42,6 +42,8 @@
 #include "ui/buttontile.h"
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
+#include "ui/indicatortile.h"
+#include "ui/numbertile.h"
 #include "ui/gaugetile.h"
 #include "ui/attitudetile.h"
 #include "ui/xytile.h"
@@ -71,6 +73,8 @@ const TileKind kTileKinds[] = {
     {"button", QT_TR_NOOP("按钮")},
     {"switch", QT_TR_NOOP("开关")},
     {"slider", QT_TR_NOOP("滑条")},
+    {"number", QT_TR_NOOP("数值输入")},
+    {"indicator", QT_TR_NOOP("状态灯")},
     {"value", QT_TR_NOOP("数值显示")},
     {"gauge", QT_TR_NOOP("仪表")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
@@ -563,12 +567,23 @@ Tile *Workspace::createTile(const QString &type)
     Tile *tile = nullptr;
     if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
-    else if (type == QLatin1String("button"))
-        tile = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
+    else if (type == QLatin1String("button")) {
+        auto *button = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
+        button->setAutomationStore(m_automation);
+        connect(button, &ButtonTile::flowRequested, this, &Workspace::flowRequested);
+        tile = button;
+    }
     else if (type == QLatin1String("switch"))
         tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
-    else if (type == QLatin1String("slider"))
-        tile = new SliderTile(tr("滑条 %1").arg(number), m_commands);
+    else if (type == QLatin1String("slider")) {
+        auto *slider = new SliderTile(tr("滑条 %1").arg(number), m_commands);
+        slider->setAutomationStore(m_automation);
+        tile = slider;
+    }
+    else if (type == QLatin1String("number"))
+        tile = new NumberTile(tr("数值输入 %1").arg(number), m_automation, m_commands);
+    else if (type == QLatin1String("indicator"))
+        tile = new IndicatorTile(tr("状态灯 %1").arg(number), m_store, m_automation);
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))

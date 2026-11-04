@@ -27,6 +27,7 @@ class GlowButton;
 class Tile;
 class TileCanvas;
 class TimeWindow;
+namespace Automation { class AutomationStore; }
 
 // 工作台：多个页面(标签页)，每个页面是一张网格画布，上面自由摆放控件。
 //   - 标题栏：「工作台」菜单(添加控件、新建页面、清空数据、锁定布局)、显示多少点(对所有波形图生效)
@@ -69,6 +70,7 @@ public:
     void setConsole(ConsolePanel *console) { m_console = console; }
     // 侧边栏「指令」里的指令：滑条可以绑定其中一条，把值填进去发
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
+    void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -79,6 +81,7 @@ public:
 
 signals:
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
+    void flowRequested(const QString &flowId);
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
 
@@ -109,6 +112,7 @@ private:
     void forEachTile(const std::function<void(Tile *)> &visit);
     ConsolePanel *m_console = nullptr;
     CommandStore *m_commands = nullptr;
+    Automation::AutomationStore *m_automation = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行

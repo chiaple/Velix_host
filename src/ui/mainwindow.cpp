@@ -23,6 +23,7 @@
 #include <QFileDialog>
 #include <QSaveFile>
 #include <QIcon>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QGraphicsDropShadowEffect>
@@ -44,6 +45,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QWindow>
+#include <QUuid>
 
 
 #include <cmath>
@@ -203,6 +205,43 @@ MainWindow::MainWindow(QWidget *parent)
     sendConfig.mode = sendSettings.value(QStringLiteral("channelSend/mode")).toString() == QLatin1String("follow")
                           ? ChannelSender::Config::Mode::FollowData : ChannelSender::Config::Mode::Interval;
     m_channelSender->setConfig(sendConfig);
+    m_channelSenders.insert(QStringLiteral("default"), m_channelSender);
+    m_channelSendProfiles = sendSettings.value(QStringLiteral("channelSend/profiles")).toJsonArray();
+    if (m_channelSendProfiles.isEmpty()) {
+        m_channelSendProfiles.append(QJsonObject{{"id", "default"}, {"name", tr("默认发送配置")},
+            {"channel", sendConfig.channelName}, {"format", sendConfig.format},
+            {"intervalMs", sendConfig.intervalMs}, {"commandId", sendConfig.commandId},
+            {"mode", sendConfig.mode == ChannelSender::Config::Mode::FollowData ? "follow" : "interval"}});
+    } else {
+        for (const QJsonValue &value : m_channelSendProfiles) {
+            const QJsonObject profile = value.toObject();
+            const QString id = profile.value("id").toString();
+            if (id.isEmpty() || m_channelSenders.contains(id)) continue;
+            auto *sender = new ChannelSender(m_store, this);
+            sender->setCommandStore(m_commands);
+            ChannelSender::Config config;
+            config.channelName = profile.value("channel").toString();
+            config.format = profile.value("format").toString(config.format);
+            config.intervalMs = profile.value("intervalMs").toInt(20);
+            config.commandId = profile.value("commandId").toString();
+            config.mode = profile.value("mode").toString() == QLatin1String("follow")
+                              ? ChannelSender::Config::Mode::FollowData : ChannelSender::Config::Mode::Interval;
+            sender->setConfig(config);
+            sender->setEchoLabel(profile.value("name").toString());
+            m_channelSenders.insert(id, sender);
+        }
+        const QJsonObject defaultProfile = m_channelSendProfiles.first().toObject();
+        if (defaultProfile.value("id").toString() == QLatin1String("default")) {
+            ChannelSender::Config config;
+            config.channelName = defaultProfile.value("channel").toString();
+            config.format = defaultProfile.value("format").toString(config.format);
+            config.intervalMs = defaultProfile.value("intervalMs").toInt(20);
+            config.commandId = defaultProfile.value("commandId").toString();
+            config.mode = defaultProfile.value("mode").toString() == QLatin1String("follow")
+                              ? ChannelSender::Config::Mode::FollowData : ChannelSender::Config::Mode::Interval;
+            m_channelSender->setConfig(config);
+        }
+    }
     setWindowTitle(tr("Velix 上位机"));
 
     // 连接方式：工具栏最左边的下拉框按这个顺序列出。加新的连接方式在这里加一行
@@ -499,11 +538,89 @@ void MainWindow::exportCsv()
     m_console->appendInfo(tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(channels.size()).arg(path));
 }
 
+ChannelSender *MainWindow::channelSenderFor(const QString &id) const
+{
+    return m_channelSenders.value(id.isEmpty() ? QStringLiteral("default") : id, nullptr);
+}
+
+void MainWindow::saveChannelSendProfiles()
+{
+    QSettings().setValue(QStringLiteral("channelSend/profiles"), m_channelSendProfiles);
+}
+
+void MainWindow::loadChannelSendProfiles(const QJsonArray &profiles)
+{
+    if (profiles.isEmpty()) return;
+    for (auto it = m_channelSenders.begin(); it != m_channelSenders.end(); ++it) {
+        if (it.key() == QLatin1String("default")) continue;
+        it.value()->stop();
+        it.value()->deleteLater();
+    }
+    m_channelSenders.clear();
+    m_channelSenders.insert(QStringLiteral("default"), m_channelSender);
+    m_channelSender->stop();
+    m_flowSenders.clear();
+    m_channelSendProfiles = profiles;
+    for (const QJsonValue &value : profiles) {
+        const QJsonObject item = value.toObject();
+        const QString id = item.value("id").toString();
+        if (id.isEmpty()) continue;
+        ChannelSender *sender = id == QLatin1String("default") ? m_channelSender : new ChannelSender(m_store, this);
+        if (id != QLatin1String("default")) sender->setCommandStore(m_commands);
+        ChannelSender::Config config;
+        config.channelName = item.value("channel").toString();
+        config.format = item.value("format").toString(config.format);
+        config.intervalMs = item.value("intervalMs").toInt(20);
+        config.commandId = item.value("commandId").toString();
+        config.mode = item.value("mode").toString() == QLatin1String("follow")
+                          ? ChannelSender::Config::Mode::FollowData : ChannelSender::Config::Mode::Interval;
+        sender->setConfig(config);
+        if (id != QLatin1String("default")) {
+            sender->setEchoLabel(item.value("name").toString());
+            m_channelSenders.insert(id, sender);
+            wireChannelSender(sender);
+        }
+    }
+    saveChannelSendProfiles();
+}
+
+void MainWindow::wireChannelSender(ChannelSender *sender)
+{
+    connect(m_functions, &FunctionManager::framesReady, sender, &ChannelSender::onFramesReady);
+    connect(sender, &ChannelSender::failed, this, [this](const QString &error) {
+        m_console->appendInfo(tr("通道发送已停止：%1").arg(error));
+        statusBar()->showMessage(error, 5000);
+    });
+    connect(sender, &ChannelSender::runningChanged, this, [this, sender](bool running) {
+        m_console->appendInfo(running ? tr("通道发送已启动") : tr("通道发送已停止"));
+        if (!running) m_flowSenders.remove(sender);
+        bool anyRunning = false;
+        for (ChannelSender *item : m_channelSenders)
+            anyRunning |= item->isRunning();
+        m_channelSendLabel->setVisible(anyRunning);
+    });
+}
+
 void MainWindow::configureChannelSend(int channelIndex)
 {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("通道发送"));
     auto *form = new QFormLayout(&dialog);
+    auto *profiles = new QComboBox(&dialog);
+    for (const QJsonValue &value : m_channelSendProfiles) {
+        const QJsonObject item = value.toObject();
+        profiles->addItem(item.value("name").toString(), item.value("id").toString());
+    }
+    auto *newProfile = new QPushButton(tr("新建"), &dialog);
+    auto *renameProfile = new QPushButton(tr("改名"), &dialog);
+    auto *deleteProfile = new QPushButton(tr("删除"), &dialog);
+    auto *profileRow = new QHBoxLayout;
+    profileRow->addWidget(profiles, 1);
+    profileRow->addWidget(newProfile);
+    profileRow->addWidget(renameProfile);
+    profileRow->addWidget(deleteProfile);
+    form->addRow(tr("发送配置"), profileRow);
+    auto currentSender = [this, profiles] { return channelSenderFor(profiles->currentData().toString()); };
     auto *channel = new QComboBox(&dialog);
     for (int i = 0; i < m_store->count(); ++i) {
         if (!ChannelSender::isEchoChannelName(m_store->channel(i).name))  // 「… · 已发送」不能再拿来发送
@@ -585,9 +702,54 @@ void MainWindow::configureChannelSend(int channelIndex)
     stop->setEnabled(m_channelSender->isRunning());
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
-    auto saveConfig = [this, &dialog, channel, interval, sendMode, format, templateSource, preset]() -> bool {
+    auto loadProfile = [=] {
+        ChannelSender *sender = currentSender();
+        if (!sender) return;
+        const ChannelSender::Config config = sender->config();
+        int index = channel->findText(config.channelName);
+        if (index < 0 && !config.channelName.isEmpty()) {
+            channel->addItem(tr("原通道已不存在：%1").arg(config.channelName), -1);
+            index = channel->count() - 1;
+            channel->setItemData(index, config.channelName, Qt::UserRole + 1);
+        }
+        if (index >= 0) channel->setCurrentIndex(index);
+        interval->setValue(qBound(10, config.intervalMs, 60000));
+        sendMode->setCurrentIndex(config.mode == ChannelSender::Config::Mode::FollowData ? 0 : 1);
+        format->setText(config.format);
+        templateSource->setCurrentIndex(config.commandId.isEmpty() ? 0 : 1);
+        int presetIndex = preset->findData(config.commandId);
+        if (presetIndex < 0 && !config.commandId.isEmpty()) {
+            preset->addItem(tr("原预设指令已删除"), config.commandId);
+            presetIndex = preset->count() - 1;
+        }
+        preset->setCurrentIndex(presetIndex);
+        updateTemplateSource();
+        stop->setEnabled(sender->isRunning());
+        deleteProfile->setEnabled(profiles->currentData().toString() != QLatin1String("default"));
+    };
+    connect(profiles, &QComboBox::currentIndexChanged, &dialog, [loadProfile](int) { loadProfile(); });
+    QString selectedId = QStringLiteral("default");
+    bool matchedChannel = false;
+    if (channelIndex >= 0 && channelIndex < m_store->count()) {
+        const QString name = m_store->channel(channelIndex).name;
+        for (const QJsonValue &value : m_channelSendProfiles) {
+            const QJsonObject item = value.toObject();
+            if (item.value("channel").toString() == name) {
+                selectedId = item.value("id").toString();
+                matchedChannel = true;
+                break;
+            }
+        }
+    }
+    profiles->setCurrentIndex(qMax(0, profiles->findData(selectedId)));
+    loadProfile();
+    if (!matchedChannel && channelIndex >= 0 && channelIndex < m_store->count())
+        channel->setCurrentIndex(channel->findData(channelIndex));
+    auto saveConfig = [this, &dialog, profiles, currentSender, channel, interval, sendMode, format,
+                       templateSource, preset]() -> bool {
         ChannelSender::Config config;
-        config.channelName = channel->currentText();
+        config.channelName = channel->currentData(Qt::UserRole + 1).toString();
+        if (config.channelName.isEmpty()) config.channelName = channel->currentText();
         config.intervalMs = interval->value();
         config.mode = sendMode->currentIndex() == 0 ? ChannelSender::Config::Mode::FollowData
                                                      : ChannelSender::Config::Mode::Interval;
@@ -599,11 +761,27 @@ void MainWindow::configureChannelSend(int channelIndex)
                 return false;
             }
         }
-        const auto old = m_channelSender->config();
+        ChannelSender *sender = currentSender();
+        if (!sender) return false;
+        const auto old = sender->config();
         if (old.channelName != config.channelName || old.intervalMs != config.intervalMs
             || old.format != config.format || old.commandId != config.commandId || old.mode != config.mode)
-            m_channelSender->stop();
-        m_channelSender->setConfig(config);
+            sender->stop();
+        sender->setConfig(config);
+        const QString id = profiles->currentData().toString();
+        for (int i = 0; i < m_channelSendProfiles.size(); ++i) {
+            QJsonObject item = m_channelSendProfiles.at(i).toObject();
+            if (item.value("id").toString() != id) continue;
+            item.insert("channel", config.channelName);
+            item.insert("format", config.format);
+            item.insert("intervalMs", config.intervalMs);
+            item.insert("commandId", config.commandId);
+            item.insert("mode", config.mode == ChannelSender::Config::Mode::FollowData ? "follow" : "interval");
+            m_channelSendProfiles.replace(i, item);
+            break;
+        }
+        saveChannelSendProfiles();
+        if (id != QLatin1String("default")) return true;
         QSettings settings;
         settings.setValue(QStringLiteral("channelSend/name"), config.channelName);
         settings.setValue(QStringLiteral("channelSend/intervalMs"), config.intervalMs);
@@ -613,6 +791,68 @@ void MainWindow::configureChannelSend(int channelIndex)
                                                          ? QStringLiteral("follow") : QStringLiteral("interval"));
         return true;
     };
+    connect(newProfile, &QPushButton::clicked, &dialog, [this, &dialog, profiles, currentSender, channel] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(&dialog, tr("新建发送配置"), tr("名称"),
+                                                   QLineEdit::Normal, channel->currentText(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        if (profiles->findText(name) >= 0) {
+            QMessageBox::warning(&dialog, tr("通道发送"), tr("已经有同名发送配置"));
+            return;
+        }
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        auto *sender = new ChannelSender(m_store, this);
+        sender->setCommandStore(m_commands);
+        ChannelSender::Config config = currentSender() ? currentSender()->config() : ChannelSender::Config{};
+        config.channelName = channel->currentData(Qt::UserRole + 1).toString();
+        if (config.channelName.isEmpty()) config.channelName = channel->currentText();
+        sender->setConfig(config);
+        sender->setEchoLabel(name);
+        m_channelSenders.insert(id, sender);
+        wireChannelSender(sender);
+        m_channelSendProfiles.append(QJsonObject{{"id", id}, {"name", name}, {"channel", config.channelName},
+            {"format", config.format}, {"intervalMs", config.intervalMs}, {"commandId", config.commandId},
+            {"mode", config.mode == ChannelSender::Config::Mode::FollowData ? "follow" : "interval"}});
+        saveChannelSendProfiles();
+        profiles->addItem(name, id);
+        profiles->setCurrentIndex(profiles->count() - 1);
+    });
+    connect(renameProfile, &QPushButton::clicked, &dialog, [this, &dialog, profiles, currentSender] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(&dialog, tr("发送配置改名"), tr("名称"),
+                                                   QLineEdit::Normal, profiles->currentText(), &ok).trimmed();
+        if (!ok || name.isEmpty()) return;
+        const int duplicate = profiles->findText(name);
+        if (duplicate >= 0 && duplicate != profiles->currentIndex()) {
+            QMessageBox::warning(&dialog, tr("通道发送"), tr("已经有同名发送配置"));
+            return;
+        }
+        for (int i = 0; i < m_channelSendProfiles.size(); ++i) {
+            QJsonObject item = m_channelSendProfiles.at(i).toObject();
+            if (item.value("id").toString() != profiles->currentData().toString()) continue;
+            item.insert("name", name);
+            m_channelSendProfiles.replace(i, item);
+            break;
+        }
+        profiles->setItemText(profiles->currentIndex(), name);
+        if (profiles->currentData().toString() != QLatin1String("default"))
+            currentSender()->setEchoLabel(name);
+        saveChannelSendProfiles();
+    });
+    connect(deleteProfile, &QPushButton::clicked, &dialog, [this, profiles, currentSender] {
+        const QString id = profiles->currentData().toString();
+        if (id == QLatin1String("default")) return;
+        ChannelSender *sender = currentSender();
+        if (sender) { sender->stop(); m_flowSenders.remove(sender); sender->deleteLater(); }
+        m_channelSenders.remove(id);
+        for (int i = 0; i < m_channelSendProfiles.size(); ++i) {
+            if (m_channelSendProfiles.at(i).toObject().value("id").toString() == id) {
+                m_channelSendProfiles.removeAt(i); break;
+            }
+        }
+        profiles->removeItem(profiles->currentIndex());
+        saveChannelSendProfiles();
+    });
     auto physicalSource = [this]() -> DataSource * {
         DataSource *source = activeSource();
         return qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source) ? nullptr : source;
@@ -620,25 +860,27 @@ void MainWindow::configureChannelSend(int channelIndex)
     connect(save, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig] {
         if (saveConfig()) dialog.accept();
     });
-    connect(start, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
+    connect(start, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource, currentSender] {
         if (!confirmManualSend(tr("启动通道发送"))) return;
         if (!saveConfig()) return;
         QString error;
-        if (!m_channelSender->start(physicalSource(), &error))
+        ChannelSender *sender = currentSender();
+        if (!sender->start(physicalSource(), &error))
             QMessageBox::warning(&dialog, tr("通道发送"), error);
-        else { m_channelSendStartedByFlow = false; dialog.accept(); }
+        else { m_flowSenders.remove(sender); dialog.accept(); }
     });
-    connect(once, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
+    connect(once, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource, currentSender] {
         if (!confirmManualSend(tr("发送一次通道值"))) return;
         if (!saveConfig()) return;
         QString error;
-        if (!m_channelSender->sendOnce(physicalSource(), &error))
+        if (!currentSender()->sendOnce(physicalSource(), &error))
             QMessageBox::warning(&dialog, tr("通道发送"), error.isEmpty() ? tr("当前没有新的有效值") : error);
         else dialog.accept();
     });
-    connect(stop, &QPushButton::clicked, &dialog, [this, &dialog] {
-        m_channelSender->stop();
-        m_channelSendStartedByFlow = false;
+    connect(stop, &QPushButton::clicked, &dialog, [this, &dialog, currentSender] {
+        ChannelSender *sender = currentSender();
+        sender->stop();
+        m_flowSenders.remove(sender);
         dialog.accept();
     });
     dialog.exec();
@@ -647,6 +889,7 @@ void MainWindow::configureChannelSend(int channelIndex)
 QJsonObject MainWindow::layoutForSaving() const
 {
     QJsonObject layout = m_workspace->saveLayout();
+    layout.insert("channelSendProfiles", m_channelSendProfiles);
     if (!m_csvNamesSaved)
         return layout;
     // 正在看 CSV：通道名 / 单位写用户原来改的那份(CSV 的通道名是文件里的，不存)；
@@ -780,8 +1023,11 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
     // 指令要在流程前面：流程里的 send 可以引用指令的名字
     if (selected.contains(Part::Commands))
         m_commands->loadJson(value(Part::Commands).toArray());
-    if (selected.contains(Part::Workspace))
-        m_workspace->restoreLayout(value(Part::Workspace).toObject());
+    if (selected.contains(Part::Workspace)) {
+        const QJsonObject workspace = value(Part::Workspace).toObject();
+        loadChannelSendProfiles(workspace.value("channelSendProfiles").toArray());
+        m_workspace->restoreLayout(workspace);
+    }
 
     const bool flows = selected.contains(Part::Flows);
     const bool files = selected.contains(Part::Files);
@@ -1040,6 +1286,7 @@ void MainWindow::setupCentralArea()
     m_workspace = new Workspace(m_store, m_functions, this);
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件都照着它显示
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
+    m_workspace->setAutomationStore(m_automation);
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
     m_filePanel = new FilePanel(m_files, this);
@@ -1242,44 +1489,44 @@ void MainWindow::connectDataFlow()
             m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
     connect(findChild<ChannelPanel *>(), &ChannelPanel::channelSendRequested,
             this, &MainWindow::configureChannelSend);
-    connect(m_channelSender, &ChannelSender::failed, this, [this](const QString &error) {
-        m_console->appendInfo(tr("通道发送已停止：%1").arg(error));
-        statusBar()->showMessage(error, 5000);
-    });
-    connect(m_channelSender, &ChannelSender::runningChanged, this, [this](bool running) {
-        m_console->appendInfo(running ? tr("通道发送已启动") : tr("通道发送已停止"));
-        m_channelSendLabel->setVisible(running);
-        if (!running) m_channelSendStartedByFlow = false;
-    });
+    for (ChannelSender *sender : m_channelSenders) wireChannelSender(sender);
     connect(m_runner, &Automation::FlowRunner::channelSendRequested, this,
-            [this](const QString &action, bool *ok, QString *error) {
+            [this](const QString &action, const QString &profile, bool *ok, QString *error) {
+        ChannelSender *sender = channelSenderFor(profile);
+        if (!sender) {
+            *error = tr("找不到通道发送配置「%1」").arg(profile);
+            *ok = false;
+            return;
+        }
         if (action == QLatin1String("stop")) {
-            m_channelSender->stop();
-            m_channelSendStartedByFlow = false;
+            sender->stop();
+            m_flowSenders.remove(sender);
             *ok = true;
             return;
         }
         DataSource *source = activeSource();
         if (qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source)) source = nullptr;
         if (action == QLatin1String("once")) {
-            *ok = m_channelSender->sendOnce(source, error);
+            *ok = sender->sendOnce(source, error);
             if (!*ok && error->isEmpty()) *error = tr("通道还没有有效值");
         } else {
-            *ok = m_channelSender->start(source, error);
-            if (*ok) m_channelSendStartedByFlow = true;
+            *ok = sender->start(source, error);
+            if (*ok) m_flowSenders.insert(sender);
         }
     }, Qt::DirectConnection);
     // 流程启动的通道发送：流程正常跑完后继续发(可以用一个只有 start 的流程开、另一个只有 stop 的流程关，
     // 配合规则做到「温度 > 80 时发、< 70 时停」)；流程失败、超时、被手动停止时多半出了问题，顺便停掉
     connect(m_runner, &Automation::FlowRunner::finished, this,
             [this](Automation::FlowRunner::Result result, const QString &) {
-        if (!m_channelSendStartedByFlow || !m_channelSender->isRunning())
+        if (m_flowSenders.isEmpty())
             return;
         if (result == Automation::FlowRunner::Result::Success) {
             m_console->appendAutomation(tr("流程已结束，通道发送继续(用「停止通道发送」步骤、通道列表右键或断开连接来停)"));
+            m_flowSenders.clear();  // 已完成的流程不再拥有发送；后续其他流程失败不应停掉它
             return;
         }
-        m_channelSender->stop();
+        const auto senders = m_flowSenders;
+        for (ChannelSender *sender : senders) sender->stop();
     });
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
     connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
@@ -1383,7 +1630,7 @@ void MainWindow::connectDataFlow()
             }
         });
         connect(source, &DataSource::closed, this, [this, source] {
-            m_channelSender->stop();
+                for (ChannelSender *sender : m_channelSenders) sender->stop();
             if (qobject_cast<CsvSource *>(source)) {
                 m_csvDataLoaded = false;
                 m_functions->setInputTimestamp(-1.0);  // 不再按文件时间算：持续生成的 function 恢复自己出数
@@ -1426,7 +1673,6 @@ void MainWindow::connectDataFlow()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
-    connect(m_functions, &FunctionManager::framesReady, m_channelSender, &ChannelSender::onFramesReady);
     // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
     // CSV 文件是查看用的，不拿它触发规则、推进流程
     connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {
@@ -1587,6 +1833,22 @@ void MainWindow::connectDataFlow()
     // 保留的变量被流程改了：写回配置(重启、换方案都还在)，界面上那一格跟着变
     connect(m_runner, &Automation::FlowRunner::keptVariableChanged, m_automation,
             &Automation::AutomationStore::updateKeptValue);
+    connect(m_automation, &Automation::AutomationStore::keptValueChanged, m_runner,
+            &Automation::FlowRunner::setSharedValue);
+    connect(m_automation, &Automation::AutomationStore::runtimeValuesChanged, this, [this] {
+        m_ruleEngine->updateRules(m_automation->runtimeRules());
+        if (m_runner->isRunning()) { m_runtimeFlowRefreshPending = true; return; }
+        m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());
+        m_runner->setKeptVariables(m_automation->keptVariables());
+    });
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        if (running || !m_runtimeFlowRefreshPending) return;
+        m_runtimeFlowRefreshPending = false;
+        m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());
+        m_runner->setKeptVariables(m_automation->keptVariables());
+    });
     // 流程的「提示」步骤：弹一个不挡住主窗口的提示框(不用 exec()，流程照常收数据)。
     // 要等用户的：按钮是「继续」「停止流程」，点了告诉执行引擎；流程先结束了(手动停止)就把框关掉
     connect(m_runner, &Automation::FlowRunner::notifyRequested, this, [this](const QString &message, bool wait) {
@@ -1667,6 +1929,8 @@ void MainWindow::connectDataFlow()
             source->write(bytes);
     });
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
+    connect(m_workspace, &Workspace::flowRequested, this,
+            [this](const QString &id) { startFlow(id); });
 }
 
 ConnectionPanel *MainWindow::currentPanel() const
@@ -2174,6 +2438,8 @@ void MainWindow::restoreState()
     if (!warning.isEmpty())
         m_console->appendInfo(warning);
     if (!layout.isEmpty()) {
+        if (!settings.contains(QStringLiteral("channelSend/profiles")))
+            loadChannelSendProfiles(layout.value("channelSendProfiles").toArray());
         m_workspace->restoreLayout(layout);
         m_commands->loadJson(layout.value("commands").toArray());  // 老文件没有这一项：没有指令
         m_console->loadSettings(layout.value("console").toObject());  // 老文件没有：用默认值

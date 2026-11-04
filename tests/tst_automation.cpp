@@ -283,6 +283,7 @@ private slots:
     void onConnectConfig();
     void setStepCalculates();
     void keptVariablesSurviveRuns();
+    void sharedValueUpdatesRunner();
 
     void flowSendAndWait();
     void flowControlsChannelSend();
@@ -337,7 +338,7 @@ void TestAutomation::flowControlsChannelSend()
     ]}])json"));
     QStringList actions;
     connect(&runner, &FlowRunner::channelSendRequested, &runner,
-            [&actions](const QString &action, bool *ok, QString *) {
+            [&actions](const QString &action, const QString &, bool *ok, QString *) {
         actions.append(action);
         *ok = true;
     });
@@ -353,6 +354,45 @@ void TestAutomation::flowControlsChannelSend()
     FlowRunner failing;
     failing.setFlows(makeFlows(R"json([{"id":"Channel","steps":[{"type":"channelSend","action":"start"}]}])json"));
     QCOMPARE(runFlow(failing, "Channel"), FlowRunner::Result::Failed);
+    Step named;
+    QVERIFY(Step::fromJson({{"type", "channelSend"}, {"action", "start"}, {"profile", "speed"}}, named,
+                           "step", &error));
+    QCOMPARE(named.channelProfile, QStringLiteral("speed"));
+    QCOMPARE(named.toJson().value("profile").toString(), QStringLiteral("speed"));
+}
+
+void TestAutomation::sharedValueUpdatesRunner()
+{
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config{{"variables", QJsonObject{{"SPEED", QJsonObject{{"value", "100"}, {"static", true}}}}},
+        {"flows", QJsonArray{QJsonObject{{"id", "Send"}, {"steps", QJsonArray{QJsonObject{
+            {"type", "send"}, {"data", "SPEED ${SPEED}"}}}}}}},
+        {"rules", QJsonArray{QJsonObject{{"id", "High"}, {"name", "High"},
+            {"extract", QJsonObject{{"mode", "whole_line"}}},
+            {"condition", QJsonObject{{"op", ">"}, {"expected", "${SPEED}"}}},
+            {"trigger", QJsonObject{{"mode", "once"}}},
+            {"startFlow", "Send"}}}}};
+    QVERIFY(store.load(config, nullptr, &errors));
+    FlowRunner runner;
+    runner.setVariables(store.variables());
+    runner.setKeptVariables(store.keptVariables());
+    RuleEngine rules;
+    rules.setRules(store.runtimeRules());
+    QSignalSpy triggered(&rules, &RuleEngine::triggered);
+    rules.feedLine(QStringLiteral("200"));
+    QCOMPARE(triggered.size(), 1);
+    QObject::connect(&store, &AutomationStore::keptValueChanged, &runner, &FlowRunner::setSharedValue);
+    QVERIFY(store.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("150")));
+    QCOMPARE(store.variables().value(QStringLiteral("SPEED")), QStringLiteral("150"));
+    QCOMPARE(store.runtimeRules().first().condition.expected, QStringLiteral("150"));
+    rules.updateRules(store.runtimeRules());
+    rules.feedLine(QStringLiteral("200"));
+    QCOMPARE(triggered.size(), 1); // 变量更新不能让 once 规则重新触发
+    QCOMPARE(store.runtimeFlows().first().steps.front().inlineCommand.content, QStringLiteral("SPEED 150"));
+    QVERIFY(store.toJson().value("variables").toObject().value("SPEED").toObject().value("value").toString()
+            == QStringLiteral("150"));
+    QVERIFY(!store.setSharedValue(QStringLiteral("UNKNOWN"), QStringLiteral("1")));
 }
 
 void TestAutomation::extractAfterKeyword()

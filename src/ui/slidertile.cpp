@@ -22,6 +22,7 @@
 #include <cmath>
 
 #include "data/commandstore.h"
+#include "automation/automationstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
@@ -107,7 +108,7 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *pa
     // 松手：马上把最后的值发出去(攒着没发的那条不用再等了)
     connect(m_slider, &QSlider::sliderReleased, this, [this] {
         m_sendTimer->stop();
-        sendValue();
+        if (hasTarget()) sendValue();
     });
     connect(m_box, &QDoubleSpinBox::valueChanged, this, &SliderTile::valueEdited);
 
@@ -130,6 +131,30 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *pa
     titleSizeChanged(titleSize());  // 基类构造时调不到这个子类版本，这里补一次
     refreshToolTip();
     applyRange();
+}
+
+void SliderTile::setAutomationStore(Automation::AutomationStore *store)
+{
+    m_automation = store;
+    if (!store) return;
+    connect(store, &Automation::AutomationStore::keptValueChanged, this,
+            [this](const QString &name, const QString &) {
+        if (name == m_variableName) refreshShared();
+    });
+    connect(store, &Automation::AutomationStore::changed, this, &SliderTile::refreshShared);
+    refreshShared();
+    refreshToolTip();
+}
+
+void SliderTile::refreshShared()
+{
+    if (!m_automation || m_variableName.isEmpty() || !m_automation->isKept(m_variableName)) return;
+    bool ok = false;
+    const double value = m_automation->variables().value(m_variableName).toDouble(&ok);
+    if (!ok || !std::isfinite(value) || value == m_value) return;
+    m_sendTimer->stop();
+    m_lastSent.clear();
+    setValue(qBound(m_minimum, value, m_maximum));
 }
 
 int SliderTile::positionOf(double value) const
@@ -188,7 +213,9 @@ void SliderTile::refreshToolTip()
     // 鼠标停在滑条、数值框上时显示：会发什么命令
     QString tip;
     if (m_commandId.isEmpty())
-        tip = m_command.isEmpty() ? noCommandHint() : tr("发送：%1").arg(m_command);
+        tip = m_command.isEmpty() ? (m_variableName.isEmpty() ? noCommandHint()
+                                   : tr("修改共享变量「%1」；没有设置发送命令").arg(m_variableName))
+                                  : tr("发送：%1").arg(m_command);
     else if (const Command *bound = boundCommand())
         tip = tr("发送指令「%1」：%2").arg(bound->name, bound->content);
     else
@@ -233,10 +260,12 @@ void SliderTile::sliderMoved(int position)
         const QSignalBlocker block(m_box);
         m_box->setValue(m_value);
     }
-    // 正在拖、又没勾「拖动时也发送」：先不发，等松手(sliderReleased)
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->setSharedValue(m_variableName, valueText());
+    // 正在拖、又没勾「拖动时也发送」：只同步变量，命令等松手才发
     if (m_slider->isSliderDown() && !m_sendWhileDragging)
         return;
-    scheduleSend();
+    if (hasTarget()) scheduleSend();
 }
 
 void SliderTile::valueEdited(double value)
@@ -247,7 +276,9 @@ void SliderTile::valueEdited(double value)
         const QSignalBlocker block(m_slider);
         m_slider->setValue(positionOf(value));
     }
-    scheduleSend();
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->setSharedValue(m_variableName, valueText());
+    if (hasTarget()) scheduleSend();
 }
 
 void SliderTile::scheduleSend()
@@ -330,6 +361,17 @@ void SliderTile::openSettings()
     auto *decimals = new QSpinBox(&dialog);
     decimals->setRange(0, 6);
     decimals->setValue(m_decimals);
+    auto *variable = new QComboBox(&dialog);
+    variable->addItem(tr("不绑定变量"), QString());
+    if (m_automation) {
+        for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it) {
+            if (m_automation->isKept(it.key()) && m_automation->variableFileBy(it.key()) == FileStore::Match::Any)
+                variable->addItem(it.key(), it.key());
+        }
+    }
+    if (!m_variableName.isEmpty() && variable->findData(m_variableName) < 0)
+        variable->addItem(tr("原变量已删除：%1").arg(m_variableName), m_variableName);
+    variable->setCurrentIndex(qMax(0, variable->findData(m_variableName)));
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号，空 = 自己填
     auto *source = new QComboBox(&dialog);
@@ -421,6 +463,7 @@ void SliderTile::openSettings()
     form->addRow(tr("最大值"), maximum);
     form->addRow(tr("步长"), step);
     form->addRow(tr("小数位数"), decimals);
+    form->addRow(tr("共享变量（静态）"), variable);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
@@ -436,6 +479,7 @@ void SliderTile::openSettings()
     m_maximum = maximum->value();
     m_step = step->value();
     m_decimals = decimals->value();
+    m_variableName = variable->currentData().toString();
     m_commandId = source->currentData().toString();
     m_command = command->text().trimmed();  // 选了指令也留着自己填的，切回「自己填写」时还在
     m_lineEnding = ending->currentData().toByteArray();
@@ -443,6 +487,7 @@ void SliderTile::openSettings()
     m_lastSent.clear();  // 命令可能改了：下次值变了一定发
     refreshToolTip();
     applyRange();
+    refreshShared();
 }
 
 // 保存：{"min": 0, "max": 100, "step": 1, "decimals": 0, "command": "SPEED ${value}", "lineEnding": "\r\n",
@@ -459,6 +504,7 @@ QJsonObject SliderTile::saveSettings() const
         {"command", m_command},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
+        {"variable", m_variableName},
         {"sendWhileDragging", m_sendWhileDragging},
         {"value", m_value},
     };
@@ -479,8 +525,10 @@ void SliderTile::loadSettings(const QJsonObject &settings)
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_commandId = settings.value("commandId").toString();
+    m_variableName = settings.value("variable").toString();
     m_sendWhileDragging = settings.value("sendWhileDragging").toBool(false);
     m_value = settings.value("value").toDouble(m_minimum);
     refreshToolTip();
     applyRange();
+    refreshShared();
 }

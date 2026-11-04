@@ -38,6 +38,7 @@ public:
     void onFramesReady(qint64 firstFrame, int count);
     // 「已发送」通道的名字(按现在配置的通道)
     QString echoChannelName() const;
+    void setEchoLabel(const QString &label);
     // 这个名字是不是「… · 已发送」通道：它不能再拿来发送(不然会生成「已发送 · 已发送」)
     static bool isEchoChannelName(const QString &name);
 
@@ -62,4 +63,5 @@ private:
     float m_held = 0.0f;
     qint64 m_echoFilledUpTo = -1;  // 「已发送」通道记到第几帧了
     bool m_running = false;
+    QString m_echoLabel;  // 命名发送配置的回显通道带上配置名，避免多套配置写同一通道
 };

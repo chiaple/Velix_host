@@ -11,6 +11,7 @@
 #include <QToolTip>
 
 #include "data/commandstore.h"
+#include "automation/automationstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
@@ -34,6 +35,13 @@ ButtonTile::ButtonTile(const QString &title, CommandStore *commands, QWidget *pa
     refreshButton();
 }
 
+void ButtonTile::setAutomationStore(Automation::AutomationStore *store)
+{
+    m_automation = store;
+    if (store) connect(store, &Automation::AutomationStore::flowsChanged, this, &ButtonTile::refreshButton);
+    refreshButton();
+}
+
 const Command *ButtonTile::boundCommand() const
 {
     if (m_commandId.isEmpty() || !m_commands)
@@ -46,6 +54,9 @@ QString ButtonTile::displayLabel() const
 {
     if (!m_label.isEmpty())
         return m_label;
+    if (!m_flowId.isEmpty() && m_automation) {
+        if (const Automation::Flow *flow = m_automation->findFlow(m_flowId)) return flow->name;
+    }
     if (const Command *bound = boundCommand())
         return bound->name;
     return tr("按钮");
@@ -53,6 +64,11 @@ QString ButtonTile::displayLabel() const
 
 void ButtonTile::press()
 {
+    if (!m_flowId.isEmpty()) {
+        if (m_automation && m_automation->findFlow(m_flowId)) emit flowRequested(m_flowId);
+        else openSettings();
+        return;
+    }
     if (m_commandId.isEmpty()) {
         if (m_command.isEmpty()) {
             openSettings();  // 还没设置命令，先去设置
@@ -82,7 +98,11 @@ void ButtonTile::refreshButton()
 {
     m_button->setText(displayLabel());
     QString tip;
-    if (m_commandId.isEmpty())
+    if (!m_flowId.isEmpty())
+        tip = m_automation && m_automation->findFlow(m_flowId)
+                  ? tr("运行流程「%1」").arg(m_automation->findFlow(m_flowId)->name)
+                  : tr("绑定的流程已删除，点一下重新选择");
+    else if (m_commandId.isEmpty())
         tip = m_command.isEmpty() ? tr("还没设置命令，点一下去设置") : tr("发送：%1").arg(m_command);
     else if (const Command *bound = boundCommand())
         tip = tr("发送指令「%1」：%2").arg(bound->name, bound->content);
@@ -99,6 +119,18 @@ void ButtonTile::openSettings()
 
     auto *label = new QLineEdit(m_label, &dialog);
     label->setMinimumWidth(240);
+    auto *action = new QComboBox(&dialog);
+    action->addItem(tr("发送指令"));
+    action->addItem(tr("运行自动化流程"));
+    action->setCurrentIndex(m_flowId.isEmpty() ? 0 : 1);
+    auto *flow = new QComboBox(&dialog);
+    if (m_automation) {
+        for (const Automation::Flow &item : m_automation->flows())
+            flow->addItem(item.name, item.id);
+    }
+    if (!m_flowId.isEmpty() && flow->findData(m_flowId) < 0)
+        flow->addItem(tr("原流程已删除"), m_flowId);
+    flow->setCurrentIndex(flow->findData(m_flowId));
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号(itemData)，空 = 自己填
     auto *source = new QComboBox(&dialog);
@@ -142,6 +174,18 @@ void ButtonTile::openSettings()
     auto *form = new QFormLayout(&dialog);
 
     auto refresh = [&] {
+        const bool runFlow = action->currentIndex() == 1;
+        form->setRowVisible(flow, runFlow);
+        form->setRowVisible(source, !runFlow);
+        form->setRowVisible(command, !runFlow && source->currentData().toString().isEmpty());
+        form->setRowVisible(ending, !runFlow && source->currentData().toString().isEmpty());
+        if (runFlow) {
+            const QString id = flow->currentData().toString();
+            const Automation::Flow *chosen = m_automation ? m_automation->findFlow(id) : nullptr;
+            preview->setText(chosen ? tr("点按钮运行流程：%1").arg(chosen->name) : tr("请选择现有流程"));
+            ok->setEnabled(chosen != nullptr);
+            return;
+        }
         const QString id = source->currentData().toString();
         // 用指令时，自己填的命令和行尾用不上，藏起来(行尾跟着指令走，在侧边栏里改)
         form->setRowVisible(command, id.isEmpty());
@@ -172,9 +216,13 @@ void ButtonTile::openSettings()
         ok->setEnabled(error.isEmpty());
     };
     connect(source, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(action, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(flow, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(command, &QLineEdit::textChanged, &dialog, refresh);
 
     form->addRow(tr("按钮文字"), label);
+    form->addRow(tr("点击后"), action);
+    form->addRow(tr("流程"), flow);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
@@ -186,8 +234,10 @@ void ButtonTile::openSettings()
         return;
 
     m_commandId = source->currentData().toString();
+    m_flowId = action->currentIndex() == 1 ? flow->currentData().toString() : QString();
     m_label = label->text().trimmed();
-    if (m_label.isEmpty() && m_commandId.isEmpty())
+    if (!m_flowId.isEmpty() && m_label == tr("按钮")) m_label.clear();
+    if (m_label.isEmpty() && m_commandId.isEmpty() && m_flowId.isEmpty())
         m_label = tr("按钮");  // 没绑定指令时空着没意义，跟以前一样写「按钮」
     m_command = command->text().trimmed();  // 选了指令也留着自己填的，切回「自己填写」时还在
     m_lineEnding = ending->currentData().toByteArray();
@@ -204,6 +254,7 @@ QJsonObject ButtonTile::saveSettings() const
         {"command", m_command},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
+        {"flowId", m_flowId},
     };
 }
 
@@ -213,5 +264,6 @@ void ButtonTile::loadSettings(const QJsonObject &settings)
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_commandId = settings.value("commandId").toString();
+    m_flowId = settings.value("flowId").toString();
     refreshButton();
 }

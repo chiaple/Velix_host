@@ -60,6 +60,52 @@ void AutomationStore::updateKeptValue(const QString &name, const QString &value)
         return;
     m_variables.insert(name, value);
     emit keptValueChanged(name, value);
+    refreshRuntimeValues();
+}
+
+void AutomationStore::refreshRuntimeValues()
+{
+    QString error;
+    QStringList runtimeNames;
+    for (const Flow &flow : std::as_const(m_flows)) {
+        for (const QString &name : runtimeVariableNames(flow.steps))
+            if (!runtimeNames.contains(name)) runtimeNames.append(name);
+    }
+    Variables loadTime = m_variables;
+    for (const QString &name : std::as_const(runtimeNames)) loadTime.remove(name);
+    QList<Flow> flows;
+    for (const Flow &flow : std::as_const(m_flows)) {
+        QStringList missing;
+        QJsonObject object = flow.toJson();
+        QJsonArray steps = object.value("steps").toArray();
+        applyFileBy(steps, m_variableFileBy);
+        object.insert("steps", steps);
+        Flow runtime;
+        if (!Flow::fromJson(expandVariables(object, loadTime, &missing).toObject(), runtime, &error)
+            || !missing.isEmpty()) return;
+        flows.append(runtime);
+    }
+    QList<Rule> rules;
+    for (const Rule &rule : std::as_const(m_rules)) {
+        QStringList missing;
+        Rule runtime;
+        if (!Rule::fromJson(expandVariables(rule.toJson(), m_variables, &missing).toObject(), runtime, &error)
+            || !missing.isEmpty()) return;
+        rules.append(runtime);
+    }
+    m_runtimeFlows = flows;
+    m_runtimeRules = rules;
+    emit runtimeValuesChanged();
+}
+
+bool AutomationStore::setSharedValue(const QString &name, const QString &value)
+{
+    if (!isKept(name) || variableFileBy(name) != FileStore::Match::Any)
+        return false;
+    if (m_variables.value(name) == value) return true;
+    updateKeptValue(name, value);
+    emit changed();
+    return true;
 }
 
 void AutomationStore::setOnConnect(const QString &flowId, int delayMs)

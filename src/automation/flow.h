@@ -45,6 +45,7 @@ struct Step
     QString command;  // 指令台里指令的编号；写了这个就不看下面三项
     Command inlineCommand;  // 直接写在步骤里的内容(复用指令的格式：文本 / 十六进制、行尾)
     QString channelAction = QStringLiteral("start");
+    QString channelProfile;  // 空 = 旧版默认发送配置；否则是命名配置的稳定 ID
 
     // Wait、If、Repeat 的 until
     Extract extract;

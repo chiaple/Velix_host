@@ -66,6 +66,7 @@ public:
     void setVariables(const Variables &variables) { m_globals = variables; }
     // 保留的变量：set / saveAs 改了它时同时改掉初值(m_globals)，下次运行接着用；发 keptVariableChanged 让主窗口写回配置
     void setKeptVariables(const QSet<QString> &names) { m_kept = names; }
+    void setSharedValue(const QString &name, const QString &value);
     // 运行中变量现在的值(界面显示、测试用)
     const Variables &variables() const { return m_vars; }
 
@@ -104,7 +105,7 @@ public:
 
 signals:
     // 同线程直接连接：主窗口填写执行结果，失败时流程立即停止。
-    void channelSendRequested(const QString &action, bool *ok, QString *error);
+    void channelSendRequested(const QString &action, const QString &profile, bool *ok, QString *error);
     void sendRequested(const QByteArray &data, const QString &shown);
     void keptVariableChanged(const QString &name, const QString &value);
     // 要传文件区里的文件 file(fileBy：按名字 / 标签 / 都找)。

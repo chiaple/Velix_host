@@ -236,7 +236,7 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::ChannelSend: {
         bool ok = false;
         QString error;
-        emit channelSendRequested(step.channelAction, &ok, &error);
+        emit channelSendRequested(step.channelAction, step.channelProfile, &ok, &error);
         if (!ok) {
             finishFrame(Result::Failed, error.isEmpty() ? tr("通道发送不可用") : error);
             return;
@@ -506,6 +506,13 @@ void FlowRunner::assign(const QString &name, const QString &value)
         return;
     m_globals.insert(name, value);  // 下次运行从这个值开始
     emit keptVariableChanged(name, value);
+}
+
+void FlowRunner::setSharedValue(const QString &name, const QString &value)
+{
+    if (!m_kept.contains(name)) return;
+    m_globals.insert(name, value);
+    m_vars.insert(name, value);
 }
 
 namespace {

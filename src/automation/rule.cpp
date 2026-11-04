@@ -1,6 +1,7 @@
 #include "automation/rule.h"
 
 #include <algorithm>
+#include <QSet>
 
 namespace Automation {
 
@@ -103,6 +104,17 @@ void RuleEngine::setRules(const QList<Rule> &rules)
 {
     m_rules = rules;
     m_states.clear();
+}
+
+void RuleEngine::updateRules(const QList<Rule> &rules)
+{
+    QSet<QString> ids;
+    for (const Rule &rule : rules) ids.insert(rule.id);
+    for (auto it = m_states.begin(); it != m_states.end();) {
+        if (!ids.contains(it.key())) it = m_states.erase(it);
+        else ++it;
+    }
+    m_rules = rules;
 }
 
 void RuleEngine::reset()

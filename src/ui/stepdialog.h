@@ -65,6 +65,7 @@ private:
     QLineEdit *m_id;
     QComboBox *m_source = nullptr;   // 发送：直接写 / 用指令台里的指令
     QComboBox *m_channelAction = nullptr; // 通道发送：启动 / 停止 / 一次
+    QComboBox *m_channelProfile = nullptr;
     QComboBox *m_command = nullptr;
     QLineEdit *m_content = nullptr;
     QComboBox *m_format = nullptr;

@@ -5,6 +5,7 @@
 class QPushButton;
 struct Command;
 class CommandStore;
+namespace Automation { class AutomationStore; }
 
 // 按钮控件：点一下发一条命令给设备，比如 "STOP"。
 // 按钮文字、命令、行尾在右键「设置…」里改；还没设置命令时，点按钮会直接打开设置。
@@ -17,10 +18,14 @@ class ButtonTile : public Tile
 public:
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit ButtonTile(const QString &title, CommandStore *commands = nullptr, QWidget *parent = nullptr);
+    void setAutomationStore(Automation::AutomationStore *store);
 
     QString typeName() const override { return QStringLiteral("button"); }
     QSize defaultGridSize() const override { return {60, 20}; }
     QSize minimumGridSize() const override { return {30, 15}; }
+
+signals:
+    void flowRequested(const QString &flowId);
 
 protected:
     bool showsTitle() const override { return false; }  // 按钮上本来就写着字，名字就不显示了
@@ -39,6 +44,8 @@ private:
 
     QPushButton *m_button;
     CommandStore *m_commands;
+    Automation::AutomationStore *m_automation = nullptr;
+    QString m_flowId;
     QString m_label;      // 空 = 绑定了指令时显示指令的名字，没绑定时显示「按钮」
     QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;

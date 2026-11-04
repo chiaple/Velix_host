@@ -8,6 +8,7 @@ class QDoubleSpinBox;
 class QHBoxLayout;
 class QSlider;
 class QTimer;
+namespace Automation { class AutomationStore; }
 
 // 滑条控件：一根滑条配一个数值框，拖滑条或者在框里输入数，把值填进命令发给设备，
 // 比如命令写 "SPEED ${value}"，拖到 1500 就发 "SPEED 1500"。
@@ -25,6 +26,7 @@ class SliderTile : public Tile
 public:
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit SliderTile(const QString &title, CommandStore *commands, QWidget *parent = nullptr);
+    void setAutomationStore(Automation::AutomationStore *store);
 
     QString typeName() const override { return QStringLiteral("slider"); }
     QSize defaultGridSize() const override { return {80, 16}; }
@@ -46,6 +48,7 @@ private:
     void setValue(double value);   // 滑条和数值框一起改，不触发发送
     void sliderMoved(int position);
     void valueEdited(double value);
+    void refreshShared();
     void scheduleSend();           // 100 ms 后发(已经在等了就不重新计时)，连续变化时最多每 100 ms 发一条
     void sendValue(bool force = false);  // 把现在的值填进命令发出去；force：值没变也发
     QString valueText() const;     // 现在的值按小数位数写成文字，填进命令的就是它
@@ -66,6 +69,8 @@ private:
     QDoubleSpinBox *m_box;
     QTimer *m_sendTimer;  // 攒一下再发：100 ms 内的多次变化只发最后一个值
     CommandStore *m_commands;
+    Automation::AutomationStore *m_automation = nullptr;
+    QString m_variableName;
 
     double m_minimum = 0;
     double m_maximum = 100;

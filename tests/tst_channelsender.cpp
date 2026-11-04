@@ -36,6 +36,7 @@ private slots:
     void followsEveryReadyFrame();
     void followsGeneratedFrames();
     void followsActualFramesWithoutFunctions();
+    void independentNamedSenders();
 };
 
 void TestChannelSender::sendsActualAndFunctionOutputs()
@@ -180,6 +181,34 @@ void TestChannelSender::followsActualFramesWithoutFunctions()
     store.appendFrames(frames);
     functions.processFramesAt(frames, 1.0);
     QCOMPARE(source.writes, (QList<QByteArray>{"1\n", "3\n"}));
+}
+
+void TestChannelSender::independentNamedSenders()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    FunctionManager functions(&store);
+    TestSource source;
+    ChannelSender first(&store), second(&store);
+    first.setEchoLabel(QStringLiteral("控制 A"));
+    second.setEchoLabel(QStringLiteral("控制 B"));
+    first.setConfig({"电压", "A={value}\\n", 20, {}, ChannelSender::Config::Mode::FollowData});
+    second.setConfig({"电压", "B={value}\\n", 20, {}, ChannelSender::Config::Mode::FollowData});
+    QObject::connect(&functions, &FunctionManager::framesReady, &first, &ChannelSender::onFramesReady);
+    QObject::connect(&functions, &FunctionManager::framesReady, &second, &ChannelSender::onFramesReady);
+    QVERIFY(first.start(&source));
+    QVERIFY(second.start(&source));
+    QVERIFY(first.echoChannelName() != second.echoChannelName());
+    const QList<QList<float>> frames{{2.0f}};
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 1.0);
+    QCOMPARE(source.writes, (QList<QByteArray>{"A=2\n", "B=2\n"}));
+    first.stop();
+    const QList<QList<float>> next{{3.0f}};
+    store.appendFrames(next);
+    functions.processFramesAt(next, 2.0);
+    QCOMPARE(source.writes.last(), QByteArray("B=3\n"));
+    QCOMPARE(source.writes.size(), 3);
 }
 
 // 手动间隔：启动前缓冲区里的旧值不发(设备早就停了的话，那是个过时的值)，只发启动以后来的点

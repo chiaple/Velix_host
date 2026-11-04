@@ -67,7 +67,23 @@ int ChannelSender::channelIndex(QString *error) const
 
 QString ChannelSender::echoChannelName() const
 {
-    return tr("%1 · 已发送").arg(m_config.channelName);
+    return m_echoLabel.isEmpty() ? tr("%1 · 已发送").arg(m_config.channelName)
+                                 : tr("%1 · %2 · 已发送").arg(m_config.channelName, m_echoLabel);
+}
+
+void ChannelSender::setEchoLabel(const QString &label)
+{
+    const QString oldName = echoChannelName();
+    m_echoLabel = label;
+    const QString newName = echoChannelName();
+    if (oldName == newName) return;
+    for (int i = 0; i < m_store->count(); ++i) {
+        const auto &channel = m_store->channel(i);
+        if (channel.virtualChannel && channel.name == oldName) {
+            m_store->updateVirtualChannel(i, newName, channel.unit, channel.color);
+            return;
+        }
+    }
 }
 
 bool ChannelSender::isEchoChannelName(const QString &name)

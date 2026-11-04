@@ -69,7 +69,8 @@
       "properties": {
         "type": {"const": "channelSend"},
         "id": {"type": "string"},
-        "action": {"enum": ["start", "stop", "once"], "description": "Use the channel send configuration saved from the channel list context menu"}
+        "action": {"enum": ["start", "stop", "once"], "description": "Use the channel send configuration saved from the channel list context menu"},
+        "profile": {"type": "string", "description": "Stable ID of a named channel send configuration; omitted for the legacy default"}
       }
     },
     "send": {

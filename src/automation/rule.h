@@ -61,6 +61,7 @@ public:
     explicit RuleEngine(QObject *parent = nullptr);
 
     void setRules(const QList<Rule> &rules);  // 换规则时计数全部清零
+    void updateRules(const QList<Rule> &rules);  // 只更新变量代入后的条件，保留同 ID 规则的触发状态
     const QList<Rule> &rules() const { return m_rules; }
 
     // 有流程在跑时设为 true，规则不再启动新流程

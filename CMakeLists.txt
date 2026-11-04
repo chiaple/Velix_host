@@ -258,6 +258,10 @@ qt_add_executable(appVelixHost
     src/ui/switchtile.cpp
     src/ui/slidertile.h
     src/ui/slidertile.cpp
+    src/ui/numbertile.h
+    src/ui/numbertile.cpp
+    src/ui/indicatortile.h
+    src/ui/indicatortile.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
     src/ui/valuetile.h
@@ -559,6 +563,14 @@ qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
 )
 target_link_libraries(tst_buttontile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_buttontile COMMAND tst_buttontile)
+qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/numbertile.cpp src/ui/numbertile.h
+    src/ui/indicatortile.cpp src/ui/indicatortile.h
+    src/ui/theme.cpp src/ui/theme.h
+)
+target_link_libraries(tst_numbertile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_numbertile COMMAND tst_numbertile)
 
 qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
     src/ui/commandpanel.cpp src/ui/commandpanel.h
@@ -591,5 +603,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_commands tst_commandpanel tst_frametime
+                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime
                       PROPERTIES WIN32_EXECUTABLE FALSE)

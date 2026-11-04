@@ -51,6 +51,10 @@ public:
     // 流程改了保留的变量：记下现在的值(保存配置、换方案、function 的 ctx.var 都用它)。
     // 不发 changed：流程可能每秒改很多次，不能每次都重建界面，只发 keptValueChanged 让界面改那一格
     void updateKeptValue(const QString &name, const QString &value);
+    // 工作台控件修改共享参数；只允许已定义的「静态」文本变量。
+    bool setSharedValue(const QString &name, const QString &value);
+    // 静态变量改动后重新代入规则 / 流程模板；失败时保留上一次可用的运行配置。
+    void refreshRuntimeValues();
     const QList<Rule> &runtimeRules() const { return m_runtimeRules; }
     const QList<Flow> &runtimeFlows() const { return m_runtimeFlows; }
 
@@ -83,6 +87,7 @@ signals:
     // 有任何变化(保存配置文件用)
     void changed();
     void keptValueChanged(const QString &name, const QString &value);
+    void runtimeValuesChanged();
     // 分开发，免得牵连：只是启用 / 停用一条规则，正在运行的流程不该被打断
     void rulesChanged();
     void flowsChanged();

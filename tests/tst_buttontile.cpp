@@ -1,11 +1,13 @@
 // 按钮控件绑定侧边栏指令：发绑定的指令、指令改了跟着变、按钮文字跟指令名字、十六进制、
 // 保存再读回、老布局(没有 commandId)照旧发自己填的命令
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
 
 #include "data/commandstore.h"
+#include "automation/automationstore.h"
 #include "ui/buttontile.h"
 
 class TestButtonTile : public QObject
@@ -16,6 +18,7 @@ private slots:
     void hexCommand();
     void saveAndLoadKeepsBinding();
     void oldLayoutUsesOwnCommand();
+    void runsBoundFlow();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -103,6 +106,27 @@ void TestButtonTile::oldLayoutUsesOwnCommand()
     buttonOf(tile)->click();
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("ON\n"));
+}
+
+void TestButtonTile::runsBoundFlow()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{{"flows", QJsonArray{QJsonObject{{"id", "start_test"},
+        {"name", "启动测试"}, {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "开始"}}}}}}}};
+    QVERIFY(automation.load(config, nullptr, &errors));
+    CommandStore commands;
+    ButtonTile tile(QStringLiteral("t"), &commands);
+    tile.setAutomationStore(&automation);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"label", ""}, {"flowId", "start_test"}}}});
+    QCOMPARE(buttonOf(tile)->text(), QStringLiteral("启动测试"));
+    QSignalSpy flow(&tile, &ButtonTile::flowRequested);
+    QSignalSpy command(&tile, &Tile::commandRequested);
+    buttonOf(tile)->click();
+    QCOMPARE(flow.size(), 1);
+    QCOMPARE(flow.first().first().toString(), QStringLiteral("start_test"));
+    QVERIFY(command.isEmpty());
+    QCOMPARE(tile.toJson().value("settings").toObject().value("flowId").toString(), QStringLiteral("start_test"));
 }
 
 QTEST_MAIN(TestButtonTile)

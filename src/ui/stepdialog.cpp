@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QSettings>
 
 #include "automation/describe.h"
 #include "data/commandstore.h"
@@ -121,12 +122,25 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 
     switch (step.type) {
     case Step::Type::ChannelSend: {
+        m_channelProfile = new QComboBox(this);
+        m_channelProfile->addItem(tr("默认发送配置"), QString());
+        const QJsonArray profiles = QSettings().value(QStringLiteral("channelSend/profiles")).toJsonArray();
+        for (const QJsonValue &value : profiles) {
+            const QJsonObject profile = value.toObject();
+            const QString id = profile.value("id").toString();
+            if (!id.isEmpty() && id != QLatin1String("default"))
+                m_channelProfile->addItem(profile.value("name").toString(id), id);
+        }
+        if (!step.channelProfile.isEmpty() && m_channelProfile->findData(step.channelProfile) < 0)
+            m_channelProfile->addItem(tr("原发送配置已删除"), step.channelProfile);
+        m_channelProfile->setCurrentIndex(qMax(0, m_channelProfile->findData(step.channelProfile)));
         m_channelAction = new QComboBox(this);
         m_channelAction->addItem(tr("启动持续发送"), QStringLiteral("start"));
         m_channelAction->addItem(tr("停止持续发送"), QStringLiteral("stop"));
         m_channelAction->addItem(tr("发送一次当前值"), QStringLiteral("once"));
         m_channelAction->setCurrentIndex(qMax(0, m_channelAction->findData(step.channelAction)));
         m_form->addRow(tr("操作"), m_channelAction);
+        m_form->addRow(tr("发送配置"), m_channelProfile);
         auto *channelNote = new QLabel(tr("使用通道列表右键配置的通道、发送方式和模板。\n"
                                           "启动后流程正常跑完也继续发送，直到「停止持续发送」步骤、手动停止或断开连接；"
                                           "流程失败或被停止时一起停。"), this);
@@ -482,6 +496,9 @@ QJsonObject StepDialog::buildJson() const
     switch (m_step.type) {
     case Step::Type::ChannelSend:
         json.insert("action", m_channelAction->currentData().toString());
+        json.remove("profile");
+        if (!m_channelProfile->currentData().toString().isEmpty())
+            json.insert("profile", m_channelProfile->currentData().toString());
         break;
     case Step::Type::Send:
         for (const char *key : {"command", "data", "format", "lineEnding"})
