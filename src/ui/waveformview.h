@@ -91,7 +91,11 @@ private:
     void countFrameRate();
     void drawHint(QPainter &painter, const QString &text);
     QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
-    void zoomX(double factor, double x);  // 缩放横轴：暂停时以鼠标 x 处为中心，实时滚动时以最右边为中心
+    // 滚轮缩放横轴：只改目标点数，定时器每帧往目标靠近一点(先快后慢，约 0.2 秒到位)，不一下跳过去
+    void zoomX(double factor, double x);
+    void stepZoom();
+    // 缩放到 newSize 帧：暂停时以鼠标 x 处为中心，实时滚动时以最右边为中心
+    void zoomXTo(qsizetype newSize, double x);
     void zoomY(double factor, double y);  // 以像素高度 y 处的值为中心缩放纵轴
 
     // 帧编号 ↔ 横坐标像素，值 ↔ 纵坐标像素。跟画曲线用的换算一样，鼠标操作和画游标都用它
@@ -108,6 +112,11 @@ private:
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer;  // 定时重画
+    QTimer *m_zoomTimer = nullptr;  // 滚轮缩放的过渡
+    QElapsedTimer m_zoomClock;
+    double m_zoomCurrent = 0.0;  // 过渡中现在的点数(带小数，按整数去设 TimeWindow)
+    double m_zoomTarget = 0.0;   // 滚轮滚到的目标点数
+    double m_zoomX = 0.0;        // 以哪个横坐标为中心(最后一次滚轮时鼠标的位置)
 
     bool m_showAll = false;
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号

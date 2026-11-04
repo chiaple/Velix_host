@@ -407,6 +407,7 @@ void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
         QWheelEvent event(pos, view.mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
                           Qt::NoScrollPhase, false);
         QApplication::sendEvent(&view, &event);
+        QTest::qWait(400);  // 滚轮缩放有约 0.2 秒的过渡，等它到位
     };
     auto edges = [&window] {
         const TimeWindow::Range r = window.currentRange();
@@ -418,8 +419,21 @@ void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
     auto [liveLeft, liveRight] = edges();
     wheel(300, 120);
     QVERIFY(window.size() < 400);
+    QCOMPARE(window.size(), 320);  // 滚一格是 1.25 倍：过渡完正好到 400 / 1.25
     QCOMPARE(edges().second, liveRight);
     Q_UNUSED(liveLeft);
+
+    // 过渡中间：还没到目标(不是一下跳过去)
+    const qsizetype beforeSmooth = window.size();
+    const QPointF mid(300, view.height() / 2.0);
+    QWheelEvent quick(mid, view.mapToGlobal(mid), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
+                      Qt::NoScrollPhase, false);
+    QApplication::sendEvent(&view, &quick);
+    QTest::qWait(30);
+    QVERIFY(window.size() < beforeSmooth);
+    QVERIFY(window.size() > qsizetype(std::llround(beforeSmooth / 1.25)));
+    QTest::qWait(400);
+    QCOMPARE(window.size(), qsizetype(std::llround(beforeSmooth / 1.25)));
 
     // 暂停：鼠标放在中间放大，左右两边都往中间收，中间那一帧不动
     window.setSize(400);

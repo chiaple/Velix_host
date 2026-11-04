@@ -74,6 +74,9 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
 
     // PreciseTimer：精确定时。默认的 CoarseTimer 为了省电允许 5% 误差，还会跟别的定时器凑到一起触发，
     // 16 ms 一次实际只有 50 次左右；精确定时才能稳在屏幕刷新率上
+    m_zoomTimer = new QTimer(this);
+    m_zoomTimer->setInterval(16);
+    connect(m_zoomTimer, &QTimer::timeout, this, &WaveformView::stepZoom);
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &WaveformView::onTick);
@@ -326,7 +329,32 @@ void WaveformView::wheelEvent(QWheelEvent *event)
 
 void WaveformView::zoomX(double factor, double x)
 {
-    const qsizetype newSize = qsizetype(std::llround(double(m_window->size()) * factor));
+    // 连着滚：在还没到位的目标上接着乘，滚得快放得快；第一次从现在的点数开始
+    if (!m_zoomTimer->isActive())
+        m_zoomCurrent = m_zoomTarget = double(m_window->size());
+    const double most = double(qMax(TimeWindow::kMinSize, m_store->capacity()));
+    m_zoomTarget = qBound(double(TimeWindow::kMinSize), m_zoomTarget * factor, most);
+    m_zoomX = x;
+    m_zoomClock.restart();
+    m_zoomTimer->start();
+}
+
+void WaveformView::stepZoom()
+{
+    // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位)，屏幕刷新快慢不影响时长
+    const double elapsed = double(qMax<qint64>(1, m_zoomClock.restart()));
+    m_zoomCurrent += (m_zoomTarget - m_zoomCurrent) * (1.0 - std::exp(-elapsed / 60.0));
+    if (std::abs(m_zoomTarget - m_zoomCurrent) < 0.5) {
+        m_zoomCurrent = m_zoomTarget;
+        m_zoomTimer->stop();
+    }
+    const qsizetype size = qsizetype(std::llround(m_zoomCurrent));
+    if (size != m_window->size())
+        zoomXTo(size, m_zoomX);
+}
+
+void WaveformView::zoomXTo(qsizetype newSize, double x)
+{
     if (!m_window->isPaused()) {
         // 实时滚动：右边是「现在」，以最右边为中心缩放，最新的数据一直看得到
         m_window->setSize(newSize);
