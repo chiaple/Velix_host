@@ -82,9 +82,8 @@ void TestVirtualGraphEditor::channelSearchAndBatchBinding()
     QVERIFY(table->isRowHidden(3));
     QVERIFY(selection->selectedRows().isEmpty()); // 隐藏的通道不能被意外批量加入
     search->clear();
-    panel.findChild<QToolButton *>("virtualChannels")->click();
-    QVERIFY(table->isRowHidden(3));
     QVERIFY(!table->isRowHidden(0));
+    QVERIFY(!table->isRowHidden(2)); // 实际和虚拟之间的分隔行
 }
 
 void TestVirtualGraphEditor::clickingErrorOpensEditor()

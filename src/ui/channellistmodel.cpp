@@ -72,7 +72,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         // 实际通道和虚拟通道之间的分隔行：跨列显示一行小标题
         if (index.column() == NameColumn) {
             if (role == Qt::DisplayRole)
-                return tr("虚拟通道");
+                return tr("function");
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::FontRole) {

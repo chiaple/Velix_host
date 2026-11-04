@@ -1,24 +1,14 @@
 #include "ui/channelpanel.h"
 
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMessageBox>
-#include <QPlainTextEdit>
-#include <QScrollArea>
-#include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QHBoxLayout>
 #include <QPushButton>
-#include <QTextBlock>
-#include <QRegularExpression>
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
@@ -27,137 +17,7 @@
 
 #include <QMenu>
 #include "ui/channellistmodel.h"
-#include "ui/virtualchannelgrapheditor.h"
 
-namespace {
-
-class VirtualChannelDialog : public QDialog
-{
-public:
-    VirtualChannelDialog(VirtualChannelManager *manager, ChannelStore *store, int editIndex,
-                         QWidget *parent = nullptr)
-        : QDialog(parent)
-        , m_manager(manager)
-        , m_editIndex(editIndex)
-    {
-        setWindowTitle(editIndex >= 0 ? tr("编辑虚拟通道") : tr("新增虚拟通道"));
-        m_name = new QLineEdit(this);
-        m_unit = new QLineEdit(this);
-        m_code = new QPlainTextEdit(this);
-        m_graph = new VirtualChannelGraphEditor(store, this);
-        m_color = QColor(QStringLiteral("#3b82f6"));
-        bool graphRecognized = true;
-
-        if (editIndex >= 0) {
-            const ChannelStore::Channel &channel = store->channel(editIndex);
-            m_name->setText(channel.name);
-            m_unit->setText(channel.unit);
-            m_color = channel.color;
-            m_code->setPlainText(manager->code(editIndex));
-            graphRecognized = m_graph->applyCode(m_code->toPlainText());
-        } else {
-            m_name->setText(QStringLiteral("虚拟通道"));
-            m_graph->resetToDefault();
-            m_code->setPlainText(m_graph->code());
-        }
-        m_code->setMinimumSize(520, 260);
-
-        auto *tabs = new QTabWidget(this);
-        auto *graphScroll = new QScrollArea(this);
-        graphScroll->setWidgetResizable(true);
-        graphScroll->setFrameShape(QFrame::NoFrame);
-        graphScroll->setWidget(m_graph);
-        tabs->addTab(graphScroll, tr("图形"));
-        tabs->addTab(m_code, tr("代码"));
-        if (!graphRecognized)
-            tabs->setCurrentIndex(1);
-        m_syncHint = new QLabel(this);
-        m_syncHint->setProperty("role", "hint");
-        m_syncHint->setWordWrap(true);
-        m_syncHint->setText(graphRecognized
-            ? tr("修改图形会生成代码；手写代码保留在代码页。")
-            : tr("当前是手写代码。修改图形会重新生成并替换代码。"));
-        m_errorLabel = new QLabel(this);
-        m_errorLabel->setObjectName(QStringLiteral("scriptError"));
-        m_errorLabel->setTextFormat(Qt::PlainText);
-        m_errorLabel->setWordWrap(true);
-        m_errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_errorLabel->setText(manager->channelError(editIndex));
-        m_errorLabel->setVisible(!m_errorLabel->text().isEmpty());
-        if (!m_errorLabel->text().isEmpty())
-            tabs->setCurrentIndex(1); // 图形生成的脚本出错时也直接显示代码位置
-        const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(m_errorLabel->text());
-        if (match.hasMatch()) {
-            const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
-            if (block.isValid())
-                m_code->setTextCursor(QTextCursor(block));
-        }
-
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-        connect(buttons, &QDialogButtonBox::accepted, this, [this] {
-            const bool ok = m_editIndex >= 0
-                                ? m_manager->updateVirtualChannel(m_editIndex, m_name->text(),
-                                                                 m_unit->text(), m_color,
-                                                                 m_code->toPlainText(), &m_error)
-                                : m_manager->addVirtualChannel(m_name->text(), m_unit->text(),
-                                                               m_color, m_code->toPlainText(), &m_error);
-            if (!ok) {
-                m_errorLabel->setText(m_error);
-                m_errorLabel->show();
-                return;
-            }
-            accept();
-        });
-        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-
-        auto *form = new QFormLayout;
-        form->addRow(tr("名称"), m_name);
-        form->addRow(tr("单位"), m_unit);
-        auto *layout = new QVBoxLayout(this);
-        layout->addLayout(form);
-        layout->addWidget(tabs, 1);
-        resize(760, 760);
-        layout->addWidget(m_syncHint);
-        layout->addWidget(m_errorLabel);
-
-        // 图形改完生成代码；代码改完尝试反解析回图形。m_syncing 防止两边互相触发死循环
-        connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this](const QString &generated) {
-            if (m_syncing)
-                return;
-            m_syncing = true;
-            m_code->setPlainText(generated);
-            m_syncing = false;
-            m_syncHint->setText(tr("图形和代码已同步。"));
-        });
-        connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
-            if (m_syncing)
-                return;
-            m_syncing = true;
-            const bool parsed = m_graph->applyCode(m_code->toPlainText());
-            m_syncing = false;
-            m_syncHint->setText(parsed
-                                    ? tr("图形和代码已同步。")
-                                    : tr("代码已手动修改：图形不会自动改它；再改图形会重新生成代码。"));
-        });
-
-        layout->addWidget(buttons);
-    }
-
-private:
-    VirtualChannelManager *m_manager;
-    int m_editIndex;
-    QLineEdit *m_name = nullptr;
-    QLineEdit *m_unit = nullptr;
-    QPlainTextEdit *m_code = nullptr;
-    VirtualChannelGraphEditor *m_graph = nullptr;
-    QLabel *m_syncHint = nullptr;
-    QLabel *m_errorLabel = nullptr;
-    bool m_syncing = false;
-    QColor m_color;
-    QString m_error;
-};
-
-} // namespace
 
 ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualChannels,
                            FunctionManager *functions, QWidget *parent)
@@ -180,13 +40,15 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         const int functionIndex = functions ? functions->functionForOutputChannel(channel) : -1;
         if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && functionIndex >= 0
             && !functions->functionError(functionIndex).isEmpty()) {
-            FunctionDialog dialog(functions, functionIndex, this);
+            FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::Function,
+                                  functionIndex, this);
             dialog.exec();
             return;
         }
         if (channel >= 0 && index.column() == ChannelListModel::ValueColumn && virtualChannels
             && !virtualChannels->channelError(channel).isEmpty()) {
-            VirtualChannelDialog dialog(virtualChannels, store, channel, this);
+            FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::VirtualChannel,
+                                  channel, this);
             dialog.exec();
         }
     });
@@ -208,11 +70,12 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         // 不能走 VirtualChannelManager 的删除（那边不认识它）
         const int functionIndex = functions ? functions->functionForOutputChannel(row) : -1;
         if (functionIndex >= 0) {
-            menu.addAction(tr("编辑所属 function…"), this, [this, functions, functionIndex] {
-                FunctionDialog dialog(functions, functionIndex, this);
+            menu.addAction(tr("编辑 function…"), this, [this, store, virtualChannels, functions, functionIndex] {
+                FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::Function,
+                                      functionIndex, this);
                 dialog.exec();
             });
-            menu.addAction(tr("删除所属 function…"), this, [this, store, functions, functionIndex, row] {
+            menu.addAction(tr("删除 function…"), this, [this, store, functions, functionIndex, row] {
                 if (QMessageBox::question(this, tr("删除 function"),
                                           tr("删除「%1」以及它的所有输出通道吗？").arg(store->channel(row).name))
                     != QMessageBox::Yes)
@@ -226,25 +89,26 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         }
 
         if (virtualChannels && store->channel(row).virtualChannel) {
-            menu.addAction(tr("编辑虚拟通道…"), this, [this, virtualChannels, store, row] {
-                VirtualChannelDialog dialog(virtualChannels, store, row, this);
+            menu.addAction(tr("编辑 function…"), this, [this, virtualChannels, functions, store, row] {
+                FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::VirtualChannel,
+                                      row, this);
                 dialog.exec();
             });
             if (!virtualChannels->channelError(row).isEmpty()) {
                 menu.addAction(tr("重新运行"), this, [this, virtualChannels, row] {
                     QString error;
                     if (!virtualChannels->restartChannel(row, &error))
-                        QMessageBox::warning(this, tr("虚拟通道"), error);
+                        QMessageBox::warning(this, tr("function"), error);
                 });
             }
-            menu.addAction(tr("删除虚拟通道…"), this, [this, store, virtualChannels, row] {
-                if (QMessageBox::question(this, tr("删除虚拟通道"),
+            menu.addAction(tr("删除 function…"), this, [this, store, virtualChannels, row] {
+                if (QMessageBox::question(this, tr("删除 function"),
                                           tr("确定删除「%1」吗？").arg(store->channel(row).name))
                     != QMessageBox::Yes)
                     return;
                 QString error;
                 if (!virtualChannels->removeVirtualChannel(row, &error))
-                    QMessageBox::warning(this, tr("删除虚拟通道"), error);
+                    QMessageBox::warning(this, tr("删除 function"), error);
             });
             menu.addSeparator();
         }
@@ -284,48 +148,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
 
     // 加号直接浮在表头最左边，不占一整行高度
     table->horizontalHeader()->setMinimumHeight(30);
-    auto *addVirtual = new QToolButton(table->horizontalHeader());
-    addVirtual->setText(QStringLiteral("+"));
-    addVirtual->setToolTip(tr("新增一个用 JavaScript 计算或生成的通道"));
-    addVirtual->setAutoRaise(true);
-    addVirtual->setFixedSize(26, 26);
-    addVirtual->move(2, 2);
-    addVirtual->setEnabled(virtualChannels != nullptr);
-    addVirtual->raise();
-
     auto *addFunction = new QToolButton(table->horizontalHeader());
-    addFunction->setText(QStringLiteral("ƒ"));
-    addFunction->setToolTip(tr("新增 function（一个脚本，多路输出）"));
+    addFunction->setObjectName(QStringLiteral("addFunction"));
+    addFunction->setText(QStringLiteral("+"));
+    addFunction->setToolTip(tr("新增 function：用 JavaScript 计算或生成通道"));
     addFunction->setAutoRaise(true);
     addFunction->setFixedSize(26, 26);
-    addFunction->move(30, 2);
-    addFunction->setEnabled(functions != nullptr);
+    addFunction->move(2, 2);
+    addFunction->setEnabled(virtualChannels != nullptr || functions != nullptr);
     addFunction->raise();
-    connect(addFunction, &QToolButton::clicked, this, [this, addFunction, functions] {
-        if (!functions)
-            return;
-        QMenu menu(addFunction);
-        menu.addAction(tr("新增 function…"), this, [this, functions] {
-            FunctionDialog dialog(functions, -1, this);
-            dialog.exec();
-        });
-        if (functions->functionCount() > 0) {
-            menu.addSeparator();
-            const QJsonArray definitions = functions->functions();
-            for (int i = 0; i < definitions.size(); ++i) {
-                const QString name = definitions.at(i).toObject().value(QStringLiteral("name")).toString();
-                menu.addAction(name, this, [this, functions, i] {
-                    FunctionDialog dialog(functions, i, this);
-                    dialog.exec();
-                });
-            }
-        }
-        menu.exec(addFunction->mapToGlobal(QPoint(0, addFunction->height())));
-    });
-    connect(addVirtual, &QToolButton::clicked, this, [this, virtualChannels, store] {
-        if (!virtualChannels)
-            return;
-        VirtualChannelDialog dialog(virtualChannels, store, -1, this);
+    connect(addFunction, &QToolButton::clicked, this, [this, store, virtualChannels, functions] {
+        FunctionDialog dialog(store, virtualChannels, functions, FunctionDialog::Target::New, -1, this);
         dialog.exec();
     });
 
@@ -353,14 +186,6 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
     search->setObjectName(QStringLiteral("channelSearch"));
     search->setPlaceholderText(tr("搜索通道名称或单位"));
     search->setClearButtonEnabled(true);
-    auto *actual = new QToolButton(this);
-    auto *generated = new QToolButton(this);
-    actual->setObjectName(QStringLiteral("actualChannels"));
-    generated->setObjectName(QStringLiteral("virtualChannels"));
-    for (auto *group : {actual, generated}) {
-        group->setCheckable(true);
-        group->setChecked(true);
-    }
     auto *bind = new QPushButton(tr("添加到波形"), this);
     auto *noMatches = new QLabel(tr("没有匹配的通道"), this);
     noMatches->setProperty("role", "hint");
@@ -380,7 +205,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         if (!channels.isEmpty())
             emit channelsRequested(channels);
     });
-    auto filter = [store, model, table, search, actual, generated, noMatches] {
+    auto filter = [store, model, table, search, noMatches] {
         bool actualVisible = false, virtualVisible = false;
         const QString query = search->text().trimmed();
         for (int row = 0; row < model->rowCount(); ++row) {
@@ -388,8 +213,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
             if (channel < 0)
                 continue;
             const auto &value = store->channel(channel);
-            const bool shown = (value.virtualChannel ? generated->isChecked() : actual->isChecked())
-                && (value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
+            const bool shown = (value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
                     || value.deviceName.contains(query, Qt::CaseInsensitive));
             table->setRowHidden(row, !shown);
             if (!shown)
@@ -402,20 +226,11 @@ ChannelPanel::ChannelPanel(ChannelStore *store, VirtualChannelManager *virtualCh
         if (model->separatorRow() >= 0)
             table->setRowHidden(model->separatorRow(), !actualVisible || !virtualVisible);
         noMatches->setVisible(store->count() > 0 && !actualVisible && !virtualVisible);
-        actual->setText(QObject::tr("%1 实际 %2").arg(actual->isChecked() ? "▾" : "▸").arg(store->actualChannelCount()));
-        generated->setText(QObject::tr("%1 虚拟 %2").arg(generated->isChecked() ? "▾" : "▸").arg(store->count() - store->actualChannelCount()));
     };
     connect(search, &QLineEdit::textChanged, this, filter);
-    connect(actual, &QToolButton::toggled, this, filter);
-    connect(generated, &QToolButton::toggled, this, filter);
     connect(model, &QAbstractItemModel::modelReset, this, filter);
     filter();
-    auto *groups = new QHBoxLayout;
-    groups->addWidget(actual);
-    groups->addWidget(generated);
-    groups->addStretch();
     layout->addWidget(search);
-    layout->addLayout(groups);
     layout->addWidget(bind);
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);

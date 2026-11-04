@@ -957,7 +957,7 @@ void MainWindow::connectDataFlow()
         if (!error.isEmpty()) {
             const QString name = index >= 0 && index < m_store->count()
                                      ? m_store->channel(index).name : QString::number(index);
-            m_console->appendInfo(tr("虚拟通道「%1」已暂停：%2").arg(name, error));
+            m_console->appendInfo(tr("function「%1」已暂停：%2").arg(name, error));
         }
     });
     // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复

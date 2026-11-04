@@ -2,139 +2,341 @@
 
 #include <QDateTime>
 #include <QDialogButtonBox>
-#include <QHeaderView>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QTableWidget>
-#include <QVBoxLayout>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <QTextBlock>
+#include <QVBoxLayout>
 
+#include "data/channelstore.h"
 #include "data/functionmanager.h"
+#include "data/virtualchannelmanager.h"
+#include "ui/virtualchannelgrapheditor.h"
 
-FunctionDialog::FunctionDialog(FunctionManager *manager, int editIndex, QWidget *parent)
+namespace {
+const QString kDefaultColor = QStringLiteral("#3b82f6");
+}
+
+FunctionDialog::FunctionDialog(ChannelStore *store, VirtualChannelManager *virtualChannels,
+                               FunctionManager *functions, Target target, int index, QWidget *parent)
     : QDialog(parent)
-    , m_manager(manager)
-    , m_editIndex(editIndex)
+    , m_store(store)
+    , m_virtualChannels(virtualChannels)
+    , m_functions(functions)
+    , m_target(target)
+    , m_index(index)
+    , m_color(kDefaultColor)
 {
-    setWindowTitle(editIndex >= 0 ? tr("编辑 function") : tr("新增 function"));
-    resize(760, 620);
+    setWindowTitle(target == Target::New ? tr("新增 function") : tr("编辑 function"));
+    resize(760, 760);
 
-    m_name = new QLineEdit(QStringLiteral("function"), this);
+    m_name = new QLineEdit(this);
+    m_unit = new QLineEdit(this);
     m_code = new QPlainTextEdit(this);
-    m_code->setPlainText(QStringLiteral(
-        "function tick(ctx) {\n"
-        "    const x = ctx.value(\"A相\");\n"
-        "    return {\n"
-        "        value: x,\n"
-        "        doubled: x * 2\n"
-        "    };\n"
-        "}"));
-    m_outputs = new QTableWidget(0, 3, this);
+    m_code->setMinimumSize(520, 260);
+    m_graph = new VirtualChannelGraphEditor(store, this);
+
+    m_multiButton = new QPushButton(tr("＋ 多路输出"), this);
+    m_multiButton->setToolTip(tr("一个脚本同时算出几个通道：脚本返回 {key: 值}，每个 key 一个通道"));
+    connect(m_multiButton, &QPushButton::clicked, this, [this] { setMultiOutput(true); });
+
+    // 多路输出表：返回 key → 通道名、单位
+    m_outputsBox = new QWidget(this);
+    m_outputs = new QTableWidget(0, 3, m_outputsBox);
     m_outputs->setHorizontalHeaderLabels({tr("返回 key"), tr("通道名"), tr("单位")});
     m_outputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_outputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_outputs->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     m_outputs->verticalHeader()->hide();
-    if (editIndex >= 0) {
-        const FunctionDefinition existing = manager->definition(editIndex);
-        m_name->setText(existing.name);
-        m_code->setPlainText(existing.code);
-        for (const FunctionOutput &output : existing.outputs)
-            addOutputRow(output.key, output.name, output.unit);
-    } else {
-        addOutputRow(QStringLiteral("value"), QStringLiteral("值"), QString());
-        addOutputRow(QStringLiteral("doubled"), QStringLiteral("两倍"), QString());
-    }
-
-    auto *add = new QPushButton(tr("＋ 输出"), this);
-    auto *remove = new QPushButton(tr("－ 删除选中"), this);
-    connect(add, &QPushButton::clicked, this, [this] { addOutputRow(); });
-    connect(remove, &QPushButton::clicked, this, [this] {
-        if (m_outputs->currentRow() >= 0)
-            m_outputs->removeRow(m_outputs->currentRow());
+    m_outputs->setMinimumHeight(120);
+    auto *addOutput = new QPushButton(tr("＋ 输出"), m_outputsBox);
+    auto *removeOutput = new QPushButton(tr("－ 删除选中"), m_outputsBox);
+    connect(addOutput, &QPushButton::clicked, this, [this] { addOutputRow(); });
+    connect(removeOutput, &QPushButton::clicked, this, [this] {
+        const int row = m_outputs->currentRow();
+        if (row < 0)
+            return;
+        m_outputs->removeRow(row);
+        if (m_outputs->rowCount() <= 1)
+            setMultiOutput(false); // 只剩一路就回到普通模式
     });
     auto *outputButtons = new QHBoxLayout;
-    outputButtons->addWidget(add);
-    outputButtons->addWidget(remove);
+    outputButtons->addWidget(addOutput);
+    outputButtons->addWidget(removeOutput);
     outputButtons->addStretch();
+    auto *outputsLayout = new QVBoxLayout(m_outputsBox);
+    outputsLayout->setContentsMargins(0, 0, 0, 0);
+    outputsLayout->addWidget(new QLabel(tr("输出通道(脚本返回 {key: 值})"), m_outputsBox));
+    outputsLayout->addWidget(m_outputs, 1);
+    outputsLayout->addLayout(outputButtons);
 
-    m_error = new QLabel(this);
-    m_error->setProperty("role", "hint");
-    m_error->setWordWrap(true);
-    m_error->hide();
-    m_error->setTextFormat(Qt::PlainText);
-    if (editIndex >= 0 && !manager->functionError(editIndex).isEmpty()) {
-        const QString error = manager->functionError(editIndex);
-        m_error->setText(error);
-        m_error->show();
-        const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(error);
-        if (match.hasMatch()) {
-            const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
-            if (block.isValid()) m_code->setTextCursor(QTextCursor(block));
+    // 读现有定义
+    QString initialError;
+    bool startMulti = false;
+    if (target == Target::VirtualChannel && virtualChannels) {
+        const ChannelStore::Channel &channel = store->channel(index);
+        m_name->setText(channel.name);
+        m_unit->setText(channel.unit);
+        m_color = channel.color;
+        m_code->setPlainText(virtualChannels->code(index));
+        initialError = virtualChannels->channelError(index);
+    } else if (target == Target::Function && functions) {
+        const FunctionDefinition existing = functions->definition(index);
+        m_name->setText(existing.name);
+        m_code->setPlainText(existing.code);
+        initialError = functions->functionError(index);
+        if (existing.outputs.size() == 1) {
+            m_unit->setText(existing.outputs.first().unit);
+            m_color = existing.outputs.first().color;
+        } else {
+            for (const FunctionOutput &output : existing.outputs)
+                addOutputRow(output.key, output.name, output.unit);
+            startMulti = true;
         }
+    } else {
+        m_target = Target::New;
+        m_name->setText(QStringLiteral("function"));
+        m_graph->resetToDefault();
+        m_code->setPlainText(m_graph->code());
     }
 
+    m_tabs = new QTabWidget(this);
+    auto *graphScroll = new QScrollArea(this);
+    graphScroll->setWidgetResizable(true);
+    graphScroll->setFrameShape(QFrame::NoFrame);
+    graphScroll->setWidget(m_graph);
+    m_tabs->addTab(graphScroll, tr("图形"));
+    m_tabs->addTab(m_code, tr("代码"));
+
+    m_syncHint = new QLabel(this);
+    m_syncHint->setProperty("role", "hint");
+    m_syncHint->setWordWrap(true);
+
+    m_error = new QLabel(this);
+    m_error->setObjectName(QStringLiteral("scriptError"));
+    m_error->setTextFormat(Qt::PlainText);
+    m_error->setWordWrap(true);
+    m_error->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_error->hide();
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    if (m_editIndex >= 0) {
-        QPushButton *removeFunction = buttons->addButton(tr("删除 function"), QDialogButtonBox::DestructiveRole);
-        connect(removeFunction, &QPushButton::clicked, this, [this] {
-            if (QMessageBox::question(this, tr("删除 function"), tr("确定删除这个 function 吗？"))
-                == QMessageBox::Yes) {
-                QString error;
-                if (!m_manager->removeFunction(m_editIndex, &error))
-                    QMessageBox::warning(this, tr("删除 function"), error);
-                else
-                    accept();
-            }
+    if (m_target != Target::New) {
+        QPushButton *remove = buttons->addButton(tr("删除 function"), QDialogButtonBox::DestructiveRole);
+        connect(remove, &QPushButton::clicked, this, [this] {
+            if (QMessageBox::question(this, tr("删除 function"),
+                                      tr("确定删除「%1」以及它的输出通道吗？").arg(m_name->text()))
+                != QMessageBox::Yes)
+                return;
+            QString error;
+            if (!removeTarget(&error))
+                QMessageBox::warning(this, tr("删除 function"), error);
+            else
+                accept();
         });
     }
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
-        FunctionDefinition def;
-        def.id = QStringLiteral("function-%1").arg(QDateTime::currentMSecsSinceEpoch());
-        def.name = m_name->text().trimmed();
-        def.code = m_code->toPlainText();
-        for (int row = 0; row < m_outputs->rowCount(); ++row) {
-            auto *key = m_outputs->item(row, 0);
-            auto *name = m_outputs->item(row, 1);
-            auto *unit = m_outputs->item(row, 2);
-            if (!key || key->text().trimmed().isEmpty())
-                continue;
-            FunctionOutput output;
-            output.key = key->text().trimmed();
-            output.name = name ? name->text().trimmed() : output.key;
-            output.unit = unit ? unit->text().trimmed() : QString();
-            output.color = QColor(QStringLiteral("#3b82f6"));
-            def.outputs.append(output);
-        }
         QString error;
-        const bool ok = m_editIndex >= 0 ? m_manager->updateFunction(m_editIndex, def, &error)
-                                         : m_manager->addFunction(def, &error);
-        if (!ok) {
-            m_error->setText(error);
-            m_error->show();
+        if (!save(&error)) {
+            showError(error);
             return;
         }
         accept();
     });
 
-    auto *form = new QFormLayout;
-    form->addRow(tr("名称"), m_name);
+    m_form = new QFormLayout;
+    m_form->addRow(tr("名称"), m_name);
+    m_form->addRow(tr("单位"), m_unit);
+    auto *multiRow = new QHBoxLayout;
+    multiRow->addWidget(m_multiButton);
+    multiRow->addStretch();
+
     auto *layout = new QVBoxLayout(this);
-    layout->addLayout(form);
-    layout->addWidget(new QLabel(tr("输出通道"), this));
-    layout->addWidget(m_outputs, 1);
-    layout->addLayout(outputButtons);
-    layout->addWidget(new QLabel(tr("代码"), this));
-    layout->addWidget(m_code, 2);
+    layout->addLayout(m_form);
+    layout->addLayout(multiRow);
+    layout->addWidget(m_outputsBox, 1);
+    layout->addWidget(m_tabs, 3);
+    layout->addWidget(m_syncHint);
     layout->addWidget(m_error);
     layout->addWidget(buttons);
+
+    // 图形改完生成代码；代码改完尝试反解析回图形。m_syncing 防止两边互相触发死循环
+    connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this](const QString &generated) {
+        if (m_syncing || !graphAvailable())
+            return;
+        m_syncing = true;
+        m_code->setPlainText(generated);
+        m_syncing = false;
+        m_syncHint->setText(tr("图形和代码已同步。"));
+    });
+    connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
+        if (m_syncing || !graphAvailable())
+            return;
+        m_syncing = true;
+        const bool parsed = m_graph->applyCode(m_code->toPlainText());
+        m_syncing = false;
+        m_syncHint->setText(parsed ? tr("图形和代码已同步。")
+                                   : tr("代码已手动修改：图形不会自动改它；再改图形会重新生成代码。"));
+    });
+
+    m_multi = !startMulti; // 让 setMultiOutput 一定刷新一次界面
+    setMultiOutput(startMulti);
+    if (!initialError.isEmpty())
+        showError(initialError);
+}
+
+bool FunctionDialog::graphAvailable() const
+{
+    // 图形编辑只生成单个返回值，而且只给虚拟通道引擎用(采样率生成在那边)
+    return !m_multi && m_target != Target::Function && m_virtualChannels;
+}
+
+void FunctionDialog::setMultiOutput(bool multi)
+{
+    if (multi == m_multi)
+        return;
+    m_multi = multi;
+    if (multi && m_outputs->rowCount() == 0) {
+        addOutputRow(QStringLiteral("value"), m_name->text().trimmed(), m_unit->text().trimmed());
+        addOutputRow(QStringLiteral("value2"), m_name->text().trimmed() + QStringLiteral("2"), QString());
+    } else if (!multi && m_outputs->rowCount() > 0) {
+        auto *name = m_outputs->item(0, 1);
+        auto *unit = m_outputs->item(0, 2);
+        if (name && !name->text().trimmed().isEmpty())
+            m_name->setText(name->text().trimmed());
+        m_unit->setText(unit ? unit->text().trimmed() : QString());
+        m_outputs->setRowCount(0);
+    }
+
+    m_form->setRowVisible(m_unit, !multi);
+    m_multiButton->setVisible(!multi);
+    m_outputsBox->setVisible(multi);
+
+    const bool graph = graphAvailable();
+    m_tabs->setTabEnabled(0, graph);
+    bool recognized = false;
+    if (graph) {
+        m_syncing = true;
+        recognized = m_graph->applyCode(m_code->toPlainText());
+        m_syncing = false;
+    }
+    m_tabs->setCurrentIndex(recognized ? 0 : 1);
+    if (multi)
+        m_syncHint->setText(tr("多路输出：tick 要返回一个对象，key 对应上面的输出表，比如 "
+                               "return { value: x, value2: x * 2 };"));
+    else if (!graph)
+        m_syncHint->setText(tr("tick 返回一个数，就是这个通道的值。"));
+    else
+        m_syncHint->setText(recognized ? tr("修改图形会生成代码；手写代码保留在代码页。")
+                                       : tr("当前是手写代码。修改图形会重新生成并替换代码。"));
+}
+
+void FunctionDialog::showError(const QString &error)
+{
+    m_error->setText(error);
+    m_error->setVisible(!error.isEmpty());
+    if (error.isEmpty())
+        return;
+    m_tabs->setCurrentIndex(1); // 图形生成的脚本出错时也直接显示代码位置
+    const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(error);
+    if (match.hasMatch()) {
+        const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
+        if (block.isValid())
+            m_code->setTextCursor(QTextCursor(block));
+    }
+}
+
+bool FunctionDialog::removeTarget(QString *error)
+{
+    if (m_target == Target::VirtualChannel)
+        return m_virtualChannels->removeVirtualChannel(m_index, error);
+    if (m_target == Target::Function)
+        return m_functions->removeFunction(m_index, error);
+    return false;
+}
+
+bool FunctionDialog::save(QString *error)
+{
+    const QString name = m_name->text().trimmed();
+    const QString code = m_code->toPlainText();
+
+    // 一路输出：虚拟通道照旧走 VirtualChannelManager
+    if (!m_multi && m_target != Target::Function) {
+        if (!m_virtualChannels) {
+            *error = tr("没有可用的脚本引擎");
+            return false;
+        }
+        const QString unit = m_unit->text().trimmed();
+        return m_target == Target::VirtualChannel
+                   ? m_virtualChannels->updateVirtualChannel(m_index, name, unit, m_color, code, error)
+                   : m_virtualChannels->addVirtualChannel(name, unit, m_color, code, error);
+    }
+
+    if (!m_functions) {
+        *error = tr("没有可用的 function 引擎");
+        return false;
+    }
+    FunctionDefinition def;
+    if (m_target == Target::Function)
+        def = m_functions->definition(m_index); // 沿用 id、颜色等
+    else
+        def.id = QStringLiteral("function-%1").arg(QDateTime::currentMSecsSinceEpoch());
+    const QList<FunctionOutput> previous = def.outputs;
+    auto colorFor = [&](const QString &key, int row) {
+        for (const FunctionOutput &output : previous)
+            if (output.key == key)
+                return output.color;
+        return row == 0 ? m_color : QColor(kDefaultColor);
+    };
+    def.name = name;
+    def.code = code;
+    def.outputs.clear();
+    if (m_multi) {
+        for (int row = 0; row < m_outputs->rowCount(); ++row) {
+            auto *key = m_outputs->item(row, 0);
+            auto *outName = m_outputs->item(row, 1);
+            auto *unit = m_outputs->item(row, 2);
+            if (!key || key->text().trimmed().isEmpty())
+                continue;
+            FunctionOutput output;
+            output.key = key->text().trimmed();
+            output.name = outName && !outName->text().trimmed().isEmpty() ? outName->text().trimmed()
+                                                                         : output.key;
+            output.unit = unit ? unit->text().trimmed() : QString();
+            output.color = colorFor(output.key, row);
+            def.outputs.append(output);
+        }
+        if (def.outputs.isEmpty()) {
+            *error = tr("至少要有一个输出(填上返回 key)");
+            return false;
+        }
+    } else {
+        // 已有的 function 只剩一路输出：留在 FunctionManager，脚本返回一个数即可
+        FunctionOutput output;
+        output.key = previous.isEmpty() ? QStringLiteral("value") : previous.first().key;
+        output.name = name;
+        output.unit = m_unit->text().trimmed();
+        output.color = previous.isEmpty() ? m_color : previous.first().color;
+        def.outputs.append(output);
+    }
+
+    if (m_target == Target::Function)
+        return m_functions->updateFunction(m_index, def, error);
+    if (!m_functions->addFunction(def, error))
+        return false;
+    // 虚拟通道改成了多路输出：新的 function 建好之后再删掉原来的虚拟通道
+    if (m_target == Target::VirtualChannel)
+        m_virtualChannels->removeVirtualChannel(m_index, nullptr);
+    return true;
 }
 
 void FunctionDialog::addOutputRow(const QString &key, const QString &name, const QString &unit)

@@ -76,7 +76,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_sampleRate->setDecimals(0);
     m_sampleRate->setValue(1000);
     m_sampleRate->setSuffix(tr(" Hz"));
-    m_sampleRate->setToolTip(tr("没有实际数据时的采样率；多个虚拟通道共用其中最高的采样率。\n"
+    m_sampleRate->setToolTip(tr("没有实际数据时的采样率；多个 function 共用其中最高的采样率。\n"
                                "有实际数据时跟随输入，首批数据的 ctx.rate 为 0（尚未测得）。"));
 
     auto *sourceForm = new QFormLayout;
