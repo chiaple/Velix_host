@@ -146,11 +146,13 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
+    m_channelSender->setCommandStore(m_commands);
     QSettings sendSettings;
     ChannelSender::Config sendConfig;
     sendConfig.channelName = sendSettings.value(QStringLiteral("channelSend/name")).toString();
     sendConfig.format = sendSettings.value(QStringLiteral("channelSend/format"), sendConfig.format).toString();
     sendConfig.intervalMs = sendSettings.value(QStringLiteral("channelSend/intervalMs"), 20).toInt();
+    sendConfig.commandId = sendSettings.value(QStringLiteral("channelSend/commandId")).toString();
     m_channelSender->setConfig(sendConfig);
     setWindowTitle(tr("Velix 上位机"));
 
@@ -466,12 +468,45 @@ void MainWindow::configureChannelSend(int channelIndex)
     auto *format = new QLineEdit(m_channelSender->config().format, &dialog);
     format->setPlaceholderText(QStringLiteral("SET,{value}\\n"));
     format->setToolTip(tr("{value} 是通道值，{name} 是通道名；支持 \\n、\\r、\\t。按下位机协议填写。"));
+    auto *templateSource = new QComboBox(&dialog);
+    templateSource->addItem(tr("自定义模板"));
+    templateSource->addItem(tr("侧边栏预设指令"));
+    auto *preset = new QComboBox(&dialog);
+    for (int i = 0; i < m_commands->count(); ++i) {
+        const Command &command = m_commands->at(i);
+        if (command.format == Command::Format::Text)
+            preset->addItem(command.name, command.id);
+    }
+    const QString savedCommandId = m_channelSender->config().commandId;
+    if (!savedCommandId.isEmpty()) {
+        int index = preset->findData(savedCommandId);
+        if (index < 0) {
+            preset->addItem(tr("原预设指令已删除或不再是文本指令"), savedCommandId);
+            index = preset->count() - 1;
+        }
+        preset->setCurrentIndex(index);
+        templateSource->setCurrentIndex(1);
+    }
+    auto *presetNote = new QLabel(tr("预设指令的内容需包含 {value}；发送时沿用指令的行尾设置。修改预设后下次发送即生效。"), &dialog);
+    presetNote->setWordWrap(true);
+    auto updateTemplateSource = [form, templateSource, preset, format, presetNote] {
+        const bool usePreset = templateSource->currentIndex() == 1;
+        form->setRowVisible(format, !usePreset);
+        form->setRowVisible(preset, usePreset);
+        form->setRowVisible(presetNote, usePreset);
+    };
+    connect(templateSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
+            [updateTemplateSource](int) { updateTemplateSource(); });
     auto *note = new QLabel(tr("只在通道有新数据时发送；无有效值时跳过。连接断开后自动停止。"), &dialog);
     note->setWordWrap(true);
     form->addRow(tr("通道"), channel);
     form->addRow(tr("最短发送间隔"), interval);
+    form->addRow(tr("发送内容来源"), templateSource);
     form->addRow(tr("发送模板"), format);
+    form->addRow(tr("预设指令"), preset);
+    form->addRow(presetNote);
     form->addRow(note);
+    updateTemplateSource();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
     auto *save = buttons->addButton(tr("保存配置"), QDialogButtonBox::ActionRole);
@@ -481,33 +516,40 @@ void MainWindow::configureChannelSend(int channelIndex)
     stop->setEnabled(m_channelSender->isRunning());
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     form->addRow(buttons);
-    auto saveConfig = [this, channel, interval, format] {
+    auto saveConfig = [this, &dialog, channel, interval, format, templateSource, preset]() -> bool {
         ChannelSender::Config config;
         config.channelName = channel->currentText();
         config.intervalMs = interval->value();
         config.format = format->text();
+        if (templateSource->currentIndex() == 1) {
+            config.commandId = preset->currentData().toString();
+            if (config.commandId.isEmpty() || m_commands->indexOf(config.commandId) < 0) {
+                QMessageBox::warning(&dialog, tr("通道发送"), tr("请选择可用的文本预设指令"));
+                return false;
+            }
+        }
         const auto old = m_channelSender->config();
         if (old.channelName != config.channelName || old.intervalMs != config.intervalMs
-            || old.format != config.format)
+            || old.format != config.format || old.commandId != config.commandId)
             m_channelSender->stop();
         m_channelSender->setConfig(config);
         QSettings settings;
         settings.setValue(QStringLiteral("channelSend/name"), config.channelName);
         settings.setValue(QStringLiteral("channelSend/intervalMs"), config.intervalMs);
         settings.setValue(QStringLiteral("channelSend/format"), config.format);
+        settings.setValue(QStringLiteral("channelSend/commandId"), config.commandId);
+        return true;
     };
     auto physicalSource = [this]() -> DataSource * {
         DataSource *source = activeSource();
         return qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source) ? nullptr : source;
     };
     connect(save, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig] {
-        m_channelSender->stop();
-        saveConfig();
-        dialog.accept();
+        if (saveConfig()) dialog.accept();
     });
     connect(start, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
         if (!confirmManualSend(tr("启动通道发送"))) return;
-        saveConfig();
+        if (!saveConfig()) return;
         QString error;
         if (!m_channelSender->start(physicalSource(), &error))
             QMessageBox::warning(&dialog, tr("通道发送"), error);
@@ -515,7 +557,7 @@ void MainWindow::configureChannelSend(int channelIndex)
     });
     connect(once, &QPushButton::clicked, &dialog, [this, &dialog, saveConfig, physicalSource] {
         if (!confirmManualSend(tr("发送一次通道值"))) return;
-        saveConfig();
+        if (!saveConfig()) return;
         QString error;
         if (!m_channelSender->sendOnce(physicalSource(), &error))
             QMessageBox::warning(&dialog, tr("通道发送"), error.isEmpty() ? tr("当前没有新的有效值") : error);

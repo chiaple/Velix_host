@@ -3,6 +3,35 @@
 #include <cmath>
 
 #include "data/channelstore.h"
+#include "data/commandstore.h"
+
+namespace {
+bool prepareCommand(const ChannelSender::Config &config, const CommandStore *commands,
+                    Command *command, QString *error)
+{
+    if (config.commandId.isEmpty()) {
+        command->content = config.format;
+        command->format = Command::Format::Text;
+        command->lineEnding.clear();
+    } else {
+        const int index = commands ? commands->indexOf(config.commandId) : -1;
+        if (index < 0) {
+            if (error) *error = QObject::tr("找不到绑定的预设指令，请重新选择");
+            return false;
+        }
+        *command = commands->at(index);
+        if (command->format != Command::Format::Text) {
+            if (error) *error = QObject::tr("通道值发送目前只支持文本预设指令");
+            return false;
+        }
+    }
+    if (!command->content.contains(QStringLiteral("{value}"))) {
+        if (error) *error = QObject::tr("发送内容必须包含 {value}，用来填入通道值");
+        return false;
+    }
+    return true;
+}
+}
 
 ChannelSender::ChannelSender(ChannelStore *store, QObject *parent)
     : QObject(parent), m_store(store)
@@ -51,17 +80,15 @@ bool ChannelSender::sendLatest(DataSource *source, bool requireNew, QString *err
     }
     if (requireNew) m_lastScannedFrame = newest;
     if (frame < 0) return false;
-    if (!m_config.format.contains(QStringLiteral("{value}"))) {
-        if (error) *error = tr("发送模板必须包含 {value}");
-        return false;
-    }
-    QString output = m_config.format;
-    output.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
-    output.replace(QStringLiteral("{name}"), m_config.channelName);
-    output.replace(QStringLiteral("\\r"), QStringLiteral("\r"));
-    output.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
-    output.replace(QStringLiteral("\\t"), QStringLiteral("\t"));
-    const QByteArray bytes = output.toUtf8();
+    Command command;
+    if (!prepareCommand(m_config, m_commands, &command, error)) return false;
+    command.content.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
+    command.content.replace(QStringLiteral("{name}"), m_config.channelName);
+    if (m_config.commandId.isEmpty())
+        command.content.replace(QStringLiteral("\\r"), QStringLiteral("\r"))
+            .replace(QStringLiteral("\\n"), QStringLiteral("\n"))
+            .replace(QStringLiteral("\\t"), QStringLiteral("\t"));
+    const QByteArray bytes = command.payload();
     if (source->write(bytes) != bytes.size()) {
         if (error) *error = tr("发送通道数据失败，请检查连接或发送格式");
         return false;
@@ -76,8 +103,9 @@ bool ChannelSender::start(DataSource *source, QString *error)
         if (error) *error = tr("请先连接下位机");
         return false;
     }
+    Command command;
     if (m_config.intervalMs < 10 || m_config.intervalMs > 60000
-        || !m_config.format.contains(QStringLiteral("{value}")) || channelIndex(error) < 0) {
+        || !prepareCommand(m_config, m_commands, &command, error) || channelIndex(error) < 0) {
         if (error && error->isEmpty()) *error = tr("发送间隔或模板无效");
         return false;
     }

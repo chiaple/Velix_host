@@ -4,6 +4,7 @@
 #include "comm/datasource.h"
 #include "data/channelsender.h"
 #include "data/channelstore.h"
+#include "data/commandstore.h"
 
 class TestSource : public DataSource
 {
@@ -24,6 +25,7 @@ class TestChannelSender : public QObject
 private slots:
     void sendsActualAndFunctionOutputs();
     void stopsOnFailedWrite();
+    void followsPresetCommand();
 };
 
 void TestChannelSender::sendsActualAndFunctionOutputs()
@@ -34,7 +36,7 @@ void TestChannelSender::sendsActualAndFunctionOutputs()
     TestSource source;
     ChannelSender sender(&store);
     QString error;
-    sender.setConfig({"电压", "V={value}\\n", 10});
+    sender.setConfig({"电压", "V={value}\\n", 10, {}});
     QVERIFY(sender.start(&source, &error));
     QTest::qWait(25);
     QVERIFY(source.writes.isEmpty());
@@ -52,7 +54,7 @@ void TestChannelSender::sendsActualAndFunctionOutputs()
     QTest::qWait(30);
     QCOMPARE(source.writes.size(), 2); // 不能重发旧样本
     sender.stop();
-    sender.setConfig({"功率", "P={value}\\n", 10});
+    sender.setConfig({"功率", "P={value}\\n", 10, {}});
     QVERIFY(sender.sendOnce(&source, &error));
     QCOMPARE(source.writes.last(), QByteArray("P=27\n"));
     source.close();
@@ -66,12 +68,48 @@ void TestChannelSender::stopsOnFailedWrite()
     store.appendFrames({{1}});
     TestSource source;
     ChannelSender sender(&store);
-    sender.setConfig({"A", "{value}", 10});
+    sender.setConfig({"A", "{value}", 10, {}});
     QSignalSpy failed(&sender, &ChannelSender::failed);
     QVERIFY(sender.start(&source));
     source.m_open = false;
     QTRY_COMPARE(failed.size(), 1);
     QVERIFY(!sender.isRunning());
+}
+
+void TestChannelSender::followsPresetCommand()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    store.appendFrames({{12.5f}});
+    CommandStore commands;
+    Command command;
+    command.name = QStringLiteral("设置电压");
+    command.content = QStringLiteral("SET,{value}");
+    command.lineEnding = "\r\n";
+    const QString id = commands.add(command);
+    TestSource source;
+    ChannelSender sender(&store);
+    sender.setCommandStore(&commands);
+    sender.setConfig({"电压", "IGNORED,{value}", 20, id});
+    QString error;
+    QVERIFY2(sender.sendOnce(&source, &error), qPrintable(error));
+    QCOMPARE(source.writes.last(), QByteArray("SET,12.5\r\n"));
+
+    command.content = QStringLiteral("V={value};{name}");
+    command.lineEnding = "\n";
+    commands.update(0, command);
+    QVERIFY2(sender.sendOnce(&source, &error), qPrintable(error));
+    QCOMPARE(source.writes.last(), QByteArray("V=12.5;电压\n"));
+
+    command.format = Command::Format::Hex;
+    commands.update(0, command);
+    QVERIFY(!sender.sendOnce(&source, &error));
+    QVERIFY(error.contains(QStringLiteral("文本")));
+    command.format = Command::Format::Text;
+    commands.update(0, command);
+    commands.remove(0);
+    QVERIFY(!sender.sendOnce(&source, &error));
+    QVERIFY(error.contains(QStringLiteral("找不到")));
 }
 
 QTEST_GUILESS_MAIN(TestChannelSender)
