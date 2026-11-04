@@ -1,6 +1,7 @@
 #include <QAction>
 #include <QCheckBox>
 #include <QTest>
+#include <QImage>
 #include <QWheelEvent>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -50,6 +51,7 @@ private slots:
     void runModeFollowsGraphSource();
     void shortcutsSaveAndConflict();
     void zoomAroundMouseWhenPaused();
+    void pointsOnlyDraws();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -450,6 +452,32 @@ void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
     wheel(view.width() / 2.0, -120);
     const auto [l3, r3] = edges();
     QVERIFY(std::abs((l3 + ratio * (r3 - l3)) - (l1 + ratio * (r1 - l1))) < 1.5);
+}
+
+// 只画点：点少(逐点)和点多(降采样，一列一条竖线)都画得出来；跟画连线比，画出来的像素不一样
+void TestVirtualGraphEditor::pointsOnlyDraws()
+{
+    // 测试程序里没有主题配色(背景、默认通道色都是同一个占位色)：用一个指定成绿色的通道，才看得出画了什么
+    ChannelStore store(20000);
+    const int index = store.addVirtualChannel("v", "", Qt::green);
+    for (int i = 0; i < 20000; ++i)
+        store.appendVirtualFrame({{index, float(std::sin(i * 0.05))}});
+    TimeWindow window(&store);
+    WaveformView view(&store, &window);
+    view.resize(500, 220);
+    view.setChannelShown(index, true);  // 控件默认一个通道都不画(「显示全部」是 WaveformTile 那一层设的)
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    for (qsizetype size : {qsizetype(50), qsizetype(10000)}) {  // 逐点 / 降采样
+        window.setSize(size);
+        view.setPointsOnly(false);
+        const QImage lines = view.grab().toImage();
+        view.setPointsOnly(true);
+        QVERIFY(view.pointsOnly());
+        const QImage points = view.grab().toImage();
+        QVERIFY(!points.isNull());
+        QVERIFY2(points != lines, qPrintable(QString::number(size)));
+    }
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

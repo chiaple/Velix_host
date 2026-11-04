@@ -680,6 +680,36 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setClipRect(plot);
     painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
     for (const Trace &trace : traces) {
+        if (m_pointsOnly) {
+            // 只画点：每个采样点一个圆点；降采样时一列里的点从最小值到最大值画成一小竖线(那一列有很多点)
+            QVector<QPointF> points;
+            QVector<QLineF> columns;
+            if (decimate) {
+                for (int c = 0; c < int(trace.lo.size()); ++c) {
+                    const float lo = trace.lo[size_t(c)];
+                    const float hi = trace.hi[size_t(c)];
+                    if (!std::isfinite(lo))
+                        continue;
+                    const double px = plot.left() + c;
+                    if (hi == lo)
+                        points.append(QPointF(px, mapY(double(lo))));
+                    else
+                        columns.append(QLineF(px, mapY(double(lo)), px, mapY(double(hi))));
+                }
+            } else {
+                for (size_t i = 0; i < trace.lo.size(); ++i) {
+                    if (std::isfinite(trace.lo[i]))
+                        points.append(QPointF(mapX(double(i) - double(extra)), mapY(double(trace.lo[i]))));
+                }
+            }
+            QPen dot(trace.color, 3.0);
+            dot.setCapStyle(Qt::RoundCap);  // 圆点
+            painter.setPen(dot);
+            painter.drawPoints(points);
+            painter.setPen(QPen(trace.color, 2.0));
+            painter.drawLines(columns);
+            continue;
+        }
         QPainterPath path;
         bool penDown = false;
         auto addPoint = [&](double px, float v) {

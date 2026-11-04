@@ -65,7 +65,8 @@ private:
     QSplitter *m_splitter;
     QAction *m_spectrumAction;  // 右键菜单里的「频域」，可勾选；勾没勾就是频谱显不显示
     QAction *m_smoothAction;    // 右键菜单里的「纵轴平滑」，可勾选，默认勾上
-    QAction *m_cursorAction;    // 右键菜单里的「测量游标」，勾选状态跟着 TimeWindow(所有波形图一起开关)
+    QAction *m_cursorAction;
+    QAction *m_pointsAction;    // 右键菜单里的「只画点」：不画两点之间的连线    // 右键菜单里的「测量游标」，勾选状态跟着 TimeWindow(所有波形图一起开关)
     QMenu *m_channelMenu;
 
     double m_spectrumShare = 0.45;  // 频谱占多少高度，拖分隔条会变，存进布局

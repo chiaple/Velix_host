@@ -69,6 +69,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
     , m_smoothAction(new QAction(tr("纵轴平滑"), this))
     , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
+    , m_pointsAction(new QAction(tr("只画点(不连线)"), this))
     , m_channelMenu(new QMenu(this))
 {
     m_bindButton = new QPushButton(tr("选择通道"), this);
@@ -106,6 +107,11 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
         m_view->setYSmoothing(on);
         m_spectrum->setYSmoothing(on);
     });
+
+    // 「只画点」：每个采样点画一个圆点，不画连线。看数据是不是断续的、采样点落在哪
+    m_pointsAction->setCheckable(true);
+    m_pointsAction->setToolTip(tr("每个采样点画一个圆点，不画两点之间的连线"));
+    connect(m_pointsAction, &QAction::toggled, m_view, &WaveformView::setPointsOnly);
 
     // 「测量游标」：游标记在共用的 TimeWindow 里，所有波形图共用一对。
     // 在哪个图上打开 / 关掉，别的图的勾选也跟着变：TimeWindow 一变就把勾同步过来。
@@ -265,7 +271,7 @@ void WaveformTile::rebuildChannelMenu()
     }
 }
 
-// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5, "ySmooth": true,
+// 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5, "ySmooth": true, "pointsOnly": false,
 //        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false}}
 QJsonObject WaveformTile::saveSettings() const
 {
@@ -276,7 +282,8 @@ QJsonObject WaveformTile::saveSettings() const
     QJsonObject settings{{"showAll", m_view->showsAllChannels()},
                          {"channels", channels},
                          {"yAuto", m_view->isAutoY()},
-                         {"ySmooth", m_smoothAction->isChecked()}};
+                         {"ySmooth", m_smoothAction->isChecked()},
+                         {"pointsOnly", m_pointsAction->isChecked()}};
     if (!m_view->isAutoY()) {
         settings.insert("yMin", m_view->yMin());
         settings.insert("yMax", m_view->yMax());
@@ -303,6 +310,7 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
     // 老版本存的布局没有 ySmooth：默认平滑
     m_smoothAction->setChecked(settings.value("ySmooth").toBool(true));  // 会发 toggled，波形和频谱一起设
+    m_pointsAction->setChecked(settings.value("pointsOnly").toBool(false));  // 老布局没有：照旧画连线
 
     // 老版本存的布局没有 spectrum：不显示频谱，采样率自动
     const QJsonObject spectrum = settings.value("spectrum").toObject();
@@ -321,6 +329,7 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
     menu->addAction(m_smoothAction);
+    menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
     // 拖过纵轴(手动范围)时才能点；双击波形也一样恢复
     QAction *automatic = menu->addAction(tr("纵轴自动缩放"), m_view, &WaveformView::setAutoY);

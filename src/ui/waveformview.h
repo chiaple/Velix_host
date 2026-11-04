@@ -67,6 +67,13 @@ public:
         update();
     }
     void setManualYRange(double min, double max);
+    // 只画点、不画两点之间的连线(右键「只画点」)：看采样点到底落在哪、数据是不是断续的
+    bool pointsOnly() const { return m_pointsOnly; }
+    void setPointsOnly(bool on)
+    {
+        m_pointsOnly = on;
+        update();
+    }
 
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
     void setInfoVisible(bool visible);
@@ -112,6 +119,7 @@ private:
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer;  // 定时重画
+    bool m_pointsOnly = false;
     QTimer *m_zoomTimer = nullptr;  // 滚轮缩放的过渡
     QElapsedTimer m_zoomClock;
     double m_zoomCurrent = 0.0;  // 过渡中现在的点数(带小数，按整数去设 TimeWindow)
