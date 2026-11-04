@@ -302,7 +302,20 @@
 | 字段 | 说明 |
 |---|---|
 | `name` | 变量名(字母、数字、下划线，不以数字开头)。可以是 `variables` 里定义过的，那个值就是每次运行的初值 |
-| `value` | 新的值，可以带别的变量。不会做加减运算：`"${N}+1"` 得到的是文字 `5+1` |
+| `value` | 新的值，可以带别的变量。不写 `calc` 时不会做加减运算：`"${N}+1"` 得到的是文字 `5+1` |
+| `calc` | `true`：`value` 当成算式(JavaScript)算出结果再存。变量名直接写，`ch("温度")` 是通道最新的有效值(读不到是 NaN)；变量的值像数时当数算 |
+
+算式的例子：
+
+```json
+{"type": "set", "name": "N", "value": "N + 1", "calc": true}
+{"type": "set", "name": "AVG", "value": "(A + B) / 2", "calc": true}
+{"type": "set", "name": "HOT", "value": "ch(\"温度\") > 80 && ch(\"电流\") < 10", "calc": true}
+{"type": "set", "name": "TAG", "value": "\"fw-\" + VERSION", "calc": true}
+```
+
+结果是数就存数(整数不带 `.0`)，比较的结果存 `true` / `false`，后面的 `if` 用 `"op": "==", "expected": "true"` 判断。
+算式写错、或者执行超过 100 ms，流程失败并说明原因。function 里用 `ctx.var("名字")` 也能读到这些变量(见 function 的说明)。
 
 ### 4.13 `notify` 弹出提示
 

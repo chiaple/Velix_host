@@ -281,6 +281,7 @@ private slots:
     void ruleRisingEdge();
     void triggerValuesReachFlow();
     void onConnectConfig();
+    void setStepCalculates();
 
     void flowSendAndWait();
     void flowControlsChannelSend();
@@ -703,6 +704,42 @@ void TestAutomation::onConnectConfig()
     const QJsonObject negativeDelay = QJsonDocument::fromJson(R"({"onConnect": {"flow": "Boot", "delayMs": -1},
         "flows": [{"id": "Boot", "steps": [{"type": "log", "message": "hi"}]}]})").object();
     QVERIFY(!bad.load(negativeDelay, nullptr, &errors));
+}
+
+// 「设变量」勾了算式：用 JavaScript 算(变量名直接写，ch() 读通道)，结果存成文字；写错了流程失败
+void TestAutomation::setStepCalculates()
+{
+    FlowRunner runner;
+    runner.setVariables({{"N", "4"}, {"VERSION", "1.2"}});
+    runner.setChannelReader(fakeChannel("温度", {{0, 85.5}}));
+    const QList<Flow> flows = makeFlows(R"json([{"id": "Calc", "steps": [
+        {"type": "set", "name": "N", "value": "N + 1", "calc": true},
+        {"type": "set", "name": "HALF", "value": "${N} / 2", "calc": true},
+        {"type": "set", "name": "HOT", "value": "ch(\"温度\") > 80", "calc": true},
+        {"type": "set", "name": "TAG", "value": "\"fw-\" + VERSION", "calc": true},
+        {"type": "set", "name": "TEXT", "value": "${N}+1"},
+        {"type": "log", "message": "${N} ${HALF} ${HOT} ${TAG} ${TEXT}"}]}])json");
+    runner.setFlows(flows);
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Calc", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("5 2.5 true fw-1.2 5+1"), qPrintable(log.join('\n')));  // 不勾算式还是文字
+
+    // 写错了 / 死循环：流程失败，说清楚是哪个变量的算式
+    FlowRunner bad;
+    bad.setFlows(makeFlows(R"json([{"id": "Bad", "steps": [{"type": "set", "name": "X", "value": "1 +", "calc": true}]},
+        {"id": "Loop", "steps": [{"type": "set", "name": "X", "value": "while (true) {}", "calc": true}]}])json"));
+    QStringList badLog;
+    QCOMPARE(runFlow(bad, "Bad", &badLog), FlowRunner::Result::Failed);
+    QVERIFY2(badLog.join('\n').contains("变量 X 的算式"), qPrintable(badLog.join('\n')));
+    QCOMPARE(runFlow(bad, "Loop", &badLog), FlowRunner::Result::Failed);
+
+    // 读写 JSON：calc 存下来；算式空的不行
+    Step step;
+    QString error;
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "set"}, {"name", "N"}, {"value", "N+1"}, {"calc", true}}, step, "s", &error));
+    QVERIFY(step.calc);
+    QCOMPARE(step.toJson().value("calc").toBool(), true);
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "set"}, {"name", "N"}, {"value", " "}, {"calc", true}}, step, "s", &error));
 }
 
 void TestAutomation::ruleTriggerModes()

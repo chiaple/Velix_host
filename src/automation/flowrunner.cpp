@@ -1,12 +1,18 @@
 #include "automation/flowrunner.h"
 
+#include <QJSEngine>
+#include <QJSValue>
 #include <QTimer>
+
+#include <cmath>
+#include <limits>
 
 #include <utility>
 
 #include "automation/describe.h"
 #include "automation/flowvalidator.h"
 #include "data/commandstore.h"
+#include "data/scriptwatchdog.h"
 
 namespace Automation {
 
@@ -294,7 +300,14 @@ void FlowRunner::execute(const Step &step)
             abort(tr("找不到要跳到的步骤「%1」").arg(step.gotoTarget));  // 读配置时查过，一般不会走到
         return;
     case Step::Type::Set: {
-        const QString value = expand(step.value);
+        QString value = expand(step.value);
+        if (step.calc) {
+            QString error;
+            if (!calculate(value, &value, &error)) {
+                finishFrame(Result::Failed, tr("变量 %1 的算式「%2」出错：%3").arg(step.variable, step.value, error));
+                return;
+            }
+        }
         m_vars.insert(step.variable, value);
         emit logMessage(tr("变量 %1 = %2").arg(step.variable, value));
         return;
@@ -480,6 +493,79 @@ void FlowRunner::finishFrame(Result result, const QString &message)
         return;
     }
     finishFrame(result, message);  // 上一层也跟着结束，一直传到最外层或者允许继续的那一层
+}
+
+
+
+FlowRunner::~FlowRunner() = default;
+
+namespace {
+// 变量的值像数就当数(算 N + 1 时是加法，不是拼字符串)，不然当文字
+QJSValue variableValue(const QString &text)
+{
+    bool ok = false;
+    const double number = text.trimmed().toDouble(&ok);
+    if (ok && !text.trimmed().isEmpty())
+        return QJSValue(number);
+    return QJSValue(text);
+}
+
+// 算出来的结果写成文字存进变量：整数不带 .0，小数最多 15 位有效数字
+QString calcResultText(const QJSValue &value)
+{
+    if (value.isUndefined() || value.isNull())
+        return QString();
+    if (value.isBool())
+        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+    if (value.isNumber()) {
+        const double number = value.toNumber();
+        if (std::isfinite(number) && number == std::floor(number) && std::abs(number) < 1e15)
+            return QString::number(qint64(number));
+        return QString::number(number, 'g', 15);
+    }
+    return value.toString();
+}
+} // namespace
+
+double CalcChannels::value(const QString &name) const
+{
+    const std::optional<double> number = reader ? reader(name, -1) : std::nullopt;
+    return number ? *number : std::numeric_limits<double>::quiet_NaN();
+}
+
+bool FlowRunner::calculate(const QString &expression, QString *result, QString *error)
+{
+    if (!m_calcEngine) {
+        m_calcEngine = std::make_unique<QJSEngine>();
+        m_watchdog = std::make_unique<ScriptWatchdog>();
+        m_calcChannels = new CalcChannels(m_calcEngine.get());
+        m_calcEngine->globalObject().setProperty(QStringLiteral("__channels"), m_calcEngine->newQObject(m_calcChannels));
+        m_calcEngine->evaluate(QStringLiteral("function ch(name) { return __channels.value(String(name)); }"));
+    }
+    m_calcChannels->reader = m_channelReader;
+    QJSEngine &engine = *m_calcEngine;
+    QJSValue global = engine.globalObject();
+    // 变量名直接当名字用：N + 1、VERSION + "-rc"
+    for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it)
+        global.setProperty(it.key(), variableValue(it.value()));
+
+    QString message;
+    QJSValue value;
+    m_watchdog->execute(&engine, [&] {
+        value = engine.evaluate(expression);
+        if (value.isError())
+            message = scriptErrorText(value);
+        else if (engine.hasError())
+            message = scriptErrorText(engine.catchError());
+    }, message);
+    if (!message.isEmpty()) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    if (result)
+        *result = calcResultText(value);
+    return true;
 }
 
 } // namespace Automation

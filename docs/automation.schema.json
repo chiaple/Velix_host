@@ -191,7 +191,8 @@
         "type": {"const": "set"},
         "id": {"type": "string"},
         "name": {"$ref": "#/$defs/variableName"},
-        "value": {"type": "string", "default": "", "description": "may contain ${OTHER}"}
+        "value": {"type": "string", "default": "", "description": "may contain ${OTHER}; with calc:true it is a JavaScript expression"},
+        "calc": {"type": "boolean", "default": false, "description": "evaluate value as JavaScript: variables by bare name (N + 1), ch(\"name\") = channel's latest value; result stored as text (numbers, true/false)"}
       }
     },
     "notify": {

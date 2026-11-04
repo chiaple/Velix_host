@@ -267,14 +267,33 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_setValue = new QLineEdit(step.value, this);
         m_setValue->setPlaceholderText(tr("比如 通过、fw-${VERSION}"));
         m_setValueRow = withVariableButton(m_setValue, allVariables, variableKinds, this);
-        auto *note = new QLabel(tr("不做加减运算：写 ${N}+1 得到的是文字。每次流程开始时，变量回到「变量」里设的值(没设就是空的)"), this);
-        note->setProperty("role", "note");
-        note->setWordWrap(true);
+        m_setCalc = new QCheckBox(tr("当成算式计算"), this);
+        m_setCalc->setChecked(step.calc);
+        m_setCalc->setToolTip(tr("用 JavaScript 算：变量名直接写(N + 1、T * 0.5)，ch(\"温度\") 是通道最新的值，\n"
+                                 "可以比较(T > 80 得到 true / false)、用 Math.round 这些函数、拼文字(\"fw-\" + VERSION)"));
+        m_setNote = new QLabel(this);
+        m_setNote->setProperty("role", "note");
+        m_setNote->setWordWrap(true);
+        auto updateSetNote = [this] {
+            const bool calc = m_setCalc->isChecked();
+            m_setValue->setPlaceholderText(calc ? tr("比如 N + 1、ch(\"温度\") * 0.5、T > 80")
+                                                : tr("比如 通过、fw-${VERSION}"));
+            m_setNote->setText(calc ? tr("算出来的结果存进变量：数就是数，比较的结果是 true / false。"
+                                         "变量的值像数时当数算。每次流程开始时，变量回到「变量」里设的值")
+                                    : tr("不做加减运算：写 ${N}+1 得到的是文字，要算请勾「当成算式计算」。"
+                                         "每次流程开始时，变量回到「变量」里设的值(没设就是空的)"));
+        };
+        updateSetNote();
         m_form->addRow(tr("变量名"), m_setName);
         m_form->addRow(tr("值"), m_setValueRow);
-        m_form->addRow(note);
+        m_form->addRow(QString(), m_setCalc);
+        m_form->addRow(m_setNote);
         connect(m_setName, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
         connect(m_setValue, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_setCalc, &QCheckBox::toggled, this, [this, updateSetNote] {
+            updateSetNote();
+            refresh();
+        });
         break;
     }
     case Step::Type::Notify: {
@@ -531,6 +550,8 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::Set:
         json.insert("name", m_setName->currentText().trimmed());
         json.insert("value", m_setValue->text());
+        if (m_setCalc->isChecked())
+            json.insert("calc", true);
         break;
     case Step::Type::Notify:
         json.insert("message", m_message->text());

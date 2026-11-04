@@ -8,10 +8,26 @@
 #include <QString>
 #include <QStringList>
 
+#include <memory>
 #include <vector>
 
 #include "automation/flow.h"
 #include "automation/variables.h"
+
+class QJSEngine;
+class ScriptWatchdog;
+
+namespace Automation {
+// 算式里的 ch("温度")：读通道最新的有效值(读不到是 NaN)。QJSEngine 只能调 QObject 的 Q_INVOKABLE，所以包一层
+class CalcChannels : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    ChannelReader reader;
+    Q_INVOKABLE double value(const QString &name) const;
+};
+} // namespace Automation
 
 class QTimer;
 class CommandStore;
@@ -38,6 +54,7 @@ public:
     Q_ENUM(Result)  // 让 Qt 认识这个枚举：能放进信号、能打印成名字
 
     explicit FlowRunner(QObject *parent = nullptr);
+    ~FlowRunner() override;
 
     // 换一组流程。正在运行的话先停掉
     void setFlows(const QList<Flow> &flows);
@@ -136,6 +153,12 @@ private:
     QHash<QString, Flow> m_flows;
     const CommandStore *m_commands = nullptr;
     ChannelReader m_channelReader;
+    // 「设变量」的算式用的 JS 引擎(用到时才建)，放在看门狗下面跑，写了死循环也能打断
+    std::unique_ptr<QJSEngine> m_calcEngine;
+    std::unique_ptr<ScriptWatchdog> m_watchdog;
+    CalcChannels *m_calcChannels = nullptr;  // 归 m_calcEngine 管(父对象)
+    // 算一个算式：成功返回 true，result 是结果写成的文字；失败 error 里写原因
+    bool calculate(const QString &expression, QString *result, QString *error);
 
     QList<Frame> m_stack;
     Waiting m_waiting = Waiting::None;

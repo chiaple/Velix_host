@@ -78,6 +78,9 @@ struct Step
 
     // Set：赋的值，可以带 ${别的变量}
     QString value;
+    // Set：value 当成算式(JavaScript)算出结果再存。变量名直接当名字用(N + 1)，ch("通道名") 取通道最新值，
+    // ${N} 的写法也照样先换成值。没勾时 value 是普通文字(${N}+1 得到的是文字 5+1)
+    bool calc = false;
 
     // Notify：true = 弹窗等用户点「继续」才往下走(点「停止」流程就取消)；false = 弹出来就接着往下走
     bool waitForUser = false;

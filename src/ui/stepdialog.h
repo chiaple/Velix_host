@@ -86,6 +86,8 @@ private:
     QComboBox *m_setName = nullptr;      // 设变量
     QLineEdit *m_setValue = nullptr;
     QHBoxLayout *m_setValueRow = nullptr;
+    QCheckBox *m_setCalc = nullptr;      // 当成算式计算
+    QLabel *m_setNote = nullptr;
     QCheckBox *m_waitForUser = nullptr;  // 提示
     QSpinBox *m_ms = nullptr;        // 延时
     QLineEdit *m_message = nullptr;  // 日志、返回

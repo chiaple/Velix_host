@@ -216,6 +216,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (!isValidVariableName(step.variable))
             return fail(QObject::tr("变量名 name「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.variable));
         step.value = json.value("value").toString();
+        step.calc = json.value("calc").toBool(false);
+        if (step.calc && step.value.trimmed().isEmpty())
+            return fail(QObject::tr("算式 value 不能是空的"));
         break;
     case Type::Notify:
         step.message = json.value("message").toString();
@@ -342,6 +345,8 @@ QJsonObject Step::toJson() const
     case Type::Set:
         json.insert("name", variable);
         json.insert("value", value);
+        if (calc)
+            json.insert("calc", true);
         break;
     case Type::Notify:
         json.insert("message", message);

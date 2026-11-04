@@ -156,7 +156,8 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     case Step::Type::Goto:
         return QObject::tr("跳到「%1」").arg(step.gotoTarget);
     case Step::Type::Set:
-        return QStringLiteral("%1 = %2").arg(step.variable, step.value);
+        return step.calc ? QObject::tr("%1 = %2(算式)").arg(step.variable, step.value)
+                         : QStringLiteral("%1 = %2").arg(step.variable, step.value);
     case Step::Type::Notify:
         return step.waitForUser ? QObject::tr("%1 · 等用户点继续").arg(step.message) : step.message;
     case Step::Type::Sound: {
