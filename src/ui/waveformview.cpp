@@ -74,9 +74,6 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
 
     // PreciseTimer：精确定时。默认的 CoarseTimer 为了省电允许 5% 误差，还会跟别的定时器凑到一起触发，
     // 16 ms 一次实际只有 50 次左右；精确定时才能稳在屏幕刷新率上
-    m_zoomTimer = new QTimer(this);
-    m_zoomTimer->setInterval(16);
-    connect(m_zoomTimer, &QTimer::timeout, this, &WaveformView::stepZoom);
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &WaveformView::onTick);
@@ -329,54 +326,9 @@ void WaveformView::wheelEvent(QWheelEvent *event)
 
 void WaveformView::zoomX(double factor, double x)
 {
-    // 连着滚：在还没到位的目标上接着乘，滚得快放得快；第一次从现在的点数开始
-    if (!m_zoomTimer->isActive())
-        m_zoomCurrent = m_zoomTarget = double(m_window->size());
-    const double most = double(qMax(TimeWindow::kMinSize, m_store->capacity()));
-    m_zoomTarget = qBound(double(TimeWindow::kMinSize), m_zoomTarget * factor, most);
-    m_zoomX = x;
-    m_zoomClock.restart();
-    m_zoomTimer->start();
-}
-
-void WaveformView::stepZoom()
-{
-    // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位)，屏幕刷新快慢不影响时长
-    const double elapsed = double(qMax<qint64>(1, m_zoomClock.restart()));
-    m_zoomCurrent += (m_zoomTarget - m_zoomCurrent) * (1.0 - std::exp(-elapsed / 60.0));
-    if (std::abs(m_zoomTarget - m_zoomCurrent) < 0.5) {
-        m_zoomCurrent = m_zoomTarget;
-        m_zoomTimer->stop();
-    }
-    const qsizetype size = qsizetype(std::llround(m_zoomCurrent));
-    if (size != m_window->size())
-        zoomXTo(size, m_zoomX);
-}
-
-void WaveformView::zoomXTo(qsizetype newSize, double x)
-{
-    if (!m_window->isPaused()) {
-        // 实时滚动：右边是「现在」，以最右边为中心缩放，最新的数据一直看得到
-        m_window->setSize(newSize);
-        return;
-    }
-    // 暂停时以鼠标为中心：缩放前后，鼠标下面那一帧停在原来的位置。
-    // 位置都按缓冲区里的帧下标算(连续值)：画面左边是 first - fraction(往右挪了零头)，右边是左边 + (count - 1)
+    // 平滑过渡、暂停时以鼠标为中心都在 TimeWindow 里(3D 轨迹的时间轴视角也用它，手感一样)
     const QRectF plot = plotRect();
-    const double ratio = qBound(0.0, (x - plot.left()) / plot.width(), 1.0);  // 鼠标在横轴的第几成
-    const TimeWindow::Range before = m_window->currentRange();
-    if (before.count < 2) {
-        m_window->setSize(newSize);
-        return;
-    }
-    const double left = double(before.first) - before.fraction;
-    const double anchor = left + ratio * double(before.count - 1);  // 鼠标下面那一帧
-
-    m_window->setSize(newSize);  // 右边不动、左边伸缩
-    const TimeWindow::Range after = m_window->currentRange();
-    const double right = double(after.first) - after.fraction + double(after.count - 1);
-    const double wantedRight = anchor + (1.0 - ratio) * double(after.count - 1);
-    m_window->scrollByFrames(right - wantedRight);  // 正数往更早的数据挪(两头碰到就停住)
+    m_window->zoomBy(factor, (x - plot.left()) / plot.width());
 }
 
 void WaveformView::zoomY(double factor, double y)

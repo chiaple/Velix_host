@@ -10,6 +10,8 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
 {
     m_transitionTimer.setInterval(16);  // 约 60 次 / 秒，跟屏幕刷新差不多
     connect(&m_transitionTimer, &QTimer::timeout, this, &TimeWindow::onTransitionTick);
+    m_zoomTimer.setInterval(16);
+    connect(&m_zoomTimer, &QTimer::timeout, this, &TimeWindow::onZoomTick);
 }
 
 double TimeWindow::slideLag() const
@@ -27,6 +29,56 @@ double TimeWindow::transitionOpacity() const
         return 1.0;
     const double t = qBound(0.0, double(m_transitionClock.elapsed()) / kFadeMs, 1.0);
     return 0.25 + 0.75 * t;
+}
+
+void TimeWindow::zoomBy(double factor, double anchorRatio)
+{
+    if (!std::isfinite(factor) || factor <= 0.0)
+        return;
+    if (!m_zoomTimer.isActive())
+        m_zoomCurrent = m_zoomTarget = double(m_size);
+    const double most = double(qMax(kMinSize, m_store->capacity()));
+    m_zoomTarget = qBound(double(kMinSize), m_zoomTarget * factor, most);
+    m_zoomAnchor = qBound(0.0, anchorRatio, 1.0);
+    m_zoomClock.restart();
+    m_zoomTimer.start();
+}
+
+void TimeWindow::onZoomTick()
+{
+    // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位)，屏幕刷新快慢不影响时长
+    const double elapsed = double(qMax<qint64>(1, m_zoomClock.restart()));
+    m_zoomCurrent += (m_zoomTarget - m_zoomCurrent) * (1.0 - std::exp(-elapsed / 60.0));
+    if (std::abs(m_zoomTarget - m_zoomCurrent) < 0.5) {
+        m_zoomCurrent = m_zoomTarget;
+        m_zoomTimer.stop();
+    }
+    const qsizetype frames = qsizetype(std::llround(m_zoomCurrent));
+    if (frames != m_size)
+        zoomTo(frames, m_zoomAnchor);
+}
+
+void TimeWindow::zoomTo(qsizetype frames, double anchorRatio)
+{
+    if (!m_paused) {
+        // 实时滚动：右边是「现在」，以最右边为中心，最新的数据一直看得到
+        setSize(frames);
+        return;
+    }
+    // 暂停时以鼠标为中心：缩放前后，锚点那一帧停在原来的位置。
+    // 位置都按缓冲区里的帧下标算(连续值)：画面左边是 first - fraction(往右挪了零头)，右边是左边 + (count - 1)
+    const double ratio = qBound(0.0, anchorRatio, 1.0);
+    const Range before = currentRange();
+    if (before.count < 2) {
+        setSize(frames);
+        return;
+    }
+    const double anchor = double(before.first) - before.fraction + ratio * double(before.count - 1);
+    setSize(frames);  // 右边不动、左边伸缩
+    const Range after = currentRange();
+    const double right = double(after.first) - after.fraction + double(after.count - 1);
+    const double wantedRight = anchor + (1.0 - ratio) * double(after.count - 1);
+    scrollByFrames(right - wantedRight);  // 正数往更早的数据挪(两头碰到就停住)
 }
 
 void TimeWindow::onTransitionTick()

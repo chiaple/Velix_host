@@ -2,6 +2,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <cmath>
 #include <limits>
 
 #include "data/channelstore.h"
@@ -18,6 +19,7 @@ private slots:
     void mismatch();
     void parseWindow();
     void timeWindowInterval();
+    void timeWindowZoomBy();
 };
 
 void TestFrameTime::formatPicksUnit()
@@ -111,6 +113,36 @@ void TestFrameTime::timeWindowInterval()
     QVERIFY(!window.hasFrameInterval());
     window.setFrameIntervalUs(std::numeric_limits<double>::quiet_NaN());
     QVERIFY(!window.hasFrameInterval());
+}
+
+// 波形图和 3D 轨迹的时间轴视角共用的滚轮缩放：平滑过渡到目标点数；暂停时鼠标处那一帧不动
+void TestFrameTime::timeWindowZoomBy()
+{
+    ChannelStore store(5000);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 2000; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    TimeWindow window(&store);
+    window.setSize(400);
+
+    // 实时滚动：以最右边为中心，点数慢慢变到目标
+    window.zoomBy(0.5, 0.5);
+    QCOMPARE(window.size(), qsizetype(400));  // 不是一下跳过去
+    QTRY_COMPARE_WITH_TIMEOUT(window.size(), qsizetype(200), 2000);
+    QCOMPARE(window.currentRange().first + window.currentRange().count, qsizetype(2000));
+
+    // 暂停后以中间那一帧为中心放大
+    window.setSize(400);
+    window.setPaused(true);
+    window.scrollByFrames(-500.0);
+    const TimeWindow::Range before = window.currentRange();
+    const double anchor = double(before.first) - before.fraction + 0.5 * double(before.count - 1);
+    window.zoomBy(0.5, 0.5);
+    QTRY_COMPARE_WITH_TIMEOUT(window.size(), qsizetype(200), 2000);
+    const TimeWindow::Range after = window.currentRange();
+    const double anchorAfter = double(after.first) - after.fraction + 0.5 * double(after.count - 1);
+    QVERIFY2(std::abs(anchorAfter - anchor) <= 1.0, qPrintable(QStringLiteral("%1 -> %2").arg(anchor).arg(anchorAfter)));
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)

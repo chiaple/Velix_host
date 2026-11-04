@@ -32,6 +32,12 @@ public:
     // 显示多少帧，限制在 kMinSize ~ 缓冲区容量之间
     qsizetype size() const { return m_size; }
     void setSize(qsizetype frames);
+    // 滚轮缩放时间轴(波形、3D 轨迹的时间轴视角共用，手感一样)：点数乘 factor，约 0.2 秒平滑过渡过去；
+    // 连着滚时在还没到位的目标上接着乘。anchorRatio：鼠标在横轴的第几成(0 = 最左，1 = 最右)，
+    // 暂停时那一帧停在原处(以鼠标为中心)；实时滚动时右边是「现在」，以最右边为中心
+    void zoomBy(double factor, double anchorRatio);
+    // 缩放到 frames 帧，马上到位(zoomBy 每一步用它)
+    void zoomTo(qsizetype frames, double anchorRatio);
 
     // 暂停：画面停在暂停那一刻，数据照样接收；继续时回到最新。
     // 继续时不一下跳过去：离最新 3 屏以内，0.3 秒里先快后慢滑过去(新数据照常进来，终点一直是最新)；
@@ -92,6 +98,12 @@ private:
 
     double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)
     void onTransitionTick();
+    void onZoomTick();
+    QTimer m_zoomTimer;
+    QElapsedTimer m_zoomClock;
+    double m_zoomCurrent = 0.0;  // 过渡中现在的点数(带小数)
+    double m_zoomTarget = 0.0;   // 滚到的目标点数
+    double m_zoomAnchor = 1.0;   // 以横轴的第几成为中心
     QTimer m_transitionTimer;
     QElapsedTimer m_transitionClock;
     bool m_sliding = false;
