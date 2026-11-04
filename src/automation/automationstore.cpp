@@ -54,6 +54,17 @@ const Flow *AutomationStore::findFlow(const QString &id) const
     return nullptr;
 }
 
+void AutomationStore::setOnConnect(const QString &flowId, int delayMs)
+{
+    const QString flow = findFlow(flowId) ? flowId : QString();  // 不存在的流程当成不自动运行
+    delayMs = qBound(0, delayMs, 600000);
+    if (flow == m_onConnectFlow && delayMs == m_onConnectDelayMs)
+        return;
+    m_onConnectFlow = flow;
+    m_onConnectDelayMs = delayMs;
+    emit changed();
+}
+
 void AutomationStore::setManualSend(ManualSend mode)
 {
     if (mode == m_manualSend)
@@ -90,6 +101,12 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         manualSend = ManualSend::Allow;
     else if (mode != QLatin1String("ask"))
         problems.append(tr("manualSend 只能是 ask(先提示)或 allow(直接发送)"));
+
+    const QJsonObject onConnect = json.value("onConnect").toObject();
+    const QString onConnectFlow = onConnect.value("flow").toString().trimmed();
+    const int onConnectDelayMs = onConnect.value("delayMs").toInt(0);
+    if (onConnectDelayMs < 0 || onConnectDelayMs > 600000)
+        problems.append(tr("连接后自动运行的延时 onConnect.delayMs 要在 0 ~ 600000 毫秒之间"));
 
     // 变量可以直接写值 "0x1234"，也可以写成 {"value": "0x1234", "fileBy": "tag"}(拿来找文件时只按标签找)
     Variables variables;
@@ -207,6 +224,10 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             problems.append(tr("规则「%1」要启动的流程「%2」不存在").arg(rule.name, rule.startFlow));
     }
 
+    if (!onConnectFlow.isEmpty()
+        && std::none_of(flows.cbegin(), flows.cend(), [&](const Flow &f) { return f.id == onConnectFlow; }))
+        problems.append(tr("连接后自动运行的流程「%1」不存在").arg(onConnectFlow));
+
     if (!problems.isEmpty()) {
         if (errors)
             *errors = problems;
@@ -220,6 +241,8 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_runtimeRules = runtimeRules;
     m_runtimeFlows = runtimeFlows;
     m_manualSend = manualSend;
+    m_onConnectFlow = onConnectFlow;
+    m_onConnectDelayMs = onConnectDelayMs;
     m_unparsed = QJsonObject();
     emit rulesChanged();
     emit flowsChanged();
@@ -243,6 +266,12 @@ QJsonObject AutomationStore::toJson() const
     for (const Flow &flow : m_flows)
         flows.append(flow.toJson());
     QJsonObject json{{"manualSend", mode}, {"rules", rules}, {"flows", flows}};
+    if (!m_onConnectFlow.isEmpty()) {
+        QJsonObject onConnect{{"flow", m_onConnectFlow}};
+        if (m_onConnectDelayMs > 0)
+            onConnect.insert("delayMs", m_onConnectDelayMs);
+        json.insert("onConnect", onConnect);
+    }
     if (!m_variables.isEmpty()) {
         QJsonObject variables;
         for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it) {
@@ -271,6 +300,8 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     m_runtimeRules.clear();
     m_runtimeFlows.clear();
     m_manualSend = json.value("manualSend").toString() == QLatin1String("allow") ? ManualSend::Allow : ManualSend::Ask;
+    m_onConnectFlow.clear();
+    m_onConnectDelayMs = 0;
     m_unparsed = json;
     emit rulesChanged();
     emit flowsChanged();

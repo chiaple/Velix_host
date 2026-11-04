@@ -128,7 +128,9 @@ private:
     void showUnreadReply(int count, const QString &line);
     void applySidebarWidth();
     // 手动点「运行」或者规则触发，没连接设备时不跑。delayMs：规则的触发后延时
-    void startFlow(const QString &flowId, int delayMs = 0);
+    // triggerLine / triggerValue：规则启动时触发的那一行和取到的值(流程里的 ${TRIGGER_LINE}、${TRIGGER_VALUE})
+    void startFlow(const QString &flowId, int delayMs = 0, const QString &triggerLine = QString(),
+                   const QString &triggerValue = QString());
 
     // 文件传输。同一时间只传一个；没连接、已经在传时返回 false，error 里写原因
     void sendFile(const QString &fileId);  // 人从文件区、命令行点的

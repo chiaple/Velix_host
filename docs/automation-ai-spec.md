@@ -40,6 +40,9 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
   → `{"mode":"after_keyword","keyword":"INV Flash CRC","position":6,"length":6}`. Ask for verbatim device output if unsure.
 - `condition.compare`: use `"number"` for hex CRCs (0x1234 == 0X1234). Numbers: decimal, `0x..`, `0b..`.
 - Rule `consecutive`: counts only lines where extract finds a value; a found-but-failing line resets the count.
+- Rule `rising`: fires once when the condition goes from false to true (`n` = consecutive matches needed, debounce); stays quiet while it remains true; re-arms after it becomes false. Use it for alarms ("temp > 80" → handle once).
+- Flows started by a rule get `${TRIGGER_LINE}` (the triggering line, or "温度 = 85" for channel rules) and `${TRIGGER_VALUE}` (the extracted value). Empty for manual / onConnect runs. Use them to reply to what the device sent: rule `extract` picks the value, flow sends `"ACK ${TRIGGER_VALUE}"`.
+- Top-level `onConnect: {"flow": "<id>", "delayMs": 500}` runs a flow every time a real device connection opens (not CSV / replay).
 - `extract.channel` (`{"mode":"channel","channel":"温度"}`): reads a waveform channel's numeric value instead of a text line.
   Rules and `wait` check it once per data frame (frames where the channel has no value are ignored; `consecutive` counts frames);
   `if` / `until` use the channel's latest value. Use it when the device sends the value only as channel data, not as text.

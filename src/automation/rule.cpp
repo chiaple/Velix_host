@@ -44,8 +44,10 @@ bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
         rule.trigger = Trigger::Count;
     } else if (mode == QLatin1String("consecutive")) {
         rule.trigger = Trigger::Consecutive;
+    } else if (mode == QLatin1String("rising")) {
+        rule.trigger = Trigger::Rising;
     } else {
-        return fail(QObject::tr("规则「%1」的触发方式 \"%2\" 不认识，可以用 every、once、count、consecutive")
+        return fail(QObject::tr("规则「%1」的触发方式 \"%2\" 不认识，可以用 every、once、count、consecutive、rising")
                         .arg(rule.name, mode));
     }
     if (rule.trigger != Trigger::Every && rule.n < 1)
@@ -69,6 +71,11 @@ QJsonObject Rule::toJson() const
     case Trigger::Consecutive:
         trigger.insert("mode", "consecutive");
         trigger.insert("n", n);
+        break;
+    case Trigger::Rising:
+        trigger.insert("mode", "rising");
+        if (n > 1)
+            trigger.insert("n", n);
         break;
     }
     if (once)
@@ -155,6 +162,10 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     const Evaluation evaluation = evaluate(rule.condition, value);
     if (evaluation.invalid)
         emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context, evaluation.reason));
+    if (rule.trigger == Rule::Trigger::Rising) {
+        applyRising(rule, state, evaluation.matched, value.value_or(QString()), context);
+        return;
+    }
     if (!evaluation.matched) {
         if (rule.trigger == Rule::Trigger::Consecutive)
             state.matches = 0;  // 断了，从头数
@@ -173,7 +184,30 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     state.matches = 0;
     if (rule.once)
         state.fired = true;
-    emit triggered(rule.id, rule.startFlow, context);
+    emit triggered(rule.id, rule.startFlow, context, value.value_or(QString()));
+}
+
+void RuleEngine::applyRising(const Rule &rule, State &state, bool matched, const QString &value,
+                             const QString &context)
+{
+    if (!matched) {  // 不满足了：下次再满足又可以触发
+        state.matches = 0;
+        state.active = false;
+        return;
+    }
+    if (state.active)
+        return;  // 一直满足着：已经触发过了，不再触发
+    if (++state.matches < qMax(1, rule.n))
+        return;  // 还没连续满足够 n 次(防毛刺)
+    if (m_busy) {
+        // 有流程在跑：先不算触发过(active 不变)，等流程结束、下一次还满足时再触发，这次超限不会丢
+        emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
+        return;
+    }
+    state.active = true;
+    if (rule.once)
+        state.fired = true;
+    emit triggered(rule.id, rule.startFlow, context, value);
 }
 
 } // namespace Automation

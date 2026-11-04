@@ -100,7 +100,7 @@ void FlowRunner::abort(const QString &message)
     emit runningChanged(false);
 }
 
-bool FlowRunner::start(const QString &flowId, int delayMs)
+bool FlowRunner::start(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue)
 {
     if (isRunning() || !m_flows.contains(flowId))
         return false;
@@ -115,6 +115,8 @@ bool FlowRunner::start(const QString &flowId, int delayMs)
         if (!m_vars.contains(name))
             m_vars.insert(name, QString());
     }
+    m_vars.insert(kTriggerLine, triggerLine);
+    m_vars.insert(kTriggerValue, triggerValue);
 
     const Flow &flow = m_flows[flowId];
     m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, 0}}});

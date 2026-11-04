@@ -1362,6 +1362,14 @@ void MainWindow::connectDataFlow()
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
             m_console->focusTerminal();  // 终端模式：连上就能直接打字
             updateConnectionState();
+            // 连接后自动运行：只在真的连上下位机时(CSV 文件、录制回放发不出东西，不运行)
+            const QString autoFlow = m_automation->onConnectFlow();
+            if (!autoFlow.isEmpty() && !csvFile && !qobject_cast<ReplaySource *>(source)) {
+                if (const Automation::Flow *flow = m_automation->findFlow(autoFlow)) {
+                    m_console->appendAutomation(tr("连接后自动运行「%1」").arg(flow->name));
+                    startFlow(autoFlow, m_automation->onConnectDelayMs());
+                }
+            }
         });
         connect(source, &DataSource::closed, this, [this, source] {
             m_channelSender->stop();
@@ -1498,14 +1506,14 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::textReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
     connect(m_decoder, &StreamDecoder::dataLineReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
-            [this](const QString &ruleId, const QString &flowId, const QString &line) {
+            [this](const QString &ruleId, const QString &flowId, const QString &line, const QString &value) {
                 m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
                 int delayMs = 0;
                 for (const Automation::Rule &rule : m_automation->rules()) {
                     if (rule.id == ruleId)
                         delayMs = rule.delayMs;
                 }
-                startFlow(flowId, delayMs);
+                startFlow(flowId, delayMs, line, value);
             });
     connect(m_ruleEngine, &Automation::RuleEngine::suppressed, this, [this](const QString &ruleId, const QString &reason) {
         if (!m_suppressedRules.contains(ruleId)) {
@@ -1984,7 +1992,7 @@ void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
     m_console->appendSent(shown);
 }
 
-void MainWindow::startFlow(const QString &flowId, int delayMs)
+void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue)
 {
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
@@ -1994,7 +2002,7 @@ void MainWindow::startFlow(const QString &flowId, int delayMs)
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
         return;
     }
-    m_runner->start(flowId, delayMs);  // 已经有流程在跑就不启动(返回 false)，按钮那时也是灰的
+    m_runner->start(flowId, delayMs, triggerLine, triggerValue);  // 已经有流程在跑就不启动(返回 false)
 }
 
 void MainWindow::sendFile(const QString &fileId)

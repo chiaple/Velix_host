@@ -20,6 +20,8 @@ struct Rule
         Every,        // 每次满足都触发
         Count,        // 累计满足 n 次触发一次(然后重新数)
         Consecutive,  // 连续 n 次满足才触发一次(中间有一次不满足就从头数)
+        Rising,       // 从不满足变成满足时触发一次(连续 n 次满足才算满足，防毛刺)；一直满足不再触发，
+                      // 不满足了以后再满足才又触发。超温报警这类：刚超温处理一次，降回去再超温再处理
     };
 
     QString id;    // 唯一编号，规则的计数状态按它记
@@ -36,7 +38,7 @@ struct Rule
     // 配置写法：
     // {"id": "upgrade", "name": "...", "enabled": true,
     //  "extract": {...}, "condition": {...},
-    //  "trigger": {"mode": "every" | "count" | "consecutive" | "once", "n": 3, "once": true, "delayMs": 300},
+    //  "trigger": {"mode": "every" | "count" | "consecutive" | "rising" | "once", "n": 3, "once": true, "delayMs": 300},
     //  "startFlow": "DeviceUpgrade"}
     // "mode": "once" 是 every + once 的简写
     static bool fromJson(const QJsonObject &json, Rule &out, QString *error);
@@ -77,7 +79,9 @@ public:
     bool hasChannelRules() const;
 
 signals:
-    void triggered(const QString &ruleId, const QString &flowId, const QString &line);
+    // line：触发的那一行(通道数值规则是「温度 = 85」)；value：按规则的取值方式取到的值(通道数值规则是那个数)。
+    // 主窗口把这两个交给流程，流程里写 ${TRIGGER_LINE}、${TRIGGER_VALUE}
+    void triggered(const QString &ruleId, const QString &flowId, const QString &line, const QString &value);
     // 满足了但没触发(有流程在跑)，运行日志里写一条，方便知道为什么没反应
     void suppressed(const QString &ruleId, const QString &reason);
     // 提取到了值，但比较不了(比如按数值比却不是数字)：多半是提取方式写错了，不说的话只会默默地不触发
@@ -87,12 +91,14 @@ private:
     // 每条规则的计数状态，按规则编号存
     struct State
     {
-        int matches = 0;  // Count：累计满足了几次；Consecutive：连续满足了几次
+        int matches = 0;  // Count：累计满足了几次；Consecutive、Rising：连续满足了几次
+        bool active = false;  // Rising：现在算"满足着"(已经为这次满足触发过了)，不满足以后才再触发
         bool fired = false;  // once 规则触发过了
     };
 
     // 一条规则拿到一个值以后：判断、计数、触发。context 写进 triggered 和日志(那一行，或者「温度 = 85」)
     void apply(const Rule &rule, const std::optional<QString> &value, const QString &context);
+    void applyRising(const Rule &rule, State &state, bool matched, const QString &value, const QString &context);
 
     ChannelReader m_channelReader;
     QList<Rule> m_rules;

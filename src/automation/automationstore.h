@@ -14,7 +14,7 @@ class CommandStore;
 namespace Automation {
 
 // 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
-// {"manualSend": "ask", "variables": {...}, "rules": [...], "flows": [...]}
+// {"manualSend": "ask", "onConnect": {"flow": "Boot", "delayMs": 500}, "variables": {...}, "rules": [...], "flows": [...]}
 //
 // 规则、流程各存两份：
 //   rules() / flows()               配置里写的样子，${变量} 原样留着。编辑界面、保存文件用
@@ -50,6 +50,12 @@ public:
     ManualSend manualSend() const { return m_manualSend; }
     void setManualSend(ManualSend mode);
 
+    // 连接后自动运行：连上下位机(串口、网络这些真连接，不含 CSV 文件和录制回放)后，等 delayMs 毫秒运行这个流程。
+    // flow 空 = 不自动运行
+    QString onConnectFlow() const { return m_onConnectFlow; }
+    int onConnectDelayMs() const { return m_onConnectDelayMs; }
+    void setOnConnect(const QString &flowId, int delayMs);
+
     void setRuleEnabled(const QString &ruleId, bool enabled);
 
     // 读一份配置。有错返回 false、errors 里每条一个问题，现在的配置不变。
@@ -81,6 +87,8 @@ private:
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
     ManualSend m_manualSend = ManualSend::Ask;
+    QString m_onConnectFlow;
+    int m_onConnectDelayMs = 0;
     QJsonObject m_unparsed;  // 读不进来的那份配置，原样存回去
 };
 

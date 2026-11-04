@@ -278,6 +278,9 @@ private slots:
     void ruleReportsUnevaluableValue();
     void channelExtractConfig();
     void ruleOnChannelValues();
+    void ruleRisingEdge();
+    void triggerValuesReachFlow();
+    void onConnectConfig();
 
     void flowSendAndWait();
     void flowControlsChannelSend();
@@ -601,6 +604,105 @@ void TestAutomation::ruleOnChannelValues()
     QSignalSpy plainSpy(&plain, &RuleEngine::triggered);
     plain.feedFrames(0, 6);
     QCOMPARE(plainSpy.size(), 0);
+}
+
+// 变成满足时触发：刚满足触发一次，一直满足不再触发，不满足以后再满足又触发；n 防毛刺；忙时不丢
+void TestAutomation::ruleRisingEdge()
+{
+    const QStringList lines = {"T=70", "T=85", "T=90", "hello", "T=95", "T=60", "T=82", "T=83"};
+    //                          不满足  满足(触发) 满足     无关      满足      不满足   满足(再触发) 满足
+    RuleEngine engine;
+    engine.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "rising"},
+        "extract": {"mode": "after_keyword", "keyword": "T="}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(engine, lines), (QList<int>{0, 1, 1, 1, 1, 1, 2, 2}));
+
+    // n = 2：连续两次满足才算满足，单独一次毛刺不触发
+    RuleEngine debounced;
+    debounced.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "rising", "n": 2},
+        "extract": {"mode": "after_keyword", "keyword": "T="}, "condition": {"op": ">", "expected": 80}})")});
+    QCOMPARE(feed(debounced, {"T=85", "T=60", "T=85", "T=86", "T=90"}), (QList<int>{0, 0, 0, 1, 1}));
+
+    // 有流程在跑时满足了：先不算，流程结束后下一次还满足就触发(这次超限不丢)
+    RuleEngine busy;
+    busy.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "rising"},
+        "extract": {"mode": "after_keyword", "keyword": "T="}, "condition": {"op": ">", "expected": 80}})")});
+    QSignalSpy suppressed(&busy, &RuleEngine::suppressed);
+    busy.setBusy(true);
+    QCOMPARE(feed(busy, {"T=85"}), (QList<int>{0}));
+    QCOMPARE(suppressed.size(), 1);
+    busy.setBusy(false);
+    QCOMPARE(feed(busy, {"T=86", "T=87"}), (QList<int>{1, 1}));
+
+    // 读写 JSON
+    Rule copy;
+    const Rule rising = makeRule(R"({"id": "r", "startFlow": "F", "trigger": {"mode": "rising", "n": 3},
+        "extract": {"mode": "whole_line"}, "condition": {"op": "contains", "expected": "x"}})");
+    QVERIFY(Rule::fromJson(rising.toJson(), copy, nullptr));
+    QVERIFY(copy.trigger == Rule::Trigger::Rising);
+    QCOMPARE(copy.n, 3);
+}
+
+// 规则启动流程时，触发的那一行和取到的值传进流程：${TRIGGER_LINE}、${TRIGGER_VALUE}
+void TestAutomation::triggerValuesReachFlow()
+{
+    RuleEngine engine;
+    engine.setRules({makeRule(R"({"id": "get", "startFlow": "Reply",
+        "extract": {"mode": "after_keyword", "keyword": "GET"}, "condition": {"op": "exists"}})")});
+    QSignalSpy spy(&engine, &RuleEngine::triggered);
+    engine.feedLine("GET 12");
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.at(0).at(2).toString(), QString("GET 12"));
+    QCOMPARE(spy.at(0).at(3).toString(), QString("12"));
+
+    // 配置里用 ${TRIGGER_VALUE} 不算「变量没有定义」
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject replyConfig = QJsonDocument::fromJson(R"({"flows": [{"id": "Reply", "steps": [
+        {"type": "send", "data": "ACK ${TRIGGER_VALUE}"},
+        {"type": "log", "message": "收到 ${TRIGGER_LINE}"}]}]})").object();
+    QVERIFY2(store.load(replyConfig, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    FakeDevice device(runner);
+    QStringList log;
+    connect(&runner, &FlowRunner::logMessage, &runner, [&log](const QString &m) { log.append(m); });
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Reply", 0, "GET 12", "12"));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(device.received, (QList<QByteArray>{"ACK 12\r\n"}));
+    QVERIFY(log.contains("收到 GET 12"));
+
+    // 手动运行：是空的
+    QVERIFY(runner.start("Reply"));
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(device.received.last(), QByteArray("ACK \r\n"));
+}
+
+// 连接后自动运行：读写 JSON；流程不存在报错；延时范围
+void TestAutomation::onConnectConfig()
+{
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"({"onConnect": {"flow": "Boot", "delayMs": 500},
+        "flows": [{"id": "Boot", "steps": [{"type": "log", "message": "hi"}]}]})").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.onConnectFlow(), QString("Boot"));
+    QCOMPARE(store.onConnectDelayMs(), 500);
+    QCOMPARE(store.toJson().value("onConnect").toObject(), (QJsonObject{{"flow", "Boot"}, {"delayMs", 500}}));
+    QVERIFY(schemaErrors(store.toJson()).isEmpty());
+
+    store.setOnConnect("Missing", 100);  // 不存在的流程当成不自动运行
+    QVERIFY(store.onConnectFlow().isEmpty());
+    QVERIFY(!store.toJson().contains("onConnect"));
+
+    AutomationStore bad;
+    const QJsonObject missingFlow = QJsonDocument::fromJson(R"({"onConnect": {"flow": "Nope"}, "flows": []})").object();
+    QVERIFY(!bad.load(missingFlow, nullptr, &errors));
+    QVERIFY(errors.join(' ').contains("Nope"));
+    const QJsonObject negativeDelay = QJsonDocument::fromJson(R"({"onConnect": {"flow": "Boot", "delayMs": -1},
+        "flows": [{"id": "Boot", "steps": [{"type": "log", "message": "hi"}]}]})").object();
+    QVERIFY(!bad.load(negativeDelay, nullptr, &errors));
 }
 
 void TestAutomation::ruleTriggerModes()

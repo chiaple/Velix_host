@@ -7,6 +7,16 @@
   "additionalProperties": false,
   "properties": {
     "manualSend": {"enum": ["ask", "allow"], "default": "ask", "description": "user's manual sends while a flow runs: confirm first / send directly"},
+    "onConnect": {
+      "type": "object",
+      "description": "run this flow automatically after connecting to the device (real connections only, not CSV / replay)",
+      "additionalProperties": false,
+      "required": ["flow"],
+      "properties": {
+        "flow": {"type": "string", "description": "flow id; must exist"},
+        "delayMs": {"type": "integer", "minimum": 0, "default": 0, "description": "wait this long after connecting (device boot messages)"}
+      }
+    },
     "variables": {
       "type": "object",
       "description": "Any string in flows/rules may contain ${NAME}; replaced before running (names also written by set/saveAs: replaced when the step runs, this value is the initial value)",
@@ -285,7 +295,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "mode": {"enum": ["every", "once", "count", "consecutive"], "default": "every", "description": "once = every + once:true"},
+            "mode": {"enum": ["every", "once", "count", "consecutive", "rising"], "default": "every", "description": "once = every + once:true; rising = fire once when the condition turns true (n = debounce)"},
             "n": {"type": "integer", "minimum": 1, "default": 1, "description": "count / consecutive"},
             "once": {"type": "boolean", "default": false, "description": "fire once until reconnect"},
             "delayMs": {"type": "integer", "minimum": 0, "default": 0, "description": "wait before starting the flow"}

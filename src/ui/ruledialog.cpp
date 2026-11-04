@@ -40,6 +40,11 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_trigger->addItem(tr("每次满足都触发"), int(Rule::Trigger::Every));
     m_trigger->addItem(tr("累计满足 N 次触发一次"), int(Rule::Trigger::Count));
     m_trigger->addItem(tr("连续 N 行都满足才触发"), int(Rule::Trigger::Consecutive));
+    m_trigger->addItem(tr("变成满足时触发一次"), int(Rule::Trigger::Rising));
+    m_trigger->setItemData(m_trigger->count() - 1,
+                           tr("从不满足变成满足时触发一次；一直满足不再触发，不满足了以后再满足才又触发。\n"
+                              "右边的 N：连续 N 次满足才算满足(防毛刺)。超温报警这类用它"),
+                           Qt::ToolTipRole);
     m_trigger->setCurrentIndex(qMax(0, m_trigger->findData(int(rule.trigger))));
     m_count->setRange(1, 9999);
     m_count->setSuffix(tr(" 次"));

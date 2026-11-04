@@ -56,7 +56,9 @@ public:
     // 开始运行。已经在运行、或者没有这个流程，返回 false。
     // delayMs > 0：先等这么久再执行第一步(规则的"触发后延时"，让设备把正在打印的东西打完)。
     // 等的这段时间已经算"运行中"：可以停止，别的规则也不会再启动流程
-    bool start(const QString &flowId, int delayMs = 0);
+    // trigger：规则启动时触发的那一行和取到的值，流程里是 ${TRIGGER_LINE}、${TRIGGER_VALUE}
+    bool start(const QString &flowId, int delayMs = 0, const QString &triggerLine = QString(),
+               const QString &triggerValue = QString());
     // 停止：取消正在进行的等待，整个流程按"取消"结束
     void stop();
 

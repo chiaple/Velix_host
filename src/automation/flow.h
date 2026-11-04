@@ -121,7 +121,12 @@ struct Flow
 
 QString stepTypeName(Step::Type type);  // "send"、"wait"……日志和出错信息里用
 
-// 这些步骤里 set、wait 的 saveAs 用到的变量名(运行中会变的变量)，包括 if、repeat 里面的
+// 内置的运行中变量：规则启动流程时，触发的那一行和按规则取到的值(手动运行、连接后自动运行时是空的)
+inline const QString kTriggerLine = QStringLiteral("TRIGGER_LINE");
+inline const QString kTriggerValue = QStringLiteral("TRIGGER_VALUE");
+
+// 运行中会变的变量名：内置的 TRIGGER_LINE、TRIGGER_VALUE，加上这些步骤里 set、wait 的 saveAs 用到的
+// (包括 if、repeat 里面的)。读配置时不换成值，运行到那一步才换
 QStringList runtimeVariableNames(const std::vector<Step> &steps);
 
 } // namespace Automation

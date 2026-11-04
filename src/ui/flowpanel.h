@@ -7,6 +7,7 @@
 #include "data/filestore.h"  // 要用里面的 FileStore::Match，光写 class FileStore; 不够
 
 class QComboBox;
+class QSpinBox;
 class QLabel;
 class QPushButton;
 class QScrollArea;
@@ -105,6 +106,8 @@ private:
     QWidget *m_empty;        // 还没有配置时的说明和「加入示例」
     QWidget *m_createRow;    // 「＋ 新建流程」「＋ 新建规则」那一行；配置读不进来时藏起来
     QComboBox *m_manualSend;
+    QComboBox *m_onConnectFlow;   // 连接后自动运行哪个流程(第一项是不自动运行)
+    QSpinBox *m_onConnectDelay;   // 连上后等多久
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程
     QComboBox *m_profileBox;
 };

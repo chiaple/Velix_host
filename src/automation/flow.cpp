@@ -66,7 +66,7 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
 
 QStringList runtimeVariableNames(const std::vector<Step> &steps)
 {
-    QStringList names;
+    QStringList names{kTriggerLine, kTriggerValue};
     collectRuntimeNames(steps, names);
     return names;
 }

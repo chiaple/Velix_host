@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QStandardItemModel>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -175,6 +176,8 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     , m_empty(new QWidget(this))
     , m_createRow(new QWidget(this))
     , m_manualSend(new QComboBox(this))
+    , m_onConnectFlow(new QComboBox(this))
+    , m_onConnectDelay(new QSpinBox(this))
     , m_profileBox(new QComboBox(this))
 {
     // ---- 方案：下拉框切换，「管理」菜单新建 / 改名 / 删除 / 导入 / 导出 ----
@@ -280,6 +283,25 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
         m_store->setManualSend(AutomationStore::ManualSend(m_manualSend->currentData().toInt()));
     });
 
+    // 连接后自动运行：连上下位机就跑一个流程(握手、下发配置、开始应答……)，不用等设备先打印什么
+    m_onConnectFlow->setObjectName(QStringLiteral("onConnectFlow"));
+    m_onConnectFlow->setToolTip(tr("连上下位机后自动运行这个流程(串口、网络这些真连接；CSV 文件和录制回放不运行)。\n"
+                                   "每次连接都会运行一次"));
+    m_onConnectDelay->setRange(0, 600000);
+    m_onConnectDelay->setSingleStep(100);
+    m_onConnectDelay->setSuffix(QStringLiteral(" ms"));
+    m_onConnectDelay->setSpecialValueText(tr("马上"));
+    m_onConnectDelay->setToolTip(tr("连上后等多久再运行：设备上电还在打印启动信息时，等它打完"));
+    auto applyOnConnect = [this] {
+        m_store->setOnConnect(m_onConnectFlow->currentData().toString(), m_onConnectDelay->value());
+    };
+    connect(m_onConnectFlow, &QComboBox::currentIndexChanged, this, applyOnConnect);
+    connect(m_onConnectDelay, &QSpinBox::valueChanged, this, applyOnConnect);
+    auto *onConnectRow = new QHBoxLayout;
+    onConnectRow->addWidget(new QLabel(tr("连接后自动运行"), this));
+    onConnectRow->addWidget(m_onConnectFlow, 1);
+    onConnectRow->addWidget(m_onConnectDelay);
+
     auto *editButton = new QPushButton(tr("编辑 JSON"), this);
     editButton->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见 docs/automation-design.md"));
     connect(editButton, &QPushButton::clicked, this, &FlowPanel::editJson);
@@ -298,6 +320,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     layout->addWidget(m_createRow);
     layout->addWidget(m_empty, 1);
     layout->addWidget(m_scroll, 1);
+    layout->addLayout(onConnectRow);
     layout->addLayout(bottom);
 
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
@@ -378,6 +401,18 @@ void FlowPanel::rebuild()
         // QSignalBlocker：这一段里下拉框不发信号，免得"按配置设下拉框"又反过来改一遍配置
         const QSignalBlocker blocker(m_manualSend);
         m_manualSend->setCurrentIndex(m_manualSend->findData(int(m_store->manualSend())));
+    }
+    {
+        const QSignalBlocker flowBlocker(m_onConnectFlow);
+        const QSignalBlocker delayBlocker(m_onConnectDelay);
+        m_onConnectFlow->clear();
+        m_onConnectFlow->addItem(tr("不自动运行"), QString());
+        for (const Flow &flow : m_store->flows())
+            m_onConnectFlow->addItem(flow.name, flow.id);
+        m_onConnectFlow->setCurrentIndex(qMax(0, m_onConnectFlow->findData(m_store->onConnectFlow())));
+        m_onConnectDelay->setValue(m_store->onConnectDelayMs());
+        m_onConnectDelay->setEnabled(!m_store->onConnectFlow().isEmpty());
+        m_onConnectFlow->setEnabled(!m_store->hasUnparsed());
     }
     setRunState(m_running, m_pathLabel->text());
 }
@@ -901,6 +936,9 @@ void FlowPanel::removeFlow(const QString &id)
             flows.append(value);
     }
     json.insert("flows", flows);
+    // 它是「连接后自动运行」的流程：删了就不自动运行了，不拦着
+    if (json.value("onConnect").toObject().value("flow").toString() == id)
+        json.remove("onConnect");
     // 还有规则要启动它、或者别的流程调用它，就删不了，告诉用户是哪个
     const QStringList errors = applyConfig(json);
     if (!errors.isEmpty())
