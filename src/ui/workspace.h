@@ -117,7 +117,9 @@ private:
     bool m_layoutLocked = false;
     QPushButton *m_addButton = nullptr;  // 「工作台 ▾」
     QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
-    QAction *m_clearAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
+    QAction *m_clearAction = nullptr;
+    QAction *m_undoAction = nullptr;     // 「工作台」菜单里的撤销 / 重做(也有快捷键)
+    QAction *m_redoAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
     QList<QWidget *> m_addButtons;
     QUndoGroup *m_undoGroup = nullptr;
     QToolButton *m_closeNotice = nullptr;

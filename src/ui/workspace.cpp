@@ -109,16 +109,9 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
         action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
         addAction(action);
     }
-    auto *history = new QToolButton(this);
-    history->setObjectName(QStringLiteral("layoutHistory"));
-    history->setText(tr("撤销"));
-    history->setPopupMode(QToolButton::MenuButtonPopup);
-    history->setToolTip(tr("撤销当前页面的布局编辑；下拉菜单可重做"));
-    connect(history, &QToolButton::clicked, m_undoGroup, &QUndoGroup::undo);
-    auto *historyMenu = new QMenu(history);
-    historyMenu->addAction(undo);
-    historyMenu->addAction(redo);
-    history->setMenu(historyMenu);
+    // 撤销 / 重做不在标题栏常驻(标题栏要宽松)：放在「工作台」菜单里，平时用快捷键(⌘Z / Ctrl+Z)
+    m_undoAction = undo;
+    m_redoAction = redo;
     m_closeNotice = new QToolButton(this);
     m_closeNotice->setText(tr("已关闭控件 · 撤销"));
     m_closeNotice->hide();
@@ -139,6 +132,10 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
+    // 撤销 / 重做当前页面的布局编辑(添加、关闭、移动、缩放控件)。能不能点由 QUndoGroup 自己管
+    addMenu->addSeparator();
+    addMenu->addAction(m_undoAction);
+    addMenu->addAction(m_redoAction);
     // 清空数据：用得少、又会删数据，放菜单里不容易误点。只清数据，跟布局无关，锁定时也能用
     addMenu->addSeparator();
     m_clearAction = addMenu->addAction(tr("清空数据"), store, &ChannelStore::clear);
@@ -238,7 +235,6 @@ Workspace::Workspace(ChannelStore *store, VirtualChannelManager *virtualChannels
     auto *header = m_header = new QHBoxLayout;
     header->addWidget(collapse);
     header->addWidget(addButton);
-    header->addWidget(history);
     header->addSpacing(8);
     header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
     header->addWidget(addPageButton);  // ＋ 紧跟在最后一个标签后面
@@ -304,7 +300,8 @@ void Workspace::setLayoutLocked(bool locked)
         button->setEnabled(!locked);  // 标签栏旁边的「＋」新建页面
     // 「工作台」菜单：除了最后的「锁定布局」，其余各项锁定时都变灰
     for (QAction *action : m_addButton->menu()->actions()) {
-        if (action != m_lockAction && action != m_clearAction)
+        // 撤销 / 重做能不能点由 QUndoGroup 管(锁定时没有活动的撤销记录，自然是灰的)，这里不碰
+        if (action != m_lockAction && action != m_clearAction && action != m_undoAction && action != m_redoAction)
             action->setEnabled(!locked);
     }
     m_addButton->setToolTip(locked ? tr("布局已锁定：在这个菜单最下面取消「锁定布局」就能解锁")
