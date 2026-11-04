@@ -161,6 +161,17 @@ void WaveformView::channelRemoved(int index)
     emit shownChannelsChanged();
 }
 
+void WaveformView::removeMissingChannels()
+{
+    QSet<int> valid;
+    for (int index : std::as_const(m_shown))
+        if (index >= 0 && index < m_store->count()) valid.insert(index);
+    if (valid == m_shown) return;
+    m_shown = valid;
+    update();
+    emit shownChannelsChanged();
+}
+
 void WaveformView::channelInserted(int index)
 {
     QSet<int> shifted;

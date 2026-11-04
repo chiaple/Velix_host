@@ -42,6 +42,7 @@ public:
     // 数据中心删了 / 插了一个通道：选中的编号跟着挪，被删的那个从选择里去掉
     void channelRemoved(int index);
     void channelInserted(int index);
+    void removeMissingChannels();  // CSV 等新数据源替换通道后清理旧布局里不存在的绑定
 
     // 不是"显示全部"时选中的通道编号，保存布局用
     QList<int> shownChannels() const;

@@ -1,5 +1,7 @@
 // CSV 导出：表头(名字、单位、要转义的名字)、空值、范围截到缓冲区、写满一批后分批写
 #include <QBuffer>
+#include <QTemporaryFile>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <limits>
@@ -8,6 +10,7 @@
 #include "data/channelstore.h"
 #include "data/csvexport.h"
 #include "data/csvimport.h"
+#include "comm/csvsource.h"
 
 class TestCsvExport : public QObject
 {
@@ -23,7 +26,30 @@ private slots:
     void timeColumn();
     void importRoundTrip();
     void importRejectsIrregularTime();
+    void csvSourceCanOpenAndClose();
 };
+
+void TestCsvExport::csvSourceCanOpenAndClose()
+{
+    QTemporaryFile file;
+    QVERIFY(file.open());
+    QVERIFY(file.write("帧号,时间 (s),A (V)\n0,0,1\n1,0.001,2\n") > 0);
+    file.flush();
+    CsvSource source;
+    QString error;
+    QVERIFY2(source.load(file.fileName(), &error), qPrintable(error));
+    QSignalSpy opened(&source, &DataSource::opened);
+    int frames = 0;
+    connect(&source, &CsvSource::dataReady, &source, [&frames](const CsvImport::Result &data) {
+        frames = data.frames.size();
+    });
+    source.start(source.data().intervalUs);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(frames, 2);
+    QVERIFY(source.isOpen());
+    source.close();
+    QVERIFY(!source.isOpen());
+}
 
 void TestCsvExport::importRoundTrip()
 {

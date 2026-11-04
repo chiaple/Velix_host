@@ -102,6 +102,8 @@ qt_add_library(velixcore STATIC
     src/comm/recording.cpp
     src/comm/replaysource.h
     src/comm/replaysource.cpp
+    src/comm/csvsource.h
+    src/comm/csvsource.cpp
     src/comm/mqttcodec.h
     src/comm/mqttcodec.cpp
     src/comm/mqttsource.h
@@ -327,6 +329,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/networkpanels.cpp
     src/ui/connection/replaypanel.h
     src/ui/connection/replaypanel.cpp
+    src/ui/connection/csvpanel.h
+    src/ui/connection/csvpanel.cpp
     src/ui/connection/mqttpanel.h
     src/ui/connection/mqttpanel.cpp
 )
