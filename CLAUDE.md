@@ -38,8 +38,9 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 1. 编译无警告(`tools/build.sh` 已带 `-Wall -Wextra`)
 2. 测试通过。开发中只跑相关的(`tools/build.sh test 名字`)，提交前跑一次全部；改了核心库就补对应的测试
 3. 改了布局、新加了界面才截图，一般只截一张(截图很费额度)。小的文字、颜色改动不用截
-4. **平时不改 README**(用户的要求)，发版时一起更新，见 `docs/dev-notes.md`「发布新版本」。
-   设备协议约定(`#CH`、`#DT` 这类)也是发版时写进 README，平时写在提交信息和 Issue 里
+4. **平时不改 README，也不改 `docs/` 里的说明文档**(用户的要求)，发版时一起更新，见 `docs/dev-notes.md`「发布新版本」。
+   设备协议约定(`#CH`、`#DT` 这类)、新功能的用法也是发版时再写，平时写在提交信息和 Issue 里。
+   例外：`docs/automation.schema.json` 有单元测试核对它跟引擎一致，引擎改了它要跟着改
 5. 改了拖放、`third_party/libvterm`、自动化配置格式，或者测试里用原始字符串：先读 `docs/dev-notes.md` 第一节
 
 ## 特定任务先读 docs/dev-notes.md
