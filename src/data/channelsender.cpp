@@ -122,7 +122,8 @@ bool ChannelSender::start(DataSource *source, QString *error)
     }
     stop();
     m_source = source;
-    m_lastScannedFrame = m_config.mode == Config::Mode::FollowData ? m_store->totalFrames() - 1 : -1;
+    // 两种方式都只发启动以后来的点：启动前缓冲区里的旧值不发(设备早停了的话会发一个过时的值)
+    m_lastScannedFrame = m_store->totalFrames() - 1;
     m_running = true;
     if (m_config.mode == Config::Mode::Interval)
         m_timer.start(m_config.intervalMs);

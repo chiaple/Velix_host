@@ -26,6 +26,7 @@ class TestChannelSender : public QObject
 {
     Q_OBJECT
 private slots:
+    void intervalSkipsValuesBeforeStart();
     void sendsActualAndFunctionOutputs();
     void stopsOnFailedWrite();
     void followsPresetCommand();
@@ -176,6 +177,26 @@ void TestChannelSender::followsActualFramesWithoutFunctions()
     store.appendFrames(frames);
     functions.processFramesAt(frames, 1.0);
     QCOMPARE(source.writes, (QList<QByteArray>{"1\n", "3\n"}));
+}
+
+// 手动间隔：启动前缓冲区里的旧值不发(设备早就停了的话，那是个过时的值)，只发启动以后来的点
+void TestChannelSender::intervalSkipsValuesBeforeStart()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    store.appendFrames({{5.0f}});  // 启动前就有的值
+    TestSource source;
+    ChannelSender sender(&store);
+    sender.setConfig({"电压", "V={value}", 10, {}, ChannelSender::Config::Mode::Interval});
+    QString error;
+    QVERIFY(sender.start(&source, &error));
+    QTest::qWait(40);
+    QVERIFY(source.writes.isEmpty());
+    store.appendFrames({{6.0f}});
+    QTRY_COMPARE(source.writes.size(), 1);
+    QCOMPARE(source.writes.first(), QByteArray("V=6"));
+    QVERIFY(sender.sendOnce(&source, &error));  // 「发送一次」照旧发当前最新值
+    QCOMPARE(source.writes.last(), QByteArray("V=6"));
 }
 
 QTEST_GUILESS_MAIN(TestChannelSender)
