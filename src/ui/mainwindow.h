@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QSet>
 #include <QJsonArray>
+#include <QHash>
 
 #include "data/configbundle.h"
 #include "data/filestore.h"
@@ -153,6 +154,12 @@ private:
     DataSource *m_lastOpened = nullptr;  // 上次打开的是哪个，换了一种数据源就把通道清掉重来
     QJsonArray m_pendingCsvFunctions;  // CSV 通道建好后再恢复 function，才能按文件通道名计算
     bool m_csvDataLoaded = false;
+    // 打开 CSV 前用户在通道列表里改的名字 / 单位：CSV 用文件自己的通道名，离开 CSV(换别的数据源)时还原；
+    // 在 CSV 模式下保存布局、导出配置也写这一份，不会因为看了一次 CSV 就丢
+    bool m_csvNamesSaved = false;
+    QHash<int, QString> m_savedAliases;
+    QHash<int, QString> m_savedUnits;
+    QJsonObject layoutForSaving() const;
     bool m_csvRebuilding = false;
     bool m_csvReprocessQueued = false;
     StreamDecoder *m_decoder = nullptr;

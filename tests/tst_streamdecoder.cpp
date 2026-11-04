@@ -92,6 +92,7 @@ private slots:
     void functionRestoreKeepsSlots();
     void legacyVirtualChannelsBecomeFunctions();
     void functionRunModes();
+    void functionsWithoutSlotsDontPad();
     void functionRunModeSavedAndInferred();
     void virtualChannelsKeepSlots();
     void virtualChannelsRestoreWithoutDevice();
@@ -1627,6 +1628,36 @@ void TestStreamDecoder::legacyVirtualChannelsBecomeFunctions()
     QCOMPARE(store.channel(4).samples.last(), 9.0f);
     QCOMPARE(store.channel(5).samples.last(), 3.0f);
     QCOMPARE(functions.functions().size(), 4);  // 再存出来只有 functions
+}
+
+// 去掉保存的通道位置(CSV 文件的通道跟设备不一样时)：不按设备的通道数补空通道，输出排在现有通道后面
+void TestStreamDecoder::functionsWithoutSlotsDontPad()
+{
+    QJsonArray saved;
+    {
+        ChannelStore device(100);
+        device.ensureActualChannels(10);
+        FunctionManager functions(&device);
+        QVERIFY(functions.addFunction(oneOutput("F", "return 1;")));
+        saved = functions.functions();
+        QCOMPARE(saved.first().toObject().value("actualChannelCount").toInt(), 10);
+    }
+    const QJsonArray stripped = FunctionDefinition::withoutChannelSlots(saved);
+    QVERIFY(!stripped.first().toObject().contains("actualChannelCount"));
+    QVERIFY(!stripped.first().toObject().value("outputs").toArray().first().toObject().contains("storeIndex"));
+
+    ChannelStore csv(100);
+    csv.applyMeta({{"a", ""}, {"b", ""}, {"c", ""}});
+    FunctionManager functions(&csv);
+    functions.setDefinitions(stripped);
+    QCOMPARE(csv.count(), 4);  // 3 个 CSV 通道 + F，没有补出 CH3 ~ CH9
+    QCOMPARE(csv.channel(3).name, QStringLiteral("F"));
+
+    ChannelStore padded(100);
+    padded.applyMeta({{"a", ""}, {"b", ""}, {"c", ""}});
+    FunctionManager keepSlots(&padded);
+    keepSlots.setDefinitions(saved);
+    QCOMPARE(padded.count(), 11);  // 带着位置恢复：按设备的 10 路补齐(设备布局要这样，CSV 不要)
 }
 
 // 跟随输入：只在设备帧到达时算，设备停了不出数、不推动时间轴；

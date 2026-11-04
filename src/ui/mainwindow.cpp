@@ -331,7 +331,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             break;
         }
         case Part::Workspace:
-            value = m_workspace->saveLayout();
+            value = layoutForSaving();
             break;
         case Part::Commands:
             value = m_commands->toJson();
@@ -618,6 +618,30 @@ void MainWindow::configureChannelSend(int channelIndex)
         dialog.accept();
     });
     dialog.exec();
+}
+
+QJsonObject MainWindow::layoutForSaving() const
+{
+    QJsonObject layout = m_workspace->saveLayout();
+    if (!m_csvNamesSaved)
+        return layout;
+    // 正在看 CSV：通道名 / 单位写用户原来改的那份(CSV 的通道名是文件里的，不存)；
+    // function 的位置是按 CSV 的通道算的，不存，下次连设备时排在设备通道后面
+    auto toJson = [](const QHash<int, QString> &map) {
+        QJsonObject object;
+        for (auto it = map.cbegin(); it != map.cend(); ++it)
+            object.insert(QString::number(it.key()), it.value());
+        return object;
+    };
+    layout.remove("channelNames");
+    layout.remove("channelUnits");
+    if (!m_savedAliases.isEmpty())
+        layout.insert("channelNames", toJson(m_savedAliases));
+    if (!m_savedUnits.isEmpty())
+        layout.insert("channelUnits", toJson(m_savedUnits));
+    if (layout.contains("functions"))
+        layout.insert("functions", FunctionDefinition::withoutChannelSlots(layout.value("functions").toArray()));
+    return layout;
 }
 
 void MainWindow::processCsvFunctions(const CsvImport::Result &data, bool appendFrames)
@@ -1242,9 +1266,25 @@ void MainWindow::connectDataFlow()
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
                 if (csvFile) {
+                    // CSV 用文件自己的通道名：先把用户改的名字 / 单位收起来(连着打开两个 CSV 时只收第一次的)
+                    if (!m_csvNamesSaved) {
+                        m_savedAliases = m_store->aliases();
+                        m_savedUnits = m_store->units();
+                        m_csvNamesSaved = true;
+                    }
                     m_store->setAliases({});
                     m_store->setUnits({});
-                } else m_functions->setDefinitions(functionDefinitions);
+                } else {
+                    if (m_csvNamesSaved) {  // 从 CSV 换回设备：用户改的名字 / 单位放回来
+                        m_store->setAliases(m_savedAliases);
+                        m_store->setUnits(m_savedUnits);
+                        m_csvNamesSaved = false;
+                        // function 的位置是按 CSV 的通道算的：不带过来，排在设备通道后面
+                        m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(functionDefinitions));
+                    } else {
+                        m_functions->setDefinitions(functionDefinitions);
+                    }
+                }
             }
             // 回放文件可能带着录制时的 function 定义(老录制是 virtualChannels)：用它替换当前定义并放回原位
             if (auto *replay = qobject_cast<ReplaySource *>(source)) {
@@ -1267,7 +1307,10 @@ void MainWindow::connectDataFlow()
         });
         connect(source, &DataSource::closed, this, [this, source] {
             m_channelSender->stop();
-            if (qobject_cast<CsvSource *>(source)) m_csvDataLoaded = false;
+            if (qobject_cast<CsvSource *>(source)) {
+                m_csvDataLoaded = false;
+                m_functions->setInputTimestamp(-1.0);  // 不再按文件时间算：持续生成的 function 恢复自己出数
+            }
             if (m_transfer)
                 m_transfer->cancel();  // 设备断了，传不下去了
             if (m_runner->isRunning()) {  // 设备都断了，流程再等也等不到回复
@@ -1288,7 +1331,8 @@ void MainWindow::connectDataFlow()
             connect(csv, &CsvSource::dataReady, this, [this](const CsvImport::Result &data) {
                 m_store->applyMeta(data.channels);
                 m_functions->setInputTimestamp(0.0);  // CSV 查看期间按文件时间算，不用墙上时间补帧
-                m_functions->setDefinitions(m_pendingCsvFunctions);
+                // 不按设备那边保存的通道位置放：不然会按设备的通道数补出一排空的占位通道
+                m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(m_pendingCsvFunctions));
                 m_pendingCsvFunctions = {};
                 for (auto *view : m_workspace->findChildren<WaveformView *>())
                     view->removeMissingChannels();
@@ -2076,7 +2120,7 @@ void MainWindow::saveState()
     settings.setValue("workspace/collapsed", m_workspace->isCollapsed());
 
     QDir().mkpath(QFileInfo(layoutFilePath()).absolutePath());  // 第一次运行时目录还不存在
-    QJsonObject layout = m_workspace->saveLayout();
+    QJsonObject layout = layoutForSaving();
     layout.insert("commands", m_commands->toJson());
     m_profiles->save(&layout);
     layout.insert("console", m_console->saveSettings());

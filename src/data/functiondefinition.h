@@ -39,6 +39,9 @@ struct FunctionDefinition
     // 读布局、录制文件里的 virtualChannels 时用；migrate 还带上保存时的通道位置(storeIndex、actualChannelCount)
     static FunctionDefinition fromLegacyVirtualChannel(const QJsonObject &legacy);
     static QJsonArray migrateLegacyVirtualChannels(const QJsonArray &legacy);
+    // 去掉保存的通道位置(每个输出的 storeIndex、actualChannelCount)：恢复时输出排在现有通道后面，
+    // 不按别的数据源的通道数补占位通道。CSV 文件的通道跟设备的不一样时用
+    static QJsonArray withoutChannelSlots(const QJsonArray &functions);
 
     // 图形编辑生成、没被手改过的代码：返回图形里选的信号源("channel"、"sine"……)；手写的代码返回空
     static QString graphSource(const QString &code);

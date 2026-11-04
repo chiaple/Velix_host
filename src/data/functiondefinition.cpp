@@ -130,3 +130,21 @@ FunctionDefinition::RunMode FunctionDefinition::inferRunMode(const QString &code
 {
     return graphSource(code) == QLatin1String("channel") ? RunMode::FollowInput : RunMode::Generate;
 }
+
+QJsonArray FunctionDefinition::withoutChannelSlots(const QJsonArray &functions)
+{
+    QJsonArray result;
+    for (const QJsonValue &value : functions) {
+        QJsonObject function = value.toObject();
+        function.remove(QStringLiteral("actualChannelCount"));
+        QJsonArray outputs = function.value(QStringLiteral("outputs")).toArray();
+        for (int i = 0; i < outputs.size(); ++i) {
+            QJsonObject output = outputs.at(i).toObject();
+            output.remove(QStringLiteral("storeIndex"));
+            outputs.replace(i, output);
+        }
+        function.insert(QStringLiteral("outputs"), outputs);
+        result.append(function);
+    }
+    return result;
+}
