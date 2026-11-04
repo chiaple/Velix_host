@@ -3,7 +3,6 @@
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
-#include <QDialogButtonBox>
 #include <QFile>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -20,15 +19,17 @@
 #include "ui/shortcutdialog.h"
 
 namespace {
+// 简单的设置页：一行说明，下面放按钮这些。标题不用写：窗口右边上面的大标题就是分类名
 QWidget *page(const QString &title, const QString &description, QWidget *parent)
 {
+    Q_UNUSED(title);
     auto *widget = new QWidget(parent);
     auto *layout = new QVBoxLayout(widget);
-    auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(title), widget);
+    layout->setContentsMargins(9, 0, 9, 9);  // 跟外观、快捷键这些页对齐(它们是对话框嵌进来的，自带 9 像素边距)
+    layout->setSpacing(12);
     auto *text = new QLabel(description, widget);
     text->setWordWrap(true);
     text->setProperty("role", "hint");
-    layout->addWidget(heading);
     layout->addWidget(text);
     layout->addStretch();
     return widget;
@@ -42,8 +43,16 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     setWindowTitle(tr("设置"));
     resize(980, 780);
 
+    // 左边分类：固定宽度、每项高一点、选中是圆角底色(样式见 theme.qss 的 #settingsNav)
     m_categories = new QListWidget(this);
+    m_categories->setObjectName(QStringLiteral("settingsNav"));
+    m_categories->setFixedWidth(172);
+    m_categories->setFrameShape(QFrame::NoFrame);
+    m_categories->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_pages = new QStackedWidget(this);
+    // 右边上面一行大标题：现在是哪一页
+    auto *pageTitle = new QLabel(this);
+    pageTitle->setObjectName(QStringLiteral("settingsPageTitle"));
 
     const QList<QPair<QString, QWidget *>> pages = {
         {tr("常规"), page(tr("常规"), tr("这里以后放启动行为、语言等常规选项。"), m_pages)},
@@ -62,11 +71,19 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         m_categories->addItem(title);
         m_pages->addWidget(widget);
     }
-    connect(m_categories, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
+    connect(m_categories, &QListWidget::currentRowChanged, this, [this, pageTitle](int row) {
+        m_pages->setCurrentIndex(row);
+        if (QListWidgetItem *item = m_categories->item(row))
+            pageTitle->setText(item->text());
+    });
     m_categories->setCurrentRow(1);
 
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
-                                             | QDialogButtonBox::Apply, this);
+    // 底部按钮自己排：中文，都在右边(应用 · 取消 · 确定)，不随系统把「应用」放到左下角
+    auto *applyButton = new QPushButton(tr("应用"), this);
+    auto *cancelButton = new QPushButton(tr("取消"), this);
+    auto *okButton = new QPushButton(tr("确定"), this);
+    okButton->setDefault(true);
+    applyButton->setToolTip(tr("保存现在的设置，窗口不关"));
     auto applyAll = [this] {
         if (m_appearance)
             m_appearance->save();
@@ -91,23 +108,37 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         }
         return true;
     };
-    connect(buttons, &QDialogButtonBox::accepted, this, [this, applyAll] {
+    connect(okButton, &QPushButton::clicked, this, [this, applyAll] {
         if (applyAll())
             accept();
     });
-    connect(buttons, &QDialogButtonBox::rejected, this, [this] {
+    connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
+    connect(this, &QDialog::rejected, this, [this] {  // 取消、按 Esc、点红叉都一样：外观退回打开前
         if (m_appearance)
             m_appearance->restore();
-        reject();
     });
-    connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, this, applyAll);
+    connect(applyButton, &QPushButton::clicked, this, applyAll);
+
+    auto *buttons = new QHBoxLayout;
+    buttons->addStretch();
+    buttons->addWidget(applyButton);
+    buttons->addWidget(cancelButton);
+    buttons->addWidget(okButton);
+
+    auto *right = new QVBoxLayout;
+    right->setSpacing(12);
+    right->addWidget(pageTitle);
+    right->addWidget(m_pages, 1);
 
     auto *content = new QHBoxLayout;
+    content->setSpacing(20);
     content->addWidget(m_categories);
-    content->addWidget(m_pages, 1);
+    content->addLayout(right, 1);
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(14);
     layout->addLayout(content, 1);
-    layout->addWidget(buttons);
+    layout->addLayout(buttons);
 }
 
 QWidget *SettingsDialog::makeIntroPage(const QString &title, const QString &description,

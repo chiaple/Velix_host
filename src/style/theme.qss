@@ -16,6 +16,37 @@ QWidget {
     color: @text;
 }
 
+/* 设置窗口左边的分类：每项高一点，选中是圆角的强调色底，悬停浅一点 */
+QListWidget#settingsNav {
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
+    border-radius: 8px;
+    padding: 8px;
+    font-size: 14px;
+    outline: none;
+}
+QListWidget#settingsNav::item {
+    color: @text;
+    padding: 9px 14px;
+    margin: 2px 0;
+    border-radius: 6px;
+}
+QListWidget#settingsNav::item:hover {
+    background: @buttonHoverBg;
+}
+QListWidget#settingsNav::item:selected {
+    background: @accentSoft;
+    color: @text;
+    font-weight: 600;
+}
+/* 设置窗口右边上面的大标题：现在是哪一页 */
+QLabel#settingsPageTitle {
+    color: @text;
+    font-size: 20px;
+    font-weight: 600;
+    padding: 2px 0 4px 2px;
+}
+
 QToolButton#layoutHistory {
     background: @buttonBg;
     border: 1px solid @buttonBorder;
