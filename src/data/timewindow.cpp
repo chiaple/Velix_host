@@ -26,16 +26,19 @@ double TimeWindow::transitionOpacity() const
     if (!m_fading)
         return 1.0;
     const double t = qBound(0.0, double(m_transitionClock.elapsed()) / kFadeMs, 1.0);
-    return 0.15 + 0.85 * t;
+    return 0.25 + 0.75 * t;
 }
 
 void TimeWindow::onTransitionTick()
 {
     const qint64 elapsed = m_transitionClock.elapsed();
-    if ((m_sliding && elapsed >= kSlideMs) || (m_fading && elapsed >= kFadeMs)) {
-        m_sliding = m_fading = false;
+    // 滑和淡入可能一起进行(离得远时)：都走完才算结束
+    if (m_sliding && elapsed >= kSlideMs)
+        m_sliding = false;
+    if (m_fading && elapsed >= kFadeMs)
+        m_fading = false;
+    if (!m_sliding && !m_fading)
         m_transitionTimer.stop();
-    }
     emit transitionStep();
 }
 
@@ -85,10 +88,13 @@ void TimeWindow::setPaused(bool paused)
     m_scrollFraction = 0.0;
     m_sliding = m_fading = false;
     if (distance > 0.0) {
+        m_sliding = true;
         if (distance <= double(m_size) * kMaxSlideScreens) {
-            m_sliding = true;
             m_slideFrom = distance;
         } else {
+            // 离得太远：真滑过去中间只是一闪。先放到离最新 kFarStartScreens 屏的地方再滑过去，
+            // 同时曲线淡入，把开头那一下挪位盖住，看起来是一路滑回最新
+            m_slideFrom = double(m_size) * kFarStartScreens;
             m_fading = true;
         }
         m_transitionClock.start();

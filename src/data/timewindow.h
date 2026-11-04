@@ -35,7 +35,7 @@ public:
 
     // 暂停：画面停在暂停那一刻，数据照样接收；继续时回到最新。
     // 继续时不一下跳过去：离最新 3 屏以内，0.3 秒里先快后慢滑过去(新数据照常进来，终点一直是最新)；
-    // 离得更远滑过去也只是一闪，就直接到最新，曲线在 0.25 秒里淡入(transitionOpacity)
+    // 离得更远时先放到离最新 2 屏的地方再滑过去，同时曲线淡入(transitionOpacity)，盖住开头那一下挪位
     bool isPaused() const { return m_paused; }
     void setPaused(bool paused);
     bool isTransitioning() const { return m_sliding || m_fading; }
@@ -43,6 +43,7 @@ public:
     static constexpr int kSlideMs = 300;
     static constexpr int kFadeMs = 250;
     static constexpr int kMaxSlideScreens = 3;
+    static constexpr int kFarStartScreens = 2;
 
     // 暂停时翻看历史：正数往更早的数据翻，负数往更新的数据翻。没暂停时不起作用
     void scrollBy(qint64 frames);

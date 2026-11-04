@@ -1041,8 +1041,9 @@ void TestStreamDecoder::timeWindowFollowsAndPauses()
     QCOMPARE(window.currentRange().count, 0);
 
     window.setPaused(false);
+    QTRY_VERIFY(!window.isTransitioning());  // 继续后滑回最新
     range = window.currentRange();
-    QCOMPARE(range.firstFrameNumber, 160 - 20);  // 继续后跳回最新
+    QCOMPARE(range.firstFrameNumber, 160 - 20);
 }
 
 // 左右拖动可以挪不到一帧：零头记在 fraction 里，累加够一帧再进位；翻到最老的数据就停住、不留零头
@@ -1115,11 +1116,13 @@ void TestStreamDecoder::timeWindowResumesSmoothly()
     QCOMPARE(window.currentRange().fraction, 0.0);
 
     window.setPaused(true);
-    window.scrollBy(500);  // 25 屏：太远，直接到最新、淡入
+    window.scrollBy(500);  // 25 屏：太远，先放到离最新 2 屏的地方再滑过去，同时淡入
     window.setPaused(false);
-    QCOMPARE(window.currentRange().firstFrameNumber, 780);
+    const qint64 start = window.currentRange().firstFrameNumber;
+    QVERIFY(start >= 780 - 2 * 20 - 1 && start < 780);  // 不是从 25 屏外滑，也不是直接到最新
     QVERIFY(window.transitionOpacity() < 1.0);
     QTRY_VERIFY(!window.isTransitioning());
+    QCOMPARE(window.currentRange().firstFrameNumber, 780);
     QCOMPARE(window.transitionOpacity(), 1.0);
 
     // 滑到一半又暂停：停在现在看到的位置
