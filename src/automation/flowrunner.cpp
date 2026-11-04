@@ -15,6 +15,8 @@ FlowRunner::FlowRunner(QObject *parent)
     , m_timer(new QTimer(this))
 {
     m_timer->setSingleShot(true);  // 只响一次：等待超时、延时到了
+    // 默认的粗略计时可能提前最多 5% 响(延时 100 ms 可能 95 ms 就到)；流程里的延时、超时要至少等够
+    m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &FlowRunner::onTimer);
 }
 
