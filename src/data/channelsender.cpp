@@ -61,6 +61,43 @@ int ChannelSender::channelIndex(QString *error) const
     return found;
 }
 
+QString ChannelSender::echoChannelName() const
+{
+    return tr("%1 · 已发送").arg(m_config.channelName);
+}
+
+int ChannelSender::echoIndex(bool create)
+{
+    // 按名字找：换数据源时数据中心会整个清空，记编号的话会指错；通道很少，每次找一遍很快
+    const QString name = echoChannelName();
+    for (int i = 0; i < m_store->count(); ++i) {
+        const ChannelStore::Channel &channel = m_store->channel(i);
+        if (channel.virtualChannel && channel.name == name)
+            return i;
+    }
+    if (!create)
+        return -1;
+    QString unit;
+    QColor color;
+    QString ignored;
+    const int source = channelIndex(&ignored);
+    if (source >= 0) {
+        unit = m_store->channel(source).unit;
+        color = m_store->channel(source).color.lighter(140);  // 跟原通道同色系，浅一点，放在一起分得清
+    }
+    return m_store->addVirtualChannel(name, unit, color);
+}
+
+void ChannelSender::writeEcho(qint64 from, qint64 to, float value)
+{
+    const int index = echoIndex(false);
+    if (index < 0)
+        return;
+    for (qint64 frame = from; frame <= to; ++frame)
+        m_store->setSampleAtFrame(index, frame, value);
+    m_echoFilledUpTo = qMax(m_echoFilledUpTo, to);
+}
+
 bool ChannelSender::sendLatest(DataSource *source, bool requireNew, QString *error)
 {
     if (!source || !source->isOpen()) {
@@ -78,7 +115,10 @@ bool ChannelSender::sendLatest(DataSource *source, bool requireNew, QString *err
     }
     if (requireNew) m_lastScannedFrame = newest;
     if (frame < 0) return false;
-    return sendFrame(source, frame, error);
+    if (!sendFrame(source, frame, error)) return false;
+    // 下位机是现在(最新一帧)才收到的：从取值那帧到最新一帧都记成新值
+    writeEcho(frame, newest, m_held);
+    return true;
 }
 
 bool ChannelSender::sendFrame(DataSource *source, qint64 frame, QString *error)
@@ -104,6 +144,9 @@ bool ChannelSender::sendFrame(DataSource *source, qint64 frame, QString *error)
         if (error) *error = tr("发送通道数据失败，请检查连接或发送格式");
         return false;
     }
+    m_hasHeld = true;
+    m_held = value;
+    writeEcho(frame, frame, value);
     emit sent(bytes);
     return true;
 }
@@ -121,9 +164,11 @@ bool ChannelSender::start(DataSource *source, QString *error)
         return false;
     }
     stop();
+    echoIndex(true);  // 「已发送」通道：开始就建好，方便先把它加到波形里
     m_source = source;
     // 两种方式都只发启动以后来的点：启动前缓冲区里的旧值不发(设备早停了的话会发一个过时的值)
     m_lastScannedFrame = m_store->totalFrames() - 1;
+    m_echoFilledUpTo = m_lastScannedFrame;  // 从现在开始记，之前的帧留空
     m_running = true;
     if (m_config.mode == Config::Mode::Interval)
         m_timer.start(m_config.intervalMs);
@@ -133,13 +178,19 @@ bool ChannelSender::start(DataSource *source, QString *error)
 
 bool ChannelSender::sendOnce(DataSource *source, QString *error)
 {
-    return sendLatest(source, false, error);
+    echoIndex(true);
+    // 只发一次：在「已发送」通道里记那一帧(到最新一帧)，之后不再往后记
+    const bool ok = sendLatest(source, false, error);
+    if (!m_running)
+        m_hasHeld = false;
+    return ok;
 }
 
 void ChannelSender::stop()
 {
     const bool wasRunning = m_running;
     m_running = false;
+    m_hasHeld = false;  // 停了：「已发送」通道不再往后记
     m_timer.stop();
     m_source.clear();
     if (wasRunning) emit runningChanged(false);
@@ -147,18 +198,30 @@ void ChannelSender::stop()
 
 void ChannelSender::onFramesReady(qint64 firstFrame, int count)
 {
-    if (!m_running || m_config.mode != Config::Mode::FollowData || count <= 0) return;
+    if (!m_running || count <= 0) return;
     // 清空数据后帧号会从零开始，不能拿上一次连接的帧号过滤新数据。
-    if (firstFrame == 0 && m_lastScannedFrame >= 0) m_lastScannedFrame = -1;
-    const qint64 lastFrame = firstFrame + count - 1;
-    const qint64 firstNew = qMax(firstFrame, m_lastScannedFrame + 1);
-    for (qint64 frame = firstNew; frame <= lastFrame; ++frame) {
-        QString error;
-        if (!sendFrame(m_source, frame, &error) && !error.isEmpty()) {
-            stop();
-            emit failed(error);
-            return;
-        }
+    if (firstFrame == 0 && m_lastScannedFrame >= 0) {
+        m_lastScannedFrame = -1;
+        m_echoFilledUpTo = -1;
     }
-    m_lastScannedFrame = lastFrame;
+    const qint64 lastFrame = firstFrame + count - 1;
+    if (m_config.mode == Config::Mode::FollowData) {
+        const qint64 firstNew = qMax(firstFrame, m_lastScannedFrame + 1);
+        for (qint64 frame = firstNew; frame <= lastFrame; ++frame) {
+            QString error;
+            const bool sentNow = sendFrame(m_source, frame, &error);
+            if (!sentNow && !error.isEmpty()) {
+                stop();
+                emit failed(error);
+                return;
+            }
+            if (!sentNow && m_hasHeld)  // 这一帧没值没发：下位机还保持着上一个
+                writeEcho(frame, frame, m_held);
+        }
+        m_lastScannedFrame = lastFrame;
+        return;
+    }
+    // 手动间隔：两次发送之间，「已发送」通道一直记着上一次发的值
+    if (m_hasHeld && lastFrame > m_echoFilledUpTo)
+        writeEcho(qMax(firstFrame, m_echoFilledUpTo + 1), lastFrame, m_held);
 }

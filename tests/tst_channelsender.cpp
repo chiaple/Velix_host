@@ -1,5 +1,6 @@
 #include <QSignalSpy>
 #include <QTest>
+#include <cmath>
 #include <limits>
 
 #include "comm/datasource.h"
@@ -26,6 +27,7 @@ class TestChannelSender : public QObject
 {
     Q_OBJECT
 private slots:
+    void echoChannelShowsSentValues();
     void intervalSkipsValuesBeforeStart();
     void sendsActualAndFunctionOutputs();
     void stopsOnFailedWrite();
@@ -197,6 +199,63 @@ void TestChannelSender::intervalSkipsValuesBeforeStart()
     QCOMPARE(source.writes.first(), QByteArray("V=6"));
     QVERIFY(sender.sendOnce(&source, &error));  // 「发送一次」照旧发当前最新值
     QCOMPARE(source.writes.last(), QByteArray("V=6"));
+}
+
+// 「电压 · 已发送」：开始时自动建；发出一个值后每一帧都记它，直到下一次发送(阶梯线)；停了不再往后记
+void TestChannelSender::echoChannelShowsSentValues()
+{
+    ChannelStore store;
+    store.applyMeta({{"电压", "V"}});
+    store.appendFrames({{1.0f}});
+    FunctionManager functions(&store);
+    TestSource source;
+    ChannelSender sender(&store);
+    QObject::connect(&functions, &FunctionManager::framesReady, &sender, &ChannelSender::onFramesReady);
+    auto echo = [&store]() -> int {
+        for (int i = 0; i < store.count(); ++i)
+            if (store.channel(i).name == QStringLiteral("电压 · 已发送")) return i;
+        return -1;
+    };
+    auto feed = [&](float value) {
+        const QList<QList<float>> frames{{value}};
+        store.appendFrames(frames);
+        functions.processFramesAt(frames, double(store.totalFrames()) * 0.01);
+    };
+
+    // 跟随模式：每一帧发出去的就是那一帧的值；没值的帧保持上一个
+    sender.setConfig({"电压", "{value}", 10, {}, ChannelSender::Config::Mode::FollowData});
+    QString error;
+    QVERIFY2(sender.start(&source, &error), qPrintable(error));
+    const int index = echo();
+    QVERIFY(index >= 0);
+    QVERIFY(store.channel(index).virtualChannel);
+    QCOMPARE(store.channel(index).unit, QStringLiteral("V"));
+    QVERIFY(std::isnan(store.valueAt(index, 0)));  // 开始前的帧留空
+    feed(2.0f);
+    feed(std::numeric_limits<float>::quiet_NaN());
+    feed(4.0f);
+    QCOMPARE(store.valueAt(index, 1), 2.0f);
+    QCOMPARE(store.valueAt(index, 2), 2.0f);  // 这一帧没发，下位机还是 2
+    QCOMPARE(store.valueAt(index, 3), 4.0f);
+    sender.stop();
+    feed(5.0f);
+    QVERIFY(std::isnan(store.valueAt(index, 4)));  // 停了不再往后记
+    QCOMPARE(store.valueAt(index, 3), 4.0f);       // 已经记下的留着
+
+    // 手动间隔：两次发送之间一直是上一次发的值；再开始用的还是同一个通道
+    sender.setConfig({"电压", "{value}", 10, {}, ChannelSender::Config::Mode::Interval});
+    QVERIFY(sender.start(&source, &error));
+    QCOMPARE(echo(), index);
+    feed(6.0f);
+    QTRY_COMPARE(source.writes.last(), QByteArray("6"));
+    feed(7.0f);
+    feed(8.0f);
+    const qint64 frame = store.totalFrames() - 1;
+    if (source.writes.last() == QByteArray("6"))   // 还没到下一次检查：保持 6
+        QCOMPARE(store.valueAt(index, frame), 6.0f);
+    QTRY_COMPARE(source.writes.last(), QByteArray("8"));
+    QCOMPARE(store.valueAt(index, frame), 8.0f);  // 发出 8 后，从取值那帧起记成 8
+    sender.stop();
 }
 
 QTEST_GUILESS_MAIN(TestChannelSender)

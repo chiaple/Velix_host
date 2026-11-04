@@ -540,7 +540,8 @@ void MainWindow::configureChannelSend(int channelIndex)
     };
     connect(templateSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
             [updateTemplateSource](int) { updateTemplateSource(); });
-    auto *note = new QLabel(tr("跟随模式逐点发送；手动间隔只取检查时最新的有效点。无有效值时跳过，连接断开后自动停止。"), &dialog);
+    auto *note = new QLabel(tr("跟随模式逐点发送；手动间隔只取检查时最新的有效点。无有效值时跳过，连接断开后自动停止。\n"
+                               "发出去的值记在「通道名 · 已发送」通道里(开始发送时自动出现)，加到波形里能跟原通道对比。"), &dialog);
     note->setWordWrap(true);
     form->addRow(tr("通道"), channel);
     form->addRow(tr("发送方式"), sendMode);
