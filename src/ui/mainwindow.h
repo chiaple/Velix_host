@@ -94,6 +94,7 @@ private:
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
     void exportCsv();  // 「设置」→「导出数据 (CSV)…」
+    void importCsv();
     // 检查更新：quiet 为 true 是启动时悄悄查(没新版本、查不到都不打扰)，false 是从菜单点的(结果都弹窗说)
     void checkForUpdates(bool quiet);
     void showUpdate(const ReleaseInfo &release);

@@ -138,6 +138,8 @@ qt_add_library(velixcore STATIC
     src/data/commandloop.h
     src/data/commandloop.cpp
     src/data/csvexport.cpp
+    src/data/csvimport.h
+    src/data/csvimport.cpp
     src/data/functiondefinition.h
     src/data/functiondefinition.cpp
     src/data/functionmanager.h

@@ -51,8 +51,22 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("快捷键"), m_shortcuts = new ShortcutDialog(m_pages, true)},
         {tr("协议"), m_protocols = new CustomProtocolDialog(
              actions.loadProtocols ? actions.loadProtocols() : QJsonArray(), m_pages, true)},
-        {tr("数据"), makeIntroPage(tr("数据"), tr("把当前缓冲区里的通道数据导出为 CSV。"),
-                                   tr("导出 CSV…"), actions.exportCsv)},
+        {tr("数据"), [this, actions] {
+            auto *widget = new QWidget(m_pages);
+            auto *layout = new QVBoxLayout(widget);
+            auto *note = new QLabel(tr("导入规范：第一列「帧号」，可选第二列「时间 (s)」，后面每列一个通道。"
+                                       "通道表头可写为「名称 (单位)」；空值留空。时间必须等间隔。"), widget);
+            note->setWordWrap(true);
+            layout->addWidget(note);
+            auto *importButton = new QPushButton(tr("导入 CSV…"), widget);
+            auto *exportButton = new QPushButton(tr("导出 CSV…"), widget);
+            layout->addWidget(importButton);
+            layout->addWidget(exportButton);
+            layout->addStretch();
+            connect(importButton, &QPushButton::clicked, this, [actions] { if (actions.importCsv) actions.importCsv(); });
+            connect(exportButton, &QPushButton::clicked, this, [actions] { if (actions.exportCsv) actions.exportCsv(); });
+            return widget;
+        }()},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},

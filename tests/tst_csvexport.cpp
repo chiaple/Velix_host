@@ -3,9 +3,11 @@
 #include <QTest>
 
 #include <limits>
+#include <cmath>
 
 #include "data/channelstore.h"
 #include "data/csvexport.h"
+#include "data/csvimport.h"
 
 class TestCsvExport : public QObject
 {
@@ -19,7 +21,41 @@ private slots:
     void emptyStore();
     void largeExportIsComplete();
     void timeColumn();
+    void importRoundTrip();
+    void importRejectsIrregularTime();
 };
+
+void TestCsvExport::importRoundTrip()
+{
+    ChannelStore store(10);
+    store.applyMeta({{QStringLiteral("电压,一"), QStringLiteral("V")}, {QStringLiteral("电流"), QStringLiteral("A")}});
+    store.appendFrames({{1.0f, 2.0f}, {3.0f, std::numeric_limits<float>::quiet_NaN()}});
+    QBuffer buffer;
+    QVERIFY(buffer.open(QIODevice::ReadWrite));
+    QVERIFY(CsvExport::write(store, {0, 1}, {0, 1}, &buffer, nullptr, 1000));
+    buffer.seek(0);
+    CsvImport::Result imported;
+    QString error;
+    QVERIFY2(CsvImport::read(&buffer, &imported, &error), qPrintable(error));
+    QCOMPARE(imported.channels.size(), 2);
+    QCOMPARE(imported.channels.first().name, QStringLiteral("电压,一"));
+    QCOMPARE(imported.channels.first().unit, QStringLiteral("V"));
+    QCOMPARE(imported.intervalUs, 1000.0);
+    QCOMPARE(imported.frames.size(), 2);
+    QCOMPARE(imported.frames.at(1).first(), 3.0f);
+    QVERIFY(std::isnan(imported.frames.at(1).at(1)));
+}
+
+void TestCsvExport::importRejectsIrregularTime()
+{
+    QBuffer buffer;
+    buffer.setData("帧号,时间 (s),A\n5,0,1\n6,0.001,2\n7,0.003,3\n");
+    QVERIFY(buffer.open(QIODevice::ReadOnly));
+    CsvImport::Result imported;
+    QString error;
+    QVERIFY(!CsvImport::read(&buffer, &imported, &error));
+    QVERIFY(error.contains(QStringLiteral("不等间隔")));
+}
 
 // 把 CSV 写进内存(QBuffer：当文件用的一块内存)，去掉 BOM，按行拆开
 static QStringList exportLines(const ChannelStore &store, const QList<int> &channels, CsvExport::Range range)

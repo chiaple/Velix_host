@@ -18,6 +18,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QSaveFile>
 #include <QIcon>
 #include <QJsonDocument>
@@ -42,6 +43,8 @@
 #include <QToolButton>
 #include <QWindow>
 
+#include <cmath>
+
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "automation/flowrunner.h"
@@ -53,6 +56,7 @@
 #include "comm/datasource.h"
 #include "comm/recording.h"
 #include "data/channelstore.h"
+#include "data/csvimport.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
 #include "data/safeconfigfile.h"
@@ -431,6 +435,57 @@ void MainWindow::exportCsv()
     m_console->appendInfo(tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(channels.size()).arg(path));
 }
 
+void MainWindow::importCsv()
+{
+    if (activeSource() || connectingSource()) {
+        QMessageBox::information(this, tr("导入 CSV"), tr("请先断开当前连接，再导入数据。"));
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, tr("导入 CSV"), QDir::homePath(),
+                                                       tr("CSV 表格 (*.csv)"));
+    if (path.isEmpty()) return;
+    QFile file(path);
+    CsvImport::Result data;
+    QString error;
+    if (!file.open(QIODevice::ReadOnly) || !CsvImport::read(&file, &data, &error)) {
+        QMessageBox::warning(this, tr("导入 CSV"), error.isEmpty() ? file.errorString() : error);
+        return;
+    }
+    double intervalUs = data.intervalUs;
+    if (intervalUs == 0.0) {
+        bool accepted = false;
+        intervalUs = QInputDialog::getDouble(this, tr("采样间隔"),
+                                             tr("文件没有足够的时间数据。请输入每帧间隔（微秒）："),
+                                             1000.0, 0.001, 3600e6, 3, &accepted);
+        if (!accepted) return;
+    }
+    QStringList names;
+    for (const ChannelMeta &channel : data.channels)
+        names << (channel.unit.isEmpty() ? channel.name : QStringLiteral("%1 (%2)").arg(channel.name, channel.unit));
+    QStringList preview;
+    for (int i = 0; i < qMin(3, data.frames.size()); ++i) {
+        QStringList cells;
+        for (float value : data.frames.at(i)) cells << (std::isnan(value) ? QStringLiteral("空") : QString::number(value));
+        preview << cells.join(QStringLiteral("  |  "));
+    }
+    const QString message = tr("通道：%1\n帧数：%2\n采样间隔：%3 μs\n前几帧：\n%4\n\n"
+                               "导入会替换当前通道、数据及 function；缓冲区只保留最近 20 万帧。确定继续吗？")
+                                .arg(names.join(QStringLiteral("、"))).arg(data.frames.size())
+                                .arg(intervalUs, 0, 'g', 10).arg(preview.join(QLatin1Char('\n')));
+    if (QMessageBox::question(this, tr("预览 CSV"), message) != QMessageBox::Yes) return;
+
+    m_functions->clear();
+    m_store->reset();
+    m_store->setAliases({});
+    m_store->setUnits({});
+    m_store->applyMeta(data.channels);
+    for (int i = 0; i < data.frames.size(); i += 4096)
+        m_store->appendFrames(data.frames.mid(i, 4096));
+    m_workspace->timeWindow()->setPaused(false);
+    m_workspace->timeWindow()->setFrameIntervalUs(intervalUs);
+    m_console->appendInfo(tr("已导入 CSV：%1（%2 帧）").arg(path).arg(data.frames.size()));
+}
+
 void MainWindow::importConfig()
 {
     const QString path = QFileDialog::getOpenFileName(this, tr("导入配置"), QDir::homePath(),
@@ -655,6 +710,7 @@ void MainWindow::setupToolBar()
         };
         actions.checkUpdates = [this] { checkForUpdates(false); };
         actions.exportCsv = [this] { exportCsv(); };
+        actions.importCsv = [this] { importCsv(); };
         actions.exportConfig = [this] { exportConfig(); };
         actions.importConfig = [this] { importConfig(); };
         actions.restoreImport = [this] {
