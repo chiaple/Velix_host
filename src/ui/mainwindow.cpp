@@ -505,17 +505,20 @@ void MainWindow::configureChannelSend(int channelIndex)
     interval->setSuffix(tr(" ms"));
     interval->setValue(qBound(10, m_channelSender->config().intervalMs, 60000));
     auto *sendMode = new QComboBox(&dialog);
-    sendMode->addItem(tr("跟随通道数据（每个有效点发送一次）"));
-    sendMode->addItem(tr("手动间隔（每次取最新点）"));
+    sendMode->addItem(tr("跟随通道数据"));
+    sendMode->addItem(tr("手动间隔"));
+    sendMode->setToolTip(tr("跟随通道数据：每个有效点发送一次\n手动间隔：每隔一段时间取最新的一个点发送"));
     sendMode->setCurrentIndex(m_channelSender->config().mode == ChannelSender::Config::Mode::FollowData ? 0 : 1);
+    interval->setToolTip(tr("最短发送间隔"));
     connect(sendMode, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
-            [form, interval, sendMode](int) { form->setRowVisible(interval, sendMode->currentIndex() == 1); });
+            [interval, sendMode](int) { interval->setVisible(sendMode->currentIndex() == 1); });
     auto *format = new QLineEdit(m_channelSender->config().format, &dialog);
     format->setPlaceholderText(QStringLiteral("SET,{value}\\n"));
     format->setToolTip(tr("{value} 是通道值，{name} 是通道名；支持 \\n、\\r、\\t。按下位机协议填写。"));
     auto *templateSource = new QComboBox(&dialog);
     templateSource->addItem(tr("自定义模板"));
-    templateSource->addItem(tr("侧边栏预设指令"));
+    templateSource->addItem(tr("预设指令"));
+    templateSource->setToolTip(tr("自定义模板：直接写发送的内容\n预设指令：用侧边栏「指令」里的一条文本指令"));
     auto *preset = new QComboBox(&dialog);
     for (int i = 0; i < m_commands->count(); ++i) {
         const Command &command = m_commands->at(i);
@@ -536,8 +539,8 @@ void MainWindow::configureChannelSend(int channelIndex)
     presetNote->setWordWrap(true);
     auto updateTemplateSource = [form, templateSource, preset, format, presetNote] {
         const bool usePreset = templateSource->currentIndex() == 1;
-        form->setRowVisible(format, !usePreset);
-        form->setRowVisible(preset, usePreset);
+        format->setVisible(!usePreset);
+        preset->setVisible(usePreset);
         form->setRowVisible(presetNote, usePreset);
     };
     connect(templateSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
@@ -546,15 +549,20 @@ void MainWindow::configureChannelSend(int channelIndex)
                                "发出去的值记在「通道名 · 已发送」通道里(开始发送时自动出现)，加到波形里能跟原通道对比。"), &dialog);
     note->setWordWrap(true);
     form->addRow(tr("通道"), channel);
-    form->addRow(tr("发送方式"), sendMode);
-    form->addRow(tr("最短发送间隔"), interval);
-    form->addRow(tr("发送内容来源"), templateSource);
-    form->addRow(tr("发送模板"), format);
-    form->addRow(tr("预设指令"), preset);
+    // 方式和间隔、内容来源和内容各放一行：左边选哪种，右边填那一种要的
+    auto *modeRow = new QHBoxLayout;
+    modeRow->addWidget(sendMode);
+    modeRow->addWidget(interval, 1);
+    form->addRow(tr("发送方式"), modeRow);
+    auto *contentRow = new QHBoxLayout;
+    contentRow->addWidget(templateSource);
+    contentRow->addWidget(format, 1);
+    contentRow->addWidget(preset, 1);
+    form->addRow(tr("发送内容"), contentRow);
     form->addRow(presetNote);
     form->addRow(note);
     updateTemplateSource();
-    form->setRowVisible(interval, sendMode->currentIndex() == 1);
+    interval->setVisible(sendMode->currentIndex() == 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
     auto *save = buttons->addButton(tr("保存配置"), QDialogButtonBox::ActionRole);
