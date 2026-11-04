@@ -62,6 +62,10 @@ public:
 
     // 设备发来的每一行都交给它
     void feedLine(const QString &line);
+    // 通道数值条件(取值方式是 channel)：等待步骤每来一帧判断一次(主窗口在一批帧写好后调)；
+    // 判断、循环结束条件直接读通道最新的有效值
+    void setChannelReader(const ChannelReader &reader) { m_channelReader = reader; }
+    void feedFrames(qint64 firstFrame, int count);
 
     // 「传输文件」步骤发出 transferRequested 后，主窗口传完了用这个告诉它结果，流程接着往下走。
     // 没在等传输时调用不起作用(比如流程已经停了)
@@ -121,11 +125,15 @@ private:
     bool jumpTo(const QString &target);  // goto：在当前流程里从里往外找这个 id 的步骤，找到就从那一步接着执行
     QString expand(const QString &text) const;  // 把 ${名字} 换成运行中变量现在的值
     // if / until / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
-    Evaluation check(const Step &step, const QString &line) const;
+    // 取值方式是 channel 时不看 line，读通道 frame 那一帧的值(负数 = 最新)
+    Evaluation check(const Step &step, const QString &line, qint64 frame = -1) const;
+    // 等待步骤等到了：shown 写进日志，value 是取到的值(存进 saveAs 的变量)
+    void waitMatched(const QString &shown, const QString &value);
     QString stepLabel(const Step &step) const;
 
     QHash<QString, Flow> m_flows;
     const CommandStore *m_commands = nullptr;
+    ChannelReader m_channelReader;
 
     QList<Frame> m_stack;
     Waiting m_waiting = Waiting::None;

@@ -46,6 +46,9 @@
 #include <QWindow>
 
 
+#include <cmath>
+#include <optional>
+
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "automation/flowrunner.h"
@@ -87,6 +90,7 @@
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
 #include "ui/connection/csvpanel.h"
+#include "ui/matcheditor.h"
 #include "ui/waveformview.h"
 #include "ui/connection/serialpanel.h"
 #include "ui/connection/simulatedpanel.h"
@@ -146,6 +150,37 @@ MainWindow::MainWindow(QWidget *parent)
     , m_profiles(new Automation::ProfileStore(m_automation, m_files, m_commands, this))
 {
     m_runner->setCommandStore(m_commands);  // 流程里的 send 可以直接写指令台里指令的名字
+    // 自动化的「通道数值」条件按通道名读数据中心：frame 负数取最新的有效值(往回最多找 10000 帧)
+    const Automation::ChannelReader readChannel = [this](const QString &name, qint64 frame) -> std::optional<double> {
+        int index = -1;
+        for (int i = 0; i < m_store->count() && index < 0; ++i) {
+            if (m_store->channel(i).name == name)
+                index = i;
+        }
+        if (index < 0)
+            return std::nullopt;
+        if (frame >= 0) {
+            const float value = m_store->valueAt(index, frame);
+            return std::isfinite(value) ? std::optional<double>(value) : std::nullopt;
+        }
+        const qint64 newest = m_store->totalFrames() - 1;
+        const qint64 oldest = qMax(m_store->totalFrames() - m_store->bufferedFrames(), newest - 10000);
+        for (qint64 f = newest; f >= oldest; --f) {
+            const float value = m_store->valueAt(index, f);
+            if (std::isfinite(value))
+                return value;
+        }
+        return std::nullopt;
+    };
+    m_ruleEngine->setChannelReader(readChannel);
+    MatchEditor::setChannelNameProvider([this] {
+        QStringList names;
+        for (int i = 0; i < m_store->count(); ++i)
+            names.append(m_store->channel(i).name);
+        names.removeDuplicates();
+        return names;
+    });
+    m_runner->setChannelReader(readChannel);
     m_channelSender->setCommandStore(m_commands);
     QSettings sendSettings;
     ChannelSender::Config sendConfig;
@@ -1271,6 +1306,14 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
     connect(m_functions, &FunctionManager::framesReady, m_channelSender, &ChannelSender::onFramesReady);
+    // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
+    // CSV 文件是查看用的，不拿它触发规则、推进流程
+    connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {
+        if (qobject_cast<CsvSource *>(activeSource()))
+            return;
+        m_ruleEngine->feedFrames(firstFrame, count);
+        m_runner->feedFrames(firstFrame, count);
+    });
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
     // 不能直接把收到的原始字节给终端：波形帧里碰巧有的控制字节会把屏幕搞乱(打的字都看不见了)

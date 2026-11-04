@@ -2,6 +2,8 @@
 
 #include <QWidget>
 
+#include <functional>
+
 #include "automation/condition.h"
 #include "automation/extractor.h"
 #include "automation/variables.h"
@@ -39,6 +41,9 @@ public:
     // 能插入的变量(kinds：绑定文件的变量写明是哪种，菜单里标出来)。「试一下」时目标值里的变量换成现在的值再判断
     void setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds = {});
 
+    // 「通道数值」的通道下拉框列出哪些通道名。主窗口启动时设一次(编辑器各处都在用，挨个传太绕)
+    static void setChannelNameProvider(const std::function<QStringList()> &provider);
+
 signals:
     void changed();
 
@@ -55,6 +60,7 @@ private:
     QSpinBox *m_length;
     QLineEdit *m_pattern;
     QLineEdit *m_path;
+    QComboBox *m_channel;  // 通道数值：通道名(可以手打还没出现的通道)
     QComboBox *m_op;
     VariableField *m_expected;  // 目标值：手写，或者选一个变量
     Automation::Variables m_variables;

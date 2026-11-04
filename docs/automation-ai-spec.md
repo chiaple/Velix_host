@@ -40,6 +40,9 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
   → `{"mode":"after_keyword","keyword":"INV Flash CRC","position":6,"length":6}`. Ask for verbatim device output if unsure.
 - `condition.compare`: use `"number"` for hex CRCs (0x1234 == 0X1234). Numbers: decimal, `0x..`, `0b..`.
 - Rule `consecutive`: counts only lines where extract finds a value; a found-but-failing line resets the count.
+- `extract.channel` (`{"mode":"channel","channel":"温度"}`): reads a waveform channel's numeric value instead of a text line.
+  Rules and `wait` check it once per data frame (frames where the channel has no value are ignored; `consecutive` counts frames);
+  `if` / `until` use the channel's latest value. Use it when the device sends the value only as channel data, not as text.
 - Flow ids ASCII; `call` must not form cycles; depth <= 16.
 
 ## Example (CRC check → flash via XMODEM-1K; files tagged with their CRC)

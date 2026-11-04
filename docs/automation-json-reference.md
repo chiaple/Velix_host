@@ -328,8 +328,19 @@
 | `"fixed"` | `offset`、`length` | 从整行第 `offset` 个字符(从 0 数)起取 `length` 个，`-1` 取到行尾 |
 | `"regex"` | `pattern` | 正则匹配；有括号分组取第 1 组，没有取整个匹配。JSON 里反斜杠要写两个：`"(\\d+)"` |
 | `"json"` | `path` | 这一行是 JSON 时按路径取值，比如 `"inv.crc"`、`"list.0"` |
+| `"channel"` | `channel` | **不看文字行**，取某个通道(设备通道或 function 输出，按通道列表里的名字)的数值，见下面 |
 
 各种模式都可以加 `"caseSensitive": false`(只对 `after_keyword` 的关键字有用)。
+
+**通道数值 `channel`**：温度这类数据只作为波形通道进来(没有 `TEMP: 85` 这样的文字行)时用它判断。
+`{"mode": "channel", "channel": "温度"}` 配 `{"op": "gt", "expected": "80"}` 就是「温度 > 80」。
+
+- 规则、`wait`：**每来一帧数据检查一次**(设备帧和 function 输出都算好以后)，不看文字行。
+  这一帧这个通道没有有效值(通道还没有、值是空的)跟这条规则无关：不算满足，也不打断「连续」。
+  规则的 `consecutive` 数的是连续多少帧满足，比如 `"n": 10` 是连续 10 帧温度都超过
+- `if`、`repeat` 的 `until`：看这个通道**最新的有效值**
+- `wait` 的 `saveAs` 存的是等到的那个数值
+- 通道名改了要跟着改；有多个同名通道时取通道列表里最前面的那个。CSV 文件模式下不触发规则
 
 **`after_keyword` 推荐写法：按位置取**。关键字后面的第 1 个字符是第 1 位，**空格、冒号都算一位，原样数**：
 
@@ -383,7 +394,7 @@ INV Flash CRC    :0xb76a
 | `id` | 编号，必填，不能重复 |
 | `name` | 显示的名字 |
 | `enabled` | 默认 `true` |
-| `extract` + `condition` | 跟第 5、6 节一样，对设备的每一行检查 |
+| `extract` + `condition` | 跟第 5、6 节一样，对设备的每一行检查；取值方式是 `channel` 时改成每来一帧检查一次 |
 | `trigger.mode` | `"every"` 每次满足都触发(默认)；`"once"` 只触发一次(重新连接设备后才会再触发)；`"count"` 累计满足 `n` 次触发一次；`"consecutive"` 连续 `n` 行都满足才触发 |
 | `trigger.n` | `count` / `consecutive` 用的次数 |
 | `trigger.once` | `true`：触发过一次后就不再触发(跟上面的模式可以一起用) |

@@ -69,6 +69,12 @@ public:
     void reset();
 
     void feedLine(const QString &line);
+    // 通道数值规则(取值方式是 channel)不看文字行，而是每来一帧数据检查一遍：
+    // 主窗口在一批帧(设备帧和 function 输出都写好)之后调 feedFrames。
+    // 某一帧这个通道没有有效值(NaN、通道还没有)跟这条规则无关：不算满足，也不打断"连续"
+    void setChannelReader(const ChannelReader &reader) { m_channelReader = reader; }
+    void feedFrames(qint64 firstFrame, int count);
+    bool hasChannelRules() const;
 
 signals:
     void triggered(const QString &ruleId, const QString &flowId, const QString &line);
@@ -85,6 +91,10 @@ private:
         bool fired = false;  // once 规则触发过了
     };
 
+    // 一条规则拿到一个值以后：判断、计数、触发。context 写进 triggered 和日志(那一行，或者「温度 = 85」)
+    void apply(const Rule &rule, const std::optional<QString> &value, const QString &context);
+
+    ChannelReader m_channelReader;
     QList<Rule> m_rules;
     QHash<QString, State> m_states;  // QHash：按键查值的表，跟 Python 的 dict 一样
     bool m_busy = false;

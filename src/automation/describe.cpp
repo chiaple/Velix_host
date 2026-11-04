@@ -70,6 +70,8 @@ QString describeExtract(const Extract &extract)
         return QObject::tr("正则 %1").arg(extract.pattern);
     case Extract::Mode::Json:
         return extract.path;
+    case Extract::Mode::Channel:
+        return QObject::tr("通道「%1」").arg(extract.channel);
     }
     return QString();
 }

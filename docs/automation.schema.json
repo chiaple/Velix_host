@@ -247,7 +247,7 @@
       "description": "default {\"mode\":\"whole_line\"}",
       "additionalProperties": false,
       "properties": {
-        "mode": {"enum": ["whole_line", "after_keyword", "split", "fixed", "regex", "json"], "default": "whole_line"},
+        "mode": {"enum": ["whole_line", "after_keyword", "split", "fixed", "regex", "json", "channel"], "default": "whole_line"},
         "keyword": {"type": "string", "description": "after_keyword"},
         "position": {"type": "integer", "minimum": 0, "description": "after_keyword: 1-based right after keyword; spaces and ':' count; 0/omitted = legacy auto-skip"},
         "length": {"type": "integer", "minimum": -1, "default": -1, "description": "after_keyword / fixed; -1 = to end of line"},
@@ -256,6 +256,7 @@
         "offset": {"type": "integer", "minimum": 0, "description": "fixed: 0-based from line start"},
         "pattern": {"type": "string", "description": "regex: group 1 if present, else whole match"},
         "path": {"type": "string", "description": "json: e.g. \"inv.crc\", \"list.0\""},
+        "channel": {"type": "string", "minLength": 1, "description": "channel: channel name as shown in the channel list; value comes from waveform data, not text lines"},
         "caseSensitive": {"type": "boolean", "default": true}
       }
     },

@@ -276,9 +276,12 @@ private slots:
     void ruleOnceAndBusy();
     void ruleConfigErrors();
     void ruleReportsUnevaluableValue();
+    void channelExtractConfig();
+    void ruleOnChannelValues();
 
     void flowSendAndWait();
     void flowControlsChannelSend();
+    void flowWaitsForChannelValue();
     void flowSoundStep();
     void flowRetryAndResend();
     void flowIfBranch();
@@ -535,6 +538,71 @@ void TestAutomation::requirementExample()
 }
 
 // 温度超过 80 的规则，三种触发方式
+// 通道数值：{"mode": "channel", "channel": "温度"}，存进去读回来一样；没填通道名报错；文字行里取不到
+void TestAutomation::channelExtractConfig()
+{
+    Extract e;
+    QString error;
+    QVERIFY(Extract::fromJson(QJsonObject{{"mode", "channel"}, {"channel", " 温度 "}}, e, &error));
+    QVERIFY(e.isChannel());
+    QCOMPARE(e.channel, QString("温度"));
+    QCOMPARE(e.toJson(), (QJsonObject{{"mode", "channel"}, {"channel", "温度"}}));
+    QVERIFY(!extract(e, "温度: 85"));
+    QVERIFY(!Extract::fromJson(QJsonObject{{"mode", "channel"}}, e, &error));
+    QVERIFY(error.contains("channel"));
+    QVERIFY(Extract::fromJson(QJsonObject{{"mode", "channel"}, {"channel", "温度"}}, e, &error));
+    QCOMPARE(describeExtract(e), QString("通道「温度」"));
+}
+
+namespace {
+// 假的通道数据：frame → 温度。没有的帧就是"这一帧没有有效值"；frame 负数取最后一帧
+ChannelReader fakeChannel(const QString &name, const QMap<qint64, double> &values)
+{
+    return [name, values](const QString &channel, qint64 frame) -> std::optional<double> {
+        if (channel != name || values.isEmpty())
+            return std::nullopt;
+        if (frame < 0)
+            return values.last();
+        return values.contains(frame) ? std::optional<double>(values.value(frame)) : std::nullopt;
+    };
+}
+} // namespace
+
+// 规则按帧判断通道值：文字行不管；没有值的帧不打断「连续」；触发时带上「温度 = 95」
+void TestAutomation::ruleOnChannelValues()
+{
+    //                         0    1    2   (3 没有值)  4    5
+    const QMap<qint64, double> temps{{0, 70}, {1, 85}, {2, 90}, {4, 95}, {5, 60}};
+    RuleEngine engine;
+    engine.setChannelReader(fakeChannel("温度", temps));
+    engine.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool", "trigger": {"mode": "consecutive", "n": 3},
+        "extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">", "expected": 80}})")});
+    QVERIFY(engine.hasChannelRules());
+    QSignalSpy spy(&engine, &RuleEngine::triggered);
+    engine.feedLine("温度 = 99");  // 文字行不看
+    QCOMPARE(spy.size(), 0);
+    engine.feedFrames(0, 6);
+    QCOMPARE(spy.size(), 1);  // 85、90、(3 跳过)、95 连续三帧
+    QCOMPARE(spy.at(0).at(2).toString(), QString("温度 = 95"));
+
+    // 每次满足都触发：85、90、95 三帧
+    RuleEngine every;
+    every.setChannelReader(fakeChannel("温度", temps));
+    every.setRules({makeRule(R"({"id": "hot", "startFlow": "Cool",
+        "extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">=", "expected": 85}})")});
+    QSignalSpy everySpy(&every, &RuleEngine::triggered);
+    every.feedFrames(0, 6);
+    QCOMPARE(everySpy.size(), 3);
+
+    // 没有接通道(读不到)、普通规则：都不受 feedFrames 影响
+    RuleEngine plain;
+    plain.setRules({makeRule(R"({"id": "line", "startFlow": "Cool", "condition": {"op": "contains", "expected": "OK"}})")});
+    QVERIFY(!plain.hasChannelRules());
+    QSignalSpy plainSpy(&plain, &RuleEngine::triggered);
+    plain.feedFrames(0, 6);
+    QCOMPARE(plainSpy.size(), 0);
+}
+
 void TestAutomation::ruleTriggerModes()
 {
     const QStringList lines = {"T=85", "T=90", "T=70", "T=81", "T=82", "T=83"};
@@ -673,6 +741,45 @@ void TestAutomation::flowSendAndWait()
     QVERIFY(log.contains("等到：pong"));
     QVERIFY(log.contains("设备在线"));
     QVERIFY(!runner.isRunning());
+}
+
+// 等待通道值：每来一帧判断一次，等到了存进变量；判断步骤看最新值；文字行不会让它误满足
+void TestAutomation::flowWaitsForChannelValue()
+{
+    QMap<qint64, double> temps{{0, 70}, {1, 75}};
+    FlowRunner runner;
+    runner.setChannelReader([&temps](const QString &channel, qint64 frame) -> std::optional<double> {
+        return fakeChannel("温度", temps)(channel, frame);
+    });
+    runner.setFlows(makeFlows(R"json([{"id": "Heat", "steps": [
+        {"type": "wait", "extract": {"mode": "channel", "channel": "温度"},
+         "condition": {"op": ">", "expected": 80}, "timeoutMs": 2000, "saveAs": "T"},
+        {"type": "if", "extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": "<", "expected": 100},
+         "then": [{"type": "log", "message": "偏高 ${T}"}], "else": [{"type": "log", "message": "过热"}]}]}])json"));
+    QSignalSpy logs(&runner, &FlowRunner::logMessage);
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Heat"));
+    runner.feedFrames(0, 2);       // 70、75：不满足
+    runner.feedLine("温度 = 99");   // 文字行不算
+    QVERIFY(runner.isRunning());
+    temps.insert(2, 82.5);
+    runner.feedFrames(2, 1);
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.first().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+    QStringList log;
+    for (const auto &args : logs)
+        log << args.at(0).toString();
+    QVERIFY2(log.contains("等到：温度 = 82.5"), qPrintable(log.join('\n')));
+    QVERIFY2(log.contains("偏高 82.5"), qPrintable(log.join('\n')));
+
+    // 读不到通道(还没有这个通道)：判断步骤当成"字段不存在"，走 else
+    FlowRunner missing;
+    missing.setFlows(makeFlows(R"json([{"id": "Check", "steps": [
+        {"type": "if", "extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": "<", "expected": 100},
+         "then": [{"type": "log", "message": "正常"}], "else": [{"type": "log", "message": "没有温度"}]}]}])json"));
+    QStringList missingLog;
+    QCOMPARE(runFlow(missing, "Check", &missingLog), FlowRunner::Result::Success);
+    QVERIFY(missingLog.contains("没有温度"));
 }
 
 // 提示音：引擎发出放哪个、放多久，不等声音放完，接着走下一步
@@ -1795,7 +1902,8 @@ void TestAutomation::schemaMatchesEngine()
     }
     const QHash<QString, QJsonObject> extractSamples = {
         {"whole_line", {}}, {"after_keyword", {{"keyword", "K"}}}, {"split", {{"delimiter", ","}}},
-        {"fixed", {}}, {"regex", {{"pattern", "a"}}}, {"json", {{"path", "a"}}}};
+        {"fixed", {}}, {"regex", {{"pattern", "a"}}}, {"json", {{"path", "a"}}},
+        {"channel", {{"channel", "温度"}}}};
     const QJsonObject extractProps = defs.value("extract").toObject().value("properties").toObject();
     for (const QJsonValue &mode : extractProps.value("mode").toObject().value("enum").toArray()) {
         QVERIFY2(extractSamples.contains(mode.toString()), qPrintable(mode.toString()));

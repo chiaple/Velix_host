@@ -1,5 +1,7 @@
 #include "automation/rule.h"
 
+#include <algorithm>
+
 namespace Automation {
 
 bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
@@ -108,42 +110,70 @@ void RuleEngine::feedLine(const QString &line)
     // Qt 的容器是"隐式共享"的：复制时只是多一个引用，没人改就不会真的拷贝，几乎不花时间
     const QList<Rule> rules = m_rules;
     for (const Rule &rule : rules) {
-        if (!rule.enabled)
+        if (!rule.enabled || rule.extract.isChannel())  // 通道数值规则按帧检查，见 feedFrames
             continue;
-        // m_states[id]：表里没有这一项时会自动建一个默认值(计数 0、没触发过)
-        State &state = m_states[rule.id];
-        if (rule.once && state.fired)
-            continue;
-
         const std::optional<QString> value = extract(rule.extract, line);
         // 提取不到这个字段的行跟这条规则无关：不算满足，也不打断"连续"
         // (只有"字段不存在"这种条件本来就是要看提取不到的行)
         if (!value && rule.condition.op != Condition::Op::NotExists)
             continue;
-
-        const Evaluation evaluation = evaluate(rule.condition, value);
-        if (evaluation.invalid)
-            emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, line, evaluation.reason));
-        if (!evaluation.matched) {
-            if (rule.trigger == Rule::Trigger::Consecutive)
-                state.matches = 0;  // 断了，从头数
-            continue;
-        }
-
-        if (m_busy) {
-            emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
-            continue;
-        }
-
-        ++state.matches;
-        if (rule.trigger != Rule::Trigger::Every && state.matches < rule.n)
-            continue;
-
-        state.matches = 0;
-        if (rule.once)
-            state.fired = true;
-        emit triggered(rule.id, rule.startFlow, line);
+        apply(rule, value, line);
     }
+}
+
+bool RuleEngine::hasChannelRules() const
+{
+    return std::any_of(m_rules.cbegin(), m_rules.cend(),
+                       [](const Rule &rule) { return rule.enabled && rule.extract.isChannel(); });
+}
+
+void RuleEngine::feedFrames(qint64 firstFrame, int count)
+{
+    if (!m_channelReader || count <= 0 || !hasChannelRules())
+        return;
+    const QList<Rule> rules = m_rules;
+    for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
+        for (const Rule &rule : rules) {
+            if (!rule.enabled || !rule.extract.isChannel())
+                continue;
+            const std::optional<double> number = m_channelReader(rule.extract.channel, frame);
+            if (!number)  // 这一帧这个通道没有有效值：跟这条规则无关
+                continue;
+            const QString value = channelValueText(*number);
+            apply(rule, value, tr("%1 = %2").arg(rule.extract.channel, value));
+        }
+    }
+}
+
+void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, const QString &context)
+{
+    // m_states[id]：表里没有这一项时会自动建一个默认值(计数 0、没触发过)
+    State &state = m_states[rule.id];
+    if (rule.once && state.fired)
+        return;
+
+    const Evaluation evaluation = evaluate(rule.condition, value);
+    if (evaluation.invalid)
+        emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context, evaluation.reason));
+    if (!evaluation.matched) {
+        if (rule.trigger == Rule::Trigger::Consecutive)
+            state.matches = 0;  // 断了，从头数
+        return;
+    }
+
+    if (m_busy) {
+        emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
+        return;
+    }
+
+    ++state.matches;
+    if (rule.trigger != Rule::Trigger::Every && state.matches < rule.n)
+        return;
+
+    state.matches = 0;
+    if (rule.once)
+        state.fired = true;
+    emit triggered(rule.id, rule.startFlow, context);
 }
 
 } // namespace Automation

@@ -52,6 +52,19 @@ bool comparesValues(const QString &op)
 
 } // namespace
 
+namespace {
+std::function<QStringList()> &channelNameProvider()
+{
+    static std::function<QStringList()> provider;
+    return provider;
+}
+} // namespace
+
+void MatchEditor::setChannelNameProvider(const std::function<QStringList()> &provider)
+{
+    channelNameProvider() = provider;
+}
+
 MatchEditor::MatchEditor(QWidget *parent)
     : QWidget(parent)
     , m_form(new QFormLayout(this))
@@ -64,6 +77,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     , m_length(new QSpinBox(this))
     , m_pattern(new QLineEdit(this))
     , m_path(new QLineEdit(this))
+    , m_channel(new QComboBox(this))
     , m_op(new QComboBox(this))
     , m_expected(new VariableField(this))
     , m_compare(new QComboBox(this))
@@ -78,7 +92,17 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_mode->addItem(tr("固定位置"), "fixed");
     m_mode->addItem(tr("正则表达式"), "regex");
     m_mode->addItem(tr("JSON 字段"), "json");
-    m_mode->setToolTip(tr("从设备发来的一行里取出要判断的那部分"));
+    m_mode->addItem(tr("通道数值"), "channel");
+    m_mode->setToolTip(tr("从设备发来的一行里取出要判断的那部分；\n"
+                          "「通道数值」不看文字，判断某个通道(设备通道或 function 输出)的值，比如温度 > 80"));
+    m_channel->setEditable(true);
+    m_channel->setObjectName(QStringLiteral("matchChannel"));
+    if (channelNameProvider())
+        m_channel->addItems(channelNameProvider()());
+    m_channel->setCurrentText(QString());
+    m_channel->lineEdit()->setPlaceholderText(tr("通道名，比如 温度"));
+    m_channel->setToolTip(tr("按通道列表里显示的名字找。等待和规则每来一帧数据检查一次；\n"
+                             "判断和循环结束条件看这个通道最新的有效值"));
 
     m_keyword->setPlaceholderText(tr("比如 INV Flash CRC"));
     m_keyword->setToolTip(tr("取关键字后面的内容"));
@@ -133,6 +157,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_form->addRow(tr("取几位"), m_length);
     m_form->addRow(tr("正则"), m_pattern);
     m_form->addRow(tr("字段路径"), m_path);
+    m_form->addRow(tr("通道"), m_channel);
     m_form->addRow(tr("条件"), conditionRow);
     m_form->addRow(tr("试一下"), m_sample);
     m_form->addRow(QString(), m_result);
@@ -143,6 +168,7 @@ MatchEditor::MatchEditor(QWidget *parent)
         connect(edit, &QLineEdit::textChanged, this, &MatchEditor::refresh);
     for (QComboBox *box : {m_mode, m_op, m_compare})
         connect(box, &QComboBox::currentIndexChanged, this, &MatchEditor::refresh);
+    connect(m_channel, &QComboBox::currentTextChanged, this, &MatchEditor::refresh);
     for (QSpinBox *spin : {m_index, m_offset, m_length, m_position})
         connect(spin, &QSpinBox::valueChanged, this, &MatchEditor::refresh);
 
@@ -163,6 +189,7 @@ void MatchEditor::setValue(const Extract &extract, const Condition &condition)
     m_length->setValue(extract.length);
     m_pattern->setText(extract.pattern);
     m_path->setText(extract.path);
+    m_channel->setCurrentText(extract.channel);
     m_op->setCurrentIndex(qMax(0, m_op->findData(c.value("op").toString())));
     m_expected->setText(condition.expected);
     m_compare->setCurrentIndex(qMax(0, m_compare->findData(c.value("compare").toString())));
@@ -189,6 +216,8 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
         e.insert("pattern", m_pattern->text());
     } else if (mode == QLatin1String("json")) {
         e.insert("path", m_path->text());
+    } else if (mode == QLatin1String("channel")) {
+        e.insert("channel", m_channel->currentText());
     }
 
     const QString op = m_op->currentData().toString();
@@ -235,11 +264,17 @@ void MatchEditor::refresh()
     m_form->setRowVisible(m_length, mode == QLatin1String("fixed") || (keyword && m_position->value() > 0));
     m_form->setRowVisible(m_pattern, mode == QLatin1String("regex"));
     m_form->setRowVisible(m_path, mode == QLatin1String("json"));
+    const bool channel = mode == QLatin1String("channel");
+    m_form->setRowVisible(m_channel, channel);
+    m_sample->setPlaceholderText(channel ? tr("填一个通道值试试，比如 85")
+                                         : tr("把设备发的一行粘贴到这里，看取到什么"));
 
     const QString op = m_op->currentData().toString();
     m_expected->setVisible(needsExpected(op));
     m_compare->setVisible(comparesValues(op));
-    m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式") : tr("目标值，比如 0x1234"));
+    m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式")
+                                   : channel                    ? tr("目标值，比如 80")
+                                                                : tr("目标值，比如 0x1234"));
 
     // 试一下
     QString text;
@@ -254,7 +289,10 @@ void MatchEditor::refresh()
         // 目标值里有变量：换成现在的值再试(跟运行时一样)
         QStringList missing;
         condition.expected = Automation::expandVariables(condition.expected, m_variables, &missing);
-        const std::optional<QString> got = Automation::extract(extract, m_sample->text());
+        // 通道数值：「试一下」里填的就是通道的值
+        const std::optional<QString> got = extract.isChannel()
+                                               ? std::optional<QString>(m_sample->text().trimmed())
+                                               : Automation::extract(extract, m_sample->text());
         const Automation::Evaluation result = Automation::evaluate(condition, got);
         const QString gotText = got ? tr("取到 \"%1\"").arg(*got) : tr("没取到");
         if (result.matched) {

@@ -27,6 +27,7 @@ constexpr ModeName kModeNames[] = {
     {Extract::Mode::Fixed, "fixed"},
     {Extract::Mode::Regex, "regex"},
     {Extract::Mode::Json, "json"},
+    {Extract::Mode::Channel, "channel"},
 };
 
 // JSON 里的值转成文字，跟设备发来的文字一样交给条件判断
@@ -133,8 +134,16 @@ std::optional<QString> extract(const Extract &rule, const QString &line)
 
     case Extract::Mode::Json:
         return extractJson(rule.path, line);
+
+    case Extract::Mode::Channel:
+        return std::nullopt;  // 通道值不在文字行里
     }
     return std::nullopt;
+}
+
+QString channelValueText(double value)
+{
+    return QString::number(value, 'g', 10);
 }
 
 bool Extract::fromJson(const QJsonObject &json, Extract &out, QString *error)
@@ -160,6 +169,7 @@ bool Extract::fromJson(const QJsonObject &json, Extract &out, QString *error)
     rule.length = json.value("length").toInt(-1);
     rule.pattern = json.value("pattern").toString();
     rule.path = json.value("path").toString();
+    rule.channel = json.value("channel").toString().trimmed();
     rule.caseSensitive = json.value("caseSensitive").toBool(true);
     rule.position = json.value("position").toInt(0);  // 没写的是老配置：自动跳过空格和冒号
 
@@ -190,6 +200,10 @@ bool Extract::fromJson(const QJsonObject &json, Extract &out, QString *error)
             return fail(QObject::tr("正则表达式写错了：%1").arg(re.errorString()));
         break;
     }
+    case Mode::Channel:
+        if (rule.channel.isEmpty())
+            return fail(QObject::tr("\"通道数值\"要填通道名 channel"));
+        break;
     case Mode::WholeLine:
     case Mode::Json:
         break;
@@ -231,6 +245,9 @@ QJsonObject Extract::toJson() const
         break;
     case Mode::Json:
         json.insert("path", path);
+        break;
+    case Mode::Channel:
+        json.insert("channel", channel);
         break;
     case Mode::WholeLine:
         break;

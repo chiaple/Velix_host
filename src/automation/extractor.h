@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 // 自动化流程引擎(见 docs/automation-design.md)。src/automation/ 下的东西都放在这个命名空间里
@@ -20,6 +21,7 @@ struct Extract
         Fixed,         // 从第 offset 个字符起取 length 个(length 为 -1 取到行尾)
         Regex,         // 正则：有括号取第 1 个括号里的，没有括号取整个匹配
         Json,          // 这一行是 JSON：按路径取，比如 "inv.crc"、"list.0"
+        Channel,       // 不看文字行，取某个通道(设备通道或 function 输出)的数值，比如温度 > 80
     };
 
     Mode mode = Mode::WholeLine;
@@ -35,14 +37,24 @@ struct Extract
     int position = 1;
     QString pattern;    // Regex
     QString path;       // Json
+    QString channel;    // Channel：通道名(通道列表里显示的名字)
     bool caseSensitive = true;  // AfterKeyword 找关键字时分不分大小写
 
     // 从配置读。写错了(模式不认识、必填项没填、正则写错)返回 false，error 里写原因
     static bool fromJson(const QJsonObject &json, Extract &out, QString *error);
     QJsonObject toJson() const;
+
+    bool isChannel() const { return mode == Mode::Channel; }
 };
 
-// 按规则从 line 里取值。取不到(关键字不在这一行、段数不够……)返回空的 optional，
+// 读通道的值：通道名 + 帧号(负数 = 最新的有效值)。没有这个通道、或者这一帧没有有效值(NaN)时返回空。
+// 引擎不认识 ChannelStore(界面那层的主窗口把它接上)，这样单元测试可以随便喂值
+using ChannelReader = std::function<std::optional<double>(const QString &channel, qint64 frame)>;
+
+// 通道值写成文字交给条件判断(跟设备发来的数字一样比)
+QString channelValueText(double value);
+
+// 按规则从 line 里取值(Channel 模式不看文字行，这里总是取不到，由规则引擎 / 流程按帧去读)。取不到(关键字不在这一行、段数不够……)返回空的 optional，
 // 后面的条件判断里就是"字段不存在"。
 //
 // std::optional<QString>(C++17)：要么装着一个 QString，要么什么都没有。

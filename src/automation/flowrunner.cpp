@@ -55,11 +55,17 @@ QString FlowRunner::expand(const QString &text) const
     return expandVariables(text, m_vars, &missing);
 }
 
-Evaluation FlowRunner::check(const Step &step, const QString &line) const
+Evaluation FlowRunner::check(const Step &step, const QString &line, qint64 frame) const
 {
     // 目标值里可以写 ${变量}：运行到这里才换成变量现在的值(比如上一步 saveAs 存下来的)
     Condition condition = step.condition;
     condition.expected = expand(condition.expected);
+    if (step.extract.isChannel()) {
+        // 通道数值：通道没有、或者这一帧没有有效值，就是"字段不存在"
+        const std::optional<double> number =
+            m_channelReader ? m_channelReader(step.extract.channel, frame) : std::nullopt;
+        return evaluate(condition, number ? std::optional<QString>(channelValueText(*number)) : std::nullopt);
+    }
     const QString input = step.variable.isEmpty() ? line : m_vars.value(step.variable);
     return evaluate(condition, extract(step.extract, input));
 }
@@ -348,19 +354,38 @@ void FlowRunner::feedLine(const QString &line)
         m_pendingLines.append(line);
         return;
     }
-    if (m_waiting != Waiting::Line)
-        return;  // 没在等：这一行跟流程无关
+    if (m_waiting != Waiting::Line || m_waitStep->extract.isChannel())
+        return;  // 没在等，或者等的是通道数值(按帧判断，见 feedFrames)：这一行跟流程无关
 
     if (!check(*m_waitStep, line).matched)
         return;
 
+    m_lastLine = line;
+    // 存的是按 extract 取出来的那部分(没设提取方式就是整行)
+    waitMatched(line, extract(m_waitStep->extract, line).value_or(QString()));
+}
+
+void FlowRunner::feedFrames(qint64 firstFrame, int count)
+{
+    if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->extract.isChannel() || !m_channelReader)
+        return;
+    const QString &channel = m_waitStep->extract.channel;
+    for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
+        const std::optional<double> number = m_channelReader(channel, frame);
+        if (!number || !check(*m_waitStep, QString(), frame).matched)
+            continue;
+        const QString value = channelValueText(*number);
+        waitMatched(tr("%1 = %2").arg(channel, value), value);
+        return;  // 已经往下走了：后面的帧不归这个等待步骤管
+    }
+}
+
+void FlowRunner::waitMatched(const QString &shown, const QString &value)
+{
     m_timer->stop();
     m_waiting = Waiting::None;
-    m_lastLine = line;
-    emit logMessage(tr("等到：%1").arg(line));
+    emit logMessage(tr("等到：%1").arg(shown));
     if (!m_waitStep->saveAs.isEmpty()) {
-        // 存的是按 extract 取出来的那部分(没设提取方式就是整行)
-        const QString value = extract(m_waitStep->extract, line).value_or(QString());
         m_vars.insert(m_waitStep->saveAs, value);
         emit logMessage(tr("变量 %1 = %2").arg(m_waitStep->saveAs, value));
     }
