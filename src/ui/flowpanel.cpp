@@ -1,5 +1,6 @@
 #include "ui/flowpanel.h"
 
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QCompleter>
@@ -324,6 +325,15 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     layout->addLayout(bottom);
 
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
+    // 保留的变量被流程改了：只改那一格，不重建整个列表(流程可能一秒改好几次)；正在编辑那一格时不打断
+    connect(m_store, &AutomationStore::keptValueChanged, this, [this](const QString &name, const QString &value) {
+        for (QLineEdit *edit : findChildren<QLineEdit *>()) {
+            if (edit->property("variableName").toString() == name && !edit->hasFocus()) {
+                const QSignalBlocker blocker(edit);
+                edit->setText(value);
+            }
+        }
+    });
     if (m_files)  // 文件区加了、改名了文件：变量的下拉框跟着更新
         connect(m_files, &FileStore::changed, this, &FlowPanel::rebuild);
     connect(m_profiles, &ProfileStore::changed, this, &FlowPanel::rebuildProfiles);
@@ -560,8 +570,9 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         auto *edit = new QLineEdit(value, row);
         edit->setPlaceholderText(tr("变量的值"));
         connect(edit, &QLineEdit::editingFinished, this, [this, name, edit, kind] {
-            setVariable(name, edit->text(), FileStore::Match(kind->currentData().toInt()));
+            setVariable(name, edit->text(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
         });
+        edit->setProperty("variableName", name);  // 保留的变量被流程改了：按名字找到这一格更新(见构造函数)
         currentValue = [edit] { return edit->text(); };
         valueWidget = edit;
     } else {
@@ -581,7 +592,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
             const QString v = currentValue();
             if (v != box->currentText())
                 box->setEditText(v);
-            setVariable(name, v, FileStore::Match(kind->currentData().toInt()));
+            setVariable(name, v, FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
         };
         connect(box, &QComboBox::activated, this, commit);
         connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
@@ -593,7 +604,16 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     valueWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     // 换类型：值先留着(比如从文本改成按标签，原来写的 0x1234 正好是标签)
     connect(kind, &QComboBox::activated, this, [this, name, kind, currentValue] {
-        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()));
+        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
+    });
+
+    // 保留：流程之间不重置，所有流程共用，流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它
+    auto *keep = new QCheckBox(tr("保留"), row);
+    keep->setChecked(m_store->isKept(name));
+    keep->setToolTip(tr("勾上：每次流程开始不回到这里的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
+                        "流程改了它，这一格跟着变；在这里改值就是重置(比如计数清零)"));
+    connect(keep, &QCheckBox::toggled, this, [this, name, kind, currentValue](bool checked) {
+        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), checked);
     });
 
     auto *remove = new QToolButton(row);
@@ -621,6 +641,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     values->setSpacing(6);
     values->addWidget(kind, 1);  // 两个平分第二排的宽度
     values->addWidget(valueWidget, 1);
+    values->addWidget(keep);
     grid->addWidget(label, 0, 0);
     grid->setColumnStretch(0, 1);
     grid->addWidget(remove, 0, 1);
@@ -722,18 +743,26 @@ void FlowPanel::newVariable()
     applyVariables(variables, tr("没有新建"));
 }
 
-void FlowPanel::setVariable(const QString &name, const QString &value, FileStore::Match fileBy)
+void FlowPanel::setVariable(const QString &name, const QString &value, FileStore::Match fileBy, bool keep)
 {
-    if (m_settingVariable || (m_store->variables().value(name) == value && m_store->variableFileBy(name) == fileBy))
+    if (m_settingVariable
+        || (m_store->variables().value(name) == value && m_store->variableFileBy(name) == fileBy
+            && m_store->isKept(name) == keep))
         return;
     // QScopedValueRollback：这个函数结束时(不管从哪返回)把 m_settingVariable 改回原来的值，
     // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
     const QScopedValueRollback guard(m_settingVariable, true);
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    if (fileBy == FileStore::Match::Any)
+    if (fileBy == FileStore::Match::Any && !keep) {
         variables.insert(name, value);
-    else
-        variables.insert(name, QJsonObject{{"value", value}, {"fileBy", FileStore::matchKey(fileBy)}});
+    } else {
+        QJsonObject object{{"value", value}};
+        if (fileBy != FileStore::Match::Any)
+            object.insert("fileBy", FileStore::matchKey(fileBy));
+        if (keep)
+            object.insert("keep", true);
+        variables.insert(name, object);
+    }
     if (!applyVariables(variables, tr("没有改")))
         rebuild();  // 换不上：下拉框里还是刚才打的字，按配置重新显示
 }

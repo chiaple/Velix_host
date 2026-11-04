@@ -282,6 +282,7 @@ private slots:
     void triggerValuesReachFlow();
     void onConnectConfig();
     void setStepCalculates();
+    void keptVariablesSurviveRuns();
 
     void flowSendAndWait();
     void flowControlsChannelSend();
@@ -740,6 +741,51 @@ void TestAutomation::setStepCalculates()
     QVERIFY(step.calc);
     QCOMPARE(step.toJson().value("calc").toBool(), true);
     QVERIFY(!Step::fromJson(QJsonObject{{"type", "set"}, {"name", "N"}, {"value", " "}, {"calc", true}}, step, "s", &error));
+}
+
+// 保留的变量：流程之间不重置、写回配置(重新读配置也在)；普通变量每次从初值开始
+void TestAutomation::keptVariablesSurviveRuns()
+{
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"({
+        "variables": {"COUNT": {"value": "0", "keep": true}, "PLAIN": "0"},
+        "flows": [{"id": "Count", "steps": [
+            {"type": "set", "name": "COUNT", "value": "COUNT + 1", "calc": true},
+            {"type": "set", "name": "PLAIN", "value": "PLAIN + 1", "calc": true},
+            {"type": "log", "message": "${COUNT} ${PLAIN}"}]}]})").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QVERIFY(store.isKept("COUNT"));
+    QVERIFY(!store.isKept("PLAIN"));
+    QVERIFY(schemaErrors(store.toJson()).isEmpty());
+
+    // 跟主窗口一样接上：引擎改了保留的变量 → 写回配置
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    runner.setKeptVariables(store.keptVariables());
+    QSignalSpy shown(&store, &AutomationStore::keptValueChanged);
+    connect(&runner, &FlowRunner::keptVariableChanged, &store, &AutomationStore::updateKeptValue);
+
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Count", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("1 1"));
+    QCOMPARE(runFlow(runner, "Count", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("2 1"), qPrintable(log.join('\n')));  // COUNT 接着数，PLAIN 每次从 0 开始
+    QCOMPARE(store.variables().value("COUNT"), QString("2"));
+    QCOMPARE(shown.size(), 2);
+
+    // 存出去再读回来(重启、换方案)：还是 2，还是保留的
+    const QJsonObject saved = store.toJson();
+    QCOMPARE(saved.value("variables").toObject().value("COUNT").toObject(), (QJsonObject{{"value", "2"}, {"keep", true}}));
+    AutomationStore reloaded;
+    QVERIFY(reloaded.load(saved, nullptr, &errors));
+    QCOMPARE(reloaded.variables().value("COUNT"), QString("2"));
+    QVERIFY(reloaded.isKept("COUNT"));
+
+    // 普通变量不会被 updateKeptValue 改
+    store.updateKeptValue("PLAIN", "9");
+    QCOMPARE(store.variables().value("PLAIN"), QString("0"));
 }
 
 void TestAutomation::ruleTriggerModes()

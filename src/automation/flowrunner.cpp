@@ -308,7 +308,7 @@ void FlowRunner::execute(const Step &step)
                 return;
             }
         }
-        m_vars.insert(step.variable, value);
+        assign(step.variable, value);
         emit logMessage(tr("变量 %1 = %2").arg(step.variable, value));
         return;
     }
@@ -401,7 +401,7 @@ void FlowRunner::waitMatched(const QString &shown, const QString &value)
     m_waiting = Waiting::None;
     emit logMessage(tr("等到：%1").arg(shown));
     if (!m_waitStep->saveAs.isEmpty()) {
-        m_vars.insert(m_waitStep->saveAs, value);
+        assign(m_waitStep->saveAs, value);
         emit logMessage(tr("变量 %1 = %2").arg(m_waitStep->saveAs, value));
     }
     advance();
@@ -498,6 +498,15 @@ void FlowRunner::finishFrame(Result result, const QString &message)
 
 
 FlowRunner::~FlowRunner() = default;
+
+void FlowRunner::assign(const QString &name, const QString &value)
+{
+    m_vars.insert(name, value);
+    if (!m_kept.contains(name))
+        return;
+    m_globals.insert(name, value);  // 下次运行从这个值开始
+    emit keptVariableChanged(name, value);
+}
 
 namespace {
 // 变量的值像数就当数(算 N + 1 时是加法，不是拼字符串)，不然当文字

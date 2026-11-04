@@ -1582,7 +1582,11 @@ void MainWindow::connectDataFlow()
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
         m_runner->setFlows(m_automation->runtimeFlows());
         m_runner->setVariables(m_automation->variables());  // set / saveAs 改的变量每次运行从这里取初值
+        m_runner->setKeptVariables(m_automation->keptVariables());
     });
+    // 保留的变量被流程改了：写回配置(重启、换方案都还在)，界面上那一格跟着变
+    connect(m_runner, &Automation::FlowRunner::keptVariableChanged, m_automation,
+            &Automation::AutomationStore::updateKeptValue);
     // 流程的「提示」步骤：弹一个不挡住主窗口的提示框(不用 exec()，流程照常收数据)。
     // 要等用户的：按钮是「继续」「停止流程」，点了告诉执行引擎；流程先结束了(手动停止)就把框关掉
     connect(m_runner, &Automation::FlowRunner::notifyRequested, this, [this](const QString &message, bool wait) {

@@ -31,7 +31,8 @@
             "additionalProperties": false,
             "properties": {
               "value": {"type": ["string", "number"]},
-              "fileBy": {"enum": ["tag", "name"], "description": "transfer steps whose file is exactly \"${NAME}\" look up files only by tag / only by name"}
+              "fileBy": {"enum": ["tag", "name"], "description": "transfer steps whose file is exactly \"${NAME}\" look up files only by tag / only by name"},
+              "keep": {"type": "boolean", "default": false, "description": "kept variable: not reset when a flow starts; set/saveAs updates the stored value (shared by all flows, survives restarts)"}
             }
           }
         ]

@@ -3,6 +3,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 
 #include "automation/flow.h"
@@ -44,6 +45,12 @@ public:
     // 变量拿来找文件时按什么找(只按标签 / 只按名字)，没设过的是 Any(都找)。
     // 「传输文件」的 file 正好写成 "${这个变量}" 时，运行用的那份步骤带上这个设置
     FileStore::Match variableFileBy(const QString &name) const { return m_variableFileBy.value(name, FileStore::Match::Any); }
+    // 保留的变量("keep": true)：每次流程开始不回到初始值，接着用上次的值；所有流程共用；值写回配置，重启也在
+    bool isKept(const QString &name) const { return m_keptVariables.contains(name); }
+    QSet<QString> keptVariables() const { return m_keptVariables; }
+    // 流程改了保留的变量：记下现在的值(保存配置、换方案、function 的 ctx.var 都用它)。
+    // 不发 changed：流程可能每秒改很多次，不能每次都重建界面，只发 keptValueChanged 让界面改那一格
+    void updateKeptValue(const QString &name, const QString &value);
     const QList<Rule> &runtimeRules() const { return m_runtimeRules; }
     const QList<Flow> &runtimeFlows() const { return m_runtimeFlows; }
 
@@ -75,6 +82,7 @@ public:
 signals:
     // 有任何变化(保存配置文件用)
     void changed();
+    void keptValueChanged(const QString &name, const QString &value);
     // 分开发，免得牵连：只是启用 / 停用一条规则，正在运行的流程不该被打断
     void rulesChanged();
     void flowsChanged();
@@ -84,6 +92,7 @@ private:
     QList<Flow> m_flows;
     Variables m_variables;
     QMap<QString, FileStore::Match> m_variableFileBy;  // 只存不是 Any 的
+    QSet<QString> m_keptVariables;
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
     ManualSend m_manualSend = ManualSend::Ask;

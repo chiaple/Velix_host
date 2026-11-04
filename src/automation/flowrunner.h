@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 
@@ -63,6 +64,8 @@ public:
     // 全局变量(配置里的 "variables")。set、saveAs 改的变量每次开始运行时从这里取初值，没有初值就是空的；
     // if / repeat 的 variable 也可以判断全局变量
     void setVariables(const Variables &variables) { m_globals = variables; }
+    // 保留的变量：set / saveAs 改了它时同时改掉初值(m_globals)，下次运行接着用；发 keptVariableChanged 让主窗口写回配置
+    void setKeptVariables(const QSet<QString> &names) { m_kept = names; }
     // 运行中变量现在的值(界面显示、测试用)
     const Variables &variables() const { return m_vars; }
 
@@ -103,6 +106,7 @@ signals:
     // 同线程直接连接：主窗口填写执行结果，失败时流程立即停止。
     void channelSendRequested(const QString &action, bool *ok, QString *error);
     void sendRequested(const QByteArray &data, const QString &shown);
+    void keptVariableChanged(const QString &name, const QString &value);
     // 要传文件区里的文件 file(fileBy：按名字 / 标签 / 都找)。
     // ownOptions 为 false 用文件区里设好的传输方式，否则用 options(TransferOptions 的 JSON)。
     // fileBy 放在最后：只接前三个参数的槽照样能连(Qt 允许槽比信号少几个参数)
@@ -149,6 +153,7 @@ private:
     // 等待步骤等到了：shown 写进日志，value 是取到的值(存进 saveAs 的变量)
     void waitMatched(const QString &shown, const QString &value);
     QString stepLabel(const Step &step) const;
+    void assign(const QString &name, const QString &value);  // 改运行中的变量(保留的变量顺带记成下次的初值)
 
     QHash<QString, Flow> m_flows;
     const CommandStore *m_commands = nullptr;
@@ -170,6 +175,7 @@ private:
     QString m_lastLine;                // 最近等到的那一行，if 拿它判断
     QTimer *m_timer;
 
+    QSet<QString> m_kept;         // 保留的变量名
     Variables m_globals;          // 配置里的全局变量
     QStringList m_runtimeNames;   // set、saveAs 会改的变量名(setFlows 时从流程里收集)
     Variables m_vars;             // 这次运行中变量的值，每次 start 重新从 m_globals 取

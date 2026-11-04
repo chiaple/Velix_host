@@ -54,6 +54,14 @@ const Flow *AutomationStore::findFlow(const QString &id) const
     return nullptr;
 }
 
+void AutomationStore::updateKeptValue(const QString &name, const QString &value)
+{
+    if (!isKept(name) || m_variables.value(name) == value)
+        return;
+    m_variables.insert(name, value);
+    emit keptValueChanged(name, value);
+}
+
 void AutomationStore::setOnConnect(const QString &flowId, int delayMs)
 {
     const QString flow = findFlow(flowId) ? flowId : QString();  // 不存在的流程当成不自动运行
@@ -111,6 +119,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     // 变量可以直接写值 "0x1234"，也可以写成 {"value": "0x1234", "fileBy": "tag"}(拿来找文件时只按标签找)
     Variables variables;
     QMap<QString, FileStore::Match> variableFileBy;
+    QSet<QString> keptVariables;
     const QJsonObject variablesJson = json.value("variables").toObject();
     for (auto it = variablesJson.begin(); it != variablesJson.end(); ++it) {
         if (!isValidVariableName(it.key())) {
@@ -127,6 +136,8 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                 variables.insert(it.key(), value.isDouble() ? QString::number(value.toDouble(), 'g', 15) : value.toString());
                 if (by != FileStore::Match::Any)
                     variableFileBy.insert(it.key(), by);
+                if (object.value("keep").toBool(false))
+                    keptVariables.insert(it.key());
             }
         } else if (it.value().isString())
             variables.insert(it.key(), it.value().toString());
@@ -238,6 +249,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_flows = flows;
     m_variables = variables;
     m_variableFileBy = variableFileBy;
+    m_keptVariables = keptVariables;
     m_runtimeRules = runtimeRules;
     m_runtimeFlows = runtimeFlows;
     m_manualSend = manualSend;
@@ -276,10 +288,16 @@ QJsonObject AutomationStore::toJson() const
         QJsonObject variables;
         for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it) {
             const FileStore::Match by = variableFileBy(it.key());
-            if (by == FileStore::Match::Any)
+            if (by == FileStore::Match::Any && !isKept(it.key())) {
                 variables.insert(it.key(), it.value());  // 只有值：照以前的简单写法
-            else
-                variables.insert(it.key(), QJsonObject{{"value", it.value()}, {"fileBy", FileStore::matchKey(by)}});
+                continue;
+            }
+            QJsonObject object{{"value", it.value()}};
+            if (by != FileStore::Match::Any)
+                object.insert("fileBy", FileStore::matchKey(by));
+            if (isKept(it.key()))
+                object.insert("keep", true);
+            variables.insert(it.key(), object);
         }
         json.insert("variables", variables);
     }
@@ -297,6 +315,7 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     m_flows.clear();
     m_variables.clear();
     m_variableFileBy.clear();
+    m_keptVariables.clear();
     m_runtimeRules.clear();
     m_runtimeFlows.clear();
     m_manualSend = json.value("manualSend").toString() == QLatin1String("allow") ? ManualSend::Allow : ManualSend::Ask;
