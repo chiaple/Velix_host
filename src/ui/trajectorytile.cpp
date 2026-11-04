@@ -34,6 +34,7 @@
 #include "analysis/model3dmath.h"
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
+#include "data/frametime.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
 #include "ui/plotvalue.h"
@@ -167,18 +168,25 @@ protected:
             return;
         }
 
-        const qsizetype xStart = range.first;
-        const qsizetype yStart = range.first;
+        // 时间轴视角里跟波形一样：往回拖了不到一帧的零头(range.fraction)，整体往右挪这么多，
+        // 左边空出来的那一点用前一帧补上(画的时候按时间轴两头裁掉)。3D / XY 视角里不挪
+        const bool timeShift = viewTarget == ViewTarget::Time && m_orthoMix > 0.99 && range.fraction > 0.0
+                               && range.first > 0 && count > 1;
+        const double shift = timeShift ? range.fraction : 0.0;
+        const qsizetype extra = timeShift ? 1 : 0;
+        m_timeFraction = shift;
+        const qsizetype xStart = range.first - extra;
+        const qsizetype yStart = range.first - extra;
         std::vector<Model3D::Vec3> points;
-        points.reserve(size_t(count));
+        points.reserve(size_t(count + extra));
         double xMin = std::numeric_limits<double>::max();
         double xMax = std::numeric_limits<double>::lowest();
         double yMin = std::numeric_limits<double>::max();
         double yMax = std::numeric_limits<double>::lowest();
-        for (qsizetype i = 0; i < count; ++i) {
+        for (qsizetype i = 0; i < count + extra; ++i) {
             const float x = xInfo->samples.at(xStart + i);
             const float y = yInfo->samples.at(yStart + i);
-            const double time = count > 1 ? double(i) / double(count - 1) : 1.0;
+            const double time = count > 1 ? (double(i - extra) + shift) / double(count - 1) : 1.0;
             if (std::isfinite(x) && std::isfinite(y)) {
                 points.push_back({double(x), double(y), time * 2.0 - 1.0});
                 xMin = std::min(xMin, double(x));
@@ -499,6 +507,14 @@ protected:
             lastPoint = screenPoints[i];
         }
 
+        // 挪了零头时，两头各多出一点点(补的前一帧、挪出右边的最后一帧)：按时间轴两头裁掉
+        painter.save();
+        if (timeShift) {
+            QPointF a;
+            QPointF b;
+            if (project({0.0, 0.0, -1.0}, &a) && project({0.0, 0.0, 1.0}, &b))
+                painter.setClipRect(QRectF(std::min(a.x(), b.x()), 0.0, std::abs(b.x() - a.x()), double(height())));
+        }
         QColor trail = PlotStyle::manualText();
         for (int bucket = kTrailBuckets - 1; bucket >= 0; --bucket) {
             if (paths[bucket].isEmpty())
@@ -522,6 +538,7 @@ protected:
             painter.drawEllipse(screenPoints[size_t(i)], 3, 3);
             break;
         }
+        painter.restore();
 
         if (viewTarget == ViewTarget::Time && count > 1) {
             const double previousOpacity = painter.opacity();
@@ -551,16 +568,29 @@ protected:
                 painter.setFont(tickFont);
                 const QFontMetricsF metrics(tickFont);
 
-                // X：帧号刻度，和波形横轴一样
+                // 横轴刻度，和波形横轴一样：设了 Δt 按时间写(0、10 ms、20 ms……)，没设写帧号。
+                // 往回拖了零头时刻度跟着挪
                 const qint64 first = range.firstFrameNumber;
                 const qint64 last = first + count - 1;
-                const qint64 frameStep = qMax<qint64>(
-                    1, qint64(std::llround(PlotStyle::niceStep(double(count), 5))));
-                for (qint64 frame = ((first + frameStep - 1) / frameStep) * frameStep;
-                     frame <= last; frame += frameStep) {
-                    const double fraction = double(frame - first) / double(count - 1);
+                std::vector<std::pair<double, QString>> ticks;  // (帧号，可以带小数；文字)
+                if (m_window && m_window->hasFrameInterval()) {
+                    const double dt = m_window->secondsOfFrame(1.0);
+                    const double tStep = PlotStyle::niceStep(double(count) * dt, 5);
+                    for (double t = std::ceil(double(first) * dt / tStep) * tStep; t <= double(last) * dt + tStep * 1e-9;
+                         t += tStep)
+                        ticks.emplace_back(t / dt, FrameTime::format(t, tStep));
+                } else {
+                    const qint64 frameStep = qMax<qint64>(
+                        1, qint64(std::llround(PlotStyle::niceStep(double(count), 5))));
+                    for (qint64 frame = ((first + frameStep - 1) / frameStep) * frameStep; frame <= last;
+                         frame += frameStep)
+                        ticks.emplace_back(double(frame), QString::number(frame));
+                }
+                for (const auto &[frame, text] : ticks) {
+                    const double fraction = (frame - double(first) + shift) / double(count - 1);
+                    if (fraction > 1.0 + 1e-9)
+                        continue;  // 挪出右边了
                     const double x = timeStart.x() + fraction * (timeEnd.x() - timeStart.x());
-                    const QString text = QString::number(frame);
                     const double w = metrics.horizontalAdvance(text);
                     const double tx = qBound(2.0, x - w / 2.0, std::max(2.0, width() - w - 2.0));
                     const double ty = qMin(height() - 14.0, timeStart.y() + 4.0);
@@ -596,7 +626,9 @@ protected:
                     for (int i = 0; i < 2; ++i) {
                         if (frames[i] < first || frames[i] > last)
                             continue;
-                        const double fraction = double(frames[i] - first) / double(count - 1);
+                        const double fraction = (double(frames[i] - first) + shift) / double(count - 1);
+                        if (fraction > 1.0)
+                            continue;
                         const double z = -1.0 + fraction * 2.0;
                         QPointF top;
                         QPointF bottom;
@@ -832,7 +864,8 @@ protected:
         if (!m_timeValid || m_timeCount < 2 || m_timeEnd.x() == m_timeStart.x())
             return m_timeFirstFrame;
         const double fraction = qBound(0.0, (x - m_timeStart.x()) / (m_timeEnd.x() - m_timeStart.x()), 1.0);
-        return m_timeFirstFrame + qint64(std::llround(fraction * double(m_timeCount - 1)));
+        const double index = fraction * double(m_timeCount - 1) - m_timeFraction;  // 挪了零头：往回减
+        return m_timeFirstFrame + qBound<qint64>(0, qint64(std::llround(index)), qint64(m_timeCount - 1));
     }
 
     int cursorNear(double x) const
@@ -845,7 +878,7 @@ protected:
             const qint64 frame = m_window->cursorFrame(TimeWindow::Cursor(i));
             if (frame < m_timeFirstFrame || frame >= m_timeFirstFrame + m_timeCount)
                 continue;
-            const double fraction = double(frame - m_timeFirstFrame)
+            const double fraction = (double(frame - m_timeFirstFrame) + m_timeFraction)
                                     / double(qMax<qsizetype>(1, m_timeCount - 1));
             const double frameX = m_timeStart.x() + fraction * (m_timeEnd.x() - m_timeStart.x());
             const double distance = std::abs(frameX - x);
@@ -951,13 +984,11 @@ protected:
                 const double plotWidth = std::abs(m_timeEnd.x() - m_timeStart.x()) > 1.0
                                              ? std::abs(m_timeEnd.x() - m_timeStart.x())
                                              : double(width());
-                const double framesPerPixel = double(m_window->currentRange().count) / plotWidth;
-                const qint64 frames = qint64(std::llround(
-                    (event->position().x() - m_timeDragLastX) * framesPerPixel));
-                if (frames != 0) {
-                    m_window->scrollBy(frames);
-                    m_timeDragLastX += double(frames) / framesPerPixel;
-                }
+                // 跟波形一样不到一帧也挪(TimeWindow 记着零头)，画面跟着鼠标走
+                const double framesPerPixel =
+                    double(qMax<qsizetype>(1, m_window->currentRange().count - 1)) / plotWidth;
+                m_window->scrollByFrames((event->position().x() - m_timeDragLastX) * framesPerPixel);
+                m_timeDragLastX = event->position().x();
             }
             event->accept();
             return;
@@ -1087,12 +1118,13 @@ protected:
                 return;
             }
 
-            // 普通滚轮：缩时间轴（TimeWindow 显示点数）
+            // 普通滚轮：缩时间轴，跟波形同一套(TimeWindow::zoomBy：平滑过渡，暂停时以鼠标为中心)
             const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
-            const qsizetype size = qMax(TimeWindow::kMinSize,
-                                        qsizetype(std::llround(double(m_window->size()) * factor)));
-            m_window->setSize(size);
-            update();
+            const double span = m_timeEnd.x() - m_timeStart.x();
+            const double ratio = m_timeValid && std::abs(span) > 1.0
+                                     ? (event->position().x() - m_timeStart.x()) / span
+                                     : 1.0;
+            m_window->zoomBy(factor, ratio);
             event->accept();
             return;
         }
@@ -1102,10 +1134,7 @@ protected:
         if (viewTarget != ViewTarget::Time && m_window
             && (event->modifiers() & Qt::ControlModifier)) {
             const double factor = std::pow(kTimeZoomPerNotch, -double(delta) / kNotch);
-            const qsizetype size = qMax(TimeWindow::kMinSize,
-                                        qsizetype(std::llround(double(m_window->size()) * factor)));
-            m_window->setSize(size);
-            update();
+            m_window->zoomBy(factor, 1.0);  // 3D 里没有横轴可指：以最新的一头为中心，同样平滑过渡
             event->accept();
             return;
         }
@@ -1318,6 +1347,7 @@ private:
     QPointF m_timeEnd;
     TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
     qint64 m_timeFirstFrame = 0;
+    double m_timeFraction = 0.0;  // 时间轴视角里往回拖的零头(帧)，画面整体往右挪这么多
     qsizetype m_timeCount = 0;
     bool m_timeValid = false;
     double m_timeTopY = 0.0;
