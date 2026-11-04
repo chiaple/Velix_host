@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -405,9 +406,18 @@ protected:
         drawArrow({xOrigin, yOrigin, -1}, {xOrigin, 1, -1}, yAxisColor);
         drawArrow({xOrigin, yOrigin, -1}, {xOrigin, yOrigin, 1}, timeAxisColor);
 
+        // 这段轨迹跨了多长时间：设了 Δt 按 Δt 算(跟波形横轴一样)，没设用实测帧率，都没有就写帧数
+        const double duration = (m_window && m_window->hasFrameInterval())
+                                    ? m_window->secondsOfFrame(double(count - 1))
+                                : (m_rateMeter && m_rateMeter->rate() > 1.0)
+                                    ? double(count - 1) / m_rateMeter->rate()
+                                    : -1.0;
+        const QString newestText = duration >= 0.0 ? tr("%1 s").arg(duration, 0, 'f', 2)
+                                                   : tr("%1 帧").arg(count - 1);
         drawLabel({1.08, yOrigin, -1}, tr("X"), xLabelColor, QPointF(2, 2));
         drawLabel({xOrigin, 1.08, -1}, tr("Y"), yLabelColor, QPointF(2, -2));
-        drawLabel({xOrigin, yOrigin, 1.0}, tr("时间"), timeLabelColor, QPointF(2, 2));
+        // 时间轴的标签带上这段轨迹跨了多长时间(跟 X、Y 轴末端标最大值一样)
+        drawLabel({xOrigin, yOrigin, 1.0}, tr("时间 %1").arg(newestText), timeLabelColor, QPointF(8, 14));  // 放在箭头外侧，不压箭头
         if (viewTarget != ViewTarget::Time) {
             drawLabel({1.02, yOrigin - 0.08, -1}, formatAxisValue(xMax), xAxisColor, QPointF(0, 8));
             drawLabel({xOrigin - 0.08, 1.02, -1}, formatAxisValue(yMax), yAxisColor, QPointF(-30, -4));
@@ -415,11 +425,6 @@ protected:
         if (zeroVisible)
             drawLabel({xOrigin, yOrigin, -1}, tr("0"), xAxisColor, QPointF(-10, 2));
 
-        const double duration = (m_rateMeter && m_rateMeter->rate() > 1.0)
-                                    ? double(count - 1) / m_rateMeter->rate()
-                                    : -1.0;
-        const QString newestText = duration >= 0.0 ? tr("%1 s").arg(duration, 0, 'f', 2)
-                                                   : tr("%1 帧").arg(count - 1);
 
         // 轨迹：X/Y 归一化到 [-1,1]，时间已经是 [-1,1]
         std::vector<QPointF> screenPoints(points.size());
@@ -430,30 +435,43 @@ protected:
             visible[i] = project(normalized(points[i]), &screenPoints[i]);
         }
 
-        // 地面影子只在 3D 透视下有意义；时间/XY 正交视角里它是透明的，
-        // 之前仍然逐点投影并画一条 5000 段的路径，纯浪费
+        // 三个面上的投影：地面(X-时间)、后墙(X-Y，就是李萨如图)、侧墙(时间-Y，就是 Y 的波形)。
+        // 只在 3D 透视下有意义：时间/XY 正交视角里正对着其中一面，投影跟轨迹重合，淡出不画。
+        // 没有值的帧断开，不把两段连起来
         if (m_orthoMix < 0.995) {
-            QPainterPath shadow;
-            bool shadowStarted = false;
-            for (size_t i = 0; i < points.size(); ++i) {
-                if (!std::isfinite(points[i].x))
-                    continue;
-                QPointF p;
-                const Model3D::Vec3 n = normalized(points[i]);
-                if (!project({n.x, ground, n.z}, &p))
-                    continue;
-                if (!shadowStarted) {
-                    shadow.moveTo(p);
-                    shadowStarted = true;
-                } else {
-                    shadow.lineTo(p);
+            auto drawProjection = [&](const std::function<Model3D::Vec3(const Model3D::Vec3 &)> &onto) {
+                QPainterPath path;
+                bool penDown = false;
+                QPointF last;
+                for (size_t i = 0; i < points.size(); ++i) {
+                    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y)) {
+                        penDown = false;
+                        continue;
+                    }
+                    QPointF p;
+                    if (!project(onto(normalized(points[i])), &p)) {
+                        penDown = false;
+                        continue;
+                    }
+                    if (!penDown) {
+                        path.moveTo(p);
+                        penDown = true;
+                    } else if (std::abs(p.x() - last.x()) + std::abs(p.y() - last.y()) >= 0.5) {
+                        path.lineTo(p);  // 跟上一点几乎重合的跳过，点多时路径段数少很多
+                    } else {
+                        continue;
+                    }
+                    last = p;
                 }
-            }
+                painter.drawPath(path);
+            };
             QColor shadowColor = PlotStyle::axisText();
             shadowColor.setAlphaF(45.0 / 255.0 * (1.0 - m_orthoMix));
             painter.setPen(QPen(shadowColor, 1.0));
             painter.setBrush(Qt::NoBrush);
-            painter.drawPath(shadow);
+            drawProjection([&](const Model3D::Vec3 &n) { return Model3D::Vec3{n.x, ground, n.z}; });  // 地面
+            drawProjection([](const Model3D::Vec3 &n) { return Model3D::Vec3{n.x, n.y, -1.0}; });    // 后墙
+            drawProjection([](const Model3D::Vec3 &n) { return Model3D::Vec3{-1.0, n.y, n.z}; });    // 侧墙
         }
 
         // 点比屏幕像素多很多时，相邻投影点可能落在同一像素上；
