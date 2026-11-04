@@ -82,6 +82,10 @@ signals:
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
 
+protected:
+    // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
 private:
     Tile *createTile(const QString &type);  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;

@@ -20,6 +20,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QWheelEvent>
+#include <QScrollBar>
+#include <QApplication>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QStackedWidget>
@@ -111,6 +114,9 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
         connect(functions, &FunctionManager::definitionsReplacing, this, [this] { m_replacingFunctions = true; });
         connect(functions, &FunctionManager::definitionsReplaced, this, [this] { m_replacingFunctions = false; });
     }
+
+    // Shift + 滚轮滚动页面：装在整个程序上，滚轮事件先到这里，还没交给控件(控件会拿去缩放)
+    qApp->installEventFilter(this);
 
     m_undoGroup = new QUndoGroup(this);
     auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
@@ -442,6 +448,28 @@ void Workspace::addPage(const QString &name)
     m_stack->addWidget(scroll);
     m_tabBar->setCurrentIndex(m_tabBar->addTab(pageName));
     updateCloseButtons();
+}
+
+bool Workspace::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() != QEvent::Wheel)
+        return QWidget::eventFilter(watched, event);
+    auto *wheel = static_cast<QWheelEvent *>(event);
+    auto *target = qobject_cast<QWidget *>(watched);
+    auto *scroll = qobject_cast<QScrollArea *>(m_stack->currentWidget());
+    if (!(wheel->modifiers() & Qt::ShiftModifier) || !target || !scroll || !scroll->isAncestorOf(target))
+        return QWidget::eventFilter(watched, event);
+    // macOS 按住 Shift 时系统把上下滚轮换成了左右(y 是 0，x 有值)；Windows 照样是上下。两种都当上下用
+    QScrollBar *bar = scroll->verticalScrollBar();
+    const QPoint pixels = wheel->pixelDelta();
+    const QPoint angle = wheel->angleDelta();
+    int delta = 0;
+    if (!pixels.isNull())  // 触控板：直接给了像素
+        delta = pixels.y() != 0 ? pixels.y() : pixels.x();
+    else  // 鼠标滚轮：一格(120)滚三行
+        delta = (angle.y() != 0 ? angle.y() : angle.x()) * bar->singleStep() * 3 / 120;
+    bar->setValue(bar->value() - delta);
+    return true;  // 吃掉：控件不再拿它缩放
 }
 
 void Workspace::forEachTile(const std::function<void(Tile *)> &visit)
