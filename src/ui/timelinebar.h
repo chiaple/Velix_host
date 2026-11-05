@@ -28,6 +28,7 @@ protected:
 private:
     void refresh();
     void refreshSlider();
+    double behindLatest() const;
     void pause();
 
     ChannelStore *m_store;

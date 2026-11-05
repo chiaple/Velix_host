@@ -208,6 +208,9 @@ void TimeWindow::scrollBackSmoothly(double frames)
 {
     if (!m_paused || !std::isfinite(frames))
         return;
+    // 往暂停之后才进来的新数据翻(往回翻的帧数是负的)：把「暂停那一刻」往后挪，画面不动，再滑过去
+    if (frames < 0.0)
+        frames += double(movePauseLater(qint64(std::ceil(-frames))));
     // 还在滚：从此刻画面的位置出发，靠向新目标
     const bool moving = m_scrollTimer.isActive();
     m_scrollFrom = moving ? animatedScroll() : scrollPosition();
@@ -215,6 +218,19 @@ void TimeWindow::scrollBackSmoothly(double frames)
     m_scrollClock.restart();
     if (!moving)
         m_scrollTimer.start();
+}
+
+qint64 TimeWindow::movePauseLater(qint64 frames)
+{
+    frames = qMin(frames, m_store->totalFrames() - m_pausedTotal);  // 最多挪到最新
+    if (frames <= 0)
+        return 0;
+    // 窗口末尾往后挪 frames 帧，往回翻的也多 frames 帧：看的还是同一段，只是换了个起点
+    m_pausedTotal += frames;
+    m_scrollBack += frames;
+    m_scrollFrom += double(frames);
+    m_scrollTarget += double(frames);
+    return frames;
 }
 
 void TimeWindow::scrollBySmoothly(double frames)

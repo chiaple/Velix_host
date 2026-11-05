@@ -47,7 +47,7 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     // 拖滑块、点滑轨：先暂停(停在此刻的数据上)，画面平滑地跟过去
     connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
         pause();
-        m_window->scrollBackSmoothly(back);
+        m_window->scrollBackSmoothly(back - behindLatest());  // 滑条上从最新算，换成从暂停那一刻算
     });
     connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
         pause();
@@ -83,19 +83,27 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     refresh();
 }
 
-// 滑块：长度 ∝ 显示的帧数，位置 = 往回翻了多少帧(带小数，平滑滚动时跟着画面走)
+// 滑块按缓冲区里的实际位置画：整条滑轨是缓冲区里的全部数据，滑块是正在显示的那一段。
+// 暂停后数据还在进来，滑块会慢慢往左挪(看的那一段离最新越来越远)；继续时从那里滑回最右，不跳。
+// 「往回翻」在 TimeWindow 里是从暂停那一刻算的，滑条上是从最新算的，两边差 behindLatest() 帧
 void TimelineBar::refreshSlider()
 {
-    const double maxBack = double(m_window->maxScrollBack());
     const TimeWindow::Range range = m_window->currentRange();
+    const double buffered = double(m_store->bufferedFrames());
+    const double shown = double(qMax<qsizetype>(1, range.count));
     // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去
     if (m_releasedDrag && !m_window->isScrolling())
         m_releasedDrag = false;
-    // 继续后正在滑回最新：滑块跟着画面一起滑到最右，不一下跳过去
-    const double back = m_releasedDrag            ? m_window->scrollTarget()
-                        : !m_window->isPaused()   ? m_window->slideLag()
-                                                  : double(range.scrolledBack) + range.fraction;
-    m_bar->setState(maxBack, double(qMax<qsizetype>(1, range.count)), back);
+    const double back = m_releasedDrag ? m_window->scrollTarget() + behindLatest()
+                                       : buffered - double(range.first + range.count) + range.fraction;
+    m_bar->setState(qMax(0.0, buffered - shown), shown, back);
+}
+
+// 暂停那一刻离最新差多少帧(暂停后又进来的)：滑条上的位置减掉它，就是 TimeWindow 的「往回翻」
+double TimelineBar::behindLatest() const
+{
+    const TimeWindow::Range range = m_window->currentRange();
+    return double(m_store->bufferedFrames() - (range.first + range.count)) - double(range.scrolledBack);
 }
 
 void TimelineBar::refresh()

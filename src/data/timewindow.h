@@ -65,7 +65,8 @@ public:
 
     // 平滑滚动(时间轴滑条的拖动、点击、滚轮用)：定一个目标，画面跟纵轴平滑一样滑过去：
     // 一开始最快、然后减速，快慢跟纵轴收紧时一样(约 0.9 秒走完 95%)。带小数帧，不一帧一帧地跳；
-    // 停下以后就是正常显示，没有滞后。没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
+    // 停下以后就是正常显示，没有滞后。暂停后才进来的新数据也能翻过去(目标往回翻的帧数为负)。
+    // 没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
     void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
     bool isScrolling() const { return m_scrollTimer.isActive(); }
@@ -110,6 +111,8 @@ private:
     double scrollPosition() const;           // 现在往回翻了多少帧(带小数)
     bool applyScrollPosition(double back);   // 直接放到往回第 back 帧(带小数)，变了返回 true
     double animatedScroll() const;           // 平滑滚动中此刻该在哪(按时间算)
+    // 暂停后又进来了数据：把「暂停那一刻」往后挪 frames 帧(画面不动)，好往新数据那边翻。返回实际挪了多少
+    qint64 movePauseLater(qint64 frames);
     void onScrollTick();
     QTimer m_scrollTimer;
     QElapsedTimer m_scrollClock;             // 从这次出发(m_scrollFrom)过了多久

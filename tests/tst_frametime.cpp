@@ -176,6 +176,20 @@ void TestFrameTime::timeWindowSmoothScroll()
     QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 8000);
     QCOMPARE(window.currentRange().scrolledBack, window.maxScrollBack());
 
+    // 暂停后又进来数据：能往新数据那边翻(目标为负)，画面先不动，再滑过去
+    window.scrollBackSmoothly(0.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 8000);
+    QList<QList<float>> more;
+    for (int i = 0; i < 100; ++i)
+        more.append(QList<float>{float(2000 + i)});
+    store.appendFrames(more);
+    const qint64 lastShown = window.currentRange().firstFrameNumber + window.currentRange().count;
+    QCOMPARE(lastShown, qint64(2000));  // 暂停中：还停在暂停那一刻
+    window.scrollBackSmoothly(-60.0);
+    QCOMPARE(window.currentRange().firstFrameNumber + window.currentRange().count, lastShown);  // 画面没跳
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 8000);
+    QCOMPARE(window.currentRange().firstFrameNumber + window.currentRange().count, qint64(2060));
+
     // 别的滚动打断它
     window.scrollBackSmoothly(0.0);
     window.scrollBy(10);
