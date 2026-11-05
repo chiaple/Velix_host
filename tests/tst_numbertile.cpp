@@ -17,6 +17,7 @@ class TestNumberTile : public QObject
 private slots:
     void sharesValueAndSendsPreset();
     void indicatorTracksChannel();
+    void loadingDoesNotOverwriteVariable();
 };
 
 void TestNumberTile::sharesValueAndSendsPreset()
@@ -63,6 +64,35 @@ void TestNumberTile::indicatorTracksChannel()
     QTRY_COMPARE(state->text(), QStringLiteral("● 警告"));
     channels.appendFrames({{95.0f}});
     QTRY_COMPARE(state->text(), QStringLiteral("● 故障"));
+}
+
+// 读布局时改范围 / 小数位数，数值框会把值夹进范围并发 valueChanged：不能因此改掉变量、给设备发命令。
+// 控件改共享变量也不发 changed(那会让侧边栏「自动化」整个重建，拖滑条时每一下都重建)
+void TestNumberTile::loadingDoesNotOverwriteVariable()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{{"variables", QJsonObject{{"TARGET", QJsonObject{{"value", "50"}, {"static", true}}}}}};
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    CommandStore commands;
+    Command command;
+    command.name = QStringLiteral("设置目标值");
+    command.content = QStringLiteral("SET,${value}");
+    const QString id = commands.add(command);
+    NumberTile tile(QStringLiteral("目标"), &automation, &commands);
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "TARGET"}, {"commandId", id},
+        {"min", 60}, {"max", 100}, {"decimals", 3}}}});
+    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("50"));
+    QCOMPARE(sent.size(), 0);
+
+    QSignalSpy changed(&automation, &Automation::AutomationStore::changed);
+    QSignalSpy kept(&automation, &Automation::AutomationStore::keptValueChanged);
+    auto *box = tile.findChild<QDoubleSpinBox *>();
+    box->setValue(70);
+    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("70.000"));
+    QCOMPARE(kept.size(), 1);
+    QCOMPARE(changed.size(), 0);
 }
 
 QTEST_MAIN(TestNumberTile)

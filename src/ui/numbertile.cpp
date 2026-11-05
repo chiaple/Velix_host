@@ -60,6 +60,9 @@ bool NumberTile::eventFilter(QObject *watched, QEvent *event)
 
 void NumberTile::refresh()
 {
+    // 改范围 / 小数位数时数值框会把值夹进范围、四舍五入，并发 valueChanged：
+    // 那不是用户在改，不能拿去改变量、给设备发命令(读布局时就会这样)
+    const QSignalBlocker block(m_box);
     m_box->setRange(m_minimum, m_maximum);
     m_box->setDecimals(m_decimals);
     m_box->setSuffix(m_unit.isEmpty() ? QString() : QStringLiteral(" ") + m_unit);
@@ -72,10 +75,8 @@ void NumberTile::refresh()
     bool ok = false;
     const double value = m_store->variables().value(m_variable).toDouble(&ok);
     m_box->setToolTip(ok ? tr("修改共享变量「%1」").arg(m_variable) : tr("变量「%1」不是数值").arg(m_variable));
-    if (ok && std::isfinite(value)) {
-        const QSignalBlocker block(m_box);
+    if (ok && std::isfinite(value))
         m_box->setValue(value);
-    }
 }
 
 void NumberTile::openSettings()
