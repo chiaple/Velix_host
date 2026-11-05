@@ -55,6 +55,8 @@ using Automation::Rule;
 
 namespace {
 
+constexpr int kBriefSteps = 4;  // 流程卡片的步骤摘要最多写几步，再多写「… 共 N 步」
+
 // 列表里的小标题：「流程」「触发规则」
 QLabel *sectionTitle(const QString &text)
 {
@@ -433,7 +435,7 @@ void FlowPanel::rebuild()
 
 // 一行：
 //   握手测试                 [运行] ⚙ ✕
-//   PingTest · 3 步
+//   发送 PING → 等待 → 判断
 QWidget *FlowPanel::createFlowRow(int index)
 {
     const Flow &flow = m_store->flows().at(index);
@@ -446,9 +448,34 @@ QWidget *FlowPanel::createFlowRow(int index)
     name->setProperty("role", "commandName");
     name->setWordWrap(true);  // 名字长就折行，不把侧边栏撑宽
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *detail = new QLabel(tr("%1 · %2 步").arg(flow.id).arg(flow.steps.size()), row);
+    // 第二行：步骤摘要「发送 PING → 等待 → 判断 … 共 6 步」，一眼看出这个流程干什么；
+    // 每一步的详细内容放悬停提示里
+    QStringList brief;
+    QStringList full;
+    const int stepCount = int(flow.steps.size());
+    for (int i = 0; i < stepCount; ++i) {
+        const Automation::Step &step = flow.steps.at(size_t(i));
+        const QString title = Automation::stepTypeTitle(step.type);
+        const QString content = Automation::describeStep(step, m_commands, &m_store->flows(), m_files);
+        full.append(tr("%1. %2  %3").arg(i + 1).arg(title, content));
+        if (i >= kBriefSteps)
+            continue;
+        // 发送的内容短，写出来最有用(发的是哪条命令)；别的步骤只写类型
+        if (step.type == Automation::Step::Type::Send && !content.isEmpty())
+            brief.append(tr("%1 %2").arg(title, content.size() > 12 ? content.left(11) + QStringLiteral("…") : content));
+        else
+            brief.append(title);
+    }
+    QString summary = stepCount == 0 ? tr("还没有步骤") : brief.join(QStringLiteral(" → "));
+    if (stepCount > kBriefSteps)
+        summary += tr(" … 共 %1 步").arg(stepCount);
+    auto *detail = new QLabel(summary, row);
     detail->setProperty("role", "commandContent");
+    detail->setTextFormat(Qt::PlainText);
+    detail->setWordWrap(true);
     detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    full.prepend(tr("编号 %1(JSON 里用)").arg(flow.id));
+    detail->setToolTip(full.join(QLatin1Char('\n')));
 
     auto *run = new QPushButton(tr("运行"), row);
     run->setProperty("size", "small");
