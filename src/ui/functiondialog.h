@@ -48,7 +48,9 @@ private:
     QFormLayout *m_form = nullptr;
     QLineEdit *m_name = nullptr;
     QLineEdit *m_unit = nullptr;
+    QWidget *m_unitRow = nullptr;  // 单位输入框 + 「＋ 多路输出」
     QComboBox *m_runMode = nullptr;
+    QLabel *m_runModeText = nullptr;
     QLabel *m_runModeHint = nullptr;
     int m_manualRunMode = 0;  // 用户在代码模式下选的(下拉框的下标)，切回图形再切出来时还原
     bool m_runModeFromGraph = false;  // 上一次是不是按图形定的：图形代码被手改时沿用图形定的方式，不跳回默认

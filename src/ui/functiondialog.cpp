@@ -50,6 +50,9 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_runMode->setToolTip(tr("跟随输入：只在收到设备数据时算，设备停发，这个 function 和时间轴都停。\n"
                              "持续生成：没有设备数据时按 tick.sampleRate 自己出数。\n"
                              "工作台上只要有一个 function 持续生成，共用的时间轴就会一直往前走。"));
+    // 图形模式下运行方式由信号源定、改不了：不显示下拉框，直接写一行字
+    m_runModeText = new QLabel(this);
+    m_runModeText->setObjectName(QStringLiteral("functionRunModeText"));
     m_runModeHint = new QLabel(this);
     m_runModeHint->setProperty("role", "hint");
     m_runModeHint->setWordWrap(true);
@@ -164,18 +167,26 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         accept();
     });
 
+    // 「＋ 多路输出」放在单位右边：点了以后名称、单位都改到下面的输出表里填
+    m_unitRow = new QWidget(this);
+    auto *unitLayout = new QHBoxLayout(m_unitRow);
+    unitLayout->setContentsMargins(0, 0, 0, 0);
+    unitLayout->addWidget(m_unit, 1);
+    unitLayout->addWidget(m_multiButton);
+    auto *runModeRow = new QWidget(this);
+    auto *runModeLayout = new QHBoxLayout(runModeRow);
+    runModeLayout->setContentsMargins(0, 0, 0, 0);
+    runModeLayout->addWidget(m_runMode, 1);
+    runModeLayout->addWidget(m_runModeText, 1);
+
     m_form = new QFormLayout;
     m_form->addRow(tr("名称"), m_name);
-    m_form->addRow(tr("单位"), m_unit);
-    m_form->addRow(tr("运行方式"), m_runMode);
+    m_form->addRow(tr("单位"), m_unitRow);
+    m_form->addRow(tr("运行方式"), runModeRow);
     m_form->addRow(QString(), m_runModeHint);
-    auto *multiRow = new QHBoxLayout;
-    multiRow->addWidget(m_multiButton);
-    multiRow->addStretch();
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(m_form);
-    layout->addLayout(multiRow);
     layout->addWidget(m_outputsBox, 1);
     layout->addWidget(m_tabs, 3);
     layout->addWidget(m_syncHint);
@@ -226,6 +237,9 @@ void FunctionDialog::updateRunMode()
     }
     m_runModeFromGraph = fromGraph;
     m_runMode->setEnabled(!fromGraph);
+    m_runMode->setVisible(!fromGraph);
+    m_runModeText->setText(tr("%1（由信号源决定）").arg(m_runMode->currentText()));
+    m_runModeText->setVisible(fromGraph);
     const bool generate = m_runMode->currentData().toInt() == int(FunctionDefinition::RunMode::Generate);
     QString hint = generate ? tr("没有设备数据时按 tick.sampleRate 自己出数；只要有一个 function 持续生成，时间轴就会一直走。")
                             : tr("只在收到设备数据时算；设备停发，这个 function 和时间轴都停。");
@@ -257,7 +271,7 @@ void FunctionDialog::setMultiOutput(bool multi)
         m_outputs->setRowCount(0);
     }
 
-    m_form->setRowVisible(m_unit, !multi);
+    m_form->setRowVisible(m_unitRow, !multi);
     m_multiButton->setVisible(!multi);
     m_outputsBox->setVisible(multi);
 
