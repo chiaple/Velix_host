@@ -991,13 +991,9 @@ QPushButton#stopFlowButton:hover {
     background: @dangerSoft;
 }
 
-/* 规则的启用开关：平时有边框(看得出能点)，启用时蓝底 */
-QToolButton[role="ruleToggle"] {
-    border: 1px solid @border;
-}
-
-QToolButton[role="ruleToggle"]:checked {
-    border-color: @accent;
+/* 停用的规则：名字变灰(开关是 SwitchView，自己画) */
+QLabel[role="commandName"][off="true"] {
+    color: @mutedText;
 }
 
 /* 取值条件的「试一下」结果：满足绿色，不满足灰色，写错了 / 比较不了红色 */

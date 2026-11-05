@@ -43,6 +43,7 @@
 #include "data/filestore.h"
 #include "ui/flowdialog.h"
 #include "ui/ruledialog.h"
+#include "ui/switchview.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
 #include "ui/helptext.h"
@@ -506,14 +507,20 @@ QWidget *FlowPanel::createRuleRow(int index)
     detail->setToolTip(detailText);
     detail->setWordWrap(true);  // 条件、延时、要启动的流程都写在这一行，侧边栏窄，折行显示全
 
-    // 按下去(蓝底)是启用，弹起来是停用
-    auto *toggle = new QToolButton(row);
-    toggle->setProperty("role", "ruleToggle");  // 带边框，看得出是能点的开关
-    toggle->setCheckable(true);
-    toggle->setChecked(rule.enabled);
-    toggle->setText(rule.enabled ? tr("已启用") : tr("已停用"));
-    toggle->setToolTip(tr("停用的规则不会自动启动流程"));
-    connect(toggle, &QToolButton::toggled, this, [this, id](bool on) { m_store->setRuleEnabled(id, on); });
+    // 启用开关：拨到右边(蓝色)是启用。停用的规则名字变灰
+    auto *toggle = new SwitchView(row);
+    toggle->setObjectName(QStringLiteral("ruleSwitch"));
+    toggle->setFixedSize(34, 20);
+    toggle->setOn(rule.enabled);
+    toggle->setToolTip(rule.enabled ? tr("已启用：条件满足时自动启动流程。点一下停用")
+                                    : tr("已停用：不会自动启动流程。点一下启用"));
+    name->setProperty("off", !rule.enabled);
+    connect(toggle, &QAbstractButton::clicked, this, [this, id, toggle] {
+        toggle->setOn(!toggle->isOn());
+        // 改配置会重建整个列表：等圆钮滑完再改，不然动画看不到
+        const bool on = toggle->isOn();
+        QTimer::singleShot(150, this, [this, id, on] { m_store->setRuleEnabled(id, on); });
+    });
 
     auto *edit = new QToolButton(row);
     edit->setText(QStringLiteral("⚙"));
@@ -531,7 +538,7 @@ QWidget *FlowPanel::createRuleRow(int index)
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
     grid->setColumnStretch(0, 1);
-    grid->addWidget(toggle, 0, 1, Qt::AlignTop);
+    grid->addWidget(toggle, 0, 1, Qt::AlignTop | Qt::AlignHCenter);
     grid->addWidget(edit, 0, 2, Qt::AlignTop);
     grid->addWidget(remove, 0, 3, Qt::AlignTop);
     grid->addWidget(detail, 1, 0, 1, 4);

@@ -9,107 +9,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPainter>
 #include <QPushButton>
 #include <QTimer>
-#include <QVariantAnimation>
 
 #include <cmath>
 
 #include "data/channelstore.h"
 #include "ui/lineending.h"
+#include "ui/switchview.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
-
-// 拨动开关本身：一条圆角的槽，里面一个圆钮，开的时候圆钮在右边、槽变成强调色。
-// 继承 QAbstractButton(Qt 所有按钮的基类)：点击、键盘空格、clicked 信号它都管好了，我们只管画。
-// 没用它自带的"勾选"(checkable)：跟着通道走时点了不能马上翻过去，所以开 / 关自己记(m_on)
-class SwitchView : public QAbstractButton
-{
-public:
-    explicit SwitchView(QWidget *parent = nullptr)
-        : QAbstractButton(parent)
-        , m_animation(new QVariantAnimation(this))
-    {
-        setCursor(Qt::PointingHandCursor);
-        setFixedSize(48, 26);
-        // QVariantAnimation：在一段时间里把一个数从起点平滑地变到终点，每变一次发 valueChanged。
-        // 这里让圆钮的位置(0 = 左，1 = 右)在 120 ms 里滑过去，每一步重画一次
-        m_animation->setDuration(120);
-        m_animation->setEasingCurve(QEasingCurve::OutCubic);
-        connect(m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
-            m_position = value.toDouble();
-            update();
-        });
-        // 切换白天 / 夜间、改颜色后重画(颜色是画的时候现取的)
-        connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
-    }
-
-    bool isOn() const { return m_on; }
-
-    void setOn(bool on)
-    {
-        if (on == m_on)
-            return;
-        m_on = on;
-        m_animation->stop();
-        m_animation->setStartValue(m_position);
-        m_animation->setEndValue(on ? 1.0 : 0.0);
-        m_animation->start();
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-
-        // 槽：关的时候是按钮底色加一圈边框，开的时候整条变成强调色。滑到一半时两种颜色按位置混合
-        const QRectF track = QRectF(rect()).adjusted(1, 1, -1, -1);
-        const double radius = track.height() / 2;
-        const QColor offFill = Theme::color(QStringLiteral("buttonBg"));
-        const QColor onFill = Theme::color(QStringLiteral("accent"));
-        const QColor border = underMouse() ? Theme::color(QStringLiteral("buttonHoverBorder"))
-                                           : Theme::color(QStringLiteral("strongBorder"));
-        painter.setPen(QPen(mix(border, onFill, m_position), 1));
-        painter.setBrush(mix(offFill, onFill, m_position));
-        painter.drawRoundedRect(track, radius, radius);
-
-        // 圆钮：关的时候是次要文字的灰色，开的时候是强调色上的白色
-        const double knob = track.height() - 6;
-        const double left = track.left() + 3;
-        const double right = track.right() - 3 - knob;
-        const QRectF knobRect(left + (right - left) * m_position, track.top() + 3, knob, knob);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(mix(Theme::color(QStringLiteral("mutedText")), Theme::color(QStringLiteral("onAccent")), m_position));
-        painter.drawEllipse(knobRect);
-    }
-
-    // 鼠标移进移出时边框颜色要变
-    void enterEvent(QEnterEvent *event) override
-    {
-        QAbstractButton::enterEvent(event);
-        update();
-    }
-
-    void leaveEvent(QEvent *event) override
-    {
-        QAbstractButton::leaveEvent(event);
-        update();
-    }
-
-private:
-    // 两个颜色按 t(0 ~ 1)混合：t = 0 是 a，t = 1 是 b
-    static QColor mix(const QColor &a, const QColor &b, double t)
-    {
-        return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t,
-                                a.blueF() + (b.blueF() - a.blueF()) * t, a.alphaF() + (b.alphaF() - a.alphaF()) * t);
-    }
-
-    QVariantAnimation *m_animation;
-    bool m_on = false;
-    double m_position = 0.0;  // 圆钮现在的位置：0 = 最左(关)，1 = 最右(开)
-};
 
 SwitchTile::SwitchTile(const QString &title, ChannelStore *store, QWidget *parent)
     : Tile(title, parent)
