@@ -42,13 +42,14 @@ public:
     void zoomTo(qsizetype frames, double anchorRatio);
 
     // 暂停：画面停在暂停那一刻，数据照样接收；继续时回到最新。
-    // 继续时不一下跳过去：离最新 3 屏以内，0.3 秒里先快后慢滑过去(新数据照常进来，终点一直是最新)；
+    // 继续时不一下跳过去：离最新 3 屏以内，跟纵轴平滑一样一开始最快、然后减速滑过去
+    // (时间常数 AxisSmoother::kShrinkMs，约 0.9 秒走完 95%；新数据照常进来，终点一直是最新)；
     // 离得更远时先放到离最新 2 屏的地方再滑过去，同时曲线淡入(transitionOpacity)，盖住开头那一下挪位
     bool isPaused() const { return m_paused; }
     void setPaused(bool paused);
     bool isTransitioning() const { return m_sliding || m_fading; }
     double transitionOpacity() const;  // 曲线现在的不透明度(淡入时 < 1)
-    static constexpr int kSlideMs = 300;
+    double slideLag() const;  // 继续后滑回最新的途中：还差最新多少帧(时间轴滑条跟着画面一起滑)
     static constexpr int kFadeMs = 250;
     static constexpr int kMaxSlideScreens = 3;
     static constexpr int kFarStartScreens = 2;
@@ -115,7 +116,6 @@ private:
     double m_scrollFrom = 0.0;
     double m_scrollTarget = 0.0;
 
-    double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)
     void onTransitionTick();
     void onZoomTick();
     QTimer m_zoomTimer;

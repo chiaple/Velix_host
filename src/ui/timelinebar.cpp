@@ -91,7 +91,10 @@ void TimelineBar::refreshSlider()
     // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去
     if (m_releasedDrag && !m_window->isScrolling())
         m_releasedDrag = false;
-    const double back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack) + range.fraction;
+    // 继续后正在滑回最新：滑块跟着画面一起滑到最右，不一下跳过去
+    const double back = m_releasedDrag            ? m_window->scrollTarget()
+                        : !m_window->isPaused()   ? m_window->slideLag()
+                                                  : double(range.scrolledBack) + range.fraction;
     m_bar->setState(maxBack, double(qMax<qsizetype>(1, range.count)), back);
 }
 

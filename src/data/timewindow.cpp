@@ -9,6 +9,7 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     , m_store(store)
 {
     m_transitionTimer.setInterval(16);  // 约 60 次 / 秒，跟屏幕刷新差不多
+    m_transitionTimer.setTimerType(Qt::PreciseTimer);  // 默认的粗定时器误差 5%，节奏不匀会显得一顿一顿
     connect(&m_transitionTimer, &QTimer::timeout, this, &TimeWindow::onTransitionTick);
     m_zoomTimer.setInterval(16);
     connect(&m_zoomTimer, &QTimer::timeout, this, &TimeWindow::onZoomTick);
@@ -21,9 +22,8 @@ double TimeWindow::slideLag() const
 {
     if (!m_sliding)
         return 0.0;
-    const double t = qBound(0.0, double(m_transitionClock.elapsed()) / kSlideMs, 1.0);
-    const double eased = 1.0 - std::pow(1.0 - t, 3.0);  // 先快后慢
-    return m_slideFrom * (1.0 - eased);
+    // 跟纵轴平滑、时间轴平滑滚动同一种曲线：一开始最快、然后减速(按时间现算，画的那一刻在哪就画哪)
+    return m_slideFrom * std::exp(-double(m_transitionClock.elapsed()) / AxisSmoother::kShrinkMs);
 }
 
 double TimeWindow::transitionOpacity() const
@@ -88,7 +88,8 @@ void TimeWindow::onTransitionTick()
 {
     const qint64 elapsed = m_transitionClock.elapsed();
     // 滑和淡入可能一起进行(离得远时)：都走完才算结束
-    if (m_sliding && elapsed >= kSlideMs)
+    // 滑到离最新不到万分之一屏(一千像素宽的图上不到 0.1 像素)就算到了
+    if (m_sliding && slideLag() < qMax(0.01, double(m_size) * 1e-4))
         m_sliding = false;
     if (m_fading && elapsed >= kFadeMs)
         m_fading = false;
