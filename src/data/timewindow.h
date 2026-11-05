@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QTimer>
 
+#include "analysis/axissmoother.h"
+
 class ChannelStore;
 
 // 所有波形图共用的时间窗口：显示最近多少帧、是否暂停、暂停时往回翻了多少。
@@ -62,7 +64,7 @@ public:
 
     // 平滑滚动(时间轴滑条的拖动、点击、滚轮用)：定一个目标，画面像挂在弹簧上一样跟过去：
     // 轻轻起步、加速、再缓缓停下，速度也是连续变化的，连着滚几格速度平滑地叠上去，不会一冲一冲。
-    // 约 0.3 秒到位，带小数帧，不一帧一帧地跳；停下以后就是正常显示，没有滞后。
+    // 跟纵轴平滑收紧一样快(约 0.9 秒走完 95%)，带小数帧，不一帧一帧地跳；停下以后就是正常显示，没有滞后。
     // 没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
     void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
@@ -109,8 +111,9 @@ private:
     double animatedScroll() const;           // 平滑滚动中此刻该在哪(按时间算)
     double animatedVelocity() const;         // 此刻的速度(帧 / 毫秒)，换目标时接着用，速度不断
     void onScrollTick();
-    // 弹簧的快慢(ω，每毫秒)：临界阻尼弹簧大约 4.7 / ω 走完 95%，这里是 0.3 秒
-    static constexpr double kScrollOmega = 4.7 / 300.0;
+    // 弹簧的快慢(ω，每毫秒)：跟纵轴平滑收紧时一样快(AxisSmoother::kShrinkMs，用户要两边一致)。
+    // 一阶低通 3 倍时间常数走完 95%；临界阻尼弹簧 4.7 / ω 走完 95%，两边对齐到同一个时长(约 0.9 秒)
+    static constexpr double kScrollOmega = 4.7 / (3.0 * AxisSmoother::kShrinkMs);
     QTimer m_scrollTimer;
     QElapsedTimer m_scrollClock;             // 从这次出发(m_scrollFrom)过了多久
     double m_scrollFrom = 0.0;
