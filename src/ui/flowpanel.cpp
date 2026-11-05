@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -64,6 +65,24 @@ QLabel *sectionTitle(const QString &text)
     auto *label = new QLabel(text);
     label->setProperty("role", "sectionTitle");
     return label;
+}
+
+// 小标题 + 右边的「＋」：「流程 ＋」「触发规则 ＋」「变量 ＋」，在哪一类下面加东西一目了然
+QWidget *sectionHeader(const QString &text, const QString &addTip, const std::function<void()> &add)
+{
+    auto *header = new QWidget;
+    auto *layout = new QHBoxLayout(header);
+    layout->setContentsMargins(0, 4, 0, 0);
+    layout->addWidget(sectionTitle(text));
+    layout->addStretch();
+    auto *button = new QToolButton(header);
+    button->setObjectName(QStringLiteral("sectionAdd"));
+    button->setText(QStringLiteral("＋"));
+    button->setToolTip(addTip);
+    button->setAutoRaise(true);
+    QObject::connect(button, &QToolButton::clicked, header, add);
+    layout->addWidget(button);
+    return header;
 }
 
 // 把 JSON 解析出错的位置(第几个字符)换成"第几行第几列"，手改配置时好找
@@ -181,6 +200,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     , m_scroll(new QScrollArea(this))
     , m_empty(new QWidget(this))
     , m_createRow(new QWidget(this))
+    , m_settings(new QWidget(this))
     , m_manualSend(new QComboBox(this))
     , m_onConnectFlow(new QComboBox(this))
     , m_onConnectDelay(new QSpinBox(this))
@@ -203,6 +223,10 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
     connect(manageMenu->addAction(tr("导出这个方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
     manageMenu->addSeparator();
+    // 流程、规则、变量都写在一份 JSON 里：整份改(或者贴 AI 写好的)从这里进
+    QAction *editJsonAction = manageMenu->addAction(tr("编辑 JSON…"));
+    editJsonAction->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见「格式说明」"));
+    connect(editJsonAction, &QAction::triggered, this, &FlowPanel::editJson);
     connect(manageMenu->addAction(tr("格式说明(可复制给 AI)…")), &QAction::triggered, this, [this] { showReference(this); });
     manageButton->setMenu(manageMenu);
 
@@ -212,7 +236,9 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     profileRow->addWidget(manageButton);
 
     // ---- 状态卡片 ----
+    // 只在运行中、或者有上次结果时显示；空闲时只留结果那一行
     auto *status = new QFrame(this);
+    m_status = status;
     status->setProperty("role", "flowStatus");
 
     m_stateLabel->setProperty("role", "flowState");
@@ -239,8 +265,12 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     auto *list = new QWidget;
     m_rows->setContentsMargins(0, 0, 0, 0);
     m_rows->setSpacing(8);
-    m_rows->addStretch();
-    list->setLayout(m_rows);
+    auto *listLayout = new QVBoxLayout(list);
+    listLayout->setContentsMargins(0, 0, 0, 0);
+    listLayout->setSpacing(8);
+    listLayout->addLayout(m_rows);       // 变量、流程、规则(配置一变整个重做)
+    listLayout->addWidget(m_settings);   // 运行设置(一直在，不重做)
+    listLayout->addStretch();
     m_scroll->setWidget(list);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
@@ -258,26 +288,24 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     connect(exampleButton, &QPushButton::clicked, this, &FlowPanel::loadExample);
     auto *emptyLayout = new QVBoxLayout(m_empty);
     emptyLayout->setContentsMargins(0, 0, 0, 0);
+    // 配置读不进来时：直接给个「编辑 JSON」改它(平时在「管理」菜单里)
+    auto *emptyJson = new QPushButton(tr("编辑 JSON"), m_empty);
+    emptyJson->setObjectName(QStringLiteral("emptyJsonButton"));
+    connect(emptyJson, &QPushButton::clicked, this, &FlowPanel::editJson);
+    auto *emptyButtons = new QHBoxLayout;
+    emptyButtons->addWidget(m_createRow, 1);
+    emptyButtons->addWidget(exampleButton, 1);
+    emptyButtons->addWidget(emptyJson, 1);
     emptyLayout->addWidget(emptyHint, 1);
-    emptyLayout->addWidget(exampleButton);
+    emptyLayout->addLayout(emptyButtons);
 
-    // ---- 新建 ----
+    // ---- 空的时候的「＋ 新建流程」(有内容以后，新建按钮在各小标题右边) ----
     auto *newFlow = new QPushButton(tr("＋ 新建流程"), m_createRow);
     newFlow->setToolTip(tr("一步步添加：发送、等待、判断、调用子流程……"));
     connect(newFlow, &QPushButton::clicked, this, [this] { editFlow(QString()); });
     auto *createLayout = new QHBoxLayout(m_createRow);
     createLayout->setContentsMargins(0, 0, 0, 0);
     createLayout->addWidget(newFlow);
-    auto *newRule = new QPushButton(tr("＋ 新建规则"), m_createRow);
-    newRule->setToolTip(tr("设备发来的某一行满足条件时，自动启动一个流程"));
-    connect(newRule, &QPushButton::clicked, this, [this] { editRule(QString()); });
-    createLayout->addWidget(newRule);
-    auto *newVar = new QPushButton(tr("＋ 变量"), m_createRow);
-    newVar->setToolTip(tr("几个地方要用同一个值(比如目标 CRC)时，定义成变量；编辑步骤、规则时点「变量」插入。\n"
-                          "改一下变量，用到它的地方全跟着变。也可以绑定文件区的文件，「传输文件」里直接选它"));
-    connect(newVar, &QPushButton::clicked, this, &FlowPanel::newVariable);
-    createLayout->addWidget(newVar);
-    createLayout->addStretch();
 
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
     m_manualSend->addItem(tr("先提示"), int(AutomationStore::ManualSend::Ask));
@@ -303,31 +331,34 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     };
     connect(m_onConnectFlow, &QComboBox::currentIndexChanged, this, applyOnConnect);
     connect(m_onConnectDelay, &QSpinBox::valueChanged, this, applyOnConnect);
-    auto *onConnectRow = new QHBoxLayout;
-    onConnectRow->addWidget(new QLabel(tr("连接后自动运行"), this));
-    onConnectRow->addWidget(m_onConnectFlow, 1);
-    onConnectRow->addWidget(m_onConnectDelay);
+    // 选了「不自动运行」就用不到延时：藏起来
+    m_onConnectDelay->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto *onConnect = new QHBoxLayout;
+    onConnect->setSpacing(6);
+    onConnect->addWidget(m_onConnectFlow, 1);
+    onConnect->addWidget(m_onConnectDelay);
 
-    auto *editButton = new QPushButton(tr("编辑 JSON"), this);
-    editButton->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见 docs/automation-design.md"));
-    connect(editButton, &QPushButton::clicked, this, &FlowPanel::editJson);
-
-    auto *bottom = new QHBoxLayout;
-    bottom->addWidget(new QLabel(tr("运行时手动发送"), this));
-    bottom->addWidget(m_manualSend);
-    bottom->addStretch();
-    bottom->addWidget(editButton);
+    // ---- 列表最后：运行设置(一张卡片，跟流程、规则一起滚) ----
+    auto *settingsCard = new QFrame(m_settings);
+    settingsCard->setProperty("role", "commandRow");
+    auto *settingsForm = new QFormLayout(settingsCard);
+    settingsForm->setContentsMargins(10, 8, 10, 8);
+    settingsForm->setRowWrapPolicy(QFormLayout::WrapLongRows);  // 侧边栏窄：放不下就把下拉框换到标签下面
+    settingsForm->addRow(tr("连接后自动运行"), onConnect);
+    settingsForm->addRow(tr("运行时手动发送"), m_manualSend);
+    auto *settingsLayout = new QVBoxLayout(m_settings);
+    settingsLayout->setContentsMargins(0, 0, 0, 0);
+    settingsLayout->setSpacing(8);
+    settingsLayout->addWidget(sectionTitle(tr("运行设置")));
+    settingsLayout->addWidget(settingsCard);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addLayout(profileRow);
     layout->addWidget(status);
-    layout->addWidget(m_createRow);
     layout->addWidget(m_empty, 1);
     layout->addWidget(m_scroll, 1);
-    layout->addLayout(onConnectRow);
-    layout->addLayout(bottom);
 
     m_runGlow = new GlowFader(this);
     connect(m_runGlow, &GlowFader::changed, this, &FlowPanel::paintRunningCard);
@@ -363,6 +394,10 @@ void FlowPanel::setRunState(bool running, const QString &path)
     m_stopButton->setVisible(running);
     for (QPushButton *button : std::as_const(m_runButtons))
         button->setEnabled(!running);
+    // 空闲时只留上次的结果：状态和「在下面点运行」都不显示；还没跑过就整张卡片不显示
+    m_stateLabel->setVisible(running);
+    m_pathLabel->setVisible(running);
+    m_status->setVisible(running || m_hasResult);
 }
 
 void FlowPanel::setLastResult(const QString &text, bool success)
@@ -371,6 +406,8 @@ void FlowPanel::setLastResult(const QString &text, bool success)
     m_resultLabel->setProperty("success", success);
     Theme::repolish(m_resultLabel);
     m_resultLabel->show();
+    m_hasResult = true;
+    m_status->setVisible(true);
 }
 
 void FlowPanel::updateRunningCard()
@@ -414,7 +451,7 @@ void FlowPanel::paintRunningCard()
 // 跟指令列表一样，配置一变就整个重做，规则、流程一般就几条
 void FlowPanel::rebuild()
 {
-    while (m_rows->count() > 1) {  // 最后一个是弹簧
+    while (m_rows->count() > 0) {
         QLayoutItem *item = m_rows->takeAt(0);
         if (QWidget *widget = item->widget()) {
             widget->hide();
@@ -425,35 +462,38 @@ void FlowPanel::rebuild()
     m_runButtons.clear();
     m_flowCards.clear();
 
-    int position = 0;
     const Automation::Variables &variables = m_store->variables();
-    if (!variables.isEmpty()) {
-        m_rows->insertWidget(position++, sectionTitle(tr("变量")));
-        for (auto it = variables.cbegin(); it != variables.cend(); ++it)
-            m_rows->insertWidget(position++, createVariableRow(it.key(), it.value()));  // 按什么找在里面问 m_store
-    }
-    if (!m_store->flows().isEmpty()) {
-        m_rows->insertWidget(position++, sectionTitle(tr("流程")));
+    const bool empty = variables.isEmpty() && m_store->flows().isEmpty() && m_store->rules().isEmpty();
+    // 有内容时三个小标题都在(哪怕这一类还没有)，新建按钮「＋」在各自小标题右边
+    if (!empty && !m_store->hasUnparsed()) {
+        m_rows->addWidget(sectionHeader(tr("流程"), tr("新建流程：一步步添加发送、等待、判断、调用子流程……"),
+                                        [this] { editFlow(QString()); }));
         for (int i = 0; i < m_store->flows().size(); ++i)
-            m_rows->insertWidget(position++, createFlowRow(i));
-    }
-    if (!m_store->rules().isEmpty()) {
-        m_rows->insertWidget(position++, sectionTitle(tr("触发规则")));
+            m_rows->addWidget(createFlowRow(i));
+        m_rows->addWidget(sectionHeader(tr("触发规则"), tr("新建规则：设备发来的某一行满足条件时，自动启动一个流程"),
+                                        [this] { editRule(QString()); }));
         for (int i = 0; i < m_store->rules().size(); ++i)
-            m_rows->insertWidget(position++, createRuleRow(i));
+            m_rows->addWidget(createRuleRow(i));
+        m_rows->addWidget(sectionHeader(tr("变量"),
+                                        tr("新建变量：几个地方要用同一个值(比如目标 CRC)时，定义成变量；"
+                                           "编辑步骤、规则时点「变量」插入。\n"
+                                           "改一下变量，用到它的地方全跟着变。也可以绑定文件区的文件，「传输文件」里直接选它"),
+                                        [this] { newVariable(); }));
+        for (auto it = variables.cbegin(); it != variables.cend(); ++it)
+            m_rows->addWidget(createVariableRow(it.key(), it.value()));  // 按什么找在里面问 m_store
     }
 
-    const bool empty = position == 0;
     m_scroll->setVisible(!empty);
     m_empty->setVisible(empty);
     // 配置文件读不进来时也是空的，但这时不能让人点「加入示例」把原来那份盖掉
     auto *hint = m_empty->findChild<QLabel *>(QStringLiteral("emptyHint"));
     hint->setText(m_store->hasUnparsed()
-                      ? tr("保存的流程配置读不进来\n\n原因写在命令行里。点「编辑 JSON」改好以后才能用，"
+                      ? tr("保存的流程配置读不进来\n\n原因写在命令行里。点下面的「编辑 JSON」改好以后才能用，"
                            "改好之前那份配置原样保留")
                       : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
                            "规则在设备的回复满足条件时自动启动流程。\n\n"
                            "点「＋ 新建流程」一步步添加，或者先加入示例看看"));
+    m_empty->findChild<QPushButton *>(QStringLiteral("emptyJsonButton"))->setVisible(m_store->hasUnparsed());
     hint->setVisible(m_store->hasUnparsed() || HelpText::shown());  // 读不进来是报错，一直显示
     m_empty->findChild<QPushButton *>(QStringLiteral("exampleButton"))->setVisible(!m_store->hasUnparsed());
     m_createRow->setVisible(!m_store->hasUnparsed());
@@ -472,7 +512,7 @@ void FlowPanel::rebuild()
             m_onConnectFlow->addItem(flow.name, flow.id);
         m_onConnectFlow->setCurrentIndex(qMax(0, m_onConnectFlow->findData(m_store->onConnectFlow())));
         m_onConnectDelay->setValue(m_store->onConnectDelayMs());
-        m_onConnectDelay->setEnabled(!m_store->onConnectFlow().isEmpty());
+        m_onConnectDelay->setVisible(!m_store->onConnectFlow().isEmpty());  // 不自动运行就用不到延时
         m_onConnectFlow->setEnabled(!m_store->hasUnparsed());
     }
     setRunState(m_running, m_pathLabel->text());  // 里面会按新建的卡片重新挂上运行中的发光
@@ -507,8 +547,10 @@ QWidget *FlowPanel::createFlowRow(int index)
         if (i >= kBriefSteps)
             continue;
         // 发送的内容短，写出来最有用(发的是哪条命令)；别的步骤只写类型
-        if (step.type == Automation::Step::Type::Send && !content.isEmpty())
-            brief.append(tr("%1 %2").arg(title, content.size() > 12 ? content.left(11) + QStringLiteral("…") : content));
+        if (step.type == Automation::Step::Type::Send && !content.isEmpty()) {
+            const QString what = content.section(QStringLiteral("  "), 0, 0);  // 去掉后面标的行尾 \r\n
+            brief.append(tr("%1 %2").arg(title, what.size() > 12 ? what.left(11) + QStringLiteral("…") : what));
+        }
         else
             brief.append(title);
     }

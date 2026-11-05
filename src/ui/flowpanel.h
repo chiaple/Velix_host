@@ -111,7 +111,10 @@ private:
     QVBoxLayout *m_rows;     // 流程、规则的行，最后是个弹簧
     QScrollArea *m_scroll;
     QWidget *m_empty;        // 还没有配置时的说明和「加入示例」
-    QWidget *m_createRow;    // 「＋ 新建流程」「＋ 新建规则」那一行；配置读不进来时藏起来
+    QWidget *m_createRow;    // 空的时候的「＋ 新建流程」；配置读不进来时藏起来
+    QWidget *m_settings;     // 列表最后的「运行设置」：连接后自动运行、运行时手动发送
+    QFrame *m_status = nullptr;  // 状态卡片：运行中或者有上次结果时才显示
+    bool m_hasResult = false;
     QComboBox *m_manualSend;
     QComboBox *m_onConnectFlow;   // 连接后自动运行哪个流程(第一项是不自动运行)
     QSpinBox *m_onConnectDelay;   // 连上后等多久
