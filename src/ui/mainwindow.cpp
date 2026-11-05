@@ -706,6 +706,10 @@ void MainWindow::configureChannelSend(int channelIndex)
         ChannelSender *sender = currentSender();
         if (!sender) return;
         const ChannelSender::Config config = sender->config();
+        // 上一个配置留下的「原通道已不存在」去掉，不然来回切换会越积越多
+        for (int i = channel->count() - 1; i >= 0; --i)
+            if (channel->itemData(i, Qt::UserRole + 1).isValid())
+                channel->removeItem(i);
         int index = channel->findText(config.channelName);
         if (index < 0 && !config.channelName.isEmpty()) {
             channel->addItem(tr("原通道已不存在：%1").arg(config.channelName), -1);
