@@ -847,7 +847,12 @@ void MainWindow::configureChannelSend(int channelIndex)
         const QString id = profiles->currentData().toString();
         if (id == QLatin1String("default")) return;
         ChannelSender *sender = currentSender();
-        if (sender) { sender->stop(); m_flowSenders.remove(sender); sender->deleteLater(); }
+        if (sender) {
+            sender->stop();
+            sender->removeEchoChannel();  // 它的「… · 配置名 · 已发送」也没用了
+            m_flowSenders.remove(sender);
+            sender->deleteLater();
+        }
         m_channelSenders.remove(id);
         for (int i = 0; i < m_channelSendProfiles.size(); ++i) {
             if (m_channelSendProfiles.at(i).toObject().value("id").toString() == id) {

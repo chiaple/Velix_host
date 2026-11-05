@@ -86,6 +86,14 @@ void ChannelSender::setEchoLabel(const QString &label)
     }
 }
 
+void ChannelSender::removeEchoChannel()
+{
+    const int index = echoIndex(false);
+    if (index >= 0)
+        m_store->removeVirtualChannel(index);  // 控件里绑的编号跟着挪
+    m_echoFilledUpTo = -1;
+}
+
 bool ChannelSender::isEchoChannelName(const QString &name)
 {
     return name.endsWith(tr(" · 已发送"));

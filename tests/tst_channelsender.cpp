@@ -209,6 +209,17 @@ void TestChannelSender::independentNamedSenders()
     functions.processFramesAt(next, 2.0);
     QCOMPARE(source.writes.last(), QByteArray("B=3\n"));
     QCOMPARE(source.writes.size(), 3);
+
+    // 删掉配置 A：只删它自己的「已发送」通道
+    auto hasChannel = [&store](const QString &name) {
+        for (int i = 0; i < store.count(); ++i)
+            if (store.channel(i).name == name) return true;
+        return false;
+    };
+    QVERIFY(hasChannel(first.echoChannelName()));
+    first.removeEchoChannel();
+    QVERIFY(!hasChannel(first.echoChannelName()));
+    QVERIFY(hasChannel(second.echoChannelName()));
 }
 
 // 手动间隔：启动前缓冲区里的旧值不发(设备早就停了的话，那是个过时的值)，只发启动以后来的点
