@@ -218,6 +218,7 @@ private:
     QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态
     QGraphicsDropShadowEffect *m_brandGlow = nullptr;  // VELIX 外面那层光晕(0 偏移的阴影，看起来像发光)
     GlowFader *m_brandFader = nullptr;                 // 光晕的颜色、亮灭、呼吸都渐变，不突变
+    GlowFader *m_brandTextFader = nullptr;             // VELIX 字的颜色也渐变
     bool m_brandHovered = false;                       // 鼠标是不是在 VELIX 上(决定光晕颜色)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;

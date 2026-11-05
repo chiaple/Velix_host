@@ -1097,6 +1097,12 @@ void MainWindow::setupToolBar()
         m_brandGlow->setColor(color);
         m_brandGlow->setEnabled(m_brandFader->isOn());
     });
+    // 字的颜色也渐变(样式表的 :hover 是一下切过去的)：只用它的颜色，不管亮灭
+    m_brandTextFader = new GlowFader(this);
+    connect(m_brandTextFader, &GlowFader::changed, this, [this] {
+        m_brand->setStyleSheet(QStringLiteral("QToolButton#brand { color: %1; }")
+                                   .arg(m_brandTextFader->color().name()));
+    });
 
     // 连接方式：选哪种，后面就显示哪种的参数。QStackedWidget 像一叠卡片，一次只露出一张
     m_connectionBox = new QComboBox(bar);
@@ -2169,6 +2175,10 @@ void MainWindow::updateBrandGlow()
     // 颜色、亮灭、呼吸的开关都是渐变的(GlowFader)；没连、鼠标不在上面就慢慢熄灭
     const bool pulse = !m_brandHovered && (connected || connecting);
     m_brandFader->setTarget(color, pulse);
+
+    // 字的颜色：跟光晕同一个状态，没连、鼠标不在上面是普通文字色
+    const QString textKey = key.isEmpty() ? QStringLiteral("text") : key;
+    m_brandTextFader->setTarget(Theme::color(textKey), false);
 }
 
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量

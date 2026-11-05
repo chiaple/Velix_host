@@ -101,8 +101,9 @@ QToolBar QLabel {
     color: @mutedText;
 }
 
-/* 左上角的 VELIX：就是连接按钮。没连时白色，hover 变强调蓝；正在连橙色、连上绿色。
-   连上以后鼠标移上去变红：提醒点一下会断开(见 mainwindow.cpp 的 updateConnectionState) */
+/* 左上角的 VELIX：就是连接按钮。没连时白色，hover 变强调蓝；正在连橙色、连上绿色，连上以后鼠标移上去变红。
+   这几种颜色之间要慢慢变，样式表做不了渐变：字的颜色由 mainwindow.cpp 的 updateBrandGlow 按 @text / @accent /
+   @warning / @success / @danger 取色、渐变着设上去，这里只管字体 */
 QToolButton#brand {
     color: @text;
     font-size: 16px;
@@ -111,29 +112,6 @@ QToolButton#brand {
     padding: 2px 10px 2px 2px;
     background: transparent;
     border: none;
-}
-
-QToolButton#brand:hover {
-    color: @accent;
-}
-
-QToolButton#brand:pressed {
-    color: @accentPressed;
-}
-
-QToolButton#brand[connecting="true"] {
-    color: @warning;
-}
-
-QToolButton#brand[connected="true"] {
-    color: @success;
-}
-
-QToolButton#brand[connecting="true"]:hover,
-QToolButton#brand[connecting="true"]:pressed,
-QToolButton#brand[connected="true"]:hover,
-QToolButton#brand[connected="true"]:pressed {
-    color: @danger;
 }
 
 /* ---------- 状态栏 ---------- */
