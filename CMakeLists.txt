@@ -292,6 +292,8 @@ qt_add_executable(appVelixHost
     src/ui/timelinebar.cpp
     src/ui/timelineslider.h
     src/ui/timelineslider.cpp
+    src/ui/smoothing.h
+    src/ui/smoothing.cpp
     src/ui/overlayscrollbar.h
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h
@@ -538,6 +540,7 @@ target_link_libraries(tst_modelmesh PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modelmesh COMMAND tst_modelmesh)
 
 qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
+    src/ui/smoothing.cpp src/ui/smoothing.h
     src/ui/glowfader.cpp src/ui/glowfader.h
     src/ui/standardbuttontext.cpp src/ui/standardbuttontext.h
     src/ui/channelpanel.cpp src/ui/channelpanel.h

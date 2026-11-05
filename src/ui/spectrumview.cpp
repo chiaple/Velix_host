@@ -1,3 +1,4 @@
+#include "ui/smoothing.h"
 #include "ui/spectrumview.h"
 
 #include <QFontDatabase>
@@ -46,6 +47,10 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
     , m_window(window)
     , m_meter(meter)
 {
+    // 纵轴平滑跟着「设置」里的总开关
+    setYSmoothing(Smoothing::axis());
+    connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
+
     setMinimumSize(200, 80);
     setMouseTracking(true);  // 不按鼠标键移动也收到 mouseMoveEvent，悬停读数要用
     setToolTip(tr("频谱：上面波形图正在显示的那一段数据\n"

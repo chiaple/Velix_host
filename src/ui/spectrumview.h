@@ -45,7 +45,7 @@ public:
     // 纵轴用 dB(20·log₁₀ 幅值)：小的谐波也看得见
     bool isDecibel() const { return m_decibel; }
     void setDecibel(bool decibel);
-    // 自动纵轴的范围变了时滑过去还是一下跳过去(右键「纵轴平滑」)
+    // 自动纵轴的范围变了时滑过去还是一下跳过去(「设置」里的「纵轴平滑」总开关)
     bool ySmoothing() const { return m_ySmoother.isEnabled(); }
     void setYSmoothing(bool on)
     {

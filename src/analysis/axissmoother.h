@@ -19,7 +19,7 @@ public:
     bool isValid() const { return m_valid; }
     void reset() { m_valid = false; }
 
-    // 关掉平滑(波形控件右键「纵轴平滑」)：每一步都直接到目标，跟以前一样一下跳过去
+    // 关掉平滑(「设置」→「常规」里的「纵轴平滑」)：每一步都直接到目标，跟以前一样一下跳过去
     void setEnabled(bool enabled) { m_enabled = enabled; }
     bool isEnabled() const { return m_enabled; }
 

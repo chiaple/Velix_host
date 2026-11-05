@@ -5,7 +5,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QSettings>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -15,6 +14,7 @@
 #include "data/frametime.h"
 #include "analysis/axissmoother.h"
 #include "data/timewindow.h"
+#include "ui/smoothing.h"
 #include "ui/timelineslider.h"
 
 namespace {
@@ -52,15 +52,14 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
         pause();
         // 暂停时滑条是按暂停那一刻画的，跟 TimeWindow 的「往回翻」同一个算法
-        const double follow = dragFollowMs();
-        if (follow > 0.0)
-            m_window->scrollBackSmoothly(back, follow);
+        if (Smoothing::timeline())
+            m_window->scrollBackSmoothly(back, TimeWindow::kDragFollowMs);
         else
-            m_window->setScrollPosition(back);  // 0：直接跟着鼠标
+            m_window->setScrollPosition(back);  // 设置里关了时间轴平滑：直接跟着鼠标
     });
     connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
         pause();
-        m_window->scrollBySmoothly(frames);
+        scrollBy(frames);
     });
     // 滑条上的滚轮：一格挪一小段，画面平滑跟过去
     m_bar->installEventFilter(this);
@@ -160,19 +159,13 @@ void TimelineBar::refresh()
                                : tr("只暂停图表显示，数据仍继续接收和录制"));
 }
 
-namespace {
-const char kDragFollowKey[] = "timeline/dragFollowMs";
-}
-
-double TimelineBar::dragFollowMs()
+// 点滑轨翻页、滚轮：开着时间轴平滑就平滑地滑过去，关了直接到位
+void TimelineBar::scrollBy(double frames)
 {
-    // 每次拖动都读：QSettings 在内存里有缓存，不慢；设置里改了马上生效
-    return qBound(0.0, QSettings().value(QLatin1String(kDragFollowKey), TimeWindow::kDragFollowMs).toDouble(), 1000.0);
-}
-
-void TimelineBar::setDragFollowMs(double ms)
-{
-    QSettings().setValue(QLatin1String(kDragFollowKey), qBound(0.0, ms, 1000.0));
+    if (Smoothing::timeline())
+        m_window->scrollBySmoothly(frames);
+    else
+        m_window->scrollByFrames(frames);
 }
 
 void TimelineBar::addWidget(QWidget *widget)
@@ -213,6 +206,6 @@ bool TimelineBar::eventFilter(QObject *watched, QEvent *event)
             return true;  // 已经在最新，不能再往新的翻
         m_window->setPaused(true);
     }
-    m_window->scrollBySmoothly(frames);
+    scrollBy(frames);
     return true;
 }

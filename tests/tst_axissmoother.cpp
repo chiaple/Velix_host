@@ -106,7 +106,7 @@ void TestAxisSmoother::noTimeNoMove()
 
 void TestAxisSmoother::disabledJumpsStraightThere()
 {
-    // 右键关掉「纵轴平滑」：一步到位，不要求接着画
+    // 「设置」里关掉「纵轴平滑」：一步到位，不要求接着画
     AxisSmoother smoother;
     smoother.setCurrent(0.0, 1.0);
     smoother.setEnabled(false);

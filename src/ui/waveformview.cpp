@@ -1,3 +1,4 @@
+#include "ui/smoothing.h"
 #include "ui/waveformview.h"
 
 #include <QFontDatabase>
@@ -63,6 +64,10 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_store(store)
     , m_window(window)
 {
+    // 纵轴平滑跟着「设置」里的总开关
+    setYSmoothing(Smoothing::axis());
+    connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
+
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
     setToolTip(tr("滚轮：缩放横轴(所有波形图一起；暂停时以鼠标为中心)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"

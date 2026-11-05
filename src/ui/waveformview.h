@@ -59,7 +59,7 @@ signals:
     void shownChannelsChanged();  // 选了 / 取消了通道，或者切换了"显示全部"
 
 public:
-    // 自动纵轴的范围变了时滑过去还是一下跳过去(右键「纵轴平滑」)
+    // 自动纵轴的范围变了时滑过去还是一下跳过去(「设置」里的「纵轴平滑」总开关)
     bool ySmoothing() const { return m_ySmoother.isEnabled(); }
     void setYSmoothing(bool on)
     {
