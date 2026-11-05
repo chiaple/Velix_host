@@ -103,8 +103,9 @@ bool AutomationStore::setSharedValue(const QString &name, const QString &value)
     if (!isKept(name) || variableFileBy(name) != FileStore::Match::Any)
         return false;
     if (m_variables.value(name) == value) return true;
+    // 跟流程改静态变量一样只发 keptValueChanged：拖滑条时每一下都会到这里，
+    // 发 changed 会让侧边栏「自动化」整个重建
     updateKeptValue(name, value);
-    emit changed();
     return true;
 }
 

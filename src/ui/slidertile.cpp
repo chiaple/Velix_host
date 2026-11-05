@@ -149,8 +149,11 @@ void SliderTile::setAutomationStore(Automation::AutomationStore *store)
 void SliderTile::refreshShared()
 {
     if (!m_automation || m_variableName.isEmpty() || !m_automation->isKept(m_variableName)) return;
+    const QString text = m_automation->variables().value(m_variableName);
+    if (text == valueText())
+        return;  // 自己刚写进去的：不能停掉正在攒着要发的那条
     bool ok = false;
-    const double value = m_automation->variables().value(m_variableName).toDouble(&ok);
+    const double value = text.toDouble(&ok);
     if (!ok || !std::isfinite(value) || value == m_value) return;
     m_sendTimer->stop();
     m_lastSent.clear();
