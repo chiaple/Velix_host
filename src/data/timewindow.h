@@ -75,6 +75,7 @@ public:
     void setScrollPosition(double frames);
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
     bool isScrolling() const { return m_scrollTimer.isActive(); }
+    bool isZooming() const { return m_zoomTimer.isActive(); }  // 滚轮缩放的过渡还没走完
     double scrollTarget() const { return m_scrollTarget; }  // 平滑滚动的目标(往回第几帧)
 
     Range currentRange() const;

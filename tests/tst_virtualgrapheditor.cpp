@@ -409,12 +409,13 @@ void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
     window.setSize(400);
     WaveformView view(&store, &window);
     view.resize(600, 240);
-    auto wheel = [&view](double x, int delta) {
+    auto wheel = [&view, &window](double x, int delta) {
         const QPointF pos(x, view.height() / 2.0);
         QWheelEvent event(pos, view.mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
                           Qt::NoScrollPhase, false);
         QApplication::sendEvent(&view, &event);
-        QTest::qWait(400);  // 滚轮缩放有约 0.2 秒的过渡，等它到位
+        // 滚轮缩放有约 0.2 秒的过渡，等它走完。不按固定时间等：CI 的机器慢，定时器可能晚到
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isZooming(), 3000);
     };
     auto edges = [&window] {
         const TimeWindow::Range r = window.currentRange();
@@ -436,10 +437,10 @@ void TestVirtualGraphEditor::zoomAroundMouseWhenPaused()
     QWheelEvent quick(mid, view.mapToGlobal(mid), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier,
                       Qt::NoScrollPhase, false);
     QApplication::sendEvent(&view, &quick);
-    QTest::qWait(30);
-    QVERIFY(window.size() < beforeSmooth);
-    QVERIFY(window.size() > qsizetype(std::llround(beforeSmooth / 1.25)));
-    QTest::qWait(400);
+    // 刚滚完：只定了目标，点数还没变(不是一下跳过去)；之后慢慢变到目标
+    QCOMPARE(window.size(), beforeSmooth);
+    QVERIFY(window.isZooming());
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isZooming(), 3000);
     QCOMPARE(window.size(), qsizetype(std::llround(beforeSmooth / 1.25)));
 
     // 暂停：鼠标放在中间放大，左右两边都往中间收，中间那一帧不动
@@ -505,18 +506,24 @@ void TestVirtualGraphEditor::glowFadesSlowly()
 {
     GlowFader glow;
     QVERIFY(!glow.isOn());
+    // 不按固定时间等(CI 的机器慢，定时器可能晚到)：看的是「刚设完没变、之后中间值出现过、最后到位」
     glow.setTarget(QColor(Qt::red), false);
     QCOMPARE(glow.level(), 0.0);  // 刚设完还没亮
-    QTest::qWait(100);
-    QVERIFY2(glow.level() > 0.0 && glow.level() < 0.6, qPrintable(QString::number(glow.level())));
-    QTRY_COMPARE_WITH_TIMEOUT(glow.level(), 1.0, 3000);
+    bool sawMiddle = false;
+    QObject::connect(&glow, &GlowFader::changed, &glow, [&] {
+        if (glow.level() > 0.0 && glow.level() < 1.0)
+            sawMiddle = true;
+    });
+    QTRY_COMPARE_WITH_TIMEOUT(glow.level(), 1.0, 5000);
+    QVERIFY(sawMiddle);  // 是一点点亮起来的
     QCOMPARE(glow.color(), QColor(Qt::red));
 
+    sawMiddle = false;
     glow.setTarget(QColor(), false);
-    QTest::qWait(100);
-    QVERIFY(glow.level() > 0.4 && glow.level() < 1.0);
-    QCOMPARE(glow.color(), QColor(Qt::red));
-    QTRY_VERIFY_WITH_TIMEOUT(!glow.isOn(), 3000);
+    QCOMPARE(glow.level(), 1.0);  // 刚设完还亮着
+    QTRY_VERIFY_WITH_TIMEOUT(!glow.isOn(), 5000);
+    QVERIFY(sawMiddle);  // 是慢慢熄灭的
+    QCOMPARE(glow.color(), QColor(Qt::red));  // 熄灭途中颜色不变
 }
 
 // 降采样(一屏点比像素多)时实时滚动不闪：新进来几帧后，画面除了整体平移(0 ~ 2 像素)应该一模一样。
