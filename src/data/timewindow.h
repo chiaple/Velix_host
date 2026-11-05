@@ -63,12 +63,14 @@ public:
     qint64 maxScrollBack() const;
     void setScrollBack(qint64 frames);
 
-    // 平滑滚动(时间轴滑条的点击、滚轮用；拖滑块用 setScrollPosition 直接跟手)：定一个目标，画面跟纵轴平滑一样滑过去：
+    // 平滑滚动(时间轴滑条的拖动、点击、滚轮用；拖动用很短的时间常数，跟手)：定一个目标，画面跟纵轴平滑一样滑过去：
     // 一开始最快、然后减速，快慢跟纵轴收紧时一样(约 0.9 秒走完 95%)。带小数帧，不一帧一帧地跳；
     // 停下以后就是正常显示，没有滞后。暂停后才进来的新数据也能翻过去(目标往回翻的帧数为负)。
     // 没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
-    void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
-    // 直接放到往回第 frames 帧(带小数，马上到位，不平滑)：拖时间轴滑块用，画面跟手。
+    // timeConstantMs：多快跟过去(3 倍走完 95%)，默认跟纵轴平滑一样；拖滑块用 kDragFollowMs，跟手又不生硬
+    void scrollBackSmoothly(double frames, double timeConstantMs = AxisSmoother::kShrinkMs);
+    static constexpr double kDragFollowMs = 40.0;
+    // 直接放到往回第 frames 帧(带小数，马上到位，不平滑)：需要马上到位时用。
     // 负数同样能翻到暂停后才进来的数据。会打断平滑滚动
     void setScrollPosition(double frames);
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
@@ -121,6 +123,7 @@ private:
     QElapsedTimer m_scrollClock;             // 从这次出发(m_scrollFrom)过了多久
     double m_scrollFrom = 0.0;
     double m_scrollTarget = 0.0;
+    double m_scrollTau = AxisSmoother::kShrinkMs;  // 这次平滑滚动的时间常数
 
     void onTransitionTick();
     void onZoomTick();

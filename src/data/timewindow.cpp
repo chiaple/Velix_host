@@ -201,10 +201,10 @@ bool TimeWindow::applyScrollPosition(double back)
 double TimeWindow::animatedScroll() const
 {
     const double t = double(m_scrollClock.elapsed());
-    return m_scrollTarget + (m_scrollFrom - m_scrollTarget) * std::exp(-t / AxisSmoother::kShrinkMs);
+    return m_scrollTarget + (m_scrollFrom - m_scrollTarget) * std::exp(-t / m_scrollTau);
 }
 
-void TimeWindow::scrollBackSmoothly(double frames)
+void TimeWindow::scrollBackSmoothly(double frames, double timeConstantMs)
 {
     if (!m_paused || !std::isfinite(frames))
         return;
@@ -215,6 +215,7 @@ void TimeWindow::scrollBackSmoothly(double frames)
     const bool moving = m_scrollTimer.isActive();
     m_scrollFrom = moving ? animatedScroll() : scrollPosition();
     m_scrollTarget = qBound(0.0, frames, double(maxScrollBack()));
+    m_scrollTau = qMax(1.0, timeConstantMs);
     m_scrollClock.restart();
     if (!moving)
         m_scrollTimer.start();
