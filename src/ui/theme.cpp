@@ -12,6 +12,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
+#include <QAbstractSpinBox>
+#include <QLineEdit>
 #include <QProxyStyle>
 #include <QRegularExpression>
 #include <QSettings>
@@ -40,6 +42,16 @@ public:
         if (metric == PM_ToolBarExtensionExtent)
             return 34;
         return QProxyStyle::pixelMetric(metric, option, widget);
+    }
+
+    void polish(QWidget *widget) override
+    {
+        QProxyStyle::polish(widget);
+        // 数字框里的字是框里内嵌的输入框画的，样式表的 padding 管不到它，字会贴着左边框。
+        // 给它左边留白，跟下拉框、输入框里的字对齐
+        if (qobject_cast<QAbstractSpinBox *>(widget))
+            if (auto *edit = widget->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly))
+                edit->setTextMargins(6, 0, 0, 0);
     }
 };
 

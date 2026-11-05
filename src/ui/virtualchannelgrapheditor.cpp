@@ -41,12 +41,7 @@ QString number(double value)
 class NumberBox : public QDoubleSpinBox
 {
 public:
-    explicit NumberBox(QWidget *parent)
-        : QDoubleSpinBox(parent)
-    {
-        // 框里的字是内嵌的输入框画的，样式表的 padding 管不到：左边留白跟下拉框的字对齐
-        lineEdit()->setTextMargins(6, 0, 0, 0);
-    }
+    using QDoubleSpinBox::QDoubleSpinBox;
 
 protected:
     QString textFromValue(double value) const override
