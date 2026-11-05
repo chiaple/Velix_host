@@ -9,6 +9,7 @@
 #include <QMessageBox>
 #include <QListWidget>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -18,6 +19,7 @@
 #include "ui/customprotocoldialog.h"
 #include "ui/shortcutdialog.h"
 #include "ui/helptext.h"
+#include "ui/timelinebar.h"
 
 namespace {
 // 简单的设置页：一行说明，下面放按钮这些。标题不用写：窗口右边上面的大标题就是分类名
@@ -91,6 +93,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     auto applyAll = [this] {
         if (m_showHelp)
             HelpText::setShown(m_showHelp->isChecked());
+        if (m_dragFollow)
+            TimelineBar::setDragFollowMs(m_dragFollow->value());
         if (m_appearance)
             m_appearance->save();
         if (m_shortcuts) {
@@ -209,6 +213,21 @@ QWidget *SettingsDialog::makeGeneralPage()
     m_showHelp->setChecked(HelpText::shown());
     m_showHelp->setToolTip(tr("刚开始用时建议打开；熟悉了可以关掉，需要时再回来打开"));
     layout->insertWidget(layout->count() - 1, m_showHelp);
+
+    // 拖时间轴滑块时画面跟过去有多快：调手感用
+    m_dragFollow = new QSpinBox(widget);
+    m_dragFollow->setRange(0, 1000);
+    m_dragFollow->setSingleStep(10);
+    m_dragFollow->setSuffix(QStringLiteral(" ms"));
+    m_dragFollow->setSpecialValueText(tr("不平滑"));
+    m_dragFollow->setValue(qRound(TimelineBar::dragFollowMs()));
+    m_dragFollow->setToolTip(tr("拖时间轴滑块时，画面跟上鼠标的平滑时间常数：大约 3 倍这么久跟上。\n"
+                                "越大越柔、越落后；0 是直接跟着鼠标。点「应用」马上生效"));
+    auto *followRow = new QHBoxLayout;
+    followRow->addWidget(new QLabel(tr("拖时间轴的平滑"), widget));
+    followRow->addWidget(m_dragFollow);
+    followRow->addStretch();
+    layout->insertLayout(layout->count() - 1, followRow);
     return widget;
 }
 

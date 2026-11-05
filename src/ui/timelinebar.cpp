@@ -5,6 +5,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSettings>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -51,7 +52,11 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
         pause();
         // 暂停时滑条是按暂停那一刻画的，跟 TimeWindow 的「往回翻」同一个算法
-        m_window->scrollBackSmoothly(back, TimeWindow::kDragFollowMs);
+        const double follow = dragFollowMs();
+        if (follow > 0.0)
+            m_window->scrollBackSmoothly(back, follow);
+        else
+            m_window->setScrollPosition(back);  // 0：直接跟着鼠标
     });
     connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
         pause();
@@ -153,6 +158,21 @@ void TimelineBar::refresh()
     m_pause->setText(paused ? tr("继续") : tr("暂停"));
     m_pause->setToolTip(paused ? tr("显示已暂停，数据仍在接收和录制。点一下回到最新、恢复实时")
                                : tr("只暂停图表显示，数据仍继续接收和录制"));
+}
+
+namespace {
+const char kDragFollowKey[] = "timeline/dragFollowMs";
+}
+
+double TimelineBar::dragFollowMs()
+{
+    // 每次拖动都读：QSettings 在内存里有缓存，不慢；设置里改了马上生效
+    return qBound(0.0, QSettings().value(QLatin1String(kDragFollowKey), TimeWindow::kDragFollowMs).toDouble(), 1000.0);
+}
+
+void TimelineBar::setDragFollowMs(double ms)
+{
+    QSettings().setValue(QLatin1String(kDragFollowKey), qBound(0.0, ms, 1000.0));
 }
 
 void TimelineBar::addWidget(QWidget *widget)

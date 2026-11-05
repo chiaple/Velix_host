@@ -24,6 +24,10 @@ public:
     // 在时间段文字和「暂停」按钮之间加一个控件(工作台把「Δt」放这里)
     void addWidget(QWidget *widget);
 
+    // 拖滑块时画面跟过去的平滑(时间常数，毫秒；0 = 直接跟着鼠标)。存在设置里，「设置」→「常规」里调
+    static double dragFollowMs();
+    static void setDragFollowMs(double ms);
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;  // 滑条上的滚轮
 

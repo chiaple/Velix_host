@@ -6,6 +6,7 @@
 #include <functional>
 
 class QCheckBox;
+class QSpinBox;
 class QListWidget;
 class QStackedWidget;
 class AppearanceDialog;
@@ -47,5 +48,6 @@ private:
     ShortcutDialog *m_shortcuts = nullptr;
     CustomProtocolDialog *m_protocols = nullptr;
     QCheckBox *m_showHelp = nullptr;  // 「常规」：显示说明文字
+    QSpinBox *m_dragFollow = nullptr; // 「常规」：拖时间轴的平滑(毫秒)
     SettingsActions m_actions;
 };
