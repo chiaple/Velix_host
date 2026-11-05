@@ -491,10 +491,24 @@ void WaveformView::paintEvent(QPaintEvent *)
     // ---- 2. 取出每个可见通道的数据，同时找出纵轴范围(手动纵轴时找出来也不用) ----
     const int columns = int(plot.width());
     const bool decimate = count > qsizetype(columns) * 2;  // 点比像素多很多才降采样
-    // 拖动时不足一帧的零头：整体往右挪 fraction 帧，左边空出来的那一点用前一帧补上(extra)。
-    // 降采样时一帧不到半个像素，挪不挪看不出来，不管它
-    const double fraction = decimate ? 0.0 : range.fraction;
-    const qsizetype extra = fraction > 0.0 && first > 0 ? 1 : 0;
+    // 拖动时不足一帧的零头：整体往右挪 fraction 帧，左边空出来的那一点用前一帧补上(extra，降采样时不用)
+    const double fraction = range.fraction;
+    const qsizetype extra = !decimate && fraction > 0.0 && first > 0 ? 1 : 0;
+    // 降采样：一像素宽一组，每组画最小到最大。分组按数据的绝对帧号定(第 a 帧在第 floor(a / 每组帧数) 组)，
+    // 不按画面左边数：画面平移时每组里还是那些点，曲线整体平滑地挪，不会闪、不会一像素一像素地跳。
+    // 组的位置按组中间那一帧算横坐标(带小数)，最左、最右两组可能只露出一部分，画在图外面的被裁掉
+    const double framesPerColumn = double(count - 1) / qMax(1.0, plot.width());
+    const double firstColumn = std::floor(double(range.firstFrameNumber) / framesPerColumn);
+    const int columnCount = columns + 2;  // 两头各多一组：左边露半组、右边露半组
+    std::vector<double> columnX;
+    if (decimate) {
+        columnX.resize(size_t(columnCount));
+        for (int k = 0; k < columnCount; ++k) {
+            const double centerFrame = (firstColumn + k + 0.5) * framesPerColumn;
+            columnX[size_t(k)] = plot.left() + (centerFrame - double(range.firstFrameNumber) + fraction)
+                                                   * plot.width() / double(count - 1);
+        }
+    }
 
     std::vector<Trace> traces;
     float yMin = std::numeric_limits<float>::max();
@@ -516,11 +530,13 @@ void WaveformView::paintEvent(QPaintEvent *)
         trace.color = channel.color;
 
         if (decimate) {
-            trace.lo.assign(size_t(columns), kNaN);
-            trace.hi.assign(size_t(columns), kNaN);
-            qint64 i = 0;
+            trace.lo.assign(size_t(columnCount), kNaN);
+            trace.hi.assign(size_t(columnCount), kNaN);
+            qint64 frame = range.firstFrameNumber;
             channel.samples.forEach(first, count, [&](float v) {
-                const auto column = size_t(i++ * columns / count);  // 第 i 个点落在哪个像素列
+                // 第 frame 帧落在哪一组(见上面 columnX 的说明)
+                const auto column = size_t(qBound(0.0, std::floor(double(frame++) / framesPerColumn) - firstColumn,
+                                                  double(columnCount - 1)));
                 if (!std::isfinite(v))
                     return;
                 float &lo = trace.lo[column];
@@ -642,7 +658,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                     const float hi = trace.hi[size_t(c)];
                     if (!std::isfinite(lo))
                         continue;
-                    const double px = plot.left() + c;
+                    const double px = columnX[size_t(c)];
                     if (hi == lo)
                         points.append(QPointF(px, mapY(double(lo))));
                     else
@@ -679,8 +695,8 @@ void WaveformView::paintEvent(QPaintEvent *)
 
         if (decimate) {
             // 每列从最小值画到最大值，相邻两列首尾相连
-            for (int c = 0; c < columns; ++c) {
-                const double px = plot.left() + c;
+            for (int c = 0; c < columnCount; ++c) {
+                const double px = columnX[size_t(c)];
                 addPoint(px, trace.lo[size_t(c)]);
                 addPoint(px, trace.hi[size_t(c)]);
             }
