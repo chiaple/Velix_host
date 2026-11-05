@@ -20,6 +20,7 @@ private slots:
     void parseWindow();
     void timeWindowInterval();
     void timeWindowZoomBy();
+    void timeWindowSmoothScroll();
 };
 
 void TestFrameTime::formatPicksUnit()
@@ -143,6 +144,42 @@ void TestFrameTime::timeWindowZoomBy()
     const TimeWindow::Range after = window.currentRange();
     const double anchorAfter = double(after.first) - after.fraction + 0.5 * double(after.count - 1);
     QVERIFY2(std::abs(anchorAfter - anchor) <= 1.0, qPrintable(QStringLiteral("%1 -> %2").arg(anchor).arg(anchorAfter)));
+}
+
+// 时间轴滑条的平滑滚动：不一下跳过去，慢慢跟到目标；连着滚时目标累加
+void TestFrameTime::timeWindowSmoothScroll()
+{
+    ChannelStore store(5000);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 2000; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    TimeWindow window(&store);
+    window.setSize(400);
+
+    window.scrollBySmoothly(100.0);  // 没暂停：不起作用
+    QVERIFY(!window.isScrolling());
+
+    window.setPaused(true);
+    window.scrollBySmoothly(100.0);
+    window.scrollBySmoothly(100.0);  // 连着滚两格：目标是 200
+    QCOMPARE(window.currentRange().scrolledBack, qint64(0));  // 不是一下跳过去
+    QTest::qWait(50);
+    const TimeWindow::Range mid = window.currentRange();
+    const double midBack = double(mid.scrolledBack) + mid.fraction;
+    QVERIFY2(midBack > 0.0 && midBack < 200.0, qPrintable(QString::number(midBack)));
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 2000);
+    QCOMPARE(window.currentRange().scrolledBack, qint64(200));
+
+    // 目标超出数据：停在最老的数据上，不会一直跑
+    window.scrollBackSmoothly(1e9);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 2000);
+    QCOMPARE(window.currentRange().scrolledBack, window.maxScrollBack());
+
+    // 别的滚动打断它
+    window.scrollBackSmoothly(0.0);
+    window.scrollBy(10);
+    QVERIFY(!window.isScrolling());
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)

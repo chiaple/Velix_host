@@ -8,6 +8,9 @@
 #include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTimer>
+#include <QWheelEvent>
+
+#include <cmath>
 
 #include "data/channelstore.h"
 #include "data/frametime.h"
@@ -16,6 +19,8 @@
 namespace {
 
 constexpr int kRefreshIntervalMs = 50;  // 每秒刷新 20 次，滑块跟得上数据，又不占 CPU
+constexpr double kWheelScreens = 1.0 / 8;   // 滚轮一格挪八分之一屏
+constexpr double kPixelsPerScreen = 400.0;  // 触控板滑 400 像素挪一屏
 
 } // namespace
 
@@ -42,6 +47,8 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
 
     // valueChanged 只会在用户拖动或点击时发出：refresh() 里程序自己改滑块时用 QSignalBlocker 屏蔽了
     connect(m_bar, &QScrollBar::valueChanged, this, &TimelineBar::jumpTo);
+    // 滚轮自己处理：滚动条自带的是一格跳一大截、没有过渡；这里一格挪一小段，画面平滑跟过去
+    m_bar->installEventFilter(this);
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
     connect(m_pause, &QPushButton::clicked, this, [this] { m_window->setPaused(!m_window->isPaused()); });
 
@@ -103,9 +110,40 @@ void TimelineBar::addWidget(QWidget *widget)
     box->insertWidget(box->indexOf(m_pause), widget);  // 插在「暂停」按钮前面
 }
 
+// 拖滑块、点滑轨：画面平滑地跟到那个位置(不是一下跳过去、也不一帧一帧地跳)
 void TimelineBar::jumpTo(int position)
 {
     if (!m_window->isPaused())
         m_window->setPaused(true);  // 先暂停：停在此刻的数据上，再往回跳
-    m_window->setScrollBack(m_window->maxScrollBack() - position);
+    m_window->scrollBackSmoothly(double(m_window->maxScrollBack() - position));
+}
+
+bool TimelineBar::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != m_bar || event->type() != QEvent::Wheel)
+        return QWidget::eventFilter(watched, event);
+    auto *wheel = static_cast<QWheelEvent *>(event);
+    const qsizetype shown = m_window->currentRange().count;
+    if (m_window->maxScrollBack() <= 0 || shown <= 0)
+        return true;
+    // 往上滚 / 往左滑是看更早的数据(跟滚动条原来的方向一样)。横竖哪个方向动得多就按哪个算
+    double frames = 0.0;
+    const QPoint pixels = wheel->pixelDelta();
+    if (!pixels.isNull()) {  // 触控板：按滑了多少像素连续挪
+        const int d = std::abs(pixels.x()) > std::abs(pixels.y()) ? pixels.x() : pixels.y();
+        frames = d * double(shown) / kPixelsPerScreen;
+    } else {  // 鼠标滚轮：一格(120)挪一小段
+        const QPoint angle = wheel->angleDelta();
+        const int d = std::abs(angle.x()) > std::abs(angle.y()) ? angle.x() : angle.y();
+        frames = d / 120.0 * double(shown) * kWheelScreens;
+    }
+    if (frames == 0.0)
+        return true;
+    if (!m_window->isPaused()) {
+        if (frames < 0.0)
+            return true;  // 已经在最新，不能再往新的翻
+        m_window->setPaused(true);
+    }
+    m_window->scrollBySmoothly(frames);
+    return true;
 }

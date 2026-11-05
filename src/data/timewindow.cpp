@@ -12,6 +12,8 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     connect(&m_transitionTimer, &QTimer::timeout, this, &TimeWindow::onTransitionTick);
     m_zoomTimer.setInterval(16);
     connect(&m_zoomTimer, &QTimer::timeout, this, &TimeWindow::onZoomTick);
+    m_scrollTimer.setInterval(16);
+    connect(&m_scrollTimer, &QTimer::timeout, this, &TimeWindow::onScrollTick);
 }
 
 double TimeWindow::slideLag() const
@@ -157,6 +159,7 @@ void TimeWindow::setPaused(bool paused)
 
 void TimeWindow::scrollBy(qint64 frames)
 {
+    m_scrollTimer.stop();
     // 先按当前数据算出实际翻了多少再加，免得一直往前翻时这个数越攒越大、往回翻要翻很久才动
     setScrollBack(currentRange().scrolledBack + frames);
 }
@@ -165,23 +168,73 @@ void TimeWindow::scrollByFrames(double frames)
 {
     if (!m_paused || !std::isfinite(frames))
         return;
+    m_scrollTimer.stop();
+    if (applyScrollPosition(scrollPosition() + frames))
+        emit changed();
+}
+
+double TimeWindow::scrollPosition() const
+{
     const Range range = currentRange();
+    return double(range.scrolledBack) + range.fraction;
+}
+
+bool TimeWindow::applyScrollPosition(double back)
+{
     const double maxBack = double(maxScrollBack());
-    const double target = qBound(0.0, double(range.scrolledBack) + range.fraction + frames, maxBack);
+    const double target = qBound(0.0, back, maxBack);
     const double whole = std::floor(target);
-    const qint64 back = qint64(whole);
-    const double fraction = back >= maxScrollBack() ? 0.0 : target - whole;  // 翻到最老的数据就停住，不留零头
-    if (back == m_scrollBack && fraction == m_scrollFraction)
-        return;
-    m_scrollBack = back;
+    const qint64 frames = qint64(whole);
+    const double fraction = frames >= maxScrollBack() ? 0.0 : target - whole;  // 翻到最老的数据就停住，不留零头
+    if (frames == m_scrollBack && fraction == m_scrollFraction)
+        return false;
+    m_scrollBack = frames;
     m_scrollFraction = fraction;
-    emit changed();
+    return true;
+}
+
+void TimeWindow::scrollBackSmoothly(double frames)
+{
+    if (!m_paused || !std::isfinite(frames))
+        return;
+    m_scrollTarget = qBound(0.0, frames, double(maxScrollBack()));
+    if (!m_scrollTimer.isActive()) {
+        m_scrollClock.restart();
+        m_scrollTimer.start();
+    }
+}
+
+void TimeWindow::scrollBySmoothly(double frames)
+{
+    // 还在滚：在没到位的目标上接着加(连着滚几格，一格一格累上去，不会被现在的位置拖慢)
+    scrollBackSmoothly((m_scrollTimer.isActive() ? m_scrollTarget : scrollPosition()) + frames);
+}
+
+void TimeWindow::onScrollTick()
+{
+    if (!m_paused) {
+        m_scrollTimer.stop();
+        return;
+    }
+    // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位，跟缩放一样)
+    const double elapsed = double(qMax<qint64>(1, m_scrollClock.restart()));
+    const double current = scrollPosition();
+    double next = current + (m_scrollTarget - current) * (1.0 - std::exp(-elapsed / 60.0));
+    if (std::abs(m_scrollTarget - next) < 0.01) {
+        next = m_scrollTarget;
+        m_scrollTimer.stop();
+    }
+    if (applyScrollPosition(next))
+        emit changed();
+    else
+        m_scrollTimer.stop();  // 碰到头了(目标在数据外面)：挪不动就别一直跑
 }
 
 void TimeWindow::setScrollBack(qint64 frames)
 {
     if (!m_paused)
         return;
+    m_scrollTimer.stop();
     m_scrollBack = qBound<qint64>(0, frames, maxScrollBack());
     m_scrollFraction = 0.0;
     emit changed();

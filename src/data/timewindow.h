@@ -60,6 +60,13 @@ public:
     qint64 maxScrollBack() const;
     void setScrollBack(qint64 frames);
 
+    // 平滑滚动(时间轴滑条的拖动、点击、滚轮用)：定一个目标，画面在约 0.2 秒里先快后慢跟过去，
+    // 带小数帧，不一帧一帧地跳。连着滚 / 连着拖时目标接着变，画面一直顺着追。没暂停时不起作用。
+    // 别的滚动(scrollBy、拖波形、继续)会打断它
+    void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
+    void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
+    bool isScrolling() const { return m_scrollTimer.isActive(); }
+
     Range currentRange() const;
 
     // 每帧间隔(微秒)，用户在工作台标题栏「Δt」里填。0 = 没设，横轴显示帧号；
@@ -95,6 +102,13 @@ private:
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;
+
+    double scrollPosition() const;           // 现在往回翻了多少帧(带小数)
+    bool applyScrollPosition(double back);   // 直接放到往回第 back 帧(带小数)，变了返回 true
+    void onScrollTick();
+    QTimer m_scrollTimer;
+    QElapsedTimer m_scrollClock;
+    double m_scrollTarget = 0.0;
 
     double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)
     void onTransitionTick();

@@ -10,7 +10,7 @@ class TimeWindow;
 
 // 时间轴滑块：跟视频播放器的进度条一样。
 // 整条滑轨代表缓冲区里的全部数据，滑块的长度是当前显示的那一段，滑块的位置是正在看哪一段。
-// 拖滑块或点滑轨可以一下子跳到任意位置；拖动时自动暂停，不然画面会一直往前跑。
+// 拖滑块、点滑轨、在上面滚滚轮都能翻到任意位置，画面平滑跟过去；翻的时候自动暂停，不然画面会一直往前跑。
 // 所有波形图共用一个时间窗口，所以整个工作台只需要一条
 class TimelineBar : public QWidget
 {
@@ -21,6 +21,9 @@ public:
 
     // 在时间段文字和「暂停」按钮之间加一个控件(工作台把「Δt」放这里)
     void addWidget(QWidget *widget);
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 滑条上的滚轮
 
 private:
     void refresh();
