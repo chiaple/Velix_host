@@ -532,11 +532,17 @@ void WaveformView::paintEvent(QPaintEvent *)
         if (decimate) {
             trace.lo.assign(size_t(columnCount), kNaN);
             trace.hi.assign(size_t(columnCount), kNaN);
-            qint64 frame = range.firstFrameNumber;
+            // 第 frame 帧落在哪一组(见上面 columnX 的说明)。帧号是一帧帧往上数的，不用每个点都做除法：
+            // 记着下一组从第几帧开始(nextStart)，数到了就换到下一组，每个点只比一下
+            double frame = double(range.firstFrameNumber);
+            size_t column = 0;
+            double nextStart = (firstColumn + 1.0) * framesPerColumn;
             channel.samples.forEach(first, count, [&](float v) {
-                // 第 frame 帧落在哪一组(见上面 columnX 的说明)
-                const auto column = size_t(qBound(0.0, std::floor(double(frame++) / framesPerColumn) - firstColumn,
-                                                  double(columnCount - 1)));
+                while (frame >= nextStart && column + 1 < size_t(columnCount)) {
+                    ++column;
+                    nextStart = (firstColumn + double(column) + 1.0) * framesPerColumn;
+                }
+                frame += 1.0;
                 if (!std::isfinite(v))
                     return;
                 float &lo = trace.lo[column];
