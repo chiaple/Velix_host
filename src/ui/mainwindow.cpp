@@ -1,5 +1,7 @@
 #include "ui/mainwindow.h"
 
+#include "ui/glowfader.h"
+
 #include "comm/replaysource.h"
 
 #include <QApplication>
@@ -27,7 +29,6 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QGraphicsDropShadowEffect>
-#include <QPropertyAnimation>
 #include <QHBoxLayout>
 #include <QLocale>
 #include <QMessageBox>
@@ -1088,11 +1089,14 @@ void MainWindow::setupToolBar()
     brand->setGraphicsEffect(m_brandGlow);
     brand->installEventFilter(this);
 
-    // 连上 / 连接中时让光晕在暗和亮之间慢慢来回，像呼吸一样；只在需要时启动
-    m_brandGlowPulse = new QPropertyAnimation(m_brandGlow, "color", this);
-    m_brandGlowPulse->setDuration(2000);
-    m_brandGlowPulse->setLoopCount(-1);
-    m_brandGlowPulse->setEasingCurve(QEasingCurve::InOutSine);
+    // 光晕的颜色、亮度、呼吸都交给 GlowFader 渐变：换状态、鼠标进出时不突变
+    m_brandFader = new GlowFader(this);
+    connect(m_brandFader, &GlowFader::changed, this, [this] {
+        QColor color = m_brandFader->color();
+        color.setAlphaF(float(m_brandFader->brightness()));
+        m_brandGlow->setColor(color);
+        m_brandGlow->setEnabled(m_brandFader->isOn());
+    });
 
     // 连接方式：选哪种，后面就显示哪种的参数。QStackedWidget 像一叠卡片，一次只露出一张
     m_connectionBox = new QComboBox(bar);
@@ -2156,44 +2160,15 @@ void MainWindow::updateBrandGlow()
     else if (m_brandHovered)
         key = QStringLiteral("accent");
 
-    QColor color = key.isEmpty() ? QColor(Qt::transparent) : Theme::color(key);
-    if (!color.isValid())
-        color = QColor(Qt::transparent);
-    if (!key.isEmpty())
+    QColor color = key.isEmpty() ? QColor() : Theme::color(key);
+    if (color.isValid()) {
         color = color.lighter(135);  // 光晕比字本身亮一点，在深色底上才看得出来
-    // 光晕半透明：太实会糊成一团，看不清字
-    color.setAlpha(color.alpha() == 0 ? 0 : 255);
-
-    // 连上 / 连接中、鼠标不在上面时让光晕“呼吸”：一眼就看得出现在是活的
+        color.setAlpha(255);
+    }
+    // 连上 / 连接中、鼠标不在上面时让光晕“呼吸”：一眼就看得出现在是活的。
+    // 颜色、亮灭、呼吸的开关都是渐变的(GlowFader)；没连、鼠标不在上面就慢慢熄灭
     const bool pulse = !m_brandHovered && (connected || connecting);
-    if (pulse) {
-        if (!m_brandGlowPulsing || m_brandGlowKey != key) {
-            m_brandGlowPulse->stop();
-            QColor dim = color;
-            QColor bright = color;
-            dim.setAlpha(120);
-            bright.setAlpha(255);
-            // 一个循环里：暗 -> 亮 -> 暗。只在两端之间单向插值的话，循环回到开头时会从最亮
-            // 一下跳回最暗(看起来就是"直接变暗")；中间加一个最亮的帧，回来和出去都是渐变的
-            m_brandGlowPulse->setStartValue(dim);
-            m_brandGlowPulse->setKeyValueAt(0.5, bright);
-            m_brandGlowPulse->setEndValue(dim);
-            m_brandGlowPulse->start();
-            m_brandGlowPulsing = true;
-            m_brandGlowKey = key;
-        }
-        m_brandGlow->setEnabled(true);
-        return;
-    }
-
-    // 没连 / 鼠标在上面：停掉呼吸，用固定颜色(没连不发光，hover 蓝，连上后 hover 红)
-    if (m_brandGlowPulsing) {
-        m_brandGlowPulse->stop();
-        m_brandGlowPulsing = false;
-    }
-    m_brandGlowKey.clear();
-    m_brandGlow->setColor(color);
-    m_brandGlow->setEnabled(color.alpha() > 0);
+    m_brandFader->setTarget(color, pulse);
 }
 
 // 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量

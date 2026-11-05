@@ -31,6 +31,7 @@
 #include "ui/shortcutdialog.h"
 #include "ui/shortcuts.h"
 #include "ui/standardbuttontext.h"
+#include "ui/glowfader.h"
 #include "ui/tile.h"
 #include "ui/waveformview.h"
 #include "data/timewindow.h"
@@ -54,6 +55,7 @@ private slots:
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
     void standardButtonsInChinese();
+    void glowFadesSlowly();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -495,6 +497,25 @@ void TestVirtualGraphEditor::standardButtonsInChinese()
     QCOMPARE(buttons.button(QDialogButtonBox::Apply)->text(), QStringLiteral("应用"));
     // 只认按钮那几句，别的英文不动
     QCOMPARE(QCoreApplication::translate("QLineEdit", "Cancel"), QStringLiteral("Cancel"));
+}
+
+// 灯不突变：开灯、关灯都是慢慢变的，熄灭途中颜色不变
+void TestVirtualGraphEditor::glowFadesSlowly()
+{
+    GlowFader glow;
+    QVERIFY(!glow.isOn());
+    glow.setTarget(QColor(Qt::red), false);
+    QCOMPARE(glow.level(), 0.0);  // 刚设完还没亮
+    QTest::qWait(100);
+    QVERIFY2(glow.level() > 0.0 && glow.level() < 0.6, qPrintable(QString::number(glow.level())));
+    QTRY_COMPARE_WITH_TIMEOUT(glow.level(), 1.0, 3000);
+    QCOMPARE(glow.color(), QColor(Qt::red));
+
+    glow.setTarget(QColor(), false);
+    QTest::qWait(100);
+    QVERIFY(glow.level() > 0.4 && glow.level() < 1.0);
+    QCOMPARE(glow.color(), QColor(Qt::red));
+    QTRY_VERIFY_WITH_TIMEOUT(!glow.isOn(), 3000);
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

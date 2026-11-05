@@ -13,8 +13,8 @@
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
+class GlowFader;
 class QGraphicsDropShadowEffect;
-class QPropertyAnimation;
 class QProgressBar;
 class QLabel;
 class QPushButton;
@@ -217,10 +217,8 @@ private:
     CustomProtocolStore *m_customProtocols = nullptr;  // 用户保存的自定义协议
     QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态
     QGraphicsDropShadowEffect *m_brandGlow = nullptr;  // VELIX 外面那层光晕(0 偏移的阴影，看起来像发光)
-    QPropertyAnimation *m_brandGlowPulse = nullptr;    // 连接中 / 已连接时让光晕慢慢呼吸的动画
+    GlowFader *m_brandFader = nullptr;                 // 光晕的颜色、亮灭、呼吸都渐变，不突变
     bool m_brandHovered = false;                       // 鼠标是不是在 VELIX 上(决定光晕颜色)
-    bool m_brandGlowPulsing = false;                   // 呼吸动画现在跑着没有
-    QString m_brandGlowKey;                            // 现在呼吸的是什么颜色(换状态时按它判断要不要重启动画)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;
     QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
