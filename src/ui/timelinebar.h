@@ -4,7 +4,7 @@
 
 class QLabel;
 class QPushButton;
-class QScrollBar;
+class TimelineSlider;
 class ChannelStore;
 class TimeWindow;
 
@@ -27,12 +27,13 @@ protected:
 
 private:
     void refresh();
-    void jumpTo(int position);
+    void refreshSlider();
+    void pause();
 
     ChannelStore *m_store;
     TimeWindow *m_window;
 
-    QScrollBar *m_bar;
+    TimelineSlider *m_bar;
     QLabel *m_label;
     QPushButton *m_pause;
     bool m_releasedDrag = false;  // 刚拖完松手、画面还在追：滑块先停在松手的位置  // 实时时写「暂停」，暂停后写「继续」(回到最新)

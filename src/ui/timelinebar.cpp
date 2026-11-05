@@ -5,8 +5,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QScrollBar>
-#include <QSignalBlocker>
 #include <QTimer>
 #include <QWheelEvent>
 
@@ -15,10 +13,12 @@
 #include "data/channelstore.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
+#include "ui/timelineslider.h"
 
 namespace {
 
-constexpr int kRefreshIntervalMs = 50;  // 每秒刷新 20 次，滑块跟得上数据，又不占 CPU
+constexpr int kLabelIntervalMs = 50;    // 时间段文字每秒刷新 20 次就够
+constexpr int kSliderIntervalMs = 16;   // 滑块跟屏幕刷新差不多(约 60 次 / 秒)：数据进来时滑块连续变短，不一顿一顿
 constexpr double kWheelScreens = 1.0 / 8;   // 滚轮一格挪八分之一屏
 constexpr double kPixelsPerScreen = 400.0;  // 触控板滑 400 像素挪一屏
 
@@ -28,11 +28,10 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     : QWidget(parent)
     , m_store(store)
     , m_window(window)
-    , m_bar(new QScrollBar(Qt::Horizontal, this))
+    , m_bar(new TimelineSlider(this))
     , m_label(new QLabel(this))
     , m_pause(new QPushButton(this))
 {
-    // 借用 Qt 自带的滚动条当时间轴：它天生就有"滑轨 + 长度可变的滑块"，拖动、点滑轨翻页都现成
     m_bar->setObjectName(QStringLiteral("timeline"));
     m_bar->setToolTip(tr("拖动或点击跳到任意位置，会自动暂停"));
 
@@ -45,19 +44,32 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
 
     m_pause->setProperty("size", "small");
 
-    // valueChanged 只会在用户拖动或点击时发出：refresh() 里程序自己改滑块时用 QSignalBlocker 屏蔽了
-    connect(m_bar, &QScrollBar::valueChanged, this, &TimelineBar::jumpTo);
-    // 滚轮自己处理：滚动条自带的是一格跳一大截、没有过渡；这里一格挪一小段，画面平滑跟过去
+    // 拖滑块、点滑轨：先暂停(停在此刻的数据上)，画面平滑地跟过去
+    connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
+        pause();
+        m_window->scrollBackSmoothly(back);
+    });
+    connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
+        pause();
+        m_releasedDrag = false;  // 点滑轨翻页：滑块跟着画面走
+        m_window->scrollBySmoothly(frames);
+    });
+    // 拖完松手：画面还在往松手的位置滑，滑块先停在松手的地方等它(见 refreshSlider)
+    connect(m_bar, &TimelineSlider::released, this, [this] { m_releasedDrag = m_window->isScrolling(); });
+    // 滑条上的滚轮：一格挪一小段，画面平滑跟过去
     m_bar->installEventFilter(this);
-    // 拖完松手：画面还在往松手的位置滑，滑块先停在松手的地方等它(见 refresh)
-    connect(m_bar, &QScrollBar::sliderReleased, this, [this] { m_releasedDrag = m_window->isScrolling(); });
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
     connect(m_pause, &QPushButton::clicked, this, [this] { m_window->setPaused(!m_window->isPaused()); });
 
-    // 数据一直在来，时间轴要跟着变：定时刷新，时间窗口一变(缩放、暂停)也马上刷新
+    // 数据一直在来，时间轴要跟着变：定时刷新，时间窗口一变(缩放、暂停)也马上刷新。
+    // 滑块按屏幕刷新的节奏刷(没变化时 setState 不重画，不费事)，文字慢一点
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &TimelineBar::refresh);
-    timer->start(kRefreshIntervalMs);
+    timer->start(kLabelIntervalMs);
+    auto *sliderTimer = new QTimer(this);
+    sliderTimer->setTimerType(Qt::PreciseTimer);
+    connect(sliderTimer, &QTimer::timeout, this, &TimelineBar::refreshSlider);
+    sliderTimer->start(kSliderIntervalMs);
     connect(m_window, &TimeWindow::changed, this, &TimelineBar::refresh);
     connect(m_window, &TimeWindow::transitionStep, this, &TimelineBar::refresh);  // 滑块跟着滑回最新
 
@@ -71,28 +83,22 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     refresh();
 }
 
-// 滑块位置 = 从最老的数据往右数第几帧。最右边是最新，往左是往回翻，
-// 所以 位置 = 最多能往回翻的帧数 - 实际往回翻的帧数
+// 滑块：长度 ∝ 显示的帧数，位置 = 往回翻了多少帧(带小数，平滑滚动时跟着画面走)
+void TimelineBar::refreshSlider()
+{
+    const double maxBack = double(m_window->maxScrollBack());
+    const TimeWindow::Range range = m_window->currentRange();
+    // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去
+    if (m_releasedDrag && !m_window->isScrolling())
+        m_releasedDrag = false;
+    const double back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack) + range.fraction;
+    m_bar->setState(maxBack, double(qMax<qsizetype>(1, range.count)), back);
+}
+
 void TimelineBar::refresh()
 {
-    const qint64 maxBack = m_window->maxScrollBack();
+    refreshSlider();
     const TimeWindow::Range range = m_window->currentRange();
-
-    // 用户正按着滑块拖的时候不要去改它，不然滑块会在手底下跳
-    if (!m_bar->isSliderDown()) {
-        const QSignalBlocker blocker(m_bar);
-        m_bar->setRange(0, int(maxBack));
-        m_bar->setPageStep(int(qMax<qsizetype>(1, range.count)));  // 滑块长度 ∝ 显示的帧数
-        m_bar->setSingleStep(int(qMax<qsizetype>(1, range.count / 10)));
-        // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去。
-        // 滚轮、点滑轨时滑块跟着画面一起平滑地走
-        if (m_releasedDrag && !m_window->isScrolling())
-            m_releasedDrag = false;
-        const double back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack);
-        m_bar->setValue(int(maxBack - qint64(std::llround(back))));
-    }
-    m_bar->setEnabled(maxBack > 0);  // 数据还不够一屏，没什么好拖的
-
     if (range.count == 0) {
         m_label->setText(tr("没有数据"));
     } else {
@@ -117,14 +123,10 @@ void TimelineBar::addWidget(QWidget *widget)
     box->insertWidget(box->indexOf(m_pause), widget);  // 插在「暂停」按钮前面
 }
 
-// 拖滑块、点滑轨：画面平滑地跟到那个位置(不是一下跳过去、也不一帧一帧地跳)
-void TimelineBar::jumpTo(int position)
+void TimelineBar::pause()
 {
-    if (!m_bar->isSliderDown())
-        m_releasedDrag = false;  // 点滑轨翻页：滑块跟着画面走
     if (!m_window->isPaused())
-        m_window->setPaused(true);  // 先暂停：停在此刻的数据上，再往回跳
-    m_window->scrollBackSmoothly(double(m_window->maxScrollBack() - position));
+        m_window->setPaused(true);  // 先暂停：停在此刻的数据上，再往回翻
 }
 
 bool TimelineBar::eventFilter(QObject *watched, QEvent *event)

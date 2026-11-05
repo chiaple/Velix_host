@@ -290,6 +290,8 @@ qt_add_executable(appVelixHost
     src/ui/workspace.cpp
     src/ui/timelinebar.h
     src/ui/timelinebar.cpp
+    src/ui/timelineslider.h
+    src/ui/timelineslider.cpp
     src/ui/overlayscrollbar.h
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h

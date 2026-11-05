@@ -839,28 +839,8 @@ QLabel[role="hint"][error="true"] {
 
 /* ---------- 时间轴滑块 ---------- */
 
-/* 比普通滚动条粗一些、有底色，一眼能看出是可以拖的时间轴 */
-QScrollBar#timeline:horizontal {
-    background: @surfaceBg;
-    border: 1px solid @cardBorder;
-    border-radius: 7px;
-    height: 14px;
-}
-
-QScrollBar#timeline::handle:horizontal {
-    background: @accent;
-    border-radius: 5px;
-    margin: 2px;
-    min-width: 24px;
-}
-
-QScrollBar#timeline::handle:horizontal:hover {
-    background: @accentHover;
-}
-
-QScrollBar#timeline::handle:horizontal:disabled {
-    background: @border;
-}
+/* 时间轴滑条(TimelineSlider)是自己画的：滑轨 surfaceBg + cardBorder，滑块 accent / accentHover，没数据时 border。
+   比普通滚动条粗一些、有底色，一眼能看出是可以拖的时间轴 */
 
 QLabel[role="timelineLabel"] {
     color: @mutedText;
