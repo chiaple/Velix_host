@@ -49,6 +49,8 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     connect(m_bar, &QScrollBar::valueChanged, this, &TimelineBar::jumpTo);
     // 滚轮自己处理：滚动条自带的是一格跳一大截、没有过渡；这里一格挪一小段，画面平滑跟过去
     m_bar->installEventFilter(this);
+    // 拖完松手：画面还在往松手的位置滑，滑块先停在松手的地方等它(见 refresh)
+    connect(m_bar, &QScrollBar::sliderReleased, this, [this] { m_releasedDrag = m_window->isScrolling(); });
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
     connect(m_pause, &QPushButton::clicked, this, [this] { m_window->setPaused(!m_window->isPaused()); });
 
@@ -82,7 +84,12 @@ void TimelineBar::refresh()
         m_bar->setRange(0, int(maxBack));
         m_bar->setPageStep(int(qMax<qsizetype>(1, range.count)));  // 滑块长度 ∝ 显示的帧数
         m_bar->setSingleStep(int(qMax<qsizetype>(1, range.count / 10)));
-        m_bar->setValue(int(maxBack - range.scrolledBack));
+        // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去。
+        // 滚轮、点滑轨时滑块跟着画面一起平滑地走
+        if (m_releasedDrag && !m_window->isScrolling())
+            m_releasedDrag = false;
+        const double back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack);
+        m_bar->setValue(int(maxBack - qint64(std::llround(back))));
     }
     m_bar->setEnabled(maxBack > 0);  // 数据还不够一屏，没什么好拖的
 
@@ -113,6 +120,8 @@ void TimelineBar::addWidget(QWidget *widget)
 // 拖滑块、点滑轨：画面平滑地跟到那个位置(不是一下跳过去、也不一帧一帧地跳)
 void TimelineBar::jumpTo(int position)
 {
+    if (!m_bar->isSliderDown())
+        m_releasedDrag = false;  // 点滑轨翻页：滑块跟着画面走
     if (!m_window->isPaused())
         m_window->setPaused(true);  // 先暂停：停在此刻的数据上，再往回跳
     m_window->scrollBackSmoothly(double(m_window->maxScrollBack() - position));
@@ -144,6 +153,7 @@ bool TimelineBar::eventFilter(QObject *watched, QEvent *event)
             return true;  // 已经在最新，不能再往新的翻
         m_window->setPaused(true);
     }
+    m_releasedDrag = false;  // 滚轮：滑块跟着画面走
     m_window->scrollBySmoothly(frames);
     return true;
 }

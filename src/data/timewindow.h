@@ -68,6 +68,7 @@ public:
     void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
     bool isScrolling() const { return m_scrollTimer.isActive(); }
+    double scrollTarget() const { return m_scrollTarget; }  // 平滑滚动的目标(往回第几帧)
 
     Range currentRange() const;
 
