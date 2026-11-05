@@ -17,8 +17,9 @@
 
 namespace {
 
-constexpr int kLabelIntervalMs = 50;    // 时间段文字每秒刷新 20 次就够
-constexpr int kSliderIntervalMs = 16;   // 滑块跟屏幕刷新差不多(约 60 次 / 秒)：数据进来时滑块连续变短，不一顿一顿
+// 每秒刷新 20 次：滑块按小数位置抗锯齿画，实时时每次只挪零点几像素，看着是连续的。
+// 滚动、拖动、继续的动画期间跟着 TimeWindow::changed / transitionStep 每帧刷新
+constexpr int kRefreshIntervalMs = 50;
 constexpr double kWheelScreens = 1.0 / 8;   // 滚轮一格挪八分之一屏
 constexpr double kPixelsPerScreen = 400.0;  // 触控板滑 400 像素挪一屏
 
@@ -61,15 +62,10 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
     connect(m_pause, &QPushButton::clicked, this, [this] { m_window->setPaused(!m_window->isPaused()); });
 
-    // 数据一直在来，时间轴要跟着变：定时刷新，时间窗口一变(缩放、暂停)也马上刷新。
-    // 滑块按屏幕刷新的节奏刷(没变化时 setState 不重画，不费事)，文字慢一点
+    // 数据一直在来，时间轴要跟着变：定时刷新，时间窗口一变(缩放、暂停、平滑滚动的每一帧)也马上刷新
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &TimelineBar::refresh);
-    timer->start(kLabelIntervalMs);
-    auto *sliderTimer = new QTimer(this);
-    sliderTimer->setTimerType(Qt::PreciseTimer);
-    connect(sliderTimer, &QTimer::timeout, this, &TimelineBar::refreshSlider);
-    sliderTimer->start(kSliderIntervalMs);
+    timer->start(kRefreshIntervalMs);
     connect(m_window, &TimeWindow::changed, this, &TimelineBar::refresh);
     connect(m_window, &TimeWindow::transitionStep, this, &TimelineBar::refresh);  // 滑块跟着滑回最新
 

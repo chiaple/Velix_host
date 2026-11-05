@@ -30,9 +30,11 @@ void TimelineSlider::setState(double maxBack, double page, double back)
     maxBack = qMax(0.0, maxBack);
     page = qMax(1.0, page);
     back = qBound(0.0, back, maxBack);
-    // 变化不到 0.01 像素就不重画：数据一直进来时每秒问很多次，画面没变就别白画
+    // 滑块变化不到 0.25 像素就不重画：数据一直进来时每秒问 60 次，滑块每次只缩一点点，
+    // 每次都重画会连带后面的背景一起画(Mac 毛玻璃、高分屏上不便宜)，挤占波形的时间。
+    // 0.25 像素抗锯齿以后几乎看不出来，攒够了再画，看着还是连续的
     const double perPixel = (maxBack + page) / qMax(1.0, innerRect().width());
-    const double eps = perPixel * 0.01;
+    const double eps = perPixel * 0.25;
     if (std::abs(maxBack - m_maxBack) < eps && std::abs(page - m_page) < eps && std::abs(back - m_back) < eps)
         return;
     m_maxBack = maxBack;
