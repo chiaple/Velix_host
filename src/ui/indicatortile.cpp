@@ -44,11 +44,24 @@ void IndicatorTile::refresh()
         for (int i = 0; i < m_channels->count(); ++i) {
             const auto &channel = m_channels->channel(i);
             if (channel.name != m_channel) continue;
-            const qint64 oldest = m_channels->totalFrames() - m_channels->bufferedFrames();
-            for (qint64 frame = m_channels->totalFrames() - 1; frame >= oldest; --frame) {
-                value = m_channels->valueAt(i, frame);
-                if (std::isfinite(value)) { valid = true; break; }
+            const qint64 total = m_channels->totalFrames();
+            const qint64 oldest = total - m_channels->bufferedFrames();
+            if (i != m_scannedIndex || total < m_scannedTotal) {
+                m_scannedIndex = i;
+                m_scannedTotal = oldest;
+                m_hasValue = false;
             }
+            for (qint64 frame = total - 1; frame >= qMax(oldest, m_scannedTotal); --frame) {
+                const double sample = m_channels->valueAt(i, frame);
+                if (std::isfinite(sample)) {
+                    m_lastValue = sample;
+                    m_hasValue = true;
+                    break;
+                }
+            }
+            m_scannedTotal = total;
+            value = m_lastValue;
+            valid = m_hasValue;
             break;
         }
     }
@@ -126,6 +139,7 @@ void IndicatorTile::openSettings()
     m_variable = source->currentIndex() == 1 ? variable->currentText() : QString();
     m_warning = warning->value();
     m_danger = danger->value();
+    m_scannedIndex = -1;
     refresh();
 }
 
@@ -140,5 +154,6 @@ void IndicatorTile::loadSettings(const QJsonObject &settings)
     m_variable = settings.value("variable").toString();
     m_warning = settings.value("warning").toDouble(70);
     m_danger = settings.value("danger").toDouble(90);
+    m_scannedIndex = -1;
     refresh();
 }

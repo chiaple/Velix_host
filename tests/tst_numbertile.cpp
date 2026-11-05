@@ -5,6 +5,8 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <limits>
+
 #include "automation/automationstore.h"
 #include "data/commandstore.h"
 #include "data/channelstore.h"
@@ -64,6 +66,14 @@ void TestNumberTile::indicatorTracksChannel()
     QTRY_COMPARE(state->text(), QStringLiteral("● 警告"));
     channels.appendFrames({{95.0f}});
     QTRY_COMPARE(state->text(), QStringLiteral("● 故障"));
+    // 后面来的是无效值：还显示最近一个有效值的状态；清空数据后重新从头找
+    channels.appendFrames({{std::numeric_limits<float>::quiet_NaN()}});
+    QTest::qWait(250);
+    QCOMPARE(state->text(), QStringLiteral("● 故障"));
+    channels.clear();
+    QTRY_COMPARE(state->text(), QStringLiteral("无数据"));
+    channels.appendFrames({{20.0f}});
+    QTRY_COMPARE(state->text(), QStringLiteral("● 正常"));
 }
 
 // 读布局时改范围 / 小数位数，数值框会把值夹进范围并发 valueChanged：不能因此改掉变量、给设备发命令。

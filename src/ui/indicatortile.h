@@ -31,4 +31,10 @@ private:
     QString m_variable;
     double m_warning = 70;
     double m_danger = 90;
+    // 通道最近的有效值：每次只看上次以后新来的帧，不用每 0.1 秒把整个缓冲区扫一遍
+    // (通道一直没有有效值时以前就是这样)。换了通道、数据清空了从头找
+    int m_scannedIndex = -1;
+    qint64 m_scannedTotal = 0;
+    double m_lastValue = 0;
+    bool m_hasValue = false;
 };
