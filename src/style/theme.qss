@@ -393,6 +393,11 @@ QComboBox::down-arrow {
     height: 6px;
 }
 
+/* 禁用时选不了，不画箭头，免得看着像能点 */
+QComboBox::down-arrow:disabled {
+    image: none;
+}
+
 /* 下拉列表、右键菜单是单独的弹出窗口，底色不能半透明(会透出黑底)，用 @popupBg：跟面板同色但总是不透明 */
 QComboBox QAbstractItemView {
     background: @popupBg;
@@ -416,6 +421,10 @@ QAbstractSpinBox::down-arrow {
     image: url(:/style/chevron-down.svg);
     width: 8px;
     height: 5px;
+}
+
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::down-arrow:disabled {
+    image: none;
 }
 
 /* ---------- 分组卡片 ---------- */
