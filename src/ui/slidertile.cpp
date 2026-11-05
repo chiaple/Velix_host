@@ -466,7 +466,7 @@ void SliderTile::openSettings()
     form->addRow(tr("最大值"), maximum);
     form->addRow(tr("步长"), step);
     form->addRow(tr("小数位数"), decimals);
-    form->addRow(tr("共享变量（静态）"), variable);
+    form->addRow(tr("共享变量（保留值）"), variable);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);

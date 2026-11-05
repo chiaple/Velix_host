@@ -69,7 +69,7 @@ void NumberTile::refresh()
     const bool available = m_store && m_store->isKept(m_variable) && !m_variable.isEmpty();
     m_box->setEnabled(available);
     if (!available) {
-        m_box->setToolTip(tr("在设置里绑定自动化的静态变量"));
+        m_box->setToolTip(tr("在设置里绑定自动化里开了「保留值」的变量"));
         return;
     }
     bool ok = false;
@@ -85,7 +85,7 @@ void NumberTile::openSettings()
     dialog.setWindowTitle(tr("数值输入设置"));
     auto *form = new QFormLayout(&dialog);
     auto *variable = new QComboBox(&dialog);
-    variable->addItem(tr("请选择静态变量"), QString());
+    variable->addItem(tr("请选择保留值的变量"), QString());
     if (m_store) {
         for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it)
             if (m_store->isKept(it.key()) && m_store->variableFileBy(it.key()) == FileStore::Match::Any)
