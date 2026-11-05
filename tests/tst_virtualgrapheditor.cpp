@@ -54,6 +54,7 @@ private slots:
     void shortcutsSaveAndConflict();
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
+    void decimatedScrollDoesNotShimmer();
     void standardButtonsInChinese();
     void glowFadesSlowly();
 };
@@ -516,6 +517,43 @@ void TestVirtualGraphEditor::glowFadesSlowly()
     QVERIFY(glow.level() > 0.4 && glow.level() < 1.0);
     QCOMPARE(glow.color(), QColor(Qt::red));
     QTRY_VERIFY_WITH_TIMEOUT(!glow.isOn(), 3000);
+}
+
+// 降采样(一屏点比像素多)时实时滚动不闪：新进来几帧后，画面除了整体平移(0 ~ 2 像素)应该一模一样。
+// 原来每列各算各的小数位置再取整，个别列会跳到隔壁像素；分组跟着画面左边走时，每列的最小 / 最大值还会变
+void TestVirtualGraphEditor::decimatedScrollDoesNotShimmer()
+{
+    ChannelStore store(200000);
+    const int index = store.addVirtualChannel("v", "", Qt::green);
+    quint32 seed = 1;
+    auto rnd = [&seed] { seed = seed * 1664525u + 1013904223u; return double(seed >> 8) / double(1 << 24); };
+    auto push = [&](int n) { for (int i = 0; i < n; ++i) { double v = rnd() < 0.5 ? 1993.6 : 1994.4; v += (rnd() - 0.5) * 0.2; if (rnd() < 0.002) v = 1992.0; store.appendVirtualFrame({{index, float(v)}}); } };
+    push(20000);
+    TimeWindow window(&store);
+    window.setSize(12905);
+    WaveformView view(&store, &window);
+    view.resize(700, 300);
+    view.setChannelShown(index, true);
+    view.setManualYRange(1991.5, 1995.0);  // 纵轴固定：只看横向的闪
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QImage prev = view.grab().toImage();
+    long total = 0;
+    for (int step = 0; step < 40; ++step) {
+        push(6);
+        const QImage img = view.grab().toImage();
+        long best = -1;
+        for (int sh = 0; sh <= 2; ++sh) {
+            long diff = 0;
+            for (int y = 30; y < 250; ++y)
+                for (int x = 80; x < 650; ++x)
+                    if (img.pixel(x, y) != prev.pixel(x + sh, y)) ++diff;
+            if (best < 0 || diff < best) best = diff;
+        }
+        total += best;
+        prev = img;
+    }
+    QVERIFY2(total / 40 < 20, qPrintable(QStringLiteral("平均每帧有 %1 个像素在闪").arg(total / 40)));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

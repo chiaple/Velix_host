@@ -502,12 +502,16 @@ void WaveformView::paintEvent(QPaintEvent *)
     const int columnCount = columns + 2;  // 两头各多一组：左边露半组、右边露半组
     std::vector<double> columnX;
     if (decimate) {
+        // 每组正好一像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加 1。
+        // 每组各算各的小数再各自取整的话，个别组会因为浮点误差取整到隔壁像素，画面里随机地左右跳，看着在闪
+        const double centerFrame = (firstColumn + 0.5) * framesPerColumn;
+        const double x0 = plot.left() + (centerFrame - double(range.firstFrameNumber) + fraction)
+                                            * plot.width() / double(count - 1);
+        const double dpr = devicePixelRatioF();
+        const double snapped = std::round(x0 * dpr) / dpr;
         columnX.resize(size_t(columnCount));
-        for (int k = 0; k < columnCount; ++k) {
-            const double centerFrame = (firstColumn + k + 0.5) * framesPerColumn;
-            columnX[size_t(k)] = plot.left() + (centerFrame - double(range.firstFrameNumber) + fraction)
-                                                   * plot.width() / double(count - 1);
-        }
+        for (int k = 0; k < columnCount; ++k)
+            columnX[size_t(k)] = snapped + double(k);
     }
 
     std::vector<Trace> traces;
