@@ -137,6 +137,9 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_error->hide();
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     if (m_index >= 0) {
         QPushButton *remove = buttons->addButton(tr("删除 function"), QDialogButtonBox::DestructiveRole);
         connect(remove, &QPushButton::clicked, this, [this] {

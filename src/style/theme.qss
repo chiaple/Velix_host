@@ -234,6 +234,11 @@ QCheckBox:disabled {
 
 /* ---------- 按钮 ---------- */
 
+/* 对话框底部的确定 / 取消不带系统自带的图标(绿勾、红叉)：红色只留给危险操作 */
+QDialogButtonBox {
+    dialogbuttonbox-buttons-have-icons: 0;
+}
+
 QPushButton {
     background: @buttonBg;
     border: 1px solid @buttonBorder;
