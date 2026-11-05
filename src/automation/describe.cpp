@@ -8,6 +8,64 @@
 
 namespace Automation {
 
+namespace {
+
+// 简单的正则翻成给人看的样子：「已运行 (\d+) 秒」→「已运行 N 秒」。
+// 只认最常见的写法(最多一个括号取值、\s 空白、\. 这类转义、.* 任意内容)，
+// 别的(字符集、或、量词……)翻不了就返回空，调用的地方照原样显示正则
+QString plainPattern(const QString &pattern, bool *hasGroup)
+{
+    QString p = pattern;
+    if (p.startsWith(QLatin1Char('^')))
+        p.remove(0, 1);
+    if (p.endsWith(QLatin1Char('$')) && !p.endsWith(QLatin1String("\\$")))
+        p.chop(1);
+    QString out;
+    int groups = 0;
+    for (int i = 0; i < p.size(); ++i) {
+        const QChar c = p.at(i);
+        if (c == QLatin1Char('\\') && i + 1 < p.size()) {
+            const QChar next = p.at(i + 1);
+            if (next == QLatin1Char('s')) {  // 空白：\s、\s+、\s* 都当一个空格
+                i += 1;
+                if (i + 1 < p.size() && (p.at(i + 1) == QLatin1Char('+') || p.at(i + 1) == QLatin1Char('*')))
+                    ++i;
+                if (!out.endsWith(QLatin1Char(' ')))
+                    out += QLatin1Char(' ');
+                continue;
+            }
+            if (next.isLetterOrNumber())  // \d、\w 这类出现在括号外面：翻不了
+                return {};
+            out += next;  // \. \: \( 这类：就是那个符号本身
+            ++i;
+            continue;
+        }
+        if (c == QLatin1Char('(')) {  // 取值的括号：里面是什么都写成 N，不能有嵌套
+            if (++groups > 1 || (i + 1 < p.size() && p.at(i + 1) == QLatin1Char('?')))
+                return {};
+            const int close = p.indexOf(QLatin1Char(')'), i);
+            if (close < 0 || p.mid(i + 1, close - i - 1).contains(QLatin1Char('(')))
+                return {};
+            out += QLatin1Char('N');
+            i = close;
+            continue;
+        }
+        if (c == QLatin1Char('.') && i + 1 < p.size()
+            && (p.at(i + 1) == QLatin1Char('*') || p.at(i + 1) == QLatin1Char('+'))) {
+            out += QStringLiteral("…");
+            ++i;
+            continue;
+        }
+        if (QStringLiteral("[]{}|?*+.^$)").contains(c))
+            return {};
+        out += c;
+    }
+    *hasGroup = groups == 1;
+    return out.trimmed();
+}
+
+}  // namespace
+
 QString stepTypeTitle(Step::Type type)
 {
     switch (type) {
@@ -95,6 +153,42 @@ QString describeCheck(const Extract &extract, const Condition &condition)
     case Condition::Op::Exists: return subject + QObject::tr(" 存在");
     case Condition::Op::NotExists: return subject + QObject::tr(" 不存在");
     case Condition::Op::Regex: return subject + QObject::tr(" 匹配 ") + expected;
+    }
+    return subject;
+}
+
+QString describeCheckPlain(const Extract &extract, const Condition &condition)
+{
+    QString subject = describeExtract(extract);
+    if (extract.mode == Extract::Mode::Regex) {
+        bool hasGroup = false;
+        const QString plain = plainPattern(extract.pattern, &hasGroup);
+        if (!plain.isEmpty()) {
+            if (condition.op == Condition::Op::Exists)
+                return QObject::tr("收到「%1」").arg(plain);
+            if (condition.op == Condition::Op::NotExists)
+                return QObject::tr("没收到「%1」").arg(plain);
+            subject = hasGroup ? QObject::tr("「%1」里的 N").arg(plain) : QObject::tr("「%1」").arg(plain);
+        }
+    }
+    // 目标值：变量原样(界面上换成变量名和值)，数字不加引号，文字加「」
+    bool isNumber = false;
+    condition.expected.toDouble(&isNumber);
+    const QString expected = !wholeVariable(condition.expected).isEmpty() || isNumber
+                                 ? condition.expected
+                                 : QObject::tr("「%1」").arg(condition.expected);
+    switch (condition.op) {
+    case Condition::Op::Equal: return QObject::tr("%1 = %2").arg(subject, expected);
+    case Condition::Op::NotEqual: return QObject::tr("%1 ≠ %2").arg(subject, expected);
+    case Condition::Op::Contains: return QObject::tr("%1 包含 %2").arg(subject, expected);
+    case Condition::Op::NotContains: return QObject::tr("%1 不包含 %2").arg(subject, expected);
+    case Condition::Op::Greater: return QObject::tr("%1 > %2").arg(subject, expected);
+    case Condition::Op::Less: return QObject::tr("%1 < %2").arg(subject, expected);
+    case Condition::Op::GreaterEqual: return QObject::tr("%1 ≥ %2").arg(subject, expected);
+    case Condition::Op::LessEqual: return QObject::tr("%1 ≤ %2").arg(subject, expected);
+    case Condition::Op::Exists: return QObject::tr("%1 存在").arg(subject);
+    case Condition::Op::NotExists: return QObject::tr("%1 不存在").arg(subject);
+    case Condition::Op::Regex: return QObject::tr("%1 匹配 %2").arg(subject, expected);
     }
     return subject;
 }

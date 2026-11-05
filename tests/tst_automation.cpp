@@ -308,6 +308,7 @@ private slots:
     void profilesImportExport();
     void referenceExamplesLoad();
     void describeSteps();
+    void describeCheckPlainReadable();
     void transferStep();
     void transferStepFailsOrStops();
     void variablesExpand();
@@ -1401,6 +1402,37 @@ void TestAutomation::storeExampleRunsWithTestData()
 
 
 // 流程编辑界面的步骤卡片靠它显示每一步是什么，说法要看得懂
+// 规则卡片上的人话描述：简单正则翻成「已运行 N 秒」，翻不了的照原样
+void TestAutomation::describeCheckPlainReadable()
+{
+    Extract e;
+    e.mode = Extract::Mode::Regex;
+    e.pattern = QStringLiteral("已运行 (\\d+) 秒");
+    Condition c;
+    c.op = Condition::Op::GreaterEqual;
+    c.expected = QStringLiteral("5");
+    QCOMPARE(describeCheckPlain(e, c), QStringLiteral("「已运行 N 秒」里的 N ≥ 5"));
+
+    e.pattern = QStringLiteral("^CRC:\\s*(0x[0-9A-F]+)$");
+    c.op = Condition::Op::Equal;
+    c.expected = QStringLiteral("0x1234");
+    QCOMPARE(describeCheckPlain(e, c), QStringLiteral("「CRC: N」里的 N = 「0x1234」"));
+
+    e.pattern = QStringLiteral("READY\\.");
+    c.op = Condition::Op::Exists;
+    QCOMPARE(describeCheckPlain(e, c), QStringLiteral("收到「READY.」"));
+
+    e.pattern = QStringLiteral("(OK|FAIL)\\d");  // 括号外还有 \d：翻不了，照原样
+    c.op = Condition::Op::Equal;
+    c.expected = QStringLiteral("${R}");
+    QCOMPARE(describeCheckPlain(e, c), QStringLiteral("正则 (OK|FAIL)\\d = ${R}"));
+
+    Extract whole;
+    c.op = Condition::Op::Contains;
+    c.expected = QStringLiteral("OK");
+    QCOMPARE(describeCheckPlain(whole, c), QStringLiteral("整行 包含 「OK」"));
+}
+
 void TestAutomation::describeSteps()
 {
     const QList<Flow> flows = makeFlows(R"([{"id": "A", "steps": [

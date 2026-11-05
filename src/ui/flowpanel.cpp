@@ -494,17 +494,18 @@ QWidget *FlowPanel::createRuleRow(int index)
     name->setProperty("role", "commandName");
     name->setWordWrap(true);
     const QString flowName = target ? target->name : rule.startFlow;
-    const QString detailText = rule.delayMs > 0
-                                   ? tr("%1 → %2 ms 后启动「%3」")
-                                         .arg(Automation::describeCheck(rule.extract, rule.condition))
-                                         .arg(rule.delayMs)
-                                         .arg(flowName)
-                                   : tr("%1 → 启动「%2」").arg(Automation::describeCheck(rule.extract, rule.condition), flowName);
+    // 卡片上写人话(「已运行 N 秒」里的 N ≥ 5)，精确的写法(正则原文)放悬停提示里
+    auto describe = [&rule, &flowName](const QString &check) {
+        return rule.delayMs > 0 ? tr("%1 → %2 ms 后启动「%3」").arg(check).arg(rule.delayMs).arg(flowName)
+                                : tr("%1 → 启动「%2」").arg(check, flowName);
+    };
+    const QString detailText = describe(Automation::describeCheckPlain(rule.extract, rule.condition));
+    const QString exactText = describe(Automation::describeCheck(rule.extract, rule.condition));
     // 条件里的 ${变量} 显示成变量名加现在的值
     auto *detail = new QLabel(variablesRichText(detailText, m_store->variables()), row);
     detail->setTextFormat(Qt::RichText);
     detail->setProperty("role", "commandContent");
-    detail->setToolTip(detailText);
+    detail->setToolTip(exactText);
     detail->setWordWrap(true);  // 条件、延时、要启动的流程都写在这一行，侧边栏窄，折行显示全
 
     // 启用开关：拨到右边(蓝色)是启用。停用的规则名字变灰

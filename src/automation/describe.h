@@ -25,6 +25,10 @@ QString describeExtract(const Extract &extract);
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
 
+// 同上，但更像人话，给规则卡片这类一眼扫过去的地方：简单的正则翻成「已运行 N 秒」，
+// 比较符写成 ≥ ≠，数字不加引号。翻不了的正则照原样写。精确的写法放悬停提示里(describeCheck)
+QString describeCheckPlain(const Extract &extract, const Condition &condition);
+
 // 一步的内容(不含类型名)，比如等待步骤："整行 包含 "OK" · 1000 ms · 重试 2 次"。
 // commands、flows、files 用来把指令、流程、文件的编号换成名字，可以传空
 QString describeStep(const Step &step, const CommandStore *commands, const QList<Flow> *flows = nullptr,
