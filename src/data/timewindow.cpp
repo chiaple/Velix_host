@@ -195,33 +195,21 @@ bool TimeWindow::applyScrollPosition(double back)
 }
 
 // 平滑滚动的位置按时间算(跟纵轴平滑一样在画的那一刻现算，定时器快慢不影响位置)。
-// 用的是临界阻尼弹簧(不来回晃的弹簧)：出发时在 x0、速度 v0，目标 T，过了 t 毫秒
-//   x(t) = T + (c1 + c2·t)·e^(-ωt)，其中 c1 = x0 - T，c2 = v0 + ω·c1
-// 跟一阶低通(纵轴用的)比，它的速度是连续的：起步慢慢加速，换目标时速度接着用，不会突然一冲
+// 跟纵轴平滑同一种曲线和快慢：一阶低通，一开始最快、然后减速，时间常数 AxisSmoother::kShrinkMs。
+// 出发时在 x0、目标 T，过了 t 毫秒：x(t) = T + (x0 - T)·e^(-t / 时间常数)
 double TimeWindow::animatedScroll() const
 {
     const double t = double(m_scrollClock.elapsed());
-    const double c1 = m_scrollFrom - m_scrollTarget;
-    const double c2 = m_scrollVelocity + kScrollOmega * c1;
-    return m_scrollTarget + (c1 + c2 * t) * std::exp(-kScrollOmega * t);
-}
-
-double TimeWindow::animatedVelocity() const
-{
-    const double t = double(m_scrollClock.elapsed());
-    const double c1 = m_scrollFrom - m_scrollTarget;
-    const double c2 = m_scrollVelocity + kScrollOmega * c1;
-    return (c2 - kScrollOmega * (c1 + c2 * t)) * std::exp(-kScrollOmega * t);
+    return m_scrollTarget + (m_scrollFrom - m_scrollTarget) * std::exp(-t / AxisSmoother::kShrinkMs);
 }
 
 void TimeWindow::scrollBackSmoothly(double frames)
 {
     if (!m_paused || !std::isfinite(frames))
         return;
-    // 还在滚：从此刻的位置、带着此刻的速度接着走(位置和速度都不断)；没在滚就从静止出发
+    // 还在滚：从此刻画面的位置出发，靠向新目标
     const bool moving = m_scrollTimer.isActive();
     m_scrollFrom = moving ? animatedScroll() : scrollPosition();
-    m_scrollVelocity = moving ? animatedVelocity() : 0.0;
     m_scrollTarget = qBound(0.0, frames, double(maxScrollBack()));
     m_scrollClock.restart();
     if (!moving)
@@ -241,8 +229,7 @@ void TimeWindow::onScrollTick()
         return;
     }
     double position = animatedScroll();
-    // 到位：离目标不到 0.01 帧，速度也小到一帧(16 ms)挪不了 0.01 帧
-    const bool done = std::abs(m_scrollTarget - position) < 0.01 && std::abs(animatedVelocity()) * 16.0 < 0.01;
+    const bool done = std::abs(m_scrollTarget - position) < 0.01;  // 到位：离目标不到 0.01 帧
     if (done)
         position = m_scrollTarget;
     m_scrollTimer.stop();  // 先停：applyScrollPosition 存的是定下来的位置，currentRange 不再现算

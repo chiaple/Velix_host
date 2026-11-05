@@ -168,12 +168,12 @@ void TestFrameTime::timeWindowSmoothScroll()
     const TimeWindow::Range mid = window.currentRange();
     const double midBack = double(mid.scrolledBack) + mid.fraction;
     QVERIFY2(midBack > 0.0 && midBack < 200.0, qPrintable(QString::number(midBack)));
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 8000);
     QCOMPARE(window.currentRange().scrolledBack, qint64(200));
 
     // 目标超出数据：停在最老的数据上，不会一直跑
     window.scrollBackSmoothly(1e9);
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isScrolling(), 8000);
     QCOMPARE(window.currentRange().scrolledBack, window.maxScrollBack());
 
     // 别的滚动打断它
