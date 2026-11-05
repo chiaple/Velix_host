@@ -8,6 +8,7 @@ class ChannelStore;
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QLabel;
 class QWidget;
 class QTableWidget;
@@ -45,6 +46,7 @@ private:
     QString stepExpression(const QString &value) const;
 
     ChannelStore *m_store;
+    QFormLayout *m_sourceForm = nullptr;
     QComboBox *m_source = nullptr;
     QComboBox *m_channel = nullptr;
     QDoubleSpinBox *m_amplitude = nullptr;

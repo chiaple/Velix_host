@@ -36,6 +36,32 @@ QString number(double value)
 {
     return QString::number(value, 'g', 12);
 }
+
+// 填数的框：小数位数照常限制，但不补零(显示 1 而不是 1.000000)
+class NumberBox : public QDoubleSpinBox
+{
+public:
+    explicit NumberBox(QWidget *parent)
+        : QDoubleSpinBox(parent)
+    {
+        // 框里的字是内嵌的输入框画的，样式表的 padding 管不到：左边留白跟下拉框的字对齐
+        lineEdit()->setTextMargins(6, 0, 0, 0);
+    }
+
+protected:
+    QString textFromValue(double value) const override
+    {
+        QString text = locale().toString(value, 'f', decimals());
+        const QString point = locale().decimalPoint();
+        if (text.contains(point)) {
+            while (text.endsWith(QLatin1Char('0')))
+                text.chop(1);
+            if (text.endsWith(point))
+                text.chop(point.size());
+        }
+        return text;
+    }
+};
 } // namespace
 
 VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidget *parent)
@@ -53,25 +79,25 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
 
     m_channel = new QComboBox(this);
     m_channel->setObjectName(QStringLiteral("virtualInputChannel"));
-    m_amplitude = new QDoubleSpinBox(this);
+    m_amplitude = new NumberBox(this);
     m_amplitude->setRange(-1e9, 1e9);
     m_amplitude->setDecimals(6);
     m_amplitude->setValue(1.0);
-    m_frequency = new QDoubleSpinBox(this);
+    m_frequency = new NumberBox(this);
     m_frequency->setRange(0.0, 1e6);
     m_frequency->setDecimals(4);
     m_frequency->setValue(1.0);
     m_frequency->setSuffix(tr(" Hz"));
-    m_phase = new QDoubleSpinBox(this);
+    m_phase = new NumberBox(this);
     m_phase->setRange(-1000.0, 1000.0);
     m_phase->setDecimals(4);
     m_phase->setValue(0.0);
     m_phase->setSuffix(tr(" rad"));
-    m_constant = new QDoubleSpinBox(this);
+    m_constant = new NumberBox(this);
     m_constant->setRange(-1e9, 1e9);
     m_constant->setDecimals(6);
     m_constant->setValue(1.0);
-    m_sampleRate = new QDoubleSpinBox(this);
+    m_sampleRate = new NumberBox(this);
     m_sampleRate->setRange(1, 10000);
     m_sampleRate->setDecimals(0);
     m_sampleRate->setValue(1000);
@@ -86,12 +112,15 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     sourceForm->addRow(tr("频率"), m_frequency);
     sourceForm->addRow(tr("相位"), m_phase);
     sourceForm->addRow(tr("常数"), m_constant);
+    // 采样率跟信号源放同一个表单，左边标签和输入框才对得齐
+    sourceForm->addRow(tr("虚拟采样率"), m_sampleRate);
+    m_sourceForm = sourceForm;
 
     m_stepCards = new QWidget(this);
     m_stepLayout = new QVBoxLayout(m_stepCards);
     m_stepLayout->setContentsMargins(0, 0, 0, 0);
     m_stepLayout->setSpacing(6);
-    m_stepLayout->addStretch();
+    m_stepCards->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
     m_addStep = new QToolButton(this);
     m_addStep->setText(tr("＋ 添加处理步骤"));
@@ -102,12 +131,12 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addLayout(sourceForm);
-    layout->addWidget(new QLabel(tr("处理步骤（从上到下依次执行）"), this));
-    layout->addWidget(m_stepCards, 1);
+    // 小标题跟下面「条件分支」分组框的标题同一个样子
+    auto *stepsTitle = new QLabel(tr("处理步骤（从上到下依次执行）"), this);
+    stepsTitle->setProperty("role", "sectionTitle");
+    layout->addWidget(stepsTitle);
+    layout->addWidget(m_stepCards);  // 按步骤多少定高度，没有步骤时不留空
     layout->addLayout(stepButtons);
-    auto *rateForm = new QFormLayout;
-    rateForm->addRow(tr("虚拟采样率"), m_sampleRate);
-    layout->addLayout(rateForm);
 
     // 条件分支：当前 value（已经过上面的处理步骤）比较后二选一
     auto *conditionBox = new QGroupBox(tr("条件分支（可选）"), this);
@@ -139,6 +168,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     conditionFieldsForm->addRow(tr("条件不成立时设为"), m_falseValue);
     conditionForm->addRow(m_conditionFields);
     layout->addWidget(conditionBox);
+    layout->addStretch();  // 多出来的高度放最底下
 
     connect(m_source, &QComboBox::currentIndexChanged, this, [this] {
         updateSourceFields();
@@ -210,17 +240,21 @@ void VirtualChannelGraphEditor::refreshStepValues()
 
 void VirtualChannelGraphEditor::updateSourceFields()
 {
+    // 只显示当前信号源用得到的项，用不到的整行藏起来
     const QString source = m_source->currentData().toString();
-    m_channel->setEnabled(source == QLatin1String("channel"));
-    m_amplitude->setEnabled(source != QLatin1String("channel")
-                            && source != QLatin1String("constant"));
-    m_frequency->setEnabled(source == QLatin1String("sine")
-                            || source == QLatin1String("square")
-                            || source == QLatin1String("triangle"));
-    m_phase->setEnabled(m_frequency->isEnabled());
-    m_constant->setEnabled(source == QLatin1String("constant"));
+    const bool periodic = source == QLatin1String("sine") || source == QLatin1String("square")
+                          || source == QLatin1String("triangle");
+    const auto show = [this](QWidget *field, bool on) {
+        field->setEnabled(on);
+        m_sourceForm->setRowVisible(field, on);
+    };
+    show(m_channel, source == QLatin1String("channel"));
+    show(m_amplitude, source != QLatin1String("channel") && source != QLatin1String("constant"));
+    show(m_frequency, periodic);
+    show(m_phase, periodic);
+    show(m_constant, source == QLatin1String("constant"));
     // 信号源是实际通道：跟着设备帧算(跟随输入)，用不到虚拟采样率
-    m_sampleRate->setEnabled(source != QLatin1String("channel"));
+    show(m_sampleRate, source != QLatin1String("channel"));
     m_sampleRate->setToolTip(source == QLatin1String("channel")
         ? tr("信号源是实际通道：跟随设备帧计算，设备停发就停，用不到采样率。")
         : tr("没有设备数据时的采样率；多个持续生成的 function 共用其中最高的采样率。"));
@@ -273,6 +307,7 @@ void VirtualChannelGraphEditor::rebuildStepCards()
             widget->deleteLater();
         delete item;
     }
+    m_stepCards->setVisible(!m_steps.empty());  // 没有步骤：标题下面直接是「＋ 添加处理步骤」
 
     QStringList channels;
     if (m_store) {
