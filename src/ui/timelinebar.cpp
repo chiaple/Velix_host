@@ -61,6 +61,8 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
         pause();
         scrollBy(frames);
     });
+    // 拖完松手：画面还在往松手的位置追(拖动有平滑)，滑块先停在松手的地方等它，不往回跳一下(见 refreshSlider)
+    connect(m_bar, &TimelineSlider::released, this, [this] { m_releasedDrag = m_window->isScrolling(); });
     // 滑条上的滚轮：一格挪一小段，画面平滑跟过去
     m_bar->installEventFilter(this);
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
@@ -95,10 +97,12 @@ void TimelineBar::refreshSlider()
     const bool paused = m_window->isPaused();
     double maxBack = 0.0;
     double back = 0.0;
+    if (m_releasedDrag && !m_window->isScrolling())
+        m_releasedDrag = false;  // 画面追上了
     if (paused) {
         // 缓冲区里到暂停那一刻为止的数据：窗口左边前面的 + 往回翻的
         maxBack = double(range.first) + double(range.scrolledBack);
-        back = double(range.scrolledBack) + range.fraction;
+        back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack) + range.fraction;
     } else {
         const double buffered = double(m_store->bufferedFrames());
         maxBack = qMax(0.0, buffered - shown);
@@ -162,6 +166,7 @@ void TimelineBar::refresh()
 // 点滑轨翻页、滚轮：开着时间轴平滑就平滑地滑过去，关了直接到位
 void TimelineBar::scrollBy(double frames)
 {
+    m_releasedDrag = false;  // 点滑轨、滚轮：滑块跟着画面走
     if (Smoothing::timeline())
         m_window->scrollBySmoothly(frames);
     else

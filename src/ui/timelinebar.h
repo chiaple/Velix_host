@@ -41,6 +41,7 @@ private:
     QPushButton *m_pause;  // 实时时写「暂停」，暂停后写「继续」(回到最新)
 
     // 滑块的样子：暂停时冻结，继续时从冻结的样子平滑过渡到实时(见 refreshSlider)
+    bool m_releasedDrag = false;   // 刚拖完松手、画面还在追：滑块先停在松手的位置
     bool m_wasPaused = false;
     double m_lastWidth = 1.0;      // 上次画的滑块长度(占滑轨的几成)
     double m_lastPosition = 1.0;   // 上次画的滑块位置(0 = 最左，1 = 最右)
