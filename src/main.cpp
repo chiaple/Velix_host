@@ -3,6 +3,7 @@
 
 #include "ui/mainwindow.h"
 #include "ui/splashscreen.h"
+#include "ui/standardbuttontext.h"
 #include "ui/theme.h"
 
 int main(int argc, char *argv[])
@@ -14,6 +15,7 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("VelixHost"));
     // 版本号由 CMake 传进来(VELIX_VERSION)，「检查更新」拿它跟最新版本比，「配置」菜单里也显示
     QApplication::setApplicationVersion(QStringLiteral(VELIX_VERSION));
+    StandardButtonText::install(app);  // Qt 自带按钮(OK / Cancel …)显示中文
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 

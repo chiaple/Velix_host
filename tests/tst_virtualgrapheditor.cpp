@@ -30,6 +30,7 @@
 #include "ui/functiondialog.h"
 #include "ui/shortcutdialog.h"
 #include "ui/shortcuts.h"
+#include "ui/standardbuttontext.h"
 #include "ui/tile.h"
 #include "ui/waveformview.h"
 #include "data/timewindow.h"
@@ -52,6 +53,7 @@ private slots:
     void shortcutsSaveAndConflict();
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
+    void standardButtonsInChinese();
 };
 
 void TestVirtualGraphEditor::commonFilters()
@@ -478,6 +480,21 @@ void TestVirtualGraphEditor::pointsOnlyDraws()
         QVERIFY(!points.isNull());
         QVERIFY2(points != lines, qPrintable(QString::number(size)));
     }
+}
+
+// Qt 自带按钮的文字：装了翻译器以后全程序都是中文，没装的还是英文
+void TestVirtualGraphEditor::standardButtonsInChinese()
+{
+    StandardButtonText::install(*QCoreApplication::instance());
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Yes
+                             | QDialogButtonBox::No | QDialogButtonBox::Apply);
+    QCOMPARE(buttons.button(QDialogButtonBox::Ok)->text(), QStringLiteral("确定"));
+    QCOMPARE(buttons.button(QDialogButtonBox::Cancel)->text(), QStringLiteral("取消"));
+    QCOMPARE(buttons.button(QDialogButtonBox::Yes)->text(), QStringLiteral("是(&Y)"));
+    QCOMPARE(buttons.button(QDialogButtonBox::No)->text(), QStringLiteral("否(&N)"));
+    QCOMPARE(buttons.button(QDialogButtonBox::Apply)->text(), QStringLiteral("应用"));
+    // 只认按钮那几句，别的英文不动
+    QCOMPARE(QCoreApplication::translate("QLineEdit", "Cancel"), QStringLiteral("Cancel"));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

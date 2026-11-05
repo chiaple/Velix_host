@@ -316,6 +316,8 @@ qt_add_executable(appVelixHost
     src/ui/terminalview.cpp
     src/ui/theme.h
     src/ui/theme.cpp
+    src/ui/standardbuttontext.h
+    src/ui/standardbuttontext.cpp
     src/ui/appearancedialog.h
     src/ui/appearancedialog.cpp
     src/ui/imagecropdialog.h
@@ -530,6 +532,7 @@ target_link_libraries(tst_modelmesh PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modelmesh COMMAND tst_modelmesh)
 
 qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
+    src/ui/standardbuttontext.cpp src/ui/standardbuttontext.h
     src/ui/channelpanel.cpp src/ui/channelpanel.h
     src/ui/functiondialog.cpp src/ui/functiondialog.h
     src/ui/virtualchannelgrapheditor.cpp
