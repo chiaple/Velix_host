@@ -393,6 +393,22 @@ void TestAutomation::sharedValueUpdatesRunner()
     QVERIFY(store.toJson().value("variables").toObject().value("SPEED").toObject().value("value").toString()
             == QStringLiteral("150"));
     QVERIFY(!store.setSharedValue(QStringLiteral("UNKNOWN"), QStringLiteral("1")));
+
+    // 没被规则 / 流程(读配置时)用到的静态变量，改了不用重新代入
+    AutomationStore plain;
+    const QJsonObject plainConfig{{"variables", QJsonObject{
+        {"SPEED", QJsonObject{{"value", "100"}, {"static", true}}},
+        {"COUNT", QJsonObject{{"value", "0"}, {"static", true}}}}},
+        {"flows", QJsonArray{QJsonObject{{"id", "Send"}, {"steps", QJsonArray{
+            QJsonObject{{"type", "send"}, {"data", "SPEED ${SPEED}"}},
+            QJsonObject{{"type", "set"}, {"name", "COUNT"}, {"value", "${COUNT} + 1"}}}}}}}};
+    QVERIFY2(plain.load(plainConfig, nullptr, &errors), qPrintable(errors.join('\n')));
+    QSignalSpy refreshed(&plain, &AutomationStore::runtimeValuesChanged);
+    QVERIFY(plain.setSharedValue(QStringLiteral("COUNT"), QStringLiteral("5")));  // 流程运行时才换的
+    QCOMPARE(refreshed.size(), 0);
+    QVERIFY(plain.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("120")));
+    QCOMPARE(refreshed.size(), 1);
+    QCOMPARE(plain.runtimeFlows().first().steps.front().inlineCommand.content, QStringLiteral("SPEED 120"));
 }
 
 void TestAutomation::extractAfterKeyword()

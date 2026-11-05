@@ -100,6 +100,10 @@ private:
     QSet<QString> m_keptVariables;
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
+    // 改了会影响运行用的那份(读配置时就代入)的变量：规则里写了 ${名字} 的，
+    // 和流程里写了、又不是运行中才换的。别的静态变量改了不用重新代入(流程可能每秒改很多次)
+    QSet<QString> m_loadTimeNames;
+    void updateLoadTimeNames();
     ManualSend m_manualSend = ManualSend::Ask;
     QString m_onConnectFlow;
     int m_onConnectDelayMs = 0;

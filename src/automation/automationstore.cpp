@@ -60,7 +60,27 @@ void AutomationStore::updateKeptValue(const QString &name, const QString &value)
         return;
     m_variables.insert(name, value);
     emit keptValueChanged(name, value);
-    refreshRuntimeValues();
+    if (m_loadTimeNames.contains(name))
+        refreshRuntimeValues();
+}
+
+void AutomationStore::updateLoadTimeNames()
+{
+    // 拿空变量表代入一遍，「没定义」的就是写到的全部名字
+    QSet<QString> runtimeNames;
+    for (const Flow &flow : std::as_const(m_flows))
+        for (const QString &name : runtimeVariableNames(flow.steps))
+            runtimeNames.insert(name);
+    QStringList referenced;
+    for (const Rule &rule : std::as_const(m_rules))
+        expandVariables(rule.toJson(), {}, &referenced);
+    m_loadTimeNames = QSet<QString>(referenced.cbegin(), referenced.cend());
+    QStringList inFlows;
+    for (const Flow &flow : std::as_const(m_flows))
+        expandVariables(flow.toJson(), {}, &inFlows);
+    for (const QString &name : std::as_const(inFlows))
+        if (!runtimeNames.contains(name))
+            m_loadTimeNames.insert(name);
 }
 
 void AutomationStore::refreshRuntimeValues()
@@ -80,9 +100,12 @@ void AutomationStore::refreshRuntimeValues()
         QJsonArray steps = object.value("steps").toArray();
         applyFileBy(steps, m_variableFileBy);
         object.insert("steps", steps);
+        const QJsonObject expanded = expandVariables(object, loadTime, &missing).toObject();
+        for (const QString &name : std::as_const(runtimeNames))
+            missing.removeAll(name);  // 运行中的变量本来就留到运行时再换(跟 load 一样)
         Flow runtime;
-        if (!Flow::fromJson(expandVariables(object, loadTime, &missing).toObject(), runtime, &error)
-            || !missing.isEmpty()) return;
+        if (!missing.isEmpty() || !Flow::fromJson(expanded, runtime, &error))
+            return;
         flows.append(runtime);
     }
     QList<Rule> rules;
@@ -304,6 +327,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_onConnectFlow = onConnectFlow;
     m_onConnectDelayMs = onConnectDelayMs;
     m_unparsed = QJsonObject();
+    updateLoadTimeNames();
     emit rulesChanged();
     emit flowsChanged();
     emit changed();
