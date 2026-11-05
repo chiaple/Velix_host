@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QWidget>
 
 class QLabel;
@@ -11,6 +12,7 @@ class TimeWindow;
 // 时间轴滑块：跟视频播放器的进度条一样。
 // 整条滑轨代表缓冲区里的全部数据，滑块的长度是当前显示的那一段，滑块的位置是正在看哪一段。
 // 拖滑块、点滑轨、在上面滚滚轮都能翻到任意位置：拖滑块时画面直接跟手，点滑轨、滚轮时平滑滑过去；翻的时候自动暂停，不然画面会一直往前跑。
+// 暂停时滑条冻结在暂停那一刻，继续时滑块平滑过渡回实时的位置。
 // 所有波形图共用一个时间窗口，所以整个工作台只需要一条
 class TimelineBar : public QWidget
 {
@@ -28,7 +30,6 @@ protected:
 private:
     void refresh();
     void refreshSlider();
-    double behindLatest() const;
     void pause();
 
     ChannelStore *m_store;
@@ -36,6 +37,13 @@ private:
 
     TimelineSlider *m_bar;
     QLabel *m_label;
-    QPushButton *m_pause;
-    bool m_releasedDrag = false;  // 刚拖完松手、画面还在追：滑块先停在松手的位置  // 实时时写「暂停」，暂停后写「继续」(回到最新)
+    QPushButton *m_pause;  // 实时时写「暂停」，暂停后写「继续」(回到最新)
+
+    // 滑块的样子：暂停时冻结，继续时从冻结的样子平滑过渡到实时(见 refreshSlider)
+    bool m_wasPaused = false;
+    double m_lastWidth = 1.0;      // 上次画的滑块长度(占滑轨的几成)
+    double m_lastPosition = 1.0;   // 上次画的滑块位置(0 = 最左，1 = 最右)
+    double m_blendWidth = 1.0;     // 按继续那一刻的样子
+    double m_blendPosition = 1.0;
+    QElapsedTimer m_blendClock;    // 按继续以后过了多久；不在过渡中时无效
 };

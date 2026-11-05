@@ -12,6 +12,7 @@
 
 #include "data/channelstore.h"
 #include "data/frametime.h"
+#include "analysis/axissmoother.h"
 #include "data/timewindow.h"
 #include "ui/timelineslider.h"
 
@@ -49,15 +50,12 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     // 点滑轨翻页、滚轮才平滑地滑过去
     connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
         pause();
-        m_window->setScrollPosition(back - behindLatest());  // 滑条上从最新算，换成从暂停那一刻算
+        m_window->setScrollPosition(back);  // 暂停时滑条是按暂停那一刻画的，跟 TimeWindow 的「往回翻」同一个算法
     });
     connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
         pause();
-        m_releasedDrag = false;  // 点滑轨翻页：滑块跟着画面走
         m_window->scrollBySmoothly(frames);
     });
-    // 拖完松手：画面还在往松手的位置滑，滑块先停在松手的地方等它(见 refreshSlider)
-    connect(m_bar, &TimelineSlider::released, this, [this] { m_releasedDrag = m_window->isScrolling(); });
     // 滑条上的滚轮：一格挪一小段，画面平滑跟过去
     m_bar->installEventFilter(this);
     // 暂停 / 继续是同一个按钮：继续就是回到最新(往回翻的也一起取消)
@@ -80,27 +78,58 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
     refresh();
 }
 
-// 滑块按缓冲区里的实际位置画：整条滑轨是缓冲区里的全部数据，滑块是正在显示的那一段。
-// 暂停后数据还在进来，滑块会慢慢往左挪(看的那一段离最新越来越远)；继续时从那里滑回最右，不跳。
-// 「往回翻」在 TimeWindow 里是从暂停那一刻算的，滑条上是从最新算的，两边差 behindLatest() 帧
+// 滑块：整条滑轨是数据，滑块是正在显示的那一段。
+//   - 实时：滑轨是缓冲区里的全部数据，滑块贴在最右，数据进来慢慢变短
+//   - 暂停：滑轨冻结在暂停那一刻(用户要暂停时时间轴不动)，暂停后又进来的数据不算，
+//     滑块只跟着往回翻走。跟 TimeWindow 的「往回翻」是同一个算法，拖滑块直接换算
+//   - 继续：滑块从冻结时的位置和长度，平滑地(跟纵轴平滑同样快慢)过渡到实时的位置，不跳
 void TimelineBar::refreshSlider()
 {
     const TimeWindow::Range range = m_window->currentRange();
-    const double buffered = double(m_store->bufferedFrames());
     const double shown = double(qMax<qsizetype>(1, range.count));
-    // 拖完松手后画面还没追上：滑块停在松手的位置，不跟着画面往回跳一下再滑过去
-    if (m_releasedDrag && !m_window->isScrolling())
-        m_releasedDrag = false;
-    const double back = m_releasedDrag ? m_window->scrollTarget() + behindLatest()
-                                       : buffered - double(range.first + range.count) + range.fraction;
-    m_bar->setState(qMax(0.0, buffered - shown), shown, back);
-}
+    const bool paused = m_window->isPaused();
+    double maxBack = 0.0;
+    double back = 0.0;
+    if (paused) {
+        // 缓冲区里到暂停那一刻为止的数据：窗口左边前面的 + 往回翻的
+        maxBack = double(range.first) + double(range.scrolledBack);
+        back = double(range.scrolledBack) + range.fraction;
+    } else {
+        const double buffered = double(m_store->bufferedFrames());
+        maxBack = qMax(0.0, buffered - shown);
+        back = buffered - double(range.first + range.count) + range.fraction;  // 继续后滑回最新的途中还差多少
+    }
+    // 换成滑块的长度(占滑轨的几成)和位置(0 = 最左，1 = 最右)
+    double width = shown / (maxBack + shown);
+    double position = maxBack > 0.0 ? qBound(0.0, (maxBack - back) / maxBack, 1.0) : 1.0;
 
-// 暂停那一刻离最新差多少帧(暂停后又进来的)：滑条上的位置减掉它，就是 TimeWindow 的「往回翻」
-double TimelineBar::behindLatest() const
-{
-    const TimeWindow::Range range = m_window->currentRange();
-    return double(m_store->bufferedFrames() - (range.first + range.count)) - double(range.scrolledBack);
+    if (m_wasPaused && !paused) {  // 刚按了继续：从冻结时的样子开始过渡
+        m_blendWidth = m_lastWidth;
+        m_blendPosition = m_lastPosition;
+        m_blendClock.start();
+    }
+    m_wasPaused = paused;
+    if (paused) {
+        m_blendClock.invalidate();
+    } else if (m_blendClock.isValid()) {
+        const double left = std::exp(-double(m_blendClock.elapsed()) / AxisSmoother::kShrinkMs);
+        if (left < 0.001) {
+            m_blendClock.invalidate();
+        } else {
+            width += (m_blendWidth - width) * left;
+            position += (m_blendPosition - position) * left;
+        }
+    }
+    m_lastWidth = width;
+    m_lastPosition = position;
+
+    // 过渡中用的是比例：换回滑条认的「往回翻帧数」(一屏算 1 帧)
+    if (!paused && m_blendClock.isValid()) {
+        const double total = width < 1.0 ? (1.0 - width) / width : 0.0;
+        m_bar->setState(total, 1.0, total * (1.0 - position));
+        return;
+    }
+    m_bar->setState(maxBack, shown, back);
 }
 
 void TimelineBar::refresh()
@@ -163,7 +192,6 @@ bool TimelineBar::eventFilter(QObject *watched, QEvent *event)
             return true;  // 已经在最新，不能再往新的翻
         m_window->setPaused(true);
     }
-    m_releasedDrag = false;  // 滚轮：滑块跟着画面走
     m_window->scrollBySmoothly(frames);
     return true;
 }
