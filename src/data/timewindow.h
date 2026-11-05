@@ -69,7 +69,7 @@ public:
     // 没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
     // timeConstantMs：多快跟过去(3 倍走完 95%)，默认跟纵轴平滑一样；拖滑块用 kDragFollowMs，跟手又不生硬
     void scrollBackSmoothly(double frames, double timeConstantMs = AxisSmoother::kShrinkMs);
-    static constexpr double kDragFollowMs = 40.0;
+    static constexpr double kDragFollowMs = 100.0;  // 约 0.3 秒跟上(用户试过定的)
     // 直接放到往回第 frames 帧(带小数，马上到位，不平滑)：需要马上到位时用。
     // 负数同样能翻到暂停后才进来的数据。会打断平滑滚动
     void setScrollPosition(double frames);
