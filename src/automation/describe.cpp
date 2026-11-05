@@ -157,6 +157,23 @@ QString describeCheck(const Extract &extract, const Condition &condition)
     return subject;
 }
 
+QString describeVariableCheck(const QString &variable, const Extract &extract, const Condition &condition,
+                              const QString &value)
+{
+    if (variable.isEmpty())
+        return describeCheck(extract, condition);
+    const QString name = value.isNull() ? QObject::tr("变量 %1").arg(variable)
+                                        : QObject::tr("变量 %1(%2)").arg(variable, value);
+    // 整个变量拿来比(取值是「整行」，最常见)：主语就是变量本身，不写「整行」免得误会成在判断设备那一行
+    if (extract.mode == Extract::Mode::WholeLine) {
+        const QString whole = describeExtract(extract);
+        const QString check = describeCheck(extract, condition);
+        if (check.startsWith(whole))
+            return name + check.mid(whole.size());
+    }
+    return QObject::tr("%1：%2").arg(name, describeCheck(extract, condition));
+}
+
 QString describeCheckPlain(const Extract &extract, const Condition &condition)
 {
     QString subject = describeExtract(extract);
@@ -230,10 +247,10 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     case Step::Type::Delay:
         return QObject::tr("%1 ms").arg(step.ms);
     case Step::Type::If:
-        // 判断变量时前面写上变量名：「变量 COUNT：整行 >= "3"」
+        // 判断变量时主语是变量：「变量 COUNT >= "3"」
         return step.variable.isEmpty()
                    ? describeCheck(step.extract, step.condition)
-                   : QObject::tr("变量 %1：%2").arg(step.variable, describeCheck(step.extract, step.condition));
+                   : describeVariableCheck(step.variable, step.extract, step.condition);
     case Step::Type::Log:
         return step.message;
     case Step::Type::Repeat: {
@@ -243,7 +260,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (step.hasUntil) {
             const QString check = describeCheck(step.extract, step.condition);
             parts.append(step.variable.isEmpty() ? QObject::tr("直到 %1").arg(check)
-                                                 : QObject::tr("直到变量 %1：%2").arg(step.variable, check));
+                                                 : QObject::tr("直到%1").arg(describeVariableCheck(step.variable, step.extract, step.condition)));
         }
         return parts.join(QStringLiteral(" · "));
     }

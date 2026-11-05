@@ -193,8 +193,12 @@ void FlowRunner::advance()
                 bool done = false;
                 if (repeat.hasUntil) {
                     const Evaluation result = check(repeat, m_lastLine);
+                    const QString subject = repeat.variable.isEmpty()
+                                                ? describeCheck(repeat.extract, repeat.condition)
+                                                : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
+                                                                        expand(QStringLiteral("${%1}").arg(repeat.variable)));
                     emit logMessage(tr("循环结束条件 %1：%2")
-                                        .arg(describeCheck(repeat.extract, repeat.condition),
+                                        .arg(subject,
                                              result.matched ? tr("满足，结束循环") : tr("不满足")));
                     done = result.matched;
                 }
@@ -281,7 +285,12 @@ void FlowRunner::execute(const Step &step)
         return;
     case Step::Type::If: {
         const Evaluation result = check(step, m_lastLine);
-        emit logMessage(tr("判断 %1：%2").arg(describeCheck(step.extract, step.condition),
+        // 判断变量时写出变量名和它现在的值，不写成「整行」(会误会成在判断设备那一行)
+        const QString subject = step.variable.isEmpty()
+                                    ? describeCheck(step.extract, step.condition)
+                                    : describeVariableCheck(step.variable, step.extract, step.condition,
+                                                            expand(QStringLiteral("${%1}").arg(step.variable)));
+        emit logMessage(tr("判断 %1：%2").arg(subject,
                                                result.matched ? tr("满足") : tr("不满足")));
         const std::vector<Step> &branch = result.matched ? step.thenSteps : step.elseSteps;
         m_stack.last().blocks.append(Block{&branch, 0});

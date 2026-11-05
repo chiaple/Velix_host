@@ -1431,6 +1431,17 @@ void TestAutomation::describeCheckPlainReadable()
     c.op = Condition::Op::Contains;
     c.expected = QStringLiteral("OK");
     QCOMPARE(describeCheckPlain(whole, c), QStringLiteral("整行 包含 「OK」"));
+
+    // 判断变量：主语是变量，不写「整行」；运行日志带上现在的值
+    c.op = Condition::Op::NotEqual;
+    c.expected = QStringLiteral("7583");
+    QCOMPARE(describeVariableCheck("FLASH_CRC", whole, c), QStringLiteral("变量 FLASH_CRC != \"7583\""));
+    QCOMPARE(describeVariableCheck("FLASH_CRC", whole, c, "1111"), QStringLiteral("变量 FLASH_CRC(1111) != \"7583\""));
+    Extract part;
+    part.mode = Extract::Mode::Split;
+    part.delimiter = QStringLiteral(",");
+    part.index = 1;
+    QCOMPARE(describeVariableCheck("V", part, c), QStringLiteral("变量 V：按「,」切开第 1 段 != \"7583\""));
 }
 
 void TestAutomation::describeSteps()

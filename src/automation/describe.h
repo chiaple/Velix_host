@@ -25,6 +25,11 @@ QString describeExtract(const Extract &extract);
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
 
+// 判断变量的(if / repeat 的 until 写了 variable)：「变量 COUNT >= "3"」；取值不是整行时「变量 COUNT：……」。
+// value 不是空的(QString())就在变量名后面带上现在的值：「变量 COUNT(2) >= "3"」(运行日志用)
+QString describeVariableCheck(const QString &variable, const Extract &extract, const Condition &condition,
+                              const QString &value = QString());
+
 // 同上，但更像人话，给规则卡片这类一眼扫过去的地方：简单的正则翻成「已运行 N 秒」，
 // 比较符写成 ≥ ≠，数字不加引号。翻不了的正则照原样写。精确的写法放悬停提示里(describeCheck)
 QString describeCheckPlain(const Extract &extract, const Condition &condition);
