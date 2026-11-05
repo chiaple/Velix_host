@@ -104,7 +104,7 @@ private:
     void syncWindowBox();
     void editFrameInterval();       // 「Δt」按钮：填每帧间隔
     void refreshIntervalLabels();   // 「Δt」按钮上的字、对不上时发光(每秒刷新一次)
-    QString intervalToolTip() const;  // 「Δt」的悬停提示：鼠标停上去时才算
+    QString intervalToolTip() const;  // 「Δt」的悬停提示：只写实测间隔，提示开着时定时刷新
 
     ChannelStore *m_store;
     FunctionManager *m_functions;

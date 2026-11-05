@@ -5,6 +5,7 @@
 
 #include <functional>
 
+class QTimer;
 class QVariantAnimation;
 
 // 会发光的按钮：在普通按钮上面叠画一圈光(边框 + 从四边往里渐淡的内发光)，亮度缓慢一明一暗("呼吸")。
@@ -21,8 +22,8 @@ public:
     void setGlowColor(const QColor &color);
     QColor glowColor() const { return m_color; }
 
-    // 悬停提示在鼠标停上去的那一刻才算(比如要写当时的实测值)，不用定时 setToolTip：
-    // 定时改提示文字，刚弹出来的提示可能被刷掉
+    // 悬停提示由 provider 现算(比如要写当时的实测值)，提示开着时每半秒重算一次、原地更新文字。
+    // 不用定时 setToolTip：定时改提示文字，刚弹出来的提示可能被刷掉
     void setToolTipProvider(std::function<QString()> provider) { m_toolTipProvider = std::move(provider); }
 
 protected:
@@ -34,4 +35,6 @@ private:
     double m_breath = 1.0;            // 呼吸的亮度，0.45 ~ 1 之间来回变
     QVariantAnimation *m_animation;   // 驱动呼吸的动画，只在发光时跑
     std::function<QString()> m_toolTipProvider;
+    QTimer *m_toolTipTimer;           // 提示开着时定时刷新文字
+    QPoint m_toolTipPos;              // 提示弹出的位置(屏幕坐标)，刷新时原地更新
 };

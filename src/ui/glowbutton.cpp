@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QToolTip>
 #include <QPainterPath>
+#include <QTimer>
 #include <QVariantAnimation>
 
 namespace {
@@ -17,7 +18,18 @@ constexpr int kBreathMs = 1600;      // 一明一暗一个来回多久
 GlowButton::GlowButton(QWidget *parent)
     : QPushButton(parent)
     , m_animation(new QVariantAnimation(this))
+    , m_toolTipTimer(new QTimer(this))
 {
+    // 提示开着：每半秒按 provider 重算一次文字(同一个控件的提示 showText 是原地改字，不会闪)；
+    // 提示关了或鼠标移走就停
+    m_toolTipTimer->setInterval(500);
+    connect(m_toolTipTimer, &QTimer::timeout, this, [this] {
+        if (!QToolTip::isVisible() || !underMouse() || !m_toolTipProvider) {
+            m_toolTipTimer->stop();
+            return;
+        }
+        QToolTip::showText(m_toolTipPos, m_toolTipProvider(), this);
+    });
     // QVariantAnimation：在一段时间里把一个数从起点慢慢变到终点，每变一次发 valueChanged。
     // 这里让亮度 1 → 0.45 → 1 循环，配合 InOutSine 曲线，变化是柔和的，不是一跳一跳的
     m_animation->setDuration(kBreathMs);
@@ -51,7 +63,9 @@ void GlowButton::setGlowColor(const QColor &color)
 bool GlowButton::event(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip && m_toolTipProvider) {
-        QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), m_toolTipProvider(), this);
+        m_toolTipPos = static_cast<QHelpEvent *>(event)->globalPos();
+        QToolTip::showText(m_toolTipPos, m_toolTipProvider(), this);
+        m_toolTipTimer->start();
         return true;
     }
     return QPushButton::event(event);

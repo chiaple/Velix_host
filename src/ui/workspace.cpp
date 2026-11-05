@@ -876,26 +876,14 @@ void Workspace::refreshIntervalLabels()
         QColor(mix(from.red(), to.red()), mix(from.green(), to.green()), mix(from.blue(), to.blue())));
 }
 
-// 「Δt」的悬停提示：鼠标停上去时才算，第一行就是实测间隔
+// 「Δt」的悬停提示：只写实测间隔，提示开着时每半秒刷新一次(GlowButton 负责刷新)。
+// 设的 Δt 按钮上就写着，对不上时按钮会发光，点开对话框能看到详细对照
 QString Workspace::intervalToolTip() const
 {
-    const double interval = m_window->frameIntervalUs();
     const double rate = m_rateMeter->rate();
-    const bool receiving = rate > 0.0 && m_rateMeter->isReceiving();
-    const double measured = receiving ? 1e6 / rate : 0.0;
-
-    QStringList lines;
-    lines << (receiving ? tr("实测间隔 %1(每秒 %L2 帧，最近 5 秒平均)").arg(FrameTime::formatInterval(measured)).arg(qRound(rate))
-                        : tr("实测间隔：最近没收到数据，测不出来"));
-    lines << (interval > 0.0 ? tr("设的 Δt %1：横轴、游标读数、导出的 CSV 按它算时间").arg(FrameTime::formatInterval(interval))
-                             : tr("Δt 未设：横轴显示帧号。设了就按时间显示"));
-    if (FrameTime::mismatched(interval, measured)) {
-        const int percent = qRound(std::abs(measured - interval) / interval * 100.0);
-        lines << (measured > interval ? tr("差了 %1%：实测比 Δt 长，Δt 可能填错了，或者设备在丢帧、发一阵停一阵").arg(percent)
-                                      : tr("差了 %1%：实测比 Δt 短，设备实际发得比 Δt 快，Δt 可能填错了").arg(percent));
-    }
-    lines << tr("点一下修改");
-    return lines.join(QLatin1Char('\n'));
+    if (rate <= 0.0 || !m_rateMeter->isReceiving())
+        return tr("实测间隔：最近没收到数据，测不出来");
+    return tr("实测间隔 %1(每秒 %L2 帧，最近 5 秒平均)").arg(FrameTime::formatInterval(1e6 / rate)).arg(qRound(rate));
 }
 
 // 「Δt」对话框：填数值、选单位；下面显示实测值，「用实测值」一键填进去
