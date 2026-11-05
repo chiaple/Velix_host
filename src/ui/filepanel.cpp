@@ -36,6 +36,7 @@
 #include "data/filestore.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -127,6 +128,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->addWidget(m_search);
     layout->addWidget(m_noMatch);
     layout->addWidget(m_hint, 1);
+    connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FilePanel::rebuild);
     layout->addWidget(m_scroll, 1);
 
     connect(m_store, &FileStore::changed, this, &FilePanel::rebuild);
@@ -188,7 +190,7 @@ void FilePanel::rebuild()
         const bool hasChildren = std::any_of(folders.cbegin(), folders.cend(), [&](const QString &f) {
             return !folder.isEmpty() && FileStore::folderParent(f) == folder;
         });
-        if (members.isEmpty() && !hasChildren) {  // 空文件夹：提示怎么往里放文件
+        if (members.isEmpty() && !hasChildren && HelpText::shown()) {  // 空文件夹：提示怎么往里放文件
             auto *empty = new QLabel(tr("空文件夹。把文件拖到这里，或者点右边的 ⋯ →「在这里添加文件」"));
             empty->setProperty("role", "commandContent");
             empty->setWordWrap(true);
@@ -215,7 +217,7 @@ void FilePanel::rebuild()
 
     const bool empty = m_store->count() == 0 && folders.isEmpty();
     m_search->setVisible(!empty);
-    m_hint->setVisible(empty);
+    m_hint->setVisible(empty && HelpText::shown());  // 关了说明文字就空着
     m_scroll->setVisible(!empty);
 }
 

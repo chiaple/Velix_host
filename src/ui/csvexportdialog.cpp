@@ -11,6 +11,7 @@
 #include "data/channelstore.h"
 #include "data/timewindow.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 CsvExportDialog::CsvExportDialog(const ChannelStore *store, const TimeWindow *window, QWidget *parent)
     : QDialog(parent)
@@ -22,6 +23,7 @@ CsvExportDialog::CsvExportDialog(const ChannelStore *store, const TimeWindow *wi
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     // 范围：两个单选按钮。同一个父控件下的 QRadioButton 自动互斥(选一个另一个就取消)
     m_allRange = CsvExport::bufferedRange(*store);

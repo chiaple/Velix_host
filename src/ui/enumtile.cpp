@@ -21,6 +21,7 @@
 
 #include "data/channelstore.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -208,6 +209,7 @@ void EnumTile::openSettings()
     auto *header = new QLabel(tr("数值 → 显示的文字和颜色(通道的值四舍五入成整数再查表，表里没有的显示「未定义」)"), &dialog);
     header->setProperty("role", "note");
     header->setWordWrap(true);
+    HelpText::attach(header);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));

@@ -16,6 +16,7 @@
 
 #include <QMenu>
 #include "ui/channellistmodel.h"
+#include "ui/helptext.h"
 
 
 ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
@@ -169,11 +170,12 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     hint->setProperty("role", "hint");
     hint->setAlignment(Qt::AlignCenter);
     auto updateHint = [this, store, hint, table] {
-        hint->setVisible(store->count() == 0);
+        hint->setVisible(store->count() == 0 && HelpText::shown());  // 关了说明文字就空着
         table->setVisible(store->count() > 0);
         emit countChanged(store->count());
     };
     connect(store, &ChannelStore::channelsChanged, this, updateHint);
+    connect(HelpText::notifier(), &HelpText::Notifier::changed, this, updateHint);
     updateHint();
 
     // 数值每秒刷新 10 次

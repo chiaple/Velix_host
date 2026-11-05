@@ -15,6 +15,7 @@
 #include "automation/automationstore.h"
 #include "data/channelstore.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 IndicatorTile::IndicatorTile(const QString &title, ChannelStore *channels,
                              Automation::AutomationStore *automation, QWidget *parent)
@@ -112,6 +113,7 @@ void IndicatorTile::openSettings()
     auto *danger = number(m_danger);
     auto *note = new QLabel(tr("故障阈值大于警告阈值时监测上限；小于时监测下限。"), &dialog);
     note->setWordWrap(true);
+    HelpText::attach(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));

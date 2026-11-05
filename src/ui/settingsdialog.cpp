@@ -17,10 +17,12 @@
 #include "ui/appearancedialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/shortcutdialog.h"
+#include "ui/helptext.h"
 
 namespace {
 // 简单的设置页：一行说明，下面放按钮这些。标题不用写：窗口右边上面的大标题就是分类名
-QWidget *page(const QString &title, const QString &description, QWidget *parent)
+// help：这行字是不是说明(「设置」→「常规」里关了就不显示)；「关于」里的版本号不是
+QWidget *page(const QString &title, const QString &description, QWidget *parent, bool help = true)
 {
     Q_UNUSED(title);
     auto *widget = new QWidget(parent);
@@ -31,6 +33,8 @@ QWidget *page(const QString &title, const QString &description, QWidget *parent)
     text->setWordWrap(true);
     text->setProperty("role", "hint");
     layout->addWidget(text);
+    if (help)
+        HelpText::attach(text);
     layout->addStretch();
     return widget;
 }
@@ -55,7 +59,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     pageTitle->setObjectName(QStringLiteral("settingsPageTitle"));
 
     const QList<QPair<QString, QWidget *>> pages = {
-        {tr("常规"), page(tr("常规"), tr("这里以后放启动行为、语言等常规选项。"), m_pages)},
+        {tr("常规"), makeGeneralPage()},
         {tr("外观"), m_appearance = new AppearanceDialog(m_pages, true)},
         {tr("快捷键"), m_shortcuts = new ShortcutDialog(m_pages, true)},
         {tr("协议"), m_protocols = new CustomProtocolDialog(
@@ -85,6 +89,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     okButton->setDefault(true);
     applyButton->setToolTip(tr("保存现在的设置，窗口不关"));
     auto applyAll = [this] {
+        if (m_showHelp)
+            HelpText::setShown(m_showHelp->isChecked());
         if (m_appearance)
             m_appearance->save();
         if (m_shortcuts) {
@@ -192,12 +198,26 @@ QWidget *SettingsDialog::makeConfigPage(const SettingsActions &actions)
     return widget;
 }
 
+QWidget *SettingsDialog::makeGeneralPage()
+{
+    auto *widget = page(tr("常规"),
+                        tr("界面上的说明文字(虚线框里的提示、对话框里的灰字说明、侧边栏空着时的引导)"
+                           "可以在这里关掉，省出地方。报错和预览不受影响，一直显示。"),
+                        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    m_showHelp = new QCheckBox(tr("显示说明文字"), widget);
+    m_showHelp->setChecked(HelpText::shown());
+    m_showHelp->setToolTip(tr("刚开始用时建议打开；熟悉了可以关掉，需要时再回来打开"));
+    layout->insertWidget(layout->count() - 1, m_showHelp);
+    return widget;
+}
+
 QWidget *SettingsDialog::makeAboutPage()
 {
     auto *widget = page(tr("关于"),
                         tr("Velix 上位机 v%1\n\n通用嵌入式调试上位机，支持串口、TCP、UDP、WebSocket、MQTT、SSH 和回放。")
                             .arg(QCoreApplication::applicationVersion()),
-                        m_pages);
+                        m_pages, false);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     auto *website = new QPushButton(tr("打开项目网站"), widget);
     connect(website, &QPushButton::clicked, this, [] {

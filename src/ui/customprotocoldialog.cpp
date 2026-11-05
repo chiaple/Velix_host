@@ -27,6 +27,7 @@
 #include <cmath>
 
 #include "comm/customprotocolstore.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -165,6 +166,7 @@ void CustomProtocolDialog::buildUi()
                             this);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
+    HelpText::attach(hint);
 
     // 左边：协议列表 + 新建 / 复制 / 删除
     m_list = new QListWidget(this);
@@ -303,6 +305,7 @@ void CustomProtocolDialog::buildUi()
     checksumForm->addRow(QString(), m_checksumComplement);
     auto *checksumHint = new QLabel(tr("字节数按类型自动（和 / CRC8 = 1，CRC16 = 2，CRC32 = 4）"), m_checksumDetails);
     checksumHint->setProperty("role", "hint");
+    HelpText::attach(checksumHint);
     checksumForm->addRow(checksumHint);
     checksumLayout->addWidget(m_checksumDetails);
     formLayout->addWidget(checksumGroup);
@@ -318,6 +321,7 @@ void CustomProtocolDialog::buildUi()
     auto *testLayout = new QVBoxLayout(testPage);
     auto *testHint = new QLabel(tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"), testPage);
     testHint->setProperty("role", "hint");
+    HelpText::attach(testHint);
     m_testInput = new QPlainTextEdit(testPage);
     m_testInput->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_testInput->setPlaceholderText(tr("AA 55 39 30 FE 0C 00 00"));

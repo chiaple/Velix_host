@@ -7,6 +7,7 @@
 #include <QVBoxLayout>
 
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 ConfigDialog::ConfigDialog(Mode mode, const QList<ConfigBundle::Part> &available, QWidget *parent)
     : QDialog(parent)
@@ -21,6 +22,7 @@ ConfigDialog::ConfigDialog(Mode mode, const QList<ConfigBundle::Part> &available
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(note);

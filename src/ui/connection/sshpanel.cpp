@@ -16,6 +16,7 @@
 #include <QToolButton>
 
 #include "comm/sshsource.h"
+#include "ui/helptext.h"
 
 SshPanel::SshPanel(QWidget *parent)
     : ConnectionPanel(parent)
@@ -130,6 +131,7 @@ void SshPanel::openSettings()
                             &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("保存"));

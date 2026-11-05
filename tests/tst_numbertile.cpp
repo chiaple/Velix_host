@@ -1,7 +1,9 @@
 #include <QDoubleSpinBox>
+#include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -12,6 +14,7 @@
 #include "data/channelstore.h"
 #include "ui/indicatortile.h"
 #include "ui/numbertile.h"
+#include "ui/helptext.h"
 
 class TestNumberTile : public QObject
 {
@@ -20,6 +23,7 @@ private slots:
     void sharesValueAndSendsPreset();
     void indicatorTracksChannel();
     void loadingDoesNotOverwriteVariable();
+    void helpTextToggle();
 };
 
 void TestNumberTile::sharesValueAndSendsPreset()
@@ -103,6 +107,40 @@ void TestNumberTile::loadingDoesNotOverwriteVariable()
     QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("70.000"));
     QCOMPARE(kept.size(), 1);
     QCOMPARE(changed.size(), 0);
+}
+
+// 「设置」→「常规」→「显示说明文字」：默认显示；关掉后说明连同表单里那一行一起藏起来，打开又回来
+void TestNumberTile::helpTextToggle()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));  // 不碰真正的设置
+    QSettings().remove(QStringLiteral("ui/showHelp"));
+    QVERIFY(HelpText::shown());
+
+    QWidget window;
+    auto *form = new QFormLayout(&window);
+    auto *label = new QLabel(QStringLiteral("说明"), &window);
+    form->addRow(QStringLiteral("名字"), new QLabel(QStringLiteral("值"), &window));
+    form->addRow(label);
+    HelpText::attach(label);
+    window.show();
+    QVERIFY(label->isVisible());
+
+    QSignalSpy changed(HelpText::notifier(), &HelpText::Notifier::changed);
+    HelpText::setShown(false);
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(!label->isVisible());
+    QVERIFY(!form->isRowVisible(label));
+    HelpText::setShown(true);
+    QVERIFY(label->isVisible());
+
+    // 关着的时候新打开的对话框：一开始就不显示
+    HelpText::setShown(false);
+    QWidget other;
+    auto *note = new QLabel(QStringLiteral("说明"), &other);
+    HelpText::attach(note);
+    other.show();
+    QVERIFY(!note->isVisible());
+    QSettings().remove(QStringLiteral("ui/showHelp"));
 }
 
 QTEST_MAIN(TestNumberTile)

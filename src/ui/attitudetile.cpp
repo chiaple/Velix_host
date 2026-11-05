@@ -38,6 +38,7 @@
 #include "data/channelstore.h"
 #include "data/modelmesh.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -1148,6 +1149,7 @@ void AttitudeTile::openSettings()
     auto *modelHint = new QLabel(tr("支持 OBJ / STL，自动缩放；面数太多会自动简化。"), &dialog);
     modelHint->setProperty("role", "hint");
     modelHint->setWordWrap(true);
+    HelpText::attach(modelHint);
     modelHint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     connect(loadModel, &QPushButton::clicked, &dialog, [&] {

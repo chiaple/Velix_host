@@ -14,6 +14,7 @@
 
 #include "comm/mqttsource.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 MqttPanel::MqttPanel(QWidget *parent)
     : ConnectionPanel(parent)
@@ -101,6 +102,7 @@ void MqttPanel::openSettings()
     newline->setChecked(m_appendNewline);
     auto *note = new QLabel(tr("设备发的是 JustFloat 这类二进制波形时，把补换行去掉"), &dialog);
     note->setProperty("role", "note");
+    HelpText::attach(note);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("保存"));

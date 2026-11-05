@@ -15,6 +15,7 @@
 #include <cmath>
 
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -180,6 +181,7 @@ ImageCropDialog::ImageCropDialog(const QPixmap &source, int rotation, double asp
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     m_zoom->setRange(kSliderScale, int(CropView::kMaxZoom * kSliderScale));
     auto *reset = new QPushButton(tr("用整张图"), this);

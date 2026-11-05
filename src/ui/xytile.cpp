@@ -24,6 +24,7 @@
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 constexpr int kTrailBuckets = 12;
@@ -481,6 +482,7 @@ void XYTile::openSettings()
                                "左键拖动平移，双击恢复自动范围。"), &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
+    HelpText::attach(hint);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);

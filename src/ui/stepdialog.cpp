@@ -25,6 +25,7 @@
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/variablebutton.h"
+#include "ui/helptext.h"
 
 using Automation::Flow;
 using Automation::Step;
@@ -145,6 +146,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                           "启动后流程正常跑完也继续发送，直到「停止持续发送」步骤、手动停止或断开连接；"
                                           "流程失败或被停止时一起停。"), this);
         channelNote->setWordWrap(true);
+        HelpText::attach(channelNote);
         m_form->addRow(channelNote);
         connect(m_channelAction, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         break;
@@ -206,6 +208,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             auto *note = new QLabel(tr("满足 / 不满足时做什么，在流程编辑窗口里这一步下面添加"), this);
             note->setProperty("role", "commandContent");
             m_form->addRow(note);
+            HelpText::attach(note);
             addCheckSource();
             m_form->addRow(m_match);
             break;
@@ -257,6 +260,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                 this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
+        HelpText::attach(note);
         m_form->addRow(tr("执行"), m_times);
         m_form->addRow(QString(), m_until);
         addCheckSource();
@@ -273,6 +277,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         note->setWordWrap(true);
         m_form->addRow(tr("跳到"), m_gotoTarget);
         m_form->addRow(note);
+        HelpText::attach(note);
         break;
     }
     case Step::Type::Set: {
@@ -288,6 +293,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_setNote = new QLabel(this);
         m_setNote->setProperty("role", "note");
         m_setNote->setWordWrap(true);
+        HelpText::attach(m_setNote);
         auto updateSetNote = [this] {
             const bool calc = m_setCalc->isChecked();
             m_setValue->setPlaceholderText(calc ? tr("比如 N + 1、ch(\"温度\") * 0.5、T > 80")
@@ -394,6 +400,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                 this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
+        HelpText::attach(note);
         m_form->addRow(note);
         break;
     }
@@ -453,6 +460,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         auto *note = new QLabel(tr("XMODEM / YMODEM 会自己等设备发 'C' 再开始，前面不用加「等待」"), this);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
+        HelpText::attach(note);
 
         m_form->addRow(tr("文件"), m_file);
         m_form->addRow(QString(), m_ownOptions);

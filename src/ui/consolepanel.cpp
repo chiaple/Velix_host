@@ -31,6 +31,7 @@
 #include "data/terminalscreen.h"
 #include "ui/lineending.h"
 #include "ui/terminalview.h"
+#include "ui/helptext.h"
 
 ConsolePanel::ConsolePanel(QWidget *parent)
     : QWidget(parent)
@@ -548,6 +549,7 @@ void ConsolePanel::openSettings(QWidget *anchor)
         auto *label = new QLabel(text, &dialog);
         label->setProperty("role", "note");
         label->setWordWrap(true);
+        HelpText::attach(label);
         return label;
     };
 

@@ -58,6 +58,7 @@
 #include "ui/waveformview.h"
 #include "ui/glowbutton.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -421,6 +422,7 @@ void Workspace::addPage(const QString &name)
     auto *empty = new QWidget;
     auto *hint = new QLabel(tr("空白页面\n右键空白处，或者点上面的「工作台」菜单放控件"), empty);
     hint->setProperty("role", "note");
+    HelpText::attach(hint);
     hint->setAlignment(Qt::AlignCenter);
     auto *addConsole = new QPushButton(tr("放一个命令行"), empty);
     addConsole->setToolTip(tr("占满这一页的命令行。几个命令行控件显示的是同一份记录"));
@@ -907,6 +909,7 @@ void Workspace::editFrameInterval()
                             &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     // 单位：数值框里填的数乘以单位的倍数就是微秒
     auto *unit = new QComboBox(&dialog);

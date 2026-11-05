@@ -45,6 +45,7 @@
 #include "ui/ruledialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
+#include "ui/helptext.h"
 
 using Automation::AutomationStore;
 using Automation::Flow;
@@ -325,6 +326,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     layout->addLayout(bottom);
 
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
+    connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FlowPanel::rebuild);
     // 保留的变量被流程改了：只改那一格，不重建整个列表(流程可能一秒改好几次)；正在编辑那一格时不打断
     connect(m_store, &AutomationStore::keptValueChanged, this, [this](const QString &name, const QString &value) {
         for (QLineEdit *edit : findChildren<QLineEdit *>()) {
@@ -404,6 +406,7 @@ void FlowPanel::rebuild()
                       : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
                            "规则在设备的回复满足条件时自动启动流程。\n\n"
                            "点「＋ 新建流程」一步步添加，或者先加入示例看看"));
+    hint->setVisible(m_store->hasUnparsed() || HelpText::shown());  // 读不进来是报错，一直显示
     m_empty->findChild<QPushButton *>(QStringLiteral("exampleButton"))->setVisible(!m_store->hasUnparsed());
     m_createRow->setVisible(!m_store->hasUnparsed());
 
@@ -630,6 +633,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
                              row);
     usage->setProperty("role", "commandContent");
     usage->setWordWrap(true);  // 侧边栏窄，说明折行显示全
+    HelpText::attach(usage);
 
     auto *grid = new QGridLayout(row);
     grid->setContentsMargins(10, 8, 6, 8);
@@ -1256,6 +1260,7 @@ void FlowPanel::showReference(QWidget *parent)
                             &dialog);
     hint->setProperty("role", "note");
     hint->setWordWrap(true);
+    HelpText::attach(hint);
 
     auto *row = new QHBoxLayout;
     row->addWidget(forAi);

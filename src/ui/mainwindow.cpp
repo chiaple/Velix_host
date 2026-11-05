@@ -110,6 +110,7 @@
 #include "ui/soundplayer.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
+#include "ui/helptext.h"
 
 #include <algorithm>
 #include <memory>
@@ -671,13 +672,14 @@ void MainWindow::configureChannelSend(int channelIndex)
         const bool usePreset = templateSource->currentIndex() == 1;
         format->setVisible(!usePreset);
         preset->setVisible(usePreset);
-        form->setRowVisible(presetNote, usePreset);
+        form->setRowVisible(presetNote, usePreset && HelpText::shown());
     };
     connect(templateSource, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog,
             [updateTemplateSource](int) { updateTemplateSource(); });
     auto *note = new QLabel(tr("跟随模式逐点发送；手动间隔只取检查时最新的有效点。无有效值时跳过，连接断开后自动停止。\n"
                                "发出去的值记在「通道名 · 已发送」通道里(开始发送时自动出现)，加到波形里能跟原通道对比。"), &dialog);
     note->setWordWrap(true);
+    HelpText::attach(note);
     form->addRow(tr("通道"), channel);
     // 方式和间隔、内容来源和内容各放一行：左边选哪种，右边填那一种要的
     auto *modeRow = new QHBoxLayout;

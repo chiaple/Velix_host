@@ -26,6 +26,7 @@
 #include "data/commandstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -89,6 +90,7 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     layout->setSpacing(8);
     layout->addWidget(addButton);
     layout->addWidget(m_hint, 1);
+    connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &CommandPanel::rebuild);
     layout->addWidget(m_scroll, 1);
 
     connect(m_store, &CommandStore::changed, this, &CommandPanel::rebuild);
@@ -139,7 +141,7 @@ void CommandPanel::rebuild()
     }
 
     const bool empty = m_store->count() == 0;
-    m_hint->setVisible(empty);
+    m_hint->setVisible(empty && HelpText::shown());  // 关了说明文字就空着
     m_scroll->setVisible(!empty);
     m_dropLine->raise();  // 插入线一直在所有行上面
     refreshLoopButtons();

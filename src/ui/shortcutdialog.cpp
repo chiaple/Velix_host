@@ -12,6 +12,7 @@
 
 #include "ui/shortcuts.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 ShortcutDialog::ShortcutDialog(QWidget *parent, bool embedded)
     : QDialog(parent)
@@ -51,6 +52,7 @@ ShortcutDialog::ShortcutDialog(QWidget *parent, bool embedded)
                                "macOS 上 Ctrl 就是 ⌘。默认都带 Shift：终端模式下 Ctrl + 字母要发给设备，不跟它抢。"), this);
     note->setProperty("role", "hint");
     note->setWordWrap(true);
+    HelpText::attach(note);
     m_conflict = new QLabel(this);
     m_conflict->setProperty("role", "hint");
     m_conflict->setProperty("error", true);  // theme.qss 里 hint + error 是红字

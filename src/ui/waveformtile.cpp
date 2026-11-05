@@ -27,6 +27,7 @@
 #include "ui/plotstyle.h"
 #include "ui/spectrumview.h"
 #include "ui/waveformview.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -203,6 +204,7 @@ void WaveformTile::openSettings()
                                                         : tr("现在还没有数据，测不出帧率")),
                                 &dialog);
     rateHint->setProperty("role", "hint");
+    HelpText::attach(rateHint);
 
     auto *scale = new QComboBox(&dialog);
     scale->addItem(tr("线性(跟原数据同单位)"), false);

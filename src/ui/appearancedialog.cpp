@@ -1,5 +1,6 @@
 #include "ui/appearancedialog.h"
 #include "ui/imagecropdialog.h"
+#include "ui/helptext.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -111,6 +112,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     m_glass->setChecked(m_edited.systemGlass);
     m_glassNote->setProperty("role", "note");
     m_glassNote->setWordWrap(true);
+    HelpText::attach(m_glassNote);
 
     auto *windowGrid = new QGridLayout;
     windowGrid->addWidget(new QLabel(tr("控件不透明度"), this), 0, 0);
@@ -190,6 +192,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     auto *note = new QLabel(tr("点色块改颜色，改的时候当场预览；改过的颜色右边有 ↺，点一下恢复默认"), this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     // ---- 颜色列表：按 colors.json 里的分组，一组一张卡片 ----
     auto *list = new QWidget;

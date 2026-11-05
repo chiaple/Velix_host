@@ -10,6 +10,7 @@
 #include <QSignalBlocker>
 
 #include "comm/serialsource.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -67,6 +68,7 @@ SerialSettingsDialog::SerialSettingsDialog(const SerialOptions &options, SerialS
     });
     m_lineHint->setProperty("role", "note");
     m_lineHint->setWordWrap(true);
+    HelpText::attach(m_lineHint);
 
     auto *lines = new QHBoxLayout;
     lines->addWidget(m_dtr);

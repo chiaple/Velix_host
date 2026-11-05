@@ -39,6 +39,7 @@
 #include "ui/plotstyle.h"
 #include "ui/plotvalue.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 namespace {
 constexpr int kTrailBuckets = 12;
@@ -1599,6 +1600,7 @@ void TrajectoryTile::openSettings()
                                "这里只设置 X / Y 通道。鼠标拖动旋转，滚轮缩放，双击复位。"), &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
+    HelpText::attach(hint);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);

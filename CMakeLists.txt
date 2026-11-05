@@ -240,6 +240,8 @@ qt_add_executable(appVelixHost
     src/ui/shortcuts.cpp
     src/ui/settingsdialog.h
     src/ui/settingsdialog.cpp
+    src/ui/helptext.h
+    src/ui/helptext.cpp
     src/ui/waveformview.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h
@@ -542,6 +544,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/shortcuts.h
     src/ui/shortcutdialog.cpp
     src/ui/shortcutdialog.h
+    src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
@@ -552,6 +555,7 @@ qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
     src/ui/tilecanvas.cpp src/ui/tilecanvas.h
     src/ui/buttontile.cpp src/ui/buttontile.h
     src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_layoutlock PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_layoutlock COMMAND tst_layoutlock)
@@ -560,6 +564,7 @@ qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/buttontile.cpp src/ui/buttontile.h
     src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_buttontile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_buttontile COMMAND tst_buttontile)
@@ -568,6 +573,7 @@ qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/numbertile.cpp src/ui/numbertile.h
     src/ui/indicatortile.cpp src/ui/indicatortile.h
     src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_numbertile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_numbertile COMMAND tst_numbertile)
@@ -576,6 +582,7 @@ qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
     src/ui/commandpanel.cpp src/ui/commandpanel.h
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_commandpanel PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_commandpanel COMMAND tst_commandpanel)

@@ -5,6 +5,7 @@
 
 #include <functional>
 
+class QCheckBox;
 class QListWidget;
 class QStackedWidget;
 class AppearanceDialog;
@@ -37,6 +38,7 @@ private:
                            const QString &buttonText, const std::function<void()> &action);
     QWidget *makeUpdatePage(const SettingsActions &actions);
     QWidget *makeConfigPage(const SettingsActions &actions);
+    QWidget *makeGeneralPage();
     QWidget *makeAboutPage();
 
     QListWidget *m_categories = nullptr;
@@ -44,5 +46,6 @@ private:
     AppearanceDialog *m_appearance = nullptr;
     ShortcutDialog *m_shortcuts = nullptr;
     CustomProtocolDialog *m_protocols = nullptr;
+    QCheckBox *m_showHelp = nullptr;  // 「常规」：显示说明文字
     SettingsActions m_actions;
 };

@@ -21,6 +21,7 @@
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
 #include "ui/virtualchannelgrapheditor.h"
+#include "ui/helptext.h"
 
 namespace {
 const QString kDefaultColor = QStringLiteral("#3b82f6");
@@ -52,6 +53,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_runModeHint = new QLabel(this);
     m_runModeHint->setProperty("role", "hint");
     m_runModeHint->setWordWrap(true);
+    HelpText::attach(m_runModeHint);
     connect(m_runMode, &QComboBox::activated, this, [this](int index) {
         m_manualRunMode = index;
         updateRunMode();
@@ -125,6 +127,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_syncHint = new QLabel(this);
     m_syncHint->setProperty("role", "hint");
     m_syncHint->setWordWrap(true);
+    HelpText::attach(m_syncHint);
 
     m_error = new QLabel(this);
     m_error->setObjectName(QStringLiteral("scriptError"));

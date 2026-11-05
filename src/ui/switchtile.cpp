@@ -19,6 +19,7 @@
 #include "data/channelstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
+#include "ui/helptext.h"
 
 // 拨动开关本身：一条圆角的槽，里面一个圆钮，开的时候圆钮在右边、槽变成强调色。
 // 继承 QAbstractButton(Qt 所有按钮的基类)：点击、键盘空格、clicked 信号它都管好了，我们只管画。
@@ -217,6 +218,7 @@ void SwitchTile::openSettings()
                                     &dialog);
     feedbackHint->setProperty("role", "note");
     feedbackHint->setWordWrap(true);
+    HelpText::attach(feedbackHint);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
