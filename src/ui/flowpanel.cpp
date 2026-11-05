@@ -42,6 +42,7 @@
 #include "automation/profilestore.h"
 #include "data/filestore.h"
 #include "ui/flowdialog.h"
+#include "ui/glowfader.h"
 #include "ui/ruledialog.h"
 #include "ui/switchview.h"
 #include "ui/theme.h"
@@ -328,6 +329,9 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     layout->addLayout(onConnectRow);
     layout->addLayout(bottom);
 
+    m_runGlow = new GlowFader(this);
+    connect(m_runGlow, &GlowFader::changed, this, &FlowPanel::paintRunningCard);
+
     connect(m_store, &AutomationStore::changed, this, &FlowPanel::rebuild);
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, &FlowPanel::rebuild);
     // 保留的变量被流程改了：只改那一格，不重建整个列表(流程可能一秒改好几次)；正在编辑那一格时不打断
@@ -350,6 +354,8 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
 void FlowPanel::setRunState(bool running, const QString &path)
 {
     m_running = running;
+    m_runningFlowName = running ? path.section(QStringLiteral(" › "), 0, 0) : QString();
+    updateRunningCard();
     m_stateLabel->setText(running ? tr("● 运行中") : tr("● 空闲"));
     m_stateLabel->setProperty("running", running);
     Theme::repolish(m_stateLabel);  // 样式表按 running 属性换颜色
@@ -367,6 +373,44 @@ void FlowPanel::setLastResult(const QString &text, bool success)
     m_resultLabel->show();
 }
 
+void FlowPanel::updateRunningCard()
+{
+    QFrame *card = m_flowCards.value(m_runningFlowName);
+    if (card && card != m_glowCard) {
+        if (m_glowCard)  // 换了一个流程在跑：原来那张直接恢复
+            m_glowCard->setStyleSheet(QString());
+        m_glowCard = card;
+    }
+    if (card)
+        m_runGlow->setTarget(Theme::color(QStringLiteral("accent")), true);
+    else
+        m_runGlow->setTarget(QColor(), false);  // 停了：慢慢熄灭(m_glowCard 还指着原来那张)
+    paintRunningCard();
+}
+
+void FlowPanel::paintRunningCard()
+{
+    if (!m_glowCard)
+        return;
+    if (!m_runGlow->isOn()) {
+        m_glowCard->setStyleSheet(QString());  // 熄灭了：回到样式表里的普通边框
+        return;
+    }
+    // 边框颜色在卡片平时的边框色和强调色之间，按亮度(开灯程度 × 呼吸)混合
+    const QColor from = Theme::color(QStringLiteral("cardBorder"));
+    const QColor to = m_runGlow->color();
+    const double t = m_runGlow->brightness();
+    const QColor border = QColor::fromRgbF(float(from.redF() + (to.redF() - from.redF()) * t),
+                                           float(from.greenF() + (to.greenF() - from.greenF()) * t),
+                                           float(from.blueF() + (to.blueF() - from.blueF()) * t),
+                                           float(from.alphaF() + (1.0 - from.alphaF()) * t));
+    m_glowCard->setStyleSheet(QStringLiteral("QFrame[role=\"commandRow\"] { border-color: rgba(%1, %2, %3, %4); }")
+                                  .arg(border.red())
+                                  .arg(border.green())
+                                  .arg(border.blue())
+                                  .arg(border.alpha()));
+}
+
 // 跟指令列表一样，配置一变就整个重做，规则、流程一般就几条
 void FlowPanel::rebuild()
 {
@@ -379,6 +423,7 @@ void FlowPanel::rebuild()
         delete item;
     }
     m_runButtons.clear();
+    m_flowCards.clear();
 
     int position = 0;
     const Automation::Variables &variables = m_store->variables();
@@ -430,7 +475,7 @@ void FlowPanel::rebuild()
         m_onConnectDelay->setEnabled(!m_store->onConnectFlow().isEmpty());
         m_onConnectFlow->setEnabled(!m_store->hasUnparsed());
     }
-    setRunState(m_running, m_pathLabel->text());
+    setRunState(m_running, m_pathLabel->text());  // 里面会按新建的卡片重新挂上运行中的发光
 }
 
 // 一行：
@@ -443,6 +488,7 @@ QWidget *FlowPanel::createFlowRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
+    m_flowCards.insert(flow.name, row);
 
     auto *name = new QLabel(flow.name, row);
     name->setProperty("role", "commandName");
