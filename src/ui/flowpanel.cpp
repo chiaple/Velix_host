@@ -1,6 +1,5 @@
 #include "ui/flowpanel.h"
 
-#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QCompleter>
@@ -733,15 +732,28 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
     });
 
-    // 静态变量(跟 C 的 static 一样：值一直留着，下次接着用)：流程之间不重置，所有流程共用，
-    // 流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它
-    auto *keep = new QCheckBox(tr("静态"), row);
-    keep->setChecked(m_store->isKept(name));
-    keep->setToolTip(tr("静态变量(像 C 语言的 static)：每次流程开始不回到这里的值，接着用上次的值；"
-                        "所有流程共用，程序重启也保留。\n"
-                        "流程改了它，这一格跟着变；在这里改值就是重置(比如计数清零)"));
-    connect(keep, &QCheckBox::toggled, this, [this, name, kind, currentValue](bool checked) {
-        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), checked);
+    // 保留值：流程之间不重置，所有流程共用，流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它。
+    // 放在第一排(名字右边)，做成跟规则启用一样的小开关；开着时名字后面标「· 保留」
+    const bool kept = m_store->isKept(name);
+    if (kept)
+        label->setText(tr("%1 · 保留").arg(name));
+    auto *keepLabel = new QLabel(tr("保留值"), row);
+    keepLabel->setProperty("role", "commandContent");
+    auto *keep = new SwitchView(row);
+    keep->setObjectName(QStringLiteral("keepSwitch"));
+    keep->setFixedSize(34, 20);
+    keep->setOn(kept);
+    const QString keepTip = tr("保留值：每次流程开始不回到这里填的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
+                               "流程改了它，这一格跟着变；在这里改值就是重置(比如计数清零)");
+    keep->setToolTip(keepTip);
+    keepLabel->setToolTip(keepTip);
+    connect(keep, &QAbstractButton::clicked, this, [this, name, kind, currentValue, keep] {
+        keep->setOn(!keep->isOn());
+        // 改配置会重建整个列表：等圆钮滑完再改，不然动画看不到
+        const bool on = keep->isOn();
+        const QString value = currentValue();
+        const auto fileBy = FileStore::Match(kind->currentData().toInt());
+        QTimer::singleShot(150, this, [this, name, value, fileBy, on] { setVariable(name, value, fileBy, on); });
     });
 
     auto *remove = new QToolButton(row);
@@ -763,19 +775,23 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     grid->setHorizontalSpacing(6);
     grid->setVerticalSpacing(2);
     // 分两排：侧边栏窄，变量名 + 类型 + 值 + ✕ 排一行会比侧边栏还宽，把整个列表撑出去(右边被裁掉)
-    //   FLASH_TARGET                 ✕
+    //   FLASH_TARGET · 保留      保留值 [◯ ] ✕
     //   [文件 · 按标签 ▾] [0x1234     ▾]
     //   说明
     auto *values = new QHBoxLayout;
     values->setSpacing(6);
     values->addWidget(kind, 1);  // 两个平分第二排的宽度
     values->addWidget(valueWidget, 1);
-    values->addWidget(keep);
-    grid->addWidget(label, 0, 0);
-    grid->setColumnStretch(0, 1);
-    grid->addWidget(remove, 0, 1);
-    grid->addLayout(values, 1, 0, 1, 2);
-    grid->addWidget(usage, 2, 0, 1, 2);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(6);
+    header->addWidget(label, 1);
+    header->addWidget(keepLabel);
+    header->addWidget(keep);
+    header->addSpacing(4);
+    header->addWidget(remove);
+    grid->addLayout(header, 0, 0);
+    grid->addLayout(values, 1, 0);
+    grid->addWidget(usage, 2, 0);
     return row;
 }
 
