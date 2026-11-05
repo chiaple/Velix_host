@@ -220,6 +220,7 @@ private:
     GlowFader *m_brandFader = nullptr;                 // 光晕的颜色、亮灭、呼吸都渐变，不突变
     GlowFader *m_brandTextFader = nullptr;             // VELIX 字的颜色也渐变
     bool m_brandHovered = false;                       // 鼠标是不是在 VELIX 上(决定光晕颜色)
+    bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;
     QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction

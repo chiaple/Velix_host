@@ -1230,6 +1230,15 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     // VELIX 的鼠标进出：只换光晕颜色(字本身的 hover 变色由样式表管)，事件照常往下传
     if (watched == m_brand && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
         m_brandHovered = event->type() == QEvent::Enter;
+        if (!m_brandHovered)
+            m_brandPressed = false;
+        updateBrandGlow();
+    }
+    // 按住 / 松开：没连时字变深一点的蓝(连上 / 连接中按住还是红色)
+    if (watched == m_brand
+        && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)
+        && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        m_brandPressed = event->type() == QEvent::MouseButtonPress;
         updateBrandGlow();
     }
 
@@ -2177,7 +2186,9 @@ void MainWindow::updateBrandGlow()
     m_brandFader->setTarget(color, pulse);
 
     // 字的颜色：跟光晕同一个状态，没连、鼠标不在上面是普通文字色
-    const QString textKey = key.isEmpty() ? QStringLiteral("text") : key;
+    QString textKey = key.isEmpty() ? QStringLiteral("text") : key;
+    if (m_brandPressed && textKey == QLatin1String("accent"))
+        textKey = QStringLiteral("accentPressed");
     m_brandTextFader->setTarget(Theme::color(textKey), false);
 }
 
