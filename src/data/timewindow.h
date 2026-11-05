@@ -60,9 +60,10 @@ public:
     qint64 maxScrollBack() const;
     void setScrollBack(qint64 frames);
 
-    // 平滑滚动(时间轴滑条的拖动、点击、滚轮用)：定一个目标，画面在约 0.2 秒里先快后慢跟过去，
-    // 带小数帧，不一帧一帧地跳。连着滚 / 连着拖时目标接着变，画面一直顺着追。没暂停时不起作用。
-    // 别的滚动(scrollBy、拖波形、继续)会打断它
+    // 平滑滚动(时间轴滑条的拖动、点击、滚轮用)：定一个目标，画面像挂在弹簧上一样跟过去：
+    // 轻轻起步、加速、再缓缓停下，速度也是连续变化的，连着滚几格速度平滑地叠上去，不会一冲一冲。
+    // 约 0.3 秒到位，带小数帧，不一帧一帧地跳；停下以后就是正常显示，没有滞后。
+    // 没暂停时不起作用。别的滚动(scrollBy、拖波形、继续)会打断它
     void scrollBackSmoothly(double frames);   // 目标：往回第几帧(可以带小数)
     void scrollBySmoothly(double frames);     // 在目标上再挪多少帧(正数往更早)
     bool isScrolling() const { return m_scrollTimer.isActive(); }
@@ -106,11 +107,14 @@ private:
     double scrollPosition() const;           // 现在往回翻了多少帧(带小数)
     bool applyScrollPosition(double back);   // 直接放到往回第 back 帧(带小数)，变了返回 true
     double animatedScroll() const;           // 平滑滚动中此刻该在哪(按时间算)
+    double animatedVelocity() const;         // 此刻的速度(帧 / 毫秒)，换目标时接着用，速度不断
     void onScrollTick();
-    static constexpr double kScrollMs = 70.0;  // 平滑滚动的时间常数：约 0.2 秒到位
+    // 弹簧的快慢(ω，每毫秒)：临界阻尼弹簧大约 4.7 / ω 走完 95%，这里是 0.3 秒
+    static constexpr double kScrollOmega = 4.7 / 300.0;
     QTimer m_scrollTimer;
     QElapsedTimer m_scrollClock;             // 从这次出发(m_scrollFrom)过了多久
     double m_scrollFrom = 0.0;
+    double m_scrollVelocity = 0.0;           // 出发时的速度
     double m_scrollTarget = 0.0;
 
     double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)
