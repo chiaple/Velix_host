@@ -233,6 +233,17 @@ qint64 TimeWindow::movePauseLater(qint64 frames)
     return frames;
 }
 
+void TimeWindow::setScrollPosition(double frames)
+{
+    if (!m_paused || !std::isfinite(frames))
+        return;
+    m_scrollTimer.stop();
+    if (frames < 0.0)  // 往暂停之后才进来的新数据翻：把「暂停那一刻」往后挪(画面不动)
+        frames += double(movePauseLater(qint64(std::ceil(-frames))));
+    if (applyScrollPosition(frames))
+        emit changed();
+}
+
 void TimeWindow::scrollBySmoothly(double frames)
 {
     // 还在滚：在没到位的目标上接着加(连着滚几格，一格一格累上去，不会被现在的位置拖慢)

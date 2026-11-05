@@ -45,10 +45,11 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
 
     m_pause->setProperty("size", "small");
 
-    // 拖滑块、点滑轨：先暂停(停在此刻的数据上)，画面平滑地跟过去
+    // 拖滑块：先暂停(停在此刻的数据上)，画面直接跟着鼠标(带小数帧，不一帧一帧地跳)，不平滑追，跟手。
+    // 点滑轨翻页、滚轮才平滑地滑过去
     connect(m_bar, &TimelineSlider::dragged, this, [this](double back) {
         pause();
-        m_window->scrollBackSmoothly(back - behindLatest());  // 滑条上从最新算，换成从暂停那一刻算
+        m_window->setScrollPosition(back - behindLatest());  // 滑条上从最新算，换成从暂停那一刻算
     });
     connect(m_bar, &TimelineSlider::paged, this, [this](double frames) {
         pause();
