@@ -105,9 +105,12 @@ private:
 
     double scrollPosition() const;           // 现在往回翻了多少帧(带小数)
     bool applyScrollPosition(double back);   // 直接放到往回第 back 帧(带小数)，变了返回 true
+    double animatedScroll() const;           // 平滑滚动中此刻该在哪(按时间算)
     void onScrollTick();
+    static constexpr double kScrollMs = 70.0;  // 平滑滚动的时间常数：约 0.2 秒到位
     QTimer m_scrollTimer;
-    QElapsedTimer m_scrollClock;
+    QElapsedTimer m_scrollClock;             // 从这次出发(m_scrollFrom)过了多久
+    double m_scrollFrom = 0.0;
     double m_scrollTarget = 0.0;
 
     double slideLag() const;  // 还差最新多少帧(滑的过程中从开始的距离降到 0)

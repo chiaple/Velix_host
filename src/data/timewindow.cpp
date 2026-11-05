@@ -13,6 +13,7 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     m_zoomTimer.setInterval(16);
     connect(&m_zoomTimer, &QTimer::timeout, this, &TimeWindow::onZoomTick);
     m_scrollTimer.setInterval(16);
+    m_scrollTimer.setTimerType(Qt::PreciseTimer);  // 默认的粗定时器误差 5%，节奏不匀会显得一顿一顿
     connect(&m_scrollTimer, &QTimer::timeout, this, &TimeWindow::onScrollTick);
 }
 
@@ -193,15 +194,24 @@ bool TimeWindow::applyScrollPosition(double back)
     return true;
 }
 
+// 平滑滚动的位置按时间算(跟纵轴平滑一样)：从 m_scrollFrom 出发、按指数曲线靠向目标，
+// 现在该在哪由「离出发过了多久」决定。波形重画时(currentRange)现算，画的那一刻在哪就画哪，
+// 定时器只负责催着重画，它快一点慢一点都不影响位置，所以不会一顿一顿
+double TimeWindow::animatedScroll() const
+{
+    const double t = double(m_scrollClock.elapsed());
+    return m_scrollTarget + (m_scrollFrom - m_scrollTarget) * std::exp(-t / kScrollMs);
+}
+
 void TimeWindow::scrollBackSmoothly(double frames)
 {
     if (!m_paused || !std::isfinite(frames))
         return;
+    m_scrollFrom = scrollPosition();  // 还在滚就从现在画面的位置接着走，速度连续
     m_scrollTarget = qBound(0.0, frames, double(maxScrollBack()));
-    if (!m_scrollTimer.isActive()) {
-        m_scrollClock.restart();
+    m_scrollClock.restart();
+    if (!m_scrollTimer.isActive())
         m_scrollTimer.start();
-    }
 }
 
 void TimeWindow::scrollBySmoothly(double frames)
@@ -216,18 +226,15 @@ void TimeWindow::onScrollTick()
         m_scrollTimer.stop();
         return;
     }
-    // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位，跟缩放一样)
-    const double elapsed = double(qMax<qint64>(1, m_scrollClock.restart()));
-    const double current = scrollPosition();
-    double next = current + (m_scrollTarget - current) * (1.0 - std::exp(-elapsed / 60.0));
-    if (std::abs(m_scrollTarget - next) < 0.01) {
-        next = m_scrollTarget;
-        m_scrollTimer.stop();
-    }
-    if (applyScrollPosition(next))
-        emit changed();
-    else
-        m_scrollTimer.stop();  // 碰到头了(目标在数据外面)：挪不动就别一直跑
+    double position = animatedScroll();
+    const bool done = std::abs(m_scrollTarget - position) < 0.01;
+    if (done)
+        position = m_scrollTarget;
+    m_scrollTimer.stop();  // 先停：applyScrollPosition 存的是定下来的位置，currentRange 不再现算
+    applyScrollPosition(position);
+    if (!done)
+        m_scrollTimer.start();
+    emit changed();  // 催着重画：画的时候 currentRange 按那一刻的时间算位置
 }
 
 void TimeWindow::setScrollBack(qint64 frames)
@@ -268,9 +275,16 @@ TimeWindow::Range TimeWindow::currentRange() const
     Range range;
     if (m_paused) {
         const qint64 maxBack = maxScrollBack();
-        range.scrolledBack = qBound<qint64>(0, m_scrollBack, maxBack);
+        qint64 back = m_scrollBack;
+        double fraction = m_scrollFraction;
+        if (m_scrollTimer.isActive()) {  // 平滑滚动中：按此刻的时间算位置(见 animatedScroll)
+            const double position = qBound(0.0, animatedScroll(), double(maxBack));
+            back = qint64(std::floor(position));
+            fraction = position - std::floor(position);
+        }
+        range.scrolledBack = qBound<qint64>(0, back, maxBack);
         if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
-            range.fraction = m_scrollFraction;
+            range.fraction = fraction;
         end -= range.scrolledBack;
     } else if (m_sliding) {
         // 继续后正在滑向最新：末尾比最新还差 lag 帧(整数部分挪窗口，零头交给 fraction)
