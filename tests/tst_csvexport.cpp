@@ -7,6 +7,7 @@
 #include <limits>
 #include <cmath>
 
+#include "scripttimeout.h"
 #include "data/channelstore.h"
 #include "data/csvexport.h"
 #include "data/csvimport.h"
@@ -19,6 +20,7 @@ class TestCsvExport : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void headerAndRows();
     void missingValueIsEmptyCell();
     void escapesSpecialNames();

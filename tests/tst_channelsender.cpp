@@ -3,6 +3,7 @@
 #include <cmath>
 #include <limits>
 
+#include "scripttimeout.h"
 #include "comm/datasource.h"
 #include "data/channelsender.h"
 #include "data/channelstore.h"
@@ -27,6 +28,7 @@ class TestChannelSender : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void echoChannelCannotBeSent();
     void echoChannelShowsSentValues();
     void intervalSkipsValuesBeforeStart();

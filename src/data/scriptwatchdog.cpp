@@ -24,7 +24,7 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
             start();
         engine->setInterrupted(false);
         m_engine = engine;
-        m_deadline = QDeadlineTimer(100);
+        m_deadline = QDeadlineTimer(timeoutMs());
         ++m_generation;
         m_changed.wakeAll();
     }
@@ -35,9 +35,23 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
     ++m_generation;
     m_changed.wakeAll();
     if (engine->isInterrupted())
-        error = QObject::tr("脚本执行超过 100 ms，已暂停；请检查死循环或减少计算量");
+        error = QObject::tr("脚本执行超过 %1 ms，已暂停；请检查死循环或减少计算量").arg(timeoutMs());
     return error.isEmpty();
 #endif
+}
+
+namespace {
+std::atomic<int> g_timeoutMs{ScriptWatchdog::kDefaultTimeoutMs};
+}
+
+int ScriptWatchdog::timeoutMs()
+{
+    return g_timeoutMs.load();
+}
+
+void ScriptWatchdog::setTimeoutMs(int ms)
+{
+    g_timeoutMs.store(qMax(1, ms));
 }
 
 void ScriptWatchdog::run()

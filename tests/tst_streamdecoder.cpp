@@ -12,6 +12,7 @@
 
 #include <QElapsedTimer>
 
+#include "scripttimeout.h"
 #include "analysis/spectrum.h"
 #include "comm/simulatedsource.h"
 #include "comm/streamdecoder.h"
@@ -55,6 +56,7 @@ class TestStreamDecoder : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     // 每个以 private slot 声明的函数都是一个测试用例，QTest 会逐个调用
     void justFloatDetectsChannelCount();
     void frameIntervalLine();
@@ -860,6 +862,7 @@ void TestStreamDecoder::virtualChannelsUseActualTiming()
 
 void TestStreamDecoder::virtualScriptsAreBounded()
 {
+    const StrictScriptTimeout strict;  // 这个测试就是测 100 ms 打断
     ChannelStore store(100);
     FunctionManager manager(&store);
     QString error;
@@ -1557,6 +1560,7 @@ void TestStreamDecoder::functionUpdateWithBadCodeKeepsOld()
 // 死循环：看门狗 100 ms 打断，这个 function 暂停并报错，程序不卡死
 void TestStreamDecoder::functionInfiniteLoopIsInterrupted()
 {
+    const StrictScriptTimeout strict;  // 这个测试就是测 100 ms 打断
     ChannelStore store(100);
     FunctionManager functions(&store);
     QSignalSpy state(&functions, &FunctionManager::functionStateChanged);

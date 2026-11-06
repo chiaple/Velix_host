@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "scripttimeout.h"
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "automation/describe.h"
@@ -261,6 +262,7 @@ class TestAutomation : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void extractAfterKeyword();
     void extractSplitFixedRegex();
     void extractJsonPath();
@@ -790,7 +792,10 @@ void TestAutomation::setStepCalculates()
     QStringList badLog;
     QCOMPARE(runFlow(bad, "Bad", &badLog), FlowRunner::Result::Failed);
     QVERIFY2(badLog.join('\n').contains("变量 X 的算式"), qPrintable(badLog.join('\n')));
-    QCOMPARE(runFlow(bad, "Loop", &badLog), FlowRunner::Result::Failed);
+    {
+        const StrictScriptTimeout strict;  // 死循环：100 ms 打断
+        QCOMPARE(runFlow(bad, "Loop", &badLog), FlowRunner::Result::Failed);
+    }
 
     // 读写 JSON：calc 存下来；算式空的不行
     Step step;

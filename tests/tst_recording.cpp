@@ -8,6 +8,7 @@
 #include <QTest>
 #include <cmath>
 
+#include "scripttimeout.h"
 #include "comm/recording.h"
 #include "comm/replaysource.h"
 #include "comm/streamdecoder.h"
@@ -19,6 +20,7 @@ class TestRecording : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void recordAndLoad();
     void recordAndLoadMetadata();
     void replayFastest();

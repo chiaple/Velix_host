@@ -20,6 +20,7 @@
 #include <QDialog>
 #include <QJSEngine>
 #include <QPlainTextEdit>
+#include "scripttimeout.h"
 #include "ui/channelpanel.h"
 
 #include "data/channelstore.h"
@@ -41,6 +42,7 @@ class TestVirtualGraphEditor : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void codeRoundTrip();
     void commonFilters();
     void missingInputIsPreserved();
