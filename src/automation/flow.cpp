@@ -1,5 +1,7 @@
 #include "automation/flow.h"
 
+#include <QRegularExpression>
+
 #include <QObject>
 
 #include "automation/variables.h"
@@ -78,6 +80,21 @@ QString stepTypeName(Step::Type type)
             return QLatin1String(item.name);
     }
     return QString();
+}
+
+QStringList logLevels()
+{
+    return {QStringLiteral("success"), QStringLiteral("error"), QStringLiteral("warning"), QStringLiteral("blue"),
+            QStringLiteral("cyan"), QStringLiteral("purple"), QStringLiteral("pink"), QStringLiteral("gray")};
+}
+
+bool isValidLogLevel(const QString &level)
+{
+    if (level.isEmpty() || logLevels().contains(level))
+        return true;
+    // 自定义颜色：#rrggbb
+    static const QRegularExpression hex(QStringLiteral("^#[0-9A-Fa-f]{6}$"));
+    return hex.match(level).hasMatch();
 }
 
 bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error)
@@ -192,9 +209,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Log:
         step.message = json.value("message").toString();
         step.level = json.value("level").toString();
-        if (!step.level.isEmpty() && step.level != QLatin1String("success") && step.level != QLatin1String("error")
-            && step.level != QLatin1String("warning"))
-            return fail(QObject::tr("level 只能是 \"success\"(绿)、\"error\"(红)、\"warning\"(橙)，或者不写"));
+        if (!isValidLogLevel(step.level))
+            return fail(QObject::tr("level 只能是 %1，或者 \"#rrggbb\" 这样的颜色，或者不写")
+                            .arg(QStringLiteral("\"") + logLevels().join(QStringLiteral("\"、\"")) + QStringLiteral("\"")));
         break;
     case Type::Repeat: {
         step.times = json.value("times").toInt(0);

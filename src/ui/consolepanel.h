@@ -48,6 +48,11 @@ public:
     void appendInfo(const QString &line);      // • 上位机自己的提示
     // ⚙ 自动化流程的运行日志。level："success" 绿、"error" 红、"warning" 橙，空 = 默认的自动化日志颜色
     void appendAutomation(const QString &line, const QString &level = QString());
+    // 日志颜色 level 对应的颜色：预设的按主题取(success 绿、error 红、warning 橙、blue、cyan……)，
+    // "#rrggbb" 就是那个颜色，空的或不认识的是默认的自动化日志颜色
+    static QColor logLevelColor(const QString &level);
+    // 下拉框里列的预设颜色：level 和中文名，顺序跟 Automation::logLevels() 一样
+    static QList<QPair<QString, QString>> logLevelChoices();
 
     // 把攒着的提示马上显示出来。流程往设备发东西之前调用，让日志的先后顺序跟实际一致
     void flushPending();

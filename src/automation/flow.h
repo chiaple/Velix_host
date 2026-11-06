@@ -17,6 +17,10 @@ namespace Automation {
 
 // 流程里的一步。不同类型用到不同的字段，没用到的保持默认值。
 // 跟单片机里"一个 struct 装下所有类型的消息，用 type 区分"是一个做法
+// 日志步骤预设的颜色名(level)，界面上的颜色按主题取。不在里面的只能是 "#rrggbb"
+QStringList logLevels();
+bool isValidLogLevel(const QString &level);
+
 struct Step
 {
     enum class Type {
@@ -88,7 +92,8 @@ struct Step
 
     // Log、Return、Notify
     QString message;
-    // Log：这一行在命令行里用什么颜色。空 = 默认(自动化日志的颜色)，"success" 绿、"error" 红、"warning" 橙
+    // Log：这一行在命令行里用什么颜色。空 = 默认(自动化日志的颜色)；预设的见 logLevels()
+    // ("success" 绿、"error" 红、"warning" 橙、"blue"、"cyan"、"purple"、"pink"、"gray")，也可以写 "#rrggbb" 自定义
     QString level;
     // Return
     bool success = true;

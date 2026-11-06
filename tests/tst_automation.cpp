@@ -1455,8 +1455,13 @@ void TestAutomation::logLevelColors()
     QCOMPARE(step.toJson().value("level").toString(), QStringLiteral("success"));
     QVERIFY(Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}}, step, QString(), &error));
     QVERIFY(!step.toJson().contains("level"));  // 默认颜色不写
-    QVERIFY(!Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}, {"level", "blue"}}, step, QString(), &error));
-    QVERIFY(error.contains("level"));
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}, {"level", "purple"}}, step, QString(), &error));
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}, {"level", "#FF66cc"}}, step, QString(), &error));  // 自定义
+    QCOMPARE(step.toJson().value("level").toString(), QStringLiteral("#FF66cc"));
+    for (const char *bad : {"rainbow", "#12345", "#ggg000", "red"}) {
+        QVERIFY2(!Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}, {"level", bad}}, step, QString(), &error), bad);
+        QVERIFY(error.contains("level"));
+    }
 
     FlowRunner runner;
     runner.setFlows(makeFlows(R"([{"id": "A", "steps": [

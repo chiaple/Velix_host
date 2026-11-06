@@ -138,7 +138,7 @@
         "type": {"const": "log"},
         "id": {"type": "string"},
         "message": {"type": "string"},
-        "level": {"enum": ["success", "error", "warning"], "description": "Color of this line in the console: success = green, error = red, warning = orange; omit for the default log color"}
+        "level": {"type": "string", "description": "Color of this line in the console: \"success\" (green), \"error\" (red), \"warning\" (orange), \"blue\", \"cyan\", \"purple\", \"pink\", \"gray\", or a custom \"#rrggbb\"; omit for the default log color"}
       }
     },
     "sound": {

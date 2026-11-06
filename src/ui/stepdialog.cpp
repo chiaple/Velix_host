@@ -1,7 +1,10 @@
 #include "ui/stepdialog.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
+#include <QIcon>
+#include <QPixmap>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -16,9 +19,12 @@
 #include <QSpinBox>
 #include <QSettings>
 
+#include <memory>
+
 #include "automation/describe.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "ui/consolepanel.h"
 #include "ui/lineending.h"
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
@@ -352,13 +358,43 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
         if (step.type == Step::Type::Log) {
             // 命令行里这一行的颜色：比如「CRC 正确」绿色、「CRC 不对」红色，扫一眼就知道结果
+            // 每项前面一个小色块；最后「自定义…」打开调色板选任意颜色(存成 #rrggbb)
             m_level = new QComboBox(this);
-            m_level->addItem(tr("默认"), QString());
-            m_level->addItem(tr("绿色(成功)"), QStringLiteral("success"));
-            m_level->addItem(tr("红色(错误)"), QStringLiteral("error"));
-            m_level->addItem(tr("橙色(警告)"), QStringLiteral("warning"));
-            m_level->setCurrentIndex(qMax(0, m_level->findData(step.level)));
-            m_level->setToolTip(tr("这一行在命令行里显示成什么颜色"));
+            auto swatch = [](const QColor &color) {
+                QPixmap pixmap(14, 14);
+                pixmap.fill(color);
+                return QIcon(pixmap);
+            };
+            m_level->addItem(swatch(ConsolePanel::logLevelColor(QString())), tr("默认"), QString());
+            for (const auto &[level, title] : ConsolePanel::logLevelChoices())
+                m_level->addItem(swatch(ConsolePanel::logLevelColor(level)), title, level);
+            const int customIndex = m_level->count();
+            const bool custom = step.level.startsWith(QLatin1Char('#'));
+            m_level->addItem(swatch(custom ? QColor(step.level) : QColor(Qt::transparent)),
+                             custom ? tr("自定义 %1").arg(step.level) : tr("自定义…"), custom ? step.level : QStringLiteral("#"));
+            m_level->setCurrentIndex(custom ? customIndex : qMax(0, m_level->findData(step.level)));
+            m_level->setToolTip(tr("这一行在命令行里显示成什么颜色。预设的颜色跟着夜间 / 白天换深浅；"
+                                   "「自定义…」任选一个颜色，夜间白天都用它"));
+            // 选到「自定义」：弹调色板，选好了这一项记下颜色；取消就回到原来选的
+            auto previous = std::make_shared<int>(m_level->currentIndex());
+            connect(m_level, &QComboBox::activated, this, [this, customIndex, previous, swatch](int index) {
+                if (index != customIndex) {
+                    *previous = index;
+                    return;
+                }
+                const QString old = m_level->itemData(customIndex).toString();
+                const QColor picked = QColorDialog::getColor(old.size() == 7 ? QColor(old) : QColor(Qt::white), this,
+                                                             tr("日志颜色"));
+                if (!picked.isValid()) {
+                    m_level->setCurrentIndex(*previous);
+                    return;
+                }
+                const QString hex = picked.name();
+                m_level->setItemData(customIndex, hex);
+                m_level->setItemText(customIndex, tr("自定义 %1").arg(hex));
+                m_level->setItemIcon(customIndex, swatch(picked));
+                *previous = customIndex;
+            });
             m_form->addRow(tr("颜色"), m_level);
         }
         break;
@@ -598,8 +634,9 @@ QJsonObject StepDialog::buildJson() const
         break;
     case Step::Type::Log:
         json.insert("message", m_message->text());
-        if (!m_level->currentData().toString().isEmpty())
-            json.insert("level", m_level->currentData().toString());
+        // 「自定义…」还没选颜色时是 "#"：当成默认
+        if (const QString level = m_level->currentData().toString(); !level.isEmpty() && level != QLatin1String("#"))
+            json.insert("level", level);
         break;
     case Step::Type::Return:
         json.insert("result", m_success->currentIndex() == 0 ? "success" : "fail");

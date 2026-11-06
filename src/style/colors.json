@@ -67,6 +67,16 @@
             ]
         },
         {
+            "name": "命令行日志",
+            "colors": [
+                { "key": "logBlue", "label": "日志步骤选的蓝色", "dark": "#60a5fa", "light": "#1d4ed8" },
+                { "key": "logCyan", "label": "日志步骤选的青色", "dark": "#22d3ee", "light": "#0e7490" },
+                { "key": "logPurple", "label": "日志步骤选的紫色", "dark": "#c084fc", "light": "#7e22ce" },
+                { "key": "logPink", "label": "日志步骤选的粉色", "dark": "#f472b6", "light": "#be185d" },
+                { "key": "logGray", "label": "日志步骤选的灰色", "dark": "#9ca3af", "light": "#4b5563" }
+            ]
+        },
+        {
             "name": "3D 模型",
             "colors": [
                 { "key": "modelBody", "label": "机身", "dark": "#3b82f6", "light": "#2563eb" },
