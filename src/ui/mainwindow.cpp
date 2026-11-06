@@ -1827,7 +1827,9 @@ void MainWindow::connectDataFlow()
     // 流程要放提示音：引擎只说放哪个、放多久，这里真正放；放不出来记进运行日志
     m_sound = new SoundPlayer(this);
     connect(m_runner, &Automation::FlowRunner::soundRequested, m_sound, &SoundPlayer::play);
-    connect(m_sound, &SoundPlayer::problem, m_console, &ConsolePanel::appendAutomation);
+    connect(m_sound, &SoundPlayer::problem, m_console, [this](const QString &text) {
+        m_console->appendAutomation(text, QStringLiteral("warning"));  // 放不出声音：橙色提醒
+    });
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
         m_flowPanel->setRunState(true, path);
     });

@@ -101,7 +101,7 @@ void FlowRunner::abort(const QString &message)
     m_stack.clear();
     m_waiting = Waiting::None;
     m_currentStep = nullptr;
-    emit logMessage(tr("流程失败：%1").arg(message));
+    emit logMessage(tr("流程失败：%1").arg(message), QStringLiteral("error"));
     emit finished(Result::Failed, message);
     emit runningChanged(false);
 }
@@ -297,7 +297,7 @@ void FlowRunner::execute(const Step &step)
         return;
     }
     case Step::Type::Log:
-        emit logMessage(expand(step.message));
+        emit logMessage(expand(step.message), step.level);
         return;
     case Step::Type::Repeat:
         emit logMessage(step.times > 0 ? tr("开始循环(共 %1 遍)").arg(step.times) : tr("开始循环"));
@@ -485,7 +485,8 @@ void FlowRunner::finishFrame(Result result, const QString &message)
     const Frame done = m_stack.takeLast();
     m_currentStep = nullptr;
     emit logMessage(message.isEmpty() ? tr("流程「%1」%2").arg(done.flow->name, resultText(result))
-                                      : tr("流程「%1」%2：%3").arg(done.flow->name, resultText(result), message));
+                                      : tr("流程「%1」%2：%3").arg(done.flow->name, resultText(result), message),
+                    result == Result::Success ? QStringLiteral("success") : QStringLiteral("error"));
 
     if (m_stack.isEmpty()) {
         m_timer->stop();

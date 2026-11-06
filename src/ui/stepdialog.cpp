@@ -350,6 +350,17 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         messageRow->addWidget(messageVariable);
         m_form->addRow(step.type == Step::Type::Log ? tr("内容") : tr("说明"), messageRow);
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        if (step.type == Step::Type::Log) {
+            // 命令行里这一行的颜色：比如「CRC 正确」绿色、「CRC 不对」红色，扫一眼就知道结果
+            m_level = new QComboBox(this);
+            m_level->addItem(tr("默认"), QString());
+            m_level->addItem(tr("绿色(成功)"), QStringLiteral("success"));
+            m_level->addItem(tr("红色(错误)"), QStringLiteral("error"));
+            m_level->addItem(tr("橙色(警告)"), QStringLiteral("warning"));
+            m_level->setCurrentIndex(qMax(0, m_level->findData(step.level)));
+            m_level->setToolTip(tr("这一行在命令行里显示成什么颜色"));
+            m_form->addRow(tr("颜色"), m_level);
+        }
         break;
     }
     case Step::Type::Sound: {
@@ -587,6 +598,8 @@ QJsonObject StepDialog::buildJson() const
         break;
     case Step::Type::Log:
         json.insert("message", m_message->text());
+        if (!m_level->currentData().toString().isEmpty())
+            json.insert("level", m_level->currentData().toString());
         break;
     case Step::Type::Return:
         json.insert("result", m_success->currentIndex() == 0 ? "success" : "fail");

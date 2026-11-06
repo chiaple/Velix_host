@@ -113,7 +113,9 @@ signals:
     // fileBy 放在最后：只接前三个参数的槽照样能连(Qt 允许槽比信号少几个参数)
     // 执行引擎不碰串口和文件，真正传由主窗口做，传完调 transferFinished
     void transferRequested(const QString &file, bool ownOptions, const QJsonObject &options, FileStore::Match fileBy);
-    void logMessage(const QString &text);
+    // level：命令行里这一行的颜色。空 = 默认；"success" 绿、"error" 红、"warning" 橙
+    // (日志步骤自己选的；流程成功 / 失败那一行自动标绿 / 红)
+    void logMessage(const QString &text, const QString &level = QString());
     // 要放提示音：sound 是内置的名字或者导入的文件名，durationMs 为 0 放一遍。引擎不等它放完，接着往下走
     void soundRequested(const QString &sound, int durationMs);
     // 要弹出提示。wait 为 true：流程停在这里等用户点按钮，界面要调 notifyAnswered；false：只是提示，流程接着走

@@ -88,6 +88,8 @@ struct Step
 
     // Log、Return、Notify
     QString message;
+    // Log：这一行在命令行里用什么颜色。空 = 默认(自动化日志的颜色)，"success" 绿、"error" 红、"warning" 橙
+    QString level;
     // Return
     bool success = true;
 

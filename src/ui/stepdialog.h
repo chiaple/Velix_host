@@ -93,6 +93,7 @@ private:
     QSpinBox *m_ms = nullptr;        // 延时
     QLineEdit *m_message = nullptr;  // 日志、返回
     QComboBox *m_success = nullptr;  // 返回：成功 / 失败
+    QComboBox *m_level = nullptr;    // 日志：在命令行里的颜色
     QComboBox *m_flow = nullptr;     // 调用
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输

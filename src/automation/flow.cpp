@@ -191,6 +191,10 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     case Type::Log:
         step.message = json.value("message").toString();
+        step.level = json.value("level").toString();
+        if (!step.level.isEmpty() && step.level != QLatin1String("success") && step.level != QLatin1String("error")
+            && step.level != QLatin1String("warning"))
+            return fail(QObject::tr("level 只能是 \"success\"(绿)、\"error\"(红)、\"warning\"(橙)，或者不写"));
         break;
     case Type::Repeat: {
         step.times = json.value("times").toInt(0);
@@ -329,6 +333,8 @@ QJsonObject Step::toJson() const
         break;
     case Type::Log:
         json.insert("message", message);
+        if (!level.isEmpty())
+            json.insert("level", level);
         break;
     case Type::Repeat:
         if (times > 0)

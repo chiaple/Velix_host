@@ -308,6 +308,7 @@ private slots:
     void profilesImportExport();
     void referenceExamplesLoad();
     void describeSteps();
+    void logLevelColors();
     void describeCheckPlainReadable();
     void transferStep();
     void transferStepFailsOrStops();
@@ -1442,6 +1443,38 @@ void TestAutomation::describeCheckPlainReadable()
     part.delimiter = QStringLiteral(",");
     part.index = 1;
     QCOMPARE(describeVariableCheck("V", part, c), QStringLiteral("变量 V：按「,」切开第 1 段 != \"7583\""));
+}
+
+// 日志步骤可以选颜色(level)：读写往返、写错报错；运行时颜色跟着日志传出去，流程成功 / 失败那一行自动标绿 / 红
+void TestAutomation::logLevelColors()
+{
+    Step step;
+    QString error;
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "log"}, {"message", "Flash CRC 正确"}, {"level", "success"}}, step, QString(), &error));
+    QCOMPARE(step.level, QStringLiteral("success"));
+    QCOMPARE(step.toJson().value("level").toString(), QStringLiteral("success"));
+    QVERIFY(Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}}, step, QString(), &error));
+    QVERIFY(!step.toJson().contains("level"));  // 默认颜色不写
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "log"}, {"message", "x"}, {"level", "blue"}}, step, QString(), &error));
+    QVERIFY(error.contains("level"));
+
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"([{"id": "A", "steps": [
+        {"type": "log", "message": "好", "level": "success"},
+        {"type": "log", "message": "坏", "level": "error"},
+        {"type": "log", "message": "普通"}]}])"));
+    QSignalSpy logs(&runner, &FlowRunner::logMessage);
+    QCOMPARE(runFlow(runner, "A"), FlowRunner::Result::Success);
+    QHash<QString, QString> levels;
+    for (const QList<QVariant> &args : logs)
+        levels.insert(args.at(0).toString(), args.at(1).toString());
+    QCOMPARE(levels.value("好"), QStringLiteral("success"));
+    QCOMPARE(levels.value("坏"), QStringLiteral("error"));
+    QCOMPARE(levels.value("普通"), QString());
+    bool finishedGreen = false;
+    for (auto it = levels.cbegin(); it != levels.cend(); ++it)
+        finishedGreen = finishedGreen || (it.key().startsWith("流程") && it.value() == QLatin1String("success"));
+    QVERIFY(finishedGreen);
 }
 
 void TestAutomation::describeSteps()

@@ -370,11 +370,19 @@ void ConsolePanel::appendInfo(const QString &line)
 }
 
 // 黄色的 ⚙，跟手动收发一眼分开：流程自己发的命令也记在这里(写成「发送：xxx」)
-void ConsolePanel::appendAutomation(const QString &line)
+void ConsolePanel::appendAutomation(const QString &line, const QString &level)
 {
-    // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开
-    const QString color = Theme::color(QStringLiteral("automationLog")).name();
-    appendLine(QStringLiteral("⚙"), color, line, color);
+    // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开。
+    // 日志步骤选了颜色(成功 / 错误 / 警告)、流程成功 / 失败那一行：文字换成主题的绿 / 红 / 橙，⚙ 还是自动化的颜色
+    const QString marker = Theme::color(QStringLiteral("automationLog")).name();
+    QString key = QStringLiteral("automationLog");
+    if (level == QLatin1String("success"))
+        key = QStringLiteral("success");
+    else if (level == QLatin1String("error"))
+        key = QStringLiteral("danger");
+    else if (level == QLatin1String("warning"))
+        key = QStringLiteral("warning");
+    appendLine(QStringLiteral("⚙"), marker, line, Theme::color(key).name());
     noticeInTerminal(QStringLiteral("⚙ ") + line);
 }
 

@@ -46,7 +46,8 @@ public:
     void appendReceivedBytes(const QByteArray &data);
     void appendSent(const QString &line);      // → 发给设备的
     void appendInfo(const QString &line);      // • 上位机自己的提示
-    void appendAutomation(const QString &line);  // ⚙ 自动化流程的运行日志
+    // ⚙ 自动化流程的运行日志。level："success" 绿、"error" 红、"warning" 橙，空 = 默认的自动化日志颜色
+    void appendAutomation(const QString &line, const QString &level = QString());
 
     // 把攒着的提示马上显示出来。流程往设备发东西之前调用，让日志的先后顺序跟实际一致
     void flushPending();
