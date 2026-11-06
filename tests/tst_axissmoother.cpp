@@ -17,6 +17,7 @@ private slots:
     void startsFromCurrent();
     void noTimeNoMove();
     void disabledJumpsStraightThere();
+    void zoomSmootherAccumulatesAndSettles();
 };
 
 void TestAxisSmoother::firstStepJumpsToTarget()
@@ -117,6 +118,42 @@ void TestAxisSmoother::disabledJumpsStraightThere()
     smoother.setEnabled(true);
     QVERIFY(smoother.step(0.0, 1.0, 16.0));
     QVERIFY(smoother.high() < 10.0 && smoother.high() > 1.0);
+}
+
+// 滚轮缩放的平滑：滚一格只定目标；连着滚在目标上累加；一步步靠过去，最后到位停下；放大过头不改
+void TestAxisSmoother::zoomSmootherAccumulatesAndSettles()
+{
+    ZoomSmoother zoom;
+    QVERIFY(!zoom.isActive());
+    double low = -10.0;
+    double high = 10.0;
+    QVERIFY(zoom.zoom(low, high, 0.0, 0.5));
+    QVERIFY(zoom.zoom(low, high, 0.0, 0.5));  // 还在过渡中：在目标(-5 ~ 5)上接着缩
+    QCOMPARE(zoom.targetLow(), -2.5);
+    QCOMPARE(zoom.targetHigh(), 2.5);
+    QCOMPARE(low, -10.0);  // zoom 不动现在看到的范围
+
+    QVERIFY(zoom.step(low, high, 16.0));  // 走一步：靠近了，还没到
+    QVERIFY(low > -10.0 && low < -2.5);
+    QVERIFY(high < 10.0 && high > 2.5);
+    int steps = 0;
+    while (zoom.step(low, high, 16.0) && steps < 1000)
+        ++steps;
+    QVERIFY(steps < 100);  // 大约 0.2 秒内到位
+    QCOMPARE(low, -2.5);
+    QCOMPARE(high, 2.5);
+    QVERIFY(!zoom.isActive());
+    QVERIFY(!zoom.step(low, high, 16.0));  // 不在过渡中：不动
+
+    // 以别的点为中心：中心那个值不动
+    QVERIFY(zoom.zoom(low, high, 2.0, 2.0));
+    QCOMPARE(zoom.targetLow(), 2.0 - 4.5 * 2.0);
+    QCOMPARE(zoom.targetHigh(), 2.0 + 0.5 * 2.0);
+    zoom.stop();
+    QVERIFY(!zoom.isActive());
+
+    QVERIFY(!zoom.zoom(1.0, 1.0 + 1e-12, 1.0, 0.5));  // 放大过头：不改
+    QVERIFY(!zoom.isActive());
 }
 
 QTEST_GUILESS_MAIN(TestAxisSmoother)

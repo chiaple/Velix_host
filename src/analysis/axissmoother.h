@@ -38,3 +38,29 @@ private:
     double m_low = 0.0;
     double m_high = 0.0;
 };
+
+// 滚轮缩放的平滑(手动范围时)：滚一格只定一个目标范围，画的时候每一帧往目标靠一点(一阶低通，
+// 时间常数 kZoomMs，约 0.2 秒到位，跟横轴缩放一样)。连着滚时在还没到位的目标上接着缩放，滚得快放得快。
+// 波形图的纵轴、XY 散点的两个轴、3D 轨迹时间轴视角的纵轴都用它。纯计算，不碰界面
+class ZoomSmoother
+{
+public:
+    static constexpr double kZoomMs = 60.0;
+
+    bool isActive() const { return m_active; }
+    void stop() { m_active = false; }
+    double targetLow() const { return m_targetLow; }
+    double targetHigh() const { return m_targetHigh; }
+
+    // 以 center 为中心缩放 factor 倍(小于 1 放大)。low / high 是现在看到的范围：
+    // 还在过渡中就在目标上接着缩放，没在过渡就从看到的范围开始。缩得太小(或不合法)不改，返回 false
+    bool zoom(double low, double high, double center, double factor);
+
+    // 往目标走一步：low / high 改成这一帧该显示的范围。返回 true = 还没到，下一帧要接着画
+    bool step(double &low, double &high, double elapsedMs);
+
+private:
+    bool m_active = false;
+    double m_targetLow = 0.0;
+    double m_targetHigh = 1.0;
+};

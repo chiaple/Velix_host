@@ -37,6 +37,7 @@
 #include "data/frametime.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
+#include "ui/smoothing.h"
 #include "ui/plotvalue.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
@@ -88,6 +89,7 @@ public:
             viewTarget = ViewTarget::Free;
         axisFitted = false;
         m_yManual = false;
+        m_yZoom.stop();
         m_timeDrag = TimeDragAxis::None;
         animateTo(35.0, 20.0, 0.0);
         fitView();  // 3D 双击也把相机距离/缩放拉回适应值
@@ -99,6 +101,7 @@ public:
         m_pendingFree = false;
         axisFitted = false;
         m_yManual = false;
+        m_yZoom.stop();
         m_timeDrag = TimeDragAxis::None;
         animateTo(0.0, 0.0, 1.0);
     }
@@ -109,6 +112,7 @@ public:
         m_pendingFree = false;
         axisFitted = false;
         m_yManual = false;
+        m_yZoom.stop();
         m_timeDrag = TimeDragAxis::None;
         animateTo(-90.0, 0.0, 1.0);
     }
@@ -124,6 +128,7 @@ public:
         m_xSmoother.reset();
         m_ySmoother.reset();
         m_yManual = false;
+        m_yZoom.stop();
         update();
     }
 
@@ -232,6 +237,9 @@ protected:
         yLow = m_ySmoother.low();
         yHigh = m_ySmoother.high();
         if (viewTarget == ViewTarget::Time && m_yManual) {
+            // 滚轮缩放还在过渡：往目标靠一步，还没到就让刷新定时器接着排下一帧
+            if (m_yZoom.isActive() && m_yZoom.step(m_yManualLow, m_yManualHigh, double(std::min<qint64>(elapsed, 50))))
+                m_autoAnimating = true;
             yLow = m_yManualLow;
             yHigh = m_yManualHigh;
         }
@@ -977,6 +985,7 @@ protected:
                 m_yManualLow = m_timeDragYLow + shift;
                 m_yManualHigh = m_timeDragYHigh + shift;
                 m_yManual = true;
+                m_yZoom.stop();  // 拖动平移直接跟手：停掉还没走完的缩放过渡
                 axisFitted = false;
                 update();
             } else if (m_window) {
@@ -1108,10 +1117,21 @@ protected:
                 const double bottom = m_timeValid ? m_timeBottomY : double(height());
                 const double t = qBound(0.0, (event->position().y() - top) / std::max(1.0, bottom - top), 1.0);
                 const double center = high - t * (high - low);
-                m_yManualLow = center - (center - low) * factor;
-                m_yManualHigh = center + (high - center) * factor;
-                if (m_yManualHigh <= m_yManualLow)
-                    m_yManualHigh = m_yManualLow + 1e-6;
+                // 平滑缩放(ZoomSmoother)：滚一格只定目标，画的时候往目标靠；连着滚在目标上接着缩放。
+                // 设置里关了纵轴平滑就一下到位
+                if (!m_yZoom.zoom(low, high, center, factor)) {
+                    event->accept();
+                    return;
+                }
+                if (!m_yManual) {  // 从自动切到手动：从现在看到的范围开始滑
+                    m_yManualLow = low;
+                    m_yManualHigh = high;
+                }
+                if (!Smoothing::axis()) {
+                    m_yManualLow = m_yZoom.targetLow();
+                    m_yManualHigh = m_yZoom.targetHigh();
+                    m_yZoom.stop();
+                }
                 m_yManual = true;
                 axisFitted = false;
                 update();
@@ -1279,6 +1299,8 @@ private:
             // 目标仍是数据自动范围，下一帧开始滑过去，不瞬间跳
             m_ySmoother.setCurrent(m_yManualLow, m_yManualHigh);
             m_yManual = false;
+            m_yZoom.stop();
+        m_yZoom.stop();
         }
         m_fitFromZoom = m_orthoZoom;
         m_fitFromPerspective = m_perspectiveZoom;
@@ -1354,6 +1376,7 @@ private:
     double m_timeTopY = 0.0;
     double m_timeBottomY = 1.0;
     bool m_yManual = false;
+    ZoomSmoother m_yZoom;  // 时间轴视角滚轮缩放 Y 的平滑过渡
     double m_yManualLow = 0.0;
     double m_yManualHigh = 1.0;
     double m_yViewLow = 0.0;

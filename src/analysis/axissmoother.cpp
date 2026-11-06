@@ -36,3 +36,36 @@ bool AxisSmoother::step(double targetLow, double targetHigh, double elapsedMs)
         m_high = targetHigh;
     return !(lowDone && highDone);
 }
+
+bool ZoomSmoother::zoom(double low, double high, double center, double factor)
+{
+    const double fromLow = m_active ? m_targetLow : low;
+    const double fromHigh = m_active ? m_targetHigh : high;
+    const double newLow = center - (center - fromLow) * factor;
+    const double newHigh = center + (fromHigh - center) * factor;
+    // 范围太小(放大过头)或者不合法就不改。!(a > b) 的写法也能挡住 NaN
+    if (!(newHigh - newLow > 1e-9 * std::max({1.0, std::abs(newLow), std::abs(newHigh)})) || !std::isfinite(newLow)
+        || !std::isfinite(newHigh))
+        return false;
+    m_targetLow = newLow;
+    m_targetHigh = newHigh;
+    m_active = true;
+    return true;
+}
+
+bool ZoomSmoother::step(double &low, double &high, double elapsedMs)
+{
+    if (!m_active)
+        return false;
+    const double k = 1.0 - std::exp(-std::max(0.0, elapsedMs) / kZoomMs);
+    low += (m_targetLow - low) * k;
+    high += (m_targetHigh - high) * k;
+    // 离目标不到范围的万分之一：画出来差不到一个像素，直接到位
+    const double close = (m_targetHigh - m_targetLow) * 1e-4;
+    if (std::abs(m_targetLow - low) < close && std::abs(m_targetHigh - high) < close) {
+        low = m_targetLow;
+        high = m_targetHigh;
+        m_active = false;
+    }
+    return m_active;
+}

@@ -23,6 +23,7 @@
 #include "analysis/axissmoother.h"
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
+#include "ui/smoothing.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
 
@@ -57,6 +58,8 @@ public:
         yAuto = true;
         m_xSmoother.reset();
         m_ySmoother.reset();
+        m_xZoom.stop();
+        m_yZoom.stop();
         update();
     }
 
@@ -139,6 +142,12 @@ protected:
             m_lowY = m_ySmoother.low();
             m_highY = m_ySmoother.high();
         }
+        // 手动范围的滚轮缩放：往目标靠一步(控件每 16 ms 重画一次，不用另外催)
+        const double zoomElapsed = double(std::min<qint64>(elapsed, 50));
+        if (!xAuto)
+            m_xZoom.step(m_lowX, m_highX, zoomElapsed);
+        if (!yAuto)
+            m_yZoom.step(m_lowY, m_highY, zoomElapsed);
 
         if (!(m_highX > m_lowX) || !(m_highY > m_lowY))
             return;
@@ -257,18 +266,30 @@ protected:
         // 和波形控件一样：滚轮默认缩 X；鼠标在左侧纵轴刻度区、或按住 Alt/Ctrl 时缩 Y
         const bool onYAxis = event->position().x() < plot.left();
         const bool modifier = event->modifiers() & (Qt::AltModifier | Qt::ControlModifier);
+        // 平滑缩放(ZoomSmoother)：滚一格只定目标，画的时候往目标靠；设置里关了纵轴平滑就一下到位
+        const bool smooth = Smoothing::axis();
         if (onYAxis || modifier) {
             const double py = qBound(plot.top(), event->position().y(), plot.bottom());
             const double centerY = m_highY - (py - plot.top()) / plot.height() * (m_highY - m_lowY);
-            m_lowY = centerY - (centerY - m_lowY) * factor;
-            m_highY = centerY + (m_highY - centerY) * factor;
-            yAuto = false;
+            if (m_yZoom.zoom(m_lowY, m_highY, centerY, factor)) {
+                yAuto = false;
+                if (!smooth) {
+                    m_lowY = m_yZoom.targetLow();
+                    m_highY = m_yZoom.targetHigh();
+                    m_yZoom.stop();
+                }
+            }
         } else {
             const double px = qBound(plot.left(), event->position().x(), plot.right());
             const double centerX = m_lowX + (px - plot.left()) / plot.width() * (m_highX - m_lowX);
-            m_lowX = centerX - (centerX - m_lowX) * factor;
-            m_highX = centerX + (m_highX - centerX) * factor;
-            xAuto = false;
+            if (m_xZoom.zoom(m_lowX, m_highX, centerX, factor)) {
+                xAuto = false;
+                if (!smooth) {
+                    m_lowX = m_xZoom.targetLow();
+                    m_highX = m_xZoom.targetHigh();
+                    m_xZoom.stop();
+                }
+            }
         }
         update();
         event->accept();
@@ -297,6 +318,8 @@ protected:
             return;
         const QPointF delta = event->position() - m_lastMouse;
         m_lastMouse = event->position();
+        m_xZoom.stop();  // 拖动平移直接跟手：停掉还没走完的缩放过渡
+        m_yZoom.stop();
         const double scaleX = (m_highX - m_lowX) / plot.width();
         const double scaleY = (m_highY - m_lowY) / plot.height();
         m_lowX -= delta.x() * scaleX;
@@ -325,6 +348,8 @@ protected:
         if (event->button() == Qt::LeftButton && plotRect().contains(event->position())) {
             xAuto = true;
             yAuto = true;
+            m_xZoom.stop();
+            m_yZoom.stop();
             m_xSmoother.setCurrent(m_lowX, m_highX);
             m_ySmoother.setCurrent(m_lowY, m_highY);
             update();
@@ -431,6 +456,8 @@ private:
     double m_highY = 1.0;
     AxisSmoother m_xSmoother;
     AxisSmoother m_ySmoother;
+    ZoomSmoother m_xZoom;  // 滚轮缩放的平滑过渡
+    ZoomSmoother m_yZoom;
     QElapsedTimer m_paintClock;
     bool m_panning = false;
     QPointF m_lastMouse;

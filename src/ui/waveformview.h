@@ -52,8 +52,8 @@ public:
     // 纵轴：默认自适应；滚轮缩放、上下拖动之后变成手动范围
     bool isAutoY() const { return m_autoY; }
     // 滚轮缩放还在过渡中时返回目标范围(存布局时存的是要停下来的样子)
-    double yMin() const { return m_yZooming ? m_yTargetMin : m_yMin; }
-    double yMax() const { return m_yZooming ? m_yTargetMax : m_yMax; }
+    double yMin() const { return m_yZoom.isActive() ? m_yZoom.targetLow() : m_yMin; }
+    double yMax() const { return m_yZoom.isActive() ? m_yZoom.targetHigh() : m_yMax; }
     void setAutoY();
 
 signals:
@@ -134,9 +134,7 @@ private:
     bool m_yAnimating = false;
     // 手动纵轴的滚轮缩放也平滑：滚一格只改目标范围，画的时候往目标靠(时间常数跟横轴缩放一样 60 ms)。
     // 连着滚在没到位的目标上接着缩放；拖动平移、双击恢复自动时停掉
-    bool m_yZooming = false;
-    double m_yTargetMin = -1.0;
-    double m_yTargetMax = 1.0;
+    ZoomSmoother m_yZoom;
     QElapsedTimer m_yZoomClock;
 
     // 鼠标拖动：先看往哪个方向拖，再锁定只动那一个轴，免得手抖两个轴一起动
