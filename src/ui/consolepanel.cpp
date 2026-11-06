@@ -329,9 +329,12 @@ bool ConsolePanel::allowReceivedLine()
 
 void ConsolePanel::reportDropped()
 {
-    if (m_droppedThisSecond > 0)
-        writeLine(timeText(), QStringLiteral("•"), QStringLiteral("#8a9099"),
-                  tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，波形、录制不受影响)").arg(m_droppedThisSecond));
+    if (m_droppedThisSecond > 0) {
+        const QString color = Theme::color(QStringLiteral("infoLog")).name();
+        writeLine(timeText(), QStringLiteral("•"), color,
+                  tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，波形、录制不受影响)").arg(m_droppedThisSecond),
+                  color);
+    }
     m_shownThisSecond = 0;
     m_droppedThisSecond = 0;
 }
@@ -358,9 +361,11 @@ void ConsolePanel::appendSent(const QString &line)
     noticeInTerminal(QStringLiteral("→ ") + line);
 }
 
+// 上位机自己的提示(已连接、传输文件……)：整行用 infoLog 的颜色。只有收发(← →)是普通文字色
 void ConsolePanel::appendInfo(const QString &line)
 {
-    appendLine(QStringLiteral("•"), QStringLiteral("#8a9099"), line);
+    const QString color = Theme::color(QStringLiteral("infoLog")).name();
+    appendLine(QStringLiteral("•"), color, line, color);
     noticeInTerminal(line);
 }
 

@@ -39,7 +39,8 @@
                 { "key": "text", "label": "主要文字", "dark": "#e6e8eb", "light": "#1f2328" },
                 { "key": "mutedText", "label": "次要文字、坐标轴数字", "dark": "#8a9099", "light": "#5f6773" },
                 { "key": "disabledText", "label": "不能用的文字、刻度", "dark": "#5a5f66", "light": "#9ca3af" },
-                { "key": "automationLog", "label": "命令行里自动化的日志(⚙ 开头那几行)", "dark": "#dcb162", "light": "#94610a" }
+                { "key": "automationLog", "label": "命令行里自动化的日志(⚙ 开头那几行)", "dark": "#dcb162", "light": "#94610a" },
+                { "key": "infoLog", "label": "命令行里上位机的提示(• 开头那几行：已连接、传输文件……)", "dark": "#7fa7d4", "light": "#3b6aa0" }
             ]
         },
         {
