@@ -203,7 +203,12 @@
 
 ```json
 {"type": "log", "message": "开始升级"}
+{"type": "log", "message": "Flash CRC 正确(${FLASH_CRC})", "level": "success"}
 ```
+
+`level` 可以不写(默认的自动化日志颜色)，写了就是这一行在命令行里的颜色：`"success"` 绿、`"error"` 红、
+`"warning"` 橙、`"blue"`、`"cyan"`、`"purple"`、`"pink"`、`"gray"`，或者 `"#rrggbb"` 自定义颜色。
+预设的颜色跟着夜间 / 白天换深浅，自定义的两种模式都用同一个颜色。流程跑完那一行成功自动绿色、失败自动红色。
 
 ### 4.6 `return` 结束流程
 

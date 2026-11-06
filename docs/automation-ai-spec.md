@@ -31,6 +31,7 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
 - Static variables: add `"static": true` to an object variable (e.g. `"COUNT": {"value": "0", "static": true}`): not reset when a flow starts; `set` / `saveAs` updates the stored value, shared by all flows and kept across restarts. Use it for counters and cross-flow state.
 - `send`: prefer `data`; `command` refers to ids you don't know — keep existing ones, never invent.
 - `channelSend`: `{"type":"channelSend","action":"start"|"stop"|"once"}` controls a channel-send configuration saved from the channel list; add `"profile": "<id>"` to pick a named configuration (omit for the default one). It requires an open physical connection. A flow-started stream keeps running after the flow finishes successfully; it stops on a `stop` step, manual stop, disconnect, or when the flow fails / times out / is cancelled. A one-step `start` flow is enough (e.g. rule "temp > 80" starts it, another rule starts a one-step `stop` flow). Do not create a tight loop of `once` steps.
+- `log`: optional `"level"` colors the console line: `"success"` (green), `"error"` (red), `"warning"` (orange), `"blue"`, `"cyan"`, `"purple"`, `"pink"`, `"gray"`, or `"#rrggbb"`. Use success/error for pass/fail results.
 - `wait`: either `match` or `extract`+`condition`. `if`: `extract`+`condition` only.
 - `sound`: plays a notification and continues immediately (never waits). Typical: last step before `return`,
   `done` on success, `error` on failure.
