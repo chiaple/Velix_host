@@ -135,8 +135,11 @@ private:
     // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行
     void arrangeButtons();
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
-    void appendLine(const QString &marker, const QString &markerColor, const QString &text);
-    void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text);
+    // textColor：这一行文字的颜色，空的就是普通文字色(设备发来的、发出去的)；自动化日志整行换个颜色好区分
+    void appendLine(const QString &marker, const QString &markerColor, const QString &text,
+                    const QString &textColor = QString());
+    void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text,
+                   const QString &textColor = QString());
     bool allowReceivedLine();  // 这一秒还能不能再显示一行收到的(超过上限就记一笔"没显示")
     void reportDropped();      // 每秒一次：上一秒有没显示的，补一行提示
 
@@ -178,6 +181,7 @@ private:
         QString marker;
         QString color;
         QString text;
+        QString textColor;
     };
     QList<PendingLine> m_pending;
     QTimer *m_quietTimer;  // 设备每来一段就重新计时，到点说明设备停了

@@ -31,6 +31,7 @@
 #include "data/terminalscreen.h"
 #include "ui/lineending.h"
 #include "ui/terminalview.h"
+#include "ui/theme.h"
 #include "ui/helptext.h"
 
 ConsolePanel::ConsolePanel(QWidget *parent)
@@ -366,7 +367,9 @@ void ConsolePanel::appendInfo(const QString &line)
 // 黄色的 ⚙，跟手动收发一眼分开：流程自己发的命令也记在这里(写成「发送：xxx」)
 void ConsolePanel::appendAutomation(const QString &line)
 {
-    appendLine(QStringLiteral("⚙"), QStringLiteral("#f5a524"), line);
+    // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开
+    const QString color = Theme::color(QStringLiteral("automationLog")).name();
+    appendLine(QStringLiteral("⚙"), color, line, color);
     noticeInTerminal(QStringLiteral("⚙ ") + line);
 }
 
@@ -612,15 +615,16 @@ void ConsolePanel::openSettings(QWidget *anchor)
     m_terminal->setBackspace(TerminalScreen::Backspace(backspace->currentData().toInt()));
 }
 
-void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text)
+void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text,
+                              const QString &textColor)
 {
     const QString time = timeText();  // 记下实际发生的时间
     if (m_quietTimer->isActive()) {
-        m_pending.append({time, marker, markerColor, text});  // 设备还在打印：攒着，打完再显示
+        m_pending.append({time, marker, markerColor, text, textColor});  // 设备还在打印：攒着，打完再显示
         return;
     }
     flushPending();
-    writeLine(time, marker, markerColor, text);
+    writeLine(time, marker, markerColor, text, textColor);
 }
 
 void ConsolePanel::flushPending()
@@ -628,11 +632,12 @@ void ConsolePanel::flushPending()
     // std::exchange：拿出攒着的，同时清空。写的过程中不会再往里加，但这样写更稳妥
     const QList<PendingLine> pending = std::exchange(m_pending, {});
     for (const PendingLine &line : pending)
-        writeLine(line.time, line.marker, line.color, line.text);
+        writeLine(line.time, line.marker, line.color, line.text, line.textColor);
 }
 
 // 一行记录：灰色时间 + 彩色箭头 + 内容。用 HTML 上色，内容要转义，免得里面的 < > 被当成标签
-void ConsolePanel::writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text)
+void ConsolePanel::writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text,
+                             const QString &textColor)
 {
     m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
     // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
@@ -642,8 +647,10 @@ void ConsolePanel::writeLine(const QString &time, const QString &marker, const Q
                                             : QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;").arg(time);
     const QString html = timeHtml
                          + QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;"
-                                          "<span style=\"white-space:pre-wrap\">%3</span>")
-                               .arg(markerColor, marker, text.toHtmlEscaped());
+                                          "<span style=\"white-space:pre-wrap%3\">%4</span>")
+                               .arg(markerColor, marker,
+                                    textColor.isEmpty() ? QString() : QStringLiteral(";color:%1").arg(textColor),
+                                    text.toHtmlEscaped());
     m_log->appendHtml(html);
     emit lineWritten(html);
 }
