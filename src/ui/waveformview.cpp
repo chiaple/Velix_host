@@ -119,6 +119,7 @@ QList<int> WaveformView::shownChannels() const
 
 void WaveformView::setAutoY()
 {
+    m_yZooming = false;
     if (!m_autoY)
         m_ySmoother.setCurrent(m_yMin, m_yMax);  // 从手动时看到的范围滑到自动算出的范围
     m_autoY = true;
@@ -131,6 +132,7 @@ void WaveformView::setManualYRange(double min, double max)
     if (!(max - min > 1e-9 * qMax(1.0, qMax(std::abs(min), std::abs(max)))))
         return;
     m_autoY = false;
+    m_yZooming = false;  // 直接设的范围(拖动平移、读布局)马上到位，停掉滚轮缩放的过渡
     m_yMin = min;
     m_yMax = max;
     update();
@@ -340,10 +342,27 @@ void WaveformView::zoomY(double factor, double y)
 {
     const QRectF plot = plotRect();
     const double py = qBound(plot.top(), y, plot.bottom());
-    const double center = m_yMax - (py - plot.top()) / plot.height() * (m_yMax - m_yMin);  // 鼠标处的值
+    const double center = m_yMax - (py - plot.top()) / plot.height() * (m_yMax - m_yMin);  // 鼠标处的值(看到的)
 
-    // 鼠标处的值不动，上下两边按比例缩放
-    setManualYRange(center - (center - m_yMin) * factor, center + (m_yMax - center) * factor);
+    // 鼠标处的值不动，上下两边按比例缩放。还在过渡中就在没到位的目标上接着缩放，连着滚滚得快放得快
+    const double fromMin = m_yZooming ? m_yTargetMin : m_yMin;
+    const double fromMax = m_yZooming ? m_yTargetMax : m_yMax;
+    const double min = center - (center - fromMin) * factor;
+    const double max = center + (fromMax - center) * factor;
+    if (!Smoothing::axis()) {  // 设置里关了纵轴平滑：一下到位
+        setManualYRange(min, max);
+        return;
+    }
+    if (!(max - min > 1e-9 * qMax(1.0, qMax(std::abs(min), std::abs(max)))))
+        return;  // 放大过头：不改(跟 setManualYRange 一样的检查)
+    m_autoY = false;  // 从自动切到手动：从现在看到的范围开始滑
+    m_yTargetMin = min;
+    m_yTargetMax = max;
+    if (!m_yZooming) {
+        m_yZooming = true;
+        m_yZoomClock.start();
+    }
+    update();
 }
 
 void WaveformView::mousePressEvent(QMouseEvent *event)
@@ -606,6 +625,19 @@ void WaveformView::paintEvent(QPaintEvent *)
         m_yAnimating = m_ySmoother.step(double(yMin - padding), double(yMax + padding), elapsed);
         m_yMin = m_ySmoother.low();  // 记下来：用户开始手动调时，从现在看到的范围接着调
         m_yMax = m_ySmoother.high();
+    } else if (m_yZooming) {
+        // 手动纵轴的滚轮缩放：往目标靠一步(一阶低通，时间常数 60 ms，约 0.2 秒到位，跟横轴缩放一样)
+        const double elapsed = double(qMax<qint64>(1, std::min<qint64>(m_yZoomClock.restart(), 50)));
+        const double k = 1.0 - std::exp(-elapsed / 60.0);
+        m_yMin += (m_yTargetMin - m_yMin) * k;
+        m_yMax += (m_yTargetMax - m_yMax) * k;
+        const double span = m_yTargetMax - m_yTargetMin;
+        if (std::abs(m_yTargetMin - m_yMin) < span * 1e-4 && std::abs(m_yTargetMax - m_yMax) < span * 1e-4) {
+            m_yMin = m_yTargetMin;
+            m_yMax = m_yTargetMax;
+            m_yZooming = false;
+        }
+        m_yAnimating = m_yZooming;  // 还没到位：没有新数据也接着画
     } else {
         m_yAnimating = false;
     }

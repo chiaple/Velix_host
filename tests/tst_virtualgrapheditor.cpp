@@ -55,6 +55,7 @@ private slots:
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
     void decimatedScrollDoesNotShimmer();
+    void yWheelZoomIsSmooth();
     void standardButtonsInChinese();
     void glowFadesSlowly();
 };
@@ -561,6 +562,36 @@ void TestVirtualGraphEditor::decimatedScrollDoesNotShimmer()
         prev = img;
     }
     QVERIFY2(total / 40 < 20, qPrintable(QStringLiteral("平均每帧有 %1 个像素在闪").arg(total / 40)));
+}
+
+// 纵轴滚轮缩放平滑：滚完只改目标(yMin / yMax 返回目标)，连着滚在目标上累加，画面慢慢靠过去
+void TestVirtualGraphEditor::yWheelZoomIsSmooth()
+{
+    ChannelStore store(1000);
+    const int index = store.addVirtualChannel("v", "", Qt::green);
+    for (int i = 0; i < 500; ++i)
+        store.appendVirtualFrame({{index, float(std::sin(i * 0.05))}});
+    TimeWindow window(&store);
+    WaveformView view(&store, &window);
+    view.resize(500, 220);
+    view.setChannelShown(index, true);
+    view.setManualYRange(-10.0, 10.0);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QImage before = view.grab().toImage();
+
+    // 按住 Alt 在绘图区正中间往上滚两格：以 0 为中心放大两次(每格 1.25 倍)
+    const QPointF mid(view.width() / 2.0, view.height() / 2.0);
+    const QPointF center = mid;
+    for (int i = 0; i < 2; ++i) {
+        QWheelEvent event(center, view.mapToGlobal(center), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::AltModifier,
+                          Qt::NoScrollPhase, false);
+        QApplication::sendEvent(&view, &event);
+    }
+    QVERIFY(!view.isAutoY());
+    const double span = view.yMax() - view.yMin();
+    QVERIFY2(std::abs(span - 20.0 / 1.25 / 1.25) < 0.5, qPrintable(QString::number(span)));  // 两格累加到目标上
+    QTRY_VERIFY_WITH_TIMEOUT(view.grab().toImage() != before, 3000);  // 画面跟着变了
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)
