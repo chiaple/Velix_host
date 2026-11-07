@@ -71,6 +71,13 @@ public:
         setMouseTracking(true);
         setFocusPolicy(Qt::ClickFocus);
         m_paintClock.start();
+        // 自动范围的平滑跟「设置」里的「纵轴平滑」总开关走(跟波形图、频谱图一样)
+        auto followSetting = [this] {
+            m_xSmoother.setEnabled(Smoothing::axis());
+            m_ySmoother.setEnabled(Smoothing::axis());
+        };
+        followSetting();
+        connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, followSetting);
     }
 
     int xChannel = 0;
