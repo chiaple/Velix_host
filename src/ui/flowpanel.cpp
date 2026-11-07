@@ -21,6 +21,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopedValueRollback>
@@ -412,12 +413,61 @@ void FlowPanel::setLastResult(const QString &text, bool success)
     m_status->setVisible(true);
 }
 
+namespace {
+
+// 正在运行的流程卡片上那圈会呼吸的边框：盖在卡片上的透明小控件，只画一圈圆角边框，不接收鼠标，
+// 跟着卡片改大小。每帧只重画这一圈；原来每帧给卡片设一次样式表，卡片里的按钮、文字都要跟着重新套样式
+class GlowBorder : public QWidget
+{
+public:
+    explicit GlowBorder(QWidget *card)
+        : QWidget(card)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        card->installEventFilter(this);
+        setGeometry(card->rect());
+        raise();
+        show();
+    }
+
+    void setColor(const QColor &color)
+    {
+        if (color == m_color)
+            return;
+        m_color = color;
+        update();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == parent() && event->type() == QEvent::Resize)
+            setGeometry(parentWidget()->rect());
+        return false;
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(m_color, 1.0));
+        painter.setBrush(Qt::NoBrush);
+        // 跟 theme.qss 里卡片(commandRow)的边框重合：1 像素、圆角 8
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
+    }
+
+private:
+    QColor m_color;
+};
+
+}  // namespace
+
 void FlowPanel::updateRunningCard()
 {
     QFrame *card = m_flowCards.value(m_runningFlowId);
     if (card && card != m_glowCard) {
-        if (m_glowCard)  // 换了一个流程在跑：原来那张直接恢复
-            m_glowCard->setStyleSheet(QString());
+        delete m_glowBorder;  // 换了一个流程在跑：原来那张直接恢复
         m_glowCard = card;
     }
     if (card)
@@ -429,25 +479,16 @@ void FlowPanel::updateRunningCard()
 
 void FlowPanel::paintRunningCard()
 {
-    if (!m_glowCard)
-        return;
-    if (!m_runGlow->isOn()) {
-        m_glowCard->setStyleSheet(QString());  // 熄灭了：回到样式表里的普通边框
+    if (!m_glowCard || !m_runGlow->isOn()) {
+        delete m_glowBorder;  // 熄灭了：只剩样式表里的普通边框(QPointer 已经空了也没关系)
         return;
     }
-    // 边框颜色在卡片平时的边框色和强调色之间，按亮度(开灯程度 × 呼吸)混合
-    const QColor from = Theme::color(QStringLiteral("cardBorder"));
-    const QColor to = m_runGlow->color();
-    const double t = m_runGlow->brightness();
-    const QColor border = QColor::fromRgbF(float(from.redF() + (to.redF() - from.redF()) * t),
-                                           float(from.greenF() + (to.greenF() - from.greenF()) * t),
-                                           float(from.blueF() + (to.blueF() - from.blueF()) * t),
-                                           float(from.alphaF() + (1.0 - from.alphaF()) * t));
-    m_glowCard->setStyleSheet(QStringLiteral("QFrame[role=\"commandRow\"] { border-color: rgba(%1, %2, %3, %4); }")
-                                  .arg(border.red())
-                                  .arg(border.green())
-                                  .arg(border.blue())
-                                  .arg(border.alpha()));
+    if (!m_glowBorder)
+        m_glowBorder = new GlowBorder(m_glowCard);
+    // 强调色按亮度(开灯程度 × 呼吸)叠在卡片平时的边框上
+    QColor color = m_runGlow->color();
+    color.setAlphaF(float(m_runGlow->brightness()));
+    static_cast<GlowBorder *>(m_glowBorder.data())->setColor(color);
 }
 
 // 跟指令列表一样，配置一变就整个重做，规则、流程一般就几条

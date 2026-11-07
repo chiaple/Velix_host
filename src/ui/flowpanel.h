@@ -122,6 +122,7 @@ private:
     QHash<QString, QFrame *> m_flowCards;  // 流程编号 → 卡片，每次重建列表重填
     QString m_runningFlowId;               // 正在运行的流程编号，没在运行是空的
     QPointer<QFrame> m_glowCard;           // 正在发光(或正在熄灭)的那张卡片；列表重建后会变成空
+    QPointer<QWidget> m_glowBorder;        // 盖在那张卡片上画呼吸边框的小控件(卡片删了它跟着没)
     GlowFader *m_runGlow = nullptr;
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程
     QComboBox *m_profileBox;
