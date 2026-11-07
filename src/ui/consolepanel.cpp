@@ -20,6 +20,9 @@
 #include <QTextCursor>
 #include <QTime>
 #include <QTimer>
+#include <QTextCharFormat>
+#include <QTextDocument>
+#include <QTextBlock>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -44,6 +47,10 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 {
     m_quietTimer->setSingleShot(true);
     m_quietTimer->setInterval(m_quietMs);
+
+    // 每行的颜色是写进去那一刻按主题定的：换了夜间 / 白天(或在「外观」里改了颜色)，已有的行也换成新颜色
+    m_logColors = currentLogColors();
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &ConsolePanel::recolorLog);
     connect(m_quietTimer, &QTimer::timeout, this, &ConsolePanel::flushPending);
 
     // 等宽字体，设备回的数值能上下对齐
@@ -294,7 +301,7 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
     } else if (!text.isEmpty() || !lineEnded) {
         // 设备的输出马上显示，不排队
         writeLine(timeText(), QStringLiteral("←"),
-                  QStringLiteral("#30a46c"), text);
+                  Theme::color(QStringLiteral("consoleReceived")).name(), text);
     }
     m_lineOpen = !lineEnded;
     if (m_quietMs > 0)
@@ -310,7 +317,7 @@ void ConsolePanel::appendReceivedBytes(const QByteArray &data)
         if (!allowReceivedLine())
             continue;
         const QByteArray part = data.mid(i, kHexBytesPerLine);
-        writeLine(timeText(), QStringLiteral("←"), QStringLiteral("#30a46c"),
+        writeLine(timeText(), QStringLiteral("←"), Theme::color(QStringLiteral("consoleReceived")).name(),
                   QString::fromLatin1(part.toHex(' ').toUpper()));
     }
     if (m_quietMs > 0)
@@ -357,7 +364,7 @@ void ConsolePanel::appendSent(const QString &line)
     // 发送是"因"，设备接下来的回复是"果"：先把攒着的显示出来，发送马上显示，不排队
     flushPending();
     writeLine(timeText(), QStringLiteral("→"),
-              QStringLiteral("#3b82f6"), line);
+              Theme::color(QStringLiteral("consoleSent")).name(), line);
     noticeInTerminal(QStringLiteral("→ ") + line);
 }
 
@@ -377,6 +384,55 @@ void ConsolePanel::appendAutomation(const QString &line, const QString &level)
     const QString marker = Theme::color(QStringLiteral("automationLog")).name();
     appendLine(QStringLiteral("⚙"), marker, line, logLevelColor(level).name());
     noticeInTerminal(QStringLiteral("⚙ ") + line);
+}
+
+QHash<QString, QRgb> ConsolePanel::currentLogColors()
+{
+    static const QStringList keys = {
+        QStringLiteral("consoleReceived"), QStringLiteral("consoleSent"), QStringLiteral("consoleTime"),
+        QStringLiteral("automationLog"),   QStringLiteral("infoLog"),     QStringLiteral("success"),
+        QStringLiteral("danger"),          QStringLiteral("warning"),     QStringLiteral("logBlue"),
+        QStringLiteral("logCyan"),         QStringLiteral("logPurple"),   QStringLiteral("logPink"),
+        QStringLiteral("logGray"),
+    };
+    QHash<QString, QRgb> colors;
+    for (const QString &key : keys)
+        colors.insert(key, Theme::color(key).rgb());
+    return colors;
+}
+
+void ConsolePanel::recolorLog()
+{
+    const QHash<QString, QRgb> now = currentLogColors();
+    // 旧颜色 → 新颜色(同一个颜色只按第一次出现的换)；用户自定义的 #rrggbb 不在里面，不变
+    QHash<QRgb, QColor> change;
+    for (auto it = m_logColors.cbegin(); it != m_logColors.cend(); ++it) {
+        const QRgb after = now.value(it.key(), it.value());
+        if (after != it.value() && !change.contains(it.value()))
+            change.insert(it.value(), QColor::fromRgb(after));
+    }
+    m_logColors = now;
+    if (change.isEmpty())
+        return;
+    // 一段一段(颜色相同的连续文字)看：颜色是旧的就换成新的
+    QTextDocument *document = m_log->document();
+    QTextCursor cursor(document);
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fragment = it.fragment();
+            if (!fragment.isValid() || !fragment.charFormat().hasProperty(QTextFormat::ForegroundBrush))
+                continue;
+            const QRgb old = fragment.charFormat().foreground().color().rgb();
+            const auto found = change.constFind(old);
+            if (found == change.cend())
+                continue;
+            cursor.setPosition(fragment.position());
+            cursor.setPosition(fragment.position() + fragment.length(), QTextCursor::KeepAnchor);
+            QTextCharFormat format;
+            format.setForeground(found.value());
+            cursor.mergeCharFormat(format);
+        }
+    }
 }
 
 QColor ConsolePanel::logLevelColor(const QString &level)
@@ -676,7 +732,8 @@ void ConsolePanel::writeLine(const QString &time, const QString &marker, const Q
     // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
     // 时间不显示时整段省掉，箭头顶格
     const QString timeHtml = time.isEmpty() ? QString()
-                                            : QStringLiteral("<span style=\"color:#5a5f66\">%1</span>&nbsp;").arg(time);
+                                            : QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;")
+                                                  .arg(Theme::color(QStringLiteral("consoleTime")).name(), time);
     const QString html = timeHtml
                          + QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;"
                                           "<span style=\"white-space:pre-wrap%3\">%4</span>")

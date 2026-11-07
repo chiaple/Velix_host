@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+#include <QHash>
 #include <QJsonObject>
 #include <QWidget>
 
@@ -150,6 +152,10 @@ private:
     void reportDropped();      // 每秒一次：上一秒有没显示的，补一行提示
 
     QPlainTextEdit *m_log;
+    // 写进命令行的那几种颜色(时间、箭头、日志、提示……)当时是什么：主题变了，按它把已有的行换成新颜色
+    QHash<QString, QRgb> m_logColors;
+    static QHash<QString, QRgb> currentLogColors();
+    void recolorLog();
     QLineEdit *m_input;
     QComboBox *m_lineEnding;
     bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
