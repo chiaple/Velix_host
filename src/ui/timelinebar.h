@@ -44,6 +44,7 @@ private:
     bool m_releasedDrag = false;   // 刚拖完松手、画面还在追：滑块先停在松手的位置
     bool m_wasPaused = false;
     double m_frozenMaxBack = 0.0;  // 暂停时滑条的总长度(往回最多翻多少帧)，冻结在暂停那一刻
+    qint64 m_frozenTotal = 0;      // 上次看到的总帧数：变少了说明清空过数据，重新冻结
     double m_lastWidth = 1.0;      // 上次画的滑块长度(占滑轨的几成)
     double m_lastPosition = 1.0;   // 上次画的滑块位置(0 = 最左，1 = 最右)
     double m_blendWidth = 1.0;     // 按继续那一刻的样子

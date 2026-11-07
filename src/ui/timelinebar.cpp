@@ -104,8 +104,11 @@ void TimelineBar::refreshSlider()
         maxBack = double(range.first) + double(range.scrolledBack);
         // 缓冲区满了以后，暂停期间最老的数据还在被挤掉，上面这个数会一点点变小，滑块就会慢慢左移。
         // 总长度冻结在暂停那一刻(往新数据那边翻、暂停那一刻往后挪时会变大，跟着变大)
-        if (!m_wasPaused || maxBack > m_frozenMaxBack)
+        // 清空了数据(总帧数变少)：原来冻结的长度已经没意义，按清空后的数据重新冻结
+        const qint64 total = m_store->totalFrames();
+        if (!m_wasPaused || maxBack > m_frozenMaxBack || total < m_frozenTotal)
             m_frozenMaxBack = maxBack;
+        m_frozenTotal = total;
         maxBack = m_frozenMaxBack;
         back = m_releasedDrag ? m_window->scrollTarget() : double(range.scrolledBack) + range.fraction;
     } else {
