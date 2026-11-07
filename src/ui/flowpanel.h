@@ -42,7 +42,8 @@ public:
               const FileStore *files, QWidget *parent = nullptr);
 
     // 运行状态。path 是「示例主流程 › 等版本号」这样的当前位置，没在运行时不用
-    void setRunState(bool running, const QString &path);
+    // flowId：正在跑的最外层流程的编号，按它找卡片发光(名字可能重复)；不传就沿用上次的
+    void setRunState(bool running, const QString &path, const QString &flowId = QString());
     // 上次运行的结果，success 决定显示成绿色还是红色
     void setLastResult(const QString &text, bool success);
 
@@ -118,8 +119,8 @@ private:
     QComboBox *m_manualSend;
     QComboBox *m_onConnectFlow;   // 连接后自动运行哪个流程(第一项是不自动运行)
     QSpinBox *m_onConnectDelay;   // 连上后等多久
-    QHash<QString, QFrame *> m_flowCards;  // 流程名 → 卡片(运行状态里只有流程名)，每次重建列表重填
-    QString m_runningFlowName;             // 正在运行的流程名，没在运行是空的
+    QHash<QString, QFrame *> m_flowCards;  // 流程编号 → 卡片，每次重建列表重填
+    QString m_runningFlowId;               // 正在运行的流程编号，没在运行是空的
     QPointer<QFrame> m_glowCard;           // 正在发光(或正在熄灭)的那张卡片；列表重建后会变成空
     GlowFader *m_runGlow = nullptr;
     QList<QPushButton *> m_runButtons;  // 运行中这些按钮变灰：同一时间只跑一个流程

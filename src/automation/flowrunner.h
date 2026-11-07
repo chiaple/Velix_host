@@ -100,6 +100,8 @@ public:
 
     // 当前在哪：「设备升级 › Flash 升级 › 等待握手」
     QString currentPath() const;
+    // 正在跑的最外层流程的编号(调用子流程时也是最外层那个)；没在运行是空的
+    QString currentFlowId() const;
 
     static QString resultText(Result result);  // "成功"、"失败"……
 

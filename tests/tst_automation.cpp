@@ -311,6 +311,7 @@ private slots:
     void referenceExamplesLoad();
     void describeSteps();
     void logLevelColors();
+    void currentFlowIdIsOuterFlow();
     void describeCheckPlainReadable();
     void transferStep();
     void transferStepFailsOrStops();
@@ -1451,6 +1452,23 @@ void TestAutomation::describeCheckPlainReadable()
 }
 
 // 日志步骤可以选颜色(level)：读写往返、写错报错；运行时颜色跟着日志传出去，流程成功 / 失败那一行自动标绿 / 红
+// 正在跑的流程编号：调用子流程时也是最外层那个；没在运行是空的(界面按它找卡片发光，名字可能重复)
+void TestAutomation::currentFlowIdIsOuterFlow()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"([
+        {"id": "Outer", "name": "同名", "steps": [{"type": "call", "flow": "Inner"}]},
+        {"id": "Inner", "name": "同名", "steps": [{"type": "delay", "ms": 20}]}])"));
+    QCOMPARE(runner.currentFlowId(), QString());
+    QStringList seen;
+    QObject::connect(&runner, &FlowRunner::stepChanged, &runner, [&] { seen.append(runner.currentFlowId()); });
+    QCOMPARE(runFlow(runner, "Outer"), FlowRunner::Result::Success);
+    QVERIFY(!seen.isEmpty());
+    for (const QString &id : std::as_const(seen))
+        QCOMPARE(id, QStringLiteral("Outer"));
+    QCOMPARE(runner.currentFlowId(), QString());
+}
+
 void TestAutomation::logLevelColors()
 {
     Step step;

@@ -1831,7 +1831,7 @@ void MainWindow::connectDataFlow()
         m_console->appendAutomation(text, QStringLiteral("warning"));  // 放不出声音：橙色提醒
     });
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
-        m_flowPanel->setRunState(true, path);
+        m_flowPanel->setRunState(true, path, m_runner->currentFlowId());
     });
     connect(m_runner, &Automation::FlowRunner::transferRequested, this, &MainWindow::startFlowTransfer);
     connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
@@ -1841,7 +1841,7 @@ void MainWindow::connectDataFlow()
         m_suppressedRules.clear();
         if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
             m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
-        m_flowPanel->setRunState(running, m_runner->currentPath());
+        m_flowPanel->setRunState(running, m_runner->currentPath(), m_runner->currentFlowId());
     });
     connect(m_runner, &Automation::FlowRunner::finished, this,
             [this](Automation::FlowRunner::Result result, const QString &message) {

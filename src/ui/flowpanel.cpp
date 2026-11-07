@@ -381,10 +381,13 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     setRunState(false, QString());
 }
 
-void FlowPanel::setRunState(bool running, const QString &path)
+void FlowPanel::setRunState(bool running, const QString &path, const QString &flowId)
 {
     m_running = running;
-    m_runningFlowName = running ? path.section(QStringLiteral(" › "), 0, 0) : QString();
+    if (!running)
+        m_runningFlowId.clear();
+    else if (!flowId.isEmpty())
+        m_runningFlowId = flowId;
     updateRunningCard();
     m_stateLabel->setText(running ? tr("● 运行中") : tr("● 空闲"));
     m_stateLabel->setProperty("running", running);
@@ -411,7 +414,7 @@ void FlowPanel::setLastResult(const QString &text, bool success)
 
 void FlowPanel::updateRunningCard()
 {
-    QFrame *card = m_flowCards.value(m_runningFlowName);
+    QFrame *card = m_flowCards.value(m_runningFlowId);
     if (card && card != m_glowCard) {
         if (m_glowCard)  // 换了一个流程在跑：原来那张直接恢复
             m_glowCard->setStyleSheet(QString());
@@ -527,7 +530,7 @@ QWidget *FlowPanel::createFlowRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
-    m_flowCards.insert(flow.name, row);
+    m_flowCards.insert(flow.id, row);
 
     auto *name = new QLabel(flow.name, row);
     name->setProperty("role", "commandName");

@@ -162,6 +162,11 @@ QString FlowRunner::currentPath() const
     return parts.join(QStringLiteral(" › "));
 }
 
+QString FlowRunner::currentFlowId() const
+{
+    return m_stack.isEmpty() ? QString() : m_stack.first().flow->id;
+}
+
 QString FlowRunner::stepLabel(const Step &step) const
 {
     return step.id.isEmpty() ? stepTypeName(step.type) : step.id;
