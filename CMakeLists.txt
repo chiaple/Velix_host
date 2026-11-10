@@ -142,6 +142,8 @@ qt_add_library(velixcore STATIC
     src/data/commandloop.h
     src/data/commandloop.cpp
     src/data/csvexport.cpp
+    src/data/logfile.h
+    src/data/logfile.cpp
     src/data/csvimport.h
     src/data/csvimport.cpp
     src/data/functiondefinition.h
@@ -188,6 +190,8 @@ qt_add_library(velixcore STATIC
     src/automation/automationstore.cpp
     src/automation/profilestore.h
     src/automation/profilestore.cpp
+    src/automation/flowreport.h
+    src/automation/flowreport.cpp
     src/automation/describe.h
     src/automation/describe.cpp
     src/automation/variables.h
@@ -608,6 +612,10 @@ qt_add_executable(tst_frametime tests/tst_frametime.cpp)
 target_link_libraries(tst_frametime PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_frametime COMMAND tst_frametime)
 
+qt_add_executable(tst_logging tests/tst_logging.cpp)
+target_link_libraries(tst_logging PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_logging COMMAND tst_logging)
+
 qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
 target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_csvexport COMMAND tst_csvexport)
@@ -623,5 +631,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime
+                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender
                       PROPERTIES WIN32_EXECUTABLE FALSE)
