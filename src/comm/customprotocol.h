@@ -1,5 +1,7 @@
 #pragma once
 
+#include "comm/checksum.h"
+
 #include <QByteArray>
 #include <QByteArrayView>
 #include <QJsonObject>
@@ -68,15 +70,7 @@ struct CustomLength
 // 校验
 struct CustomChecksum
 {
-    enum class Type {
-        None,
-        Sum8,
-        Xor8,
-        Crc8,
-        Crc16Modbus,
-        Crc16Ccitt,
-        Crc32,
-    };
+    using Type = Checksum::Type;  // 算法在 comm/checksum.h，指令发送时补校验也用它
 
     Type type = Type::None;
     int offset = 0;           // 校验值在帧里的位置，负数从帧尾倒数

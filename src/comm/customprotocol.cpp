@@ -126,47 +126,12 @@ bool endianFromName(QString name, CustomEndianness *out)
 
 QString checksumTypeName(CustomChecksum::Type type)
 {
-    switch (type) {
-    case CustomChecksum::Type::None:
-        return QStringLiteral("none");
-    case CustomChecksum::Type::Sum8:
-        return QStringLiteral("sum8");
-    case CustomChecksum::Type::Xor8:
-        return QStringLiteral("xor8");
-    case CustomChecksum::Type::Crc8:
-        return QStringLiteral("crc8");
-    case CustomChecksum::Type::Crc16Modbus:
-        return QStringLiteral("crc16-modbus");
-    case CustomChecksum::Type::Crc16Ccitt:
-        return QStringLiteral("crc16-ccitt");
-    case CustomChecksum::Type::Crc32:
-        return QStringLiteral("crc32");
-    }
-    return {};
+    return Checksum::name(type);
 }
 
-bool checksumTypeFromName(QString name, CustomChecksum::Type *out)
+bool checksumTypeFromName(const QString &name, CustomChecksum::Type *out)
 {
-    name = name.trimmed().toLower();
-    if (name.isEmpty() || name == QLatin1String("none"))
-        *out = CustomChecksum::Type::None;
-    else if (name == QLatin1String("sum8") || name == QLatin1String("sum"))
-        *out = CustomChecksum::Type::Sum8;
-    else if (name == QLatin1String("xor8") || name == QLatin1String("xor"))
-        *out = CustomChecksum::Type::Xor8;
-    else if (name == QLatin1String("crc8"))
-        *out = CustomChecksum::Type::Crc8;
-    else if (name == QLatin1String("crc16-modbus") || name == QLatin1String("crc16_modbus")
-             || name == QLatin1String("modbus"))
-        *out = CustomChecksum::Type::Crc16Modbus;
-    else if (name == QLatin1String("crc16-ccitt") || name == QLatin1String("crc16_ccitt")
-             || name == QLatin1String("ccitt"))
-        *out = CustomChecksum::Type::Crc16Ccitt;
-    else if (name == QLatin1String("crc32"))
-        *out = CustomChecksum::Type::Crc32;
-    else
-        return false;
-    return true;
+    return Checksum::fromName(name, out);
 }
 
 // 按字节读无符号整数。逐字节移位，不依赖本机字节序
@@ -181,50 +146,6 @@ quint64 readUnsigned(const uchar *p, int size, CustomEndianness endian)
             value = (value << 8) | p[i];
     }
     return value;
-}
-
-quint8 crc8(const uchar *p, qsizetype size)
-{
-    quint8 crc = 0;
-    for (qsizetype i = 0; i < size; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc & 0x80) ? quint8((crc << 1) ^ 0x07) : quint8(crc << 1);
-    }
-    return crc;
-}
-
-quint16 crc16Modbus(const uchar *p, qsizetype size)
-{
-    quint16 crc = 0xFFFF;
-    for (qsizetype i = 0; i < size; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc & 1) ? quint16((crc >> 1) ^ 0xA001) : quint16(crc >> 1);
-    }
-    return crc;
-}
-
-quint16 crc16Ccitt(const uchar *p, qsizetype size)
-{
-    quint16 crc = 0xFFFF;
-    for (qsizetype i = 0; i < size; ++i) {
-        crc ^= quint16(p[i]) << 8;
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc & 0x8000) ? quint16((crc << 1) ^ 0x1021) : quint16(crc << 1);
-    }
-    return crc;
-}
-
-quint32 crc32(const uchar *p, qsizetype size)
-{
-    quint32 crc = 0xFFFFFFFF;
-    for (qsizetype i = 0; i < size; ++i) {
-        crc ^= p[i];
-        for (int bit = 0; bit < 8; ++bit)
-            crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
-    }
-    return ~crc;
 }
 
 qsizetype resolveOffset(int offset, qsizetype frameSize)
@@ -262,20 +183,7 @@ int CustomProtocolDefinition::typeSize(CustomFieldType type)
 
 int CustomProtocolDefinition::checksumSize(CustomChecksum::Type type)
 {
-    switch (type) {
-    case CustomChecksum::Type::None:
-        return 0;
-    case CustomChecksum::Type::Sum8:
-    case CustomChecksum::Type::Xor8:
-    case CustomChecksum::Type::Crc8:
-        return 1;
-    case CustomChecksum::Type::Crc16Modbus:
-    case CustomChecksum::Type::Crc16Ccitt:
-        return 2;
-    case CustomChecksum::Type::Crc32:
-        return 4;
-    }
-    return 0;
+    return Checksum::size(type);
 }
 
 bool CustomProtocolDefinition::validate(QString *error) const
@@ -742,39 +650,7 @@ bool CustomProtocolParser::checksumMatches(QByteArrayView frame) const
     if (!checksumRange(checksum, frame.size(), &from, &to))
         return false;
 
-    const uchar *p = reinterpret_cast<const uchar *>(frame.constData()) + from;
-    const qsizetype count = to - from;
-    quint32 expected = 0;
-    switch (checksum.type) {
-    case CustomChecksum::Type::None:
-        return true;
-    case CustomChecksum::Type::Sum8: {
-        quint32 sum = 0;
-        for (qsizetype i = 0; i < count; ++i)
-            sum += p[i];
-        expected = sum & 0xFF;
-        break;
-    }
-    case CustomChecksum::Type::Xor8: {
-        quint8 value = 0;
-        for (qsizetype i = 0; i < count; ++i)
-            value ^= p[i];
-        expected = value;
-        break;
-    }
-    case CustomChecksum::Type::Crc8:
-        expected = crc8(p, count);
-        break;
-    case CustomChecksum::Type::Crc16Modbus:
-        expected = crc16Modbus(p, count);
-        break;
-    case CustomChecksum::Type::Crc16Ccitt:
-        expected = crc16Ccitt(p, count);
-        break;
-    case CustomChecksum::Type::Crc32:
-        expected = crc32(p, count);
-        break;
-    }
+    quint32 expected = Checksum::compute(checksum.type, frame.sliced(from, to - from));
 
     const quint32 mask = size == 1 ? 0xFFu : size == 2 ? 0xFFFFu : 0xFFFFFFFFu;
     if (checksum.complement)

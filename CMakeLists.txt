@@ -117,6 +117,8 @@ qt_add_library(velixcore STATIC
     src/comm/textlineparser.cpp
     src/comm/customprotocol.h
     src/comm/customprotocol.cpp
+    src/comm/checksum.h
+    src/comm/checksum.cpp
     src/comm/customprotocolstore.h
     src/comm/customprotocolstore.cpp
     src/comm/streamdecoder.h
