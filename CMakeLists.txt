@@ -378,6 +378,11 @@ qt_add_executable(appVelixHost
     src/ui/connection/modbuspanel.cpp
 )
 
+# J-Link RTT 的连接面板：网页版没有 RTT 数据源(见上面 velixcore 的 VELIX_HAS_RTT)
+if(NOT EMSCRIPTEN)
+    target_sources(appVelixHost PRIVATE src/ui/connection/rttpanel.h src/ui/connection/rttpanel.cpp)
+endif()
+
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取
 qt_add_resources(appVelixHost "theme"
     PREFIX "/"

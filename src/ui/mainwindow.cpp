@@ -91,6 +91,9 @@
 #include "ui/csvexportdialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/connection/modbuspanel.h"
+#ifdef VELIX_HAS_RTT
+#include "ui/connection/rttpanel.h"
+#endif
 #include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
@@ -257,6 +260,9 @@ MainWindow::MainWindow(QWidget *parent)
 #endif
     m_panels.append(new MqttPanel(this));
     m_panels.append(new ModbusPanel(this));
+#ifdef VELIX_HAS_RTT
+    m_panels.append(new RttPanel(this));  // J-Link RTT(网页版没有)
+#endif
 #ifdef VELIX_HAS_LIBSSH
     m_panels.append(new SshPanel(this));  // 装了 libssh 才有
 #endif
