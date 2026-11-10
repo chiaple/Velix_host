@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Velix 上位机 | 通用嵌入式调试与可视化平台</title>
-  <meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程。支持 macOS 和 Windows。">
+  <meta name="description" content="通用的嵌入式调试上位机：串口、网络、MQTT、SSH 收数据，实时波形和频谱，自由拼装的调试台，自动化流程，JavaScript 信号处理，CSV 导入导出。支持 macOS 和 Windows。">
   <link rel="icon" type="image/png" href="assets/favicon.png">
 
   <!-- Tailwind CSS CDN -->
@@ -498,7 +498,7 @@
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
           </div>
           <h3 class="text-xl font-bold mb-3 text-white">自由拼装的工作台</h3>
-          <p class="text-gray-400 text-sm leading-relaxed font-light">波形、仪表、数值、按钮、开关、滑条与命令行随意组装。自由拖拽拉伸布局、分层多页面，重启后完全还原现场。</p>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">波形与频谱、XY 散点、3D 姿态与轨迹、仪表、数值、状态灯、按钮、开关、滑条与命令行随意组装。自由拖拽拉伸布局、分层多页面，重启后完全还原现场。</p>
         </div>
       </div>
 
@@ -520,7 +520,7 @@
             <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l12 8-12 8z"/></svg>
           </div>
           <h3 class="text-xl font-bold mb-3 text-white">自动化流程引擎</h3>
-          <p class="text-gray-400 text-sm leading-relaxed font-light">指令交互、超时自动重试、条件分支判断与文件传输可视化编排。支持正则触发器，收到特定报文即可自动响应。</p>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">指令交互、超时自动重试、条件分支、循环与文件传输可视化编排。规则可按报文或通道数值触发，变量、算式与彩色日志让产线烧录一目了然。</p>
         </div>
       </div>
 
@@ -565,6 +565,39 @@
           </div>
           <h3 class="text-xl font-bold mb-3 text-white">配置打包与共享</h3>
           <p class="text-gray-400 text-sm leading-relaxed font-light">快速将常用指令固定为快捷按钮。整个工作台布局、快捷指令集与自定义主题可一键导出为单一配置文件。</p>
+        </div>
+      </div>
+
+      <!-- Feature 10 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-violet-500/10 border border-violet-500/20 text-violet-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H8a2 2 0 0 0-2 2v4l-2 2 2 2v4a2 2 0 0 0 2 2h2M14 4h2a2 2 0 0 1 2 2v4l2 2-2 2v4a2 2 0 0 1-2 2h-2"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">function 信号处理</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">用几行 JavaScript 从现有通道算出新通道：坐标变换、滤波、单位换算，也能自己生成信号。不写代码时用图形卡片拼出来，写错只报错不崩溃。</p>
+        </div>
+      </div>
+
+      <!-- Feature 11 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-teal-500/10 border border-teal-500/20 text-teal-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">CSV 导入与导出</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">波形数据一键导出 CSV，Excel 直接打开不乱码；别处采集的 CSV 也能导入回来，预览确认后照常画波形、测量与分析。</p>
+        </div>
+      </div>
+
+      <!-- Feature 12 -->
+      <div class="apple-glass rounded-3xl p-8 flex flex-col justify-between tilt-card reveal-item">
+        <div>
+          <div class="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mb-6">
+            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>
+          </div>
+          <h3 class="text-xl font-bold mb-3 text-white">通道值回传下位机</h3>
+          <p class="text-gray-400 text-sm leading-relaxed font-light">把任意通道或计算结果按模板实时发回下位机，逐点跟随或定时发送；发出去的值同步画成波形，丢没丢细节一目了然。</p>
         </div>
       </div>
     </div>
@@ -784,9 +817,9 @@
       </div>
 
       <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
-        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Spatial 3D</span>
-        <h3 class="text-lg font-bold mb-2 pr-20 text-white">3D 姿态解算视图</h3>
-        <p class="text-gray-400 text-sm leading-relaxed font-light">使用四元数或欧拉角驱动 3D 悬浮模型，实时观测转子、无刷云台与飞控姿态。</p>
+        <span class="badge absolute top-6 right-6 text-xs font-semibold px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 border border-blue-500/20">Cloud</span>
+        <h3 class="text-lg font-bold mb-2 pr-20 text-white">数据上传服务器</h3>
+        <p class="text-gray-400 text-sm leading-relaxed font-light">把实时波形与日志转发到自己的服务器，异地查看、长期存档；也能经服务器远程接收数据、下发命令。</p>
       </div>
 
       <div class="apple-glass soon relative rounded-3xl p-8 border-dashed border-gray-800 hover:border-gray-700">
