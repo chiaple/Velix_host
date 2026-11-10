@@ -381,8 +381,11 @@ void CustomProtocolDialog::buildUi()
     });
     connect(m_removeField, &QPushButton::clicked, this, &CustomProtocolDialog::removeFieldRow);
     connect(test, &QPushButton::clicked, this, &CustomProtocolDialog::parseTest);
-    connect(buttons, &QDialogButtonBox::accepted, this, &CustomProtocolDialog::save);
-    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    // 嵌在「设置」窗口里时没有自己的保存 / 取消按钮(用设置窗口底下那排)，不能连空指针
+    if (buttons) {
+        connect(buttons, &QDialogButtonBox::accepted, this, &CustomProtocolDialog::save);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    }
 
     updateLengthRows();
     updateChecksumRows();
