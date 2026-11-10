@@ -119,6 +119,10 @@ qt_add_library(velixcore STATIC
     src/comm/customprotocol.cpp
     src/comm/checksum.h
     src/comm/checksum.cpp
+    src/comm/modbus.h
+    src/comm/modbus.cpp
+    src/comm/modbussource.h
+    src/comm/modbussource.cpp
     src/comm/customprotocolstore.h
     src/comm/customprotocolstore.cpp
     src/comm/streamdecoder.h
@@ -626,6 +630,10 @@ qt_add_executable(tst_logging tests/tst_logging.cpp)
 target_link_libraries(tst_logging PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_logging COMMAND tst_logging)
 
+qt_add_executable(tst_modbus tests/tst_modbus.cpp)
+target_link_libraries(tst_modbus PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_modbus COMMAND tst_modbus)
+
 qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
 target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_csvexport COMMAND tst_csvexport)
@@ -641,5 +649,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender
+                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender tst_modbus
                       PROPERTIES WIN32_EXECUTABLE FALSE)
