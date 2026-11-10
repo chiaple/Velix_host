@@ -18,8 +18,15 @@ bool isHexDigit(QChar c)
 
 QByteArray Command::payload(bool *ok) const
 {
-    if (format == Format::Hex)
-        return parseHex(content, ok);
+    if (format == Format::Hex) {
+        QByteArray bytes = parseHex(content, ok);
+        if (checksum != Checksum::Type::None && !bytes.isEmpty()) {
+            const qsizetype from = qBound(qsizetype(0), qsizetype(checksumFrom), bytes.size());
+            const quint32 value = Checksum::compute(checksum, QByteArrayView(bytes).sliced(from));
+            bytes += Checksum::encode(value, Checksum::size(checksum), checksumBigEndian);
+        }
+        return bytes;
+    }
     if (ok)
         *ok = true;
     return content.toUtf8() + lineEnding;
@@ -218,12 +225,13 @@ void CommandStore::renameGroup(const QString &oldName, const QString &newName)
 
 // 每条存成 {"id": "...", "name": "停止", "content": "STOP", "format": "text", "lineEnding": "\r\n",
 //          "group": "电机", "intervalMs": 1000}
-// group、intervalMs 是后来加的：老文件里没有，读出来就是未分组、1000 ms
+// 十六进制指令补校验时多三项 "checksum": "crc16-modbus", "checksumFrom": 0, "checksumBigEndian": false
+// group、intervalMs、checksum 是后来加的：老文件里没有，读出来就是未分组、1000 ms、不加校验
 QJsonArray CommandStore::toJson() const
 {
     QJsonArray array;
     for (const Command &command : m_commands) {
-        array.append(QJsonObject{
+        QJsonObject json{
             {"id", command.id},
             {"name", command.name},
             {"content", command.content},
@@ -231,7 +239,13 @@ QJsonArray CommandStore::toJson() const
             {"lineEnding", QString::fromLatin1(command.lineEnding)},
             {"group", command.group},
             {"intervalMs", command.intervalMs},
-        });
+        };
+        if (command.checksum != Checksum::Type::None) {
+            json.insert("checksum", Checksum::name(command.checksum));
+            json.insert("checksumFrom", command.checksumFrom);
+            json.insert("checksumBigEndian", command.checksumBigEndian);
+        }
+        array.append(json);
     }
     return array;
 }
@@ -250,6 +264,10 @@ void CommandStore::loadJson(const QJsonArray &array)
         command.lineEnding = json.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
         command.group = json.value("group").toString().trimmed();
         command.intervalMs = qMax(Command::kMinIntervalMs, json.value("intervalMs").toInt(1000));
+        if (!Checksum::fromName(json.value("checksum").toString(), &command.checksum))
+            command.checksum = Checksum::Type::None;  // 认不出(以后版本加的算法)：不加，不让整条读不进来
+        command.checksumFrom = qMax(0, json.value("checksumFrom").toInt(0));
+        command.checksumBigEndian = json.value("checksumBigEndian").toBool(false);
         // 编号缺了或者重复了(手改过文件)，补一个新的
         if (command.id.isEmpty() || indexOf(command.id) >= 0)
             command.id = QUuid::createUuid().toString(QUuid::WithoutBraces);

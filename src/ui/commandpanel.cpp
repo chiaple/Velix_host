@@ -197,7 +197,11 @@ QWidget *CommandPanel::createRow(int index)
     name->setProperty("role", "commandName");
 
     // 小标签：十六进制写 HEX，文本写行尾(不加行尾就不显示)
-    auto *tag = new QLabel(hex ? QStringLiteral("HEX") : lineEndingText(command.lineEnding), row);
+    // 标签：十六进制写 HEX，带校验的写上校验(HEX · CRC16 (Modbus))
+    QString tagText = hex ? QStringLiteral("HEX") : lineEndingText(command.lineEnding);
+    if (hex && command.checksum != Checksum::Type::None)
+        tagText += QStringLiteral(" · ") + Checksum::label(command.checksum);
+    auto *tag = new QLabel(tagText, row);
     tag->setProperty("role", "commandTag");
     tag->setVisible(!tag->text().isEmpty());
     tag->setToolTip(hex ? tr("十六进制：按写的字节原样发") : tr("末尾自动加的换行符"));
@@ -554,6 +558,30 @@ void CommandPanel::edit(const QString &id)
     interval->setValue(command.intervalMs);
     interval->setToolTip(tr("点指令右边的「循环」后，每隔这么久发一次"));
 
+    // 校验：十六进制指令发送时在末尾自动补上(Modbus RTU 的 CRC、自定义帧的累加和……)
+    auto *checksum = new QComboBox(&dialog);
+    for (Checksum::Type type : {Checksum::Type::None, Checksum::Type::Sum8, Checksum::Type::Xor8, Checksum::Type::Crc8,
+                                Checksum::Type::Crc16Modbus, Checksum::Type::Crc16Ccitt, Checksum::Type::Crc32})
+        checksum->addItem(Checksum::label(type), int(type));
+    checksum->setCurrentIndex(qMax(0, checksum->findData(int(command.checksum))));
+    checksum->setToolTip(tr("发送时自动算好校验，接在最后面。只对十六进制指令有用"));
+    auto *checksumFrom = new QSpinBox(&dialog);
+    checksumFrom->setRange(0, 255);
+    checksumFrom->setValue(command.checksumFrom);
+    checksumFrom->setPrefix(tr("从第 "));
+    checksumFrom->setSuffix(tr(" 字节算起"));
+    checksumFrom->setToolTip(tr("0 是第一个字节。帧头不参与校验时跳过它，比如帧头 AA 55 填 2"));
+    auto *checksumOrder = new QComboBox(&dialog);
+    checksumOrder->addItem(tr("低字节在前"), false);
+    checksumOrder->addItem(tr("高字节在前"), true);
+    checksumOrder->setCurrentIndex(command.checksumBigEndian ? 1 : 0);
+    checksumOrder->setToolTip(tr("两字节以上的校验怎么排。Modbus RTU 是低字节在前"));
+    auto *checksumRow = new QHBoxLayout;
+    checksumRow->setContentsMargins(0, 0, 0, 0);
+    checksumRow->addWidget(checksum, 1);
+    checksumRow->addWidget(checksumFrom);
+    checksumRow->addWidget(checksumOrder);
+
     auto *preview = new QLabel(&dialog);
     preview->setProperty("role", "hint");
     preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -575,6 +603,11 @@ void CommandPanel::edit(const QString &id)
         edited.lineEnding = ending->currentData().toByteArray();
         edited.group = group->currentText().trimmed();
         edited.intervalMs = interval->value();
+        edited.checksum = Checksum::Type(checksum->currentData().toInt());
+        edited.checksumFrom = checksumFrom->value();
+        edited.checksumBigEndian = checksumOrder->currentData().toBool();
+        if (edited.format != Command::Format::Hex)
+            edited.checksum = Checksum::Type::None;  // 文本指令不加校验，存的时候也不留
         return edited;
     };
     auto refresh = [&] {
@@ -584,6 +617,9 @@ void CommandPanel::edit(const QString &id)
         content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 STOP；给滑条用写 SPEED ${value}"));
         content->setToolTip(hex ? QString() : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
         ending->setEnabled(!hex);  // 十六进制按写的字节原样发，不加行尾
+        checksum->setEnabled(hex);
+        checksumFrom->setEnabled(hex && edited.checksum != Checksum::Type::None);
+        checksumOrder->setEnabled(hex && Checksum::size(edited.checksum) > 1);
 
         bool ok = false;
         const QByteArray data = edited.payload(&ok);
@@ -591,7 +627,12 @@ void CommandPanel::edit(const QString &id)
             preview->setText(tr("十六进制写错了：每个字节两位，只能用 0-9、A-F"));
         else if (edited.content.isEmpty())
             preview->setText(tr("还没填内容"));
-        else
+        else if (edited.checksum != Checksum::Type::None) {
+            const int size = Checksum::size(edited.checksum);
+            preview->setText(tr("实际发送 %1 字节：%2\n最后 %3 字节是 %4：%5")
+                                 .arg(data.size()).arg(hexText(data)).arg(size)
+                                 .arg(Checksum::label(edited.checksum), hexText(data.right(size))));
+        } else
             preview->setText(tr("实际发送 %1 字节：%2").arg(data.size()).arg(hexText(data)));
         preview->setProperty("error", !ok);
         Theme::repolish(preview);  // 样式表按 error 属性变红，改了属性要刷新
@@ -601,6 +642,9 @@ void CommandPanel::edit(const QString &id)
     connect(content, &QLineEdit::textChanged, &dialog, refresh);
     connect(format, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(ending, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(checksum, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(checksumFrom, &QSpinBox::valueChanged, &dialog, refresh);
+    connect(checksumOrder, &QComboBox::currentIndexChanged, &dialog, refresh);
     refresh();
 
     auto *form = new QFormLayout(&dialog);
@@ -608,6 +652,7 @@ void CommandPanel::edit(const QString &id)
     form->addRow(tr("格式"), format);
     form->addRow(tr("内容"), content);
     form->addRow(tr("行尾"), ending);
+    form->addRow(tr("校验"), checksumRow);
     form->addRow(tr("分组"), group);
     form->addRow(tr("循环间隔"), interval);
     form->addRow(QString(), preview);

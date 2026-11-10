@@ -22,6 +22,8 @@ private slots:
     void stopAll();
     void unescape();
     void escapeForDisplay();
+    void appendsChecksum();
+    void checksumJsonRoundTrip();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {}, int intervalMs = 1000)
@@ -200,6 +202,65 @@ void TestCommands::escapeForDisplay()
     QCOMPARE(Command::escapeForDisplay(QByteArray("x\0y", 3)), QStringLiteral("x\\x00y"));
     // 转义再显示回来：跟输入的一样(大写十六进制)
     QCOMPARE(Command::escapeForDisplay(Command::unescape(QStringLiteral("SET\\t1\\x00"))), QStringLiteral("SET\\t1\\x00"));
+}
+
+void TestCommands::appendsChecksum()
+{
+    Command command;
+    command.format = Command::Format::Hex;
+    // Modbus RTU 读保持寄存器：01 03 00 00 00 0A，CRC 是 C5 CD(低字节在前)
+    command.content = QStringLiteral("01 03 00 00 00 0A");
+    command.checksum = Checksum::Type::Crc16Modbus;
+    QCOMPARE(command.payload().toHex(' '), QByteArray("01 03 00 00 00 0a c5 cd"));
+    // 累加和跳过帧头 AA 55：01 + 02 + 03 = 06
+    command.content = QStringLiteral("AA 55 01 02 03");
+    command.checksum = Checksum::Type::Sum8;
+    command.checksumFrom = 2;
+    QCOMPARE(command.payload().toHex(' '), QByteArray("aa 55 01 02 03 06"));
+    // CRC16 CCITT-FALSE："123456789" 是 0x29B1，高字节在前
+    command.content = QStringLiteral("31 32 33 34 35 36 37 38 39");
+    command.checksum = Checksum::Type::Crc16Ccitt;
+    command.checksumFrom = 0;
+    command.checksumBigEndian = true;
+    QCOMPARE(command.payload().toHex(' '), QByteArray("31 32 33 34 35 36 37 38 39 29 b1"));
+    // CRC32 "123456789" = 0xCBF43926；CRC8 = 0xF4；XOR8 = 0x31
+    QCOMPARE(Checksum::compute(Checksum::Type::Crc32, "123456789"), 0xCBF43926u);
+    QCOMPARE(Checksum::compute(Checksum::Type::Crc8, "123456789"), 0xF4u);
+    QCOMPARE(Checksum::compute(Checksum::Type::Xor8, "123456789"), 0x31u);
+    // 文本指令不加
+    command.format = Command::Format::Text;
+    command.content = QStringLiteral("STOP");
+    command.lineEnding = "\n";
+    QCOMPARE(command.payload(), QByteArray("STOP\n"));
+    // 帧头之后没字节了：校验按空数据算，不越界
+    command.format = Command::Format::Hex;
+    command.content = QStringLiteral("AA");
+    command.checksum = Checksum::Type::Sum8;
+    command.checksumFrom = 5;
+    QCOMPARE(command.payload().toHex(' '), QByteArray("aa 00"));
+}
+
+void TestCommands::checksumJsonRoundTrip()
+{
+    CommandStore store;
+    Command command;
+    command.name = QStringLiteral("读寄存器");
+    command.format = Command::Format::Hex;
+    command.content = QStringLiteral("01 03 00 00 00 0A");
+    command.checksum = Checksum::Type::Crc16Modbus;
+    command.checksumFrom = 1;
+    command.checksumBigEndian = true;
+    store.add(command);
+    CommandStore loaded;
+    loaded.loadJson(store.toJson());
+    QCOMPARE(loaded.at(0).checksum, Checksum::Type::Crc16Modbus);
+    QCOMPARE(loaded.at(0).checksumFrom, 1);
+    QVERIFY(loaded.at(0).checksumBigEndian);
+    // 老文件没有这几项：不加校验
+    QJsonObject old{{"name", "x"}, {"content", "AA"}, {"format", "hex"}};
+    loaded.loadJson(QJsonArray{old});
+    QCOMPARE(loaded.at(0).checksum, Checksum::Type::None);
+    QCOMPARE(loaded.at(0).payload(), QByteArray("\xAA"));
 }
 
 QTEST_GUILESS_MAIN(TestCommands)

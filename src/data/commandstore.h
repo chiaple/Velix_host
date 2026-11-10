@@ -1,5 +1,7 @@
 #pragma once
 
+#include "comm/checksum.h"
+
 #include <QByteArray>
 #include <QJsonArray>
 #include <QList>
@@ -20,6 +22,12 @@ struct Command
     QByteArray lineEnding = "\r\n";  // 只对文本有用；十六进制写什么字节就发什么字节
     QString group;                   // 分组名字，空 = 未分组。侧边栏按组分段显示
     int intervalMs = 1000;           // 循环发送时每隔多少毫秒发一次(循环开没开不存，重启后都是停的)
+    // 十六进制指令发送时在末尾自动补校验(文本指令不加)：
+    //   从第 checksumFrom 个字节(0 开始，跳过帧头)算到最后一个字节，算出来的值按 checksumBigEndian 写在最后。
+    //   Modbus RTU 是 CRC16 (Modbus)、低字节在前
+    Checksum::Type checksum = Checksum::Type::None;
+    int checksumFrom = 0;
+    bool checksumBigEndian = false;
 
     static constexpr int kMinIntervalMs = 10;  // 太快了串口和命令行都扛不住
 
