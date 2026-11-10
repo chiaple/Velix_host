@@ -18,8 +18,11 @@ on:
 permissions:
   contents: write  # 发布 Release 要写权限
 
+# 用到的 Action 都是跑在 Node 24 上的版本(GitHub 停用了 Node 20)。ilammy/msvc-dev-cmd 没有新版本，
+# 还是 v1，GitHub 会自动让它跑在 Node 24 上
+
 env:
-  QT_VERSION: '6.10.2'  # GitHub 机器上装的 Qt 版本(CMakeLists 要求 6.10 以上)
+  QT_VERSION: '6.12.0'  # GitHub 机器上装的 Qt 版本：跟开发用的同一版(用户电脑、云端容器都是 6.12.0)，CMakeLists 要求 6.10 以上
   # 公开发布仓库：源码仓库是私有的，外人下不了这里的 Releases，安装包另外发到一个只放安装包的公开仓库。
   # 要在源码仓库 Settings → Secrets and variables → Actions 里加一个 RELEASES_TOKEN(能写那个仓库的令牌)，
   # 没加就跳过这一步，只发到本仓库
@@ -43,7 +46,7 @@ jobs:
 
     steps:
       - name: 取代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 算版本号
         id: version
@@ -97,7 +100,7 @@ jobs:
       - name: 取 vcpkg 缓存 (Windows)
         id: vcpkg-cache
         if: runner.os == 'Windows'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: C:/vcpkg/installed
           key: vcpkg-libssh-x64-windows-v1
@@ -110,7 +113,7 @@ jobs:
       - name: 存 vcpkg 缓存 (Windows)
         # 缓存里本来没有才存(有了再存会报「已存在」)
         if: runner.os == 'Windows' && steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: C:/vcpkg/installed
           key: vcpkg-libssh-x64-windows-v1
@@ -153,7 +156,7 @@ jobs:
 
       # ---------- 两边都做 ----------
       - name: 上传安装包
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: Velix-${{ matrix.name }}
           path: dist/*
@@ -170,7 +173,7 @@ jobs:
     steps:
       # 更新说明写在 docs/releases/<标签>.md(比如 v0.2.0.md)，要取代码才读得到
       - name: 取代码(读更新说明)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 找更新说明
         id: notes
@@ -186,13 +189,13 @@ jobs:
           echo "path=$file" >> "$GITHUB_OUTPUT"
 
       - name: 取两边的安装包
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
 
       - name: 发布
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           body_path: ${{ steps.notes.outputs.path }}
@@ -200,7 +203,7 @@ jobs:
 
       - name: 发一份到公开发布仓库
         if: env.HAS_RELEASES_TOKEN == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           repository: ${{ env.PUBLIC_REPO }}
           token: ${{ secrets.RELEASES_TOKEN }}
@@ -240,11 +243,11 @@ jobs:
       # 更新说明 docs/releases/<标签>.md 写进 latest.json，程序「检查更新」时直接显示
       - name: 取代码(读更新说明)
         if: env.CONFIGURED == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 取两边的安装包
         if: env.CONFIGURED == 'true'
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true

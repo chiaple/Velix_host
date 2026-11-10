@@ -49,7 +49,7 @@ jobs:
 
       - name: 取代码
         if: env.CONFIGURED == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: 准备 SSH 密钥和服务器指纹
         if: env.CONFIGURED == 'true'
