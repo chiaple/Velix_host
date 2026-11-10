@@ -140,6 +140,7 @@ LogViewerDialog::LogViewerDialog(QWidget *parent)
     m_list->setHeaderHidden(true);
     m_list->setRootIsDecorated(true);
     m_list->setMinimumWidth(240);
+    m_list->setIndentation(14);
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
         if (item && !item->data(0, kPathRole).toString().isEmpty())
             showFile(item->data(0, kPathRole).toString());
@@ -202,7 +203,7 @@ LogViewerDialog::LogViewerDialog(QWidget *parent)
     splitter->addWidget(m_list);
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({260, 840});
+    splitter->setSizes({300, 800});
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(splitter);
 }

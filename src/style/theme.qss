@@ -59,6 +59,10 @@ QTreeWidget#logFileList::item:selected {
     background: @accentSoft;
     color: @text;
 }
+QTreeWidget#logFileList::branch:selected,
+QTreeWidget#logFileList::branch:hover {
+    background: transparent;
+}
 /* 设置窗口右边上面的大标题：现在是哪一页 */
 QLabel#settingsPageTitle {
     color: @text;
