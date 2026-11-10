@@ -216,6 +216,9 @@ if(EMSCRIPTEN)
     target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml)
 else()
     target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
+    # J-Link RTT：运行时加载 SEGGER 的库(QLibrary)、后台线程读，网页版没有这两样
+    target_sources(velixcore PRIVATE src/comm/rttsource.h src/comm/rttsource.cpp)
+    target_compile_definitions(velixcore PUBLIC VELIX_HAS_RTT)
     target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::SerialPort)
 endif()
 
@@ -636,6 +639,10 @@ qt_add_executable(tst_modbus tests/tst_modbus.cpp)
 target_link_libraries(tst_modbus PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_modbus COMMAND tst_modbus)
 
+qt_add_executable(tst_rtt tests/tst_rtt.cpp)
+target_link_libraries(tst_rtt PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_rtt COMMAND tst_rtt)
+
 qt_add_executable(tst_csvexport tests/tst_csvexport.cpp)
 target_link_libraries(tst_csvexport PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_csvexport COMMAND tst_csvexport)
@@ -651,5 +658,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender tst_modbus
+                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
