@@ -136,6 +136,7 @@ LogViewerDialog::LogViewerDialog(QWidget *parent)
     setWindowTitle(tr("日志"));
     resize(1100, 700);
 
+    m_list->setObjectName(QStringLiteral("logFileList"));
     m_list->setHeaderHidden(true);
     m_list->setRootIsDecorated(true);
     m_list->setMinimumWidth(240);
@@ -182,7 +183,7 @@ LogViewerDialog::LogViewerDialog(QWidget *parent)
         QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
     });
 
-    m_info->setProperty("role", "hint");
+    m_info->setProperty("role", "note");
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     auto *tools = new QHBoxLayout;

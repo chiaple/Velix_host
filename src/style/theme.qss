@@ -39,6 +39,26 @@ QListWidget#settingsNav::item:selected {
     color: @text;
     font-weight: 600;
 }
+/* 日志查看窗口左边的文件列表：跟设置窗口的分类栏一个样子 */
+QTreeWidget#logFileList {
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
+    border-radius: 8px;
+    padding: 6px;
+    outline: none;
+}
+QTreeWidget#logFileList::item {
+    color: @text;
+    padding: 4px 6px;
+    border-radius: 6px;
+}
+QTreeWidget#logFileList::item:hover {
+    background: @buttonHoverBg;
+}
+QTreeWidget#logFileList::item:selected {
+    background: @accentSoft;
+    color: @text;
+}
 /* 设置窗口右边上面的大标题：现在是哪一页 */
 QLabel#settingsPageTitle {
     color: @text;
