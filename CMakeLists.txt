@@ -371,6 +371,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/csvpanel.cpp
     src/ui/connection/mqttpanel.h
     src/ui/connection/mqttpanel.cpp
+    src/ui/connection/modbuspanel.h
+    src/ui/connection/modbuspanel.cpp
 )
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取

@@ -1,0 +1,53 @@
+#pragma once
+
+#include "comm/modbussource.h"
+#include "ui/connection/connectionpanel.h"
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QSpinBox;
+class QStackedWidget;
+
+// Modbus 主站：连接卡片里选 RTU(串口)或 TCP、站号、轮询间隔，「寄存器…」里列要读的点
+class ModbusPanel : public ConnectionPanel
+{
+    Q_OBJECT
+
+public:
+    explicit ModbusPanel(QWidget *parent = nullptr);
+
+    QString key() const override { return QStringLiteral("modbus"); }
+    QString title() const override { return tr("Modbus"); }
+    DataSource *source() const override;
+
+    bool open(QString *error) override;
+    void setConnected(bool connected) override;
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
+
+private:
+    ModbusConfig config() const;  // 按面板上填的拼出来
+    void editPoints();            // 「寄存器…」
+    void updatePointsLabel();
+    void updateMode();
+
+    ModbusSource *m_source;
+    QList<Modbus::Point> m_points;
+    QComboBox *m_mode;
+    QStackedWidget *m_transport;  // RTU：串口参数；TCP：地址、端口
+    QComboBox *m_port;
+    QPushButton *m_refresh;
+    QComboBox *m_baud;
+    QComboBox *m_parity;
+    QComboBox *m_stopBits;
+    QLineEdit *m_host;
+    QSpinBox *m_tcpPort;
+    QSpinBox *m_slave;
+    QSpinBox *m_interval;
+    QSpinBox *m_timeout;
+    QPushButton *m_pointsButton;
+    QLabel *m_pointsLabel;
+};

@@ -28,6 +28,10 @@ public:
     QString summary() const override;
 
     void refreshPorts();
+    // 把系统里的串口按「USB 转串口在前」列进下拉框，previous 还在就选中它(Modbus RTU 也用)
+    static void fillPorts(QComboBox *box, const QString &previous);
+    // 下拉框里选的串口名(列表里的用背后的端口名，手动输入的用输入的文字)
+    static QString portOf(const QComboBox *box);
 
 private:
     // 要连的串口名：选的是列表里的就用它背后的端口名；手动输入的(列表里没有，比如虚拟串口

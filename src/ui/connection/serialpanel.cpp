@@ -127,15 +127,24 @@ QString SerialPanel::summary() const
 
 QString SerialPanel::selectedPort() const
 {
+    return portOf(m_portBox);
+}
+
+QString SerialPanel::portOf(const QComboBox *box)
+{
     // 编辑框里的文字跟列表里某一项一样：用那一项背后的端口名(显示的文字带着"(USB-SERIAL CH340)"这类说明)
-    const int index = m_portBox->findText(m_portBox->currentText());
-    return index >= 0 ? m_portBox->itemData(index).toString() : m_portBox->currentText().trimmed();
+    const int index = box->findText(box->currentText());
+    return index >= 0 ? box->itemData(index).toString() : box->currentText().trimmed();
 }
 
 void SerialPanel::refreshPorts()
 {
-    const QString previous = selectedPort();
-    m_portBox->clear();
+    fillPorts(m_portBox, selectedPort());
+}
+
+void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
+{
+    box->clear();
 
     QList<QSerialPortInfo> ports = QSerialPortInfo::availablePorts();
     // stable_sort：同一类里保持系统原来的顺序；比较规则用 lambda 现写
@@ -154,17 +163,17 @@ void SerialPanel::refreshPorts()
             text += QStringLiteral("  (%1)").arg(info.description());
 
         // 下拉框每一项存两样东西：显示的文字，和背后的数据(真正的端口名)
-        m_portBox->addItem(text, info.portName());
+        box->addItem(text, info.portName());
     }
 
     // 刷新前选中的串口还在的话，保持选中它；手动输入的(列表里没有)保留输入的文字；都没有就选排在最前面的
-    const int index = m_portBox->findData(previous);
+    const int index = box->findData(previous);
     if (index >= 0)
-        m_portBox->setCurrentIndex(index);
+        box->setCurrentIndex(index);
     else if (!previous.isEmpty())
-        m_portBox->setEditText(previous);
+        box->setEditText(previous);
     else
-        m_portBox->setCurrentIndex(0);
+        box->setCurrentIndex(0);
 }
 
 void SerialPanel::openSettings()
