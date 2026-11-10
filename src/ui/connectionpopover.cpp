@@ -68,7 +68,8 @@ void ConnectionPopover::reposition()
         return;
     adjustSize();
     QWidget *window = parentWidget();
-    QPoint at = m_anchor->mapTo(window, QPoint(0, m_anchor->height() + 6));
+    // 用屏幕坐标换算：工具栏在 macOS 上可能跟标题栏合在一起，不一定是窗口内容的子控件
+    QPoint at = window->mapFromGlobal(m_anchor->mapToGlobal(QPoint(0, m_anchor->height() + 6)));
     at.setX(qBound(8, at.x(), qMax(8, window->width() - width() - 8)));
     move(at);
 }
@@ -90,6 +91,9 @@ bool ConnectionPopover::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
+    // 窗口大小变了(工具栏的按钮可能挪了位置)：跟着按钮走
+    if (event->type() == QEvent::Resize && watched == window())
+        reposition();
     if (event->type() == QEvent::MouseButtonPress) {
         auto *widget = qobject_cast<QWidget *>(watched);
         // 只管主窗口里的点击：下拉列表、对话框、选文件窗口是别的窗口，点它们不收起
