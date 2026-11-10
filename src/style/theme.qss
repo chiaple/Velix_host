@@ -354,6 +354,39 @@ QPushButton:disabled {
     border-color: @buttonDisabledBorder;
 }
 
+/* 工具栏上的连接按钮「串口 · COM3 · 115200 ⌄」：像下拉框，字靠左，右边的箭头是代码画的 */
+QPushButton#connectionChip {
+    text-align: left;
+    padding: 6px 30px 6px 12px;
+}
+
+/* 点开的连接卡片：跟弹出菜单同色(总是不透明)，圆角卡片 */
+QFrame#connectionPopover {
+    background: @popupBg;
+    border: 1px solid @cardBorder;
+    border-radius: 10px;
+}
+
+/* 卡片里的连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
+QPushButton#popoverConnect[state="idle"] {
+    background: @accent;
+    border-color: @accent;
+    color: @onAccent;
+    font-weight: 600;
+}
+QPushButton#popoverConnect[state="idle"]:hover {
+    background: @primaryHover;
+    border-color: @primaryHover;
+}
+QPushButton#popoverConnect[state="connected"] {
+    background: transparent;
+    border-color: @danger;
+    color: @danger;
+}
+QPushButton#popoverConnect[state="connected"]:hover {
+    background: @dangerSoft;
+}
+
 /* 连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
 /* 对话框里最主要的那个按钮(比如格式说明的「复制给 AI」)：跟「连接」一样的蓝色 */
 QPushButton[role="primary"] {

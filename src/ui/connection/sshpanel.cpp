@@ -185,3 +185,10 @@ void SshPanel::loadSettings(const QJsonObject &settings)
     m_rememberPassword = settings.value("rememberPassword").toBool();
     m_password = m_rememberPassword ? settings.value("password").toString() : QString();
 }
+
+QString SshPanel::brief() const
+{
+    const QString user = m_user->text().trimmed();
+    const QString host = m_host->text().trimmed();
+    return user.isEmpty() ? host : QStringLiteral("%1@%2").arg(user, host);
+}

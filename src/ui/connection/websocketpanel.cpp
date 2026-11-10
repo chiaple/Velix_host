@@ -61,3 +61,8 @@ void WebSocketPanel::loadSettings(const QJsonObject &settings)
     m_url->setText(settings.value("url").toString(m_url->text()));
     m_format->setCurrentIndex(settings.value("sendAsText").toBool(true) ? 0 : 1);
 }
+
+QString WebSocketPanel::brief() const
+{
+    return m_url->text().trimmed();
+}

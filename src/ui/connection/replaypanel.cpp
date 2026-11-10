@@ -84,3 +84,8 @@ void ReplayPanel::loadSettings(const QJsonObject &settings)
         m_speed->setCurrentIndex(speed);
     m_loop->setChecked(settings.value("loop").toBool());
 }
+
+QString ReplayPanel::brief() const
+{
+    return m_path.isEmpty() ? tr("还没选文件") : QFileInfo(m_path).fileName();
+}

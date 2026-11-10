@@ -71,3 +71,5 @@ bool CsvPanel::open(QString *error)
 void CsvPanel::setConnected(bool connected) { m_choose->setEnabled(!connected); }
 QJsonObject CsvPanel::saveSettings() const { return {{"path", m_path}}; }
 void CsvPanel::loadSettings(const QJsonObject &settings) { setPath(settings.value("path").toString()); }
+
+QString CsvPanel::brief() const { return m_path.isEmpty() ? tr("还没选文件") : QFileInfo(m_path).fileName(); }

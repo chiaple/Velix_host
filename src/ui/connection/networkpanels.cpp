@@ -171,3 +171,18 @@ void UdpPanel::loadSettings(const QJsonObject &settings)
     m_remoteHost->setText(settings.value("remoteHost").toString(m_remoteHost->text()));
     m_remotePort->setValue(settings.value("remotePort").toInt(m_remotePort->value()));
 }
+
+QString TcpClientPanel::brief() const
+{
+    return QStringLiteral("%1:%2").arg(m_host->text().trimmed()).arg(m_port->value());
+}
+
+QString TcpServerPanel::brief() const
+{
+    return tr("监听 %1").arg(m_port->value());
+}
+
+QString UdpPanel::brief() const
+{
+    return tr("本地 %1 → %2:%3").arg(m_localPort->value()).arg(m_remoteHost->text().trimmed()).arg(m_remotePort->value());
+}

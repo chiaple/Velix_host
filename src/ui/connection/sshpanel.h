@@ -22,6 +22,7 @@ public:
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
 
 private:
     enum class Auth { Auto, Password, KeyFile };  // 自动(ssh-agent、~/.ssh 里的私钥)、密码、指定私钥文件

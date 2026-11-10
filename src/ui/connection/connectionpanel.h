@@ -33,6 +33,9 @@ public:
 
     // 状态栏、提示里用的一句话说明现在的参数(串口是 "8N1")。没有就返回空
     virtual QString summary() const { return {}; }
+    // 工具栏「连接」按钮上跟在连接方式后面的一句话(串口是 "COM3 · 115200"，TCP 是 "192.168.1.10:8080")。
+    // 参数都在点开的卡片里改，卡片收起、连接状态变了时主窗口重新读一遍。没有就返回空
+    virtual QString brief() const { return {}; }
 
 signals:
     void message(const QString &text);  // 要在命令行里提示一句(比如参数没改成功)

@@ -178,3 +178,9 @@ void SerialPanel::openSettings()
     setConnected(m_serial->isOpen());
     emit summaryChanged();  // 状态栏、⚙ 的提示里写着现在的参数
 }
+
+QString SerialPanel::brief() const
+{
+    const QString port = selectedPort();
+    return tr("%1 · %2").arg(port.isEmpty() ? tr("没选端口") : port, m_baudBox->currentText().trimmed());
+}

@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/connectionpopover.h"
 
 #include "ui/glowfader.h"
 
@@ -1106,15 +1107,18 @@ void MainWindow::setupToolBar()
                                    .arg(m_brandTextFader->color().name()));
     });
 
-    // 连接方式：选哪种，后面就显示哪种的参数。QStackedWidget 像一叠卡片，一次只露出一张
-    m_connectionBox = new QComboBox(bar);
+    // 连接：工具栏上只放一个固定宽度的「串口 · COM3 · 115200 ⌄」按钮，点开一张卡片选连接方式、改参数、连接。
+    // 以前参数直接摆在工具栏上，每种连接方式长短不一，右边的协议、录制跟着跳，长的(测试数据的说明)还会把按钮挤进 »
+    m_connectionChip = new ConnectionChip(bar);
+    m_connectionPopover = new ConnectionPopover(this);
+    m_connectionBox = new QComboBox(m_connectionPopover);
     m_connectionBox->setToolTip(tr("连接方式"));
-    m_connectionStack = new QStackedWidget(bar);
+    m_connectionStack = new QStackedWidget(m_connectionPopover);
     for (ConnectionPanel *panel : std::as_const(m_panels)) {
         m_connectionBox->addItem(panel->title(), panel->key());
         m_connectionStack->addWidget(panel);
     }
-    // 每张卡片宽度不同：只按当前这张算大小(别的设成 Ignored，不参与计算)，不然串口那张会被别的撑宽
+    // 每张卡片宽度不同：只按当前这张算大小(别的设成 Ignored，不参与计算)，不然卡片会被最宽的那种撑宽
     auto showPanel = [this](int index) {
         for (int i = 0; i < m_connectionStack->count(); ++i) {
             const QSizePolicy::Policy policy = i == index ? QSizePolicy::Preferred : QSizePolicy::Ignored;
@@ -1122,12 +1126,46 @@ void MainWindow::setupToolBar()
         }
         m_connectionStack->setCurrentIndex(index);
         m_connectionStack->adjustSize();
+        if (m_connectionPopover->isVisible())
+            m_connectionPopover->reposition();
     };
     showPanel(0);
     connect(m_connectionBox, &QComboBox::currentIndexChanged, this, [this, showPanel](int index) {
         showPanel(index);
         updateConnectionState();
     });
+    m_popoverConnect = new QPushButton(tr("连接"), m_connectionPopover);
+    m_popoverConnect->setObjectName(QStringLiteral("popoverConnect"));
+    connect(m_popoverConnect, &QPushButton::clicked, this, [this] {
+        m_connectionPopover->hide();
+        toggleConnection();
+    });
+    {
+        auto *typeRow = new QHBoxLayout;
+        typeRow->addWidget(new QLabel(tr("连接方式"), m_connectionPopover));
+        typeRow->addWidget(m_connectionBox);
+        typeRow->addStretch(1);
+        auto *bottom = new QHBoxLayout;
+        auto *hint = new QLabel(tr("也可以直接点左上角的 VELIX 连接 / 断开"), m_connectionPopover);
+        hint->setProperty("role", "note");
+        bottom->addWidget(hint);
+        bottom->addStretch(1);
+        bottom->addWidget(m_popoverConnect);
+        auto *layout = new QVBoxLayout(m_connectionPopover);
+        layout->setContentsMargins(14, 12, 14, 12);
+        layout->setSpacing(10);
+        layout->addLayout(typeRow);
+        layout->addWidget(m_connectionStack);
+        layout->addLayout(bottom);
+    }
+    connect(m_connectionChip, &QPushButton::clicked, this, [this] {
+        if (m_connectionPopover->isVisible())
+            m_connectionPopover->hide();
+        else
+            m_connectionPopover->popUp(m_connectionChip);
+    });
+    // 参数只在卡片里改：收起时更新按钮上的文字
+    connect(m_connectionPopover, &ConnectionPopover::hidden, this, &MainWindow::updateConnectionChip);
 
     // 协议：默认自动识别，同一条数据流里的波形帧和文字会自动分开；误判时可以手动锁定。
     // 用户保存的自定义协议也列在这里（设置 → 自定义协议…）
@@ -1147,8 +1185,7 @@ void MainWindow::setupToolBar()
 
     bar->addWidget(logo);
     bar->addWidget(brand);
-    bar->addWidget(m_connectionBox);
-    bar->addWidget(m_connectionStack);
+    bar->addWidget(m_connectionChip);
     bar->addSeparator();
     bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
@@ -2038,6 +2075,19 @@ void MainWindow::loadPanelSettings(const QJsonObject &panels, const QString &kin
     const int index = m_connectionBox->findData(kind);
     if (index >= 0 && !activeSource())  // 连着的时候不换(导入配置时可能正连着)
         m_connectionBox->setCurrentIndex(index);
+    updateConnectionChip();
+}
+
+void MainWindow::updateConnectionChip()
+{
+    const ConnectionPanel *panel = currentPanel();
+    const QString brief = panel->brief();
+    m_connectionChip->setFullText(brief.isEmpty() ? panel->title() : tr("%1 · %2").arg(panel->title(), brief));
+    // 卡片里的按钮：没连是蓝色「连接」，正在连「取消」，连上了是红框「断开」(红色只给危险操作)
+    const char *state = activeSource() ? "connected" : connectingSource() ? "connecting" : "idle";
+    m_popoverConnect->setText(activeSource() ? tr("断开") : connectingSource() ? tr("取消连接") : tr("连接"));
+    m_popoverConnect->setProperty("state", QString::fromLatin1(state));
+    Theme::repolish(m_popoverConnect);
 }
 
 void MainWindow::updateConnectionState()
@@ -2048,6 +2098,7 @@ void MainWindow::updateConnectionState()
 
     // VELIX 就是连接按钮：颜色表示状态(没连白、正在连橙、连上绿)，点一下连接 / 取消 / 断开
     m_connectionBox->setEnabled(!open && !pending);
+    updateConnectionChip();
     for (ConnectionPanel *panel : std::as_const(m_panels))
         panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
 

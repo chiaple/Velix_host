@@ -25,6 +25,7 @@ public:
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
 
 private:
     TcpClientSource *m_source;
@@ -47,6 +48,7 @@ public:
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
 
 private:
     TcpServerSource *m_source;
@@ -68,6 +70,7 @@ public:
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
 
 private:
     UdpSource *m_source;

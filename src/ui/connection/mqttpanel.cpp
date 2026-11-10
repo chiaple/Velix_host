@@ -147,3 +147,8 @@ void MqttPanel::loadSettings(const QJsonObject &settings)
     m_keepAlive = settings.value("keepAlive").toInt(m_keepAlive);
     m_appendNewline = settings.value("appendNewline").toBool(true);
 }
+
+QString MqttPanel::brief() const
+{
+    return QStringLiteral("%1:%2").arg(m_host->text().trimmed()).arg(m_port->value());
+}

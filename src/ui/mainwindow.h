@@ -40,6 +40,8 @@ class FlowPanel;
 class ConnectionPanel;
 class Recorder;
 class QStackedWidget;
+class ConnectionChip;
+class ConnectionPopover;
 class SideBar;
 class Workspace;
 class QAction;
@@ -118,6 +120,7 @@ private:
     QJsonObject collectConfig(const QList<ConfigBundle::Part> &parts) const;
     void applyConfig(const QJsonObject &parts, const QList<ConfigBundle::Part> &selected);
     void updateConnectionState();
+    void updateConnectionChip();  // 工具栏连接按钮上的文字、卡片里连接按钮的状态
     // 「协议」下拉框：内置的自动识别 / JustFloat / 文字，加上用户保存的自定义协议
     void refreshProtocolBox();
     void applyProtocol();         // 按下拉框的选择设置 StreamDecoder
@@ -223,7 +226,10 @@ private:
     QWidget *m_expandSidebar = nullptr;    // 工作台标题栏最右边的 «  // 左边工作台、右边侧边栏
     int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_connectionBox = nullptr;           // 连接方式
-    QStackedWidget *m_connectionStack = nullptr;    // 连接方式后面那段参数，跟着下拉框换
+    QStackedWidget *m_connectionStack = nullptr;    // 这种连接方式的参数，跟着下拉框换
+    ConnectionChip *m_connectionChip = nullptr;     // 工具栏上的「串口 · COM3 · 115200 ⌄」，点开卡片
+    ConnectionPopover *m_connectionPopover = nullptr;  // 连接方式、参数、连接按钮都在这张卡片里
+    QPushButton *m_popoverConnect = nullptr;        // 卡片里的连接 / 断开 / 取消
     QComboBox *m_protocolBox = nullptr;
     CustomProtocolStore *m_customProtocols = nullptr;  // 用户保存的自定义协议
     QToolButton *m_brand = nullptr;  // 左上角的 VELIX：点一下连接 / 取消 / 断开，颜色表示状态

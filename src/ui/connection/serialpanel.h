@@ -24,6 +24,7 @@ public:
     void setConnected(bool connected) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    QString brief() const override;
     QString summary() const override;
 
     void refreshPorts();
