@@ -24,6 +24,7 @@
 #include "ui/helptext.h"
 #include "ui/smoothing.h"
 #include "ui/logsettings.h"
+#include "ui/logviewerdialog.h"
 
 namespace {
 // 简单的设置页：一行说明，下面放按钮这些。标题不用写：窗口右边上面的大标题就是分类名
@@ -285,6 +286,14 @@ QWidget *SettingsDialog::makeLogPage()
     m_saveReports->setChecked(LogSettings::saveFlowReports());
     m_saveReports->setToolTip(tr("流程报告/年-月/ 里，文件名是「时间_流程名_结果.txt」"));
     layout->insertWidget(at++, m_saveReports);
+    // 在软件里直接看：收发记录、流程报告、运行日志
+    auto *view = new QPushButton(tr("查看日志…"), widget);
+    view->setToolTip(tr("在软件里打开日志查看窗口(改了文件夹先点「确定」或「应用」)"));
+    connect(view, &QPushButton::clicked, this, [this] { LogViewerDialog::open(this, LogViewerDialog::Kind::AppLog); });
+    auto *viewRow = new QHBoxLayout;
+    viewRow->addWidget(view);
+    viewRow->addStretch(1);
+    layout->insertLayout(at++, viewRow);
     return widget;
 }
 

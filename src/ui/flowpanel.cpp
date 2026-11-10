@@ -46,6 +46,7 @@
 #include "ui/glowfader.h"
 #include "ui/ruledialog.h"
 #include "ui/switchview.h"
+#include "ui/logviewerdialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
 #include "ui/helptext.h"
@@ -228,6 +229,9 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     editJsonAction->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见「格式说明」"));
     connect(editJsonAction, &QAction::triggered, this, &FlowPanel::editJson);
     connect(manageMenu->addAction(tr("格式说明(可复制给 AI)…")), &QAction::triggered, this, [this] { showReference(this); });
+    manageMenu->addSeparator();
+    connect(manageMenu->addAction(tr("查看流程报告…")), &QAction::triggered, this,
+            [this] { LogViewerDialog::open(this, LogViewerDialog::Kind::FlowReports); });
     manageButton->setMenu(manageMenu);
 
     auto *profileRow = new QHBoxLayout;

@@ -302,6 +302,8 @@ qt_add_executable(appVelixHost
     src/ui/smoothing.cpp
     src/ui/logsettings.h
     src/ui/logsettings.cpp
+    src/ui/logviewerdialog.h
+    src/ui/logviewerdialog.cpp
     src/ui/overlayscrollbar.h
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h
