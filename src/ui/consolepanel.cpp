@@ -288,6 +288,7 @@ void ConsolePanel::appendReceived(const QString &line)
 
 void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
 {
+    logReceived(text, lineEnded);  // 记日志在显示之前：HEX 模式、显示不过来时也照记
     if (m_hexMode)
         return;  // HEX 模式：收到的东西由 appendReceivedBytes 按字节显示，文字不再另外显示一遍
     if (!m_lineOpen && !allowReceivedLine()) {
@@ -306,6 +307,30 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
     m_lineOpen = !lineEnded;
     if (m_quietMs > 0)
         m_quietTimer->start();  // 设备正在打印：重新计时，这期间上位机的提示先攒着
+}
+
+// 收到的文字拼成整行再记。设备一直不换行(Bootloader 一直发 C)时，攒到 4096 个字先记一段
+void ConsolePanel::logReceived(const QString &text, bool lineEnded)
+{
+    if (m_source)
+        return;
+    m_logPartial += text;
+    if (lineEnded || m_logPartial.size() >= 4096) {
+        emit logLine(QStringLiteral("←"), m_logPartial);
+        m_logPartial.clear();
+    }
+}
+
+// 发出的、自动化日志、提示：先把设备没换行的半截记掉(跟显示一样，插进别的记录就算那一行结束了)
+void ConsolePanel::logOther(const QString &marker, const QString &text)
+{
+    if (m_source)
+        return;
+    if (!m_logPartial.isEmpty()) {
+        emit logLine(QStringLiteral("←"), m_logPartial);
+        m_logPartial.clear();
+    }
+    emit logLine(marker, text);
 }
 
 void ConsolePanel::appendReceivedBytes(const QByteArray &data)
@@ -363,6 +388,7 @@ void ConsolePanel::appendSent(const QString &line)
 {
     // 发送是"因"，设备接下来的回复是"果"：先把攒着的显示出来，发送马上显示，不排队
     flushPending();
+    logOther(QStringLiteral("→"), line);
     writeLine(timeText(), QStringLiteral("→"),
               Theme::color(QStringLiteral("consoleSent")).name(), line);
     noticeInTerminal(QStringLiteral("→ ") + line);
@@ -371,6 +397,7 @@ void ConsolePanel::appendSent(const QString &line)
 // 上位机自己的提示(已连接、传输文件……)：整行用 infoLog 的颜色。只有收发(← →)是普通文字色
 void ConsolePanel::appendInfo(const QString &line)
 {
+    logOther(QStringLiteral("•"), line);
     const QString color = Theme::color(QStringLiteral("infoLog")).name();
     appendLine(QStringLiteral("•"), color, line, color);
     noticeInTerminal(line);
@@ -379,6 +406,7 @@ void ConsolePanel::appendInfo(const QString &line)
 // 黄色的 ⚙，跟手动收发一眼分开：流程自己发的命令也记在这里(写成「发送：xxx」)
 void ConsolePanel::appendAutomation(const QString &line, const QString &level)
 {
+    logOther(QStringLiteral("⚙"), line);
     // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开。
     // 日志步骤选了颜色(成功 / 错误 / 警告)、流程成功 / 失败那一行：文字换成主题的绿 / 红 / 橙，⚙ 还是自动化的颜色
     const QString marker = Theme::color(QStringLiteral("automationLog")).name();

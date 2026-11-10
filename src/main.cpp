@@ -1,10 +1,14 @@
 #include <QApplication>
 #include <QIcon>
+#include <QSysInfo>
+#include <QtGlobal>
 
 #include "ui/mainwindow.h"
 #include "ui/splashscreen.h"
 #include "ui/standardbuttontext.h"
 #include "ui/theme.h"
+#include "ui/logsettings.h"
+#include "data/applog.h"
 
 int main(int argc, char *argv[])
 {
@@ -15,6 +19,11 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("VelixHost"));
     // 版本号由 CMake 传进来(VELIX_VERSION)，「检查更新」拿它跟最新版本比，「配置」菜单里也显示
     QApplication::setApplicationVersion(QStringLiteral(VELIX_VERSION));
+    // 运行日志：从这里开始，qInfo / qWarning(包括 Qt 自己的警告)都记进「运行日志」，只留最近 7 天
+    AppLog::install(LogSettings::appLogFolder(), LogSettings::kAppLogKeepDays);
+    qInfo().noquote() << QStringLiteral("启动 Velix %1 · Qt %2 · %3 (%4)")
+                             .arg(QCoreApplication::applicationVersion(), QString::fromLatin1(qVersion()),
+                                  QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture());
     StandardButtonText::install(app);  // Qt 自带按钮(OK / Cancel …)显示中文
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
@@ -26,5 +35,7 @@ int main(int argc, char *argv[])
     splash->play(&window);
 
     // 进入事件循环，直到最后一个窗口关闭才返回
-    return QApplication::exec();
+    const int code = QApplication::exec();
+    qInfo().noquote() << QStringLiteral("退出");
+    return code;
 }

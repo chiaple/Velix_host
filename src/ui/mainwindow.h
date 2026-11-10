@@ -6,13 +6,16 @@
 #include <QJsonArray>
 #include <QHash>
 
+#include "automation/flowreport.h"
 #include "data/configbundle.h"
+#include "data/logfile.h"
 #include "data/filestore.h"
 #include "comm/streamdecoder.h"
 
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
+class QTimer;
 class GlowFader;
 class QGraphicsDropShadowEffect;
 class QProgressBar;
@@ -184,6 +187,14 @@ private:
     Automation::RuleEngine *m_ruleEngine = nullptr;
     Automation::FlowRunner *m_runner = nullptr;
     QString m_runningFlowName;          // 正在跑的流程叫什么，结束时显示"握手测试 成功"用
+    // 日志(「设置」→「日志」)：收发记录写文件(开着才写)、每次流程跑完存一份报告
+    LogFile m_trafficLog{QStringLiteral("收发记录"), 0};
+    QTimer *m_logFlushTimer = nullptr;  // 收发记录量大，不每行写盘，每秒写一次
+    bool m_trafficLogFailed = false;    // 写失败提示过一次了：不再每行都提示
+    Automation::FlowReport m_flowReport;
+    QString m_reportTrigger;            // 规则启动流程时触发的那一行，写进报告开头
+    void wireLogs();
+    void writeFlowReport();
     QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
     QSet<QString> m_unevaluableRules;   // 这次连接中已经提示过"比较不了"的规则，也是每条只提示一次
     FileStore *m_files = nullptr;       // 文件区，也存在布局文件里

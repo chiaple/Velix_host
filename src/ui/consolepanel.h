@@ -118,6 +118,9 @@ signals:
     void terminalModeChanged(bool on);
     void hexModeChanged(bool on);
     void terminalFocusRequested();
+    // 记日志用(「设置」→「日志」的收发记录)：一整行完整的记录。marker 是 ←(收到)、→(发出)、⚙(自动化)、•(提示)。
+    // 收到的文字拼成整行才发，不受「每秒最多显示 500 行」限制，显示不过来的行也记；只有本体发，镜子不发
+    void logLine(const QString &marker, const QString &text);
     void terminalNotice(const QString &text);  // 终端模式下的提示，发给镜子：各自在终端底部浮出来  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
 
     // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
@@ -159,6 +162,9 @@ private:
     QLineEdit *m_input;
     QComboBox *m_lineEnding;
     bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
+    QString m_logPartial;     // 记日志用：设备还没换行的半截文字，换行了(或者中间插进别的记录)再整行发 logLine
+    void logReceived(const QString &text, bool lineEnded);
+    void logOther(const QString &marker, const QString &text);
     const FileStore *m_files = nullptr;
     const CommandStore *m_commands = nullptr;
     QWidget *m_settingsButton = nullptr;

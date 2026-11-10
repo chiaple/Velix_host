@@ -4,6 +4,7 @@
 #include <QTest>
 
 #include "automation/flowreport.h"
+#include "data/applog.h"
 #include "data/logfile.h"
 
 // 日志：收发记录、运行日志用的 LogFile(按天、按大小分文件，删旧的)，流程运行报告 FlowReport
@@ -16,6 +17,7 @@ private slots:
     void splitsByDayAndSize();
     void removesOldFiles();
     void reportsFlowRun();
+    void appLogCapturesMessages();
 };
 
 namespace {
@@ -118,6 +120,25 @@ void TestLogging::reportsFlowRun()
     QVERIFY(!report.text().contains(QStringLiteral("产线")));  // 重新开始：上一次的清掉
     report.finish(false, QStringLiteral("失败"), QString(), start.addSecs(1));
     QVERIFY(report.fileName().endsWith(QStringLiteral("_B_失败.txt")));
+}
+
+// 运行日志：qInfo / qWarning 都写进「运行日志_日期.log」，每行马上写盘；装的时候删掉 7 天前的
+void TestLogging::appLogCapturesMessages()
+{
+    QTemporaryDir dir;
+    {
+        QFile old(dir.filePath(QStringLiteral("运行日志_2000-01-01.log")));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+    }
+    QCOMPARE(AppLog::install(dir.path(), 7), 1);
+    qInfo().noquote() << QStringLiteral("已连接 COM4");
+    qWarning("出了点问题");
+    const QString path = AppLog::currentPath();
+    QVERIFY(path.startsWith(dir.path()));
+    const QString text = readAll(path);  // 没 flush 也读得到：每行都写盘
+    QVERIFY2(text.contains(QStringLiteral("[信息] 已连接 COM4")), qPrintable(text));
+    QVERIFY(text.contains(QStringLiteral("[警告] 出了点问题")));
+    AppLog::setDirectory(QString());  // 测完别再往临时目录里写
 }
 
 QTEST_GUILESS_MAIN(TestLogging)

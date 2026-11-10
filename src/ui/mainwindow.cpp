@@ -112,6 +112,8 @@
 #include "ui/theme.h"
 #include "ui/workspace.h"
 #include "ui/helptext.h"
+#include "ui/logsettings.h"
+#include "data/applog.h"
 
 #include <algorithm>
 #include <memory>
@@ -1514,6 +1516,7 @@ void MainWindow::applyShortcuts()
 // 信号与槽：左边的对象发出信号时，自动调用右边的函数
 void MainWindow::connectDataFlow()
 {
+    wireLogs();
     // 直接连接：右键菜单弹出前工作台就要把目标波形填进子菜单
     connect(findChild<ChannelPanel *>(), &ChannelPanel::waveformMenuRequested,
             m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
@@ -2280,6 +2283,78 @@ void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
     m_console->appendSent(shown);
 }
 
+// 日志：收发记录写文件、流程报告。文件夹和开关在「设置」→「日志」，改了马上生效
+void MainWindow::wireLogs()
+{
+    m_trafficLog.setMaxBytes(LogSettings::kMaxFileBytes);
+    m_trafficLog.setDirectory(LogSettings::trafficFolder());
+    connect(LogSettings::notifier(), &LogSettings::Notifier::changed, this, [this] {
+        m_trafficLog.flush();
+        m_trafficLog.setDirectory(LogSettings::trafficFolder());
+        AppLog::setDirectory(LogSettings::appLogFolder());
+        if (!LogSettings::saveTraffic())
+            m_trafficLog.close();
+        m_trafficLogFailed = false;
+    });
+    m_logFlushTimer = new QTimer(this);
+    m_logFlushTimer->start(1000);
+    connect(m_logFlushTimer, &QTimer::timeout, this, [this] { m_trafficLog.flush(); });
+
+    connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
+        // 流程运行中：自动化的日志也记进这次的报告
+        if (marker == QStringLiteral("⚙"))
+            m_flowReport.addLine(text, QDateTime::currentDateTime());
+        // 上位机的提示(已连接、断开、导出、出错……)也记进运行日志，排查问题时知道当时发生了什么
+        if (marker == QStringLiteral("•"))
+            qInfo().noquote() << text;
+        if (!LogSettings::saveTraffic() || m_trafficLogFailed)
+            return;
+        if (!m_trafficLog.append(marker + QLatin1Char(' ') + text)) {
+            m_trafficLogFailed = true;  // 先标上，下面这条提示自己也会进来，不能再提示一次
+            m_console->appendInfo(tr("收发记录写不进文件：%1(在「设置」→「日志」里换个文件夹)").arg(m_trafficLog.lastError()));
+        }
+    });
+
+    // 流程报告：开始时记下流程名、方案、触发的那一行；结束时写文件
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        if (!running)
+            return;
+        const QDateTime now = QDateTime::currentDateTime();
+        m_flowReport.start(m_runner->currentPath().section(QStringLiteral(" › "), 0, 0),
+                           m_profiles ? m_profiles->currentName() : QString(), now);
+        if (!m_reportTrigger.isEmpty())
+            m_flowReport.addLine(tr("规则触发：收到「%1」").arg(m_reportTrigger), now);
+    });
+    connect(m_runner, &Automation::FlowRunner::finished, this,
+            [this](Automation::FlowRunner::Result result, const QString &message) {
+        m_flowReport.finish(result == Automation::FlowRunner::Result::Success,
+                            Automation::FlowRunner::resultText(result), message, QDateTime::currentDateTime());
+        qInfo().noquote() << QStringLiteral("流程「%1」%2%3").arg(m_runningFlowName, Automation::FlowRunner::resultText(result),
+                                                             message.isEmpty() ? QString() : QStringLiteral("：") + message);
+        writeFlowReport();
+    });
+}
+
+void MainWindow::writeFlowReport()
+{
+    if (!LogSettings::saveFlowReports() || !m_flowReport.isFinished())
+        return;
+    // 按月分文件夹：流程报告/2026-11/2026-11-10_093000_固件更新_成功.txt
+    const QString folder = QDir(LogSettings::flowReportFolder())
+                               .filePath(QDate::currentDate().toString(QStringLiteral("yyyy-MM")));
+    QString error;
+    if (!QDir().mkpath(folder)) {
+        error = tr("建不了文件夹 %1").arg(folder);
+    } else {
+        QFile file(QDir(folder).filePath(m_flowReport.fileName()));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || file.write(m_flowReport.text().toUtf8()) < 0)
+            error = tr("写不了 %1：%2").arg(file.fileName(), file.errorString());
+    }
+    if (!error.isEmpty())
+        m_console->appendInfo(tr("流程报告没存下来：%1").arg(error));
+}
+
 void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue)
 {
     const Automation::Flow *flow = m_automation->findFlow(flowId);
@@ -2290,7 +2365,9 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
         return;
     }
+    m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的
     m_runner->start(flowId, delayMs, triggerLine, triggerValue);  // 已经有流程在跑就不启动(返回 false)
+    m_reportTrigger.clear();
 }
 
 void MainWindow::sendFile(const QString &fileId)

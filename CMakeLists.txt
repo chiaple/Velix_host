@@ -144,6 +144,8 @@ qt_add_library(velixcore STATIC
     src/data/csvexport.cpp
     src/data/logfile.h
     src/data/logfile.cpp
+    src/data/applog.h
+    src/data/applog.cpp
     src/data/csvimport.h
     src/data/csvimport.cpp
     src/data/functiondefinition.h
@@ -298,6 +300,8 @@ qt_add_executable(appVelixHost
     src/ui/timelineslider.cpp
     src/ui/smoothing.h
     src/ui/smoothing.cpp
+    src/ui/logsettings.h
+    src/ui/logsettings.cpp
     src/ui/overlayscrollbar.h
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h

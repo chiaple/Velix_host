@@ -4,6 +4,10 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFile>
+#include <QUrl>
+#include <QLineEdit>
+#include <QFileDialog>
+#include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMessageBox>
@@ -19,6 +23,7 @@
 #include "ui/shortcutdialog.h"
 #include "ui/helptext.h"
 #include "ui/smoothing.h"
+#include "ui/logsettings.h"
 
 namespace {
 // 简单的设置页：一行说明，下面放按钮这些。标题不用写：窗口右边上面的大标题就是分类名
@@ -68,6 +73,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("数据"), makeIntroPage(tr("数据"), tr("把当前缓冲区里的通道数据导出为 CSV。"
                                                    "查看导入数据请使用左上角的「CSV 文件」模式。"),
                                    tr("导出 CSV…"), actions.exportCsv)},
+        {tr("日志"), makeLogPage()},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
@@ -96,6 +102,12 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
             Smoothing::setAxis(m_axisSmooth->isChecked());
+        if (m_logFolder) {
+            LogSettings::setFolder(m_logFolder->text().trimmed().isEmpty() ? LogSettings::defaultFolder()
+                                                                           : m_logFolder->text().trimmed());
+            LogSettings::setSaveTraffic(m_saveTraffic->isChecked());
+            LogSettings::setSaveFlowReports(m_saveReports->isChecked());
+        }
         if (m_appearance)
             m_appearance->save();
         if (m_shortcuts) {
@@ -224,6 +236,55 @@ QWidget *SettingsDialog::makeGeneralPage()
     m_axisSmooth->setChecked(Smoothing::axis());
     m_axisSmooth->setToolTip(tr("波形图、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
     layout->insertWidget(layout->count() - 1, m_axisSmooth);
+    return widget;
+}
+
+QWidget *SettingsDialog::makeLogPage()
+{
+    auto *widget = page(tr("日志"),
+                        tr("日志都放在下面这个文件夹里，分三个子文件夹：「收发记录」是命令行里的收发、自动化日志和提示，"
+                           "按天分文件；「流程报告」是每次流程跑完的记录(开始结束时间、每一步、结果)，产线追溯用；"
+                           "「运行日志」是软件自己的诊断记录，一直记、只留最近 7 天，遇到问题时发给开发者。"),
+                        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    int at = layout->count() - 1;  // 插在最后的弹簧前面
+
+    // 文件夹：可以直接改，也可以「选择…」；「打开」在访达 / 资源管理器里打开
+    m_logFolder = new QLineEdit(LogSettings::folder(), widget);
+    m_logFolder->setPlaceholderText(LogSettings::defaultFolder());
+    auto *choose = new QPushButton(tr("选择…"), widget);
+    connect(choose, &QPushButton::clicked, this, [this] {
+        const QString picked = QFileDialog::getExistingDirectory(this, tr("日志文件夹"), m_logFolder->text());
+        if (!picked.isEmpty())
+            m_logFolder->setText(picked);
+    });
+    auto *open = new QPushButton(tr("打开"), widget);
+    open->setToolTip(tr("在访达 / 资源管理器里打开日志文件夹"));
+    connect(open, &QPushButton::clicked, this, [this] {
+        const QString folder = m_logFolder->text().trimmed().isEmpty() ? LogSettings::defaultFolder()
+                                                                       : m_logFolder->text().trimmed();
+        QDir().mkpath(folder);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+    });
+    auto *reset = new QPushButton(tr("恢复默认"), widget);
+    connect(reset, &QPushButton::clicked, this, [this] { m_logFolder->setText(LogSettings::defaultFolder()); });
+    auto *folderRow = new QHBoxLayout;
+    folderRow->addWidget(new QLabel(tr("日志文件夹"), widget));
+    folderRow->addWidget(m_logFolder, 1);
+    folderRow->addWidget(choose);
+    folderRow->addWidget(open);
+    folderRow->addWidget(reset);
+    layout->insertLayout(at++, folderRow);
+
+    m_saveTraffic = new QCheckBox(tr("把收发记录存成文件"), widget);
+    m_saveTraffic->setChecked(LogSettings::saveTraffic());
+    m_saveTraffic->setToolTip(tr("命令行里收到的(←)、发出的(→)、自动化日志(⚙)、提示(•)，每行带日期时间，按天一个文件，"
+                                 "一个文件超过 50 MB 另起一个。收到的文字显示不过来时也照记；二进制波形帧不记"));
+    layout->insertWidget(at++, m_saveTraffic);
+    m_saveReports = new QCheckBox(tr("每次流程跑完存一份运行报告"), widget);
+    m_saveReports->setChecked(LogSettings::saveFlowReports());
+    m_saveReports->setToolTip(tr("流程报告/年-月/ 里，文件名是「时间_流程名_结果.txt」"));
+    layout->insertWidget(at++, m_saveReports);
     return widget;
 }
 
