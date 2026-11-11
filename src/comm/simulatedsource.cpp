@@ -15,13 +15,32 @@ namespace {
 constexpr int kTimerIntervalMs = 5;
 constexpr double kTwoPi = 6.283185307179586;
 
-// 通道名和单位，跟 generate() 里生成的 13 路信号一一对应。量程故意不一样，方便试多个波形图；
+// 通道名和单位，跟 generate() 里生成的信号一一对应。量程故意不一样，方便试多个波形图；
 // 第 8 ~ 10 路是姿态（横滚 / 俯仰 / 航向，单位度），给姿态仪控件用；
-// 最后三路是三相电流(50 Hz、峰值 10 A，C 相小 5%)，给光环控件用。新的往最后加，前面的编号不变
+// 第 11 ~ 13 路是三相电流(50 Hz、峰值 10 A，C 相小 5%)，给光环控件用；
+// 第 14 路「状态」0 停机 / 1 运行 / 2 警告 / 3 故障，给枚举显示、状态灯、开关用；
+// 第 15、16 路是一个慢慢转向、带阵风的风矢量，给粒子流用。
+// 勾了温度阵列再加 6×8 = 48 路 T1-1 ~ T6-8(一行一行排)，给阵列图用。新的往最后加，前面的编号不变
 // 后面跟一行 #DT：每秒 kFrameRate(1000)帧，每帧 1 ms，横轴直接按时间显示
-const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°],"
-                            "A相[A],B相[A],C相[A]\r\n"
-                            "#DT 1ms\r\n";
+QByteArray channelInfo(bool array)
+{
+    QByteArray info = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°],"
+                      "A相[A],B相[A],C相[A],状态,风 X[m/s],风 Y[m/s]";
+    if (array) {
+        for (int r = 1; r <= SimulatedSource::kArrayRows; ++r) {
+            for (int c = 1; c <= SimulatedSource::kArrayColumns; ++c)
+                info += QStringLiteral(",T%1-%2[°C]").arg(r).arg(c).toUtf8();
+        }
+    }
+    return info + "\r\n#DT 1ms\r\n";
+}
+
+// 状态：12 秒一轮，停机 2 秒 → 运行 6 秒 → 警告 2 秒 → 故障 2 秒
+int stateAt(double t)
+{
+    const double phase = std::fmod(t, 12.0);
+    return phase < 2.0 ? 0 : phase < 8.0 ? 1 : phase < 10.0 ? 2 : 3;
+}
 
 // 小数部分：frac(2.7) = 0.7，用来做周期信号
 double frac(double x)
@@ -53,7 +72,8 @@ void SimulatedSource::open()
     m_clock.start();
     m_framesSent = 0;
     m_secondsReported = 0;
-    m_pending = kChannelInfo;  // 一开始先告诉上位机通道叫什么
+    m_pending = channelInfo(m_arrayEnabled);  // 一开始先告诉上位机通道叫什么
+    m_lastState = -1;
 
     m_timer->setTimerType(Qt::PreciseTimer);  // 默认的粗略定时 5 ms 会被拖成 10 多 ms
     m_timer->start(kTimerIntervalMs);
@@ -109,7 +129,7 @@ qint64 SimulatedSource::write(const QByteArray &data)
 
 QString SimulatedSource::description() const
 {
-    return tr("测试数据 · %1 帧/秒").arg(kFrameRate);
+    return m_arrayEnabled ? tr("测试数据 · %1 帧/秒 · 含温度阵列").arg(kFrameRate) : tr("测试数据 · %1 帧/秒").arg(kFrameRate);
 }
 
 void SimulatedSource::generate()
@@ -164,7 +184,48 @@ void SimulatedSource::generate()
             float(10.0 * std::cos(kTwoPi * 50.0 * t - kTwoPi / 3.0) + noise * 0.005),
             float(9.5 * std::cos(kTwoPi * 50.0 * t + kTwoPi / 3.0) + noise * 0.005),
         };
-        appendJustFloat(bytes, values, int(std::size(values)));
+        float frame[64];
+        int n = 0;
+        for (float v : values)
+            frame[n++] = v;
+
+        // 状态：变了发一行文字，像设备打日志
+        const int state = stateAt(t);
+        frame[n++] = float(state);
+        if (state != m_lastState) {
+            m_lastState = state;
+            static const char *const kStateText[] = {
+                QT_TRANSLATE_NOOP("SimulatedSource", "状态：停机"),
+                QT_TRANSLATE_NOOP("SimulatedSource", "状态：运行，转速 1500 rpm"),
+                QT_TRANSLATE_NOOP("SimulatedSource", "[WARN] 温度偏高 72.4 °C"),
+                QT_TRANSLATE_NOOP("SimulatedSource", "[ERROR] 过流保护，2 秒后自动恢复"),
+            };
+            bytes += (tr(kStateText[state]) + QStringLiteral("\r\n")).toUtf8();
+        }
+
+        // 风：风速 6 m/s 上下慢慢变、偶尔一阵大风，风向在 40° 左右来回摆 ±70°
+        const double gust = std::max(0.0, std::sin(kTwoPi * 0.07 * t)) * 4.0 * std::max(0.0, std::sin(kTwoPi * 0.9 * t));
+        const double speed = 6.0 + 2.5 * std::sin(kTwoPi * 0.03 * t) + gust;
+        const double heading = (40.0 + 70.0 * std::sin(kTwoPi * 0.025 * t)) * kTwoPi / 360.0;
+        frame[n++] = float(speed * std::cos(heading));
+        frame[n++] = float(speed * std::sin(heading));
+
+        // 温度阵列：左凉右热(右边像功率器件)，一个热点绕着板子慢慢转；
+        // 故障时右上角(第 2 行第 7 列附近)多一块很烫的地方，存了正常时的参考就能看出来
+        if (m_arrayEnabled) {
+            const double hx = 3.5 + 2.6 * std::cos(kTwoPi * 0.05 * t);
+            const double hy = 2.5 + 1.6 * std::sin(kTwoPi * 0.05 * t);
+            for (int r = 0; r < kArrayRows; ++r) {
+                for (int c = 0; c < kArrayColumns; ++c) {
+                    double temp = 28.0 + 1.6 * c + 0.4 * r;
+                    temp += 16.0 * std::exp(-((c - hx) * (c - hx) + (r - hy) * (r - hy)) / 2.5);
+                    if (state == 3)
+                        temp += 30.0 * std::exp(-((c - 6.0) * (c - 6.0) + (r - 1.0) * (r - 1.0)) / 1.2);
+                    frame[n++] = float(temp + noise * 0.004);
+                }
+            }
+        }
+        appendJustFloat(bytes, frame, n);
     }
 
     // 每过一秒发一行文字，演示文字和波形混在同一条数据流里

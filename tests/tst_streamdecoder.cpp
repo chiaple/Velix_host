@@ -110,6 +110,7 @@ private slots:
     void storeValueAtFrame();
     void timeWindowCursors();
     void simulatedSourceThroughDecoder();
+    void simulatedSourceWithArray();
     void gridPlacementFindsFreeSpots();
     void gridPlacementSnapsToNeighbors();
     void terminalPassthroughSkipsFrames();
@@ -1243,6 +1244,30 @@ void TestStreamDecoder::timeWindowCursors()
     QVERIFY(window.isPaused());  // 关掉游标不自动继续，用户可能还要接着看
 }
 
+// 勾了温度阵列：多 48 路 T1-1 ~ T6-8(°C)，一共 64 路，温度在合理范围
+void TestStreamDecoder::simulatedSourceWithArray()
+{
+    SimulatedSource source;
+    source.setArrayEnabled(true);
+    StreamDecoder decoder;
+    connect(&source, &DataSource::bytesReceived, &decoder, [&decoder](const QByteArray &data) { decoder.feed(data); });
+    QSignalSpy infoSpy(&decoder, &StreamDecoder::channelInfoReceived);
+    QSignalSpy frameSpy(&decoder, &StreamDecoder::framesDecoded);
+    source.open();
+    QTest::qWait(200);
+    QCOMPARE(infoSpy.size(), 1);
+    const QList<ChannelMeta> channels = infoSpy[0][0].value<QList<ChannelMeta>>();
+    QCOMPARE(channels.size(), 64);
+    QCOMPARE(channels.at(16).name, QStringLiteral("T1-1"));
+    QCOMPARE(channels.at(16).unit, QStringLiteral("°C"));
+    QCOMPARE(channels.at(63).name, QStringLiteral("T6-8"));
+    const auto frames = collectFrames(frameSpy);
+    QVERIFY(!frames.isEmpty());
+    QCOMPARE(frames.first().size(), 64);
+    for (int i = 16; i < 64; ++i)
+        QVERIFY(frames.first().at(i) > 20.0f && frames.first().at(i) < 90.0f);
+}
+
 void TestStreamDecoder::simulatedSourceThroughDecoder()
 {
     SimulatedSource source;
@@ -1260,7 +1285,10 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
 
     QCOMPARE(infoSpy.size(), 1);
     const QList<ChannelMeta> channels = infoSpy[0][0].value<QList<ChannelMeta>>();
-    QCOMPARE(channels.size(), 13);
+    QCOMPARE(channels.size(), 16);
+    QCOMPARE(channels.at(13).name, QStringLiteral("状态"));
+    QCOMPARE(channels.at(14).name, QStringLiteral("风 X"));
+    QCOMPARE(channels.at(15).unit, QStringLiteral("m/s"));
     QCOMPARE(channels.at(7).name, QStringLiteral("横滚"));
     QCOMPARE(channels.at(10).name, QStringLiteral("A相"));
     QCOMPARE(channels.at(12).unit, QStringLiteral("A"));
@@ -1269,7 +1297,9 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
     QCOMPARE(channels.at(9).name, QStringLiteral("航向"));
     const auto frames = collectFrames(frameSpy);
     QVERIFY(frames.size() > 100);  // 每秒 1000 帧，200 ms 应该有 200 帧左右
-    QCOMPARE(frames.first().size(), 13);
+    QCOMPARE(frames.first().size(), 16);
+    QCOMPARE(frames.first().at(13), 0.0f);  // 开头 2 秒是「停机」
+    QVERIFY(textSpy.size() >= 1);           // 状态一开始就发一行「状态：停机」
     QVERIFY(std::abs(frames.first().at(10)) <= 11.0f);  // 三相电流峰值 10 A
     // 姿态三路在合理范围：横滚 ±55°、俯仰 ±28°、航向 0~360°
     QVERIFY(frames.first().at(7) >= -56.0f && frames.first().at(7) <= 56.0f);

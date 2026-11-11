@@ -1,20 +1,36 @@
 #include "ui/connection/simulatedpanel.h"
 
-#include <QHBoxLayout>
+#include <QCheckBox>
+#include <QJsonObject>
 #include <QLabel>
+#include <QVBoxLayout>
 
 #include "comm/simulatedsource.h"
 
 SimulatedPanel::SimulatedPanel(QWidget *parent)
     : ConnectionPanel(parent)
     , m_simulated(new SimulatedSource(this))
+    , m_array(new QCheckBox(tr("附带 6×8 温度阵列(多 48 路，给阵列图用)"), this))
 {
-    auto *note = new QLabel(tr("不接硬件，生成 7 路演示波形、3 路姿态（横滚 / 俯仰 / 航向）、三相电流和几行文字；\n发 f / e 会像 Bootloader 一样收文件"), this);
+    auto *note = new QLabel(tr("不接硬件，生成 7 路演示波形、3 路姿态（横滚 / 俯仰 / 航向）、三相电流、\n"
+                               "状态(停机 / 运行 / 警告 / 故障)、风矢量和几行文字；发 f / e 会像 Bootloader 一样收文件"),
+                            this);
     note->setProperty("role", "note");
-    auto *layout = new QHBoxLayout(this);
+    m_array->setToolTip(tr("一行一行排的 48 路温度 T1-1 ~ T6-8，从 CH16 开始；故障时右上角会多一块很烫的地方。下次连接时生效"));
+    auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(note);
-    layout->addStretch();
+    layout->addWidget(m_array);
+}
+
+QJsonObject SimulatedPanel::saveSettings() const
+{
+    return {{"array", m_array->isChecked()}};
+}
+
+void SimulatedPanel::loadSettings(const QJsonObject &settings)
+{
+    m_array->setChecked(settings.value("array").toBool(false));
 }
 
 DataSource *SimulatedPanel::source() const
@@ -24,6 +40,7 @@ DataSource *SimulatedPanel::source() const
 
 bool SimulatedPanel::open(QString *)
 {
+    m_simulated->setArrayEnabled(m_array->isChecked());
     m_simulated->open();
     return true;
 }
