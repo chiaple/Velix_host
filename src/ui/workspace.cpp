@@ -50,6 +50,7 @@
 #include "ui/trajectorytile.h"
 #include "ui/overlayscrollbar.h"
 #include "ui/slidertile.h"
+#include "ui/selecttile.h"
 #include "ui/switchtile.h"
 #include "ui/tilecanvas.h"
 #include "ui/timelinebar.h"
@@ -73,6 +74,7 @@ const TileKind kTileKinds[] = {
     {"waveform", QT_TR_NOOP("波形")},
     {"button", QT_TR_NOOP("按钮")},
     {"switch", QT_TR_NOOP("开关")},
+    {"select", QT_TR_NOOP("模式选择")},
     {"slider", QT_TR_NOOP("滑条")},
     {"number", QT_TR_NOOP("数值输入")},
     {"indicator", QT_TR_NOOP("状态灯")},
@@ -577,6 +579,8 @@ Tile *Workspace::createTile(const QString &type)
     }
     else if (type == QLatin1String("switch"))
         tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
+    else if (type == QLatin1String("select"))
+        tile = new SelectTile(tr("模式选择 %1").arg(number), m_store);
     else if (type == QLatin1String("slider")) {
         auto *slider = new SliderTile(tr("滑条 %1").arg(number), m_commands);
         slider->setAutomationStore(m_automation);
