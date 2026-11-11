@@ -16,6 +16,26 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     m_scrollTimer.setInterval(16);
     m_scrollTimer.setTimerType(Qt::PreciseTimer);  // 默认的粗定时器误差 5%，节奏不匀会显得一顿一顿
     connect(&m_scrollTimer, &QTimer::timeout, this, &TimeWindow::onScrollTick);
+    m_triggerTimer.setInterval(16);
+    connect(&m_triggerTimer, &QTimer::timeout, this, &TimeWindow::pollSingleTrigger);
+
+    // 数据清空、换了数据源：帧号从头数，以前找到的触发作废
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] { m_triggerScanner.reset(); });
+    // 删了 / 插了一个 function 通道，后面的通道编号都挪了一位：触发看的通道跟着挪，被删的就是它时关掉触发
+    connect(m_store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
+        if (m_trigger.channel == index) {
+            Trigger t = m_trigger;
+            t.enabled = false;
+            t.channel = -1;
+            setTrigger(t);
+        } else if (m_trigger.channel > index) {
+            --m_trigger.channel;
+        }
+    });
+    connect(m_store, &ChannelStore::virtualChannelInserted, this, [this](int index) {
+        if (m_trigger.channel >= index)
+            ++m_trigger.channel;
+    });
 }
 
 double TimeWindow::slideLag() const
@@ -121,7 +141,13 @@ void TimeWindow::setPaused(bool paused)
 {
     if (paused) {
         // 滑到一半又暂停：停在现在看到的位置，不跳回最新
-        const double lag = slideLag();
+        double lag = slideLag();
+        if (!m_paused && m_trigger.enabled) {
+            // 画面定在一次触发上：就停在这个画面，它的末尾比最新的数据早一些
+            const Range shown = currentRange();
+            if (m_triggerState == TriggerState::Triggered)
+                lag = double(m_store->bufferedFrames() - (shown.first + shown.count)) + shown.fraction;
+        }
         m_sliding = m_fading = false;
         m_transitionTimer.stop();
         m_paused = true;
@@ -129,9 +155,13 @@ void TimeWindow::setPaused(bool paused)
         m_scrollBack = 0;
         m_scrollFraction = 0.0;
         scrollByFrames(lag);  // m_paused 已经是 true
+        updateTriggerTimer();
         emit changed();
         return;
     }
+    // 单次触发：点「继续」就是重新等，只认从现在起的触发
+    m_armFrame = m_store->totalFrames();
+    m_singleFired = false;
     // 继续：先算出现在的画面离最新差多少帧，再决定滑过去还是淡入
     double distance = 0.0;
     if (m_paused) {
@@ -156,6 +186,7 @@ void TimeWindow::setPaused(bool paused)
         m_transitionClock.start();
         m_transitionTimer.start();
     }
+    updateTriggerTimer();
     emit changed();
 }
 
@@ -317,6 +348,8 @@ TimeWindow::Range TimeWindow::currentRange() const
         if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
             range.fraction = fraction;
         end -= range.scrolledBack;
+    } else if (triggeredEnd(total, buffered, &end, &range.fraction)) {
+        // 画面定在一次触发上：end、fraction 已经算好
     } else if (m_sliding) {
         // 继续后正在滑向最新：末尾比最新还差 lag 帧(整数部分挪窗口，零头交给 fraction)
         const double lag = slideLag();
@@ -332,6 +365,142 @@ TimeWindow::Range TimeWindow::currentRange() const
         range.fraction = 0.0;  // 前面没有帧可补了
     range.firstFrameNumber = total - buffered + range.first;
     return range;
+}
+
+bool TimeWindow::triggeredEnd(qint64 total, qsizetype buffered, qint64 *end, double *fraction) const
+{
+    m_triggerMarker = std::numeric_limits<double>::quiet_NaN();
+    if (!m_trigger.enabled) {
+        m_triggerState = TriggerState::Off;
+        return false;
+    }
+    const bool waits = m_trigger.mode != Trigger::Auto;
+    m_triggerState = waits ? TriggerState::Waiting : TriggerState::Rolling;
+    if (buffered < m_size)
+        return false;  // 数据还不够一屏：先照常显示
+
+    // 触发点左边画 pre 帧、右边画 post 帧；右边那些帧得已经收到了，所以只找 limit 这一帧之前的触发
+    const qint64 pre = qint64(std::llround(qBound(0.0, m_trigger.position, 1.0) * double(m_size - 1)));
+    const qint64 post = qint64(m_size) - 1 - pre;
+    const qint64 limit = total - 1 - post;
+    const qint64 oldest = total - buffered;
+    const EdgeTrigger::Hit hit = m_triggerScanner.latest(*m_store, m_trigger.channel, m_trigger.edge, m_trigger.level,
+                                                         m_trigger.hysteresis, limit);
+    if (!hit.isValid() || hit.frame - pre < oldest)
+        return false;
+    if (m_trigger.mode == Trigger::Auto && limit - hit.frame > qint64(m_size))
+        return false;  // 超过一屏没有新的触发：照常滚动
+    if (m_trigger.mode == Trigger::Single && hit.frame < m_armFrame)
+        return false;  // 「继续」之前的触发不算
+
+    *end = hit.frame + post + 1 - oldest;
+    *fraction = hit.fraction;
+    m_triggerMarker = double(hit.frame) - hit.fraction;
+    m_triggerState = TriggerState::Triggered;
+    return true;
+}
+
+TimeWindow::TriggerState TimeWindow::triggerState() const
+{
+    if (!m_trigger.enabled)
+        return TriggerState::Off;
+    if (m_paused)
+        return m_singleFired ? TriggerState::Stopped : m_triggerState;
+    currentRange();  // 现算一次，状态是此刻的
+    return m_triggerState;
+}
+
+void TimeWindow::setTrigger(const Trigger &trigger)
+{
+    Trigger t = trigger;
+    t.position = qBound(0.0, std::isfinite(t.position) ? t.position : 0.5, 1.0);
+    t.hysteresis = std::isfinite(t.hysteresis) ? qMax(0.0, t.hysteresis) : 0.0;
+    if (!std::isfinite(t.level))
+        t.level = 0.0;
+    m_trigger = t;
+    m_armFrame = m_store->totalFrames();
+    m_singleFired = false;
+    if (!m_paused)
+        m_triggerMarker = std::numeric_limits<double>::quiet_NaN();
+    if (!t.enabled)
+        m_triggerState = TriggerState::Off;
+    updateTriggerTimer();
+    emit changed();
+}
+
+void TimeWindow::setTriggerEnabled(bool enabled)
+{
+    if (enabled == m_trigger.enabled)
+        return;
+    Trigger t = m_trigger;
+    t.enabled = enabled;
+    setTrigger(t);
+}
+
+void TimeWindow::setTriggerLevel(double level)
+{
+    if (!std::isfinite(level) || level == m_trigger.level)
+        return;
+    m_trigger.level = level;  // 只改电平：单次模式不用重新等
+    emit changed();
+}
+
+void TimeWindow::updateTriggerTimer()
+{
+    const bool wanted = m_trigger.enabled && m_trigger.mode == Trigger::Single && !m_paused;
+    if (wanted && !m_triggerTimer.isActive())
+        m_triggerTimer.start();
+    else if (!wanted)
+        m_triggerTimer.stop();
+}
+
+void TimeWindow::pollSingleTrigger()
+{
+    if (!m_trigger.enabled || m_trigger.mode != Trigger::Single || m_paused)
+        return;
+    currentRange();
+    if (m_triggerState != TriggerState::Triggered)
+        return;
+    setPaused(true);  // 停在这次触发的画面上
+    m_singleFired = true;
+    emit changed();
+}
+
+namespace {
+const char *const kEdgeNames[] = {"rising", "falling", "either"};
+const char *const kModeNames[] = {"auto", "normal", "single"};
+}
+
+QJsonObject TimeWindow::triggerToJson() const
+{
+    return QJsonObject{{"enabled", m_trigger.enabled},
+                       {"channel", m_trigger.channel},
+                       {"edge", QLatin1String(kEdgeNames[m_trigger.edge])},
+                       {"level", m_trigger.level},
+                       {"hysteresis", m_trigger.hysteresis},
+                       {"mode", QLatin1String(kModeNames[m_trigger.mode])},
+                       {"position", m_trigger.position}};
+}
+
+void TimeWindow::setTriggerFromJson(const QJsonObject &json)
+{
+    Trigger t;
+    t.enabled = json.value("enabled").toBool(false);
+    t.channel = json.value("channel").toInt(-1);
+    const QString edge = json.value("edge").toString();
+    for (int i = 0; i < 3; ++i) {
+        if (edge == QLatin1String(kEdgeNames[i]))
+            t.edge = EdgeTrigger::Edge(i);
+    }
+    t.level = json.value("level").toDouble(0.0);
+    t.hysteresis = json.value("hysteresis").toDouble(0.0);
+    const QString mode = json.value("mode").toString();
+    for (int i = 0; i < 3; ++i) {
+        if (mode == QLatin1String(kModeNames[i]))
+            t.mode = Trigger::Mode(i);
+    }
+    t.position = json.value("position").toDouble(0.5);
+    setTrigger(t);
 }
 
 void TimeWindow::setCursorsShown(bool shown)

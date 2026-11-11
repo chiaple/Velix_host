@@ -1,10 +1,14 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QObject>
 #include <QTimer>
 
+#include <limits>
+
 #include "analysis/axissmoother.h"
+#include "data/edgetrigger.h"
 
 class ChannelStore;
 
@@ -98,6 +102,44 @@ public:
     qint64 cursorFrame(Cursor cursor) const { return m_cursorFrame[cursor]; }
     void setCursorFrame(Cursor cursor, qint64 frame);
 
+    // 触发：跟示波器一样，把某个通道穿过触发电平的那一帧固定画在横轴的同一个位置，周期信号就定住不滚了。
+    // 放在这里而不是放在各个波形图里：触发改的是「画哪一段」，几个图共用横轴，自然也共用一个触发
+    struct Trigger
+    {
+        enum Mode {
+            Auto = 0,    // 等到触发就定住；超过一屏没等到，照常滚动(没信号时也看得到波形)
+            Normal = 1,  // 只在触发时更新画面，没等到就停在上一次触发的画面上
+            Single = 2,  // 等到一次触发就暂停，点「继续」再等下一次
+        };
+        bool enabled = false;
+        int channel = -1;  // 看哪个通道(ChannelStore 里的编号)
+        EdgeTrigger::Edge edge = EdgeTrigger::Rising;
+        double level = 0.0;
+        double hysteresis = 0.0;  // 回差，见 EdgeTrigger::latest
+        Mode mode = Auto;
+        double position = 0.5;    // 触发点画在横轴的第几成(0 = 最左，1 = 最右)
+    };
+    enum class TriggerState {
+        Off,        // 没开触发
+        Rolling,    // 自动模式：没等到触发，照常滚动
+        Waiting,    // 正常 / 单次模式：还在等
+        Triggered,  // 画面定在一次触发上
+        Stopped,    // 单次模式：已经触发并暂停了
+    };
+    const Trigger &trigger() const { return m_trigger; }
+    void setTrigger(const Trigger &trigger);
+    void setTriggerEnabled(bool enabled);
+    void setTriggerLevel(double level);  // 波形图上拖触发电平线用
+    TriggerState triggerState() const;
+    // 画面上那次触发在第几帧(带小数：真正穿过电平的时刻在两帧之间)。没有触发画面时是 NaN
+    double triggerMarkerFrame() const { return m_triggerMarker; }
+    // 存进布局 / 从布局读：{"enabled": true, "channel": 0, "edge": "rising", "level": 0, "hysteresis": 0,
+    //                       "mode": "auto", "position": 0.5}。老布局没有这一项，读出来就是没开触发
+    QJsonObject triggerToJson() const;
+    void setTriggerFromJson(const QJsonObject &json);
+    // 单次模式下看一眼等到触发没有，等到了就暂停。平时由内部定时器调(约 60 次 / 秒)，单元测试直接调
+    void pollSingleTrigger();
+
 signals:
     void changed();
     // 继续时滑过去 / 淡入的每一帧(约 60 次 / 秒)：只要重画，别的设置没变
@@ -113,6 +155,18 @@ private:
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;
+
+    // 没暂停、开了触发时：算画面该定在哪次触发上。定得住返回 true，*end 是窗口末尾(缓冲区下标，不含)，
+    // *fraction 是整体往右挪的零头。const 但会更新扫描进度和状态(都是 mutable)：画的时候现算
+    bool triggeredEnd(qint64 total, qsizetype buffered, qint64 *end, double *fraction) const;
+    void updateTriggerTimer();
+    Trigger m_trigger;
+    mutable EdgeTrigger m_triggerScanner;
+    mutable TriggerState m_triggerState = TriggerState::Off;
+    mutable double m_triggerMarker = std::numeric_limits<double>::quiet_NaN();
+    qint64 m_armFrame = 0;       // 单次模式：从第几帧起的触发才算数(点「继续」时重新定)
+    bool m_singleFired = false;  // 单次模式：已经触发并暂停了
+    QTimer m_triggerTimer;
 
     double scrollPosition() const;           // 现在往回翻了多少帧(带小数)
     bool applyScrollPosition(double back);   // 直接放到往回第 back 帧(带小数)，变了返回 true

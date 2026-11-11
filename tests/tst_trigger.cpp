@@ -1,0 +1,453 @@
+// 波形触发(EdgeTrigger、TimeWindow 的触发模式)和自动测量(Measure)
+#include <QSignalSpy>
+#include <QTest>
+
+#include <cmath>
+#include <limits>
+#include <vector>
+
+#include "analysis/measure.h"
+#include "data/channelstore.h"
+#include "data/edgetrigger.h"
+#include "data/timewindow.h"
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+void append(ChannelStore &store, const std::vector<float> &values)
+{
+    QList<QList<float>> frames;
+    for (float v : values)
+        frames.append(QList<float>{v});
+    store.appendFrames(frames);
+}
+
+// 周期 period 帧的正弦，从第 start 帧起 count 帧(相位按绝对帧号算，分几次追加也连得上)
+// 第 frame 帧是不是一次上升沿触发：前一帧在电平下面，这一帧到了电平
+bool risesAt(const ChannelStore &store, qint64 frame, double level)
+{
+    return double(store.valueAt(0, frame - 1)) < level && double(store.valueAt(0, frame)) >= level;
+}
+
+std::vector<float> sine(qint64 start, int count, double period, double amplitude = 1.0, double offset = 0.0)
+{
+    std::vector<float> values;
+    for (int i = 0; i < count; ++i)
+        values.push_back(float(offset + amplitude * std::sin(2.0 * kPi * double(start + i) / period)));
+    return values;
+}
+
+} // namespace
+
+class TestTrigger : public QObject
+{
+    Q_OBJECT
+private slots:
+    void risingEdge();
+    void fallingAndEither();
+    void hysteresisIgnoresNoise();
+    void interpolatesBetweenFrames();
+    void incrementalMatchesRescan();
+    void skipsNaNAndDroppedFrames();
+    void windowLocksOnTrigger();
+    void autoRollsWithoutTrigger();
+    void normalHoldsLastTrigger();
+    void singleStopsOnce();
+    void pauseKeepsTriggeredPicture();
+    void clearRestartsScan();
+    void jsonRoundTrip();
+    void channelRemoved();
+    void measureBasics();
+    void measureSine();
+    void measureSquareDuty();
+    void measureNoisyEdge();
+    void measureFlatAndEmpty();
+};
+
+void TestTrigger::risingEdge()
+{
+    ChannelStore store(1000);
+    append(store, {0, 0, 1, 1, 0, 0, 1, 1, 0});
+    EdgeTrigger trigger;
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).frame, 6);
+    // 只找第 5 帧之前的：是前一个上升沿
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 5).frame, 2);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 1).frame, -1);
+    // 没有这个通道
+    QVERIFY(!trigger.latest(store, 3, EdgeTrigger::Rising, 0.5, 0.0, 100).isValid());
+    // 一开始就在电平上面不算上升沿：要先到过下面
+    ChannelStore high(1000);
+    append(high, {1, 1, 1});
+    EdgeTrigger other;
+    QVERIFY(!other.latest(high, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).isValid());
+}
+
+void TestTrigger::fallingAndEither()
+{
+    ChannelStore store(1000);
+    append(store, {0, 0, 1, 1, 0, 0, 1, 1, 1});
+    EdgeTrigger trigger;
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Falling, 0.5, 0.0, 100).frame, 4);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Either, 0.5, 0.0, 100).frame, 6);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Either, 0.5, 0.0, 5).frame, 4);
+}
+
+void TestTrigger::hysteresisIgnoresNoise()
+{
+    // 在 0.5 附近来回抖：没有回差每次都算，有回差只认真正从低处上来的那一次
+    ChannelStore store(1000);
+    append(store, {0, 0.6f, 0.45f, 0.55f, 0.48f, 0.7f, 1, 1});
+    EdgeTrigger trigger;
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).frame, 5);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.2, 100).frame, 1);
+}
+
+void TestTrigger::interpolatesBetweenFrames()
+{
+    ChannelStore store(1000);
+    append(store, {0, 0, 1, 1});  // 0 → 1 之间，0.25 在前一帧之后 1/4 处，离后一帧 0.75
+    EdgeTrigger trigger;
+    const EdgeTrigger::Hit hit = trigger.latest(store, 0, EdgeTrigger::Rising, 0.25, 0.0, 100);
+    QCOMPARE(hit.frame, 2);
+    QCOMPARE(hit.fraction, 0.75);
+    // 正好落在采样点上：零头是 0
+    ChannelStore exact(1000);
+    append(exact, {0, 0.5f, 1});
+    QCOMPARE(trigger.latest(exact, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).fraction, 0.0);
+}
+
+void TestTrigger::incrementalMatchesRescan()
+{
+    // 一点点追加、每次接着扫，跟一次扫完结果一样
+    ChannelStore store(5000);
+    EdgeTrigger incremental;
+    qint64 produced = 0;
+    for (int step = 0; step < 40; ++step) {
+        const int chunk = 7 + step % 13;
+        append(store, sine(produced, chunk, 37.0));
+        produced += chunk;
+        EdgeTrigger fresh;
+        const EdgeTrigger::Hit a = incremental.latest(store, 0, EdgeTrigger::Rising, 0.2, 0.1, produced - 5);
+        const EdgeTrigger::Hit b = fresh.latest(store, 0, EdgeTrigger::Rising, 0.2, 0.1, produced - 5);
+        QCOMPARE(a.frame, b.frame);
+        QCOMPARE(a.fraction, b.fraction);
+    }
+    // 要找的范围往回退了(横轴拉长)：重扫，结果还是对的
+    EdgeTrigger fresh;
+    QCOMPARE(incremental.latest(store, 0, EdgeTrigger::Rising, 0.2, 0.1, 100).frame,
+             fresh.latest(store, 0, EdgeTrigger::Rising, 0.2, 0.1, 100).frame);
+}
+
+void TestTrigger::skipsNaNAndDroppedFrames()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ChannelStore store(8);  // 只存 8 帧
+    append(store, {0, 1, 0, nan, 1, 1, 1, 1});
+    EdgeTrigger trigger;
+    const EdgeTrigger::Hit hit = trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100);
+    QCOMPARE(hit.frame, 4);
+    QCOMPARE(hit.fraction, 0.0);  // 前一帧是空的，不插值
+    // 再来 8 帧全是高：那次触发被挤出缓冲区，找不到了
+    append(store, {1, 1, 1, 1, 1, 1, 1, 1});
+    QVERIFY(!trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).isValid());
+}
+
+void TestTrigger::windowLocksOnTrigger()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(201);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.0;
+    window.setTrigger(t);
+
+    // 周期 100 帧的正弦，分几次追加、每次长短不一：触发点一直画在正中间(第 100 个点)
+    append(store, sine(0, 300, 100.0));
+    qint64 produced = 300;
+    for (int step = 0; step < 12; ++step) {
+        const int chunk = 150 + step * 17;
+        append(store, sine(produced, chunk, 100.0));
+        produced += chunk;
+        const TimeWindow::Range range = window.currentRange();
+        QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+        QCOMPARE(range.count, 201);
+        const qint64 center = range.firstFrameNumber + 100;
+        QVERIFY(risesAt(store, center, 0.0));
+        QVERIFY(window.triggerMarkerFrame() <= double(center));
+        QVERIFY(window.triggerMarkerFrame() >= double(center) - 1.0);
+        // 是能画出来的最新一次：再往后一个周期的触发，右边的数据还没收全
+        QVERIFY(center + 100 + 100 >= produced - 1);
+        // 定住的画面右边都是已经收到的数据
+        QVERIFY(range.firstFrameNumber + range.count <= produced);
+    }
+
+    // 触发点放在左边 10% 处
+    t.position = 0.1;
+    window.setTrigger(t);
+    const TimeWindow::Range range = window.currentRange();
+    QVERIFY(risesAt(store, range.firstFrameNumber + 20, 0.0));
+
+    // 关掉触发：回到显示最新
+    window.setTriggerEnabled(false);
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Off);
+    const TimeWindow::Range latest = window.currentRange();
+    QCOMPARE(latest.firstFrameNumber + latest.count, produced);
+}
+
+void TestTrigger::autoRollsWithoutTrigger()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(200);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 5.0;  // 信号到不了
+    window.setTrigger(t);
+    append(store, sine(0, 1000, 100.0));
+    TimeWindow::Range range = window.currentRange();
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Rolling);
+    QCOMPARE(range.firstFrameNumber + range.count, 1000);
+    QVERIFY(std::isnan(window.triggerMarkerFrame()));
+
+    // 触发过一次，之后信号停在高处：超过一屏没有新触发，自动模式回到滚动
+    window.setTriggerLevel(0.0);
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+    append(store, std::vector<float>(600, 1.0f));
+    range = window.currentRange();
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Rolling);
+    QCOMPARE(range.firstFrameNumber + range.count, 1600);
+
+    // 数据还不够一屏：照常显示
+    ChannelStore little(20000);
+    TimeWindow small(&little);
+    small.setSize(200);
+    small.setTrigger(t);
+    append(little, sine(0, 50, 20.0));
+    QCOMPARE(small.currentRange().count, 50);
+}
+
+void TestTrigger::normalHoldsLastTrigger()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(200);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.0;
+    t.mode = TimeWindow::Trigger::Normal;
+    window.setTrigger(t);
+    append(store, std::vector<float>(500, -1.0f));
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Waiting);
+
+    append(store, sine(500, 500, 100.0));
+    append(store, std::vector<float>(200, -1.0f));  // 最后一个上升沿右边的数据也收全了
+    const TimeWindow::Range locked = window.currentRange();
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+
+    // 之后没有新触发：画面停在上一次触发上，不跟着新数据走
+    append(store, std::vector<float>(3000, -1.0f));
+    const TimeWindow::Range held = window.currentRange();
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+    QCOMPARE(held.firstFrameNumber, locked.firstFrameNumber);
+}
+
+void TestTrigger::singleStopsOnce()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(200);
+    append(store, sine(0, 1000, 100.0));  // 开触发之前的数据里有很多上升沿，都不算
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.0;
+    t.mode = TimeWindow::Trigger::Single;
+    window.setTrigger(t);
+    window.pollSingleTrigger();
+    QVERIFY(!window.isPaused());
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Waiting);
+
+    append(store, sine(1000, 400, 100.0));
+    window.pollSingleTrigger();
+    QVERIFY(window.isPaused());
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
+    const TimeWindow::Range stopped = window.currentRange();
+    QVERIFY(risesAt(store, stopped.firstFrameNumber + 100, 0.0));
+    QVERIFY(stopped.firstFrameNumber + 100 >= 1000);
+
+    // 停住以后新数据进来，画面不动
+    append(store, sine(1400, 700, 100.0));
+    window.pollSingleTrigger();
+    QCOMPARE(window.currentRange().firstFrameNumber, stopped.firstFrameNumber);
+
+    // 「继续」：重新等，只认之后的触发
+    window.setPaused(false);
+    window.pollSingleTrigger();
+    QVERIFY(!window.isPaused());
+    append(store, sine(2100, 400, 100.0));
+    window.pollSingleTrigger();
+    QVERIFY(window.isPaused());
+    QVERIFY(window.currentRange().firstFrameNumber + 100 >= 2100);
+}
+
+void TestTrigger::pauseKeepsTriggeredPicture()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(201);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.3;
+    window.setTrigger(t);
+    append(store, sine(0, 1234, 100.0));
+    const TimeWindow::Range before = window.currentRange();
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+    window.setPaused(true);
+    const TimeWindow::Range after = window.currentRange();
+    QCOMPARE(after.firstFrameNumber, before.firstFrameNumber);
+    QCOMPARE(after.count, before.count);
+    QVERIFY(std::abs(after.fraction - before.fraction) < 1e-9);
+}
+
+void TestTrigger::clearRestartsScan()
+{
+    // 清空数据后帧号从 0 重新数：清空前找到的触发不能还留着
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(200);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.0;
+    t.mode = TimeWindow::Trigger::Normal;
+    window.setTrigger(t);
+    append(store, sine(0, 1000, 100.0));
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+    store.clear();
+    append(store, std::vector<float>(1500, 1.0f));
+    QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Waiting);
+}
+
+void TestTrigger::jsonRoundTrip()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 3;
+    t.edge = EdgeTrigger::Falling;
+    t.level = -1.25;
+    t.hysteresis = 0.05;
+    t.mode = TimeWindow::Trigger::Normal;
+    t.position = 0.2;
+    window.setTrigger(t);
+
+    TimeWindow other(&store);
+    other.setTriggerFromJson(window.triggerToJson());
+    QCOMPARE(other.trigger().enabled, true);
+    QCOMPARE(other.trigger().channel, 3);
+    QCOMPARE(other.trigger().edge, EdgeTrigger::Falling);
+    QCOMPARE(other.trigger().level, -1.25);
+    QCOMPARE(other.trigger().hysteresis, 0.05);
+    QCOMPARE(other.trigger().mode, TimeWindow::Trigger::Normal);
+    QCOMPARE(other.trigger().position, 0.2);
+
+    // 老布局没有这一项：没开触发，别的是默认值
+    other.setTriggerFromJson(QJsonObject());
+    QCOMPARE(other.trigger().enabled, false);
+    QCOMPARE(other.trigger().position, 0.5);
+    // 乱写的值不让它出格
+    other.setTriggerFromJson(QJsonObject{{"position", 7.0}, {"hysteresis", -1.0}, {"edge", "sideways"}});
+    QCOMPARE(other.trigger().position, 1.0);
+    QCOMPARE(other.trigger().hysteresis, 0.0);
+    QCOMPARE(other.trigger().edge, EdgeTrigger::Rising);
+}
+
+void TestTrigger::channelRemoved()
+{
+    ChannelStore store(1000);
+    store.ensureActualChannels(1);
+    const int a = store.addVirtualChannel("a", "", Qt::red);
+    const int b = store.addVirtualChannel("b", "", Qt::green);
+    TimeWindow window(&store);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = b;
+    window.setTrigger(t);
+    store.removeVirtualChannel(a);  // 前面的通道删了：编号跟着往前挪
+    QCOMPARE(window.trigger().channel, b - 1);
+    QVERIFY(window.trigger().enabled);
+    store.removeVirtualChannel(b - 1);  // 触发看的通道删了：关掉触发
+    QVERIFY(!window.trigger().enabled);
+    QCOMPARE(window.trigger().channel, -1);
+}
+
+void TestTrigger::measureBasics()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const Measure::Result r = Measure::compute({1, 2, nan, 3, 6});
+    QCOMPARE(r.count, 4);
+    QCOMPARE(r.min, 1.0);
+    QCOMPARE(r.max, 6.0);
+    QCOMPARE(r.peakToPeak(), 5.0);
+    QCOMPARE(r.mean, 3.0);
+    QCOMPARE(r.rms, std::sqrt((1.0 + 4.0 + 9.0 + 36.0) / 4.0));
+}
+
+void TestTrigger::measureSine()
+{
+    // 幅值 2、直流 1、周期 40.5 帧的正弦，量 10 个周期多一点
+    const Measure::Result r = Measure::compute(sine(0, 450, 40.5, 2.0, 1.0));
+    QVERIFY(std::abs(r.max - 3.0) < 0.02);
+    QVERIFY(std::abs(r.min + 1.0) < 0.02);
+    QVERIFY(r.hasPeriod());
+    QVERIFY2(std::abs(r.periodFrames - 40.5) < 0.05, qPrintable(QString::number(r.periodFrames)));
+    QVERIFY(std::abs(r.duty - 0.5) < 0.01);
+    QVERIFY(std::abs(r.mean - 1.0) < 0.1);
+    // 有效值 = sqrt(直流² + 幅值² / 2)
+    QVERIFY(std::abs(r.rms - std::sqrt(1.0 + 2.0)) < 0.05);
+}
+
+void TestTrigger::measureSquareDuty()
+{
+    // 周期 20 帧、高 5 帧的方波：占空比 25%
+    std::vector<float> values;
+    for (int i = 0; i < 400; ++i)
+        values.push_back(i % 20 < 5 ? 3.3f : 0.0f);
+    const Measure::Result r = Measure::compute(values);
+    QCOMPARE(r.periodFrames, 20.0);
+    QVERIFY2(std::abs(r.duty - 0.25) < 1e-6, qPrintable(QString::number(r.duty)));
+    QCOMPARE(r.peakToPeak(), double(3.3f));
+}
+
+void TestTrigger::measureNoisyEdge()
+{
+    // 周期 100 帧的正弦上叠一点高频抖动：过零附近来回穿好几次，周期还是 100
+    std::vector<float> values;
+    for (int i = 0; i < 1000; ++i)
+        values.push_back(float(std::sin(2.0 * kPi * i / 100.0) + 0.05 * std::sin(2.0 * kPi * i / 3.0)));
+    const Measure::Result r = Measure::compute(values);
+    QVERIFY2(std::abs(r.periodFrames - 100.0) < 1.0, qPrintable(QString::number(r.periodFrames)));
+}
+
+void TestTrigger::measureFlatAndEmpty()
+{
+    QCOMPARE(Measure::compute({}).count, 0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    QCOMPARE(Measure::compute({nan, nan}).count, 0);
+    const Measure::Result flat = Measure::compute({2, 2, 2, 2});
+    QCOMPARE(flat.count, 4);
+    QVERIFY(!flat.hasPeriod());
+    QVERIFY(std::isnan(flat.duty));
+    // 只有一个上升沿：量不出周期
+    QVERIFY(!Measure::compute({0, 0, 1, 1, 1}).hasPeriod());
+}
+
+QTEST_MAIN(TestTrigger)
+#include "tst_trigger.moc"

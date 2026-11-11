@@ -158,6 +158,8 @@ qt_add_library(velixcore STATIC
     src/data/functiondefinition.cpp
     src/data/functionmanager.h
     src/data/functionmanager.cpp
+    src/data/edgetrigger.h
+    src/data/edgetrigger.cpp
     src/data/timewindow.h
     src/data/timewindow.cpp
     src/data/frameratemeter.h
@@ -174,6 +176,8 @@ qt_add_library(velixcore STATIC
     src/data/terminalscreen.cpp
     src/data/configbundle.h
     src/data/configbundle.cpp
+    src/analysis/measure.h
+    src/analysis/measure.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
     src/analysis/axissmoother.h
@@ -632,6 +636,10 @@ qt_add_executable(tst_commands tests/tst_commands.cpp)
 target_link_libraries(tst_commands PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_commands COMMAND tst_commands)
 
+qt_add_executable(tst_trigger tests/tst_trigger.cpp)
+target_link_libraries(tst_trigger PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_trigger COMMAND tst_trigger)
+
 qt_add_executable(tst_frametime tests/tst_frametime.cpp)
 target_link_libraries(tst_frametime PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_frametime COMMAND tst_frametime)
@@ -663,5 +671,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
