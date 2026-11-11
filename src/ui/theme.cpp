@@ -160,7 +160,7 @@ void rebuild()
     const QHash<QString, QColor> &overrides = dark ? g_settings.dark : g_settings.light;
     g_current.clear();
     for (const ColorInfo &info : colorInfos())
-        g_current.insert(info.key, resolvedColor(info.key, overrides, dark));
+        g_current.insert(info.key, resolvedColor(info.key, overrides, dark, g_settings.style));
 
     // 背景图：路径变了才重新读
     if (g_backgroundPath != g_settings.backgroundImage || g_backgroundRotation != g_settings.imageRotation) {
@@ -226,6 +226,26 @@ void rebuild()
     if (!file.open(QIODevice::ReadOnly))
         return;
     QString qss = QString::fromUtf8(file.readAll());
+    // 风格：圆角统一换掉，再叠上这个风格自己的样式表(后写的同名规则盖住前面的)
+    const StyleInfo &style = currentStyle();
+    if (style.radius >= 0) {
+        // 不用 replace 的 \1：后面紧跟数字会被当成 \10 这种第十组
+        static const QRegularExpression radius(QStringLiteral("(border(?:-[a-z]+)*-radius:\\s*)[0-9.]+px"));
+        QString replaced;
+        qsizetype from = 0;
+        for (const QRegularExpressionMatch &match : radius.globalMatch(qss)) {
+            replaced += QStringView(qss).mid(from, match.capturedStart() - from);
+            replaced += match.captured(1) + QString::number(style.radius) + QStringLiteral("px");
+            from = match.capturedEnd();
+        }
+        replaced += QStringView(qss).mid(from);
+        qss = replaced;
+    }
+    if (!style.qss.isEmpty()) {
+        QFile extra(style.qss);
+        if (extra.open(QIODevice::ReadOnly))
+            qss += QLatin1Char('\n') + QString::fromUtf8(extra.readAll());
+    }
     // 正则表达式：@ 后面跟一串字母数字，比如 @accentHover。整串一起换，不会把 @accentHover 当成 @accent + Hover
     static const QRegularExpression token(QStringLiteral("@([A-Za-z0-9]+)"));
     QString result;
@@ -268,7 +288,51 @@ const QList<ColorInfo> &colorInfos()
     return infos;
 }
 
-QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark)
+const QList<StyleInfo> &styles()
+{
+    static const QList<StyleInfo> list = [] {
+        QList<StyleInfo> result;
+        QFile file(QStringLiteral(":/style/styles.json"));
+        if (file.open(QIODevice::ReadOnly)) {
+            for (const QJsonValue &value : QJsonDocument::fromJson(file.readAll()).object().value("styles").toArray()) {
+                const QJsonObject entry = value.toObject();
+                StyleInfo info;
+                info.key = entry.value("key").toString();
+                info.label = entry.value("label").toString();
+                info.description = entry.value("description").toString();
+                info.qss = entry.value("qss").toString();
+                info.radius = entry.value("radius").toInt(-1);
+                info.cornerMarks = entry.value("cornerMarks").toBool();
+                info.backdrop = entry.value("backdrop").toBool();
+                info.dark = colorsFromJson(entry.value("dark").toObject());
+                info.light = colorsFromJson(entry.value("light").toObject());
+                if (!info.key.isEmpty())
+                    result.append(info);
+            }
+        }
+        // 文件读不到(单独跑的测试没带资源)也至少有个默认风格
+        if (result.isEmpty() || result.first().key != QLatin1String("default"))
+            result.prepend(StyleInfo{QStringLiteral("default"), QStringLiteral("默认"), {}, {}, -1, false, false, {}, {}});
+        return result;
+    }();
+    return list;
+}
+
+const StyleInfo &styleInfo(const QString &key)
+{
+    for (const StyleInfo &info : styles()) {
+        if (info.key == key)
+            return info;
+    }
+    return styles().first();
+}
+
+const StyleInfo &currentStyle()
+{
+    return styleInfo(g_settings.style);
+}
+
+QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark, const QString &style)
 {
     if (overrides.contains(key))
         return overrides.value(key);
@@ -276,6 +340,10 @@ QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides
     // 继续跟着「面板」，升级后顶部栏不会突然变色
     if (key == QLatin1String("toolbarBg") && overrides.contains(QStringLiteral("surfaceBg")))
         return overrides.value(QStringLiteral("surfaceBg"));
+    const StyleInfo &info = styleInfo(style);
+    const QHash<QString, QColor> &styleDefaults = dark ? info.dark : info.light;
+    if (styleDefaults.contains(key))
+        return styleDefaults.value(key);
     for (const ColorInfo &info : colorInfos()) {
         if (info.key == key)
             return dark ? info.dark : info.light;
@@ -292,9 +360,23 @@ OpacityGroup opacityGroup(const QString &key)
     return OpacityGroup::None;
 }
 
+void Settings::setStyle(const QString &key)
+{
+    const QString target = styleInfo(key).key;
+    if (target == style)
+        return;
+    otherStyles.insert(style, QJsonObject{{"dark", colorsToJson(dark)}, {"light", colorsToJson(light)}});
+    const QJsonObject saved = otherStyles.take(target).toObject();
+    dark = colorsFromJson(saved.value("dark").toObject());
+    light = colorsFromJson(saved.value("light").toObject());
+    style = target;
+}
+
 QJsonObject Settings::toJson() const
 {
     return {{"mode", modeName(mode)},
+            {"style", style},
+            {"otherStyles", otherStyles},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"glass", systemGlass},
@@ -317,6 +399,9 @@ Settings Settings::fromJson(const QJsonObject &json)
         settings.mode = Mode::Light;
     else if (mode == QLatin1String("system"))
         settings.mode = Mode::System;
+    // 没有这一项(加风格之前的设置)：默认风格。不认识的风格(别的版本导出的)也当默认风格
+    settings.style = styleInfo(json.value("style").toString(settings.style)).key;
+    settings.otherStyles = json.value("otherStyles").toObject();
     settings.dark = colorsFromJson(json.value("dark").toObject());
     settings.light = colorsFromJson(json.value("light").toObject());
     settings.systemGlass = json.value("glass").toBool(settings.systemGlass);

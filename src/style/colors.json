@@ -113,6 +113,13 @@
                 { "key": "haloDim", "label": "刻度、面板边框", "dark": "#4b505b", "light": "#a4aab5" },
                 { "key": "haloGlow", "label": "矢量、余辉、光晕", "dark": "#b9a8ff", "light": "#6a52d6" }
             ]
+        },
+        {
+            "name": "装饰(科幻 HUD 风格用)",
+            "colors": [
+                { "key": "hudCorner", "label": "控件四角的折角", "dark": "#c9ccd6", "light": "#2a2e36" },
+                { "key": "hudGrid", "label": "工作台背景的扫描线、十字网格", "dark": "#12ffffff", "light": "#10000000" }
+            ]
         }
     ]
 }

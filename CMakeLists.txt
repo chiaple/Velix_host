@@ -414,6 +414,8 @@ qt_add_resources(appVelixHost "theme"
     FILES
         src/style/theme.qss
         src/style/colors.json
+        src/style/styles.json
+        src/style/hud.qss
         src/style/chevron-down.svg
         src/style/chevron-up.svg
         src/style/chevrons-right.svg
@@ -698,6 +700,20 @@ qt_add_executable(tst_joystick tests/tst_joystick.cpp
 )
 target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
+qt_add_executable(tst_theme tests/tst_theme.cpp
+    src/ui/theme.cpp src/ui/theme.h
+)
+qt_add_resources(tst_theme "tst_theme_style"
+    PREFIX "/"
+    BASE src
+    FILES
+        src/style/theme.qss
+        src/style/colors.json
+        src/style/styles.json
+        src/style/hud.qss
+)
+target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_theme COMMAND tst_theme)
 qt_add_executable(tst_templates tests/tst_templates.cpp)
 target_link_libraries(tst_templates PRIVATE Qt6::Core Qt6::Test)
 target_compile_definitions(tst_templates PRIVATE VELIX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -785,5 +801,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)

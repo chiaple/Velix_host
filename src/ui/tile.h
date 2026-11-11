@@ -111,6 +111,10 @@ public:
     static int afterInsertion(int channel, int at) { return channel >= at ? channel + 1 : channel; }
 
 protected:
+    // 科幻 HUD 这类风格：样式表画完底色和边框，再在四角画折角(见 Theme::StyleInfo::cornerMarks)
+    void paintEvent(QPaintEvent *event) override;
+
+protected:
 
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
     virtual void fillContextMenu(QMenu *) {}

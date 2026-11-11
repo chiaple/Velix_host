@@ -8,6 +8,7 @@
 #include <QUndoCommand>
 #include <functional>
 
+#include <algorithm>
 #include <cmath>
 
 #include "ui/theme.h"
@@ -242,6 +243,23 @@ void TileCanvas::resizeEvent(QResizeEvent *event)
 void TileCanvas::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
+    // 科幻 HUD 这类风格：控件后面一层很淡的扫描线和十字网格(见 Theme::StyleInfo::backdrop)
+    if (Theme::currentStyle().backdrop) {
+        const QColor grid = Theme::color(QStringLiteral("hudGrid"));
+        for (int y = 1; y < height(); y += 3)
+            painter.fillRect(QRect(0, y, width(), 1), grid);
+        // 每 48 像素一个小十字，十字的颜色比扫描线深一倍
+        QColor cross = grid;
+        cross.setAlphaF(std::min(1.0f, grid.alphaF() * 3.0f));
+        painter.setPen(QPen(cross, 1.0));
+        constexpr int kStep = 48;
+        for (int x = kStep / 2; x < width(); x += kStep) {
+            for (int y = kStep / 2; y < height(); y += kStep) {
+                painter.drawLine(x - 3, y, x + 3, y);
+                painter.drawLine(x, y - 3, x, y + 3);
+            }
+        }
+    }
     painter.setRenderHint(QPainter::Antialiasing);
 
     if (m_tiles.isEmpty()) {

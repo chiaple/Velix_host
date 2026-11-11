@@ -101,6 +101,26 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     }
     modeRow->addStretch();
 
+    // ---- 风格：默认 / 科幻 HUD……(登记在 style/styles.json)。颜色每个风格各记各的 ----
+    auto *styleRow = new QHBoxLayout;
+    styleRow->addWidget(new QLabel(tr("风格"), this));
+    auto *styleGroup = new QButtonGroup(this);
+    const QList<Theme::StyleInfo> &styles = Theme::styles();
+    for (int i = 0; i < styles.size(); ++i) {
+        auto *button = new QPushButton(styles[i].label, this);
+        button->setCheckable(true);
+        button->setChecked(Theme::styleInfo(m_edited.style).key == styles[i].key);
+        button->setToolTip(styles[i].description);
+        styleGroup->addButton(button, i);
+        styleRow->addWidget(button);
+    }
+    styleRow->addStretch();
+    connect(styleGroup, &QButtonGroup::idClicked, this, [this](int id) {
+        m_edited.setStyle(Theme::styles().at(id).key);
+        refreshRows();
+        preview();
+    });
+
     // 控件、面板的不透明度：背景图和毛玻璃共用，越小越透出底下的图 / 毛玻璃。分开调：可以控件不透明、侧边栏透明
     m_tileOpacity->setRange(0, 100);  // 0：完全透明，只剩文字和边框
     m_tileOpacity->setValue(m_edited.tileOpacity);
@@ -262,6 +282,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         bottom->addWidget(buttons);
 
     auto *layout = new QVBoxLayout(this);
+    layout->addLayout(styleRow);
     layout->addLayout(modeRow);
     layout->addLayout(windowGrid);
     layout->addSpacing(8);
@@ -397,7 +418,7 @@ QHash<QString, QColor> &AppearanceDialog::editedColors()
 
 QColor AppearanceDialog::effectiveColor(const QString &key) const
 {
-    return Theme::resolvedColor(key, editingDark() ? m_edited.dark : m_edited.light, editingDark());
+    return Theme::resolvedColor(key, editingDark() ? m_edited.dark : m_edited.light, editingDark(), m_edited.style);
 }
 
 void AppearanceDialog::pickColor(const QString &key)

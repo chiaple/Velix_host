@@ -36,9 +36,29 @@ struct ColorInfo
 // 登记过的所有颜色，按 colors.json 里的顺序
 const QList<ColorInfo> &colorInfos();
 
-// 一套颜色(夜间或白天)里，key 这个颜色实际用哪个：用户改过就用改过的，没改过用默认值。
+// 界面风格(「外观」→「风格」)，登记在 style/styles.json：默认风格什么都不改，
+// 别的风格可以换掉圆角、叠一层样式表、开几样代码画的装饰，再给一套颜色的默认值
+struct StyleInfo
+{
+    QString key;          // default、hud……
+    QString label;        // 中文名，「外观」里显示
+    QString description;
+    QString qss;          // 叠在 theme.qss 后面的样式表(资源路径)，空 = 没有
+    int radius = -1;      // 样式表里的圆角都换成这个(像素)，-1 = 不换
+    bool cornerMarks = false;  // 工作台控件四角画 HUD 折角(颜色 hudCorner)
+    bool backdrop = false;     // 工作台背景画扫描线和十字网格(颜色 hudGrid)
+    QHash<QString, QColor> dark;   // 这个风格下颜色的默认值，盖住 colors.json 的
+    QHash<QString, QColor> light;
+};
+const QList<StyleInfo> &styles();
+const StyleInfo &styleInfo(const QString &key);  // 不认识的名字当默认风格
+const StyleInfo &currentStyle();
+
+// 一套颜色(夜间或白天)里，key 这个颜色实际用哪个：用户改过就用改过的，
+// 没改过用风格的默认值，风格也没写用 colors.json 的默认值。
 // 有的颜色没改过时跟着另一个颜色走(顶部工具栏跟着「面板」)，也在这里处理
-QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark);
+QColor resolvedColor(const QString &key, const QHash<QString, QColor> &overrides, bool dark,
+                     const QString &style = QStringLiteral("default"));
 
 // 有背景图或毛玻璃时，哪些颜色还要乘上「不透明度」滑条的值
 enum class OpacityGroup {
@@ -52,8 +72,14 @@ OpacityGroup opacityGroup(const QString &key);
 struct Settings
 {
     Mode mode = Mode::Dark;
-    QHash<QString, QColor> dark;   // 夜间改过的颜色(没改的不在里面，用默认值)
+    QString style = QStringLiteral("default");  // 界面风格，见 StyleInfo
+    QHash<QString, QColor> dark;   // 现在这个风格下夜间改过的颜色(没改的不在里面，用默认值)
     QHash<QString, QColor> light;  // 白天改过的颜色
+    // 别的风格下改过的颜色：{"default": {"dark": {...}, "light": {...}}}。每个风格各记各的，
+    // 换到科幻风格再换回来，原来调好的颜色还在
+    QJsonObject otherStyles;
+    // 换风格：把现在的 dark / light 收进 otherStyles，再取出新风格的
+    void setStyle(const QString &key);
 
     // 背景图(夜间、白天共用)。路径是复制到程序数据目录里的那一份，原图删了也不影响
     QString backgroundImage;  // 空 = 不用背景图

@@ -1,0 +1,83 @@
+/*
+ * 「科幻 HUD」风格：叠在 theme.qss 后面，只写跟默认风格不一样的地方。
+ * 圆角不用在这里写：styles.json 里 radius 是 0，Theme 套样式表时把 theme.qss 里的圆角都换成直角了。
+ * 颜色照样写 @名字，值在 styles.json 的 hud 那一项里(没写的用 colors.json 的默认值)。
+ * 控件四角的折角、工作台的扫描线背景是代码画的(Tile、TileCanvas)，颜色是 @hudCorner、@hudGrid
+ */
+
+/* 等宽字体：数字、标签都对得齐，像终端 / 控制台。没有这些字体的系统往后找，中文自动用系统中文字体 */
+QWidget {
+    font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
+}
+
+/* 左上角 VELIX：字间距再拉开一点 */
+QToolButton#brand {
+    letter-spacing: 5px;
+}
+
+/* 控件名字：没有底色的小标签，像面板的编号 */
+QLabel[role="tileTitle"] {
+    background: @overlayBg;
+    border: none;
+    border-left: 2px solid @accent;
+    letter-spacing: 1px;
+    padding: 1px 6px;
+}
+
+/* 主按钮、连接按钮：不填满，强调色细框 + 强调色字，悬停时透一点底色 */
+QPushButton[role="primary"], QPushButton#popoverConnect[state="idle"] {
+    background: @accentSoft;
+    border: 1px solid @accent;
+    color: @accent;
+    letter-spacing: 1px;
+}
+QPushButton[role="primary"]:hover, QPushButton#popoverConnect[state="idle"]:hover {
+    background: @accentSoftHover;
+    border-color: @accentHover;
+    color: @accentHover;
+}
+
+/* 按钮：细框，字距略开 */
+QPushButton {
+    letter-spacing: 1px;
+}
+QPushButton:checked {
+    background: @accentSoft;
+    border-color: @accent;
+    color: @accent;
+}
+
+/* 分组卡片的标题：小一点、字距开，像 HUD 面板的抬头 */
+QGroupBox::title {
+    letter-spacing: 2px;
+    color: @mutedText;
+}
+
+/* 标签页：选中的下面一道强调色细线，字距开 */
+QTabBar::tab {
+    letter-spacing: 1px;
+}
+QTabBar::tab:selected {
+    color: @accent;
+    border-bottom: 2px solid @accent;
+}
+
+QLabel[role="sectionTitle"] {
+    letter-spacing: 2px;
+}
+
+/* 菜单：直角、细框，选中项左边一道强调色(平时是透明的同宽边，选中时字不会动) */
+QMenu {
+    border: 1px solid @cardBorder;
+}
+QMenu::item {
+    border-left: 2px solid transparent;
+}
+QMenu::item:selected {
+    border-left: 2px solid @accent;
+}
+
+/* 大数字：字距略开 */
+QLabel[role="bigValue"] {
+    letter-spacing: 1px;
+}

@@ -2,6 +2,8 @@
 
 #include <QStyle>
 
+#include <algorithm>
+
 #include <QAbstractButton>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -89,6 +91,24 @@ Tile::Tile(const QString &title, QWidget *parent)
 QString Tile::title() const
 {
     return m_name;
+}
+
+void Tile::paintEvent(QPaintEvent *event)
+{
+    QFrame::paintEvent(event);
+    if (!Theme::currentStyle().cornerMarks)
+        return;
+    // 四个角各一个 L 形，压在 1 像素的边框上，像 HUD 面板的取景框
+    QPainter painter(this);
+    painter.setPen(QPen(Theme::color(QStringLiteral("hudCorner")), 2.0, Qt::SolidLine, Qt::SquareCap));
+    const double length = std::clamp(std::min(width(), height()) / 8.0, 6.0, 14.0);
+    const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+    const QPointF corners[4] = {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft()};
+    const QPointF directions[4][2] = {{{1, 0}, {0, 1}}, {{-1, 0}, {0, 1}}, {{-1, 0}, {0, -1}}, {{1, 0}, {0, -1}}};
+    for (int i = 0; i < 4; ++i) {
+        painter.drawLine(corners[i], corners[i] + directions[i][0] * length);
+        painter.drawLine(corners[i], corners[i] + directions[i][1] * length);
+    }
 }
 
 void Tile::setTitle(const QString &title)
