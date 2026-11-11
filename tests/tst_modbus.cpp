@@ -61,6 +61,8 @@ public:
         } else {
             if (function == 6)
                 holding[address] = quint16(count);
+            if (function == 5)
+                coils[address] = count == 0xFF00;
             pdu = frame.mid(1, 5);  // 写：回显
         }
         const QByteArray reply = rtuFrame(slave, pdu);
@@ -289,6 +291,16 @@ void TestModbus::sourceWritesAndReportsErrors()
     source.write("W 转速 1200\n");
     QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(0) == 1200, 2000);
     QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("已写入 转速 = 1200")), 2000);
+    // 不在读取列表里的地址：Modscan 写法 40101 = 第 100 号保持寄存器，00005 = 第 4 号线圈；只写编号是从 0 数的
+    source.write("W 40101 7\n");
+    QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(100) == 7, 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("40101")), 2000);
+    source.write("W 00005 1\n");
+    QTRY_VERIFY_WITH_TIMEOUT(device.coils.value(4), 2000);
+    source.write("W 99 3\n");
+    QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(99) == 3, 2000);
+    source.write("W 40101 1.5\n");  // 按地址写不了小数
+    QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("整数")));
     // 看不懂的、只读的
     source.write("hello");
     QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("看不懂")));

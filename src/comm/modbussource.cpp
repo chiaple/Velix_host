@@ -362,19 +362,36 @@ bool ModbusSource::queueWrite(const QString &line, QString *error)
         m_writes.append(request);
         return true;
     }
+    // 不是哪个点的名字：按地址写一个(不用先加进读取列表)。地址两种写法：
+    //   Modscan 写法：5 ~ 6 位数字，4 开头是保持寄存器(40001 = 第 0 号)，0 开头是线圈(00001 = 第 0 号)
+    //   直接写编号：从 0 开始的保持寄存器编号(以前就是这样，W 99 5 写第 99 号)
     bool addressOk = false;
-    const int address = target.toInt(&addressOk);
+    int address = target.toInt(&addressOk);
+    bool coil = false;
+    if (addressOk && (target.size() == 5 || target.size() == 6)
+        && (target.startsWith(QLatin1Char('4')) || target.startsWith(QLatin1Char('0')))) {
+        coil = target.startsWith(QLatin1Char('0'));
+        address = target.mid(1).toInt() - 1;
+    }
     if (!addressOk || address < 0 || address > 65535) {
-        *error = tr("Modbus：没有叫「%1」的点").arg(target);
+        *error = tr("Modbus：没有叫「%1」的点，也不是地址(保持寄存器写 40001 这种，线圈写 00001 这种)").arg(target);
         return false;
     }
+    if (coil) {
+        request.pdu = Modbus::writeSingleCoil(address, value != 0);
+        request.function = 5;
+        request.what = tr("线圈 %1 = %2").arg(target, value != 0 ? QStringLiteral("1") : QStringLiteral("0"));
+        m_writes.append(request);
+        return true;
+    }
     if (value < -32768 || value > 65535 || value != std::floor(value)) {
-        *error = tr("Modbus：按地址写一个寄存器，值要是 -32768~65535 的整数");
+        *error = tr("Modbus：按地址写一个寄存器，值要是 -32768~65535 的整数(小数、32 位的值先在「寄存器…」里加个点再按名字写)");
         return false;
     }
     request.pdu = Modbus::writeSingleRegister(address, quint16(qint32(value) & 0xFFFF));
     request.function = 6;
-    request.what = tr("保持寄存器 %1 = %2").arg(address).arg(match.captured(2));
+    request.what = tr("保持寄存器 %1 = %2").arg(Modbus::modscanName(Modbus::Function::HoldingRegisters, address))
+                       .arg(match.captured(2));
     m_writes.append(request);
     return true;
 }
