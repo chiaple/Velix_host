@@ -40,5 +40,8 @@ Result analyze(const std::vector<float> &a, const std::vector<float> &b, const s
 // 50 Hz 的矢量画面上看不清怎么转，按一个慢慢转的 target 去挑点，看到的就是同样形状、放慢了的旋转。
 // 角度一样近时取新的；轨迹是空的返回 -1
 int closestAngle(const std::vector<Vector> &trail, double target, size_t lookback);
+// 同上，但在相邻两个点之间插值：一圈只有十几二十个采样点时，矢量也能连续地转，不是一格一格跳。
+// 最近 lookback 个点里没有跨过 target 的一段(比如矢量没在转)就用 closestAngle 的点；轨迹空返回零矢量
+Vector atAngle(const std::vector<Vector> &trail, double target, size_t lookback);
 
 } // namespace ThreePhase

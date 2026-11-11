@@ -39,6 +39,26 @@ int closestAngle(const std::vector<Vector> &trail, double target, size_t lookbac
     return best;
 }
 
+Vector atAngle(const std::vector<Vector> &trail, double target, size_t lookback)
+{
+    if (trail.empty())
+        return {};
+    const size_t first = trail.size() > lookback ? trail.size() - lookback : 0;
+    for (size_t i = trail.size() - 1; i > first; --i) {
+        const Vector &from = trail[i - 1];
+        const Vector &to = trail[i];
+        const double start = std::atan2(from.beta, from.alpha);
+        const double step = std::remainder(std::atan2(to.beta, to.alpha) - start, 2.0 * kPi);
+        const double offset = std::remainder(target - start, 2.0 * kPi);
+        if (std::abs(step) < 1e-12)
+            continue;
+        const double t = offset / step;
+        if (t >= 0.0 && t <= 1.0)
+            return {from.alpha + (to.alpha - from.alpha) * t, from.beta + (to.beta - from.beta) * t};
+    }
+    return trail[size_t(closestAngle(trail, target, lookback))];
+}
+
 Result analyze(const std::vector<float> &a, const std::vector<float> &b, const std::vector<float> &c,
                double sampleRate)
 {

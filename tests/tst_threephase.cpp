@@ -121,6 +121,16 @@ void TestThreePhase::inverseAndStrobe()
     QVERIFY(std::abs(std::atan2(picked.beta, picked.alpha) - kPi / 2.0) < 2.0 * kPi / 20.0);
     QVERIFY(std::abs(ThreePhase::inverseClarke(picked)[0]) < 3.2);  // 10·sin(18°)
     QCOMPARE(ThreePhase::closestAngle({}, 0.0, 20), -1);
+
+    // 插值：任意角度都对得上(不是一格 18° 地跳)，长度还是峰值
+    for (double degrees : {5.0, 47.0, 133.0, -101.0}) {
+        const double target = degrees * kPi / 180.0;
+        const ThreePhase::Vector at = ThreePhase::atAngle(r.trail, target, 20);
+        QVERIFY(std::abs(std::remainder(std::atan2(at.beta, at.alpha) - target, 2.0 * kPi)) < 0.01);
+        QVERIFY(std::abs(std::hypot(at.alpha, at.beta) - 10.0) < 0.6);  // 弦比弧短一点
+    }
+    const ThreePhase::Vector none = ThreePhase::atAngle({}, 0.0, 20);
+    QCOMPARE(none.alpha, 0.0);
 }
 
 QTEST_GUILESS_MAIN(TestThreePhase)
