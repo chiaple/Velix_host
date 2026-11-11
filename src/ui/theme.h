@@ -47,6 +47,7 @@ struct StyleInfo
     int radius = -1;      // 样式表里的圆角都换成这个(像素)，-1 = 不换
     bool cornerMarks = false;  // 工作台控件四角画 HUD 折角(颜色 hudCorner)
     bool backdrop = false;     // 工作台背景画扫描线和十字网格(颜色 hudGrid)
+    bool opaque = false;       // 这个风格下不用毛玻璃和背景图：底色本身就是风格的一部分(HUD 的近黑底一透就成了灰)
     QHash<QString, QColor> dark;   // 这个风格下颜色的默认值，盖住 colors.json 的
     QHash<QString, QColor> light;
 };
@@ -112,12 +113,12 @@ bool isDark();  // 现在用的是不是夜间配色(跟随系统时看系统)
 // 窗口毛玻璃。窗口得在创建前就设成「可以透明」，所以分三层：
 //   glassSupported：这个系统能不能做(macOS；Windows 11 22H2 以上)
 //   glassReady：这次启动时开关是开着的，主窗口已经按可以透明的方式建好了(主窗口启动时调 setGlassReady)
-//   glassActive：现在真的在显示毛玻璃 = 准备好了 + 开关开着 + 没用背景图(背景图会把毛玻璃整个盖住)
+//   glassActive：现在真的在显示毛玻璃 = 准备好了 + 开关开着 + 没用背景图(背景图会把毛玻璃整个盖住) + 风格不是 opaque
 bool glassSupported();
 void setGlassReady(bool ready);
 bool glassReady();
 bool glassActive();
-// 现在用的背景图(没设或者读不出来是空的)。主窗口自己把它画在最底下
+// 现在用的背景图(没设、读不出来、或者风格是 opaque 时是空的)。主窗口自己把它画在最底下
 const QPixmap &backgroundImage();
 // 读一张图片并转好：先按照片里记录的拍摄方向摆正(手机竖着拍的照片)，再顺时针转 rotation 度
 QPixmap loadImage(const QString &path, int rotation = 0);

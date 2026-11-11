@@ -1,5 +1,5 @@
 {
-    "_说明": "界面风格(「外观」→「风格」)。default 是原来的样子，什么都不改。别的风格在它上面改：radius 把样式表里所有圆角换成这个值(像素，不写 = 不换)；qss 是再叠一层的样式表(写法跟 theme.qss 一样，颜色写 @名字)；cornerMarks 控件四角画 HUD 折角；backdrop 工作台背景画扫描线和十字网格；dark / light 是这个风格下颜色的默认值(没写的用 colors.json 里的)。用户在「外观」里改的颜色每个风格各记各的",
+    "_说明": "界面风格(「外观」→「风格」)。default 是原来的样子，什么都不改。别的风格在它上面改：radius 把样式表里所有圆角换成这个值(像素，不写 = 不换)；qss 是再叠一层的样式表(写法跟 theme.qss 一样，颜色写 @名字)；cornerMarks 控件四角画 HUD 折角；backdrop 工作台背景画扫描线和十字网格；opaque 这个风格下不用毛玻璃和背景图(设置保留，换回别的风格照常)；dark / light 是这个风格下颜色的默认值(没写的用 colors.json 里的)。用户在「外观」里改的颜色每个风格各记各的",
     "styles": [
         {
             "key": "default",
@@ -14,6 +14,7 @@
             "qss": ":/style/hud.qss",
             "cornerMarks": true,
             "backdrop": true,
+            "opaque": true,
             "dark": {
                 "windowBg": "#07080a",
                 "toolbarBg": "#0a0b0e",

@@ -180,7 +180,7 @@ void rebuild()
     QColor inputSolid = g_current.value(QStringLiteral("inputBg"));
     inputSolid.setAlpha(255);
     g_current.insert(QStringLiteral("inputSolidBg"), inputSolid);
-    const bool seeThrough = !background().isNull() || glassActive();
+    const bool seeThrough = !backgroundImage().isNull() || glassActive();
     g_current.insert(QStringLiteral("mainWindowBg"),
                      seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
 
@@ -304,6 +304,7 @@ const QList<StyleInfo> &styles()
                 info.radius = entry.value("radius").toInt(-1);
                 info.cornerMarks = entry.value("cornerMarks").toBool();
                 info.backdrop = entry.value("backdrop").toBool();
+                info.opaque = entry.value("opaque").toBool();
                 info.dark = colorsFromJson(entry.value("dark").toObject());
                 info.light = colorsFromJson(entry.value("light").toObject());
                 if (!info.key.isEmpty())
@@ -312,7 +313,7 @@ const QList<StyleInfo> &styles()
         }
         // 文件读不到(单独跑的测试没带资源)也至少有个默认风格
         if (result.isEmpty() || result.first().key != QLatin1String("default"))
-            result.prepend(StyleInfo{QStringLiteral("default"), QStringLiteral("默认"), {}, {}, -1, false, false, {}, {}});
+            result.prepend(StyleInfo{QStringLiteral("default"), QStringLiteral("默认"), {}, {}, -1, false, false, false, {}, {}});
         return result;
     }();
     return list;
@@ -495,7 +496,7 @@ bool glassReady()
 
 bool glassActive()
 {
-    return g_glassReady && g_settings.systemGlass && background().isNull();
+    return g_glassReady && g_settings.systemGlass && background().isNull() && !currentStyle().opaque;
 }
 
 bool isDark()
@@ -525,6 +526,9 @@ QPixmap loadImage(const QString &path, int rotation)
 
 const QPixmap &backgroundImage()
 {
+    static const QPixmap none;
+    if (currentStyle().opaque)
+        return none;
     return background();
 }
 

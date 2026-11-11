@@ -1,10 +1,12 @@
 // 界面风格：styles.json 读得出来、颜色的优先级(用户改的 → 风格的 → colors.json)、
 // 换风格时用户改的颜色各记各的、旧设置读进来是默认风格、样式表的圆角换掉并叠上风格自己的样式表
 #include <QApplication>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "ui/theme.h"
@@ -19,6 +21,7 @@ private slots:
     void switchKeepsColors();
     void oldSettings();
     void styleSheet();
+    void opaqueStyle();
 };
 
 void TestTheme::initTestCase()
@@ -33,10 +36,11 @@ void TestTheme::registry()
     const QList<Theme::StyleInfo> &styles = Theme::styles();
     QVERIFY(styles.size() >= 2);
     QCOMPARE(styles.first().key, QStringLiteral("default"));
-    const Theme::StyleInfo &hud = Theme::styleInfo(QStringLiteral("hud"));
+    const Theme::StyleInfo hud = Theme::styleInfo(QStringLiteral("hud"));
     QCOMPARE(hud.key, QStringLiteral("hud"));
     QCOMPARE(hud.radius, 0);
-    QVERIFY(hud.cornerMarks && hud.backdrop);
+    QVERIFY(hud.cornerMarks && hud.backdrop && hud.opaque);
+    QVERIFY(!styles.first().opaque);
     QCOMPARE(Theme::styleInfo(QStringLiteral("nope")).key, QStringLiteral("default"));
 
     // 风格里写的颜色名字都要在 colors.json 里登记过(写错了就永远用不上)
@@ -117,6 +121,40 @@ void TestTheme::styleSheet()
     QVERIFY(!sheet.contains(QRegularExpression(QStringLiteral("@[A-Za-z]"))));
     QVERIFY(Theme::currentStyle().cornerMarks);
     QCOMPARE(Theme::color(QStringLiteral("accent")), QColor(QStringLiteral("#b9a8ff")));
+}
+
+// 不透明的风格(HUD)：有背景图也不透，控件底色保持风格自己的近黑；换回默认风格照常透
+void TestTheme::opaqueStyle()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("bg.png"));
+    QImage image(8, 8, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    QVERIFY(image.save(path));
+
+    Theme::apply(*qApp);
+    Theme::Settings settings;
+    settings.mode = Theme::Mode::Dark;
+    settings.backgroundImage = path;
+    settings.tileOpacity = 0;
+    settings.panelOpacity = 0;
+    Theme::setSettings(settings, false);
+    QVERIFY(!Theme::backgroundImage().isNull());
+    QCOMPARE(Theme::color(QStringLiteral("tileBg")).alpha(), 0);
+
+    settings.setStyle(QStringLiteral("hud"));
+    Theme::setSettings(settings, false);
+    QVERIFY(Theme::backgroundImage().isNull());
+    QVERIFY(!Theme::glassActive());
+    QCOMPARE(Theme::color(QStringLiteral("tileBg")).alpha(), 255);
+    QCOMPARE(Theme::color(QStringLiteral("surfaceBg")).alpha(), 255);
+    QCOMPARE(settings.backgroundImage, path);  // 设置本身没丢
+
+    settings.setStyle(QStringLiteral("default"));
+    Theme::setSettings(settings, false);
+    QVERIFY(!Theme::backgroundImage().isNull());
+    QCOMPARE(Theme::color(QStringLiteral("tileBg")).alpha(), 0);
 }
 
 QTEST_MAIN(TestTheme)

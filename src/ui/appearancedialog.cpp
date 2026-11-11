@@ -117,7 +117,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     styleRow->addStretch();
     connect(styleGroup, &QButtonGroup::idClicked, this, [this](int id) {
         m_edited.setStyle(Theme::styles().at(id).key);
-        refreshRows();
+        refreshBackground();  // 不透明的风格下毛玻璃、不透明度那几项的提示跟着变(里面也刷新颜色行)
         preview();
     });
 
@@ -366,6 +366,9 @@ void AppearanceDialog::refreshBackground()
     m_glass->setEnabled(Theme::glassSupported());
     if (!Theme::glassSupported())
         m_glassNote->setText(tr("要 macOS 或 Windows 11(22H2 以上)，这台电脑的系统不支持"));
+    else if (Theme::styleInfo(m_edited.style).opaque)
+        m_glassNote->setText(tr("「%1」风格不用毛玻璃和背景图(底色就是这个风格的一部分)，换回别的风格照常")
+                                 .arg(Theme::styleInfo(m_edited.style).label));
     else if (m_edited.systemGlass && hasImage)
         m_glassNote->setText(tr("设了背景图时，图会把毛玻璃整个盖住；想用毛玻璃先点「不用背景图」"));
     else if (m_edited.systemGlass && !Theme::glassReady())
@@ -381,6 +384,8 @@ void AppearanceDialog::refreshBackground()
 
 bool AppearanceDialog::seeThrough() const
 {
+    if (Theme::styleInfo(m_edited.style).opaque)
+        return false;
     return !m_edited.backgroundImage.isEmpty() || (Theme::glassSupported() && m_edited.systemGlass);
 }
 
