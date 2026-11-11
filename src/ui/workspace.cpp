@@ -48,6 +48,7 @@
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
 #include "ui/numbertile.h"
+#include "ui/barstile.h"
 #include "ui/gaugetile.h"
 #include "ui/attitudetile.h"
 #include "ui/xytile.h"
@@ -92,6 +93,7 @@ const TileKind kTileKinds[] = {
     {"indicator", QT_TR_NOOP("状态灯")},
     {"value", QT_TR_NOOP("数值显示")},
     {"gauge", QT_TR_NOOP("仪表")},
+    {"bars", QT_TR_NOOP("柱状图")},
     {"halo", QT_TR_NOOP("光环(三相)")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
     {"xy", QT_TR_NOOP("XY 散点")},
@@ -631,6 +633,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))
         tile = new GaugeTile(tr("仪表 %1").arg(number), m_store);
+    else if (type == QLatin1String("bars"))
+        tile = new BarsTile(tr("柱状图 %1").arg(number), m_store, m_window);
     else if (type == QLatin1String("attitude"))
         tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
     else if (type == QLatin1String("xy"))

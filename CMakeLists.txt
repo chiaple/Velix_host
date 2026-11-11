@@ -184,6 +184,8 @@ qt_add_library(velixcore STATIC
     src/analysis/threephase.cpp
     src/analysis/measure.h
     src/analysis/measure.cpp
+    src/analysis/binning.h
+    src/analysis/binning.cpp
     src/analysis/spectrum.h
     src/analysis/spectrum.cpp
     src/analysis/axissmoother.h
@@ -283,6 +285,10 @@ qt_add_executable(appVelixHost
     src/ui/waveformtile.cpp
     src/ui/buttontile.h
     src/ui/buttontile.cpp
+    src/ui/barstile.h
+    src/ui/barstile.cpp
+    src/ui/channelchecklist.h
+    src/ui/channelchecklist.cpp
     src/ui/halotile.h
     src/ui/screenstyle.h
     src/ui/halotile.cpp
@@ -596,6 +602,9 @@ add_test(NAME tst_terminal COMMAND tst_terminal)
 qt_add_executable(tst_axissmoother tests/tst_axissmoother.cpp)
 target_link_libraries(tst_axissmoother PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_axissmoother COMMAND tst_axissmoother)
+qt_add_executable(tst_binning tests/tst_binning.cpp)
+target_link_libraries(tst_binning PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_binning COMMAND tst_binning)
 
 qt_add_executable(tst_attitude tests/tst_attitude.cpp)
 target_link_libraries(tst_attitude PRIVATE velixcore Qt6::Test)
@@ -791,5 +800,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
