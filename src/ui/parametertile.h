@@ -5,6 +5,7 @@
 #include <QList>
 #include <QStringList>
 
+#include "data/channelstore.h"
 #include "ui/tile.h"
 
 class ChannelStore;
@@ -58,6 +59,7 @@ private:
     void rebuild();               // 通道变了：整张表重新列
     void writeRow(int row);       // 把这一行填的新值发出去
     QString deviceName(int channel) const;
+    QString nameText(const ChannelStore::Channel &channel) const;  // 「参数」那一格：还没起名的写「未命名」
     void exportToFile();
     void writeFromFile();
 

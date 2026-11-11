@@ -33,6 +33,8 @@ public:
         QString unit;        // 显示的单位(用户改过就是改的，没改过就是 deviceUnit)
         QString deviceUnit;  // 设备/协议给的原始单位
         QString address;     // 地址(Modbus 寄存器 45404 这种)，跟名字分开：改名不影响它。没有地址的连接方式是空的
+        // 还没起名：名字就是地址(Modbus 按地址范围添加的点，名字是按地址生成的)。界面上名字那一格显示「未命名」
+        bool unnamed() const { return !address.isEmpty() && name == address; }
         bool virtualChannel = false;  // true：function 的输出通道，不是设备发来的
         QColor color;
         RingBuffer<float> samples;

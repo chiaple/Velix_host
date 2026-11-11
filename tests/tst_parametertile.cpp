@@ -203,6 +203,18 @@ void TestParameterTile::addressColumn()
     QCOMPARE(table->item(0, 0)->text(), QStringLiteral("A相"));
     QCOMPARE(table->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(table->item(1, 1)->text(), QStringLiteral("45405"));
+
+    // 名字就是地址(按地址范围添加的点)：名字那一格不重复写地址
+    std::unique_ptr<ChannelStore> modbus(new ChannelStore(100));
+    modbus->setAddresses({QStringLiteral("45404")});
+    modbus->applyMeta({{QStringLiteral("45404"), QString()}});
+    modbus->appendFrames({{1.0f}});
+    ParameterTile unnamed(QStringLiteral("u"), modbus.get());
+    unnamed.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", ""}}}});
+    auto *unnamedTable = unnamed.findChild<QTableWidget *>();
+    QCOMPARE(unnamedTable->item(0, 0)->text(), QStringLiteral("未命名"));
+    QCOMPARE(unnamedTable->item(0, 1)->text(), QStringLiteral("45404"));
+    QCOMPARE(unnamed.commandFor(QStringLiteral("45404"), QStringLiteral("7")), QStringLiteral("W 45404 7"));
 }
 
 QTEST_MAIN(TestParameterTile)

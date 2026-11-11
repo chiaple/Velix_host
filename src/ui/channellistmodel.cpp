@@ -91,6 +91,17 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     switch (index.column()) {
     case NameColumn:
+        // 名字就是地址(还没起名)：名字那一格不重复写地址，灰色「未命名」，双击起名；编辑框里先空着
+        if (channel.unnamed()) {
+            if (role == Qt::DisplayRole)
+                return tr("未命名");
+            if (role == Qt::EditRole)
+                return QString();
+            if (role == Qt::ForegroundRole)
+                return Theme::color(QStringLiteral("mutedText"));
+            if (role == Qt::ToolTipRole)
+                return tr("还没起名，双击起个名字(地址 %1 不变)").arg(channel.address);
+        }
         if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
         if (role == Qt::DecorationRole)

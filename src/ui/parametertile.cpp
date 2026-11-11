@@ -29,6 +29,7 @@
 #include "data/channelstore.h"
 #include "ui/helptext.h"
 #include "ui/lineending.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -117,6 +118,12 @@ QString ParameterTile::deviceName(int channel) const
     return c.deviceName.isEmpty() ? c.name : c.deviceName;
 }
 
+QString ParameterTile::nameText(const ChannelStore::Channel &channel) const
+{
+    // 名字就是地址(还没起名)：不在两列里重复写地址，跟侧边栏一样写「未命名」
+    return channel.unnamed() ? tr("未命名") : channel.name;
+}
+
 QString ParameterTile::commandFor(const QString &name, const QString &value) const
 {
     QString command = m_template;
@@ -143,8 +150,14 @@ void ParameterTile::refresh()
         const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
             item->setText(text);
-        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != channel.name)
-            name->setText(channel.name);
+        if (QTableWidgetItem *name = m_table->item(row, NameColumn)) {
+            const QString shown = nameText(channel);
+            if (name->text() != shown) {
+                name->setText(shown);
+                name->setForeground(channel.unnamed() ? Theme::color(QStringLiteral("mutedText"))
+                                                      : Theme::color(QStringLiteral("text")));
+            }
+        }
         if (QTableWidgetItem *address = m_table->item(row, AddressColumn); address && address->text() != channel.address)
             address->setText(channel.address);
         if (QTableWidgetItem *unit = m_table->item(row, UnitColumn); unit && unit->text() != channel.unit)
@@ -194,8 +207,12 @@ void ParameterTile::rebuild()
     for (int row = 0; row < m_listed.size(); ++row) {
         const int channel = m_listed.at(row);
         const Qt::ItemFlags readOnly = Qt::ItemIsEnabled;
-        auto *name = new QTableWidgetItem(m_store->channel(channel).name);
-        name->setToolTip(tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
+        auto *name = new QTableWidgetItem(nameText(m_store->channel(channel)));
+        if (m_store->channel(channel).unnamed())
+            name->setForeground(Theme::color(QStringLiteral("mutedText")));
+        name->setToolTip(m_store->channel(channel).unnamed()
+                             ? tr("还没起名：在侧边栏通道列表里双击起名。发送时 ${name} 换成「%1」").arg(deviceName(channel))
+                             : tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
         name->setFlags(readOnly);
         m_table->setItem(row, NameColumn, name);
         auto *address = new QTableWidgetItem(m_store->channel(channel).address);
