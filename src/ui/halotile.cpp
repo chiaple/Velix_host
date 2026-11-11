@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
@@ -67,7 +68,7 @@ private:
 // 忽快忽慢的节拍时钟：总体往前走，有时冲一下、有时几乎停住(导数最小 0.2，不会倒着走)
 double beat(double seconds)
 {
-    return seconds + 0.5 * std::sin(seconds * 1.3) / 1.3 + 0.3 * std::sin(seconds * 3.1 + 1.0) / 3.1;
+    return seconds + 0.35 * std::sin(seconds * 1.3) / 1.3 + 0.15 * std::sin(seconds * 3.1 + 1.0) / 3.1;
 }
 
 // 画面角度(度，数学方向：0° 朝右、逆时针为正)上离圆心 r 的点
@@ -87,6 +88,36 @@ double angleDistance(double a, double b)
 {
     return std::abs(std::remainder(a - b, 360.0));
 }
+
+// 一批线按「颜色、亮度、粗细」分组，同一组一次画完。几百根线每根换一次画笔太慢(全屏一帧几十毫秒)，
+// 亮度分 8 档、粗细分 3 档，看不出差别
+class LineBatch
+{
+public:
+    void add(int color, double alpha, double width, const QLineF &segment)
+    {
+        const int level = std::clamp(int(alpha * 8.0 + 0.5), 0, 8);
+        if (level == 0)
+            return;
+        const int thickness = width < 1.0 ? 0 : width < 1.8 ? 1 : 2;
+        m_lines[(color * 9 + level) * 3 + thickness].append(segment);
+    }
+    void draw(QPainter &painter, const QColor *colors, Qt::PenCapStyle cap = Qt::FlatCap)
+    {
+        static const double widths[] = {0.7, 1.3, 2.2};
+        for (auto it = m_lines.cbegin(); it != m_lines.cend(); ++it) {
+            const int thickness = it->first % 3;
+            const int level = it->first / 3 % 9;
+            const int color = it->first / 27;
+            painter.setPen(QPen(withAlpha(colors[color], level / 8.0), widths[thickness], Qt::SolidLine, cap));
+            painter.drawLines(it->second);
+        }
+        m_lines.clear();
+    }
+
+private:
+    std::map<int, QVector<QLineF>> m_lines;
+};
 
 // 发光的线：先画几道又宽又淡的，最后画一道实的
 void glowLine(QPainter &painter, const QPointF &from, const QPointF &to, const QColor &color, double width,
@@ -251,7 +282,9 @@ HaloView::HaloView(ChannelStore *store, TimeWindow *window, FrameRateMeter *mete
         if (isVisible())
             update();
     });
-    timer->start(33);
+    // 60 次 / 秒：30 次时矢量转动、光丝流动看得出一顿一顿
+    timer->setTimerType(Qt::PreciseTimer);
+    timer->start(16);
 }
 
 void HaloView::copySettings(const HaloView *other)
@@ -378,9 +411,7 @@ void HaloView::paintEvent(QPaintEvent *)
         const double target = (result.frequency > 0 ? 1.0 : -1.0) * seconds * kSlowHz * 2.0 * kPi;
         const double rate = sampleRate();
         const size_t cycle = size_t(std::clamp(rate / std::abs(result.frequency) * 1.2, 4.0, 1e6));
-        const int index = ThreePhase::closestAngle(result.trail, target, cycle);
-        if (index >= 0)
-            shown = result.trail[size_t(index)];
+        shown = ThreePhase::atAngle(result.trail, target, cycle);  // 在采样点之间插值，连续地转
     }
     const std::array<double, 3> instant = ThreePhase::inverseClarke(shown);
     const double shownAngle = screenAngle(shown);
@@ -402,12 +433,14 @@ void HaloView::paintEvent(QPaintEvent *)
     {
         Random random(7);
         painter.setBrush(Qt::NoBrush);
+        LineBatch batch;
+        const QColor colors[] = {line, glow};
         // 弦线：环里随便连的细线，很淡，像背景的纹理
         for (int i = 0; i < 46; ++i) {
             const double a1 = random.next() * 360.0 + tick * 3.0;
             const double a2 = a1 + 60.0 + random.next() * 200.0;
-            painter.setPen(QPen(withAlpha(line, (0.025 + 0.04 * random.next()) * fade), 0.6));
-            painter.drawLine(polar(centre, a1, inner * 0.97), polar(centre, a2, inner * 0.97));
+            batch.add(0, (0.025 + 0.04 * random.next()) * fade, 0.6,
+                      QLineF(polar(centre, a1, inner * 0.97), polar(centre, a2, inner * 0.97)));
         }
         // 粒子：一小段一小段的，跟着矢量的转向漂，矢量越大越亮
         const double direction = result.frequency >= 0 ? 1.0 : -1.0;
@@ -420,11 +453,10 @@ void HaloView::paintEvent(QPaintEvent *)
             const QPointF from = polar(centre, angle, r);
             const QPointF to = polar(centre, angle + direction * length / std::max(r, 1.0) * 180.0 / kPi, r);
             const double near = 1.0 - std::min(1.0, angleDistance(angle, shownAngle) / 90.0);
-            painter.setPen(QPen(withAlpha(near > 0.6 ? glow : line,
-                                          (0.05 + 0.25 * random.next()) * (0.4 + 0.6 * energy) * (0.6 + 0.6 * near) * fade),
-                                0.8));
-            painter.drawLine(from, to);
+            batch.add(near > 0.6 ? 1 : 0, (0.05 + 0.25 * random.next()) * (0.4 + 0.6 * energy) * (0.6 + 0.6 * near) * fade,
+                      0.8, QLineF(from, to));
         }
+        batch.draw(painter, colors);
     }
 
     // ---- 2. 余辉：三相平衡是正圆 ----
@@ -434,18 +466,64 @@ void HaloView::paintEvent(QPaintEvent *)
     };
     if (live && result.trail.size() > 1) {
         // 一圈只有十几二十个点时直接连是多边形：每段从前一段的中点经过这个点弯到下一段的中点，画成平滑的曲线
-        const size_t points = result.trail.size();
+        // 只画最近两圈：周期信号前面几圈跟这两圈叠在一起，形状一样，画了白费时间(全屏时余辉占了一大半时间)。
+        // 分成 12 截，越新越亮越粗，每截一条路径一次画完
+        const double rate = sampleRate();
+        const size_t keep = result.frequency != 0.0 && rate > 0.0
+                                ? size_t(std::clamp(2.0 * rate / std::abs(result.frequency) + 2.0, 8.0, 1e9))
+                                : result.trail.size();
+        const std::vector<ThreePhase::Vector> recent(
+            result.trail.end() - std::ptrdiff_t(std::min(keep, result.trail.size())), result.trail.end());
+        const size_t points = recent.size();
         painter.setBrush(Qt::NoBrush);
-        for (size_t i = 1; i + 1 < points; ++i) {
-            const double age = double(i) / double(points);
-            const QPointF previous = vectorPoint(result.trail[i - 1]);
-            const QPointF here = vectorPoint(result.trail[i]);
-            const QPointF next = vectorPoint(result.trail[i + 1]);
-            QPainterPath segment((previous + here) / 2.0);
-            segment.quadTo(here, (here + next) / 2.0);
+        constexpr int kChunks = 12;
+        for (int chunk = 0; chunk < kChunks; ++chunk) {
+            const size_t from = std::max<size_t>(1, points * size_t(chunk) / kChunks);
+            const size_t to = std::min(points - 1, points * size_t(chunk + 1) / kChunks + 1);
+            if (from >= to)
+                continue;
+            QPainterPath path((vectorPoint(recent[from - 1]) + vectorPoint(recent[from])) / 2.0);
+            for (size_t i = from; i < to; ++i) {
+                const QPointF here = vectorPoint(recent[i]);
+                path.quadTo(here, (here + vectorPoint(recent[i + 1])) / 2.0);
+            }
+            const double age = double(chunk + 1) / kChunks;
             painter.setPen(QPen(withAlpha(glow, fade * (0.04 + 0.55 * age * age)), 1.0 + 1.2 * age, Qt::SolidLine,
                                 Qt::RoundCap));
-            painter.drawPath(segment);
+            painter.drawPath(path);
+        }
+    }
+
+    // 环带小面板画的那一段：像示波器触发一样，从矢量最近一次正着过 0° 的地方开始取两个周期，
+    // 新数据进来时波形不会左右跳(不知道频率时就取最新的一段)
+    std::vector<float> steady[3];
+    if (live) {
+        const size_t n = result.trail.size();
+        const double rate = sampleRate();
+        const size_t span = result.frequency != 0.0 && rate > 0.0
+                                ? std::clamp<size_t>(size_t(2.0 * rate / std::abs(result.frequency)), 8, n)
+                                : n;
+        size_t begin = n - span;
+        const double direction = result.frequency < 0 ? -1.0 : 1.0;
+        for (size_t i = n - span; i >= 1 && span < n; --i) {
+            const double before = direction * std::atan2(result.trail[i - 1].beta, result.trail[i - 1].alpha);
+            const double after = direction * std::atan2(result.trail[i].beta, result.trail[i].alpha);
+            if (before < 0.0 && after >= 0.0 && after - before < kPi) {
+                begin = i;
+                break;
+            }
+        }
+        // trail 只有三相都有数的帧，samples 里还有空值：按同样的规则挑出来，下标就对得上
+        for (int p = 0; p < 3; ++p)
+            steady[p].reserve(span);
+        size_t index = 0;
+        for (size_t i = 0; i < samples[0].size() && index < begin + span; ++i) {
+            if (!std::isfinite(samples[0][i]) || !std::isfinite(samples[1][i]) || !std::isfinite(samples[2][i]))
+                continue;
+            if (index++ >= begin) {
+                for (int p = 0; p < 3; ++p)
+                    steady[p].push_back(samples[p][i]);
+            }
         }
     }
 
@@ -461,7 +539,7 @@ void HaloView::paintEvent(QPaintEvent *)
     const double cellSpan = sectorSpan / cells;
     for (int p = 0; p < 3; ++p) {
         PanelData data;
-        data.samples = live ? &samples[p] : nullptr;
+        data.samples = live ? &steady[p] : nullptr;
         data.rms = result.rms[p];
         data.peak = peaks[p];
         data.scale = scale;
@@ -500,16 +578,21 @@ void HaloView::paintEvent(QPaintEvent *)
     }
 
     // ---- 4. 刻度圈：外圈顺着转、里圈反着转，跟着节拍忽快忽慢 ----
-    for (int i = 0; i < 180; ++i) {
-        const double angle = i * 2.0 + tick * 6.0;
-        const double length = i % 15 == 0 ? 9.0 : i % 5 == 0 ? 5.0 : 2.5;
-        painter.setPen(QPen(withAlpha(i % 15 == 0 ? line : dim, (i % 15 == 0 ? 0.6 : 0.8) * fade), 1.0));
-        painter.drawLine(polar(centre, angle, outer + 4), polar(centre, angle, outer + 4 + length));
-    }
-    for (int i = 0; i < 120; ++i) {
-        const double angle = i * 3.0 - tick * 4.0;
-        painter.setPen(QPen(withAlpha(dim, 0.7 * fade), 1.0));
-        painter.drawLine(polar(centre, angle, inner - 3), polar(centre, angle, inner - (i % 10 == 0 ? 8 : 5)));
+    {
+        LineBatch batch;
+        const QColor colors[] = {line, dim};
+        for (int i = 0; i < 180; ++i) {
+            const double angle = i * 2.0 + tick * 6.0;
+            const double length = i % 15 == 0 ? 9.0 : i % 5 == 0 ? 5.0 : 2.5;
+            batch.add(i % 15 == 0 ? 0 : 1, (i % 15 == 0 ? 0.6 : 0.8) * fade, 1.0,
+                      QLineF(polar(centre, angle, outer + 4), polar(centre, angle, outer + 4 + length)));
+        }
+        for (int i = 0; i < 120; ++i) {
+            const double angle = i * 3.0 - tick * 4.0;
+            batch.add(1, 0.7 * fade, 1.0,
+                      QLineF(polar(centre, angle, inner - 3), polar(centre, angle, inner - (i % 10 == 0 ? 8 : 5))));
+        }
+        batch.draw(painter, colors);
     }
 
     // ---- 5. 光束：每相一束光丝，长短亮暗跟瞬时值 ----
@@ -532,36 +615,42 @@ void HaloView::paintEvent(QPaintEvent *)
         painter.setPen(Qt::NoPen);
         painter.setBrush(halo);
         painter.drawPath(wedge);
-        // 光丝：一半固定(长短跟着节拍抖)，一半每过一拍换一批
-        const int count = int(std::clamp(50 + radius * 0.6, 60.0, 260.0));
-        Random stable(101 + quint32(p) * 31);
-        Random shuffled(quint32(p) * 7919 + quint32(tick * 9.0));
+        // 光丝：每根的方向、粗细、颜色固定，长短和亮暗按各自的快慢连续地起伏；
+        // 三成是虚线，一段段往外流。都跟着连续的时间走，不会一跳一跳
+        const int count = int(std::clamp(50 + radius * 0.45, 60.0, 180.0));
+        Random random(101 + quint32(p) * 31);
+        LineBatch batch;
+        const QColor colors[] = {line, phaseColor[p], glow};
         for (int i = 0; i < count; ++i) {
-            Random &random = i % 2 == 0 ? stable : shuffled;
             const double spread = (random.next() + random.next() + random.next() - 1.5) / 1.5;  // 中间多两边少
             const double angle = axis + spread * 20.0;
             const double falloff = 1.0 - std::abs(spread) * 0.65;
-            const double wobble = i % 2 == 0 ? 0.75 + 0.25 * std::sin(tick * 3.0 + i) : 1.0;
             const double r4 = random.next();
+            const double wobble = 0.65 + 0.35 * std::sin(seconds * (1.2 + 3.0 * random.next()) + 6.28 * random.next());
+            const double flicker = 0.6 + 0.4 * std::sin(seconds * (1.5 + 4.0 * random.next()) + 6.28 * random.next());
             const double length = radius * (0.05 + 1.0 * r4 * r4) * level * falloff * wobble;
             const double start = outer + 14 + random.next() * radius * 0.05;
             const double width = 0.5 + 1.8 * std::pow(random.next(), 3);
             const double pick = random.next();
-            const QColor color = pick < 0.55 ? line : pick < 0.85 ? phaseColor[p] : glow;
-            const double alpha = (0.15 + 0.75 * random.next()) * std::min(1.0, 0.35 + level) * strength;
+            const int color = pick < 0.55 ? 0 : pick < 0.85 ? 1 : 2;
+            const double alpha = (0.15 + 0.75 * random.next()) * flicker * std::min(1.0, 0.35 + level) * strength;
             const bool dashed = random.next() < 0.3;
+            const double flow = seconds * (0.25 + 0.6 * random.next());
             if (length < 1.5)
                 continue;
-            painter.setPen(QPen(withAlpha(color, alpha), width, Qt::SolidLine, Qt::FlatCap));
             if (!dashed) {
-                painter.drawLine(polar(centre, angle, start), polar(centre, angle, start + length));
-            } else {
-                for (int piece = 0; piece < 3; ++piece) {
-                    const double a = start + length * piece / 3.0;
-                    painter.drawLine(polar(centre, angle, a), polar(centre, angle, a + length / 3.0 * 0.6));
-                }
+                batch.add(color, alpha, width, QLineF(polar(centre, angle, start), polar(centre, angle, start + length)));
+                continue;
+            }
+            const double offset = flow - std::floor(flow);  // 0 ~ 1，一直往外走
+            for (int piece = -1; piece < 3; ++piece) {
+                const double a = std::max(0.0, (piece + offset) / 3.0) * length;
+                const double b = std::min(1.0, (piece + offset + 0.55) / 3.0) * length;
+                if (b > a + 0.5)
+                    batch.add(color, alpha, width, QLineF(polar(centre, angle, start + a), polar(centre, angle, start + b)));
             }
         }
+        batch.draw(painter, colors);
         // 正中一道最亮的，和贴在环上的根
         glowLine(painter, polar(centre, axis, outer + 14), polar(centre, axis, outer + 14 + radius * 0.9 * level),
                  mix(line, phaseColor[p], 0.3), 1.5 + 2.0 * level, strength * std::min(1.0, level + 0.2));
