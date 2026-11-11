@@ -6,6 +6,9 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QPushButton>
+#include <QLabel>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QMenu>
 #include <QMouseEvent>
@@ -270,6 +273,30 @@ ArrayTile::ArrayTile(const QString &title, ChannelStore *store, QWidget *parent)
 {
     enableSettings();
     setContent(m_view);
+    // 刚放上来还没设置过：通道出来 / 换了时按名字认一次
+    connect(store, &ChannelStore::channelsChanged, this, [this] {
+        if (m_auto)
+            autoDetect();
+    });
+    autoDetect();
+}
+
+bool ArrayTile::autoDetect()
+{
+    QStringList names;
+    for (int i = 0; i < m_store->count(); ++i)
+        names << m_store->channel(i).name;
+    const ArrayGrid::Detected detected = ArrayGrid::detect(names);
+    if (!detected.found)
+        return false;
+    if (detected.first != m_view->first || detected.rows != m_view->rows || detected.columns != m_view->columns) {
+        m_view->first = detected.first;
+        m_view->rows = detected.rows;
+        m_view->columns = detected.columns;
+        m_view->reference.clear();  // 格子换了，原来的参考对不上
+        m_view->update();
+    }
+    return true;
 }
 
 void ArrayTile::fillContextMenu(QMenu *menu)
@@ -333,10 +360,37 @@ void ArrayTile::openSettings()
     threshold->setValue(m_view->thresholdPercent);
     threshold->setToolTip(tr("跟参考差多少算不一样：量程的百分之几"));
 
+    // 「自动识别」：按通道名认出阵列，填进上面三项
+    auto *detect = new QPushButton(tr("自动识别"), &dialog);
+    detect->setToolTip(tr("按通道名认出阵列：T1-1 … T6-8(行-列)或 Z0 … Z63(编号)这种写法"));
+    auto *detectNote = new QLabel(&dialog);
+    detectNote->setProperty("role", "note");
+    connect(detect, &QPushButton::clicked, &dialog, [=, this] {
+        QStringList names;
+        for (int i = 0; i < m_store->count(); ++i)
+            names << m_store->channel(i).name;
+        const ArrayGrid::Detected detected = ArrayGrid::detect(names);
+        if (!detected.found) {
+            detectNote->setText(tr("没认出阵列：通道名要像 T1-1、T1-2 … 或 Z0、Z1 … 这样连着排"));
+            return;
+        }
+        first->setCurrentIndex(qMax(0, first->findData(detected.first)));
+        rows->setValue(detected.rows);
+        columns->setValue(detected.columns);
+        detectNote->setText(tr("认出 %1 行 × %2 列，从「%3」开始")
+                                .arg(detected.rows)
+                                .arg(detected.columns)
+                                .arg(m_store->channel(detected.first).name));
+    });
+    auto *detectRow = new QHBoxLayout;
+    detectRow->addWidget(detect);
+    detectRow->addWidget(detectNote, 1);
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
+    form->addRow(QString(), detectRow);
     form->addRow(tr("起始通道"), first);
     form->addRow(tr("行数"), rows);
     form->addRow(tr("列数"), columns);
@@ -348,6 +402,7 @@ void ArrayTile::openSettings()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
+    m_auto = false;  // 用户定过了，以后不再自动改
     const bool shapeChanged = rows->value() != m_view->rows || columns->value() != m_view->columns
                               || first->currentData().toInt() != m_view->first;
     m_view->first = first->currentData().toInt();
@@ -363,13 +418,15 @@ void ArrayTile::openSettings()
 }
 
 // 保存：{"first": 0, "rows": 8, "columns": 8, "autoRange": true, "min": 0, "max": 1, "threshold": 10,
-//        "reference": [0.1, null, ...]}(没有参考时不写；空值存成 null)
+//        "reference": [0.1, null, ...](没有参考时不写；空值存成 null), "auto": true(还没手动设置过，自动识别)}
 QJsonObject ArrayTile::saveSettings() const
 {
     QJsonObject settings{{"first", m_view->first},         {"rows", m_view->rows},
                          {"columns", m_view->columns},     {"autoRange", m_view->autoRange},
                          {"min", m_view->minimum},         {"max", m_view->maximum},
                          {"threshold", m_view->thresholdPercent}};
+    if (m_auto)
+        settings.insert("auto", true);  // 还没手动设置过：重启后通道出来时照样自动识别
     if (!m_view->reference.isEmpty()) {
         QJsonArray reference;
         for (double v : m_view->reference)
@@ -381,6 +438,8 @@ QJsonObject ArrayTile::saveSettings() const
 
 void ArrayTile::loadSettings(const QJsonObject &settings)
 {
+    // 模板、布局里写了起始通道就照它的；只有写了 "auto": true(没手动设置过)才继续自动识别
+    m_auto = settings.value("auto").toBool(!settings.contains("first"));
     m_view->first = qMax(0, settings.value("first").toInt(0));
     m_view->rows = qBound(1, settings.value("rows").toInt(8), 64);
     m_view->columns = qBound(1, settings.value("columns").toInt(8), 64);
