@@ -293,6 +293,8 @@ qt_add_executable(appVelixHost
     src/ui/heatmaptile.cpp
     src/ui/feedtile.h
     src/ui/feedtile.cpp
+    src/ui/particletile.h
+    src/ui/particletile.cpp
     src/ui/halotile.h
     src/ui/screenstyle.h
     src/ui/halotile.cpp

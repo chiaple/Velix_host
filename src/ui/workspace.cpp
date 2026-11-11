@@ -52,6 +52,7 @@
 #include "ui/feedtile.h"
 #include "ui/gaugetile.h"
 #include "ui/heatmaptile.h"
+#include "ui/particletile.h"
 #include "ui/attitudetile.h"
 #include "ui/xytile.h"
 #include "ui/trajectorytile.h"
@@ -97,6 +98,7 @@ const TileKind kTileKinds[] = {
     {"gauge", QT_TR_NOOP("仪表")},
     {"bars", QT_TR_NOOP("柱状图")},
     {"heatmap", QT_TR_NOOP("热力图")},
+    {"particles", QT_TR_NOOP("粒子流")},
     {"halo", QT_TR_NOOP("光环(三相)")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
     {"xy", QT_TR_NOOP("XY 散点")},
@@ -673,6 +675,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new BarsTile(tr("柱状图 %1").arg(number), m_store, m_window);
     else if (type == QLatin1String("heatmap"))
         tile = new HeatmapTile(tr("热力图 %1").arg(number), m_store, m_window);
+    else if (type == QLatin1String("particles"))
+        tile = new ParticleTile(tr("粒子流 %1").arg(number), m_store);
     else if (type == QLatin1String("attitude"))
         tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
     else if (type == QLatin1String("xy"))
