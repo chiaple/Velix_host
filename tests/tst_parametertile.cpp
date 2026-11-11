@@ -192,6 +192,11 @@ void TestParameterTile::addressColumn()
     ParameterTile plain(QStringLiteral("p"), store.get());
     plain.loadJson(QJsonObject());
     QVERIFY(plain.findChild<QTableWidget *>()->isColumnHidden(1));
+    // 没有地址的连接方式：「写寄存器」那一行也藏起来
+    for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText().startsWith(QStringLiteral("地址")))
+            QVERIFY(!edit->isVisibleTo(&plain));
+    }
 
     store->setAddresses({QStringLiteral("45404"), QStringLiteral("45405")});
     store->setAlias(0, QStringLiteral("A相"));
@@ -215,6 +220,24 @@ void TestParameterTile::addressColumn()
     QCOMPARE(unnamedTable->item(0, 0)->text(), QStringLiteral("未命名"));
     QCOMPARE(unnamedTable->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(unnamed.commandFor(QStringLiteral("45404"), QStringLiteral("7")), QStringLiteral("W 45404 7"));
+
+    // 写寄存器那一行：有地址时才有，填不在表里的地址也能写
+    QLineEdit *directAddress = nullptr;
+    QLineEdit *directValue = nullptr;
+    for (QLineEdit *edit : unnamed.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText().startsWith(QStringLiteral("地址")))
+            directAddress = edit;
+        else if (edit->placeholderText() == QStringLiteral("值"))
+            directValue = edit;
+    }
+    QVERIFY(directAddress && directValue);
+    QVERIFY(directAddress->isVisibleTo(&unnamed));
+    QSignalSpy sent(&unnamed, &Tile::commandRequested);
+    directAddress->setText(QStringLiteral("40101"));
+    directValue->setText(QStringLiteral("5"));
+    emit directValue->returnPressed();
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("W 40101 5"));
 }
 
 QTEST_MAIN(TestParameterTile)

@@ -10,6 +10,7 @@
 
 class ChannelStore;
 class QLabel;
+class QLineEdit;
 class QTableWidget;
 class QTimer;
 
@@ -66,6 +67,11 @@ private:
     ChannelStore *m_store;
     QTableWidget *m_table;
     QLabel *m_status;
+    // 「写寄存器」那一行：不在表里(没加进读取列表)的地址也能写。有地址的连接方式(Modbus)才显示
+    QWidget *m_direct = nullptr;
+    QLineEdit *m_directAddress = nullptr;
+    QLineEdit *m_directValue = nullptr;
+    void writeDirect();
     QTimer *m_timer;
     QWidget *m_content = nullptr;
 

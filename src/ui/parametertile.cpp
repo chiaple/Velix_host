@@ -8,6 +8,7 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -69,6 +70,28 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
     layout->addWidget(m_table, 1);
+
+    // 写寄存器：要写的寄存器不在读取列表里(只写不读的命令寄存器这种)，填地址直接写
+    m_direct = new QWidget(this);
+    auto *direct = new QHBoxLayout(m_direct);
+    direct->setContentsMargins(0, 0, 0, 0);
+    direct->setSpacing(8);
+    m_directAddress = new QLineEdit(m_direct);
+    m_directAddress->setPlaceholderText(tr("地址，比如 40101"));
+    m_directAddress->setToolTip(tr("保持寄存器写 40001 这种，线圈写 00001 这种(Modscan 的写法)。不用先加进「寄存器…」"));
+    m_directValue = new QLineEdit(m_direct);
+    m_directValue->setPlaceholderText(tr("值"));
+    m_directValue->setToolTip(tr("寄存器是整数(-32768 ~ 65535)，线圈是 0 或 1。小数、32 位的值先在「寄存器…」里加个点再写"));
+    auto *directWrite = new QPushButton(tr("写"), m_direct);
+    directWrite->setProperty("size", "small");
+    connect(directWrite, &QPushButton::clicked, this, &ParameterTile::writeDirect);
+    connect(m_directValue, &QLineEdit::returnPressed, this, &ParameterTile::writeDirect);
+    direct->addWidget(new QLabel(tr("写寄存器"), m_direct));
+    direct->addWidget(m_directAddress, 1);
+    direct->addWidget(m_directValue, 1);
+    direct->addWidget(directWrite);
+    m_direct->hide();
+    layout->addWidget(m_direct);
     layout->addWidget(m_status);
     enableSettings();
     setContent(m_content);
@@ -140,9 +163,11 @@ void ParameterTile::refresh()
         names.append(deviceName(channel));
     if (listed != m_listed || names != m_listedNames)
         rebuild();
-    // 没有地址的连接方式(不是 Modbus)：「地址」那一列藏起来，不占地方
+    // 没有地址的连接方式(不是 Modbus)：「地址」那一列和「写寄存器」那一行藏起来，不占地方
     if (m_table->isColumnHidden(AddressColumn) == m_store->hasAddresses())
         m_table->setColumnHidden(AddressColumn, !m_store->hasAddresses());
+    if (m_direct->isHidden() == m_store->hasAddresses())
+        m_direct->setVisible(m_store->hasAddresses());
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = m_store->latestValue(m_listed.at(row));
@@ -269,6 +294,19 @@ void ParameterTile::writeRow(int row)
     const QString command = commandFor(deviceName(m_listed.at(row)), value);
     emit commandRequested(command.toUtf8() + m_lineEnding);
     m_status->setText(tr("已发送 %1。写没写成看命令行，当前值会跟着变").arg(command));
+}
+
+void ParameterTile::writeDirect()
+{
+    const QString address = m_directAddress->text().trimmed();
+    const QString value = m_directValue->text().trimmed();
+    if (address.isEmpty() || value.isEmpty()) {
+        m_status->setText(tr("写寄存器：地址和值都要填"));
+        return;
+    }
+    const QString command = commandFor(address, value);
+    emit commandRequested(command.toUtf8() + m_lineEnding);
+    m_status->setText(tr("已发送 %1。写没写成看命令行").arg(command));
 }
 
 QJsonObject ParameterTile::exportValues() const
