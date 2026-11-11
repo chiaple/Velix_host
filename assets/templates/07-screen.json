@@ -1,15 +1,17 @@
 {
     "name": "监控大屏",
-    "description": "大屏模式的样板页，配合连接方式「测试数据」：光环看三相、波形、热力图看全部通道、柱状图、事件流。右键空白处可以关掉「大屏模式」",
+    "description": "大屏模式的样板页，配合连接方式「测试数据」：光环看三相、粒子流(横滚 / 俯仰当矢量)、柱状图、波形、热力图看全部通道、事件流。右键空白处「全屏显示这一页」",
     "screen": true,
     "tiles": [
-        {"type": "halo", "title": "三相", "x": 0, "y": 0, "w": 88, "h": 96},
-        {"type": "waveform", "x": 90, "y": 0, "w": 150, "h": 46,
-         "settings": {"showAll": false, "channels": [0, 1, 3], "yAuto": true}},
-        {"type": "heatmap", "title": "全部通道", "x": 90, "y": 48, "w": 150, "h": 48,
-         "settings": {"columns": 64}},
-        {"type": "bars", "title": "各路", "x": 0, "y": 98, "w": 88, "h": 46,
+        {"type": "halo", "title": "三相", "x": 0, "y": 0, "w": 70, "h": 80},
+        {"type": "particles", "title": "姿态流场", "x": 72, "y": 0, "w": 100, "h": 80,
+         "settings": {"x": 7, "y": 8, "count": 2200, "trail": 7, "turbulence": 40}},
+        {"type": "bars", "title": "各路", "x": 174, "y": 0, "w": 66, "h": 80,
          "settings": {"channels": [0, 1, 2, 3, 6], "decimals": 2}},
-        {"type": "feed", "title": "事件", "x": 90, "y": 98, "w": 150, "h": 46}
+        {"type": "waveform", "x": 0, "y": 82, "w": 110, "h": 46,
+         "settings": {"showAll": false, "channels": [0, 1, 3], "yAuto": true}},
+        {"type": "heatmap", "title": "全部通道", "x": 112, "y": 82, "w": 128, "h": 46,
+         "settings": {"columns": 64}},
+        {"type": "feed", "title": "事件", "x": 0, "y": 130, "w": 240, "h": 36}
     ]
 }
