@@ -137,13 +137,8 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::UnitColumn,
                                                     QHeaderView::ResizeToContents);
     table->setColumnWidth(ChannelListModel::ValueColumn, 96);
-    // 地址：只有 Modbus 这种有地址的连接方式才有，别的时候藏起来不占地方
+    // 地址：这一路在设备里的位置(Modbus 40001，别的连接方式 CH0)，一直显示
     table->horizontalHeader()->setSectionResizeMode(ChannelListModel::AddressColumn, QHeaderView::ResizeToContents);
-    auto updateAddressColumn = [table, store] {
-        table->setColumnHidden(ChannelListModel::AddressColumn, !store->hasAddresses());
-    };
-    connect(store, &ChannelStore::channelsChanged, this, updateAddressColumn);
-    updateAddressColumn();
 
     // 分隔行跨所有列显示「function」；模型重置后要重新设
     auto updateSeparatorSpan = [table, model] {

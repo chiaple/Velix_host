@@ -114,7 +114,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         break;
 
     case AddressColumn:
-        // 地址跟名字分开：侧边栏改名不影响它(Modbus 寄存器 45404 这种)
+        // 地址跟名字分开：侧边栏改名不影响它(Modbus 寄存器 40001，别的连接方式 CH0)
         if (role == Qt::DisplayRole)
             return channel.address;
         if (role == Qt::ForegroundRole)
@@ -122,7 +122,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::FontRole)
             return QFontDatabase::systemFont(QFontDatabase::FixedFont);
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
-            return tr("寄存器地址(在连接卡片的「寄存器…」里改)");
+            return tr("这一路在设备里的位置：Modbus 是寄存器地址，别的连接方式是第几路。改名不影响它");
         break;
 
     case ValueColumn:

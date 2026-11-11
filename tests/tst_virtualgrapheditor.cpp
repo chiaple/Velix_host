@@ -133,6 +133,13 @@ void TestVirtualGraphEditor::addressColumnSeparateFromName()
     QVERIFY(store.hasAddresses());
     store.reset();
     QVERIFY(!store.hasAddresses());
+    // 不是 Modbus(没给地址)：地址是第几路，设备没起名的显示「未命名」，用 #CH 起了名的显示名字
+    store.setAlias(0, QString());  // 起的名按编号记，换数据源也留着：先清掉
+    store.applyMeta({{QString(), QString()}, {QStringLiteral("电流"), QString()}});
+    QCOMPARE(model.data(model.index(0, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("CH0"));
+    QCOMPARE(model.data(model.index(0, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("未命名"));
+    QCOMPARE(model.data(model.index(1, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("CH1"));
+    QCOMPARE(model.data(model.index(1, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("电流"));
 }
 
 // function 的 ctx.value()：按地址(Modbus 40001)也能取，侧边栏改了名照样能用

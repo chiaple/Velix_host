@@ -191,11 +191,13 @@ void TestParameterTile::addressColumn()
     std::unique_ptr<ChannelStore> store(makeStore());
     ParameterTile plain(QStringLiteral("p"), store.get());
     plain.loadJson(QJsonObject());
-    QVERIFY(plain.findChild<QTableWidget *>()->isColumnHidden(1));
-    // 没有地址的连接方式：「写其他参数」那一行照样在，填参数名
+    // 不是 Modbus：地址列照样在，是第几路(CH0)
+    QVERIFY(!plain.findChild<QTableWidget *>()->isColumnHidden(1));
+    QCOMPARE(plain.findChild<QTableWidget *>()->item(0, 1)->text(), QStringLiteral("CH0"));
+    // 不是 Modbus：「写其他参数」那一行照样在
     bool otherRow = false;
     for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("参数名")) {
+        if (edit->placeholderText() == QStringLiteral("名字或地址")) {
             otherRow = true;
             QVERIFY(edit->isVisibleTo(&plain));
         }
@@ -204,7 +206,7 @@ void TestParameterTile::addressColumn()
     // 设置里关掉就藏起来
     plain.loadJson(QJsonObject{{"settings", QJsonObject{{"showOther", false}}}});
     for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("参数名"))
+        if (edit->placeholderText() == QStringLiteral("名字或地址"))
             QVERIFY(!edit->isVisibleTo(&plain));
     }
 
@@ -235,7 +237,7 @@ void TestParameterTile::addressColumn()
     QLineEdit *directAddress = nullptr;
     QLineEdit *directValue = nullptr;
     for (QLineEdit *edit : unnamed.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText().startsWith(QStringLiteral("地址")))
+        if (edit->placeholderText() == QStringLiteral("名字或地址"))
             directAddress = edit;
         else if (edit->placeholderText() == QStringLiteral("值"))
             directValue = edit;

@@ -249,7 +249,7 @@ void ChannelStore::setAddresses(const QStringList &addresses)
 {
     m_addresses = addresses;
     for (int n = 0; n < actualChannelCount(); ++n)
-        m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n);
+        m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n, defaultAddress(n));
     emit channelsChanged();
 }
 
@@ -324,7 +324,7 @@ void ChannelStore::ensureChannels(int wanted)
         channel.name = m_aliases.value(count(), channel.deviceName);
         channel.unit = m_units.value(count());
         channel.color = QColor(kPalette[count() % kPaletteSize]);
-        channel.address = m_addresses.value(actualChannelCount());
+        channel.address = m_addresses.value(actualChannelCount(), defaultAddress(actualChannelCount()));
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)
             channel.samples.push(kNaN);

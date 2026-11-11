@@ -162,9 +162,6 @@ void ParameterTile::refresh()
         names.append(deviceName(channel));
     if (listed != m_listed || names != m_listedNames)
         rebuild();
-    // 没有地址的连接方式(不是 Modbus)：「地址」那一列藏起来，不占地方
-    if (m_table->isColumnHidden(AddressColumn) == m_store->hasAddresses())
-        m_table->setColumnHidden(AddressColumn, !m_store->hasAddresses());
     refreshOtherRow();
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
@@ -298,16 +295,13 @@ void ParameterTile::refreshOtherRow()
 {
     if (m_direct->isHidden() == m_showOther)
         m_direct->setVisible(m_showOther);
-    // 提示文字跟着连接方式：Modbus 填地址，别的设备填参数名(换成写命令模板里的 ${name})
-    const bool modbus = m_store->hasAddresses();
-    const QString placeholder = modbus ? tr("地址，比如 40101") : tr("参数名");
-    if (m_directAddress->placeholderText() == placeholder)
+    if (!m_directAddress->placeholderText().isEmpty())
         return;
-    m_directAddress->setPlaceholderText(placeholder);
-    m_directAddress->setToolTip(modbus ? tr("不在表里的寄存器也能写：保持寄存器写 40001 这种，线圈写 00001 这种(Modscan 的写法)")
-                                       : tr("表里没有的参数也能写：发送时换成写命令模板里的 ${name}"));
-    m_directValue->setToolTip(modbus ? tr("按地址写：寄存器是整数(-32768 ~ 65535)，线圈是 0 或 1。小数、32 位的值先在「寄存器…」里加个点再写")
-                                     : tr("换成写命令模板里的 ${value}"));
+    // 填什么都换成写命令模板里的 ${name}：Modbus 填地址(40101)或点名，别的设备填参数名
+    m_directAddress->setPlaceholderText(tr("名字或地址"));
+    m_directAddress->setToolTip(tr("表里没有的也能写，换成写命令模板里的 ${name}。\n"
+                                   "Modbus：保持寄存器写 40001 这种，线圈写 00001 这种，或者「寄存器…」里点的名字"));
+    m_directValue->setToolTip(tr("换成写命令模板里的 ${value}。Modbus 按地址写只能写整数(-32768 ~ 65535)"));
 }
 
 void ParameterTile::writeDirect()
@@ -315,7 +309,7 @@ void ParameterTile::writeDirect()
     const QString address = m_directAddress->text().trimmed();
     const QString value = m_directValue->text().trimmed();
     if (address.isEmpty() || value.isEmpty()) {
-        m_status->setText(tr("写其他参数：%1和值都要填").arg(m_store->hasAddresses() ? tr("地址") : tr("参数名")));
+        m_status->setText(tr("写其他参数：名字或地址、值都要填"));
         return;
     }
     const QString command = commandFor(address, value);
