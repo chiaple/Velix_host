@@ -11,7 +11,7 @@
         {"type": "waveform", "x": 0, "y": 82, "w": 110, "h": 46,
          "settings": {"showAll": false, "channels": [0, 1, 3], "yAuto": true}},
         {"type": "heatmap", "title": "全部通道", "x": 112, "y": 82, "w": 128, "h": 46,
-         "settings": {"columns": 64}},
+         "settings": {}},
         {"type": "feed", "title": "事件", "x": 0, "y": 130, "w": 240, "h": 36}
     ]
 }
