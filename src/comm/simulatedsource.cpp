@@ -15,10 +15,12 @@ namespace {
 constexpr int kTimerIntervalMs = 5;
 constexpr double kTwoPi = 6.283185307179586;
 
-// 通道名和单位，跟 generate() 里生成的 10 路信号一一对应。量程故意不一样，方便试多个波形图；
-// 最后三路是姿态（横滚 / 俯仰 / 航向，单位度），给姿态仪控件用
+// 通道名和单位，跟 generate() 里生成的 13 路信号一一对应。量程故意不一样，方便试多个波形图；
+// 第 8 ~ 10 路是姿态（横滚 / 俯仰 / 航向，单位度），给姿态仪控件用；
+// 最后三路是三相电流(50 Hz、峰值 10 A，C 相小 5%)，给光环控件用。新的往最后加，前面的编号不变
 // 后面跟一行 #DT：每秒 kFrameRate(1000)帧，每帧 1 ms，横轴直接按时间显示
-const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°]\r\n"
+const char kChannelInfo[] = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°],"
+                            "A相[A],B相[A],C相[A]\r\n"
                             "#DT 1ms\r\n";
 
 // 小数部分：frac(2.7) = 0.7，用来做周期信号
@@ -157,6 +159,10 @@ void SimulatedSource::generate()
             float(55.0 * std::sin(kTwoPi * 0.22 * t)),        // 横滚，±55°，约 4.5 秒一个来回
             float(28.0 * std::sin(kTwoPi * 0.16 * t + 0.7)),  // 俯仰，±28°
             float(360.0 * frac(0.06 * t)),                    // 航向，0~360°，约 29°/秒
+            // 三相电流：峰值 10 A、50 Hz、正序，C 相故意小 5%(光环的余辉是个略扁的椭圆)，带一点噪声
+            float(10.0 * std::cos(kTwoPi * 50.0 * t) + noise * 0.005),
+            float(10.0 * std::cos(kTwoPi * 50.0 * t - kTwoPi / 3.0) + noise * 0.005),
+            float(9.5 * std::cos(kTwoPi * 50.0 * t + kTwoPi / 3.0) + noise * 0.005),
         };
         appendJustFloat(bytes, values, int(std::size(values)));
     }
