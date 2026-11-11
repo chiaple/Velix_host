@@ -160,6 +160,8 @@ qt_add_library(velixcore STATIC
     src/data/functionmanager.cpp
     src/data/edgetrigger.h
     src/data/edgetrigger.cpp
+    src/data/csvstream.h
+    src/data/csvstream.cpp
     src/data/framelog.h
     src/data/framelog.cpp
     src/data/timewindow.h

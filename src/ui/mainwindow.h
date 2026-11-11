@@ -10,6 +10,7 @@
 #include "data/configbundle.h"
 #include "data/logfile.h"
 #include "data/filestore.h"
+#include "data/csvstream.h"
 #include "data/framelog.h"
 #include "comm/streamdecoder.h"
 
@@ -179,7 +180,11 @@ private:
     bool m_csvRebuilding = false;
     bool m_csvReprocessQueued = false;
     StreamDecoder *m_decoder = nullptr;
-    FrameLog *m_frameLog = new FrameLog(this);  // 解码器记最近收到的每条消息，「协议帧」控件看
+    FrameLog *m_frameLog = new FrameLog(this);
+    // 录制时同时边收边写的 CSV(「设置」→「数据」里打开)，跟录制文件同名
+    CsvStream m_csvStream;
+    QTimer *m_csvTimer = nullptr;
+    void flushCsvStream();  // 解码器记最近收到的每条消息，「协议帧」控件看
     ChannelStore *m_store = nullptr;
     FunctionManager *m_functions = nullptr;
     ChannelSender *m_channelSender = nullptr;

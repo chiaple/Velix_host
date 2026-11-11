@@ -1,5 +1,7 @@
 // CSV 导出：表头(名字、单位、要转义的名字)、空值、范围截到缓冲区、写满一批后分批写
 #include <QBuffer>
+#include <QDir>
+#include <QFile>
 #include <QTemporaryFile>
 #include <QSignalSpy>
 #include <QTest>
@@ -10,6 +12,7 @@
 #include "scripttimeout.h"
 #include "data/channelstore.h"
 #include "data/csvexport.h"
+#include "data/csvstream.h"
 #include "data/csvimport.h"
 #include "comm/csvsource.h"
 #include "data/functionmanager.h"
@@ -32,6 +35,7 @@ private slots:
     void importRejectsIrregularTime();
     void csvSourceCanOpenAndClose();
     void csvFramesFeedFunctions();
+    void streamWhileRecording();
 };
 
 void TestCsvExport::csvFramesFeedFunctions()
@@ -228,6 +232,56 @@ void TestCsvExport::timeColumn()
     QVERIFY(CsvExport::write(store, {0}, CsvExport::bufferedRange(store), &buffer, nullptr, 500.0));
     const QStringList lines = QString::fromUtf8(buffer.data().mid(3)).split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
     QCOMPARE(lines, (QStringList{"帧号,时间 (s),CH0", "0,0,1", "1,0.0005,2", "2,0.001,3"}));
+}
+
+// 录制时边收边写 CSV：只写开始以后的帧、帧号接着数、时间列跟着 Δt、没值的留空、
+// 写得慢时被挤出缓冲区的帧数记下来、清空后帧号从头数
+void TestCsvExport::streamWhileRecording()
+{
+    const QString path = QDir::temp().filePath(QStringLiteral("velix-stream-test.csv"));
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("电压"), QStringLiteral("V")}, {QStringLiteral("b"), QString()}});
+    store.appendFrames({{1.0f, 2.0f}});  // 开始录之前的：不写
+
+    CsvStream stream;
+    QString error;
+    QVERIFY2(stream.start(path, store, &error), qPrintable(error));
+    QVERIFY(stream.flush(store, 0.0));  // 没新数据
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    store.appendFrames({{3.0f, nan}, {4.0f, 5.0f}});
+    QVERIFY(stream.flush(store, 1000.0));
+    store.appendFrames({{6.0f, 7.0f}});
+    stream.stop(store, 1000.0);
+    QVERIFY(!stream.isActive());
+    QCOMPARE(stream.rowsWritten(), 3);
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray bytes = file.readAll();
+    QVERIFY(bytes.startsWith("\xEF\xBB\xBF"));  // UTF-8 BOM
+    const QStringList lines = QString::fromUtf8(bytes.mid(3)).split(QStringLiteral("\r\n"), Qt::SkipEmptyParts);
+    QCOMPARE(lines, (QStringList{QStringLiteral("帧号,时间 (s),电压 (V),b"), QStringLiteral("1,0.001,3,"),
+                                 QStringLiteral("2,0.002,4,5"), QStringLiteral("3,0.003,6,7")}));
+    file.close();
+
+    // 两次 flush 之间来的超过缓冲区：挤出去的记下来，接着写还在的
+    ChannelStore small(1000);
+    small.applyMeta({{QStringLiteral("x"), QString()}});
+    QVERIFY(stream.start(path, small, &error));
+    QList<QList<float>> many;
+    for (int i = 0; i < 1500; ++i)
+        many.append(QList<float>{float(i)});
+    small.appendFrames(many);
+    QVERIFY(stream.flush(small, 0.0));
+    QCOMPARE(stream.framesLost(), 500);
+    QCOMPARE(stream.rowsWritten(), 1000);
+    // 清空：帧号从 0 接着写
+    small.clear();
+    small.appendFrames({{9.0f}});
+    QVERIFY(stream.flush(small, 0.0));
+    QCOMPARE(stream.rowsWritten(), 1001);
+    stream.stop(small, 0.0);
+    QFile::remove(path);
 }
 
 QTEST_GUILESS_MAIN(TestCsvExport)

@@ -311,6 +311,11 @@ MainWindow::MainWindow(QWidget *parent)
 
     // 程序退出前保存(关窗口、Cmd+Q 都会走到这里)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveState);
+    // 录着就退出：CSV 把最后这一点也写进去(录制文件每段都是马上写的，不用管)
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        if (m_csvStream.isActive())
+            m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
+    });
 }
 
 void MainWindow::updateGlass()
@@ -1501,6 +1506,15 @@ void MainWindow::toggleRecording()
     if (m_recorder->isRecording()) {
         m_recorder->stop();
         m_console->appendInfo(tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded()));
+        if (m_csvStream.isActive()) {
+            m_csvTimer->stop();
+            m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
+            m_console->appendInfo(m_csvStream.framesLost() > 0
+                                      ? tr("CSV 存在 %1(%L2 行；%L3 帧来不及写，被挤出了缓冲区)")
+                                            .arg(m_csvStream.path()).arg(m_csvStream.rowsWritten())
+                                            .arg(m_csvStream.framesLost())
+                                      : tr("CSV 存在 %1(%L2 行)").arg(m_csvStream.path()).arg(m_csvStream.rowsWritten()));
+        }
         updateRecordButton();
         return;
     }
@@ -1518,7 +1532,32 @@ void MainWindow::toggleRecording()
         return;
     }
     m_console->appendInfo(tr("开始录制到 %1").arg(path));
+    // 「设置」→「数据」里打开了：同时把解析后的通道数据边收边写进同名的 .csv
+    if (QSettings().value(QStringLiteral("data/recordCsv"), false).toBool()) {
+        const QFileInfo info(path);
+        const QString csvPath = info.dir().filePath(info.completeBaseName() + QStringLiteral(".csv"));
+        QString csvError;
+        if (m_csvStream.start(csvPath, *m_store, &csvError)) {
+            if (!m_csvTimer) {
+                m_csvTimer = new QTimer(this);
+                connect(m_csvTimer, &QTimer::timeout, this, &MainWindow::flushCsvStream);
+            }
+            m_csvTimer->start(200);
+            m_console->appendInfo(tr("同时把通道数据写进 %1").arg(csvPath));
+        } else {
+            m_console->appendInfo(tr("CSV 开不了：%1(录制照常)").arg(csvError));
+        }
+    }
     updateRecordButton();
+}
+
+void MainWindow::flushCsvStream()
+{
+    QString error;
+    if (!m_csvStream.flush(*m_store, m_workspace->timeWindow()->frameIntervalUs(), &error)) {
+        m_csvTimer->stop();
+        m_console->appendInfo(tr("CSV 写不进去了，停了：%1(录制照常)").arg(error));
+    }
 }
 
 void MainWindow::updateRecordButton()

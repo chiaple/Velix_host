@@ -213,6 +213,20 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
     });
     layout->insertLayout(layout->count() - 1, row);
     layout->insertWidget(layout->count() - 1, hint);
+
+    // 录制时同时存 CSV：缓冲区装不下的长时间记录，解析好的数据直接能用 Excel / Python 打开
+    auto *recordCsv = new QCheckBox(tr("录制时同时存一份 CSV(解析后的通道数据，跟录制文件同名)"), widget);
+    recordCsv->setChecked(QSettings().value(QStringLiteral("data/recordCsv"), false).toBool());
+    connect(recordCsv, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("data/recordCsv"), on); });
+    auto *recordHint = new QLabel(tr("「录制」本来就是边收边写盘(原始字节，.vxrec，回放时重新解析)，录多久都行，不受缓冲区限制。\n"
+                                     "打开这一项，录制时再把每一帧的通道值(包括 function 算出来的)一行行写进同名的 .csv。"
+                                     "列是开始录制时有的通道"),
+                                  widget);
+    recordHint->setProperty("role", "hint");
+    recordHint->setWordWrap(true);
+    HelpText::attach(recordHint);
+    layout->insertWidget(layout->count() - 1, recordCsv);
+    layout->insertWidget(layout->count() - 1, recordHint);
     return widget;
 }
 
