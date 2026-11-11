@@ -50,6 +50,7 @@
 #include "ui/trajectorytile.h"
 #include "ui/overlayscrollbar.h"
 #include "ui/slidertile.h"
+#include "ui/knobtile.h"
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
 #include "ui/tilecanvas.h"
@@ -76,6 +77,7 @@ const TileKind kTileKinds[] = {
     {"switch", QT_TR_NOOP("开关")},
     {"select", QT_TR_NOOP("模式选择")},
     {"slider", QT_TR_NOOP("滑条")},
+    {"knob", QT_TR_NOOP("旋钮")},
     {"number", QT_TR_NOOP("数值输入")},
     {"indicator", QT_TR_NOOP("状态灯")},
     {"value", QT_TR_NOOP("数值显示")},
@@ -585,6 +587,11 @@ Tile *Workspace::createTile(const QString &type)
         auto *slider = new SliderTile(tr("滑条 %1").arg(number), m_commands);
         slider->setAutomationStore(m_automation);
         tile = slider;
+    }
+    else if (type == QLatin1String("knob")) {
+        auto *knob = new KnobTile(tr("旋钮 %1").arg(number), m_commands);
+        knob->setAutomationStore(m_automation);
+        tile = knob;
     }
     else if (type == QLatin1String("number"))
         tile = new NumberTile(tr("数值输入 %1").arg(number), m_automation, m_commands);

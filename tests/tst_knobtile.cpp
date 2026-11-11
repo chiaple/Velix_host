@@ -1,0 +1,124 @@
+// 旋钮控件：转到哪发哪个值、松手才发、缺口不乱跳、保存再读回；滑条控件改成共用逻辑后照旧
+#include <QDoubleSpinBox>
+#include <QJsonObject>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QTest>
+
+#include <cmath>
+
+#include "ui/knobtile.h"
+#include "ui/slidertile.h"
+
+class TestKnobTile : public QObject
+{
+    Q_OBJECT
+private slots:
+    void dragSendsOnRelease();
+    void gapDoesNotJump();
+    void saveAndLoad();
+    void sliderStillWorks();
+};
+
+static QJsonObject settings()
+{
+    return QJsonObject{{"min", 0}, {"max", 100}, {"step", 1}, {"decimals", 0},
+                       {"command", "SPEED ${value}"}, {"lineEnding", "\n"}};
+}
+
+// 旋钮上角度 degrees(0° 朝右，逆时针为正)方向、离圆心一半半径处的点
+static QPoint pointAt(const KnobView *knob, double degrees)
+{
+    const double radius = std::min(knob->width(), knob->height()) / 4.0;
+    const double radians = degrees * 3.14159265358979323846 / 180.0;
+    return QPoint(int(std::lround(knob->width() / 2.0 + radius * std::cos(radians))),
+                  int(std::lround(knob->height() / 2.0 - radius * std::sin(radians))));
+}
+
+void TestKnobTile::dragSendsOnRelease()
+{
+    KnobTile tile(QStringLiteral("t"), nullptr);
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    tile.resize(200, 200);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *knob = tile.findChild<KnobView *>();
+    auto *box = tile.findChild<QDoubleSpinBox *>();
+    QVERIFY(knob && box);
+
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    // 正上方(90°)是 270° 圆弧的正中间：50
+    QTest::mousePress(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, 90));
+    QVERIFY(std::abs(box->value() - 50.0) <= 2.0);
+    // 转到右边(0°)：从 225° 顺时针转了 225°，225 / 270 × 100 = 83
+    QTest::mouseMove(knob, pointAt(knob, 0));
+    QVERIFY(std::abs(box->value() - 83.0) <= 2.0);  // 鼠标位置取整到像素，差一两档
+    const int value = int(box->value());
+    QTest::qWait(250);
+    QCOMPARE(sent.size(), 0);  // 默认拖动时不发
+    QTest::mouseRelease(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, 0));
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED ") + QByteArray::number(value) + "\n");
+}
+
+void TestKnobTile::gapDoesNotJump()
+{
+    KnobTile tile(QStringLiteral("t"), nullptr);
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    tile.resize(200, 200);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *knob = tile.findChild<KnobView *>();
+    auto *box = tile.findChild<QDoubleSpinBox *>();
+
+    // 从最大那头(右下，-45°)附近往下拖进缺口、再拖到最小那头(左下)：停在最大，不跳到最小
+    QTest::mousePress(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, -40));
+    QVERIFY(box->value() > 95.0);
+    QTest::mouseMove(knob, pointAt(knob, -80));
+    QCOMPARE(box->value(), 100.0);
+    QTest::mouseMove(knob, pointAt(knob, -130));
+    QCOMPARE(box->value(), 100.0);
+    QTest::mouseMove(knob, pointAt(knob, 215));
+    QCOMPARE(box->value(), 100.0);
+    QTest::mouseRelease(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, 215));
+    // 在中间时点缺口：不动
+    QTest::mouseClick(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, 90));
+    const double middle = box->value();
+    QVERIFY(std::abs(middle - 50.0) <= 2.0);
+    QTest::mouseClick(knob, Qt::LeftButton, Qt::NoModifier, pointAt(knob, -90));
+    QCOMPARE(box->value(), middle);
+}
+
+void TestKnobTile::saveAndLoad()
+{
+    KnobTile tile(QStringLiteral("t"), nullptr);
+    QCOMPARE(tile.typeName(), QStringLiteral("knob"));
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    tile.findChild<QDoubleSpinBox *>()->setValue(37);
+    const QJsonObject saved = tile.toJson();
+    QCOMPARE(saved.value("type").toString(), QStringLiteral("knob"));
+
+    KnobTile other(QStringLiteral("o"), nullptr);
+    QSignalSpy sent(&other, &Tile::commandRequested);
+    other.loadJson(saved);
+    QCOMPARE(other.findChild<QDoubleSpinBox *>()->value(), 37.0);
+    QCOMPARE(other.findChild<KnobView *>()->value(), 37);
+    QCOMPARE(sent.size(), 0);  // 读布局不发命令
+}
+
+void TestKnobTile::sliderStillWorks()
+{
+    SliderTile tile(QStringLiteral("t"), nullptr);
+    QCOMPARE(tile.typeName(), QStringLiteral("slider"));
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    auto *slider = tile.findChild<QSlider *>();
+    QVERIFY(slider);
+    QCOMPARE(slider->orientation(), Qt::Horizontal);
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    slider->setValue(20);  // 键盘 / 滚轮改的值：攒 100 ms 发一条
+    QTRY_COMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED 20\n"));
+}
+
+QTEST_MAIN(TestKnobTile)
+#include "tst_knobtile.moc"

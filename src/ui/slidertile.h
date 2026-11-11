@@ -5,8 +5,8 @@
 struct Command;
 class CommandStore;
 class QDoubleSpinBox;
-class QHBoxLayout;
-class QSlider;
+class QAbstractSlider;
+class QBoxLayout;
 class QTimer;
 namespace Automation { class AutomationStore; }
 
@@ -33,6 +33,13 @@ public:
     QSize minimumGridSize() const override { return {50, 16}; }  // 名字一行 + 滑条一行；再窄滑条就被数值框挤没了
 
 protected:
+    // 给旋钮控件(KnobTile)用：同一套取值、发送、绑定逻辑，只是把滑条换成别的可拖的东西。
+    // slider：QSlider、旋钮都是 QAbstractSlider 的子类，信号和取值方式一样。
+    // stacked：true = 数值框放在它下面(旋钮)，false = 放在它右边(滑条)
+    SliderTile(const QString &title, CommandStore *commands, QAbstractSlider *slider, bool stacked, QWidget *parent);
+    // 设置窗口的标题
+    virtual QString settingsTitle() const;
+
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
@@ -64,8 +71,8 @@ private:
     int positionOf(double value) const;
     double valueAt(int position) const;
 
-    QHBoxLayout *m_row;
-    QSlider *m_slider;
+    QBoxLayout *m_row;
+    QAbstractSlider *m_slider;
     QDoubleSpinBox *m_box;
     QTimer *m_sendTimer;  // 攒一下再发：100 ms 内的多次变化只发最后一个值
     CommandStore *m_commands;

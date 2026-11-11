@@ -15,7 +15,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
-#include <QHBoxLayout>
+#include <QBoxLayout>
 #include <QTimer>
 #include <QToolTip>
 
@@ -80,9 +80,20 @@ protected:
 } // namespace
 
 SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *parent)
+    : SliderTile(title, commands, new QSlider(Qt::Horizontal), false, parent)
+{
+}
+
+QString SliderTile::settingsTitle() const
+{
+    return tr("滑条设置");
+}
+
+SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSlider *slider, bool stacked,
+                       QWidget *parent)
     : Tile(title, parent)
     , m_row(nullptr)
-    , m_slider(new QSlider(Qt::Horizontal, this))
+    , m_slider(slider)
     , m_box(new QDoubleSpinBox(this))
     , m_sendTimer(new QTimer(this))
     , m_commands(commands)
@@ -104,9 +115,10 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *pa
     m_sendTimer->setInterval(kSendIntervalMs);
     connect(m_sendTimer, &QTimer::timeout, this, [this] { sendValue(); });
 
-    connect(m_slider, &QSlider::valueChanged, this, &SliderTile::sliderMoved);
+    m_slider->setParent(this);
+    connect(m_slider, &QAbstractSlider::valueChanged, this, &SliderTile::sliderMoved);
     // 松手：马上把最后的值发出去(攒着没发的那条不用再等了)
-    connect(m_slider, &QSlider::sliderReleased, this, [this] {
+    connect(m_slider, &QAbstractSlider::sliderReleased, this, [this] {
         m_sendTimer->stop();
         if (hasTarget()) sendValue();
     });
@@ -121,10 +133,10 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QWidget *pa
 
     // 上面留出名字的位置(见 titleSizeChanged)，下面一行：滑条占满左边，数值框在右边
     auto *content = new QWidget(this);
-    m_row = new QHBoxLayout(content);
-    m_row->setSpacing(12);
+    m_row = new QBoxLayout(stacked ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight, content);
+    m_row->setSpacing(stacked ? 4 : 12);
     m_row->addWidget(m_slider, 1);
-    m_row->addWidget(m_box);
+    m_row->addWidget(m_box, 0, stacked ? Qt::AlignHCenter : Qt::Alignment());
 
     enableSettings();
     setContent(content);
@@ -347,7 +359,7 @@ void SliderTile::fillContextMenu(QMenu *menu)
 void SliderTile::openSettings()
 {
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("滑条设置"));
+    dialog.setWindowTitle(settingsTitle());
 
     // 数值输入框：范围放得很宽，6 位小数够用
     auto number = [&dialog](double value) {
