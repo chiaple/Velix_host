@@ -103,7 +103,8 @@ static bool looksLikeGarbage(const QString &line)
 void StreamDecoder::flushIdleText()
 {
     // 自定义协议可能是二进制帧，半截数据不能当文字交出去（JustFloat 同理）
-    if (m_buffer.isEmpty() || m_mode == Mode::JustFloatOnly || m_mode == Mode::Custom)
+    if (m_buffer.isEmpty() || m_mode == Mode::JustFloatOnly
+        || (m_mode == Mode::Custom && !(m_custom && m_custom->producesText())))
         return;
     // 只交出确实是文字的：半截的波形帧里几乎总有 0x00 这类控制字节，不能当成文字显示
     const bool text = std::all_of(m_buffer.cbegin(), m_buffer.cend(), [](char c) {
@@ -187,7 +188,7 @@ void StreamDecoder::process(bool settled)
             if (match.status == Match::NeedMore) {
                 pendingLimit = qMax(pendingLimit, parser->maxPendingBytes());
                 needMore = true;
-                textNeedsMore = textNeedsMore || parser == &m_textLine;
+                textNeedsMore = textNeedsMore || parser == &m_textLine || parser->producesText();
             }
         }
 
@@ -195,7 +196,7 @@ void StreamDecoder::process(bool settled)
             const int locked = m_justFloat.lockedChannels();
             Message message = chosen->take(rest, best.length);
             // 终端只不要波形帧（JustFloat / 自定义二进制帧）；文字、FireWater 数字行、#CH 都是设备打出来的字，照样显示
-            if (chosen != &m_justFloat && chosen != m_custom.get()) {
+            if (chosen != &m_justFloat && (chosen != m_custom.get() || chosen->producesText())) {
                 passThrough(pos, pos + best.length, terminal);
             } else if (chosen == &m_justFloat && message.kind == Message::Kind::Discarded && locked > 0) {
                 // 通道数对不上被丢掉的"帧"：多半是一段文字(比如带颜色的提示符，文字行不认 ESC)后面紧跟一帧真的波形。
@@ -253,7 +254,7 @@ void StreamDecoder::process(bool settled)
         // 数据已经停了(settled)：只有文字行在等换行才接着等；只是 JustFloat 在等帧尾的话，
         // 开头这个字节就不是波形帧的开头(一帧是一口气发完的)，往下走，当成认不出的字节跳过
         // 自定义协议可能是设备慢慢发的一帧，按解析器声明的最大帧长等待。
-        const bool customNeedsMore = m_mode == Mode::Custom && m_custom && needMore;
+        const bool customNeedsMore = m_mode == Mode::Custom && m_custom && !m_custom->producesText() && needMore;
         if (needMore && rest.size() < pendingLimit && (!settled || textNeedsMore || customNeedsMore))
             break;
 

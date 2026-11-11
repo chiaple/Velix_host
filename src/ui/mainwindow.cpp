@@ -2175,7 +2175,7 @@ void MainWindow::applyProtocol()
     if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
         const QString name = key.mid(int(QLatin1String("custom:").size()));
         if (const CustomProtocolDefinition *definition = m_customProtocols->find(name)) {
-            m_decoder->setCustomParser(std::make_unique<CustomProtocolParser>(*definition));
+            m_decoder->setCustomParser(definition->makeParser());
             m_decoder->setMode(StreamDecoder::Mode::Custom);
             applyCustomChannels();
             return;

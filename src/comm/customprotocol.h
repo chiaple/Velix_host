@@ -6,9 +6,14 @@
 #include <QByteArrayView>
 #include <QJsonObject>
 #include <QList>
+#include <QRegularExpression>
 #include <QString>
+#include <QStringList>
+
+#include <memory>
 
 #include "comm/protocolparser.h"
+#include "comm/textlineparser.h"
 
 // 自定义协议（Issue #6）：用户在表单里描述设备发来的帧长什么样，不用写代码。
 // 定义存成 JSON（格式见 docs/custom-protocol.md），CustomProtocolParser 按定义把字节流切成帧，
@@ -17,6 +22,10 @@
 // 这一版只做"表单能表达"的常见格式：
 //   帧头 / 固定长度或长度字段 / 若干数值字段（字节序、缩放、单位）/ 校验 / 帧尾
 // 变长、条件字段、位域、特殊加密这些以后用 JavaScript 补（和 Issue #7 共用 QJSEngine）。
+//
+// 另一种格式是文本模板(format = text)：设备打印的是一行行文字，比如 "speed=1500,iq=2.31"，
+// 写一个模板 "speed={Speed:rpm},iq={Iq:A}"，{名字:单位} 的地方是数，其余照原样对；
+// 对上了就是一帧数据，对不上的照普通文字显示在命令行里。模板语法见 compileTemplate
 
 // 一个数值字段的类型。名字里的数字是字节数
 enum class CustomFieldType {
@@ -81,6 +90,12 @@ struct CustomChecksum
     bool complement = false;  // 算完按位取反（有些设备这么发）
 };
 
+// 帧是二进制字节，还是一行行文字
+enum class CustomFormat {
+    Binary,  // 帧头、长度、字段、校验(表单)
+    Text,    // 文本模板
+};
+
 // 一份完整的自定义协议定义
 struct CustomProtocolDefinition
 {
@@ -88,6 +103,8 @@ struct CustomProtocolDefinition
     static constexpr int kMaxFrameLength = 1024 * 1024;  // 长度字段乱填时，最多认这么大
 
     QString name;
+    CustomFormat format = CustomFormat::Binary;
+    QStringList templates;  // 文本模板(format = Text 时用)：一行一个，哪个对上用哪个
     QByteArray header;  // 帧头字节，可以空
     QByteArray tail;    // 帧尾字节，可以空
     CustomLength length;
@@ -102,13 +119,52 @@ struct CustomProtocolDefinition
     // 检查定义合不合理（字段越界、校验范围不对……），合不合理都写进 error
     bool validate(QString *error = nullptr) const;
 
-    QList<ChannelMeta> channels() const;  // 每个字段一个通道（名字、单位）
+    // 每个字段一个通道（名字、单位）。文本模板：所有模板里的 {名字} 按第一次出现的顺序，同名的是同一个通道
+    QList<ChannelMeta> channels() const;
+    // 按 format 建对应的解析器：二进制是 CustomProtocolParser，文本模板是 TextTemplateParser
+    std::unique_ptr<ProtocolParser> makeParser() const;
+
+    // 把一行文本模板编译成正则表达式。语法：
+    //   {名字} / {名字:单位}  一个数(整数、小数、科学计数法、0x 开头的十六进制都认)，对应一个通道
+    //   {*}                   任意文字(不要的部分，比如每行开头的时间戳)
+    //   {{ 和 }}              字面上的 { 和 }
+    //   空格                  对应任意多个空白(包括没有)：模板写 "a = {x}"，设备发 "a=1" 也对得上
+    //   其余字符              原样对(区分大小写)
+    // 整行都要对上(行首、行尾的空白不算)。names：每个数按顺序是哪个通道(名字和单位)
+    static bool compileTemplate(const QString &text, QRegularExpression *pattern, QList<ChannelMeta> *names,
+                                QString *error = nullptr);
     qsizetype minimumFrameLength() const;  // 判断一帧至少要收到多少字节
     // 从数据开头算出整帧长度；长度字段还没收全、值不合法时返回 -1
     qsizetype frameLength(QByteArrayView data) const;
 
     static int typeSize(CustomFieldType type);              // 1/2/4/8
     static int checksumSize(CustomChecksum::Type type);     // 0/1/2/4
+};
+
+// 文本模板的解析器：按行切(跟内置的文字行一样，\n、\r\n、单独 \r 都算行尾)，
+// 对上某个模板的一行变成一帧数据(这一行没有的通道是 NaN)，命令行照样显示原文；
+// 对不上的照普通文字处理(#CH、#DT 也照样认)
+class TextTemplateParser : public ProtocolParser
+{
+public:
+    explicit TextTemplateParser(const CustomProtocolDefinition &definition);
+
+    Match probe(QByteArrayView data) const override;
+    Message take(QByteArrayView data, qsizetype length) override;
+    bool producesText() const override { return true; }
+
+    // 一行文字按模板拆成一帧：对上了返回 true，values 是每个通道的值(没有的是 NaN)。解析测试也用它
+    bool parseLine(const QString &line, QList<float> *values) const;
+
+private:
+    struct Compiled
+    {
+        QRegularExpression pattern;
+        QList<int> channels;  // 第 i 个数是第几个通道
+    };
+    QList<Compiled> m_templates;
+    int m_channelCount = 0;
+    TextLineParser m_lines;
 };
 
 // 按定义解析的解析器，给 StreamDecoder 用

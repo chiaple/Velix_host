@@ -1,6 +1,10 @@
 #include "comm/customprotocol.h"
 
+#include "comm/justfloatparser.h"
+
 #include <QJsonArray>
+#include <limits>
+#include <QHash>
 #include <QJsonValue>
 #include <QStringList>
 #include <QtGlobal>
@@ -195,6 +199,33 @@ bool CustomProtocolDefinition::validate(QString *error) const
 
     if (name.trimmed().isEmpty())
         return fail(QStringLiteral("协议名不能为空"));
+
+    if (format == CustomFormat::Text) {
+        if (templates.isEmpty())
+            return fail(QStringLiteral("至少要写一行模板"));
+        if (templates.size() > 64)
+            return fail(QStringLiteral("模板太多了（最多 64 行）"));
+        QHash<QString, QString> units;  // 同一个名字在几行模板里单位要一样
+        for (int i = 0; i < templates.size(); ++i) {
+            QRegularExpression pattern;
+            QList<ChannelMeta> names;
+            QString templateError;
+            if (!compileTemplate(templates.at(i), &pattern, &names, &templateError))
+                return fail(templates.size() > 1 ? QStringLiteral("第 %1 行模板：%2").arg(i + 1).arg(templateError)
+                                                 : templateError);
+            for (const ChannelMeta &meta : names) {
+                const auto found = units.constFind(meta.name);
+                if (found != units.cend() && *found != meta.unit)
+                    return fail(QStringLiteral("通道 %1 在不同的模板里单位不一样（%2 和 %3）")
+                                    .arg(meta.name, found->isEmpty() ? QStringLiteral("没写") : *found,
+                                         meta.unit.isEmpty() ? QStringLiteral("没写") : meta.unit));
+                units.insert(meta.name, meta.unit);
+            }
+        }
+        if (units.size() > JustFloatParser::kMaxChannels)
+            return fail(QStringLiteral("通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
+        return true;
+    }
     if (header.size() > 256)
         return fail(QStringLiteral("帧头太长了（最多 256 字节）"));
     if (tail.size() > 256)
@@ -306,12 +337,32 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
     }
 
     definition.name = json.value(QStringLiteral("name")).toString().trimmed();
+    definition.notes = json.value(QStringLiteral("notes")).toString();
+
+    // 老定义没有 format：都是二进制
+    const QString format = json.value(QStringLiteral("format")).toString(QStringLiteral("binary")).trimmed().toLower();
+    if (format == QLatin1String("text")) {
+        definition.format = CustomFormat::Text;
+        const QJsonArray templatesJson = json.value(QStringLiteral("templates")).toArray();
+        for (const QJsonValue &value : templatesJson) {
+            const QString line = value.toString();
+            if (!line.trimmed().isEmpty())
+                definition.templates.append(line.trimmed());
+        }
+        QString validation;
+        if (!definition.validate(&validation))
+            setError(error, validation);
+        return definition;
+    }
+    if (format != QLatin1String("binary")) {
+        setError(error, QStringLiteral("format 只能是 binary 或 text"));
+        return definition;
+    }
 
     if (!parseHex(json.value(QStringLiteral("header")).toString(), &definition.header, error))
         return definition;
     if (!parseHex(json.value(QStringLiteral("tail")).toString(), &definition.tail, error))
         return definition;
-    definition.notes = json.value(QStringLiteral("notes")).toString();
 
     const QJsonObject lengthJson = json.value(QStringLiteral("length")).toObject();
     if (lengthJson.isEmpty()) {
@@ -418,6 +469,13 @@ QJsonObject CustomProtocolDefinition::toJson() const
     QJsonObject json;
     json[QStringLiteral("version")] = kVersion;
     json[QStringLiteral("name")] = name;
+    if (format == CustomFormat::Text) {
+        json[QStringLiteral("format")] = QStringLiteral("text");
+        json[QStringLiteral("templates")] = QJsonArray::fromStringList(templates);
+        if (!notes.isEmpty())
+            json[QStringLiteral("notes")] = notes;
+        return json;
+    }
     json[QStringLiteral("header")] = hexText(header);
     json[QStringLiteral("tail")] = hexText(tail);
     if (!notes.isEmpty())
@@ -470,6 +528,23 @@ QJsonObject CustomProtocolDefinition::toJson() const
 
 QList<ChannelMeta> CustomProtocolDefinition::channels() const
 {
+    if (format == CustomFormat::Text) {
+        QList<ChannelMeta> result;
+        QStringList seen;
+        for (const QString &line : templates) {
+            QRegularExpression pattern;
+            QList<ChannelMeta> names;
+            if (!compileTemplate(line, &pattern, &names))
+                continue;
+            for (const ChannelMeta &meta : names) {
+                if (!seen.contains(meta.name)) {
+                    seen.append(meta.name);
+                    result.append(meta);
+                }
+            }
+        }
+        return result;
+    }
     QList<ChannelMeta> result;
     result.reserve(fields.size());
     for (int i = 0; i < fields.size(); ++i) {
@@ -659,4 +734,175 @@ bool CustomProtocolParser::checksumMatches(QByteArrayView frame) const
     const quint32 stored = quint32(readUnsigned(reinterpret_cast<const uchar *>(frame.constData()) + pos,
                                                size, checksum.endian));
     return (stored & mask) == (expected & mask);
+}
+
+std::unique_ptr<ProtocolParser> CustomProtocolDefinition::makeParser() const
+{
+    if (format == CustomFormat::Text)
+        return std::make_unique<TextTemplateParser>(*this);
+    return std::make_unique<CustomProtocolParser>(*this);
+}
+
+bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpression *pattern,
+                                               QList<ChannelMeta> *names, QString *error)
+{
+    // 一个数：正负号可选；0x 开头的十六进制；或者 1、1.5、.5、1e-3 这种十进制
+    static const QString kNumber =
+        QStringLiteral(R"(([-+]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)))");
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        setError(error, QStringLiteral("模板是空的"));
+        return false;
+    }
+
+    QString regex = QStringLiteral("^\\s*");
+    QList<ChannelMeta> found;
+    QString literal;  // 攒着的原样字符，一起转义
+    auto flushLiteral = [&] {
+        regex += QRegularExpression::escape(literal);
+        literal.clear();
+    };
+    for (qsizetype i = 0; i < trimmed.size(); ++i) {
+        const QChar c = trimmed.at(i);
+        if (c == QLatin1Char('{') && i + 1 < trimmed.size() && trimmed.at(i + 1) == QLatin1Char('{')) {
+            literal += c;
+            ++i;
+            continue;
+        }
+        if (c == QLatin1Char('}') && i + 1 < trimmed.size() && trimmed.at(i + 1) == QLatin1Char('}')) {
+            literal += c;
+            ++i;
+            continue;
+        }
+        if (c == QLatin1Char('}')) {
+            setError(error, QStringLiteral("第 %1 个字符的 } 前面没有 {（要写字面上的 } 就写 }}）").arg(i + 1));
+            return false;
+        }
+        if (c.isSpace()) {
+            flushLiteral();
+            while (i + 1 < trimmed.size() && trimmed.at(i + 1).isSpace())
+                ++i;
+            regex += QStringLiteral("\\s*");
+            continue;
+        }
+        if (c != QLatin1Char('{')) {
+            literal += c;
+            continue;
+        }
+        const qsizetype close = trimmed.indexOf(QLatin1Char('}'), i + 1);
+        if (close < 0) {
+            setError(error, QStringLiteral("第 %1 个字符的 { 没有配对的 }（要写字面上的 { 就写 {{）").arg(i + 1));
+            return false;
+        }
+        const QString inside = trimmed.mid(i + 1, close - i - 1).trimmed();
+        i = close;
+        flushLiteral();
+        if (inside == QLatin1String("*")) {
+            regex += QStringLiteral(".*?");
+            continue;
+        }
+        ChannelMeta meta;
+        const qsizetype colon = inside.indexOf(QLatin1Char(':'));
+        meta.name = (colon >= 0 ? inside.left(colon) : inside).trimmed();
+        meta.unit = colon >= 0 ? inside.mid(colon + 1).trimmed() : QString();
+        if (meta.name.isEmpty()) {
+            setError(error, QStringLiteral("{ } 里要写通道名，比如 {Speed} 或 {Speed:rpm}"));
+            return false;
+        }
+        for (const ChannelMeta &other : found) {
+            if (other.name == meta.name) {
+                setError(error, QStringLiteral("同一行模板里 {%1} 写了两次").arg(meta.name));
+                return false;
+            }
+        }
+        found.append(meta);
+        regex += kNumber;
+    }
+    flushLiteral();
+    regex += QStringLiteral("\\s*$");
+
+    if (found.isEmpty()) {
+        setError(error, QStringLiteral("模板里没有 {通道名}，拆不出数"));
+        return false;
+    }
+    QRegularExpression compiled(regex);
+    if (!compiled.isValid()) {
+        setError(error, QStringLiteral("模板写得不对：%1").arg(compiled.errorString()));
+        return false;
+    }
+    if (pattern)
+        *pattern = compiled;
+    if (names)
+        *names = found;
+    return true;
+}
+
+TextTemplateParser::TextTemplateParser(const CustomProtocolDefinition &definition)
+{
+    const QList<ChannelMeta> channels = definition.channels();
+    m_channelCount = int(channels.size());
+    for (const QString &line : definition.templates) {
+        Compiled compiled;
+        QList<ChannelMeta> names;
+        if (!CustomProtocolDefinition::compileTemplate(line, &compiled.pattern, &names))
+            continue;
+        for (const ChannelMeta &meta : names) {
+            for (int c = 0; c < channels.size(); ++c) {
+                if (channels.at(c).name == meta.name) {
+                    compiled.channels.append(c);
+                    break;
+                }
+            }
+        }
+        compiled.pattern.optimize();
+        m_templates.append(compiled);
+    }
+}
+
+Match TextTemplateParser::probe(QByteArrayView data) const
+{
+    return m_lines.probe(data);
+}
+
+bool TextTemplateParser::parseLine(const QString &line, QList<float> *values) const
+{
+    for (const Compiled &compiled : m_templates) {
+        const QRegularExpressionMatch match = compiled.pattern.match(line);
+        if (!match.hasMatch())
+            continue;
+        QList<float> result(m_channelCount, std::numeric_limits<float>::quiet_NaN());
+        for (int i = 0; i < compiled.channels.size(); ++i) {
+            QString number = match.captured(i + 1);
+            bool negative = false;
+            if (number.startsWith(QLatin1Char('-')) || number.startsWith(QLatin1Char('+'))) {
+                negative = number.startsWith(QLatin1Char('-'));
+                number.remove(0, 1);
+            }
+            double value = 0.0;
+            if (number.startsWith(QLatin1String("0x"), Qt::CaseInsensitive))
+                value = double(number.mid(2).toULongLong(nullptr, 16));
+            else
+                value = number.toDouble();
+            result[compiled.channels.at(i)] = float(negative ? -value : value);
+        }
+        if (values)
+            *values = result;
+        return true;
+    }
+    return false;
+}
+
+Message TextTemplateParser::take(QByteArrayView data, qsizetype length)
+{
+    Message message = m_lines.take(data, length);
+    QList<float> values;
+    if (!message.text.isEmpty() && parseLine(message.text, &values)) {
+        message.kind = Message::Kind::Frame;
+        message.values = values;
+    } else if (message.kind == Message::Kind::Frame) {
+        // 对不上模板的数字行(FireWater "1,2,3")不当数据：通道是按模板定的，顺序对不上会把数画到别的通道上
+        message.kind = Message::Kind::Text;
+        message.values.clear();
+    }
+    return message;
 }

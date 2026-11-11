@@ -8,6 +8,8 @@
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
+class QGroupBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -47,6 +49,9 @@ private:
     QString uniqueName(const QString &base) const;
     bool formDefinition(CustomProtocolDefinition *definition, QString *error) const;
 
+    void updateFormatRows();   // 二进制 / 文本模板：显示各自要填的那几块
+    void updateTemplatePreview();  // 模板下面列出拆出来的通道，写错了说哪里错
+    bool isTextFormat() const;
     void updateLengthRows();
     void updateChecksumRows();
     void addFieldRow(const CustomField &field);
@@ -64,6 +69,15 @@ private:
     QListWidget *m_list = nullptr;
     QWidget *m_formPage = nullptr;
     QLineEdit *m_name = nullptr;
+    QComboBox *m_format = nullptr;
+    QFormLayout *m_basicForm = nullptr;
+    QGroupBox *m_lengthGroup = nullptr;
+    QGroupBox *m_fieldsGroup = nullptr;
+    QGroupBox *m_checksumGroup = nullptr;
+    QGroupBox *m_templateGroup = nullptr;
+    QPlainTextEdit *m_templates = nullptr;
+    QLabel *m_templatePreview = nullptr;
+    QLabel *m_testHint = nullptr;
     QLineEdit *m_header = nullptr;
     QLineEdit *m_tail = nullptr;
 

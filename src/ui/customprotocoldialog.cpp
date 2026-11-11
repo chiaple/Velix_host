@@ -1,5 +1,9 @@
 #include "ui/customprotocoldialog.h"
 
+#include <QStyle>
+
+#include <QRegularExpression>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -161,8 +165,9 @@ CustomProtocolDialog::CustomProtocolDialog(const QJsonArray &protocols, QWidget 
 
 void CustomProtocolDialog::buildUi()
 {
-    auto *hint = new QLabel(tr("左边选一个协议，右边填帧格式；「解析测试」里可以粘设备实际发的字节验证。\n"
-                               "帧头 / 帧尾写十六进制；字段偏移可以是负数（从帧尾倒数）。"),
+    auto *hint = new QLabel(tr("左边选一个协议，右边填帧格式；「解析测试」里可以粘设备实际发的数据验证。\n"
+                               "设备发二进制帧选「二进制帧」，帧头 / 帧尾写十六进制，字段偏移可以是负数（从帧尾倒数）；"
+                               "设备打印一行行文字选「文本模板」。"),
                             this);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
@@ -196,18 +201,46 @@ void CustomProtocolDialog::buildUi()
     // 基本信息
     auto *basic = new QGroupBox(tr("基本信息"), m_formPage);
     auto *basicForm = new QFormLayout(basic);
+    m_basicForm = basicForm;
     m_name = new QLineEdit(basic);
+    m_format = new QComboBox(basic);
+    m_format->addItem(tr("二进制帧（帧头、长度、字段、校验）"), QStringLiteral("binary"));
+    m_format->addItem(tr("文本模板（一行行文字，比如 speed=1500,iq=2.3）"), QStringLiteral("text"));
     m_header = new QLineEdit(basic);
     m_header->setPlaceholderText(tr("比如 AA 55；没有帧头就留空"));
     m_tail = new QLineEdit(basic);
     m_tail->setPlaceholderText(tr("比如 0D 0A；没有帧尾就留空"));
     basicForm->addRow(tr("协议名"), m_name);
+    basicForm->addRow(tr("格式"), m_format);
     basicForm->addRow(tr("帧头"), m_header);
     basicForm->addRow(tr("帧尾"), m_tail);
     formLayout->addWidget(basic);
 
+    // 文本模板：一行一个模板，下面实时列出拆出来的通道
+    m_templateGroup = new QGroupBox(tr("模板"), m_formPage);
+    auto *templateLayout = new QVBoxLayout(m_templateGroup);
+    auto *templateHint = new QLabel(
+        tr("一行一个模板，设备发来的一行对上哪个就按哪个拆。{名字} 或 {名字:单位} 的地方是一个数，"
+           "{*} 是不要的任意文字（比如开头的时间戳），空格对应任意多个空白，其余字符原样对。\n"
+           "对不上的行照普通文字显示在命令行里。几行模板里同名的是同一个通道"),
+        m_templateGroup);
+    templateHint->setProperty("role", "hint");
+    templateHint->setWordWrap(true);
+    HelpText::attach(templateHint);
+    m_templates = new QPlainTextEdit(m_templateGroup);
+    m_templates->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_templates->setPlaceholderText(tr("speed={Speed:rpm},iq={Iq:A}\n{*}T={Temp:°C}"));
+    m_templates->setMinimumHeight(110);
+    m_templatePreview = new QLabel(m_templateGroup);
+    m_templatePreview->setProperty("role", "hint");
+    m_templatePreview->setWordWrap(true);
+    templateLayout->addWidget(templateHint);
+    templateLayout->addWidget(m_templates);
+    templateLayout->addWidget(m_templatePreview);
+    formLayout->addWidget(m_templateGroup);
+
     // 帧长
-    auto *lengthGroup = new QGroupBox(tr("帧长"), m_formPage);
+    auto *lengthGroup = m_lengthGroup = new QGroupBox(tr("帧长"), m_formPage);
     auto *lengthLayout = new QVBoxLayout(lengthGroup);
     m_lengthMode = new QComboBox(lengthGroup);
     m_lengthMode->addItem(tr("固定长度"), int(CustomLength::Mode::Fixed));
@@ -249,7 +282,7 @@ void CustomProtocolDialog::buildUi()
     formLayout->addWidget(lengthGroup);
 
     // 字段
-    auto *fieldsGroup = new QGroupBox(tr("字段"), m_formPage);
+    auto *fieldsGroup = m_fieldsGroup = new QGroupBox(tr("字段"), m_formPage);
     auto *fieldsLayout = new QVBoxLayout(fieldsGroup);
     m_fields = new QTableWidget(fieldsGroup);
     m_fields->setColumnCount(7);
@@ -276,7 +309,7 @@ void CustomProtocolDialog::buildUi()
     formLayout->addWidget(fieldsGroup);
 
     // 校验
-    auto *checksumGroup = new QGroupBox(tr("校验"), m_formPage);
+    auto *checksumGroup = m_checksumGroup = new QGroupBox(tr("校验"), m_formPage);
     auto *checksumLayout = new QVBoxLayout(checksumGroup);
     m_checksumType = makeChecksumCombo(checksumGroup);
     auto *checksumTypeRow = new QHBoxLayout;
@@ -319,7 +352,7 @@ void CustomProtocolDialog::buildUi()
     // 解析测试
     auto *testPage = new QWidget(tabs);
     auto *testLayout = new QVBoxLayout(testPage);
-    auto *testHint = new QLabel(tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"), testPage);
+    auto *testHint = m_testHint = new QLabel(testPage);
     testHint->setProperty("role", "hint");
     HelpText::attach(testHint);
     m_testInput = new QPlainTextEdit(testPage);
@@ -368,6 +401,8 @@ void CustomProtocolDialog::buildUi()
     connect(duplicate, &QPushButton::clicked, this, &CustomProtocolDialog::duplicateProtocol);
     connect(remove, &QPushButton::clicked, this, &CustomProtocolDialog::deleteProtocol);
     connect(m_list, &QListWidget::currentRowChanged, this, &CustomProtocolDialog::currentChanged);
+    connect(m_format, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateFormatRows);
+    connect(m_templates, &QPlainTextEdit::textChanged, this, &CustomProtocolDialog::updateTemplatePreview);
     connect(m_lengthMode, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateLengthRows);
     connect(m_includesHeader, &QCheckBox::toggled, this, &CustomProtocolDialog::updateLengthRows);
     connect(m_checksumType, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateChecksumRows);
@@ -389,6 +424,66 @@ void CustomProtocolDialog::buildUi()
 
     updateLengthRows();
     updateChecksumRows();
+    updateFormatRows();
+}
+
+bool CustomProtocolDialog::isTextFormat() const
+{
+    return m_format->currentData().toString() == QLatin1String("text");
+}
+
+void CustomProtocolDialog::updateFormatRows()
+{
+    const bool text = isTextFormat();
+    m_basicForm->setRowVisible(m_header, !text);
+    m_basicForm->setRowVisible(m_tail, !text);
+    m_lengthGroup->setVisible(!text);
+    m_fieldsGroup->setVisible(!text);
+    m_checksumGroup->setVisible(!text);
+    m_templateGroup->setVisible(text);
+    m_testHint->setText(text ? tr("粘设备实际打印的几行文字，按当前的模板解析。")
+                             : tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"));
+    m_testInput->setPlaceholderText(text ? QStringLiteral("speed=1500,iq=2.31\nready")
+                                         : QStringLiteral("AA 55 39 30 FE 0C 00 00"));
+    updateTemplatePreview();
+}
+
+void CustomProtocolDialog::updateTemplatePreview()
+{
+    if (!isTextFormat())
+        return;
+    QStringList channels;
+    QStringList errors;
+    const QStringList lines = m_templates->toPlainText().split(QLatin1Char('\n'));
+    int number = 0;
+    for (const QString &line : lines) {
+        if (line.trimmed().isEmpty())
+            continue;
+        ++number;
+        QRegularExpression pattern;
+        QList<ChannelMeta> names;
+        QString error;
+        if (!CustomProtocolDefinition::compileTemplate(line, &pattern, &names, &error)) {
+            errors << tr("第 %1 行：%2").arg(number).arg(error);
+            continue;
+        }
+        for (const ChannelMeta &meta : names) {
+            const QString item = meta.unit.isEmpty() ? meta.name : QStringLiteral("%1 (%2)").arg(meta.name, meta.unit);
+            if (!channels.contains(item))
+                channels << item;
+        }
+    }
+    QString text;
+    if (!channels.isEmpty())
+        text = tr("通道：%1").arg(channels.join(tr("、")));
+    if (!errors.isEmpty())
+        text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + errors.join(QLatin1Char('\n'));
+    if (text.isEmpty())
+        text = tr("还没写模板");
+    m_templatePreview->setText(text);
+    m_templatePreview->setProperty("error", !errors.isEmpty());
+    m_templatePreview->style()->unpolish(m_templatePreview);  // 换了 error 属性，样式表要重新套一次才变色
+    m_templatePreview->style()->polish(m_templatePreview);
 }
 
 void CustomProtocolDialog::loadDefinitions(const QJsonArray &protocols)
@@ -507,9 +602,13 @@ void CustomProtocolDialog::loadDefinition(int index)
     if (index < 0 || index >= m_definitions.size())
         return;
 
-    const CustomProtocolDefinition &definition = m_definitions.at(index);
+    // 文本模板没有二进制那几块：二进制的表单填示例，用户切到「二进制帧」时不是一片空白
+    const bool text = m_definitions.at(index).format == CustomFormat::Text;
+    m_name->setText(m_definitions.at(index).name);
+    setComboData(m_format, text ? QStringLiteral("text") : QStringLiteral("binary"));
+    m_templates->setPlainText(m_definitions.at(index).templates.join(QLatin1Char('\n')));
+    const CustomProtocolDefinition definition = text ? defaultDefinition() : m_definitions.at(index);
 
-    m_name->setText(definition.name);
     m_header->setText(QString::fromLatin1(definition.header.toHex(' ')).toUpper());
     m_tail->setText(QString::fromLatin1(definition.tail.toHex(' ')).toUpper());
 
@@ -539,6 +638,7 @@ void CustomProtocolDialog::loadDefinition(int index)
 
     updateLengthRows();
     updateChecksumRows();
+    updateFormatRows();
     m_error->hide();
 }
 
@@ -651,6 +751,23 @@ bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, 
     QJsonObject json;
     json[QStringLiteral("version")] = 1;
     json[QStringLiteral("name")] = m_name->text().trimmed();
+    if (isTextFormat()) {
+        json[QStringLiteral("format")] = QStringLiteral("text");
+        json[QStringLiteral("templates")] = QJsonArray::fromStringList(m_templates->toPlainText().split(QLatin1Char('\n')));
+        if (m_current >= 0 && m_current < m_definitions.size() && !m_definitions.at(m_current).notes.isEmpty())
+            json[QStringLiteral("notes")] = m_definitions.at(m_current).notes;
+        QString parseError;
+        const CustomProtocolDefinition parsed = CustomProtocolDefinition::fromJson(json, &parseError);
+        if (!parseError.isEmpty()) {
+            if (error)
+                *error = parseError;
+            return false;
+        }
+        *definition = parsed;
+        if (error)
+            error->clear();
+        return true;
+    }
     json[QStringLiteral("header")] = m_header->text();
     json[QStringLiteral("tail")] = m_tail->text();
 
@@ -743,6 +860,39 @@ void CustomProtocolDialog::parseTest()
     if (!formDefinition(&definition, &error)) {
         showError(error);
         m_testOutput->setPlainText(tr("表单里有错，先改好再测试：\n%1").arg(error));
+        return;
+    }
+
+    if (definition.format == CustomFormat::Text) {
+        TextTemplateParser parser(definition);
+        const QList<ChannelMeta> channels = definition.channels();
+        QStringList lines;
+        int frames = 0;
+        for (const QString &raw : m_testInput->toPlainText().split(QLatin1Char('\n'))) {
+            const QString line = raw.trimmed();
+            if (line.isEmpty())
+                continue;
+            QList<float> values;
+            if (!parser.parseLine(line, &values)) {
+                lines << tr("文字：%1").arg(line);
+                continue;
+            }
+            ++frames;
+            QStringList parts;
+            for (int i = 0; i < values.size() && i < channels.size(); ++i) {
+                if (std::isnan(values.at(i)))
+                    continue;  // 这一行没有这个通道
+                QString value = QString::number(values.at(i), 'g', 8);
+                if (!channels.at(i).unit.isEmpty())
+                    value += QLatin1Char(' ') + channels.at(i).unit;
+                parts << QStringLiteral("%1 = %2").arg(channels.at(i).name, value);
+            }
+            lines << tr("第 %1 帧：%2").arg(frames).arg(parts.join(QStringLiteral(", ")));
+        }
+        if (lines.isEmpty())
+            lines << tr("先在上面粘几行设备打印的文字");
+        m_testOutput->setPlainText(lines.join(QLatin1Char('\n')));
+        m_error->hide();
         return;
     }
 

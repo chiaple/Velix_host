@@ -8,6 +8,8 @@
 #include <cmath>
 #include <memory>
 
+#include <QRegularExpression>
+#include <QJsonArray>
 #include "comm/customprotocol.h"
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
@@ -61,6 +63,10 @@ private slots:
     void customProtocolThroughDecoder();
     void largeFramesAcrossFeeds();
     void storeValidation();
+    void textTemplateCompile();
+    void textTemplateParse();
+    void textTemplateJson();
+    void textTemplateThroughDecoder();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -517,6 +523,178 @@ void TestProtocol::storeValidation()
     QVERIFY(!store.setDefinitions({invalid}, &error));
     QCOMPARE(store.count(), 2);
     QCOMPARE(changed.count(), 1);
+}
+
+void TestProtocol::textTemplateCompile()
+{
+    QRegularExpression pattern;
+    QList<ChannelMeta> names;
+    QString error;
+    QVERIFY2(CustomProtocolDefinition::compileTemplate(QStringLiteral("speed={Speed:rpm}, iq = {Iq:A}"), &pattern,
+                                                       &names, &error), qPrintable(error));
+    QCOMPARE(names.size(), 2);
+    QCOMPARE(names.at(0).name, QStringLiteral("Speed"));
+    QCOMPARE(names.at(0).unit, QStringLiteral("rpm"));
+    QCOMPARE(names.at(1).name, QStringLiteral("Iq"));
+    QCOMPARE(names.at(1).unit, QStringLiteral("A"));
+    QVERIFY(pattern.match(QStringLiteral("speed=1500,iq=2.5")).hasMatch());       // 空格可有可无
+    QVERIFY(pattern.match(QStringLiteral("  speed=1500, iq =  -2.5  ")).hasMatch());
+    QVERIFY(!pattern.match(QStringLiteral("speed=1500")).hasMatch());              // 整行都要对上
+    QVERIFY(!pattern.match(QStringLiteral("speed=abc,iq=1")).hasMatch());
+    QVERIFY(!pattern.match(QStringLiteral("SPEED=1,iq=1")).hasMatch());            // 区分大小写
+
+    // 正则里有特殊意义的字符原样对；{{ }} 是字面上的花括号；{*} 是任意文字
+    QVERIFY(CustomProtocolDefinition::compileTemplate(QStringLiteral("{*}[T] ({{a}}) {x}*2"), &pattern, &names));
+    QCOMPARE(names.size(), 1);
+    QVERIFY(pattern.match(QStringLiteral("12:00:01 [T] ({a}) 3*2")).hasMatch());
+    QVERIFY(pattern.match(QStringLiteral("[T] ({a}) 3*2")).hasMatch());
+    QVERIFY(!pattern.match(QStringLiteral("[T] (a) 3*2")).hasMatch());
+
+    // 写错的
+    for (const char *bad : {"", "speed=1", "a={x", "a=x}", "{} ", "{x}{x}", "{:A}"}) {
+        error.clear();
+        QVERIFY2(!CustomProtocolDefinition::compileTemplate(QString::fromUtf8(bad), &pattern, &names, &error), bad);
+        QVERIFY(!error.isEmpty());
+    }
+}
+
+void TestProtocol::textTemplateParse()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("文本");
+    definition.format = CustomFormat::Text;
+    definition.templates = {QStringLiteral("speed={Speed:rpm},iq={Iq:A}"), QStringLiteral("T={Temp:°C} iq={Iq:A}")};
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+    // 两行模板里的通道合起来，同名的是同一个
+    const QList<ChannelMeta> channels = definition.channels();
+    QCOMPARE(channels.size(), 3);
+    QCOMPARE(channels.at(0).name, QStringLiteral("Speed"));
+    QCOMPARE(channels.at(1).name, QStringLiteral("Iq"));
+    QCOMPARE(channels.at(2).name, QStringLiteral("Temp"));
+    QCOMPARE(channels.at(2).unit, QStringLiteral("°C"));
+
+    TextTemplateParser parser(definition);
+    QList<float> values;
+    QVERIFY(parser.parseLine(QStringLiteral("speed=1500,iq=-2.25"), &values));
+    QCOMPARE(values.size(), 3);
+    QCOMPARE(values.at(0), 1500.0f);
+    QCOMPARE(values.at(1), -2.25f);
+    QVERIFY(std::isnan(values.at(2)));
+    QVERIFY(parser.parseLine(QStringLiteral("T=36.6 iq=1e-3"), &values));
+    QVERIFY(std::isnan(values.at(0)));
+    QCOMPARE(values.at(1), 0.001f);
+    QCOMPARE(values.at(2), 36.6f);
+    // 十六进制
+    CustomProtocolDefinition hex;
+    hex.name = QStringLiteral("hex");
+    hex.format = CustomFormat::Text;
+    hex.templates = {QStringLiteral("REG {r}")};
+    TextTemplateParser hexParser(hex);
+    QVERIFY(hexParser.parseLine(QStringLiteral("REG 0x1F"), &values));
+    QCOMPARE(values.at(0), 31.0f);
+    QVERIFY(hexParser.parseLine(QStringLiteral("REG -0X10"), &values));
+    QCOMPARE(values.at(0), -16.0f);
+
+    // 按行切：对上的是一帧(原文带着)，对不上的是普通文字，数字行不当数据
+    const QByteArray stream = "speed=1,iq=2\r\nhello\n1,2,3\n#DT 1ms\n";
+    QList<Message> messages;
+    qsizetype pos = 0;
+    while (pos < stream.size()) {
+        const QByteArrayView rest(stream.constData() + pos, stream.size() - pos);
+        const Match match = parser.probe(rest);
+        QCOMPARE(match.status, Match::Weak);
+        messages.append(parser.take(rest, match.length));
+        pos += match.length;
+    }
+    QCOMPARE(messages.size(), 4);
+    QCOMPARE(messages.at(0).kind, Message::Kind::Frame);
+    QCOMPARE(messages.at(0).text, QStringLiteral("speed=1,iq=2"));
+    QCOMPARE(messages.at(1).kind, Message::Kind::Text);
+    QCOMPARE(messages.at(2).kind, Message::Kind::Text);
+    QCOMPARE(messages.at(3).kind, Message::Kind::FrameInterval);
+
+    // 不同模板里同名通道单位不一样：不行
+    definition.templates = {QStringLiteral("a={x:V}"), QStringLiteral("b={x:A}")};
+    QVERIFY(!definition.validate(&error));
+    QVERIFY(error.contains(QStringLiteral("单位")));
+    definition.templates.clear();
+    QVERIFY(!definition.validate(&error));
+}
+
+void TestProtocol::textTemplateJson()
+{
+    const char *json = R"({
+        "version": 1,
+        "name": "电机打印",
+        "format": "text",
+        "templates": ["speed={Speed:rpm},iq={Iq:A}", "  ", "T={Temp}"],
+        "notes": "固件 printf"
+    })";
+    QString error;
+    const CustomProtocolDefinition definition = definitionFrom(json, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(definition.format, CustomFormat::Text);
+    QCOMPARE(definition.templates.size(), 2);  // 空行不算
+    QCOMPARE(definition.notes, QStringLiteral("固件 printf"));
+
+    const CustomProtocolDefinition again = CustomProtocolDefinition::fromJson(definition.toJson(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(again.format, CustomFormat::Text);
+    QCOMPARE(again.templates, definition.templates);
+    QVERIFY(!definition.toJson().contains(QStringLiteral("header")));  // 文本模板不写二进制那些
+    QVERIFY(dynamic_cast<TextTemplateParser *>(definition.makeParser().get()));
+
+    // 老定义没有 format：还是二进制
+    const CustomProtocolDefinition binary = definitionFrom(R"({"name": "b", "length": {"mode": "fixed", "frame": 2},
+        "fields": [{"type": "u8", "offset": 0}]})", &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(binary.format, CustomFormat::Binary);
+    QVERIFY(dynamic_cast<CustomProtocolParser *>(binary.makeParser().get()));
+
+    definitionFrom(R"({"name": "x", "format": "xml"})", &error);
+    QVERIFY(!error.isEmpty());
+    definitionFrom(R"({"name": "x", "format": "text", "templates": ["a={"]})", &error);
+    QVERIFY(!error.isEmpty());
+
+    // 跟二进制的放在一起存
+    CustomProtocolStore store;
+    QVERIFY2(store.fromJson(QJsonArray{definition.toJson(), binary.toJson()}, &error), qPrintable(error));
+    QCOMPARE(store.find(QStringLiteral("电机打印"))->format, CustomFormat::Text);
+}
+
+void TestProtocol::textTemplateThroughDecoder()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("文本");
+    definition.format = CustomFormat::Text;
+    definition.templates = {QStringLiteral("speed={Speed:rpm},iq={Iq:A}")};
+
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    QSignalSpy data(&decoder, &StreamDecoder::dataLineReceived);
+    QSignalSpy shown(&decoder, &StreamDecoder::textDisplayed);
+
+    decoder.feed("speed=15");  // 半截：等换行
+    QCOMPARE(frames.count(), 0);
+    decoder.feed("00,iq=2.5\r\nready\r\n");
+    QCOMPARE(frames.count(), 1);
+    const QList<QList<float>> got = frames.at(0).at(0).value<QList<QList<float>>>();
+    QCOMPARE(got.size(), 1);
+    QCOMPARE(got.at(0), (QList<float>{1500.0f, 2.5f}));
+    QCOMPARE(data.count(), 1);   // 对上模板的一行：流程照样能拿到原文
+    QCOMPARE(text.count(), 1);   // 对不上的：普通文字
+    QCOMPARE(text.at(0).at(0).toString(), QStringLiteral("ready"));
+    QCOMPARE(shown.count(), 2);  // 命令行两行都显示
+
+    // 不换行的提示符：停一会儿也先显示出来(跟内置的文字行一样)
+    decoder.setIdleFlushMs(20);
+    decoder.feed("> ");
+    QTRY_VERIFY(shown.count() >= 3);
+    QCOMPARE(shown.last().at(0).toString(), QStringLiteral("> "));
 }
 
 QTEST_GUILESS_MAIN(TestProtocol)

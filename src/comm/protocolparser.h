@@ -60,4 +60,7 @@ public:
     virtual void reset() {}
     // 不完整消息最多允许等待多少字节。各解析器按协议声明，避免长帧被通用上限截断。
     virtual qsizetype maxPendingBytes() const { return 4096; }
+    // 是不是按文字行解析的(自定义协议的文本模板)：是的话，没换行的半截文字停一会儿也先显示出来，
+    // 终端模式下也照样显示，跟内置的文字行一样
+    virtual bool producesText() const { return false; }
 };
