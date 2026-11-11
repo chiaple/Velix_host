@@ -192,9 +192,19 @@ void TestParameterTile::addressColumn()
     ParameterTile plain(QStringLiteral("p"), store.get());
     plain.loadJson(QJsonObject());
     QVERIFY(plain.findChild<QTableWidget *>()->isColumnHidden(1));
-    // 没有地址的连接方式：「写寄存器」那一行也藏起来
+    // 没有地址的连接方式：「写其他参数」那一行照样在，填参数名
+    bool otherRow = false;
     for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText().startsWith(QStringLiteral("地址")))
+        if (edit->placeholderText() == QStringLiteral("参数名")) {
+            otherRow = true;
+            QVERIFY(edit->isVisibleTo(&plain));
+        }
+    }
+    QVERIFY(otherRow);
+    // 设置里关掉就藏起来
+    plain.loadJson(QJsonObject{{"settings", QJsonObject{{"showOther", false}}}});
+    for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
+        if (edit->placeholderText() == QStringLiteral("参数名"))
             QVERIFY(!edit->isVisibleTo(&plain));
     }
 
@@ -221,7 +231,7 @@ void TestParameterTile::addressColumn()
     QCOMPARE(unnamedTable->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(unnamed.commandFor(QStringLiteral("45404"), QStringLiteral("7")), QStringLiteral("W 45404 7"));
 
-    // 写寄存器那一行：有地址时才有，填不在表里的地址也能写
+    // 写其他参数那一行：Modbus 下提示填地址，填不在表里的地址也能写
     QLineEdit *directAddress = nullptr;
     QLineEdit *directValue = nullptr;
     for (QLineEdit *edit : unnamed.findChildren<QLineEdit *>()) {

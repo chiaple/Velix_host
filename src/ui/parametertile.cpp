@@ -71,26 +71,25 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     layout->setSpacing(4);
     layout->addWidget(m_table, 1);
 
-    // 写寄存器：要写的寄存器不在读取列表里(只写不读的命令寄存器这种)，填地址直接写
+    // 写其他参数：要写的不在表里(Modbus：只写不读、没加进读取列表的寄存器)，填名字或地址直接写
     m_direct = new QWidget(this);
     auto *direct = new QHBoxLayout(m_direct);
     direct->setContentsMargins(0, 0, 0, 0);
     direct->setSpacing(8);
+    m_otherLabel = new QLabel(tr("写其他参数"), m_direct);
     m_directAddress = new QLineEdit(m_direct);
-    m_directAddress->setPlaceholderText(tr("地址，比如 40101"));
-    m_directAddress->setToolTip(tr("保持寄存器写 40001 这种，线圈写 00001 这种(Modscan 的写法)。不用先加进「寄存器…」"));
     m_directValue = new QLineEdit(m_direct);
     m_directValue->setPlaceholderText(tr("值"));
-    m_directValue->setToolTip(tr("寄存器是整数(-32768 ~ 65535)，线圈是 0 或 1。小数、32 位的值先在「寄存器…」里加个点再写"));
     auto *directWrite = new QPushButton(tr("写"), m_direct);
     directWrite->setProperty("size", "small");
     connect(directWrite, &QPushButton::clicked, this, &ParameterTile::writeDirect);
     connect(m_directValue, &QLineEdit::returnPressed, this, &ParameterTile::writeDirect);
-    direct->addWidget(new QLabel(tr("写寄存器"), m_direct));
+    // 名字填完按回车跳到值
+    connect(m_directAddress, &QLineEdit::returnPressed, m_directValue, qOverload<>(&QWidget::setFocus));
+    direct->addWidget(m_otherLabel);
     direct->addWidget(m_directAddress, 1);
     direct->addWidget(m_directValue, 1);
     direct->addWidget(directWrite);
-    m_direct->hide();
     layout->addWidget(m_direct);
     layout->addWidget(m_status);
     enableSettings();
@@ -163,11 +162,10 @@ void ParameterTile::refresh()
         names.append(deviceName(channel));
     if (listed != m_listed || names != m_listedNames)
         rebuild();
-    // 没有地址的连接方式(不是 Modbus)：「地址」那一列和「写寄存器」那一行藏起来，不占地方
+    // 没有地址的连接方式(不是 Modbus)：「地址」那一列藏起来，不占地方
     if (m_table->isColumnHidden(AddressColumn) == m_store->hasAddresses())
         m_table->setColumnHidden(AddressColumn, !m_store->hasAddresses());
-    if (m_direct->isHidden() == m_store->hasAddresses())
-        m_direct->setVisible(m_store->hasAddresses());
+    refreshOtherRow();
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = m_store->latestValue(m_listed.at(row));
@@ -296,12 +294,28 @@ void ParameterTile::writeRow(int row)
     m_status->setText(tr("已发送 %1。写没写成看命令行，当前值会跟着变").arg(command));
 }
 
+void ParameterTile::refreshOtherRow()
+{
+    if (m_direct->isHidden() == m_showOther)
+        m_direct->setVisible(m_showOther);
+    // 提示文字跟着连接方式：Modbus 填地址，别的设备填参数名(换成写命令模板里的 ${name})
+    const bool modbus = m_store->hasAddresses();
+    const QString placeholder = modbus ? tr("地址，比如 40101") : tr("参数名");
+    if (m_directAddress->placeholderText() == placeholder)
+        return;
+    m_directAddress->setPlaceholderText(placeholder);
+    m_directAddress->setToolTip(modbus ? tr("不在表里的寄存器也能写：保持寄存器写 40001 这种，线圈写 00001 这种(Modscan 的写法)")
+                                       : tr("表里没有的参数也能写：发送时换成写命令模板里的 ${name}"));
+    m_directValue->setToolTip(modbus ? tr("按地址写：寄存器是整数(-32768 ~ 65535)，线圈是 0 或 1。小数、32 位的值先在「寄存器…」里加个点再写")
+                                     : tr("换成写命令模板里的 ${value}"));
+}
+
 void ParameterTile::writeDirect()
 {
     const QString address = m_directAddress->text().trimmed();
     const QString value = m_directValue->text().trimmed();
     if (address.isEmpty() || value.isEmpty()) {
-        m_status->setText(tr("写寄存器：地址和值都要填"));
+        m_status->setText(tr("写其他参数：%1和值都要填").arg(m_store->hasAddresses() ? tr("地址") : tr("参数名")));
         return;
     }
     const QString command = commandFor(address, value);
@@ -426,6 +440,8 @@ void ParameterTile::openSettings()
     format->addItem(tr("十六进制(整数)"), int(Format::Hex));
     format->addItem(tr("二进制(整数，看每一位)"), int(Format::Binary));
     format->setCurrentIndex(format->findData(int(m_format)));
+    auto *showOther = new QCheckBox(tr("表格下面显示「写其他参数」(写表里没有的参数 / 地址)"), &dialog);
+    showOther->setChecked(m_showOther);
     auto *showAll = new QCheckBox(tr("列出全部通道(以后新出现的也列)"), &dialog);
     showAll->setChecked(m_showAll);
     auto *list = new QListWidget(&dialog);
@@ -448,6 +464,7 @@ void ParameterTile::openSettings()
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("当前值显示"), format);
     form->addRow(tr("小数位数"), decimals);
+    form->addRow(QString(), showOther);
     form->addRow(tr("列哪些通道"), showAll);
     form->addRow(QString(), list);
     form->addRow(buttons);
@@ -458,6 +475,7 @@ void ParameterTile::openSettings()
     m_lineEnding = ending->currentData().toByteArray();
     m_decimals = decimals->value();
     m_format = Format(format->currentData().toInt());
+    m_showOther = showOther->isChecked();
     m_showAll = showAll->isChecked();
     m_channels.clear();
     for (int row = 0; row < list->count(); ++row) {
@@ -468,7 +486,7 @@ void ParameterTile::openSettings()
     refresh();
 }
 
-// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}}
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}, "showOther": true}
 QJsonObject ParameterTile::saveSettings() const
 {
     QJsonArray channels;
@@ -479,7 +497,7 @@ QJsonObject ParameterTile::saveSettings() const
         notes.insert(it.key(), it.value());
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
             {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)},
-            {"notes", notes}};
+            {"notes", notes}, {"showOther", m_showOther}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -493,6 +511,7 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
     m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
+    m_showOther = settings.value("showOther").toBool(true);
     m_notes.clear();
     const QJsonObject notes = settings.value("notes").toObject();
     for (auto it = notes.constBegin(); it != notes.constEnd(); ++it) {

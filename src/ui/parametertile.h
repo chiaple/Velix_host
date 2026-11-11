@@ -67,7 +67,9 @@ private:
     ChannelStore *m_store;
     QTableWidget *m_table;
     QLabel *m_status;
-    // 「写寄存器」那一行：不在表里(没加进读取列表)的地址也能写。有地址的连接方式(Modbus)才显示
+    QLabel *m_otherLabel = nullptr;
+    // 「写其他参数」那一行：不在表里的参数(Modbus 是没加进读取列表的地址)也能写，跟表里的「写」用同一个模板。
+    // 一直都在(设置里可以藏起来)，提示文字跟着连接方式变
     QWidget *m_direct = nullptr;
     QLineEdit *m_directAddress = nullptr;
     QLineEdit *m_directValue = nullptr;
@@ -80,6 +82,8 @@ private:
     QString m_template = QStringLiteral("W ${name} ${value}");
     QByteArray m_lineEnding = "\r\n";
     int m_decimals = 3;
+    bool m_showOther = true;  // 「写其他参数」那一行
+    void refreshOtherRow();   // 按有没有地址换提示文字
     Format m_format = Format::Decimal;
     QHash<QString, QString> m_notes;  // 设备给的名字 → 备注
     QList<int> m_listed;
