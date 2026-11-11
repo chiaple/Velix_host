@@ -1702,7 +1702,15 @@ void MainWindow::connectDataFlow()
             m_lastReceive.invalidate();
             const bool csvFile = qobject_cast<CsvSource *>(source);
             m_csvDataLoaded = false;
-            if (source != m_lastOpened || csvFile) {
+            // 同一种连接方式，但事先定好的通道变了(Modbus 改了寄存器表)：也当成换了数据源
+            QString layout;
+            for (ConnectionPanel *panel : std::as_const(m_panels)) {
+                if (panel->source() == source)
+                    layout = panel->channelLayout();
+            }
+            const bool layoutChanged = layout != m_lastLayout;
+            m_lastLayout = layout;
+            if (source != m_lastOpened || csvFile || layoutChanged) {
                 const QJsonArray functionDefinitions = m_functions->functions();
                 if (csvFile) m_pendingCsvFunctions = functionDefinitions;
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错

@@ -27,6 +27,7 @@ public:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     QString brief() const override;
+    QString channelLayout() const override;  // 寄存器表：点改了，通道就跟上次不一样
 
 private:
     ModbusConfig config() const;  // 按面板上填的拼出来

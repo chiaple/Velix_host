@@ -36,6 +36,10 @@ public:
     // 工具栏「连接」按钮上跟在连接方式后面的一句话(串口是 "COM3 · 115200"，TCP 是 "192.168.1.10:8080")。
     // 参数都在点开的卡片里改，卡片收起、连接状态变了时主窗口重新读一遍。没有就返回空
     virtual QString brief() const { return {}; }
+    // 这次连接会有哪些通道，能事先说清楚的(Modbus：寄存器表)写在这里。
+    // 跟上次连的不一样，连上时就当成换了数据源，把上次的通道清掉(不然少了的那些还挂在通道列表里)。
+    // 事先不知道的(串口、TCP 这些，设备发什么算什么)返回空
+    virtual QString channelLayout() const { return {}; }
 
 signals:
     void message(const QString &text);  // 要在命令行里提示一句(比如参数没改成功)

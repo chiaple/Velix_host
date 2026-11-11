@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -463,4 +464,9 @@ void ModbusPanel::editPoints()
     m_points = points;
     updatePointsLabel();
     emit summaryChanged();
+}
+
+QString ModbusPanel::channelLayout() const
+{
+    return QString::fromUtf8(QJsonDocument(Modbus::pointsToJson(m_points)).toJson(QJsonDocument::Compact));
 }
