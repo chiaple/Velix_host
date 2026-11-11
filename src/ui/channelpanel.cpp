@@ -1,5 +1,6 @@
 #include "ui/channelpanel.h"
 
+#include <QEvent>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -10,6 +11,9 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <functional>
+#include <memory>
+
 #include "data/channelstore.h"
 #include "data/channelsender.h"
 #include "data/functionmanager.h"
@@ -18,6 +22,32 @@
 #include <QMenu>
 #include "ui/channellistmodel.h"
 #include "ui/helptext.h"
+
+namespace {
+
+// 控件显示出来、大小变了时调一下 callback(给只有 lambda、没有自己类的地方用)
+class ResizeWatcher : public QObject
+{
+public:
+    ResizeWatcher(std::function<void()> callback, QObject *parent)
+        : QObject(parent)
+        , m_callback(std::move(callback))
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show)
+            m_callback();
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    std::function<void()> m_callback;
+};
+
+} // namespace
 
 
 ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
@@ -139,21 +169,79 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(true);
     header->setMinimumSectionSize(36);
-    const int defaults[] = {104, 56, 88};  // 通道、地址、数值(侧边栏最窄 320 时，单位那一列也放得下)
+    // 侧边栏窄，不要横向滚动条(最后一列占剩下的地方)
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    static const int kDefaults[] = {104, 56, 88};  // 通道、地址、数值(侧边栏最窄 320 时，单位那一列也放得下)
+    constexpr int kLastColumnRoom = 56;            // 给最后一列(单位)至少留这么宽(表头「单位」两个字放得下)
     const QList<QVariant> saved = QSettings().value(QStringLiteral("channelList/columnWidths")).toList();
     for (int column = 0; column < 3; ++column)
-        table->setColumnWidth(column, qMax(36, saved.value(column, defaults[column]).toInt()));
-    connect(header, &QHeaderView::sectionResized, this, [header](int section) {
+        table->setColumnWidth(column, qMax(36, saved.value(column, kDefaults[column]).toInt()));
+
+    // 前三列加起来不能超过表格的宽度(给单位留一点)：没有横向滚动条，拖出去的分隔线就抓不回来了。
+    // 用户拖宽一列时，先从别的列里最宽的那列让出地方；侧边栏变窄时缩最宽的那一列
+    static const int kMinimums[] = {60, 40, 60};  // 被挤的时候最窄缩到多少(数值再窄就只剩「0…」了)
+    auto clamping = std::make_shared<bool>(false);
+    auto clamp = [table, header, clamping](int section) {
+        if (*clamping)
+            return;
+        // 还没显示出来、还没排好(刚建好时表格只有几十像素宽)：不动，不然存好的宽度被缩没了
+        const int available = table->viewport()->width() - kLastColumnRoom;
+        if (!table->isVisible() || available < 150)
+            return;
+        int total = 0;
+        for (int column = 0; column < 3; ++column)
+            total += header->sectionSize(column);
+        int overflow = total - available;
+        if (overflow <= 0)
+            return;
+        *clamping = true;
+        // 先缩别的列里最宽的(拖哪一列就保住哪一列，跟它抢地方)，别的都缩到最窄了才缩正在拖的这一列
+        while (overflow > 0) {
+            int target = -1;
+            for (int column = 0; column < 3; ++column) {
+                if (column == section || header->sectionSize(column) <= kMinimums[column])
+                    continue;
+                if (target < 0 || header->sectionSize(column) > header->sectionSize(target))
+                    target = column;
+            }
+            if (target < 0) {
+                if (section < 0 || section >= 3 || header->sectionSize(section) <= kMinimums[section])
+                    break;  // 都缩到最窄了
+                target = section;
+            }
+            const int shrink = qMin(overflow, header->sectionSize(target) - kMinimums[target]);
+            header->resizeSection(target, header->sectionSize(target) - shrink);
+            overflow -= shrink;
+        }
+        *clamping = false;
+    };
+    connect(header, &QHeaderView::sectionResized, this, [header, clamp, clamping](int section) {
+        if (*clamping)
+            return;
+        clamp(section < 3 ? section : -1);
         if (section >= 3)
-            return;  // 单位那一列是占剩下的，不用存
+            return;  // 单位那一列是占剩下的，不用存(侧边栏变窄时自动缩的也不存，变宽了还是原来的)
         QList<QVariant> widths;
         for (int column = 0; column < 3; ++column)
             widths.append(header->sectionSize(column));
         QSettings().setValue(QStringLiteral("channelList/columnWidths"), widths);
     });
-    connect(header, &QHeaderView::sectionHandleDoubleClicked, table, &QTableView::resizeColumnToContents);
-    // 侧边栏窄，不要横向滚动条(最后一列占剩下的地方)；前几列拖得太宽时，单位那一列被挤到看不见，拖回来就有了
-    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // 表格显示出来、变宽变窄(拖侧边栏)时也查一遍：存着的宽度太宽(以前拖出去过)，打开时就缩回来
+    table->viewport()->installEventFilter(new ResizeWatcher([clamp] { clamp(-1); }, table->viewport()));
+    connect(header, &QHeaderView::sectionHandleDoubleClicked, table, [table, clamp](int column) {
+        table->resizeColumnToContents(column);
+        clamp(column);
+    });
+    // 右键表头：调乱了一下恢复
+    header->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(header, &QWidget::customContextMenuRequested, this, [table, header](const QPoint &pos) {
+        QMenu menu;
+        menu.addAction(tr("恢复默认列宽"), table, [table] {
+            for (int column = 0; column < 3; ++column)
+                table->setColumnWidth(column, kDefaults[column]);
+        });
+        menu.exec(header->mapToGlobal(pos));
+    });
 
     // 分隔行跨所有列显示「function」；模型重置后要重新设
     auto updateSeparatorSpan = [table, model] {
