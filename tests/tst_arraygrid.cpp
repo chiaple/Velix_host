@@ -15,6 +15,7 @@ private slots:
     void detectRowColumn();
     void detectNumbered();
     void detectNothing();
+    void upsample();
 };
 
 void TestArrayGrid::compare()
@@ -114,6 +115,31 @@ void TestArrayGrid::detectNothing()
     QVERIFY(!ArrayGrid::detect(unnamed).found);
     QVERIFY(!ArrayGrid::detect({QStringLiteral("正弦"), QStringLiteral("余弦"), QStringLiteral("方波")}).found);
     QVERIFY(!ArrayGrid::detect({QStringLiteral("T1"), QStringLiteral("T2"), QStringLiteral("T3")}).found);
+}
+
+void TestArrayGrid::upsample()
+{
+    // 1 × 2：左 0 右 4，分成 1 × 4 小格(每格 2 × 2，取第一行)：边上夹住、中间按比例
+    const QList<double> line = ArrayGrid::upsample({0.0, 4.0}, 1, 2, 2);
+    QCOMPARE(line.size(), 2 * 4);
+    QCOMPARE(line[0], 0.0);  // 最左一小格在原来格子中心的左边：夹在 0
+    QCOMPARE(line[1], 1.0);  // 中心右边 1/4 格
+    QCOMPARE(line[2], 3.0);
+    QCOMPARE(line[3], 4.0);
+    QCOMPARE(line[4], 0.0);  // 第二行跟第一行一样(只有一行原始数据)
+
+    // 不插值：原样
+    QCOMPARE(ArrayGrid::upsample({1, 2, 3, 4}, 2, 2, 1), (QList<double>{1, 2, 3, 4}));
+
+    // 空值：靠近有值格子的小格用有值的补；落在空格子正中(只跟它有关)的小格还是空的，不编数；全是空值也是 NaN
+    const QList<double> holes = ArrayGrid::upsample({2.0, NAN}, 1, 2, 2);
+    QCOMPARE(holes[2], 2.0);
+    QVERIFY(std::isnan(holes[3]));
+    QVERIFY(std::isnan(ArrayGrid::upsample({NAN, NAN}, 1, 2, 3)[1]));
+
+    // 平的场插值后还是平的
+    for (double v : ArrayGrid::upsample(QList<double>(12, 7.5), 3, 4, 4))
+        QCOMPARE(v, 7.5);
 }
 
 QTEST_MAIN(TestArrayGrid)

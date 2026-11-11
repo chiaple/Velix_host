@@ -60,6 +60,41 @@ void squarish(int n, int *rows, int *columns)
 
 }  // namespace
 
+QList<double> upsample(const QList<double> &values, int rows, int columns, int factor)
+{
+    if (factor <= 1 || rows <= 0 || columns <= 0)
+        return values;
+    const int outRows = rows * factor, outColumns = columns * factor;
+    QList<double> result(qsizetype(outRows) * outColumns, std::numeric_limits<double>::quiet_NaN());
+    auto at = [&](int r, int c) {
+        const qsizetype i = qsizetype(r) * columns + c;
+        return i < values.size() ? values[i] : std::numeric_limits<double>::quiet_NaN();
+    };
+    for (int r = 0; r < outRows; ++r) {
+        // 小格的中心对应到原来格子的坐标(原来格子的中心是整数)，夹在边上：最外面一圈不往外推
+        const double y = std::clamp((r + 0.5) / factor - 0.5, 0.0, double(rows - 1));
+        const int r0 = int(std::floor(y)), r1 = std::min(r0 + 1, rows - 1);
+        const double fy = y - r0;
+        for (int c = 0; c < outColumns; ++c) {
+            const double x = std::clamp((c + 0.5) / factor - 0.5, 0.0, double(columns - 1));
+            const int c0 = int(std::floor(x)), c1 = std::min(c0 + 1, columns - 1);
+            const double fx = x - c0;
+            const double corners[4] = {at(r0, c0), at(r0, c1), at(r1, c0), at(r1, c1)};
+            const double weights[4] = {(1 - fy) * (1 - fx), (1 - fy) * fx, fy * (1 - fx), fy * fx};
+            double sum = 0.0, weight = 0.0;
+            for (int k = 0; k < 4; ++k) {
+                if (std::isfinite(corners[k]) && weights[k] > 0) {
+                    sum += corners[k] * weights[k];
+                    weight += weights[k];
+                }
+            }
+            if (weight > 1e-12)
+                result[qsizetype(r) * outColumns + c] = sum / weight;
+        }
+    }
+    return result;
+}
+
 Detected detect(const QStringList &names)
 {
     static const QRegularExpression rowColumn(QStringLiteral(R"(^(.*?)(\d+)\s*[-_.x×:]\s*(\d+)$)"));

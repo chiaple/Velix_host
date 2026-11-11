@@ -3,7 +3,7 @@
     "description": "配合「测试数据」：先在连接卡片里勾「附带 6×8 温度阵列」再连接。运行时右键阵列图「把现在的存为参考」，每 12 秒有 2 秒故障，右上角会热起来、变粉",
     "tiles": [
         {"type": "array", "title": "6×8 温度", "x": 0, "y": 0, "w": 140, "h": 80,
-         "settings": {"first": 16, "rows": 6, "columns": 8, "threshold": 15}},
+         "settings": {"first": 16, "rows": 6, "columns": 8, "threshold": 15, "interpolation": 4}},
         {"type": "enum", "title": "状态", "x": 142, "y": 0, "w": 98, "h": 24,
          "settings": {"channel": 13, "showRaw": false, "items": [
              {"value": 0, "text": "停机"},

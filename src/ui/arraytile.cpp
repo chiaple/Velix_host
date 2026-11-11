@@ -61,6 +61,7 @@ public:
     double minimum = 0.0;
     double maximum = 1.0;
     int thresholdPercent = 10;  // 偏差超过量程的百分之几算「不一样」
+    int interpolation = 1;      // 插值细分：每格分成 n × n 小格显示(1 = 不插值，最多 4)
     QList<double> reference;    // 空 = 没有参考
 
     int cellCount() const { return rows * columns; }
@@ -175,14 +176,24 @@ void ArrayView::paintEvent(QPaintEvent *)
     empty.setAlphaF(0.10f);
     auto gray = [&](double v) { return mix(dark, pal.text, (v - m_low) / span * 0.92); };
 
+    // 插值细分：两边都插成 (行·n) × (列·n) 的小格；跟参考比也按小格比，偏差大的地方是一团平滑的强调色。
+    // 下面的偏差柱子、「几格超出」还是按实测的格子算
+    const int factor = std::clamp(interpolation, 1, 4);
+    const int fineRows = rows * factor, fineColumns = columns * factor;
+    const double fineW = l.cellW / factor, fineH = l.cellH / factor;
+    const double fineGap = factor == 1 ? l.gap : (std::min(fineW, fineH) >= 5 ? 1.0 : 0.0);
+    const QList<double> fineLive = ArrayGrid::upsample(values, rows, columns, factor);
+    const QList<double> fineReference = hasReference ? ArrayGrid::upsample(reference, rows, columns, factor) : QList<double>();
+
     auto drawPanel = [&](const QRectF &panel, const QList<double> &data, bool live, const QString &label) {
         painter.setFont(ScreenStyle::font(10, true));
         painter.setPen(pal.dim);
-        painter.drawText(QRectF(panel.left(), panel.top() - 16, panel.width(), 14), Qt::AlignLeft | Qt::AlignVCenter, label);
-        for (int r = 0; r < rows; ++r) {
-            for (int c = 0; c < columns; ++c) {
-                const int i = r * columns + c;
-                const QRectF cell(panel.left() + c * l.cellW, panel.top() + r * l.cellH, l.cellW - l.gap, l.cellH - l.gap);
+        painter.drawText(QRectF(panel.left(), panel.top() - 16, panel.width(), 14), Qt::AlignLeft | Qt::AlignVCenter,
+                         factor > 1 ? tr("%1 · 插值 %2×%2").arg(label).arg(factor) : label);
+        for (int r = 0; r < fineRows; ++r) {
+            for (int c = 0; c < fineColumns; ++c) {
+                const int i = r * fineColumns + c;
+                const QRectF cell(panel.left() + c * fineW, panel.top() + r * fineH, fineW - fineGap, fineH - fineGap);
                 const double v = data.value(i, kNaN);
                 if (!std::isfinite(v)) {
                     painter.fillRect(cell, empty);
@@ -190,15 +201,19 @@ void ArrayView::paintEvent(QPaintEvent *)
                 }
                 QColor color = gray(v);
                 // 实时这边跟参考差得多的格子染成强调色，差得越多越粉
-                if (live && hasReference && std::isfinite(comparison.diffs.value(i)) && comparison.diffs[i] > threshold)
-                    color = mix(color, pal.accent, 0.55 + 0.4 * std::min(1.0, comparison.diffs[i] / (threshold * 3)));
+                if (live && hasReference) {
+                    const double ref = fineReference.value(i, kNaN);
+                    const double diff = std::isfinite(ref) ? std::abs(v - ref) : 0.0;
+                    if (diff > threshold)
+                        color = mix(color, pal.accent, 0.55 + 0.4 * std::min(1.0, diff / (threshold * 3)));
+                }
                 painter.fillRect(cell, color);
             }
         }
     };
     if (hasReference)
-        drawPanel(l.reference, reference, false, tr("参考"));
-    drawPanel(l.live, values, true, tr("实时"));
+        drawPanel(l.reference, fineReference, false, tr("参考"));
+    drawPanel(l.live, fineLive, true, tr("实时"));
 
     // 偏差柱子：每格一根(放不下时几格并一根取最大)，超过阈值的是强调色，几乎没差的是贴底的一道细线
     painter.setFont(ScreenStyle::font(10));
@@ -256,6 +271,8 @@ void ArrayView::mouseMoveEvent(QMouseEvent *event)
     const double now = currentValues().value(i, kNaN);
     auto text = [](double v) { return std::isfinite(v) ? QString::number(v, 'g', 6) : QStringLiteral("—"); };
     QString tip = tr("第 %1 行第 %2 列 · %3\n实时 %4").arg(r + 1).arg(c + 1).arg(name, text(now));
+    if (interpolation > 1)
+        tip += tr("\n(插值显示：这里写的是这一格的实测值)");
     if (!reference.isEmpty()) {
         const double ref = reference.value(i, kNaN);
         tip += tr("\n参考 %1\n偏差 %2").arg(text(ref), text(std::isfinite(now) && std::isfinite(ref) ? now - ref : kNaN));
@@ -354,6 +371,13 @@ void ArrayTile::openSettings()
     };
     connect(autoRange, &QCheckBox::toggled, &dialog, syncRange);
     syncRange();
+    auto *interpolation = new QComboBox(&dialog);
+    interpolation->addItem(tr("不插值"), 1);
+    for (int n = 2; n <= 4; ++n)
+        interpolation->addItem(tr("%1×%1(每格分成 %2 小格)").arg(n).arg(n * n), n);
+    interpolation->setCurrentIndex(qMax(0, interpolation->findData(m_view->interpolation)));
+    interpolation->setToolTip(tr("按相邻格子估出中间的值，显示成平滑的场(像红外热像仪)。估出来的不是实测值，"
+                                 "偏差统计只按实测的格子算"));
     auto *threshold = new QSpinBox(&dialog);
     threshold->setRange(1, 100);
     threshold->setSuffix(QStringLiteral(" %"));
@@ -397,6 +421,7 @@ void ArrayTile::openSettings()
     form->addRow(QString(), autoRange);
     form->addRow(tr("最小"), minimum);
     form->addRow(tr("最大"), maximum);
+    form->addRow(tr("插值"), interpolation);
     form->addRow(tr("偏差阈值"), threshold);
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted)
@@ -412,19 +437,20 @@ void ArrayTile::openSettings()
     m_view->minimum = minimum->value();
     m_view->maximum = maximum->value();
     m_view->thresholdPercent = threshold->value();
+    m_view->interpolation = interpolation->currentData().toInt();
     if (shapeChanged)
         m_view->reference.clear();  // 格子换了，原来的参考对不上
     m_view->update();
 }
 
-// 保存：{"first": 0, "rows": 8, "columns": 8, "autoRange": true, "min": 0, "max": 1, "threshold": 10,
+// 保存：{"first": 0, "rows": 8, "columns": 8, "autoRange": true, "min": 0, "max": 1, "threshold": 10, "interpolation": 1,
 //        "reference": [0.1, null, ...](没有参考时不写；空值存成 null), "auto": true(还没手动设置过，自动识别)}
 QJsonObject ArrayTile::saveSettings() const
 {
     QJsonObject settings{{"first", m_view->first},         {"rows", m_view->rows},
                          {"columns", m_view->columns},     {"autoRange", m_view->autoRange},
                          {"min", m_view->minimum},         {"max", m_view->maximum},
-                         {"threshold", m_view->thresholdPercent}};
+                         {"threshold", m_view->thresholdPercent}, {"interpolation", m_view->interpolation}};
     if (m_auto)
         settings.insert("auto", true);  // 还没手动设置过：重启后通道出来时照样自动识别
     if (!m_view->reference.isEmpty()) {
@@ -447,6 +473,7 @@ void ArrayTile::loadSettings(const QJsonObject &settings)
     m_view->minimum = settings.value("min").toDouble(0.0);
     m_view->maximum = settings.value("max").toDouble(1.0);
     m_view->thresholdPercent = qBound(1, settings.value("threshold").toInt(10), 100);
+    m_view->interpolation = qBound(1, settings.value("interpolation").toInt(1), 4);
     m_view->reference.clear();
     for (const QJsonValue &value : settings.value("reference").toArray())
         m_view->reference.append(value.isDouble() ? value.toDouble() : kNaN);

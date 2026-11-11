@@ -20,6 +20,12 @@ Comparison compare(const QList<double> &current, const QList<double> &reference,
 // values 按顺序分成 buckets 段，每段取最大(NaN 跳过，整段都是 NaN 时是 NaN)。buckets ≥ values 个数时原样返回
 QList<double> bucketMax(const QList<double> &values, int buckets);
 
+// 插值细分：rows × columns 的格子每格再分成 factor × factor 小格，按双线性插值估出中间的值
+// (像红外热像仪把 8×8 显示成平滑的温度场)。结果是 (rows·factor) × (columns·factor)，一行一行排。
+// 空值(NaN)的格子不参与：只用周围有值的格子按权重补；落在空格子正中(只跟它有关)或周围全是空值的小格还是 NaN，
+// 不编数。factor ≤ 1 原样返回
+QList<double> upsample(const QList<double> &values, int rows, int columns, int factor);
+
 // 从通道名里认出一组阵列，阵列图自动填起始通道和行列数用。认两种写法：
 //   行列：T1-1、T1-2 … T6-8(前缀一样，后面「行 分隔 列」，分隔可以是 - _ . x × :)，按一行一行连着排
 //   编号：T0、T1 … T63(前缀一样，编号一个接一个)：个数是平方数就排成正方形，不然排成最接近正方形的(列 ≥ 行)
