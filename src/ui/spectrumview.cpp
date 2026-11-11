@@ -429,7 +429,7 @@ QRectF SpectrumView::drawHarmonics(QPainter &painter, const QRectF &plot)
 void SpectrumView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
-    painter.fillRect(rect(), background());
+    painter.fillRect(rect(), background(this));
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();

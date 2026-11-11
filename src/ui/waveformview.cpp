@@ -498,7 +498,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     countFrameRate();
 
     QPainter painter(this);
-    painter.fillRect(rect(), background());
+    painter.fillRect(rect(), background(this));
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
@@ -908,7 +908,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
         painter.drawRoundedRect(tag, 3, 3);
-        painter.setPen(background());  // 实心标签上的字用背景色，正好反过来
+        painter.setPen(background(this));  // 实心标签上的字用背景色，正好反过来
         painter.drawText(tag, Qt::AlignCenter, names[i]);
     }
 
@@ -1120,7 +1120,7 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
         painter.drawRoundedRect(m_triggerHandle, 3, 3);
-        painter.setPen(background());  // 实心标签上的字用背景色，跟测量游标的 A / B 一样
+        painter.setPen(background(this));  // 实心标签上的字用背景色，跟测量游标的 A / B 一样
         painter.drawText(m_triggerHandle, Qt::AlignCenter,
                          inside ? QStringLiteral("T") : (y < plot.top() ? QStringLiteral("▲") : QStringLiteral("▼")));
     }
@@ -1308,7 +1308,7 @@ void WaveformView::drawHover(QPainter &painter, const TimeWindow::Range &range, 
         const double v = double(m_store->valueAt(c, frame));
         if (!std::isfinite(v))
             continue;
-        painter.setPen(QPen(background(), 1.5));
+        painter.setPen(QPen(background(this), 1.5));
         painter.setBrush(m_store->channel(c).color);
         painter.drawEllipse(QPointF(x, yOfValue(v)), 3.5, 3.5);
     }

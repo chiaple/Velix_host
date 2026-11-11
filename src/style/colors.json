@@ -113,6 +113,16 @@
                 { "key": "haloDim", "label": "刻度、面板边框", "dark": "#4b505b", "light": "#a4aab5" },
                 { "key": "haloGlow", "label": "矢量、余辉、光晕", "dark": "#b9a8ff", "light": "#6a52d6" }
             ]
+        },
+        {
+            "name": "大屏模式的页面",
+            "colors": [
+                { "key": "screenBg", "label": "背景", "dark": "#050506", "light": "#f7f7f8" },
+                { "key": "screenLine", "label": "控件边框、细线", "dark": "#2a2c32", "light": "#cfd2d8" },
+                { "key": "screenText", "label": "文字、数字", "dark": "#eceef3", "light": "#121418" },
+                { "key": "screenDim", "label": "刻度、序号、空格子", "dark": "#5d616c", "light": "#9aa0ab" },
+                { "key": "screenAccent", "label": "强调(热力图、柱子顶格)", "dark": "#f2a2c4", "light": "#c2397a" }
+            ]
         }
     ]
 }

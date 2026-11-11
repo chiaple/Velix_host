@@ -710,6 +710,11 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         });
     }
     menu.addSeparator();
+    QAction *screen = menu.addAction(tr("大屏模式"), this, [canvas](bool on) { canvas->setScreen(on); });
+    screen->setCheckable(true);
+    screen->setChecked(canvas->isScreen());
+    screen->setToolTip(tr("这一页换成监控大屏的样子：纯黑底、直角细线框、等宽数字。只影响这一页"));
+    menu.setToolTipsVisible(true);
     menu.addAction(tr("锁定布局"), this, [this] { setLayoutLocked(true); });
     menu.exec(canvas->mapToGlobal(pos));
 }
@@ -720,7 +725,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 // {
 //   "version": 5, "currentPage": 0, "windowFrames": 5000,   旧版本的格子大，读的时候换算(见 restoreLayout)
 //   "pages": [
-//     {"name": "页面 1", "tiles": [
+//     {"name": "页面 1", "screen": true(大屏模式，普通页面不写), "tiles": [
 //         {"type": "waveform", "title": "波形 1", "x": 0, "y": 0, "w": 240, "h": 60, "settings": {...}},
 //         {"type": "button", "title": "按钮 1", "x": 0, "y": 60, "w": 60, "h": 20, "settings": {...}}
 //     ]}
@@ -742,7 +747,10 @@ QJsonObject Workspace::saveLayout() const
             for (const Tile *tile : canvas->tiles())
                 tiles.append(tile->toJson());
         }
-        pages.append(QJsonObject{{"name", m_tabBar->tabText(i)}, {"tiles", tiles}});
+        QJsonObject page{{"name", m_tabBar->tabText(i)}, {"tiles", tiles}};
+        if (TileCanvas *canvas = canvasAt(i); canvas && canvas->isScreen())
+            page.insert("screen", true);  // 大屏模式；普通页面不写(老布局没有这一项，读出来是普通页面)
+        pages.append(page);
     }
 
     QJsonObject layout{
@@ -824,6 +832,8 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     for (const QJsonValue &pageValue : pages) {
         const QJsonObject page = pageValue.toObject();
         addPage(page.value("name").toString());
+        if (TileCanvas *canvas = currentCanvas())
+            canvas->setScreen(page.value("screen").toBool());
 
         addTilesFromJson(page.value("tiles").toArray(), scale);
     }
@@ -1029,6 +1039,8 @@ void Workspace::addPageFromTemplate(const QJsonObject &pageTemplate)
     if (m_layoutLocked)
         return;  // addPage 也不做，不然控件会摆到现在这一页上
     addPage(pageTemplate.value("name").toString());
+    if (TileCanvas *canvas = currentCanvas())
+        canvas->setScreen(pageTemplate.value("screen").toBool());
     addTilesFromJson(pageTemplate.value("tiles").toArray());
     if (TileCanvas *canvas = currentCanvas())
         canvas->undoStack()->clear();  // 新页面的「撤销」不撤到模板摆的控件

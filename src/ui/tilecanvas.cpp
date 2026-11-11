@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QUndoStack>
+#include <QStyle>
 #include <QUndoCommand>
 #include <functional>
 
@@ -239,9 +240,26 @@ void TileCanvas::resizeEvent(QResizeEvent *event)
     layoutTiles();  // 列宽跟着画布宽度变
 }
 
+void TileCanvas::setScreen(bool screen)
+{
+    if (screen == isScreen())
+        return;
+    setProperty("screen", screen);
+    // 样式表按属性选的：属性变了要让这一页上的控件重新套一遍样式；自己画的控件重画一遍换颜色
+    const QList<QWidget *> widgets = findChildren<QWidget *>();
+    for (QWidget *widget : widgets) {
+        style()->unpolish(widget);
+        style()->polish(widget);
+        widget->update();
+    }
+    update();
+}
+
 void TileCanvas::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
+    if (isScreen())
+        painter.fillRect(rect(), Theme::color(QStringLiteral("screenBg")));  // 不透明：开着毛玻璃也是黑底
     painter.setRenderHint(QPainter::Antialiasing);
 
     if (m_tiles.isEmpty()) {

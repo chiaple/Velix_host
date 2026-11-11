@@ -5,6 +5,7 @@
 #include <QPainter>
 #include <QRectF>
 
+#include "ui/screenstyle.h"
 #include "ui/theme.h"
 
 #include <algorithm>
@@ -20,6 +21,8 @@ namespace PlotStyle {
 // 颜色从当前外观(Theme)里取，切换白天 / 夜间或者在「外观」里改了颜色，下次重画就是新颜色。
 // 写成函数而不是常量：常量在程序启动时就定死了，函数每次画的时候现取
 inline QColor background() { return Theme::color(QStringLiteral("plotBg")); }
+// 摆在大屏模式的页面上时用大屏的底色(纯黑)，跟控件外框连成一片
+inline QColor background(const QWidget *widget) { return ScreenStyle::palette(widget).background; }
 inline QColor grid() { return Theme::color(QStringLiteral("plotGrid")); }
 inline QColor axisText() { return Theme::color(QStringLiteral("mutedText")); }
 inline QColor pausedText() { return Theme::color(QStringLiteral("warning")); }

@@ -284,6 +284,7 @@ qt_add_executable(appVelixHost
     src/ui/buttontile.h
     src/ui/buttontile.cpp
     src/ui/halotile.h
+    src/ui/screenstyle.h
     src/ui/halotile.cpp
     src/ui/parametertile.h
     src/ui/parametertile.cpp
