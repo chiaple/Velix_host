@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QStringList>
 
 #include "ui/tile.h"
 
@@ -13,6 +15,8 @@ class QTimer;
 // 参数表：一张表，每行一个通道，显示当前值；旁边填新值、点「写」(或回车)，把它按命令模板发给设备。
 // 命令模板默认 "W ${name} ${value}"，Modbus 连接直接认(写保持寄存器 / 线圈)；
 // 别的设备改成自己的写法，比如 "SET ${name}=${value}"。${name} 是设备给的通道名(#CH 里的，不是用户改的别名)。
+//
+// 「备注」一列双击就能写(40001 是电机转速这种)，按设备给的名字记，存进布局；写命令不受它影响。
 //
 // 右键「导出当前值…」把表里的参数存成文件，「从文件写入…」把文件里的一组参数一条条发给设备：
 // 调好的参数存一份，换板子、恢复出厂后一次写回去
@@ -31,6 +35,7 @@ public:
     QList<int> rows() const;
     // 按模板填好要发的命令(不带行尾)
     QString commandFor(const QString &name, const QString &value) const;
+    QString note(const QString &name) const { return m_notes.value(name); }
     // 参数文件：{"velixParams": 1, "params": [{"name": "Kp", "value": 1.5}, ...]}
     QJsonObject exportValues() const;
     // 文件里的每个参数要发的命令(带行尾)。文件格式不对返回空，原因写进 error
@@ -68,5 +73,7 @@ private:
     QByteArray m_lineEnding = "\r\n";
     int m_decimals = 3;
     Format m_format = Format::Decimal;
-    QList<int> m_listed;  // 表里现在列着的(每行对应的通道)，没变就只刷新值
+    QHash<QString, QString> m_notes;  // 设备给的名字 → 备注
+    QList<int> m_listed;
+    QStringList m_listedNames;  // 列的时候每行设备给的名字：设备后来改了名(#CH 晚到)，备注要按新名字重新取  // 表里现在列着的(每行对应的通道)，没变就只刷新值
 };

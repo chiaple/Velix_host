@@ -17,6 +17,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
@@ -29,7 +30,7 @@
 #include "ui/lineending.h"
 
 namespace {
-enum Column { NameColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
+enum Column { NameColumn, NoteColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
 } // namespace
 
 ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget *parent)
@@ -40,13 +41,14 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     , m_timer(new QTimer(this))
 {
     m_table->setColumnCount(ColumnCount);
-    m_table->setHorizontalHeaderLabels({tr("参数"), tr("当前值"), tr("单位"), tr("新值"), QString()});
+    m_table->setHorizontalHeaderLabels({tr("参数"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
     m_table->verticalHeader()->hide();
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
-    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setFocusPolicy(Qt::NoFocus);
+    // 只有「备注」那一格能改(别的格子去掉了可编辑的标记)：双击写
+    m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     QHeaderView *header = m_table->horizontalHeader();
-    header->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    header->setSectionResizeMode(NameColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(NoteColumn, QHeaderView::Stretch);
     header->setSectionResizeMode(ValueColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(UnitColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(NewColumn, QHeaderView::Fixed);
@@ -68,6 +70,17 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     setContent(m_content);
     titleSizeChanged(titleSize());
 
+    // 改了备注：按设备给的名字记下来(rebuild 里填表时信号是挡住的，到这里的都是用户改的)
+    connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem *item) {
+        if (item->column() != NoteColumn || item->row() >= m_listed.size())
+            return;
+        const QString name = deviceName(m_listed.at(item->row()));
+        const QString text = item->text().trimmed();
+        if (text.isEmpty())
+            m_notes.remove(name);
+        else
+            m_notes.insert(name, text);
+    });
     connect(m_store, &ChannelStore::channelsChanged, this, &ParameterTile::refresh);
     connect(m_timer, &QTimer::timeout, this, &ParameterTile::refresh);
     m_timer->start(200);  // 当前值每秒刷新 5 次，够看了，也不会闪
@@ -112,7 +125,10 @@ QString ParameterTile::commandFor(const QString &name, const QString &value) con
 void ParameterTile::refresh()
 {
     const QList<int> listed = rows();
-    if (listed != m_listed)
+    QStringList names;
+    for (int channel : listed)
+        names.append(deviceName(channel));
+    if (listed != m_listed || names != m_listedNames)
         rebuild();
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
@@ -161,18 +177,31 @@ void ParameterTile::rebuild()
     }
 
     m_listed = rows();
+    m_listedNames.clear();
+    for (int channel : std::as_const(m_listed))
+        m_listedNames.append(deviceName(channel));
+    const QSignalBlocker blocker(m_table);  // 填表不算用户改备注
     m_table->setRowCount(0);
     m_table->setRowCount(int(m_listed.size()));
     for (int row = 0; row < m_listed.size(); ++row) {
         const int channel = m_listed.at(row);
+        const Qt::ItemFlags readOnly = Qt::ItemIsEnabled;
         auto *name = new QTableWidgetItem(m_store->channel(channel).name);
         name->setToolTip(tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
+        name->setFlags(readOnly);
         m_table->setItem(row, NameColumn, name);
+        auto *note = new QTableWidgetItem(m_notes.value(deviceName(channel)));
+        note->setToolTip(tr("双击写备注，比如这个地址是什么、正常范围多少"));
+        note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
+        m_table->setItem(row, NoteColumn, note);
         auto *value = new QTableWidgetItem;
+        value->setFlags(readOnly);
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_table->setItem(row, ValueColumn, value);
-        m_table->setItem(row, UnitColumn, new QTableWidgetItem(m_store->channel(channel).unit));
+        auto *unit = new QTableWidgetItem(m_store->channel(channel).unit);
+        unit->setFlags(readOnly);
+        m_table->setItem(row, UnitColumn, unit);
 
         auto *edit = new QLineEdit(typed.value(channel), m_table);
         edit->setPlaceholderText(tr("新值"));
@@ -223,6 +252,8 @@ QJsonObject ParameterTile::exportValues() const
         QJsonObject param{{"name", deviceName(channel)}, {"value", double(c.samples.last())}};
         if (!c.unit.isEmpty())
             param.insert("unit", c.unit);
+        if (m_notes.contains(deviceName(channel)))
+            param.insert("note", m_notes.value(deviceName(channel)));  // 只是给人看的，写回去时不用
         params.append(param);
     }
     return {{"velixParams", 1}, {"params", params}};
@@ -369,14 +400,18 @@ void ParameterTile::openSettings()
     refresh();
 }
 
-// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0}
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}}
 QJsonObject ParameterTile::saveSettings() const
 {
     QJsonArray channels;
     for (int channel : m_channels)
         channels.append(channel);
+    QJsonObject notes;
+    for (auto it = m_notes.cbegin(); it != m_notes.cend(); ++it)
+        notes.insert(it.key(), it.value());
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
-            {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)}};
+            {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)},
+            {"notes", notes}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -390,6 +425,12 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
     m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
+    m_notes.clear();
+    const QJsonObject notes = settings.value("notes").toObject();
+    for (auto it = notes.constBegin(); it != notes.constEnd(); ++it) {
+        if (!it.value().toString().trimmed().isEmpty())
+            m_notes.insert(it.key(), it.value().toString().trimmed());
+    }
     m_listed.clear();
     refresh();
 }
