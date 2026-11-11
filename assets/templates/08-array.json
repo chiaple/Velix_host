@@ -1,0 +1,19 @@
+{
+    "name": "温度阵列",
+    "description": "配合「测试数据」：先在连接卡片里勾「附带 6×8 温度阵列」再连接。运行时右键阵列图「把现在的存为参考」，每 12 秒有 2 秒故障，右上角会热起来、变粉",
+    "tiles": [
+        {"type": "array", "title": "6×8 温度", "x": 0, "y": 0, "w": 140, "h": 80,
+         "settings": {"first": 16, "rows": 6, "columns": 8, "threshold": 15}},
+        {"type": "enum", "title": "状态", "x": 142, "y": 0, "w": 98, "h": 24,
+         "settings": {"channel": 13, "showRaw": false, "items": [
+             {"value": 0, "text": "停机"},
+             {"value": 1, "text": "运行", "color": "success"},
+             {"value": 2, "text": "警告", "color": "warning"},
+             {"value": 3, "text": "故障", "color": "danger"}]}},
+        {"type": "indicator", "title": "右上角温度", "x": 142, "y": 26, "w": 98, "h": 24,
+         "settings": {"channel": "T2-7", "warning": 60, "danger": 75}},
+        {"type": "feed", "title": "设备日志", "x": 142, "y": 52, "w": 98, "h": 28},
+        {"type": "waveform", "x": 0, "y": 82, "w": 240, "h": 40,
+         "settings": {"showAll": false, "channels": [30, 49, 13], "yAuto": true}}
+    ]
+}

@@ -469,6 +469,7 @@ qt_add_resources(appVelixHost "templates"
         assets/templates/05-protocol.json
         assets/templates/06-attitude.json
         assets/templates/07-screen.json
+        assets/templates/08-array.json
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
