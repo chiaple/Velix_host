@@ -73,7 +73,8 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
                   "上下拖动：平移纵轴；左右拖动：往回翻看(会先暂停，点「继续」回到最新)\n"
                   "双击：纵轴恢复自适应\n"
-                  "右键「测量游标」：A / B 两条竖线量两处的差，拖动竖线移动，← / → 一次挪一帧"));
+                  "右键「测量游标」：A / B 两条竖线量两处的差，拖动竖线移动，← / → 一次挪一帧\n"
+                  "右键「触发」：周期信号定住不滚动，上下拖右边的 T 改触发电平"));
     // 点一下波形图就拿到键盘焦点，← / → 才能挪测量游标。ClickFocus：只有点它才拿，按 Tab 切换时跳过它
     setFocusPolicy(Qt::ClickFocus);
 
@@ -364,6 +365,11 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
         QWidget::mousePressEvent(event);
         return;
     }
+    // 按在触发电平的「T」上：拖的是触发电平
+    if (m_triggerHandle.contains(event->position())) {
+        m_dragTrigger = true;
+        return;
+    }
     // 按在测量游标上：拖的是游标，不是平移波形
     const int cursor = cursorNear(event->position().x());
     if (cursor >= 0) {
@@ -387,13 +393,20 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
     m_hovering = true;
     update();
 
+    if (m_dragTrigger) {
+        const QRectF plot = plotRect();
+        m_window->setTriggerLevel(valueAtY(qBound(plot.top(), pos.y(), plot.bottom())));
+        return;
+    }
     if (m_dragCursor >= 0) {
         m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(m_window->currentRange(), pos.x()));
         return;
     }
     if (m_dragAxis == DragAxis::None) {
         // 移到测量游标上：光标变成左右箭头，提示这条线能拖
-        if (cursorNear(pos.x()) >= 0 && plotRect().contains(pos))
+        if (m_triggerHandle.contains(pos))
+            setCursor(Qt::SizeVerCursor);
+        else if (cursorNear(pos.x()) >= 0 && plotRect().contains(pos))
             setCursor(Qt::SizeHorCursor);
         else
             unsetCursor();
@@ -430,6 +443,7 @@ void WaveformView::mouseReleaseEvent(QMouseEvent *event)
 {
     m_dragAxis = DragAxis::None;
     m_dragCursor = -1;
+    m_dragTrigger = false;
     unsetCursor();
     QWidget::mouseReleaseEvent(event);
 }
@@ -774,6 +788,25 @@ void WaveformView::paintEvent(QPaintEvent *)
         drawTag(range.scrolledBack > 0 ? tr("已暂停 · 往回 %L1 帧").arg(range.scrolledBack) : tr("已暂停"),
                 pausedText());
     }
+    switch (m_window->triggerState()) {
+    case TimeWindow::TriggerState::Off:
+        break;
+    case TimeWindow::TriggerState::Triggered:
+        if (!m_window->isPaused())
+            drawTag(tr("已触发"), Theme::color(QStringLiteral("success")));
+        break;
+    case TimeWindow::TriggerState::Rolling:
+        if (!m_window->isPaused())
+            drawTag(tr("没等到触发 · 自动滚动"), axisText());
+        break;
+    case TimeWindow::TriggerState::Waiting:
+        if (!m_window->isPaused())
+            drawTag(tr("等待触发"), pausedText());
+        break;
+    case TimeWindow::TriggerState::Stopped:
+        drawTag(tr("单次触发 · 点「继续」再等一次"), manualText());
+        break;
+    }
     if (!m_autoY)
         drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
 
@@ -790,9 +823,12 @@ void WaveformView::paintEvent(QPaintEvent *)
     QList<int> channels;
     for (const Trace &trace : traces)
         channels.append(trace.channel);
+    drawTrigger(painter, range, channels);
+    if (m_measureShown)
+        drawMeasurements(painter, range, channels, m_triggerHandle.isNull() ? 6.0 : 28.0);
     if (m_window->cursorsShown())
         drawCursors(painter, range, channels, tagTop + tagHeight + 4);
-    if (m_hovering && m_dragAxis == DragAxis::None && plot.contains(m_hoverPos))
+    if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && plot.contains(m_hoverPos))
         drawHover(painter, range, channels);
 }
 
@@ -900,6 +936,203 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
             }
             // 表头和差那一列用主要文字色，其他用次要文字色，一眼看到要的数
             painter.setPen(r == 0 || col == 3 ? legendText() : axisText());
+            painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
+            x += widths[col] + kGap;
+        }
+        y += lineHeight;
+    }
+}
+
+// 触发：顶上的小三角标出触发点；触发通道画在这个图上时，再画一条触发电平虚线，右边的「T」可以上下拖
+void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
+{
+    m_triggerHandle = QRectF();
+    const TimeWindow::Trigger &trigger = m_window->trigger();
+    if (!trigger.enabled)
+        return;
+    const QRectF plot = plotRect();
+    const bool known = trigger.channel >= 0 && trigger.channel < m_store->count();
+    const QColor color = known ? m_store->channel(trigger.channel).color : measureCursor();
+
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    const double marker = m_window->triggerMarkerFrame();
+    if (std::isfinite(marker)) {
+        const double x = plot.left() + (marker - double(range.firstFrameNumber) + range.fraction) * plot.width()
+                                           / double(qMax<qsizetype>(1, range.count - 1));
+        if (x >= plot.left() - 0.5 && x <= plot.right() + 0.5) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(color);
+            painter.drawPolygon(QPolygonF({{x - 5.0, plot.top()}, {x + 5.0, plot.top()}, {x, plot.top() + 7.0}}));
+        }
+    }
+    if (channels.contains(trigger.channel)) {
+        const double y = yOfValue(trigger.level);
+        const bool inside = y >= plot.top() && y <= plot.bottom();
+        if (inside) {
+            QColor line = color;
+            line.setAlphaF(line.alphaF() * 0.75f);
+            painter.setRenderHint(QPainter::Antialiasing, false);
+            painter.setPen(QPen(line, 0, Qt::DashLine));
+            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+            painter.setRenderHint(QPainter::Antialiasing);
+        }
+        // 电平在画面外(纵轴手动时)：「T」贴在上边 / 下边，换成箭头，照样能抓住拖回来
+        const double center = qBound(plot.top() + 9.0, y, plot.bottom() - 9.0);
+        m_triggerHandle = QRectF(plot.right() - 22.0, center - 8.0, 18.0, 16.0);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawRoundedRect(m_triggerHandle, 3, 3);
+        painter.setPen(background());  // 实心标签上的字用背景色，跟测量游标的 A / B 一样
+        painter.drawText(m_triggerHandle, Qt::AlignCenter,
+                         inside ? QStringLiteral("T") : (y < plot.top() ? QStringLiteral("▲") : QStringLiteral("▼")));
+    }
+    painter.restore();
+}
+
+// 自动测量：右下角一张表，每个通道一行。量画面上这一段；开着测量游标时量 A、B 之间
+void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
+                                    double rightInset)
+{
+    const QRectF plot = plotRect();
+    qint64 from = range.firstFrameNumber;
+    qint64 to = range.firstFrameNumber + range.count - 1;
+    bool betweenCursors = false;
+    if (m_window->cursorsShown()) {
+        const qint64 a = m_window->cursorFrame(TimeWindow::CursorA);
+        const qint64 b = m_window->cursorFrame(TimeWindow::CursorB);
+        if (a != b) {
+            from = std::min(a, b);
+            to = std::max(a, b);
+            betweenCursors = true;
+        }
+    }
+    const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
+    from = std::max(from, oldest);
+    to = std::min(to, m_store->totalFrames() - 1);
+
+    // 要不要重算：通道变了马上算；量的那一段变了，暂停时马上算，实时滚动时隔 200 ms 才算
+    bool sameChannels = m_measureRows.size() == size_t(std::min<qsizetype>(channels.size(), kMaxListedChannels));
+    for (size_t i = 0; sameChannels && i < m_measureRows.size(); ++i)
+        sameChannels = m_measureRows[i].channel == channels[qsizetype(i)];
+    const bool sameSpan = from == m_measureFrom && to == m_measureTo;
+    if (!m_measureClock.isValid())
+        m_measureClock.start();
+    if (!sameChannels || (!sameSpan && (m_window->isPaused() || m_measureClock.elapsed() >= 200))) {
+        m_measureRows.clear();
+        std::vector<float> samples;
+        for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
+            samples.clear();
+            if (to >= from) {
+                samples.reserve(size_t(to - from + 1));
+                m_store->channel(channels[i]).samples.forEach(qsizetype(from - oldest), qsizetype(to - from + 1),
+                                                              [&](float v) { samples.push_back(v); });
+            }
+            m_measureRows.push_back({channels[i], Measure::compute(samples)});
+        }
+        m_measureFrom = from;
+        m_measureTo = to;
+        m_measureClock.restart();
+    }
+
+    // 测量值 5 位有效数字就够了：7 位的话末尾几位一直在跳，表也太宽
+    // scale：这个通道数值的大小。比它小一百万倍的就是浮点误差(正弦的平均值算出来 3.8e-15)，写成 0
+    auto number = [](double value, double scale = 0.0) {
+        if (!std::isfinite(value))
+            return QStringLiteral("—");
+        if (std::abs(value) < scale * 1e-6)
+            value = 0.0;
+        return QString::number(value, 'g', 5);
+    };
+    const bool timed = m_window->hasFrameInterval();
+    constexpr int kColumns = 8;
+    struct Row
+    {
+        QColor color;
+        QString cells[kColumns];
+    };
+    std::vector<Row> rows;
+    rows.push_back({QColor(), {betweenCursors ? tr("测量 A ~ B") : tr("测量"), tr("峰峰值"), tr("最大"), tr("最小"),
+                               tr("平均"), tr("有效值"), timed ? tr("频率") : tr("周期"), tr("占空比")}});
+    for (const MeasureRow &measured : m_measureRows) {
+        if (measured.channel >= m_store->count())
+            continue;
+        const Measure::Result &r = measured.result;
+        Row row;
+        row.color = m_store->channel(measured.channel).color;
+        row.cells[0] = m_store->channel(measured.channel).name;
+        const QString none = QStringLiteral("—");
+        if (r.count == 0) {
+            for (int col = 1; col < kColumns; ++col)
+                row.cells[col] = none;
+        } else {
+            const double scale = std::max(std::abs(r.max), std::abs(r.min));
+            row.cells[1] = number(r.peakToPeak(), scale);
+            row.cells[2] = number(r.max);
+            row.cells[3] = number(r.min);
+            row.cells[4] = number(r.mean, scale);
+            row.cells[5] = number(r.rms);
+            if (!r.hasPeriod()) {
+                row.cells[6] = none;
+            } else if (timed) {
+                const double hz = 1.0 / m_window->secondsOfFrame(r.periodFrames);
+                row.cells[6] = hz >= 1000.0 ? tr("%1 kHz").arg(number(hz / 1000.0)) : tr("%1 Hz").arg(number(hz));
+            } else {
+                row.cells[6] = tr("%1 帧").arg(number(r.periodFrames));
+            }
+            row.cells[7] = std::isfinite(r.duty) ? QStringLiteral("%1 %").arg(r.duty * 100.0, 0, 'f', 1) : none;
+        }
+        rows.push_back(row);
+    }
+    if (channels.size() > kMaxListedChannels) {
+        Row more;
+        more.cells[0] = tr("…共 %1 个").arg(channels.size());
+        rows.push_back(more);
+    }
+
+    const QFontMetricsF metrics(painter.font());
+    const double swatch = metrics.height() * 0.6;
+    double widths[kColumns] = {};
+    for (const Row &row : rows) {
+        for (int col = 0; col < kColumns; ++col) {
+            double w = metrics.horizontalAdvance(row.cells[col]);
+            if (col == 0 && row.color.isValid())
+                w += swatch + 4;
+            widths[col] = std::max(widths[col], w);
+        }
+    }
+    constexpr double kPad = 6.0;
+    constexpr double kGap = 14.0;
+    // 图窄放不下：从右边一列列去掉(占空比、频率……)，最少留名字和峰峰值
+    int columns = kColumns;
+    auto tableWidth = [&] {
+        double width = 2 * kPad + (columns - 1) * kGap;
+        for (int col = 0; col < columns; ++col)
+            width += widths[col];
+        return width;
+    };
+    while (columns > 2 && tableWidth() > plot.width() - rightInset - 6)
+        --columns;
+    const double lineHeight = metrics.height() + 2;
+    const double height = lineHeight * double(rows.size()) + 2 * kPad - 2;
+    const QRectF box(plot.right() - rightInset - tableWidth(), plot.bottom() - 6 - height, tableWidth(), height);
+
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(box, 4, 4);
+    double y = box.top() + kPad;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        const Row &row = rows[r];
+        double x = box.left() + kPad;
+        for (int col = 0; col < columns; ++col) {
+            QRectF cell(x, y, widths[col], lineHeight);
+            if (col == 0 && row.color.isValid()) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(row.color);
+                painter.drawRoundedRect(QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+                cell.setLeft(x + swatch + 4);
+            }
+            painter.setPen(r == 0 || col == 0 ? axisText() : legendText());  // 表头、通道名淡一点，数字醒目
             painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
             x += widths[col] + kGap;
         }

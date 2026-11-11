@@ -26,6 +26,7 @@
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
 #include "ui/spectrumview.h"
+#include "ui/triggerdialog.h"
 #include "ui/waveformview.h"
 #include "ui/helptext.h"
 
@@ -69,6 +70,9 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_splitter(new QSplitter(Qt::Vertical, this))
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
     , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
+    , m_measureAction(new QAction(tr("自动测量"), this))
+    , m_triggerAction(new QAction(tr("触发"), this))
+    , m_window(window)
     , m_pointsAction(new QAction(tr("只画点(不连线)"), this))
     , m_channelMenu(new QMenu(this))
 {
@@ -113,8 +117,70 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     connect(window, &TimeWindow::changed, this, [this, window] {
         const QSignalBlocker blocker(m_cursorAction);
         m_cursorAction->setChecked(window->cursorsShown());
+
+    // 「自动测量」：右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。每个图各开各的
+    m_measureAction->setCheckable(true);
+    m_measureAction->setToolTip(tr("右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。\n"
+                                   "量的是画面上这一段；开着测量游标时量 A、B 之间"));
+    connect(m_measureAction, &QAction::toggled, m_view, &WaveformView::setMeasureShown);
+
+    // 「触发」：跟测量游标一样记在共用的 TimeWindow 里，在哪个图上开关，别的图的勾选都跟着变。
+    // 第一次打开时还没选过触发通道：用这个图画的第一个通道，电平设在它的中间，多半直接就能定住
+    m_triggerAction->setCheckable(true);
+    m_triggerAction->setToolTip(tr("周期信号定住不滚动：信号穿过触发电平的那一刻固定画在同一个位置。\n"
+                                   "打开后上下拖波形右边的 T 改触发电平"));
+    connect(m_triggerAction, &QAction::toggled, this, [this](bool on) {
+        TimeWindow::Trigger trigger = m_window->trigger();
+        if (on && (trigger.channel < 0 || trigger.channel >= m_store->count())) {
+            const QList<int> shown = m_view->visibleChannels();
+            trigger.channel = shown.isEmpty() ? 0 : shown.first();
+            trigger.level = TriggerDialog::middleLevel(m_store, m_window, trigger.channel);
+        }
+        trigger.enabled = on;
+        m_window->setTrigger(trigger);
+    });
+    connect(window, &TimeWindow::changed, this, [this] {
+        const QSignalBlocker blocker(m_triggerAction);
+        m_triggerAction->setChecked(m_window->trigger().enabled);
+    });
+    {
+        // 只是把勾对上现在的状态，不是用户点的：不让 toggled 发出去(不然会把布局里存的触发设置改掉)
+        const QSignalBlocker blocker(m_triggerAction);
+        m_triggerAction->setChecked(window->trigger().enabled);
+    }
     });
     m_cursorAction->setChecked(window->cursorsShown());
+
+    // 「自动测量」：右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。每个图各开各的
+    m_measureAction->setCheckable(true);
+    m_measureAction->setToolTip(tr("右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。\n"
+                                   "量的是画面上这一段；开着测量游标时量 A、B 之间"));
+    connect(m_measureAction, &QAction::toggled, m_view, &WaveformView::setMeasureShown);
+
+    // 「触发」：跟测量游标一样记在共用的 TimeWindow 里，在哪个图上开关，别的图的勾选都跟着变。
+    // 第一次打开时还没选过触发通道：用这个图画的第一个通道，电平设在它的中间，多半直接就能定住
+    m_triggerAction->setCheckable(true);
+    m_triggerAction->setToolTip(tr("周期信号定住不滚动：信号穿过触发电平的那一刻固定画在同一个位置。\n"
+                                   "打开后上下拖波形右边的 T 改触发电平"));
+    connect(m_triggerAction, &QAction::toggled, this, [this](bool on) {
+        TimeWindow::Trigger trigger = m_window->trigger();
+        if (on && (trigger.channel < 0 || trigger.channel >= m_store->count())) {
+            const QList<int> shown = m_view->visibleChannels();
+            trigger.channel = shown.isEmpty() ? 0 : shown.first();
+            trigger.level = TriggerDialog::middleLevel(m_store, m_window, trigger.channel);
+        }
+        trigger.enabled = on;
+        m_window->setTrigger(trigger);
+    });
+    connect(window, &TimeWindow::changed, this, [this] {
+        const QSignalBlocker blocker(m_triggerAction);
+        m_triggerAction->setChecked(m_window->trigger().enabled);
+    });
+    {
+        // 只是把勾对上现在的状态，不是用户点的：不让 toggled 发出去(不然会把布局里存的触发设置改掉)
+        const QSignalBlocker blocker(m_triggerAction);
+        m_triggerAction->setChecked(window->trigger().enabled);
+    }
 
     // 左上角的标签显示正在画的通道：选的通道变了、通道名字或数量变了，都重新取一次
     connect(m_view, &WaveformView::shownChannelsChanged, this, [this] { refreshTitle(); });
@@ -264,6 +330,7 @@ void WaveformTile::rebuildChannelMenu()
 }
 
 // 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5, "pointsOnly": false,
+//        "measure": false,
 //        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false}}
 QJsonObject WaveformTile::saveSettings() const
 {
@@ -274,7 +341,8 @@ QJsonObject WaveformTile::saveSettings() const
     QJsonObject settings{{"showAll", m_view->showsAllChannels()},
                          {"channels", channels},
                          {"yAuto", m_view->isAutoY()},
-                         {"pointsOnly", m_pointsAction->isChecked()}};
+                         {"pointsOnly", m_pointsAction->isChecked()},
+                         {"measure", m_measureAction->isChecked()}};
     if (!m_view->isAutoY()) {
         settings.insert("yMin", m_view->yMin());
         settings.insert("yMax", m_view->yMax());
@@ -301,6 +369,7 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
     // 老布局里的 "ySmooth"(每个控件的纵轴平滑)不再读：纵轴平滑改成「设置」里的总开关
     m_pointsAction->setChecked(settings.value("pointsOnly").toBool(false));  // 老布局没有：照旧画连线
+    m_measureAction->setChecked(settings.value("measure").toBool(false));    // 老布局没有：不显示测量表
 
     // 老版本存的布局没有 spectrum：不显示频谱，采样率自动
     const QJsonObject spectrum = settings.value("spectrum").toObject();
@@ -312,7 +381,7 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
 // 返回 true 表示"我处理了，不用再给菜单"，返回 false 表示照常交给菜单
-// 右键菜单上半截：「通道」子菜单、「频域」「纵轴平滑」「测量游标」三个开关、「纵轴自动缩放」。
+// 右键菜单上半截：「通道」子菜单、「频域」「只画点」「测量游标」「自动测量」「触发」几个开关、「触发设置…」「纵轴自动缩放」。
 // 下面的「设置… / 改名… / 关闭」由基类 Tile 接上
 void WaveformTile::fillContextMenu(QMenu *menu)
 {
@@ -320,6 +389,12 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     menu->addAction(m_spectrumAction);
     menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
+    menu->addAction(m_measureAction);
+    menu->addAction(m_triggerAction);
+    menu->addAction(tr("触发设置…"), this, [this] {
+        const QList<int> shown = m_view->visibleChannels();
+        TriggerDialog::edit(this, m_store, m_window, shown.isEmpty() ? -1 : shown.first());
+    });
     // 拖过纵轴(手动范围)时才能点；双击波形也一样恢复
     QAction *automatic = menu->addAction(tr("纵轴自动缩放"), m_view, &WaveformView::setAutoY);
     automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围。双击波形也行"));

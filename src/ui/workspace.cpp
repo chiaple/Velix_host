@@ -706,6 +706,7 @@ QJsonObject Workspace::saveLayout() const
         {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
         {"frameIntervalUs", m_window->frameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
+        {"trigger", m_window->triggerToJson()},            // 波形触发(老布局没有这一项，读出来是没开)
         {"pages", pages},
     };
     // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
@@ -802,6 +803,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
     }
     m_window->setFrameIntervalUs(layout.value("frameIntervalUs").toDouble(0.0));  // 先设 Δt，下拉框才按时间列
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
+    m_window->setTriggerFromJson(layout.value("trigger").toObject());
     setLayoutLocked(layout.value("layoutLocked").toBool(false));
 }
 

@@ -1,0 +1,141 @@
+#include "ui/triggerdialog.h"
+
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+
+#include <vector>
+
+#include "analysis/measure.h"
+#include "data/channelstore.h"
+#include "data/timewindow.h"
+#include "ui/helptext.h"
+
+namespace TriggerDialog {
+
+namespace {
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("TriggerDialog", text);
+}
+} // namespace
+
+double middleLevel(const ChannelStore *store, const TimeWindow *window, int channel)
+{
+    if (channel < 0 || channel >= store->count())
+        return 0.0;
+    const TimeWindow::Range range = window->currentRange();
+    std::vector<float> samples;
+    samples.reserve(size_t(range.count));
+    store->channel(channel).samples.forEach(range.first, range.count, [&](float v) { samples.push_back(v); });
+    const Measure::Result result = Measure::compute(samples);
+    return result.count > 0 ? (result.max + result.min) / 2.0 : 0.0;
+}
+
+bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferredChannel)
+{
+    TimeWindow::Trigger trigger = window->trigger();
+    const bool fresh = trigger.channel < 0 || trigger.channel >= store->count();  // 还没设过(或者那个通道没了)
+    if (fresh) {
+        trigger.channel = preferredChannel >= 0 && preferredChannel < store->count() ? preferredChannel : 0;
+        trigger.level = middleLevel(store, window, trigger.channel);
+    }
+
+    QDialog dialog(parent);
+    dialog.setWindowTitle(tr("触发设置"));
+
+    auto *note = new QLabel(tr("跟示波器的触发一样：信号每次穿过触发电平，就把那一刻画在横轴的同一个位置，"
+                               "周期信号就定住不滚动了。所有波形图共用一个触发。"),
+                            &dialog);
+    note->setProperty("role", "note");
+    note->setWordWrap(true);
+    HelpText::attach(note);
+
+    auto *channel = new QComboBox(&dialog);
+    for (int i = 0; i < store->count(); ++i)
+        channel->addItem(store->channel(i).name, i);
+    if (store->count() == 0)
+        channel->addItem(tr("还没有通道(连接后再选)"), -1);
+    channel->setCurrentIndex(qMax(0, channel->findData(trigger.channel)));
+
+    auto *edge = new QComboBox(&dialog);
+    edge->addItem(tr("上升沿(从下往上穿过电平)"), int(EdgeTrigger::Rising));
+    edge->addItem(tr("下降沿(从上往下穿过电平)"), int(EdgeTrigger::Falling));
+    edge->addItem(tr("上升沿和下降沿都算"), int(EdgeTrigger::Either));
+    edge->setCurrentIndex(edge->findData(int(trigger.edge)));
+
+    // 电平可以是任意大小的数：范围放得很宽，小数位给够
+    auto *level = new QDoubleSpinBox(&dialog);
+    level->setRange(-1e12, 1e12);
+    level->setDecimals(6);
+    level->setValue(trigger.level);
+    level->setMinimumWidth(160);
+    auto *middle = new QPushButton(tr("设到中间"), &dialog);
+    middle->setToolTip(tr("设成这个通道现在画面上最大值和最小值的中间"));
+    QObject::connect(middle, &QPushButton::clicked, &dialog, [=] {
+        level->setValue(middleLevel(store, window, channel->currentData().toInt()));
+    });
+    auto *levelRow = new QHBoxLayout;
+    levelRow->addWidget(level, 1);
+    levelRow->addWidget(middle);
+
+    auto *hysteresis = new QDoubleSpinBox(&dialog);
+    hysteresis->setRange(0.0, 1e12);
+    hysteresis->setDecimals(6);
+    hysteresis->setValue(trigger.hysteresis);
+    auto *hysteresisHint = new QLabel(tr("信号要先退到电平另一边这么远，下一次穿过才算。\n"
+                                         "信号带噪声、在电平附近来回跳时填一点，0 = 不用"),
+                                      &dialog);
+    hysteresisHint->setProperty("role", "hint");
+    HelpText::attach(hysteresisHint);
+
+    auto *mode = new QComboBox(&dialog);
+    mode->addItem(tr("自动：超过一屏没等到触发就照常滚动"), int(TimeWindow::Trigger::Auto));
+    mode->addItem(tr("正常：只在触发时更新画面"), int(TimeWindow::Trigger::Normal));
+    mode->addItem(tr("单次：触发一次就暂停，点「继续」再等一次"), int(TimeWindow::Trigger::Single));
+    mode->setCurrentIndex(mode->findData(int(trigger.mode)));
+
+    auto *position = new QDoubleSpinBox(&dialog);
+    position->setRange(0.0, 100.0);
+    position->setDecimals(0);
+    position->setSingleStep(10.0);
+    position->setSuffix(tr(" %"));
+    position->setValue(trigger.position * 100.0);
+    position->setToolTip(tr("触发点画在横轴的什么位置：0 % 最左(只看触发之后)，50 % 正中间，100 % 最右(只看触发之前)"));
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(note);
+    form->addRow(tr("触发通道"), channel);
+    form->addRow(tr("边沿"), edge);
+    form->addRow(tr("触发电平"), levelRow);
+    form->addRow(tr("回差"), hysteresis);
+    form->addRow(QString(), hysteresisHint);
+    form->addRow(tr("模式"), mode);
+    form->addRow(tr("触发点位置"), position);
+    form->addRow(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    trigger.enabled = true;
+    trigger.channel = channel->currentData().toInt();
+    trigger.edge = EdgeTrigger::Edge(edge->currentData().toInt());
+    trigger.level = level->value();
+    trigger.hysteresis = hysteresis->value();
+    trigger.mode = TimeWindow::Trigger::Mode(mode->currentData().toInt());
+    trigger.position = position->value() / 100.0;
+    window->setTrigger(trigger);
+    return true;
+}
+
+} // namespace TriggerDialog

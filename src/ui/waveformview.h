@@ -4,7 +4,10 @@
 #include <QSet>
 #include <QWidget>
 
+#include <vector>
+
 #include "analysis/axissmoother.h"
+#include "analysis/measure.h"
 #include "data/timewindow.h"
 
 class QTimer;
@@ -26,6 +29,11 @@ class ChannelStore;
 //   鼠标悬停    十字虚线，旁边列出这一帧每个通道的准确值(原始数据，不是降采样后的)
 //   测量游标    右键打开 A / B 两条竖线(所有波形图共用一对，记在 TimeWindow 里)，拖动竖线移动，
 //               ← / → 一次挪一帧(按住 Shift 一次 10 帧)；右上角列出两处的值和差
+//   自动测量    右键打开，右下角一张表：每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。
+//               量的是画面上这一段；开着测量游标时量 A、B 之间
+//
+// 触发(设置记在共用的 TimeWindow 里)：触发通道在这个图上时画一条触发电平虚线，右边的「T」上下拖动改电平；
+// 顶上的小三角是触发点
 class WaveformView : public QWidget
 {
     Q_OBJECT
@@ -76,6 +84,15 @@ public:
         update();
     }
 
+    // 自动测量表(右键「自动测量」)
+    bool measureShown() const { return m_measureShown; }
+    void setMeasureShown(bool shown)
+    {
+        m_measureShown = shown;
+        m_measureRows.clear();
+        update();
+    }
+
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
     void setInfoVisible(bool visible);
     // 控件名字标签浮在绘图区左上角，占了多宽：左上角的「已暂停」「纵轴手动」从它右边接着画
@@ -113,6 +130,10 @@ private:
 
     void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels, double top);
     void drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
+    void drawTrigger(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
+    // rightInset：表格右边再让出多少像素(给触发电平的「T」)
+    void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
+                          double rightInset);
 
     ChannelStore *m_store;
     TimeWindow *m_window;
@@ -151,6 +172,22 @@ private:
     // 正在拖哪条测量游标(-1 = 没在拖)；← / → 挪的是最后点过的那条
     int m_dragCursor = -1;
     TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
+
+    // 触发电平的「T」这次画在哪(没画就是空的)，鼠标按在它上面就是拖电平
+    QRectF m_triggerHandle;
+    bool m_dragTrigger = false;
+
+    // 自动测量：算一次要把整段数据过一遍，实时滚动时每 200 ms 算一次(数字也不会跳得看不清)，中间用上次的结果
+    struct MeasureRow
+    {
+        int channel = 0;
+        Measure::Result result;
+    };
+    bool m_measureShown = false;
+    std::vector<MeasureRow> m_measureRows;
+    qint64 m_measureFrom = -1;  // 上次量的是哪一段(帧编号，含两头)
+    qint64 m_measureTo = -1;
+    QElapsedTimer m_measureClock;
 
     bool m_infoVisible = true;
     int m_titleReserve = 0;
