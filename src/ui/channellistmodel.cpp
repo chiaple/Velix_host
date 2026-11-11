@@ -108,9 +108,10 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::DisplayRole) {
             if (!failure.isEmpty())
                 return tr("脚本出错");
-            if (channel.samples.isEmpty() || !std::isfinite(channel.samples.last()))
+            const float value = m_store->latestValue(channelRow);
+            if (!std::isfinite(value))
                 return QStringLiteral("—");
-            return QString::number(channel.samples.last(), 'g', 6);
+            return QString::number(value, 'g', 6);
         }
         if (role == Qt::TextAlignmentRole)
             return int(Qt::AlignRight | Qt::AlignVCenter);

@@ -64,6 +64,10 @@ public:
     // 第 frameNumber 帧(跟 totalFrames 一样从连接开始数)第 index 个通道的值。
     // 这一帧已经被新数据挤出缓冲区、还没收到，或者没有这个通道：返回 NaN。波形图的游标读数用
     float valueAt(int index, qint64 frameNumber) const;
+    // 第 index 个通道最近一个有效值(往回最多找 lookback 帧)，都是空的返回 NaN。
+    // 持续生成的 function 会在两帧设备数据之间自己补帧，设备通道在这些帧里是空的，只看最后一帧大多数时候是空值。
+    // 通道列表、参数表显示「当前值」用它
+    float latestValue(int index, qsizetype lookback = 20000) const;
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);

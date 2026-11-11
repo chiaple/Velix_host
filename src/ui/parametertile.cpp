@@ -24,12 +24,14 @@
 #include <QVBoxLayout>
 
 #include <cmath>
+#include <limits>
 
 #include "data/channelstore.h"
 #include "ui/helptext.h"
 #include "ui/lineending.h"
 
 namespace {
+
 enum Column { NameColumn, NoteColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
 } // namespace
 
@@ -132,7 +134,7 @@ void ParameterTile::refresh()
         rebuild();
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
-        const float value = channel.samples.isEmpty() ? std::nanf("") : channel.samples.last();
+        const float value = m_store->latestValue(m_listed.at(row));
         QTableWidgetItem *item = m_table->item(row, ValueColumn);
         const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
@@ -247,9 +249,10 @@ QJsonObject ParameterTile::exportValues() const
     QJsonArray params;
     for (int channel : m_listed) {
         const ChannelStore::Channel &c = m_store->channel(channel);
-        if (c.samples.isEmpty() || !std::isfinite(c.samples.last()))
+        const float latest = m_store->latestValue(channel);
+        if (!std::isfinite(latest))
             continue;  // 没值的不存
-        QJsonObject param{{"name", deviceName(channel)}, {"value", double(c.samples.last())}};
+        QJsonObject param{{"name", deviceName(channel)}, {"value", double(latest)}};
         if (!c.unit.isEmpty())
             param.insert("unit", c.unit);
         if (m_notes.contains(deviceName(channel)))

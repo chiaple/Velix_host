@@ -1,6 +1,7 @@
 #include "data/channelstore.h"
 
 #include <cmath>
+#include <limits>
 
 #include <limits>
 
@@ -241,6 +242,20 @@ void ChannelStore::reset()
 void ChannelStore::ensureActualChannels(int wanted)
 {
     ensureChannels(qBound(0, wanted, kMaxChannels));
+}
+
+float ChannelStore::latestValue(int index, qsizetype lookback) const
+{
+    if (index < 0 || index >= count())
+        return std::numeric_limits<float>::quiet_NaN();
+    const RingBuffer<float> &samples = m_channels[size_t(index)].samples;
+    const qsizetype size = samples.size();
+    for (qsizetype i = size - 1; i >= 0 && i >= size - lookback; --i) {
+        const float value = samples.at(i);
+        if (std::isfinite(value))
+            return value;
+    }
+    return std::numeric_limits<float>::quiet_NaN();
 }
 
 int ChannelStore::trimEmptyActualChannels(int keep)

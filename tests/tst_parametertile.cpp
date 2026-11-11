@@ -8,6 +8,7 @@
 #include <QTest>
 
 #include <cmath>
+#include <limits>
 
 #include "data/channelstore.h"
 #include "ui/parametertile.h"
@@ -21,6 +22,7 @@ private slots:
     void saveAndLoad();
     void formats();
     void notes();
+    void latestValidValue();
 };
 
 static ChannelStore *makeStore()
@@ -167,6 +169,19 @@ void TestParameterTile::notes()
     table->item(1, 1)->setText(QString());
     QVERIFY(tile.note(QStringLiteral("Speed")).isEmpty());
     QVERIFY(!tile.toJson().value("settings").toObject().value("notes").toObject().contains("Speed"));
+}
+
+// 最后几帧是空值(持续生成的 function 补的帧)：显示最近一个有效值，导出也用它
+void TestParameterTile::latestValidValue()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    store->appendFrames({{nan, nan}, {nan, nan}});
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
+    auto *table = tile.findChild<QTableWidget *>();
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
+    QCOMPARE(tile.exportValues().value("params").toArray().size(), 2);
 }
 
 QTEST_MAIN(TestParameterTile)
