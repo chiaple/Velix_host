@@ -1,0 +1,385 @@
+#include "ui/parametertile.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFile>
+#include <QFileDialog>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QHeaderView>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <cmath>
+
+#include "data/channelstore.h"
+#include "ui/helptext.h"
+#include "ui/lineending.h"
+
+namespace {
+enum Column { NameColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
+} // namespace
+
+ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget *parent)
+    : Tile(title, parent)
+    , m_store(store)
+    , m_table(new QTableWidget(this))
+    , m_status(new QLabel(this))
+    , m_timer(new QTimer(this))
+{
+    m_table->setColumnCount(ColumnCount);
+    m_table->setHorizontalHeaderLabels({tr("参数"), tr("当前值"), tr("单位"), tr("新值"), QString()});
+    m_table->verticalHeader()->hide();
+    m_table->setSelectionMode(QAbstractItemView::NoSelection);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setFocusPolicy(Qt::NoFocus);
+    QHeaderView *header = m_table->horizontalHeader();
+    header->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    header->setSectionResizeMode(ValueColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(UnitColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(NewColumn, QHeaderView::Fixed);
+    header->setSectionResizeMode(WriteColumn, QHeaderView::Fixed);
+    m_table->setColumnWidth(NewColumn, 96);
+    m_table->setColumnWidth(WriteColumn, 52);
+    m_table->verticalHeader()->setDefaultSectionSize(30);
+
+    m_status->setProperty("role", "hint");
+    m_status->setWordWrap(true);
+
+    m_content = new QWidget(this);
+    auto *layout = new QVBoxLayout(m_content);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    layout->addWidget(m_table, 1);
+    layout->addWidget(m_status);
+    enableSettings();
+    setContent(m_content);
+    titleSizeChanged(titleSize());
+
+    connect(m_store, &ChannelStore::channelsChanged, this, &ParameterTile::refresh);
+    connect(m_timer, &QTimer::timeout, this, &ParameterTile::refresh);
+    m_timer->start(200);  // 当前值每秒刷新 5 次，够看了，也不会闪
+    refresh();
+}
+
+void ParameterTile::titleSizeChanged(const QSize &size)
+{
+    if (m_content)  // 表格从名字下面开始
+        m_content->layout()->setContentsMargins(0, size.height() + 4, 0, 0);
+}
+
+QList<int> ParameterTile::rows() const
+{
+    QList<int> result;
+    if (m_showAll) {
+        for (int i = 0; i < m_store->count(); ++i)
+            result.append(i);
+        return result;
+    }
+    for (int channel : m_channels) {
+        if (channel >= 0 && channel < m_store->count())
+            result.append(channel);
+    }
+    return result;
+}
+
+QString ParameterTile::deviceName(int channel) const
+{
+    const ChannelStore::Channel &c = m_store->channel(channel);
+    return c.deviceName.isEmpty() ? c.name : c.deviceName;
+}
+
+QString ParameterTile::commandFor(const QString &name, const QString &value) const
+{
+    QString command = m_template;
+    command.replace(QStringLiteral("${name}"), name);
+    command.replace(QStringLiteral("${value}"), value);
+    return command;
+}
+
+void ParameterTile::refresh()
+{
+    const QList<int> listed = rows();
+    if (listed != m_listed)
+        rebuild();
+    for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
+        const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
+        const float value = channel.samples.isEmpty() ? std::nanf("") : channel.samples.last();
+        QTableWidgetItem *item = m_table->item(row, ValueColumn);
+        const QString text = std::isfinite(value) ? QString::number(double(value), 'f', m_decimals) : QStringLiteral("—");
+        if (item && item->text() != text)
+            item->setText(text);
+        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != channel.name)
+            name->setText(channel.name);
+        if (QTableWidgetItem *unit = m_table->item(row, UnitColumn); unit && unit->text() != channel.unit)
+            unit->setText(channel.unit);
+    }
+    if (m_listed.isEmpty())
+        m_status->setText(tr("还没有通道：连上设备后这里列出每个通道的当前值。Modbus 连接里填的每个点就是一行"));
+    else if (m_status->text().startsWith(tr("还没有通道")))
+        m_status->clear();
+}
+
+void ParameterTile::rebuild()
+{
+    // 换通道时，已经填了但还没写的新值按通道留着，不然设备一发 #CH 就把用户填了一半的清掉
+    QHash<int, QString> typed;
+    for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
+        if (auto *edit = qobject_cast<QLineEdit *>(m_table->cellWidget(row, NewColumn)))
+            typed.insert(m_listed.at(row), edit->text());
+    }
+
+    m_listed = rows();
+    m_table->setRowCount(0);
+    m_table->setRowCount(int(m_listed.size()));
+    for (int row = 0; row < m_listed.size(); ++row) {
+        const int channel = m_listed.at(row);
+        auto *name = new QTableWidgetItem(m_store->channel(channel).name);
+        name->setToolTip(tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
+        m_table->setItem(row, NameColumn, name);
+        auto *value = new QTableWidgetItem;
+        value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_table->setItem(row, ValueColumn, value);
+        m_table->setItem(row, UnitColumn, new QTableWidgetItem(m_store->channel(channel).unit));
+
+        auto *edit = new QLineEdit(typed.value(channel), m_table);
+        edit->setPlaceholderText(tr("新值"));
+        edit->setProperty("role", "cellInput");
+        edit->setAlignment(Qt::AlignRight);
+        connect(edit, &QLineEdit::returnPressed, this, [this, edit] {
+            for (int r = 0; r < m_table->rowCount(); ++r) {
+                if (m_table->cellWidget(r, NewColumn) == edit)
+                    writeRow(r);
+            }
+        });
+        m_table->setCellWidget(row, NewColumn, edit);
+        auto *write = new QPushButton(tr("写"), m_table);
+        write->setProperty("size", "small");
+        write->setToolTip(tr("把新值发给设备"));
+        connect(write, &QPushButton::clicked, this, [this, write] {
+            for (int r = 0; r < m_table->rowCount(); ++r) {
+                if (m_table->cellWidget(r, WriteColumn) == write)
+                    writeRow(r);
+            }
+        });
+        m_table->setCellWidget(row, WriteColumn, write);
+    }
+}
+
+void ParameterTile::writeRow(int row)
+{
+    if (row < 0 || row >= m_listed.size())
+        return;
+    auto *edit = qobject_cast<QLineEdit *>(m_table->cellWidget(row, NewColumn));
+    const QString value = edit ? edit->text().trimmed() : QString();
+    if (value.isEmpty()) {
+        m_status->setText(tr("「%1」还没填新值").arg(m_store->channel(m_listed.at(row)).name));
+        return;
+    }
+    const QString command = commandFor(deviceName(m_listed.at(row)), value);
+    emit commandRequested(command.toUtf8() + m_lineEnding);
+    m_status->setText(tr("已发送 %1。写没写成看命令行，当前值会跟着变").arg(command));
+}
+
+QJsonObject ParameterTile::exportValues() const
+{
+    QJsonArray params;
+    for (int channel : m_listed) {
+        const ChannelStore::Channel &c = m_store->channel(channel);
+        if (c.samples.isEmpty() || !std::isfinite(c.samples.last()))
+            continue;  // 没值的不存
+        QJsonObject param{{"name", deviceName(channel)}, {"value", double(c.samples.last())}};
+        if (!c.unit.isEmpty())
+            param.insert("unit", c.unit);
+        params.append(param);
+    }
+    return {{"velixParams", 1}, {"params", params}};
+}
+
+QList<QByteArray> ParameterTile::commandsFromFile(const QJsonObject &file, QString *error) const
+{
+    QList<QByteArray> commands;
+    if (!file.value("params").isArray()) {
+        if (error)
+            *error = tr("不是参数文件(没有 params)");
+        return {};
+    }
+    const QJsonArray params = file.value("params").toArray();
+    for (int i = 0; i < params.size(); ++i) {
+        const QJsonObject param = params.at(i).toObject();
+        const QString name = param.value("name").toString().trimmed();
+        const QJsonValue value = param.value("value");
+        if (name.isEmpty() || !(value.isDouble() || value.isString())) {
+            if (error)
+                *error = tr("第 %1 个参数缺名字或值").arg(i + 1);
+            return {};
+        }
+        const QString text = value.isDouble() ? QString::number(value.toDouble(), 'g', 10) : value.toString().trimmed();
+        commands.append(commandFor(name, text).toUtf8() + m_lineEnding);
+    }
+    return commands;
+}
+
+void ParameterTile::exportToFile()
+{
+    const QString path = QFileDialog::getSaveFileName(this, tr("导出参数"), tr("参数.json"), tr("参数文件 (*.json)"));
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("导出参数"), tr("写不进去：%1").arg(file.errorString()));
+        return;
+    }
+    const QJsonObject json = exportValues();
+    file.write(QJsonDocument(json).toJson());
+    m_status->setText(tr("导出了 %1 个参数").arg(json.value("params").toArray().size()));
+}
+
+void ParameterTile::writeFromFile()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("从文件写入参数"), QString(), tr("参数文件 (*.json)"));
+    if (path.isEmpty())
+        return;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("从文件写入参数"), tr("打不开：%1").arg(file.errorString()));
+        return;
+    }
+    QString error;
+    const QList<QByteArray> commands = commandsFromFile(QJsonDocument::fromJson(file.readAll()).object(), &error);
+    if (commands.isEmpty()) {
+        QMessageBox::warning(this, tr("从文件写入参数"), error.isEmpty() ? tr("文件里没有参数") : error);
+        return;
+    }
+    QStringList preview;
+    for (int i = 0; i < commands.size() && i < 8; ++i)
+        preview << QString::fromUtf8(commands.at(i)).trimmed();
+    if (commands.size() > 8)
+        preview << tr("…共 %1 条").arg(commands.size());
+    if (QMessageBox::question(this, tr("从文件写入参数"),
+                              tr("要给设备发这 %1 条命令：\n\n%2").arg(commands.size()).arg(preview.join(QLatin1Char('\n'))))
+        != QMessageBox::Yes)
+        return;
+    for (const QByteArray &command : commands)
+        emit commandRequested(command);
+    m_status->setText(tr("从文件发了 %1 条。写没写成看命令行").arg(commands.size()));
+}
+
+void ParameterTile::fillContextMenu(QMenu *menu)
+{
+    menu->addAction(tr("导出当前值…"), this, &ParameterTile::exportToFile)->setEnabled(!m_listed.isEmpty());
+    menu->addAction(tr("从文件写入…"), this, &ParameterTile::writeFromFile);
+}
+
+void ParameterTile::openSettings()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("参数表设置"));
+
+    auto *command = new QLineEdit(m_template, &dialog);
+    command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    command->setMinimumWidth(260);
+    auto *commandHint = new QLabel(tr("${name} 换成设备给的通道名，${value} 换成填的新值。\n"
+                                      "Modbus 连接用默认的「W ${name} ${value}」；别的设备改成它认的写法"),
+                                   &dialog);
+    commandHint->setProperty("role", "hint");
+    HelpText::attach(commandHint);
+    auto *ending = new QComboBox(&dialog);
+    LineEnding::populate(ending, m_lineEnding);
+    auto *decimals = new QSpinBox(&dialog);
+    decimals->setRange(0, 8);
+    decimals->setValue(m_decimals);
+
+    auto *showAll = new QCheckBox(tr("列出全部通道(以后新出现的也列)"), &dialog);
+    showAll->setChecked(m_showAll);
+    auto *list = new QListWidget(&dialog);
+    for (int i = 0; i < m_store->count(); ++i) {
+        auto *item = new QListWidgetItem(m_store->channel(i).name, list);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(m_showAll || m_channels.contains(i) ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole, i);
+    }
+    list->setEnabled(!m_showAll);
+    list->setMinimumHeight(140);
+    connect(showAll, &QCheckBox::toggled, list, [list](bool all) { list->setEnabled(!all); });
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(tr("写命令"), command);
+    form->addRow(QString(), commandHint);
+    form->addRow(tr("行尾"), ending);
+    form->addRow(tr("当前值小数位数"), decimals);
+    form->addRow(tr("列哪些通道"), showAll);
+    form->addRow(QString(), list);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    m_template = command->text().trimmed().isEmpty() ? QStringLiteral("W ${name} ${value}") : command->text().trimmed();
+    m_lineEnding = ending->currentData().toByteArray();
+    m_decimals = decimals->value();
+    m_showAll = showAll->isChecked();
+    m_channels.clear();
+    for (int row = 0; row < list->count(); ++row) {
+        if (list->item(row)->checkState() == Qt::Checked)
+            m_channels.append(list->item(row)->data(Qt::UserRole).toInt());
+    }
+    m_listed.clear();  // 小数位数可能变了：重新列一遍
+    refresh();
+}
+
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3}
+QJsonObject ParameterTile::saveSettings() const
+{
+    QJsonArray channels;
+    for (int channel : m_channels)
+        channels.append(channel);
+    return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
+            {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}};
+}
+
+void ParameterTile::loadSettings(const QJsonObject &settings)
+{
+    m_showAll = settings.value("showAll").toBool(true);
+    m_channels.clear();
+    for (const QJsonValue &value : settings.value("channels").toArray())
+        m_channels.append(value.toInt());
+    const QString command = settings.value("command").toString().trimmed();
+    m_template = command.isEmpty() ? QStringLiteral("W ${name} ${value}") : command;
+    m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
+    m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
+    m_listed.clear();
+    refresh();
+}
+
+void ParameterTile::channelRemoved(int index)
+{
+    QList<int> kept;
+    for (int channel : std::as_const(m_channels)) {
+        const int moved = afterRemoval(channel, index, -1);
+        if (moved >= 0)
+            kept.append(moved);
+    }
+    m_channels = kept;
+}
+
+void ParameterTile::channelInserted(int index)
+{
+    for (int &channel : m_channels)
+        channel = afterInsertion(channel, index);
+}

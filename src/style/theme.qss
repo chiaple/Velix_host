@@ -924,6 +924,16 @@ QAbstractItemView QLineEdit {
     background: @inputSolidBg;
 }
 
+/* 一直放在格子里的输入框(参数表的「新值」)：不盖着别的字，跟表格同一个底色，只留一圈细边 */
+QAbstractItemView QLineEdit[role="cellInput"] {
+    background: transparent;
+    border: 1px solid @border;
+    border-radius: 4px;
+}
+QAbstractItemView QLineEdit[role="cellInput"]:focus {
+    border-color: @accent;
+}
+
 QHeaderView::section {
     background: @surfaceBg;
     color: @mutedText;

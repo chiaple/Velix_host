@@ -57,6 +57,7 @@
 #include "ui/frameinspectortile.h"
 #include "ui/waterfalltile.h"
 #include "ui/joysticktile.h"
+#include "ui/parametertile.h"
 #include "ui/knobtile.h"
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
@@ -94,6 +95,7 @@ const TileKind kTileKinds[] = {
     {"xy", QT_TR_NOOP("XY 散点")},
     {"trajectory", QT_TR_NOOP("3D 轨迹")},
     {"enum", QT_TR_NOOP("枚举显示")},
+    {"params", QT_TR_NOOP("参数表")},
     {"waterfall", QT_TR_NOOP("频谱瀑布图")},
     {"console", QT_TR_NOOP("命令行")},
     {"frames", QT_TR_NOOP("协议帧")},
@@ -613,6 +615,8 @@ Tile *Workspace::createTile(const QString &type)
         knob->setAutomationStore(m_automation);
         tile = knob;
     }
+    else if (type == QLatin1String("params"))
+        tile = new ParameterTile(tr("参数表 %1").arg(number), m_store);
     else if (type == QLatin1String("joystick"))
         tile = new JoystickTile(tr("摇杆 %1").arg(number));
     else if (type == QLatin1String("number"))
