@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QJsonArray>
 #include "comm/customprotocol.h"
+#include "data/framelog.h"
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
 
@@ -67,6 +68,7 @@ private slots:
     void textTemplateParse();
     void textTemplateJson();
     void textTemplateThroughDecoder();
+    void frameLogRecords();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -695,6 +697,73 @@ void TestProtocol::textTemplateThroughDecoder()
     decoder.feed("> ");
     QTRY_VERIFY(shown.count() >= 3);
     QCOMPARE(shown.last().at(0).toString(), QStringLiteral("> "));
+}
+
+void TestProtocol::frameLogRecords()
+{
+    const char *json = R"({
+        "name": "带校验",
+        "header": "AA 55",
+        "length": { "mode": "fixed", "frame": 5 },
+        "fields": [ { "name": "v", "type": "u16", "offset": 2 } ],
+        "checksum": { "type": "sum8", "offset": 4, "from": 0, "to": 4 }
+    })";
+    QString error;
+    const CustomProtocolDefinition definition = definitionFrom(json, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    FrameLog log;
+    StreamDecoder decoder;
+    decoder.setFrameLog(&log);
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+
+    const QByteArray good = bytesFromHex("AA 55 01 00 00");  // 和 = AA + 55 + 01 = 0x100 → 0x00
+    const QByteArray bad = bytesFromHex("AA 55 02 00 77");
+    decoder.feed(good);
+    QCOMPARE(log.lastSequence(), 0);  // 没人看：不记
+
+    log.acquire();
+    decoder.feed(bytesFromHex("01 02") + good + bad);
+    const QList<FrameLog::Record> records = log.since(0);
+    QCOMPARE(records.size(), 3);
+    QCOMPARE(records.at(0).kind, FrameLog::Kind::Unknown);  // 开头两个认不出的字节合成一条
+    QCOMPARE(records.at(0).raw, bytesFromHex("01 02"));
+    QCOMPARE(records.at(1).kind, FrameLog::Kind::Frame);
+    QCOMPARE(records.at(1).source, QStringLiteral("带校验"));
+    QCOMPARE(records.at(1).raw, good);
+    QCOMPARE(records.at(1).values, (QList<float>{1.0f}));
+    QCOMPARE(records.at(2).kind, FrameLog::Kind::Discarded);
+    QVERIFY2(records.at(2).note.contains(QStringLiteral("0x77")) && records.at(2).note.contains(QStringLiteral("0x01")),
+             qPrintable(records.at(2).note));
+    QVERIFY(records.at(1).sequence < records.at(2).sequence);
+    QCOMPARE(log.since(records.at(1).sequence).size(), 1);
+
+    // 自动识别：JustFloat、FireWater、文字、#CH 各是什么
+    StreamDecoder automatic;
+    automatic.setFrameLog(&log);
+    log.clear();
+    const qint64 before = log.lastSequence();
+    QByteArray justFloat;
+    const float one = 1.5f;
+    justFloat.append(reinterpret_cast<const char *>(&one), 4);
+    justFloat.append("\x00\x00\x80\x7f", 4);
+    automatic.feed("#CH a,b\nhello\n1,2\n" + justFloat);
+    const QList<FrameLog::Record> mixed = log.since(before);
+    QCOMPARE(mixed.size(), 4);
+    QCOMPARE(mixed.at(0).source, QStringLiteral("#CH"));
+    QCOMPARE(mixed.at(1).source, QStringLiteral("文字"));
+    QCOMPARE(mixed.at(1).note, QStringLiteral("hello"));
+    QCOMPARE(mixed.at(2).source, QStringLiteral("FireWater"));
+    QCOMPARE(mixed.at(3).source, QStringLiteral("JustFloat"));
+    QCOMPARE(mixed.at(3).length, 8);
+
+    // 最多留 kCapacity 条
+    for (int i = 0; i < FrameLog::kCapacity + 10; ++i)
+        automatic.feed("x\n");
+    QCOMPARE(log.since(0).size(), FrameLog::kCapacity);
+    log.release();
+    QVERIFY(!log.isActive());
 }
 
 QTEST_GUILESS_MAIN(TestProtocol)

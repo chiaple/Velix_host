@@ -10,6 +10,7 @@
 #include "data/configbundle.h"
 #include "data/logfile.h"
 #include "data/filestore.h"
+#include "data/framelog.h"
 #include "comm/streamdecoder.h"
 
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
@@ -178,6 +179,7 @@ private:
     bool m_csvRebuilding = false;
     bool m_csvReprocessQueued = false;
     StreamDecoder *m_decoder = nullptr;
+    FrameLog *m_frameLog = new FrameLog(this);  // 解码器记最近收到的每条消息，「协议帧」控件看
     ChannelStore *m_store = nullptr;
     FunctionManager *m_functions = nullptr;
     ChannelSender *m_channelSender = nullptr;

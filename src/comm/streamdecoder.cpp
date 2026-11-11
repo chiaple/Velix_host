@@ -1,9 +1,12 @@
 #include "comm/streamdecoder.h"
 
+#include <QDateTime>
 #include <QTimer>
 
 #include <algorithm>
 #include <utility>
+
+#include "data/framelog.h"
 
 namespace {
 
@@ -166,6 +169,23 @@ void StreamDecoder::process(bool settled)
     QByteArray terminal;  // 这一批要交给终端的
     qsizetype pos = 0;  // 已经处理到缓冲区的哪里
 
+    // 「协议帧」控件在看：每条消息记一笔。连着的认不出的字节合成一条，等到下一条认出来的消息时再记
+    const bool logging = m_log && m_log->isActive();
+    const qint64 now = logging ? QDateTime::currentMSecsSinceEpoch() : 0;
+    qsizetype unknownFrom = -1;
+    auto flushUnknown = [&](qsizetype to) {
+        if (unknownFrom < 0)
+            return;
+        FrameLog::Record record;
+        record.msecs = now;
+        record.kind = FrameLog::Kind::Unknown;
+        record.source = QStringLiteral("未识别");
+        record.length = to - unknownFrom;
+        record.raw = m_buffer.mid(unknownFrom, qMin<qsizetype>(record.length, FrameLog::kMaxRawBytes));
+        m_log->add(std::move(record));
+        unknownFrom = -1;
+    };
+
     while (pos < m_buffer.size()) {
         const QByteArrayView rest(m_buffer.constData() + pos, m_buffer.size() - pos);
 
@@ -203,6 +223,40 @@ void StreamDecoder::process(bool settled)
                 // 最后那一帧的长度是锁定的通道数，去掉它，前面的交给终端
                 const qsizetype frameSize = qsizetype(locked) * 4 + 4;
                 passThrough(pos, pos + best.length - frameSize, terminal);
+            }
+            if (logging) {
+                flushUnknown(pos);
+                FrameLog::Record record;
+                record.msecs = now;
+                record.length = best.length;
+                record.raw = m_buffer.mid(pos, qMin<qsizetype>(best.length, FrameLog::kMaxRawBytes));
+                record.source = chosen->displayName();
+                switch (message.kind) {
+                case Message::Kind::Frame:
+                    record.kind = FrameLog::Kind::Frame;
+                    record.values = message.values;
+                    if (chosen == &m_textLine)
+                        record.source = QStringLiteral("FireWater");
+                    break;
+                case Message::Kind::Text:
+                    record.kind = FrameLog::Kind::Text;
+                    record.source = QStringLiteral("文字");
+                    record.note = message.text;
+                    break;
+                case Message::Kind::ChannelInfo:
+                case Message::Kind::FrameInterval:
+                    record.kind = FrameLog::Kind::Info;
+                    record.source = message.kind == Message::Kind::ChannelInfo ? QStringLiteral("#CH") : QStringLiteral("#DT");
+                    record.note = message.text;
+                    break;
+                case Message::Kind::Discarded:
+                    record.kind = FrameLog::Kind::Discarded;
+                    record.note = message.text;
+                    break;
+                }
+                // 空行(\r\n 分两批到时多出来的那个 \n)不记
+                if (!(record.kind == FrameLog::Kind::Text && record.note.isEmpty()))
+                    m_log->add(std::move(record));
             }
             pos += best.length;
 
@@ -261,9 +315,13 @@ void StreamDecoder::process(bool settled)
         // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。
         // 终端照样要它(比如颜色控制序列开头的 ESC，文字行不认它)
         passThrough(pos, pos + 1, terminal);
+        if (logging && unknownFrom < 0)
+            unknownFrom = pos;
         ++pos;
         ++m_stats.unknownBytes;
     }
+    if (logging)
+        flushUnknown(pos);
 
     // 剩下还没认出来的：看着像终端文字就先交出去(打字的回显、不换行的提示符不能等)
     if (m_passthrough && std::all_of(m_buffer.cbegin() + qMax(pos, m_passed), m_buffer.cend(), isTerminalByte))

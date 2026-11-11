@@ -10,6 +10,7 @@
 #include "comm/textlineparser.h"
 
 class QTimer;
+class FrameLog;
 
 // 混合流分离：同一条字节流里可能同时有二进制波形帧、文字回复、FireWater 数字行，
 // 每收到一批字节，就轮流问各个解析器"开头这段是不是你的"，把消息一条条切出来：
@@ -80,6 +81,9 @@ public:
     // 有 0x00 这类就当成波形帧的一部分先留着，等认出来再说
     void setTerminalPassthrough(bool on);
 
+    // 「协议帧」控件看的：每条消息的原始字节和解析结果记进去(log 没人看时不记)
+    void setFrameLog(FrameLog *log) { m_log = log; }
+
     const Stats &stats() const { return m_stats; }
     int lockedChannels() const { return m_justFloat.lockedChannels(); }
 
@@ -116,5 +120,6 @@ private:
     bool m_passthrough = false;
     // m_buffer 开头有多少字节已经交给终端了(半截数据先交了，后来认出是文字时不再交第二遍)
     qsizetype m_passed = 0;
+    FrameLog *m_log = nullptr;
     void passThrough(qsizetype from, qsizetype to, QByteArray &out);
 };

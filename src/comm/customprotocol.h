@@ -152,6 +152,7 @@ public:
     Match probe(QByteArrayView data) const override;
     Message take(QByteArrayView data, qsizetype length) override;
     bool producesText() const override { return true; }
+    QString displayName() const override { return m_name; }
 
     // 一行文字按模板拆成一帧：对上了返回 true，values 是每个通道的值(没有的是 NaN)。解析测试也用它
     bool parseLine(const QString &line, QList<float> *values) const;
@@ -162,6 +163,7 @@ private:
         QRegularExpression pattern;
         QList<int> channels;  // 第 i 个数是第几个通道
     };
+    QString m_name;
     QList<Compiled> m_templates;
     int m_channelCount = 0;
     TextLineParser m_lines;
@@ -180,10 +182,12 @@ public:
     Match probe(QByteArrayView data) const override;
     Message take(QByteArrayView data, qsizetype length) override;
     void reset() override {}  // 解析没有跨帧状态，不用清
+    QString displayName() const override { return m_definition.name; }
 
 private:
     bool tailMatches(QByteArrayView frame) const;
-    bool checksumMatches(QByteArrayView frame) const;
+    // 对不上时 why 里写帧里的和算出来的各是多少
+    bool checksumMatches(QByteArrayView frame, QString *why = nullptr) const;
 
     CustomProtocolDefinition m_definition;
 };

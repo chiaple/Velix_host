@@ -19,6 +19,7 @@ class QUndoGroup;
 class QTimer;
 class QToolButton;
 class ChannelStore;
+class FrameLog;
 class FunctionManager;
 class CommandStore;
 class ConsolePanel;
@@ -71,6 +72,7 @@ public:
     // 侧边栏「指令」里的指令：滑条可以绑定其中一条，把值填进去发
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
+    void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -113,6 +115,7 @@ private:
     ConsolePanel *m_console = nullptr;
     CommandStore *m_commands = nullptr;
     Automation::AutomationStore *m_automation = nullptr;
+    FrameLog *m_frameLog = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行

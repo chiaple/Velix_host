@@ -639,7 +639,12 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
     }
 
     const QByteArrayView frame(data.constData(), length);
-    if (!tailMatches(frame) || !checksumMatches(frame)) {
+    if (!tailMatches(frame)) {
+        message.kind = Message::Kind::Discarded;
+        message.text = QStringLiteral("帧尾不对");
+        return message;
+    }
+    if (!checksumMatches(frame, &message.text)) {
         message.kind = Message::Kind::Discarded;
         return message;
     }
@@ -652,6 +657,7 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
         if (pos < 0 || pos + size > length) {
             message.kind = Message::Kind::Discarded;
             message.values.clear();
+            message.text = QStringLiteral("字段 %1 超出了这一帧").arg(field.name);
             return message;
         }
 
@@ -706,7 +712,7 @@ bool CustomProtocolParser::tailMatches(QByteArrayView frame) const
                        m_definition.tail.constData(), size_t(m_definition.tail.size())) == 0;
 }
 
-bool CustomProtocolParser::checksumMatches(QByteArrayView frame) const
+bool CustomProtocolParser::checksumMatches(QByteArrayView frame, QString *why) const
 {
     const CustomChecksum &checksum = m_definition.checksum;
     if (checksum.type == CustomChecksum::Type::None)
@@ -733,7 +739,14 @@ bool CustomProtocolParser::checksumMatches(QByteArrayView frame) const
 
     const quint32 stored = quint32(readUnsigned(reinterpret_cast<const uchar *>(frame.constData()) + pos,
                                                size, checksum.endian));
-    return (stored & mask) == (expected & mask);
+    if ((stored & mask) == (expected & mask))
+        return true;
+    if (why)
+        *why = QStringLiteral("校验不对：帧里是 0x%1，算出来是 0x%2")
+                   .arg(stored & mask, size * 2, 16, QLatin1Char('0'))
+                   .arg(expected & mask, size * 2, 16, QLatin1Char('0'))
+                   .toUpper().replace(QStringLiteral("0X"), QStringLiteral("0x"));
+    return false;
 }
 
 std::unique_ptr<ProtocolParser> CustomProtocolDefinition::makeParser() const
@@ -838,6 +851,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
 }
 
 TextTemplateParser::TextTemplateParser(const CustomProtocolDefinition &definition)
+    : m_name(definition.name)
 {
     const QList<ChannelMeta> channels = definition.channels();
     m_channelCount = int(channels.size());

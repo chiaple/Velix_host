@@ -69,6 +69,7 @@ Message JustFloatParser::take(QByteArrayView data, qsizetype length)
     if (m_locked > 0 && count != m_locked && m_repeats < kLockRepeats) {
         message.kind = Message::Kind::Discarded;
         message.values.clear();
+        message.text = QStringLiteral("通道数对不上：这一帧 %1 个，已经认定是 %2 个").arg(count).arg(m_locked);
         return message;
     }
     if (m_repeats >= kLockRepeats)

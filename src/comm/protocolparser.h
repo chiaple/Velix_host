@@ -63,4 +63,6 @@ public:
     // 是不是按文字行解析的(自定义协议的文本模板)：是的话，没换行的半截文字停一会儿也先显示出来，
     // 终端模式下也照样显示，跟内置的文字行一样
     virtual bool producesText() const { return false; }
+    // 「协议帧」控件里显示的协议名(JustFloat、自定义协议的名字)。文字行按内容分(文字、FireWater、#CH)，由解码器定
+    virtual QString displayName() const { return {}; }
 };

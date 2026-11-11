@@ -50,6 +50,7 @@
 #include "ui/trajectorytile.h"
 #include "ui/overlayscrollbar.h"
 #include "ui/slidertile.h"
+#include "ui/frameinspectortile.h"
 #include "ui/knobtile.h"
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
@@ -87,6 +88,7 @@ const TileKind kTileKinds[] = {
     {"trajectory", QT_TR_NOOP("3D 轨迹")},
     {"enum", QT_TR_NOOP("枚举显示")},
     {"console", QT_TR_NOOP("命令行")},
+    {"frames", QT_TR_NOOP("协议帧")},
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
@@ -611,6 +613,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new TrajectoryTile(tr("3D 轨迹 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("enum"))
         tile = new EnumTile(tr("枚举 %1").arg(number), m_store);
+    else if (type == QLatin1String("frames") && m_frameLog)
+        tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("命令行 %1").arg(number), m_console);
 
