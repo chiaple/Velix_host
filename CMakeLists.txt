@@ -279,6 +279,8 @@ qt_add_executable(appVelixHost
     src/ui/waveformtile.cpp
     src/ui/buttontile.h
     src/ui/buttontile.cpp
+    src/ui/waterfalltile.h
+    src/ui/waterfalltile.cpp
     src/ui/frameinspectortile.h
     src/ui/frameinspectortile.cpp
     src/ui/knobtile.h
@@ -650,6 +652,14 @@ qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
 )
 target_link_libraries(tst_frameinspector PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_frameinspector COMMAND tst_frameinspector)
+qt_add_executable(tst_waterfall tests/tst_waterfall.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/waterfalltile.cpp src/ui/waterfalltile.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_link_libraries(tst_waterfall PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_waterfall COMMAND tst_waterfall)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/numbertile.cpp src/ui/numbertile.h
@@ -708,5 +718,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)

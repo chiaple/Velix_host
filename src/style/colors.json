@@ -97,7 +97,12 @@
                 { "key": "plotGrid", "label": "网格线", "dark": "#24272c", "light": "#e6e8ec" },
                 { "key": "overlayBg", "label": "浮在图上的标签底色", "dark": "#d1141518", "light": "#e0ffffff" },
                 { "key": "measureCursor", "label": "测量游标 A / B", "dark": "#e6e8eb", "light": "#1f2328" },
-                { "key": "crosshair", "label": "鼠标十字线", "dark": "#8a9099", "light": "#5f6773" }
+                { "key": "crosshair", "label": "鼠标十字线", "dark": "#8a9099", "light": "#5f6773" },
+                { "key": "waterfall0", "label": "瀑布图：最弱", "dark": "#0d0f14", "light": "#f7f8fa" },
+                { "key": "waterfall1", "label": "瀑布图：较弱", "dark": "#2b1d5e", "light": "#c9dcf8" },
+                { "key": "waterfall2", "label": "瀑布图：中等", "dark": "#a23173", "light": "#4f8fe6" },
+                { "key": "waterfall3", "label": "瀑布图：较强", "dark": "#f2793a", "light": "#c43b6d" },
+                { "key": "waterfall4", "label": "瀑布图：最强", "dark": "#fbf1a6", "light": "#5a0c2e" }
             ]
         }
     ]
