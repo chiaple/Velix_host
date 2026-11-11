@@ -125,7 +125,9 @@ void TestVirtualGraphEditor::addressColumnSeparateFromName()
     QCOMPARE(model.data(model.index(1, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(),
              QStringLiteral("45405"));
     QCOMPARE(model.headerData(ChannelListModel::AddressColumn, Qt::Horizontal, Qt::DisplayRole).toString(),
-             QStringLiteral("地址"));
+             QStringLiteral("通道"));
+    QCOMPARE(model.headerData(ChannelListModel::NameColumn, Qt::Horizontal, Qt::DisplayRole).toString(),
+             QStringLiteral("名称"));
     // 没起名的(名字就是地址)：名字那一格写「未命名」，编辑框里先空着
     const auto unnamed = model.index(1, ChannelListModel::NameColumn);
     QCOMPARE(model.data(unnamed, Qt::DisplayRole).toString(), QStringLiteral("未命名"));

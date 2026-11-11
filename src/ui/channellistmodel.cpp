@@ -100,7 +100,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::ToolTipRole)
-                return tr("还没起名，双击起个名字(地址 %1 不变)").arg(channel.address);
+                return tr("还没起名，双击起个名称(通道 %1 不变)").arg(channel.address);
         }
         if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
@@ -122,7 +122,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::FontRole)
             return QFontDatabase::systemFont(QFontDatabase::FixedFont);
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
-            return tr("这一路在设备里的位置：Modbus 是寄存器地址，别的连接方式是第几路。改名不影响它");
+            return tr("这一路在设备里的位置：Modbus 是寄存器地址，别的连接方式是第几路(CH0)。改名称不影响它");
         break;
 
     case ValueColumn:
@@ -195,9 +195,9 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
 
     switch (section) {
     case NameColumn:
-        return tr("通道");
+        return tr("名称");
     case AddressColumn:
-        return tr("地址");
+        return tr("通道");  // 这一路在设备里的位置：Modbus 是寄存器地址 40001，别的连接方式是 CH0
     case ValueColumn:
         return tr("数值");
     case UnitColumn:

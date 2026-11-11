@@ -6,6 +6,9 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTableWidget>
+#include <QMenu>
+#include <QTimer>
+#include <QApplication>
 #include <QTest>
 
 #include <cmath>
@@ -199,7 +202,7 @@ void TestParameterTile::addressColumn()
     // 不是 Modbus：「写其他参数」那一行照样在
     bool otherRow = false;
     for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("名字或地址")) {
+        if (edit->placeholderText() == QStringLiteral("名称或通道")) {
             otherRow = true;
             QVERIFY(edit->isVisibleTo(&plain));
         }
@@ -208,7 +211,7 @@ void TestParameterTile::addressColumn()
     // 设置里关掉就藏起来
     plain.loadJson(QJsonObject{{"settings", QJsonObject{{"showOther", false}}}});
     for (QLineEdit *edit : plain.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("名字或地址"))
+        if (edit->placeholderText() == QStringLiteral("名称或通道"))
             QVERIFY(!edit->isVisibleTo(&plain));
     }
 
@@ -218,7 +221,8 @@ void TestParameterTile::addressColumn()
     tile.loadJson(QJsonObject());
     auto *table = tile.findChild<QTableWidget *>();
     QVERIFY(!table->isColumnHidden(1));
-    QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("地址"));
+    QCOMPARE(table->horizontalHeaderItem(0)->text(), QStringLiteral("名称"));
+    QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("通道"));
     QCOMPARE(table->item(0, 0)->text(), QStringLiteral("A相"));
     QCOMPARE(table->item(0, 1)->text(), QStringLiteral("45404"));
     QCOMPARE(table->item(1, 1)->text(), QStringLiteral("45405"));
@@ -239,7 +243,7 @@ void TestParameterTile::addressColumn()
     QLineEdit *directAddress = nullptr;
     QLineEdit *directValue = nullptr;
     for (QLineEdit *edit : unnamed.findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("名字或地址"))
+        if (edit->placeholderText() == QStringLiteral("名称或通道"))
             directAddress = edit;
         else if (edit->placeholderText() == QStringLiteral("值"))
             directValue = edit;
@@ -272,6 +276,26 @@ void TestParameterTile::columnWidths()
     ParameterTile other(QStringLiteral("o"), store.get());
     other.loadJson(tile.toJson());
     QCOMPARE(other.findChild<QTableWidget *>()->columnWidth(0), 150);
+
+    // 恢复默认列宽(右键表头的菜单项)：拖过的不要了，不再存
+    auto *header = table->horizontalHeader();
+    QVERIFY(header->contextMenuPolicy() == Qt::CustomContextMenu);
+    bool found = false;
+    QTimer::singleShot(0, [&found] {
+        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            for (QAction *action : menu->actions()) {
+                if (action->text() == QStringLiteral("恢复默认列宽")) {
+                    found = true;
+                    action->trigger();
+                }
+            }
+            menu->close();
+        }
+    });
+    emit header->customContextMenuRequested(QPoint(5, 5));
+    QVERIFY(found);
+    QVERIFY(tile.toJson().value("settings").toObject().value("columnWidths").toArray().isEmpty());
+    QCOMPARE(table->columnWidth(0), 80);
 }
 
 QTEST_MAIN(TestParameterTile)

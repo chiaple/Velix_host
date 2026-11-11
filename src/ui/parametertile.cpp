@@ -46,7 +46,8 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     , m_timer(new QTimer(this))
 {
     m_table->setColumnCount(ColumnCount);
-    m_table->setHorizontalHeaderLabels({tr("参数"), tr("地址"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
+    // 名称：设备给的或用户起的；通道：这一路在设备里的位置(Modbus 寄存器地址 40001，别的连接方式 CH0)
+    m_table->setHorizontalHeaderLabels({tr("名称"), tr("通道"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
     m_table->verticalHeader()->hide();
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
     // 只有「备注」那一格能改(别的格子去掉了可编辑的标记)：双击写
@@ -64,6 +65,16 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
             m_columnWidths.append(header->sectionSize(column));
     });
     connect(header, &QHeaderView::sectionHandleDoubleClicked, m_table, &QTableView::resizeColumnToContents);
+    // 右键表头：调乱了一下恢复(「备注」重新占剩下的地方)
+    header->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &pos) {
+        QMenu menu;
+        menu.addAction(tr("恢复默认列宽"), this, [this] {
+            m_columnWidths.clear();
+            applyColumnWidths();
+        });
+        menu.exec(header->mapToGlobal(pos));
+    });
     m_table->viewport()->installEventFilter(this);
     applyColumnWidths();
     m_table->verticalHeader()->setDefaultSectionSize(30);
@@ -333,9 +344,9 @@ void ParameterTile::refreshOtherRow()
     if (!m_directAddress->placeholderText().isEmpty())
         return;
     // 填什么都换成写命令模板里的 ${name}：Modbus 填地址(40101)或点名，别的设备填参数名
-    m_directAddress->setPlaceholderText(tr("名字或地址"));
+    m_directAddress->setPlaceholderText(tr("名称或通道"));
     m_directAddress->setToolTip(tr("表里没有的也能写，换成写命令模板里的 ${name}。\n"
-                                   "Modbus：保持寄存器写 40001 这种，线圈写 00001 这种，或者「寄存器…」里点的名字"));
+                                   "Modbus：通道就是寄存器地址，保持寄存器写 40001 这种，线圈写 00001 这种，或者「寄存器…」里点的名字"));
     m_directValue->setToolTip(tr("换成写命令模板里的 ${value}。Modbus 按地址写只能写整数(-32768 ~ 65535)"));
 }
 
@@ -344,7 +355,7 @@ void ParameterTile::writeDirect()
     const QString address = m_directAddress->text().trimmed();
     const QString value = m_directValue->text().trimmed();
     if (address.isEmpty() || value.isEmpty()) {
-        m_status->setText(tr("写其他参数：名字或地址、值都要填"));
+        m_status->setText(tr("写其他参数：名称或通道、值都要填"));
         return;
     }
     const QString command = commandFor(address, value);
