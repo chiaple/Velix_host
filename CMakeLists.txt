@@ -283,6 +283,8 @@ qt_add_executable(appVelixHost
     src/ui/waveformtile.cpp
     src/ui/buttontile.h
     src/ui/buttontile.cpp
+    src/ui/halotile.h
+    src/ui/halotile.cpp
     src/ui/parametertile.h
     src/ui/parametertile.cpp
     src/ui/joysticktile.h
@@ -663,6 +665,14 @@ qt_add_executable(tst_knobtile tests/tst_knobtile.cpp
 )
 target_link_libraries(tst_knobtile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_knobtile COMMAND tst_knobtile)
+qt_add_executable(tst_halotile tests/tst_halotile.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/halotile.cpp src/ui/halotile.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_link_libraries(tst_halotile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_halotile COMMAND tst_halotile)
 qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/frameinspectortile.cpp src/ui/frameinspectortile.h
@@ -775,5 +785,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
