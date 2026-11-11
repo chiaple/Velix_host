@@ -19,6 +19,11 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
     m_triggerTimer.setInterval(16);
     connect(&m_triggerTimer, &QTimer::timeout, this, &TimeWindow::pollSingleTrigger);
 
+    // 缓冲区改小了：显示的点数不能比它多。改大了「显示多少」下拉框里能选的也变多，发 changed 让它重新列
+    connect(m_store, &ChannelStore::capacityChanged, this, [this] {
+        m_size = qBound(kMinSize, m_size, qMax(kMinSize, m_store->capacity()));
+        emit changed();
+    });
     // 数据清空、换了数据源：帧号从头数，以前找到的触发作废
     connect(m_store, &ChannelStore::channelsChanged, this, [this] { m_triggerScanner.reset(); });
     // 删了 / 插了一个 function 通道，后面的通道编号都挪了一位：触发看的通道跟着挪，被删的就是它时关掉触发

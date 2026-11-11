@@ -144,6 +144,18 @@ void ChannelStore::appendVirtualFrame(const QHash<int, float> &values)
     ++m_totalFrames;
 }
 
+void ChannelStore::setCapacity(qsizetype capacity)
+{
+    capacity = qBound(kMinCapacity, capacity, kMaxCapacity);
+    if (capacity == m_capacity)
+        return;
+    m_capacity = capacity;
+    for (Channel &channel : m_channels)
+        channel.samples.resizeKeepingNewest(capacity);
+    emit channelsChanged();  // 能往回翻多远变了，波形、时间轴都要重画
+    emit capacityChanged();
+}
+
 void ChannelStore::clear()
 {
     for (Channel &channel : m_channels)

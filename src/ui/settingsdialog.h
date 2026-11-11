@@ -19,6 +19,8 @@ struct SettingsActions
     std::function<bool(const QJsonArray &, QString *)> saveProtocols;
     std::function<void()> checkUpdates;
     std::function<void()> exportCsv;
+    std::function<qsizetype()> bufferFrames;         // 现在缓冲区存多少帧
+    std::function<void(qsizetype)> setBufferFrames;  // 改缓冲区大小(马上生效，数据留着)
     std::function<void()> exportConfig;
     std::function<void()> importConfig;
     std::function<void()> restoreImport;
@@ -37,6 +39,7 @@ public:
 private:
     QWidget *makeIntroPage(const QString &title, const QString &description,
                            const QString &buttonText, const std::function<void()> &action);
+    QWidget *makeDataPage(const SettingsActions &actions);
     QWidget *makeUpdatePage(const SettingsActions &actions);
     QWidget *makeConfigPage(const SettingsActions &actions);
     QWidget *makeGeneralPage();

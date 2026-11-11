@@ -21,6 +21,7 @@ private slots:
     void timeWindowInterval();
     void timeWindowZoomBy();
     void timeWindowSmoothScroll();
+    void storeCapacityChange();
 };
 
 void TestFrameTime::formatPicksUnit()
@@ -194,6 +195,50 @@ void TestFrameTime::timeWindowSmoothScroll()
     window.scrollBackSmoothly(0.0);
     window.scrollBy(10);
     QVERIFY(!window.isScrolling());
+}
+
+// 「设置」→「数据」改缓冲区大小：数据留着(改小留最新的)，帧号接着数，显示的点数不超过新的大小
+void TestFrameTime::storeCapacityChange()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    window.setSize(800);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 1500; ++i)  // 存满并且绕了半圈
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    QCOMPARE(store.bufferedFrames(), 1000);
+
+    QSignalSpy changed(&window, &TimeWindow::changed);
+    store.setCapacity(5000);  // 改大：1000 帧都在，顺序没乱
+    QCOMPARE(store.capacity(), 5000);
+    QCOMPARE(store.bufferedFrames(), 1000);
+    QCOMPARE(store.totalFrames(), 1500);
+    QCOMPARE(store.valueAt(0, 500), 500.0f);
+    QCOMPARE(store.valueAt(0, 1499), 1499.0f);
+    QVERIFY(changed.size() >= 1);
+
+    frames.clear();
+    for (int i = 1500; i < 4000; ++i)
+        frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    QCOMPARE(store.bufferedFrames(), 3500);  // 新的大小真的用上了
+    QCOMPARE(store.valueAt(0, 500), 500.0f);
+
+    store.setCapacity(2000);  // 改小：留最新的 2000 帧
+    QCOMPARE(store.bufferedFrames(), 2000);
+    QVERIFY(std::isnan(store.valueAt(0, 1999)));
+    QCOMPARE(store.valueAt(0, 2000), 2000.0f);
+    QCOMPARE(store.valueAt(0, 3999), 3999.0f);
+    store.appendFrames({{4000.0f}});
+    QCOMPARE(store.valueAt(0, 4000), 4000.0f);
+    QCOMPARE(store.valueAt(0, 2001), 2001.0f);
+
+    window.setSize(1800);
+    store.setCapacity(1);  // 太小：按最小的 1000 帧
+    QCOMPARE(store.capacity(), ChannelStore::kMinCapacity);
+    QCOMPARE(window.size(), 1000);
+    QCOMPARE(window.currentRange().count, 1000);
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)

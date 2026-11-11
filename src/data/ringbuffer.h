@@ -22,6 +22,18 @@ public:
         m_size = 0;
     }
 
+    // 改容量但留着数据：放不下时留最新的那些
+    void resizeKeepingNewest(qsizetype capacity)
+    {
+        const qsizetype kept = qMin(m_size, capacity);
+        std::vector<T> data(size_t(capacity), T{});
+        qsizetype i = 0;
+        forEach(m_size - kept, kept, [&](const T &value) { data[size_t(i++)] = value; });
+        m_data = std::move(data);
+        m_size = kept;
+        m_head = capacity > 0 ? kept % capacity : 0;
+    }
+
     qsizetype capacity() const { return qsizetype(m_data.size()); }
     qsizetype size() const { return m_size; }
     bool isEmpty() const { return m_size == 0; }

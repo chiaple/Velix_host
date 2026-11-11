@@ -95,8 +95,8 @@ const TileKind kTileKinds[] = {
 constexpr int kLayoutVersion = 5;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
-// "显示 N 点"下拉框里的预设值。数据中心默认存 20 万帧，最大就到这里
-constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000};
+// "显示 N 点"下拉框里的预设值：超过缓冲区大小的不列(默认存 20 万帧，「设置」→「数据」里能改大)
+constexpr int kWindowPresets[] = {1000, 5000, 20000, 100000, 200000, 500000, 1000000, 2000000, 5000000, 10000000};
 
 } // namespace
 
@@ -182,8 +182,10 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     m_addButton = addButton;
 
     // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
-    for (int frames : kWindowPresets)
-        m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
+    for (int frames : kWindowPresets) {
+        if (frames <= store->capacity())
+            m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
+    }
     // 按内容定宽：「100 ms」「200,000 点」都完整显示，不被截掉
     m_windowBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     // 可以直接打字：「300 ms」「2s」按时间(要设了 Δt)，「5000」「5000 点」按点数。
@@ -846,8 +848,10 @@ void Workspace::syncWindowBox()
             m_windowBox->addItem(FrameTime::format(seconds), frames);
         }
     } else {
-        for (int frames : kWindowPresets)
-            m_windowBox->addItem(label(frames), frames);
+        for (int frames : kWindowPresets) {
+            if (frames <= m_store->capacity())
+                m_windowBox->addItem(label(frames), frames);
+        }
     }
 
     int index = m_windowBox->findData(size);

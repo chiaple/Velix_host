@@ -1,5 +1,9 @@
 #include "ui/settingsdialog.h"
 
+#include <algorithm>
+
+#include <QComboBox>
+
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -71,9 +75,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("快捷键"), m_shortcuts = new ShortcutDialog(m_pages, true)},
         {tr("协议"), m_protocols = new CustomProtocolDialog(
              actions.loadProtocols ? actions.loadProtocols() : QJsonArray(), m_pages, true)},
-        {tr("数据"), makeIntroPage(tr("数据"), tr("把当前缓冲区里的通道数据导出为 CSV。"
-                                                   "查看导入数据请使用左上角的「CSV 文件」模式。"),
-                                   tr("导出 CSV…"), actions.exportCsv)},
+        {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
@@ -174,6 +176,43 @@ QWidget *SettingsDialog::makeIntroPage(const QString &title, const QString &desc
     connect(button, &QPushButton::clicked, this, [action] { if (action) action(); });
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     layout->insertWidget(layout->count() - 1, button, 0, Qt::AlignLeft);
+    return widget;
+}
+
+QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
+{
+    auto *widget = makeIntroPage(tr("数据"), tr("把当前缓冲区里的通道数据导出为 CSV。"
+                                              "查看导入数据请使用左上角的「CSV 文件」模式。"),
+                                 tr("导出 CSV…"), actions.exportCsv);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+
+    // 缓冲区大小：最多存多少帧。越大能往回翻、能导出的越多，占的内存也越多
+    auto *row = new QHBoxLayout;
+    auto *label = new QLabel(tr("缓冲区大小"), widget);
+    auto *box = new QComboBox(widget);
+    const qsizetype current = actions.bufferFrames ? actions.bufferFrames() : 200000;
+    QList<qsizetype> choices = {200000, 500000, 1000000, 2000000, 5000000, 10000000};
+    if (!choices.contains(current))
+        choices.append(current);
+    std::sort(choices.begin(), choices.end());
+    for (qsizetype frames : choices)
+        box->addItem(tr("%L1 帧").arg(frames), qlonglong(frames));
+    box->setCurrentIndex(box->findData(qlonglong(current)));
+    row->addWidget(label);
+    row->addWidget(box);
+    row->addStretch();
+    auto *hint = new QLabel(tr("最多存多少帧，存满后最老的被挤掉。越大能往回翻、能导出的越多，占的内存也越多：\n"
+                               "每个通道每帧 4 字节，100 万帧 × 10 个通道约 40 MB。改了马上生效，已经收到的数据留着"),
+                            widget);
+    hint->setProperty("role", "hint");
+    hint->setWordWrap(true);
+    HelpText::attach(hint);
+    connect(box, &QComboBox::activated, this, [actions, box] {
+        if (actions.setBufferFrames)
+            actions.setBufferFrames(qsizetype(box->currentData().toLongLong()));
+    });
+    layout->insertLayout(layout->count() - 1, row);
+    layout->insertWidget(layout->count() - 1, hint);
     return widget;
 }
 

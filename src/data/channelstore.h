@@ -36,7 +36,7 @@ public:
         RingBuffer<float> samples;
     };
 
-    explicit ChannelStore(qsizetype capacity = 200000, QObject *parent = nullptr);
+    explicit ChannelStore(qsizetype capacity = kDefaultCapacity, QObject *parent = nullptr);
 
     int count() const { return int(m_channels.size()); }
     // 设备帧里的第 n 路不一定是存储槽 n：虚拟通道可能先于设备通道创建。
@@ -48,6 +48,12 @@ public:
 
     // 缓冲区最多存多少帧，以及现在存了多少帧(不超过容量)
     qsizetype capacity() const { return m_capacity; }
+    // 改缓冲区大小(「设置」→「数据」)：已经收到的数据留着，改小了放不下时留最新的。
+    // 限制在 kMinCapacity ~ kMaxCapacity。每个通道每帧 4 字节：100 万帧 × 10 个通道 = 40 MB
+    static constexpr qsizetype kMinCapacity = 1000;
+    static constexpr qsizetype kMaxCapacity = 10000000;
+    static constexpr qsizetype kDefaultCapacity = 200000;
+    void setCapacity(qsizetype capacity);
     qsizetype bufferedFrames() const;
     // 从开始到现在一共收到多少帧，波形横轴的编号用它
     qint64 totalFrames() const { return m_totalFrames; }
@@ -86,6 +92,7 @@ public:
 
 signals:
     void actualInputStarting();
+    void capacityChanged();  // 缓冲区大小改了(setCapacity)
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
     // 删掉了第 index 个(虚拟)通道，它后面的通道编号都往前挪了一位。
     // 记着通道编号的(虚拟通道、function 的输出)都要按这个调整，不然会写到别的通道上

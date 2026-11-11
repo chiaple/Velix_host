@@ -150,7 +150,9 @@ QString protocolKeyFromLegacyMode(int mode)
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
     , m_decoder(new StreamDecoder(this))
-    , m_store(new ChannelStore(200000, this))
+    // 缓冲区大小在「设置」→「数据」里改，存在系统设置里(不跟布局走：它看的是这台电脑的内存)
+    , m_store(new ChannelStore(QSettings().value(QStringLiteral("data/bufferFrames"),
+                                                 qlonglong(ChannelStore::kDefaultCapacity)).toLongLong(), this))
     , m_functions(new FunctionManager(m_store, this))
     , m_channelSender(new ChannelSender(m_store, this))
     , m_commands(new CommandStore(this))
@@ -1219,6 +1221,11 @@ void MainWindow::setupToolBar()
         };
         actions.checkUpdates = [this] { checkForUpdates(false); };
         actions.exportCsv = [this] { exportCsv(); };
+        actions.bufferFrames = [this] { return m_store->capacity(); };
+        actions.setBufferFrames = [this](qsizetype frames) {
+            m_store->setCapacity(frames);
+            QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
+        };
         actions.exportConfig = [this] { exportConfig(); };
         actions.importConfig = [this] { importConfig(); };
         actions.restoreImport = [this] {

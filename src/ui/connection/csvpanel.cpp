@@ -60,7 +60,7 @@ bool CsvPanel::open(QString *error)
         preview << cells.join(QStringLiteral(" | "));
     }
     const QString message = tr("通道：%1\n帧数：%2\n采样间隔：%3 μs\n前几帧：\n%4\n\n"
-                               "打开后将替换当前通道和数据，最多保留最近 20 万帧。")
+                               "打开后将替换当前通道和数据，最多保留缓冲区大小那么多帧(默认 20 万，「设置」→「数据」里改)。")
                                 .arg(names.join(QStringLiteral("、"))).arg(data.frames.size())
                                 .arg(intervalUs, 0, 'g', 10).arg(preview.join(QLatin1Char('\n')));
     if (QMessageBox::question(this, tr("预览 CSV"), message) != QMessageBox::Yes) return false;
