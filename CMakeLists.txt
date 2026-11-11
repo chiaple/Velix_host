@@ -414,8 +414,6 @@ qt_add_resources(appVelixHost "theme"
     FILES
         src/style/theme.qss
         src/style/colors.json
-        src/style/styles.json
-        src/style/hud.qss
         src/style/chevron-down.svg
         src/style/chevron-up.svg
         src/style/chevrons-right.svg
@@ -702,15 +700,6 @@ target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
 qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/theme.cpp src/ui/theme.h
-)
-qt_add_resources(tst_theme "tst_theme_style"
-    PREFIX "/"
-    BASE src
-    FILES
-        src/style/theme.qss
-        src/style/colors.json
-        src/style/styles.json
-        src/style/hud.qss
 )
 target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_theme COMMAND tst_theme)
