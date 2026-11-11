@@ -233,6 +233,7 @@ void ChannelStore::refreshUnit(int index)
 
 void ChannelStore::reset()
 {
+    m_addresses.clear();  // 换了数据源：地址由新的连接方式重新给
     m_channels.clear();
     m_actualIndices.clear();
     m_totalFrames = 0;
@@ -242,6 +243,14 @@ void ChannelStore::reset()
 void ChannelStore::ensureActualChannels(int wanted)
 {
     ensureChannels(qBound(0, wanted, kMaxChannels));
+}
+
+void ChannelStore::setAddresses(const QStringList &addresses)
+{
+    m_addresses = addresses;
+    for (int n = 0; n < actualChannelCount(); ++n)
+        m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n);
+    emit channelsChanged();
 }
 
 float ChannelStore::latestValue(int index, qsizetype lookback) const
@@ -296,6 +305,7 @@ void ChannelStore::ensureChannels(int wanted)
         channel.name = m_aliases.value(count(), channel.deviceName);
         channel.unit = m_units.value(count());
         channel.color = QColor(kPalette[count() % kPaletteSize]);
+        channel.address = m_addresses.value(actualChannelCount());
         channel.samples.setCapacity(m_capacity);
         for (qsizetype i = 0; i < backlog; ++i)
             channel.samples.push(kNaN);

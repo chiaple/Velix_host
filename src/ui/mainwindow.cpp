@@ -1704,9 +1704,12 @@ void MainWindow::connectDataFlow()
             m_csvDataLoaded = false;
             // 同一种连接方式，但事先定好的通道变了(Modbus 改了寄存器表)：也当成换了数据源
             QString layout;
+            QStringList addresses;
             for (ConnectionPanel *panel : std::as_const(m_panels)) {
-                if (panel->source() == source)
+                if (panel->source() == source) {
                     layout = panel->channelLayout();
+                    addresses = panel->channelAddresses();
+                }
             }
             const bool layoutChanged = layout != m_lastLayout;
             m_lastLayout = layout;
@@ -1746,6 +1749,7 @@ void MainWindow::connectDataFlow()
                                                 metadata.value(QStringLiteral("virtualChannels")).toArray());
             }
             m_lastOpened = source;
+            m_store->setAddresses(addresses);  // Modbus 的寄存器地址：侧边栏、参数表单独一列(别的连接方式是空的，那一列藏起来)
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
             if (!csvFile) applyCustomChannels(); // CSV 使用文件自己的通道名
             m_lastStats = m_decoder->stats();

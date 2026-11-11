@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 class DataSource;
@@ -40,6 +41,8 @@ public:
     // 跟上次连的不一样，连上时就当成换了数据源，把上次的通道清掉(不然少了的那些还挂在通道列表里)。
     // 事先不知道的(串口、TCP 这些，设备发什么算什么)返回空
     virtual QString channelLayout() const { return {}; }
+    // 设备每一路的地址(Modbus：寄存器 45404 这种)，侧边栏、参数表单独一列显示，跟名字分开。没有就返回空
+    virtual QStringList channelAddresses() const { return {}; }
 
 signals:
     void message(const QString &text);  // 要在命令行里提示一句(比如参数没改成功)

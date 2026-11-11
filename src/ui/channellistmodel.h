@@ -5,7 +5,7 @@
 class ChannelStore;
 class FunctionManager;
 
-// 通道列表的数据模型：把 ChannelStore 里的通道包装成一张表(通道 | 数值 | 单位)交给 QTableView 显示。
+// 通道列表的数据模型：把 ChannelStore 里的通道包装成一张表(通道 | 地址 | 数值 | 单位；没有地址时那一列藏起来)交给 QTableView 显示。
 //
 // Qt 的"模型/视图"：模型只管回答"第几行第几列显示什么"，视图只管画出来。
 // 视图通过 data() 一格一格地问，模型数据变了就发信号通知视图重画
@@ -14,7 +14,7 @@ class ChannelListModel : public QAbstractTableModel
     Q_OBJECT
 
 public:
-    enum Column { NameColumn, ValueColumn, UnitColumn, ColumnCount };
+    enum Column { NameColumn, AddressColumn, ValueColumn, UnitColumn, ColumnCount };
 
     explicit ChannelListModel(ChannelStore *store, QObject *parent = nullptr);
     void setFunctions(FunctionManager *manager) { m_functions = manager; }

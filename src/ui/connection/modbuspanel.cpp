@@ -470,3 +470,11 @@ QString ModbusPanel::channelLayout() const
 {
     return QString::fromUtf8(QJsonDocument(Modbus::pointsToJson(m_points)).toJson(QJsonDocument::Compact));
 }
+
+QStringList ModbusPanel::channelAddresses() const
+{
+    QStringList addresses;
+    for (const Modbus::Point &point : m_points)
+        addresses.append(Modbus::modscanName(point.function, point.address));
+    return addresses;
+}

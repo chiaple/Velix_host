@@ -32,7 +32,7 @@
 
 namespace {
 
-enum Column { NameColumn, NoteColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
+enum Column { NameColumn, AddressColumn, NoteColumn, ValueColumn, UnitColumn, NewColumn, WriteColumn, ColumnCount };
 } // namespace
 
 ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget *parent)
@@ -43,13 +43,14 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     , m_timer(new QTimer(this))
 {
     m_table->setColumnCount(ColumnCount);
-    m_table->setHorizontalHeaderLabels({tr("参数"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
+    m_table->setHorizontalHeaderLabels({tr("参数"), tr("地址"), tr("备注"), tr("当前值"), tr("单位"), tr("新值"), QString()});
     m_table->verticalHeader()->hide();
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
     // 只有「备注」那一格能改(别的格子去掉了可编辑的标记)：双击写
     m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
     QHeaderView *header = m_table->horizontalHeader();
     header->setSectionResizeMode(NameColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(AddressColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(NoteColumn, QHeaderView::Stretch);
     header->setSectionResizeMode(ValueColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(UnitColumn, QHeaderView::ResizeToContents);
@@ -116,13 +117,6 @@ QString ParameterTile::deviceName(int channel) const
     return c.deviceName.isEmpty() ? c.name : c.deviceName;
 }
 
-QString ParameterTile::displayName(int channel) const
-{
-    // 改过名的：「A相 · 45404」，地址(写命令用的那个名字)一直看得见。跟侧边栏通道列表一样
-    const ChannelStore::Channel &c = m_store->channel(channel);
-    return !c.virtualChannel && c.name != deviceName(channel) ? tr("%1 · %2").arg(c.name, deviceName(channel)) : c.name;
-}
-
 QString ParameterTile::commandFor(const QString &name, const QString &value) const
 {
     QString command = m_template;
@@ -139,6 +133,9 @@ void ParameterTile::refresh()
         names.append(deviceName(channel));
     if (listed != m_listed || names != m_listedNames)
         rebuild();
+    // 没有地址的连接方式(不是 Modbus)：「地址」那一列藏起来，不占地方
+    if (m_table->isColumnHidden(AddressColumn) == m_store->hasAddresses())
+        m_table->setColumnHidden(AddressColumn, !m_store->hasAddresses());
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = m_store->latestValue(m_listed.at(row));
@@ -146,9 +143,10 @@ void ParameterTile::refresh()
         const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
             item->setText(text);
-        const QString shown = displayName(m_listed.at(row));
-        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != shown)
-            name->setText(shown);
+        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != channel.name)
+            name->setText(channel.name);
+        if (QTableWidgetItem *address = m_table->item(row, AddressColumn); address && address->text() != channel.address)
+            address->setText(channel.address);
         if (QTableWidgetItem *unit = m_table->item(row, UnitColumn); unit && unit->text() != channel.unit)
             unit->setText(channel.unit);
     }
@@ -196,10 +194,14 @@ void ParameterTile::rebuild()
     for (int row = 0; row < m_listed.size(); ++row) {
         const int channel = m_listed.at(row);
         const Qt::ItemFlags readOnly = Qt::ItemIsEnabled;
-        auto *name = new QTableWidgetItem(displayName(channel));
+        auto *name = new QTableWidgetItem(m_store->channel(channel).name);
         name->setToolTip(tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
         name->setFlags(readOnly);
         m_table->setItem(row, NameColumn, name);
+        auto *address = new QTableWidgetItem(m_store->channel(channel).address);
+        address->setFlags(readOnly);
+        address->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_table->setItem(row, AddressColumn, address);
         auto *note = new QTableWidgetItem(m_notes.value(deviceName(channel)));
         note->setToolTip(tr("双击写备注，比如这个地址是什么、正常范围多少"));
         note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);

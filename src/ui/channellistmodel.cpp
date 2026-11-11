@@ -91,11 +91,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     switch (index.column()) {
     case NameColumn:
-        // 改过名的设备通道：后面带上设备给的名字(Modbus 是地址 45404，别的设备是 #CH 名或 CH0)，
-        // 不然改了名就看不出它原来是哪一路。EditRole：开始编辑时输入框里只填改的名字
-        if (role == Qt::DisplayRole && !channel.virtualChannel && channel.name != channel.deviceName)
-            return tr("%1 · %2").arg(channel.name, channel.deviceName);
-        if (role == Qt::DisplayRole || role == Qt::EditRole)
+        if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
         if (role == Qt::DecorationRole)
             return channel.color;  // 名称前面的小色块
@@ -104,6 +100,18 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
                        ? tr("双击改名")
                        : tr("双击改名，名字清空就恢复设备给的名字(%1)").arg(channel.deviceName);
         }
+        break;
+
+    case AddressColumn:
+        // 地址跟名字分开：侧边栏改名不影响它(Modbus 寄存器 45404 这种)
+        if (role == Qt::DisplayRole)
+            return channel.address;
+        if (role == Qt::ForegroundRole)
+            return Theme::color(QStringLiteral("mutedText"));
+        if (role == Qt::FontRole)
+            return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        if (role == Qt::ToolTipRole && !channel.address.isEmpty())
+            return tr("寄存器地址(在连接卡片的「寄存器…」里改)");
         break;
 
     case ValueColumn:
@@ -177,6 +185,8 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
     switch (section) {
     case NameColumn:
         return tr("通道");
+    case AddressColumn:
+        return tr("地址");
     case ValueColumn:
         return tr("数值");
     case UnitColumn:

@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <vector>
 
@@ -31,6 +32,7 @@ public:
         QString deviceName;  // 设备给的名字(#CH 里的)，没给就是 CH0 这种
         QString unit;        // 显示的单位(用户改过就是改的，没改过就是 deviceUnit)
         QString deviceUnit;  // 设备/协议给的原始单位
+        QString address;     // 地址(Modbus 寄存器 45404 这种)，跟名字分开：改名不影响它。没有地址的连接方式是空的
         bool virtualChannel = false;  // true：function 的输出通道，不是设备发来的
         QColor color;
         RingBuffer<float> samples;
@@ -44,6 +46,9 @@ public:
     int actualChannelCount() const { return int(m_actualIndices.size()); }
     int actualChannelIndex(int number) const { return m_actualIndices.at(size_t(number)); }
     void ensureActualChannels(int count);
+    // 设备第 n 路的地址(连接方式事先知道的，比如 Modbus 寄存器表)。还没出来的通道出来时补上；reset 时清掉
+    void setAddresses(const QStringList &addresses);
+    bool hasAddresses() const { return !m_addresses.isEmpty(); }
     // 设备说自己只有 keep 路(#CH)：第 keep 路以后、一个数都没收到过的设备通道删掉。
     // 这些是占位用的空通道(恢复 function 位置时按上次的设备补出来的)，换了个路数少的设备就该去掉。
     // 收到过数据的不删。每删一个发一次 virtualChannelRemoved，后面的 function、控件跟着往前挪。返回删了几个
@@ -117,6 +122,7 @@ private:
     QHash<int, QString> m_units;    // 用户改的单位，键是通道编号
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;
+    QStringList m_addresses;  // 按设备第几路
     qsizetype m_capacity;
     qint64 m_totalFrames = 0;
 };

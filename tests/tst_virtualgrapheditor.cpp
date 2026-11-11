@@ -44,7 +44,7 @@ class TestVirtualGraphEditor : public QObject
 private slots:
     void initTestCase() { relaxScriptTimeout(); }
     void codeRoundTrip();
-    void renamedChannelShowsDeviceName();
+    void addressColumnSeparateFromName();
     void commonFilters();
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
@@ -110,17 +110,24 @@ void TestVirtualGraphEditor::commonFilters()
     }
 }
 
-// 通道列表：改过名的设备通道显示「A相 · 45404」(Modbus 地址一直看得见)，编辑时只填改的名字；没改过名的只显示一个
-void TestVirtualGraphEditor::renamedChannelShowsDeviceName()
+// 通道列表：名字是名字、地址是地址，分两列；改名不影响地址；reset(换数据源)清掉地址
+void TestVirtualGraphEditor::addressColumnSeparateFromName()
 {
     ChannelStore store;
+    store.setAddresses({QStringLiteral("45404"), QStringLiteral("45405")});
     store.applyMeta({{QStringLiteral("45404"), QString()}, {QStringLiteral("45405"), QString()}});
     store.setAlias(0, QStringLiteral("A相"));
     ChannelListModel model(&store);
-    const auto first = model.index(0, ChannelListModel::NameColumn);
-    QCOMPARE(model.data(first, Qt::DisplayRole).toString(), QStringLiteral("A相 · 45404"));
-    QCOMPARE(model.data(first, Qt::EditRole).toString(), QStringLiteral("A相"));
-    QCOMPARE(model.data(model.index(1, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("45405"));
+    QCOMPARE(model.data(model.index(0, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("A相"));
+    QCOMPARE(model.data(model.index(0, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(),
+             QStringLiteral("45404"));
+    QCOMPARE(model.data(model.index(1, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(),
+             QStringLiteral("45405"));
+    QCOMPARE(model.headerData(ChannelListModel::AddressColumn, Qt::Horizontal, Qt::DisplayRole).toString(),
+             QStringLiteral("地址"));
+    QVERIFY(store.hasAddresses());
+    store.reset();
+    QVERIFY(!store.hasAddresses());
 }
 
 void TestVirtualGraphEditor::functionErrorIsVisible()

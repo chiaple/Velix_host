@@ -23,6 +23,7 @@ private slots:
     void formats();
     void notes();
     void latestValidValue();
+    void addressColumn();
 };
 
 static ChannelStore *makeStore()
@@ -41,13 +42,13 @@ void TestParameterTile::listsAndWrites()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", "\n"}, {"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
     QCOMPARE(table->rowCount(), 2);
-    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("比例系数 · Kp"));  // 改过名的带上设备给的名字
-    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
-    QCOMPARE(table->item(1, 3)->text(), QStringLiteral("rpm"));
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("比例系数"));  // 名字只放名字(地址另有一列)
+    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("1.5"));
+    QCOMPARE(table->item(1, 4)->text(), QStringLiteral("rpm"));
 
     QSignalSpy sent(&tile, &Tile::commandRequested);
-    auto *edit = qobject_cast<QLineEdit *>(table->cellWidget(0, 4));
-    auto *write = qobject_cast<QPushButton *>(table->cellWidget(0, 5));
+    auto *edit = qobject_cast<QLineEdit *>(table->cellWidget(0, 5));
+    auto *write = qobject_cast<QPushButton *>(table->cellWidget(0, 6));
     QVERIFY(edit && write);
     write->click();  // 没填：不发
     QCOMPARE(sent.size(), 0);
@@ -63,18 +64,18 @@ void TestParameterTile::listsAndWrites()
     // 当前值跟着通道变；设备重发 #CH 时填了一半的新值留着
     store->appendFrames({{2.0f, 1300.0f}});
     tile.refresh();
-    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("2.0"));
+    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("2.0"));
     store->applyMeta({{QStringLiteral("Kp"), QString()}, {QStringLiteral("Speed"), QStringLiteral("rpm")}});
     tile.refresh();
-    QCOMPARE(qobject_cast<QLineEdit *>(table->cellWidget(0, 4))->text(), QStringLiteral("3"));
+    QCOMPARE(qobject_cast<QLineEdit *>(table->cellWidget(0, 5))->text(), QStringLiteral("3"));
 
     // 只列选的通道、换命令模板
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", false}, {"channels", QJsonArray{1}},
                                                        {"command", "SET ${name}=${value}"}, {"lineEnding", ""}}}});
     QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Speed"));  // 没改过名：只有一个
-    qobject_cast<QLineEdit *>(table->cellWidget(0, 4))->setText(QStringLiteral("1500"));
-    qobject_cast<QPushButton *>(table->cellWidget(0, 5))->click();
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Speed"));
+    qobject_cast<QLineEdit *>(table->cellWidget(0, 5))->setText(QStringLiteral("1500"));
+    qobject_cast<QPushButton *>(table->cellWidget(0, 6))->click();
     QCOMPARE(sent.last().at(0).toByteArray(), QByteArray("SET Speed=1500"));
 }
 
@@ -137,22 +138,22 @@ void TestParameterTile::notes()
     ParameterTile tile(QStringLiteral("t"), store.get());
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", ""}}}});
     auto *table = tile.findChild<QTableWidget *>();
-    QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("备注"));
-    QVERIFY(table->item(0, 1)->flags() & Qt::ItemIsEditable);
+    QCOMPARE(table->horizontalHeaderItem(2)->text(), QStringLiteral("备注"));
+    QVERIFY(table->item(0, 2)->flags() & Qt::ItemIsEditable);
     QVERIFY(!(table->item(0, 0)->flags() & Qt::ItemIsEditable));
-    QVERIFY(!(table->item(0, 2)->flags() & Qt::ItemIsEditable));
+    QVERIFY(!(table->item(0, 3)->flags() & Qt::ItemIsEditable));
 
-    table->item(1, 1)->setText(QStringLiteral(" 电机转速 "));  // 跟用户在格子里改完一样，会发 itemChanged
+    table->item(1, 2)->setText(QStringLiteral(" 电机转速 "));  // 跟用户在格子里改完一样，会发 itemChanged
     QCOMPARE(tile.note(QStringLiteral("Speed")), QStringLiteral("电机转速"));
     tile.refresh();  // 刷新当前值不会把备注弄丢
-    QCOMPARE(table->item(1, 1)->text(), QStringLiteral(" 电机转速 "));
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral(" 电机转速 "));
 
     // 设备重发 #CH(通道整个重新列)：备注还在
     store->reset();
     store->applyMeta({{QStringLiteral("Kp"), QString()}, {QStringLiteral("Speed"), QStringLiteral("rpm")}});
     store->appendFrames({{1.0f, 2.0f}});
     tile.refresh();
-    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("电机转速"));
+    QCOMPARE(table->item(1, 2)->text(), QStringLiteral("电机转速"));
 
     const QJsonObject exported = tile.exportValues();
     QCOMPARE(exported.value("params").toArray().at(1).toObject().value("note").toString(), QStringLiteral("电机转速"));
@@ -163,10 +164,10 @@ void TestParameterTile::notes()
     ParameterTile other(QStringLiteral("o"), store.get());
     other.loadJson(tile.toJson());
     QCOMPARE(other.note(QStringLiteral("Speed")), QStringLiteral("电机转速"));
-    QCOMPARE(other.findChild<QTableWidget *>()->item(1, 1)->text(), QStringLiteral("电机转速"));
+    QCOMPARE(other.findChild<QTableWidget *>()->item(1, 2)->text(), QStringLiteral("电机转速"));
 
     // 清空就是不要备注了
-    table->item(1, 1)->setText(QString());
+    table->item(1, 2)->setText(QString());
     QVERIFY(tile.note(QStringLiteral("Speed")).isEmpty());
     QVERIFY(!tile.toJson().value("settings").toObject().value("notes").toObject().contains("Speed"));
 }
@@ -180,8 +181,28 @@ void TestParameterTile::latestValidValue()
     ParameterTile tile(QStringLiteral("t"), store.get());
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
-    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
+    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("1.5"));
     QCOMPARE(tile.exportValues().value("params").toArray().size(), 2);
+}
+
+// 地址单独一列(Modbus 寄存器)，跟名字分开；没有地址的连接方式这一列藏起来
+void TestParameterTile::addressColumn()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile plain(QStringLiteral("p"), store.get());
+    plain.loadJson(QJsonObject());
+    QVERIFY(plain.findChild<QTableWidget *>()->isColumnHidden(1));
+
+    store->setAddresses({QStringLiteral("45404"), QStringLiteral("45405")});
+    store->setAlias(0, QStringLiteral("A相"));
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject());
+    auto *table = tile.findChild<QTableWidget *>();
+    QVERIFY(!table->isColumnHidden(1));
+    QCOMPARE(table->horizontalHeaderItem(1)->text(), QStringLiteral("地址"));
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("A相"));
+    QCOMPARE(table->item(0, 1)->text(), QStringLiteral("45404"));
+    QCOMPARE(table->item(1, 1)->text(), QStringLiteral("45405"));
 }
 
 QTEST_MAIN(TestParameterTile)
