@@ -245,6 +245,12 @@ void TileCanvas::paintEvent(QPaintEvent *)
     QPainter painter(this);
     // 科幻 HUD 这类风格：控件后面一层很淡的扫描线和十字网格(见 Theme::StyleInfo::backdrop)
     if (Theme::currentStyle().backdrop) {
+        // 只画在空地上：控件底色半透明时，网格不能从控件里透出来(命令行里一排排「+」)
+        QRegion empty(rect());
+        for (const Tile *tile : m_tiles)
+            empty -= tile->geometry();
+        painter.save();
+        painter.setClipRegion(empty);
         const QColor grid = Theme::color(QStringLiteral("hudGrid"));
         for (int y = 1; y < height(); y += 3)
             painter.fillRect(QRect(0, y, width(), 1), grid);
@@ -259,6 +265,7 @@ void TileCanvas::paintEvent(QPaintEvent *)
                 painter.drawLine(x, y - 3, x, y + 3);
             }
         }
+        painter.restore();
     }
     painter.setRenderHint(QPainter::Antialiasing);
 
