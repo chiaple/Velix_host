@@ -291,6 +291,8 @@ qt_add_executable(appVelixHost
     src/ui/channelchecklist.cpp
     src/ui/heatmaptile.h
     src/ui/heatmaptile.cpp
+    src/ui/feedtile.h
+    src/ui/feedtile.cpp
     src/ui/halotile.h
     src/ui/screenstyle.h
     src/ui/halotile.cpp

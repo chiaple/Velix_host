@@ -49,6 +49,7 @@
 #include "ui/indicatortile.h"
 #include "ui/numbertile.h"
 #include "ui/barstile.h"
+#include "ui/feedtile.h"
 #include "ui/gaugetile.h"
 #include "ui/heatmaptile.h"
 #include "ui/attitudetile.h"
@@ -104,6 +105,7 @@ const TileKind kTileKinds[] = {
     {"params", QT_TR_NOOP("参数表")},
     {"waterfall", QT_TR_NOOP("频谱瀑布图")},
     {"console", QT_TR_NOOP("命令行")},
+    {"feed", QT_TR_NOOP("事件流")},
     {"frames", QT_TR_NOOP("协议帧")},
 };
 
@@ -653,6 +655,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("命令行 %1").arg(number), m_console);
+    else if (type == QLatin1String("feed") && m_console)
+        tile = new FeedTile(tr("事件流 %1").arg(number), m_console);
 
     if (!tile)
         return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)
