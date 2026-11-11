@@ -639,12 +639,12 @@ QLabel#presentHint {
     padding: 6px 14px;
 }
 
-/* ---------- 大屏模式的页面(右键页面空白处「大屏模式」)：纯黑底、直角细线框、名字用等宽粗体 ----------
- * 页面上带属性 screen = true。自己画的控件按 ScreenStyle::palette 取色，颜色见 colors.json「大屏模式的页面」 */
+/* ---------- 大屏模式的页面(右键页面空白处「大屏模式」)：纯黑底、细线框、名字用等宽粗体 ----------
+ * 页面上带属性 screen = true。圆角跟平常的控件一样(上面 QFrame[role="tile"] 的 8px)。
+ * 自己画的控件按 ScreenStyle::palette 取色，颜色见 colors.json「大屏模式的页面」 */
 TileCanvas[screen="true"] QFrame[role="tile"] {
     background: @screenBg;
     border: 1px solid @screenLine;
-    border-radius: 0px;
 }
 TileCanvas[screen="true"] QFrame[role="tile"][identified="true"] {
     border: 2px solid @accent;
@@ -653,7 +653,6 @@ TileCanvas[screen="true"] QLabel[role="tileTitle"] {
     color: @screenText;
     background: @screenBg;
     border: none;
-    border-radius: 0px;
     font-family: "JetBrains Mono", "SF Mono", "Menlo", "Cascadia Mono", "Consolas", "DejaVu Sans Mono", monospace;
     font-size: 11px;
     font-weight: 700;

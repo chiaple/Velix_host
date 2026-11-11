@@ -763,7 +763,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
     QAction *screen = menu.addAction(tr("大屏模式"), this, [canvas](bool on) { canvas->setScreen(on); });
     screen->setCheckable(true);
     screen->setChecked(canvas->isScreen());
-    screen->setToolTip(tr("这一页换成监控大屏的样子：纯黑底、直角细线框、等宽数字。只影响这一页"));
+    screen->setToolTip(tr("这一页换成监控大屏的样子：纯黑底、细线框、等宽数字。只影响这一页"));
     menu.setToolTipsVisible(true);
     menu.addAction(tr("锁定布局"), this, [this] { setLayoutLocked(true); });
     menu.exec(canvas->mapToGlobal(pos));

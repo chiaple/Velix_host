@@ -45,7 +45,7 @@ public:
     // 像素位置对应哪一格
     QPoint cellAt(const QPoint &pos) const;
 
-    // 大屏模式：纯黑底、控件直角细线框(样式见 theme.qss「大屏模式」，自己画的控件见 ScreenStyle)。存进布局的 "screen"
+    // 大屏模式：纯黑底、控件细线框(样式见 theme.qss「大屏模式」，自己画的控件见 ScreenStyle)。存进布局的 "screen"
     void setScreen(bool screen);
     bool isScreen() const { return property("screen").toBool(); }
 
