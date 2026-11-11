@@ -45,6 +45,22 @@ public:
     // 纵轴用 dB(20·log₁₀ 幅值)：小的谐波也看得见
     bool isDecibel() const { return m_decibel; }
     void setDecibel(bool decibel);
+    // 谐波表(右键「谐波表」)：右上角列出每个通道基波和各次谐波的幅值、占基波的百分比，最下面一行是 THD
+    bool harmonicsShown() const { return m_harmonicsShown; }
+    void setHarmonicsShown(bool shown)
+    {
+        m_harmonicsShown = shown;
+        update();
+    }
+    // 谐波表的基波频率：0 = 自动(频谱里最高的峰)，否则在这个频率附近找基波。
+    // 某次谐波比基波还大时自动会认错，要手动填
+    double fundamentalHz() const { return m_fundamentalHz; }
+    void setFundamentalHz(double hz)
+    {
+        m_fundamentalHz = hz > 0.0 ? hz : 0.0;
+        update();
+    }
+
     // 自动纵轴的范围变了时滑过去还是一下跳过去(「设置」里的「纵轴平滑」总开关)
     bool ySmoothing() const { return m_ySmoother.isEnabled(); }
     void setYSmoothing(bool on)
@@ -84,6 +100,8 @@ private:
     void setViewRange(double low, double high);
     double toDisplay(float amplitude) const;  // 线性就是原值，dB 模式换算成 dB
     void drawHint(QPainter &painter, const QString &text);
+    // 画谐波表，返回它占的地方(没画出来返回空的)，别的提示绕开它
+    QRectF drawHarmonics(QPainter &painter, const QRectF &plot);
 
     ChannelStore *m_store;
     TimeWindow *m_window;
@@ -97,6 +115,8 @@ private:
     QElapsedTimer m_ySmoothClock;
     bool m_yAnimating = false;  // 还在滑：没有新数据也要接着重画
     bool m_infoVisible = true;
+    bool m_harmonicsShown = false;
+    double m_fundamentalHz = 0.0;
 
     // 算好的频谱。数据、通道、采样率都没变就不重算(暂停时不用一遍遍算同样的东西)
     std::vector<Trace> m_traces;

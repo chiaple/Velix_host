@@ -133,4 +133,41 @@ Peak findPeak(const Result &spectrum, double fromHz, double toHz)
     return peak;
 }
 
+Harmonics harmonics(const Result &spectrum, double fundamentalHz, int maxOrder)
+{
+    Harmonics result;
+    if (spectrum.amplitude.size() < 3 || !(spectrum.binHz > 0.0))
+        return result;
+    const double nyquist = spectrum.binHz * double(spectrum.amplitude.size() - 1);
+    // 找峰的范围：左右各一个半分辨率，至少两个频点(补 0 以后频点比分辨率密)
+    const double halfWidth = std::max(1.5 * spectrum.resolutionHz, 2.0 * spectrum.binHz);
+
+    Peak fundamental;
+    if (fundamentalHz > 0.0)
+        fundamental = findPeak(spectrum, fundamentalHz - halfWidth, fundamentalHz + halfWidth);
+    else
+        fundamental = findPeak(spectrum);
+    if (!(fundamental.amplitude > 0.0))
+        return result;
+    result.orders.push_back(fundamental);
+
+    double squares = 0.0;
+    for (int order = 2; order <= maxOrder; ++order) {
+        const double centre = fundamental.frequency * order;
+        if (centre + halfWidth > nyquist)
+            break;
+        Peak peak = findPeak(spectrum, centre - halfWidth, centre + halfWidth);
+        // 找到的「最高点」要真是个峰(比范围两头都高)，不然只是基波裙边上的一段斜坡
+        const double edge = std::max(double(spectrum.amplitude[size_t(std::max(1.0, std::ceil((centre - halfWidth) / spectrum.binHz)))]),
+                                     double(spectrum.amplitude[size_t(std::min(double(spectrum.amplitude.size() - 1),
+                                                                               std::floor((centre + halfWidth) / spectrum.binHz)))]));
+        if (!(peak.amplitude > edge))
+            peak = Peak{centre, 0.0};
+        squares += peak.amplitude * peak.amplitude;
+        result.orders.push_back(peak);
+    }
+    result.thd = std::sqrt(squares) / fundamental.amplitude;
+    return result;
+}
+
 } // namespace Spectrum

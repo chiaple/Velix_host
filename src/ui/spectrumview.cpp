@@ -306,6 +306,126 @@ void SpectrumView::drawHint(QPainter &painter, const QString &text)
     painter.drawText(rect(), Qt::AlignCenter, text);
 }
 
+// 谐波表：每个通道一列(最多 3 个，再多放不下)，每次谐波一行，写幅值和占基波的百分比；最下面一行 THD
+QRectF SpectrumView::drawHarmonics(QPainter &painter, const QRectF &plot)
+{
+    constexpr int kMaxColumns = 3;
+    constexpr int kMaxOrder = 10;
+    const QFontMetricsF metrics(painter.font());
+    const double lineHeight = metrics.height() + 2;
+    constexpr double kPad = 6.0;
+    constexpr double kGap = 14.0;
+
+    struct Column
+    {
+        QColor color;
+        QString name;
+        Spectrum::Harmonics harmonics;
+    };
+    std::vector<Column> columns;
+    size_t orders = 0;
+    for (const Trace &trace : m_traces) {
+        if (int(columns.size()) == kMaxColumns)
+            break;
+        const ChannelStore::Channel &channel = m_store->channel(trace.channel);
+        Column column{channel.color, channel.name, Spectrum::harmonics(trace.spectrum, m_fundamentalHz, kMaxOrder)};
+        orders = std::max(orders, column.harmonics.orders.size());
+        columns.push_back(std::move(column));
+    }
+    if (columns.empty())
+        return {};
+    // 图矮放不下：少列几次(表头、基波频率、THD 三行一定要有)
+    const int room = int((plot.height() - 12 - 2 * kPad) / lineHeight) - 3;
+    if (room < 1)
+        return {};
+    orders = std::min(orders, size_t(room));
+
+    // rows[r][c]：第 0 列是行名，后面每个通道一列
+    std::vector<QStringList> rows;
+    QStringList header{tr("谐波")};
+    QStringList base{m_fundamentalHz > 0.0 ? tr("基波(手动)") : tr("基波")};
+    QStringList thd{tr("THD")};
+    for (const Column &column : columns) {
+        header << column.name;
+        if (!column.harmonics.isValid()) {
+            base << QStringLiteral("—");
+            thd << QStringLiteral("—");
+            continue;
+        }
+        base << tr("%1 Hz").arg(QString::number(column.harmonics.orders.front().frequency, 'g', 5));
+        thd << QStringLiteral("%1 %").arg(column.harmonics.thd * 100.0, 0, 'f', 2);
+    }
+    rows.push_back(header);
+    rows.push_back(base);
+    for (size_t order = 0; order < orders; ++order) {
+        QStringList row{tr("%1 次").arg(order + 1)};
+        for (const Column &column : columns) {
+            const auto &list = column.harmonics.orders;
+            if (!column.harmonics.isValid() || order >= list.size()) {
+                row << QStringLiteral("—");
+                continue;
+            }
+            // 不到基波百万分之一的是计算误差，写成 0，不写 2.3e-07 这种
+            const double amplitude = list[order].amplitude < list.front().amplitude * 1e-6 ? 0.0 : list[order].amplitude;
+            const double percent = amplitude / list.front().amplitude * 100.0;
+            row << QStringLiteral("%1  %2 %").arg(QString::number(amplitude, 'g', 4)).arg(percent, 6, 'f', 2);
+        }
+        rows.push_back(row);
+    }
+    rows.push_back(thd);
+
+    const double swatch = metrics.height() * 0.6;
+    std::vector<double> widths(columns.size() + 1, 0.0);
+    for (size_t r = 0; r < rows.size(); ++r) {
+        for (qsizetype c = 0; c < rows[r].size(); ++c) {
+            double w = metrics.horizontalAdvance(rows[r][c]);
+            if (r == 0 && c > 0)
+                w += swatch + 4;
+            widths[size_t(c)] = std::max(widths[size_t(c)], w);
+        }
+    }
+    // 图窄放不下：从右边去掉通道，最少留一个
+    size_t shown = widths.size();
+    auto tableWidth = [&] {
+        double width = 2 * kPad + double(shown - 1) * kGap;
+        for (size_t c = 0; c < shown; ++c)
+            width += widths[c];
+        return width;
+    };
+    while (shown > 2 && tableWidth() > plot.width() - 12)
+        --shown;
+    if (tableWidth() > plot.width() - 12)
+        return {};
+
+    const QRectF box(plot.right() - 6 - tableWidth(), plot.top() + 6, tableWidth(),
+                     lineHeight * double(rows.size()) + 2 * kPad - 2);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(box, 4, 4);
+    double y = box.top() + kPad;
+    for (size_t r = 0; r < rows.size(); ++r) {
+        double x = box.left() + kPad;
+        for (size_t c = 0; c < shown; ++c) {
+            QRectF cell(x, y, widths[c], lineHeight);
+            QString text = rows[r][qsizetype(c)];
+            if (r == 0 && c > 0) {
+                // 表头：通道颜色的小方块 + 名字，靠右对齐(跟下面的数字对齐)
+                const double textWidth = metrics.horizontalAdvance(text);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(columns[c - 1].color);
+                painter.drawRoundedRect(QRectF(cell.right() - textWidth - swatch - 4, y + (lineHeight - swatch) / 2,
+                                               swatch, swatch), 2, 2);
+            }
+            // 行名、表头淡一点；数字醒目，THD 那一行是结论，也醒目
+            painter.setPen(r == 0 || c == 0 ? axisText() : legendText());
+            painter.drawText(cell, (c == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, text);
+            x += widths[c] + kGap;
+        }
+        y += lineHeight;
+    }
+    return box;
+}
+
 void SpectrumView::paintEvent(QPaintEvent *)
 {
     QPainter painter(this);
@@ -500,6 +620,8 @@ void SpectrumView::paintEvent(QPaintEvent *)
     for (const auto &[py, text] : yLabels)  // 结构化绑定：把 pair 的两个成员拆成两个变量
         drawYLabel(painter, plot, py, text, lines.isEmpty() ? QRectF() : legend.adjusted(0, -2, 0, 2));
 
+    const QRectF harmonicsBox = m_harmonicsShown ? drawHarmonics(painter, plot) : QRectF();
+
     // ---- 6. 右上角：采样率、分辨率(鼠标在控件上时才画)。图窄的时候从长到短挑一个放得下的 ----
     if (m_infoVisible) {
         const QString rateText = tr("%1 Hz(%2)").arg(QLocale().toString(rate, 'f', rate >= 100.0 ? 0 : 2),
@@ -518,8 +640,11 @@ void SpectrumView::paintEvent(QPaintEvent *)
             if (width > plot.width() - 12)
                 continue;
             QRectF box(plot.right() - 6 - width, plot.top() + 6, width, lineHeight + 4);
-            if (!lines.isEmpty() && box.intersects(legend))  // 跟图例撞上了：放到右下角
+            // 跟图例或谐波表撞上了：放到右下角
+            if ((!lines.isEmpty() && box.intersects(legend)) || box.intersects(harmonicsBox))
                 box.moveBottom(plot.bottom() - 6);
+            if (box.intersects(harmonicsBox))  // 谐波表一直占到底：不画了
+                break;
             painter.setPen(Qt::NoPen);
             painter.setBrush(overlayBackground());
             painter.drawRoundedRect(box, 4, 4);

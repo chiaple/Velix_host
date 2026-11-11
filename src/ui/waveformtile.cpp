@@ -69,6 +69,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     , m_spectrum(new SpectrumView(store, window, meter, this))
     , m_splitter(new QSplitter(Qt::Vertical, this))
     , m_spectrumAction(new QAction(tr("频域(FFT)"), this))
+    , m_harmonicsAction(new QAction(tr("谐波表(THD)"), this))
     , m_cursorAction(new QAction(tr("测量游标 A / B"), this))
     , m_measureAction(new QAction(tr("自动测量"), this))
     , m_triggerAction(new QAction(tr("触发"), this))
@@ -102,6 +103,16 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // QAction：菜单里的"一项"。设成可勾选，点一下勾上、再点一下取消，跟原来按下 / 弹起的开关按钮一样
     m_spectrumAction->setCheckable(true);
     connect(m_spectrumAction, &QAction::toggled, this, &WaveformTile::setSpectrumShown);
+
+    // 「谐波表」：画在频谱图上，所以勾上时顺带打开频谱；关掉频谱时表也跟着没了(勾留着，再开频谱表还在)
+    m_harmonicsAction->setCheckable(true);
+    m_harmonicsAction->setToolTip(tr("频谱图右上角列出基波和 2 ~ 10 次谐波的幅值、占基波的百分比，以及总谐波失真 THD。\n"
+                                     "基波默认取频谱里最高的峰，「设置…」里可以手动填"));
+    connect(m_harmonicsAction, &QAction::toggled, this, [this](bool on) {
+        m_spectrum->setHarmonicsShown(on);
+        if (on)
+            m_spectrumAction->setChecked(true);
+    });
 
     // 「只画点」：每个采样点画一个圆点，不画连线。看数据是不是断续的、采样点落在哪
     m_pointsAction->setCheckable(true);
@@ -267,6 +278,14 @@ void WaveformTile::openSettings()
     scale->addItem(tr("dB(小的谐波也看得见)"), true);
     scale->setCurrentIndex(m_spectrum->isDecibel() ? 1 : 0);
 
+    auto *fundamental = new QDoubleSpinBox(&dialog);
+    fundamental->setRange(0.0, 50e6);
+    fundamental->setDecimals(3);
+    fundamental->setSuffix(tr(" Hz"));
+    fundamental->setSpecialValueText(tr("自动(频谱里最高的峰)"));
+    fundamental->setValue(m_spectrum->fundamentalHz());
+    fundamental->setToolTip(tr("谐波表按哪个频率当基波。某次谐波比基波还大时自动会认错，在这里填基波大概的频率"));
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -275,6 +294,7 @@ void WaveformTile::openSettings()
     form->addRow(tr("频谱采样率"), rate);
     form->addRow(QString(), rateHint);
     form->addRow(tr("频谱纵轴"), scale);
+    form->addRow(tr("谐波表的基波"), fundamental);
     form->addRow(buttons);
 
     if (dialog.exec() != QDialog::Accepted)
@@ -282,6 +302,7 @@ void WaveformTile::openSettings()
 
     m_spectrum->setManualSampleRate(rate->value());
     m_spectrum->setDecibel(scale->currentData().toBool());
+    m_spectrum->setFundamentalHz(fundamental->value());
 }
 
 void WaveformTile::rebuildChannelMenu()
@@ -331,7 +352,7 @@ void WaveformTile::rebuildChannelMenu()
 
 // 保存：{"showAll": false, "channels": [0, 1, 2], "yAuto": false, "yMin": -2.5, "yMax": 2.5, "pointsOnly": false,
 //        "measure": false,
-//        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false}}
+//        "spectrum": {"shown": true, "share": 0.45, "sampleRate": 0, "db": false, "harmonics": false, "fundamentalHz": 0}}
 QJsonObject WaveformTile::saveSettings() const
 {
     QJsonArray channels;
@@ -352,6 +373,8 @@ QJsonObject WaveformTile::saveSettings() const
                                     {"share", m_spectrumShare},
                                     {"sampleRate", m_spectrum->manualSampleRate()},
                                     {"db", m_spectrum->isDecibel()},
+                                    {"harmonics", m_harmonicsAction->isChecked()},
+                                    {"fundamentalHz", m_spectrum->fundamentalHz()},
                                 });
     return settings;
 }
@@ -376,7 +399,10 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     m_spectrumShare = qBound(0.15, spectrum.value("share").toDouble(m_spectrumShare), 0.85);
     m_spectrum->setManualSampleRate(spectrum.value("sampleRate").toDouble());
     m_spectrum->setDecibel(spectrum.value("db").toBool());
+    m_spectrum->setFundamentalHz(spectrum.value("fundamentalHz").toDouble());
     m_spectrumAction->setChecked(spectrum.value("shown").toBool());  // 会发 toggled，显示出来
+    // 老布局没有：不显示谐波表。放在「频域」后面读：勾上谐波表会顺带打开频谱
+    m_harmonicsAction->setChecked(spectrum.value("harmonics").toBool());
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
@@ -387,6 +413,7 @@ void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
+    menu->addAction(m_harmonicsAction);
     menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
     menu->addAction(m_measureAction);

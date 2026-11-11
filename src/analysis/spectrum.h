@@ -37,4 +37,18 @@ Result compute(const std::vector<float> &samples, double sampleRate);
 Peak findPeak(const Result &spectrum, double fromHz = 0.0,
               double toHz = std::numeric_limits<double>::infinity());
 
+// 谐波分析：基波和它的 2、3、4……次谐波各有多大，以及总谐波失真 THD
+struct Harmonics
+{
+    // 第 0 个是基波，第 1 个是 2 次谐波……。amplitude 是 0 表示那里没有峰；超过最高频率(采样率一半)的不列
+    std::vector<Peak> orders;
+    // THD = sqrt(2 次² + 3 次² + …) / 基波，是个比值(0.05 就是 5%)。只算列出来的那几次
+    double thd = 0.0;
+    bool isValid() const { return !orders.empty() && orders.front().amplitude > 0.0; }
+};
+
+// fundamentalHz：基波频率，0 = 自动(整个频谱里最高的峰当基波)。maxOrder：最多列到几次谐波。
+// 每次谐波在 n × 基波 附近(左右各一个半分辨率)找峰，基波不是正好落在频点上也找得到
+Harmonics harmonics(const Result &spectrum, double fundamentalHz = 0.0, int maxOrder = 10);
+
 } // namespace Spectrum

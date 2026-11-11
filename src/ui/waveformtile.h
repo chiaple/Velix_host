@@ -64,6 +64,7 @@ private:
     SpectrumView *m_spectrum;
     QSplitter *m_splitter;
     QAction *m_spectrumAction;  // 右键菜单里的「频域」，可勾选；勾没勾就是频谱显不显示
+    QAction *m_harmonicsAction; // 右键菜单里的「谐波表(THD)」：勾上会顺带把频谱打开
     QAction *m_cursorAction;
     QAction *m_measureAction;   // 右键菜单里的「自动测量」：这个图自己的开关，存进布局
     QAction *m_triggerAction;   // 右键菜单里的「触发」：勾选状态跟着 TimeWindow(所有波形图共用一个触发)

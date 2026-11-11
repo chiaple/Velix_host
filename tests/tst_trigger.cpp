@@ -1,4 +1,4 @@
-// 波形触发(EdgeTrigger、TimeWindow 的触发模式)和自动测量(Measure)
+// 波形触发(EdgeTrigger、TimeWindow 的触发模式)、自动测量(Measure)和谐波表(Spectrum::harmonics)
 #include <QSignalSpy>
 #include <QTest>
 
@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "analysis/measure.h"
+#include "analysis/spectrum.h"
 #include "data/channelstore.h"
 #include "data/edgetrigger.h"
 #include "data/timewindow.h"
@@ -63,6 +64,9 @@ private slots:
     void measureSquareDuty();
     void measureNoisyEdge();
     void measureFlatAndEmpty();
+    void harmonicsOfTestSignal();
+    void harmonicsManualFundamental();
+    void harmonicsEdgeCases();
 };
 
 void TestTrigger::risingEdge()
@@ -447,6 +451,67 @@ void TestTrigger::measureFlatAndEmpty()
     QVERIFY(std::isnan(flat.duty));
     // 只有一个上升沿：量不出周期
     QVERIFY(!Measure::compute({0, 0, 1, 1, 1}).hasPeriod());
+}
+
+void TestTrigger::harmonicsOfTestSignal()
+{
+    // 跟「测试数据」的谐波通道一样：50 Hz + 15% 的 5 次 + 8% 的 7 次，1000 Hz 采样。基波故意不落在频点上(50.3 Hz)
+    constexpr double kRate = 1000.0;
+    constexpr double kBase = 50.3;
+    std::vector<float> samples;
+    for (int i = 0; i < 4000; ++i) {
+        const double t = i / kRate;
+        samples.push_back(float(std::sin(2 * kPi * kBase * t) + 0.15 * std::sin(2 * kPi * 5 * kBase * t)
+                                + 0.08 * std::sin(2 * kPi * 7 * kBase * t)));
+    }
+    const Spectrum::Harmonics h = Spectrum::harmonics(Spectrum::compute(samples, kRate));
+    QVERIFY(h.isValid());
+    QVERIFY(std::abs(h.orders[0].frequency - kBase) < 0.05);
+    QVERIFY(std::abs(h.orders[0].amplitude - 1.0) < 0.02);
+    // 1000 Hz 采样最高到 500 Hz：50.3 Hz 的谐波能列到 9 次
+    QCOMPARE(int(h.orders.size()), 9);
+    QVERIFY2(std::abs(h.orders[4].amplitude - 0.15) < 0.01, qPrintable(QString::number(h.orders[4].amplitude)));
+    QVERIFY2(std::abs(h.orders[6].amplitude - 0.08) < 0.01, qPrintable(QString::number(h.orders[6].amplitude)));
+    // 没有的那几次(2、3、4、6、8、9)接近 0
+    for (int order : {2, 3, 4, 6, 8, 9})
+        QVERIFY2(h.orders[size_t(order - 1)].amplitude < 0.005, qPrintable(QString::number(order)));
+    // THD = sqrt(0.15² + 0.08²) = 17%
+    QVERIFY2(std::abs(h.thd - 0.17) < 0.01, qPrintable(QString::number(h.thd)));
+    // 只列到 5 次：7 次不算进 THD
+    const Spectrum::Harmonics five = Spectrum::harmonics(Spectrum::compute(samples, kRate), 0.0, 5);
+    QCOMPARE(int(five.orders.size()), 5);
+    QVERIFY(std::abs(five.thd - 0.15) < 0.01);
+}
+
+void TestTrigger::harmonicsManualFundamental()
+{
+    // 3 次谐波比基波还大：自动会认错基波，手动填 50 Hz 就对了
+    constexpr double kRate = 2000.0;
+    std::vector<float> samples;
+    for (int i = 0; i < 4000; ++i) {
+        const double t = i / kRate;
+        samples.push_back(float(0.5 * std::sin(2 * kPi * 50 * t) + 1.0 * std::sin(2 * kPi * 150 * t)));
+    }
+    const Spectrum::Result spectrum = Spectrum::compute(samples, kRate);
+    QVERIFY(std::abs(Spectrum::harmonics(spectrum).orders[0].frequency - 150.0) < 0.5);
+    const Spectrum::Harmonics h = Spectrum::harmonics(spectrum, 50.0);
+    QVERIFY(std::abs(h.orders[0].frequency - 50.0) < 0.1);
+    QVERIFY(std::abs(h.orders[2].amplitude - 1.0) < 0.02);
+    QVERIFY(std::abs(h.thd - 2.0) < 0.05);
+}
+
+void TestTrigger::harmonicsEdgeCases()
+{
+    QVERIFY(!Spectrum::harmonics(Spectrum::Result{}).isValid());
+    // 一条直线：没有峰
+    QVERIFY(!Spectrum::harmonics(Spectrum::compute(std::vector<float>(256, 2.0f), 1000.0)).isValid());
+    // 手动填的基波那里什么都没有
+    std::vector<float> samples;
+    for (int i = 0; i < 1024; ++i)
+        samples.push_back(float(std::sin(2 * kPi * 100.0 * i / 1000.0)));
+    const Spectrum::Harmonics h = Spectrum::harmonics(Spectrum::compute(samples, 1000.0), 100.0);
+    QVERIFY(h.isValid());
+    QVERIFY(h.thd < 0.01);  // 纯正弦
 }
 
 QTEST_MAIN(TestTrigger)
