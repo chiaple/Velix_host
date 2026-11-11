@@ -1353,6 +1353,12 @@ void MainWindow::changeEvent(QEvent *event)
 {
     if (event->type() == QEvent::WindowStateChange && m_titleBarInset)
         m_titleBarInset->setVisible(!isFullScreen());
+    // 全屏显示页面时被系统退出了全屏(macOS 绿色按钮、切桌面)：界面也还原
+    if (event->type() == QEvent::WindowStateChange && m_presenting && !isFullScreen())
+        QTimer::singleShot(0, this, [this] {
+            if (m_presenting && !isFullScreen())
+                setPresenting(false);
+        });
     QMainWindow::changeEvent(event);
 }
 
@@ -1580,6 +1586,7 @@ void MainWindow::setupShortcuts()
         {QStringLiteral("exportCsv"), [this] { exportCsv(); }},
         {QStringLiteral("settings"), [this] { if (m_settingsButton) m_settingsButton->click(); }},
         {QStringLiteral("checkUpdates"), [this] { checkForUpdates(false); }},
+        {QStringLiteral("fullScreen"), [this] { setPresenting(!m_presenting); }},
     };
     for (const Shortcuts::Action &action : Shortcuts::actions()) {
         auto *qaction = new QAction(action.title, this);
@@ -1595,6 +1602,39 @@ void MainWindow::setupShortcuts()
     }
     applyShortcuts();
     connect(Shortcuts::notifier(), &Shortcuts::Notifier::changed, this, &MainWindow::applyShortcuts);
+
+    // Esc 退出全屏：只在全屏时启用，平时 Esc 照常给输入框、对话框用
+    m_exitPresent = new QAction(this);
+    m_exitPresent->setShortcut(QKeySequence(Qt::Key_Escape));
+    m_exitPresent->setShortcutContext(Qt::WindowShortcut);
+    m_exitPresent->setEnabled(false);
+    connect(m_exitPresent, &QAction::triggered, this, [this] { setPresenting(false); });
+    addAction(m_exitPresent);
+    connect(m_workspace, &Workspace::presentRequested, this, &MainWindow::setPresenting);
+}
+
+void MainWindow::setPresenting(bool on)
+{
+    if (on == m_presenting)
+        return;
+    if (on && m_workspace->isCollapsed())
+        m_workspace->setCollapsed(false);  // 工作台收着时先展开，不然全屏了什么都看不到
+    m_presenting = on;
+    m_exitPresent->setEnabled(on);
+    m_toolBar->setVisible(!on);
+    statusBar()->setVisible(!on);
+    m_workspace->setPresenting(on);
+    if (on) {
+        m_wasMaximized = isMaximized();
+        m_sidebar->hide();
+        m_expandSidebar->hide();
+        m_mainSplitter->setContentsMargins(0, 0, 0, 0);
+        showFullScreen();
+        return;
+    }
+    m_mainSplitter->setContentsMargins(12, 12, 12, 12);
+    applySidebarWidth();  // 侧边栏、展开按钮照收起状态显示回来
+    m_wasMaximized ? showMaximized() : showNormal();
 }
 
 void MainWindow::applyShortcuts()
@@ -2669,7 +2709,8 @@ void MainWindow::restoreState()
 void MainWindow::saveState()
 {
     QSettings settings;
-    settings.setValue("window/geometry", saveGeometry());
+    if (!m_presenting)  // 全屏显示页面时不记：下次打开不该是全屏的大小
+        settings.setValue("window/geometry", saveGeometry());
     settings.setValue("connection/kind", currentPanel()->key());
     settings.setValue("connection/panels", QJsonDocument(panelSettings()).toJson(QJsonDocument::Compact));
     settings.setValue("decoder/protocol", m_protocolBox->currentData().toString());

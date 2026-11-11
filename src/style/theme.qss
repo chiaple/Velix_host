@@ -630,6 +630,15 @@ QLabel[role="tileTitle"] {
     padding: 1px 6px;
 }
 
+/* 全屏显示页面时上面浮出的「按 Esc 退出」 */
+QLabel#presentHint {
+    color: @text;
+    background: @overlayBg;
+    border: 1px solid @cardBorder;
+    border-radius: 6px;
+    padding: 6px 14px;
+}
+
 /* ---------- 大屏模式的页面(右键页面空白处「大屏模式」)：纯黑底、直角细线框、名字用等宽粗体 ----------
  * 页面上带属性 screen = true。自己画的控件按 ScreenStyle::palette 取色，颜色见 colors.json「大屏模式的页面」 */
 TileCanvas[screen="true"] QFrame[role="tile"] {

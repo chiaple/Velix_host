@@ -84,6 +84,10 @@ public:
     void setCollapsed(bool collapsed);
     bool isCollapsed() const;
 
+    // 全屏显示当前页面(主窗口负责全屏、藏起顶栏和侧边栏)：这里藏起工作台的标题栏和时间轴，页面占满屏幕
+    void setPresenting(bool presenting);
+    bool isPresenting() const { return m_presenting; }
+
     // 标题栏最右边放一个别人给的控件(主窗口放"展开侧边栏"的 «)
     void addHeaderWidget(QWidget *widget);
 
@@ -92,6 +96,7 @@ signals:
     void flowRequested(const QString &flowId);
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
+    void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
 
 protected:
     // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)
@@ -134,6 +139,10 @@ private:
     GlowButton *m_intervalButton = nullptr;  // 「Δt 100 µs」，跟实测对不上时发光
     QHBoxLayout *m_header = nullptr;  // 标题栏那一行
     QWidget *m_body = nullptr;   // 平时显示的标题栏、页面、时间轴
+    QWidget *m_headerBar = nullptr;  // 标题栏那一行(全屏时藏起来)
+    QWidget *m_timeline = nullptr;   // 底部时间轴(全屏时藏起来)
+    QLabel *m_presentHint = nullptr; // 全屏刚打开时上面浮出「按 Esc 退出全屏」
+    bool m_presenting = false;
     QWidget *m_strip = nullptr;  // 收起后的窄边
 
     QHash<QString, int> m_counters;  // 每种控件已经建了几个，新控件的标题编号用

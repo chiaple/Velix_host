@@ -297,7 +297,10 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *bodyLayout = new QVBoxLayout(m_body);
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(6);
-    bodyLayout->addLayout(header);
+    m_headerBar = new QWidget(m_body);
+    header->setContentsMargins(0, 0, 0, 0);
+    m_headerBar->setLayout(header);
+    bodyLayout->addWidget(m_headerBar);
     bodyLayout->addWidget(m_stack, 1);
     bodyLayout->addWidget(m_closeNotice, 0, Qt::AlignLeft);
     // 底部时间轴，所有页面共用。「Δt」和对不上时的橙色「实测」放在它的时间段文字旁边(都跟时间有关)，
@@ -305,6 +308,11 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *timeline = new TimelineBar(store, m_window, this);
     timeline->addWidget(m_intervalButton);
     bodyLayout->addWidget(timeline);
+    m_timeline = timeline;
+
+    m_presentHint = new QLabel(tr("全屏显示 · 按 Esc 退出"), this);
+    m_presentHint->setObjectName(QStringLiteral("presentHint"));
+    m_presentHint->hide();
 
     // 收起后的窄边：最上面一个 »
     m_strip = new QWidget(this);
@@ -325,6 +333,30 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     layout->addWidget(m_body, 1);
     layout->addWidget(m_strip);
     layout->addStretch();  // 跟侧边栏一起收起时工作台这块会变宽：窄边靠左，右边空着
+}
+
+void Workspace::setPresenting(bool presenting)
+{
+    if (presenting == m_presenting)
+        return;
+    m_presenting = presenting;
+    m_headerBar->setVisible(!presenting);
+    m_timeline->setVisible(!presenting);
+    m_closeNotice->hide();
+    if (!presenting) {
+        m_presentHint->hide();
+        return;
+    }
+    // 上面正中浮出一句怎么退出，几秒后自己消失。等窗口变成全屏、宽度定了再摆
+    QTimer::singleShot(200, m_presentHint, [this] {
+        if (!m_presenting)
+            return;
+        m_presentHint->adjustSize();
+        m_presentHint->move((width() - m_presentHint->width()) / 2, 16);
+        m_presentHint->raise();
+        m_presentHint->show();
+    });
+    QTimer::singleShot(2700, m_presentHint, &QWidget::hide);
 }
 
 void Workspace::setCollapsed(bool collapsed)
@@ -722,6 +754,8 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         });
     }
     menu.addSeparator();
+    menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
+                   [this] { emit presentRequested(!m_presenting); });
     QAction *screen = menu.addAction(tr("大屏模式"), this, [canvas](bool on) { canvas->setScreen(on); });
     screen->setCheckable(true);
     screen->setChecked(canvas->isScreen());
