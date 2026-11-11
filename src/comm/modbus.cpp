@@ -421,4 +421,45 @@ bool typeFromName(const QString &name, ValueType *out)
     return false;
 }
 
+
+QString modscanName(Function function, int address)
+{
+    int prefix = 4;
+    switch (function) {
+    case Function::Coils:
+        prefix = 0;
+        break;
+    case Function::DiscreteInputs:
+        prefix = 1;
+        break;
+    case Function::InputRegisters:
+        prefix = 3;
+        break;
+    case Function::HoldingRegisters:
+        prefix = 4;
+        break;
+    }
+    const int number = address + 1;
+    // 地址 9999 以内：一位区号 + 四位(40001)；更大的用六位(400001 ~ 465536)
+    return number <= 9999 ? QStringLiteral("%1%2").arg(prefix).arg(number, 4, 10, QLatin1Char('0'))
+                          : QStringLiteral("%1%2").arg(prefix).arg(number, 5, 10, QLatin1Char('0'));
+}
+
+QList<Point> rangePoints(Function function, int start, int count, ValueType type)
+{
+    QList<Point> points;
+    Point point;
+    point.function = function;
+    point.type = (function == Function::Coils || function == Function::DiscreteInputs) ? ValueType::UInt16 : type;
+    const int step = point.registers();
+    for (int i = 0; i < count; ++i) {
+        point.address = start + i * step;
+        if (point.address < 0 || point.address + step - 1 > 65535)
+            break;
+        point.name = modscanName(function, point.address);
+        points.append(point);
+    }
+    return points;
+}
+
 }  // namespace Modbus

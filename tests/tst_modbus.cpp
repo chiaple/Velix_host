@@ -116,6 +116,7 @@ class TestModbus : public QObject
 
 private slots:
     void buildsFrames();
+    void rangePointsLikeModscan();
     void parsesResponses();
     void plansBlocks();
     void decodesAndEncodes();
@@ -307,6 +308,31 @@ void TestModbus::sourceWritesAndReportsErrors()
     // 异常码
     device.exception = 2;
     QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("地址不存在")), 3000);
+}
+
+// 按地址范围添加：名字跟 Modscan 一样(40001 ……)，32 位类型每两个地址一个点，超出 65535 的不要
+void TestModbus::rangePointsLikeModscan()
+{
+    QCOMPARE(Modbus::modscanName(Modbus::Function::HoldingRegisters, 0), QStringLiteral("40001"));
+    QCOMPARE(Modbus::modscanName(Modbus::Function::InputRegisters, 9), QStringLiteral("30010"));
+    QCOMPARE(Modbus::modscanName(Modbus::Function::Coils, 0), QStringLiteral("00001"));
+    QCOMPARE(Modbus::modscanName(Modbus::Function::DiscreteInputs, 99), QStringLiteral("10100"));
+    QCOMPARE(Modbus::modscanName(Modbus::Function::HoldingRegisters, 9999), QStringLiteral("410000"));
+
+    QList<Modbus::Point> points = Modbus::rangePoints(Modbus::Function::HoldingRegisters, 100, 3, Modbus::ValueType::Int16);
+    QCOMPARE(points.size(), 3);
+    QCOMPARE(points.at(0).name, QStringLiteral("40101"));
+    QCOMPARE(points.at(2).address, 102);
+    QCOMPARE(points.at(2).type, Modbus::ValueType::Int16);
+    points = Modbus::rangePoints(Modbus::Function::HoldingRegisters, 0, 3, Modbus::ValueType::Float32);
+    QCOMPARE(points.at(1).address, 2);
+    QCOMPARE(points.at(1).name, QStringLiteral("40003"));
+    // 开关量没有数据类型
+    points = Modbus::rangePoints(Modbus::Function::Coils, 0, 2, Modbus::ValueType::Float32);
+    QCOMPARE(points.at(0).type, Modbus::ValueType::UInt16);
+    // 到头了：只给放得下的
+    QCOMPARE(Modbus::rangePoints(Modbus::Function::HoldingRegisters, 65534, 5, Modbus::ValueType::UInt16).size(), 2);
+    QCOMPARE(Modbus::rangePoints(Modbus::Function::HoldingRegisters, 65535, 2, Modbus::ValueType::UInt32).size(), 0);
 }
 
 QTEST_GUILESS_MAIN(TestModbus)

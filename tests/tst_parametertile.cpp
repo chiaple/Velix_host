@@ -7,6 +7,8 @@
 #include <QTableWidget>
 #include <QTest>
 
+#include <cmath>
+
 #include "data/channelstore.h"
 #include "ui/parametertile.h"
 
@@ -17,6 +19,7 @@ private slots:
     void listsAndWrites();
     void fileRoundTrip();
     void saveAndLoad();
+    void formats();
 };
 
 static ChannelStore *makeStore()
@@ -110,6 +113,18 @@ void TestParameterTile::saveAndLoad()
     fresh.loadJson(QJsonObject());
     QCOMPARE(fresh.rows(), (QList<int>{0, 1}));
     QCOMPARE(fresh.commandFor(QStringLiteral("a"), QStringLiteral("1")), QStringLiteral("W a 1"));
+}
+
+void TestParameterTile::formats()
+{
+    using F = ParameterTile::Format;
+    QCOMPARE(ParameterTile::formatValue(1.5, F::Decimal, 2), QStringLiteral("1.50"));
+    QCOMPARE(ParameterTile::formatValue(255, F::Hex, 2), QStringLiteral("0x00FF"));
+    QCOMPARE(ParameterTile::formatValue(-1, F::Hex, 2), QStringLiteral("0xFFFF"));       // 16 位补码
+    QCOMPARE(ParameterTile::formatValue(70000, F::Hex, 2), QStringLiteral("0x00011170")); // 超过 16 位按 32 位
+    QCOMPARE(ParameterTile::formatValue(5, F::Binary, 0), QStringLiteral("0000 0000 0000 0101"));
+    QCOMPARE(ParameterTile::formatValue(1.5, F::Hex, 1), QStringLiteral("1.5"));          // 不是整数：照十进制
+    QCOMPARE(ParameterTile::formatValue(std::nan(""), F::Hex, 1), QStringLiteral("—"));
 }
 
 QTEST_MAIN(TestParameterTile)

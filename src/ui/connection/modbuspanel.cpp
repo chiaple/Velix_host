@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -360,6 +361,57 @@ void ModbusPanel::editPoints()
         addRow(table, point);
         table->scrollToBottom();
     });
+    // 跟 Modscan 一样一次读一段地址：选区域、起始地址、数量，每个地址生成一个点，名字 40001、40002……
+    auto *range = new QPushButton(tr("按地址范围添加…"), &dialog);
+    range->setToolTip(tr("一次加一段连续地址，名字按 Modscan 的写法(保持寄存器 40001、输入寄存器 30001、线圈 00001……)"));
+    connect(range, &QPushButton::clicked, &dialog, [&dialog, table] {
+        QDialog ask(&dialog);
+        ask.setWindowTitle(tr("按地址范围添加"));
+        auto *area = functionBox(&ask, Function::HoldingRegisters);
+        auto *start = spin(&ask, 0, 65535, 0);
+        start->setToolTip(tr("从 0 开始：手册写 40001 的填 0"));
+        auto *count = spin(&ask, 1, Modbus::kMaxPoints, 10);
+        auto *type = typeBox(&ask, ValueType::UInt16);
+        auto *preview = new QLabel(&ask);
+        preview->setProperty("role", "hint");
+        auto refresh = [=] {
+            const QList<Modbus::Point> points = Modbus::rangePoints(Function(area->currentData().toInt()), start->value(),
+                                                                    count->value(), ValueType(type->currentData().toInt()));
+            preview->setText(points.isEmpty() ? tr("超出地址范围")
+                                              : tr("加 %1 个点：%2 ~ %3").arg(points.size())
+                                                    .arg(points.first().name, points.last().name));
+            const bool bit = Function(area->currentData().toInt()) == Function::Coils
+                             || Function(area->currentData().toInt()) == Function::DiscreteInputs;
+            type->setEnabled(!bit);
+        };
+        for (QComboBox *box : {area, type})
+            connect(box, &QComboBox::currentIndexChanged, &ask, refresh);
+        for (QSpinBox *box : {start, count})
+            connect(box, &QSpinBox::valueChanged, &ask, refresh);
+        refresh();
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &ask);
+        connect(buttons, &QDialogButtonBox::accepted, &ask, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &ask, &QDialog::reject);
+        auto *form = new QFormLayout(&ask);
+        form->addRow(tr("区域"), area);
+        form->addRow(tr("起始地址"), start);
+        form->addRow(tr("数量"), count);
+        form->addRow(tr("数据类型"), type);
+        form->addRow(preview);
+        form->addRow(buttons);
+        if (ask.exec() != QDialog::Accepted)
+            return;
+        // 已经有同名的点不重复加
+        QStringList existing;
+        for (int row = 0; row < table->rowCount(); ++row)
+            existing << pointAt(table, row).name;
+        for (const Modbus::Point &point : Modbus::rangePoints(Function(area->currentData().toInt()), start->value(),
+                                                              count->value(), ValueType(type->currentData().toInt()))) {
+            if (!existing.contains(point.name))
+                addRow(table, point);
+        }
+        table->scrollToBottom();
+    });
     auto *remove = new QPushButton(tr("删除选中"), &dialog);
     connect(remove, &QPushButton::clicked, &dialog, [table] {
         QList<int> rows;
@@ -376,17 +428,31 @@ void ModbusPanel::editPoints()
     buttons->button(QDialogButtonBox::Ok)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    auto *error = new QLabel(&dialog);
+    error->setProperty("role", "hintError");
+    error->hide();
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, table, error] {
+        // 读到的值打包成一帧 JustFloat，通道最多 64 个：多了设备那边的数据就认不出来了
+        if (table->rowCount() > Modbus::kMaxPoints) {
+            error->setText(tr("最多 %1 个点，现在有 %2 个。分几次读，或者删掉用不着的")
+                               .arg(Modbus::kMaxPoints).arg(table->rowCount()));
+            error->show();
+            return;
+        }
+        dialog.accept();
+    });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(add);
+    bottom->addWidget(range);
     bottom->addWidget(remove);
     bottom->addStretch(1);
     bottom->addWidget(buttons);
     auto *layout = new QVBoxLayout(&dialog);
     layout->addWidget(note);
     layout->addWidget(table, 1);
+    layout->addWidget(error);
     layout->addLayout(bottom);
 
     if (dialog.exec() != QDialog::Accepted)

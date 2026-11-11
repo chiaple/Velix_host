@@ -43,6 +43,15 @@ struct Point
     static Point fromJson(const QJsonObject &json);
 };
 QJsonArray pointsToJson(const QList<Point> &points);
+
+// 一次连接最多读多少个点：读到的值打包成一帧 JustFloat，通道最多 64 个
+constexpr int kMaxPoints = 64;
+
+// Modscan 那种写法的地址名：线圈 00001、离散输入 10001、输入寄存器 30001、保持寄存器 40001(地址 0 是第 1 个)。
+// 地址超过 9998 时多一位：400001 这种
+QString modscanName(Function function, int address);
+// 一段连续地址，每个地址(32 位类型每两个地址)一个点，名字用 modscanName。超出 65535 的不要
+QList<Point> rangePoints(Function function, int start, int count, ValueType type);
 QList<Point> pointsFromJson(const QJsonArray &array);
 
 // 一次请求读一段：同一种功能码、地址挨得近的点合并成一次读，少来回几趟

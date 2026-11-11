@@ -118,7 +118,7 @@ void ParameterTile::refresh()
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
         const float value = channel.samples.isEmpty() ? std::nanf("") : channel.samples.last();
         QTableWidgetItem *item = m_table->item(row, ValueColumn);
-        const QString text = std::isfinite(value) ? QString::number(double(value), 'f', m_decimals) : QStringLiteral("—");
+        const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
             item->setText(text);
         if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != channel.name)
@@ -130,6 +130,25 @@ void ParameterTile::refresh()
         m_status->setText(tr("还没有通道：连上设备后这里列出每个通道的当前值。Modbus 连接里填的每个点就是一行"));
     else if (m_status->text().startsWith(tr("还没有通道")))
         m_status->clear();
+}
+
+QString ParameterTile::formatValue(double value, Format format, int decimals)
+{
+    if (!std::isfinite(value))
+        return QStringLiteral("—");
+    const bool integer = value == std::floor(value) && std::abs(value) < 4294967296.0;
+    if (format == Format::Decimal || !integer)
+        return QString::number(value, 'f', decimals);
+    // 负数按补码：16 位放得下就按 16 位，不然按 32 位
+    const bool wide = value > 65535.0 || value < -32768.0;
+    const quint32 bits = wide ? quint32(qint64(value)) : quint32(quint16(qint32(value)));
+    const int width = wide ? 32 : 16;
+    if (format == Format::Hex)
+        return QStringLiteral("0x%1").arg(bits, width / 4, 16, QLatin1Char('0')).toUpper().replace(QStringLiteral("0X"), QStringLiteral("0x"));
+    QString binary = QStringLiteral("%1").arg(bits, width, 2, QLatin1Char('0'));
+    for (int i = width - 4; i > 0; i -= 4)
+        binary.insert(i, QLatin1Char(' '));  // 四位一组，好数
+    return binary;
 }
 
 void ParameterTile::rebuild()
@@ -303,6 +322,11 @@ void ParameterTile::openSettings()
     decimals->setRange(0, 8);
     decimals->setValue(m_decimals);
 
+    auto *format = new QComboBox(&dialog);
+    format->addItem(tr("十进制"), int(Format::Decimal));
+    format->addItem(tr("十六进制(整数)"), int(Format::Hex));
+    format->addItem(tr("二进制(整数，看每一位)"), int(Format::Binary));
+    format->setCurrentIndex(format->findData(int(m_format)));
     auto *showAll = new QCheckBox(tr("列出全部通道(以后新出现的也列)"), &dialog);
     showAll->setChecked(m_showAll);
     auto *list = new QListWidget(&dialog);
@@ -323,7 +347,8 @@ void ParameterTile::openSettings()
     form->addRow(tr("写命令"), command);
     form->addRow(QString(), commandHint);
     form->addRow(tr("行尾"), ending);
-    form->addRow(tr("当前值小数位数"), decimals);
+    form->addRow(tr("当前值显示"), format);
+    form->addRow(tr("小数位数"), decimals);
     form->addRow(tr("列哪些通道"), showAll);
     form->addRow(QString(), list);
     form->addRow(buttons);
@@ -333,6 +358,7 @@ void ParameterTile::openSettings()
     m_template = command->text().trimmed().isEmpty() ? QStringLiteral("W ${name} ${value}") : command->text().trimmed();
     m_lineEnding = ending->currentData().toByteArray();
     m_decimals = decimals->value();
+    m_format = Format(format->currentData().toInt());
     m_showAll = showAll->isChecked();
     m_channels.clear();
     for (int row = 0; row < list->count(); ++row) {
@@ -343,14 +369,14 @@ void ParameterTile::openSettings()
     refresh();
 }
 
-// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3}
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0}
 QJsonObject ParameterTile::saveSettings() const
 {
     QJsonArray channels;
     for (int channel : m_channels)
         channels.append(channel);
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
-            {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}};
+            {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -363,6 +389,7 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_template = command.isEmpty() ? QStringLiteral("W ${name} ${value}") : command;
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
+    m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
     m_listed.clear();
     refresh();
 }

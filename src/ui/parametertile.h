@@ -35,6 +35,9 @@ public:
     QJsonObject exportValues() const;
     // 文件里的每个参数要发的命令(带行尾)。文件格式不对返回空，原因写进 error
     QList<QByteArray> commandsFromFile(const QJsonObject &file, QString *error) const;
+    // 当前值怎么显示：十进制，或者十六进制 / 二进制(整数才这样显示，Modscan 看寄存器位的习惯)
+    enum class Format { Decimal = 0, Hex = 1, Binary = 2 };
+    static QString formatValue(double value, Format format, int decimals);
     void refresh();  // 按现在的通道重新列表 / 刷新当前值(定时器调；测试直接调)
 
 protected:
@@ -64,5 +67,6 @@ private:
     QString m_template = QStringLiteral("W ${name} ${value}");
     QByteArray m_lineEnding = "\r\n";
     int m_decimals = 3;
+    Format m_format = Format::Decimal;
     QList<int> m_listed;  // 表里现在列着的(每行对应的通道)，没变就只刷新值
 };
