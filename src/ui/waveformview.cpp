@@ -599,6 +599,18 @@ void WaveformView::paintEvent(QPaintEvent *)
         traces.push_back(std::move(trace));
     }
 
+    // 参考波形：先算好要画的线，自动纵轴把它也算进去，不然参考比现在的大时会画到图外面
+    QList<int> drawnChannels;
+    for (const Trace &trace : traces)
+        drawnChannels.append(trace.channel);
+    const std::vector<ReferenceTrace> references = referenceTraces(range, drawnChannels);
+    for (const ReferenceTrace &reference : references) {
+        for (const QPointF &point : reference.points)
+            widenRange(float(point.y()));
+        std::for_each(reference.lo.begin(), reference.lo.end(), widenRange);
+        std::for_each(reference.hi.begin(), reference.hi.end(), widenRange);
+    }
+
     if (traces.empty()) {
         m_ySmoother.reset();
         if (!m_showAll && !m_shown.isEmpty()) {
@@ -686,6 +698,42 @@ void WaveformView::paintEvent(QPaintEvent *)
             painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
             drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
         }
+    }
+
+    // ---- 4a. 参考波形：虚线，压在现在的曲线下面 ----
+    if (!references.empty()) {
+        painter.save();
+        painter.setClipRect(plot);
+        for (const ReferenceTrace &reference : references) {
+            QColor color = reference.color;
+            color.setAlphaF(color.alphaF() * 0.7f);
+            painter.setPen(QPen(color, 1.2, Qt::DashLine));
+            QPainterPath path;
+            bool penDown = false;
+            auto addPoint = [&](double px, double v) {
+                if (!std::isfinite(v)) {
+                    penDown = false;
+                    return;
+                }
+                const QPointF point(px, mapY(v));
+                if (penDown)
+                    path.lineTo(point);
+                else
+                    path.moveTo(point);
+                penDown = true;
+            };
+            if (!reference.points.isEmpty()) {
+                for (const QPointF &point : reference.points)
+                    addPoint(point.x(), point.y());
+            } else {
+                for (size_t c = 0; c < reference.lo.size(); ++c) {
+                    addPoint(plot.left() + double(c) + 0.5, double(reference.lo[c]));
+                    addPoint(plot.left() + double(c) + 0.5, double(reference.hi[c]));
+                }
+            }
+            painter.drawPath(path);
+        }
+        painter.restore();
     }
 
     // ---- 4. 画曲线：遇到 NaN 断开 ----
@@ -809,6 +857,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     if (!m_autoY)
         drawTag(tr("纵轴手动 · 双击恢复自动"), manualText());
+    if (!m_reference.isEmpty())
+        drawTag(tr("参考：%1").arg(m_reference.fileName), axisText());
 
     if (m_infoVisible) {
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
@@ -941,6 +991,93 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         }
         y += lineHeight;
     }
+}
+
+void WaveformView::setReference(Reference reference)
+{
+    m_reference = std::move(reference);
+    update();
+}
+
+void WaveformView::clearReference()
+{
+    m_reference = Reference();
+    update();
+}
+
+void WaveformView::alignReferenceToView()
+{
+    m_reference.anchor = m_window->currentRange().firstFrameNumber;
+    update();
+}
+
+std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const TimeWindow::Range &range,
+                                                                         const QList<int> &channels) const
+{
+    std::vector<ReferenceTrace> result;
+    if (m_reference.isEmpty() || range.count < 2)
+        return result;
+    const QRectF plot = plotRect();
+
+    // 参考的哪几个通道要画：跟这个图上的通道同名的用那个通道的颜色；一个都对不上就全画，用灰色
+    QList<QPair<int, QColor>> picked;
+    for (int r = 0; r < m_reference.names.size(); ++r) {
+        for (int channel : channels) {
+            const ChannelStore::Channel &c = m_store->channel(channel);
+            if (c.name == m_reference.names.at(r) || c.deviceName == m_reference.names.at(r)) {
+                picked.append({r, c.color});
+                break;
+            }
+        }
+    }
+    if (picked.isEmpty()) {
+        for (int r = 0; r < m_reference.names.size(); ++r)
+            picked.append({r, axisText()});
+    }
+
+    // 现在的第 frame 帧对应参考的第几帧(带小数)：两边都有 Δt 而且不一样时按时间换算
+    const double windowDt = m_window->frameIntervalUs();
+    const double scale = windowDt > 0.0 && m_reference.intervalUs > 0.0 ? windowDt / m_reference.intervalUs : 1.0;
+    auto referenceIndex = [&](double frame) { return (frame - double(m_reference.anchor)) * scale; };
+    const double firstFrame = double(range.firstFrameNumber) - range.fraction;
+    const double framesPerPixel = double(range.count - 1) / plot.width();
+    const double referencePerPixel = framesPerPixel * scale;
+    const qsizetype total = m_reference.frames();
+
+    for (const auto &[index, color] : picked) {
+        const std::vector<float> &samples = m_reference.data[size_t(index)];
+        ReferenceTrace trace;
+        trace.color = color;
+        if (referencePerPixel <= 2.0) {
+            // 点不多：每个点一个，连成线
+            const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
+            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.count)))) + 1);
+            for (qsizetype k = from; k <= to; ++k) {
+                const double frame = double(k) / scale + double(m_reference.anchor);
+                trace.points.append(QPointF(plot.left() + (frame - firstFrame) / framesPerPixel, double(samples[size_t(k)])));
+            }
+        } else {
+            // 点比像素多：每列取最小最大，跟现在的曲线一样
+            const int columns = int(plot.width());
+            trace.lo.assign(size_t(columns), std::numeric_limits<float>::quiet_NaN());
+            trace.hi.assign(size_t(columns), std::numeric_limits<float>::quiet_NaN());
+            for (int c = 0; c < columns; ++c) {
+                const qsizetype k0 = qsizetype(std::floor(referenceIndex(firstFrame + c * framesPerPixel)));
+                const qsizetype k1 = qsizetype(std::floor(referenceIndex(firstFrame + (c + 1) * framesPerPixel)));
+                for (qsizetype k = qMax<qsizetype>(0, k0); k < qMin(total, qMax(k1, k0 + 1)); ++k) {
+                    const float v = samples[size_t(k)];
+                    if (!std::isfinite(v))
+                        continue;
+                    float &lo = trace.lo[size_t(c)];
+                    float &hi = trace.hi[size_t(c)];
+                    lo = std::isnan(lo) ? v : std::min(lo, v);
+                    hi = std::isnan(hi) ? v : std::max(hi, v);
+                }
+            }
+        }
+        result.push_back(std::move(trace));
+    }
+    return result;
 }
 
 // 触发：顶上的小三角标出触发点；触发通道画在这个图上时，再画一条触发电平虚线，右边的「T」可以上下拖

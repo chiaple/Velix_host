@@ -701,6 +701,18 @@ qt_add_executable(tst_parametertile tests/tst_parametertile.cpp
 )
 target_link_libraries(tst_parametertile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_parametertile COMMAND tst_parametertile)
+qt_add_executable(tst_reference tests/tst_reference.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/waveformtile.cpp src/ui/waveformtile.h
+    src/ui/waveformview.cpp src/ui/waveformview.h
+    src/ui/spectrumview.cpp src/ui/spectrumview.h
+    src/ui/triggerdialog.cpp src/ui/triggerdialog.h
+    src/ui/smoothing.cpp src/ui/smoothing.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_reference COMMAND tst_reference)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/numbertile.cpp src/ui/numbertile.h
@@ -759,5 +771,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)

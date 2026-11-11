@@ -8,6 +8,10 @@
 #include <QEnterEvent>
 #include <QEvent>
 #include <QFormLayout>
+#include <QMessageBox>
+#include <QFileInfo>
+#include <QFileDialog>
+#include <QFile>
 #include <QJsonArray>
 #include <QLabel>
 #include <QCursor>
@@ -22,6 +26,7 @@
 #include <QHBoxLayout>
 
 #include "data/channelstore.h"
+#include "data/csvimport.h"
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
@@ -305,6 +310,42 @@ void WaveformTile::openSettings()
     m_spectrum->setFundamentalHz(fundamental->value());
 }
 
+bool WaveformTile::loadReference(const QString &path, qint64 anchor, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    CsvImport::Result result;
+    if (!CsvImport::read(&file, &result, error))
+        return false;
+    if (result.frames.isEmpty() || result.channels.isEmpty()) {
+        if (error)
+            *error = tr("文件里没有数据");
+        return false;
+    }
+    WaveformView::Reference reference;
+    reference.fileName = QFileInfo(path).fileName();
+    reference.intervalUs = result.intervalUs;
+    reference.anchor = anchor;
+    reference.data.resize(size_t(result.channels.size()));
+    for (const ChannelMeta &meta : result.channels) {
+        reference.names.append(meta.name);
+        reference.units.append(meta.unit);
+    }
+    for (auto &column : reference.data)
+        column.reserve(size_t(result.frames.size()));
+    for (const QList<float> &frame : std::as_const(result.frames)) {
+        for (int c = 0; c < result.channels.size(); ++c)
+            reference.data[size_t(c)].push_back(c < frame.size() ? frame.at(c) : std::numeric_limits<float>::quiet_NaN());
+    }
+    m_view->setReference(std::move(reference));
+    m_referencePath = path;
+    return true;
+}
+
 void WaveformTile::rebuildChannelMenu()
 {
     m_channelMenu->clear();
@@ -364,6 +405,8 @@ QJsonObject WaveformTile::saveSettings() const
                          {"yAuto", m_view->isAutoY()},
                          {"pointsOnly", m_pointsAction->isChecked()},
                          {"measure", m_measureAction->isChecked()}};
+    if (!m_referencePath.isEmpty())
+        settings.insert("reference", m_referencePath);
     if (!m_view->isAutoY()) {
         settings.insert("yMin", m_view->yMin());
         settings.insert("yMax", m_view->yMax());
@@ -393,6 +436,10 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     // 老布局里的 "ySmooth"(每个控件的纵轴平滑)不再读：纵轴平滑改成「设置」里的总开关
     m_pointsAction->setChecked(settings.value("pointsOnly").toBool(false));  // 老布局没有：照旧画连线
     m_measureAction->setChecked(settings.value("measure").toBool(false));    // 老布局没有：不显示测量表
+    // 参考波形：文件还在就重新读，第 0 帧放在第 0 帧(重启后帧号从头数)；文件没了就算了
+    const QString reference = settings.value("reference").toString();
+    if (!reference.isEmpty() && !loadReference(reference, 0, nullptr))
+        m_referencePath.clear();
 
     // 老版本存的布局没有 spectrum：不显示频谱，采样率自动
     const QJsonObject spectrum = settings.value("spectrum").toObject();
@@ -417,6 +464,22 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
     menu->addAction(m_measureAction);
+    // 参考波形：以前存的 CSV 当虚线叠上来对比
+    QMenu *reference = menu->addMenu(tr("参考波形"));
+    reference->addAction(tr("加载 CSV…"), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("加载参考波形"), QString(), tr("CSV 文件 (*.csv)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        if (!loadReference(path, m_view->timeWindow()->currentRange().firstFrameNumber, &error))
+            QMessageBox::warning(this, tr("参考波形"), tr("读不了：%1").arg(error));
+    })->setToolTip(tr("以前导出或录制时存的 CSV 当虚线叠在现在的波形上，第一帧放在画面最左边"));
+    const bool hasReference = !m_view->reference().isEmpty();
+    reference->addAction(tr("对齐到画面左边"), m_view, &WaveformView::alignReferenceToView)->setEnabled(hasReference);
+    reference->addAction(tr("移除"), this, [this] {
+        m_view->clearReference();
+        m_referencePath.clear();
+    })->setEnabled(hasReference);
     menu->addAction(m_triggerAction);
     menu->addAction(tr("触发设置…"), this, [this] {
         const QList<int> shown = m_view->visibleChannels();

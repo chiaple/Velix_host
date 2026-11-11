@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QElapsedTimer>
+#include <QPolygonF>
 #include <QSet>
 #include <QWidget>
 
@@ -84,6 +85,26 @@ public:
         update();
     }
 
+    // 参考波形(右键「参考波形」)：以前存的 CSV 当虚线叠在现在的波形上，跟示波器的 REF 一样，对比这次和上次。
+    // 参考的第 k 帧画在第 anchor + k 帧的位置；两边都有 Δt 而且不一样时按时间换算。
+    // 只画跟这个图上的通道同名的；一个都对不上就全画(灰色)
+    struct Reference
+    {
+        QString fileName;
+        QList<QString> names;
+        QList<QString> units;
+        std::vector<std::vector<float>> data;  // data[通道][帧]
+        double intervalUs = 0.0;
+        qint64 anchor = 0;
+        bool isEmpty() const { return data.empty(); }
+        qsizetype frames() const { return data.empty() ? 0 : qsizetype(data.front().size()); }
+    };
+    const Reference &reference() const { return m_reference; }
+    TimeWindow *timeWindow() const { return m_window; }
+    void setReference(Reference reference);  // anchor 用传进来的
+    void clearReference();
+    void alignReferenceToView();  // 参考的第 0 帧挪到画面最左边
+
     // 自动测量表(右键「自动测量」)
     bool measureShown() const { return m_measureShown; }
     void setMeasureShown(bool shown)
@@ -131,6 +152,14 @@ private:
     void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels, double top);
     void drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
     void drawTrigger(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
+    // 参考波形这次要画的线(按像素列算好)，自动纵轴也要把它算进去
+    struct ReferenceTrace
+    {
+        QColor color;
+        QPolygonF points;          // 点比像素少：每个点一个
+        std::vector<float> lo, hi; // 点比像素多：每列最小最大
+    };
+    std::vector<ReferenceTrace> referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
     // rightInset：表格右边再让出多少像素(给触发电平的「T」)
     void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
                           double rightInset);
@@ -172,6 +201,8 @@ private:
     // 正在拖哪条测量游标(-1 = 没在拖)；← / → 挪的是最后点过的那条
     int m_dragCursor = -1;
     TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
+
+    Reference m_reference;
 
     // 触发电平的「T」这次画在哪(没画就是空的)，鼠标按在它上面就是拖电平
     QRectF m_triggerHandle;
