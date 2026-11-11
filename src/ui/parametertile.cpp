@@ -116,6 +116,13 @@ QString ParameterTile::deviceName(int channel) const
     return c.deviceName.isEmpty() ? c.name : c.deviceName;
 }
 
+QString ParameterTile::displayName(int channel) const
+{
+    // 改过名的：「A相 · 45404」，地址(写命令用的那个名字)一直看得见。跟侧边栏通道列表一样
+    const ChannelStore::Channel &c = m_store->channel(channel);
+    return !c.virtualChannel && c.name != deviceName(channel) ? tr("%1 · %2").arg(c.name, deviceName(channel)) : c.name;
+}
+
 QString ParameterTile::commandFor(const QString &name, const QString &value) const
 {
     QString command = m_template;
@@ -139,8 +146,9 @@ void ParameterTile::refresh()
         const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)
             item->setText(text);
-        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != channel.name)
-            name->setText(channel.name);
+        const QString shown = displayName(m_listed.at(row));
+        if (QTableWidgetItem *name = m_table->item(row, NameColumn); name && name->text() != shown)
+            name->setText(shown);
         if (QTableWidgetItem *unit = m_table->item(row, UnitColumn); unit && unit->text() != channel.unit)
             unit->setText(channel.unit);
     }
@@ -188,7 +196,7 @@ void ParameterTile::rebuild()
     for (int row = 0; row < m_listed.size(); ++row) {
         const int channel = m_listed.at(row);
         const Qt::ItemFlags readOnly = Qt::ItemIsEnabled;
-        auto *name = new QTableWidgetItem(m_store->channel(channel).name);
+        auto *name = new QTableWidgetItem(displayName(channel));
         name->setToolTip(tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
         name->setFlags(readOnly);
         m_table->setItem(row, NameColumn, name);

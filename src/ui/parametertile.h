@@ -58,6 +58,7 @@ private:
     void rebuild();               // 通道变了：整张表重新列
     void writeRow(int row);       // 把这一行填的新值发出去
     QString deviceName(int channel) const;
+    QString displayName(int channel) const;  // 表里「参数」那一格：改过名的带上设备给的名字
     void exportToFile();
     void writeFromFile();
 

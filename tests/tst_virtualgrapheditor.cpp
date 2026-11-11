@@ -44,6 +44,7 @@ class TestVirtualGraphEditor : public QObject
 private slots:
     void initTestCase() { relaxScriptTimeout(); }
     void codeRoundTrip();
+    void renamedChannelShowsDeviceName();
     void commonFilters();
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
@@ -107,6 +108,19 @@ void TestVirtualGraphEditor::commonFilters()
             QCOMPARE(run(20), 2.0);
         }
     }
+}
+
+// 通道列表：改过名的设备通道显示「A相 · 45404」(Modbus 地址一直看得见)，编辑时只填改的名字；没改过名的只显示一个
+void TestVirtualGraphEditor::renamedChannelShowsDeviceName()
+{
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("45404"), QString()}, {QStringLiteral("45405"), QString()}});
+    store.setAlias(0, QStringLiteral("A相"));
+    ChannelListModel model(&store);
+    const auto first = model.index(0, ChannelListModel::NameColumn);
+    QCOMPARE(model.data(first, Qt::DisplayRole).toString(), QStringLiteral("A相 · 45404"));
+    QCOMPARE(model.data(first, Qt::EditRole).toString(), QStringLiteral("A相"));
+    QCOMPARE(model.data(model.index(1, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("45405"));
 }
 
 void TestVirtualGraphEditor::functionErrorIsVisible()

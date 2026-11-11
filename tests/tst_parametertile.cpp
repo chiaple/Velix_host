@@ -41,7 +41,7 @@ void TestParameterTile::listsAndWrites()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"lineEnding", "\n"}, {"decimals", 1}}}});
     auto *table = tile.findChild<QTableWidget *>();
     QCOMPARE(table->rowCount(), 2);
-    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("比例系数"));
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("比例系数 · Kp"));  // 改过名的带上设备给的名字
     QCOMPARE(table->item(0, 2)->text(), QStringLiteral("1.5"));
     QCOMPARE(table->item(1, 3)->text(), QStringLiteral("rpm"));
 
@@ -72,7 +72,7 @@ void TestParameterTile::listsAndWrites()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", false}, {"channels", QJsonArray{1}},
                                                        {"command", "SET ${name}=${value}"}, {"lineEnding", ""}}}});
     QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Speed"));
+    QCOMPARE(table->item(0, 0)->text(), QStringLiteral("Speed"));  // 没改过名：只有一个
     qobject_cast<QLineEdit *>(table->cellWidget(0, 4))->setText(QStringLiteral("1500"));
     qobject_cast<QPushButton *>(table->cellWidget(0, 5))->click();
     QCOMPARE(sent.last().at(0).toByteArray(), QByteArray("SET Speed=1500"));
