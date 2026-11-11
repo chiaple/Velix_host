@@ -339,6 +339,17 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     layout->addStretch();  // 跟侧边栏一起收起时工作台这块会变宽：窄边靠左，右边空着
 }
 
+// 关窗口时：子对象(页面、页面的撤销栈……)要等到 QWidget 的析构里才删，那时工作台自己已经析构了一半。
+// 撤销栈删的时候会先 clear()，发 indexChanged，连着的 Workspace::pageChanged 就在半个对象上调用：
+// Debug 版的 Qt 当场 abort(macOS 弹「意外退出」)，Release 版不报错但同样不安全。
+// 先把所有子对象连到工作台的信号断掉，再让 Qt 删它们
+Workspace::~Workspace()
+{
+    const QList<QObject *> children = findChildren<QObject *>();
+    for (QObject *child : children)
+        child->disconnect(this);
+}
+
 void Workspace::setPresenting(bool presenting)
 {
     if (presenting == m_presenting)
