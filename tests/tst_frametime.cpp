@@ -23,6 +23,7 @@ private slots:
     void timeWindowSmoothScroll();
     void storeCapacityChange();
     void trimEmptyChannels();
+    void findChannelByAddress();
 };
 
 void TestFrameTime::formatPicksUnit()
@@ -268,6 +269,24 @@ void TestFrameTime::trimEmptyChannels()
     // 收到过数据的不删：设备 #CH 写了 1 路，实际在发 2 路
     QCOMPARE(store.trimEmptyActualChannels(1), 0);
     QCOMPARE(store.actualChannelCount(), 2);
+}
+
+// 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到
+void TestFrameTime::findChannelByAddress()
+{
+    ChannelStore store(100);
+    store.setAddresses({QStringLiteral("40001"), QStringLiteral("40002")});
+    store.applyMeta({{QStringLiteral("转速"), QString()}, {QStringLiteral("40002"), QString()}});
+    store.setAlias(0, QStringLiteral("A相"));
+    QCOMPARE(store.findChannel(QStringLiteral("A相")), 0);   // 改的名字
+    QCOMPARE(store.findChannel(QStringLiteral("40001")), 0); // 地址
+    QCOMPARE(store.findChannel(QStringLiteral("转速")), 0);  // 设备给的名字
+    QCOMPARE(store.findChannel(QStringLiteral("40002")), 1);
+    QCOMPARE(store.findChannel(QStringLiteral("没有")), -1);
+    QCOMPARE(store.findChannel(QString()), -1);
+    // 名字优先：别的通道改名叫 "40002" 时，按名字找到它
+    store.setAlias(0, QStringLiteral("40002"));
+    QCOMPARE(store.findChannel(QStringLiteral("40002")), 0);
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)

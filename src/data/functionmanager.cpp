@@ -575,8 +575,11 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         QHash<QString, float> values;
         for (int i = 0; i < row.size() && i < m_store->actualChannelCount(); ++i) {
             const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
-            values.insert(channel.name, row.at(i));
+            // ctx.value() 按地址(Modbus 40001)、设备给的名字、显示的名字都能取；重名时显示的名字优先(最后写)
+            if (!channel.address.isEmpty())
+                values.insert(channel.address, row.at(i));
             values.insert(channel.deviceName, row.at(i));
+            values.insert(channel.name, row.at(i));
         }
         const qint64 frame = firstFrame + fi;
         const double time = rate > 0 ? start + double(fi + 1) / rate : seconds;

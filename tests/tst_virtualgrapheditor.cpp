@@ -45,6 +45,7 @@ private slots:
     void initTestCase() { relaxScriptTimeout(); }
     void codeRoundTrip();
     void addressColumnSeparateFromName();
+    void functionReadsByAddress();
     void commonFilters();
     void missingInputIsPreserved();
     void channelRowsFollowStableSlots();
@@ -132,6 +133,23 @@ void TestVirtualGraphEditor::addressColumnSeparateFromName()
     QVERIFY(store.hasAddresses());
     store.reset();
     QVERIFY(!store.hasAddresses());
+}
+
+// function 的 ctx.value()：按地址(Modbus 40001)也能取，侧边栏改了名照样能用
+void TestVirtualGraphEditor::functionReadsByAddress()
+{
+    ChannelStore store;
+    FunctionManager functions(&store);
+    store.setAddresses({QStringLiteral("40001")});
+    store.applyMeta({{QStringLiteral("40001"), QString()}});
+    store.setAlias(0, QStringLiteral("A相"));
+    QVERIFY(addSingle(functions, "byAddress", "", Qt::red,
+                      "function tick(ctx) { return ctx.value(\"40001\") * 2 + ctx.value(\"A相\"); }"));
+    store.appendFrames({{5.0f}});
+    functions.processFramesAt({{5.0f}}, 1.0);
+    const int output = store.findChannel(QStringLiteral("byAddress"));
+    QVERIFY(output >= 0);
+    QCOMPARE(store.valueAt(output, 0), 15.0f);
 }
 
 void TestVirtualGraphEditor::functionErrorIsVisible()

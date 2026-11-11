@@ -253,6 +253,25 @@ void ChannelStore::setAddresses(const QStringList &addresses)
     emit channelsChanged();
 }
 
+int ChannelStore::findChannel(const QString &key) const
+{
+    if (key.isEmpty())
+        return -1;
+    for (int i = 0; i < count(); ++i) {
+        if (m_channels[size_t(i)].name == key)
+            return i;
+    }
+    for (int i = 0; i < count(); ++i) {
+        if (m_channels[size_t(i)].address == key)
+            return i;
+    }
+    for (int i = 0; i < count(); ++i) {
+        if (m_channels[size_t(i)].deviceName == key)
+            return i;
+    }
+    return -1;
+}
+
 float ChannelStore::latestValue(int index, qsizetype lookback) const
 {
     if (index < 0 || index >= count())

@@ -75,6 +75,9 @@ public:
     // 持续生成的 function 会在两帧设备数据之间自己补帧，设备通道在这些帧里是空的，只看最后一帧大多数时候是空值。
     // 通道列表、参数表显示「当前值」用它
     float latestValue(int index, qsizetype lookback = 20000) const;
+    // 按名字找通道，自动化(条件、算式 ch())用：先找显示的名字(改过名就是改的名字)，
+    // 再找地址(Modbus 40001 这种)，最后找设备给的名字。所以写地址的流程，侧边栏改了名也照样找得到。找不到返回 -1
+    int findChannel(const QString &key) const;
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
