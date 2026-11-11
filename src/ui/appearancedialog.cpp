@@ -139,8 +139,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     logOn->setToolTip(tr("画在所有控件和面板下面，从缝隙和半透明的地方透出来，不挡东西"));
     auto *logDetail = new QComboBox(logBox);
     logDetail->addItem(tr("简化：设备发来的、自动化、提示，只写内容"), false);
-    logDetail->addItem(tr("详细：带时间和 ← → ⚙ • 标记，发出的也显示"), true);
+    logDetail->addItem(tr("详细：带时间和收发标记，发出的也显示"), true);
     logDetail->setCurrentIndex(m_edited.backgroundLogDetailed ? 1 : 0);
+    auto *logStyle = new QComboBox(logBox);
+    logStyle->addItem(tr("普通：颜色跟命令行一样"), false);
+    logStyle->addItem(tr("黑客：磷光绿、打字机效果、闪烁光标、十六进制"), true);
+    logStyle->setCurrentIndex(m_edited.backgroundLogHacker ? 1 : 0);
     auto *logOpacity = new QSlider(Qt::Horizontal, logBox);
     logOpacity->setRange(5, 80);
     logOpacity->setValue(m_edited.backgroundLogOpacity);
@@ -149,12 +153,15 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     logGrid->addWidget(logOn, 0, 0, 1, 3);
     logGrid->addWidget(new QLabel(tr("内容"), logBox), 1, 0);
     logGrid->addWidget(logDetail, 1, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 2, 0);
-    logGrid->addWidget(logOpacity, 2, 1);
-    logGrid->addWidget(logOpacityValue, 2, 2);
+    logGrid->addWidget(new QLabel(tr("风格"), logBox), 2, 0);
+    logGrid->addWidget(logStyle, 2, 1, 1, 2);
+    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 3, 0);
+    logGrid->addWidget(logOpacity, 3, 1);
+    logGrid->addWidget(logOpacityValue, 3, 2);
     logGrid->setColumnStretch(1, 1);
     auto syncLog = [=] {
         logDetail->setEnabled(logOn->isChecked());
+        logStyle->setEnabled(logOn->isChecked());
         logOpacity->setEnabled(logOn->isChecked());
     };
     syncLog();
@@ -165,6 +172,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     });
     connect(logDetail, &QComboBox::currentIndexChanged, this, [this, logDetail] {
         m_edited.backgroundLogDetailed = logDetail->currentData().toBool();
+        preview();
+    });
+    connect(logStyle, &QComboBox::currentIndexChanged, this, [this, logStyle] {
+        m_edited.backgroundLogHacker = logStyle->currentData().toBool();
         preview();
     });
     connect(logOpacity, &QSlider::valueChanged, this, [this, logOpacityValue](int value) {

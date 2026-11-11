@@ -4,6 +4,7 @@
 #include <QPainter>
 
 #include <algorithm>
+#include <cmath>
 
 #include "ui/screenstyle.h"
 #include "ui/theme.h"
@@ -11,6 +12,8 @@
 namespace {
 
 constexpr int kMaxLines = 400;
+constexpr double kCharMs = 14.0;     // 打字机：一个字多少毫秒
+constexpr double kMaxTypeMs = 450.0; // 一行最多打这么久，长的一行打得快一点
 
 // 标记的颜色跟命令行一样
 QColor markerColor(const QString &marker)
@@ -24,29 +27,80 @@ QColor markerColor(const QString &marker)
     return Theme::color(QStringLiteral("infoLog"));
 }
 
+// 黑客风格的标签：收到 RX ▸、发出 TX ◂、自动化 AUTO、提示 SYS
+QString hackerTag(const QString &marker)
+{
+    if (marker == QStringLiteral("←"))
+        return QStringLiteral("RX ▸");
+    if (marker == QStringLiteral("→"))
+        return QStringLiteral("TX ◂");
+    if (marker == QStringLiteral("⚙"))
+        return QStringLiteral("AUTO");
+    return QStringLiteral("SYS ");
+}
+
+QColor withAlpha(QColor color, double alpha)
+{
+    color.setAlphaF(float(std::clamp(alpha, 0.0, 1.0)));
+    return color;
+}
+
 }  // namespace
 
 BackgroundLog::BackgroundLog(QObject *parent)
     : QObject(parent)
 {
+    m_clock.start();
     m_throttle.setSingleShot(true);
     m_throttle.setInterval(100);
     connect(&m_throttle, &QTimer::timeout, this, &BackgroundLog::changed);
+    m_typing.setInterval(40);
+    connect(&m_typing, &QTimer::timeout, this, [this] {
+        emit changed();
+        // 最新的几行都打完了就停
+        if (m_lines.empty() || typedRatio(m_lines.back()) >= 1.0)
+            m_typing.stop();
+    });
+    m_blink.setInterval(530);
+    connect(&m_blink, &QTimer::timeout, this, [this] {
+        m_cursorOn = !m_cursorOn;
+        if (!m_typing.isActive())  // 打字时本来就在重画
+            emit changed();
+    });
+}
+
+void BackgroundLog::setAnimated(bool animated)
+{
+    if (animated == m_animated)
+        return;
+    m_animated = animated;
+    if (animated) {
+        m_blink.start();
+    } else {
+        m_blink.stop();
+        m_typing.stop();
+    }
 }
 
 void BackgroundLog::append(const QString &marker, const QString &text)
 {
     const QDateTime now = QDateTime::currentDateTime();
+    const qint64 elapsed = m_clock.elapsed();
     // 一条里有换行(设备一次发了几行)：拆开，各占一行
     for (const QString &line : text.split(QLatin1Char('\n'))) {
         const QString trimmed = line.trimmed();
         if (!trimmed.isEmpty())
-            m_lines.push_back({now, marker, trimmed});
+            m_lines.push_back({now, elapsed, marker, trimmed});
     }
     while (int(m_lines.size()) > kMaxLines)
         m_lines.pop_front();
-    if (!m_throttle.isActive())
+    if (m_animated) {
+        m_cursorOn = true;
+        if (!m_typing.isActive())
+            m_typing.start();
+    } else if (!m_throttle.isActive()) {
         m_throttle.start();
+    }
 }
 
 void BackgroundLog::clear()
@@ -55,21 +109,40 @@ void BackgroundLog::clear()
     emit changed();
 }
 
-void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent) const
+double BackgroundLog::typedRatio(const Line &line) const
+{
+    if (!m_animated)
+        return 1.0;
+    const double duration = std::min(kMaxTypeMs, line.text.size() * kCharMs);
+    if (duration <= 0)
+        return 1.0;
+    return std::clamp((m_clock.elapsed() - line.elapsedMs) / duration, 0.0, 1.0);
+}
+
+void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker) const
 {
     if (m_lines.empty() || area.isEmpty())
         return;
+    const double strength = std::clamp(opacityPercent, 1, 100) / 100.0;
+    painter.save();
+    if (hacker)
+        paintHacker(painter, area, detailed, strength);
+    else
+        paintPlain(painter, area, detailed, strength);
+    painter.restore();
+}
+
+void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength) const
+{
     const QFont font = ScreenStyle::font(13);
     const QFontMetricsF metrics(font);
     const double lineHeight = metrics.height() * 1.45;
     const double left = area.left() + 24;
     const double width = area.width() - 48;
     const int visible = std::max(1, int((area.height() - 24) / lineHeight));
-    const double strength = std::clamp(opacityPercent, 1, 100) / 100.0;
     const QColor text = Theme::color(QStringLiteral("text"));
     const QString timeWidth = QStringLiteral("00:00:00.000  ");
 
-    painter.save();
     painter.setFont(font);
     double y = area.bottom() - 12 - lineHeight;
     int drawn = 0;
@@ -81,24 +154,84 @@ void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, i
         const double fade = strength * (1.0 - 0.7 * double(drawn) / visible);
         double x = left;
         if (detailed) {
-            QColor time = text;
-            time.setAlphaF(float(fade * 0.6));
-            painter.setPen(time);
+            painter.setPen(withAlpha(text, fade * 0.6));
             painter.drawText(QPointF(x, y + metrics.ascent()), it->time.toString(QStringLiteral("hh:mm:ss.zzz")));
             x += metrics.horizontalAdvance(timeWidth);
-            QColor mark = markerColor(it->marker);
-            mark.setAlphaF(float(fade));
-            painter.setPen(mark);
+            painter.setPen(withAlpha(markerColor(it->marker), fade));
             painter.drawText(QPointF(x, y + metrics.ascent()), it->marker);
             x += metrics.horizontalAdvance(QStringLiteral("←  "));
         }
-        QColor color = detailed ? text : markerColor(it->marker).lighter(130);
-        color.setAlphaF(float(fade));
-        painter.setPen(color);
+        painter.setPen(withAlpha(detailed ? text : markerColor(it->marker).lighter(130), fade));
         painter.drawText(QPointF(x, y + metrics.ascent()),
                          metrics.elidedText(it->text, Qt::ElideRight, left + width - x));
         y -= lineHeight;
         ++drawn;
     }
-    painter.restore();
+}
+
+void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength) const
+{
+    QFont font = ScreenStyle::font(13);
+    const QFontMetricsF metrics(font);
+    const double lineHeight = metrics.height() * 1.35;
+    const double left = area.left() + 24;
+    const int visible = std::max(1, int((area.height() - 24) / lineHeight));
+    const QColor green = Theme::color(QStringLiteral("hackerText"));
+    // 右边一列原始字节：窗口够宽、详细模式才有
+    const QString hexSample = QStringLiteral("00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 …");
+    const double hexWidth = metrics.horizontalAdvance(hexSample);
+    const bool showHex = detailed && area.width() > hexWidth * 2.6;
+    const double hexLeft = area.right() - 24 - hexWidth;
+    const double textRight = showHex ? hexLeft - 32 : area.right() - 24;
+    const QString prefixSample = QStringLiteral("[00000.000] AUTO  ");
+    const double prefixWidth = metrics.horizontalAdvance(prefixSample);
+
+    painter.setFont(font);
+    double y = area.bottom() - 12 - lineHeight;
+    int drawn = 0;
+    bool newest = true;
+    for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
+        if (!detailed && it->marker == QStringLiteral("→"))
+            continue;
+        // 最新那行最亮(磷光刚打上去)，往上越旧越暗，最上面剩两成
+        double fade = strength * (1.0 - 0.8 * double(drawn) / visible);
+        if (newest)
+            fade = std::min(1.0, strength * 1.8);
+        const double baseline = y + metrics.ascent();
+
+        // [  17.384] RX ▸
+        const QString prefix = QStringLiteral("[%1] %2  ")
+                                   .arg(it->elapsedMs / 1000.0, 9, 'f', 3)
+                                   .arg(hackerTag(it->marker));
+        painter.setPen(withAlpha(green, fade * 0.55));
+        painter.drawText(QPointF(left, baseline), prefix);
+
+        // 内容：打字机效果，还没打到的字先不画
+        const double ratio = typedRatio(*it);
+        const QString full = metrics.elidedText(it->text, Qt::ElideRight, textRight - left - prefixWidth);
+        const QString shown = full.left(qsizetype(std::ceil(full.size() * ratio)));
+        const QPointF textPos(left + prefixWidth, baseline);
+        // 一点点光晕：同一行字往四周各错开一像素淡淡画一遍，像老显示器的磷光
+        painter.setPen(withAlpha(green, fade * 0.18));
+        for (const QPointF offset : {QPointF(1, 0), QPointF(-1, 0), QPointF(0, 1), QPointF(0, -1)})
+            painter.drawText(textPos + offset, shown);
+        painter.setPen(withAlpha(green, fade));
+        painter.drawText(textPos, shown);
+        // 最新那行末尾一个闪烁的方块光标(还在打字时一直亮)
+        if (newest && (ratio < 1.0 || m_cursorOn))
+            painter.drawText(textPos + QPointF(metrics.horizontalAdvance(shown) + 2, 0), QStringLiteral("█"));
+
+        // 右边：这一行的原始字节，最多 16 个
+        if (showHex && ratio >= 1.0) {
+            const QByteArray bytes = it->text.toUtf8();
+            QString hex = QString::fromLatin1(bytes.left(16).toHex(' ').toUpper());
+            if (bytes.size() > 16)
+                hex += QStringLiteral(" …");
+            painter.setPen(withAlpha(green, fade * 0.35));
+            painter.drawText(QPointF(hexLeft, baseline), hex);
+        }
+        y -= lineHeight;
+        ++drawn;
+        newest = false;
+    }
 }

@@ -338,7 +338,8 @@ void MainWindow::paintEvent(QPaintEvent *event)
     // 背景日志：在背景图 / 毛玻璃上面、所有控件下面
     const Theme::Settings settings = Theme::settings();
     if (settings.backgroundLog)
-        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed, settings.backgroundLogOpacity);
+        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed, settings.backgroundLogOpacity,
+                               settings.backgroundLogHacker);
 }
 
 void MainWindow::paintBackground(QPainter &painter)
@@ -2476,6 +2477,13 @@ void MainWindow::wireLogs()
             update();
     });
     connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);
+    // 黑客风格的打字机、光标动画：只在开着背景日志、选了黑客风格时跑
+    auto syncLogAnimation = [this] {
+        const Theme::Settings settings = Theme::settings();
+        m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker);
+    };
+    connect(Theme::notifier(), &Theme::Notifier::changed, m_backgroundLog, syncLogAnimation);
+    syncLogAnimation();
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
         // 流程运行中：自动化的日志也记进这次的报告
         if (marker == QStringLiteral("⚙"))

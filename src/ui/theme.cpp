@@ -300,7 +300,8 @@ QJsonObject Settings::toJson() const
             {"glass", systemGlass},
             {"backgroundLog", QJsonObject{{"enabled", backgroundLog},
                                           {"detailed", backgroundLogDetailed},
-                                          {"opacity", backgroundLogOpacity}}},
+                                          {"opacity", backgroundLogOpacity},
+                                          {"style", backgroundLogHacker ? "hacker" : "plain"}}},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -336,6 +337,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.backgroundLog = log.value("enabled").toBool(false);
     settings.backgroundLogDetailed = log.value("detailed").toBool(false);
     settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
+    settings.backgroundLogHacker = log.value("style").toString() == QLatin1String("hacker");
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270

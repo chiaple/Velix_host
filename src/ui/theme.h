@@ -70,6 +70,7 @@ struct Settings
     bool backgroundLog = false;
     bool backgroundLogDetailed = false;  // false 简化(只要收到的、自动化、提示)，true 详细(带时间，发出的也要)
     int backgroundLogOpacity = 25;       // 最新那行的不透明度 5 ~ 80 %
+    bool backgroundLogHacker = false;    // 黑客风格：磷光绿、[秒] RX ▸、打字机效果、闪烁光标、右边十六进制
 
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);

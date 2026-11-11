@@ -50,10 +50,13 @@ void TestTheme::backgroundLogSettings()
     settings.backgroundLog = true;
     settings.backgroundLogDetailed = true;
     settings.backgroundLogOpacity = 40;
+    settings.backgroundLogHacker = true;
     const Theme::Settings back = Theme::Settings::fromJson(settings.toJson());
     QVERIFY(back.backgroundLog);
     QVERIFY(back.backgroundLogDetailed);
     QCOMPARE(back.backgroundLogOpacity, 40);
+    QVERIFY(back.backgroundLogHacker);
+    QVERIFY(!Theme::Settings::fromJson(QJsonObject{}).backgroundLogHacker);  // 老设置：普通风格
     const Theme::Settings clamped =
         Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"enabled", true}, {"opacity", 500}}}});
     QCOMPARE(clamped.backgroundLogOpacity, 80);
