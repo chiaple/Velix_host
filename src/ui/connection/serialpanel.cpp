@@ -1,16 +1,18 @@
 #include "ui/connection/serialpanel.h"
 
+#include <QCheckBox>
 #include <QComboBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSerialPortInfo>
-#include <QToolButton>
+#include <QSignalBlocker>
+#include <QVBoxLayout>
 
 #include <algorithm>
 
 #include "comm/serialsource.h"
-#include "ui/serialsettingsdialog.h"
 
 namespace {
 
@@ -29,6 +31,12 @@ int portRank(const QSerialPortInfo &info)
     return 1;
 }
 
+// 下拉框里每一项背后存枚举值(转成 int)，选中哪项一读就知道
+void select(QComboBox *box, int value)
+{
+    box->setCurrentIndex(qMax(0, box->findData(value)));
+}
+
 } // namespace
 
 SerialPanel::SerialPanel(QWidget *parent)
@@ -37,7 +45,13 @@ SerialPanel::SerialPanel(QWidget *parent)
     , m_portBox(new QComboBox(this))
     , m_refreshButton(new QPushButton(tr("刷新"), this))
     , m_baudBox(new QComboBox(this))
-    , m_settingsButton(new QToolButton(this))
+    , m_dataBits(new QComboBox(this))
+    , m_parity(new QComboBox(this))
+    , m_stopBits(new QComboBox(this))
+    , m_flow(new QComboBox(this))
+    , m_dtr(new QCheckBox(tr("DTR"), this))
+    , m_rts(new QCheckBox(tr("RTS"), this))
+    , m_standard(new QPushButton(tr("恢复 8N1"), this))
 {
     m_portBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     // 可编辑：列表里没有的串口(socat 建的虚拟串口 /dev/ttys003 这类)可以直接输入路径
@@ -49,25 +63,125 @@ SerialPanel::SerialPanel(QWidget *parent)
     m_baudBox->setEditable(true);
     m_baudBox->addItems({"2000000", "1000000", "921600", "460800", "115200", "57600", "38400", "19200", "9600"});
 
-    // ⚙：除波特率以外的参数(数据位、校验、停止位、流控)，和 DTR / RTS 两根控制线
-    m_settingsButton->setObjectName(QStringLiteral("settingsButton"));
-    m_settingsButton->setText(QStringLiteral("⚙"));
+    // 除波特率以外的参数：原来在 ⚙ 打开的「串口设置」窗口里，现在直接摆在卡片上
+    for (int bits : {8, 7, 6, 5})
+        m_dataBits->addItem(QString::number(bits), bits);
+    m_parity->addItem(tr("无 (N)"), int(QSerialPort::NoParity));
+    m_parity->addItem(tr("偶 (E)"), int(QSerialPort::EvenParity));
+    m_parity->addItem(tr("奇 (O)"), int(QSerialPort::OddParity));
+    m_parity->addItem(tr("固定 1 (Mark)"), int(QSerialPort::MarkParity));
+    m_parity->addItem(tr("固定 0 (Space)"), int(QSerialPort::SpaceParity));
+    m_stopBits->addItem(QStringLiteral("1"), int(QSerialPort::OneStop));
+    m_stopBits->addItem(QStringLiteral("1.5"), int(QSerialPort::OneAndHalfStop));
+    m_stopBits->addItem(QStringLiteral("2"), int(QSerialPort::TwoStop));
+    m_flow->addItem(tr("无"), int(QSerialPort::NoFlowControl));
+    m_flow->addItem(tr("RTS/CTS"), int(QSerialPort::HardwareControl));
+    m_flow->addItem(tr("XON/XOFF"), int(QSerialPort::SoftwareControl));
+    m_flow->setToolTip(tr("设备那边没开流控就选「无」，选错了会收发不了"));
+    for (QComboBox *box : {m_dataBits, m_parity, m_stopBits, m_flow})
+        connect(box, &QComboBox::currentIndexChanged, this, &SerialPanel::optionsEdited);
+    m_standard->setProperty("size", "small");
+    m_standard->setToolTip(tr("8 个数据位、无校验、1 个停止位、无流控：绝大多数设备都是这个"));
+    connect(m_standard, &QPushButton::clicked, this, [this] {
+        m_options = SerialOptions();
+        showOptions();
+        optionsEdited();
+    });
 
-    auto *layout = new QHBoxLayout(this);
+    // DTR / RTS：点一下马上改电平。改不了(没连接、虚拟串口、硬件流控时的 RTS)就弹回去
+    m_dtr->setToolTip(tr("勾上是拉高(有效)。有的板子把 DTR 接到复位脚，拉一下就复位。连上后才能点"));
+    m_rts->setToolTip(tr("勾上是拉高(有效)。硬件流控时 RTS 归串口自己管，不能手动改。连上后才能点"));
+    connect(m_dtr, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_serial->setDtr(on))
+            refreshLines();
+    });
+    connect(m_rts, &QCheckBox::toggled, this, [this](bool on) {
+        if (!m_serial->setRts(on))
+            refreshLines();
+    });
+
+    // 第一行：端口、刷新、波特率(跟以前一样)；下面两行四个参数，最后一行控制线
+    auto *top = new QHBoxLayout;
+    top->setSpacing(8);
+    top->addWidget(m_portBox, 1);  // 前面的「连接方式」下拉框已经写着「串口」，这里不再重复
+    top->addWidget(m_refreshButton);
+    top->addSpacing(8);
+    top->addWidget(new QLabel(tr("波特率"), this));
+    top->addWidget(m_baudBox);
+
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(8);
+    grid->addWidget(new QLabel(tr("数据位"), this), 0, 0);
+    grid->addWidget(m_dataBits, 0, 1);
+    grid->addWidget(new QLabel(tr("校验"), this), 0, 2);
+    grid->addWidget(m_parity, 0, 3);
+    grid->addWidget(new QLabel(tr("停止位"), this), 1, 0);
+    grid->addWidget(m_stopBits, 1, 1);
+    grid->addWidget(new QLabel(tr("流控"), this), 1, 2);
+    grid->addWidget(m_flow, 1, 3);
+    grid->setColumnStretch(1, 1);
+    grid->setColumnStretch(3, 1);
+
+    auto *lines = new QHBoxLayout;
+    lines->setSpacing(12);
+    lines->addWidget(new QLabel(tr("控制线"), this));
+    lines->addWidget(m_dtr);
+    lines->addWidget(m_rts);
+    lines->addStretch(1);
+    lines->addWidget(m_standard);
+
+    auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-    layout->addWidget(m_portBox);  // 前面的「连接方式」下拉框已经写着「串口」，这里不再重复
-    layout->addWidget(m_refreshButton);
-    layout->addSpacing(8);
-    layout->addWidget(new QLabel(tr("波特率"), this));
-    layout->addWidget(m_baudBox);
-    layout->addWidget(m_settingsButton);
-    layout->addStretch();  // 面板比内容宽时，空白留在最右边
+    layout->setSpacing(10);
+    layout->addLayout(top);
+    layout->addLayout(grid);
+    layout->addLayout(lines);
 
     connect(m_refreshButton, &QPushButton::clicked, this, &SerialPanel::refreshPorts);
-    connect(m_settingsButton, &QToolButton::clicked, this, &SerialPanel::openSettings);
+    // 串口打开 / 关上时控制线的勾跟着变(连上时 DTR / RTS 是串口原来的状态，不去动它)
+    connect(m_serial, &DataSource::opened, this, &SerialPanel::refreshLines);
+    connect(m_serial, &DataSource::closed, this, &SerialPanel::refreshLines);
     refreshPorts();
+    showOptions();
     setConnected(false);
+}
+
+void SerialPanel::showOptions()
+{
+    const QSignalBlocker blockData(m_dataBits);
+    const QSignalBlocker blockParity(m_parity);
+    const QSignalBlocker blockStop(m_stopBits);
+    const QSignalBlocker blockFlow(m_flow);
+    select(m_dataBits, int(m_options.dataBits));
+    select(m_parity, int(m_options.parity));
+    select(m_stopBits, int(m_options.stopBits));
+    select(m_flow, int(m_options.flowControl));
+}
+
+void SerialPanel::optionsEdited()
+{
+    m_options.dataBits = QSerialPort::DataBits(m_dataBits->currentData().toInt());
+    m_options.parity = QSerialPort::Parity(m_parity->currentData().toInt());
+    m_options.stopBits = QSerialPort::StopBits(m_stopBits->currentData().toInt());
+    m_options.flowControl = QSerialPort::FlowControl(m_flow->currentData().toInt());
+    if (!m_serial->setOptions(m_options))  // 串口开着就当场生效
+        emit message(tr("串口参数没改成功，断开重新连接试试"));
+    refreshLines();         // 流控换成 / 换掉硬件流控，RTS 能不能点跟着变
+    emit summaryChanged();  // 状态栏写着现在的参数
+}
+
+void SerialPanel::refreshLines()
+{
+    const bool open = m_serial->isOpen();
+    const bool hardwareFlow = open && m_serial->options().flowControl == QSerialPort::HardwareControl;
+    // 按串口现在的状态设勾选框时不触发 toggled，免得又去改一遍电平
+    const QSignalBlocker blockDtr(m_dtr);
+    const QSignalBlocker blockRts(m_rts);
+    m_dtr->setEnabled(open);
+    m_rts->setEnabled(open && !hardwareFlow);
+    m_dtr->setChecked(open && m_serial->dtr());
+    m_rts->setChecked(open && m_serial->rts());
 }
 
 DataSource *SerialPanel::source() const
@@ -93,11 +207,11 @@ bool SerialPanel::open(QString *error)
 
 void SerialPanel::setConnected(bool connected)
 {
-    // 串口连接中不能换串口和波特率
+    // 串口连接中不能换串口和波特率；数据位这些连着也能改，当场生效
     m_portBox->setEnabled(!connected);
     m_baudBox->setEnabled(!connected);
     m_refreshButton->setEnabled(!connected);
-    m_settingsButton->setToolTip(tr("串口设置：数据位、校验、停止位、流控、DTR / RTS\n现在：%1").arg(m_options.summary()));
+    refreshLines();
 }
 
 QJsonObject SerialPanel::saveSettings() const
@@ -110,6 +224,7 @@ void SerialPanel::loadSettings(const QJsonObject &settings)
     if (settings.contains("baud"))
         m_baudBox->setCurrentText(settings.value("baud").toString());
     m_options = SerialOptions::fromJson(settings.value("options").toObject());
+    showOptions();
     const QString savedPort = settings.value("port").toString();
     const int port = m_portBox->findData(savedPort);
     if (port >= 0)
@@ -174,18 +289,6 @@ void SerialPanel::fillPorts(QComboBox *box, const QString &previous)
         box->setEditText(previous);
     else
         box->setCurrentIndex(0);
-}
-
-void SerialPanel::openSettings()
-{
-    SerialSettingsDialog dialog(m_options, m_serial, this);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    m_options = dialog.options();
-    if (!m_serial->setOptions(m_options))  // 串口开着就当场生效
-        emit message(tr("串口参数没改成功，断开重新连接试试"));
-    setConnected(m_serial->isOpen());
-    emit summaryChanged();  // 状态栏、⚙ 的提示里写着现在的参数
 }
 
 QString SerialPanel::brief() const
