@@ -16,6 +16,29 @@ Vector clarke(double a, double b, double c)
     return {(2.0 / 3.0) * (a - 0.5 * (b + c)), (b - c) / kSqrt3};
 }
 
+std::array<double, 3> inverseClarke(const Vector &v)
+{
+    return {v.alpha, -0.5 * v.alpha + 0.5 * kSqrt3 * v.beta, -0.5 * v.alpha - 0.5 * kSqrt3 * v.beta};
+}
+
+int closestAngle(const std::vector<Vector> &trail, double target, size_t lookback)
+{
+    if (trail.empty())
+        return -1;
+    const size_t first = trail.size() > lookback ? trail.size() - lookback : 0;
+    int best = int(trail.size()) - 1;
+    double bestDistance = 1e9;
+    for (size_t i = trail.size(); i-- > first;) {
+        double distance = std::remainder(std::atan2(trail[i].beta, trail[i].alpha) - target, 2.0 * kPi);
+        distance = std::abs(distance);
+        if (distance < bestDistance - 1e-12) {
+            bestDistance = distance;
+            best = int(i);
+        }
+    }
+    return best;
+}
+
 Result analyze(const std::vector<float> &a, const std::vector<float> &b, const std::vector<float> &c,
                double sampleRate)
 {

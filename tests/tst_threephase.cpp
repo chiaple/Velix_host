@@ -38,6 +38,7 @@ private slots:
     void reverseSequence();
     void imbalance();
     void clarke();
+    void inverseAndStrobe();
     void emptyAndStopped();
 };
 
@@ -100,6 +101,26 @@ void TestThreePhase::emptyAndStopped()
     QCOMPARE(stopped.frequency, 0.0);
     const Phases p = make(10.0, 50.0, 1000.0, 400);
     QCOMPARE(ThreePhase::analyze(p.a, p.b, p.c, 0.0).frequency, 0.0);
+}
+
+void TestThreePhase::inverseAndStrobe()
+{
+    // 逆变换：平衡的三相变过去再变回来是原来的值
+    const ThreePhase::Vector v = ThreePhase::clarke(3.0, -1.0, -2.0);
+    const auto back = ThreePhase::inverseClarke(v);
+    QVERIFY(std::abs(back[0] - 3.0) < 1e-9);
+    QVERIFY(std::abs(back[1] + 1.0) < 1e-9);
+    QVERIFY(std::abs(back[2] + 2.0) < 1e-9);
+
+    // 频闪：50 Hz、1 kHz 采样，一圈 20 个点。找朝 β 方向(90°)的点，A 相正好过零
+    const Phases p = make(10.0, 50.0, 1000.0, 200);
+    const ThreePhase::Result r = ThreePhase::analyze(p.a, p.b, p.c, 1000.0);
+    const int index = ThreePhase::closestAngle(r.trail, kPi / 2.0, 20);
+    QVERIFY(index >= 180);  // 只在最近一圈里找
+    const ThreePhase::Vector picked = r.trail[size_t(index)];
+    QVERIFY(std::abs(std::atan2(picked.beta, picked.alpha) - kPi / 2.0) < 2.0 * kPi / 20.0);
+    QVERIFY(std::abs(ThreePhase::inverseClarke(picked)[0]) < 3.2);  // 10·sin(18°)
+    QCOMPARE(ThreePhase::closestAngle({}, 0.0, 20), -1);
 }
 
 QTEST_GUILESS_MAIN(TestThreePhase)

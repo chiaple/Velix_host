@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <vector>
 
 // 三相电流(或电压)的分析：每相有效值、不平衡度、合成的空间矢量、频率和相序。
@@ -14,6 +15,8 @@ struct Vector
     double beta = 0.0;
 };
 Vector clarke(double a, double b, double c);
+// 反过来：从矢量还原三相瞬时值(当作没有零序分量，a + b + c = 0)
+std::array<double, 3> inverseClarke(const Vector &v);
 
 struct Result
 {
@@ -32,5 +35,10 @@ struct Result
 // a、b、c 是同一段时间里三相的采样(一样长，NaN 的帧跳过)，sampleRate 是每秒多少帧(不知道填 0)
 Result analyze(const std::vector<float> &a, const std::vector<float> &b, const std::vector<float> &c,
                double sampleRate);
+
+// 频闪慢放：在轨迹最近 lookback 个点里找角度 atan2(β, α) 最接近 target(弧度)的点，返回它在 trail 里的下标。
+// 50 Hz 的矢量画面上看不清怎么转，按一个慢慢转的 target 去挑点，看到的就是同样形状、放慢了的旋转。
+// 角度一样近时取新的；轨迹是空的返回 -1
+int closestAngle(const std::vector<Vector> &trail, double target, size_t lookback);
 
 } // namespace ThreePhase
