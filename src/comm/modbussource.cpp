@@ -283,12 +283,18 @@ void ModbusSource::finish(const Modbus::Response *response)
             reportBlock(request.block, QString());
         }
     } else {
-        if (!response)
+        const QString head = QStringLiteral("%1 %2").arg(request.target, request.value);
+        if (!response) {
             emit notice(tr("Modbus 写入 %1：没有应答(超时 %2 ms)").arg(request.what).arg(m_config.timeoutMs));
-        else if (response->result == Modbus::Parse::Exception)
-            emit notice(tr("Modbus 写入 %1 失败：%2").arg(request.what, Modbus::exceptionText(response->exceptionCode)));
-        else
+            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, tr("超时")));
+        } else if (response->result == Modbus::Parse::Exception) {
+            const QString reason = Modbus::exceptionText(response->exceptionCode);
+            emit notice(tr("Modbus 写入 %1 失败：%2").arg(request.what, reason));
+            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(head, reason));
+        } else {
             emit notice(tr("Modbus 已写入 %1").arg(request.what));
+            emit writeResult(QStringLiteral("MODBUS OK %1").arg(head));
+        }
     }
     // RTU 两帧之间至少隔 3.5 个字符的时间
     const int gapMs = m_config.mode == ModbusConfig::Mode::Rtu
@@ -320,8 +326,10 @@ qint64 ModbusSource::write(const QByteArray &data)
     const QStringList lines = QString::fromUtf8(data).split(QRegularExpression(QStringLiteral("[\r\n]+")), Qt::SkipEmptyParts);
     for (const QString &line : lines) {
         QString error;
-        if (!queueWrite(line.trimmed(), &error))
+        if (!queueWrite(line.trimmed(), &error)) {
             emit notice(error);
+            emit writeResult(QStringLiteral("MODBUS FAIL %1 %2").arg(line.trimmed(), error));
+        }
     }
     next();
     return data.size();
@@ -339,6 +347,8 @@ bool ModbusSource::queueWrite(const QString &line, QString *error)
     }
     const QString target = match.captured(1).trimmed();
     Request request;
+    request.target = target;
+    request.value = match.captured(2);
     for (const Modbus::Point &point : std::as_const(m_config.points)) {
         if (point.name.trimmed() != target)
             continue;

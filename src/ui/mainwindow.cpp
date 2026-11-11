@@ -60,6 +60,7 @@
 #include "comm/updatechecker.h"
 #include "comm/customprotocol.h"
 #include "comm/customprotocolstore.h"
+#include "comm/modbussource.h"
 #include "comm/filetransfer.h"
 #include "comm/datasource.h"
 #include "comm/recording.h"
@@ -1787,6 +1788,12 @@ void MainWindow::connectDataFlow()
             m_console->appendInfo(message);
         });
         connect(source, &DataSource::notice, m_console, &ConsolePanel::appendInfo);
+        // Modbus 写的结果(MODBUS OK 40101 5 / MODBUS FAIL …)交给自动化：流程「等待」、规则都能等到，
+        // 跟设备发来的一行文字一样用。命令行里已经有上面那条中文提示，这一行不再显示
+        if (auto *modbus = qobject_cast<ModbusSource *>(source)) {
+            connect(modbus, &ModbusSource::writeResult, m_runner, &Automation::FlowRunner::feedLine);
+            connect(modbus, &ModbusSource::writeResult, m_ruleEngine, &Automation::RuleEngine::feedLine);
+        }
         // 开始连接、连接失败、取消：按钮(连接 / 取消)、下拉框、状态栏跟着变
         connect(source, &DataSource::connectingChanged, this, &MainWindow::updateConnectionState);
         if (auto *csv = qobject_cast<CsvSource *>(source)) {

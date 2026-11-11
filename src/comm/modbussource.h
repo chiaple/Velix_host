@@ -38,7 +38,7 @@ struct ModbusConfig
 //   W 名字 值     按这个点的类型写(16 位用 06，32 位用 16，线圈用 05)
 //   W 地址 值     不在读取列表里的也能写：40101 这种写保持寄存器(06)，00005 这种写线圈(05)；
 //                 只写数字编号(W 99 5)是从 0 开始的保持寄存器编号。寄存器的值是 0~65535 或 -32768~32767
-// 写命令插在两次读之间发，写完在命令行提示结果
+// 写命令插在两次读之间发，写完在命令行提示结果，同时发 writeResult 给自动化(流程的「等待」、规则能等到它)
 class ModbusSource : public DataSource
 {
     Q_OBJECT
@@ -59,6 +59,12 @@ public:
     // 给测试用：直接塞一个已经建好的收发通道(假设备)，不用真的串口 / 网络
     void openWithTransport(const ModbusConfig &config, DataSource *transport);
 
+signals:
+    // 写的结果，固定格式的一行，交给自动化(跟设备发来的文字行一样，流程「等待」、规则都能用)：
+    //   MODBUS OK 40101 5            写成了(目标是命令里写的名字或地址，后面是值)
+    //   MODBUS FAIL 40101 5 原因     没写成：超时、异常码、只读、看不懂的命令……
+    void writeResult(const QString &line);
+
 private:
     struct Request
     {
@@ -66,6 +72,8 @@ private:
         quint8 function = 0;
         int block = -1;     // 读：第几段；写：-1
         QString what;       // 写：提示里用的说明
+        QString target;     // 写：命令里写的名字或地址(给 writeResult)
+        QString value;      // 写：命令里写的值
     };
 
     void attach(DataSource *transport);

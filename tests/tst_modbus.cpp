@@ -285,11 +285,15 @@ void TestModbus::sourceWritesAndReportsErrors()
     ModbusSource source;
     QSignalSpy notices(&source, &DataSource::notice);
     QSignalSpy bytes(&source, &DataSource::bytesReceived);
+    QSignalSpy results(&source, &ModbusSource::writeResult);
     source.openWithTransport(config(), &device);
 
     // 按名字写：转速是 uint16 保持寄存器 -> 06
     source.write("W 转速 1200\n");
     QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(0) == 1200, 2000);
+    // 给自动化的结果：固定格式一行
+    QTRY_VERIFY_WITH_TIMEOUT(!results.isEmpty(), 2000);
+    QCOMPARE(results.last().at(0).toString(), QStringLiteral("MODBUS OK 转速 1200"));
     QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("已写入 转速 = 1200")), 2000);
     // 不在读取列表里的地址：Modscan 写法 40101 = 第 100 号保持寄存器，00005 = 第 4 号线圈；只写编号是从 0 数的
     source.write("W 40101 7\n");
@@ -299,8 +303,10 @@ void TestModbus::sourceWritesAndReportsErrors()
     QTRY_VERIFY_WITH_TIMEOUT(device.coils.value(4), 2000);
     source.write("W 99 3\n");
     QTRY_VERIFY_WITH_TIMEOUT(device.holding.value(99) == 3, 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(results.last().at(0).toString(), QStringLiteral("MODBUS OK 99 3"), 2000);
     source.write("W 40101 1.5\n");  // 按地址写不了小数
     QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("整数")));
+    QVERIFY(results.last().at(0).toString().startsWith(QStringLiteral("MODBUS FAIL W 40101 1.5 ")));
     // 看不懂的、只读的
     source.write("hello");
     QVERIFY(notices.last().at(0).toString().contains(QStringLiteral("看不懂")));
@@ -320,6 +326,10 @@ void TestModbus::sourceWritesAndReportsErrors()
     // 异常码
     device.exception = 2;
     QTRY_VERIFY_WITH_TIMEOUT(notices.last().at(0).toString().contains(QStringLiteral("地址不存在")), 3000);
+    // 写的时候设备回异常码：给自动化 MODBUS FAIL，带上原因
+    source.write("W 40101 8\n");
+    QTRY_VERIFY_WITH_TIMEOUT(results.last().at(0).toString().startsWith(QStringLiteral("MODBUS FAIL 40101 8 ")), 3000);
+    QVERIFY(results.last().at(0).toString().contains(QStringLiteral("地址不存在")));
 }
 
 // 按地址范围添加：名字跟 Modscan 一样(40001 ……)，32 位类型每两个地址一个点，超出 65535 的不要
