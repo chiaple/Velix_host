@@ -1877,6 +1877,10 @@ void MainWindow::connectDataFlow()
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
         m_store->applyMeta(channels);
         m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
+        // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉
+        const int removed = m_store->trimEmptyActualChannels(int(channels.size()));
+        if (removed > 0)
+            m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
     });
     // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
     connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {

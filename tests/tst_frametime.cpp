@@ -22,6 +22,7 @@ private slots:
     void timeWindowZoomBy();
     void timeWindowSmoothScroll();
     void storeCapacityChange();
+    void trimEmptyChannels();
 };
 
 void TestFrameTime::formatPicksUnit()
@@ -239,6 +240,34 @@ void TestFrameTime::storeCapacityChange()
     QCOMPARE(store.capacity(), ChannelStore::kMinCapacity);
     QCOMPARE(window.size(), 1000);
     QCOMPARE(window.currentRange().count, 1000);
+}
+
+// 设备说只有 2 路：上次留下的空占位通道删掉，function 往前挪；收到过数据的不删
+void TestFrameTime::trimEmptyChannels()
+{
+    ChannelStore store(1000);
+    store.ensureActualChannels(6);  // 恢复布局时按上次的设备补出来的 6 个空通道
+    const int function = store.addVirtualChannel(QStringLiteral("f"), QString(), Qt::red, 3);  // function 在第 3 号
+    QCOMPARE(function, 3);
+    QCOMPARE(store.count(), 7);
+    store.appendFrames({{1.0f, 2.0f}});  // 新设备只发 2 路
+
+    QSignalSpy removed(&store, &ChannelStore::virtualChannelRemoved);
+    QCOMPARE(store.trimEmptyActualChannels(2), 4);
+    QCOMPARE(store.count(), 3);
+    QCOMPARE(store.actualChannelCount(), 2);
+    QCOMPARE(removed.size(), 4);
+    QCOMPARE(store.channel(2).name, QStringLiteral("f"));  // function 挪到设备通道后面
+    QVERIFY(store.channel(2).virtualChannel);
+    QCOMPARE(store.valueAt(1, 0), 2.0f);
+    // 再来一帧：设备通道照样写对位置
+    store.appendFrames({{3.0f, 4.0f}});
+    QCOMPARE(store.valueAt(0, 1), 3.0f);
+    QCOMPARE(store.valueAt(1, 1), 4.0f);
+
+    // 收到过数据的不删：设备 #CH 写了 1 路，实际在发 2 路
+    QCOMPARE(store.trimEmptyActualChannels(1), 0);
+    QCOMPARE(store.actualChannelCount(), 2);
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)

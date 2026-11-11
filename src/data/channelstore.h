@@ -44,6 +44,10 @@ public:
     int actualChannelCount() const { return int(m_actualIndices.size()); }
     int actualChannelIndex(int number) const { return m_actualIndices.at(size_t(number)); }
     void ensureActualChannels(int count);
+    // 设备说自己只有 keep 路(#CH)：第 keep 路以后、一个数都没收到过的设备通道删掉。
+    // 这些是占位用的空通道(恢复 function 位置时按上次的设备补出来的)，换了个路数少的设备就该去掉。
+    // 收到过数据的不删。每删一个发一次 virtualChannelRemoved，后面的 function、控件跟着往前挪。返回删了几个
+    int trimEmptyActualChannels(int keep);
     const Channel &channel(int index) const { return m_channels[size_t(index)]; }
 
     // 缓冲区最多存多少帧，以及现在存了多少帧(不超过容量)
@@ -94,7 +98,7 @@ signals:
     void actualInputStarting();
     void capacityChanged();  // 缓冲区大小改了(setCapacity)
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
-    // 删掉了第 index 个(虚拟)通道，它后面的通道编号都往前挪了一位。
+    // 删掉了第 index 个通道(function 的输出，或者 trimEmptyActualChannels 删的空占位通道)，它后面的通道编号都往前挪了一位。
     // 记着通道编号的(虚拟通道、function 的输出)都要按这个调整，不然会写到别的通道上
     void virtualChannelRemoved(int index);
     // 在第 index 个位置插入了一个虚拟通道(恢复布局时按原来的位置放回)，原来 index 及后面的编号都往后挪了一位

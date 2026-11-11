@@ -1,5 +1,7 @@
 #include "data/channelstore.h"
 
+#include <cmath>
+
 #include <limits>
 
 namespace {
@@ -239,6 +241,31 @@ void ChannelStore::reset()
 void ChannelStore::ensureActualChannels(int wanted)
 {
     ensureChannels(qBound(0, wanted, kMaxChannels));
+}
+
+int ChannelStore::trimEmptyActualChannels(int keep)
+{
+    int removed = 0;
+    for (int number = actualChannelCount() - 1; number >= qMax(0, keep); --number) {
+        const int index = m_actualIndices[size_t(number)];
+        bool hasData = false;
+        m_channels[size_t(index)].samples.forEach(0, m_channels[size_t(index)].samples.size(), [&](float v) {
+            hasData = hasData || std::isfinite(v);
+        });
+        if (hasData)
+            continue;
+        m_channels.erase(m_channels.begin() + index);
+        m_actualIndices.erase(m_actualIndices.begin() + number);
+        for (int &actual : m_actualIndices) {
+            if (actual > index)
+                --actual;
+        }
+        ++removed;
+        emit virtualChannelRemoved(index);
+    }
+    if (removed > 0)
+        emit channelsChanged();
+    return removed;
 }
 
 void ChannelStore::ensureChannels(int wanted)
