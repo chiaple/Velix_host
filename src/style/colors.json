@@ -104,6 +104,15 @@
                 { "key": "waterfall3", "label": "瀑布图：较强", "dark": "#f2793a", "light": "#c43b6d" },
                 { "key": "waterfall4", "label": "瀑布图：最强", "dark": "#fbf1a6", "light": "#5a0c2e" }
             ]
+        },
+        {
+            "name": "光环(三相)",
+            "colors": [
+                { "key": "haloBg", "label": "背景", "dark": "#0a0b0d", "light": "#f6f7f9" },
+                { "key": "haloLine", "label": "光丝、文字", "dark": "#eceef4", "light": "#1b1f26" },
+                { "key": "haloDim", "label": "刻度、面板边框", "dark": "#4b505b", "light": "#a4aab5" },
+                { "key": "haloGlow", "label": "矢量、余辉、光晕", "dark": "#b9a8ff", "light": "#6a52d6" }
+            ]
         }
     ]
 }

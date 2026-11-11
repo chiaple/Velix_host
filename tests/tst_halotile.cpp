@@ -129,7 +129,8 @@ void TestHaloTile::saveAndLoad()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"channels", QJsonArray{3, 1, 2}},
                                                         {"window", 500},
                                                         {"fullScale", 15.0},
-                                                        {"warnRms", 8.5}}}});
+                                                        {"warnRms", 8.5},
+                                                        {"slowMotion", false}}}});
     QCOMPARE(tile.view()->channels[0], 3);
     QCOMPARE(tile.view()->windowFrames, 500);
     // 设置过通道：之后通道出来不再按名字猜
@@ -144,6 +145,11 @@ void TestHaloTile::saveAndLoad()
     QCOMPARE(copy.view()->windowFrames, 500);
     QCOMPARE(copy.view()->fullScale, 15.0);
     QCOMPARE(copy.view()->warnRms, 8.5);
+    QCOMPARE(copy.view()->slowMotion, false);
+    // 没存这一项(刚加这个选项前的布局)：默认慢放
+    HaloTile old(QStringLiteral("t"), &store, &window, nullptr);
+    old.loadJson(QJsonObject{{"settings", QJsonObject{{"window", 300}}}});
+    QVERIFY(old.view()->slowMotion);
     QCOMPARE(copy.typeName(), QStringLiteral("halo"));
 }
 
