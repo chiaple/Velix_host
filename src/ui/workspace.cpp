@@ -1,4 +1,8 @@
 #include "ui/workspace.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
 #include <QUndoGroup>
 #include <QUndoStack>
 #include <QTimer>
@@ -165,6 +169,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
+    addMenu->addMenu(templateMenu());
     // 撤销 / 重做当前页面的布局编辑(添加、关闭、移动、缩放控件)。能不能点由 QUndoGroup 自己管
     addMenu->addSeparator();
     addMenu->addAction(m_undoAction);
@@ -441,10 +446,17 @@ void Workspace::addPage(const QString &name)
     connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
     auto *addWaveform = new QPushButton(tr("放一个波形"), empty);
     connect(addWaveform, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("waveform")); });
+    // 示例页面：不知道从哪下手时，挑一个摆好的(示波器、PID 调参、遥控……)
+    auto *addTemplate = new QPushButton(tr("从模板…"), empty);
+    addTemplate->setToolTip(tr("新建一页摆好控件的示例页面：示波器、PID 调参、遥控、协议调试……"));
+    connect(addTemplate, &QPushButton::clicked, this, [this, addTemplate] {
+        templateMenu()->exec(addTemplate->mapToGlobal(QPoint(0, addTemplate->height())));
+    });
     auto *emptyButtons = new QHBoxLayout;
     emptyButtons->addStretch();
     emptyButtons->addWidget(addConsole);
     emptyButtons->addWidget(addWaveform);
+    emptyButtons->addWidget(addTemplate);
     emptyButtons->addStretch();
     auto *emptyLayout = new QVBoxLayout(empty);
     emptyLayout->setSpacing(10);
@@ -805,17 +817,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         const QJsonObject page = pageValue.toObject();
         addPage(page.value("name").toString());
 
-        const QJsonArray tiles = page.value("tiles").toArray();
-        for (const QJsonValue &tileValue : tiles) {
-            const QJsonObject json = tileValue.toObject();
-            Tile *tile = createTile(json.value("type").toString());
-            if (!tile)
-                continue;
-            tile->loadJson(json);
-            const QRect cells = tile->gridRect();
-            currentCanvas()->addTile(tile, QRect(cells.x() * scale.width(), cells.y() * scale.height(),
-                                                 cells.width() * scale.width(), cells.height() * scale.height()));
-        }
+        addTilesFromJson(page.value("tiles").toArray(), scale);
     }
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
@@ -982,6 +984,60 @@ void Workspace::editFrameInterval()
         return;
     // 显示的点数不变：画面上还是那些数据，只是横轴刻度按新的 Δt 换算
     m_window->setFrameIntervalUs(value->value() * unit->currentData().toDouble());
+}
+
+void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale)
+{
+    for (const QJsonValue &tileValue : tiles) {
+        const QJsonObject json = tileValue.toObject();
+        Tile *tile = createTile(json.value("type").toString());
+        if (!tile)
+            continue;
+        tile->loadJson(json);
+        const QRect cells = tile->gridRect();
+        currentCanvas()->addTile(tile, QRect(cells.x() * scale.width(), cells.y() * scale.height(),
+                                             cells.width() * scale.width(), cells.height() * scale.height()));
+    }
+}
+
+QList<QJsonObject> Workspace::pageTemplates()
+{
+    QList<QJsonObject> result;
+    const QDir dir(QStringLiteral(":/templates"));
+    const QStringList files = dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name);
+    for (const QString &file : files) {
+        QFile in(dir.filePath(file));
+        if (!in.open(QIODevice::ReadOnly))
+            continue;
+        const QJsonObject json = QJsonDocument::fromJson(in.readAll()).object();
+        if (!json.value("name").toString().isEmpty() && json.value("tiles").isArray())
+            result.append(json);
+    }
+    return result;
+}
+
+void Workspace::addPageFromTemplate(const QJsonObject &pageTemplate)
+{
+    if (m_layoutLocked)
+        return;  // addPage 也不做，不然控件会摆到现在这一页上
+    addPage(pageTemplate.value("name").toString());
+    addTilesFromJson(pageTemplate.value("tiles").toArray());
+    if (TileCanvas *canvas = currentCanvas())
+        canvas->undoStack()->clear();  // 新页面的「撤销」不撤到模板摆的控件
+}
+
+QMenu *Workspace::templateMenu()
+{
+    if (m_templateMenu)
+        return m_templateMenu;
+    m_templateMenu = new QMenu(tr("从模板新建页面"), this);
+    m_templateMenu->setToolTipsVisible(true);
+    for (const QJsonObject &pageTemplate : pageTemplates()) {
+        QAction *action = m_templateMenu->addAction(pageTemplate.value("name").toString(), this,
+                                                    [this, pageTemplate] { addPageFromTemplate(pageTemplate); });
+        action->setToolTip(pageTemplate.value("description").toString());
+    }
+    return m_templateMenu;
 }
 
 void Workspace::resetToDefault()

@@ -1,0 +1,13 @@
+{
+    "name": "示波器",
+    "description": "大波形图带自动测量，下面是频谱和谐波表；右键波形「触发」能把周期信号定住",
+    "tiles": [
+        {"type": "waveform", "x": 0, "y": 0, "w": 240, "h": 110,
+         "settings": {"showAll": true, "yAuto": true, "measure": true,
+                      "spectrum": {"shown": true, "share": 0.4, "harmonics": true}}},
+        {"type": "value", "title": "CH0", "x": 0, "y": 112, "w": 60, "h": 20, "settings": {"channel": 0, "decimals": 3}},
+        {"type": "value", "title": "CH1", "x": 60, "y": 112, "w": 60, "h": 20, "settings": {"channel": 1, "decimals": 3}},
+        {"type": "value", "title": "CH2", "x": 120, "y": 112, "w": 60, "h": 20, "settings": {"channel": 2, "decimals": 3}},
+        {"type": "value", "title": "CH3", "x": 180, "y": 112, "w": 60, "h": 20, "settings": {"channel": 3, "decimals": 3}}
+    ]
+}

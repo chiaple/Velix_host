@@ -19,6 +19,7 @@ class QUndoGroup;
 class QTimer;
 class QToolButton;
 class ChannelStore;
+class QMenu;
 class FrameLog;
 class FunctionManager;
 class CommandStore;
@@ -49,6 +50,11 @@ public:
     // cells 是想放的格子，空的就自动找空位
     Tile *addTile(const QString &type, QRect cells = {});
     void addPage(const QString &name = {});
+    // 示例页面(assets/templates/*.json，编进程序资源)：{"name": "示波器", "description": "...", "tiles": [...]}，
+    // tiles 跟布局文件里一页的写法一样。按文件名排好
+    static QList<QJsonObject> pageTemplates();
+    // 按模板新建一页，摆好控件。布局锁着时不做
+    void addPageFromTemplate(const QJsonObject &pageTemplate);
 
     // 保存 / 恢复所有页面和控件(JSON)
     QJsonObject saveLayout() const;
@@ -97,7 +103,11 @@ private:
     TileCanvas *currentCanvas() const;
 
     void removeTile(Tile *tile);
-    void fillPage(TileCanvas *canvas, const QString &type);  // 空页面上的快捷按钮：放一个占满页面的控件
+    void fillPage(TileCanvas *canvas, const QString &type);
+    // 在当前页面按 JSON 摆控件(恢复布局、模板都用)。scale：老版本布局的格子换算成现在的
+    void addTilesFromJson(const QJsonArray &tiles, const QSize &scale = QSize(1, 1));
+    QMenu *templateMenu();  // 「从模板新建页面」子菜单(工作台菜单、空白页面上的按钮共用)
+    QMenu *m_templateMenu = nullptr;  // 空页面上的快捷按钮：放一个占满页面的控件
     void removeAllPages();
     void closePage(int index);
     void updateCloseButtons();  // 只剩一页时藏起 ✕

@@ -1,0 +1,24 @@
+{
+    "name": "PID 调参",
+    "description": "波形看响应，三根滑条调 Kp / Ki / Kd，开关使能、下拉框切模式、急停按钮。命令是示例(KP 1.50 这种)，右键「设置…」改成设备认的",
+    "tiles": [
+        {"type": "waveform", "x": 0, "y": 0, "w": 170, "h": 70, "settings": {"showAll": true, "yAuto": true}},
+        {"type": "switch", "title": "使能", "x": 172, "y": 0, "w": 68, "h": 16,
+         "settings": {"text": "使能", "onCommand": "EN 1", "offCommand": "EN 0"}},
+        {"type": "select", "title": "模式", "x": 172, "y": 18, "w": 68, "h": 16,
+         "settings": {"text": "模式", "options": [
+             {"value": 0, "text": "停机", "command": "MODE 0"},
+             {"value": 1, "text": "速度环", "command": "MODE 1"},
+             {"value": 2, "text": "位置环", "command": "MODE 2"}]}},
+        {"type": "button", "title": "急停", "x": 172, "y": 36, "w": 68, "h": 16, "settings": {"label": "急停", "command": "STOP"}},
+        {"type": "gauge", "title": "CH0", "x": 172, "y": 54, "w": 68, "h": 52,
+         "settings": {"channel": 0, "min": -1, "max": 1, "decimals": 3}},
+        {"type": "slider", "title": "Kp", "x": 0, "y": 72, "w": 56, "h": 16,
+         "settings": {"min": 0, "max": 10, "step": 0.01, "decimals": 2, "command": "KP ${value}", "value": 1}},
+        {"type": "slider", "title": "Ki", "x": 57, "y": 72, "w": 56, "h": 16,
+         "settings": {"min": 0, "max": 10, "step": 0.01, "decimals": 2, "command": "KI ${value}", "value": 0}},
+        {"type": "slider", "title": "Kd", "x": 114, "y": 72, "w": 56, "h": 16,
+         "settings": {"min": 0, "max": 10, "step": 0.01, "decimals": 2, "command": "KD ${value}", "value": 0}},
+        {"type": "console", "x": 0, "y": 90, "w": 170, "h": 40}
+    ]
+}

@@ -1,0 +1,15 @@
+{
+    "name": "遥控",
+    "description": "摇杆发 X / Y、旋钮调速度、开关和按钮，小车、云台、两轴电机调试用。命令是示例，右键「设置…」改成设备认的",
+    "tiles": [
+        {"type": "joystick", "title": "方向", "x": 0, "y": 0, "w": 60, "h": 56, "settings": {"command": "JOY ${x} ${y}"}},
+        {"type": "knob", "title": "速度", "x": 62, "y": 0, "w": 44, "h": 38,
+         "settings": {"min": 0, "max": 100, "step": 1, "decimals": 0, "command": "SPEED ${value}", "value": 30}},
+        {"type": "switch", "title": "灯光", "x": 62, "y": 40, "w": 44, "h": 16,
+         "settings": {"text": "灯光", "onCommand": "LIGHT ON", "offCommand": "LIGHT OFF"}},
+        {"type": "button", "title": "启动", "x": 108, "y": 0, "w": 40, "h": 18, "settings": {"label": "启动", "command": "START"}},
+        {"type": "button", "title": "停止", "x": 108, "y": 20, "w": 40, "h": 18, "settings": {"label": "停止", "command": "STOP"}},
+        {"type": "value", "title": "CH0", "x": 108, "y": 40, "w": 40, "h": 16, "settings": {"channel": 0, "decimals": 2}},
+        {"type": "console", "x": 150, "y": 0, "w": 90, "h": 56}
+    ]
+}

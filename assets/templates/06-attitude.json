@@ -1,0 +1,11 @@
+{
+    "name": "姿态 / 传感器",
+    "description": "3D 姿态看横滚、俯仰、航向(默认 CH0 ~ CH2)，旁边是三路波形和数值；右键「设置…」选设备的通道",
+    "tiles": [
+        {"type": "attitude", "x": 0, "y": 0, "w": 110, "h": 80, "settings": {"roll": 0, "pitch": 1, "yaw": 2}},
+        {"type": "waveform", "x": 112, "y": 0, "w": 128, "h": 58, "settings": {"showAll": false, "channels": [0, 1, 2], "yAuto": true}},
+        {"type": "value", "title": "横滚", "x": 112, "y": 60, "w": 42, "h": 20, "settings": {"channel": 0, "decimals": 1}},
+        {"type": "value", "title": "俯仰", "x": 155, "y": 60, "w": 42, "h": 20, "settings": {"channel": 1, "decimals": 1}},
+        {"type": "value", "title": "航向", "x": 198, "y": 60, "w": 42, "h": 20, "settings": {"channel": 2, "decimals": 1}}
+    ]
+}

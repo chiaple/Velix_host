@@ -1,0 +1,15 @@
+{
+    "name": "测试数据演示",
+    "description": "配合连接方式「测试数据」使用：波形带自动测量、XY 散点画李萨如图、仪表、3D 姿态、频谱瀑布图，看看都能做什么",
+    "tiles": [
+        {"type": "waveform", "x": 0, "y": 0, "w": 160, "h": 60,
+         "settings": {"showAll": false, "channels": [0, 1, 2], "yAuto": true, "measure": true}},
+        {"type": "xy", "title": "李萨如图", "x": 162, "y": 0, "w": 78, "h": 60, "settings": {"x": 0, "y": 1}},
+        {"type": "gauge", "title": "锯齿波", "x": 0, "y": 62, "w": 50, "h": 48,
+         "settings": {"channel": 4, "min": 0, "max": 100, "warnEnabled": true, "warn": 80, "decimals": 1}},
+        {"type": "value", "title": "带噪声", "x": 0, "y": 112, "w": 50, "h": 20, "settings": {"channel": 5, "decimals": 2}},
+        {"type": "attitude", "title": "姿态", "x": 52, "y": 62, "w": 80, "h": 70, "settings": {"roll": 7, "pitch": 8, "yaw": 9}},
+        {"type": "waterfall", "title": "谐波的瀑布图", "x": 134, "y": 62, "w": 106, "h": 70,
+         "settings": {"channel": 6, "points": 512, "rangeDb": 80}}
+    ]
+}

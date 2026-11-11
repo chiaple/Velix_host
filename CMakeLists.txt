@@ -434,6 +434,19 @@ qt_add_resources(appVelixHost "defaults"
         assets/defaults/default.velix
 )
 
+# 示例页面模板：「工作台」→「从模板新建页面」。代码里列 ":/templates/" 下的文件，按文件名排序
+qt_add_resources(appVelixHost "templates"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/templates/01-demo.json
+        assets/templates/02-scope.json
+        assets/templates/03-pid.json
+        assets/templates/04-remote.json
+        assets/templates/05-protocol.json
+        assets/templates/06-attitude.json
+)
+
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
 qt_add_resources(appVelixHost "sounds"
     PREFIX "/"
@@ -671,6 +684,10 @@ qt_add_executable(tst_joystick tests/tst_joystick.cpp
 )
 target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
+qt_add_executable(tst_templates tests/tst_templates.cpp)
+target_link_libraries(tst_templates PRIVATE Qt6::Core Qt6::Test)
+target_compile_definitions(tst_templates PRIVATE VELIX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_test(NAME tst_templates COMMAND tst_templates)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/numbertile.cpp src/ui/numbertile.h
@@ -729,5 +746,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
