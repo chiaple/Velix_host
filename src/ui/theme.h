@@ -66,6 +66,10 @@ struct Settings
     int tileOpacity = 85;     // 控件：工作台控件、波形图的绘图区
     int panelOpacity = 85;    // 面板：顶部工具栏、侧边栏和状态栏这些面板、输入框和命令行
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(macOS、Windows 11)
+    // 背景日志：主窗口最底下一层淡淡滚动的收发记录(见 BackgroundLog)
+    bool backgroundLog = false;
+    bool backgroundLogDetailed = false;  // false 简化(只要收到的、自动化、提示)，true 详细(带时间，发出的也要)
+    int backgroundLogOpacity = 25;       // 最新那行的不透明度 5 ~ 80 %
 
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);

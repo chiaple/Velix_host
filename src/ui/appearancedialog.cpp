@@ -8,6 +8,7 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QGridLayout>
+#include <QComboBox>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -128,6 +129,47 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     connect(m_glass, &QCheckBox::toggled, this, [this](bool on) {
         m_edited.systemGlass = on;
         refreshBackground();
+        preview();
+    });
+
+    // ---- 背景日志：窗口最底下一层淡淡滚动的收发记录 ----
+    auto *logBox = new QGroupBox(tr("背景日志"), this);
+    auto *logOn = new QCheckBox(tr("在整个窗口背景上实时显示收发记录"), logBox);
+    logOn->setChecked(m_edited.backgroundLog);
+    logOn->setToolTip(tr("画在所有控件和面板下面，从缝隙和半透明的地方透出来，不挡东西"));
+    auto *logDetail = new QComboBox(logBox);
+    logDetail->addItem(tr("简化：设备发来的、自动化、提示，只写内容"), false);
+    logDetail->addItem(tr("详细：带时间和 ← → ⚙ • 标记，发出的也显示"), true);
+    logDetail->setCurrentIndex(m_edited.backgroundLogDetailed ? 1 : 0);
+    auto *logOpacity = new QSlider(Qt::Horizontal, logBox);
+    logOpacity->setRange(5, 80);
+    logOpacity->setValue(m_edited.backgroundLogOpacity);
+    auto *logOpacityValue = new QLabel(QStringLiteral("%1%").arg(m_edited.backgroundLogOpacity), logBox);
+    auto *logGrid = new QGridLayout(logBox);
+    logGrid->addWidget(logOn, 0, 0, 1, 3);
+    logGrid->addWidget(new QLabel(tr("内容"), logBox), 1, 0);
+    logGrid->addWidget(logDetail, 1, 1, 1, 2);
+    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 2, 0);
+    logGrid->addWidget(logOpacity, 2, 1);
+    logGrid->addWidget(logOpacityValue, 2, 2);
+    logGrid->setColumnStretch(1, 1);
+    auto syncLog = [=] {
+        logDetail->setEnabled(logOn->isChecked());
+        logOpacity->setEnabled(logOn->isChecked());
+    };
+    syncLog();
+    connect(logOn, &QCheckBox::toggled, this, [this, syncLog](bool on) {
+        m_edited.backgroundLog = on;
+        syncLog();
+        preview();
+    });
+    connect(logDetail, &QComboBox::currentIndexChanged, this, [this, logDetail] {
+        m_edited.backgroundLogDetailed = logDetail->currentData().toBool();
+        preview();
+    });
+    connect(logOpacity, &QSlider::valueChanged, this, [this, logOpacityValue](int value) {
+        m_edited.backgroundLogOpacity = value;
+        logOpacityValue->setText(QStringLiteral("%1%").arg(value));
         preview();
     });
 
@@ -266,6 +308,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     layout->addLayout(windowGrid);
     layout->addSpacing(8);
     layout->addWidget(backgroundBox);
+    layout->addWidget(logBox);
     layout->addSpacing(4);
     layout->addWidget(m_paletteTabs);
     layout->addWidget(note);

@@ -87,6 +87,7 @@
 #endif
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
+#include "ui/backgroundlog.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
 #include "ui/csvexportdialog.h"
@@ -330,12 +331,14 @@ void MainWindow::updateGlass()
 
 void MainWindow::paintEvent(QPaintEvent *event)
 {
-    if (Theme::backgroundImage().isNull()) {
+    if (Theme::backgroundImage().isNull())
         QMainWindow::paintEvent(event);  // 没设背景图：照常，底色由样式表画
-        return;
-    }
     QPainter painter(this);
     paintBackground(painter);
+    // 背景日志：在背景图 / 毛玻璃上面、所有控件下面
+    const Theme::Settings settings = Theme::settings();
+    if (settings.backgroundLog)
+        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed, settings.backgroundLogOpacity);
 }
 
 void MainWindow::paintBackground(QPainter &painter)
@@ -2467,6 +2470,12 @@ void MainWindow::wireLogs()
     m_logFlushTimer->start(1000);
     connect(m_logFlushTimer, &QTimer::timeout, this, [this] { m_trafficLog.flush(); });
 
+    connect(m_console, &ConsolePanel::logLine, m_backgroundLog, &BackgroundLog::append);
+    connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
+        if (Theme::settings().backgroundLog)
+            update();
+    });
+    connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
         // 流程运行中：自动化的日志也记进这次的报告
         if (marker == QStringLiteral("⚙"))

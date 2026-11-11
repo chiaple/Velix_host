@@ -289,6 +289,8 @@ qt_add_executable(appVelixHost
     src/ui/buttontile.cpp
     src/ui/arraytile.h
     src/ui/arraytile.cpp
+    src/ui/backgroundlog.h
+    src/ui/backgroundlog.cpp
     src/ui/barstile.h
     src/ui/barstile.cpp
     src/ui/channelchecklist.h

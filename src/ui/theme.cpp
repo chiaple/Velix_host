@@ -298,6 +298,9 @@ QJsonObject Settings::toJson() const
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"glass", systemGlass},
+            {"backgroundLog", QJsonObject{{"enabled", backgroundLog},
+                                          {"detailed", backgroundLogDetailed},
+                                          {"opacity", backgroundLogOpacity}}},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -328,6 +331,11 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.dark = colorsFromJson(colors.value("dark").toObject());
     settings.light = colorsFromJson(colors.value("light").toObject());
     settings.systemGlass = json.value("glass").toBool(settings.systemGlass);
+    // 背景日志(老设置没有这一项：关着)
+    const QJsonObject log = json.value("backgroundLog").toObject();
+    settings.backgroundLog = log.value("enabled").toBool(false);
+    settings.backgroundLogDetailed = log.value("detailed").toBool(false);
+    settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
     const QJsonObject background = json.value("background").toObject();
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270

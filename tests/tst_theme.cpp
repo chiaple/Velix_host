@@ -1,4 +1,4 @@
-// 外观设置的读取：用过已撤掉的「风格」(科幻 HUD)的设置，读回来是默认风格下用户调的颜色
+// 外观设置的读取：用过已撤掉的「风格」(科幻 HUD)的设置，读回来是默认风格下用户调的颜色；背景日志的设置
 #include <QJsonObject>
 #include <QTest>
 
@@ -10,6 +10,7 @@ class TestTheme : public QObject
 private slots:
     void plainSettings();
     void settingsFromRemovedStyle();
+    void backgroundLogSettings();
 };
 
 void TestTheme::plainSettings()
@@ -39,6 +40,23 @@ void TestTheme::settingsFromRemovedStyle()
     json.insert("style", "default");
     settings = Theme::Settings::fromJson(json);
     QCOMPARE(settings.dark.value(QStringLiteral("accent")), QColor(QStringLiteral("#ff00ff")));
+}
+
+// 背景日志：存进去读出来一样；老设置没有这一项是关着的；不透明度超范围夹回来
+void TestTheme::backgroundLogSettings()
+{
+    Theme::Settings settings;
+    QVERIFY(!Theme::Settings::fromJson(QJsonObject{{"mode", "dark"}}).backgroundLog);
+    settings.backgroundLog = true;
+    settings.backgroundLogDetailed = true;
+    settings.backgroundLogOpacity = 40;
+    const Theme::Settings back = Theme::Settings::fromJson(settings.toJson());
+    QVERIFY(back.backgroundLog);
+    QVERIFY(back.backgroundLogDetailed);
+    QCOMPARE(back.backgroundLogOpacity, 40);
+    const Theme::Settings clamped =
+        Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"enabled", true}, {"opacity", 500}}}});
+    QCOMPARE(clamped.backgroundLogOpacity, 80);
 }
 
 QTEST_MAIN(TestTheme)
