@@ -60,7 +60,8 @@ bool parseFireWater(const QString &line, QList<float> &values)
 
 Match TextLineParser::probe(QByteArrayView data) const
 {
-    const qsizetype limit = qMin<qsizetype>(data.size(), kMaxLineLength);
+    const qsizetype maxLength = data.startsWith("#CH") ? kMaxChannelLineLength : kMaxLineLength;
+    const qsizetype limit = qMin<qsizetype>(data.size(), maxLength);
     for (qsizetype i = 0; i < limit; ++i) {
         const auto c = uchar(data[i]);
         if (c == '\n')
@@ -78,7 +79,7 @@ Match TextLineParser::probe(QByteArrayView data) const
     }
 
     // 还没看到换行：行可能还没收完；超过最大长度就不认为是文字了
-    if (data.size() < kMaxLineLength)
+    if (data.size() < maxLength)
         return {Match::NeedMore, 0};
     return {};
 }

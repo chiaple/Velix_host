@@ -11,6 +11,9 @@ class TextLineParser : public ProtocolParser
 {
 public:
     static constexpr int kMaxLineLength = 512;
+    // 「#CH」通道描述可以长一些：64 路通道各带名字和单位(中文名一个字 3 字节)很容易超过 512。
+    // 只对 #CH 开头的行放宽，普通文字还是 512(设备一直发不换行的字符时不会憋太久)
+    static constexpr int kMaxChannelLineLength = 4096;
 
     Match probe(QByteArrayView data) const override;
     Message take(QByteArrayView data, qsizetype length) override;
