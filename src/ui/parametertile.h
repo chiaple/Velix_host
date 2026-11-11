@@ -83,6 +83,11 @@ private:
     QByteArray m_lineEnding = "\r\n";
     int m_decimals = 3;
     bool m_showOther = true;  // 「写其他参数」那一行
+    // 列宽：用户拖过就记下来(存进布局)；没拖过时「备注」那一列占剩下的地方，跟着控件变宽变窄
+    QList<int> m_columnWidths;
+    bool m_applyingWidths = false;
+    void applyColumnWidths();
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 表格变宽变窄：没拖过列宽时「备注」跟着变
     void refreshOtherRow();   // 按有没有地址换提示文字
     Format m_format = Format::Decimal;
     QHash<QString, QString> m_notes;  // 设备给的名字 → 备注

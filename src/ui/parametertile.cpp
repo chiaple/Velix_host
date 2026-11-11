@@ -19,6 +19,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QEvent>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
@@ -50,16 +51,21 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     m_table->setSelectionMode(QAbstractItemView::NoSelection);
     // 只有「备注」那一格能改(别的格子去掉了可编辑的标记)：双击写
     m_table->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    // 列宽跟资源管理器一样自己拖：按住表头两列之间的分隔线拖动，双击分隔线按内容自动调宽。拖过的存进布局
     QHeaderView *header = m_table->horizontalHeader();
-    header->setSectionResizeMode(NameColumn, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(AddressColumn, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(NoteColumn, QHeaderView::Stretch);
-    header->setSectionResizeMode(ValueColumn, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(UnitColumn, QHeaderView::ResizeToContents);
-    header->setSectionResizeMode(NewColumn, QHeaderView::Fixed);
-    header->setSectionResizeMode(WriteColumn, QHeaderView::Fixed);
-    m_table->setColumnWidth(NewColumn, 96);
-    m_table->setColumnWidth(WriteColumn, 52);
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    header->setStretchLastSection(false);
+    header->setMinimumSectionSize(36);
+    connect(header, &QHeaderView::sectionResized, this, [this, header] {
+        if (m_applyingWidths)
+            return;  // 程序自己调的(备注占剩下的地方)，不算用户拖的
+        m_columnWidths.clear();
+        for (int column = 0; column < ColumnCount; ++column)
+            m_columnWidths.append(header->sectionSize(column));
+    });
+    connect(header, &QHeaderView::sectionHandleDoubleClicked, m_table, &QTableView::resizeColumnToContents);
+    m_table->viewport()->installEventFilter(this);
+    applyColumnWidths();
     m_table->verticalHeader()->setDefaultSectionSize(30);
 
     m_status->setProperty("role", "hint");
@@ -138,6 +144,35 @@ QString ParameterTile::deviceName(int channel) const
 {
     const ChannelStore::Channel &c = m_store->channel(channel);
     return c.deviceName.isEmpty() ? c.name : c.deviceName;
+}
+
+void ParameterTile::applyColumnWidths()
+{
+    m_applyingWidths = true;
+    if (m_columnWidths.size() == ColumnCount) {
+        for (int column = 0; column < ColumnCount; ++column)
+            m_table->setColumnWidth(column, qMax(36, m_columnWidths.at(column)));
+    } else {
+        // 没拖过：别的列用默认宽度，「备注」占剩下的地方
+        const int defaults[] = {80, 60, 0, 80, 44, 90, 50};
+        int used = 0;
+        for (int column = 0; column < ColumnCount; ++column) {
+            if (column == NoteColumn)
+                continue;
+            m_table->setColumnWidth(column, defaults[column]);
+            used += defaults[column];
+        }
+        m_table->setColumnWidth(NoteColumn, qMax(36, m_table->viewport()->width() - used));
+    }
+    m_applyingWidths = false;
+}
+
+bool ParameterTile::eventFilter(QObject *watched, QEvent *event)
+{
+    // 看的是表格本身的大小：控件刚建好、布局还没排完时，控件的大小跟表格最后的大小对不上
+    if (watched == m_table->viewport() && event->type() == QEvent::Resize && m_columnWidths.isEmpty())
+        applyColumnWidths();
+    return Tile::eventFilter(watched, event);
 }
 
 QString ParameterTile::nameText(const ChannelStore::Channel &channel) const
@@ -480,7 +515,7 @@ void ParameterTile::openSettings()
     refresh();
 }
 
-// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}, "showOther": true}
+// 保存：{"showAll": true, "channels": [0, 2], "command": "W ${name} ${value}", "lineEnding": "\r\n", "decimals": 3, "format": 0, "notes": {"40001": "电机转速"}, "showOther": true, "columnWidths": [90, 70, 180, 90, 50, 100, 56]}
 QJsonObject ParameterTile::saveSettings() const
 {
     QJsonArray channels;
@@ -489,9 +524,12 @@ QJsonObject ParameterTile::saveSettings() const
     QJsonObject notes;
     for (auto it = m_notes.cbegin(); it != m_notes.cend(); ++it)
         notes.insert(it.key(), it.value());
+    QJsonArray widths;  // 用户拖过的列宽；没拖过是空的(备注占剩下的地方)
+    for (int width : m_columnWidths)
+        widths.append(width);
     return {{"showAll", m_showAll}, {"channels", channels}, {"command", m_template},
             {"lineEnding", QString::fromLatin1(m_lineEnding)}, {"decimals", m_decimals}, {"format", int(m_format)},
-            {"notes", notes}, {"showOther", m_showOther}};
+            {"notes", notes}, {"showOther", m_showOther}, {"columnWidths", widths}};
 }
 
 void ParameterTile::loadSettings(const QJsonObject &settings)
@@ -506,6 +544,13 @@ void ParameterTile::loadSettings(const QJsonObject &settings)
     m_decimals = qBound(0, settings.value("decimals").toInt(3), 8);
     m_format = Format(qBound(0, settings.value("format").toInt(0), 2));
     m_showOther = settings.value("showOther").toBool(true);
+    m_columnWidths.clear();
+    const QJsonArray widths = settings.value("columnWidths").toArray();
+    if (widths.size() == ColumnCount) {
+        for (const QJsonValue &width : widths)
+            m_columnWidths.append(width.toInt());
+    }
+    applyColumnWidths();
     m_notes.clear();
     const QJsonObject notes = settings.value("notes").toObject();
     for (auto it = notes.constBegin(); it != notes.constEnd(); ++it) {

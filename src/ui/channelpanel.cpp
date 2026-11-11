@@ -3,6 +3,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSettings>
 #include <QMessageBox>
 #include <QTableView>
 #include <QTimer>
@@ -132,13 +133,27 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     });
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(26);
-    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::NameColumn, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::ValueColumn, QHeaderView::Fixed);
-    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::UnitColumn,
-                                                    QHeaderView::ResizeToContents);
-    table->setColumnWidth(ChannelListModel::ValueColumn, 96);
-    // 地址：这一路在设备里的位置(Modbus 40001，别的连接方式 CH0)，一直显示
-    table->horizontalHeader()->setSectionResizeMode(ChannelListModel::AddressColumn, QHeaderView::ResizeToContents);
+    // 列宽跟资源管理器一样自己拖：按住表头两列之间的分隔线拖动，双击分隔线按内容自动调宽。
+    // 最后一列(单位)占剩下的地方。拖过的宽度存在系统设置里，下次打开还是这样
+    QHeaderView *header = table->horizontalHeader();
+    header->setSectionResizeMode(QHeaderView::Interactive);
+    header->setStretchLastSection(true);
+    header->setMinimumSectionSize(36);
+    const int defaults[] = {104, 56, 88};  // 通道、地址、数值(侧边栏最窄 320 时，单位那一列也放得下)
+    const QList<QVariant> saved = QSettings().value(QStringLiteral("channelList/columnWidths")).toList();
+    for (int column = 0; column < 3; ++column)
+        table->setColumnWidth(column, qMax(36, saved.value(column, defaults[column]).toInt()));
+    connect(header, &QHeaderView::sectionResized, this, [header](int section) {
+        if (section >= 3)
+            return;  // 单位那一列是占剩下的，不用存
+        QList<QVariant> widths;
+        for (int column = 0; column < 3; ++column)
+            widths.append(header->sectionSize(column));
+        QSettings().setValue(QStringLiteral("channelList/columnWidths"), widths);
+    });
+    connect(header, &QHeaderView::sectionHandleDoubleClicked, table, &QTableView::resizeColumnToContents);
+    // 侧边栏窄，不要横向滚动条(最后一列占剩下的地方)；前几列拖得太宽时，单位那一列被挤到看不见，拖回来就有了
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     // 分隔行跨所有列显示「function」；模型重置后要重新设
     auto updateSeparatorSpan = [table, model] {

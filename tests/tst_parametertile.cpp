@@ -1,4 +1,5 @@
 // 参数表：列出通道和当前值、填新值按模板发(用设备给的名字)、只列选的通道、导出 / 从文件写入、保存再读回
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -24,6 +25,7 @@ private slots:
     void notes();
     void latestValidValue();
     void addressColumn();
+    void columnWidths();
 };
 
 static ChannelStore *makeStore()
@@ -250,6 +252,26 @@ void TestParameterTile::addressColumn()
     emit directValue->returnPressed();
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("W 40101 5"));
+}
+
+// 列宽自己拖：拖过的存进布局再读回；没拖过不存
+void TestParameterTile::columnWidths()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    tile.loadJson(QJsonObject());
+    QVERIFY(tile.toJson().value("settings").toObject().value("columnWidths").toArray().isEmpty());
+    auto *table = tile.findChild<QTableWidget *>();
+    QCOMPARE(table->horizontalHeader()->sectionResizeMode(0), QHeaderView::Interactive);
+
+    table->horizontalHeader()->resizeSection(0, 150);  // 跟用户拖分隔线一样
+    const QJsonArray saved = tile.toJson().value("settings").toObject().value("columnWidths").toArray();
+    QCOMPARE(saved.size(), 7);
+    QCOMPARE(saved.at(0).toInt(), 150);
+
+    ParameterTile other(QStringLiteral("o"), store.get());
+    other.loadJson(tile.toJson());
+    QCOMPARE(other.findChild<QTableWidget *>()->columnWidth(0), 150);
 }
 
 QTEST_MAIN(TestParameterTile)
