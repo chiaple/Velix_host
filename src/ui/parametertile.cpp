@@ -93,7 +93,6 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     auto *direct = new QHBoxLayout(m_direct);
     direct->setContentsMargins(0, 0, 0, 0);
     direct->setSpacing(8);
-    m_otherLabel = new QLabel(tr("写其他参数"), m_direct);
     m_directAddress = new QLineEdit(m_direct);
     m_directValue = new QLineEdit(m_direct);
     m_directValue->setPlaceholderText(tr("值"));
@@ -103,7 +102,6 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     connect(m_directValue, &QLineEdit::returnPressed, this, &ParameterTile::writeDirect);
     // 名字填完按回车跳到值
     connect(m_directAddress, &QLineEdit::returnPressed, m_directValue, qOverload<>(&QWidget::setFocus));
-    direct->addWidget(m_otherLabel);
     direct->addWidget(m_directAddress, 1);
     direct->addWidget(m_directValue, 1);
     direct->addWidget(directWrite);
@@ -165,7 +163,7 @@ void ParameterTile::applyColumnWidths()
             m_table->setColumnWidth(column, qMax(36, m_columnWidths.at(column)));
     } else {
         // 没拖过：别的列用默认宽度，「备注」占剩下的地方
-        const int defaults[] = {80, 60, 0, 80, 44, 90, 50};
+        const int defaults[] = {80, 60, 0, 80, 56, 90, 50};
         int used = 0;
         for (int column = 0; column < ColumnCount; ++column) {
             if (column == NoteColumn)

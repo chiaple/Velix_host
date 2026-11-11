@@ -67,7 +67,6 @@ private:
     ChannelStore *m_store;
     QTableWidget *m_table;
     QLabel *m_status;
-    QLabel *m_otherLabel = nullptr;
     // 「写其他参数」那一行：不在表里的参数(Modbus 是没加进读取列表的地址)也能写，跟表里的「写」用同一个模板。
     // 一直都在(设置里可以藏起来)，提示文字跟着连接方式变
     QWidget *m_direct = nullptr;
