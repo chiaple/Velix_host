@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/focuslogview.h"
 #include "ui/connectionpopover.h"
 
 #include "ui/glowfader.h"
@@ -340,11 +341,9 @@ void MainWindow::paintEvent(QPaintEvent *event)
     // 背景日志：在背景图 / 毛玻璃上面、所有控件下面
     const Theme::Settings settings = Theme::settings();
     const bool focused = logsFocused();
-    if (settings.backgroundLog || focused) {
-        // 专注日志时避开工具栏、状态栏和两边的展开按钮。
-        const QRect area = focused ? m_mainSplitter->geometry().adjusted(36, 0, -36, 0) : rect();
-        m_backgroundLog->paint(painter, area, focused || settings.backgroundLogDetailed,
-                               settings.backgroundLogOpacity, settings.backgroundLogHacker, focused);
+    if (!focused && settings.backgroundLog) {
+        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed,
+                               settings.backgroundLogOpacity, settings.backgroundLogHacker);
     }
 }
 
@@ -357,8 +356,22 @@ void MainWindow::syncBackgroundLog()
 {
     const auto settings = Theme::settings();
     m_backgroundLog->setAllLogs(settings.backgroundLogAll);
+    if (m_focusLogView) {
+        m_focusLogView->setVisible(logsFocused());
+        if (logsFocused()) {
+            positionFocusLog();
+            m_focusLogView->refresh();
+            m_focusLogView->raise();
+        }
+    }
     m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker && !logsFocused());
     update();
+}
+
+void MainWindow::positionFocusLog()
+{
+    if (m_focusLogView && m_mainSplitter)
+        m_focusLogView->setGeometry(m_mainSplitter->geometry().adjusted(44, 4, -44, -4));
 }
 
 void MainWindow::paintBackground(QPainter &painter)
@@ -1338,6 +1351,8 @@ void MainWindow::setupTitleBar(QToolBar *bar)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_mainSplitter && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
+        positionFocusLog();
     // VELIX 的鼠标进出：只换光晕颜色(字本身的 hover 变色由样式表管)，事件照常往下传
     if (watched == m_brand && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
         m_brandHovered = event->type() == QEvent::Enter;
@@ -1478,6 +1493,9 @@ void MainWindow::setupCentralArea()
     m_mainSplitter->setChildrenCollapsible(false);
 
     setCentralWidget(m_mainSplitter);
+    m_focusLogView = new FocusLogView(m_backgroundLog, this);
+    m_focusLogView->hide();
+    m_mainSplitter->installEventFilter(this);
 }
 
 // 重新分配分隔条两边的宽度：展开时侧边栏回到记下的宽度，收起时只留窄边，其余都给工作台。

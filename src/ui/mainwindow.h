@@ -51,6 +51,7 @@ class Workspace;
 class QAction;
 class QToolBar;
 class BackgroundLog;
+class FocusLogView;
 namespace CsvImport { struct Result; }
 
 namespace Automation {
@@ -84,6 +85,8 @@ protected:
     void paintBackground(QPainter &painter);
     bool logsFocused() const;
     void syncBackgroundLog();
+    void positionFocusLog();
+    FocusLogView *m_focusLogView = nullptr;
     // 事件过滤器：别的控件收到事件前先经过这里。用来接住工具栏空白处的按下 / 双击(拖动窗口、放大)，
     // 以及工具栏展开时先画好背景
     bool eventFilter(QObject *watched, QEvent *event) override;

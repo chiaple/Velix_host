@@ -29,6 +29,15 @@ class BackgroundLog : public QObject
 public:
     explicit BackgroundLog(QObject *parent = nullptr);
 
+    struct Record
+    {
+        QDateTime time;
+        qint64 elapsedMs;  // 从软件启动(这个对象建好)算起，黑客风格的 [秒] 和打字机进度用
+        QString marker;
+        QString text;
+        quint64 id;
+    };
+    QList<Record> records() const;
     void append(const QString &marker, const QString &text);
     void clear();
     void setAllLogs(bool on);
@@ -43,13 +52,7 @@ signals:
     void changed();
 
 private:
-    struct Line
-    {
-        QDateTime time;
-        qint64 elapsedMs;  // 从软件启动(这个对象建好)算起，黑客风格的 [秒] 和打字机进度用
-        QString marker;
-        QString text;
-    };
+    using Line = Record;
     void paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
     void paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
     double typedRatio(const Line &line) const;  // 打字机：这一行打出来几成(0 ~ 1)
@@ -60,6 +63,7 @@ private:
     std::deque<quint64> m_runtimeOrder;
     void appendAt(const QString &marker, const QString &text, const QDateTime &time);
     std::deque<Line> m_lines;
+    quint64 m_nextId = 0;
     QTimer m_throttle;
     QTimer m_typing;  // 有行还没打完时 40 ms 一次
     QTimer m_blink;   // 光标半秒闪一次

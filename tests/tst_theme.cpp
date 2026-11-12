@@ -4,6 +4,14 @@
 
 #include "ui/theme.h"
 #include "ui/backgroundlog.h"
+#include "ui/focuslogview.h"
+#include <QPlainTextEdit>
+#include <QLineEdit>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QTextBlock>
 
 class TestTheme : public QObject
 {
@@ -13,6 +21,7 @@ private slots:
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
     void backgroundLogSources();
+    void focusedLogScrollAndFilters();
 };
 
 void TestTheme::plainSettings()
@@ -89,6 +98,58 @@ void TestTheme::backgroundLogSources()
     QCOMPARE(lines.count("[信息] connected"), 1);
     log.setAllLogs(false);
     QVERIFY(!log.visibleLines(true).contains("[警告] worker warning"));
+}
+
+void TestTheme::focusedLogScrollAndFilters()
+{
+    BackgroundLog log;
+    for (int i = 0; i < 400; ++i) log.append(QStringLiteral("←"), QString("line-%1 status").arg(i));
+    FocusLogView view(&log);
+    view.resize(700, 300);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    view.refresh();
+    auto *text = view.findChild<QPlainTextEdit *>("focusLogText");
+    auto *search = view.findChild<QLineEdit *>("focusLogSearch");
+    auto *source = view.findChild<QComboBox *>("focusLogSource");
+    auto *follow = view.findChild<QCheckBox *>("focusLogFollow");
+    auto *latest = view.findChild<QPushButton *>("focusLogLatest");
+    QVERIFY(text && search && source && follow && latest);
+    auto *bar = text->verticalScrollBar();
+    QVERIFY(bar->maximum() > 10);
+    QCOMPARE(bar->value(), bar->maximum());
+    bar->setValue(10);
+    QVERIFY(!follow->isChecked());
+    const QString anchor = text->document()->findBlockByNumber(bar->value()).text();
+    // 缓存满后新增日志会淘汰首条，但正在阅读的行应留在原位置。
+    log.append(QStringLiteral("←"), "new message");
+    view.refresh();
+    QCOMPARE(text->document()->findBlockByNumber(bar->value()).text(), anchor);
+    latest->click();
+    QVERIFY(follow->isChecked());
+    QCOMPARE(bar->value(), bar->maximum());
+    search->setText("LINE-399");
+    QCOMPARE(text->document()->blockCount(), 1);
+    QVERIFY(text->toPlainText().contains("line-399"));
+    QTextCursor cursor = text->textCursor();
+    cursor.select(QTextCursor::Document);
+    text->setTextCursor(cursor);
+    const QString selected = cursor.selectedText();
+    log.append(QStringLiteral("←"), "line-399 extra matching message");
+    view.refresh();
+    QCOMPARE(text->textCursor().selectedText(), selected);
+    log.appendRuntime(1, QDateTime::currentDateTime(), "[警告] worker message");
+    search->setText("worker");
+    source->setCurrentIndex(source->findData("all"));
+    QVERIFY(text->toPlainText().contains("worker message"));
+    source->setCurrentIndex(source->findData(QStringLiteral("←")));
+    QVERIFY(text->toPlainText().isEmpty());
+    source->setCurrentIndex(source->findData("APP"));
+    QVERIFY(text->toPlainText().contains("worker message"));
+    search->clear();
+    log.clear();
+    view.refresh();
+    QVERIFY(text->toPlainText().isEmpty());
 }
 
 QTEST_MAIN(TestTheme)

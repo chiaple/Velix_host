@@ -1130,3 +1130,13 @@ QProgressBar::chunk {
     background: @accent;
     border-radius: 3px;
 }
+
+/* 两侧收起后的交互日志：保留背景与主题配色，文字可选择和滚动。 */
+QPlainTextEdit#focusLogText {
+    background: transparent;
+    border: none;
+    color: @text;
+}
+QPlainTextEdit#focusLogText[logStyle="hacker"] {
+    color: @hackerText;
+}

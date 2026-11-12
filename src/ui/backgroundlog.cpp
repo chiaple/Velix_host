@@ -97,7 +97,7 @@ void BackgroundLog::appendAt(const QString &marker, const QString &text, const Q
         if (!trimmed.isEmpty()) {
             const auto at = std::upper_bound(m_lines.begin(), m_lines.end(), time,
                 [](const QDateTime &value, const Line &line) { return value < line.time; });
-            m_lines.insert(at, {time, elapsed, marker, trimmed});
+            m_lines.insert(at, {time, elapsed, marker, trimmed, ++m_nextId});
         }
     }
     while (int(m_lines.size()) > kMaxLines)
@@ -123,6 +123,10 @@ bool BackgroundLog::accepts(const Line &line, bool detailed) const
     // 连接提示也会写入 AppLog，合并时由运行日志显示一次。
     if (m_allLogs && line.marker == QStringLiteral("•")) return false;
     return m_allLogs || detailed || line.marker != QStringLiteral("→");
+}
+QList<BackgroundLog::Record> BackgroundLog::records() const
+{
+    return QList<Record>(m_lines.begin(), m_lines.end());
 }
 QStringList BackgroundLog::visibleLines(bool detailed) const
 {
