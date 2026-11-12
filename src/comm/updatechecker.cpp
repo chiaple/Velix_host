@@ -2,6 +2,8 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QRegularExpression>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -55,10 +57,21 @@ bool UpdateChecker::parseLatestJson(const QByteArray &data, ReleaseInfo *out)
     const QString version = json.value("version").toString();
     if (!version.startsWith(QLatin1Char('v')))
         return false;
+    *out = {};
     out->version = version;
     out->date = json.value("date").toString().left(10);  // 只要日期，不要几点几分
     out->notes = json.value("notes").toString();
     out->page = kWebsite;
+    const QString path = json.value("path").toString();
+    if (path == version + QLatin1Char('/')) {
+        for (const auto &entry : json.value("files").toArray()) {
+            const auto file = entry.toObject();
+            const QString name = file.value("name").toString();
+            if (!QRegularExpression(QStringLiteral("^Velix-[A-Za-z0-9._-]+\\.(dmg|zip)$")).match(name).hasMatch()) continue;
+            out->assets.append({name, QUrl(QStringLiteral("https://velixhost.chiaple.xyz/download/") + path + name),
+                                file.value("size").toInteger(), file.value("sha256").toString().toLatin1()});
+        }
+    }
     return true;
 }
 
@@ -69,10 +82,19 @@ bool UpdateChecker::parseGitHubJson(const QByteArray &data, ReleaseInfo *out)
     const QString version = json.value("tag_name").toString();
     if (!version.startsWith(QLatin1Char('v')))
         return false;
+    *out = {};
     out->version = version;
     out->date = json.value("published_at").toString().left(10);
     out->notes = json.value("body").toString();
     out->page = QUrl(json.value("html_url").toString());
+    for (const auto &entry : json.value("assets").toArray()) {
+        const auto file = entry.toObject();
+        QString digest = file.value("digest").toString();
+        if (digest.startsWith(QLatin1String("sha256:"))) digest.remove(0, 7);
+        else digest.clear();
+        out->assets.append({file.value("name").toString(), QUrl(file.value("browser_download_url").toString()),
+                            file.value("size").toInteger(), digest.toLatin1()});
+    }
     return true;
 }
 
@@ -124,4 +146,18 @@ void UpdateChecker::finish(QNetworkReply *reply, int source)
         emit newVersion(release);
     else
         emit upToDate(release.version);
+}
+
+UpdateAsset UpdateChecker::packageFor(const ReleaseInfo &release, const QString &platform)
+{
+    const QString suffix = platform == QLatin1String("macos") ? QStringLiteral("-macOS.dmg")
+                         : platform == QLatin1String("windows") ? QStringLiteral("-Windows.zip") : QString();
+    if (suffix.isEmpty()) return {};
+    for (const auto &asset : release.assets) {
+        if (asset.name == QStringLiteral("Velix-") + release.version.mid(1) + suffix
+            && asset.url.scheme() == QLatin1String("https") && asset.size > 0
+            && QRegularExpression(QStringLiteral("^[0-9a-fA-F]{64}$")).match(QString::fromLatin1(asset.sha256)).hasMatch())
+            return asset;
+    }
+    return {};
 }

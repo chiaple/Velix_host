@@ -10,15 +10,24 @@ class QNetworkAccessManager;
 class QNetworkReply;
 
 // 检查更新：问发布的地方"最新版本是哪个"，跟自己的版本比。只负责查和比，不下载、不安装，
-// 有新版本由界面提示并打开下载页面。
+// 有新版本由界面提示；AppUpdater 负责下载和安装。
 //
 // 先查自己的下载网站(打包发布时传上去的 download/latest.json，国内也快)，
 // 查不到再查 GitHub 上公开发布仓库的最新 Release
+struct UpdateAsset
+{
+    QString name;
+    QUrl url;
+    qint64 size = 0;
+    QByteArray sha256;
+};
+
 struct ReleaseInfo
 {
     QString version;  // "v0.3.0"
     QString date;     // 发布时间，原样显示
     QString notes;    // 更新说明(Markdown 原文)，可能是空的
+    QList<UpdateAsset> assets;
     QUrl page;        // 下载页面
 };
 // 让 Qt 认识这个类型：信号里传它、测试用 QSignalSpy 记下来都需要(QVariant 才装得下它)
@@ -44,6 +53,7 @@ public:
 
     // 官网地址：界面左上角的 VELIX 点开、查更新失败时提示用
     static QUrl website();
+    static UpdateAsset packageFor(const ReleaseInfo &release, const QString &platform);
 
     // 开始查。结果用下面三个信号之一告诉你，查的时候界面不会卡
     void check(const QString &currentVersion);

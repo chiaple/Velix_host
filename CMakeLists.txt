@@ -130,6 +130,8 @@ qt_add_library(velixcore STATIC
     src/comm/customprotocolstore.h
     src/comm/customprotocolstore.cpp
     src/comm/streamdecoder.h
+    src/comm/appupdater.h
+    src/comm/appupdater.cpp
     src/comm/updatechecker.h
     src/comm/updatechecker.cpp
     src/comm/streamdecoder.cpp
@@ -542,6 +544,10 @@ endif()
 if(TARGET ssh)
     target_sources(appVelixHost PRIVATE src/ui/connection/sshpanel.h src/ui/connection/sshpanel.cpp)
 endif()
+qt_add_resources(appVelixHost "updater"
+    PREFIX "/updater"
+    BASE assets/updater
+    FILES assets/updater/install-macos.sh assets/updater/install-windows.ps1)
 # 程序的版本号(「检查更新」拿它跟最新版本比)。打包发布时用标签的版本(-DVELIX_RELEASE_VERSION=0.3.0)，
 # 平时用上面 project() 里写的
 if(VELIX_RELEASE_VERSION)

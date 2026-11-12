@@ -258,9 +258,9 @@ jobs:
           GITHUB_PAGE: ${{ env.HAS_RELEASES_TOKEN == 'true' && format('https://github.com/{0}/releases/tag/{1}', env.PUBLIC_REPO, github.ref_name) || '' }}
         shell: python
         run: |
-          import json, os, datetime
+          import json, os, datetime, hashlib
           tag = os.environ['GITHUB_REF_NAME']
-          files = [{'name': n, 'size': os.path.getsize(os.path.join('dist', n))} for n in sorted(os.listdir('dist'))]
+          files = [{'name': n, 'size': os.path.getsize(os.path.join('dist', n)), 'sha256': hashlib.file_digest(open(os.path.join('dist', n), 'rb'), 'sha256').hexdigest()} for n in sorted(os.listdir('dist'))]
           notes_path = os.path.join('docs', 'releases', tag + '.md')
           notes = open(notes_path, encoding='utf-8').read() if os.path.exists(notes_path) else ''
 

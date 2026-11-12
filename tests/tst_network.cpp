@@ -5,11 +5,67 @@
 #include <QTcpSocket>
 #include <QTest>
 #include <QUdpSocket>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QTimer>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <cstring>
+#include "comm/appupdater.h"
 
 #include "comm/tcpclientsource.h"
 #include "comm/tcpserversource.h"
 #include "comm/udpsource.h"
 #include "comm/updatechecker.h"
+
+// 用可控的异步回复覆盖下载成功、损坏和取消，不依赖外网或真实安装包。
+class PackageReply : public QNetworkReply
+{
+public:
+    PackageReply(const QNetworkRequest &request, const QByteArray &bytes, QObject *parent)
+        : QNetworkReply(parent), m_bytes(bytes)
+    {
+        setRequest(request);
+        setUrl(request.url());
+        open(QIODevice::ReadOnly);
+        QTimer::singleShot(10, this, [this] {
+            if (isFinished()) return;
+            emit readyRead();
+            if (isFinished()) return;
+            setFinished(true);
+            emit finished();
+        });
+    }
+    void abort() override
+    {
+        if (isFinished()) return;
+        setError(OperationCanceledError, QStringLiteral("canceled"));
+        setFinished(true);
+        emit finished();
+    }
+    qint64 bytesAvailable() const override { return m_bytes.size() - m_offset + QNetworkReply::bytesAvailable(); }
+protected:
+    qint64 readData(char *data, qint64 max) override
+    {
+        const qint64 count = qMin(max, qint64(m_bytes.size()) - m_offset);
+        if (!count) return -1;
+        std::memcpy(data, m_bytes.constData() + m_offset, size_t(count));
+        m_offset += count;
+        return count;
+    }
+private:
+    QByteArray m_bytes;
+    qint64 m_offset = 0;
+};
+class PackageNetwork : public QNetworkAccessManager
+{
+public:
+    QByteArray bytes = "package";
+protected:
+    QNetworkReply *createRequest(Operation, const QNetworkRequest &request, QIODevice *) override
+    { return new PackageReply(request, bytes, this); }
+};
 
 class TestNetwork : public QObject
 {
@@ -23,6 +79,7 @@ private slots:
     void udpRepliesToLastSender();
     void updateVersionsAndFormats();
     void updateCheckFallsBack();
+    void updatePackagesAndDownload();
 };
 
 void TestNetwork::tcpClientSendsAndReceives()
@@ -230,3 +287,49 @@ void TestNetwork::updateCheckFallsBack()
 
 QTEST_GUILESS_MAIN(TestNetwork)
 #include "tst_network.moc"
+
+void TestNetwork::updatePackagesAndDownload()
+{
+    PackageNetwork network;
+    const auto digest = QCryptographicHash::hash(network.bytes, QCryptographicHash::Sha256).toHex();
+    const QJsonObject json{{"version", "v0.9.0"}, {"path", "v0.9.0/"},
+        {"files", QJsonArray{QJsonObject{{"name", "Velix-0.9.0-macOS.dmg"},
+            {"size", network.bytes.size()}, {"sha256", QString::fromLatin1(digest)}}}}};
+    ReleaseInfo release;
+    QVERIFY(UpdateChecker::parseLatestJson(QJsonDocument(json).toJson(), &release));
+    auto asset = UpdateChecker::packageFor(release, "macos");
+    QVERIFY(!asset.url.isEmpty());
+    QVERIFY(UpdateChecker::packageFor(release, "windows").url.isEmpty());
+    QVERIFY(UpdateChecker::packageFor(release, "linux").url.isEmpty());
+    AppUpdater updater(nullptr, &network);
+    QSignalSpy ready(&updater, &AppUpdater::ready);
+    QSignalSpy failed(&updater, &AppUpdater::failed);
+    updater.download(asset);
+    QTRY_COMPARE(ready.count(), 1);
+    QCOMPARE(failed.count(), 0);
+    network.bytes = "damaged"; // 同样大小，哈希不同
+    updater.download(asset);
+    QTRY_COMPARE(failed.count(), 1);
+    QCOMPARE(ready.count(), 1);
+    network.bytes = "too large a package";
+    updater.download(asset);
+    QTRY_COMPARE(failed.count(), 2);
+    network.bytes = "short";
+    updater.download(asset);
+    QTRY_COMPARE(failed.count(), 3);
+    updater.download(asset);
+    updater.cancel();
+    QTest::qWait(30);
+    QCOMPARE(failed.count(), 3);
+    QCOMPARE(ready.count(), 1);
+    asset.url = QUrl("http://example.com/unsafe.dmg");
+    updater.download(asset);
+    QCOMPARE(failed.count(), 4);
+    release.assets[0].sha256.clear();
+    QVERIFY(UpdateChecker::packageFor(release, "macos").url.isEmpty());
+    const QJsonObject github{{"tag_name", "v0.9.0"}, {"assets", QJsonArray{QJsonObject{
+        {"name", "Velix-0.9.0-Windows.zip"}, {"browser_download_url", "https://example.com/package.zip"},
+        {"size", 7}, {"digest", "sha256:" + QString::fromLatin1(digest)}}}}};
+    QVERIFY(UpdateChecker::parseGitHubJson(QJsonDocument(github).toJson(), &release));
+    QVERIFY(!UpdateChecker::packageFor(release, "windows").url.isEmpty());
+}

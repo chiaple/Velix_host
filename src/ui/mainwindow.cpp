@@ -35,6 +35,8 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProgressBar>
+#include <QProgressDialog>
+#include "comm/appupdater.h"
 #include <QPushButton>
 #include <QSettings>
 #include <QStyle>
@@ -489,7 +491,9 @@ void MainWindow::showUpdate(const ReleaseInfo &release)
     else
         notes->setMarkdown(release.notes);
     auto *buttons = new QDialogButtonBox(&dialog);
-    QPushButton *download = buttons->addButton(tr("去下载"), QDialogButtonBox::AcceptRole);
+    const UpdateAsset package = UpdateChecker::packageFor(release, AppUpdater::platform());
+    const bool inApp = !package.url.isEmpty();
+    QPushButton *download = buttons->addButton(inApp ? tr("下载并更新，完成后重启") : tr("去下载"), QDialogButtonBox::AcceptRole);
     download->setProperty("role", "primary");
     buttons->addButton(tr("以后再说"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -499,8 +503,37 @@ void MainWindow::showUpdate(const ReleaseInfo &release)
     layout->addWidget(notes, 1);
     layout->addWidget(buttons);
     dialog.resize(560, 480);
-    if (dialog.exec() == QDialog::Accepted)
-        QDesktopServices::openUrl(release.page);  // 用系统默认浏览器打开
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (!inApp) { QDesktopServices::openUrl(release.page); return; }
+    QString error;
+    if (AppUpdater::installationTarget(&error).isEmpty()) {
+        QMessageBox::information(this, tr("更新"), error);
+        return;
+    }
+    AppUpdater updater;
+    QProgressDialog progress(tr("正在下载更新…完成后将断开连接并重启，配置会自动保存。"), tr("取消"), 0, 100, this);
+    progress.setWindowTitle(tr("更新 Velix"));
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    bool ready = false;
+    connect(&updater, &AppUpdater::progress, &progress, [&progress](qint64 received, qint64 total) {
+        if (total > 0) progress.setValue(int(qMin<qint64>(99, received * 100 / total)));
+    });
+    connect(&updater, &AppUpdater::ready, &progress, [&] { ready = true; progress.accept(); });
+    connect(&updater, &AppUpdater::failed, &progress, [&](const QString &message) { error = message; progress.reject(); });
+    connect(&progress, &QProgressDialog::canceled, &updater, &AppUpdater::cancel);
+    QTimer::singleShot(0, &updater, [&] { updater.download(package); });
+    progress.exec();
+    if (!ready) {
+        updater.cancel();
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("更新失败"), error);
+        return;
+    }
+    if (!updater.install(&error)) {
+        QMessageBox::warning(this, tr("更新失败"), error);
+        return;
+    }
+    QCoreApplication::quit();
 }
 
 void MainWindow::exportConfig()
