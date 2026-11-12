@@ -159,20 +159,20 @@ double BackgroundLog::typedRatio(const Line &line) const
     return std::clamp((m_clock.elapsed() - line.elapsedMs) / duration, 0.0, 1.0);
 }
 
-void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker) const
+void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker, bool focused) const
 {
     if (m_lines.empty() || area.isEmpty())
         return;
-    const double strength = std::clamp(opacityPercent, 1, 100) / 100.0;
+    const double strength = focused ? 1.0 : std::clamp(opacityPercent, 1, 100) / 100.0;
     painter.save();
     if (hacker)
-        paintHacker(painter, area, detailed, strength);
+        paintHacker(painter, area, detailed, strength, focused);
     else
-        paintPlain(painter, area, detailed, strength);
+        paintPlain(painter, area, detailed, strength, focused);
     painter.restore();
 }
 
-void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength) const
+void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const
 {
     const QFont font = ScreenStyle::font(13);
     const QFontMetricsF metrics(font);
@@ -191,7 +191,7 @@ void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detail
         if (!accepts(*it, detailed))
             continue;
         // 最新的最清楚，往上越旧越淡(到最上面剩三成)
-        const double fade = strength * (1.0 - 0.7 * double(drawn) / visible);
+        const double fade = focused ? 1.0 : strength * (1.0 - 0.7 * double(drawn) / visible);
         double x = left;
         if (detailed) {
             painter.setPen(withAlpha(text, fade * 0.6));
@@ -209,7 +209,7 @@ void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detail
     }
 }
 
-void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength) const
+void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const
 {
     QFont font = ScreenStyle::font(13);
     const QFontMetricsF metrics(font);
@@ -234,7 +234,7 @@ void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detai
         if (!accepts(*it, detailed))
             continue;
         // 最新那行最亮(磷光刚打上去)，往上越旧越暗，最上面剩两成
-        double fade = strength * (1.0 - 0.8 * double(drawn) / visible);
+        double fade = focused ? 1.0 : strength * (1.0 - 0.8 * double(drawn) / visible);
         if (newest)
             fade = std::min(1.0, strength * 1.8);
         const double baseline = y + metrics.ascent();
@@ -247,7 +247,7 @@ void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detai
         painter.drawText(QPointF(left, baseline), prefix);
 
         // 内容：打字机效果，还没打到的字先不画
-        const double ratio = typedRatio(*it);
+        const double ratio = focused ? 1.0 : typedRatio(*it);
         const QString full = metrics.elidedText(it->text, Qt::ElideRight, textRight - left - prefixWidth);
         const QString shown = full.left(qsizetype(std::ceil(full.size() * ratio)));
         const QPointF textPos(left + prefixWidth, baseline);

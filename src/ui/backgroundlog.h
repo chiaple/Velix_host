@@ -37,7 +37,7 @@ public:
     // 黑客风格的动画(打字机、光标)要不要跑。主窗口按外观设置开关：没开背景日志或不是黑客风格时不跑，不费电
     void setAnimated(bool animated);
     // 在 area 里从下往上画最近的几行。opacityPercent：最新那行的不透明度，往上越旧越淡
-    void paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker) const;
+    void paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker, bool focused = false) const;
 
 signals:
     void changed();
@@ -50,8 +50,8 @@ private:
         QString marker;
         QString text;
     };
-    void paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength) const;
-    void paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength) const;
+    void paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
+    void paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
     double typedRatio(const Line &line) const;  // 打字机：这一行打出来几成(0 ~ 1)
 
     bool accepts(const Line &line, bool detailed) const;

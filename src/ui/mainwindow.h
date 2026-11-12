@@ -82,6 +82,8 @@ protected:
     void paintEvent(QPaintEvent *event) override;
     // 上面说的背景图 + 暗化，画到 painter 上(窗口坐标)。工具栏展开时也用它把自己那块背景重画一遍
     void paintBackground(QPainter &painter);
+    bool logsFocused() const;
+    void syncBackgroundLog();
     // 事件过滤器：别的控件收到事件前先经过这里。用来接住工具栏空白处的按下 / 双击(拖动窗口、放大)，
     // 以及工具栏展开时先画好背景
     bool eventFilter(QObject *watched, QEvent *event) override;

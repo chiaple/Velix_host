@@ -339,9 +339,26 @@ void MainWindow::paintEvent(QPaintEvent *event)
     paintBackground(painter);
     // 背景日志：在背景图 / 毛玻璃上面、所有控件下面
     const Theme::Settings settings = Theme::settings();
-    if (settings.backgroundLog)
-        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed, settings.backgroundLogOpacity,
-                               settings.backgroundLogHacker);
+    const bool focused = logsFocused();
+    if (settings.backgroundLog || focused) {
+        // 专注日志时避开工具栏、状态栏和两边的展开按钮。
+        const QRect area = focused ? m_mainSplitter->geometry().adjusted(36, 0, -36, 0) : rect();
+        m_backgroundLog->paint(painter, area, focused || settings.backgroundLogDetailed,
+                               settings.backgroundLogOpacity, settings.backgroundLogHacker, focused);
+    }
+}
+
+bool MainWindow::logsFocused() const
+{
+    return m_workspace && m_sidebar && m_workspace->isCollapsed() && m_sidebar->isCollapsed();
+}
+
+void MainWindow::syncBackgroundLog()
+{
+    const auto settings = Theme::settings();
+    m_backgroundLog->setAllLogs(settings.backgroundLogAll);
+    m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker && !logsFocused());
+    update();
 }
 
 void MainWindow::paintBackground(QPainter &painter)
@@ -1473,6 +1490,7 @@ void MainWindow::applySidebarWidth()
 {
     const bool workspaceCollapsed = m_workspace->isCollapsed();
     const bool sidebarCollapsed = m_sidebar->isCollapsed();
+    syncBackgroundLog();
     m_workspace->setVisible(!workspaceCollapsed || sidebarCollapsed);
     m_sidebar->setVisible(!sidebarCollapsed || workspaceCollapsed);
     m_expandWorkspace->setVisible(workspaceCollapsed && !sidebarCollapsed);
@@ -2514,18 +2532,13 @@ void MainWindow::wireLogs()
     for (const auto &entry : AppLog::recentEntries())
         m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
     connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
-        if (Theme::settings().backgroundLog)
+        if (Theme::settings().backgroundLog || logsFocused())
             update();
     });
     connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);
     // 黑客风格的打字机、光标动画：只在开着背景日志、选了黑客风格时跑
-    auto syncLogAnimation = [this] {
-        const Theme::Settings settings = Theme::settings();
-        m_backgroundLog->setAllLogs(settings.backgroundLogAll);
-        m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker);
-    };
-    connect(Theme::notifier(), &Theme::Notifier::changed, m_backgroundLog, syncLogAnimation);
-    syncLogAnimation();
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &MainWindow::syncBackgroundLog);
+    syncBackgroundLog();
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
         // 流程运行中：自动化的日志也记进这次的报告
         if (marker == QStringLiteral("⚙"))
