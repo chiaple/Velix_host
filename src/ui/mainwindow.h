@@ -108,7 +108,7 @@ private:
 
     void toggleConnection();
     void toggleRecording();     // 工具栏「录制」：开始 / 停止把收到的数据录成 .vxrec
-    void updateRecordButton();  // 录制中按钮上显示录了多久
+    void updateRecordButton();  // 更新录制图标和悬停提示中的时长
     ConnectionPanel *currentPanel() const;  // 「连接方式」下拉框选的那种
     // 各连接方式的参数，按 key 存成一个 JSON：存设置、导出配置用
     QJsonObject panelSettings() const;

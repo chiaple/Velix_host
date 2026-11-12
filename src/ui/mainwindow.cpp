@@ -292,6 +292,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
         updateGlass();
         updateBrandGlow();
+        updateRecordButton();
         update();
     });
     updateGlass();  // 启动时按保存的设置显示 / 藏起毛玻璃
@@ -1258,10 +1259,14 @@ void MainWindow::setupToolBar()
     refreshProtocolBox();
 
     // 录制：把收到的原始字节连同时间存成 .vxrec，以后连接方式选「回放文件」按原来的节奏重放
-    m_recordButton = new QPushButton(tr("录制"), bar);
+    m_recordButton = new QPushButton(bar);
+    m_recordButton->setObjectName(QStringLiteral("recordButton"));
+    m_recordButton->setFixedWidth(36);
+    m_recordButton->setIconSize(QSize(20, 20));
     m_recordButton->setCheckable(true);
     m_recordButton->setToolTip(tr("把收到的数据原样录下来(.vxrec)，以后用连接方式里的「回放文件」重放"));
     connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
+    updateRecordButton();
 
     bar->addWidget(logo);
     bar->addWidget(brand);
@@ -1642,9 +1647,27 @@ void MainWindow::updateRecordButton()
     const bool recording = m_recorder->isRecording();
     m_recordButton->setChecked(recording);
     const qint64 seconds = m_recorder->elapsedMs() / 1000;
-    m_recordButton->setText(recording ? tr("停止录制 %1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0'))
-                                            .arg(seconds % 60, 2, 10, QLatin1Char('0'))
-                                      : tr("录制"));
+    const qreal ratio = m_recordButton->devicePixelRatioF();
+    QPixmap icon(QSize(qRound(20 * ratio), qRound(20 * ratio)));
+    icon.setDevicePixelRatio(ratio);
+    icon.fill(Qt::transparent);
+    {
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Theme::color(recording ? QStringLiteral("danger") : QStringLiteral("text")));
+        if (recording) painter.drawRoundedRect(QRectF(4, 4, 12, 12), 1.5, 1.5);
+        else painter.drawEllipse(QRectF(4, 4, 12, 12));
+    }
+    m_recordButton->setIcon(QIcon(icon));
+    m_recordButton->setText(QString());
+    m_recordButton->setAccessibleName(recording ? tr("停止录制") : tr("开始录制"));
+    const QString tip = recording
+        ? tr("正在录制 %1:%2，点击停止录制").arg(seconds / 60, 2, 10, QLatin1Char('0'))
+                                               .arg(seconds % 60, 2, 10, QLatin1Char('0'))
+        : tr("开始录制：保存收到的原始数据为 .vxrec，可通过「回放文件」重放");
+    m_recordButton->setToolTip(tip);
+    m_recordButton->setAccessibleDescription(tip);
 }
 
 void MainWindow::setupShortcuts()

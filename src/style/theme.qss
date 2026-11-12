@@ -1140,3 +1140,9 @@ QPlainTextEdit#focusLogText {
 QPlainTextEdit#focusLogText[logStyle="hacker"] {
     color: @hackerText;
 }
+
+/* 录制为图标按钮，和工具栏其他按钮同高。 */
+QPushButton#recordButton {
+    padding: 6px;
+    min-width: 20px;
+}
