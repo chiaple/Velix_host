@@ -2,6 +2,9 @@
 
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QEvent>
+#include <functional>
+#include <memory>
 #include <QLabel>
 #include <QLineEdit>
 #include <QSettings>
@@ -20,6 +23,24 @@
 #include <QMenu>
 #include "ui/channellistmodel.h"
 #include "ui/helptext.h"
+
+namespace {
+class ResizeWatcher : public QObject
+{
+public:
+    ResizeWatcher(std::function<void()> callback, QObject *parent)
+        : QObject(parent), m_callback(std::move(callback)) {}
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show)
+            m_callback();
+        return QObject::eventFilter(watched, event);
+    }
+private:
+    std::function<void()> m_callback;
+};
+}
 
 ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
@@ -134,22 +155,60 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     });
     table->verticalHeader()->hide();
     table->verticalHeader()->setDefaultSectionSize(26);
-    // 各列独立调整；空间不足时横向滚动，避免拖动单位列挤窄名称列。
+    // 拖宽一列时只限制该列，不能挤窄其他列，也不能拖出可视区域。
     QHeaderView *header = table->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::Interactive);
     header->setStretchLastSection(false);
     header->setMinimumSectionSize(36);
+    table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     static const int kDefaults[] = {104, 56, 88, 56};
     const QList<QVariant> saved = QSettings().value(QStringLiteral("channelList/columnWidths")).toList();
     for (int column = 0; column < ChannelListModel::ColumnCount; ++column)
         table->setColumnWidth(column, qMax(36, saved.value(column, kDefaults[column]).toInt()));
 
-    connect(header, &QHeaderView::sectionResized, this, [header] {
+    auto adjusting = std::make_shared<bool>(false);
+    auto fit = [table, header, adjusting](int changed) {
+        if (*adjusting || !table->isVisible())
+            return;
+        const int count = ChannelListModel::ColumnCount;
+        const int available = table->viewport()->width();
+        const int minimum = header->minimumSectionSize();
+        if (available < count * minimum)
+            return;
+        *adjusting = true;
+        if (changed >= 0) {
+            int otherWidth = 0;
+            for (int column = 0; column < count; ++column)
+                if (column != changed)
+                    otherWidth += header->sectionSize(column);
+            header->resizeSection(changed, qBound(minimum, header->sectionSize(changed),
+                                                  qMax(minimum, available - otherWidth)));
+        } else if (header->length() > available) {
+            // 恢复过大的旧设置、或侧边栏收窄：按各列可缩空间同比例收回。
+            const int extra = header->length() - count * minimum;
+            int remaining = available - count * minimum;
+            int remainingExtra = extra;
+            for (int column = 0; column < count; ++column) {
+                const int weight = header->sectionSize(column) - minimum;
+                const int share = remainingExtra > 0
+                    ? int(qint64(remaining) * weight / remainingExtra) : 0;
+                header->resizeSection(column, minimum + share);
+                remaining -= share;
+                remainingExtra -= weight;
+            }
+        }
+        *adjusting = false;
+    };
+    connect(header, &QHeaderView::sectionResized, this, [header, fit, adjusting](int column) {
+        if (*adjusting)
+            return;
+        fit(column);
         QList<QVariant> widths;
-        for (int column = 0; column < ChannelListModel::ColumnCount; ++column)
-            widths.append(header->sectionSize(column));
+        for (int index = 0; index < ChannelListModel::ColumnCount; ++index)
+            widths.append(header->sectionSize(index));
         QSettings().setValue(QStringLiteral("channelList/columnWidths"), widths);
     });
+    table->viewport()->installEventFilter(new ResizeWatcher([fit] { fit(-1); }, table->viewport()));
     connect(header, &QHeaderView::sectionHandleDoubleClicked, table, [table](int column) {
         table->resizeColumnToContents(column);
     });
