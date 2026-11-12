@@ -195,6 +195,8 @@ qt_add_library(velixcore STATIC
     src/analysis/binning.h
     src/analysis/binning.cpp
     src/analysis/spectrum.h
+    src/analysis/imagecontour.cpp
+    src/analysis/imagecontour.h
     src/analysis/spectrum.cpp
     src/analysis/axissmoother.h
     src/analysis/axissmoother.cpp
@@ -340,6 +342,8 @@ qt_add_executable(appVelixHost
     src/ui/gaugetile.cpp
     src/ui/attitudetile.h
     src/ui/attitudetile.cpp
+    src/ui/contourtile.cpp
+    src/ui/contourtile.h
     src/ui/imagetile.h
     src/ui/imagetile.cpp
     src/ui/xytile.h
@@ -829,9 +833,11 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
 
     qt_add_executable(tst_imagetile tests/tst_imagetile.cpp
         src/ui/imagetile.cpp src/ui/imagetile.h
+        src/ui/contourtile.cpp src/ui/contourtile.h
         src/ui/tile.cpp src/ui/tile.h
         src/ui/theme.cpp src/ui/theme.h)
     target_link_libraries(tst_imagetile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+    qt_add_resources(tst_imagetile "test_image_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_imagetile COMMAND tst_imagetile)
 
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)

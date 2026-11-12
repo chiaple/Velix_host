@@ -1,18 +1,19 @@
 {
-  "name": "实时图像与轨迹",
-  "description": "测试数据连接中勾选「附带实时图像」：左边 XY 轨迹、右边图像编号 0、下方正弦与余弦波形。设备也可通过 VXIM 发送图像和两路坐标。",
+  "name": "图像轮廓与曲线",
+  "description": "测试数据连接中勾选「附带实时图像」：右上为动态剪影，左上为图像提取的最大外轮廓，下方为轮廓的 X/Y 采样曲线（横轴为采样序号，不是时间）。",
   "tiles": [
     {
-      "type": "xy",
-      "title": "XY 轨迹",
+      "type": "imagecontour",
+      "title": "XY 轮廓",
       "x": 0,
       "y": 0,
       "w": 118,
       "h": 60,
       "settings": {
-        "x": 0,
-        "y": 1,
-        "points": 1000
+        "imageId": 0,
+        "threshold": 128,
+        "dark": true,
+        "view": "xy"
       }
     },
     {
@@ -27,19 +28,18 @@
       }
     },
     {
-      "type": "waveform",
+      "type": "imagecontour",
       "x": 0,
       "y": 62,
       "w": 240,
       "h": 60,
       "settings": {
-        "showAll": false,
-        "channels": [
-          0,
-          1
-        ],
-        "yAuto": true
-      }
+        "imageId": 0,
+        "threshold": 128,
+        "dark": true,
+        "view": "signals"
+      },
+      "title": "轮廓 X / Y"
     }
   ]
 }

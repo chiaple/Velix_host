@@ -45,6 +45,7 @@
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
 #include "ui/imagetile.h"
+#include "ui/contourtile.h"
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
@@ -104,6 +105,7 @@ const TileKind kTileKinds[] = {
     {"array", QT_TR_NOOP("阵列图")},
     {"halo", QT_TR_NOOP("光环(三相)")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
+    {"imagecontour", QT_TR_NOOP("图像轮廓曲线")},
     {"image", QT_TR_NOOP("实时图像")},
     {"xy", QT_TR_NOOP("XY 散点")},
     {"trajectory", QT_TR_NOOP("3D 轨迹")},
@@ -696,6 +698,11 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ArrayTile(tr("阵列图 %1").arg(number), m_store);
     else if (type == QLatin1String("attitude"))
         tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
+    else if (type == QLatin1String("imagecontour")) {
+        auto *contour = new ContourTile(tr("图像轮廓 %1").arg(number));
+        connect(this, &Workspace::imageReceived, contour, &ContourTile::receiveImage);
+        tile = contour;
+    }
     else if (type == QLatin1String("image")) {
         auto *image = new ImageTile(tr("实时图像 %1").arg(number));
         connect(this, &Workspace::imageReceived, image, &ImageTile::receiveImage);

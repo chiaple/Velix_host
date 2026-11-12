@@ -3,6 +3,8 @@
 
 #include <QRandomGenerator>
 #include <QTimer>
+#include <QPainter>
+#include <QPolygonF>
 
 #include <algorithm>
 #include <cmath>
@@ -230,7 +232,7 @@ void SimulatedSource::generate()
         appendJustFloat(bytes, frame, n);
     }
 
-    // 20 FPS 灰度图，与 CH0 / CH1 的正弦、余弦使用同一个时钟。
+    // 20 FPS 黑白剪影；轮廓由上位机从每帧图像提取，不另行伪造坐标。
     const qint64 tick = m_clock.elapsed() / 50;
     if (m_imageEnabled && tick != m_imageTick) {
         m_imageTick = tick;
@@ -238,17 +240,26 @@ void SimulatedSource::generate()
         image.format = ImageFrame::Format::Gray8;
         image.width = 160;
         image.height = 120;
-        image.data.resize(160 * 120);
-        const double phase = kTwoPi * double(m_framesSent - 1) / kFrameRate;
-        const double cx = 80 + 40 * std::sin(phase);
-        const double cy = 60 - 40 * std::cos(phase);
-        for (int y = 0; y < 120; ++y) {
-            for (int x = 0; x < 160; ++x) {
-                const double radius = std::hypot(x - 80, y - 60);
-                const bool dot = (x - cx) * (x - cx) + (y - cy) * (y - cy) < 36;
-                image.data[y * 160 + x] = char(dot ? 255 : std::abs(radius - 40) < 1 ? 120 : 16);
-            }
+        QImage canvas(160, 120, QImage::Format_RGB32);
+        canvas.fill(Qt::white);
+        const double phase = double(tick) * 0.05;
+        const double flap = 0.2 * std::sin(phase * 3);
+        {
+            QPainter painter(&canvas);
+            painter.translate(80, 60);
+            painter.rotate(6 * std::sin(phase));
+            painter.scale(60, 45);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(Qt::black);
+            painter.drawPolygon(QPolygonF{{-1, flap}, {-0.65, -0.1}, {-0.5, -0.35}, {-0.25, -0.1},
+                {-0.16, -0.42}, {-0.13, -0.7}, {0, -0.53}, {0.13, -0.7}, {0.16, -0.42},
+                {0.25, -0.1}, {0.5, -0.35}, {0.65, -0.1}, {1, flap}, {0.65, 0.22},
+                {0.5, 0.04}, {0.35, 0.28}, {0.17, 0.12}, {0.12, 0.6}, {0, 0.8},
+                {-0.12, 0.6}, {-0.17, 0.12}, {-0.35, 0.28}, {-0.5, 0.04}, {-0.65, 0.22}});
         }
+        const QImage gray = canvas.convertToFormat(QImage::Format_Grayscale8);
+        for (int y = 0; y < gray.height(); ++y)
+            image.data.append(reinterpret_cast<const char *>(gray.constScanLine(y)), gray.width());
         bytes += image.encode();
     }
 

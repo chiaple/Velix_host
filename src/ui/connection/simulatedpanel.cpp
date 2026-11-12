@@ -21,7 +21,7 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(note);
     layout->addWidget(m_array);
-    m_image = new QCheckBox(tr("附带实时图像(20 FPS，编号 0，与正弦 / 余弦同步)"), this);
+    m_image = new QCheckBox(tr("附带实时图像(20 FPS，编号 0，动态剪影 / 轮廓曲线演示)"), this);
     layout->addWidget(m_image);
 }
 
