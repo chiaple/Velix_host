@@ -2,6 +2,8 @@
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QSignalSpy>
+#include <QThread>
 
 #include "automation/flowreport.h"
 #include "data/applog.h"
@@ -131,6 +133,7 @@ void TestLogging::appLogCapturesMessages()
         QVERIFY(old.open(QIODevice::WriteOnly));
     }
     QCOMPARE(AppLog::install(dir.path(), 7), 1);
+    QSignalSpy forwarded(AppLog::notifier(), &AppLog::Notifier::appended);
     qInfo().noquote() << QStringLiteral("已连接 COM4");
     qWarning("出了点问题");
     const QString path = AppLog::currentPath();
@@ -138,6 +141,15 @@ void TestLogging::appLogCapturesMessages()
     const QString text = readAll(path);  // 没 flush 也读得到：每行都写盘
     QVERIFY2(text.contains(QStringLiteral("[信息] 已连接 COM4")), qPrintable(text));
     QVERIFY(text.contains(QStringLiteral("[警告] 出了点问题")));
+    QVERIFY(forwarded.count() >= 2);
+    auto *worker = QThread::create([] { qWarning("worker runtime message"); });
+    worker->start();
+    QVERIFY(worker->wait(3000));
+    delete worker;
+    bool found = false;
+    for (const auto &entry : AppLog::recentEntries())
+        if (entry.text.contains("worker runtime message")) found = true;
+    QVERIFY(found);
     AppLog::setDirectory(QString());  // 测完别再往临时目录里写
 }
 

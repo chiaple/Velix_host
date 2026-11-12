@@ -68,6 +68,7 @@ struct Settings
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(macOS、Windows 11)
     // 背景日志：主窗口最底下一层淡淡滚动的收发记录(见 BackgroundLog)
     bool backgroundLog = false;
+    bool backgroundLogAll = false;      // 实时收发、自动化与软件运行日志
     bool backgroundLogDetailed = false;  // false 简化(只要收到的、自动化、提示)，true 详细(带时间，发出的也要)
     int backgroundLogOpacity = 25;       // 最新那行的不透明度 5 ~ 80 %
     bool backgroundLogHacker = false;    // 黑客风格：磷光绿、[秒] RX ▸、打字机效果、闪烁光标、右边十六进制

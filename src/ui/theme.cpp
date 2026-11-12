@@ -300,6 +300,7 @@ QJsonObject Settings::toJson() const
             {"glass", systemGlass},
             {"backgroundLog", QJsonObject{{"enabled", backgroundLog},
                                           {"detailed", backgroundLogDetailed},
+                                          {"all", backgroundLogAll},
                                           {"opacity", backgroundLogOpacity},
                                           {"style", backgroundLogHacker ? "hacker" : "plain"}}},
             {"background", QJsonObject{{"image", backgroundImage},
@@ -335,6 +336,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     // 背景日志(老设置没有这一项：关着)
     const QJsonObject log = json.value("backgroundLog").toObject();
     settings.backgroundLog = log.value("enabled").toBool(false);
+    settings.backgroundLogAll = log.value("all").toBool(false);
     settings.backgroundLogDetailed = log.value("detailed").toBool(false);
     settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
     settings.backgroundLogHacker = log.value("style").toString() == QLatin1String("hacker");

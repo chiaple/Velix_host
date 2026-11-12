@@ -2509,6 +2509,10 @@ void MainWindow::wireLogs()
     connect(m_logFlushTimer, &QTimer::timeout, this, [this] { m_trafficLog.flush(); });
 
     connect(m_console, &ConsolePanel::logLine, m_backgroundLog, &BackgroundLog::append);
+    connect(AppLog::notifier(), &AppLog::Notifier::appended, m_backgroundLog,
+            &BackgroundLog::appendRuntime, Qt::QueuedConnection);
+    for (const auto &entry : AppLog::recentEntries())
+        m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
     connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
         if (Theme::settings().backgroundLog)
             update();
@@ -2517,6 +2521,7 @@ void MainWindow::wireLogs()
     // 黑客风格的打字机、光标动画：只在开着背景日志、选了黑客风格时跑
     auto syncLogAnimation = [this] {
         const Theme::Settings settings = Theme::settings();
+        m_backgroundLog->setAllLogs(settings.backgroundLogAll);
         m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker);
     };
     connect(Theme::notifier(), &Theme::Notifier::changed, m_backgroundLog, syncLogAnimation);

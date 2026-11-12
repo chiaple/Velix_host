@@ -4,6 +4,8 @@
 #include <QElapsedTimer>
 #include <QObject>
 #include <QTimer>
+#include <QSet>
+#include <QStringList>
 
 #include <deque>
 
@@ -12,7 +14,7 @@ class QRect;
 
 // 背景日志(「设置」→「外观」→「背景日志」)：主窗口最底下一层淡淡滚动的收发记录，
 // 在背景图 / 毛玻璃上面、所有控件和面板下面，从缝隙和半透明的地方透出来，不挡任何东西。
-// 跟命令行看的是同一份记录(ConsolePanel::logLine)。
+// 默认跟命令行看同一份记录；「所有日志」还合并 AppLog 的运行记录，连接提示去重。
 //   简化：只要设备发来的、自动化、提示
 //   详细：四类都要(发出的也写)
 // 两种风格：
@@ -29,6 +31,9 @@ public:
 
     void append(const QString &marker, const QString &text);
     void clear();
+    void setAllLogs(bool on);
+    void appendRuntime(quint64 sequence, const QDateTime &time, const QString &text);
+    QStringList visibleLines(bool detailed) const;
     // 黑客风格的动画(打字机、光标)要不要跑。主窗口按外观设置开关：没开背景日志或不是黑客风格时不跑，不费电
     void setAnimated(bool animated);
     // 在 area 里从下往上画最近的几行。opacityPercent：最新那行的不透明度，往上越旧越淡
@@ -49,6 +54,11 @@ private:
     void paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength) const;
     double typedRatio(const Line &line) const;  // 打字机：这一行打出来几成(0 ~ 1)
 
+    bool accepts(const Line &line, bool detailed) const;
+    bool m_allLogs = false;
+    QSet<quint64> m_runtimeSeen;
+    std::deque<quint64> m_runtimeOrder;
+    void appendAt(const QString &marker, const QString &text, const QDateTime &time);
     std::deque<Line> m_lines;
     QTimer m_throttle;
     QTimer m_typing;  // 有行还没打完时 40 ms 一次

@@ -36,6 +36,7 @@ QString hackerTag(const QString &marker)
         return QStringLiteral("TX ◂");
     if (marker == QStringLiteral("⚙"))
         return QStringLiteral("AUTO");
+    if (marker == QLatin1String("APP")) return QStringLiteral("APP ");
     return QStringLiteral("SYS ");
 }
 
@@ -84,13 +85,20 @@ void BackgroundLog::setAnimated(bool animated)
 
 void BackgroundLog::append(const QString &marker, const QString &text)
 {
-    const QDateTime now = QDateTime::currentDateTime();
-    const qint64 elapsed = m_clock.elapsed();
+    appendAt(marker, text, QDateTime::currentDateTime());
+}
+
+void BackgroundLog::appendAt(const QString &marker, const QString &text, const QDateTime &time)
+{
+    const qint64 elapsed = qMax<qint64>(0, m_clock.elapsed() - time.msecsTo(QDateTime::currentDateTime()));
     // 一条里有换行(设备一次发了几行)：拆开，各占一行
     for (const QString &line : text.split(QLatin1Char('\n'))) {
         const QString trimmed = line.trimmed();
-        if (!trimmed.isEmpty())
-            m_lines.push_back({now, elapsed, marker, trimmed});
+        if (!trimmed.isEmpty()) {
+            const auto at = std::upper_bound(m_lines.begin(), m_lines.end(), time,
+                [](const QDateTime &value, const Line &line) { return value < line.time; });
+            m_lines.insert(at, {time, elapsed, marker, trimmed});
+        }
     }
     while (int(m_lines.size()) > kMaxLines)
         m_lines.pop_front();
@@ -101,6 +109,38 @@ void BackgroundLog::append(const QString &marker, const QString &text)
     } else if (!m_throttle.isActive()) {
         m_throttle.start();
     }
+}
+
+void BackgroundLog::setAllLogs(bool on)
+{
+    if (m_allLogs == on) return;
+    m_allLogs = on;
+    emit changed();
+}
+bool BackgroundLog::accepts(const Line &line, bool detailed) const
+{
+    if (line.marker == QLatin1String("APP")) return m_allLogs;
+    // 连接提示也会写入 AppLog，合并时由运行日志显示一次。
+    if (m_allLogs && line.marker == QStringLiteral("•")) return false;
+    return m_allLogs || detailed || line.marker != QStringLiteral("→");
+}
+QStringList BackgroundLog::visibleLines(bool detailed) const
+{
+    QStringList result;
+    for (const auto &line : m_lines)
+        if (accepts(line, detailed)) result.append(line.text);
+    return result;
+}
+void BackgroundLog::appendRuntime(quint64 sequence, const QDateTime &time, const QString &text)
+{
+    if (m_runtimeSeen.contains(sequence)) return;
+    m_runtimeSeen.insert(sequence);
+    m_runtimeOrder.push_back(sequence);
+    while (m_runtimeOrder.size() > 800) {
+        m_runtimeSeen.remove(m_runtimeOrder.front());
+        m_runtimeOrder.pop_front();
+    }
+    appendAt(QStringLiteral("APP"), text, time);
 }
 
 void BackgroundLog::clear()
@@ -148,7 +188,7 @@ void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detail
     int drawn = 0;
     // 从最新的往上画，简化模式跳过发出的
     for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
-        if (!detailed && it->marker == QStringLiteral("→"))
+        if (!accepts(*it, detailed))
             continue;
         // 最新的最清楚，往上越旧越淡(到最上面剩三成)
         const double fade = strength * (1.0 - 0.7 * double(drawn) / visible);
@@ -159,7 +199,7 @@ void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detail
             x += metrics.horizontalAdvance(timeWidth);
             painter.setPen(withAlpha(markerColor(it->marker), fade));
             painter.drawText(QPointF(x, y + metrics.ascent()), it->marker);
-            x += metrics.horizontalAdvance(QStringLiteral("←  "));
+            x += metrics.horizontalAdvance(it->marker + QStringLiteral("  "));
         }
         painter.setPen(withAlpha(detailed ? text : markerColor(it->marker).lighter(130), fade));
         painter.drawText(QPointF(x, y + metrics.ascent()),
@@ -191,7 +231,7 @@ void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detai
     int drawn = 0;
     bool newest = true;
     for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
-        if (!detailed && it->marker == QStringLiteral("→"))
+        if (!accepts(*it, detailed))
             continue;
         // 最新那行最亮(磷光刚打上去)，往上越旧越暗，最上面剩两成
         double fade = strength * (1.0 - 0.8 * double(drawn) / visible);

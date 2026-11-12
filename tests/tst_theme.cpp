@@ -3,6 +3,7 @@
 #include <QTest>
 
 #include "ui/theme.h"
+#include "ui/backgroundlog.h"
 
 class TestTheme : public QObject
 {
@@ -11,6 +12,7 @@ private slots:
     void plainSettings();
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
+    void backgroundLogSources();
 };
 
 void TestTheme::plainSettings()
@@ -51,15 +53,42 @@ void TestTheme::backgroundLogSettings()
     settings.backgroundLogDetailed = true;
     settings.backgroundLogOpacity = 40;
     settings.backgroundLogHacker = true;
+    settings.backgroundLogAll = true;
     const Theme::Settings back = Theme::Settings::fromJson(settings.toJson());
     QVERIFY(back.backgroundLog);
     QVERIFY(back.backgroundLogDetailed);
     QCOMPARE(back.backgroundLogOpacity, 40);
     QVERIFY(back.backgroundLogHacker);
+    QVERIFY(back.backgroundLogAll);
+    QVERIFY(!Theme::Settings::fromJson(QJsonObject{}).backgroundLogAll);
     QVERIFY(!Theme::Settings::fromJson(QJsonObject{}).backgroundLogHacker);  // 老设置：普通风格
     const Theme::Settings clamped =
         Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"enabled", true}, {"opacity", 500}}}});
     QCOMPARE(clamped.backgroundLogOpacity, 80);
+}
+
+void TestTheme::backgroundLogSources()
+{
+    BackgroundLog log;
+    log.append("←", "received");
+    log.append("→", "sent");
+    log.append("⚙", "automation");
+    log.append("•", "connected");
+    const auto now = QDateTime::currentDateTime();
+    log.appendRuntime(2, now, "[信息] connected");
+    log.appendRuntime(1, now.addSecs(-1), "[警告] worker warning"); // 跨线程消息可能乱序
+    log.appendRuntime(2, now, "[信息] connected"); // 历史与队列交接不能重复
+    QCOMPARE(log.visibleLines(false), QStringList({"received", "automation", "connected"}));
+    QVERIFY(log.visibleLines(true).contains("sent"));
+    log.setAllLogs(true);
+    const auto lines = log.visibleLines(false);
+    QCOMPARE(lines.size(), 5);
+    QCOMPARE(lines.first(), QString("[警告] worker warning"));
+    QVERIFY(lines.contains("sent"));
+    QVERIFY(!lines.contains("connected"));
+    QCOMPARE(lines.count("[信息] connected"), 1);
+    log.setAllLogs(false);
+    QVERIFY(!log.visibleLines(true).contains("[警告] worker warning"));
 }
 
 QTEST_MAIN(TestTheme)

@@ -134,9 +134,14 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
 
     // ---- 背景日志：窗口最底下一层淡淡滚动的收发记录 ----
     auto *logBox = new QGroupBox(tr("背景日志"), this);
-    auto *logOn = new QCheckBox(tr("在整个窗口背景上实时显示收发记录"), logBox);
+    auto *logOn = new QCheckBox(tr("在整个窗口背景上实时显示日志"), logBox);
     logOn->setChecked(m_edited.backgroundLog);
     logOn->setToolTip(tr("画在所有控件和面板下面，从缝隙和半透明的地方透出来，不挡东西"));
+    auto *logSource = new QComboBox(logBox);
+    logSource->setObjectName(QStringLiteral("backgroundLogSource"));
+    logSource->addItem(tr("收发、自动化与连接提示"), false);
+    logSource->addItem(tr("所有日志（包含软件运行日志）"), true);
+    logSource->setCurrentIndex(m_edited.backgroundLogAll ? 1 : 0);
     auto *logDetail = new QComboBox(logBox);
     logDetail->addItem(tr("简化：设备发来的、自动化、提示，只写内容"), false);
     logDetail->addItem(tr("详细：带时间和收发标记，发出的也显示"), true);
@@ -151,15 +156,18 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     auto *logOpacityValue = new QLabel(QStringLiteral("%1%").arg(m_edited.backgroundLogOpacity), logBox);
     auto *logGrid = new QGridLayout(logBox);
     logGrid->addWidget(logOn, 0, 0, 1, 3);
-    logGrid->addWidget(new QLabel(tr("内容"), logBox), 1, 0);
-    logGrid->addWidget(logDetail, 1, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("风格"), logBox), 2, 0);
-    logGrid->addWidget(logStyle, 2, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 3, 0);
-    logGrid->addWidget(logOpacity, 3, 1);
-    logGrid->addWidget(logOpacityValue, 3, 2);
+    logGrid->addWidget(new QLabel(tr("来源"), logBox), 1, 0);
+    logGrid->addWidget(logSource, 1, 1, 1, 2);
+    logGrid->addWidget(new QLabel(tr("内容"), logBox), 2, 0);
+    logGrid->addWidget(logDetail, 2, 1, 1, 2);
+    logGrid->addWidget(new QLabel(tr("风格"), logBox), 3, 0);
+    logGrid->addWidget(logStyle, 3, 1, 1, 2);
+    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 4, 0);
+    logGrid->addWidget(logOpacity, 4, 1);
+    logGrid->addWidget(logOpacityValue, 4, 2);
     logGrid->setColumnStretch(1, 1);
     auto syncLog = [=] {
+        logSource->setEnabled(logOn->isChecked());
         logDetail->setEnabled(logOn->isChecked());
         logStyle->setEnabled(logOn->isChecked());
         logOpacity->setEnabled(logOn->isChecked());
@@ -168,6 +176,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     connect(logOn, &QCheckBox::toggled, this, [this, syncLog](bool on) {
         m_edited.backgroundLog = on;
         syncLog();
+        preview();
+    });
+    connect(logSource, &QComboBox::currentIndexChanged, this, [this, logSource] {
+        m_edited.backgroundLogAll = logSource->currentData().toBool();
         preview();
     });
     connect(logDetail, &QComboBox::currentIndexChanged, this, [this, logDetail] {
