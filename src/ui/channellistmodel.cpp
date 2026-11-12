@@ -190,7 +190,12 @@ bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, 
 
 QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
-    if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
+    if (orientation != Qt::Horizontal)
+        return {};
+    // 表头跟下面的数据对齐：数值靠右，别的靠左(默认是居中，上下看着是歪的)
+    if (role == Qt::TextAlignmentRole)
+        return int((section == ValueColumn ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+    if (role != Qt::DisplayRole)
         return {};
 
     switch (section) {

@@ -1,6 +1,7 @@
 #include "ui/channelpanel.h"
 
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -254,17 +255,14 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     connect(model, &QAbstractItemModel::modelReset, this, updateSeparatorSpan);
     updateSeparatorSpan();
 
-    // 加号直接浮在表头最左边，不占一整行高度
+    // 新增 function 的按钮：放在搜索框右边(以前浮在表头左上角，把「名称」挤歪了)，写一个斜体的 f
     table->horizontalHeader()->setMinimumHeight(30);
-    auto *addFunction = new QToolButton(table->horizontalHeader());
+    auto *addFunction = new QToolButton(this);
     addFunction->setObjectName(QStringLiteral("addFunction"));
-    addFunction->setText(QStringLiteral("+"));
+    addFunction->setText(QStringLiteral("f"));
     addFunction->setToolTip(tr("新增 function：用 JavaScript 计算或生成通道"));
-    addFunction->setAutoRaise(true);
-    addFunction->setFixedSize(26, 26);
-    addFunction->move(2, 2);
+    addFunction->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);  // 跟搜索框一样高
     addFunction->setEnabled(functions != nullptr);
-    addFunction->raise();
     connect(addFunction, &QToolButton::clicked, this, [this, store, functions] {
         FunctionDialog dialog(store, functions, -1, this);
         dialog.exec();
@@ -323,7 +321,11 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     connect(search, &QLineEdit::textChanged, this, filter);
     connect(model, &QAbstractItemModel::modelReset, this, filter);
     filter();
-    layout->addWidget(search);
+    auto *searchRow = new QHBoxLayout;
+    searchRow->setSpacing(6);
+    searchRow->addWidget(search, 1);
+    searchRow->addWidget(addFunction);
+    layout->addLayout(searchRow);
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);

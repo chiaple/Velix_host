@@ -972,6 +972,31 @@ QHeaderView::section {
     font-weight: 600;
 }
 
+/* 通道列表：表头文字跟下面的数据上下对齐。格子的字离边 9px(QTableView::item 的 6px + 格子自己留的 3px 焦点框边)，
+ * 表头左右也留 9px */
+QTableView#channelTable QHeaderView::section {
+    padding: 6px 9px;
+}
+
+/* 通道列表搜索框右边的「f」：新增 function。跟输入框一个样子，斜体衬线的 f */
+QToolButton#addFunction {
+    background: @inputBg;
+    border: 1px solid @border;
+    border-radius: 6px;
+    color: @text;
+    min-width: 30px;
+    padding: 0px;
+    font-family: "Times New Roman", "Georgia", serif;
+    font-style: italic;
+    font-weight: 700;
+    font-size: 17px;
+}
+QToolButton#addFunction:hover {
+    background: @buttonHoverBg;
+    border-color: @accent;
+    color: @accent;
+}
+
 /* ---------- 分隔条、滚动条、提示框 ---------- */
 
 QSplitter::handle {
