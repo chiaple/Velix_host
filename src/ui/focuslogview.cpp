@@ -14,6 +14,7 @@
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QStyle>
+#include <QSignalBlocker>
 
 FocusLogView::FocusLogView(BackgroundLog *log, QWidget *parent)
     : QWidget(parent), m_log(log)
@@ -25,13 +26,9 @@ FocusLogView::FocusLogView(BackgroundLog *log, QWidget *parent)
     m_search->setClearButtonEnabled(true);
     m_source = new QComboBox(this);
     m_source->setObjectName(QStringLiteral("focusLogSource"));
-    m_source->addItem(tr("跟随背景日志来源"), QStringLiteral("appearance"));
-    m_source->addItem(tr("所有日志"), QStringLiteral("all"));
-    m_source->addItem(tr("接收"), QStringLiteral("←"));
-    m_source->addItem(tr("发送"), QStringLiteral("→"));
-    m_source->addItem(tr("自动化"), QStringLiteral("⚙"));
-    m_source->addItem(tr("运行日志"), QStringLiteral("APP"));
-    m_source->addItem(tr("连接提示"), QStringLiteral("•"));
+    for (const auto &source : Theme::logSources()) m_source->addItem(source.second, source.first);
+    m_source->setCurrentIndex(m_source->findData(Theme::settings().logSource()));
+    m_source->setToolTip(tr("与外观中的背景日志来源同步，修改后自动保存"));
     m_follow = new QCheckBox(tr("跟随最新"), this);
     m_follow->setObjectName(QStringLiteral("focusLogFollow"));
     m_follow->setChecked(true);
@@ -58,7 +55,13 @@ FocusLogView::FocusLogView(BackgroundLog *log, QWidget *parent)
     layout->addWidget(m_count);
     connect(m_log, &BackgroundLog::changed, this, [this] { if (isVisible()) refresh(); });
     connect(m_search, &QLineEdit::textChanged, this, [this] { refresh(); });
-    connect(m_source, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    connect(m_source, &QComboBox::currentIndexChanged, this, [this] {
+        auto settings = Theme::settings();
+        settings.backgroundLogSource = m_source->currentData().toString();
+        settings.backgroundLogAll = settings.backgroundLogSource == QLatin1String("all");
+        Theme::setSettings(settings);
+    });
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &FocusLogView::refresh);
     connect(m_follow, &QCheckBox::toggled, this, [this](bool on) {
         if (on) m_text->verticalScrollBar()->setValue(m_text->verticalScrollBar()->maximum());
     });
@@ -80,23 +83,15 @@ void FocusLogView::refresh()
         m_text->style()->unpolish(m_text);
         m_text->style()->polish(m_text);
     }
-    const QString source = m_source->currentData().toString();
-    const bool all = source == QLatin1String("all") || (source == QLatin1String("appearance") && settings.backgroundLogAll);
+    const QString source = settings.logSource();
+    { const QSignalBlocker block(m_source); m_source->setCurrentIndex(m_source->findData(source)); }
     const auto records = m_log->records();
     QStringList lines;
     QVector<quint64> ids;
     const QString query = m_search->text().trimmed();
     for (const auto &record : records) {
-        if (source == QLatin1String("all") || source == QLatin1String("appearance")) {
-            if (!all && record.marker == QLatin1String("APP")) continue;
-            if (all && record.marker == QStringLiteral("•")) continue;
-        } else if (record.marker != source) continue;
-        QString marker = record.marker;
-        if (marker == QStringLiteral("←")) marker = QStringLiteral("RX");
-        else if (marker == QStringLiteral("→")) marker = QStringLiteral("TX");
-        else if (marker == QStringLiteral("⚙")) marker = QStringLiteral("AUTO");
-        else if (marker == QStringLiteral("•")) marker = QStringLiteral("SYS");
-        const QString line = record.time.toString(QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz  ")) + marker + QStringLiteral("  ") + record.text;
+        if (!BackgroundLog::sourceMatches(record.marker, source, settings.backgroundLogDetailed)) continue;
+        const QString line = BackgroundLog::formatRecord(record, settings.backgroundLogDetailed, settings.backgroundLogHacker);
         if (!query.isEmpty() && !line.contains(query, Qt::CaseInsensitive)) continue;
         lines.append(line);
         ids.append(record.id);

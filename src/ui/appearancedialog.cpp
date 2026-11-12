@@ -139,12 +139,11 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     logOn->setToolTip(tr("画在所有控件和面板下面，从缝隙和半透明的地方透出来，不挡东西"));
     auto *logSource = new QComboBox(logBox);
     logSource->setObjectName(QStringLiteral("backgroundLogSource"));
-    logSource->addItem(tr("收发、自动化与连接提示"), false);
-    logSource->addItem(tr("所有日志（包含软件运行日志）"), true);
-    logSource->setCurrentIndex(m_edited.backgroundLogAll ? 1 : 0);
+    for (const auto &source : Theme::logSources()) logSource->addItem(source.second, source.first);
+    logSource->setCurrentIndex(logSource->findData(m_edited.logSource()));
     auto *logDetail = new QComboBox(logBox);
-    logDetail->addItem(tr("简化：设备发来的、自动化、提示，只写内容"), false);
-    logDetail->addItem(tr("详细：带时间和收发标记，发出的也显示"), true);
+    logDetail->addItem(tr("简化：只显示内容"), false);
+    logDetail->addItem(tr("详细：带时间和来源标记"), true);
     logDetail->setCurrentIndex(m_edited.backgroundLogDetailed ? 1 : 0);
     auto *logStyle = new QComboBox(logBox);
     logStyle->addItem(tr("普通：颜色跟命令行一样"), false);
@@ -179,7 +178,8 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         preview();
     });
     connect(logSource, &QComboBox::currentIndexChanged, this, [this, logSource] {
-        m_edited.backgroundLogAll = logSource->currentData().toBool();
+        m_edited.backgroundLogSource = logSource->currentData().toString();
+        m_edited.backgroundLogAll = m_edited.backgroundLogSource == QLatin1String("all");
         preview();
     });
     connect(logDetail, &QComboBox::currentIndexChanged, this, [this, logDetail] {

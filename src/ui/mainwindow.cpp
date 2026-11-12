@@ -355,7 +355,7 @@ bool MainWindow::logsFocused() const
 void MainWindow::syncBackgroundLog()
 {
     const auto settings = Theme::settings();
-    m_backgroundLog->setAllLogs(settings.backgroundLogAll);
+    m_backgroundLog->setSource(settings.logSource());
     if (m_focusLogView) {
         m_focusLogView->setVisible(logsFocused());
         if (logsFocused()) {

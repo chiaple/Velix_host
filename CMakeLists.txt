@@ -752,6 +752,7 @@ qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/backgroundlog.cpp src/ui/backgroundlog.h
     src/ui/theme.cpp src/ui/theme.h
 )
+qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
 target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_theme COMMAND tst_theme)
 qt_add_executable(tst_templates tests/tst_templates.cpp)

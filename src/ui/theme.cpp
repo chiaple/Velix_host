@@ -292,6 +292,23 @@ OpacityGroup opacityGroup(const QString &key)
     return OpacityGroup::None;
 }
 
+QList<QPair<QString, QString>> logSources()
+{
+    return {{QStringLiteral("traffic"), QObject::tr("收发、自动化与连接提示")},
+            {QStringLiteral("all"), QObject::tr("所有日志（包含软件运行日志）")},
+            {QStringLiteral("←"), QObject::tr("接收")},
+            {QStringLiteral("→"), QObject::tr("发送")},
+            {QStringLiteral("⚙"), QObject::tr("自动化")},
+            {QStringLiteral("APP"), QObject::tr("运行日志")},
+            {QStringLiteral("•"), QObject::tr("连接提示")}};
+}
+QString Settings::logSource() const
+{
+    for (const auto &source : logSources())
+        if (backgroundLogSource == source.first) return source.first;
+    return backgroundLogAll ? QStringLiteral("all") : QStringLiteral("traffic");
+}
+
 QJsonObject Settings::toJson() const
 {
     return {{"mode", modeName(mode)},
@@ -300,7 +317,8 @@ QJsonObject Settings::toJson() const
             {"glass", systemGlass},
             {"backgroundLog", QJsonObject{{"enabled", backgroundLog},
                                           {"detailed", backgroundLogDetailed},
-                                          {"all", backgroundLogAll},
+                                          {"all", logSource() == QLatin1String("all")},
+                                          {"source", logSource()},
                                           {"opacity", backgroundLogOpacity},
                                           {"style", backgroundLogHacker ? "hacker" : "plain"}}},
             {"background", QJsonObject{{"image", backgroundImage},
@@ -337,6 +355,9 @@ Settings Settings::fromJson(const QJsonObject &json)
     const QJsonObject log = json.value("backgroundLog").toObject();
     settings.backgroundLog = log.value("enabled").toBool(false);
     settings.backgroundLogAll = log.value("all").toBool(false);
+    settings.backgroundLogSource = log.value("source").toString();
+    settings.backgroundLogSource = settings.logSource();
+    settings.backgroundLogAll = settings.backgroundLogSource == QLatin1String("all");
     settings.backgroundLogDetailed = log.value("detailed").toBool(false);
     settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
     settings.backgroundLogHacker = log.value("style").toString() == QLatin1String("hacker");

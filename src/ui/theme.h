@@ -68,7 +68,9 @@ struct Settings
     bool systemGlass = false; // 窗口毛玻璃：窗口底下垫一层系统的模糊效果，透出模糊后的桌面(macOS、Windows 11)
     // 背景日志：主窗口最底下一层淡淡滚动的收发记录(见 BackgroundLog)
     bool backgroundLog = false;
-    bool backgroundLogAll = false;      // 实时收发、自动化与软件运行日志
+    QString backgroundLogSource;        // 空值兼容旧版 all 配置
+    QString logSource() const;
+    bool backgroundLogAll = false;      // 兼容旧版 all 字段，来源以 logSource() 为准
     bool backgroundLogDetailed = false;  // false 简化(只要收到的、自动化、提示)，true 详细(带时间，发出的也要)
     int backgroundLogOpacity = 25;       // 最新那行的不透明度 5 ~ 80 %
     bool backgroundLogHacker = false;    // 黑客风格：磷光绿、[秒] RX ▸、打字机效果、闪烁光标、右边十六进制
@@ -76,6 +78,9 @@ struct Settings
     QJsonObject toJson() const;
     static Settings fromJson(const QJsonObject &json);
 };
+
+// 两处日志视图共用的来源选项（值、显示名称）。
+QList<QPair<QString, QString>> logSources();
 
 // 程序里带的默认外观(assets/defaults/default.velix 的 appearance 部分)。用户还没改过外观时用它
 QJsonObject defaultAppearance();

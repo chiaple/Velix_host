@@ -1,5 +1,6 @@
 // 外观设置的读取：用过已撤掉的「风格」(科幻 HUD)的设置，读回来是默认风格下用户调的颜色；背景日志的设置
 #include <QJsonObject>
+#include <QApplication>
 #include <QTest>
 
 #include "ui/theme.h"
@@ -13,15 +14,24 @@
 #include <QScrollBar>
 #include <QTextBlock>
 
+namespace {
+struct RestoreLogAppearance {
+    Theme::Settings previous = Theme::settings();
+    ~RestoreLogAppearance() { Theme::setSettings(previous); }
+};
+}
+
 class TestTheme : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
     void plainSettings();
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
     void backgroundLogSources();
     void focusedLogScrollAndFilters();
+    void focusedLogSharesSettings();
 };
 
 void TestTheme::plainSettings()
@@ -102,6 +112,8 @@ void TestTheme::backgroundLogSources()
 
 void TestTheme::focusedLogScrollAndFilters()
 {
+    RestoreLogAppearance restore;
+    Theme::setSettings(Theme::Settings{}, false);
     BackgroundLog log;
     for (int i = 0; i < 400; ++i) log.append(QStringLiteral("←"), QString("line-%1 status").arg(i));
     FocusLogView view(&log);
@@ -150,6 +162,52 @@ void TestTheme::focusedLogScrollAndFilters()
     log.clear();
     view.refresh();
     QVERIFY(text->toPlainText().isEmpty());
+}
+
+void TestTheme::focusedLogSharesSettings()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings appearance;
+    appearance.backgroundLogSource = "APP";
+    appearance.backgroundLogDetailed = true;
+    Theme::setSettings(appearance, false);
+    BackgroundLog log;
+    log.append(QStringLiteral("←"), "device data");
+    log.append(QStringLiteral("→"), "command data");
+    const QDateTime time(QDate(2026, 11, 13), QTime(12, 34, 56, 123));
+    log.appendRuntime(1, time, "[警告] runtime warning");
+    FocusLogView view(&log);
+    view.refresh();
+    auto *source = view.findChild<QComboBox *>("focusLogSource");
+    auto *text = view.findChild<QPlainTextEdit *>("focusLogText");
+    QCOMPARE(source->currentData().toString(), QString("APP"));
+    QVERIFY(text->toPlainText().startsWith("12:34:56.123  APP"));
+    QVERIFY(!text->toPlainText().contains("device data"));
+    // 在这里改来源，立即写入共用外观配置，保存/恢复后保持相同。
+    source->setCurrentIndex(source->findData("all"));
+    QCOMPARE(Theme::settings().logSource(), QString("all"));
+    const auto saved = Theme::Settings::fromJson(Theme::settings().toJson());
+    QCOMPARE(saved.logSource(), QString("all"));
+    QVERIFY(text->toPlainText().contains("command data"));
+    // 从外观侧修改来源和格式，同步回此处下拉框与文本。
+    appearance.backgroundLogSource = QStringLiteral("←");
+    appearance.backgroundLogDetailed = false;
+    Theme::setSettings(appearance, false);
+    QCOMPARE(source->currentData().toString(), QStringLiteral("←"));
+    QCOMPARE(text->toPlainText(), QString("device data"));
+    appearance.backgroundLogHacker = true;
+    Theme::setSettings(appearance, false);
+    QVERIFY(text->toPlainText().startsWith("["));
+    QVERIFY(text->toPlainText().contains(QStringLiteral("RX ▸")));
+    appearance.backgroundLogDetailed = true;
+    Theme::setSettings(appearance, false);
+    QVERIFY(text->toPlainText().contains("64 65 76 69 63 65"));
+    log.setSource(appearance.logSource());
+    QCOMPARE(log.visibleLines(true), QStringList{"device data"});
+    const auto oldAll = Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"all", true}}}});
+    QCOMPARE(oldAll.logSource(), QString("all"));
+    const auto unknown = Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"source", "unknown"}}}});
+    QCOMPARE(unknown.logSource(), QString("traffic"));
 }
 
 QTEST_MAIN(TestTheme)

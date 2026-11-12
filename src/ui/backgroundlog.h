@@ -41,6 +41,9 @@ public:
     void append(const QString &marker, const QString &text);
     void clear();
     void setAllLogs(bool on);
+    void setSource(const QString &source);
+    static bool sourceMatches(const QString &marker, const QString &source, bool detailed);
+    static QString formatRecord(const Record &record, bool detailed, bool hacker);
     void appendRuntime(quint64 sequence, const QDateTime &time, const QString &text);
     QStringList visibleLines(bool detailed) const;
     // 黑客风格的动画(打字机、光标)要不要跑。主窗口按外观设置开关：没开背景日志或不是黑客风格时不跑，不费电
@@ -58,7 +61,7 @@ private:
     double typedRatio(const Line &line) const;  // 打字机：这一行打出来几成(0 ~ 1)
 
     bool accepts(const Line &line, bool detailed) const;
-    bool m_allLogs = false;
+    QString m_source = QStringLiteral("traffic");
     QSet<quint64> m_runtimeSeen;
     std::deque<quint64> m_runtimeOrder;
     void appendAt(const QString &marker, const QString &text, const QDateTime &time);

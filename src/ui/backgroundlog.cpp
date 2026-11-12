@@ -113,16 +113,37 @@ void BackgroundLog::appendAt(const QString &marker, const QString &text, const Q
 
 void BackgroundLog::setAllLogs(bool on)
 {
-    if (m_allLogs == on) return;
-    m_allLogs = on;
+    setSource(on ? QStringLiteral("all") : QStringLiteral("traffic"));
+}
+void BackgroundLog::setSource(const QString &source)
+{
+    if (m_source == source) return;
+    m_source = source;
     emit changed();
+}
+bool BackgroundLog::sourceMatches(const QString &marker, const QString &source, bool detailed)
+{
+    if (source == QLatin1String("all")) return marker != QStringLiteral("•");
+    if (source != QLatin1String("traffic")) return marker == source;
+    return marker != QLatin1String("APP") && (detailed || marker != QStringLiteral("→"));
 }
 bool BackgroundLog::accepts(const Line &line, bool detailed) const
 {
-    if (line.marker == QLatin1String("APP")) return m_allLogs;
-    // 连接提示也会写入 AppLog，合并时由运行日志显示一次。
-    if (m_allLogs && line.marker == QStringLiteral("•")) return false;
-    return m_allLogs || detailed || line.marker != QStringLiteral("→");
+    return sourceMatches(line.marker, m_source, detailed);
+}
+QString BackgroundLog::formatRecord(const Record &record, bool detailed, bool hacker)
+{
+    if (!hacker)
+        return detailed ? record.time.toString(QStringLiteral("hh:mm:ss.zzz  ")) + record.marker + QStringLiteral("  ") + record.text
+                        : record.text;
+    QString text = QStringLiteral("[%1] %2  ")
+        .arg(record.elapsedMs / 1000.0, 9, 'f', 3).arg(hackerTag(record.marker)) + record.text;
+    if (detailed) {
+        const auto bytes = record.text.toUtf8();
+        text += QStringLiteral("    ") + QString::fromLatin1(bytes.left(16).toHex(' ').toUpper());
+        if (bytes.size() > 16) text += QStringLiteral(" …");
+    }
+    return text;
 }
 QList<BackgroundLog::Record> BackgroundLog::records() const
 {

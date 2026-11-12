@@ -8,7 +8,7 @@ class QComboBox;
 class QCheckBox;
 class QLabel;
 
-// 两侧收起后的交互日志：共享背景日志缓存，筛选不影响背景显示设置。
+// 两侧收起后的交互日志：共享背景日志的来源及格式，关键词仅筛选当前视图。
 class FocusLogView : public QWidget
 {
     Q_OBJECT
