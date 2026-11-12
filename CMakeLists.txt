@@ -194,6 +194,8 @@ qt_add_library(velixcore STATIC
     src/analysis/arraygrid.cpp
     src/analysis/binning.h
     src/analysis/binning.cpp
+    src/analysis/frequencyresponse.h
+    src/analysis/frequencyresponse.cpp
     src/analysis/spectrum.h
     src/analysis/imagecontour.cpp
     src/analysis/imagecontour.h
@@ -344,6 +346,8 @@ qt_add_executable(appVelixHost
     src/ui/gaugetile.cpp
     src/ui/attitudetile.h
     src/ui/attitudetile.cpp
+    src/ui/bodetile.cpp
+    src/ui/bodetile.h
     src/ui/contourtile.cpp
     src/ui/contourtile.h
     src/ui/imagetile.h
@@ -487,6 +491,7 @@ qt_add_resources(appVelixHost "templates"
         assets/templates/07-screen.json
         assets/templates/08-array.json
         assets/templates/09-video.json
+        assets/templates/10-control.json
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
@@ -845,6 +850,14 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     qt_add_resources(tst_imagetile "test_image_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_imagetile COMMAND tst_imagetile)
 
+qt_add_executable(tst_bode tests/tst_bode.cpp
+    src/ui/bodetile.cpp src/ui/bodetile.h
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/theme.cpp src/ui/theme.h)
+target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test)
+qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
+add_test(NAME tst_bode COMMAND tst_bode)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -852,5 +865,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_bode tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)

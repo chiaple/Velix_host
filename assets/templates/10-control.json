@@ -1,0 +1,49 @@
+{
+  "name": "控制系统分析",
+  "description": "不接设备即可查看 s 域与 z 域传递函数的伯德图。右键设置系数和频率；z 域按 z⁻¹ 升幂填写，并设置采样率。",
+  "tiles": [
+    {
+      "type": "bode",
+      "title": "s 域 · 10 Hz 低通",
+      "x": 0,
+      "y": 0,
+      "w": 118,
+      "h": 100,
+      "settings": {
+        "domain": "s",
+        "numerator": [
+          62.83185307179586
+        ],
+        "denominator": [
+          1,
+          62.83185307179586
+        ],
+        "minimumHz": 0.1,
+        "maximumHz": 1000,
+        "points": 600
+      }
+    },
+    {
+      "type": "bode",
+      "title": "z 域 · 一阶 IIR",
+      "x": 120,
+      "y": 0,
+      "w": 120,
+      "h": 100,
+      "settings": {
+        "domain": "z",
+        "numerator": [
+          0.1
+        ],
+        "denominator": [
+          1,
+          -0.9
+        ],
+        "sampleRate": 1000,
+        "minimumHz": 0.1,
+        "maximumHz": 500,
+        "points": 600
+      }
+    }
+  ]
+}

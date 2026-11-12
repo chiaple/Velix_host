@@ -46,6 +46,7 @@
 #include "ui/buttontile.h"
 #include "ui/imagetile.h"
 #include "ui/contourtile.h"
+#include "ui/bodetile.h"
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
@@ -88,6 +89,7 @@ struct TileKind
 };
 
 const TileKind kTileKinds[] = {
+    {"bode", QT_TR_NOOP("传递函数 / 伯德图")},
     {"waveform", QT_TR_NOOP("波形")},
     {"button", QT_TR_NOOP("按钮")},
     {"switch", QT_TR_NOOP("开关")},
@@ -652,7 +654,9 @@ Tile *Workspace::createTile(const QString &type)
     const int number = ++m_counters[type];
 
     Tile *tile = nullptr;
-    if (type == QLatin1String("waveform"))
+    if (type == QLatin1String("bode"))
+        tile = new BodeTile(tr("伯德图 %1").arg(number));
+    else if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button")) {
         auto *button = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
