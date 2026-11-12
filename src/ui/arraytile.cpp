@@ -102,10 +102,10 @@ private:
 ArrayView::Layout ArrayView::layout() const
 {
     Layout l;
-    const double top = 30 + 16;  // 名字标签 + 「参考 / 实时」小标题
+    const double top = reference.isEmpty() ? 0 : 18;  // 标题浮在图上，只为对照标签留一行
     const double bottom = height() - 20 - (reference.isEmpty() ? 0.0 : std::clamp(height() * 0.18, 18.0, 60.0) + 8);
-    const double left = 10, right = width() - 10;
-    const double panelGap = reference.isEmpty() ? 0.0 : 18.0;
+    const double left = 0, right = width();
+    const double panelGap = reference.isEmpty() ? 0.0 : 10.0;
     const double panelWidth = reference.isEmpty() ? right - left : (right - left - panelGap) / 2;
     if (bottom - top < 4 || panelWidth < 4)
         return l;
@@ -188,8 +188,9 @@ void ArrayView::paintEvent(QPaintEvent *)
     auto drawPanel = [&](const QRectF &panel, const QList<double> &data, bool live, const QString &label) {
         painter.setFont(ScreenStyle::font(10, true));
         painter.setPen(pal.dim);
-        painter.drawText(QRectF(panel.left(), panel.top() - 16, panel.width(), 14), Qt::AlignLeft | Qt::AlignVCenter,
-                         factor > 1 ? tr("%1 · 插值 %2×%2").arg(label).arg(factor) : label);
+        if (hasReference)
+            painter.drawText(QRectF(panel.left(), panel.top() - 16, panel.width(), 14), Qt::AlignRight | Qt::AlignVCenter,
+                             factor > 1 ? tr("%1 · 插值 %2×%2").arg(label).arg(factor) : label);
         for (int r = 0; r < fineRows; ++r) {
             for (int c = 0; c < fineColumns; ++c) {
                 const int i = r * fineColumns + c;

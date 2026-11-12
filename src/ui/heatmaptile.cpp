@@ -9,6 +9,8 @@
 #include <QPainter>
 #include <QSpinBox>
 #include <QTimer>
+#include <QMouseEvent>
+#include <QToolTip>
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +40,7 @@ public:
         , m_store(store)
         , m_window(window)
     {
+        setMouseTracking(true);
         auto *timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, [this] {
             if (isVisible())
@@ -47,11 +50,12 @@ public:
     }
 
     QList<int> channels;  // 空 = 全部
-    int columns = 0;  // 0 = 自动：按宽度能放几个正方形格子就分几格
+    int columns = 0;  // 0 = 自动：按可用空间分格
     bool sharedRange = false;
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
     ChannelStore *m_store;
@@ -72,26 +76,29 @@ void HeatmapView::paintEvent(QPaintEvent *)
         return;
     }
 
-    // 格子是正方形：行高先定(最高 22 像素)，「格数」是自动时按宽度能放几格就分几格
+    // 行高和列宽独立分配，数据区随控件铺满；行太密时把文字移到悬停提示。
     const int n = int(shown.size());
-    const double top = 30;  // 左上角是名字标签
+    const double top = 0;
     const double captionHeight = 18;
-    const double rowPitch = std::clamp((height() - top - captionHeight) / n, 3.0, 22.0);
-    const int textPx = std::clamp(int(rowPitch * 0.6), 8, 12);
+    const double rowPitch = std::max(0.0, (height() - captionHeight) / n);
+    const bool showText = rowPitch >= 12 && width() >= 240;
+    const int textPx = std::clamp(int(rowPitch * 0.6), 9, 12);
     const QFont bold = ScreenStyle::font(textPx, true);
     const QFontMetricsF metrics(bold);
     double nameWidth = 0;
-    for (int channel : shown)
-        nameWidth = std::max(nameWidth, metrics.horizontalAdvance(m_store->channel(channel).name));
-    nameWidth = std::min(nameWidth + 12, width() / 3.0);
-    const double valueWidth = std::min(metrics.horizontalAdvance(QStringLiteral("-0000.0")) + 12, width() / 4.0);
-    const double gridLeft = 10 + nameWidth;
-    const double available = width() - 10 - valueWidth - gridLeft;
-    const int bins = columns > 0 ? std::max(4, columns) : std::max(4, int(available / rowPitch));
-    const double pitch = std::min(rowPitch, available / bins);  // 一格(连缝)多宽多高，保持正方形
-    if (pitch < 2)
-        return;
-    const double gap = pitch >= 10 ? 3.0 : pitch >= 6 ? 2.0 : pitch >= 4 ? 1.0 : 0.0;
+    if (showText) {
+        for (int channel : shown)
+            nameWidth = std::max(nameWidth, metrics.horizontalAdvance(m_store->channel(channel).name));
+        nameWidth = std::min(nameWidth + 8, width() * 0.2);
+    }
+    const double valueWidth = showText ? std::min(metrics.horizontalAdvance(QStringLiteral("-0000.0")) + 8, width() * 0.16) : 0;
+    const double gridLeft = nameWidth;
+    const double available = width() - valueWidth - gridLeft;
+    const int bins = columns > 0 ? std::max(4, columns)
+        : std::clamp(int(available / std::clamp(rowPitch, 4.0, 16.0)), 4, 200);
+    const double pitch = available / bins;
+    if (pitch <= 0 || rowPitch <= 0) return;
+    const double gap = std::min(pitch, rowPitch) >= 10 ? 2.0 : std::min(pitch, rowPitch) >= 4 ? 1.0 : 0.0;
     const double gridRight = gridLeft + bins * pitch;
 
     // 每行按波形显示的那一段分格求平均
@@ -118,7 +125,6 @@ void HeatmapView::paintEvent(QPaintEvent *)
     };
     QColor empty = pal.dim;
     empty.setAlphaF(0.10f);
-    const bool showText = rowPitch >= 8;
     for (int r = 0; r < n; ++r) {
         const Binning::Result &row = rows[r];
         const double y = top + r * rowPitch;
@@ -127,7 +133,7 @@ void HeatmapView::paintEvent(QPaintEvent *)
         const float span = hi - lo;
         auto ratio = [&](float value) { return span > 1e-12 ? double(value - lo) / span : 0.5; };
         for (int c = 0; c < bins; ++c) {
-            const QRectF cell(gridLeft + c * pitch, y + (rowPitch - pitch) / 2, pitch - gap, pitch - gap);
+            const QRectF cell(gridLeft + c * pitch, y, pitch - gap, rowPitch - gap);
             const float value = row.means.value(c);
             painter.fillRect(cell, std::isfinite(value) ? levels[levelOf(ratio(value))] : empty);
         }
@@ -138,12 +144,12 @@ void HeatmapView::paintEvent(QPaintEvent *)
         const QRectF line(0, y, width(), rowPitch);
         painter.setFont(bold);
         painter.setPen(pal.text);
-        painter.drawText(QRectF(10, line.top(), nameWidth - 8, line.height()), Qt::AlignLeft | Qt::AlignVCenter,
+        painter.drawText(QRectF(4, line.top(), std::max(0.0, nameWidth - 8), line.height()), Qt::AlignLeft | Qt::AlignVCenter,
                          metrics.elidedText(ch.name, Qt::ElideRight, nameWidth - 8));
         const float latest = m_store->latestValue(shown[r]);
         const bool high = std::isfinite(latest) && row.valid && levelOf(ratio(latest)) >= 3;
         painter.setPen(high ? pal.accent : pal.text);
-        painter.drawText(QRectF(gridRight + 6, line.top(), width() - 10 - gridRight - 6, line.height()),
+        painter.drawText(QRectF(gridRight + 4, line.top(), std::max(0.0, width() - gridRight - 4), line.height()),
                          Qt::AlignLeft | Qt::AlignVCenter,
                          std::isfinite(latest) ? QString::number(latest, 'g', 5) : QStringLiteral("—"));
     }
@@ -151,8 +157,22 @@ void HeatmapView::paintEvent(QPaintEvent *)
     // 底下一行小字：几路、几格、量程方式
     painter.setFont(ScreenStyle::font(10));
     painter.setPen(pal.dim);
-    painter.drawText(QRectF(10, top + n * rowPitch + 4, width() - 20, 14), Qt::AlignLeft | Qt::AlignVCenter,
+    painter.drawText(QRectF(4, height() - captionHeight, width() - 8, captionHeight), Qt::AlignLeft | Qt::AlignVCenter,
                      tr("%1 路 · %2 格 · %3").arg(n).arg(bins).arg(sharedRange ? tr("同一量程") : tr("每行各自量程")));
+}
+
+void HeatmapView::mouseMoveEvent(QMouseEvent *event)
+{
+    const auto shown = ChannelCheckList::resolve(m_store, channels);
+    const double gridHeight = height() - 18.0;
+    if (shown.isEmpty() || event->position().y() < 0 || event->position().y() >= gridHeight) {
+        QToolTip::hideText(); return;
+    }
+    const int row = std::clamp(int(event->position().y() * shown.size() / gridHeight), 0, int(shown.size()) - 1);
+    const auto &channel = m_store->channel(shown[row]);
+    QToolTip::showText(event->globalPosition().toPoint(),
+        QStringLiteral("%1 · CH%2\n%3 %4").arg(channel.name).arg(shown[row])
+            .arg(m_store->latestValue(shown[row]), 0, 'g', 6).arg(channel.unit), this);
 }
 
 // ---------- 控件 ----------
@@ -189,7 +209,7 @@ void HeatmapTile::openSettings()
     columns->setRange(3, 200);
     columns->setSpecialValueText(tr("自动"));  // 最小值 3 显示成「自动」
     columns->setValue(m_view->columns > 0 ? m_view->columns : 3);
-    columns->setToolTip(tr("波形显示的那一段横着分成几格；「自动」按控件宽度放正方形格子"));
+    columns->setToolTip(tr("波形显示的那一段横着分成几格；「自动」根据控件宽度和通道数分格，格子铺满绘图区"));
     auto *shared = new QCheckBox(tr("所有行用同一个量程(几路之间比大小)"), &dialog);
     shared->setChecked(m_view->sharedRange);
 

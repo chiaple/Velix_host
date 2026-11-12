@@ -369,11 +369,10 @@ protected:
 private:
     QRectF plotRect() const
     {
-        const QRectF area = rect().adjusted(6, 6, -6, -6);
+        const QRectF area = rect();
         if (area.width() < 100 || area.height() < 80)
             return {};
-        QRectF plot(area.left() + 44, area.top() + 36,
-                    area.width() - 44 - 8, area.height() - 36 - 26);
+        QRectF plot(area.left(), area.top(), area.width() - 1, area.height() - 24);
         if (plot.width() < 30 || plot.height() < 30)
             return {};
         return plot;

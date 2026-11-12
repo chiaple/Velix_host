@@ -81,7 +81,7 @@ Tile::Tile(const QString &title, QWidget *parent)
     });
 
     // 布局里只有内容。名字、✕、把手都不在布局里，自己摆位置盖在内容上，所以不占一点高度
-    m_layout->setContentsMargins(8, 8, 8, 8);
+    m_layout->setContentsMargins(4, 4, 4, 4);
 
     setChromeVisible(false);
 }

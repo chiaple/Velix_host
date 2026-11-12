@@ -23,7 +23,7 @@ protected:
         QPainter painter(this);
         painter.fillRect(rect(), Theme::color("plotBg"));
         painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF area = QRectF(rect()).adjusted(40, 32, -12, -28);
+        const QRectF area = QRectF(rect()).adjusted(0, 0, -1, -24);
         if (area.width() <= 0 || area.height() <= 0) return;
         painter.setPen(Theme::color("plotGrid"));
         for (int i = 0; i <= 4; ++i) {
@@ -36,17 +36,25 @@ protected:
             painter.drawText(area, Qt::AlignCenter, tr("等待图像轮廓\n右键设置图像编号、阈值和目标颜色"));
             return;
         }
-        painter.drawText(QRectF(40, 8, area.width(), 20), signalsView
+        painter.drawText(QRectF(120, 4, qMax(0.0, area.width() - 124), 20), Qt::AlignRight, signalsView
             ? tr("X / Y 坐标 · 轮廓采样曲线") : tr("XY 轮廓 · 图像中心为原点"));
-        const double extent = qMax(sourceSize.width(), sourceSize.height()) * 0.5;
-        const double scale = qMin(area.width() / qMax(1, sourceSize.width()), area.height() / qMax(1, sourceSize.height()));
+        double xmin = points.first().x(), xmax = xmin, ymin = points.first().y(), ymax = ymin;
+        for (const auto &point : points) {
+            xmin = qMin(xmin, point.x()); xmax = qMax(xmax, point.x());
+            ymin = qMin(ymin, point.y()); ymax = qMax(ymax, point.y());
+        }
+        const double low = qMin(xmin, ymin), high = qMax(xmax, ymax);
+        const double span = qMax(1.0, high - low) * 1.06;
+        const double middle = (low + high) * 0.5;
+        const double scale = qMin(area.width() / qMax(1.0, xmax - xmin), area.height() / qMax(1.0, ymax - ymin)) * 0.96;
+        const QPointF center((xmin + xmax) * 0.5, (ymin + ymax) * 0.5);
         QPainterPath xPath, yPath;
         for (int i = 0; i < points.size(); ++i) {
             const auto &p = points[i];
             const QPointF xy = signalsView
-                ? QPointF(area.left() + double(i) / (points.size() - 1) * area.width(), area.center().y() - p.x() / extent * area.height() * 0.5)
-                : QPointF(area.center().x() + p.x() * scale, area.center().y() - p.y() * scale);
-            const QPointF yy(xy.x(), area.center().y() - p.y() / extent * area.height() * 0.5);
+                ? QPointF(area.left() + double(i) / (points.size() - 1) * area.width(), area.center().y() - (p.x() - middle) / span * area.height())
+                : QPointF(area.center().x() + (p.x() - center.x()) * scale, area.center().y() - (p.y() - center.y()) * scale);
+            const QPointF yy(xy.x(), area.center().y() - (p.y() - middle) / span * area.height());
             if (i == 0) { xPath.moveTo(xy); yPath.moveTo(yy); }
             else { xPath.lineTo(xy); yPath.lineTo(yy); }
         }
@@ -60,7 +68,7 @@ protected:
         }
         painter.restore();
         painter.setPen(Theme::color("mutedText"));
-        painter.drawText(QRectF(40, area.bottom() + 5, area.width(), 20), signalsView
+        painter.drawText(QRectF(4, area.bottom() + 3, area.width() - 8, 20), signalsView
             ? tr("采样序号 0–%1（非时间轴） · X 实线 / Y 虚线 · px").arg(points.size() - 1)
             : tr("X / Y · px · %1 个轮廓点").arg(points.size()));
     }

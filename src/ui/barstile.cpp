@@ -10,6 +10,8 @@
 #include <QPainter>
 #include <QSpinBox>
 #include <QTimer>
+#include <QMouseEvent>
+#include <QToolTip>
 
 #include <algorithm>
 #include <cmath>
@@ -29,6 +31,7 @@ public:
         , m_store(store)
         , m_window(window)
     {
+        setMouseTracking(true);
         auto *timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, [this] {
             if (isVisible())
@@ -46,6 +49,7 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
     void updateRange(const QList<int> &shown);
@@ -112,14 +116,16 @@ void BarsView::paintEvent(QPaintEvent *)
             m_high = m_low + 1.0;
     }
 
-    // 上面一行数值(名字标签在左上角，再往下让一点)，下面一行通道名，中间是柱子
+    // 数值贴着柱端显示；密集时文字改由悬停提示，不预留整行空白。
     const int valuePx = std::clamp(height() / 14, 10, 16);
     const int namePx = std::clamp(height() / 18, 9, 12);
     const QFont valueFont = ScreenStyle::font(valuePx, true);
     const QFont nameFont = ScreenStyle::font(namePx);
-    const double top = 26 + valuePx * 1.6;
-    const double bottom = height() - namePx * 2.2;
-    const double left = 10, right = width() - 10;
+    const double column = double(width()) / shown.size();
+    const bool showNames = column >= 28;
+    const double top = 0;
+    const double bottom = height() - (showNames ? namePx * 1.4 + 4 : 1);
+    const double left = 0, right = width();
     if (bottom - top < 10)
         return;
 
@@ -128,8 +134,7 @@ void BarsView::paintEvent(QPaintEvent *)
     const double zeroY = yOf(std::clamp(0.0, m_low, m_high));
 
     const int n = int(shown.size());
-    const double column = (right - left) / n;
-    const double barWidth = std::min(56.0, column * 0.62);
+    const double barWidth = std::max(1.0, column - std::clamp(column * 0.12, 1.0, 6.0));
     constexpr double kSegment = 4.0, kGap = 2.0;
 
     // 0 那条基线
@@ -175,13 +180,33 @@ void BarsView::paintEvent(QPaintEvent *)
         painter.setFont(valueFont);
         painter.setPen(pal.text);
         const QString text = valid ? QString::number(value, 'f', decimals) : QStringLiteral("—");
-        painter.drawText(QRectF(cell.left(), top - valuePx * 1.6, cell.width(), valuePx * 1.4), Qt::AlignCenter,
-                         QFontMetricsF(valueFont).elidedText(text, Qt::ElideRight, cell.width() - 4));
-        painter.setFont(nameFont);
-        painter.setPen(pal.dim);
-        painter.drawText(QRectF(cell.left(), bottom + 4, cell.width(), namePx * 1.6), Qt::AlignHCenter | Qt::AlignTop,
-                         QFontMetricsF(nameFont).elidedText(ch.name, Qt::ElideRight, cell.width() - 4));
+        if (column >= QFontMetricsF(valueFont).horizontalAdvance(QStringLiteral("000")) + 4) {
+            const double labelHeight = valuePx * 1.4;
+            const double y = std::clamp(valid ? yOf(value) - labelHeight : top, top, std::max(top, bottom - labelHeight));
+            const QRectF label(cell.left(), y, cell.width(), labelHeight);
+            QColor backing = pal.background; backing.setAlphaF(0.8);
+            painter.fillRect(label, backing);
+            painter.drawText(label, Qt::AlignCenter,
+                QFontMetricsF(valueFont).elidedText(text, Qt::ElideRight, cell.width() - 4));
+        }
+        if (showNames) {
+            painter.setFont(nameFont);
+            painter.setPen(pal.dim);
+            painter.drawText(QRectF(cell.left(), bottom + 2, cell.width(), namePx * 1.4), Qt::AlignHCenter | Qt::AlignTop,
+                             QFontMetricsF(nameFont).elidedText(ch.name, Qt::ElideRight, cell.width() - 4));
+        }
     }
+}
+
+void BarsView::mouseMoveEvent(QMouseEvent *event)
+{
+    const auto shown = ChannelCheckList::resolve(m_store, channels);
+    if (shown.isEmpty() || width() <= 0) return;
+    const int index = std::clamp(int(event->position().x() * shown.size() / width()), 0, int(shown.size()) - 1);
+    const auto &channel = m_store->channel(shown[index]);
+    QToolTip::showText(event->globalPosition().toPoint(),
+        QStringLiteral("%1 · CH%2\n%3 %4").arg(channel.name).arg(shown[index])
+            .arg(m_store->latestValue(shown[index]), 0, 'g', 6).arg(channel.unit), this);
 }
 
 // ---------- 控件 ----------
