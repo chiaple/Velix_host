@@ -13,6 +13,7 @@
 #include <QComboBox>
 #include <QSignalSpy>
 #include <QTableView>
+#include <QHeaderView>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QToolButton>
@@ -51,6 +52,7 @@ private slots:
     void channelRowsFollowStableSlots();
     void scriptErrorIsVisible();
     void channelSearchAndBatchBinding();
+    void changingUnitPreservesNameWidth();
     void clickingErrorOpensEditor();
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
@@ -210,6 +212,37 @@ void TestVirtualGraphEditor::channelSearchAndBatchBinding()
     search->clear();
     QVERIFY(!table->isRowHidden(0));
     QVERIFY(!table->isRowHidden(2)); // 实际和虚拟之间的分隔行
+}
+
+void TestVirtualGraphEditor::changingUnitPreservesNameWidth()
+{
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("current"), QStringLiteral("A")}});
+    ChannelPanel panel(&store, nullptr);
+    panel.resize(360, 300);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    QVERIFY(table);
+    auto *header = table->horizontalHeader();
+    const int nameWidth = table->columnWidth(ChannelListModel::NameColumn);
+    const int unitWidth = table->columnWidth(ChannelListModel::UnitColumn);
+    // 编辑单位并按内容调宽，名称列不应被挤窄。
+    QVERIFY(table->model()->setData(table->model()->index(0, ChannelListModel::UnitColumn),
+                                    QStringLiteral("a deliberately long measurement unit"), Qt::EditRole));
+    table->resizeColumnToContents(ChannelListModel::UnitColumn);
+    QTRY_VERIFY(table->columnWidth(ChannelListModel::UnitColumn) > unitWidth);
+    const int expandedUnitWidth = table->columnWidth(ChannelListModel::UnitColumn);
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), nameWidth);
+    // 用户手动改过的名称列宽也要保留，包括面板收窄时。
+    header->resizeSection(ChannelListModel::NameColumn, nameWidth + 30);
+    panel.resize(300, 300);
+    QVERIFY(table->model()->setData(table->model()->index(0, ChannelListModel::UnitColumn),
+                                    QStringLiteral("V"), Qt::EditRole));
+    table->resizeColumnToContents(ChannelListModel::UnitColumn);
+    QTRY_VERIFY(table->columnWidth(ChannelListModel::UnitColumn) < expandedUnitWidth);
+    header->resizeSection(ChannelListModel::UnitColumn, expandedUnitWidth + 50);
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), nameWidth + 30);
 }
 
 void TestVirtualGraphEditor::clickingErrorOpensEditor()
