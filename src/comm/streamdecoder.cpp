@@ -146,7 +146,7 @@ QList<ProtocolParser *> StreamDecoder::activeParsers()
     case Mode::Auto:
         break;
     }
-    return {&m_justFloat, &m_textLine};
+    return {&m_image, &m_justFloat, &m_textLine};
 }
 
 void StreamDecoder::feed(QByteArrayView bytes)
@@ -189,6 +189,14 @@ void StreamDecoder::process(bool settled)
     while (pos < m_buffer.size()) {
         const QByteArrayView rest(m_buffer.constData() + pos, m_buffer.size() - pos);
 
+        // 图像帧头核对过了、还没收全：等它收完，不让别的格式插进来(图像数据里可能碰巧有 JustFloat 的帧尾)。
+        // 数据已经停了还没收全，就是传断了：往下走，当成认不出的字节跳过
+        if (parsers.contains(&m_image) && !settled) {
+            const qsizetype imageLength = ImageFrameParser::frameLength(rest);
+            if (imageLength < 0 || (imageLength > 0 && rest.size() < imageLength))
+                break;
+        }
+
         ProtocolParser *chosen = nullptr;
         Match best;
         bool needMore = false;
@@ -216,7 +224,7 @@ void StreamDecoder::process(bool settled)
             const int locked = m_justFloat.lockedChannels();
             Message message = chosen->take(rest, best.length);
             // 终端只不要波形帧（JustFloat / 自定义二进制帧）；文字、FireWater 数字行、#CH 都是设备打出来的字，照样显示
-            if (chosen != &m_justFloat && (chosen != m_custom.get() || chosen->producesText())) {
+            if (chosen != &m_justFloat && chosen != &m_image && (chosen != m_custom.get() || chosen->producesText())) {
                 passThrough(pos, pos + best.length, terminal);
             } else if (chosen == &m_justFloat && message.kind == Message::Kind::Discarded && locked > 0) {
                 // 通道数对不上被丢掉的"帧"：多半是一段文字(比如带颜色的提示符，文字行不认 ESC)后面紧跟一帧真的波形。
@@ -252,6 +260,10 @@ void StreamDecoder::process(bool settled)
                 case Message::Kind::Discarded:
                     record.kind = FrameLog::Kind::Discarded;
                     record.note = message.text;
+                    break;
+                case Message::Kind::Image:
+                    record.kind = FrameLog::Kind::Info;
+                    record.note = message.text;  // 「#0 96×64 RGB565」
                     break;
                 }
                 // 空行(\r\n 分两批到时多出来的那个 \n)不记
@@ -299,6 +311,9 @@ void StreamDecoder::process(bool settled)
                 break;
             case Message::Kind::Discarded:
                 m_stats.unknownBytes += best.length;
+                break;
+            case Message::Kind::Image:
+                emit imageReceived(message.image);
                 break;
             }
             continue;

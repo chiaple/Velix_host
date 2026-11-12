@@ -6,13 +6,14 @@
 
 #include <memory>
 
+#include "comm/imageframeparser.h"
 #include "comm/justfloatparser.h"
 #include "comm/textlineparser.h"
 
 class QTimer;
 class FrameLog;
 
-// 混合流分离：同一条字节流里可能同时有二进制波形帧、文字回复、FireWater 数字行，
+// 混合流分离：同一条字节流里可能同时有二进制波形帧、文字回复、FireWater 数字行、图像帧(VXIM)，
 // 每收到一批字节，就轮流问各个解析器"开头这段是不是你的"，把消息一条条切出来：
 //   数据帧 -> framesDecoded，文字 -> textReceived，通道描述 -> channelInfoReceived
 //
@@ -99,6 +100,7 @@ signals:
     // 自动化流程、规则照样能拿它判断；跟 textReceived 分开是为了侧边栏的「未读」不算它(看波形时会一直跳)
     void dataLineReceived(const QString &line);
     void terminalBytes(const QByteArray &bytes);  // 只在 setTerminalPassthrough(true) 时发
+    void imageReceived(const ImageFrame &image);  // 一张图(VXIM 图像帧，自动识别时才认)
 
 private:
     // 把缓冲区里能认出来的都切出来交出去。settled：数据已经停了一会儿，不会再有后续，
@@ -108,6 +110,7 @@ private:
     void flushIdleText();  // 缓冲区里剩下的全是文字的话，当成一行交出去
     QList<ProtocolParser *> activeParsers();
 
+    ImageFrameParser m_image;
     JustFloatParser m_justFloat;
     TextLineParser m_textLine;
     std::unique_ptr<ProtocolParser> m_custom;  // 选了自定义协议才有

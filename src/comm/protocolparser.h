@@ -4,6 +4,8 @@
 #include <QList>
 #include <QString>
 
+#include "comm/imageframe.h"
+
 // 设备用 "#CH 名称[单位],..." 描述的一个通道
 struct ChannelMeta
 {
@@ -20,6 +22,7 @@ struct Message
         ChannelInfo,  // 设备发来的通道名称和单位
         FrameInterval,  // 设备发来的每帧间隔(#DT 100us)
         Discarded,    // 格式上像，但不能信(比如通道数对不上的一帧)：吃掉这些字节，计入"未识别"
+        Image,        // 一张图(VXIM 图像帧)
     };
 
     Kind kind = Kind::Text;
@@ -27,6 +30,7 @@ struct Message
     QString text;                 // Text 用；文字行解析出来的其它几种(数字行、#CH、#DT)也带着原文，命令行照样显示
     QList<ChannelMeta> channels;  // ChannelInfo 用
     double intervalUs = 0.0;      // FrameInterval 用：每帧多少微秒
+    ImageFrame image;             // Image 用
 };
 
 // probe() 的判断结果

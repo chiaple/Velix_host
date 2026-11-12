@@ -111,6 +111,10 @@ qt_add_library(velixcore STATIC
     src/comm/simulatedsource.h
     src/comm/simulatedsource.cpp
     src/comm/protocolparser.h
+    src/comm/imageframe.h
+    src/comm/imageframe.cpp
+    src/comm/imageframeparser.h
+    src/comm/imageframeparser.cpp
     src/comm/justfloatparser.h
     src/comm/justfloatparser.cpp
     src/comm/textlineparser.h
@@ -622,6 +626,9 @@ add_test(NAME tst_binning COMMAND tst_binning)
 qt_add_executable(tst_arraygrid tests/tst_arraygrid.cpp)
 target_link_libraries(tst_arraygrid PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_arraygrid COMMAND tst_arraygrid)
+qt_add_executable(tst_imageframe tests/tst_imageframe.cpp)
+target_link_libraries(tst_imageframe PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_imageframe COMMAND tst_imageframe)
 
 qt_add_executable(tst_attitude tests/tst_attitude.cpp)
 target_link_libraries(tst_attitude PRIVATE velixcore Qt6::Test)
@@ -817,5 +824,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
