@@ -1652,6 +1652,10 @@ void MainWindow::applyShortcuts()
 void MainWindow::connectDataFlow()
 {
     wireLogs();
+    connect(m_decoder, &StreamDecoder::imageReceived, m_workspace, [this](const ImageFrame &frame) {
+        const QImage image = frame.toImage();
+        if (!image.isNull()) emit m_workspace->imageReceived(frame.id, image);
+    });
     // 直接连接：右键菜单弹出前工作台就要把目标波形填进子菜单
     connect(findChild<ChannelPanel *>(), &ChannelPanel::waveformMenuRequested,
             m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);

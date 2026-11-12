@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QRect>
 #include <QWidget>
+#include <QImage>
 
 #include <functional>
 
@@ -93,6 +94,7 @@ public:
     void addHeaderWidget(QWidget *widget);
 
 signals:
+    void imageReceived(int id, const QImage &image);
     void commandRequested(const QByteArray &data);  // 按钮控件要发的命令，交给主窗口发出去
     void flowRequested(const QString &flowId);
     void collapsedChanged(bool collapsed);

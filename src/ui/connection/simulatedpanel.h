@@ -26,4 +26,5 @@ public:
 private:
     SimulatedSource *m_simulated;
     QCheckBox *m_array;
+    QCheckBox *m_image;
 };

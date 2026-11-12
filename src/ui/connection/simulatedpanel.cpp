@@ -21,16 +21,19 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(note);
     layout->addWidget(m_array);
+    m_image = new QCheckBox(tr("附带实时图像(20 FPS，编号 0，与正弦 / 余弦同步)"), this);
+    layout->addWidget(m_image);
 }
 
 QJsonObject SimulatedPanel::saveSettings() const
 {
-    return {{"array", m_array->isChecked()}};
+    return {{"array", m_array->isChecked()}, {"image", m_image->isChecked()}};
 }
 
 void SimulatedPanel::loadSettings(const QJsonObject &settings)
 {
     m_array->setChecked(settings.value("array").toBool(false));
+    m_image->setChecked(settings.value("image").toBool(false));
 }
 
 DataSource *SimulatedPanel::source() const
@@ -41,6 +44,7 @@ DataSource *SimulatedPanel::source() const
 bool SimulatedPanel::open(QString *)
 {
     m_simulated->setArrayEnabled(m_array->isChecked());
+    m_simulated->setImageEnabled(m_image->isChecked());
     m_simulated->open();
     return true;
 }

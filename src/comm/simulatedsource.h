@@ -38,6 +38,7 @@ public:
     static constexpr int kArrayRows = 6;
     static constexpr int kArrayColumns = 8;
 
+    void setImageEnabled(bool enabled) { m_imageEnabled = enabled; }
     void close() override;
     bool isOpen() const override;
     qint64 write(const QByteArray &data) override;
@@ -54,5 +55,7 @@ private:
     SimulatedBootloader m_bootloader;
     qint64 m_lastPollMs = 0;      // 升级模式下上次发 'C' 的时间
     bool m_arrayEnabled = false;
+    bool m_imageEnabled = false;
+    qint64 m_imageTick = -1;
     int m_lastState = -1;         // 上一帧的「状态」，变了发一行文字
 };

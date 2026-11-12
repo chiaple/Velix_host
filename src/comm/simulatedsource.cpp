@@ -1,4 +1,5 @@
 #include "comm/simulatedsource.h"
+#include "comm/imageframe.h"
 
 #include <QRandomGenerator>
 #include <QTimer>
@@ -69,6 +70,7 @@ void SimulatedSource::open()
     if (isOpen())
         return;
 
+    m_imageTick = -1;
     m_clock.start();
     m_framesSent = 0;
     m_secondsReported = 0;
@@ -226,6 +228,28 @@ void SimulatedSource::generate()
             }
         }
         appendJustFloat(bytes, frame, n);
+    }
+
+    // 20 FPS 灰度图，与 CH0 / CH1 的正弦、余弦使用同一个时钟。
+    const qint64 tick = m_clock.elapsed() / 50;
+    if (m_imageEnabled && tick != m_imageTick) {
+        m_imageTick = tick;
+        ImageFrame image;
+        image.format = ImageFrame::Format::Gray8;
+        image.width = 160;
+        image.height = 120;
+        image.data.resize(160 * 120);
+        const double phase = kTwoPi * double(m_framesSent - 1) / kFrameRate;
+        const double cx = 80 + 40 * std::sin(phase);
+        const double cy = 60 - 40 * std::cos(phase);
+        for (int y = 0; y < 120; ++y) {
+            for (int x = 0; x < 160; ++x) {
+                const double radius = std::hypot(x - 80, y - 60);
+                const bool dot = (x - cx) * (x - cx) + (y - cy) * (y - cy) < 36;
+                image.data[y * 160 + x] = char(dot ? 255 : std::abs(radius - 40) < 1 ? 120 : 16);
+            }
+        }
+        bytes += image.encode();
     }
 
     // 每过一秒发一行文字，演示文字和波形混在同一条数据流里

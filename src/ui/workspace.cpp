@@ -44,6 +44,7 @@
 #include "data/frametime.h"
 #include "data/timewindow.h"
 #include "ui/buttontile.h"
+#include "ui/imagetile.h"
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
@@ -103,6 +104,7 @@ const TileKind kTileKinds[] = {
     {"array", QT_TR_NOOP("阵列图")},
     {"halo", QT_TR_NOOP("光环(三相)")},
     {"attitude", QT_TR_NOOP("3D 姿态")},
+    {"image", QT_TR_NOOP("实时图像")},
     {"xy", QT_TR_NOOP("XY 散点")},
     {"trajectory", QT_TR_NOOP("3D 轨迹")},
     {"enum", QT_TR_NOOP("枚举显示")},
@@ -694,6 +696,11 @@ Tile *Workspace::createTile(const QString &type)
         tile = new ArrayTile(tr("阵列图 %1").arg(number), m_store);
     else if (type == QLatin1String("attitude"))
         tile = new AttitudeTile(tr("3D 姿态 %1").arg(number), m_store);
+    else if (type == QLatin1String("image")) {
+        auto *image = new ImageTile(tr("实时图像 %1").arg(number));
+        connect(this, &Workspace::imageReceived, image, &ImageTile::receiveImage);
+        tile = image;
+    }
     else if (type == QLatin1String("xy"))
         tile = new XYTile(tr("XY 散点 %1").arg(number), m_store);
     else if (type == QLatin1String("trajectory"))
