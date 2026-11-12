@@ -9,6 +9,7 @@ class QPushButton;
 class ChannelStore;
 class FrameRateMeter;
 class SpectrumView;
+class HarmonicPanel;
 class TimeWindow;
 class WaveformView;
 
@@ -26,6 +27,7 @@ public:
 
     WaveformView *view() const { return m_view; }
     SpectrumView *spectrum() const { return m_spectrum; }
+    HarmonicPanel *decomposition() const { return m_decomposition; }
 
     QString typeName() const override { return QStringLiteral("waveform"); }
     QSize defaultGridSize() const override { return {240, 60}; }  // 满宽，300 像素高
@@ -54,6 +56,7 @@ private:
     void rebuildChannelMenu();
     QRect titleHotZone() const;  // 鼠标在这一块里时名字露出来(可以按住拖动)
     void setSpectrumShown(bool shown);
+    void updateAnalysisSizes();
     // 参考波形：读 CSV 放到图上。anchor 是参考第 0 帧放在第几帧；失败返回 false，原因写进 error
     bool loadReference(const QString &path, qint64 anchor, QString *error);
     QString m_referencePath;  // 存进布局，下次打开还在
@@ -65,6 +68,8 @@ private:
     FrameRateMeter *m_meter;
     WaveformView *m_view;
     SpectrumView *m_spectrum;
+    HarmonicPanel *m_decomposition;
+    QAction *m_decompositionAction;
     QSplitter *m_splitter;
     QAction *m_spectrumAction;  // 右键菜单里的「频域」，可勾选；勾没勾就是频谱显不显示
     QAction *m_harmonicsAction; // 右键菜单里的「谐波表(THD)」：勾上会顺带把频谱打开
@@ -75,5 +80,6 @@ private:
     QAction *m_pointsAction;    // 右键菜单里的「只画点」：不画两点之间的连线    // 右键菜单里的「测量游标」，勾选状态跟着 TimeWindow(所有波形图一起开关)
     QMenu *m_channelMenu;
 
+    double m_decompositionShare = 0.55;
     double m_spectrumShare = 0.45;  // 频谱占多少高度，拖分隔条会变，存进布局
 };

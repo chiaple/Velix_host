@@ -3,6 +3,10 @@
 #include <QFile>
 #include <QJsonObject>
 #include <QTest>
+#include <QAction>
+#include <QTableWidget>
+#include <QJsonArray>
+#include "ui/harmonicpanel.h"
 
 #include "data/channelstore.h"
 #include "data/frameratemeter.h"
@@ -15,6 +19,7 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void loadSaveAndMissing();
+    void decompositionWithinWaveform();
 };
 
 void TestReference::loadSaveAndMissing()
@@ -47,6 +52,47 @@ void TestReference::loadSaveAndMissing()
     again.loadJson(QJsonObject{{"settings", QJsonObject{{"reference", path}}}});
     QVERIFY(again.view()->reference().isEmpty());
     QVERIFY(!again.toJson().value("settings").toObject().contains("reference"));
+}
+
+void TestReference::decompositionWithinWaveform()
+{
+    ChannelStore store;
+    QList<QList<float>> frames;
+    for (int i = 0; i < 2048; ++i) frames.append(QList<float>{float(std::sin(2 * 3.141592653589793 * 8 * (i + 0.5) / 1024) >= 0 ? 1 : -1)});
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(2048);
+    FrameRateMeter meter(&store);
+    WaveformTile tile("harmonics", &store, &window, &meter);
+    const QJsonObject decomposition{{"shown", true}, {"channel", 0}, {"fundamentalHz", 8}, {"order", 9}, {"selected", QJsonArray{0, 1}}};
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", true}, {"spectrum", QJsonObject{{"sampleRate", 1024}}}, {"decomposition", decomposition}}}});
+    tile.resize(1100, 700); tile.show(); QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    tile.decomposition()->refresh(true);
+    const auto result = tile.decomposition()->result();
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    const auto selected = tile.decomposition()->saveSettings().value("selected").toArray();
+    QCOMPARE(selected, QJsonArray({0, 1}));
+    auto *table = tile.findChild<QTableWidget *>("decompositionTable");
+    QVERIFY(table); QCOMPARE(table->rowCount(), 10);
+    const double originalError = result.rmsError({0, 1});
+    table->item(3, 0)->setCheckState(Qt::Checked);
+    QVERIFY(tile.decomposition()->saveSettings().value("selected").toArray().contains(3));
+    QVERIFY(result.rmsError({0, 1, 3}) < originalError);
+    const auto saved = tile.toJson();
+    WaveformTile restored("restore", &store, &window, &meter); restored.loadJson(saved);
+    const auto settings = restored.toJson().value("settings").toObject();
+    QVERIFY(settings.value("decomposition").toObject().value("shown").toBool());
+    QCOMPARE(settings.value("decomposition").toObject().value("selected"), tile.toJson().value("settings").toObject().value("decomposition").toObject().value("selected"));
+    if (!qEnvironmentVariable("VELIX_HARMONIC_PREVIEW").isEmpty())
+        QVERIFY(tile.grab().save(qEnvironmentVariable("VELIX_HARMONIC_PREVIEW")));
+    auto *action = restored.findChild<QAction *>("harmonicDecompositionAction");
+    QVERIFY(action); action->setChecked(false);
+    QVERIFY(!restored.toJson().value("settings").toObject().value("decomposition").toObject().value("shown").toBool());
+    // 未连接时恢复不能把保存的目标通道丢掉。
+    ChannelStore empty;
+    TimeWindow emptyWindow(&empty); FrameRateMeter emptyMeter(&empty);
+    WaveformTile waiting("waiting", &empty, &emptyWindow, &emptyMeter);
+    waiting.loadJson(QJsonObject{{"settings", QJsonObject{{"decomposition", QJsonObject{{"channel", 5}, {"shown", true}}}}}});
+    QCOMPARE(waiting.toJson().value("settings").toObject().value("decomposition").toObject().value("channel").toInt(), 5);
 }
 
 QTEST_MAIN(TestReference)

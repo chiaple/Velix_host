@@ -31,6 +31,7 @@
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
 #include "ui/spectrumview.h"
+#include "ui/harmonicpanel.h"
 #include "ui/triggerdialog.h"
 #include "ui/waveformview.h"
 #include "ui/helptext.h"
@@ -100,6 +101,18 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     m_view->installEventFilter(this);
 
     m_channelMenu->setTitle(tr("通道"));
+
+    m_decomposition = new HarmonicPanel(store, window, [this] { return m_view->visibleChannels(); },
+                                      [this] { return m_spectrum->sampleRate(); }, this);
+    m_decompositionAction = new QAction(tr("谐波分解与重构"), this);
+    m_decompositionAction->setObjectName(QStringLiteral("harmonicDecompositionAction"));
+    m_decompositionAction->setCheckable(true);
+    m_decompositionAction->setToolTip(tr("沿用当前通道和时间窗口，勾选谐波查看分量及重构；采样率沿用频谱设置。"));
+    connect(m_decompositionAction, &QAction::toggled, this, [this](bool on) {
+        m_decomposition->setVisible(on);
+        if (on) m_decomposition->refresh(true);
+        updateAnalysisSizes();
+    });
 
     // 频谱画哪些通道跟波形图一样：把"去问波形图"这件事写成 lambda 交给频谱图，
     // 频谱图不用知道波形图是谁，也不用另外记一份通道选择
@@ -207,12 +220,16 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // QSplitter：几块控件排在一起，中间夹着可以拖的分隔条，拖它改各块的大小
     m_splitter->addWidget(m_view);
     m_splitter->addWidget(m_spectrum);
+    m_splitter->addWidget(m_decomposition);
+    m_decomposition->hide();
     m_splitter->setChildrenCollapsible(false);  // 拖到头也不会把某一块完全压没
     m_spectrum->hide();
     connect(m_splitter, &QSplitter::splitterMoved, this, [this] {
         const QList<int> sizes = m_splitter->sizes();
-        if (sizes.size() == 2 && sizes[0] + sizes[1] > 0)
+        if (sizes.size() >= 2 && m_spectrumAction->isChecked() && sizes[0] + sizes[1] > 0)
             m_spectrumShare = double(sizes[1]) / (sizes[0] + sizes[1]);
+        if (sizes.size() == 3 && m_decompositionAction->isChecked() && sizes[0] + sizes[1] + sizes[2] > 0)
+            m_decompositionShare = double(sizes[2]) / (sizes[0] + sizes[1] + sizes[2]);
     });
 
     enableSettings();
@@ -241,18 +258,26 @@ void WaveformTile::resizeEvent(QResizeEvent *event)
 
 QSize WaveformTile::minimumGridSize() const
 {
+    if (m_decompositionAction->isChecked()) return QSize(120, m_spectrumAction->isChecked() ? 125 : 95);
     return m_spectrumAction->isChecked() ? QSize(60, 50) : QSize(60, 30);
 }
 
 void WaveformTile::setSpectrumShown(bool shown)
 {
     m_spectrum->setVisible(shown);
-    if (shown) {
-        // setSizes 的数字只看比例：分隔条按 1000 份里各占多少分，Qt 会换算成实际像素
-        const int spectrum = qRound(1000 * m_spectrumShare);
-        m_splitter->setSizes({1000 - spectrum, spectrum});
+    updateAnalysisSizes();
+}
+void WaveformTile::updateAnalysisSizes()
+{
+    if (m_decompositionAction->isChecked()) {
+        const int harmonic = qRound(1000 * m_decompositionShare);
+        const int spectrum = m_spectrumAction->isChecked() ? qRound((1000 - harmonic) * m_spectrumShare) : 0;
+        m_splitter->setSizes({1000 - harmonic - spectrum, spectrum, harmonic});
+    } else {
+        const int share = m_spectrumAction->isChecked() ? qRound(1000 * m_spectrumShare) : 0;
+        m_splitter->setSizes({1000 - share, share, 0});
     }
-    emit minimumGridSizeChanged();  // 打开频谱要 250 像素高，太矮的话页面会把它往下拉高
+    emit minimumGridSizeChanged();
 }
 
 // 设置对话框：频谱的采样率和纵轴刻度
@@ -419,6 +444,10 @@ QJsonObject WaveformTile::saveSettings() const
                                     {"harmonics", m_harmonicsAction->isChecked()},
                                     {"fundamentalHz", m_spectrum->fundamentalHz()},
                                 });
+    auto decomposition = m_decomposition->saveSettings();
+    decomposition.insert("shown", m_decompositionAction->isChecked());
+    decomposition.insert("share", m_decompositionShare);
+    settings.insert("decomposition", decomposition);
     return settings;
 }
 
@@ -450,6 +479,10 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
     m_spectrumAction->setChecked(spectrum.value("shown").toBool());  // 会发 toggled，显示出来
     // 老布局没有：不显示谐波表。放在「频域」后面读：勾上谐波表会顺带打开频谱
     m_harmonicsAction->setChecked(spectrum.value("harmonics").toBool());
+    const auto decomposition = settings.value("decomposition").toObject();
+    m_decompositionShare = qBound(0.2, decomposition.value("share").toDouble(0.55), 0.85);
+    m_decomposition->loadSettings(decomposition);
+    m_decompositionAction->setChecked(decomposition.value("shown").toBool());
 }
 
 // 事件过滤器：被"过滤"的对象(这里是菜单)收到的每个事件，都先交给这个函数看一眼。
@@ -461,6 +494,7 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
     menu->addAction(m_spectrumAction);
     menu->addAction(m_harmonicsAction);
+    menu->addAction(m_decompositionAction);
     menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
     menu->addAction(m_measureAction);
@@ -597,9 +631,11 @@ bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
 void WaveformTile::channelRemoved(int index)
 {
     m_view->channelRemoved(index);
+    m_decomposition->channelRemoved(index);
 }
 
 void WaveformTile::channelInserted(int index)
 {
     m_view->channelInserted(index);
+    m_decomposition->channelInserted(index);
 }

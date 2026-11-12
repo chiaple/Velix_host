@@ -1,0 +1,36 @@
+{
+  "name": "方波谐波分解",
+  "description": "测试数据的方波 CH2，基频 0.5 Hz。先运行约 8 秒，再点「显示 4 周期」。默认仅保留直流与基波，逐次勾选 3、5、7 次观察重构。",
+  "tiles": [
+    {
+      "type": "waveform",
+      "x": 0,
+      "y": 0,
+      "w": 240,
+      "h": 130,
+      "settings": {
+        "showAll": false,
+        "channels": [
+          2
+        ],
+        "yAuto": true,
+        "spectrum": {
+          "sampleRate": 1000,
+          "shown": false
+        },
+        "decomposition": {
+          "shown": true,
+          "channel": 2,
+          "fundamentalHz": 0.5,
+          "order": 9,
+          "components": true,
+          "selected": [
+            0,
+            1
+          ],
+          "share": 0.6
+        }
+      }
+    }
+  ]
+}
