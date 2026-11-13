@@ -13,6 +13,9 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTextBlock>
+#include <QSlider>
+#include <QSignalSpy>
+#include "ui/appearancedialog.h"
 
 namespace {
 struct RestoreLogAppearance {
@@ -26,6 +29,8 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void lightweightThemeChanges();
+    void sliderPreviewMergesAndCancels();
     void ambientSettingsAndFrames();
     void plainSettings();
     void settingsFromRemovedStyle();
@@ -34,6 +39,82 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::lightweightThemeChanges()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings settings;
+    settings.ambientBackground = true;
+    Theme::setSettings(settings, false);
+    QWidget probe;
+    probe.show();
+    QCoreApplication::processEvents();
+    struct StyleCounter : QObject {
+        int changes = 0;
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::StyleChange) ++changes;
+            return false;
+        }
+    } counter;
+    probe.installEventFilter(&counter);
+    QSignalSpy changed(Theme::notifier(), &Theme::Notifier::changed);
+    settings.ambientSpeed = 90;
+    settings.ambientStrength = 30;
+    settings.backgroundLogOpacity = 65;
+    settings.imageBlur = 20;
+    Theme::setSettings(settings, false);
+    QCOMPARE(changed.count(), 1); // 轻量设置仍通知背景等绘图区更新。
+    QCOMPARE(counter.changes, 0); // 但不重新给所有控件套样式。
+    settings.tileOpacity = 20;
+    Theme::setSettings(settings, false);
+    QVERIFY(counter.changes > 0); // 真正影响 QSS 的颜色变化仍会更新。
+}
+
+void TestTheme::sliderPreviewMergesAndCancels()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings base;
+    base.ambientBackground = true;
+    Theme::setSettings(base, false);
+    AppearanceDialog dialog(nullptr, true);
+    auto *opacity = dialog.findChild<QSlider *>(QStringLiteral("tileOpacity"));
+    auto *speed = dialog.findChild<QSlider *>(QStringLiteral("ambientSpeed"));
+    QVERIFY(opacity && speed);
+    QSignalSpy changed(Theme::notifier(), &Theme::Notifier::changed);
+    opacity->setSliderDown(true);
+    for (int i = 1; i <= 60; ++i) {
+        opacity->setValue(i);
+        QCoreApplication::processEvents();
+    }
+    QCOMPARE(changed.count(), 0);
+    opacity->setSliderDown(false);
+    QCOMPARE(changed.count(), 1); // 松手时立即应用最终值。
+    QCOMPARE(Theme::settings().tileOpacity, 60);
+    changed.clear();
+    for (int i = 11; i <= 90; ++i) speed->setValue(i);
+    QCOMPARE(changed.count(), 0);
+    QTRY_COMPARE(changed.count(), 1); // 键盘、滚轮或拖动停顿也会预览。
+    QCOMPARE(Theme::settings().ambientSpeed, 90);
+    changed.clear();
+    opacity->setValue(15);
+    dialog.restore();
+    QCOMPARE(Theme::settings().tileOpacity, base.tileOpacity);
+    QCOMPARE(changed.count(), 1);
+    QTest::qWait(150);
+    QCOMPARE(changed.count(), 1); // 取消后没有延迟预览覆盖恢复值。
+    changed.clear();
+    speed->setValue(70);
+    dialog.save();
+    QCOMPARE(Theme::settings().ambientSpeed, 70);
+    QTest::qWait(150);
+    QCOMPARE(changed.count(), 1); // 应用/确定也会取消待处理的预览。
+    changed.clear();
+    auto *temporary = new AppearanceDialog(nullptr, true);
+    temporary->findChild<QSlider *>(QStringLiteral("ambientSpeed"))->setValue(40);
+    delete temporary;
+    QTest::qWait(150);
+    QCOMPARE(changed.count(), 0);
+}
 
 void TestTheme::ambientSettingsAndFrames()
 {

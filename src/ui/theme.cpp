@@ -222,7 +222,8 @@ void rebuild()
     palette.setColor(QPalette::Disabled, QPalette::WindowText, disabled);
     palette.setColor(QPalette::Disabled, QPalette::Text, disabled);
     palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled);
-    g_app->setPalette(palette);
+    if (g_app->palette() != palette)
+        g_app->setPalette(palette);
 
     // 样式表：把 @名字 换成颜色。":/" 开头的路径是编进程序里的资源文件(见 CMakeLists.txt 的 qt_add_resources)
     QFile file(QStringLiteral(":/style/theme.qss"));
@@ -240,7 +241,8 @@ void rebuild()
     }
     result += QStringView(qss).mid(last);
     // 重新设样式表时，Qt 会把所有控件重新套一遍样式、重画一遍
-    g_app->setStyleSheet(result);
+    if (g_app->styleSheet() != result)
+        g_app->setStyleSheet(result);
 
     emit notifier()->changed();
 }

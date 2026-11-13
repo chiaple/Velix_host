@@ -11,6 +11,7 @@ class QLabel;
 class QPushButton;
 class QSlider;
 class QTabBar;
+class QTimer;
 class QToolButton;
 class QVBoxLayout;
 
@@ -40,6 +41,8 @@ private:
     void resetAll();
     void refreshRows();  // 色块、↺ 按钮、颜色下面的提示跟着现在的值走
     bool seeThrough() const;  // 现在的设置下控件、面板是不是半透明的(有背景图，或者开了毛玻璃)
+    void schedulePreview(); // 合并拖动期间的变化，松手立即应用
+    QTimer *m_previewTimer;
     void preview();      // 把正在编辑的这一套先套上看效果(不保存)
     void chooseImage();
     void cropImage();  // 打开裁剪窗口，选用图片的哪一块

@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QToolButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -85,6 +86,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     else
         setWindowTitle(tr("外观"));
     resize(560, 820);
+    m_previewTimer = new QTimer(this);
+    m_previewTimer->setSingleShot(true);
+    m_previewTimer->setInterval(100);
+    connect(m_previewTimer, &QTimer::timeout, this, &AppearanceDialog::preview);
 
     // ---- 模式：三个按钮只能按下一个。QButtonGroup 管"互斥"，像单选框一样 ----
     auto *modeRow = new QHBoxLayout;
@@ -194,7 +199,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     connect(logOpacity, &QSlider::valueChanged, this, [this, logOpacityValue](int value) {
         m_edited.backgroundLogOpacity = value;
         logOpacityValue->setText(QStringLiteral("%1%").arg(value));
-        preview();
+        schedulePreview();
     });
 
     auto *ambientBox = new QGroupBox(tr("流光渐变"), this);
@@ -227,10 +232,14 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         m_edited.ambientMotion = on; refreshBackground(); preview();
     });
     connect(m_ambientSpeed, &QSlider::valueChanged, this, [this](int value) {
-        m_edited.ambientSpeed = value; refreshBackground(); preview();
+        m_edited.ambientSpeed = value;
+        m_ambientSpeedValue->setText(QString::number(value));
+        schedulePreview();
     });
     connect(m_ambientStrength, &QSlider::valueChanged, this, [this](int value) {
-        m_edited.ambientStrength = value; refreshBackground(); preview();
+        m_edited.ambientStrength = value;
+        m_ambientValue->setText(QStringLiteral("%1%").arg(value));
+        schedulePreview();
     });
 
     // ---- 背景图：白天、夜间共用一张 ----
@@ -267,23 +276,23 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     });
     connect(m_dim, &QSlider::valueChanged, this, [this](int value) {
         m_edited.imageDim = value;
-        refreshBackground();
-        preview();
+        m_dimValue->setText(QStringLiteral("%1%").arg(value));
+        schedulePreview();
     });
     connect(m_blur, &QSlider::valueChanged, this, [this](int value) {
         m_edited.imageBlur = value;
-        refreshBackground();
-        preview();
+        m_blurValue->setText(QString::number(value));
+        schedulePreview();
     });
     connect(m_tileOpacity, &QSlider::valueChanged, this, [this](int value) {
         m_edited.tileOpacity = value;
-        refreshBackground();
-        preview();
+        m_tileOpacityValue->setText(QStringLiteral("%1%").arg(value));
+        schedulePreview();
     });
     connect(m_panelOpacity, &QSlider::valueChanged, this, [this](int value) {
         m_edited.panelOpacity = value;
-        refreshBackground();
-        preview();
+        m_panelOpacityValue->setText(QStringLiteral("%1%").arg(value));
+        schedulePreview();
     });
 
     // ---- 编辑哪一套配色 ----
@@ -393,6 +402,13 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
     }
 
+    for (auto *slider : {m_tileOpacity, m_panelOpacity, m_ambientSpeed, m_ambientStrength, m_dim, m_blur, logOpacity}) {
+        connect(slider, &QSlider::sliderReleased, this, [this] {
+            if (m_previewTimer->isActive()) preview();
+        });
+    }
+    m_tileOpacity->setObjectName(QStringLiteral("tileOpacity"));
+    m_ambientSpeed->setObjectName(QStringLiteral("ambientSpeed"));
     refreshRows();
     refreshBackground();
 }
@@ -481,11 +497,13 @@ bool AppearanceDialog::seeThrough() const
 
 void AppearanceDialog::save()
 {
+    m_previewTimer->stop();
     Theme::setSettings(m_edited);  // 保存，并按选的模式套上
 }
 
 void AppearanceDialog::restore()
 {
+    m_previewTimer->stop();
     Theme::setSettings(m_original, false);  // 预览过的都不算，退回打开前的样子
 }
 
@@ -548,8 +566,11 @@ void AppearanceDialog::refreshRows()
     const QHash<QString, QColor> &colors = editedColors();
     for (auto it = m_rows.begin(); it != m_rows.end(); ++it) {
         const QColor color = effectiveColor(it.key());
-        it->swatch->setIcon(swatchIcon(color, devicePixelRatioF()));
-        it->swatch->setText(colorText(color));
+        const QString text = colorText(color);
+        if (it->swatch->text() != text) {
+            it->swatch->setIcon(swatchIcon(color, devicePixelRatioF()));
+            it->swatch->setText(text);
+        }
         it->reset->setVisible(colors.contains(it.key()));
 
         // 提示：改了颜色却看不见的两种原因，和半透明时实际显示得比选的淡
@@ -569,8 +590,15 @@ void AppearanceDialog::refreshRows()
     }
 }
 
+void AppearanceDialog::schedulePreview()
+{
+    m_previewTimer->start();
+}
+
 void AppearanceDialog::preview()
 {
+    m_previewTimer->stop();
+    refreshRows();
     // 编辑哪一套就先显示哪一套，不然在夜间模式下改白天配色看不到效果
     Theme::Settings shown = m_edited;
     shown.mode = editingDark() ? Theme::Mode::Dark : Theme::Mode::Light;
