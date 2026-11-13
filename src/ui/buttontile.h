@@ -34,10 +34,14 @@ protected:
 protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void openSettings() override;
 
 private:
     void press();
+    bool hasAction() const;
+    void finishPress();
+    void sendReleaseCommand();
     void refreshButton();
     const Command *boundCommand() const;  // 绑定的指令；没绑定或者已经删掉了返回空指针
     QString displayLabel() const;         // 按钮上显示的字
@@ -50,4 +54,9 @@ private:
     QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;
     QByteArray m_lineEnding = "\r\n";
+    QString m_trigger = QStringLiteral("release");
+    QString m_releaseCommandId;
+    QString m_releaseCommand;
+    QByteArray m_releaseEnding = "\r\n";
+    bool m_pressActive = false;
 };

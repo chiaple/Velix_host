@@ -4,6 +4,10 @@
 #include <QSignalSpy>
 #include <QSlider>
 #include <QTest>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QTimer>
 
 #include <cmath>
 
@@ -18,6 +22,8 @@ private slots:
     void gapDoesNotJump();
     void saveAndLoad();
     void sliderStillWorks();
+    void triggerModes();
+    void triggerSettingsRoundtrip();
 };
 
 static QJsonObject settings()
@@ -118,6 +124,60 @@ void TestKnobTile::sliderStillWorks()
     slider->setValue(20);  // 键盘 / 滚轮改的值：攒 100 ms 发一条
     QTRY_COMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED 20\n"));
+}
+
+void TestKnobTile::triggerModes()
+{
+    for (const QString &mode : {QStringLiteral("release"), QStringLiteral("change"), QStringLiteral("both"), QStringLiteral("legacy")}) {
+        SliderTile tile(QStringLiteral("t"), nullptr);
+        auto config = settings();
+        config.insert("sendTrigger", mode);
+        config.insert("sendWhileDragging", true); // 旧布局流式发送的兼容行为。
+        tile.loadJson({{"settings", config}});
+        QSignalSpy sent(&tile, &Tile::commandRequested);
+        auto *slider = tile.findChild<QSlider *>();
+        slider->setSliderDown(true);
+        slider->setValue(20);
+        if (mode == QLatin1String("release")) { QTest::qWait(150); QCOMPARE(sent.size(), 0); }
+        else { QTRY_COMPARE(sent.size(), 1); }
+        slider->setSliderDown(false);
+        QCOMPARE(sent.size(), mode == QLatin1String("both") ? 2 : 1);
+        QCOMPARE(sent.last().first().toByteArray(), QByteArray("SPEED 20\n"));
+        // 尚未到发送周期便松开，最终值仍须送达且不能再发迟到的重复消息。
+        sent.clear();
+        slider->setSliderDown(true); slider->setValue(30); slider->setSliderDown(false);
+        QCOMPARE(sent.size(), 1);
+        QTest::qWait(150); QCOMPARE(sent.size(), 1);
+        QCOMPARE(sent.first().first().toByteArray(), QByteArray("SPEED 30\n"));
+        SliderTile restored(QStringLiteral("copy"), nullptr);
+        QSignalSpy loading(&restored, &Tile::commandRequested);
+        restored.loadJson(tile.toJson());
+        QCOMPARE(loading.size(), 0);
+        QCOMPARE(restored.toJson().value("settings").toObject().value("sendTrigger").toString(), mode);
+    }
+    // 旋钮复用同一套触发方式。
+    KnobTile knob(QStringLiteral("k"), nullptr);
+    auto config = settings(); config.insert("sendTrigger", "both"); knob.loadJson({{"settings", config}});
+    auto *view = knob.findChild<KnobView *>();
+    QSignalSpy sent(&knob, &Tile::commandRequested);
+    view->setSliderDown(true); view->setValue(50); QTRY_COMPARE(sent.size(), 1);
+    view->setSliderDown(false); QCOMPARE(sent.size(), 2);
+}
+
+void TestKnobTile::triggerSettingsRoundtrip()
+{
+    struct EditableSlider : SliderTile { using SliderTile::SliderTile; using SliderTile::openSettings; } tile(QStringLiteral("t"), nullptr);
+    tile.loadJson({{"settings", settings()}});
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *mode = dialog->findChild<QComboBox *>(QStringLiteral("sendTrigger"));
+        mode->setCurrentIndex(mode->findData(QStringLiteral("both")));
+        if (!qEnvironmentVariableIsEmpty("VELIX_CONTROL_PREVIEW")) dialog->grab().save(QStringLiteral("/tmp/velix-slider-triggers.png"));
+        dialog->accept();
+    });
+    tile.openSettings();
+    QCOMPARE(tile.toJson().value("settings").toObject().value("sendTrigger").toString(), QStringLiteral("both"));
 }
 
 QTEST_MAIN(TestKnobTile)

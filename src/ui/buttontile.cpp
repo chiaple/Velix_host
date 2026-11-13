@@ -1,6 +1,8 @@
 #include "ui/buttontile.h"
 
 #include <QComboBox>
+#include <QApplication>
+#include <QMouseEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -23,7 +25,18 @@ ButtonTile::ButtonTile(const QString &title, CommandStore *commands, QWidget *pa
 {
     m_button->setObjectName(QStringLiteral("commandButton"));
     m_button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);  // 撑满整个控件
-    connect(m_button, &QPushButton::clicked, this, &ButtonTile::press);
+    connect(m_button, &QPushButton::pressed, this, [this] {
+        if (m_trigger == QLatin1String("release") || m_pressActive || !hasAction()) return;
+        m_pressActive = true;
+        press();
+    });
+    connect(m_button, &QPushButton::released, this, [this] {
+        // 离开按钮时 Qt 也发 released；物理松手由 eventFilter 兜底，程序调用/键盘则在这里完成。
+        if (!(QApplication::mouseButtons() & Qt::LeftButton)) finishPress();
+    });
+    connect(m_button, &QPushButton::clicked, this, [this] {
+        if (m_trigger == QLatin1String("release") || !hasAction()) press();
+    });
     setDragHandle(m_button);  // 按住按钮移动就是拖控件(见 Tile::setDragHandle)
 
     // 侧边栏里改了、删了指令：按钮上的字(可能用的是指令名字)和提示跟着变
@@ -94,8 +107,50 @@ void ButtonTile::press()
     emit commandRequested(payload);
 }
 
+bool ButtonTile::hasAction() const
+{
+    if (!m_flowId.isEmpty()) return m_automation && m_automation->findFlow(m_flowId);
+    return m_commandId.isEmpty() ? !m_command.isEmpty() : boundCommand() != nullptr;
+}
+
+void ButtonTile::sendReleaseCommand()
+{
+    if (m_releaseCommandId.isEmpty()) {
+        if (!m_releaseCommand.isEmpty()) emit commandRequested(m_releaseCommand.toUtf8() + m_releaseEnding);
+        return;
+    }
+    const int index = m_commands ? m_commands->indexOf(m_releaseCommandId) : -1;
+    bool ok = false;
+    const QByteArray payload = index >= 0 ? m_commands->at(index).payload(&ok) : QByteArray();
+    if (ok) emit commandRequested(payload);
+    else QToolTip::showText(m_button->mapToGlobal(QPoint(0, m_button->height())),
+                           tr("松开指令已删除或格式错误，请重新设置"), m_button);
+}
+
+void ButtonTile::finishPress()
+{
+    if (!m_pressActive) return;
+    m_pressActive = false;
+    if (m_trigger == QLatin1String("both")) sendReleaseCommand();
+}
+
+bool ButtonTile::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_button && m_trigger != QLatin1String("release")) {
+        if (event->type() == QEvent::MouseButtonRelease
+            && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) finishPress();
+        if (event->type() == QEvent::Hide || event->type() == QEvent::UngrabMouse
+            || event->type() == QEvent::WindowDeactivate || event->type() == QEvent::FocusOut
+            || (event->type() == QEvent::EnabledChange && !m_button->isEnabled())) finishPress();
+    }
+    return Tile::eventFilter(watched, event);
+}
+
 void ButtonTile::refreshButton()
 {
+    // 按下即发的按钮不再兼作拖动把手，避免移动控件时误发送按下指令。
+    setDragHandle(m_trigger == QLatin1String("release") ? m_button : nullptr);
+    m_button->installEventFilter(this);
     m_button->setText(displayLabel());
     QString tip;
     if (!m_flowId.isEmpty())
@@ -108,7 +163,8 @@ void ButtonTile::refreshButton()
         tip = tr("发送指令「%1」：%2").arg(bound->name, bound->content);
     else
         tip = tr("绑定的指令已经在侧边栏里删掉了，点一下重新选");
-    m_button->setToolTip(tip + tr("\n按住拖动可以移动"));
+    if (m_trigger == QLatin1String("both")) tip += tr("\n按下执行上面的动作；松开发送：%1").arg(m_releaseCommandId.isEmpty() ? m_releaseCommand : tr("绑定的指令"));
+    m_button->setToolTip(tip + (m_trigger == QLatin1String("release") ? tr("\n松开触发；按住拖动可以移动") : tr("\n按下触发；从控件边缘拖动可以移动")));
 }
 
 // 设置对话框：现做现用，exec() 会等用户点了确定或取消才返回
@@ -159,6 +215,26 @@ void ButtonTile::openSettings()
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, m_lineEnding);
 
+    auto *trigger = new QComboBox(&dialog);
+    trigger->setObjectName(QStringLiteral("buttonTrigger"));
+    trigger->addItem(tr("松开触发"), QStringLiteral("release"));
+    trigger->addItem(tr("按下触发"), QStringLiteral("press"));
+    trigger->addItem(tr("按下和松开分别触发"), QStringLiteral("both"));
+    trigger->setCurrentIndex(trigger->findData(m_trigger));
+    auto *releaseSource = new QComboBox(&dialog);
+    releaseSource->setObjectName(QStringLiteral("releaseCommandSource"));
+    releaseSource->addItem(tr("自己填写命令"), QString());
+    if (m_commands) for (int i = 0; i < m_commands->count(); ++i)
+        releaseSource->addItem(m_commands->at(i).name, m_commands->at(i).id);
+    if (!m_releaseCommandId.isEmpty() && releaseSource->findData(m_releaseCommandId) < 0)
+        releaseSource->addItem(tr("（已删除的指令）"), m_releaseCommandId);
+    releaseSource->setCurrentIndex(qMax(0, releaseSource->findData(m_releaseCommandId)));
+    auto *releaseCommand = new QLineEdit(m_releaseCommand, &dialog);
+    releaseCommand->setObjectName(QStringLiteral("releaseCommand"));
+    releaseCommand->setPlaceholderText(tr("例如 OFF；留空则松开不发送"));
+    auto *releaseEnding = new QComboBox(&dialog);
+    LineEnding::populate(releaseEnding, m_releaseEnding);
+
     // 下面一行实时显示：点按钮会发什么；选了删掉的指令显示原因
     auto *preview = new QLabel(&dialog);
     preview->setWordWrap(true);
@@ -174,6 +250,21 @@ void ButtonTile::openSettings()
     auto *form = new QFormLayout(&dialog);
 
     auto refresh = [&] {
+        const bool both = trigger->currentData().toString() == QLatin1String("both");
+        form->setRowVisible(releaseSource, both);
+        form->setRowVisible(releaseCommand, both && releaseSource->currentData().toString().isEmpty());
+        form->setRowVisible(releaseEnding, both && releaseSource->currentData().toString().isEmpty());
+        qobject_cast<QLabel *>(form->labelForField(action))->setText(both ? tr("按下动作") : tr("执行动作"));
+        qobject_cast<QLabel *>(form->labelForField(source))->setText(both ? tr("按下发送") : tr("发送"));
+        qobject_cast<QLabel *>(form->labelForField(command))->setText(both ? tr("按下命令") : tr("命令"));
+        QString releaseError;
+        const QString releaseId = releaseSource->currentData().toString();
+        if (both && !releaseId.isEmpty()) {
+            const int index = m_commands ? m_commands->indexOf(releaseId) : -1;
+            bool valid = false;
+            if (index >= 0) m_commands->at(index).payload(&valid);
+            if (!valid) releaseError = tr("松开指令已删除或格式错误，请重新选择");
+        }
         const bool runFlow = action->currentIndex() == 1;
         form->setRowVisible(flow, runFlow);
         form->setRowVisible(source, !runFlow);
@@ -183,7 +274,8 @@ void ButtonTile::openSettings()
             const QString id = flow->currentData().toString();
             const Automation::Flow *chosen = m_automation ? m_automation->findFlow(id) : nullptr;
             preview->setText(chosen ? tr("点按钮运行流程：%1").arg(chosen->name) : tr("请选择现有流程"));
-            ok->setEnabled(chosen != nullptr);
+            if (!releaseError.isEmpty()) preview->setText(releaseError);
+            ok->setEnabled(chosen != nullptr && releaseError.isEmpty());
             return;
         }
         const QString id = source->currentData().toString();
@@ -197,7 +289,7 @@ void ButtonTile::openSettings()
         // 按钮文字留空：绑定指令时显示指令名字。提示文字(placeholder)告诉用户留空会显示什么
         label->setPlaceholderText(bound ? tr("留空就显示「%1」").arg(bound->name) : tr("按钮"));
 
-        QString error;
+        QString error = releaseError;
         if (!id.isEmpty() && !bound)
             error = tr("这条指令已经在侧边栏里删掉了，换一条");
         if (error.isEmpty()) {
@@ -215,17 +307,23 @@ void ButtonTile::openSettings()
         Theme::repolish(preview);
         ok->setEnabled(error.isEmpty());
     };
+    connect(trigger, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(releaseSource, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(source, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(action, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(flow, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(command, &QLineEdit::textChanged, &dialog, refresh);
 
     form->addRow(tr("按钮文字"), label);
-    form->addRow(tr("点击后"), action);
+    form->addRow(tr("触发时机"), trigger);
+    form->addRow(tr("执行动作"), action);
     form->addRow(tr("流程"), flow);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
+    form->addRow(tr("松开发送"), releaseSource);
+    form->addRow(tr("松开命令"), releaseCommand);
+    form->addRow(tr("松开行尾"), releaseEnding);
     form->addRow(preview);
     form->addRow(buttons);
     refresh();  // 表单排好之后再刷一次：要按选的发送方式藏起不用的行
@@ -233,6 +331,11 @@ void ButtonTile::openSettings()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
+    finishPress();
+    m_trigger = trigger->currentData().toString();
+    m_releaseCommandId = releaseSource->currentData().toString();
+    m_releaseCommand = releaseCommand->text().trimmed();
+    m_releaseEnding = releaseEnding->currentData().toByteArray();
     m_commandId = source->currentData().toString();
     m_flowId = action->currentIndex() == 1 ? flow->currentData().toString() : QString();
     m_label = label->text().trimmed();
@@ -255,11 +358,21 @@ QJsonObject ButtonTile::saveSettings() const
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
         {"flowId", m_flowId},
+        {"trigger", m_trigger},
+        {"releaseCommandId", m_releaseCommandId},
+        {"releaseCommand", m_releaseCommand},
+        {"releaseEnding", QString::fromLatin1(m_releaseEnding)},
     };
 }
 
 void ButtonTile::loadSettings(const QJsonObject &settings)
 {
+    finishPress();
+    m_trigger = settings.value("trigger").toString(QStringLiteral("release"));
+    if (m_trigger != QLatin1String("press") && m_trigger != QLatin1String("both")) m_trigger = QStringLiteral("release");
+    m_releaseCommandId = settings.value("releaseCommandId").toString();
+    m_releaseCommand = settings.value("releaseCommand").toString();
+    m_releaseEnding = settings.value("releaseEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_label = settings.value("label").toString(m_label);
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();

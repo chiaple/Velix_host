@@ -5,6 +5,11 @@
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QLineEdit>
+#include <QTimer>
 
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
@@ -19,6 +24,8 @@ private slots:
     void saveAndLoadKeepsBinding();
     void oldLayoutUsesOwnCommand();
     void runsBoundFlow();
+    void triggerPhasesAndReleaseOutside();
+    void separateReleaseBindingAndSettings();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -127,6 +134,83 @@ void TestButtonTile::runsBoundFlow()
     QCOMPARE(flow.first().first().toString(), QStringLiteral("start_test"));
     QVERIFY(command.isEmpty());
     QCOMPARE(tile.toJson().value("settings").toObject().value("flowId").toString(), QStringLiteral("start_test"));
+}
+
+void TestButtonTile::triggerPhasesAndReleaseOutside()
+{
+    for (const QString &mode : {QStringLiteral("release"), QStringLiteral("press"), QStringLiteral("both")}) {
+        ButtonTile tile(QStringLiteral("t"));
+        tile.loadJson({{"settings", QJsonObject{{"trigger", mode}, {"command", "ON"}, {"lineEnding", "\n"},
+                                              {"releaseCommand", "OFF"}, {"releaseEnding", "\n"}}}});
+        tile.resize(260, 130); tile.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&tile));
+        auto *button = buttonOf(tile);
+        QSignalSpy sent(&tile, &Tile::commandRequested);
+        QSignalSpy dragged(&tile, &Tile::handleDragStarted);
+        QTest::mousePress(button, Qt::LeftButton);
+        QCOMPARE(sent.size(), mode == QLatin1String("release") ? 0 : 1);
+        QTest::mouseRelease(button, Qt::LeftButton);
+        QCOMPARE(sent.size(), mode == QLatin1String("both") ? 2 : 1);
+        QCOMPARE(sent.first().first().toByteArray(), QByteArray("ON\n"));
+        if (mode == QLatin1String("both")) QCOMPARE(sent.last().first().toByteArray(), QByteArray("OFF\n"));
+        sent.clear();
+        if (mode != QLatin1String("release")) {
+            QTest::mousePress(button, Qt::LeftButton);
+            QTest::mouseMove(button, QPoint(-20, -20));
+            QCOMPARE(sent.size(), 1); // 移出按钮不能提前执行松开指令。
+            QCOMPARE(dragged.size(), 0); // 按下即发时，按钮不能兼作拖动把手。
+            QTest::mouseRelease(button, Qt::LeftButton, Qt::NoModifier, QPoint(-20, -20));
+            QCOMPARE(sent.size(), mode == QLatin1String("both") ? 2 : 1);
+        }
+        sent.clear();
+        button->click();
+        QCOMPARE(sent.size(), mode == QLatin1String("both") ? 2 : 1); // 程序调用也保持成对。
+        sent.clear();
+        button->setFocus();
+        QTest::keyPress(button, Qt::Key_Space);
+        QCOMPARE(sent.size(), mode == QLatin1String("release") ? 0 : 1);
+        QTest::keyRelease(button, Qt::Key_Space);
+        QCOMPARE(sent.size(), mode == QLatin1String("both") ? 2 : 1);
+        if (mode == QLatin1String("both")) {
+            sent.clear();
+            QTest::mousePress(button, Qt::LeftButton);
+            button->setEnabled(false);
+            QCOMPARE(sent.size(), 2); // 按住时被禁用也要结束这次按压。
+            QTest::mouseRelease(button, Qt::LeftButton);
+            QCOMPARE(sent.size(), 2);
+        }
+    }
+}
+
+void TestButtonTile::separateReleaseBindingAndSettings()
+{
+    CommandStore commands;
+    Command off; off.name = QStringLiteral("停"); off.content = QStringLiteral("AA 01"); off.format = Command::Format::Hex;
+    const QString id = commands.add(off);
+    struct EditableButton : ButtonTile { using ButtonTile::ButtonTile; using ButtonTile::openSettings; } tile(QStringLiteral("t"), &commands);
+    tile.loadJson({{"settings", QJsonObject{{"trigger", "both"}, {"command", "ON"}, {"releaseCommandId", id}}}});
+    ButtonTile restored(QStringLiteral("copy"), &commands);
+    restored.loadJson(tile.toJson());
+    QSignalSpy sent(&restored, &Tile::commandRequested);
+    buttonOf(restored)->click();
+    QCOMPARE(sent.size(), 2);
+    QCOMPARE(sent.last().first().toByteArray(), QByteArray::fromHex("AA01"));
+    off.content = QStringLiteral("AA 02"); commands.update(0, off);
+    buttonOf(restored)->click();
+    QCOMPARE(sent.last().first().toByteArray(), QByteArray::fromHex("AA02"));
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *mode = dialog->findChild<QComboBox *>(QStringLiteral("buttonTrigger"));
+        mode->setCurrentIndex(mode->findData(QStringLiteral("both")));
+        dialog->findChild<QComboBox *>(QStringLiteral("releaseCommandSource"))->setCurrentIndex(0);
+        dialog->findChild<QLineEdit *>(QStringLiteral("releaseCommand"))->setText(QStringLiteral("OFF"));
+        if (!qEnvironmentVariableIsEmpty("VELIX_CONTROL_PREVIEW")) dialog->grab().save(QStringLiteral("/tmp/velix-button-triggers.png"));
+        dialog->accept();
+    });
+    tile.openSettings();
+    QCOMPARE(tile.toJson().value("settings").toObject().value("trigger").toString(), QStringLiteral("both"));
+    QCOMPARE(tile.toJson().value("settings").toObject().value("releaseCommand").toString(), QStringLiteral("OFF"));
 }
 
 QTEST_MAIN(TestButtonTile)

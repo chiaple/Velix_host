@@ -290,8 +290,9 @@ void Tile::rename()
 
 void Tile::setDragHandle(QWidget *handle)
 {
+    if (m_dragHandle) m_dragHandle->removeEventFilter(this);
     m_dragHandle = handle;
-    handle->installEventFilter(this);  // 它收到的鼠标事件先到 eventFilter 看一眼
+    if (handle) handle->installEventFilter(this);  // 它收到的鼠标事件先到 eventFilter 看一眼
 }
 
 bool Tile::eventFilter(QObject *watched, QEvent *event)

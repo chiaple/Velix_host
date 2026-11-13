@@ -17,7 +17,7 @@ namespace Automation { class AutomationStore; }
 // 绑定记的是指令的编号，在侧边栏里改了指令的名字、内容、行尾，滑条发的跟着变。
 //
 // 什么时候发：默认拖动时不发、松手才发一次，免得一路发几百条把设备串口塞满；
-// 设置里勾「拖动时也发送」的话边拖边发，但最多每 100 ms 一条。
+// 设置里可选仅拖动发送、仅松开发送，或拖动和松开都发送；拖动最多每 100 ms 一条。
 // 键盘方向键、滚轮(先点一下滑条才能用，免得鼠标路过误碰)、数值框里回车改的值，最多每 100 ms 发一条
 class SliderTile : public Tile
 {
@@ -87,6 +87,8 @@ private:
     QString m_command;
     QByteArray m_lineEnding = "\r\n";
     bool m_sendWhileDragging = false;
+    bool m_sendOnRelease = true;
+    bool m_explicitTrigger = false; // 旧布局继续沿用原来的最终值去重行为
 
     double m_value = 0;
     QString m_lastSent;  // 上次发出去的值(按小数位数写成的文字)，没变就不重复发；空 = 还没发过

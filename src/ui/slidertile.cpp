@@ -120,7 +120,8 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSl
     // 松手：马上把最后的值发出去(攒着没发的那条不用再等了)
     connect(m_slider, &QAbstractSlider::sliderReleased, this, [this] {
         m_sendTimer->stop();
-        if (hasTarget()) sendValue();
+        if (hasTarget() && m_sendOnRelease) sendValue(m_explicitTrigger);
+        else if (hasTarget() && m_sendWhileDragging) sendValue();
     });
     connect(m_box, &QDoubleSpinBox::valueChanged, this, &SliderTile::valueEdited);
 
@@ -416,8 +417,13 @@ void SliderTile::openSettings()
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, m_lineEnding);
 
-    auto *whileDragging = new QCheckBox(tr("拖动时也发送(最多每 100 ms 一条)"), &dialog);
-    whileDragging->setChecked(m_sendWhileDragging);
+    auto *trigger = new QComboBox(&dialog);
+    trigger->setObjectName(QStringLiteral("sendTrigger"));
+    trigger->addItem(tr("仅松开发送"), QStringLiteral("release"));
+    trigger->addItem(tr("仅拖动时发送（最多每 100 ms 一条）"), QStringLiteral("change"));
+    trigger->addItem(tr("拖动时发送，松开再发送一次"), QStringLiteral("both"));
+    trigger->setCurrentIndex(m_sendWhileDragging ? (m_sendOnRelease ? 2 : 1) : 0);
+    trigger->setToolTip(tr("键盘、滚轮和数值框提交仍会发送当前值；拖动发送会合并连续变化，松开时补齐最后的值。"));
 
     // 下面一行实时显示：现在的值填进去会发什么；填错了显示原因
     auto *preview = new QLabel(&dialog);
@@ -482,7 +488,7 @@ void SliderTile::openSettings()
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
-    form->addRow(QString(), whileDragging);
+    form->addRow(tr("发送时机"), trigger);
     form->addRow(preview);
     form->addRow(buttons);
     refresh();  // 表单排好之后再刷一次：要按选的发送方式藏起不用的行
@@ -498,7 +504,10 @@ void SliderTile::openSettings()
     m_commandId = source->currentData().toString();
     m_command = command->text().trimmed();  // 选了指令也留着自己填的，切回「自己填写」时还在
     m_lineEnding = ending->currentData().toByteArray();
-    m_sendWhileDragging = whileDragging->isChecked();
+    m_sendWhileDragging = trigger->currentData().toString() != QLatin1String("release");
+    m_sendOnRelease = trigger->currentData().toString() != QLatin1String("change");
+    m_explicitTrigger = true;
+    m_sendTimer->stop();
     m_lastSent.clear();  // 命令可能改了：下次值变了一定发
     refreshToolTip();
     applyRange();
@@ -521,6 +530,7 @@ QJsonObject SliderTile::saveSettings() const
         {"commandId", m_commandId},
         {"variable", m_variableName},
         {"sendWhileDragging", m_sendWhileDragging},
+        {"sendTrigger", m_explicitTrigger ? (m_sendWhileDragging ? (m_sendOnRelease ? "both" : "change") : "release") : "legacy"},
         {"value", m_value},
     };
 }
@@ -541,7 +551,16 @@ void SliderTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_commandId = settings.value("commandId").toString();
     m_variableName = settings.value("variable").toString();
+    m_sendTimer->stop();
+    m_lastSent.clear();
     m_sendWhileDragging = settings.value("sendWhileDragging").toBool(false);
+    m_sendOnRelease = true;
+    const QString trigger = settings.value("sendTrigger").toString();
+    m_explicitTrigger = trigger == QLatin1String("release") || trigger == QLatin1String("change") || trigger == QLatin1String("both");
+    if (m_explicitTrigger) {
+        m_sendWhileDragging = trigger != QLatin1String("release");
+        m_sendOnRelease = trigger != QLatin1String("change");
+    }
     m_value = settings.value("value").toDouble(m_minimum);
     refreshToolTip();
     applyRange();
