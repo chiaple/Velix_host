@@ -3,6 +3,10 @@
 #include <QTest>
 #include <QToolButton>
 #include <QUndoStack>
+#include <QTabBar>
+#include <QStackedWidget>
+#include <QScrollArea>
+#include "ui/pageclosecommand.h"
 
 #include "ui/buttontile.h"
 #include "ui/tilecanvas.h"
@@ -14,6 +18,8 @@ private slots:
     void lockedButtonStillSends();
     void closeUndoKeepsStateAndLifetime();
     void resizeCanBeUndone();
+    void pageCloseRestoresInstanceAndHistory();
+    void pageCloseOrderAndLifetime();
 };
 
 void TestLayoutLock::lockedButtonStillSends()
@@ -116,6 +122,91 @@ void TestLayoutLock::resizeCanBeUndone()
     QCOMPARE(tile->gridRect(), before);
     canvas.undoStack()->redo();
     QCOMPARE(tile->gridRect(), after);
+}
+
+void TestLayoutLock::pageCloseRestoresInstanceAndHistory()
+{
+    QTabBar tabs;
+    QStackedWidget pages;
+    QUndoStack history;
+    QObject::connect(&tabs, &QTabBar::currentChanged, &pages, &QStackedWidget::setCurrentIndex);
+    auto add = [&](const QString &name) {
+        auto *scroll = new QScrollArea;
+        auto *canvas = new TileCanvas(nullptr, &history);
+        scroll->setWidget(canvas);
+        pages.addWidget(scroll); tabs.addTab(name);
+        QObject::connect(canvas, &TileCanvas::historyActivated, &tabs, [&, scroll] { tabs.setCurrentIndex(pages.indexOf(scroll)); });
+        return canvas;
+    };
+    auto *first = add(QStringLiteral("第一页面"));
+    auto *second = add(QStringLiteral("第二页面"));
+    auto *tile = new ButtonTile(QStringLiteral("保留配置"));
+    tile->loadJson({{"settings", QJsonObject{{"command", "ON"}, {"trigger", "both"}, {"releaseCommand", "OFF"}}}});
+    const QRect geometry(30, 20, 80, 30);
+    first->addTile(tile, geometry, true);
+    first->setScreen(true);
+    const QJsonObject saved = tile->toJson();
+    QPointer<TileCanvas> retained(first);
+    QPointer<Tile> button(tile);
+    auto *page = pages.widget(0);
+    history.push(new PageCloseCommand(&tabs, &pages, 0));
+    QCOMPARE(tabs.count(), 1); QCOMPARE(pages.count(), 1);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(retained && button);
+    history.undo();
+    QCOMPARE(pages.widget(0), page);
+    QCOMPARE(tabs.tabText(0), QStringLiteral("第一页面"));
+    QCOMPARE(tabs.currentIndex(), 0);
+    QCOMPARE(tile->toJson(), saved);
+    QVERIFY(first->isScreen());
+    history.undo(); // 接着撤销原来的添加控件操作。
+    QVERIFY(first->tiles().isEmpty());
+    history.redo();
+    QCOMPARE(first->tiles().size(), 1);
+    QCOMPARE(tile->gridRect(), geometry);
+    history.redo();
+    QCOMPARE(pages.count(), 1);
+    history.undo();
+    second->addTile(new ButtonTile(QStringLiteral("新编辑")), QRect(0, 0, 80, 30), true);
+    QCOMPARE(tabs.currentIndex(), 1);
+    history.undo();
+    QCOMPARE(tabs.currentIndex(), 1);
+    QVERIFY(second->tiles().isEmpty());
+    history.undo(); // 跨页面撤销时要切回实际被修改的页面。
+    QCOMPARE(tabs.currentIndex(), 0);
+    QVERIFY(first->tiles().isEmpty());
+    QVERIFY(!history.canUndo());
+}
+
+void TestLayoutLock::pageCloseOrderAndLifetime()
+{
+    QTabBar tabs;
+    QStackedWidget pages;
+    QUndoStack history;
+    history.setUndoLimit(2);
+    QObject::connect(&tabs, &QTabBar::currentChanged, &pages, &QStackedWidget::setCurrentIndex);
+    for (const QString &name : {QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C")}) {
+        pages.addWidget(new QWidget); tabs.addTab(name);
+    }
+    tabs.setCurrentIndex(2);
+    QPointer<QWidget> a = pages.widget(0), b = pages.widget(1), c = pages.widget(2);
+    history.push(new PageCloseCommand(&tabs, &pages, 1));
+    QCOMPARE(pages.currentWidget(), c.data()); // 关闭非当前页不能切错页面。
+    history.push(new PageCloseCommand(&tabs, &pages, 0));
+    QCOMPARE(tabs.count(), 1);
+    history.undo(); history.undo();
+    QCOMPARE(pages.widget(0), a.data()); QCOMPARE(pages.widget(1), b.data()); QCOMPARE(pages.widget(2), c.data());
+    QCOMPARE(tabs.tabText(0), QStringLiteral("A")); QCOMPARE(tabs.tabText(1), QStringLiteral("B"));
+    history.redo(); history.redo();
+    history.clear();
+    QVERIFY(a.isNull() && b.isNull());
+    QVERIFY(c); // 清历史只释放关闭的页，当前页保留。
+    pages.addWidget(new QWidget); tabs.addTab(QStringLiteral("D"));
+    QPointer<QWidget> restored = pages.widget(0);
+    history.push(new PageCloseCommand(&tabs, &pages, 0));
+    history.undo();
+    history.clear();
+    QVERIFY(restored); // 清理撤销后的命令不能删除已恢复的页面。
 }
 
 QTEST_MAIN(TestLayoutLock)

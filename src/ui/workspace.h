@@ -17,6 +17,7 @@ class QStackedWidget;
 class QTabBar;
 class QPushButton;
 class QUndoGroup;
+class QUndoStack;
 class QTimer;
 class QToolButton;
 class ChannelStore;
@@ -106,7 +107,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    Tile *createTile(const QString &type);  // 工厂：按类型名造出对应的控件
+    Tile *createTile(const QString &type);
+    bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
     TileCanvas *currentCanvas() const;
 
@@ -161,6 +163,7 @@ private:
     QAction *m_redoAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
     QList<QWidget *> m_addButtons;
     QUndoGroup *m_undoGroup = nullptr;
+    QUndoStack *m_layoutHistory = nullptr;
     QToolButton *m_closeNotice = nullptr;
     QTimer *m_noticeTimer = nullptr;
 };

@@ -32,7 +32,7 @@ public:
     static constexpr int kRowHeight = 5;  // 一行的高度，像素
     static constexpr int kGap = 10;       // 控件之间的间距，像素
 
-    explicit TileCanvas(QWidget *parent = nullptr);
+    explicit TileCanvas(QWidget *parent = nullptr, QUndoStack *history = nullptr);
 
     // 放一个控件进来。cells 能放就放在那里，放不下(或者没给)就找第一个空位
     void addTile(Tile *tile, QRect cells = {}, bool record = false);
@@ -51,6 +51,9 @@ public:
 
     // 页面空着时显示在正中间的东西(说明文字 + 快捷按钮)，由工作台做好交进来；放了控件就藏起来
     void setEmptyWidget(QWidget *widget);
+
+signals:
+    void historyActivated(); // 撤销/重做时，工作台先切回这个画布。
 
 protected:
     void resizeEvent(QResizeEvent *event) override;

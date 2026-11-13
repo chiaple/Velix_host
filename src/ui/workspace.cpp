@@ -1,6 +1,7 @@
 #include "ui/workspace.h"
 #include "ui/tilecatalogdialog.h"
 #include "ui/tileusage.h"
+#include "ui/pageclosecommand.h"
 #include <QPointer>
 
 #include <QDir>
@@ -163,6 +164,11 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     qApp->installEventFilter(this);
 
     m_undoGroup = new QUndoGroup(this);
+    m_layoutHistory = new QUndoStack(this);
+    m_layoutHistory->setUndoLimit(100);
+    m_undoGroup->addStack(m_layoutHistory);
+    m_undoGroup->setActiveStack(m_layoutHistory);
+    connect(m_layoutHistory, &QUndoStack::indexChanged, this, &Workspace::pageChanged);
     auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
     auto *redo = m_undoGroup->createRedoAction(this, tr("重做"));
     undo->setShortcut(QKeySequence::Undo);
@@ -198,7 +204,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
     addMenu->addMenu(templateMenu());
-    // 撤销 / 重做当前页面的布局编辑(添加、关闭、移动、缩放控件)。能不能点由 QUndoGroup 自己管
+    // 撤销 / 重做工作台布局编辑(添加、关闭、移动、缩放控件及关闭页面)。能不能点由 QUndoGroup 自己管
     addMenu->addSeparator();
     addMenu->addAction(m_undoAction);
     addMenu->addAction(m_redoAction);
@@ -281,7 +287,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_tabBar, &QTabBar::currentChanged, this, &Workspace::pageChanged);  // 主窗口看命令行是不是看得见了
     connect(m_tabBar, &QTabBar::currentChanged, this, [this] {
         m_closeNotice->hide();
-        m_undoGroup->setActiveStack(!m_layoutLocked && currentCanvas() ? currentCanvas()->undoStack() : nullptr);
+        m_undoGroup->setActiveStack(!m_layoutLocked ? m_layoutHistory : nullptr);
     });
     connect(m_tabBar, &QTabBar::tabMoved, this, [this](int from, int to) {
         // 拖动标签换了顺序：页面内容也跟着挪，保持一一对应
@@ -362,6 +368,7 @@ Workspace::~Workspace()
     const QList<QObject *> children = findChildren<QObject *>();
     for (QObject *child : children)
         child->disconnect(this);
+    m_layoutHistory->clear();
 }
 
 void Workspace::setPresenting(bool presenting)
@@ -404,7 +411,7 @@ void Workspace::setLayoutLocked(bool locked)
 {
     m_layoutLocked = locked;
     m_closeNotice->hide();
-    m_undoGroup->setActiveStack(!locked && currentCanvas() ? currentCanvas()->undoStack() : nullptr);
+    m_undoGroup->setActiveStack(!locked ? m_layoutHistory : nullptr);
     const QSignalBlocker blocker(m_lockAction);  // 只改勾选状态，不要再触发 toggled 绕回来
     m_lockAction->setChecked(locked);
     for (QWidget *button : std::as_const(m_addButtons))
@@ -498,9 +505,11 @@ void Workspace::addPage(const QString &name)
 {
     if (m_layoutLocked)
         return;
-    auto *canvas = new TileCanvas;
-    m_undoGroup->addStack(canvas->undoStack());
-    connect(canvas->undoStack(), &QUndoStack::indexChanged, this, &Workspace::pageChanged);
+    auto *canvas = new TileCanvas(nullptr, m_layoutHistory);
+    connect(canvas, &TileCanvas::historyActivated, this, [this, canvas] {
+        for (int i = 0; i < m_stack->count(); ++i)
+            if (canvasAt(i) == canvas) { m_tabBar->setCurrentIndex(i); break; }
+    });
     canvas->setContextMenuPolicy(Qt::CustomContextMenu);  // 右键时发信号，菜单由这里做
     connect(canvas, &QWidget::customContextMenuRequested, this, [this, canvas](const QPoint &pos) {
         showContextMenu(canvas, pos);
@@ -575,12 +584,9 @@ bool Workspace::eventFilter(QObject *watched, QEvent *event)
 
 void Workspace::forEachTile(const std::function<void(Tile *)> &visit)
 {
-    for (int i = 0; i < m_stack->count(); ++i) {
-        if (TileCanvas *canvas = canvasAt(i)) {
-            for (Tile *tile : canvas->tiles())
-                visit(tile);
-        }
-    }
+    // 暂存的关闭页面也跟着更新通道绑定，恢复时不会指向已删除的旧通道。
+    for (auto *canvas : m_stack->findChildren<TileCanvas *>())
+        for (Tile *tile : canvas->tiles()) visit(tile);
 }
 
 TileCanvas *Workspace::canvasAt(int index) const
@@ -596,26 +602,25 @@ TileCanvas *Workspace::currentCanvas() const
 
 void Workspace::closePage(int index)
 {
-    if (m_layoutLocked)
-        return;
+    if (m_layoutLocked || m_tabBar->count() <= 1) return;
+    QPointer<QWidget> page = m_stack->widget(index);
     TileCanvas *canvas = canvasAt(index);
-    if (canvas && !canvas->tiles().isEmpty()) {
-        const auto answer = QMessageBox::question(
-            this, tr("关闭页面"),
-            tr("「%1」上有 %2 个控件，关闭后一起删掉，确定吗？").arg(m_tabBar->tabText(index)).arg(canvas->tiles().size()));
-        if (answer != QMessageBox::Yes)
-            return;
+    if (!page || !canvas) return;
+    if (!canvas->tiles().isEmpty()) {
+        const auto answer = QMessageBox::question(this, tr("关闭页面"),
+            tr("「%1」上有 %2 个控件，关闭后可通过「撤销」恢复，确定关闭吗？")
+                .arg(m_tabBar->tabText(index)).arg(canvas->tiles().size()));
+        if (answer != QMessageBox::Yes || !page) return;
     }
-
-    // 先把页面内容拿掉再删标签：删标签会切到别的页，那时内容那边要已经对得上
-    QWidget *page = m_stack->widget(index);
-    m_stack->removeWidget(page);
-    m_tabBar->removeTab(index);
-    updateCloseButtons();
-    page->deleteLater();
-
-    if (m_tabBar->count() == 0)
-        addPage();  // 至少留一个页面
+    index = m_stack->indexOf(page);
+    if (index < 0 || m_tabBar->count() <= 1 || m_layoutLocked) return;
+    m_layoutHistory->push(new PageCloseCommand(m_tabBar, m_stack, index, [this] {
+        updateCloseButtons();
+        emit pageChanged();
+    }));
+    m_closeNotice->setText(tr("已关闭页面 · 撤销"));
+    m_closeNotice->show();
+    m_noticeTimer->start(5000);
 }
 
 // 至少要留一个页面：只剩一页时把它的 ✕ 藏起来，不然点了只会关掉再新建一页，看着像删不掉
@@ -644,6 +649,7 @@ void Workspace::renamePage(int index)
 
 void Workspace::removeAllPages()
 {
+    m_layoutHistory->clear();
     while (m_tabBar->count() > 0) {
         QWidget *page = m_stack->widget(0);
         m_stack->removeWidget(page);
@@ -669,7 +675,9 @@ Tile *Workspace::createTile(const QString &type)
     else if (type == QLatin1String("button")) {
         auto *button = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
         button->setAutomationStore(m_automation);
-        connect(button, &ButtonTile::flowRequested, this, &Workspace::flowRequested);
+        connect(button, &ButtonTile::flowRequested, this, [this, button](const QString &id) {
+            if (isOpenTile(button)) emit flowRequested(id);
+        });
         tile = button;
     }
     else if (type == QLatin1String("switch"))
@@ -739,8 +747,19 @@ Tile *Workspace::createTile(const QString &type)
         return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)
 
     connect(tile, &Tile::closeRequested, this, &Workspace::removeTile);
-    connect(tile, &Tile::commandRequested, this, &Workspace::commandRequested);
+    connect(tile, &Tile::commandRequested, this, [this, tile](const QByteArray &payload) {
+        if (isOpenTile(tile)) emit commandRequested(payload);
+    });
     return tile;
+}
+
+bool Workspace::isOpenTile(const Tile *tile) const
+{
+    for (int i = 0; i < m_stack->count(); ++i) {
+        const auto *canvas = canvasAt(i);
+        if (canvas && tile->parentWidget() == canvas) return true;
+    }
+    return false;
 }
 
 Tile *Workspace::addTile(const QString &type, QRect cells)
@@ -777,6 +796,7 @@ void Workspace::removeTile(Tile *tile)
         return;
     if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget())) {
         canvas->closeTile(tile);
+        m_closeNotice->setText(tr("已关闭控件 · 撤销"));
         m_closeNotice->show();
         m_noticeTimer->start(5000);
     }
@@ -1178,8 +1198,6 @@ void Workspace::addPageFromTemplate(const QJsonObject &pageTemplate)
     if (TileCanvas *canvas = currentCanvas())
         canvas->setScreen(pageTemplate.value("screen").toBool());
     addTilesFromJson(pageTemplate.value("tiles").toArray());
-    if (TileCanvas *canvas = currentCanvas())
-        canvas->undoStack()->clear();  // 新页面的「撤销」不撤到模板摆的控件
 }
 
 QMenu *Workspace::templateMenu()

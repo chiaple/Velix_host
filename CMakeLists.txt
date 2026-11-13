@@ -368,6 +368,7 @@ qt_add_executable(appVelixHost
     src/ui/lineending.cpp
     src/ui/workspace.h
     src/ui/workspace.cpp
+    src/ui/pageclosecommand.cpp src/ui/pageclosecommand.h
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
     src/ui/tileusage.cpp src/ui/tileusage.h
     src/ui/timelinebar.h
@@ -692,6 +693,7 @@ target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6:
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
 
 qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
+    src/ui/pageclosecommand.cpp src/ui/pageclosecommand.h
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
     src/ui/tilecanvas.cpp src/ui/tilecanvas.h

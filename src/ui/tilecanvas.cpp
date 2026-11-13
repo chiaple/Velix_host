@@ -20,14 +20,18 @@ namespace {
 class LayoutCommand : public QUndoCommand
 {
 public:
-    LayoutCommand(const QString &text, std::function<void()> forward, std::function<void()> backward,
+    LayoutCommand(TileCanvas *canvas, const QString &text, std::function<void()> forward, std::function<void()> backward,
                   std::function<void()> cleanup = {}, bool alreadyApplied = false)
-        : QUndoCommand(text), m_forward(std::move(forward)), m_backward(std::move(backward)),
+        : QUndoCommand(text), m_canvas(canvas), m_forward(std::move(forward)), m_backward(std::move(backward)),
           m_cleanup(std::move(cleanup)), m_skipFirst(alreadyApplied) {}
     ~LayoutCommand() override { if (m_cleanup) m_cleanup(); }
-    void redo() override { if (m_skipFirst) m_skipFirst = false; else m_forward(); }
-    void undo() override { m_backward(); }
+    void redo() override {
+        if (m_skipFirst) { m_skipFirst = false; return; }
+        if (m_canvas) { emit m_canvas->historyActivated(); if (m_canvas) m_forward(); }
+    }
+    void undo() override { if (m_canvas) { emit m_canvas->historyActivated(); if (m_canvas) m_backward(); } }
 private:
+    QPointer<TileCanvas> m_canvas;
     std::function<void()> m_forward, m_backward, m_cleanup;
     bool m_skipFirst;
 };
@@ -41,11 +45,11 @@ QColor previewOkColor() { return Theme::color(QStringLiteral("accent")); }
 
 } // namespace
 
-TileCanvas::TileCanvas(QWidget *parent)
+TileCanvas::TileCanvas(QWidget *parent, QUndoStack *history)
     : QWidget(parent)
-    , m_undoStack(new QUndoStack(this))
+    , m_undoStack(history ? history : new QUndoStack(this))
 {
-    m_undoStack->setUndoLimit(100);
+    if (!history) m_undoStack->setUndoLimit(100);
     setMinimumWidth(300);
 }
 
@@ -91,7 +95,7 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
     tile->setParent(this);
     if (record) {
         const QPointer<Tile> guarded(tile);
-        m_undoStack->push(new LayoutCommand(tr("添加控件"), [this, guarded, cells] {
+        m_undoStack->push(new LayoutCommand(this, tr("添加控件"), [this, guarded, cells] {
             if (guarded) addTile(guarded, cells);
         }, [this, guarded] {
             if (guarded) { removeTile(guarded); guarded->hide(); }
@@ -141,7 +145,7 @@ void TileCanvas::closeTile(Tile *tile)
         return;
     const QPointer<Tile> guarded(tile);
     const QRect cells = tile->gridRect();
-    m_undoStack->push(new LayoutCommand(tr("关闭控件"), [this, guarded] {
+    m_undoStack->push(new LayoutCommand(this, tr("关闭控件"), [this, guarded] {
         if (guarded) { removeTile(guarded); guarded->hide(); }
     }, [this, guarded, cells] {
         if (guarded) addTile(guarded, cells);
@@ -463,7 +467,7 @@ void TileCanvas::endDrag()
     const QRect after = tile->gridRect();
     if (before != after) {
         const QPointer<Tile> guarded(tile);
-        m_undoStack->push(new LayoutCommand(operation,
+        m_undoStack->push(new LayoutCommand(this, operation,
             [this, guarded, after] { restoreGeometry(guarded, after); },
             [this, guarded, before] { restoreGeometry(guarded, before); },
             [lifetime = retainTile(tile)] { Q_UNUSED(lifetime); }, true));
