@@ -288,8 +288,20 @@ MainWindow::MainWindow(QWidget *parent)
     connectDataFlow();
     setupShortcuts();
 
+    m_ambientClock.start();
+    m_ambientTimer = new QTimer(this);
+    m_ambientTimer->setInterval(66);
+    connect(m_ambientTimer, &QTimer::timeout, this, [this] {
+        if (!isVisible() || isMinimized()) return;
+        m_ambientBackground = Theme::ambientFrame(m_ambientClock.elapsed() / 1000.0);
+        update();
+        m_toolBar->update();
+    });
+    syncAmbientBackground();
+
     // 外观变了(换了背景图、调了暗化、开关毛玻璃)：重画一遍窗口底层，光晕颜色也跟着新配色换
     connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
+        syncAmbientBackground();
         updateGlass();
         updateBrandGlow();
         updateRecordButton();
@@ -321,6 +333,19 @@ MainWindow::MainWindow(QWidget *parent)
     });
 }
 
+void MainWindow::syncAmbientBackground()
+{
+    const auto settings = Theme::settings();
+    if (settings.ambientBackground) {
+        m_ambientBackground = Theme::ambientFrame(m_ambientClock.elapsed() / 1000.0);
+        if (settings.ambientMotion) m_ambientTimer->start();
+        else m_ambientTimer->stop();
+    } else {
+        m_ambientTimer->stop();
+        m_ambientBackground = {};
+    }
+}
+
 void MainWindow::updateGlass()
 {
     // 启动时没开毛玻璃的话，窗口不是按可以透明的方式建的，加了也看不到，不用管
@@ -335,7 +360,7 @@ void MainWindow::updateGlass()
 
 void MainWindow::paintEvent(QPaintEvent *event)
 {
-    if (Theme::backgroundImage().isNull())
+    if (!Theme::settings().ambientBackground && Theme::backgroundImage().isNull())
         QMainWindow::paintEvent(event);  // 没设背景图：照常，底色由样式表画
     QPainter painter(this);
     paintBackground(painter);
@@ -377,6 +402,13 @@ void MainWindow::positionFocusLog()
 
 void MainWindow::paintBackground(QPainter &painter)
 {
+    if (Theme::settings().ambientBackground) {
+        painter.save();
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawPixmap(rect(), m_ambientBackground);
+        painter.restore();
+        return;
+    }
     const QPixmap &image = Theme::backgroundImage();
     if (image.isNull())
         return;

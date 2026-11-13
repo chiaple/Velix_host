@@ -22,6 +22,9 @@
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QWidget>
+#include <QPainter>
+#include <QRadialGradient>
+#include <cmath>
 
 namespace Theme {
 
@@ -180,7 +183,7 @@ void rebuild()
     QColor inputSolid = g_current.value(QStringLiteral("inputBg"));
     inputSolid.setAlpha(255);
     g_current.insert(QStringLiteral("inputSolidBg"), inputSolid);
-    const bool seeThrough = !background().isNull() || glassActive();
+    const bool seeThrough = g_settings.ambientBackground || !background().isNull() || glassActive();
     g_current.insert(QStringLiteral("mainWindowBg"),
                      seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
 
@@ -322,6 +325,9 @@ QJsonObject Settings::toJson() const
                                           {"opacity", backgroundLogOpacity},
                                           {"style", backgroundLogHacker ? "hacker" : "plain"}}},
             {"background", QJsonObject{{"image", backgroundImage},
+                                       {"ambient", ambientBackground},
+                                       {"ambientMotion", ambientMotion},
+                                       {"ambientStrength", ambientStrength},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
                                        {"dim", imageDim},
@@ -362,6 +368,9 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
     settings.backgroundLogHacker = log.value("style").toString() == QLatin1String("hacker");
     const QJsonObject background = json.value("background").toObject();
+    settings.ambientBackground = background.value("ambient").toBool(false);
+    settings.ambientMotion = background.value("ambientMotion").toBool(true);
+    settings.ambientStrength = qBound(0, background.value("ambientStrength").toInt(65), 100);
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270
     const QJsonArray crop = background.value("crop").toArray();
@@ -451,7 +460,7 @@ bool glassReady()
 
 bool glassActive()
 {
-    return g_glassReady && g_settings.systemGlass && background().isNull();
+    return g_glassReady && g_settings.systemGlass && !g_settings.ambientBackground && background().isNull();
 }
 
 bool isDark()
@@ -477,6 +486,28 @@ QPixmap loadImage(const QString &path, int rotation)
     if (rotation % 360 != 0)
         image = image.transformed(QTransform().rotate(rotation));
     return QPixmap::fromImage(image);
+}
+
+QPixmap ambientFrame(double seconds)
+{
+    QPixmap frame(384, 240);
+    frame.fill(color(QStringLiteral("windowBg")));
+    QPainter painter(&frame);
+    const double t = g_settings.ambientMotion ? seconds * 0.045 : 0;
+    const QString keys[] = {QStringLiteral("ambientBlue"), QStringLiteral("ambientViolet"),
+                            QStringLiteral("ambientPink"), QStringLiteral("ambientTeal")};
+    for (int i = 0; i < 4; ++i) {
+        const double phase = i * 1.5707963267948966;
+        const QPointF center(192 + 165 * std::cos(t + phase), 120 + 105 * std::sin(t * 0.83 + phase));
+        QRadialGradient glow(center, 275);
+        QColor tint = color(keys[i]);
+        tint.setAlphaF(tint.alphaF() * qBound(0, g_settings.ambientStrength, 100) / 100.0);
+        glow.setColorAt(0, tint);
+        tint.setAlpha(0);
+        glow.setColorAt(1, tint);
+        painter.fillRect(frame.rect(), glow);
+    }
+    return frame;
 }
 
 const QPixmap &backgroundImage()

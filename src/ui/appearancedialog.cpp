@@ -17,6 +17,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSlider>
+#include <QSignalBlocker>
 #include <QTabBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -196,6 +197,33 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         preview();
     });
 
+    auto *ambientBox = new QGroupBox(tr("流光渐变"), this);
+    m_ambient = new QCheckBox(tr("启用彩色流光背景"), ambientBox);
+    m_ambient->setObjectName(QStringLiteral("ambientBackground"));
+    m_ambientMotion = new QCheckBox(tr("颜色缓慢流动"), ambientBox);
+    m_ambientStrength = new QSlider(Qt::Horizontal, ambientBox);
+    m_ambientStrength->setRange(0, 100);
+    m_ambientValue = new QLabel(ambientBox);
+    auto *ambientGrid = new QGridLayout(ambientBox);
+    ambientGrid->addWidget(m_ambient, 0, 0, 1, 3);
+    ambientGrid->addWidget(m_ambientMotion, 1, 0, 1, 3);
+    ambientGrid->addWidget(new QLabel(tr("色彩浓度"), ambientBox), 2, 0);
+    ambientGrid->addWidget(m_ambientStrength, 2, 1);
+    ambientGrid->addWidget(m_ambientValue, 2, 2);
+    auto *ambientNote = new QLabel(tr("蓝紫、粉色与青色柔和交融。启用时替代背景图；调低上方不透明度可让面板透出流光。"), ambientBox);
+    ambientNote->setWordWrap(true);
+    ambientNote->setProperty("role", "note");
+    ambientGrid->addWidget(ambientNote, 3, 0, 1, 3);
+    connect(m_ambient, &QCheckBox::toggled, this, [this](bool on) {
+        m_edited.ambientBackground = on; refreshBackground(); preview();
+    });
+    connect(m_ambientMotion, &QCheckBox::toggled, this, [this](bool on) {
+        m_edited.ambientMotion = on; preview();
+    });
+    connect(m_ambientStrength, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.ambientStrength = value; refreshBackground(); preview();
+    });
+
     // ---- 背景图：白天、夜间共用一张 ----
     auto *backgroundBox = new QGroupBox(tr("背景图"), this);
     auto *chooseImage = new QPushButton(tr("选择图片…"), backgroundBox);
@@ -330,6 +358,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     layout->addLayout(modeRow);
     layout->addLayout(windowGrid);
     layout->addSpacing(8);
+    layout->addWidget(ambientBox);
     layout->addWidget(backgroundBox);
     layout->addWidget(logBox);
     layout->addSpacing(4);
@@ -396,13 +425,20 @@ void AppearanceDialog::cropImage()
 
 void AppearanceDialog::refreshBackground()
 {
+    const QSignalBlocker a(m_ambient), b(m_ambientMotion), c(m_ambientStrength);
+    m_ambient->setChecked(m_edited.ambientBackground);
+    m_ambientMotion->setChecked(m_edited.ambientMotion);
+    m_ambientStrength->setValue(m_edited.ambientStrength);
+    m_ambientMotion->setEnabled(m_edited.ambientBackground);
+    m_ambientStrength->setEnabled(m_edited.ambientBackground);
+    m_ambientValue->setText(QStringLiteral("%1%").arg(m_edited.ambientStrength));
     const bool hasImage = !m_edited.backgroundImage.isEmpty();
     m_imageName->setText(hasImage ? tr("已设置背景图") : tr("没有背景图"));
     m_clearImage->setEnabled(hasImage);
     m_cropImage->setEnabled(hasImage);
     // 没有背景图时这两个滑条不起作用，灰掉
-    m_dim->setEnabled(hasImage);
-    m_blur->setEnabled(hasImage);
+    m_dim->setEnabled(hasImage && !m_edited.ambientBackground);
+    m_blur->setEnabled(hasImage && !m_edited.ambientBackground);
     // 控件、面板的不透明度：有背景图或开了毛玻璃才起作用
     m_tileOpacity->setEnabled(seeThrough());
     m_panelOpacity->setEnabled(seeThrough());
@@ -411,6 +447,8 @@ void AppearanceDialog::refreshBackground()
     m_glass->setEnabled(Theme::glassSupported());
     if (!Theme::glassSupported())
         m_glassNote->setText(tr("要 macOS 或 Windows 11(22H2 以上)，这台电脑的系统不支持"));
+    else if (m_edited.systemGlass && m_edited.ambientBackground)
+        m_glassNote->setText(tr("流光渐变正在替代窗口毛玻璃，关闭流光后恢复"));
     else if (m_edited.systemGlass && hasImage)
         m_glassNote->setText(tr("设了背景图时，图会把毛玻璃整个盖住；想用毛玻璃先点「不用背景图」"));
     else if (m_edited.systemGlass && !Theme::glassReady())
@@ -426,7 +464,7 @@ void AppearanceDialog::refreshBackground()
 
 bool AppearanceDialog::seeThrough() const
 {
-    return !m_edited.backgroundImage.isEmpty() || (Theme::glassSupported() && m_edited.systemGlass);
+    return m_edited.ambientBackground || !m_edited.backgroundImage.isEmpty() || (Theme::glassSupported() && m_edited.systemGlass);
 }
 
 void AppearanceDialog::save()

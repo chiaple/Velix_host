@@ -26,6 +26,7 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void ambientSettingsAndFrames();
     void plainSettings();
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
@@ -33,6 +34,36 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::ambientSettingsAndFrames()
+{
+    RestoreLogAppearance restore;
+    QVERIFY(!Theme::Settings::fromJson({}).ambientBackground);
+    Theme::Settings settings;
+    settings.ambientBackground = true;
+    settings.ambientMotion = false;
+    settings.ambientStrength = 72;
+    settings.backgroundImage = QStringLiteral("preserved.png");
+    const auto restored = Theme::Settings::fromJson(settings.toJson());
+    QVERIFY(restored.ambientBackground);
+    QVERIFY(!restored.ambientMotion);
+    QCOMPARE(restored.ambientStrength, 72);
+    QCOMPARE(restored.backgroundImage, settings.backgroundImage);
+    QCOMPARE(Theme::Settings::fromJson({{"background", QJsonObject{{"ambientStrength", 500}}}}).ambientStrength, 100);
+    Theme::setSettings(settings, false);
+    const QImage still = Theme::ambientFrame(0).toImage();
+    QCOMPARE(still, Theme::ambientFrame(50).toImage());
+    settings.ambientMotion = true;
+    settings.panelOpacity = 0;
+    Theme::setSettings(settings, false);
+    QVERIFY(still != Theme::ambientFrame(50).toImage());
+    QCOMPARE(Theme::color(QStringLiteral("mainWindowBg")).alpha(), 0);
+    QCOMPARE(Theme::color(QStringLiteral("surfaceBg")).alpha(), 0);
+    settings.ambientStrength = 0;
+    Theme::setSettings(settings, false);
+    const QImage plain = Theme::ambientFrame(0).toImage();
+    QCOMPARE(plain.pixelColor(192, 120), Theme::color(QStringLiteral("windowBg")));
+}
 
 void TestTheme::plainSettings()
 {

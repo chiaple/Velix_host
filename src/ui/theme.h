@@ -56,6 +56,9 @@ struct Settings
     QHash<QString, QColor> light;  // 白天改过的颜色
 
     // 背景图(夜间、白天共用)。路径是复制到程序数据目录里的那一份，原图删了也不影响
+    bool ambientBackground = false; // 流光渐变优先于背景图，关闭后恢复原图
+    bool ambientMotion = true;
+    int ambientStrength = 65; // 0 ~ 100%
     QString backgroundImage;  // 空 = 不用背景图
     int imageRotation = 0;    // 顺时针转了多少度：0、90、180、270(先转再裁剪)
     QRectF imageCrop;         // 用图片的哪一块(转过之后的图)(相对比例，(0,0,1,1) 是整张图)；空的 = 整张图居中铺满
@@ -104,6 +107,8 @@ bool glassReady();
 bool glassActive();
 // 现在用的背景图(没设或者读不出来是空的)。主窗口自己把它画在最底下
 const QPixmap &backgroundImage();
+// 固定小尺寸的柔和渐变帧，主窗口缓存后放大，不在高分辨率窗口上反复模糊。
+QPixmap ambientFrame(double seconds);
 // 读一张图片并转好：先按照片里记录的拍摄方向摆正(手机竖着拍的照片)，再顺时针转 rotation 度
 QPixmap loadImage(const QString &path, int rotation = 0);
 // 把用户选的图片复制到程序数据目录，返回复制后的路径(失败返回空)。以后原图挪走、删掉也不影响

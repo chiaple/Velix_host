@@ -177,6 +177,10 @@ private:
     QList<ConnectionPanel *> m_panels;  // 每种连接方式一个面板(里面带着它的数据源)
 
     // 缩放好的背景图：窗口大小或图片变了才重新缩放(缩放大图很慢，不能每次重画都做)
+    QPixmap m_ambientBackground;
+    QTimer *m_ambientTimer = nullptr;
+    QElapsedTimer m_ambientClock;
+    void syncAmbientBackground();
     QPixmap m_scaledBackground;
     QSize m_scaledFor;
     qint64 m_scaledKey = 0;
