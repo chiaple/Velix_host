@@ -187,7 +187,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_undoGroup, &QUndoGroup::indexChanged, m_closeNotice, &QWidget::hide);
     // 保留统一的工作台菜单，撤销入口与之并列。
     auto *addMenu = new QMenu(this);
-    auto *catalogAction = addMenu->addAction(tr("添加控件…"), this, [this] { showTileCatalog(); });
+    auto *catalogAction = addMenu->addAction(tr("更多控件…"), this, [this] { showTileCatalog(); });
     catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
     catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
     connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu, catalogAction] {
@@ -842,7 +842,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         return;
     }
     fillQuickMenu(&menu, nullptr, canvas, pos);
-    menu.addAction(tr("添加控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
+    menu.addAction(tr("更多控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
                    [this] { emit presentRequested(!m_presenting); });
