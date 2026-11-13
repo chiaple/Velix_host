@@ -114,7 +114,10 @@ void TimelineBar::refreshSlider()
     } else {
         const double buffered = double(m_store->bufferedFrames());
         maxBack = qMax(0.0, buffered - shown);
-        back = buffered - double(range.first + range.count) + range.fraction;  // 继续后滑回最新的途中还差多少
+        // 触发对齐停在最新一次有效触发上，仍属于实时接收；不能把两次触发之间
+        // 累积的延迟当成用户回看历史，否则滑块会周期性左移、再跳回右边。
+        back = m_window->triggerState() == TimeWindow::TriggerState::Triggered
+                   ? 0.0 : buffered - double(range.first + range.count) + range.fraction;
     }
     // 换成滑块的长度(占滑轨的几成)和位置(0 = 最左，1 = 最右)
     double width = shown / (maxBack + shown);

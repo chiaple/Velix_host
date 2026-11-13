@@ -766,6 +766,9 @@ qt_add_executable(tst_joystick tests/tst_joystick.cpp
 target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
 qt_add_executable(tst_theme tests/tst_theme.cpp
+    src/ui/timelinebar.cpp src/ui/timelinebar.h
+    src/ui/timelineslider.cpp src/ui/timelineslider.h
+    src/ui/smoothing.cpp src/ui/smoothing.h
     src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
     src/ui/tileusage.cpp src/ui/tileusage.h

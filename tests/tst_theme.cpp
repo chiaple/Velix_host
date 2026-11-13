@@ -21,6 +21,11 @@
 #include "ui/tileusage.h"
 #include "ui/ambientrenderer.h"
 #include <QTimer>
+#include <cmath>
+#include "ui/timelinebar.h"
+#include "ui/timelineslider.h"
+#include "data/channelstore.h"
+#include "data/timewindow.h"
 #include <QSettings>
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
@@ -37,6 +42,7 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void timelineLiveTriggerDoesNotJitter();
     void quickTilesPersistAndRank();
     void catalogSearchCategoriesAndSelection();
     void appearanceCanShrinkAndScroll();
@@ -53,6 +59,53 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::timelineLiveTriggerDoesNotJitter()
+{
+    RestoreLogAppearance restore;
+    Theme::setSettings(Theme::Settings{}, false);
+    ChannelStore store(2000);
+    TimeWindow window(&store); window.setSize(201); window.setFrameIntervalUs(1000);
+    TimeWindow::Trigger trigger; trigger.enabled = true; trigger.channel = 0; trigger.level = 0;
+    window.setTrigger(trigger);
+    auto append = [&](int count) {
+        QList<QList<float>> frames;
+        const qint64 start = store.totalFrames();
+        for (int i = 0; i < count; ++i) frames.append(QList<float>{float(std::sin(2 * 3.14159265358979323846 * double(start+i) / 100))});
+        store.appendFrames(frames);
+    };
+    append(500);
+    TimelineBar bar(&store, &window); bar.resize(1100, 60); bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    auto *slider = bar.findChild<TimelineSlider *>(QStringLiteral("timeline"));
+    QVERIFY(slider && slider->isEnabled());
+    auto rightEdge = [&] {
+        const QImage image = slider->grab().toImage();
+        for (int x = image.width()-1; x >= 0; --x) {
+            const auto color = image.pixelColor(x, image.height()/2);
+            if (color == Theme::color("accent") || color == Theme::color("accentHover"))
+                return qRound(x / image.devicePixelRatio());
+        }
+        return -1;
+    };
+    const int right = slider->width() - 4;
+    const QRect geometry = slider->geometry();
+    for (int i = 0; i < 16; ++i) {
+        append(i < 6 ? 37 : 137); // 触发点间隙不断变化，并覆盖单位切换和缓冲区滚动。
+        QTest::qWait(55);
+        QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Triggered);
+        QCOMPARE(slider->geometry(), geometry);
+        QVERIFY2(std::abs(rightEdge() - right) <= 1, "实时触发对齐不能让滑块在最新位置附近来回跳");
+    }
+    window.setPaused(true); window.scrollByFrames(100); QTest::qWait(55);
+    const int pausedEdge = rightEdge();
+    QVERIFY(pausedEdge < right - 5); // 暂停回看时仍要显示真实历史位置。
+    // 缓冲区已满，暂停后追加数据仍应保留用户选择的位置。
+    append(100); QTest::qWait(55);
+    QVERIFY(rightEdge() >= 0);
+    window.setPaused(false);
+    QTRY_VERIFY(std::abs(rightEdge() - right) <= 1);
+}
 
 void TestTheme::quickTilesPersistAndRank()
 {
