@@ -4,6 +4,9 @@
 #include <QJsonObject>
 #include <QTest>
 #include <QAction>
+#include <QTimer>
+#include <QLabel>
+#include <QDoubleSpinBox>
 #include <QTableWidget>
 #include <QJsonArray>
 #include "ui/harmonicpanel.h"
@@ -67,6 +70,10 @@ void TestReference::decompositionWithinWaveform()
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", true}, {"spectrum", QJsonObject{{"sampleRate", 1024}}}, {"decomposition", decomposition}}}});
     tile.resize(1100, 700); tile.show(); QVERIFY(QTest::qWaitForWindowExposed(&tile));
     tile.decomposition()->refresh(true);
+    QVERIFY(tile.decomposition()->isAnalyzing());
+    bool heartbeat = false;
+    QTimer::singleShot(0, &tile, [&] { heartbeat = true; });
+    QTRY_VERIFY(heartbeat && !tile.decomposition()->isAnalyzing());
     const auto result = tile.decomposition()->result();
     QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
     const auto selected = tile.decomposition()->saveSettings().value("selected").toArray();
@@ -77,6 +84,25 @@ void TestReference::decompositionWithinWaveform()
     table->item(3, 0)->setCheckState(Qt::Checked);
     QVERIFY(tile.decomposition()->saveSettings().value("selected").toArray().contains(3));
     QVERIFY(result.rmsError({0, 1, 3}) < originalError);
+    auto *status = tile.findChild<QLabel *>("decompositionStatus");
+    QVERIFY(status);
+    QVERIFY(status->text().endsWith(QString::number(result.rmsError({0, 1, 3}), 'g', 4)));
+    auto *retainedItem = table->item(0, 0);
+    store.appendFrames(QList<QList<float>>{QList<float>{1.0f}});
+    tile.decomposition()->refresh();
+    QTRY_VERIFY(!tile.decomposition()->isAnalyzing());
+    QCOMPARE(table->item(0, 0), retainedItem); // 实时数据到来时复用表格条目。
+    QVERIFY(status->text().endsWith(QString::number(tile.decomposition()->result().rmsError({0, 1, 3}), 'g', 4)));
+    // 忙碌时连续改参数只保留最新请求，旧基频不能覆盖新设置。
+    auto *fundamental = tile.findChild<QDoubleSpinBox *>("decompositionFundamental");
+    QVERIFY(fundamental);
+    fundamental->setValue(12);
+    fundamental->setValue(16);
+    QTRY_VERIFY(!tile.decomposition()->isAnalyzing());
+    QCOMPARE(tile.decomposition()->result().fundamentalHz, 16.0);
+    fundamental->setValue(8);
+    QTRY_VERIFY(!tile.decomposition()->isAnalyzing());
+    QCOMPARE(tile.decomposition()->result().fundamentalHz, 8.0);
     const auto saved = tile.toJson();
     WaveformTile restored("restore", &store, &window, &meter); restored.loadJson(saved);
     const auto settings = restored.toJson().value("settings").toObject();
@@ -93,6 +119,12 @@ void TestReference::decompositionWithinWaveform()
     WaveformTile waiting("waiting", &empty, &emptyWindow, &emptyMeter);
     waiting.loadJson(QJsonObject{{"settings", QJsonObject{{"decomposition", QJsonObject{{"channel", 5}, {"shown", true}}}}}});
     QCOMPARE(waiting.toJson().value("settings").toObject().value("decomposition").toObject().value("channel").toInt(), 5);
+    // 关闭分析面板时后台任务仍可安全完成；任务不持有通道存储或界面对象。
+    auto *temporary = new HarmonicPanel(&store, &window, [] { return QList<int>{0}; }, [] { return 1024.0; });
+    temporary->refresh(true);
+    QVERIFY(temporary->isAnalyzing());
+    delete temporary;
+    QTest::qWait(50);
 }
 
 QTEST_MAIN(TestReference)

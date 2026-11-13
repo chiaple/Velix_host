@@ -87,22 +87,41 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
     QVector<QVector<double>> q(columns, QVector<double>(n));
     QVector<QVector<double>> r(columns, QVector<double>(columns, 0));
     QVector<double> projection(columns);
-    // 带二次正交化的 QR，避免非整周期截取及缺失样本破坏幅值/相位。
+    // 每个采样点只计算一次 sin/cos，再递推各次谐波。
+    // 提前分离 Qt 的共享数组，用连续内存做 QR，避免内层循环反复触发 detach 检查。
+    QVector<double *> basis(columns);
+    for (int j = 0; j < columns; ++j) basis[j] = q[j].data();
+    const int *indices = valid.constData();
+    const float *input = samples.data();
+    for (int row = 0; row < n; ++row) {
+        basis[0][row] = 1;
+        const double angle = 2 * pi * fundamentalHz * indices[row] / rate;
+        const double c = std::cos(angle), s = std::sin(angle);
+        double cosine = 1, sine = 0;
+        for (int k = 1; k <= order; ++k) {
+            const double nextCosine = cosine * c - sine * s;
+            sine = sine * c + cosine * s;
+            cosine = nextCosine;
+            basis[2*k - 1][row] = cosine; basis[2*k][row] = sine;
+        }
+    }
+    // 保留二次正交化，精度要求与原算法相同。
     for (int j = 0; j < columns; ++j) {
-        for (int row = 0; row < n; ++row) {
-            const double angle = 2 * pi * ((j + 1) / 2) * fundamentalHz * valid[row] / rate;
-            q[j][row] = j == 0 ? 1 : j % 2 ? std::cos(angle) : std::sin(angle);
-        }
+        double *current = basis[j];
         for (int pass = 0; pass < 2; ++pass) for (int k = 0; k < j; ++k) {
-            double dot = 0; for (int row = 0; row < n; ++row) dot += q[k][row] * q[j][row];
+            const double *previous = basis[k];
+            double dot = 0;
+            for (int row = 0; row < n; ++row) dot += previous[row] * current[row];
             r[k][j] += dot;
-            for (int row = 0; row < n; ++row) q[j][row] -= dot * q[k][row];
+            for (int row = 0; row < n; ++row) current[row] -= dot * previous[row];
         }
-        double norm = 0; for (double v : q[j]) norm += v * v;
+        double norm = 0; for (int row = 0; row < n; ++row) norm += current[row] * current[row];
         norm = std::sqrt(norm);
         if (norm < std::sqrt(double(n)) * 1e-7) { result.error = QStringLiteral("数据不足以区分这些分量，请调整窗口、基频或次数。"); return result; }
         r[j][j] = norm;
-        for (int row = 0; row < n; ++row) { q[j][row] /= norm; projection[j] += q[j][row] * samples[size_t(valid[row])]; }
+        double dot = 0;
+        for (int row = 0; row < n; ++row) { current[row] /= norm; dot += current[row] * input[indices[row]]; }
+        projection[j] = dot;
     }
     QVector<double> coefficients(columns);
     for (int j = columns - 1; j >= 0; --j) {

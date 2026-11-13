@@ -1,4 +1,5 @@
 #include <QTest>
+#include <QElapsedTimer>
 #include <cmath>
 #include <limits>
 #include "analysis/harmonicdecomposition.h"
@@ -10,6 +11,7 @@ private slots:
     void amplitudePhaseAndDc();
     void squareWaveAndAutoFrequency();
     void validationAndMissingSamples();
+    void highOrderWorkload();
 };
 namespace { constexpr double pi = 3.14159265358979323846; }
 void TestHarmonicDecomposition::amplitudePhaseAndDc()
@@ -62,5 +64,23 @@ void TestHarmonicDecomposition::validationAndMissingSamples()
     for (auto &value : samples) value = std::numeric_limits<float>::quiet_NaN();
     QVERIFY(!analyze(samples, 1000, 10).error.isEmpty());
 }
+void TestHarmonicDecomposition::highOrderWorkload()
+{
+    std::vector<float> samples(8192);
+    for (int i = 0; i < int(samples.size()); ++i) {
+        double value = 0.3;
+        for (int k = 1; k <= 16; ++k) value += std::cos(2*pi*8*k*i/1024 + 0.17*k) / k;
+        samples[size_t(i)] = float(value);
+    }
+    QElapsedTimer timer; timer.start();
+    for (int iteration = 0; iteration < 3; ++iteration) {
+        const auto fit = analyze(samples, 1024, iteration == 2 ? 0 : 8, 16);
+        QVERIFY2(fit.error.isEmpty(), qPrintable(fit.error));
+        QCOMPARE(fit.components.size(), 17);
+        QVERIFY(std::abs(fit.components[1].amplitude() - 1) < 1e-5);
+    }
+    qInfo() << "8192 samples / 16 harmonics / 3 analyses:" << timer.elapsed() << "ms";
+}
+
 QTEST_GUILESS_MAIN(TestHarmonicDecomposition)
 #include "tst_harmonicdecomposition.moc"

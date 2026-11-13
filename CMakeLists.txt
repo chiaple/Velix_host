@@ -14,7 +14,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(EMSCRIPTEN)
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Widgets Svg)
 else()
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Widgets SerialPort Svg Test)
+    find_package(Qt6 REQUIRED COMPONENTS Core Concurrent Gui Network Qml Widgets SerialPort Svg Test)
 endif()
 
 # 可选的 Qt 模块：装了才编对应的连接方式(Qt 安装器里在「Additional Libraries」下面勾)，没装的不出现在下拉框里
@@ -554,6 +554,9 @@ set_target_properties(appVelixHost PROPERTIES
 target_link_libraries(appVelixHost
     PRIVATE velixcore Qt6::Widgets Qt6::Svg
 )
+if(TARGET Qt6::Concurrent)
+    target_link_libraries(appVelixHost PRIVATE Qt6::Concurrent)
+endif()
 if(TARGET Qt6::WebSockets)
     target_sources(appVelixHost PRIVATE src/ui/connection/websocketpanel.h src/ui/connection/websocketpanel.cpp)
 endif()
@@ -790,7 +793,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/helptext.cpp src/ui/helptext.h
 )
 qt_add_resources(tst_reference "harmonic_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
-target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_reference COMMAND tst_reference)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h

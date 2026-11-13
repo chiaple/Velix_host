@@ -3,6 +3,10 @@
 #include <QJsonObject>
 #include <QSet>
 #include <functional>
+#include <optional>
+#if !defined(Q_OS_WASM)
+template<typename T> class QFutureWatcher;
+#endif
 #include "analysis/harmonicdecomposition.h"
 class ChannelStore;
 class TimeWindow;
@@ -26,8 +30,30 @@ public:
     void channelRemoved(int index);
     void channelInserted(int index);
     HarmonicDecomposition::Result result() const { return m_result; }
+    bool isAnalyzing() const { return m_running; }
 private:
+    struct Request {
+        std::vector<float> samples;
+        double rate = 0, fundamental = 0;
+        int order = 9;
+        quint64 revision = 0;
+    };
+    struct Bundle {
+        HarmonicDecomposition::Result result;
+        QVector<QVector<double>> waves;
+    };
+    static Bundle calculate(const Request &request);
+    void startAnalysis(Request request);
+    void finishAnalysis(Bundle bundle, quint64 revision);
+    void updateTable();
     void redraw();
+    bool m_running = false;
+    quint64 m_revision = 0, m_runningRevision = 0;
+    std::optional<Request> m_pending;
+    QVector<QVector<double>> m_waves;
+#if !defined(Q_OS_WASM)
+    QFutureWatcher<Bundle> *m_watcher;
+#endif
     ChannelStore *m_store;
     TimeWindow *m_window;
     std::function<QList<int>()> m_channels;
