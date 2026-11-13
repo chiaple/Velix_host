@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QTest>
 #include <QAction>
+#include <QSignalSpy>
 #include <QTimer>
 #include <QLabel>
 #include <QDoubleSpinBox>
@@ -24,10 +25,45 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void triggerToggleDoesNotAccumulateConnections();
     void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
 };
+
+void TestReference::triggerToggleDoesNotAccumulateConnections()
+{
+    ChannelStore store(1000);
+    store.appendFrames({{-1.0f}, {1.0f}});
+    TimeWindow window(&store);
+    FrameRateMeter meter(&store);
+    WaveformTile first("first", &store, &window, &meter);
+    WaveformTile second("second", &store, &window, &meter);
+    auto triggerAction = [](WaveformTile &tile) -> QAction * {
+        for (auto *action : tile.findChildren<QAction *>())
+            if (action->text() == QStringLiteral("触发")) return action;
+        return nullptr;
+    };
+    auto *firstTrigger = triggerAction(first);
+    auto *secondTrigger = triggerAction(second);
+    QVERIFY(firstTrigger);
+    QVERIFY(secondTrigger);
+    // 模拟缩放、暂停、设置变化后再切换：同步勾选不能增加新的连接。
+    for (int i = 0; i < 80; ++i) window.setFrameIntervalUs(1000 + i);
+    QSignalSpy changes(&window, &TimeWindow::changed);
+    for (int i = 0; i < 10; ++i) {
+        firstTrigger->setChecked(true);
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(window.trigger().enabled);
+        QVERIFY(secondTrigger->isChecked());
+        changes.clear();
+        secondTrigger->setChecked(false);
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(!window.trigger().enabled);
+        QVERIFY(!firstTrigger->isChecked());
+        changes.clear();
+    }
+}
 
 void TestReference::hiddenPlotsStopRefreshing()
 {

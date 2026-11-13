@@ -146,37 +146,6 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     connect(window, &TimeWindow::changed, this, [this, window] {
         const QSignalBlocker blocker(m_cursorAction);
         m_cursorAction->setChecked(window->cursorsShown());
-
-    // 「自动测量」：右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。每个图各开各的
-    m_measureAction->setCheckable(true);
-    m_measureAction->setToolTip(tr("右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。\n"
-                                   "量的是画面上这一段；开着测量游标时量 A、B 之间"));
-    connect(m_measureAction, &QAction::toggled, m_view, &WaveformView::setMeasureShown);
-
-    // 「触发」：跟测量游标一样记在共用的 TimeWindow 里，在哪个图上开关，别的图的勾选都跟着变。
-    // 第一次打开时还没选过触发通道：用这个图画的第一个通道，电平设在它的中间，多半直接就能定住
-    m_triggerAction->setCheckable(true);
-    m_triggerAction->setToolTip(tr("周期信号定住不滚动：信号穿过触发电平的那一刻固定画在同一个位置。\n"
-                                   "打开后上下拖波形右边的 T 改触发电平"));
-    connect(m_triggerAction, &QAction::toggled, this, [this](bool on) {
-        TimeWindow::Trigger trigger = m_window->trigger();
-        if (on && (trigger.channel < 0 || trigger.channel >= m_store->count())) {
-            const QList<int> shown = m_view->visibleChannels();
-            trigger.channel = shown.isEmpty() ? 0 : shown.first();
-            trigger.level = TriggerDialog::middleLevel(m_store, m_window, trigger.channel);
-        }
-        trigger.enabled = on;
-        m_window->setTrigger(trigger);
-    });
-    connect(window, &TimeWindow::changed, this, [this] {
-        const QSignalBlocker blocker(m_triggerAction);
-        m_triggerAction->setChecked(m_window->trigger().enabled);
-    });
-    {
-        // 只是把勾对上现在的状态，不是用户点的：不让 toggled 发出去(不然会把布局里存的触发设置改掉)
-        const QSignalBlocker blocker(m_triggerAction);
-        m_triggerAction->setChecked(window->trigger().enabled);
-    }
     });
     m_cursorAction->setChecked(window->cursorsShown());
 
