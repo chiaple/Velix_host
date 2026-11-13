@@ -24,6 +24,26 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
         m_size = qBound(kMinSize, m_size, qMax(kMinSize, m_store->capacity()));
         emit changed();
     });
+    // 接收帧号重新从零开始：旧暂停锚点与单次触发的等待起点不能沿用。
+    // 保持用户的暂停状态；新数据照常接收，点「继续」后才能重新显示和触发。
+    connect(m_store, &ChannelStore::dataCleared, this, [this] {
+        m_scrollTimer.stop();
+        m_zoomTimer.stop();
+        m_transitionTimer.stop();
+        m_sliding = m_fading = false;
+        m_pausedTotal = m_store->totalFrames();
+        m_scrollBack = 0;
+        m_scrollFraction = 0.0;
+        m_scrollFrom = m_scrollTarget = 0.0;
+        m_armFrame = m_store->totalFrames();
+        m_singleFired = false;
+        m_triggerMarker = std::numeric_limits<double>::quiet_NaN();
+        m_triggerState = !m_trigger.enabled ? TriggerState::Off
+                         : m_trigger.mode == Trigger::Auto ? TriggerState::Rolling : TriggerState::Waiting;
+        m_triggerScanner.reset();
+        updateTriggerTimer();
+        emit changed();
+    });
     // 数据清空、换了数据源：帧号从头数，以前找到的触发作废
     connect(m_store, &ChannelStore::channelsChanged, this, [this] { m_triggerScanner.reset(); });
     // 删了 / 插了一个 function 通道，后面的通道编号都挪了一位：触发看的通道跟着挪，被删的就是它时关掉触发

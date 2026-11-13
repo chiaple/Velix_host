@@ -55,6 +55,8 @@ private slots:
     void autoRollsWithoutTrigger();
     void normalHoldsLastTrigger();
     void singleStopsOnce();
+    void pausedResetStaysPaused();
+    void singleResetRearmsFromNewFrames();
     void pauseKeepsTriggeredPicture();
     void clearRestartsScan();
     void jsonRoundTrip();
@@ -297,6 +299,56 @@ void TestTrigger::singleStopsOnce()
     window.pollSingleTrigger();
     QVERIFY(window.isPaused());
     QVERIFY(window.currentRange().firstFrameNumber + 100 >= 2100);
+}
+
+void TestTrigger::pausedResetStaysPaused()
+{
+    for (bool resetChannels : {false, true}) {
+        ChannelStore store(2000000);
+        TimeWindow window(&store);
+        window.setSize(201);
+        TimeWindow::Trigger t;
+        t.enabled = true; t.channel = 0; t.mode = TimeWindow::Trigger::Single;
+        window.setTrigger(t);
+        append(store, sine(0, 1000, 100.0));
+        window.pollSingleTrigger();
+        QVERIFY(window.isPaused());
+        const auto held = window.currentRange();
+        store.setAlias(0, QStringLiteral("改名不应重置暂停"));
+        QCOMPARE(window.currentRange().firstFrameNumber, held.firstFrameNumber);
+        QCOMPARE(window.currentRange().count, held.count);
+        if (resetChannels) store.reset(); else store.clear();
+        QCOMPARE(window.currentRange().count, 0);
+        for (int i = 0; i < 5; ++i) {
+            append(store, sine(i * 100, 100, 100.0));
+            window.pollSingleTrigger();
+            QVERIFY(window.isPaused());
+            QCOMPARE(window.currentRange().count, 0); // 保持暂停，不能跟着新连接的数据滚动。
+        }
+        window.setPaused(false);
+        append(store, sine(500, 400, 100.0));
+        window.pollSingleTrigger();
+        QVERIFY(window.isPaused());
+        QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
+        QVERIFY(window.currentRange().count > 0);
+        QVERIFY(window.triggerMarkerFrame() >= 500);
+    }
+}
+
+void TestTrigger::singleResetRearmsFromNewFrames()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(201);
+    append(store, sine(0, 10000, 100.0));
+    TimeWindow::Trigger t;
+    t.enabled = true; t.channel = 0; t.mode = TimeWindow::Trigger::Single;
+    window.setTrigger(t); // 此时只等待 10000 帧以后的触发。
+    store.reset();
+    append(store, sine(0, 500, 100.0));
+    window.pollSingleTrigger();
+    QVERIFY(window.isPaused()); // 新连接不应该等到旧连接的 10000 帧之后。
+    QVERIFY(window.triggerMarkerFrame() < 500);
 }
 
 void TestTrigger::pauseKeepsTriggeredPicture()

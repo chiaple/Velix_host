@@ -115,6 +115,7 @@ public:
 
 signals:
     void actualInputStarting();
+    void dataCleared();  // clear/reset 后帧号从零开始；区别于改通道名称等元数据变化
     void capacityChanged();  // 缓冲区大小改了(setCapacity)
     void channelsChanged();  // 通道数量、名称、单位变了，或者数据被清空
     // 删掉了第 index 个通道(function 的输出，或者 trimEmptyActualChannels 删的空占位通道)，它后面的通道编号都往前挪了一位。

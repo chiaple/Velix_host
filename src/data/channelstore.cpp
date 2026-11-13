@@ -164,6 +164,7 @@ void ChannelStore::clear()
     for (Channel &channel : m_channels)
         channel.samples.clear();
     m_totalFrames = 0;
+    emit dataCleared();
     emit channelsChanged();
 }
 
@@ -237,6 +238,7 @@ void ChannelStore::reset()
     m_channels.clear();
     m_actualIndices.clear();
     m_totalFrames = 0;
+    emit dataCleared();
     emit channelsChanged();
 }
 

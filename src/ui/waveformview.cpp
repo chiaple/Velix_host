@@ -526,7 +526,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         return;
     if (count < 2) {
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
-        drawHint(painter, tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
+        drawHint(painter, m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
+                                              : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
         return;
     }
 
