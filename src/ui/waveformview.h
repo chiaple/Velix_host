@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QPolygonF>
+#include <QPointer>
 #include <QSet>
 #include <QWidget>
 
@@ -116,6 +117,7 @@ public:
 
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
     void setInfoVisible(bool visible);
+    void setCloseControl(QWidget *control) { m_closeControl = control; update(); }
     // 控件名字标签浮在绘图区左上角，占了多宽：左上角的「已暂停」「纵轴手动」从它右边接着画
     void setTitleReserve(int width);
 
@@ -206,6 +208,8 @@ private:
     Reference m_reference;
 
     // 触发电平的「T」这次画在哪(没画就是空的)，鼠标按在它上面就是拖电平
+    double triggerHandleRight() const;
+    QPointer<QWidget> m_closeControl; // 实际关闭按钮的几何范围；预留位置，避免悬停后重叠
     QRectF m_triggerHandle;
     bool m_dragTrigger = false;
 

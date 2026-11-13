@@ -132,6 +132,9 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
             m_spectrumAction->setChecked(true);
     });
 
+    // 预留实际关闭按钮的位置，触发标记不与悬浮按钮争抢点击。
+    m_view->setCloseControl(findChild<QWidget *>(QStringLiteral("closeButton"), Qt::FindDirectChildrenOnly));
+
     // 「只画点」：每个采样点画一个圆点，不画连线。看数据是不是断续的、采样点落在哪
     m_pointsAction->setCheckable(true);
     m_pointsAction->setToolTip(tr("每个采样点画一个圆点，不画两点之间的连线"));

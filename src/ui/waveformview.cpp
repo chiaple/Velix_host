@@ -877,7 +877,11 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (m_infoVisible) {
         const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
         const double width = metrics.horizontalAdvance(info) + 12;
-        QRectF box(plot.right() - 6 - width, tagTop, width, tagHeight);
+        const auto &trigger = m_window->trigger();
+        const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
+                                && isChannelShown(trigger.channel);
+        const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
+        QRectF box(right - width, tagTop, width, tagHeight);
         if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
             box.translate(0, tagHeight + 4);
         drawOverlay(box, info, axisText());
@@ -1094,6 +1098,18 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
     return result;
 }
 
+double WaveformView::triggerHandleRight() const
+{
+    double right = plotRect().right() - 4.0;
+    if (m_closeControl) {
+        const QPoint corner = mapFromGlobal(m_closeControl->mapToGlobal(QPoint()));
+        const QRect reserved(corner, m_closeControl->size());
+        if (reserved.intersects(rect()))
+            right = qMin(right, double(reserved.left()) - 4.0);
+    }
+    return qMax(plotRect().left() + 18.0, right);
+}
+
 // 触发：顶上的小三角标出触发点；触发通道画在这个图上时，再画一条触发电平虚线，右边的「T」可以上下拖
 void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
 {
@@ -1130,7 +1146,7 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
         }
         // 电平在画面外(纵轴手动时)：「T」贴在上边 / 下边，换成箭头，照样能抓住拖回来
         const double center = qBound(plot.top() + kTriggerInset, y, plot.bottom() - kTriggerInset);
-        m_triggerHandle = QRectF(plot.right() - 22.0, center - 8.0, 18.0, 16.0);
+        m_triggerHandle = QRectF(triggerHandleRight() - 18.0, center - 8.0, 18.0, 16.0);
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
         painter.drawRoundedRect(m_triggerHandle, 3, 3);

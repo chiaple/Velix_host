@@ -5,6 +5,8 @@
 #include <QTest>
 #include <QAction>
 #include <QMouseEvent>
+#include <QEnterEvent>
+#include <QToolButton>
 #include "ui/plotstyle.h"
 #include <QSignalSpy>
 #include <QTimer>
@@ -27,12 +29,56 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void triggerHandleAvoidsCloseButton();
     void triggerDragStaysInsideAxis();
     void triggerToggleDoesNotAccumulateConnections();
     void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
 };
+
+void TestReference::triggerHandleAvoidsCloseButton()
+{
+    ChannelStore store(1000);
+    store.appendFrames({{-0.5f}, {0.5f}});
+    TimeWindow window(&store);
+    FrameRateMeter meter(&store);
+    WaveformTile tile("trigger", &store, &window, &meter);
+    auto *view = tile.view();
+    view->setShowAllChannels(true);
+    view->setManualYRange(-1, 1);
+    auto *close = tile.findChild<QToolButton *>("closeButton");
+    QVERIFY(close);
+    QSignalSpy closed(&tile, &Tile::closeRequested);
+    TimeWindow::Trigger trigger;
+    trigger.enabled = true; trigger.channel = 0; trigger.level = 1;
+    window.setTrigger(trigger);
+    for (const auto &size : {QSize(24, 24), QSize(52, 36)}) {
+        close->setFixedSize(size);
+        tile.resize(800 + size.width(), 400);
+        tile.show();
+        QEnterEvent enter(QPointF(2, 2), QPointF(2, 2), QPointF(tile.mapToGlobal(QPoint(2, 2))));
+        QCoreApplication::sendEvent(&tile, &enter);
+        window.setTriggerLevel(1);
+        view->grab();
+        QVERIFY(close->isVisible());
+        const QPoint closeCorner = view->mapFromGlobal(close->mapToGlobal(QPoint()));
+        const QPoint handle(closeCorner.x() - 13, 9);
+        QCOMPARE(tile.childAt(view->mapTo(&tile, handle)), view);
+        QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, handle);
+        const QPointF middle(handle.x(), (view->height() - PlotStyle::kMarginBottom - 1) / 2.0);
+        QMouseEvent move(QEvent::MouseMove, middle, QPointF(view->mapToGlobal(middle.toPoint())),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &move);
+        QVERIFY(std::abs(window.trigger().level) < 0.02); // 上沿的 T 能抓住并拖回中央。
+        QCOMPARE(view->yMin(), -1.0);
+        QCOMPARE(view->yMax(), 1.0);
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, middle.toPoint());
+        QCOMPARE(closed.count(), 0);
+    }
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCOMPARE(closed.count(), 1); // 关闭按钮仍能独立使用。
+}
 
 void TestReference::triggerDragStaysInsideAxis()
 {
