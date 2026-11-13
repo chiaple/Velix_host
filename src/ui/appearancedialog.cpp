@@ -350,12 +350,6 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     }
     listLayout->addStretch();
 
-    // 颜色有三十多个，放进可以上下滚的区域
-    auto *scroll = new QScrollArea(this);
-    scroll->setWidget(list);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-
     // ---- 底部按钮 ----
     auto *resetAllButton = new QPushButton(tr("这套全部恢复默认"), this);
     QDialogButtonBox *buttons = nullptr;
@@ -372,16 +366,26 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     if (buttons)
         bottom->addWidget(buttons);
 
+    // 整页滚动：上面的设置也不能把窗口最小高度撑到屏幕之外。
+    auto *content = new QWidget(this);
+    auto *contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->addLayout(modeRow);
+    contentLayout->addLayout(windowGrid);
+    contentLayout->addSpacing(8);
+    contentLayout->addWidget(ambientBox);
+    contentLayout->addWidget(backgroundBox);
+    contentLayout->addWidget(logBox);
+    contentLayout->addSpacing(4);
+    contentLayout->addWidget(m_paletteTabs);
+    contentLayout->addWidget(note);
+    contentLayout->addWidget(list);
+    auto *scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("appearanceScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(content);
     auto *layout = new QVBoxLayout(this);
-    layout->addLayout(modeRow);
-    layout->addLayout(windowGrid);
-    layout->addSpacing(8);
-    layout->addWidget(ambientBox);
-    layout->addWidget(backgroundBox);
-    layout->addWidget(logBox);
-    layout->addSpacing(4);
-    layout->addWidget(m_paletteTabs);
-    layout->addWidget(note);
     layout->addWidget(scroll, 1);
     layout->addLayout(bottom);
 

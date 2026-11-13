@@ -19,6 +19,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStackedWidget>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include "comm/updatechecker.h"
@@ -57,6 +58,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
 {
     setWindowTitle(tr("设置"));
     resize(980, 780);
+    setMinimumSize(560, 320);
 
     // 左边分类：固定宽度、每项高一点、选中是圆角底色(样式见 theme.qss 的 #settingsNav)
     m_categories = new QListWidget(this);
@@ -83,7 +85,16 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     };
     for (const auto &[title, widget] : pages) {
         m_categories->addItem(title);
-        m_pages->addWidget(widget);
+        if (widget == m_appearance) {
+            m_pages->addWidget(widget); // 外观页自己有整页滚动区域。
+        } else {
+            // QStackedWidget 会取所有页面的最小尺寸，隐藏的协议页也不能撑住窗口。
+            auto *scroll = new QScrollArea(m_pages);
+            scroll->setWidgetResizable(true);
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setWidget(widget);
+            m_pages->addWidget(scroll);
+        }
     }
     connect(m_categories, &QListWidget::currentRowChanged, this, [this, pageTitle](int row) {
         m_pages->setCurrentIndex(row);

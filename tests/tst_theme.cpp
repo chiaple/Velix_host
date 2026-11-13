@@ -14,6 +14,7 @@
 #include <QScrollBar>
 #include <QTextBlock>
 #include <QSlider>
+#include <QScrollArea>
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
 
@@ -29,6 +30,7 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void appearanceCanShrinkAndScroll();
     void lightweightThemeChanges();
     void sliderPreviewMergesAndCancels();
     void ambientSettingsAndFrames();
@@ -39,6 +41,31 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::appearanceCanShrinkAndScroll()
+{
+    RestoreLogAppearance restore;
+    AppearanceDialog dialog;
+    dialog.resize(560, 420);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.height() <= 420);
+    auto *scroll = dialog.findChild<QScrollArea *>(QStringLiteral("appearanceScroll"));
+    QVERIFY(scroll);
+    QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    auto *ambient = dialog.findChild<QCheckBox *>(QStringLiteral("ambientBackground"));
+    QVERIFY(ambient && scroll->widget()->isAncestorOf(ambient));
+    scroll->ensureWidgetVisible(ambient);
+    QCoreApplication::processEvents();
+    const QPoint location = ambient->mapTo(scroll->viewport(), QPoint(0, 0));
+    QVERIFY(scroll->viewport()->rect().contains(location));
+    scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum());
+    QVERIFY(scroll->verticalScrollBar()->value() > 0);
+    dialog.resize(560, 360);
+    QCoreApplication::processEvents();
+    QVERIFY(dialog.height() <= 360);
+    dialog.reject();
+}
 
 void TestTheme::lightweightThemeChanges()
 {
