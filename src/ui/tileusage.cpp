@@ -28,11 +28,18 @@ QStringList TileUsage::quickTypes(const QStringList &knownTypes, int limit)
         const int ai = recent.indexOf(a), bi = recent.indexOf(b);
         return (ai < 0 ? recent.size() : ai) < (bi < 0 ? recent.size() : bi);
     });
+    // 最近用过的两种优先，其余位置按使用次数补齐，不重复占位。
+    QStringList result;
+    for (const auto &type : recent) {
+        if (knownTypes.contains(type) && !result.contains(type)) result.append(type);
+        if (result.size() == qMin(2, limit)) break;
+    }
+    for (const auto &type : used) if (!result.contains(type)) result.append(type);
     const QStringList defaults = {QStringLiteral("waveform"), QStringLiteral("button"), QStringLiteral("slider"),
                                   QStringLiteral("value"), QStringLiteral("console")};
-    for (const auto &type : defaults) if (knownTypes.contains(type) && !used.contains(type)) used.append(type);
-    for (const auto &type : knownTypes) if (!used.contains(type)) used.append(type);
-    return used.mid(0, limit);
+    for (const auto &type : defaults) if (knownTypes.contains(type) && !result.contains(type)) result.append(type);
+    for (const auto &type : knownTypes) if (!result.contains(type)) result.append(type);
+    return result.mid(0, limit);
 }
 void TileUsage::record(const QString &type)
 {

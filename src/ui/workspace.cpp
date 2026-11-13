@@ -795,7 +795,7 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
             auto *action = new QAction(tr(kind.label), menu);
             action->setObjectName(QStringLiteral("quickTile_") + type);
             action->setData(type);
-            action->setToolTip(tr("直接添加；常用控件按添加次数自动更新"));
+            action->setToolTip(tr("直接添加；前两项为最近使用，其余按添加次数排序"));
             action->setEnabled(!m_layoutLocked);
             QPointer<TileCanvas> target = canvas;
             connect(action, &QAction::triggered, this, [this, type, target, atPosition = canvas != nullptr, pos] {

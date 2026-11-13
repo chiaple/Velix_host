@@ -69,7 +69,7 @@ void TestTheme::quickTilesPersistAndRank()
     for (int i = 0; i < 3; ++i) TileUsage::record("button");
     QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("button"));
     TileUsage::record("image"); TileUsage::record("image");
-    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("image")); // 次数相同，最近添加的优先。
+    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("image")); // 最近使用的优先。
     restore.settings.sync();
     QCOMPARE(TileUsage::quickTypes(known, 2), QStringList({"image", "button"}));
     TileUsage::record("removed_type");
@@ -77,6 +77,17 @@ void TestTheme::quickTilesPersistAndRank()
     QCOMPARE(TileUsage::quickTypes(known).size(), 5);
     QVERIFY(TileUsage::quickTypes(known, 0).isEmpty());
     QVERIFY(TileUsage::quickTypes({}).isEmpty());
+    restore.settings.remove(key);
+    for (const auto &pair : QList<QPair<QString, int>>{{"waveform", 10}, {"button", 8}, {"slider", 5}, {"image", 3}, {"heatmap", 1}, {"value", 1}})
+        for (int i = 0; i < pair.second; ++i) TileUsage::record(pair.first);
+    QCOMPARE(TileUsage::quickTypes(known), QStringList({"value", "heatmap", "waveform", "button", "slider"}));
+    QCOMPARE(TileUsage::quickTypes(known, 1), QStringList({"value"}));
+    TileUsage::record("slider");
+    QCOMPARE(TileUsage::quickTypes(known), QStringList({"slider", "value", "waveform", "button", "image"}));
+    TileUsage::record("removed_type"); // 无效历史不能挤占最近两项。
+    QCOMPARE(TileUsage::quickTypes(known), QStringList({"slider", "value", "waveform", "button", "image"}));
+    restore.settings.sync();
+    QCOMPARE(TileUsage::quickTypes(known, 2), QStringList({"slider", "value"}));
     restore.settings.setValue(key, QByteArray("damaged preferences"));
     QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("waveform"));
     const auto before = restore.settings.value(key);
