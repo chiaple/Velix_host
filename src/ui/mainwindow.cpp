@@ -296,7 +296,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!isVisible() || isMinimized()) return;
         const double speed = 0.04 + Theme::settings().ambientSpeed * 0.003;
         m_ambientPhase += qMin(elapsed, 0.25) * speed;
-        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed);
+        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed, size() * devicePixelRatioF());
         update();
         m_toolBar->update();
     });
@@ -342,7 +342,7 @@ void MainWindow::syncAmbientBackground()
     if (settings.ambientBackground) {
         const double speed = 0.04 + settings.ambientSpeed * 0.003;
         m_ambientClock.restart();
-        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed);
+        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed, size() * devicePixelRatioF());
         if (settings.ambientMotion) m_ambientTimer->start();
         else m_ambientTimer->stop();
     } else {
@@ -361,6 +361,19 @@ void MainWindow::updateGlass()
 #elif defined(Q_OS_WIN)
     WinWindow::setBackdrop(this, Theme::glassActive(), Theme::isDark());
 #endif
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    // 动画每帧会跟随新尺寸；静止背景只在缩放停顿后重新生成，避免拉窗口时反复计算。
+    const QSize requested = size();
+    if (m_ambientTimer && Theme::settings().ambientBackground && !m_ambientTimer->isActive())
+        QTimer::singleShot(100, this, [this, requested] {
+            if (size() == requested && Theme::settings().ambientBackground && !m_ambientTimer->isActive()) {
+                syncAmbientBackground(); update(); m_toolBar->update();
+            }
+        });
 }
 
 void MainWindow::paintEvent(QPaintEvent *event)

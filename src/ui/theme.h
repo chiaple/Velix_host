@@ -108,8 +108,8 @@ bool glassReady();
 bool glassActive();
 // 现在用的背景图(没设或者读不出来是空的)。主窗口自己把它画在最底下
 const QPixmap &backgroundImage();
-// 固定小尺寸的柔和渐变帧，主窗口缓存后放大，不在高分辨率窗口上反复模糊。
-QPixmap ambientFrame(double seconds);
+// 以高精度混合、放大后在显示尺寸上做稳定抖动，避免放大低色深图片产生色带。
+QPixmap ambientFrame(double seconds, const QSize &pixelSize = QSize(384, 240));
 // 读一张图片并转好：先按照片里记录的拍摄方向摆正(手机竖着拍的照片)，再顺时针转 rotation 度
 QPixmap loadImage(const QString &path, int rotation = 0);
 // 把用户选的图片复制到程序数据目录，返回复制后的路径(失败返回空)。以后原图挪走、删掉也不影响

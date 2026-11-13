@@ -15,6 +15,7 @@
 #include <QTextBlock>
 #include <QSlider>
 #include <QScrollArea>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
 
@@ -34,6 +35,7 @@ private slots:
     void lightweightThemeChanges();
     void sliderPreviewMergesAndCancels();
     void ambientSettingsAndFrames();
+    void ambientHighResolutionFrames();
     void plainSettings();
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
@@ -188,6 +190,34 @@ void TestTheme::ambientSettingsAndFrames()
     Theme::setSettings(settings, false);
     const QImage plain = Theme::ambientFrame(0).toImage();
     QCOMPARE(plain.pixelColor(192, 120), Theme::color(QStringLiteral("windowBg")));
+}
+
+void TestTheme::ambientHighResolutionFrames()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings settings;
+    settings.ambientBackground = true;
+    settings.ambientMotion = false;
+    settings.ambientStrength = 37;
+    Theme::setSettings(settings, false);
+    const QImage frame = Theme::ambientFrame(0, QSize(640, 400)).toImage();
+    QCOMPARE(frame.size(), QSize(640, 400));
+    QCOMPARE(frame, Theme::ambientFrame(30, QSize(640, 400)).toImage()); // 抖动不随帧闪烁。
+    for (int y = 0; y < frame.height(); ++y) for (int x = 0; x < frame.width(); ++x) {
+        const QRgb pixel = frame.pixel(x, y);
+        QVERIFY(qRed(pixel) <= qAlpha(pixel) && qGreen(pixel) <= qAlpha(pixel) && qBlue(pixel) <= qAlpha(pixel));
+    }
+    QElapsedTimer timer; timer.start();
+    QPixmap large;
+    for (int i = 0; i < 3; ++i) large = Theme::ambientFrame(i, QSize(1938, 1280));
+    qInfo() << "高分辨率流光每帧耗时(ms):" << timer.elapsed() / 3.0;
+    QVERIFY(large.width() <= 1920 && large.height() <= 1200);
+    if (!qEnvironmentVariableIsEmpty("VELIX_AMBIENT_PREVIEW")) large.save(QStringLiteral("/tmp/velix-gradient-after.png"));
+    settings.ambientStrength = 0;
+    Theme::setSettings(settings, false);
+    const QImage plain = Theme::ambientFrame(0, QSize(640, 400)).toImage();
+    QCOMPARE(plain.pixelColor(0, 0), Theme::color(QStringLiteral("windowBg")));
+    QCOMPARE(plain.pixelColor(639, 399), Theme::color(QStringLiteral("windowBg")));
 }
 
 void TestTheme::plainSettings()

@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QRadialGradient>
 #include <cmath>
+#include <array>
 
 namespace Theme {
 
@@ -492,9 +493,10 @@ QPixmap loadImage(const QString &path, int rotation)
     return QPixmap::fromImage(image);
 }
 
-QPixmap ambientFrame(double seconds)
+QPixmap ambientFrame(double seconds, const QSize &pixelSize)
 {
-    QPixmap frame(384, 240);
+    // 四层柔光始终在小图上用每通道 16 位合成，避免每混合一层就丢失小数精度。
+    QImage frame(QSize(384, 240), QImage::Format_RGBA64_Premultiplied);
     frame.fill(color(QStringLiteral("windowBg")));
     QPainter painter(&frame);
     const double speed = 0.04 + qBound(10, g_settings.ambientSpeed, 100) * 0.003;
@@ -512,7 +514,36 @@ QPixmap ambientFrame(double seconds)
         glow.setColorAt(1, tint);
         painter.fillRect(frame.rect(), glow);
     }
-    return frame;
+    painter.end();
+    QSize target = pixelSize.isEmpty() ? frame.size() : pixelSize;
+    // 为高 DPI 窗口保留足够细的纹理，同时限制动画的内存和逐像素开销。
+    if (target.width() > 1920 || target.height() > 1200)
+        target.scale(QSize(1920, 1200), Qt::KeepAspectRatio);
+    if (frame.size() != target) frame = frame.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    static const auto noise = [] {
+        std::array<quint8, 128 * 128> values{};
+        quint32 state = 0x9e3779b9u;
+        for (auto &value : values) {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            value = quint8(state >> 24);
+        }
+        return values;
+    }();
+    QImage output(target, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < target.height(); ++y) {
+        const auto *source = reinterpret_cast<const QRgba64 *>(frame.constScanLine(y));
+        auto *out = reinterpret_cast<QRgb *>(output.scanLine(y));
+        const auto *threshold = noise.data() + (y & 127) * 128;
+        for (int x = 0; x < target.width(); ++x) {
+            // 同一阈值用于 RGBA，保持预乘透明度关系，也不引入彩色颗粒。
+            // 固定空间噪声仅分散最后一位量化误差；不随帧随机变化，静止时不会闪烁。
+            const unsigned d = threshold[x & 127];
+            const auto pixel = source[x];
+            out[x] = qRgba((unsigned(pixel.red()) + d) / 257, (unsigned(pixel.green()) + d) / 257,
+                           (unsigned(pixel.blue()) + d) / 257, (unsigned(pixel.alpha()) + d) / 257);
+        }
+    }
+    return QPixmap::fromImage(output);
 }
 
 const QPixmap &backgroundImage()
