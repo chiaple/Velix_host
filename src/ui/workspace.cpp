@@ -1,4 +1,6 @@
 #include "ui/workspace.h"
+#include "ui/tilecatalogdialog.h"
+#include <QPointer>
 
 #include <QDir>
 #include <QFile>
@@ -86,37 +88,39 @@ struct TileKind
 {
     const char *type;
     const char *label;
+    const char *category;
+    const char *description;
 };
 
 const TileKind kTileKinds[] = {
-    {"bode", QT_TR_NOOP("传递函数 / 伯德图")},
-    {"waveform", QT_TR_NOOP("波形")},
-    {"button", QT_TR_NOOP("按钮")},
-    {"switch", QT_TR_NOOP("开关")},
-    {"select", QT_TR_NOOP("模式选择")},
-    {"slider", QT_TR_NOOP("滑条")},
-    {"knob", QT_TR_NOOP("旋钮")},
-    {"joystick", QT_TR_NOOP("摇杆")},
-    {"number", QT_TR_NOOP("数值输入")},
-    {"indicator", QT_TR_NOOP("状态灯")},
-    {"value", QT_TR_NOOP("数值显示")},
-    {"gauge", QT_TR_NOOP("仪表")},
-    {"bars", QT_TR_NOOP("柱状图")},
-    {"heatmap", QT_TR_NOOP("热力图")},
-    {"particles", QT_TR_NOOP("粒子流")},
-    {"array", QT_TR_NOOP("阵列图")},
-    {"halo", QT_TR_NOOP("光环(三相)")},
-    {"attitude", QT_TR_NOOP("3D 姿态")},
-    {"imagecontour", QT_TR_NOOP("图像轮廓曲线")},
-    {"image", QT_TR_NOOP("实时图像")},
-    {"xy", QT_TR_NOOP("XY 散点")},
-    {"trajectory", QT_TR_NOOP("3D 轨迹")},
-    {"enum", QT_TR_NOOP("枚举显示")},
-    {"params", QT_TR_NOOP("参数表")},
-    {"waterfall", QT_TR_NOOP("频谱瀑布图")},
-    {"console", QT_TR_NOOP("命令行")},
-    {"feed", QT_TR_NOOP("事件流")},
-    {"frames", QT_TR_NOOP("协议帧")},
+    {"bode", QT_TR_NOOP("传递函数 / 伯德图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("输入 s 域或 z 域传递函数，查看幅频、相频特性和稳定裕度。")},
+    {"waveform", QT_TR_NOOP("波形"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看时域波形、FFT 频谱、测量游标、触发和谐波分解重构。")},
+    {"button", QT_TR_NOOP("按钮"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("发送命令或运行流程，支持按下与松开分别触发。")},
+    {"switch", QT_TR_NOOP("开关"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("在开关两种状态间切换，分别发送设备命令。")},
+    {"select", QT_TR_NOOP("模式选择"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("在多个工作模式之间选择，并发送对应命令。")},
+    {"slider", QT_TR_NOOP("滑条"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("拖动调节数值，选择拖动发送、松开发送或两者都发送。")},
+    {"knob", QT_TR_NOOP("旋钮"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("用旋钮调节参数，支持连续变化和松开触发。")},
+    {"joystick", QT_TR_NOOP("摇杆"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("通过二维摇杆发送 X/Y 指令，支持死区和回中。")},
+    {"number", QT_TR_NOOP("数值输入"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("精确输入数值，发送参数或修改共享变量。")},
+    {"indicator", QT_TR_NOOP("状态灯"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("根据通道或变量状态显示指示灯。")},
+    {"value", QT_TR_NOOP("数值显示"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("醒目显示实时通道数值和单位。")},
+    {"gauge", QT_TR_NOOP("仪表"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("用仪表指针直观显示速度、电压等实时数值。")},
+    {"bars", QT_TR_NOOP("柱状图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("以柱状图比较多个通道的实时数值。")},
+    {"heatmap", QT_TR_NOOP("热力图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用颜色展示多路数据随时间的变化。")},
+    {"particles", QT_TR_NOOP("粒子流"), QT_TR_NOOP("可视化"), QT_TR_NOOP("通过粒子流动展现实时通道变化。")},
+    {"array", QT_TR_NOOP("阵列图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("按行列排列通道，用颜色呈现传感器阵列。")},
+    {"halo", QT_TR_NOOP("光环(三相)"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用环形可视化呈现三相信号。")},
+    {"attitude", QT_TR_NOOP("3D 姿态"), QT_TR_NOOP("可视化"), QT_TR_NOOP("将横滚、俯仰和航向映射到三维姿态模型。")},
+    {"imagecontour", QT_TR_NOOP("图像轮廓曲线"), QT_TR_NOOP("可视化"), QT_TR_NOOP("提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
+    {"image", QT_TR_NOOP("实时图像"), QT_TR_NOOP("可视化"), QT_TR_NOOP("显示设备传入的实时图像帧。")},
+    {"xy", QT_TR_NOOP("XY 散点"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将两路通道映射到 X/Y 轴，观察轨迹和李萨如图。")},
+    {"trajectory", QT_TR_NOOP("3D 轨迹"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将通道值与时间组合成可旋转的三维轨迹。")},
+    {"enum", QT_TR_NOOP("枚举显示"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("把数值映射为可读的状态名称。")},
+    {"params", QT_TR_NOOP("参数表"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("以表格查看和编辑多路参数。")},
+    {"waterfall", QT_TR_NOOP("频谱瀑布图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看频谱随时间的变化，定位谐波和频率漂移。")},
+    {"console", QT_TR_NOOP("命令行"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("查看设备收发文本，并发送调试命令。")},
+    {"feed", QT_TR_NOOP("事件流"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("以事件流查看接收、连接和自动化提示。")},
+    {"frames", QT_TR_NOOP("协议帧"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("检查协议帧、原始十六进制、解析值和异常原因。")},
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
@@ -182,10 +186,9 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_undoGroup, &QUndoGroup::indexChanged, m_closeNotice, &QWidget::hide);
     // 保留统一的工作台菜单，撤销入口与之并列。
     auto *addMenu = new QMenu(this);
-    for (const TileKind &kind : kTileKinds) {
-        const QString type = QString::fromLatin1(kind.type);
-        addMenu->addAction(tr(kind.label), this, [this, type] { addTile(type); });
-    }
+    auto *catalogAction = addMenu->addAction(tr("添加控件…"), this, [this] { showTileCatalog(); });
+    catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
+    catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
@@ -774,6 +777,20 @@ void Workspace::removeTile(Tile *tile)
 }
 
 // 右键空白处：弹出控件列表，选中的控件放在点的那一格
+void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
+{
+    if (m_layoutLocked) return;
+    QPointer<TileCanvas> target = canvas ? canvas : currentCanvas();
+    if (!target) return;
+    QList<TileCatalogEntry> entries;
+    for (const TileKind &kind : kTileKinds)
+        entries.append({QString::fromLatin1(kind.type), tr(kind.label), tr(kind.category), tr(kind.description)});
+    TileCatalogDialog dialog(entries, this);
+    if (dialog.exec() != QDialog::Accepted || m_layoutLocked || !target) return;
+    if (Tile *tile = createTile(dialog.selectedType()))
+        target->addTile(tile, canvas ? QRect(target->cellAt(pos), tile->defaultGridSize()) : QRect(), true);
+}
+
 void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
 {
     QMenu menu(this);
@@ -782,14 +799,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         menu.exec(canvas->mapToGlobal(pos));
         return;
     }
-    menu.addSection(tr("在这里添加"));
-    for (const TileKind &kind : kTileKinds) {
-        const QString type = QString::fromLatin1(kind.type);
-        menu.addAction(tr(kind.label), this, [this, canvas, type, pos] {
-            Tile *tile = createTile(type);
-            canvas->addTile(tile, QRect(canvas->cellAt(pos), tile->defaultGridSize()), true);
-        });
-    }
+    menu.addAction(tr("添加控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
                    [this] { emit presentRequested(!m_presenting); });

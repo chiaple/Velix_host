@@ -17,7 +17,7 @@ QWidget {
 }
 
 /* 设置窗口左边的分类：每项高一点，选中是圆角的强调色底，悬停浅一点 */
-QListWidget#settingsNav {
+QListWidget#settingsNav, QListWidget#catalogCategories {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
     border-radius: 8px;
@@ -25,20 +25,39 @@ QListWidget#settingsNav {
     font-size: 14px;
     outline: none;
 }
-QListWidget#settingsNav::item {
+QListWidget#settingsNav::item, QListWidget#catalogCategories::item {
     color: @text;
     padding: 9px 14px;
     margin: 2px 0;
     border-radius: 6px;
 }
-QListWidget#settingsNav::item:hover {
+QListWidget#settingsNav::item:hover, QListWidget#catalogCategories::item:hover {
     background: @buttonHoverBg;
 }
-QListWidget#settingsNav::item:selected {
+QListWidget#settingsNav::item:selected, QListWidget#catalogCategories::item:selected {
     background: @accentSoft;
     color: @text;
     font-weight: 600;
 }
+/* 控件库预览卡片沿用窗口的圆角、强调色和悬停配色。 */
+QListWidget#catalogTiles {
+    background: transparent;
+    border: none;
+    outline: none;
+    font-size: 14px;
+}
+QListWidget#catalogTiles::item {
+    color: @text;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px;
+}
+QListWidget#catalogTiles::item:hover { background: @buttonHoverBg; }
+QListWidget#catalogTiles::item:selected {
+    background: @accentSoft;
+    border-color: @accent;
+}
+
 /* 日志查看窗口左边的文件列表：跟设置窗口的分类栏一个样子 */
 QTreeWidget#logFileList {
     background: @surfaceBg;

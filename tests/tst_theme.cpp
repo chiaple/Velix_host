@@ -16,6 +16,8 @@
 #include <QSlider>
 #include <QScrollArea>
 #include <QElapsedTimer>
+#include <QListWidget>
+#include "ui/tilecatalogdialog.h"
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
 
@@ -31,6 +33,7 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void catalogSearchCategoriesAndSelection();
     void appearanceCanShrinkAndScroll();
     void lightweightThemeChanges();
     void sliderPreviewMergesAndCancels();
@@ -43,6 +46,45 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::catalogSearchCategoriesAndSelection()
+{
+    const QList<TileCatalogEntry> entries = {
+        {"waveform", "波形", "信号与分析", "FFT 与谐波测量"},
+        {"button", "按钮", "控制与输入", "按下松开发送指令"},
+        {"image", "实时图像", "可视化", "图像帧"}
+    };
+    TileCatalogDialog dialog(entries);
+    dialog.resize(900, 520); dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("catalogSearch"));
+    auto *categories = dialog.findChild<QListWidget *>(QStringLiteral("catalogCategories"));
+    auto *tiles = dialog.findChild<QListWidget *>(QStringLiteral("catalogTiles"));
+    auto *add = dialog.findChild<QPushButton *>(QStringLiteral("catalogAdd"));
+    QVERIFY(search && categories && tiles && add);
+    QCOMPARE(tiles->count(), 3);
+    for (int i = 0; i < tiles->count(); ++i) QVERIFY(!tiles->item(i)->icon().isNull());
+    QCOMPARE(dialog.selectedType(), QStringLiteral("waveform"));
+    categories->setCurrentRow(2);
+    QCOMPARE(dialog.selectedType(), QStringLiteral("button"));
+    QVERIFY(tiles->item(0)->isHidden());
+    search->setText("image");
+    QVERIFY(dialog.selectedType().isEmpty());
+    QVERIFY(!add->isEnabled());
+    categories->setCurrentRow(0);
+    QCOMPARE(dialog.selectedType(), QStringLiteral("image"));
+    search->setText(" FFT ");
+    QCOMPARE(dialog.selectedType(), QStringLiteral("waveform"));
+    search->setText("不存在的控件");
+    QVERIFY(!add->isEnabled());
+    search->clear(); tiles->setCurrentRow(1);
+    add->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.selectedType(), QStringLiteral("button"));
+    TileCatalogDialog empty({});
+    QVERIFY(empty.selectedType().isEmpty());
+    QVERIFY(!empty.findChild<QPushButton *>(QStringLiteral("catalogAdd"))->isEnabled());
+}
 
 void TestTheme::appearanceCanShrinkAndScroll()
 {

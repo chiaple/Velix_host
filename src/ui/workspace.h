@@ -120,6 +120,7 @@ private:
     void closePage(int index);
     void updateCloseButtons();  // 只剩一页时藏起 ✕
     void renamePage(int index);
+    void showTileCatalog(TileCanvas *canvas = nullptr, const QPoint &pos = {});
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
     void syncWindowBox();
     void editFrameInterval();       // 「Δt」按钮：填每帧间隔
