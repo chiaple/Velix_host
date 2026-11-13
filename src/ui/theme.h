@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QImage>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -109,6 +110,16 @@ bool glassActive();
 // 现在用的背景图(没设或者读不出来是空的)。主窗口自己把它画在最底下
 const QPixmap &backgroundImage();
 // 以高精度混合、放大后在显示尺寸上做稳定抖动，避免放大低色深图片产生色带。
+struct AmbientRequest {
+    QSize pixelSize;
+    QColor background;
+    QList<QColor> glows;
+    double phase = 0;
+    int strength = 65;
+};
+// 在界面线程读取主题快照，纯 QImage 计算可安全放到后台线程。
+AmbientRequest ambientRequest(double seconds, const QSize &pixelSize);
+QImage renderAmbientFrame(const AmbientRequest &request);
 QPixmap ambientFrame(double seconds, const QSize &pixelSize = QSize(384, 240));
 // 读一张图片并转好：先按照片里记录的拍摄方向摆正(手机竖着拍的照片)，再顺时针转 rotation 度
 QPixmap loadImage(const QString &path, int rotation = 0);

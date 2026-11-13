@@ -19,6 +19,8 @@
 #include <QListWidget>
 #include "ui/tilecatalogdialog.h"
 #include "ui/tileusage.h"
+#include "ui/ambientrenderer.h"
+#include <QTimer>
 #include <QSettings>
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
@@ -42,6 +44,8 @@ private slots:
     void sliderPreviewMergesAndCancels();
     void ambientSettingsAndFrames();
     void ambientHighResolutionFrames();
+    void ambientAsyncFramesAndInvalidation();
+    void ambientGuiResponsiveness();
     void plainSettings();
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
@@ -309,6 +313,66 @@ void TestTheme::ambientHighResolutionFrames()
     const QImage plain = Theme::ambientFrame(0, QSize(640, 400)).toImage();
     QCOMPARE(plain.pixelColor(0, 0), Theme::color(QStringLiteral("windowBg")));
     QCOMPARE(plain.pixelColor(639, 399), Theme::color(QStringLiteral("windowBg")));
+}
+
+void TestTheme::ambientAsyncFramesAndInvalidation()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings settings;
+    settings.ambientBackground = true;
+    Theme::setSettings(settings, false);
+    auto first = Theme::ambientRequest(0, QSize(1938, 1280));
+    auto middle = first; middle.phase = 1;
+    auto last = first; last.phase = 2;
+    AmbientRenderer renderer;
+    QSignalSpy ready(&renderer, &AmbientRenderer::frameReady);
+    int beats = 0; QTimer heartbeat; heartbeat.setInterval(2);
+    connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; }); heartbeat.start();
+    renderer.request(first); renderer.request(middle); renderer.request(last);
+    QTRY_VERIFY(!renderer.isBusy());
+    heartbeat.stop();
+    QCOMPARE(ready.size(), 2); // 第一帧和最新帧，中间请求合并。
+    QVERIFY(beats > 0); // 高分辨率计算期间界面事件循环仍然运行。
+    QCOMPARE(qvariant_cast<QImage>(ready.last().first()), Theme::renderAmbientFrame(last));
+    ready.clear();
+    renderer.request(first);
+    renderer.invalidate();
+    renderer.request(last);
+    // 修改全局主题也不能影响已提交的颜色快照。
+    settings.ambientStrength = 0; Theme::setSettings(settings, false);
+    QTRY_VERIFY(!renderer.isBusy());
+    QCOMPARE(ready.size(), 1);
+    QCOMPARE(qvariant_cast<QImage>(ready.first().first()), Theme::renderAmbientFrame(last));
+    auto *temporary = new AmbientRenderer;
+    temporary->request(first); delete temporary; // 关闭窗口不会等待后台任务或访问已删除的控件。
+}
+
+void TestTheme::ambientGuiResponsiveness()
+{
+    RestoreLogAppearance restore;
+    Theme::Settings settings;
+    settings.ambientBackground = true;
+    Theme::setSettings(settings, false);
+    const auto request = Theme::ambientRequest(0, QSize(1938, 1280));
+    auto measure = [&](bool background) {
+        AmbientRenderer renderer;
+        int beats = 0; qint64 longest = 0;
+        QElapsedTimer clock, previous; clock.start(); previous.start();
+        QTimer heartbeat, animation;
+        heartbeat.setTimerType(Qt::PreciseTimer); heartbeat.setInterval(16);
+        animation.setTimerType(Qt::PreciseTimer); animation.setInterval(66);
+        connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; longest = qMax(longest, previous.restart()); });
+        connect(&animation, &QTimer::timeout, this, [&] {
+            if (background) renderer.request(request);
+            else { const QImage image = Theme::renderAmbientFrame(request); Q_UNUSED(image); }
+        });
+        heartbeat.start(); animation.start(); QTest::qWait(550); heartbeat.stop(); animation.stop();
+        const auto elapsed = clock.elapsed();
+        qInfo() << (background ? "后台流光" : "同步流光") << "界面定时器次/秒:" << beats * 1000.0 / elapsed << "最大间隔(ms):" << longest;
+        return beats;
+    };
+    measure(false);
+    QVERIFY(measure(true) > 0);
 }
 
 void TestTheme::plainSettings()

@@ -265,6 +265,7 @@ qt_add_executable(appVelixHost
     src/main.cpp
     src/ui/mainwindow.h
     src/ui/mainwindow.cpp
+    src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/consolepanel.h
     src/ui/consolepanel.cpp
     src/ui/channellistmodel.h
@@ -765,6 +766,7 @@ qt_add_executable(tst_joystick tests/tst_joystick.cpp
 target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
 qt_add_executable(tst_theme tests/tst_theme.cpp
+    src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
     src/ui/tileusage.cpp src/ui/tileusage.h
     src/ui/appearancedialog.cpp src/ui/appearancedialog.h
@@ -775,7 +777,7 @@ qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/theme.cpp src/ui/theme.h
 )
 qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
-target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_theme COMMAND tst_theme)
 qt_add_executable(tst_templates tests/tst_templates.cpp)
 target_link_libraries(tst_templates PRIVATE Qt6::Core Qt6::Test)

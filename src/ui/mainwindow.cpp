@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/ambientrenderer.h"
 #include "ui/focuslogview.h"
 #include "ui/connectionpopover.h"
 
@@ -288,6 +289,11 @@ MainWindow::MainWindow(QWidget *parent)
     connectDataFlow();
     setupShortcuts();
 
+    m_ambientRenderer = new AmbientRenderer(this);
+    connect(m_ambientRenderer, &AmbientRenderer::frameReady, this, [this](QImage image) {
+        m_ambientBackground = QPixmap::fromImage(std::move(image));
+        update(); m_toolBar->update();
+    });
     m_ambientClock.start();
     m_ambientTimer = new QTimer(this);
     m_ambientTimer->setInterval(66);
@@ -296,9 +302,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!isVisible() || isMinimized()) return;
         const double speed = 0.04 + Theme::settings().ambientSpeed * 0.003;
         m_ambientPhase += qMin(elapsed, 0.25) * speed;
-        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed, size() * devicePixelRatioF());
-        update();
-        m_toolBar->update();
+        m_ambientRenderer->request(Theme::ambientRequest(m_ambientPhase / speed, size() * devicePixelRatioF()));
     });
     syncAmbientBackground();
 
@@ -339,10 +343,11 @@ MainWindow::MainWindow(QWidget *parent)
 void MainWindow::syncAmbientBackground()
 {
     const auto settings = Theme::settings();
+    m_ambientRenderer->invalidate();
     if (settings.ambientBackground) {
         const double speed = 0.04 + settings.ambientSpeed * 0.003;
         m_ambientClock.restart();
-        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed, size() * devicePixelRatioF());
+        m_ambientRenderer->request(Theme::ambientRequest(m_ambientPhase / speed, size() * devicePixelRatioF()));
         if (settings.ambientMotion) m_ambientTimer->start();
         else m_ambientTimer->stop();
     } else {
@@ -423,7 +428,8 @@ void MainWindow::paintBackground(QPainter &painter)
     if (Theme::settings().ambientBackground) {
         painter.save();
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawPixmap(rect(), m_ambientBackground);
+        if (m_ambientBackground.isNull()) painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));
+        else painter.drawPixmap(rect(), m_ambientBackground);
         painter.restore();
         return;
     }

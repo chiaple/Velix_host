@@ -19,6 +19,7 @@
 // 前置声明：头文件里只用到这些类的指针，告诉编译器"有这个类"就够了，
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
+class AmbientRenderer;
 class QTimer;
 class GlowFader;
 class QGraphicsDropShadowEffect;
@@ -179,6 +180,7 @@ private:
 
     // 缩放好的背景图：窗口大小或图片变了才重新缩放(缩放大图很慢，不能每次重画都做)
     QPixmap m_ambientBackground;
+    AmbientRenderer *m_ambientRenderer = nullptr;
     QTimer *m_ambientTimer = nullptr;
     QElapsedTimer m_ambientClock;
     double m_ambientPhase = 0;

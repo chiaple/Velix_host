@@ -493,29 +493,38 @@ QPixmap loadImage(const QString &path, int rotation)
     return QPixmap::fromImage(image);
 }
 
-QPixmap ambientFrame(double seconds, const QSize &pixelSize)
+AmbientRequest ambientRequest(double seconds, const QSize &pixelSize)
+{
+    AmbientRequest request;
+    request.pixelSize = pixelSize;
+    request.background = color(QStringLiteral("windowBg"));
+    const double speed = 0.04 + qBound(10, g_settings.ambientSpeed, 100) * 0.003;
+    request.phase = g_settings.ambientMotion ? seconds * speed : 0;
+    request.strength = g_settings.ambientStrength;
+    for (const auto *key : {"ambientBlue", "ambientViolet", "ambientPink", "ambientTeal"})
+        request.glows.append(color(QString::fromLatin1(key)));
+    return request;
+}
+QImage renderAmbientFrame(const AmbientRequest &request)
 {
     // 四层柔光始终在小图上用每通道 16 位合成，避免每混合一层就丢失小数精度。
     QImage frame(QSize(384, 240), QImage::Format_RGBA64_Premultiplied);
-    frame.fill(color(QStringLiteral("windowBg")));
+    frame.fill(request.background);
     QPainter painter(&frame);
-    const double speed = 0.04 + qBound(10, g_settings.ambientSpeed, 100) * 0.003;
-    const double t = g_settings.ambientMotion ? seconds * speed : 0;
-    const QString keys[] = {QStringLiteral("ambientBlue"), QStringLiteral("ambientViolet"),
-                            QStringLiteral("ambientPink"), QStringLiteral("ambientTeal")};
-    for (int i = 0; i < 4; ++i) {
+    const double t = request.phase;
+    for (int i = 0; i < qMin(4, int(request.glows.size())); ++i) {
         const double phase = i * 1.5707963267948966;
         const QPointF center(192 + 165 * std::cos(t + phase), 120 + 105 * std::sin(t * 0.83 + phase));
         QRadialGradient glow(center, 275);
-        QColor tint = color(keys[i]);
-        tint.setAlphaF(tint.alphaF() * qBound(0, g_settings.ambientStrength, 100) / 100.0);
+        QColor tint = request.glows[i];
+        tint.setAlphaF(tint.alphaF() * qBound(0, request.strength, 100) / 100.0);
         glow.setColorAt(0, tint);
         tint.setAlpha(0);
         glow.setColorAt(1, tint);
         painter.fillRect(frame.rect(), glow);
     }
     painter.end();
-    QSize target = pixelSize.isEmpty() ? frame.size() : pixelSize;
+    QSize target = request.pixelSize.isEmpty() ? frame.size() : request.pixelSize;
     // 为高 DPI 窗口保留足够细的纹理，同时限制动画的内存和逐像素开销。
     if (target.width() > 1920 || target.height() > 1200)
         target.scale(QSize(1920, 1200), Qt::KeepAspectRatio);
@@ -543,7 +552,11 @@ QPixmap ambientFrame(double seconds, const QSize &pixelSize)
                            (unsigned(pixel.blue()) + d) / 257, (unsigned(pixel.alpha()) + d) / 257);
         }
     }
-    return QPixmap::fromImage(output);
+    return output;
+}
+QPixmap ambientFrame(double seconds, const QSize &pixelSize)
+{
+    return QPixmap::fromImage(renderAmbientFrame(ambientRequest(seconds, pixelSize)));
 }
 
 const QPixmap &backgroundImage()
