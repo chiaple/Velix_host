@@ -2,6 +2,7 @@
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -55,6 +56,8 @@ private slots:
     void autoRollsWithoutTrigger();
     void normalHoldsLastTrigger();
     void singleStopsOnce();
+    void singleCaptureMovesContinuously();
+    void singleCaptureCanBeInterrupted();
     void pausedResetStaysPaused();
     void singleResetRearmsFromNewFrames();
     void pauseKeepsTriggeredPicture();
@@ -282,6 +285,7 @@ void TestTrigger::singleStopsOnce()
     window.pollSingleTrigger();
     QVERIFY(window.isPaused());
     QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
     const TimeWindow::Range stopped = window.currentRange();
     QVERIFY(risesAt(store, stopped.firstFrameNumber + 100, 0.0));
     QVERIFY(stopped.firstFrameNumber + 100 >= 1000);
@@ -298,7 +302,88 @@ void TestTrigger::singleStopsOnce()
     append(store, sine(2100, 400, 100.0));
     window.pollSingleTrigger();
     QVERIFY(window.isPaused());
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
     QVERIFY(window.currentRange().firstFrameNumber + 100 >= 2100);
+}
+
+void TestTrigger::singleCaptureMovesContinuously()
+{
+    for (int receivedWhilePaused : {100, 2000}) {
+        ChannelStore store(20000);
+        TimeWindow window(&store);
+        window.setSize(201);
+        TimeWindow::Trigger t;
+        t.enabled = true; t.channel = 0; t.mode = TimeWindow::Trigger::Single;
+        window.setTrigger(t);
+        append(store, sine(0, 1000, 100.0));
+        window.pollSingleTrigger();
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        append(store, sine(1000, receivedWhilePaused, 100.0));
+        window.setPaused(false);
+        const auto armedAt = store.totalFrames();
+        append(store, sine(armedAt, 400, 100.0));
+        const auto before = window.currentRange();
+        QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Waiting);
+        const double from = double(before.firstFrameNumber + before.count) - before.fraction;
+        const double opacity = window.transitionOpacity();
+        window.pollSingleTrigger();
+        QVERIFY(window.isPaused()); // 捕获立即锁定，只对显示做过渡。
+        QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
+        QVERIFY(window.triggerMarkerFrame() >= armedAt);
+        const double target = window.triggerMarkerFrame() + 101; // 201 点、居中：触发后 100 帧。
+        const auto initial = window.currentRange();
+        const double initialEnd = double(initial.firstFrameNumber + initial.count) - initial.fraction;
+        QVERIFY(std::abs(initialEnd - from) < std::max(2.0, std::abs(target - from) * 0.1)); // 捕获时不能突然切到目标画面。
+        QVERIFY(window.transitionOpacity() >= opacity - 0.01); // 远距离恢复时不突然取消淡入。
+        QTest::qWait(70);
+        const auto midway = window.currentRange();
+        const double midEnd = double(midway.firstFrameNumber + midway.count) - midway.fraction;
+        QVERIFY(midEnd >= std::min(from, target) - 0.01);
+        QVERIFY(midEnd <= std::max(from, target) + 0.01);
+        QVERIFY(std::abs(midEnd - target) < std::abs(from - target));
+        append(store, sine(store.totalFrames(), 700, 100.0));
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        const auto arrived = window.currentRange();
+        QVERIFY(std::abs(double(arrived.firstFrameNumber + arrived.count) - arrived.fraction - target) < 1e-6);
+        append(store, sine(store.totalFrames(), 500, 100.0));
+        QCOMPARE(window.currentRange().firstFrameNumber, arrived.firstFrameNumber);
+        QCOMPARE(window.currentRange().fraction, arrived.fraction);
+    }
+}
+
+void TestTrigger::singleCaptureCanBeInterrupted()
+{
+    for (int action : {0, 1, 2}) {
+        ChannelStore store(20000);
+        TimeWindow window(&store);
+        window.setSize(201);
+        TimeWindow::Trigger t;
+        t.enabled = true; t.channel = 0; t.mode = TimeWindow::Trigger::Single;
+        window.setTrigger(t);
+        append(store, sine(0, 1000, 100.0));
+        window.pollSingleTrigger();
+        QVERIFY(window.isTransitioning());
+        if (action == 0) {
+            window.scrollByFrames(10); // 用户回看接管画面。
+        } else if (action == 1) {
+            window.setPaused(false); // 动画途中再继续，只等待此后的新触发。
+            append(store, sine(1000, 400, 100.0));
+            window.pollSingleTrigger();
+            QVERIFY(window.isPaused());
+            QVERIFY(window.triggerMarkerFrame() >= 1000);
+            QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        } else {
+            store.reset(); // 重连不能留下旧捕获动画。
+            append(store, sine(0, 500, 100.0));
+            QCOMPARE(window.currentRange().count, 0);
+        }
+        const auto held = window.currentRange();
+        QTest::qWait(TimeWindow::kCaptureMs + 40);
+        QVERIFY(!window.isTransitioning());
+        QCOMPARE(window.currentRange().firstFrameNumber, held.firstFrameNumber);
+        QCOMPARE(window.currentRange().fraction, held.fraction);
+        QCOMPARE(window.currentRange().count, held.count);
+    }
 }
 
 void TestTrigger::pausedResetStaysPaused()
@@ -313,6 +398,7 @@ void TestTrigger::pausedResetStaysPaused()
         append(store, sine(0, 1000, 100.0));
         window.pollSingleTrigger();
         QVERIFY(window.isPaused());
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
         const auto held = window.currentRange();
         store.setAlias(0, QStringLiteral("改名不应重置暂停"));
         QCOMPARE(window.currentRange().firstFrameNumber, held.firstFrameNumber);

@@ -30,7 +30,7 @@ TimeWindow::TimeWindow(ChannelStore *store, QObject *parent)
         m_scrollTimer.stop();
         m_zoomTimer.stop();
         m_transitionTimer.stop();
-        m_sliding = m_fading = false;
+        m_sliding = m_fading = m_captureAnimating = false;
         m_pausedTotal = m_store->totalFrames();
         m_scrollBack = 0;
         m_scrollFraction = 0.0;
@@ -129,16 +129,24 @@ void TimeWindow::zoomTo(qsizetype frames, double anchorRatio)
     scrollByFrames(right - wantedRight);  // 正数往更早的数据挪(两头碰到就停住)
 }
 
+double TimeWindow::captureEnd() const
+{
+    const double progress = qBound(0.0, double(m_captureClock.elapsed()) / kCaptureMs, 1.0);
+    const double remaining = 1.0 - progress;
+    return m_captureTargetEnd + (m_captureFromEnd - m_captureTargetEnd) * remaining * remaining * remaining;
+}
+
 void TimeWindow::onTransitionTick()
 {
-    const qint64 elapsed = m_transitionClock.elapsed();
     // 滑和淡入可能一起进行(离得远时)：都走完才算结束
     // 滑到离最新不到万分之一屏(一千像素宽的图上不到 0.1 像素)就算到了
     if (m_sliding && slideLag() < qMax(0.01, double(m_size) * 1e-4))
         m_sliding = false;
-    if (m_fading && elapsed >= kFadeMs)
+    if (m_fading && m_transitionClock.elapsed() >= kFadeMs)
         m_fading = false;
-    if (!m_sliding && !m_fading)
+    if (m_captureAnimating && m_captureClock.elapsed() >= kCaptureMs)
+        m_captureAnimating = false;
+    if (!m_sliding && !m_fading && !m_captureAnimating)
         m_transitionTimer.stop();
     emit transitionStep();
 }
@@ -164,6 +172,7 @@ void TimeWindow::setFrameIntervalUs(double microseconds)
 
 void TimeWindow::setPaused(bool paused)
 {
+    if (paused && m_paused) return;
     if (paused) {
         // 滑到一半又暂停：停在现在看到的位置，不跳回最新
         double lag = slideLag();
@@ -173,7 +182,7 @@ void TimeWindow::setPaused(bool paused)
             if (m_triggerState == TriggerState::Triggered)
                 lag = double(m_store->bufferedFrames() - (shown.first + shown.count)) + shown.fraction;
         }
-        m_sliding = m_fading = false;
+        m_sliding = m_fading = m_captureAnimating = false;
         m_transitionTimer.stop();
         m_paused = true;
         m_pausedTotal = m_store->totalFrames();
@@ -193,6 +202,7 @@ void TimeWindow::setPaused(bool paused)
         const Range range = currentRange();
         distance = double(m_store->bufferedFrames() - (range.first + range.count)) + range.fraction;
     }
+    m_captureAnimating = false;
     m_paused = false;
     m_pausedTotal = m_store->totalFrames();
     m_scrollBack = 0;
@@ -244,8 +254,10 @@ bool TimeWindow::applyScrollPosition(double back)
     const double whole = std::floor(target);
     const qint64 frames = qint64(whole);
     const double fraction = frames >= maxScrollBack() ? 0.0 : target - whole;  // 翻到最老的数据就停住，不留零头
+    const bool wasCapturing = m_captureAnimating;
+    m_captureAnimating = false; // 用户拖动、滚动时接管画面，旧捕获动画不能再推动它。
     if (frames == m_scrollBack && fraction == m_scrollFraction)
-        return false;
+        return wasCapturing;
     m_scrollBack = frames;
     m_scrollFraction = fraction;
     return true;
@@ -270,6 +282,7 @@ void TimeWindow::scrollBackSmoothly(double frames, double timeConstantMs)
     // 还在滚：从此刻画面的位置出发，靠向新目标
     const bool moving = m_scrollTimer.isActive();
     m_scrollFrom = moving ? animatedScroll() : scrollPosition();
+    m_captureAnimating = false;
     m_scrollTarget = qBound(0.0, frames, double(maxScrollBack()));
     m_scrollTau = qMax(1.0, timeConstantMs);
     m_scrollClock.restart();
@@ -364,8 +377,9 @@ TimeWindow::Range TimeWindow::currentRange() const
         const qint64 maxBack = maxScrollBack();
         qint64 back = m_scrollBack;
         double fraction = m_scrollFraction;
-        if (m_scrollTimer.isActive()) {  // 平滑滚动中：按此刻的时间算位置(见 animatedScroll)
-            const double position = qBound(0.0, animatedScroll(), double(maxBack));
+        if (m_captureAnimating || m_scrollTimer.isActive()) {
+            const double requested = m_captureAnimating ? double(m_pausedTotal) - captureEnd() : animatedScroll();
+            const double position = qBound(0.0, requested, double(maxBack));
             back = qint64(std::floor(position));
             fraction = position - std::floor(position);
         }
@@ -373,15 +387,24 @@ TimeWindow::Range TimeWindow::currentRange() const
         if (range.scrolledBack < maxBack)  // 再往回挪零点几帧，前面得还有一帧可画
             range.fraction = fraction;
         end -= range.scrolledBack;
-    } else if (triggeredEnd(total, buffered, &end, &range.fraction)) {
-        // 画面定在一次触发上：end、fraction 已经算好
-    } else if (m_sliding) {
-        // 继续后正在滑向最新：末尾比最新还差 lag 帧(整数部分挪窗口，零头交给 fraction)
-        const double lag = slideLag();
-        const qint64 maxBack = qMax<qint64>(0, end - m_size);
-        const qint64 whole = qint64(std::floor(lag));
-        end -= qMin(whole, maxBack);
-        range.fraction = whole < maxBack ? lag - std::floor(lag) : 0.0;
+    } else {
+        bool aligned = false;
+        if (m_trigger.enabled && m_trigger.mode == Trigger::Single) {
+            // 绘制不能抢先切到候选位置，否则捕获时已经丢失过渡起点。
+            // 单次触发由 pollSingleTrigger 锁定，等待期间正常显示恢复动画。
+            m_triggerState = TriggerState::Waiting;
+            m_triggerMarker = std::numeric_limits<double>::quiet_NaN();
+        } else {
+            aligned = triggeredEnd(total, buffered, &end, &range.fraction);
+        }
+        if (!aligned && m_sliding) {
+            // 继续后滑向最新：整数部分挪窗口，零头交给 fraction。
+            const double lag = slideLag();
+            const qint64 maxBack = qMax<qint64>(0, end - m_size);
+            const qint64 whole = qint64(std::floor(lag));
+            end -= qMin(whole, maxBack);
+            range.fraction = whole < maxBack ? lag - std::floor(lag) : 0.0;
+        }
     }
 
     range.count = qMin(m_size, qsizetype(end));
@@ -483,11 +506,28 @@ void TimeWindow::pollSingleTrigger()
 {
     if (!m_trigger.enabled || m_trigger.mode != Trigger::Single || m_paused)
         return;
-    currentRange();
-    if (m_triggerState != TriggerState::Triggered)
+    const Range before = currentRange();
+    const qint64 total = m_store->totalFrames();
+    const qsizetype buffered = m_store->bufferedFrames();
+    qint64 targetEnd = 0;
+    double fraction = 0.0;
+    if (!triggeredEnd(total, buffered, &targetEnd, &fraction))
         return;
-    setPaused(true);  // 停在这次触发的画面上
+    // 立即锁定新触发并停止等待；仅显示位置过渡，后续数据不能移动捕获目标。
+    m_captureFromEnd = double(before.firstFrameNumber + before.count) - before.fraction;
+    m_captureTargetEnd = double(total - buffered + targetEnd) - fraction;
+    m_scrollTimer.stop();
+    m_sliding = false;
+    m_paused = true;
+    m_pausedTotal = total;
+    m_scrollBack = buffered - targetEnd;
+    m_scrollFraction = fraction;
     m_singleFired = true;
+    m_captureAnimating = std::abs(m_captureFromEnd - m_captureTargetEnd) > 0.01;
+    if (m_captureAnimating) m_captureClock.start();
+    if (m_captureAnimating || m_fading) m_transitionTimer.start();
+    else m_transitionTimer.stop();
+    updateTriggerTimer();
     emit changed();
 }
 

@@ -51,9 +51,10 @@ public:
     // 离得更远时先放到离最新 2 屏的地方再滑过去，同时曲线淡入(transitionOpacity)，盖住开头那一下挪位
     bool isPaused() const { return m_paused; }
     void setPaused(bool paused);
-    bool isTransitioning() const { return m_sliding || m_fading; }
+    bool isTransitioning() const { return m_sliding || m_fading || m_captureAnimating; }
     double transitionOpacity() const;  // 曲线现在的不透明度(淡入时 < 1)
     double slideLag() const;  // 继续后滑回最新的途中：还差最新多少帧(时间轴滑条跟着画面一起滑)
+    static constexpr int kCaptureMs = 200;  // 单次捕获后，画面短暂过渡到已锁定的位置
     static constexpr int kFadeMs = 250;
     static constexpr int kMaxSlideScreens = 3;
     static constexpr int kFarStartScreens = 2;
@@ -142,7 +143,7 @@ public:
 
 signals:
     void changed();
-    // 继续时滑过去 / 淡入的每一帧(约 60 次 / 秒)：只要重画，别的设置没变
+    // 恢复滚动、单次捕获显示过渡的每一帧(约 60 次 / 秒)：只要重画，别的设置没变
     void transitionStep();
 
 private:
@@ -189,6 +190,11 @@ private:
     double m_zoomAnchor = 1.0;   // 以横轴的第几成为中心
     QTimer m_transitionTimer;
     QElapsedTimer m_transitionClock;
+    double captureEnd() const;
+    QElapsedTimer m_captureClock;
+    bool m_captureAnimating = false;
+    double m_captureFromEnd = 0.0;
+    double m_captureTargetEnd = 0.0;
     bool m_sliding = false;
     bool m_fading = false;
     double m_slideFrom = 0.0;  // 开始滑时离最新多少帧
