@@ -292,8 +292,11 @@ MainWindow::MainWindow(QWidget *parent)
     m_ambientTimer = new QTimer(this);
     m_ambientTimer->setInterval(66);
     connect(m_ambientTimer, &QTimer::timeout, this, [this] {
+        const double elapsed = m_ambientClock.restart() / 1000.0;
         if (!isVisible() || isMinimized()) return;
-        m_ambientBackground = Theme::ambientFrame(m_ambientClock.elapsed() / 1000.0);
+        const double speed = 0.04 + Theme::settings().ambientSpeed * 0.003;
+        m_ambientPhase += qMin(elapsed, 0.25) * speed;
+        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed);
         update();
         m_toolBar->update();
     });
@@ -337,7 +340,9 @@ void MainWindow::syncAmbientBackground()
 {
     const auto settings = Theme::settings();
     if (settings.ambientBackground) {
-        m_ambientBackground = Theme::ambientFrame(m_ambientClock.elapsed() / 1000.0);
+        const double speed = 0.04 + settings.ambientSpeed * 0.003;
+        m_ambientClock.restart();
+        m_ambientBackground = Theme::ambientFrame(m_ambientPhase / speed);
         if (settings.ambientMotion) m_ambientTimer->start();
         else m_ambientTimer->stop();
     } else {

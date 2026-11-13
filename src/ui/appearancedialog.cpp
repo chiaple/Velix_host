@@ -201,6 +201,9 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     m_ambient = new QCheckBox(tr("启用彩色流光背景"), ambientBox);
     m_ambient->setObjectName(QStringLiteral("ambientBackground"));
     m_ambientMotion = new QCheckBox(tr("颜色缓慢流动"), ambientBox);
+    m_ambientSpeed = new QSlider(Qt::Horizontal, ambientBox);
+    m_ambientSpeed->setRange(10, 100);
+    m_ambientSpeedValue = new QLabel(ambientBox);
     m_ambientStrength = new QSlider(Qt::Horizontal, ambientBox);
     m_ambientStrength->setRange(0, 100);
     m_ambientValue = new QLabel(ambientBox);
@@ -213,12 +216,18 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     auto *ambientNote = new QLabel(tr("蓝紫、粉色与青色柔和交融。启用时替代背景图；调低上方不透明度可让面板透出流光。"), ambientBox);
     ambientNote->setWordWrap(true);
     ambientNote->setProperty("role", "note");
-    ambientGrid->addWidget(ambientNote, 3, 0, 1, 3);
+    ambientGrid->addWidget(new QLabel(tr("流动速度"), ambientBox), 3, 0);
+    ambientGrid->addWidget(m_ambientSpeed, 3, 1);
+    ambientGrid->addWidget(m_ambientSpeedValue, 3, 2);
+    ambientGrid->addWidget(ambientNote, 4, 0, 1, 3);
     connect(m_ambient, &QCheckBox::toggled, this, [this](bool on) {
         m_edited.ambientBackground = on; refreshBackground(); preview();
     });
     connect(m_ambientMotion, &QCheckBox::toggled, this, [this](bool on) {
-        m_edited.ambientMotion = on; preview();
+        m_edited.ambientMotion = on; refreshBackground(); preview();
+    });
+    connect(m_ambientSpeed, &QSlider::valueChanged, this, [this](int value) {
+        m_edited.ambientSpeed = value; refreshBackground(); preview();
     });
     connect(m_ambientStrength, &QSlider::valueChanged, this, [this](int value) {
         m_edited.ambientStrength = value; refreshBackground(); preview();
@@ -425,9 +434,12 @@ void AppearanceDialog::cropImage()
 
 void AppearanceDialog::refreshBackground()
 {
-    const QSignalBlocker a(m_ambient), b(m_ambientMotion), c(m_ambientStrength);
+    const QSignalBlocker a(m_ambient), b(m_ambientMotion), c(m_ambientStrength), d(m_ambientSpeed);
     m_ambient->setChecked(m_edited.ambientBackground);
     m_ambientMotion->setChecked(m_edited.ambientMotion);
+    m_ambientSpeed->setValue(m_edited.ambientSpeed);
+    m_ambientSpeed->setEnabled(m_edited.ambientBackground && m_edited.ambientMotion);
+    m_ambientSpeedValue->setText(QString::number(m_edited.ambientSpeed));
     m_ambientStrength->setValue(m_edited.ambientStrength);
     m_ambientMotion->setEnabled(m_edited.ambientBackground);
     m_ambientStrength->setEnabled(m_edited.ambientBackground);

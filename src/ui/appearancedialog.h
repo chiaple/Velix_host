@@ -73,6 +73,8 @@ private:
     QCheckBox *m_glass;      // 窗口毛玻璃
     QCheckBox *m_ambient;
     QCheckBox *m_ambientMotion;
+    QSlider *m_ambientSpeed;
+    QLabel *m_ambientSpeedValue;
     QSlider *m_ambientStrength;
     QLabel *m_ambientValue;
     QLabel *m_glassNote;     // 毛玻璃下面的提示(要重启、被背景图盖住、这个系统不支持)

@@ -180,6 +180,7 @@ private:
     QPixmap m_ambientBackground;
     QTimer *m_ambientTimer = nullptr;
     QElapsedTimer m_ambientClock;
+    double m_ambientPhase = 0;
     void syncAmbientBackground();
     QPixmap m_scaledBackground;
     QSize m_scaledFor;

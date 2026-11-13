@@ -327,6 +327,7 @@ QJsonObject Settings::toJson() const
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"ambient", ambientBackground},
                                        {"ambientMotion", ambientMotion},
+                                       {"ambientSpeed", ambientSpeed},
                                        {"ambientStrength", ambientStrength},
                                        {"rotation", imageRotation},
                                        {"crop", QJsonArray{imageCrop.x(), imageCrop.y(), imageCrop.width(), imageCrop.height()}},
@@ -370,6 +371,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     const QJsonObject background = json.value("background").toObject();
     settings.ambientBackground = background.value("ambient").toBool(false);
     settings.ambientMotion = background.value("ambientMotion").toBool(true);
+    settings.ambientSpeed = qBound(10, background.value("ambientSpeed").toInt(50), 100);
     settings.ambientStrength = qBound(0, background.value("ambientStrength").toInt(65), 100);
     settings.backgroundImage = background.value("image").toString();
     settings.imageRotation = ((background.value("rotation").toInt() / 90) % 4 + 4) % 4 * 90;  // 只认 0 / 90 / 180 / 270
@@ -493,7 +495,8 @@ QPixmap ambientFrame(double seconds)
     QPixmap frame(384, 240);
     frame.fill(color(QStringLiteral("windowBg")));
     QPainter painter(&frame);
-    const double t = g_settings.ambientMotion ? seconds * 0.045 : 0;
+    const double speed = 0.04 + qBound(10, g_settings.ambientSpeed, 100) * 0.003;
+    const double t = g_settings.ambientMotion ? seconds * speed : 0;
     const QString keys[] = {QStringLiteral("ambientBlue"), QStringLiteral("ambientViolet"),
                             QStringLiteral("ambientPink"), QStringLiteral("ambientTeal")};
     for (int i = 0; i < 4; ++i) {

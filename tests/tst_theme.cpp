@@ -43,11 +43,15 @@ void TestTheme::ambientSettingsAndFrames()
     settings.ambientBackground = true;
     settings.ambientMotion = false;
     settings.ambientStrength = 72;
+    settings.ambientSpeed = 80;
     settings.backgroundImage = QStringLiteral("preserved.png");
     const auto restored = Theme::Settings::fromJson(settings.toJson());
     QVERIFY(restored.ambientBackground);
     QVERIFY(!restored.ambientMotion);
     QCOMPARE(restored.ambientStrength, 72);
+    QCOMPARE(restored.ambientSpeed, 80);
+    QCOMPARE(Theme::Settings::fromJson({}).ambientSpeed, 50);
+    QCOMPARE(Theme::Settings::fromJson({{"background", QJsonObject{{"ambientSpeed", 0}}}}).ambientSpeed, 10);
     QCOMPARE(restored.backgroundImage, settings.backgroundImage);
     QCOMPARE(Theme::Settings::fromJson({{"background", QJsonObject{{"ambientStrength", 500}}}}).ambientStrength, 100);
     Theme::setSettings(settings, false);
@@ -57,6 +61,19 @@ void TestTheme::ambientSettingsAndFrames()
     settings.panelOpacity = 0;
     Theme::setSettings(settings, false);
     QVERIFY(still != Theme::ambientFrame(50).toImage());
+    settings.ambientSpeed = 50;
+    Theme::setSettings(settings, false);
+    const QImage moving = Theme::ambientFrame(3).toImage();
+    qint64 difference = 0;
+    for (int y = 0; y < still.height(); ++y) for (int x = 0; x < still.width(); ++x) {
+        const QColor a = still.pixelColor(x, y), b = moving.pixelColor(x, y);
+        difference += qAbs(a.red() - b.red()) + qAbs(a.green() - b.green()) + qAbs(a.blue() - b.blue());
+    }
+    // 默认速度三秒内应有肉眼可见的变化，避免再次变成近似静态的背景。
+    QVERIFY(difference / double(still.width() * still.height() * 3) > 5);
+    settings.ambientSpeed = 100;
+    Theme::setSettings(settings, false);
+    QVERIFY(moving != Theme::ambientFrame(3).toImage());
     QCOMPARE(Theme::color(QStringLiteral("mainWindowBg")).alpha(), 0);
     QCOMPARE(Theme::color(QStringLiteral("surfaceBg")).alpha(), 0);
     settings.ambientStrength = 0;

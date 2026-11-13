@@ -58,6 +58,7 @@ struct Settings
     // 背景图(夜间、白天共用)。路径是复制到程序数据目录里的那一份，原图删了也不影响
     bool ambientBackground = false; // 流光渐变优先于背景图，关闭后恢复原图
     bool ambientMotion = true;
+    int ambientSpeed = 50; // 10 ~ 100，默认约 33 秒流动一周
     int ambientStrength = 65; // 0 ~ 100%
     QString backgroundImage;  // 空 = 不用背景图
     int imageRotation = 0;    // 顺时针转了多少度：0、90、180、270(先转再裁剪)
