@@ -18,6 +18,8 @@
 #include <QElapsedTimer>
 #include <QListWidget>
 #include "ui/tilecatalogdialog.h"
+#include "ui/tileusage.h"
+#include <QSettings>
 #include <QSignalSpy>
 #include "ui/appearancedialog.h"
 
@@ -33,6 +35,7 @@ class TestTheme : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void quickTilesPersistAndRank();
     void catalogSearchCategoriesAndSelection();
     void appearanceCanShrinkAndScroll();
     void lightweightThemeChanges();
@@ -46,6 +49,41 @@ private slots:
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
+
+void TestTheme::quickTilesPersistAndRank()
+{
+    const QString key = QStringLiteral("workspace/tileUsage");
+    struct RestoreUsage {
+        QSettings settings;
+        QString key;
+        QVariant previous;
+        bool hadValue;
+        explicit RestoreUsage(const QString &name) : key(name), previous(settings.value(key)), hadValue(settings.contains(key)) {}
+        ~RestoreUsage() { if (hadValue) settings.setValue(key, previous); else settings.remove(key); }
+    } restore(key);
+    restore.settings.remove(key);
+    const QStringList known = {"waveform", "button", "slider", "value", "console", "image", "heatmap"};
+    QCOMPARE(TileUsage::quickTypes(known), QStringList({"waveform", "button", "slider", "value", "console"}));
+    TileUsage::record("image");
+    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("image"));
+    for (int i = 0; i < 3; ++i) TileUsage::record("button");
+    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("button"));
+    TileUsage::record("image"); TileUsage::record("image");
+    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("image")); // 次数相同，最近添加的优先。
+    restore.settings.sync();
+    QCOMPARE(TileUsage::quickTypes(known, 2), QStringList({"image", "button"}));
+    TileUsage::record("removed_type");
+    QVERIFY(!TileUsage::quickTypes(known).contains("removed_type"));
+    QCOMPARE(TileUsage::quickTypes(known).size(), 5);
+    QVERIFY(TileUsage::quickTypes(known, 0).isEmpty());
+    QVERIFY(TileUsage::quickTypes({}).isEmpty());
+    restore.settings.setValue(key, QByteArray("damaged preferences"));
+    QCOMPARE(TileUsage::quickTypes(known).first(), QStringLiteral("waveform"));
+    const auto before = restore.settings.value(key);
+    TileUsage::record({});
+    QCOMPARE(restore.settings.value(key), before);
+    QCOMPARE(TileUsage::quickTypes({"button", "image"}).size(), 2);
+}
 
 void TestTheme::catalogSearchCategoriesAndSelection()
 {

@@ -120,6 +120,8 @@ private:
     void closePage(int index);
     void updateCloseButtons();  // 只剩一页时藏起 ✕
     void renamePage(int index);
+    QList<QAction *> fillQuickMenu(QMenu *menu, QAction *before = nullptr, TileCanvas *canvas = nullptr, const QPoint &pos = {});
+    QList<QAction *> m_quickActions;
     void showTileCatalog(TileCanvas *canvas = nullptr, const QPoint &pos = {});
     void showContextMenu(TileCanvas *canvas, const QPoint &pos);
     void syncWindowBox();

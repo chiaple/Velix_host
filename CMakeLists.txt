@@ -369,6 +369,7 @@ qt_add_executable(appVelixHost
     src/ui/workspace.h
     src/ui/workspace.cpp
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
+    src/ui/tileusage.cpp src/ui/tileusage.h
     src/ui/timelinebar.h
     src/ui/timelinebar.cpp
     src/ui/timelineslider.h
@@ -763,6 +764,7 @@ target_link_libraries(tst_joystick PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_joystick COMMAND tst_joystick)
 qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
+    src/ui/tileusage.cpp src/ui/tileusage.h
     src/ui/appearancedialog.cpp src/ui/appearancedialog.h
     src/ui/imagecropdialog.cpp src/ui/imagecropdialog.h
     src/ui/helptext.cpp src/ui/helptext.h

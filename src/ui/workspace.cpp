@@ -1,5 +1,6 @@
 #include "ui/workspace.h"
 #include "ui/tilecatalogdialog.h"
+#include "ui/tileusage.h"
 #include <QPointer>
 
 #include <QDir>
@@ -189,6 +190,10 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *catalogAction = addMenu->addAction(tr("添加控件…"), this, [this] { showTileCatalog(); });
     catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
     catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
+    connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu, catalogAction] {
+        for (auto *action : std::as_const(m_quickActions)) delete action;
+        m_quickActions = fillQuickMenu(addMenu, catalogAction);
+    });
     // 只有一页时标签栏(连同右边的「＋」)是藏起来的，新建页面放在这里也能找到
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
@@ -763,6 +768,7 @@ void Workspace::fillPage(TileCanvas *canvas, const QString &type)
     const int visible = canvas->parentWidget() ? canvas->parentWidget()->height() : 0;
     const int rows = qMax(tile->defaultGridSize().height(), visible / TileCanvas::kRowHeight);
     canvas->addTile(tile, QRect(0, 0, TileCanvas::kColumns, rows), true);
+    TileUsage::record(type);
 }
 
 void Workspace::removeTile(Tile *tile)
@@ -776,7 +782,41 @@ void Workspace::removeTile(Tile *tile)
     }
 }
 
-// 右键空白处：弹出控件列表，选中的控件放在点的那一格
+QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanvas *canvas, const QPoint &pos)
+{
+    QStringList known;
+    for (const TileKind &kind : kTileKinds) known.append(QString::fromLatin1(kind.type));
+    QList<QAction *> actions;
+    auto *heading = new QAction(tr("常用控件"), menu);
+    heading->setSeparator(true); menu->insertAction(before, heading); actions.append(heading);
+    for (const QString &type : TileUsage::quickTypes(known)) {
+        for (const TileKind &kind : kTileKinds) {
+            if (type != QLatin1String(kind.type)) continue;
+            auto *action = new QAction(tr(kind.label), menu);
+            action->setObjectName(QStringLiteral("quickTile_") + type);
+            action->setData(type);
+            action->setToolTip(tr("直接添加；常用控件按添加次数自动更新"));
+            action->setEnabled(!m_layoutLocked);
+            QPointer<TileCanvas> target = canvas;
+            connect(action, &QAction::triggered, this, [this, type, target, atPosition = canvas != nullptr, pos] {
+                if (m_layoutLocked || (atPosition && !target)) return;
+                if (!atPosition) {
+                    if (addTile(type)) TileUsage::record(type);
+                } else if (Tile *tile = createTile(type)) {
+                    target->addTile(tile, QRect(target->cellAt(pos), tile->defaultGridSize()), true);
+                    TileUsage::record(type);
+                }
+            });
+            menu->insertAction(before, action); actions.append(action);
+            break;
+        }
+    }
+    auto *separator = new QAction(menu); separator->setSeparator(true);
+    menu->insertAction(before, separator); actions.append(separator);
+    return actions;
+}
+
+// 右键空白处：常用控件可以直接添加，其他控件从控件库中选择。
 void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
 {
     if (m_layoutLocked) return;
@@ -787,8 +827,10 @@ void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
         entries.append({QString::fromLatin1(kind.type), tr(kind.label), tr(kind.category), tr(kind.description)});
     TileCatalogDialog dialog(entries, this);
     if (dialog.exec() != QDialog::Accepted || m_layoutLocked || !target) return;
-    if (Tile *tile = createTile(dialog.selectedType()))
+    if (Tile *tile = createTile(dialog.selectedType())) {
         target->addTile(tile, canvas ? QRect(target->cellAt(pos), tile->defaultGridSize()) : QRect(), true);
+        TileUsage::record(dialog.selectedType());
+    }
 }
 
 void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
@@ -799,6 +841,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
         menu.exec(canvas->mapToGlobal(pos));
         return;
     }
+    fillQuickMenu(&menu, nullptr, canvas, pos);
     menu.addAction(tr("添加控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
