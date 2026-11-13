@@ -2629,7 +2629,7 @@ void MainWindow::wireLogs()
     for (const auto &entry : AppLog::recentEntries())
         m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
     connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
-        if (Theme::settings().backgroundLog || logsFocused())
+        if (Theme::settings().backgroundLog && !logsFocused())
             update();
     });
     connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);

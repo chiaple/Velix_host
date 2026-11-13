@@ -9,6 +9,7 @@
 #include <QPainterPath>
 #include <QScreen>
 #include <QTimer>
+#include <QHideEvent>
 #include <QToolTip>
 #include <QWheelEvent>
 #include <QWindow>
@@ -81,6 +82,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // PreciseTimer：精确定时。默认的 CoarseTimer 为了省电允许 5% 误差，还会跟别的定时器凑到一起触发，
     // 16 ms 一次实际只有 50 次左右；精确定时才能稳在屏幕刷新率上
     m_timer = new QTimer(this);
+    m_timer->setObjectName(QStringLiteral("waveformRefresh"));
     m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &WaveformView::onTick);
     updateRefreshRate();
@@ -199,7 +201,9 @@ void WaveformView::updateRefreshRate()
     const QScreen *s = screen();
     const double rate = s && s->refreshRate() > 1.0 ? s->refreshRate() : kDefaultRefreshRate;
     const double clamped = qBound(kMinRefreshRate, rate, kMaxRefreshRate);
-    m_timer->start(qMax(1, qRound(1000.0 / clamped)));  // 已经在跑的定时器再 start 会按新间隔重新开始
+    m_timer->setInterval(qMax(1, qRound(1000.0 / clamped)));
+    if (isVisible()) m_timer->start();
+    else m_timer->stop();
 }
 
 // 刚显示出来时才有窗口句柄(QWindow)，这时接上"换了屏幕"的信号：窗口拖到另一块屏上，按那块屏的刷新率重新设
@@ -211,9 +215,16 @@ void WaveformView::showEvent(QShowEvent *event)
     updateRefreshRate();
 }
 
+void WaveformView::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    QWidget::hideEvent(event);
+}
+
 // 定时器到了：有新数据才重画。update() 只是"预约"一次重画，Qt 会合并多次预约，在合适的时候调 paintEvent
 void WaveformView::onTick()
 {
+    if (!isVisible()) return;
     // 纵轴还在往新范围滑：没有新数据(或者暂停了)也接着画，一直画到滑到位
     if (m_yAnimating || (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal))
         update();

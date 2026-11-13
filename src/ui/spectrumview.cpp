@@ -8,6 +8,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QTimer>
+#include <QShowEvent>
+#include <QHideEvent>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -57,9 +59,10 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
                   "滚轮：缩放频率轴；左右拖动：平移；双击：显示全部频率\n"
                   "左上角的峰值是当前显示的频率范围里最高的那个"));
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &SpectrumView::onTick);
-    timer->start(kRefreshIntervalMs);
+    m_timer = new QTimer(this);
+    m_timer->setObjectName(QStringLiteral("spectrumRefresh"));
+    connect(m_timer, &QTimer::timeout, this, &SpectrumView::onTick);
+    m_timer->setInterval(kRefreshIntervalMs);
 
     // 通道变了、数据清空了：马上丢掉旧结果再重算。换数据源时通道会全删掉，
     // 旧结果里的通道编号可能已经不存在了，留到下次定时器再算的话，中间重画一次就越界
@@ -112,6 +115,13 @@ void SpectrumView::showEvent(QShowEvent *event)
     QWidget::showEvent(event);
     m_dirty = true;
     onTick();
+    m_timer->start();
+}
+
+void SpectrumView::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    QWidget::hideEvent(event);
 }
 
 // 定时器到了：看要不要重算。藏起来的时候什么都不做，不占 CPU

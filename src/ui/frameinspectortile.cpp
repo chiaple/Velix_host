@@ -11,6 +11,8 @@
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTimer>
+#include <QShowEvent>
+#include <QHideEvent>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -148,7 +150,8 @@ FrameInspectorTile::FrameInspectorTile(const QString &title, FrameLog *log, Chan
     setContent(content);
     titleSizeChanged(titleSize());
 
-    m_timer->start(200);
+    // 显示时才启动刷新；隐藏页面保留数据与配置，不重建表格。
+    m_timer->setInterval(200);
     connect(m_timer, &QTimer::timeout, this, &FrameInspectorTile::refresh);
 }
 
@@ -156,6 +159,18 @@ FrameInspectorTile::~FrameInspectorTile()
 {
     if (m_log)
         m_log->release();
+}
+
+void FrameInspectorTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refresh();
+    m_timer->start();
+}
+void FrameInspectorTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void FrameInspectorTile::titleSizeChanged(const QSize &size)
@@ -223,7 +238,11 @@ void FrameInspectorTile::rebuild()
 QString FrameInspectorTile::valuesText(const FrameLog::Record &record, bool multiline) const
 {
     QStringList parts;
+    int meaningful = 0;
+    for (float value : record.values)
+        if (!std::isnan(value) || record.source == QLatin1String("JustFloat")) ++meaningful;
     for (int i = 0; i < record.values.size(); ++i) {
+        if (!multiline && parts.size() >= 4) break;
         // 第 i 个值是设备的第 i 路通道，对应数据中心里的哪个槽见 actualChannelIndex
         QString name = QStringLiteral("CH%1").arg(i);
         QString unit;
@@ -240,6 +259,7 @@ QString FrameInspectorTile::valuesText(const FrameLog::Record &record, bool mult
             text += QLatin1Char(' ') + unit;
         parts << text;
     }
+    if (!multiline && meaningful > parts.size()) parts << tr("… 共 %1 路").arg(meaningful);
     return parts.join(multiline ? QStringLiteral("\n  ") : QStringLiteral(", "));
 }
 

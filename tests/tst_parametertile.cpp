@@ -29,6 +29,7 @@ private slots:
     void latestValidValue();
     void addressColumn();
     void columnWidths();
+    void hiddenTimerDefersUntilShown();
 };
 
 static ChannelStore *makeStore()
@@ -296,6 +297,25 @@ void TestParameterTile::columnWidths()
     QVERIFY(found);
     QVERIFY(tile.toJson().value("settings").toObject().value("columnWidths").toArray().isEmpty());
     QCOMPARE(table->columnWidth(0), 80);
+}
+
+void TestParameterTile::hiddenTimerDefersUntilShown()
+{
+    std::unique_ptr<ChannelStore> store(makeStore());
+    ParameterTile tile(QStringLiteral("t"), store.get());
+    auto *table = tile.findChild<QTableWidget *>();
+    const QString oldValue = table->item(0, 3)->text();
+    store->appendFrames({{9.0f, 1800.0f}});
+    QTest::qWait(250);
+    QCOMPARE(table->item(0, 3)->text(), oldValue);
+    tile.resize(900, 400); tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    QCOMPARE(table->item(0, 3)->text().toDouble(), 9.0);
+    tile.hide(); store->appendFrames({{10.0f, 2000.0f}});
+    QTest::qWait(250);
+    QCOMPARE(table->item(0, 3)->text().toDouble(), 9.0);
+    tile.show();
+    QCOMPARE(table->item(0, 3)->text().toDouble(), 10.0);
 }
 
 QTEST_MAIN(TestParameterTile)

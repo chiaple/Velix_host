@@ -4,6 +4,7 @@
 
 class ChannelStore;
 class Model3DView;
+class QTimer;
 
 // 3D 姿态：低多边形飞机模型 + 透视相机。
 // 横滚 / 俯仰 / 航向各绑一个通道（度），模型按姿态转；鼠标左键拖动绕任意角度看，
@@ -23,6 +24,8 @@ public:
     QSize minimumGridSize() const override { return {60, 45}; }
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -35,4 +38,5 @@ private:
 
     ChannelStore *m_store;
     Model3DView *m_view;
+    QTimer *m_timer;
 };

@@ -37,6 +37,8 @@ public:
     void refresh();  // 取新的记录加到表里(定时器调；测试直接调)
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void titleSizeChanged(const QSize &size) override;

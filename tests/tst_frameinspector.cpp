@@ -4,6 +4,10 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTest>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <memory>
+#include <vector>
 
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
@@ -17,6 +21,7 @@ private slots:
     void listsAndFilters();
     void pauseAndDetails();
     void logLifetime();
+    void hiddenTablesDeferAndCatchUp();
 };
 
 static QTableWidget *tableOf(FrameInspectorTile &tile)
@@ -115,6 +120,41 @@ void TestFrameInspector::logLifetime()
     delete log;
     tile->refresh();
     delete tile;
+}
+
+void TestFrameInspector::hiddenTablesDeferAndCatchUp()
+{
+    FrameLog log;
+    ChannelStore store(100);
+    std::vector<std::unique_ptr<FrameInspectorTile>> tiles;
+    for (int i = 0; i < 6; ++i) tiles.push_back(std::make_unique<FrameInspectorTile>(QString::number(i), &log, &store));
+    auto append = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            FrameLog::Record record;
+            record.source = QStringLiteral("JustFloat"); record.raw = QByteArray(256, 'x');
+            record.values = QList<float>(64, 1.25f); log.add(record);
+        }
+    };
+    append(200);
+    QElapsedTimer gap; gap.start(); qint64 longest = 0; int beats = 0;
+    QTimer heartbeat; heartbeat.setTimerType(Qt::PreciseTimer); heartbeat.setInterval(16);
+    connect(&heartbeat, &QTimer::timeout, this, [&] { ++beats; longest = qMax(longest, gap.restart()); });
+    heartbeat.start(); QTest::qWait(450); heartbeat.stop();
+    int rows = 0; for (const auto &tile : tiles) rows += tableOf(*tile)->rowCount();
+    qInfo() << "6个隐藏协议帧表：已构建行数" << rows << "界面心跳次数" << beats << "最大间隔(ms)" << longest;
+    QCOMPARE(rows, 0);
+    QVERIFY(log.isActive()); // 继续采集中心日志，隐藏表格不应丢掉数据。
+    tiles.front()->resize(800, 400); tiles.front()->show();
+    QVERIFY(QTest::qWaitForWindowExposed(tiles.front().get()));
+    QCOMPARE(tableOf(*tiles.front())->rowCount(), 200);
+    QVERIFY(tableOf(*tiles.front())->item(0, 4)->text().contains(QStringLiteral("共 64 路")));
+    tableOf(*tiles.front())->selectRow(0);
+    QVERIFY(tiles.front()->findChild<QPlainTextEdit *>()->toPlainText().contains(QStringLiteral("CH63 = 1.25")));
+    tiles.front()->hide(); append(100); QTest::qWait(250);
+    QCOMPARE(tableOf(*tiles.front())->rowCount(), 200);
+    tiles.front()->show();
+    QCOMPARE(tableOf(*tiles.front())->rowCount(), 300);
+    for (size_t i = 1; i < tiles.size(); ++i) QCOMPARE(tableOf(*tiles[i])->rowCount(), 0);
 }
 
 QTEST_MAIN(TestFrameInspector)

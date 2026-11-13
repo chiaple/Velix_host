@@ -26,6 +26,8 @@
 #include <QPushButton>
 #include <QRadialGradient>
 #include <QTimer>
+#include <QShowEvent>
+#include <QHideEvent>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -1018,10 +1020,23 @@ AttitudeTile::AttitudeTile(const QString &title, ChannelStore *store, QWidget *p
     enableSettings();
     setContent(m_view);
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &AttitudeTile::refresh);
-    timer->start(16);
+    m_timer = new QTimer(this);
+    connect(m_timer, &QTimer::timeout, this, &AttitudeTile::refresh);
+    m_timer->setInterval(16);
     refresh();
+}
+
+void AttitudeTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    m_view->initialized = false;
+    refresh();
+    m_timer->start();
+}
+void AttitudeTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void AttitudeTile::refresh()

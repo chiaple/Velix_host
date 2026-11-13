@@ -16,14 +16,53 @@
 #include "data/timewindow.h"
 #include "ui/waveformtile.h"
 #include "ui/waveformview.h"
+#include "ui/spectrumview.h"
+#include <QStackedWidget>
+#include <QVBoxLayout>
 
 class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
 };
+
+void TestReference::hiddenPlotsStopRefreshing()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    FrameRateMeter meter(&store);
+    QStackedWidget pages;
+    auto *plots = new QWidget;
+    auto *layout = new QVBoxLayout(plots);
+    auto *waveform = new WaveformView(&store, &window);
+    auto *spectrum = new SpectrumView(&store, &window, &meter);
+    layout->addWidget(waveform);
+    layout->addWidget(spectrum);
+    pages.addWidget(plots);
+    pages.addWidget(new QWidget);
+    auto *waveTimer = waveform->findChild<QTimer *>("waveformRefresh");
+    auto *fftTimer = spectrum->findChild<QTimer *>("spectrumRefresh");
+    QVERIFY(waveTimer);
+    QVERIFY(fftTimer);
+    QVERIFY(!waveTimer->isActive());
+    QVERIFY(!fftTimer->isActive());
+    pages.show();
+    QVERIFY(waveTimer->isActive());
+    QVERIFY(fftTimer->isActive());
+    pages.setCurrentIndex(1);
+    QVERIFY(!waveTimer->isActive());
+    QVERIFY(!fftTimer->isActive());
+    store.appendFrames({{1.0f}, {2.0f}});
+    pages.setCurrentIndex(0);
+    QVERIFY(waveTimer->isActive());
+    QVERIFY(fftTimer->isActive());
+    pages.hide();
+    QVERIFY(!waveTimer->isActive());
+    QVERIFY(!fftTimer->isActive());
+}
 
 void TestReference::loadSaveAndMissing()
 {

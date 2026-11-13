@@ -13,6 +13,7 @@
 class ChannelStore;
 class FrameRateMeter;
 class TimeWindow;
+class QTimer;
 
 // 频谱图：把上面波形图正在显示的那一段数据做 FFT，画出每个频率上的幅值。
 // 画哪几个通道跟着波形图走；用哪一段数据跟着共用的 TimeWindow 走(缩放、暂停、往回翻都跟着变)。
@@ -84,6 +85,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     struct Trace
@@ -103,6 +105,7 @@ private:
     // 画谐波表，返回它占的地方(没画出来返回空的)，别的提示绕开它
     QRectF drawHarmonics(QPainter &painter, const QRectF &plot);
 
+    QTimer *m_timer = nullptr;
     ChannelStore *m_store;
     TimeWindow *m_window;
     FrameRateMeter *m_meter;

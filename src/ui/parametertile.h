@@ -48,6 +48,8 @@ public:
     void refresh();  // 按现在的通道重新列表 / 刷新当前值(定时器调；测试直接调)
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;

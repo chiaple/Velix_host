@@ -23,6 +23,8 @@
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
+#include <QShowEvent>
+#include <QHideEvent>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -124,8 +126,21 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     });
     connect(m_store, &ChannelStore::channelsChanged, this, &ParameterTile::refresh);
     connect(m_timer, &QTimer::timeout, this, &ParameterTile::refresh);
-    m_timer->start(200);  // 当前值每秒刷新 5 次，够看了，也不会闪
+    // 显示时才启动刷新；隐藏页面保留数据与配置，不重建表格。
+    m_timer->setInterval(200);  // 当前值每秒刷新 5 次，够看了，也不会闪
     refresh();
+}
+
+void ParameterTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refresh();
+    m_timer->start();
+}
+void ParameterTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void ParameterTile::titleSizeChanged(const QSize &size)
