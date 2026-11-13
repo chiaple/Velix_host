@@ -54,7 +54,6 @@ public:
     bool isTransitioning() const { return m_sliding || m_fading || m_captureAnimating; }
     double transitionOpacity() const;  // 曲线现在的不透明度(淡入时 < 1)
     double slideLag() const;  // 继续后滑回最新的途中：还差最新多少帧(时间轴滑条跟着画面一起滑)
-    static constexpr int kCaptureMs = 200;  // 单次捕获后，画面短暂过渡到已锁定的位置
     static constexpr int kFadeMs = 250;
     static constexpr int kMaxSlideScreens = 3;
     static constexpr int kFarStartScreens = 2;

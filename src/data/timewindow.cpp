@@ -131,9 +131,9 @@ void TimeWindow::zoomTo(qsizetype frames, double anchorRatio)
 
 double TimeWindow::captureEnd() const
 {
-    const double progress = qBound(0.0, double(m_captureClock.elapsed()) / kCaptureMs, 1.0);
-    const double remaining = 1.0 - progress;
-    return m_captureTargetEnd + (m_captureFromEnd - m_captureTargetEnd) * remaining * remaining * remaining;
+    // 与“继续回到最新”共用时间常数和指数减速曲线：约 0.9 秒走完 95%。
+    const double remaining = std::exp(-double(m_captureClock.elapsed()) / AxisSmoother::kShrinkMs);
+    return m_captureTargetEnd + (m_captureFromEnd - m_captureTargetEnd) * remaining;
 }
 
 void TimeWindow::onTransitionTick()
@@ -144,7 +144,7 @@ void TimeWindow::onTransitionTick()
         m_sliding = false;
     if (m_fading && m_transitionClock.elapsed() >= kFadeMs)
         m_fading = false;
-    if (m_captureAnimating && m_captureClock.elapsed() >= kCaptureMs)
+    if (m_captureAnimating && std::abs(captureEnd() - m_captureTargetEnd) < qMax(0.01, double(m_size) * 1e-4))
         m_captureAnimating = false;
     if (!m_sliding && !m_fading && !m_captureAnimating)
         m_transitionTimer.stop();

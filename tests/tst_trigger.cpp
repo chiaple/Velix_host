@@ -1,5 +1,6 @@
 // 波形触发(EdgeTrigger、TimeWindow 的触发模式)、自动测量(Measure)和谐波表(Spectrum::harmonics)
 #include <QSignalSpy>
+#include <QElapsedTimer>
 #include <QTest>
 
 #include <algorithm>
@@ -285,7 +286,7 @@ void TestTrigger::singleStopsOnce()
     window.pollSingleTrigger();
     QVERIFY(window.isPaused());
     QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
     const TimeWindow::Range stopped = window.currentRange();
     QVERIFY(risesAt(store, stopped.firstFrameNumber + 100, 0.0));
     QVERIFY(stopped.firstFrameNumber + 100 >= 1000);
@@ -302,7 +303,7 @@ void TestTrigger::singleStopsOnce()
     append(store, sine(2100, 400, 100.0));
     window.pollSingleTrigger();
     QVERIFY(window.isPaused());
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
     QVERIFY(window.currentRange().firstFrameNumber + 100 >= 2100);
 }
 
@@ -317,7 +318,7 @@ void TestTrigger::singleCaptureMovesContinuously()
         window.setTrigger(t);
         append(store, sine(0, 1000, 100.0));
         window.pollSingleTrigger();
-        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
         append(store, sine(1000, receivedWhilePaused, 100.0));
         window.setPaused(false);
         const auto armedAt = store.totalFrames();
@@ -326,6 +327,8 @@ void TestTrigger::singleCaptureMovesContinuously()
         QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Waiting);
         const double from = double(before.firstFrameNumber + before.count) - before.fraction;
         const double opacity = window.transitionOpacity();
+        QElapsedTimer captureClock;
+        captureClock.start();
         window.pollSingleTrigger();
         QVERIFY(window.isPaused()); // 捕获立即锁定，只对显示做过渡。
         QCOMPARE(window.triggerState(), TimeWindow::TriggerState::Stopped);
@@ -341,8 +344,10 @@ void TestTrigger::singleCaptureMovesContinuously()
         QVERIFY(midEnd >= std::min(from, target) - 0.01);
         QVERIFY(midEnd <= std::max(from, target) + 0.01);
         QVERIFY(std::abs(midEnd - target) < std::abs(from - target));
+        const double expectedRemaining = std::exp(-double(captureClock.elapsed()) / AxisSmoother::kShrinkMs);
+        QVERIFY(std::abs((midEnd - target) / (from - target) - expectedRemaining) < 0.03);
         append(store, sine(store.totalFrames(), 700, 100.0));
-        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
         const auto arrived = window.currentRange();
         QVERIFY(std::abs(double(arrived.firstFrameNumber + arrived.count) - arrived.fraction - target) < 1e-6);
         append(store, sine(store.totalFrames(), 500, 100.0));
@@ -371,14 +376,14 @@ void TestTrigger::singleCaptureCanBeInterrupted()
             window.pollSingleTrigger();
             QVERIFY(window.isPaused());
             QVERIFY(window.triggerMarkerFrame() >= 1000);
-            QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+            QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
         } else {
             store.reset(); // 重连不能留下旧捕获动画。
             append(store, sine(0, 500, 100.0));
             QCOMPARE(window.currentRange().count, 0);
         }
         const auto held = window.currentRange();
-        QTest::qWait(TimeWindow::kCaptureMs + 40);
+        QTest::qWait(350);
         QVERIFY(!window.isTransitioning());
         QCOMPARE(window.currentRange().firstFrameNumber, held.firstFrameNumber);
         QCOMPARE(window.currentRange().fraction, held.fraction);
@@ -398,7 +403,7 @@ void TestTrigger::pausedResetStaysPaused()
         append(store, sine(0, 1000, 100.0));
         window.pollSingleTrigger();
         QVERIFY(window.isPaused());
-        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 1000);
+        QTRY_VERIFY_WITH_TIMEOUT(!window.isTransitioning(), 4000);
         const auto held = window.currentRange();
         store.setAlias(0, QStringLiteral("改名不应重置暂停"));
         QCOMPARE(window.currentRange().firstFrameNumber, held.firstFrameNumber);
