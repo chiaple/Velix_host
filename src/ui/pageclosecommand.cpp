@@ -22,6 +22,8 @@ void PageCloseCommand::redo()
     m_pages->removeWidget(m_page);
     m_tabs->removeTab(index);
     if (m_changed) m_changed();
+    QWidget *focus = m_tabs && m_tabs->isVisible() ? static_cast<QWidget *>(m_tabs.data()) : m_pages.data();
+    if (focus) focus->setFocus(Qt::OtherFocusReason);
 }
 void PageCloseCommand::undo()
 {
@@ -33,4 +35,6 @@ void PageCloseCommand::undo()
     m_pages->setCurrentIndex(index);
     m_page->show();
     if (m_changed) m_changed();
+    QWidget *focus = m_tabs && m_tabs->isVisible() ? static_cast<QWidget *>(m_tabs.data()) : m_pages.data();
+    if (focus) focus->setFocus(Qt::OtherFocusReason);
 }

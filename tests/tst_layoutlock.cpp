@@ -3,6 +3,12 @@
 #include <QTest>
 #include <QToolButton>
 #include <QUndoStack>
+#include <QAction>
+#include <QApplication>
+#include <QDialog>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QLineEdit>
 #include <QTabBar>
 #include <QStackedWidget>
 #include <QScrollArea>
@@ -20,6 +26,7 @@ private slots:
     void resizeCanBeUndone();
     void pageCloseRestoresInstanceAndHistory();
     void pageCloseOrderAndLifetime();
+    void pageCloseKeyboardUndo();
 };
 
 void TestLayoutLock::lockedButtonStillSends()
@@ -207,6 +214,59 @@ void TestLayoutLock::pageCloseOrderAndLifetime()
     history.undo();
     history.clear();
     QVERIFY(restored); // 清理撤销后的命令不能删除已恢复的页面。
+}
+
+void TestLayoutLock::pageCloseKeyboardUndo()
+{
+    QWidget window;
+    auto *workspace = new QWidget(&window);
+    auto *sideButton = new QPushButton(QStringLiteral("侧边栏"), &window);
+    auto *editor = new QLineEdit(&window);
+    auto *tabs = new QTabBar(workspace);
+    tabs->setFocusPolicy(Qt::StrongFocus);
+    tabs->setAutoHide(true);
+    auto *pages = new QStackedWidget(workspace);
+    pages->setFocusPolicy(Qt::StrongFocus);
+    auto *left = new QVBoxLayout(workspace); left->addWidget(tabs); left->addWidget(pages);
+    auto *right = new QVBoxLayout; right->addWidget(sideButton); right->addWidget(editor);
+    auto *layout = new QHBoxLayout(&window); layout->addWidget(workspace); layout->addLayout(right);
+    QUndoStack history;
+    QObject::connect(tabs, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
+    pages->addWidget(new QPushButton(QStringLiteral("页面 A"))); tabs->addTab(QStringLiteral("A"));
+    auto *closing = new QPushButton(QStringLiteral("页面 B"));
+    pages->addWidget(closing); tabs->addTab(QStringLiteral("B")); tabs->setCurrentIndex(1);
+    auto *undo = history.createUndoAction(workspace);
+    auto *redo = history.createRedoAction(workspace);
+    undo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Undo));
+    redo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Redo));
+    for (auto *action : {undo, redo}) { action->setShortcutContext(Qt::WindowShortcut); workspace->addAction(action); }
+    window.resize(700, 400); window.show(); window.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    closing->setFocus();
+    QVERIFY(closing->hasFocus());
+    history.push(new PageCloseCommand(tabs, pages, 1));
+    QCOMPARE(pages->count(), 1);
+    QVERIFY(pages->hasFocus()); // 只剩一页时标签栏自动隐藏，焦点必须交给仍然可见的画布区域。
+    QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Undo));
+    QCOMPARE(pages->count(), 2);
+    QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("B"));
+    QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Redo));
+    QCOMPARE(pages->count(), 1);
+    sideButton->setFocus();
+    QTest::keySequence(sideButton, QKeySequence(QKeySequence::Undo));
+    QCOMPARE(pages->count(), 2); // 焦点移到工作台外也能撤销。
+    editor->setFocus(); QTest::keyClicks(editor, "abc");
+    QVERIFY(editor->isUndoAvailable());
+    QTest::keySequence(editor, QKeySequence(QKeySequence::Undo));
+    QCOMPARE(editor->text(), QString());
+    QCOMPARE(pages->count(), 2); // 文本输入框保留自己的撤销。
+    QDialog dialog(&window); auto *dialogButton = new QPushButton(QStringLiteral("设置"), &dialog);
+    auto *dialogLayout = new QVBoxLayout(&dialog); dialogLayout->addWidget(dialogButton);
+    dialog.setModal(true); dialog.show(); dialog.activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(&dialog));
+    dialogButton->setFocus();
+    QTest::keySequence(dialogButton, QKeySequence(QKeySequence::Redo));
+    QCOMPARE(pages->count(), 2); // 其他窗口不能误触发主窗口的撤销/重做。
 }
 
 QTEST_MAIN(TestLayoutLock)

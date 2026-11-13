@@ -171,10 +171,10 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     connect(m_layoutHistory, &QUndoStack::indexChanged, this, &Workspace::pageChanged);
     auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
     auto *redo = m_undoGroup->createRedoAction(this, tr("重做"));
-    undo->setShortcut(QKeySequence::Undo);
-    redo->setShortcut(QKeySequence::Redo);
+    undo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Undo));
+    redo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Redo));
     for (auto *action : {undo, redo}) {
-        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        action->setShortcutContext(Qt::WindowShortcut);
         addAction(action);
     }
     // 撤销 / 重做不在标题栏常驻(标题栏要宽松)：放在「工作台」菜单里，平时用快捷键(⌘Z / Ctrl+Z)
@@ -281,6 +281,8 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     m_tabBar->setAutoHide(true);   // 只有一页时不显示标签，多于一页才出来
     m_tabBar->setMovable(true);
     m_tabBar->setExpanding(false);  // 标签按文字宽度，不撑满
+    m_tabBar->setFocusPolicy(Qt::StrongFocus);
+    m_stack->setFocusPolicy(Qt::StrongFocus);
     m_tabBar->setUsesScrollButtons(true);  // 页面多了放不下时两边出箭头
     m_tabBar->setElideMode(Qt::ElideRight);
     connect(m_tabBar, &QTabBar::currentChanged, m_stack, &QStackedWidget::setCurrentIndex);
