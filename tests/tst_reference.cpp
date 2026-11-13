@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QTest>
 #include <QAction>
+#include <QMouseEvent>
+#include "ui/plotstyle.h"
 #include <QSignalSpy>
 #include <QTimer>
 #include <QLabel>
@@ -25,11 +27,53 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void triggerDragStaysInsideAxis();
     void triggerToggleDoesNotAccumulateConnections();
     void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
 };
+
+void TestReference::triggerDragStaysInsideAxis()
+{
+    ChannelStore store(1000);
+    store.appendFrames({{-0.5f}, {0.5f}});
+    TimeWindow window(&store);
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(true);
+    view.setManualYRange(-1, 1);
+    TimeWindow::Trigger trigger;
+    trigger.enabled = true; trigger.channel = 0;
+    window.setTrigger(trigger);
+    for (int height : {120, 400}) {
+        view.resize(800, height);
+        view.show();
+        window.setTriggerLevel(0);
+        view.grab(); // 绘制电平标记，建立真实的命中区域。
+        const QRectF plot = QRectF(view.rect()).adjusted(PlotStyle::kMarginLeft, PlotStyle::kMarginTop,
+                                                        -PlotStyle::kMarginRight, -PlotStyle::kMarginBottom);
+        const int x = int(plot.right() - 13);
+        QTest::mousePress(&view, Qt::LeftButton, Qt::NoModifier, QPoint(x, int(plot.center().y())));
+        auto move = [&](int y) {
+            const QPointF local(x, y);
+            QMouseEvent event(QEvent::MouseMove, local, QPointF(view.mapToGlobal(local.toPoint())),
+                              Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(&view, &event);
+        };
+        move(-100);
+        const double upper = window.trigger().level;
+        QVERIFY(upper < view.yMax()); // 标记与线都应在上边界内，不能只把 T 挤回来。
+        QVERIFY(upper > 0);
+        move(-300);
+        QCOMPARE(window.trigger().level, upper); // 拖出窗口后继续移动也不越界。
+        move(height + 100);
+        QVERIFY(window.trigger().level > view.yMin());
+        QVERIFY(window.trigger().level < 0);
+        QCOMPARE(view.yMin(), -1.0);
+        QCOMPARE(view.yMax(), 1.0); // 拖电平不会扩展纵轴。
+        QTest::mouseRelease(&view, Qt::LeftButton, Qt::NoModifier, QPoint(x, int(plot.center().y())));
+    }
+}
 
 void TestReference::triggerToggleDoesNotAccumulateConnections()
 {

@@ -45,6 +45,7 @@ struct Trace
     std::vector<float> hi;
 };
 
+constexpr double kTriggerInset = 9.0; // 电平线与 T 标记一起停在边界内，保留完整标记的高度
 constexpr double kCursorGrab = 5.0;  // 鼠标离测量游标几个像素以内算"抓住"了它
 constexpr int kMaxListedChannels = 8;  // 读数框里最多列几个通道，再多框就太高了
 
@@ -406,7 +407,8 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
 
     if (m_dragTrigger) {
         const QRectF plot = plotRect();
-        m_window->setTriggerLevel(valueAtY(qBound(plot.top(), pos.y(), plot.bottom())));
+        const double inset = qMin(kTriggerInset, plot.height() / 2.0);
+        m_window->setTriggerLevel(valueAtY(qBound(plot.top() + inset, pos.y(), plot.bottom() - inset)));
         return;
     }
     if (m_dragCursor >= 0) {
@@ -1127,7 +1129,7 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
             painter.setRenderHint(QPainter::Antialiasing);
         }
         // 电平在画面外(纵轴手动时)：「T」贴在上边 / 下边，换成箭头，照样能抓住拖回来
-        const double center = qBound(plot.top() + 9.0, y, plot.bottom() - 9.0);
+        const double center = qBound(plot.top() + kTriggerInset, y, plot.bottom() - kTriggerInset);
         m_triggerHandle = QRectF(plot.right() - 22.0, center - 8.0, 18.0, 16.0);
         painter.setPen(Qt::NoPen);
         painter.setBrush(color);
