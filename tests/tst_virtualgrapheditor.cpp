@@ -638,22 +638,23 @@ void TestVirtualGraphEditor::decimatedScrollDoesNotShimmer()
     view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     QImage prev = view.grab().toImage();
+    const double dpr = prev.devicePixelRatio();
     long total = 0;
     for (int step = 0; step < 40; ++step) {
         push(6);
         const QImage img = view.grab().toImage();
         long best = -1;
-        for (int sh = 0; sh <= 2; ++sh) {
+        for (int sh = 0; sh <= int(std::ceil(2 * dpr)); ++sh) {
             long diff = 0;
-            for (int y = 30; y < 250; ++y)
-                for (int x = 80; x < 650; ++x)
+            for (int y = int(30 * dpr); y < int(250 * dpr); ++y)
+                for (int x = int(80 * dpr); x < int(650 * dpr); ++x)
                     if (img.pixel(x, y) != prev.pixel(x + sh, y)) ++diff;
             if (best < 0 || diff < best) best = diff;
         }
         total += best;
         prev = img;
     }
-    QVERIFY2(total / 40 < 20, qPrintable(QStringLiteral("平均每帧有 %1 个像素在闪").arg(total / 40)));
+    QVERIFY2(total / 40 < 20 * dpr * dpr, qPrintable(QStringLiteral("平均每帧有 %1 个像素在闪").arg(total / 40)));
 }
 
 // 纵轴滚轮缩放平滑：滚完只改目标(yMin / yMax 返回目标)，连着滚在目标上累加，画面慢慢靠过去

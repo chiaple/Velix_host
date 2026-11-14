@@ -2,6 +2,7 @@
 #include <QTest>
 
 #include <cmath>
+#include <limits>
 
 #include "analysis/binning.h"
 
@@ -9,6 +10,8 @@ class TestBinning : public QObject
 {
     Q_OBJECT
 private slots:
+    void envelopePreservesOrderAndSpikes();
+    void envelopeKeepsGapsAndAlignment();
     void meansAndRange();
     void skipsNaN();
     void partialWindow();
@@ -21,6 +24,48 @@ static RingBuffer<float> ramp(int n)
     for (int i = 0; i < n; ++i)
         buffer.push(float(i));
     return buffer;
+}
+
+void TestBinning::envelopePreservesOrderAndSpikes()
+{
+    std::vector<float> values{0, 0, 10, 0, -8, 0, 0, 2};
+    const auto points = Binning::orderedEnvelope(values, 0, values.size(), 0, 8);
+    QCOMPARE(points.size(), size_t(4));
+    QCOMPARE(points[0].offset, 0);
+    QCOMPARE(points[1].offset, 2); // 最大值出现在最小值之前，不能倒着连。
+    QCOMPARE(points[2].offset, 4);
+    QCOMPARE(points[3].offset, 7);
+    for (const auto &point : points) QCOMPARE(point.value, values[size_t(point.offset)]);
+    RingBuffer<float> descending(1000);
+    for (int i = 0; i < 1000; ++i) descending.push(float(1000 - i));
+    const auto ramp = Binning::orderedEnvelope(descending, 0, 1000, 0, 10);
+    QVERIFY(ramp.size() <= 400);
+    for (size_t i = 1; i < ramp.size(); ++i) {
+        QVERIFY(ramp[i].offset > ramp[i - 1].offset);
+        QVERIFY(ramp[i].value <= ramp[i - 1].value); // 单调下降输入不能制造向上的锯齿。
+        QCOMPARE(ramp[i].value, descending.at(ramp[i].offset));
+    }
+}
+
+void TestBinning::envelopeKeepsGapsAndAlignment()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const std::vector<float> values{1, 2, nan, nan, 8, 9};
+    const auto points = Binning::orderedEnvelope(values, 0, values.size(), 0, 20);
+    QCOMPARE(points.size(), size_t(5));
+    QVERIFY(std::isnan(points[2].value));
+    QCOMPARE(points[3].offset, 4);
+    RingBuffer<float> buffer(100);
+    for (int i = 0; i < 150; ++i) buffer.push(float(i)); // 环形缓冲区已绕回。
+    const auto first = Binning::orderedEnvelope(buffer, 0, 90, 50, 10);
+    const auto shifted = Binning::orderedEnvelope(buffer, 10, 80, 60, 10);
+    QCOMPARE(first.size(), shifted.size() + 2);
+    for (size_t i = 0; i < shifted.size(); ++i) {
+        QCOMPARE(first[i + 2].offset, shifted[i].offset + 10);
+        QCOMPARE(first[i + 2].value, shifted[i].value);
+    }
+    QVERIFY(Binning::orderedEnvelope(buffer, -1, 10, 0, 2).empty());
+    QVERIFY(Binning::orderedEnvelope(buffer, 0, 10, 0, 0).empty());
 }
 
 void TestBinning::meansAndRange()

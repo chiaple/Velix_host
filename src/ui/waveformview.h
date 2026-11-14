@@ -18,8 +18,8 @@ class ChannelStore;
 
 // 实时波形：用 QPainter 自己画。画哪一段由共用的 TimeWindow 决定，画哪些通道由这个图自己记住。
 //
-// 数据比屏幕像素多很多时(比如 20 万点画在 1000 像素宽里)，每个像素列只画这一列的最大值和最小值，
-// 点数降到屏幕宽度那么多，尖峰也不会丢，这叫"最大最小值降采样"。
+// 数据比屏幕像素多时按物理像素分组，保留每组首尾与最大、最小值，按原采样顺序连线。
+// 绘制点数限制在屏幕像素数的几倍，尖峰保留，原始数据不变。
 //
 // 鼠标操作：
 //   滚轮                        缩放横轴(改共用的 TimeWindow，所有波形图一起变)
@@ -172,8 +172,7 @@ private:
     struct ReferenceTrace
     {
         QColor color;
-        QPolygonF points;          // 点比像素少：每个点一个
-        std::vector<float> lo, hi; // 点比像素多：每列最小最大
+        QPolygonF points;          // 原始时序坐标；稠密时保留每组首尾与极值
     };
     std::vector<ReferenceTrace> referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
     void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);

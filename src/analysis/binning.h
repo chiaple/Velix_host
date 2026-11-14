@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QList>
+#include <vector>
 
 #include "data/ringbuffer.h"
 
@@ -19,5 +20,17 @@ struct Result
 // samples 里第 first 帧起的 count 帧分成 bins 格(bins ≥ 1)。超出缓冲区的部分当空值
 Result summarize(const RingBuffer<float> &samples, qsizetype first, qsizetype count, int bins,
                  qsizetype maxSamples = 8192);
+
+// 波形显示降采样：每组保留首点、末点与极值，按原始时间顺序输出。
+// offset 是相对 first 的采样下标；NaN 标记保留断线。firstFrame 用来固定分组边界，平移时不闪动。
+struct EnvelopePoint
+{
+    qsizetype offset = 0;
+    float value = 0;
+};
+std::vector<EnvelopePoint> orderedEnvelope(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                          qint64 firstFrame, double framesPerBin);
+std::vector<EnvelopePoint> orderedEnvelope(const std::vector<float> &samples, qsizetype first, qsizetype count,
+                                          qint64 firstFrame, double framesPerBin);
 
 }  // namespace Binning

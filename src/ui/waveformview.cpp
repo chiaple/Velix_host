@@ -22,6 +22,7 @@
 #include "data/channelstore.h"
 #include "data/frametime.h"
 #include "ui/plotstyle.h"
+#include "analysis/binning.h"
 #include "ui/plotvalue.h"
 
 using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共用
@@ -36,13 +37,14 @@ constexpr double kMaxRefreshRate = 240.0;
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 
-// 一个通道这次要画的数据。降采样时 lo/hi 是每个像素列的最小/最大值；不降采样时 lo 就是原始点
+// 一个通道的绘图数据：连线降采样保留时序包络；点模式用 lo/hi，未降采样时 lo 为原始点
 struct Trace
 {
     int channel = 0;  // 通道编号
     QColor color;
     std::vector<float> lo;
     std::vector<float> hi;
+    std::vector<Binning::EnvelopePoint> envelope;
 };
 
 constexpr double kTriggerInset = 9.0; // 电平线与 T 标记一起停在边界内，保留完整标记的高度
@@ -714,29 +716,30 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     // ---- 2. 取出每个可见通道的数据，同时找出纵轴范围(手动纵轴时找出来也不用) ----
-    const int columns = int(plot.width());
+    const double dpr = devicePixelRatioF();
+    const double physicalWidth = qMax(1.0, plot.width() * dpr);
+    const int columns = int(std::ceil(physicalWidth));
     const bool decimate = count > qsizetype(columns) * 2;  // 点比像素多很多才降采样
-    // 拖动时不足一帧的零头：整体往右挪 fraction 帧，左边空出来的那一点用前一帧补上(extra，降采样时不用)
+    // 拖动时不足一帧的零头：整体右移 fraction 帧，左边用前一帧补齐并裁切
     const double fraction = range.fraction;
-    const qsizetype extra = !decimate && fraction > 0.0 && first > 0 ? 1 : 0;
-    // 降采样：一像素宽一组，每组画最小到最大。分组按数据的绝对帧号定(第 a 帧在第 floor(a / 每组帧数) 组)，
+    const qsizetype extra = fraction > 0.0 && first > 0 ? 1 : 0;
+    // 降采样按物理像素分组，每组画最小到最大。分组按数据的绝对帧号定(第 a 帧在第 floor(a / 每组帧数) 组)，
     // 不按画面左边数：画面平移时每组里还是那些点，曲线整体平滑地挪，不会闪、不会一像素一像素地跳。
     // 组的位置按组中间那一帧算横坐标(带小数)，最左、最右两组可能只露出一部分，画在图外面的被裁掉
-    const double framesPerColumn = double(count - 1) / qMax(1.0, plot.width());
+    const double framesPerColumn = double(count - 1) / physicalWidth;
     const double firstColumn = std::floor(double(range.firstFrameNumber) / framesPerColumn);
     const int columnCount = columns + 2;  // 两头各多一组：左边露半组、右边露半组
     std::vector<double> columnX;
-    if (decimate) {
-        // 每组正好一像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加 1。
+    if (decimate && m_pointsOnly) {
+        // 每组正好一物理像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加一个物理像素。
         // 每组各算各的小数再各自取整的话，个别组会因为浮点误差取整到隔壁像素，画面里随机地左右跳，看着在闪
         const double centerFrame = (firstColumn + 0.5) * framesPerColumn;
         const double x0 = plot.left() + (centerFrame - double(range.firstFrameNumber) + fraction)
                                             * plot.width() / double(count - 1);
-        const double dpr = devicePixelRatioF();
         const double snapped = std::round(x0 * dpr) / dpr;
         columnX.resize(size_t(columnCount));
         for (int k = 0; k < columnCount; ++k)
-            columnX[size_t(k)] = snapped + double(k);
+            columnX[size_t(k)] = snapped + double(k) / dpr;
     }
 
     std::vector<Trace> traces;
@@ -758,7 +761,11 @@ void WaveformView::paintEvent(QPaintEvent *)
         trace.channel = c;
         trace.color = channel.color;
 
-        if (decimate) {
+        if (decimate && !m_pointsOnly) {
+            trace.envelope = Binning::orderedEnvelope(channel.samples, first - extra, count + extra,
+                                                       range.firstFrameNumber - extra, framesPerColumn);
+            for (const auto &point : trace.envelope) widenRange(point.value);
+        } else if (decimate) {
             trace.lo.assign(size_t(columnCount), kNaN);
             trace.hi.assign(size_t(columnCount), kNaN);
             // 第 frame 帧落在哪一组(见上面 columnX 的说明)。帧号是一帧帧往上数的，不用每个点都做除法：
@@ -801,8 +808,6 @@ void WaveformView::paintEvent(QPaintEvent *)
     for (const ReferenceTrace &reference : references) {
         for (const QPointF &point : reference.points)
             widenRange(float(point.y()));
-        std::for_each(reference.lo.begin(), reference.lo.end(), widenRange);
-        std::for_each(reference.hi.begin(), reference.hi.end(), widenRange);
     }
 
     if (traces.empty()) {
@@ -853,6 +858,10 @@ void WaveformView::paintEvent(QPaintEvent *)
 
     auto mapX = [&](double index) { return plot.left() + (index + fraction) * plot.width() / double(count - 1); };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
+    // 稠密曲线只统一吸附整个时间原点，避免滚动时抗锯齿覆盖率逐列闪动。
+    // 组内点仍使用真实采样时刻，不再压到同一列上。
+    const double xScale = plot.width() / double(count - 1);
+    const double denseOrigin = std::round((plot.left() - (double(firstFrameNumber) - fraction) * xScale) * dpr) / dpr;
 
     // ---- 3. 网格和刻度 ----
     painter.setPen(QPen(grid(), 0));
@@ -901,6 +910,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (!references.empty()) {
         painter.save();
         painter.setClipRect(plot);
+        painter.setRenderHint(QPainter::Antialiasing);
         for (const ReferenceTrace &reference : references) {
             QColor color = reference.color;
             color.setAlphaF(color.alphaF() * 0.7f);
@@ -919,15 +929,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                     path.moveTo(point);
                 penDown = true;
             };
-            if (!reference.points.isEmpty()) {
-                for (const QPointF &point : reference.points)
-                    addPoint(point.x(), point.y());
-            } else {
-                for (size_t c = 0; c < reference.lo.size(); ++c) {
-                    addPoint(plot.left() + double(c) + 0.5, double(reference.lo[c]));
-                    addPoint(plot.left() + double(c) + 0.5, double(reference.hi[c]));
-                }
-            }
+            for (const QPointF &point : reference.points) addPoint(point.x(), point.y());
             painter.drawPath(path);
         }
         painter.restore();
@@ -936,6 +938,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     // ---- 4. 画曲线：遇到 NaN 断开 ----
     painter.save();
     painter.setClipRect(plot);
+    painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
     painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
     for (const Trace &trace : traces) {
         if (m_pointsOnly) {
@@ -984,12 +987,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         };
 
         if (decimate) {
-            // 每列从最小值画到最大值，相邻两列首尾相连
-            for (int c = 0; c < columnCount; ++c) {
-                const double px = columnX[size_t(c)];
-                addPoint(px, trace.lo[size_t(c)]);
-                addPoint(px, trace.hi[size_t(c)]);
-            }
+            for (const auto &point : trace.envelope)
+                addPoint(denseOrigin + double(firstFrameNumber - extra + point.offset) * xScale, point.value);
         } else {
             for (size_t i = 0; i < trace.lo.size(); ++i)
                 addPoint(mapX(double(i) - double(extra)), trace.lo[i]);
@@ -1253,7 +1252,9 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
     auto referenceIndex = [&](double frame) { return (frame - double(m_reference.anchor)) * scale; };
     const double firstFrame = double(range.firstFrameNumber) - range.fraction;
     const double framesPerPixel = double(range.count - 1) / plot.width();
-    const double referencePerPixel = framesPerPixel * scale;
+    const double referencePerPixel = framesPerPixel * scale / devicePixelRatioF();
+    const double dpr = devicePixelRatioF();
+    const double denseOrigin = std::round((plot.left() - firstFrame / framesPerPixel) * dpr) / dpr;
     const qsizetype total = m_reference.frames();
 
     for (const auto &[index, color] : picked) {
@@ -1269,22 +1270,12 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
                 trace.points.append(QPointF(plot.left() + (frame - firstFrame) / framesPerPixel, double(samples[size_t(k)])));
             }
         } else {
-            // 点比像素多：每列取最小最大，跟现在的曲线一样
-            const int columns = int(plot.width());
-            trace.lo.assign(size_t(columns), std::numeric_limits<float>::quiet_NaN());
-            trace.hi.assign(size_t(columns), std::numeric_limits<float>::quiet_NaN());
-            for (int c = 0; c < columns; ++c) {
-                const qsizetype k0 = qsizetype(std::floor(referenceIndex(firstFrame + c * framesPerPixel)));
-                const qsizetype k1 = qsizetype(std::floor(referenceIndex(firstFrame + (c + 1) * framesPerPixel)));
-                for (qsizetype k = qMax<qsizetype>(0, k0); k < qMin(total, qMax(k1, k0 + 1)); ++k) {
-                    const float v = samples[size_t(k)];
-                    if (!std::isfinite(v))
-                        continue;
-                    float &lo = trace.lo[size_t(c)];
-                    float &hi = trace.hi[size_t(c)];
-                    lo = std::isnan(lo) ? v : std::min(lo, v);
-                    hi = std::isnan(hi) ? v : std::max(hi, v);
-                }
+            const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
+            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.count)))) + 1);
+            const auto envelope = Binning::orderedEnvelope(samples, from, to - from + 1, from, referencePerPixel);
+            for (const auto &point : envelope) {
+                const double frame = double(from + point.offset) / scale + double(m_reference.anchor);
+                trace.points.append(QPointF(denseOrigin + frame / framesPerPixel, double(point.value)));
             }
         }
         result.push_back(std::move(trace));

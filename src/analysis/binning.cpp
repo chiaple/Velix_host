@@ -1,5 +1,6 @@
 #include "analysis/binning.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -36,6 +37,77 @@ Result summarize(const RingBuffer<float> &samples, qsizetype first, qsizetype co
     if (!result.valid)
         result.minimum = result.maximum = 0;
     return result;
+}
+
+namespace {
+
+template <typename Visit>
+std::vector<EnvelopePoint> envelope(qsizetype count, qint64 firstFrame, double framesPerBin, Visit visit)
+{
+    std::vector<EnvelopePoint> result;
+    if (count <= 0 || !std::isfinite(framesPerBin) || framesPerBin <= 0) return result;
+    framesPerBin = std::max(1.0, framesPerBin);
+    const double bins = std::ceil(double(count) / framesPerBin) + 2;
+    result.reserve(size_t(std::min(double(count), bins * 4)));
+    EnvelopePoint first, last, minimum, maximum;
+    bool active = false;
+    auto append = [&](const EnvelopePoint &point) {
+        if (result.empty() || result.back().offset != point.offset) result.push_back(point);
+    };
+    auto flush = [&] {
+        if (!active) return;
+        append(first);
+        if (minimum.offset < maximum.offset) { append(minimum); append(maximum); }
+        else { append(maximum); append(minimum); }
+        append(last);
+        active = false;
+    };
+    double nextStart = (std::floor(double(firstFrame) / framesPerBin) + 1) * framesPerBin;
+    qsizetype offset = 0;
+    visit([&](float value) {
+        const EnvelopePoint point{offset++, value};
+        const double frame = double(firstFrame) + double(point.offset);
+        if (frame >= nextStart) {
+            flush();
+            nextStart = (std::floor(frame / framesPerBin) + 1) * framesPerBin;
+        }
+        if (!std::isfinite(value)) {
+            flush();
+            if (result.empty() || std::isfinite(result.back().value))
+                result.push_back({point.offset, std::numeric_limits<float>::quiet_NaN()});
+            return;
+        }
+        if (!active) {
+            first = last = minimum = maximum = point;
+            active = true;
+        } else {
+            last = point;
+            if (value < minimum.value) minimum = point;
+            if (value > maximum.value) maximum = point;
+        }
+    });
+    flush();
+    return result;
+}
+
+} // namespace
+
+std::vector<EnvelopePoint> orderedEnvelope(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                          qint64 firstFrame, double framesPerBin)
+{
+    if (first < 0 || first >= samples.size()) return {};
+    count = std::min(count, samples.size() - first);
+    return envelope(count, firstFrame, framesPerBin, [&](auto consume) { samples.forEach(first, count, consume); });
+}
+
+std::vector<EnvelopePoint> orderedEnvelope(const std::vector<float> &samples, qsizetype first, qsizetype count,
+                                          qint64 firstFrame, double framesPerBin)
+{
+    if (first < 0 || first >= qsizetype(samples.size())) return {};
+    count = std::min(count, qsizetype(samples.size()) - first);
+    return envelope(count, firstFrame, framesPerBin, [&](auto consume) {
+        for (qsizetype i = 0; i < count; ++i) consume(samples[size_t(first + i)]);
+    });
 }
 
 }  // namespace Binning

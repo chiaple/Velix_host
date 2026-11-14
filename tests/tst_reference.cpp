@@ -10,6 +10,7 @@
 #include <QMenu>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QElapsedTimer>
 #include <limits>
 #include "ui/plotstyle.h"
 #include <QSignalSpy>
@@ -33,6 +34,7 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void denseWaveformAntiAliased();
     void integralMeasurementUnitsAndCache();
     void floatingMeasurementPanels();
     void measurementFieldsPersist();
@@ -89,6 +91,40 @@ public:
 };
 
 } // namespace
+
+void TestReference::denseWaveformAntiAliased()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> samples;
+    for (int i = 0; i < 13770; ++i) samples.append(QList<float>{float(std::sin(2 * 3.141592653589793 * i / 1000))});
+    store.appendFrames(samples);
+    TimeWindow window(&store);
+    window.setSize(samples.size()); window.setFrameIntervalUs(1000); window.setPaused(true);
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(true); view.setManualYRange(-1.1, 1.1); view.setInfoVisible(false);
+    view.resize(1200, 600); view.show();
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    QElapsedTimer timer; timer.start();
+    QImage rendered;
+    for (int i = 0; i < 12; ++i) rendered = view.grab().toImage();
+    qInfo() << "稠密正弦绘制 DPR" << view.devicePixelRatioF() << "平均耗时(ms)" << timer.elapsed() / 12.0;
+    const double dpr = rendered.devicePixelRatio();
+    const QColor stroke = store.channel(0).color;
+    int covered = 0, blended = 0;
+    for (int y = int(50 * dpr); y < rendered.height() - int(60 * dpr); ++y) {
+        for (int x = int(20 * dpr); x < rendered.width() - int(20 * dpr); ++x) {
+            const auto pixel = rendered.pixelColor(x, y);
+            if (pixel.blue() > pixel.green() + 20 && pixel.green() > pixel.red() + 20) {
+                ++covered;
+                if (pixel.rgb() != stroke.rgb()) ++blended;
+            }
+        }
+    }
+    QVERIFY(covered > 100);
+    QVERIFY(blended > 100); // 曲线边缘必须有抗锯齿覆盖，而不是全为整像素硬边。
+    QCOMPARE(store.totalFrames(), qint64(13770));
+    QCOMPARE(store.channel(0).samples.at(100), samples[100][0]);
+}
 
 void TestReference::integralMeasurementUnitsAndCache()
 {
