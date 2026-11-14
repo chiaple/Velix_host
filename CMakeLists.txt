@@ -196,6 +196,7 @@ qt_add_library(velixcore STATIC
     src/analysis/binning.cpp
     src/analysis/frequencyresponse.h
     src/analysis/frequencyresponse.cpp
+    src/analysis/measuredresponse.cpp src/analysis/measuredresponse.h
     src/analysis/harmonicdecomposition.cpp
     src/analysis/harmonicdecomposition.h
     src/analysis/spectrum.h
@@ -896,6 +897,10 @@ qt_add_executable(tst_harmonicdecomposition tests/tst_harmonicdecomposition.cpp)
 target_link_libraries(tst_harmonicdecomposition PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_harmonicdecomposition COMMAND tst_harmonicdecomposition)
 
+qt_add_executable(tst_measuredresponse tests/tst_measuredresponse.cpp)
+target_link_libraries(tst_measuredresponse PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_measuredresponse COMMAND tst_measuredresponse)
+
 qt_add_executable(tst_bode tests/tst_bode.cpp
     src/ui/bodetile.cpp src/ui/bodetile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
@@ -912,5 +917,5 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_harmonicdecomposition tst_bode tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)

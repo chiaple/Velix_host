@@ -23,17 +23,21 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     layout->addWidget(m_array);
     m_image = new QCheckBox(tr("附带实时图像(20 FPS，编号 0，动态剪影 / 轮廓曲线演示)"), this);
     layout->addWidget(m_image);
+    m_frequencyResponse = new QCheckBox(tr("频响测试（前两路：噪声输入、一阶低通输出）"), this);
+    m_frequencyResponse->setToolTip(tr("下次连接生效。CH0 为宽频噪声；CH1 = 0.1·CH0 + 0.9·上一输出。实测伯德图可与 z 域 b=[0.1]、a=[1,-0.9]、Fs=1000 Hz 比较。"));
+    layout->addWidget(m_frequencyResponse);
 }
 
 QJsonObject SimulatedPanel::saveSettings() const
 {
-    return {{"array", m_array->isChecked()}, {"image", m_image->isChecked()}};
+    return {{"array", m_array->isChecked()}, {"image", m_image->isChecked()}, {"frequencyResponse", m_frequencyResponse->isChecked()}};
 }
 
 void SimulatedPanel::loadSettings(const QJsonObject &settings)
 {
     m_array->setChecked(settings.value("array").toBool(false));
     m_image->setChecked(settings.value("image").toBool(false));
+    m_frequencyResponse->setChecked(settings.value("frequencyResponse").toBool(false));
 }
 
 DataSource *SimulatedPanel::source() const
@@ -45,6 +49,7 @@ bool SimulatedPanel::open(QString *)
 {
     m_simulated->setArrayEnabled(m_array->isChecked());
     m_simulated->setImageEnabled(m_image->isChecked());
+    m_simulated->setFrequencyResponseEnabled(m_frequencyResponse->isChecked());
     m_simulated->open();
     return true;
 }

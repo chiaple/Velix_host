@@ -111,6 +111,7 @@ private slots:
     void timeWindowCursors();
     void simulatedSourceThroughDecoder();
     void simulatedSourceWithArray();
+    void frequencyResponseDemoIsPaired();
     void gridPlacementFindsFreeSpots();
     void gridPlacementSnapsToNeighbors();
     void terminalPassthroughSkipsFrames();
@@ -1266,6 +1267,20 @@ void TestStreamDecoder::simulatedSourceWithArray()
     QCOMPARE(frames.first().size(), 64);
     for (int i = 16; i < 64; ++i)
         QVERIFY(frames.first().at(i) > 20.0f && frames.first().at(i) < 90.0f);
+}
+
+void TestStreamDecoder::frequencyResponseDemoIsPaired()
+{
+    SimulatedSource source; source.setFrequencyResponseEnabled(true);
+    StreamDecoder decoder;
+    connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &bytes) { decoder.feed(bytes); });
+    QSignalSpy info(&decoder, &StreamDecoder::channelInfoReceived), frames(&decoder, &StreamDecoder::framesDecoded);
+    source.open(); QTest::qWait(100); source.close();
+    QCOMPARE(info.size(), 1);
+    QCOMPARE(info[0][0].value<QList<ChannelMeta>>()[0].name, QStringLiteral("频响输入"));
+    const auto rows = collectFrames(frames); QVERIFY(rows.size() >= 50);
+    double previous = 0;
+    for (const auto &row : rows) { previous = 0.9 * previous + 0.1 * row[0]; QVERIFY(std::abs(row[1] - previous) < 1e-7); }
 }
 
 void TestStreamDecoder::simulatedSourceThroughDecoder()

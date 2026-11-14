@@ -17,6 +17,7 @@ private slots:
     void callbackMayDeleteOwner();
     void callbackNewRequestReplacesPending();
     void moveOnlyResults();
+    void shutdownDrainsWorkers();
 };
 
 void TestComputation::boundedQueueAndThreadOwnership()
@@ -124,6 +125,17 @@ void TestComputation::callbackNewRequestReplacesPending()
     gate->release();
     QTRY_VERIFY(!task.isRunning() && !task.hasPending());
     QCOMPARE(results, (QList<int>{0, 2}));
+}
+
+void TestComputation::shutdownDrainsWorkers()
+{
+    std::atomic<bool> finished{false};
+    int result = 0;
+    LatestComputation<int> task(nullptr, [&](int value) { result = value; });
+    task.submit([&] { QThread::msleep(20); finished = true; return 7; });
+    QVERIFY(QMetaObject::invokeMethod(QCoreApplication::instance(), "aboutToQuit", Qt::DirectConnection));
+    QVERIFY(finished.load());
+    QTRY_COMPARE(result, 7);
 }
 
 QTEST_GUILESS_MAIN(TestComputation)

@@ -1,6 +1,16 @@
 #include <QTest>
 #include <QJsonArray>
 #include <cmath>
+#include <random>
+#include <QSignalSpy>
+#include <QTimer>
+#include <QDialog>
+#include <QComboBox>
+#include <QMenu>
+#include "data/channelstore.h"
+#include "data/timewindow.h"
+#include "data/frameratemeter.h"
+#include "ui/theme.h"
 #include "analysis/frequencyresponse.h"
 #include "ui/bodetile.h"
 using namespace FrequencyResponse;
@@ -9,11 +19,69 @@ class TestBode : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { Theme::apply(*qApp); }
+    void measuredModeAndPersistence();
+    void settingsCanShrinkAndCancel();
     void continuousModels();
     void discreteModels();
     void validationAndPrecision();
     void layoutRoundTrip();
 };
+class MenuBode : public BodeTile {
+public:
+    using BodeTile::BodeTile;
+    using BodeTile::fillContextMenu;
+};
+void TestBode::measuredModeAndPersistence()
+{
+    ChannelStore store(100000);
+    QList<QList<float>> rows;
+    std::mt19937 engine(17); std::uniform_real_distribution<float> distribution(-1, 1); double state = 0;
+    for (int i = 0; i < 32768; ++i) { const float input = distribution(engine); state = 0.9 * state + 0.1 * input; rows.append({input, float(state)}); }
+    store.appendFrames(rows); store.applyMeta({{"输入", "V"}, {"输出", "V"}});
+    TimeWindow window(&store); window.setFrameIntervalUs(1000); window.setSize(rows.size()); window.setPaused(true);
+    FrameRateMeter meter(&store);
+    BodeTile tile("实测与一阶低通模型"); tile.setDataContext(&store, &window, &meter);
+    Model model; model.domain = Domain::Z; model.numerator = {0.1}; model.denominator = {1, -0.9}; model.maximumHz = 400; model.minimumHz = 1;
+    auto settings = model.toJson(); settings.insert("viewMode", "compare");
+    settings.insert("measurement", QJsonObject{{"input", 0}, {"output", 1}, {"segmentSize", 1024}, {"coherence", 0.8}});
+    tile.loadJson({{"settings", settings}}); tile.resize(1000, 700); tile.show();
+    QTRY_VERIFY(tile.measuredResponse().validPoints > 300);
+    QVERIFY(tile.measuredResponse().error.isEmpty()); QVERIFY(tile.findChild<QTimer *>("bodeMeasurementRefresh")->isActive());
+    const auto csv = tile.responseCsv(); QVERIFY(csv.contains("Coherence")); QVERIFY(csv.contains("Model magnitude"));
+    BodeTile restored("restored"); restored.setDataContext(&store, &window, &meter); restored.loadJson(tile.toJson());
+    QCOMPARE(restored.toJson().value("settings"), tile.toJson().value("settings"));
+    restored.show(); QTRY_COMPARE(restored.measuredResponse().validPoints, tile.measuredResponse().validPoints);
+    QCOMPARE(restored.measuredResponse().points[50].magnitudeDb, tile.measuredResponse().points[50].magnitudeDb);
+    if (!qEnvironmentVariable("VELIX_MEASURED_BODE_PREVIEW").isEmpty()) {
+        QVERIFY(QTest::qWaitForWindowExposed(&tile));
+        QVERIFY(tile.grab().save(qEnvironmentVariable("VELIX_MEASURED_BODE_PREVIEW")));
+    }
+    tile.hide(); QVERIFY(!tile.findChild<QTimer *>("bodeMeasurementRefresh")->isActive());
+    tile.show(); QSignalSpy ready(&tile, &BodeTile::measurementReady); QTRY_VERIFY(!ready.isEmpty());
+    settings.insert("measurement", QJsonObject{{"input", 0}, {"output", 0}});
+    tile.loadJson({{"settings", settings}}); QVERIFY(!tile.response().error.isEmpty()); QCOMPARE(tile.measuredResponse().validPoints, 0);
+    settings.insert("measurement", QJsonObject{{"input", 0}, {"output", 1}}); tile.loadJson({{"settings", settings}});
+    QTRY_VERIFY(tile.measuredResponse().validPoints > 300);
+    store.clear(); QTest::qWait(40); QCOMPARE(tile.measuredResponse().validPoints, 0); QVERIFY(!tile.response().error.isEmpty());
+    tile.loadJson({{"settings", model.toJson()}}); QCOMPARE(tile.response().points.size(), 600);
+    QVERIFY(!tile.findChild<QTimer *>("bodeMeasurementRefresh")->isActive());
+}
+void TestBode::settingsCanShrinkAndCancel()
+{
+    MenuBode tile("settings"); const auto before = tile.toJson().value("settings");
+    QMenu menu; tile.fillContextMenu(&menu);
+    bool found = false, shrank = false;
+    QTimer::singleShot(0, &tile, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        found = true; dialog->resize(560, 380); QCoreApplication::processEvents(); shrank = dialog->height() <= 400;
+        dialog->reject();
+    });
+    menu.actions().first()->trigger();
+    QVERIFY(found); QVERIFY(shrank); QCOMPARE(tile.toJson().value("settings"), before);
+}
+
 void TestBode::continuousModels()
 {
     Model m; m.numerator = {1}; m.denominator = {1, 1};

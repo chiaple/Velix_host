@@ -38,6 +38,8 @@ public:
     static constexpr int kArrayRows = 6;
     static constexpr int kArrayColumns = 8;
 
+    // 下次 open() 起，前两路替换为噪声输入和一阶低通输出。
+    void setFrequencyResponseEnabled(bool enabled) { m_frequencyResponseEnabled = enabled; }
     void setImageEnabled(bool enabled) { m_imageEnabled = enabled; }
     void close() override;
     bool isOpen() const override;
@@ -56,6 +58,8 @@ private:
     qint64 m_lastPollMs = 0;      // 升级模式下上次发 'C' 的时间
     bool m_arrayEnabled = false;
     bool m_imageEnabled = false;
+    bool m_frequencyResponseEnabled = false;
+    double m_responseFilter = 0;
     qint64 m_imageTick = -1;
     int m_lastState = -1;         // 上一帧的「状态」，变了发一行文字
 };

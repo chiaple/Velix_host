@@ -25,7 +25,7 @@ constexpr double kTwoPi = 6.283185307179586;
 // 第 15、16 路是一个慢慢转向、带阵风的风矢量，给粒子流用。
 // 勾了温度阵列再加 6×8 = 48 路 T1-1 ~ T6-8(一行一行排)，给阵列图用。新的往最后加，前面的编号不变
 // 后面跟一行 #DT：每秒 kFrameRate(1000)帧，每帧 1 ms，横轴直接按时间显示
-QByteArray channelInfo(bool array)
+QByteArray channelInfo(bool array, bool frequencyResponse)
 {
     QByteArray info = "#CH 正弦,余弦,方波,三角波,锯齿波[%],带噪声[mV],谐波[A],横滚[°],俯仰[°],航向[°],"
                       "A相[A],B相[A],C相[A],状态,风 X[m/s],风 Y[m/s]";
@@ -35,6 +35,7 @@ QByteArray channelInfo(bool array)
                 info += QStringLiteral(",T%1-%2[°C]").arg(r).arg(c).toUtf8();
         }
     }
+    if (frequencyResponse) info.replace("#CH 正弦,余弦,", "#CH 频响输入,频响输出,");
     return info + "\r\n#DT 1ms\r\n";
 }
 
@@ -73,10 +74,11 @@ void SimulatedSource::open()
         return;
 
     m_imageTick = -1;
+    m_responseFilter = 0;
     m_clock.start();
     m_framesSent = 0;
     m_secondsReported = 0;
-    m_pending = channelInfo(m_arrayEnabled);  // 一开始先告诉上位机通道叫什么
+    m_pending = channelInfo(m_arrayEnabled, m_frequencyResponseEnabled);  // 一开始先告诉上位机通道叫什么
     m_lastState = -1;
 
     m_timer->setTimerType(Qt::PreciseTimer);  // 默认的粗略定时 5 ms 会被拖成 10 多 ms
@@ -133,7 +135,8 @@ qint64 SimulatedSource::write(const QByteArray &data)
 
 QString SimulatedSource::description() const
 {
-    return m_arrayEnabled ? tr("测试数据 · %1 帧/秒 · 含温度阵列").arg(kFrameRate) : tr("测试数据 · %1 帧/秒").arg(kFrameRate);
+    const auto text = m_arrayEnabled ? tr("测试数据 · %1 帧/秒 · 含温度阵列").arg(kFrameRate) : tr("测试数据 · %1 帧/秒").arg(kFrameRate);
+    return m_frequencyResponseEnabled ? text + tr(" · 频响测试") : text;
 }
 
 void SimulatedSource::generate()
@@ -228,6 +231,12 @@ void SimulatedSource::generate()
                     frame[n++] = float(temp + noise * 0.004);
                 }
             }
+        }
+        if (m_frequencyResponseEnabled) {
+            // 前三帧用零建立 JustFloat 通道锁，避免随机噪声字节在锁定前碰巧像文本换行。
+            frame[0] = m_framesSent < 3 ? 0.0f : float(noise / 20.0);
+            m_responseFilter = 0.9 * m_responseFilter + 0.1 * frame[0];
+            frame[1] = float(m_responseFilter);
         }
         appendJustFloat(bytes, frame, n);
     }

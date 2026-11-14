@@ -7,6 +7,7 @@
 #include <utility>
 #if !defined(Q_OS_WASM)
 #include <QFutureWatcher>
+#include <QCoreApplication>
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
 #endif
@@ -81,6 +82,9 @@ inline QThreadPool *controlComputationPool()
     static const bool configured = [] {
         pool.setMaxThreadCount(2);
         pool.setThreadPriority(QThread::LowPriority);
+        // PDF / SVG 导出会使用字体；退出时在 GUI 资源销毁之前完成已提交的后台任务。
+        if (auto *app = QCoreApplication::instance())
+            QObject::connect(app, &QCoreApplication::aboutToQuit, app, [] { pool.waitForDone(); }, Qt::DirectConnection);
         return true;
     }();
     Q_UNUSED(configured);
