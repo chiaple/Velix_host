@@ -46,6 +46,7 @@ private slots:
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
     void replayFileTiming();
+    void playbackClockRefreshesBetweenPackets();
     void waveformRefreshSurvivesBackgroundPaint();
     void rasterCacheReusesOnlyUnchangedGeometry_data();
     void rasterCacheReusesOnlyUnchangedGeometry();
@@ -439,6 +440,32 @@ void TestReference::rawRollingReusesMostRasterBlocks()
     QCOMPARE(store.totalFrames(), qint64(5480));
 }
 
+void TestReference::playbackClockRefreshesBetweenPackets()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store); window.setSize(500); window.setPlaybackScrollEnabled(true);
+    for (int t = 0; t <= 300; t += 10) {
+        store.appendFrames(QList<QList<float>>(30, {1.0f}));
+        window.notePlaybackFrames(t, 1); QTest::qWait(10);
+    }
+    TimedWaveform view(&store, &window);
+    view.resize(700, 300); view.setChannelShown(0, true); view.setManualYRange(-2, 2); view.show();
+    view.findChild<QTimer *>("waveformRefresh")->setInterval(8);
+    QTest::qWait(20);
+    const auto before = view.starts.size();
+    const auto frameCount = store.totalFrames();
+    auto end = [&] { const auto r = window.currentRange(); return double(r.firstFrameNumber + r.count) - r.fraction; };
+    const auto previous = end();
+    QTest::qWait(20);
+    QCOMPARE(store.totalFrames(), frameCount);
+    QVERIFY(view.starts.size() > before); // 包间没有新数据也要按时钟推进，不能仍只靠接收计数刷新。
+    QVERIFY(end() > previous);
+    window.setPaused(true); QTest::qWait(20);
+    const auto pausedPaints = view.starts.size(); const double stopped = end();
+    QTest::qWait(30);
+    QCOMPARE(view.starts.size(), pausedPaints); QCOMPARE(end(), stopped);
+}
+
 void TestReference::replayFileTiming()
 {
     const QString path = qEnvironmentVariable("VELIX_REPLAY_FILE");
@@ -458,6 +485,9 @@ void TestReference::replayFileTiming()
             view.findChild<QTimer *>("waveformRefresh")->setInterval(8); // 模拟高刷新率屏幕。
         }
         connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
+        connect(&decoder, &StreamDecoder::framesDecoded, &window, [&] {
+            window.notePlaybackFrames(source.timestampSeconds() * 1000, source.playbackSpeed());
+        });
         QElapsedTimer clock; clock.start();
         qint64 workNs = 0, callbacks = 0;
         double lastTimestamp = 0, worstLag = 0;
@@ -466,7 +496,7 @@ void TestReference::replayFileTiming()
             worstLag = std::max(worstLag, clock.elapsed() - lastTimestamp * 1000);
             QElapsedTimer work; work.start(); decoder.feed(bytes); workNs += work.nsecsElapsed(); ++callbacks;
         });
-        connect(&source, &DataSource::opened, this, [&] { clock.restart(); });
+        connect(&source, &DataSource::opened, this, [&] { clock.restart(); window.setPlaybackScrollEnabled(source.hasPlaybackTiming()); });
         QVERIFY(source.open(path, fastest ? 0 : 1, false));
         QEventLoop loop;
         connect(&source, &DataSource::closed, &loop, &QEventLoop::quit);

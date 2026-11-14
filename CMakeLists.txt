@@ -171,6 +171,8 @@ qt_add_library(velixcore STATIC
     src/data/framelog.h
     src/data/framelog.cpp
     src/data/timewindow.h
+    src/data/scrollclock.h
+    src/data/scrollclock.cpp
     src/data/timewindow.cpp
     src/data/frameratemeter.h
     src/data/frameratemeter.cpp

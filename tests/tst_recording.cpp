@@ -15,6 +15,9 @@
 #include "comm/replaysource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/scrollclock.h"
+#include <algorithm>
+#include <vector>
 #include "testfunctions.h"
 
 class TestRecording : public QObject
@@ -26,7 +29,9 @@ private slots:
     void recordAndLoad();
     void recordAndLoadMetadata();
     void replayFastest();
+    void zeroDurationHasNoDisplayClock();
     void replayKeepsTiming();
+    void recordedScrollVelocity();
     void replayLoops();
     void replayDoesNotAccumulateConsumerTime();
     void replayResumesSeekFromTargetTime();
@@ -99,6 +104,17 @@ void TestRecording::recordAndLoadMetadata()
     QCOMPARE(source.metadata().value(QStringLiteral("virtualChannels")).toArray().size(), 1);
 }
 
+void TestRecording::zeroDurationHasNoDisplayClock()
+{
+    Recorder recorder; QString error;
+    const auto path = m_dir.filePath("single-packet.vxrec");
+    QVERIFY(recorder.start(path, &error)); recorder.record("1\n2\n"); recorder.stop();
+    ReplaySource source;
+    QVERIFY(source.open(path, 1, true));
+    QVERIFY(!source.hasPlaybackTiming()); // 同一时间戳的循环没有可用播放时长，使用原接收位置。
+    source.close();
+}
+
 void TestRecording::replayFastest()
 {
     ReplaySource source;
@@ -110,6 +126,54 @@ void TestRecording::replayFastest()
     for (const QList<QVariant> &args : received)
         all += args.first().toByteArray();
     QCOMPARE(all, QByteArray("abcdef"));
+}
+
+void TestRecording::recordedScrollVelocity()
+{
+    const QString path = qEnvironmentVariable("VELIX_REPLAY_FILE");
+    if (path.isEmpty()) QSKIP("设置 VELIX_REPLAY_FILE，按真实录制包验证滚动速度而不是绘图耗时");
+    QList<Recording::Chunk> chunks; QString error;
+    QVERIFY2(Recording::load(path, &chunks, &error), qPrintable(error));
+    QVERIFY(!chunks.isEmpty());
+    StreamDecoder decoder;
+    ScrollClock clock; clock.reset(0, 0);
+    qint64 frames = 0;
+    double now = 0;
+    connect(&decoder, &StreamDecoder::framesDecoded, this, [&](const QList<QList<float>> &rows) {
+        frames += rows.size();
+        clock.observe(frames, now, now, 1);
+    });
+    std::vector<double> raw, smooth;
+    double nextPaint = 0, previous = 0, previousRaw = 0;
+    qsizetype index = 0;
+    while (index < chunks.size()) {
+        const quint32 timestamp = chunks[index].timeMs;
+        const double time = double(timestamp) - chunks.front().timeMs;
+        while (nextPaint < time) {
+            const double presented = clock.position(nextPaint);
+            QVERIFY(presented >= previous - 1e-6);
+            QVERIFY(presented <= frames + 1e-6);
+            if (nextPaint >= 3000) {
+                raw.push_back((frames - previousRaw) / 8.0);
+                smooth.push_back((presented - previous) / 8.0);
+            }
+            previous = presented; previousRaw = double(frames);
+            nextPaint += 8; // 125 Hz，固定间隔采样显示位置，直接量“忽快忽慢”。
+        }
+        now = time;
+        QByteArray batch;
+        while (index < chunks.size() && chunks[index].timeMs == timestamp && batch.size() < 65536)
+            batch += chunks[index++].data;
+        decoder.feed(batch);
+    }
+    QVERIFY(smooth.size() > 100);
+    std::sort(raw.begin(), raw.end()); std::sort(smooth.begin(), smooth.end());
+    auto low = [](const auto &v) { return v[v.size()/20]; };
+    auto high = [](const auto &v) { return v[v.size()*19/20]; };
+    qInfo() << "录制帧数" << frames << "原滚动速度p05/p95(帧/ms)" << low(raw) << high(raw)
+        << "显示时钟速度p05/p95" << low(smooth) << high(smooth);
+    QVERIFY2(high(smooth) - low(smooth) < (high(raw) - low(raw)) * .15,
+        "真实录制的刷新周期速度波动应明显降低，不能只检查平均回放时长");
 }
 
 void TestRecording::replayKeepsTiming()

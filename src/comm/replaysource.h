@@ -25,6 +25,10 @@ public:
     const QList<Recording::Marker> &markers() const { return m_markers; }
     bool seekToMs(quint32 timeMs);
     bool isSeeking() const { return m_seeking; }
+    double playbackSpeed() const { return m_speed; }
+    bool hasPlaybackTiming() const {
+        return m_speed > 0 && !m_chunks.isEmpty() && m_chunks.last().timeMs > m_chunks.first().timeMs;
+    }
 
 signals:
     void seekFinished(quint32 timeMs);

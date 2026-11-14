@@ -1,13 +1,17 @@
 // 横轴按时间显示：时间写成文字(单位、小数位)、设的 Δt 跟实测对不对得上、TimeWindow 存 Δt
 #include <QSignalSpy>
 #include <QTest>
+#include <QThread>
 
+#include <algorithm>
+#include <vector>
 #include <cmath>
 #include <limits>
 
 #include "data/channelstore.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
+#include "data/scrollclock.h"
 
 class TestFrameTime : public QObject
 {
@@ -18,6 +22,13 @@ private slots:
     void range();
     void mismatch();
     void parseWindow();
+    void scrollClockRejectsPacketJitter();
+    void scrollClockLoopStallAndReset();
+    void shortPlaybackAndSparseFramesDrain();
+    void shortLoopAccumulatesRateSamples();
+    void stalledPlaybackDoesNotRaceToCatchUp();
+    void playbackPauseAndResume_data();
+    void playbackPauseAndResume();
     void timeWindowInterval();
     void timeWindowZoomBy();
     void timeWindowSmoothScroll();
@@ -25,6 +36,147 @@ private slots:
     void trimEmptyChannels();
     void findChannelByAddress();
 };
+
+void TestFrameTime::scrollClockRejectsPacketJitter()
+{
+    for (double speed : {0.5, 1.0, 2.0}) {
+        ScrollClock clock; clock.reset(0, 0);
+        double before = 0, lastPaint = 0;
+        std::vector<double> velocities;
+        qint64 total = 0;
+        for (int wall = 0; wall <= 12000; ++wall) {
+            // 每 10 ms 成批到达 28/29 帧，批次交错延迟 0/6 ms；原始收包位置每个刷新周期的速度会抖动。
+            const int data = int(wall * speed);
+            if (wall % 10 == (wall / 10 % 2 ? 6 : 0)) {
+                total = qint64(data / 10) * 29;
+                const double atPacket = clock.position(wall);
+                clock.observe(total, wall, data, speed);
+                if (wall > 2000) QVERIFY(std::abs(clock.position(wall) - atPacket) < 1e-6);
+            }
+            const double current = clock.position(wall);
+            QVERIFY(current >= before - 1e-8);
+            QVERIFY(current <= total + 1e-8);
+            before = current;
+            if (wall % 8 == 0) {
+                if (wall > 4000) velocities.push_back((current - lastPaint) / 8);
+                lastPaint = current;
+            }
+        }
+        std::sort(velocities.begin(), velocities.end());
+        const double nominal = 2.9 * speed;
+        qInfo() << "显示时钟倍速" << speed << "速度p05/p95" << velocities[velocities.size()/20]
+            << velocities[velocities.size()*19/20] << "目标" << nominal;
+        QVERIFY(velocities[velocities.size()/20] > nominal * .97);
+        QVERIFY(velocities[velocities.size()*19/20] < nominal * 1.03);
+    }
+}
+
+void TestFrameTime::scrollClockLoopStallAndReset()
+{
+    ScrollClock clock; clock.reset(0, 0);
+    for (int t = 0; t <= 3000; t += 10) clock.observe(t * 3, t, t, 1);
+    const double before = clock.position(3010);
+    clock.observe(9030, 3010, 0, 1); // 循环时录制时间归零，总帧号继续增加。
+    QCOMPARE(clock.position(3010), before);
+    QVERIFY(clock.position(3020) > before);
+    QCOMPARE(clock.position(5000), 9030.0); // 文件结束、数据停下后恰好排空，不外推未收到的样本。
+    clock.observe(9060, 5010, 2000, 1);
+    QVERIFY(clock.position(5010) <= 9060);
+    clock.reset(0, 6000);
+    QCOMPARE(clock.position(7000), 0.0);
+    clock.observe(10, 7000, 300, 1);
+    QVERIFY(clock.position(7000) <= 10);
+}
+
+void TestFrameTime::stalledPlaybackDoesNotRaceToCatchUp()
+{
+    ScrollClock clock; clock.reset(0, 0);
+    for (int t = 0; t <= 3000; t += 10) clock.observe(t * 3, t, t, 1);
+    // 模拟主线程延迟 200 ms，随后解码补上积压。显示位置连续，不能突然高速追赶。
+    const double before = clock.position(3200);
+    clock.observe(9600, 3200, 3200, 1);
+    QCOMPARE(clock.position(3200), before);
+    for (int t = 3210; t <= 5000; t += 10) {
+        clock.observe(t * 3, t, t, 1);
+        const double velocity = (clock.position(t + 5) - clock.position(t)) / 5;
+        QVERIFY(velocity > 2.94 && velocity < 3.06);
+    }
+}
+
+void TestFrameTime::shortLoopAccumulatesRateSamples()
+{
+    ScrollClock clock; clock.reset(0, 0);
+    qint64 frames = 0;
+    for (int cycle = 0; cycle < 200; ++cycle) {
+        const double time = cycle * 10.0;
+        clock.observe(++frames, time, 0, 1);
+        clock.observe(++frames, time + 10, 10, 1);
+    }
+    // 每轮只有 10 ms，不能每次归零后永远等不够 100 ms，导致画面一直空白。
+    QVERIFY(clock.position(2000) > 350);
+    QVERIFY(clock.position(2000) <= frames);
+    const double delta = clock.position(2005) - clock.position(2000);
+    QVERIFY(delta > .95 && delta < 1.05);
+}
+
+void TestFrameTime::shortPlaybackAndSparseFramesDrain()
+{
+    ScrollClock clock; clock.reset(0, 0);
+    clock.observe(3, 5, 5, 1); // 文件总共只有一包，无法估计采样率。
+    QCOMPARE(clock.position(50), 0.0);
+    QCOMPARE(clock.position(105), 3.0);
+    clock.observe(4, 2000, 2000, 1); // 长停顿后只有一帧，同样必须在缓冲后排空。
+    QCOMPARE(clock.position(2000), 3.0);
+    QCOMPARE(clock.position(2100), 4.0);
+}
+
+void TestFrameTime::playbackPauseAndResume_data()
+{
+    QTest::addColumn<int>("windowSize");
+    QTest::newRow("full-window") << 500;
+    QTest::newRow("partially-filled-window") << 5000;
+}
+
+void TestFrameTime::playbackPauseAndResume()
+{
+    QFETCH(int, windowSize);
+    ChannelStore store(20000);
+    TimeWindow window(&store); window.setSize(windowSize); window.setPlaybackScrollEnabled(true);
+    for (int t = 0; t <= 300; t += 10) {
+        store.appendFrames(QList<QList<float>>(30, {1.0f}));
+        window.notePlaybackFrames(t, 1);
+        QTest::qWait(10);
+    }
+    auto end = [&] { const auto r = window.currentRange(); return double(r.firstFrameNumber + r.count) - r.fraction; };
+    const double sharedFrame = end();
+    QThread::msleep(5);
+    QCOMPARE(end(), sharedFrame); // 同一次界面事件中的多个图，描线耗时不同也要共用时间位置。
+    QCoreApplication::processEvents();
+    const double displayed = end();
+    QVERIFY(displayed < store.totalFrames() - 20);
+    window.setPaused(true);
+    QVERIFY(std::abs(end() - displayed) < 10);
+    const double paused = end();
+    for (int t = 310; t <= 410; t += 10) {
+        store.appendFrames(QList<QList<float>>(30, {1.0f})); window.notePlaybackFrames(t, 1); QTest::qWait(10);
+    }
+    QCOMPARE(end(), paused);
+    window.setPaused(false);
+    QVERIFY(std::abs(end() - paused) < 10); // 继续动画从看见的画面开始，不叠加两次显示延迟。
+    QTest::qWait(20);
+    QVERIFY(end() > paused);
+    window.setPaused(true);
+    const double stopped = end(); QTest::qWait(30); QCOMPARE(end(), stopped);
+    store.clear(); QCOMPARE(end(), 0.0);
+    window.setPlaybackScrollEnabled(false); window.setPaused(false);
+    store.appendFrames({{1}, {2}, {3}});
+    QCOMPARE(end(), 3.0); // 其它数据源没有显示延迟。
+    store.setCapacity(ChannelStore::kMinCapacity); window.setSize(10); window.setPlaybackScrollEnabled(true);
+    store.appendFrames(QList<QList<float>>(2000, {1.0f})); window.notePlaybackFrames(100, 1);
+    const auto bounded = window.currentRange();
+    QCOMPARE(bounded.count, qsizetype(10));
+    QVERIFY(bounded.first >= 0 && bounded.first + bounded.count <= store.bufferedFrames());
+}
 
 void TestFrameTime::formatPicksUnit()
 {

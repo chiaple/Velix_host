@@ -9,6 +9,7 @@
 
 #include "analysis/axissmoother.h"
 #include "data/edgetrigger.h"
+#include "data/scrollclock.h"
 
 class ChannelStore;
 
@@ -83,6 +84,11 @@ public:
     double scrollTarget() const { return m_scrollTarget; }  // 平滑滚动的目标(往回第几帧)
 
     Range currentRange() const;
+    // 定时回放专用；最快回放、实时设备和触发仍使用原来的接收位置。
+    void setPlaybackScrollEnabled(bool enabled);
+    void notePlaybackFrames(double recordedMs, double speed);
+    double playbackPresentationEnd() const; // 未启用、暂停或触发时为 NaN，绘图器据此在包间继续刷新。
+
 
     // 每帧间隔(微秒)，用户在工作台标题栏「Δt」里填。0 = 没设，横轴显示帧号；
     // 设了横轴显示时间(从连接开始算，第 n 帧就是 n × Δt)。内部照样按帧数算，这里只管换算
@@ -146,6 +152,14 @@ signals:
     void transitionStep();
 
 private:
+    double liveEnd() const;
+    double presentationNow() const;
+    mutable bool m_presentationTimeCached = false;
+    mutable double m_presentationTimeMs = 0;
+
+    bool m_playbackScroll = false;
+    QElapsedTimer m_playbackClock;
+    ScrollClock m_scrollPresentation;
     ChannelStore *m_store;
     qsizetype m_size = 5000;
     bool m_paused = false;

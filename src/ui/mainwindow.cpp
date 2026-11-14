@@ -1934,6 +1934,8 @@ void MainWindow::connectDataFlow()
             connect(replay, &ReplaySource::seekFinished, this, [this](quint32 timeMs) {
                 auto *window = m_workspace->timeWindow();
                 window->setPaused(false); window->setPaused(true);
+                if (auto *replay = qobject_cast<ReplaySource *>(activeSource()))
+                    window->setPlaybackScrollEnabled(replay->hasPlaybackTiming());
                 statusBar()->showMessage(tr("已定位录制事件：%1 s").arg(timeMs / 1000.0, 0, 'f', 3), 5000);
             });
         }
@@ -2017,6 +2019,9 @@ void MainWindow::connectDataFlow()
                     channels.append({value.toObject().value("name").toString(), value.toObject().value("unit").toString()});
                 if (!channels.isEmpty()) m_store->applyMeta(channels);
             } // CSV 使用文件自己的通道名
+            const auto *timedReplay = qobject_cast<ReplaySource *>(source);
+            m_workspace->timeWindow()->setPlaybackScrollEnabled(timedReplay
+                && timedReplay->hasPlaybackTiming() && !timedReplay->isSeeking());
             m_lastStats = m_decoder->stats();
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_unevaluableRules.clear();
@@ -2082,6 +2087,10 @@ void MainWindow::connectDataFlow()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this] {
+        if (const auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && !replay->isSeeking())
+            m_workspace->timeWindow()->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
+    });
     // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
     // CSV 文件是查看用的，不拿它触发规则、推进流程
     connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {

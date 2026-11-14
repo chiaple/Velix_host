@@ -235,6 +235,7 @@ private:
     bool m_showAll = false;
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号
 
+    double m_lastPresentedEnd = -1.0;
     qint64 m_lastRefreshTotal = -1;  // 只由刷新定时器推进；背景重绘不能吞掉正常刷新
 
     // 纵轴范围。自适应时每次画完记下当时的范围，切到手动时就从看到的样子接着调

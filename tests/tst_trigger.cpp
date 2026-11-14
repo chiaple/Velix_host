@@ -54,6 +54,7 @@ private slots:
     void incrementalMatchesRescan();
     void skipsNaNAndDroppedFrames();
     void windowLocksOnTrigger();
+    void playbackClockKeepsTriggerSemantics();
     void autoRollsWithoutTrigger();
     void normalHoldsLastTrigger();
     void singleStopsOnce();
@@ -162,6 +163,27 @@ void TestTrigger::skipsNaNAndDroppedFrames()
     // 再来 8 帧全是高：那次触发被挤出缓冲区，找不到了
     append(store, {1, 1, 1, 1, 1, 1, 1, 1});
     QVERIFY(!trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100).isValid());
+}
+
+void TestTrigger::playbackClockKeepsTriggerSemantics()
+{
+    ChannelStore store(10000);
+    TimeWindow smooth(&store), direct(&store);
+    smooth.setSize(100); direct.setSize(100); smooth.setPlaybackScrollEnabled(true);
+    append(store, sine(0, 2000, 20));
+    smooth.notePlaybackFrames(0, 1); // 显示时钟还在缓冲；触发必须仍然看最新的实际帧。
+    TimeWindow::Trigger t; t.enabled = true; t.channel = 0; t.mode = TimeWindow::Trigger::Normal;
+    smooth.setTrigger(t); direct.setTrigger(t);
+    const auto expected = direct.currentRange();
+    const auto shown = smooth.currentRange();
+    QCOMPARE(shown.firstFrameNumber, expected.firstFrameNumber);
+    QCOMPARE(shown.fraction, expected.fraction);
+    smooth.setPaused(true);
+    const auto captured = smooth.currentRange();
+    append(store, sine(2000, 1000, 20)); smooth.notePlaybackFrames(1000, 1);
+    const auto frozen = smooth.currentRange();
+    QCOMPARE(frozen.firstFrameNumber, captured.firstFrameNumber);
+    QCOMPARE(frozen.fraction, captured.fraction);
 }
 
 void TestTrigger::windowLocksOnTrigger()

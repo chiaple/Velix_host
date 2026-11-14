@@ -237,7 +237,9 @@ void WaveformView::onTick()
     const qint64 total = m_store->totalFrames();
     const bool newData = !m_window->isPaused() && total != m_lastRefreshTotal;
     m_lastRefreshTotal = total;
-    if (m_yAnimating || newData
+    const double presentation = m_window->playbackPresentationEnd();
+    const bool presentationMoved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
+    if (m_yAnimating || newData || presentationMoved
         || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200))
         update();
 
@@ -771,6 +773,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     const qsizetype first = range.first;
     const qsizetype count = range.count;
     const qint64 firstFrameNumber = range.firstFrameNumber;
+    m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
     if (plot.width() < 20 || plot.height() < 20)
         return;
