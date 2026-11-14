@@ -109,18 +109,24 @@ public:
 
     // 自动测量表(右键「自动测量」)
     static QStringList measurementFieldKeys();
+    static QStringList defaultMeasurementFields();
     static QString measurementFieldLabel(const QString &key);
     QStringList measurementFields() const { return m_measureFields; }
     void setMeasurementFields(const QStringList &fields);
     bool measureShown() const { return m_measureShown; }
     void setMeasureShown(bool shown)
     {
-        if (shown && m_measureFields.isEmpty()) m_measureFields = measurementFieldKeys();
+        if (shown && m_measureFields.isEmpty()) m_measureFields = defaultMeasurementFields();
         m_measureShown = shown;
         m_measurePending = false;
         m_measureRows.clear();
         update();
     }
+
+    QJsonObject measurementPanelSettings() const;
+    void setMeasurementPanelSettings(const QJsonObject &settings);
+    QRectF cursorPanelRect() const { return m_cursorPanel.rect; }
+    QRectF measurementPanelRect() const { return m_measurePanel.rect; }
 
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
     void setInfoVisible(bool visible);
@@ -159,7 +165,7 @@ private:
     // 横坐标 x 附近(几个像素以内)有没有测量游标：有就返回是哪条，没有返回 -1
     int cursorNear(double x) const;
 
-    void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels, double top);
+    void drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
     void drawHover(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
     void drawTrigger(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
     // 参考波形这次要画的线(按像素列算好)，自动纵轴也要把它算进去
@@ -170,9 +176,24 @@ private:
         std::vector<float> lo, hi; // 点比像素多：每列最小最大
     };
     std::vector<ReferenceTrace> referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
-    // rightInset：表格右边再让出多少像素(给触发电平的「T」)
-    void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
-                          double rightInset);
+    void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
+
+    struct FloatingPanel
+    {
+        explicit FloatingPanel(const QPointF &position) : anchor(position) {}
+        QPointF anchor; // 0..1，相对绘图区可移动区域；0/1 代表吸附对应边缘
+        bool collapsed = false;
+        QRectF rect;
+        QRectF foldRect;
+    };
+    FloatingPanel m_cursorPanel{QPointF(1.0, 0.0)};
+    FloatingPanel m_measurePanel{QPointF(1.0, 1.0)};
+    FloatingPanel *m_dragPanel = nullptr;
+    QPointF m_panelDragOffset;
+    QRectF panelBounds() const;
+    FloatingPanel *panelAt(const QPointF &pos);
+    QRectF drawPanel(QPainter &painter, FloatingPanel &panel, const QString &title, const QSizeF &bodySize);
+    void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
     ChannelStore *m_store;
     TimeWindow *m_window;
@@ -226,7 +247,7 @@ private:
         int channel = 0;
         Measure::Result result;
     };
-    QStringList m_measureFields = measurementFieldKeys();
+    QStringList m_measureFields = defaultMeasurementFields();
     bool m_measureShown = false;
     std::vector<MeasureRow> m_measureRows;
     qint64 m_measureFrom = -1;  // 上次量的是哪一段(帧编号，含两头)

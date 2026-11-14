@@ -5,14 +5,19 @@
 
 namespace Measure {
 
-Result compute(const std::vector<float> &samples)
+Result compute(const std::vector<float> &samples, bool extended)
 {
     Result result;
     double sum = 0.0;
     double squares = 0.0;
+    double varianceMean = 0.0, varianceSum = 0.0;
+    double integralPrevious = 0.0;
+    bool hasIntegralPrevious = false;
     for (float value : samples) {
-        if (!std::isfinite(value))
+        if (!std::isfinite(value)) {
+            hasIntegralPrevious = false;
             continue;
+        }
         const double v = double(value);
         if (result.count == 0) {
             result.min = result.max = v;
@@ -23,11 +28,26 @@ Result compute(const std::vector<float> &samples)
         sum += v;
         squares += v * v;
         ++result.count;
+        if (extended) {
+            const double delta = v - varianceMean;
+            varianceMean += delta / result.count;
+            varianceSum += delta * (v - varianceMean);
+            if (hasIntegralPrevious) {
+                result.integralFrames += (integralPrevious + v) * 0.5;
+                const double a = std::abs(integralPrevious), b = std::abs(v);
+                result.absoluteIntegralFrames += integralPrevious * v < 0.0 ? (a * a + b * b) / (2.0 * (a + b))
+                                                                           : (a + b) * 0.5;
+                ++result.integratedIntervals;
+            }
+            integralPrevious = v;
+            hasIntegralPrevious = true;
+        }
     }
     if (result.count == 0)
         return result;
     result.mean = sum / result.count;
     result.rms = std::sqrt(squares / result.count);
+    if (extended) result.standardDeviation = std::sqrt(std::max(0.0, varianceSum / result.count));
 
     const double span = result.max - result.min;
     if (!(span > 0.0))

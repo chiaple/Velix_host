@@ -15,6 +15,11 @@ struct Result
     double mean = 0.0;
     double rms = 0.0;  // 有效值(均方根)，含直流分量
     double peakToPeak() const { return max - min; }
+    double absolutePeak() const { return max > -min ? max : -min; }
+    double standardDeviation = 0.0; // 总体标准差，分母为有效采样数
+    double integralFrames = 0.0; // 相邻有效点之间的梯形积分；乘 Δt 后得到按秒的积分
+    double absoluteIntegralFrames = 0.0; // 对线性段的绝对值积分，过零时拆成两段
+    int integratedIntervals = 0; // NaN/Inf 缺口不连接；0 表示无法积分
 
     // 周期：多少帧一个周期(带小数)。0 = 量不出来(不到两个完整周期起点，或者是一条直线)。
     // 换成频率：1 / (周期 × 每帧间隔)
@@ -27,6 +32,7 @@ struct Result
 // 周期怎么量：以最大、最小的中间值为界，信号从下往上穿过它算一个周期的起点(前后两点直线插值)，
 // 第一个起点到最后一个起点的距离除以周期数。信号要先到过 中间值 ± 峰峰值的 10% 以外才算真的翻过去了，
 // 中间值附近的噪声不会被数成很多个周期
-Result compute(const std::vector<float> &samples);
+// extended=false 时跳过积分、标准差计算，仅基础测量字段有效。
+Result compute(const std::vector<float> &samples, bool extended = true);
 
 } // namespace Measure

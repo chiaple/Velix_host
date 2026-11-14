@@ -402,7 +402,8 @@ QJsonObject WaveformTile::saveSettings() const
                          {"yAuto", m_view->isAutoY()},
                          {"pointsOnly", m_pointsAction->isChecked()},
                          {"measure", m_measureAction->isChecked()},
-                         {"measureFields", QJsonArray::fromStringList(m_view->measurementFields())}};
+                         {"measureFields", QJsonArray::fromStringList(m_view->measurementFields())},
+                         {"measurementPanels", m_view->measurementPanelSettings()}};
     if (!m_referencePath.isEmpty())
         settings.insert("reference", m_referencePath);
     if (!m_view->isAutoY()) {
@@ -437,7 +438,7 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
     // 老布局里的 "ySmooth"(每个控件的纵轴平滑)不再读：纵轴平滑改成「设置」里的总开关
     m_pointsAction->setChecked(settings.value("pointsOnly").toBool(false));  // 老布局没有：照旧画连线
-    QStringList measureFields = WaveformView::measurementFieldKeys();
+    QStringList measureFields = WaveformView::defaultMeasurementFields();
     if (settings.value("measureFields").isArray()) {
         measureFields.clear();
         for (const auto &field : settings.value("measureFields").toArray()) measureFields.append(field.toString());
@@ -448,6 +449,7 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
         m_measureAction->setChecked(settings.value("measure").toBool(false));
     }
     m_view->setMeasureShown(m_measureAction->isChecked());
+    m_view->setMeasurementPanelSettings(settings.value("measurementPanels").toObject());
     // 参考波形：文件还在就重新读，第 0 帧放在第 0 帧(重启后帧号从头数)；文件没了就算了
     const QString reference = settings.value("reference").toString();
     if (!reference.isEmpty() && !loadReference(reference, 0, nullptr))
@@ -487,6 +489,8 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     for (const auto &key : WaveformView::measurementFieldKeys()) {
         auto *action = measureMenu->addAction(WaveformView::measurementFieldLabel(key));
         action->setData(key);
+        if (key == QLatin1String("integral") || key == QLatin1String("absoluteIntegral"))
+            action->setToolTip(tr("梯形积分，不跨越不可见采样的缺口。设置 Δt 后按秒积分，否则按帧积分。"));
         action->setCheckable(true);
         action->setChecked(m_view->measurementFields().contains(key));
         connect(action, &QAction::toggled, this, [this, key](bool checked) {
@@ -496,6 +500,7 @@ void WaveformTile::fillContextMenu(QMenu *menu)
             m_measureAction->setChecked(!m_view->measurementFields().isEmpty());
         });
     }
+    menu->addAction(tr("重置测量框位置"), this, [this] { m_view->setMeasurementPanelSettings({}); });
     // 参考波形：以前存的 CSV 当虚线叠上来对比
     QMenu *reference = menu->addMenu(tr("参考波形"));
     reference->addAction(tr("加载 CSV…"), this, [this] {

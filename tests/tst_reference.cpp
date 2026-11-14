@@ -33,6 +33,8 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void integralMeasurementUnitsAndCache();
+    void floatingMeasurementPanels();
     void measurementFieldsPersist();
     void measurementsUseVisibleSamples();
     void measurementColumnsStayStable();
@@ -54,15 +56,20 @@ QImage measurementInk(WaveformView &view, bool header)
     const auto source = view.grab().toImage().scaled(view.size(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
     const QFontMetricsF metrics(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     const double line = metrics.height() + 2;
-    const double bottom = view.rect().bottom() - PlotStyle::kMarginBottom;
-    const int top = int(std::floor(bottom - (header ? 2 : 1) * line - 10));
+    const double bottom = view.measurementPanelRect().bottom();
+    const int top = int(std::floor(bottom - (header ? 2 : 1) * line - 4));
     const int height = int(std::ceil(line));
     QImage mask(view.width(), height, QImage::Format_Grayscale8);
     mask.fill(0);
-    const auto ink = (header ? PlotStyle::axisText() : PlotStyle::legendText()).rgb();
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < view.width(); ++x)
-            if (source.pixelColor(x, top + y).rgb() == ink) mask.scanLine(y)[x] = 255;
+    const auto ink = header ? PlotStyle::axisText() : PlotStyle::legendText();
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < view.width(); ++x) {
+            const auto pixel = source.pixelColor(x, top + y);
+            // 小字号的细笔画可能全经过抗锯齿，没有恰好等于前景色的像素。
+            if (std::abs(pixel.red() - ink.red()) <= 8 && std::abs(pixel.green() - ink.green()) <= 8
+                && std::abs(pixel.blue() - ink.blue()) <= 8) mask.scanLine(y)[x] = 255;
+        }
+    }
     return mask;
 }
 
@@ -83,6 +90,103 @@ public:
 
 } // namespace
 
+void TestReference::integralMeasurementUnitsAndCache()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ChannelStore store(1000), missing(1000);
+    store.appendFrames({{2.0f}, {2.0f}, {2.0f}, {2.0f}});
+    missing.appendFrames({{nan}, {nan}, {nan}, {nan}});
+    store.applyMeta({{QStringLiteral("电压"), QStringLiteral("V")}});
+    missing.applyMeta({{QStringLiteral("电压"), QStringLiteral("V")}});
+    TimeWindow window(&store), noData(&missing);
+    window.setFrameIntervalUs(1000); noData.setFrameIntervalUs(1000);
+    window.setPaused(true); noData.setPaused(true);
+    WaveformView view(&store, &window), none(&missing, &noData);
+    for (auto *v : {&view, &none}) {
+        v->resize(1400, 400); v->setShowAllChannels(true); v->setMeasureShown(true);
+        v->setManualYRange(-3, 3); v->show();
+    }
+    measurementInk(view, false); // 先缓存不含扩展项的基础测量。
+    for (auto *v : {&view, &none}) v->setMeasurementFields({"integral"});
+    const auto first = measurementInk(view, false);
+    const auto absent = measurementInk(none, false);
+    QVERIFY(first != absent); // 切换项目后必须重新计算扩展结果，不能还显示“—”。
+    window.setFrameIntervalUs(2000);
+    QVERIFY(measurementInk(view, false) != first); // 相同采样，Δt 加倍则积分值加倍。
+    view.setManualYRange(-0.5, 0.5); none.setManualYRange(-0.5, 0.5);
+    const auto empty = measurementInk(none, false);
+    QTRY_COMPARE_WITH_TIMEOUT(measurementInk(view, false), empty, 1000);
+}
+
+void TestReference::floatingMeasurementPanels()
+{
+    ChannelStore store(1000);
+    QList<QList<float>> samples;
+    for (int i = 0; i < 1000; ++i) samples.append(QList<float>{float(std::sin(i * 0.02))});
+    store.appendFrames(samples);
+    store.applyMeta({{QStringLiteral("正弦"), QStringLiteral("V")}});
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(1000);
+    window.setCursorsShown(true);
+    FrameRateMeter meter(&store);
+    MenuWaveformTile tile("panels", &store, &window, &meter);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"showAll", true}, {"measure", true},
+                   {"measureFields", QJsonArray{"max", "rms", "integral"}}, {"yAuto", false}, {"yMin", -2}, {"yMax", 2}}}});
+    tile.resize(1200, 700); tile.show();
+    auto *view = tile.view();
+    view->grab();
+    const auto before = window.currentRange();
+    const auto a = window.cursorFrame(TimeWindow::CursorA), b = window.cursorFrame(TimeWindow::CursorB);
+    auto drag = [&](const QRectF &rect, const QPointF &target) {
+        const QPoint offset(60, 10);
+        QTest::mousePress(view, Qt::LeftButton, Qt::NoModifier, rect.topLeft().toPoint() + offset);
+        const QPointF pos = target + QPointF(offset);
+        QMouseEvent move(QEvent::MouseMove, pos, QPointF(view->mapToGlobal(pos.toPoint())),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(view, &move);
+        QTest::mouseRelease(view, Qt::LeftButton, Qt::NoModifier, pos.toPoint());
+        view->grab();
+    };
+    const double cursorHeight = view->cursorPanelRect().height();
+    drag(view->cursorPanelRect(), QPointF(12, 180));
+    QCOMPARE(view->measurementPanelSettings().value("cursor").toObject().value("x").toDouble(), 0.0);
+    drag(view->measurementPanelRect(), QPointF(12, view->height() - 24 - 12 - view->measurementPanelRect().height()));
+    const auto measure = view->measurementPanelSettings().value("measure").toObject();
+    QCOMPARE(measure.value("x").toDouble(), 0.0);
+    QCOMPARE(measure.value("y").toDouble(), 1.0);
+    QCOMPARE(window.currentRange().firstFrameNumber, before.firstFrameNumber);
+    QCOMPARE(window.currentRange().fraction, before.fraction);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorA), a);
+    QCOMPARE(window.cursorFrame(TimeWindow::CursorB), b);
+    QCOMPARE(view->yMin(), -2.0);
+    QCOMPARE(view->yMax(), 2.0);
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, view->cursorPanelRect().topLeft().toPoint() + QPoint(12, 10));
+    view->grab();
+    QVERIFY(view->measurementPanelSettings().value("cursor").toObject().value("collapsed").toBool());
+    QVERIFY(view->cursorPanelRect().height() < cursorHeight / 2);
+    QVERIFY(window.cursorsShown()); // 折叠读数框不关闭游标。
+    QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, view->measurementPanelRect().topLeft().toPoint() + QPoint(12, 10));
+    view->grab();
+    QVERIFY(view->measurementPanelSettings().value("measure").toObject().value("collapsed").toBool());
+    const auto saved = tile.toJson();
+    MenuWaveformTile restored("restored", &store, &window, &meter);
+    restored.loadJson(saved); restored.resize(900, 500); restored.show(); restored.view()->grab();
+    QCOMPARE(restored.view()->measurementPanelSettings(), view->measurementPanelSettings());
+    QVERIFY(QRectF(restored.view()->rect()).contains(restored.view()->cursorPanelRect()));
+    QVERIFY(QRectF(restored.view()->rect()).contains(restored.view()->measurementPanelRect()));
+    QMenu menu;
+    restored.fillContextMenu(&menu);
+    for (auto *action : menu.actions())
+        if (action->text() == QStringLiteral("重置测量框位置")) action->trigger();
+    const auto reset = restored.view()->measurementPanelSettings();
+    QCOMPARE(reset.value("cursor").toObject().value("x").toDouble(), 1.0);
+    QVERIFY(!reset.value("cursor").toObject().value("collapsed").toBool());
+    QVERIFY(!reset.value("measure").toObject().value("collapsed").toBool());
+    restored.view()->setMeasurementFields(WaveformView::measurementFieldKeys());
+    restored.resize(650, 500); restored.view()->grab();
+    QVERIFY(restored.view()->measurementPanelRect().height() > 60); // 多项目窄控件换组，不静默丢弃选中项。
+}
+
 void TestReference::measurementFieldsPersist()
 {
     ChannelStore store(1000);
@@ -93,7 +197,7 @@ void TestReference::measurementFieldsPersist()
     tile.fillContextMenu(&menu);
     auto *choices = menu.findChild<QMenu *>("measurementMenu");
     QVERIFY(choices);
-    QCOMPARE(choices->actions().size(), 7);
+    QCOMPARE(choices->actions().size(), 11);
     for (auto *action : choices->actions())
         action->setChecked(action->data().toString() == "max" || action->data().toString() == "rms");
     QCOMPARE(tile.view()->measurementFields(), (QStringList{"max", "rms"}));
@@ -104,14 +208,14 @@ void TestReference::measurementFieldsPersist()
     QVERIFY(restored.view()->measureShown());
     WaveformTile legacy("legacy", &store, &window, &meter);
     legacy.loadJson(QJsonObject{{"settings", QJsonObject{{"measure", true}}}});
-    QCOMPARE(legacy.view()->measurementFields(), WaveformView::measurementFieldKeys());
+    QCOMPARE(legacy.view()->measurementFields(), WaveformView::defaultMeasurementFields());
     for (auto *action : choices->actions()) action->setChecked(false);
     QVERIFY(!tile.view()->measureShown());
     QVERIFY(tile.view()->measurementFields().isEmpty());
     for (auto *action : menu.actions())
         if (action->text() == QStringLiteral("自动测量")) action->setChecked(true);
     QVERIFY(tile.view()->measureShown());
-    QCOMPARE(tile.view()->measurementFields(), WaveformView::measurementFieldKeys());
+    QCOMPARE(tile.view()->measurementFields(), WaveformView::defaultMeasurementFields());
 }
 
 void TestReference::measurementsUseVisibleSamples()

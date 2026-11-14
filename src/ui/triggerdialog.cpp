@@ -34,7 +34,7 @@ double middleLevel(const ChannelStore *store, const TimeWindow *window, int chan
     std::vector<float> samples;
     samples.reserve(size_t(range.count));
     store->channel(channel).samples.forEach(range.first, range.count, [&](float v) { samples.push_back(v); });
-    const Measure::Result result = Measure::compute(samples);
+    const Measure::Result result = Measure::compute(samples, false);
     return result.count > 0 ? (result.max + result.min) / 2.0 : 0.0;
 }
 

@@ -65,6 +65,7 @@ private slots:
     void clearRestartsScan();
     void jsonRoundTrip();
     void channelRemoved();
+    void measureIntegralAndSpread();
     void measureBasics();
     void measureSine();
     void measureSquareDuty();
@@ -533,6 +534,32 @@ void TestTrigger::channelRemoved()
     store.removeVirtualChannel(b - 1);  // 触发看的通道删了：关掉触发
     QVERIFY(!window.trigger().enabled);
     QCOMPARE(window.trigger().channel, -1);
+}
+
+void TestTrigger::measureIntegralAndSpread()
+{
+    auto r = Measure::compute({2, 2, 2, 2});
+    QCOMPARE(r.integralFrames, 6.0);
+    QCOMPARE(r.absoluteIntegralFrames, 6.0);
+    QCOMPARE(r.integratedIntervals, 3);
+    QCOMPARE(r.standardDeviation, 0.0);
+    QCOMPARE(r.absolutePeak(), 2.0);
+    r = Measure::compute({-1, 1});
+    QCOMPARE(r.integralFrames, 0.0);
+    QCOMPARE(r.absoluteIntegralFrames, 0.5); // 过零处须拆分，不能用绝对值梯形直接算成 1。
+    r = Measure::compute({-2, 0, 2});
+    QVERIFY(std::abs(r.standardDeviation - std::sqrt(8.0 / 3.0)) < 1e-12);
+    QCOMPARE(r.absoluteIntegralFrames, 2.0);
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    r = Measure::compute({1, nan, 3, 4, inf, -2, -2});
+    QCOMPARE(r.integratedIntervals, 2);
+    QCOMPARE(r.integralFrames, 1.5); // 不跨 NaN/Inf 缺口连接可见片段。
+    QCOMPARE(r.absoluteIntegralFrames, 5.5);
+    r = Measure::compute({nan, 4, nan});
+    QCOMPARE(r.integratedIntervals, 0);
+    r = Measure::compute({1000000.0f, 1000000.125f, 999999.875f});
+    QVERIFY(std::abs(r.standardDeviation - std::sqrt(0.03125 / 3.0)) < 1e-10);
 }
 
 void TestTrigger::measureBasics()

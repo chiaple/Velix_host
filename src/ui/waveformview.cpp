@@ -259,8 +259,14 @@ QStringList WaveformView::measurementFieldKeys()
 {
     static const QStringList keys{QStringLiteral("peakToPeak"), QStringLiteral("max"), QStringLiteral("min"),
                                   QStringLiteral("mean"), QStringLiteral("rms"), QStringLiteral("frequency"),
-                                  QStringLiteral("duty")};
+                                  QStringLiteral("duty"), QStringLiteral("integral"), QStringLiteral("absoluteIntegral"),
+                                  QStringLiteral("stddev"), QStringLiteral("absolutePeak")};
     return keys;
+}
+
+QStringList WaveformView::defaultMeasurementFields()
+{
+    return measurementFieldKeys().mid(0, 7); // 老布局与新控件保持原来的默认项目。
 }
 
 QString WaveformView::measurementFieldLabel(const QString &key)
@@ -273,15 +279,115 @@ QString WaveformView::measurementFieldLabel(const QString &key)
     case 4: return tr("有效值");
     case 5: return tr("频率 / 周期");
     case 6: return tr("占空比");
+    case 7: return tr("积分");
+    case 8: return tr("绝对积分");
+    case 9: return tr("标准差");
+    case 10: return tr("绝对峰值");
     default: return {};
     }
 }
 
 void WaveformView::setMeasurementFields(const QStringList &fields)
 {
-    m_measureFields.clear();
+    QStringList normalized;
     for (const auto &key : measurementFieldKeys())
-        if (fields.contains(key)) m_measureFields.append(key);
+        if (fields.contains(key)) normalized.append(key);
+    if (normalized == m_measureFields) return;
+    m_measureFields = normalized;
+    m_measureRows.clear(); // 新增扩展项目后必须重算，不能使用只算过基础项目的缓存。
+    m_measurePending = false;
+    update();
+}
+
+QJsonObject WaveformView::measurementPanelSettings() const
+{
+    auto save = [](const FloatingPanel &panel) {
+        return QJsonObject{{"x", panel.anchor.x()}, {"y", panel.anchor.y()}, {"collapsed", panel.collapsed}};
+    };
+    return QJsonObject{{"cursor", save(m_cursorPanel)}, {"measure", save(m_measurePanel)}};
+}
+
+void WaveformView::setMeasurementPanelSettings(const QJsonObject &settings)
+{
+    auto read = [](const QJsonObject &json, const QPointF &fallback) {
+        FloatingPanel panel(fallback);
+        const double x = json.value("x").toDouble(fallback.x());
+        const double y = json.value("y").toDouble(fallback.y());
+        panel.anchor = QPointF(std::isfinite(x) ? qBound(0.0, x, 1.0) : fallback.x(),
+                               std::isfinite(y) ? qBound(0.0, y, 1.0) : fallback.y());
+        panel.collapsed = json.value("collapsed").toBool(false);
+        return panel;
+    };
+    m_cursorPanel = read(settings.value("cursor").toObject(), QPointF(1.0, 0.0));
+    m_measurePanel = read(settings.value("measure").toObject(), QPointF(1.0, 1.0));
+    m_dragPanel = nullptr;
+    update();
+}
+
+QRectF WaveformView::panelBounds() const
+{
+    const QRectF plot = plotRect();
+    QRectF bounds = plot.adjusted(10, 10, -10, -10);
+    const QFontMetricsF metrics(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    double top = plot.top() + metrics.height() + 16;
+    if (m_closeControl) {
+        const QPoint corner = mapFromGlobal(m_closeControl->mapToGlobal(QPoint()));
+        top = std::max(top, double(corner.y() + m_closeControl->height() + 4));
+    }
+    bounds.setTop(std::min(top, bounds.bottom() - std::min(bounds.height(), metrics.height() + 8)));
+    const auto &trigger = m_window->trigger();
+    if (trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count() && isChannelShown(trigger.channel))
+        bounds.setRight(std::max(bounds.left() + 1, triggerHandleRight() - 18 - 6));
+    return bounds;
+}
+
+WaveformView::FloatingPanel *WaveformView::panelAt(const QPointF &pos)
+{
+    if (m_measureShown && m_measurePanel.rect.contains(pos)) return &m_measurePanel;
+    if (m_window->cursorsShown() && m_cursorPanel.rect.contains(pos)) return &m_cursorPanel;
+    return nullptr;
+}
+
+QRectF WaveformView::drawPanel(QPainter &painter, FloatingPanel &panel, const QString &title, const QSizeF &bodySize)
+{
+    const QFontMetricsF metrics(painter.font());
+    const double barHeight = metrics.height() + 8;
+    const QRectF bounds = panelBounds();
+    const double compactWidth = metrics.horizontalAdvance(&panel == &m_cursorPanel
+                                                             ? tr("游标 A/B · Δt -99999.999 ms") : tr("自动测量 · 12 项")) + 30;
+    const double width = std::min(bounds.width(), panel.collapsed ? compactWidth : std::max(bodySize.width(), compactWidth));
+    const double height = std::min(bounds.height(), panel.collapsed ? barHeight : bodySize.height());
+    panel.rect = QRectF(bounds.left() + (bounds.width() - width) * panel.anchor.x(),
+                        bounds.top() + (bounds.height() - height) * panel.anchor.y(), width, height);
+    panel.foldRect = QRectF(panel.rect.left() + 2, panel.rect.top() + 3, 18, std::min(barHeight, height) - 4);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(overlayBackground());
+    painter.drawRoundedRect(panel.rect, 4, 4);
+    painter.setPen(legendText());
+    painter.drawText(panel.foldRect, Qt::AlignCenter, panel.collapsed ? QStringLiteral("▸") : QStringLiteral("▾"));
+    if (panel.collapsed) {
+        QRectF caption(panel.rect.left() + 26, panel.rect.top(), std::max(0.0, width - 32), height);
+        painter.drawText(caption, Qt::AlignLeft | Qt::AlignVCenter,
+                         metrics.elidedText(title, Qt::ElideRight, caption.width()));
+        return {};
+    }
+    return panel.rect; // 展开时直接复用原表头，不额外增加标题栏高度。
+}
+
+void WaveformView::movePanel(FloatingPanel &panel, const QPointF &topLeft)
+{
+    const QRectF bounds = panelBounds();
+    const double travelX = std::max(0.0, bounds.width() - panel.rect.width());
+    const double travelY = std::max(0.0, bounds.height() - panel.rect.height());
+    auto anchor = [](double position, double start, double travel, double previous) {
+        if (travel < 1.0) return previous;
+        double offset = qBound(0.0, position - start, travel);
+        if (offset < 12) offset = 0;
+        else if (travel - offset < 12) offset = travel;
+        return offset / travel;
+    };
+    panel.anchor = QPointF(anchor(topLeft.x(), bounds.left(), travelX, panel.anchor.x()),
+                           anchor(topLeft.y(), bounds.top(), travelY, panel.anchor.y()));
     update();
 }
 
@@ -412,6 +518,18 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
         QWidget::mousePressEvent(event);
         return;
     }
+    if (auto *panel = panelAt(event->position())) {
+        if (panel->foldRect.contains(event->position())) {
+            panel->collapsed = !panel->collapsed;
+            m_measurePending = false;
+            update();
+        } else {
+            m_dragPanel = panel;
+            m_panelDragOffset = event->position() - panel->rect.topLeft();
+            setCursor(Qt::ClosedHandCursor);
+        }
+        return;
+    }
     // 按在触发电平的「T」上：拖的是触发电平
     if (m_triggerHandle.contains(event->position())) {
         m_dragTrigger = true;
@@ -440,6 +558,13 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
     m_hovering = true;
     update();
 
+    if (m_dragPanel) {
+        if (event->buttons() & Qt::LeftButton) {
+            movePanel(*m_dragPanel, pos - m_panelDragOffset);
+            return;
+        }
+        m_dragPanel = nullptr;
+    }
     if (m_dragTrigger) {
         const QRectF plot = plotRect();
         const double inset = qMin(kTriggerInset, plot.height() / 2.0);
@@ -451,6 +576,10 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     if (m_dragAxis == DragAxis::None) {
+        if (panelAt(pos)) {
+            setCursor(Qt::OpenHandCursor);
+            return;
+        }
         // 移到测量游标上：光标变成左右箭头，提示这条线能拖
         if (m_triggerHandle.contains(pos))
             setCursor(Qt::SizeVerCursor);
@@ -489,6 +618,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
 
 void WaveformView::mouseReleaseEvent(QMouseEvent *event)
 {
+    m_dragPanel = nullptr;
     m_dragAxis = DragAxis::None;
     m_dragCursor = -1;
     m_dragTrigger = false;
@@ -498,8 +628,16 @@ void WaveformView::mouseReleaseEvent(QMouseEvent *event)
 
 void WaveformView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    if (event->button() == Qt::LeftButton)
-        setAutoY();
+    if (event->button() == Qt::LeftButton) {
+        if (auto *panel = panelAt(event->position())) {
+            panel->collapsed = !panel->collapsed;
+            m_dragPanel = nullptr;
+            m_measurePending = false;
+            update();
+        } else {
+            setAutoY();
+        }
+    }
 }
 
 void WaveformView::leaveEvent(QEvent *event)
@@ -530,6 +668,10 @@ bool WaveformView::event(QEvent *event)
 {
     if (event->type() == QEvent::ToolTip) {
         const QPointF pos = static_cast<QHelpEvent *>(event)->pos();
+        if (panelAt(pos)) {
+            QToolTip::showText(static_cast<QHelpEvent *>(event)->globalPos(), tr("拖动移动并靠边吸附；点击箭头或双击折叠、展开"), this);
+            return true;
+        }
         if (plotRect().contains(pos) && pos.x() > m_yAxisRight) {
             QToolTip::hideText();
             return true;  // 处理过了(其实是不弹)
@@ -562,6 +704,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (plot.width() < 20 || plot.height() < 20)
         return;
     if (count < 2) {
+        m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         m_measurePending = false;
         m_measureRows.clear();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
@@ -663,6 +806,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (traces.empty()) {
+        m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         m_measurePending = false;
         m_measureRows.clear();
         m_ySmoother.reset();
@@ -931,17 +1075,16 @@ void WaveformView::paintEvent(QPaintEvent *)
     for (const Trace &trace : traces)
         channels.append(trace.channel);
     drawTrigger(painter, range, channels);
-    if (m_measureShown)
-        drawMeasurements(painter, range, channels, m_triggerHandle.isNull() ? 6.0 : 28.0);
     if (m_window->cursorsShown())
-        drawCursors(painter, range, channels, tagTop + tagHeight + 4);
-    if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && plot.contains(m_hoverPos))
+        drawCursors(painter, range, channels);
+    if (m_measureShown)
+        drawMeasurements(painter, range, channels);
+    if (m_hovering && m_dragAxis == DragAxis::None && !m_dragTrigger && !m_dragPanel && !panelAt(m_hoverPos) && plot.contains(m_hoverPos))
         drawHover(painter, range, channels);
 }
 
 // 测量游标：两条竖线 + 底下的 A / B 小标签，右上角一张表列出两处的帧号、各通道的值和差(B - A)
-void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
-                               double top)
+void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
 {
     const QRectF plot = plotRect();
     const QFontMetricsF metrics(painter.font());
@@ -969,6 +1112,15 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         painter.drawText(tag, Qt::AlignCenter, names[i]);
     }
 
+    const double delta = double(frames[1] - frames[0]);
+    const QString title = m_window->hasFrameInterval()
+                              ? tr("游标 A/B · Δt %1").arg(FrameTime::format(m_window->secondsOfFrame(delta), m_window->secondsOfFrame(1)))
+                              : tr("游标 A/B · Δ %1 帧").arg(QString::number(delta, 'g', 7));
+    if (m_cursorPanel.collapsed) {
+        drawPanel(painter, m_cursorPanel, title, QSizeF());
+        return;
+    }
+
     // 表格：第一行是表头，第二行帧号，下面每个通道一行。游标在画面外时表头加个箭头，告诉用户它在哪边
     auto header = [&](int i) {
         if (frames[i] < range.firstFrameNumber)
@@ -983,7 +1135,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         QString cells[4];
     };
     std::vector<Row> rows;
-    rows.push_back({QColor(), {QString(), header(0), header(1), QStringLiteral("B − A")}});
+    rows.push_back({QColor(), {tr("游标"), header(0), header(1), QStringLiteral("B − A")}});
     rows.push_back({QColor(), {tr("帧"), QString::number(frames[0]), QString::number(frames[1]),
                                formatDelta(double(frames[0]), double(frames[1]))}});
     if (m_window->hasFrameInterval()) {
@@ -1010,7 +1162,8 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         rows.push_back({QColor(), {tr("…共 %1 个").arg(channels.size()), QString(), QString(), QString()}});
 
     const double swatch = metrics.height() * 0.6;  // 通道颜色小方块
-    double widths[4] = {0, 0, 0, 0};
+    const double valueWidth = metrics.horizontalAdvance(QStringLiteral("-999999.999 ms"));
+    double widths[4] = {0, valueWidth, valueWidth, valueWidth};
     for (const Row &row : rows) {
         for (int col = 0; col < 4; ++col) {
             double w = metrics.horizontalAdvance(row.cells[col]);
@@ -1019,15 +1172,15 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
             widths[col] = std::max(widths[col], w);
         }
     }
+    widths[0] = std::max(widths[0], metrics.horizontalAdvance(rows.front().cells[0]) + 20);
     constexpr double kPad = 6.0;
     constexpr double kGap = 14.0;
     const double lineHeight = metrics.height() + 2;
     const double tableWidth = widths[0] + widths[1] + widths[2] + widths[3] + 3 * kGap + 2 * kPad;
-    const QRectF box(plot.right() - 6 - tableWidth, top, tableWidth, lineHeight * double(rows.size()) + 2 * kPad - 2);
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(overlayBackground());
-    painter.drawRoundedRect(box, 4, 4);
+    const QRectF box = drawPanel(painter, m_cursorPanel, title,
+                                 QSizeF(tableWidth, lineHeight * double(rows.size()) + 2 * kPad - 2));
+    painter.save();
+    painter.setClipRect(box, Qt::IntersectClip);
 
     double y = box.top() + kPad;
     for (size_t r = 0; r < rows.size(); ++r) {
@@ -1041,6 +1194,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
                 painter.drawRoundedRect(QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
                 cell.setLeft(x + swatch + 4);
             }
+            if (r == 0 && col == 0) cell.setLeft(x + 20);
             // 表头和差那一列用主要文字色，其他用次要文字色，一眼看到要的数
             painter.setPen(r == 0 || col == 3 ? legendText() : axisText());
             painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
@@ -1048,6 +1202,7 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
         }
         y += lineHeight;
     }
+    painter.restore();
 }
 
 void WaveformView::setReference(Reference reference)
@@ -1197,10 +1352,14 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
 }
 
 // 自动测量：只统计横轴时间段和纵轴范围内的采样；开游标时再与 A、B 区间取交集
-void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
-                                    double rightInset)
+void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
 {
-    const QRectF plot = plotRect();
+    const QString title = tr("自动测量 · %1 项").arg(m_measureFields.size());
+    if (m_measurePanel.collapsed) {
+        m_measurePending = false;
+        drawPanel(painter, m_measurePanel, title, QSizeF());
+        return;
+    }
     qint64 from = range.firstFrameNumber;
     qint64 to = range.firstFrameNumber + range.count - 1 - (range.fraction > 0.0 ? 1 : 0);
     bool betweenCursors = false;
@@ -1230,6 +1389,9 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     if (!sameChannels || (m_measurePending && m_measureClock.elapsed() >= 200)) {
         m_measureRows.clear();
         std::vector<float> samples;
+        const bool extended = m_measureFields.contains(QStringLiteral("integral"))
+                              || m_measureFields.contains(QStringLiteral("absoluteIntegral"))
+                              || m_measureFields.contains(QStringLiteral("stddev"));
         for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
             samples.clear();
             if (to >= from) {
@@ -1240,7 +1402,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                     samples.push_back(std::isfinite(v) && double(v) >= m_yMin && double(v) <= m_yMax ? v : kNaN);
                 });
             }
-            m_measureRows.push_back({channels[i], Measure::compute(samples)});
+            m_measureRows.push_back({channels[i], Measure::compute(samples, extended)});
         }
         m_measureFrom = from;
         m_measureTo = to;
@@ -1260,7 +1422,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
         return QString::number(value, 'g', 5);
     };
     const bool timed = m_window->hasFrameInterval();
-    constexpr int kColumns = 8;
+    constexpr int kColumns = 12;
     struct Row
     {
         QColor color;
@@ -1268,7 +1430,10 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     };
     std::vector<Row> rows;
     rows.push_back({QColor(), {betweenCursors ? tr("测量 A ~ B") : tr("测量"), tr("峰峰值"), tr("最大"), tr("最小"),
-                               tr("平均"), tr("有效值"), timed ? tr("频率") : tr("周期"), tr("占空比")}});
+                               tr("平均"), tr("有效值"), timed ? tr("频率") : tr("周期"), tr("占空比"),
+                               tr("积分"), tr("绝对积分"), tr("标准差"), tr("绝对峰值")}});
+    double integralUnitWidth = 0.0;
+    const QFontMetricsF measureMetrics(painter.font());
     for (const MeasureRow &measured : m_measureRows) {
         if (measured.channel >= m_store->count())
             continue;
@@ -1277,6 +1442,10 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
         row.color = m_store->channel(measured.channel).color;
         row.cells[0] = m_store->channel(measured.channel).name;
         const QString none = QStringLiteral("—");
+        QString unit = m_store->channel(measured.channel).unit;
+        if (!unit.isEmpty()) unit += QChar(0x00b7);
+        unit += timed ? QStringLiteral("s") : tr("帧");
+        integralUnitWidth = std::max(integralUnitWidth, measureMetrics.horizontalAdvance(QLatin1Char(' ') + unit));
         if (r.count == 0) {
             for (int col = 1; col < kColumns; ++col)
                 row.cells[col] = none;
@@ -1296,6 +1465,14 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                 row.cells[6] = tr("%1 帧").arg(number(r.periodFrames));
             }
             row.cells[7] = std::isfinite(r.duty) ? QStringLiteral("%1 %").arg(r.duty * 100.0, 0, 'f', 1) : none;
+            const double step = timed ? m_window->secondsOfFrame(1.0) : 1.0;
+            const double areaScale = scale * r.integratedIntervals * step;
+            row.cells[8] = r.integratedIntervals > 0
+                               ? number(r.integralFrames * step, areaScale) + QLatin1Char(' ') + unit : none;
+            row.cells[9] = r.integratedIntervals > 0
+                               ? number(r.absoluteIntegralFrames * step) + QLatin1Char(' ') + unit : none;
+            row.cells[10] = number(r.standardDeviation);
+            row.cells[11] = number(r.absolutePeak());
         }
         rows.push_back(row);
     }
@@ -1313,16 +1490,18 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     const double numberWidth = metrics.horizontalAdvance(QStringLiteral("-1.2345e-308"));
     for (int col = 0; col < kColumns; ++col)
         widths[col] = metrics.horizontalAdvance(rows.front().cells[col]);
-    for (int col = 1; col <= 5; ++col)
+    for (int col = 1; col < kColumns; ++col)
         widths[col] = std::max(widths[col], numberWidth);
     widths[6] = std::max(widths[6], numberWidth + std::max(metrics.horizontalAdvance(tr(" kHz")),
                                                         metrics.horizontalAdvance(tr(" 帧"))));
-    widths[7] = std::max(widths[7], metrics.horizontalAdvance(QStringLiteral("100.0 %")));
+    widths[7] = std::max(metrics.horizontalAdvance(rows.front().cells[7]), metrics.horizontalAdvance(QStringLiteral("100.0 %")));
+    for (int col : {8, 9}) widths[col] = std::max(widths[col], numberWidth + integralUnitWidth);
     for (const Row &row : rows) {
         double w = metrics.horizontalAdvance(row.cells[0]);
         if (row.color.isValid()) w += swatch + 4;
         widths[0] = std::max(widths[0], w);
     }
+    widths[0] = std::max(widths[0], metrics.horizontalAdvance(rows.front().cells[0]) + 20);
     constexpr double kPad = 6.0;
     constexpr double kGap = 14.0;
     QList<int> selected{0}; // 通道名称常驻，其余列按用户选择显示。
@@ -1330,42 +1509,56 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     for (int i = 0; i < keys.size(); ++i)
         if (m_measureFields.contains(keys[i])) selected.append(i + 1);
     if (selected.size() < 2) return;
-    // 图窄时按选择顺序从右侧减少列，至少留名称与一个所选测量值。
-    int columns = selected.size();
-    auto tableWidth = [&] {
-        double width = 2 * kPad + (columns - 1) * kGap;
-        for (int col = 0; col < columns; ++col)
-            width += widths[selected[col]];
+    // 选中的项目都保留；窄控件按组换行，避免新增积分后被静默隐藏。
+    auto tableWidth = [&](const QList<int> &columns) {
+        double width = 2 * kPad + (columns.size() - 1) * kGap;
+        for (int col : columns) width += widths[col];
         return width;
     };
-    while (columns > 2 && tableWidth() > plot.width() - rightInset - 6)
-        --columns;
-    const double lineHeight = metrics.height() + 2;
-    const double height = lineHeight * double(rows.size()) + 2 * kPad - 2;
-    const QRectF box(plot.right() - rightInset - tableWidth(), plot.bottom() - 6 - height, tableWidth(), height);
-
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(overlayBackground());
-    painter.drawRoundedRect(box, 4, 4);
-    double y = box.top() + kPad;
-    for (size_t r = 0; r < rows.size(); ++r) {
-        const Row &row = rows[r];
-        double x = box.left() + kPad;
-        for (int index = 0; index < columns; ++index) {
-            const int col = selected[index];
-            QRectF cell(x, y, widths[col], lineHeight);
-            if (col == 0 && row.color.isValid()) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(row.color);
-                painter.drawRoundedRect(QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
-                cell.setLeft(x + swatch + 4);
-            }
-            painter.setPen(r == 0 || col == 0 ? axisText() : legendText());  // 表头、通道名淡一点，数字醒目
-            painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
-            x += widths[col] + kGap;
+    QList<QList<int>> groups;
+    QList<int> group{0};
+    for (int i = 1; i < selected.size(); ++i) {
+        auto next = group;
+        next.append(selected[i]);
+        if (group.size() > 1 && tableWidth(next) > panelBounds().width()) {
+            groups.append(group);
+            group = QList<int>{0};
         }
-        y += lineHeight;
+        group.append(selected[i]);
     }
+    groups.append(group);
+    const double lineHeight = metrics.height() + 2;
+    const double blockHeight = lineHeight * double(rows.size()) + 2 * kPad - 2;
+    double width = 0.0;
+    for (const auto &columns : groups) width = std::max(width, tableWidth(columns));
+    const double height = groups.size() * blockHeight + (groups.size() - 1) * 6.0;
+    const QRectF box = drawPanel(painter, m_measurePanel, title, QSizeF(width, height));
+    painter.save();
+    painter.setClipRect(box, Qt::IntersectClip);
+    double blockTop = box.top();
+    for (const auto &columns : groups) {
+        double y = blockTop + kPad;
+        for (size_t r = 0; r < rows.size(); ++r) {
+            const Row &row = rows[r];
+            double x = box.left() + kPad;
+            for (int col : columns) {
+                QRectF cell(x, y, widths[col], lineHeight);
+                if (col == 0 && row.color.isValid()) {
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(row.color);
+                    painter.drawRoundedRect(QRectF(x, y + (lineHeight - swatch) / 2, swatch, swatch), 2, 2);
+                    cell.setLeft(x + swatch + 4);
+                }
+                if (r == 0 && col == 0) cell.setLeft(x + 20);
+                painter.setPen(r == 0 || col == 0 ? axisText() : legendText());
+                painter.drawText(cell, (col == 0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, row.cells[col]);
+                x += widths[col] + kGap;
+            }
+            y += lineHeight;
+        }
+        blockTop += blockHeight + 6;
+    }
+    painter.restore();
 }
 
 // 鼠标悬停：十字虚线 + 鼠标处的纵轴值(左边) + 离鼠标最近那一帧各通道的值(鼠标旁边)。
