@@ -25,6 +25,9 @@ public:
     void loadSettings(const QJsonObject &settings) override;
     QString brief() const override;
 
+signals:
+    void seekRequested(quint32 timeMs);
+
 private:
     void setPath(const QString &path);
 
@@ -34,4 +37,6 @@ private:
     QPushButton *m_choose;
     QComboBox *m_speed;
     QCheckBox *m_loop;
+    QComboBox *m_events;
+    QPushButton *m_jump;
 };

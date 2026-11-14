@@ -21,6 +21,14 @@ public:
     // speed：倍速，0 = 不等直接全放完
     bool open(const QString &path, double speed, bool loop);
     int progressPercent() const;
+    const QList<Recording::Marker> &markers() const { return m_markers; }
+    bool seekToMs(quint32 timeMs);
+    bool isSeeking() const { return m_seeking; }
+
+signals:
+    void seekFinished(quint32 timeMs);
+
+public:
 
     void close() override;
     bool isOpen() const override { return m_open; }
@@ -35,6 +43,10 @@ private:
 
     QTimer *m_timer;
     QList<Recording::Chunk> m_chunks;
+    QList<Recording::Marker> m_markers;
+    bool m_seeking = false;
+    quint32 m_seekTarget = 0;
+    quint32 m_positionMs = 0;
     qsizetype m_next = 0;  // 下一段要放第几段
     double m_speed = 1.0;
     bool m_loop = false;

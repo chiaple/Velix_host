@@ -642,6 +642,13 @@ qt_add_executable(tst_recording tests/tst_recording.cpp)
 target_link_libraries(tst_recording PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_recording COMMAND tst_recording)
 
+qt_add_executable(tst_recordingui tests/tst_recordingui.cpp
+    src/ui/connection/replaypanel.cpp src/ui/connection/replaypanel.h
+    src/ui/connection/connectionpanel.h src/ui/theme.cpp src/ui/theme.h)
+target_link_libraries(tst_recordingui PRIVATE velixcore Qt6::Widgets Qt6::Test)
+qt_add_resources(tst_recordingui "recording_ui_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
+add_test(NAME tst_recordingui COMMAND tst_recordingui)
+
 qt_add_executable(tst_mqtt tests/tst_mqtt.cpp)
 target_link_libraries(tst_mqtt PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_mqtt COMMAND tst_mqtt)

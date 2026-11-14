@@ -19,7 +19,7 @@ bool ReplaySource::open(const QString &path, double speed, bool loop)
     close();
     QString error;
     m_metadata = QJsonObject();
-    if (!Recording::load(path, &m_chunks, &error, &m_metadata)) {
+    if (!Recording::load(path, &m_chunks, &error, &m_metadata, &m_markers)) {
         if (m_chunks.isEmpty()) {
             emit errorOccurred(tr("回放打不开 %1：%2").arg(QFileInfo(path).fileName(), error));
             return false;
@@ -27,13 +27,15 @@ bool ReplaySource::open(const QString &path, double speed, bool loop)
         emit notice(error);  // 结尾坏了：前面的照样放
     }
     if (m_chunks.isEmpty()) {
-        emit errorOccurred(tr("录制文件里什么都没有"));
+        emit errorOccurred(tr("录制文件里没有可回放的原始数据"));
         return false;
     }
     m_name = QFileInfo(path).fileName();
     m_speed = qMax(0.0, speed);
     m_loop = loop;
     m_next = 0;
+    m_positionMs = m_chunks.first().timeMs;
+    m_seeking = false;
     m_open = true;
     emit opened();
     scheduleNext();
@@ -44,9 +46,11 @@ void ReplaySource::scheduleNext()
 {
     if (!m_open)
         return;
+    if (m_seeking) { m_timer->start(0); return; }
     if (m_next >= m_chunks.size()) {
         if (m_loop) {
             m_next = 0;
+            m_positionMs = m_chunks.first().timeMs;
             emit notice(tr("回放完一遍，从头再放"));
         } else {
             emit notice(tr("回放完了"));
@@ -55,7 +59,7 @@ void ReplaySource::scheduleNext()
         }
     }
     // 跟上一段隔了多久就等多久(按倍速缩短)。第一段马上放
-    const quint32 previous = m_next > 0 ? m_chunks.at(m_next - 1).timeMs : m_chunks.at(m_next).timeMs;
+    const quint32 previous = m_positionMs;
     const quint32 gap = m_chunks.at(m_next).timeMs - qMin(previous, m_chunks.at(m_next).timeMs);
     const int wait = m_speed <= 0.0 ? 0 : int(std::lround(gap / m_speed));
     m_timer->start(wait);
@@ -63,11 +67,19 @@ void ReplaySource::scheduleNext()
 
 void ReplaySource::playNext()
 {
-    if (!m_open || m_next >= m_chunks.size())
+    if (!m_open) return;
+    if (m_seeking && (m_next >= m_chunks.size() || m_chunks.at(m_next).timeMs > m_seekTarget)) {
+        m_seeking = false;
+        m_positionMs = m_seekTarget;
+        emit seekFinished(m_seekTarget);
+        scheduleNext();
         return;
+    }
+    if (m_next >= m_chunks.size()) return;
     // 不等的模式下(或者很多段挤在同一毫秒)：一次把到点的都放掉，免得定时器跑一万次
     QByteArray batch;
     const quint32 now = m_chunks.at(m_next).timeMs;
+    m_positionMs = now;
     // 最快回放也保留时间边界，虚拟通道才能按录制时间计算，而不是按机器运行速度计算。
     while (m_next < m_chunks.size() && m_chunks.at(m_next).timeMs == now && batch.size() < 65536)
         batch += m_chunks.at(m_next++).data;
@@ -75,6 +87,20 @@ void ReplaySource::playNext()
                          + double(now) / 1000.0;
     emit bytesReceived(batch);
     scheduleNext();
+}
+
+bool ReplaySource::seekToMs(quint32 timeMs)
+{
+    if (m_chunks.isEmpty()) return false;
+    m_timer->stop();
+    m_next = 0;
+    m_seekTarget = timeMs;
+    m_seeking = true;
+    m_positionMs = 0;
+    m_open = true;
+    emit opened(); // 先重置解码器、通道和脚本状态，再从头重建到目标时间。
+    scheduleNext();
+    return true;
 }
 
 int ReplaySource::progressPercent() const
@@ -87,6 +113,7 @@ void ReplaySource::close()
     if (!m_open)
         return;
     m_open = false;
+    m_seeking = false;
     m_timer->stop();
     emit closed();
 }

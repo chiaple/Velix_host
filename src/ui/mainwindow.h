@@ -109,6 +109,8 @@ private:
     void applyShortcuts();
 
     void toggleConnection();
+    void addRecordingMarker();
+    void maybeRecordEvent(const QString &text);
     void toggleRecording();     // 工具栏「录制」：开始 / 停止把收到的数据录成 .vxrec
     void updateRecordButton();  // 更新录制图标和悬停提示中的时长
     ConnectionPanel *currentPanel() const;  // 「连接方式」下拉框选的那种
@@ -231,6 +233,9 @@ private:
     QSet<QString> m_suppressedRules;    // 这次运行中已经提示过"没启动"的规则，每条只提示一次，免得刷屏
     QSet<QString> m_unevaluableRules;   // 这次连接中已经提示过"比较不了"的规则，也是每条只提示一次
     FileStore *m_files = nullptr;       // 文件区，也存在布局文件里
+    bool m_recordAutomaticEvents = true;
+    QString m_lastRecordedEvent;
+    qint64 m_lastRecordedEventMs = -1000;
     Recorder *m_recorder = nullptr;     // 录制收到的原始字节
     // 方案：一套流程 + 规则 + 文件区。当前方案的内容就在上面的 m_automation、m_files 里
     Automation::ProfileStore *m_profiles = nullptr;

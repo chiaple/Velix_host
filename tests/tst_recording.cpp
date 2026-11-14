@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <cmath>
+#include <QtEndian>
 
 #include "scripttimeout.h"
 #include "comm/recording.h"
@@ -29,6 +30,10 @@ private slots:
     void replayPreservesVirtualTime();
     void truncatedFile();
     void notARecording();
+    void markersRemainSeparateFromData();
+    void oldVersionsRemainReadable();
+    void seekRebuildsDataToEvent();
+    void truncatedMarkerKeepsEarlierData();
 
 private:
     QString makeRecording(const QString &name);  // 录三段：0 ms "a"、约 100 ms "bc"、约 200 ms "def"
@@ -200,6 +205,88 @@ void TestRecording::notARecording()
     QVERIFY(!source.open(path, 1.0, false));
     QCOMPARE(error.size(), 1);
     QVERIFY(!source.isOpen());
+}
+
+void TestRecording::markersRemainSeparateFromData()
+{
+    Recorder recorder;
+    QString error;
+    const auto path = m_dir.filePath("events.vxrec");
+    QVERIFY(recorder.start(path, QJsonObject{{"frameIntervalUs", 1000}}, &error));
+    QVERIFY(!recorder.addMarker("  "));
+    recorder.record("1\n");
+    QVERIFY(recorder.addMarker("开始负载", "manual"));
+    QTest::qWait(10);
+    recorder.record("2\n");
+    QVERIFY(recorder.addMarker("[WARN] 温度偏高", "warning"));
+    recorder.stop();
+    QVERIFY(!recorder.addMarker("已停止"));
+    QList<Recording::Chunk> chunks;
+    QList<Recording::Marker> markers;
+    QJsonObject metadata;
+    QVERIFY(Recording::load(path, &chunks, &error, &metadata, &markers));
+    QCOMPARE(chunks.size(), 2);
+    QCOMPARE(chunks[0].data + chunks[1].data, QByteArray("1\n2\n"));
+    QCOMPARE(markers.size(), 2);
+    QCOMPARE(markers[0].text, QStringLiteral("开始负载"));
+    QCOMPARE(markers[1].kind, QStringLiteral("warning"));
+    QVERIFY(markers[1].timeMs >= markers[0].timeMs);
+    QCOMPARE(metadata.value("frameIntervalUs").toDouble(), 1000.0);
+}
+
+void TestRecording::oldVersionsRemainReadable()
+{
+    for (int version : {1, 2}) {
+        const auto path = m_dir.filePath(QString("v%1.vxrec").arg(version));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(version == 1 ? "VXREC1\n" : "VXREC2\n");
+        char header[8];
+        if (version == 2) { qToLittleEndian<quint32>(2, header); file.write(header, 4); file.write("{}"); }
+        qToLittleEndian<quint32>(23, header); qToLittleEndian<quint32>(3, header + 4);
+        file.write(header, 8); file.write("abc"); file.close();
+        QList<Recording::Chunk> chunks; QList<Recording::Marker> events;
+        QString error;
+        QVERIFY(Recording::load(path, &chunks, &error, nullptr, &events));
+        QCOMPARE(chunks.size(), 1); QCOMPARE(chunks[0].data, QByteArray("abc"));
+        QCOMPARE(chunks[0].timeMs, quint32(23)); QVERIFY(events.isEmpty());
+    }
+}
+
+void TestRecording::seekRebuildsDataToEvent()
+{
+    Recorder recorder; QString error;
+    const auto path = m_dir.filePath("seek.vxrec");
+    QVERIFY(recorder.start(path, &error));
+    recorder.record("1\n"); QTest::qWait(10); recorder.record("2\n");
+    QVERIFY(recorder.addMarker("故障点")); QTest::qWait(30); recorder.record("3\n"); recorder.stop();
+    ChannelStore store(100); StreamDecoder decoder; ReplaySource source;
+    connect(&source, &DataSource::opened, this, [&] { store.clear(); decoder.reset(); });
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &bytes) { decoder.feed(bytes); });
+    connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
+    QSignalSpy closed(&source, &DataSource::closed);
+    QVERIFY(source.open(path, 0, false));
+    QVERIFY(closed.wait(2000)); QCOMPARE(store.totalFrames(), qint64(3));
+    QCOMPARE(source.markers().size(), 1);
+    connect(&source, &ReplaySource::seekFinished, this, [&](quint32) { source.close(); });
+    QSignalSpy reached(&source, &ReplaySource::seekFinished);
+    QVERIFY(source.seekToMs(source.markers()[0].timeMs));
+    QVERIFY(reached.wait(2000));
+    QCOMPARE(store.totalFrames(), qint64(2));
+    QCOMPARE(store.valueAt(0, 1), 2.0f);
+    QVERIFY(!source.isSeeking());
+}
+
+void TestRecording::truncatedMarkerKeepsEarlierData()
+{
+    Recorder recorder; QString error;
+    const auto path = m_dir.filePath("bad-event.vxrec");
+    QVERIFY(recorder.start(path, &error)); recorder.record("abc");
+    QVERIFY(recorder.addMarker("事件")); recorder.stop();
+    QFile file(path); QVERIFY(file.open(QIODevice::ReadWrite)); file.resize(file.size() - 2); file.close();
+    QList<Recording::Chunk> chunks; QList<Recording::Marker> events;
+    QVERIFY(!Recording::load(path, &chunks, &error, nullptr, &events));
+    QCOMPARE(chunks.size(), 1); QCOMPARE(chunks.first().data, QByteArray("abc")); QVERIFY(events.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestRecording)

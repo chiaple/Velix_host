@@ -1321,6 +1321,18 @@ void MainWindow::setupToolBar()
     m_recordButton->setIconSize(QSize(20, 20));
     m_recordButton->setCheckable(true);
     m_recordButton->setToolTip(tr("把收到的数据原样录下来(.vxrec)，以后用连接方式里的「回放文件」重放"));
+    m_recordAutomaticEvents = QSettings().value("recording/automaticEvents", true).toBool();
+    m_recordButton->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_recordButton, &QPushButton::customContextMenuRequested, this, [this](const QPoint &pos) {
+        QMenu menu(this);
+        menu.addAction(tr("添加录制事件标记…"), this, &MainWindow::addRecordingMarker)->setEnabled(m_recorder->isRecording());
+        auto *automatic = menu.addAction(tr("自动标记警告和错误"));
+        automatic->setCheckable(true); automatic->setChecked(m_recordAutomaticEvents);
+        connect(automatic, &QAction::toggled, this, [this](bool on) {
+            m_recordAutomaticEvents = on; QSettings().setValue("recording/automaticEvents", on);
+        });
+        menu.exec(m_recordButton->mapToGlobal(pos));
+    });
     connect(m_recordButton, &QPushButton::clicked, this, &MainWindow::toggleRecording);
     updateRecordButton();
 
@@ -1663,12 +1675,20 @@ void MainWindow::toggleRecording()
     // 名字沿用 virtualTimeOrigin：老版本的录制文件也是这个键
     metadata.insert(QStringLiteral("virtualTimeOrigin"), m_functions->currentTime());
     metadata.insert(QStringLiteral("functions"), m_functions->functions());
+    metadata.insert("frameIntervalUs", m_workspace->timeWindow()->frameIntervalUs());
+    QJsonArray channelMeta;
+    for (int c = 0; c < m_store->actualChannelCount(); ++c) {
+        const auto &channel = m_store->channel(m_store->actualChannelIndex(c));
+        channelMeta.append(QJsonObject{{"name", channel.deviceName}, {"unit", channel.deviceUnit}});
+    }
+    metadata.insert("channelMeta", channelMeta);
     if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));
         updateRecordButton();
         return;
     }
+    m_lastRecordedEvent.clear(); m_lastRecordedEventMs = -1000;
     m_console->appendInfo(tr("开始录制到 %1").arg(path));
     // 「设置」→「数据」里打开了：同时把解析后的通道数据边收边写进同名的 .csv
     if (QSettings().value(QStringLiteral("data/recordCsv"), false).toBool()) {
@@ -1687,6 +1707,33 @@ void MainWindow::toggleRecording()
         }
     }
     updateRecordButton();
+}
+
+void MainWindow::addRecordingMarker()
+{
+    if (!m_recorder->isRecording()) {
+        statusBar()->showMessage(tr("请先开始录制"), 3000);
+        return;
+    }
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, tr("录制事件标记"), tr("标记内容"), QLineEdit::Normal, {}, &ok);
+    if (!ok || text.trimmed().isEmpty()) return;
+    QString error;
+    if (!m_recorder->addMarker(text, "manual", &error)) QMessageBox::warning(this, tr("录制标记"), error);
+    else statusBar()->showMessage(tr("已标记：%1").arg(text.trimmed()), 3000);
+    updateRecordButton();
+}
+
+void MainWindow::maybeRecordEvent(const QString &text)
+{
+    if (!m_recordAutomaticEvents || !m_recorder->isRecording()) return;
+    const bool error = text.contains("[ERROR]", Qt::CaseInsensitive) || text.contains(QStringLiteral("[错误]"));
+    const bool warning = text.contains("[WARN]", Qt::CaseInsensitive) || text.contains(QStringLiteral("[警告]"));
+    if (!error && !warning) return;
+    const qint64 now = m_recorder->elapsedMs();
+    if (text == m_lastRecordedEvent && now - m_lastRecordedEventMs < 1000) return;
+    m_lastRecordedEvent = text; m_lastRecordedEventMs = now;
+    m_recorder->addMarker(text, error ? "error" : "warning");
 }
 
 void MainWindow::flushCsvStream()
@@ -1722,7 +1769,7 @@ void MainWindow::updateRecordButton()
         ? tr("正在录制 %1:%2，点击停止录制").arg(seconds / 60, 2, 10, QLatin1Char('0'))
                                                .arg(seconds % 60, 2, 10, QLatin1Char('0'))
         : tr("开始录制：保存收到的原始数据为 .vxrec，可通过「回放文件」重放");
-    m_recordButton->setToolTip(tip);
+    m_recordButton->setToolTip(tip + tr("\n右键可添加事件标记、设置自动标记警告和错误"));
     m_recordButton->setAccessibleDescription(tip);
 }
 
@@ -1735,6 +1782,7 @@ void MainWindow::setupShortcuts()
         {QStringLiteral("clear"), [this] { m_store->clear(); }},
         {QStringLiteral("cursors"), [window] { window->setCursorsShown(!window->cursorsShown()); }},
         {QStringLiteral("record"), [this] { toggleRecording(); }},
+        {QStringLiteral("recordMarker"), [this] { addRecordingMarker(); }},
         {QStringLiteral("exportCsv"), [this] { exportCsv(); }},
         {QStringLiteral("settings"), [this] { if (m_settingsButton) m_settingsButton->click(); }},
         {QStringLiteral("checkUpdates"), [this] { checkForUpdates(false); }},
@@ -1874,6 +1922,21 @@ void MainWindow::connectDataFlow()
     // 每种连接方式的数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
     for (ConnectionPanel *panel : std::as_const(m_panels)) {
         DataSource *source = panel->source();
+        if (auto *replayPanel = qobject_cast<ReplayPanel *>(panel)) {
+            auto *replay = qobject_cast<ReplaySource *>(source);
+            connect(replayPanel, &ReplayPanel::seekRequested, this, [this, replay](quint32 timeMs) {
+                if ((activeSource() && activeSource() != replay) || m_recorder->isRecording()) {
+                    m_console->appendInfo(tr("请先断开当前设备并停止录制，再定位回放事件"));
+                    return;
+                }
+                replay->seekToMs(timeMs);
+            });
+            connect(replay, &ReplaySource::seekFinished, this, [this](quint32 timeMs) {
+                auto *window = m_workspace->timeWindow();
+                window->setPaused(false); window->setPaused(true);
+                statusBar()->showMessage(tr("已定位录制事件：%1 s").arg(timeMs / 1000.0, 0, 'f', 3), 5000);
+            });
+        }
         connect(panel, &ConnectionPanel::message, m_console, &ConsolePanel::appendInfo);
         connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
         // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
@@ -1882,7 +1945,7 @@ void MainWindow::connectDataFlow()
                 m_lastReceive.start();
             const auto *replay = qobject_cast<ReplaySource *>(source);
             m_functions->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
-            m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
+            if (!replay || !replay->isSeeking()) m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
             m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
             qsizetype used = 0;
             if (m_transfer)
@@ -1907,7 +1970,7 @@ void MainWindow::connectDataFlow()
             }
             const bool layoutChanged = layout != m_lastLayout;
             m_lastLayout = layout;
-            if (source != m_lastOpened || csvFile || layoutChanged) {
+            if (source != m_lastOpened || csvFile || qobject_cast<ReplaySource *>(source) || layoutChanged) {
                 const QJsonArray functionDefinitions = m_functions->functions();
                 if (csvFile) m_pendingCsvFunctions = functionDefinitions;
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
@@ -1945,7 +2008,15 @@ void MainWindow::connectDataFlow()
             m_lastOpened = source;
             m_store->setAddresses(addresses);  // Modbus 的寄存器地址：侧边栏、参数表单独一列(别的连接方式是空的，那一列藏起来)
             m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
-            if (!csvFile) applyCustomChannels(); // CSV 使用文件自己的通道名
+            if (!csvFile) applyCustomChannels();
+            if (auto *replay = qobject_cast<ReplaySource *>(source)) {
+                const auto metadata = replay->metadata();
+                if (metadata.contains("frameIntervalUs")) m_workspace->timeWindow()->setFrameIntervalUs(metadata.value("frameIntervalUs").toDouble());
+                QList<ChannelMeta> channels;
+                for (const auto &value : metadata.value("channelMeta").toArray())
+                    channels.append({value.toObject().value("name").toString(), value.toObject().value("unit").toString()});
+                if (!channels.isEmpty()) m_store->applyMeta(channels);
+            } // CSV 使用文件自己的通道名
             m_lastStats = m_decoder->stats();
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_unevaluableRules.clear();
@@ -2014,8 +2085,8 @@ void MainWindow::connectDataFlow()
     // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
     // CSV 文件是查看用的，不拿它触发规则、推进流程
     connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {
-        if (qobject_cast<CsvSource *>(activeSource()))
-            return;
+        if (qobject_cast<CsvSource *>(activeSource())) return;
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
         m_ruleEngine->feedFrames(firstFrame, count);
         m_runner->feedFrames(firstFrame, count);
     });
@@ -2100,10 +2171,22 @@ void MainWindow::connectDataFlow()
     // 自动化：设备发来的每一行先给正在等回复的流程，再给规则。
     // 顺序有讲究：同一个槽按连接的先后调用。要是先给规则，规则刚启动的流程会把触发它的那一行
     // 当成自己在等的回复
-    connect(m_decoder, &StreamDecoder::textReceived, m_runner, &Automation::FlowRunner::feedLine);
-    connect(m_decoder, &StreamDecoder::dataLineReceived, m_runner, &Automation::FlowRunner::feedLine);  // "Version: 4.1" 这种也能等
-    connect(m_decoder, &StreamDecoder::textReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
-    connect(m_decoder, &StreamDecoder::dataLineReceived, m_ruleEngine, &Automation::RuleEngine::feedLine);
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_runner->feedLine(line);
+    });
+    connect(m_decoder, &StreamDecoder::dataLineReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_runner->feedLine(line);
+    });  // "Version: 4.1" 这种也能等
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_ruleEngine->feedLine(line);
+    });
+    connect(m_decoder, &StreamDecoder::dataLineReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_ruleEngine->feedLine(line);
+    });
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
             [this](const QString &ruleId, const QString &flowId, const QString &line, const QString &value) {
                 m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
@@ -2626,6 +2709,8 @@ void MainWindow::wireLogs()
     connect(m_console, &ConsolePanel::logLine, m_backgroundLog, &BackgroundLog::append);
     connect(AppLog::notifier(), &AppLog::Notifier::appended, m_backgroundLog,
             &BackgroundLog::appendRuntime, Qt::QueuedConnection);
+    connect(AppLog::notifier(), &AppLog::Notifier::appended, this,
+            [this](quint64, const QDateTime &, const QString &text) { maybeRecordEvent(text); }, Qt::QueuedConnection);
     for (const auto &entry : AppLog::recentEntries())
         m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
     connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
@@ -2637,6 +2722,7 @@ void MainWindow::wireLogs()
     connect(Theme::notifier(), &Theme::Notifier::changed, this, &MainWindow::syncBackgroundLog);
     syncBackgroundLog();
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
+        maybeRecordEvent(text);
         // 流程运行中：自动化的日志也记进这次的报告
         if (marker == QStringLiteral("⚙"))
             m_flowReport.addLine(text, QDateTime::currentDateTime());

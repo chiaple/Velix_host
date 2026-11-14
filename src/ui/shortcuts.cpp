@@ -25,6 +25,7 @@ QList<Action> actions()
         {QStringLiteral("clear"), tr("清空数据"), QKeySequence(QStringLiteral("Ctrl+Shift+L"))},
         {QStringLiteral("cursors"), tr("测量游标 A / B"), QKeySequence(QStringLiteral("Ctrl+Shift+M"))},
         {QStringLiteral("record"), tr("开始 / 停止录制"), QKeySequence(QStringLiteral("Ctrl+Shift+R"))},
+        {QStringLiteral("recordMarker"), tr("添加录制事件标记"), QKeySequence(QStringLiteral("Ctrl+Shift+B"))},
         {QStringLiteral("exportCsv"), tr("导出 CSV"), QKeySequence(QStringLiteral("Ctrl+Shift+E"))},
         {QStringLiteral("fullScreen"), tr("全屏显示当前页面 / 退出全屏"), QKeySequence(QStringLiteral("Ctrl+Shift+F"))},
         {QStringLiteral("settings"), tr("打开设置"), QKeySequence(QStringLiteral("Ctrl+,"))},

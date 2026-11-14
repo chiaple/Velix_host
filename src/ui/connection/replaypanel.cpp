@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QVBoxLayout>
 
 #include "comm/replaysource.h"
 
@@ -25,7 +26,11 @@ ReplayPanel::ReplayPanel(QWidget *parent)
     m_speed->setCurrentIndex(2);
     m_speed->setToolTip(tr("按录制时的节奏放；倍速越大放得越快，「最快」不等直接全放完"));
 
-    auto *layout = new QHBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setAlignment(Qt::AlignTop);
+    auto *layout = new QHBoxLayout;
+    outer->addLayout(layout);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(m_choose);
@@ -40,6 +45,33 @@ ReplayPanel::ReplayPanel(QWidget *parent)
         if (!path.isEmpty())
             setPath(path);
     });
+    m_events = new QComboBox(this);
+    m_events->setObjectName(QStringLiteral("replayEvents"));
+    m_events->setMinimumContentsLength(24);
+    m_events->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_events->setToolTip(tr("录制中的手动标记与警告、错误。定位后暂停波形显示，回放继续接收；底部「继续」可回到最新。"));
+    m_jump = new QPushButton(tr("定位事件"), this);
+    m_events->setPlaceholderText(tr("打开录制后显示事件标记"));
+    m_events->setEnabled(false);
+    m_jump->setEnabled(false);
+    auto *eventsRow = new QHBoxLayout;
+    eventsRow->addWidget(new QLabel(tr("录制事件"), this));
+    eventsRow->addWidget(m_events, 1);
+    eventsRow->addWidget(m_jump);
+    outer->addLayout(eventsRow);
+    connect(m_source, &DataSource::opened, this, [this] {
+        const auto previous = m_events->currentData();
+        m_events->clear();
+        for (const auto &event : m_source->markers())
+            m_events->addItem(tr("%1 s · %2").arg(event.timeMs / 1000.0, 0, 'f', 3).arg(event.text), event.timeMs);
+        const int selected = m_events->findData(previous);
+        if (selected >= 0) m_events->setCurrentIndex(selected);
+        m_events->setEnabled(m_events->count() > 0);
+        m_jump->setEnabled(m_events->count() > 0);
+    });
+    connect(m_jump, &QPushButton::clicked, this, [this] {
+        if (m_events->currentIndex() >= 0) emit seekRequested(m_events->currentData().toUInt());
+    });
     setPath({});
 }
 
@@ -51,6 +83,7 @@ DataSource *ReplayPanel::source() const
 void ReplayPanel::setPath(const QString &path)
 {
     m_path = path;
+    if (m_events) { m_events->clear(); m_events->setEnabled(false); m_jump->setEnabled(false); }
     m_name->setText(path.isEmpty() ? tr("还没选文件") : QFileInfo(path).fileName());
     m_name->setToolTip(path);
 }
