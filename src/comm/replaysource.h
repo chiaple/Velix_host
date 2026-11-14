@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QList>
+#include <QElapsedTimer>
 
 #include "comm/datasource.h"
 
@@ -40,13 +41,15 @@ public:
 private:
     void playNext();
     void scheduleNext();
+    double remainingDelayMs() const;
 
     QTimer *m_timer;
     QList<Recording::Chunk> m_chunks;
     QList<Recording::Marker> m_markers;
     bool m_seeking = false;
     quint32 m_seekTarget = 0;
-    quint32 m_positionMs = 0;
+    QElapsedTimer m_clock; // 单调时钟：解码和界面耗时也算已经播放的时间，不逐段累加等待。
+    quint32 m_clockOriginMs = 0;
     qsizetype m_next = 0;  // 下一段要放第几段
     double m_speed = 1.0;
     bool m_loop = false;

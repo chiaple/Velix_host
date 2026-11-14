@@ -6,6 +6,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <cmath>
 #include <QtEndian>
 
@@ -27,6 +28,8 @@ private slots:
     void replayFastest();
     void replayKeepsTiming();
     void replayLoops();
+    void replayDoesNotAccumulateConsumerTime();
+    void replayResumesSeekFromTargetTime();
     void replayPreservesVirtualTime();
     void truncatedFile();
     void notARecording();
@@ -123,6 +126,80 @@ void TestRecording::replayKeepsTiming()
     QVERIFY(source.open(path, 2.0, false));  // 2 倍速：约 100 ms 放完
     QVERIFY(closed.wait(2000));
     QVERIFY2(clock.elapsed() >= 70 && clock.elapsed() < 600, qPrintable(QString::number(clock.elapsed())));
+}
+
+// 精确时间戳，避免测试文件本身受录制时的定时器和机器负载影响。
+static bool writeTimedRecording(const QString &path, const QList<quint32> &times)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    file.write("VXREC1\n");
+    for (int i = 0; i < times.size(); ++i) {
+        const QByteArray data = QByteArray::number(i) + '\n';
+        char header[8];
+        qToLittleEndian<quint32>(times[i], header);
+        qToLittleEndian<quint32>(quint32(data.size()), header + 4);
+        file.write(header, 8); file.write(data);
+    }
+    return file.flush();
+}
+
+void TestRecording::replayDoesNotAccumulateConsumerTime()
+{
+    const auto path = m_dir.filePath("absolute-clock.vxrec");
+    QList<quint32> times;
+    for (quint32 i = 0; i < 48; ++i) times.append(1000 + i * 10);
+    QVERIFY(writeTimedRecording(path, times));
+    ReplaySource source;
+    QSignalSpy closed(&source, &DataSource::closed);
+    QByteArray all;
+    QList<double> timestamps;
+    qint64 processingNs = 0;
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &data) {
+        all += data; timestamps.append(source.timestampSeconds());
+        QElapsedTimer work; work.start();
+        QThread::msleep(8); // 模拟解码、函数及界面处理，每段耗时必须计入已经过去的播放时间。
+        processingNs += work.nsecsElapsed();
+    });
+    QElapsedTimer clock; clock.start();
+    QVERIFY(source.open(path, 1, false));
+    QVERIFY(closed.wait(3000));
+    // Windows 的 sleep 可能按较粗粒度唤醒；处理速度若已低于数据速度，允许按实际处理耗时播放。
+    // 但不能在处理耗时之外再累加整段 470 ms，旧实现会多等约 400 ms。
+    const qint64 processingMs = (processingNs + 999999) / 1000000;
+    const qint64 elapsed = clock.elapsed();
+    qInfo() << "回放原始跨度(ms)" << 470 << "处理耗时(ms)" << processingMs << "实际耗时(ms)" << elapsed;
+    QVERIFY2(elapsed >= 450 && elapsed < qMax<qint64>(470, processingMs) + 200,
+        qPrintable(QString::number(elapsed)));
+    QCOMPARE(timestamps.size(), times.size());
+    QByteArray expected;
+    for (int i = 0; i < times.size(); ++i) {
+        expected += QByteArray::number(i) + '\n';
+        QCOMPARE(timestamps[i], times[i] / 1000.0); // 不合并不同时间戳，保留虚拟通道的录制时钟。
+    }
+    QCOMPARE(all, expected);
+}
+
+void TestRecording::replayResumesSeekFromTargetTime()
+{
+    const auto path = m_dir.filePath("seek-clock.vxrec");
+    QVERIFY(writeTimedRecording(path, {1000, 1100, 1300}));
+    ReplaySource source;
+    QElapsedTimer resumed;
+    QByteArray rebuilt, after;
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &bytes) {
+        if (source.isSeeking()) rebuilt += bytes;
+        else after += bytes;
+    });
+    connect(&source, &ReplaySource::seekFinished, this, [&](quint32) { resumed.start(); });
+    QSignalSpy closed(&source, &DataSource::closed);
+    QVERIFY(source.open(path, 1, false));
+    QVERIFY(source.seekToMs(1150));
+    QVERIFY(closed.wait(2000));
+    QCOMPARE(rebuilt, QByteArray("0\n1\n"));
+    QCOMPARE(after, QByteArray("2\n"));
+    QVERIFY(resumed.isValid());
+    QVERIFY2(resumed.elapsed() >= 130 && resumed.elapsed() < 400, qPrintable(QString::number(resumed.elapsed())));
 }
 
 void TestRecording::replayLoops()
