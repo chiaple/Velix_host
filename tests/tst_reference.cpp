@@ -96,7 +96,10 @@ void TestReference::denseWaveformAntiAliased()
 {
     ChannelStore store(20000);
     QList<QList<float>> samples;
-    for (int i = 0; i < 13770; ++i) samples.append(QList<float>{float(std::sin(2 * 3.141592653589793 * i / 1000))});
+    for (int i = 0; i < 13770; ++i) {
+        const double phase = 2 * 3.141592653589793 * i / 1000;
+        samples.append(QList<float>{float(std::sin(phase)), float(std::cos(phase))});
+    }
     store.appendFrames(samples);
     TimeWindow window(&store);
     window.setSize(samples.size()); window.setFrameIntervalUs(1000); window.setPaused(true);
@@ -107,21 +110,26 @@ void TestReference::denseWaveformAntiAliased()
     QElapsedTimer timer; timer.start();
     QImage rendered;
     for (int i = 0; i < 12; ++i) rendered = view.grab().toImage();
-    qInfo() << "稠密正弦绘制 DPR" << view.devicePixelRatioF() << "平均耗时(ms)" << timer.elapsed() / 12.0;
+    qInfo() << "稠密双通道绘制 DPR" << view.devicePixelRatioF() << "平均耗时(ms)" << timer.elapsed() / 12.0;
     const double dpr = rendered.devicePixelRatio();
-    const QColor stroke = store.channel(0).color;
-    int covered = 0, blended = 0;
-    for (int y = int(50 * dpr); y < rendered.height() - int(60 * dpr); ++y) {
-        for (int x = int(20 * dpr); x < rendered.width() - int(20 * dpr); ++x) {
-            const auto pixel = rendered.pixelColor(x, y);
-            if (pixel.blue() > pixel.green() + 20 && pixel.green() > pixel.red() + 20) {
-                ++covered;
-                if (pixel.rgb() != stroke.rgb()) ++blended;
+    for (int channel = 0; channel < 2; ++channel) {
+        const QColor stroke = store.channel(channel).color;
+        int covered = 0, blended = 0;
+        for (int y = int(50 * dpr); y < rendered.height() - int(60 * dpr); ++y) {
+            for (int x = int(20 * dpr); x < rendered.width() - int(20 * dpr); ++x) {
+                const auto pixel = rendered.pixelColor(x, y);
+                const bool onCurve = channel == 0
+                    ? pixel.blue() > pixel.green() + 20 && pixel.green() > pixel.red() + 20
+                    : pixel.red() > pixel.green() + 20 && pixel.green() > pixel.blue() + 20;
+                if (onCurve) {
+                    ++covered;
+                    if (pixel.rgb() != stroke.rgb()) ++blended;
+                }
             }
         }
+        QVERIFY2(covered > 100, channel == 0 ? "正弦曲线缺失" : "余弦曲线缺失");
+        QVERIFY2(blended > 100, channel == 0 ? "正弦缺少抗锯齿边缘" : "余弦缺少抗锯齿边缘");
     }
-    QVERIFY(covered > 100);
-    QVERIFY(blended > 100); // 曲线边缘必须有抗锯齿覆盖，而不是全为整像素硬边。
     QCOMPARE(store.totalFrames(), qint64(13770));
     QCOMPARE(store.channel(0).samples.at(100), samples[100][0]);
 }

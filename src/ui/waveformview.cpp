@@ -971,7 +971,14 @@ void WaveformView::paintEvent(QPaintEvent *)
             painter.drawLines(columns);
             continue;
         }
-        QPainterPath path;
+        // 按线段批量绘制，避免整条宽路径描边产生大量相交轮廓。
+        // 一个逻辑像素在 Retina 上覆盖两个物理像素，陡斜线不会细碎。
+        QPen curvePen(trace.color, 1.0);
+        curvePen.setCapStyle(Qt::FlatCap);
+        painter.setPen(curvePen);
+        QVector<QLineF> segments;
+        segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
+        QPointF previous;
         bool penDown = false;
         auto addPoint = [&](double px, float v) {
             if (!std::isfinite(v)) {
@@ -979,10 +986,8 @@ void WaveformView::paintEvent(QPaintEvent *)
                 return;
             }
             const QPointF point(px, mapY(double(v)));
-            if (penDown)
-                path.lineTo(point);
-            else
-                path.moveTo(point);
+            if (penDown) segments.append(QLineF(previous, point));
+            previous = point;
             penDown = true;
         };
 
@@ -993,9 +998,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             for (size_t i = 0; i < trace.lo.size(); ++i)
                 addPoint(mapX(double(i) - double(extra)), trace.lo[i]);
         }
-
-        painter.setPen(QPen(trace.color, 0));  // 宽度 0 = 1 像素细线，缩放也不变粗
-        painter.drawPath(path);
+        painter.drawLines(segments);
     }
     painter.restore();
 
