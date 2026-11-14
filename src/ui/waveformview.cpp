@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPaintEngine>
 #include <QScreen>
 #include <QTimer>
 #include <QHideEvent>
@@ -89,6 +90,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         m_traceCache.clear();
+        m_rasterCache.clear();
         invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
         update();
     });
@@ -221,6 +223,7 @@ void WaveformView::showEvent(QShowEvent *event)
 void WaveformView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
+    m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
     QWidget::hideEvent(event);
@@ -231,7 +234,10 @@ void WaveformView::onTick()
 {
     if (!isVisible()) return;
     // 纵轴还在往新范围滑：没有新数据(或者暂停了)也接着画，一直画到滑到位
-    if (m_yAnimating || (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal)
+    const qint64 total = m_store->totalFrames();
+    const bool newData = !m_window->isPaused() && total != m_lastRefreshTotal;
+    m_lastRefreshTotal = total;
+    if (m_yAnimating || newData
         || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200))
         update();
 
@@ -761,7 +767,6 @@ void WaveformView::paintEvent(QPaintEvent *)
     m_yAnimating = false;  // 先当成不用接着画；画到纵轴那一步再按平滑器的结果改。中途提前返回时就不会一直重画
 
     // ---- 1. 这次画哪一段：由共用的时间窗口决定，几个图画的是同一段 ----
-    m_lastPaintedTotal = m_store->totalFrames();
     const TimeWindow::Range range = m_window->currentRange();
     const qsizetype first = range.first;
     const qsizetype count = range.count;
@@ -1027,7 +1032,82 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setClipRect(plot);
     painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
     painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
+    // 缓存固定绝对横坐标的透明小块，实时滚动只重画右端新数据。
+    // 每块仍绘制原来的全部线段；不简化、不平滑数据。轴/颜色/采样变化会使几何比较失效。
+    // SVG/QPicture 导出保留矢量路径，不使用位图；每个控件最多约 64 MiB，超出时走原绘制路径。
+    constexpr int blockWidth = 32;
+    const int padding = int(std::ceil(dpr * 0.5)) + 1; // 覆盖线宽与抗锯齿边缘，包括更高的缩放比例。
+    const int rasterHeight = int(std::ceil(plot.height() * dpr)) + 2 * padding;
+    const qint64 bytesPerChannel = qint64(std::ceil(physicalWidth / blockWidth) + 2)
+        * (blockWidth + 2 * padding) * rasterHeight * 4;
+    int cacheAllowance = int((64 * 1024 * 1024) / qMax<qint64>(1, bytesPerChannel));
+    const bool rasterEnabled = decimate && !m_pointsOnly && m_window->transitionOpacity() == 1.0
+        && painter.paintEngine()->type() == QPaintEngine::Raster;
+    m_rasterCache.resize(size_t(m_store->count()));
+    for (int c = 0; c < m_store->count(); ++c)
+        if (!isChannelShown(c) || !rasterEnabled) m_rasterCache[size_t(c)].clear();
     for (const Trace &trace : traces) {
+        auto &blocks = m_rasterCache[size_t(trace.channel)];
+        if (rasterEnabled && cacheAllowance-- > 0) {
+            const double origin = std::round(denseOrigin * dpr);
+            const qint64 firstBlock = qint64(std::floor((plot.left() * dpr - origin) / blockWidth));
+            const qint64 lastBlock = qint64(std::floor((plot.right() * dpr - origin) / blockWidth));
+            std::vector<RasterBlock> next(size_t(lastBlock - firstBlock + 1));
+            for (size_t i = 0; i < next.size(); ++i) next[i].column = firstBlock + qint64(i);
+            QPointF previous;
+            bool penDown = false;
+            for (const auto &point : trace.envelope) {
+                if (!std::isfinite(point.value)) { penDown = false; continue; }
+                const QPointF current(double(firstFrameNumber - extra + point.offset) / framesPerColumn,
+                    (m_yMax - double(point.value)) * plot.height() * dpr / (m_yMax - m_yMin));
+                if (penDown) {
+                    const qint64 left = qMax(firstBlock, qint64(std::floor((previous.x() - padding) / blockWidth)));
+                    const qint64 right = qMin(lastBlock, qint64(std::floor((current.x() + padding) / blockWidth)));
+                    for (qint64 column = left; column <= right; ++column) {
+                        const QPointF offset(double(column * blockWidth - padding), -padding);
+                        next[size_t(column - firstBlock)].lines.append(QLineF(previous - offset, current - offset));
+                    }
+                }
+                previous = current; penDown = true;
+            }
+            for (auto &block : next) {
+                const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
+                const RasterBlock *old = oldIndex >= 0 && oldIndex < qint64(blocks.size())
+                    ? &blocks[size_t(oldIndex)] : nullptr;
+                double top = rasterHeight - 1, bottom = 0;
+                for (const auto &line : block.lines) {
+                    top = std::min(top, std::min(line.y1(), line.y2()) - padding);
+                    bottom = std::max(bottom, std::max(line.y1(), line.y2()) + padding);
+                }
+                block.top = int(qBound(0.0, std::floor(top), double(rasterHeight - 1)));
+                const int end = int(qBound(double(block.top + 1), std::ceil(bottom), double(rasterHeight)));
+                const QSize size(blockWidth, end - block.top);
+                if (old && old->image.size() == size && old->image.devicePixelRatio() == dpr
+                    && old->top == block.top && old->color == trace.color && old->lines == block.lines) {
+                    block.image = old->image; // QImage 隐式共享，不复制像素。
+                } else {
+                    block.image = QImage(QSize(blockWidth + 2 * padding, size.height()), QImage::Format_ARGB32_Premultiplied);
+                    block.image.fill(Qt::transparent);
+                    {
+                        QPainter raster(&block.image);
+                        raster.translate(0, -block.top);
+                        raster.setRenderHint(QPainter::Antialiasing);
+                        QPen pen(trace.color, dpr); pen.setCapStyle(Qt::FlatCap);
+                        raster.setPen(pen);
+                        raster.drawLines(block.lines);
+                    }
+                    block.image = block.image.copy(padding, 0, blockWidth, size.height());
+                    block.image.setDevicePixelRatio(dpr);
+                    ++m_rasterPreparationCount;
+                }
+                block.color = trace.color;
+                const double left = (origin + double(block.column * blockWidth)) / dpr;
+                painter.drawImage(QPointF(left, plot.top() + (block.top - padding) / dpr), block.image);
+            }
+            blocks = std::move(next);
+            continue;
+        }
+        blocks.clear();
         if (m_pointsOnly) {
             // 只画点：每个采样点一个圆点；降采样时一列里的点从最小值到最大值画成一小竖线(那一列有很多点)
             QVector<QPointF> points;

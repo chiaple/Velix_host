@@ -11,6 +11,8 @@
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <algorithm>
 #include <limits>
 #include "ui/plotstyle.h"
 #include <QSignalSpy>
@@ -40,6 +42,9 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
+    void liveWaveformTiming();
+    void waveformRefreshSurvivesBackgroundPaint();
+    void rasterCacheReusesOnlyUnchangedGeometry();
     void asynchronousSpectrumMatchesSnapshot();
     void spectrumDropsObsoleteSettings();
     void automaticRateUpdatesDoNotStarveResults();
@@ -313,6 +318,133 @@ void TestReference::waveformReusesUnchangedHistory()
     store.appendFrames(rows); view.grab(); // 清空、重连不能复用旧内容。
     window.setPaused(false); view.grab();
     QVERIFY(view.tracePreparationCount() > count + 4);
+}
+
+class TimedWaveform : public WaveformView {
+public:
+    using WaveformView::WaveformView;
+    QElapsedTimer clock;
+    std::vector<double> starts, costs;
+    void paintEvent(QPaintEvent *event) override {
+        if (!clock.isValid()) clock.start();
+        const double start = clock.nsecsElapsed() / 1e6;
+        starts.push_back(start);
+        WaveformView::paintEvent(event);
+        costs.push_back(clock.nsecsElapsed() / 1e6 - start);
+    }
+};
+void TestReference::waveformRefreshSurvivesBackgroundPaint()
+{
+    ChannelStore store(1000); store.appendFrames({{0}, {1}});
+    TimeWindow window(&store);
+    TimedWaveform view(&store, &window);
+    view.resize(400, 250); view.setShowAllChannels(true); view.setManualYRange(-2, 2); view.show();
+    QCoreApplication::processEvents();
+    auto *timer = view.findChild<QTimer *>("waveformRefresh");
+    QVERIFY(timer); timer->stop();
+    auto tick = [&] { QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection); QCoreApplication::processEvents(); };
+    tick();
+    store.appendFrames({{.5f}});
+    view.repaint(); // 模拟背景在正常刷新前抢先导致的重绘。
+    const auto before = view.starts.size();
+    tick();
+    QVERIFY(view.starts.size() > before); // 正常刷新不能因此跳过一拍。
+    const auto after = view.starts.size();
+    tick();
+    QCOMPARE(view.starts.size(), after); // 无新数据不空转。
+    window.setPaused(true); QCoreApplication::processEvents();
+    const auto paused = view.starts.size();
+    store.appendFrames({{-.5f}}); tick();
+    QCOMPARE(view.starts.size(), paused);
+}
+
+void TestReference::rasterCacheReusesOnlyUnchangedGeometry()
+{
+    ChannelStore store(20000);
+    const int channel = store.addVirtualChannel("signal", "V", Qt::blue);
+    for (int i = 0; i < 16000; ++i) store.appendVirtualFrame({{channel, float(std::sin(i * .00628))}});
+    TimeWindow window(&store); window.setSize(12000); window.setPaused(true); window.setScrollBack(1000);
+    WaveformView view(&store, &window);
+    view.resize(700, 300); view.setChannelShown(channel, true); view.setManualYRange(-2, 2); view.setInfoVisible(false); view.show();
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    const auto initial = view.grab().toImage();
+    const auto prepared = view.rasterPreparationCount();
+    QVERIFY(prepared > 0);
+    for (int i = 0; i < 5; ++i) view.grab();
+    QCOMPARE(view.rasterPreparationCount(), prepared);
+    store.appendVirtualFrame({{channel, 9}}); view.grab();
+    QCOMPARE(view.rasterPreparationCount(), prepared); // 窗口外收到的数据不能使冻结画面失效。
+    QCOMPARE(view.grab().toImage(), initial);
+    store.setSampleAtFrame(channel, 10000, 1.8f);
+    QVERIFY(view.grab().toImage() != initial);
+    QVERIFY(view.rasterPreparationCount() > prepared);
+    auto count = view.rasterPreparationCount();
+    view.setManualYRange(-1, 1); view.grab();
+    QVERIFY(view.rasterPreparationCount() > count);
+    count = view.rasterPreparationCount();
+    // 缩放与历史滚动均需刷新相应的几何；矢量导出不复用位图。
+    view.resize(800, 300); view.grab();
+    QVERIFY(view.rasterPreparationCount() > count);
+    const auto vector = PlotExport::capture(&view, true);
+    QVERIFY(!vector.picture.isNull());
+    count = view.rasterPreparationCount();
+    view.grab(); QVERIFY(view.rasterPreparationCount() > count);
+    view.setPointsOnly(true); view.grab();
+    count = view.rasterPreparationCount();
+    view.setPointsOnly(false); view.grab();
+    QVERIFY(view.rasterPreparationCount() > count);
+    store.clear(); view.grab();
+}
+
+void TestReference::liveWaveformTiming()
+{
+    if (!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 可测实时绘图与帧间隔");
+    for (int channels : {1, 2}) for (bool background : {false, true}) {
+        ChannelStore store(200000);
+        qint64 total = 0;
+        auto append = [&] {
+            QList<QList<float>> frames;
+            for (int i = 0; i < 5; ++i, ++total) {
+                QList<float> row{float(std::sin(total * 0.006283185307))};
+                if (channels == 2) row.append(float(std::cos(total * 0.006283185307)));
+                frames.append(row);
+            }
+            store.appendFrames(frames);
+        };
+        while (total < 20000) append();
+        TimeWindow window(&store);
+        window.setSize(13754); window.setFrameIntervalUs(1000);
+        TimedWaveform view(&store, &window);
+        view.resize(1400, 800); view.setShowAllChannels(true);
+        view.setManualYRange(-1.1, 1.1); view.setInfoVisible(false); view.show();
+        QTimer source;
+        source.setTimerType(Qt::PreciseTimer);
+        connect(&source, &QTimer::timeout, &view, append);
+        source.start(5);
+        QTimer ambient;
+        connect(&ambient, &QTimer::timeout, &view, qOverload<>(&QWidget::update));
+        if (background) ambient.start(66);
+        QEventLoop warmup;
+        QTimer::singleShot(250, &warmup, &QEventLoop::quit);
+        warmup.exec();
+        view.starts.clear(); view.costs.clear();
+        QEventLoop loop;
+        QTimer::singleShot(2000, &loop, &QEventLoop::quit);
+        loop.exec();
+        source.stop(); ambient.stop();
+        std::vector<double> intervals;
+        for (size_t i = 2; i < view.starts.size(); ++i) intervals.push_back(view.starts[i] - view.starts[i - 1]);
+        auto percentile = [](std::vector<double> values, double p) {
+            std::sort(values.begin(), values.end());
+            return values[size_t(p * (values.size() - 1))];
+        };
+        QVERIFY(!intervals.empty());
+        qInfo() << "实时波形 DPR" << view.devicePixelRatioF() << "通道" << channels << "背景重绘" << background
+                << "绘制ms p50/p95" << percentile(view.costs, .5) << percentile(view.costs, .95)
+                << "间隔ms p50/p95/max" << percentile(intervals, .5) << percentile(intervals, .95) << percentile(intervals, 1.0)
+                << "帧数" << view.starts.size() << "曲线准备" << view.tracePreparationCount()
+                << "缓存块重画" << view.rasterPreparationCount();
+    }
 }
 
 void TestReference::denseWaveformAntiAliased()

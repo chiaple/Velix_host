@@ -2,6 +2,8 @@
 
 #include <QElapsedTimer>
 #include <QPolygonF>
+#include <QImage>
+#include <QLineF>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -122,6 +124,7 @@ public:
     const Measure::Result *measurement(int channel) const;
     QJsonObject measurementReport() const;
     quint64 tracePreparationCount() const { return m_tracePreparationCount; }
+    quint64 rasterPreparationCount() const { return m_rasterPreparationCount; }
 
     QJsonObject measurementPanelSettings() const;
     void setMeasurementPanelSettings(const QJsonObject &settings);
@@ -216,13 +219,23 @@ private:
         bool pointsOnly = false;
         bool valid = false;
     };
+    struct RasterBlock
+    {
+        qint64 column = 0;
+        int top = 0;
+        QVector<QLineF> lines;
+        QImage image;
+        QColor color;
+    };
+    std::vector<std::vector<RasterBlock>> m_rasterCache;
+    quint64 m_rasterPreparationCount = 0;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
 
     bool m_showAll = false;
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号
 
-    qint64 m_lastPaintedTotal = -1;  // 上次画的时候一共收到了多少帧，没新数据就不重画
+    qint64 m_lastRefreshTotal = -1;  // 只由刷新定时器推进；背景重绘不能吞掉正常刷新
 
     // 纵轴范围。自适应时每次画完记下当时的范围，切到手动时就从看到的样子接着调
     bool m_autoY = true;
