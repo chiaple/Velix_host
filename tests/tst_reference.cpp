@@ -33,6 +33,8 @@
 #include "data/timewindow.h"
 #include "ui/waveformtile.h"
 #include "ui/waveformview.h"
+#include "comm/replaysource.h"
+#include "comm/streamdecoder.h"
 #include "ui/spectrumview.h"
 #include <QStackedWidget>
 #include <QVBoxLayout>
@@ -43,8 +45,11 @@ class TestReference : public QObject
 private slots:
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
+    void replayFileTiming();
     void waveformRefreshSurvivesBackgroundPaint();
+    void rasterCacheReusesOnlyUnchangedGeometry_data();
     void rasterCacheReusesOnlyUnchangedGeometry();
+    void rawRollingReusesMostRasterBlocks();
     void asynchronousSpectrumMatchesSnapshot();
     void spectrumDropsObsoleteSettings();
     void automaticRateUpdatesDoNotStarveResults();
@@ -358,12 +363,20 @@ void TestReference::waveformRefreshSurvivesBackgroundPaint()
     QCOMPARE(view.starts.size(), paused);
 }
 
+void TestReference::rasterCacheReusesOnlyUnchangedGeometry_data()
+{
+    QTest::addColumn<int>("frames");
+    QTest::newRow("raw-short-window") << 600;
+    QTest::newRow("dense-envelope") << 12000;
+}
+
 void TestReference::rasterCacheReusesOnlyUnchangedGeometry()
 {
+    QFETCH(int, frames);
     ChannelStore store(20000);
     const int channel = store.addVirtualChannel("signal", "V", Qt::blue);
     for (int i = 0; i < 16000; ++i) store.appendVirtualFrame({{channel, float(std::sin(i * .00628))}});
-    TimeWindow window(&store); window.setSize(12000); window.setPaused(true); window.setScrollBack(1000);
+    TimeWindow window(&store); window.setSize(frames); window.setPaused(true); window.setScrollBack(1000);
     WaveformView view(&store, &window);
     view.resize(700, 300); view.setChannelShown(channel, true); view.setManualYRange(-2, 2); view.setInfoVisible(false); view.show();
     QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
@@ -375,7 +388,7 @@ void TestReference::rasterCacheReusesOnlyUnchangedGeometry()
     store.appendVirtualFrame({{channel, 9}}); view.grab();
     QCOMPARE(view.rasterPreparationCount(), prepared); // 窗口外收到的数据不能使冻结画面失效。
     QCOMPARE(view.grab().toImage(), initial);
-    store.setSampleAtFrame(channel, 10000, 1.8f);
+    store.setSampleAtFrame(channel, window.currentRange().firstFrameNumber + frames / 2, 1.8f);
     QVERIFY(view.grab().toImage() != initial);
     QVERIFY(view.rasterPreparationCount() > prepared);
     auto count = view.rasterPreparationCount();
@@ -394,6 +407,88 @@ void TestReference::rasterCacheReusesOnlyUnchangedGeometry()
     view.setPointsOnly(false); view.grab();
     QVERIFY(view.rasterPreparationCount() > count);
     store.clear(); view.grab();
+}
+
+void TestReference::rawRollingReusesMostRasterBlocks()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> rows;
+    quint32 seed = 1;
+    auto append = [&](int count) {
+        rows.clear();
+        for (int i = 0; i < count; ++i) {
+            seed = seed * 1664525u + 1013904223u;
+            rows.append(QList<float>{float(2010 + (seed >> 31))});
+        }
+        store.appendFrames(rows);
+    };
+    append(5000);
+    TimeWindow window(&store); window.setSize(1476); window.setFrameIntervalUs(1000);
+    WaveformView view(&store, &window);
+    view.resize(1400, 400); view.setChannelShown(0, true); view.setManualYRange(2009, 2012); view.show();
+    view.grab();
+    auto before = view.rasterPreparationCount();
+    QVERIFY(before > 20);
+    for (int i = 0; i < 10; ++i) {
+        append(48); view.grab();
+        const auto now = view.rasterPreparationCount();
+        QVERIFY(now > before);
+        QVERIFY2(now - before < 16, "短窗口滚动应复用绝大多数图块，不能每帧重新描整条曲线");
+        before = now;
+    }
+    QCOMPARE(store.totalFrames(), qint64(5480));
+}
+
+void TestReference::replayFileTiming()
+{
+    const QString path = qEnvironmentVariable("VELIX_REPLAY_FILE");
+    if (path.isEmpty()) QSKIP("设置 VELIX_REPLAY_FILE 可测实际录制回放与绘图节奏");
+    const bool fastest = qEnvironmentVariableIsSet("VELIX_REPLAY_FASTEST");
+    for (bool visible : {false, true}) {
+        if (fastest && visible) continue;
+        ChannelStore store(20000);
+        TimeWindow window(&store); window.setSize(1476); window.setFrameIntervalUs(1000);
+        StreamDecoder decoder;
+        ReplaySource source;
+        TimedWaveform view(&store, &window);
+        view.resize(1400, 800); view.setChannelShown(0, true); view.setManualYRange(2009, 2012);
+        view.setInfoVisible(false);
+        if (visible) {
+            view.show();
+            view.findChild<QTimer *>("waveformRefresh")->setInterval(8); // 模拟高刷新率屏幕。
+        }
+        connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
+        QElapsedTimer clock; clock.start();
+        qint64 workNs = 0, callbacks = 0;
+        double lastTimestamp = 0, worstLag = 0;
+        connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &bytes) {
+            lastTimestamp = source.timestampSeconds();
+            worstLag = std::max(worstLag, clock.elapsed() - lastTimestamp * 1000);
+            QElapsedTimer work; work.start(); decoder.feed(bytes); workNs += work.nsecsElapsed(); ++callbacks;
+        });
+        connect(&source, &DataSource::opened, this, [&] { clock.restart(); });
+        QVERIFY(source.open(path, fastest ? 0 : 1, false));
+        QEventLoop loop;
+        connect(&source, &DataSource::closed, &loop, &QEventLoop::quit);
+        if (!fastest) QTimer::singleShot(1000, &loop, [&] {
+            view.costs.clear(); view.starts.clear(); worstLag = 0; workNs = 0; callbacks = 0;
+        }); // 排除首次字体加载和尚未铺满窗口的阶段，测稳定播放。
+        QTimer::singleShot(fastest ? 30000 : 6000, &loop, &QEventLoop::quit);
+        loop.exec();
+        if (fastest) QVERIFY(!source.isOpen()); // 完整解码录制，不能只测开头。
+        source.close();
+        std::vector<double> intervals;
+        for (size_t i = 1; i < view.starts.size(); ++i) intervals.push_back(view.starts[i] - view.starts[i-1]);
+        std::sort(intervals.begin(), intervals.end());
+        std::sort(view.costs.begin(), view.costs.end());
+        qInfo() << "实际录制 回放显示" << visible << "wall ms" << clock.elapsed()
+            << "录制时间ms" << lastTimestamp * 1000 << "最大延迟ms" << worstLag
+            << "帧数" << store.totalFrames() << "未识别字节" << decoder.stats().unknownBytes
+            << "回调数" << callbacks << "解码累计ms" << workNs / 1e6
+            << "绘图p50/p95" << (view.costs.empty() ? 0 : view.costs[view.costs.size()/2])
+            << (view.costs.empty() ? 0 : view.costs[size_t((view.costs.size()-1)*.95)])
+            << "帧间隔p95(ms)" << (intervals.empty() ? 0 : intervals[size_t((intervals.size()-1)*.95)]);
+    }
 }
 
 void TestReference::liveWaveformTiming()

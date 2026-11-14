@@ -950,7 +950,7 @@ void WaveformView::paintEvent(QPaintEvent *)
 
     auto mapX = [&](double index) { return plot.left() + (index + fraction) * plot.width() / double(count - 1); };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
-    // 稠密曲线只统一吸附整个时间原点，避免滚动时抗锯齿覆盖率逐列闪动。
+    // 所有连线统一吸附整个时间原点(最多半个物理像素)，避免滚动时抗锯齿覆盖率逐列闪动。
     // 组内点仍使用真实采样时刻，不再压到同一列上。
     const double xScale = plot.width() / double(count - 1);
     const double denseOrigin = std::round((plot.left() - (double(firstFrameNumber) - fraction) * xScale) * dpr) / dpr;
@@ -1041,7 +1041,10 @@ void WaveformView::paintEvent(QPaintEvent *)
     const qint64 bytesPerChannel = qint64(std::ceil(physicalWidth / blockWidth) + 2)
         * (blockWidth + 2 * padding) * rasterHeight * 4;
     int cacheAllowance = int((64 * 1024 * 1024) / qMax<qint64>(1, bytesPerChannel));
-    const bool rasterEnabled = decimate && !m_pointsOnly && m_window->transitionOpacity() == 1.0
+    // 收包初期窗口仍在变宽、纵轴/横轴正在缩放时，每帧几何都会变化，直接描线更省。
+    const bool stableGeometry = (count == m_window->size() || m_window->isPaused())
+        && !m_yAnimating && !m_window->isZooming();
+    const bool rasterEnabled = !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0
         && painter.paintEngine()->type() == QPaintEngine::Raster;
     m_rasterCache.resize(size_t(m_store->count()));
     for (int c = 0; c < m_store->count(); ++c)
@@ -1056,10 +1059,10 @@ void WaveformView::paintEvent(QPaintEvent *)
             for (size_t i = 0; i < next.size(); ++i) next[i].column = firstBlock + qint64(i);
             QPointF previous;
             bool penDown = false;
-            for (const auto &point : trace.envelope) {
-                if (!std::isfinite(point.value)) { penDown = false; continue; }
-                const QPointF current(double(firstFrameNumber - extra + point.offset) / framesPerColumn,
-                    (m_yMax - double(point.value)) * plot.height() * dpr / (m_yMax - m_yMin));
+            auto addRasterPoint = [&](qint64 frame, float value) {
+                if (!std::isfinite(value)) { penDown = false; return; }
+                const QPointF current(double(frame) / framesPerColumn,
+                    (m_yMax - double(value)) * plot.height() * dpr / (m_yMax - m_yMin));
                 if (penDown) {
                     const qint64 left = qMax(firstBlock, qint64(std::floor((previous.x() - padding) / blockWidth)));
                     const qint64 right = qMin(lastBlock, qint64(std::floor((current.x() + padding) / blockWidth)));
@@ -1069,6 +1072,13 @@ void WaveformView::paintEvent(QPaintEvent *)
                     }
                 }
                 previous = current; penDown = true;
+            };
+            if (decimate) {
+                for (const auto &point : trace.envelope)
+                    addRasterPoint(firstFrameNumber - extra + point.offset, point.value);
+            } else {
+                for (size_t i = 0; i < trace.lo.size(); ++i)
+                    addRasterPoint(firstFrameNumber - extra + qint64(i), trace.lo[i]);
             }
             for (auto &block : next) {
                 const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
@@ -1163,7 +1173,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                 addPoint(denseOrigin + double(firstFrameNumber - extra + point.offset) * xScale, point.value);
         } else {
             for (size_t i = 0; i < trace.lo.size(); ++i)
-                addPoint(mapX(double(i) - double(extra)), trace.lo[i]);
+                addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
         }
         painter.drawLines(segments);
     }
