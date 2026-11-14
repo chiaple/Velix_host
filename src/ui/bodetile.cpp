@@ -1,4 +1,5 @@
 #include "ui/bodetile.h"
+#include "ui/plotexport.h"
 #include "ui/theme.h"
 #include "ui/plotstyle.h"
 #include <QPainter>
@@ -152,6 +153,10 @@ QJsonObject BodeTile::saveSettings() const { return m_model.toJson(); }
 void BodeTile::loadSettings(const QJsonObject &json) { m_model = FrequencyResponse::Model::fromJson(json); recalculate(); }
 void BodeTile::fillContextMenu(QMenu *menu)
 {
+    for (const auto &format : {QStringLiteral("png"), QStringLiteral("svg")})
+        menu->addAction(tr("导出伯德图 %1…").arg(format.toUpper()), this, [this, format] {
+            PlotExport::chooseImage(m_summary->parentWidget(), tr("导出伯德图"), format);
+        });
     auto *action = menu->addAction(tr("导出频率响应 CSV…"), this, &BodeTile::exportCsv);
     action->setEnabled(m_response.error.isEmpty()); menu->addSeparator();
 }

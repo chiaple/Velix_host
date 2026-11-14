@@ -22,6 +22,7 @@
 #include <atomic>
 #include <memory>
 #include "ui/latestcomputation.h"
+#include "ui/plotexport.h"
 #include <QJsonArray>
 #include "ui/harmonicpanel.h"
 
@@ -47,6 +48,7 @@ private slots:
     void integralMeasurementUnitsAndCache();
     void floatingMeasurementPanels();
     void measurementFieldsPersist();
+    void measurementExportIsCompleteSnapshot();
     void measurementsUseVisibleSamples();
     void measurementColumnsStayStable();
     void triggerHandleAvoidsCloseButton();
@@ -481,6 +483,34 @@ void TestReference::measurementFieldsPersist()
         if (action->text() == QStringLiteral("自动测量")) action->setChecked(true);
     QVERIFY(tile.view()->measureShown());
     QCOMPARE(tile.view()->measurementFields(), WaveformView::defaultMeasurementFields());
+}
+
+void TestReference::measurementExportIsCompleteSnapshot()
+{
+    ChannelStore store(1000);
+    store.appendFrames({{2.0f}, {4.0f}, {std::numeric_limits<float>::quiet_NaN()}});
+    store.applyMeta({{QStringLiteral("电压,\"<A>\""), QStringLiteral("V")}});
+    TimeWindow window(&store); window.setSize(3); window.setPaused(true); window.setFrameIntervalUs(1000);
+    WaveformView view(&store, &window);
+    view.resize(900, 500); view.setShowAllChannels(true); view.setMeasureShown(true);
+    view.setMeasurementFields({"mean", "rms", "integral"}); view.setManualYRange(0, 3); view.show(); view.grab();
+    auto report = view.measurementReport();
+    auto channel = report.value("channels").toArray().first().toObject();
+    QCOMPARE(channel.value("validSamples").toInt(), 1);
+    QCOMPARE(channel.value("values").toObject().value("rms").toDouble(), 2.0);
+    QVERIFY(channel.value("values").toObject().value("integral").isNull());
+    QCOMPARE(channel.value("units").toObject().value("integral").toString(), QStringLiteral("V·s"));
+    view.setManualYRange(0, 5); QTest::qWait(220); view.grab();
+    report = view.measurementReport();
+    channel = report.value("channels").toArray().first().toObject();
+    QCOMPARE(channel.value("values").toObject().value("integral").toDouble(), 0.003);
+    const auto csv = PlotExport::measurementCsv(report);
+    QVERIFY(csv.contains("0.003"));
+    QVERIFY(PlotExport::measurementHtml(report).contains("&lt;A&gt;"));
+    window.setFrameIntervalUs(2000);
+    QCOMPARE(view.measurementReport().value("channels").toArray().first().toObject().value("values").toObject().value("integral").toDouble(), 0.006);
+    QCOMPARE(report.value("channels").toArray().first().toObject().value("values").toObject().value("integral").toDouble(), 0.003);
+    view.setMeasureShown(false); QVERIFY(view.measurementReport().isEmpty());
 }
 
 void TestReference::measurementsUseVisibleSamples()

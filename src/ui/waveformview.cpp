@@ -2,6 +2,8 @@
 #include "ui/waveformview.h"
 
 #include <QFontDatabase>
+#include <QJsonArray>
+#include <QDateTime>
 #include <QFontMetrics>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -318,6 +320,49 @@ const Measure::Result *WaveformView::measurement(int channel) const
     for (const auto &row : m_measureRows)
         if (row.channel == channel) return &row.result;
     return nullptr;
+}
+
+QJsonObject WaveformView::measurementReport() const
+{
+    if (!m_measureApplied || m_measureRows.empty()) return {};
+    const auto &key = *m_measureApplied;
+    QJsonObject labels;
+    const double dt = m_window->hasFrameInterval() ? m_window->secondsOfFrame(1.0) : 0;
+    for (const auto &field : key.fields)
+        labels.insert(field, field == "frequency" && dt <= 0 ? tr("周期") : measurementFieldLabel(field));
+    QJsonArray channels;
+    for (const auto &row : m_measureRows) {
+        if (row.channel >= m_store->count()) continue;
+        const auto &channel = m_store->channel(row.channel);
+        const auto &r = row.result;
+        QJsonObject values, units;
+        for (const auto &field : key.fields) {
+            double value = std::numeric_limits<double>::quiet_NaN();
+            QString unit = channel.unit;
+            if (field == "peakToPeak") value = r.peakToPeak();
+            else if (field == "max") value = r.max;
+            else if (field == "min") value = r.min;
+            else if (field == "mean") value = r.mean;
+            else if (field == "rms") value = r.rms;
+            else if (field == "stddev") value = r.standardDeviation;
+            else if (field == "absolutePeak") value = r.absolutePeak();
+            else if (field == "frequency") {
+                if (r.hasPeriod()) value = dt > 0 ? 1.0 / (r.periodFrames * dt) : r.periodFrames;
+                unit = dt > 0 ? "Hz" : tr("帧");
+            } else if (field == "duty") { value = r.duty * 100; unit = "%"; }
+            else if (field == "integral" || field == "absoluteIntegral") {
+                if (r.integratedIntervals > 0) value = (field == "integral" ? r.integralFrames : r.absoluteIntegralFrames) * (dt > 0 ? dt : 1.0);
+                if (!unit.isEmpty()) unit += QChar(0x00b7);
+                unit += dt > 0 ? QStringLiteral("s") : tr("帧");
+            }
+            values.insert(field, r.count > 0 && std::isfinite(value) ? QJsonValue(value) : QJsonValue());
+            units.insert(field, unit);
+        }
+        channels.append(QJsonObject{{"index", row.channel}, {"name", channel.name}, {"validSamples", r.count}, {"values", values}, {"units", units}});
+    }
+    return {{"version", 1}, {"exportedAt", QDateTime::currentDateTime().toString(Qt::ISODateWithMs)},
+            {"fromFrame", key.from}, {"toFrame", key.to}, {"yMin", key.low}, {"yMax", key.high},
+            {"frameIntervalUs", m_window->frameIntervalUs()}, {"fields", QJsonArray::fromStringList(key.fields)}, {"labels", labels}, {"channels", channels}};
 }
 
 QJsonObject WaveformView::measurementPanelSettings() const

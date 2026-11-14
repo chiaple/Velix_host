@@ -120,6 +120,7 @@ public:
     bool measureShown() const { return m_measureShown; }
     void setMeasureShown(bool shown);
     const Measure::Result *measurement(int channel) const;
+    QJsonObject measurementReport() const;
     quint64 tracePreparationCount() const { return m_tracePreparationCount; }
 
     QJsonObject measurementPanelSettings() const;

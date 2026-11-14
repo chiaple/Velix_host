@@ -1,4 +1,7 @@
 #include "ui/waveformtile.h"
+#include "ui/plotexport.h"
+#include <QSaveFile>
+#include <QFileInfo>
 
 #include <QAction>
 #include <QComboBox>
@@ -517,6 +520,37 @@ void WaveformTile::fillContextMenu(QMenu *menu)
         m_view->clearReference();
         m_referencePath.clear();
     })->setEnabled(hasReference);
+    auto *exports = menu->addMenu(tr("导出"));
+    exports->setObjectName(QStringLiteral("plotExportMenu"));
+    for (const auto &format : {QStringLiteral("png"), QStringLiteral("svg")}) {
+        exports->addAction(tr("波形 %1…").arg(format.toUpper()), this, [this, format] {
+            PlotExport::chooseImage(m_view, tr("导出波形"), format);
+        });
+        exports->addAction(tr("频谱 %1…").arg(format.toUpper()), this, [this, format] {
+            PlotExport::chooseImage(m_spectrum, tr("导出频谱"), format);
+        })->setEnabled(m_spectrum->isVisible());
+    }
+    exports->addSeparator();
+    const auto report = m_view->measurementReport();
+    for (const auto &format : {QStringLiteral("csv"), QStringLiteral("pdf")}) {
+        auto *action = exports->addAction(format == "csv" ? tr("测量结果 CSV…") : tr("测量报告 PDF…"), this, [this, report, format] {
+            QString path = QFileDialog::getSaveFileName(this, tr("导出测量报告"), {}, format.toUpper() + " (*." + format + ")");
+            if (path.isEmpty()) return;
+            if (QFileInfo(path).suffix().isEmpty()) path += '.' + format;
+            PlotExport::run(this, [report, format, path] {
+                QString error;
+                if (format == "pdf") PlotExport::savePdf(PlotExport::measurementHtml(report), path, &error);
+                else {
+                    QSaveFile file(path);
+                    const auto bytes = PlotExport::measurementCsv(report);
+                    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) error = file.errorString();
+                }
+                return error;
+            });
+        });
+        action->setEnabled(!report.isEmpty());
+        action->setToolTip(tr("先开启自动测量，导出最近一次完整结果及其帧范围、纵轴和单位"));
+    }
     menu->addAction(m_triggerAction);
     menu->addAction(tr("触发设置…"), this, [this] {
         const QList<int> shown = m_view->visibleChannels();

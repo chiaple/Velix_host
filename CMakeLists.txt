@@ -293,6 +293,7 @@ qt_add_executable(appVelixHost
     src/ui/spectrumview.h
     src/ui/spectrumview.cpp
     src/ui/latestcomputation.h
+    src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/tile.h
     src/ui/tile.cpp
     src/ui/tilecanvas.h
@@ -664,6 +665,10 @@ qt_add_executable(tst_binning tests/tst_binning.cpp)
 target_link_libraries(tst_binning PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_binning COMMAND tst_binning)
 
+qt_add_executable(tst_plotexport tests/tst_plotexport.cpp src/ui/plotexport.cpp src/ui/plotexport.h)
+target_link_libraries(tst_plotexport PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg Qt6::Concurrent)
+add_test(NAME tst_plotexport COMMAND tst_plotexport)
+
 qt_add_executable(tst_computation tests/tst_computation.cpp src/ui/latestcomputation.h)
 target_link_libraries(tst_computation PRIVATE velixcore Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_computation COMMAND tst_computation)
@@ -810,6 +815,7 @@ add_test(NAME tst_parametertile COMMAND tst_parametertile)
 qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/waveformtile.cpp src/ui/waveformtile.h
+    src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
     src/ui/waveformview.cpp src/ui/waveformview.h
     src/ui/spectrumview.cpp src/ui/spectrumview.h
@@ -819,7 +825,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/helptext.cpp src/ui/helptext.h
 )
 qt_add_resources(tst_reference "harmonic_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
-target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
+target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
 add_test(NAME tst_reference COMMAND tst_reference)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
@@ -892,9 +898,10 @@ add_test(NAME tst_harmonicdecomposition COMMAND tst_harmonicdecomposition)
 
 qt_add_executable(tst_bode tests/tst_bode.cpp
     src/ui/bodetile.cpp src/ui/bodetile.h
+    src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/tile.cpp src/ui/tile.h
     src/ui/theme.cpp src/ui/theme.h)
-target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 add_test(NAME tst_bode COMMAND tst_bode)
 
@@ -903,7 +910,7 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
 # ctest 只知道失败、不知道为什么。测试程序改成控制台程序
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
-                      tst_configbundle tst_network tst_recording tst_mqtt tst_terminal tst_axissmoother
+                      tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_halotile tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       PROPERTIES WIN32_EXECUTABLE FALSE)
