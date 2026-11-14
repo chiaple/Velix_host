@@ -4,6 +4,7 @@
 #include <QPolygonF>
 #include <QPointer>
 #include <QSet>
+#include <QStringList>
 #include <QWidget>
 
 #include <vector>
@@ -32,7 +33,7 @@ class ChannelStore;
 //   测量游标    右键打开 A / B 两条竖线(所有波形图共用一对，记在 TimeWindow 里)，拖动竖线移动，
 //               ← / → 一次挪一帧(按住 Shift 一次 10 帧)；右上角列出两处的值和差
 //   自动测量    右键打开，右下角一张表：每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。
-//               量的是画面上这一段；开着测量游标时量 A、B 之间
+//               只统计当前可见采样；开测量游标时再限制到 A、B 区间
 //
 // 触发(设置记在共用的 TimeWindow 里)：触发通道在这个图上时画一条触发电平虚线，右边的「T」上下拖动改电平；
 // 顶上的小三角是触发点
@@ -107,10 +108,16 @@ public:
     void alignReferenceToView();  // 参考的第 0 帧挪到画面最左边
 
     // 自动测量表(右键「自动测量」)
+    static QStringList measurementFieldKeys();
+    static QString measurementFieldLabel(const QString &key);
+    QStringList measurementFields() const { return m_measureFields; }
+    void setMeasurementFields(const QStringList &fields);
     bool measureShown() const { return m_measureShown; }
     void setMeasureShown(bool shown)
     {
+        if (shown && m_measureFields.isEmpty()) m_measureFields = measurementFieldKeys();
         m_measureShown = shown;
+        m_measurePending = false;
         m_measureRows.clear();
         update();
     }
@@ -219,11 +226,15 @@ private:
         int channel = 0;
         Measure::Result result;
     };
+    QStringList m_measureFields = measurementFieldKeys();
     bool m_measureShown = false;
     std::vector<MeasureRow> m_measureRows;
     qint64 m_measureFrom = -1;  // 上次量的是哪一段(帧编号，含两头)
     qint64 m_measureTo = -1;
     QElapsedTimer m_measureClock;
+    double m_measureYMin = 0.0;
+    double m_measureYMax = 0.0;
+    bool m_measurePending = false;
 
     bool m_infoVisible = true;
     int m_titleReserve = 0;

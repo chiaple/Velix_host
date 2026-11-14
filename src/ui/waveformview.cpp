@@ -89,7 +89,11 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     updateRefreshRate();
 
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
-    connect(m_store, &ChannelStore::channelsChanged, this, qOverload<>(&QWidget::update));
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_measureRows.clear(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
+        m_measurePending = false;
+        update();
+    });
     connect(m_window, &TimeWindow::changed, this, qOverload<>(&QWidget::update));
     connect(m_window, &TimeWindow::transitionStep, this, qOverload<>(&QWidget::update));  // 继续时滑过去 / 淡入
 
@@ -227,7 +231,8 @@ void WaveformView::onTick()
 {
     if (!isVisible()) return;
     // 纵轴还在往新范围滑：没有新数据(或者暂停了)也接着画，一直画到滑到位
-    if (m_yAnimating || (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal))
+    if (m_yAnimating || (!m_window->isPaused() && m_store->totalFrames() != m_lastPaintedTotal)
+        || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200))
         update();
 
     // 没有新数据时也要让 FPS 读数归零
@@ -248,6 +253,36 @@ void WaveformView::drawHint(QPainter &painter, const QString &text)
 {
     painter.setPen(axisText());
     painter.drawText(rect(), Qt::AlignCenter, text);
+}
+
+QStringList WaveformView::measurementFieldKeys()
+{
+    static const QStringList keys{QStringLiteral("peakToPeak"), QStringLiteral("max"), QStringLiteral("min"),
+                                  QStringLiteral("mean"), QStringLiteral("rms"), QStringLiteral("frequency"),
+                                  QStringLiteral("duty")};
+    return keys;
+}
+
+QString WaveformView::measurementFieldLabel(const QString &key)
+{
+    switch (measurementFieldKeys().indexOf(key)) {
+    case 0: return tr("峰峰值");
+    case 1: return tr("最大值");
+    case 2: return tr("最小值");
+    case 3: return tr("平均值");
+    case 4: return tr("有效值");
+    case 5: return tr("频率 / 周期");
+    case 6: return tr("占空比");
+    default: return {};
+    }
+}
+
+void WaveformView::setMeasurementFields(const QStringList &fields)
+{
+    m_measureFields.clear();
+    for (const auto &key : measurementFieldKeys())
+        if (fields.contains(key)) m_measureFields.append(key);
+    update();
 }
 
 void WaveformView::setInfoVisible(bool visible)
@@ -527,6 +562,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (plot.width() < 20 || plot.height() < 20)
         return;
     if (count < 2) {
+        m_measurePending = false;
+        m_measureRows.clear();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
         drawHint(painter, m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
                                               : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
@@ -626,6 +663,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (traces.empty()) {
+        m_measurePending = false;
+        m_measureRows.clear();
         m_ySmoother.reset();
         if (!m_showAll && !m_shown.isEmpty()) {
             // 选了通道，只是这些通道现在还没有(设备没连、还没发到这么多路)：说清楚在等哪个
@@ -1157,20 +1196,20 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
     painter.restore();
 }
 
-// 自动测量：右下角一张表，每个通道一行。量画面上这一段；开着测量游标时量 A、B 之间
+// 自动测量：只统计横轴时间段和纵轴范围内的采样；开游标时再与 A、B 区间取交集
 void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels,
                                     double rightInset)
 {
     const QRectF plot = plotRect();
     qint64 from = range.firstFrameNumber;
-    qint64 to = range.firstFrameNumber + range.count - 1;
+    qint64 to = range.firstFrameNumber + range.count - 1 - (range.fraction > 0.0 ? 1 : 0);
     bool betweenCursors = false;
     if (m_window->cursorsShown()) {
         const qint64 a = m_window->cursorFrame(TimeWindow::CursorA);
         const qint64 b = m_window->cursorFrame(TimeWindow::CursorB);
         if (a != b) {
-            from = std::min(a, b);
-            to = std::max(a, b);
+            from = std::max(from, std::min(a, b));
+            to = std::min(to, std::max(a, b));
             betweenCursors = true;
         }
     }
@@ -1178,14 +1217,17 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     from = std::max(from, oldest);
     to = std::min(to, m_store->totalFrames() - 1);
 
-    // 要不要重算：通道变了马上算；量的那一段变了，暂停时马上算，实时滚动时隔 200 ms 才算
+    // 通道变了马上算；时间段、纵轴变化每 200 ms 更新，避免缩放时逐帧重扫。
+    // 暂停且没有动画时仍由 onTick 补一次刷新，不能一直显示旧纵轴的结果。
     bool sameChannels = m_measureRows.size() == size_t(std::min<qsizetype>(channels.size(), kMaxListedChannels));
     for (size_t i = 0; sameChannels && i < m_measureRows.size(); ++i)
         sameChannels = m_measureRows[i].channel == channels[qsizetype(i)];
     const bool sameSpan = from == m_measureFrom && to == m_measureTo;
+    const bool sameBounds = m_measureYMin == m_yMin && m_measureYMax == m_yMax;
+    m_measurePending = !sameChannels || !sameSpan || !sameBounds;
     if (!m_measureClock.isValid())
         m_measureClock.start();
-    if (!sameChannels || (!sameSpan && (m_window->isPaused() || m_measureClock.elapsed() >= 200))) {
+    if (!sameChannels || (m_measurePending && m_measureClock.elapsed() >= 200)) {
         m_measureRows.clear();
         std::vector<float> samples;
         for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
@@ -1193,12 +1235,18 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
             if (to >= from) {
                 samples.reserve(size_t(to - from + 1));
                 m_store->channel(channels[i]).samples.forEach(qsizetype(from - oldest), qsizetype(to - from + 1),
-                                                              [&](float v) { samples.push_back(v); });
+                                                              [&](float v) {
+                    // 留下 NaN 占位，周期测量仍按原始帧号计算，不能压缩时间。
+                    samples.push_back(std::isfinite(v) && double(v) >= m_yMin && double(v) <= m_yMax ? v : kNaN);
+                });
             }
             m_measureRows.push_back({channels[i], Measure::compute(samples)});
         }
         m_measureFrom = from;
         m_measureTo = to;
+        m_measureYMin = m_yMin;
+        m_measureYMax = m_yMax;
+        m_measurePending = false;
         m_measureClock.restart();
     }
 
@@ -1260,22 +1308,34 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     const QFontMetricsF metrics(painter.font());
     const double swatch = metrics.height() * 0.6;
     double widths[kColumns] = {};
+    // 5 位有效数字最宽可能用到符号、尾数和三位指数，预留完整宽度。
+    // 不再拿当前数值撑开列宽，数值跨量级时表格和列的位置都保持不变。
+    const double numberWidth = metrics.horizontalAdvance(QStringLiteral("-1.2345e-308"));
+    for (int col = 0; col < kColumns; ++col)
+        widths[col] = metrics.horizontalAdvance(rows.front().cells[col]);
+    for (int col = 1; col <= 5; ++col)
+        widths[col] = std::max(widths[col], numberWidth);
+    widths[6] = std::max(widths[6], numberWidth + std::max(metrics.horizontalAdvance(tr(" kHz")),
+                                                        metrics.horizontalAdvance(tr(" 帧"))));
+    widths[7] = std::max(widths[7], metrics.horizontalAdvance(QStringLiteral("100.0 %")));
     for (const Row &row : rows) {
-        for (int col = 0; col < kColumns; ++col) {
-            double w = metrics.horizontalAdvance(row.cells[col]);
-            if (col == 0 && row.color.isValid())
-                w += swatch + 4;
-            widths[col] = std::max(widths[col], w);
-        }
+        double w = metrics.horizontalAdvance(row.cells[0]);
+        if (row.color.isValid()) w += swatch + 4;
+        widths[0] = std::max(widths[0], w);
     }
     constexpr double kPad = 6.0;
     constexpr double kGap = 14.0;
-    // 图窄放不下：从右边一列列去掉(占空比、频率……)，最少留名字和峰峰值
-    int columns = kColumns;
+    QList<int> selected{0}; // 通道名称常驻，其余列按用户选择显示。
+    const auto keys = measurementFieldKeys();
+    for (int i = 0; i < keys.size(); ++i)
+        if (m_measureFields.contains(keys[i])) selected.append(i + 1);
+    if (selected.size() < 2) return;
+    // 图窄时按选择顺序从右侧减少列，至少留名称与一个所选测量值。
+    int columns = selected.size();
     auto tableWidth = [&] {
         double width = 2 * kPad + (columns - 1) * kGap;
         for (int col = 0; col < columns; ++col)
-            width += widths[col];
+            width += widths[selected[col]];
         return width;
     };
     while (columns > 2 && tableWidth() > plot.width() - rightInset - 6)
@@ -1291,7 +1351,8 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     for (size_t r = 0; r < rows.size(); ++r) {
         const Row &row = rows[r];
         double x = box.left() + kPad;
-        for (int col = 0; col < columns; ++col) {
+        for (int index = 0; index < columns; ++index) {
+            const int col = selected[index];
             QRectF cell(x, y, widths[col], lineHeight);
             if (col == 0 && row.color.isValid()) {
                 painter.setPen(Qt::NoPen);

@@ -155,7 +155,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 「自动测量」：右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。每个图各开各的
     m_measureAction->setCheckable(true);
     m_measureAction->setToolTip(tr("右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比。\n"
-                                   "量的是画面上这一段；开着测量游标时量 A、B 之间"));
+                                   "只统计当前横轴和纵轴范围内的采样；开游标时再限制到 A、B 之间"));
     connect(m_measureAction, &QAction::toggled, m_view, &WaveformView::setMeasureShown);
 
     // 「触发」：跟测量游标一样记在共用的 TimeWindow 里，在哪个图上开关，别的图的勾选都跟着变。
@@ -401,7 +401,8 @@ QJsonObject WaveformTile::saveSettings() const
                          {"channels", channels},
                          {"yAuto", m_view->isAutoY()},
                          {"pointsOnly", m_pointsAction->isChecked()},
-                         {"measure", m_measureAction->isChecked()}};
+                         {"measure", m_measureAction->isChecked()},
+                         {"measureFields", QJsonArray::fromStringList(m_view->measurementFields())}};
     if (!m_referencePath.isEmpty())
         settings.insert("reference", m_referencePath);
     if (!m_view->isAutoY()) {
@@ -436,7 +437,17 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 
     // 老布局里的 "ySmooth"(每个控件的纵轴平滑)不再读：纵轴平滑改成「设置」里的总开关
     m_pointsAction->setChecked(settings.value("pointsOnly").toBool(false));  // 老布局没有：照旧画连线
-    m_measureAction->setChecked(settings.value("measure").toBool(false));    // 老布局没有：不显示测量表
+    QStringList measureFields = WaveformView::measurementFieldKeys();
+    if (settings.value("measureFields").isArray()) {
+        measureFields.clear();
+        for (const auto &field : settings.value("measureFields").toArray()) measureFields.append(field.toString());
+    }
+    m_view->setMeasurementFields(measureFields); // 老布局默认显示全部测量项目。
+    {
+        const QSignalBlocker blocker(m_measureAction);
+        m_measureAction->setChecked(settings.value("measure").toBool(false));
+    }
+    m_view->setMeasureShown(m_measureAction->isChecked());
     // 参考波形：文件还在就重新读，第 0 帧放在第 0 帧(重启后帧号从头数)；文件没了就算了
     const QString reference = settings.value("reference").toString();
     if (!reference.isEmpty() && !loadReference(reference, 0, nullptr))
@@ -470,6 +481,21 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     menu->addAction(m_pointsAction);
     menu->addAction(m_cursorAction);
     menu->addAction(m_measureAction);
+    auto *measureMenu = menu->addMenu(tr("测量项目"));
+    measureMenu->setObjectName(QStringLiteral("measurementMenu"));
+    measureMenu->installEventFilter(this); // 可以连续勾选，不必每次重新打开右键菜单。
+    for (const auto &key : WaveformView::measurementFieldKeys()) {
+        auto *action = measureMenu->addAction(WaveformView::measurementFieldLabel(key));
+        action->setData(key);
+        action->setCheckable(true);
+        action->setChecked(m_view->measurementFields().contains(key));
+        connect(action, &QAction::toggled, this, [this, key](bool checked) {
+            auto fields = m_view->measurementFields();
+            if (checked) fields.append(key); else fields.removeAll(key);
+            m_view->setMeasurementFields(fields);
+            m_measureAction->setChecked(!m_view->measurementFields().isEmpty());
+        });
+    }
     // 参考波形：以前存的 CSV 当虚线叠上来对比
     QMenu *reference = menu->addMenu(tr("参考波形"));
     reference->addAction(tr("加载 CSV…"), this, [this] {
@@ -589,8 +615,10 @@ bool WaveformTile::eventFilter(QObject *watched, QEvent *event)
         const QPoint pos = m_view->mapTo(this, static_cast<QMouseEvent *>(event)->position().toPoint());
         setTitleSuppressed(!titleHotZone().contains(pos));
     }
-    if (watched == m_channelMenu && event->type() == QEvent::MouseButtonRelease) {
-        QAction *action = m_channelMenu->activeAction();  // 鼠标下面的那一项
+    if ((watched == m_channelMenu || watched->objectName() == QLatin1String("measurementMenu"))
+        && event->type() == QEvent::MouseButtonRelease) {
+        auto *menu = qobject_cast<QMenu *>(watched);
+        QAction *action = menu ? menu->activeAction() : nullptr;  // 鼠标下面的那一项
         if (action && action->isCheckable() && action->isEnabled()) {
             action->trigger();  // 切换勾选，会发 toggled 信号
             return true;        // 不交给菜单，菜单就不会关

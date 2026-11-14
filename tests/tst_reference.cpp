@@ -7,6 +7,10 @@
 #include <QMouseEvent>
 #include <QEnterEvent>
 #include <QToolButton>
+#include <QMenu>
+#include <QFontDatabase>
+#include <QFontMetricsF>
+#include <limits>
 #include "ui/plotstyle.h"
 #include <QSignalSpy>
 #include <QTimer>
@@ -29,6 +33,9 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
+    void measurementFieldsPersist();
+    void measurementsUseVisibleSamples();
+    void measurementColumnsStayStable();
     void triggerHandleAvoidsCloseButton();
     void triggerDragStaysInsideAxis();
     void triggerToggleDoesNotAccumulateConnections();
@@ -36,6 +43,126 @@ private slots:
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
 };
+
+namespace {
+
+// 只比较测量文字，排除曲线、透明底色和背景重绘对截图的影响。
+QImage measurementInk(WaveformView &view, bool header)
+{
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&view, &leave);
+    const auto source = view.grab().toImage().scaled(view.size(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    const QFontMetricsF metrics(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    const double line = metrics.height() + 2;
+    const double bottom = view.rect().bottom() - PlotStyle::kMarginBottom;
+    const int top = int(std::floor(bottom - (header ? 2 : 1) * line - 10));
+    const int height = int(std::ceil(line));
+    QImage mask(view.width(), height, QImage::Format_Grayscale8);
+    mask.fill(0);
+    const auto ink = (header ? PlotStyle::axisText() : PlotStyle::legendText()).rgb();
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < view.width(); ++x)
+            if (source.pixelColor(x, top + y).rgb() == ink) mask.scanLine(y)[x] = 255;
+    return mask;
+}
+
+int inkCount(const QImage &mask)
+{
+    int count = 0;
+    for (int y = 0; y < mask.height(); ++y)
+        for (int x = 0; x < mask.width(); ++x) count += mask.constScanLine(y)[x] != 0;
+    return count;
+}
+
+class MenuWaveformTile : public WaveformTile
+{
+public:
+    using WaveformTile::WaveformTile;
+    using WaveformTile::fillContextMenu;
+};
+
+} // namespace
+
+void TestReference::measurementFieldsPersist()
+{
+    ChannelStore store(1000);
+    TimeWindow window(&store);
+    FrameRateMeter meter(&store);
+    MenuWaveformTile tile("fields", &store, &window, &meter);
+    QMenu menu;
+    tile.fillContextMenu(&menu);
+    auto *choices = menu.findChild<QMenu *>("measurementMenu");
+    QVERIFY(choices);
+    QCOMPARE(choices->actions().size(), 7);
+    for (auto *action : choices->actions())
+        action->setChecked(action->data().toString() == "max" || action->data().toString() == "rms");
+    QCOMPARE(tile.view()->measurementFields(), (QStringList{"max", "rms"}));
+    QVERIFY(tile.view()->measureShown());
+    WaveformTile restored("restored", &store, &window, &meter);
+    restored.loadJson(tile.toJson());
+    QCOMPARE(restored.view()->measurementFields(), tile.view()->measurementFields());
+    QVERIFY(restored.view()->measureShown());
+    WaveformTile legacy("legacy", &store, &window, &meter);
+    legacy.loadJson(QJsonObject{{"settings", QJsonObject{{"measure", true}}}});
+    QCOMPARE(legacy.view()->measurementFields(), WaveformView::measurementFieldKeys());
+    for (auto *action : choices->actions()) action->setChecked(false);
+    QVERIFY(!tile.view()->measureShown());
+    QVERIFY(tile.view()->measurementFields().isEmpty());
+    for (auto *action : menu.actions())
+        if (action->text() == QStringLiteral("自动测量")) action->setChecked(true);
+    QVERIFY(tile.view()->measureShown());
+    QCOMPARE(tile.view()->measurementFields(), WaveformView::measurementFieldKeys());
+}
+
+void TestReference::measurementsUseVisibleSamples()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    QList<QList<float>> original, visible, empty;
+    for (int i = 0; i < 1000; ++i) {
+        const float value = float(10 * std::sin(2 * 3.141592653589793 * i / 100));
+        original.append(QList<float>{value});
+        visible.append(QList<float>{std::abs(value) <= 2 ? value : nan});
+        empty.append(QList<float>{nan});
+    }
+    ChannelStore actualStore(1000), expectedStore(1000), emptyStore(1000);
+    actualStore.appendFrames(original); expectedStore.appendFrames(visible); emptyStore.appendFrames(empty);
+    TimeWindow actualWindow(&actualStore), expectedWindow(&expectedStore), emptyWindow(&emptyStore);
+    for (auto *window : {&actualWindow, &expectedWindow, &emptyWindow}) {
+        window->setFrameIntervalUs(1000); window->setPaused(true);
+    }
+    WaveformView actual(&actualStore, &actualWindow), expected(&expectedStore, &expectedWindow), none(&emptyStore, &emptyWindow);
+    for (auto *view : {&actual, &expected, &none}) {
+        view->setShowAllChannels(true); view->setMeasureShown(true); view->resize(1400, 400);
+        view->setManualYRange(-2, 2); view->show();
+    }
+    actual.setManualYRange(-20, 20);
+    measurementInk(actual, false); // 先测完整信号；随后只变纵轴，横轴保持不变。
+    actual.setManualYRange(-2, 2);
+    const auto expectedInk = measurementInk(expected, false);
+    QVERIFY(inkCount(expectedInk) > 20);
+    QTRY_COMPARE_WITH_TIMEOUT(measurementInk(actual, false), expectedInk, 1000);
+    actual.setManualYRange(20, 30);
+    none.setManualYRange(20, 30);
+    const auto emptyInk = measurementInk(none, false);
+    QVERIFY(emptyInk != expectedInk);
+    QTRY_COMPARE_WITH_TIMEOUT(measurementInk(actual, false), emptyInk, 1000); // 没有可见采样时显示“—”。
+}
+
+void TestReference::measurementColumnsStayStable()
+{
+    ChannelStore store(1000);
+    store.appendFrames({{-1.0f}, {1.0f}, {0.0f}});
+    TimeWindow window(&store);
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(true); view.setMeasureShown(true); view.setManualYRange(-1e6, 1e6);
+    view.resize(1400, 400); view.show();
+    const auto firstHeader = measurementInk(view, true);
+    const auto firstValues = measurementInk(view, false);
+    QVERIFY(inkCount(firstHeader) > 20);
+    store.appendFrames({{-123456.0f}, {234567.0f}, {0.0f}});
+    QTRY_VERIFY_WITH_TIMEOUT(measurementInk(view, false) != firstValues, 1000);
+    QCOMPARE(measurementInk(view, true), firstHeader); // 数值跨量级后表头和列位置均不移动。
+}
 
 void TestReference::triggerHandleAvoidsCloseButton()
 {
