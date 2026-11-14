@@ -4,6 +4,7 @@
 #include <QPointF>
 #include <QVector>
 class ContourView;
+template <typename Result> class LatestComputation;
 class ContourTile : public Tile
 {
     Q_OBJECT
@@ -20,6 +21,7 @@ protected:
 private:
     void rebuild();
     ContourView *m_view;
+    LatestComputation<QVector<QPointF>> *m_computation = nullptr;
     QImage m_latest;
     int m_id = 0;
     int m_threshold = 128;

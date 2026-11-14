@@ -18,6 +18,10 @@
 #include <QLabel>
 #include <QDoubleSpinBox>
 #include <QTableWidget>
+#include <QSemaphore>
+#include <atomic>
+#include <memory>
+#include "ui/latestcomputation.h"
 #include <QJsonArray>
 #include "ui/harmonicpanel.h"
 
@@ -35,6 +39,11 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
+    void asynchronousSpectrumMatchesSnapshot();
+    void spectrumDropsObsoleteSettings();
+    void automaticRateUpdatesDoNotStarveResults();
+    void asynchronousMeasurementsMatchVisibleSamples();
+    void waveformReusesUnchangedHistory();
     void integralMeasurementUnitsAndCache();
     void floatingMeasurementPanels();
     void measurementFieldsPersist();
@@ -49,6 +58,29 @@ private slots:
 };
 
 namespace {
+
+// 人为占住计算线程，验证界面继续响应、请求快照不受后续输入影响。
+class ComputationPause
+{
+public:
+    ComputationPause()
+    {
+        for (int i = 0; i < 2; ++i) {
+            holds.push_back(QtConcurrent::run(controlComputationPool(), [gate = gate, count = count] {
+                ++*count;
+                gate->acquire();
+            }));
+        }
+    }
+    ~ComputationPause() { resume(); controlComputationPool()->waitForDone(); }
+    int started() const { return count->load(); }
+    void resume() { if (!released) { released = true; gate->release(2); } }
+private:
+    std::shared_ptr<QSemaphore> gate = std::make_shared<QSemaphore>();
+    std::shared_ptr<std::atomic<int>> count = std::make_shared<std::atomic<int>>(0);
+    std::vector<QFuture<void>> holds;
+    bool released = false;
+};
 
 // 只比较测量文字，排除曲线、透明底色和背景重绘对截图的影响。
 QImage measurementInk(WaveformView &view, bool header)
@@ -91,6 +123,195 @@ public:
 };
 
 } // namespace
+
+void TestReference::asynchronousSpectrumMatchesSnapshot()
+{
+    ChannelStore store(100000);
+    QList<QList<float>> rows;
+    std::vector<float> sine, cosine;
+    for (int i = 0; i < 65536; ++i) {
+        const double phase = 6.283185307179586 * 17 * i / 1000;
+        sine.push_back(float(std::sin(phase)));
+        cosine.push_back(float(std::cos(phase)));
+        rows.append({sine.back(), cosine.back()});
+    }
+    store.appendFrames(rows);
+    TimeWindow window(&store);
+    window.setSize(rows.size()); window.setPaused(true); window.setFrameIntervalUs(1000);
+    FrameRateMeter meter(&store);
+    ComputationPause pause;
+    QTRY_COMPARE(pause.started(), 2);
+    SpectrumView view(&store, &window, &meter);
+    view.setChannelFilter([](int) { return true; });
+    QSignalSpy ready(&view, &SpectrumView::analysisReady);
+    view.show();
+    QVERIFY(!view.spectrum(0));
+    bool heartbeat = false;
+    QTimer::singleShot(0, &view, [&] { heartbeat = true; });
+    QTRY_VERIFY(heartbeat);
+    QCOMPARE(ready.count(), 0); // FFT 没有阻塞界面，也没有同步计算。
+    store.appendFrames({{99.0f, -99.0f}}); // 后续输入不能改变工作线程持有的快照。
+    pause.resume();
+    QTRY_VERIFY(view.spectrum(0) && view.spectrum(1));
+    const auto expectedSine = Spectrum::compute(sine, 1000);
+    const auto expectedCosine = Spectrum::compute(cosine, 1000);
+    QCOMPARE(view.spectrum(0)->amplitude, expectedSine.amplitude);
+    QCOMPARE(view.spectrum(1)->amplitude, expectedCosine.amplitude);
+    QCOMPARE(view.spectrum(0)->resolutionHz, expectedSine.resolutionHz);
+    QCOMPARE(view.spectrum(0)->sampleCount, 65536);
+}
+
+void TestReference::spectrumDropsObsoleteSettings()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> rows;
+    for (int i = 0; i < 10000; ++i) rows.append({float(std::sin(i * 0.03)), float(std::cos(i * 0.05))});
+    store.appendFrames(rows);
+    TimeWindow window(&store);
+    window.setSize(10000); window.setPaused(true);
+    FrameRateMeter meter(&store);
+    ComputationPause pause;
+    QTRY_COMPARE(pause.started(), 2);
+    SpectrumView view(&store, &window, &meter);
+    view.setManualSampleRate(1000);
+    view.setChannelFilter([](int c) { return c == 0; });
+    QSignalSpy ready(&view, &SpectrumView::analysisReady);
+    view.show();
+    view.setChannelFilter([](int c) { return c == 1; });
+    view.setManualSampleRate(2000);
+    window.setSize(1024);
+    QTest::qWait(150); // 定时器提交最新设置，旧任务尚未开始。
+    pause.resume();
+    QTRY_VERIFY(view.spectrum(1));
+    QVERIFY(!view.spectrum(0));
+    QCOMPARE(ready.count(), 1);
+    std::vector<float> expected;
+    for (int i = rows.size() - 1024; i < rows.size(); ++i) expected.push_back(rows[i][1]);
+    QCOMPARE(view.spectrum(1)->amplitude, Spectrum::compute(expected, 2000).amplitude);
+    store.clear();
+    QCoreApplication::processEvents();
+    QVERIFY(!view.spectrum(1)); // 清空后旧代结果不能复活。
+}
+
+void TestReference::automaticRateUpdatesDoNotStarveResults()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> rows;
+    for (int i = 0; i < 10000; ++i) rows.append(QList<float>{float(std::sin(i * 0.03))});
+    store.appendFrames(rows);
+    TimeWindow window(&store);
+    window.setSize(10000);
+    FrameRateMeter meter(&store);
+    for (auto *timer : meter.findChildren<QTimer *>()) timer->stop();
+    meter.addSample(0, 1000);
+    meter.addSample(1000, 2000);
+    QCOMPARE(meter.rate(), 1000.0);
+    ComputationPause pause;
+    QTRY_COMPARE(pause.started(), 2);
+    SpectrumView view(&store, &window, &meter);
+    view.setChannelFilter([](int) { return true; });
+    QList<double> resolutions;
+    connect(&view, &SpectrumView::analysisReady, &view, [&] {
+        resolutions.append(view.spectrum(0)->binHz);
+    });
+    view.show();
+    meter.addSample(2000, 3400);
+    QCOMPARE(meter.rate(), 1200.0);
+    QTest::qWait(150); // 实测帧率变了，新请求排在旧快照后；旧计算仍应能交付。
+    pause.resume();
+    QTRY_COMPARE(resolutions.size(), 2);
+    QCOMPARE(resolutions[0], 1000.0 / 16384);
+    QCOMPARE(resolutions[1], 1200.0 / 16384);
+}
+
+void TestReference::asynchronousMeasurementsMatchVisibleSamples()
+{
+    ChannelStore store(150000);
+    QList<QList<float>> rows;
+    std::vector<float> expected;
+    for (int i = 0; i < 100000; ++i) {
+        const float value = i % 173 == 0 ? std::numeric_limits<float>::quiet_NaN() : float(3 * std::sin(i * 0.01));
+        rows.append({value, 2.0f});
+        expected.push_back(std::isfinite(value) && std::abs(value) <= 1 ? value : std::numeric_limits<float>::quiet_NaN());
+    }
+    store.appendFrames(rows);
+    TimeWindow window(&store);
+    window.setSize(rows.size()); window.setPaused(true); window.setFrameIntervalUs(1000);
+    ComputationPause pause;
+    QTRY_COMPARE(pause.started(), 2);
+    WaveformView view(&store, &window);
+    view.resize(900, 500); view.setShowAllChannels(true); view.setMeasureShown(true);
+    view.setManualYRange(-4, 4);
+    view.show(); view.grab();
+    QVERIFY(!view.measurement(0));
+    view.setManualYRange(-1, 1);
+    view.setMeasurementFields(WaveformView::measurementFieldKeys());
+    view.grab();
+    QSignalSpy ready(&view, &WaveformView::measurementsReady);
+    bool heartbeat = false;
+    QTimer::singleShot(0, &view, [&] { heartbeat = true; });
+    QTRY_VERIFY(heartbeat);
+    QCOMPARE(ready.count(), 0);
+    pause.resume();
+    QTRY_VERIFY(view.measurement(0) && view.measurement(1));
+    const auto actual = *view.measurement(0);
+    const auto reference = Measure::compute(expected);
+    QCOMPARE(actual.count, reference.count);
+    QCOMPARE(actual.min, reference.min);
+    QCOMPARE(actual.max, reference.max);
+    QCOMPARE(actual.mean, reference.mean);
+    QCOMPARE(actual.rms, reference.rms);
+    QCOMPARE(actual.integralFrames, reference.integralFrames);
+    QCOMPARE(actual.absoluteIntegralFrames, reference.absoluteIntegralFrames);
+    QCOMPARE(actual.standardDeviation, reference.standardDeviation);
+    QCOMPARE(actual.integratedIntervals, reference.integratedIntervals);
+    QCOMPARE(actual.periodFrames, reference.periodFrames);
+    QCOMPARE(view.measurement(1)->count, 0); // 全部在纵轴范围外，不能混入统计。
+    QCOMPARE(ready.count(), 1);
+    store.clear();
+    view.grab();
+    QVERIFY(!view.measurement(0));
+}
+
+void TestReference::waveformReusesUnchangedHistory()
+{
+    ChannelStore store(4096);
+    QList<QList<float>> rows;
+    for (int i = 0; i < 2000; ++i) rows.append(QList<float>{float(std::sin(i * 0.02))});
+    store.appendFrames(rows);
+    const int generated = store.addVirtualChannel("generated", QString(), store.channel(0).color);
+    for (int i = 0; i < 2000; ++i) store.setSampleAtFrame(generated, i, float(std::cos(i * 0.02)));
+    TimeWindow window(&store);
+    window.setSize(300); window.setPaused(true); window.setScrollBack(1400);
+    WaveformView view(&store, &window);
+    view.resize(900, 500); view.setChannelShown(generated, true);
+    view.setManualYRange(-2, 2); view.setInfoVisible(false); view.show();
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    const auto first = view.grab().toImage();
+    const auto count = view.tracePreparationCount();
+    for (int i = 0; i < 20; ++i) view.grab(); // 模拟背景、遮挡恢复、鼠标交互引起的重绘。
+    QCOMPARE(view.tracePreparationCount(), count);
+    QVERIFY(count > 0);
+    QCOMPARE(view.grab().toImage(), first);
+    store.appendFrames(QList<QList<float>>(128, {9.0f}));
+    view.grab();
+    QCOMPARE(view.tracePreparationCount(), count); // 正在接收的数据位于暂停窗口外。
+    QCOMPARE(window.currentRange().firstFrameNumber, qint64(300));
+    store.setSampleAtFrame(generated, 400, 1.8f); // 历史计算通道被改写：必须立即重建。
+    const auto changed = view.grab().toImage();
+    QCOMPARE(view.tracePreparationCount(), count + 1);
+    QVERIFY(first != changed);
+    view.setPointsOnly(true); view.grab();
+    QCOMPARE(view.tracePreparationCount(), count + 2);
+    view.resize(1100, 500); view.grab();
+    QCOMPARE(view.tracePreparationCount(), count + 3);
+    store.setAlias(generated, "renamed"); view.grab();
+    QCOMPARE(view.tracePreparationCount(), count + 4);
+    store.clear(); view.grab();
+    store.appendFrames(rows); view.grab(); // 清空、重连不能复用旧内容。
+    window.setPaused(false); view.grab();
+    QVERIFY(view.tracePreparationCount() > count + 4);
+}
 
 void TestReference::denseWaveformAntiAliased()
 {

@@ -21,6 +21,7 @@
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/plotstyle.h"
+#include "ui/latestcomputation.h"
 
 using namespace PlotStyle;
 
@@ -63,6 +64,26 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
     m_timer->setObjectName(QStringLiteral("spectrumRefresh"));
     connect(m_timer, &QTimer::timeout, this, &SpectrumView::onTick);
     m_timer->setInterval(kRefreshIntervalMs);
+    m_analysis = new LatestComputation<Analysis>(this, [this](Analysis result) {
+        const auto range = m_window->currentRange();
+        QList<int> channels;
+        for (int c = 0; c < m_store->count(); ++c)
+            if (m_filter && m_filter(c)) channels.append(c);
+        const double rate = sampleRate();
+        if (!isVisible() || channels != result.channels
+            || ((m_manualRate > 0 || m_window->hasFrameInterval())
+                && std::abs(rate - result.rate) > 1e-3 * std::max(rate, result.rate))
+            || (m_window->isPaused() && (range.firstFrameNumber != result.firstFrame
+                || range.count != result.rangePoints || inputRevisions(channels) != result.revisions))) {
+            m_dirty = true;
+            return;
+        }
+        m_traces = std::move(result.traces);
+        m_rangePoints = result.rangePoints;
+        m_usedPoints = result.usedPoints;
+        update();
+        emit analysisReady();
+    });
 
     // 通道变了、数据清空了：马上丢掉旧结果再重算。换数据源时通道会全删掉，
     // 旧结果里的通道编号可能已经不存在了，留到下次定时器再算的话，中间重画一次就越界
@@ -76,12 +97,14 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
 
 void SpectrumView::setChannelFilter(ChannelFilter filter)
 {
+    m_analysis->invalidate();
     m_filter = std::move(filter);
     m_dirty = true;
 }
 
 void SpectrumView::setManualSampleRate(double hz)
 {
+    m_analysis->invalidate();
     m_manualRate = hz > 0.0 ? hz : 0.0;
     m_dirty = true;
     update();
@@ -121,6 +144,7 @@ void SpectrumView::showEvent(QShowEvent *event)
 void SpectrumView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
+    m_analysis->invalidate();
     QWidget::hideEvent(event);
 }
 
@@ -137,20 +161,28 @@ void SpectrumView::onTick()
             channels.append(c);
     }
     const double rate = sampleRate();
+    const auto revisions = inputRevisions(channels);
 
     // 实测帧率每次都会有一点点变化，变化不到千分之一不算变
     const bool rateChanged = std::abs(rate - m_lastRate) > 1e-3 * std::max(rate, m_lastRate);
     if (!m_dirty && !rateChanged && range.firstFrameNumber == m_lastFirstFrame && range.count == m_lastCount
-        && channels == m_lastChannels) {
+        && channels == m_lastChannels && revisions == m_lastRevisions) {
         if (m_yAnimating)
             update();  // 数据没变，但纵轴还在往新范围滑：接着画
         return;
     }
 
+    // 自动实测帧率会小幅波动，允许当前快照完成，再用下一份快照跟上；
+    // 持续取消正在计算的结果，会使高负载下的频谱一直等不到可显示的一帧。
+    if (m_dirty || (rateChanged && (m_manualRate > 0 || m_window->hasFrameInterval()))
+        || channels != m_lastChannels || (m_window->isPaused()
+        && (range.firstFrameNumber != m_lastFirstFrame || range.count != m_lastCount)))
+        m_analysis->invalidate();
     m_dirty = false;
     m_lastFirstFrame = range.firstFrameNumber;
     m_lastCount = range.count;
     m_lastChannels = channels;
+    m_lastRevisions = revisions;
     m_lastRate = rate;
     recompute();
     update();
@@ -158,28 +190,62 @@ void SpectrumView::onTick()
 
 void SpectrumView::recompute()
 {
-    m_traces.clear();
     const TimeWindow::Range range = m_window->currentRange();
     const double rate = sampleRate();
-    m_rangePoints = range.count;
-    m_usedPoints = std::min(range.count, kMaxPoints);
-    if (rate <= 0.0 || m_usedPoints < 8)
+    const qsizetype used = std::min(range.count, kMaxPoints);
+    if (rate <= 0.0 || used < 8 || m_lastChannels.isEmpty()) {
+        m_analysis->invalidate();
+        m_traces.clear();
+        m_rangePoints = range.count;
+        m_usedPoints = used;
+        update();
         return;
+    }
 
     // 点太多时只算这一段最右边(最新)的部分
-    const qsizetype from = range.first + range.count - m_usedPoints;
-    std::vector<float> samples;
-    samples.reserve(size_t(m_usedPoints));
+    const qsizetype from = range.first + range.count - used;
+    std::vector<std::pair<int, std::vector<float>>> inputs;
+    inputs.reserve(size_t(m_lastChannels.size()));
     for (int c : m_lastChannels) {
-        samples.clear();
-        m_store->channel(c).samples.forEach(from, m_usedPoints, [&](float v) { samples.push_back(v); });
-
-        Trace trace;
-        trace.channel = c;
-        trace.spectrum = Spectrum::compute(samples, rate);
-        if (trace.spectrum.sampleCount > 0)
-            m_traces.push_back(std::move(trace));
+        inputs.emplace_back(c, std::vector<float>());
+        auto &samples = inputs.back().second;
+        samples.reserve(size_t(used));
+        m_store->channel(c).samples.forEach(from, used, [&](float v) { samples.push_back(v); });
     }
+    m_analysis->submit([inputs = std::move(inputs), rate, first = range.firstFrameNumber, count = range.count, used,
+                        channels = m_lastChannels, revisions = m_lastRevisions] {
+        Analysis result;
+        result.firstFrame = first;
+        result.rangePoints = count;
+        result.usedPoints = used;
+        result.rate = rate;
+        result.channels = channels;
+        result.revisions = revisions;
+        for (const auto &input : inputs) {
+            Trace trace;
+            trace.channel = input.first;
+            trace.spectrum = Spectrum::compute(input.second, rate);
+            if (trace.spectrum.sampleCount > 0) result.traces.push_back(std::move(trace));
+        }
+        return result;
+    });
+}
+
+QList<quint64> SpectrumView::inputRevisions(const QList<int> &channels) const
+{
+    const auto range = m_window->currentRange();
+    const auto used = std::min(range.count, kMaxPoints);
+    QList<quint64> revisions;
+    for (int c : channels)
+        revisions.append(m_store->channel(c).samples.rangeRevision(range.first + range.count - used, used));
+    return revisions;
+}
+
+const Spectrum::Result *SpectrumView::spectrum(int channel) const
+{
+    for (const auto &trace : m_traces)
+        if (trace.channel == channel) return &trace.spectrum;
+    return nullptr;
 }
 
 void SpectrumView::setInfoVisible(bool visible)

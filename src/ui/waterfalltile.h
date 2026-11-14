@@ -11,6 +11,7 @@
 class ChannelStore;
 class FrameRateMeter;
 class TimeWindow;
+template <typename Result> class LatestComputation;
 
 // 瀑布图的绘图区：一行是一次频谱(横轴频率)，最新的在最上面、往下流，颜色表示强度(dB)。
 // 看频率随时间怎么变：变频器扫频、电机加速时的谐波、偶尔冒出来的啸叫
@@ -68,7 +69,7 @@ public:
 
     // 现在用的采样率：手动填的 → 1 / Δt → 实测帧率。0 表示还不知道
     double sampleRate() const;
-    // 有新数据就算一行(定时器每 50 ms 调一次；测试直接调)。算了返回 true
+    // 有新数据就提交一行计算(定时器每 50 ms 调一次)。成功提交返回 true，结果异步加入。
     bool captureRow();
     WaterfallView *view() const { return m_view; }
 
@@ -87,6 +88,13 @@ private:
     TimeWindow *m_window;
     FrameRateMeter *m_meter;
     WaterfallView *m_view;
+    struct Analysis
+    {
+        WaterfallView::Row row;
+        qint64 total = -1;
+    };
+    LatestComputation<Analysis> *m_analysis = nullptr;
+    qint64 m_completedTotal = -1;
     QElapsedTimer m_clock;
 
     int m_channel = 0;

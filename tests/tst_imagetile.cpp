@@ -1,4 +1,8 @@
 #include <QTest>
+#include <QSemaphore>
+#include <QScopeGuard>
+#include <memory>
+#include "ui/latestcomputation.h"
 #include <QMenu>
 #include <QAction>
 #include "ui/imagetile.h"
@@ -24,6 +28,7 @@ private slots:
     void routesAndRestores();
     void mixedDemo();
     void extractsContours();
+    void pendingContoursRespectSettingsAndSnapshots();
 };
 
 void TestImageTile::routesAndRestores()
@@ -81,7 +86,7 @@ void TestImageTile::mixedDemo()
     source.open();
     QTRY_VERIFY(images >= 3 && frames > 0);
     QCOMPARE(tile.currentImage().size(), QSize(160, 120));
-    QVERIFY(!contour.points().isEmpty());
+    QTRY_VERIFY(!contour.points().isEmpty());
     source.close();
     tile.resize(480, 320);
     tile.show();
@@ -137,14 +142,43 @@ void TestImageTile::extractsContours()
     tile.receiveImage(0, image);
     QVERIFY(tile.points().isEmpty());
     tile.receiveImage(3, image);
-    QCOMPARE(tile.points(), points);
+    QTRY_COMPARE(tile.points(), points);
     ContourTile restored("restored");
     restored.loadJson(tile.toJson());
     QCOMPARE(restored.toJson().value("settings"), tile.toJson().value("settings"));
     // 新帧为空白时清除旧曲线，不能残留上一次的目标。
     image.fill(Qt::white);
     tile.receiveImage(3, image);
-    QVERIFY(tile.points().isEmpty());
+    QTRY_VERIFY(tile.points().isEmpty());
+}
+
+void TestImageTile::pendingContoursRespectSettingsAndSnapshots()
+{
+    auto gate = std::make_shared<QSemaphore>();
+    auto entered = std::make_shared<QSemaphore>();
+    std::vector<QFuture<void>> holds;
+    for (int i = 0; i < 2; ++i)
+        holds.push_back(QtConcurrent::run(controlComputationPool(), [gate, entered] { entered->release(); gate->acquire(); }));
+    const auto release = qScopeGuard([&] { gate->release(2); controlComputationPool()->waitForDone(); });
+    QTRY_COMPARE(entered->available(), 2);
+    ContourTile tile("pending");
+    QImage first(200, 100, QImage::Format_RGB32);
+    first.fill(Qt::white);
+    { QPainter painter(&first); painter.fillRect(QRect(10, 10, 30, 60), Qt::black); }
+    tile.receiveImage(0, first);
+    tile.loadJson({{"settings", QJsonObject{{"imageId", 3}, {"dark", false}, {"samples", 128}}}});
+    QImage latest(200, 100, QImage::Format_RGB32);
+    latest.fill(Qt::black);
+    { QPainter painter(&latest); painter.fillRect(QRect(80, 20, 50, 40), Qt::white); }
+    const auto expected = ImageContour::extract(latest, 128, false, 128);
+    tile.receiveImage(3, latest);
+    latest.fill(Qt::black); // 调用方继续使用这张图，不能改动后台快照。
+    gate->release(2);
+    QTRY_COMPARE(tile.points(), expected);
+    tile.receiveImage(3, first);
+    tile.loadJson({{"settings", QJsonObject{{"imageId", 4}}}});
+    QTest::qWait(50);
+    QVERIFY(tile.points().isEmpty()); // 设置变化清除旧帧，旧任务不能再把曲线补回来。
 }
 
 QTEST_MAIN(TestImageTile)

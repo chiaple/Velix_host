@@ -10,6 +10,7 @@ class TestBinning : public QObject
 {
     Q_OBJECT
 private slots:
+    void rangeRevisionsTrackOnlyRelevantWrites();
     void envelopePreservesOrderAndSpikes();
     void envelopeKeepsGapsAndAlignment();
     void meansAndRange();
@@ -17,6 +18,45 @@ private slots:
     void partialWindow();
     void strided();
 };
+
+void TestBinning::rangeRevisionsTrackOnlyRelevantWrites()
+{
+    RingBuffer<float> buffer(1024);
+    QVERIFY(buffer.rangeRevision(0, 1) == 0);
+    for (int i = 0; i < 768; ++i) buffer.push(float(i));
+    const auto first = buffer.rangeRevision(0, 256);
+    const auto second = buffer.rangeRevision(256, 256);
+    for (int i = 768; i < 896; ++i) buffer.push(float(i));
+    QCOMPARE(buffer.rangeRevision(0, 256), first);
+    buffer.setAt(42, -1);
+    QVERIFY(buffer.rangeRevision(0, 256) > first);
+    QCOMPARE(buffer.rangeRevision(256, 256), second);
+    buffer.resizeKeepingNewest(2048);
+    QCOMPARE(buffer.at(42), -1.0f);
+    QVERIFY(buffer.rangeRevision(256, 256) > second); // 容量变化后物理布局变了。
+
+    RingBuffer<float> wrapped(1024);
+    for (int i = 0; i < 1536; ++i) wrapped.push(float(i));
+    const auto retained = wrapped.rangeRevision(300, 50);
+    for (int i = 1536; i < 1600; ++i) wrapped.push(float(i));
+    QCOMPARE(wrapped.at(236), 812.0f);
+    QCOMPARE(wrapped.rangeRevision(236, 50), retained); // 相同绝对帧，逻辑下标随新数据移动。
+    // 跨过物理缓冲区尾部的区间，任一点被改写都必须使缓存失效。
+    for (int index = 0; index < 500; ++index) {
+        const auto before = wrapped.rangeRevision(200, 500);
+        wrapped.setAt(200 + index, float(-index - 1));
+        QVERIFY(wrapped.rangeRevision(200, 500) > before);
+    }
+    wrapped.resizeKeepingNewest(257);
+    wrapped.push(7);
+    QCOMPARE(wrapped.at(256), 7.0f);
+    QVERIFY(wrapped.rangeRevision(0, 257) > 0);
+    wrapped.clear();
+    QCOMPARE(wrapped.rangeRevision(0, 100), quint64(0));
+    wrapped.setCapacity(0);
+    wrapped.push(1);
+    QCOMPARE(wrapped.rangeRevision(0, 100), quint64(0));
+}
 
 static RingBuffer<float> ramp(int n)
 {

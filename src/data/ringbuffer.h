@@ -18,6 +18,7 @@ public:
     void setCapacity(qsizetype capacity)
     {
         m_data.assign(size_t(capacity), T{});
+        m_chunks.assign(size_t((capacity + kChunkSize - 1) / kChunkSize), ++m_revision);
         m_head = 0;
         m_size = 0;
     }
@@ -30,6 +31,7 @@ public:
         qsizetype i = 0;
         forEach(m_size - kept, kept, [&](const T &value) { data[size_t(i++)] = value; });
         m_data = std::move(data);
+        m_chunks.assign(size_t((capacity + kChunkSize - 1) / kChunkSize), ++m_revision);
         m_size = kept;
         m_head = capacity > 0 ? kept % capacity : 0;
     }
@@ -38,11 +40,32 @@ public:
     qsizetype size() const { return m_size; }
     bool isEmpty() const { return m_size == 0; }
 
+    // 只检查覆盖区间的块版本，供显示缓存判断采样是否改变。
+    // 每块 256 个点，内存开销约 0.8%（float）；查询无需重新遍历全部采样。
+    // 同一块的邻近写入可能让缓存提前失效，但实际变化绝不会被漏掉。
+    quint64 rangeRevision(qsizetype from, qsizetype count) const
+    {
+        if (from < 0 || from >= m_size || count <= 0 || m_data.empty()) return 0;
+        count = qMin(count, m_size - from);
+        qsizetype physical = (m_head - m_size + from + capacity()) % capacity();
+        quint64 result = 0;
+        while (count > 0) {
+            const qsizetype run = qMin(count, capacity() - physical);
+            const qsizetype last = (physical + run - 1) / kChunkSize;
+            for (qsizetype chunk = physical / kChunkSize; chunk <= last; ++chunk)
+                result = qMax(result, m_chunks[size_t(chunk)]);
+            count -= run;
+            physical = 0;
+        }
+        return result;
+    }
+
     void push(const T &value)
     {
         if (m_data.empty())
             return;
         m_data[size_t(m_head)] = value;
+        m_chunks[size_t(m_head / kChunkSize)] = ++m_revision;
         m_head = (m_head + 1) % capacity();
         if (m_size < capacity())
             ++m_size;
@@ -67,7 +90,9 @@ public:
     {
         if (index < 0 || index >= m_size || m_data.empty())
             return;
-        m_data[size_t((m_head - m_size + index + capacity()) % capacity())] = value;
+        const qsizetype physical = (m_head - m_size + index + capacity()) % capacity();
+        m_data[size_t(physical)] = value;
+        m_chunks[size_t(physical / kChunkSize)] = ++m_revision;
     }
 
     // 依次对第 from 个起的 count 个数据调用 func(value)。
@@ -88,6 +113,9 @@ public:
     }
 
 private:
+    static constexpr qsizetype kChunkSize = 256;
+    quint64 m_revision = 0;
+    std::vector<quint64> m_chunks;
     std::vector<T> m_data;
     qsizetype m_head = 0;  // 下一个数据写到哪里
     qsizetype m_size = 0;  // 当前存了多少个

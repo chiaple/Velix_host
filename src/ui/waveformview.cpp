@@ -24,6 +24,7 @@
 #include "ui/plotstyle.h"
 #include "analysis/binning.h"
 #include "ui/plotvalue.h"
+#include "ui/latestcomputation.h"
 
 using namespace PlotStyle;  // 配色、留白、刻度间隔，跟频谱图共用
 
@@ -36,16 +37,6 @@ constexpr double kMinRefreshRate = 30.0;
 constexpr double kMaxRefreshRate = 240.0;
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-
-// 一个通道的绘图数据：连线降采样保留时序包络；点模式用 lo/hi，未降采样时 lo 为原始点
-struct Trace
-{
-    int channel = 0;  // 通道编号
-    QColor color;
-    std::vector<float> lo;
-    std::vector<float> hi;
-    std::vector<Binning::EnvelopePoint> envelope;
-};
 
 constexpr double kTriggerInset = 9.0; // 电平线与 T 标记一起停在边界内，保留完整标记的高度
 constexpr double kCursorGrab = 5.0;  // 鼠标离测量游标几个像素以内算"抓住"了它
@@ -89,11 +80,14 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     m_timer->setTimerType(Qt::PreciseTimer);
     connect(m_timer, &QTimer::timeout, this, &WaveformView::onTick);
     updateRefreshRate();
+    m_measureAnalysis = new LatestComputation<Measurement>(this, [this](Measurement result) {
+        applyMeasurements(std::move(result));
+    });
 
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
-        m_measureRows.clear(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
-        m_measurePending = false;
+        m_traceCache.clear();
+        invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
         update();
     });
     connect(m_window, &TimeWindow::changed, this, qOverload<>(&QWidget::update));
@@ -225,6 +219,8 @@ void WaveformView::showEvent(QShowEvent *event)
 void WaveformView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
+    m_measureAnalysis->invalidate();
+    m_measureRequested.reset();
     QWidget::hideEvent(event);
 }
 
@@ -296,9 +292,32 @@ void WaveformView::setMeasurementFields(const QStringList &fields)
         if (fields.contains(key)) normalized.append(key);
     if (normalized == m_measureFields) return;
     m_measureFields = normalized;
-    m_measureRows.clear(); // 新增扩展项目后必须重算，不能使用只算过基础项目的缓存。
-    m_measurePending = false;
+    invalidateMeasurements(); // 扩展项目改变后必须重算。
     update();
+}
+
+void WaveformView::setMeasureShown(bool shown)
+{
+    if (shown && m_measureFields.isEmpty()) m_measureFields = defaultMeasurementFields();
+    m_measureShown = shown;
+    invalidateMeasurements();
+    update();
+}
+
+void WaveformView::invalidateMeasurements()
+{
+    m_measureAnalysis->invalidate();
+    m_measureRequested.reset();
+    m_measureRows.clear();
+    m_measureApplied.reset();
+    m_measurePending = false;
+}
+
+const Measure::Result *WaveformView::measurement(int channel) const
+{
+    for (const auto &row : m_measureRows)
+        if (row.channel == channel) return &row.result;
+    return nullptr;
 }
 
 QJsonObject WaveformView::measurementPanelSettings() const
@@ -707,8 +726,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         return;
     if (count < 2) {
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
-        m_measurePending = false;
-        m_measureRows.clear();
+        invalidateMeasurements();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
         drawHint(painter, m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
                                               : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
@@ -742,7 +760,8 @@ void WaveformView::paintEvent(QPaintEvent *)
             columnX[size_t(k)] = snapped + double(k) / dpr;
     }
 
-    std::vector<Trace> traces;
+    m_traceCache.resize(size_t(m_store->count()));
+    std::vector<std::reference_wrapper<const Trace>> traces;
     float yMin = std::numeric_limits<float>::max();
     float yMax = std::numeric_limits<float>::lowest();
     auto widenRange = [&](float v) {
@@ -757,47 +776,71 @@ void WaveformView::paintEvent(QPaintEvent *)
             continue;
         const ChannelStore::Channel &channel = m_store->channel(c);
 
-        Trace trace;
-        trace.channel = c;
-        trace.color = channel.color;
-
-        if (decimate && !m_pointsOnly) {
-            trace.envelope = Binning::orderedEnvelope(channel.samples, first - extra, count + extra,
-                                                       range.firstFrameNumber - extra, framesPerColumn);
-            for (const auto &point : trace.envelope) widenRange(point.value);
-        } else if (decimate) {
-            trace.lo.assign(size_t(columnCount), kNaN);
-            trace.hi.assign(size_t(columnCount), kNaN);
-            // 第 frame 帧落在哪一组(见上面 columnX 的说明)。帧号是一帧帧往上数的，不用每个点都做除法：
-            // 记着下一组从第几帧开始(nextStart)，数到了就换到下一组，每个点只比一下
-            double frame = double(range.firstFrameNumber);
-            size_t column = 0;
-            double nextStart = (firstColumn + 1.0) * framesPerColumn;
-            channel.samples.forEach(first, count, [&](float v) {
-                while (frame >= nextStart && column + 1 < size_t(columnCount)) {
-                    ++column;
-                    nextStart = (firstColumn + double(column) + 1.0) * framesPerColumn;
+        auto &cached = m_traceCache[size_t(c)];
+        const auto revision = channel.samples.rangeRevision(first - extra, count + extra);
+        if (!cached.valid || cached.firstFrame != firstFrameNumber - extra || cached.count != count + extra
+            || cached.framesPerColumn != framesPerColumn || cached.pointsOnly != m_pointsOnly
+            || cached.revision != revision) {
+            Trace trace;
+            trace.channel = c;
+            trace.color = channel.color;
+            trace.low = std::numeric_limits<float>::max();
+            trace.high = std::numeric_limits<float>::lowest();
+            auto widenTrace = [&](float value) {
+                if (std::isfinite(value)) {
+                    trace.low = std::min(trace.low, value);
+                    trace.high = std::max(trace.high, value);
                 }
-                frame += 1.0;
-                if (!std::isfinite(v))
-                    return;
-                float &lo = trace.lo[column];
-                float &hi = trace.hi[column];
-                if (std::isnan(lo)) {
-                    lo = hi = v;
-                } else {
-                    lo = std::min(lo, v);
-                    hi = std::max(hi, v);
-                }
-            });
-            std::for_each(trace.hi.begin(), trace.hi.end(), widenRange);
-        } else {
-            trace.lo.reserve(size_t(count + extra));
-            channel.samples.forEach(first - extra, count + extra, [&](float v) { trace.lo.push_back(v); });
+            };
+            if (decimate && !m_pointsOnly) {
+                trace.envelope = Binning::orderedEnvelope(channel.samples, first - extra, count + extra,
+                                                           range.firstFrameNumber - extra, framesPerColumn);
+                for (const auto &point : trace.envelope) widenTrace(point.value);
+            } else if (decimate) {
+                trace.lo.assign(size_t(columnCount), kNaN);
+                trace.hi.assign(size_t(columnCount), kNaN);
+                // 第 frame 帧落在哪一组(见上面 columnX 的说明)。帧号是一帧帧往上数的，不用每个点都做除法：
+                // 记着下一组从第几帧开始(nextStart)，数到了就换到下一组，每个点只比一下
+                double frame = double(range.firstFrameNumber);
+                size_t column = 0;
+                double nextStart = (firstColumn + 1.0) * framesPerColumn;
+                channel.samples.forEach(first, count, [&](float v) {
+                    while (frame >= nextStart && column + 1 < size_t(columnCount)) {
+                        ++column;
+                        nextStart = (firstColumn + double(column) + 1.0) * framesPerColumn;
+                    }
+                    frame += 1.0;
+                    if (!std::isfinite(v))
+                        return;
+                    float &lo = trace.lo[column];
+                    float &hi = trace.hi[column];
+                    if (std::isnan(lo)) {
+                        lo = hi = v;
+                    } else {
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                    }
+                });
+                std::for_each(trace.hi.begin(), trace.hi.end(), widenTrace);
+            } else {
+                trace.lo.reserve(size_t(count + extra));
+                channel.samples.forEach(first - extra, count + extra, [&](float v) { trace.lo.push_back(v); });
+            }
+            std::for_each(trace.lo.begin(), trace.lo.end(), widenTrace);
+            cached.trace = std::move(trace);
+            cached.firstFrame = firstFrameNumber - extra;
+            cached.count = count + extra;
+            cached.framesPerColumn = framesPerColumn;
+            cached.pointsOnly = m_pointsOnly;
+            cached.revision = revision;
+            cached.valid = true;
+            ++m_tracePreparationCount;
         }
-        std::for_each(trace.lo.begin(), trace.lo.end(), widenRange);
-
-        traces.push_back(std::move(trace));
+        if (cached.trace.low <= cached.trace.high) {
+            widenRange(cached.trace.low);
+            widenRange(cached.trace.high);
+        }
+        traces.push_back(std::cref(cached.trace));
     }
 
     // 参考波形：先算好要画的线，自动纵轴把它也算进去，不然参考比现在的大时会画到图外面
@@ -812,8 +855,7 @@ void WaveformView::paintEvent(QPaintEvent *)
 
     if (traces.empty()) {
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
-        m_measurePending = false;
-        m_measureRows.clear();
+        invalidateMeasurements();
         m_ySmoother.reset();
         if (!m_showAll && !m_shown.isEmpty()) {
             // 选了通道，只是这些通道现在还没有(设备没连、还没发到这么多路)：说清楚在等哪个
@@ -1345,65 +1387,105 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
     painter.restore();
 }
 
+WaveformView::MeasureKey WaveformView::measureKey(const TimeWindow::Range &range, const QList<int> &channels) const
+{
+    MeasureKey key;
+    key.from = range.firstFrameNumber;
+    key.to = range.firstFrameNumber + range.count - 1 - (range.fraction > 0.0 ? 1 : 0);
+    if (m_window->cursorsShown()) {
+        const auto a = m_window->cursorFrame(TimeWindow::CursorA);
+        const auto b = m_window->cursorFrame(TimeWindow::CursorB);
+        if (a != b) {
+            key.from = std::max(key.from, std::min(a, b));
+            key.to = std::min(key.to, std::max(a, b));
+        }
+    }
+    key.from = std::max(key.from, m_store->totalFrames() - m_store->bufferedFrames());
+    key.to = std::min(key.to, m_store->totalFrames() - 1);
+    key.low = m_yMin; key.high = m_yMax;
+    key.channels = channels.mid(0, kMaxListedChannels);
+    const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
+    for (int channel : key.channels)
+        key.revisions.append(m_store->channel(channel).samples.rangeRevision(qsizetype(key.from - oldest),
+                                                                          qsizetype(key.to - key.from + 1)));
+    key.fields = m_measureFields;
+    return key;
+}
+
+void WaveformView::applyMeasurements(Measurement result)
+{
+    QList<int> channels;
+    for (int c = 0; c < m_store->count(); ++c)
+        if (isChannelShown(c)) channels.append(c);
+    const auto current = measureKey(m_window->currentRange(), channels);
+    if (!m_measureShown || m_measurePanel.collapsed || current.channels != result.key.channels
+        || current.fields != result.key.fields || (m_window->isPaused() && !(current == result.key))) {
+        update();
+        return;
+    }
+    m_measureApplied = result.key;
+    m_measureRows = std::move(result.rows);
+    m_measurePending = false;
+    update();
+    emit measurementsReady();
+}
+
 // 自动测量：只统计横轴时间段和纵轴范围内的采样；开游标时再与 A、B 区间取交集
 void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels)
 {
     const QString title = tr("自动测量 · %1 项").arg(m_measureFields.size());
     if (m_measurePanel.collapsed) {
+        if (m_measureRequested) {
+            m_measureAnalysis->invalidate();
+            m_measureRequested.reset();
+        }
         m_measurePending = false;
         drawPanel(painter, m_measurePanel, title, QSizeF());
         return;
     }
-    qint64 from = range.firstFrameNumber;
-    qint64 to = range.firstFrameNumber + range.count - 1 - (range.fraction > 0.0 ? 1 : 0);
-    bool betweenCursors = false;
-    if (m_window->cursorsShown()) {
-        const qint64 a = m_window->cursorFrame(TimeWindow::CursorA);
-        const qint64 b = m_window->cursorFrame(TimeWindow::CursorB);
-        if (a != b) {
-            from = std::max(from, std::min(a, b));
-            to = std::min(to, std::max(a, b));
-            betweenCursors = true;
-        }
-    }
-    const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
-    from = std::max(from, oldest);
-    to = std::min(to, m_store->totalFrames() - 1);
-
-    // 通道变了马上算；时间段、纵轴变化每 200 ms 更新，避免缩放时逐帧重扫。
-    // 暂停且没有动画时仍由 onTick 补一次刷新，不能一直显示旧纵轴的结果。
-    bool sameChannels = m_measureRows.size() == size_t(std::min<qsizetype>(channels.size(), kMaxListedChannels));
-    for (size_t i = 0; sameChannels && i < m_measureRows.size(); ++i)
-        sameChannels = m_measureRows[i].channel == channels[qsizetype(i)];
-    const bool sameSpan = from == m_measureFrom && to == m_measureTo;
-    const bool sameBounds = m_measureYMin == m_yMin && m_measureYMax == m_yMax;
-    m_measurePending = !sameChannels || !sameSpan || !sameBounds;
-    if (!m_measureClock.isValid())
-        m_measureClock.start();
-    if (!sameChannels || (m_measurePending && m_measureClock.elapsed() >= 200)) {
-        m_measureRows.clear();
-        std::vector<float> samples;
-        const bool extended = m_measureFields.contains(QStringLiteral("integral"))
-                              || m_measureFields.contains(QStringLiteral("absoluteIntegral"))
-                              || m_measureFields.contains(QStringLiteral("stddev"));
-        for (int i = 0; i < channels.size() && i < kMaxListedChannels; ++i) {
-            samples.clear();
-            if (to >= from) {
-                samples.reserve(size_t(to - from + 1));
-                m_store->channel(channels[i]).samples.forEach(qsizetype(from - oldest), qsizetype(to - from + 1),
-                                                              [&](float v) {
-                    // 留下 NaN 占位，周期测量仍按原始帧号计算，不能压缩时间。
-                    samples.push_back(std::isfinite(v) && double(v) >= m_yMin && double(v) <= m_yMax ? v : kNaN);
-                });
+    const auto key = measureKey(range, channels);
+    const bool betweenCursors = m_window->cursorsShown()
+        && m_window->cursorFrame(TimeWindow::CursorA) != m_window->cursorFrame(TimeWindow::CursorB);
+    const bool upToDate = m_measureApplied && key == *m_measureApplied;
+    // 已提交的同一窗口不重复拷贝；大窗口的统计在后台完成，绘图只读取上次完整结果。
+    m_measurePending = !upToDate && (!m_measureRequested || !(key == *m_measureRequested));
+    if (!m_measureClock.isValid()) m_measureClock.start();
+    if (m_measurePending && (!m_measureRequested || key.channels != m_measureRequested->channels
+        || m_measureClock.elapsed() >= 200)) {
+        if (!m_measureRequested || m_window->isPaused() || key.channels != m_measureRequested->channels)
+            m_measureAnalysis->invalidate();
+        m_measureRequested = key;
+        const qint64 oldest = m_store->totalFrames() - m_store->bufferedFrames();
+        std::vector<std::vector<float>> inputs;
+        inputs.reserve(size_t(key.channels.size()));
+        for (int channel : key.channels) {
+            inputs.emplace_back();
+            auto &samples = inputs.back();
+            if (key.to >= key.from) {
+                samples.reserve(size_t(key.to - key.from + 1));
+                m_store->channel(channel).samples.forEach(qsizetype(key.from - oldest), qsizetype(key.to - key.from + 1),
+                                                        [&](float value) { samples.push_back(value); });
             }
-            m_measureRows.push_back({channels[i], Measure::compute(samples, extended)});
         }
-        m_measureFrom = from;
-        m_measureTo = to;
-        m_measureYMin = m_yMin;
-        m_measureYMax = m_yMax;
-        m_measurePending = false;
+        auto calculate = [key, inputs = std::move(inputs)]() mutable {
+            Measurement result;
+            result.key = key;
+            const bool extended = key.fields.contains(QStringLiteral("integral"))
+                || key.fields.contains(QStringLiteral("absoluteIntegral")) || key.fields.contains(QStringLiteral("stddev"));
+            for (size_t i = 0; i < inputs.size(); ++i) {
+                auto &samples = inputs[i];
+                // 留下 NaN 占位，不压缩时间，积分与周期仍按原始帧号计算。
+                for (float &value : samples)
+                    if (!std::isfinite(value) || value < key.low || value > key.high) value = kNaN;
+                result.rows.push_back({key.channels[qsizetype(i)], Measure::compute(samples, extended)});
+            }
+            return result;
+        };
         m_measureClock.restart();
+        m_measurePending = false;
+        if (std::max<qint64>(0, key.to - key.from + 1) * key.channels.size() <= 4096)
+            applyMeasurements(calculate()); // 小窗口即时完成，保留原有的即时反馈。
+        else m_measureAnalysis->submit(std::move(calculate));
     }
 
     // 测量值 5 位有效数字就够了：7 位的话末尾几位一直在跳，表也太宽

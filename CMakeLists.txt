@@ -292,6 +292,7 @@ qt_add_executable(appVelixHost
     src/ui/triggerdialog.cpp
     src/ui/spectrumview.h
     src/ui/spectrumview.cpp
+    src/ui/latestcomputation.h
     src/ui/tile.h
     src/ui/tile.cpp
     src/ui/tilecanvas.h
@@ -655,6 +656,10 @@ add_test(NAME tst_axissmoother COMMAND tst_axissmoother)
 qt_add_executable(tst_binning tests/tst_binning.cpp)
 target_link_libraries(tst_binning PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_binning COMMAND tst_binning)
+
+qt_add_executable(tst_computation tests/tst_computation.cpp src/ui/latestcomputation.h)
+target_link_libraries(tst_computation PRIVATE velixcore Qt6::Test Qt6::Concurrent)
+add_test(NAME tst_computation COMMAND tst_computation)
 qt_add_executable(tst_arraygrid tests/tst_arraygrid.cpp)
 target_link_libraries(tst_arraygrid PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_arraygrid COMMAND tst_arraygrid)
@@ -690,7 +695,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/shortcutdialog.h
     src/ui/helptext.cpp src/ui/helptext.h
 )
-target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
 
 qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
@@ -754,7 +759,7 @@ qt_add_executable(tst_waterfall tests/tst_waterfall.cpp
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
 )
-target_link_libraries(tst_waterfall PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_link_libraries(tst_waterfall PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_waterfall COMMAND tst_waterfall)
 qt_add_executable(tst_joystick tests/tst_joystick.cpp
     src/ui/lineending.cpp src/ui/lineending.h
@@ -870,7 +875,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
         src/ui/contourtile.cpp src/ui/contourtile.h
         src/ui/tile.cpp src/ui/tile.h
         src/ui/theme.cpp src/ui/theme.h)
-    target_link_libraries(tst_imagetile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+    target_link_libraries(tst_imagetile PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
     qt_add_resources(tst_imagetile "test_image_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_imagetile COMMAND tst_imagetile)
 

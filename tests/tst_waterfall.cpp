@@ -1,6 +1,10 @@
 // 频谱瀑布图：有新数据才算一行、最亮的频点在信号频率上、暂停不往下流、设置存取
 #include <QJsonObject>
 #include <QTest>
+#include <QSemaphore>
+#include <QScopeGuard>
+#include <memory>
+#include "ui/latestcomputation.h"
 
 #include <cmath>
 
@@ -15,6 +19,7 @@ class TestWaterfall : public QObject
 private slots:
     void rowsFollowSignal();
     void saveAndLoad();
+    void oldRowsCannotReappearAfterClear();
 };
 
 static void appendSine(ChannelStore &store, qint64 from, int count, double hz, double rate)
@@ -44,13 +49,13 @@ void TestWaterfall::rowsFollowSignal()
     appendSine(store, 0, 2000, 100.0, 1000.0);
     QVERIFY(tile.captureRow());
     QVERIFY(!tile.captureRow());  // 没新数据：不算
-    QCOMPARE(int(tile.view()->rows().size()), 1);
+    QTRY_COMPARE(int(tile.view()->rows().size()), 1);
     QVERIFY(std::abs(peakHz(tile.view()->rows().front()) - 100.0) < 2.0);
 
     // 频率变了：新的一行在最前面
     appendSine(store, 2000, 2000, 250.0, 1000.0);
     QVERIFY(tile.captureRow());
-    QCOMPARE(int(tile.view()->rows().size()), 2);
+    QTRY_COMPARE(int(tile.view()->rows().size()), 2);
     QVERIFY(std::abs(peakHz(tile.view()->rows().front()) - 250.0) < 2.0);
     QVERIFY(std::abs(peakHz(tile.view()->rows().back()) - 100.0) < 2.0);
 
@@ -82,6 +87,40 @@ void TestWaterfall::saveAndLoad()
     // 乱写的点数：按 1024
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"points", 1000}}}});
     QCOMPARE(tile.toJson().value("settings").toObject().value("points").toInt(), 1024);
+}
+
+void TestWaterfall::oldRowsCannotReappearAfterClear()
+{
+    auto gate = std::make_shared<QSemaphore>();
+    auto entered = std::make_shared<QSemaphore>();
+    std::vector<QFuture<void>> holds;
+    for (int i = 0; i < 2; ++i)
+        holds.push_back(QtConcurrent::run(controlComputationPool(), [gate, entered] { entered->release(); gate->acquire(); }));
+    const auto release = qScopeGuard([&] { gate->release(2); controlComputationPool()->waitForDone(); });
+    QTRY_COMPARE(entered->available(), 2);
+    ChannelStore store(10000);
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(1000);
+    FrameRateMeter meter(&store);
+    WaterfallTile tile("pending", &store, &window, &meter);
+    appendSine(store, 0, 2000, 100, 1000);
+    QVERIFY(tile.captureRow());
+    store.clear();
+    appendSine(store, 0, 2000, 250, 1000);
+    QVERIFY(tile.captureRow());
+    gate->release(2);
+    QTRY_COMPARE(tile.view()->rows().size(), size_t(1));
+    QVERIFY(std::abs(peakHz(tile.view()->rows().front()) - 250) < 2);
+    // 已经提交的下一行还没交付时暂停，不能在暂停后补上一行旧结果。
+    appendSine(store, 2000, 2000, 300, 1000);
+    QVERIFY(tile.captureRow());
+    window.setPaused(true);
+    QTest::qWait(80);
+    QCOMPARE(tile.view()->rows().size(), size_t(1));
+    window.setPaused(false);
+    QVERIFY(tile.captureRow());
+    QTRY_COMPARE(tile.view()->rows().size(), size_t(2));
+    QVERIFY(std::abs(peakHz(tile.view()->rows().front()) - 300) < 2);
 }
 
 QTEST_MAIN(TestWaterfall)

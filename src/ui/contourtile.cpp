@@ -1,6 +1,7 @@
 #include "ui/contourtile.h"
 #include "analysis/imagecontour.h"
 #include "ui/theme.h"
+#include "ui/latestcomputation.h"
 #include <QPainter>
 #include <QPainterPath>
 #include <QDialog>
@@ -79,6 +80,10 @@ ContourTile::ContourTile(const QString &title, QWidget *parent)
 {
     setContent(m_view);
     enableSettings();
+    m_computation = new LatestComputation<QVector<QPointF>>(this, [this](QVector<QPointF> points) {
+        m_view->points = std::move(points);
+        m_view->update();
+    });
 }
 void ContourTile::receiveImage(int id, const QImage &image)
 {
@@ -88,8 +93,15 @@ void ContourTile::receiveImage(int id, const QImage &image)
 }
 void ContourTile::rebuild()
 {
-    m_view->points = ImageContour::extract(m_latest, m_threshold, m_dark, m_samples);
     m_view->sourceSize = m_latest.size();
+    if (m_latest.isNull()) {
+        m_computation->invalidate();
+        m_view->points.clear();
+    } else {
+        m_computation->submit([image = m_latest, threshold = m_threshold, dark = m_dark, samples = m_samples] {
+            return ImageContour::extract(image, threshold, dark, samples);
+        });
+    }
     m_view->update();
 }
 QVector<QPointF> ContourTile::points() const { return m_view->points; }
@@ -133,6 +145,7 @@ void ContourTile::openSettings()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (dialog.exec() != QDialog::Accepted) return;
+    m_computation->invalidate();
     if (m_id != id->value()) m_latest = {};
     m_id = id->value(); m_threshold = threshold->value(); m_samples = samples->value();
     m_dark = color->currentIndex() == 0;

@@ -1,4 +1,5 @@
 #include "ui/waterfalltile.h"
+#include "ui/latestcomputation.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -209,6 +210,18 @@ WaterfallTile::WaterfallTile(const QString &title, ChannelStore *store, TimeWind
     , m_view(new WaterfallView(this))
 {
     m_clock.start();
+    m_analysis = new LatestComputation<Analysis>(this, [this](Analysis result) {
+        if (!m_window->isPaused() && !result.row.decibels.empty()) {
+            m_completedTotal = result.total;
+            m_view->addRow(std::move(result.row));
+        }
+    });
+    connect(m_window, &TimeWindow::changed, this, [this] {
+        if (m_window->isPaused() && m_analysis->isRunning()) {
+            m_analysis->invalidate();
+            m_lastTotal = m_completedTotal;
+        }
+    });
     enableSettings();
     setContent(m_view);
     m_view->setToolTip(tr("一行是一次频谱，最新的在最上面往下流，越亮越强。右键「设置…」选通道、点数、颜色范围"));
@@ -219,8 +232,9 @@ WaterfallTile::WaterfallTile(const QString &title, ChannelStore *store, TimeWind
     // 数据清空了 / 换了数据源：以前的行跟现在的数据对不上了
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         if (m_store->totalFrames() == 0) {
+            m_analysis->invalidate();
             m_view->clear();
-            m_lastTotal = -1;
+            m_lastTotal = m_completedTotal = -1;
         }
         refreshInfo();
     });
@@ -258,18 +272,19 @@ bool WaterfallTile::captureRow()
     std::vector<float> samples;
     samples.reserve(size_t(count));
     m_store->channel(m_channel).samples.forEach(buffered - count, count, [&](float v) { samples.push_back(v); });
-    const Spectrum::Result spectrum = Spectrum::compute(samples, rate);
-    if (spectrum.sampleCount == 0)
-        return false;
-
-    WaterfallView::Row row;
-    row.binHz = spectrum.binHz;
-    row.msecs = m_clock.elapsed();
-    row.decibels.reserve(spectrum.amplitude.size());
-    for (float a : spectrum.amplitude)
-        row.decibels.push_back(a > 0.0f ? float(20.0 * std::log10(double(a))) : float(kFloorDb));
-    m_view->addRow(std::move(row));
     m_lastTotal = total;
+    m_analysis->submit([samples = std::move(samples), rate, total, msecs = m_clock.elapsed()] {
+        Analysis result;
+        result.total = total;
+        const auto spectrum = Spectrum::compute(samples, rate);
+        if (spectrum.sampleCount == 0) return result;
+        result.row.binHz = spectrum.binHz;
+        result.row.msecs = msecs;
+        result.row.decibels.reserve(spectrum.amplitude.size());
+        for (float a : spectrum.amplitude)
+            result.row.decibels.push_back(a > 0.0f ? float(20.0 * std::log10(double(a))) : float(kFloorDb));
+        return result;
+    });
     return true;
 }
 
@@ -283,7 +298,10 @@ void WaterfallTile::refreshInfo()
 
 void WaterfallTile::fillContextMenu(QMenu *menu)
 {
-    menu->addAction(tr("清空"), m_view, &WaterfallView::clear);
+    menu->addAction(tr("清空"), this, [this] {
+        m_analysis->invalidate();
+        m_view->clear();
+    });
 }
 
 void WaterfallTile::openSettings()
@@ -339,6 +357,8 @@ void WaterfallTile::openSettings()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
+    m_analysis->invalidate();
+
     const int newChannel = channel->currentData().toInt();
     const int newPoints = points->currentData().toInt();
     if (newChannel != m_channel || newPoints != m_points || rate->value() != m_manualRate)
@@ -347,7 +367,7 @@ void WaterfallTile::openSettings()
     m_points = newPoints;
     m_rangeDb = range->value();
     m_manualRate = rate->value();
-    m_lastTotal = -1;
+    m_lastTotal = m_completedTotal = -1;
     refreshInfo();
 }
 
@@ -359,6 +379,7 @@ QJsonObject WaterfallTile::saveSettings() const
 
 void WaterfallTile::loadSettings(const QJsonObject &settings)
 {
+    m_analysis->invalidate();
     m_channel = qMax(0, settings.value("channel").toInt(0));
     m_points = settings.value("points").toInt(1024);
     if (std::find(std::begin(kPointChoices), std::end(kPointChoices), m_points) == std::end(kPointChoices))
@@ -366,19 +387,23 @@ void WaterfallTile::loadSettings(const QJsonObject &settings)
     m_rangeDb = qBound(10.0, settings.value("rangeDb").toDouble(60.0), 160.0);
     m_manualRate = qMax(0.0, settings.value("sampleRate").toDouble(0.0));
     m_view->clear();
-    m_lastTotal = -1;
+    m_lastTotal = m_completedTotal = -1;
     refreshInfo();
 }
 
 // 删了 / 插了一个 function 通道：看的通道编号跟着挪；正好是被删的那个就换成第 0 个
 void WaterfallTile::channelRemoved(int index)
 {
+    m_analysis->invalidate();
+    m_lastTotal = m_completedTotal = -1;
     m_channel = afterRemoval(m_channel, index, 0);
     refreshInfo();
 }
 
 void WaterfallTile::channelInserted(int index)
 {
+    m_analysis->invalidate();
+    m_lastTotal = m_completedTotal = -1;
     m_channel = afterInsertion(m_channel, index);
     refreshInfo();
 }

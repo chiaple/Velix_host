@@ -14,6 +14,7 @@ class ChannelStore;
 class FrameRateMeter;
 class TimeWindow;
 class QTimer;
+template <typename Result> class LatestComputation;
 
 // 频谱图：把上面波形图正在显示的那一段数据做 FFT，画出每个频率上的幅值。
 // 画哪几个通道跟着波形图走；用哪一段数据跟着共用的 TimeWindow 走(缩放、暂停、往回翻都跟着变)。
@@ -75,6 +76,11 @@ public:
 
     // 现在用的采样率，0 表示还不知道
     double sampleRate() const;
+    // 当前已经完成的结果（界面线程访问，有效期到下次 analysisReady）。
+    const Spectrum::Result *spectrum(int channel) const;
+
+signals:
+    void analysisReady();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -93,9 +99,20 @@ private:
         int channel = 0;
         Spectrum::Result spectrum;
     };
+    struct Analysis
+    {
+        std::vector<Trace> traces;
+        qint64 firstFrame = 0;
+        qsizetype rangePoints = 0;
+        qsizetype usedPoints = 0;
+        double rate = 0;
+        QList<int> channels;
+        QList<quint64> revisions;
+    };
 
     void onTick();
     void recompute();
+    QList<quint64> inputRevisions(const QList<int> &channels) const;
     QRectF plotRect() const;
     double maxFrequency() const;  // 能显示的最高频率 = 采样率的一半
     void viewRange(double &low, double &high) const;
@@ -126,8 +143,10 @@ private:
     qint64 m_lastFirstFrame = -1;
     qsizetype m_lastCount = -1;
     QList<int> m_lastChannels;
+    QList<quint64> m_lastRevisions;
     double m_lastRate = 0.0;
     bool m_dirty = true;
+    LatestComputation<Analysis> *m_analysis = nullptr;
     qsizetype m_usedPoints = 0;   // 这次 FFT 用了多少个点
     qsizetype m_rangePoints = 0;  // 波形图显示了多少个点(太多时只算最近的一部分)
 

@@ -8,13 +8,16 @@
 #include <QWidget>
 
 #include <vector>
+#include <optional>
 
 #include "analysis/axissmoother.h"
 #include "analysis/measure.h"
+#include "analysis/binning.h"
 #include "data/timewindow.h"
 
 class QTimer;
 class ChannelStore;
+template <typename Result> class LatestComputation;
 
 // 实时波形：用 QPainter 自己画。画哪一段由共用的 TimeWindow 决定，画哪些通道由这个图自己记住。
 //
@@ -69,6 +72,7 @@ public:
 
 signals:
     void shownChannelsChanged();  // 选了 / 取消了通道，或者切换了"显示全部"
+    void measurementsReady();
 
 public:
     // 自动纵轴的范围变了时滑过去还是一下跳过去(「设置」里的「纵轴平滑」总开关)
@@ -114,14 +118,9 @@ public:
     QStringList measurementFields() const { return m_measureFields; }
     void setMeasurementFields(const QStringList &fields);
     bool measureShown() const { return m_measureShown; }
-    void setMeasureShown(bool shown)
-    {
-        if (shown && m_measureFields.isEmpty()) m_measureFields = defaultMeasurementFields();
-        m_measureShown = shown;
-        m_measurePending = false;
-        m_measureRows.clear();
-        update();
-    }
+    void setMeasureShown(bool shown);
+    const Measure::Result *measurement(int channel) const;
+    quint64 tracePreparationCount() const { return m_tracePreparationCount; }
 
     QJsonObject measurementPanelSettings() const;
     void setMeasurementPanelSettings(const QJsonObject &settings);
@@ -198,6 +197,26 @@ private:
     TimeWindow *m_window;
     QTimer *m_timer;  // 定时重画
     bool m_pointsOnly = false;
+    struct Trace
+    {
+        int channel = 0;
+        QColor color;
+        std::vector<float> lo, hi;
+        std::vector<Binning::EnvelopePoint> envelope;
+        float low = 0, high = 0;
+    };
+    struct TraceCache
+    {
+        Trace trace;
+        qint64 firstFrame = -1;
+        qsizetype count = 0;
+        double framesPerColumn = 0;
+        quint64 revision = 0;
+        bool pointsOnly = false;
+        bool valid = false;
+    };
+    std::vector<TraceCache> m_traceCache;
+    quint64 m_tracePreparationCount = 0;
 
     bool m_showAll = false;
     QSet<int> m_shown;  // 不是"显示全部"时，要显示的通道编号
@@ -246,14 +265,34 @@ private:
         int channel = 0;
         Measure::Result result;
     };
+    struct MeasureKey
+    {
+        qint64 from = 0, to = -1;
+        double low = 0, high = 0;
+        QList<int> channels;
+        QList<quint64> revisions;
+        QStringList fields;
+        bool operator==(const MeasureKey &other) const
+        {
+            return from == other.from && to == other.to && low == other.low && high == other.high
+                   && channels == other.channels && revisions == other.revisions && fields == other.fields;
+        }
+    };
+    struct Measurement
+    {
+        MeasureKey key;
+        std::vector<MeasureRow> rows;
+    };
+    MeasureKey measureKey(const TimeWindow::Range &range, const QList<int> &channels) const;
+    void applyMeasurements(Measurement result);
+    void invalidateMeasurements();
+    LatestComputation<Measurement> *m_measureAnalysis = nullptr;
+    std::optional<MeasureKey> m_measureRequested;
+    std::optional<MeasureKey> m_measureApplied;
     QStringList m_measureFields = defaultMeasurementFields();
     bool m_measureShown = false;
     std::vector<MeasureRow> m_measureRows;
-    qint64 m_measureFrom = -1;  // 上次量的是哪一段(帧编号，含两头)
-    qint64 m_measureTo = -1;
     QElapsedTimer m_measureClock;
-    double m_measureYMin = 0.0;
-    double m_measureYMax = 0.0;
     bool m_measurePending = false;
 
     bool m_infoVisible = true;
