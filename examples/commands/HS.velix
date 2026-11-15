@@ -1,0 +1,295 @@
+{
+  "velixConfig": 1,
+  "parts": {
+    "commands": [
+      {
+        "id": "f7aa92be-6b12-5d81-a44b-ee54b0cd121d",
+        "name": "SENSORUSE",
+        "content": "SENSORUSE",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "1f49b643-1d06-5016-a1c4-3e365c5feb72",
+        "name": "SENSORLESS",
+        "content": "SENSORLESS",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "cc15fc15-dcca-53c0-ad2f-fcfa7049aaa9",
+        "name": "IDENTIFY",
+        "content": "IDENTIFY",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "8a1ddc40-0aa4-5fee-8f4b-677c757adfe9",
+        "name": "SMO",
+        "content": "SMO",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "66d56478-49ea-571b-88b1-712e527cb4ec",
+        "name": "NLFO",
+        "content": "NLFO",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "ecf28b79-5ada-56d2-bb5b-b044f2c5378e",
+        "name": "STROG",
+        "content": "STROG",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "fb4c631c-7ad9-5d50-b77e-f60004ba0489",
+        "name": "HFI",
+        "content": "HFI",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "56022dc8-e346-51bf-b6d9-5f62441f95b4",
+        "name": "HFISMO",
+        "content": "HFISMO",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "8d801955-9da4-5111-8baa-6a570e9a1ba0",
+        "name": "STOP",
+        "content": "STOP",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "2b9090d1-76f4-5431-82c3-377d7530081b",
+        "name": "SET_SPEED <rpm>",
+        "content": "SET_SPEED ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "fc8522b3-d3d1-54dd-8cfc-685c2f762dce",
+        "name": "SET_POS <deg>",
+        "content": "SET_POS ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "036fe7b7-cdaa-571a-ab96-e793bdb232f2",
+        "name": "SET_CUR <A>",
+        "content": "SET_CUR ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "cbfeb5f3-0136-5821-8d13-8194b61b0a7c",
+        "name": "LDQ",
+        "content": "LDQ",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "b1b6ada2-6bdb-5da7-a47d-7f77df81e2ee",
+        "name": "FLUXID",
+        "content": "FLUXID",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "c3802a04-9541-54b7-9772-3b223554343c",
+        "name": "COGCAL",
+        "content": "COGCAL",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "1dfd8fec-ed58-5af4-a313-dd373accdea8",
+        "name": "COGCAL FAST",
+        "content": "COGCAL FAST",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "2c530414-a7b2-5902-9abd-5e2f92906058",
+        "name": "DETENT <deg>",
+        "content": "DETENT ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "783b603a-37a1-564c-9f2b-2e08fbb571f9",
+        "name": "DETENT_OFF",
+        "content": "DETENT_OFF",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "3b23bdce-f4b7-5007-acbb-6b35b4574582",
+        "name": "FLYWHEEL",
+        "content": "FLYWHEEL",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "ae8df0e2-ffdb-524d-9697-b89035c2f890",
+        "name": "FLYWHEEL_OFF",
+        "content": "FLYWHEEL_OFF",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "612ba69c-41e1-5232-a3cc-a1ca158177dc",
+        "name": "SET_DRAG <A>",
+        "content": "SET_DRAG ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "18a47bb9-ed5d-5a46-93f9-07ad58ea63c7",
+        "name": "SET_COAST <s>",
+        "content": "SET_COAST ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "245c26c0-e5ee-54e4-b6b1-48a9a46d385e",
+        "name": "COGGAIN <x>",
+        "content": "COGGAIN ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "a5de0798-4fb2-5883-9091-ec577f2b902d",
+        "name": "DQFF <x>",
+        "content": "DQFF ${value}",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 参数指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "9355afd0-a702-5aef-8e04-ae8a485e527d",
+        "name": "ENCTEST",
+        "content": "ENCTEST",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "8bd2703b-fd7a-53aa-913d-7f4fd46e2e98",
+        "name": "ENCSPIN",
+        "content": "ENCSPIN",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "54cb84a4-06a2-5540-bc58-4a68b3e75609",
+        "name": "GET_STATUS",
+        "content": "GET_STATUS",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "33fbef3d-ffb6-5601-98a7-89e418580b24",
+        "name": "TONE1",
+        "content": "TONE1",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "926d8c8b-01b8-56dc-addf-45310edf6d1f",
+        "name": "TONE2",
+        "content": "TONE2",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "f9beb9ee-78ac-5df1-9a86-1ae97b5e3de9",
+        "name": "TONE3",
+        "content": "TONE3",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "4c93eb22-64cc-5190-b651-10fdea76e489",
+        "name": "TONE4",
+        "content": "TONE4",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      },
+      {
+        "id": "8206e2e3-9628-5b8b-9566-d564077306c4",
+        "name": "TONE5",
+        "content": "TONE5",
+        "format": "text",
+        "lineEnding": "\r\n",
+        "group": "HS · 固定指令",
+        "intervalMs": 1000
+      }
+    ]
+  }
+}
