@@ -288,6 +288,7 @@ qt_add_executable(appVelixHost
     src/ui/helptext.h
     src/ui/helptext.cpp
     src/ui/waveformview.h
+    src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/waveformview.cpp
     src/ui/plotstyle.h
     src/ui/plotvalue.h
@@ -702,6 +703,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/channellistmodel.h
     src/ui/theme.cpp
     src/ui/theme.h
+    src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/waveformview.cpp
     src/ui/waveformview.h
     src/ui/shortcuts.cpp
@@ -820,6 +822,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/waveformtile.cpp src/ui/waveformtile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
+    src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/waveformview.cpp src/ui/waveformview.h
     src/ui/spectrumview.cpp src/ui/spectrumview.h
     src/ui/triggerdialog.cpp src/ui/triggerdialog.h

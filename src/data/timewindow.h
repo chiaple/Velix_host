@@ -87,6 +87,7 @@ public:
     // 定时回放专用；最快回放、实时设备和触发仍使用原来的接收位置。
     void setPlaybackScrollEnabled(bool enabled);
     void notePlaybackFrames(double recordedMs, double speed);
+    void beginPresentationFrame(quint64 serial);
     double playbackPresentationEnd() const; // 未启用、暂停或触发时为 NaN，绘图器据此在包间继续刷新。
 
 
@@ -154,6 +155,7 @@ signals:
 private:
     double liveEnd() const;
     double presentationNow() const;
+    quint64 m_displayFrameSerial = 0;
     mutable bool m_presentationTimeCached = false;
     mutable double m_presentationTimeMs = 0;
 

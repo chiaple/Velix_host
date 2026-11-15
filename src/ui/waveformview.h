@@ -18,6 +18,7 @@
 #include "data/timewindow.h"
 
 class QTimer;
+class DisplayFrameClock;
 class ChannelStore;
 template <typename Result> class LatestComputation;
 
@@ -48,6 +49,7 @@ class WaveformView : public QWidget
 
 public:
     WaveformView(ChannelStore *store, TimeWindow *window, QWidget *parent = nullptr);
+    ~WaveformView() override;
 
     // "显示全部"：以后新出现的通道也自动显示
     bool showsAllChannels() const { return m_showAll; }
@@ -82,7 +84,7 @@ public:
     void setYSmoothing(bool on)
     {
         m_ySmoother.setEnabled(on);
-        update();
+        requestVisualFrame();
     }
     void setManualYRange(double min, double max);
     // 只画点、不画两点之间的连线(右键「只画点」)：看采样点到底落在哪、数据是不是断续的
@@ -90,7 +92,7 @@ public:
     void setPointsOnly(bool on)
     {
         m_pointsOnly = on;
-        update();
+        requestVisualFrame();
     }
 
     // 参考波形(右键「参考波形」)：以前存的 CSV 当虚线叠在现在的波形上，跟示波器的 REF 一样，对比这次和上次。
@@ -123,6 +125,8 @@ public:
     void setMeasureShown(bool shown);
     const Measure::Result *measurement(int channel) const;
     QJsonObject measurementReport() const;
+    void setDisplayFrameClock(DisplayFrameClock *clock);
+    double presentedFrameEnd() const { return m_lastPresentedEnd; }
     quint64 tracePreparationCount() const { return m_tracePreparationCount; }
     quint64 rasterPreparationCount() const { return m_rasterPreparationCount; }
 
@@ -133,7 +137,7 @@ public:
 
     // 右上角的"帧率 · 点数 · 通道数"：平时显示，鼠标移到控件上时由控件关掉，让出地方看波形
     void setInfoVisible(bool visible);
-    void setCloseControl(QWidget *control) { m_closeControl = control; update(); }
+    void setCloseControl(QWidget *control) { m_closeControl = control; requestVisualFrame(); }
     // 控件名字标签浮在绘图区左上角，占了多宽：左上角的「已暂停」「纵轴手动」从它右边接着画
     void setTitleReserve(int width);
 
@@ -152,6 +156,10 @@ protected:
 
 private:
     void onTick();
+    void requestVisualFrame();
+    bool needsFrame() const;
+    bool displayFrame(quint64 serial);
+    TimeWindow::Range displayedRange() const;
     void updateRefreshRate();
     void countFrameRate();
     void drawHint(QPainter &painter, const QString &text);
@@ -199,7 +207,11 @@ private:
 
     ChannelStore *m_store;
     TimeWindow *m_window;
-    QTimer *m_timer;  // 定时重画
+    QTimer *m_timer;  // 无屏幕同步时负责绘制；有屏幕同步时仅唤醒空闲的显示时钟。
+    QPointer<DisplayFrameClock> m_displayClock;
+    std::optional<TimeWindow::Range> m_displayRange;
+    bool m_frameDirty = false;
+    bool m_countFramePending = false;
     bool m_pointsOnly = false;
     struct Trace
     {

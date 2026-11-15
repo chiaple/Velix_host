@@ -1,5 +1,7 @@
 #include "ui/smoothing.h"
 #include "ui/waveformview.h"
+#include "ui/displayframeclock.h"
+#include <QGuiApplication>
 
 #include <QFontDatabase>
 #include <QJsonArray>
@@ -92,19 +94,29 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
         m_traceCache.clear();
         m_rasterCache.clear();
         invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
-        update();
+        m_displayRange.reset();
+        requestVisualFrame();
     });
-    connect(m_window, &TimeWindow::changed, this, qOverload<>(&QWidget::update));
-    connect(m_window, &TimeWindow::transitionStep, this, qOverload<>(&QWidget::update));  // 继续时滑过去 / 淡入
+    connect(m_window, &TimeWindow::changed, this, [this] {
+        m_displayRange.reset();
+        requestVisualFrame();
+    });
+    connect(m_window, &TimeWindow::transitionStep, this, &WaveformView::requestVisualFrame);
 
     m_fpsClock.start();
+}
+
+WaveformView::~WaveformView()
+{
+    m_timer->stop();
+    if (m_displayClock) m_displayClock->unsubscribe(this);
 }
 
 void WaveformView::setShowAllChannels(bool showAll)
 {
     m_showAll = showAll;
     m_shown.clear();
-    update();
+    requestVisualFrame();
     emit shownChannelsChanged();
 }
 
@@ -131,7 +143,7 @@ void WaveformView::setAutoY()
     if (!m_autoY)
         m_ySmoother.setCurrent(m_yMin, m_yMax);  // 从手动时看到的范围滑到自动算出的范围
     m_autoY = true;
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::setManualYRange(double min, double max)
@@ -143,7 +155,7 @@ void WaveformView::setManualYRange(double min, double max)
     m_yZoom.stop();  // 直接设的范围(拖动平移、读布局)马上到位，停掉滚轮缩放的过渡
     m_yMin = min;
     m_yMax = max;
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::setChannelShown(int index, bool shown)
@@ -158,7 +170,7 @@ void WaveformView::setChannelShown(int index, bool shown)
         m_shown.insert(index);
     else
         m_shown.remove(index);
-    update();
+    requestVisualFrame();
     emit shownChannelsChanged();
 }
 
@@ -173,7 +185,7 @@ void WaveformView::channelRemoved(int index)
     if (shifted == m_shown)
         return;
     m_shown = shifted;
-    update();
+    requestVisualFrame();
     emit shownChannelsChanged();
 }
 
@@ -184,7 +196,7 @@ void WaveformView::removeMissingChannels()
         if (index >= 0 && index < m_store->count()) valid.insert(index);
     if (valid == m_shown) return;
     m_shown = valid;
-    update();
+    requestVisualFrame();
     emit shownChannelsChanged();
 }
 
@@ -196,11 +208,11 @@ void WaveformView::channelInserted(int index)
     if (shifted == m_shown)
         return;
     m_shown = shifted;
-    update();
+    requestVisualFrame();
     emit shownChannelsChanged();
 }
 
-// 按所在屏幕的刷新率设重画间隔
+// 无原生同步时的后备刷新间隔；Cocoa 上仅用于唤醒空闲的屏幕时钟。
 void WaveformView::updateRefreshRate()
 {
     const QScreen *s = screen();
@@ -218,11 +230,14 @@ void WaveformView::showEvent(QShowEvent *event)
     if (QWindow *handle = window()->windowHandle())
         connect(handle, &QWindow::screenChanged, this, &WaveformView::updateRefreshRate, Qt::UniqueConnection);
     updateRefreshRate();
+    if (QGuiApplication::platformName() == QLatin1String("cocoa"))
+        setDisplayFrameClock(DisplayFrameClock::forWidget(this));
 }
 
 void WaveformView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
+    setDisplayFrameClock(nullptr);
     m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
@@ -230,22 +245,76 @@ void WaveformView::hideEvent(QHideEvent *event)
 }
 
 // 定时器到了：有新数据才重画。update() 只是"预约"一次重画，Qt 会合并多次预约，在合适的时候调 paintEvent
+void WaveformView::setDisplayFrameClock(DisplayFrameClock *clock)
+{
+    if (m_displayClock == clock) return;
+    if (m_displayClock) m_displayClock->unsubscribe(this);
+    m_displayClock = clock;
+    m_displayRange.reset();
+    m_frameDirty = true;
+    m_countFramePending = true;
+    if (clock) {
+        clock->subscribe(this, [this](quint64 serial) { return displayFrame(serial); });
+        clock->requestFrame();
+    }
+}
+
+void WaveformView::requestVisualFrame()
+{
+    m_frameDirty = true;
+    if (m_displayClock) m_displayClock->requestFrame();
+    else QWidget::update();
+}
+
+bool WaveformView::needsFrame() const
+{
+    const bool newData = !m_window->isPaused() && m_store->totalFrames() != m_lastRefreshTotal;
+    const double presentation = m_window->playbackPresentationEnd();
+    const bool moved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
+    return m_frameDirty || m_yAnimating || m_window->isTransitioning() || newData || moved
+        || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200);
+}
+
+bool WaveformView::displayFrame(quint64 serial)
+{
+    if (!isVisible()) return false;
+    m_window->beginPresentationFrame(serial);
+    if (!needsFrame()) return false;
+    m_lastRefreshTotal = m_store->totalFrames();
+    m_displayRange = m_window->currentRange();
+    m_frameDirty = false;
+    m_countFramePending = true;
+    QWidget::update();
+    return true;
+}
+
 void WaveformView::onTick()
 {
     if (!isVisible()) return;
-    // 纵轴还在往新范围滑：没有新数据(或者暂停了)也接着画，一直画到滑到位
-    const qint64 total = m_store->totalFrames();
-    const bool newData = !m_window->isPaused() && total != m_lastRefreshTotal;
-    m_lastRefreshTotal = total;
-    const double presentation = m_window->playbackPresentationEnd();
-    const bool presentationMoved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
-    if (m_yAnimating || newData || presentationMoved
-        || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200))
-        update();
+    if (!m_displayClock && QGuiApplication::platformName() == QLatin1String("cocoa"))
+        setDisplayFrameClock(DisplayFrameClock::forWidget(this));
+    if (m_displayClock) {
+        // 定时器不再推进画面；活动期间下一帧由 display-link 连续预约。
+        if (!m_displayClock->isPending() && needsFrame()) m_displayClock->requestFrame();
+    } else {
+        if (needsFrame()) QWidget::update();
+        m_lastRefreshTotal = m_store->totalFrames();
+        m_frameDirty = false;
+    }
+    if (m_fpsClock.elapsed() >= 1000) countFrameRate();
+}
 
-    // 没有新数据时也要让 FPS 读数归零
-    if (m_fpsClock.elapsed() >= 1000)
-        countFrameRate();
+TimeWindow::Range WaveformView::displayedRange() const
+{
+    if (m_displayClock && m_displayRange) {
+        auto range = *m_displayRange;
+        const qint64 first = range.firstFrameNumber - (m_store->totalFrames() - m_store->bufferedFrames());
+        if (first >= 0 && first + range.count <= m_store->bufferedFrames()) {
+            range.first = qsizetype(first); // 收包覆盖了环形缓冲区前端，绝对帧位置仍保持不变。
+            return range;
+        }
+    }
+    return m_window->currentRange();
 }
 
 void WaveformView::countFrameRate()
@@ -303,7 +372,7 @@ void WaveformView::setMeasurementFields(const QStringList &fields)
     if (normalized == m_measureFields) return;
     m_measureFields = normalized;
     invalidateMeasurements(); // 扩展项目改变后必须重算。
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::setMeasureShown(bool shown)
@@ -311,7 +380,7 @@ void WaveformView::setMeasureShown(bool shown)
     if (shown && m_measureFields.isEmpty()) m_measureFields = defaultMeasurementFields();
     m_measureShown = shown;
     invalidateMeasurements();
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::invalidateMeasurements()
@@ -395,7 +464,7 @@ void WaveformView::setMeasurementPanelSettings(const QJsonObject &settings)
     m_cursorPanel = read(settings.value("cursor").toObject(), QPointF(1.0, 0.0));
     m_measurePanel = read(settings.value("measure").toObject(), QPointF(1.0, 1.0));
     m_dragPanel = nullptr;
-    update();
+    requestVisualFrame();
 }
 
 QRectF WaveformView::panelBounds() const
@@ -462,7 +531,7 @@ void WaveformView::movePanel(FloatingPanel &panel, const QPointF &topLeft)
     };
     panel.anchor = QPointF(anchor(topLeft.x(), bounds.left(), travelX, panel.anchor.x()),
                            anchor(topLeft.y(), bounds.top(), travelY, panel.anchor.y()));
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::setInfoVisible(bool visible)
@@ -470,13 +539,13 @@ void WaveformView::setInfoVisible(bool visible)
     if (m_infoVisible == visible)
         return;
     m_infoVisible = visible;
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::setTitleReserve(int width)
 {
     m_titleReserve = width;
-    update();
+    requestVisualFrame();
 }
 
 QRectF WaveformView::plotRect() const
@@ -517,7 +586,7 @@ int WaveformView::cursorNear(double x) const
 {
     if (!m_window->cursorsShown())
         return -1;
-    const TimeWindow::Range range = m_window->currentRange();
+    const TimeWindow::Range range = displayedRange();
     if (range.count < 2)
         return -1;
     // 两条都在附近(挨得很近)：挑离鼠标近的那条
@@ -583,7 +652,7 @@ void WaveformView::zoomY(double factor, double y)
     m_autoY = false;  // 从自动切到手动：从现在看到的范围开始滑
     if (!wasZooming)
         m_yZoomClock.start();
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::mousePressEvent(QMouseEvent *event)
@@ -596,7 +665,7 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
         if (panel->foldRect.contains(event->position())) {
             panel->collapsed = !panel->collapsed;
             m_measurePending = false;
-            update();
+            requestVisualFrame();
         } else {
             m_dragPanel = panel;
             m_panelDragOffset = event->position() - panel->rect.topLeft();
@@ -614,7 +683,7 @@ void WaveformView::mousePressEvent(QMouseEvent *event)
     if (cursor >= 0) {
         m_dragCursor = cursor;
         m_activeCursor = TimeWindow::Cursor(cursor);
-        update();
+        requestVisualFrame();
         return;
     }
     m_dragAxis = DragAxis::Undecided;
@@ -630,7 +699,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
     // 没按键也会收到(控件打开了 mouseTracking)：记下鼠标在哪，重画十字线和读数
     m_hoverPos = pos;
     m_hovering = true;
-    update();
+    requestVisualFrame();
 
     if (m_dragPanel) {
         if (event->buttons() & Qt::LeftButton) {
@@ -646,7 +715,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     if (m_dragCursor >= 0) {
-        m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(m_window->currentRange(), pos.x()));
+        m_window->setCursorFrame(TimeWindow::Cursor(m_dragCursor), frameAtX(displayedRange(), pos.x()));
         return;
     }
     if (m_dragAxis == DragAxis::None) {
@@ -684,7 +753,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         // 像素换算成帧数，不够一帧的也挪(TimeWindow 记着零头)，画面跟着鼠标走
         if (!m_window->isPaused())
             m_window->setPaused(true);
-        const double framesPerPixel = double(qMax<qsizetype>(1, m_window->currentRange().count - 1)) / plot.width();
+        const double framesPerPixel = double(qMax<qsizetype>(1, displayedRange().count - 1)) / plot.width();
         m_window->scrollByFrames((pos.x() - m_dragLastX) * framesPerPixel);
         m_dragLastX = pos.x();
     }
@@ -707,7 +776,7 @@ void WaveformView::mouseDoubleClickEvent(QMouseEvent *event)
             panel->collapsed = !panel->collapsed;
             m_dragPanel = nullptr;
             m_measurePending = false;
-            update();
+            requestVisualFrame();
         } else {
             setAutoY();
         }
@@ -717,7 +786,7 @@ void WaveformView::mouseDoubleClickEvent(QMouseEvent *event)
 void WaveformView::leaveEvent(QEvent *event)
 {
     m_hovering = false;
-    update();
+    requestVisualFrame();
     QWidget::leaveEvent(event);
 }
 
@@ -758,7 +827,10 @@ bool WaveformView::event(QEvent *event)
 
 void WaveformView::paintEvent(QPaintEvent *)
 {
-    ++m_paintsThisSecond;
+    const bool advanceAnimation = !m_displayClock || m_countFramePending;
+    if (!m_displayClock) m_frameDirty = false;
+    if (advanceAnimation) ++m_paintsThisSecond;
+    m_countFramePending = false; // 背景、遮挡恢复及鼠标重绘不冒充新的波形帧。
     countFrameRate();
 
     QPainter painter(this);
@@ -766,18 +838,18 @@ void WaveformView::paintEvent(QPaintEvent *)
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
-    m_yAnimating = false;  // 先当成不用接着画；画到纵轴那一步再按平滑器的结果改。中途提前返回时就不会一直重画
+    if (advanceAnimation) m_yAnimating = false; // 背景重绘沿用上一帧坐标轴，不能额外推进动画。
 
     // ---- 1. 这次画哪一段：由共用的时间窗口决定，几个图画的是同一段 ----
-    const TimeWindow::Range range = m_window->currentRange();
+    const TimeWindow::Range range = displayedRange();
     const qsizetype first = range.first;
     const qsizetype count = range.count;
     const qint64 firstFrameNumber = range.firstFrameNumber;
     m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
-    if (plot.width() < 20 || plot.height() < 20)
-        return;
+    if (plot.width() < 20 || plot.height() < 20) { m_yAnimating = false; return; }
     if (count < 2) {
+        m_yAnimating = false;
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         invalidateMeasurements();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
@@ -907,6 +979,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (traces.empty()) {
+        m_yAnimating = false;
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         invalidateMeasurements();
         m_ySmoother.reset();
@@ -923,30 +996,32 @@ void WaveformView::paintEvent(QPaintEvent *)
         }
         return;
     }
-    if (m_autoY) {
-        if (yMin > yMax) {  // 选中的通道全是 NaN
-            yMin = -1.0f;
-            yMax = 1.0f;
+    if (advanceAnimation) {
+        if (m_autoY) {
+            if (yMin > yMax) {  // 选中的通道全是 NaN
+                yMin = -1.0f;
+                yMax = 1.0f;
+            }
+            if (yMax - yMin < 1e-9f) {  // 一条水平直线：上下各留一点
+                yMin -= 1.0f;
+                yMax += 1.0f;
+            }
+            const float padding = (yMax - yMin) * 0.05f;
+            // 算出来的是目标范围，显示的范围往它滑过去，来了个很大的数也不会一下跳过去。
+            // 两次重画之间最多按 50 ms 算：数据停了一阵再来，也照样滑过去，不会因为隔得久直接跳到位
+            if (!m_ySmoothClock.isValid())
+                m_ySmoothClock.start();
+            const double elapsed = double(std::min<qint64>(m_ySmoothClock.restart(), 50));
+            m_yAnimating = m_ySmoother.step(double(yMin - padding), double(yMax + padding), elapsed);
+            m_yMin = m_ySmoother.low();  // 记下来：用户开始手动调时，从现在看到的范围接着调
+            m_yMax = m_ySmoother.high();
+        } else if (m_yZoom.isActive()) {
+            // 手动纵轴的滚轮缩放：往目标靠一步(两次重画最多按 50 ms 算)；还没到位没有新数据也接着画
+            const double elapsed = double(qMax<qint64>(1, std::min<qint64>(m_yZoomClock.restart(), 50)));
+            m_yAnimating = m_yZoom.step(m_yMin, m_yMax, elapsed);
+        } else {
+            m_yAnimating = false;
         }
-        if (yMax - yMin < 1e-9f) {  // 一条水平直线：上下各留一点
-            yMin -= 1.0f;
-            yMax += 1.0f;
-        }
-        const float padding = (yMax - yMin) * 0.05f;
-        // 算出来的是目标范围，显示的范围往它滑过去，来了个很大的数也不会一下跳过去。
-        // 两次重画之间最多按 50 ms 算：数据停了一阵再来，也照样滑过去，不会因为隔得久直接跳到位
-        if (!m_ySmoothClock.isValid())
-            m_ySmoothClock.start();
-        const double elapsed = double(std::min<qint64>(m_ySmoothClock.restart(), 50));
-        m_yAnimating = m_ySmoother.step(double(yMin - padding), double(yMax + padding), elapsed);
-        m_yMin = m_ySmoother.low();  // 记下来：用户开始手动调时，从现在看到的范围接着调
-        m_yMax = m_ySmoother.high();
-    } else if (m_yZoom.isActive()) {
-        // 手动纵轴的滚轮缩放：往目标靠一步(两次重画最多按 50 ms 算)；还没到位没有新数据也接着画
-        const double elapsed = double(qMax<qint64>(1, std::min<qint64>(m_yZoomClock.restart(), 50)));
-        m_yAnimating = m_yZoom.step(m_yMin, m_yMax, elapsed);
-    } else {
-        m_yAnimating = false;
     }
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
@@ -1390,19 +1465,19 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
 void WaveformView::setReference(Reference reference)
 {
     m_reference = std::move(reference);
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::clearReference()
 {
     m_reference = Reference();
-    update();
+    requestVisualFrame();
 }
 
 void WaveformView::alignReferenceToView()
 {
-    m_reference.anchor = m_window->currentRange().firstFrameNumber;
-    update();
+    m_reference.anchor = displayedRange().firstFrameNumber;
+    requestVisualFrame();
 }
 
 std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const TimeWindow::Range &range,
@@ -1555,16 +1630,16 @@ void WaveformView::applyMeasurements(Measurement result)
     QList<int> channels;
     for (int c = 0; c < m_store->count(); ++c)
         if (isChannelShown(c)) channels.append(c);
-    const auto current = measureKey(m_window->currentRange(), channels);
+    const auto current = measureKey(displayedRange(), channels);
     if (!m_measureShown || m_measurePanel.collapsed || current.channels != result.key.channels
         || current.fields != result.key.fields || (m_window->isPaused() && !(current == result.key))) {
-        update();
+        requestVisualFrame();
         return;
     }
     m_measureApplied = result.key;
     m_measureRows = std::move(result.rows);
     m_measurePending = false;
-    update();
+    requestVisualFrame();
     emit measurementsReady();
 }
 

@@ -17,6 +17,7 @@
 #include "ui/plotstyle.h"
 #include <QSignalSpy>
 #include <QTimer>
+#include <QThread>
 #include <QLabel>
 #include <QDoubleSpinBox>
 #include <QTableWidget>
@@ -38,6 +39,9 @@
 #include "ui/spectrumview.h"
 #include <QStackedWidget>
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QPainter>
+#include "ui/displayframeclock.h"
 
 class TestReference : public QObject
 {
@@ -47,6 +51,8 @@ private slots:
     void liveWaveformTiming();
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
+    void displayClockCoalescesDirtyRegions();
+    void backgroundRepaintKeepsSubmittedFrame();
     void waveformRefreshSurvivesBackgroundPaint();
     void rasterCacheReusesOnlyUnchangedGeometry_data();
     void rasterCacheReusesOnlyUnchangedGeometry();
@@ -440,6 +446,73 @@ void TestReference::rawRollingReusesMostRasterBlocks()
     QCOMPARE(store.totalFrames(), qint64(5480));
 }
 
+class PaintCounter : public QWidget
+{
+public:
+    using QWidget::QWidget;
+    int paints = 0;
+    void paintEvent(QPaintEvent *) override {
+        ++paints;
+        QPainter painter(this); painter.fillRect(rect(), palette().window());
+    }
+};
+
+void TestReference::displayClockCoalescesDirtyRegions()
+{
+    QWidget root;
+    auto *layout = new QHBoxLayout(&root);
+    PaintCounter left, right;
+    left.setAttribute(Qt::WA_OpaquePaintEvent); right.setAttribute(Qt::WA_OpaquePaintEvent);
+    layout->addWidget(&left); layout->addWidget(&right);
+    root.resize(600, 250); root.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&root)); QTest::qWait(30);
+    auto *clock = DisplayFrameClock::forWidget(&left);
+    QVERIFY(clock); QCOMPARE(clock, DisplayFrameClock::forWidget(&right));
+    const int untouched = right.paints;
+    int callbacks = 0;
+    clock->subscribe(&left, [&](quint64) { ++callbacks; left.update(); return callbacks < 3; });
+    for (int i = 0; i < 100; ++i) clock->requestFrame();
+    QTRY_COMPARE_WITH_TIMEOUT(callbacks, 3, 1000);
+    QTest::qWait(25); QCOMPARE(callbacks, 3);
+    QCOMPARE(right.paints, untouched); // 不能走 QWidgetWindow 的整窗 repaint，否则每一帧都会重画右边。
+    clock->unsubscribe(&left);
+    auto *temporary = new PaintCounter(&root); temporary->show();
+    int removed = 0;
+    clock->subscribe(temporary, [&](quint64) { ++removed; delete temporary; return true; });
+    clock->requestFrame();
+    QTRY_COMPARE_WITH_TIMEOUT(removed, 1, 1000);
+    QTest::qWait(25); QCOMPARE(removed, 1); // 删除订阅者不会继续调用悬空回调。
+}
+
+void TestReference::backgroundRepaintKeepsSubmittedFrame()
+{
+    ChannelStore store(20000);
+    store.appendFrames(QList<QList<float>>(2000, {1.0f}));
+    TimeWindow window(&store); window.setSize(300);
+    QWidget root; auto *layout = new QVBoxLayout(&root);
+    auto *view = new TimedWaveform(&store, &window, &root);
+    layout->addWidget(view); view->setChannelShown(0, true); view->setManualYRange(-2, 2);
+    root.resize(800, 400); root.show(); QVERIFY(QTest::qWaitForWindowExposed(&root));
+    auto *clock = DisplayFrameClock::forWidget(view); QVERIFY(clock); view->setDisplayFrameClock(clock);
+    QTRY_VERIFY_WITH_TIMEOUT(clock->deliveredFrames() > 0, 1000);
+    const double submitted = view->presentedFrameEnd();
+    store.appendFrames(QList<QList<float>>(80, {1.0f}));
+    root.repaint();
+    QCOMPARE(view->presentedFrameEnd(), submitted); // 背景刷新不能绕过屏幕时钟推进横轴。
+    QTRY_VERIFY_WITH_TIMEOUT(view->presentedFrameEnd() > submitted, 1000);
+    window.setPaused(true); QTest::qWait(30);
+    const double frozen = view->presentedFrameEnd();
+    store.appendFrames(QList<QList<float>>(80, {1.0f})); root.repaint(); QTest::qWait(30);
+    QCOMPARE(view->presentedFrameEnd(), frozen);
+    view->setYSmoothing(true); view->setAutoY();
+    QTRY_VERIFY_WITH_TIMEOUT(view->yMax() > 2.001, 1000);
+    const double axis = view->yMax();
+    QThread::msleep(15); root.repaint();
+    QCOMPARE(view->yMax(), axis); // 背景重绘也不能额外推进纵轴动画。
+    view->hide(); const auto paints = view->starts.size(); QTest::qWait(30);
+    QCOMPARE(view->starts.size(), paints);
+}
+
 void TestReference::playbackClockRefreshesBetweenPackets()
 {
     ChannelStore store(20000);
@@ -474,15 +547,21 @@ void TestReference::replayFileTiming()
     for (bool visible : {false, true}) {
         if (fastest && visible) continue;
         ChannelStore store(20000);
-        TimeWindow window(&store); window.setSize(1476); window.setFrameIntervalUs(1000);
+        TimeWindow window(&store); window.setSize(4504); window.setFrameIntervalUs(1000);
         StreamDecoder decoder;
         ReplaySource source;
         TimedWaveform view(&store, &window);
         view.resize(1400, 800); view.setChannelShown(0, true); view.setManualYRange(2009, 2012);
         view.setInfoVisible(false);
+        QTimer ambient;
         if (visible) {
             view.show();
-            view.findChild<QTimer *>("waveformRefresh")->setInterval(8); // 模拟高刷新率屏幕。
+            view.findChild<QTimer *>("waveformRefresh")->setInterval(6); // 高刷新率场景。
+            if (qEnvironmentVariableIsSet("VELIX_DISPLAY_SYNC")) {
+                view.setDisplayFrameClock(DisplayFrameClock::forWidget(&view));
+                connect(&ambient, &QTimer::timeout, &view, qOverload<>(&QWidget::update));
+                ambient.start(66); // 模拟背景额外请求重绘；不能推进屏幕提交的时间位置。
+            }
         }
         connect(&decoder, &StreamDecoder::framesDecoded, &store, &ChannelStore::appendFrames);
         connect(&decoder, &StreamDecoder::framesDecoded, &window, [&] {

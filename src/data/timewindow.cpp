@@ -384,6 +384,13 @@ void TimeWindow::notePlaybackFrames(double recordedMs, double speed)
     }
 }
 
+void TimeWindow::beginPresentationFrame(quint64 serial)
+{
+    if (serial == m_displayFrameSerial) return;
+    m_displayFrameSerial = serial;
+    m_presentationTimeCached = false; // 丢弃唤醒定时器的旧查询，按本次屏幕刷新时刻取快照。
+}
+
 double TimeWindow::presentationNow() const
 {
     // 一次界面绘制中的所有控件共用同一个时刻，避免上下两幅图因描线耗时而错开。

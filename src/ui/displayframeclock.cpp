@@ -1,0 +1,75 @@
+#include "ui/displayframeclock.h"
+
+#include <QCoreApplication>
+#include <QEvent>
+#include <QDebug>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QWidget>
+#include <QWindow>
+
+DisplayFrameClock::DisplayFrameClock(QWidget *root, QWindow *handle)
+    : QObject(handle), m_root(root), m_handle(handle)
+{
+    setObjectName(QStringLiteral("velixDisplayFrameClock"));
+    handle->installEventFilter(this);
+    if (QGuiApplication::platformName() == QLatin1String("cocoa"))
+        qInfo().noquote() << tr("波形刷新：系统屏幕同步 · %1 Hz").arg(handle->screen() ? handle->screen()->refreshRate() : 0);
+}
+
+DisplayFrameClock *DisplayFrameClock::forWidget(QWidget *widget)
+{
+    QWidget *root = widget->window();
+    QWindow *handle = root->windowHandle();
+    if (!handle) return nullptr;
+    auto *clock = handle->findChild<DisplayFrameClock *>(QStringLiteral("velixDisplayFrameClock"), Qt::FindDirectChildrenOnly);
+    return clock ? clock : new DisplayFrameClock(root, handle);
+}
+
+void DisplayFrameClock::subscribe(QWidget *widget, std::function<bool(quint64)> tick)
+{
+    auto found = m_entries.find(widget);
+    if (found != m_entries.end()) { found->tick = std::move(tick); return; }
+    const auto destroyed = connect(widget, &QObject::destroyed, this, [this, widget] { m_entries.remove(widget); });
+    m_entries.insert(widget, {widget, std::move(tick), destroyed});
+}
+
+void DisplayFrameClock::unsubscribe(QWidget *widget)
+{
+    const auto found = m_entries.find(widget);
+    if (found == m_entries.end()) return;
+    disconnect(found->destroyed);
+    m_entries.erase(found);
+}
+
+void DisplayFrameClock::requestFrame()
+{
+    if (m_pending || m_entries.isEmpty() || !m_handle || !m_handle->isExposed()) return;
+    m_pending = true;
+    m_handle->requestUpdate();
+}
+
+bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
+{
+    if (object != m_handle || event->type() != QEvent::UpdateRequest || !m_pending)
+        return QObject::eventFilter(object, event);
+    m_pending = false;
+    if (!m_handle || !m_handle->isExposed() || !m_root) return false;
+    static quint64 serial = 0; // GUI 线程内全局递增，多幅图在这次屏幕刷新中共用一个快照。
+    const quint64 frame = ++serial;
+    ++m_frames;
+    bool again = false;
+    const auto entries = m_entries.values(); // 回调可以隐藏/删除控件，不迭代正在变化的表。
+    for (const auto &entry : entries) {
+        if (!entry.widget || !entry.widget->isVisible() || !m_entries.contains(entry.widget.data())) continue;
+        if (entry.tick(frame) && entry.widget) again = true;
+    }
+    if (again) requestFrame(); // 在描线前预约下一次，避免渲染耗时挤掉下一次 display-link。
+    if (m_root) {
+        // QWidgetWindow 的默认 UpdateRequest 会 repaint 整个窗口。
+        // 这里仅同步 QWidget 已标记的脏区，保留背景及其它控件的正常更新。
+        QEvent sync(QEvent::UpdateRequest);
+        QCoreApplication::sendEvent(m_root, &sync);
+    }
+    return true;
+}
