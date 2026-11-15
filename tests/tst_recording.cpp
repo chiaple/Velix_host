@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QTimer>
 #include <cmath>
 #include <QtEndian>
 
@@ -34,6 +35,9 @@ private slots:
     void recordedScrollVelocity();
     void replayLoops();
     void replayDoesNotAccumulateConsumerTime();
+    void overdueChunksDrainBetweenSlowFrames();
+    void receiverCanCloseDuringDrain();
+    void finishNoticeCanOpenAnotherRecording();
     void replayResumesSeekFromTargetTime();
     void replayPreservesVirtualTime();
     void truncatedFile();
@@ -242,6 +246,63 @@ void TestRecording::replayDoesNotAccumulateConsumerTime()
         QCOMPARE(timestamps[i], times[i] / 1000.0); // 不合并不同时间戳，保留虚拟通道的录制时钟。
     }
     QCOMPARE(all, expected);
+}
+
+void TestRecording::overdueChunksDrainBetweenSlowFrames()
+{
+    const auto path = m_dir.filePath("small-packets.vxrec");
+    QList<quint32> times;
+    for (quint32 t = 0; t < 200; ++t) times.append(t);
+    QVERIFY(writeTimedRecording(path, times));
+    ReplaySource source;
+    int count = 0;
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &) {
+        QCOMPARE(source.timestampSeconds(), count / 1000.0);
+        ++count;
+    });
+    QTimer painting;
+    painting.setTimerType(Qt::PreciseTimer);
+    connect(&painting, &QTimer::timeout, this, [] { QThread::msleep(12); });
+    QSignalSpy closed(&source, &DataSource::closed);
+    QElapsedTimer clock; clock.start();
+    painting.start(6); // 高刷绘制超出预算，事件循环每轮很忙，但解码本身足够快。
+    QVERIFY(source.open(path, 1, false));
+    QVERIFY(closed.wait(5000)); painting.stop();
+    QCOMPARE(count, 200);
+    qInfo() << "199 ms 小包录制在繁忙事件循环中耗时(ms)" << clock.elapsed();
+    QVERIFY2(clock.elapsed() < 700, qPrintable(QString::number(clock.elapsed())));
+}
+
+void TestRecording::receiverCanCloseDuringDrain()
+{
+    const auto path = m_dir.filePath("close-in-receiver.vxrec");
+    QVERIFY(writeTimedRecording(path, {0, 1, 2, 3}));
+    ReplaySource source;
+    int count = 0;
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &) { ++count; source.close(); });
+    QSignalSpy closed(&source, &DataSource::closed);
+    QVERIFY(source.open(path, 0, false));
+    QVERIFY(closed.wait(1000));
+    QTest::qWait(10);
+    QCOMPARE(count, 1); QVERIFY(!source.isOpen());
+}
+
+void TestRecording::finishNoticeCanOpenAnotherRecording()
+{
+    const auto first = m_dir.filePath("first-in-notice.vxrec");
+    const auto second = m_dir.filePath("second-in-notice.vxrec");
+    QVERIFY(writeTimedRecording(first, {0, 1}));
+    QVERIFY(writeTimedRecording(second, {0, 1, 2}));
+    ReplaySource source; QByteArray bytes; bool reopened = false;
+    connect(&source, &DataSource::bytesReceived, this, [&](const QByteArray &data) { bytes += data; });
+    connect(&source, &DataSource::notice, this, [&](const QString &) {
+        if (reopened) return;
+        reopened = true; QVERIFY(source.open(second, 0, false));
+    });
+    QSignalSpy closed(&source, &DataSource::closed);
+    QVERIFY(source.open(first, 0, false));
+    QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 2, 1000);
+    QCOMPARE(bytes, QByteArray("0\n1\n0\n1\n2\n"));
 }
 
 void TestRecording::replayResumesSeekFromTargetTime()

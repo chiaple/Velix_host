@@ -47,6 +47,7 @@ private:
     void scheduleNext();
     double remainingDelayMs() const;
 
+    quint64 m_generation = 0; // 接收回调可关闭、重开或定位，旧调度不能继续操作新会话。
     QTimer *m_timer;
     QList<Recording::Chunk> m_chunks;
     QList<Recording::Marker> m_markers;

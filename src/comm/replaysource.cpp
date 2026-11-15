@@ -18,6 +18,7 @@ ReplaySource::ReplaySource(QObject *parent)
 bool ReplaySource::open(const QString &path, double speed, bool loop)
 {
     close();
+    ++m_generation;
     QString error;
     m_metadata = QJsonObject();
     if (!Recording::load(path, &m_chunks, &error, &m_metadata, &m_markers)) {
@@ -48,6 +49,7 @@ void ReplaySource::scheduleNext()
 {
     if (!m_open)
         return;
+    const quint64 generation = m_generation;
     if (m_seeking) { m_timer->start(0); return; }
     if (m_next >= m_chunks.size()) {
         if (m_loop) {
@@ -55,9 +57,10 @@ void ReplaySource::scheduleNext()
             m_clockOriginMs = m_chunks.first().timeMs;
             m_clock.start();
             emit notice(tr("回放完一遍，从头再放"));
+            if (generation != m_generation) return;
         } else {
             emit notice(tr("回放完了"));
-            close();
+            if (generation == m_generation) close();
             return;
         }
     }
@@ -78,34 +81,38 @@ double ReplaySource::remainingDelayMs() const
 void ReplaySource::playNext()
 {
     if (!m_open) return;
-    if (m_seeking && (m_next >= m_chunks.size() || m_chunks.at(m_next).timeMs > m_seekTarget)) {
-        m_seeking = false;
-        m_clockOriginMs = m_seekTarget;
-        m_clock.start(); // 重建完成后从目标时刻重新计时，不追赶重建阶段已经过去的墙钟时间。
-        emit seekFinished(m_seekTarget);
-        scheduleNext();
-        return;
+    const quint64 generation = m_generation;
+    QElapsedTimer budget; budget.start();
+    while (m_open && generation == m_generation) {
+        if (m_seeking && (m_next >= m_chunks.size() || m_chunks.at(m_next).timeMs > m_seekTarget)) {
+            m_seeking = false;
+            m_clockOriginMs = m_seekTarget;
+            m_clock.start();
+            emit seekFinished(m_seekTarget);
+            if (generation == m_generation) scheduleNext();
+            return;
+        }
+        if (m_next >= m_chunks.size()) break;
+        if (!m_seeking && remainingDelayMs() > 0.0) break;
+        QByteArray batch;
+        const quint32 now = m_chunks.at(m_next).timeMs;
+        while (m_next < m_chunks.size() && m_chunks.at(m_next).timeMs == now && batch.size() < 65536)
+            batch += m_chunks.at(m_next++).data;
+        m_timestampSeconds = m_metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble()
+                             + double(now) / 1000.0;
+        emit bytesReceived(batch); // 不同时间点分别交付，虚拟通道继续按各自录制时间计算。
+        if (!m_open || generation != m_generation) return;
+        // 一帧绘制后可能有很多小包已经到期，不能每一包再排一次 0 ms 定时器。
+        // 有界处理积压，既跟上播放时钟，也让绘制和输入事件继续得到处理。
+        if (budget.nsecsElapsed() >= 2000000) break;
     }
-    if (m_next >= m_chunks.size()) return;
-    if (!m_seeking && remainingDelayMs() > 0.0) {
-        scheduleNext(); // 超长间隔分段定时，或者定时器提前唤醒时，不能提前发下一段。
-        return;
-    }
-    // 不等的模式下(或者很多段挤在同一毫秒)：一次把到点的都放掉，免得定时器跑一万次
-    QByteArray batch;
-    const quint32 now = m_chunks.at(m_next).timeMs;
-    // 最快回放也保留时间边界，虚拟通道才能按录制时间计算，而不是按机器运行速度计算。
-    while (m_next < m_chunks.size() && m_chunks.at(m_next).timeMs == now && batch.size() < 65536)
-        batch += m_chunks.at(m_next++).data;
-    m_timestampSeconds = m_metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble()
-                         + double(now) / 1000.0;
-    emit bytesReceived(batch);
     scheduleNext();
 }
 
 bool ReplaySource::seekToMs(quint32 timeMs)
 {
     if (m_chunks.isEmpty()) return false;
+    ++m_generation;
     m_timer->stop();
     m_next = 0;
     m_seekTarget = timeMs;
@@ -125,6 +132,7 @@ void ReplaySource::close()
 {
     if (!m_open)
         return;
+    ++m_generation;
     m_open = false;
     m_seeking = false;
     m_timer->stop();
