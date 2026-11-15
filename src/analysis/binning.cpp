@@ -110,4 +110,48 @@ std::vector<EnvelopePoint> orderedEnvelope(const std::vector<float> &samples, qs
     });
 }
 
+std::vector<EnvelopePoint> EnvelopeCache::update(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                               qint64 firstFrame, double framesPerBin)
+{
+    if (first < 0 || first >= samples.size() || count <= 0 || !std::isfinite(framesPerBin) || framesPerBin <= 0) {
+        m_bins.clear();
+        return {};
+    }
+    count = std::min(count, samples.size() - first);
+    framesPerBin = std::max(1.0, framesPerBin);
+    if (m_framesPerBin != framesPerBin) m_bins.clear();
+    m_framesPerBin = framesPerBin;
+    const qint64 oldFirst = m_bins.empty() ? 0 : m_bins.front().number;
+    std::vector<Bin> next;
+    std::vector<EnvelopePoint> result;
+    next.reserve(size_t(std::ceil(double(count) / framesPerBin)) + 2);
+    result.reserve(next.capacity() * 4);
+    for (qsizetype offset = 0; offset < count;) {
+        Bin bin;
+        bin.firstFrame = firstFrame + offset;
+        bin.number = qint64(std::floor(double(bin.firstFrame) / framesPerBin));
+        const double boundary = (double(bin.number) + 1) * framesPerBin;
+        bin.count = qBound<qsizetype>(1, qsizetype(std::ceil(boundary - double(bin.firstFrame))), count - offset);
+        bin.revision = samples.rangeRevision(first + offset, bin.count);
+        const qint64 index = bin.number - oldFirst;
+        Bin *old = index >= 0 && index < qint64(m_bins.size()) ? &m_bins[size_t(index)] : nullptr;
+        if (old && old->number == bin.number && old->firstFrame == bin.firstFrame && old->count == bin.count
+            && old->revision == bin.revision) {
+            bin.points = std::move(old->points);
+        } else {
+            bin.points = orderedEnvelope(samples, first + offset, bin.count, bin.firstFrame, framesPerBin);
+            m_recomputed += quint64(bin.count);
+        }
+        for (const auto &point : bin.points) {
+            // 相邻分组的连续 NaN 在原算法中也只保留一次断线标记。
+            if (!std::isfinite(point.value) && !result.empty() && !std::isfinite(result.back().value)) continue;
+            result.push_back({point.offset + offset, point.value});
+        }
+        offset += bin.count;
+        next.push_back(std::move(bin));
+    }
+    m_bins = std::move(next);
+    return result;
+}
+
 }  // namespace Binning

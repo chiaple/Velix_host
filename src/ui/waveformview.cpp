@@ -918,7 +918,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                 }
             };
             if (decimate && !m_pointsOnly) {
-                trace.envelope = Binning::orderedEnvelope(channel.samples, first - extra, count + extra,
+                trace.envelope = cached.envelopeCache.update(channel.samples, first - extra, count + extra,
                                                            range.firstFrameNumber - extra, framesPerColumn);
                 for (const auto &point : trace.envelope) widenTrace(point.value);
             } else if (decimate) {
@@ -1174,18 +1174,59 @@ void WaveformView::paintEvent(QPaintEvent *)
                     && old->top == block.top && old->color == trace.color && old->lines == block.lines) {
                     block.image = old->image; // QImage 隐式共享，不复制像素。
                 } else {
-                    block.image = QImage(QSize(blockWidth + 2 * padding, size.height()), QImage::Format_ARGB32_Premultiplied);
-                    block.image.fill(Qt::transparent);
-                    {
-                        QPainter raster(&block.image);
-                        raster.translate(0, -block.top);
-                        raster.setRenderHint(QPainter::Antialiasing);
-                        QPen pen(trace.color, dpr); pen.setCapStyle(Qt::FlatCap);
-                        raster.setPen(pen);
-                        raster.drawLines(block.lines);
+                    // 滚动通常只改变边缘块的一两列；保留完全相同的线段覆盖的像素。
+                    // 仍用原来的全部线段修补脏列，删除/新增线段都计入范围，NaN 断线也不会留下残影。
+                    QRect dirty(0, 0, blockWidth, size.height());
+                    const bool repair = old && old->image.size() == size && old->image.devicePixelRatio() == dpr
+                        && old->top == block.top && old->color == trace.color;
+                    if (repair) {
+                        int begin = 0;
+                        const int common = int(qMin(old->lines.size(), block.lines.size()));
+                        while (begin < common && old->lines[begin] == block.lines[begin]) ++begin;
+                        qsizetype oldEnd = old->lines.size(), newEnd = block.lines.size();
+                        while (oldEnd > begin && newEnd > begin && old->lines[oldEnd - 1] == block.lines[newEnd - 1]) {
+                            --oldEnd; --newEnd;
+                        }
+                        double left = blockWidth, right = 0;
+                        auto include = [&](const QVector<QLineF> &lines, qsizetype end) {
+                            for (qsizetype i = begin; i < end; ++i) {
+                                left = std::min(left, std::min(lines[i].x1(), lines[i].x2()) - 2 * padding);
+                                right = std::max(right, std::max(lines[i].x1(), lines[i].x2()));
+                            }
+                        };
+                        include(old->lines, oldEnd); include(block.lines, newEnd);
+                        const int x = qBound(0, int(std::floor(left)), blockWidth);
+                        const int endX = qBound(x, int(std::ceil(right)) + 1, blockWidth);
+                        dirty = QRect(x, 0, endX - x, size.height());
                     }
-                    block.image = block.image.copy(padding, 0, blockWidth, size.height());
-                    block.image.setDevicePixelRatio(dpr);
+                    if (repair && dirty.isEmpty()) {
+                        block.image = old->image;
+                    } else {
+                        // 留出和整块绘制相同的抗锯齿边缘，再裁去边缘；直接在脏列边界
+                        // 裁剪描线会改变边界列的覆盖率，导致与原画面产生细小差异。
+                        const QRect part = repair ? dirty : QRect(0, 0, blockWidth, size.height());
+                        QImage patch(QSize(part.width() + 2 * padding, size.height()), QImage::Format_ARGB32_Premultiplied);
+                        patch.fill(Qt::transparent);
+                        {
+                            QPainter raster(&patch);
+                            raster.translate(-part.left(), -block.top);
+                            raster.setRenderHint(QPainter::Antialiasing);
+                            QPen pen(trace.color, dpr); pen.setCapStyle(Qt::FlatCap);
+                            raster.setPen(pen);
+                            raster.drawLines(block.lines);
+                        }
+                        patch = patch.copy(padding, 0, part.width(), size.height());
+                        if (repair) {
+                            block.image = old->image.copy();
+                            block.image.setDevicePixelRatio(1);
+                            QPainter composite(&block.image);
+                            composite.setCompositionMode(QPainter::CompositionMode_Source);
+                            composite.drawImage(part.topLeft(), patch);
+                        } else {
+                            block.image = std::move(patch);
+                        }
+                        block.image.setDevicePixelRatio(dpr);
+                    }
                     ++m_rasterPreparationCount;
                 }
                 block.color = trace.color;

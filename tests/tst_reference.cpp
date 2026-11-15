@@ -49,6 +49,8 @@ class TestReference : public QObject
 private slots:
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
+    void denseThreeChannelTiming();
+    void repairedRasterMatchesFullDrawing();
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
     void displayClockCoalescesDirtyRegions();
@@ -648,6 +650,78 @@ void TestReference::liveWaveformTiming()
                 << "间隔ms p50/p95/max" << percentile(intervals, .5) << percentile(intervals, .95) << percentile(intervals, 1.0)
                 << "帧数" << view.starts.size() << "曲线准备" << view.tracePreparationCount()
                 << "缓存块重画" << view.rasterPreparationCount();
+    }
+}
+
+void TestReference::repairedRasterMatchesFullDrawing()
+{
+    ChannelStore store(50000);
+    QList<QList<float>> frames;
+    quint32 seed = 1;
+    for (int i = 0; i < 40000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        frames.append(QList<float>{float(int(seed >> 16) - 32768) / 32768.0f * .15f});
+    }
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(32000); window.setPaused(true); window.setScrollBack(2000);
+    WaveformView view(&store, &window);
+    view.resize(700, 230); view.setShowAllChannels(true); view.setManualYRange(-.2, .2); view.setInfoVisible(false); view.show();
+    for (int step = 0; step < 4; ++step) {
+        window.setScrollBack(2000 - step * 9);
+        if (step == 2) store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 5, std::numeric_limits<float>::quiet_NaN());
+        view.grab();
+        QVERIFY(!view.m_rasterCache.empty());
+        const double dpr = view.devicePixelRatioF();
+        const int padding = int(std::ceil(dpr * .5)) + 1;
+        QVERIFY(!view.m_rasterCache[0].empty());
+        for (const auto &block : view.m_rasterCache[0]) {
+            QImage full(QSize(32 + 2 * padding, block.image.height()), QImage::Format_ARGB32_Premultiplied);
+            full.fill(Qt::transparent);
+            QPainter painter(&full);
+            painter.translate(0, -block.top);
+            painter.setRenderHint(QPainter::Antialiasing);
+            QPen pen(block.color, dpr); pen.setCapStyle(Qt::FlatCap);
+            painter.setPen(pen); painter.drawLines(block.lines); painter.end();
+            full = full.copy(padding, 0, 32, block.image.height());
+            full.setDevicePixelRatio(dpr);
+            QCOMPARE(block.image, full); // 与原先整块重画逐像素相同，包括抗锯齿、尖峰和 NaN 断线。
+        }
+    }
+}
+
+void TestReference::denseThreeChannelTiming()
+{
+    if (!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测 102400 点三通道密集噪声");
+    for (bool automatic : {false, true}) {
+        ChannelStore store(200000);
+        quint32 seed = 1;
+        auto append = [&](int count) {
+            QList<QList<float>> frames;
+            for (int i = 0; i < count; ++i) {
+                QList<float> row;
+                for (int c = 0; c < 3; ++c) {
+                    seed = seed * 1664525u + 1013904223u;
+                    row.append(float(int(seed >> 16) - 32768) / 32768.0f * (c == 1 ? .15f : .1f));
+                }
+                frames.append(row);
+            }
+            store.appendFrames(frames);
+        };
+        append(130000);
+        TimeWindow window(&store); window.setSize(102400); window.setFrameIntervalUs(200);
+        TimedWaveform view(&store, &window);
+        view.resize(1450, 320); view.setShowAllChannels(true); view.setInfoVisible(false);
+        if (!automatic) view.setManualYRange(-.2, .2);
+        view.show();
+        QEventLoop warmup; QTimer::singleShot(100, &warmup, &QEventLoop::quit); warmup.exec();
+        view.starts.clear(); view.costs.clear();
+        const auto builds = view.rasterPreparationCount();
+        for (int i = 0; i < 120; ++i) { append(32); view.repaint(); }
+        auto values = view.costs; std::sort(values.begin(), values.end());
+        QVERIFY(!values.empty());
+        qInfo() << "102400点三通道 DPR" << view.devicePixelRatioF() << "自动纵轴" << automatic
+                << "绘图ms p50/p95" << values[values.size()/2] << values[size_t(values.size()*.95)]
+                << "重画缓存块" << view.rasterPreparationCount()-builds;
     }
 }
 

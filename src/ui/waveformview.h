@@ -155,6 +155,7 @@ protected:
     bool event(QEvent *event) override;  // 只为了管住提示框(见 cpp)
 
 private:
+    friend class TestReference;
     void onTick();
     void requestVisualFrame();
     bool needsFrame() const;
@@ -223,6 +224,7 @@ private:
     };
     struct TraceCache
     {
+        Binning::EnvelopeCache envelopeCache;
         Trace trace;
         qint64 firstFrame = -1;
         qsizetype count = 0;

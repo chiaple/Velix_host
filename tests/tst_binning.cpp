@@ -14,6 +14,7 @@ private slots:
     void envelopePreservesOrderAndSpikes();
     void envelopeKeepsGapsAndAlignment();
     void meansAndRange();
+    void envelopeCacheMatchesRollingAndEdits();
     void skipsNaN();
     void partialWindow();
     void strided();
@@ -106,6 +107,58 @@ void TestBinning::envelopeKeepsGapsAndAlignment()
     }
     QVERIFY(Binning::orderedEnvelope(buffer, -1, 10, 0, 2).empty());
     QVERIFY(Binning::orderedEnvelope(buffer, 0, 10, 0, 0).empty());
+}
+
+void TestBinning::envelopeCacheMatchesRollingAndEdits()
+{
+    RingBuffer<float> buffer(8192);
+    Binning::EnvelopeCache cache;
+    quint32 seed = 1;
+    qint64 total = 0;
+    auto append = [&](int n) {
+        for (int i = 0; i < n; ++i, ++total) {
+            seed = seed * 1664525u + 1013904223u;
+            buffer.push(total % 197 < 15 ? NAN : float(int(seed >> 16) - 32768));
+        }
+    };
+    append(10000);
+    auto compare = [&](qsizetype first, qsizetype count, double width, qint64 origin) {
+        const auto actual = cache.update(buffer, first, count, origin, width);
+        const auto expected = Binning::orderedEnvelope(buffer, first, count, origin, width);
+        QCOMPARE(actual.size(), expected.size());
+        for (size_t i = 0; i < actual.size(); ++i) {
+            QCOMPARE(actual[i].offset, expected[i].offset);
+            if (std::isfinite(expected[i].value)) QCOMPARE(actual[i].value, expected[i].value);
+            else QVERIFY(std::isnan(actual[i].value));
+        }
+    };
+    for (double width : {1.0, 2.0, 7.13, 31.721, 4096.0}) {
+        for (int step = 0; step < 30; ++step) {
+            append(19);
+            const qsizetype first = 300 + step;
+            const auto origin = total - buffer.size() + first;
+            compare(first, 7000, width, origin);
+            const auto before = cache.recomputedSamples();
+            compare(first, 7000, width, origin);
+            QCOMPARE(cache.recomputedSamples(), before);
+            if (step % 3 == 0) {
+                buffer.setAt(first + 333, step % 2 ? NAN : 1e6f);
+                compare(first, 7000, width, origin);
+            }
+        }
+    }
+    // 固定大小窗口小步滚动，旧采样无需重新扫描；首尾分组和发生写入的块仍然重算。
+    compare(0, 7000, 31.721, total - buffer.size());
+    const auto before = cache.recomputedSamples();
+    compare(1, 7000, 31.721, total - buffer.size() + 1);
+    QVERIFY(cache.recomputedSamples() - before < 100);
+    buffer.resizeKeepingNewest(12000);
+    compare(0, 7000, 31.721, total - buffer.size());
+    buffer.clear();
+    QVERIFY(cache.update(buffer, 0, 7000, 0, 32).empty());
+    total = 0; append(7000);
+    compare(0, 7000, 31.721, 0);
+    compare(0, 7000, 31.721, 1000000000000LL);
 }
 
 void TestBinning::meansAndRange()

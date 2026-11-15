@@ -33,4 +33,23 @@ std::vector<EnvelopePoint> orderedEnvelope(const RingBuffer<float> &samples, qsi
 std::vector<EnvelopePoint> orderedEnvelope(const std::vector<float> &samples, qsizetype first, qsizetype count,
                                           qint64 firstFrame, double framesPerBin);
 
+// 按绝对采样分组复用历史包络；输出与 orderedEnvelope 一致，不丢尖峰或 NaN 断线。
+class EnvelopeCache
+{
+public:
+    std::vector<EnvelopePoint> update(const RingBuffer<float> &samples, qsizetype first, qsizetype count,
+                                      qint64 firstFrame, double framesPerBin);
+    quint64 recomputedSamples() const { return m_recomputed; }
+private:
+    struct Bin {
+        qint64 number = 0, firstFrame = 0;
+        qsizetype count = 0;
+        quint64 revision = 0;
+        std::vector<EnvelopePoint> points;
+    };
+    std::vector<Bin> m_bins;
+    double m_framesPerBin = 0;
+    quint64 m_recomputed = 0;
+};
+
 }  // namespace Binning
