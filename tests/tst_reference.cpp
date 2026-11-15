@@ -1,5 +1,6 @@
 // 波形图的参考波形：读 CSV、存进布局再读回、文件没了不出错
 #include <QDir>
+#include <ctime>
 #include <QFile>
 #include <QJsonObject>
 #include <QTest>
@@ -42,6 +43,7 @@
 #include <QHBoxLayout>
 #include <QPainter>
 #include "ui/displayframeclock.h"
+#include "ui/backgroundlog.h"
 
 class TestReference : public QObject
 {
@@ -50,6 +52,7 @@ private slots:
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
+    void denseWindowTiming();
     void repairedRasterMatchesFullDrawing();
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
@@ -343,7 +346,11 @@ public:
         if (!clock.isValid()) clock.start();
         const double start = clock.nsecsElapsed() / 1e6;
         starts.push_back(start);
+        const auto cpuStart = std::clock();
+        const auto previousRasters = rasterPreparationCount();
         WaveformView::paintEvent(event);
+        if (qEnvironmentVariableIsSet("VELIX_DENSE_PROFILE") && clock.nsecsElapsed() / 1e6 - start > 25)
+            qInfo() << "slow waveform" << clock.nsecsElapsed()/1e6-start << "raster blocks" << rasterPreparationCount()-previousRasters << "CPU ms" << (std::clock()-cpuStart)*1000.0/CLOCKS_PER_SEC;
         costs.push_back(clock.nsecsElapsed() / 1e6 - start);
     }
 };
@@ -666,10 +673,16 @@ void TestReference::repairedRasterMatchesFullDrawing()
     TimeWindow window(&store); window.setSize(32000); window.setPaused(true); window.setScrollBack(2000);
     WaveformView view(&store, &window);
     view.resize(700, 230); view.setShowAllChannels(true); view.setManualYRange(-.2, .2); view.setInfoVisible(false); view.show();
-    for (int step = 0; step < 4; ++step) {
+    for (int step = 0; step < 6; ++step) {
+        if (step == 4) store.appendFrames(frames.mid(0, 20000)); // 环形缓存覆盖最早采样。
+        if (step == 5) view.setManualYRange(-.3, .3);
         window.setScrollBack(2000 - step * 9);
-        if (step == 2) store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 5, std::numeric_limits<float>::quiet_NaN());
+        if (step == 1) store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 16000, .19f);
+        if (step == 2) for (int gap = 0; gap < 200; ++gap)
+            store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 11000 + gap, std::numeric_limits<float>::quiet_NaN());
+        const auto previousPoints = view.m_rasterPointPreparationCount;
         view.grab();
+        const auto updatedPoints = view.m_rasterPointPreparationCount - previousPoints;
         QVERIFY(!view.m_rasterCache.empty());
         const double dpr = view.devicePixelRatioF();
         const int padding = int(std::ceil(dpr * .5)) + 1;
@@ -686,6 +699,89 @@ void TestReference::repairedRasterMatchesFullDrawing()
             full.setDevicePixelRatio(dpr);
             QCOMPARE(block.image, full); // 与原先整块重画逐像素相同，包括抗锯齿、尖峰和 NaN 断线。
         }
+        const auto cached = view.m_rasterCache[0];
+        view.m_rasterCache.clear();
+        const auto beforeFull = view.m_rasterPointPreparationCount;
+        view.grab(); // 强制从全部采样生成新图块，独立核对复用结果，不能仅靠旧线段自证。
+        if (step == 1) QVERIFY(updatedPoints * 4 < view.m_rasterPointPreparationCount - beforeFull);
+        QCOMPARE(view.m_rasterCache[0].size(), cached.size());
+        for (size_t i = 0; i < cached.size(); ++i) {
+            QCOMPARE(cached[i].column, view.m_rasterCache[0][i].column);
+            QCOMPARE(cached[i].image, view.m_rasterCache[0][i].image);
+        }
+    }
+}
+
+void TestReference::denseWindowTiming()
+{
+    if (!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测完整窗口和 5000 帧/秒接收");
+    class Root : public QWidget {
+    public:
+        BackgroundLog log{this};
+        bool logs = false;
+        void paintEvent(QPaintEvent *) override {
+            QPainter painter(this);
+            painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));
+            if (logs) log.paint(painter, rect(), true, 25, true);
+        }
+    };
+    for (bool logs : {false, true}) {
+        ChannelStore store(200000);
+        quint32 seed = 1;
+        auto append = [&](int count) {
+            QList<QList<float>> frames;
+            for (int i = 0; i < count; ++i) {
+                QList<float> row;
+                for (int c = 0; c < 3; ++c) {
+                    seed = seed * 1664525u + 1013904223u;
+                    row.append(float(int(seed >> 16) - 32768) / 32768.0f * (c == 1 ? .15f : .1f));
+                }
+                frames.append(row);
+            }
+            store.appendFrames(frames);
+        };
+        append(130000);
+        TimeWindow window(&store); window.setSize(102400); window.setFrameIntervalUs(200);
+        Root root; root.resize(1938, 1280); root.logs = logs;
+        TimedWaveform view(&store, &window, &root);
+        view.setGeometry(20, 160, 1450, 320); view.setShowAllChannels(true); view.setInfoVisible(false);
+        view.setManualYRange(-.2, .2);
+        for (int i = 0; i < 400; ++i) root.log.append(QStringLiteral("←"), QString("[WARN] 温度偏高 72.4 °C · 测试数据 %1 秒").arg(i));
+        root.log.setAnimated(logs);
+        connect(&root.log, &BackgroundLog::changed, &root, [&] { if (logs) root.update(root.log.repaintRegion(root.rect(), true, true)); });
+        connect(&root.log, &BackgroundLog::animationChanged, &root, [&] { if (logs) root.update(root.log.repaintRegion(root.rect(), true, true, true)); });
+        root.show();
+        if (qEnvironmentVariableIsSet("VELIX_DISPLAY_SYNC")) view.setDisplayFrameClock(DisplayFrameClock::forWidget(&view));
+        else view.findChild<QTimer *>("waveformRefresh")->setInterval(6);
+        QTimer source, logging;
+        source.setTimerType(Qt::PreciseTimer);
+        source.setInterval(5);
+        QElapsedTimer elapsed; elapsed.start();
+        qint64 sent = 0;
+        double appendMax = 0;
+        connect(&source, &QTimer::timeout, &view, [&] {
+            const qint64 target = elapsed.nsecsElapsed() / 200000;
+            QElapsedTimer cost; cost.start();
+            append(int(target - sent)); sent = target;
+            appendMax = qMax(appendMax, cost.nsecsElapsed()/1e6);
+        });
+        connect(&logging, &QTimer::timeout, &root, [&] { root.log.append(QStringLiteral("←"), QString("测试数据运行 %1 秒").arg(elapsed.elapsed()/1000)); });
+        source.start(); if (logs) logging.start(1000);
+        QEventLoop warmup; QTimer::singleShot(1800, &warmup, &QEventLoop::quit); warmup.exec();
+        view.starts.clear(); view.costs.clear();
+        QEventLoop measuring; QTimer::singleShot(2500, &measuring, &QEventLoop::quit); measuring.exec();
+        source.stop(); logging.stop();
+        std::vector<double> intervals;
+        for (size_t i = 1; i < view.starts.size(); ++i) intervals.push_back(view.starts[i]-view.starts[i-1]);
+        QVERIFY(!intervals.empty());
+        auto percentile = [](std::vector<double> values, double fraction) {
+            std::sort(values.begin(), values.end()); return values[size_t((values.size()-1)*fraction)];
+        };
+        qInfo() << "完整窗口 DPR" << view.devicePixelRatioF() << "背景日志" << logs << "提交帧数" << view.starts.size()
+                << "实际接收帧/秒" << sent*1000.0/elapsed.elapsed()
+                << "接收批次最大ms" << appendMax
+                << "绘制ms p50/p95/max" << percentile(view.costs,.5) << percentile(view.costs,.95) << percentile(view.costs,1)
+                << "间隔ms p50/p95/max" << percentile(intervals,.5) << percentile(intervals,.95) << percentile(intervals,1);
     }
 }
 

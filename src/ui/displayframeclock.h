@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QPointer>
 #include <functional>
@@ -32,4 +33,9 @@ private:
     QHash<QWidget *, Entry> m_entries;
     bool m_pending = false;
     quint64 m_frames = 0;
+    QElapsedTimer m_clock;
+    qint64 m_lastDeliveryNs = 0;
+    qint64 m_lastSlowReportMs = -10000;
+    bool m_active = false;
+    double m_lastWorkMs = 0;
 };

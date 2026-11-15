@@ -11,6 +11,7 @@
 DisplayFrameClock::DisplayFrameClock(QWidget *root, QWindow *handle)
     : QObject(handle), m_root(root), m_handle(handle)
 {
+    m_clock.start();
     setObjectName(QStringLiteral("velixDisplayFrameClock"));
     handle->installEventFilter(this);
     if (QGuiApplication::platformName() == QLatin1String("cocoa"))
@@ -40,6 +41,7 @@ void DisplayFrameClock::unsubscribe(QWidget *widget)
     if (found == m_entries.end()) return;
     disconnect(found->destroyed);
     m_entries.erase(found);
+    if (m_entries.isEmpty()) m_active = false;
 }
 
 void DisplayFrameClock::requestFrame()
@@ -54,7 +56,16 @@ bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
     if (object != m_handle || event->type() != QEvent::UpdateRequest || !m_pending)
         return QObject::eventFilter(object, event);
     m_pending = false;
-    if (!m_handle || !m_handle->isExposed() || !m_root) return false;
+    if (!m_handle || !m_handle->isExposed() || !m_root) { m_active = false; return false; }
+    const qint64 now = m_clock.nsecsElapsed();
+    const double gap = (now - m_lastDeliveryNs) / 1e6;
+    if (m_active && gap >= 50 && now / 1000000 - m_lastSlowReportMs >= 10000) {
+        m_lastSlowReportMs = now / 1000000;
+        const QString message = tr("界面刷新停顿：间隔 %1 ms · 上帧处理 %2 ms · 活跃波形 %3")
+            .arg(gap, 0, 'f', 1).arg(m_lastWorkMs, 0, 'f', 1).arg(m_entries.size());
+        QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
+    }
+    m_lastDeliveryNs = now;
     static quint64 serial = 0; // GUI 线程内全局递增，多幅图在这次屏幕刷新中共用一个快照。
     const quint64 frame = ++serial;
     ++m_frames;
@@ -64,6 +75,7 @@ bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
         if (!entry.widget || !entry.widget->isVisible() || !m_entries.contains(entry.widget.data())) continue;
         if (entry.tick(frame) && entry.widget) again = true;
     }
+    m_active = again;
     if (again) requestFrame(); // 在描线前预约下一次，避免渲染耗时挤掉下一次 display-link。
     if (m_root) {
         // QWidgetWindow 的默认 UpdateRequest 会 repaint 整个窗口。
@@ -71,5 +83,6 @@ bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
         QEvent sync(QEvent::UpdateRequest);
         QCoreApplication::sendEvent(m_root, &sync);
     }
+    m_lastWorkMs = (m_clock.nsecsElapsed() - now) / 1e6;
     return true;
 }

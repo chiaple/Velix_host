@@ -2,6 +2,8 @@
 #include "ui/waveformview.h"
 #include "ui/displayframeclock.h"
 #include <QGuiApplication>
+#include <QDebug>
+#include <QScopeGuard>
 
 #include <QFontDatabase>
 #include <QJsonArray>
@@ -827,6 +829,20 @@ bool WaveformView::event(QEvent *event)
 
 void WaveformView::paintEvent(QPaintEvent *)
 {
+    QElapsedTimer paintClock; paintClock.start();
+    const auto previousPoints = m_rasterPointPreparationCount;
+    const auto previousBlocks = m_rasterPreparationCount;
+    const auto reportSlowFrame = qScopeGuard([this, &paintClock, previousPoints, previousBlocks] {
+        const double elapsed = paintClock.nsecsElapsed() / 1e6;
+        if (elapsed < 40 || (m_slowReportClock.isValid() && m_slowReportClock.elapsed() < 10000)) return;
+        m_slowReportClock.start();
+        const QString message = tr("波形慢帧：绘制 %1 ms · 窗口 %2 点 × %3 通道 · DPR %4 · 转换 %5 点 · 重画 %6 块 · %7")
+            .arg(elapsed, 0, 'f', 1).arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size())
+            .arg(devicePixelRatioF()).arg(m_rasterPointPreparationCount - previousPoints)
+            .arg(m_rasterPreparationCount - previousBlocks).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));
+        // 排队到绘制结束后记录，避免日志通知在绘图调用栈里再次请求背景刷新。
+        QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
+    });
     const bool advanceAnimation = !m_displayClock || m_countFramePending;
     if (!m_displayClock) m_frameDirty = false;
     if (advanceAnimation) ++m_paintsThisSecond;
@@ -1134,10 +1150,35 @@ void WaveformView::paintEvent(QPaintEvent *)
             const qint64 firstBlock = qint64(std::floor((plot.left() * dpr - origin) / blockWidth));
             const qint64 lastBlock = qint64(std::floor((plot.right() * dpr - origin) / blockWidth));
             std::vector<RasterBlock> next(size_t(lastBlock - firstBlock + 1));
-            for (size_t i = 0; i < next.size(); ++i) next[i].column = firstBlock + qint64(i);
+            std::vector<bool> reused(next.size(), false);
+            const auto &samples = m_store->channel(trace.channel).samples;
+            const qint64 oldest = firstFrameNumber - first;
+            for (size_t i = 0; i < next.size(); ++i) {
+                auto &block = next[i];
+                block.column = firstBlock + qint64(i);
+                block.framesPerColumn = framesPerColumn;
+                block.low = m_yMin; block.high = m_yMax;
+                block.physicalHeight = plot.height() * dpr;
+                // 包含相邻分组及线宽边缘。首尾未封闭图块继续走逐线比较，保留窗口裁切语义。
+                const qint64 from = qint64(std::floor((block.column * blockWidth - padding - 3) * framesPerColumn));
+                const qint64 until = qint64(std::ceil(((block.column + 1) * blockWidth + padding + 3) * framesPerColumn)) + 1;
+                block.sealed = decimate && from >= firstFrameNumber - extra && until <= firstFrameNumber + count;
+                if (block.sealed) block.revision = samples.rangeRevision(from - oldest, until - from);
+                const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
+                if (block.sealed && oldIndex >= 0 && oldIndex < qint64(blocks.size())) {
+                    auto &old = blocks[size_t(oldIndex)];
+                    if (old.sealed && old.revision == block.revision && old.framesPerColumn == framesPerColumn
+                        && old.low == m_yMin && old.high == m_yMax && old.physicalHeight == block.physicalHeight
+                        && old.color == trace.color && old.image.devicePixelRatio() == dpr) {
+                        block = std::move(old);
+                        reused[i] = true;
+                    }
+                }
+            }
             QPointF previous;
             bool penDown = false;
             auto addRasterPoint = [&](qint64 frame, float value) {
+                ++m_rasterPointPreparationCount;
                 if (!std::isfinite(value)) { penDown = false; return; }
                 const QPointF current(double(frame) / framesPerColumn,
                     (m_yMax - double(value)) * plot.height() * dpr / (m_yMax - m_yMin));
@@ -1145,20 +1186,44 @@ void WaveformView::paintEvent(QPaintEvent *)
                     const qint64 left = qMax(firstBlock, qint64(std::floor((previous.x() - padding) / blockWidth)));
                     const qint64 right = qMin(lastBlock, qint64(std::floor((current.x() + padding) / blockWidth)));
                     for (qint64 column = left; column <= right; ++column) {
+                        const size_t index = size_t(column - firstBlock);
+                        if (reused[index]) continue;
                         const QPointF offset(double(column * blockWidth - padding), -padding);
-                        next[size_t(column - firstBlock)].lines.append(QLineF(previous - offset, current - offset));
+                        next[index].lines.append(QLineF(previous - offset, current - offset));
                     }
                 }
                 previous = current; penDown = true;
             };
             if (decimate) {
-                for (const auto &point : trace.envelope)
-                    addRasterPoint(firstFrameNumber - extra + point.offset, point.value);
+                // 只遍历需要生成线段的连续图块，封闭历史连坐标转换也跳过。
+                // 两端各取一个相邻点，确保跨图块的连线与完整绘制一致。
+                const qint64 baseFrame = firstFrameNumber - extra;
+                for (size_t i = 0; i < next.size();) {
+                    if (reused[i]) { ++i; continue; }
+                    const size_t beginBlock = i;
+                    while (i + 1 < next.size() && !reused[i + 1]) ++i;
+                    const double from = (next[beginBlock].column * blockWidth - padding - 3) * framesPerColumn - baseFrame;
+                    const double until = ((next[i].column + 1) * blockWidth + padding + 3) * framesPerColumn - baseFrame;
+                    auto begin = std::lower_bound(trace.envelope.begin(), trace.envelope.end(), from,
+                        [](const Binning::EnvelopePoint &point, double frame) { return point.offset < frame; });
+                    auto end = std::upper_bound(begin, trace.envelope.end(), until,
+                        [](double frame, const Binning::EnvelopePoint &point) { return frame < point.offset; });
+                    if (begin != trace.envelope.begin()) --begin;
+                    if (end != trace.envelope.end()) ++end;
+                    penDown = false;
+                    for (auto point = begin; point != end; ++point) addRasterPoint(baseFrame + point->offset, point->value);
+                    ++i;
+                }
             } else {
                 for (size_t i = 0; i < trace.lo.size(); ++i)
                     addRasterPoint(firstFrameNumber - extra + qint64(i), trace.lo[i]);
             }
             for (auto &block : next) {
+                if (reused[size_t(block.column - firstBlock)]) {
+                    const double left = (origin + double(block.column * blockWidth)) / dpr;
+                    painter.drawImage(QPointF(left, plot.top() + (block.top - padding) / dpr), block.image);
+                    continue;
+                }
                 const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
                 const RasterBlock *old = oldIndex >= 0 && oldIndex < qint64(blocks.size())
                     ? &blocks[size_t(oldIndex)] : nullptr;
@@ -1177,8 +1242,22 @@ void WaveformView::paintEvent(QPaintEvent *)
                     // 滚动通常只改变边缘块的一两列；保留完全相同的线段覆盖的像素。
                     // 仍用原来的全部线段修补脏列，删除/新增线段都计入范围，NaN 断线也不会留下残影。
                     QRect dirty(0, 0, blockWidth, size.height());
-                    const bool repair = old && old->image.size() == size && old->image.devicePixelRatio() == dpr
-                        && old->top == block.top && old->color == trace.color;
+                    const bool repair = old && old->image.width() == blockWidth && old->image.devicePixelRatio() == dpr
+                        && old->color == trace.color && old->framesPerColumn == framesPerColumn
+                        && old->low == m_yMin && old->high == m_yMax && old->physicalHeight == plot.height() * dpr;
+                    auto copyOldPixels = [&] {
+                        if (old->top == block.top && old->image.size() == size) return old->image.copy();
+                        // 极值改变了裁切高度时对齐旧像素，不为多/少一行像素重描整块密集曲线。
+                        QImage aligned(size, QImage::Format_ARGB32_Premultiplied);
+                        aligned.fill(Qt::transparent);
+                        QImage previousImage = old->image;
+                        previousImage.setDevicePixelRatio(1);
+                        QPainter copy(&aligned);
+                        copy.setCompositionMode(QPainter::CompositionMode_Source);
+                        copy.drawImage(QPoint(0, old->top - block.top), previousImage);
+                        copy.end();
+                        return aligned;
+                    };
                     if (repair) {
                         int begin = 0;
                         const int common = int(qMin(old->lines.size(), block.lines.size()));
@@ -1200,7 +1279,8 @@ void WaveformView::paintEvent(QPaintEvent *)
                         dirty = QRect(x, 0, endX - x, size.height());
                     }
                     if (repair && dirty.isEmpty()) {
-                        block.image = old->image;
+                        block.image = copyOldPixels();
+                        block.image.setDevicePixelRatio(dpr);
                     } else {
                         // 留出和整块绘制相同的抗锯齿边缘，再裁去边缘；直接在脏列边界
                         // 裁剪描线会改变边界列的覆盖率，导致与原画面产生细小差异。
@@ -1217,7 +1297,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                         }
                         patch = patch.copy(padding, 0, part.width(), size.height());
                         if (repair) {
-                            block.image = old->image.copy();
+                            block.image = copyOldPixels();
                             block.image.setDevicePixelRatio(1);
                             QPainter composite(&block.image);
                             composite.setCompositionMode(QPainter::CompositionMode_Source);

@@ -240,9 +240,14 @@ private:
         QVector<QLineF> lines;
         QImage image;
         QColor color;
+        double framesPerColumn = 0, low = 0, high = 0, physicalHeight = 0;
+        quint64 revision = 0;
+        bool sealed = false;
     };
     std::vector<std::vector<RasterBlock>> m_rasterCache;
     quint64 m_rasterPreparationCount = 0;
+    quint64 m_rasterPointPreparationCount = 0;
+    QElapsedTimer m_slowReportClock;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
 

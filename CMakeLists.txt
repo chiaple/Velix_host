@@ -823,6 +823,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
+    src/ui/backgroundlog.cpp src/ui/backgroundlog.h
     src/ui/waveformview.cpp src/ui/waveformview.h
     src/ui/spectrumview.cpp src/ui/spectrumview.h
     src/ui/triggerdialog.cpp src/ui/triggerdialog.h
