@@ -391,6 +391,8 @@ void MainWindow::paintEvent(QPaintEvent *event)
     const Theme::Settings settings = Theme::settings();
     const bool focused = logsFocused();
     if (!focused && settings.backgroundLog) {
+        m_backgroundLogDamage = m_backgroundLog->repaintRegion(
+            rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker);
         m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed,
                                settings.backgroundLogOpacity, settings.backgroundLogHacker);
     }
@@ -2723,8 +2725,22 @@ void MainWindow::wireLogs()
     for (const auto &entry : AppLog::recentEntries())
         m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
     connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
-        if (Theme::settings().backgroundLog && !logsFocused())
-            update();
+        const auto settings = Theme::settings();
+        if (settings.backgroundLog && !logsFocused()) {
+            // 新记录会上移旧行，包含清空/过滤前的范围才能擦掉残影。
+            update(m_backgroundLogDamage.united(m_backgroundLog->repaintRegion(
+                rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker)));
+            m_backgroundLogDamage = m_backgroundLog->repaintRegion(
+                rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker);
+        }
+    });
+    connect(m_backgroundLog, &BackgroundLog::animationChanged, this, [this] {
+        const auto settings = Theme::settings();
+        if (settings.backgroundLog && settings.backgroundLogHacker && !logsFocused()) {
+            const auto damage = m_backgroundLog->repaintRegion(rect(), settings.backgroundLogDetailed, true, true);
+            update(damage.united(m_backgroundLogAnimationDamage));
+            m_backgroundLogAnimationDamage = damage;
+        }
     });
     connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);
     // 黑客风格的打字机、光标动画：只在开着背景日志、选了黑客风格时跑

@@ -51,22 +51,32 @@ QColor withAlpha(QColor color, double alpha)
 BackgroundLog::BackgroundLog(QObject *parent)
     : QObject(parent)
 {
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] {
+        m_raster = QImage();
+        ++m_revision;
+    });
     m_clock.start();
     m_throttle.setSingleShot(true);
     m_throttle.setInterval(100);
-    connect(&m_throttle, &QTimer::timeout, this, &BackgroundLog::changed);
+    connect(&m_throttle, &QTimer::timeout, this, [this] {
+        ++m_revision;
+        emit changed();
+    });
     m_typing.setInterval(40);
     connect(&m_typing, &QTimer::timeout, this, [this] {
-        emit changed();
+        ++m_revision;
+        emit animationChanged();
         // 最新的几行都打完了就停
-        if (m_lines.empty() || typedRatio(m_lines.back()) >= 1.0)
+        if (std::none_of(m_lines.begin(), m_lines.end(), [this](const Line &line) { return typedRatio(line) < 1.0; }))
             m_typing.stop();
     });
     m_blink.setInterval(530);
     connect(&m_blink, &QTimer::timeout, this, [this] {
         m_cursorOn = !m_cursorOn;
-        if (!m_typing.isActive())  // 打字时本来就在重画
-            emit changed();
+        if (!m_typing.isActive()) {  // 打字时本来就在重画
+            ++m_revision;
+            emit animationChanged();
+        }
     });
 }
 
@@ -75,8 +85,12 @@ void BackgroundLog::setAnimated(bool animated)
     if (animated == m_animated)
         return;
     m_animated = animated;
+    ++m_revision;
+    ++m_contentRevision;
     if (animated) {
         m_blink.start();
+        if (std::any_of(m_lines.begin(), m_lines.end(), [this](const Line &line) { return typedRatio(line) < 1.0; }))
+            m_typing.start();
     } else {
         m_blink.stop();
         m_typing.stop();
@@ -90,6 +104,7 @@ void BackgroundLog::append(const QString &marker, const QString &text)
 
 void BackgroundLog::appendAt(const QString &marker, const QString &text, const QDateTime &time)
 {
+    ++m_contentRevision;
     const qint64 elapsed = qMax<qint64>(0, m_clock.elapsed() - time.msecsTo(QDateTime::currentDateTime()));
     // 一条里有换行(设备一次发了几行)：拆开，各占一行
     for (const QString &line : text.split(QLatin1Char('\n'))) {
@@ -119,6 +134,8 @@ void BackgroundLog::setSource(const QString &source)
 {
     if (m_source == source) return;
     m_source = source;
+    ++m_revision;
+    ++m_contentRevision;
     emit changed();
 }
 bool BackgroundLog::sourceMatches(const QString &marker, const QString &source, bool detailed)
@@ -171,6 +188,8 @@ void BackgroundLog::appendRuntime(quint64 sequence, const QDateTime &time, const
 void BackgroundLog::clear()
 {
     m_lines.clear();
+    ++m_revision;
+    ++m_contentRevision;
     emit changed();
 }
 
@@ -184,17 +203,80 @@ double BackgroundLog::typedRatio(const Line &line) const
     return std::clamp((m_clock.elapsed() - line.elapsedMs) / duration, 0.0, 1.0);
 }
 
+QRegion BackgroundLog::repaintRegion(const QRect &area, bool detailed, bool hacker, bool animationOnly) const
+{
+    const QFontMetricsF metrics(ScreenStyle::font(13));
+    const double lineHeight = metrics.height() * (hacker ? 1.35 : 1.45);
+    const int visible = std::max(1, int((area.height() - 24) / lineHeight));
+    double y = area.bottom() - 12 - lineHeight;
+    QRegion region;
+    int drawn = 0;
+    for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
+        if (!accepts(*it, detailed)) continue;
+        if (!animationOnly || drawn == 0 || typedRatio(*it) < 1.0)
+            region += QRect(area.left(), int(std::floor(y)) - 2, area.width(), int(std::ceil(lineHeight)) + 4);
+        y -= lineHeight;
+        ++drawn;
+    }
+    return region.intersected(area);
+}
+
 void BackgroundLog::paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker, bool focused) const
 {
     if (m_lines.empty() || area.isEmpty())
         return;
-    const double strength = focused ? 1.0 : std::clamp(opacityPercent, 1, 100) / 100.0;
-    painter.save();
-    if (hacker)
-        paintHacker(painter, area, detailed, strength, focused);
-    else
-        paintPlain(painter, area, detailed, strength, focused);
-    painter.restore();
+    const qreal dpr = painter.device()->devicePixelRatioF();
+    bool reset = m_raster.isNull() || m_rasterArea != area || m_raster.devicePixelRatio() != dpr
+        || m_rasterDetailed != detailed || m_rasterHacker != hacker || m_rasterFocused != focused
+        || m_rasterOpacity != opacityPercent;
+    if (reset || m_rasterRevision != m_revision) {
+        const QRect bounds = repaintRegion(area, detailed, hacker).boundingRect();
+        if (bounds.isEmpty()) {
+            m_raster = QImage();
+            m_previousAnimation = QRegion();
+            return;
+        }
+        reset = reset || m_rasterBounds != bounds;
+        QRegion dirty;
+        const QRegion animation = repaintRegion(area, detailed, hacker, true);
+        if (reset || m_rasterContentRevision != m_contentRevision) {
+            // 一条新记录会让整列上移；动画只改变尚未打完的行和末尾光标。
+            dirty = area;
+        } else {
+            dirty = animation.united(m_previousAnimation);
+        }
+        if (reset) {
+            // 缓存原点对齐物理像素，125%/150% 缩放时合成也不二次重采样文字。
+            m_rasterOrigin = QPointF(std::floor(bounds.left() * dpr) / dpr, std::floor(bounds.top() * dpr) / dpr);
+            m_raster = QImage(QSize(int(std::ceil((bounds.right() + 1 - m_rasterOrigin.x()) * dpr)),
+                                   int(std::ceil((bounds.bottom() + 1 - m_rasterOrigin.y()) * dpr))),
+                              QImage::Format_ARGB32_Premultiplied);
+            m_raster.setDevicePixelRatio(dpr);
+            m_raster.fill(Qt::transparent);
+        }
+        QPainter cached(&m_raster);
+        cached.setRenderHints(painter.renderHints());
+        cached.translate(-m_rasterOrigin);
+        cached.setClipRegion(dirty);
+        cached.setCompositionMode(QPainter::CompositionMode_Source);
+        cached.fillRect(area, Qt::transparent);
+        cached.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        const double strength = focused ? 1.0 : std::clamp(opacityPercent, 1, 100) / 100.0;
+        if (hacker) paintHacker(cached, area, detailed, strength, focused);
+        else paintPlain(cached, area, detailed, strength, focused);
+        cached.end();
+        m_rasterArea = area;
+        m_rasterBounds = bounds;
+        m_rasterDetailed = detailed;
+        m_rasterHacker = hacker;
+        m_rasterFocused = focused;
+        m_rasterOpacity = opacityPercent;
+        m_rasterRevision = m_revision;
+        m_rasterContentRevision = m_contentRevision;
+        m_previousAnimation = animation;
+        ++m_rasterBuilds;
+    }
+    painter.drawImage(m_rasterOrigin, m_raster);
 }
 
 void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const
@@ -215,6 +297,12 @@ void BackgroundLog::paintPlain(QPainter &painter, const QRect &area, bool detail
     for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
         if (!accepts(*it, detailed))
             continue;
+        const QRect row(area.left(), int(std::floor(y)) - 2, area.width(), int(std::ceil(lineHeight)) + 4);
+        if (painter.hasClipping() && !painter.clipRegion().intersects(row)) {
+            y -= lineHeight;
+            ++drawn;
+            continue;
+        }
         // 最新的最清楚，往上越旧越淡(到最上面剩三成)
         const double fade = focused ? 1.0 : strength * (1.0 - 0.7 * double(drawn) / visible);
         double x = left;
@@ -258,6 +346,13 @@ void BackgroundLog::paintHacker(QPainter &painter, const QRect &area, bool detai
     for (auto it = m_lines.rbegin(); it != m_lines.rend() && drawn < visible; ++it) {
         if (!accepts(*it, detailed))
             continue;
+        const QRect row(area.left(), int(std::floor(y)) - 2, area.width(), int(std::ceil(lineHeight)) + 4);
+        if (painter.hasClipping() && !painter.clipRegion().intersects(row)) {
+            y -= lineHeight;
+            ++drawn;
+            newest = false;
+            continue;
+        }
         // 最新那行最亮(磷光刚打上去)，往上越旧越暗，最上面剩两成
         double fade = focused ? 1.0 : strength * (1.0 - 0.8 * double(drawn) / visible);
         if (newest)

@@ -1,5 +1,6 @@
 // 外观设置的读取：用过已撤掉的「风格」(科幻 HUD)的设置，读回来是默认风格下用户调的颜色；背景日志的设置
 #include <QJsonObject>
+#include <QPainter>
 #include <QApplication>
 #include <QTest>
 
@@ -56,6 +57,10 @@ private slots:
     void settingsFromRemovedStyle();
     void backgroundLogSettings();
     void backgroundLogSources();
+    void backgroundRasterMatchesAndReuses();
+    void backgroundAnimationOnlyDamagesChangingRows();
+    void backgroundRasterTiming();
+    void backgroundBurstPublishesOnThrottle();
     void focusedLogScrollAndFilters();
     void focusedLogSharesSettings();
 };
@@ -502,6 +507,142 @@ void TestTheme::backgroundLogSources()
     QCOMPARE(lines.count("[信息] connected"), 1);
     log.setAllLogs(false);
     QVERIFY(!log.visibleLines(true).contains("[警告] worker warning"));
+}
+
+void TestTheme::backgroundRasterMatchesAndReuses()
+{
+    BackgroundLog log;
+    for (int i = 0; i < 100; ++i)
+        log.append(i % 2 ? QStringLiteral("←") : QStringLiteral("→"),
+                   QStringLiteral("line %1 中文 mixed ASCII 0123456789 long text long text long text").arg(i));
+    const QRect area(17, 11, 900, 550);
+    for (qreal dpr : {1.0, 1.25, 1.5, 2.0}) {
+        for (bool hacker : {false, true}) {
+            for (bool detailed : {false, true}) {
+                QImage actual(QSize(950, 600) * dpr, QImage::Format_ARGB32_Premultiplied);
+                actual.setDevicePixelRatio(dpr);
+                actual.fill(Qt::transparent);
+                QImage expected = actual.copy();
+                QPainter cached(&actual);
+                log.paint(cached, area, detailed, 25, hacker);
+                cached.end();
+                QPainter direct(&expected);
+                if (hacker) log.paintHacker(direct, area, detailed, 0.25, false);
+                else log.paintPlain(direct, area, detailed, 0.25, false);
+                direct.end();
+                QCOMPARE(actual, expected);
+                const auto builds = log.m_rasterBuilds;
+                for (int i = 0; i < 20; ++i) {
+                    actual.fill(Qt::transparent);
+                    QPainter again(&actual);
+                    log.paint(again, area, detailed, 25, hacker);
+                }
+                QCOMPARE(log.m_rasterBuilds, builds);
+                QCOMPARE(actual, expected);
+            }
+        }
+    }
+    const auto builds = log.m_rasterBuilds;
+    log.setSource(QStringLiteral("→"));
+    QImage filtered(950, 600, QImage::Format_ARGB32_Premultiplied);
+    filtered.fill(Qt::transparent);
+    QPainter painter(&filtered);
+    log.paint(painter, area, true, 25, true);
+    QCOMPARE(log.m_rasterBuilds, builds + 1);
+    QVERIFY(!log.repaintRegion(area, true, true).isEmpty());
+    log.clear();
+    QVERIFY(log.repaintRegion(area, true, true).isEmpty());
+}
+
+void TestTheme::backgroundAnimationOnlyDamagesChangingRows()
+{
+    BackgroundLog log;
+    const auto oldTime = QDateTime::currentDateTime().addSecs(-5);
+    for (int i = 0; i < 100; ++i)
+        log.appendRuntime(i, oldTime, QStringLiteral("old line %1").arg(i));
+    log.setAllLogs(true);
+    QTest::qSleep(500); // 历史记录已打完，只有随后追加的一行参与动画。
+    log.setAnimated(true);
+    log.appendRuntime(101, QDateTime::currentDateTime(), QStringLiteral("new line still typing"));
+    const QRect area(0, 0, 1200, 800);
+    auto paint = [&] {
+        QImage image(area.size(), QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        log.paint(painter, area, true, 25, true);
+        return image;
+    };
+    const QImage before = paint();
+    const QRegion dirty = log.repaintRegion(area, true, true, true);
+    QVERIFY(dirty.boundingRect().height() < 50);
+    QVERIFY(log.repaintRegion(area, true, true).boundingRect().height() > 500);
+    QSignalSpy dataChanged(&log, &BackgroundLog::changed);
+    QSignalSpy animationChanged(&log, &BackgroundLog::animationChanged);
+    QTest::qSleep(100);
+    QVERIFY(QMetaObject::invokeMethod(&log.m_typing, "timeout", Qt::DirectConnection));
+    QCOMPARE(dataChanged.size(), 0);
+    QCOMPARE(animationChanged.size(), 1);
+    const QImage after = paint();
+    QVERIFY(before != after);
+    QCOMPARE(before.copy(QRect(0, 0, 1200, dirty.boundingRect().top())),
+             after.copy(QRect(0, 0, 1200, dirty.boundingRect().top())));
+    log.setAnimated(false);
+    const QImage complete = paint();
+    QVERIFY(complete != after);
+    log.clear();
+    log.appendRuntime(102, QDateTime::currentDateTime(), QString(100, QLatin1Char('x')));
+    log.appendRuntime(103, QDateTime::currentDateTime(), QStringLiteral("x"));
+    log.setAnimated(true);
+    QVERIFY(log.m_typing.isActive());
+    QTest::qSleep(50);
+    QVERIFY(QMetaObject::invokeMethod(&log.m_typing, "timeout", Qt::DirectConnection));
+    QVERIFY(log.m_typing.isActive()); // 最新短行完成后，前一条长行仍应继续打字。
+}
+
+void TestTheme::backgroundBurstPublishesOnThrottle()
+{
+    BackgroundLog log;
+    log.append(QStringLiteral("←"), QStringLiteral("first"));
+    QImage image(800, 400, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    log.paint(painter, image.rect(), true, 25, true);
+    const auto builds = log.m_rasterBuilds;
+    for (int i = 0; i < 100; ++i) {
+        log.append(QStringLiteral("←"), QStringLiteral("burst %1").arg(i));
+        log.paint(painter, image.rect(), true, 25, true);
+    }
+    QCOMPARE(log.m_rasterBuilds, builds); // 收包不能突破 100 ms 发布节流。
+    QVERIFY(QMetaObject::invokeMethod(&log.m_throttle, "timeout", Qt::DirectConnection));
+    log.paint(painter, image.rect(), true, 25, true);
+    QCOMPARE(log.m_rasterBuilds, builds + 1);
+    QCOMPARE(log.records().size(), 101);
+}
+
+void TestTheme::backgroundRasterTiming()
+{
+    for (int lines : {4, 400}) {
+        BackgroundLog log;
+        for (int i = 0; i < lines; ++i)
+            log.append(QStringLiteral("←"), QStringLiteral("[WARN] 温度偏高 72.4 °C · 测试数据运行 %1 秒 0123456789 abcdefghijklmnopqrstuvwxyz").arg(i));
+        const QRect area(0, 0, 1938, 1280);
+        QImage target(area.size() * 2, QImage::Format_ARGB32_Premultiplied);
+        target.setDevicePixelRatio(2);
+        target.fill(Qt::transparent);
+        QPainter painter(&target);
+        log.paint(painter, area, true, 25, true);
+        constexpr int repeats = 30;
+        QElapsedTimer timer;
+        timer.start();
+        for (int i = 0; i < repeats; ++i) log.paintHacker(painter, area, true, 0.25, false);
+        const double directMs = timer.nsecsElapsed() / 1e6 / repeats;
+        const auto builds = log.m_rasterBuilds;
+        timer.restart();
+        for (int i = 0; i < repeats; ++i) log.paint(painter, area, true, 25, true);
+        const double cachedMs = timer.nsecsElapsed() / 1e6 / repeats;
+        QCOMPARE(log.m_rasterBuilds, builds);
+        qInfo("背景日志 %d 条 1938×1280 @2x: 直接文字绘制 %.3f ms，缓存合成 %.3f ms", lines, directMs, cachedMs);
+    }
 }
 
 void TestTheme::focusedLogScrollAndFilters()

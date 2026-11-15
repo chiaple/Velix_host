@@ -3,6 +3,8 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QObject>
+#include <QImage>
+#include <QRegion>
 #include <QTimer>
 #include <QSet>
 #include <QStringList>
@@ -49,12 +51,15 @@ public:
     // 黑客风格的动画(打字机、光标)要不要跑。主窗口按外观设置开关：没开背景日志或不是黑客风格时不跑，不费电
     void setAnimated(bool animated);
     // 在 area 里从下往上画最近的几行。opacityPercent：最新那行的不透明度，往上越旧越淡
+    QRegion repaintRegion(const QRect &area, bool detailed, bool hacker, bool animationOnly = false) const;
     void paint(QPainter &painter, const QRect &area, bool detailed, int opacityPercent, bool hacker, bool focused = false) const;
 
 signals:
     void changed();
+    void animationChanged();
 
 private:
+    friend class TestTheme;
     using Line = Record;
     void paintPlain(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
     void paintHacker(QPainter &painter, const QRect &area, bool detailed, double strength, bool focused) const;
@@ -71,6 +76,20 @@ private:
     QTimer m_typing;  // 有行还没打完时 40 ms 一次
     QTimer m_blink;   // 光标半秒闪一次
     QElapsedTimer m_clock;
+    quint64 m_contentRevision = 0;
+    quint64 m_revision = 0;
+    mutable QImage m_raster;
+    mutable QRect m_rasterArea;
+    mutable QRect m_rasterBounds;
+    mutable QPointF m_rasterOrigin;
+    mutable quint64 m_rasterRevision = 0;
+    mutable quint64 m_rasterContentRevision = 0;
+    mutable quint64 m_rasterBuilds = 0;
+    mutable QRegion m_previousAnimation;
+    mutable bool m_rasterDetailed = false;
+    mutable bool m_rasterHacker = false;
+    mutable bool m_rasterFocused = false;
+    mutable int m_rasterOpacity = 0;
     bool m_animated = false;
     bool m_cursorOn = true;
 };

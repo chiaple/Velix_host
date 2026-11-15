@@ -3,6 +3,7 @@
 #include "ui/backgroundlog.h"
 
 #include <QMainWindow>
+#include <QRegion>
 #include <QElapsedTimer>
 #include <QSet>
 #include <QJsonArray>
@@ -154,6 +155,8 @@ private:
     // 全屏显示当前页面：藏起顶栏、侧边栏、状态栏，窗口全屏；Esc 或再按一次快捷键退出，回到原来的样子
     void setPresenting(bool on);
     bool m_presenting = false;
+    QRegion m_backgroundLogDamage;
+    QRegion m_backgroundLogAnimationDamage;
     BackgroundLog *m_backgroundLog = new BackgroundLog(this);  // 背景日志(「外观」里打开)
     bool m_wasMaximized = false;  // 进全屏前是不是最大化，退出时还原
     QAction *m_exitPresent = nullptr;  // Esc，只在全屏时有效
