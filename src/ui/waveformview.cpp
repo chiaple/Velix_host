@@ -1,6 +1,7 @@
 #include "ui/smoothing.h"
 #include "ui/waveformview.h"
 #include "ui/displayframeclock.h"
+#include "ui/waveformgpurenderer.h"
 #include <QGuiApplication>
 #include <QDebug>
 #include <QScopeGuard>
@@ -66,6 +67,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_store(store)
     , m_window(window)
 {
+    m_gpuRenderer = std::make_unique<WaveformGpuRenderer>();
     // 纵轴平滑跟着「设置」里的总开关
     setYSmoothing(Smoothing::axis());
     connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
@@ -228,6 +230,9 @@ void WaveformView::updateRefreshRate()
 // 刚显示出来时才有窗口句柄(QWindow)，这时接上"换了屏幕"的信号：窗口拖到另一块屏上，按那块屏的刷新率重新设
 void WaveformView::showEvent(QShowEvent *event)
 {
+    QTimer::singleShot(0,this,[this] {
+        if (isVisible()) m_gpuRenderer->warmUp();
+    });
     QWidget::showEvent(event);
     if (QWindow *handle = window()->windowHandle())
         connect(handle, &QWindow::screenChanged, this, &WaveformView::updateRefreshRate, Qt::UniqueConnection);
@@ -241,6 +246,8 @@ void WaveformView::hideEvent(QHideEvent *event)
     m_timer->stop();
     setDisplayFrameClock(nullptr);
     m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
+    m_gpuRenderer->releaseFrame();
+    m_gpuActive = false;
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
     QWidget::hideEvent(event);
@@ -274,6 +281,7 @@ bool WaveformView::needsFrame() const
     const double presentation = m_window->playbackPresentationEnd();
     const bool moved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
     return m_frameDirty || m_yAnimating || m_window->isTransitioning() || newData || moved
+        || (m_gpuActive && m_lastGpuWasZooming && !m_window->isZooming())
         || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200);
 }
 
@@ -830,16 +838,20 @@ bool WaveformView::event(QEvent *event)
 void WaveformView::paintEvent(QPaintEvent *)
 {
     QElapsedTimer paintClock; paintClock.start();
+    bool usedGpu=false;
+    double gpuRenderMs=0;
     const auto previousPoints = m_rasterPointPreparationCount;
     const auto previousBlocks = m_rasterPreparationCount;
-    const auto reportSlowFrame = qScopeGuard([this, &paintClock, previousPoints, previousBlocks] {
+    const auto reportSlowFrame = qScopeGuard([this, &paintClock, &usedGpu, &gpuRenderMs, previousPoints, previousBlocks] {
         const double elapsed = paintClock.nsecsElapsed() / 1e6;
-        if (elapsed < 40 || (m_slowReportClock.isValid() && m_slowReportClock.elapsed() < 10000)) return;
-        m_slowReportClock.start();
-        const QString message = tr("波形慢帧：绘制 %1 ms · 窗口 %2 点 × %3 通道 · DPR %4 · 转换 %5 点 · 重画 %6 块 · %7")
+        auto &reportClock = usedGpu ? m_slowGpuReportClock : m_slowReportClock;
+        if (elapsed < 40 || (reportClock.isValid() && reportClock.elapsed() < 10000)) return;
+        reportClock.start();
+        QString message = tr("波形慢帧：绘制 %1 ms · 窗口 %2 点 × %3 通道 · DPR %4 · 转换 %5 点 · 重画 %6 块 · %7")
             .arg(elapsed, 0, 'f', 1).arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size())
             .arg(devicePixelRatioF()).arg(m_rasterPointPreparationCount - previousPoints)
             .arg(m_rasterPreparationCount - previousBlocks).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));
+        if (usedGpu) message+=tr(" · GPU 绘制/读回 %1 ms").arg(gpuRenderMs,0,'f',1);
         // 排队到绘制结束后记录，避免日志通知在绘图调用栈里再次请求背景刷新。
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     });
@@ -861,6 +873,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     const qsizetype first = range.first;
     const qsizetype count = range.count;
     const qint64 firstFrameNumber = range.firstFrameNumber;
+    const bool horizontalChanged = m_lastWindowSize>0 && m_lastWindowSize!=m_window->size();
+    m_lastWindowSize = m_window->size();
+    m_lastGpuWasZooming = m_window->isZooming();
     m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
     if (plot.width() < 20 || plot.height() < 20) { m_yAnimating = false; return; }
@@ -1129,6 +1144,20 @@ void WaveformView::paintEvent(QPaintEvent *)
     // 缓存固定绝对横坐标的透明小块，实时滚动只重画右端新数据。
     // 每块仍绘制原来的全部线段；不简化、不平滑数据。轴/颜色/采样变化会使几何比较失效。
     // SVG/QPicture 导出保留矢量路径，不使用位图；每个控件最多约 64 MiB，超出时走原绘制路径。
+    // 几何持续变化时改用硬件逐帧精绘；停手后由硬件图像预热原来的滚动缓存。
+    const bool useGpu = !m_pointsOnly && count>=1024 && m_window->transitionOpacity()==1.0
+        && painter.paintEngine()->type()==QPaintEngine::Raster && (m_gpuActive || m_window->isZooming() || horizontalChanged)
+        && m_gpuRenderer->initialize();
+    usedGpu=useGpu;
+    if (useGpu) {
+        m_gpuActive = true;
+        if (!m_gpuReported) {
+            m_gpuReported = true;
+            const QString message = tr("波形缩放硬件绘制：%1").arg(m_gpuRenderer->description());
+            QMetaObject::invokeMethod(this,[message] { qInfo().noquote()<<message; },Qt::QueuedConnection);
+        }
+    }
+    QVector<WaveformGpuRenderer::Stroke> gpuStrokes;
     constexpr int blockWidth = 32;
     const int padding = int(std::ceil(dpr * 0.5)) + 1; // 覆盖线宽与抗锯齿边缘，包括更高的缩放比例。
     const int rasterHeight = int(std::ceil(plot.height() * dpr)) + 2 * padding;
@@ -1138,12 +1167,37 @@ void WaveformView::paintEvent(QPaintEvent *)
     // 收包初期窗口仍在变宽、纵轴/横轴正在缩放时，每帧几何都会变化，直接描线更省。
     const bool stableGeometry = (count == m_window->size() || m_window->isPaused())
         && !m_yAnimating && !m_window->isZooming();
-    const bool rasterEnabled = !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0
+    const bool handoffGpu = useGpu && stableGeometry && int(traces.size())<=cacheAllowance
+        && std::abs(plot.top()*dpr-std::round(plot.top()*dpr))<1e-6;
+    const bool rasterEnabled = (handoffGpu || !useGpu) && !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0
         && painter.paintEngine()->type() == QPaintEngine::Raster;
     m_rasterCache.resize(size_t(m_store->count()));
     for (int c = 0; c < m_store->count(); ++c)
         if (!isChannelShown(c) || !rasterEnabled) m_rasterCache[size_t(c)].clear();
     for (const Trace &trace : traces) {
+        QImage seed;
+        if (useGpu) {
+            QVector<QLineF> segments;
+            segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
+            QPointF previous; bool down=false;
+            auto add = [&](qint64 frame,float value) {
+                ++m_rasterPointPreparationCount;
+                if (!std::isfinite(value)) { down=false; return; }
+                const QPointF point(denseOrigin+double(frame)*xScale,mapY(value));
+                if (down) segments.append(QLineF(previous,point));
+                previous=point; down=true;
+            };
+            if (decimate) for (const auto &point : trace.envelope) add(firstFrameNumber-extra+point.offset,point.value);
+            else for (size_t i=0;i<trace.lo.size();++i) add(firstFrameNumber-extra+qint64(i),trace.lo[i]);
+            if (!handoffGpu) {
+                gpuStrokes.append({trace.color,std::move(segments)});
+                continue;
+            }
+            // 缓存还需要图块边缘的抗锯齿像素；这里不按绘图区裁掉边缘，显示时仍由 plot 裁切。
+            QElapsedTimer gpuClock; gpuClock.start();
+            seed=m_gpuRenderer->render(size()*dpr,dpr,QRectF(rect()),{{trace.color,std::move(segments)}});
+            gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
+        }
         auto &blocks = m_rasterCache[size_t(trace.channel)];
         if (rasterEnabled && cacheAllowance-- > 0) {
             const double origin = std::round(denseOrigin * dpr);
@@ -1235,7 +1289,13 @@ void WaveformView::paintEvent(QPaintEvent *)
                 block.top = int(qBound(0.0, std::floor(top), double(rasterHeight - 1)));
                 const int end = int(qBound(double(block.top + 1), std::ceil(bottom), double(rasterHeight)));
                 const QSize size(blockWidth, end - block.top);
-                if (old && old->image.size() == size && old->image.devicePixelRatio() == dpr
+                if (!seed.isNull()) {
+                    const int x=int(std::round(origin+double(block.column*blockWidth)));
+                    const int y=int(std::round(plot.top()*dpr))+block.top-padding;
+                    block.image=seed.copy(x,y,blockWidth,size.height());
+                    block.image.setDevicePixelRatio(dpr);
+                    ++m_rasterPreparationCount;
+                } else if (old && old->image.size() == size && old->image.devicePixelRatio() == dpr
                     && old->top == block.top && old->color == trace.color && old->lines == block.lines) {
                     block.image = old->image; // QImage 隐式共享，不复制像素。
                 } else {
@@ -1375,6 +1435,23 @@ void WaveformView::paintEvent(QPaintEvent *)
                 addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
         }
         painter.drawLines(segments);
+    }
+    if (useGpu && !handoffGpu) {
+        QElapsedTimer gpuClock; gpuClock.start();
+        const QImage image = m_gpuRenderer->render(size()*dpr,dpr,plot,gpuStrokes);
+        gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
+        if (!image.isNull()) painter.drawImage(QPointF(0,0),image);
+        else {
+            m_gpuActive = false;
+            for (const auto &stroke : gpuStrokes) {
+                QPen pen(stroke.color,1); pen.setCapStyle(Qt::FlatCap); painter.setPen(pen);
+                painter.drawLines(stroke.lines);
+            }
+        }
+    }
+    if (handoffGpu) {
+        m_gpuActive=false;
+        m_gpuRenderer->releaseFrame();
     }
     painter.restore();
 

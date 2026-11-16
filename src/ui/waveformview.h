@@ -11,6 +11,7 @@
 
 #include <vector>
 #include <optional>
+#include <memory>
 
 #include "analysis/axissmoother.h"
 #include "analysis/measure.h"
@@ -19,6 +20,7 @@
 
 class QTimer;
 class DisplayFrameClock;
+class WaveformGpuRenderer;
 class ChannelStore;
 template <typename Result> class LatestComputation;
 
@@ -206,6 +208,11 @@ private:
     QRectF drawPanel(QPainter &painter, FloatingPanel &panel, const QString &title, const QSizeF &bodySize);
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
+    std::unique_ptr<WaveformGpuRenderer> m_gpuRenderer;
+    bool m_gpuActive = false;
+    bool m_gpuReported = false;
+    bool m_lastGpuWasZooming = false;
+    qsizetype m_lastWindowSize = 0;
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer;  // 无屏幕同步时负责绘制；有屏幕同步时仅唤醒空闲的显示时钟。
@@ -248,6 +255,7 @@ private:
     quint64 m_rasterPreparationCount = 0;
     quint64 m_rasterPointPreparationCount = 0;
     QElapsedTimer m_slowReportClock;
+    QElapsedTimer m_slowGpuReportClock;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
 

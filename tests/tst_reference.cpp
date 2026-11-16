@@ -43,6 +43,12 @@
 #include <QHBoxLayout>
 #include <QPainter>
 #include "ui/displayframeclock.h"
+#include "ui/waveformgpurenderer.h"
+#if defined(VELIX_HAS_OPENGL)
+#include <QOpenGLContext>
+#include <QOffscreenSurface>
+#include <QScopeGuard>
+#endif
 #include "ui/backgroundlog.h"
 
 class TestReference : public QObject
@@ -52,6 +58,9 @@ private slots:
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
+    void gpuCurvesClearClipScaleAndRestoreContext();
+    void gpuZoomKeepsOriginalSamplesAndVectorExport();
+    void zoomWaveformTiming();
     void denseWindowTiming();
     void repairedRasterMatchesFullDrawing();
     void replayFileTiming();
@@ -783,6 +792,135 @@ void TestReference::denseWindowTiming()
                 << "绘制ms p50/p95/max" << percentile(view.costs,.5) << percentile(view.costs,.95) << percentile(view.costs,1)
                 << "间隔ms p50/p95/max" << percentile(intervals,.5) << percentile(intervals,.95) << percentile(intervals,1);
     }
+}
+
+void TestReference::gpuCurvesClearClipScaleAndRestoreContext()
+{
+    WaveformGpuRenderer renderer;
+    QVERIFY(renderer.render(QSize(),1,QRectF(),{}).isNull());
+    if (!renderer.initialize()) QSKIP(qPrintable(renderer.description()));
+#if defined(VELIX_HAS_OPENGL)
+    QOpenGLContext other;
+    QVERIFY(other.create());
+    QOffscreenSurface surface; surface.setFormat(other.format()); surface.create();
+    QVERIFY(other.makeCurrent(&surface));
+    const auto clear = qScopeGuard([&] { other.doneCurrent(); });
+#endif
+    renderer.warmUp();
+    for (int dpr : {1,2}) {
+        const QSize physical=QSize(100,80)*dpr;
+        const QRectF clip(8,8,84,64);
+        const auto image=renderer.render(physical,dpr,clip,{{Qt::green,{QLineF(10,24,90,24)}},
+            {Qt::red,{QLineF(20.25,35.25,70.25,65.25)}}});
+        QVERIFY(!image.isNull());
+#if defined(VELIX_HAS_OPENGL)
+        QCOMPARE(QOpenGLContext::currentContext(),&other);
+#endif
+        QCOMPARE(image.size(),physical);
+        QCOMPARE(image.devicePixelRatio(),double(dpr));
+        QVERIFY(image.pixelColor(50*dpr,24*dpr).green()>200); // y 方向与 QWidget 一致。
+        if (dpr==2) QVERIFY(image.pixelColor(50*dpr,24*dpr).alpha()>240); // 线宽仍为一个逻辑像素。
+        QCOMPARE(image.pixelColor(50*dpr,4*dpr).alpha(),0);
+        bool antialiased=false;
+        for (int y=32*dpr;y<70*dpr;++y) for(int x=15*dpr;x<80*dpr;++x) {
+            const auto color=image.pixelColor(x,y);
+            if(color.red()>100 && color.alpha()>0 && color.alpha()<255) antialiased=true;
+        }
+        QVERIFY(antialiased);
+        const auto next=renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(10,48,90,48)}}});
+        QCOMPARE(next.pixelColor(50*dpr,24*dpr).alpha(),0); // 不残留前一帧。
+        QVERIFY(next.pixelColor(50*dpr,48*dpr).blue()>200);
+        renderer.releaseFrame();
+#if defined(VELIX_HAS_OPENGL)
+        QCOMPARE(QOpenGLContext::currentContext(),&other);
+#endif
+        const auto renewed=renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(10,48,90,48)}}});
+        QVERIFY(renewed.pixelColor(50*dpr,48*dpr).blue()>200);
+        const auto overlap=renderer.render(physical,dpr,clip,{{Qt::green,{QLineF(10,24,90,24)}},
+            {Qt::red,{QLineF(50,10,50,60)}}});
+        QVERIFY(overlap.pixelColor(50*dpr,24*dpr).red()>150);
+        QVERIFY(overlap.pixelColor(50*dpr,24*dpr).green()<110);
+        QVERIFY(renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(0,0,1e20,1e20)}}}).isNull());
+    }
+}
+
+void TestReference::gpuZoomKeepsOriginalSamplesAndVectorExport()
+{
+    WaveformGpuRenderer probe;
+    if(!probe.initialize()) QSKIP(qPrintable(probe.description()));
+    ChannelStore store(20000);
+    QList<QList<float>> frames;
+    for(int i=0;i<12000;++i) frames.append(QList<float>{float(std::sin(i*.01))});
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(8000); window.setPaused(true);
+    WaveformView view(&store,&window); view.resize(700,300); view.setShowAllChannels(true);
+    view.setManualYRange(-1.2,1.2); view.show(); view.grab();
+    window.setSize(7000); view.grab(); // 「显示多少」下拉框直接切时间范围也走精确硬件绘制。
+    QVERIFY(!view.m_rasterCache[0].empty()); // 直接切范围后已回到原来的滚动缓存。
+    window.zoomBy(.7,.37);
+    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuActive,2000);
+    QCOMPARE(store.totalFrames(),qint64(12000));
+    QCOMPARE(store.channel(0).samples.at(4321),frames[4321][0]);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.isZooming() && !view.m_gpuActive,3000);
+    QVERIFY(!view.m_rasterCache[0].empty());
+    const auto prepared=view.rasterPreparationCount();
+    view.grab(); view.grab();
+    QCOMPARE(view.rasterPreparationCount(),prepared);
+    // 与相同原始采样独立重画的硬件曲线层比较，核对交回 CPU 缓存时的坐标和边缘。
+    const auto range=window.currentRange();
+    const auto plot=view.plotRect();
+    const double dpr=view.devicePixelRatioF(), scale=plot.width()/double(range.count-1);
+    const double origin=std::round((plot.left()-(range.firstFrameNumber-range.fraction)*scale)*dpr)/dpr;
+    QVector<QLineF> lines;
+    QPointF previous; bool down=false;
+    for(const auto &point:view.m_traceCache[0].trace.envelope) {
+        if(!std::isfinite(point.value)) { down=false; continue; }
+        const QPointF value(origin+double(view.m_traceCache[0].firstFrame+point.offset)*scale,
+            plot.bottom()-(point.value-view.yMin())*plot.height()/(view.yMax()-view.yMin()));
+        if(down) lines.append(QLineF(previous,value));
+        previous=value; down=true;
+    }
+    const auto source=probe.render(view.size()*dpr,dpr,QRectF(view.rect()),{{store.channel(0).color,lines}});
+    QVERIFY(!source.isNull());
+    QImage expected(view.size()*dpr,QImage::Format_ARGB32_Premultiplied); expected.setDevicePixelRatio(dpr); expected.fill(Qt::transparent);
+    QImage actual=expected.copy();
+    { QPainter painter(&expected); painter.setClipRect(plot); painter.drawImage(QPointF(0,0),source); }
+    {
+        QPainter painter(&actual); painter.setClipRect(plot);
+        const int padding=int(std::ceil(dpr*.5))+1;
+        for(const auto &block:view.m_rasterCache[0])
+            painter.drawImage(QPointF((std::round(origin*dpr)+double(block.column*32))/dpr,
+                plot.top()+(block.top-padding)/dpr),block.image);
+    }
+    QCOMPARE(actual,expected);
+    const auto vector=PlotExport::capture(&view,true);
+    QVERIFY(!vector.picture.isNull());
+    view.hide();
+    QVERIFY(!view.m_gpuActive);
+}
+
+void TestReference::zoomWaveformTiming()
+{
+    if(!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测时间轴缩放");
+    ChannelStore store(200000);
+    QList<QList<float>> frames;
+    quint32 seed=1;
+    for(int i=0;i<130000;++i) {
+        QList<float> row;
+        for(int c=0;c<3;++c) { seed=seed*1664525u+1013904223u; row.append(float(int(seed>>16)-32768)/32768.f); }
+        frames.append(row);
+    }
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(102400); window.setPaused(true); window.setScrollBack(1000);
+    TimedWaveform view(&store,&window); view.resize(1450,320); view.setShowAllChannels(true);
+    view.setManualYRange(-1.2,1.2); view.setInfoVisible(false); view.show();
+    QEventLoop warmup; QTimer::singleShot(400,&warmup,&QEventLoop::quit); warmup.exec();
+    view.starts.clear(); view.costs.clear();
+    window.zoomBy(.5,.5);
+    QEventLoop loop; QTimer::singleShot(1500,&loop,&QEventLoop::quit); loop.exec();
+    auto values=view.costs; std::sort(values.begin(),values.end()); QVERIFY(!values.empty());
+    qInfo()<<"时间轴缩放 DPR"<<view.devicePixelRatioF()<<"GPU"<<view.m_gpuActive<<"绘制ms p50/p95/max"<<values[values.size()/2]
+        <<values[size_t((values.size()-1)*.95)]<<values.back()<<"帧数"<<values.size()<<"最终点数"<<window.size();
 }
 
 void TestReference::denseThreeChannelTiming()
