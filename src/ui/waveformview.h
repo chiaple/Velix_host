@@ -145,6 +145,7 @@ public:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -209,8 +210,8 @@ private:
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
     std::unique_ptr<WaveformGpuRenderer> m_gpuRenderer;
-    QTimer *m_gpuReleaseTimer = nullptr;
     QTimer *m_gpuSettleTimer = nullptr;
+    QTimer *m_gpuWarmupTimer = nullptr;
     bool m_gpuActive = false;
     bool m_gpuReported = false;
     bool m_lastGpuWasZooming = false;

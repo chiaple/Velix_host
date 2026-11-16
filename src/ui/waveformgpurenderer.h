@@ -16,11 +16,13 @@ public:
     WaveformGpuRenderer();
     ~WaveformGpuRenderer();
     bool initialize();
-    void warmUp();
+    void warmUp(const QSize &physicalSize = QSize(16, 16), double dpr = 1.0);
     void releaseFrame();
     QImage render(const QSize &physicalSize, double dpr, const QRectF &clip, const QVector<Stroke> &strokes);
     QString description() const;
     quint64 frameAllocationCount() const;
+    struct Timings { double context = 0, allocation = 0, drawing = 0, resolve = 0, readback = 0; };
+    Timings lastTimings() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

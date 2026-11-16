@@ -65,6 +65,7 @@ private slots:
     void gpuZoomKeepsOriginalSamplesAndVectorExport();
     void gpuVerticalZoomAndPanReturnToCache();
     void gpuBurstRangesReuseBuffers();
+    void gpuPreparedBeforeDataAndRetainedWhileVisible();
     void performanceSourceSettings();
     void zoomWaveformTiming();
     void denseWindowTiming();
@@ -885,6 +886,8 @@ void TestReference::verifyGpuCache(WaveformView &view, ChannelStore &store, Wave
 {
     // 与相同原始采样独立重画的硬件曲线层比较，核对交回 CPU 缓存时的坐标和边缘。
     const auto range=view.m_window->currentRange();
+    QVERIFY(range.count > 1);
+    QVERIFY(!view.m_traceCache.empty());
     const auto plot=view.plotRect();
     const double dpr=view.devicePixelRatioF(), scale=plot.width()/double(range.count-1);
     const double origin=std::round((plot.left()-(range.firstFrameNumber-range.fraction)*scale)*dpr)/dpr;
@@ -985,6 +988,40 @@ void TestReference::performanceSourceSettings()
     QVERIFY(restored.open(nullptr));
     QCOMPARE(source->frameRate(), 1000);
     source->close();
+}
+
+void TestReference::gpuPreparedBeforeDataAndRetainedWhileVisible()
+{
+    WaveformGpuRenderer probe;
+    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
+    ChannelStore store(20000);
+    TimeWindow window(&store); window.setSize(8000);
+    WaveformView view(&store, &window); view.resize(700, 300); view.setShowAllChannels(true);
+    view.setManualYRange(-1.2, 1.2); view.show();
+    // 尚未连接、尚未收数据时，就应按实际尺寸预热，不把分配成本留给第一次突变。
+    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount() > 0, 2000);
+    const auto prepared = view.m_gpuRenderer->frameAllocationCount();
+    QList<QList<float>> frames;
+    for (int i = 0; i < 12000; ++i) frames.append(QList<float>{float(std::sin(i * .01))});
+    store.appendFrames(frames); window.setPaused(true); view.grab(); view.setManualYRange(-10, 10);
+    view.requestVisualFrame(); QTest::qWait(80);
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared);
+    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
+    QTest::qWait(1700); // 超过旧的 1.5 秒空闲释放期限，再突变仍不能重新分配。
+    view.setManualYRange(-10000, 10000); view.requestVisualFrame(); QTest::qWait(80);
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared);
+    verifyGpuCache(view, store, probe);
+    view.hide();
+    view.show();
+    QTRY_COMPARE_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount(), prepared + 1, 2000);
+    view.setManualYRange(-100, 100); view.requestVisualFrame(); QTest::qWait(80);
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared + 1);
+    verifyGpuCache(view, store, probe);
+    view.resize(780, 340);
+    QTRY_COMPARE_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount(), prepared + 2, 2000);
+    view.setManualYRange(-2, 2); view.requestVisualFrame(); QTest::qWait(80);
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared + 2);
+    verifyGpuCache(view, store, probe);
 }
 
 void TestReference::gpuBurstRangesReuseBuffers()

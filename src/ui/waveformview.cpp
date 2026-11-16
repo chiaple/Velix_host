@@ -68,10 +68,11 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_window(window)
 {
     m_gpuRenderer = std::make_unique<WaveformGpuRenderer>();
-    m_gpuReleaseTimer = new QTimer(this);
-    m_gpuReleaseTimer->setSingleShot(true);
-    m_gpuReleaseTimer->setInterval(1500);
-    connect(m_gpuReleaseTimer, &QTimer::timeout, this, [this] { m_gpuRenderer->releaseFrame(); });
+    m_gpuWarmupTimer = new QTimer(this);
+    m_gpuWarmupTimer->setSingleShot(true);
+    connect(m_gpuWarmupTimer, &QTimer::timeout, this, [this] {
+        if (isVisible()) m_gpuRenderer->warmUp(size()*devicePixelRatioF(), devicePixelRatioF());
+    });
     m_gpuSettleTimer = new QTimer(this);
     m_gpuSettleTimer->setSingleShot(true);
     m_gpuSettleTimer->setInterval(160);
@@ -238,9 +239,7 @@ void WaveformView::updateRefreshRate()
 // 刚显示出来时才有窗口句柄(QWindow)，这时接上"换了屏幕"的信号：窗口拖到另一块屏上，按那块屏的刷新率重新设
 void WaveformView::showEvent(QShowEvent *event)
 {
-    QTimer::singleShot(0,this,[this] {
-        if (isVisible()) m_gpuRenderer->warmUp();
-    });
+    m_gpuWarmupTimer->start(0);
     QWidget::showEvent(event);
     if (QWindow *handle = window()->windowHandle())
         connect(handle, &QWindow::screenChanged, this, &WaveformView::updateRefreshRate, Qt::UniqueConnection);
@@ -249,13 +248,20 @@ void WaveformView::showEvent(QShowEvent *event)
         setDisplayFrameClock(DisplayFrameClock::forWidget(this));
 }
 
+void WaveformView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    // 布局尺寸连续变化时合并预热，停下来后按最终物理尺寸准备。
+    if (isVisible()) m_gpuWarmupTimer->start(120);
+}
+
 void WaveformView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
     setDisplayFrameClock(nullptr);
     m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
-    m_gpuReleaseTimer->stop();
     m_gpuSettleTimer->stop();
+    m_gpuWarmupTimer->stop();
     m_gpuRenderer->releaseFrame();
     m_gpuActive = false;
     m_measureAnalysis->invalidate();
@@ -831,6 +837,7 @@ void WaveformView::keyPressEvent(QKeyEvent *event)
 // 弹出来的操作说明会把读数挡住，所以只在左边纵轴刻度那一条和下面横轴数字那一条上才弹
 bool WaveformView::event(QEvent *event)
 {
+    if (event->type() == QEvent::DevicePixelRatioChange && isVisible()) m_gpuWarmupTimer->start(0);
     if (event->type() == QEvent::ToolTip) {
         const QPointF pos = static_cast<QHelpEvent *>(event)->pos();
         if (panelAt(pos)) {
@@ -852,9 +859,15 @@ void WaveformView::paintEvent(QPaintEvent *)
     QElapsedTimer paintClock; paintClock.start();
     bool usedGpu=false;
     double gpuRenderMs=0;
+    WaveformGpuRenderer::Timings gpuTimings;
+    auto recordGpuTimings = [&] {
+        const auto part = m_gpuRenderer->lastTimings();
+        gpuTimings.context += part.context; gpuTimings.allocation += part.allocation;
+        gpuTimings.drawing += part.drawing; gpuTimings.resolve += part.resolve; gpuTimings.readback += part.readback;
+    };
     const auto previousPoints = m_rasterPointPreparationCount;
     const auto previousBlocks = m_rasterPreparationCount;
-    const auto reportSlowFrame = qScopeGuard([this, &paintClock, &usedGpu, &gpuRenderMs, previousPoints, previousBlocks] {
+    const auto reportSlowFrame = qScopeGuard([this, &paintClock, &usedGpu, &gpuRenderMs, &gpuTimings, previousPoints, previousBlocks] {
         const double elapsed = paintClock.nsecsElapsed() / 1e6;
         auto &reportClock = usedGpu ? m_slowGpuReportClock : m_slowReportClock;
         if (elapsed < 40 || (reportClock.isValid() && reportClock.elapsed() < 10000)) return;
@@ -863,7 +876,9 @@ void WaveformView::paintEvent(QPaintEvent *)
             .arg(elapsed, 0, 'f', 1).arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size())
             .arg(devicePixelRatioF()).arg(m_rasterPointPreparationCount - previousPoints)
             .arg(m_rasterPreparationCount - previousBlocks).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));
-        if (usedGpu) message+=tr(" · GPU 绘制/读回 %1 ms").arg(gpuRenderMs,0,'f',1);
+        if (usedGpu) message+=tr(" · GPU 绘制/读回 %1 ms（上下文 %2 / 分配 %3 / 描线 %4 / 合成 %5 / 读回 %6）")
+            .arg(gpuRenderMs,0,'f',1).arg(gpuTimings.context,0,'f',1).arg(gpuTimings.allocation,0,'f',1)
+            .arg(gpuTimings.drawing,0,'f',1).arg(gpuTimings.resolve,0,'f',1).arg(gpuTimings.readback,0,'f',1);
         // 排队到绘制结束后记录，避免日志通知在绘图调用栈里再次请求背景刷新。
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     });
@@ -1167,7 +1182,6 @@ void WaveformView::paintEvent(QPaintEvent *)
     usedGpu=useGpu;
     if (useGpu) {
         if (m_autoY && verticalChanged) m_gpuSettleTimer->start();
-        m_gpuReleaseTimer->stop();
         m_gpuActive = true;
         if (!m_gpuReported) {
             m_gpuReported = true;
@@ -1219,6 +1233,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             QElapsedTimer gpuClock; gpuClock.start();
             seed=m_gpuRenderer->render(size()*dpr,dpr,QRectF(rect()),{{trace.color,std::move(segments)}});
             gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
+            recordGpuTimings();
         }
         auto &blocks = m_rasterCache[size_t(trace.channel)];
         if (rasterEnabled && cacheAllowance-- > 0) {
@@ -1462,6 +1477,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         QElapsedTimer gpuClock; gpuClock.start();
         const QImage image = m_gpuRenderer->render(size()*dpr,dpr,plot,gpuStrokes);
         gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
+        recordGpuTimings();
         if (!image.isNull()) painter.drawImage(QPointF(0,0),image);
         else {
             m_gpuActive = false;
@@ -1474,8 +1490,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (handoffGpu) {
         m_gpuActive=false;
         m_gpuSettleTimer->stop();
-        // 短时间内再次突变复用同尺寸 MSAA 缓冲；空闲、隐藏时释放显存。
-        m_gpuReleaseTimer->start();
+        // 页面可见时保留已预热的缓冲。突变可能相隔很久，空闲定时释放会让
+        // 下一次阶跃再次承担大画布分配 / 驱动准备的长帧；隐藏时统一释放。
     }
     painter.restore();
 

@@ -5,6 +5,7 @@
 #include <QPalette>
 #include <QScopeGuard>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <cmath>
 #if defined(VELIX_HAS_OPENGL)
 #include <QOffscreenSurface>
@@ -20,6 +21,7 @@ struct WaveformGpuRenderer::Impl
     bool tried = false, ready = false, warmed = false;
     QString description;
     quint64 allocations = 0;
+    Timings timings;
 #if defined(VELIX_HAS_OPENGL)
     QOffscreenSurface surface;
     QOpenGLContext context;
@@ -46,6 +48,7 @@ void WaveformGpuRenderer::releaseFrame()
 }
 QString WaveformGpuRenderer::description() const { return m_impl->description; }
 quint64 WaveformGpuRenderer::frameAllocationCount() const { return m_impl->allocations; }
+WaveformGpuRenderer::Timings WaveformGpuRenderer::lastTimings() const { return m_impl->timings; }
 
 bool WaveformGpuRenderer::initialize()
 {
@@ -85,23 +88,29 @@ bool WaveformGpuRenderer::initialize()
     return d.ready;
 }
 
-void WaveformGpuRenderer::warmUp()
+void WaveformGpuRenderer::warmUp(const QSize &size, double dpr)
 {
     auto &d = *m_impl;
-    if (d.warmed) return;
-    d.warmed = true;
     if (!initialize()) {
-        if (QGuiApplication::platformName()!=QLatin1String("offscreen"))
+        if (!d.warmed && QGuiApplication::platformName()!=QLatin1String("offscreen"))
             qInfo().noquote()<<QStringLiteral("波形硬件绘制未启用：")+d.description;
+        d.warmed = true;
         return;
     }
-    // 在隐藏的微小画布预热着色器，避免第一次滚轮操作才支付初始化成本。
-    const auto image=render(QSize(16,16),1,QRectF(0,0,16,16),{{QGuiApplication::palette().color(QPalette::WindowText),{QLineF(1,1,14,14)}}});
+#if defined(VELIX_HAS_OPENGL)
+    if (d.frame && d.frame->size() == size && d.warmed) return;
+#endif
+    d.warmed = true;
+    // 按实际控件的物理尺寸建立、清空并读回缓冲，把首次显存分配和驱动准备
+    // 放在页面显示时。16×16 的着色器预热无法覆盖 Retina 大画布的准备成本。
+    const auto image=render(size,dpr,QRectF(QPointF(0,0),QSizeF(size)/dpr),
+        {{QGuiApplication::palette().color(QPalette::WindowText),{QLineF(1,1,14,14)}}});
     if (image.isNull()) qInfo().noquote()<<QStringLiteral("波形硬件绘制未启用：")+d.description;
 }
 
 QImage WaveformGpuRenderer::render(const QSize &size, double dpr, const QRectF &clip, const QVector<Stroke> &strokes)
 {
+    m_impl->timings = {};
     if (size.isEmpty() || dpr <= 0 || !initialize()) return {};
     // 超大离屏坐标可能损失 GPU 浮点精度；这些帧保留原来的软件裁切路径。
     for (const auto &stroke : strokes) for (const auto &line : stroke.lines) {
@@ -114,11 +123,16 @@ QImage WaveformGpuRenderer::render(const QSize &size, double dpr, const QRectF &
     if (size.width() > d.maxSize || size.height() > d.maxSize) return {};
     QOpenGLContext *previous = QOpenGLContext::currentContext();
     QSurface *previousSurface = previous ? previous->surface() : nullptr;
+    QElapsedTimer phase; phase.start();
     if (!d.context.makeCurrent(&d.surface)) return {};
+    d.timings.context = phase.nsecsElapsed()/1e6;
     const auto restore = qScopeGuard([&] {
+        QElapsedTimer restoreClock; restoreClock.start();
         d.context.doneCurrent();
         if (previous && previousSurface) previous->makeCurrent(previousSurface);
+        d.timings.context += restoreClock.nsecsElapsed()/1e6;
     });
+    phase.restart();
     if (!d.frame || d.frame->size() != size) {
         ++d.allocations;
         QOpenGLFramebufferObjectFormat format;
@@ -134,6 +148,8 @@ QImage WaveformGpuRenderer::render(const QSize &size, double dpr, const QRectF &
             return {};
         }
     }
+    d.timings.allocation = phase.nsecsElapsed()/1e6;
+    phase.restart();
     if (!d.frame->bind()) return {};
     auto *functions = d.context.functions();
     functions->glDisable(GL_SCISSOR_TEST);
@@ -157,9 +173,14 @@ QImage WaveformGpuRenderer::render(const QSize &size, double dpr, const QRectF &
             painter.setPen(pen); painter.drawLines(stroke.lines);
         }
     }
+    d.timings.drawing = phase.nsecsElapsed()/1e6;
+    phase.restart();
     // 保留单采样缓冲区，避免每帧读回时临时分配一张同尺寸 GPU 纹理。
     QOpenGLFramebufferObject::blitFramebuffer(d.resolved.get(),d.frame.get(),GL_COLOR_BUFFER_BIT,GL_NEAREST);
+    d.timings.resolve = phase.nsecsElapsed()/1e6;
+    phase.restart();
     QImage image = d.resolved->toImage();
+    d.timings.readback = phase.nsecsElapsed()/1e6;
     image.setDevicePixelRatio(dpr);
     d.frame->release();
     return image;
