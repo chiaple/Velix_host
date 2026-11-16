@@ -3,6 +3,7 @@
 #include "ui/connection/connectionpanel.h"
 
 class QCheckBox;
+class QSpinBox;
 class SimulatedSource;
 
 // 测试数据：不接硬件，生成 7 路演示波形、3 路姿态、三相电流、状态、风矢量和几行文字，还能模拟 Bootloader 收文件。
@@ -28,4 +29,7 @@ private:
     QCheckBox *m_array;
     QCheckBox *m_image;
     QCheckBox *m_frequencyResponse;
+    QCheckBox *m_performance;
+    QSpinBox *m_performanceRate;
+    QSpinBox *m_performanceChannels;
 };

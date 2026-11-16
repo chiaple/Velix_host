@@ -19,6 +19,7 @@ struct WaveformGpuRenderer::Impl
 {
     bool tried = false, ready = false, warmed = false;
     QString description;
+    quint64 allocations = 0;
 #if defined(VELIX_HAS_OPENGL)
     QOffscreenSurface surface;
     QOpenGLContext context;
@@ -44,6 +45,7 @@ void WaveformGpuRenderer::releaseFrame()
 #endif
 }
 QString WaveformGpuRenderer::description() const { return m_impl->description; }
+quint64 WaveformGpuRenderer::frameAllocationCount() const { return m_impl->allocations; }
 
 bool WaveformGpuRenderer::initialize()
 {
@@ -118,6 +120,7 @@ QImage WaveformGpuRenderer::render(const QSize &size, double dpr, const QRectF &
         if (previous && previousSurface) previous->makeCurrent(previousSurface);
     });
     if (!d.frame || d.frame->size() != size) {
+        ++d.allocations;
         QOpenGLFramebufferObjectFormat format;
         format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
         format.setSamples(4);

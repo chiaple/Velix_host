@@ -78,7 +78,15 @@ void SimulatedSource::open()
     m_clock.start();
     m_framesSent = 0;
     m_secondsReported = 0;
-    m_pending = channelInfo(m_arrayEnabled, m_frequencyResponseEnabled);  // 一开始先告诉上位机通道叫什么
+    if (m_performanceEnabled) {
+        m_pending = "#CH ";
+        const QStringList names{tr("阶跃"), tr("尖峰"), tr("量程切换"), tr("密集跳变")};
+        for (int c = 0; c < m_performanceChannels; ++c) {
+            if (c) m_pending += ',';
+            m_pending += QStringLiteral("%1 %2").arg(names[c % 4]).arg(c / 4 + 1).toUtf8();
+        }
+        m_pending += "\r\n#DT " + QByteArray::number(1000.0 / frameRate(), 'g', 12) + "ms\r\n";
+    } else m_pending = channelInfo(m_arrayEnabled, m_frequencyResponseEnabled);  // 一开始先告诉上位机通道叫什么
     m_lastState = -1;
 
     m_timer->setTimerType(Qt::PreciseTimer);  // 默认的粗略定时 5 ms 会被拖成 10 多 ms
@@ -133,17 +141,43 @@ qint64 SimulatedSource::write(const QByteArray &data)
     return data.size();
 }
 
+void SimulatedSource::setPerformanceTest(bool enabled, int rate, int channels)
+{
+    m_performanceEnabled = enabled;
+    m_performanceRate = qBound(100, rate, 20000);
+    m_performanceChannels = qBound(1, channels, 64);
+}
+
+float SimulatedSource::performanceSample(qint64 frame, int channel, int rate)
+{
+    if (frame < 3 || rate <= 0) return 0; // 先建立二进制帧锁。
+    const double t = double(frame) / rate;
+    quint32 bits = quint32(frame) ^ (quint32(channel + 1) * 0x9e3779b9u);
+    bits ^= bits >> 16; bits *= 0x7feb352du; bits ^= bits >> 15;
+    const double noise = double(bits & 65535) / 32767.5 - 1;
+    const int phase = int((frame / rate) % 8) / 2;
+    const double scale[] = {0.1, 10, 10000, 1};
+    switch (channel % 4) {
+    case 0: return float((qint64(t * 4) % 2 ? 4000 : 800) + noise * 2);
+    case 1: return frame % qMax(1, rate / 4) == 0 ? 10000.f : float(noise * .1);
+    case 2: return float(scale[phase] * std::sin(kTwoPi * 7 * t));
+    default: return float(noise * 1000);
+    }
+}
+
 QString SimulatedSource::description() const
 {
+    if (m_performanceEnabled)
+        return tr("性能测试 · %1 帧/秒 · %2 通道").arg(frameRate()).arg(m_performanceChannels);
     const auto text = m_arrayEnabled ? tr("测试数据 · %1 帧/秒 · 含温度阵列").arg(kFrameRate) : tr("测试数据 · %1 帧/秒").arg(kFrameRate);
     return m_frequencyResponseEnabled ? text + tr(" · 频响测试") : text;
 }
 
 void SimulatedSource::generate()
 {
-    // 定时器不会分毫不差地每 20 ms 触发一次。按实际过去了多少时间算"应该发到第几帧"，
+    // 定时器不会分毫不差地每 5 ms 触发一次。按实际过去了多少时间算"应该发到第几帧"，
     // 少发的这次补上，长时间跑下来速率才准
-    const qint64 due = m_clock.elapsed() * kFrameRate / 1000;
+    const qint64 due = m_clock.elapsed() * frameRate() / 1000;
 
     // std::exchange：把 m_pending 的内容拿出来，同时把它清空
     QByteArray bytes = std::exchange(m_pending, QByteArray());
@@ -168,7 +202,16 @@ void SimulatedSource::generate()
         return;
     }
 
-    for (; m_framesSent < due; ++m_framesSent) {
+    // 压测负载过高时分批追赶，避免一个回调长时间霸占界面线程；不跳过采样。
+    const qint64 batchEnd = m_performanceEnabled ? qMin(due, m_framesSent + 2048) : due;
+    for (; m_framesSent < batchEnd; ++m_framesSent) {
+        if (m_performanceEnabled) {
+            float frame[64];
+            for (int c = 0; c < m_performanceChannels; ++c)
+                frame[c] = performanceSample(m_framesSent, c, frameRate());
+            appendJustFloat(bytes, frame, m_performanceChannels);
+            continue;
+        }
         const double t = double(m_framesSent) / kFrameRate;  // 这一帧的时间，秒
         const double noise = QRandomGenerator::global()->bounded(40.0) - 20.0;
 
@@ -243,7 +286,7 @@ void SimulatedSource::generate()
 
     // 20 FPS 黑白剪影；轮廓由上位机从每帧图像提取，不另行伪造坐标。
     const qint64 tick = m_clock.elapsed() / 50;
-    if (m_imageEnabled && tick != m_imageTick) {
+    if (!m_performanceEnabled && m_imageEnabled && tick != m_imageTick) {
         m_imageTick = tick;
         ImageFrame image;
         image.format = ImageFrame::Format::Gray8;

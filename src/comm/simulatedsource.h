@@ -41,6 +41,10 @@ public:
     // 下次 open() 起，前两路替换为噪声输入和一阶低通输出。
     void setFrequencyResponseEnabled(bool enabled) { m_frequencyResponseEnabled = enabled; }
     void setImageEnabled(bool enabled) { m_imageEnabled = enabled; }
+    // 性能场景独立于演示信号，按采样编号生成，调度抖动不会改变信号。
+    void setPerformanceTest(bool enabled, int frameRate = 5000, int channels = 8);
+    static float performanceSample(qint64 frame, int channel, int frameRate);
+    int frameRate() const { return m_performanceEnabled ? m_performanceRate : kFrameRate; }
     void close() override;
     bool isOpen() const override;
     qint64 write(const QByteArray &data) override;
@@ -59,6 +63,8 @@ private:
     bool m_arrayEnabled = false;
     bool m_imageEnabled = false;
     bool m_frequencyResponseEnabled = false;
+    bool m_performanceEnabled = false;
+    int m_performanceRate = 5000, m_performanceChannels = 8;
     double m_responseFilter = 0;
     qint64 m_imageTick = -1;
     int m_lastState = -1;         // 上一帧的「状态」，变了发一行文字

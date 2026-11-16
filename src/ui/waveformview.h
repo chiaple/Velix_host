@@ -209,6 +209,8 @@ private:
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
     std::unique_ptr<WaveformGpuRenderer> m_gpuRenderer;
+    QTimer *m_gpuReleaseTimer = nullptr;
+    QTimer *m_gpuSettleTimer = nullptr;
     bool m_gpuActive = false;
     bool m_gpuReported = false;
     bool m_lastGpuWasZooming = false;

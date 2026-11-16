@@ -51,6 +51,8 @@
 #include <QOffscreenSurface>
 #endif
 #include "ui/backgroundlog.h"
+#include "ui/connection/simulatedpanel.h"
+#include "comm/simulatedsource.h"
 
 class TestReference : public QObject
 {
@@ -62,6 +64,8 @@ private slots:
     void gpuCurvesClearClipScaleAndRestoreContext();
     void gpuZoomKeepsOriginalSamplesAndVectorExport();
     void gpuVerticalZoomAndPanReturnToCache();
+    void gpuBurstRangesReuseBuffers();
+    void performanceSourceSettings();
     void zoomWaveformTiming();
     void denseWindowTiming();
     void repairedRasterMatchesFullDrawing();
@@ -954,6 +958,68 @@ void TestReference::gpuVerticalZoomAndPanReturnToCache()
     view.zoomY(1.3,py); view.grab();
     QVERIFY(!view.m_gpuActive);
     verifyGpuCache(view,store,probe);
+}
+
+void TestReference::performanceSourceSettings()
+{
+    SimulatedPanel panel;
+    const auto oldSettings = panel.saveSettings();
+    QVERIFY(!oldSettings.value("performance").toBool());
+    panel.loadSettings({{"performance", true}, {"performanceRate", 12000}, {"performanceChannels", 32},
+                        {"array", true}, {"image", true}, {"frequencyResponse", true}});
+    SimulatedPanel restored;
+    restored.loadSettings(panel.saveSettings());
+    QCOMPARE(restored.saveSettings(), panel.saveSettings());
+    QVERIFY(restored.open(nullptr));
+    auto *source = qobject_cast<SimulatedSource *>(restored.source());
+    QVERIFY(source);
+    QCOMPARE(source->frameRate(), 12000);
+    QVERIFY(source->description().contains(QStringLiteral("32")));
+    source->close();
+    if (qEnvironmentVariableIsSet("VELIX_CAPTURE_PERFORMANCE_PANEL")) {
+        Theme::apply(*qApp);
+        panel.resize(700, panel.sizeHint().height()); panel.show(); QTest::qWait(50);
+        QVERIFY(panel.grab().save(qEnvironmentVariable("VELIX_CAPTURE_PERFORMANCE_PANEL")));
+    }
+    restored.loadSettings({});
+    QVERIFY(restored.open(nullptr));
+    QCOMPARE(source->frameRate(), 1000);
+    source->close();
+}
+
+void TestReference::gpuBurstRangesReuseBuffers()
+{
+    WaveformGpuRenderer probe;
+    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
+    const bool previousSmoothing = Smoothing::axis();
+    const auto restore = qScopeGuard([previousSmoothing] { Smoothing::setAxis(previousSmoothing); });
+    Smoothing::setAxis(false); // 目标已到位仍应合并连续的小量程变化。
+    ChannelStore store(20000);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 12000; ++i) frames.append(QList<float>{float(std::sin(i * .01))});
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(8000);
+    WaveformView view(&store, &window); view.resize(700, 300); view.setShowAllChannels(true); view.show();
+    QTest::qWait(80);
+    for (int i = 0; i < 3; ++i) {
+        store.appendFrames({{float(1000 + i * 1000)}});
+        view.requestVisualFrame();
+        QTRY_VERIFY_WITH_TIMEOUT(view.m_yMax > 1000 + i * 1000, 2000);
+        QVERIFY(view.m_gpuActive);
+        QVERIFY(view.m_rasterCache[0].empty());
+    }
+    const auto allocations = view.m_gpuRenderer->frameAllocationCount();
+    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
+    QVERIFY(!view.m_rasterCache[0].empty());
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), allocations);
+    // 交回缓存后立即再来大阶跃，不能重新分配同尺寸 MSAA / 读回缓冲。
+    store.appendFrames({{10000.f}}); view.requestVisualFrame();
+    QTRY_VERIFY_WITH_TIMEOUT(view.m_yMax > 10000, 2000);
+    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), allocations);
+    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
+    verifyGpuCache(view, store, probe);
+    QCOMPARE(store.channel(0).samples.at(12003), 10000.f);
+    view.hide();
 }
 
 void TestReference::zoomWaveformTiming()

@@ -112,6 +112,8 @@ private slots:
     void simulatedSourceThroughDecoder();
     void simulatedSourceWithArray();
     void frequencyResponseDemoIsPaired();
+    void performanceSourceThroughDecoder_data();
+    void performanceSourceThroughDecoder();
     void gridPlacementFindsFreeSpots();
     void gridPlacementSnapsToNeighbors();
     void terminalPassthroughSkipsFrames();
@@ -1267,6 +1269,52 @@ void TestStreamDecoder::simulatedSourceWithArray()
     QCOMPARE(frames.first().size(), 64);
     for (int i = 16; i < 64; ++i)
         QVERIFY(frames.first().at(i) > 20.0f && frames.first().at(i) < 90.0f);
+}
+
+void TestStreamDecoder::performanceSourceThroughDecoder_data()
+{
+    QTest::addColumn<int>("rate");
+    QTest::addColumn<int>("count");
+    QTest::newRow("single-slow") << 100 << 1;
+    QTest::newRow("default") << 5000 << 8;
+    QTest::newRow("fractional-interval") << 12345 << 32;
+    QTest::newRow("maximum") << 20000 << 64;
+}
+
+void TestStreamDecoder::performanceSourceThroughDecoder()
+{
+    QFETCH(int, rate);
+    QFETCH(int, count);
+    SimulatedSource source;
+    source.setPerformanceTest(true, rate, count);
+    StreamDecoder decoder;
+    connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &data) { decoder.feed(data); });
+    QSignalSpy info(&decoder, &StreamDecoder::channelInfoReceived), frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy intervals(&decoder, &StreamDecoder::frameIntervalReceived);
+    source.open(); QTest::qWait(100); source.close();
+    QCOMPARE(info.size(), 1);
+    const auto channels = info[0][0].value<QList<ChannelMeta>>();
+    QCOMPARE(channels.size(), count);
+    QCOMPARE(channels[0].name, QStringLiteral("阶跃 1"));
+    if (count >= 8) QCOMPARE(channels[7].name, QStringLiteral("密集跳变 2"));
+    QCOMPARE(intervals.size(), 1);
+    QVERIFY(std::abs(intervals[0][0].toDouble() - 1e6 / rate) < 1e-7);
+    const auto rows = collectFrames(frames);
+    QVERIFY(rows.size() >= rate / 20);
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        QCOMPARE(rows[i].size(), count);
+        for (int c = 0; c < count; ++c)
+            QCOMPARE(rows[i][c], SimulatedSource::performanceSample(i, c, rate));
+    }
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+    QVERIFY(SimulatedSource::performanceSample(1250, 1, 5000) == 10000.f);
+    QVERIFY(std::abs(SimulatedSource::performanceSample(10001, 2, 5000)) <= 10);
+    QVERIFY(std::abs(SimulatedSource::performanceSample(20000 + 178, 2, 5000)) > 9000);
+    QCOMPARE(SimulatedSource::performanceSample(178, 2, 5000),
+             SimulatedSource::performanceSample(40000 + 178, 2, 5000));
+    source.setPerformanceTest(true, 1, 1000);
+    QCOMPARE(source.frameRate(), 100);
+    QVERIFY(source.description().contains(QStringLiteral("64")));
 }
 
 void TestStreamDecoder::frequencyResponseDemoIsPaired()

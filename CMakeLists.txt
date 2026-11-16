@@ -829,6 +829,8 @@ qt_add_executable(tst_parametertile tests/tst_parametertile.cpp
 target_link_libraries(tst_parametertile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_parametertile COMMAND tst_parametertile)
 qt_add_executable(tst_reference tests/tst_reference.cpp
+    src/ui/connection/connectionpanel.h
+    src/ui/connection/simulatedpanel.cpp src/ui/connection/simulatedpanel.h
     src/ui/tile.cpp src/ui/tile.h
     src/ui/waveformtile.cpp src/ui/waveformtile.h
     src/ui/plotexport.cpp src/ui/plotexport.h

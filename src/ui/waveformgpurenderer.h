@@ -20,6 +20,7 @@ public:
     void releaseFrame();
     QImage render(const QSize &physicalSize, double dpr, const QRectF &clip, const QVector<Stroke> &strokes);
     QString description() const;
+    quint64 frameAllocationCount() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;

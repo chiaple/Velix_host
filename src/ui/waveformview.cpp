@@ -68,6 +68,14 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_window(window)
 {
     m_gpuRenderer = std::make_unique<WaveformGpuRenderer>();
+    m_gpuReleaseTimer = new QTimer(this);
+    m_gpuReleaseTimer->setSingleShot(true);
+    m_gpuReleaseTimer->setInterval(1500);
+    connect(m_gpuReleaseTimer, &QTimer::timeout, this, [this] { m_gpuRenderer->releaseFrame(); });
+    m_gpuSettleTimer = new QTimer(this);
+    m_gpuSettleTimer->setSingleShot(true);
+    m_gpuSettleTimer->setInterval(160);
+    connect(m_gpuSettleTimer, &QTimer::timeout, this, &WaveformView::requestVisualFrame);
     // 纵轴平滑跟着「设置」里的总开关
     setYSmoothing(Smoothing::axis());
     connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
@@ -246,6 +254,8 @@ void WaveformView::hideEvent(QHideEvent *event)
     m_timer->stop();
     setDisplayFrameClock(nullptr);
     m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
+    m_gpuReleaseTimer->stop();
+    m_gpuSettleTimer->stop();
     m_gpuRenderer->releaseFrame();
     m_gpuActive = false;
     m_measureAnalysis->invalidate();
@@ -1156,6 +1166,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         && m_gpuRenderer->initialize();
     usedGpu=useGpu;
     if (useGpu) {
+        if (m_autoY && verticalChanged) m_gpuSettleTimer->start();
+        m_gpuReleaseTimer->stop();
         m_gpuActive = true;
         if (!m_gpuReported) {
             m_gpuReported = true;
@@ -1174,7 +1186,10 @@ void WaveformView::paintEvent(QPaintEvent *)
     const bool stableGeometry = (count == m_window->size() || m_window->isPaused())
         && !m_yAnimating && !m_window->isZooming()
         && (!useGpu || (!m_yZoom.isActive() && m_dragAxis!=DragAxis::Vertical));
-    const bool handoffGpu = useGpu && stableGeometry && int(traces.size())<=cacheAllowance
+    // 连续尖峰会让自动纵轴反复短暂“到位”。等量程稳定一小段时间再交回，
+    // 避免每次微调都分通道读回全图、重建所有历史图块。
+    const bool automaticRangeSettled = !m_autoY || !m_gpuSettleTimer->isActive();
+    const bool handoffGpu = useGpu && stableGeometry && automaticRangeSettled && int(traces.size())<=cacheAllowance
         && std::abs(plot.top()*dpr-std::round(plot.top()*dpr))<1e-6;
     const bool rasterEnabled = (handoffGpu || !useGpu) && !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0
         && painter.paintEngine()->type() == QPaintEngine::Raster;
@@ -1458,7 +1473,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
     if (handoffGpu) {
         m_gpuActive=false;
-        m_gpuRenderer->releaseFrame();
+        m_gpuSettleTimer->stop();
+        // 短时间内再次突变复用同尺寸 MSAA 缓冲；空闲、隐藏时释放显存。
+        m_gpuReleaseTimer->start();
     }
     painter.restore();
 
