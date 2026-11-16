@@ -90,6 +90,7 @@ bool WaveformGpuRenderer::initialize()
 
 void WaveformGpuRenderer::warmUp(const QSize &size, double dpr)
 {
+    if (size.isEmpty() || !(dpr > 0) || !std::isfinite(dpr)) return;
     auto &d = *m_impl;
     if (!initialize()) {
         if (!d.warmed && QGuiApplication::platformName()!=QLatin1String("offscreen"))
@@ -101,10 +102,32 @@ void WaveformGpuRenderer::warmUp(const QSize &size, double dpr)
     if (d.frame && d.frame->size() == size && d.warmed) return;
 #endif
     d.warmed = true;
-    // 按实际控件的物理尺寸建立、清空并读回缓冲，把首次显存分配和驱动准备
-    // 放在页面显示时。16×16 的着色器预热无法覆盖 Retina 大画布的准备成本。
-    const auto image=render(size,dpr,QRectF(QPointF(0,0),QSizeF(size)/dpr),
-        {{QGuiApplication::palette().color(QPalette::WindowText),{QLineF(1,1,14,14)}}});
+    // 真正的首帧还有密集 drawLines、陡峭线段、透明混合和绘图区裁切，
+    // 只画一条短线无法预先准备这些批量顶点 / 裁切路径。
+    const QSizeF logical = QSizeF(size) / dpr;
+    const QRectF clip = QRectF(QPointF(0,0), logical).adjusted(2,2,-2,-2);
+    if (clip.isEmpty()) return;
+    const int count = int(qBound(qint64(512), qint64(size.width()) * 4, qint64(32768)));
+    const double dx = logical.width() / count;
+    const auto palette = QGuiApplication::palette();
+    QVector<Stroke> strokes(3);
+    strokes[0].color = palette.color(QPalette::WindowText);
+    strokes[1].color = palette.color(QPalette::Highlight);
+    strokes[2].color = palette.color(QPalette::Link);
+    strokes[2].color.setAlphaF(.7);
+    for (auto &stroke : strokes) stroke.lines.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        const double x = i * dx;
+        // 细密斜线、近乎竖直的满幅跳变、穿过裁切边界的线段。
+        const double a = (i % 32) / 31.0, b = ((i + 1) % 32) / 31.0;
+        strokes[0].lines.append(QLineF(x, logical.height() * (.25 + .5*a),
+                                      x + dx, logical.height() * (.25 + .5*b)));
+        strokes[1].lines.append(QLineF(x, i % 2 ? 3 : logical.height()-3,
+                                      x + dx, i % 2 ? logical.height()-3 : 3));
+        strokes[2].lines.append(QLineF(x, -4, x + dx, logical.height()+4));
+    }
+    // 完整清空、描线、MSAA 合成和读回。结果只用于准备驱动，绝不显示到工作台。
+    const auto image = render(size, dpr, clip, strokes);
     if (image.isNull()) qInfo().noquote()<<QStringLiteral("波形硬件绘制未启用：")+d.description;
 }
 

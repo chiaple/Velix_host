@@ -62,6 +62,7 @@ private slots:
     void liveWaveformTiming();
     void denseThreeChannelTiming();
     void gpuCurvesClearClipScaleAndRestoreContext();
+    void gpuDenseWarmupLeavesRealFrameUnchanged();
     void gpuZoomKeepsOriginalSamplesAndVectorExport();
     void gpuVerticalZoomAndPanReturnToCache();
     void gpuBurstRangesReuseBuffers();
@@ -800,6 +801,41 @@ void TestReference::denseWindowTiming()
                 << "接收批次最大ms" << appendMax
                 << "绘制ms p50/p95/max" << percentile(view.costs,.5) << percentile(view.costs,.95) << percentile(view.costs,1)
                 << "间隔ms p50/p95/max" << percentile(intervals,.5) << percentile(intervals,.95) << percentile(intervals,1);
+    }
+}
+
+void TestReference::gpuDenseWarmupLeavesRealFrameUnchanged()
+{
+    for (int dpr : {1, 2}) {
+        WaveformGpuRenderer warmed, fresh;
+        if (!warmed.initialize() || !fresh.initialize()) QSKIP(qPrintable(warmed.description()));
+        const QSize size = QSize(360, 200) * dpr;
+        const QRectF clip(8, 8, 344, 184);
+        warmed.warmUp(size, dpr);
+        const auto allocations = warmed.frameAllocationCount();
+        QCOMPARE(allocations, quint64(1));
+        warmed.warmUp(size, dpr); // 同尺寸重复请求不再重画预热数据。
+        QCOMPARE(warmed.frameAllocationCount(), allocations);
+        QVector<WaveformGpuRenderer::Stroke> strokes;
+        for (int c = 0; c < 3; ++c) {
+            WaveformGpuRenderer::Stroke stroke;
+            stroke.color = c == 0 ? QColor(Qt::red) : c == 1 ? QColor(Qt::green) : QColor(Qt::blue);
+            if (c == 2) stroke.color.setAlphaF(.7);
+            for (int i = 0; i < 4000; ++i) {
+                const double x = i * 360.0 / 4000;
+                const double y = 100 + 80 * std::sin(i * .03 + c);
+                stroke.lines.append(QLineF(x, y, x + .09, c == 1 ? 200 - y : y + 1));
+            }
+            strokes.append(std::move(stroke));
+        }
+        const auto actual = warmed.render(size, dpr, clip, strokes);
+        const auto expected = fresh.render(size, dpr, clip, strokes);
+        QVERIFY(!actual.isNull());
+        QCOMPARE(actual, expected); // 预热没有污染真实首帧的像素、裁切或透明混合。
+        QCOMPARE(warmed.frameAllocationCount(), allocations);
+        const auto blank = warmed.render(size, dpr, clip, {});
+        for (int y = 0; y < blank.height(); ++y)
+            for (int x = 0; x < blank.width(); ++x) QCOMPARE(blank.pixelColor(x, y).alpha(), 0);
     }
 }
 
