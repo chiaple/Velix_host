@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QJsonObject>
 #include <QTest>
+#include <QRegularExpression>
 #include <QAction>
 #include <QMouseEvent>
 #include <QEnterEvent>
@@ -74,6 +75,7 @@ private slots:
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
     void displayClockCoalescesDirtyRegions();
+    void displayClockIgnoresEmptyTailButReportsRealStalls();
     void backgroundRepaintKeepsSubmittedFrame();
     void waveformRefreshSurvivesBackgroundPaint();
     void rasterCacheReusesOnlyUnchangedGeometry_data();
@@ -510,6 +512,42 @@ void TestReference::displayClockCoalescesDirtyRegions()
     clock->requestFrame();
     QTRY_COMPARE_WITH_TIMEOUT(removed, 1, 1000);
     QTest::qWait(25); QCOMPARE(removed, 1); // 删除订阅者不会继续调用悬空回调。
+}
+
+void TestReference::displayClockIgnoresEmptyTailButReportsRealStalls()
+{
+    QWidget root;
+    PaintCounter active(&root), idle(&root);
+    active.resize(200, 100); idle.setGeometry(200, 0, 200, 100);
+    root.resize(400, 100); root.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&root));
+    auto *clock = DisplayFrameClock::forWidget(&active);
+    QVERIFY(clock);
+    bool draw = false;
+    clock->subscribe(&active, [&](quint64) { if (draw) active.update(); return draw; });
+    clock->subscribe(&idle, [](quint64) { return false; });
+    auto deliverDelayed = [&](bool previouslyActive) {
+        clock->m_active = previouslyActive;
+        clock->m_pending = true;
+        clock->m_lastDeliveryNs = clock->m_clock.nsecsElapsed() - 200000000;
+        QEvent event(QEvent::UpdateRequest);
+        QVERIFY(clock->eventFilter(root.windowHandle(), &event));
+    };
+    // 断开后最后一个排队刷新没有新内容：不报告，也不消耗真正长帧的日志限流。
+    deliverDelayed(true);
+    QCOMPARE(clock->m_lastSlowReportMs, qint64(-10000));
+    QVERIFY(!clock->m_active);
+    draw = true;
+    // 真正空闲后重新开始刷新，同样不能把空闲时间算成卡顿。
+    deliverDelayed(false);
+    QCOMPARE(clock->m_lastSlowReportMs, qint64(-10000));
+    // 持续刷新中确实提交新画面：仍报告长间隔，计数只算本次提交画面的控件。
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("界面刷新停顿：.*活跃波形 1")));
+    deliverDelayed(true);
+    QVERIFY(clock->m_lastSlowReportMs >= 0);
+    QCoreApplication::sendPostedEvents(clock, QEvent::MetaCall);
+    draw = false;
+    clock->unsubscribe(&active); clock->unsubscribe(&idle);
 }
 
 void TestReference::backgroundRepaintKeepsSubmittedFrame()

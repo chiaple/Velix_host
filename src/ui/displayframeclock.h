@@ -26,6 +26,7 @@ protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
+    friend class TestReference;
     DisplayFrameClock(QWidget *root, QWindow *handle);
     struct Entry { QPointer<QWidget> widget; std::function<bool(quint64)> tick; QMetaObject::Connection destroyed; };
     QPointer<QWidget> m_root;

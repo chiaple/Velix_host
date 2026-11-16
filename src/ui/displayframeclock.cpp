@@ -59,21 +59,27 @@ bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
     if (!m_handle || !m_handle->isExposed() || !m_root) { m_active = false; return false; }
     const qint64 now = m_clock.nsecsElapsed();
     const double gap = (now - m_lastDeliveryNs) / 1e6;
-    if (m_active && gap >= 50 && now / 1000000 - m_lastSlowReportMs >= 10000) {
-        m_lastSlowReportMs = now / 1000000;
-        const QString message = tr("界面刷新停顿：间隔 %1 ms · 上帧处理 %2 ms · 活跃波形 %3")
-            .arg(gap, 0, 'f', 1).arg(m_lastWorkMs, 0, 'f', 1).arg(m_entries.size());
-        QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
-    }
+    const bool wasActive = m_active;
+    const double previousWorkMs = m_lastWorkMs;
     m_lastDeliveryNs = now;
     static quint64 serial = 0; // GUI 线程内全局递增，多幅图在这次屏幕刷新中共用一个快照。
     const quint64 frame = ++serial;
     ++m_frames;
     bool again = false;
+    int submitted = 0;
     const auto entries = m_entries.values(); // 回调可以隐藏/删除控件，不迭代正在变化的表。
     for (const auto &entry : entries) {
         if (!entry.widget || !entry.widget->isVisible() || !m_entries.contains(entry.widget.data())) continue;
-        if (entry.tick(frame) && entry.widget) again = true;
+        if (entry.tick(frame) && entry.widget) { again = true; ++submitted; }
+    }
+    // 上一帧为继续动画 / 收包预约的尾回调，可能已没有新内容。
+    // 只有本次确实提交画面、上次也处于活动状态，间隔才表示可见的刷新停顿。
+    // 空闲后的唤醒以及断开后的空回调不应当成数据延迟。
+    if (wasActive && again && gap >= 50 && now / 1000000 - m_lastSlowReportMs >= 10000) {
+        m_lastSlowReportMs = now / 1000000;
+        const QString message = tr("界面刷新停顿：间隔 %1 ms · 上帧处理 %2 ms · 活跃波形 %3")
+            .arg(gap, 0, 'f', 1).arg(previousWorkMs, 0, 'f', 1).arg(submitted);
+        QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     }
     m_active = again;
     if (again) requestFrame(); // 在描线前预约下一次，避免渲染耗时挤掉下一次 display-link。
