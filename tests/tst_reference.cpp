@@ -44,10 +44,11 @@
 #include <QPainter>
 #include "ui/displayframeclock.h"
 #include "ui/waveformgpurenderer.h"
+#include "ui/smoothing.h"
+#include <QScopeGuard>
 #if defined(VELIX_HAS_OPENGL)
 #include <QOpenGLContext>
 #include <QOffscreenSurface>
-#include <QScopeGuard>
 #endif
 #include "ui/backgroundlog.h"
 
@@ -60,6 +61,7 @@ private slots:
     void denseThreeChannelTiming();
     void gpuCurvesClearClipScaleAndRestoreContext();
     void gpuZoomKeepsOriginalSamplesAndVectorExport();
+    void gpuVerticalZoomAndPanReturnToCache();
     void zoomWaveformTiming();
     void denseWindowTiming();
     void repairedRasterMatchesFullDrawing();
@@ -88,6 +90,8 @@ private slots:
     void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
+private:
+    void verifyGpuCache(WaveformView &view, ChannelStore &store, WaveformGpuRenderer &probe);
 };
 
 namespace {
@@ -866,8 +870,17 @@ void TestReference::gpuZoomKeepsOriginalSamplesAndVectorExport()
     const auto prepared=view.rasterPreparationCount();
     view.grab(); view.grab();
     QCOMPARE(view.rasterPreparationCount(),prepared);
+    verifyGpuCache(view,store,probe);
+    const auto vector=PlotExport::capture(&view,true);
+    QVERIFY(!vector.picture.isNull());
+    view.hide();
+    QVERIFY(!view.m_gpuActive);
+}
+
+void TestReference::verifyGpuCache(WaveformView &view, ChannelStore &store, WaveformGpuRenderer &probe)
+{
     // 与相同原始采样独立重画的硬件曲线层比较，核对交回 CPU 缓存时的坐标和边缘。
-    const auto range=window.currentRange();
+    const auto range=view.m_window->currentRange();
     const auto plot=view.plotRect();
     const double dpr=view.devicePixelRatioF(), scale=plot.width()/double(range.count-1);
     const double origin=std::round((plot.left()-(range.firstFrameNumber-range.fraction)*scale)*dpr)/dpr;
@@ -893,10 +906,54 @@ void TestReference::gpuZoomKeepsOriginalSamplesAndVectorExport()
                 plot.top()+(block.top-padding)/dpr),block.image);
     }
     QCOMPARE(actual,expected);
-    const auto vector=PlotExport::capture(&view,true);
-    QVERIFY(!vector.picture.isNull());
-    view.hide();
+}
+
+void TestReference::gpuVerticalZoomAndPanReturnToCache()
+{
+    WaveformGpuRenderer probe;
+    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
+    const bool oldSmoothing=Smoothing::axis();
+    const auto restore=qScopeGuard([oldSmoothing] { Smoothing::setAxis(oldSmoothing); });
+    Smoothing::setAxis(true);
+    ChannelStore store(20000);
+    QList<QList<float>> frames;
+    for (int i=0;i<12000;++i) frames.append(QList<float>{float(std::sin(i*.01))});
+    store.appendFrames(frames);
+    TimeWindow window(&store); window.setSize(8000); window.setPaused(true);
+    WaveformView view(&store,&window); view.resize(700,300); view.setShowAllChannels(true);
+    view.setManualYRange(-1.2,1.2); view.show(); view.grab();
+    const auto range=window.currentRange();
+    const double ratio=.37, py=view.plotRect().top()+view.plotRect().height()*ratio;
+    const double anchor=view.m_yMax-ratio*(view.m_yMax-view.m_yMin);
+    view.zoomY(.7,py);
+    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuActive,2000);
+    QTRY_VERIFY_WITH_TIMEOUT(!view.m_yZoom.isActive() && !view.m_gpuActive,3000);
+    QCOMPARE(window.currentRange().firstFrameNumber,range.firstFrameNumber);
+    QCOMPARE(window.currentRange().count,range.count);
+    QVERIFY(std::abs(view.m_yMax-ratio*(view.m_yMax-view.m_yMin)-anchor)<1e-8);
+    QVERIFY(!view.m_rasterCache[0].empty());
+    const auto prepared=view.rasterPreparationCount();
+    view.grab(); view.grab();
+    QCOMPARE(view.rasterPreparationCount(),prepared);
+    verifyGpuCache(view,store,probe);
+    QCOMPARE(store.totalFrames(),qint64(12000));
+    QCOMPARE(store.channel(0).samples.at(4321),frames[4321][0]);
+
+    // 纵轴拖动期间保持硬件绘制，松开时即使暂停、没有新数据也应交回缓存。
+    view.m_dragAxis=WaveformView::DragAxis::Vertical;
+    view.setManualYRange(view.m_yMin+.2,view.m_yMax+.2); view.grab();
+    QVERIFY(view.m_gpuActive);
+    QMouseEvent release(QEvent::MouseButtonRelease,view.plotRect().center(),view.mapToGlobal(view.plotRect().center()),
+                        Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QCoreApplication::sendEvent(&view,&release);
+    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive,2000);
+    verifyGpuCache(view,store,probe);
+
+    // 关闭平滑时的单步纵轴缩放仍要加速并精确预热缓存。
+    Smoothing::setAxis(false);
+    view.zoomY(1.3,py); view.grab();
     QVERIFY(!view.m_gpuActive);
+    verifyGpuCache(view,store,probe);
 }
 
 void TestReference::zoomWaveformTiming()

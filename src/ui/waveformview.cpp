@@ -771,11 +771,13 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
 
 void WaveformView::mouseReleaseEvent(QMouseEvent *event)
 {
+    const bool wasVertical = m_dragAxis==DragAxis::Vertical;
     m_dragPanel = nullptr;
     m_dragAxis = DragAxis::None;
     m_dragCursor = -1;
     m_dragTrigger = false;
     unsetCursor();
+    if (wasVertical) requestVisualFrame(); // 暂停时也需在松手后交回滚动缓存。
     QWidget::mouseReleaseEvent(event);
 }
 
@@ -1054,6 +1056,9 @@ void WaveformView::paintEvent(QPaintEvent *)
             m_yAnimating = false;
         }
     }
+    const bool verticalChanged = m_havePaintedY && (m_lastPaintedYMin!=m_yMin || m_lastPaintedYMax!=m_yMax);
+    m_havePaintedY=true;
+    m_lastPaintedYMin=m_yMin; m_lastPaintedYMax=m_yMax;
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
 
@@ -1146,7 +1151,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     // SVG/QPicture 导出保留矢量路径，不使用位图；每个控件最多约 64 MiB，超出时走原绘制路径。
     // 几何持续变化时改用硬件逐帧精绘；停手后由硬件图像预热原来的滚动缓存。
     const bool useGpu = !m_pointsOnly && count>=1024 && m_window->transitionOpacity()==1.0
-        && painter.paintEngine()->type()==QPaintEngine::Raster && (m_gpuActive || m_window->isZooming() || horizontalChanged)
+        && painter.paintEngine()->type()==QPaintEngine::Raster && (m_gpuActive || m_window->isZooming() || horizontalChanged
+            || m_yZoom.isActive() || m_yAnimating || verticalChanged || m_dragAxis==DragAxis::Vertical)
         && m_gpuRenderer->initialize();
     usedGpu=useGpu;
     if (useGpu) {
@@ -1166,7 +1172,8 @@ void WaveformView::paintEvent(QPaintEvent *)
     int cacheAllowance = int((64 * 1024 * 1024) / qMax<qint64>(1, bytesPerChannel));
     // 收包初期窗口仍在变宽、纵轴/横轴正在缩放时，每帧几何都会变化，直接描线更省。
     const bool stableGeometry = (count == m_window->size() || m_window->isPaused())
-        && !m_yAnimating && !m_window->isZooming();
+        && !m_yAnimating && !m_window->isZooming()
+        && (!useGpu || (!m_yZoom.isActive() && m_dragAxis!=DragAxis::Vertical));
     const bool handoffGpu = useGpu && stableGeometry && int(traces.size())<=cacheAllowance
         && std::abs(plot.top()*dpr-std::round(plot.top()*dpr))<1e-6;
     const bool rasterEnabled = (handoffGpu || !useGpu) && !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0

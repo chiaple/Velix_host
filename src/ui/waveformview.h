@@ -213,6 +213,8 @@ private:
     bool m_gpuReported = false;
     bool m_lastGpuWasZooming = false;
     qsizetype m_lastWindowSize = 0;
+    bool m_havePaintedY = false;
+    double m_lastPaintedYMin = 0, m_lastPaintedYMax = 0;
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer;  // 无屏幕同步时负责绘制；有屏幕同步时仅唤醒空闲的显示时钟。
