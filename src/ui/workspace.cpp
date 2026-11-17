@@ -78,6 +78,7 @@
 #include "ui/timelinebar.h"
 #include "ui/valuetile.h"
 #include "ui/waveformtile.h"
+#include "ui/detailwaveformtile.h"
 #include "ui/waveformview.h"
 #include "ui/glowbutton.h"
 #include "ui/theme.h"
@@ -95,6 +96,7 @@ struct TileKind
 };
 
 const TileKind kTileKinds[] = {
+    {"detailwaveform", QT_TR_NOOP("细节波形（GPU）"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("独立 GPU 直绘波形，支持通道选择、时间轴回看和纵轴缩放，用于对比绘图流畅度。")},
     {"bode", QT_TR_NOOP("传递函数 / 伯德图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("输入传递函数或选择已有输入 / 输出通道，查看频响、相干度并与模型比较。")},
     {"waveform", QT_TR_NOOP("波形"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看时域波形、FFT 频谱、测量游标、触发和谐波分解重构。")},
     {"button", QT_TR_NOOP("按钮"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("发送命令或运行流程，支持按下与松开分别触发。")},
@@ -674,6 +676,8 @@ Tile *Workspace::createTile(const QString &type)
         auto *bode = new BodeTile(tr("伯德图 %1").arg(number));
         bode->setDataContext(m_store, m_window, m_rateMeter); tile = bode;
     }
+    else if (type == QLatin1String("detailwaveform"))
+        tile = new DetailWaveformTile(tr("细节波形 %1").arg(number), m_store, m_window);
     else if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button")) {

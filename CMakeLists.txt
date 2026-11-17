@@ -21,7 +21,7 @@ endif()
 #   WebSockets  → WebSocket 客户端
 #   Multimedia  → 流程「提示音」步骤放声音(内置的和导入的音频文件)；没装就退回系统的"嘀"一声
 #   OpenGL → 波形缩放时的硬件曲线层；没有时保留软件绘制
-find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets Multimedia OpenGL)
+find_package(Qt6 QUIET OPTIONAL_COMPONENTS WebSockets Multimedia OpenGL OpenGLWidgets)
 #   libssh(不是 Qt 的，另外装：macOS 上 brew install libssh；Windows 上用 vcpkg 装，见 README) → SSH
 #   Homebrew 装在 /opt/homebrew(M 芯片)或 /usr/local(Intel)，Qt Creator 启动的 CMake 不一定会去那里找，所以写明位置。
 #   先按 libssh 自带的 CMake 配置文件找；找不到再直接找头文件和库文件，自己包成一个叫 ssh 的目标
@@ -308,6 +308,7 @@ qt_add_executable(appVelixHost
     src/ui/harmonicpanel.h
     src/ui/waveformtile.h
     src/ui/waveformtile.cpp
+    src/ui/detailwaveformtile.cpp src/ui/detailwaveformtile.h
     src/ui/buttontile.h
     src/ui/buttontile.cpp
     src/ui/arraytile.h
@@ -566,6 +567,10 @@ set_target_properties(appVelixHost PROPERTIES
 target_link_libraries(appVelixHost
     PRIVATE velixcore Qt6::Widgets Qt6::Svg
 )
+if(TARGET Qt6::OpenGLWidgets AND NOT EMSCRIPTEN)
+    target_link_libraries(appVelixHost PRIVATE Qt6::OpenGLWidgets)
+    target_compile_definitions(appVelixHost PRIVATE VELIX_HAS_DIRECT_OPENGL=1)
+endif()
 if(TARGET Qt6::OpenGL AND NOT EMSCRIPTEN)
     target_link_libraries(appVelixHost PRIVATE Qt6::OpenGL)
     target_compile_definitions(appVelixHost PRIVATE VELIX_HAS_OPENGL=1)
@@ -833,6 +838,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/connection/simulatedpanel.cpp src/ui/connection/simulatedpanel.h
     src/ui/tile.cpp src/ui/tile.h
     src/ui/waveformtile.cpp src/ui/waveformtile.h
+    src/ui/detailwaveformtile.cpp src/ui/detailwaveformtile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
@@ -847,6 +853,10 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
 )
 qt_add_resources(tst_reference "harmonic_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
+if(TARGET Qt6::OpenGLWidgets AND NOT EMSCRIPTEN)
+    target_link_libraries(tst_reference PRIVATE Qt6::OpenGLWidgets)
+    target_compile_definitions(tst_reference PRIVATE VELIX_HAS_DIRECT_OPENGL=1)
+endif()
 if(TARGET Qt6::OpenGL AND NOT EMSCRIPTEN)
     target_link_libraries(tst_reference PRIVATE Qt6::OpenGL)
     target_compile_definitions(tst_reference PRIVATE VELIX_HAS_OPENGL=1)
