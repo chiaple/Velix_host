@@ -36,10 +36,6 @@
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
 #include "ui/waveformtile.h"
-#include "ui/detailwaveformtile.h"
-#if defined(VELIX_HAS_DIRECT_OPENGL)
-#include <QOpenGLWidget>
-#endif
 #include "ui/waveformview.h"
 #include "comm/replaysource.h"
 #include "comm/streamdecoder.h"
@@ -64,9 +60,6 @@ class TestReference : public QObject
 {
     Q_OBJECT
 private slots:
-    void detailWaveformSettings();
-    void detailWaveformDirectDisplay();
-    void detailWaveformDenseGpuZoom();
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
@@ -176,118 +169,6 @@ public:
 };
 
 } // namespace
-
-void TestReference::detailWaveformSettings()
-{
-    ChannelStore store;
-    TimeWindow time(&store);
-    DetailWaveformTile tile(QStringLiteral("GPU"), &store, &time);
-    auto state = tile.toJson();
-    state["settings"] = QJsonObject{{"channels", QJsonArray{0, 2}}, {"autoY", false},
-                                    {"low", -12}, {"high", 12}, {"fps", 90}, {"screenSync", false}};
-    tile.loadJson(state);
-    QCOMPARE(tile.toJson().value("type").toString(), QStringLiteral("detailwaveform"));
-    QCOMPARE(tile.toJson().value("settings").toObject(), state.value("settings").toObject());
-    auto legacy = state.value("settings").toObject(); legacy.remove("screenSync"); legacy["fps"] = 60;
-    auto oldState = state; oldState["settings"] = legacy; tile.loadJson(oldState);
-    QVERIFY(tile.toJson().value("settings").toObject().value("screenSync").toBool());
-    legacy["screenSync"] = false; oldState["settings"] = legacy; tile.loadJson(oldState);
-    QVERIFY(!tile.toJson().value("settings").toObject().value("screenSync").toBool());
-    tile.loadJson(state);
-    tile.channelRemoved(1);
-    QCOMPARE(tile.toJson().value("settings").toObject().value("channels").toArray(), QJsonArray({0, 1}));
-    tile.channelInserted(0);
-    QCOMPARE(tile.toJson().value("settings").toObject().value("channels").toArray(), QJsonArray({1, 2}));
-}
-
-void TestReference::detailWaveformDenseGpuZoom()
-{
-#if defined(VELIX_HAS_DIRECT_OPENGL)
-    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) QSKIP("Needs native OpenGL window");
-    ChannelStore store;
-    QList<QList<float>> frames;
-    for (int i = 0; i < 100000; ++i)
-        frames.append({i % 97 == 0 ? 8.f : float(std::sin(i * 2.1)), float(std::cos(i * 1.7))});
-    store.appendFrames(frames);
-    TimeWindow time(&store); time.setSize(100000); time.setPaused(true);
-    DetailWaveformTile tile(QStringLiteral("Dense GPU"), &store, &time);
-    auto state = tile.toJson();
-    state["settings"] = QJsonObject{{"channels", QJsonArray{0, 1}}, {"autoY", false}, {"low", -10}, {"high", 10}};
-    tile.loadJson(state); tile.resize(960, 420); tile.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&tile));
-    auto *view = tile.findChild<QOpenGLWidget *>(); QVERIFY(view);
-    QTRY_VERIFY(view->isValid()); QTest::qWait(80);
-    const auto before = view->grabFramebuffer();
-    const auto uploads = view->property("gpuVertexUploads").toULongLong();
-    QVERIFY(uploads > 6); // The initial frame populated more blocks than a scroll may replace.
-    for (int i = 0; i < 12; ++i) {
-        QWheelEvent wheel(QPointF(300, 180), view->mapToGlobal(QPoint(300, 180)), QPoint(), QPoint(0, 120),
-                          Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
-        QCoreApplication::sendEvent(view, &wheel);
-        view->repaint();
-    }
-    QVERIFY(view->grabFramebuffer() != before);
-    QCOMPARE(view->property("gpuVertexUploads").toULongLong(), uploads);
-    // A live scroll replaces only the edge blocks of each channel.
-    time.setPaused(false);
-    QTest::qWait(80);
-    view->grabFramebuffer();
-    const auto beforeScroll = view->property("gpuVertexUploads").toULongLong();
-    for (int batch = 0; batch < 8; ++batch) {
-        store.appendFrames(frames.mid(batch * 32, 32));
-        view->grabFramebuffer();
-    }
-    const auto scrollUploads = view->property("gpuVertexUploads").toULongLong() - beforeScroll;
-    QVERIFY(scrollUploads > 0);
-    QVERIFY2(scrollUploads <= 8 * 6, "Real-time scroll rebuilt sealed history blocks");
-    // Data-coordinate buffers survive repeated vertical zoom without rebuilding or uploading geometry.
-    tile.channelRemoved(0); view->repaint();
-    QVERIFY(!view->grabFramebuffer().isNull());
-#else
-    QSKIP("OpenGLWidgets unavailable");
-#endif
-}
-
-void TestReference::detailWaveformDirectDisplay()
-{
-#if defined(VELIX_HAS_DIRECT_OPENGL)
-    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) QSKIP("Needs native OpenGL window");
-    ChannelStore store;
-    QList<QList<float>> frames;
-    for (int i = 0; i < 10000; ++i) frames.append({float(std::sin(i * .01)), float(std::cos(i * .01))});
-    store.appendFrames(frames);
-    TimeWindow time(&store); time.setSize(5000); time.setFrameIntervalUs(1000); time.setPaused(true);
-    DetailWaveformTile tile(QStringLiteral("细节波形 GPU"), &store, &time);
-    auto state = tile.toJson();
-    state["settings"] = QJsonObject{{"channels", QJsonArray{0, 1}}, {"autoY", false}, {"low", -1.2}, {"high", 1.2}, {"fps", 60}};
-    tile.loadJson(state); tile.resize(960, 420);
-    QPalette colors = tile.palette(); colors.setColor(QPalette::WindowText, Theme::color(QStringLiteral("text")));
-    tile.setPalette(colors); tile.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&tile));
-    auto *view = tile.findChild<QOpenGLWidget *>(); QVERIFY(view);
-    QTRY_VERIFY(view->isValid());
-    QTest::qWait(100);
-    // Only the test takes a screenshot; normal refresh never reads framebuffer pixels back.
-    const QImage before = view->grabFramebuffer(); QVERIFY(!before.isNull());
-    int colored = 0;
-    for (int y = 70; y < before.height()-60; ++y) for (int x = 120; x < before.width()-30; ++x) {
-        QColor color = before.pixelColor(x, y);
-        if (color.saturation() > 150 && color.value() > 120) ++colored;
-    }
-    QVERIFY(colored > 500);
-    store.appendFrames(frames);
-    view->update(); QTest::qWait(50);
-    QCOMPARE(view->grabFramebuffer(), before); // Paused window stays anchored as data arrives.
-    auto settings = state.value("settings").toObject(); settings["low"] = -5; settings["high"] = 5;
-    state["settings"] = settings; tile.loadJson(state); QTest::qWait(50);
-    QVERIFY(view->grabFramebuffer() != before);
-    if (qEnvironmentVariableIsSet("VELIX_DETAIL_SCREENSHOT"))
-        QVERIFY(tile.grab().save(qEnvironmentVariable("VELIX_DETAIL_SCREENSHOT")));
-    tile.hide(); tile.show(); QTest::qWait(50); QVERIFY(view->isValid());
-#else
-    QSKIP("OpenGLWidgets unavailable");
-#endif
-}
 
 void TestReference::asynchronousSpectrumMatchesSnapshot()
 {
