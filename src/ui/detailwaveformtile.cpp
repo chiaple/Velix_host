@@ -10,7 +10,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPainterPath>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QWheelEvent>
 #include <cmath>
@@ -23,6 +23,10 @@
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
 #include <QSurfaceFormat>
+#include <QOpenGLShaderProgram>
+#include <QVector2D>
+#include <QVector4D>
+#include <memory>
 
 class DetailWaveformView : public QOpenGLWidget
 {
@@ -45,20 +49,59 @@ public:
         });
         QObject::connect(time, &TimeWindow::changed, this, [this] { update(); });
         QObject::connect(time, &TimeWindow::transitionStep, this, [this] { update(); });
-        QObject::connect(store, &ChannelStore::channelsChanged, this, [this] { traces.clear(); update(); });
-        QObject::connect(store, &ChannelStore::dataCleared, this, [this] { traces.clear(); update(); });
+        QObject::connect(store, &ChannelStore::channelsChanged, this, [this] { clearTraces(); update(); });
+        QObject::connect(store, &ChannelStore::dataCleared, this, [this] { clearTraces(); update(); });
+    }
+    ~DetailWaveformView() override
+    {
+        if (context()) disconnect(context(), nullptr, this, nullptr);
+        releaseGL();
     }
     QList<int> channels{0};
     bool automatic = true;
     double low = -1, high = 1;
     int fps = 60;
-    void invalidate() { traces.clear(); update(); }
+    void invalidate() { clearTraces(); update(); }
     void restartTimer() { if (isVisible()) timer.start(qMax(1, int(std::ceil(1000.0 / fps)))); }
 protected:
     void showEvent(QShowEvent *event) override { QOpenGLWidget::showEvent(event); restartTimer(); }
     void hideEvent(QHideEvent *event) override { timer.stop(); QOpenGLWidget::hideEvent(event); }
+    void releaseGL()
+    {
+        if (!context()) return;
+        makeCurrent();
+        clearTraces();
+        program.reset();
+        doneCurrent();
+    }
+    void clearTraces()
+    {
+        // 删除 GL 对象必须使用自己的上下文；元数据变更来自普通 GUI 回调。
+        if (context() && isValid()) {
+            const bool current = QOpenGLContext::currentContext() == context();
+            if (!current) makeCurrent();
+            for (auto &entry : traces) if (entry.second.buffer)
+                context()->functions()->glDeleteBuffers(1, &entry.second.buffer);
+            if (!current) doneCurrent();
+        }
+        traces.clear();
+    }
     void initializeGL() override
     {
+        connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] { releaseGL(); }, Qt::DirectConnection);
+        program = std::make_unique<QOpenGLShaderProgram>();
+        const char *vertex =
+            "attribute vec2 position; uniform vec2 scale; uniform vec2 offset;"
+            "void main() { gl_Position = vec4(position * scale + offset, 0.0, 1.0); }";
+        const char *fragment =
+            "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
+            "uniform vec4 color; void main() { gl_FragColor = color; }";
+        if (!program->addShaderFromSourceCode(QOpenGLShader::Vertex, vertex)
+            || !program->addShaderFromSourceCode(QOpenGLShader::Fragment, fragment) || !program->link()) {
+            qWarning().noquote() << tr("细节波形着色器初始化失败：%1").arg(program->log());
+            program.reset();
+        }
+        frameClock.start();
         qInfo().noquote() << QStringLiteral("细节波形直接 GPU 绘制：%1")
             .arg(QString::fromLatin1(reinterpret_cast<const char *>(context()->functions()->glGetString(GL_RENDERER))));
     }
@@ -66,6 +109,7 @@ protected:
     void paintGL() override
     {
         // 不调用 toImage/grabFramebuffer/readPixels；QOpenGLWidget 的纹理由 Qt 直接合成。
+        QElapsedTimer work; work.start();
         QPainter painter(this);
         painter.fillRect(rect(), Theme::color(QStringLiteral("plotBg")));
         const QRectF plot = plotRect();
@@ -84,20 +128,20 @@ protected:
             if (changed) {
                 const auto points = trace.cache.update(store->channel(channel).samples, range.first,
                                                       range.count, range.firstFrameNumber, binSize);
-                // 路径缓存保持数据坐标；纵轴缩放不重新遍历样本或重建路径。
-                if (points.size() != trace.points.size() || !std::equal(points.begin(), points.end(), trace.points.begin(),
-                    [](const auto &a, const auto &b) { return a.offset == b.offset && (a.value == b.value
-                        || (std::isnan(a.value) && std::isnan(b.value))); })) {
-                    trace.path = QPainterPath();
-                    bool started = false;
-                    for (const auto &point : points) {
-                        if (!std::isfinite(point.value)) { started = false; continue; }
-                        QPointF position(double(point.offset), point.value);
-                        if (started) trace.path.lineTo(position); else trace.path.moveTo(position);
-                        started = true;
+                // 缓存原始数据坐标顶点，不经过 QPainterPath 描边和细分。
+                trace.vertices.clear();
+                trace.vertices.reserve(points.size() * 4);
+                bool started = false;
+                Binning::EnvelopePoint previousPoint;
+                for (const auto &point : points) {
+                    if (!std::isfinite(point.value)) { started = false; continue; }
+                    if (started) {
+                        trace.vertices.insert(trace.vertices.end(), {float(previousPoint.offset), previousPoint.value,
+                                                                     float(point.offset), point.value});
                     }
-                    trace.points = points;
+                    previousPoint = point; started = true;
                 }
+                trace.dirty = true;
                 trace.minimum = std::numeric_limits<double>::infinity(); trace.maximum = -trace.minimum;
                 for (const auto &point : points) if (std::isfinite(point.value)) {
                     trace.minimum = qMin(trace.minimum, double(point.value)); trace.maximum = qMax(trace.maximum, double(point.value));
@@ -107,6 +151,7 @@ protected:
             }
             minimum = qMin(minimum, trace.minimum); maximum = qMax(maximum, trace.maximum);
         }
+        const double prepareMs = work.nsecsElapsed() / 1e6;
         if (automatic && std::isfinite(minimum)) {
             const double padding = qMax((maximum - minimum) * .06, qMax(1e-6, std::abs(maximum) * .01));
             low = minimum - padding; high = maximum + padding;
@@ -146,23 +191,61 @@ protected:
         if (range.count < 2 || channels.isEmpty()) {
             painter.drawText(plot, Qt::AlignCenter, tr("右键选择通道，连接后显示波形")); return;
         }
-        painter.save();
-        painter.setClipRect(plot);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QTransform transform;
-        transform.translate(plot.left() + range.fraction * plot.width() / span, plot.bottom());
-        transform.scale(plot.width() / span, -plot.height() / (high - low));
-        transform.translate(0, -low);
-        painter.setTransform(transform);
-        painter.setOpacity(time->transitionOpacity());
+        if (!program) {
+            painter.drawText(plot, Qt::AlignCenter, tr("GPU 初始化失败，请查看运行日志")); return;
+        }
+        painter.beginNativePainting();
+        auto *gl = context()->functions();
+        if (!context()->isOpenGLES()) gl->glEnable(GL_MULTISAMPLE);
+        gl->glDisable(GL_DEPTH_TEST);
+        gl->glDisable(GL_STENCIL_TEST);
+        gl->glEnable(GL_BLEND);
+        gl->glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        gl->glEnable(GL_SCISSOR_TEST);
+        const double dpr = devicePixelRatioF();
+        gl->glScissor(int(std::ceil(plot.left() * dpr)), int(std::ceil((height() - plot.bottom()) * dpr)),
+                      int(std::floor(plot.width() * dpr)), int(std::floor(plot.height() * dpr)));
+        gl->glLineWidth(float(dpr));
+        program->bind();
+        program->setUniformValue("scale", QVector2D(float(2 * plot.width() / (width() * span)),
+                                                     float(2 * plot.height() / (height() * (high - low)))));
+        program->setUniformValue("offset", QVector2D(float(2 * (plot.left() + range.fraction * plot.width() / span) / width() - 1),
+            float(1 - 2 * plot.bottom() / height() - 2 * plot.height() * low / (height() * (high - low)))));
+        const int attribute = program->attributeLocation("position");
         for (int channel : channels) {
             if (channel < 0 || channel >= store->count()) continue;
-            QPen pen(store->channel(channel).color, 1.0);
-            pen.setCosmetic(true);
-            painter.setPen(pen);
-            painter.drawPath(traces[channel].path);
+            auto &trace = traces[channel];
+            if (trace.vertices.empty()) continue;
+            if (!trace.buffer) gl->glGenBuffers(1, &trace.buffer);
+            gl->glBindBuffer(GL_ARRAY_BUFFER, trace.buffer);
+            if (trace.dirty) {
+                // orphan 旧存储，避免等待上一帧 GPU 使用完成。
+                gl->glBufferData(GL_ARRAY_BUFFER, int(trace.vertices.size() * sizeof(float)), trace.vertices.data(), GL_STREAM_DRAW);
+                trace.dirty = false;
+                ++uploads;
+                setProperty("gpuVertexUploads", uploads);
+            }
+            const QColor color = store->channel(channel).color;
+            program->setUniformValue("color", QVector4D(color.redF(), color.greenF(), color.blueF(),
+                                                        color.alphaF() * time->transitionOpacity()));
+            program->enableAttributeArray(attribute);
+            program->setAttributeBuffer(attribute, GL_FLOAT, 0, 2);
+            gl->glDrawArrays(GL_LINES, 0, int(trace.vertices.size() / 2));
         }
-        painter.restore();
+        program->disableAttributeArray(attribute);
+        gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
+        program->release();
+        gl->glDisable(GL_SCISSOR_TEST);
+        gl->glLineWidth(1);
+        painter.endNativePainting();
+        painter.end();
+        const double elapsed = work.nsecsElapsed() / 1e6;
+        if (elapsed >= 25 && frameClock.elapsed() - lastSlowLog >= 10000) {
+            lastSlowLog = frameClock.elapsed();
+            const QString message = tr("细节波形慢帧：CPU 提交 %1 ms · 数据准备 %2 ms · 窗口 %3 点 × %4 通道")
+                .arg(elapsed, 0, 'f', 1).arg(prepareMs, 0, 'f', 1).arg(range.count).arg(channels.size());
+            QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
+        }
     }
     void wheelEvent(QWheelEvent *event) override
     {
@@ -197,9 +280,14 @@ private:
         qint64 absolute = -1, total = -1;
         double binSize = 0;
         double minimum = std::numeric_limits<double>::infinity(), maximum = -minimum;
-        std::vector<Binning::EnvelopePoint> points;
-        QPainterPath path;
+        std::vector<float> vertices;
+        GLuint buffer = 0;
+        bool dirty = true;
     };
+    std::unique_ptr<QOpenGLShaderProgram> program;
+    QElapsedTimer frameClock;
+    qint64 lastSlowLog = -10000;
+    quint64 uploads = 0;
     ChannelStore *store;
     TimeWindow *time;
     QTimer timer;

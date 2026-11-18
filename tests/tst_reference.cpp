@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QAction>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QEnterEvent>
 #include <QToolButton>
 #include <QMenu>
@@ -65,6 +66,7 @@ class TestReference : public QObject
 private slots:
     void detailWaveformSettings();
     void detailWaveformDirectDisplay();
+    void detailWaveformDenseGpuZoom();
     void denseWaveformAntiAliased();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
@@ -190,6 +192,41 @@ void TestReference::detailWaveformSettings()
     QCOMPARE(tile.toJson().value("settings").toObject().value("channels").toArray(), QJsonArray({0, 1}));
     tile.channelInserted(0);
     QCOMPARE(tile.toJson().value("settings").toObject().value("channels").toArray(), QJsonArray({1, 2}));
+}
+
+void TestReference::detailWaveformDenseGpuZoom()
+{
+#if defined(VELIX_HAS_DIRECT_OPENGL)
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) QSKIP("Needs native OpenGL window");
+    ChannelStore store;
+    QList<QList<float>> frames;
+    for (int i = 0; i < 100000; ++i)
+        frames.append({i % 97 == 0 ? 8.f : float(std::sin(i * 2.1)), float(std::cos(i * 1.7))});
+    store.appendFrames(frames);
+    TimeWindow time(&store); time.setSize(100000); time.setPaused(true);
+    DetailWaveformTile tile(QStringLiteral("Dense GPU"), &store, &time);
+    auto state = tile.toJson();
+    state["settings"] = QJsonObject{{"channels", QJsonArray{0, 1}}, {"autoY", false}, {"low", -10}, {"high", 10}};
+    tile.loadJson(state); tile.resize(960, 420); tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *view = tile.findChild<QOpenGLWidget *>(); QVERIFY(view);
+    QTRY_VERIFY(view->isValid()); QTest::qWait(80);
+    const auto before = view->grabFramebuffer();
+    const auto uploads = view->property("gpuVertexUploads").toULongLong(); QVERIFY(uploads >= 2);
+    for (int i = 0; i < 12; ++i) {
+        QWheelEvent wheel(QPointF(300, 180), view->mapToGlobal(QPoint(300, 180)), QPoint(), QPoint(0, 120),
+                          Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(view, &wheel);
+        view->repaint();
+    }
+    QVERIFY(view->grabFramebuffer() != before);
+    QCOMPARE(view->property("gpuVertexUploads").toULongLong(), uploads);
+    // Data-coordinate buffers survive repeated vertical zoom without rebuilding or uploading geometry.
+    tile.channelRemoved(0); view->repaint();
+    QVERIFY(!view->grabFramebuffer().isNull());
+#else
+    QSKIP("OpenGLWidgets unavailable");
+#endif
 }
 
 void TestReference::detailWaveformDirectDisplay()
