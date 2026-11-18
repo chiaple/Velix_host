@@ -3,6 +3,11 @@
 #include "data/timewindow.h"
 #include "analysis/binning.h"
 #include "ui/theme.h"
+#include "ui/displayframeclock.h"
+#include <QPointer>
+#include <QScreen>
+#include <QWindow>
+#include <optional>
 #include <QActionGroup>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -43,17 +48,22 @@ public:
         setMouseTracking(true);
         timer.setTimerType(Qt::PreciseTimer);
         QObject::connect(&timer, &QTimer::timeout, this, [this] {
-            if (isVisible() && ((!time->isPaused() && lastTotal != this->store->totalFrames())
-                || time->isTransitioning() || time->isZooming()
-                || std::isfinite(time->playbackPresentationEnd()))) update();
+            if (!isVisible()) return;
+            if (screenSync && !displayClock && QGuiApplication::platformName() == QLatin1String("cocoa"))
+                restartTimer();
+            if (!needsFrame()) return;
+            if (displayClock) {
+                if (!displayClock->isPending()) displayClock->requestFrame();
+            } else QOpenGLWidget::update();
         });
-        QObject::connect(time, &TimeWindow::changed, this, [this] { update(); });
-        QObject::connect(time, &TimeWindow::transitionStep, this, [this] { update(); });
-        QObject::connect(store, &ChannelStore::channelsChanged, this, [this] { clearTraces(); update(); });
-        QObject::connect(store, &ChannelStore::dataCleared, this, [this] { clearTraces(); update(); });
+        QObject::connect(time, &TimeWindow::changed, this, [this] { requestVisualFrame(); });
+        QObject::connect(time, &TimeWindow::transitionStep, this, [this] { requestVisualFrame(); });
+        QObject::connect(store, &ChannelStore::channelsChanged, this, [this] { clearTraces(); requestVisualFrame(); });
+        QObject::connect(store, &ChannelStore::dataCleared, this, [this] { clearTraces(); requestVisualFrame(); });
     }
     ~DetailWaveformView() override
     {
+        if (displayClock) displayClock->unsubscribe(this);
         if (context()) disconnect(context(), nullptr, this, nullptr);
         releaseGL();
     }
@@ -61,11 +71,67 @@ public:
     bool automatic = true;
     double low = -1, high = 1;
     int fps = 60;
-    void invalidate() { clearTraces(); update(); }
-    void restartTimer() { if (isVisible()) timer.start(qMax(1, int(std::ceil(1000.0 / fps)))); }
+    bool screenSync = true;
+    void requestVisualFrame()
+    {
+        dirty = true;
+        if (displayClock) displayClock->requestFrame();
+        else QOpenGLWidget::update();
+    }
+    bool needsFrame() const
+    {
+        const double presentation = time->playbackPresentationEnd();
+        return dirty || (!time->isPaused() && lastTotal != store->totalFrames())
+            || time->isTransitioning() || time->isZooming() || time->isScrolling()
+            || (std::isfinite(presentation) && (!std::isfinite(lastPresentation)
+                || std::abs(presentation - lastPresentation) > 1e-6));
+    }
+    void invalidate() { clearTraces(); requestVisualFrame(); }
+    void restartTimer()
+    {
+        if (displayClock) displayClock->unsubscribe(this);
+        displayClock = nullptr;
+        displayRange.reset();
+        if (!isVisible()) return;
+        if (screenSync && QGuiApplication::platformName() == QLatin1String("cocoa")) {
+            displayClock = DisplayFrameClock::forWidget(this);
+            if (displayClock) {
+                displayClock->subscribe(this, [this](quint64 serial) {
+                    if (!isVisible()) return false;
+                    time->beginPresentationFrame(serial);
+                    if (!needsFrame()) return false;
+                    displayRange = time->currentRange();
+                    lastTotal = store->totalFrames();
+                    lastPresentation = time->playbackPresentationEnd();
+                    dirty = false;
+                    QOpenGLWidget::update();
+                    return true;
+                });
+            }
+        }
+        // Cocoa 的定时器只在空闲后唤醒 display-link，不推进画面。
+        const double rate = screenSync && screen() ? qMax(30.0, screen()->refreshRate()) : fps;
+        timer.start(displayClock ? 8 : qMax(1, qRound(1000.0 / rate)));
+        requestVisualFrame();
+    }
 protected:
-    void showEvent(QShowEvent *event) override { QOpenGLWidget::showEvent(event); restartTimer(); }
-    void hideEvent(QHideEvent *event) override { timer.stop(); QOpenGLWidget::hideEvent(event); }
+    void showEvent(QShowEvent *event) override
+    {
+        QOpenGLWidget::showEvent(event);
+        if (window()->windowHandle()) {
+            disconnect(screenConnection);
+            screenConnection = connect(window()->windowHandle(), &QWindow::screenChanged,
+                                       this, [this] { restartTimer(); });
+        }
+        restartTimer();
+    }
+    void hideEvent(QHideEvent *event) override
+    {
+        timer.stop();
+        if (displayClock) displayClock->unsubscribe(this);
+        displayClock = nullptr; displayRange.reset();
+        QOpenGLWidget::hideEvent(event);
+    }
     void releaseGL()
     {
         if (!context()) return;
@@ -114,9 +180,11 @@ protected:
         painter.fillRect(rect(), Theme::color(QStringLiteral("plotBg")));
         const QRectF plot = plotRect();
         if (plot.width() < 2 || plot.height() < 2) return;
-        const auto range = time->currentRange();
+        const auto range = displayRange ? *displayRange : time->currentRange();
+        if (!displayClock) {
+            lastTotal = store->totalFrames(); lastPresentation = time->playbackPresentationEnd(); dirty = false;
+        }
         const double span = qMax<qsizetype>(1, range.count - 1);
-        lastTotal = store->totalFrames();
         double minimum = std::numeric_limits<double>::infinity();
         double maximum = -minimum;
         const double binSize = qMax(1.0, span / (plot.width() * devicePixelRatioF()));
@@ -187,7 +255,8 @@ protected:
         }
         painter.setPen(Theme::color(QStringLiteral("text")));
         painter.drawText(QRectF(plot.left(), 6, qMax(1.0, plot.width() - 24), 24), Qt::AlignRight,
-                         tr("GPU 直绘 · %1 点 · %2 FPS 上限").arg(range.count).arg(fps));
+                         (screenSync ? tr("GPU 直绘 · %1 点 · 跟随屏幕").arg(range.count)
+                                     : tr("GPU 直绘 · %1 点 · %2 FPS 上限").arg(range.count).arg(fps)));
         if (range.count < 2 || channels.isEmpty()) {
             painter.drawText(plot, Qt::AlignCenter, tr("右键选择通道，连接后显示波形")); return;
         }
@@ -256,7 +325,7 @@ protected:
             const double ratio = qBound(0.0, (plot.bottom() - event->position().y()) / plot.height(), 1.0);
             const double anchor = low + (high - low) * ratio;
             const double span = qBound(1e-12, (high - low) * factor, 1e30);
-            low = anchor - span * ratio; high = low + span; automatic = false; update();
+            low = anchor - span * ratio; high = low + span; automatic = false; requestVisualFrame();
         } else time->zoomBy(factor, qBound(0.0, (event->position().x() - plot.left()) / plot.width(), 1.0));
         event->accept();
     }
@@ -272,7 +341,7 @@ protected:
         previous = event->position(); event->accept();
     }
     void mouseReleaseEvent(QMouseEvent *event) override { dragging = false; event->accept(); }
-    void mouseDoubleClickEvent(QMouseEvent *event) override { automatic = true; update(); event->accept(); }
+    void mouseDoubleClickEvent(QMouseEvent *event) override { automatic = true; requestVisualFrame(); event->accept(); }
 private:
     struct Trace {
         Binning::EnvelopeCache cache;
@@ -291,6 +360,11 @@ private:
     ChannelStore *store;
     TimeWindow *time;
     QTimer timer;
+    QPointer<DisplayFrameClock> displayClock;
+    QMetaObject::Connection screenConnection;
+    std::optional<TimeWindow::Range> displayRange;
+    bool dirty = true;
+    double lastPresentation = std::numeric_limits<double>::quiet_NaN();
     std::map<int, Trace> traces;
     qint64 lastTotal = -1;
     bool dragging = false;
@@ -321,7 +395,7 @@ QJsonObject DetailWaveformTile::saveSettings() const
         QJsonArray channels;
         for (int channel : m_view->channels) channels.append(channel);
         return {{"channels", channels}, {"autoY", m_view->automatic}, {"low", m_view->low},
-                {"high", m_view->high}, {"fps", m_view->fps}};
+                {"high", m_view->high}, {"fps", m_view->fps}, {"screenSync", m_view->screenSync}};
     }
 #endif
     return m_saved;
@@ -329,6 +403,9 @@ QJsonObject DetailWaveformTile::saveSettings() const
 void DetailWaveformTile::loadSettings(const QJsonObject &settings)
 {
     m_saved = settings;
+    // 旧版默认 60 FPS 的实验布局升级为屏幕同步；非默认限帧保留。
+    const bool sync = settings.value("screenSync").toBool(settings.value("fps").toInt(60) == 60);
+    m_saved["screenSync"] = sync;
 #if defined(VELIX_HAS_DIRECT_OPENGL)
     if (!m_view) return;
     m_view->channels.clear();
@@ -343,6 +420,7 @@ void DetailWaveformTile::loadSettings(const QJsonObject &settings)
     if (std::isfinite(low) && std::isfinite(high) && high > low && high - low >= 1e-12) {
         m_view->low = low; m_view->high = high;
     }
+    m_view->screenSync = sync;
     m_view->fps = qBound(30, settings.value("fps").toInt(60), 120);
     m_view->restartTimer(); m_view->invalidate();
 #endif
@@ -377,15 +455,18 @@ void DetailWaveformTile::fillContextMenu(QMenu *menu)
     }
     auto *automatic = menu->addAction(tr("自动纵轴"));
     automatic->setCheckable(true); automatic->setChecked(m_view->automatic);
-    connect(automatic, &QAction::toggled, this, [this](bool checked) { m_view->automatic = checked; m_view->update(); });
+    connect(automatic, &QAction::toggled, this, [this](bool checked) { m_view->automatic = checked; m_view->requestVisualFrame(); });
     auto *pause = menu->addAction(m_window->isPaused() ? tr("继续") : tr("暂停"));
     connect(pause, &QAction::triggered, this, [this] { m_window->setPaused(!m_window->isPaused()); });
     auto *rates = menu->addMenu(tr("绘图帧率上限"));
     auto *group = new QActionGroup(rates);
+    auto *sync = rates->addAction(tr("跟随屏幕（推荐）"));
+    group->addAction(sync); sync->setCheckable(true); sync->setChecked(m_view->screenSync);
+    connect(sync, &QAction::triggered, this, [this] { m_view->screenSync = true; m_view->restartTimer(); });
     for (int rate : {30, 60, 90, 120}) {
         auto *action = rates->addAction(tr("%1 FPS").arg(rate)); group->addAction(action);
-        action->setCheckable(true); action->setChecked(rate == m_view->fps);
-        connect(action, &QAction::triggered, this, [this, rate] { m_view->fps = rate; m_view->restartTimer(); });
+        action->setCheckable(true); action->setChecked(!m_view->screenSync && rate == m_view->fps);
+        connect(action, &QAction::triggered, this, [this, rate] { m_view->screenSync = false; m_view->fps = rate; m_view->restartTimer(); });
     }
 #else
     Q_UNUSED(menu);

@@ -184,10 +184,16 @@ void TestReference::detailWaveformSettings()
     DetailWaveformTile tile(QStringLiteral("GPU"), &store, &time);
     auto state = tile.toJson();
     state["settings"] = QJsonObject{{"channels", QJsonArray{0, 2}}, {"autoY", false},
-                                    {"low", -12}, {"high", 12}, {"fps", 90}};
+                                    {"low", -12}, {"high", 12}, {"fps", 90}, {"screenSync", false}};
     tile.loadJson(state);
     QCOMPARE(tile.toJson().value("type").toString(), QStringLiteral("detailwaveform"));
     QCOMPARE(tile.toJson().value("settings").toObject(), state.value("settings").toObject());
+    auto legacy = state.value("settings").toObject(); legacy.remove("screenSync"); legacy["fps"] = 60;
+    auto oldState = state; oldState["settings"] = legacy; tile.loadJson(oldState);
+    QVERIFY(tile.toJson().value("settings").toObject().value("screenSync").toBool());
+    legacy["screenSync"] = false; oldState["settings"] = legacy; tile.loadJson(oldState);
+    QVERIFY(!tile.toJson().value("settings").toObject().value("screenSync").toBool());
+    tile.loadJson(state);
     tile.channelRemoved(1);
     QCOMPARE(tile.toJson().value("settings").toObject().value("channels").toArray(), QJsonArray({0, 1}));
     tile.channelInserted(0);
