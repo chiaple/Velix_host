@@ -1,7 +1,6 @@
 #include "ui/smoothing.h"
 #include "ui/waveformview.h"
 #include "ui/displayframeclock.h"
-#include "ui/waveformgpurenderer.h"
 #include <QGuiApplication>
 #include <QDebug>
 #include <QScopeGuard>
@@ -67,16 +66,6 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     , m_store(store)
     , m_window(window)
 {
-    m_gpuRenderer = std::make_unique<WaveformGpuRenderer>();
-    m_gpuWarmupTimer = new QTimer(this);
-    m_gpuWarmupTimer->setSingleShot(true);
-    connect(m_gpuWarmupTimer, &QTimer::timeout, this, [this] {
-        if (isVisible()) m_gpuRenderer->warmUp(size()*devicePixelRatioF(), devicePixelRatioF());
-    });
-    m_gpuSettleTimer = new QTimer(this);
-    m_gpuSettleTimer->setSingleShot(true);
-    m_gpuSettleTimer->setInterval(160);
-    connect(m_gpuSettleTimer, &QTimer::timeout, this, &WaveformView::requestVisualFrame);
     // 纵轴平滑跟着「设置」里的总开关
     setYSmoothing(Smoothing::axis());
     connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
@@ -105,7 +94,6 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         m_traceCache.clear();
-        m_rasterCache.clear();
         invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
         m_displayRange.reset();
         requestVisualFrame();
@@ -239,7 +227,6 @@ void WaveformView::updateRefreshRate()
 // 刚显示出来时才有窗口句柄(QWindow)，这时接上"换了屏幕"的信号：窗口拖到另一块屏上，按那块屏的刷新率重新设
 void WaveformView::showEvent(QShowEvent *event)
 {
-    m_gpuWarmupTimer->start(0);
     QWidget::showEvent(event);
     if (QWindow *handle = window()->windowHandle())
         connect(handle, &QWindow::screenChanged, this, &WaveformView::updateRefreshRate, Qt::UniqueConnection);
@@ -248,22 +235,11 @@ void WaveformView::showEvent(QShowEvent *event)
         setDisplayFrameClock(DisplayFrameClock::forWidget(this));
 }
 
-void WaveformView::resizeEvent(QResizeEvent *event)
-{
-    QWidget::resizeEvent(event);
-    // 布局尺寸连续变化时合并预热，停下来后按最终物理尺寸准备。
-    if (isVisible()) m_gpuWarmupTimer->start(120);
-}
-
 void WaveformView::hideEvent(QHideEvent *event)
 {
     m_timer->stop();
     setDisplayFrameClock(nullptr);
-    m_rasterCache.clear(); // 后台页面不占用曲线位图缓存。
-    m_gpuSettleTimer->stop();
-    m_gpuWarmupTimer->stop();
-    m_gpuRenderer->releaseFrame();
-    m_gpuActive = false;
+    m_columnRaster = ColumnRaster(); // 后台页面不占着画曲线的画布
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
     QWidget::hideEvent(event);
@@ -297,7 +273,6 @@ bool WaveformView::needsFrame() const
     const double presentation = m_window->playbackPresentationEnd();
     const bool moved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
     return m_frameDirty || m_yAnimating || m_window->isTransitioning() || newData || moved
-        || (m_gpuActive && m_lastGpuWasZooming && !m_window->isZooming())
         || (m_measureShown && m_measurePending && m_measureClock.elapsed() >= 200);
 }
 
@@ -837,7 +812,6 @@ void WaveformView::keyPressEvent(QKeyEvent *event)
 // 弹出来的操作说明会把读数挡住，所以只在左边纵轴刻度那一条和下面横轴数字那一条上才弹
 bool WaveformView::event(QEvent *event)
 {
-    if (event->type() == QEvent::DevicePixelRatioChange && isVisible()) m_gpuWarmupTimer->start(0);
     if (event->type() == QEvent::ToolTip) {
         const QPointF pos = static_cast<QHelpEvent *>(event)->pos();
         if (panelAt(pos)) {
@@ -857,28 +831,16 @@ bool WaveformView::event(QEvent *event)
 void WaveformView::paintEvent(QPaintEvent *)
 {
     QElapsedTimer paintClock; paintClock.start();
-    bool usedGpu=false;
-    double gpuRenderMs=0;
-    WaveformGpuRenderer::Timings gpuTimings;
-    auto recordGpuTimings = [&] {
-        const auto part = m_gpuRenderer->lastTimings();
-        gpuTimings.context += part.context; gpuTimings.allocation += part.allocation;
-        gpuTimings.drawing += part.drawing; gpuTimings.resolve += part.resolve; gpuTimings.readback += part.readback;
-    };
-    const auto previousPoints = m_rasterPointPreparationCount;
-    const auto previousBlocks = m_rasterPreparationCount;
-    const auto reportSlowFrame = qScopeGuard([this, &paintClock, &usedGpu, &gpuRenderMs, &gpuTimings, previousPoints, previousBlocks] {
+    m_lastFillMs = 0;
+    const auto previousPoints = m_columnPointCount;
+    const auto reportSlowFrame = qScopeGuard([this, &paintClock, previousPoints] {
         const double elapsed = paintClock.nsecsElapsed() / 1e6;
-        auto &reportClock = usedGpu ? m_slowGpuReportClock : m_slowReportClock;
-        if (elapsed < 40 || (reportClock.isValid() && reportClock.elapsed() < 10000)) return;
-        reportClock.start();
-        QString message = tr("波形慢帧：绘制 %1 ms · 窗口 %2 点 × %3 通道 · DPR %4 · 转换 %5 点 · 重画 %6 块 · %7")
-            .arg(elapsed, 0, 'f', 1).arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size())
-            .arg(devicePixelRatioF()).arg(m_rasterPointPreparationCount - previousPoints)
-            .arg(m_rasterPreparationCount - previousBlocks).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));
-        if (usedGpu) message+=tr(" · GPU 绘制/读回 %1 ms（上下文 %2 / 分配 %3 / 描线 %4 / 合成 %5 / 读回 %6）")
-            .arg(gpuRenderMs,0,'f',1).arg(gpuTimings.context,0,'f',1).arg(gpuTimings.allocation,0,'f',1)
-            .arg(gpuTimings.drawing,0,'f',1).arg(gpuTimings.resolve,0,'f',1).arg(gpuTimings.readback,0,'f',1);
+        if (elapsed < 40 || (m_slowReportClock.isValid() && m_slowReportClock.elapsed() < 10000)) return;
+        m_slowReportClock.start();
+        const QString message = tr("波形慢帧：绘制 %1 ms · 其中画曲线 %2 ms · 窗口 %3 点 × %4 通道 · DPR %5 · 曲线 %6 点 · %7")
+            .arg(elapsed, 0, 'f', 1).arg(m_lastFillMs, 0, 'f', 1).arg(m_window->size())
+            .arg(m_showAll ? m_store->count() : m_shown.size()).arg(devicePixelRatioF())
+            .arg(m_columnPointCount - previousPoints).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));
         // 排队到绘制结束后记录，避免日志通知在绘图调用栈里再次请求背景刷新。
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     });
@@ -900,9 +862,6 @@ void WaveformView::paintEvent(QPaintEvent *)
     const qsizetype first = range.first;
     const qsizetype count = range.count;
     const qint64 firstFrameNumber = range.firstFrameNumber;
-    const bool horizontalChanged = m_lastWindowSize>0 && m_lastWindowSize!=m_window->size();
-    m_lastWindowSize = m_window->size();
-    m_lastGpuWasZooming = m_window->isZooming();
     m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
     if (plot.width() < 20 || plot.height() < 20) { m_yAnimating = false; return; }
@@ -1081,9 +1040,6 @@ void WaveformView::paintEvent(QPaintEvent *)
             m_yAnimating = false;
         }
     }
-    const bool verticalChanged = m_havePaintedY && (m_lastPaintedYMin!=m_yMin || m_lastPaintedYMax!=m_yMax);
-    m_havePaintedY=true;
-    m_lastPaintedYMin=m_yMin; m_lastPaintedYMax=m_yMax;
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
 
@@ -1169,329 +1125,100 @@ void WaveformView::paintEvent(QPaintEvent *)
     // ---- 4. 画曲线：遇到 NaN 断开 ----
     painter.save();
     painter.setClipRect(plot);
-    painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
     painter.setOpacity(m_window->transitionOpacity());  // 继续时离最新很远：曲线淡入
-    // 缓存固定绝对横坐标的透明小块，实时滚动只重画右端新数据。
-    // 每块仍绘制原来的全部线段；不简化、不平滑数据。轴/颜色/采样变化会使几何比较失效。
-    // SVG/QPicture 导出保留矢量路径，不使用位图；每个控件最多约 64 MiB，超出时走原绘制路径。
-    // 几何持续变化时改用硬件逐帧精绘；停手后由硬件图像预热原来的滚动缓存。
-    const bool useGpu = !m_pointsOnly && count>=1024 && m_window->transitionOpacity()==1.0
-        && painter.paintEngine()->type()==QPaintEngine::Raster && (m_gpuActive || m_window->isZooming() || horizontalChanged
-            || m_yZoom.isActive() || m_yAnimating || verticalChanged || m_dragAxis==DragAxis::Vertical)
-        && m_gpuRenderer->initialize();
-    usedGpu=useGpu;
-    if (useGpu) {
-        if (m_autoY && verticalChanged) m_gpuSettleTimer->start();
-        m_gpuActive = true;
-        if (!m_gpuReported) {
-            m_gpuReported = true;
-            const QString message = tr("波形缩放硬件绘制：%1").arg(m_gpuRenderer->description());
-            QMetaObject::invokeMethod(this,[message] { qInfo().noquote()<<message; },Qt::QueuedConnection);
-        }
-    }
-    QVector<WaveformGpuRenderer::Stroke> gpuStrokes;
-    constexpr int blockWidth = 32;
-    const int padding = int(std::ceil(dpr * 0.5)) + 1; // 覆盖线宽与抗锯齿边缘，包括更高的缩放比例。
-    const int rasterHeight = int(std::ceil(plot.height() * dpr)) + 2 * padding;
-    const qint64 bytesPerChannel = qint64(std::ceil(physicalWidth / blockWidth) + 2)
-        * (blockWidth + 2 * padding) * rasterHeight * 4;
-    int cacheAllowance = int((64 * 1024 * 1024) / qMax<qint64>(1, bytesPerChannel));
-    // 收包初期窗口仍在变宽、纵轴/横轴正在缩放时，每帧几何都会变化，直接描线更省。
-    const bool stableGeometry = (count == m_window->size() || m_window->isPaused())
-        && !m_yAnimating && !m_window->isZooming()
-        && (!useGpu || (!m_yZoom.isActive() && m_dragAxis!=DragAxis::Vertical));
-    // 连续尖峰会让自动纵轴反复短暂“到位”。等量程稳定一小段时间再交回，
-    // 避免每次微调都分通道读回全图、重建所有历史图块。
-    const bool automaticRangeSettled = !m_autoY || !m_gpuSettleTimer->isActive();
-    const bool handoffGpu = useGpu && stableGeometry && automaticRangeSettled && int(traces.size())<=cacheAllowance
-        && std::abs(plot.top()*dpr-std::round(plot.top()*dpr))<1e-6;
-    const bool rasterEnabled = (handoffGpu || !useGpu) && !m_pointsOnly && stableGeometry && m_window->transitionOpacity() == 1.0
-        && painter.paintEngine()->type() == QPaintEngine::Raster;
-    m_rasterCache.resize(size_t(m_store->count()));
-    for (int c = 0; c < m_store->count(); ++c)
-        if (!isChannelShown(c) || !rasterEnabled) m_rasterCache[size_t(c)].clear();
-    for (const Trace &trace : traces) {
-        QImage seed;
-        if (useGpu) {
-            QVector<QLineF> segments;
-            segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
-            QPointF previous; bool down=false;
-            auto add = [&](qint64 frame,float value) {
-                ++m_rasterPointPreparationCount;
-                if (!std::isfinite(value)) { down=false; return; }
-                const QPointF point(denseOrigin+double(frame)*xScale,mapY(value));
-                if (down) segments.append(QLineF(previous,point));
-                previous=point; down=true;
-            };
-            if (decimate) for (const auto &point : trace.envelope) add(firstFrameNumber-extra+point.offset,point.value);
-            else for (size_t i=0;i<trace.lo.size();++i) add(firstFrameNumber-extra+qint64(i),trace.lo[i]);
-            if (!handoffGpu) {
-                gpuStrokes.append({trace.color,std::move(segments)});
-                continue;
-            }
-            // 缓存还需要图块边缘的抗锯齿像素；这里不按绘图区裁掉边缘，显示时仍由 plot 裁切。
-            QElapsedTimer gpuClock; gpuClock.start();
-            seed=m_gpuRenderer->render(size()*dpr,dpr,QRectF(rect()),{{trace.color,std::move(segments)}});
-            gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
-            recordGpuTimings();
-        }
-        auto &blocks = m_rasterCache[size_t(trace.channel)];
-        if (rasterEnabled && cacheAllowance-- > 0) {
-            const double origin = std::round(denseOrigin * dpr);
-            const qint64 firstBlock = qint64(std::floor((plot.left() * dpr - origin) / blockWidth));
-            const qint64 lastBlock = qint64(std::floor((plot.right() * dpr - origin) / blockWidth));
-            std::vector<RasterBlock> next(size_t(lastBlock - firstBlock + 1));
-            std::vector<bool> reused(next.size(), false);
-            const auto &samples = m_store->channel(trace.channel).samples;
-            const qint64 oldest = firstFrameNumber - first;
-            for (size_t i = 0; i < next.size(); ++i) {
-                auto &block = next[i];
-                block.column = firstBlock + qint64(i);
-                block.framesPerColumn = framesPerColumn;
-                block.low = m_yMin; block.high = m_yMax;
-                block.physicalHeight = plot.height() * dpr;
-                // 包含相邻分组及线宽边缘。首尾未封闭图块继续走逐线比较，保留窗口裁切语义。
-                const qint64 from = qint64(std::floor((block.column * blockWidth - padding - 3) * framesPerColumn));
-                const qint64 until = qint64(std::ceil(((block.column + 1) * blockWidth + padding + 3) * framesPerColumn)) + 1;
-                block.sealed = decimate && from >= firstFrameNumber - extra && until <= firstFrameNumber + count;
-                if (block.sealed) block.revision = samples.rangeRevision(from - oldest, until - from);
-                const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
-                if (block.sealed && oldIndex >= 0 && oldIndex < qint64(blocks.size())) {
-                    auto &old = blocks[size_t(oldIndex)];
-                    if (old.sealed && old.revision == block.revision && old.framesPerColumn == framesPerColumn
-                        && old.low == m_yMin && old.high == m_yMax && old.physicalHeight == block.physicalHeight
-                        && old.color == trace.color && old.image.devicePixelRatio() == dpr) {
-                        block = std::move(old);
-                        reused[i] = true;
-                    }
-                }
-            }
-            QPointF previous;
-            bool penDown = false;
-            auto addRasterPoint = [&](qint64 frame, float value) {
-                ++m_rasterPointPreparationCount;
-                if (!std::isfinite(value)) { penDown = false; return; }
-                const QPointF current(double(frame) / framesPerColumn,
-                    (m_yMax - double(value)) * plot.height() * dpr / (m_yMax - m_yMin));
-                if (penDown) {
-                    const qint64 left = qMax(firstBlock, qint64(std::floor((previous.x() - padding) / blockWidth)));
-                    const qint64 right = qMin(lastBlock, qint64(std::floor((current.x() + padding) / blockWidth)));
-                    for (qint64 column = left; column <= right; ++column) {
-                        const size_t index = size_t(column - firstBlock);
-                        if (reused[index]) continue;
-                        const QPointF offset(double(column * blockWidth - padding), -padding);
-                        next[index].lines.append(QLineF(previous - offset, current - offset));
-                    }
-                }
-                previous = current; penDown = true;
+    // 点多(每个物理像素列至少四分之一个点)时按列填像素(见 ColumnRaster)：数据跳变很大、纵轴每帧都在变，
+    // 也只是逐行写内存，不会像抗锯齿描线那样一帧几十毫秒。
+    // 点少(放大看细节)时线段又长又少，交给 QPainter 抗锯齿描线，斜线更圆滑，耗时也小。
+    // 导出 SVG / PDF 时画的不是位图，照旧描线，保留矢量
+    const bool columnFill = !m_pointsOnly && painter.paintEngine()->type() == QPaintEngine::Raster
+        && double(count - 1) >= physicalWidth / 4.0;
+    if (columnFill) {
+        QElapsedTimer fillClock; fillClock.start();
+        const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));
+        m_columnRaster.begin(canvas, dpr);
+        std::vector<QPointF> points;
+        for (const Trace &trace : traces) {
+            points.clear();
+            points.reserve(decimate ? trace.envelope.size() : trace.lo.size());
+            // 画布左上角是绘图区左上角；纵坐标是 NaN 时 mapY 也是 NaN，画的时候在那里断线
+            auto add = [&](double frame, float value) {
+                points.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr,
+                                    (mapY(double(value)) - plot.top()) * dpr);
             };
             if (decimate) {
-                // 只遍历需要生成线段的连续图块，封闭历史连坐标转换也跳过。
-                // 两端各取一个相邻点，确保跨图块的连线与完整绘制一致。
-                const qint64 baseFrame = firstFrameNumber - extra;
-                for (size_t i = 0; i < next.size();) {
-                    if (reused[i]) { ++i; continue; }
-                    const size_t beginBlock = i;
-                    while (i + 1 < next.size() && !reused[i + 1]) ++i;
-                    const double from = (next[beginBlock].column * blockWidth - padding - 3) * framesPerColumn - baseFrame;
-                    const double until = ((next[i].column + 1) * blockWidth + padding + 3) * framesPerColumn - baseFrame;
-                    auto begin = std::lower_bound(trace.envelope.begin(), trace.envelope.end(), from,
-                        [](const Binning::EnvelopePoint &point, double frame) { return point.offset < frame; });
-                    auto end = std::upper_bound(begin, trace.envelope.end(), until,
-                        [](double frame, const Binning::EnvelopePoint &point) { return frame < point.offset; });
-                    if (begin != trace.envelope.begin()) --begin;
-                    if (end != trace.envelope.end()) ++end;
-                    penDown = false;
-                    for (auto point = begin; point != end; ++point) addRasterPoint(baseFrame + point->offset, point->value);
-                    ++i;
-                }
+                for (const auto &point : trace.envelope)
+                    add(double(firstFrameNumber - extra) + double(point.offset), point.value);
             } else {
                 for (size_t i = 0; i < trace.lo.size(); ++i)
-                    addRasterPoint(firstFrameNumber - extra + qint64(i), trace.lo[i]);
+                    add(double(firstFrameNumber - extra + qint64(i)), trace.lo[i]);
             }
-            for (auto &block : next) {
-                if (reused[size_t(block.column - firstBlock)]) {
-                    const double left = (origin + double(block.column * blockWidth)) / dpr;
-                    painter.drawImage(QPointF(left, plot.top() + (block.top - padding) / dpr), block.image);
-                    continue;
-                }
-                const qint64 oldIndex = blocks.empty() ? -1 : block.column - blocks.front().column;
-                const RasterBlock *old = oldIndex >= 0 && oldIndex < qint64(blocks.size())
-                    ? &blocks[size_t(oldIndex)] : nullptr;
-                double top = rasterHeight - 1, bottom = 0;
-                for (const auto &line : block.lines) {
-                    top = std::min(top, std::min(line.y1(), line.y2()) - padding);
-                    bottom = std::max(bottom, std::max(line.y1(), line.y2()) + padding);
-                }
-                block.top = int(qBound(0.0, std::floor(top), double(rasterHeight - 1)));
-                const int end = int(qBound(double(block.top + 1), std::ceil(bottom), double(rasterHeight)));
-                const QSize size(blockWidth, end - block.top);
-                if (!seed.isNull()) {
-                    const int x=int(std::round(origin+double(block.column*blockWidth)));
-                    const int y=int(std::round(plot.top()*dpr))+block.top-padding;
-                    block.image=seed.copy(x,y,blockWidth,size.height());
-                    block.image.setDevicePixelRatio(dpr);
-                    ++m_rasterPreparationCount;
-                } else if (old && old->image.size() == size && old->image.devicePixelRatio() == dpr
-                    && old->top == block.top && old->color == trace.color && old->lines == block.lines) {
-                    block.image = old->image; // QImage 隐式共享，不复制像素。
+            m_columnRaster.drawPolyline(points, trace.color, dpr);  // 线宽 1 个逻辑像素
+            m_columnPointCount += points.size();
+        }
+        const QRect rows = m_columnRaster.painted();
+        if (!rows.isEmpty())
+            painter.drawImage(QPointF(plot.left(), plot.top() + rows.top() / dpr), m_columnRaster.image(), rows);
+        m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
+    } else {
+        painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
+        for (const Trace &trace : traces) {
+            if (m_pointsOnly) {
+                // 只画点：每个采样点一个圆点；降采样时一列里的点从最小值到最大值画成一小竖线(那一列有很多点)
+                QVector<QPointF> points;
+                QVector<QLineF> columns;
+                if (decimate) {
+                    for (int c = 0; c < int(trace.lo.size()); ++c) {
+                        const float lo = trace.lo[size_t(c)];
+                        const float hi = trace.hi[size_t(c)];
+                        if (!std::isfinite(lo))
+                            continue;
+                        const double px = columnX[size_t(c)];
+                        if (hi == lo)
+                            points.append(QPointF(px, mapY(double(lo))));
+                        else
+                            columns.append(QLineF(px, mapY(double(lo)), px, mapY(double(hi))));
+                    }
                 } else {
-                    // 滚动通常只改变边缘块的一两列；保留完全相同的线段覆盖的像素。
-                    // 仍用原来的全部线段修补脏列，删除/新增线段都计入范围，NaN 断线也不会留下残影。
-                    QRect dirty(0, 0, blockWidth, size.height());
-                    const bool repair = old && old->image.width() == blockWidth && old->image.devicePixelRatio() == dpr
-                        && old->color == trace.color && old->framesPerColumn == framesPerColumn
-                        && old->low == m_yMin && old->high == m_yMax && old->physicalHeight == plot.height() * dpr;
-                    auto copyOldPixels = [&] {
-                        if (old->top == block.top && old->image.size() == size) return old->image.copy();
-                        // 极值改变了裁切高度时对齐旧像素，不为多/少一行像素重描整块密集曲线。
-                        QImage aligned(size, QImage::Format_ARGB32_Premultiplied);
-                        aligned.fill(Qt::transparent);
-                        QImage previousImage = old->image;
-                        previousImage.setDevicePixelRatio(1);
-                        QPainter copy(&aligned);
-                        copy.setCompositionMode(QPainter::CompositionMode_Source);
-                        copy.drawImage(QPoint(0, old->top - block.top), previousImage);
-                        copy.end();
-                        return aligned;
-                    };
-                    if (repair) {
-                        int begin = 0;
-                        const int common = int(qMin(old->lines.size(), block.lines.size()));
-                        while (begin < common && old->lines[begin] == block.lines[begin]) ++begin;
-                        qsizetype oldEnd = old->lines.size(), newEnd = block.lines.size();
-                        while (oldEnd > begin && newEnd > begin && old->lines[oldEnd - 1] == block.lines[newEnd - 1]) {
-                            --oldEnd; --newEnd;
-                        }
-                        double left = blockWidth, right = 0;
-                        auto include = [&](const QVector<QLineF> &lines, qsizetype end) {
-                            for (qsizetype i = begin; i < end; ++i) {
-                                left = std::min(left, std::min(lines[i].x1(), lines[i].x2()) - 2 * padding);
-                                right = std::max(right, std::max(lines[i].x1(), lines[i].x2()));
-                            }
-                        };
-                        include(old->lines, oldEnd); include(block.lines, newEnd);
-                        const int x = qBound(0, int(std::floor(left)), blockWidth);
-                        const int endX = qBound(x, int(std::ceil(right)) + 1, blockWidth);
-                        dirty = QRect(x, 0, endX - x, size.height());
+                    for (size_t i = 0; i < trace.lo.size(); ++i) {
+                        if (std::isfinite(trace.lo[i]))
+                            points.append(QPointF(mapX(double(i) - double(extra)), mapY(double(trace.lo[i]))));
                     }
-                    if (repair && dirty.isEmpty()) {
-                        block.image = copyOldPixels();
-                        block.image.setDevicePixelRatio(dpr);
-                    } else {
-                        // 留出和整块绘制相同的抗锯齿边缘，再裁去边缘；直接在脏列边界
-                        // 裁剪描线会改变边界列的覆盖率，导致与原画面产生细小差异。
-                        const QRect part = repair ? dirty : QRect(0, 0, blockWidth, size.height());
-                        QImage patch(QSize(part.width() + 2 * padding, size.height()), QImage::Format_ARGB32_Premultiplied);
-                        patch.fill(Qt::transparent);
-                        {
-                            QPainter raster(&patch);
-                            raster.translate(-part.left(), -block.top);
-                            raster.setRenderHint(QPainter::Antialiasing);
-                            QPen pen(trace.color, dpr); pen.setCapStyle(Qt::FlatCap);
-                            raster.setPen(pen);
-                            raster.drawLines(block.lines);
-                        }
-                        patch = patch.copy(padding, 0, part.width(), size.height());
-                        if (repair) {
-                            block.image = copyOldPixels();
-                            block.image.setDevicePixelRatio(1);
-                            QPainter composite(&block.image);
-                            composite.setCompositionMode(QPainter::CompositionMode_Source);
-                            composite.drawImage(part.topLeft(), patch);
-                        } else {
-                            block.image = std::move(patch);
-                        }
-                        block.image.setDevicePixelRatio(dpr);
-                    }
-                    ++m_rasterPreparationCount;
                 }
-                block.color = trace.color;
-                const double left = (origin + double(block.column * blockWidth)) / dpr;
-                painter.drawImage(QPointF(left, plot.top() + (block.top - padding) / dpr), block.image);
+                QPen dot(trace.color, 3.0);
+                dot.setCapStyle(Qt::RoundCap);  // 圆点
+                painter.setPen(dot);
+                painter.drawPoints(points);
+                painter.setPen(QPen(trace.color, 2.0));
+                painter.drawLines(columns);
+                continue;
             }
-            blocks = std::move(next);
-            continue;
-        }
-        blocks.clear();
-        if (m_pointsOnly) {
-            // 只画点：每个采样点一个圆点；降采样时一列里的点从最小值到最大值画成一小竖线(那一列有很多点)
-            QVector<QPointF> points;
-            QVector<QLineF> columns;
+            // 按线段批量绘制，避免整条宽路径描边产生大量相交轮廓
+            QPen curvePen(trace.color, 1.0);
+            curvePen.setCapStyle(Qt::FlatCap);
+            painter.setPen(curvePen);
+            QVector<QLineF> segments;
+            segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
+            QPointF previous;
+            bool penDown = false;
+            auto addPoint = [&](double px, float v) {
+                if (!std::isfinite(v)) {
+                    penDown = false;
+                    return;
+                }
+                const QPointF point(px, mapY(double(v)));
+                if (penDown) segments.append(QLineF(previous, point));
+                previous = point;
+                penDown = true;
+            };
             if (decimate) {
-                for (int c = 0; c < int(trace.lo.size()); ++c) {
-                    const float lo = trace.lo[size_t(c)];
-                    const float hi = trace.hi[size_t(c)];
-                    if (!std::isfinite(lo))
-                        continue;
-                    const double px = columnX[size_t(c)];
-                    if (hi == lo)
-                        points.append(QPointF(px, mapY(double(lo))));
-                    else
-                        columns.append(QLineF(px, mapY(double(lo)), px, mapY(double(hi))));
-                }
+                for (const auto &point : trace.envelope)
+                    addPoint(denseOrigin + double(firstFrameNumber - extra + point.offset) * xScale, point.value);
             } else {
-                for (size_t i = 0; i < trace.lo.size(); ++i) {
-                    if (std::isfinite(trace.lo[i]))
-                        points.append(QPointF(mapX(double(i) - double(extra)), mapY(double(trace.lo[i]))));
-                }
+                for (size_t i = 0; i < trace.lo.size(); ++i)
+                    addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
             }
-            QPen dot(trace.color, 3.0);
-            dot.setCapStyle(Qt::RoundCap);  // 圆点
-            painter.setPen(dot);
-            painter.drawPoints(points);
-            painter.setPen(QPen(trace.color, 2.0));
-            painter.drawLines(columns);
-            continue;
+            painter.drawLines(segments);
         }
-        // 按线段批量绘制，避免整条宽路径描边产生大量相交轮廓。
-        // 一个逻辑像素在 Retina 上覆盖两个物理像素，陡斜线不会细碎。
-        QPen curvePen(trace.color, 1.0);
-        curvePen.setCapStyle(Qt::FlatCap);
-        painter.setPen(curvePen);
-        QVector<QLineF> segments;
-        segments.reserve(int(decimate ? trace.envelope.size() : trace.lo.size()));
-        QPointF previous;
-        bool penDown = false;
-        auto addPoint = [&](double px, float v) {
-            if (!std::isfinite(v)) {
-                penDown = false;
-                return;
-            }
-            const QPointF point(px, mapY(double(v)));
-            if (penDown) segments.append(QLineF(previous, point));
-            previous = point;
-            penDown = true;
-        };
-
-        if (decimate) {
-            for (const auto &point : trace.envelope)
-                addPoint(denseOrigin + double(firstFrameNumber - extra + point.offset) * xScale, point.value);
-        } else {
-            for (size_t i = 0; i < trace.lo.size(); ++i)
-                addPoint(denseOrigin + double(firstFrameNumber - extra + qint64(i)) * xScale, trace.lo[i]);
-        }
-        painter.drawLines(segments);
-    }
-    if (useGpu && !handoffGpu) {
-        QElapsedTimer gpuClock; gpuClock.start();
-        const QImage image = m_gpuRenderer->render(size()*dpr,dpr,plot,gpuStrokes);
-        gpuRenderMs+=gpuClock.nsecsElapsed()/1e6;
-        recordGpuTimings();
-        if (!image.isNull()) painter.drawImage(QPointF(0,0),image);
-        else {
-            m_gpuActive = false;
-            for (const auto &stroke : gpuStrokes) {
-                QPen pen(stroke.color,1); pen.setCapStyle(Qt::FlatCap); painter.setPen(pen);
-                painter.drawLines(stroke.lines);
-            }
-        }
-    }
-    if (handoffGpu) {
-        m_gpuActive=false;
-        m_gpuSettleTimer->stop();
-        // 页面可见时保留已预热的缓冲。突变可能相隔很久，空闲定时释放会让
-        // 下一次阶跃再次承担大画布分配 / 驱动准备的长帧；隐藏时统一释放。
     }
     painter.restore();
 

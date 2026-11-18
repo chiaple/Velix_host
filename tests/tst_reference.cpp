@@ -45,13 +45,9 @@
 #include <QHBoxLayout>
 #include <QPainter>
 #include "ui/displayframeclock.h"
-#include "ui/waveformgpurenderer.h"
+#include "ui/columnraster.h"
 #include "ui/smoothing.h"
 #include <QScopeGuard>
-#if defined(VELIX_HAS_OPENGL)
-#include <QOpenGLContext>
-#include <QOffscreenSurface>
-#endif
 #include "ui/backgroundlog.h"
 #include "ui/connection/simulatedpanel.h"
 #include "comm/simulatedsource.h"
@@ -61,27 +57,20 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
+    void columnRasterCoverage();
+    void columnRasterBreaksAndClips();
+    void jumpyDataRedrawsQuickly();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
-    void gpuCurvesClearClipScaleAndRestoreContext();
-    void gpuDenseWarmupLeavesRealFrameUnchanged();
-    void gpuZoomKeepsOriginalSamplesAndVectorExport();
-    void gpuVerticalZoomAndPanReturnToCache();
-    void gpuBurstRangesReuseBuffers();
-    void gpuPreparedBeforeDataAndRetainedWhileVisible();
     void performanceSourceSettings();
     void zoomWaveformTiming();
     void denseWindowTiming();
-    void repairedRasterMatchesFullDrawing();
     void replayFileTiming();
     void playbackClockRefreshesBetweenPackets();
     void displayClockCoalescesDirtyRegions();
     void displayClockIgnoresEmptyTailButReportsRealStalls();
     void backgroundRepaintKeepsSubmittedFrame();
     void waveformRefreshSurvivesBackgroundPaint();
-    void rasterCacheReusesOnlyUnchangedGeometry_data();
-    void rasterCacheReusesOnlyUnchangedGeometry();
-    void rawRollingReusesMostRasterBlocks();
     void asynchronousSpectrumMatchesSnapshot();
     void spectrumDropsObsoleteSettings();
     void automaticRateUpdatesDoNotStarveResults();
@@ -99,8 +88,6 @@ private slots:
     void hiddenPlotsStopRefreshing();
     void loadSaveAndMissing();
     void decompositionWithinWaveform();
-private:
-    void verifyGpuCache(WaveformView &view, ChannelStore &store, WaveformGpuRenderer &probe);
 };
 
 namespace {
@@ -369,10 +356,10 @@ public:
         const double start = clock.nsecsElapsed() / 1e6;
         starts.push_back(start);
         const auto cpuStart = std::clock();
-        const auto previousRasters = rasterPreparationCount();
+        const auto previousPoints = columnPointCount();
         WaveformView::paintEvent(event);
         if (qEnvironmentVariableIsSet("VELIX_DENSE_PROFILE") && clock.nsecsElapsed() / 1e6 - start > 25)
-            qInfo() << "slow waveform" << clock.nsecsElapsed()/1e6-start << "raster blocks" << rasterPreparationCount()-previousRasters << "CPU ms" << (std::clock()-cpuStart)*1000.0/CLOCKS_PER_SEC;
+            qInfo() << "slow waveform" << clock.nsecsElapsed()/1e6-start << "curve points" << columnPointCount()-previousPoints << "CPU ms" << (std::clock()-cpuStart)*1000.0/CLOCKS_PER_SEC;
         costs.push_back(clock.nsecsElapsed() / 1e6 - start);
     }
 };
@@ -399,82 +386,6 @@ void TestReference::waveformRefreshSurvivesBackgroundPaint()
     const auto paused = view.starts.size();
     store.appendFrames({{-.5f}}); tick();
     QCOMPARE(view.starts.size(), paused);
-}
-
-void TestReference::rasterCacheReusesOnlyUnchangedGeometry_data()
-{
-    QTest::addColumn<int>("frames");
-    QTest::newRow("raw-short-window") << 600;
-    QTest::newRow("dense-envelope") << 12000;
-}
-
-void TestReference::rasterCacheReusesOnlyUnchangedGeometry()
-{
-    QFETCH(int, frames);
-    ChannelStore store(20000);
-    const int channel = store.addVirtualChannel("signal", "V", Qt::blue);
-    for (int i = 0; i < 16000; ++i) store.appendVirtualFrame({{channel, float(std::sin(i * .00628))}});
-    TimeWindow window(&store); window.setSize(frames); window.setPaused(true); window.setScrollBack(1000);
-    WaveformView view(&store, &window);
-    view.resize(700, 300); view.setChannelShown(channel, true); view.setManualYRange(-2, 2); view.setInfoVisible(false); view.show();
-    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
-    const auto initial = view.grab().toImage();
-    const auto prepared = view.rasterPreparationCount();
-    QVERIFY(prepared > 0);
-    for (int i = 0; i < 5; ++i) view.grab();
-    QCOMPARE(view.rasterPreparationCount(), prepared);
-    store.appendVirtualFrame({{channel, 9}}); view.grab();
-    QCOMPARE(view.rasterPreparationCount(), prepared); // 窗口外收到的数据不能使冻结画面失效。
-    QCOMPARE(view.grab().toImage(), initial);
-    store.setSampleAtFrame(channel, window.currentRange().firstFrameNumber + frames / 2, 1.8f);
-    QVERIFY(view.grab().toImage() != initial);
-    QVERIFY(view.rasterPreparationCount() > prepared);
-    auto count = view.rasterPreparationCount();
-    view.setManualYRange(-1, 1); view.grab();
-    QVERIFY(view.rasterPreparationCount() > count);
-    count = view.rasterPreparationCount();
-    // 缩放与历史滚动均需刷新相应的几何；矢量导出不复用位图。
-    view.resize(800, 300); view.grab();
-    QVERIFY(view.rasterPreparationCount() > count);
-    const auto vector = PlotExport::capture(&view, true);
-    QVERIFY(!vector.picture.isNull());
-    count = view.rasterPreparationCount();
-    view.grab(); QVERIFY(view.rasterPreparationCount() > count);
-    view.setPointsOnly(true); view.grab();
-    count = view.rasterPreparationCount();
-    view.setPointsOnly(false); view.grab();
-    QVERIFY(view.rasterPreparationCount() > count);
-    store.clear(); view.grab();
-}
-
-void TestReference::rawRollingReusesMostRasterBlocks()
-{
-    ChannelStore store(20000);
-    QList<QList<float>> rows;
-    quint32 seed = 1;
-    auto append = [&](int count) {
-        rows.clear();
-        for (int i = 0; i < count; ++i) {
-            seed = seed * 1664525u + 1013904223u;
-            rows.append(QList<float>{float(2010 + (seed >> 31))});
-        }
-        store.appendFrames(rows);
-    };
-    append(5000);
-    TimeWindow window(&store); window.setSize(1476); window.setFrameIntervalUs(1000);
-    WaveformView view(&store, &window);
-    view.resize(1400, 400); view.setChannelShown(0, true); view.setManualYRange(2009, 2012); view.show();
-    view.grab();
-    auto before = view.rasterPreparationCount();
-    QVERIFY(before > 20);
-    for (int i = 0; i < 10; ++i) {
-        append(48); view.grab();
-        const auto now = view.rasterPreparationCount();
-        QVERIFY(now > before);
-        QVERIFY2(now - before < 16, "短窗口滚动应复用绝大多数图块，不能每帧重新描整条曲线");
-        before = now;
-    }
-    QCOMPARE(store.totalFrames(), qint64(5480));
 }
 
 class PaintCounter : public QWidget
@@ -714,59 +625,7 @@ void TestReference::liveWaveformTiming()
                 << "绘制ms p50/p95" << percentile(view.costs, .5) << percentile(view.costs, .95)
                 << "间隔ms p50/p95/max" << percentile(intervals, .5) << percentile(intervals, .95) << percentile(intervals, 1.0)
                 << "帧数" << view.starts.size() << "曲线准备" << view.tracePreparationCount()
-                << "缓存块重画" << view.rasterPreparationCount();
-    }
-}
-
-void TestReference::repairedRasterMatchesFullDrawing()
-{
-    ChannelStore store(50000);
-    QList<QList<float>> frames;
-    quint32 seed = 1;
-    for (int i = 0; i < 40000; ++i) {
-        seed = seed * 1664525u + 1013904223u;
-        frames.append(QList<float>{float(int(seed >> 16) - 32768) / 32768.0f * .15f});
-    }
-    store.appendFrames(frames);
-    TimeWindow window(&store); window.setSize(32000); window.setPaused(true); window.setScrollBack(2000);
-    WaveformView view(&store, &window);
-    view.resize(700, 230); view.setShowAllChannels(true); view.setManualYRange(-.2, .2); view.setInfoVisible(false); view.show();
-    for (int step = 0; step < 6; ++step) {
-        if (step == 4) store.appendFrames(frames.mid(0, 20000)); // 环形缓存覆盖最早采样。
-        if (step == 5) view.setManualYRange(-.3, .3);
-        window.setScrollBack(2000 - step * 9);
-        if (step == 1) store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 16000, .19f);
-        if (step == 2) for (int gap = 0; gap < 200; ++gap)
-            store.setSampleAtFrame(0, window.currentRange().firstFrameNumber + 11000 + gap, std::numeric_limits<float>::quiet_NaN());
-        const auto previousPoints = view.m_rasterPointPreparationCount;
-        view.grab();
-        const auto updatedPoints = view.m_rasterPointPreparationCount - previousPoints;
-        QVERIFY(!view.m_rasterCache.empty());
-        const double dpr = view.devicePixelRatioF();
-        const int padding = int(std::ceil(dpr * .5)) + 1;
-        QVERIFY(!view.m_rasterCache[0].empty());
-        for (const auto &block : view.m_rasterCache[0]) {
-            QImage full(QSize(32 + 2 * padding, block.image.height()), QImage::Format_ARGB32_Premultiplied);
-            full.fill(Qt::transparent);
-            QPainter painter(&full);
-            painter.translate(0, -block.top);
-            painter.setRenderHint(QPainter::Antialiasing);
-            QPen pen(block.color, dpr); pen.setCapStyle(Qt::FlatCap);
-            painter.setPen(pen); painter.drawLines(block.lines); painter.end();
-            full = full.copy(padding, 0, 32, block.image.height());
-            full.setDevicePixelRatio(dpr);
-            QCOMPARE(block.image, full); // 与原先整块重画逐像素相同，包括抗锯齿、尖峰和 NaN 断线。
-        }
-        const auto cached = view.m_rasterCache[0];
-        view.m_rasterCache.clear();
-        const auto beforeFull = view.m_rasterPointPreparationCount;
-        view.grab(); // 强制从全部采样生成新图块，独立核对复用结果，不能仅靠旧线段自证。
-        if (step == 1) QVERIFY(updatedPoints * 4 < view.m_rasterPointPreparationCount - beforeFull);
-        QCOMPARE(view.m_rasterCache[0].size(), cached.size());
-        for (size_t i = 0; i < cached.size(); ++i) {
-            QCOMPARE(cached[i].column, view.m_rasterCache[0][i].column);
-            QCOMPARE(cached[i].image, view.m_rasterCache[0][i].image);
-        }
+                << "曲线点数" << view.columnPointCount();
     }
 }
 
@@ -843,201 +702,6 @@ void TestReference::denseWindowTiming()
     }
 }
 
-void TestReference::gpuDenseWarmupLeavesRealFrameUnchanged()
-{
-    for (int dpr : {1, 2}) {
-        WaveformGpuRenderer warmed, fresh;
-        if (!warmed.initialize() || !fresh.initialize()) QSKIP(qPrintable(warmed.description()));
-        const QSize size = QSize(360, 200) * dpr;
-        const QRectF clip(8, 8, 344, 184);
-        warmed.warmUp(size, dpr);
-        const auto allocations = warmed.frameAllocationCount();
-        QCOMPARE(allocations, quint64(1));
-        warmed.warmUp(size, dpr); // 同尺寸重复请求不再重画预热数据。
-        QCOMPARE(warmed.frameAllocationCount(), allocations);
-        QVector<WaveformGpuRenderer::Stroke> strokes;
-        for (int c = 0; c < 3; ++c) {
-            WaveformGpuRenderer::Stroke stroke;
-            stroke.color = c == 0 ? QColor(Qt::red) : c == 1 ? QColor(Qt::green) : QColor(Qt::blue);
-            if (c == 2) stroke.color.setAlphaF(.7);
-            for (int i = 0; i < 4000; ++i) {
-                const double x = i * 360.0 / 4000;
-                const double y = 100 + 80 * std::sin(i * .03 + c);
-                stroke.lines.append(QLineF(x, y, x + .09, c == 1 ? 200 - y : y + 1));
-            }
-            strokes.append(std::move(stroke));
-        }
-        const auto actual = warmed.render(size, dpr, clip, strokes);
-        const auto expected = fresh.render(size, dpr, clip, strokes);
-        QVERIFY(!actual.isNull());
-        QCOMPARE(actual, expected); // 预热没有污染真实首帧的像素、裁切或透明混合。
-        QCOMPARE(warmed.frameAllocationCount(), allocations);
-        const auto blank = warmed.render(size, dpr, clip, {});
-        for (int y = 0; y < blank.height(); ++y)
-            for (int x = 0; x < blank.width(); ++x) QCOMPARE(blank.pixelColor(x, y).alpha(), 0);
-    }
-}
-
-void TestReference::gpuCurvesClearClipScaleAndRestoreContext()
-{
-    WaveformGpuRenderer renderer;
-    QVERIFY(renderer.render(QSize(),1,QRectF(),{}).isNull());
-    if (!renderer.initialize()) QSKIP(qPrintable(renderer.description()));
-#if defined(VELIX_HAS_OPENGL)
-    QOpenGLContext other;
-    QVERIFY(other.create());
-    QOffscreenSurface surface; surface.setFormat(other.format()); surface.create();
-    QVERIFY(other.makeCurrent(&surface));
-    const auto clear = qScopeGuard([&] { other.doneCurrent(); });
-#endif
-    renderer.warmUp();
-    for (int dpr : {1,2}) {
-        const QSize physical=QSize(100,80)*dpr;
-        const QRectF clip(8,8,84,64);
-        const auto image=renderer.render(physical,dpr,clip,{{Qt::green,{QLineF(10,24,90,24)}},
-            {Qt::red,{QLineF(20.25,35.25,70.25,65.25)}}});
-        QVERIFY(!image.isNull());
-#if defined(VELIX_HAS_OPENGL)
-        QCOMPARE(QOpenGLContext::currentContext(),&other);
-#endif
-        QCOMPARE(image.size(),physical);
-        QCOMPARE(image.devicePixelRatio(),double(dpr));
-        QVERIFY(image.pixelColor(50*dpr,24*dpr).green()>200); // y 方向与 QWidget 一致。
-        if (dpr==2) QVERIFY(image.pixelColor(50*dpr,24*dpr).alpha()>240); // 线宽仍为一个逻辑像素。
-        QCOMPARE(image.pixelColor(50*dpr,4*dpr).alpha(),0);
-        bool antialiased=false;
-        for (int y=32*dpr;y<70*dpr;++y) for(int x=15*dpr;x<80*dpr;++x) {
-            const auto color=image.pixelColor(x,y);
-            if(color.red()>100 && color.alpha()>0 && color.alpha()<255) antialiased=true;
-        }
-        QVERIFY(antialiased);
-        const auto next=renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(10,48,90,48)}}});
-        QCOMPARE(next.pixelColor(50*dpr,24*dpr).alpha(),0); // 不残留前一帧。
-        QVERIFY(next.pixelColor(50*dpr,48*dpr).blue()>200);
-        renderer.releaseFrame();
-#if defined(VELIX_HAS_OPENGL)
-        QCOMPARE(QOpenGLContext::currentContext(),&other);
-#endif
-        const auto renewed=renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(10,48,90,48)}}});
-        QVERIFY(renewed.pixelColor(50*dpr,48*dpr).blue()>200);
-        const auto overlap=renderer.render(physical,dpr,clip,{{Qt::green,{QLineF(10,24,90,24)}},
-            {Qt::red,{QLineF(50,10,50,60)}}});
-        QVERIFY(overlap.pixelColor(50*dpr,24*dpr).red()>150);
-        QVERIFY(overlap.pixelColor(50*dpr,24*dpr).green()<110);
-        QVERIFY(renderer.render(physical,dpr,clip,{{Qt::blue,{QLineF(0,0,1e20,1e20)}}}).isNull());
-    }
-}
-
-void TestReference::gpuZoomKeepsOriginalSamplesAndVectorExport()
-{
-    WaveformGpuRenderer probe;
-    if(!probe.initialize()) QSKIP(qPrintable(probe.description()));
-    ChannelStore store(20000);
-    QList<QList<float>> frames;
-    for(int i=0;i<12000;++i) frames.append(QList<float>{float(std::sin(i*.01))});
-    store.appendFrames(frames);
-    TimeWindow window(&store); window.setSize(8000); window.setPaused(true);
-    WaveformView view(&store,&window); view.resize(700,300); view.setShowAllChannels(true);
-    view.setManualYRange(-1.2,1.2); view.show(); view.grab();
-    window.setSize(7000); view.grab(); // 「显示多少」下拉框直接切时间范围也走精确硬件绘制。
-    QVERIFY(!view.m_rasterCache[0].empty()); // 直接切范围后已回到原来的滚动缓存。
-    window.zoomBy(.7,.37);
-    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuActive,2000);
-    QCOMPARE(store.totalFrames(),qint64(12000));
-    QCOMPARE(store.channel(0).samples.at(4321),frames[4321][0]);
-    QTRY_VERIFY_WITH_TIMEOUT(!window.isZooming() && !view.m_gpuActive,3000);
-    QVERIFY(!view.m_rasterCache[0].empty());
-    const auto prepared=view.rasterPreparationCount();
-    view.grab(); view.grab();
-    QCOMPARE(view.rasterPreparationCount(),prepared);
-    verifyGpuCache(view,store,probe);
-    const auto vector=PlotExport::capture(&view,true);
-    QVERIFY(!vector.picture.isNull());
-    view.hide();
-    QVERIFY(!view.m_gpuActive);
-}
-
-void TestReference::verifyGpuCache(WaveformView &view, ChannelStore &store, WaveformGpuRenderer &probe)
-{
-    // 与相同原始采样独立重画的硬件曲线层比较，核对交回 CPU 缓存时的坐标和边缘。
-    const auto range=view.m_window->currentRange();
-    QVERIFY(range.count > 1);
-    QVERIFY(!view.m_traceCache.empty());
-    const auto plot=view.plotRect();
-    const double dpr=view.devicePixelRatioF(), scale=plot.width()/double(range.count-1);
-    const double origin=std::round((plot.left()-(range.firstFrameNumber-range.fraction)*scale)*dpr)/dpr;
-    QVector<QLineF> lines;
-    QPointF previous; bool down=false;
-    for(const auto &point:view.m_traceCache[0].trace.envelope) {
-        if(!std::isfinite(point.value)) { down=false; continue; }
-        const QPointF value(origin+double(view.m_traceCache[0].firstFrame+point.offset)*scale,
-            plot.bottom()-(point.value-view.yMin())*plot.height()/(view.yMax()-view.yMin()));
-        if(down) lines.append(QLineF(previous,value));
-        previous=value; down=true;
-    }
-    const auto source=probe.render(view.size()*dpr,dpr,QRectF(view.rect()),{{store.channel(0).color,lines}});
-    QVERIFY(!source.isNull());
-    QImage expected(view.size()*dpr,QImage::Format_ARGB32_Premultiplied); expected.setDevicePixelRatio(dpr); expected.fill(Qt::transparent);
-    QImage actual=expected.copy();
-    { QPainter painter(&expected); painter.setClipRect(plot); painter.drawImage(QPointF(0,0),source); }
-    {
-        QPainter painter(&actual); painter.setClipRect(plot);
-        const int padding=int(std::ceil(dpr*.5))+1;
-        for(const auto &block:view.m_rasterCache[0])
-            painter.drawImage(QPointF((std::round(origin*dpr)+double(block.column*32))/dpr,
-                plot.top()+(block.top-padding)/dpr),block.image);
-    }
-    QCOMPARE(actual,expected);
-}
-
-void TestReference::gpuVerticalZoomAndPanReturnToCache()
-{
-    WaveformGpuRenderer probe;
-    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
-    const bool oldSmoothing=Smoothing::axis();
-    const auto restore=qScopeGuard([oldSmoothing] { Smoothing::setAxis(oldSmoothing); });
-    Smoothing::setAxis(true);
-    ChannelStore store(20000);
-    QList<QList<float>> frames;
-    for (int i=0;i<12000;++i) frames.append(QList<float>{float(std::sin(i*.01))});
-    store.appendFrames(frames);
-    TimeWindow window(&store); window.setSize(8000); window.setPaused(true);
-    WaveformView view(&store,&window); view.resize(700,300); view.setShowAllChannels(true);
-    view.setManualYRange(-1.2,1.2); view.show(); view.grab();
-    const auto range=window.currentRange();
-    const double ratio=.37, py=view.plotRect().top()+view.plotRect().height()*ratio;
-    const double anchor=view.m_yMax-ratio*(view.m_yMax-view.m_yMin);
-    view.zoomY(.7,py);
-    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuActive,2000);
-    QTRY_VERIFY_WITH_TIMEOUT(!view.m_yZoom.isActive() && !view.m_gpuActive,3000);
-    QCOMPARE(window.currentRange().firstFrameNumber,range.firstFrameNumber);
-    QCOMPARE(window.currentRange().count,range.count);
-    QVERIFY(std::abs(view.m_yMax-ratio*(view.m_yMax-view.m_yMin)-anchor)<1e-8);
-    QVERIFY(!view.m_rasterCache[0].empty());
-    const auto prepared=view.rasterPreparationCount();
-    view.grab(); view.grab();
-    QCOMPARE(view.rasterPreparationCount(),prepared);
-    verifyGpuCache(view,store,probe);
-    QCOMPARE(store.totalFrames(),qint64(12000));
-    QCOMPARE(store.channel(0).samples.at(4321),frames[4321][0]);
-
-    // 纵轴拖动期间保持硬件绘制，松开时即使暂停、没有新数据也应交回缓存。
-    view.m_dragAxis=WaveformView::DragAxis::Vertical;
-    view.setManualYRange(view.m_yMin+.2,view.m_yMax+.2); view.grab();
-    QVERIFY(view.m_gpuActive);
-    QMouseEvent release(QEvent::MouseButtonRelease,view.plotRect().center(),view.mapToGlobal(view.plotRect().center()),
-                        Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
-    QCoreApplication::sendEvent(&view,&release);
-    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive,2000);
-    verifyGpuCache(view,store,probe);
-
-    // 关闭平滑时的单步纵轴缩放仍要加速并精确预热缓存。
-    Smoothing::setAxis(false);
-    view.zoomY(1.3,py); view.grab();
-    QVERIFY(!view.m_gpuActive);
-    verifyGpuCache(view,store,probe);
-}
-
 void TestReference::performanceSourceSettings()
 {
     SimulatedPanel panel;
@@ -1065,75 +729,6 @@ void TestReference::performanceSourceSettings()
     source->close();
 }
 
-void TestReference::gpuPreparedBeforeDataAndRetainedWhileVisible()
-{
-    WaveformGpuRenderer probe;
-    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
-    ChannelStore store(20000);
-    TimeWindow window(&store); window.setSize(8000);
-    WaveformView view(&store, &window); view.resize(700, 300); view.setShowAllChannels(true);
-    view.setManualYRange(-1.2, 1.2); view.show();
-    // 尚未连接、尚未收数据时，就应按实际尺寸预热，不把分配成本留给第一次突变。
-    QTRY_VERIFY_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount() > 0, 2000);
-    const auto prepared = view.m_gpuRenderer->frameAllocationCount();
-    QList<QList<float>> frames;
-    for (int i = 0; i < 12000; ++i) frames.append(QList<float>{float(std::sin(i * .01))});
-    store.appendFrames(frames); window.setPaused(true); view.grab(); view.setManualYRange(-10, 10);
-    view.requestVisualFrame(); QTest::qWait(80);
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared);
-    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
-    QTest::qWait(1700); // 超过旧的 1.5 秒空闲释放期限，再突变仍不能重新分配。
-    view.setManualYRange(-10000, 10000); view.requestVisualFrame(); QTest::qWait(80);
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared);
-    verifyGpuCache(view, store, probe);
-    view.hide();
-    view.show();
-    QTRY_COMPARE_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount(), prepared + 1, 2000);
-    view.setManualYRange(-100, 100); view.requestVisualFrame(); QTest::qWait(80);
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared + 1);
-    verifyGpuCache(view, store, probe);
-    view.resize(780, 340);
-    QTRY_COMPARE_WITH_TIMEOUT(view.m_gpuRenderer->frameAllocationCount(), prepared + 2, 2000);
-    view.setManualYRange(-2, 2); view.requestVisualFrame(); QTest::qWait(80);
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), prepared + 2);
-    verifyGpuCache(view, store, probe);
-}
-
-void TestReference::gpuBurstRangesReuseBuffers()
-{
-    WaveformGpuRenderer probe;
-    if (!probe.initialize()) QSKIP(qPrintable(probe.description()));
-    const bool previousSmoothing = Smoothing::axis();
-    const auto restore = qScopeGuard([previousSmoothing] { Smoothing::setAxis(previousSmoothing); });
-    Smoothing::setAxis(false); // 目标已到位仍应合并连续的小量程变化。
-    ChannelStore store(20000);
-    QList<QList<float>> frames;
-    for (int i = 0; i < 12000; ++i) frames.append(QList<float>{float(std::sin(i * .01))});
-    store.appendFrames(frames);
-    TimeWindow window(&store); window.setSize(8000);
-    WaveformView view(&store, &window); view.resize(700, 300); view.setShowAllChannels(true); view.show();
-    QTest::qWait(80);
-    for (int i = 0; i < 3; ++i) {
-        store.appendFrames({{float(1000 + i * 1000)}});
-        view.requestVisualFrame();
-        QTRY_VERIFY_WITH_TIMEOUT(view.m_yMax > 1000 + i * 1000, 2000);
-        QVERIFY(view.m_gpuActive);
-        QVERIFY(view.m_rasterCache[0].empty());
-    }
-    const auto allocations = view.m_gpuRenderer->frameAllocationCount();
-    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
-    QVERIFY(!view.m_rasterCache[0].empty());
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), allocations);
-    // 交回缓存后立即再来大阶跃，不能重新分配同尺寸 MSAA / 读回缓冲。
-    store.appendFrames({{10000.f}}); view.requestVisualFrame();
-    QTRY_VERIFY_WITH_TIMEOUT(view.m_yMax > 10000, 2000);
-    QCOMPARE(view.m_gpuRenderer->frameAllocationCount(), allocations);
-    QTRY_VERIFY_WITH_TIMEOUT(!view.m_gpuActive, 3000);
-    verifyGpuCache(view, store, probe);
-    QCOMPARE(store.channel(0).samples.at(12003), 10000.f);
-    view.hide();
-}
-
 void TestReference::zoomWaveformTiming()
 {
     if(!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测时间轴缩放");
@@ -1154,7 +749,7 @@ void TestReference::zoomWaveformTiming()
     window.zoomBy(.5,.5);
     QEventLoop loop; QTimer::singleShot(1500,&loop,&QEventLoop::quit); loop.exec();
     auto values=view.costs; std::sort(values.begin(),values.end()); QVERIFY(!values.empty());
-    qInfo()<<"时间轴缩放 DPR"<<view.devicePixelRatioF()<<"GPU"<<view.m_gpuActive<<"绘制ms p50/p95/max"<<values[values.size()/2]
+    qInfo()<<"时间轴缩放 DPR"<<view.devicePixelRatioF()<<"绘制ms p50/p95/max"<<values[values.size()/2]
         <<values[size_t((values.size()-1)*.95)]<<values.back()<<"帧数"<<values.size()<<"最终点数"<<window.size();
 }
 
@@ -1184,14 +779,138 @@ void TestReference::denseThreeChannelTiming()
         view.show();
         QEventLoop warmup; QTimer::singleShot(100, &warmup, &QEventLoop::quit); warmup.exec();
         view.starts.clear(); view.costs.clear();
-        const auto builds = view.rasterPreparationCount();
+        const auto builds = view.columnPointCount();
         for (int i = 0; i < 120; ++i) { append(32); view.repaint(); }
         auto values = view.costs; std::sort(values.begin(), values.end());
         QVERIFY(!values.empty());
         qInfo() << "102400点三通道 DPR" << view.devicePixelRatioF() << "自动纵轴" << automatic
                 << "绘图ms p50/p95" << values[values.size()/2] << values[size_t(values.size()*.95)]
-                << "重画缓存块" << view.rasterPreparationCount()-builds;
+                << "曲线点数" << view.columnPointCount()-builds;
     }
+}
+
+void TestReference::columnRasterCoverage()
+{
+    ColumnRaster raster;
+    raster.begin(QSize(10, 20), 1.0);
+    // 水平线，中心 y = 10.5，线宽 2：盖住 9.5 ~ 11.5，第 9、11 行各盖一半，第 10 行盖满
+    raster.drawPolyline({QPointF(0, 10.5), QPointF(10, 10.5)}, QColor(0, 0, 255), 2.0);
+    const QImage &image = raster.image();
+    for (int x = 0; x < 10; ++x) {
+        QCOMPARE(qAlpha(image.pixel(x, 8)), 0);
+        QVERIFY(std::abs(qAlpha(image.pixel(x, 9)) - 128) <= 1);
+        QCOMPARE(image.pixel(x, 10), qRgb(0, 0, 255));
+        QVERIFY(std::abs(qAlpha(image.pixel(x, 11)) - 128) <= 1);
+        QCOMPARE(qAlpha(image.pixel(x, 12)), 0);
+    }
+    QCOMPARE(raster.painted(), QRect(0, 9, 10, 3));
+
+    // 一列里从上跳到下：整段竖线都涂满；线宽 2 时左右两列各盖住一半(竖线也是 2 个像素粗)，再往外不受影响
+    raster.begin(QSize(10, 20), 1.0);
+    QCOMPARE(qAlpha(raster.image().pixel(4, 10)), 0);  // 只清上次画过的几行，也清干净了
+    raster.drawPolyline({QPointF(2.2, 2), QPointF(2.8, 18)}, QColor(255, 0, 0), 2.0);
+    for (int y = 1; y < 19; ++y) QCOMPARE(raster.image().pixel(2, y), qRgb(255, 0, 0));
+    for (int y = 2; y < 18; ++y) {
+        QVERIFY(std::abs(qAlpha(raster.image().pixel(1, y)) - 128) <= 1);
+        QVERIFY(std::abs(qAlpha(raster.image().pixel(3, y)) - 128) <= 1);
+    }
+    for (int y = 0; y < 20; ++y) {
+        QCOMPARE(qAlpha(raster.image().pixel(0, y)), 0);
+        QCOMPARE(qAlpha(raster.image().pixel(4, y)), 0);
+    }
+    // 线宽 1：竖线只占自己这一列
+    raster.begin(QSize(10, 20), 1.0);
+    raster.drawPolyline({QPointF(2.2, 2), QPointF(2.8, 18)}, QColor(255, 0, 0), 1.0);
+    for (int y = 0; y < 20; ++y) QCOMPARE(qAlpha(raster.image().pixel(1, y)), 0);
+
+    // 两条线叠在一起：后画的盖在上面，半透明边缘跟底下的颜色混合
+    raster.begin(QSize(10, 20), 1.0);
+    raster.drawPolyline({QPointF(0, 10.5), QPointF(10, 10.5)}, QColor(0, 0, 255), 2.0);
+    raster.drawPolyline({QPointF(0, 9.5), QPointF(10, 9.5)}, QColor(255, 0, 0), 2.0);
+    QCOMPARE(raster.image().pixel(5, 9), qRgb(255, 0, 0));
+    const QRgb mixed = raster.image().pixel(5, 10);  // 下面一半红盖在蓝上
+    QCOMPARE(qAlpha(mixed), 255);
+    QVERIFY(qRed(mixed) > 100 && qBlue(mixed) > 100);
+}
+
+void TestReference::columnRasterBreaksAndClips()
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    ColumnRaster raster;
+    raster.begin(QSize(10, 20), 2.0);
+    QCOMPARE(raster.image().devicePixelRatio(), 2.0);
+    // NaN 断线：第 2 ~ 4 列不连；前后都断的孤立点也画出来
+    raster.drawPolyline({QPointF(0.5, 5), QPointF(1.5, 5), QPointF(nan, nan), QPointF(5.5, 15), QPointF(6.5, 15),
+                         QPointF(nan, nan), QPointF(8.5, 3), QPointF(nan, nan)},
+                        QColor(0, 255, 0), 1.0);
+    auto columnPainted = [&](int x) {
+        for (int y = 0; y < 20; ++y)
+            if (qAlpha(raster.image().pixel(x, y))) return true;
+        return false;
+    };
+    QVERIFY(columnPainted(0) && columnPainted(1));
+    QVERIFY(!columnPainted(2) && !columnPainted(3) && !columnPainted(4));
+    QVERIFY(columnPainted(5) && columnPainted(6));
+    QVERIFY(!columnPainted(7) && columnPainted(8) && !columnPainted(9));
+
+    // 画布外的点：横向裁掉，纵向裁到画布里，不越界
+    raster.begin(QSize(10, 20), 2.0);
+    raster.drawPolyline({QPointF(-5, 5), QPointF(15, 15)}, QColor(0, 0, 255), 2.0);  // 从左边外面斜着穿过去
+    QVERIFY(columnPainted(0) && columnPainted(9));
+    raster.drawPolyline({QPointF(4.5, -100), QPointF(4.6, 300)}, QColor(0, 0, 255), 2.0);  // 上下都伸出去的竖线
+    for (int y = 0; y < 20; ++y) QCOMPARE(raster.image().pixel(4, y), qRgb(0, 0, 255));
+    QCOMPARE(raster.painted(), QRect(0, 0, 10, 20));
+}
+
+void TestReference::jumpyDataRedrawsQuickly()
+{
+    // 数据剧烈跳变 + 自动纵轴：纵轴一直在滑，每帧都整屏重画。曲线照样画出来，画法换成按列填像素后耗时打印出来对比
+    ChannelStore store(200000);
+    quint32 seed = 7;
+    auto append = [&](int count, float scale) {
+        QList<QList<float>> rows;
+        for (int i = 0; i < count; ++i) {
+            QList<float> row;
+            for (int c = 0; c < 2; ++c) {
+                seed = seed * 1664525u + 1013904223u;
+                row.append(2010.0f + float(int(seed >> 16) - 32768) / 32768.0f * scale);
+            }
+            rows.append(row);
+        }
+        store.appendFrames(rows);
+    };
+    append(20000, 3);
+    TimeWindow window(&store); window.setSize(13754);
+    TimedWaveform view(&store, &window);
+    view.resize(1400, 400); view.setShowAllChannels(true); view.setInfoVisible(false); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    view.grab();
+    view.starts.clear(); view.costs.clear();
+    const auto before = view.columnPointCount();
+    for (int i = 0; i < 60; ++i) {
+        append(400, i >= 5 && i < 45 ? 400 : 3);  // 跳变幅度突然变大一阵又变回来：纵轴往外扩、整屏是大跳变，再慢慢收回
+        view.repaint();
+    }
+    QVERIFY(view.columnPointCount() > before);  // 点多：走按列填像素
+    auto costs = view.costs; std::sort(costs.begin(), costs.end());
+    qInfo() << "跳变数据自动纵轴 DPR" << view.devicePixelRatioF() << "绘制ms p50/max" << costs[costs.size() / 2] << costs.back();
+
+    // 曲线确实画出来了：绘图区中间一行有两个通道的颜色
+    const QImage image = view.grab().toImage();
+    const double dpr = image.devicePixelRatio();
+    int colored = 0;
+    for (int x = int(100 * dpr); x < int(1300 * dpr); x += 7) {
+        for (int y = int(40 * dpr); y < int(340 * dpr); y += 3) {
+            const QColor pixel = image.pixelColor(x, y);
+            if (pixel.saturation() > 80) { ++colored; break; }
+        }
+    }
+    QVERIFY2(colored > 100, "跳变数据的曲线没画出来");
+
+    // 导出 SVG / PDF 用矢量描线，不用位图
+    const auto vector = PlotExport::capture(&view, true);
+    QVERIFY(!vector.picture.isNull());
 }
 
 void TestReference::denseWaveformAntiAliased()

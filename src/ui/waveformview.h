@@ -17,10 +17,10 @@
 #include "analysis/measure.h"
 #include "analysis/binning.h"
 #include "data/timewindow.h"
+#include "ui/columnraster.h"
 
 class QTimer;
 class DisplayFrameClock;
-class WaveformGpuRenderer;
 class ChannelStore;
 template <typename Result> class LatestComputation;
 
@@ -130,7 +130,7 @@ public:
     void setDisplayFrameClock(DisplayFrameClock *clock);
     double presentedFrameEnd() const { return m_lastPresentedEnd; }
     quint64 tracePreparationCount() const { return m_tracePreparationCount; }
-    quint64 rasterPreparationCount() const { return m_rasterPreparationCount; }
+    quint64 columnPointCount() const { return m_columnPointCount; }  // 按列填像素画过多少个点(测试用)
 
     QJsonObject measurementPanelSettings() const;
     void setMeasurementPanelSettings(const QJsonObject &settings);
@@ -145,7 +145,6 @@ public:
 
 protected:
     void showEvent(QShowEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -209,15 +208,9 @@ private:
     QRectF drawPanel(QPainter &painter, FloatingPanel &panel, const QString &title, const QSizeF &bodySize);
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
-    std::unique_ptr<WaveformGpuRenderer> m_gpuRenderer;
-    QTimer *m_gpuSettleTimer = nullptr;
-    QTimer *m_gpuWarmupTimer = nullptr;
-    bool m_gpuActive = false;
-    bool m_gpuReported = false;
-    bool m_lastGpuWasZooming = false;
-    qsizetype m_lastWindowSize = 0;
-    bool m_havePaintedY = false;
-    double m_lastPaintedYMin = 0, m_lastPaintedYMax = 0;
+    ColumnRaster m_columnRaster;  // 点多时画曲线用的画布(按列填像素)
+    quint64 m_columnPointCount = 0;
+    double m_lastFillMs = 0;      // 这一帧画曲线用了多久，慢帧日志里写
     ChannelStore *m_store;
     TimeWindow *m_window;
     QTimer *m_timer;  // 无屏幕同步时负责绘制；有屏幕同步时仅唤醒空闲的显示时钟。
@@ -245,22 +238,7 @@ private:
         bool pointsOnly = false;
         bool valid = false;
     };
-    struct RasterBlock
-    {
-        qint64 column = 0;
-        int top = 0;
-        QVector<QLineF> lines;
-        QImage image;
-        QColor color;
-        double framesPerColumn = 0, low = 0, high = 0, physicalHeight = 0;
-        quint64 revision = 0;
-        bool sealed = false;
-    };
-    std::vector<std::vector<RasterBlock>> m_rasterCache;
-    quint64 m_rasterPreparationCount = 0;
-    quint64 m_rasterPointPreparationCount = 0;
     QElapsedTimer m_slowReportClock;
-    QElapsedTimer m_slowGpuReportClock;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
 
