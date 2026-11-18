@@ -218,7 +218,8 @@ void TestReference::detailWaveformDenseGpuZoom()
     auto *view = tile.findChild<QOpenGLWidget *>(); QVERIFY(view);
     QTRY_VERIFY(view->isValid()); QTest::qWait(80);
     const auto before = view->grabFramebuffer();
-    const auto uploads = view->property("gpuVertexUploads").toULongLong(); QVERIFY(uploads >= 2);
+    const auto uploads = view->property("gpuVertexUploads").toULongLong();
+    QVERIFY(uploads > 6); // The initial frame populated more blocks than a scroll may replace.
     for (int i = 0; i < 12; ++i) {
         QWheelEvent wheel(QPointF(300, 180), view->mapToGlobal(QPoint(300, 180)), QPoint(), QPoint(0, 120),
                           Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
@@ -227,6 +228,18 @@ void TestReference::detailWaveformDenseGpuZoom()
     }
     QVERIFY(view->grabFramebuffer() != before);
     QCOMPARE(view->property("gpuVertexUploads").toULongLong(), uploads);
+    // A live scroll replaces only the edge blocks of each channel.
+    time.setPaused(false);
+    QTest::qWait(80);
+    view->grabFramebuffer();
+    const auto beforeScroll = view->property("gpuVertexUploads").toULongLong();
+    for (int batch = 0; batch < 8; ++batch) {
+        store.appendFrames(frames.mid(batch * 32, 32));
+        view->grabFramebuffer();
+    }
+    const auto scrollUploads = view->property("gpuVertexUploads").toULongLong() - beforeScroll;
+    QVERIFY(scrollUploads > 0);
+    QVERIFY2(scrollUploads <= 8 * 6, "Real-time scroll rebuilt sealed history blocks");
     // Data-coordinate buffers survive repeated vertical zoom without rebuilding or uploading geometry.
     tile.channelRemoved(0); view->repaint();
     QVERIFY(!view->grabFramebuffer().isNull());

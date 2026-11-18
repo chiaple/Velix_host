@@ -146,11 +146,14 @@ protected:
         if (context() && isValid()) {
             const bool current = QOpenGLContext::currentContext() == context();
             if (!current) makeCurrent();
-            for (auto &entry : traces) if (entry.second.buffer)
-                context()->functions()->glDeleteBuffers(1, &entry.second.buffer);
+            for (const auto &entry : traces)
+                for (const auto &block : entry.second.blocks)
+                    retireBuffer(block.second.buffer);
+            deleteRetiredBuffers(context()->functions());
             if (!current) doneCurrent();
         }
         traces.clear();
+        retiredBuffers.clear();
     }
     void initializeGL() override
     {
@@ -187,37 +190,10 @@ protected:
         const double span = qMax<qsizetype>(1, range.count - 1);
         double minimum = std::numeric_limits<double>::infinity();
         double maximum = -minimum;
-        const double binSize = qMax(1.0, span / (plot.width() * devicePixelRatioF()));
+        const auto binSize = qMax<qsizetype>(1, qsizetype(std::ceil(span / (plot.width() * devicePixelRatioF()))));
         for (int channel : channels) {
             if (channel < 0 || channel >= store->count()) continue;
-            auto &trace = traces[channel];
-            const bool changed = trace.first != range.first || trace.count != range.count
-                || trace.absolute != range.firstFrameNumber || trace.binSize != binSize || trace.total != lastTotal;
-            if (changed) {
-                const auto points = trace.cache.update(store->channel(channel).samples, range.first,
-                                                      range.count, range.firstFrameNumber, binSize);
-                // 缓存原始数据坐标顶点，不经过 QPainterPath 描边和细分。
-                trace.vertices.clear();
-                trace.vertices.reserve(points.size() * 4);
-                bool started = false;
-                Binning::EnvelopePoint previousPoint;
-                for (const auto &point : points) {
-                    if (!std::isfinite(point.value)) { started = false; continue; }
-                    if (started) {
-                        trace.vertices.insert(trace.vertices.end(), {float(previousPoint.offset), previousPoint.value,
-                                                                     float(point.offset), point.value});
-                    }
-                    previousPoint = point; started = true;
-                }
-                trace.dirty = true;
-                trace.minimum = std::numeric_limits<double>::infinity(); trace.maximum = -trace.minimum;
-                for (const auto &point : points) if (std::isfinite(point.value)) {
-                    trace.minimum = qMin(trace.minimum, double(point.value)); trace.maximum = qMax(trace.maximum, double(point.value));
-                }
-                trace.first = range.first; trace.count = range.count; trace.absolute = range.firstFrameNumber;
-                trace.binSize = binSize; trace.total = lastTotal;
-            }
-            minimum = qMin(minimum, trace.minimum); maximum = qMax(maximum, trace.maximum);
+            prepareTrace(traces[channel], store->channel(channel).samples, range, binSize, minimum, maximum);
         }
         const double prepareMs = work.nsecsElapsed() / 1e6;
         if (automatic && std::isfinite(minimum)) {
@@ -278,29 +254,37 @@ protected:
         program->bind();
         program->setUniformValue("scale", QVector2D(float(2 * plot.width() / (width() * span)),
                                                      float(2 * plot.height() / (height() * (high - low)))));
-        program->setUniformValue("offset", QVector2D(float(2 * (plot.left() + range.fraction * plot.width() / span) / width() - 1),
-            float(1 - 2 * plot.bottom() / height() - 2 * plot.height() * low / (height() * (high - low)))));
+        const double xScale = 2 * plot.width() / (width() * span);
+        const double yOffset = 1 - 2 * plot.bottom() / height() - 2 * plot.height() * low / (height() * (high - low));
         const int attribute = program->attributeLocation("position");
+        deleteRetiredBuffers(gl);
+        const auto previousUploads = uploads;
+        qsizetype uploadedVertices = 0;
         for (int channel : channels) {
             if (channel < 0 || channel >= store->count()) continue;
-            auto &trace = traces[channel];
-            if (trace.vertices.empty()) continue;
-            if (!trace.buffer) gl->glGenBuffers(1, &trace.buffer);
-            gl->glBindBuffer(GL_ARRAY_BUFFER, trace.buffer);
-            if (trace.dirty) {
-                // orphan 旧存储，避免等待上一帧 GPU 使用完成。
-                gl->glBufferData(GL_ARRAY_BUFFER, int(trace.vertices.size() * sizeof(float)), trace.vertices.data(), GL_STREAM_DRAW);
-                trace.dirty = false;
-                ++uploads;
-                setProperty("gpuVertexUploads", uploads);
-            }
             const QColor color = store->channel(channel).color;
             program->setUniformValue("color", QVector4D(color.redF(), color.greenF(), color.blueF(),
                                                         color.alphaF() * time->transitionOpacity()));
-            program->enableAttributeArray(attribute);
-            program->setAttributeBuffer(attribute, GL_FLOAT, 0, 2);
-            gl->glDrawArrays(GL_LINES, 0, int(trace.vertices.size() / 2));
+            for (auto &[first, block] : traces[channel].blocks) {
+                if (!block.vertexCount) continue;
+                if (!block.buffer) gl->glGenBuffers(1, &block.buffer);
+                gl->glBindBuffer(GL_ARRAY_BUFFER, block.buffer);
+                if (!block.pendingVertices.empty()) {
+                    gl->glBufferData(GL_ARRAY_BUFFER, int(block.pendingVertices.size() * sizeof(float)),
+                                     block.pendingVertices.data(), GL_STREAM_DRAW);
+                    block.pendingVertices.clear();
+                    uploadedVertices += block.vertexCount;
+                    ++uploads;
+                }
+                const double xOffset = 2 * plot.left() / width() - 1
+                    + (double(first - range.firstFrameNumber) + range.fraction) * xScale;
+                program->setUniformValue("offset", QVector2D(float(xOffset), float(yOffset)));
+                program->enableAttributeArray(attribute);
+                program->setAttributeBuffer(attribute, GL_FLOAT, 0, 2);
+                gl->glDrawArrays(GL_LINES, 0, block.vertexCount);
+            }
         }
+        if (uploads != previousUploads) setProperty("gpuVertexUploads", uploads);
         program->disableAttributeArray(attribute);
         gl->glBindBuffer(GL_ARRAY_BUFFER, 0);
         program->release();
@@ -311,8 +295,8 @@ protected:
         const double elapsed = work.nsecsElapsed() / 1e6;
         if (elapsed >= 25 && frameClock.elapsed() - lastSlowLog >= 10000) {
             lastSlowLog = frameClock.elapsed();
-            const QString message = tr("细节波形慢帧：CPU 提交 %1 ms · 数据准备 %2 ms · 窗口 %3 点 × %4 通道")
-                .arg(elapsed, 0, 'f', 1).arg(prepareMs, 0, 'f', 1).arg(range.count).arg(channels.size());
+            const QString message = tr("细节波形慢帧：CPU 提交 %1 ms · 数据准备 %2 ms · 上传 %5 个顶点 · 窗口 %3 点 × %4 通道")
+                .arg(elapsed, 0, 'f', 1).arg(prepareMs, 0, 'f', 1).arg(range.count).arg(channels.size()).arg(uploadedVertices);
             QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
         }
     }
@@ -343,16 +327,89 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override { dragging = false; event->accept(); }
     void mouseDoubleClickEvent(QMouseEvent *event) override { automatic = true; requestVisualFrame(); event->accept(); }
 private:
-    struct Trace {
-        Binning::EnvelopeCache cache;
-        qsizetype first = -1, count = -1;
-        qint64 absolute = -1, total = -1;
-        double binSize = 0;
+    struct Block {
+        qint64 begin = -1, end = -1;
+        quint64 revision = 0;
+        int overlap = 0;
         double minimum = std::numeric_limits<double>::infinity(), maximum = -minimum;
-        std::vector<float> vertices;
+        std::vector<float> pendingVertices;
         GLuint buffer = 0;
-        bool dirty = true;
+        int vertexCount = 0;
     };
+    struct Trace {
+        qsizetype binSize = 0;
+        std::map<qint64, Block> blocks;
+    };
+    void retireBuffer(GLuint buffer)
+    {
+        if (buffer) retiredBuffers.push_back(buffer);
+    }
+    void deleteRetiredBuffers(QOpenGLFunctions *gl)
+    {
+        if (retiredBuffers.empty()) return;
+        gl->glDeleteBuffers(int(retiredBuffers.size()), retiredBuffers.data());
+        retiredBuffers.clear();
+    }
+    void prepareTrace(Trace &trace, const RingBuffer<float> &samples, const TimeWindow::Range &range,
+                      qsizetype binSize, double &minimum, double &maximum)
+    {
+        // 分组与块边界固定在绝对帧号上，滚动时已封存的历史顶点留在 GPU。
+        const qint64 blockSize = binSize * 256;
+        const qint64 first = range.firstFrameNumber;
+        const qint64 end = first + range.count;
+        for (auto it = trace.blocks.begin(); it != trace.blocks.end();) {
+            if (trace.binSize != binSize || it->first + blockSize <= first || it->first >= end) {
+                retireBuffer(it->second.buffer);
+                it = trace.blocks.erase(it);
+            } else ++it;
+        }
+        trace.binSize = binSize;
+        for (qint64 origin = first / blockSize * blockSize; origin < end && range.count; origin += blockSize) {
+            const qint64 begin = qMax(first, origin);
+            const qint64 stop = qMin(end, origin + blockSize);
+            const qsizetype sampleIndex = range.first + (begin - first);
+            // 多看前一个点以接上块边界，NaN 仍断线。它不参与本块的量程统计。
+            const int overlap = begin > first ? 1 : 0;
+            const auto revision = samples.rangeRevision(sampleIndex - overlap, stop - begin + overlap);
+            auto &block = trace.blocks[origin];
+            if (block.begin != begin || block.end != stop || block.revision != revision || block.overlap != overlap) {
+                const auto points = Binning::orderedEnvelope(samples, sampleIndex - overlap,
+                                                              stop - begin + overlap, begin - overlap, binSize);
+                block.pendingVertices.clear();
+                block.pendingVertices.reserve(points.size() * 4);
+                block.minimum = std::numeric_limits<double>::infinity();
+                block.maximum = -block.minimum;
+                const auto originOffset = begin - overlap - origin;
+                Binning::EnvelopePoint previousPoint;
+                bool connected = false;
+                for (const auto &point : points) {
+                    if (!std::isfinite(point.value)) {
+                        connected = false;
+                        continue;
+                    }
+                    if (point.offset >= overlap) {
+                        block.minimum = qMin(block.minimum, double(point.value));
+                        block.maximum = qMax(block.maximum, double(point.value));
+                    }
+                    if (connected) {
+                        block.pendingVertices.insert(block.pendingVertices.end(),
+                            {float(originOffset + previousPoint.offset), previousPoint.value,
+                             float(originOffset + point.offset), point.value});
+                    }
+                    previousPoint = point;
+                    connected = true;
+                }
+                block.vertexCount = int(block.pendingVertices.size() / 2);
+                block.begin = begin;
+                block.end = stop;
+                block.revision = revision;
+                block.overlap = overlap;
+            }
+            minimum = qMin(minimum, block.minimum);
+            maximum = qMax(maximum, block.maximum);
+        }
+    }
+    std::vector<GLuint> retiredBuffers;
     std::unique_ptr<QOpenGLShaderProgram> program;
     QElapsedTimer frameClock;
     qint64 lastSlowLog = -10000;
