@@ -6,6 +6,7 @@
 #include <functional>
 
 class QCheckBox;
+class QComboBox;
 class QLineEdit;
 class QListWidget;
 class QStackedWidget;
@@ -54,6 +55,7 @@ private:
     QCheckBox *m_showHelp = nullptr;  // 「常规」：显示说明文字
     QCheckBox *m_timelineSmooth = nullptr;  // 「常规」：时间轴平滑
     QCheckBox *m_axisSmooth = nullptr;      // 「常规」：纵轴平滑
+    QComboBox *m_language = nullptr;        // 「常规」：界面语言
     QLineEdit *m_logFolder = nullptr;       // 「日志」：日志文件夹
     QCheckBox *m_saveTraffic = nullptr;     // 「日志」：收发记录存成文件
     QCheckBox *m_saveReports = nullptr;     // 「日志」：流程报告

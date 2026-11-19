@@ -16,13 +16,16 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QListWidget>
+#include <QProcess>
 #include <QPushButton>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QScrollArea>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include "comm/updatechecker.h"
+#include "data/language.h"
 #include "ui/appearancedialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/shortcutdialog.h"
@@ -116,6 +119,24 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
             Smoothing::setAxis(m_axisSmooth->isChecked());
+        if (m_language) {
+            const QString code = m_language->currentData().toString();
+            if (code != Language::current()) {
+                Language::setCurrent(code);
+                // 界面是代码搭的，建好以后不会自己换字：重启才生效
+                const auto answer = QMessageBox::question(
+                    this, tr("语言"), tr("换语言要重启程序才生效。现在重启吗？"),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+                if (answer == QMessageBox::Yes) {
+                    QTimer::singleShot(0, qApp, [] {
+                        QStringList arguments = QCoreApplication::arguments();
+                        arguments.removeFirst();
+                        if (QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
+                            QCoreApplication::quit();
+                    });
+                }
+            }
+        }
         if (m_logFolder) {
             LogSettings::setFolder(m_logFolder->text().trimmed().isEmpty() ? LogSettings::defaultFolder()
                                                                            : m_logFolder->text().trimmed());
@@ -301,6 +322,20 @@ QWidget *SettingsDialog::makeGeneralPage()
     m_axisSmooth->setChecked(Smoothing::axis());
     m_axisSmooth->setToolTip(tr("波形图、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
     layout->insertWidget(layout->count() - 1, m_axisSmooth);
+
+    // 界面语言：选项用各自语言的名字，换了语言也认得出
+    auto *languageRow = new QHBoxLayout;
+    languageRow->addWidget(new QLabel(tr("语言"), widget));
+    m_language = new QComboBox(widget);
+    for (const Language::Entry &entry : Language::available())
+        m_language->addItem(entry.name, entry.code);
+    m_language->setCurrentIndex(qMax(0, m_language->findData(Language::current())));
+    m_language->setToolTip(tr("界面文字的语言，重启程序后生效。\n"
+                              "想加别的语言：照着内置的英文翻译表写一份「语言代码.json」，放进 %1")
+                               .arg(QDir::toNativeSeparators(Language::userFolder())));
+    languageRow->addWidget(m_language);
+    languageRow->addStretch(1);
+    layout->insertLayout(layout->count() - 1, languageRow);
     return widget;
 }
 

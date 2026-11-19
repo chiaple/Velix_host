@@ -10,6 +10,7 @@
 #include "ui/theme.h"
 #include "ui/logsettings.h"
 #include "data/applog.h"
+#include "data/language.h"
 
 int main(int argc, char *argv[])
 {
@@ -26,7 +27,9 @@ int main(int argc, char *argv[])
     qInfo().noquote() << QStringLiteral("启动 Velix %1 · Qt %2 · %3 (%4)")
                              .arg(QCoreApplication::applicationVersion(), QString::fromLatin1(qVersion()),
                                   QSysInfo::prettyProductName(), QSysInfo::currentCpuArchitecture());
-    StandardButtonText::install(app);  // Qt 自带按钮(OK / Cancel …)显示中文
+    // 界面语言：选了别的语言就装它的翻译表；中文时 Qt 自带按钮(OK / Cancel …)也显示中文
+    if (Language::install(app) == 0)
+        StandardButtonText::install(app);
     Theme::apply(app);
     app.setWindowIcon(QIcon(QStringLiteral(":/icon/app-icon.png")));
 
