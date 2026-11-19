@@ -1,4 +1,5 @@
 #include "automation/extractor.h"
+#include "automation/condition.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -125,7 +126,7 @@ std::optional<QString> extract(const Extract &rule, const QString &line)
         return line.mid(rule.offset, rule.length);
 
     case Extract::Mode::Regex: {
-        const QRegularExpression re(rule.pattern);
+        const QRegularExpression &re = cachedRegex(rule.pattern);
         const QRegularExpressionMatch match = re.match(line);
         if (!re.isValid() || !match.hasMatch())
             return std::nullopt;

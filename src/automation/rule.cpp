@@ -136,7 +136,7 @@ void RuleEngine::feedLine(const QString &line)
         // (只有"字段不存在"这种条件本来就是要看提取不到的行)
         if (!value && rule.condition.op != Condition::Op::NotExists)
             continue;
-        apply(rule, value, line);
+        apply(rule, value, [&line] { return line; });
     }
 }
 
@@ -159,12 +159,12 @@ void RuleEngine::feedFrames(qint64 firstFrame, int count)
             if (!number)  // 这一帧这个通道没有有效值：跟这条规则无关
                 continue;
             const QString value = channelValueText(*number);
-            apply(rule, value, tr("%1 = %2").arg(rule.extract.channel, value));
+            apply(rule, value, [&rule, &value] { return tr("%1 = %2").arg(rule.extract.channel, value); });
         }
     }
 }
 
-void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, const QString &context)
+void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context)
 {
     // m_states[id]：表里没有这一项时会自动建一个默认值(计数 0、没触发过)
     State &state = m_states[rule.id];
@@ -173,7 +173,7 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
 
     const Evaluation evaluation = evaluate(rule.condition, value);
     if (evaluation.invalid)
-        emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context, evaluation.reason));
+        emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context(), evaluation.reason));
     if (rule.trigger == Rule::Trigger::Rising) {
         applyRising(rule, state, evaluation.matched, value.value_or(QString()), context);
         return;
@@ -196,11 +196,11 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     state.matches = 0;
     if (rule.once)
         state.fired = true;
-    emit triggered(rule.id, rule.startFlow, context, value.value_or(QString()));
+    emit triggered(rule.id, rule.startFlow, context(), value.value_or(QString()));
 }
 
 void RuleEngine::applyRising(const Rule &rule, State &state, bool matched, const QString &value,
-                             const QString &context)
+                             const ContextText &context)
 {
     if (!matched) {  // 不满足了：下次再满足又可以触发
         state.matches = 0;
@@ -219,7 +219,7 @@ void RuleEngine::applyRising(const Rule &rule, State &state, bool matched, const
     state.active = true;
     if (rule.once)
         state.fired = true;
-    emit triggered(rule.id, rule.startFlow, context, value);
+    emit triggered(rule.id, rule.startFlow, context(), value);
 }
 
 } // namespace Automation

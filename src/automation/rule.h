@@ -98,8 +98,10 @@ private:
     };
 
     // 一条规则拿到一个值以后：判断、计数、触发。context 写进 triggered 和日志(那一行，或者「温度 = 85」)
-    void apply(const Rule &rule, const std::optional<QString> &value, const QString &context);
-    void applyRising(const Rule &rule, State &state, bool matched, const QString &value, const QString &context);
+    // context 用到时才拼(通道数值规则每帧都要判断，绝大多数帧不触发，不用每帧拼「温度 = 85」)
+    using ContextText = std::function<QString()>;
+    void apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context);
+    void applyRising(const Rule &rule, State &state, bool matched, const QString &value, const ContextText &context);
 
     ChannelReader m_channelReader;
     QList<Rule> m_rules;

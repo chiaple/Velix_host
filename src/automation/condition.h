@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QString>
 
 #include <optional>
@@ -62,5 +63,9 @@ Evaluation evaluate(const Condition &condition, const std::optional<QString> &va
 // 文字 -> 数：0x 开头十六进制，0b 开头二进制，其余按十进制(可以带小数、负号)。不是数返回空。
 // 十六进制和二进制按无符号整数解析，最多 64 位
 std::optional<double> parseNumber(const QString &text);
+
+// 编译好的正则：同一个表达式只编译一次(规则、流程的等待每来一行都要匹配，以前每行重新编译)。
+// 只在主线程用；不同的表达式超过 64 个就清空重来(配置里的正则就那么几个)
+const QRegularExpression &cachedRegex(const QString &pattern, bool caseInsensitive = false);
 
 } // namespace Automation

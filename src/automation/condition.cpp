@@ -1,6 +1,7 @@
 #include "automation/condition.h"
 
 #include <QObject>
+#include <QHash>
 #include <QRegularExpression>
 
 #include "automation/variables.h"
@@ -104,10 +105,7 @@ Evaluation evaluate(const Condition &condition, const std::optional<QString> &va
     case Op::NotContains:
         return result(!text.contains(condition.expected, cs));
     case Op::Regex: {
-        QRegularExpression re(condition.expected);
-        if (!condition.caseSensitive)
-            re.setPatternOptions(QRegularExpression::CaseInsensitiveOption);
-        return result(re.match(text).hasMatch());
+        return result(cachedRegex(condition.expected, !condition.caseSensitive).match(text).hasMatch());
     }
     default:
         break;
@@ -215,6 +213,22 @@ QJsonObject Condition::toJson() const
     if (!caseSensitive)
         json.insert("caseSensitive", false);
     return json;
+}
+
+const QRegularExpression &cachedRegex(const QString &pattern, bool caseInsensitive)
+{
+    static QHash<QString, QRegularExpression> cache[2];
+    QHash<QString, QRegularExpression> &table = cache[caseInsensitive ? 1 : 0];
+    auto it = table.find(pattern);
+    if (it == table.end()) {
+        if (table.size() >= 64)
+            table.clear();
+        QRegularExpression re(pattern, caseInsensitive ? QRegularExpression::CaseInsensitiveOption
+                                                       : QRegularExpression::NoPatternOption);
+        re.optimize();
+        it = table.insert(pattern, re);
+    }
+    return it.value();
 }
 
 } // namespace Automation
