@@ -117,11 +117,11 @@ const TileKind kTileKinds[] = {
     {"params", QT_TR_NOOP("参数表"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("以表格查看和编辑多路参数。")},
     {"waterfall", QT_TR_NOOP("频谱瀑布图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看频谱随时间的变化，定位谐波和频率漂移。")},
     {"console", QT_TR_NOOP("命令行"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("查看设备收发文本，并发送调试命令。")},
-    {"feed", QT_TR_NOOP("事件流"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("以事件流查看接收、连接和自动化提示。")},
     {"frames", QT_TR_NOOP("协议帧"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("检查协议帧、原始十六进制、解析值和异常原因。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
     {"particles", QT_TR_NOOP("粒子流"), QT_TR_NOOP("实验"), QT_TR_NOOP("通过粒子流动展现实时通道变化。")},
     {"imagecontour", QT_TR_NOOP("图像轮廓曲线"), QT_TR_NOOP("实验"), QT_TR_NOOP("提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
+    {"feed", QT_TR_NOOP("事件流"), QT_TR_NOOP("实验"), QT_TR_NOOP("命令行记录的大屏版：一行一条，带序号和分类标签。平时用命令行就够了。")},
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
