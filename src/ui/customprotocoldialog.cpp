@@ -1,5 +1,6 @@
 #include "ui/customprotocoldialog.h"
 
+#include <QCoreApplication>
 #include <QStyle>
 
 #include <QRegularExpression>
@@ -52,17 +53,17 @@ QComboBox *makeTypeCombo(QWidget *parent)
 QComboBox *makeEndianCombo(QWidget *parent)
 {
     auto *combo = new QComboBox(parent);
-    combo->addItem(QStringLiteral("小端 (little)"), QStringLiteral("little"));
-    combo->addItem(QStringLiteral("大端 (big)"), QStringLiteral("big"));
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "小端 (little)"), QStringLiteral("little"));
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "大端 (big)"), QStringLiteral("big"));
     return combo;
 }
 
 QComboBox *makeSizeCombo(QWidget *parent)
 {
     auto *combo = new QComboBox(parent);
-    combo->addItem(QStringLiteral("1 字节"), 1);
-    combo->addItem(QStringLiteral("2 字节"), 2);
-    combo->addItem(QStringLiteral("4 字节"), 4);
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "1 字节"), 1);
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "2 字节"), 2);
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "4 字节"), 4);
     return combo;
 }
 
@@ -90,9 +91,9 @@ QString checksumKey(CustomChecksum::Type type)
 QComboBox *makeChecksumCombo(QWidget *parent)
 {
     auto *combo = new QComboBox(parent);
-    combo->addItem(QStringLiteral("不校验"), QStringLiteral("none"));
-    combo->addItem(QStringLiteral("和 (sum8)"), QStringLiteral("sum8"));
-    combo->addItem(QStringLiteral("异或 (xor8)"), QStringLiteral("xor8"));
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "不校验"), QStringLiteral("none"));
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "和 (sum8)"), QStringLiteral("sum8"));
+    combo->addItem(QCoreApplication::translate("CustomProtocolDialog", "异或 (xor8)"), QStringLiteral("xor8"));
     combo->addItem(QStringLiteral("CRC8"), QStringLiteral("crc8"));
     combo->addItem(QStringLiteral("CRC16 (Modbus)"), QStringLiteral("crc16-modbus"));
     combo->addItem(QStringLiteral("CRC16 (CCITT)"), QStringLiteral("crc16-ccitt"));
@@ -121,25 +122,25 @@ bool parseHexBytes(const QString &text, QByteArray *out, QString *error)
                          || (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
         if (!hex) {
             if (error)
-                *error = QStringLiteral("十六进制里出现了不认识的字符「%1」").arg(c);
+                *error = QCoreApplication::translate("CustomProtocolDialog", "十六进制里出现了不认识的字符「%1」").arg(c);
             return false;
         }
         digits.append(c);
     }
     if (digits.isEmpty()) {
         if (error)
-            *error = QStringLiteral("先粘一些十六进制字节");
+            *error = QCoreApplication::translate("CustomProtocolDialog", "先粘一些十六进制字节");
         return false;
     }
     if (digits.size() % 2 != 0) {
         if (error)
-            *error = QStringLiteral("十六进制要写成完整字节，比如 AA 55");
+            *error = QCoreApplication::translate("CustomProtocolDialog", "十六进制要写成完整字节，比如 AA 55");
         return false;
     }
     *out = QByteArray::fromHex(digits.toLatin1());
     if (out->size() * 2 != digits.size()) {
         if (error)
-            *error = QStringLiteral("十六进制解析失败");
+            *error = QCoreApplication::translate("CustomProtocolDialog", "十六进制解析失败");
         return false;
     }
     return true;
@@ -502,12 +503,12 @@ void CustomProtocolDialog::loadDefinitions(const QJsonArray &protocols)
 CustomProtocolDefinition CustomProtocolDialog::defaultDefinition() const
 {
     CustomProtocolDefinition definition;
-    definition.name = QStringLiteral("示例协议");
+    definition.name = QCoreApplication::translate("CustomProtocolDialog", "示例协议");
     definition.header = QByteArray::fromHex("AA55");
     definition.length.mode = CustomLength::Mode::Fixed;
     definition.length.frameLength = 4;
     CustomField field;
-    field.name = QStringLiteral("电压");
+    field.name = QCoreApplication::translate("CustomProtocolDialog", "电压");
     field.unit = QStringLiteral("V");
     field.type = CustomFieldType::UInt16;
     field.offset = 2;
@@ -522,7 +523,7 @@ QString CustomProtocolDialog::uniqueName(const QString &base) const
     for (const CustomProtocolDefinition &definition : m_definitions)
         names.insert(definition.name);
 
-    QString name = base.trimmed().isEmpty() ? QStringLiteral("新协议") : base.trimmed();
+    QString name = base.trimmed().isEmpty() ? QCoreApplication::translate("CustomProtocolDialog", "新协议") : base.trimmed();
     if (!names.contains(name))
         return name;
     for (int i = 2;; ++i) {

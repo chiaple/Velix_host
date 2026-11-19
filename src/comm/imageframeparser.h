@@ -1,6 +1,7 @@
 #pragma once
 
 #include "comm/imageframe.h"
+#include <QCoreApplication>
 #include "comm/protocolparser.h"
 
 // VXIM 图像帧(格式见 ImageFrame)。帧头、格式、尺寸、长度都对得上才认：
@@ -14,7 +15,7 @@ public:
     Match probe(QByteArrayView data) const override;
     Message take(QByteArrayView data, qsizetype length) override;
     qsizetype maxPendingBytes() const override { return ImageFrame::kMaxJpegBytes + ImageFrame::kHeaderSize + 1; }
-    QString displayName() const override { return QStringLiteral("图像"); }
+    QString displayName() const override { return QCoreApplication::translate("ImageFrame", "图像"); }
 
     // 帧头核对过、正在等数据的这一帧一共要多少字节；不是图像帧头返回 0
     static qsizetype frameLength(QByteArrayView data);

@@ -1,11 +1,14 @@
 #include "automation/automationstore.h"
 
+#include <QCoreApplication>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 #include "automation/flowvalidator.h"
 
@@ -402,49 +405,95 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
 
 QJsonObject AutomationStore::example()
 {
-    // 测试数据收到命令会回「收到命令：xxx」，所以这份示例不接板子也能跑通
+    // 测试数据收到命令会回「收到命令：xxx」，所以这份示例不接板子也能跑通。
+    // 测试数据回的话跟着界面语言翻译，示例里等的文字也用同一条翻译拼出来，换了语言照样对得上
+    auto text = [](const char *source) { return QCoreApplication::translate("AutomationStore", source); };
+    const QString reply = QCoreApplication::translate("SimulatedSource", "收到命令：%1\r\n").trimmed();
+    QString keyword = reply.left(reply.indexOf(QStringLiteral("%1")));
+    while (!keyword.isEmpty() && (keyword.back().isSpace() || keyword.back() == u':' || keyword.back() == u'：'))
+        keyword.chop(1);
+    // 「已运行 %1 秒」按 %1 拆开，两边按原文转义，中间换成取数字
+    const QStringList around = QCoreApplication::translate("SimulatedSource", "测试数据：已运行 %1 秒\r\n")
+                                   .trimmed().split(QStringLiteral("%1"));
+    QStringList escaped;
+    for (const QString &part : around)
+        escaped << QRegularExpression::escape(part);
+    const QString elapsed = escaped.join(QStringLiteral("(\\d+)"));
+    const QHash<QString, QString> values = {
+        {QStringLiteral("@PING_REPLY@"), reply.arg(QStringLiteral("PING"))},
+        {QStringLiteral("@KEYWORD@"), keyword},
+        {QStringLiteral("@ELAPSED@"), elapsed},
+        {QStringLiteral("@PING_NAME@"), text(QT_TRANSLATE_NOOP("AutomationStore", "握手测试"))},
+        {QStringLiteral("@WAIT_REPLY@"), text(QT_TRANSLATE_NOOP("AutomationStore", "等待回复"))},
+        {QStringLiteral("@REPLIED@"), text(QT_TRANSLATE_NOOP("AutomationStore", "设备有回应"))},
+        {QStringLiteral("@MAIN_NAME@"), text(QT_TRANSLATE_NOOP("AutomationStore", "示例主流程"))},
+        {QStringLiteral("@PING_FIRST@"), text(QT_TRANSLATE_NOOP("AutomationStore", "先做握手测试"))},
+        {QStringLiteral("@WAIT_VERSION@"), text(QT_TRANSLATE_NOOP("AutomationStore", "等版本号"))},
+        {QStringLiteral("@VERSION_OK@"), text(QT_TRANSLATE_NOOP("AutomationStore", "版本号对得上"))},
+        {QStringLiteral("@VERSION_BAD@"), text(QT_TRANSLATE_NOOP("AutomationStore", "版本号不对"))},
+        {QStringLiteral("@ALL_DONE@"), text(QT_TRANSLATE_NOOP("AutomationStore", "全部完成"))},
+        {QStringLiteral("@RULE_NAME@"), text(QT_TRANSLATE_NOOP("AutomationStore", "测试数据运行到第 5 秒时跑一次握手测试"))},
+    };
     static const char kExample[] = R"json({
   "manualSend": "ask",
   "flows": [
     {
       "id": "PingTest",
-      "name": "握手测试",
+      "name": "@PING_NAME@",
       "steps": [
         {"type": "send", "data": "PING"},
-        {"type": "wait", "id": "等待回复", "match": "收到命令：PING", "timeoutMs": 1000, "retries": 2, "resend": true},
-        {"type": "log", "message": "设备有回应"}
+        {"type": "wait", "id": "@WAIT_REPLY@", "match": "@PING_REPLY@", "timeoutMs": 1000, "retries": 2, "resend": true},
+        {"type": "log", "message": "@REPLIED@"}
       ]
     },
     {
       "id": "Main",
-      "name": "示例主流程",
+      "name": "@MAIN_NAME@",
       "steps": [
-        {"type": "log", "message": "先做握手测试"},
+        {"type": "log", "message": "@PING_FIRST@"},
         {"type": "call", "flow": "PingTest"},
         {"type": "send", "data": "VERSION"},
-        {"type": "wait", "id": "等版本号", "extract": {"mode": "after_keyword", "keyword": "收到命令"},
+        {"type": "wait", "id": "@WAIT_VERSION@", "extract": {"mode": "after_keyword", "keyword": "@KEYWORD@"},
          "condition": {"op": "exists"}, "timeoutMs": 1000},
-        {"type": "if", "extract": {"mode": "after_keyword", "keyword": "收到命令"},
+        {"type": "if", "extract": {"mode": "after_keyword", "keyword": "@KEYWORD@"},
          "condition": {"op": "==", "expected": "VERSION"},
-         "then": [{"type": "log", "message": "版本号对得上"}],
-         "else": [{"type": "return", "result": "fail", "message": "版本号不对"}]},
-        {"type": "log", "message": "全部完成"}
+         "then": [{"type": "log", "message": "@VERSION_OK@"}],
+         "else": [{"type": "return", "result": "fail", "message": "@VERSION_BAD@"}]},
+        {"type": "log", "message": "@ALL_DONE@"}
       ]
     }
   ],
   "rules": [
     {
       "id": "AfterFiveSeconds",
-      "name": "测试数据运行到第 5 秒时跑一次握手测试",
+      "name": "@RULE_NAME@",
       "enabled": false,
-      "extract": {"mode": "regex", "pattern": "已运行 (\\d+) 秒"},
+      "extract": {"mode": "regex", "pattern": "@ELAPSED@"},
       "condition": {"op": ">=", "expected": 5},
       "trigger": {"mode": "once"},
       "startFlow": "PingTest"
     }
   ]
 })json";
-    return QJsonDocument::fromJson(kExample).object();
+    // 先按 JSON 解析，再把占位的字符串换掉(译文里有引号、反斜杠也不会弄坏 JSON)
+    std::function<QJsonValue(const QJsonValue &)> fill = [&](const QJsonValue &value) -> QJsonValue {
+        if (value.isString())
+            return values.value(value.toString(), value.toString());
+        if (value.isArray()) {
+            QJsonArray array;
+            for (const QJsonValue &item : value.toArray())
+                array.append(fill(item));
+            return array;
+        }
+        if (value.isObject()) {
+            QJsonObject object = value.toObject();
+            for (auto it = object.begin(); it != object.end(); ++it)
+                it.value() = fill(it.value());
+            return object;
+        }
+        return value;
+    };
+    return fill(QJsonDocument::fromJson(kExample).object()).toObject();
 }
 
 } // namespace Automation

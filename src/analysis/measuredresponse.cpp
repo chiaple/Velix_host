@@ -1,4 +1,5 @@
 #include "analysis/measuredresponse.h"
+#include <QCoreApplication>
 #include "analysis/spectrum.h"
 #include <algorithm>
 #include <cmath>
@@ -15,11 +16,11 @@ Result calculate(const std::vector<float> &input, const std::vector<float> &outp
         !std::isfinite(maximum) || options.minimumHz <= 0 || maximum <= options.minimumHz ||
         !std::isfinite(options.minimumCoherence) || options.minimumCoherence < 0 || options.minimumCoherence > 1 ||
         !std::isfinite(options.minimumInputDb) || options.minimumInputDb > 0 || options.minimumInputDb < -160) {
-        result.error = QStringLiteral("请检查采样率、频率范围、FFT 分段长度和相干度门限。");
+        result.error = QCoreApplication::translate("MeasuredResponse", "请检查采样率、频率范围、FFT 分段长度和相干度门限。");
         return result;
     }
     if (input.size() != output.size() || input.size() < size_t(n + 3 * (n / 2))) {
-        result.error = QStringLiteral("至少需要 4 个重叠分段；请增大显示时间范围，或减小 FFT 分段长度。");
+        result.error = QCoreApplication::translate("MeasuredResponse", "至少需要 4 个重叠分段；请增大显示时间范围，或减小 FFT 分段长度。");
         return result;
     }
     std::vector<double> xx(size_t(n / 2 + 1), 0), yy(xx.size(), 0), window(size_t(n), 0);
@@ -57,12 +58,12 @@ Result calculate(const std::vector<float> &input, const std::vector<float> &outp
         ++result.segments;
     }
     if (result.segments < 4) {
-        result.error = QStringLiteral("有效分段不足 4 个；缺失值所在分段已跳过，请增加连续采样数据。");
+        result.error = QCoreApplication::translate("MeasuredResponse", "有效分段不足 4 个；缺失值所在分段已跳过，请增加连续采样数据。");
         return result;
     }
     const double peak = *std::max_element(xx.begin() + 1, xx.end());
     if (!(peak > 0)) {
-        result.error = QStringLiteral("输入没有有效的交流激励，无法测量频率响应。");
+        result.error = QCoreApplication::translate("MeasuredResponse", "输入没有有效的交流激励，无法测量频率响应。");
         return result;
     }
     const double floor = peak * std::pow(10.0, options.minimumInputDb / 10);
@@ -98,7 +99,7 @@ Result calculate(const std::vector<float> &input, const std::vector<float> &outp
     }
     if (result.validPoints == 0)
         result.error =
-            QStringLiteral("没有通过门限的频点：请检查输入激励、输出信号和相干度。单频信号只能测量附近频段。");
+            QCoreApplication::translate("MeasuredResponse", "没有通过门限的频点：请检查输入激励、输出信号和相干度。单频信号只能测量附近频段。");
     return result;
 }
 } // namespace MeasuredResponse

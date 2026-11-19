@@ -1,5 +1,6 @@
 #include "comm/modbus.h"
 
+#include <QCoreApplication>
 #include <QJsonObject>
 #include <QtEndian>
 
@@ -288,23 +289,23 @@ QString exceptionText(int code)
 {
     switch (code) {
     case 1:
-        return QStringLiteral("不支持这个功能码");
+        return QCoreApplication::translate("Modbus", "不支持这个功能码");
     case 2:
-        return QStringLiteral("地址不存在");
+        return QCoreApplication::translate("Modbus", "地址不存在");
     case 3:
-        return QStringLiteral("数值不合法");
+        return QCoreApplication::translate("Modbus", "数值不合法");
     case 4:
-        return QStringLiteral("设备内部故障");
+        return QCoreApplication::translate("Modbus", "设备内部故障");
     case 5:
-        return QStringLiteral("设备正在处理(确认)");
+        return QCoreApplication::translate("Modbus", "设备正在处理(确认)");
     case 6:
-        return QStringLiteral("设备忙");
+        return QCoreApplication::translate("Modbus", "设备忙");
     case 10:
-        return QStringLiteral("网关路径不通");
+        return QCoreApplication::translate("Modbus", "网关路径不通");
     case 11:
-        return QStringLiteral("网关后面的设备没响应");
+        return QCoreApplication::translate("Modbus", "网关后面的设备没响应");
     default:
-        return QStringLiteral("异常码 %1").arg(code);
+        return QCoreApplication::translate("Modbus", "异常码 %1").arg(code);
     }
 }
 
@@ -378,13 +379,13 @@ QString functionName(Function function)
 {
     switch (function) {
     case Function::Coils:
-        return QStringLiteral("线圈");
+        return QCoreApplication::translate("Modbus", "线圈");
     case Function::DiscreteInputs:
-        return QStringLiteral("离散输入");
+        return QCoreApplication::translate("Modbus", "离散输入");
     case Function::HoldingRegisters:
-        return QStringLiteral("保持寄存器");
+        return QCoreApplication::translate("Modbus", "保持寄存器");
     case Function::InputRegisters:
-        return QStringLiteral("输入寄存器");
+        return QCoreApplication::translate("Modbus", "输入寄存器");
     }
     return {};
 }

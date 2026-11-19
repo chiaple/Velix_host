@@ -1,5 +1,6 @@
 #include "comm/streamdecoder.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QTimer>
 
@@ -179,7 +180,7 @@ void StreamDecoder::process(bool settled)
         FrameLog::Record record;
         record.msecs = now;
         record.kind = FrameLog::Kind::Unknown;
-        record.source = QStringLiteral("未识别");
+        record.source = QCoreApplication::translate("StreamDecoder", "未识别");
         record.length = to - unknownFrom;
         record.raw = m_buffer.mid(unknownFrom, qMin<qsizetype>(record.length, FrameLog::kMaxRawBytes));
         m_log->add(std::move(record));
@@ -248,7 +249,7 @@ void StreamDecoder::process(bool settled)
                     break;
                 case Message::Kind::Text:
                     record.kind = FrameLog::Kind::Text;
-                    record.source = QStringLiteral("文字");
+                    record.source = QCoreApplication::translate("StreamDecoder", "文字");
                     record.note = message.text;
                     break;
                 case Message::Kind::ChannelInfo:

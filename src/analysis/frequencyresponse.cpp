@@ -1,4 +1,5 @@
 #include "analysis/frequencyresponse.h"
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <algorithm>
@@ -130,7 +131,7 @@ bool parseCoefficients(const QString &text, QList<double> *out, QString *error)
         input = input.mid(1, input.size() - 2);
     const auto tokens = input.split(QRegularExpression(QStringLiteral("[\\s,;，]+")), Qt::SkipEmptyParts);
     if (tokens.isEmpty() || tokens.size() > 33) {
-        *error = QStringLiteral("请填写 1～33 个有限实数系数，用空格或逗号分隔。");
+        *error = QCoreApplication::translate("FrequencyResponse", "请填写 1～33 个有限实数系数，用空格或逗号分隔。");
         return false;
     }
     QList<double> parsed;
@@ -138,7 +139,7 @@ bool parseCoefficients(const QString &text, QList<double> *out, QString *error)
         bool ok = false;
         const double value = token.toDouble(&ok);
         if (!ok || !std::isfinite(value)) {
-            *error = QStringLiteral("无法识别系数：%1").arg(token);
+            *error = QCoreApplication::translate("FrequencyResponse", "无法识别系数：%1").arg(token);
             return false;
         }
         parsed.append(value);
@@ -151,24 +152,24 @@ bool parseCoefficients(const QString &text, QList<double> *out, QString *error)
 QString validate(const Model &model)
 {
     if (model.domain != Domain::S && model.domain != Domain::Z)
-        return QStringLiteral("传递函数类型必须为 s 或 z。");
+        return QCoreApplication::translate("FrequencyResponse", "传递函数类型必须为 s 或 z。");
     for (const auto &coefficients : {model.numerator, model.denominator}) {
         if (coefficients.isEmpty() || coefficients.size() > 33)
-            return QStringLiteral("分子、分母分别需要 1～33 个系数。");
+            return QCoreApplication::translate("FrequencyResponse", "分子、分母分别需要 1～33 个系数。");
         for (double c : coefficients)
             if (!std::isfinite(c))
-                return QStringLiteral("系数必须是有限实数。");
+                return QCoreApplication::translate("FrequencyResponse", "系数必须是有限实数。");
     }
     if (std::none_of(model.denominator.begin(), model.denominator.end(), [](double c) { return c != 0; }))
-        return QStringLiteral("分母不能全部为零。");
+        return QCoreApplication::translate("FrequencyResponse", "分母不能全部为零。");
     if (!std::isfinite(model.minimumHz) || !std::isfinite(model.maximumHz) || model.minimumHz < 1e-9 ||
         model.maximumHz > 1e12 || model.minimumHz >= model.maximumHz)
-        return QStringLiteral("频率范围需满足 0 < 起始频率 < 终止频率（1e-9～1e12 Hz）。");
+        return QCoreApplication::translate("FrequencyResponse", "频率范围需满足 0 < 起始频率 < 终止频率（1e-9～1e12 Hz）。");
     if (model.points < 64 || model.points > 4096)
-        return QStringLiteral("频点数应为 64～4096。");
+        return QCoreApplication::translate("FrequencyResponse", "频点数应为 64～4096。");
     if (model.domain == Domain::Z &&
         (!std::isfinite(model.sampleRate) || model.sampleRate <= 0 || model.maximumHz > model.sampleRate * 0.5))
-        return QStringLiteral("z 域需填写有效采样率，终止频率不能超过采样率的一半。");
+        return QCoreApplication::translate("FrequencyResponse", "z 域需填写有效采样率，终止频率不能超过采样率的一半。");
     return {};
 }
 QString expression(const Model &model)

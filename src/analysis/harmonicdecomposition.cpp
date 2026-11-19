@@ -1,4 +1,5 @@
 #include "analysis/harmonicdecomposition.h"
+#include <QCoreApplication>
 #include "analysis/spectrum.h"
 #include <cmath>
 #include <complex>
@@ -53,15 +54,15 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
     Result result;
     result.sampleRate = rate;
     if (!std::isfinite(rate) || rate <= 0) {
-        result.error = QStringLiteral("采样率未知，请在波形设置中填写频谱采样率或设置 Δt。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "采样率未知，请在波形设置中填写频谱采样率或设置 Δt。");
         return result;
     }
     if (samples.size() < 64 || samples.size() > 8192) {
-        result.error = QStringLiteral("需要 64～8192 个样本。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "需要 64～8192 个样本。");
         return result;
     }
     if (!std::isfinite(fundamentalHz) || fundamentalHz < 0 || maximumOrder < 1 || maximumOrder > 16) {
-        result.error = QStringLiteral("基频需为非负有限数，谐波次数为 1～16。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "基频需为非负有限数，谐波次数为 1～16。");
         return result;
     }
     QVector<int> valid;
@@ -74,7 +75,7 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
         }
     }
     if (valid.size() < 64) {
-        result.error = QStringLiteral("有效样本不足。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "有效样本不足。");
         return result;
     }
     mean /= valid.size();
@@ -83,7 +84,7 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
         const auto peak = Spectrum::findPeak(spectrum);
         fundamentalHz = peak.frequency;
         if (!(fundamentalHz > 0) || !(peak.amplitude > 0)) {
-            result.error = QStringLiteral("未找到可分析的周期信号，可手动填写基频。");
+            result.error = QCoreApplication::translate("HarmonicDecomposition", "未找到可分析的周期信号，可手动填写基频。");
             return result;
         }
         // 汉宁窗仅用于估频，幅值和相位随后在原始样本上拟合。
@@ -122,21 +123,21 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
     }
     result.fundamentalHz = fundamentalHz;
     if (fundamentalHz >= rate / 2) {
-        result.error = QStringLiteral("基频必须低于奈奎斯特频率（采样率的一半）。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "基频必须低于奈奎斯特频率（采样率的一半）。");
         return result;
     }
     if (samples.size() * fundamentalHz / rate < 1.95) {
-        result.error = QStringLiteral("当前分析区间不足约 2 个周期，请增大显示窗口；最多分析最新 8192 点。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "当前分析区间不足约 2 个周期，请增大显示窗口；最多分析最新 8192 点。");
         return result;
     }
     const int order = std::min(maximumOrder, int(std::floor(rate * 0.499999 / fundamentalHz)));
     if (order < 1) {
-        result.error = QStringLiteral("基频过于接近奈奎斯特频率，无法分离正弦与余弦分量。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "基频过于接近奈奎斯特频率，无法分离正弦与余弦分量。");
         return result;
     }
     const int columns = 1 + 2 * order, n = int(valid.size());
     if (n < 3 * columns) {
-        result.error = QStringLiteral("样本相对谐波次数不足，请减少次数或增加数据。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "样本相对谐波次数不足，请减少次数或增加数据。");
         return result;
     }
     QVector<QVector<double>> q(columns, QVector<double>(n));
@@ -180,7 +181,7 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
             norm += current[row] * current[row];
         norm = std::sqrt(norm);
         if (norm < std::sqrt(double(n)) * 1e-7) {
-            result.error = QStringLiteral("数据不足以区分这些分量，请调整窗口、基频或次数。");
+            result.error = QCoreApplication::translate("HarmonicDecomposition", "数据不足以区分这些分量，请调整窗口、基频或次数。");
             return result;
         }
         r[j][j] = norm;

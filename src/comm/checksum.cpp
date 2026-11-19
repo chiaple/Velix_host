@@ -1,4 +1,5 @@
 #include "comm/checksum.h"
+#include <QCoreApplication>
 
 namespace Checksum {
 
@@ -138,11 +139,11 @@ QString label(Type type)
 {
     switch (type) {
     case Type::None:
-        return QStringLiteral("不加");
+        return QCoreApplication::translate("Checksum", "不加");
     case Type::Sum8:
-        return QStringLiteral("累加和 (Sum8)");
+        return QCoreApplication::translate("Checksum", "累加和 (Sum8)");
     case Type::Xor8:
-        return QStringLiteral("异或 (XOR8)");
+        return QCoreApplication::translate("Checksum", "异或 (XOR8)");
     case Type::Crc8:
         return QStringLiteral("CRC8");
     case Type::Crc16Modbus:

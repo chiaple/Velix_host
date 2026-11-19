@@ -1,5 +1,6 @@
 #include "comm/imageframeparser.h"
 
+#include <QCoreApplication>
 #include <QtEndian>
 
 qsizetype ImageFrameParser::frameLength(QByteArrayView data)
@@ -48,7 +49,7 @@ Message ImageFrameParser::take(QByteArrayView data, qsizetype length)
     const int height = qFromLittleEndian<quint16>(data.data() + 8);
     if (ImageFrame::checksum(payload) != quint8(data[length - 1])) {
         message.kind = Message::Kind::Discarded;
-        message.text = QStringLiteral("图像 %1×%2 %3：校验不对").arg(width).arg(height).arg(ImageFrame::formatName(format));
+        message.text = QCoreApplication::translate("ImageFrame", "图像 %1×%2 %3：校验不对").arg(width).arg(height).arg(ImageFrame::formatName(format));
         return message;
     }
     message.kind = Message::Kind::Image;

@@ -5,6 +5,7 @@
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "comm/replaysource.h"
+#include <QCoreApplication>
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDialog>
@@ -295,7 +296,7 @@ void MainWindow::exportConfig()
         return;
 
     QString path = QFileDialog::getSaveFileName(this, tr("导出配置"),
-                                                QDir::homePath() + QStringLiteral("/Velix 配置.velix"),
+                                                QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 配置.velix"),
                                                 tr("Velix 配置 (*.velix)"));
     if (path.isEmpty())
         return;
@@ -321,7 +322,7 @@ void MainWindow::exportCsv()
 
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
     QString path = QFileDialog::getSaveFileName(this, tr("导出数据"),
-                                                QDir::homePath() + QStringLiteral("/Velix 数据 %1.csv").arg(stamp),
+                                                QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 数据 %1.csv").arg(stamp),
                                                 tr("CSV 表格 (*.csv)"));
     if (path.isEmpty())
         return;

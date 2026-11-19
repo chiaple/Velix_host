@@ -1,5 +1,6 @@
 #include "comm/customprotocolstore.h"
 
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -52,14 +53,14 @@ bool CustomProtocolStore::setDefinitions(const QList<CustomProtocolDefinition> &
 
         QString validation;
         if (!definition.validate(&validation)) {
-            setError(error, QStringLiteral("第 %1 个协议「%2」：%3")
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个协议「%2」：%3")
                                 .arg(i + 1)
-                                .arg(definition.name.isEmpty() ? QStringLiteral("未命名") : definition.name,
+                                .arg(definition.name.isEmpty() ? QCoreApplication::translate("CustomProtocol", "未命名") : definition.name,
                                      validation));
             return false;
         }
         if (names.contains(definition.name)) {
-            setError(error, QStringLiteral("协议名重复：%1").arg(definition.name));
+            setError(error, QCoreApplication::translate("CustomProtocol", "协议名重复：%1").arg(definition.name));
             return false;
         }
         names.insert(definition.name);
@@ -79,14 +80,14 @@ bool CustomProtocolStore::fromJson(const QJsonArray &array, QString *error)
 
     for (int i = 0; i < array.size(); ++i) {
         if (!array.at(i).isObject()) {
-            setError(error, QStringLiteral("第 %1 个协议不是 JSON 对象").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个协议不是 JSON 对象").arg(i + 1));
             return false;
         }
         QString parseError;
         const CustomProtocolDefinition definition =
             CustomProtocolDefinition::fromJson(array.at(i).toObject(), &parseError);
         if (!parseError.isEmpty()) {
-            setError(error, QStringLiteral("第 %1 个协议：%2").arg(i + 1).arg(parseError));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个协议：%2").arg(i + 1).arg(parseError));
             return false;
         }
         definitions.append(definition);
@@ -117,7 +118,7 @@ bool CustomProtocolStore::load(QString *error)
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(data, &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
-        setError(error, QStringLiteral("自定义协议设置读不出来：%1").arg(parseError.errorString()));
+        setError(error, QCoreApplication::translate("CustomProtocol", "自定义协议设置读不出来：%1").arg(parseError.errorString()));
         return false;
     }
     return fromJson(document.array(), error);

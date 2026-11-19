@@ -37,7 +37,12 @@ def sources():
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         found = []
         for node in ET.parse(ts).getroot().iter('source'):
+            # 控制字符(比如末尾的 \r)lupdate 写成 <byte value="xd"/>，要拼回去
             text = node.text or ''
+            for child in node:
+                if child.tag == 'byte':
+                    text += chr(int(child.get('value').lstrip('x'), 16))
+                text += child.tail or ''
             if text and text not in found:
                 found.append(text)
         return found

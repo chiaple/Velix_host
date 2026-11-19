@@ -1,5 +1,6 @@
 #include "comm/imageframe.h"
 
+#include <QCoreApplication>
 #include <QtEndian>
 
 #include <cstring>
@@ -26,7 +27,7 @@ QString ImageFrame::formatName(Format format)
 {
     switch (format) {
     case Format::Gray8:
-        return QStringLiteral("灰度");
+        return QCoreApplication::translate("ImageFrame", "灰度");
     case Format::Rgb565:
         return QStringLiteral("RGB565");
     case Format::Rgb888:
@@ -34,7 +35,7 @@ QString ImageFrame::formatName(Format format)
     case Format::Jpeg:
         return QStringLiteral("JPEG");
     case Format::Binary:
-        return QStringLiteral("二值");
+        return QCoreApplication::translate("ImageFrame", "二值");
     }
     return {};
 }

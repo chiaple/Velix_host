@@ -2,6 +2,7 @@
 
 #include "comm/justfloatparser.h"
 
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <limits>
 #include <QHash>
@@ -35,19 +36,19 @@ bool parseHex(const QString &text, QByteArray *out, QString *error)
         const bool hex = c.isDigit() || (c >= QLatin1Char('a') && c <= QLatin1Char('f'))
                          || (c >= QLatin1Char('A') && c <= QLatin1Char('F'));
         if (!hex) {
-            setError(error, QStringLiteral("十六进制里出现了不认识的字符「%1」").arg(c));
+            setError(error, QCoreApplication::translate("CustomProtocol", "十六进制里出现了不认识的字符「%1」").arg(c));
             return false;
         }
         digits.append(c);
     }
 
     if (digits.size() % 2 != 0) {
-        setError(error, QStringLiteral("十六进制要写成完整字节，比如 AA 55"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "十六进制要写成完整字节，比如 AA 55"));
         return false;
     }
     *out = QByteArray::fromHex(digits.toLatin1());
     if (out->size() * 2 != digits.size()) {
-        setError(error, QStringLiteral("十六进制解析失败"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "十六进制解析失败"));
         return false;
     }
     return true;
@@ -198,119 +199,119 @@ bool CustomProtocolDefinition::validate(QString *error) const
     };
 
     if (name.trimmed().isEmpty())
-        return fail(QStringLiteral("协议名不能为空"));
+        return fail(QCoreApplication::translate("CustomProtocol", "协议名不能为空"));
 
     if (format == CustomFormat::Text) {
         if (templates.isEmpty())
-            return fail(QStringLiteral("至少要写一行模板"));
+            return fail(QCoreApplication::translate("CustomProtocol", "至少要写一行模板"));
         if (templates.size() > 64)
-            return fail(QStringLiteral("模板太多了（最多 64 行）"));
+            return fail(QCoreApplication::translate("CustomProtocol", "模板太多了（最多 64 行）"));
         QHash<QString, QString> units;  // 同一个名字在几行模板里单位要一样
         for (int i = 0; i < templates.size(); ++i) {
             QRegularExpression pattern;
             QList<ChannelMeta> names;
             QString templateError;
             if (!compileTemplate(templates.at(i), &pattern, &names, &templateError))
-                return fail(templates.size() > 1 ? QStringLiteral("第 %1 行模板：%2").arg(i + 1).arg(templateError)
+                return fail(templates.size() > 1 ? QCoreApplication::translate("CustomProtocol", "第 %1 行模板：%2").arg(i + 1).arg(templateError)
                                                  : templateError);
             for (const ChannelMeta &meta : names) {
                 const auto found = units.constFind(meta.name);
                 if (found != units.cend() && *found != meta.unit)
-                    return fail(QStringLiteral("通道 %1 在不同的模板里单位不一样（%2 和 %3）")
-                                    .arg(meta.name, found->isEmpty() ? QStringLiteral("没写") : *found,
-                                         meta.unit.isEmpty() ? QStringLiteral("没写") : meta.unit));
+                    return fail(QCoreApplication::translate("CustomProtocol", "通道 %1 在不同的模板里单位不一样（%2 和 %3）")
+                                    .arg(meta.name, found->isEmpty() ? QCoreApplication::translate("CustomProtocol", "没写") : *found,
+                                         meta.unit.isEmpty() ? QCoreApplication::translate("CustomProtocol", "没写") : meta.unit));
                 units.insert(meta.name, meta.unit);
             }
         }
         if (units.size() > JustFloatParser::kMaxChannels)
-            return fail(QStringLiteral("通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
+            return fail(QCoreApplication::translate("CustomProtocol", "通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
         return true;
     }
     if (header.size() > 256)
-        return fail(QStringLiteral("帧头太长了（最多 256 字节）"));
+        return fail(QCoreApplication::translate("CustomProtocol", "帧头太长了（最多 256 字节）"));
     if (tail.size() > 256)
-        return fail(QStringLiteral("帧尾太长了（最多 256 字节）"));
+        return fail(QCoreApplication::translate("CustomProtocol", "帧尾太长了（最多 256 字节）"));
 
     if (length.mode == CustomLength::Mode::Fixed) {
         if (length.frameLength <= 0)
-            return fail(QStringLiteral("固定长度要大于 0"));
+            return fail(QCoreApplication::translate("CustomProtocol", "固定长度要大于 0"));
         if (length.frameLength > kMaxFrameLength)
-            return fail(QStringLiteral("固定长度太大（最多 %1 字节）").arg(kMaxFrameLength));
+            return fail(QCoreApplication::translate("CustomProtocol", "固定长度太大（最多 %1 字节）").arg(kMaxFrameLength));
         if (length.frameLength < header.size())
-            return fail(QStringLiteral("固定长度比帧头还短"));
+            return fail(QCoreApplication::translate("CustomProtocol", "固定长度比帧头还短"));
         if (length.frameLength < tail.size())
-            return fail(QStringLiteral("固定长度比帧尾还短"));
+            return fail(QCoreApplication::translate("CustomProtocol", "固定长度比帧尾还短"));
     } else {
         if (length.offset < 0)
-            return fail(QStringLiteral("长度字段的偏移不能是负数"));
+            return fail(QCoreApplication::translate("CustomProtocol", "长度字段的偏移不能是负数"));
         if (length.size != 1 && length.size != 2 && length.size != 4)
-            return fail(QStringLiteral("长度字段只能是 1、2 或 4 字节"));
+            return fail(QCoreApplication::translate("CustomProtocol", "长度字段只能是 1、2 或 4 字节"));
         if (length.offset + length.size > kMaxFrameLength)
-            return fail(QStringLiteral("长度字段的位置太靠后了"));
+            return fail(QCoreApplication::translate("CustomProtocol", "长度字段的位置太靠后了"));
         if (!length.includesHeader) {
             if (length.payloadStart < header.size())
-                return fail(QStringLiteral("payloadStart 不能小于帧头长度"));
+                return fail(QCoreApplication::translate("CustomProtocol", "payloadStart 不能小于帧头长度"));
             if (length.trailerLength < tail.size())
-                return fail(QStringLiteral("trailerLength 比帧尾还短"));
+                return fail(QCoreApplication::translate("CustomProtocol", "trailerLength 比帧尾还短"));
             if (checksum.type != CustomChecksum::Type::None && checksum.offset < 0
                 && -checksum.offset > length.trailerLength) {
-                return fail(QStringLiteral("校验值在帧尾倒数 %1 字节，但 trailerLength 只有 %2")
+                return fail(QCoreApplication::translate("CustomProtocol", "校验值在帧尾倒数 %1 字节，但 trailerLength 只有 %2")
                                 .arg(-checksum.offset)
                                 .arg(length.trailerLength));
             }
         }
         if (minimumFrameLength() <= 0)
-            return fail(QStringLiteral("一帧至少要有一个字节"));
+            return fail(QCoreApplication::translate("CustomProtocol", "一帧至少要有一个字节"));
     }
 
     if (fields.isEmpty())
-        return fail(QStringLiteral("至少要有一个字段"));
+        return fail(QCoreApplication::translate("CustomProtocol", "至少要有一个字段"));
 
     for (int i = 0; i < fields.size(); ++i) {
         const CustomField &field = fields.at(i);
         const int size = typeSize(field.type);
         if (size <= 0)
-            return fail(QStringLiteral("第 %1 个字段的类型不对").arg(i + 1));
+            return fail(QCoreApplication::translate("CustomProtocol", "第 %1 个字段的类型不对").arg(i + 1));
         if (!std::isfinite(field.scale) || !std::isfinite(field.bias))
-            return fail(QStringLiteral("字段「%1」的 scale / bias 不是有效数字")
+            return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的 scale / bias 不是有效数字")
                             .arg(field.name.isEmpty() ? QStringLiteral("CH%1").arg(i) : field.name));
 
         if (length.mode == CustomLength::Mode::Fixed) {
             const qsizetype pos = resolveOffset(field.offset, length.frameLength);
             if (pos < 0 || pos + size > length.frameLength)
-                return fail(QStringLiteral("字段「%1」超出这一帧的范围").arg(field.name));
+                return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」超出这一帧的范围").arg(field.name));
         } else {
             if (field.offset >= 0 && field.offset + size > kMaxFrameLength)
-                return fail(QStringLiteral("字段「%1」的偏移太大").arg(field.name));
+                return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的偏移太大").arg(field.name));
             if (field.offset < 0 && -field.offset > kMaxFrameLength)
-                return fail(QStringLiteral("字段「%1」的偏移太大").arg(field.name));
+                return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的偏移太大").arg(field.name));
         }
     }
 
     if (checksum.type != CustomChecksum::Type::None) {
         const int size = checksumSize(checksum.type);
         if (size <= 0)
-            return fail(QStringLiteral("校验类型不对"));
+            return fail(QCoreApplication::translate("CustomProtocol", "校验类型不对"));
         if (checksum.size != 0 && checksum.size != size)
-            return fail(QStringLiteral("校验值的 size 跟类型对不上（应该是 %1）").arg(size));
+            return fail(QCoreApplication::translate("CustomProtocol", "校验值的 size 跟类型对不上（应该是 %1）").arg(size));
 
         if (length.mode == CustomLength::Mode::Fixed) {
             const qsizetype pos = resolveOffset(checksum.offset, length.frameLength);
             if (pos < 0 || pos + size > length.frameLength)
-                return fail(QStringLiteral("校验值超出这一帧的范围"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验值超出这一帧的范围"));
             qsizetype from = 0;
             qsizetype to = 0;
             if (!checksumRange(checksum, length.frameLength, &from, &to))
-                return fail(QStringLiteral("校验范围不对（from/to 超出帧范围）"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验范围不对（from/to 超出帧范围）"));
             if (from == to)
-                return fail(QStringLiteral("校验范围是空的"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验范围是空的"));
         } else {
             if (checksum.offset >= 0 && checksum.offset + size > kMaxFrameLength)
-                return fail(QStringLiteral("校验值的位置太靠后了"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验值的位置太靠后了"));
             if (checksum.offset < 0 && -checksum.offset > kMaxFrameLength)
-                return fail(QStringLiteral("校验值的位置太靠后了"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验值的位置太靠后了"));
             if (checksum.from >= 0 && checksum.to >= 0 && checksum.from >= checksum.to)
-                return fail(QStringLiteral("校验范围是空的"));
+                return fail(QCoreApplication::translate("CustomProtocol", "校验范围是空的"));
         }
     }
 
@@ -326,13 +327,13 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
         error->clear();
 
     if (json.isEmpty()) {
-        setError(error, QStringLiteral("协议定义是空的"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "协议定义是空的"));
         return definition;
     }
 
     const int version = json.value(QStringLiteral("version")).toInt(kVersion);
     if (version != kVersion) {
-        setError(error, QStringLiteral("不支持的协议定义版本 %1").arg(version));
+        setError(error, QCoreApplication::translate("CustomProtocol", "不支持的协议定义版本 %1").arg(version));
         return definition;
     }
 
@@ -355,7 +356,7 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
         return definition;
     }
     if (format != QLatin1String("binary")) {
-        setError(error, QStringLiteral("format 只能是 binary 或 text"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "format 只能是 binary 或 text"));
         return definition;
     }
 
@@ -366,7 +367,7 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
 
     const QJsonObject lengthJson = json.value(QStringLiteral("length")).toObject();
     if (lengthJson.isEmpty()) {
-        setError(error, QStringLiteral("缺少 length（帧长怎么算）"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "缺少 length（帧长怎么算）"));
         return definition;
     }
     const QString lengthMode = lengthJson.value(QStringLiteral("mode")).toString(QStringLiteral("fixed"))
@@ -379,7 +380,7 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
         definition.length.offset = lengthJson.value(QStringLiteral("offset")).toInt(0);
         definition.length.size = lengthJson.value(QStringLiteral("size")).toInt(1);
         if (!endianFromName(lengthJson.value(QStringLiteral("endian")).toString(), &definition.length.endian)) {
-            setError(error, QStringLiteral("长度字段的 endian 只能是 little 或 big"));
+            setError(error, QCoreApplication::translate("CustomProtocol", "长度字段的 endian 只能是 little 或 big"));
             return definition;
         }
         definition.length.includesHeader = lengthJson.value(QStringLiteral("includesHeader")).toBool(true);
@@ -387,13 +388,13 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
                                              .toInt(int(definition.header.size()));
         definition.length.trailerLength = lengthJson.value(QStringLiteral("trailerLength")).toInt(0);
     } else {
-        setError(error, QStringLiteral("length.mode 只能是 fixed 或 field"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "length.mode 只能是 fixed 或 field"));
         return definition;
     }
 
     const QJsonArray fieldsJson = json.value(QStringLiteral("fields")).toArray();
     if (fieldsJson.isEmpty()) {
-        setError(error, QStringLiteral("至少要写一个 fields"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "至少要写一个 fields"));
         return definition;
     }
     for (int i = 0; i < fieldsJson.size(); ++i) {
@@ -405,22 +406,22 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
         field.unit = fieldJson.value(QStringLiteral("unit")).toString().trimmed();
 
         if (!fieldJson.contains(QStringLiteral("type"))) {
-            setError(error, QStringLiteral("第 %1 个字段缺少 type").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 type").arg(i + 1));
             return definition;
         }
         if (!fieldTypeFromName(fieldJson.value(QStringLiteral("type")).toString(), &field.type)) {
-            setError(error, QStringLiteral("第 %1 个字段的类型不认识：%2")
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的类型不认识：%2")
                                 .arg(i + 1)
                                 .arg(fieldJson.value(QStringLiteral("type")).toString()));
             return definition;
         }
         if (!fieldJson.contains(QStringLiteral("offset"))) {
-            setError(error, QStringLiteral("第 %1 个字段缺少 offset").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 offset").arg(i + 1));
             return definition;
         }
         field.offset = fieldJson.value(QStringLiteral("offset")).toInt(0);
         if (!endianFromName(fieldJson.value(QStringLiteral("endian")).toString(), &field.endian)) {
-            setError(error, QStringLiteral("第 %1 个字段的 endian 只能是 little 或 big").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的 endian 只能是 little 或 big").arg(i + 1));
             return definition;
         }
         field.scale = fieldJson.value(QStringLiteral("scale")).toDouble(1.0);
@@ -432,21 +433,21 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
     if (!checksumJson.isEmpty()) {
         if (!checksumTypeFromName(checksumJson.value(QStringLiteral("type")).toString(),
                                   &definition.checksum.type)) {
-            setError(error, QStringLiteral("checksum.type 不认识：%1")
+            setError(error, QCoreApplication::translate("CustomProtocol", "checksum.type 不认识：%1")
                                 .arg(checksumJson.value(QStringLiteral("type")).toString()));
             return definition;
         }
         if (definition.checksum.type != CustomChecksum::Type::None) {
             if (!checksumJson.contains(QStringLiteral("offset")) || !checksumJson.contains(QStringLiteral("from"))
                 || !checksumJson.contains(QStringLiteral("to"))) {
-                setError(error, QStringLiteral("checksum 需要 offset、from、to"));
+                setError(error, QCoreApplication::translate("CustomProtocol", "checksum 需要 offset、from、to"));
                 return definition;
             }
             definition.checksum.offset = checksumJson.value(QStringLiteral("offset")).toInt(0);
             definition.checksum.size = checksumJson.value(QStringLiteral("size")).toInt(0);
             if (!endianFromName(checksumJson.value(QStringLiteral("endian")).toString(),
                                 &definition.checksum.endian)) {
-                setError(error, QStringLiteral("校验值的 endian 只能是 little 或 big"));
+                setError(error, QCoreApplication::translate("CustomProtocol", "校验值的 endian 只能是 little 或 big"));
                 return definition;
             }
             definition.checksum.from = checksumJson.value(QStringLiteral("from")).toInt(0);
@@ -641,7 +642,7 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
     const QByteArrayView frame(data.constData(), length);
     if (!tailMatches(frame)) {
         message.kind = Message::Kind::Discarded;
-        message.text = QStringLiteral("帧尾不对");
+        message.text = QCoreApplication::translate("CustomProtocol", "帧尾不对");
         return message;
     }
     if (!checksumMatches(frame, &message.text)) {
@@ -657,7 +658,7 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
         if (pos < 0 || pos + size > length) {
             message.kind = Message::Kind::Discarded;
             message.values.clear();
-            message.text = QStringLiteral("字段 %1 超出了这一帧").arg(field.name);
+            message.text = QCoreApplication::translate("CustomProtocol", "字段 %1 超出了这一帧").arg(field.name);
             return message;
         }
 
@@ -742,7 +743,7 @@ bool CustomProtocolParser::checksumMatches(QByteArrayView frame, QString *why) c
     if ((stored & mask) == (expected & mask))
         return true;
     if (why)
-        *why = QStringLiteral("校验不对：帧里是 0x%1，算出来是 0x%2")
+        *why = QCoreApplication::translate("CustomProtocol", "校验不对：帧里是 0x%1，算出来是 0x%2")
                    .arg(stored & mask, size * 2, 16, QLatin1Char('0'))
                    .arg(expected & mask, size * 2, 16, QLatin1Char('0'))
                    .toUpper().replace(QStringLiteral("0X"), QStringLiteral("0x"));
@@ -764,7 +765,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
         QStringLiteral(R"(([-+]?(?:0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)))");
     const QString trimmed = text.trimmed();
     if (trimmed.isEmpty()) {
-        setError(error, QStringLiteral("模板是空的"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "模板是空的"));
         return false;
     }
 
@@ -788,7 +789,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
             continue;
         }
         if (c == QLatin1Char('}')) {
-            setError(error, QStringLiteral("第 %1 个字符的 } 前面没有 {（要写字面上的 } 就写 }}）").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 } 前面没有 {（要写字面上的 } 就写 }}）").arg(i + 1));
             return false;
         }
         if (c.isSpace()) {
@@ -804,7 +805,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
         }
         const qsizetype close = trimmed.indexOf(QLatin1Char('}'), i + 1);
         if (close < 0) {
-            setError(error, QStringLiteral("第 %1 个字符的 { 没有配对的 }（要写字面上的 { 就写 {{）").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 { 没有配对的 }（要写字面上的 { 就写 {{）").arg(i + 1));
             return false;
         }
         const QString inside = trimmed.mid(i + 1, close - i - 1).trimmed();
@@ -819,12 +820,12 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
         meta.name = (colon >= 0 ? inside.left(colon) : inside).trimmed();
         meta.unit = colon >= 0 ? inside.mid(colon + 1).trimmed() : QString();
         if (meta.name.isEmpty()) {
-            setError(error, QStringLiteral("{ } 里要写通道名，比如 {Speed} 或 {Speed:rpm}"));
+            setError(error, QCoreApplication::translate("CustomProtocol", "{ } 里要写通道名，比如 {Speed} 或 {Speed:rpm}"));
             return false;
         }
         for (const ChannelMeta &other : found) {
             if (other.name == meta.name) {
-                setError(error, QStringLiteral("同一行模板里 {%1} 写了两次").arg(meta.name));
+                setError(error, QCoreApplication::translate("CustomProtocol", "同一行模板里 {%1} 写了两次").arg(meta.name));
                 return false;
             }
         }
@@ -835,12 +836,12 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
     regex += QStringLiteral("\\s*$");
 
     if (found.isEmpty()) {
-        setError(error, QStringLiteral("模板里没有 {通道名}，拆不出数"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "模板里没有 {通道名}，拆不出数"));
         return false;
     }
     QRegularExpression compiled(regex);
     if (!compiled.isValid()) {
-        setError(error, QStringLiteral("模板写得不对：%1").arg(compiled.errorString()));
+        setError(error, QCoreApplication::translate("CustomProtocol", "模板写得不对：%1").arg(compiled.errorString()));
         return false;
     }
     if (pattern)

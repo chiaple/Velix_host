@@ -6,6 +6,7 @@
 
 #include "comm/replaysource.h"
 
+#include <QCoreApplication>
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDialog>
@@ -887,7 +888,7 @@ void MainWindow::toggleRecording()
         updateRecordButton();
         return;
     }
-    const QString name = QStringLiteral("/Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
+    const QString name = QCoreApplication::translate("MainWindow", "/Velix 录制 %1.vxrec").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
     const QString path = QFileDialog::getSaveFileName(this, tr("录制到"), QDir::homePath() + name, tr("Velix 录制 (*.vxrec)"));
     QString error;
     QJsonObject metadata;

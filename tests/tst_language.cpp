@@ -3,12 +3,14 @@
 #include <QFile>
 #include <QStandardPaths>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "automation/automationstore.h"
 #include "data/language.h"
 
 class TestLanguage : public QObject
@@ -19,6 +21,7 @@ private slots:
     void englishTableTranslatesAnyContext();
     void languagesFromFolders();
     void tableKeepsPlaceholders();
+    void exampleFollowsLanguage();
 };
 
 void TestLanguage::englishTableTranslatesAnyContext()
@@ -88,6 +91,27 @@ void TestLanguage::tableKeepsPlaceholders()
     QVERIFY2(wrong.isEmpty(), qPrintable(name + QStringLiteral("：\n") + wrong.join(QLatin1Char('\n'))));
     QVERIFY2(!table.value(QStringLiteral("@name")).toString().isEmpty(), qPrintable(name + QStringLiteral(" 没写 @name")));
     }
+}
+
+// 切到英文：测试数据回的是英文，示例流程等的文字也得是英文，不然示例跑不通
+void TestLanguage::exampleFollowsLanguage()
+{
+    QVERIFY(Language::installTable(*QCoreApplication::instance(),
+                                   QStringLiteral(VELIX_SOURCE_DIR "/assets/i18n/en.json")) > 0);
+    const QJsonObject example = Automation::AutomationStore::example();
+    const QJsonArray flows = example.value(QStringLiteral("flows")).toArray();
+    const QJsonObject ping = flows.at(0).toObject();
+    QCOMPARE(ping.value(QStringLiteral("name")).toString(), QStringLiteral("Handshake test"));
+    const QJsonObject wait = ping.value(QStringLiteral("steps")).toArray().at(1).toObject();
+    QCOMPARE(wait.value(QStringLiteral("match")).toString(), QStringLiteral("Received command: PING"));
+    const QJsonObject versionWait = flows.at(1).toObject().value(QStringLiteral("steps")).toArray().at(3).toObject();
+    QCOMPARE(versionWait.value(QStringLiteral("extract")).toObject().value(QStringLiteral("keyword")).toString(),
+             QStringLiteral("Received command"));
+    const QString pattern = example.value(QStringLiteral("rules")).toArray().at(0).toObject()
+                                .value(QStringLiteral("extract")).toObject().value(QStringLiteral("pattern")).toString();
+    const QRegularExpressionMatch match = QRegularExpression(pattern).match(QStringLiteral("Test data: running for 7 s"));
+    QVERIFY2(match.hasMatch(), qPrintable(pattern));
+    QCOMPARE(match.captured(1), QStringLiteral("7"));
 }
 
 QTEST_GUILESS_MAIN(TestLanguage)
