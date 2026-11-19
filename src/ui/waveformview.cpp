@@ -1155,9 +1155,10 @@ void WaveformView::paintEvent(QPaintEvent *)
             m_columnRaster.drawPolyline(points, trace.color, dpr);  // 线宽 1 个逻辑像素
             m_columnPointCount += points.size();
         }
-        const QRect rows = m_columnRaster.painted();
-        if (!rows.isEmpty())
-            painter.drawImage(QPointF(plot.left(), plot.top() + rows.top() / dpr), m_columnRaster.image(), rows);
+        // 只贴画了曲线的几块，不贴整张透明画布
+        for (const QRect &part : m_columnRaster.paintedRects())
+            painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
+                              m_columnRaster.image(), part);
         m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
     } else {
         painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);

@@ -22,24 +22,39 @@ public:
     // 画布外的部分裁掉。lineWidth：线宽(物理像素)，Retina 上 1 个逻辑像素 = 2
     void drawPolyline(const std::vector<QPointF> &points, const QColor &color, double lineWidth);
 
-    // 画好的图。painted()：画了东西的那几行(整行宽)，合成到窗口时只贴这一段，不贴整张透明画布
+    // 画好的图
     const QImage &image() const { return m_image; }
-    QRect painted() const { return QRect(0, m_top, m_image.width(), qMax(0, m_bottom - m_top + 1)); }
+    // 画了东西的几块地方。画布按 kStripWidth 列分成竖条，每条只算曲线经过的那几行，相邻差不多高的竖条并成一块。
+    // 合成到窗口时只贴这几块：平滑的细曲线只占画布很小一部分，整张透明画布贴上去要多混合好几倍的像素
+    std::vector<QRect> paintedRects() const;
+    QRect paintedBounds() const;  // 上面几块合起来的范围(测试用)
+
+    static constexpr int kStripWidth = 32;
 
 private:
     void markColumn(int column, double low, double high);
     void fillColumns(const QColor &color, double lineWidth);
 
     QImage m_image;
-    // 本次画了哪几行：下次 begin 只清这几行
-    int m_top = 0;
-    int m_bottom = -1;
+    // 每个竖条这次画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次 begin 只清这几行
+    std::vector<int> m_stripTop;
+    std::vector<int> m_stripBottom;
     // 一条折线在每列扫过的最低、最高纵坐标(画一条线时用，画完清掉)
     std::vector<double> m_low;
     std::vector<double> m_high;
     int m_firstColumn = 0;
     int m_lastColumn = -1;
-    // 每列加上线宽后的上下范围(填像素时用，按需要的列数临时分配)
+    // 填像素时用(按需要的列数临时分配)：每列加上线宽后的上下范围、要写的行、整格涂满的行
     std::vector<double> m_spanTop;
     std::vector<double> m_spanBottom;
+    std::vector<int> m_rowFirst;
+    std::vector<int> m_rowLast;
+    std::vector<int> m_fullFirst;
+    std::vector<int> m_fullLast;
+    std::vector<int> m_edgeTop;
+    std::vector<int> m_edgeBottom;
+    std::vector<uint> m_edgeTopAlpha;
+    std::vector<uint> m_edgeBottomAlpha;
+    std::vector<int> m_sideFirst;
+    std::vector<int> m_sideLast;
 };

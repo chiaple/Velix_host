@@ -60,6 +60,7 @@ private slots:
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
     void jumpyDataRedrawsQuickly();
+    void liveSineTiming();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
     void performanceSourceSettings();
@@ -803,7 +804,7 @@ void TestReference::columnRasterCoverage()
         QVERIFY(std::abs(qAlpha(image.pixel(x, 11)) - 128) <= 1);
         QCOMPARE(qAlpha(image.pixel(x, 12)), 0);
     }
-    QCOMPARE(raster.painted(), QRect(0, 9, 10, 3));
+    QCOMPARE(raster.paintedBounds(), QRect(0, 9, 10, 3));
 
     // 一列里从上跳到下：整段竖线都涂满；线宽 2 时左右两列各盖住一半(竖线也是 2 个像素粗)，再往外不受影响
     raster.begin(QSize(10, 20), 1.0);
@@ -831,6 +832,24 @@ void TestReference::columnRasterCoverage()
     const QRgb mixed = raster.image().pixel(5, 10);  // 下面一半红盖在蓝上
     QCOMPARE(qAlpha(mixed), 255);
     QVERIFY(qRed(mixed) > 100 && qBlue(mixed) > 100);
+
+    // 斜着的细线：按竖条只贴曲线经过的那几行，贴的面积远小于整张画布；下次开始时也清得干干净净
+    raster.begin(QSize(320, 200), 1.0);
+    raster.drawPolyline({QPointF(0, 10), QPointF(320, 190)}, QColor(0, 0, 255), 2.0);
+    qint64 area = 0;
+    for (const QRect &rect : raster.paintedRects()) area += qint64(rect.width()) * rect.height();
+    QCOMPARE(raster.paintedBounds(), QRect(0, 9, 320, 182));
+    QVERIFY2(area * 4 < 320 * 200, "细斜线不该贴整张画布");
+    for (int x = 0; x < 320; x += 5) {
+        bool inked = false;
+        for (const QRect &rect : raster.paintedRects())
+            for (int y = 0; y < 200; ++y)
+                if (qAlpha(raster.image().pixel(x, y)) && rect.contains(x, y)) inked = true;
+        QVERIFY(inked);  // 画了的像素都在贴的范围里
+    }
+    raster.begin(QSize(320, 200), 1.0);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 320; ++x) QCOMPARE(qAlpha(raster.image().pixel(x, y)), 0);
 }
 
 void TestReference::columnRasterBreaksAndClips()
@@ -859,7 +878,7 @@ void TestReference::columnRasterBreaksAndClips()
     QVERIFY(columnPainted(0) && columnPainted(9));
     raster.drawPolyline({QPointF(4.5, -100), QPointF(4.6, 300)}, QColor(0, 0, 255), 2.0);  // 上下都伸出去的竖线
     for (int y = 0; y < 20; ++y) QCOMPARE(raster.image().pixel(4, y), qRgb(0, 0, 255));
-    QCOMPARE(raster.painted(), QRect(0, 0, 10, 20));
+    QCOMPARE(raster.paintedBounds(), QRect(0, 0, 10, 20));
 }
 
 void TestReference::jumpyDataRedrawsQuickly()
@@ -911,6 +930,30 @@ void TestReference::jumpyDataRedrawsQuickly()
     // 导出 SVG / PDF 用矢量描线，不用位图
     const auto vector = PlotExport::capture(&view, true);
     QVERIFY(!vector.picture.isNull());
+}
+
+void TestReference::liveSineTiming()
+{
+    if (!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测一个通道正弦实时滚动");
+    // 跟用户截图一样：一个通道的正弦，窗口 4917 点，Δt 776.6 µs，1000 帧/秒收数据
+    ChannelStore store(200000);
+    qint64 total = 0;
+    auto append = [&](int count) {
+        QList<QList<float>> rows;
+        for (int i = 0; i < count; ++i, ++total) rows.append(QList<float>{float(std::sin(total * 0.00976))});
+        store.appendFrames(rows);
+    };
+    append(20000);
+    TimeWindow window(&store); window.setSize(4917); window.setFrameIntervalUs(776.6);
+    TimedWaveform view(&store, &window);
+    view.resize(1380, 330); view.setShowAllChannels(true); view.setInfoVisible(false); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    for (int i = 0; i < 20; ++i) { append(8); view.repaint(); }
+    view.starts.clear(); view.costs.clear();
+    for (int i = 0; i < 200; ++i) { append(8); view.repaint(); }
+    auto costs = view.costs; std::sort(costs.begin(), costs.end());
+    qInfo() << "正弦实时滚动 DPR" << view.devicePixelRatioF() << "绘制ms p50/p95/max"
+            << costs[costs.size() / 2] << costs[size_t(costs.size() * .95)] << costs.back();
 }
 
 void TestReference::denseWaveformAntiAliased()
