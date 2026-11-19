@@ -373,13 +373,18 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     contentLayout->addLayout(modeRow);
     contentLayout->addLayout(windowGrid);
     contentLayout->addSpacing(8);
-    contentLayout->addWidget(ambientBox);
     contentLayout->addWidget(backgroundBox);
-    contentLayout->addWidget(logBox);
     contentLayout->addSpacing(4);
     contentLayout->addWidget(m_paletteTabs);
     contentLayout->addWidget(note);
     contentLayout->addWidget(list);
+    // 流光渐变、背景日志是展示性质的效果，放在最后的「实验功能」下面，不跟常用设置混在一起
+    auto *experimentalTitle = new QLabel(tr("实验功能"), content);
+    experimentalTitle->setProperty("role", "sectionTitle");
+    contentLayout->addSpacing(8);
+    contentLayout->addWidget(experimentalTitle);
+    contentLayout->addWidget(ambientBox);
+    contentLayout->addWidget(logBox);
     auto *scroll = new QScrollArea(this);
     scroll->setObjectName(QStringLiteral("appearanceScroll"));
     scroll->setWidgetResizable(true);

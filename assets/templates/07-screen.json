@@ -1,5 +1,6 @@
 {
     "name": "监控大屏",
+    "experimental": true,
     "description": "大屏模式的样板页，配合连接方式「测试数据」：粒子流(风 X / 风 Y 当矢量)、柱状图、波形、热力图看全部通道、事件流。右键空白处「全屏显示这一页」",
     "screen": true,
     "tiles": [

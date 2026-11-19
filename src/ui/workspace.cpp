@@ -108,10 +108,8 @@ const TileKind kTileKinds[] = {
     {"gauge", QT_TR_NOOP("仪表"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("用仪表指针直观显示速度、电压等实时数值。")},
     {"bars", QT_TR_NOOP("柱状图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("以柱状图比较多个通道的实时数值。")},
     {"heatmap", QT_TR_NOOP("热力图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用颜色展示多路数据随时间的变化。")},
-    {"particles", QT_TR_NOOP("粒子流"), QT_TR_NOOP("可视化"), QT_TR_NOOP("通过粒子流动展现实时通道变化。")},
     {"array", QT_TR_NOOP("阵列图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("按行列排列通道，用颜色呈现传感器阵列。")},
     {"attitude", QT_TR_NOOP("3D 姿态"), QT_TR_NOOP("可视化"), QT_TR_NOOP("将横滚、俯仰和航向映射到三维姿态模型。")},
-    {"imagecontour", QT_TR_NOOP("图像轮廓曲线"), QT_TR_NOOP("可视化"), QT_TR_NOOP("提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
     {"image", QT_TR_NOOP("实时图像"), QT_TR_NOOP("可视化"), QT_TR_NOOP("显示设备传入的实时图像帧。")},
     {"xy", QT_TR_NOOP("XY 散点"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将两路通道映射到 X/Y 轴，观察轨迹和李萨如图。")},
     {"trajectory", QT_TR_NOOP("3D 轨迹"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将通道值与时间组合成可旋转的三维轨迹。")},
@@ -121,6 +119,9 @@ const TileKind kTileKinds[] = {
     {"console", QT_TR_NOOP("命令行"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("查看设备收发文本，并发送调试命令。")},
     {"feed", QT_TR_NOOP("事件流"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("以事件流查看接收、连接和自动化提示。")},
     {"frames", QT_TR_NOOP("协议帧"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("检查协议帧、原始十六进制、解析值和异常原因。")},
+    // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
+    {"particles", QT_TR_NOOP("粒子流"), QT_TR_NOOP("实验"), QT_TR_NOOP("通过粒子流动展现实时通道变化。")},
+    {"imagecontour", QT_TR_NOOP("图像轮廓曲线"), QT_TR_NOOP("实验"), QT_TR_NOOP("提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
@@ -866,7 +867,10 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
                    [this] { emit presentRequested(!m_presenting); });
-    QAction *screen = menu.addAction(tr("大屏模式"), this, [canvas](bool on) { canvas->setScreen(on); });
+    // 展示用的功能收进「实验」子菜单，不跟常用的混在一起
+    QMenu *experimental = menu.addMenu(tr("实验"));
+    experimental->setToolTipsVisible(true);
+    QAction *screen = experimental->addAction(tr("大屏模式"), this, [canvas](bool on) { canvas->setScreen(on); });
     screen->setCheckable(true);
     screen->setChecked(canvas->isScreen());
     screen->setToolTip(tr("这一页换成监控大屏的样子：纯黑底、细线框、等宽数字。只影响这一页"));
@@ -1206,10 +1210,24 @@ QMenu *Workspace::templateMenu()
         return m_templateMenu;
     m_templateMenu = new QMenu(tr("从模板新建页面"), this);
     m_templateMenu->setToolTipsVisible(true);
+    // 模板里写了 "experimental": true 的(展示、演示性质)放进最后的「实验」子菜单
+    QMenu *experimental = nullptr;
     for (const QJsonObject &pageTemplate : pageTemplates()) {
-        QAction *action = m_templateMenu->addAction(pageTemplate.value("name").toString(), this,
-                                                    [this, pageTemplate] { addPageFromTemplate(pageTemplate); });
+        QMenu *target = m_templateMenu;
+        if (pageTemplate.value("experimental").toBool()) {
+            if (!experimental) {
+                experimental = new QMenu(tr("实验"), m_templateMenu);
+                experimental->setToolTipsVisible(true);
+            }
+            target = experimental;
+        }
+        QAction *action = target->addAction(pageTemplate.value("name").toString(), this,
+                                            [this, pageTemplate] { addPageFromTemplate(pageTemplate); });
         action->setToolTip(pageTemplate.value("description").toString());
+    }
+    if (experimental) {
+        m_templateMenu->addSeparator();
+        m_templateMenu->addMenu(experimental);
     }
     return m_templateMenu;
 }
