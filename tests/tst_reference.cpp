@@ -1,5 +1,6 @@
 // 波形图的参考波形：读 CSV、存进布局再读回、文件没了不出错
 #include <QDir>
+#include <QSet>
 #include <ctime>
 #include <QFile>
 #include <QJsonObject>
@@ -806,23 +807,41 @@ void TestReference::columnRasterCoverage()
     }
     QCOMPARE(raster.paintedBounds(), QRect(0, 9, 10, 3));
 
-    // 一列里从上跳到下：整段竖线都涂满；线宽 2 时左右两列各盖住一半(竖线也是 2 个像素粗)，再往外不受影响
+    // 一列里从上跳到下：整段竖线都涂满；线宽 2 时线往左右各宽出约一个像素，左右两列也盖住，再往外不受影响
     raster.begin(QSize(10, 20), 1.0);
     QCOMPARE(qAlpha(raster.image().pixel(4, 10)), 0);  // 只清上次画过的几行，也清干净了
-    raster.drawPolyline({QPointF(2.2, 2), QPointF(2.8, 18)}, QColor(255, 0, 0), 2.0);
+    raster.drawPolyline({QPointF(2.5, 2), QPointF(2.5, 18)}, QColor(255, 0, 0), 2.0);
     for (int y = 1; y < 19; ++y) QCOMPARE(raster.image().pixel(2, y), qRgb(255, 0, 0));
     for (int y = 2; y < 18; ++y) {
-        QVERIFY(std::abs(qAlpha(raster.image().pixel(1, y)) - 128) <= 1);
-        QVERIFY(std::abs(qAlpha(raster.image().pixel(3, y)) - 128) <= 1);
+        QVERIFY(qAlpha(raster.image().pixel(1, y)) > 100 && qAlpha(raster.image().pixel(1, y)) < 255);
+        QVERIFY(qAlpha(raster.image().pixel(3, y)) > 100 && qAlpha(raster.image().pixel(3, y)) < 255);
     }
     for (int y = 0; y < 20; ++y) {
         QCOMPARE(qAlpha(raster.image().pixel(0, y)), 0);
         QCOMPARE(qAlpha(raster.image().pixel(4, y)), 0);
     }
-    // 线宽 1：竖线只占自己这一列
+    // 线宽 1：竖线基本只占自己这一列，旁边最多沾一点
     raster.begin(QSize(10, 20), 1.0);
-    raster.drawPolyline({QPointF(2.2, 2), QPointF(2.8, 18)}, QColor(255, 0, 0), 1.0);
-    for (int y = 0; y < 20; ++y) QCOMPARE(qAlpha(raster.image().pixel(1, y)), 0);
+    raster.drawPolyline({QPointF(2.5, 2), QPointF(2.5, 18)}, QColor(255, 0, 0), 1.0);
+    for (int y = 0; y < 20; ++y) {
+        QVERIFY(qAlpha(raster.image().pixel(1, y)) < 100);
+        QCOMPARE(qAlpha(raster.image().pixel(0, y)), 0);
+    }
+
+    // 陡的斜线(数据突变)：左边缘随着行慢慢挪过去，边上那个像素的深浅一行行渐变。
+    // 一列一根竖条的画法是台阶：边上的像素只有一两种深浅
+    raster.begin(QSize(40, 40), 1.0);
+    raster.drawPolyline({QPointF(10, 0), QPointF(20, 40)}, QColor(0, 0, 255), 2.0);
+    QSet<int> edgeShades;
+    for (int y = 4; y < 36; ++y) {
+        for (int x = 0; x < 40; ++x) {
+            const int a = qAlpha(raster.image().pixel(x, y));
+            if (a == 0) continue;
+            edgeShades.insert(a / 16);
+            break;
+        }
+    }
+    QVERIFY2(edgeShades.size() >= 4, "陡斜线的左边缘是台阶，没有横向抗锯齿");
 
     // 两条线叠在一起：后画的盖在上面，半透明边缘跟底下的颜色混合
     raster.begin(QSize(10, 20), 1.0);
@@ -867,10 +886,11 @@ void TestReference::columnRasterBreaksAndClips()
             if (qAlpha(raster.image().pixel(x, y))) return true;
         return false;
     };
+    // 线宽让两头各沾一点相邻的列，中间断开的地方(第 3、4 列)一点都没有
     QVERIFY(columnPainted(0) && columnPainted(1));
-    QVERIFY(!columnPainted(2) && !columnPainted(3) && !columnPainted(4));
+    QVERIFY(!columnPainted(3) && !columnPainted(4));
     QVERIFY(columnPainted(5) && columnPainted(6));
-    QVERIFY(!columnPainted(7) && columnPainted(8) && !columnPainted(9));
+    QVERIFY(columnPainted(8));
 
     // 画布外的点：横向裁掉，纵向裁到画布里，不越界
     raster.begin(QSize(10, 20), 2.0);

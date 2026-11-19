@@ -8,6 +8,7 @@
 namespace {
 
 constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr int kSub = ColumnRaster::kSubsamples;
 
 // 预乘透明度的 ARGB 像素(跟 QImage::Format_ARGB32_Premultiplied 一样)四个通道同时乘 a / 255。
 // 跟 Qt 自己混合像素用的整数算法一样：红蓝、透明度绿两组各占 16 位，一次乘法算两个通道，不用浮点
@@ -29,6 +30,26 @@ inline QRgb blendAlpha(QRgb destination, QRgb solid, uint a)
     return source + byteMul(destination, 255 - qAlpha(source));
 }
 
+// 一个子列在某一列像素里盖住哪几行：整格盖满的几行，最上、最下那一格各盖住多少(0 ~ 255)
+struct SubSpan
+{
+    bool empty = true;
+    int topRow = 0, bottomRow = -1;      // 盖到的第一行、最后一行
+    int fullFirst = 0, fullLast = -1;    // 整格盖满的几行
+    uint topAlpha = 0, bottomAlpha = 0;  // 最上、最下那一格盖住多少(只有一格时都在 topAlpha)
+
+    uint at(int y) const
+    {
+        if (y >= fullFirst && y <= fullLast)
+            return 255;
+        if (y == topRow)
+            return topAlpha;
+        if (y == bottomRow)
+            return bottomAlpha;
+        return 0;
+    }
+};
+
 } // namespace
 
 void ColumnRaster::begin(const QSize &size, qreal dpr)
@@ -37,8 +58,8 @@ void ColumnRaster::begin(const QSize &size, qreal dpr)
     if (m_image.size() != size) {
         m_image = QImage(size, QImage::Format_ARGB32_Premultiplied);
         m_image.fill(Qt::transparent);
-        m_low.assign(size_t(qMax(0, size.width())), kInf);
-        m_high.assign(size_t(qMax(0, size.width())), -kInf);
+        m_low.assign(size_t(qMax(0, size.width())) * kSub, kInf);
+        m_high.assign(m_low.size(), -kInf);
     } else {
         // 上次每个竖条只画了这几行，只清这几行
         for (size_t i = 0; i < m_stripTop.size(); ++i) {
@@ -51,55 +72,57 @@ void ColumnRaster::begin(const QSize &size, qreal dpr)
     m_image.setDevicePixelRatio(dpr);
     m_stripTop.assign(strips, size.height());
     m_stripBottom.assign(strips, -1);
-    m_firstColumn = m_image.width();
-    m_lastColumn = -1;
+    m_firstSub = int(m_low.size());
+    m_lastSub = -1;
 }
 
-void ColumnRaster::markColumn(int column, double low, double high)
+void ColumnRaster::markSub(int sub, double low, double high)
 {
-    double &l = m_low[size_t(column)];
-    double &h = m_high[size_t(column)];
+    double &l = m_low[size_t(sub)];
+    double &h = m_high[size_t(sub)];
     l = std::min(l, low);
     h = std::max(h, high);
-    m_firstColumn = std::min(m_firstColumn, column);
-    m_lastColumn = std::max(m_lastColumn, column);
+    m_firstSub = std::min(m_firstSub, sub);
+    m_lastSub = std::max(m_lastSub, sub);
 }
 
 void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor &color, double lineWidth)
 {
-    const int width = m_image.width();
-    if (width <= 0 || m_image.height() <= 0)
+    const int subs = int(m_low.size());
+    if (subs <= 0 || m_image.height() <= 0)
         return;
 
     QPointF previous;
     bool connected = false;
-    for (const QPointF &point : points) {
-        if (!std::isfinite(point.x()) || !std::isfinite(point.y())) {
+    for (const QPointF &original : points) {
+        if (!std::isfinite(original.x()) || !std::isfinite(original.y())) {
             connected = false;  // NaN：断线
             continue;
         }
-        // 点本身落在哪一列(前后都断线的孤立点也要画出来)
-        const double column = std::floor(point.x());
-        if (column >= 0 && column < width)
-            markColumn(int(column), point.y(), point.y());
+        // 横坐标换成子列：一个像素列分成 kSub 个子列
+        const QPointF point(original.x() * kSub, original.y());
+        // 点本身落在哪个子列(前后都断线的孤立点也要画出来)
+        const double sub = std::floor(point.x());
+        if (sub >= 0 && sub < subs)
+            markSub(int(sub), point.y(), point.y());
 
         if (connected) {
             QPointF a = previous, b = point;
             if (b.x() < a.x())
                 std::swap(a, b);
-            if (b.x() >= 0 && a.x() < width) {
+            if (b.x() >= 0 && a.x() < subs) {
                 const int first = int(std::max(0.0, std::floor(a.x())));
-                const int last = int(std::min(double(width - 1), std::floor(b.x())));
+                const int last = int(std::min(double(subs - 1), std::floor(b.x())));
                 const double dx = b.x() - a.x();
                 const double slope = dx > 0 ? (b.y() - a.y()) / dx : 0.0;
-                for (int c = first; c <= last; ++c) {
-                    // 这条线段在第 c 列里的那一截：两头的纵坐标
+                for (int s = first; s <= last; ++s) {
+                    // 这条线段在第 s 个子列里的那一截：两头的纵坐标
                     double y1 = a.y(), y2 = b.y();
                     if (dx > 0) {
-                        y1 = a.y() + (std::max(a.x(), double(c)) - a.x()) * slope;
-                        y2 = a.y() + (std::min(b.x(), double(c + 1)) - a.x()) * slope;
+                        y1 = a.y() + (std::max(a.x(), double(s)) - a.x()) * slope;
+                        y2 = a.y() + (std::min(b.x(), double(s + 1)) - a.x()) * slope;
                     }
-                    markColumn(c, std::min(y1, y2), std::max(y1, y2));
+                    markSub(s, std::min(y1, y2), std::max(y1, y2));
                 }
             }
         }
@@ -111,94 +134,45 @@ void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor
 
 void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
 {
-    if (m_firstColumn > m_lastColumn)
+    if (m_firstSub > m_lastSub)
         return;
-    const int width = m_image.width();
+    const int subs = int(m_low.size());
     const int height = m_image.height();
     const double half = lineWidth / 2.0;
-    // 线有粗细，竖着的那一截也要左右各宽出半个线宽：线宽 2(Retina)时左右相邻两列各盖住一半。
-    // 只算紧挨着的两列，线宽再大也够用(一般是 1 ~ 2 个物理像素)
-    const double side = std::clamp(half - 0.5, 0.0, 1.0);
+    // 线有粗细：每个子列的范围再并上左右 radius 个子列的(横向加粗)，上下各加半个线宽(纵向加粗)。
+    // 子列宽 1 / kSub 像素，加粗后线宽约 (2 × radius + 1) / kSub 像素
+    const int radius = std::max(0, int(std::ceil((lineWidth * kSub - 1.0) / 2.0)));
     const QRgb solid = qPremultiply(color.rgba());
     const bool opaque = color.alpha() == 255;
     QRgb *bits = reinterpret_cast<QRgb *>(m_image.bits());
     const qsizetype stride = m_image.bytesPerLine() / qsizetype(sizeof(QRgb));  // 一行多少个像素
 
-    // 1. 每列加上线宽、裁到画布里的范围 [top, bottom)，top >= bottom 表示这列没东西。
-    //    下标比列号多 1，左右各留一个空位，取相邻列时不用判断越界
-    const int from = std::max(0, m_firstColumn - 1);
-    const int to = std::min(width - 1, m_lastColumn + 1);
-    const size_t count = size_t(to - from + 3);
-    m_spanTop.assign(count, 0.0);
-    m_spanBottom.assign(count, 0.0);
-    for (int c = m_firstColumn; c <= m_lastColumn; ++c) {
-        double &low = m_low[size_t(c)];
-        double &high = m_high[size_t(c)];
+    // 1. 横向加粗后每个子列的上下范围(上面小、下面大)，再上下各加半个线宽、裁到画布里
+    const int from = std::max(0, m_firstSub - radius);
+    const int to = std::min(subs - 1, m_lastSub + radius);
+    m_spanTop.assign(size_t(to - from + 1), 0.0);
+    m_spanBottom.assign(m_spanTop.size(), 0.0);
+    for (int s = from; s <= to; ++s) {
+        double low = kInf, high = -kInf;
+        const int left = std::max(m_firstSub, s - radius), right = std::min(m_lastSub, s + radius);
+        for (int n = left; n <= right; ++n) {
+            low = std::min(low, m_low[size_t(n)]);
+            high = std::max(high, m_high[size_t(n)]);
+        }
         if (low <= high) {
-            // 纵坐标往下增大：low 是这列最上面，high 是最下面
-            m_spanTop[size_t(c - from + 1)] = std::max(0.0, low - half);
-            m_spanBottom[size_t(c - from + 1)] = std::min(double(height), high + half);
+            m_spanTop[size_t(s - from)] = std::max(0.0, low - half);
+            m_spanBottom[size_t(s - from)] = std::min(double(height), high + half);
         }
-        low = kInf;
-        high = -kInf;
     }
+    for (int s = m_firstSub; s <= m_lastSub; ++s) {
+        m_low[size_t(s)] = kInf;
+        m_high[size_t(s)] = -kInf;
+    }
+    m_firstSub = subs;
+    m_lastSub = -1;
 
-    // 2. 每列要写哪几行、每行盖住多少，先换成整数算好，逐个像素时只做整数比较：
-    //    自己整格盖满的几行(直接涂)、自己最上和最下那一格(按小数部分)、左右相邻列盖到的几行(盖住 side)
-    m_rowFirst.assign(count, 0);
-    m_rowLast.assign(count, -1);
-    m_fullFirst.assign(count, 0);
-    m_fullLast.assign(count, -1);
-    m_edgeTop.assign(count, -1);
-    m_edgeBottom.assign(count, -1);
-    m_edgeTopAlpha.assign(count, 0);
-    m_edgeBottomAlpha.assign(count, 0);
-    m_sideFirst.assign(count, 0);
-    m_sideLast.assign(count, -1);
-    const uint sideAlpha = uint(side * 255.0 + 0.5);
     auto alpha = [](double coverage) { return uint(std::clamp(coverage, 0.0, 1.0) * 255.0 + 0.5); };
-    for (int c = from; c <= to; ++c) {
-        const size_t i = size_t(c - from + 1);
-        int first = height, last = -1;
-        const double top = m_spanTop[i], bottom = m_spanBottom[i];
-        if (top < bottom) {
-            const int topRow = int(std::floor(top));
-            const int bottomRow = std::min(height - 1, int(std::ceil(bottom)) - 1);
-            first = topRow;
-            last = bottomRow;
-            if (topRow == bottomRow) {
-                m_edgeTop[i] = topRow;
-                m_edgeTopAlpha[i] = alpha(bottom - top);  // 整段落在一格里
-            } else {
-                m_edgeTop[i] = topRow;
-                m_edgeTopAlpha[i] = alpha(double(topRow + 1) - top);
-                m_edgeBottom[i] = bottomRow;
-                m_edgeBottomAlpha[i] = alpha(bottom - double(bottomRow));
-                m_fullFirst[i] = topRow + 1;
-                m_fullLast[i] = bottomRow - 1;
-            }
-        }
-        if (sideAlpha > 0) {
-            // 相邻列盖到的行(两头不足一格的也按 side 算，差别看不出来)
-            int sideFirst = height, sideLast = -1;
-            for (size_t n : {i - 1, i + 1}) {
-                if (m_spanTop[n] < m_spanBottom[n]) {
-                    sideFirst = std::min(sideFirst, int(std::floor(m_spanTop[n])));
-                    sideLast = std::max(sideLast, std::min(height - 1, int(std::ceil(m_spanBottom[n])) - 1));
-                }
-            }
-            m_sideFirst[i] = sideFirst;
-            m_sideLast[i] = sideLast;
-            first = std::min(first, sideFirst);
-            last = std::max(last, sideLast);
-        }
-        m_rowFirst[i] = first;
-        m_rowLast[i] = last;
-    }
-
-    // 3. 一列一列按段写：整格涂满的一段、左右相邻列盖到(自己没盖到)的上下两段、自己最上最下两格。
-    //    每段在一个循环里连续写，不用逐个像素判断(数据是噪声时相邻像素情况各不相同，逐个判断很慢)。
-    //    相邻的列在内存里挨着，一列写完下一列还在缓存里
+    // 连续几行写同一个覆盖：一个循环写完
     auto paintRows = [&](QRgb *column, int firstRow, int lastRow, uint a) {
         QRgb *pixel = column + stride * firstRow;
         if (a >= 255 && opaque) {
@@ -209,39 +183,68 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
                 *pixel = blendAlpha(*pixel, solid, a);
         }
     };
-    for (int c = from; c <= to; ++c) {
-        const size_t i = size_t(c - from + 1);
-        if (m_rowFirst[i] > m_rowLast[i])
+
+    // 2. 一列一列写：一列像素的覆盖 = 它的 kSub 个子列各自覆盖的平均(横向抗锯齿)，每个子列在纵向上
+    //    两头那一格按小数部分(纵向抗锯齿)。所有子列都整格盖满的几行直接涂(数据跳变大时绝大部分在这里)，
+    //    其余的行逐行把子列的覆盖加起来。相邻的列在内存里挨着，一列写完下一列还在缓存里
+    for (int c = from / kSub; c <= to / kSub; ++c) {
+        SubSpan span[kSub];
+        int rowFirst = height, rowLast = -1;
+        int solidFirst = 0, solidLast = height - 1;
+        for (int k = 0; k < kSub; ++k) {
+            const int s = c * kSub + k;
+            SubSpan &sub = span[k];
+            if (s < from || s > to || !(m_spanTop[size_t(s - from)] < m_spanBottom[size_t(s - from)])) {
+                solidLast = -1;  // 有子列没东西：这一列没有整格盖满的行
+                continue;
+            }
+            const double top = m_spanTop[size_t(s - from)], bottom = m_spanBottom[size_t(s - from)];
+            sub.empty = false;
+            sub.topRow = int(std::floor(top));
+            sub.bottomRow = std::min(height - 1, int(std::ceil(bottom)) - 1);
+            if (sub.topRow == sub.bottomRow) {
+                sub.topAlpha = alpha(bottom - top);  // 整段落在一格里
+                sub.bottomRow = -1;
+            } else {
+                sub.topAlpha = alpha(double(sub.topRow + 1) - top);
+                sub.bottomAlpha = alpha(bottom - double(sub.bottomRow));
+                sub.fullFirst = sub.topRow + 1;
+                sub.fullLast = sub.bottomRow - 1;
+            }
+            rowFirst = std::min(rowFirst, sub.topRow);
+            rowLast = std::max(rowLast, std::max(sub.topRow, sub.bottomRow));
+            solidFirst = std::max(solidFirst, sub.fullFirst);
+            solidLast = std::min(solidLast, sub.fullLast);
+        }
+        if (rowFirst > rowLast)
             continue;
         const size_t strip = size_t(c / kStripWidth);
-        m_stripTop[strip] = std::min(m_stripTop[strip], m_rowFirst[i]);
-        m_stripBottom[strip] = std::max(m_stripBottom[strip], m_rowLast[i]);
+        m_stripTop[strip] = std::min(m_stripTop[strip], rowFirst);
+        m_stripBottom[strip] = std::max(m_stripBottom[strip], rowLast);
+
         QRgb *column = bits + c;
-        const bool own = m_edgeTop[i] >= 0;
-        // 自己没盖到的行里，相邻列盖到的部分：自己范围的上面一段、下面一段(自己整列没东西时就是整段)
-        if (m_sideFirst[i] <= m_sideLast[i]) {
-            const int ownFirst = own ? m_edgeTop[i] : height;
-            const int ownLast = own ? std::max(m_edgeTop[i], m_edgeBottom[i]) : height - 1;
-            paintRows(column, m_sideFirst[i], std::min(m_sideLast[i], ownFirst - 1), sideAlpha);
-            paintRows(column, std::max(m_sideFirst[i], ownLast + 1), m_sideLast[i], sideAlpha);
-        }
-        if (!own)
-            continue;
-        paintRows(column, m_fullFirst[i], m_fullLast[i], 255);
-        // 最上、最下那一格：自己盖住的小数部分，跟相邻列盖到的比，取大的
-        auto edge = [&](int y, uint a) {
-            if (y < 0)
-                return;
-            if (y >= m_sideFirst[i] && y <= m_sideLast[i])
-                a = std::max(a, sideAlpha);
-            paintRows(column, y, y, a);
+        auto blendRows = [&](int firstRow, int lastRow) {
+            QRgb *pixel = column + stride * firstRow;
+            for (int y = firstRow; y <= lastRow; ++y, pixel += stride) {
+                uint sum = 0;
+                for (const SubSpan &sub : span)
+                    if (!sub.empty)
+                        sum += sub.at(y);
+                const uint a = (sum + kSub / 2) / kSub;
+                if (a >= 255 && opaque)
+                    *pixel = solid;
+                else if (a > 0)
+                    *pixel = blendAlpha(*pixel, solid, a);
+            }
         };
-        edge(m_edgeTop[i], m_edgeTopAlpha[i]);
-        if (m_edgeBottom[i] != m_edgeTop[i])
-            edge(m_edgeBottom[i], m_edgeBottomAlpha[i]);
+        if (solidFirst <= solidLast) {
+            blendRows(rowFirst, solidFirst - 1);
+            paintRows(column, solidFirst, solidLast, 255);
+            blendRows(solidLast + 1, rowLast);
+        } else {
+            blendRows(rowFirst, rowLast);
+        }
     }
-    m_firstColumn = width;
-    m_lastColumn = -1;
 }
 
 std::vector<QRect> ColumnRaster::paintedRects() const

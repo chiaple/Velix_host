@@ -10,6 +10,7 @@
 //
 // 波形的横坐标只增不减，一条连续的折线在一个像素列里扫过的一定是一整段竖直区间(从最低点到最高点)。
 // 所以不用描线：每列算出这段区间，上下各加半个线宽，中间整格涂满，两头按覆盖比例半透明(相当于抗锯齿)。
+// 左右方向的抗锯齿：每列再细分成 kSubsamples 个子列分别算，一个像素的覆盖是它几个子列的平均。
 // 数据剧烈跳变时，降采样后几乎每列都是一条从底到顶的竖线，QPainter 抗锯齿描线的耗时跟覆盖的像素数成正比，
 // 一个通道要几十毫秒；按列填只是逐行写内存，快一个数量级，纵轴每帧都变、整屏重画也不卡。
 class ColumnRaster
@@ -30,31 +31,24 @@ public:
     QRect paintedBounds() const;  // 上面几块合起来的范围(测试用)
 
     static constexpr int kStripWidth = 32;
+    // 一个像素列分成几个子列分别算，再按子列盖住的比例混合：陡的线段(数据突变)左右边缘也是平滑的，
+    // 不会因为每列画成一根竖条而出现台阶
+    static constexpr int kSubsamples = 4;
 
 private:
-    void markColumn(int column, double low, double high);
+    void markSub(int sub, double low, double high);
     void fillColumns(const QColor &color, double lineWidth);
 
     QImage m_image;
     // 每个竖条这次画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次 begin 只清这几行
     std::vector<int> m_stripTop;
     std::vector<int> m_stripBottom;
-    // 一条折线在每列扫过的最低、最高纵坐标(画一条线时用，画完清掉)
+    // 一条折线在每个子列扫过的最低、最高纵坐标(画一条线时用，画完清掉)
     std::vector<double> m_low;
     std::vector<double> m_high;
-    int m_firstColumn = 0;
-    int m_lastColumn = -1;
-    // 填像素时用(按需要的列数临时分配)：每列加上线宽后的上下范围、要写的行、整格涂满的行
+    int m_firstSub = 0;
+    int m_lastSub = -1;
+    // 横向加粗、纵向加上线宽之后每个子列的上下范围(填像素时临时用)
     std::vector<double> m_spanTop;
     std::vector<double> m_spanBottom;
-    std::vector<int> m_rowFirst;
-    std::vector<int> m_rowLast;
-    std::vector<int> m_fullFirst;
-    std::vector<int> m_fullLast;
-    std::vector<int> m_edgeTop;
-    std::vector<int> m_edgeBottom;
-    std::vector<uint> m_edgeTopAlpha;
-    std::vector<uint> m_edgeBottomAlpha;
-    std::vector<int> m_sideFirst;
-    std::vector<int> m_sideLast;
 };
