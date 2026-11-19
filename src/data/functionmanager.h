@@ -125,6 +125,12 @@ public:
     void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
     double currentTime() const;
 
+    // 没有设备数据时每次补帧最多花多少毫秒，超时剩下的帧跳过(脚本慢时不让界面卡死)。
+    // 程序里一直是默认值；单元测试一次补上万帧还要求一帧不差，放宽(见 tests/scripttimeout.h)
+    static constexpr int kDefaultIdleBudgetMs = 10;
+    static int idleBudgetMs();
+    static void setIdleBudgetMs(int ms);
+
 public slots:
     void processFrames(const QList<QList<float>> &frames);
 
@@ -148,6 +154,7 @@ private:
     void appendOutputs(Runtime &runtime);
     int idleSampleRate() const;
     void resetIdle();
+    void reportBusyTime();  // 每个 function 这一批花的时间交给 PerfMonitor(卡顿提示用)
     void onIdle();
     // 跑一次 function，成功时把每个输出的值交给 write(输出在数据中心的编号, 值)
     void run(int functionIndex, qint64 frame, double time, double rate, const QHash<QString, int> *columns,

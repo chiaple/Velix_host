@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "data/perfmonitor.h"
 #include "ui/ambientrenderer.h"
 #include "ui/connectionpopover.h"
 
@@ -829,6 +830,11 @@ void MainWindow::setupStatusBar()
     m_channelSendLabel->setToolTip(tr("右键通道可以停止或修改通道发送"));
     statusBar()->addWidget(m_channelSendLabel);
     m_channelSendLabel->hide();
+    // 卡顿提示放在链路统计左边，平时不显示
+    m_perfLabel = new QLabel(this);
+    m_perfLabel->setProperty("role", "perfWarning");
+    m_perfLabel->hide();
+    statusBar()->addPermanentWidget(m_perfLabel);
     statusBar()->addPermanentWidget(m_statsLabel);  // 靠右，不会被临时消息盖住
 
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
@@ -869,6 +875,87 @@ void MainWindow::setupStatusBar()
     connect(timer, &QTimer::timeout, this, &MainWindow::updateLinkStats);
     timer->start(1000);
     connect(timer, &QTimer::timeout, this, &MainWindow::updateRecordButton);
+    connect(timer, &QTimer::timeout, this, &MainWindow::updatePerfHint);
+    m_perfClock.start();
+}
+
+// 卡顿提示。function、波形图画图、规则、流程都在主线程上算，每样把花的时间交给 PerfMonitor；
+// 这里每秒取一次：哪一样一秒里占了 300 ms 以上(界面已经明显一顿一顿)，或者主线程被一个事件卡住很久，
+// 就在状态栏标出来，悬停看是谁、占了多少、怎么减轻；同一个原因一分钟内在命令行和运行日志里只写一次
+void MainWindow::updatePerfHint()
+{
+    const double seconds = qMax(0.001, m_perfClock.restart() / 1000.0);
+    const QList<PerfMonitor::Usage> usage = PerfMonitor::take();
+    const QList<PerfMonitor::Stall> stalls = PerfMonitor::takeStalls();
+    constexpr double kBusyMsPerSecond = 300.0;
+
+    auto describe = [](const PerfMonitor::Usage &item) {
+        switch (item.kind) {
+        case PerfMonitor::Kind::Function:
+            return tr("function「%1」").arg(item.name);
+        case PerfMonitor::Kind::Waveform:
+            return item.name.isEmpty() ? tr("波形图") : tr("波形图(%1)").arg(item.name);
+        case PerfMonitor::Kind::Rules:
+            return tr("触发规则");
+        case PerfMonitor::Kind::Flow:
+            return item.name.isEmpty() ? tr("自动化流程") : tr("流程「%1」").arg(item.name);
+        }
+        return QString();
+    };
+    auto advice = [](PerfMonitor::Kind kind) {
+        switch (kind) {
+        case PerfMonitor::Kind::Function:
+            return tr("每来一帧数据(持续生成时每个采样点)都要跑一遍脚本：把脚本写简单些(循环、大数组放到 ctx.state 里只算一次)，"
+                      "或者降低设备的发送帧率 / 持续生成的采样率");
+        case PerfMonitor::Kind::Waveform:
+            return tr("画的点太多：减少横轴显示的点数、少显示几个通道，或者把这个波形图缩小一些");
+        case PerfMonitor::Kind::Rules:
+            return tr("每一行数据都要跟每条规则比一遍：停用用不着的规则，正则写简单些");
+        case PerfMonitor::Kind::Flow:
+            return tr("流程在等的条件每行 / 每帧都要检查：正则写简单些");
+        }
+        return QString();
+    };
+
+    QString cause;    // 状态栏上的短句
+    QString detail;   // 悬停提示和命令行里的完整说明
+    QString key;      // 同一个原因不重复写进命令行
+    if (!usage.isEmpty() && usage.first().ms / seconds >= kBusyMsPerSecond) {
+        const PerfMonitor::Usage &top = usage.first();
+        const int percent = qRound(top.ms / seconds / 10.0);  // 一秒 1000 ms，占百分之几
+        cause = tr("⚠ 卡顿：%1").arg(describe(top));
+        detail = tr("%1每秒占主线程 %2 ms(%3%)，界面会一顿一顿。%4")
+                     .arg(describe(top)).arg(qRound(top.ms / seconds)).arg(percent).arg(advice(top.kind));
+        key = describe(top);
+    } else if (!stalls.isEmpty()) {
+        const auto worst = std::max_element(stalls.cbegin(), stalls.cend(),
+                                            [](const auto &a, const auto &b) { return a.ms < b.ms; });
+        if (worst->ms >= 300) {
+            cause = tr("⚠ 界面卡住了 %1 ms").arg(worst->ms);
+            detail = tr("主线程处理一件事(%1)用了 %2 ms，这段时间界面没有反应。").arg(worst->what).arg(worst->ms);
+            key = QStringLiteral("stall:") + worst->what;
+        }
+    }
+
+    if (cause.isEmpty()) {
+        if (m_perfLabel->isVisible() && ++m_perfQuietSeconds >= 5)
+            m_perfLabel->hide();  // 连着 5 秒正常了才收起，免得一闪一闪
+        return;
+    }
+    m_perfQuietSeconds = 0;
+    // 悬停提示里再列出这一秒占得最多的几样，方便对比
+    QStringList top;
+    for (int i = 0; i < usage.size() && i < 4; ++i)
+        top << tr("%1：%2 ms").arg(describe(usage.at(i))).arg(qRound(usage.at(i).ms / seconds));
+    m_perfLabel->setText(cause);
+    m_perfLabel->setToolTip(top.isEmpty() ? detail : detail + tr("\n\n这一秒主线程上：\n") + top.join(QLatin1Char('\n')));
+    m_perfLabel->show();
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - m_perfHinted.value(key, 0) >= 60000) {
+        m_perfHinted.insert(key, now);
+        m_console->appendInfo(detail);  // 命令行的提示也会记进运行日志
+    }
 }
 
 void MainWindow::toggleRecording()

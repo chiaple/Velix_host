@@ -1138,6 +1138,12 @@ QLabel[role="matchResult"][state="error"] {
 
 /* ---------- 文件区、文件传输 ---------- */
 
+/* 状态栏的卡顿提示 */
+QLabel[role="perfWarning"] {
+    color: @warning;
+    padding: 0 8px;
+}
+
 /* 文件不在了这类出错的说明文字 */
 QLabel[role="hintError"] {
     color: @danger;

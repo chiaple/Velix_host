@@ -55,6 +55,7 @@ public:
 
     // "显示全部"：以后新出现的通道也自动显示
     bool showsAllChannels() const { return m_showAll; }
+    QString perfName() const;  // 卡顿提示里的称呼：前几个通道的名字
     void setShowAllChannels(bool showAll);
 
     bool isChannelShown(int index) const { return m_showAll || m_shown.contains(index); }

@@ -1,10 +1,14 @@
 #include "data/functionmanager.h"
+#include "data/perfmonitor.h"
+
+#include <QElapsedTimer>
 
 #include <QJSEngine>
 #include <QJSValue>
 #include <QJsonObject>
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 
@@ -23,10 +27,13 @@ struct FunctionManager::Runtime
     int sampleRate = 1000;  // 没有设备数据时的生成采样率：tick.sampleRate，没写就用定义里的
     bool legacySlotless = false;  // 老布局没存位置、恢复时没有设备通道：收到设备数据时挪到后面
     bool needsOutputs = false;    // 输出已经拿掉，等这一批设备通道建好后再追加
+    qint64 busyNs = 0;  // 攒着的脚本耗时，一批帧算完交给 PerfMonitor(每次调用都交太碎)
 };
 
 namespace {
 constexpr int kIdleIntervalMs = 20;
+// 每次补帧(每 20 ms 一次)最多花这么久，脚本再慢也至少留一半时间给界面
+std::atomic<int> g_idleBudgetMs{FunctionManager::kDefaultIdleBudgetMs};
 constexpr double kActualIdleSeconds = 0.15;  // 设备停了这么久才开始补帧
 constexpr int kMinIdleRate = 1;
 constexpr int kMaxIdleRate = 10000;
@@ -470,7 +477,16 @@ void FunctionManager::advanceIdleTo(double seconds)
     // 界面长时间卡住后最多补一秒，避免一次生成几百万帧让界面继续卡
     const int count = int(qMin(std::floor(pending + 1e-9), double(rate)));
     m_idleRemainder = pending - std::floor(pending + 1e-9);
+    // 补帧最多花 idleBudgetMs()：脚本慢的时候(比如一次 4 ms)，补一秒的帧要算好几秒，
+    // 算的这段时间又欠下更多要补的，程序就一直卡死在这里。超时就把剩下的跳过(这几帧没有输出)，
+    // 界面照常响应，状态栏的卡顿提示会说是哪个 function 太慢
+    QElapsedTimer budget;
+    budget.start();
     for (int i = 0; i < count; ++i) {
+        if (budget.elapsed() >= g_idleBudgetMs.load()) {
+            m_idleRemainder = 0.0;
+            break;
+        }
         const double time = seconds - (m_idleRemainder + count - 1 - i) / rate;
         const qint64 frame = m_store->totalFrames();
         QHash<int, float> values;
@@ -483,6 +499,25 @@ void FunctionManager::advanceIdleTo(double seconds)
         }
         m_store->appendVirtualFrame(values);
         emit framesReady(frame, 1);
+    }
+    reportBusyTime();
+}
+
+int FunctionManager::idleBudgetMs()
+{
+    return g_idleBudgetMs.load();
+}
+
+void FunctionManager::setIdleBudgetMs(int ms)
+{
+    g_idleBudgetMs.store(qMax(1, ms));
+}
+
+void FunctionManager::reportBusyTime()
+{
+    for (const auto &runtime : m_functions) {
+        PerfMonitor::add(PerfMonitor::Kind::Function, runtime->definition.name, runtime->busyNs);
+        runtime->busyNs = 0;
     }
 }
 
@@ -498,6 +533,8 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
     runtime.context->setRate(rate);
     runtime.context->setValues(columns, row);
     QJSValue result;
+    QElapsedTimer clock;
+    clock.start();
     const bool ok = m_watchdog->execute(runtime.engine.get(), [&] {
         result = runtime.function.call({runtime.contextObject});
         if (result.isError())
@@ -513,6 +550,7 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
             runtime.error = scriptErrorText(runtime.engine->catchError());
     }, runtime.error);
     runtime.context->clearValues();
+    runtime.busyNs += clock.nsecsElapsed();
     if (!ok || !runtime.error.isEmpty()) {
         emit functionStateChanged(functionIndex, runtime.error);  // 暂停，等用户改好代码(updateFunction 会恢复)
         return;
@@ -583,5 +621,6 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
                 [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
         }
     }
+    reportBusyTime();
     emit framesReady(firstFrame, int(frames.size()));
 }

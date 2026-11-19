@@ -10,6 +10,7 @@
 #include "automation/rule.h"
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
+#include "data/perfmonitor.h"
 #include "data/scriptwatchdog.h"
 #include "testfunctions.h"
 
@@ -22,6 +23,8 @@ private slots:
     void functionsPerSecondOfData();
     void textRulesPerLine();
     void channelRulesPerFrame();
+    void slowGenerateFunctionDoesNotFreeze();
+    void busyTimeReported();
 };
 
 static QList<QList<float>> makeFrames(int count, int channels, int offset = 0)
@@ -132,6 +135,47 @@ void TestPerformance::channelRulesPerFrame()
     const double ms = clock.nsecsElapsed() / 1e6;
     qInfo().noquote() << QStringLiteral("通道数值规则：5 条 × 5000 帧 用了 %1 ms/秒").arg(ms, 0, 'f', 2);
     QVERIFY2(ms < 500, qPrintable(QString::number(ms)));
+}
+
+// 「持续生成」的 function 脚本很慢(一次几毫秒)：没有设备数据时补一秒的帧要算好几秒，
+// 这段时间又欠下更多要补的，以前程序就一直卡死在补帧里。现在每次补帧最多花 10 ms，剩下的跳过
+void TestPerformance::slowGenerateFunctionDoesNotFreeze()
+{
+    QCOMPARE(FunctionManager::idleBudgetMs(), FunctionManager::kDefaultIdleBudgetMs);
+    ChannelStore store(20000);
+    FunctionManager functions(&store);
+    QVERIFY(addSingle(functions, "slow", "", Qt::red,
+                      "function tick(ctx) { var s = 0; for (var i = 0; i < 20000; i++) s += Math.sin(i); return s; }"));
+    const double start = functions.currentTime();
+    QElapsedTimer clock;
+    clock.start();
+    functions.advanceIdleTo(start + 1.0);  // 欠了一秒(1000 帧)
+    const qint64 ms = clock.elapsed();
+    qInfo().noquote() << QStringLiteral("慢脚本补一秒的帧：用了 %1 ms，补了 %2 帧").arg(ms).arg(store.totalFrames());
+    QVERIFY2(ms < 500, qPrintable(QString::number(ms)));
+    QVERIFY(store.totalFrames() > 0);
+    QVERIFY(store.totalFrames() < 1000);
+}
+
+// 卡顿提示的来源：function 花的时间按名字记进 PerfMonitor
+void TestPerformance::busyTimeReported()
+{
+    PerfMonitor::take();
+    ChannelStore store(2000);
+    FunctionManager functions(&store);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    QVERIFY(addSingle(functions, "滤波", "V", Qt::red, "function tick(ctx) { return ctx.value('A') * 2; }", nullptr,
+                      FunctionDefinition::RunMode::FollowInput));
+    const QList<QList<float>> frames = makeFrames(200, 1);
+    store.appendFrames(frames);
+    functions.processFramesAt(frames, 0.1, 0);
+    QCOMPARE(store.valueAt(1, 10), frames.at(10).at(0) * 2);
+    const QList<PerfMonitor::Usage> usage = PerfMonitor::take();
+    QVERIFY(!usage.isEmpty());
+    QCOMPARE(usage.first().kind, PerfMonitor::Kind::Function);
+    QCOMPARE(usage.first().name, QStringLiteral("滤波"));
+    QVERIFY(usage.first().ms > 0);
+    QVERIFY(PerfMonitor::take().isEmpty());  // 取过就清零
 }
 
 QTEST_GUILESS_MAIN(TestPerformance)

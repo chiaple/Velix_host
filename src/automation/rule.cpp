@@ -1,4 +1,8 @@
 #include "automation/rule.h"
+#include "data/perfmonitor.h"
+
+#include <QElapsedTimer>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <QSet>
@@ -124,6 +128,9 @@ void RuleEngine::reset()
 
 void RuleEngine::feedLine(const QString &line)
 {
+    QElapsedTimer clock;
+    clock.start();
+    const auto report = qScopeGuard([&clock] { PerfMonitor::add(PerfMonitor::Kind::Rules, {}, clock.nsecsElapsed()); });
     // 先复制一份再遍历：triggered 发出去以后，接收方可能马上换规则(setRules)，
     // 直接遍历 m_rules 的话正在遍历的表就被换掉了。
     // Qt 的容器是"隐式共享"的：复制时只是多一个引用，没人改就不会真的拷贝，几乎不花时间
@@ -150,6 +157,9 @@ void RuleEngine::feedFrames(qint64 firstFrame, int count)
 {
     if (!m_channelReader || count <= 0 || !hasChannelRules())
         return;
+    QElapsedTimer clock;
+    clock.start();
+    const auto report = qScopeGuard([&clock] { PerfMonitor::add(PerfMonitor::Kind::Rules, {}, clock.nsecsElapsed()); });
     const QList<Rule> rules = m_rules;
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
         for (const Rule &rule : rules) {

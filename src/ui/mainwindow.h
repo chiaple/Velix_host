@@ -147,6 +147,7 @@ private:
     // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
     void updateBrandGlow();
     void updateLinkStats();
+    void updatePerfHint();  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
     // 流程自己发的命令不走这里
     void sendToDevice(const QByteArray &data);
@@ -283,6 +284,10 @@ private:
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;
     QLabel *m_statsLabel = nullptr;
+    QLabel *m_perfLabel = nullptr;     // 卡顿提示：「⚠ 卡顿：function「滤波」」，悬停看原因和办法
+    QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
+    int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示
+    QHash<QString, qint64> m_perfHinted;  // 每个原因上次写进命令行的时间，同一个原因一分钟内不重复写
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
     int m_unread = 0;                      // 命令行看不见时收到了几行
     UpdateChecker *m_updates = nullptr;

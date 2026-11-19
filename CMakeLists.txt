@@ -160,6 +160,8 @@ qt_add_library(velixcore STATIC
     src/data/applog.cpp
     src/data/language.h
     src/data/language.cpp
+    src/data/perfmonitor.h
+    src/data/perfmonitor.cpp
     src/data/csvimport.h
     src/data/csvimport.cpp
     src/data/functiondefinition.h

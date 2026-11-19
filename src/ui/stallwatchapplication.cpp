@@ -1,4 +1,5 @@
 #include "ui/stallwatchapplication.h"
+#include "data/perfmonitor.h"
 
 #include <QDebug>
 #include <QEvent>
@@ -34,6 +35,10 @@ bool StallWatchApplication::notify(QObject *receiver, QEvent *event)
         // 外面套着的事件也一样慢，是因为里面这个：只记这一个
         for (Frame &outer : m_frames)
             outer.reported = true;
+        // 卡顿提示：主窗口每秒取一次，跟这一秒谁占得多一起提示
+        PerfMonitor::reportStall(int(elapsed), receiver->objectName().isEmpty()
+                                                   ? QString::fromLatin1(receiver->metaObject()->className())
+                                                   : receiver->objectName());
         if (!m_lastReport.isValid() || m_lastReport.elapsed() >= 1000) {
             m_lastReport.start();
             const char *name = QMetaEnum::fromType<QEvent::Type>().valueToKey(type);

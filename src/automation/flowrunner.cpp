@@ -1,4 +1,7 @@
 #include "automation/flowrunner.h"
+#include "data/perfmonitor.h"
+#include <QScopeGuard>
+#include <QElapsedTimer>
 
 #include <QJSEngine>
 #include <QJSValue>
@@ -379,6 +382,12 @@ void FlowRunner::startWaitAttempt()
 
 void FlowRunner::feedLine(const QString &line)
 {
+    QElapsedTimer clock;
+    clock.start();
+    const auto report = qScopeGuard([this, &clock] {
+        PerfMonitor::add(PerfMonitor::Kind::Flow, m_stack.isEmpty() ? QString() : m_stack.first().flow->name,
+                         clock.nsecsElapsed());
+    });
     if (m_advancing) {
         m_pendingLines.append(line);
         return;
@@ -398,6 +407,12 @@ void FlowRunner::feedFrames(qint64 firstFrame, int count)
 {
     if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->extract.isChannel() || !m_channelReader)
         return;
+    QElapsedTimer clock;
+    clock.start();
+    const auto report = qScopeGuard([this, &clock] {
+        PerfMonitor::add(PerfMonitor::Kind::Flow, m_stack.isEmpty() ? QString() : m_stack.first().flow->name,
+                         clock.nsecsElapsed());
+    });
     const QString &channel = m_waitStep->extract.channel;
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
         const std::optional<double> number = m_channelReader(channel, frame);
