@@ -5,6 +5,7 @@
 
 #include "ui/mainwindow.h"
 #include "ui/splashscreen.h"
+#include "ui/stallwatchapplication.h"
 #include "ui/standardbuttontext.h"
 #include "ui/theme.h"
 #include "ui/logsettings.h"
@@ -12,8 +13,9 @@
 
 int main(int argc, char *argv[])
 {
-    // 整个程序只有一个 QApplication，负责事件循环(鼠标、键盘、定时器、串口数据都从这里分发)
-    QApplication app(argc, argv);
+    // 整个程序只有一个 QApplication，负责事件循环(鼠标、键盘、定时器、串口数据都从这里分发)。
+    // 用的是它的子类：主线程处理某个事件太久时记进运行日志，查界面卡顿用
+    StallWatchApplication app(argc, argv);
     // 组织名和程序名决定设置和布局文件存在哪里
     QApplication::setOrganizationName(QStringLiteral("Velix"));
     QApplication::setApplicationName(QStringLiteral("VelixHost"));
