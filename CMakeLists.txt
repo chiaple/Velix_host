@@ -295,6 +295,7 @@ qt_add_executable(appVelixHost
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp
+    src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/plotstyle.h
     src/ui/plotvalue.h
     src/ui/triggerdialog.h
@@ -709,6 +710,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp
+    src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/waveformview.h
     src/ui/shortcuts.cpp
     src/ui/shortcuts.h
@@ -824,6 +826,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/backgroundlog.cpp src/ui/backgroundlog.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp src/ui/waveformview.h
+    src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/spectrumview.cpp src/ui/spectrumview.h
     src/ui/triggerdialog.cpp src/ui/triggerdialog.h
     src/ui/smoothing.cpp src/ui/smoothing.h
