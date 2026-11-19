@@ -808,8 +808,12 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
     QStringList known;
     for (const TileKind &kind : kTileKinds) known.append(QString::fromLatin1(kind.type));
     QList<QAction *> actions;
+    // 小标题用一个点不了的菜单项：带文字的分隔线在 Windows / Linux 的样式和 macOS 的菜单里都不画文字，
+    // 只剩一条空线
     auto *heading = new QAction(tr("常用控件"), menu);
-    heading->setSeparator(true); menu->insertAction(before, heading); actions.append(heading);
+    heading->setEnabled(false);
+    menu->insertAction(before, heading);
+    actions.append(heading);
     for (const QString &type : TileUsage::quickTypes(known)) {
         for (const TileKind &kind : kTileKinds) {
             if (type != QLatin1String(kind.type)) continue;
@@ -832,8 +836,10 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
             break;
         }
     }
-    auto *separator = new QAction(menu); separator->setSeparator(true);
-    menu->insertAction(before, separator); actions.append(separator);
+    auto *separator = new QAction(menu);
+    separator->setSeparator(true);
+    menu->insertAction(before, separator);
+    actions.append(separator);
     return actions;
 }
 
