@@ -77,6 +77,7 @@ private slots:
     void idleTextWithoutNewline();
     void idleFlushConfigurable();
     void junkByteDoesNotHoldText();
+    void justFloatOnlySkipsLongJunkQuickly();
 
     void ringBufferWrapsAround();
     void storeAlignsChannels();
@@ -466,6 +467,56 @@ void TestStreamDecoder::idleTextWithoutNewline()
 // JustFloat 说"这可能是一帧波形的开头，还没收全"，解码器就停下来等，整个菜单都扣着不显示，
 // 等下一次菜单来了凑够一帧最长的长度，上一次的菜单才一下冒出来。
 // 数据停了一会儿还没等到帧尾，就不是波形帧(一帧是一口气发完的)：跳过开头认不出的字节，后面的文字照常交出去
+void TestStreamDecoder::justFloatOnlySkipsLongJunkQuickly()
+{
+    // 只认 JustFloat 时收到一大段别的数据(比如图像帧)：一段一段跳过，不是每个字节都往后找一遍帧尾。
+    // 跳过去的字节数要跟一个一个跳完全一样，前后的波形帧一帧不少
+    QByteArray junk;
+    quint32 seed = 5;
+    for (int i = 0; i < 200000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        junk.append(char(0x20 + (seed >> 24) % 0x50));  // 不会凑出帧尾 00 00 80 7F
+    }
+    QByteArray stream;
+    for (int i = 0; i < 5; ++i)
+        stream += justFloat({float(i), 1.0f, 2.0f});
+    stream += junk;
+    for (int i = 5; i < 10; ++i)
+        stream += justFloat({float(i), 1.0f, 2.0f});
+
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy spy(&decoder, &StreamDecoder::framesDecoded);
+    QElapsedTimer timer;
+    timer.start();
+    for (qsizetype i = 0; i < stream.size(); i += 4096)  // 分批到，跟串口一样
+        decoder.feed(QByteArrayView(stream).mid(i, 4096));
+    const double ms = timer.nsecsElapsed() / 1e6;
+    const auto frames = collectFrames(spy);
+    // 乱码后面紧跟的第一帧会跟它前面的乱码凑成一个通道数不对的"帧"被丢掉(一个字节一个字节跳也一样)，
+    // 其余九帧一帧不少
+    QCOMPARE(frames.size(), 9);
+    for (int i = 0; i < 9; ++i)
+        QCOMPARE(frames[i], (QList<float>{float(i < 5 ? i : i + 1), 1.0f, 2.0f}));
+    QCOMPARE(decoder.stats().unknownBytes, junk.size() + 16);
+    qInfo() << "只认 JustFloat 跳过" << junk.size() << "字节乱码耗时(ms)" << ms;
+    QVERIFY2(ms < 200, "跳过乱码太慢");  // 一个字节一个字节地往后找帧尾时要上百毫秒(慢的机器上更久)
+
+    // 乱码比一帧还短、后面就是帧：跳的时候不能把真帧跳过去
+    StreamDecoder near;
+    near.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy nearSpy(&near, &StreamDecoder::framesDecoded);
+    QByteArray nearStream = junk.left(100);
+    for (int i = 0; i < 20; ++i)
+        nearStream += justFloat({float(i), 5.0f});
+    near.feed(nearStream);
+    const auto nearFrames = collectFrames(nearSpy);
+    // 第一帧跟它前面的一截乱码凑成了一帧(还没锁定通道数时照样交出去，一个字节一个字节跳也一样)，后面的帧一帧不少
+    QCOMPARE(nearFrames.size(), 20);
+    for (int i = 1; i < 20; ++i)
+        QCOMPARE(nearFrames[i], (QList<float>{float(i), 5.0f}));
+}
+
 void TestStreamDecoder::junkByteDoesNotHoldText()
 {
     const QByteArray menu = "Inverter Driver\r\n"

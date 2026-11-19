@@ -48,6 +48,17 @@ Match JustFloatParser::probe(QByteArrayView data) const
     return {};
 }
 
+qsizetype JustFloatParser::skippableBytes(QByteArrayView data) const
+{
+    // 从第 k 个字节开始 probe：在 [k, k + 最长一帧) 里找不到帧尾(锁定时的预期帧尾也在这个范围里)，
+    // 而且这段已经收满了，就一定是 NoMatch。所以第一个帧尾 t 之前、离它超过一帧长的位置都能跳过；
+    // 后面一直没有帧尾的话，只留最后不满一帧的那段(帧尾可能还在路上)
+    const qsizetype tail = data.indexOf(QByteArrayView(kTail, kTailSize));
+    const qsizetype firstTail = tail >= 0 ? tail : data.size();
+    const qsizetype skip = qMin(firstTail - (kMaxFrameSize - kTailSize), data.size() - kMaxFrameSize + 1);
+    return qMax<qsizetype>(1, skip);
+}
+
 Message JustFloatParser::take(QByteArrayView data, qsizetype length)
 {
     const int count = int((length - kTailSize) / 4);

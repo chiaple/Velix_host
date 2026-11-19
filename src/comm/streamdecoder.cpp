@@ -327,13 +327,17 @@ void StreamDecoder::process(bool settled)
         if (needMore && rest.size() < pendingLimit && (!settled || textNeedsMore || customNeedsMore))
             break;
 
-        // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。
-        // 终端照样要它(比如颜色控制序列开头的 ESC，文字行不认它)
-        passThrough(pos, pos + 1, terminal);
+        // 谁都不认识开头这个字节：跳过它，从下一个字节重新判断。所有解析器都说前面几个字节肯定不是开头的话，
+        // 一次跳过这么多(见 ProtocolParser::skippableBytes)。终端照样要它们(比如颜色控制序列开头的 ESC，文字行不认它)
+        qsizetype skip = rest.size();
+        for (ProtocolParser *parser : parsers)
+            skip = qMin(skip, parser->skippableBytes(rest));
+        skip = qMax<qsizetype>(1, skip);
+        passThrough(pos, pos + skip, terminal);
         if (logging && unknownFrom < 0)
             unknownFrom = pos;
-        ++pos;
-        ++m_stats.unknownBytes;
+        pos += skip;
+        m_stats.unknownBytes += skip;
     }
     if (logging)
         flushUnknown(pos);

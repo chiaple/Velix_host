@@ -60,6 +60,16 @@ public:
     // probe() 的结果被采用后调用：把开头 length 个字节真正解析成消息
     virtual Message take(QByteArrayView data, qsizetype length) = 0;
 
+    // 谁都不认识开头的字节时，解码器问：从开头算起，至少几个字节肯定不是这种格式的开头(probe 一定是 NoMatch)。
+    // 解码器跳过所有解析器都同意的那么多字节，不用一个字节一个字节地重新 probe。
+    // 默认 1(只敢跳一个)。JustFloat 这类要往后找帧尾的格式，一大段认不出的数据(比如只认 JustFloat 时收到图像帧)
+    // 每个字节都重新往后找几百字节，主线程会被拖慢，所以算出能跳多远
+    virtual qsizetype skippableBytes(QByteArrayView data) const
+    {
+        Q_UNUSED(data);
+        return 1;
+    }
+
     // 重新连接时清掉记住的状态(比如 JustFloat 锁定的通道数)
     virtual void reset() {}
     // 不完整消息最多允许等待多少字节。各解析器按协议声明，避免长帧被通用上限截断。

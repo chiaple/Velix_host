@@ -16,6 +16,7 @@ public:
     static constexpr int kMaxChannels = 64;
 
     Match probe(QByteArrayView data) const override;
+    qsizetype skippableBytes(QByteArrayView data) const override;
     QString displayName() const override { return QStringLiteral("JustFloat"); }
     Message take(QByteArrayView data, qsizetype length) override;
     void reset() override;
