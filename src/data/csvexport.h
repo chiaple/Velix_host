@@ -29,6 +29,13 @@ Range bufferedRange(const ChannelStore &store);
 // 把 range 截到缓冲区范围内(游标可能停在已经被挤出缓冲区的旧帧上)；first、last 写反了也自动调换
 Range clampToBuffer(const ChannelStore &store, Range range);
 
+// 前两列的表头：跟着界面语言写(中文「帧号」「时间 (s)」，英文「Frame」「Time (s)」)。
+// 导入时中文、英文、当前语言的写法都认，不管文件是在哪种语言下导出的
+QString frameHeader();
+QString timeHeader();
+bool isFrameHeader(const QString &cell);
+bool isTimeHeader(const QString &cell);
+
 // CSV 的一个单元格：含逗号、引号、换行时用双引号括起来，里面的引号写两遍(CSV 的规矩)
 QString escape(const QString &cell);
 

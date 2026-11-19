@@ -33,6 +33,7 @@ private slots:
     void timeColumn();
     void importRoundTrip();
     void importRejectsIrregularTime();
+    void importEnglishHeader();
     void csvSourceCanOpenAndClose();
     void csvFramesFeedFunctions();
     void streamWhileRecording();
@@ -119,6 +120,28 @@ void TestCsvExport::importRejectsIrregularTime()
     QString error;
     QVERIFY(!CsvImport::read(&buffer, &imported, &error));
     QVERIFY(error.contains(QStringLiteral("不等间隔")));
+}
+
+// 英文界面下导出的表头(Frame, Time (s))也能导进来，大小写、前后空格不讲究
+void TestCsvExport::importEnglishHeader()
+{
+    QBuffer buffer;
+    buffer.setData("\xEF\xBB\xBF" "frame, Time (s) ,Voltage (V)\n0,0,1\n1,0.002,2\n");
+    QVERIFY(buffer.open(QIODevice::ReadOnly));
+    CsvImport::Result imported;
+    QString error;
+    QVERIFY2(CsvImport::read(&buffer, &imported, &error), qPrintable(error));
+    QVERIFY(imported.hasTime);
+    QCOMPARE(imported.intervalUs, 2000.0);
+    QCOMPARE(imported.channels.first().name, QStringLiteral("Voltage"));
+    QCOMPARE(imported.channels.first().unit, QStringLiteral("V"));
+    QCOMPARE(imported.frames.size(), 2);
+
+    buffer.close();
+    buffer.setData("Frame,A\n0,1\n1,2\n");
+    QVERIFY(buffer.open(QIODevice::ReadOnly));
+    QVERIFY2(CsvImport::read(&buffer, &imported, &error), qPrintable(error));
+    QVERIFY(!imported.hasTime);
 }
 
 // 把 CSV 写进内存(QBuffer：当文件用的一块内存)，去掉 BOM，按行拆开

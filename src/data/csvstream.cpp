@@ -37,7 +37,7 @@ bool CsvStream::flush(const ChannelStore &store, double frameIntervalUs, QString
     if (!m_headerWritten) {
         if (store.count() == 0)
             return true;  // 还没有通道：等有了再写表头
-        QStringList header{QStringLiteral("帧号"), QStringLiteral("时间 (s)")};
+        QStringList header{CsvExport::escape(CsvExport::frameHeader()), CsvExport::escape(CsvExport::timeHeader())};
         for (int i = 0; i < store.count(); ++i) {
             const ChannelStore::Channel &channel = store.channel(i);
             m_channels.append(i);

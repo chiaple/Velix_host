@@ -1,5 +1,6 @@
 #include "data/csvexport.h"
 
+#include <QCoreApplication>
 #include <QIODevice>
 
 #include <cmath>
@@ -23,6 +24,38 @@ Range clampToBuffer(const ChannelStore &store, Range range)
     range.first = qMax(range.first, buffered.first);
     range.last = qMin(range.last, buffered.last);
     return range;  // 跟缓冲区没有交集时 first > last，就是空的
+}
+
+QString frameHeader()
+{
+    return QCoreApplication::translate("CsvExport", "帧号");
+}
+
+QString timeHeader()
+{
+    return QCoreApplication::translate("CsvExport", "时间 (s)");
+}
+
+namespace {
+bool matchesAny(const QString &cell, const QStringList &names)
+{
+    const QString text = cell.trimmed();
+    for (const QString &name : names) {
+        if (text.compare(name, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool isFrameHeader(const QString &cell)
+{
+    return matchesAny(cell, {QStringLiteral("帧号"), QStringLiteral("Frame"), frameHeader()});
+}
+
+bool isTimeHeader(const QString &cell)
+{
+    return matchesAny(cell, {QStringLiteral("时间 (s)"), QStringLiteral("Time (s)"), timeHeader()});
 }
 
 QString escape(const QString &cell)
@@ -53,9 +86,9 @@ bool write(const ChannelStore &store, const QList<int> &channels, Range range, Q
 
     buffer.append("\xEF\xBB\xBF");  // UTF-8 BOM
     const bool withTime = frameIntervalUs > 0.0;
-    QStringList header{QStringLiteral("帧号")};
+    QStringList header{escape(frameHeader())};
     if (withTime)
-        header.append(QStringLiteral("时间 (s)"));
+        header.append(escape(timeHeader()));
     for (int index : channels) {
         const ChannelStore::Channel &channel = store.channel(index);
         header.append(escape(channel.unit.isEmpty() ? channel.name

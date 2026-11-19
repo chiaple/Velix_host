@@ -8,6 +8,7 @@
 #include <limits>
 
 #include "data/channelstore.h"
+#include "data/csvexport.h"
 
 namespace CsvImport {
 bool read(QIODevice *device, Result *result, QString *error)
@@ -57,11 +58,11 @@ bool read(QIODevice *device, Result *result, QString *error)
     if (rows.size() < 2) return fail(QCoreApplication::translate("CsvImport", "需要表头和至少一帧数据"));
 
     const QStringList header = rows.takeFirst();
-    const bool hasTime = header.size() > 1 && header.at(1) == QStringLiteral("时间 (s)");
+    const bool hasTime = header.size() > 1 && CsvExport::isTimeHeader(header.at(1));
     const int firstChannel = hasTime ? 2 : 1;
-    if (header.first() != QStringLiteral("帧号") || header.size() <= firstChannel
+    if (!CsvExport::isFrameHeader(header.first()) || header.size() <= firstChannel
         || header.size() - firstChannel > ChannelStore::kMaxChannels)
-        return fail(QStringLiteral("表头应为：帧号、可选的 时间 (s)、最多 64 个通道"));
+        return fail(QCoreApplication::translate("CsvImport", "表头应为：帧号、可选的 时间 (s)、最多 64 个通道"));
 
     Result parsed;
     parsed.hasTime = hasTime;
