@@ -982,7 +982,8 @@ QAbstractItemView QLineEdit[role="cellInput"]:focus {
     border-color: @accent;
 }
 
-/* 表头本身也设底色：列加起来没有表格宽时，最右边剩下的那一截跟表头格子一个颜色(不设的话按系统默认画成黑块) */
+/* 底色只铺在表头本身上：列加起来没有表格宽时，最右边剩下的那一截也是这个颜色(不设的话按系统默认画成黑块)。
+   每一格不再单独铺：面板半透明时两层叠起来，格子那段会比右边空着的那截深 */
 QHeaderView {
     background: @surfaceBg;
     border: none;
@@ -990,7 +991,7 @@ QHeaderView {
 }
 
 QHeaderView::section {
-    background: @surfaceBg;
+    background: transparent;
     color: @mutedText;
     border: none;
     padding: 6px 8px;
