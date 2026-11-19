@@ -327,6 +327,58 @@ void WaveformView::countFrameRate()
     }
 }
 
+// 实时滚动顺不顺：只有超过 40 ms 的长帧才记「波形慢帧」，但 120 Hz 屏幕一帧只有 8.3 ms，
+// 十几、二十几毫秒的帧也会掉帧、看着一顿一顿。这里攒 10 秒的帧间隔和绘制耗时，
+// 有间隔超过两帧、或者绘制本身就超过一帧时记一行：绘制慢说明是画波形慢，绘制快间隔却大说明主线程在忙别的
+void WaveformView::recordScrollFrame(double paintMs)
+{
+    const double now = m_scrollClock.isValid() ? m_scrollClock.nsecsElapsed() / 1e6 : 0.0;
+    if (!m_scrollClock.isValid() || now - m_lastScrollFrame > 500) {
+        // 刚开始滚动，或者停了一阵(暂停、断开、页面藏起来)：重新统计，停的那段不算间隔
+        m_scrollClock.start();
+        m_scrollIntervals.clear();
+        m_scrollPaints.clear();
+        m_scrollFills.clear();
+        m_lastScrollFrame = 0;
+        m_scrollWindowStart = 0;
+        return;
+    }
+    m_scrollIntervals.push_back(now - m_lastScrollFrame);
+    m_scrollPaints.push_back(paintMs);
+    m_scrollFills.push_back(m_lastFillMs);
+    m_lastScrollFrame = now;
+    if (now - m_scrollWindowStart < 10000)
+        return;
+
+    const QScreen *s = screen();
+    const double rate = s && s->refreshRate() > 1.0 ? s->refreshRate() : 60.0;
+    const double budget = 1000.0 / rate;
+    auto percentile = [](std::vector<double> values, double p) {
+        std::sort(values.begin(), values.end());
+        return values[size_t(p * double(values.size() - 1))];
+    };
+    const auto late = std::count_if(m_scrollIntervals.begin(), m_scrollIntervals.end(),
+                                    [budget](double gap) { return gap > budget * 2; });
+    const double paintP95 = percentile(m_scrollPaints, .95);
+    if (late > 0 || paintP95 > budget) {
+        const double seconds = (now - m_scrollWindowStart) / 1000.0;
+        const QString message =
+            tr("波形滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · "
+               "绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13")
+                .arg(seconds, 0, 'f', 0).arg(rate, 0, 'f', 0).arg(m_scrollIntervals.size())
+                .arg(double(m_scrollIntervals.size()) / seconds, 0, 'f', 0).arg(late)
+                .arg(percentile(m_scrollIntervals, 1.0), 0, 'f', 1)
+                .arg(percentile(m_scrollPaints, .5), 0, 'f', 1).arg(paintP95, 0, 'f', 1)
+                .arg(percentile(m_scrollPaints, 1.0), 0, 'f', 1).arg(percentile(m_scrollFills, .95), 0, 'f', 1)
+                .arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size()).arg(devicePixelRatioF());
+        QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
+    }
+    m_scrollIntervals.clear();
+    m_scrollPaints.clear();
+    m_scrollFills.clear();
+    m_scrollWindowStart = now;
+}
+
 void WaveformView::drawHint(QPainter &painter, const QString &text)
 {
     painter.setPen(axisText());
@@ -845,6 +897,11 @@ void WaveformView::paintEvent(QPaintEvent *)
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     });
     const bool advanceAnimation = !m_displayClock || m_countFramePending;
+    // 实时滚动时的帧间隔和绘制耗时，每 10 秒看一次有没有掉帧(见 recordScrollFrame)
+    const auto recordScroll = qScopeGuard([this, &paintClock, advanceAnimation] {
+        if (advanceAnimation && !m_window->isPaused())
+            recordScrollFrame(paintClock.nsecsElapsed() / 1e6);
+    });
     if (!m_displayClock) m_frameDirty = false;
     if (advanceAnimation) ++m_paintsThisSecond;
     m_countFramePending = false; // 背景、遮挡恢复及鼠标重绘不冒充新的波形帧。

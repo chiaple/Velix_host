@@ -165,6 +165,7 @@ private:
     TimeWindow::Range displayedRange() const;
     void updateRefreshRate();
     void countFrameRate();
+    void recordScrollFrame(double paintMs);  // 实时滚动的帧间隔、绘制耗时，掉帧时每 10 秒记一行日志
     void drawHint(QPainter &painter, const QString &text);
     QRectF plotRect() const;            // 画曲线的区域(四周留给坐标轴文字)
     // 滚轮缩放横轴：交给 TimeWindow::zoomBy(平滑过渡；暂停时以鼠标 x 处为中心，实时滚动时以最右边为中心)
@@ -239,6 +240,13 @@ private:
         bool valid = false;
     };
     QElapsedTimer m_slowReportClock;
+    // 实时滚动统计(见 recordScrollFrame)：时间都是 m_scrollClock 开始后的毫秒数
+    QElapsedTimer m_scrollClock;
+    double m_lastScrollFrame = 0;
+    double m_scrollWindowStart = 0;
+    std::vector<double> m_scrollIntervals;
+    std::vector<double> m_scrollPaints;
+    std::vector<double> m_scrollFills;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
 
