@@ -95,7 +95,7 @@ struct TileKind
 
 const TileKind kTileKinds[] = {
     {"bode", QT_TR_NOOP("传递函数 / 伯德图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("输入传递函数或选择已有输入 / 输出通道，查看频响、相干度并与模型比较。")},
-    {"waveform", QT_TR_NOOP("波形"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看时域波形、FFT 频谱、测量游标、触发和谐波分解重构。")},
+    {"waveform", QT_TR_NOOP("波形"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看时域波形，带测量游标、自动测量和触发；右键「频域分析」里有 FFT 频谱、谐波表、谐波分解重构。")},
     {"button", QT_TR_NOOP("按钮"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("发送命令或运行流程，支持按下与松开分别触发。")},
     {"switch", QT_TR_NOOP("开关"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("在开关两种状态间切换，分别发送设备命令。")},
     {"select", QT_TR_NOOP("模式选择"), QT_TR_NOOP("控制与输入"), QT_TR_NOOP("在多个工作模式之间选择，并发送对应命令。")},
@@ -115,7 +115,7 @@ const TileKind kTileKinds[] = {
     {"trajectory", QT_TR_NOOP("3D 轨迹"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将通道值与时间组合成可旋转的三维轨迹。")},
     {"enum", QT_TR_NOOP("枚举显示"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("把数值映射为可读的状态名称。")},
     {"params", QT_TR_NOOP("参数表"), QT_TR_NOOP("数值与状态"), QT_TR_NOOP("以表格查看和编辑多路参数。")},
-    {"waterfall", QT_TR_NOOP("频谱瀑布图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看频谱随时间的变化，定位谐波和频率漂移。")},
+    {"waterfall", QT_TR_NOOP("频谱瀑布图"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("查看频谱随时间的变化，定位谐波和频率漂移。只看某一段的频谱，用波形右键「频域分析」就行。")},
     {"console", QT_TR_NOOP("命令行"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("查看设备收发文本，并发送调试命令。")},
     {"frames", QT_TR_NOOP("协议帧"), QT_TR_NOOP("日志与协议"), QT_TR_NOOP("检查协议帧、原始十六进制、解析值和异常原因。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起

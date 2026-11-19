@@ -152,6 +152,18 @@ int inkCount(const QImage &mask)
     return count;
 }
 
+// 菜单里所有的项，连子菜单里的一起(右键菜单按用途分了「频域分析」「测量」几个子菜单)
+QList<QAction *> allMenuActions(const QMenu *menu)
+{
+    QList<QAction *> result;
+    for (QAction *action : menu->actions()) {
+        result.append(action);
+        if (action->menu())
+            result += allMenuActions(action->menu());
+    }
+    return result;
+}
+
 class MenuWaveformTile : public WaveformTile
 {
 public:
@@ -1156,7 +1168,7 @@ void TestReference::floatingMeasurementPanels()
     QVERIFY(QRectF(restored.view()->rect()).contains(restored.view()->measurementPanelRect()));
     QMenu menu;
     restored.fillContextMenu(&menu);
-    for (auto *action : menu.actions())
+    for (auto *action : allMenuActions(&menu))  // 在「测量」子菜单里
         if (action->text() == QStringLiteral("重置测量框位置")) action->trigger();
     const auto reset = restored.view()->measurementPanelSettings();
     QCOMPARE(reset.value("cursor").toObject().value("x").toDouble(), 1.0);
@@ -1192,7 +1204,7 @@ void TestReference::measurementFieldsPersist()
     for (auto *action : choices->actions()) action->setChecked(false);
     QVERIFY(!tile.view()->measureShown());
     QVERIFY(tile.view()->measurementFields().isEmpty());
-    for (auto *action : menu.actions())
+    for (auto *action : allMenuActions(&menu))  // 在「测量」子菜单里
         if (action->text() == QStringLiteral("自动测量")) action->setChecked(true);
     QVERIFY(tile.view()->measureShown());
     QCOMPARE(tile.view()->measurementFields(), WaveformView::defaultMeasurementFields());

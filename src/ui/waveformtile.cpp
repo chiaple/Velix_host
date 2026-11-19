@@ -480,13 +480,24 @@ void WaveformTile::loadSettings(const QJsonObject &settings)
 void WaveformTile::fillContextMenu(QMenu *menu)
 {
     menu->addMenu(m_channelMenu);  // 通道菜单还是原来那个，勾选时不关菜单的事件过滤器照样起作用
-    menu->addAction(m_spectrumAction);
-    menu->addAction(m_harmonicsAction);
-    menu->addAction(m_decompositionAction);
-    menu->addAction(m_pointsAction);
-    menu->addAction(m_cursorAction);
-    menu->addAction(m_measureAction);
-    auto *measureMenu = menu->addMenu(tr("测量项目"));
+
+    // 频域相关的都放进一个子菜单：频谱、谐波表、谐波分解。频率随时间怎么变、系统的频响
+    // 是单独的控件，在最后用一行灰字指过去，免得到处找
+    QMenu *frequency = menu->addMenu(tr("频域分析"));
+    frequency->setToolTipsVisible(true);
+    frequency->addAction(m_spectrumAction);
+    frequency->addAction(m_harmonicsAction);
+    frequency->addAction(m_decompositionAction);
+    frequency->addSeparator();
+    frequency->addAction(tr("看频率随时间变化：「频谱瀑布图」控件"))->setEnabled(false);
+    frequency->addAction(tr("看系统频响：「传递函数 / 伯德图」控件"))->setEnabled(false);
+
+    // 测量相关的放进一个子菜单：游标、自动测量和它的项目
+    QMenu *measurement = menu->addMenu(tr("测量"));
+    measurement->setToolTipsVisible(true);
+    measurement->addAction(m_cursorAction);
+    measurement->addAction(m_measureAction);
+    auto *measureMenu = measurement->addMenu(tr("测量项目"));
     measureMenu->setObjectName(QStringLiteral("measurementMenu"));
     measureMenu->installEventFilter(this); // 可以连续勾选，不必每次重新打开右键菜单。
     for (const auto &key : WaveformView::measurementFieldKeys()) {
@@ -503,7 +514,19 @@ void WaveformTile::fillContextMenu(QMenu *menu)
             m_measureAction->setChecked(!m_view->measurementFields().isEmpty());
         });
     }
-    menu->addAction(tr("重置测量框位置"), this, [this] { m_view->setMeasurementPanelSettings({}); });
+    measurement->addAction(tr("重置测量框位置"), this, [this] { m_view->setMeasurementPanelSettings({}); });
+
+    menu->addAction(m_triggerAction);
+    menu->addAction(tr("触发设置…"), this, [this] {
+        const QList<int> shown = m_view->visibleChannels();
+        TriggerDialog::edit(this, m_store, m_window, shown.isEmpty() ? -1 : shown.first());
+    });
+    menu->addSeparator();
+    menu->addAction(m_pointsAction);
+    // 拖过纵轴(手动范围)时才能点；双击波形也一样恢复
+    QAction *automatic = menu->addAction(tr("纵轴自动缩放"), m_view, &WaveformView::setAutoY);
+    automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围。双击波形也行"));
+    automatic->setEnabled(!m_view->isAutoY());
     // 参考波形：以前存的 CSV 当虚线叠上来对比
     QMenu *reference = menu->addMenu(tr("参考波形"));
     reference->addAction(tr("加载 CSV…"), this, [this] {
@@ -551,15 +574,6 @@ void WaveformTile::fillContextMenu(QMenu *menu)
         action->setEnabled(!report.isEmpty());
         action->setToolTip(tr("先开启自动测量，导出最近一次完整结果及其帧范围、纵轴和单位"));
     }
-    menu->addAction(m_triggerAction);
-    menu->addAction(tr("触发设置…"), this, [this] {
-        const QList<int> shown = m_view->visibleChannels();
-        TriggerDialog::edit(this, m_store, m_window, shown.isEmpty() ? -1 : shown.first());
-    });
-    // 拖过纵轴(手动范围)时才能点；双击波形也一样恢复
-    QAction *automatic = menu->addAction(tr("纵轴自动缩放"), m_view, &WaveformView::setAutoY);
-    automatic->setToolTip(tr("恢复纵轴自动缩放，保留当前时间范围。双击波形也行"));
-    automatic->setEnabled(!m_view->isAutoY());
 }
 
 QPoint WaveformTile::titlePosition(const QSize &) const
