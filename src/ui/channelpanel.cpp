@@ -167,28 +167,35 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         table->setColumnWidth(column, qMax(36, saved.value(column, kDefaults[column]).toInt()));
 
     auto adjusting = std::make_shared<bool>(false);
+    // 最后一列(单位)始终把右边剩下的地方补满，表格右边不留一截空白：
+    // 拖宽前面的列时先从单位列里让(单位列最少留 minimumSectionSize)，拖窄时空出来的归单位列。
+    // 侧边栏收窄、旧设置的列太宽时，前面几列按各自能缩的空间同比例收回
     auto fit = [table, header, adjusting](int changed) {
         if (*adjusting || !table->isVisible())
             return;
         const int count = ChannelListModel::ColumnCount;
+        const int last = count - 1;
         const int available = table->viewport()->width();
         const int minimum = header->minimumSectionSize();
         if (available < count * minimum)
             return;
         *adjusting = true;
-        if (changed >= 0) {
-            int otherWidth = 0;
-            for (int column = 0; column < count; ++column)
-                if (column != changed)
-                    otherWidth += header->sectionSize(column);
+        auto othersWidth = [header, last] {
+            int width = 0;
+            for (int column = 0; column < last; ++column)
+                width += header->sectionSize(column);
+            return width;
+        };
+        if (changed >= 0 && changed < last) {
+            // 拖的这一列最宽到「其他列 + 单位列最小宽度」刚好放满
+            const int rest = othersWidth() - header->sectionSize(changed);
             header->resizeSection(changed, qBound(minimum, header->sectionSize(changed),
-                                                  qMax(minimum, available - otherWidth)));
-        } else if (header->length() > available) {
-            // 恢复过大的旧设置、或侧边栏收窄：按各列可缩空间同比例收回。
-            const int extra = header->length() - count * minimum;
+                                                  qMax(minimum, available - rest - minimum)));
+        } else if (othersWidth() + minimum > available) {
+            const int extra = othersWidth() - last * minimum;
             int remaining = available - count * minimum;
             int remainingExtra = extra;
-            for (int column = 0; column < count; ++column) {
+            for (int column = 0; column < last; ++column) {
                 const int weight = header->sectionSize(column) - minimum;
                 const int share = remainingExtra > 0
                     ? int(qint64(remaining) * weight / remainingExtra) : 0;
@@ -197,6 +204,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 remainingExtra -= weight;
             }
         }
+        header->resizeSection(last, qMax(minimum, available - othersWidth()));
         *adjusting = false;
     };
     connect(header, &QHeaderView::sectionResized, this, [header, fit, adjusting](int column) {

@@ -53,6 +53,7 @@ private slots:
     void scriptErrorIsVisible();
     void channelSearchAndBatchBinding();
     void changingUnitPreservesNameWidth();
+    void unitColumnFillsTheRest();
     void clickingErrorOpensEditor();
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
@@ -247,6 +248,44 @@ void TestVirtualGraphEditor::changingUnitPreservesNameWidth()
     panel.hide();
     panel.show();
     QTRY_VERIFY(header->length() <= table->viewport()->width());
+    settings.setValue("channelList/columnWidths", oldWidths);
+}
+
+// 最后一列(单位)把右边剩下的地方补满，表格右边不留一截空白；拖前面的列时先跟单位列要地方
+void TestVirtualGraphEditor::unitColumnFillsTheRest()
+{
+    QSettings settings;
+    const auto oldWidths = settings.value("channelList/columnWidths");
+    settings.setValue("channelList/columnWidths", QVariantList{60, 56, 80, 40});  // 加起来比表格窄
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("current"), QStringLiteral("A")}});
+    ChannelPanel panel(&store, nullptr);
+    panel.resize(420, 300);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    auto *table = panel.findChild<QTableView *>("channelTable");
+    QVERIFY(table);
+    auto *header = table->horizontalHeader();
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    const int unit = table->columnWidth(ChannelListModel::UnitColumn);
+    QVERIFY(unit > 40);
+
+    // 拖窄名称列：空出来的给单位列，右边还是满的
+    header->resizeSection(ChannelListModel::NameColumn, 40);
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), 40);
+    QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), unit + 20);
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // 拖宽数值列：先从单位列里让，单位列最少留最小宽度，不会把表格撑出去
+    header->resizeSection(ChannelListModel::ValueColumn, 1000);
+    QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), header->minimumSectionSize());
+    QCOMPARE(header->length(), table->viewport()->width());
+
+    // 侧边栏变宽、变窄：右边都不留空，也不超出去
+    panel.resize(520, 300);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
+    panel.resize(300, 300);
+    QTRY_COMPARE(header->length(), table->viewport()->width());
     settings.setValue("channelList/columnWidths", oldWidths);
 }
 
