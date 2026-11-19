@@ -316,10 +316,6 @@ qt_add_executable(appVelixHost
     src/ui/buttontile.cpp
     src/ui/arraytile.h
     src/ui/arraytile.cpp
-    src/ui/focuslogview.h
-    src/ui/focuslogview.cpp
-    src/ui/backgroundlog.h
-    src/ui/backgroundlog.cpp
     src/ui/barstile.h
     src/ui/barstile.cpp
     src/ui/channelchecklist.h
@@ -795,8 +791,6 @@ qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/appearancedialog.cpp src/ui/appearancedialog.h
     src/ui/imagecropdialog.cpp src/ui/imagecropdialog.h
     src/ui/helptext.cpp src/ui/helptext.h
-    src/ui/focuslogview.cpp src/ui/focuslogview.h
-    src/ui/backgroundlog.cpp src/ui/backgroundlog.h
     src/ui/theme.cpp src/ui/theme.h
 )
 qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
@@ -823,7 +817,6 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
-    src/ui/backgroundlog.cpp src/ui/backgroundlog.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp src/ui/waveformview.h
     src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h

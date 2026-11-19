@@ -5,8 +5,6 @@
 #include <QTest>
 
 #include "ui/theme.h"
-#include "ui/backgroundlog.h"
-#include "ui/focuslogview.h"
 #include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QComboBox>
@@ -55,14 +53,7 @@ private slots:
     void ambientGuiResponsiveness();
     void plainSettings();
     void settingsFromRemovedStyle();
-    void backgroundLogSettings();
-    void backgroundLogSources();
-    void backgroundRasterMatchesAndReuses();
-    void backgroundAnimationOnlyDamagesChangingRows();
-    void backgroundRasterTiming();
-    void backgroundBurstPublishesOnThrottle();
-    void focusedLogScrollAndFilters();
-    void focusedLogSharesSettings();
+    void settingsFromRemovedBackgroundLog();
 };
 
 void TestTheme::timelineLiveTriggerDoesNotJitter()
@@ -244,7 +235,6 @@ void TestTheme::lightweightThemeChanges()
     QSignalSpy changed(Theme::notifier(), &Theme::Notifier::changed);
     settings.ambientSpeed = 90;
     settings.ambientStrength = 30;
-    settings.backgroundLogOpacity = 65;
     settings.imageBlur = 20;
     Theme::setSettings(settings, false);
     QCOMPARE(changed.count(), 1); // 轻量设置仍通知背景等绘图区更新。
@@ -442,6 +432,16 @@ void TestTheme::plainSettings()
     QCOMPARE(settings.dark.value(QStringLiteral("accent")), QColor(QStringLiteral("#112233")));
 }
 
+// 背景日志删掉了：老设置里的 "backgroundLog" 照样读得进来(忽略掉)，存的时候不再写
+void TestTheme::settingsFromRemovedBackgroundLog()
+{
+    const QJsonObject old{{"mode", "dark"}, {"background", QJsonObject{{"tileOpacity", 40}}},
+                          {"backgroundLog", QJsonObject{{"enabled", true}, {"style", "hacker"}, {"opacity", 60}}}};
+    const Theme::Settings settings = Theme::Settings::fromJson(old);
+    QCOMPARE(settings.tileOpacity, 40);
+    QVERIFY(!settings.toJson().contains(QStringLiteral("backgroundLog")));
+}
+
 void TestTheme::settingsFromRemovedStyle()
 {
     // 选着 HUD 时存的：dark 是 HUD 下调的，默认风格调的在 otherStyles.default
@@ -465,287 +465,5 @@ void TestTheme::settingsFromRemovedStyle()
 }
 
 // 背景日志：存进去读出来一样；老设置没有这一项是关着的；不透明度超范围夹回来
-void TestTheme::backgroundLogSettings()
-{
-    Theme::Settings settings;
-    QVERIFY(!Theme::Settings::fromJson(QJsonObject{{"mode", "dark"}}).backgroundLog);
-    settings.backgroundLog = true;
-    settings.backgroundLogDetailed = true;
-    settings.backgroundLogOpacity = 40;
-    settings.backgroundLogHacker = true;
-    settings.backgroundLogAll = true;
-    const Theme::Settings back = Theme::Settings::fromJson(settings.toJson());
-    QVERIFY(back.backgroundLog);
-    QVERIFY(back.backgroundLogDetailed);
-    QCOMPARE(back.backgroundLogOpacity, 40);
-    QVERIFY(back.backgroundLogHacker);
-    QVERIFY(back.backgroundLogAll);
-    QVERIFY(!Theme::Settings::fromJson(QJsonObject{}).backgroundLogAll);
-    QVERIFY(!Theme::Settings::fromJson(QJsonObject{}).backgroundLogHacker);  // 老设置：普通风格
-    const Theme::Settings clamped =
-        Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"enabled", true}, {"opacity", 500}}}});
-    QCOMPARE(clamped.backgroundLogOpacity, 80);
-}
-
-void TestTheme::backgroundLogSources()
-{
-    BackgroundLog log;
-    log.append("←", "received");
-    log.append("→", "sent");
-    log.append("⚙", "automation");
-    log.append("•", "connected");
-    const auto now = QDateTime::currentDateTime();
-    log.appendRuntime(2, now, "[信息] connected");
-    log.appendRuntime(1, now.addSecs(-1), "[警告] worker warning"); // 跨线程消息可能乱序
-    log.appendRuntime(2, now, "[信息] connected"); // 历史与队列交接不能重复
-    QCOMPARE(log.visibleLines(false), QStringList({"received", "automation", "connected"}));
-    QVERIFY(log.visibleLines(true).contains("sent"));
-    log.setAllLogs(true);
-    const auto lines = log.visibleLines(false);
-    QCOMPARE(lines.size(), 5);
-    QCOMPARE(lines.first(), QString("[警告] worker warning"));
-    QVERIFY(lines.contains("sent"));
-    QVERIFY(!lines.contains("connected"));
-    QCOMPARE(lines.count("[信息] connected"), 1);
-    log.setAllLogs(false);
-    QVERIFY(!log.visibleLines(true).contains("[警告] worker warning"));
-}
-
-void TestTheme::backgroundRasterMatchesAndReuses()
-{
-    BackgroundLog log;
-    for (int i = 0; i < 100; ++i)
-        log.append(i % 2 ? QStringLiteral("←") : QStringLiteral("→"),
-                   QStringLiteral("line %1 中文 mixed ASCII 0123456789 long text long text long text").arg(i));
-    const QRect area(17, 11, 900, 550);
-    for (qreal dpr : {1.0, 1.25, 1.5, 2.0}) {
-        for (bool hacker : {false, true}) {
-            for (bool detailed : {false, true}) {
-                QImage actual(QSize(950, 600) * dpr, QImage::Format_ARGB32_Premultiplied);
-                actual.setDevicePixelRatio(dpr);
-                actual.fill(Qt::transparent);
-                QImage expected = actual.copy();
-                QPainter cached(&actual);
-                log.paint(cached, area, detailed, 25, hacker);
-                cached.end();
-                QPainter direct(&expected);
-                if (hacker) log.paintHacker(direct, area, detailed, 0.25, false);
-                else log.paintPlain(direct, area, detailed, 0.25, false);
-                direct.end();
-                QCOMPARE(actual, expected);
-                const auto builds = log.m_rasterBuilds;
-                for (int i = 0; i < 20; ++i) {
-                    actual.fill(Qt::transparent);
-                    QPainter again(&actual);
-                    log.paint(again, area, detailed, 25, hacker);
-                }
-                QCOMPARE(log.m_rasterBuilds, builds);
-                QCOMPARE(actual, expected);
-            }
-        }
-    }
-    const auto builds = log.m_rasterBuilds;
-    log.setSource(QStringLiteral("→"));
-    QImage filtered(950, 600, QImage::Format_ARGB32_Premultiplied);
-    filtered.fill(Qt::transparent);
-    QPainter painter(&filtered);
-    log.paint(painter, area, true, 25, true);
-    QCOMPARE(log.m_rasterBuilds, builds + 1);
-    QVERIFY(!log.repaintRegion(area, true, true).isEmpty());
-    log.clear();
-    QVERIFY(log.repaintRegion(area, true, true).isEmpty());
-}
-
-void TestTheme::backgroundAnimationOnlyDamagesChangingRows()
-{
-    BackgroundLog log;
-    const auto oldTime = QDateTime::currentDateTime().addSecs(-5);
-    for (int i = 0; i < 100; ++i)
-        log.appendRuntime(i, oldTime, QStringLiteral("old line %1").arg(i));
-    log.setAllLogs(true);
-    QTest::qSleep(500); // 历史记录已打完，只有随后追加的一行参与动画。
-    log.setAnimated(true);
-    log.appendRuntime(101, QDateTime::currentDateTime(), QStringLiteral("new line still typing"));
-    const QRect area(0, 0, 1200, 800);
-    auto paint = [&] {
-        QImage image(area.size(), QImage::Format_ARGB32_Premultiplied);
-        image.fill(Qt::transparent);
-        QPainter painter(&image);
-        log.paint(painter, area, true, 25, true);
-        return image;
-    };
-    const QImage before = paint();
-    const QRegion dirty = log.repaintRegion(area, true, true, true);
-    QVERIFY(dirty.boundingRect().height() < 50);
-    QVERIFY(log.repaintRegion(area, true, true).boundingRect().height() > 500);
-    QSignalSpy dataChanged(&log, &BackgroundLog::changed);
-    QSignalSpy animationChanged(&log, &BackgroundLog::animationChanged);
-    QTest::qSleep(100);
-    QVERIFY(QMetaObject::invokeMethod(&log.m_typing, "timeout", Qt::DirectConnection));
-    QCOMPARE(dataChanged.size(), 0);
-    QCOMPARE(animationChanged.size(), 1);
-    const QImage after = paint();
-    QVERIFY(before != after);
-    QCOMPARE(before.copy(QRect(0, 0, 1200, dirty.boundingRect().top())),
-             after.copy(QRect(0, 0, 1200, dirty.boundingRect().top())));
-    log.setAnimated(false);
-    const QImage complete = paint();
-    QVERIFY(complete != after);
-    log.clear();
-    log.appendRuntime(102, QDateTime::currentDateTime(), QString(100, QLatin1Char('x')));
-    log.appendRuntime(103, QDateTime::currentDateTime(), QStringLiteral("x"));
-    log.setAnimated(true);
-    QVERIFY(log.m_typing.isActive());
-    QTest::qSleep(50);
-    QVERIFY(QMetaObject::invokeMethod(&log.m_typing, "timeout", Qt::DirectConnection));
-    QVERIFY(log.m_typing.isActive()); // 最新短行完成后，前一条长行仍应继续打字。
-}
-
-void TestTheme::backgroundBurstPublishesOnThrottle()
-{
-    BackgroundLog log;
-    log.append(QStringLiteral("←"), QStringLiteral("first"));
-    QImage image(800, 400, QImage::Format_ARGB32_Premultiplied);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    log.paint(painter, image.rect(), true, 25, true);
-    const auto builds = log.m_rasterBuilds;
-    for (int i = 0; i < 100; ++i) {
-        log.append(QStringLiteral("←"), QStringLiteral("burst %1").arg(i));
-        log.paint(painter, image.rect(), true, 25, true);
-    }
-    QCOMPARE(log.m_rasterBuilds, builds); // 收包不能突破 100 ms 发布节流。
-    QVERIFY(QMetaObject::invokeMethod(&log.m_throttle, "timeout", Qt::DirectConnection));
-    log.paint(painter, image.rect(), true, 25, true);
-    QCOMPARE(log.m_rasterBuilds, builds + 1);
-    QCOMPARE(log.records().size(), 101);
-}
-
-void TestTheme::backgroundRasterTiming()
-{
-    for (int lines : {4, 400}) {
-        BackgroundLog log;
-        for (int i = 0; i < lines; ++i)
-            log.append(QStringLiteral("←"), QStringLiteral("[WARN] 温度偏高 72.4 °C · 测试数据运行 %1 秒 0123456789 abcdefghijklmnopqrstuvwxyz").arg(i));
-        const QRect area(0, 0, 1938, 1280);
-        QImage target(area.size() * 2, QImage::Format_ARGB32_Premultiplied);
-        target.setDevicePixelRatio(2);
-        target.fill(Qt::transparent);
-        QPainter painter(&target);
-        log.paint(painter, area, true, 25, true);
-        constexpr int repeats = 30;
-        QElapsedTimer timer;
-        timer.start();
-        for (int i = 0; i < repeats; ++i) log.paintHacker(painter, area, true, 0.25, false);
-        const double directMs = timer.nsecsElapsed() / 1e6 / repeats;
-        const auto builds = log.m_rasterBuilds;
-        timer.restart();
-        for (int i = 0; i < repeats; ++i) log.paint(painter, area, true, 25, true);
-        const double cachedMs = timer.nsecsElapsed() / 1e6 / repeats;
-        QCOMPARE(log.m_rasterBuilds, builds);
-        qInfo("背景日志 %d 条 1938×1280 @2x: 直接文字绘制 %.3f ms，缓存合成 %.3f ms", lines, directMs, cachedMs);
-    }
-}
-
-void TestTheme::focusedLogScrollAndFilters()
-{
-    RestoreLogAppearance restore;
-    Theme::setSettings(Theme::Settings{}, false);
-    BackgroundLog log;
-    for (int i = 0; i < 400; ++i) log.append(QStringLiteral("←"), QString("line-%1 status").arg(i));
-    FocusLogView view(&log);
-    view.resize(700, 300);
-    view.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&view));
-    view.refresh();
-    auto *text = view.findChild<QPlainTextEdit *>("focusLogText");
-    auto *search = view.findChild<QLineEdit *>("focusLogSearch");
-    auto *source = view.findChild<QComboBox *>("focusLogSource");
-    auto *follow = view.findChild<QCheckBox *>("focusLogFollow");
-    auto *latest = view.findChild<QPushButton *>("focusLogLatest");
-    QVERIFY(text && search && source && follow && latest);
-    auto *bar = text->verticalScrollBar();
-    QVERIFY(bar->maximum() > 10);
-    QCOMPARE(bar->value(), bar->maximum());
-    bar->setValue(10);
-    QVERIFY(!follow->isChecked());
-    const QString anchor = text->document()->findBlockByNumber(bar->value()).text();
-    // 缓存满后新增日志会淘汰首条，但正在阅读的行应留在原位置。
-    log.append(QStringLiteral("←"), "new message");
-    view.refresh();
-    QCOMPARE(text->document()->findBlockByNumber(bar->value()).text(), anchor);
-    latest->click();
-    QVERIFY(follow->isChecked());
-    QCOMPARE(bar->value(), bar->maximum());
-    search->setText("LINE-399");
-    QCOMPARE(text->document()->blockCount(), 1);
-    QVERIFY(text->toPlainText().contains("line-399"));
-    QTextCursor cursor = text->textCursor();
-    cursor.select(QTextCursor::Document);
-    text->setTextCursor(cursor);
-    const QString selected = cursor.selectedText();
-    log.append(QStringLiteral("←"), "line-399 extra matching message");
-    view.refresh();
-    QCOMPARE(text->textCursor().selectedText(), selected);
-    log.appendRuntime(1, QDateTime::currentDateTime(), "[警告] worker message");
-    search->setText("worker");
-    source->setCurrentIndex(source->findData("all"));
-    QVERIFY(text->toPlainText().contains("worker message"));
-    source->setCurrentIndex(source->findData(QStringLiteral("←")));
-    QVERIFY(text->toPlainText().isEmpty());
-    source->setCurrentIndex(source->findData("APP"));
-    QVERIFY(text->toPlainText().contains("worker message"));
-    search->clear();
-    log.clear();
-    view.refresh();
-    QVERIFY(text->toPlainText().isEmpty());
-}
-
-void TestTheme::focusedLogSharesSettings()
-{
-    RestoreLogAppearance restore;
-    Theme::Settings appearance;
-    appearance.backgroundLogSource = "APP";
-    appearance.backgroundLogDetailed = true;
-    Theme::setSettings(appearance, false);
-    BackgroundLog log;
-    log.append(QStringLiteral("←"), "device data");
-    log.append(QStringLiteral("→"), "command data");
-    const QDateTime time(QDate(2026, 11, 13), QTime(12, 34, 56, 123));
-    log.appendRuntime(1, time, "[警告] runtime warning");
-    FocusLogView view(&log);
-    view.refresh();
-    auto *source = view.findChild<QComboBox *>("focusLogSource");
-    auto *text = view.findChild<QPlainTextEdit *>("focusLogText");
-    QCOMPARE(source->currentData().toString(), QString("APP"));
-    QVERIFY(text->toPlainText().startsWith("12:34:56.123  APP"));
-    QVERIFY(!text->toPlainText().contains("device data"));
-    // 在这里改来源，立即写入共用外观配置，保存/恢复后保持相同。
-    source->setCurrentIndex(source->findData("all"));
-    QCOMPARE(Theme::settings().logSource(), QString("all"));
-    const auto saved = Theme::Settings::fromJson(Theme::settings().toJson());
-    QCOMPARE(saved.logSource(), QString("all"));
-    QVERIFY(text->toPlainText().contains("command data"));
-    // 从外观侧修改来源和格式，同步回此处下拉框与文本。
-    appearance.backgroundLogSource = QStringLiteral("←");
-    appearance.backgroundLogDetailed = false;
-    Theme::setSettings(appearance, false);
-    QCOMPARE(source->currentData().toString(), QStringLiteral("←"));
-    QCOMPARE(text->toPlainText(), QString("device data"));
-    appearance.backgroundLogHacker = true;
-    Theme::setSettings(appearance, false);
-    QVERIFY(text->toPlainText().startsWith("["));
-    QVERIFY(text->toPlainText().contains(QStringLiteral("RX ▸")));
-    appearance.backgroundLogDetailed = true;
-    Theme::setSettings(appearance, false);
-    QVERIFY(text->toPlainText().contains("64 65 76 69 63 65"));
-    log.setSource(appearance.logSource());
-    QCOMPARE(log.visibleLines(true), QStringList{"device data"});
-    const auto oldAll = Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"all", true}}}});
-    QCOMPARE(oldAll.logSource(), QString("all"));
-    const auto unknown = Theme::Settings::fromJson(QJsonObject{{"backgroundLog", QJsonObject{{"source", "unknown"}}}});
-    QCOMPARE(unknown.logSource(), QString("traffic"));
-}
-
 QTEST_MAIN(TestTheme)
 #include "tst_theme.moc"

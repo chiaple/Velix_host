@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ui/backgroundlog.h"
 
 #include <QMainWindow>
 #include <QRegion>
@@ -52,8 +51,6 @@ class SideBar;
 class Workspace;
 class QAction;
 class QToolBar;
-class BackgroundLog;
-class FocusLogView;
 namespace CsvImport { struct Result; }
 
 namespace Automation {
@@ -86,10 +83,6 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
     // 上面说的背景图 + 暗化，画到 painter 上(窗口坐标)。工具栏展开时也用它把自己那块背景重画一遍
     void paintBackground(QPainter &painter);
-    bool logsFocused() const;
-    void syncBackgroundLog();
-    void positionFocusLog();
-    FocusLogView *m_focusLogView = nullptr;
     // 事件过滤器：别的控件收到事件前先经过这里。用来接住工具栏空白处的按下 / 双击(拖动窗口、放大)，
     // 以及工具栏展开时先画好背景
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -165,9 +158,6 @@ private:
     // 全屏显示当前页面：藏起顶栏、侧边栏、状态栏，窗口全屏；Esc 或再按一次快捷键退出，回到原来的样子
     void setPresenting(bool on);
     bool m_presenting = false;
-    QRegion m_backgroundLogDamage;
-    QRegion m_backgroundLogAnimationDamage;
-    BackgroundLog *m_backgroundLog = new BackgroundLog(this);  // 背景日志(「外观」里打开)
     bool m_wasMaximized = false;  // 进全屏前是不是最大化，退出时还原
     QAction *m_exitPresent = nullptr;  // Esc，只在全屏时有效
     // 手动点「运行」或者规则触发，没连接设备时不跑。delayMs：规则的触发后延时

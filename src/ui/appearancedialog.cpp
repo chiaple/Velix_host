@@ -138,76 +138,6 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         preview();
     });
 
-    // ---- 背景日志：窗口最底下一层淡淡滚动的收发记录 ----
-    auto *logBox = new QGroupBox(tr("背景日志"), this);
-    auto *logOn = new QCheckBox(tr("在整个窗口背景上实时显示日志"), logBox);
-    logOn->setChecked(m_edited.backgroundLog);
-    logOn->setToolTip(tr("画在所有控件和面板下面，从缝隙和半透明的地方透出来，不挡东西"));
-    auto *logSource = new QComboBox(logBox);
-    logSource->setObjectName(QStringLiteral("backgroundLogSource"));
-    for (const auto &source : Theme::logSources()) logSource->addItem(source.second, source.first);
-    logSource->setCurrentIndex(logSource->findData(m_edited.logSource()));
-    auto *logDetail = new QComboBox(logBox);
-    logDetail->addItem(tr("简化：只显示内容"), false);
-    logDetail->addItem(tr("详细：带时间和来源标记"), true);
-    logDetail->setCurrentIndex(m_edited.backgroundLogDetailed ? 1 : 0);
-    auto *logStyle = new QComboBox(logBox);
-    logStyle->addItem(tr("普通：颜色跟命令行一样"), false);
-    logStyle->addItem(tr("黑客：磷光绿、打字机效果、闪烁光标、十六进制"), true);
-    logStyle->setCurrentIndex(m_edited.backgroundLogHacker ? 1 : 0);
-    // 下拉框默认按最长的选项定最小宽度，「黑客：磷光绿……」这类长选项会把整页撑得比窗口宽，多出横向滚动条。
-    // 改成按十来个字定最小宽度，长的选项在下拉列表里照样能看全
-    for (QComboBox *box : {logSource, logDetail, logStyle}) {
-        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        box->setMinimumContentsLength(12);
-    }
-    auto *logOpacity = new QSlider(Qt::Horizontal, logBox);
-    logOpacity->setRange(5, 80);
-    logOpacity->setValue(m_edited.backgroundLogOpacity);
-    auto *logOpacityValue = new QLabel(QStringLiteral("%1%").arg(m_edited.backgroundLogOpacity), logBox);
-    auto *logGrid = new QGridLayout(logBox);
-    logGrid->addWidget(logOn, 0, 0, 1, 3);
-    logGrid->addWidget(new QLabel(tr("来源"), logBox), 1, 0);
-    logGrid->addWidget(logSource, 1, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("内容"), logBox), 2, 0);
-    logGrid->addWidget(logDetail, 2, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("风格"), logBox), 3, 0);
-    logGrid->addWidget(logStyle, 3, 1, 1, 2);
-    logGrid->addWidget(new QLabel(tr("不透明度"), logBox), 4, 0);
-    logGrid->addWidget(logOpacity, 4, 1);
-    logGrid->addWidget(logOpacityValue, 4, 2);
-    logGrid->setColumnStretch(1, 1);
-    auto syncLog = [=] {
-        logSource->setEnabled(logOn->isChecked());
-        logDetail->setEnabled(logOn->isChecked());
-        logStyle->setEnabled(logOn->isChecked());
-        logOpacity->setEnabled(logOn->isChecked());
-    };
-    syncLog();
-    connect(logOn, &QCheckBox::toggled, this, [this, syncLog](bool on) {
-        m_edited.backgroundLog = on;
-        syncLog();
-        preview();
-    });
-    connect(logSource, &QComboBox::currentIndexChanged, this, [this, logSource] {
-        m_edited.backgroundLogSource = logSource->currentData().toString();
-        m_edited.backgroundLogAll = m_edited.backgroundLogSource == QLatin1String("all");
-        preview();
-    });
-    connect(logDetail, &QComboBox::currentIndexChanged, this, [this, logDetail] {
-        m_edited.backgroundLogDetailed = logDetail->currentData().toBool();
-        preview();
-    });
-    connect(logStyle, &QComboBox::currentIndexChanged, this, [this, logStyle] {
-        m_edited.backgroundLogHacker = logStyle->currentData().toBool();
-        preview();
-    });
-    connect(logOpacity, &QSlider::valueChanged, this, [this, logOpacityValue](int value) {
-        m_edited.backgroundLogOpacity = value;
-        logOpacityValue->setText(QStringLiteral("%1%").arg(value));
-        schedulePreview();
-    });
-
     auto *ambientBox = new QGroupBox(tr("流光渐变"), this);
     m_ambient = new QCheckBox(tr("启用彩色流光背景"), ambientBox);
     m_ambient->setObjectName(QStringLiteral("ambientBackground"));
@@ -387,13 +317,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     contentLayout->addWidget(m_paletteTabs);
     contentLayout->addWidget(note);
     contentLayout->addWidget(list);
-    // 流光渐变、背景日志是展示性质的效果，放在最后的「实验功能」下面，不跟常用设置混在一起
+    // 流光渐变是展示性质的效果，放在最后的「实验功能」下面，不跟常用设置混在一起
     auto *experimentalTitle = new QLabel(tr("实验功能"), content);
     experimentalTitle->setProperty("role", "sectionTitle");
     contentLayout->addSpacing(8);
     contentLayout->addWidget(experimentalTitle);
     contentLayout->addWidget(ambientBox);
-    contentLayout->addWidget(logBox);
     auto *scroll = new QScrollArea(this);
     scroll->setObjectName(QStringLiteral("appearanceScroll"));
     scroll->setWidgetResizable(true);
@@ -420,7 +349,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         connect(buttons, &QDialogButtonBox::rejected, this, &AppearanceDialog::reject);
     }
 
-    for (auto *slider : {m_tileOpacity, m_panelOpacity, m_ambientSpeed, m_ambientStrength, m_dim, m_blur, logOpacity}) {
+    for (auto *slider : {m_tileOpacity, m_panelOpacity, m_ambientSpeed, m_ambientStrength, m_dim, m_blur}) {
         connect(slider, &QSlider::sliderReleased, this, [this] {
             if (m_previewTimer->isActive()) preview();
         });

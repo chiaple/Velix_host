@@ -2,7 +2,6 @@
 // 从 mainwindow.cpp 分出来，免得一个文件几千行
 #include "ui/mainwindow.h"
 #include "ui/ambientrenderer.h"
-#include "ui/focuslogview.h"
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "comm/replaysource.h"
@@ -83,7 +82,6 @@
 #include "ui/winwindow.h"
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
-#include "ui/backgroundlog.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
 #include "ui/csvexportdialog.h"

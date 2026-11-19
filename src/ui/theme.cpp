@@ -298,35 +298,12 @@ OpacityGroup opacityGroup(const QString &key)
     return OpacityGroup::None;
 }
 
-QList<QPair<QString, QString>> logSources()
-{
-    return {{QStringLiteral("traffic"), QObject::tr("收发、自动化与连接提示")},
-            {QStringLiteral("all"), QObject::tr("所有日志（包含软件运行日志）")},
-            {QStringLiteral("←"), QObject::tr("接收")},
-            {QStringLiteral("→"), QObject::tr("发送")},
-            {QStringLiteral("⚙"), QObject::tr("自动化")},
-            {QStringLiteral("APP"), QObject::tr("运行日志")},
-            {QStringLiteral("•"), QObject::tr("连接提示")}};
-}
-QString Settings::logSource() const
-{
-    for (const auto &source : logSources())
-        if (backgroundLogSource == source.first) return source.first;
-    return backgroundLogAll ? QStringLiteral("all") : QStringLiteral("traffic");
-}
-
 QJsonObject Settings::toJson() const
 {
     return {{"mode", modeName(mode)},
             {"dark", colorsToJson(dark)},
             {"light", colorsToJson(light)},
             {"glass", systemGlass},
-            {"backgroundLog", QJsonObject{{"enabled", backgroundLog},
-                                          {"detailed", backgroundLogDetailed},
-                                          {"all", logSource() == QLatin1String("all")},
-                                          {"source", logSource()},
-                                          {"opacity", backgroundLogOpacity},
-                                          {"style", backgroundLogHacker ? "hacker" : "plain"}}},
             {"background", QJsonObject{{"image", backgroundImage},
                                        {"ambient", ambientBackground},
                                        {"ambientMotion", ambientMotion},
@@ -362,15 +339,7 @@ Settings Settings::fromJson(const QJsonObject &json)
     settings.light = colorsFromJson(colors.value("light").toObject());
     settings.systemGlass = json.value("glass").toBool(settings.systemGlass);
     // 背景日志(老设置没有这一项：关着)
-    const QJsonObject log = json.value("backgroundLog").toObject();
-    settings.backgroundLog = log.value("enabled").toBool(false);
-    settings.backgroundLogAll = log.value("all").toBool(false);
-    settings.backgroundLogSource = log.value("source").toString();
-    settings.backgroundLogSource = settings.logSource();
-    settings.backgroundLogAll = settings.backgroundLogSource == QLatin1String("all");
-    settings.backgroundLogDetailed = log.value("detailed").toBool(false);
-    settings.backgroundLogOpacity = qBound(5, log.value("opacity").toInt(settings.backgroundLogOpacity), 80);
-    settings.backgroundLogHacker = log.value("style").toString() == QLatin1String("hacker");
+    // 老版本存的 "backgroundLog"(背景日志，已删)不再读，留在文件里也不影响
     const QJsonObject background = json.value("background").toObject();
     settings.ambientBackground = background.value("ambient").toBool(false);
     settings.ambientMotion = background.value("ambientMotion").toBool(true);

@@ -49,7 +49,6 @@
 #include "ui/columnraster.h"
 #include "ui/smoothing.h"
 #include <QScopeGuard>
-#include "ui/backgroundlog.h"
 #include "ui/connection/simulatedpanel.h"
 #include "comm/simulatedsource.h"
 
@@ -650,15 +649,12 @@ void TestReference::denseWindowTiming()
     if (!qEnvironmentVariableIsSet("VELIX_WAVE_PERF")) QSKIP("设置 VELIX_WAVE_PERF 测完整窗口和 5000 帧/秒接收");
     class Root : public QWidget {
     public:
-        BackgroundLog log{this};
-        bool logs = false;
         void paintEvent(QPaintEvent *) override {
             QPainter painter(this);
             painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));
-            if (logs) log.paint(painter, rect(), true, 25, true);
         }
     };
-    for (bool logs : {false, true}) {
+    {
         ChannelStore store(200000);
         quint32 seed = 1;
         auto append = [&](int count) {
@@ -675,18 +671,14 @@ void TestReference::denseWindowTiming()
         };
         append(130000);
         TimeWindow window(&store); window.setSize(102400); window.setFrameIntervalUs(200);
-        Root root; root.resize(1938, 1280); root.logs = logs;
+        Root root; root.resize(1938, 1280);
         TimedWaveform view(&store, &window, &root);
         view.setGeometry(20, 160, 1450, 320); view.setShowAllChannels(true); view.setInfoVisible(false);
         view.setManualYRange(-.2, .2);
-        for (int i = 0; i < 400; ++i) root.log.append(QStringLiteral("←"), QString("[WARN] 温度偏高 72.4 °C · 测试数据 %1 秒").arg(i));
-        root.log.setAnimated(logs);
-        connect(&root.log, &BackgroundLog::changed, &root, [&] { if (logs) root.update(root.log.repaintRegion(root.rect(), true, true)); });
-        connect(&root.log, &BackgroundLog::animationChanged, &root, [&] { if (logs) root.update(root.log.repaintRegion(root.rect(), true, true, true)); });
         root.show();
         if (qEnvironmentVariableIsSet("VELIX_DISPLAY_SYNC")) view.setDisplayFrameClock(DisplayFrameClock::forWidget(&view));
         else view.findChild<QTimer *>("waveformRefresh")->setInterval(6);
-        QTimer source, logging;
+        QTimer source;
         source.setTimerType(Qt::PreciseTimer);
         source.setInterval(5);
         QElapsedTimer elapsed; elapsed.start();
@@ -698,19 +690,18 @@ void TestReference::denseWindowTiming()
             append(int(target - sent)); sent = target;
             appendMax = qMax(appendMax, cost.nsecsElapsed()/1e6);
         });
-        connect(&logging, &QTimer::timeout, &root, [&] { root.log.append(QStringLiteral("←"), QString("测试数据运行 %1 秒").arg(elapsed.elapsed()/1000)); });
-        source.start(); if (logs) logging.start(1000);
+        source.start();
         QEventLoop warmup; QTimer::singleShot(1800, &warmup, &QEventLoop::quit); warmup.exec();
         view.starts.clear(); view.costs.clear();
         QEventLoop measuring; QTimer::singleShot(2500, &measuring, &QEventLoop::quit); measuring.exec();
-        source.stop(); logging.stop();
+        source.stop();
         std::vector<double> intervals;
         for (size_t i = 1; i < view.starts.size(); ++i) intervals.push_back(view.starts[i]-view.starts[i-1]);
         QVERIFY(!intervals.empty());
         auto percentile = [](std::vector<double> values, double fraction) {
             std::sort(values.begin(), values.end()); return values[size_t((values.size()-1)*fraction)];
         };
-        qInfo() << "完整窗口 DPR" << view.devicePixelRatioF() << "背景日志" << logs << "提交帧数" << view.starts.size()
+        qInfo() << "完整窗口 DPR" << view.devicePixelRatioF() << "提交帧数" << view.starts.size()
                 << "实际接收帧/秒" << sent*1000.0/elapsed.elapsed()
                 << "接收批次最大ms" << appendMax
                 << "绘制ms p50/p95/max" << percentile(view.costs,.5) << percentile(view.costs,.95) << percentile(view.costs,1)

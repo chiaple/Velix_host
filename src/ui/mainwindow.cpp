@@ -1,6 +1,5 @@
 #include "ui/mainwindow.h"
 #include "ui/ambientrenderer.h"
-#include "ui/focuslogview.h"
 #include "ui/connectionpopover.h"
 
 #include "ui/glowfader.h"
@@ -91,7 +90,6 @@
 #endif
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
-#include "ui/backgroundlog.h"
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
 #include "ui/csvexportdialog.h"
@@ -364,42 +362,6 @@ void MainWindow::paintEvent(QPaintEvent *event)
         QMainWindow::paintEvent(event);  // 没设背景图：照常，底色由样式表画
     QPainter painter(this);
     paintBackground(painter);
-    // 背景日志：在背景图 / 毛玻璃上面、所有控件下面
-    const Theme::Settings settings = Theme::settings();
-    const bool focused = logsFocused();
-    if (!focused && settings.backgroundLog) {
-        m_backgroundLogDamage = m_backgroundLog->repaintRegion(
-            rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker);
-        m_backgroundLog->paint(painter, rect(), settings.backgroundLogDetailed,
-                               settings.backgroundLogOpacity, settings.backgroundLogHacker);
-    }
-}
-
-bool MainWindow::logsFocused() const
-{
-    return m_workspace && m_sidebar && m_workspace->isCollapsed() && m_sidebar->isCollapsed();
-}
-
-void MainWindow::syncBackgroundLog()
-{
-    const auto settings = Theme::settings();
-    m_backgroundLog->setSource(settings.logSource());
-    if (m_focusLogView) {
-        m_focusLogView->setVisible(logsFocused());
-        if (logsFocused()) {
-            positionFocusLog();
-            m_focusLogView->refresh();
-            m_focusLogView->raise();
-        }
-    }
-    m_backgroundLog->setAnimated(settings.backgroundLog && settings.backgroundLogHacker && !logsFocused());
-    update();
-}
-
-void MainWindow::positionFocusLog()
-{
-    if (m_focusLogView && m_mainSplitter)
-        m_focusLogView->setGeometry(m_mainSplitter->geometry().adjusted(44, 4, -44, -4));
 }
 
 void MainWindow::paintBackground(QPainter &painter)
@@ -687,8 +649,6 @@ void MainWindow::setupTitleBar(QToolBar *bar)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_mainSplitter && (event->type() == QEvent::Resize || event->type() == QEvent::Move))
-        positionFocusLog();
     // VELIX 的鼠标进出：只换光晕颜色(字本身的 hover 变色由样式表管)，事件照常往下传
     if (watched == m_brand && (event->type() == QEvent::Enter || event->type() == QEvent::Leave)) {
         m_brandHovered = event->type() == QEvent::Enter;
@@ -829,9 +789,6 @@ void MainWindow::setupCentralArea()
     m_mainSplitter->setChildrenCollapsible(false);
 
     setCentralWidget(m_mainSplitter);
-    m_focusLogView = new FocusLogView(m_backgroundLog, this);
-    m_focusLogView->hide();
-    m_mainSplitter->installEventFilter(this);
 }
 
 // 重新分配分隔条两边的宽度：展开时侧边栏回到记下的宽度，收起时只留窄边，其余都给工作台。
@@ -844,7 +801,6 @@ void MainWindow::applySidebarWidth()
 {
     const bool workspaceCollapsed = m_workspace->isCollapsed();
     const bool sidebarCollapsed = m_sidebar->isCollapsed();
-    syncBackgroundLog();
     m_workspace->setVisible(!workspaceCollapsed || sidebarCollapsed);
     m_sidebar->setVisible(!sidebarCollapsed || workspaceCollapsed);
     m_expandWorkspace->setVisible(workspaceCollapsed && !sidebarCollapsed);
@@ -1478,35 +1434,8 @@ void MainWindow::wireLogs()
     m_logFlushTimer->start(1000);
     connect(m_logFlushTimer, &QTimer::timeout, this, [this] { m_trafficLog.flush(); });
 
-    connect(m_console, &ConsolePanel::logLine, m_backgroundLog, &BackgroundLog::append);
-    connect(AppLog::notifier(), &AppLog::Notifier::appended, m_backgroundLog,
-            &BackgroundLog::appendRuntime, Qt::QueuedConnection);
     connect(AppLog::notifier(), &AppLog::Notifier::appended, this,
             [this](quint64, const QDateTime &, const QString &text) { maybeRecordEvent(text); }, Qt::QueuedConnection);
-    for (const auto &entry : AppLog::recentEntries())
-        m_backgroundLog->appendRuntime(entry.sequence, entry.time, entry.text);
-    connect(m_backgroundLog, &BackgroundLog::changed, this, [this] {
-        const auto settings = Theme::settings();
-        if (settings.backgroundLog && !logsFocused()) {
-            // 新记录会上移旧行，包含清空/过滤前的范围才能擦掉残影。
-            update(m_backgroundLogDamage.united(m_backgroundLog->repaintRegion(
-                rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker)));
-            m_backgroundLogDamage = m_backgroundLog->repaintRegion(
-                rect(), settings.backgroundLogDetailed, settings.backgroundLogHacker);
-        }
-    });
-    connect(m_backgroundLog, &BackgroundLog::animationChanged, this, [this] {
-        const auto settings = Theme::settings();
-        if (settings.backgroundLog && settings.backgroundLogHacker && !logsFocused()) {
-            const auto damage = m_backgroundLog->repaintRegion(rect(), settings.backgroundLogDetailed, true, true);
-            update(damage.united(m_backgroundLogAnimationDamage));
-            m_backgroundLogAnimationDamage = damage;
-        }
-    });
-    connect(m_console, &ConsolePanel::logCleared, m_backgroundLog, &BackgroundLog::clear);
-    // 黑客风格的打字机、光标动画：只在开着背景日志、选了黑客风格时跑
-    connect(Theme::notifier(), &Theme::Notifier::changed, this, &MainWindow::syncBackgroundLog);
-    syncBackgroundLog();
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
         maybeRecordEvent(text);
         // 流程运行中：自动化的日志也记进这次的报告
