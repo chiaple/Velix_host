@@ -71,8 +71,8 @@ QPixmap preview(const QString &type, qreal ratio)
         QPolygonF shape = type == "attitude" ? QPolygonF{{32, 85}, {145, 32}, {126, 65}, {208, 92}, {120, 85}, {100, 113}, {95, 83}}
                                             : QPolygonF{{22, 108}, {77, 41}, {120, 83}, {158, 59}, {218, 108}};
         p.setPen(QPen(accent, 2)); p.setBrush(type == "imagecontour" ? QBrush(Qt::NoBrush) : QBrush(accent)); p.drawPolygon(shape);
-    } else if (type == "particles" || type == "halo") {
-        for (int i = 0; i < 48; ++i) { const double a = i*6.283185307/48; const double r = type == "halo" ? 35 + 10*std::sin(3*a) : 16+(i%7)*5;
+    } else if (type == "particles") {
+        for (int i = 0; i < 48; ++i) { const double a = i*6.283185307/48; const double r = 16+(i%7)*5;
             p.setBrush(i%3 == 0 ? accent : secondary); p.setPen(Qt::NoPen); p.drawEllipse(QPointF(120+r*std::cos(a)*1.6, 66+r*std::sin(a)), 2.5, 2.5); }
     } else {
         plotGrid();

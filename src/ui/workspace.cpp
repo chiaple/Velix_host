@@ -70,7 +70,6 @@
 #include "ui/waterfalltile.h"
 #include "ui/joysticktile.h"
 #include "ui/parametertile.h"
-#include "ui/halotile.h"
 #include "ui/knobtile.h"
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
@@ -111,7 +110,6 @@ const TileKind kTileKinds[] = {
     {"heatmap", QT_TR_NOOP("热力图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用颜色展示多路数据随时间的变化。")},
     {"particles", QT_TR_NOOP("粒子流"), QT_TR_NOOP("可视化"), QT_TR_NOOP("通过粒子流动展现实时通道变化。")},
     {"array", QT_TR_NOOP("阵列图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("按行列排列通道，用颜色呈现传感器阵列。")},
-    {"halo", QT_TR_NOOP("光环(三相)"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用环形可视化呈现三相信号。")},
     {"attitude", QT_TR_NOOP("3D 姿态"), QT_TR_NOOP("可视化"), QT_TR_NOOP("将横滚、俯仰和航向映射到三维姿态模型。")},
     {"imagecontour", QT_TR_NOOP("图像轮廓曲线"), QT_TR_NOOP("可视化"), QT_TR_NOOP("提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
     {"image", QT_TR_NOOP("实时图像"), QT_TR_NOOP("可视化"), QT_TR_NOOP("显示设备传入的实时图像帧。")},
@@ -698,8 +696,6 @@ Tile *Workspace::createTile(const QString &type)
         knob->setAutomationStore(m_automation);
         tile = knob;
     }
-    else if (type == QLatin1String("halo"))
-        tile = new HaloTile(tr("光环 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("params"))
         tile = new ParameterTile(tr("参数表 %1").arg(number), m_store);
     else if (type == QLatin1String("joystick"))

@@ -1,10 +1,9 @@
 {
     "name": "监控大屏",
-    "description": "大屏模式的样板页，配合连接方式「测试数据」：光环看三相、粒子流(风 X / 风 Y 当矢量)、柱状图、波形、热力图看全部通道、事件流。右键空白处「全屏显示这一页」",
+    "description": "大屏模式的样板页，配合连接方式「测试数据」：粒子流(风 X / 风 Y 当矢量)、柱状图、波形、热力图看全部通道、事件流。右键空白处「全屏显示这一页」",
     "screen": true,
     "tiles": [
-        {"type": "halo", "title": "三相", "x": 0, "y": 0, "w": 70, "h": 80},
-        {"type": "particles", "title": "风场", "x": 72, "y": 0, "w": 100, "h": 80,
+        {"type": "particles", "title": "风场", "x": 0, "y": 0, "w": 172, "h": 80,
          "settings": {"x": 14, "y": 15, "count": 2200, "trail": 7, "turbulence": 40}},
         {"type": "bars", "title": "各路", "x": 174, "y": 0, "w": 66, "h": 80,
          "settings": {"channels": [0, 1, 2, 3, 6], "decimals": 2}},
