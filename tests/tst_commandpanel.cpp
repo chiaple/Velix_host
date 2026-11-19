@@ -3,6 +3,8 @@
 // 要在 xcb 平台下跑(xvfb-run)，offscreen 下鼠标事件也能用，但真拖一次更接近实际
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QToolButton>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -17,6 +19,7 @@ private slots:
     void dragReordersWithinGroup();
     void dragIntoOtherGroup();
     void loopButtonFollowsState();
+    void narrowPanelKeepsButtonsVisible();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {})
@@ -130,6 +133,36 @@ void TestCommandPanel::loopButtonFollowsState()
 
     panel.stopAllLoops();  // 断开连接时主窗口这样调
     QVERIFY(!loopButton->isChecked());
+}
+
+// 侧边栏窄、指令名长：名字截成「…」，右边的 循环 / 发送 / ⚙ / ✕ 都还在看得见的地方，不被裁掉
+void TestCommandPanel::narrowPanelKeepsButtonsVisible()
+{
+    CommandStore store;
+    addCommand(store, QStringLiteral("SENSORLESS_VERY_LONG_COMMAND_NAME"), QStringLiteral("HS"));
+    CommandPanel panel(&store);
+    panel.resize(300, 400);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+    QTest::qWait(20);
+    QWidget *viewport = panel.findChild<QScrollArea *>()->viewport();
+    const QRect visible = viewport->rect();
+    for (QToolButton *button : panel.findChildren<QToolButton *>()) {
+        if (!button->isVisible() || button->text() != QStringLiteral("✕"))
+            continue;
+        const QRect inViewport(button->mapTo(viewport, QPoint(0, 0)), button->size());
+        QVERIFY2(visible.contains(inViewport),
+                 qPrintable(QStringLiteral("✕ 在 %1,%2 宽 %3，视口宽 %4").arg(inViewport.x()).arg(inViewport.y())
+                                .arg(inViewport.width()).arg(visible.width())));
+    }
+    QLabel *name = nullptr;
+    for (QLabel *label : panel.findChildren<QLabel *>()) {
+        if (label->property("role").toString() == QStringLiteral("commandName") && label->isVisible())
+            name = label;
+    }
+    QVERIFY(name);
+    QVERIFY(name->text().endsWith(QChar(0x2026)));
+    QCOMPARE(name->toolTip(), QStringLiteral("SENSORLESS_VERY_LONG_COMMAND_NAME"));
 }
 
 QTEST_MAIN(TestCommandPanel)

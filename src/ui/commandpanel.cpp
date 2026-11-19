@@ -17,6 +17,7 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QToolButton>
@@ -173,6 +174,57 @@ QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
     return header;
 }
 
+namespace {
+
+// 指令名：侧边栏窄、名字长的时候末尾变成「…」，不把这一行撑得比侧边栏还宽
+// (撑宽了右边的「发送」、⚙、✕ 会被侧边栏裁掉)。完整的名字在提示里
+class ElidedLabel : public QLabel
+{
+public:
+    ElidedLabel(const QString &text, QWidget *parent) : QLabel(parent), m_full(text)
+    {
+        // Preferred：空间够时按整个名字的宽度，不够时最窄缩到 minimumSizeHint
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        setToolTip(text);
+        updateText();
+    }
+    QSize sizeHint() const override
+    {
+        // 想要的宽度还是整个名字那么宽，空间够时不截
+        const QSize base = QLabel::sizeHint();
+        return {fontMetrics().horizontalAdvance(m_full) + contentsMargins().left() + contentsMargins().right() + 2,
+                base.height()};
+    }
+    QSize minimumSizeHint() const override
+    {
+        return {fontMetrics().horizontalAdvance(QStringLiteral("W…")), QLabel::minimumSizeHint().height()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        updateText();
+    }
+    void changeEvent(QEvent *event) override
+    {
+        QLabel::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            updateText();
+    }
+
+private:
+    void updateText()
+    {
+        const QString elided = fontMetrics().elidedText(m_full, Qt::ElideRight, contentsRect().width());
+        if (elided != text())
+            setText(elided);
+    }
+    QString m_full;
+};
+
+}  // namespace
+
 // 一行：
 //   ⠿ 停止  [\r\n]       [循环] [发送] ⚙ ✕
 //     STOP
@@ -193,7 +245,7 @@ QWidget *CommandPanel::createRow(int index)
     handle->setToolTip(tr("按住上下拖动，换位置或者拖进别的组"));
     handle->installEventFilter(this);
 
-    auto *name = new QLabel(command.name, row);
+    auto *name = new ElidedLabel(command.name, row);
     name->setProperty("role", "commandName");
 
     // 小标签：十六进制写 HEX，文本写行尾(不加行尾就不显示)
@@ -207,12 +259,10 @@ QWidget *CommandPanel::createRow(int index)
     tag->setToolTip(hex ? tr("十六进制：按写的字节原样发") : tr("末尾自动加的换行符"));
     tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);  // 多宽多高就是文字那么大，不被这一行撑高
 
-    auto *content = new QLabel(command.content, row);
+    // 内容也是窄了末尾变「…」，后面紧跟标签
+    auto *content = new ElidedLabel(command.content, row);
     content->setProperty("role", "commandContent");
     content->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    content->setToolTip(command.content);
-    // Ignored：不按文字长度要宽度，侧边栏窄的时候长内容直接截掉，不把整行撑宽
-    content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     // 「循环」：按下去每隔 intervalMs 发一次，再按一下停。checkable：按钮能保持按下的状态，跟开关一样
     auto *loopButton = new QPushButton(tr("循环"), row);
@@ -241,15 +291,22 @@ QWidget *CommandPanel::createRow(int index)
     grid->setContentsMargins(4, 8, 6, 8);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
+    // 第一行：名字拿走多出来的宽度，窄了先截名字(末尾变「…」)，按钮一直在右边。
+    // 第二行：内容，后面跟行尾 / HEX 标签(标签放第二行，第一行给名字多留点地方)
     grid->addWidget(handle, 0, 0, 2, 1);  // 把手占两行高，竖着居中
     grid->addWidget(name, 0, 1);
-    grid->addWidget(tag, 0, 2, Qt::AlignVCenter);
-    grid->setColumnStretch(3, 1);
-    grid->addWidget(loopButton, 0, 4);
-    grid->addWidget(sendButton, 0, 5);
-    grid->addWidget(editButton, 0, 6);
-    grid->addWidget(removeButton, 0, 7);
-    grid->addWidget(content, 1, 1, 1, 7);
+    grid->setColumnStretch(1, 1);
+    grid->addWidget(loopButton, 0, 2);
+    grid->addWidget(sendButton, 0, 3);
+    grid->addWidget(editButton, 0, 4);
+    grid->addWidget(removeButton, 0, 5);
+    auto *contentRow = new QHBoxLayout;
+    contentRow->setContentsMargins(0, 0, 0, 0);
+    contentRow->setSpacing(6);
+    contentRow->addWidget(content);
+    contentRow->addWidget(tag, 0, Qt::AlignVCenter);
+    contentRow->addStretch(1);
+    grid->addLayout(contentRow, 1, 1, 1, 5);
     return row;
 }
 
