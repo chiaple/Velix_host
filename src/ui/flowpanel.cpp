@@ -1,4 +1,5 @@
 #include "ui/flowpanel.h"
+#include "ui/elidedlabel.h"
 
 #include <QClipboard>
 #include <QComboBox>
@@ -211,6 +212,8 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     m_profileBox->setToolTip(tr("方案 = 一套流程、规则和文件区。\n"
                                 "只有当前方案的规则会自动触发，别的方案互不干扰"));
     m_profileBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    m_profileBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);  // 方案名长了也不撑宽
+    m_profileBox->setMinimumContentsLength(6);
     // activated 只在用户自己选的时候发；程序里 setCurrentIndex 不发，免得重填下拉框时又切一次
     connect(m_profileBox, &QComboBox::activated, this, &FlowPanel::switchProfile);
 
@@ -323,6 +326,9 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
 
     // 连接后自动运行：连上下位机就跑一个流程(握手、下发配置、开始应答……)，不用等设备先打印什么
     m_onConnectFlow->setObjectName(QStringLiteral("onConnectFlow"));
+    // 宽度按「最少显示几个字」算，不按最长的流程名撑开：名字长了会把整个自动化页撑得比侧边栏宽
+    m_onConnectFlow->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_onConnectFlow->setMinimumContentsLength(6);
     m_onConnectFlow->setToolTip(tr("连上下位机后自动运行这个流程(串口、网络这些真连接；CSV 文件和录制回放不运行)。\n"
                                    "每次连接都会运行一次"));
     m_onConnectDelay->setRange(0, 600000);
@@ -655,6 +661,8 @@ QWidget *FlowPanel::createRuleRow(int index)
     auto *name = new QLabel(rule.name, row);
     name->setProperty("role", "commandName");
     name->setWordWrap(true);
+    // Ignored：不按最长的那个词要宽度(没有空格的英文名、正则折不开)，侧边栏多宽就在多宽里折行
+    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     const QString flowName = target ? target->name : rule.startFlow;
     // 卡片上写人话(「已运行 N 秒」里的 N ≥ 5)，精确的写法(正则原文)放悬停提示里
     auto describe = [&rule, &flowName](const QString &check) {
@@ -669,6 +677,7 @@ QWidget *FlowPanel::createRuleRow(int index)
     detail->setProperty("role", "commandContent");
     detail->setToolTip(exactText);
     detail->setWordWrap(true);  // 条件、延时、要启动的流程都写在这一行，侧边栏窄，折行显示全
+    detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     // 启用开关：拨到右边(蓝色)是启用。停用的规则名字变灰
     auto *toggle = new SwitchView(row);
@@ -717,7 +726,8 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
 
-    auto *label = new QLabel(name, row);
+    // 变量名没有空格(FLASH_TARGET_CRC)，折行折不开：放不下时末尾变「…」，不把整个列表撑宽
+    auto *label = new ElidedLabel(name, row);
     label->setProperty("role", "commandName");
 
     const FileStore::Match fileBy = m_store->variableFileBy(name);
@@ -784,7 +794,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     // 放在第一排(名字右边)，做成跟规则启用一样的小开关；开着时名字后面标「· 保留」
     const bool kept = m_store->isKept(name);
     if (kept)
-        label->setText(tr("%1 · 保留").arg(name));
+        label->setFullText(tr("%1 · 保留").arg(name));
     auto *keepLabel = new QLabel(tr("保留值"), row);
     keepLabel->setProperty("role", "commandContent");
     auto *keep = new SwitchView(row);

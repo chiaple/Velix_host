@@ -1,4 +1,5 @@
 #include "ui/filepanel.h"
+#include "ui/elidedlabel.h"
 
 #include <QDateTime>
 #include <QDialog>
@@ -293,21 +294,18 @@ QWidget *FilePanel::createRow(int index)
     row->setProperty("fileId", id);          // 拖动时知道拖的是哪个文件
     row->setToolTip(tr("按住拖到文件夹上，就挪进那个文件夹"));
 
-    auto *name = new QLabel(entry.name, row);
+    // 名字放不下时末尾变「…」：文件名大多没有空格，折行折不开，硬切会切在半个字母上压住旁边的标签
+    auto *name = new ElidedLabel(entry.name, row);
     name->setProperty("role", "commandName");
-    // 名字长就折行，不按整个名字的宽度撑开(侧边栏窄，撑开了右边的按钮会被挤出去)
-    name->setWordWrap(true);
-    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *tag = new QLabel(TransferOptions::protocolName(entry.options.protocol).toUpper(), row);
     tag->setProperty("role", "commandTag");
     tag->setToolTip(entry.options.describe());
     tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
     bool missing = false;
-    auto *info = new QLabel(fileInfoText(entry, &missing), row);
+    auto *info = new ElidedLabel(fileInfoText(entry, &missing), row);
     info->setProperty("role", missing ? "hintError" : "commandContent");
     info->setToolTip(tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
-    info->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
     auto *send = new QPushButton(tr("发送"), row);
     send->setProperty("size", "small");

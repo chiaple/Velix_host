@@ -422,6 +422,8 @@ qt_add_executable(appVelixHost
     src/ui/theme.cpp
     src/ui/standardbuttontext.h
     src/ui/standardbuttontext.cpp
+    src/ui/elidedlabel.h
+    src/ui/elidedlabel.cpp
     src/ui/appearancedialog.h
     src/ui/appearancedialog.cpp
     src/ui/imagecropdialog.h
@@ -851,6 +853,7 @@ add_test(NAME tst_numbertile COMMAND tst_numbertile)
 
 qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
     src/ui/commandpanel.cpp src/ui/commandpanel.h
+    src/ui/elidedlabel.cpp src/ui/elidedlabel.h
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h

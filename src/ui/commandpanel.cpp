@@ -17,7 +17,6 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include <QScrollArea>
-#include <QResizeEvent>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QToolButton>
@@ -25,6 +24,7 @@
 
 #include "data/commandloop.h"
 #include "data/commandstore.h"
+#include "ui/elidedlabel.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
@@ -173,57 +173,6 @@ QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
     layout->addStretch();
     return header;
 }
-
-namespace {
-
-// 指令名：侧边栏窄、名字长的时候末尾变成「…」，不把这一行撑得比侧边栏还宽
-// (撑宽了右边的「发送」、⚙、✕ 会被侧边栏裁掉)。完整的名字在提示里
-class ElidedLabel : public QLabel
-{
-public:
-    ElidedLabel(const QString &text, QWidget *parent) : QLabel(parent), m_full(text)
-    {
-        // Preferred：空间够时按整个名字的宽度，不够时最窄缩到 minimumSizeHint
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
-        setToolTip(text);
-        updateText();
-    }
-    QSize sizeHint() const override
-    {
-        // 想要的宽度还是整个名字那么宽，空间够时不截
-        const QSize base = QLabel::sizeHint();
-        return {fontMetrics().horizontalAdvance(m_full) + contentsMargins().left() + contentsMargins().right() + 2,
-                base.height()};
-    }
-    QSize minimumSizeHint() const override
-    {
-        return {fontMetrics().horizontalAdvance(QStringLiteral("W…")), QLabel::minimumSizeHint().height()};
-    }
-
-protected:
-    void resizeEvent(QResizeEvent *event) override
-    {
-        QLabel::resizeEvent(event);
-        updateText();
-    }
-    void changeEvent(QEvent *event) override
-    {
-        QLabel::changeEvent(event);
-        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
-            updateText();
-    }
-
-private:
-    void updateText()
-    {
-        const QString elided = fontMetrics().elidedText(m_full, Qt::ElideRight, contentsRect().width());
-        if (elided != text())
-            setText(elided);
-    }
-    QString m_full;
-};
-
-}  // namespace
 
 // 一行：
 //   ⠿ 停止  [\r\n]       [循环] [发送] ⚙ ✕
