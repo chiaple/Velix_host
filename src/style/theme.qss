@@ -982,11 +982,17 @@ QAbstractItemView QLineEdit[role="cellInput"]:focus {
     border-color: @accent;
 }
 
+/* 表头本身也设底色：列加起来没有表格宽时，最右边剩下的那一截跟表头格子一个颜色(不设的话按系统默认画成黑块) */
+QHeaderView {
+    background: @surfaceBg;
+    border: none;
+    border-bottom: 1px solid @border;  /* 分隔线画在整个表头上，右边空着的那一截也有 */
+}
+
 QHeaderView::section {
     background: @surfaceBg;
     color: @mutedText;
     border: none;
-    border-bottom: 1px solid @border;
     padding: 6px 8px;
     font-weight: 600;
 }
