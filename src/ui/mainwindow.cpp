@@ -2025,6 +2025,8 @@ void MainWindow::connectDataFlow()
             m_workspace->timeWindow()->setPlaybackScrollEnabled(timedReplay
                 && timedReplay->hasPlaybackTiming() && !timedReplay->isSeeking());
             m_lastStats = m_decoder->stats();
+            m_garbledSeconds = 0;
+            m_garbledHinted = false;
             m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
             m_unevaluableRules.clear();
             m_console->appendInfo(tr("已连接 %1").arg(source->description()));
@@ -2629,7 +2631,31 @@ void MainWindow::updateLinkStats()
                            .arg((now.bytes - last.bytes) / 1024.0, 0, 'f', 1);
         if (m_decoder->lockedChannels() > 0)
             text.prepend(tr("JustFloat %1 通道 · ").arg(m_decoder->lockedChannels()));
+
+        // 认不出的字节每秒 1 KB 以上、占收到的一半以上，连着 3 秒：多半是协议或波特率选错了。
+        // 只看状态栏的「未识别 xxx B/s」很容易漏掉，在状态栏标出来，命令行里也提示一次。
+        // 终端模式下设备发的颜色、光标控制字符本来就不是波形，不提示
+        const qint64 bytes = now.bytes - last.bytes;
+        const qint64 unknown = now.unknownBytes - last.unknownBytes;
+        if (!m_console->terminalMode() && unknown >= 1024 && unknown * 2 >= bytes)
+            ++m_garbledSeconds;
+        else
+            m_garbledSeconds = 0;
+        QString hint;
+        if (m_garbledSeconds >= 3) {
+            hint = m_decoder->mode() == StreamDecoder::Mode::Auto
+                ? tr("收到的数据一大半认不出来(每秒约 %L1 字节)：检查波特率、串口参数对不对；"
+                     "设备发的是自己的格式的话，在「设置」→「协议」里配置自定义协议").arg(unknown)
+                : tr("收到的数据一大半认不出来(每秒约 %L1 字节)：协议选的是「%2」，可能选错了，试试「自动识别」")
+                      .arg(unknown).arg(m_protocolBox->currentText());
+            text += tr(" · ⚠ 大多认不出来");
+            if (!m_garbledHinted) {
+                m_garbledHinted = true;
+                m_console->appendInfo(hint);
+            }
+        }
         m_statsLabel->setText(text);
+        m_statsLabel->setToolTip(hint);
     }
     m_lastStats = now;
 }

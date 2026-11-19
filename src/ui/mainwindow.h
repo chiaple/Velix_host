@@ -291,4 +291,7 @@ private:
     QAction *m_titleBarInset = nullptr;  // macOS 工具栏最左边给红黄绿按钮让位的空白，其他系统没有
 
     StreamDecoder::Stats m_lastStats;  // 上一秒的累计统计，前后相减得到每秒速率
+    // 认不出的字节连着几秒占一大半：可能协议、波特率选错了，在命令行提示一次(每次连接最多一次)
+    int m_garbledSeconds = 0;
+    bool m_garbledHinted = false;
 };
