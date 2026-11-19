@@ -35,7 +35,14 @@ public:
     {
     }
 
-    Q_INVOKABLE double value(const QString &name) const { return m_values.value(name, 0.0); }
+    // 按名字找这一帧里是第几路：名字 → 第几路的表一批帧建一次，每帧只换指向的那一行，不再每帧每个 function 建一张表
+    Q_INVOKABLE double value(const QString &name) const
+    {
+        if (!m_columns || !m_row)
+            return 0.0;
+        const int column = m_columns->value(name, -1);
+        return column >= 0 && column < m_row->size() ? double(m_row->at(column)) : 0.0;
+    }
     // 自动化的变量：ctx.var("阈值")。值像数就是数，不然是文字；没有这个变量是 undefined。
     // 流程正在跑或跑过时是最近一次运行里的值，没跑过是「变量」里设的值(见 FunctionManager::setVariableReader)
     Q_INVOKABLE QJSValue var(const QString &name) const;
@@ -49,15 +56,25 @@ public:
     void setFrame(qint64 frame) { m_frame = frame; }
     void setTime(double time) { m_time = time; }
     void setRate(double rate) { m_rate = rate; }
-    void setValues(const QHash<QString, float> &values);
+    // columns：名字(地址、设备给的名字、显示的名字)→ 帧里第几路；row：这一帧。两个都由调用的人保管，算完 clearValues
+    void setValues(const QHash<QString, int> *columns, const QList<float> *row)
+    {
+        m_columns = columns;
+        m_row = row;
+    }
     void setState(const QJSValue &state) { m_state = state; }
-    void clearValues() { m_values.clear(); }
+    void clearValues()
+    {
+        m_columns = nullptr;
+        m_row = nullptr;
+    }
 
 private:
     qint64 m_frame = 0;
     double m_time = 0.0;
     double m_rate = 0.0;
-    QHash<QString, double> m_values;
+    const QHash<QString, int> *m_columns = nullptr;
+    const QList<float> *m_row = nullptr;
     QJSValue m_state;
     const VariableReader *m_variableReader = nullptr;  // 指向 FunctionManager 里那一份
 };
@@ -133,7 +150,8 @@ private:
     void resetIdle();
     void onIdle();
     // 跑一次 function，成功时把每个输出的值交给 write(输出在数据中心的编号, 值)
-    void run(int functionIndex, qint64 frame, double time, double rate, const QHash<QString, float> &values,
+    void run(int functionIndex, qint64 frame, double time, double rate, const QHash<QString, int> *columns,
+             const QList<float> *row,
              const std::function<void(int, float)> &write);
 
     ChannelStore *m_store;

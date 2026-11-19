@@ -39,6 +39,7 @@ private:
     QJSEngine *m_engine = nullptr;
     quint64 m_generation = 0;
     bool m_stopping = false;
+    bool m_idle = false;  // 看门狗线程在等下一次调用(没在计时)
 };
 
 

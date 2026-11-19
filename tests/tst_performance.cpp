@@ -1,0 +1,138 @@
+// 主线程上几样容易拖慢界面的计算各花多少时间：function、规则(文字行和通道数值)、流程等待。
+// 打印实测耗时(QINFO)，再按很宽的上限检查，防止以后改坏了慢上一个数量级。
+// 典型负载：5000 帧/秒、8 个设备通道、3 个 function；设备每秒打印 200 行文字、配 10 条规则
+#include <QElapsedTimer>
+#include <QJsonObject>
+#include <QtTest>
+
+#include <cmath>
+
+#include "automation/rule.h"
+#include "data/channelstore.h"
+#include "data/functionmanager.h"
+#include "data/scriptwatchdog.h"
+#include "testfunctions.h"
+
+class TestPerformance : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase() { ScriptWatchdog::setTimeoutMs(2000); }
+    void functionsPerSecondOfData();
+    void textRulesPerLine();
+    void channelRulesPerFrame();
+};
+
+static QList<QList<float>> makeFrames(int count, int channels, int offset = 0)
+{
+    QList<QList<float>> frames;
+    frames.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        QList<float> row;
+        for (int c = 0; c < channels; ++c)
+            row.append(float(std::sin((i + offset) * 0.01 + c)));
+        frames.append(row);
+    }
+    return frames;
+}
+
+// 一秒的数据(5000 帧)交给 3 个 function 算要多久：超过几百毫秒，界面就会一顿一顿
+void TestPerformance::functionsPerSecondOfData()
+{
+    ChannelStore store(200000);
+    FunctionManager functions(&store);
+    QList<ChannelMeta> meta;
+    for (int c = 0; c < 8; ++c)
+        meta.append({QStringLiteral("CH%1").arg(c), QStringLiteral("V")});
+    store.applyMeta(meta);
+    const auto follow = FunctionDefinition::RunMode::FollowInput;
+    QVERIFY(addSingle(functions, "sum", "V", Qt::red,
+                      "function tick(ctx) { return ctx.value('CH0') + ctx.value('CH1'); }", nullptr, follow));
+    QVERIFY(addSingle(functions, "filter", "V", Qt::green,
+                      "function tick(ctx) { var s = ctx.state; s.y = (s.y || 0) * 0.9 + ctx.value('CH2') * 0.1; return s.y; }",
+                      nullptr, follow));
+    QVERIFY(addSingle(functions, "power", "W", Qt::blue,
+                      "function tick(ctx) { return ctx.value('CH3') * ctx.value('CH4'); }", nullptr, follow));
+    functions.setInputTimestamp(0);
+
+    // 先跑一小批让 JS 引擎热起来(第一次调用要编译)
+    const QList<QList<float>> warm = makeFrames(100, 8);
+    store.appendFrames(warm);
+    functions.processFramesAt(warm, 0.02, 0);
+
+    double seconds = 0.02;
+    QElapsedTimer clock;
+    clock.start();
+    qint64 first = store.totalFrames();
+    for (int batch = 0; batch < 50; ++batch) {  // 50 批 × 100 帧 = 1 秒的数据
+        const QList<QList<float>> frames = makeFrames(100, 8, int(first));
+        store.appendFrames(frames);
+        seconds += 0.02;
+        functions.processFramesAt(frames, seconds, first);
+        first += frames.size();
+    }
+    const double ms = clock.nsecsElapsed() / 1e6;
+    qInfo().noquote() << QStringLiteral("function：5000 帧 × 3 个 用了 %1 ms(主线程每秒占这么多)").arg(ms, 0, 'f', 1);
+    QVERIFY(functions.functionError(0).isEmpty());
+    QVERIFY2(ms < 2000, qPrintable(QString::number(ms)));
+}
+
+// 10 条文字规则(正则、关键字、按数值比较)，设备一秒打印 200 行
+void TestPerformance::textRulesPerLine()
+{
+    QList<Automation::Rule> rules;
+    for (int i = 0; i < 10; ++i) {
+        QJsonObject extract = i % 2 == 0
+            ? QJsonObject{{"mode", "regex"}, {"pattern", QStringLiteral("T%1=([0-9.]+)").arg(i)}}
+            : QJsonObject{{"mode", "after_keyword"}, {"keyword", QStringLiteral("K%1").arg(i)}};
+        const QJsonObject json{{"id", QStringLiteral("r%1").arg(i)}, {"name", QStringLiteral("r%1").arg(i)},
+                               {"extract", extract}, {"condition", QJsonObject{{"op", ">"}, {"expected", 1e9}}},
+                               {"trigger", QJsonObject{{"mode", "every"}}}, {"startFlow", "f"}};
+        Automation::Rule rule;
+        QString error;
+        QVERIFY2(Automation::Rule::fromJson(json, rule, &error), qPrintable(error));
+        rules.append(rule);
+    }
+    Automation::RuleEngine engine;
+    engine.setRules(rules);
+    QStringList lines;
+    for (int i = 0; i < 2000; ++i)
+        lines << QStringLiteral("T%1=%2 K%3 %4 status ok").arg(i % 10).arg(i * 0.5).arg(i % 10).arg(i);
+    QElapsedTimer clock;
+    clock.start();
+    for (const QString &line : lines)
+        engine.feedLine(line);
+    const double ms = clock.nsecsElapsed() / 1e6 / 10;  // 2000 行 = 10 秒的量，折成每秒
+    qInfo().noquote() << QStringLiteral("规则：10 条 × 每秒 200 行 用了 %1 ms/秒").arg(ms, 0, 'f', 2);
+    QVERIFY2(ms < 200, qPrintable(QString::number(ms)));
+}
+
+// 5 条通道数值规则(温度 > 80 这种)，每秒 5000 帧
+void TestPerformance::channelRulesPerFrame()
+{
+    QList<Automation::Rule> rules;
+    for (int i = 0; i < 5; ++i) {
+        const QJsonObject json{{"id", QStringLiteral("c%1").arg(i)}, {"name", QStringLiteral("c%1").arg(i)},
+                               {"extract", QJsonObject{{"mode", "channel"}, {"channel", QStringLiteral("CH%1").arg(i)}}},
+                               {"condition", QJsonObject{{"op", ">"}, {"expected", 1e9}}},
+                               {"trigger", QJsonObject{{"mode", "every"}}}, {"startFlow", "f"}};
+        Automation::Rule rule;
+        QString error;
+        QVERIFY2(Automation::Rule::fromJson(json, rule, &error), qPrintable(error));
+        rules.append(rule);
+    }
+    Automation::RuleEngine engine;
+    engine.setRules(rules);
+    engine.setChannelReader([](const QString &, qint64 frame) -> std::optional<double> { return double(frame % 100); });
+    QElapsedTimer clock;
+    clock.start();
+    for (int batch = 0; batch < 50; ++batch)
+        engine.feedFrames(batch * 100, 100);
+    const double ms = clock.nsecsElapsed() / 1e6;
+    qInfo().noquote() << QStringLiteral("通道数值规则：5 条 × 5000 帧 用了 %1 ms/秒").arg(ms, 0, 'f', 2);
+    QVERIFY2(ms < 500, qPrintable(QString::number(ms)));
+}
+
+QTEST_GUILESS_MAIN(TestPerformance)
+#include "tst_performance.moc"

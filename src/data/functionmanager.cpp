@@ -46,13 +46,6 @@ QJSValue FunctionContext::var(const QString &name) const
     return QJSValue(*text);
 }
 
-void FunctionContext::setValues(const QHash<QString, float> &values)
-{
-    m_values.clear();
-    for (auto it = values.cbegin(); it != values.cend(); ++it)
-        m_values.insert(it.key(), double(it.value()));
-}
-
 FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
@@ -477,7 +470,6 @@ void FunctionManager::advanceIdleTo(double seconds)
     // 界面长时间卡住后最多补一秒，避免一次生成几百万帧让界面继续卡
     const int count = int(qMin(std::floor(pending + 1e-9), double(rate)));
     m_idleRemainder = pending - std::floor(pending + 1e-9);
-    const QHash<QString, float> empty;  // 没有设备数据：ctx.value 取到的都是 0
     for (int i = 0; i < count; ++i) {
         const double time = seconds - (m_idleRemainder + count - 1 - i) / rate;
         const qint64 frame = m_store->totalFrames();
@@ -486,7 +478,8 @@ void FunctionManager::advanceIdleTo(double seconds)
             // 跟随输入的 function 在空闲帧里不算，输出留空(NaN)
             if (m_functions[size_t(fn)]->definition.runMode != FunctionDefinition::RunMode::Generate)
                 continue;
-            run(fn, frame, time, rate, empty, [&values](int index, float value) { values.insert(index, value); });
+            // 没有设备数据：ctx.value 取到的都是 0
+            run(fn, frame, time, rate, nullptr, nullptr, [&values](int index, float value) { values.insert(index, value); });
         }
         m_store->appendVirtualFrame(values);
         emit framesReady(frame, 1);
@@ -494,7 +487,8 @@ void FunctionManager::advanceIdleTo(double seconds)
 }
 
 void FunctionManager::run(int functionIndex, qint64 frame, double time, double rate,
-                          const QHash<QString, float> &values, const std::function<void(int, float)> &write)
+                          const QHash<QString, int> *columns, const QList<float> *row,
+                          const std::function<void(int, float)> &write)
 {
     Runtime &runtime = *m_functions[size_t(functionIndex)];
     if (!runtime.definition.enabled || !runtime.error.isEmpty())
@@ -502,7 +496,7 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
     runtime.context->setFrame(frame);
     runtime.context->setTime(time);
     runtime.context->setRate(rate);
-    runtime.context->setValues(values);
+    runtime.context->setValues(columns, row);
     QJSValue result;
     const bool ok = m_watchdog->execute(runtime.engine.get(), [&] {
         result = runtime.function.call({runtime.contextObject});
@@ -569,22 +563,23 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         emit definitionsReplaced();
     }
 
+    // 名字 → 帧里第几路，这一批帧共用一张表(以前每帧建一张、每个 function 再拷一份，5000 帧/秒时比脚本本身还费时间)。
+    // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找。
+    // ctx.value() 按地址(Modbus 40001)、设备给的名字、显示的名字都能取；重名时显示的名字优先(最后写)
+    QHash<QString, int> columns;
+    for (int i = 0; i < m_store->actualChannelCount(); ++i) {
+        const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
+        if (!channel.address.isEmpty())
+            columns.insert(channel.address, i);
+        columns.insert(channel.deviceName, i);
+        columns.insert(channel.name, i);
+    }
     for (qsizetype fi = 0; fi < frames.size(); ++fi) {
         const QList<float> &row = frames.at(fi);
-        // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找
-        QHash<QString, float> values;
-        for (int i = 0; i < row.size() && i < m_store->actualChannelCount(); ++i) {
-            const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
-            // ctx.value() 按地址(Modbus 40001)、设备给的名字、显示的名字都能取；重名时显示的名字优先(最后写)
-            if (!channel.address.isEmpty())
-                values.insert(channel.address, row.at(i));
-            values.insert(channel.deviceName, row.at(i));
-            values.insert(channel.name, row.at(i));
-        }
         const qint64 frame = firstFrame + fi;
         const double time = rate > 0 ? start + double(fi + 1) / rate : seconds;
         for (int fn = 0; fn < int(m_functions.size()); ++fn) {
-            run(fn, frame, time, rate, values,
+            run(fn, frame, time, rate, &columns, &row,
                 [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
         }
     }
