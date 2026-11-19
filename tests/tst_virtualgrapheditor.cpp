@@ -270,15 +270,20 @@ void TestVirtualGraphEditor::unitColumnFillsTheRest()
     const int unit = table->columnWidth(ChannelListModel::UnitColumn);
     QVERIFY(unit > 40);
 
-    // 拖窄名称列：空出来的给单位列，右边还是满的
+    // 拖名称和通道之间的分隔线：只在这两列之间换宽度，数值、单位不动，右边还是满的
+    const int address = table->columnWidth(ChannelListModel::AddressColumn);
+    const int value = table->columnWidth(ChannelListModel::ValueColumn);
     header->resizeSection(ChannelListModel::NameColumn, 40);
     QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), 40);
-    QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), unit + 20);
+    QCOMPARE(table->columnWidth(ChannelListModel::AddressColumn), address + 20);
+    QCOMPARE(table->columnWidth(ChannelListModel::ValueColumn), value);
+    QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), unit);
     QCOMPARE(header->length(), table->viewport()->width());
 
-    // 拖宽数值列：先从单位列里让，单位列最少留最小宽度，不会把表格撑出去
+    // 拖宽数值列：从紧挨的单位列里拿，单位列最窄也放得下「单位」两个字，不会把表格撑出去
     header->resizeSection(ChannelListModel::ValueColumn, 1000);
-    QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), header->minimumSectionSize());
+    QVERIFY(table->columnWidth(ChannelListModel::UnitColumn) > header->fontMetrics().horizontalAdvance(QStringLiteral("单位")));
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), 40);
     QCOMPARE(header->length(), table->viewport()->width());
 
     // 侧边栏变宽、变窄：右边都不留空，也不超出去

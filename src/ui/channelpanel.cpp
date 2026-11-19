@@ -167,17 +167,20 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         table->setColumnWidth(column, qMax(36, saved.value(column, kDefaults[column]).toInt()));
 
     auto adjusting = std::make_shared<bool>(false);
-    // 最后一列(单位)始终把右边剩下的地方补满，表格右边不留一截空白：
-    // 拖宽前面的列时先从单位列里让(单位列最少留 minimumSectionSize)，拖窄时空出来的归单位列。
+    // 拖两列之间的分隔线：只在这两列之间挪宽度(像分隔条)，别的列不动；Qt 默认会把右边所有列整体往右推。
+    // 最后一列(单位)始终把右边剩下的地方补满，表格右边不留空白，最窄也要放得下表头的「单位」两个字。
     // 侧边栏收窄、旧设置的列太宽时，前面几列按各自能缩的空间同比例收回
-    auto fit = [table, header, adjusting](int changed) {
+    auto fit = [table, header, adjusting](int changed, int oldSize) {
         if (*adjusting || !table->isVisible())
             return;
         const int count = ChannelListModel::ColumnCount;
         const int last = count - 1;
         const int available = table->viewport()->width();
         const int minimum = header->minimumSectionSize();
-        if (available < count * minimum)
+        const QString unitTitle = table->model()->headerData(last, Qt::Horizontal).toString();
+        const int lastMinimum = qMax(minimum, header->fontMetrics().horizontalAdvance(unitTitle) + 24);
+        auto minimumOf = [&](int column) { return column == last ? lastMinimum : minimum; };
+        if (available < last * minimum + lastMinimum)
             return;
         *adjusting = true;
         auto othersWidth = [header, last] {
@@ -186,14 +189,16 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 width += header->sectionSize(column);
             return width;
         };
-        if (changed >= 0 && changed < last) {
-            // 拖的这一列最宽到「其他列 + 单位列最小宽度」刚好放满
-            const int rest = othersWidth() - header->sectionSize(changed);
-            header->resizeSection(changed, qBound(minimum, header->sectionSize(changed),
-                                                  qMax(minimum, available - rest - minimum)));
-        } else if (othersWidth() + minimum > available) {
+        if (changed >= 0 && changed < last && oldSize >= 0) {
+            // 多出来的从右边紧挨的那一列里拿，它最多让到自己的最小宽度；空出来的给它
+            const int neighbor = changed + 1;
+            const int room = header->sectionSize(neighbor) - minimumOf(neighbor);
+            const int delta = qMin(header->sectionSize(changed) - oldSize, room);
+            header->resizeSection(changed, qMax(minimum, oldSize + delta));
+            header->resizeSection(neighbor, header->sectionSize(neighbor) - (header->sectionSize(changed) - oldSize));
+        } else if (othersWidth() + lastMinimum > available) {
             const int extra = othersWidth() - last * minimum;
-            int remaining = available - count * minimum;
+            int remaining = available - last * minimum - lastMinimum;
             int remainingExtra = extra;
             for (int column = 0; column < last; ++column) {
                 const int weight = header->sectionSize(column) - minimum;
@@ -204,29 +209,33 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 remainingExtra -= weight;
             }
         }
-        header->resizeSection(last, qMax(minimum, available - othersWidth()));
+        header->resizeSection(last, qMax(lastMinimum, available - othersWidth()));
         *adjusting = false;
     };
-    connect(header, &QHeaderView::sectionResized, this, [header, fit, adjusting](int column) {
+    connect(header, &QHeaderView::sectionResized, this, [header, fit, adjusting](int column, int oldSize) {
         if (*adjusting)
             return;
-        fit(column);
+        fit(column, oldSize);
         QList<QVariant> widths;
         for (int index = 0; index < ChannelListModel::ColumnCount; ++index)
             widths.append(header->sectionSize(index));
         QSettings().setValue(QStringLiteral("channelList/columnWidths"), widths);
     });
-    table->viewport()->installEventFilter(new ResizeWatcher([fit] { fit(-1); }, table->viewport()));
+    table->viewport()->installEventFilter(new ResizeWatcher([fit] { fit(-1, -1); }, table->viewport()));
     connect(header, &QHeaderView::sectionHandleDoubleClicked, table, [table](int column) {
         table->resizeColumnToContents(column);
     });
     // 右键表头：调乱了一下恢复
     header->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(header, &QWidget::customContextMenuRequested, this, [table, header](const QPoint &pos) {
+    connect(header, &QWidget::customContextMenuRequested, this, [table, header, fit, adjusting](const QPoint &pos) {
         QMenu menu;
-        menu.addAction(tr("恢复默认列宽"), table, [table] {
+        menu.addAction(tr("恢复默认列宽"), table, [table, fit, adjusting] {
+            // 一列列设回默认：设的时候不按「只跟相邻列换宽度」处理，设完再让单位列补满
+            *adjusting = true;
             for (int column = 0; column < ChannelListModel::ColumnCount; ++column)
                 table->setColumnWidth(column, kDefaults[column]);
+            *adjusting = false;
+            fit(-1, -1);
         });
         menu.exec(header->mapToGlobal(pos));
     });
