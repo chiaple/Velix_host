@@ -20,8 +20,20 @@ QtMessageHandler g_previous = nullptr;
 struct History { QMutex mutex; QList<Entry> entries; quint64 sequence = 0; };
 History &historyState() { static auto *state = new History; return *state; }
 
+// Qt 自己报的、确定无害又反复出现的警告：不写进运行日志(终端照旧有)，免得把真正的问题淹掉
+bool isKnownNoise(const QString &message)
+{
+    // macOS 上打开、关闭串口时 Qt 串口模块每次都报(Qt 在苹果平台统一叫 iOS)，不影响收发
+    return message.startsWith(QLatin1String("QSocketNotifier::Exception is not supported on iOS"));
+}
+
 void handler(QtMsgType type, const QMessageLogContext &context, const QString &message)
 {
+    if (isKnownNoise(message)) {
+        if (g_previous)
+            g_previous(type, context, message);
+        return;
+    }
     const char *level = "信息";
     switch (type) {
     case QtDebugMsg: level = "调试"; break;

@@ -142,6 +142,9 @@ void TestLogging::appLogCapturesMessages()
     QVERIFY2(text.contains(QStringLiteral("[信息] 已连接 COM4")), qPrintable(text));
     QVERIFY(text.contains(QStringLiteral("[警告] 出了点问题")));
     QVERIFY(forwarded.count() >= 2);
+    // macOS 串口每次开关都报的无害警告不进运行日志
+    qWarning("QSocketNotifier::Exception is not supported on iOS");
+    QVERIFY(!readAll(path).contains(QStringLiteral("QSocketNotifier")));
     auto *worker = QThread::create([] { qWarning("worker runtime message"); });
     worker->start();
     QVERIFY(worker->wait(3000));
