@@ -1,0 +1,671 @@
+// MainWindow 的连线：各部分之间只用信号与槽连接，都在这里接(见 CLAUDE.md「代码结构规则」)。
+// 从 mainwindow.cpp 分出来，免得一个文件几千行
+#include "ui/mainwindow.h"
+#include "ui/ambientrenderer.h"
+#include "ui/focuslogview.h"
+#include "ui/connectionpopover.h"
+#include "ui/glowfader.h"
+#include "comm/replaysource.h"
+#include <QApplication>
+#include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QSpinBox>
+#include <QLineEdit>
+#include <QTextBrowser>
+#include <QVBoxLayout>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QFileDialog>
+#include <QSaveFile>
+#include <QIcon>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QGraphicsDropShadowEffect>
+#include <QHBoxLayout>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPainter>
+#include <QProgressBar>
+#include <QProgressDialog>
+#include "comm/appupdater.h"
+#include <QPushButton>
+#include <QSettings>
+#include <QStyle>
+#include <QStyleOptionToolBar>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+#include <QWindow>
+#include <QUuid>
+#include <cmath>
+#include <optional>
+#include "automation/automationstore.h"
+#include "automation/profilestore.h"
+#include "automation/flowrunner.h"
+#include "automation/rule.h"
+#include "comm/updatechecker.h"
+#include "comm/customprotocol.h"
+#include "comm/customprotocolstore.h"
+#include "comm/modbussource.h"
+#include "comm/filetransfer.h"
+#include "comm/datasource.h"
+#include "comm/recording.h"
+#include "data/channelstore.h"
+#include "data/channelsender.h"
+#include "comm/csvsource.h"
+#include "data/functiondefinition.h"
+#include "data/functionmanager.h"
+#include "data/safeconfigfile.h"
+#include "data/commandstore.h"
+#include "data/filestore.h"
+#include "data/terminalscreen.h"
+#include "data/timewindow.h"
+#include "data/frametime.h"
+#include "ui/appearancedialog.h"
+#include "ui/settingsdialog.h"
+#include "ui/shortcutdialog.h"
+#include "ui/imageeffects.h"
+#include "ui/macwindow.h"
+#include "ui/winwindow.h"
+#include "ui/channelpanel.h"
+#include "ui/commandpanel.h"
+#include "ui/backgroundlog.h"
+#include "ui/consolepanel.h"
+#include "ui/configdialog.h"
+#include "ui/csvexportdialog.h"
+#include "ui/customprotocoldialog.h"
+#include "ui/connection/modbuspanel.h"
+#include "ui/connection/rttpanel.h"
+#include "ui/connection/mqttpanel.h"
+#include "ui/connection/networkpanels.h"
+#include "ui/connection/replaypanel.h"
+#include "ui/connection/csvpanel.h"
+#include "ui/matcheditor.h"
+#include "ui/shortcuts.h"
+#include "ui/waveformview.h"
+#include "ui/connection/serialpanel.h"
+#include "ui/connection/simulatedpanel.h"
+#include "ui/connection/websocketpanel.h"
+#include "ui/connection/sshpanel.h"
+#include "ui/consoletile.h"
+#include "ui/filepanel.h"
+#include "ui/flowpanel.h"
+#include "ui/sidebar.h"
+#include "ui/soundplayer.h"
+#include "ui/theme.h"
+#include "ui/workspace.h"
+#include "ui/helptext.h"
+#include "ui/logsettings.h"
+#include "data/applog.h"
+#include <algorithm>
+#include <memory>
+#include <utility>
+
+// 按顺序接：同一个信号的几个槽按连接的先后调用，有几处顺序有讲究(比如解码器先写进数据中心、
+// 再让 function 覆盖当前帧；设备的每一行先给正在等回复的流程、再给规则)，别打乱
+void MainWindow::connectDataFlow()
+{
+    connectChannels();
+    connectSources();
+    connectDecoder();
+    connectAutomation();
+    connectSending();
+}
+
+// 日志、图像、通道列表(添加到波形、配置通道发送)、通道发送、function
+void MainWindow::connectChannels()
+{
+    wireLogs();
+    connect(m_decoder, &StreamDecoder::imageReceived, m_workspace, [this](const ImageFrame &frame) {
+        const QImage image = frame.toImage();
+        if (!image.isNull()) emit m_workspace->imageReceived(frame.id, image);
+    });
+    // 直接连接：右键菜单弹出前工作台就要把目标波形填进子菜单
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::waveformMenuRequested,
+            m_workspace, &Workspace::fillWaveformMenu, Qt::DirectConnection);
+    connect(findChild<ChannelPanel *>(), &ChannelPanel::channelSendRequested,
+            this, &MainWindow::configureChannelSend);
+    for (ChannelSender *sender : m_channelSenders) wireChannelSender(sender);
+    connect(m_runner, &Automation::FlowRunner::channelSendRequested, this,
+            [this](const QString &action, const QString &profile, bool *ok, QString *error) {
+        ChannelSender *sender = channelSenderFor(profile);
+        if (!sender) {
+            *error = tr("找不到通道发送配置「%1」").arg(profile);
+            *ok = false;
+            return;
+        }
+        if (action == QLatin1String("stop")) {
+            sender->stop();
+            m_flowSenders.remove(sender);
+            *ok = true;
+            return;
+        }
+        DataSource *source = activeSource();
+        if (qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source)) source = nullptr;
+        if (action == QLatin1String("once")) {
+            *ok = sender->sendOnce(source, error);
+            if (!*ok && error->isEmpty()) *error = tr("通道还没有有效值");
+        } else {
+            *ok = sender->start(source, error);
+            if (*ok) m_flowSenders.insert(sender);
+        }
+    }, Qt::DirectConnection);
+    // 流程启动的通道发送：流程正常跑完后继续发(可以用一个只有 start 的流程开、另一个只有 stop 的流程关，
+    // 配合规则做到「温度 > 80 时发、< 70 时停」)；流程失败、超时、被手动停止时多半出了问题，顺便停掉
+    connect(m_runner, &Automation::FlowRunner::finished, this,
+            [this](Automation::FlowRunner::Result result, const QString &) {
+        if (m_flowSenders.isEmpty())
+            return;
+        if (result == Automation::FlowRunner::Result::Success) {
+            m_console->appendAutomation(tr("流程已结束，通道发送继续(用「停止通道发送」步骤、通道列表右键或断开连接来停)"));
+            m_flowSenders.clear();  // 已完成的流程不再拥有发送；后续其他流程失败不应停掉它
+            return;
+        }
+        const auto senders = m_flowSenders;
+        for (ChannelSender *sender : senders) sender->stop();
+    });
+    // function 出错(脚本抛异常、执行超过 100 ms)：暂停，命令行里说一声，改好代码保存就恢复
+    connect(m_functions, &FunctionManager::functionStateChanged, this, [this](int index, const QString &error) {
+        if (!error.isEmpty())
+            m_console->appendInfo(tr("function「%1」已暂停：%2").arg(m_functions->definition(index).name, error));
+    });
+    connect(m_functions, &FunctionManager::definitionsChanged, this, [this] {
+        if (!m_csvDataLoaded || m_csvRebuilding || m_csvReprocessQueued) return;
+        m_csvReprocessQueued = true;
+        QTimer::singleShot(0, this, [this] {
+            m_csvReprocessQueued = false;
+            auto *csv = qobject_cast<CsvSource *>(activeSource());
+            if (!csv || !m_csvDataLoaded) return;
+            m_csvRebuilding = true;
+            m_functions->setDefinitions(m_functions->functions()); // 从第一帧重算滤波器的状态
+            m_functions->setInputTimestamp(0.0);
+            processCsvFunctions(csv->data(), false);
+            m_csvRebuilding = false;
+        });
+    });
+}
+
+// 工具栏，以及每种连接方式的数据源：连上、断开、收到数据、出错
+void MainWindow::connectSources()
+{
+    // 工具栏
+    connect(m_brand, &QToolButton::clicked, this, &MainWindow::toggleConnection);
+    connect(m_protocolBox, &QComboBox::currentIndexChanged, this, &MainWindow::applyProtocol);
+
+    // 每种连接方式的数据源接法完全一样：用基类指针 DataSource* 统一处理，这就是多态的用处
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        DataSource *source = panel->source();
+        if (auto *replayPanel = qobject_cast<ReplayPanel *>(panel)) {
+            auto *replay = qobject_cast<ReplaySource *>(source);
+            connect(replayPanel, &ReplayPanel::seekRequested, this, [this, replay](quint32 timeMs) {
+                if ((activeSource() && activeSource() != replay) || m_recorder->isRecording()) {
+                    m_console->appendInfo(tr("请先断开当前设备并停止录制，再定位回放事件"));
+                    return;
+                }
+                replay->seekToMs(timeMs);
+            });
+            connect(replay, &ReplaySource::seekFinished, this, [this](quint32 timeMs) {
+                auto *window = m_workspace->timeWindow();
+                window->setPaused(false); window->setPaused(true);
+                if (auto *replay = qobject_cast<ReplaySource *>(activeSource()))
+                    window->setPlaybackScrollEnabled(replay->hasPlaybackTiming());
+                statusBar()->showMessage(tr("已定位录制事件：%1 s").arg(timeMs / 1000.0, 0, 'f', 3), 5000);
+            });
+        }
+        connect(panel, &ConnectionPanel::message, m_console, &ConsolePanel::appendInfo);
+        connect(panel, &ConnectionPanel::summaryChanged, this, &MainWindow::updateConnectionState);
+        // 数据源 -> 解码器。传文件时改交给传输协议：接收方回的 ACK、NAK、'C' 是单个字节，不是一行文字
+        connect(source, &DataSource::bytesReceived, m_decoder, [this, source](const QByteArray &data) {
+            if (!data.isEmpty())
+                m_lastReceive.start();
+            const auto *replay = qobject_cast<ReplaySource *>(source);
+            m_functions->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
+            if (!replay || !replay->isSeeking()) m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
+            m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
+            qsizetype used = 0;
+            if (m_transfer)
+                used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
+            if (used < data.size())
+                m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
+        });
+
+        // 连接状态
+        connect(source, &DataSource::opened, this, [this, source] {
+            m_lastReceive.invalidate();
+            const bool csvFile = qobject_cast<CsvSource *>(source);
+            m_csvDataLoaded = false;
+            // 同一种连接方式，但事先定好的通道变了(Modbus 改了寄存器表)：也当成换了数据源
+            QString layout;
+            QStringList addresses;
+            for (ConnectionPanel *panel : std::as_const(m_panels)) {
+                if (panel->source() == source) {
+                    layout = panel->channelLayout();
+                    addresses = panel->channelAddresses();
+                }
+            }
+            const bool layoutChanged = layout != m_lastLayout;
+            m_lastLayout = layout;
+            if (source != m_lastOpened || csvFile || qobject_cast<ReplaySource *>(source) || layoutChanged) {
+                const QJsonArray functionDefinitions = m_functions->functions();
+                if (csvFile) m_pendingCsvFunctions = functionDefinitions;
+                m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
+                m_functions->clear();  // 通道已经随 reset 没了，只清记录
+                if (csvFile) {
+                    // CSV 用文件自己的通道名：先把用户改的名字 / 单位收起来(连着打开两个 CSV 时只收第一次的)
+                    if (!m_csvNamesSaved) {
+                        m_savedAliases = m_store->aliases();
+                        m_savedUnits = m_store->units();
+                        m_csvNamesSaved = true;
+                    }
+                    m_store->setAliases({});
+                    m_store->setUnits({});
+                } else {
+                    if (m_csvNamesSaved) {  // 从 CSV 换回设备：用户改的名字 / 单位放回来
+                        m_store->setAliases(m_savedAliases);
+                        m_store->setUnits(m_savedUnits);
+                        m_csvNamesSaved = false;
+                        // function 的位置是按 CSV 的通道算的：不带过来，排在设备通道后面
+                        m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(functionDefinitions));
+                    } else {
+                        m_functions->setDefinitions(functionDefinitions);
+                    }
+                }
+            }
+            // 回放文件可能带着录制时的 function 定义(老录制是 virtualChannels)：用它替换当前定义并放回原位
+            if (auto *replay = qobject_cast<ReplaySource *>(source)) {
+                const QJsonObject metadata = replay->metadata();
+                m_functions->setInputTimestamp(metadata.value(QStringLiteral("virtualTimeOrigin")).toDouble());
+                // 更老的录制两项都没有：保留当前布局里的定义
+                if (metadata.contains(QStringLiteral("functions")) || metadata.contains(QStringLiteral("virtualChannels")))
+                    m_functions->setDefinitions(metadata.value(QStringLiteral("functions")).toArray(),
+                                                metadata.value(QStringLiteral("virtualChannels")).toArray());
+            }
+            m_lastOpened = source;
+            m_store->setAddresses(addresses);  // Modbus 的寄存器地址：侧边栏、参数表单独一列(别的连接方式是空的，那一列藏起来)
+            m_decoder->reset();    // 上次连接留下的半截数据和锁定的通道数不能带过来
+            if (!csvFile) applyCustomChannels();
+            if (auto *replay = qobject_cast<ReplaySource *>(source)) {
+                const auto metadata = replay->metadata();
+                if (metadata.contains("frameIntervalUs")) m_workspace->timeWindow()->setFrameIntervalUs(metadata.value("frameIntervalUs").toDouble());
+                QList<ChannelMeta> channels;
+                for (const auto &value : metadata.value("channelMeta").toArray())
+                    channels.append({value.toObject().value("name").toString(), value.toObject().value("unit").toString()});
+                if (!channels.isEmpty()) m_store->applyMeta(channels);
+            } // CSV 使用文件自己的通道名
+            const auto *timedReplay = qobject_cast<ReplaySource *>(source);
+            m_workspace->timeWindow()->setPlaybackScrollEnabled(timedReplay
+                && timedReplay->hasPlaybackTiming() && !timedReplay->isSeeking());
+            m_lastStats = m_decoder->stats();
+            m_garbledSeconds = 0;
+            m_garbledHinted = false;
+            m_ruleEngine->reset();  // 重新连上：once 规则又可以触发一次，计数从头数
+            m_unevaluableRules.clear();
+            m_console->appendInfo(tr("已连接 %1").arg(source->description()));
+            m_console->focusTerminal();  // 终端模式：连上就能直接打字
+            updateConnectionState();
+            // 连接后自动运行：只在真的连上下位机时(CSV 文件、录制回放发不出东西，不运行)
+            const QString autoFlow = m_automation->onConnectFlow();
+            if (!autoFlow.isEmpty() && !csvFile && !qobject_cast<ReplaySource *>(source)) {
+                if (const Automation::Flow *flow = m_automation->findFlow(autoFlow)) {
+                    m_console->appendAutomation(tr("连接后自动运行「%1」").arg(flow->name));
+                    startFlow(autoFlow, m_automation->onConnectDelayMs());
+                }
+            }
+        });
+        connect(source, &DataSource::closed, this, [this, source] {
+                for (ChannelSender *sender : m_channelSenders) sender->stop();
+            if (qobject_cast<CsvSource *>(source)) {
+                m_csvDataLoaded = false;
+                m_functions->setInputTimestamp(-1.0);  // 不再按文件时间算：持续生成的 function 恢复自己出数
+            }
+            if (m_transfer)
+                m_transfer->cancel();  // 设备断了，传不下去了
+            if (m_runner->isRunning()) {  // 设备都断了，流程再等也等不到回复
+                m_console->appendAutomation(tr("设备断开，停止流程"));
+                m_runner->stop();
+            }
+            m_console->appendInfo(tr("已断开"));
+            updateConnectionState();
+        });
+        connect(source, &DataSource::errorOccurred, this, [this](const QString &message) {
+            statusBar()->showMessage(message, 5000);
+            m_console->appendInfo(message);
+        });
+        connect(source, &DataSource::notice, m_console, &ConsolePanel::appendInfo);
+        // Modbus 写的结果(MODBUS OK 40101 5 / MODBUS FAIL …)交给自动化：流程「等待」、规则都能等到，
+        // 跟设备发来的一行文字一样用。命令行里已经有上面那条中文提示，这一行不再显示
+        if (auto *modbus = qobject_cast<ModbusSource *>(source)) {
+            connect(modbus, &ModbusSource::writeResult, m_runner, &Automation::FlowRunner::feedLine);
+            connect(modbus, &ModbusSource::writeResult, m_ruleEngine, &Automation::RuleEngine::feedLine);
+        }
+        // 开始连接、连接失败、取消：按钮(连接 / 取消)、下拉框、状态栏跟着变
+        connect(source, &DataSource::connectingChanged, this, &MainWindow::updateConnectionState);
+        if (auto *csv = qobject_cast<CsvSource *>(source)) {
+            connect(csv, &CsvSource::dataReady, this, [this](const CsvImport::Result &data) {
+                m_store->applyMeta(data.channels);
+                m_functions->setInputTimestamp(0.0);  // CSV 查看期间按文件时间算，不用墙上时间补帧
+                // 不按设备那边保存的通道位置放：不然会按设备的通道数补出一排空的占位通道
+                m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(m_pendingCsvFunctions));
+                m_pendingCsvFunctions = {};
+                for (auto *view : m_workspace->findChildren<WaveformView *>())
+                    view->removeMissingChannels();
+                processCsvFunctions(data, true);
+                m_csvDataLoaded = true;
+                m_workspace->timeWindow()->setPaused(false);
+                m_workspace->timeWindow()->setFrameIntervalUs(data.intervalUs);
+            });
+        }
+    }
+}
+
+// 解码器 -> 数据中心 / function / 命令行 / 终端；#DT、未读
+void MainWindow::connectDecoder()
+{
+    // 解码器 -> 数据中心 / 命令行
+    connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
+    // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
+    connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
+            &FunctionManager::processFrames);
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this] {
+        if (const auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && !replay->isSeeking())
+            m_workspace->timeWindow()->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
+    });
+    // 自动化的「通道数值」条件：一批帧(设备数据和 function 输出)都写好以后逐帧检查。
+    // CSV 文件是查看用的，不拿它触发规则、推进流程
+    connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {
+        if (qobject_cast<CsvSource *>(activeSource())) return;
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_ruleEngine->feedFrames(firstFrame, count);
+        m_runner->feedFrames(firstFrame, count);
+    });
+    connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
+    // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
+    // 不能直接把收到的原始字节给终端：波形帧里碰巧有的控制字节会把屏幕搞乱(打的字都看不见了)
+    connect(m_decoder, &StreamDecoder::terminalBytes, m_console, &ConsolePanel::feedTerminal);
+    connect(m_console, &ConsolePanel::terminalModeChanged, m_decoder, &StreamDecoder::setTerminalPassthrough);
+    m_decoder->setTerminalPassthrough(m_console->terminalMode());
+    // 终端模式和终端大小告诉每个数据源(SSH 靠它向服务器要能清屏、有颜色的终端；其它数据源不管)
+    auto tellSources = [this] {
+        const TerminalScreen *screen = m_console->terminalScreen();
+        for (ConnectionPanel *panel : std::as_const(m_panels))
+            panel->source()->setTerminal(m_console->terminalMode(), screen->rows(), screen->cols());
+    };
+    connect(m_console, &ConsolePanel::terminalModeChanged, this, tellSources);
+    // 连着 SSH 时切换终端模式：终端类型开 shell 时就定了(终端模式是 xterm-256color，普通命令行是 dumb)，
+    // 不重新连接的话 clear、颜色、top、vi 都不对。弹窗问一下，点「重新连接」就断开、等断开完再连上
+    connect(m_console, &ConsolePanel::terminalModeChanged, this, [this](bool on) {
+        DataSource *source = activeSource();
+        if (!source || !source->terminalFixedAtConnect())
+            return;
+        QMessageBox box(QMessageBox::Question, tr("终端模式"),
+                        on ? tr("%1 的终端类型在连接时就定了，要重新连接，清屏、颜色、全屏程序(top、vi)才能用。\n"
+                                "重新连接会结束现在的 shell。").arg(source->description())
+                           : tr("要重新连接，%1 才会换回普通命令行的输出(不带颜色控制码)。\n"
+                                "重新连接会结束现在的 shell。").arg(source->description()),
+                        QMessageBox::NoButton, this);
+        QPushButton *reconnect = box.addButton(tr("重新连接"), QMessageBox::AcceptRole);
+        reconnect->setProperty("role", "primary");
+        box.addButton(tr("以后再说"), QMessageBox::RejectRole);
+        box.setDefaultButton(reconnect);
+        box.exec();
+        if (box.clickedButton() != reconnect) {
+            m_console->appendInfo(tr("终端模式要重新连接才生效"));
+            return;
+        }
+        // SingleShotConnection：只连一次，断开完成(closed)时调一次就自动断掉这条连接。
+        // 断开在 SSH 线程里做，要等它真的断完再连，不能紧接着就连
+        connect(source, &DataSource::closed, this, &MainWindow::toggleConnection, Qt::SingleShotConnection);
+        source->close();
+    });
+    connect(m_console->terminalScreen(), &TerminalScreen::sizeChanged, this, tellSources);
+    tellSources();
+    // 命令行设置里改了「没换行的文字多久先显示」：解析器跟着改
+    connect(m_console, &ConsolePanel::idleFlushMsChanged, m_decoder, &StreamDecoder::setIdleFlushMs);
+    // 命令行看不见时记未读，显示在状态栏。工作台上有命令行控件正显示着(它所在的页面是当前页)，就算看见了，不记
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (m_workspace->isConsoleVisible())
+            return;
+        ++m_unread;
+        showUnreadReply(m_unread, line);
+    });
+    // 换了页、展开了工作台，命令行看得见了：都算看过了
+    auto markRead = [this] {
+        if (m_unread > 0 && m_workspace->isConsoleVisible()) {
+            m_unread = 0;
+            showUnreadReply(0, QString());
+        }
+    };
+    connect(m_workspace, &Workspace::pageChanged, this, markRead);
+    connect(m_workspace, &Workspace::collapsedChanged, this, markRead);
+    connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
+        m_store->applyMeta(channels);
+        m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
+        // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉
+        const int removed = m_store->trimEmptyActualChannels(int(channels.size()));
+        if (removed > 0)
+            m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
+    });
+    // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
+    connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {
+        TimeWindow *window = m_workspace->timeWindow();
+        if (window->frameIntervalUs() == microseconds)
+            return;
+        window->setFrameIntervalUs(microseconds);
+        m_console->appendInfo(microseconds > 0.0 ? tr("设备设了每帧间隔 Δt = %1，横轴按时间显示")
+                                                       .arg(FrameTime::formatInterval(microseconds))
+                                                 : tr("设备取消了每帧间隔，横轴按帧号显示"));
+    });
+}
+
+// 自动化：规则、流程、提示音、变量、方案
+void MainWindow::connectAutomation()
+{
+    // 自动化：设备发来的每一行先给正在等回复的流程，再给规则。
+    // 顺序有讲究：同一个槽按连接的先后调用。要是先给规则，规则刚启动的流程会把触发它的那一行
+    // 当成自己在等的回复
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_runner->feedLine(line);
+    });
+    connect(m_decoder, &StreamDecoder::dataLineReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_runner->feedLine(line);
+    });  // "Version: 4.1" 这种也能等
+    connect(m_decoder, &StreamDecoder::textReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_ruleEngine->feedLine(line);
+    });
+    connect(m_decoder, &StreamDecoder::dataLineReceived, this, [this](const QString &line) {
+        if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
+        m_ruleEngine->feedLine(line);
+    });
+    connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
+            [this](const QString &ruleId, const QString &flowId, const QString &line, const QString &value) {
+                m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
+                int delayMs = 0;
+                for (const Automation::Rule &rule : m_automation->rules()) {
+                    if (rule.id == ruleId)
+                        delayMs = rule.delayMs;
+                }
+                startFlow(flowId, delayMs, line, value);
+            });
+    connect(m_ruleEngine, &Automation::RuleEngine::suppressed, this, [this](const QString &ruleId, const QString &reason) {
+        if (!m_suppressedRules.contains(ruleId)) {
+            m_suppressedRules.insert(ruleId);
+            m_console->appendAutomation(reason);
+        }
+    });
+    // 规则取到的值比较不了(比如按数值比却不是数字)：多半是提取方式写错了，提示一次
+    connect(m_ruleEngine, &Automation::RuleEngine::cannotEvaluate, this, [this](const QString &ruleId, const QString &reason) {
+        if (!m_unevaluableRules.contains(ruleId)) {
+            m_unevaluableRules.insert(ruleId);
+            m_console->appendAutomation(reason);
+        }
+    });
+    // 流程发命令：直接写给设备，不走下面手动发送那一套(那是给人点的)。日志里已经写了「发送：xxx」
+    connect(m_runner, &Automation::FlowRunner::sendRequested, this, [this](const QByteArray &data, const QString &shown) {
+        m_console->flushPending();  // 先把攒着的流程日志(包括「发送：xxx」)显示出来，再发，顺序跟实际一致
+        if (DataSource *source = activeSource()) {
+            source->write(data);
+            m_console->appendSent(shown);  // 跟手动发送一样记一行 →，发往设备的东西都看得到
+        }
+    });
+    connect(m_runner, &Automation::FlowRunner::logMessage, m_console, &ConsolePanel::appendAutomation);
+    // 流程要放提示音：引擎只说放哪个、放多久，这里真正放；放不出来记进运行日志
+    m_sound = new SoundPlayer(this);
+    connect(m_runner, &Automation::FlowRunner::soundRequested, m_sound, &SoundPlayer::play);
+    connect(m_sound, &SoundPlayer::problem, m_console, [this](const QString &text) {
+        m_console->appendAutomation(text, QStringLiteral("warning"));  // 放不出声音：橙色提醒
+    });
+    connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
+        m_flowPanel->setRunState(true, path, m_runner->currentFlowId());
+    });
+    connect(m_runner, &Automation::FlowRunner::transferRequested, this, &MainWindow::startFlowTransfer);
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        if (!running && m_transfer && m_transferFromFlow)
+            m_transfer->cancel();  // 流程停了(手动停止、断开)：它发起的传输也取消
+        m_ruleEngine->setBusy(running);  // 有流程在跑，规则先不启动新的
+        m_suppressedRules.clear();
+        if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
+            m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
+        m_flowPanel->setRunState(running, m_runner->currentPath(), m_runner->currentFlowId());
+    });
+    connect(m_runner, &Automation::FlowRunner::finished, this,
+            [this](Automation::FlowRunner::Result result, const QString &message) {
+                const bool ok = result == Automation::FlowRunner::Result::Success;
+                QString text = tr("「%1」%2").arg(m_runningFlowName, Automation::FlowRunner::resultText(result));
+                if (!message.isEmpty() && !ok)
+                    text += tr("：%1").arg(message);
+                m_flowPanel->setLastResult(text, ok);
+                statusBar()->showMessage(tr("流程%1").arg(text), 5000);
+            });
+    // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
+    connect(m_automation, &Automation::AutomationStore::rulesChanged, this, [this] {
+        m_ruleEngine->setRules(m_automation->runtimeRules());
+        m_unevaluableRules.clear();  // 规则改过了，有问题的话再提示一次
+    });
+    connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
+        m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());  // set / saveAs 改的变量每次运行从这里取初值
+        m_runner->setKeptVariables(m_automation->keptVariables());
+    });
+    // 保留的变量被流程改了：写回配置(重启、换方案都还在)，界面上那一格跟着变
+    connect(m_runner, &Automation::FlowRunner::keptVariableChanged, m_automation,
+            &Automation::AutomationStore::updateKeptValue);
+    connect(m_automation, &Automation::AutomationStore::keptValueChanged, m_runner,
+            &Automation::FlowRunner::setSharedValue);
+    connect(m_automation, &Automation::AutomationStore::runtimeValuesChanged, this, [this] {
+        m_ruleEngine->updateRules(m_automation->runtimeRules());
+        if (m_runner->isRunning()) { m_runtimeFlowRefreshPending = true; return; }
+        m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());
+        m_runner->setKeptVariables(m_automation->keptVariables());
+    });
+    connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
+        if (running || !m_runtimeFlowRefreshPending) return;
+        m_runtimeFlowRefreshPending = false;
+        m_runner->setFlows(m_automation->runtimeFlows());
+        m_runner->setVariables(m_automation->variables());
+        m_runner->setKeptVariables(m_automation->keptVariables());
+    });
+    // 流程的「提示」步骤：弹一个不挡住主窗口的提示框(不用 exec()，流程照常收数据)。
+    // 要等用户的：按钮是「继续」「停止流程」，点了告诉执行引擎；流程先结束了(手动停止)就把框关掉
+    connect(m_runner, &Automation::FlowRunner::notifyRequested, this, [this](const QString &message, bool wait) {
+        auto *box = new QMessageBox(QMessageBox::Information, tr("流程提示"), message, QMessageBox::NoButton, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);  // 关掉就自动释放
+        box->setWindowModality(Qt::NonModal);
+        if (!wait) {
+            box->addButton(tr("知道了"), QMessageBox::AcceptRole);
+            box->show();
+            return;
+        }
+        QPushButton *proceed = box->addButton(tr("继续"), QMessageBox::AcceptRole);
+        proceed->setProperty("role", "primary");
+        box->addButton(tr("停止流程"), QMessageBox::RejectRole);
+        // buttonClicked：点了哪个按钮。点右上角关闭也算停止(不然流程会一直卡在这里)
+        connect(box, &QMessageBox::buttonClicked, m_runner,
+                [this, proceed](QAbstractButton *button) { m_runner->notifyAnswered(button == proceed); });
+        connect(box, &QMessageBox::rejected, m_runner, [this] { m_runner->notifyAnswered(false); });
+        connect(m_runner, &Automation::FlowRunner::runningChanged, box, [box](bool running) {
+            if (!running)
+                box->close();
+        });
+        box->show();
+    });
+    // 换了方案：在命令行记一笔，回头看日志知道当时用的是哪套流程
+    connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {
+        const QString id = m_profiles->at(m_profiles->currentIndex()).id;
+        if (!m_currentProfileId.isEmpty() && id != m_currentProfileId)
+            m_console->appendAutomation(tr("切换到方案「%1」").arg(m_profiles->currentName()));
+        m_currentProfileId = id;
+    });
+    // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值
+    connect(m_flowPanel, &FlowPanel::runRequested, this, [this](const QString &flowId) { startFlow(flowId); });
+    connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
+}
+
+// 文件传输、状态栏的回复、侧边栏宽度，命令行 / 指令 / 工作台控件 -> 设备
+void MainWindow::connectSending()
+{
+    // 文件：文件区的「发送」、命令行「文件」菜单里选的 -> 传输；菜单里的「添加文件…」 -> 切到文件标签添加
+    connect(m_filePanel, &FilePanel::sendRequested, this, &MainWindow::sendFile);
+    connect(m_console, &ConsolePanel::sendFileRequested, this, &MainWindow::sendFile);
+    connect(m_console, &ConsolePanel::addFileRequested, this, [this] {
+        m_sidebar->setCurrentTab(SideBar::FilesTab);
+        m_filePanel->addFile();
+    });
+
+    // 点状态栏里的回复 -> 跳到有命令行控件的那一页(没有就在当前页放一个)
+    connect(m_replyButton, &QToolButton::clicked, this, [this] {
+        m_workspace->revealConsole();
+        m_unread = 0;
+        showUnreadReply(0, QString());
+    });
+
+    // 侧边栏宽度：拖分隔条时记下来；收起再展开时恢复
+    connect(m_mainSplitter, &QSplitter::splitterMoved, this, [this] {
+        if (!m_sidebar->isCollapsed() && !m_workspace->isCollapsed())
+            m_sidebarWidth = m_mainSplitter->sizes().value(1);
+    });
+    // 两边可以同时收起(只剩两条窄边)，各自点 » / « 展开
+    connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::applySidebarWidth);
+    connect(m_workspace, &Workspace::collapsedChanged, this, &MainWindow::applySidebarWidth);
+
+    // 命令行、指令列表、工作台里的按钮 -> 数据源
+    connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
+    connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
+    // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
+    connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
+        if (!activeSource()) {
+            m_commandPanel->stopAllLoops();
+            m_console->appendInfo(tr("未连接，循环发送已停止"));
+            statusBar()->showMessage(tr("先连接设备再循环发送"), 3000);
+            return;
+        }
+        sendBytes(data, shown);
+    });
+    // 命令行的「指令」菜单：跟在「指令」标签里点「发送」一样
+    connect(m_console, &ConsolePanel::sendCommandRequested, m_commandPanel, &CommandPanel::send);
+    // 终端里敲的键：已经是要发的原始字节(方向键是 ESC [ A 这种)，直接写给设备，不记「发送」日志
+    connect(m_console, &ConsolePanel::terminalInput, this, [this](const QByteArray &bytes) {
+        if (DataSource *source = activeSource())
+            source->write(bytes);
+    });
+    connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
+    connect(m_workspace, &Workspace::flowRequested, this,
+            [this](const QString &id) { startFlow(id); });
+}

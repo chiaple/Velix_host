@@ -104,7 +104,17 @@ private:
     void setupTitleBar(QToolBar *bar);
     void setupCentralArea();
     void setupStatusBar();
+    // 各部分之间的连线(mainwindow_dataflow.cpp)。connectDataFlow 按顺序调下面几段：
+    // 同一个信号的几个槽按连接的先后调用，有几处顺序有讲究，别打乱
     void connectDataFlow();
+    void connectChannels();    // 日志、图像、通道列表、通道发送、function
+    void connectSources();     // 工具栏、每种连接方式的数据源
+    void connectDecoder();     // 解码器 -> 数据中心 / 命令行 / 终端
+    void connectAutomation();  // 自动化：规则、流程、方案
+    void connectSending();     // 文件、状态栏、侧边栏，命令行 / 指令 / 控件 -> 设备
+    // 工作台布局文件放在哪；老版本把协议存成整数，读旧文件时换成字符串键
+    static QString layoutFilePath();
+    static QString protocolKeyFromLegacyMode(int mode);
     // 快捷键：「设置 → 快捷键」里那张表的每个功能建一个窗口级 QAction，按键改了重新套(applyShortcuts)
     void setupShortcuts();
     void applyShortcuts();

@@ -269,6 +269,9 @@ qt_add_executable(appVelixHost
     src/ui/stallwatchapplication.cpp src/ui/stallwatchapplication.h
     src/ui/mainwindow.h
     src/ui/mainwindow.cpp
+    src/ui/mainwindow_dataflow.cpp
+    src/ui/mainwindow_config.cpp
+    src/ui/mainwindow_channelsend.cpp
     src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/consolepanel.h
     src/ui/consolepanel.cpp
