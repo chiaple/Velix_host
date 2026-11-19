@@ -131,6 +131,7 @@ public:
     double presentedFrameEnd() const { return m_lastPresentedEnd; }
     quint64 tracePreparationCount() const { return m_tracePreparationCount; }
     quint64 columnPointCount() const { return m_columnPointCount; }  // 按列填像素画过多少个点(测试用)
+    quint64 scrolledFrames() const { return m_scrolledFrames; }      // 有多少帧是左移上一帧、只重画右边(测试用)
 
     QJsonObject measurementPanelSettings() const;
     void setMeasurementPanelSettings(const QJsonObject &settings);
@@ -210,6 +211,22 @@ private:
     void movePanel(FloatingPanel &panel, const QPointF &topLeft);
 
     ColumnRaster m_columnRaster;  // 点多时画曲线用的画布(按列填像素)
+    // 上一帧按列填像素时的条件：这一帧都一样的话，上一帧的图左移、只重画右边几列(实时滚动)
+    struct ScrollState
+    {
+        bool valid = false;
+        QSize canvas;
+        qreal dpr = 0;
+        double yMin = 0, yMax = 0;
+        double framesPerColumn = 0;
+        bool decimate = false;
+        qint64 origin = 0;  // 时间原点在物理像素上的位置
+        qint64 total = 0;   // 当时一共收到了多少帧
+        std::vector<std::pair<int, QRgb>> channels;  // 画了哪些通道、什么颜色(按画的顺序)
+        std::vector<quint64> revisions;              // 各通道当时那一段数据的版本号，后来被改写过就要整个重画
+    };
+    ScrollState m_scrollState;
+    quint64 m_scrolledFrames = 0;  // 有多少帧是左移上一帧画的(测试用)
     quint64 m_columnPointCount = 0;
     double m_lastFillMs = 0;      // 这一帧画曲线用了多久，慢帧日志里写
     ChannelStore *m_store;

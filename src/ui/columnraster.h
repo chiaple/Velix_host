@@ -19,6 +19,12 @@ public:
     // 画到 size(物理像素)的透明画布上，尺寸变了才重新分配。dpr：画布贴到窗口上时一个逻辑像素几个物理像素
     void begin(const QSize &size, qreal dpr);
 
+    // 实时滚动时接着上一帧画：上一帧的图整体左移 shift 列，只清掉并重画第 redrawFrom 列往右的部分
+    // (新进来的数据，加上旧图最右边还没收全的那几列)。左边的列跟上一帧画的是同样的数据，原样留着。
+    // 跟 begin 一样要先调它，再对每个通道 drawPolyline(传完整的折线，左边的部分会跳过)。
+    // 画布尺寸、dpr 变了，或者移的列数不合理时返回 false，什么都不做，调用的人改用 begin 整个重画
+    bool beginScrolled(const QSize &size, qreal dpr, int shift, int redrawFrom);
+
     // 画一条折线。坐标是物理像素，横坐标从左到右；纵坐标是 NaN 的点断线(前后不连)。
     // 画布外的部分裁掉。lineWidth：线宽(物理像素)，Retina 上 1 个逻辑像素 = 2
     void drawPolyline(const std::vector<QPointF> &points, const QColor &color, double lineWidth);
@@ -38,11 +44,13 @@ public:
 private:
     void markSub(int sub, double low, double high);
     void fillColumns(const QColor &color, double lineWidth);
+    void clearColumns(int from, int to);  // 清掉这几列画过的像素(按竖条一段一段清)
 
     QImage m_image;
-    // 每个竖条这次画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次 begin 只清这几行
-    std::vector<int> m_stripTop;
-    std::vector<int> m_stripBottom;
+    // 每列这次画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次只清这几行
+    std::vector<int> m_colTop;
+    std::vector<int> m_colBottom;
+    int m_writeFrom = 0;  // 这一帧从第几列开始写(整个重画是 0)
     // 一条折线在每个子列扫过的最低、最高纵坐标(画一条线时用，画完清掉)
     std::vector<double> m_low;
     std::vector<double> m_high;

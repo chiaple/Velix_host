@@ -94,6 +94,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     // 通道名称变了、数据清空了、显示点数或暂停状态变了：马上重画
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         m_traceCache.clear();
+        m_scrollState.valid = false;
         invalidateMeasurements(); // 重连、清空或通道变化后，不复用旧连接的测量结果。
         m_displayRange.reset();
         requestVisualFrame();
@@ -240,6 +241,7 @@ void WaveformView::hideEvent(QHideEvent *event)
     m_timer->stop();
     setDisplayFrameClock(nullptr);
     m_columnRaster = ColumnRaster(); // 后台页面不占着画曲线的画布
+    m_scrollState.valid = false;
     m_measureAnalysis->invalidate();
     m_measureRequested.reset();
     QWidget::hideEvent(event);
@@ -1192,7 +1194,40 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (columnFill) {
         QElapsedTimer fillClock; fillClock.start();
         const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));
-        m_columnRaster.begin(canvas, dpr);
+        // 实时滚动：新的一帧只是上一帧整体左移几个像素、右边多了几列新数据。
+        // 纵轴、每列点数、画哪些通道和颜色都没变，左边那部分的数据也没被改写(比如 function 重算)时，
+        // 上一帧的图左移，只重画右边几列(见 ColumnRaster::beginScrolled)；不然整个重画
+        const qint64 origin = std::llround(denseOrigin * dpr);  // 时间原点在物理像素上的位置，每帧整像素地往左挪
+        std::vector<std::pair<int, QRgb>> drawn;
+        for (const Trace &trace : traces)
+            drawn.emplace_back(trace.channel, trace.color.rgba());
+        bool scrolled = false;
+        const ScrollState &last = m_scrollState;
+        if (last.valid && last.canvas == canvas && last.dpr == dpr && last.yMin == m_yMin && last.yMax == m_yMax
+            && last.framesPerColumn == framesPerColumn && last.decimate == decimate && last.channels == drawn
+            && origin <= last.origin && last.origin - origin < canvas.width() / 2) {
+            const int shift = int(last.origin - origin);
+            // 右边要重画的：新进来的 shift 列，加上旧图最右边还没收全的一组、线宽影响到的几列。
+            // 数据的版本号按块记(RingBuffer::kChunkSize 帧一块)，新数据所在那一块整块都算变过，
+            // 所以从上一帧最后收到的那块开头起都重画，左边只检查更早的数据有没有被改写
+            const double recent = double(last.total - RingBuffer<float>::kChunkSize);
+            const int recentColumn = int(std::floor((denseOrigin + recent * xScale - plot.left()) * dpr));
+            const int redrawFrom = std::min(canvas.width() - shift, recentColumn) - 4;
+            // 左边留着的那部分用到的数据(多算一组和线宽)，从上一帧到现在有没有被改写
+            const double lastFrame = ((double(redrawFrom + 2) / dpr + plot.left()) - denseOrigin) / xScale
+                                     + std::ceil(framesPerColumn) + 1.0;
+            const qsizetype keep = qBound<qsizetype>(0, qsizetype(lastFrame) - (firstFrameNumber - extra) + 1, count + extra);
+            bool unchanged = redrawFrom > 0;
+            for (size_t i = 0; unchanged && i < traces.size(); ++i) {
+                const auto &samples = m_store->channel(traces[i].get().channel).samples;
+                unchanged = samples.rangeRevision(first - extra, keep) <= last.revisions[i];
+            }
+            if (unchanged)
+                scrolled = m_columnRaster.beginScrolled(canvas, dpr, shift, redrawFrom);
+        }
+        if (!scrolled)
+            m_columnRaster.begin(canvas, dpr);
+        m_scrolledFrames += scrolled ? 1 : 0;
         std::vector<QPointF> points;
         for (const Trace &trace : traces) {
             points.clear();
@@ -1217,7 +1252,21 @@ void WaveformView::paintEvent(QPaintEvent *)
             painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
                               m_columnRaster.image(), part);
         m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
+        m_scrollState.valid = true;
+        m_scrollState.canvas = canvas;
+        m_scrollState.dpr = dpr;
+        m_scrollState.yMin = m_yMin;
+        m_scrollState.yMax = m_yMax;
+        m_scrollState.framesPerColumn = framesPerColumn;
+        m_scrollState.decimate = decimate;
+        m_scrollState.origin = origin;
+        m_scrollState.total = m_store->totalFrames();
+        m_scrollState.channels = std::move(drawn);
+        m_scrollState.revisions.clear();
+        for (const Trace &trace : traces)
+            m_scrollState.revisions.push_back(m_store->channel(trace.channel).samples.rangeRevision(first - extra, count + extra));
     } else {
+        m_scrollState.valid = false;
         painter.setRenderHint(QPainter::Antialiasing, !m_pointsOnly);
         for (const Trace &trace : traces) {
             if (m_pointsOnly) {

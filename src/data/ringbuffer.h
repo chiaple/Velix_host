@@ -112,8 +112,10 @@ public:
         }
     }
 
-private:
+    // 数据的版本号按块记：每 kChunkSize 个一块，块里写了新数据整块的版本号都变(rangeRevision 看的就是这个)
     static constexpr qsizetype kChunkSize = 256;
+
+private:
     quint64 m_revision = 0;
     std::vector<quint64> m_chunks;
     std::vector<T> m_data;

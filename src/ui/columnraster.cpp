@@ -54,26 +54,72 @@ struct SubSpan
 
 void ColumnRaster::begin(const QSize &size, qreal dpr)
 {
-    const size_t strips = size_t(qMax(0, (size.width() + kStripWidth - 1) / kStripWidth));
     if (m_image.size() != size) {
         m_image = QImage(size, QImage::Format_ARGB32_Premultiplied);
         m_image.fill(Qt::transparent);
         m_low.assign(size_t(qMax(0, size.width())) * kSub, kInf);
         m_high.assign(m_low.size(), -kInf);
+        m_colTop.assign(size_t(qMax(0, size.width())), size.height());
+        m_colBottom.assign(m_colTop.size(), -1);
     } else {
-        // 上次每个竖条只画了这几行，只清这几行
-        for (size_t i = 0; i < m_stripTop.size(); ++i) {
-            const int x = int(i) * kStripWidth;
-            const size_t bytes = size_t(std::min(kStripWidth, m_image.width() - x)) * sizeof(QRgb);
-            for (int y = m_stripTop[i]; y <= m_stripBottom[i]; ++y)
-                std::memset(m_image.scanLine(y) + size_t(x) * sizeof(QRgb), 0, bytes);
-        }
+        clearColumns(0, size.width() - 1);  // 上次画过的地方清掉
     }
     m_image.setDevicePixelRatio(dpr);
-    m_stripTop.assign(strips, size.height());
-    m_stripBottom.assign(strips, -1);
+    m_writeFrom = 0;
     m_firstSub = int(m_low.size());
     m_lastSub = -1;
+}
+
+bool ColumnRaster::beginScrolled(const QSize &size, qreal dpr, int shift, int redrawFrom)
+{
+    const int width = size.width();
+    if (m_image.size() != size || m_image.devicePixelRatio() != dpr || shift < 0 || shift >= width
+        || redrawFrom < 0 || redrawFrom > width - shift)
+        return false;
+    if (shift > 0) {
+        // 画过的那几行整体左移 shift 列(左边移出去的不要了)，每列画过哪几行也跟着移
+        int top = m_image.height(), bottom = -1;
+        for (int c = 0; c < width; ++c) {
+            top = std::min(top, m_colTop[size_t(c)]);
+            bottom = std::max(bottom, m_colBottom[size_t(c)]);
+        }
+        for (int y = top; y <= bottom; ++y) {
+            QRgb *row = reinterpret_cast<QRgb *>(m_image.scanLine(y));
+            std::memmove(row, row + shift, size_t(width - shift) * sizeof(QRgb));
+        }
+        for (int c = 0; c < width - shift; ++c) {
+            m_colTop[size_t(c)] = m_colTop[size_t(c + shift)];
+            m_colBottom[size_t(c)] = m_colBottom[size_t(c + shift)];
+        }
+        // 最右边 shift 列还留着旧图(没被盖掉)：记成画过，下面跟要重画的列一起清
+        for (int c = width - shift; c < width; ++c) {
+            m_colTop[size_t(c)] = top;
+            m_colBottom[size_t(c)] = bottom;
+        }
+    }
+    clearColumns(redrawFrom, width - 1);
+    m_writeFrom = redrawFrom;
+    m_firstSub = int(m_low.size());
+    m_lastSub = -1;
+    return true;
+}
+
+void ColumnRaster::clearColumns(int from, int to)
+{
+    // 按竖条清：竖条里取画过的最上、最下一行，一行一行清掉竖条那一段(连着的内存)
+    for (int x0 = from; x0 <= to; x0 = (x0 / kStripWidth + 1) * kStripWidth) {
+        const int x1 = std::min(to, (x0 / kStripWidth + 1) * kStripWidth - 1);
+        int top = m_image.height(), bottom = -1;
+        for (int c = x0; c <= x1; ++c) {
+            top = std::min(top, m_colTop[size_t(c)]);
+            bottom = std::max(bottom, m_colBottom[size_t(c)]);
+            m_colTop[size_t(c)] = m_image.height();
+            m_colBottom[size_t(c)] = -1;
+        }
+        const size_t bytes = size_t(x1 - x0 + 1) * sizeof(QRgb);
+        for (int y = top; y <= bottom; ++y)
+            std::memset(m_image.scanLine(y) + size_t(x0) * sizeof(QRgb), 0, bytes);
+    }
 }
 
 void ColumnRaster::markSub(int sub, double low, double high)
@@ -91,6 +137,8 @@ void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor
     const int subs = int(m_low.size());
     if (subs <= 0 || m_image.height() <= 0)
         return;
+    // 接着上一帧画时，只要写的那几列和它左边线宽能影响到的子列，再往左的不用算
+    const int floorSub = std::max(0, (m_writeFrom - 1) * kSub - int(std::ceil(lineWidth * kSub)) - kSub);
 
     QPointF previous;
     bool connected = false;
@@ -103,15 +151,15 @@ void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor
         const QPointF point(original.x() * kSub, original.y());
         // 点本身落在哪个子列(前后都断线的孤立点也要画出来)
         const double sub = std::floor(point.x());
-        if (sub >= 0 && sub < subs)
+        if (sub >= floorSub && sub < subs)
             markSub(int(sub), point.y(), point.y());
 
         if (connected) {
             QPointF a = previous, b = point;
             if (b.x() < a.x())
                 std::swap(a, b);
-            if (b.x() >= 0 && a.x() < subs) {
-                const int first = int(std::max(0.0, std::floor(a.x())));
+            if (b.x() >= floorSub && a.x() < subs) {
+                const int first = int(std::max(double(floorSub), std::floor(a.x())));
                 const int last = int(std::min(double(subs - 1), std::floor(b.x())));
                 const double dx = b.x() - a.x();
                 const double slope = dx > 0 ? (b.y() - a.y()) / dx : 0.0;
@@ -187,7 +235,7 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
     // 2. 一列一列写：一列像素的覆盖 = 它的 kSub 个子列各自覆盖的平均(横向抗锯齿)，每个子列在纵向上
     //    两头那一格按小数部分(纵向抗锯齿)。所有子列都整格盖满的几行直接涂(数据跳变大时绝大部分在这里)，
     //    其余的行逐行把子列的覆盖加起来。相邻的列在内存里挨着，一列写完下一列还在缓存里
-    for (int c = from / kSub; c <= to / kSub; ++c) {
+    for (int c = std::max(m_writeFrom, from / kSub); c <= to / kSub; ++c) {
         SubSpan span[kSub];
         int rowFirst = height, rowLast = -1;
         int solidFirst = 0, solidLast = height - 1;
@@ -218,9 +266,8 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
         }
         if (rowFirst > rowLast)
             continue;
-        const size_t strip = size_t(c / kStripWidth);
-        m_stripTop[strip] = std::min(m_stripTop[strip], rowFirst);
-        m_stripBottom[strip] = std::max(m_stripBottom[strip], rowLast);
+        m_colTop[size_t(c)] = std::min(m_colTop[size_t(c)], rowFirst);
+        m_colBottom[size_t(c)] = std::max(m_colBottom[size_t(c)], rowLast);
 
         QRgb *column = bits + c;
         auto blendRows = [&](int firstRow, int lastRow) {
@@ -250,11 +297,16 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
 std::vector<QRect> ColumnRaster::paintedRects() const
 {
     std::vector<QRect> rects;
-    for (size_t i = 0; i < m_stripTop.size(); ++i) {
-        if (m_stripTop[i] > m_stripBottom[i])
+    for (int x = 0; x < m_image.width(); x += kStripWidth) {
+        const int x1 = std::min(m_image.width(), x + kStripWidth);
+        int top = m_image.height(), bottom = -1;
+        for (int c = x; c < x1; ++c) {
+            top = std::min(top, m_colTop[size_t(c)]);
+            bottom = std::max(bottom, m_colBottom[size_t(c)]);
+        }
+        if (top > bottom)
             continue;
-        const int x = int(i) * kStripWidth;
-        const QRect strip(x, m_stripTop[i], std::min(kStripWidth, m_image.width() - x), m_stripBottom[i] - m_stripTop[i] + 1);
+        const QRect strip(x, top, x1 - x, bottom - top + 1);
         // 跟前一块挨着、合起来也没多出太多空白(多贴的面积不到 1/4)：并成一块，少调几次合成
         if (!rects.empty() && rects.back().right() + 1 == x) {
             const QRect merged = rects.back().united(strip);

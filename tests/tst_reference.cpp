@@ -61,6 +61,8 @@ private slots:
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
     void jumpyDataRedrawsQuickly();
+    void scrollingMatchesFullRedraw_data();
+    void scrollingMatchesFullRedraw();
     void liveSineTiming();
     void liveWaveformTiming();
     void denseThreeChannelTiming();
@@ -974,6 +976,56 @@ void TestReference::liveSineTiming()
     auto costs = view.costs; std::sort(costs.begin(), costs.end());
     qInfo() << "正弦实时滚动 DPR" << view.devicePixelRatioF() << "绘制ms p50/p95/max"
             << costs[costs.size() / 2] << costs[size_t(costs.size() * .95)] << costs.back();
+}
+
+void TestReference::scrollingMatchesFullRedraw_data()
+{
+    QTest::addColumn<int>("window");
+    QTest::newRow("dense-envelope") << 13754;  // 点比像素多很多：降采样
+    QTest::newRow("raw-samples") << 1500;      // 点跟像素差不多：原始点直接连线
+}
+
+void TestReference::scrollingMatchesFullRedraw()
+{
+    // 实时滚动时上一帧的图左移、只重画右边几列，画出来要跟整个重画一模一样
+    QFETCH(int, window);
+    ChannelStore store(50000);
+    quint32 seed = 11;
+    qint64 total = 0;
+    auto append = [&](int n) {
+        QList<QList<float>> rows;
+        for (int i = 0; i < n; ++i, ++total) {
+            seed = seed * 1664525u + 1013904223u;
+            const float noise = float(int(seed >> 16) - 32768) / 32768.0f;
+            rows.append(QList<float>{2011.0f + std::round(noise * 2.0f), 2010.0f + 2.5f * float(std::sin(total * 0.01))});
+        }
+        store.appendFrames(rows);
+    };
+    append(20000);
+    TimeWindow time(&store); time.setSize(window);
+    WaveformView view(&store, &time);
+    view.resize(700, 300); view.setShowAllChannels(true); view.setManualYRange(2007.5, 2013.5);
+    view.setInfoVisible(false); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    view.grab();
+    const auto scrolledBefore = view.scrolledFrames();
+    for (int step = 0; step < 25; ++step) {
+        append(step % 5 == 0 ? 1 : 9);  // 每次挪的列数不一样
+        if (step == 12)  // 左边还在画面里的历史数据被改写(比如 function 重算)：这一帧要整个重画
+            store.setSampleAtFrame(0, time.currentRange().firstFrameNumber + window / 3, 2013.0f);
+        const QImage scrolled = view.grab().toImage();
+        view.m_scrollState.valid = false;  // 强制整个重画，跟上面的结果比
+        const QImage full = view.grab().toImage();
+        // 最左边那一两列允许不同：左移时那一列还带着刚移出画面的数据的线宽，整个重画时窗口外的数据不参与。
+        // 两种都对，而且那里压着坐标轴，看不出来
+        const int skip = int(std::ceil(2 * full.devicePixelRatio()));
+        QCOMPARE(scrolled.size(), full.size());
+        QVERIFY2(scrolled.copy(skip, 0, scrolled.width() - skip, scrolled.height())
+                     == full.copy(skip, 0, full.width() - skip, full.height()),
+                 qPrintable(QStringLiteral("第 %1 步左移重画跟整个重画不一样").arg(step)));
+    }
+    QVERIFY2(view.scrolledFrames() - scrolledBefore >= 20, "实时滚动没有走左移上一帧的路");
 }
 
 void TestReference::denseWaveformAntiAliased()
