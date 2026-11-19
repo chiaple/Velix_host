@@ -208,6 +208,8 @@ void TestTheme::appearanceCanShrinkAndScroll()
     auto *scroll = dialog.findChild<QScrollArea *>(QStringLiteral("appearanceScroll"));
     QVERIFY(scroll);
     QVERIFY(scroll->verticalScrollBar()->maximum() > 0);
+    // 只上下滚：页面不能比窗口宽(长的颜色名、下拉选项曾把页面撑宽，多出横向滚动条，滚到某一项时左边被切掉)
+    QCOMPARE(scroll->horizontalScrollBar()->maximum(), 0);
     auto *ambient = dialog.findChild<QCheckBox *>(QStringLiteral("ambientBackground"));
     QVERIFY(ambient && scroll->widget()->isAncestorOf(ambient));
     scroll->ensureWidgetVisible(ambient);

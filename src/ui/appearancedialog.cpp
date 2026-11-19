@@ -155,6 +155,12 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     logStyle->addItem(tr("普通：颜色跟命令行一样"), false);
     logStyle->addItem(tr("黑客：磷光绿、打字机效果、闪烁光标、十六进制"), true);
     logStyle->setCurrentIndex(m_edited.backgroundLogHacker ? 1 : 0);
+    // 下拉框默认按最长的选项定最小宽度，「黑客：磷光绿……」这类长选项会把整页撑得比窗口宽，多出横向滚动条。
+    // 改成按十来个字定最小宽度，长的选项在下拉列表里照样能看全
+    for (QComboBox *box : {logSource, logDetail, logStyle}) {
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        box->setMinimumContentsLength(12);
+    }
     auto *logOpacity = new QSlider(Qt::Horizontal, logBox);
     logOpacity->setRange(5, 80);
     logOpacity->setValue(m_edited.backgroundLogOpacity);
@@ -342,7 +348,10 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         hint->hide();
 
         const int row = grid->rowCount();
-        grid->addWidget(new QLabel(info.label, box), row, 0);
+        // 颜色名可以换行：有几个名字很长(比如命令行里提示那一行)，不换行会把整页撑得比窗口宽，多出横向滚动条
+        auto *label = new QLabel(info.label, box);
+        label->setWordWrap(true);
+        grid->addWidget(label, row, 0);
         grid->addWidget(swatch, row, 1);
         grid->addWidget(reset, row, 2);
         grid->addWidget(hint, row + 1, 0, 1, 3);
