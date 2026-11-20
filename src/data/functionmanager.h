@@ -79,6 +79,14 @@ public:
     // 等后台把交过去的都算完、写回数据中心再返回(这期间不跳帧)。导出 CSV、停止录制写 CSV 前调，
     // 最后那一点 function 的输出才不会是空的。当场算时什么都不做
     void finishPending();
+    // 不卡住界面地等(主窗口带进度框)：记下现在交过去了多少批，一边处理事件一边等 appliedJobs 追上；
+    // 等的时候 setFinishing(true)：排队再久也不跳帧。帧数用来算进度
+    quint64 postedJobs() const { return m_postedJobs; }
+    quint64 appliedJobs() const { return m_appliedJobs; }
+    qint64 postedFrames() const { return m_postedFrames; }
+    qint64 appliedFrames() const { return m_appliedFrames; }
+    bool computesInBackground() const { return m_worker != nullptr; }
+    void setFinishing(bool on);
 
     // 没有设备数据时每次补帧最多花多少毫秒，超时剩下的帧跳过(脚本慢时不让界面卡死)。
     // 程序里一直是默认值；单元测试一次补上万帧还要求一帧不差，放宽(见 tests/scripttimeout.h)
@@ -99,6 +107,8 @@ signals:
     // 控件记着的通道编号不用跟着这些删 / 插挪(放回去还是原来的编号)
     void definitionsReplacing();
     void definitionsReplaced();
+    // 后台交回了一批结果(不管用没用上)：等后台算完的进度框靠它刷新
+    void resultApplied();
     // 后台算不过来，跳过了这么多帧没算(输出留空)。firstFrame：第一帧的帧号(没有设备数据时补的帧还没编号，是 -1)；
     // waitedMs：这批在后台排队等了多久；functions：没算的 function 名字。主窗口汇总写进运行日志
     void framesSkipped(qint64 firstFrame, int count, int waitedMs, const QStringList &functions);
@@ -143,6 +153,10 @@ private:
     quint64 m_generation = 0;  // 清数据、整套换定义时加一：后台交回来的旧结果对不上就不用
     int m_inFlight = 0;        // 交给后台还没回来的批数
     qint64 m_readyFrames = 0;  // 见 readyFrames()
+    quint64 m_postedJobs = 0;  // 一共交给后台多少批 / 交回来多少批(结果按顺序回来)，等后台算完时看进度
+    quint64 m_appliedJobs = 0;
+    qint64 m_postedFrames = 0;
+    qint64 m_appliedFrames = 0;
     bool m_idleInFlight = false;  // 后台正在补帧
     QTimer m_idleTimer;
     QElapsedTimer m_clock;

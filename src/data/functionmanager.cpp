@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QSet>
 #include <QThread>
 
@@ -72,6 +73,7 @@ struct FunctionManager::Result
     bool idle = false;
     qint64 firstFrame = 0;
     int count = 0;             // 帧数(补帧算到一半超时时比交过去的少)
+    int jobFrames = 0;         // 交过去的帧数(进度用)
     int skipped = 0;           // 等太久没算的帧数
     qint64 skippedFrom = -1;   // 没算的第一帧的帧号(补帧是 -1)
     int waitedMs = 0;          // 排队等了多久(跳过时)
@@ -788,6 +790,8 @@ void FunctionManager::post(Job job, bool wait)
     job.variables = m_variables;
     job.posted.start();
     ++m_inFlight;
+    ++m_postedJobs;
+    m_postedFrames += job.times.size();
     const auto state = m_worker->state;
     QPointer<FunctionManager> self(this);
     if (wait) {
@@ -818,6 +822,7 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
         result.idle = job.idle;
         result.firstFrame = job.firstFrame;
         result.ids = job.ids;
+        result.jobFrames = int(job.times.size());
         const int frames = int(job.times.size());
         const bool mayskip = !state.noSkip.load();
         if (mayskip && job.posted.elapsed() > job.maxDelayMs && !job.ids.isEmpty()) {
@@ -873,15 +878,24 @@ void FunctionManager::finishPending()
         return;
     // 在后台排一个空任务等它跑完：前面排着的都算完了(这期间排队再久也不跳)。
     // 它们的结果排在主线程的事件队列里，当场用掉，写回数据中心
-    const auto state = m_worker->state;
-    state->noSkip.store(true);
+    setFinishing(true);
     QMetaObject::invokeMethod(m_worker->object, [] {}, Qt::BlockingQueuedConnection);
-    state->noSkip.store(false);
+    setFinishing(false);
     QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+}
+
+void FunctionManager::setFinishing(bool on)
+{
+    if (m_worker)
+        m_worker->state->noSkip.store(on);
 }
 
 void FunctionManager::applyResult(const Result &result)
 {
+    // 进度：不管这一批还用不用，都算交回来了(结果按交过去的顺序回来)
+    ++m_appliedJobs;
+    m_appliedFrames += result.jobFrames;
+    const auto progress = qScopeGuard([this] { emit resultApplied(); });
     if (result.generation != m_generation)
         return;  // 中间清过数据 / 换过整套定义 / 换过当场算还是后台算：这一批作废
     --m_inFlight;

@@ -1,6 +1,8 @@
 // function 放到后台线程算(「function 最长延时」大于 0)：结果跟当场算一样、帧的先后不乱、
 // 慢脚本不卡调用的线程、跟不上时跳帧、清数据时旧结果作废、补帧照常、变量照常读
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <QTimer>
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QtTest>
@@ -32,6 +34,7 @@ private slots:
     void paceSavedInJson();
     void lateOutputsMarkedForRedrawAndCsv();
     void finishPendingComputesEverything();
+    void waitWithEventLoopLikeMainWindow();
 };
 
 static QList<QList<float>> frames(int count, float base)
@@ -365,6 +368,53 @@ void TestFunctionAsync::finishPendingComputesEverything()
     }
     QTRY_VERIFY_WITH_TIMEOUT(functions.readyFrames() == 200, 3000);
     QVERIFY(!skipped.isEmpty());
+}
+
+// 主窗口带进度框地等(waitForFunctions)：记下现在交过去多少批，一边处理事件一边等交回来的追上；
+// 等的期间不跳帧、进度帧数对得上；等的时候又来的新数据不用等
+void TestFunctionAsync::waitWithEventLoopLikeMainWindow()
+{
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(20);
+    QVERIFY(functions.computesInBackground());
+    QVERIFY(addSingle(functions, "slow", "", Qt::red,
+                      "function tick(ctx) { var t = Date.now(); while (Date.now() - t < 2) {} return ctx.value('A') + 1; }",
+                      nullptr, kFollow));
+    QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
+    for (int batch = 0; batch < 5; ++batch) {
+        const QList<QList<float>> part = frames(20, float(batch * 20));
+        store.appendFrames(part);
+        functions.processFramesAt(part, 0.01 * (batch + 1), qint64(batch) * 20);
+    }
+    const quint64 target = functions.postedJobs();
+    QCOMPARE(target, quint64(5));
+    const qint64 startFrames = functions.appliedFrames();
+    QCOMPARE(functions.postedFrames() - startFrames, qint64(100));
+    functions.setFinishing(true);
+    QEventLoop loop;
+    QList<qint64> progress;
+    connect(&functions, &FunctionManager::resultApplied, &loop, [&] {
+        progress.append(functions.appliedFrames() - startFrames);
+        if (functions.appliedJobs() >= target)
+            loop.quit();
+    });
+    // 等的时候设备又来了一批：不在要等的范围里
+    QTimer::singleShot(10, &loop, [&] {
+        const QList<QList<float>> part = frames(20, 100);
+        store.appendFrames(part);
+        functions.processFramesAt(part, 0.06, 100);
+    });
+    QTimer::singleShot(5000, &loop, &QEventLoop::quit);  // 保险
+    loop.exec();
+    functions.setFinishing(false);
+    QVERIFY(functions.appliedJobs() >= target);
+    QCOMPARE(skipped.size(), 0);
+    QVERIFY(progress.size() >= 5);
+    QCOMPARE(progress.at(4), qint64(100));  // 五批交回来正好 100 帧
+    for (int frame = 0; frame < 100; ++frame)
+        QCOMPARE(store.valueAt(1, frame), float(frame) + 1.0f);
 }
 
 QTEST_GUILESS_MAIN(TestFunctionAsync)

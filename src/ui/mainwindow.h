@@ -148,7 +148,8 @@ private:
     void updateBrandGlow();
     void updateLinkStats();
     void updatePerfHint();
-    void flushSkipLog();  // 每秒把 function 后台跳过的帧汇总一行写进运行日志  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
+    void flushSkipLog();
+    bool waitForFunctions(const QString &what);  // 等 function 在后台算完(久了弹进度框)，见实现  // 每秒把 function 后台跳过的帧汇总一行写进运行日志  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
     // 流程自己发的命令不走这里
     void sendToDevice(const QByteArray &data);

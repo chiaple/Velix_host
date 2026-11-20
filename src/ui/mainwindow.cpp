@@ -20,6 +20,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QEventLoop>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -127,6 +128,7 @@
 #include "data/applog.h"
 
 #include <algorithm>
+#include <climits>
 #include <memory>
 #include <utility>
 
@@ -1022,6 +1024,57 @@ void MainWindow::updatePerfHint()
     }
 }
 
+// 导出 CSV、停止录制写 CSV 前：等 function 在后台把已经交过去的算完、写回来，最后一点的输出才不是空的。
+// 只等现在这一刻之前交过去的(设备数据还在来，新的不等，不然等不完)；等的时候排队再久也不跳帧。
+// 等超过 0.3 秒弹进度框，显示还剩多少帧；点「不等了」就直接写，没算完的那几帧 function 输出留空。
+// 返回 false = 用户点了不等
+bool MainWindow::waitForFunctions(const QString &what)
+{
+    if (!m_functions->computesInBackground())
+        return true;
+    const quint64 target = m_functions->postedJobs();
+    if (m_functions->appliedJobs() >= target)
+        return true;
+    const qint64 startFrames = m_functions->appliedFrames();
+    const qint64 totalFrames = qMax<qint64>(1, m_functions->postedFrames() - startFrames);
+    m_functions->setFinishing(true);
+    QProgressDialog progress(this);
+    progress.setWindowTitle(what);
+    progress.setCancelButtonText(tr("不等了，直接写"));
+    progress.setRange(0, int(qMin<qint64>(totalFrames, INT_MAX)));
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(300);  // 一闪而过的等待不弹框
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    QEventLoop loop;
+    bool canceled = false;
+    auto update = [&] {
+        if (m_functions->appliedJobs() >= target) {
+            loop.quit();
+            return;
+        }
+        const qint64 done = m_functions->appliedFrames() - startFrames;
+        progress.setValue(int(qBound<qint64>(0, done, totalFrames)));
+        progress.setLabelText(tr("等 function 在后台算完再写(还剩 %L1 帧)…\n"
+                                 "点「不等了」也能马上写，没算完的那几帧 function 的输出是空的")
+                                  .arg(qMax<qint64>(0, totalFrames - done)));
+    };
+    update();
+    const auto applied = connect(m_functions, &FunctionManager::resultApplied, &loop, update);
+    connect(&progress, &QProgressDialog::canceled, &loop, [&] {
+        canceled = true;
+        loop.quit();
+    });
+    if (m_functions->appliedJobs() < target)
+        loop.exec();
+    disconnect(applied);
+    m_functions->setFinishing(false);
+    if (canceled)
+        m_console->appendInfo(tr("%1：没等 function 算完，最后 %L2 帧 function 的输出是空的")
+                                  .arg(what).arg(qMax<qint64>(0, totalFrames - (m_functions->appliedFrames() - startFrames))));
+    return !canceled;
+}
+
 void MainWindow::toggleRecording()
 {
     if (m_recorder->isRecording()) {
@@ -1029,7 +1082,7 @@ void MainWindow::toggleRecording()
         m_console->appendInfo(tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded()));
         if (m_csvStream.isActive()) {
             m_csvTimer->stop();
-            m_functions->finishPending();  // 等 function 在后台算完，最后一点的输出才不是空的
+            waitForFunctions(tr("停止录制"));  // 等 function 在后台算完，最后一点的输出才不是空的
             m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
             m_console->appendInfo(m_csvStream.framesLost() > 0
                                       ? tr("CSV 存在 %1(%L2 行；%L3 帧来不及写，被挤出了缓冲区)")
