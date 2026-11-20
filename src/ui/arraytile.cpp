@@ -390,7 +390,7 @@ void ArrayTile::openSettings()
     detect->setToolTip(tr("按通道名认出阵列：T1-1 … T6-8(行-列)或 Z0 … Z63(编号)这种写法"));
     auto *detectNote = new QLabel(&dialog);
     detectNote->setProperty("role", "note");
-    connect(detect, &QPushButton::clicked, &dialog, [=, this] {
+    connect(detect, &QPushButton::clicked, &dialog, [this, detectNote, first, rows, columns] {
         QStringList names;
         for (int i = 0; i < m_store->count(); ++i)
             names << m_store->channel(i).name;
