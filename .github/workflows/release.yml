@@ -166,6 +166,9 @@ jobs:
           name: Velix-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
+          # 只给同一次运行里的「发布」「传到服务器」用，发完就没用了(安装包在 Releases 里)。
+          # 默认存 90 天，一个版本约 130 MB，攒到 v0.9.0 时把 Actions 的存储额度占满，上传失败
+          retention-days: 1
 
   release:
     name: 发布到 Releases
