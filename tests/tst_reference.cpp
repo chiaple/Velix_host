@@ -388,18 +388,22 @@ void TestReference::waveformRefreshSurvivesBackgroundPaint()
     auto *timer = view.findChild<QTimer *>("waveformRefresh");
     QVERIFY(timer); timer->stop();
     auto tick = [&] { QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection); QCoreApplication::processEvents(); };
+    // macOS 上波形跟着屏幕刷新画(display link)：要画的那一帧等下一次屏幕刷新才画，不是处理完事件马上画。
+    // 所以「该画」等到画了为止，「不该画」等一会儿再看没画
     tick();
+    QTest::qWait(50);
     store.appendFrames({{.5f}});
     view.repaint(); // 模拟背景在正常刷新前抢先导致的重绘。
     const auto before = view.starts.size();
     tick();
-    QVERIFY(view.starts.size() > before); // 正常刷新不能因此跳过一拍。
+    QTRY_VERIFY_WITH_TIMEOUT(view.starts.size() > before, 1000); // 正常刷新不能因此跳过一拍。
+    QTest::qWait(50);
     const auto after = view.starts.size();
-    tick();
+    tick(); QTest::qWait(50);
     QCOMPARE(view.starts.size(), after); // 无新数据不空转。
-    window.setPaused(true); QCoreApplication::processEvents();
+    window.setPaused(true); QTest::qWait(50);
     const auto paused = view.starts.size();
-    store.appendFrames({{-.5f}}); tick();
+    store.appendFrames({{-.5f}}); tick(); QTest::qWait(50);
     QCOMPARE(view.starts.size(), paused);
 }
 
@@ -510,9 +514,11 @@ void TestReference::playbackClockRefreshesBetweenPackets()
 {
     ChannelStore store(20000);
     TimeWindow window(&store); window.setSize(500); window.setPlaybackScrollEnabled(true);
-    for (int t = 0; t <= 300; t += 10) {
+    // 录制时间用真实经过的时间(包按录制时的间隔到)：写死每包 10 ms 的话，慢机器上跟到达时间对不上
+    QElapsedTimer recording; recording.start();
+    while (recording.elapsed() <= 300) {
         store.appendFrames(QList<QList<float>>(30, {1.0f}));
-        window.notePlaybackFrames(t, 1); QTest::qWait(10);
+        window.notePlaybackFrames(double(recording.elapsed()), 1); QTest::qWait(10);
     }
     TimedWaveform view(&store, &window);
     view.resize(700, 300); view.setChannelShown(0, true); view.setManualYRange(-2, 2); view.show();
@@ -522,11 +528,10 @@ void TestReference::playbackClockRefreshesBetweenPackets()
     const auto frameCount = store.totalFrames();
     auto end = [&] { const auto r = window.currentRange(); return double(r.firstFrameNumber + r.count) - r.fraction; };
     const auto previous = end();
-    QTest::qWait(20);
+    // 包间没有新数据也要按时钟推进，不能仍只靠接收计数刷新(macOS 上等下一次屏幕刷新才画)
+    QTRY_VERIFY_WITH_TIMEOUT(view.starts.size() > before && end() > previous, 1000);
     QCOMPARE(store.totalFrames(), frameCount);
-    QVERIFY(view.starts.size() > before); // 包间没有新数据也要按时钟推进，不能仍只靠接收计数刷新。
-    QVERIFY(end() > previous);
-    window.setPaused(true); QTest::qWait(20);
+    window.setPaused(true); QTest::qWait(50);
     const auto pausedPaints = view.starts.size(); const double stopped = end();
     QTest::qWait(30);
     QCOMPARE(view.starts.size(), pausedPaints); QCOMPARE(end(), stopped);

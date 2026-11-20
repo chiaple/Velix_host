@@ -1,4 +1,5 @@
 // 横轴按时间显示：时间写成文字(单位、小数位)、设的 Δt 跟实测对不对得上、TimeWindow 存 Δt
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
@@ -142,11 +143,16 @@ void TestFrameTime::playbackPauseAndResume()
     QFETCH(int, windowSize);
     ChannelStore store(20000);
     TimeWindow window(&store); window.setSize(windowSize); window.setPlaybackScrollEnabled(true);
-    for (int t = 0; t <= 300; t += 10) {
+    // 录制时间用真实经过的时间(跟真的回放一样，包按录制时的间隔到)。以前写死每包 10 ms，
+    // 慢机器上 qWait(10) 实际等了二三十毫秒，录制时间跟到达时间对不上，显示延迟就算偏了(macOS 打包时失败)
+    QElapsedTimer recording; recording.start();
+    auto feed = [&] {
         store.appendFrames(QList<QList<float>>(30, {1.0f}));
-        window.notePlaybackFrames(t, 1);
+        window.notePlaybackFrames(double(recording.elapsed()), 1);
         QTest::qWait(10);
-    }
+    };
+    while (recording.elapsed() <= 300)
+        feed();
     auto end = [&] { const auto r = window.currentRange(); return double(r.firstFrameNumber + r.count) - r.fraction; };
     const double sharedFrame = end();
     QThread::msleep(5);
@@ -157,9 +163,8 @@ void TestFrameTime::playbackPauseAndResume()
     window.setPaused(true);
     QVERIFY(std::abs(end() - displayed) < 10);
     const double paused = end();
-    for (int t = 310; t <= 410; t += 10) {
-        store.appendFrames(QList<QList<float>>(30, {1.0f})); window.notePlaybackFrames(t, 1); QTest::qWait(10);
-    }
+    for (const qint64 until = recording.elapsed() + 100; recording.elapsed() <= until;)
+        feed();
     QCOMPARE(end(), paused);
     window.setPaused(false);
     QVERIFY(std::abs(end() - paused) < 10); // 继续动画从看见的画面开始，不叠加两次显示延迟。

@@ -283,14 +283,22 @@ void TestParameterTile::columnWidths()
     QVERIFY(header->contextMenuPolicy() == Qt::CustomContextMenu);
     bool found = false;
     QTimer::singleShot(0, [&found] {
-        if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+        // macOS 上右键菜单是系统原生菜单，activePopupWidget() 拿不到；对应的 QMenu 对象还在顶层窗口里
+        QList<QMenu *> menus;
+        if (auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
+            menus << popup;
+        for (QWidget *widget : QApplication::topLevelWidgets()) {
+            if (auto *menu = qobject_cast<QMenu *>(widget); menu && !menus.contains(menu))
+                menus << menu;
+        }
+        for (QMenu *menu : std::as_const(menus)) {
             for (QAction *action : menu->actions()) {
-                if (action->text() == QStringLiteral("恢复默认列宽")) {
+                if (!found && action->text() == QStringLiteral("恢复默认列宽")) {
                     found = true;
                     action->trigger();
+                    menu->close();
                 }
             }
-            menu->close();
         }
     });
     emit header->customContextMenuRequested(QPoint(5, 5));

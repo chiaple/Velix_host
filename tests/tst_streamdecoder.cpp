@@ -1342,7 +1342,10 @@ void TestStreamDecoder::performanceSourceThroughDecoder()
     connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &data) { decoder.feed(data); });
     QSignalSpy info(&decoder, &StreamDecoder::channelInfoReceived), frames(&decoder, &StreamDecoder::framesDecoded);
     QSignalSpy intervals(&decoder, &StreamDecoder::frameIntervalReceived);
-    source.open(); QTest::qWait(100); source.close();
+    // 等到收够 50 ms 的帧为止：以前固定只等 100 ms，慢机器上(macOS 打包)定时器第一拍来得晚，每秒 100 帧时不够 5 帧
+    source.open();
+    QTRY_VERIFY_WITH_TIMEOUT(collectFrames(frames).size() >= rate / 20, 3000);
+    source.close();
     QCOMPARE(info.size(), 1);
     const auto channels = info[0][0].value<QList<ChannelMeta>>();
     QCOMPARE(channels.size(), count);
