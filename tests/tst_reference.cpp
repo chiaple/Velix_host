@@ -514,21 +514,23 @@ void TestReference::playbackClockRefreshesBetweenPackets()
 {
     ChannelStore store(20000);
     TimeWindow window(&store); window.setSize(500); window.setPlaybackScrollEnabled(true);
+    // 先把图建好再送数据：回放的画面比收到的晚一小段(缓冲)，包间靠它接着往前滚。
+    // 以前先送完 300 ms 的包再建图，慢机器(macOS 打包)上建图、显示的工夫缓冲就播完了，画面本来就该停住
+    TimedWaveform view(&store, &window);
+    view.resize(700, 300); view.setChannelShown(0, true); view.setManualYRange(-2, 2); view.show();
+    view.findChild<QTimer *>("waveformRefresh")->setInterval(8);
+    QTest::qWait(20);
     // 录制时间用真实经过的时间(包按录制时的间隔到)：写死每包 10 ms 的话，慢机器上跟到达时间对不上
     QElapsedTimer recording; recording.start();
     while (recording.elapsed() <= 300) {
         store.appendFrames(QList<QList<float>>(30, {1.0f}));
         window.notePlaybackFrames(double(recording.elapsed()), 1); QTest::qWait(10);
     }
-    TimedWaveform view(&store, &window);
-    view.resize(700, 300); view.setChannelShown(0, true); view.setManualYRange(-2, 2); view.show();
-    view.findChild<QTimer *>("waveformRefresh")->setInterval(8);
-    QTest::qWait(20);
+    // 最后一包刚到：包间没有新数据也要按时钟推进，不能仍只靠接收计数刷新(macOS 上等下一次屏幕刷新才画)
     const auto before = view.starts.size();
     const auto frameCount = store.totalFrames();
     auto end = [&] { const auto r = window.currentRange(); return double(r.firstFrameNumber + r.count) - r.fraction; };
     const auto previous = end();
-    // 包间没有新数据也要按时钟推进，不能仍只靠接收计数刷新(macOS 上等下一次屏幕刷新才画)
     QTRY_VERIFY_WITH_TIMEOUT(view.starts.size() > before && end() > previous, 1000);
     QCOMPARE(store.totalFrames(), frameCount);
     window.setPaused(true); QTest::qWait(50);
