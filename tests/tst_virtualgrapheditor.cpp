@@ -222,6 +222,7 @@ void TestVirtualGraphEditor::changingUnitPreservesNameWidth()
     QSettings settings;
     const auto oldWidths = settings.value("channelList/columnWidths");
     settings.setValue("channelList/columnWidths", QVariantList{60, 56, 800, 300});
+    settings.sync();  // Windows 上设置在注册表里，sync 了面板读的时候才看得到
     ChannelStore store;
     store.applyMeta({{QStringLiteral("current"), QStringLiteral("A")}});
     ChannelPanel panel(&store, nullptr);
@@ -259,6 +260,7 @@ void TestVirtualGraphEditor::unitColumnFillsTheRest()
     QSettings settings;
     const auto oldWidths = settings.value("channelList/columnWidths");
     settings.setValue("channelList/columnWidths", QVariantList{60, 56, 80, 40});  // 加起来比表格窄
+    settings.sync();  // Windows 上设置在注册表里，sync 了面板读的时候才看得到
     ChannelStore store;
     store.applyMeta({{QStringLiteral("current"), QStringLiteral("A")}});
     ChannelPanel panel(&store, nullptr);
@@ -272,11 +274,14 @@ void TestVirtualGraphEditor::unitColumnFillsTheRest()
     const int unit = table->columnWidth(ChannelListModel::UnitColumn);
     QVERIFY(unit > 40);
 
-    // 拖名称和通道之间的分隔线：只在这两列之间换宽度，数值、单位不动，右边还是满的
+    // 拖名称和通道之间的分隔线(名称拖窄 20)：只在这两列之间换宽度，数值、单位不动，右边还是满的。
+    // 按拖之前实际的宽度算，不假定一开始就是设置里的 60
+    const int name = table->columnWidth(ChannelListModel::NameColumn);
+    QVERIFY2(name - 20 >= header->minimumSectionSize(), qPrintable(QString::number(name)));
     const int address = table->columnWidth(ChannelListModel::AddressColumn);
     const int value = table->columnWidth(ChannelListModel::ValueColumn);
-    header->resizeSection(ChannelListModel::NameColumn, 40);
-    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), 40);
+    header->resizeSection(ChannelListModel::NameColumn, name - 20);
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), name - 20);
     QCOMPARE(table->columnWidth(ChannelListModel::AddressColumn), address + 20);
     QCOMPARE(table->columnWidth(ChannelListModel::ValueColumn), value);
     QCOMPARE(table->columnWidth(ChannelListModel::UnitColumn), unit);
@@ -285,7 +290,7 @@ void TestVirtualGraphEditor::unitColumnFillsTheRest()
     // 拖宽数值列：从紧挨的单位列里拿，单位列最窄也放得下「单位」两个字，不会把表格撑出去
     header->resizeSection(ChannelListModel::ValueColumn, 1000);
     QVERIFY(table->columnWidth(ChannelListModel::UnitColumn) > header->fontMetrics().horizontalAdvance(QStringLiteral("单位")));
-    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), 40);
+    QCOMPARE(table->columnWidth(ChannelListModel::NameColumn), name - 20);
     QCOMPARE(header->length(), table->viewport()->width());
 
     // 侧边栏变宽、变窄：右边都不留空，也不超出去

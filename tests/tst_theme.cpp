@@ -115,6 +115,8 @@ void TestTheme::quickTilesPersistAndRank()
         ~RestoreUsage() { if (hadValue) settings.setValue(key, previous); else settings.remove(key); }
     } restore(key);
     restore.settings.remove(key);
+    // Windows 上设置在注册表里：这个对象的删除要 sync 才真的写进去，不然可能晚一步把下面 record 写的又删掉
+    restore.settings.sync();
     const QStringList known = {"waveform", "button", "slider", "value", "console", "image", "heatmap"};
     QCOMPARE(TileUsage::quickTypes(known), QStringList({"waveform", "button", "slider", "value", "console"}));
     TileUsage::record("image");
@@ -223,7 +225,7 @@ void TestTheme::lightweightThemeChanges()
     Theme::setSettings(settings, false);
     QWidget probe;
     probe.show();
-    QCoreApplication::processEvents();
+    QTest::qWait(50);  // 上面那次设置引起的(异步的)事件先处理完，下面只数轻量设置引起的
     struct StyleCounter : QObject {
         int changes = 0;
         bool eventFilter(QObject *, QEvent *event) override {
