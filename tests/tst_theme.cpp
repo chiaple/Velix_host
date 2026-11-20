@@ -40,7 +40,13 @@ class TestTheme : public QObject
 {
     Q_OBJECT
 private slots:
-    void initTestCase() { Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance())); }
+    void initTestCase()
+    {
+        // 没有组织名时 Windows 上的 QSettings(注册表)什么都存不进去，读到的永远是默认值；也免得碰真正的设置
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_theme"));
+        Theme::apply(*qobject_cast<QApplication *>(QCoreApplication::instance()));
+    }
     void timelineLiveTriggerDoesNotJitter();
     void quickTilesPersistAndRank();
     void catalogSearchCategoriesAndSelection();

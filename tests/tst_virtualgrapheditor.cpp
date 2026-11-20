@@ -44,7 +44,13 @@ class TestVirtualGraphEditor : public QObject
     Q_OBJECT
 
 private slots:
-    void initTestCase() { relaxScriptTimeout(); }
+    void initTestCase()
+    {
+        relaxScriptTimeout();
+        // 没有组织名时 Windows 上的 QSettings(注册表)什么都存不进去：列宽保存的测试在 Windows 上等于没测
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_virtualgrapheditor"));
+    }
     void codeRoundTrip();
     void addressColumnSeparateFromName();
     void functionReadsByAddress();
