@@ -22,7 +22,6 @@ permissions:
 # 还是 v1，GitHub 会自动让它跑在 Node 24 上
 
 env:
-  QT_VERSION: '6.12.0'  # GitHub 机器上装的 Qt 版本：跟开发用的同一版(用户电脑、云端容器都是 6.12.0)，CMakeLists 要求 6.10 以上
   # 公开发布仓库：源码仓库是私有的，外人下不了这里的 Releases，安装包另外发到一个只放安装包的公开仓库。
   # 要在源码仓库 Settings → Secrets and variables → Actions 里加一个 RELEASES_TOKEN(能写那个仓库的令牌)，
   # 没加就跳过这一步，只发到本仓库
@@ -39,9 +38,15 @@ jobs:
             # macOS 14 runner 已于 2026-11-02 退役，改用 15
             os: macos-15
             qt_arch: clang_64
+            # 跟开发用的同一版(用户电脑、云端容器都是 6.12.0)，CMakeLists 要求 6.10 以上
+            qt_version: '6.12.0'
           - name: Windows
             os: windows-2022
             qt_arch: win64_msvc2022_64
+            # Windows 先用 6.10.2：aqtinstall 3.3.0 找不到 Qt 6.12.0 MSVC 版的下载目录
+            # (「Failed to locate XML data for Qt version '6.12.0'」，v0.9.0 第一次打包时遇到)。
+            # 发版前在云端容器里用 Qt 6.10.2 编过、50 个测试全过。aqtinstall 支持了再改回 6.12.0
+            qt_version: '6.10.2'
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -62,7 +67,7 @@ jobs:
       - name: 安装 Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: ${{ env.QT_VERSION }}
+          version: ${{ matrix.qt_version }}
           arch: ${{ matrix.qt_arch }}
           modules: 'qtserialport qtwebsockets qtmultimedia'
           cache: true
