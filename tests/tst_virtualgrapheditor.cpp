@@ -9,6 +9,7 @@
 #include <QKeySequenceEdit>
 #include <QTableWidget>
 #include <QDialogButtonBox>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QComboBox>
 #include <QSignalSpy>
@@ -58,6 +59,7 @@ private slots:
     void functionErrorIsVisible();
     void bindingsFollowRemovedChannels();
     void runModeFollowsGraphSource();
+    void paceSavedFromDialog();
     void shortcutsSaveAndConflict();
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
@@ -487,6 +489,45 @@ void TestVirtualGraphEditor::runModeFollowsGraphSource()
     // 再打开编辑：手写代码，下拉框是存下来的方式
     FunctionDialog edit(&store, &functions, 0);
     QCOMPARE(edit.findChild<QComboBox *>("functionRunMode")->currentText(), QStringLiteral("持续生成"));
+}
+
+// 计算频率：跟随输入时显示，选「每隔几帧」填 10 存成 everyFrames = 10；持续生成时不显示；再打开还是存的值
+void TestVirtualGraphEditor::paceSavedFromDialog()
+{
+    ChannelStore store;
+    store.applyMeta({{"current", "A"}});
+    FunctionManager functions(&store);
+    FunctionDialog dialog(&store, &functions);
+    dialog.show();
+    auto *mode = dialog.findChild<QComboBox *>("functionRunMode");
+    auto *pace = dialog.findChild<QComboBox *>("functionPace");
+    auto *value = dialog.findChild<QSpinBox *>("functionPaceValue");
+    auto *code = dialog.findChild<QPlainTextEdit *>();
+    auto *source = dialog.findChild<QComboBox *>("virtualSource");
+    QVERIFY(mode && pace && value && code && source);
+    QVERIFY(!pace->isVisible());  // 新建默认图形是正弦：持续生成，不显示
+    source->setCurrentIndex(source->findData("channel"));  // 实际通道：跟随输入
+    code->setPlainText("function tick(ctx) { return ctx.value('current'); }");
+    QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
+    QVERIFY(pace->isVisible());
+    QVERIFY(!value->isVisible());  // 每一帧都算：不用填数
+    pace->setCurrentIndex(pace->findData(1));
+    emit pace->activated(pace->currentIndex());
+    QVERIFY(value->isVisible());
+    value->setValue(10);
+    dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    QCOMPARE(functions.functionCount(), 1);
+    QCOMPARE(functions.definition(0).everyFrames, 10);
+    QCOMPARE(functions.definition(0).everyMs, 0);
+
+    FunctionDialog edit(&store, &functions, 0);
+    edit.show();
+    QCOMPARE(edit.findChild<QComboBox *>("functionPace")->currentData().toInt(), 1);
+    QCOMPARE(edit.findChild<QSpinBox *>("functionPaceValue")->value(), 10);
+    auto *editMode = edit.findChild<QComboBox *>("functionRunMode");
+    editMode->setCurrentIndex(1);
+    emit editMode->activated(1);  // 持续生成：计算频率不显示
+    QVERIFY(!edit.findChild<QComboBox *>("functionPace")->isVisible());
 }
 
 // 快捷键：没改过用默认；改了存起来马上通知；清空 = 不要；两项同一个按键时不保存；老版本按名字存的能接上

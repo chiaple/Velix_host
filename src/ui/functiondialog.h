@@ -7,6 +7,7 @@ class ChannelStore;
 class FunctionManager;
 class VirtualChannelGraphEditor;
 class QComboBox;
+class QSpinBox;
 class QFormLayout;
 class QLineEdit;
 class QPlainTextEdit;
@@ -52,6 +53,9 @@ private:
     QComboBox *m_runMode = nullptr;
     QLabel *m_runModeText = nullptr;
     QLabel *m_runModeHint = nullptr;
+    QWidget *m_paceRow = nullptr;       // 计算频率(只有跟随输入时显示)
+    QComboBox *m_pace = nullptr;        // 每一帧 / 每隔几帧 / 每隔一段时间
+    QSpinBox *m_paceValue = nullptr;    // 几帧，或者多少毫秒
     int m_manualRunMode = 0;  // 用户在代码模式下选的(下拉框的下标)，切回图形再切出来时还原
     bool m_runModeFromGraph = false;  // 上一次是不是按图形定的：图形代码被手改时沿用图形定的方式，不跳回默认
     QPushButton *m_multiButton = nullptr;

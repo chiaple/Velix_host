@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBlock>
@@ -62,6 +63,45 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         updateRunMode();
     });
 
+    // 计算频率：跟随输入时不一定每来一帧都算，可以每隔几帧，或者每隔一段时间(按数据的时间)算一次。
+    // 没算的帧输出沿用上一次的值
+    m_pace = new QComboBox(this);
+    m_pace->setObjectName(QStringLiteral("functionPace"));
+    m_pace->addItem(tr("每一帧都算"), 0);
+    m_pace->addItem(tr("每隔几帧算一次"), 1);
+    m_pace->addItem(tr("每隔一段时间算一次"), 2);
+    m_paceValue = new QSpinBox(this);
+    m_paceValue->setObjectName(QStringLiteral("functionPaceValue"));
+    m_pace->setToolTip(tr("数据很快、又不需要每一帧都算时(比如只想每秒看一次平均值)，隔开算能省很多计算量。\n"
+                          "按时间隔开用的是数据本身的时间(回放、打开 CSV 时也一样)，不是电脑现在的时钟。\n"
+                          "没算的帧输出沿用上一次算出的值，波形是一级级的台阶"));
+    m_paceValue->setToolTip(m_pace->toolTip());
+    auto updatePace = [this] {
+        const int mode = m_pace->currentData().toInt();
+        m_paceValue->setVisible(mode != 0);
+        if (mode == 1) {
+            m_paceValue->setRange(2, FunctionDefinition::kMaxEveryFrames);
+            m_paceValue->setSuffix(tr(" 帧"));
+            m_paceValue->setPrefix(tr("每 "));
+        } else if (mode == 2) {
+            m_paceValue->setRange(1, FunctionDefinition::kMaxEveryMs);
+            m_paceValue->setSuffix(tr(" ms"));
+            m_paceValue->setPrefix(tr("每 "));
+        }
+    };
+    connect(m_pace, &QComboBox::activated, this, [this, updatePace](int) {
+        // 换了方式给个合适的初值
+        const int mode = m_pace->currentData().toInt();
+        updatePace();
+        m_paceValue->setValue(mode == 1 ? 10 : 100);
+    });
+    m_paceRow = new QWidget(this);
+    auto *paceLayout = new QHBoxLayout(m_paceRow);
+    paceLayout->setContentsMargins(0, 0, 0, 0);
+    paceLayout->addWidget(m_pace, 1);
+    paceLayout->addWidget(m_paceValue, 1);
+    updatePace();
+
     m_multiButton = new QPushButton(tr("＋ 多路输出"), this);
     m_multiButton->setToolTip(tr("一个脚本同时算出几个通道：脚本返回 {key: 值}，每个 key 一个通道"));
     connect(m_multiButton, &QPushButton::clicked, this, [this] { setMultiOutput(true); });
@@ -104,6 +144,13 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         m_name->setText(existing.name);
         m_code->setPlainText(existing.code);
         m_manualRunMode = qMax(0, m_runMode->findData(int(existing.runMode)));
+        const int pace = existing.everyMs > 0 ? 2 : existing.everyFrames > 1 ? 1 : 0;
+        m_pace->setCurrentIndex(m_pace->findData(pace));
+        updatePace();
+        if (pace == 1)
+            m_paceValue->setValue(existing.everyFrames);
+        else if (pace == 2)
+            m_paceValue->setValue(existing.everyMs);
         initialError = functions->functionError(index);
         if (existing.outputs.size() == 1) {
             m_unit->setText(existing.outputs.first().unit);
@@ -184,6 +231,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_form->addRow(tr("单位"), m_unitRow);
     m_form->addRow(tr("运行方式"), runModeRow);
     m_form->addRow(QString(), m_runModeHint);
+    m_form->addRow(tr("计算频率"), m_paceRow);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(m_form);
@@ -246,6 +294,9 @@ void FunctionDialog::updateRunMode()
     if (fromGraph)
         hint = tr("图形模式按信号源决定：实际通道跟随输入，正弦 / 方波 / 三角 / 噪声 / 常数持续生成。") + hint;
     m_runModeHint->setText(hint);
+    // 计算频率只对跟随输入有用(持续生成的按 tick.sampleRate)
+    if (m_form)
+        m_form->setRowVisible(m_paceRow, !generate);
 }
 
 bool FunctionDialog::graphAvailable() const
@@ -342,6 +393,9 @@ bool FunctionDialog::save(QString *error)
     def.name = name;
     def.code = code;
     def.runMode = FunctionDefinition::RunMode(m_runMode->currentData().toInt());
+    const int pace = m_pace->currentData().toInt();
+    def.everyFrames = pace == 1 ? m_paceValue->value() : 1;
+    def.everyMs = pace == 2 ? m_paceValue->value() : 0;
     def.outputs.clear();
     if (m_multi) {
         for (int row = 0; row < m_outputs->rowCount(); ++row) {

@@ -1,6 +1,7 @@
 // function 放到后台线程算(「function 最长延时」大于 0)：结果跟当场算一样、帧的先后不乱、
 // 慢脚本不卡调用的线程、跟不上时跳帧、清数据时旧结果作废、补帧照常、变量照常读
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -24,6 +25,11 @@ private slots:
     void idleFramesInBackground();
     void variablesAndSwitchingBack();
     void fileTimeWaitsAndNeverSkips();
+    void everyFramesHoldsValue_data();
+    void everyFramesHoldsValue();
+    void everyMsUsesDataTime_data();
+    void everyMsUsesDataTime();
+    void paceSavedInJson();
 };
 
 static QList<QList<float>> frames(int count, float base)
@@ -216,6 +222,86 @@ void TestFunctionAsync::fileTimeWaitsAndNeverSkips()
     }
     QCOMPARE(skipped.size(), 0);
     QCOMPARE(store.valueAt(1, 149), 150.0f);
+}
+
+// 跟随输入「每隔几帧算一次」：第 0、10、20 … 帧跑脚本，中间的帧输出沿用上一次的值。当场算、后台算一样
+void TestFunctionAsync::everyFramesHoldsValue_data()
+{
+    QTest::addColumn<int>("delay");
+    QTest::newRow("当场算") << 0;
+    QTest::newRow("后台算") << 1000;
+}
+
+void TestFunctionAsync::everyFramesHoldsValue()
+{
+    QFETCH(int, delay);
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(delay);
+    FunctionDefinition def = singleFunction("count", "", Qt::red,
+        "function tick(ctx) { ctx.state.n = (ctx.state.n || 0) + 1; return ctx.state.n * 1000 + ctx.value('A'); }", kFollow);
+    def.everyFrames = 10;
+    QVERIFY(functions.addFunction(def));
+    QSignalSpy ready(&functions, &FunctionManager::framesReady);
+    const QList<QList<float>> batch = frames(35, 0);  // A = 0 … 34
+    store.appendFrames(batch);
+    functions.processFramesAt(batch, 0.035, 0);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 3000);
+    QCOMPARE(store.valueAt(1, 0), 1000.0f);   // 第 0 帧算：第 1 次
+    QCOMPARE(store.valueAt(1, 9), 1000.0f);   // 没算，沿用
+    QCOMPARE(store.valueAt(1, 10), 2010.0f);  // 第 10 帧算：第 2 次，A = 10
+    QCOMPARE(store.valueAt(1, 29), 3020.0f);
+    QCOMPARE(store.valueAt(1, 34), 4030.0f);  // 一共只跑了 4 次
+}
+
+// 「每隔一段时间算一次」按数据的时间：1 秒的数据(1000 帧)每 100 ms 算一次，正好 10 次
+void TestFunctionAsync::everyMsUsesDataTime_data()
+{
+    everyFramesHoldsValue_data();
+}
+
+void TestFunctionAsync::everyMsUsesDataTime()
+{
+    QFETCH(int, delay);
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(delay);
+    FunctionDefinition def = singleFunction("count", "", Qt::red,
+        "function tick(ctx) { ctx.state.n = (ctx.state.n || 0) + 1; return ctx.state.n; }", kFollow);
+    def.everyMs = 100;
+    QVERIFY(functions.addFunction(def));
+    QSignalSpy ready(&functions, &FunctionManager::framesReady);
+    const QList<QList<float>> first = frames(1, 0);
+    store.appendFrames(first);
+    functions.processFramesAt(first, 1.0, 0);  // 第一批：定下时间起点
+    for (int batch = 0; batch < 10; ++batch) {  // 再来 1 秒，每批 100 帧(100 ms)
+        const QList<QList<float>> part = frames(100, 0);
+        store.appendFrames(part);
+        functions.processFramesAt(part, 1.0 + 0.1 * (batch + 1), 1 + qint64(batch) * 100);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 11, 3000);
+    QCOMPARE(store.valueAt(1, 0), 1.0f);
+    QCOMPARE(store.valueAt(1, 1000), 11.0f);  // 起点 1 次 + 之后每 100 ms 1 次
+    QCOMPARE(store.valueAt(1, 50), 1.0f);     // 第一个 100 ms 里沿用
+}
+
+// 存进布局再读出来不丢；老布局没有这两项就是每帧都算
+void TestFunctionAsync::paceSavedInJson()
+{
+    FunctionDefinition def = singleFunction("x", "", Qt::red, "function tick(ctx) { return 1; }", kFollow);
+    def.everyMs = 250;
+    FunctionDefinition loaded;
+    QVERIFY(FunctionDefinition::fromJson(def.toJson(), &loaded));
+    QCOMPARE(loaded.everyMs, 250);
+    QCOMPARE(loaded.everyFrames, 1);
+    QJsonObject old = def.toJson();
+    old.remove(QStringLiteral("everyMs"));
+    old.remove(QStringLiteral("everyFrames"));
+    QVERIFY(FunctionDefinition::fromJson(old, &loaded));
+    QCOMPARE(loaded.everyMs, 0);
+    QCOMPARE(loaded.everyFrames, 1);
 }
 
 QTEST_GUILESS_MAIN(TestFunctionAsync)

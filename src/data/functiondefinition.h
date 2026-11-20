@@ -31,6 +31,12 @@ struct FunctionDefinition
     bool enabled = true;
     int sampleRate = 1000;
     RunMode runMode = RunMode::FollowInput;  // 新建的默认跟随输入
+    // 跟随输入时不一定每帧都算：everyMs > 0 时按帧的时间每隔这么多毫秒算一次；否则每 everyFrames 帧算一次(1 = 每帧)。
+    // 没算的帧输出沿用上一次算出的值(波形连成台阶，不是一个个断开的点)。持续生成的不看这两项(按 tick.sampleRate)
+    int everyFrames = 1;
+    int everyMs = 0;
+    static constexpr int kMaxEveryFrames = 1000000;
+    static constexpr int kMaxEveryMs = 3600000;
 
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &object, FunctionDefinition *out, QString *error = nullptr);

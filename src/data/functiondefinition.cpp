@@ -26,7 +26,9 @@ QJsonObject FunctionDefinition::toJson() const
                        {QStringLiteral("outputs"), outputArray},
                        {QStringLiteral("enabled"), enabled},
                        {QStringLiteral("sampleRate"), sampleRate},
-                       {kRunMode, runMode == RunMode::Generate ? kGenerate : kFollowInput}};
+                       {kRunMode, runMode == RunMode::Generate ? kGenerate : kFollowInput},
+                       {QStringLiteral("everyFrames"), everyFrames},
+                       {QStringLiteral("everyMs"), everyMs}};
 }
 
 bool FunctionDefinition::fromJson(const QJsonObject &object, FunctionDefinition *out, QString *error)
@@ -39,6 +41,9 @@ bool FunctionDefinition::fromJson(const QJsonObject &object, FunctionDefinition 
     def.code = object.value(QStringLiteral("code")).toString();
     def.enabled = object.value(QStringLiteral("enabled")).toBool(true);
     def.sampleRate = qBound(1, object.value(QStringLiteral("sampleRate")).toInt(1000), 10000);
+    // 后来加的：老定义没有，就是每帧都算
+    def.everyFrames = qBound(1, object.value(QStringLiteral("everyFrames")).toInt(1), kMaxEveryFrames);
+    def.everyMs = qBound(0, object.value(QStringLiteral("everyMs")).toInt(0), kMaxEveryMs);
     const QString mode = object.value(kRunMode).toString();
     def.runMode = mode == kGenerate      ? RunMode::Generate
                   : mode == kFollowInput ? RunMode::FollowInput

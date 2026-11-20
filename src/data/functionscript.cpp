@@ -3,6 +3,9 @@
 #include <QCoreApplication>
 #include <QJSEngine>
 
+#include <cmath>
+#include <limits>
+
 #include "data/scriptwatchdog.h"
 
 namespace {
@@ -28,6 +31,8 @@ FunctionScript::~FunctionScript() = default;
 bool FunctionScript::compile(const FunctionDefinition &definition, ScriptWatchdog &watchdog, QString *error)
 {
     m_definition = definition;
+    m_lastOutputs = QList<float>(definition.outputs.size(), std::numeric_limits<float>::quiet_NaN());
+    m_lastRunTime = -1.0;
     m_engine = std::make_unique<QJSEngine>();
     m_context = new FunctionContext();
     QJSEngine::setObjectOwnership(m_context, QJSEngine::JavaScriptOwnership);
@@ -97,6 +102,13 @@ bool FunctionScript::run(ScriptWatchdog &watchdog, qint64 frame, double time, do
 {
     if (!m_engine)
         return false;
+    if (!due(frame, time)) {
+        for (int oi = 0; oi < m_lastOutputs.size(); ++oi) {
+            if (!std::isnan(m_lastOutputs.at(oi)))
+                write(oi, m_lastOutputs.at(oi));
+        }
+        return true;
+    }
     m_context->setFrame(frame);
     m_context->setTime(time);
     m_context->setRate(rate);
@@ -129,8 +141,25 @@ bool FunctionScript::run(ScriptWatchdog &watchdog, qint64 frame, double time, do
     for (int oi = 0; oi < m_definition.outputs.size(); ++oi) {
         const QJSValue value = oi == 0 && single.isNumber() ? single
                                                             : outputs.property(m_definition.outputs.at(oi).key);
+        const float number = value.isNumber() ? float(value.toNumber()) : std::numeric_limits<float>::quiet_NaN();
+        m_lastOutputs[oi] = number;
         if (value.isNumber())
-            write(oi, float(value.toNumber()));
+            write(oi, number);
     }
     return true;
+}
+
+bool FunctionScript::due(qint64 frame, double time)
+{
+    if (m_definition.runMode != FunctionDefinition::RunMode::FollowInput)
+        return true;
+    if (m_definition.everyMs > 0) {
+        // 按帧的时间(设备数据到达的时间，回放时是录制的时间)，不按电脑现在的时钟：回放、CSV 也一样隔开
+        if (m_lastRunTime >= 0 && time >= m_lastRunTime && (time - m_lastRunTime) * 1000.0 < m_definition.everyMs - 1e-6)
+            return false;
+        m_lastRunTime = time;
+        return true;
+    }
+    // 按帧号对齐(第 0、N、2N … 帧算)：同一份数据每次打开算的都是同样那几帧
+    return m_definition.everyFrames <= 1 || frame % m_definition.everyFrames == 0;
 }

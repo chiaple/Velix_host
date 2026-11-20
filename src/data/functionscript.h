@@ -90,13 +90,18 @@ public:
     bool compile(const FunctionDefinition &definition, ScriptWatchdog &watchdog, QString *error);
     int sampleRate() const { return m_sampleRate; }  // tick.sampleRate，没写用定义里的
 
-    // 跑一次。成功时对每个有值的输出调 write(第几个输出, 值)；出错(抛异常、超时)返回 false，error 里写原因
+    // 跑一次。成功时对每个有值的输出调 write(第几个输出, 值)；出错(抛异常、超时)返回 false，error 里写原因。
+    // 跟随输入设了隔开算(everyFrames / everyMs)时，不到点的帧不跑脚本，输出沿用上一次的值
     bool run(ScriptWatchdog &watchdog, qint64 frame, double time, double rate, const QHash<QString, int> *columns,
              const QList<float> *row, const FunctionVariables *variables, QString *error,
              const std::function<void(int output, float value)> &write);
 
 private:
+    bool due(qint64 frame, double time);  // 跟随输入隔开算：这一帧要不要算
+
     FunctionDefinition m_definition;
+    QList<float> m_lastOutputs;  // 上一次算出的每路输出(隔开算时没算的帧沿用)；NaN = 还没有
+    double m_lastRunTime = -1.0;  // 按时间隔开：上次算的那一帧的时间
     std::unique_ptr<QJSEngine> m_engine;
     FunctionContext *m_context = nullptr;  // 由 QJSEngine 接管(JavaScriptOwnership)，不能再删一次
     QJSValue m_contextObject;
