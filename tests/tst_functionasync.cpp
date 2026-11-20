@@ -106,8 +106,14 @@ void TestFunctionAsync::skipsWhenBehind()
     QVERIFY(!skipped.isEmpty());
     int total = 0;
     for (const auto &args : skipped)
-        total += args.at(0).toInt();
+        total += args.at(1).toInt();
     QVERIFY(total > 0 && total < 500);
+    // 写运行日志用的：哪一批(帧号)、等了多久、哪个 function
+    const QList<QVariant> first = skipped.first();
+    QVERIFY(first.at(0).toLongLong() >= 50 && first.at(0).toLongLong() % 50 == 0);
+    QCOMPARE(first.at(1).toInt(), 50);
+    QVERIFY(first.at(2).toInt() > 50);
+    QCOMPARE(first.at(3).toStringList(), QStringList{QStringLiteral("slow")});
     QCOMPARE(store.valueAt(1, 0), 0.0f);  // 第一批算了
 }
 
@@ -159,7 +165,9 @@ void TestFunctionAsync::idleFramesInBackground()
     QTRY_VERIFY_WITH_TIMEOUT(store.totalFrames() > before, 3000);
     QCOMPARE(store.totalFrames() - before, qint64(20));
     QCOMPARE(skipped.size(), 1);
-    QCOMPARE(skipped.first().at(0).toInt(), 980);
+    QCOMPARE(skipped.first().at(0).toLongLong(), qint64(-1));  // 补的帧还没有帧号
+    QCOMPARE(skipped.first().at(1).toInt(), 980);
+    QCOMPARE(skipped.first().at(3).toStringList(), QStringList{QStringLiteral("gen")});
 }
 
 void TestFunctionAsync::variablesAndSwitchingBack()

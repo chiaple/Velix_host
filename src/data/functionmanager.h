@@ -94,8 +94,9 @@ signals:
     // 控件记着的通道编号不用跟着这些删 / 插挪(放回去还是原来的编号)
     void definitionsReplacing();
     void definitionsReplaced();
-    // 后台算不过来，跳过了这么多帧没算(输出留空)
-    void framesSkipped(int count);
+    // 后台算不过来，跳过了这么多帧没算(输出留空)。firstFrame：第一帧的帧号(没有设备数据时补的帧还没编号，是 -1)；
+    // waitedMs：这批在后台排队等了多久；functions：没算的 function 名字。主窗口汇总写进运行日志
+    void framesSkipped(qint64 firstFrame, int count, int waitedMs, const QStringList &functions);
 
 private:
     struct Runtime;

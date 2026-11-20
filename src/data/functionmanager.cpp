@@ -72,6 +72,9 @@ struct FunctionManager::Result
     qint64 firstFrame = 0;
     int count = 0;             // 帧数(补帧算到一半超时时比交过去的少)
     int skipped = 0;           // 等太久没算的帧数
+    qint64 skippedFrom = -1;   // 没算的第一帧的帧号(补帧是 -1)
+    int waitedMs = 0;          // 排队等了多久(跳过时)
+    QList<quint64> ids;        // 这批要算的 function(跳过时写进日志)
     QHash<quint64, QList<float>> values;  // 每个 function：count × 输出数，没值是 NaN
     QHash<quint64, QString> errors;
     QHash<quint64, qint64> busyNs;
@@ -588,8 +591,15 @@ void FunctionManager::advanceIdleTo(double seconds)
         // 结果一小块一小块地回来，画面是连着往前走的，不会攒半天再一下跳一大段
         const int perJob = qMax(1, int(std::ceil(rate * kIdleIntervalMs / 1000.0)));
         const int take = qMin(count, perJob);
-        if (count > take)
-            emit framesSkipped(count - take);
+        if (count > take) {
+            QStringList names;
+            for (const auto &runtime : m_functions) {
+                if (runtime->definition.enabled && runtime->error.isEmpty()
+                    && runtime->definition.runMode == FunctionDefinition::RunMode::Generate)
+                    names << runtime->definition.name;
+            }
+            emit framesSkipped(-1, count - take, 0, names);
+        }
         Job job;
         job.idle = true;
         job.firstFrame = m_store->totalFrames();
@@ -798,11 +808,14 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
         result.generation = job.generation;
         result.idle = job.idle;
         result.firstFrame = job.firstFrame;
+        result.ids = job.ids;
         const int frames = int(job.times.size());
         if (job.posted.elapsed() > job.maxDelayMs && !job.ids.isEmpty()) {
             // 排队太久(后台算不过来)：这一批不算了，输出留空，好让后面的赶上来
             result.count = job.idle ? 0 : frames;
             result.skipped = frames;
+            result.skippedFrom = job.idle ? -1 : job.firstFrame;
+            result.waitedMs = int(job.posted.elapsed());
         } else {
             QElapsedTimer budget;
             budget.start();
@@ -810,6 +823,7 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
             for (int fi = 0; fi < frames; ++fi) {
                 if (job.idle && fi > 0 && job.posted.elapsed() > job.maxDelayMs) {
                     result.skipped = frames - fi;  // 补帧来不及：后面的不补了
+                    result.waitedMs = int(job.posted.elapsed());
                     break;
                 }
                 const QList<float> *row = job.idle ? nullptr : &job.frames.at(fi);
@@ -850,8 +864,16 @@ void FunctionManager::applyResult(const Result &result)
     --m_inFlight;
     if (result.idle)
         m_idleInFlight = false;
-    if (result.skipped > 0)
-        emit framesSkipped(result.skipped);
+    if (result.skipped > 0) {
+        QStringList names;
+        for (const quint64 id : result.ids) {
+            for (const auto &runtime : m_functions) {
+                if (runtime->id == id)
+                    names << runtime->definition.name;
+            }
+        }
+        emit framesSkipped(result.skippedFrom, result.skipped, result.waitedMs, names);
+    }
 
     // 出错的：暂停，跟当场算一样提示
     for (auto it = result.errors.cbegin(); it != result.errors.cend(); ++it) {

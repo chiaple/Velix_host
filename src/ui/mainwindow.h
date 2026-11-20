@@ -147,7 +147,8 @@ private:
     // VELIX 按钮外面的光晕：没连没有，hover 蓝色，连接中橙色，连上常亮绿色，连上后 hover 红色
     void updateBrandGlow();
     void updateLinkStats();
-    void updatePerfHint();  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
+    void updatePerfHint();
+    void flushSkipLog();  // 每秒把 function 后台跳过的帧汇总一行写进运行日志  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
     // 流程自己发的命令不走这里
     void sendToDevice(const QByteArray &data);
@@ -288,7 +289,18 @@ private:
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
     int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示
     QHash<QString, qint64> m_perfHinted;
-    qint64 m_skippedFunctionFrames = 0;  // function 后台跳过的帧，攒着一分钟提示一次  // 每个原因上次写进命令行的时间，同一个原因一分钟内不重复写
+    qint64 m_skippedFunctionFrames = 0;  // function 后台跳过的帧，攒着一分钟在命令行提示一次
+    // 这一秒 function 后台跳过的帧(每秒汇总一行写进运行日志)
+    struct SkipLog
+    {
+        int count = 0;
+        int idleCount = 0;        // 其中没有设备数据时补的帧(还没有帧号)
+        qint64 firstFrame = -1;   // 设备数据帧号的范围
+        qint64 lastFrame = -1;
+        int maxWaitMs = 0;
+        QStringList functions;
+    };
+    SkipLog m_skipLog;  // 每个原因上次写进命令行的时间，同一个原因一分钟内不重复写
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
     int m_unread = 0;                      // 命令行看不见时收到了几行
     UpdateChecker *m_updates = nullptr;

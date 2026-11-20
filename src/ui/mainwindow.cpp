@@ -180,7 +180,23 @@ MainWindow::MainWindow(QWidget *parent)
     // function 最长延时：默认放到后台线程算，输出最多落后 200 ms(设置 → 数据 里改；0 = 当场算)
     m_functions->setMaxDelayMs(QSettings().value(QStringLiteral("functions/maxDelayMs"),
                                                  FunctionManager::kDefaultMaxDelayMs).toInt());
-    connect(m_functions, &FunctionManager::framesSkipped, this, [this](int count) {
+    // function 后台跳帧：每一次都攒进 m_skipLog，每秒汇总一行写进运行日志(见 flushSkipLog)；
+    // 命令行一分钟提示一次，免得刷屏
+    connect(m_functions, &FunctionManager::framesSkipped, this,
+            [this](qint64 firstFrame, int count, int waitedMs, const QStringList &functions) {
+        SkipLog &log = m_skipLog;
+        log.count += count;
+        if (firstFrame >= 0) {
+            log.firstFrame = log.firstFrame < 0 ? firstFrame : qMin(log.firstFrame, firstFrame);
+            log.lastFrame = qMax(log.lastFrame, firstFrame + count - 1);
+        } else {
+            log.idleCount += count;
+        }
+        log.maxWaitMs = qMax(log.maxWaitMs, waitedMs);
+        for (const QString &name : functions) {
+            if (!log.functions.contains(name))
+                log.functions << name;
+        }
         m_skippedFunctionFrames += count;
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const QString key = QStringLiteral("function-skip");
@@ -897,7 +913,32 @@ void MainWindow::setupStatusBar()
     timer->start(1000);
     connect(timer, &QTimer::timeout, this, &MainWindow::updateRecordButton);
     connect(timer, &QTimer::timeout, this, &MainWindow::updatePerfHint);
+    connect(timer, &QTimer::timeout, this, &MainWindow::flushSkipLog);
     m_perfClock.start();
+}
+
+// 这一秒 function 后台跳过的帧，汇总一行写进运行日志：哪几帧、多少帧、排队最久等了多久、哪些 function。
+// 这几帧 function 的输出是空的，事后对数据时能从日志里查到为什么
+void MainWindow::flushSkipLog()
+{
+    if (m_skipLog.count <= 0)
+        return;
+    const SkipLog log = m_skipLog;
+    m_skipLog = {};
+    QStringList parts;
+    if (log.firstFrame >= 0)
+        parts << tr("设备数据第 %L1 ~ %L2 帧里 %L3 帧").arg(log.firstFrame).arg(log.lastFrame).arg(log.count - log.idleCount);
+    if (log.idleCount > 0)
+        parts << tr("没有设备数据时补的 %L1 帧").arg(log.idleCount);
+    QStringList names;
+    for (const QString &name : log.functions)
+        names << tr("「%1」").arg(name);
+    // 排队等过头的写等了多久；补帧欠太多直接跳过的没有排队，不写
+    const QString why = log.maxWaitMs > 0
+        ? tr("排队最久 %1 ms，最长延时 %2 ms").arg(log.maxWaitMs).arg(m_functions->maxDelayMs())
+        : tr("算不过来，只补最新的，最长延时 %1 ms").arg(m_functions->maxDelayMs());
+    qInfo().noquote() << tr("function 后台跳帧：%1没算，输出留空(%2)；function：%3")
+                             .arg(parts.join(tr("、")), why, names.isEmpty() ? tr("无") : names.join(tr("、")));
 }
 
 // 卡顿提示。function、波形图画图、规则、流程都在主线程上算，每样把花的时间交给 PerfMonitor；
