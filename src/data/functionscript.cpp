@@ -1,0 +1,136 @@
+#include "data/functionscript.h"
+
+#include <QCoreApplication>
+#include <QJSEngine>
+
+#include "data/scriptwatchdog.h"
+
+namespace {
+constexpr int kMinRate = 1;
+constexpr int kMaxRate = 10000;
+}  // namespace
+
+QJSValue FunctionContext::var(const QString &name) const
+{
+    if (!m_variables || !m_variables->contains(name))
+        return QJSValue(QJSValue::UndefinedValue);
+    const QString text = m_variables->value(name);
+    bool ok = false;
+    const double number = text.trimmed().toDouble(&ok);
+    if (ok && !text.trimmed().isEmpty())
+        return QJSValue(number);
+    return QJSValue(text);
+}
+
+FunctionScript::FunctionScript() = default;
+FunctionScript::~FunctionScript() = default;
+
+bool FunctionScript::compile(const FunctionDefinition &definition, ScriptWatchdog &watchdog, QString *error)
+{
+    m_definition = definition;
+    m_engine = std::make_unique<QJSEngine>();
+    m_context = new FunctionContext();
+    QJSEngine::setObjectOwnership(m_context, QJSEngine::JavaScriptOwnership);
+    m_context->setState(m_engine->newObject());  // ctx.state：跨帧保存的东西
+    m_contextObject = m_engine->newQObject(m_context);
+    m_engine->globalObject().setProperty(QStringLiteral("ctx"), m_contextObject);
+
+    QString message;
+    watchdog.execute(m_engine.get(), [&] {
+        QStringList stack;
+        const QJSValue result = m_engine->evaluate(definition.code, QStringLiteral("function.js"), 1, &stack);
+        if (result.isError() || m_engine->hasError() || !stack.isEmpty()) {
+            // 语法错误时 evaluate 返回的就是错误对象，toString 是 "SyntaxError: …"，带行号
+            message = scriptErrorText(m_engine->hasError() ? m_engine->catchError() : result);
+            return;
+        }
+        const QJSValue tick = m_engine->globalObject().property(QStringLiteral("tick"));
+        if (!tick.isCallable()) {
+            message = QCoreApplication::translate("FunctionManager", "代码里必须定义 function tick(ctx)");
+            return;
+        }
+        // getter 也可能执行用户脚本，所以也放在看门狗下面
+        const QJSValue rate = tick.property(QStringLiteral("sampleRate"));
+        m_sampleRate = rate.isNumber() ? qBound(kMinRate, rate.toInt(), kMaxRate)
+                                       : qBound(kMinRate, definition.sampleRate, kMaxRate);
+        if (m_engine->hasError()) {
+            message = scriptErrorText(m_engine->catchError());
+            return;
+        }
+        // 包一层：区分正常返回和抛异常(throw 字符串、数字时 call 拿到的不是 Error，分不出来)；
+        // 返回值在 JS 里就换成数字，getter 之类的用户代码也在看门狗保护范围内跑完。
+        //   返回对象 {a: 1, b: 2} → {ok, values: {a, b}}  多个输出
+        //   返回别的(数、布尔…)    → {ok, single: +r}       一路输出，跟以前的虚拟通道一样转成数
+        // 只有一路输出时，返回的对象里没有这个输出的 key 也当成一个数(+r，跟以前的虚拟通道一样)
+        const QJSValue wrap = m_engine->evaluate(QStringLiteral(R"JS(
+            (function(fn, singleKey) {
+                return function(ctx) {
+                    try {
+                        var r = fn(ctx);
+                        if (r === null || typeof r !== 'object' || (singleKey !== null && !(singleKey in r)))
+                            return {ok: true, single: +r};
+                        var values = {};
+                        for (var key in r) values[key] = +r[key];
+                        return {ok: true, values: values};
+                    } catch (e) {
+                        try { return {ok: false, message: '' + e, line: +(e && e.lineNumber) || 0}; }
+                        catch (_) { return {ok: false, message: '脚本抛出无法读取的异常', line: 0}; }
+                    }
+                };
+            })
+        )JS"));
+        m_function = wrap.call({tick, definition.outputs.size() == 1 ? QJSValue(definition.outputs.first().key)
+                                                                      : QJSValue(QJSValue::NullValue)});
+    }, message);
+    if (!message.isEmpty()) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    return true;
+}
+
+bool FunctionScript::run(ScriptWatchdog &watchdog, qint64 frame, double time, double rate,
+                         const QHash<QString, int> *columns, const QList<float> *row,
+                         const FunctionVariables *variables, QString *error,
+                         const std::function<void(int, float)> &write)
+{
+    if (!m_engine)
+        return false;
+    m_context->setFrame(frame);
+    m_context->setTime(time);
+    m_context->setRate(rate);
+    m_context->setValues(columns, row, variables);
+    QString message;
+    QJSValue result;
+    const bool ok = watchdog.execute(m_engine.get(), [&] {
+        result = m_function.call({m_contextObject});
+        if (result.isError())
+            message = scriptErrorText(result);
+        else if (!result.property(QStringLiteral("ok")).toBool()) {
+            const QString text = result.property(QStringLiteral("message")).toString();
+            const int line = result.property(QStringLiteral("line")).toInt();
+            message = line > 0 ? QCoreApplication::translate("FunctionManager", "第 %1 行：%2").arg(line).arg(text) : text;
+            if (message.isEmpty())
+                message = QCoreApplication::translate("FunctionManager", "脚本抛出空异常");
+        }
+        if (m_engine->hasError())
+            message = scriptErrorText(m_engine->catchError());
+    }, message);
+    m_context->clearValues();
+    if (!ok || !message.isEmpty()) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    // 返回一个数：写进第一个输出；返回对象：按每个输出的 key 取
+    const QJSValue single = result.property(QStringLiteral("single"));
+    const QJSValue outputs = result.property(QStringLiteral("values"));
+    for (int oi = 0; oi < m_definition.outputs.size(); ++oi) {
+        const QJSValue value = oi == 0 && single.isNumber() ? single
+                                                            : outputs.property(m_definition.outputs.at(oi).key);
+        if (value.isNumber())
+            write(oi, float(value.toNumber()));
+    }
+    return true;
+}

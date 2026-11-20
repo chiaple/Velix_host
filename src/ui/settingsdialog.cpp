@@ -246,6 +246,35 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
     layout->insertLayout(layout->count() - 1, row);
     layout->insertWidget(layout->count() - 1, hint);
 
+    // function 最长延时：0 = 当场算(界面等它)；大于 0 = 放到后台线程算，界面不等，输出最多落后这么久
+    auto *delayRow = new QHBoxLayout;
+    auto *delayBox = new QComboBox(widget);
+    const int currentDelay = actions.functionMaxDelay ? actions.functionMaxDelay() : 200;
+    QList<int> delays = {0, 50, 100, 200, 500, 1000, 2000};
+    if (!delays.contains(currentDelay))
+        delays.append(currentDelay);
+    std::sort(delays.begin(), delays.end());
+    for (int ms : delays)
+        delayBox->addItem(ms == 0 ? tr("0(当场算)") : tr("%1 ms").arg(ms), ms);
+    delayBox->setCurrentIndex(delayBox->findData(currentDelay));
+    delayRow->addWidget(new QLabel(tr("function 最长延时"), widget));
+    delayRow->addWidget(delayBox);
+    delayRow->addStretch();
+    auto *delayHint = new QLabel(tr("设成 0：每批数据都等 function 当场算完再往下走，脚本慢会卡界面。\n"
+                                    "大于 0：function 放到后台线程算，界面不等它；输出通道比设备通道晚一点出现，"
+                                    "用 function 输出的规则、通道发送也晚这么一点。后台跟不上、落后超过这个时间的帧就跳过不算(输出留空)，"
+                                    "不会越拖越远。改了马上生效(function 会重新开始，ctx.state 清空)"),
+                                 widget);
+    delayHint->setProperty("role", "hint");
+    delayHint->setWordWrap(true);
+    HelpText::attach(delayHint);
+    connect(delayBox, &QComboBox::activated, this, [actions, delayBox] {
+        if (actions.setFunctionMaxDelay)
+            actions.setFunctionMaxDelay(delayBox->currentData().toInt());
+    });
+    layout->insertLayout(layout->count() - 1, delayRow);
+    layout->insertWidget(layout->count() - 1, delayHint);
+
     // 录制时同时存 CSV：缓冲区装不下的长时间记录，解析好的数据直接能用 Excel / Python 打开
     auto *recordCsv = new QCheckBox(tr("录制时同时存一份 CSV(解析后的通道数据，跟录制文件同名)"), widget);
     recordCsv->setChecked(QSettings().value(QStringLiteral("data/recordCsv"), false).toBool());

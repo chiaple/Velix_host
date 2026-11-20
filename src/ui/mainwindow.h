@@ -287,7 +287,8 @@ private:
     QLabel *m_perfLabel = nullptr;     // 卡顿提示：「⚠ 卡顿：function「滤波」」，悬停看原因和办法
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
     int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示
-    QHash<QString, qint64> m_perfHinted;  // 每个原因上次写进命令行的时间，同一个原因一分钟内不重复写
+    QHash<QString, qint64> m_perfHinted;
+    qint64 m_skippedFunctionFrames = 0;  // function 后台跳过的帧，攒着一分钟提示一次  // 每个原因上次写进命令行的时间，同一个原因一分钟内不重复写
     QToolButton *m_replyButton = nullptr;  // 状态栏里的"最新回复"，命令行看不见时才显示
     int m_unread = 0;                      // 命令行看不见时收到了几行
     UpdateChecker *m_updates = nullptr;

@@ -1913,11 +1913,7 @@ void TestStreamDecoder::functionReadsAutomationVariables()
     store.applyMeta({{QStringLiteral("温度"), QStringLiteral("C")}});
     FunctionManager functions(&store);
     QHash<QString, QString> vars{{"LIMIT", "80"}, {"MODE", "fast"}};
-    functions.setVariableReader([&vars](const QString &name) -> std::optional<QString> {
-        if (!vars.contains(name))
-            return std::nullopt;
-        return vars.value(name);
-    });
+    functions.setVariableSource([&vars] { return vars; });
     QVERIFY(functions.addFunction(oneOutput("超限",
         "return ctx.value('温度') > ctx.var('LIMIT') && ctx.var('MODE') === 'fast' && ctx.var('NONE') === undefined ? 1 : 0;")));
     const QList<QList<float>> frames{{85.0f}};

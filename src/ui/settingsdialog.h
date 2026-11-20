@@ -22,6 +22,8 @@ struct SettingsActions
     std::function<void()> exportCsv;
     std::function<qsizetype()> bufferFrames;         // 现在缓冲区存多少帧
     std::function<void(qsizetype)> setBufferFrames;  // 改缓冲区大小(马上生效，数据留着)
+    std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
+    std::function<void(int)> setFunctionMaxDelay;     // 改了马上生效
     std::function<void()> exportConfig;
     std::function<void()> importConfig;
     std::function<void()> restoreImport;

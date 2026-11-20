@@ -1,33 +1,80 @@
 #include "data/functionmanager.h"
 #include "data/perfmonitor.h"
 
+#include <QCoreApplication>
 #include <QElapsedTimer>
-
-#include <QJSEngine>
-#include <QJSValue>
 #include <QJsonObject>
+#include <QPointer>
+#include <QSet>
+#include <QThread>
 
 #include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cmath>
+#include <limits>
 
 #include "data/channelstore.h"
+#include "data/functionscript.h"
 #include "data/scriptwatchdog.h"
 
 struct FunctionManager::Runtime
 {
     FunctionDefinition definition;
     QList<int> outputIndices;  // 每个输出在 ChannelStore 里的编号，跟 definition.outputs 一一对应；-1 = 没有通道
-    std::unique_ptr<QJSEngine> engine;
-    FunctionContext *context = nullptr;  // 由 QJSEngine 接管(JavaScriptOwnership)，不能再删一次
-    QJSValue contextObject;
-    QJSValue function;  // 包了一层 try/catch 的 tick，见 compile
+    quint64 id = 0;            // 后台线程按这个找到自己那份脚本；改一次就换一个，旧的结果对不上就不用
+    std::unique_ptr<FunctionScript> script;  // 当场算(最长延时 0)时脚本在这里；后台算时在后台线程
     QString error;      // 非空：出过错，暂停执行，避免每帧都报一遍
     int sampleRate = 1000;  // 没有设备数据时的生成采样率：tick.sampleRate，没写就用定义里的
     bool legacySlotless = false;  // 老布局没存位置、恢复时没有设备通道：收到设备数据时挪到后面
     bool needsOutputs = false;    // 输出已经拿掉，等这一批设备通道建好后再追加
     qint64 busyNs = 0;  // 攒着的脚本耗时，一批帧算完交给 PerfMonitor(每次调用都交太碎)
+};
+
+// 后台线程(设了「function 最长延时」时)：脚本都在这个线程里编译、执行、删除，主线程只发任务、收结果。
+// state 只在后台线程里碰
+struct FunctionManager::WorkerState
+{
+    std::unique_ptr<ScriptWatchdog> watchdog;
+    QHash<quint64, std::shared_ptr<FunctionScript>> scripts;
+    QHash<quint64, int> outputCounts;
+    QSet<quint64> failed;  // 出过错的：不再跑，等主线程换新的
+};
+
+struct FunctionManager::Worker
+{
+    QThread thread;
+    QObject *object = nullptr;  // 住在后台线程里，往它身上排任务
+    std::shared_ptr<WorkerState> state = std::make_shared<WorkerState>();
+};
+
+// 交给后台线程的一批活
+struct FunctionManager::Job
+{
+    quint64 generation = 0;
+    bool idle = false;         // 没有设备数据时补的帧(只算持续生成的)
+    qint64 firstFrame = 0;     // 设备帧：第一帧的帧号；补帧：预计的帧号
+    QList<QList<float>> frames;  // 设备帧(补帧时空的)
+    QList<double> times;       // 每一帧的时间
+    double rate = 0.0;
+    QList<quint64> ids;        // 要算的 function，按顺序
+    QHash<QString, int> columns;
+    FunctionVariables variables;
+    int maxDelayMs = 0;
+    QElapsedTimer posted;      // 什么时候交过去的：等太久的就不算了
+};
+
+// 后台线程算完交回来的
+struct FunctionManager::Result
+{
+    quint64 generation = 0;
+    bool idle = false;
+    qint64 firstFrame = 0;
+    int count = 0;             // 帧数(补帧算到一半超时时比交过去的少)
+    int skipped = 0;           // 等太久没算的帧数
+    QHash<quint64, QList<float>> values;  // 每个 function：count × 输出数，没值是 NaN
+    QHash<quint64, QString> errors;
+    QHash<quint64, qint64> busyNs;
 };
 
 namespace {
@@ -39,19 +86,8 @@ constexpr int kMinIdleRate = 1;
 constexpr int kMaxIdleRate = 10000;
 const QString kStoreIndex = QStringLiteral("storeIndex");
 const QString kActualChannelCount = QStringLiteral("actualChannelCount");
+constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 } // namespace
-
-QJSValue FunctionContext::var(const QString &name) const
-{
-    const std::optional<QString> text = m_variableReader && *m_variableReader ? (*m_variableReader)(name) : std::nullopt;
-    if (!text)
-        return QJSValue(QJSValue::UndefinedValue);
-    bool ok = false;
-    const double number = text->trimmed().toDouble(&ok);
-    if (ok && !text->trimmed().isEmpty())
-        return QJSValue(number);
-    return QJSValue(*text);
-}
 
 FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
@@ -104,79 +140,128 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     });
 }
 
-FunctionManager::~FunctionManager() = default;
+FunctionManager::~FunctionManager()
+{
+    stopWorker();
+}
 
-// 编译脚本：建一个独立的 JS 引擎，执行代码，找到 tick，再包一层 try/catch。
-// 全程在看门狗下面：代码最外层就写了死循环也能打断
-bool FunctionManager::compile(const FunctionDefinition &definition, Runtime &runtime, QString *error)
+void FunctionManager::startWorker()
+{
+    if (m_worker)
+        return;
+    m_worker = std::make_unique<Worker>();
+    m_worker->object = new QObject;
+    m_worker->object->moveToThread(&m_worker->thread);
+    m_worker->thread.setObjectName(QStringLiteral("function"));
+    m_worker->thread.start();
+    // 看门狗在后台线程里建：它打断的引擎都住在那里
+    const auto state = m_worker->state;
+    QMetaObject::invokeMethod(m_worker->object, [state] { state->watchdog = std::make_unique<ScriptWatchdog>(); },
+                              Qt::BlockingQueuedConnection);
+}
+
+void FunctionManager::stopWorker()
+{
+    if (!m_worker)
+        return;
+    // 脚本(JS 引擎)要在建它的线程里删
+    const auto state = m_worker->state;
+    QMetaObject::invokeMethod(m_worker->object, [state] {
+        state->scripts.clear();
+        state->watchdog.reset();
+    }, Qt::BlockingQueuedConnection);
+    m_worker->thread.quit();
+    m_worker->thread.wait();
+    delete m_worker->object;
+    m_worker.reset();
+}
+
+int FunctionManager::maxDelayMs() const
+{
+    return m_maxDelayMs;
+}
+
+void FunctionManager::setMaxDelayMs(int ms)
+{
+    ms = qBound(0, ms, kMaxDelayLimitMs);
+    if (ms == m_maxDelayMs)
+        return;
+    const bool wasAsync = m_maxDelayMs > 0;
+    m_maxDelayMs = ms;
+    if (wasAsync == (ms > 0))
+        return;  // 只是改了延时：后台线程照旧
+    // 当场算 ↔ 后台算：脚本换个线程重新编译(ctx.state 从头开始)，还在路上的结果不要了
+    ++m_generation;
+    m_inFlight = 0;
+    m_idleInFlight = false;
+    // 先放掉旧的脚本(后台的在关线程前删掉)，再在新的地方编译
+    for (const auto &runtime : m_functions)
+        releaseScript(*runtime);
+    if (ms > 0)
+        startWorker();
+    else
+        stopWorker();
+    for (int i = 0; i < int(m_functions.size()); ++i) {
+        Runtime &runtime = *m_functions[size_t(i)];
+        QString error;
+        if (!compileScript(runtime.definition, runtime, &error) && runtime.error.isEmpty()) {
+            runtime.error = error;
+            emit functionStateChanged(i, error);
+        }
+    }
+}
+
+void FunctionManager::releaseScript(Runtime &runtime)
+{
+    runtime.script.reset();
+    if (m_worker && runtime.id) {
+        const auto state = m_worker->state;
+        const quint64 id = runtime.id;
+        QMetaObject::invokeMethod(m_worker->object, [state, id] {
+            state->scripts.remove(id);
+            state->outputCounts.remove(id);
+            state->failed.remove(id);
+        }, Qt::QueuedConnection);
+    }
+    runtime.id = 0;
+}
+
+// 编译脚本：当场算时在主线程编译；后台算时交给后台线程编译，等它编完(编译只在改 function、读布局时发生)
+bool FunctionManager::compileScript(const FunctionDefinition &definition, Runtime &runtime, QString *error)
 {
     runtime.definition = definition;
+    runtime.id = ++m_nextId;
     if (definition.outputs.isEmpty()) {
         if (error)
             *error = tr("function 至少要有一个输出");
         return false;
     }
-    runtime.engine = std::make_unique<QJSEngine>();
-    runtime.context = new FunctionContext();
-    runtime.context->setVariableReader(&m_variableReader);
-    QJSEngine::setObjectOwnership(runtime.context, QJSEngine::JavaScriptOwnership);
-    runtime.context->setState(runtime.engine->newObject());  // ctx.state：跨帧保存的东西
-    runtime.contextObject = runtime.engine->newQObject(runtime.context);
-    runtime.engine->globalObject().setProperty(QStringLiteral("ctx"), runtime.contextObject);
-
-    QString message;
-    m_watchdog->execute(runtime.engine.get(), [&] {
-        QStringList stack;
-        const QJSValue result = runtime.engine->evaluate(definition.code, QStringLiteral("function.js"), 1, &stack);
-        if (result.isError() || runtime.engine->hasError() || !stack.isEmpty()) {
-            // 语法错误时 evaluate 返回的就是错误对象，toString 是 "SyntaxError: …"，带行号
-            message = scriptErrorText(runtime.engine->hasError() ? runtime.engine->catchError() : result);
-            return;
-        }
-        const QJSValue tick = runtime.engine->globalObject().property(QStringLiteral("tick"));
-        if (!tick.isCallable()) {
-            message = tr("代码里必须定义 function tick(ctx)");
-            return;
-        }
-        // getter 也可能执行用户脚本，所以也放在看门狗下面
-        const QJSValue rate = tick.property(QStringLiteral("sampleRate"));
-        runtime.sampleRate = rate.isNumber() ? qBound(kMinIdleRate, rate.toInt(), kMaxIdleRate)
-                                             : qBound(kMinIdleRate, definition.sampleRate, kMaxIdleRate);
-        if (runtime.engine->hasError()) {
-            message = scriptErrorText(runtime.engine->catchError());
-            return;
-        }
-        // 包一层：区分正常返回和抛异常(throw 字符串、数字时 call 拿到的不是 Error，分不出来)；
-        // 返回值在 JS 里就换成数字，getter 之类的用户代码也在看门狗保护范围内跑完。
-        //   返回对象 {a: 1, b: 2} → {ok, values: {a, b}}  多个输出
-        //   返回别的(数、布尔…)    → {ok, single: +r}       一路输出，跟以前的虚拟通道一样转成数
-        // 只有一路输出时，返回的对象里没有这个输出的 key 也当成一个数(+r，跟以前的虚拟通道一样)
-        const QJSValue wrap = runtime.engine->evaluate(QStringLiteral(R"JS(
-            (function(fn, singleKey) {
-                return function(ctx) {
-                    try {
-                        var r = fn(ctx);
-                        if (r === null || typeof r !== 'object' || (singleKey !== null && !(singleKey in r)))
-                            return {ok: true, single: +r};
-                        var values = {};
-                        for (var key in r) values[key] = +r[key];
-                        return {ok: true, values: values};
-                    } catch (e) {
-                        try { return {ok: false, message: '' + e, line: +(e && e.lineNumber) || 0}; }
-                        catch (_) { return {ok: false, message: '脚本抛出无法读取的异常', line: 0}; }
-                    }
-                };
-            })
-        )JS"));
-        runtime.function = wrap.call({tick, definition.outputs.size() == 1 ? QJSValue(definition.outputs.first().key)
-                                                                            : QJSValue(QJSValue::NullValue)});
-    }, message);
-    if (!message.isEmpty()) {
-        if (error)
-            *error = message;
-        return false;
+    if (!m_worker) {
+        runtime.script = std::make_unique<FunctionScript>();
+        const bool ok = runtime.script->compile(definition, *m_watchdog, error);
+        runtime.sampleRate = runtime.script->sampleRate();
+        if (!ok)
+            runtime.script.reset();
+        return ok;
     }
-    return true;
+    bool ok = false;
+    QString message;
+    int sampleRate = definition.sampleRate;
+    const auto state = m_worker->state;
+    const quint64 id = runtime.id;
+    QMetaObject::invokeMethod(m_worker->object, [&, state, id] {
+        auto script = std::make_shared<FunctionScript>();
+        ok = script->compile(definition, *state->watchdog, &message);
+        sampleRate = script->sampleRate();
+        if (ok) {
+            state->scripts.insert(id, script);
+            state->outputCounts.insert(id, int(definition.outputs.size()));
+        }
+    }, Qt::BlockingQueuedConnection);
+    runtime.sampleRate = sampleRate;
+    if (!ok && error)
+        *error = message;
+    return ok;
 }
 
 void FunctionManager::appendOutputs(Runtime &runtime)
@@ -191,8 +276,10 @@ void FunctionManager::appendOutputs(Runtime &runtime)
 bool FunctionManager::addFunction(const FunctionDefinition &definition, QString *error)
 {
     auto runtime = std::make_unique<Runtime>();
-    if (!compile(definition, *runtime, error))
+    if (!compileScript(definition, *runtime, error)) {
+        releaseScript(*runtime);
         return false;  // 脚本有错：不建通道，什么都不留下
+    }
     m_functions.push_back(std::move(runtime));
     appendOutputs(*m_functions.back());
     resetIdle();
@@ -209,8 +296,10 @@ bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition
     }
     // 先在一边编译新的：写错了直接返回，原来那个照常运行
     auto fresh = std::make_unique<Runtime>();
-    if (!compile(definition, *fresh, error))
+    if (!compileScript(definition, *fresh, error)) {
+        releaseScript(*fresh);
         return false;
+    }
 
     // 输出通道尽量沿用(编号不变，工作台上绑了这个通道的图不受影响)：
     // 少了的删掉，前面几个改名字、单位、颜色，新的多出来的往后加
@@ -237,6 +326,7 @@ bool FunctionManager::updateFunction(int functionIndex, const FunctionDefinition
                 m_store->addVirtualChannel(output.name.isEmpty() ? output.key : output.name, output.unit, output.color));
         }
     }
+    releaseScript(old);
     m_functions[size_t(functionIndex)] = std::move(fresh);
     resetIdle();
     emit functionStateChanged(functionIndex, QString());  // 改好了：之前要是出错暂停，现在恢复
@@ -274,6 +364,7 @@ bool FunctionManager::removeFunction(int functionIndex, QString *error)
         return false;
     }
     removeOutputs(*m_functions[size_t(functionIndex)]);
+    releaseScript(*m_functions[size_t(functionIndex)]);
     m_functions.erase(m_functions.begin() + functionIndex);
     emit definitionsChanged();
     return true;
@@ -308,7 +399,12 @@ void FunctionManager::clear()
         m_relocating = false;
         emit definitionsReplaced();
     }
+    for (const auto &runtime : m_functions)
+        releaseScript(*runtime);
     m_functions.clear();
+    ++m_generation;  // 数据中心重来了：还在后台算的旧帧不要了(帧号从 0 重数，写回去会写错地方)
+    m_inFlight = 0;
+    m_idleInFlight = false;
     m_lastActualTime = -1.0;
     m_inputTimestamp = -1.0;
     m_legacyPending = false;
@@ -353,6 +449,9 @@ void FunctionManager::setDefinitions(const QJsonArray &functions, const QJsonArr
     // 先删掉现在的输出通道：不然读一次布局 / 回放一次就多出一套同名通道
     while (!m_functions.empty())
         removeFunction(int(m_functions.size()) - 1);
+    ++m_generation;  // 整套换了：还在后台算的结果不要了
+    m_inFlight = 0;
+    m_idleInFlight = false;
     m_lastActualTime = -1.0;
     m_legacyPending = false;
 
@@ -388,7 +487,7 @@ void FunctionManager::setDefinitions(const QJsonArray &functions, const QJsonArr
                               outputObject.value(kStoreIndex).toInt(-1));
         }
         auto runtime = std::make_unique<Runtime>();
-        if (!compile(definition, *runtime, &error))
+        if (!compileScript(definition, *runtime, &error))
             runtime->error = error.isEmpty() ? tr("脚本编译失败") : error;
         runtime->outputIndices = QList<int>(definition.outputs.size(), -1);
         bool anySlot = false;
@@ -463,6 +562,9 @@ void FunctionManager::advanceIdleTo(double seconds)
 {
     if (!std::isfinite(seconds) || seconds < m_lastIdleTime)
         return;
+    // 后台还在算上一批补帧：先不往前走，时间攒着下次一起补(最多一秒)，免得一批批排着队越积越多
+    if (m_worker && m_idleInFlight)
+        return;
     const double previous = m_lastIdleTime;
     m_lastIdleTime = seconds;
     // 所有通道共享帧号，所以空闲帧用各 function 要的采样率里最高的那个作为共同的时间网格
@@ -477,9 +579,37 @@ void FunctionManager::advanceIdleTo(double seconds)
     // 界面长时间卡住后最多补一秒，避免一次生成几百万帧让界面继续卡
     const int count = int(qMin(std::floor(pending + 1e-9), double(rate)));
     m_idleRemainder = pending - std::floor(pending + 1e-9);
+    if (count <= 0)
+        return;
+
+    if (m_worker) {
+        // 后台算：算好了再一帧帧加进数据中心(见 applyResult)。跟随输入的 function 在空闲帧里不算。
+        // 一次最多交一个定时器间隔(20 ms)的量：脚本慢、欠了很多时，多的直接跳过，只补最新的这一段，
+        // 结果一小块一小块地回来，画面是连着往前走的，不会攒半天再一下跳一大段
+        const int perJob = qMax(1, int(std::ceil(rate * kIdleIntervalMs / 1000.0)));
+        const int take = qMin(count, perJob);
+        if (count > take)
+            emit framesSkipped(count - take);
+        Job job;
+        job.idle = true;
+        job.firstFrame = m_store->totalFrames();
+        job.rate = rate;
+        for (int i = count - take; i < count; ++i)
+            job.times.append(seconds - (m_idleRemainder + count - 1 - i) / rate);
+        for (const auto &runtime : m_functions) {
+            if (runtime->definition.enabled && runtime->error.isEmpty()
+                && runtime->definition.runMode == FunctionDefinition::RunMode::Generate)
+                job.ids.append(runtime->id);
+        }
+        m_idleInFlight = true;
+        post(std::move(job));
+        return;
+    }
+
     // 补帧最多花 idleBudgetMs()：脚本慢的时候(比如一次 4 ms)，补一秒的帧要算好几秒，
     // 算的这段时间又欠下更多要补的，程序就一直卡死在这里。超时就把剩下的跳过(这几帧没有输出)，
     // 界面照常响应，状态栏的卡顿提示会说是哪个 function 太慢
+    refreshVariables();
     QElapsedTimer budget;
     budget.start();
     for (int i = 0; i < count; ++i) {
@@ -526,45 +656,27 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
                           const std::function<void(int, float)> &write)
 {
     Runtime &runtime = *m_functions[size_t(functionIndex)];
-    if (!runtime.definition.enabled || !runtime.error.isEmpty())
+    if (!runtime.definition.enabled || !runtime.error.isEmpty() || !runtime.script)
         return;
-    runtime.context->setFrame(frame);
-    runtime.context->setTime(time);
-    runtime.context->setRate(rate);
-    runtime.context->setValues(columns, row);
-    QJSValue result;
     QElapsedTimer clock;
     clock.start();
-    const bool ok = m_watchdog->execute(runtime.engine.get(), [&] {
-        result = runtime.function.call({runtime.contextObject});
-        if (result.isError())
-            runtime.error = scriptErrorText(result);
-        else if (!result.property(QStringLiteral("ok")).toBool()) {
-            const QString message = result.property(QStringLiteral("message")).toString();
-            const int line = result.property(QStringLiteral("line")).toInt();
-            runtime.error = line > 0 ? tr("第 %1 行：%2").arg(line).arg(message) : message;
-            if (runtime.error.isEmpty())
-                runtime.error = tr("脚本抛出空异常");
-        }
-        if (runtime.engine->hasError())
-            runtime.error = scriptErrorText(runtime.engine->catchError());
-    }, runtime.error);
-    runtime.context->clearValues();
+    QString error;
+    const bool ok = runtime.script->run(*m_watchdog, frame, time, rate, columns, row, &m_variables, &error,
+                                        [&runtime, &write](int output, float value) {
+        if (output < runtime.outputIndices.size() && runtime.outputIndices.at(output) >= 0)
+            write(runtime.outputIndices.at(output), value);
+    });
     runtime.busyNs += clock.nsecsElapsed();
-    if (!ok || !runtime.error.isEmpty()) {
+    if (!ok) {
+        runtime.error = error;
         emit functionStateChanged(functionIndex, runtime.error);  // 暂停，等用户改好代码(updateFunction 会恢复)
-        return;
     }
-    // 返回一个数：写进第一个输出；返回对象：按每个输出的 key 取
-    const QJSValue single = result.property(QStringLiteral("single"));
-    const QJSValue outputs = result.property(QStringLiteral("values"));
-    for (int oi = 0; oi < runtime.definition.outputs.size() && oi < runtime.outputIndices.size(); ++oi) {
-        const QJSValue value = oi == 0 && single.isNumber()
-                                   ? single
-                                   : outputs.property(runtime.definition.outputs.at(oi).key);
-        if (value.isNumber() && runtime.outputIndices.at(oi) >= 0)
-            write(runtime.outputIndices.at(oi), float(value.toNumber()));
-    }
+}
+
+void FunctionManager::refreshVariables()
+{
+    if (m_variableSource)
+        m_variables = m_variableSource();
 }
 
 void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame)
@@ -585,8 +697,11 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
             m_relocating = false;
             emit definitionsReplaced();
         }
-        emit framesReady(firstFrame, int(frames.size()));
-        return;
+        if (m_inFlight == 0) {
+            emit framesReady(firstFrame, int(frames.size()));
+            return;
+        }
+        // 前面还有在后台算的：排在它们后面，framesReady 按帧的先后发
     }
 
     // 老布局的输出等设备通道建好了再放到后面(见 actualInputStarting)
@@ -612,6 +727,26 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         columns.insert(channel.deviceName, i);
         columns.insert(channel.name, i);
     }
+
+    if (m_worker) {
+        // 后台算：界面不等，算好了写回数据中心再发 framesReady(见 applyResult)
+        Job job;
+        job.firstFrame = firstFrame;
+        job.frames = frames;
+        job.rate = rate;
+        for (qsizetype fi = 0; fi < frames.size(); ++fi)
+            job.times.append(rate > 0 ? start + double(fi + 1) / rate : seconds);
+        for (const auto &runtime : m_functions) {
+            if (runtime->definition.enabled && runtime->error.isEmpty())
+                job.ids.append(runtime->id);
+        }
+        job.columns = std::move(columns);
+        // 按文件时间算的(打开 CSV、回放录制)：要一帧不落地算完、马上能用，等后台算好再往下走
+        post(std::move(job), m_inputTimestamp >= 0);
+        return;
+    }
+
+    refreshVariables();
     for (qsizetype fi = 0; fi < frames.size(); ++fi) {
         const QList<float> &row = frames.at(fi);
         const qint64 frame = firstFrame + fi;
@@ -623,4 +758,140 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
     }
     reportBusyTime();
     emit framesReady(firstFrame, int(frames.size()));
+}
+
+// 交给后台线程算，算完把结果排回主线程(applyResult)。wait：在这里等它算完(不跳帧)
+void FunctionManager::post(Job job, bool wait)
+{
+    job.generation = m_generation;
+    job.maxDelayMs = wait ? INT_MAX : m_maxDelayMs;  // 要等结果的不跳帧
+    refreshVariables();
+    job.variables = m_variables;
+    job.posted.start();
+    ++m_inFlight;
+    const auto state = m_worker->state;
+    QPointer<FunctionManager> self(this);
+    if (wait) {
+        // 在后台算，这边等着。前面还没交回来的结果先按顺序用掉(它们排在主线程的事件队列里)，再用这一批的
+        Result result;
+        QMetaObject::invokeMethod(m_worker->object, [&] { result = compute(*state, job); },
+                                  Qt::BlockingQueuedConnection);
+        QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
+        applyResult(result);
+        return;
+    }
+    QMetaObject::invokeMethod(m_worker->object, [state, self, job = std::move(job)] {
+        Result result = compute(*state, job);
+        // 主线程已经没了(程序退出中)就算了
+        QMetaObject::invokeMethod(self, [self, result = std::move(result)] {
+            if (self)
+                self->applyResult(result);
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
+}
+
+// 在后台线程里算一批：按顺序跑每个 function，等得比「最长延时」还久的整批跳过；补帧算到超过最长延时也停下
+FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &job)
+{
+    {
+        Result result;
+        result.generation = job.generation;
+        result.idle = job.idle;
+        result.firstFrame = job.firstFrame;
+        const int frames = int(job.times.size());
+        if (job.posted.elapsed() > job.maxDelayMs && !job.ids.isEmpty()) {
+            // 排队太久(后台算不过来)：这一批不算了，输出留空，好让后面的赶上来
+            result.count = job.idle ? 0 : frames;
+            result.skipped = frames;
+        } else {
+            QElapsedTimer budget;
+            budget.start();
+            int done = 0;
+            for (int fi = 0; fi < frames; ++fi) {
+                if (job.idle && fi > 0 && job.posted.elapsed() > job.maxDelayMs) {
+                    result.skipped = frames - fi;  // 补帧来不及：后面的不补了
+                    break;
+                }
+                const QList<float> *row = job.idle ? nullptr : &job.frames.at(fi);
+                for (const quint64 id : job.ids) {
+                    const auto script = state.scripts.value(id);
+                    if (!script || state.failed.contains(id))
+                        continue;
+                    const int outputs = state.outputCounts.value(id);
+                    QList<float> &values = result.values[id];
+                    if (values.isEmpty())
+                        values = QList<float>(qsizetype(frames) * outputs, kNaN);
+                    QElapsedTimer clock;
+                    clock.start();
+                    QString error;
+                    const bool ok = script->run(*state.watchdog, job.firstFrame + fi, job.times.at(fi), job.rate,
+                                                job.idle ? nullptr : &job.columns, row, &job.variables, &error,
+                                                [&values, fi, outputs](int output, float value) {
+                        values[qsizetype(fi) * outputs + output] = value;
+                    });
+                    result.busyNs[id] += clock.nsecsElapsed();
+                    if (!ok) {
+                        state.failed.insert(id);
+                        result.errors.insert(id, error);
+                    }
+                }
+                done = fi + 1;
+            }
+            result.count = job.idle ? done : frames;
+        }
+        return result;
+    }
+}
+
+void FunctionManager::applyResult(const Result &result)
+{
+    if (result.generation != m_generation)
+        return;  // 中间清过数据 / 换过整套定义 / 换过当场算还是后台算：这一批作废
+    --m_inFlight;
+    if (result.idle)
+        m_idleInFlight = false;
+    if (result.skipped > 0)
+        emit framesSkipped(result.skipped);
+
+    // 出错的：暂停，跟当场算一样提示
+    for (auto it = result.errors.cbegin(); it != result.errors.cend(); ++it) {
+        for (int i = 0; i < int(m_functions.size()); ++i) {
+            Runtime &runtime = *m_functions[size_t(i)];
+            if (runtime.id == it.key() && runtime.error.isEmpty()) {
+                runtime.error = it.value();
+                emit functionStateChanged(i, runtime.error);
+            }
+        }
+    }
+    // 后台花的时间不占界面，不进卡顿提示(PerfMonitor 只统计主线程)
+
+    // 结果按 function 的编号找回现在的输出通道(中间删了、改了的找不到就跳过)
+    auto writeFrame = [this, &result](int fi, const std::function<void(int, float)> &write) {
+        for (const auto &runtime : m_functions) {
+            const auto values = result.values.constFind(runtime->id);
+            if (values == result.values.cend())
+                continue;
+            const int outputs = int(runtime->definition.outputs.size());
+            for (int oi = 0; oi < outputs && oi < runtime->outputIndices.size(); ++oi) {
+                const float value = values->value(qsizetype(fi) * outputs + oi, kNaN);
+                if (!std::isnan(value) && runtime->outputIndices.at(oi) >= 0)
+                    write(runtime->outputIndices.at(oi), value);
+            }
+        }
+    };
+    if (result.idle) {
+        for (int fi = 0; fi < result.count; ++fi) {
+            const qint64 frame = m_store->totalFrames();
+            QHash<int, float> values;
+            writeFrame(fi, [&values](int index, float value) { values.insert(index, value); });
+            m_store->appendVirtualFrame(values);
+            emit framesReady(frame, 1);
+        }
+        return;
+    }
+    for (int fi = 0; fi < result.count; ++fi) {
+        const qint64 frame = result.firstFrame + fi;
+        writeFrame(fi, [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
+    }
+    emit framesReady(result.firstFrame, result.count);
 }

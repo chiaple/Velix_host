@@ -177,14 +177,30 @@ MainWindow::MainWindow(QWidget *parent)
     m_runner->setChannelReader(readChannel);
     // function 里 ctx.var("名字")：最近一次运行流程时的值(流程用「设变量」改阈值、切阶段，function 跟着变)；
     // 没运行过的变量用「变量」里设的值
-    m_functions->setVariableReader([this](const QString &name) -> std::optional<QString> {
-        const Automation::Variables &running = m_runner->variables();
-        if (running.contains(name))
-            return running.value(name);
+    // function 最长延时：默认放到后台线程算，输出最多落后 200 ms(设置 → 数据 里改；0 = 当场算)
+    m_functions->setMaxDelayMs(QSettings().value(QStringLiteral("functions/maxDelayMs"),
+                                                 FunctionManager::kDefaultMaxDelayMs).toInt());
+    connect(m_functions, &FunctionManager::framesSkipped, this, [this](int count) {
+        m_skippedFunctionFrames += count;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QString key = QStringLiteral("function-skip");
+        if (now - m_perfHinted.value(key, 0) < 60000)
+            return;
+        m_perfHinted.insert(key, now);
+        m_console->appendInfo(tr("function 在后台算不过来，跳过了 %L1 帧没算(这些帧的输出留空)。"
+                                 "可以把脚本写简单些，或者在「设置」→「数据」里把「function 最长延时」调大")
+                                  .arg(m_skippedFunctionFrames));
+        m_skippedFunctionFrames = 0;
+    });
+    m_functions->setVariableSource([this] {
+        FunctionVariables variables;
         const Automation::Variables &globals = m_automation->variables();
-        if (globals.contains(name))
-            return globals.value(name);
-        return std::nullopt;
+        for (auto it = globals.cbegin(); it != globals.cend(); ++it)
+            variables.insert(it.key(), it.value());
+        const Automation::Variables &running = m_runner->variables();  // 流程里的值优先
+        for (auto it = running.cbegin(); it != running.cend(); ++it)
+            variables.insert(it.key(), it.value());
+        return variables;
     });
     m_channelSender->setCommandStore(m_commands);
     QSettings sendSettings;
@@ -596,6 +612,11 @@ void MainWindow::setupToolBar()
             m_store->setCapacity(frames);
             QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
         };
+        actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
+        actions.setFunctionMaxDelay = [this](int ms) {
+            m_functions->setMaxDelayMs(ms);
+            QSettings().setValue(QStringLiteral("functions/maxDelayMs"), m_functions->maxDelayMs());
+        };
         actions.exportConfig = [this] { exportConfig(); };
         actions.importConfig = [this] { importConfig(); };
         actions.restoreImport = [this] {
@@ -906,7 +927,7 @@ void MainWindow::updatePerfHint()
         switch (kind) {
         case PerfMonitor::Kind::Function:
             return tr("每来一帧数据(持续生成时每个采样点)都要跑一遍脚本：把脚本写简单些(循环、大数组放到 ctx.state 里只算一次)，"
-                      "或者降低设备的发送帧率 / 持续生成的采样率");
+                      "降低设备的发送帧率 / 持续生成的采样率，或者在「设置」→「数据」里给 function 设一个最长延时(放到后台算)");
         case PerfMonitor::Kind::Waveform:
             return tr("画的点太多：减少横轴显示的点数、少显示几个通道，或者把这个波形图缩小一些");
         case PerfMonitor::Kind::Rules:

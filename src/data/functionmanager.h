@@ -15,74 +15,17 @@
 #include <vector>
 
 #include "data/functiondefinition.h"
+#include "data/functionscript.h"
 
 class ChannelStore;
-class QJSEngine;
 class ScriptWatchdog;
-
-// function 脚本里的 ctx：这一帧的设备数据(ctx.value("通道名"))、帧号、时间、采样率、跨帧状态
-class FunctionContext : public QObject
-{
-    Q_OBJECT
-    Q_PROPERTY(qint64 frame READ frame)
-    Q_PROPERTY(double time READ time)
-    Q_PROPERTY(double rate READ rate)
-    Q_PROPERTY(QJSValue state READ state)
-
-public:
-    explicit FunctionContext(QObject *parent = nullptr)
-        : QObject(parent)
-    {
-    }
-
-    // 按名字找这一帧里是第几路：名字 → 第几路的表一批帧建一次，每帧只换指向的那一行，不再每帧每个 function 建一张表
-    Q_INVOKABLE double value(const QString &name) const
-    {
-        if (!m_columns || !m_row)
-            return 0.0;
-        const int column = m_columns->value(name, -1);
-        return column >= 0 && column < m_row->size() ? double(m_row->at(column)) : 0.0;
-    }
-    // 自动化的变量：ctx.var("阈值")。值像数就是数，不然是文字；没有这个变量是 undefined。
-    // 流程正在跑或跑过时是最近一次运行里的值，没跑过是「变量」里设的值(见 FunctionManager::setVariableReader)
-    Q_INVOKABLE QJSValue var(const QString &name) const;
-    using VariableReader = std::function<std::optional<QString>(const QString &name)>;
-    void setVariableReader(const VariableReader *reader) { m_variableReader = reader; }
-    qint64 frame() const { return m_frame; }
-    double time() const { return m_time; }
-    double rate() const { return m_rate; }
-    QJSValue state() const { return m_state; }
-
-    void setFrame(qint64 frame) { m_frame = frame; }
-    void setTime(double time) { m_time = time; }
-    void setRate(double rate) { m_rate = rate; }
-    // columns：名字(地址、设备给的名字、显示的名字)→ 帧里第几路；row：这一帧。两个都由调用的人保管，算完 clearValues
-    void setValues(const QHash<QString, int> *columns, const QList<float> *row)
-    {
-        m_columns = columns;
-        m_row = row;
-    }
-    void setState(const QJSValue &state) { m_state = state; }
-    void clearValues()
-    {
-        m_columns = nullptr;
-        m_row = nullptr;
-    }
-
-private:
-    qint64 m_frame = 0;
-    double m_time = 0.0;
-    double m_rate = 0.0;
-    const QHash<QString, int> *m_columns = nullptr;
-    const QList<float> *m_row = nullptr;
-    QJSValue m_state;
-    const VariableReader *m_variableReader = nullptr;  // 指向 FunctionManager 里那一份
-};
 
 // function：一段 JavaScript(function tick(ctx))，执行一次，返回一个数(一路输出)或 {key: 值}(多路输出)，
 // 每路输出是 ChannelStore 里的一个通道。
 //   - 有设备数据时跟着每一帧算；没有设备数据时每 20 ms 按经过的时间、以 tick.sampleRate(默认 1000 Hz)补帧
 //   - 脚本放在看门狗(ScriptWatchdog)下执行，超过 100 ms 就打断，这个 function 暂停并发 functionStateChanged
+//   - 「最长延时」(setMaxDelayMs)：0 是当场算(界面等它算完)；大于 0 时放到后台线程算，界面不等，
+//     输出晚一点写回去再发 framesReady。后台跟不上、排队超过最长延时的帧不算(输出留空，发 framesSkipped)
 //   - 输出通道的编号跟着数据中心调整(virtualChannelRemoved / virtualChannelInserted)：删了别的通道也不会写错地方
 //   - 保存时记下每个输出在数据中心的位置，恢复布局 / 回放时放回原位，工作台上绑的通道不会错位
 // 以前的「虚拟通道」(布局、录制里的 virtualChannels)读进来时转成一路输出的 function，见 setDefinitions。
@@ -114,8 +57,15 @@ public:
     int functionCount() const { return int(m_functions.size()); }
     QString functionError(int functionIndex) const;  // 空 = 正常运行
 
-    // function 里 ctx.var("名字") 读自动化的变量：主窗口接上(引擎不认识自动化)
-    void setVariableReader(const FunctionContext::VariableReader &reader) { m_variableReader = reader; }
+    // function 里 ctx.var("名字") 读自动化的变量：主窗口接上(引擎不认识自动化)。
+    // 每批帧取一次快照(后台线程不能直接去读主线程的流程)
+    void setVariableSource(const std::function<FunctionVariables()> &source) { m_variableSource = source; }
+
+    // 最长延时(毫秒)：0 = 当场算；大于 0 = 后台线程算，输出最多落后这么久，再晚的帧跳过不算
+    static constexpr int kDefaultMaxDelayMs = 200;  // 程序里的默认值(设置里能改)；测试里构造出来是 0
+    static constexpr int kMaxDelayLimitMs = 5000;
+    int maxDelayMs() const;
+    void setMaxDelayMs(int ms);
 
     // 与设备到达时间相同的单调时钟(秒)。回放时传录制时间；测试可传确定的时间
     void processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame = -1);
@@ -144,11 +94,25 @@ signals:
     // 控件记着的通道编号不用跟着这些删 / 插挪(放回去还是原来的编号)
     void definitionsReplacing();
     void definitionsReplaced();
+    // 后台算不过来，跳过了这么多帧没算(输出留空)
+    void framesSkipped(int count);
 
 private:
     struct Runtime;
+    struct Worker;
+    struct WorkerState;
+    struct Job;
+    struct Result;
 
-    bool compile(const FunctionDefinition &definition, Runtime &runtime, QString *error);
+    // 编译脚本(当场算时在主线程，后台算时在后台线程)，给 runtime 发一个新编号
+    bool compileScript(const FunctionDefinition &definition, Runtime &runtime, QString *error);
+    void releaseScript(Runtime &runtime);  // 不要这份脚本了(后台的也删掉)
+    void startWorker();
+    void stopWorker();
+    void post(Job job, bool wait = false);
+    static Result compute(WorkerState &state, const Job &job);
+    void applyResult(const Result &result);
+    void refreshVariables();
     void removeOutputs(Runtime &runtime);
     // 输出追加到最后。runtime 必须已经在 m_functions 里
     void appendOutputs(Runtime &runtime);
@@ -164,7 +128,14 @@ private:
     ChannelStore *m_store;
     std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<std::unique_ptr<Runtime>> m_functions;
-    FunctionContext::VariableReader m_variableReader;
+    std::function<FunctionVariables()> m_variableSource;
+    FunctionVariables m_variables;  // 这一批帧用的变量快照
+    std::unique_ptr<Worker> m_worker;  // 后台线程(最长延时大于 0 时才有)
+    int m_maxDelayMs = 0;
+    quint64 m_nextId = 0;
+    quint64 m_generation = 0;  // 清数据、整套换定义时加一：后台交回来的旧结果对不上就不用
+    int m_inFlight = 0;        // 交给后台还没回来的批数
+    bool m_idleInFlight = false;  // 后台正在补帧
     QTimer m_idleTimer;
     QElapsedTimer m_clock;
     double m_lastActualTime = -1.0;
