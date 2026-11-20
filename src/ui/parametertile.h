@@ -9,6 +9,7 @@
 #include "ui/tile.h"
 
 class ChannelStore;
+class QMenu;
 class QLabel;
 class QLineEdit;
 class QTableWidget;
@@ -46,6 +47,10 @@ public:
     enum class Format { Decimal = 0, Hex = 1, Binary = 2 };
     static QString formatValue(double value, Format format, int decimals);
     void refresh();  // 按现在的通道重新列表 / 刷新当前值(定时器调；测试直接调)
+
+    // 右键表头弹出的菜单里放哪些项(现在是「恢复默认列宽」)。单独拿出来，测试不用真的弹菜单
+    // (macOS 上是系统原生菜单，测试里拿不到)
+    void fillHeaderMenu(QMenu *menu);
 
 protected:
     void showEvent(QShowEvent *event) override;

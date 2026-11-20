@@ -278,30 +278,19 @@ void TestParameterTile::columnWidths()
     other.loadJson(tile.toJson());
     QCOMPARE(other.findChild<QTableWidget *>()->columnWidth(0), 150);
 
-    // 恢复默认列宽(右键表头的菜单项)：拖过的不要了，不再存
+    // 恢复默认列宽(右键表头的菜单项)：拖过的不要了，不再存。
+    // 菜单内容用 fillHeaderMenu 建，不真的弹菜单：macOS 上是系统原生菜单，CI 机器上一弹就关，测试里拿不到
     auto *header = table->horizontalHeader();
     QVERIFY(header->contextMenuPolicy() == Qt::CustomContextMenu);
+    QMenu menu;
+    tile.fillHeaderMenu(&menu);
     bool found = false;
-    QTimer::singleShot(0, [&found] {
-        // macOS 上右键菜单是系统原生菜单，activePopupWidget() 拿不到；对应的 QMenu 对象还在顶层窗口里
-        QList<QMenu *> menus;
-        if (auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
-            menus << popup;
-        for (QWidget *widget : QApplication::topLevelWidgets()) {
-            if (auto *menu = qobject_cast<QMenu *>(widget); menu && !menus.contains(menu))
-                menus << menu;
+    for (QAction *action : menu.actions()) {
+        if (action->text() == QStringLiteral("恢复默认列宽")) {
+            found = true;
+            action->trigger();
         }
-        for (QMenu *menu : std::as_const(menus)) {
-            for (QAction *action : menu->actions()) {
-                if (!found && action->text() == QStringLiteral("恢复默认列宽")) {
-                    found = true;
-                    action->trigger();
-                    menu->close();
-                }
-            }
-        }
-    });
-    emit header->customContextMenuRequested(QPoint(5, 5));
+    }
     QVERIFY(found);
     QVERIFY(tile.toJson().value("settings").toObject().value("columnWidths").toArray().isEmpty());
     QCOMPARE(table->columnWidth(0), 80);

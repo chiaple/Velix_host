@@ -71,10 +71,7 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     header->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(header, &QWidget::customContextMenuRequested, this, [this, header](const QPoint &pos) {
         QMenu menu;
-        menu.addAction(tr("恢复默认列宽"), this, [this] {
-            m_columnWidths.clear();
-            applyColumnWidths();
-        });
+        fillHeaderMenu(&menu);
         menu.exec(header->mapToGlobal(pos));
     });
     m_table->viewport()->installEventFilter(this);
@@ -168,6 +165,14 @@ QString ParameterTile::deviceName(int channel) const
 {
     const ChannelStore::Channel &c = m_store->channel(channel);
     return c.deviceName.isEmpty() ? c.name : c.deviceName;
+}
+
+void ParameterTile::fillHeaderMenu(QMenu *menu)
+{
+    menu->addAction(tr("恢复默认列宽"), this, [this] {
+        m_columnWidths.clear();
+        applyColumnWidths();
+    });
 }
 
 void ParameterTile::applyColumnWidths()
