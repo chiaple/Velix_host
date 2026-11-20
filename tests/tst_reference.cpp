@@ -1005,6 +1005,16 @@ void TestReference::scrollingMatchesFullRedraw()
         store.appendFrames(rows);
     };
     append(20000);
+    // 一路 function 输出：后台算的输出晚一点才写回去(下面每步补写前两步的帧)
+    const int output = store.addVirtualChannel(QStringLiteral("f"), QString(), Qt::green);
+    auto writeOutput = [&](qint64 from, qint64 to) {
+        for (qint64 frame = from; frame < to; ++frame)
+            store.setSampleAtFrame(output, frame, 2009.0f + float(std::cos(double(frame) * 0.02)));
+    };
+    // 输出比设备数据晚 1000 帧才写回来(5000 帧/秒时晚 200 ms，超过一块 256 帧，落在左边留着的那部分里)
+    constexpr qint64 kLag = 1000;
+    qint64 written = total - kLag;
+    writeOutput(0, written);
     TimeWindow time(&store); time.setSize(window);
     WaveformView view(&store, &time);
     view.resize(700, 300); view.setShowAllChannels(true); view.setManualYRange(2007.5, 2013.5);
@@ -1015,8 +1025,10 @@ void TestReference::scrollingMatchesFullRedraw()
     const auto scrolledBefore = view.scrolledFrames();
     for (int step = 0; step < 25; ++step) {
         append(step % 5 == 0 ? 1 : 9);  // 每次挪的列数不一样
-        if (step == 12)  // 左边还在画面里的历史数据被改写(比如 function 重算)：这一帧要整个重画
-            store.setSampleAtFrame(0, time.currentRange().firstFrameNumber + window / 3, 2013.0f);
+        writeOutput(written, total - kLag);  // 晚到的输出现在才写回来
+        written = total - kLag;
+        if (step == 12)  // 左边还在画面里的历史数据被改写：从改过的地方往右重画
+            store.setSampleAtFrame(output, time.currentRange().firstFrameNumber + window / 3, 2013.0f);
         const QImage scrolled = view.grab().toImage();
         view.m_scrollState.valid = false;  // 强制整个重画，跟上面的结果比
         const QImage full = view.grab().toImage();

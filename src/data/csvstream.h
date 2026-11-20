@@ -17,7 +17,8 @@ public:
     bool start(const QString &path, const ChannelStore &store, QString *error = nullptr);
     // 写上次以来新收到的帧。frameIntervalUs > 0 时「时间 (s)」那一列有值(设备的 #DT 可能连上一会儿才到)。
     // 写失败返回 false(磁盘满了这种)，文件会关掉
-    bool flush(const ChannelStore &store, double frameIntervalUs, QString *error = nullptr);
+    // readyFrames：只写到这一帧之前(function 在后台算时，最近几帧的输出还没写回来，先不写，下次再写)；-1 = 全写
+    bool flush(const ChannelStore &store, double frameIntervalUs, QString *error = nullptr, qint64 readyFrames = -1);
     void stop(const ChannelStore &store, double frameIntervalUs);
 
     bool isActive() const { return m_file.isOpen(); }

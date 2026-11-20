@@ -262,7 +262,10 @@ void WaveformView::requestVisualFrame()
 
 bool WaveformView::needsFrame() const
 {
-    const bool newData = !m_window->isPaused() && m_store->totalFrames() != m_lastRefreshTotal;
+    // 帧数变了是新数据；帧数没变但旧帧被改写了(function 在后台算完晚一点写回去，设备停了以后也会来最后一批)也要重画，
+    // 暂停时也画：停住的那一段里 function 的输出可能是刚算好的
+    const bool newData = (!m_window->isPaused() && m_store->totalFrames() != m_lastRefreshTotal)
+        || m_store->rewriteRevision() != m_lastRewriteRevision;
     const double presentation = m_window->playbackPresentationEnd();
     const bool moved = std::isfinite(presentation) && std::abs(presentation - m_lastPresentedEnd) > 1e-6;
     return m_frameDirty || m_yAnimating || m_window->isTransitioning() || newData || moved
@@ -275,6 +278,7 @@ bool WaveformView::displayFrame(quint64 serial)
     m_window->beginPresentationFrame(serial);
     if (!needsFrame()) return false;
     m_lastRefreshTotal = m_store->totalFrames();
+    m_lastRewriteRevision = m_store->rewriteRevision();
     m_displayRange = m_window->currentRange();
     m_frameDirty = false;
     m_countFramePending = true;
@@ -293,6 +297,7 @@ void WaveformView::onTick()
     } else {
         if (needsFrame()) QWidget::update();
         m_lastRefreshTotal = m_store->totalFrames();
+        m_lastRewriteRevision = m_store->rewriteRevision();
         m_frameDirty = false;
     }
     if (m_fpsClock.elapsed() >= 1000) countFrameRate();
@@ -1002,17 +1007,23 @@ void WaveformView::paintEvent(QPaintEvent *)
             // 所以从上一帧最后收到的那块开头起都重画，左边只检查更早的数据有没有被改写
             const double recent = double(last.total - RingBuffer<float>::kChunkSize);
             const int recentColumn = int(std::floor((denseOrigin + recent * xScale - plot.left()) * dpr));
-            const int redrawFrom = std::min(canvas.width() - shift, recentColumn) - 4;
-            // 左边留着的那部分用到的数据(多算一组和线宽)，从上一帧到现在有没有被改写
+            int redrawFrom = std::min(canvas.width() - shift, recentColumn) - 4;
+            // 左边留着的那部分用到的数据(多算一组和线宽)，从上一帧到现在有没有被改写。
+            // 改写过(function 在后台算完晚一点写回去)：从最早改过的那一块往右重画，更左边的照样留着
             const double lastFrame = ((double(redrawFrom + 2) / dpr + plot.left()) - denseOrigin) / xScale
                                      + std::ceil(framesPerColumn) + 1.0;
             const qsizetype keep = qBound<qsizetype>(0, qsizetype(lastFrame) - (firstFrameNumber - extra) + 1, count + extra);
-            bool unchanged = redrawFrom > 0;
-            for (size_t i = 0; unchanged && i < traces.size(); ++i) {
+            for (size_t i = 0; redrawFrom > 0 && i < traces.size(); ++i) {
                 const auto &samples = m_store->channel(traces[i].get().channel).samples;
-                unchanged = samples.rangeRevision(first - extra, keep) <= last.revisions[i];
+                const qsizetype changed = samples.firstChangedSince(first - extra, keep, last.revisions[i]);
+                if (changed < 0)
+                    continue;
+                // 改过的那一帧前面一组也会画到它的列里(降采样按组画最小到最大)，多退一组和线宽
+                const double frame = double(firstFrameNumber - extra + changed) - std::ceil(framesPerColumn) - 1.0;
+                const int column = int(std::floor((denseOrigin + frame * xScale - plot.left()) * dpr)) - 4;
+                redrawFrom = std::min(redrawFrom, column);
             }
-            if (unchanged)
+            if (redrawFrom > 0)
                 scrolled = m_columnRaster.beginScrolled(canvas, dpr, shift, redrawFrom);
         }
         if (!scrolled)

@@ -74,6 +74,8 @@ public:
     // 负数切回实时；非负数为当前回放段的录制时间，禁止用墙上时间补帧
     void setInputTimestamp(double seconds) { m_inputTimestamp = seconds; }
     double currentTime() const;
+    // 到这一帧之前，function 的输出都写好了(发过 framesReady)。后台算时比数据中心的帧数少一点
+    qint64 readyFrames() const { return m_readyFrames; }
 
     // 没有设备数据时每次补帧最多花多少毫秒，超时剩下的帧跳过(脚本慢时不让界面卡死)。
     // 程序里一直是默认值；单元测试一次补上万帧还要求一帧不差，放宽(见 tests/scripttimeout.h)
@@ -114,6 +116,7 @@ private:
     static Result compute(WorkerState &state, const Job &job);
     void applyResult(const Result &result);
     void refreshVariables();
+    void markReady(qint64 firstFrame, int count);
     void removeOutputs(Runtime &runtime);
     // 输出追加到最后。runtime 必须已经在 m_functions 里
     void appendOutputs(Runtime &runtime);
@@ -136,6 +139,7 @@ private:
     quint64 m_nextId = 0;
     quint64 m_generation = 0;  // 清数据、整套换定义时加一：后台交回来的旧结果对不上就不用
     int m_inFlight = 0;        // 交给后台还没回来的批数
+    qint64 m_readyFrames = 0;  // 见 readyFrames()
     bool m_idleInFlight = false;  // 后台正在补帧
     QTimer m_idleTimer;
     QElapsedTimer m_clock;

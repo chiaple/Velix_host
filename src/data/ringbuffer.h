@@ -43,6 +43,26 @@ public:
     // 只检查覆盖区间的块版本，供显示缓存判断采样是否改变。
     // 每块 256 个点，内存开销约 0.8%（float）；查询无需重新遍历全部采样。
     // 同一块的邻近写入可能让缓存提前失效，但实际变化绝不会被漏掉。
+    // [from, from + count) 里最早一块版本号比 revision 新的(上次看过以后被改写过)：返回它相对 from 的位置(块开头，
+    // 不小于 0)；都没改过返回 -1。画图时只重画改过的那段用
+    qsizetype firstChangedSince(qsizetype from, qsizetype count, quint64 revision) const
+    {
+        if (from < 0 || from >= m_size || count <= 0 || m_data.empty()) return -1;
+        count = qMin(count, m_size - from);
+        const qsizetype start = (m_head - m_size + capacity()) % capacity();  // 逻辑下标 0 的物理位置
+        qsizetype offset = 0;
+        while (offset < count) {
+            const qsizetype physical = (start + from + offset) % capacity();
+            const qsizetype chunk = physical / kChunkSize;
+            // 这一块在物理上剩下多少个(到块尾或者到环形缓冲区尾)
+            const qsizetype inChunk = qMin(kChunkSize - physical % kChunkSize, capacity() - physical);
+            if (m_chunks[size_t(chunk)] > revision)
+                return qMax<qsizetype>(0, offset - physical % kChunkSize);
+            offset += inChunk;
+        }
+        return -1;
+    }
+
     quint64 rangeRevision(qsizetype from, qsizetype count) const
     {
         if (from < 0 || from >= m_size || count <= 0 || m_data.empty()) return 0;

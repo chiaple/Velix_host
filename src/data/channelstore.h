@@ -96,6 +96,10 @@ public:
     // 虚拟通道写当前帧的样本；和 appendFrames 一起用，覆盖刚才追加的 NaN。
     // 只能写虚拟通道：编号记错了也不会把设备发来的真实数据盖掉
     void setSampleAtFrame(int index, qint64 frameNumber, float value);
+    // 已经存进来的帧又被改过几次(function 在后台算完晚一点写回去)。帧数没变，画图的靠它知道要重画。
+    // 当场算的写入紧跟着新帧，不算(不然暂停的图每来一批都得重画)
+    quint64 rewriteRevision() const { return m_rewriteRevision; }
+    void noteRewrite() { ++m_rewriteRevision; }
     // 没有实际数据时由虚拟时钟补一帧：实际通道填 NaN，虚拟通道填 values 里的值
     void appendVirtualFrame(const QHash<int, float> &values);
 
@@ -136,4 +140,5 @@ private:
     QStringList m_addresses;  // 按设备第几路
     qsizetype m_capacity;
     qint64 m_totalFrames = 0;
+    quint64 m_rewriteRevision = 0;
 };

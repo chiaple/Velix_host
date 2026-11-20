@@ -1108,7 +1108,8 @@ void MainWindow::maybeRecordEvent(const QString &text)
 void MainWindow::flushCsvStream()
 {
     QString error;
-    if (!m_csvStream.flush(*m_store, m_workspace->timeWindow()->frameIntervalUs(), &error)) {
+    // 只写到 function 输出都写好的那一帧：后台算时最近几帧的输出还没回来，先不写，下次再写
+    if (!m_csvStream.flush(*m_store, m_workspace->timeWindow()->frameIntervalUs(), &error, m_functions->readyFrames())) {
         m_csvTimer->stop();
         m_console->appendInfo(tr("CSV 写不进去了，停了：%1(录制照常)").arg(error));
     }

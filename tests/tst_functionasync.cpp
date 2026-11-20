@@ -30,6 +30,7 @@ private slots:
     void everyMsUsesDataTime_data();
     void everyMsUsesDataTime();
     void paceSavedInJson();
+    void lateOutputsMarkedForRedrawAndCsv();
 };
 
 static QList<QList<float>> frames(int count, float base)
@@ -302,6 +303,35 @@ void TestFunctionAsync::paceSavedInJson()
     QVERIFY(FunctionDefinition::fromJson(old, &loaded));
     QCOMPARE(loaded.everyMs, 0);
     QCOMPARE(loaded.everyFrames, 1);
+}
+
+// 后台算的输出晚到：readyFrames 等输出写好了才往前走(录制 CSV 只写到这里)；写回去时 rewriteRevision 加一(波形据此重画)
+void TestFunctionAsync::lateOutputsMarkedForRedrawAndCsv()
+{
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(1000);
+    QVERIFY(addSingle(functions, "slow", "", Qt::red,
+                      "function tick(ctx) { var t = Date.now(); while (Date.now() - t < 2) {} return 1; }", nullptr, kFollow));
+    QSignalSpy ready(&functions, &FunctionManager::framesReady);
+    const quint64 revision = store.rewriteRevision();
+    const QList<QList<float>> batch = frames(20, 0);
+    store.appendFrames(batch);
+    functions.processFramesAt(batch, 0.1, 0);
+    QCOMPARE(functions.readyFrames(), qint64(0));  // 还在后台算
+    QCOMPARE(store.rewriteRevision(), revision);
+    QVERIFY(ready.wait(3000));
+    QCOMPARE(functions.readyFrames(), qint64(20));
+    QVERIFY(store.rewriteRevision() > revision);
+
+    // 当场算：写入紧跟着新帧，不算改写(暂停的图不用每批都重画)
+    functions.setMaxDelayMs(0);
+    const quint64 syncRevision = store.rewriteRevision();
+    store.appendFrames(batch);
+    functions.processFramesAt(batch, 0.2, 20);
+    QCOMPARE(functions.readyFrames(), qint64(40));
+    QCOMPARE(store.rewriteRevision(), syncRevision);
 }
 
 QTEST_GUILESS_MAIN(TestFunctionAsync)

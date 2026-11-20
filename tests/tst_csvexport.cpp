@@ -272,6 +272,9 @@ void TestCsvExport::streamWhileRecording()
     QVERIFY(stream.flush(store, 0.0));  // 没新数据
     const float nan = std::numeric_limits<float>::quiet_NaN();
     store.appendFrames({{3.0f, nan}, {4.0f, 5.0f}});
+    // function 在后台算时：只写到输出写好的那一帧(这里是第 2 帧之前)，第 2 帧下次再写
+    QVERIFY(stream.flush(store, 1000.0, nullptr, 2));
+    QCOMPARE(stream.rowsWritten(), 1);
     QVERIFY(stream.flush(store, 1000.0));
     store.appendFrames({{6.0f, 7.0f}});
     stream.stop(store, 1000.0);

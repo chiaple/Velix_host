@@ -406,6 +406,7 @@ void FunctionManager::clear()
         releaseScript(*runtime);
     m_functions.clear();
     ++m_generation;  // 数据中心重来了：还在后台算的旧帧不要了(帧号从 0 重数，写回去会写错地方)
+    m_readyFrames = 0;
     m_inFlight = 0;
     m_idleInFlight = false;
     m_lastActualTime = -1.0;
@@ -638,7 +639,7 @@ void FunctionManager::advanceIdleTo(double seconds)
             run(fn, frame, time, rate, nullptr, nullptr, [&values](int index, float value) { values.insert(index, value); });
         }
         m_store->appendVirtualFrame(values);
-        emit framesReady(frame, 1);
+        markReady(frame, 1);
     }
     reportBusyTime();
 }
@@ -683,6 +684,13 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
     }
 }
 
+// 发 framesReady，顺便记下输出写到哪一帧了(见 readyFrames)
+void FunctionManager::markReady(qint64 firstFrame, int count)
+{
+    m_readyFrames = qMax(m_readyFrames, firstFrame + count);
+    emit framesReady(firstFrame, count);
+}
+
 void FunctionManager::refreshVariables()
 {
     if (m_variableSource)
@@ -708,7 +716,7 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
             emit definitionsReplaced();
         }
         if (m_inFlight == 0) {
-            emit framesReady(firstFrame, int(frames.size()));
+            markReady(firstFrame, int(frames.size()));
             return;
         }
         // 前面还有在后台算的：排在它们后面，framesReady 按帧的先后发
@@ -767,7 +775,7 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         }
     }
     reportBusyTime();
-    emit framesReady(firstFrame, int(frames.size()));
+    markReady(firstFrame, int(frames.size()));
 }
 
 // 交给后台线程算，算完把结果排回主线程(applyResult)。wait：在这里等它算完(不跳帧)
@@ -907,7 +915,7 @@ void FunctionManager::applyResult(const Result &result)
             QHash<int, float> values;
             writeFrame(fi, [&values](int index, float value) { values.insert(index, value); });
             m_store->appendVirtualFrame(values);
-            emit framesReady(frame, 1);
+            markReady(frame, 1);
         }
         return;
     }
@@ -915,5 +923,7 @@ void FunctionManager::applyResult(const Result &result)
         const qint64 frame = result.firstFrame + fi;
         writeFrame(fi, [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
     }
-    emit framesReady(result.firstFrame, result.count);
+    if (!result.values.isEmpty())
+        m_store->noteRewrite();  // 晚到的输出：画图的要重画这一段
+    markReady(result.firstFrame, result.count);
 }

@@ -273,6 +273,7 @@ private:
 
     double m_lastPresentedEnd = -1.0;
     qint64 m_lastRefreshTotal = -1;  // 只由刷新定时器推进；背景重绘不能吞掉正常刷新
+    quint64 m_lastRewriteRevision = 0;  // 上次画的时候数据中心的改写次数(见 ChannelStore::rewriteRevision)
 
     // 纵轴范围。自适应时每次画完记下当时的范围，切到手动时就从看到的样子接着调
     bool m_autoY = true;

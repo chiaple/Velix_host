@@ -25,13 +25,13 @@ bool CsvStream::start(const QString &path, const ChannelStore &store, QString *e
     return true;
 }
 
-bool CsvStream::flush(const ChannelStore &store, double frameIntervalUs, QString *error)
+bool CsvStream::flush(const ChannelStore &store, double frameIntervalUs, QString *error, qint64 readyFrames)
 {
     if (!m_file.isOpen())
         return false;
-    const qint64 total = store.totalFrames();
-    if (total < m_next)
+    if (store.totalFrames() < m_next)
         m_next = 0;  // 数据被清空过，帧号从头数
+    const qint64 total = readyFrames >= 0 ? qBound(m_next, readyFrames, store.totalFrames()) : store.totalFrames();
     if (total == m_next)
         return true;
     if (!m_headerWritten) {
