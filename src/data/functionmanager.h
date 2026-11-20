@@ -76,6 +76,9 @@ public:
     double currentTime() const;
     // 到这一帧之前，function 的输出都写好了(发过 framesReady)。后台算时比数据中心的帧数少一点
     qint64 readyFrames() const { return m_readyFrames; }
+    // 等后台把交过去的都算完、写回数据中心再返回(这期间不跳帧)。导出 CSV、停止录制写 CSV 前调，
+    // 最后那一点 function 的输出才不会是空的。当场算时什么都不做
+    void finishPending();
 
     // 没有设备数据时每次补帧最多花多少毫秒，超时剩下的帧跳过(脚本慢时不让界面卡死)。
     // 程序里一直是默认值；单元测试一次补上万帧还要求一帧不差，放宽(见 tests/scripttimeout.h)

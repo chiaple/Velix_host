@@ -344,8 +344,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveState);
     // 录着就退出：CSV 把最后这一点也写进去(录制文件每段都是马上写的，不用管)
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
-        if (m_csvStream.isActive())
+        if (m_csvStream.isActive()) {
+            m_functions->finishPending();  // function 在后台算的最后一点也写进去
             m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
+        }
     });
 }
 
@@ -1027,6 +1029,7 @@ void MainWindow::toggleRecording()
         m_console->appendInfo(tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded()));
         if (m_csvStream.isActive()) {
             m_csvTimer->stop();
+            m_functions->finishPending();  // 等 function 在后台算完，最后一点的输出才不是空的
             m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
             m_console->appendInfo(m_csvStream.framesLost() > 0
                                       ? tr("CSV 存在 %1(%L2 行；%L3 帧来不及写，被挤出了缓冲区)")

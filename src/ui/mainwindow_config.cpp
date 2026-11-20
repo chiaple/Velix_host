@@ -329,6 +329,8 @@ void MainWindow::exportCsv()
     if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
         path += QStringLiteral(".csv");
 
+    // function 在后台算的：等它把交过去的都算完、写回来，最近那一点的输出才不是空的
+    m_functions->finishPending();
     // 对话框打开期间数据还在进来，最老的帧可能被挤出缓冲区：再截一次，保证每一行都有数据
     const CsvExport::Range range = CsvExport::clampToBuffer(*m_store, dialog.range());
     const QList<int> channels = dialog.channels();

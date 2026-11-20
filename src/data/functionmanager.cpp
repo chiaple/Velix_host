@@ -39,6 +39,7 @@ struct FunctionManager::WorkerState
     QHash<quint64, std::shared_ptr<FunctionScript>> scripts;
     QHash<quint64, int> outputCounts;
     QSet<quint64> failed;  // 出过错的：不再跑，等主线程换新的
+    std::atomic<bool> noSkip{false};  // 主线程在等后台算完(导出、停止录制)：排队再久也不跳帧
 };
 
 struct FunctionManager::Worker
@@ -818,7 +819,8 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
         result.firstFrame = job.firstFrame;
         result.ids = job.ids;
         const int frames = int(job.times.size());
-        if (job.posted.elapsed() > job.maxDelayMs && !job.ids.isEmpty()) {
+        const bool mayskip = !state.noSkip.load();
+        if (mayskip && job.posted.elapsed() > job.maxDelayMs && !job.ids.isEmpty()) {
             // 排队太久(后台算不过来)：这一批不算了，输出留空，好让后面的赶上来
             result.count = job.idle ? 0 : frames;
             result.skipped = frames;
@@ -829,7 +831,7 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
             budget.start();
             int done = 0;
             for (int fi = 0; fi < frames; ++fi) {
-                if (job.idle && fi > 0 && job.posted.elapsed() > job.maxDelayMs) {
+                if (mayskip && job.idle && fi > 0 && job.posted.elapsed() > job.maxDelayMs) {
                     result.skipped = frames - fi;  // 补帧来不及：后面的不补了
                     result.waitedMs = int(job.posted.elapsed());
                     break;
@@ -863,6 +865,19 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
         }
         return result;
     }
+}
+
+void FunctionManager::finishPending()
+{
+    if (!m_worker || m_inFlight == 0)
+        return;
+    // 在后台排一个空任务等它跑完：前面排着的都算完了(这期间排队再久也不跳)。
+    // 它们的结果排在主线程的事件队列里，当场用掉，写回数据中心
+    const auto state = m_worker->state;
+    state->noSkip.store(true);
+    QMetaObject::invokeMethod(m_worker->object, [] {}, Qt::BlockingQueuedConnection);
+    state->noSkip.store(false);
+    QCoreApplication::sendPostedEvents(this, QEvent::MetaCall);
 }
 
 void FunctionManager::applyResult(const Result &result)

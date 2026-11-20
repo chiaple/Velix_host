@@ -31,6 +31,7 @@ private slots:
     void everyMsUsesDataTime();
     void paceSavedInJson();
     void lateOutputsMarkedForRedrawAndCsv();
+    void finishPendingComputesEverything();
 };
 
 static QList<QList<float>> frames(int count, float base)
@@ -332,6 +333,38 @@ void TestFunctionAsync::lateOutputsMarkedForRedrawAndCsv()
     functions.processFramesAt(batch, 0.2, 20);
     QCOMPARE(functions.readyFrames(), qint64(40));
     QCOMPARE(store.rewriteRevision(), syncRevision);
+}
+
+// 导出、停止录制前 finishPending：交给后台的都算完、写回来才返回，排队再久也不跳(平时会跳)
+void TestFunctionAsync::finishPendingComputesEverything()
+{
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(20);
+    QVERIFY(addSingle(functions, "slow", "", Qt::red,
+                      "function tick(ctx) { var t = Date.now(); while (Date.now() - t < 2) {} return ctx.value('A') + 1; }",
+                      nullptr, kFollow));
+    QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
+    for (int batch = 0; batch < 5; ++batch) {  // 5 批 × 20 帧 × 2 ms：后面几批排队远超 20 ms
+        const QList<QList<float>> part = frames(20, float(batch * 20));
+        store.appendFrames(part);
+        functions.processFramesAt(part, 0.01 * (batch + 1), qint64(batch) * 20);
+    }
+    functions.finishPending();
+    QCOMPARE(functions.readyFrames(), qint64(100));
+    QCOMPARE(skipped.size(), 0);
+    for (int frame = 0; frame < 100; ++frame)
+        QCOMPARE(store.valueAt(1, frame), float(frame) + 1.0f);
+
+    // 之后照常：跟不上还是跳
+    for (int batch = 5; batch < 10; ++batch) {
+        const QList<QList<float>> part = frames(20, float(batch * 20));
+        store.appendFrames(part);
+        functions.processFramesAt(part, 0.01 * (batch + 1), qint64(batch) * 20);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(functions.readyFrames() == 200, 3000);
+    QVERIFY(!skipped.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestFunctionAsync)
