@@ -146,10 +146,12 @@ void TestFrameTime::playbackPauseAndResume()
     // 录制时间用真实经过的时间(跟真的回放一样，包按录制时的间隔到)。以前写死每包 10 ms，
     // 慢机器上 qWait(10) 实际等了二三十毫秒，录制时间跟到达时间对不上，显示延迟就算偏了(macOS 打包时失败)
     QElapsedTimer recording; recording.start();
+    // 先等再送：送完最后一包马上检查。反过来的话，慢机器上最后那次 qWait(10) 可能等了 100 ms 以上，
+    // 显示早就追上了最新数据(显示延迟就是 100 ms)，「显示比最新晚」那一项就失败(macOS 打包时失败过)
     auto feed = [&] {
+        QTest::qWait(10);
         store.appendFrames(QList<QList<float>>(30, {1.0f}));
         window.notePlaybackFrames(double(recording.elapsed()), 1);
-        QTest::qWait(10);
     };
     while (recording.elapsed() <= 300)
         feed();
