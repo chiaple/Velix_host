@@ -133,6 +133,12 @@ QJsonObject colorsToJson(const QHash<QString, QColor> &colors)
 void syncSystemColorScheme()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    // 模式没变就不再告诉系统：Windows 上每设一次都会让所有窗口收到一次样式变化、全部控件重新套样式，
+    // 拖「流动速度」这种跟配色无关的滑条时也会(tst_theme lightweightThemeChanges 在 Windows 上就是这样失败的)
+    static int applied = -1;
+    if (int(g_settings.mode) == applied)
+        return;
+    applied = int(g_settings.mode);
     QStyleHints *hints = QGuiApplication::styleHints();
     switch (g_settings.mode) {
     case Mode::Dark:
