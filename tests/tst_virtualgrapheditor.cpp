@@ -31,6 +31,9 @@
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/channellistmodel.h"
 #include "ui/functiondialog.h"
+#include "ui/codeeditor.h"
+#include "data/functionscript.h"
+#include <QLabel>
 #include "ui/shortcutdialog.h"
 #include "ui/shortcuts.h"
 #include "ui/standardbuttontext.h"
@@ -66,6 +69,8 @@ private slots:
     void bindingsFollowRemovedChannels();
     void runModeFollowsGraphSource();
     void paceSavedFromDialog();
+    void examplesCompileAndTry();
+    void syntaxErrorMarkedWhileTyping();
     void shortcutsSaveAndConflict();
     void zoomAroundMouseWhenPaused();
     void pointsOnlyDraws();
@@ -539,6 +544,77 @@ void TestVirtualGraphEditor::paceSavedFromDialog()
     editMode->setCurrentIndex(1);
     emit editMode->activated(1);  // 持续生成：计算频率不显示
     QVERIFY(!edit.findChild<QComboBox *>("functionPace")->isVisible());
+}
+
+// 示例代码都能编译；选 Clarke：变成两路输出，「试一下」按代码列出三相输入，算出 α / β；
+// 低通连点两次 ctx.state 接着累积，「从头开始」重来
+void TestVirtualGraphEditor::examplesCompileAndTry()
+{
+    for (const auto &example : FunctionDialog::examples()) {
+        FunctionDefinition def;
+        def.name = example.title;
+        def.code = example.code;
+        def.outputs = example.outputs;
+        QString error;
+        QVERIFY2(FunctionScript::check(def, &error), qPrintable(example.title + error));
+    }
+    QCOMPARE(FunctionScript::referencedChannels("ctx.value('a') + ctx.value(\"b c\") + ctx.value(`a`) + ctx.value( 'd' )"),
+             QStringList({"a", "b c", "d"}));
+
+    ChannelStore store;
+    store.applyMeta({{"A相", "A"}, {"B相", "A"}, {"C相", "A"}});
+    FunctionManager functions(&store);
+    FunctionDialog dialog(&store, &functions);
+    const auto examples = FunctionDialog::examples();
+    dialog.applyExample(examples.at(4));  // Clarke
+    auto *inputs = dialog.findChild<QTableWidget *>("functionTryInputs");
+    auto *result = dialog.findChild<QLabel *>("functionTryResult");
+    QVERIFY(inputs && result);
+    QCOMPARE(inputs->rowCount(), 3);
+    QCOMPARE(inputs->item(0, 0)->text(), QStringLiteral("A相"));
+    inputs->item(0, 1)->setText("1");
+    inputs->item(1, 1)->setText("-0.5");
+    inputs->item(2, 1)->setText("-0.5");
+    dialog.findChild<QPushButton *>("functionTry")->click();
+    QVERIFY2(result->text().contains(QStringLiteral("Iα = 1 A")), qPrintable(result->text()));
+    QVERIFY(result->text().contains(QStringLiteral("Iβ = 0 A")));
+    dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    QCOMPARE(functions.functionCount(), 1);
+    QCOMPARE(functions.definition(0).outputs.size(), 2);
+
+    FunctionDialog lowPass(&store, &functions);
+    lowPass.applyExample(examples.at(3));
+    auto *lowInputs = lowPass.findChild<QTableWidget *>("functionTryInputs");
+    auto *lowResult = lowPass.findChild<QLabel *>("functionTryResult");
+    QCOMPARE(lowInputs->rowCount(), 1);
+    lowInputs->item(0, 1)->setText("0");
+    lowPass.findChild<QPushButton *>("functionTry")->click();  // 第 1 次：y = 0
+    lowInputs->item(0, 1)->setText("10");
+    lowPass.findChild<QPushButton *>("functionTry")->click();  // 第 2 次：y = 0 + 0.1 × 10 = 1
+    QVERIFY2(lowResult->text().startsWith(QStringLiteral("第 2 次")), qPrintable(lowResult->text()));
+    QVERIFY(lowResult->text().contains(QStringLiteral("= 1")));
+    lowPass.findChild<QPushButton *>("functionTryReset")->click();
+    lowPass.findChild<QPushButton *>("functionTry")->click();  // 从头：y = 10
+    QVERIFY2(lowResult->text().startsWith(QStringLiteral("第 1 次")), qPrintable(lowResult->text()));
+    QVERIFY(lowResult->text().contains(QStringLiteral("= 10")));
+}
+
+// 写代码时停手一会儿就检查：第 3 行写错，行号标红、下面写出原因；改好了显示没有语法错误
+void TestVirtualGraphEditor::syntaxErrorMarkedWhileTyping()
+{
+    ChannelStore store;
+    FunctionManager functions(&store);
+    FunctionDialog dialog(&store, &functions);
+    auto *code = dialog.findChild<CodeEditor *>();
+    auto *check = dialog.findChild<QLabel *>("functionCheck");
+    QVERIFY(code && check);
+    code->setPlainText("function tick(ctx) {\n    const x = 1;\n    return x +;\n}\n");
+    QTRY_COMPARE_WITH_TIMEOUT(code->errorLine(), 3, 3000);
+    QVERIFY2(check->text().contains(QStringLiteral("第 3 行")), qPrintable(check->text()));
+    QVERIFY(check->property("error").toBool());
+    code->setPlainText("function tick(ctx) {\n    return 1;\n}\n");
+    QTRY_COMPARE_WITH_TIMEOUT(code->errorLine(), 0, 3000);
+    QVERIFY(!check->property("error").toBool());
 }
 
 // 快捷键：没改过用默认；改了存起来马上通知；清空 = 不要；两项同一个按键时不保存；老版本按名字存的能接上

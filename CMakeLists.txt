@@ -289,6 +289,8 @@ qt_add_executable(appVelixHost
     src/ui/virtualchannelgrapheditor.cpp
     src/ui/functiondialog.h
     src/ui/functiondialog.cpp
+    src/ui/codeeditor.h
+    src/ui/codeeditor.cpp
     src/ui/shortcutdialog.h
     src/ui/shortcutdialog.cpp
     src/ui/shortcuts.h
@@ -713,6 +715,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/standardbuttontext.cpp src/ui/standardbuttontext.h
     src/ui/channelpanel.cpp src/ui/channelpanel.h
     src/ui/functiondialog.cpp src/ui/functiondialog.h
+    src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/virtualchannelgrapheditor.cpp
     src/ui/virtualchannelgrapheditor.h
     src/ui/channellistmodel.cpp

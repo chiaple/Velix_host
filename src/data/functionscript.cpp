@@ -2,6 +2,7 @@
 
 #include <QCoreApplication>
 #include <QJSEngine>
+#include <QRegularExpression>
 
 #include <cmath>
 #include <limits>
@@ -162,4 +163,64 @@ bool FunctionScript::due(qint64 frame, double time)
     }
     // 按帧号对齐(第 0、N、2N … 帧算)：同一份数据每次打开算的都是同样那几帧
     return m_definition.everyFrames <= 1 || frame % m_definition.everyFrames == 0;
+}
+
+bool FunctionScript::check(const FunctionDefinition &definition, QString *error, int *line)
+{
+    ScriptWatchdog watchdog;
+    FunctionScript script;
+    QString message;
+    const bool ok = script.compile(definition, watchdog, &message);
+    if (error)
+        *error = message;
+    if (line)
+        *line = ok ? 0 : errorLine(message);
+    return ok;
+}
+
+int FunctionScript::errorLine(const QString &error)
+{
+    static const QRegularExpression pattern(QStringLiteral("第 (\\d+) 行"));
+    const auto match = pattern.match(error);
+    return match.hasMatch() ? match.captured(1).toInt() : 0;
+}
+
+QStringList FunctionScript::referencedChannels(const QString &code)
+{
+    static const QRegularExpression pattern(QStringLiteral("ctx\\.value\\(\\s*([\"'`])((?:(?!\\1).)*)\\1\\s*\\)"));
+    QStringList names;
+    for (auto it = pattern.globalMatch(code); it.hasNext();) {
+        const QString name = it.next().captured(2);
+        if (!name.isEmpty() && !names.contains(name))
+            names.append(name);
+    }
+    return names;
+}
+
+bool FunctionScript::tryOnce(ScriptWatchdog &watchdog, qint64 frame, const QHash<QString, double> &inputs,
+                             QList<double> *outputs, QString *error)
+{
+    QHash<QString, int> columns;
+    QList<float> row;
+    for (auto it = inputs.cbegin(); it != inputs.cend(); ++it) {
+        columns.insert(it.key(), int(row.size()));
+        row.append(float(it.value()));
+    }
+    QList<double> values(m_definition.outputs.size(), std::numeric_limits<double>::quiet_NaN());
+    const FunctionVariables variables;
+    // 「试一下」每次都算(不按计算频率跳过)：临时把隔开算关掉
+    const int everyFrames = m_definition.everyFrames, everyMs = m_definition.everyMs;
+    m_definition.everyFrames = 1;
+    m_definition.everyMs = 0;
+    const double rate = m_sampleRate;
+    const bool ok = run(watchdog, frame, rate > 0 ? double(frame) / rate : 0.0, rate, &columns, &row, &variables, error,
+                        [&values](int output, float value) {
+        if (output >= 0 && output < values.size())
+            values[output] = double(value);
+    });
+    m_definition.everyFrames = everyFrames;
+    m_definition.everyMs = everyMs;
+    if (outputs)
+        *outputs = values;
+    return ok;
 }

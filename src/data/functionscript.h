@@ -5,6 +5,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <memory>
@@ -95,6 +96,16 @@ public:
     bool run(ScriptWatchdog &watchdog, qint64 frame, double time, double rate, const QHash<QString, int> *columns,
              const QList<float> *row, const FunctionVariables *variables, QString *error,
              const std::function<void(int output, float value)> &write);
+
+    // 编辑窗口用：只编译看看(语法错误、没写 tick)，不建通道。line 是出错的行(没有行号时 0)
+    static bool check(const FunctionDefinition &definition, QString *error, int *line = nullptr);
+    // 错误说明里的「第 N 行」，没有返回 0
+    static int errorLine(const QString &error);
+    // 代码里 ctx.value("名字") 用到的通道名(按出现顺序，不重复)：「试一下」按它列输入
+    static QStringList referencedChannels(const QString &code);
+    // 「试一下」：用给的输入值跑一次(ctx.state 跨次保留)，返回每路输出的值(没返回的是 NaN)
+    bool tryOnce(ScriptWatchdog &watchdog, qint64 frame, const QHash<QString, double> &inputs, QList<double> *outputs,
+                 QString *error);
 
 private:
     bool due(qint64 frame, double time);  // 跟随输入隔开算：这一帧要不要算

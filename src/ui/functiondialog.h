@@ -3,7 +3,15 @@
 #include <QColor>
 #include <QDialog>
 
+#include <memory>
+
+#include "data/functiondefinition.h"
+
 class ChannelStore;
+class CodeEditor;
+class FunctionScript;
+class ScriptWatchdog;
+class QTimer;
 class FunctionManager;
 class VirtualChannelGraphEditor;
 class QComboBox;
@@ -27,6 +35,17 @@ class FunctionDialog : public QDialog
 public:
     // index = -1 新建；否则编辑第 index 个 function
     FunctionDialog(ChannelStore *store, FunctionManager *functions, int index = -1, QWidget *parent = nullptr);
+    ~FunctionDialog() override;
+
+    // 「示例」菜单里的代码：标题、代码、输出(一路时只有一个)
+    struct Example
+    {
+        QString title;
+        QString code;
+        QList<FunctionOutput> outputs;
+    };
+    static QList<Example> examples();
+    void applyExample(const Example &example);
 
 private:
     void addOutputRow(const QString &key = {}, const QString &name = {}, const QString &unit = {});
@@ -35,7 +54,14 @@ private:
     // 运行方式：图形生成的代码按信号源定(实际通道 = 跟随输入，其他 = 持续生成)，下拉框灰掉；
     // 手写代码 / 多路输出由用户选，默认跟随输入
     void updateRunMode();
+    // 按窗口里填的拼出定义(保存、语法检查、试一下共用)
+    bool buildDefinition(FunctionDefinition *def, QString *error) const;
     bool save(QString *error);
+    QWidget *buildCodePage();
+    void checkCode();        // 写代码时(停手 400 ms)编译一下，标出语法错误
+    void refreshTrialInputs();  // 按代码里的 ctx.value("…") 列输入
+    void runTrial();
+    void resetTrial();
     bool removeTarget(QString *error);
     bool graphAvailable() const;
 
@@ -63,7 +89,15 @@ private:
     QTableWidget *m_outputs = nullptr;
     QTabWidget *m_tabs = nullptr;
     VirtualChannelGraphEditor *m_graph = nullptr;
-    QPlainTextEdit *m_code = nullptr;
+    CodeEditor *m_code = nullptr;
+    QLabel *m_check = nullptr;           // 语法检查结果
+    QTimer *m_checkTimer = nullptr;
+    QTableWidget *m_trialInputs = nullptr;
+    QLabel *m_trialResult = nullptr;
+    std::unique_ptr<ScriptWatchdog> m_trialWatchdog;
+    std::unique_ptr<FunctionScript> m_trialScript;
+    QString m_trialKey;  // 编好的「试一下」脚本对应的代码 + 输出；变了就重新编
+    int m_trialRuns = 0;
     QLabel *m_syncHint = nullptr;
     QLabel *m_error = nullptr;
 };

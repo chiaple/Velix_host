@@ -6,8 +6,13 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QJsonDocument>
+#include <QStyle>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
+#include <QTimer>
+#include <QToolButton>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -19,8 +24,13 @@
 #include <QTextBlock>
 #include <QVBoxLayout>
 
+#include <cmath>
+
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
+#include "data/functionscript.h"
+#include "data/scriptwatchdog.h"
+#include "ui/codeeditor.h"
 #include "ui/virtualchannelgrapheditor.h"
 #include "ui/helptext.h"
 
@@ -36,12 +46,12 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     , m_color(kDefaultColor)
 {
     setWindowTitle(m_index < 0 ? tr("新增 function") : tr("编辑 function"));
-    resize(760, 760);
+    resize(780, 860);
 
     m_name = new QLineEdit(this);
     m_unit = new QLineEdit(this);
-    m_code = new QPlainTextEdit(this);
-    m_code->setMinimumSize(520, 260);
+    m_code = new CodeEditor(this);
+    m_code->setMinimumSize(520, 160);
     m_graph = new VirtualChannelGraphEditor(store, this);
 
     m_runMode = new QComboBox(this);
@@ -172,7 +182,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     graphScroll->setFrameShape(QFrame::NoFrame);
     graphScroll->setWidget(m_graph);
     m_tabs->addTab(graphScroll, tr("图形"));
-    m_tabs->addTab(m_code, tr("代码"));
+    m_tabs->addTab(buildCodePage(), tr("代码"));
 
     m_syncHint = new QLabel(this);
     m_syncHint->setProperty("role", "hint");
@@ -252,6 +262,8 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         updateRunMode();
     });
     connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
+        m_checkTimer->start();
+        refreshTrialInputs();
         if (!m_syncing)
             updateRunMode();
         if (m_syncing || !graphAvailable())
@@ -266,8 +278,302 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_multi = !startMulti; // 让 setMultiOutput 一定刷新一次界面
     setMultiOutput(startMulti);
     updateRunMode();
+    refreshTrialInputs();
     if (!initialError.isEmpty())
         showError(initialError);
+    else
+        checkCode();
+}
+
+FunctionDialog::~FunctionDialog() = default;
+
+// 代码页：上面一行「示例」，中间带行号的编辑框，下面语法检查结果和「试一下」
+QWidget *FunctionDialog::buildCodePage()
+{
+    auto *page = new QWidget(this);
+    auto *examplesButton = new QToolButton(page);
+    examplesButton->setObjectName(QStringLiteral("functionExamples"));
+    examplesButton->setText(tr("示例"));
+    examplesButton->setToolTip(tr("插入一段示例代码：单位换算、功率、滑动平均、一阶低通、Clarke / Park 变换"));
+    examplesButton->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(examplesButton);
+    for (const Example &example : examples()) {
+        menu->addAction(example.title, this, [this, example] {
+            if (m_code->document()->isModified() && !m_code->toPlainText().trimmed().isEmpty()
+                && QMessageBox::question(this, tr("示例"), tr("用「%1」替换现在的代码吗？").arg(example.title))
+                       != QMessageBox::Yes)
+                return;
+            applyExample(example);
+        });
+    }
+    examplesButton->setMenu(menu);
+    auto *apiHint = new QLabel(tr("ctx.value(\"通道名\") 取这一帧的值，ctx.state 跨帧保存，ctx.time 秒，ctx.var(\"变量\") 读自动化变量"), page);
+    apiHint->setProperty("role", "hint");
+    apiHint->setWordWrap(true);
+    HelpText::attach(apiHint);
+    auto *top = new QHBoxLayout;
+    top->addWidget(apiHint, 1);
+    top->addWidget(examplesButton, 0, Qt::AlignTop);
+
+    m_check = new QLabel(page);
+    m_check->setObjectName(QStringLiteral("functionCheck"));
+    m_check->setProperty("role", "hint");
+    m_check->setWordWrap(true);
+    m_check->setTextFormat(Qt::PlainText);
+    m_checkTimer = new QTimer(this);
+    m_checkTimer->setSingleShot(true);
+    m_checkTimer->setInterval(400);
+    connect(m_checkTimer, &QTimer::timeout, this, &FunctionDialog::checkCode);
+
+    // 试一下：代码里用到的通道各填一个值，点一下跑一次；ctx.state 跨次保留(看滤波怎么收敛)，「从头开始」清掉
+    auto *trial = new QWidget(page);
+    m_trialInputs = new QTableWidget(0, 2, trial);
+    m_trialInputs->setObjectName(QStringLiteral("functionTryInputs"));
+    m_trialInputs->setHorizontalHeaderLabels({tr("输入通道"), tr("值")});
+    m_trialInputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_trialInputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_trialInputs->verticalHeader()->hide();
+    m_trialInputs->setMaximumHeight(130);
+    auto *tryButton = new QPushButton(tr("试一下"), trial);
+    tryButton->setObjectName(QStringLiteral("functionTry"));
+    tryButton->setToolTip(tr("用左边填的输入值跑一次 tick，看输出是多少。连点几次 ctx.state 会接着累积(滤波收敛)"));
+    auto *resetButton = new QPushButton(tr("从头开始"), trial);
+    resetButton->setObjectName(QStringLiteral("functionTryReset"));
+    resetButton->setToolTip(tr("清掉 ctx.state，下一次从第 1 次算起"));
+    connect(tryButton, &QPushButton::clicked, this, &FunctionDialog::runTrial);
+    connect(resetButton, &QPushButton::clicked, this, &FunctionDialog::resetTrial);
+    m_trialResult = new QLabel(trial);
+    m_trialResult->setObjectName(QStringLiteral("functionTryResult"));
+    m_trialResult->setProperty("role", "hint");
+    m_trialResult->setWordWrap(true);
+    m_trialResult->setTextFormat(Qt::PlainText);
+    m_trialResult->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *trialButtons = new QVBoxLayout;
+    trialButtons->addWidget(tryButton);
+    trialButtons->addWidget(resetButton);
+    trialButtons->addStretch();
+    auto *trialRow = new QHBoxLayout;
+    trialRow->setContentsMargins(0, 0, 0, 0);
+    trialRow->addWidget(m_trialInputs, 1);
+    trialRow->addLayout(trialButtons);
+    auto *trialLayout = new QVBoxLayout(trial);
+    trialLayout->setContentsMargins(0, 0, 0, 0);
+    trialLayout->addLayout(trialRow);
+    trialLayout->addWidget(m_trialResult);
+
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 6, 0, 0);
+    layout->addLayout(top);
+    layout->addWidget(m_code, 1);
+    layout->addWidget(m_check);
+    layout->addWidget(trial);
+    return page;
+}
+
+void FunctionDialog::checkCode()
+{
+    FunctionDefinition def;
+    QString error;
+    int line = 0;
+    if (buildDefinition(&def, nullptr))
+        FunctionScript::check(def, &error, &line);
+    m_code->setErrorLine(line);
+    m_check->setText(error.isEmpty() ? tr("✓ 没有语法错误") : error);
+    m_check->setProperty("error", !error.isEmpty());
+    m_check->style()->unpolish(m_check);
+    m_check->style()->polish(m_check);
+}
+
+void FunctionDialog::refreshTrialInputs()
+{
+    if (!m_trialInputs)
+        return;
+    const QStringList names = FunctionScript::referencedChannels(m_code->toPlainText());
+    QHash<QString, QString> entered;
+    for (int row = 0; row < m_trialInputs->rowCount(); ++row) {
+        if (m_trialInputs->item(row, 0) && m_trialInputs->item(row, 1))
+            entered.insert(m_trialInputs->item(row, 0)->text(), m_trialInputs->item(row, 1)->text());
+    }
+    QStringList current;
+    for (int row = 0; row < m_trialInputs->rowCount(); ++row)
+        current << (m_trialInputs->item(row, 0) ? m_trialInputs->item(row, 0)->text() : QString());
+    if (current == names)
+        return;
+    m_trialInputs->setRowCount(0);
+    for (const QString &name : names) {
+        QString value = entered.value(name);
+        if (value.isEmpty()) {  // 新出现的输入：先填这个通道现在的值，没有就 0
+            const int channel = m_store ? m_store->findChannel(name) : -1;
+            const float latest = channel >= 0 ? m_store->latestValue(channel) : NAN;
+            value = std::isfinite(latest) ? QString::number(latest, 'g', 6) : QStringLiteral("0");
+        }
+        const int row = m_trialInputs->rowCount();
+        m_trialInputs->insertRow(row);
+        auto *nameItem = new QTableWidgetItem(name);
+        nameItem->setFlags(nameItem->flags() & ~Qt::ItemIsEditable);
+        m_trialInputs->setItem(row, 0, nameItem);
+        m_trialInputs->setItem(row, 1, new QTableWidgetItem(value));
+    }
+}
+
+void FunctionDialog::resetTrial()
+{
+    m_trialScript.reset();
+    m_trialKey.clear();
+    m_trialRuns = 0;
+    m_trialResult->setText(QString());
+}
+
+void FunctionDialog::runTrial()
+{
+    auto fail = [this](const QString &message) {
+        m_trialResult->setText(message);
+        m_trialResult->setProperty("error", true);
+        m_trialResult->style()->unpolish(m_trialResult);
+        m_trialResult->style()->polish(m_trialResult);
+    };
+    FunctionDefinition def;
+    QString error;
+    if (!buildDefinition(&def, &error))
+        return fail(error);
+    def.id.clear();  // 新建时 id 按时间生成，每次都不一样；只看代码和输出变没变
+    const QString key = QString::fromUtf8(QJsonDocument(def.toJson()).toJson(QJsonDocument::Compact));
+    if (!m_trialScript || key != m_trialKey) {
+        resetTrial();
+        if (!m_trialWatchdog)
+            m_trialWatchdog = std::make_unique<ScriptWatchdog>();
+        m_trialScript = std::make_unique<FunctionScript>();
+        if (!m_trialScript->compile(def, *m_trialWatchdog, &error)) {
+            m_trialScript.reset();
+            m_code->setErrorLine(FunctionScript::errorLine(error));
+            return fail(error);
+        }
+        m_trialKey = key;
+    }
+    QHash<QString, double> inputs;
+    for (int row = 0; row < m_trialInputs->rowCount(); ++row) {
+        const QString name = m_trialInputs->item(row, 0) ? m_trialInputs->item(row, 0)->text() : QString();
+        const QString text = m_trialInputs->item(row, 1) ? m_trialInputs->item(row, 1)->text().trimmed() : QString();
+        bool ok = false;
+        const double value = text.toDouble(&ok);
+        if (!ok)
+            return fail(tr("「%1」的值不是数：%2").arg(name, text));
+        inputs.insert(name, value);
+    }
+    QList<double> outputs;
+    if (!m_trialScript->tryOnce(*m_trialWatchdog, m_trialRuns, inputs, &outputs, &error)) {
+        m_trialScript.reset();  // 出错后这份脚本不能接着用，下次重新编
+        m_trialKey.clear();
+        m_code->setErrorLine(FunctionScript::errorLine(error));
+        return fail(error);
+    }
+    ++m_trialRuns;
+    QStringList parts;
+    for (int i = 0; i < def.outputs.size(); ++i) {
+        const FunctionOutput &output = def.outputs.at(i);
+        const double value = outputs.value(i, NAN);
+        const QString number = std::isfinite(value) ? QString::number(value, 'g', 8) : tr("没有返回");
+        parts << QStringLiteral("%1 = %2%3").arg(output.name.isEmpty() ? output.key : output.name, number,
+                                                 std::isfinite(value) && !output.unit.isEmpty() ? QStringLiteral(" ") + output.unit
+                                                                                               : QString());
+    }
+    m_trialResult->setText(tr("第 %1 次：%2").arg(m_trialRuns).arg(parts.join(tr("，"))));
+    m_trialResult->setProperty("error", false);
+    m_trialResult->style()->unpolish(m_trialResult);
+    m_trialResult->style()->polish(m_trialResult);
+}
+
+QList<FunctionDialog::Example> FunctionDialog::examples()
+{
+    auto one = [](const QString &key, const QString &name, const QString &unit) {
+        FunctionOutput output;
+        output.key = key;
+        output.name = name;
+        output.unit = unit;
+        return output;
+    };
+    return {
+        {tr("单位换算：转速 rpm → rad/s"),
+         QStringLiteral("// 把转速从 rpm 换成 rad/s(通道名改成自己的)\n"
+                        "function tick(ctx) {\n"
+                        "    return ctx.value(\"Speed\") * 2 * Math.PI / 60;\n"
+                        "}\n"),
+         {one(QStringLiteral("value"), tr("角速度"), QStringLiteral("rad/s"))}},
+        {tr("功率：电压 × 电流"),
+         QStringLiteral("function tick(ctx) {\n"
+                        "    return ctx.value(\"U\") * ctx.value(\"I\");\n"
+                        "}\n"),
+         {one(QStringLiteral("value"), tr("功率"), QStringLiteral("W"))}},
+        {tr("滑动平均(最近 20 帧)"),
+         QStringLiteral("// 最近 N 帧的平均值，N 越大越平滑、越滞后\n"
+                        "const N = 20;\n"
+                        "function tick(ctx) {\n"
+                        "    const s = ctx.state;\n"
+                        "    if (!s.buf) { s.buf = []; s.sum = 0; }\n"
+                        "    const x = ctx.value(\"CH0\");\n"
+                        "    s.buf.push(x);\n"
+                        "    s.sum += x;\n"
+                        "    if (s.buf.length > N) s.sum -= s.buf.shift();\n"
+                        "    return s.sum / s.buf.length;\n"
+                        "}\n"),
+         {one(QStringLiteral("value"), tr("平均"), QString())}},
+        {tr("一阶低通滤波"),
+         QStringLiteral("// y = y + a × (x − y)，a 在 0 ~ 1 之间，越小越平滑\n"
+                        "const a = 0.1;\n"
+                        "function tick(ctx) {\n"
+                        "    const x = ctx.value(\"CH0\");\n"
+                        "    if (ctx.state.y === undefined) ctx.state.y = x;\n"
+                        "    ctx.state.y += a * (x - ctx.state.y);\n"
+                        "    return ctx.state.y;\n"
+                        "}\n"),
+         {one(QStringLiteral("value"), tr("低通"), QString())}},
+        {tr("Clarke 变换：三相 → α / β"),
+         QStringLiteral("// 等幅值 Clarke 变换。三相通道名改成自己的(测试数据里是 A相 / B相 / C相)\n"
+                        "function tick(ctx) {\n"
+                        "    const a = ctx.value(\"A相\"), b = ctx.value(\"B相\"), c = ctx.value(\"C相\");\n"
+                        "    return {\n"
+                        "        Ialpha: (2 * a - b - c) / 3,\n"
+                        "        Ibeta: (b - c) / Math.sqrt(3)\n"
+                        "    };\n"
+                        "}\n"),
+         {one(QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A")),
+          one(QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"))}},
+        {tr("Park 变换：α / β → d / q"),
+         QStringLiteral("// Park 变换：用电角度 theta(弧度)把 α / β 转到随转子转的 d / q 轴。\n"
+                        "// 角度是度数的话先乘 Math.PI / 180\n"
+                        "function tick(ctx) {\n"
+                        "    const alpha = ctx.value(\"Iα\"), beta = ctx.value(\"Iβ\");\n"
+                        "    const theta = ctx.value(\"theta\");\n"
+                        "    const c = Math.cos(theta), s = Math.sin(theta);\n"
+                        "    return {\n"
+                        "        Id: alpha * c + beta * s,\n"
+                        "        Iq: -alpha * s + beta * c\n"
+                        "    };\n"
+                        "}\n"),
+         {one(QStringLiteral("Id"), QStringLiteral("Id"), QStringLiteral("A")),
+          one(QStringLiteral("Iq"), QStringLiteral("Iq"), QStringLiteral("A"))}},
+    };
+}
+
+void FunctionDialog::applyExample(const Example &example)
+{
+    if (example.outputs.size() > 1) {
+        m_outputs->setRowCount(0);
+        for (const FunctionOutput &output : example.outputs)
+            addOutputRow(output.key, output.name, output.unit);
+        setMultiOutput(true);
+    } else {
+        setMultiOutput(false);
+        if (!example.outputs.isEmpty()) {
+            m_name->setText(example.outputs.first().name);
+            m_unit->setText(example.outputs.first().unit);
+        }
+    }
+    m_code->setPlainText(example.code);
+    m_tabs->setCurrentIndex(1);
+    // 示例都是跟着设备数据算的
+    m_manualRunMode = qMax(0, m_runMode->findData(int(FunctionDefinition::RunMode::FollowInput)));
+    updateRunMode();
 }
 
 void FunctionDialog::updateRunMode()
@@ -352,12 +658,11 @@ void FunctionDialog::showError(const QString &error)
     if (error.isEmpty())
         return;
     m_tabs->setCurrentIndex(1); // 图形生成的脚本出错时也直接显示代码位置
-    const auto match = QRegularExpression(QStringLiteral("第 (\\d+) 行")).match(error);
-    if (match.hasMatch()) {
-        const auto block = m_code->document()->findBlockByNumber(match.captured(1).toInt() - 1);
-        if (block.isValid())
-            m_code->setTextCursor(QTextCursor(block));
-    }
+    const int line = FunctionScript::errorLine(error);
+    m_code->setErrorLine(line);
+    const auto block = m_code->document()->findBlockByNumber(line - 1);
+    if (line > 0 && block.isValid())
+        m_code->setTextCursor(QTextCursor(block));
 }
 
 bool FunctionDialog::removeTarget(QString *error)
@@ -367,19 +672,30 @@ bool FunctionDialog::removeTarget(QString *error)
 
 bool FunctionDialog::save(QString *error)
 {
-    const QString name = m_name->text().trimmed();
-    const QString code = m_code->toPlainText();
-
     if (!m_functions) {
         *error = tr("没有可用的 function 引擎");
         return false;
     }
     FunctionDefinition def;
+    if (!buildDefinition(&def, error))
+        return false;
+    return m_index >= 0 ? m_functions->updateFunction(m_index, def, error)
+                        : m_functions->addFunction(def, error);
+}
+
+bool FunctionDialog::buildDefinition(FunctionDefinition *out, QString *error) const
+{
+    const QString name = m_name->text().trimmed();
+    const QString code = m_code->toPlainText();
+    QString ignored;
+    if (!error)
+        error = &ignored;
+    FunctionDefinition def;
     if (name.isEmpty()) {
         *error = tr("名称不能为空");
         return false;
     }
-    if (m_index >= 0)
+    if (m_index >= 0 && m_functions)
         def = m_functions->definition(m_index); // 沿用 id、颜色、采样率等
     else
         def.id = QStringLiteral("function-%1").arg(QDateTime::currentMSecsSinceEpoch());
@@ -425,9 +741,8 @@ bool FunctionDialog::save(QString *error)
         output.color = previous.isEmpty() ? m_color : previous.first().color;
         def.outputs.append(output);
     }
-
-    return m_index >= 0 ? m_functions->updateFunction(m_index, def, error)
-                        : m_functions->addFunction(def, error);
+    *out = def;
+    return true;
 }
 
 void FunctionDialog::addOutputRow(const QString &key, const QString &name, const QString &unit)
