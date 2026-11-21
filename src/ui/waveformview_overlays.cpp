@@ -41,7 +41,8 @@ QStringList WaveformView::measurementFieldKeys()
     static const QStringList keys{QStringLiteral("peakToPeak"), QStringLiteral("max"), QStringLiteral("min"),
                                   QStringLiteral("mean"), QStringLiteral("rms"), QStringLiteral("frequency"),
                                   QStringLiteral("duty"), QStringLiteral("integral"), QStringLiteral("absoluteIntegral"),
-                                  QStringLiteral("stddev"), QStringLiteral("absolutePeak")};
+                                  QStringLiteral("stddev"), QStringLiteral("absolutePeak"), QStringLiteral("riseTime"),
+                                  QStringLiteral("fallTime")};
     return keys;
 }
 
@@ -64,6 +65,8 @@ QString WaveformView::measurementFieldLabel(const QString &key)
     case 8: return tr("绝对积分");
     case 9: return tr("标准差");
     case 10: return tr("绝对峰值");
+    case 11: return tr("上升时间(10% ~ 90%)");
+    case 12: return tr("下降时间(90% ~ 10%)");
     default: return {};
     }
 }
@@ -131,6 +134,11 @@ QJsonObject WaveformView::measurementReport() const
                 if (r.hasPeriod()) value = dt > 0 ? 1.0 / (r.periodFrames * dt) : r.periodFrames;
                 unit = dt > 0 ? "Hz" : tr("帧");
             } else if (field == "duty") { value = r.duty * 100; unit = "%"; }
+            else if (field == "riseTime" || field == "fallTime") {
+                const double frames = field == "riseTime" ? r.riseFrames : r.fallFrames;
+                value = dt > 0 ? frames * dt : frames;
+                unit = dt > 0 ? QStringLiteral("s") : tr("帧");
+            }
             else if (field == "integral" || field == "absoluteIntegral") {
                 if (r.integratedIntervals > 0) value = (field == "integral" ? r.integralFrames : r.absoluteIntegralFrames) * (dt > 0 ? dt : 1.0);
                 if (!unit.isEmpty()) unit += QChar(0x00b7);
@@ -609,7 +617,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
         return QString::number(value, 'g', 5);
     };
     const bool timed = m_window->hasFrameInterval();
-    constexpr int kColumns = 12;
+    constexpr int kColumns = 14;
     struct Row
     {
         QColor color;
@@ -618,7 +626,8 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     std::vector<Row> rows;
     rows.push_back({QColor(), {betweenCursors ? tr("测量 A ~ B") : tr("测量"), tr("峰峰值"), tr("最大"), tr("最小"),
                                tr("平均"), tr("有效值"), timed ? tr("频率") : tr("周期"), tr("占空比"),
-                               tr("积分"), tr("绝对积分"), tr("标准差"), tr("绝对峰值")}});
+                               tr("积分"), tr("绝对积分"), tr("标准差"), tr("绝对峰值"), tr("上升时间"),
+                               tr("下降时间")}});
     double integralUnitWidth = 0.0;
     const QFontMetricsF measureMetrics(painter.font());
     for (const MeasureRow &measured : m_measureRows) {
@@ -660,6 +669,15 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                                ? number(r.absoluteIntegralFrames * step) + QLatin1Char(' ') + unit : none;
             row.cells[10] = number(r.standardDeviation);
             row.cells[11] = number(r.absolutePeak());
+            // 设了 Δt 按时间(自动选 µs / ms / s)，没设按帧
+            auto edge = [&](double frames) {
+                if (!std::isfinite(frames))
+                    return none;
+                return timed ? FrameTime::format(m_window->secondsOfFrame(frames), m_window->secondsOfFrame(0.1))
+                             : tr("%1 帧").arg(number(frames));
+            };
+            row.cells[12] = edge(r.riseFrames);
+            row.cells[13] = edge(r.fallFrames);
         }
         rows.push_back(row);
     }
@@ -683,6 +701,7 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                                                         metrics.horizontalAdvance(tr(" 帧"))));
     widths[7] = std::max(metrics.horizontalAdvance(rows.front().cells[7]), metrics.horizontalAdvance(QStringLiteral("100.0 %")));
     for (int col : {8, 9}) widths[col] = std::max(widths[col], numberWidth + integralUnitWidth);
+    for (int col : {12, 13}) widths[col] = std::max(widths[col], numberWidth + metrics.horizontalAdvance(tr(" 帧")));
     for (const Row &row : rows) {
         double w = metrics.horizontalAdvance(row.cells[0]);
         if (row.color.isValid()) w += swatch + 4;

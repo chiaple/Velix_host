@@ -52,6 +52,50 @@ Result compute(const std::vector<float> &samples, bool extended)
     const double span = result.max - result.min;
     if (!(span > 0.0))
         return result;  // 一条直线，没有周期
+    // 上升 / 下降时间(10% ~ 90%)：往上穿过 10% 的时刻记下来，接着往上穿过 90% 就是一条上升沿；
+    // 中途又掉回 10% 以下，等下一次往上穿过再重新记。下降沿反过来。前后两点直线插值，NaN 断开
+    {
+        const double low10 = result.min + span * 0.1;
+        const double high90 = result.min + span * 0.9;
+        double lowUp = -1.0, highDown = -1.0;
+        double riseSum = 0.0, fallSum = 0.0;
+        bool has = false;
+        double prev = 0.0;
+        auto cross = [](size_t i, double a, double b, double level) {
+            return double(i) - 1.0 + (level - a) / (b - a);
+        };
+        for (size_t i = 0; i < samples.size(); ++i) {
+            if (!std::isfinite(samples[i])) {
+                has = false;
+                lowUp = highDown = -1.0;
+                continue;
+            }
+            const double v = double(samples[i]);
+            if (has) {
+                if (prev < low10 && v >= low10)
+                    lowUp = cross(i, prev, v, low10);
+                if (prev < high90 && v >= high90 && lowUp >= 0.0) {
+                    riseSum += cross(i, prev, v, high90) - lowUp;
+                    ++result.riseCount;
+                    lowUp = -1.0;
+                }
+                if (prev > high90 && v <= high90)
+                    highDown = cross(i, prev, v, high90);
+                if (prev > low10 && v <= low10 && highDown >= 0.0) {
+                    fallSum += cross(i, prev, v, low10) - highDown;
+                    ++result.fallCount;
+                    highDown = -1.0;
+                }
+            }
+            prev = v;
+            has = true;
+        }
+        if (result.riseCount > 0)
+            result.riseFrames = riseSum / result.riseCount;
+        if (result.fallCount > 0)
+            result.fallFrames = fallSum / result.fallCount;
+    }
+
     const double middle = (result.max + result.min) / 2.0;
     const double high = middle + span * 0.1;
     const double low = middle - span * 0.1;

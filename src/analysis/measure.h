@@ -27,6 +27,12 @@ struct Result
     // 占空比(0 ~ 1)：一个周期里信号在中间值以上的时间占多少。量不出周期时是 NaN
     double duty = std::numeric_limits<double>::quiet_NaN();
     bool hasPeriod() const { return periodFrames > 0.0; }
+    // 上升 / 下降时间：从峰峰值的 10% 到 90%(下降反过来)用了多少帧(带小数)，这一段里每条完整的边取平均。
+    // 没有完整的边时是 NaN
+    double riseFrames = std::numeric_limits<double>::quiet_NaN();
+    double fallFrames = std::numeric_limits<double>::quiet_NaN();
+    int riseCount = 0;
+    int fallCount = 0;
 };
 
 // 周期怎么量：以最大、最小的中间值为界，信号从下往上穿过它算一个周期的起点(前后两点直线插值)，

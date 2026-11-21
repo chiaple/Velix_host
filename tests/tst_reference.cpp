@@ -1199,7 +1199,7 @@ void TestReference::measurementFieldsPersist()
     tile.fillContextMenu(&menu);
     auto *choices = menu.findChild<QMenu *>("measurementMenu");
     QVERIFY(choices);
-    QCOMPARE(choices->actions().size(), 11);
+    QCOMPARE(choices->actions().size(), 13);
     for (auto *action : choices->actions())
         action->setChecked(action->data().toString() == "max" || action->data().toString() == "rms");
     QCOMPARE(tile.view()->measurementFields(), (QStringList{"max", "rms"}));

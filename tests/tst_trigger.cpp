@@ -67,6 +67,7 @@ private slots:
     void jsonRoundTrip();
     void channelRemoved();
     void measureIntegralAndSpread();
+    void measureRiseAndFall();
     void measureBasics();
     void measureSine();
     void measureSquareDuty();
@@ -556,6 +557,32 @@ void TestTrigger::channelRemoved()
     store.removeVirtualChannel(b - 1);  // 触发看的通道删了：关掉触发
     QVERIFY(!window.trigger().enabled);
     QCOMPARE(window.trigger().channel, -1);
+}
+
+// 梯形波：0 → 10 用 10 帧(每帧 +1)，10 → 0 用 5 帧(每帧 −2)，来两遍。
+// 10% ~ 90% 是 1 → 9：上升 8 帧、下降 4 帧；一直平的、只有半条边的不算
+void TestTrigger::measureRiseAndFall()
+{
+    std::vector<float> wave;
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        for (int i = 0; i < 5; ++i) wave.push_back(0);
+        for (int i = 1; i <= 10; ++i) wave.push_back(float(i));
+        for (int i = 0; i < 5; ++i) wave.push_back(10);
+        for (int i = 1; i <= 5; ++i) wave.push_back(float(10 - 2 * i));
+    }
+    auto r = Measure::compute(wave);
+    QCOMPARE(r.riseCount, 2);
+    QCOMPARE(r.fallCount, 2);
+    QVERIFY(std::abs(r.riseFrames - 8.0) < 1e-9);
+    QVERIFY(std::abs(r.fallFrames - 4.0) < 1e-9);
+    r = Measure::compute({3, 3, 3});
+    QVERIFY(std::isnan(r.riseFrames));
+    r = Measure::compute({0, 5, 10});  // 从 0 到 10：一条完整的上升沿，没有下降沿
+    QCOMPARE(r.riseCount, 1);
+    QVERIFY(std::isnan(r.fallFrames));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    r = Measure::compute({0, 0, 5, nan, 9, 10});  // 中间断开：这条边不算
+    QCOMPARE(r.riseCount, 0);
 }
 
 void TestTrigger::measureIntegralAndSpread()
