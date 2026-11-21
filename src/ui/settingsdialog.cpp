@@ -1,4 +1,5 @@
 #include "ui/settingsdialog.h"
+#include "ui/pluginmanager.h"
 
 #include <algorithm>
 
@@ -85,6 +86,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
         {tr("服务器"), makeServerPage(actions)},
+        {tr("插件"), makePluginPage(actions)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
@@ -552,6 +554,47 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
         c.allowCommands = allowCommands->isChecked();
         actions.setServerConfig(c);
     };
+    return widget;
+}
+
+// 插件：加载了哪些、哪些加载不了(为什么)、插件文件夹在哪
+QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
+{
+    auto *widget = page(tr("插件"),
+                        tr("别的开发者用插件 SDK 写的控件，编译好的动态库(Windows .dll、macOS .dylib)放进插件文件夹，"
+                           "重启后出现在「更多控件…」的「插件」分类里。插件要跟上位机用同一个 Qt 版本和编译器编译。\n"
+                           "插件能读通道数据、能给设备发命令：只装信任的插件。"),
+                        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    int at = layout->count() - 1;
+    const QString folder = PluginManager::defaultFolders().value(0);
+    auto *folderRow = new QHBoxLayout;
+    auto *folderLabel = new QLabel(tr("插件文件夹：%1").arg(QDir::toNativeSeparators(folder)), widget);
+    folderLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    folderLabel->setWordWrap(true);
+    auto *open = new QPushButton(tr("打开"), widget);
+    connect(open, &QPushButton::clicked, this, [folder] {
+        QDir().mkpath(folder);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+    });
+    folderRow->addWidget(folderLabel, 1);
+    folderRow->addWidget(open);
+    layout->insertLayout(at++, folderRow);
+    const QStringList loaded = actions.pluginsLoaded ? actions.pluginsLoaded() : QStringList();
+    const QStringList errors = actions.pluginErrors ? actions.pluginErrors() : QStringList();
+    auto *loadedLabel = new QLabel(loaded.isEmpty() ? tr("还没有加载插件") : tr("已加载：\n%1").arg(loaded.join(QLatin1Char('\n'))),
+                                   widget);
+    loadedLabel->setWordWrap(true);
+    loadedLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->insertWidget(at++, loadedLabel);
+    if (!errors.isEmpty()) {
+        auto *errorLabel = new QLabel(tr("加载不了：\n%1").arg(errors.join(QLatin1Char('\n'))), widget);
+        errorLabel->setProperty("role", "hint");
+        errorLabel->setProperty("error", true);
+        errorLabel->setWordWrap(true);
+        errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        layout->insertWidget(at++, errorLabel);
+    }
     return widget;
 }
 

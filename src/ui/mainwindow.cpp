@@ -7,6 +7,7 @@
 
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
+#include "ui/pluginmanager.h"
 
 #include <QCoreApplication>
 #include <QApplication>
@@ -654,6 +655,8 @@ void MainWindow::setupToolBar()
             m_store->setCapacity(frames);
             QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
         };
+        actions.pluginsLoaded = [this] { return m_plugins->loaded(); };
+        actions.pluginErrors = [this] { return m_plugins->errors(); };
         actions.serverConfig = [this] { return m_bridge->config(); };
         actions.setServerConfig = [this](const ServerBridge::Config &config) {
             config.save();
@@ -817,6 +820,16 @@ void MainWindow::setupCentralArea()
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_workspace->setAutomationStore(m_automation);
     m_workspace->setFrameLog(m_frameLog);
+    // 插件：启动时扫一遍插件文件夹，读布局之前就要加载好(布局里可能有插件做的控件)
+    m_plugins = new PluginManager(this);
+    m_plugins->load(PluginManager::defaultFolders());
+    m_workspace->setPlugins(m_plugins);
+    for (const QString &line : m_plugins->loaded())
+        qInfo().noquote() << tr("已加载插件：%1").arg(line);
+    for (const QString &line : m_plugins->errors()) {
+        qWarning().noquote() << tr("插件加载不了：%1").arg(line);
+        m_console->appendInfo(tr("插件加载不了：%1").arg(line));
+    }
     m_decoder->setFrameLog(m_frameLog);
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);

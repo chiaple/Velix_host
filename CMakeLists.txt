@@ -307,6 +307,11 @@ qt_add_executable(appVelixHost
     src/ui/codeeditor.cpp
     src/ui/rotortile.h
     src/ui/rotortile.cpp
+    src/ui/plugintile.h
+    src/ui/plugintile.cpp
+    src/ui/pluginmanager.h
+    src/ui/pluginmanager.cpp
+    sdk/include/velix/velixplugin.h
     src/ui/shortcutdialog.h
     src/ui/shortcutdialog.cpp
     src/ui/shortcuts.h
@@ -480,6 +485,9 @@ qt_add_executable(appVelixHost
     src/ui/connection/canpanel.h
     src/ui/connection/canpanel.cpp
 )
+
+# 插件接口的公开头文件(sdk/include/velix/velixplugin.h)：插件开发者只拿这一个头文件
+target_include_directories(appVelixHost PRIVATE sdk/include)
 
 # J-Link RTT 的连接面板：网页版没有 RTT 数据源(见上面 velixcore 的 VELIX_HAS_RTT)
 if(NOT EMSCRIPTEN)
@@ -674,6 +682,25 @@ add_test(NAME tst_serialoptions COMMAND tst_serialoptions)
 qt_add_executable(tst_configbundle tests/tst_configbundle.cpp)
 target_link_libraries(tst_configbundle PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_configbundle COMMAND tst_configbundle)
+
+# 插件例子(examples/plugins/led)：测试里加载它，看插件接口、加载、存取设置都通。不打包进安装包
+add_library(velix_example_led MODULE examples/plugins/led/ledplugin.cpp)
+target_include_directories(velix_example_led PRIVATE sdk/include)
+target_link_libraries(velix_example_led PRIVATE Qt6::Widgets)
+set_target_properties(velix_example_led PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins
+                      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins)
+qt_add_executable(tst_plugins tests/tst_plugins.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/plugintile.cpp src/ui/plugintile.h
+    src/ui/pluginmanager.cpp src/ui/pluginmanager.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_include_directories(tst_plugins PRIVATE sdk/include)
+target_link_libraries(tst_plugins PRIVATE velixcore Qt6::Widgets Qt6::Test)
+target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins")
+add_dependencies(tst_plugins velix_example_led)
+add_test(NAME tst_plugins COMMAND tst_plugins)
 
 qt_add_executable(tst_can tests/tst_can.cpp)
 target_link_libraries(tst_can PRIVATE velixcore Qt6::Test)
@@ -988,5 +1015,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins
                       PROPERTIES WIN32_EXECUTABLE FALSE)

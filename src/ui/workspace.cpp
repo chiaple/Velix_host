@@ -60,6 +60,9 @@
 #include "ui/feedtile.h"
 #include "ui/gaugetile.h"
 #include "ui/rotortile.h"
+#include "ui/plugintile.h"
+#include "ui/pluginmanager.h"
+#include "velix/velixplugin.h"
 #include "ui/heatmaptile.h"
 #include "ui/particletile.h"
 #include "ui/attitudetile.h"
@@ -671,7 +674,12 @@ Tile *Workspace::createTile(const QString &type)
     const int number = ++m_counters[type];
 
     Tile *tile = nullptr;
-    if (type == QLatin1String("bode")) {
+    if (type.startsWith(PluginTile::typePrefix())) {
+        // 插件做的控件：插件没装(或者加载不了)时不认识，跟新版本存的类型拿到旧版本打开一样跳过
+        if (VelixTilePlugin *plugin = m_plugins ? m_plugins->tilePlugin(type.mid(PluginTile::typePrefix().size())) : nullptr)
+            tile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store);
+    }
+    else if (type == QLatin1String("bode")) {
         auto *bode = new BodeTile(tr("伯德图 %1").arg(number));
         bode->setDataContext(m_store, m_window, m_rateMeter); tile = bode;
     }
@@ -856,6 +864,10 @@ void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
     QList<TileCatalogEntry> entries;
     for (const TileKind &kind : kTileKinds)
         entries.append({QString::fromLatin1(kind.type), tr(kind.label), tr(kind.category), tr(kind.description)});
+    if (m_plugins) {
+        for (VelixTilePlugin *plugin : m_plugins->tilePlugins())
+            entries.append({PluginTile::typePrefix() + plugin->type(), plugin->name(), plugin->category(), plugin->description()});
+    }
     TileCatalogDialog dialog(entries, this);
     if (dialog.exec() != QDialog::Accepted || m_layoutLocked || !target) return;
     if (Tile *tile = createTile(dialog.selectedType())) {

@@ -41,6 +41,8 @@ namespace Automation { class AutomationStore; }
 //   - 底部时间轴滑块：拖动跳到任意时间，所有页面共用
 //   - 左上角 « 收起成一条窄边，侧边栏铺满窗口；窄边上的 » 再展开
 // 所有波形图共用一个 TimeWindow，横轴同步；共用一个 FrameRateMeter，频谱换算 Hz
+class PluginManager;
+
 class Workspace : public QWidget
 {
     Q_OBJECT
@@ -82,6 +84,7 @@ public:
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
+    void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -139,6 +142,7 @@ private:
     CommandStore *m_commands = nullptr;
     Automation::AutomationStore *m_automation = nullptr;
     FrameLog *m_frameLog = nullptr;
+    PluginManager *m_plugins = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行
