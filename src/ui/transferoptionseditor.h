@@ -4,7 +4,9 @@
 
 #include "comm/filetransfer.h"
 
+class QCheckBox;
 class QComboBox;
+class QLineEdit;
 class QFormLayout;
 class QSpinBox;
 
@@ -13,6 +15,7 @@ class QSpinBox;
 //   等接收方 [30 秒]          (XMODEM / YMODEM：最多等多久接收方发 'C')
 //   每块     [256 字节]       (原样发送)
 //   间隔     [10 ms]          (原样发送)
+//   地址 / 擦除 / 校验 / 运行     (STM32 串口 ISP)
 class TransferOptionsEditor : public QWidget
 {
     Q_OBJECT
@@ -34,4 +37,10 @@ private:
     QSpinBox *m_handshake;
     QSpinBox *m_chunk;
     QSpinBox *m_interval;
+    // STM32 串口 ISP：写到哪、擦除、校验、运行
+    QLineEdit *m_address;
+    QCheckBox *m_erase;
+    QCheckBox *m_verify;
+    QCheckBox *m_go;
+    QWidget *m_ispChecks = nullptr;
 };

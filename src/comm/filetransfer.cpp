@@ -2,6 +2,7 @@
 
 #include <QTimer>
 
+#include "comm/stm32isp.h"
 #include "comm/xmodem.h"
 
 namespace {
@@ -17,6 +18,7 @@ constexpr ProtocolItem kProtocols[] = {
     {TransferOptions::Protocol::Xmodem, "xmodem"},
     {TransferOptions::Protocol::Xmodem1K, "xmodem1k"},
     {TransferOptions::Protocol::Ymodem, "ymodem"},
+    {TransferOptions::Protocol::Stm32Isp, "stm32isp"},
 };
 
 } // namespace
@@ -49,6 +51,12 @@ QString TransferOptions::describe() const
     case Protocol::Xmodem: return QStringLiteral("XMODEM");
     case Protocol::Xmodem1K: return QStringLiteral("XMODEM-1K");
     case Protocol::Ymodem: return QStringLiteral("YMODEM");
+    case Protocol::Stm32Isp:
+        return QObject::tr("STM32 串口 ISP · 0x%1%2%3%4")
+            .arg(address, 8, 16, QLatin1Char('0'))
+            .arg(erase ? QObject::tr(" · 擦除") : QString())
+            .arg(verify ? QObject::tr(" · 校验") : QString())
+            .arg(go ? QObject::tr(" · 运行") : QString());
     }
     return QString();
 }
@@ -59,6 +67,11 @@ QJsonObject TransferOptions::toJson() const
     if (protocol == Protocol::Raw) {
         json.insert("chunkSize", chunkSize);
         json.insert("intervalMs", intervalMs);
+    } else if (protocol == Protocol::Stm32Isp) {
+        json.insert("address", QStringLiteral("0x%1").arg(address, 8, 16, QLatin1Char('0')));
+        json.insert("erase", erase);
+        json.insert("verify", verify);
+        json.insert("go", go);
     } else {
         json.insert("handshakeTimeoutMs", handshakeTimeoutMs);
     }
@@ -76,10 +89,27 @@ bool TransferOptions::fromJson(const QJsonObject &json, TransferOptions &out, QS
     TransferOptions options;
     const QString name = json.value("protocol").toString(QStringLiteral("ymodem"));
     if (!protocolFromName(name, &options.protocol))
-        return fail(QObject::tr("传输方式 \"%1\" 不认识，可以用 raw、xmodem、xmodem1k、ymodem").arg(name));
+        return fail(QObject::tr("传输方式 \"%1\" 不认识，可以用 raw、xmodem、xmodem1k、ymodem、stm32isp").arg(name));
     options.chunkSize = json.value("chunkSize").toInt(options.chunkSize);
     options.intervalMs = json.value("intervalMs").toInt(options.intervalMs);
     options.handshakeTimeoutMs = json.value("handshakeTimeoutMs").toInt(options.handshakeTimeoutMs);
+    if (json.contains("address")) {
+        // 地址写成 "0x08000000" 或者数字
+        const QJsonValue value = json.value("address");
+        bool ok = value.isDouble();
+        qulonglong address = ok ? qulonglong(value.toDouble()) : 0;
+        if (!ok) {
+            QString text = value.toString().trimmed();
+            address = text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) ? text.mid(2).toULongLong(&ok, 16)
+                                                                                 : text.toULongLong(&ok, 10);
+        }
+        if (!ok || address > 0xFFFFFFFFull)
+            return fail(QObject::tr("地址 address 要写成 \"0x08000000\" 这样"));
+        options.address = quint32(address);
+    }
+    options.erase = json.value("erase").toBool(options.erase);
+    options.verify = json.value("verify").toBool(options.verify);
+    options.go = json.value("go").toBool(options.go);
     if (options.chunkSize < 1)
         return fail(QObject::tr("每块字节数 chunkSize 要大于 0"));
     if (options.intervalMs < 0)
@@ -106,6 +136,15 @@ FileTransfer *FileTransfer::create(const TransferOptions &options, QObject *pare
         return new XmodemTransfer(XmodemTransfer::Variant::Xmodem1K, options.handshakeTimeoutMs, parent);
     case TransferOptions::Protocol::Ymodem:
         return new XmodemTransfer(XmodemTransfer::Variant::Ymodem, options.handshakeTimeoutMs, parent);
+    case TransferOptions::Protocol::Stm32Isp: {
+        Stm32IspTransfer::Options isp;
+        isp.address = options.address;
+        isp.erase = options.erase;
+        isp.verify = options.verify;
+        isp.go = options.go;
+        isp.syncTimeoutMs = options.handshakeTimeoutMs;
+        return new Stm32IspTransfer(isp, parent);
+    }
     }
     return nullptr;
 }

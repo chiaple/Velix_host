@@ -251,10 +251,14 @@
       "description": "omitted: use the file's own setting",
       "additionalProperties": false,
       "properties": {
-        "protocol": {"enum": ["ymodem", "xmodem", "xmodem1k", "raw"], "default": "ymodem"},
+        "protocol": {"enum": ["ymodem", "xmodem", "xmodem1k", "raw", "stm32isp"], "default": "ymodem"},
         "handshakeTimeoutMs": {"type": "integer", "minimum": 1, "default": 30000},
         "chunkSize": {"type": "integer", "minimum": 1, "default": 256, "description": "raw only"},
-        "intervalMs": {"type": "integer", "minimum": 0, "default": 10, "description": "raw only"}
+        "intervalMs": {"type": "integer", "minimum": 0, "default": 10, "description": "raw only"},
+        "address": {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,8}$", "default": "0x08000000", "description": "stm32isp only"},
+        "erase": {"type": "boolean", "default": true, "description": "stm32isp only: mass erase first"},
+        "verify": {"type": "boolean", "default": true, "description": "stm32isp only: read back and compare"},
+        "go": {"type": "boolean", "default": true, "description": "stm32isp only: jump to address when done"}
       }
     },
     "extract": {

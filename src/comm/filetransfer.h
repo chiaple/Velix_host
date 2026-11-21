@@ -16,18 +16,25 @@ struct TransferOptions
         Xmodem,    // XMODEM：每块 128 字节 + CRC(接收方开头发 NAK 时用累加和)，收到 ACK 再发下一块
         Xmodem1K,  // XMODEM-1K：每块 1024 字节，其余跟 XMODEM 一样
         Ymodem,    // YMODEM：先发一块文件名和大小，再按 1K 发数据，最后发一个空的结束块
+        Stm32Isp,  // STM32 自带的串口 Bootloader(AN3155)：同步、擦除、写、校验、运行，串口要 8E1
     };
 
     Protocol protocol = Protocol::Ymodem;
     int chunkSize = 256;               // 原样发送：每块多少字节
     int intervalMs = 10;               // 原样发送：块与块之间隔多久
     int handshakeTimeoutMs = 30000;    // XMODEM / YMODEM：等接收方发第一个 'C' 最多等多久
+    // STM32 串口 ISP：写到哪、先擦除、写完校验、最后运行
+    quint32 address = 0x08000000;
+    bool erase = true;
+    bool verify = true;
+    bool go = true;
 
     static QString protocolName(Protocol protocol);  // 配置里的写法："raw"、"xmodem"、"xmodem1k"、"ymodem"
     static bool protocolFromName(const QString &name, Protocol *protocol);
     QString describe() const;  // 给人看的："YMODEM"、"原样发送 · 每块 256 字节 · 间隔 10 ms"
 
     // {"protocol": "ymodem", "chunkSize": 256, "intervalMs": 10, "handshakeTimeoutMs": 30000}
+    // STM32 串口 ISP：{"protocol": "stm32isp", "address": "0x08000000", "erase": true, "verify": true, "go": true}
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject &json, TransferOptions &out, QString *error);
 };

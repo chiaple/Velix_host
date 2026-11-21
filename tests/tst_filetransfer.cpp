@@ -2,6 +2,10 @@
 // 传输协议用一个"假接收方"测：它按 XMODEM / YMODEM 接收方的规矩解析收到的块、回 ACK / NAK，
 // 还能故意回错、装死、取消，看发送方处理得对不对。不用接板子
 #include <QFile>
+#include <functional>
+#include <memory>
+#include <QTimer>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -9,6 +13,7 @@
 #include "comm/filetransfer.h"
 #include "comm/simulatedbootloader.h"
 #include "comm/xmodem.h"
+#include "comm/stm32isp.h"
 #include "data/filestore.h"
 
 namespace {
@@ -147,6 +152,9 @@ private slots:
     void againstSimulatedBootloader_data();
     void againstSimulatedBootloader();
     void leftoverBytesAfterFinish();
+    void stm32Isp_data();
+    void stm32Isp();
+    void stm32IspFailures();
 };
 
 void TestFileTransfer::checksums()
@@ -387,4 +395,157 @@ void TestFileTransfer::leftoverBytesAfterFinish()
 }
 
 QTEST_GUILESS_MAIN(TestFileTransfer)
+// 假的 STM32 系统 Bootloader(AN3155)：认 0x7F、GET、扩展 / 老擦除、写、读、运行；Flash 64 KB 放在 0x08000000
+class FakeStm32 : public QObject
+{
+public:
+    explicit FakeStm32(FileTransfer *transfer, bool extendedErase = true)
+        : flash(65536, char(0x00)), m_transfer(transfer), m_extended(extendedErase)
+    {
+        connect(transfer, &FileTransfer::sendRequested, this, [this](const QByteArray &data) {
+            for (char c : data) handle(quint8(c));
+        });
+    }
+    QByteArray flash;
+    bool erased = false;
+    quint32 goAddress = 0;
+    bool corruptRead = false;  // 读回来故意改一个字节：测校验
+    bool nackWrite = false;    // 写命令回 NACK：测读保护
+    bool silent = false;       // 不理 0x7F：测 BOOT0 没拉高
+
+private:
+    void reply(const QByteArray &bytes)
+    {
+        QTimer::singleShot(0, this, [this, bytes] { m_transfer->feed(bytes); });
+    }
+    static QByteArray ack() { return QByteArray(1, Stm32IspTransfer::ACK); }
+    void handle(quint8 c)
+    {
+        m_buf.append(char(c));
+        const QByteArray &b = m_buf;
+        auto done = [this] { m_buf.clear(); };
+        switch (m_state) {
+        case 0:  // 等命令
+            if (b.size() == 1 && c == 0x7F) {
+                if (!silent) { m_synced = true; reply(ack()); }
+                done();
+            } else if (b.size() == 2) {
+                const quint8 code = quint8(b[0]);
+                if (quint8(b[1]) != quint8(~code)) { reply(QByteArray(1, Stm32IspTransfer::NACK)); done(); break; }
+                done();
+                if (code == 0x00) {
+                    QByteArray r = ack();
+                    const QByteArray commands = m_extended ? QByteArray("\x00\x01\x02\x11\x21\x31\x44", 7)
+                                                           : QByteArray("\x00\x01\x02\x11\x21\x31\x43", 7);
+                    r.append(char(commands.size())).append(char(0x31)).append(commands).append(Stm32IspTransfer::ACK);
+                    reply(r);
+                } else if (code == 0x44 || code == 0x43) { reply(ack()); m_state = code; }
+                else if (code == 0x31) { if (nackWrite) { reply(QByteArray(1, Stm32IspTransfer::NACK)); } else { reply(ack()); m_state = 0x31; } }
+                else if (code == 0x11 || code == 0x21) { reply(ack()); m_state = code; }
+                else reply(QByteArray(1, Stm32IspTransfer::NACK));
+            }
+            break;
+        case 0x44:
+            if (b.size() == 3) { erased = quint8(b[0]) == 0xFF && quint8(b[1]) == 0xFF; flash.fill(char(0xFF)); reply(ack()); done(); m_state = 0; }
+            break;
+        case 0x43:
+            if (b.size() == 2) { erased = quint8(b[0]) == 0xFF; flash.fill(char(0xFF)); reply(ack()); done(); m_state = 0; }
+            break;
+        case 0x31: case 0x11: case 0x21:  // 地址 + 异或
+            if (b.size() == 5) {
+                m_address = (quint32(quint8(b[0])) << 24) | (quint32(quint8(b[1])) << 16) | (quint32(quint8(b[2])) << 8) | quint8(b[3]);
+                done();
+                reply(ack());
+                if (m_state == 0x21) { goAddress = m_address; m_state = 0; }
+                else m_state = m_state == 0x31 ? 0x131 : 0x111;
+            }
+            break;
+        case 0x131:  // 长度-1、数据、异或
+            if (b.size() >= 1 && b.size() == quint8(b[0]) + 3) {
+                const QByteArray data = b.mid(1, quint8(b[0]) + 1);
+                flash.replace(int(m_address - 0x08000000), data.size(), data);
+                done(); reply(ack()); m_state = 0;
+            }
+            break;
+        case 0x111:  // 长度-1、取反
+            if (b.size() == 2) {
+                const int n = quint8(b[0]) + 1;
+                QByteArray r = ack() + flash.mid(int(m_address - 0x08000000), n);
+                if (corruptRead) r[3] = char(r[3] ^ 1);
+                done(); reply(r); m_state = 0;
+            }
+            break;
+        }
+    }
+    FileTransfer *m_transfer;
+    bool m_extended;
+    QByteArray m_buf;
+    int m_state = 0;
+    quint32 m_address = 0;
+    bool m_synced = false;
+};
+
+void TestFileTransfer::stm32Isp_data()
+{
+    QTest::addColumn<bool>("extended");
+    QTest::newRow("扩展擦除 0x44") << true;
+    QTest::newRow("老擦除 0x43") << false;
+}
+
+// 1000 字节(不是 4 的倍数)写到 0x08000100：先同步、GET、擦除、按 256 字节写、读回来校验、从那里运行
+void TestFileTransfer::stm32Isp()
+{
+    QFETCH(bool, extended);
+    TransferOptions options;
+    QString error;
+    QVERIFY2(TransferOptions::fromJson(QJsonObject{{"protocol", "stm32isp"}, {"address", "0x08000100"}}, options, &error),
+             qPrintable(error));
+    QCOMPARE(options.address, 0x08000100u);
+    QVERIFY(options.erase && options.verify && options.go);
+    TransferOptions again;
+    QVERIFY(TransferOptions::fromJson(options.toJson(), again, &error));
+    QCOMPARE(again.address, 0x08000100u);
+    QVERIFY(options.describe().contains(QStringLiteral("08000100")));
+
+    std::unique_ptr<FileTransfer> transfer(FileTransfer::create(options));
+    QVERIFY(dynamic_cast<Stm32IspTransfer *>(transfer.get()));
+    FakeStm32 chip(transfer.get(), extended);
+    QSignalSpy finished(transfer.get(), &FileTransfer::finished);
+    QSignalSpy progress(transfer.get(), &FileTransfer::progress);
+    QByteArray firmware;
+    for (int i = 0; i < 1000; ++i) firmware.append(char(i * 7));
+    transfer->start(firmware, QStringLiteral("app.bin"));
+    QVERIFY(finished.wait(5000));
+    QCOMPARE(finished.at(0).at(0).value<FileTransfer::Result>(), FileTransfer::Result::Success);
+    QVERIFY(chip.erased);
+    QCOMPARE(chip.flash.mid(0x100, 1000), firmware);
+    QCOMPARE(chip.flash.mid(0x100 + 1000, 4), QByteArray(4, char(0xFF)));  // 补到 4 的倍数用 FF
+    QCOMPARE(chip.goAddress, 0x08000100u);
+    QCOMPARE(progress.last().at(0).toLongLong(), qint64(1000));
+}
+
+// 读回来不一样、写命令 NACK(读保护)、芯片不理 0x7F(BOOT0 没拉高)：都按失败结束，说清楚是哪一步
+void TestFileTransfer::stm32IspFailures()
+{
+    auto run = [](const std::function<void(FakeStm32 &)> &setup, int syncTimeout = 3000) {
+        Stm32IspTransfer::Options options;
+        options.syncTimeoutMs = syncTimeout;
+        Stm32IspTransfer transfer(options);
+        transfer.setStepTimeout(300);
+        FakeStm32 chip(&transfer);
+        setup(chip);
+        QSignalSpy finished(&transfer, &FileTransfer::finished);
+        transfer.start(QByteArray(600, 'x'), QString());
+        if (!finished.wait(5000)) return QString(QStringLiteral("没结束"));
+        return finished.at(0).at(0).value<FileTransfer::Result>() == FileTransfer::Result::Failed
+                   ? finished.at(0).at(1).toString() : QStringLiteral("没失败");
+    };
+    QString message = run([](FakeStm32 &chip) { chip.corruptRead = true; });
+    QVERIFY2(message.contains(QStringLiteral("校验不对")), qPrintable(message));
+    message = run([](FakeStm32 &chip) { chip.nackWrite = true; });
+    QVERIFY2(message.contains(QStringLiteral("NACK")), qPrintable(message));
+    message = run([](FakeStm32 &chip) { chip.silent = true; }, 1200);
+    QVERIFY2(message.contains(QStringLiteral("同步")), qPrintable(message));
+}
+
 #include "tst_filetransfer.moc"
