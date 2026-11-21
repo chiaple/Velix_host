@@ -84,6 +84,7 @@ private slots:
     void measurementFieldsPersist();
     void measurementExportIsCompleteSnapshot();
     void measurementsUseVisibleSamples();
+    void referenceMeasuredAndRead();
     void measurementColumnsStayStable();
     void triggerHandleAvoidsCloseButton();
     void triggerDragStaysInsideAxis();
@@ -1246,6 +1247,57 @@ void TestReference::measurementExportIsCompleteSnapshot()
     QCOMPARE(view.measurementReport().value("channels").toArray().first().toObject().value("values").toObject().value("integral").toDouble(), 0.006);
     QCOMPARE(report.value("channels").toArray().first().toObject().value("values").toObject().value("integral").toDouble(), 0.003);
     view.setMeasureShown(false); QVERIFY(view.measurementReport().isEmpty());
+}
+
+// 参考波形也进自动测量(「REF · 名字」一行，按现在的帧量)和游标读数；两边 Δt 不一样按时间换算
+void TestReference::referenceMeasuredAndRead()
+{
+    ChannelStore store(5000);
+    store.applyMeta({{QStringLiteral("正弦"), QStringLiteral("V")}});
+    QList<QList<float>> rows;
+    for (int i = 0; i < 1000; ++i)
+        rows.append(QList<float>{float(std::sin(2 * M_PI * i / 100.0))});
+    store.appendFrames(rows);
+    TimeWindow window(&store);
+    window.setSize(1000);
+    window.setPaused(true);
+    window.setFrameIntervalUs(1000);
+    WaveformView view(&store, &window);
+    view.resize(900, 500);
+    view.setShowAllChannels(true);
+    view.setManualYRange(-3, 3);
+    view.setMeasurementFields(WaveformView::measurementFieldKeys());
+    view.setMeasureShown(true);
+    WaveformView::Reference reference;
+    reference.names = {QStringLiteral("正弦")};
+    reference.units = {QStringLiteral("V")};
+    reference.intervalUs = 500;  // 参考每帧 0.5 ms：参考里 50 帧一个周期 = 现在的 25 帧
+    reference.data.emplace_back();
+    for (int i = 0; i < 2000; ++i)
+        reference.data.back().push_back(float(2 * std::sin(2 * M_PI * i / 50.0)));
+    reference.anchor = 0;
+    view.setReference(reference);
+    QVERIFY(std::abs(view.referenceValueAt(0, 0.5) - double(reference.data[0][1])) < 1e-6);  // 现在 0.5 帧 = 参考第 1 帧
+    QVERIFY(std::isnan(view.referenceValueAt(0, -1.0)));
+    view.show();
+    view.grab();
+    QTRY_VERIFY(view.measurement(0) && view.measurement(-1));
+    const auto ref = *view.measurement(-1);
+    QVERIFY2(std::abs(ref.periodFrames - 25.0) < 0.05, qPrintable(QString::number(ref.periodFrames)));
+    QVERIFY(std::abs(ref.max - 2.0) < 0.01);
+    QVERIFY(std::abs(view.measurement(0)->periodFrames - 100.0) < 0.05);
+    const QJsonArray channels = view.measurementReport().value("channels").toArray();
+    QCOMPARE(channels.size(), 2);
+    QCOMPARE(channels.at(1).toObject().value("name").toString(), QStringLiteral("REF · 正弦"));
+    QVERIFY(channels.at(1).toObject().value("reference").toBool());
+
+    // 挪了参考：重新量
+    QSignalSpy ready(&view, &WaveformView::measurementsReady);
+    window.setFrameIntervalUs(500);  // 现在也 0.5 ms：周期变成 50 帧
+    view.alignReferenceToView();
+    view.grab();
+    QTRY_VERIFY(ready.count() > 0 && view.measurement(-1)
+                && std::abs(view.measurement(-1)->periodFrames - 50.0) < 0.05);
 }
 
 void TestReference::measurementsUseVisibleSamples()

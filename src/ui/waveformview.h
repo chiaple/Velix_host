@@ -192,6 +192,10 @@ private:
         QPolygonF points;          // 原始时序坐标；稠密时保留每组首尾与极值
     };
     std::vector<ReferenceTrace> referenceTraces(const TimeWindow::Range &range, const QList<int> &channels) const;
+    // 参考的哪几路要画 / 量：跟图上通道同名的(用那个通道的颜色)；一个都对不上就全部(灰色)
+    QList<QPair<int, QColor>> referencePicks(const QList<int> &channels) const;
+    // 参考第 r 路在现在第 frame 帧位置上的值(按 Δt 换算、前后插值)；参考在这里没有数据时 NaN
+    double referenceValueAt(int r, double frame) const;
     void drawMeasurements(QPainter &painter, const TimeWindow::Range &range, const QList<int> &channels);
 
     struct FloatingPanel
@@ -304,6 +308,7 @@ private:
     TimeWindow::Cursor m_activeCursor = TimeWindow::CursorB;
 
     Reference m_reference;
+    quint64 m_referenceRevision = 0;
 
     // 触发电平的「T」这次画在哪(没画就是空的)，鼠标按在它上面就是拖电平
     double triggerHandleRight() const;
@@ -314,8 +319,11 @@ private:
     // 自动测量：算一次要把整段数据过一遍，实时滚动时每 200 ms 算一次(数字也不会跳得看不清)，中间用上次的结果
     struct MeasureRow
     {
-        int channel = 0;
+        int channel = 0;  // 负数：参考波形第 (−1 − channel) 路
         Measure::Result result;
+        QString label;    // 参考的行：「REF · 名字」
+        QColor color;
+        QString unit;
     };
     struct MeasureKey
     {
@@ -324,10 +332,12 @@ private:
         QList<int> channels;
         QList<quint64> revisions;
         QStringList fields;
+        quint64 reference = 0;  // 参考波形换了 / 挪了要重算
         bool operator==(const MeasureKey &other) const
         {
             return from == other.from && to == other.to && low == other.low && high == other.high
-                   && channels == other.channels && revisions == other.revisions && fields == other.fields;
+                   && channels == other.channels && revisions == other.revisions && fields == other.fields
+                   && reference == other.reference;
         }
     };
     struct Measurement

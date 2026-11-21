@@ -117,12 +117,14 @@ QJsonObject WaveformView::measurementReport() const
     QJsonArray channels;
     for (const auto &row : m_measureRows) {
         if (row.channel >= m_store->count()) continue;
-        const auto &channel = m_store->channel(row.channel);
+        const bool reference = row.channel < 0;
+        const QString channelName = reference ? row.label : m_store->channel(row.channel).name;
+        const QString channelUnit = reference ? row.unit : m_store->channel(row.channel).unit;
         const auto &r = row.result;
         QJsonObject values, units;
         for (const auto &field : key.fields) {
             double value = std::numeric_limits<double>::quiet_NaN();
-            QString unit = channel.unit;
+            QString unit = channelUnit;
             if (field == "peakToPeak") value = r.peakToPeak();
             else if (field == "max") value = r.max;
             else if (field == "min") value = r.min;
@@ -147,7 +149,10 @@ QJsonObject WaveformView::measurementReport() const
             values.insert(field, r.count > 0 && std::isfinite(value) ? QJsonValue(value) : QJsonValue());
             units.insert(field, unit);
         }
-        channels.append(QJsonObject{{"index", row.channel}, {"name", channel.name}, {"validSamples", r.count}, {"values", values}, {"units", units}});
+        QJsonObject entry{{"index", row.channel}, {"name", channelName}, {"validSamples", r.count}, {"values", values}, {"units", units}};
+        if (reference)
+            entry.insert(QStringLiteral("reference"), true);
+        channels.append(entry);
     }
     return {{"version", 1}, {"exportedAt", QDateTime::currentDateTime().toString(Qt::ISODateWithMs)},
             {"fromFrame", key.from}, {"toFrame", key.to}, {"yMin", key.low}, {"yMax", key.high},
@@ -323,6 +328,15 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
     }
     if (channels.size() > kMaxListedChannels)
         rows.push_back({QColor(), {tr("…共 %1 个").arg(channels.size()), QString(), QString(), QString()}});
+    // 参考波形在 A、B 两处的值(画在图上的那几路)
+    if (!m_reference.isEmpty()) {
+        for (const auto &[r, color] : referencePicks(channels)) {
+            const double a = referenceValueAt(r, double(frames[0]));
+            const double b = referenceValueAt(r, double(frames[1]));
+            rows.push_back({color, {QStringLiteral("REF · ") + m_reference.names.value(r), formatValue(a), formatValue(b),
+                                    formatDelta(a, b)}});
+        }
+    }
 
     const double swatch = metrics.height() * 0.6;  // 通道颜色小方块
     const double valueWidth = metrics.horizontalAdvance(QStringLiteral("-999999.999 ms"));
@@ -371,30 +385,30 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
 void WaveformView::setReference(Reference reference)
 {
     m_reference = std::move(reference);
+    ++m_referenceRevision;
+    invalidateMeasurements();
     requestVisualFrame();
 }
 
 void WaveformView::clearReference()
 {
     m_reference = Reference();
+    ++m_referenceRevision;
+    invalidateMeasurements();
     requestVisualFrame();
 }
 
 void WaveformView::alignReferenceToView()
 {
     m_reference.anchor = displayedRange().firstFrameNumber;
+    ++m_referenceRevision;
+    invalidateMeasurements();
     requestVisualFrame();
 }
 
-std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const TimeWindow::Range &range,
-                                                                         const QList<int> &channels) const
+QList<QPair<int, QColor>> WaveformView::referencePicks(const QList<int> &channels) const
 {
-    std::vector<ReferenceTrace> result;
-    if (m_reference.isEmpty() || range.count < 2)
-        return result;
-    const QRectF plot = plotRect();
-
-    // 参考的哪几个通道要画：跟这个图上的通道同名的用那个通道的颜色；一个都对不上就全画，用灰色
+    // 参考的哪几个通道：跟这个图上的通道同名的用那个通道的颜色；一个都对不上就全要，用灰色
     QList<QPair<int, QColor>> picked;
     for (int r = 0; r < m_reference.names.size(); ++r) {
         for (int channel : channels) {
@@ -409,6 +423,35 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
         for (int r = 0; r < m_reference.names.size(); ++r)
             picked.append({r, axisText()});
     }
+    return picked;
+}
+
+double WaveformView::referenceValueAt(int r, double frame) const
+{
+    if (r < 0 || size_t(r) >= m_reference.data.size())
+        return kNaN;
+    const double windowDt = m_window->frameIntervalUs();
+    const double scale = windowDt > 0.0 && m_reference.intervalUs > 0.0 ? windowDt / m_reference.intervalUs : 1.0;
+    const double index = (frame - double(m_reference.anchor)) * scale;
+    const std::vector<float> &samples = m_reference.data[size_t(r)];
+    if (!(index >= 0.0) || index > double(samples.size()) - 1.0)
+        return kNaN;
+    const size_t k = size_t(index);
+    const double t = index - double(k);
+    if (t <= 1e-9 || k + 1 >= samples.size())
+        return double(samples[k]);
+    return double(samples[k]) * (1.0 - t) + double(samples[k + 1]) * t;
+}
+
+std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const TimeWindow::Range &range,
+                                                                         const QList<int> &channels) const
+{
+    std::vector<ReferenceTrace> result;
+    if (m_reference.isEmpty() || range.count < 2)
+        return result;
+    const QRectF plot = plotRect();
+
+    const QList<QPair<int, QColor>> picked = referencePicks(channels);
 
     // 现在的第 frame 帧对应参考的第几帧(带小数)：两边都有 Δt 而且不一样时按时间换算
     const double windowDt = m_window->frameIntervalUs();
@@ -528,6 +571,7 @@ WaveformView::MeasureKey WaveformView::measureKey(const TimeWindow::Range &range
         key.revisions.append(m_store->channel(channel).samples.rangeRevision(qsizetype(key.from - oldest),
                                                                           qsizetype(key.to - key.from + 1)));
     key.fields = m_measureFields;
+    key.reference = m_reference.isEmpty() ? 0 : m_referenceRevision;
     return key;
 }
 
@@ -586,7 +630,22 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                                                         [&](float value) { samples.push_back(value); });
             }
         }
-        auto calculate = [key, inputs = std::move(inputs)]() mutable {
+        // 参考波形也量(同一段帧、同样的纵轴范围)：按现在的帧号取参考在那个位置的值，周期、上升时间都是现在的帧
+        std::vector<MeasureRow> templates;
+        for (int channel : key.channels)
+            templates.push_back({channel, {}, {}, {}, {}});
+        if (!m_reference.isEmpty() && key.to >= key.from) {
+            for (const auto &[r, color] : referencePicks(key.channels)) {
+                inputs.emplace_back();
+                auto &samples = inputs.back();
+                samples.reserve(size_t(key.to - key.from + 1));
+                for (qint64 frame = key.from; frame <= key.to; ++frame)
+                    samples.push_back(float(referenceValueAt(r, double(frame))));
+                templates.push_back({-1 - r, {}, QStringLiteral("REF · ") + m_reference.names.value(r), color,
+                                     m_reference.units.value(r)});
+            }
+        }
+        auto calculate = [key, inputs = std::move(inputs), templates = std::move(templates)]() mutable {
             Measurement result;
             result.key = key;
             const bool extended = key.fields.contains(QStringLiteral("integral"))
@@ -596,7 +655,9 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
                 // 留下 NaN 占位，不压缩时间，积分与周期仍按原始帧号计算。
                 for (float &value : samples)
                     if (!std::isfinite(value) || value < key.low || value > key.high) value = kNaN;
-                result.rows.push_back({key.channels[qsizetype(i)], Measure::compute(samples, extended)});
+                MeasureRow row = templates[i];
+                row.result = Measure::compute(samples, extended);
+                result.rows.push_back(std::move(row));
             }
             return result;
         };
@@ -633,12 +694,13 @@ void WaveformView::drawMeasurements(QPainter &painter, const TimeWindow::Range &
     for (const MeasureRow &measured : m_measureRows) {
         if (measured.channel >= m_store->count())
             continue;
+        const bool reference = measured.channel < 0;
         const Measure::Result &r = measured.result;
         Row row;
-        row.color = m_store->channel(measured.channel).color;
-        row.cells[0] = m_store->channel(measured.channel).name;
+        row.color = reference ? measured.color : m_store->channel(measured.channel).color;
+        row.cells[0] = reference ? measured.label : m_store->channel(measured.channel).name;
         const QString none = QStringLiteral("—");
-        QString unit = m_store->channel(measured.channel).unit;
+        QString unit = reference ? measured.unit : m_store->channel(measured.channel).unit;
         if (!unit.isEmpty()) unit += QChar(0x00b7);
         unit += timed ? QStringLiteral("s") : tr("帧");
         integralUnitWidth = std::max(integralUnitWidth, measureMetrics.horizontalAdvance(QLatin1Char(' ') + unit));
