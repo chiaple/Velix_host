@@ -1377,10 +1377,11 @@ void TestStreamDecoder::frequencyResponseDemoIsPaired()
     StreamDecoder decoder;
     connect(&source, &DataSource::bytesReceived, &decoder, [&](const QByteArray &bytes) { decoder.feed(bytes); });
     QSignalSpy info(&decoder, &StreamDecoder::channelInfoReceived), frames(&decoder, &StreamDecoder::framesDecoded);
-    source.open(); QTest::qWait(100); source.close();
+    // 等到收够帧再关，不按固定时间等：CI 的 Mac 慢，100 ms 里定时器跑不满(v0.9.0 打包时失败)
+    source.open(); QTRY_VERIFY_WITH_TIMEOUT(collectFrames(frames).size() >= 50, 5000); source.close();
     QCOMPARE(info.size(), 1);
     QCOMPARE(info[0][0].value<QList<ChannelMeta>>()[0].name, QStringLiteral("频响输入"));
-    const auto rows = collectFrames(frames); QVERIFY(rows.size() >= 50);
+    const auto rows = collectFrames(frames);
     double previous = 0;
     for (const auto &row : rows) { previous = 0.9 * previous + 0.1 * row[0]; QVERIFY(std::abs(row[1] - previous) < 1e-7); }
 }
