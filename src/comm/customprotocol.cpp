@@ -1,4 +1,5 @@
 #include "comm/customprotocol.h"
+#include "comm/scriptprotocol.h"
 
 #include "comm/justfloatparser.h"
 
@@ -201,6 +202,16 @@ bool CustomProtocolDefinition::validate(QString *error) const
     if (name.trimmed().isEmpty())
         return fail(QCoreApplication::translate("CustomProtocol", "协议名不能为空"));
 
+    if (format == CustomFormat::Script) {
+        if (scriptChannels.isEmpty())
+            return fail(QCoreApplication::translate("CustomProtocol", "至少要有一个通道"));
+        if (scriptChannels.size() > JustFloatParser::kMaxChannels)
+            return fail(QCoreApplication::translate("CustomProtocol", "通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
+        QString scriptError;
+        if (!ScriptProtocolParser::check(script, &scriptError))
+            return fail(scriptError);
+        return true;
+    }
     if (format == CustomFormat::Text) {
         if (templates.isEmpty())
             return fail(QCoreApplication::translate("CustomProtocol", "至少要写一行模板"));
@@ -355,8 +366,22 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
             setError(error, validation);
         return definition;
     }
+    if (format == QLatin1String("script")) {
+        definition.format = CustomFormat::Script;
+        definition.script = json.value(QStringLiteral("script")).toString();
+        for (const QJsonValue &value : json.value(QStringLiteral("channels")).toArray()) {
+            const QJsonObject channel = value.toObject();
+            const QString name = channel.value(QStringLiteral("name")).toString().trimmed();
+            if (!name.isEmpty())
+                definition.scriptChannels.append({name, channel.value(QStringLiteral("unit")).toString().trimmed()});
+        }
+        QString validation;
+        if (!definition.validate(&validation))
+            setError(error, validation);
+        return definition;
+    }
     if (format != QLatin1String("binary")) {
-        setError(error, QCoreApplication::translate("CustomProtocol", "format 只能是 binary 或 text"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "format 只能是 binary、text 或 script"));
         return definition;
     }
 
@@ -470,6 +495,17 @@ QJsonObject CustomProtocolDefinition::toJson() const
     QJsonObject json;
     json[QStringLiteral("version")] = kVersion;
     json[QStringLiteral("name")] = name;
+    if (format == CustomFormat::Script) {
+        json[QStringLiteral("format")] = QStringLiteral("script");
+        json[QStringLiteral("script")] = script;
+        QJsonArray channels;
+        for (const ChannelMeta &channel : scriptChannels)
+            channels.append(QJsonObject{{QStringLiteral("name"), channel.name}, {QStringLiteral("unit"), channel.unit}});
+        json[QStringLiteral("channels")] = channels;
+        if (!notes.isEmpty())
+            json[QStringLiteral("notes")] = notes;
+        return json;
+    }
     if (format == CustomFormat::Text) {
         json[QStringLiteral("format")] = QStringLiteral("text");
         json[QStringLiteral("templates")] = QJsonArray::fromStringList(templates);
@@ -529,6 +565,8 @@ QJsonObject CustomProtocolDefinition::toJson() const
 
 QList<ChannelMeta> CustomProtocolDefinition::channels() const
 {
+    if (format == CustomFormat::Script)
+        return scriptChannels;
     if (format == CustomFormat::Text) {
         QList<ChannelMeta> result;
         QStringList seen;
@@ -754,6 +792,8 @@ std::unique_ptr<ProtocolParser> CustomProtocolDefinition::makeParser() const
 {
     if (format == CustomFormat::Text)
         return std::make_unique<TextTemplateParser>(*this);
+    if (format == CustomFormat::Script)
+        return std::make_unique<ScriptProtocolParser>(*this);
     return std::make_unique<CustomProtocolParser>(*this);
 }
 

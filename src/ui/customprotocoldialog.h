@@ -11,6 +11,7 @@ class QComboBox;
 class QFormLayout;
 class QGroupBox;
 class QLabel;
+class CodeEditor;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
@@ -77,6 +78,11 @@ private:
     QGroupBox *m_templateGroup = nullptr;
     QPlainTextEdit *m_templates = nullptr;
     QLabel *m_templatePreview = nullptr;
+    QGroupBox *m_scriptGroup = nullptr;   // JavaScript 解析函数
+    QLineEdit *m_scriptChannels = nullptr;  // 「Speed[rpm], Iq[A]」
+    CodeEditor *m_script = nullptr;
+    QLabel *m_scriptCheck = nullptr;
+    QString formatKey() const;  // binary / text / script
     QLabel *m_testHint = nullptr;
     QLineEdit *m_header = nullptr;
     QLineEdit *m_tail = nullptr;

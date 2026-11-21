@@ -11,6 +11,8 @@
 #include <QRegularExpression>
 #include <QJsonArray>
 #include "comm/customprotocol.h"
+#include "comm/scriptprotocol.h"
+#include "scripttimeout.h"
 #include "data/framelog.h"
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
@@ -50,6 +52,7 @@ class TestProtocol : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase() { relaxScriptTimeout(); }
     void fixedFrame();
     void lengthFieldSum();
     void payloadLengthCrcTail();
@@ -68,6 +71,8 @@ private slots:
     void textTemplateParse();
     void textTemplateJson();
     void textTemplateThroughDecoder();
+    void scriptProtocolParse();
+    void scriptProtocolThroughDecoder();
     void frameLogRecords();
 };
 
@@ -697,6 +702,138 @@ void TestProtocol::textTemplateThroughDecoder()
     decoder.feed("> ");
     QTRY_VERIFY(shown.count() >= 3);
     QCOMPARE(shown.last().at(0).toString(), QStringLiteral("> "));
+}
+
+// 用 JavaScript 写的协议：帧头 AA 55、一字节长度、若干 int16 小端、CRC16(Modbus)。
+// 认不出的字节 skip，没收全不返回，校验不对 skip 1；也能返回文字、按名字给值
+static const char *const kScriptProtocol = R"JS(
+function parse(b) {
+    var start = find(b, [0xAA, 0x55]);
+    if (start < 0) return b.length > 1 ? {skip: b.length - 1} : undefined;
+    if (start > 0) return {skip: start};
+    if (b.length < 3) return;
+    var n = b[2];
+    if (n === 0xFF) return {length: 3, text: "心跳"};
+    var total = 3 + n * 2 + 2;
+    if (b.length < total) return;
+    if (u16le(b, total - 2) !== crc16modbus(b, 0, total - 2)) return {skip: 1};
+    var values = [];
+    for (var i = 0; i < n; i++) values.push(i16le(b, 3 + i * 2) / 10);
+    return {length: total, values: values};
+}
+)JS";
+
+static QByteArray scriptFrame(QList<qint16> values)
+{
+    QByteArray frame("\xAA\x55", 2);
+    frame.append(char(values.size()));
+    for (qint16 v : values) {
+        frame.append(char(v & 0xFF));
+        frame.append(char((v >> 8) & 0xFF));
+    }
+    quint16 crc = 0xFFFF;
+    for (char c : frame) {
+        crc ^= quint8(c);
+        for (int k = 0; k < 8; ++k)
+            crc = (crc & 1) ? quint16((crc >> 1) ^ 0xA001) : quint16(crc >> 1);
+    }
+    frame.append(char(crc & 0xFF));
+    frame.append(char(crc >> 8));
+    return frame;
+}
+
+void TestProtocol::scriptProtocolParse()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("脚本");
+    definition.format = CustomFormat::Script;
+    definition.script = QString::fromUtf8(kScriptProtocol);
+    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}};
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+    QVERIFY(dynamic_cast<ScriptProtocolParser *>(definition.makeParser().get()));
+    ScriptProtocolParser parser(definition);
+    QVERIFY(parser.isReady());
+
+    const QByteArray frame = scriptFrame({15000, -25});
+    auto result = parser.parse(frame);
+    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Frame));
+    QCOMPARE(result.length, frame.size());
+    QCOMPARE(result.values, (QList<float>{1500.0f, -2.5f}));
+    QCOMPARE(int(parser.parse(frame.left(5)).kind), int(ScriptProtocolParser::Result::NeedMore));
+    result = parser.parse(QByteArray("xyz") + frame);
+    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Skip));
+    QCOMPARE(result.length, 3);
+    QByteArray bad = frame;
+    bad[bad.size() - 1] = char(bad.at(bad.size() - 1) ^ 1);
+    QCOMPARE(int(parser.parse(bad).kind), int(ScriptProtocolParser::Result::Skip));
+    result = parser.parse(QByteArray("\xAA\x55\xFF", 3));
+    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Text));
+    QCOMPARE(result.text, QStringLiteral("心跳"));
+    // 一个值的帧：第二个通道补空值
+    result = parser.parse(scriptFrame({7}));
+    QCOMPARE(result.values.size(), 2);
+    QVERIFY(std::isnan(result.values.at(1)));
+
+    // 按名字返回值；长度乱写、抛异常都报出来
+    definition.script = QStringLiteral("function parse(b) { if (b[0] === 1) throw new Error('坏了');\n"
+                                       "  if (b[0] === 2) return {length: 99};\n"
+                                       "  return {length: 1, values: {Iq: 3}}; }");
+    ScriptProtocolParser named(definition);
+    result = named.parse(QByteArray("\x00", 1));
+    QVERIFY(std::isnan(result.values.at(0)));
+    QCOMPARE(result.values.at(1), 3.0f);
+    result = named.parse(QByteArray("\x01", 1));
+    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Error));
+    QVERIFY2(result.error.contains(QStringLiteral("坏了")), qPrintable(result.error));
+    result = named.parse(QByteArray("\x02", 1));
+    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Error));
+    QCOMPARE(named.probe(QByteArray("\x02", 1)).status, Match::NoMatch);
+
+    // 语法错误、没写 parse：保存时就报
+    QVERIFY(!ScriptProtocolParser::check(QStringLiteral("function parse(b) { return {length: }"), &error));
+    QVERIFY(error.contains(QStringLiteral("第 1 行")));
+    QVERIFY(!ScriptProtocolParser::check(QStringLiteral("var x = 1;"), &error));
+    definition.script = QStringLiteral("var x = 1;");
+    QVERIFY(!definition.validate(&error));
+    definition.script = QString::fromUtf8(kScriptProtocol);
+    definition.scriptChannels.clear();
+    QVERIFY(!definition.validate(&error));
+
+    // JSON 往返
+    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}};
+    const CustomProtocolDefinition loaded = CustomProtocolDefinition::fromJson(definition.toJson(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(loaded.format, CustomFormat::Script);
+    QCOMPARE(loaded.script, definition.script);
+    QCOMPARE(loaded.channels().size(), 1);
+    QCOMPARE(loaded.channels().at(0).unit, QStringLiteral("rpm"));
+}
+
+// 走解码器：帧和乱码、半截混在一起，分两次送；通道名、单位自动设好
+void TestProtocol::scriptProtocolThroughDecoder()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("脚本");
+    definition.format = CustomFormat::Script;
+    definition.script = QString::fromUtf8(kScriptProtocol);
+    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}};
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
+    const QByteArray stream = QByteArray("junk") + scriptFrame({100, 20}) + QByteArray("\xAA\x55\xFF", 3)
+                              + scriptFrame({-100, -20});
+    decoder.feed(stream.left(9));
+    decoder.feed(stream.mid(9));
+    QList<QList<float>> got;
+    for (const auto &args : frames)
+        got += args.at(0).value<QList<QList<float>>>();
+    QCOMPARE(got.size(), 2);
+    QCOMPARE(got.at(0), (QList<float>{10.0f, 2.0f}));
+    QCOMPARE(got.at(1), (QList<float>{-10.0f, -2.0f}));
+    QCOMPARE(text.count(), 1);
 }
 
 void TestProtocol::frameLogRecords()

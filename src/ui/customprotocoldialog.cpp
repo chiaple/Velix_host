@@ -27,11 +27,16 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTableWidgetItem>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
 
 #include "comm/customprotocolstore.h"
+#include "comm/scriptprotocol.h"
+#include "data/functionscript.h"
+#include "ui/codeeditor.h"
+#include "ui/theme.h"
 #include "ui/helptext.h"
 
 namespace {
@@ -164,6 +169,61 @@ CustomProtocolDialog::CustomProtocolDialog(const QJsonArray &protocols, QWidget 
     resize(1100, 780);
 }
 
+namespace {
+// 脚本协议的通道写成一行「Speed[rpm], Iq[A], Temp」，跟设备发的 #CH 一样
+QList<ChannelMeta> parseChannelText(const QString &text)
+{
+    QList<ChannelMeta> channels;
+    for (const QString &part : text.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        QString name = part.trimmed();
+        QString unit;
+        const qsizetype open = name.indexOf(QLatin1Char('['));
+        if (open > 0 && name.endsWith(QLatin1Char(']'))) {
+            unit = name.mid(open + 1, name.size() - open - 2).trimmed();
+            name = name.left(open).trimmed();
+        }
+        if (!name.isEmpty())
+            channels.append({name, unit});
+    }
+    return channels;
+}
+
+QString channelText(const QList<ChannelMeta> &channels)
+{
+    QStringList parts;
+    for (const ChannelMeta &channel : channels)
+        parts << (channel.unit.isEmpty() ? channel.name : QStringLiteral("%1[%2]").arg(channel.name, channel.unit));
+    return parts.join(QStringLiteral(", "));
+}
+
+// 新建脚本协议时先放一份能跑的例子：帧头 AA 55、长度、若干 int16、CRC16(Modbus)
+QString defaultScript()
+{
+    return QStringLiteral(
+        "// bytes：还没解析的字节(Uint8Array)。返回：\n"
+        "//   {length: n, values: [...]}  开头 n 个字节是一帧，values 按上面通道的顺序(也可以写 {Speed: 1500})\n"
+        "//   {length: n, text: \"...\"}   开头 n 个字节是一行文字\n"
+        "//   {skip: n}                   开头 n 个字节认不出，丢掉\n"
+        "//   不返回                      还没收全\n"
+        "// 能直接用：u16le / i16be / f32le …(取数)、crc16modbus / sum8 / xor8 …(校验)、find(找帧头)\n"
+        "function parse(bytes) {\n"
+        "    const start = find(bytes, [0xAA, 0x55]);\n"
+        "    if (start < 0) return bytes.length > 1 ? {skip: bytes.length - 1} : undefined;\n"
+        "    if (start > 0) return {skip: start};       // 帧头前面的乱码\n"
+        "    if (bytes.length < 3) return;               // 长度还没到\n"
+        "    const count = bytes[2];                     // 后面有几个 int16\n"
+        "    const total = 3 + count * 2 + 2;\n"
+        "    if (bytes.length < total) return;\n"
+        "    if (u16le(bytes, total - 2) !== crc16modbus(bytes, 0, total - 2))\n"
+        "        return {skip: 1};                       // 校验不对：从下一个字节重新找\n"
+        "    const values = [];\n"
+        "    for (let i = 0; i < count; i++)\n"
+        "        values.push(i16le(bytes, 3 + i * 2));\n"
+        "    return {length: total, values: values};\n"
+        "}\n");
+}
+} // namespace
+
 void CustomProtocolDialog::buildUi()
 {
     auto *hint = new QLabel(tr("左边选一个协议，右边填帧格式；「解析测试」里可以粘设备实际发的数据验证。\n"
@@ -207,6 +267,7 @@ void CustomProtocolDialog::buildUi()
     m_format = new QComboBox(basic);
     m_format->addItem(tr("二进制帧（帧头、长度、字段、校验）"), QStringLiteral("binary"));
     m_format->addItem(tr("文本模板（一行行文字，比如 speed=1500,iq=2.3）"), QStringLiteral("text"));
+    m_format->addItem(tr("JavaScript 函数（表单写不了的格式：变长、几种帧混在一起……）"), QStringLiteral("script"));
     m_header = new QLineEdit(basic);
     m_header->setPlaceholderText(tr("比如 AA 55；没有帧头就留空"));
     m_tail = new QLineEdit(basic);
@@ -239,6 +300,49 @@ void CustomProtocolDialog::buildUi()
     templateLayout->addWidget(m_templates);
     templateLayout->addWidget(m_templatePreview);
     formLayout->addWidget(m_templateGroup);
+
+    // JavaScript 解析函数：通道一行写好，下面写 parse(bytes)
+    m_scriptGroup = new QGroupBox(tr("解析函数"), m_formPage);
+    auto *scriptLayout = new QVBoxLayout(m_scriptGroup);
+    auto *scriptHint = new QLabel(
+        tr("写一个 function parse(bytes)：bytes 是还没解析的字节，看开头是不是一帧，"
+           "返回 {length, values} / {length, text} / {skip}，没收全就不返回。写法见代码里的注释。\n"
+           "通道按顺序写在下面，用逗号隔开，单位写在方括号里"),
+        m_scriptGroup);
+    scriptHint->setProperty("role", "hint");
+    scriptHint->setWordWrap(true);
+    HelpText::attach(scriptHint);
+    m_scriptChannels = new QLineEdit(m_scriptGroup);
+    m_scriptChannels->setObjectName(QStringLiteral("scriptChannels"));
+    m_scriptChannels->setPlaceholderText(tr("Speed[rpm], Iq[A], Temp[°C]"));
+    m_script = new CodeEditor(m_scriptGroup);
+    m_script->setObjectName(QStringLiteral("protocolScript"));
+    m_script->setMinimumHeight(220);
+    m_scriptCheck = new QLabel(m_scriptGroup);
+    m_scriptCheck->setObjectName(QStringLiteral("protocolScriptCheck"));
+    m_scriptCheck->setProperty("role", "hint");
+    m_scriptCheck->setWordWrap(true);
+    m_scriptCheck->setTextFormat(Qt::PlainText);
+    auto *channelRow = new QFormLayout;
+    channelRow->addRow(tr("通道"), m_scriptChannels);
+    scriptLayout->addWidget(scriptHint);
+    scriptLayout->addLayout(channelRow);
+    scriptLayout->addWidget(m_script);
+    scriptLayout->addWidget(m_scriptCheck);
+    formLayout->addWidget(m_scriptGroup);
+    // 写代码停手一会儿就编译一下，出错的行标红
+    auto *checkTimer = new QTimer(this);
+    checkTimer->setSingleShot(true);
+    checkTimer->setInterval(400);
+    connect(m_script, &QPlainTextEdit::textChanged, checkTimer, qOverload<>(&QTimer::start));
+    connect(checkTimer, &QTimer::timeout, this, [this] {
+        QString error;
+        const bool ok = ScriptProtocolParser::check(m_script->toPlainText(), &error);
+        m_script->setErrorLine(ok ? 0 : FunctionScript::errorLine(error));
+        m_scriptCheck->setText(ok ? tr("✓ 没有语法错误") : error);
+        m_scriptCheck->setProperty("error", !ok);
+        Theme::repolish(m_scriptCheck);
+    });
 
     // 帧长
     auto *lengthGroup = m_lengthGroup = new QGroupBox(tr("帧长"), m_formPage);
@@ -433,15 +537,28 @@ bool CustomProtocolDialog::isTextFormat() const
     return m_format->currentData().toString() == QLatin1String("text");
 }
 
+QString CustomProtocolDialog::formatKey() const
+{
+    return m_format->currentData().toString();
+}
+
 void CustomProtocolDialog::updateFormatRows()
 {
     const bool text = isTextFormat();
-    m_basicForm->setRowVisible(m_header, !text);
-    m_basicForm->setRowVisible(m_tail, !text);
-    m_lengthGroup->setVisible(!text);
-    m_fieldsGroup->setVisible(!text);
-    m_checksumGroup->setVisible(!text);
+    const bool script = formatKey() == QLatin1String("script");
+    const bool binary = !text && !script;
+    m_basicForm->setRowVisible(m_header, binary);
+    m_basicForm->setRowVisible(m_tail, binary);
+    m_lengthGroup->setVisible(binary);
+    m_fieldsGroup->setVisible(binary);
+    m_checksumGroup->setVisible(binary);
     m_templateGroup->setVisible(text);
+    m_scriptGroup->setVisible(script);
+    if (script && m_script->toPlainText().trimmed().isEmpty()) {  // 刚切过来：先放一份例子
+        m_script->setPlainText(defaultScript());
+        if (m_scriptChannels->text().trimmed().isEmpty())
+            m_scriptChannels->setText(QStringLiteral("CH0, CH1"));
+    }
     m_testHint->setText(text ? tr("粘设备实际打印的几行文字，按当前的模板解析。")
                              : tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"));
     m_testInput->setPlaceholderText(text ? QStringLiteral("speed=1500,iq=2.31\nready")
@@ -603,10 +720,15 @@ void CustomProtocolDialog::loadDefinition(int index)
     if (index < 0 || index >= m_definitions.size())
         return;
 
-    // 文本模板没有二进制那几块：二进制的表单填示例，用户切到「二进制帧」时不是一片空白
-    const bool text = m_definitions.at(index).format == CustomFormat::Text;
+    // 文本模板、脚本没有二进制那几块：二进制的表单填示例，用户切到「二进制帧」时不是一片空白
+    const CustomFormat format = m_definitions.at(index).format;
+    const bool text = format != CustomFormat::Binary;
     m_name->setText(m_definitions.at(index).name);
-    setComboData(m_format, text ? QStringLiteral("text") : QStringLiteral("binary"));
+    m_script->setPlainText(m_definitions.at(index).script);
+    m_scriptChannels->setText(channelText(m_definitions.at(index).scriptChannels));
+    setComboData(m_format, format == CustomFormat::Text     ? QStringLiteral("text")
+                           : format == CustomFormat::Script ? QStringLiteral("script")
+                                                            : QStringLiteral("binary"));
     m_templates->setPlainText(m_definitions.at(index).templates.join(QLatin1Char('\n')));
     const CustomProtocolDefinition definition = text ? defaultDefinition() : m_definitions.at(index);
 
@@ -752,6 +874,25 @@ bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, 
     QJsonObject json;
     json[QStringLiteral("version")] = 1;
     json[QStringLiteral("name")] = m_name->text().trimmed();
+    if (formatKey() == QLatin1String("script")) {
+        CustomProtocolDefinition parsed;
+        parsed.name = m_name->text().trimmed();
+        parsed.format = CustomFormat::Script;
+        parsed.script = m_script->toPlainText();
+        parsed.scriptChannels = parseChannelText(m_scriptChannels->text());
+        if (m_current >= 0 && m_current < m_definitions.size())
+            parsed.notes = m_definitions.at(m_current).notes;
+        QString validation;
+        if (!parsed.validate(&validation)) {
+            if (error)
+                *error = validation;
+            return false;
+        }
+        *definition = parsed;
+        if (error)
+            error->clear();
+        return true;
+    }
     if (isTextFormat()) {
         json[QStringLiteral("format")] = QStringLiteral("text");
         json[QStringLiteral("templates")] = QJsonArray::fromStringList(m_templates->toPlainText().split(QLatin1Char('\n')));
@@ -905,6 +1046,48 @@ void CustomProtocolDialog::parseTest()
     }
     if (data.size() > CustomProtocolDefinition::kMaxFrameLength) {
         m_testOutput->setPlainText(tr("数据太长了"));
+        return;
+    }
+
+    if (definition.format == CustomFormat::Script) {
+        ScriptProtocolParser script(definition);
+        const QList<ChannelMeta> channels = definition.channels();
+        QStringList lines;
+        qsizetype offset = 0;
+        int frameNumber = 0;
+        while (offset < data.size()) {
+            const ScriptProtocolParser::Result result = script.parse(QByteArrayView(data).mid(offset));
+            if (result.kind == ScriptProtocolParser::Result::NeedMore) {
+                lines << tr("剩下 %1 字节：parse 没返回(还没收全)").arg(data.size() - offset);
+                break;
+            }
+            if (result.kind == ScriptProtocolParser::Result::Error) {
+                lines << tr("第 %1 字节起出错：%2").arg(offset).arg(result.error);
+                m_script->setErrorLine(FunctionScript::errorLine(result.error));
+                break;
+            }
+            if (result.kind == ScriptProtocolParser::Result::Frame) {
+                QStringList values;
+                for (int i = 0; i < result.values.size() && i < channels.size(); ++i) {
+                    QString value = QString::number(result.values.at(i), 'g', 8);
+                    if (!channels.at(i).unit.isEmpty())
+                        value += QLatin1Char(' ') + channels.at(i).unit;
+                    values << QStringLiteral("%1 = %2").arg(channels.at(i).name, value);
+                }
+                lines << tr("第 %1 帧（%2 字节）：%3").arg(++frameNumber).arg(result.length).arg(values.join(QStringLiteral(", ")));
+            } else if (result.kind == ScriptProtocolParser::Result::Text) {
+                lines << tr("文字（%1 字节）：%2").arg(result.length).arg(result.text);
+            } else if (result.kind == ScriptProtocolParser::Result::Skip) {
+                lines << tr("跳过 %1 个字节").arg(result.length);
+            } else {
+                lines << tr("吃掉 %1 个字节(不出数)").arg(result.length);
+            }
+            offset += result.length;
+        }
+        if (lines.isEmpty())
+            lines << tr("先在上面粘一段十六进制字节");
+        m_testOutput->setPlainText(lines.join(QLatin1Char('\n')));
+        m_error->hide();
         return;
     }
 

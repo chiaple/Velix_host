@@ -94,6 +94,7 @@ struct CustomChecksum
 enum class CustomFormat {
     Binary,  // 帧头、长度、字段、校验(表单)
     Text,    // 文本模板
+    Script,  // JavaScript 解析函数(见 comm/scriptprotocol.h)
 };
 
 // 一份完整的自定义协议定义
@@ -105,6 +106,8 @@ struct CustomProtocolDefinition
     QString name;
     CustomFormat format = CustomFormat::Binary;
     QStringList templates;  // 文本模板(format = Text 时用)：一行一个，哪个对上用哪个
+    QString script;                     // JavaScript 解析函数(format = Script 时用)
+    QList<ChannelMeta> scriptChannels;  // 脚本出的每个通道(名字、单位)，values 按这个顺序 / 名字
     QByteArray header;  // 帧头字节，可以空
     QByteArray tail;    // 帧尾字节，可以空
     CustomLength length;
