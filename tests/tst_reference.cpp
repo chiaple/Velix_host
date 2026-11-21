@@ -402,9 +402,19 @@ void TestReference::waveformRefreshSurvivesBackgroundPaint()
     const auto after = view.starts.size();
     tick(); QTest::qWait(50);
     QCOMPARE(view.starts.size(), after); // 无新数据不空转。
-    window.setPaused(true); QTest::qWait(50);
+    // 暂停本身会再画一次(慢机器上这一次可能 50 ms 后才到)：等画面停下来(连续 150 ms 没再画)再数
+    window.setPaused(true);
+    auto settle = [&] {
+        for (int i = 0; i < 20; ++i) {
+            const auto count = view.starts.size();
+            QTest::qWait(150);
+            if (view.starts.size() == count)
+                return;
+        }
+    };
+    settle();
     const auto paused = view.starts.size();
-    store.appendFrames({{-.5f}}); tick(); QTest::qWait(50);
+    store.appendFrames({{-.5f}}); tick(); QTest::qWait(150);
     QCOMPARE(view.starts.size(), paused);
 }
 
