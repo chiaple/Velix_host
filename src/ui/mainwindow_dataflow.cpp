@@ -5,6 +5,7 @@
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
 #include "comm/replaysource.h"
+#include "comm/serverbridge.h"
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDialog>
@@ -233,6 +234,8 @@ void MainWindow::connectSources()
             const auto *replay = qobject_cast<ReplaySource *>(source);
             m_functions->setInputTimestamp(replay ? replay->timestampSeconds() : -1.0);
             if (!replay || !replay->isSeeking()) m_recorder->record(data);  // 在录制的话原样存一份(没在录什么都不做)
+            if (!replay)
+                m_bridge->deviceBytesReceived(data);  // 开了服务器转发的话原样传上去(没开什么都不做)
             m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
             qsizetype used = 0;
             if (m_transfer)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "comm/serverbridge.h"
+
 #include <QDialog>
 #include <QJsonArray>
 
@@ -22,6 +24,9 @@ struct SettingsActions
     std::function<void()> exportCsv;
     std::function<qsizetype()> bufferFrames;         // 现在缓冲区存多少帧
     std::function<void(qsizetype)> setBufferFrames;  // 改缓冲区大小(马上生效，数据留着)
+    std::function<ServerBridge::Config()> serverConfig;            // 服务器转发的设置
+    std::function<void(const ServerBridge::Config &)> setServerConfig;  // 保存并按新设置重连
+    std::function<QString()> serverState;                           // 「已连接 …」「5 秒后重连(…)」
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
     std::function<void(int)> setFunctionMaxDelay;     // 改了马上生效
     std::function<void()> exportConfig;
@@ -48,6 +53,8 @@ private:
     QWidget *makeGeneralPage();
     QWidget *makeAboutPage();
     QWidget *makeLogPage();
+    QWidget *makeServerPage(const SettingsActions &actions);
+    std::function<void()> m_applyServer;  // 「应用」「确定」时把服务器页的设置存下来
 
     QListWidget *m_categories = nullptr;
     QStackedWidget *m_pages = nullptr;

@@ -15,6 +15,8 @@
 #include "comm/appupdater.h"
 
 #include "comm/tcpclientsource.h"
+#include "comm/serverbridge.h"
+#include "data/channelstore.h"
 #include "comm/tcpserversource.h"
 #include "comm/udpsource.h"
 #include "comm/updatechecker.h"
@@ -77,10 +79,100 @@ private slots:
     void tcpClientReportsConnecting();
     void tcpServerTalksToClients();
     void udpRepliesToLastSender();
+    void serverBridgeUploadsAndForwards();
+    void serverBridgeConfigAndValues();
     void updateVersionsAndFormats();
     void updateCheckFallsBack();
     void updatePackagesAndDownload();
 };
+
+// 服务器转发(TCP)：设备的字节攒一会儿原样发上去；服务器发来的，允许远程下发时交出来；服务器断了 5 秒后重连
+void TestNetwork::serverBridgeUploadsAndForwards()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    ChannelStore store;
+    ServerBridge bridge(&store);
+    ServerBridge::Config config;
+    config.enabled = true;
+    config.kind = ServerBridge::Config::Kind::Tcp;
+    config.host = QStringLiteral("127.0.0.1");
+    config.port = server.serverPort();
+    config.upload = ServerBridge::Config::Upload::Raw;
+    config.intervalMs = 30;
+    config.allowCommands = true;
+    QSignalSpy commands(&bridge, &ServerBridge::commandReceived);
+    bridge.setConfig(config);
+    bridge.deviceBytesReceived("early");  // 还没连上：先攒着
+    QTRY_COMPARE(bridge.state(), ServerBridge::State::Connected);
+    QTRY_VERIFY(server.hasPendingConnections());
+    QTcpSocket *peer = server.nextPendingConnection();
+    bridge.deviceBytesReceived("abc");
+    bridge.deviceBytesReceived("def");
+    QByteArray got;
+    QTRY_VERIFY((got += peer->readAll()).contains("abcdef"));
+    QVERIFY(got.startsWith("early"));
+    QVERIFY(bridge.uploadedBytes() >= 11);
+
+    peer->write("SET 1\n");
+    QTRY_COMPARE(commands.count(), 1);
+    QCOMPARE(commands.at(0).at(0).toByteArray(), QByteArray("SET 1\n"));
+
+    // 不允许远程下发：服务器发来的不交出来(重连后生效)
+    config.allowCommands = false;
+    bridge.setConfig(config);
+    QTRY_VERIFY(server.hasPendingConnections());
+    QTcpSocket *second = server.nextPendingConnection();
+    QTRY_COMPARE(bridge.state(), ServerBridge::State::Connected);
+    second->write("SET 2\n");
+    QTest::qWait(100);
+    QCOMPARE(commands.count(), 1);
+
+    // 服务器断了：等着重连
+    second->disconnectFromHost();
+    QTRY_COMPARE(bridge.state(), ServerBridge::State::Waiting);
+    QVERIFY(bridge.stateText().contains(QStringLiteral("重连")));
+    config.enabled = false;
+    bridge.setConfig(config);
+    QCOMPARE(bridge.state(), ServerBridge::State::Off);
+}
+
+// 设置存取；「最新值」上传的 JSON 内容；没填地址不连
+void TestNetwork::serverBridgeConfigAndValues()
+{
+    ServerBridge::Config config;
+    config.enabled = true;
+    config.kind = ServerBridge::Config::Kind::WebSocket;
+    config.url = QStringLiteral("ws://example/x");
+    config.upload = ServerBridge::Config::Upload::Values;
+    config.intervalMs = 5;  // 太小：按 20 ms
+    config.commandTopic = QStringLiteral("a/b");
+    const ServerBridge::Config loaded = ServerBridge::Config::fromJson(config.toJson());
+    QVERIFY(loaded.kind == ServerBridge::Config::Kind::WebSocket);
+    QVERIFY(loaded.upload == ServerBridge::Config::Upload::Values);
+    QCOMPARE(loaded.intervalMs, 20);
+    QCOMPARE(loaded.commandTopic, QStringLiteral("a/b"));
+    QCOMPARE(ServerBridge::Config::fromJson(QJsonObject{}).enabled, false);
+
+    ChannelStore store;
+    QVERIFY(ServerBridge::valuesPayload(store, QDateTime::currentDateTime()).isEmpty());
+    store.applyMeta({{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}});
+    store.appendFrames({{1500.0f, 2.5f}});
+    const QJsonObject json = QJsonDocument::fromJson(
+        ServerBridge::valuesPayload(store, QDateTime(QDate(2026, 11, 21), QTime(10, 0)))).object();
+    QCOMPARE(json.value("frame").toInt(), 0);
+    QCOMPARE(json.value("values").toObject().value("Speed").toDouble(), 1500.0);
+    QCOMPARE(json.value("values").toObject().value("Iq").toDouble(), 2.5);
+    QVERIFY(json.value("time").toString().startsWith(QStringLiteral("2026-11-21T10:00:00")));
+
+    ServerBridge bridge(&store);
+    ServerBridge::Config empty;
+    empty.enabled = true;
+    empty.kind = ServerBridge::Config::Kind::Tcp;
+    bridge.setConfig(empty);
+    QCOMPARE(bridge.state(), ServerBridge::State::Waiting);
+    QVERIFY(bridge.stateText().contains(QStringLiteral("没填服务器地址")));
+}
 
 void TestNetwork::tcpClientSendsAndReceives()
 {

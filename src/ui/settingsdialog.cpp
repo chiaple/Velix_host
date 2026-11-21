@@ -16,6 +16,8 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QListWidget>
+#include <QFormLayout>
+#include <QSpinBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -82,6 +84,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
              actions.loadProtocols ? actions.loadProtocols() : QJsonArray(), m_pages, true)},
         {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
+        {tr("服务器"), makeServerPage(actions)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
@@ -113,6 +116,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     okButton->setDefault(true);
     applyButton->setToolTip(tr("保存现在的设置，窗口不关"));
     auto applyAll = [this] {
+        if (m_applyServer)
+            m_applyServer();
         if (m_showHelp)
             HelpText::setShown(m_showHelp->isChecked());
         if (m_timelineSmooth)
@@ -422,6 +427,131 @@ QWidget *SettingsDialog::makeLogPage()
     viewRow->addWidget(view);
     viewRow->addStretch(1);
     layout->insertLayout(at++, viewRow);
+    return widget;
+}
+
+// 服务器：连着设备的同时再连一条到自己的服务器，数据传上去、可选让服务器下发命令
+QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
+{
+    auto *widget = page(tr("服务器"),
+                        tr("连着设备的同时，再连一条到自己的服务器：设备发来的数据传上去(原样转发，或者隔一段时间发一次各通道的最新值)，"
+                           "异地也能看、能存档；勾上「允许服务器下发命令」后，服务器发来的东西当成命令发给设备。\n"
+                           "要从服务器接收设备的数据(设备把数据发到服务器)，连接方式选 MQTT / WebSocket / TCP 客户端就行，不用在这里设。"),
+                        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+    int at = layout->count() - 1;
+    const ServerBridge::Config config = actions.serverConfig ? actions.serverConfig() : ServerBridge::Config::load();
+
+    auto *enabled = new QCheckBox(tr("转发到服务器"), widget);
+    enabled->setObjectName(QStringLiteral("serverEnabled"));
+    enabled->setChecked(config.enabled);
+    layout->insertWidget(at++, enabled);
+
+    auto *form = new QFormLayout;
+    auto *kind = new QComboBox(widget);
+    kind->addItem(tr("MQTT"), int(ServerBridge::Config::Kind::Mqtt));
+#ifdef VELIX_HAS_WEBSOCKETS
+    kind->addItem(tr("WebSocket"), int(ServerBridge::Config::Kind::WebSocket));
+#endif
+    kind->addItem(tr("TCP"), int(ServerBridge::Config::Kind::Tcp));
+    kind->setCurrentIndex(qMax(0, kind->findData(int(config.kind))));
+    auto *host = new QLineEdit(config.host, widget);
+    host->setPlaceholderText(tr("服务器地址，比如 broker.example.com 或 192.168.1.10"));
+    auto *port = new QSpinBox(widget);
+    port->setRange(1, 65535);
+    port->setValue(config.port);
+    auto *url = new QLineEdit(config.url, widget);
+    url->setPlaceholderText(QStringLiteral("ws://example.com:8080/velix"));
+    auto *username = new QLineEdit(config.username, widget);
+    auto *password = new QLineEdit(config.password, widget);
+    password->setEchoMode(QLineEdit::Password);
+    auto *clientId = new QLineEdit(config.clientId, widget);
+    clientId->setPlaceholderText(QStringLiteral("velix-bridge"));
+    auto *uploadTopic = new QLineEdit(config.uploadTopic, widget);
+    auto *commandTopic = new QLineEdit(config.commandTopic, widget);
+    auto *upload = new QComboBox(widget);
+    upload->addItem(tr("原样转发设备发来的字节"), int(ServerBridge::Config::Upload::Raw));
+    upload->addItem(tr("隔一段时间发一次各通道的最新值(JSON)"), int(ServerBridge::Config::Upload::Values));
+    upload->addItem(tr("不上传(只收下发的命令)"), int(ServerBridge::Config::Upload::Off));
+    upload->setCurrentIndex(qMax(0, upload->findData(int(config.upload))));
+    upload->setToolTip(tr("最新值的格式：{\"time\": \"2026-11-21T10:00:00.123\", \"frame\": 1234, \"values\": {\"Speed\": 1500, …}}，一条一行"));
+    auto *interval = new QSpinBox(widget);
+    interval->setRange(20, 60000);
+    interval->setSuffix(tr(" ms"));
+    interval->setValue(config.intervalMs);
+    interval->setToolTip(tr("原样转发：攒这么久发一次(MQTT 一次一条消息)；最新值：隔这么久发一次"));
+    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令(发来的东西原样发给设备，命令行里会记一笔)"), widget);
+    allowCommands->setChecked(config.allowCommands);
+    form->addRow(tr("协议"), kind);
+    form->addRow(tr("地址"), host);
+    form->addRow(tr("端口"), port);
+    form->addRow(tr("WebSocket 地址"), url);
+    form->addRow(tr("用户名"), username);
+    form->addRow(tr("密码"), password);
+    form->addRow(tr("客户端 ID"), clientId);
+    form->addRow(tr("上传到主题"), uploadTopic);
+    form->addRow(tr("命令主题"), commandTopic);
+    form->addRow(tr("上传什么"), upload);
+    form->addRow(tr("间隔"), interval);
+    form->addRow(QString(), allowCommands);
+    layout->insertLayout(at++, form);
+    auto *state = new QLabel(widget);
+    state->setProperty("role", "hint");
+    state->setWordWrap(true);
+    layout->insertWidget(at++, state);
+    auto refreshState = [state, actions] {
+        state->setText(tr("现在：%1").arg(actions.serverState ? actions.serverState() : QString()));
+    };
+    refreshState();
+    auto *timer = new QTimer(widget);
+    connect(timer, &QTimer::timeout, widget, refreshState);
+    timer->start(500);
+
+    // 选了哪种协议就只显示它要填的
+    auto updateRows = [=] {
+        const auto k = ServerBridge::Config::Kind(kind->currentData().toInt());
+        const bool mqtt = k == ServerBridge::Config::Kind::Mqtt;
+        const bool ws = k == ServerBridge::Config::Kind::WebSocket;
+        form->setRowVisible(host, !ws);
+        form->setRowVisible(port, !ws);
+        form->setRowVisible(url, ws);
+        for (QWidget *row : {static_cast<QWidget *>(username), static_cast<QWidget *>(password),
+                             static_cast<QWidget *>(clientId), static_cast<QWidget *>(uploadTopic),
+                             static_cast<QWidget *>(commandTopic)})
+            form->setRowVisible(row, mqtt);
+        form->setRowVisible(interval, upload->currentData().toInt() != int(ServerBridge::Config::Upload::Off));
+    };
+    connect(kind, &QComboBox::currentIndexChanged, widget, [=](int) {
+        // 换协议时端口改成常用的(没手改过的话)
+        const auto k = ServerBridge::Config::Kind(kind->currentData().toInt());
+        if (port->value() == 1883 && k == ServerBridge::Config::Kind::Tcp)
+            port->setValue(9000);
+        else if (port->value() == 9000 && k == ServerBridge::Config::Kind::Mqtt)
+            port->setValue(1883);
+        updateRows();
+    });
+    connect(upload, &QComboBox::currentIndexChanged, widget, updateRows);
+    updateRows();
+
+    m_applyServer = [=] {
+        if (!actions.setServerConfig)
+            return;
+        ServerBridge::Config c = actions.serverConfig ? actions.serverConfig() : ServerBridge::Config();
+        c.enabled = enabled->isChecked();
+        c.kind = ServerBridge::Config::Kind(kind->currentData().toInt());
+        c.host = host->text().trimmed();
+        c.port = quint16(port->value());
+        c.url = url->text().trimmed();
+        c.username = username->text();
+        c.password = password->text();
+        c.clientId = clientId->text().trimmed();
+        c.uploadTopic = uploadTopic->text().trimmed();
+        c.commandTopic = commandTopic->text().trimmed();
+        c.upload = ServerBridge::Config::Upload(upload->currentData().toInt());
+        c.intervalMs = interval->value();
+        c.allowCommands = allowCommands->isChecked();
+        actions.setServerConfig(c);
+    };
     return widget;
 }
 

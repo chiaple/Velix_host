@@ -123,6 +123,8 @@ qt_add_library(velixcore STATIC
     src/comm/customprotocol.cpp
     src/comm/scriptprotocol.h
     src/comm/scriptprotocol.cpp
+    src/comm/serverbridge.h
+    src/comm/serverbridge.cpp
     src/comm/checksum.h
     src/comm/checksum.cpp
     src/comm/modbus.h

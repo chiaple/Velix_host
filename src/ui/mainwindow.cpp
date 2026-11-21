@@ -6,6 +6,7 @@
 #include "ui/glowfader.h"
 
 #include "comm/replaysource.h"
+#include "comm/serverbridge.h"
 
 #include <QCoreApplication>
 #include <QApplication>
@@ -182,6 +183,25 @@ MainWindow::MainWindow(QWidget *parent)
     // function 最长延时：默认放到后台线程算，输出最多落后 200 ms(设置 → 数据 里改；0 = 当场算)
     m_functions->setMaxDelayMs(QSettings().value(QStringLiteral("functions/maxDelayMs"),
                                                  FunctionManager::kDefaultMaxDelayMs).toInt());
+    // 服务器转发：设备的数据上传、服务器下发的命令转给设备(「设置」→「服务器」)
+    m_bridge = new ServerBridge(m_store, this);
+    connect(m_bridge, &ServerBridge::commandReceived, this, [this](const QByteArray &data) {
+        QByteArray body = data;
+        while (body.endsWith('\n') || body.endsWith('\r'))
+            body.chop(1);
+        m_console->appendInfo(tr("服务器下发：%1").arg(Command::escapeForDisplay(body)));
+        sendBytes(data, Command::escapeForDisplay(body));
+    });
+    connect(m_bridge, &ServerBridge::stateChanged, this, [this] {
+        if (!m_bridgeLabel)
+            return;
+        const auto state = m_bridge->state();
+        m_bridgeLabel->setVisible(state != ServerBridge::State::Off);
+        m_bridgeLabel->setText(state == ServerBridge::State::Connected ? tr("☁ 服务器已连接")
+                               : state == ServerBridge::State::Connecting ? tr("☁ 正在连服务器…")
+                                                                          : tr("☁ 服务器没连上"));
+        m_bridgeLabel->setToolTip(m_bridge->stateText());
+    });
     // function 后台跳帧：每一次都攒进 m_skipLog，每秒汇总一行写进运行日志(见 flushSkipLog)；
     // 命令行一分钟提示一次，免得刷屏
     connect(m_functions, &FunctionManager::framesSkipped, this,
@@ -632,6 +652,12 @@ void MainWindow::setupToolBar()
             m_store->setCapacity(frames);
             QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
         };
+        actions.serverConfig = [this] { return m_bridge->config(); };
+        actions.setServerConfig = [this](const ServerBridge::Config &config) {
+            config.save();
+            m_bridge->setConfig(config);
+        };
+        actions.serverState = [this] { return m_bridge->stateText(); };
         actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
         actions.setFunctionMaxDelay = [this](int ms) {
             m_functions->setMaxDelayMs(ms);
@@ -876,6 +902,12 @@ void MainWindow::setupStatusBar()
     m_perfLabel->setProperty("role", "perfWarning");
     m_perfLabel->hide();
     statusBar()->addPermanentWidget(m_perfLabel);
+    // 服务器转发的状态：开了才显示，悬停看详细(连到哪、多少秒后重连、为什么)
+    m_bridgeLabel = new QLabel(this);
+    m_bridgeLabel->setProperty("role", "hint");
+    m_bridgeLabel->hide();
+    statusBar()->addPermanentWidget(m_bridgeLabel);
+    m_bridge->setConfig(ServerBridge::Config::load());  // 上次开着的话现在就连
     statusBar()->addPermanentWidget(m_statsLabel);  // 靠右，不会被临时消息盖住
 
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
