@@ -95,6 +95,34 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     hysteresisHint->setProperty("role", "hint");
     HelpText::attach(hysteresisHint);
 
+    // 按脉宽触发：两次穿过电平之间那一段(脉冲)宽于 / 窄于多少才算。设了 Δt 按毫秒填，没设按帧
+    const bool timed = window->hasFrameInterval();
+    const double framesPerUnit = timed ? 1000.0 / window->frameIntervalUs() : 1.0;  // 1 ms 是多少帧
+    auto *widthCondition = new QComboBox(&dialog);
+    widthCondition->setObjectName(QStringLiteral("triggerWidthCondition"));
+    widthCondition->addItem(tr("不限(普通边沿触发)"), int(EdgeTrigger::AnyWidth));
+    widthCondition->addItem(tr("脉宽大于"), int(EdgeTrigger::Longer));
+    widthCondition->addItem(tr("脉宽小于"), int(EdgeTrigger::Shorter));
+    widthCondition->setCurrentIndex(qMax(0, widthCondition->findData(int(trigger.widthCondition))));
+    auto *width = new QDoubleSpinBox(&dialog);
+    width->setObjectName(QStringLiteral("triggerWidth"));
+    width->setRange(timed ? 0.001 : 1.0, 1e9);
+    width->setDecimals(timed ? 3 : 1);
+    width->setSuffix(timed ? tr(" ms") : tr(" 帧"));
+    width->setValue(trigger.widthFrames > 0.0 ? trigger.widthFrames / framesPerUnit : (timed ? 1.0 : 10.0));
+    auto *widthRow = new QHBoxLayout;
+    widthRow->addWidget(widthCondition, 1);
+    widthRow->addWidget(width, 1);
+    auto updateWidth = [=] { width->setEnabled(widthCondition->currentData().toInt() != EdgeTrigger::AnyWidth); };
+    QObject::connect(widthCondition, &QComboBox::currentIndexChanged, &dialog, updateWidth);
+    updateWidth();
+    auto *widthHint = new QLabel(tr("脉冲是两次穿过电平之间的那一段。边沿选上升沿看电平以上的正脉冲，在它结束(往下穿过)时触发；"
+                                    "下降沿看负脉冲；都算就两种都看。抓偶尔出现的毛刺、过宽的脉冲用"),
+                                 &dialog);
+    widthHint->setProperty("role", "hint");
+    widthHint->setWordWrap(true);
+    HelpText::attach(widthHint);
+
     auto *mode = new QComboBox(&dialog);
     mode->addItem(tr("自动：超过一屏没等到触发就照常滚动"), int(TimeWindow::Trigger::Auto));
     mode->addItem(tr("正常：只在触发时更新画面"), int(TimeWindow::Trigger::Normal));
@@ -120,6 +148,8 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     form->addRow(tr("触发电平"), levelRow);
     form->addRow(tr("回差"), hysteresis);
     form->addRow(QString(), hysteresisHint);
+    form->addRow(tr("脉宽"), widthRow);
+    form->addRow(QString(), widthHint);
     form->addRow(tr("模式"), mode);
     form->addRow(tr("触发点位置"), position);
     form->addRow(buttons);
@@ -134,6 +164,8 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     trigger.hysteresis = hysteresis->value();
     trigger.mode = TimeWindow::Trigger::Mode(mode->currentData().toInt());
     trigger.position = position->value() / 100.0;
+    trigger.widthCondition = EdgeTrigger::WidthCondition(widthCondition->currentData().toInt());
+    trigger.widthFrames = trigger.widthCondition == EdgeTrigger::AnyWidth ? 0.0 : width->value() * framesPerUnit;
     window->setTrigger(trigger);
     return true;
 }

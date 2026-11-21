@@ -488,7 +488,8 @@ bool TimeWindow::triggeredEnd(qint64 total, qsizetype buffered, qint64 *end, dou
     const qint64 limit = total - 1 - post;
     const qint64 oldest = total - buffered;
     const EdgeTrigger::Hit hit = m_triggerScanner.latest(*m_store, m_trigger.channel, m_trigger.edge, m_trigger.level,
-                                                         m_trigger.hysteresis, limit);
+                                                         m_trigger.hysteresis, limit, m_trigger.widthCondition,
+                                                         m_trigger.widthFrames);
     if (!hit.isValid() || hit.frame - pre < oldest)
         return false;
     if (m_trigger.mode == Trigger::Auto && limit - hit.frame > qint64(m_size))
@@ -520,6 +521,10 @@ void TimeWindow::setTrigger(const Trigger &trigger)
     t.hysteresis = std::isfinite(t.hysteresis) ? qMax(0.0, t.hysteresis) : 0.0;
     if (!std::isfinite(t.level))
         t.level = 0.0;
+    if (!std::isfinite(t.widthFrames) || t.widthFrames <= 0.0) {
+        t.widthFrames = 0.0;
+        t.widthCondition = EdgeTrigger::AnyWidth;
+    }
     m_trigger = t;
     m_armFrame = m_store->totalFrames();
     m_singleFired = false;
@@ -589,6 +594,7 @@ void TimeWindow::pollSingleTrigger()
 namespace {
 const char *const kEdgeNames[] = {"rising", "falling", "either"};
 const char *const kModeNames[] = {"auto", "normal", "single"};
+const char *const kWidthNames[] = {"any", "longer", "shorter"};
 }
 
 QJsonObject TimeWindow::triggerToJson() const
@@ -599,7 +605,11 @@ QJsonObject TimeWindow::triggerToJson() const
                        {"level", m_trigger.level},
                        {"hysteresis", m_trigger.hysteresis},
                        {"mode", QLatin1String(kModeNames[m_trigger.mode])},
-                       {"position", m_trigger.position}};
+                       {"position", m_trigger.position},
+                       {"width", m_trigger.widthCondition == EdgeTrigger::AnyWidth
+                                     ? QJsonValue()
+                                     : QJsonValue(QJsonObject{{"condition", QLatin1String(kWidthNames[m_trigger.widthCondition])},
+                                                              {"frames", m_trigger.widthFrames}})}};
 }
 
 void TimeWindow::setTriggerFromJson(const QJsonObject &json)
@@ -620,6 +630,14 @@ void TimeWindow::setTriggerFromJson(const QJsonObject &json)
             t.mode = Trigger::Mode(i);
     }
     t.position = json.value("position").toDouble(0.5);
+    // 按脉宽触发：老布局没有这一项就是普通边沿触发
+    const QJsonObject width = json.value("width").toObject();
+    const QString condition = width.value("condition").toString();
+    for (int i = 1; i < 3; ++i) {
+        if (condition == QLatin1String(kWidthNames[i]))
+            t.widthCondition = EdgeTrigger::WidthCondition(i);
+    }
+    t.widthFrames = width.value("frames").toDouble(0.0);
     setTrigger(t);
 }
 

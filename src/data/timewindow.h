@@ -125,6 +125,9 @@ public:
         double hysteresis = 0.0;  // 回差，见 EdgeTrigger::latest
         Mode mode = Auto;
         double position = 0.5;    // 触发点画在横轴的第几成(0 = 最左，1 = 最右)
+        // 按脉宽触发(见 EdgeTrigger::WidthCondition)：宽度按帧存，设了 Δt 时界面上按时间填
+        EdgeTrigger::WidthCondition widthCondition = EdgeTrigger::AnyWidth;
+        double widthFrames = 0.0;
     };
     enum class TriggerState {
         Off,        // 没开触发

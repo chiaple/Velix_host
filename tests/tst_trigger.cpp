@@ -68,6 +68,7 @@ private slots:
     void channelRemoved();
     void measureIntegralAndSpread();
     void measureRiseAndFall();
+    void pulseWidthTrigger();
     void measureBasics();
     void measureSine();
     void measureSquareDuty();
@@ -561,6 +562,47 @@ void TestTrigger::channelRemoved()
 
 // 梯形波：0 → 10 用 10 帧(每帧 +1)，10 → 0 用 5 帧(每帧 −2)，来两遍。
 // 10% ~ 90% 是 1 → 9：上升 8 帧、下降 4 帧；一直平的、只有半条边的不算
+// 按脉宽触发：0 底上依次有宽 3、10、3 帧的正脉冲(1)。电平 0.5：
+// 「大于 5 帧」只认 10 帧那个(在它的下降沿)；「小于 5 帧」最新的是最后那个；负脉冲(脉冲之间的低电平)另算；
+// 存进布局再读回来不丢，老布局没有这一项是普通边沿触发
+void TestTrigger::pulseWidthTrigger()
+{
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("p"), QString()}});
+    QList<QList<float>> rows;
+    auto add = [&](float value, int count) { for (int i = 0; i < count; ++i) rows.append(QList<float>{value}); };
+    add(0, 5); add(1, 3);   // 第 5 ~ 7 帧：3 帧宽，第 8 帧回到 0
+    add(0, 5); add(1, 10);  // 第 13 ~ 22 帧：10 帧宽，第 23 帧回到 0
+    add(0, 20); add(1, 3);  // 第 43 ~ 45 帧，第 46 帧回到 0
+    add(0, 5);
+    store.appendFrames(rows);
+    EdgeTrigger trigger;
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100, EdgeTrigger::Longer, 5).frame, 23);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100, EdgeTrigger::Shorter, 5).frame, 46);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 40, EdgeTrigger::Shorter, 5).frame, 8);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100, EdgeTrigger::Longer, 50).frame, -1);
+    // 负脉冲：低电平 5 帧(第 8 ~ 12)、20 帧(第 23 ~ 42)，在结束的上升沿触发
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Falling, 0.5, 0.0, 100, EdgeTrigger::Longer, 10).frame, 43);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Falling, 0.5, 0.0, 30, EdgeTrigger::Longer, 10).frame, -1);
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Either, 0.5, 0.0, 100, EdgeTrigger::Shorter, 6).frame, 46);
+    // 脉宽 0 = 不看脉宽
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.5, 0.0, 100, EdgeTrigger::Longer, 0).frame, 43);
+
+    TimeWindow window(&store);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.widthCondition = EdgeTrigger::Shorter;
+    t.widthFrames = 4.5;
+    window.setTrigger(t);
+    TimeWindow other(&store);
+    other.setTriggerFromJson(window.triggerToJson());
+    QCOMPARE(int(other.trigger().widthCondition), int(EdgeTrigger::Shorter));
+    QCOMPARE(other.trigger().widthFrames, 4.5);
+    other.setTriggerFromJson(QJsonObject{{"enabled", true}, {"channel", 0}});
+    QCOMPARE(int(other.trigger().widthCondition), int(EdgeTrigger::AnyWidth));
+}
+
 void TestTrigger::measureRiseAndFall()
 {
     std::vector<float> wave;
