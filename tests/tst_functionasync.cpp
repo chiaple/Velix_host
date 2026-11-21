@@ -32,6 +32,8 @@ private slots:
     void everyMsUsesDataTime_data();
     void everyMsUsesDataTime();
     void paceSavedInJson();
+    void disableKeepsStateAndSaves_data();
+    void disableKeepsStateAndSaves();
     void lateOutputsMarkedForRedrawAndCsv();
     void finishPendingComputesEverything();
     void waitWithEventLoopLikeMainWindow();
@@ -307,6 +309,44 @@ void TestFunctionAsync::paceSavedInJson()
     QVERIFY(FunctionDefinition::fromJson(old, &loaded));
     QCOMPARE(loaded.everyMs, 0);
     QCOMPARE(loaded.everyFrames, 1);
+}
+
+void TestFunctionAsync::disableKeepsStateAndSaves_data()
+{
+    everyFramesHoldsValue_data();
+}
+
+// 停用：不再出新值，ctx.state 留着；再启用接着算(第 3 次，不是从 1 重来)；停用存进布局
+void TestFunctionAsync::disableKeepsStateAndSaves()
+{
+    QFETCH(int, delay);
+    ChannelStore store(10000);
+    store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
+    FunctionManager functions(&store);
+    functions.setMaxDelayMs(delay);
+    QVERIFY(functions.addFunction(singleFunction("count", "", Qt::red,
+        "function tick(ctx) { ctx.state.n = (ctx.state.n || 0) + 1; return ctx.state.n; }", kFollow)));
+    QSignalSpy ready(&functions, &FunctionManager::framesReady);
+    QSignalSpy changed(&functions, &FunctionManager::definitionsChanged);
+    auto feed = [&](qint64 first, int count) {
+        const QList<QList<float>> batch = frames(count, 0);
+        store.appendFrames(batch);
+        functions.processFramesAt(batch, 0.001 * double(first + count), first);
+    };
+    feed(0, 2);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 3000);
+    functions.setFunctionEnabled(0, false);
+    QVERIFY(!functions.functionEnabled(0));
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(functions.functions().at(0).toObject().value(QStringLiteral("enabled")).toBool(true), false);
+    feed(2, 3);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 2, 3000);
+    QVERIFY(std::isnan(store.valueAt(1, 3)));  // 停用期间没有值
+    functions.setFunctionEnabled(0, true);
+    feed(5, 1);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 3, 3000);
+    QCOMPARE(store.valueAt(1, 1), 2.0f);
+    QCOMPARE(store.valueAt(1, 5), 3.0f);
 }
 
 // 后台算的输出晚到：readyFrames 等输出写好了才往前走(录制 CSV 只写到这里)；写回去时 rewriteRevision 加一(波形据此重画)

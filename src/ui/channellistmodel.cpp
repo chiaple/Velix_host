@@ -88,6 +88,9 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     const QString failure = functionIndex >= 0 ? m_functions->functionError(functionIndex) : QString();
     if (!failure.isEmpty() && role == Qt::ToolTipRole)
         return tr("脚本已暂停：%1\n点击「脚本出错」直接编辑，右键可重新运行").arg(failure);
+    const bool disabled = functionIndex >= 0 && failure.isEmpty() && !m_functions->functionEnabled(functionIndex);
+    if (disabled && role == Qt::ToolTipRole && index.column() == ValueColumn)
+        return tr("function「%1」已停用，右键「启用 function」接着算").arg(m_functions->definition(functionIndex).name);
 
     switch (index.column()) {
     case NameColumn:
@@ -128,9 +131,13 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     case ValueColumn:
         if (!failure.isEmpty() && role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("accent"));
+        if (disabled && role == Qt::ForegroundRole)
+            return Theme::color(QStringLiteral("mutedText"));
         if (role == Qt::DisplayRole) {
             if (!failure.isEmpty())
                 return tr("脚本出错");
+            if (disabled)
+                return tr("已停用");
             const float value = m_store->latestValue(channelRow);
             if (!std::isfinite(value))
                 return QStringLiteral("—");

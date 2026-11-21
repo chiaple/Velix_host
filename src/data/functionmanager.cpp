@@ -350,6 +350,24 @@ bool FunctionManager::restartFunction(int functionIndex, QString *error)
     return updateFunction(functionIndex, m_functions[size_t(functionIndex)]->definition, error);
 }
 
+void FunctionManager::setFunctionEnabled(int functionIndex, bool enabled)
+{
+    if (functionIndex < 0 || functionIndex >= int(m_functions.size()))
+        return;
+    Runtime &runtime = *m_functions[size_t(functionIndex)];
+    if (runtime.definition.enabled == enabled)
+        return;
+    runtime.definition.enabled = enabled;
+    resetIdle();  // 重新启用的持续生成 function 从现在开始补帧，不补停用期间的
+    emit definitionsChanged();
+}
+
+bool FunctionManager::functionEnabled(int functionIndex) const
+{
+    return functionIndex >= 0 && functionIndex < int(m_functions.size())
+        && m_functions[size_t(functionIndex)]->definition.enabled;
+}
+
 void FunctionManager::removeOutputs(Runtime &runtime)
 {
     // 从后往前删：同一个 function 的输出编号是递增的，先删后面的，前面的编号不受影响。

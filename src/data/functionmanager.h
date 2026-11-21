@@ -44,6 +44,9 @@ public:
     bool removeFunction(int functionIndex, QString *error = nullptr);
     // 出错暂停后重新运行(用原来的代码重新编译，ctx.state 从头开始)
     bool restartFunction(int functionIndex, QString *error = nullptr);
+    // 启用 / 停用：停用的不算(输出通道留着，不再出新值)，脚本和 ctx.state 都留着，再启用接着算
+    void setFunctionEnabled(int functionIndex, bool enabled);
+    bool functionEnabled(int functionIndex) const;
 
     // 数据中心刚整个 reset 过(换了数据源)：输出通道已经没了，只把记录清掉，时间从 0 重新算
     void clear();

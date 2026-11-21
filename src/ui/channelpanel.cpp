@@ -116,6 +116,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                         QMessageBox::warning(this, tr("function"), error);
                 });
             }
+            const bool enabled = functions->functionEnabled(functionIndex);
+            menu.addAction(enabled ? tr("停用 function") : tr("启用 function"), this, [functions, functionIndex, enabled] {
+                functions->setFunctionEnabled(functionIndex, !enabled);
+            });
             menu.addAction(tr("删除 function…"), this, [this, functions, functionIndex] {
                 if (QMessageBox::question(this, tr("删除 function"),
                                           tr("删除「%1」以及它的所有输出通道吗？")
