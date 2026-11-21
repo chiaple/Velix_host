@@ -59,6 +59,7 @@
 #include "ui/barstile.h"
 #include "ui/feedtile.h"
 #include "ui/gaugetile.h"
+#include "ui/rotortile.h"
 #include "ui/heatmaptile.h"
 #include "ui/particletile.h"
 #include "ui/attitudetile.h"
@@ -109,6 +110,7 @@ const TileKind kTileKinds[] = {
     {"bars", QT_TR_NOOP("柱状图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("以柱状图比较多个通道的实时数值。")},
     {"heatmap", QT_TR_NOOP("热力图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("用颜色展示多路数据随时间的变化。")},
     {"array", QT_TR_NOOP("阵列图"), QT_TR_NOOP("可视化"), QT_TR_NOOP("按行列排列通道，用颜色呈现传感器阵列。")},
+    {"rotor", QT_TR_NOOP("转子角度"), QT_TR_NOOP("可视化"), QT_TR_NOOP("2D 转子截面：实测角和最多 3 路估计角各一根指针，看估计角追不追得上实际角，带 d / q 轴和误差。")},
     {"attitude", QT_TR_NOOP("3D 姿态"), QT_TR_NOOP("可视化"), QT_TR_NOOP("将横滚、俯仰和航向映射到三维姿态模型。")},
     {"image", QT_TR_NOOP("实时图像"), QT_TR_NOOP("可视化"), QT_TR_NOOP("显示设备传入的实时图像帧。")},
     {"xy", QT_TR_NOOP("XY 散点"), QT_TR_NOOP("信号与分析"), QT_TR_NOOP("将两路通道映射到 X/Y 轴，观察轨迹和李萨如图。")},
@@ -707,6 +709,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new IndicatorTile(tr("状态灯 %1").arg(number), m_store, m_automation);
     else if (type == QLatin1String("value"))
         tile = new ValueTile(tr("数值 %1").arg(number), m_store);
+    else if (type == QLatin1String("rotor"))
+        tile = new RotorTile(tr("转子角度 %1").arg(number), m_store);
     else if (type == QLatin1String("gauge"))
         tile = new GaugeTile(tr("仪表 %1").arg(number), m_store);
     else if (type == QLatin1String("bars"))

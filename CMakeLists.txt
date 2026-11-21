@@ -196,6 +196,8 @@ qt_add_library(velixcore STATIC
     src/data/configbundle.cpp
     src/analysis/threephase.h
     src/analysis/threephase.cpp
+    src/analysis/rotorangle.h
+    src/analysis/rotorangle.cpp
     src/analysis/measure.h
     src/analysis/measure.cpp
     src/analysis/arraygrid.h
@@ -291,6 +293,8 @@ qt_add_executable(appVelixHost
     src/ui/functiondialog.cpp
     src/ui/codeeditor.h
     src/ui/codeeditor.cpp
+    src/ui/rotortile.h
+    src/ui/rotortile.cpp
     src/ui/shortcutdialog.h
     src/ui/shortcutdialog.cpp
     src/ui/shortcuts.h
@@ -775,6 +779,14 @@ qt_add_executable(tst_knobtile tests/tst_knobtile.cpp
 )
 target_link_libraries(tst_knobtile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_knobtile COMMAND tst_knobtile)
+qt_add_executable(tst_rotor tests/tst_rotor.cpp
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/rotortile.cpp src/ui/rotortile.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_link_libraries(tst_rotor PRIVATE velixcore Qt6::Widgets Qt6::Test)
+add_test(NAME tst_rotor COMMAND tst_rotor)
 qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/frameinspectortile.cpp src/ui/frameinspectortile.h
@@ -958,5 +970,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor
                       PROPERTIES WIN32_EXECUTABLE FALSE)

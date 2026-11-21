@@ -95,6 +95,13 @@
             ]
         },
         {
+            "name": "转子角度",
+            "colors": [
+                { "key": "rotorNorth", "label": "磁钢 N 极", "dark": "#c2410c", "light": "#ea580c" },
+                { "key": "rotorSouth", "label": "磁钢 S 极", "dark": "#1d4ed8", "light": "#2563eb" }
+            ]
+        },
+        {
             "name": "波形图",
             "colors": [
                 { "key": "plotBg", "label": "绘图区背景", "dark": "#141518", "light": "#fbfbfc" },
