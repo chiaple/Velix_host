@@ -125,6 +125,12 @@ qt_add_library(velixcore STATIC
     src/comm/scriptprotocol.cpp
     src/comm/serverbridge.h
     src/comm/serverbridge.cpp
+    src/comm/canbus.h
+    src/comm/canbus.cpp
+    src/comm/dbc.h
+    src/comm/dbc.cpp
+    src/comm/candecoder.h
+    src/comm/candecoder.cpp
     src/comm/checksum.h
     src/comm/checksum.cpp
     src/comm/modbus.h
@@ -665,6 +671,10 @@ qt_add_executable(tst_configbundle tests/tst_configbundle.cpp)
 target_link_libraries(tst_configbundle PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_configbundle COMMAND tst_configbundle)
 
+qt_add_executable(tst_can tests/tst_can.cpp)
+target_link_libraries(tst_can PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_can COMMAND tst_can)
+
 qt_add_executable(tst_network tests/tst_network.cpp)
 target_link_libraries(tst_network PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_network COMMAND tst_network)
@@ -974,5 +984,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can
                       PROPERTIES WIN32_EXECUTABLE FALSE)
