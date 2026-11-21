@@ -102,6 +102,7 @@
 #ifdef VELIX_HAS_RTT
 #include "ui/connection/rttpanel.h"
 #endif
+#include "ui/connection/canpanel.h"
 #include "ui/connection/mqttpanel.h"
 #include "ui/connection/networkpanels.h"
 #include "ui/connection/replaypanel.h"
@@ -296,6 +297,7 @@ MainWindow::MainWindow(QWidget *parent)
 #endif
     m_panels.append(new MqttPanel(this));
     m_panels.append(new ModbusPanel(this));
+    m_panels.append(new CanPanel(this));  // USB-CAN 适配器(SLCAN 虚拟串口)
 #ifdef VELIX_HAS_RTT
     m_panels.append(new RttPanel(this));  // J-Link RTT(网页版没有)
 #endif

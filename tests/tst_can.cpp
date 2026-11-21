@@ -8,6 +8,7 @@
 #include "comm/candecoder.h"
 #include "comm/canbus.h"
 #include "comm/dbc.h"
+#include "comm/slcansource.h"
 #include "comm/streamdecoder.h"
 
 class TestCan : public QObject
@@ -20,6 +21,7 @@ private slots:
     void dbcDecode();
     void dbcErrors();
     void decoderThroughStream();
+    void sendLines();
 };
 
 void TestCan::slcanFrames()
@@ -193,6 +195,17 @@ void TestCan::decoderThroughStream()
     CanDecoder raw;
     QVERIFY(raw.start().isEmpty());
     QCOMPARE(raw.feed("t7DF20201\rV1013\r"), QByteArray("7DF#0201\r\n"));
+}
+
+// 命令行里写的「123#…」(一行一帧)换成发给适配器的 SLCAN；写错的行报出来、其余照发
+void TestCan::sendLines()
+{
+    QStringList errors;
+    QCOMPARE(SlcanSource::encodeLines("123#0102\r\n18FF50E5#AA\n", &errors), QByteArray("t12320102\rT18FF50E51AA\r"));
+    QVERIFY(errors.isEmpty());
+    QCOMPARE(SlcanSource::encodeLines("hello\n7DF#R\n", &errors), QByteArray("r7DF0\r"));
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(errors.at(0).contains(QStringLiteral("hello")));
 }
 
 QTEST_MAIN(TestCan)

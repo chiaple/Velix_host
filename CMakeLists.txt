@@ -131,6 +131,8 @@ qt_add_library(velixcore STATIC
     src/comm/dbc.cpp
     src/comm/candecoder.h
     src/comm/candecoder.cpp
+    src/comm/slcansource.h
+    src/comm/slcansource.cpp
     src/comm/checksum.h
     src/comm/checksum.cpp
     src/comm/modbus.h
@@ -475,6 +477,8 @@ qt_add_executable(appVelixHost
     src/ui/connection/mqttpanel.cpp
     src/ui/connection/modbuspanel.h
     src/ui/connection/modbuspanel.cpp
+    src/ui/connection/canpanel.h
+    src/ui/connection/canpanel.cpp
 )
 
 # J-Link RTT 的连接面板：网页版没有 RTT 数据源(见上面 velixcore 的 VELIX_HAS_RTT)
