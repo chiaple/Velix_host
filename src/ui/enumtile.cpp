@@ -32,11 +32,11 @@ struct ColorChoice
     const char *label;
 };
 const ColorChoice kColors[] = {
-    {"", QT_TR_NOOP("普通")},
-    {"accent", QT_TR_NOOP("蓝(强调)")},
-    {"success", QT_TR_NOOP("绿(正常)")},
-    {"warning", QT_TR_NOOP("橙(警告)")},
-    {"danger", QT_TR_NOOP("红(故障)")},
+    {"", QT_TRANSLATE_NOOP("EnumTile", "普通")},
+    {"accent", QT_TRANSLATE_NOOP("EnumTile", "蓝(强调)")},
+    {"success", QT_TRANSLATE_NOOP("EnumTile", "绿(正常)")},
+    {"warning", QT_TRANSLATE_NOOP("EnumTile", "橙(警告)")},
+    {"danger", QT_TRANSLATE_NOOP("EnumTile", "红(故障)")},
 };
 
 bool isKnownColor(const QString &key)
