@@ -251,14 +251,20 @@
       "description": "omitted: use the file's own setting",
       "additionalProperties": false,
       "properties": {
-        "protocol": {"enum": ["ymodem", "xmodem", "xmodem1k", "raw", "stm32isp"], "default": "ymodem"},
+        "protocol": {"enum": ["ymodem", "xmodem", "xmodem1k", "raw", "stm32isp", "programmer"], "default": "ymodem"},
+        "tool": {"enum": ["jlink", "stlink", "openocd", "dfu", "custom"], "default": "jlink", "description": "programmer only: external command-line tool, does not use the serial connection"},
+        "program": {"type": "string", "description": "programmer only: tool path; omitted = search install locations and PATH"},
+        "device": {"type": "string", "description": "programmer only: J-Link chip name / OpenOCD target cfg / DFU VID:PID"},
+        "interface": {"type": "string", "description": "programmer only: SWD or JTAG / OpenOCD interface cfg"},
+        "speedKHz": {"type": "integer", "minimum": 1, "default": 4000, "description": "programmer only (jlink, stlink)"},
+        "arguments": {"type": "string", "description": "programmer custom only: ${file} and ${address} are replaced"},
         "handshakeTimeoutMs": {"type": "integer", "minimum": 1, "default": 30000},
         "chunkSize": {"type": "integer", "minimum": 1, "default": 256, "description": "raw only"},
         "intervalMs": {"type": "integer", "minimum": 0, "default": 10, "description": "raw only"},
-        "address": {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,8}$", "default": "0x08000000", "description": "stm32isp only"},
-        "erase": {"type": "boolean", "default": true, "description": "stm32isp only: mass erase first"},
-        "verify": {"type": "boolean", "default": true, "description": "stm32isp only: read back and compare"},
-        "go": {"type": "boolean", "default": true, "description": "stm32isp only: jump to address when done"}
+        "address": {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,8}$", "default": "0x08000000", "description": "stm32isp / programmer: where .bin goes (.hex/.elf carry their own)"},
+        "erase": {"type": "boolean", "default": true, "description": "stm32isp / programmer: mass erase first"},
+        "verify": {"type": "boolean", "default": true, "description": "stm32isp / programmer: read back and compare"},
+        "go": {"type": "boolean", "default": true, "description": "stm32isp: jump to address when done; programmer: reset and run"}
       }
     },
     "extract": {

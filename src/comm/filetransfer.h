@@ -17,6 +17,15 @@ struct TransferOptions
         Xmodem1K,  // XMODEM-1K：每块 1024 字节，其余跟 XMODEM 一样
         Ymodem,    // YMODEM：先发一块文件名和大小，再按 1K 发数据，最后发一个空的结束块
         Stm32Isp,  // STM32 自带的串口 Bootloader(AN3155)：同步、擦除、写、校验、运行，串口要 8E1
+        Programmer,  // 外部烧录工具：调 J-Link / STM32CubeProgrammer / OpenOCD / dfu-util 的命令行，不走串口
+    };
+    // 外部烧录工具用哪个
+    enum class Tool {
+        JLink,     // SEGGER J-Link Commander(JLink.exe / JLinkExe)
+        StLink,    // ST-Link：STM32CubeProgrammer 的命令行 STM32_Programmer_CLI
+        OpenOcd,   // OpenOCD：各种调试器(ST-Link、CMSIS-DAP、J-Link……)
+        Dfu,       // USB DFU：dfu-util
+        Custom,    // 自己写命令：程序 + 参数，${file}、${address} 换成实际的
     };
 
     Protocol protocol = Protocol::Ymodem;
@@ -28,6 +37,15 @@ struct TransferOptions
     bool erase = true;
     bool verify = true;
     bool go = true;
+    // 外部烧录工具(address、erase、verify、go 也用上面的：go = 写完复位运行)
+    Tool tool = Tool::JLink;
+    QString program;       // 工具的路径，空 = 在常见安装位置和 PATH 里找
+    QString device;        // J-Link：芯片型号(STM32F407VG)；OpenOCD：target 配置(target/stm32f4x.cfg)；DFU：VID:PID(可空)
+    QString interfaceName; // J-Link / ST-Link：SWD 或 JTAG；OpenOCD：interface 配置(interface/stlink.cfg)
+    int speedKHz = 4000;
+    QString arguments;     // 自己写命令时的参数
+    static QString toolName(Tool tool);  // "jlink"、"stlink"、"openocd"、"dfu"、"custom"
+    static bool toolFromName(const QString &name, Tool *tool);
 
     static QString protocolName(Protocol protocol);  // 配置里的写法："raw"、"xmodem"、"xmodem1k"、"ymodem"
     static bool protocolFromName(const QString &name, Protocol *protocol);
@@ -62,6 +80,8 @@ public:
     virtual void cancel() = 0;
 
     bool isActive() const { return m_active; }
+    // 要不要先连上设备：走串口的要；外部烧录工具自己连调试器，不要
+    virtual bool needsConnection() const { return true; }
 
     static QString resultText(Result result);  // "成功"、"失败"、"已取消"
 

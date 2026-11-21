@@ -1783,8 +1783,9 @@ void MainWindow::sendFile(const QString &fileId)
 bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, const TransferOptions &options,
                                const QString &label, bool fromFlow, QString *error)
 {
+    // 外部烧录工具自己连调试器 / USB：没连接也能烧
     DataSource *source = activeSource();
-    if (!source) {
+    if (!source && options.protocol != TransferOptions::Protocol::Programmer) {
         *error = tr("未连接");
         return false;
     }

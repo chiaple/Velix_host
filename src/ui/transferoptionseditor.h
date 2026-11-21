@@ -8,6 +8,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QFormLayout;
+class QLabel;
 class QSpinBox;
 
 // 选传输方式的表单：文件区里设文件的默认传法、流程的「传输文件」步骤都用它。
@@ -43,4 +44,13 @@ private:
     QCheckBox *m_verify;
     QCheckBox *m_go;
     QWidget *m_ispChecks = nullptr;
+    // 外部烧录工具
+    QComboBox *m_tool;
+    QWidget *m_programRow;
+    QLineEdit *m_program;
+    QLineEdit *m_device;
+    QLineEdit *m_interface;
+    QSpinBox *m_speed;
+    QLineEdit *m_arguments;
+    QLabel *m_toolHint;
 };

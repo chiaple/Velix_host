@@ -153,6 +153,8 @@ qt_add_library(velixcore STATIC
     src/comm/xmodem.cpp
     src/comm/stm32isp.h
     src/comm/stm32isp.cpp
+    src/comm/programmer.h
+    src/comm/programmer.cpp
     src/comm/simulatedbootloader.h
     src/comm/simulatedbootloader.cpp
     src/data/ringbuffer.h
@@ -676,6 +678,11 @@ add_test(NAME tst_automation COMMAND tst_automation)
 qt_add_executable(tst_filetransfer tests/tst_filetransfer.cpp)
 target_link_libraries(tst_filetransfer PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_filetransfer COMMAND tst_filetransfer)
+# 假的外部烧录工具：测调用命令行工具烧录(参数、进度、退出码)
+add_executable(fakeprogrammer tests/fakeprogrammer.cpp)
+target_compile_definitions(fakeprogrammer PRIVATE _CRT_SECURE_NO_WARNINGS)  # MSVC：fopen / getenv 不报「不安全」
+add_dependencies(tst_filetransfer fakeprogrammer)
+target_compile_definitions(tst_filetransfer PRIVATE FAKE_PROGRAMMER="$<TARGET_FILE:fakeprogrammer>")
 
 qt_add_executable(tst_serialoptions tests/tst_serialoptions.cpp)
 target_link_libraries(tst_serialoptions PRIVATE velixcore Qt6::Test)

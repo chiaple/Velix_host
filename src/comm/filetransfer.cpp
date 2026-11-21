@@ -1,7 +1,9 @@
 #include "comm/filetransfer.h"
 
+#include <QFileInfo>
 #include <QTimer>
 
+#include "comm/programmer.h"
 #include "comm/stm32isp.h"
 #include "comm/xmodem.h"
 
@@ -19,6 +21,7 @@ constexpr ProtocolItem kProtocols[] = {
     {TransferOptions::Protocol::Xmodem1K, "xmodem1k"},
     {TransferOptions::Protocol::Ymodem, "ymodem"},
     {TransferOptions::Protocol::Stm32Isp, "stm32isp"},
+    {TransferOptions::Protocol::Programmer, "programmer"},
 };
 
 } // namespace
@@ -57,6 +60,13 @@ QString TransferOptions::describe() const
             .arg(erase ? QObject::tr(" · 擦除") : QString())
             .arg(verify ? QObject::tr(" · 校验") : QString())
             .arg(go ? QObject::tr(" · 运行") : QString());
+    case Protocol::Programmer: {
+        static const char *const names[] = {"J-Link", "ST-Link", "OpenOCD", "USB DFU"};
+        if (tool == Tool::Custom)
+            return QObject::tr("外部烧录工具 · %1").arg(QFileInfo(program).fileName());
+        return QObject::tr("外部烧录工具 · %1%2").arg(QLatin1String(names[int(tool)]),
+                                                     device.isEmpty() ? QString() : QStringLiteral(" · ") + device);
+    }
     }
     return QString();
 }
@@ -67,6 +77,17 @@ QJsonObject TransferOptions::toJson() const
     if (protocol == Protocol::Raw) {
         json.insert("chunkSize", chunkSize);
         json.insert("intervalMs", intervalMs);
+    } else if (protocol == Protocol::Programmer) {
+        json.insert("tool", toolName(tool));
+        if (!program.isEmpty()) json.insert("program", program);
+        if (!device.isEmpty()) json.insert("device", device);
+        if (!interfaceName.isEmpty()) json.insert("interface", interfaceName);
+        json.insert("speedKHz", speedKHz);
+        if (!arguments.isEmpty()) json.insert("arguments", arguments);
+        json.insert("address", QStringLiteral("0x%1").arg(address, 8, 16, QLatin1Char('0')));
+        json.insert("erase", erase);
+        json.insert("verify", verify);
+        json.insert("go", go);
     } else if (protocol == Protocol::Stm32Isp) {
         json.insert("address", QStringLiteral("0x%1").arg(address, 8, 16, QLatin1Char('0')));
         json.insert("erase", erase);
@@ -89,7 +110,7 @@ bool TransferOptions::fromJson(const QJsonObject &json, TransferOptions &out, QS
     TransferOptions options;
     const QString name = json.value("protocol").toString(QStringLiteral("ymodem"));
     if (!protocolFromName(name, &options.protocol))
-        return fail(QObject::tr("传输方式 \"%1\" 不认识，可以用 raw、xmodem、xmodem1k、ymodem、stm32isp").arg(name));
+        return fail(QObject::tr("传输方式 \"%1\" 不认识，可以用 raw、xmodem、xmodem1k、ymodem、stm32isp、programmer").arg(name));
     options.chunkSize = json.value("chunkSize").toInt(options.chunkSize);
     options.intervalMs = json.value("intervalMs").toInt(options.intervalMs);
     options.handshakeTimeoutMs = json.value("handshakeTimeoutMs").toInt(options.handshakeTimeoutMs);
@@ -110,6 +131,13 @@ bool TransferOptions::fromJson(const QJsonObject &json, TransferOptions &out, QS
     options.erase = json.value("erase").toBool(options.erase);
     options.verify = json.value("verify").toBool(options.verify);
     options.go = json.value("go").toBool(options.go);
+    if (json.contains("tool") && !toolFromName(json.value("tool").toString(), &options.tool))
+        return fail(QObject::tr("烧录工具 tool 只能是 jlink、stlink、openocd、dfu、custom"));
+    options.program = json.value("program").toString();
+    options.device = json.value("device").toString();
+    options.interfaceName = json.value("interface").toString();
+    options.speedKHz = qBound(1, json.value("speedKHz").toInt(options.speedKHz), 100000);
+    options.arguments = json.value("arguments").toString();
     if (options.chunkSize < 1)
         return fail(QObject::tr("每块字节数 chunkSize 要大于 0"));
     if (options.intervalMs < 0)
@@ -145,6 +173,8 @@ FileTransfer *FileTransfer::create(const TransferOptions &options, QObject *pare
         isp.syncTimeoutMs = options.handshakeTimeoutMs;
         return new Stm32IspTransfer(isp, parent);
     }
+    case TransferOptions::Protocol::Programmer:
+        return new ProgrammerTransfer(options, parent);
     }
     return nullptr;
 }

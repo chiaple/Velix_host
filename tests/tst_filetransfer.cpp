@@ -14,6 +14,7 @@
 #include "comm/simulatedbootloader.h"
 #include "comm/xmodem.h"
 #include "comm/stm32isp.h"
+#include "comm/programmer.h"
 #include "data/filestore.h"
 
 namespace {
@@ -155,6 +156,8 @@ private slots:
     void stm32Isp_data();
     void stm32Isp();
     void stm32IspFailures();
+    void programmerCommands();
+    void programmerRuns();
 };
 
 void TestFileTransfer::checksums()
@@ -546,6 +549,101 @@ void TestFileTransfer::stm32IspFailures()
     QVERIFY2(message.contains(QStringLiteral("NACK")), qPrintable(message));
     message = run([](FakeStm32 &chip) { chip.silent = true; }, 1200);
     QVERIFY2(message.contains(QStringLiteral("同步")), qPrintable(message));
+}
+
+// 各种烧录工具的命令行：.bin 带地址、.hex 不带；擦除 / 校验 / 运行开关；J-Link 用脚本
+void TestFileTransfer::programmerCommands()
+{
+    TransferOptions o;
+    o.protocol = TransferOptions::Protocol::Programmer;
+    o.program = QStringLiteral("/x/tool");
+    o.address = 0x08004000;
+    o.device = QStringLiteral("STM32F407VG");
+    auto c = ProgrammerTransfer::command(o, QStringLiteral("/t/a.bin"), QStringLiteral("/t/s.jlink"));
+    QCOMPARE(c.program, QStringLiteral("/x/tool"));
+    QVERIFY(c.arguments.join(' ').contains(QStringLiteral("-device STM32F407VG -if SWD -speed 4000")));
+    QVERIFY(c.arguments.endsWith(QStringLiteral("/t/s.jlink")));
+    QVERIFY(c.script.contains(QStringLiteral("erase\nloadfile \"/t/a.bin\" 0x08004000\nverifybin \"/t/a.bin\" 0x08004000\nr\ng\nqc")));
+    c = ProgrammerTransfer::command(o, QStringLiteral("/t/a.hex"), QStringLiteral("/t/s.jlink"));
+    QVERIFY(c.script.contains(QStringLiteral("loadfile \"/t/a.hex\"\n")));  // hex 自带地址
+    QVERIFY(!c.script.contains(QStringLiteral("verifybin")));
+
+    o.tool = TransferOptions::Tool::StLink;
+    o.erase = false;
+    c = ProgrammerTransfer::command(o, QStringLiteral("/t/a.bin"), QString());
+    QCOMPARE(c.arguments, QStringList({"-c", "port=SWD", "freq=4000", "-w", "/t/a.bin", "0x08004000", "-v", "-rst"}));
+
+    o.tool = TransferOptions::Tool::OpenOcd;
+    o.device = QStringLiteral("target/stm32f4x.cfg");
+    o.go = false;
+    c = ProgrammerTransfer::command(o, QStringLiteral("/t/a.elf"), QString());
+    QCOMPARE(c.arguments, QStringList({"-f", "interface/stlink.cfg", "-f", "target/stm32f4x.cfg", "-c",
+                                       "program \"/t/a.elf\" verify exit"}));
+
+    o.tool = TransferOptions::Tool::Dfu;
+    o.device = QStringLiteral("0483:df11");
+    o.go = true;
+    c = ProgrammerTransfer::command(o, QStringLiteral("/t/a.bin"), QString());
+    QCOMPARE(c.arguments, QStringList({"-d", "0483:df11", "-a", "0", "-s", "0x08004000:leave", "-D", "/t/a.bin"}));
+
+    o.tool = TransferOptions::Tool::Custom;
+    o.arguments = QStringLiteral("flash \"${file}\" --base ${address}");
+    c = ProgrammerTransfer::command(o, QStringLiteral("/t/my file.bin"), QString());
+    QCOMPARE(c.arguments, QStringList({"flash", "/t/my file.bin", "--base", "0x08004000"}));
+
+    // 存取
+    TransferOptions loaded;
+    QString error;
+    QVERIFY2(TransferOptions::fromJson(o.toJson(), loaded, &error), qPrintable(error));
+    QVERIFY(loaded.protocol == TransferOptions::Protocol::Programmer && loaded.tool == TransferOptions::Tool::Custom);
+    QCOMPARE(loaded.arguments, o.arguments);
+    QCOMPARE(loaded.address, 0x08004000u);
+    QVERIFY(!TransferOptions::fromJson(QJsonObject{{"protocol", "programmer"}, {"tool", "magic"}}, loaded, &error));
+}
+
+// 真的跑一个程序(假烧录工具)：固件写进临时文件交给它，进度按输出里的百分比，退出码不是 0 算失败；不用连接
+void TestFileTransfer::programmerRuns()
+{
+    TransferOptions o;
+    o.protocol = TransferOptions::Protocol::Programmer;
+    o.tool = TransferOptions::Tool::Custom;
+    o.program = QStringLiteral(FAKE_PROGRAMMER);
+    o.arguments = QStringLiteral("--file ${file} --at ${address}");
+    {
+        std::unique_ptr<FileTransfer> transfer(FileTransfer::create(o));
+        QVERIFY(!transfer->needsConnection());
+        QSignalSpy finished(transfer.get(), &FileTransfer::finished);
+        QSignalSpy progress(transfer.get(), &FileTransfer::progress);
+        QSignalSpy log(transfer.get(), &FileTransfer::logMessage);
+        transfer->start(QByteArray(1234, 'x'), QStringLiteral("app.bin"));
+        QVERIFY(finished.wait(10000));
+        QCOMPARE(finished.at(0).at(0).value<FileTransfer::Result>(), FileTransfer::Result::Success);
+        QStringList lines;
+        for (const auto &args : log) lines << args.at(0).toString();
+        QVERIFY2(lines.contains(QStringLiteral("size=1234")), qPrintable(lines.join('\n')));
+        QVERIFY(lines.contains(QStringLiteral("arg 0x08000000")));
+        QVERIFY(progress.count() >= 2);
+        QCOMPARE(progress.at(0).at(0).toLongLong(), qint64(617));  // 50%
+    }
+    {
+        qputenv("FAKE_PROGRAMMER_EXIT", "3");
+        std::unique_ptr<FileTransfer> transfer(FileTransfer::create(o));
+        QSignalSpy finished(transfer.get(), &FileTransfer::finished);
+        transfer->start(QByteArray(16, 'x'), QStringLiteral("app.hex"));
+        QVERIFY(finished.wait(10000));
+        qunsetenv("FAKE_PROGRAMMER_EXIT");
+        QCOMPARE(finished.at(0).at(0).value<FileTransfer::Result>(), FileTransfer::Result::Failed);
+        QVERIFY2(finished.at(0).at(1).toString().contains(QStringLiteral("target not found")),
+                 qPrintable(finished.at(0).at(1).toString()));
+    }
+    {
+        o.program = QStringLiteral("/no/such/programmer");
+        std::unique_ptr<FileTransfer> transfer(FileTransfer::create(o));
+        QSignalSpy finished(transfer.get(), &FileTransfer::finished);
+        transfer->start(QByteArray(16, 'x'), QStringLiteral("app.bin"));
+        QVERIFY(!finished.isEmpty() || finished.wait(10000));
+        QCOMPARE(finished.at(0).at(0).value<FileTransfer::Result>(), FileTransfer::Result::Failed);
+    }
 }
 
 #include "tst_filetransfer.moc"

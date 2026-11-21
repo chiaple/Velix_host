@@ -1,9 +1,15 @@
 #include "ui/transferoptionseditor.h"
 
+#include "comm/programmer.h"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QDir>
+#include <QFileDialog>
+#include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QRegularExpressionValidator>
 #include <QFormLayout>
 #include <QSpinBox>
@@ -19,12 +25,50 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     , m_erase(new QCheckBox(tr("先整片擦除"), this))
     , m_verify(new QCheckBox(tr("写完读回来校验"), this))
     , m_go(new QCheckBox(tr("最后运行"), this))
+    , m_tool(new QComboBox(this))
+    , m_programRow(new QWidget(this))
+    , m_program(new QLineEdit(this))
+    , m_device(new QLineEdit(this))
+    , m_interface(new QLineEdit(this))
+    , m_speed(new QSpinBox(this))
+    , m_arguments(new QLineEdit(this))
+    , m_toolHint(new QLabel(this))
 {
     m_protocol->addItem(tr("YMODEM"), int(TransferOptions::Protocol::Ymodem));
     m_protocol->addItem(tr("XMODEM-1K"), int(TransferOptions::Protocol::Xmodem1K));
     m_protocol->addItem(tr("XMODEM"), int(TransferOptions::Protocol::Xmodem));
     m_protocol->addItem(tr("原样发送"), int(TransferOptions::Protocol::Raw));
     m_protocol->addItem(tr("STM32 串口 ISP(芯片自带 Bootloader)"), int(TransferOptions::Protocol::Stm32Isp));
+    m_protocol->addItem(tr("外部烧录工具(J-Link / ST-Link / OpenOCD / USB DFU)"), int(TransferOptions::Protocol::Programmer));
+
+    // 外部烧录工具：调厂家 / 开源工具的命令行，不走串口
+    m_tool->addItem(tr("J-Link(SEGGER J-Link Commander)"), int(TransferOptions::Tool::JLink));
+    m_tool->addItem(tr("ST-Link(STM32CubeProgrammer)"), int(TransferOptions::Tool::StLink));
+    m_tool->addItem(tr("OpenOCD"), int(TransferOptions::Tool::OpenOcd));
+    m_tool->addItem(tr("USB DFU(dfu-util)"), int(TransferOptions::Tool::Dfu));
+    m_tool->addItem(tr("自己写命令"), int(TransferOptions::Tool::Custom));
+    m_program->setPlaceholderText(tr("空着：在常见安装位置和 PATH 里找"));
+    auto *browse = new QPushButton(tr("选择…"), m_programRow);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择烧录工具"), m_program->text());
+        if (!path.isEmpty())
+            m_program->setText(path);
+    });
+    auto *programLayout = new QHBoxLayout(m_programRow);
+    programLayout->setContentsMargins(0, 0, 0, 0);
+    programLayout->addWidget(m_program, 1);
+    programLayout->addWidget(browse);
+    m_speed->setRange(1, 100000);
+    m_speed->setSuffix(QStringLiteral(" kHz"));
+    m_speed->setValue(4000);
+    m_arguments->setPlaceholderText(QStringLiteral("write \"${file}\" ${address}"));
+    m_arguments->setToolTip(tr("${file} 换成固件文件的路径，${address} 换成上面的地址"));
+    m_toolHint->setProperty("role", "hint");
+    m_toolHint->setWordWrap(true);
+    connect(m_tool, &QComboBox::currentIndexChanged, this, &TransferOptionsEditor::refresh);
+    for (QLineEdit *edit : {m_program, m_device, m_interface, m_arguments})
+        connect(edit, &QLineEdit::textChanged, this, &TransferOptionsEditor::changed);
+    connect(m_speed, &QSpinBox::valueChanged, this, &TransferOptionsEditor::changed);
     m_protocol->setToolTip(tr("设备进入接收状态后一直发 'C'：用 XMODEM 或 YMODEM\n"
                               "设备直接收原始字节：用原样发送\n"
                               "STM32 芯片里还没有程序 / 没有自己的 Bootloader：BOOT0 拉高复位进系统 Bootloader，"
@@ -60,6 +104,13 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     m_form->addRow(tr("等接收方"), m_handshake);
     m_form->addRow(tr("每块"), m_chunk);
     m_form->addRow(tr("块间隔"), m_interval);
+    m_form->addRow(tr("工具"), m_tool);
+    m_form->addRow(tr("工具在哪"), m_programRow);
+    m_form->addRow(tr("芯片 / 目标"), m_device);
+    m_form->addRow(tr("接口"), m_interface);
+    m_form->addRow(tr("速度"), m_speed);
+    m_form->addRow(tr("参数"), m_arguments);
+    m_form->addRow(QString(), m_toolHint);
     m_form->addRow(tr("写到地址"), m_address);
     m_form->addRow(QString(), m_ispChecks);
 
@@ -83,6 +134,12 @@ void TransferOptionsEditor::setValue(const TransferOptions &options)
     m_erase->setChecked(options.erase);
     m_verify->setChecked(options.verify);
     m_go->setChecked(options.go);
+    m_tool->setCurrentIndex(qMax(0, m_tool->findData(int(options.tool))));
+    m_program->setText(options.program);
+    m_device->setText(options.device);
+    m_interface->setText(options.interfaceName);
+    m_speed->setValue(options.speedKHz);
+    m_arguments->setText(options.arguments);
     refresh();
 }
 
@@ -100,6 +157,12 @@ TransferOptions TransferOptionsEditor::value() const
     options.erase = m_erase->isChecked();
     options.verify = m_verify->isChecked();
     options.go = m_go->isChecked();
+    options.tool = TransferOptions::Tool(m_tool->currentData().toInt());
+    options.program = m_program->text().trimmed();
+    options.device = m_device->text().trimmed();
+    options.interfaceName = m_interface->text().trimmed();
+    options.speedKHz = m_speed->value();
+    options.arguments = m_arguments->text();
     return options;
 }
 
@@ -108,9 +171,61 @@ void TransferOptionsEditor::refresh()
     const auto protocol = TransferOptions::Protocol(m_protocol->currentData().toInt());
     const bool raw = protocol == TransferOptions::Protocol::Raw;
     const bool isp = protocol == TransferOptions::Protocol::Stm32Isp;
-    m_form->setRowVisible(m_handshake, !raw);
-    m_form->setRowVisible(m_address, isp);
-    m_form->setRowVisible(m_ispChecks, isp);
+    const bool programmer = protocol == TransferOptions::Protocol::Programmer;
+    const auto tool = TransferOptions::Tool(m_tool->currentData().toInt());
+    m_form->setRowVisible(m_handshake, !raw && !programmer);
+    m_form->setRowVisible(m_address, isp || programmer);
+    m_form->setRowVisible(m_ispChecks, isp || programmer);
+    m_form->setRowVisible(m_tool, programmer);
+    m_form->setRowVisible(m_programRow, programmer);
+    const bool needsDevice = tool == TransferOptions::Tool::JLink || tool == TransferOptions::Tool::OpenOcd
+                             || tool == TransferOptions::Tool::Dfu;
+    const bool needsInterface = tool != TransferOptions::Tool::Dfu && tool != TransferOptions::Tool::Custom;
+    m_form->setRowVisible(m_device, programmer && needsDevice);
+    m_form->setRowVisible(m_interface, programmer && needsInterface);
+    m_form->setRowVisible(m_speed, programmer && (tool == TransferOptions::Tool::JLink || tool == TransferOptions::Tool::StLink));
+    m_form->setRowVisible(m_arguments, programmer && tool == TransferOptions::Tool::Custom);
+    m_form->setRowVisible(m_toolHint, programmer);
+    m_go->setText(programmer ? tr("写完复位运行") : tr("最后运行"));
+    if (programmer) {
+        switch (tool) {
+        case TransferOptions::Tool::JLink:
+            m_device->setPlaceholderText(tr("芯片型号，比如 STM32F407VG(跟 J-Flash 里选的一样)"));
+            m_interface->setPlaceholderText(QStringLiteral("SWD"));
+            break;
+        case TransferOptions::Tool::StLink:
+            m_interface->setPlaceholderText(QStringLiteral("SWD"));
+            break;
+        case TransferOptions::Tool::OpenOcd:
+            m_device->setPlaceholderText(QStringLiteral("target/stm32f4x.cfg"));
+            m_interface->setPlaceholderText(QStringLiteral("interface/stlink.cfg"));
+            break;
+        case TransferOptions::Tool::Dfu:
+            m_device->setPlaceholderText(tr("VID:PID，比如 0483:df11(只插了一个可以空着)"));
+            break;
+        case TransferOptions::Tool::Custom:
+            break;
+        }
+        const QString found = tool == TransferOptions::Tool::Custom || !m_program->text().trimmed().isEmpty()
+                                  ? QString()
+                                  : ProgrammerTransfer::findProgram(tool);
+        static const char *const installs[] = {
+            QT_TR_NOOP("SEGGER「J-Link Software and Documentation Pack」"),
+            QT_TR_NOOP("ST 的 STM32CubeProgrammer"),
+            QT_TR_NOOP("OpenOCD(macOS：brew install open-ocd)"),
+            QT_TR_NOOP("dfu-util(macOS：brew install dfu-util)"),
+        };
+        QString hint;
+        if (tool == TransferOptions::Tool::Custom)
+            hint = tr("写任何命令行烧录工具：程序选上面的「工具在哪」，参数里 ${file}、${address} 会换成实际的。");
+        else if (!m_program->text().trimmed().isEmpty())
+            hint = tr("用上面填的工具。");
+        else if (found.isEmpty())
+            hint = tr("没找到工具：先装 %1，或者在「工具在哪」里选。").arg(tr(installs[int(tool)]));
+        else
+            hint = tr("找到了：%1").arg(QDir::toNativeSeparators(found));
+        m_toolHint->setText(hint + tr("\n不走串口：没连接也能烧。.hex / .elf 文件里自带地址，不用下面的地址。"));
+    }
     m_handshake->setToolTip(isp ? tr("最多等多久芯片应答同步字节 0x7F(BOOT0 没拉高时一直不回)")
                                 : tr("开始传之前最多等多久接收方发 'C'"));
     m_form->setRowVisible(m_chunk, raw);
