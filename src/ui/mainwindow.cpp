@@ -1699,7 +1699,8 @@ void MainWindow::writeFlowReport()
         m_console->appendInfo(tr("流程报告没存下来：%1").arg(error));
 }
 
-void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue)
+void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue,
+                           int fromStep)
 {
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
@@ -1710,7 +1711,7 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         return;
     }
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的
-    m_runner->start(flowId, delayMs, triggerLine, triggerValue);  // 已经有流程在跑就不启动(返回 false)
+    m_runner->start(flowId, delayMs, triggerLine, triggerValue, fromStep);  // 已经有流程在跑就不启动(返回 false)
     m_reportTrigger.clear();
 }
 

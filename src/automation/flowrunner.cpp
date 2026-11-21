@@ -98,8 +98,16 @@ bool FlowRunner::jumpTo(const QString &target)
     return false;
 }
 
+void FlowRunner::noteFailure(const Frame &outermost)
+{
+    m_failedFlow = outermost.flow ? outermost.flow->id : QString();
+    m_failedStep = outermost.blocks.isEmpty() ? -1 : int(outermost.blocks.first().index) - 1;
+}
+
 void FlowRunner::abort(const QString &message)
 {
+    if (!m_stack.isEmpty())
+        noteFailure(m_stack.first());
     m_timer->stop();
     m_stack.clear();
     m_waiting = Waiting::None;
@@ -109,10 +117,16 @@ void FlowRunner::abort(const QString &message)
     emit runningChanged(false);
 }
 
-bool FlowRunner::start(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue)
+bool FlowRunner::start(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue,
+                       int fromStep)
 {
     if (isRunning() || !m_flows.contains(flowId))
         return false;
+    if (fromStep < 0 || (fromStep > 0 && size_t(fromStep) >= m_flows[flowId].steps.size()))
+        return false;
+    m_failedStep = -1;
+    m_failedFlow.clear();
+    m_runClock.start();
 
     m_waiting = Waiting::None;
     m_lastSent.clear();
@@ -128,16 +142,22 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
     m_vars.insert(kTriggerValue, triggerValue);
 
     const Flow &flow = m_flows[flowId];
-    m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, 0}}});
+    m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, size_t(fromStep)}}});
     emit runningChanged(true);
     if (delayMs > 0) {
         // 跟延时步骤一样：开定时器，到了 onTimer 里接着 advance()。这期间收到的行不拿去匹配
         emit logMessage(tr("%1 ms 后开始流程「%2」").arg(delayMs).arg(flow.name));
         m_waiting = Waiting::Delay;
+        m_waitClock.start();
+        m_waitLimitMs = delayMs;
         m_timer->start(delayMs);
         return true;
     }
-    emit logMessage(tr("开始流程「%1」").arg(flow.name));
+    if (fromStep > 0)
+        emit logMessage(tr("从第 %1 步「%2」开始流程「%3」(前面的步骤跳过)")
+                            .arg(fromStep + 1).arg(stepLabel(flow.steps[size_t(fromStep)]), flow.name));
+    else
+        emit logMessage(tr("开始流程「%1」").arg(flow.name));
     advance();
     return true;
 }
@@ -163,6 +183,39 @@ QString FlowRunner::currentPath() const
     if (m_currentStep)
         parts.append(stepLabel(*m_currentStep));
     return parts.join(QStringLiteral(" › "));
+}
+
+QString FlowRunner::monitorText() const
+{
+    if (!isRunning())
+        return {};
+    auto seconds = [](qint64 ms) { return QString::number(double(ms) / 1000.0, 'f', 1); };
+    QStringList parts;
+    const qint64 waited = m_waitClock.isValid() ? m_waitClock.elapsed() : 0;
+    const QString limit = m_waitLimitMs > 0 ? tr(" / %1 s").arg(seconds(m_waitLimitMs)) : QString();
+    switch (m_waiting) {
+    case Waiting::Line: {
+        const Step &step = *m_waitStep;
+        parts << tr("等 %1").arg(describeCheck(step.extract, step.condition))
+              << tr("已等 %1 s%2").arg(seconds(waited), limit);
+        if (step.retries > 0)
+            parts << tr("第 %1/%2 次").arg(m_attempt).arg(step.retries + 1);
+        break;
+    }
+    case Waiting::Delay:
+        parts << tr("延时 %1 s%2").arg(seconds(waited), limit);
+        break;
+    case Waiting::Transfer:
+        parts << tr("传输文件，已 %1 s").arg(seconds(waited));
+        break;
+    case Waiting::User:
+        parts << tr("等你点「继续」，已 %1 s").arg(seconds(waited));
+        break;
+    case Waiting::None:
+        break;
+    }
+    parts << tr("共 %1 s").arg(seconds(m_runClock.elapsed()));
+    return parts.join(QStringLiteral(" · "));
 }
 
 QString FlowRunner::currentFlowId() const
@@ -289,6 +342,8 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Delay:
         emit logMessage(tr("延时 %1 ms").arg(step.ms));
         m_waiting = Waiting::Delay;
+        m_waitClock.start();
+        m_waitLimitMs = step.ms;
         m_timer->start(step.ms);
         return;
     case Step::Type::If: {
@@ -331,8 +386,11 @@ void FlowRunner::execute(const Step &step)
     }
     case Step::Type::Notify:
         emit logMessage(tr("提示：%1").arg(expand(step.message)));
-        if (step.waitForUser)
+        if (step.waitForUser) {
             m_waiting = Waiting::User;  // 先标成在等，再发信号：界面可能当场就回答
+            m_waitClock.start();
+            m_waitLimitMs = 0;
+        }
         emit notifyRequested(expand(step.message), step.waitForUser);
         return;
     case Step::Type::Sound:
@@ -360,6 +418,8 @@ void FlowRunner::execute(const Step &step)
         // 先标成"在等传输"再发信号：主窗口可能当场就失败(没连接、文件不在了)并马上调 transferFinished
         m_waitStep = &step;
         m_waiting = Waiting::Transfer;
+        m_waitClock.start();
+        m_waitLimitMs = 0;
         emit transferRequested(expand(step.file), step.ownTransferOptions,
                                step.ownTransferOptions ? step.transferOptions.toJson() : QJsonObject(), step.fileBy);
         return;
@@ -377,6 +437,8 @@ void FlowRunner::startWaitAttempt()
                                        .arg(attempts)
                                  : tr("等待 %1(%2 ms)").arg(describeCheck(step.extract, step.condition)).arg(step.timeoutMs));
     m_waiting = Waiting::Line;
+    m_waitClock.start();
+    m_waitLimitMs = step.timeoutMs;
     m_timer->start(step.timeoutMs);
 }
 
@@ -511,6 +573,8 @@ void FlowRunner::finishFrame(Result result, const QString &message)
     if (m_stack.isEmpty()) {
         m_timer->stop();
         m_waiting = Waiting::None;
+        if (result == Result::Failed || result == Result::Timeout)
+            noteFailure(done);
         emit finished(result, message);
         emit runningChanged(false);
         return;

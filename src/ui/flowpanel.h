@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QHash>
 #include <QJsonObject>
 #include <QPointer>
@@ -12,6 +14,8 @@ class QComboBox;
 class QFrame;
 class QSpinBox;
 class QLabel;
+class QToolButton;
+class QTimer;
 class QPushButton;
 class QScrollArea;
 class QVBoxLayout;
@@ -46,9 +50,15 @@ public:
     void setRunState(bool running, const QString &path, const QString &flowId = QString());
     // 上次运行的结果，success 决定显示成绿色还是红色
     void setLastResult(const QString &text, bool success);
+    // 运行监视：运行中每 0.2 秒问一次「在等什么、等了多久」(FlowRunner::monitorText)，写在当前步骤下面
+    void setMonitorSource(const std::function<QString()> &source) { m_monitorSource = source; }
+    // 上次失败停在哪个流程的第几步(从 0 数)，-1 = 没有：状态卡片上给「从第 N 步重跑」
+    void setFailedStep(const QString &flowId, int step);
 
 signals:
     void runRequested(const QString &flowId);
+    // 从流程的第 step 步(从 0 数)开始跑，前面的跳过
+    void resumeRequested(const QString &flowId, int step);
     void stopRequested();
 
 private:
@@ -109,6 +119,13 @@ private:
     QLabel *m_pathLabel;     // 当前在哪一步
     QLabel *m_resultLabel;   // 上次的结果
     QPushButton *m_stopButton;
+    QLabel *m_monitorLabel = nullptr;   // 在等什么、等了多久、第几次、共多久
+    QToolButton *m_resumeButton = nullptr;  // 「从第 N 步重跑」，旁边的箭头选别的步
+    QTimer *m_monitorTimer = nullptr;
+    std::function<QString()> m_monitorSource;
+    QString m_failedFlow;
+    int m_failedStep = -1;
+    void updateResumeButton();
     QVBoxLayout *m_rows;     // 流程、规则的行，最后是个弹簧
     QScrollArea *m_scroll;
     QWidget *m_empty;        // 还没有配置时的说明和「加入示例」

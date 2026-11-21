@@ -292,6 +292,7 @@ private slots:
     void flowWaitsForChannelValue();
     void flowSoundStep();
     void flowRetryAndResend();
+    void flowMonitorAndResume();
     void flowIfBranch();
     void flowSubflowResults();
     void flowRequirementExample();
@@ -1088,6 +1089,49 @@ void TestAutomation::flowRetryAndResend()
     QStringList log;
     QCOMPARE(runFlow(runner, "GiveUpAndGoOn", &log), FlowRunner::Result::Success);
     QVERIFY(log.contains("没等到也继续"));
+}
+
+// 运行监视：等回复时写出在等什么、已等多久 / 超时、第几次、共多久；失败记下停在最外层第几步，
+// 可以从那一步重跑(前面的跳过)，从不存在的步开始不行
+void TestAutomation::flowMonitorAndResume()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Upgrade", "steps": [
+        {"type": "send", "data": "hello"},
+        {"type": "wait", "match": "READY", "timeoutMs": 300, "retries": 1, "resend": true},
+        {"type": "send", "data": "go"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("hello\r\n", {"READY"});
+    device.ignoreFirst = 1;  // 第一次没回：要重试
+    QVERIFY(runner.monitorText().isEmpty());
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Upgrade"));
+    const QString text = runner.monitorText();
+    QVERIFY2(text.contains(QStringLiteral("READY")) && text.contains(QStringLiteral(" / 0.3 s"))
+                 && text.contains(QStringLiteral("第 1/2 次")) && text.contains(QStringLiteral("共 ")),
+             qPrintable(text));
+    QVERIFY(finished.wait(3000));
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+    QCOMPARE(runner.lastFailedStep(), -1);
+
+    // 设备不回：停在第 2 步(下标 1)超时
+    device.received.clear();
+    device.ignoreFirst = 5;
+    QCOMPARE(runFlow(runner, "Upgrade"), FlowRunner::Result::Timeout);
+    QCOMPARE(runner.lastFailedStep(), 1);
+    QCOMPARE(runner.lastFailedFlow(), QStringLiteral("Upgrade"));
+
+    // 从第 3 步(下标 2)重跑：不再发 hello
+    device.received.clear();
+    device.ignoreFirst = 0;
+    QSignalSpy logs(&runner, &FlowRunner::logMessage);
+    QSignalSpy again(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start("Upgrade", 0, QString(), QString(), 2));
+    QVERIFY(!again.isEmpty() || again.wait(3000));  // 只剩一步发送：start 里当场就跑完了
+    QCOMPARE(device.received, QList<QByteArray>({"go\r\n"}));
+    QVERIFY(logs.at(0).at(0).toString().contains(QStringLiteral("从第 3 步")));
+    QVERIFY(!runner.start("Upgrade", 0, QString(), QString(), 9));
+    QVERIFY(!runner.start("Upgrade", 0, QString(), QString(), -1));
 }
 
 // if 拿"最近等到的那一行"判断

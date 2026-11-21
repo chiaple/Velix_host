@@ -260,13 +260,41 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     m_stopButton->setToolTip(tr("取消正在进行的等待，整个流程按「已取消」结束"));
     connect(m_stopButton, &QPushButton::clicked, this, &FlowPanel::stopRequested);
 
+    // 运行监视：在等什么、等了多久 / 最多等多久、第几次重试、这次一共跑了多久，运行中每 0.2 秒刷新
+    m_monitorLabel = new QLabel(status);
+    m_monitorLabel->setObjectName(QStringLiteral("flowMonitor"));
+    m_monitorLabel->setProperty("role", "hint");
+    m_monitorLabel->setWordWrap(true);
+    m_monitorLabel->hide();
+    m_monitorTimer = new QTimer(this);
+    m_monitorTimer->setInterval(200);
+    connect(m_monitorTimer, &QTimer::timeout, this, [this] {
+        const QString text = m_monitorSource ? m_monitorSource() : QString();
+        m_monitorLabel->setText(text);
+        m_monitorLabel->setVisible(m_running && !text.isEmpty());
+    });
+
+    // 失败后：「从第 N 步重跑」(前面做过的不再做)，旁边的箭头可以选从别的步开始
+    m_resumeButton = new QToolButton(status);
+    m_resumeButton->setObjectName(QStringLiteral("resumeFlowButton"));
+    m_resumeButton->setProperty("size", "small");
+    m_resumeButton->setPopupMode(QToolButton::MenuButtonPopup);
+    m_resumeButton->setMenu(new QMenu(m_resumeButton));
+    m_resumeButton->hide();
+    connect(m_resumeButton, &QToolButton::clicked, this, [this] {
+        if (m_failedStep >= 0)
+            emit resumeRequested(m_failedFlow, m_failedStep);
+    });
+
     auto *statusLayout = new QGridLayout(status);
     statusLayout->setContentsMargins(10, 8, 8, 8);
     statusLayout->setVerticalSpacing(4);
     statusLayout->addWidget(m_stateLabel, 0, 0);
     statusLayout->addWidget(m_stopButton, 0, 1, Qt::AlignRight);
     statusLayout->addWidget(m_pathLabel, 1, 0, 1, 2);
-    statusLayout->addWidget(m_resultLabel, 2, 0, 1, 2);
+    statusLayout->addWidget(m_monitorLabel, 2, 0, 1, 2);
+    statusLayout->addWidget(m_resultLabel, 3, 0, 1, 2);
+    statusLayout->addWidget(m_resumeButton, 4, 0, 1, 2, Qt::AlignLeft);
 
     // ---- 流程、规则列表(多了能上下滚) ----
     auto *list = new QWidget;
@@ -407,10 +435,45 @@ void FlowPanel::setRunState(bool running, const QString &path, const QString &fl
     m_stopButton->setVisible(running);
     for (QPushButton *button : std::as_const(m_runButtons))
         button->setEnabled(!running);
+    if (running) {
+        m_monitorTimer->start();
+    } else {
+        m_monitorTimer->stop();
+        m_monitorLabel->hide();
+    }
+    updateResumeButton();
     // 空闲时只留上次的结果：状态和「在下面点运行」都不显示；还没跑过就整张卡片不显示
     m_stateLabel->setVisible(running);
     m_pathLabel->setVisible(running);
     m_status->setVisible(running || m_hasResult);
+}
+
+void FlowPanel::setFailedStep(const QString &flowId, int step)
+{
+    m_failedFlow = flowId;
+    m_failedStep = step;
+    updateResumeButton();
+}
+
+void FlowPanel::updateResumeButton()
+{
+    const Flow *flow = m_failedStep >= 0 ? m_store->findFlow(m_failedFlow) : nullptr;
+    const bool shown = !m_running && flow && size_t(m_failedStep) < flow->steps.size();
+    m_resumeButton->setVisible(shown);
+    if (!shown)
+        return;
+    m_resumeButton->setText(tr("从第 %1 步重跑").arg(m_failedStep + 1));
+    m_resumeButton->setToolTip(tr("从失败的那一步接着跑，前面做过的步骤跳过(变量从初值开始，前面存的不会有)。\n"
+                                  "点旁边的箭头选从别的步开始"));
+    QMenu *menu = m_resumeButton->menu();
+    menu->clear();
+    const QString flowId = m_failedFlow;
+    for (size_t i = 0; i < flow->steps.size(); ++i) {
+        QString text = tr("从第 %1 步：%2").arg(i + 1).arg(describeStep(flow->steps[i], m_commands));
+        if (int(i) == m_failedStep)
+            text += tr("  ← 失败在这里");
+        menu->addAction(text, this, [this, flowId, i] { emit resumeRequested(flowId, int(i)); });
+    }
 }
 
 void FlowPanel::setLastResult(const QString &text, bool success)

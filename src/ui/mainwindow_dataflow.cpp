@@ -549,6 +549,7 @@ void MainWindow::connectAutomation()
                 if (!message.isEmpty() && !ok)
                     text += tr("：%1").arg(message);
                 m_flowPanel->setLastResult(text, ok);
+                m_flowPanel->setFailedStep(m_runner->lastFailedFlow(), m_runner->lastFailedStep());
                 statusBar()->showMessage(tr("流程%1").arg(text), 5000);
             });
     // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
@@ -613,6 +614,10 @@ void MainWindow::connectAutomation()
     });
     // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值
     connect(m_flowPanel, &FlowPanel::runRequested, this, [this](const QString &flowId) { startFlow(flowId); });
+    connect(m_flowPanel, &FlowPanel::resumeRequested, this, [this](const QString &flowId, int step) {
+        startFlow(flowId, 0, QString(), QString(), step);
+    });
+    m_flowPanel->setMonitorSource([this] { return m_runner->monitorText(); });
     connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
 }
 

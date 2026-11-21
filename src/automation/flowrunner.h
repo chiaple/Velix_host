@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
@@ -78,8 +79,9 @@ public:
     // delayMs > 0：先等这么久再执行第一步(规则的"触发后延时"，让设备把正在打印的东西打完)。
     // 等的这段时间已经算"运行中"：可以停止，别的规则也不会再启动流程
     // trigger：规则启动时触发的那一行和取到的值，流程里是 ${TRIGGER_LINE}、${TRIGGER_VALUE}
+    // fromStep：从流程的第几步(最外层，从 0 数)开始，前面的跳过。失败后「从失败的那一步重跑」用
     bool start(const QString &flowId, int delayMs = 0, const QString &triggerLine = QString(),
-               const QString &triggerValue = QString());
+               const QString &triggerValue = QString(), int fromStep = 0);
     // 停止：取消正在进行的等待，整个流程按"取消"结束
     void stop();
 
@@ -104,6 +106,13 @@ public:
     QString currentFlowId() const;
 
     static QString resultText(Result result);  // "成功"、"失败"……
+
+    // 运行监视：现在在等什么、等了多久 / 最多等多久、第几次、这次运行一共多久。
+    // 「等「OK」· 已等 1.2 s / 5 s · 第 2/3 次 · 共 12.3 s」；没在运行是空的
+    QString monitorText() const;
+    // 上一次运行失败 / 超时停在最外层的第几步(从 0 数)，跟它是哪个流程；成功、取消、还没跑过是 -1
+    int lastFailedStep() const { return m_failedStep; }
+    QString lastFailedFlow() const { return m_failedFlow; }
 
 signals:
     // 同线程直接连接：主窗口填写执行结果，失败时流程立即停止。
@@ -179,6 +188,12 @@ private:
     QString m_lastSentShown;
     QString m_lastLine;                // 最近等到的那一行，if 拿它判断
     QTimer *m_timer;
+    QElapsedTimer m_runClock;   // 这次运行开始到现在
+    QElapsedTimer m_waitClock;  // 这一次等待(等回复、延时、传输、等用户)开始到现在
+    int m_waitLimitMs = 0;      // 这一次最多等多久(0 = 不限，比如等用户点)
+    int m_failedStep = -1;
+    QString m_failedFlow;
+    void noteFailure(const Frame &outermost);  // 记下失败停在最外层的第几步
 
     QSet<QString> m_kept;         // 保留的变量名
     Variables m_globals;          // 配置里的全局变量
