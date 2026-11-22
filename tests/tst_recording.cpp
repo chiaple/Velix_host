@@ -231,7 +231,9 @@ void TestRecording::replayDoesNotAccumulateConsumerTime()
     });
     QElapsedTimer clock; clock.start();
     QVERIFY(source.open(path, 1, false));
-    QVERIFY(closed.wait(3000));
+    // 等待上限放宽：CI 的 Mac 很忙时 msleep(8) 可能睡几十毫秒，48 段加起来会超过 3 秒(v0.9.0 打包时遇到)。
+    // 是否多等了由下面按实测处理耗时的检查判断，不靠这个上限
+    QVERIFY(closed.wait(30000));
     // Windows 的 sleep 可能按较粗粒度唤醒；处理速度若已低于数据速度，允许按实际处理耗时播放。
     // 但不能在处理耗时之外再累加整段 470 ms，旧实现会多等约 400 ms。
     const qint64 processingMs = (processingNs + 999999) / 1000000;
