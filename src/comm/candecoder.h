@@ -23,6 +23,8 @@ public:
 
     QByteArray start();                       // 连上时发：有 .dbc 时是 #CH 那一行
     QByteArray feed(const QByteArray &bytes);  // 收到的字节，返回要交出去的
+    // 已经拆好的一帧(Qt SerialBus 的 CAN 卡直接给报文，不走 SLCAN 文字)，返回要交出去的
+    QByteArray feedFrame(const Can::Frame &frame);
 
     qint64 frameCount() const { return m_frames; }
 

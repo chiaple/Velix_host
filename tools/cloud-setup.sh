@@ -36,3 +36,17 @@ asyncio.run(main())
 PY
 
 echo "Velix：Qt 已装到 $PREFIX"
+
+# Qt SerialBus(CAN 卡、虚拟 CAN)conda-forge 上没有：从 GitHub 拿同版本源码编进同一个前缀，失败也不影响别的
+if [ ! -e "$PREFIX/lib/libQt6SerialBus.so" ]; then
+  SRC=$(mktemp -d)
+  if git clone -q --depth 1 --branch v6.12.0 https://github.com/qt/qtserialbus "$SRC/qtserialbus" \
+     && PATH="$PREFIX/bin:$PATH" cmake -S "$SRC/qtserialbus" -B "$SRC/build" -G Ninja -DCMAKE_PREFIX_PATH="$PREFIX" \
+          -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_BUILD_TYPE=Release -DQT_BUILD_EXAMPLES=OFF -DQT_BUILD_TESTS=OFF > /dev/null \
+     && PATH="$PREFIX/bin:$PATH" cmake --build "$SRC/build" -j8 > /dev/null && cmake --install "$SRC/build" > /dev/null; then
+    echo "Velix：Qt SerialBus 已装好"
+  else
+    echo "Velix：Qt SerialBus 没装上(CAN 卡那一种连接方式不编，别的不受影响)"
+  fi
+  rm -rf "$SRC"
+fi

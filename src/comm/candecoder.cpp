@@ -62,6 +62,12 @@ QByteArray CanDecoder::handleLine(const QByteArray &line)
     const std::optional<Can::Frame> frame = Can::parseSlcan(line);
     if (!frame)
         return {};  // 版本号、序列号这些应答：不显示
+    return feedFrame(*frame);
+}
+
+QByteArray CanDecoder::feedFrame(const Can::Frame &incoming)
+{
+    const Can::Frame *frame = &incoming;
     ++m_frames;
     QByteArray out;
     if (!m_dbc || m_showFrames) {

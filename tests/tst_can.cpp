@@ -11,6 +11,11 @@
 #include "comm/dbc.h"
 #include "comm/slcansource.h"
 #include "comm/streamdecoder.h"
+#ifdef VELIX_HAS_SERIALBUS
+#include <QCanBus>
+#include <QCanBusDevice>
+#include "comm/canbussource.h"
+#endif
 
 class TestCan : public QObject
 {
@@ -25,6 +30,7 @@ private slots:
     void sendLines();
     void canOpenDescribe();
     void j1939Describe();
+    void canBusVirtual();
 };
 
 void TestCan::slcanFrames()
@@ -274,6 +280,61 @@ void TestCan::j1939Describe()
     QCOMPARE(QString::fromUtf8(out), QStringLiteral("705#05  · 心跳 · 节点 5 · 运行\r\n"));
     QCOMPARE(CanProtocols::layerFromKey(CanProtocols::layerKey(CanProtocols::Layer::J1939)), CanProtocols::Layer::J1939);
     QCOMPARE(CanProtocols::layerFromKey(QStringLiteral("乱写")), CanProtocols::Layer::None);
+}
+
+// CAN 卡(Qt SerialBus)：用 Qt 自带的「虚拟 CAN」，一个 CanBusSource 和一个普通的设备在同一个通道上互发
+void TestCan::canBusVirtual()
+{
+#ifndef VELIX_HAS_SERIALBUS
+    QSKIP("没装 Qt SerialBus");
+#else
+    if (!CanBusSource::plugins().contains(QStringLiteral("virtualcan")))
+        QSKIP("没有虚拟 CAN 插件");
+    CanBusSource source;
+    CanBusSource::Config config;
+    config.plugin = QStringLiteral("virtualcan");
+    config.interfaceName = QStringLiteral("can3");
+    config.layer = QStringLiteral("canopen");
+    QSignalSpy opened(&source, &DataSource::opened);
+    QSignalSpy bytes(&source, &DataSource::bytesReceived);
+    QString error;
+    QVERIFY2(source.open(config, &error), qPrintable(error));
+    QTRY_COMPARE(opened.size(), 1);
+    QVERIFY(source.isOpen());
+
+    std::unique_ptr<QCanBusDevice> peer(QCanBus::instance()->createDevice(QStringLiteral("virtualcan"), QStringLiteral("can3")));
+    QVERIFY(peer);
+    QVERIFY(peer->connectDevice());
+    QTRY_COMPARE(peer->state(), QCanBusDevice::ConnectedState);
+    QCanBusFrame heartbeat(0x705, QByteArray("\x05", 1));
+    QVERIFY(peer->writeFrame(heartbeat));
+    QTRY_VERIFY(!bytes.isEmpty());
+    QByteArray all;
+    for (const QList<QVariant> &signal : bytes)
+        all += signal.first().toByteArray();
+    QCOMPARE(QString::fromUtf8(all), QStringLiteral("705#05  · 心跳 · 节点 5 · 运行\r\n"));
+
+    // 反过来：命令行写「18FF50E5#0102」，对面收到扩展帧
+    QCOMPARE(source.write("18FF50E5#0102\n"), qint64(14));
+    QTRY_VERIFY(peer->framesAvailable() > 0);
+    const QCanBusFrame got = peer->readFrame();
+    QCOMPARE(got.frameId(), quint32(0x18FF50E5));
+    QVERIFY(got.hasExtendedFrameFormat());
+    QCOMPARE(got.payload(), QByteArray("\x01\x02", 2));
+    // 写错的行：报错，不发
+    QSignalSpy errors(&source, &DataSource::errorOccurred);
+    QCOMPARE(source.write("XYZ\n"), qint64(-1));
+    QCOMPARE(errors.size(), 1);
+
+    QSignalSpy closed(&source, &DataSource::closed);
+    source.close();
+    QVERIFY(!source.isOpen());
+    QCOMPARE(closed.size(), 1);
+    // 配置存取
+    const CanBusSource::Config back = CanBusSource::Config::fromJson(config.toJson());
+    QCOMPARE(back.interfaceName, config.interfaceName);
+    QCOMPARE(back.layer, config.layer);
+#endif
 }
 
 #include "tst_can.moc"
