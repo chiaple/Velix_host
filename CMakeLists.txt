@@ -129,6 +129,8 @@ qt_add_library(velixcore STATIC
     src/comm/canbus.cpp
     src/comm/canprotocols.h
     src/comm/canprotocols.cpp
+    src/comm/elfsymbols.h
+    src/comm/elfsymbols.cpp
     src/comm/dbc.h
     src/comm/dbc.cpp
     src/comm/candecoder.h
@@ -276,7 +278,8 @@ if(EMSCRIPTEN)
 else()
     target_sources(velixcore PRIVATE src/comm/serialsource.cpp)
     # J-Link RTT：运行时加载 SEGGER 的库(QLibrary)、后台线程读，网页版没有这两样
-    target_sources(velixcore PRIVATE src/comm/rttsource.h src/comm/rttsource.cpp)
+    target_sources(velixcore PRIVATE src/comm/rttsource.h src/comm/rttsource.cpp
+                                     src/comm/memorysource.h src/comm/memorysource.cpp)  # 调试器变量也走 J-Link
     target_compile_definitions(velixcore PUBLIC VELIX_HAS_RTT)
     target_link_libraries(velixcore PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::SerialPort)
 endif()
@@ -501,7 +504,8 @@ target_include_directories(appVelixHost PRIVATE sdk/include)
 
 # J-Link RTT 的连接面板：网页版没有 RTT 数据源(见上面 velixcore 的 VELIX_HAS_RTT)
 if(NOT EMSCRIPTEN)
-    target_sources(appVelixHost PRIVATE src/ui/connection/rttpanel.h src/ui/connection/rttpanel.cpp)
+    target_sources(appVelixHost PRIVATE src/ui/connection/rttpanel.h src/ui/connection/rttpanel.cpp
+                                        src/ui/connection/memorypanel.h src/ui/connection/memorypanel.cpp)
 endif()
 
 # 样式表、配色表和图标编进程序里，代码里用 ":/style/theme.qss" 这样的路径读取

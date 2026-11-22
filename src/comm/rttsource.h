@@ -24,6 +24,7 @@ struct RttConfig
     int upBuffer = 0;               // 读第几个上行缓冲区(芯片 -> 电脑)，一般是 0
     int downBuffer = 0;             // 写第几个下行缓冲区(电脑 -> 芯片)
     int searchTimeoutMs = 5000;     // 自动搜索控制块最多等多久
+    bool startRtt = true;           // false = 只连上芯片不开 RTT(读内存画变量用，见 MemorySource)；不存
 
     QJsonObject toJson() const;
     static RttConfig fromJson(const QJsonObject &json);
@@ -41,6 +42,12 @@ public:
     virtual int read(int index, char *buffer, int size) = 0;         // 返回读到几个字节，出错负数
     virtual int write(int index, const char *data, int size) = 0;    // 返回写进去几个字节(缓冲区满了会少)，出错负数
     virtual void stop() = 0;
+    // 芯片在跑的时候后台读一段内存(Cortex-M 经 AHB-AP，不停 CPU)。返回读到几个字节，出错负数
+    virtual int readMemory(quint32 address, char *buffer, int size)
+    {
+        Q_UNUSED(address) Q_UNUSED(buffer) Q_UNUSED(size)
+        return -1;
+    }
 };
 
 // SEGGER J-Link 库：运行时加载，用户装了 J-Link 软件就有，不用随程序带
@@ -54,6 +61,7 @@ public:
     int read(int index, char *buffer, int size) override;
     int write(int index, const char *data, int size) override;
     void stop() override;
+    int readMemory(quint32 address, char *buffer, int size) override;
 
     // 常见的安装位置里找 J-Link 库，找到的按版本从新到旧排；没找到返回空
     static QStringList candidateLibraries();

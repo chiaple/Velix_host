@@ -56,6 +56,7 @@ using RttControl = int (*)(quint32, void *);
 using RttRead = int (*)(quint32, char *, quint32);
 using RttWrite = int (*)(quint32, const char *, quint32);
 using GetVersion = quint32 (*)();
+using ReadMem = int (*)(quint32, quint32, void *);  // JLINKARM_ReadMem：返回 0 = 成功
 
 // JLINK_RTTERMINAL_Control 的命令
 constexpr quint32 kRttStart = 0;
@@ -106,6 +107,7 @@ struct JLinkRttBackend::Api
     RttRead rttRead = nullptr;
     RttWrite rttWrite = nullptr;
     GetVersion getVersion = nullptr;
+    ReadMem readMem = nullptr;
 };
 
 JLinkRttBackend::JLinkRttBackend()
@@ -198,6 +200,7 @@ bool JLinkRttBackend::start(const RttConfig &config, QString *error)
     api.rttRead = reinterpret_cast<RttRead>(resolve("JLINK_RTTERMINAL_Read"));
     api.rttWrite = reinterpret_cast<RttWrite>(resolve("JLINK_RTTERMINAL_Write"));
     api.getVersion = reinterpret_cast<GetVersion>(resolve("JLINKARM_GetDLLVersion"));
+    api.readMem = reinterpret_cast<ReadMem>(resolve("JLINKARM_ReadMem"));
     if (!api.openEx || !api.execCommand || !api.tifSelect || !api.setSpeed || !api.connect || !api.close
         || !api.rttControl || !api.rttRead || !api.rttWrite)
         return fail(QCoreApplication::translate("RttSource", "%1 不像是 J-Link 库，或者版本太旧(要 V6 以上)").arg(path));
@@ -228,6 +231,8 @@ bool JLinkRttBackend::start(const RttConfig &config, QString *error)
                              config.swd ? QStringLiteral("SWD") : QStringLiteral("JTAG")));
     }
 
+    if (!config.startRtt)
+        return true;  // 只读内存：连上芯片就行
     RttStart startInfo;
     if (!config.controlBlock.trimmed().isEmpty()) {
         bool ok = false;
@@ -255,6 +260,13 @@ int JLinkRttBackend::read(int index, char *buffer, int size)
 int JLinkRttBackend::write(int index, const char *data, int size)
 {
     return m_api->rttWrite(quint32(index), data, quint32(size));
+}
+
+int JLinkRttBackend::readMemory(quint32 address, char *buffer, int size)
+{
+    if (!m_opened || !m_api->readMem || size <= 0)
+        return -1;
+    return m_api->readMem(address, quint32(size), buffer) == 0 ? size : -1;
 }
 
 void JLinkRttBackend::stop()

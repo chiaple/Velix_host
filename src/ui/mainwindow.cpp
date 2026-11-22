@@ -103,6 +103,7 @@
 #include "ui/connection/modbuspanel.h"
 #ifdef VELIX_HAS_RTT
 #include "ui/connection/rttpanel.h"
+#include "ui/connection/memorypanel.h"
 #endif
 #include "ui/connection/canpanel.h"
 #include "ui/connection/mqttpanel.h"
@@ -302,6 +303,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_panels.append(new CanPanel(this));  // USB-CAN 适配器(SLCAN 虚拟串口)
 #ifdef VELIX_HAS_RTT
     m_panels.append(new RttPanel(this));  // J-Link RTT(网页版没有)
+    m_panels.append(new MemoryPanel(this));  // J-Link 读内存里的变量
 #endif
 #ifdef VELIX_HAS_LIBSSH
     m_panels.append(new SshPanel(this));  // 装了 libssh 才有
