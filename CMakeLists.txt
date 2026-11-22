@@ -143,6 +143,8 @@ qt_add_library(velixcore STATIC
     src/comm/customprotocolstore.cpp
     src/comm/customprotocolexamples.h
     src/comm/customprotocolexamples.cpp
+    src/comm/recordingframes.h
+    src/comm/recordingframes.cpp
     src/comm/streamdecoder.h
     src/comm/appupdater.h
     src/comm/appupdater.cpp

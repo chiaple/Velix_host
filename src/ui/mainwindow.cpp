@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "comm/recordingframes.h"
 #include "data/perfmonitor.h"
 #include "ui/ambientrenderer.h"
 #include "ui/connectionpopover.h"
@@ -1154,6 +1155,18 @@ void MainWindow::toggleRecording()
         channelMeta.append(QJsonObject{{"name", channel.deviceName}, {"unit", channel.deviceUnit}});
     }
     metadata.insert("channelMeta", channelMeta);
+    // 录制时选的协议：参考波形直接读录制文件时按它解析(RecordingFrames)
+    {
+        const QString key = m_protocolBox ? m_protocolBox->currentData().toString() : QString();
+        QJsonObject custom;
+        if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
+            if (const CustomProtocolDefinition *definition = m_customProtocols->find(key.mid(7)))
+                custom = definition->toJson();
+        }
+        const QJsonObject protocol = RecordingFrames::protocolMetadata(key, custom);
+        for (auto it = protocol.begin(); it != protocol.end(); ++it)
+            metadata.insert(it.key(), it.value());
+    }
     if (path.isEmpty() || !m_recorder->start(path, metadata, &error)) {
         if (!error.isEmpty())
             QMessageBox::warning(this, tr("录制"), tr("开始不了录制：%1").arg(error));

@@ -12,7 +12,9 @@
 #include <QtEndian>
 
 #include "scripttimeout.h"
+#include "comm/customprotocolexamples.h"
 #include "comm/recording.h"
+#include "comm/recordingframes.h"
 #include "comm/replaysource.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
@@ -29,6 +31,7 @@ private slots:
     void initTestCase() { relaxScriptTimeout(); }
     void recordAndLoad();
     void recordAndLoadMetadata();
+    void decodeFramesForReference();
     void replayFastest();
     void zeroDurationHasNoDisplayClock();
     void replayKeepsTiming();
@@ -494,4 +497,74 @@ void TestRecording::truncatedMarkerKeepsEarlierData()
 }
 
 QTEST_GUILESS_MAIN(TestRecording)
+// 录制文件直接当参考波形：按录制时的协议重新解析出一帧帧数据
+void TestRecording::decodeFramesForReference()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    {
+        // 自动识别：设备先发 #CH、#DT，再发 FireWater 数字行，中间夹一行文字
+        const QString path = dir.filePath("auto.vxrec");
+        Recorder recorder;
+        QString error;
+        QVERIFY2(recorder.start(path, RecordingFrames::protocolMetadata(QStringLiteral("auto"), {}), &error), qPrintable(error));
+        recorder.record("#CH Speed[rpm],Iq[A]\n#DT 1ms\n");
+        recorder.record("1500,2.5\nhello\n1510,");  // 一行拆在两段里
+        recorder.record("2.6\n");
+        recorder.stop();
+        RecordingFrames::Result result;
+        QVERIFY2(RecordingFrames::decode(path, &result, &error), qPrintable(error));
+        QCOMPARE(result.frames.size(), 2);
+        QCOMPARE(result.frames.at(1), (QList<float>{1510.0f, 2.6f}));
+        QCOMPARE(result.channels.size(), 2);
+        QCOMPARE(result.channels.at(0).name, QStringLiteral("Speed"));
+        QCOMPARE(result.channels.at(1).unit, QStringLiteral("A"));
+        QCOMPARE(result.intervalUs, 1000.0);
+    }
+    {
+        // 录制时选的是自定义协议：元数据里带着定义，按它拆，通道名也用定义里的
+        const CustomProtocolExamples::Example example = CustomProtocolExamples::all().first();
+        const QString path = dir.filePath("custom.vxrec");
+        Recorder recorder;
+        QString error;
+        QJsonObject metadata = RecordingFrames::protocolMetadata(QStringLiteral("custom:x"), example.definition.toJson());
+        metadata.insert("frameIntervalUs", 500.0);
+        QVERIFY(recorder.start(path, metadata, &error));
+        recorder.record(example.sample + example.sample);
+        recorder.stop();
+        RecordingFrames::Result result;
+        QVERIFY2(RecordingFrames::decode(path, &result, &error), qPrintable(error));
+        QCOMPARE(result.frames.size(), 2);
+        QVERIFY(qAbs(result.frames.at(0).at(0) - example.expected.at(0)) < 1e-3);
+        QCOMPARE(result.channels.at(0).name, example.definition.channels().at(0).name);
+        QCOMPARE(result.intervalUs, 500.0);
+    }
+    {
+        // 老录制没有协议、也没有 #CH：自动识别，通道名 CH0、CH1
+        const QString path = dir.filePath("old.vxrec");
+        Recorder recorder;
+        QString error;
+        QVERIFY(recorder.start(path, &error));
+        recorder.record("1,2,3\n4,5,6\n");
+        recorder.stop();
+        RecordingFrames::Result result;
+        QVERIFY2(RecordingFrames::decode(path, &result, &error), qPrintable(error));
+        QCOMPARE(result.frames.size(), 2);
+        QCOMPARE(result.channels.size(), 3);
+        QCOMPARE(result.channels.at(2).name, QStringLiteral("CH2"));
+    }
+    {
+        // 只有文字：说清楚为什么用不了
+        const QString path = dir.filePath("text.vxrec");
+        Recorder recorder;
+        QString error;
+        QVERIFY(recorder.start(path, &error));
+        recorder.record("hello\nworld\n");
+        recorder.stop();
+        RecordingFrames::Result result;
+        QVERIFY(!RecordingFrames::decode(path, &result, &error));
+        QVERIFY(!error.isEmpty());
+    }
+}
+
 #include "tst_recording.moc"

@@ -29,6 +29,7 @@
 #include <QHBoxLayout>
 
 #include "data/channelstore.h"
+#include "comm/recordingframes.h"
 #include "data/csvimport.h"
 #include "data/frameratemeter.h"
 #include "data/timewindow.h"
@@ -319,8 +320,17 @@ bool WaveformTile::loadReference(const QString &path, qint64 anchor, QString *er
         return false;
     }
     CsvImport::Result result;
-    if (!CsvImport::read(&file, &result, error))
+    if (path.endsWith(QLatin1String(".vxrec"), Qt::CaseInsensitive)) {
+        file.close();
+        RecordingFrames::Result recording;
+        if (!RecordingFrames::decode(path, &recording, error))
+            return false;
+        result.channels = std::move(recording.channels);
+        result.frames = std::move(recording.frames);
+        result.intervalUs = recording.intervalUs;
+    } else if (!CsvImport::read(&file, &result, error)) {
         return false;
+    }
     if (result.frames.isEmpty() || result.channels.isEmpty()) {
         if (error)
             *error = tr("文件里没有数据");
@@ -537,6 +547,14 @@ void WaveformTile::fillContextMenu(QMenu *menu)
         if (!loadReference(path, m_view->timeWindow()->currentRange().firstFrameNumber, &error))
             QMessageBox::warning(this, tr("参考波形"), tr("读不了：%1").arg(error));
     })->setToolTip(tr("以前导出或录制时存的 CSV 当虚线叠在现在的波形上，第一帧放在画面最左边"));
+    reference->addAction(tr("加载录制…"), this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("加载参考波形"), QString(), tr("Velix 录制 (*.vxrec)"));
+        if (path.isEmpty())
+            return;
+        QString error;
+        if (!loadReference(path, m_view->timeWindow()->currentRange().firstFrameNumber, &error))
+            QMessageBox::warning(this, tr("参考波形"), tr("读不了：%1").arg(error));
+    })->setToolTip(tr("录制文件(.vxrec)直接当参考：按录制时的协议重新解析，不用先回放、导出 CSV"));
     const bool hasReference = !m_view->reference().isEmpty();
     reference->addAction(tr("对齐到画面左边"), m_view, &WaveformView::alignReferenceToView)->setEnabled(hasReference);
     reference->addAction(tr("移除"), this, [this] {
