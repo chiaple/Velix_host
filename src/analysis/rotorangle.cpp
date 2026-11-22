@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QtMath>  // M_PI：MSVC 的 <cmath> 不定义它，Qt 的这个头文件会补上
+
 namespace RotorAngle {
 
 double wrap360(double degrees)
