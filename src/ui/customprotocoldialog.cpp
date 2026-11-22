@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -32,6 +33,7 @@
 
 #include <cmath>
 
+#include "comm/customprotocolexamples.h"
 #include "comm/customprotocolstore.h"
 #include "comm/scriptprotocol.h"
 #include "data/functionscript.h"
@@ -196,32 +198,6 @@ QString channelText(const QList<ChannelMeta> &channels)
     return parts.join(QStringLiteral(", "));
 }
 
-// 新建脚本协议时先放一份能跑的例子：帧头 AA 55、长度、若干 int16、CRC16(Modbus)
-QString defaultScript()
-{
-    return QStringLiteral(
-        "// bytes：还没解析的字节(Uint8Array)。返回：\n"
-        "//   {length: n, values: [...]}  开头 n 个字节是一帧，values 按上面通道的顺序(也可以写 {Speed: 1500})\n"
-        "//   {length: n, text: \"...\"}   开头 n 个字节是一行文字\n"
-        "//   {skip: n}                   开头 n 个字节认不出，丢掉\n"
-        "//   不返回                      还没收全\n"
-        "// 能直接用：u16le / i16be / f32le …(取数)、crc16modbus / sum8 / xor8 …(校验)、find(找帧头)\n"
-        "function parse(bytes) {\n"
-        "    const start = find(bytes, [0xAA, 0x55]);\n"
-        "    if (start < 0) return bytes.length > 1 ? {skip: bytes.length - 1} : undefined;\n"
-        "    if (start > 0) return {skip: start};       // 帧头前面的乱码\n"
-        "    if (bytes.length < 3) return;               // 长度还没到\n"
-        "    const count = bytes[2];                     // 后面有几个 int16\n"
-        "    const total = 3 + count * 2 + 2;\n"
-        "    if (bytes.length < total) return;\n"
-        "    if (u16le(bytes, total - 2) !== crc16modbus(bytes, 0, total - 2))\n"
-        "        return {skip: 1};                       // 校验不对：从下一个字节重新找\n"
-        "    const values = [];\n"
-        "    for (let i = 0; i < count; i++)\n"
-        "        values.push(i16le(bytes, 3 + i * 2));\n"
-        "    return {length: total, values: values};\n"
-        "}\n");
-}
 } // namespace
 
 void CustomProtocolDialog::buildUi()
@@ -238,7 +214,19 @@ void CustomProtocolDialog::buildUi()
     m_list = new QListWidget(this);
     m_list->setMinimumWidth(180);
     m_list->setMaximumWidth(240);
+    // 「＋ 新建」点开是菜单：空白协议，或者从内置示例复制一份改
     auto *add = new QPushButton(tr("＋ 新建"), this);
+    auto *addMenu = new QMenu(add);
+    addMenu->setToolTipsVisible(true);
+    addMenu->addAction(tr("空白协议"), this, &CustomProtocolDialog::addProtocol);
+    addMenu->addSection(tr("从示例新建"));
+    for (const CustomProtocolExamples::Example &example : CustomProtocolExamples::all()) {
+        QAction *action = addMenu->addAction(example.title);
+        action->setToolTip(example.description);
+        const CustomProtocolDefinition definition = example.definition;
+        connect(action, &QAction::triggered, this, [this, definition] { addExample(definition); });
+    }
+    add->setMenu(addMenu);
     auto *duplicate = new QPushButton(tr("复制"), this);
     auto *remove = new QPushButton(tr("删除"), this);
     auto *listButtons = new QHBoxLayout;
@@ -502,7 +490,6 @@ void CustomProtocolDialog::buildUi()
     if (buttons)
         layout->addWidget(buttons);
 
-    connect(add, &QPushButton::clicked, this, &CustomProtocolDialog::addProtocol);
     connect(duplicate, &QPushButton::clicked, this, &CustomProtocolDialog::duplicateProtocol);
     connect(remove, &QPushButton::clicked, this, &CustomProtocolDialog::deleteProtocol);
     connect(m_list, &QListWidget::currentRowChanged, this, &CustomProtocolDialog::currentChanged);
@@ -555,7 +542,7 @@ void CustomProtocolDialog::updateFormatRows()
     m_templateGroup->setVisible(text);
     m_scriptGroup->setVisible(script);
     if (script && m_script->toPlainText().trimmed().isEmpty()) {  // 刚切过来：先放一份例子
-        m_script->setPlainText(defaultScript());
+        m_script->setPlainText(CustomProtocolExamples::defaultScript());
         if (m_scriptChannels->text().trimmed().isEmpty())
             m_scriptChannels->setText(QStringLiteral("CH0, CH1"));
     }
@@ -839,6 +826,19 @@ void CustomProtocolDialog::addProtocol()
     refreshList(m_definitions.size() - 1);
     m_name->setFocus();
     m_name->selectAll();
+}
+
+void CustomProtocolDialog::addExample(const CustomProtocolDefinition &example)
+{
+    QString error;
+    if (!commitCurrent(&error)) {
+        showError(error);
+        return;
+    }
+    CustomProtocolDefinition definition = example;
+    definition.name = uniqueName(example.name);
+    m_definitions.append(definition);
+    refreshList(m_definitions.size() - 1);
 }
 
 void CustomProtocolDialog::duplicateProtocol()

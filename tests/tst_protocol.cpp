@@ -2,6 +2,7 @@
 // 运行：构建后执行 ctest，或者直接运行 tst_protocol
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -14,6 +15,7 @@
 #include "comm/scriptprotocol.h"
 #include "scripttimeout.h"
 #include "data/framelog.h"
+#include "comm/customprotocolexamples.h"
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
 
@@ -74,6 +76,7 @@ private slots:
     void scriptProtocolParse();
     void scriptProtocolThroughDecoder();
     void frameLogRecords();
+    void builtInExamples();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -904,4 +907,39 @@ void TestProtocol::frameLogRecords()
 }
 
 QTEST_GUILESS_MAIN(TestProtocol)
+// 「＋ 新建」菜单里的示例：每个都能通过校验，样例数据拆出来的值对得上，名字不重复
+void TestProtocol::builtInExamples()
+{
+    const QList<CustomProtocolExamples::Example> examples = CustomProtocolExamples::all();
+    QVERIFY(examples.size() >= 6);
+    QSet<QString> titles;
+    for (const CustomProtocolExamples::Example &example : examples) {
+        QVERIFY2(!titles.contains(example.title), qPrintable(example.title));
+        titles.insert(example.title);
+        QCOMPARE(example.definition.name, example.title);
+        QString error;
+        QVERIFY2(example.definition.validate(&error), qPrintable(example.title + QStringLiteral("：") + error));
+
+        // JSON 往返后还是同一个协议(加进列表后要存起来)
+        const CustomProtocolDefinition roundTrip = CustomProtocolDefinition::fromJson(example.definition.toJson(), &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+
+        for (const CustomProtocolDefinition &definition : {example.definition, roundTrip}) {
+            StreamDecoder decoder;
+            decoder.setCustomParser(definition.makeParser());
+            decoder.setMode(StreamDecoder::Mode::Custom);
+            QSignalSpy received(&decoder, &StreamDecoder::framesDecoded);
+            decoder.feed(example.sample);
+            QVERIFY2(received.size() == 1, qPrintable(example.title));
+            const auto frames = received.first().first().value<QList<QList<float>>>();
+            QCOMPARE(frames.size(), 1);
+            QCOMPARE(frames.first().size(), example.expected.size());
+            for (int i = 0; i < example.expected.size(); ++i)
+                QVERIFY2(qAbs(frames.first().at(i) - example.expected.at(i)) < 1e-3,
+                         qPrintable(QStringLiteral("%1 第 %2 路：%3").arg(example.title).arg(i).arg(frames.first().at(i))));
+            QCOMPARE(decoder.stats().unknownBytes, 0);
+        }
+    }
+}
+
 #include "tst_protocol.moc"

@@ -41,6 +41,7 @@ private:
     void refreshList(int select);
     void currentChanged(int row);
     void addProtocol();
+    void addExample(const CustomProtocolDefinition &example);
     void duplicateProtocol();
     void deleteProtocol();
 

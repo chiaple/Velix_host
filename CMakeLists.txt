@@ -141,6 +141,8 @@ qt_add_library(velixcore STATIC
     src/comm/modbussource.cpp
     src/comm/customprotocolstore.h
     src/comm/customprotocolstore.cpp
+    src/comm/customprotocolexamples.h
+    src/comm/customprotocolexamples.cpp
     src/comm/streamdecoder.h
     src/comm/appupdater.h
     src/comm/appupdater.cpp
