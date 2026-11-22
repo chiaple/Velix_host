@@ -36,6 +36,7 @@ public:
         RotorAngle::Kind input = RotorAngle::Kind::Electrical;
         RotorAngle::Kind display = RotorAngle::Kind::Electrical;
         int polePairs = 4;
+        bool view3d = false;  // 3D 转子(圆柱 + 磁钢 + 轴，斜着看)；false = 2D 截面
     };
     const Settings &settings() const { return m_settings; }
     void setSettings(const Settings &settings);
@@ -52,6 +53,7 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    void fillContextMenu(QMenu *menu) override;
 
 private:
     double electricalAngle(int channel) const;  // 这一路的电角度(度)；NaN = 没有

@@ -866,6 +866,7 @@ qt_add_executable(tst_rotor tests/tst_rotor.cpp
     src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_rotor PRIVATE velixcore Qt6::Widgets Qt6::Test)
+qt_add_resources(tst_rotor "rotor_test_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
 add_test(NAME tst_rotor COMMAND tst_rotor)
 qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
     src/ui/tile.cpp src/ui/tile.h

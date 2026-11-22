@@ -8,15 +8,18 @@
 #include "analysis/rotorangle.h"
 #include "data/channelstore.h"
 #include "ui/rotortile.h"
+#include "ui/theme.h"
 
 class TestRotor : public QObject
 {
     Q_OBJECT
 
 private slots:
+    void initTestCase() { Theme::apply(*qApp); }  // 主题颜色(磁钢 N / S)要先装上
     void conversions();
     void tileAnglesAndError();
     void settingsRoundTrip();
+    void view3d();
 };
 
 void TestRotor::conversions()
@@ -100,4 +103,37 @@ void TestRotor::settingsRoundTrip()
 }
 
 QTEST_MAIN(TestRotor)
+// 3D 视图：存取、画出来有磁钢的颜色、转子转了画面跟着变。设了 VELIX_ROTOR_SHOT 时把画面存成图片看看
+void TestRotor::view3d()
+{
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("enc"), QString()}, {QStringLiteral("hfi"), QString()}});
+    RotorTile tile(QStringLiteral("r"), &store);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"measured", 0}, {"estimates", QJsonArray{1}}, {"unit", "deg"},
+                                                       {"view", "3d"}}}});
+    QVERIFY(tile.settings().view3d);
+    QCOMPARE(tile.toJson().value("settings").toObject().value("view").toString(), QStringLiteral("3d"));
+    store.appendFrames({{30.0f, 40.0f}});
+    tile.resize(360, 340);
+    const QImage first = tile.grab().toImage();
+    if (!qEnvironmentVariableIsEmpty("VELIX_ROTOR_SHOT"))
+        first.save(qEnvironmentVariable("VELIX_ROTOR_SHOT"));
+    // 画面里有 N 极磁钢的颜色(带明暗，取色相接近的)
+    const QColor north = Theme::color(QStringLiteral("rotorNorth"));
+    int matches = 0;
+    for (int y = 0; y < first.height(); y += 2)
+        for (int x = 0; x < first.width(); x += 2) {
+            const QColor c = first.pixelColor(x, y);
+            if (c.saturation() > 60 && std::abs(c.hue() - north.hue()) < 12)
+                ++matches;
+        }
+    QVERIFY2(matches > 50, qPrintable(QString::number(matches)));
+    store.appendFrames({{120.0f, 130.0f}});
+    QVERIFY(tile.grab().toImage() != first);  // 转了：画面变了
+    // 老布局没有 view：2D
+    RotorTile old(QStringLiteral("o"), &store);
+    old.loadJson(QJsonObject{{"settings", QJsonObject{{"measured", 0}}}});
+    QVERIFY(!old.settings().view3d);
+}
+
 #include "tst_rotor.moc"
