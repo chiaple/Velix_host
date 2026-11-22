@@ -312,6 +312,29 @@ void MainWindow::exportConfig()
     m_console->appendInfo(tr("配置已导出到 %1").arg(path));
 }
 
+void MainWindow::exportTriggerCapture(qint64 firstFrame, qint64 lastFrame)
+{
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/captures");
+    QDir().mkpath(folder);
+    const QString path = folder + QStringLiteral("/trigger-%1.csv")
+                                      .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz")));
+    QList<int> channels;
+    for (int i = 0; i < m_store->count(); ++i)
+        channels.append(i);
+    const CsvExport::Range range = CsvExport::clampToBuffer(*m_store, {firstFrame, lastFrame});
+    QSaveFile file(path);
+    QString error;
+    if (!file.open(QIODevice::WriteOnly))
+        error = file.errorString();
+    else if (!CsvExport::write(*m_store, channels, range, &file, &error, m_workspace->timeWindow()->frameIntervalUs())
+             || !file.commit())
+        error = error.isEmpty() ? file.errorString() : error;
+    if (!error.isEmpty())
+        m_console->appendInfo(tr("触发画面没能存成 CSV(%1)：%2").arg(path, error));
+    else
+        m_console->appendInfo(tr("触发画面已存成 CSV(%1 帧)：%2").arg(range.count()).arg(path));
+}
+
 // 导出 CSV：先选范围和通道，再选存到哪。
 // QSaveFile：先写进一个临时文件，全部写成功才换成正式文件名，写到一半出错不会留下半截文件
 void MainWindow::exportCsv()

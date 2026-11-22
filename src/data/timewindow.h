@@ -128,6 +128,12 @@ public:
         // 按脉宽触发(见 EdgeTrigger::WidthCondition)：宽度按帧存，设了 Δt 时界面上按时间填
         EdgeTrigger::WidthCondition widthCondition = EdgeTrigger::AnyWidth;
         double widthFrames = 0.0;
+        // 按斜率触发(见 EdgeTrigger::Slope)：另一个电平和时间(按帧存)。开了斜率就不看脉宽
+        EdgeTrigger::SlopeCondition slopeCondition = EdgeTrigger::AnySlope;
+        double slopeLevel = 0.0;
+        double slopeFrames = 0.0;
+        // 单次模式等到触发时，把那一屏的数据自动存成 CSV(文件夹由主窗口决定)
+        bool autoExport = false;
     };
     enum class TriggerState {
         Off,        // 没开触发
@@ -154,6 +160,8 @@ signals:
     void changed();
     // 恢复滚动、单次捕获显示过渡的每一帧(约 60 次 / 秒)：只要重画，别的设置没变
     void transitionStep();
+    // 单次模式等到了一次触发、画面定住：这一屏是 firstFrame ~ lastFrame(帧编号，两头都含)
+    void singleTriggerCaptured(qint64 firstFrame, qint64 lastFrame);
 
 private:
     double liveEnd() const;

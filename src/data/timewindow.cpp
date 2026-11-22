@@ -489,7 +489,8 @@ bool TimeWindow::triggeredEnd(qint64 total, qsizetype buffered, qint64 *end, dou
     const qint64 oldest = total - buffered;
     const EdgeTrigger::Hit hit = m_triggerScanner.latest(*m_store, m_trigger.channel, m_trigger.edge, m_trigger.level,
                                                          m_trigger.hysteresis, limit, m_trigger.widthCondition,
-                                                         m_trigger.widthFrames);
+                                                         m_trigger.widthFrames,
+                                                         {m_trigger.slopeCondition, m_trigger.slopeLevel, m_trigger.slopeFrames});
     if (!hit.isValid() || hit.frame - pre < oldest)
         return false;
     if (m_trigger.mode == Trigger::Auto && limit - hit.frame > qint64(m_size))
@@ -524,6 +525,16 @@ void TimeWindow::setTrigger(const Trigger &trigger)
     if (!std::isfinite(t.widthFrames) || t.widthFrames <= 0.0) {
         t.widthFrames = 0.0;
         t.widthCondition = EdgeTrigger::AnyWidth;
+    }
+    if (!std::isfinite(t.slopeLevel))
+        t.slopeLevel = 0.0;
+    if (!std::isfinite(t.slopeFrames) || t.slopeFrames <= 0.0) {
+        t.slopeFrames = 0.0;
+        t.slopeCondition = EdgeTrigger::AnySlope;
+    }
+    if (t.slopeCondition != EdgeTrigger::AnySlope) {  // 斜率和脉宽只能选一种
+        t.widthCondition = EdgeTrigger::AnyWidth;
+        t.widthFrames = 0.0;
     }
     m_trigger = t;
     m_armFrame = m_store->totalFrames();
@@ -589,12 +600,15 @@ void TimeWindow::pollSingleTrigger()
     else m_transitionTimer.stop();
     updateTriggerTimer();
     emit changed();
+    const qint64 last = total - buffered + targetEnd - 1;
+    emit singleTriggerCaptured(last - qint64(m_size) + 1, last);
 }
 
 namespace {
 const char *const kEdgeNames[] = {"rising", "falling", "either"};
 const char *const kModeNames[] = {"auto", "normal", "single"};
 const char *const kWidthNames[] = {"any", "longer", "shorter"};
+const char *const kSlopeNames[] = {"any", "faster", "slower"};
 }
 
 QJsonObject TimeWindow::triggerToJson() const
@@ -609,7 +623,13 @@ QJsonObject TimeWindow::triggerToJson() const
                        {"width", m_trigger.widthCondition == EdgeTrigger::AnyWidth
                                      ? QJsonValue()
                                      : QJsonValue(QJsonObject{{"condition", QLatin1String(kWidthNames[m_trigger.widthCondition])},
-                                                              {"frames", m_trigger.widthFrames}})}};
+                                                              {"frames", m_trigger.widthFrames}})},
+                       {"slope", m_trigger.slopeCondition == EdgeTrigger::AnySlope
+                                     ? QJsonValue()
+                                     : QJsonValue(QJsonObject{{"condition", QLatin1String(kSlopeNames[m_trigger.slopeCondition])},
+                                                              {"level", m_trigger.slopeLevel},
+                                                              {"frames", m_trigger.slopeFrames}})},
+                       {"autoExport", m_trigger.autoExport ? QJsonValue(true) : QJsonValue()}};
 }
 
 void TimeWindow::setTriggerFromJson(const QJsonObject &json)
@@ -638,6 +658,15 @@ void TimeWindow::setTriggerFromJson(const QJsonObject &json)
             t.widthCondition = EdgeTrigger::WidthCondition(i);
     }
     t.widthFrames = width.value("frames").toDouble(0.0);
+    const QJsonObject slope = json.value("slope").toObject();
+    const QString slopeCondition = slope.value("condition").toString();
+    for (int i = 1; i < 3; ++i) {
+        if (slopeCondition == QLatin1String(kSlopeNames[i]))
+            t.slopeCondition = EdgeTrigger::SlopeCondition(i);
+    }
+    t.slopeLevel = slope.value("level").toDouble(0.0);
+    t.slopeFrames = slope.value("frames").toDouble(0.0);
+    t.autoExport = json.value("autoExport").toBool(false);
     setTrigger(t);
 }
 

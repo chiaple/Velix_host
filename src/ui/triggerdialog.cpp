@@ -1,5 +1,6 @@
 #include "ui/triggerdialog.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
@@ -113,15 +114,54 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     auto *widthRow = new QHBoxLayout;
     widthRow->addWidget(widthCondition, 1);
     widthRow->addWidget(width, 1);
-    auto updateWidth = [=] { width->setEnabled(widthCondition->currentData().toInt() != EdgeTrigger::AnyWidth); };
-    QObject::connect(widthCondition, &QComboBox::currentIndexChanged, &dialog, updateWidth);
-    updateWidth();
+    // 脉宽框能不能填在下面 updateSlope 里一起管(开了斜率就不能填)
     auto *widthHint = new QLabel(tr("脉冲是两次穿过电平之间的那一段。边沿选上升沿看电平以上的正脉冲，在它结束(往下穿过)时触发；"
                                     "下降沿看负脉冲；都算就两种都看。抓偶尔出现的毛刺、过宽的脉冲用"),
                                  &dialog);
     widthHint->setProperty("role", "hint");
     widthHint->setWordWrap(true);
     HelpText::attach(widthHint);
+
+    // 按斜率触发：从一个电平走到另一个电平用了多久(上升时间 / 下降时间)。另一个电平跟触发电平一高一低
+    auto *slopeCondition = new QComboBox(&dialog);
+    slopeCondition->setObjectName(QStringLiteral("triggerSlopeCondition"));
+    slopeCondition->addItem(tr("不限"), int(EdgeTrigger::AnySlope));
+    slopeCondition->addItem(tr("快于"), int(EdgeTrigger::Faster));
+    slopeCondition->addItem(tr("慢于"), int(EdgeTrigger::Slower));
+    slopeCondition->setCurrentIndex(qMax(0, slopeCondition->findData(int(trigger.slopeCondition))));
+    auto *slopeTime = new QDoubleSpinBox(&dialog);
+    slopeTime->setObjectName(QStringLiteral("triggerSlopeTime"));
+    slopeTime->setRange(timed ? 0.001 : 0.1, 1e9);
+    slopeTime->setDecimals(timed ? 3 : 1);
+    slopeTime->setSuffix(timed ? tr(" ms") : tr(" 帧"));
+    slopeTime->setValue(trigger.slopeFrames > 0.0 ? trigger.slopeFrames / framesPerUnit : (timed ? 1.0 : 10.0));
+    auto *slopeLevel = new QDoubleSpinBox(&dialog);
+    slopeLevel->setObjectName(QStringLiteral("triggerSlopeLevel"));
+    slopeLevel->setRange(-1e12, 1e12);
+    slopeLevel->setDecimals(6);
+    slopeLevel->setPrefix(tr("另一个电平 "));
+    slopeLevel->setValue(trigger.slopeCondition != EdgeTrigger::AnySlope ? trigger.slopeLevel : trigger.level);
+    auto *slopeRow = new QHBoxLayout;
+    slopeRow->addWidget(slopeCondition);
+    slopeRow->addWidget(slopeTime, 1);
+    slopeRow->addWidget(slopeLevel, 1);
+    auto *slopeHint = new QLabel(tr("信号在触发电平和另一个电平之间走了多久：上升沿从低的那个电平往上走到高的那个，"
+                                    "下降沿反过来，中途退回去重新算。抓边沿变慢(驱动能力不够)、变陡(干扰)用；开了斜率就不看脉宽和回差"),
+                                 &dialog);
+    slopeHint->setProperty("role", "hint");
+    slopeHint->setWordWrap(true);
+    HelpText::attach(slopeHint);
+    auto updateSlope = [=] {
+        const bool on = slopeCondition->currentData().toInt() != EdgeTrigger::AnySlope;
+        slopeTime->setEnabled(on);
+        slopeLevel->setEnabled(on);
+        widthCondition->setEnabled(!on);  // 斜率和脉宽只能选一种
+        width->setEnabled(!on && widthCondition->currentData().toInt() != EdgeTrigger::AnyWidth);
+        hysteresis->setEnabled(!on);
+    };
+    QObject::connect(slopeCondition, &QComboBox::currentIndexChanged, &dialog, updateSlope);
+    QObject::connect(widthCondition, &QComboBox::currentIndexChanged, &dialog, updateSlope);
+    updateSlope();
 
     auto *mode = new QComboBox(&dialog);
     mode->addItem(tr("自动：超过一屏没等到触发就照常滚动"), int(TimeWindow::Trigger::Auto));
@@ -137,6 +177,14 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     position->setValue(trigger.position * 100.0);
     position->setToolTip(tr("触发点画在横轴的什么位置：0 % 最左(只看触发之后)，50 % 正中间，100 % 最右(只看触发之前)"));
 
+    auto *autoExport = new QCheckBox(tr("单次触发后把这一屏自动存成 CSV"), &dialog);
+    autoExport->setObjectName(QStringLiteral("triggerAutoExport"));
+    autoExport->setChecked(trigger.autoExport);
+    autoExport->setToolTip(tr("存在数据文件夹的 captures 里，文件名是触发的时间；命令行里提示存到了哪"));
+    auto updateMode = [=] { autoExport->setEnabled(mode->currentData().toInt() == TimeWindow::Trigger::Single); };
+    QObject::connect(mode, &QComboBox::currentIndexChanged, &dialog, updateMode);
+    updateMode();
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -150,7 +198,10 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     form->addRow(QString(), hysteresisHint);
     form->addRow(tr("脉宽"), widthRow);
     form->addRow(QString(), widthHint);
+    form->addRow(tr("斜率"), slopeRow);
+    form->addRow(QString(), slopeHint);
     form->addRow(tr("模式"), mode);
+    form->addRow(QString(), autoExport);
     form->addRow(tr("触发点位置"), position);
     form->addRow(buttons);
 
@@ -166,6 +217,10 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     trigger.position = position->value() / 100.0;
     trigger.widthCondition = EdgeTrigger::WidthCondition(widthCondition->currentData().toInt());
     trigger.widthFrames = trigger.widthCondition == EdgeTrigger::AnyWidth ? 0.0 : width->value() * framesPerUnit;
+    trigger.slopeCondition = EdgeTrigger::SlopeCondition(slopeCondition->currentData().toInt());
+    trigger.slopeLevel = slopeLevel->value();
+    trigger.slopeFrames = trigger.slopeCondition == EdgeTrigger::AnySlope ? 0.0 : slopeTime->value() * framesPerUnit;
+    trigger.autoExport = autoExport->isChecked();
     window->setTrigger(trigger);
     return true;
 }

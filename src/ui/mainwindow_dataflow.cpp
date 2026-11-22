@@ -129,6 +129,10 @@ void MainWindow::connectDataFlow()
 void MainWindow::connectChannels()
 {
     wireLogs();
+    connect(m_workspace->timeWindow(), &TimeWindow::singleTriggerCaptured, this, [this](qint64 first, qint64 last) {
+        if (m_workspace->timeWindow()->trigger().autoExport)
+            exportTriggerCapture(first, last);
+    });
     connect(m_decoder, &StreamDecoder::imageReceived, m_workspace, [this](const ImageFrame &frame) {
         const QImage image = frame.toImage();
         if (!image.isNull()) emit m_workspace->imageReceived(frame.id, image);

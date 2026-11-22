@@ -2,6 +2,7 @@
 #include <QSignalSpy>
 #include <QElapsedTimer>
 #include <QTest>
+#include <QJsonObject>
 
 #include <algorithm>
 #include <cmath>
@@ -69,6 +70,8 @@ private slots:
     void measureIntegralAndSpread();
     void measureRiseAndFall();
     void pulseWidthTrigger();
+    void slopeTrigger();
+    void singleCaptureSignalsRange();
     void measureBasics();
     void measureSine();
     void measureSquareDuty();
@@ -776,4 +779,87 @@ void TestTrigger::harmonicsEdgeCases()
 }
 
 QTEST_MAIN(TestTrigger)
+
+void TestTrigger::slopeTrigger()
+{
+    // 两个电平 0.2 和 0.8：慢的上升沿走 6 帧(0 → 1 分 10 步)，快的走 1 帧多一点(0 → 1 两步)
+    std::vector<float> values{0, 0, 0};
+    for (int i = 1; i <= 10; ++i) values.push_back(i / 10.0f);  // 第 3 ~ 12 帧慢慢升
+    values.insert(values.end(), {1, 1, 0, 0});                  // 第 15 帧快速掉下去
+    values.insert(values.end(), {0.5f, 1, 1, 0, 0});            // 第 17 ~ 18 帧快速升，第 20 帧又快速掉
+    ChannelStore store(1000);
+    append(store, values);
+    EdgeTrigger trigger;
+    const EdgeTrigger::Slope slower{EdgeTrigger::Slower, 0.2, 3.0};
+    const EdgeTrigger::Slope faster{EdgeTrigger::Faster, 0.2, 3.0};
+    // 慢于 3 帧：只有那条慢的上升沿，在穿过 0.8 的那一帧(值 0.8 是第 10 帧)触发
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, slower).frame, 10);
+    // 快于 3 帧：最新那条快的上升沿(0 → 0.5 → 1，穿过 0.8 在第 18 帧)
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, faster).frame, 18);
+    // 只找第 17 帧之前：快的上升沿还没有
+    QVERIFY(!trigger.latest(store, 0, EdgeTrigger::Rising, 0.8, 0.0, 17, EdgeTrigger::AnyWidth, 0.0, faster).isValid());
+    // 下降沿：第 15、20 帧都是从 1 直接掉到 0，很快；最新的是第 20 帧
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Falling, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, faster).frame, 20);
+    QVERIFY(!trigger.latest(store, 0, EdgeTrigger::Falling, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, slower).isValid());
+    // 另一个电平写在上面也一样(谁高谁低都行)
+    const EdgeTrigger::Slope swapped{EdgeTrigger::Slower, 0.8, 3.0};
+    QCOMPARE(trigger.latest(store, 0, EdgeTrigger::Rising, 0.2, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, swapped).frame, 10);
+    // 中途退回低电平以下重新算：0 → 0.5 → 0 → 1 那一次从 0.5 起算不了，只算最后一段
+    ChannelStore back(1000);
+    append(back, {0, 0.5f, 0.6f, 0.7f, 0, 1});
+    QCOMPARE(trigger.latest(back, 0, EdgeTrigger::Rising, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, faster).frame, 5);
+    QVERIFY(!trigger.latest(back, 0, EdgeTrigger::Rising, 0.8, 0.0, 100, EdgeTrigger::AnyWidth, 0.0, slower).isValid());
+
+    // 存进布局再读回来；斜率和脉宽只留一种
+    TimeWindow window(&store);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.level = 0.8;
+    t.widthCondition = EdgeTrigger::Longer;
+    t.widthFrames = 5;
+    t.slopeCondition = EdgeTrigger::Slower;
+    t.slopeLevel = 0.2;
+    t.slopeFrames = 3;
+    t.autoExport = true;
+    window.setTrigger(t);
+    QCOMPARE(window.trigger().widthCondition, EdgeTrigger::AnyWidth);
+    TimeWindow other(&store);
+    other.setTriggerFromJson(window.triggerToJson());
+    QCOMPARE(other.trigger().slopeCondition, EdgeTrigger::Slower);
+    QCOMPARE(other.trigger().slopeLevel, 0.2);
+    QCOMPARE(other.trigger().slopeFrames, 3.0);
+    QVERIFY(other.trigger().autoExport);
+    // 老布局没有 slope：普通边沿触发
+    QJsonObject old = window.triggerToJson();
+    old.remove("slope");
+    old.remove("autoExport");
+    other.setTriggerFromJson(old);
+    QCOMPARE(other.trigger().slopeCondition, EdgeTrigger::AnySlope);
+    QVERIFY(!other.trigger().autoExport);
+}
+
+// 单次触发定住画面时告诉主窗口这一屏是哪几帧(自动存 CSV 用)
+void TestTrigger::singleCaptureSignalsRange()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(200);
+    TimeWindow::Trigger t;
+    t.enabled = true;
+    t.channel = 0;
+    t.mode = TimeWindow::Trigger::Single;
+    window.setTrigger(t);
+    QSignalSpy captured(&window, &TimeWindow::singleTriggerCaptured);
+    append(store, sine(0, 1000, 100.0));
+    window.pollSingleTrigger();
+    QCOMPARE(captured.size(), 1);
+    const qint64 first = captured.first().at(0).toLongLong();
+    const qint64 last = captured.first().at(1).toLongLong();
+    QCOMPARE(last - first + 1, qint64(200));
+    QVERIFY(risesAt(store, first + 100, 0.0));  // 触发点在正中间
+    window.pollSingleTrigger();
+    QCOMPARE(captured.size(), 1);  // 停住以后不再发
+}
+
 #include "tst_trigger.moc"

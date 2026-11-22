@@ -126,6 +126,8 @@ private:
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
     void exportCsv();  // 「设置」→「导出数据 (CSV)…」
+    // 单次触发等到了、触发设置里勾了「自动存成 CSV」：把这一屏存进数据文件夹的 captures
+    void exportTriggerCapture(qint64 firstFrame, qint64 lastFrame);
     void configureChannelSend(int channelIndex);
     void wireChannelSender(ChannelSender *sender);
     ChannelSender *channelSenderFor(const QString &id) const;
