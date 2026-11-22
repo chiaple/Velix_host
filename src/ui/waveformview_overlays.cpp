@@ -309,8 +309,8 @@ void WaveformView::drawCursors(QPainter &painter, const TimeWindow::Range &range
     if (m_window->hasFrameInterval()) {
         // 设了 Δt：再加时间一行；B − A 那一格是两处相隔多久，再加一行换算成频率(量一个周期就知道多少 Hz)
         const double dt = m_window->secondsOfFrame(1.0);
-        const double ta = m_window->secondsOfFrame(double(frames[0]));
-        const double tb = m_window->secondsOfFrame(double(frames[1]));
+        const double ta = m_window->timeOfFrame(double(frames[0]));
+        const double tb = m_window->timeOfFrame(double(frames[1]));
         rows.push_back({QColor(), {tr("时间"), FrameTime::format(ta, dt), FrameTime::format(tb, dt),
                                    FrameTime::format(tb - ta, dt)}});
         if (frames[0] != frames[1]) {
@@ -869,7 +869,7 @@ void WaveformView::drawHover(QPainter &painter, const TimeWindow::Range &range, 
     // 读数框：第一行帧号，下面每个通道"色块 名字 值"
     // 设了 Δt 先写时间："12.35 ms · 第 1235 帧"
     QStringList names{m_window->hasFrameInterval()
-                          ? tr("%1 · 第 %2 帧").arg(FrameTime::format(m_window->secondsOfFrame(double(frame)),
+                          ? tr("%1 · 第 %2 帧").arg(FrameTime::format(m_window->timeOfFrame(double(frame)),
                                                                      m_window->secondsOfFrame(1.0)))
                                 .arg(frame)
                           : tr("第 %1 帧").arg(frame)};

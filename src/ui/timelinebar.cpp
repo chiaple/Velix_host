@@ -163,8 +163,8 @@ void TimelineBar::refresh()
         const qint64 last = first + range.count - 1;
         // 设了 Δt 写时间段，没设写帧号
         const QString span = m_window->hasFrameInterval()
-                                 ? FrameTime::formatRange(m_window->secondsOfFrame(double(first)),
-                                                          m_window->secondsOfFrame(double(last)))
+                                 ? FrameTime::formatRange(m_window->timeOfFrame(double(first)),
+                                                          m_window->timeOfFrame(double(last)))
                                  : tr("第 %L1 ~ %L2 帧").arg(first).arg(last);
         m_label->setText((m_window->isPaused() ? tr("已暂停 · %1") : tr("实时 · %1")).arg(span));
     }

@@ -940,10 +940,12 @@ QJsonObject Workspace::saveLayout() const
         {"layoutLocked", m_layoutLocked},
         {"currentPage", m_tabBar->currentIndex()},
         {"windowFrames", int(m_window->size())},
-        {"frameIntervalUs", m_window->frameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
+        {"frameIntervalUs", m_window->manualFrameIntervalUs()},  // 0 = 没设 Δt(老布局没有这一项，也按 0 读)
         {"trigger", m_window->triggerToJson()},            // 波形触发(老布局没有这一项，读出来是没开)
         {"pages", pages},
     };
+    if (!m_window->timestampChannel().isEmpty())
+        layout.insert("timestamp", QJsonObject{{"channel", m_window->timestampChannel()}, {"unitUs", m_window->timestampUnitUs()}});
     // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
     const QHash<int, QString> aliases = m_store->aliases();
     if (!aliases.isEmpty()) {
@@ -1029,6 +1031,9 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         }
     }
     m_window->setFrameIntervalUs(layout.value("frameIntervalUs").toDouble(0.0));  // 先设 Δt，下拉框才按时间列
+    // 时间戳通道(老布局没有：不用)
+    const QJsonObject timestamp = layout.value("timestamp").toObject();
+    m_window->setTimestampChannel(timestamp.value("channel").toString(), timestamp.value("unitUs").toDouble(1000.0));
     m_window->setSize(layout.value("windowFrames").toInt(5000));  // 下拉框会跟着 changed 信号同步
     m_window->setTriggerFromJson(layout.value("trigger").toObject());
     setLayoutLocked(layout.value("layoutLocked").toBool(false));
@@ -1085,7 +1090,13 @@ void Workspace::syncWindowBox()
 void Workspace::refreshIntervalLabels()
 {
     const double interval = m_window->frameIntervalUs();
-    m_intervalButton->setText(interval > 0.0 ? tr("Δt %1").arg(FrameTime::formatInterval(interval)) : tr("Δt 未设"));
+    m_intervalButton->setText(m_window->hasTimestamp() ? tr("Δt 时间戳")
+                              : interval > 0.0          ? tr("Δt %1").arg(FrameTime::formatInterval(interval))
+                                                        : tr("Δt 未设"));
+    if (m_window->hasTimestamp()) {  // 时间就是设备给的，不用跟实测比
+        m_intervalButton->setGlowColor(QColor());
+        return;
+    }
 
     // 实测：最近 5 秒平均每秒多少帧，换成间隔。数据停了(2 秒没新帧)、断开了就不拿来比：
     // 帧率还保持着停之前的值，跟现在没关系，不然断开后按钮会一直红着
@@ -1146,7 +1157,7 @@ void Workspace::editFrameInterval()
         unit->setCurrentIndex(index);
         value->setValue(us / unit->itemData(index).toDouble());
     };
-    setMicroseconds(m_window->frameIntervalUs());
+    setMicroseconds(m_window->manualFrameIntervalUs());
 
     const double rate = m_rateMeter->rate();
     const double measured = rate > 0.0 ? 1e6 / rate : 0.0;
@@ -1173,10 +1184,42 @@ void Workspace::editFrameInterval()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
+    // 时间戳通道：设备每帧带一路时间，横轴的时刻按它算，丢帧也准
+    auto *stampChannel = new QComboBox(&dialog);
+    stampChannel->setObjectName(QStringLiteral("timestampChannel"));
+    stampChannel->addItem(tr("不用(按上面的 Δt 算)"), QString());
+    for (int i = 0; i < m_store->count(); ++i) {
+        const QString name = m_store->channel(i).name;
+        if (stampChannel->findData(name) < 0)
+            stampChannel->addItem(m_store->alias(i).isEmpty() ? name : m_store->alias(i), name);
+    }
+    if (!m_window->timestampChannel().isEmpty() && stampChannel->findData(m_window->timestampChannel()) < 0)
+        stampChannel->addItem(m_window->timestampChannel(), m_window->timestampChannel());  // 通道还没来：留着原来选的
+    stampChannel->setCurrentIndex(qMax(0, stampChannel->findData(m_window->timestampChannel())));
+    auto *stampUnit = new QComboBox(&dialog);
+    stampUnit->addItem(tr("µs(通道里 1 = 1 µs)"), 1.0);
+    stampUnit->addItem(tr("ms(通道里 1 = 1 ms)"), 1e3);
+    stampUnit->addItem(tr("s(通道里 1 = 1 s)"), 1e6);
+    stampUnit->setCurrentIndex(qMax(0, stampUnit->findData(m_window->timestampUnitUs())));
+    auto updateStamp = [=] { stampUnit->setEnabled(!stampChannel->currentData().toString().isEmpty()); };
+    connect(stampChannel, &QComboBox::currentIndexChanged, &dialog, updateStamp);
+    updateStamp();
+    auto *stampRow = new QHBoxLayout;
+    stampRow->addWidget(stampChannel, 1);
+    stampRow->addWidget(stampUnit);
+    auto *stampHint = new QLabel(tr("设备每帧带一路时间(比如单片机的毫秒计数)时选它：横轴刻度、游标、悬停读数都按这个时间，"
+                                    "丢帧、发得不匀也准；Δt 换成按时间戳实测的平均间隔。曲线还是一帧一格等距画"),
+                                 &dialog);
+    stampHint->setProperty("role", "hint");
+    stampHint->setWordWrap(true);
+    HelpText::attach(stampHint);
+
     auto *form = new QFormLayout(&dialog);
     form->addRow(note);
     form->addRow(tr("每帧间隔"), valueRow);
     form->addRow(tr("实测"), measuredRow);
+    form->addRow(tr("时间戳通道"), stampRow);
+    form->addRow(QString(), stampHint);
     form->addRow(buttons);
     dialog.setMinimumWidth(460);
 
@@ -1184,6 +1227,7 @@ void Workspace::editFrameInterval()
         return;
     // 显示的点数不变：画面上还是那些数据，只是横轴刻度按新的 Δt 换算
     m_window->setFrameIntervalUs(value->value() * unit->currentData().toDouble());
+    m_window->setTimestampChannel(stampChannel->currentData().toString(), stampUnit->currentData().toDouble());
 }
 
 void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale)

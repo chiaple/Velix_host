@@ -93,11 +93,26 @@ public:
 
     // 每帧间隔(微秒)，用户在工作台标题栏「Δt」里填。0 = 没设，横轴显示帧号；
     // 设了横轴显示时间(从连接开始算，第 n 帧就是 n × Δt)。内部照样按帧数算，这里只管换算
-    double frameIntervalUs() const { return m_frameIntervalUs; }
+    // 开了时间戳通道时是按时间戳实测的平均间隔(最近约 1000 帧)，给按 Δt 换算时长的地方用
+    double frameIntervalUs() const;
+    double manualFrameIntervalUs() const { return m_frameIntervalUs; }  // 用户填的 Δt(存布局用)
     void setFrameIntervalUs(double microseconds);
-    bool hasFrameInterval() const { return m_frameIntervalUs > 0.0; }
+    bool hasFrameInterval() const { return frameIntervalUs() > 0.0; }
     // 第 frame 帧是第几秒(没设 Δt 时是 0)
-    double secondsOfFrame(double frame) const { return frame * m_frameIntervalUs * 1e-6; }
+    // 只换算时长：frame 帧有多长。第几帧是什么时刻用 timeOfFrame(开了时间戳通道时两者不一样)
+    double secondsOfFrame(double frame) const { return frame * frameIntervalUs() * 1e-6; }
+
+    // 时间戳通道：设备每帧带一路时间(比如单片机的毫秒计数)，选它当横轴。设备丢帧、发得不匀时
+    // 横轴刻度、游标、悬停读数照样是设备的真实时间。channel 按通道名找(ChannelStore::findChannel)，空 = 不用；
+    // unitUs 是通道里 1 等于多少微秒(1 = µs，1000 = ms，1e6 = s)。曲线还是按帧等距画，只有时刻跟着时间戳
+    void setTimestampChannel(const QString &channel, double unitUs);
+    QString timestampChannel() const { return m_timestampChannel; }
+    double timestampUnitUs() const { return m_timestampUnitUs; }
+    bool hasTimestamp() const;  // 设了、而且通道现在有、读得到数
+    // 第 frame 帧(带小数)是第几秒：时间戳通道前后两帧插值；没有时间戳就是 frame × Δt
+    double timeOfFrame(double frame) const;
+    // 反过来：seconds 这一刻落在第几帧(带小数)，只在 [firstFrame, lastFrame] 里找。时间戳要从小到大
+    double frameOfTime(double seconds, qint64 firstFrame, qint64 lastFrame) const;
     static constexpr double kMaxFrameIntervalUs = 3600e6;  // 一帧最长 1 小时，再长不合理
 
     // 测量游标 A / B：两条竖线，各自停在某一帧上(记的是帧编号，往回翻、缩放时跟着数据走)。
@@ -182,6 +197,9 @@ private:
     bool m_cursorsShown = false;
     qint64 m_cursorFrame[2] = {0, 0};
     double m_frameIntervalUs = 0.0;
+    QString m_timestampChannel;
+    double m_timestampUnitUs = 1000.0;
+    int timestampIndex() const;
 
     // 没暂停、开了触发时：算画面该定在哪次触发上。定得住返回 true，*end 是窗口末尾(缓冲区下标，不含)，
     // *fraction 是整体往右挪的零头。const 但会更新扫描进度和状态(都是 mutable)：画的时候现算

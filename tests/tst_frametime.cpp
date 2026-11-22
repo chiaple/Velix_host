@@ -19,6 +19,7 @@ class TestFrameTime : public QObject
     Q_OBJECT
 private slots:
     void formatPicksUnit();
+    void timestampChannel();
     void formatFollowsResolution();
     void range();
     void mismatch();
@@ -449,4 +450,46 @@ void TestFrameTime::findChannelByAddress()
 }
 
 QTEST_GUILESS_MAIN(TestFrameTime)
+// 时间戳通道：时刻按设备给的时间算，丢帧(时间戳跳一大截)也准；没有时间戳照旧 n × Δt
+void TestFrameTime::timestampChannel()
+{
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("t"), QStringLiteral("ms")}, {QStringLiteral("v"), QString()}});
+    // 每帧 10 ms，第 3 帧之后丢了 5 帧(时间戳从 30 跳到 90)
+    const QList<float> stamps{0, 10, 20, 30, 90, 100, 110};
+    QList<QList<float>> frames;
+    for (float t : stamps)
+        frames.append({t, 1.0f});
+    store.appendFrames(frames);
+
+    TimeWindow window(&store);
+    window.setFrameIntervalUs(10000.0);
+    QVERIFY(!window.hasTimestamp());
+    QCOMPARE(window.timeOfFrame(4), 0.04);
+    QCOMPARE(window.frameOfTime(0.04, 0, 6), 4.0);
+
+    QSignalSpy changed(&window, &TimeWindow::changed);
+    window.setTimestampChannel(QStringLiteral("t"), 1000.0);
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(window.hasTimestamp());
+    QCOMPARE(window.timeOfFrame(4), 0.09);           // 设备说第 4 帧是 90 ms
+    QCOMPARE(window.timeOfFrame(3.5), 0.06);         // 两帧之间插值
+    QCOMPARE(window.frameOfTime(0.06, 0, 6), 3.5);   // 反过来
+    QCOMPARE(window.frameOfTime(-1.0, 0, 6), 0.0);   // 超出范围：贴边
+    QCOMPARE(window.frameOfTime(5.0, 0, 6), 6.0);
+    // 平均间隔按时间戳实测：(110 − 0) / 6 帧
+    QVERIFY(qAbs(window.frameIntervalUs() - 110000.0 / 6.0) < 1e-6);
+    QCOMPARE(window.manualFrameIntervalUs(), 10000.0);  // 填的 Δt 留着
+    // 缓冲区外的帧按最近一个有值的帧推
+    QVERIFY(qAbs(window.timeOfFrame(7) - (0.11 + 0.11 / 6.0)) < 1e-9);
+
+    // 通道不存在：当没设，按 Δt 算
+    window.setTimestampChannel(QStringLiteral("没有这个"), 1000.0);
+    QVERIFY(!window.hasTimestamp());
+    QCOMPARE(window.frameIntervalUs(), 10000.0);
+    QCOMPARE(window.timeOfFrame(4), 0.04);
+    window.setTimestampChannel(QString(), 1000.0);
+    QVERIFY(window.timestampChannel().isEmpty());
+}
+
 #include "tst_frametime.moc"

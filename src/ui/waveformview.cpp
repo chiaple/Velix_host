@@ -922,13 +922,14 @@ void WaveformView::paintEvent(QPaintEvent *)
     }
 
     if (m_window->hasFrameInterval()) {
-        // 设了 Δt：刻度按时间取整(0、0.5 ms、1 ms……)，再换回帧号算位置。刻度不一定正好落在某一帧上
-        const double dt = m_window->secondsOfFrame(1.0);  // 一帧多少秒
-        const double tStep = niceStep(double(count) * dt, 6);
-        const double tFirst = double(firstFrameNumber) * dt;
-        const double tLast = double(firstFrameNumber + count - 1) * dt;
-        for (double t = std::ceil(tFirst / tStep) * tStep; t <= tLast + tStep * 1e-9; t += tStep) {
-            const double px = mapX(t / dt - double(firstFrameNumber));
+        // 设了 Δt：刻度按时间取整(0、0.5 ms、1 ms……)，再换回帧号算位置。刻度不一定正好落在某一帧上。
+        // 开了时间戳通道时第几帧是什么时刻按时间戳算(丢帧、发得不匀时刻度间距跟着变)
+        const qint64 lastFrame = firstFrameNumber + count - 1;
+        const double tFirst = m_window->timeOfFrame(double(firstFrameNumber));
+        const double tLast = m_window->timeOfFrame(double(lastFrame));
+        const double tStep = niceStep(tLast > tFirst ? tLast - tFirst : double(count) * m_window->secondsOfFrame(1.0), 6);
+        for (double t = std::ceil(tFirst / tStep) * tStep; tStep > 0.0 && t <= tLast + tStep * 1e-9; t += tStep) {
+            const double px = mapX(m_window->frameOfTime(t, firstFrameNumber, lastFrame) - double(firstFrameNumber));
             if (px > plot.right() + 0.5)  // 往右挪了零点几帧：最右边那个刻度可能挪出去了
                 continue;
             painter.setPen(QPen(grid(), 0));

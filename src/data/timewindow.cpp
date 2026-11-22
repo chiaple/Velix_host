@@ -173,6 +173,104 @@ void TimeWindow::setFrameIntervalUs(double microseconds)
     emit changed();
 }
 
+void TimeWindow::setTimestampChannel(const QString &channel, double unitUs)
+{
+    const QString name = channel.trimmed();
+    const double unit = std::isfinite(unitUs) && unitUs > 0.0 ? unitUs : 1000.0;
+    if (name == m_timestampChannel && unit == m_timestampUnitUs)
+        return;
+    m_timestampChannel = name;
+    m_timestampUnitUs = unit;
+    emit changed();
+}
+
+int TimeWindow::timestampIndex() const
+{
+    return m_timestampChannel.isEmpty() ? -1 : m_store->findChannel(m_timestampChannel);
+}
+
+bool TimeWindow::hasTimestamp() const
+{
+    const int index = timestampIndex();
+    if (index < 0)
+        return false;
+    const qint64 total = m_store->totalFrames();
+    return m_store->bufferedFrames() >= 2 && std::isfinite(m_store->valueAt(index, total - 1));
+}
+
+double TimeWindow::frameIntervalUs() const
+{
+    if (!hasTimestamp())
+        return m_frameIntervalUs;
+    // 最近约 1000 帧的头尾时间戳：平均每帧多久。头上那一帧可能没值(NaN)，往后找一个有值的
+    const int index = timestampIndex();
+    const qint64 last = m_store->totalFrames() - 1;
+    const qint64 oldest = last + 1 - m_store->bufferedFrames();
+    const float end = m_store->valueAt(index, last);
+    for (qint64 first = std::max(oldest, last - 1000); first < last; ++first) {
+        const float start = m_store->valueAt(index, first);
+        if (std::isfinite(start)) {
+            const double us = (double(end) - double(start)) * m_timestampUnitUs / double(last - first);
+            return us > 0.0 ? std::min(us, kMaxFrameIntervalUs) : m_frameIntervalUs;
+        }
+    }
+    return m_frameIntervalUs;
+}
+
+double TimeWindow::timeOfFrame(double frame) const
+{
+    if (!hasTimestamp())
+        return frame * m_frameIntervalUs * 1e-6;
+    const int index = timestampIndex();
+    const double unit = m_timestampUnitUs * 1e-6;
+    const qint64 below = qint64(std::floor(frame));
+    const float a = m_store->valueAt(index, below);
+    const double t = frame - double(below);
+    if (t <= 0.0 && std::isfinite(a))
+        return double(a) * unit;
+    const float b = m_store->valueAt(index, below + 1);
+    if (std::isfinite(a) && std::isfinite(b))
+        return (double(a) + (double(b) - double(a)) * t) * unit;
+    // 这一帧没时间戳(还没收到、被挤出缓冲区、那一帧没带)：从最近一个有值的帧按平均间隔推
+    const double step = frameIntervalUs() * 1e-6;
+    const qint64 total = m_store->totalFrames();
+    const qint64 oldest = total - m_store->bufferedFrames();
+    const qint64 anchor = std::clamp<qint64>(below, oldest, total - 1);
+    for (qint64 i = 0; i < 64; ++i) {
+        for (const qint64 f : {anchor - i, anchor + i}) {
+            const float v = m_store->valueAt(index, f);
+            if (std::isfinite(v))
+                return double(v) * unit + (frame - double(f)) * step;
+        }
+    }
+    return frame * step;
+}
+
+double TimeWindow::frameOfTime(double seconds, qint64 firstFrame, qint64 lastFrame) const
+{
+    if (!hasTimestamp()) {
+        const double step = m_frameIntervalUs * 1e-6;
+        return step > 0.0 ? seconds / step : 0.0;
+    }
+    // 二分找 seconds 落在哪两帧之间，再插值
+    qint64 lo = firstFrame;
+    qint64 hi = std::max(firstFrame, lastFrame);
+    if (seconds <= timeOfFrame(double(lo)))
+        return double(lo);
+    if (seconds >= timeOfFrame(double(hi)))
+        return double(hi);
+    while (hi - lo > 1) {
+        const qint64 mid = lo + (hi - lo) / 2;
+        if (timeOfFrame(double(mid)) <= seconds)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    const double a = timeOfFrame(double(lo));
+    const double b = timeOfFrame(double(hi));
+    return b > a ? double(lo) + (seconds - a) / (b - a) : double(lo);
+}
+
 void TimeWindow::setPaused(bool paused)
 {
     if (paused && m_paused) return;
