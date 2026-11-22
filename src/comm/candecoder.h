@@ -5,6 +5,7 @@
 
 #include <memory>
 
+#include "comm/canprotocols.h"
 #include "comm/dbc.h"
 
 // SLCAN 适配器发来的字节 → 交给解码器的字节(跟 Modbus 一样，借用现成的格式)：
@@ -16,6 +17,8 @@ class CanDecoder
 public:
     void setDatabase(std::shared_ptr<const Dbc> dbc);
     void setShowFrames(bool show) { m_showFrames = show; }
+    // 列出的每帧后面跟一句上层协议的解读(CANopen / J1939)，见 CanProtocols
+    void setLayer(CanProtocols::Layer layer) { m_layer = layer; }
     bool hasDatabase() const { return m_dbc != nullptr; }
 
     QByteArray start();                       // 连上时发：有 .dbc 时是 #CH 那一行
@@ -28,6 +31,7 @@ private:
 
     std::shared_ptr<const Dbc> m_dbc;
     bool m_showFrames = false;
+    CanProtocols::Layer m_layer = CanProtocols::Layer::None;
     QByteArray m_pending;      // 还没收到 \r 的半行
     QList<float> m_values;     // 每个信号最近的值
     qint64 m_frames = 0;

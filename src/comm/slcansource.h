@@ -26,6 +26,7 @@ public:
         bool listenOnly = false;     // 只听不发：不应答 ACK，不影响总线
         QString dbcPath;             // 空 = 不解析，只显示原始报文
         bool showFrames = false;     // 有 .dbc 时也在命令行里列出每帧
+        QString layer = QStringLiteral("none");  // 上层协议解读：none / canopen / j1939(CanProtocols)
     };
 
     explicit SlcanSource(QObject *parent = nullptr);

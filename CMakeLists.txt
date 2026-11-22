@@ -127,6 +127,8 @@ qt_add_library(velixcore STATIC
     src/comm/serverbridge.cpp
     src/comm/canbus.h
     src/comm/canbus.cpp
+    src/comm/canprotocols.h
+    src/comm/canprotocols.cpp
     src/comm/dbc.h
     src/comm/dbc.cpp
     src/comm/candecoder.h

@@ -21,6 +21,7 @@ CanPanel::CanPanel(QWidget *parent)
     , m_bitrate(new QComboBox(this))
     , m_listenOnly(new QCheckBox(tr("只听"), this))
     , m_showFrames(new QCheckBox(tr("命令行列出每帧"), this))
+    , m_layer(new QComboBox(this))
     , m_dbc(new QLabel(this))
     , m_chooseDbc(new QPushButton(tr("选 .dbc…"), this))
     , m_clearDbc(new QPushButton(tr("不用"), this))
@@ -38,6 +39,11 @@ CanPanel::CanPanel(QWidget *parent)
     m_bitrate->setToolTip(tr("CAN 总线波特率，要跟总线上的设备一样"));
     m_listenOnly->setToolTip(tr("只听不发：不应答 ACK，接到正在跑的车 / 设备上不影响总线。只听时不能发报文"));
     m_showFrames->setToolTip(tr("选了 .dbc 时信号变成通道，命令行默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
+    m_layer->addItem(tr("不解读"), QStringLiteral("none"));
+    m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
+    m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));
+    m_layer->setToolTip(tr("命令行列出的每帧后面写上它在这种协议里是什么：CANopen 的 NMT / PDO / SDO / 心跳 / EMCY，"
+                           "J1939 的 PGN、源地址，转速、车速、水温这些直接算出来"));
     m_dbc->setProperty("role", "note");
     m_dbc->setWordWrap(true);
     m_chooseDbc->setToolTip(tr("选 CAN 数据库(.dbc)：报文里的信号按它换算成物理值，变成通道画波形"));
@@ -71,6 +77,7 @@ CanPanel::CanPanel(QWidget *parent)
     second->addWidget(m_bitrate);
     second->addWidget(m_listenOnly);
     second->addWidget(m_showFrames);
+    second->addWidget(m_layer);
     second->addStretch(1);
     auto *third = new QHBoxLayout;
     third->setSpacing(8);
@@ -102,6 +109,7 @@ SlcanSource::Config CanPanel::config() const
     config.listenOnly = m_listenOnly->isChecked();
     config.dbcPath = m_dbcPath;
     config.showFrames = m_showFrames->isChecked();
+    config.layer = m_layer->currentData().toString();
     return config;
 }
 
@@ -118,7 +126,7 @@ bool CanPanel::open(QString *error)
 void CanPanel::setConnected(bool connected)
 {
     for (QWidget *widget : std::initializer_list<QWidget *>{m_port, m_refresh, m_serialBaud, m_bitrate, m_listenOnly,
-                                                            m_showFrames, m_chooseDbc, m_clearDbc})
+                                                            m_showFrames, m_layer, m_chooseDbc, m_clearDbc})
         widget->setEnabled(!connected);
 }
 
@@ -126,7 +134,7 @@ QJsonObject CanPanel::saveSettings() const
 {
     const SlcanSource::Config c = config();
     return {{"port", c.port}, {"serialBaud", c.serialBaud}, {"bitrate", c.bitrateKbps},
-            {"listenOnly", c.listenOnly}, {"dbc", c.dbcPath}, {"showFrames", c.showFrames}};
+            {"listenOnly", c.listenOnly}, {"dbc", c.dbcPath}, {"showFrames", c.showFrames}, {"layer", c.layer}};
 }
 
 void CanPanel::loadSettings(const QJsonObject &settings)
@@ -138,6 +146,7 @@ void CanPanel::loadSettings(const QJsonObject &settings)
     m_bitrate->setCurrentIndex(bitrate >= 0 ? bitrate : m_bitrate->findData(500));
     m_listenOnly->setChecked(settings.value("listenOnly").toBool(false));
     m_showFrames->setChecked(settings.value("showFrames").toBool(false));
+    m_layer->setCurrentIndex(qMax(0, m_layer->findData(settings.value("layer").toString(QStringLiteral("none")))));
     m_dbcPath = settings.value("dbc").toString();
     updateDbcLabel();
 }

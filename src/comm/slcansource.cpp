@@ -36,6 +36,7 @@ bool SlcanSource::open(const Config &config, QString *error)
     }
     m_decoder.setDatabase(m_dbc);
     m_decoder.setShowFrames(config.showFrames);
+    m_decoder.setLayer(CanProtocols::layerFromKey(config.layer));
     const QByteArray bitrate = Can::bitrateCommand(config.bitrateKbps);
     if (bitrate.isEmpty()) {
         if (error)

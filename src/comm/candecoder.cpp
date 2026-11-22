@@ -64,8 +64,13 @@ QByteArray CanDecoder::handleLine(const QByteArray &line)
         return {};  // 版本号、序列号这些应答：不显示
     ++m_frames;
     QByteArray out;
-    if (!m_dbc || m_showFrames)
-        out += Can::toText(*frame).toLatin1() + "\r\n";
+    if (!m_dbc || m_showFrames) {
+        out += Can::toText(*frame).toLatin1();
+        const QString meaning = CanProtocols::describe(m_layer, *frame);
+        if (!meaning.isEmpty())
+            out += "  \xc2\xb7 " + meaning.toUtf8();  // 「·」
+        out += "\r\n";
+    }
     if (m_dbc) {
         bool any = false;
         m_dbc->decode(*frame, [&](int channel, double value) {

@@ -40,6 +40,7 @@ private:
     QComboBox *m_bitrate;
     QCheckBox *m_listenOnly;
     QCheckBox *m_showFrames;
+    QComboBox *m_layer;
     QLabel *m_dbc;
     QPushButton *m_chooseDbc;
     QPushButton *m_clearDbc;
