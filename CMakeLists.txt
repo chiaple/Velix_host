@@ -184,6 +184,8 @@ qt_add_library(velixcore STATIC
     src/data/commandloop.h
     src/data/commandloop.cpp
     src/data/csvexport.cpp
+    src/data/mdfexport.h
+    src/data/mdfexport.cpp
     src/data/logfile.h
     src/data/logfile.cpp
     src/data/applog.h

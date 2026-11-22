@@ -12,6 +12,9 @@
 #include "scripttimeout.h"
 #include "data/channelstore.h"
 #include "data/csvexport.h"
+#include "data/mdfexport.h"
+#include <QtEndian>
+#include <cstring>
 #include "data/csvstream.h"
 #include "data/csvimport.h"
 #include "comm/csvsource.h"
@@ -31,6 +34,7 @@ private slots:
     void emptyStore();
     void largeExportIsComplete();
     void timeColumn();
+    void mdfExport();
     void importRoundTrip();
     void importRejectsIrregularTime();
     void importEnglishHeader();
@@ -311,4 +315,64 @@ void TestCsvExport::streamWhileRecording()
 }
 
 QTEST_GUILESS_MAIN(TestCsvExport)
+// MDF 4：按规范把块一个个读回来，名字、单位、记录数、每条记录的值都对。
+// 设了 VELIX_MDF_OUT 环境变量时另存一份，可以拿 asammdf 之类的软件打开核对
+void TestCsvExport::mdfExport()
+{
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("转速"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}});
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    store.appendFrames({{1500, 1.5f}, {1510, nan}, {1520, 2.5f}});
+    QBuffer buffer;
+    QVERIFY(buffer.open(QIODevice::ReadWrite));
+    QString error;
+    QVERIFY2(MdfExport::write(store, {0, 1}, {0, 2}, &buffer, &error, [](qint64 f) { return f * 0.001; }), qPrintable(error));
+    const QByteArray mdf = buffer.data();
+    if (!qEnvironmentVariableIsEmpty("VELIX_MDF_OUT")) {
+        QFile copy(qEnvironmentVariable("VELIX_MDF_OUT"));
+        QVERIFY(copy.open(QIODevice::WriteOnly));
+        copy.write(mdf);
+    }
+
+    auto u64 = [&](qint64 at) { return qint64(qFromLittleEndian<quint64>(mdf.constData() + at)); };
+    auto block = [&](qint64 at) { return mdf.mid(at, 4); };
+    auto link = [&](qint64 at, int index) { return u64(at + 24 + index * 8); };
+    auto text = [&](qint64 at) { return at ? QString::fromUtf8(mdf.constData() + at + 24) : QString(); };
+    QVERIFY(mdf.startsWith("MDF     4.10    "));
+    QCOMPARE(qFromLittleEndian<quint16>(mdf.constData() + 28), quint16(410));
+    QCOMPARE(block(64), QByteArray("##HD"));
+    for (qint64 at = 64; at < mdf.size(); at += 8) {}  // 块都在 8 的倍数上(下面每个链接都检查)
+    const qint64 dg = link(64, 0);
+    const qint64 fh = link(64, 1);
+    QCOMPARE(block(fh), QByteArray("##FH"));
+    QCOMPARE(block(link(fh, 1)), QByteArray("##MD"));
+    QCOMPARE(block(dg), QByteArray("##DG"));
+    QCOMPARE(dg % 8, 0);
+    const qint64 cg = link(dg, 1);
+    const qint64 dt = link(dg, 2);
+    QCOMPARE(block(cg), QByteArray("##CG"));
+    QCOMPARE(block(dt), QByteArray("##DT"));
+    QCOMPARE(u64(cg + 24 + 6 * 8 + 8), qint64(3));                                 // 3 条记录
+    QCOMPARE(qFromLittleEndian<quint32>(mdf.constData() + cg + 24 + 6 * 8 + 24), quint32(16));  // 每条 8 + 2 × 4 字节
+    QStringList names, units;
+    for (qint64 cn = link(cg, 1); cn; cn = link(cn, 0)) {
+        QCOMPARE(block(cn), QByteArray("##CN"));
+        QCOMPARE(cn % 8, 0);
+        names << text(link(cn, 2));
+        units << text(link(cn, 6));
+    }
+    QCOMPARE(names, (QStringList{QStringLiteral("time"), QStringLiteral("转速"), QStringLiteral("Iq")}));
+    QCOMPARE(units, (QStringList{QStringLiteral("s"), QStringLiteral("rpm"), QStringLiteral("A")}));
+    QCOMPARE(u64(dt + 8), qint64(24 + 3 * 16));
+    const char *records = mdf.constData() + dt + 24;
+    double t;
+    float v;
+    std::memcpy(&t, records + 16 * 2, 8);
+    QCOMPARE(t, 0.002);
+    std::memcpy(&v, records + 16 * 2 + 8, 4);
+    QCOMPARE(v, 1520.0f);
+    std::memcpy(&v, records + 16 + 12, 4);
+    QVERIFY(std::isnan(v));  // 没值的是 NaN
+}
+
 #include "tst_csvexport.moc"

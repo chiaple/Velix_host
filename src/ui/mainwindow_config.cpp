@@ -73,6 +73,7 @@
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "data/terminalscreen.h"
+#include "data/mdfexport.h"
 #include "data/timewindow.h"
 #include "data/frametime.h"
 #include "ui/appearancedialog.h"
@@ -346,10 +347,12 @@ void MainWindow::exportCsv()
     const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
     QString path = QFileDialog::getSaveFileName(this, tr("导出数据"),
                                                 QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 数据 %1.csv").arg(stamp),
-                                                tr("CSV 表格 (*.csv)"));
+                                                tr("CSV 表格 (*.csv);;MDF 4 测量数据 (*.mf4)"));
     if (path.isEmpty())
         return;
-    if (!path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+    // 选了 .mf4 就存成 MDF 4(CANape、INCA、asammdf 能打开)，别的都当 CSV
+    const bool mdf = path.endsWith(QLatin1String(".mf4"), Qt::CaseInsensitive);
+    if (!mdf && !path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
         path += QStringLiteral(".csv");
 
     // function 在后台算的：等它把交过去的都算完、写回来，最近那一点的输出才不是空的(久了有进度框)
@@ -361,8 +364,14 @@ void MainWindow::exportCsv()
     QString error;
     if (!file.open(QIODevice::WriteOnly))
         error = file.errorString();
-    else if (!CsvExport::write(*m_store, channels, range, &file, &error, m_workspace->timeWindow()->frameIntervalUs())
-             || !file.commit())
+    else if (mdf) {
+        const TimeWindow *window = m_workspace->timeWindow();
+        // 有 Δt / 时间戳通道按时间，没有就按帧号
+        auto time = [window](qint64 frame) { return window->hasFrameInterval() ? window->timeOfFrame(double(frame)) : double(frame); };
+        if (!MdfExport::write(*m_store, channels, range, &file, &error, time) || !file.commit())
+            error = error.isEmpty() ? file.errorString() : error;
+    } else if (!CsvExport::write(*m_store, channels, range, &file, &error, m_workspace->timeWindow()->frameIntervalUs())
+               || !file.commit())
         error = error.isEmpty() ? file.errorString() : error;
     if (!error.isEmpty()) {
         QMessageBox::warning(this, tr("导出数据"), tr("没能写入 %1：%2").arg(path, error));
