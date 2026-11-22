@@ -5,6 +5,7 @@
 #       - 发一份到公开发布仓库(PUBLIC_REPO)，外人能在 GitHub 上下载
 #       - 传到自己的服务器(跟 website.yml 用同一套 DEPLOY_* / DEPLOY2_* Secrets，两台都传)，下载网页优先从这里下
 #   在 GitHub 网页的 Actions 页面手动点「Run workflow」：只打包不发布，安装包在那次运行的 Artifacts 里下载，用来试流程
+#   (推标签时安装包不经过 Artifacts，直接传到这个版本的 Release 草稿，两边都传完再正式发布)
 #
 # 每一步做什么都写在 name 里，在 Actions 页面点进一次运行就能看到卡在哪一步
 
@@ -28,8 +29,42 @@ env:
   PUBLIC_REPO: chiaple/Velix-releases
 
 jobs:
+  # 推标签时先建一个草稿 Release，两边打完包直接传上去，最后一步再正式发布。
+  # 不经过 Actions 的 Artifacts：v0.9.0 打包时 Artifacts 存储额度满了，删光以后 18 个小时还没恢复，安装包传不上去
+  prepare:
+    name: 准备 Release 草稿
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # 更新说明写在 docs/releases/<标签>.md(比如 v0.2.0.md)，要取代码才读得到
+      - name: 取代码(读更新说明)
+        uses: actions/checkout@v5
+
+      - name: 建草稿(已经有了就不建)
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME 已经有了(重跑)，直接往里传"
+            exit 0
+          fi
+          # 有这个版本的更新说明就用它；没有的话只写一句话，避免发布失败
+          file="docs/releases/${GITHUB_REF_NAME}.md"
+          if [[ ! -f "$file" ]]; then
+            echo "::warning::没有 $file，更新说明只写一句话"
+            file="release-notes.md"
+            echo "Velix 上位机 ${GITHUB_REF_NAME}。macOS 下载 .dmg，Windows 下载 .zip。" > "$file"
+          fi
+          # --generate-notes：更新说明后面再自动列出这个版本和上个版本之间的提交
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$file" --generate-notes
+
   build:
     name: 编译打包 (${{ matrix.name }})
+    needs: prepare
+    # 手动运行时 prepare 跳过了，照样打包
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     strategy:
       fail-fast: false  # 一个系统失败了，另一个照样跑完，方便一次看清问题
       matrix:
@@ -160,13 +195,23 @@ jobs:
           Compress-Archive -Path "pkg/$name" -DestinationPath "dist/$name.zip"
 
       # ---------- 两边都做 ----------
-      - name: 上传安装包
+      - name: 传到 Release 草稿
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # --clobber：重跑时覆盖上次传了一半的
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: 上传安装包(手动运行时)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        # 手动运行只是试流程，Artifacts 额度满了传不上去也不算失败
+        continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
           name: Velix-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
-          # 只给同一次运行里的「发布」「传到服务器」用，发完就没用了(安装包在 Releases 里)。
           # 默认存 90 天，一个版本约 130 MB，攒到 v0.9.0 时把 Actions 的存储额度占满，上传失败
           retention-days: 1
 
@@ -178,6 +223,7 @@ jobs:
     env:
       # secrets 不能直接写在 if 里，先算出有没有设置
       HAS_RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN != '' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       # 更新说明写在 docs/releases/<标签>.md(比如 v0.2.0.md)，要取代码才读得到
       - name: 取代码(读更新说明)
@@ -196,18 +242,13 @@ jobs:
           fi
           echo "path=$file" >> "$GITHUB_OUTPUT"
 
-      - name: 取两边的安装包
-        uses: actions/download-artifact@v7
-        with:
-          path: dist
-          merge-multiple: true
-
+      # 两边都传完了才正式发布(草稿 → 公开)，用户不会看到只有一个系统安装包的 Release
       - name: 发布
-        uses: softprops/action-gh-release@v3
-        with:
-          files: dist/*
-          body_path: ${{ steps.notes.outputs.path }}
-          generate_release_notes: true  # 更新说明后面再自动列出这个版本和上个版本之间的提交
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: 取两边的安装包(发到公开仓库用)
+        if: env.HAS_RELEASES_TOKEN == 'true'
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
 
       - name: 发一份到公开发布仓库
         if: env.HAS_RELEASES_TOKEN == 'true'
@@ -253,12 +294,12 @@ jobs:
         if: env.CONFIGURED == 'true'
         uses: actions/checkout@v5
 
+      # 「发布到 Releases」已经把两边的安装包放进这个版本的 Release 了，从那里取
       - name: 取两边的安装包
         if: env.CONFIGURED == 'true'
-        uses: actions/download-artifact@v7
-        with:
-          path: dist
-          merge-multiple: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir dist
 
       - name: 生成 latest.json
         if: env.CONFIGURED == 'true'
