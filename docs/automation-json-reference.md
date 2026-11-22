@@ -251,10 +251,27 @@
 
 | 字段 | 说明 |
 |---|---|
-| `protocol` | `"ymodem"`(默认)、`"xmodem"`、`"xmodem1k"`、`"raw"`(原样分块发)。设备进入接收后一直发 `C` 的是 XMODEM / YMODEM 这类 |
-| `handshakeTimeoutMs` | XMODEM / YMODEM 等接收方第一个 `C` 最多多久，默认 30000 |
+| `protocol` | `"ymodem"`(默认)、`"xmodem"`、`"xmodem1k"`、`"raw"`(原样分块发)、`"stm32isp"`(STM32 芯片自带的串口 Bootloader)、`"programmer"`(调用外部烧录工具，不走串口)。设备进入接收后一直发 `C` 的是 XMODEM / YMODEM 这类 |
+| `handshakeTimeoutMs` | XMODEM / YMODEM 等接收方第一个 `C` 最多多久，`stm32isp` 等芯片回应同步最多多久，默认 30000 |
 | `chunkSize` | `raw` 每块多少字节，默认 256 |
 | `intervalMs` | `raw` 块与块之间隔多久，默认 10 |
+| `address` | `stm32isp`、`programmer`：写到哪个地址，默认 `"0x08000000"`。`.hex`、`.elf` 文件自带地址，不用这个 |
+| `erase` | `stm32isp`、`programmer`：先整片擦除，默认 `true` |
+| `verify` | `stm32isp`、`programmer`：写完读回来比对，默认 `true` |
+| `go` | `stm32isp`：写完从 `address` 开始运行；`programmer`：写完复位运行。默认 `true` |
+| `tool` | `programmer`：`"jlink"`(默认)、`"stlink"`(STM32CubeProgrammer)、`"openocd"`、`"dfu"`(dfu-util)、`"custom"`(自己写命令) |
+| `program` | `programmer`：工具的路径，不写就在常见安装位置和 PATH 里找 |
+| `device` | `programmer`：J-Link 填芯片名(比如 `"STM32F407VG"`)，OpenOCD 填 target 配置(比如 `"target/stm32f4x.cfg"`)，DFU 填 `"VID:PID"`(可以不写) |
+| `interface` | `programmer`：J-Link 填 `"SWD"`(默认)或 `"JTAG"`，OpenOCD 填 interface 配置(比如 `"interface/stlink.cfg"`) |
+| `speedKHz` | `programmer`：J-Link、ST-Link 的下载速度，默认 4000 |
+| `arguments` | `programmer` 的 `custom`：命令行参数，`${file}` 换成固件文件、`${address}` 换成地址 |
+
+`stm32isp` 要先让芯片进 Bootloader(BOOT0 拉高后复位)，串口设成偶校验 8E1。`programmer` 不需要连接设备：
+
+```json
+{"type": "transfer", "file": "固件", "transfer": {"protocol": "stm32isp", "address": "0x08000000"}}
+{"type": "transfer", "file": "固件", "transfer": {"protocol": "programmer", "tool": "jlink", "device": "STM32F407VG"}}
+```
 
 ### 4.9 `sound` 提示音
 

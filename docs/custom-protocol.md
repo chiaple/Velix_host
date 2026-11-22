@@ -8,7 +8,7 @@
 
 > 现在可以直接用了：**设置 → 自定义协议…**，左边选协议，右边用表单填；保存后协议会出现在工具栏的「协议」
 > 下拉框里，选它再连接设备就行。「解析测试」里可以粘设备实际发的字节，直接看解析结果。
-> 自动识别、JavaScript 还没有。这一版先支持"表单能表达"的常见格式。
+> 表单描述不了的格式，新建协议时格式选「JavaScript 函数」，见下面「JavaScript 函数格式」。自动识别还没有。
 
 ## 一帧是怎么拆的
 
@@ -256,6 +256,52 @@
 6. 想换电脑 / 分享给同事：导出配置时勾上「自定义协议(帧格式定义)」，定义会一起进 `.velix` 文件；
    导入时勾上它就会替换本机的协议列表。
 
+## JavaScript 函数格式
+
+变长、几种帧混在一起、要先算一下才知道多长的格式，表单写不出来。新建协议时「格式」选 **JavaScript 函数**，
+写一个 `parse(bytes)`：
+
+- `bytes` 是还没解析的字节(`Uint8Array`)，从下标 0 开始
+- 返回值：
+  - `{length: n, values: [...]}`：前 n 个字节是一帧数据。`values` 按通道顺序的数组，或者按名字写 `{Speed: 1500}`
+  - `{length: n, text: "..."}`：前 n 个字节是一行文字，显示在命令行里
+  - `{length: n}`：前 n 个字节有用但不出数，吃掉
+  - `{skip: n}`：前 n 个字节认不出来，丢掉
+  - 不返回(`undefined`)：还没收全，等更多数据再调
+- 通道在「通道」一行写好，比如 `Speed[rpm], Iq[A]`
+
+内置的小函数(`b` 是字节数组，`i` 是下标，`from` / `to` 是左闭右开的范围)：
+
+| 函数 | 说明 |
+|---|---|
+| `u8` `i8` | 1 字节无符号 / 有符号 |
+| `u16le` `u16be` `i16le` `i16be` | 2 字节，小端 / 大端 |
+| `u32le` `u32be` `i32le` `i32be` | 4 字节 |
+| `f32le` `f32be` `f64le` `f64be` | 浮点 |
+| `sum8(b, from, to)` `xor8` `crc8` `crc16modbus` `crc16ccitt` | 校验 |
+| `find(b, [0xAA, 0x55], from)` | 找帧头，找不到返回 -1 |
+| `ascii(b, from, to)` | 一段字节转成字符串 |
+
+例子(帧头 AA 55、1 字节长度、若干 int16、CRC16 Modbus)：
+
+```js
+function parse(bytes) {
+    var start = find(bytes, [0xAA, 0x55], 0);
+    if (start < 0) return bytes.length > 1 ? {skip: bytes.length - 1} : undefined;
+    if (start > 0) return {skip: start};
+    if (bytes.length < 3) return;                 // 长度还没到
+    var n = bytes[2], total = 3 + n + 2;
+    if (bytes.length < total) return;             // 帧还没收全
+    if (crc16modbus(bytes, 0, 3 + n) !== u16le(bytes, 3 + n)) return {skip: 1};
+    var values = [];
+    for (var i = 0; i < n; i += 2) values.push(i16le(bytes, 3 + i));
+    return {length: total, values: values};
+}
+```
+
+一次调用超过 100 ms 会被打断。「解析测试」粘十六进制，逐段列出帧、文字、跳过的字节和出错原因。
+JSON 里是 `"format": "script"`、`"script": "…代码…"`、`"channels": [{"name": "Speed", "unit": "rpm"}]`。
+
 ## 现在还不支持
 
 - 位域（一个字节拆成几个开关）、数组、重复字段；
@@ -263,5 +309,5 @@
 - 异或 / 加密 / 特殊 CRC（不在列表里的）；
 - 在「自动识别」里和内置协议一起抢着判断（第一版是显式选择，避免误判）。
 
-这些后面用 JavaScript（Issue #6 的第二层、#7）补，**不用改数据流主干**：
+这些用上面的 JavaScript 函数格式写(Issue #6)，**不用改数据流主干**：
 `ProtocolParser` 还是 `probe()` / `take()` 两个函数，`StreamDecoder` 照常轮询。

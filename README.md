@@ -10,7 +10,7 @@
 
 - **连接方式**：工具栏上一个固定宽度的按钮(比如「串口 · COM3 · 115200 ⌄」)，点开是连接卡片：选怎么连设备、改参数、连接 / 断开，
   工具栏不会随连接方式变长变短；各方式的参数各存各的，切回来还是原来填的。
-  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「WebSocket」「MQTT」「SSH」「Modbus」「J-Link RTT」「回放文件」「CSV 文件」「测试数据」，蓝牙等在做(见 Issue #4)。
+  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「WebSocket」「MQTT」「SSH」「Modbus」「J-Link RTT」「CAN(SLCAN 适配器)」「回放文件」「CSV 文件」「测试数据」，蓝牙等在做(见 Issue #4)。
   「协议」和「连接 / 断开」所有方式共用：**左上角的 VELIX 就是连接按钮**，没连时白字、正在连橙色、连上绿色(外面一圈光晕慢慢呼吸)，鼠标移上去变红提醒点一下会断开；颜色、光晕都是慢慢变过去的。
   - **TCP 客户端**：填设备的地址和端口主动连(ESP32 开热点时一般是 192.168.4.1)，连上前命令行提示「正在连接」
   - **TCP 服务器**：本机开一个端口等设备连上来，可以同时连好几个：收到的合在一起，发的发给所有设备，设备连上 / 断开在命令行记一笔
@@ -35,6 +35,11 @@
   - **J-Link RTT**：通过 SEGGER J-Link 读芯片里 RTT 缓冲区的输出(不占串口)。填芯片型号(不知道就填内核，比如 Cortex-M4)、
     SWD / JTAG、速度，可选缓冲区编号、控制块地址、J-Link 序列号；自动找 SEGGER 装好的 J-Link 库，找不到可以手动选。
     要先装「J-Link Software and Documentation Pack」，网页版没有这一项
+  - **CAN(SLCAN 适配器)**：CANable、USBtin 这类 USB-CAN 适配器在电脑上是虚拟串口、走 SLCAN 协议。选适配器的串口、
+    CAN 波特率(10k ~ 1M)，可选「只听」(不应答 ACK，接到正在跑的总线上不影响它)。选了 `.dbc` 就按它把报文里的信号
+    换算成物理值变成通道(名字、单位自动设好，支持 Intel / Motorola、有符号、复用)；没选 `.dbc` 时每帧一行
+    `123#DEADBEEF` 显示在命令行。发报文：命令行、指令、按钮里写 `123#DEADBEEF`、`18FF50E5#01 02`(扩展帧)、
+    `7DF#R8`(远程帧)，一行一帧。PCAN、Vector、周立功这类专用驱动的适配器还不支持
   - **录制 / 回放文件**：「连接」旁边的「录制」把收到的原始字节连同时间存成 `.vxrec`，按钮上显示录了多久；
     录制文件头还会保存当时的 function 定义，回放时自动恢复，function 照常重新计算。
     连接方式选「回放文件」按原来的节奏重放(0.25 ~ 10 倍速或最快，可以循环)，解析、波形、流程跟真设备一样。
@@ -111,7 +116,15 @@
   「解析测试」里粘一段十六进制字节就能看解析出几帧、每个通道的值。保存后在工具栏「协议」下拉框里选它，
   通道名和单位会按定义创建。也可以选「文本模板」：设备打印 `speed=1500,iq=2.3` 这种文字时，写一行模板
   `speed={Speed:rpm},iq={Iq:A}` 就拆成通道(可以写好几行模板，`{*}` 跳过不要的部分)。格式和限制见 [docs/custom-protocol.md](docs/custom-protocol.md)；
-  协议定义会跟 `.velix` 配置一起导出 / 导入
+  协议定义会跟 `.velix` 配置一起导出 / 导入。表单写不出来的格式(变长、几种帧混在一起)选「JavaScript 函数」：
+  写一个 `parse(bytes)` 返回拆出来的一帧，内置取整数 / 浮点、校验、找帧头的小函数，写法见同一份说明
+- **服务器转发**：「设置」→「服务器」，连着设备的同时再连到自己的服务器(MQTT / WebSocket / TCP 三选一)：
+  原样上传设备发来的字节，或者隔一段时间上传一次各通道的最新值(JSON)；勾上「允许服务器下发命令」才会把服务器发来的
+  原样转发给设备(默认不允许)。断了每 5 秒重连，没连上时数据先攒着(最多 1 MB)。状态栏显示连没连上
+- **插件**：别的开发者用 `sdk/include/velix/velixplugin.h`(只有这一个头文件，只用 Qt 的公开接口)写控件，编译成动态库
+  放进数据文件夹的 `plugins`、程序旁边的 `plugins` 或 `VELIX_PLUGIN_PATH` 指的文件夹，启动时加载，出现在「更多控件…」的
+  「插件」分类里。要跟上位机用同一版 Qt、同一种编译器。「设置」→「插件」列出加载了哪些、哪些加载不了和原因。
+  例子在 `examples/plugins/led`
 - **设置窗口**：工具栏最右边的「设置」打开设置窗口，左边导航栏：常规、外观、快捷键、协议(自定义协议)、数据、日志、更新、配置备份(导出 / 导入 / 恢复)、关于，
   右边大标题写现在是哪一页。外观、快捷键、协议在窗口里直接改，「确定 / 应用」保存，「取消」外观退回打开前的样子。
   - **常规**：「显示说明文字」(虚线框提示、对话框里的灰字说明、侧边栏空着时的引导；熟悉了可以关掉省地方，报错和预览不受影响)；
@@ -244,9 +257,11 @@
 
     **自动测量**：右键「测量」→「自动测量」，右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比，
     还可以选标准差、绝对峰值、积分、绝对积分(「测量项目」里勾)；只统计画面上看得见的采样，开着游标时只算 A ~ B 之间。
-    读数框可以拖动、靠边吸附、折叠。
+    读数框可以拖动、靠边吸附、折叠。还可以勾上升时间(10% ~ 90%)、下降时间(90% ~ 10%)：以这一段的最小、最大值为
+    0% / 100%，每条完整的边取平均。触发设置里可以按脉宽触发(脉宽大于 / 小于多少，设了 Δt 按 ms)。
 
     **参考波形**：右键「参考波形」→「加载 CSV…」，以前导出或录制时存的 CSV 当虚线叠在现在的波形上对比。
+    参考波形也进自动测量(「REF · 名字」一行)和游标读数，跟设备通道直接比周期、幅值。
     **导出**：波形、频谱存成 PNG / SVG；自动测量结果存成 CSV 或 PDF 测量报告(带测量的帧范围、纵轴、采样间隔)
   - **按钮**：点一下发一条命令，右键「设置…」里改按钮文字、命令和行尾；按住按钮拖动就能移动。
     触发时机可以选按下、松开，或者按下和松开分别发不同的命令(按住电机转、松开停)。
@@ -295,6 +310,9 @@
     右上角读数表的帧号、值、差和精度跟波形控件共用同一套格式化代码。
     鼠标悬停有波形式十字测量：虚线十字、左侧 Y 值、鼠标旁当前帧和 X / Y 通道值。
     适合看两个量随时间形成的空间轨迹
+  - **转子角度**：2D 转子截面(定子刻度、磁钢、d / q 轴)，实测角(编码器)一根粗指针，最多 3 路估计角(HFI、SMO、观测器……)
+    各一根细指针，左下角列出每路角度和误差(按电角度算)。单位可选弧度 / 度 / 编码器计数，设备发的是电角度还是机械角、
+    极对数、按电角度还是机械角画都能设
   - **3D 姿态**：低多边形飞机模型，真正的透视 3D，不是平面地平仪。横滚 / 俯仰 / 航向各绑一个通道(单位度)，
     模型按姿态转；鼠标左键拖动绕模型任意看，滚轮缩放，双击回到默认视角。绘制用软件逐像素深度缓冲，
     机翼 / 机身 / 座舱这些相交的面也按真实深度遮挡，转动时不会一会儿盖住、一会儿露出来。底部显示 R / P / Y 数值(可以关掉)，
@@ -434,6 +452,13 @@
     - **YMODEM**、**XMODEM-1K**、**XMODEM**：设备进入接收状态后一直发 `C` 的就是这类。
       上位机等到 `C` 才开始，每块带 CRC，设备回 ACK 再发下一块，出错重发，YMODEM 还会告诉设备文件名和大小
     - **原样发送**：按块直接发，可以设每块多大、块与块之间隔多久
+    - **STM32 串口 ISP**：STM32 芯片自带的串口 Bootloader(AN3155)，芯片里还没有程序也能烧：BOOT0 拉高后复位，
+      串口设成偶校验 8E1。自动同步、整片擦除、每次写 256 字节、读回来校验、从写入地址运行；地址默认 0x08000000，
+      擦除、校验、运行可以分别关掉。哪一步芯片拒绝(读写保护)、没回应(BOOT0 没拉高)、校验不对都会说清楚
+    - **外部烧录工具**：调用调试器的命令行工具烧，不走串口，没连接设备也能烧：J-Link(JLink 命令行)、
+      ST-Link(STM32CubeProgrammer 的 STM32_Programmer_CLI)、OpenOCD、USB DFU(dfu-util)，或者自己写命令(`${file}`、`${address}`
+      换成实际的)。工具没填路径时在常见安装位置和 PATH 里找，表单里写出找到没有；`.hex`、`.elf` 自带地址，`.bin` 按填的地址写。
+      工具的输出显示在命令行里，「45%」这种当进度
     - **文件夹**(软件里的分类，不会在电脑上建文件夹)：「＋ 文件夹」新建，组标题右边的 ⋯ 里「在这里添加文件」、
       「新建子文件夹」、重命名、删除(删除时里面的文件和子文件夹往上挪一层，不会删)。文件夹可以一层套一层，子文件夹缩进显示。
       **按住文件夹标题拖动调整顺序**：拖到另一个文件夹标题的上沿 / 下沿是排在它前面 / 后面(显示一条蓝线)，
@@ -657,6 +682,14 @@ src/
 │   ├── modbus.*              Modbus 报文打包、应答解析、点的数据类型和字序
 │   ├── modbussource.*        Modbus 主站数据源(RTU / TCP)：按寄存器表轮询，读到的值打成一帧
 │   ├── rttsource.*           J-Link RTT 数据源：动态加载 SEGGER 的 J-Link 库，读写 RTT 缓冲区
+│   ├── canbus.*              CAN 报文：SLCAN 一行 ↔ 报文、命令行里的「123#DEADBEEF」写法 ↔ 报文
+│   ├── dbc.*                 .dbc 文件解析：报文、信号(Intel / Motorola、有符号、复用)，换算成物理值
+│   ├── candecoder.*          SLCAN 字节 → 按 .dbc 打成 #CH + JustFloat 帧，或每帧一行文字
+│   ├── slcansource.*         CAN(SLCAN 适配器)数据源：串口上设波特率、打开总线、收发报文
+│   ├── scriptprotocol.*      自定义协议的「JavaScript 函数」格式：parse(bytes) 拆帧
+│   ├── serverbridge.*        服务器转发：连着设备时再连到服务器，上传数据、转发服务器下发的命令
+│   ├── stm32isp.*            STM32 串口 ISP(AN3155)：同步、擦除、写入、校验、运行
+│   ├── programmer.*          外部烧录工具：拼 J-Link / ST-Link / OpenOCD / dfu-util 的命令行、找工具、跑起来看进度
 │   ├── streamdecoder.*       混合流分离：轮流问各个解析器，把消息切出来
 │   ├── updatechecker.*       检查更新：查最新版本(下载网站 / GitHub)、比版本号
 │   └── appupdater.*          软件内更新：下载、核对 SHA-256、启动安装助手(assets/updater/)
@@ -690,6 +723,7 @@ src/
 │   ├── modelmesh.*           OBJ / STL 模型解析、Z 轴转 Y 轴、居中缩放
 │   └── gridplacement.*       网格摆放的计算：某块格子空不空、空位在哪、最近的空位、跟邻居吸附对齐、对齐参考线
 ├── analysis/               分析计算(不含界面代码)
+│   ├── rotorangle.*          转子角度换算：单位、电角度 ↔ 机械角、绕圈、误差
 │   ├── spectrum.*            频谱：FFT、汉宁窗、幅值谱、找峰、谐波和 THD
 │   ├── measure.*             自动测量：峰峰值、平均、有效值、周期、占空比、积分……
 │   ├── harmonicdecomposition.* 谐波分解：直流、基波和各次谐波的幅值相位，按勾选的分量重构
@@ -744,6 +778,10 @@ src/
 │   ├── valuetile.*           数值显示控件
 │   ├── gaugetile.*           仪表控件(圆弧表盘)
 │   ├── attitudetile.*        3D 姿态控件(飞机模型、可旋转视角)
+│   ├── rotortile.*           转子角度控件(2D 转子截面，实测角和估计角对比)
+│   ├── plugintile.*          插件控件的外壳：放进控件卡片、存进布局
+│   ├── pluginmanager.*       插件加载：扫插件文件夹、核对接口版本、记下加载不了的原因
+│   ├── codeeditor.*          带行号、能标出错行的代码框(function、JavaScript 协议共用)
 │   ├── xytile.*              XY 散点 / 李萨如图(两路通道 + 余辉轨迹)
 │   ├── trajectorytile.*      3D 轨迹(X / Y / 时间，透视 3D)
 │   ├── enumtile.*            枚举显示控件：通道的数值换成文字(0 = 停机、1 = 运行……)，每项可选颜色
@@ -782,6 +820,7 @@ src/
 │   │   ├── sshpanel.*          SSH：用户名、地址、端口，⚙ 里登录方式
 │   │   ├── modbuspanel.*       Modbus：RTU / TCP、站号、轮询间隔、寄存器表
 │   │   ├── rttpanel.*          J-Link RTT：芯片、接口、速度、J-Link 库
+│   │   ├── canpanel.*          CAN(SLCAN 适配器)：串口、CAN 波特率、只听、.dbc
 │   │   ├── replaypanel.*       回放文件：选文件、倍速、循环
 │   │   ├── csvpanel.*          CSV 文件：选文件、预览
 │   │   └── simulatedpanel.*    测试数据
@@ -820,7 +859,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试(50 个，`tools/build.sh test` 全跑)：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(function 编辑、错误显示、通道列表、控件绑定跟着挪)；testfunctions.h 是测试里建一路输出 function 的小工具、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示、时间轴平滑滚动)、tst_channelsender(通道发送)、tst_numbertile(数值输入控件)、tst_axissmoother(纵轴平滑)、tst_modbus、tst_rtt、tst_imageframe、tst_trigger、tst_computation(测量)、tst_threephase、tst_binning、tst_arraygrid、tst_harmonicdecomposition、tst_measuredresponse、tst_bode、tst_plotexport、tst_reference(参考波形、按列画波形和滚动复用)、tst_waterfall、tst_frameinspector、tst_selecttile、tst_knobtile、tst_joystick、tst_parametertile、tst_imagetile、tst_templates、tst_theme、tst_logging、tst_recordingui、tst_stallwatch、tst_language(翻译表)、tst_performance(主线程耗时)、tst_functionasync(function 后台计算)；test_update_install.py 测更新安装脚本
+tests/                      单元测试(53 个，`tools/build.sh test` 全跑)：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(function 编辑、错误显示、通道列表、控件绑定跟着挪)；testfunctions.h 是测试里建一路输出 function 的小工具、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示、时间轴平滑滚动)、tst_channelsender(通道发送)、tst_numbertile(数值输入控件)、tst_axissmoother(纵轴平滑)、tst_modbus、tst_rtt、tst_imageframe、tst_trigger、tst_computation(测量)、tst_threephase、tst_binning、tst_arraygrid、tst_harmonicdecomposition、tst_measuredresponse、tst_bode、tst_plotexport、tst_reference(参考波形、按列画波形和滚动复用)、tst_waterfall、tst_frameinspector、tst_selecttile、tst_knobtile、tst_joystick、tst_parametertile、tst_imagetile、tst_templates、tst_theme、tst_logging、tst_recordingui、tst_stallwatch、tst_language(翻译表)、tst_performance(主线程耗时)、tst_functionasync(function 后台计算)、tst_can(SLCAN、.dbc)、tst_rotor(转子角度)、tst_plugins(加载例子插件)；fakeprogrammer 是测外部烧录工具用的假工具；test_update_install.py 测更新安装脚本
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
@@ -829,6 +868,8 @@ assets/templates/           「从模板新建页面」的示例页面(写法跟
 assets/i18n/                界面翻译表(en.json：中文原文 → 英文)
 assets/updater/             软件内更新的安装助手脚本(macOS / Windows)
 examples/commands/          指令的导入例子
+examples/plugins/led/       插件例子：状态灯控件(通道大于阈值就亮)
+sdk/include/velix/velixplugin.h  插件 SDK：写控件插件用的接口(唯一的公开头文件)
 examples/csv/               CSV 导入的例子(周期信号、阶跃与响应、噪声与空值)
 tools/
 ├── fake_device.py          模拟设备：配合虚拟串口(socat)发 #CH、#DT 和 JustFloat 波形，不接板子测串口

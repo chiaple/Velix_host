@@ -37,6 +37,9 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
   `done` on success, `error` on failure.
 - `transfer`: XMODEM/YMODEM wait for the receiver's 'C' themselves — send the menu key, then `transfer` directly.
   `file` lookup: name, then tag (one tag belongs to one file); folders don't matter.
+  Flashing: `"protocol":"stm32isp"` (STM32 system bootloader over serial, 8E1, BOOT0 high; fields address/erase/verify/go)
+  or `"protocol":"programmer"` (external tool, no connection needed; `tool` jlink|stlink|openocd|dfu|custom, `device`,
+  `interface`, `speedKHz`, `address`, `erase`, `verify`, `go`, custom `arguments` with `${file}` `${address}`).
 - `extract.after_keyword` with `position`: count from 1 right after the keyword; spaces and ':' COUNT.
   Line `INV Flash CRC    :0xb76a` (4 spaces): pos 1-4 spaces, 5 ':', 6.. "0xb76a"
   → `{"mode":"after_keyword","keyword":"INV Flash CRC","position":6,"length":6}`. Ask for verbatim device output if unsure.
