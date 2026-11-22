@@ -1,6 +1,6 @@
 #pragma once
 
-// Velix 上位机插件接口(控件插件)。别的开发者照着这个头文件写插件，编译成动态库
+// Velix 上位机插件接口(控件插件)。协议插件见 velixprotocol.h，信号处理插件见 velixprocessor.h(都包含在这里)。别的开发者照着这个头文件写插件，编译成动态库
 // (Windows .dll、macOS .dylib、Linux .so)放进插件文件夹，上位机启动时用 QPluginLoader 加载，
 // 控件出现在「＋ 添加」→「更多控件…」的「插件」分类里，跟内置的用法一样(拖动、设置、存进布局)。
 //
@@ -27,6 +27,9 @@
 #include <QString>
 #include <QWidget>
 #include <QtPlugin>
+
+#include "velix/velixprocessor.h"
+#include "velix/velixprotocol.h"
 
 // 接口版本：上位机只加载版本一样的插件。接口有不兼容的改动时加一
 #define VELIX_PLUGIN_API_VERSION 1

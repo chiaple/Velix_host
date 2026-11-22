@@ -1,5 +1,7 @@
 #include "ui/mainwindow.h"
+#include "comm/pluginprotocol.h"
 #include "comm/recordingframes.h"
+#include "data/pluginregistry.h"
 #include "data/perfmonitor.h"
 #include "ui/ambientrenderer.h"
 #include "ui/connectionpopover.h"
@@ -827,6 +829,7 @@ void MainWindow::setupCentralArea()
     m_plugins = new PluginManager(this);
     m_plugins->load(PluginManager::defaultFolders());
     m_workspace->setPlugins(m_plugins);
+    refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
     for (const QString &line : m_plugins->loaded())
         qInfo().noquote() << tr("已加载插件：%1").arg(line);
     for (const QString &line : m_plugins->errors()) {
@@ -1470,6 +1473,8 @@ void MainWindow::refreshProtocolBox()
         m_protocolBox->addItem(tr("仅文字 / FireWater"), QStringLiteral("text"));
         for (const CustomProtocolDefinition &definition : m_customProtocols->definitions())
             m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
+        for (const VelixProtocolPlugin *plugin : PluginRegistry::protocols())  // 协议插件
+            m_protocolBox->addItem(tr("%1(插件)").arg(plugin->name()), QStringLiteral("plugin:") + plugin->type());
 
         int index = m_protocolBox->findData(current);
         if (index < 0)
@@ -1495,6 +1500,15 @@ void MainWindow::applyProtocol()
         }
     }
 
+    if (key.startsWith(QLatin1String("plugin:"))) {
+        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7))) {
+            m_decoder->setCustomParser(std::make_unique<PluginProtocolParser>(plugin));
+            m_decoder->setMode(StreamDecoder::Mode::Custom);
+            applyCustomChannels();
+            return;
+        }
+    }
+
     // 内置格式（或者选中的自定义协议已经不在了：退回自动识别）
     m_decoder->setCustomParser(nullptr);
     if (key == QLatin1String("justfloat"))
@@ -1511,6 +1525,11 @@ void MainWindow::applyCustomChannels()
     if (!m_protocolBox || !m_customProtocols || !m_store)
         return;
     const QString key = m_protocolBox->currentData().toString();
+    if (key.startsWith(QLatin1String("plugin:"))) {
+        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7)))
+            m_store->applyMeta(PluginProtocolParser(plugin).channels());
+        return;
+    }
     if (!key.startsWith(QLatin1String("custom:")))
         return;
     if (const CustomProtocolDefinition *definition =

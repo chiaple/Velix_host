@@ -7,7 +7,12 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <QJSEngine>
+
+#include "comm/pluginprotocol.h"
+#include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/pluginregistry.h"
 #include "ui/pluginmanager.h"
 #include "ui/plugintile.h"
 #include "velix/velixplugin.h"
@@ -17,7 +22,9 @@ class TestPlugins : public QObject
     Q_OBJECT
 
 private slots:
+    void init() { PluginRegistry::clear(); }  // 登记表是全局的：每个测试从头加载
     void loadExampleAndUse();
+    void protocolAndProcessorPlugins();
     void badFilesAreReported();
 };
 
@@ -75,9 +82,62 @@ void TestPlugins::badFilesAreReported()
     readme.close();
     PluginManager manager;
     manager.load({dir.path(), QStringLiteral(VELIX_TEST_PLUGIN_DIR), QStringLiteral(VELIX_TEST_PLUGIN_DIR)});
-    QCOMPARE(manager.tilePlugins().size(), 1);  // 同一个插件出现两次：第二次报重复
-    QCOMPARE(manager.errors().size(), 2);
+    QCOMPARE(manager.tilePlugins().size(), 1);  // 同一个文件夹出现两次：三个例子插件第二次都报重复
+    QCOMPARE(manager.errors().size(), 4);
     QVERIFY(manager.errors().at(0).contains(name));
+}
+
+// 协议插件进解码器、信号处理插件在 function 脚本里用(plugins.create)
+void TestPlugins::protocolAndProcessorPlugins()
+{
+    PluginManager manager;
+    manager.load({QStringLiteral(VELIX_TEST_PLUGIN_DIR)});
+    QVERIFY2(manager.errors().isEmpty(), qPrintable(manager.errors().join('\n')));
+    QCOMPARE(manager.loaded().size(), 3);
+    const VelixProtocolPlugin *protocol = PluginRegistry::protocol(QStringLiteral("example-frame"));
+    QVERIFY(protocol);
+    QVERIFY(PluginRegistry::processor(QStringLiteral("example-kalman")));
+
+    // A5 02 E8 03 FE FF + 异或；中间一行 # 文字；前面一个乱码字节
+    QByteArray frame = QByteArray::fromHex("A502E803FEFF");
+    quint8 check = 0;
+    for (const char c : frame)
+        check ^= quint8(c);
+    frame.append(char(check));
+    StreamDecoder decoder;
+    auto parser = std::make_unique<PluginProtocolParser>(protocol);
+    QCOMPARE(parser->channels().size(), 2);
+    QCOMPARE(parser->channels().at(0).unit, QStringLiteral("mV"));
+    decoder.setCustomParser(std::move(parser));
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    decoder.feed(QByteArray("\x11", 1) + frame + "#hello\n" + frame.left(3));  // 最后半帧：等着
+    decoder.feed(frame.mid(3));
+    QList<QList<float>> all;
+    for (const QList<QVariant> &signal : frames)
+        all += signal.first().value<QList<QList<float>>>();
+    QCOMPARE(all, (QList<QList<float>>{{1000.0f, -2.0f}, {1000.0f, -2.0f}}));
+    QCOMPARE(texts.size(), 1);
+    QCOMPARE(texts.first().first().toString(), QStringLiteral("hello"));
+
+    // 信号处理：卡尔曼滤波，第一下等于输入，后面往新的测量值慢慢靠
+    QJSEngine engine;
+    PluginRegistry::installScriptBridge(&engine);
+    const QJSValue result = engine.evaluate(QStringLiteral(
+        "const kf = plugins.create('example-kalman', {q: 0.001, r: 1});"
+        "const a = kf.process([10])[0];"
+        "const b = kf.process([20])[0];"
+        "[a, b, plugins.list().length]"));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QCOMPARE(result.property(0).toNumber(), 10.0);
+    const double b = result.property(1).toNumber();
+    QVERIFY(b > 10.0 && b < 20.0);
+    QCOMPARE(result.property(2).toInt(), 1);
+    // 没装的插件：抛错，说清楚
+    const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
+    QVERIFY(missing.isError());
+    QVERIFY(missing.toString().contains(QStringLiteral("nope")));
 }
 
 QTEST_MAIN(TestPlugins)
