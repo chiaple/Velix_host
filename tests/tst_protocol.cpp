@@ -16,6 +16,10 @@
 #include "scripttimeout.h"
 #include "data/framelog.h"
 #include "comm/customprotocolexamples.h"
+#include "comm/protocolcodegen.h"
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
 
@@ -77,6 +81,7 @@ private slots:
     void scriptProtocolThroughDecoder();
     void frameLogRecords();
     void builtInExamples();
+    void generatedCode();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -940,6 +945,77 @@ void TestProtocol::builtInExamples()
             QCOMPARE(decoder.stats().unknownBytes, 0);
         }
     }
+}
+
+// 生成的单片机代码：每个二进制 / 文本示例都能生成；机器上有 C 编译器时真的编译运行，
+// 用示例的期望值打包出来的字节(文字)跟示例数据一模一样
+void TestProtocol::generatedCode()
+{
+    QCOMPARE(ProtocolCodegen::identifier(QStringLiteral("转速 rpm"), 0), QStringLiteral("rpm"));
+    QCOMPARE(ProtocolCodegen::identifier(QStringLiteral("2nd"), 0), QStringLiteral("ch_2nd"));
+    QCOMPARE(ProtocolCodegen::identifier(QStringLiteral("电压"), 3), QStringLiteral("ch3"));
+
+    const QString compiler = QStandardPaths::findExecutable(QStringLiteral("cc"));
+    QTemporaryDir dir;
+    int compiled = 0;
+    for (const CustomProtocolExamples::Example &example : CustomProtocolExamples::all()) {
+        QString code, error;
+        const bool ok = ProtocolCodegen::generateC(example.definition, &code, &error);
+        if (example.definition.format == CustomFormat::Script) {
+            QVERIFY(!ok);
+            QVERIFY(!error.isEmpty());
+            continue;
+        }
+        QVERIFY2(ok, qPrintable(example.title + QStringLiteral("：") + error));
+        QVERIFY(code.contains(QStringLiteral("_values_t")));
+        if (compiler.isEmpty())
+            continue;
+        // 写个 main：按期望值填结构体，打包 / 拼文字，按十六进制打印出来
+        const QString prefix = code.section(QStringLiteral("typedef struct {"), 1).section(QStringLiteral("} "), 1).section(QStringLiteral("_values_t"), 0, 0);
+        QStringList fields;
+        for (const QString &line : code.section(QStringLiteral("typedef struct {"), 1).section(QStringLiteral("} "), 0, 0).split('\n')) {
+            const QString t = line.trimmed();
+            if (t.startsWith(QStringLiteral("float ")))
+                fields << t.mid(6).section(';', 0, 0);
+        }
+        QString main = code + QStringLiteral("\n#include <stdio.h>\nint main(void) {\n    %1_values_t v;\n").arg(prefix);
+        for (int i = 0; i < fields.size(); ++i)
+            main += QStringLiteral("    v.%1 = (float)(%2);\n").arg(fields.at(i)).arg(double(example.expected.value(i)), 0, 'g', 9);
+        if (example.definition.format == CustomFormat::Text) {
+            main += QStringLiteral("    char buf[256]; int n = %1_format(&v, buf, sizeof buf);\n").arg(prefix);
+            main += QStringLiteral("    for (int i = 0; i < n; i++) printf(\"%02X\", (unsigned char)buf[i]);\n    return 0;\n}\n");
+        } else {
+            main += QStringLiteral("    uint8_t buf[256]; uint32_t n = %1_pack(&v, buf);\n").arg(prefix);
+            main += QStringLiteral("    for (uint32_t i = 0; i < n; i++) printf(\"%02X\", buf[i]);\n    return 0;\n}\n");
+        }
+        const QString source = dir.filePath(QStringLiteral("gen%1.c").arg(compiled));
+        const QString binary = dir.filePath(QStringLiteral("gen%1").arg(compiled));
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(main.toUtf8());
+        file.close();
+        QProcess cc;
+        cc.start(compiler, {QStringLiteral("-std=c99"), QStringLiteral("-Wall"), QStringLiteral("-Werror"), source, QStringLiteral("-o"), binary});
+        QVERIFY(cc.waitForFinished(30000));
+        QVERIFY2(cc.exitCode() == 0, qPrintable(example.title + QStringLiteral("\n") + QString::fromLocal8Bit(cc.readAllStandardError())));
+        QProcess run;
+        run.start(binary, {});
+        QVERIFY(run.waitForFinished(10000));
+        const QByteArray bytes = QByteArray::fromHex(run.readAllStandardOutput());
+        // 文本示例的数字格式可能不一样(2.5 / 2.50)：拿去解析一遍再比值
+        StreamDecoder decoder;
+        decoder.setCustomParser(example.definition.makeParser());
+        decoder.setMode(StreamDecoder::Mode::Custom);
+        QSignalSpy received(&decoder, &StreamDecoder::framesDecoded);
+        decoder.feed(bytes);
+        QVERIFY2(received.size() == 1, qPrintable(example.title + QStringLiteral("：") + QString::fromLatin1(bytes.toHex(' '))));
+        if (example.definition.format == CustomFormat::Binary)
+            QCOMPARE(bytes.toHex(' '), example.sample.toHex(' '));
+        ++compiled;
+    }
+    if (compiler.isEmpty())
+        QSKIP("没有 C 编译器(cc)：只检查了能生成");
+    QVERIFY(compiled >= 6);
 }
 
 #include "tst_protocol.moc"

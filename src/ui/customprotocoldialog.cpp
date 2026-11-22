@@ -6,6 +6,10 @@
 #include <QRegularExpression>
 
 #include <QCheckBox>
+#include <QClipboard>
+#include <QFileDialog>
+#include <QGuiApplication>
+#include <QFile>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -34,6 +38,7 @@
 #include <cmath>
 
 #include "comm/customprotocolexamples.h"
+#include "comm/protocolcodegen.h"
 #include "comm/customprotocolstore.h"
 #include "comm/scriptprotocol.h"
 #include "data/functionscript.h"
@@ -464,6 +469,54 @@ void CustomProtocolDialog::buildUi()
     testLayout->addLayout(testButtonRow);
     testLayout->addWidget(m_testOutput, 1);
     tabs->addTab(testPage, tr("解析测试"));
+
+    // 单片机代码：按现在表单里的定义生成发送用的 C 代码(切到这一页时重新生成)
+    auto *codePage = new QWidget(tabs);
+    auto *codeLayout = new QVBoxLayout(codePage);
+    auto *codeHint = new QLabel(tr("复制进单片机工程(或者存成 .h 包含进去)：填好结构体里的实际值，调 xxx_pack 打包成一帧再发出去；"
+                                   "文本模板生成的是 xxx_format。协议改了回到这一页会重新生成"),
+                                codePage);
+    codeHint->setProperty("role", "hint");
+    codeHint->setWordWrap(true);
+    HelpText::attach(codeHint);
+    auto *code = new QPlainTextEdit(codePage);
+    code->setObjectName(QStringLiteral("protocolCode"));
+    code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    code->setReadOnly(true);
+    code->setLineWrapMode(QPlainTextEdit::NoWrap);
+    auto *copy = new QPushButton(tr("复制"), codePage);
+    auto *save = new QPushButton(tr("存成 .h…"), codePage);
+    auto *codeButtons = new QHBoxLayout;
+    codeButtons->addStretch();
+    codeButtons->addWidget(copy);
+    codeButtons->addWidget(save);
+    codeLayout->addWidget(codeHint);
+    codeLayout->addWidget(code, 1);
+    codeLayout->addLayout(codeButtons);
+    const int codeTab = tabs->addTab(codePage, tr("单片机代码"));
+    auto regenerate = [this, code, copy, save] {
+        CustomProtocolDefinition definition;
+        QString error;
+        QString text;
+        const bool ok = formDefinition(&definition, &error) && ProtocolCodegen::generateC(definition, &text, &error);
+        code->setPlainText(ok ? text : tr("生成不了：%1").arg(error));
+        copy->setEnabled(ok);
+        save->setEnabled(ok);
+    };
+    connect(tabs, &QTabWidget::currentChanged, this, [regenerate, codeTab](int index) {
+        if (index == codeTab)
+            regenerate();
+    });
+    connect(copy, &QPushButton::clicked, this, [code] { QGuiApplication::clipboard()->setText(code->toPlainText()); });
+    connect(save, &QPushButton::clicked, this, [this, code] {
+        const QString path = QFileDialog::getSaveFileName(this, tr("存成 C 头文件"), m_name->text().trimmed() + QStringLiteral("_protocol.h"),
+                                                          tr("C 头文件 (*.h)"));
+        if (path.isEmpty())
+            return;
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(code->toPlainText().toUtf8()) < 0)
+            QMessageBox::warning(this, tr("存成 C 头文件"), tr("写不进 %1：%2").arg(path, file.errorString()));
+    });
 
     auto *top = new QHBoxLayout;
     top->addWidget(left);

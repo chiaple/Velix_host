@@ -1,0 +1,297 @@
+#include "comm/protocolcodegen.h"
+
+#include <QCoreApplication>
+#include <QSet>
+#include <QStringList>
+
+#include <algorithm>
+
+#include "comm/customprotocol.h"
+
+namespace ProtocolCodegen {
+namespace {
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("ProtocolCodegen", text);
+}
+
+QString hexByte(quint8 value)
+{
+    return QStringLiteral("0x%1").arg(value, 2, 16, QLatin1Char('0')).toUpper().replace(QLatin1String("0X"), QLatin1String("0x"));
+}
+
+QString number(double value)
+{
+    QString text = QString::number(value, 'g', 9);
+    if (!text.contains(QLatin1Char('.')) && !text.contains(QLatin1Char('e')))
+        text += QStringLiteral(".0");
+    return text + QLatin1Char('f');
+}
+
+// 注释里不能出现 */
+QString comment(QString text)
+{
+    return text.replace(QLatin1String("*/"), QLatin1String("* /"));
+}
+
+const char *cType(CustomFieldType type)
+{
+    switch (type) {
+    case CustomFieldType::UInt8: return "uint8_t";
+    case CustomFieldType::Int8: return "int8_t";
+    case CustomFieldType::UInt16: return "uint16_t";
+    case CustomFieldType::Int16: return "int16_t";
+    case CustomFieldType::UInt32: return "uint32_t";
+    case CustomFieldType::Int32: return "int32_t";
+    case CustomFieldType::Float32: return "float";
+    case CustomFieldType::Float64: return "double";
+    }
+    return "uint8_t";
+}
+
+bool isFloat(CustomFieldType type)
+{
+    return type == CustomFieldType::Float32 || type == CustomFieldType::Float64;
+}
+
+QString checksumFunction(Checksum::Type type, const QString &prefix)
+{
+    const QString head = QStringLiteral("static %1 %2_%3(const uint8_t *p, uint32_t n)\n{\n");
+    switch (type) {
+    case Checksum::Type::Sum8:
+        return head.arg(QStringLiteral("uint8_t"), prefix, QStringLiteral("sum8"))
+               + QStringLiteral("    uint8_t s = 0;\n    while (n--) s = (uint8_t)(s + *p++);\n    return s;\n}\n");
+    case Checksum::Type::Xor8:
+        return head.arg(QStringLiteral("uint8_t"), prefix, QStringLiteral("xor8"))
+               + QStringLiteral("    uint8_t s = 0;\n    while (n--) s ^= *p++;\n    return s;\n}\n");
+    case Checksum::Type::Crc8:
+        return head.arg(QStringLiteral("uint8_t"), prefix, QStringLiteral("crc8"))
+               + QStringLiteral("    uint8_t crc = 0;\n    while (n--) {\n        crc ^= *p++;\n"
+                                "        for (int b = 0; b < 8; b++) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);\n"
+                                "    }\n    return crc;\n}\n");
+    case Checksum::Type::Crc16Modbus:
+        return head.arg(QStringLiteral("uint16_t"), prefix, QStringLiteral("crc16_modbus"))
+               + QStringLiteral("    uint16_t crc = 0xFFFF;\n    while (n--) {\n        crc ^= *p++;\n"
+                                "        for (int b = 0; b < 8; b++) crc = (crc & 1) ? (uint16_t)((crc >> 1) ^ 0xA001) : (uint16_t)(crc >> 1);\n"
+                                "    }\n    return crc;\n}\n");
+    case Checksum::Type::Crc16Ccitt:
+        return head.arg(QStringLiteral("uint16_t"), prefix, QStringLiteral("crc16_ccitt"))
+               + QStringLiteral("    uint16_t crc = 0xFFFF;\n    while (n--) {\n        crc ^= (uint16_t)(*p++) << 8;\n"
+                                "        for (int b = 0; b < 8; b++) crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);\n"
+                                "    }\n    return crc;\n}\n");
+    case Checksum::Type::Crc32:
+        return head.arg(QStringLiteral("uint32_t"), prefix, QStringLiteral("crc32"))
+               + QStringLiteral("    uint32_t crc = 0xFFFFFFFFu;\n    while (n--) {\n        crc ^= *p++;\n"
+                                "        for (int b = 0; b < 8; b++) crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320u : crc >> 1;\n"
+                                "    }\n    return ~crc;\n}\n");
+    case Checksum::Type::None:
+        break;
+    }
+    return {};
+}
+
+QString checksumCall(Checksum::Type type)
+{
+    switch (type) {
+    case Checksum::Type::Sum8: return QStringLiteral("sum8");
+    case Checksum::Type::Xor8: return QStringLiteral("xor8");
+    case Checksum::Type::Crc8: return QStringLiteral("crc8");
+    case Checksum::Type::Crc16Modbus: return QStringLiteral("crc16_modbus");
+    case Checksum::Type::Crc16Ccitt: return QStringLiteral("crc16_ccitt");
+    case Checksum::Type::Crc32: return QStringLiteral("crc32");
+    case Checksum::Type::None: break;
+    }
+    return {};
+}
+
+} // namespace
+
+QString identifier(const QString &name, int index)
+{
+    QString out;
+    for (const QChar c : name) {
+        if ((c >= QLatin1Char('a') && c <= QLatin1Char('z')) || (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+            || (c >= QLatin1Char('0') && c <= QLatin1Char('9')) || c == QLatin1Char('_'))
+            out += c;
+        else if (!out.endsWith(QLatin1Char('_')) && !out.isEmpty())
+            out += QLatin1Char('_');
+    }
+    while (out.endsWith(QLatin1Char('_')))
+        out.chop(1);
+    if (out.isEmpty())
+        return QStringLiteral("ch%1").arg(index);
+    if (out.at(0).isDigit())
+        out.prepend(QStringLiteral("ch_"));
+    return out;
+}
+
+bool generateC(const CustomProtocolDefinition &definition, QString *code, QString *error)
+{
+    auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (definition.format == CustomFormat::Script)
+        return fail(tr("JavaScript 函数格式的协议没法反推出发送代码：parse 只说怎么拆，不说怎么拼"));
+    QString validateError;
+    if (!definition.validate(&validateError))
+        return fail(validateError);
+
+    QString prefix = identifier(definition.name, 0).toLower();
+    if (prefix.startsWith(QLatin1String("ch")) && !definition.name.startsWith(QLatin1String("ch"), Qt::CaseInsensitive))
+        prefix = QStringLiteral("proto");  // 名字全是中文 / 数字：用个通用的前缀
+    const QString upper = prefix.toUpper();
+    const QList<ChannelMeta> channels = definition.channels();
+    QStringList names;
+    QSet<QString> used;
+    for (int i = 0; i < channels.size(); ++i) {
+        QString name = identifier(channels.at(i).name, i);
+        while (used.contains(name))
+            name += QLatin1Char('_');
+        used.insert(name);
+        names << name;
+    }
+
+    QString c;
+    c += QStringLiteral("/* %1\n").arg(comment(tr("由 Velix 上位机按自定义协议「%1」生成，复制进单片机工程就能用。").arg(definition.name)));
+    c += QStringLiteral(" * %1\n */\n").arg(comment(tr("协议改了要重新生成；只用到 stdint.h、string.h%1。")
+                                                     .arg(definition.format == CustomFormat::Text ? tr("、stdio.h") : QString())));
+    c += QStringLiteral("#ifndef %1_PROTOCOL_H\n#define %1_PROTOCOL_H\n\n#include <stdint.h>\n#include <string.h>\n").arg(upper);
+    if (definition.format == CustomFormat::Text)
+        c += QStringLiteral("#include <stdio.h>\n");
+    c += QStringLiteral("\n/* %1 */\ntypedef struct {\n").arg(comment(tr("每个通道的实际值(跟上位机通道列表里看到的一样)")));
+    for (int i = 0; i < channels.size(); ++i) {
+        const QString note = channels.at(i).unit.isEmpty() ? channels.at(i).name
+                                                            : QStringLiteral("%1 (%2)").arg(channels.at(i).name, channels.at(i).unit);
+        c += QStringLiteral("    float %1; /* %2 */\n").arg(names.at(i), comment(note));
+    }
+    c += QStringLiteral("} %1_values_t;\n\n").arg(prefix);
+
+    if (definition.format == CustomFormat::Text) {
+        // 文本：第一行模板，{名字:单位} 换成 %g，{*} 不写，{{ }} 是花括号，% 写两遍
+        const QString pattern = definition.templates.value(0);
+        QString format;
+        QStringList args;
+        for (int i = 0; i < pattern.size(); ++i) {
+            const QChar ch = pattern.at(i);
+            if (ch == QLatin1Char('{') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('{')) {
+                format += QLatin1Char('{');
+                ++i;
+            } else if (ch == QLatin1Char('}') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('}')) {
+                format += QLatin1Char('}');
+                ++i;
+            } else if (ch == QLatin1Char('{')) {
+                const int end = pattern.indexOf(QLatin1Char('}'), i);
+                const QString inner = pattern.mid(i + 1, end - i - 1).trimmed();
+                i = end;
+                if (inner == QLatin1String("*"))
+                    continue;
+                const QString name = inner.section(QLatin1Char(':'), 0, 0).trimmed();
+                const int index = int(std::find_if(channels.begin(), channels.end(),
+                                                   [&](const ChannelMeta &m) { return m.name == name; })
+                                      - channels.begin());
+                format += QStringLiteral("%g");
+                args << QStringLiteral("(double)v->%1").arg(names.value(index, QStringLiteral("ch0")));
+            } else if (ch == QLatin1Char('%')) {
+                format += QStringLiteral("%%");
+            } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\\')) {
+                format += QLatin1Char('\\') + ch;
+            } else {
+                format += ch;
+            }
+        }
+        c += QStringLiteral("/* %1 */\n").arg(comment(tr("拼一行文字(带换行)到 buf，返回写了多少字节；单片机的 printf 要打开浮点支持")));
+        c += QStringLiteral("static inline int %1_format(const %1_values_t *v, char *buf, size_t size)\n{\n").arg(prefix);
+        c += QStringLiteral("    return snprintf(buf, size, \"%1\\n\"%2);\n}\n")
+                 .arg(format, args.isEmpty() ? QString() : QStringLiteral(", ") + args.join(QStringLiteral(", ")));
+        c += QStringLiteral("\n#endif\n");
+        *code = c;
+        return true;
+    }
+
+    // 二进制帧：算出帧长。固定长度就是它；长度字段的按「所有正偏移的字段都在」算，负偏移的(校验、帧尾)接在后面
+    const CustomLength &length = definition.length;
+    int total = length.frameLength;
+    int payload = 0;
+    if (length.mode == CustomLength::Mode::Field) {
+        int end = qMax(int(definition.header.size()), length.offset + length.size);
+        int tailRoom = int(definition.tail.size());
+        for (const CustomField &field : definition.fields) {
+            const int size = CustomProtocolDefinition::typeSize(field.type);
+            if (field.offset >= 0)
+                end = qMax(end, field.offset + size);
+            else
+                tailRoom = qMax(tailRoom, -field.offset);
+        }
+        const int checkSize = CustomProtocolDefinition::checksumSize(definition.checksum.type);
+        if (definition.checksum.type != Checksum::Type::None) {
+            if (definition.checksum.offset >= 0)
+                end = qMax(end, definition.checksum.offset + checkSize);
+            else
+                tailRoom = qMax(tailRoom, -definition.checksum.offset);
+        }
+        if (length.includesHeader) {
+            total = end + tailRoom;
+        } else {
+            payload = qMax(0, end - length.payloadStart);
+            total = length.payloadStart + payload + length.trailerLength;
+        }
+    }
+    auto at = [total](int offset) { return offset >= 0 ? offset : total + offset; };
+
+    if (definition.checksum.type != Checksum::Type::None)
+        c += checksumFunction(definition.checksum.type, prefix) + QLatin1Char('\n');
+    c += QStringLiteral("/* %1 */\n").arg(comment(tr("按字节序写 n 个字节")));
+    c += QStringLiteral("static inline void %1_put(uint8_t *p, uint64_t v, int n, int big)\n{\n"
+                        "    for (int i = 0; i < n; i++) p[big ? n - 1 - i : i] = (uint8_t)(v >> (8 * i));\n}\n\n")
+             .arg(prefix);
+    c += QStringLiteral("#define %1_FRAME_SIZE %2u\n\n").arg(upper).arg(total);
+    c += QStringLiteral("/* %1 */\n").arg(comment(tr("打包一帧到 buf(至少 %1_FRAME_SIZE 字节)，返回帧长；值按「原始值 = (实际值 − 偏移) / 系数」换算").arg(upper)));
+    c += QStringLiteral("static inline uint32_t %1_pack(const %1_values_t *v, uint8_t *buf)\n{\n").arg(prefix);
+    c += QStringLiteral("    memset(buf, 0, %1_FRAME_SIZE);\n").arg(upper);
+    for (int i = 0; i < definition.header.size(); ++i)
+        c += QStringLiteral("    buf[%1] = %2;\n").arg(i).arg(hexByte(quint8(definition.header.at(i))));
+    if (length.mode == CustomLength::Mode::Field)
+        c += QStringLiteral("    %1_put(buf + %2, %3u, %4, %5); /* %6 */\n")
+                 .arg(prefix).arg(length.offset).arg(length.includesHeader ? total : payload).arg(length.size)
+                 .arg(length.endian == CustomEndianness::Big ? 1 : 0)
+                 .arg(comment(length.includesHeader ? tr("长度：整帧") : tr("长度：数据部分")));
+    for (int i = 0; i < definition.fields.size(); ++i) {
+        const CustomField &field = definition.fields.at(i);
+        const int size = CustomProtocolDefinition::typeSize(field.type);
+        const int pos = at(field.offset);
+        const QString value = field.bias != 0.0
+                                  ? QStringLiteral("(v->%1 - %2) / %3").arg(names.at(i), number(field.bias), number(field.scale))
+                                  : (field.scale != 1.0 ? QStringLiteral("v->%1 / %2").arg(names.at(i), number(field.scale))
+                                                        : QStringLiteral("v->%1").arg(names.at(i)));
+        const int big = field.endian == CustomEndianness::Big ? 1 : 0;
+        c += QStringLiteral("    { /* %1 */\n").arg(comment(field.name));
+        if (isFloat(field.type)) {
+            const QString bits = size == 4 ? QStringLiteral("uint32_t") : QStringLiteral("uint64_t");
+            c += QStringLiteral("        %1 f = (%1)(%2);\n        %3 raw;\n        memcpy(&raw, &f, sizeof raw);\n")
+                     .arg(QLatin1String(cType(field.type)), value, bits);
+        } else {
+            c += QStringLiteral("        float x = %1;\n        %2 raw = (%2)(x >= 0 ? x + 0.5f : x - 0.5f);\n")
+                     .arg(value, QLatin1String(cType(field.type)));
+        }
+        c += QStringLiteral("        %1_put(buf + %2, (uint64_t)raw, %3, %4);\n    }\n").arg(prefix).arg(pos).arg(size).arg(big);
+    }
+    for (int i = 0; i < definition.tail.size(); ++i)
+        c += QStringLiteral("    buf[%1] = %2;\n").arg(total - definition.tail.size() + i).arg(hexByte(quint8(definition.tail.at(i))));
+    if (definition.checksum.type != Checksum::Type::None) {
+        const CustomChecksum &check = definition.checksum;
+        const int size = check.size > 0 ? check.size : CustomProtocolDefinition::checksumSize(check.type);
+        const int from = at(check.from), to = at(check.to);
+        c += QStringLiteral("    %1_put(buf + %2, %3%1_%4(buf + %5, %6u), %7, %8); /* %9 */\n")
+                 .arg(prefix).arg(at(check.offset)).arg(check.complement ? QStringLiteral("~") : QString(), checksumCall(check.type))
+                 .arg(from).arg(to - from).arg(size).arg(check.endian == CustomEndianness::Big ? 1 : 0)
+                 .arg(comment(tr("校验：第 %1 ~ %2 字节").arg(from).arg(to - 1)));
+    }
+    c += QStringLiteral("    return %1_FRAME_SIZE;\n}\n\n#endif\n").arg(upper);
+    *code = c;
+    return true;
+}
+
+} // namespace ProtocolCodegen
