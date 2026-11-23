@@ -54,6 +54,7 @@
 #include "ui/consoletile.h"
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
+#include "ui/statictile.h"
 #include "ui/numbertile.h"
 #include "ui/arraytile.h"
 #include "ui/barstile.h"
@@ -107,6 +108,7 @@ const TileKind kTileKinds[] = {
     {"knob", QT_TRANSLATE_NOOP("Workspace", "旋钮"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "用旋钮调节参数，支持连续变化和松开触发。")},
     {"joystick", QT_TRANSLATE_NOOP("Workspace", "摇杆"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "通过二维摇杆发送 X/Y 指令，支持死区和回中。")},
     {"number", QT_TRANSLATE_NOOP("Workspace", "数值输入"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "精确输入数值，发送参数或修改共享变量。")},
+    {"static", QT_TRANSLATE_NOOP("Workspace", "静态通道"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "列出设备用 #VAL 发的静态通道：模式、故障码这类变了才发的值，可以换成文字，变了闪一下。")},
     {"indicator", QT_TRANSLATE_NOOP("Workspace", "状态灯"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "根据通道或变量状态显示指示灯。")},
     {"value", QT_TRANSLATE_NOOP("Workspace", "数值显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "醒目显示实时通道数值和单位。")},
     {"gauge", QT_TRANSLATE_NOOP("Workspace", "仪表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "用仪表指针直观显示速度、电压等实时数值。")},
@@ -713,6 +715,8 @@ Tile *Workspace::createTile(const QString &type)
         tile = new JoystickTile(tr("摇杆 %1").arg(number));
     else if (type == QLatin1String("number"))
         tile = new NumberTile(tr("数值输入 %1").arg(number), m_automation, m_commands);
+    else if (type == QLatin1String("static"))
+        tile = new StaticTile(tr("静态通道 %1").arg(number), m_store);
     else if (type == QLatin1String("indicator"))
         tile = new IndicatorTile(tr("状态灯 %1").arg(number), m_store, m_automation);
     else if (type == QLatin1String("value"))

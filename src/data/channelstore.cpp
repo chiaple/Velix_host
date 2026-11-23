@@ -1,5 +1,6 @@
 #include "data/channelstore.h"
 #include <algorithm>
+#include <QDateTime>
 #include <QJsonObject>
 
 #include <cmath>
@@ -108,6 +109,10 @@ QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const
         }
         if (channel.stale)
             changed = true;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (!(channel.heldValue == values.at(i)) || channel.stale)
+            channel.changedMs = now;
+        channel.updatedMs = now;
         channel.heldValue = values.at(i);
         channel.stale = false;
         // 最新那一帧也改成新值：设备暂时没发波形时，数值、控件也马上看得到

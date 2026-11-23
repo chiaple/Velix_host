@@ -46,6 +46,8 @@ public:
         bool staticChannel = false;
         float heldValue = std::numeric_limits<float>::quiet_NaN();
         bool stale = false;  // 上次连接 / 上次运行留下的值，这次设备还没发过
+        qint64 updatedMs = 0;  // 设备最后一次发这个值的时刻(QDateTime 毫秒)；0 = 这次还没发过
+        qint64 changedMs = 0;  // 值最后一次变的时刻(静态通道控件按它闪一下)
         QColor color;
         RingBuffer<float> samples;
     };

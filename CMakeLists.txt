@@ -414,6 +414,8 @@ qt_add_executable(appVelixHost
     src/ui/numbertile.cpp
     src/ui/indicatortile.h
     src/ui/indicatortile.cpp
+    src/ui/statictile.h
+    src/ui/statictile.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
     src/ui/valuetile.h
@@ -880,6 +882,7 @@ add_test(NAME tst_knobtile COMMAND tst_knobtile)
 qt_add_executable(tst_rotor tests/tst_rotor.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/rotortile.cpp src/ui/rotortile.h
+    src/ui/statictile.cpp src/ui/statictile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
 )

@@ -4,10 +4,12 @@
 #include <QtTest>
 
 #include <cmath>
+#include <limits>
 
 #include "analysis/rotorangle.h"
 #include "data/channelstore.h"
 #include "ui/rotortile.h"
+#include "ui/statictile.h"
 #include "ui/theme.h"
 
 class TestRotor : public QObject
@@ -20,6 +22,7 @@ private slots:
     void tileAnglesAndError();
     void settingsRoundTrip();
     void view3d();
+    void staticTile();
 };
 
 void TestRotor::conversions()
@@ -134,6 +137,40 @@ void TestRotor::view3d()
     RotorTile old(QStringLiteral("o"), &store);
     old.loadJson(QJsonObject{{"settings", QJsonObject{{"measured", 0}}}});
     QVERIFY(!old.settings().view3d);
+}
+
+// 静态通道控件：默认列出所有静态通道，可以只挑几个；值换成文字；存取设置；画出来不崩。
+// (放在这里是因为这个测试程序已经带着主题颜色表)设了 VELIX_STATIC_SHOT 时把画面存下来看
+void TestRotor::staticTile()
+{
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
+    StaticTile tile(QStringLiteral("s"), &store);
+    QVERIFY(tile.shownChannels().isEmpty());
+    store.setStaticValues({{QStringLiteral("模式"), QString()}, {QStringLiteral("故障码"), QString()},
+                           {QStringLiteral("目标转速"), QStringLiteral("rpm")}},
+                          {2, 0, 1500});
+    QCOMPARE(tile.shownChannels().size(), 3);  // 全部
+    tile.setValueLabels(QStringLiteral("模式"), QStringLiteral("0=停机, 1=运行，2=位置环; 0x10=标定"));
+    QCOMPARE(tile.valueText(QStringLiteral("模式"), 2.0f), QStringLiteral("位置环"));
+    QCOMPARE(tile.valueText(QStringLiteral("模式"), 16.0f), QStringLiteral("标定"));
+    QCOMPARE(tile.valueText(QStringLiteral("模式"), 7.0f), QStringLiteral("7"));  // 没写到的显示数
+    QCOMPARE(tile.valueText(QStringLiteral("故障码"), std::numeric_limits<float>::quiet_NaN()), QStringLiteral("—"));
+    tile.setChannels({QStringLiteral("故障码"), QStringLiteral("还没出现")});
+    QCOMPARE(tile.shownChannels(), (QList<int>{2}));
+
+    StaticTile again(QStringLiteral("t"), &store);
+    again.loadJson(tile.toJson());
+    QCOMPARE(again.channels(), tile.channels());
+    QCOMPARE(again.valueText(QStringLiteral("模式"), 1.0f), QStringLiteral("运行"));
+
+    tile.setChannels({});
+    store.setStaticValues({{QStringLiteral("故障码"), QString()}}, {3});  // 刚变：边框亮
+    tile.resize(420, 200);
+    const QImage image = tile.grab().toImage();
+    if (!qEnvironmentVariableIsEmpty("VELIX_STATIC_SHOT"))
+        image.save(qEnvironmentVariable("VELIX_STATIC_SHOT"));
+    QVERIFY(!image.isNull());
 }
 
 #include "tst_rotor.moc"
