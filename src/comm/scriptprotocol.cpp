@@ -72,6 +72,12 @@ const char *const kWrapper = R"JS(
             if (r.skip !== undefined) return {kind: "skip", length: +r.skip};
             if (r.length === undefined) return {kind: "noLength"};
             if (r.text !== undefined) return {kind: "text", length: +r.length, text: "" + r.text};
+            var st = r["static"];
+            if (st !== undefined && r.values === undefined) {
+                var keys = [], vals = [];
+                for (var k in st) { keys.push("" + k); vals.push(+st[k]); }
+                return {kind: "static", length: +r.length, keys: keys, values: vals};
+            }
             if (r.values === undefined) return {kind: "consume", length: +r.length};
             var values = [];
             if (Array.isArray(r.values) || ArrayBuffer.isView(r.values)) {
@@ -183,6 +189,27 @@ ScriptProtocolParser::Result ScriptProtocolParser::parse(QByteArrayView data) co
                 result.text = value.property(QStringLiteral("text")).toString();
             } else if (kind == QLatin1String("consume")) {
                 result.kind = Result::Consume;
+            } else if (kind == QLatin1String("static")) {
+                // 静态通道：{length, static: {模式: 2, "目标转速[rpm]": 1500}}，名字可以带 [单位]
+                result.kind = Result::Static;
+                const QJSValue keys = value.property(QStringLiteral("keys"));
+                const QJSValue values = value.property(QStringLiteral("values"));
+                const int count = keys.property(QStringLiteral("length")).toInt();
+                for (int i = 0; i < count; ++i) {
+                    QString key = keys.property(quint32(i)).toString().trimmed();
+                    ChannelMeta meta;
+                    const qsizetype open = key.indexOf(QLatin1Char('['));
+                    if (open > 0 && key.endsWith(QLatin1Char(']'))) {
+                        meta.unit = key.mid(open + 1, key.size() - open - 2).trimmed();
+                        key = key.left(open).trimmed();
+                    }
+                    meta.name = key;
+                    const double number = values.property(quint32(i)).toNumber();
+                    if (meta.name.isEmpty() || !std::isfinite(number))
+                        continue;
+                    result.staticNames.append(meta);
+                    result.values.append(float(number));
+                }
             } else {
                 result.kind = Result::Frame;
                 const QJSValue values = value.property(QStringLiteral("values"));
@@ -230,6 +257,11 @@ Message ScriptProtocolParser::take(QByteArrayView data, qsizetype length)
     case Result::Text:
         message.kind = Message::Kind::Text;
         message.text = result.text;
+        break;
+    case Result::Static:
+        message.kind = result.staticNames.isEmpty() ? Message::Kind::Discarded : Message::Kind::StaticValues;
+        message.channels = result.staticNames;
+        message.values = result.values;
         break;
     default:  // skip / consume：吃掉这些字节
         message.kind = Message::Kind::Discarded;

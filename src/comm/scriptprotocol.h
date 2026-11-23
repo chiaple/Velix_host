@@ -19,6 +19,7 @@ struct CustomProtocolDefinition;
 //   {length: n, values: [1.5, 2] 或 {Speed: 1500}}  开头 n 个字节是一帧数据(按 channels 的顺序 / 名字)
 //   {length: n, text: "..."}                        开头 n 个字节是一行文字(显示在命令行)
 //   {length: n}                                     开头 n 个字节有用但不出数(心跳、应答)，吃掉
+//   {length: n, static: {模式: 2, "转速[rpm]": 1500}} 开头 n 个字节是静态通道(变了才发的值，见 ChannelStore::setStaticValues)
 //   {skip: n}                                       开头 n 个字节认不出，丢掉(计入「未识别」)
 //   不返回(undefined / null)                        还没收全，等更多数据
 // 脚本里还能用一组小函数：u8 / i8、u16le / u16be / i16le / i16be、u32* / i32*、f32* / f64*(取数)，
@@ -33,10 +34,11 @@ public:
     // 一次 parse 的结果(解析测试也用)
     struct Result
     {
-        enum Kind { NeedMore, Skip, Frame, Text, Consume, Error };
+        enum Kind { NeedMore, Skip, Frame, Text, Consume, Error, Static };
         Kind kind = NeedMore;
         qsizetype length = 0;
-        QList<float> values;
+        QList<float> values;            // Frame：各通道；Static：跟 staticNames 一一对应
+        QList<ChannelMeta> staticNames;  // Static(返回了 static)：静态通道的名字、单位
         QString text;
         QString error;
     };

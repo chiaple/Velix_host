@@ -965,6 +965,9 @@ QJsonObject Workspace::saveLayout() const
             unitMap.insert(QString::number(it.key()), it.value());
         layout.insert("channelUnits", unitMap);
     }
+    const QJsonArray staticChannels = m_store->staticChannelsJson();  // 静态通道：名字、位置、最后的值
+    if (!staticChannels.isEmpty())
+        layout.insert("staticChannels", staticChannels);
     if (m_functions) {
         const QJsonArray functions = m_functions->functions();
         if (!functions.isEmpty())
@@ -1001,6 +1004,8 @@ void Workspace::restoreLayout(const QJsonObject &layout)
 
     // function 定义要在恢复页面控件之前放好，控件里的通道下标才能对得上。
     // 老布局的虚拟通道一起转成 function，放回原来的位置
+    // 静态通道先放回原位(值标成「上次的」)，再放 function：通道编号才都对得上。老布局没有这一项
+    m_store->restoreStaticChannels(layout.value("staticChannels").toArray());
     if (m_functions)
         m_functions->setDefinitions(layout.value("functions").toArray(), layout.value("virtualChannels").toArray());
 

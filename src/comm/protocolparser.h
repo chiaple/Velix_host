@@ -22,6 +22,7 @@ struct Message
         ChannelInfo,  // 设备发来的通道名称和单位
         FrameInterval,  // 设备发来的每帧间隔(#DT 100us)
         DeviceId,       // 设备发来的代号(#ID 电机板v2)：上位机按代号套用用户存的通道名、单位
+        StaticValues,   // 静态通道(#VAL 模式=2,故障码=1)：channels 是名字 / 单位，values 是值，变了才发
         Discarded,    // 格式上像，但不能信(比如通道数对不上的一帧)：吃掉这些字节，计入"未识别"
         Image,        // 一张图(VXIM 图像帧)
     };

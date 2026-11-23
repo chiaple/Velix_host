@@ -1,4 +1,6 @@
 #include "data/channelstore.h"
+#include <algorithm>
+#include <QJsonObject>
 
 #include <cmath>
 #include <limits>
@@ -46,7 +48,7 @@ void ChannelStore::appendFrames(const QList<QList<float>> &frames)
         ensureChannels(int(qMin<qsizetype>(frame.size(), kMaxChannels)));
 
         for (Channel &channel : m_channels)
-            channel.samples.push(kNaN);
+            channel.samples.push(channel.staticChannel ? channel.heldValue : kNaN);  // 静态通道：每帧补上记住的值
         for (int i = 0; i < actualChannelCount() && i < frame.size(); ++i) {
             auto &samples = m_channels[size_t(actualChannelIndex(i))].samples;
             samples.setAt(samples.size() - 1, frame[i]);
@@ -71,6 +73,105 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
         refreshUnit(index);
     }
     emit channelsChanged();
+}
+
+QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const QList<float> &values)
+{
+    QStringList created;
+    bool changed = false;
+    for (int i = 0; i < names.size() && i < values.size(); ++i) {
+        const QString name = names.at(i).name.trimmed();
+        if (name.isEmpty())
+            continue;
+        int index = -1;
+        for (int c = 0; c < count(); ++c) {
+            if (m_channels[size_t(c)].staticChannel && m_channels[size_t(c)].deviceName == name) {
+                index = c;
+                break;
+            }
+        }
+        if (index < 0) {
+            if (staticChannelCount() >= kMaxStaticChannels)
+                continue;  // 名字写错、一直变：最多这么多个，不刷出一大串
+            index = addVirtualChannel(name, names.at(i).unit, QColor(kPalette[count() % kPaletteSize]));
+            m_channels[size_t(index)].staticChannel = true;
+            refreshName(index);  // 用户在这个位置改过名(代号、布局里记着的)就用改的
+            refreshUnit(index);
+            created << name;
+            changed = true;
+        }
+        Channel &channel = m_channels[size_t(index)];
+        if (!names.at(i).unit.isEmpty() && names.at(i).unit != channel.deviceUnit) {
+            channel.deviceUnit = names.at(i).unit;
+            refreshUnit(index);
+            changed = true;
+        }
+        if (channel.stale)
+            changed = true;
+        channel.heldValue = values.at(i);
+        channel.stale = false;
+        // 最新那一帧也改成新值：设备暂时没发波形时，数值、控件也马上看得到
+        if (channel.samples.size() > 0)
+            channel.samples.setAt(channel.samples.size() - 1, values.at(i));
+    }
+    if (changed)
+        emit channelsChanged();
+    return created;
+}
+
+int ChannelStore::staticChannelCount() const
+{
+    return int(std::count_if(m_channels.begin(), m_channels.end(), [](const Channel &c) { return c.staticChannel; }));
+}
+
+QJsonArray ChannelStore::staticChannelsJson() const
+{
+    QJsonArray list;
+    for (int i = 0; i < count(); ++i) {
+        const Channel &channel = m_channels[size_t(i)];
+        if (!channel.staticChannel)
+            continue;
+        QJsonObject json{{"name", channel.deviceName}, {"slot", i}};
+        if (!channel.deviceUnit.isEmpty())
+            json.insert("unit", channel.deviceUnit);
+        if (std::isfinite(channel.heldValue))
+            json.insert("value", double(channel.heldValue));
+        list.append(json);
+    }
+    return list;
+}
+
+void ChannelStore::restoreStaticChannels(const QJsonArray &channels)
+{
+    // 按位置从小到大放回去：前面不够就补设备通道占位(跟 function 恢复位置一样)
+    QList<QJsonObject> sorted;
+    for (const QJsonValue &value : channels)
+        sorted.append(value.toObject());
+    std::sort(sorted.begin(), sorted.end(),
+              [](const QJsonObject &a, const QJsonObject &b) { return a.value("slot").toInt() < b.value("slot").toInt(); });
+    for (const QJsonObject &json : std::as_const(sorted)) {
+        const QString name = json.value("name").toString().trimmed();
+        if (name.isEmpty())
+            continue;
+        bool exists = false;
+        for (const Channel &channel : m_channels)
+            exists = exists || (channel.staticChannel && channel.deviceName == name);
+        if (exists)
+            continue;
+        const int slot = qBound(0, json.value("slot").toInt(count()), kMaxChannels * 4);
+        while (count() < slot && actualChannelCount() < kMaxChannels)
+            ensureChannels(actualChannelCount() + 1);
+        const int index = addVirtualChannel(name, json.value("unit").toString(), QColor(kPalette[qMin(slot, count()) % kPaletteSize]),
+                                            qMin(slot, count()));
+        Channel &channel = m_channels[size_t(index)];
+        channel.staticChannel = true;
+        channel.stale = true;
+        channel.heldValue = json.contains("value") ? float(json.value("value").toDouble()) : kNaN;
+        refreshName(index);
+        refreshUnit(index);
+    }
+    if (!sorted.isEmpty())
+        emit channelsChanged();
 }
 
 // 清空数据，保留通道的名称、单位、颜色
@@ -278,6 +379,8 @@ float ChannelStore::latestValue(int index, qsizetype lookback) const
 {
     if (index < 0 || index >= count())
         return std::numeric_limits<float>::quiet_NaN();
+    if (m_channels[size_t(index)].staticChannel)  // 静态通道：记住的值(设备没发波形、缓冲区是空的也有)
+        return m_channels[size_t(index)].heldValue;
     const RingBuffer<float> &samples = m_channels[size_t(index)].samples;
     const qsizetype size = samples.size();
     for (qsizetype i = size - 1; i >= 0 && i >= size - lookback; --i) {

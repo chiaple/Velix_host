@@ -84,6 +84,7 @@ private slots:
     void storeKeepsUserNames();
     void storeKeepsUserUnits();
     void virtualChannelComputes();
+    void staticChannels();
     void functionDefinitionRoundTrip();
     void functionManagerWritesMultipleOutputs();
     void functionRemoveKeepsOtherIndices();
@@ -732,6 +733,86 @@ void TestStreamDecoder::storeKeepsUserUnits()
 }
 
 // 一路输出的 function(以前的虚拟通道)：JS 用实际通道当前帧的值算出输出，写回 ChannelStore
+// 静态通道 #VAL：解码器认出来(仅 JustFloat 模式、波形帧中间也行)，按名字建 / 更新，每帧补记住的值，
+// function 能取到，存进布局再按位置放回，标成「上次的值」
+void TestStreamDecoder::staticChannels()
+{
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    auto frame = [](float a) {
+        QByteArray bytes(reinterpret_cast<const char *>(&a), 4);
+        bytes.append("\x00\x00\x80\x7f", 4);
+        return bytes;
+    };
+    decoder.feed(frame(1) + frame(2) + frame(3) + "#VAL 模式=2, 故障码=0x1F ,目标转速[rpm]=1.5e3,坏的=abc,=3\n" + frame(4));
+    decoder.feed("#VAL 全错=x\n");  // 一项都不对：不算静态通道，照普通文字显示，看得出写错了
+    QCOMPARE(statics.size(), 1);
+    const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
+    const auto values = statics.first().at(1).value<QList<float>>();
+    QCOMPARE(names.size(), 3);
+    QCOMPARE(names.at(0).name, QStringLiteral("模式"));
+    QCOMPARE(names.at(2).name, QStringLiteral("目标转速"));
+    QCOMPARE(names.at(2).unit, QStringLiteral("rpm"));
+    QCOMPARE(values, (QList<float>{2, 31, 1500}));
+    int frameCount = 0;
+    for (const QList<QVariant> &signal : frames)
+        frameCount += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(frameCount, 4);  // 波形帧一帧不少
+    QCOMPARE(texts.size(), 1);
+    QCOMPARE(texts.first().first().toString(), QStringLiteral("#VAL 全错=x"));
+
+    // 数据中心：按名字建，同名更新；没发波形也看得到值；每来一帧补上记住的值
+    ChannelStore store(100);
+    store.appendFrames({{1.0f}});
+    QCOMPARE(store.setStaticValues(names, values), (QStringList{QStringLiteral("模式"), QStringLiteral("故障码"),
+                                                               QStringLiteral("目标转速")}));
+    QCOMPARE(store.count(), 4);
+    QCOMPARE(store.staticChannelCount(), 3);
+    QVERIFY(store.channel(1).staticChannel && store.channel(1).virtualChannel);
+    QCOMPARE(store.latestValue(1), 2.0f);
+    QCOMPARE(store.valueAt(1, 0), 2.0f);  // 最新那一帧也改成了新值
+    QVERIFY(store.setStaticValues({{QStringLiteral("模式"), QString()}}, {3.0f}).isEmpty());  // 同名：只更新
+    QCOMPARE(store.staticChannelCount(), 3);
+    store.appendFrames({{2.0f}, {3.0f}});
+    QCOMPARE(store.valueAt(1, 2), 3.0f);
+    QCOMPARE(store.valueAt(2, 2), 31.0f);  // 没再发的保持
+    QCOMPARE(store.channel(3).unit, QStringLiteral("rpm"));
+
+    // function 里 ctx.value("模式") 取得到静态通道
+    FunctionManager manager(&store);
+    QString error;
+    QVERIFY2(addSingle(manager, QStringLiteral("加倍"), QString(), QColor(Qt::red),
+                       QStringLiteral("function tick(ctx) { return ctx.value(\"模式\") * 10 + ctx.value(\"CH0\"); }"), &error),
+             qPrintable(error));
+    const int output = store.count() - 1;
+    store.appendFrames({{5.0f}});
+    manager.processFrames({{5.0f}});
+    QCOMPARE(store.channel(output).samples.last(), 35.0f);
+
+    // 存进布局再放回：位置不变，值标成「上次的」，设备再发就不是了
+    const QJsonArray saved = store.staticChannelsJson();
+    QCOMPARE(saved.size(), 3);
+    ChannelStore restored(100);
+    restored.restoreStaticChannels(saved);
+    QCOMPARE(restored.count(), 4);  // 前面补了一个设备通道占位，位置跟原来一样
+    QVERIFY(restored.channel(1).staticChannel);
+    QVERIFY(restored.channel(1).stale);
+    QCOMPARE(restored.latestValue(1), 3.0f);
+    restored.setStaticValues({{QStringLiteral("模式"), QString()}}, {4.0f});
+    QVERIFY(!restored.channel(1).stale);
+    restored.restoreStaticChannels(saved);  // 已经有的不重复建
+    QCOMPARE(restored.staticChannelCount(), 3);
+
+    // 名字一直变也不会刷出一大串：最多 kMaxStaticChannels 个
+    ChannelStore many(100);
+    for (int i = 0; i < ChannelStore::kMaxStaticChannels + 10; ++i)
+        many.setStaticValues({{QStringLiteral("v%1").arg(i), QString()}}, {float(i)});
+    QCOMPARE(many.staticChannelCount(), ChannelStore::kMaxStaticChannels);
+}
+
 void TestStreamDecoder::virtualChannelComputes()
 {
     ChannelStore store(100);

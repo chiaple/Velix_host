@@ -23,7 +23,7 @@ public:
     static bool parseInterval(const QString &spec, double *microseconds);
 };
 
-// 只认设备的说明行：「#CH …」「#DT …」「#ID …」，一整行(到换行)。
+// 只认设备的说明行：「#CH …」「#DT …」「#ID …」「#VAL …」(静态通道)，一整行(到换行)。
 // 选了「仅 JustFloat」或者自定义协议时也要认它们：设备在波形数据中间插一行 #ID / #CH / #DT 照样生效，
 // 别的文字还是不认(那两种模式就是不想要文字误判)。拆出来的消息跟 TextLineParser 一样
 class DescriptorLineParser : public ProtocolParser

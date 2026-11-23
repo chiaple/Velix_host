@@ -36,6 +36,36 @@ QList<ChannelMeta> parseChannelInfo(const QString &spec)
     return channels;
 }
 
+// #VAL 模式=2,故障码=0x01,目标转速[rpm]=1500：名字(可以带 [单位])= 数(整数、小数、科学计数法、0x 十六进制)。
+// 写错的项跳过；一项都没对上返回 false(整行当普通文字显示，看得出写错了)
+bool parseStaticValues(const QString &spec, QList<ChannelMeta> *names, QList<float> *values)
+{
+    for (const QString &raw : spec.split(QLatin1Char(','))) {
+        const qsizetype equal = raw.indexOf(QLatin1Char('='));
+        if (equal <= 0)
+            continue;
+        const QList<ChannelMeta> meta = parseChannelInfo(raw.left(equal));
+        if (meta.isEmpty() || meta.first().name.isEmpty())
+            continue;
+        const QString text = raw.mid(equal + 1).trimmed();
+        bool ok = false;
+        double value = 0.0;
+        if (text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) || text.startsWith(QLatin1String("-0x"), Qt::CaseInsensitive)) {
+            const bool negative = text.startsWith(QLatin1Char('-'));
+            value = double(text.mid(negative ? 3 : 2).toULongLong(&ok, 16));
+            if (negative)
+                value = -value;
+        } else {
+            value = text.toDouble(&ok);
+        }
+        if (!ok || !std::isfinite(value))
+            continue;
+        names->append(meta.first());
+        values->append(float(value));
+    }
+    return !names->isEmpty();
+}
+
 // FireWater："1.5,2,3" 或 "前缀:1.5,2,3"，逗号分开的每一项都必须是数字
 bool parseFireWater(const QString &line, QList<float> &values)
 {
@@ -115,6 +145,8 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
     } else if (line.startsWith(QLatin1String("#DT ")) && parseInterval(line.mid(4), &message.intervalUs)) {
         // 写错了(比如 "#DT abc")就不当成间隔，照普通文字显示在命令行里，用户看得到哪里写错了
         message.kind = Message::Kind::FrameInterval;
+    } else if (line.startsWith(QLatin1String("#VAL ")) && parseStaticValues(line.mid(5), &message.channels, &message.values)) {
+        message.kind = Message::Kind::StaticValues;
     } else if (line.startsWith(QLatin1String("#ID ")) && !line.mid(4).trimmed().isEmpty()) {
         message.kind = Message::Kind::DeviceId;
         message.deviceId = line.mid(4).trimmed();
@@ -128,7 +160,8 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
 
 Match DescriptorLineParser::probe(QByteArrayView data) const
 {
-    static const QByteArrayView prefixes[] = {QByteArrayView("#CH "), QByteArrayView("#DT "), QByteArrayView("#ID ")};
+    static const QByteArrayView prefixes[] = {QByteArrayView("#CH "), QByteArrayView("#DT "), QByteArrayView("#ID "),
+                                              QByteArrayView("#VAL ")};
     bool possible = false;
     for (const QByteArrayView prefix : prefixes) {
         const qsizetype n = qMin(prefix.size(), data.size());
@@ -139,7 +172,7 @@ Match DescriptorLineParser::probe(QByteArrayView data) const
     }
     if (!possible)
         return {Match::NoMatch, 0};
-    if (data.size() < 4)
+    if (data.size() < 5)
         return {Match::NeedMore, 0};
     const qsizetype limit = qMin<qsizetype>(data.size(), TextLineParser::kMaxChannelLineLength);
     const qsizetype end = data.first(limit).indexOf('\n');

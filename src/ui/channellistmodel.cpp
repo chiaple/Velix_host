@@ -118,10 +118,16 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     case AddressColumn:
         // 地址跟名字分开：侧边栏改名不影响它(Modbus 寄存器 40001，别的连接方式 CH0)
-        if (role == Qt::DisplayRole)
+        if (role == Qt::DisplayRole) {
+            if (channel.staticChannel)
+                return channel.stale ? tr("静态 · 上次") : tr("静态");
             return channel.address;
+        }
         if (role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("mutedText"));
+        if (role == Qt::ToolTipRole && channel.staticChannel)
+            return channel.stale ? tr("静态通道(设备发「#VAL 名字=值」，变了才发)。现在是上次连接时的值，设备还没发新的")
+                                 : tr("静态通道(设备发「#VAL 名字=值」，变了才发)：值一直保持到设备发新的");
         if (role == Qt::FontRole)
             return QFontDatabase::systemFont(QFontDatabase::FixedFont);
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
@@ -131,8 +137,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     case ValueColumn:
         if (!failure.isEmpty() && role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("accent"));
-        if (disabled && role == Qt::ForegroundRole)
-            return Theme::color(QStringLiteral("mutedText"));
+        if ((disabled || (channel.staticChannel && channel.stale)) && role == Qt::ForegroundRole)
+            return Theme::color(QStringLiteral("mutedText"));  // 停用的、静态通道上次的值：灰色
         if (role == Qt::DisplayRole) {
             if (!failure.isEmpty())
                 return tr("脚本出错");

@@ -270,6 +270,10 @@ void MainWindow::connectSources()
             if (source != m_lastOpened || csvFile || qobject_cast<ReplaySource *>(source) || layoutChanged) {
                 const QJsonArray functionDefinitions = m_functions->functions();
                 if (csvFile) m_pendingCsvFunctions = functionDefinitions;
+                // 静态通道：重连后放回原位，值标成「上次的」，等设备发新的(CSV 文件不带)
+                // (正在看 CSV 时不记：那时没有静态通道，留着打开 CSV 之前的)
+                if (!m_csvNamesSaved)
+                    m_staticChannelsBeforeCsv = m_store->staticChannelsJson();
                 m_store->reset();  // 换了一种数据源：上一种的通道名称和数据不能留着，免得看错
                 m_functions->clear();  // 通道已经随 reset 没了，只清记录
                 if (csvFile) {
@@ -289,6 +293,7 @@ void MainWindow::connectSources()
                         // function 的位置是按 CSV 的通道算的：不带过来，排在设备通道后面
                         m_functions->setDefinitions(FunctionDefinition::withoutChannelSlots(functionDefinitions));
                     } else {
+                        m_store->restoreStaticChannels(m_staticChannelsBeforeCsv);  // 先于 function：通道编号才对得上
                         m_functions->setDefinitions(functionDefinitions);
                     }
                 }
@@ -485,6 +490,13 @@ void MainWindow::connectDecoder()
         if (removed > 0)
             m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
     });
+    // 静态通道：设备发了 "#VAL 模式=2"(或者自定义协议的脚本返回了 static)。第一次出现的在命令行说一声
+    connect(m_decoder, &StreamDecoder::staticValuesReceived, this,
+            [this](const QList<ChannelMeta> &names, const QList<float> &values) {
+                const QStringList created = m_store->setStaticValues(names, values);
+                if (!created.isEmpty())
+                    m_console->appendInfo(tr("新的静态通道：%1(变了才发，值一直保持)").arg(created.join(QStringLiteral("、"))));
+            });
     // 设备发了 "#ID 代号"：按代号换成用户存的通道名、单位(见 ChannelProfiles)。同一个代号重发不提示
     connect(m_decoder, &StreamDecoder::deviceIdReceived, this, [this](const QString &id) {
         const ChannelProfiles::Result result = m_workspace->channelProfiles()->switchTo(id, m_store);

@@ -255,10 +255,12 @@ void StreamDecoder::process(bool settled)
                 case Message::Kind::ChannelInfo:
                 case Message::Kind::FrameInterval:
                 case Message::Kind::DeviceId:
+                case Message::Kind::StaticValues:
                     record.kind = FrameLog::Kind::Info;
                     record.source = message.kind == Message::Kind::ChannelInfo     ? QStringLiteral("#CH")
                                     : message.kind == Message::Kind::FrameInterval ? QStringLiteral("#DT")
-                                                                                   : QStringLiteral("#ID");
+                                    : message.kind == Message::Kind::DeviceId      ? QStringLiteral("#ID")
+                                                                                   : QStringLiteral("#VAL");
                     record.note = message.text;
                     break;
                 case Message::Kind::Discarded:
@@ -317,6 +319,11 @@ void StreamDecoder::process(bool settled)
                 emit textDisplayed(message.text, true);
                 m_lineOpen = false;
                 emit deviceIdReceived(message.deviceId);
+                break;
+            case Message::Kind::StaticValues:
+                emit textDisplayed(message.text, true);
+                m_lineOpen = false;
+                emit staticValuesReceived(message.channels, message.values);
                 break;
             case Message::Kind::Discarded:
                 m_stats.unknownBytes += best.length;

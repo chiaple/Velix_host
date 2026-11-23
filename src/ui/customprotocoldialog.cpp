@@ -1132,6 +1132,13 @@ void CustomProtocolDialog::parseTest()
                 lines << tr("文字（%1 字节）：%2").arg(result.length).arg(result.text);
             } else if (result.kind == ScriptProtocolParser::Result::Skip) {
                 lines << tr("跳过 %1 个字节").arg(result.length);
+            } else if (result.kind == ScriptProtocolParser::Result::Static) {
+                QStringList values;
+                for (int i = 0; i < result.staticNames.size(); ++i)
+                    values << QStringLiteral("%1 = %2%3").arg(result.staticNames.at(i).name)
+                                  .arg(double(result.values.at(i)), 0, 'g', 8)
+                                  .arg(result.staticNames.at(i).unit.isEmpty() ? QString() : QLatin1Char(' ') + result.staticNames.at(i).unit);
+                lines << tr("静态通道（%1 字节）：%2").arg(result.length).arg(values.join(QStringLiteral(", ")));
             } else {
                 lines << tr("吃掉 %1 个字节(不出数)").arg(result.length);
             }

@@ -766,12 +766,35 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         columns.insert(channel.deviceName, i);
         columns.insert(channel.name, i);
     }
+    // 静态通道(#VAL)不在设备帧里：把它们记住的值接在每一帧后面，ctx.value("模式") 照样取得到
+    QList<QList<float>> withStatic;
+    if (m_store->staticChannelCount() > 0) {
+        int width = m_store->actualChannelCount();
+        for (const QList<float> &row : frames)
+            width = qMax(width, int(row.size()));
+        QList<float> held;
+        for (int c = 0; c < m_store->count(); ++c) {
+            const ChannelStore::Channel &channel = m_store->channel(c);
+            if (!channel.staticChannel)
+                continue;
+            columns.insert(channel.deviceName, width + int(held.size()));
+            columns.insert(channel.name, width + int(held.size()));
+            held.append(channel.heldValue);
+        }
+        withStatic.reserve(frames.size());
+        for (QList<float> row : frames) {
+            row.resize(width, std::numeric_limits<float>::quiet_NaN());
+            row += held;
+            withStatic.append(std::move(row));
+        }
+    }
+    const QList<QList<float>> &rows = withStatic.isEmpty() ? frames : withStatic;
 
     if (m_worker) {
         // 后台算：界面不等，算好了写回数据中心再发 framesReady(见 applyResult)
         Job job;
         job.firstFrame = firstFrame;
-        job.frames = frames;
+        job.frames = rows;
         job.rate = rate;
         for (qsizetype fi = 0; fi < frames.size(); ++fi)
             job.times.append(rate > 0 ? start + double(fi + 1) / rate : seconds);
@@ -786,8 +809,8 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
     }
 
     refreshVariables();
-    for (qsizetype fi = 0; fi < frames.size(); ++fi) {
-        const QList<float> &row = frames.at(fi);
+    for (qsizetype fi = 0; fi < rows.size(); ++fi) {
+        const QList<float> &row = rows.at(fi);
         const qint64 frame = firstFrame + fi;
         const double time = rate > 0 ? start + double(fi + 1) / rate : seconds;
         for (int fn = 0; fn < int(m_functions.size()); ++fn) {

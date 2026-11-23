@@ -125,6 +125,7 @@ private:
     void loadPanelSettings(const QJsonObject &panels, const QString &kind);
     // 工具栏「配置」菜单：所有配置导出成一个 .velix 文件 / 从 .velix 文件导入，勾选要哪几部分
     void exportConfig();
+    QJsonArray m_staticChannelsBeforeCsv;  // 重连 / 打开 CSV 前的静态通道，换回设备时放回原位
     bool m_emptyChannelsChecked = false;  // 这次连接查过空的旧通道没有(见 connectDecoder)
     qint64 m_framesSinceOpen = 0;
     int m_widestFrame = 0;

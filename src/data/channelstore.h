@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QColor>
+#include <limits>
+#include <QJsonArray>
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -23,6 +25,7 @@ class ChannelStore : public QObject
 
 public:
     static constexpr int kMaxChannels = 64;
+    static constexpr int kMaxStaticChannels = 64;  // 静态通道最多几个(按名字区分，新名字就新建一个)
 
     // 通道名字有三个来源，按这个顺序用：用户在通道列表里改的名字 → 设备发的 #CH → 默认的 CH0、CH1……
     // 用户改的名字按通道编号记着，设备重新发 #CH、换了数据源都不会盖掉它
@@ -38,6 +41,11 @@ public:
         // 还没起名：名字就是地址(Modbus 按地址范围添加的点；设备没发 #CH 时的 CH0)。界面上名字那一格显示「未命名」
         bool unnamed() const { return !address.isEmpty() && name == address; }
         bool virtualChannel = false;  // true：function 的输出通道，不是设备发来的
+        // 静态通道(设备发「#VAL 模式=2」)：不在每帧里，变了才发一次，上位机记住这个值，每来一帧都补上。
+        // 也算 virtualChannel(不占设备帧里的位置)
+        bool staticChannel = false;
+        float heldValue = std::numeric_limits<float>::quiet_NaN();
+        bool stale = false;  // 上次连接 / 上次运行留下的值，这次设备还没发过
         QColor color;
         RingBuffer<float> samples;
     };
@@ -50,6 +58,14 @@ public:
     int actualChannelCount() const { return int(m_actualIndices.size()); }
     int actualChannelIndex(int number) const { return m_actualIndices.at(size_t(number)); }
     void ensureActualChannels(int count);
+
+    // 静态通道：按名字更新(没有就在最后建一个)，返回新建了哪几个的名字
+    QStringList setStaticValues(const QList<ChannelMeta> &names, const QList<float> &values);
+    int staticChannelCount() const;
+    // 存进布局 / 重连前记下：[{"name", "unit", "value", "slot"}]；恢复时按 slot 放回原位(值标成「上次的」)。
+    // 要在 function 恢复之前调，通道编号才都对得上
+    QJsonArray staticChannelsJson() const;
+    void restoreStaticChannels(const QJsonArray &channels);
     // 设备第 n 路的地址(连接方式事先知道的，比如 Modbus 寄存器表)。没给的用 CHn。
     // 还没出来的通道出来时补上；reset 时清掉
     void setAddresses(const QStringList &addresses);

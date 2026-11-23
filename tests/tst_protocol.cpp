@@ -82,6 +82,7 @@ private slots:
     void frameLogRecords();
     void builtInExamples();
     void generatedCode();
+    void scriptStaticValues();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -1016,6 +1017,43 @@ void TestProtocol::generatedCode()
     if (compiler.isEmpty())
         QSKIP("没有 C 编译器(cc)：只检查了能生成");
     QVERIFY(compiled >= 6);
+}
+
+// JavaScript 协议返回 static：静态通道(名字可以带 [单位])，经解码器发 staticValuesReceived
+void TestProtocol::scriptStaticValues()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("带状态");
+    definition.format = CustomFormat::Script;
+    definition.scriptChannels = {{QStringLiteral("I"), QStringLiteral("A")}};
+    // 0xA1 xx：一帧数据；0xB2 模式 故障：一帧静态
+    definition.script = QStringLiteral(
+        "function parse(b) {\n"
+        "  if (b.length < 2) return;\n"
+        "  if (b[0] === 0xA1) return {length: 2, values: [b[1]]};\n"
+        "  if (b[0] === 0xB2) { if (b.length < 3) return; return {length: 3, static: {模式: b[1], \"温度[°C]\": b[2]}}; }\n"
+        "  return {skip: 1};\n"
+        "}\n");
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    decoder.feed(QByteArray::fromHex("A105B2022AA106") + QByteArray("#VAL 档位=3\n"));
+    QCOMPARE(statics.size(), 2);  // 脚本的 static 和插在中间的 #VAL 行都认
+    const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
+    QCOMPARE(names.size(), 2);
+    QCOMPARE(names.at(0).name, QStringLiteral("模式"));
+    QCOMPARE(names.at(1).name, QStringLiteral("温度"));
+    QCOMPARE(names.at(1).unit, QStringLiteral("°C"));
+    QCOMPARE(statics.first().at(1).value<QList<float>>(), (QList<float>{2, 42}));
+    QCOMPARE(statics.at(1).at(0).value<QList<ChannelMeta>>().first().name, QStringLiteral("档位"));
+    int count = 0;
+    for (const QList<QVariant> &signal : frames)
+        count += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(count, 2);
 }
 
 #include "tst_protocol.moc"
