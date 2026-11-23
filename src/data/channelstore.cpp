@@ -301,6 +301,17 @@ int ChannelStore::trimEmptyActualChannels(int keep)
             continue;
         m_channels.erase(m_channels.begin() + index);
         m_actualIndices.erase(m_actualIndices.begin() + number);
+        // 用户改的名字 / 单位按编号记：删掉的这个不要了，后面的往前挪，不然会安到别的通道上
+        auto shift = [index](QHash<int, QString> &map) {
+            QHash<int, QString> moved;
+            for (auto it = map.cbegin(); it != map.cend(); ++it) {
+                if (it.key() != index)
+                    moved.insert(it.key() > index ? it.key() - 1 : it.key(), it.value());
+            }
+            map = moved;
+        };
+        shift(m_aliases);
+        shift(m_units);
         for (int &actual : m_actualIndices) {
             if (actual > index)
                 --actual;

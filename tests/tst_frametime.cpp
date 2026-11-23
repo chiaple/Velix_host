@@ -429,6 +429,22 @@ void TestFrameTime::trimEmptyChannels()
     // 收到过数据的不删：设备 #CH 写了 1 路，实际在发 2 路
     QCOMPARE(store.trimEmptyActualChannels(1), 0);
     QCOMPARE(store.actualChannelCount(), 2);
+
+    // 用户改的名字、单位跟着通道走：删掉的那些不要了，后面的往前挪(不然会安到别的通道上)
+    ChannelStore named(1000);
+    named.ensureActualChannels(5);
+    named.setAlias(0, QStringLiteral("A相"));
+    named.setAlias(3, QStringLiteral("极对数"));  // 空的旧通道上改过名
+    const int f = named.addVirtualChannel(QStringLiteral("f"), QString(), Qt::red, 5);
+    named.setAlias(f, QStringLiteral("功率"));
+    named.setUnit(f, QStringLiteral("W"));
+    named.appendFrames({{1.0f, 2.0f}});
+    QCOMPARE(named.trimEmptyActualChannels(2), 3);
+    QCOMPARE(named.count(), 3);
+    QCOMPARE(named.alias(0), QStringLiteral("A相"));
+    QCOMPARE(named.alias(2), QStringLiteral("功率"));  // function 挪到第 2 号，名字跟着
+    QCOMPARE(named.unitOverride(2), QStringLiteral("W"));
+    QCOMPARE(named.aliases().size(), 2);  // 「极对数」那个通道没了，名字也不留
 }
 
 // 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到

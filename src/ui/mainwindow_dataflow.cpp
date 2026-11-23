@@ -250,6 +250,9 @@ void MainWindow::connectSources()
 
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source] {
+            m_emptyChannelsChecked = false;  // 新连接：重新数设备发几路
+            m_framesSinceOpen = 0;
+            m_widestFrame = 0;
             m_lastReceive.invalidate();
             const bool csvFile = qobject_cast<CsvSource *>(source);
             m_csvDataLoaded = false;
@@ -385,6 +388,21 @@ void MainWindow::connectDecoder()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
+    // 设备不发 #CH 时也去掉空的旧通道：收到一批数据(200 帧)以后，按设备实际发了几路，
+    // 把后面一直没有数据的占位通道去掉(上次的设备路数多、恢复 function 位置时补出来的)。每次连接只做一次
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this](const QList<QList<float>> &frames) {
+        if (m_emptyChannelsChecked || qobject_cast<CsvSource *>(activeSource()))
+            return;
+        for (const QList<float> &frame : frames)
+            m_widestFrame = qMax(m_widestFrame, int(frame.size()));
+        m_framesSinceOpen += frames.size();
+        if (m_framesSinceOpen < 200)
+            return;
+        m_emptyChannelsChecked = true;
+        const int removed = m_store->trimEmptyActualChannels(m_widestFrame);
+        if (removed > 0)
+            m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在发 %2 路)").arg(removed).arg(m_widestFrame));
+    });
     connect(m_decoder, &StreamDecoder::framesDecoded, this, [this] {
         if (const auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && !replay->isSeeking())
             m_workspace->timeWindow()->notePlaybackFrames(replay->timestampSeconds() * 1000.0, replay->playbackSpeed());
