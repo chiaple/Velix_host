@@ -483,8 +483,16 @@ void MainWindow::connectDecoder()
     connect(m_workspace, &Workspace::pageChanged, this, markRead);
     connect(m_workspace, &Workspace::collapsedChanged, this, markRead);
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
+        // 设备可能隔一会儿就重发一次 #CH(怕上位机后连上错过)：跟现在的一样就不提示，免得刷屏
+        bool same = channels.size() <= m_store->actualChannelCount();
+        for (int i = 0; same && i < channels.size(); ++i) {
+            const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
+            same = (channels.at(i).name.isEmpty() || channels.at(i).name == channel.deviceName)
+                   && channels.at(i).unit == channel.deviceUnit;
+        }
         m_store->applyMeta(channels);
-        m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
+        if (!same)
+            m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
         // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉
         const int removed = m_store->trimEmptyActualChannels(int(channels.size()));
         if (removed > 0)
