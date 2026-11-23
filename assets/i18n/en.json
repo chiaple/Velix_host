@@ -2549,7 +2549,7 @@
  "设备发来的文字、发出的命令会显示在这里": "Text from the device and commands sent appear here",
  "设备发的是": "Device sends",
  "设备发的是 JustFloat 这类二进制波形时，把补换行去掉": "Turn off the added newline when the device sends binary waveforms like JustFloat",
- "设备发的最后一路(第 %1 路)后面一直没有数据的通道；连上设备、收到数据后再用": "Channels after the device's last one (channel %1) that never got data; use it after connecting and receiving data",
+ "设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用": "Channels after the device's last one (channel %1) with no recent data (value shows \"—\"); use it after connecting and receiving data",
  "设备取消了每帧间隔，横轴按帧号显示": "The device removed the frame interval; the X axis shows frame numbers",
  "设备处理不过来(比如要写 Flash)时调大": "Increase it when the device can't keep up (e.g. while writing flash)",
  "设备当前状态下不能存取": "Cannot be accessed in the current device state",

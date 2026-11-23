@@ -157,18 +157,18 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         QAction *restoreUnit = menu.addAction(tr("恢复设备给的单位(%1)").arg(store->channel(row).deviceUnit),
                                               store, [store, row] { store->setUnit(row, QString()); });
         restoreUnit->setEnabled(!store->unitOverride(row).isEmpty());
-        // 设备现在发的路数后面、一直没有数据的旧通道(上次的设备路数多留下的)：一次去掉。
+        // 设备现在发的路数后面、最近没有数据(数值那一列是「—」)的旧通道：一次去掉。
         // 只去掉最后一个有数据的设备通道后面的，中间的空通道留着(去掉会让设备发的第几路对不上)
         menu.addSeparator();
         int keep = 0;
         for (int n = store->actualChannelCount() - 1; n >= 0 && keep == 0; --n) {
-            if (std::isfinite(store->latestValue(store->actualChannelIndex(n), store->bufferedFrames())))
+            if (std::isfinite(store->latestValue(store->actualChannelIndex(n))))  // 跟数值那一列一样看最近 2 万帧
                 keep = n + 1;
         }
         const int empty = store->actualChannelCount() - keep;
-        QAction *trim = menu.addAction(tr("去掉没有数据的旧通道(%1 个)").arg(empty), store, [store, keep] { store->trimEmptyActualChannels(keep); });
+        QAction *trim = menu.addAction(tr("去掉没有数据的旧通道(%1 个)").arg(empty), store, [store, keep] { store->trimEmptyActualChannels(keep, 20000); });
         trim->setEnabled(empty > 0 && keep > 0);
-        trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面一直没有数据的通道；连上设备、收到数据后再用")
+        trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用")
                                         .arg(keep)
                                   : tr("还没收到数据：连上设备、收到数据后再用"));
         menu.setToolTipsVisible(true);

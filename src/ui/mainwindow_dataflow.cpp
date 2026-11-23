@@ -388,18 +388,21 @@ void MainWindow::connectDecoder()
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值
     connect(m_decoder, &StreamDecoder::framesDecoded, m_functions,
             &FunctionManager::processFrames);
-    // 设备不发 #CH 时也去掉空的旧通道：收到一批数据(200 帧)以后，按设备实际发了几路，
+    // 设备不发 #CH 时也去掉空的旧通道：收到一批数据(200 帧)以后，按设备现在发几路，
     // 把后面一直没有数据的占位通道去掉(上次的设备路数多、恢复 function 位置时补出来的)。每次连接只做一次
     connect(m_decoder, &StreamDecoder::framesDecoded, this, [this](const QList<QList<float>> &frames) {
         if (m_emptyChannelsChecked || qobject_cast<CsvSource *>(activeSource()))
             return;
-        for (const QList<float> &frame : frames)
-            m_widestFrame = qMax(m_widestFrame, int(frame.size()));
+        // 按设备现在发的路数(最后一帧)，不按见过最宽的：刚连上时帧没对齐，可能错拆出一两帧很宽的乱帧。
+        // 最近有数据的通道不会被去掉，设备切模式发的路数变了也不会误删
+        if (!frames.isEmpty())
+            m_widestFrame = int(frames.last().size());
         m_framesSinceOpen += frames.size();
         if (m_framesSinceOpen < 200)
             return;
         m_emptyChannelsChecked = true;
-        const int removed = m_store->trimEmptyActualChannels(m_widestFrame);
+        // 只看这次连接以来收到的：以前错拆出来的零星乱值不算「有数据」
+        const int removed = m_store->trimEmptyActualChannels(m_widestFrame, m_framesSinceOpen);
         if (removed > 0)
             m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在发 %2 路)").arg(removed).arg(m_widestFrame));
     });

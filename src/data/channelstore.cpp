@@ -288,13 +288,15 @@ float ChannelStore::latestValue(int index, qsizetype lookback) const
     return std::numeric_limits<float>::quiet_NaN();
 }
 
-int ChannelStore::trimEmptyActualChannels(int keep)
+int ChannelStore::trimEmptyActualChannels(int keep, qsizetype recentFrames)
 {
     int removed = 0;
     for (int number = actualChannelCount() - 1; number >= qMax(0, keep); --number) {
         const int index = m_actualIndices[size_t(number)];
         bool hasData = false;
-        m_channels[size_t(index)].samples.forEach(0, m_channels[size_t(index)].samples.size(), [&](float v) {
+        const qsizetype size = m_channels[size_t(index)].samples.size();
+        const qsizetype from = recentFrames > 0 ? qMax<qsizetype>(0, size - recentFrames) : 0;
+        m_channels[size_t(index)].samples.forEach(from, size - from, [&](float v) {
             hasData = hasData || std::isfinite(v);
         });
         if (hasData)

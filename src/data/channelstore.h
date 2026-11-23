@@ -59,7 +59,8 @@ public:
     // 设备说自己只有 keep 路(#CH)：第 keep 路以后、一个数都没收到过的设备通道删掉。
     // 这些是占位用的空通道(恢复 function 位置时按上次的设备补出来的)，换了个路数少的设备就该去掉。
     // 收到过数据的不删。每删一个发一次 virtualChannelRemoved，后面的 function、控件跟着往前挪。返回删了几个
-    int trimEmptyActualChannels(int keep);
+    // recentFrames > 0：只看最近这么多帧有没有数据(很早以前错拆出来的零星乱值不算)；默认看整个缓冲区
+    int trimEmptyActualChannels(int keep, qsizetype recentFrames = -1);
     const Channel &channel(int index) const { return m_channels[size_t(index)]; }
 
     // 缓冲区最多存多少帧，以及现在存了多少帧(不超过容量)

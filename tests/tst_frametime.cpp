@@ -445,6 +445,15 @@ void TestFrameTime::trimEmptyChannels()
     QCOMPARE(named.alias(2), QStringLiteral("功率"));  // function 挪到第 2 号，名字跟着
     QCOMPARE(named.unitOverride(2), QStringLiteral("W"));
     QCOMPARE(named.aliases().size(), 2);  // 「极对数」那个通道没了，名字也不留
+
+    // 很早以前错拆出来的零星乱值：看整个缓冲区算「有数据」，只看最近的就不算
+    ChannelStore garbage(1000);
+    garbage.appendFrames({{1.0f, 2.0f, 8e15f, 3e14f}});  // 刚连上时一帧乱的
+    for (int i = 0; i < 300; ++i)
+        garbage.appendFrames({{1.0f, 2.0f}});
+    QCOMPARE(garbage.trimEmptyActualChannels(2), 0);
+    QCOMPARE(garbage.trimEmptyActualChannels(2, 200), 2);
+    QCOMPARE(garbage.actualChannelCount(), 2);
 }
 
 // 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到
