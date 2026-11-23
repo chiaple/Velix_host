@@ -880,6 +880,7 @@ docs/
 ├── images/                 文档用的截图
 ├── releases/               每个版本的更新说明(发布时贴到 Releases 页面)
 ├── dev-notes.md            开发备忘：Windows 上的坑、发布流程、排查方法
+├── device-protocol.md      下位机发送格式：JustFloat / FireWater 波形、#ID / #CH / #DT 说明行、单片机示例
 ├── function-design.md      function(用 JavaScript 算通道)的设计：多路输出、引擎、旧虚拟通道怎么兼容
 ├── csv-import-format.md    CSV 文件导入的格式规范
 ├── channel-send.md         通道发送到下位机的用法
@@ -939,6 +940,9 @@ StreamDecoder：JustFloatParser、TextLineParser
 
 ## 设备自描述通道(#CH)
 
+> 下位机该发什么(JustFloat / FireWater 波形、`#ID` / `#CH` / `#DT` 说明行、完整的单片机示例)集中写在
+> [docs/device-protocol.md](docs/device-protocol.md)。
+
 设备可以发一行文字，告诉上位机每个通道叫什么、单位是什么：
 
 ```
@@ -986,6 +990,25 @@ UART_Send((const uint8_t *)names, strlen(names));
 // 上电、或者改了发送频率时发一次
 const char *interval = "#DT 100us\r\n";   // 每 100 µs 发一帧(10 kHz)
 UART_Send((const uint8_t *)interval, strlen(interval));
+```
+
+## 设备代号(#ID)
+
+设备发一行代号，上位机按代号记用户在通道列表里改的通道名和单位，换板子、切模式不会对错：
+
+```
+#ID 电机板v2
+```
+
+- 以 `#ID ` 开头(注意有一个空格)，以换行结尾；代号随便起
+- 发一次就行：上位机记住最后一次收到的代号(存进布局，重启也接着用)，要换的时候再发一次
+- 见过的代号：自动换成它下面存的通道名；新代号：之后改的名字记在它下面(第一次用代号时沿用现在的名字)
+- 选「仅 JustFloat」或自定义协议时，`#ID`、`#CH`、`#DT` 这三种说明行也认
+- 通道列表右键「通道方案(设备代号)」：看现在的代号、手动切换、删除不要的代号
+
+```c
+const char *id = "#ID 电机板v2\r\n";   // 上电发一次
+UART_Send((const uint8_t *)id, strlen(id));
 ```
 
 ## 图像帧(VXIM)
