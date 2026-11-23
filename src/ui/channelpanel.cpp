@@ -1,5 +1,6 @@
 #include "ui/channelpanel.h"
 #include "data/channelprofiles.h"
+#include "ui/channelprofilesdialog.h"
 
 #include <cmath>
 
@@ -191,6 +192,11 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                         m_profiles->remove(id);
                 });
             }
+            profiles->addSeparator();
+            profiles->addAction(tr("管理…"), this, [this, store] {
+                ChannelProfilesDialog dialog(m_profiles, store, this);
+                dialog.exec();
+            });
             profiles->setToolTipsVisible(true);
             profiles->menuAction()->setToolTip(tr("下位机发一行「#ID 代号」，上位机按代号记你改的通道名、单位；换板子、切模式时发另一个代号"));
         }

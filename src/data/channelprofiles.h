@@ -39,6 +39,11 @@ public:
     const Profile *profile(const QString &id) const;
     bool remove(const QString &id);  // 删的是当前代号时，当前代号也清掉(名字留在通道上)
 
+    // 「通道方案」窗口整体改完一次写回：所有代号和当前用哪个。当前代号的名字马上套到通道上
+    // (current 为空 = 不用代号，通道上的名字不动)
+    QMap<QString, Profile> all() const { return m_profiles; }
+    void setAll(const QMap<QString, Profile> &profiles, const QString &current, ChannelStore *store);
+
     // 存进布局：{"current": "电机板v2", "profiles": {"电机板v2": {"names": {"0": "Ia"}, "units": {"0": "A"}}}}
     QJsonObject toJson() const;
     void fromJson(const QJsonObject &json);

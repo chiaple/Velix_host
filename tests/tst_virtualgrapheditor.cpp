@@ -8,6 +8,9 @@
 #include <QSettings>
 #include <QKeySequenceEdit>
 #include <QTableWidget>
+#include <QListWidget>
+#include "data/channelprofiles.h"
+#include "ui/channelprofilesdialog.h"
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QToolButton>
@@ -55,6 +58,7 @@ private slots:
         QCoreApplication::setApplicationName(QStringLiteral("tst_virtualgrapheditor"));
     }
     void codeRoundTrip();
+    void channelProfilesDialog();
     void addressColumnSeparateFromName();
     void functionReadsByAddress();
     void commonFilters();
@@ -857,6 +861,50 @@ void TestVirtualGraphEditor::yWheelZoomIsSmooth()
     const double span = view.yMax() - view.yMin();
     QVERIFY2(std::abs(span - 20.0 / 1.25 / 1.25) < 0.5, qPrintable(QString::number(span)));  // 两格累加到目标上
     QTRY_VERIFY_WITH_TIMEOUT(view.grab().toImage() != before, 3000);  // 画面跟着变了
+}
+
+// 「通道方案」窗口：不接板子也能按代号编辑；保存时写回，现在用的代号马上套到通道上。
+// 设了 VELIX_PROFILES_SHOT 时把窗口存成图片看
+void TestVirtualGraphEditor::channelProfilesDialog()
+{
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("CH0"), QString()}, {QStringLiteral("CH1"), QString()}});
+    store.setAlias(0, QStringLiteral("Ia"));
+    ChannelProfiles profiles;
+    profiles.switchTo(QStringLiteral("电机板v2"), &store);  // 第一次用代号：Ia 记进去
+    profiles.switchTo(QStringLiteral("编码器板"), &store);
+    QVERIFY(store.alias(0).isEmpty());
+
+    ChannelProfilesDialog dialog(&profiles, &store);
+    auto *list = dialog.findChild<QListWidget *>();
+    auto *table = dialog.findChild<QTableWidget *>();
+    QVERIFY(list && table);
+    QCOMPARE(list->count(), 2);
+    // 打开时选中现在用的(编码器板)：第 0 路填「角度」，单位 deg
+    QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QStringLiteral("编码器板"));
+    QVERIFY(table->rowCount() >= 8);
+    table->item(0, 2)->setText(QStringLiteral("角度"));
+    table->item(0, 3)->setText(QStringLiteral("deg"));
+    // 换到电机板：编码器板改的先记下；电机板那一行是 Ia
+    list->setCurrentRow(0);
+    QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QStringLiteral("电机板v2"));
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("Ia"));
+    table->item(1, 2)->setText(QStringLiteral("Ib"));
+    if (!qEnvironmentVariableIsEmpty("VELIX_PROFILES_SHOT")) {
+        dialog.resize(760, 480);
+        dialog.grab().save(qEnvironmentVariable("VELIX_PROFILES_SHOT"));
+    }
+    dialog.accept();
+
+    QCOMPARE(profiles.profile(QStringLiteral("电机板v2"))->names.value(1), QStringLiteral("Ib"));
+    QCOMPARE(profiles.profile(QStringLiteral("编码器板"))->names.value(0), QStringLiteral("角度"));
+    // 现在用的是编码器板：通道上马上是「角度」
+    QCOMPARE(profiles.current(), QStringLiteral("编码器板"));
+    QCOMPARE(store.channel(0).name, QStringLiteral("角度"));
+    QCOMPARE(store.channel(0).unit, QStringLiteral("deg"));
+    // 设备之后发电机板：换成刚编辑的
+    profiles.switchTo(QStringLiteral("电机板v2"), &store);
+    QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)

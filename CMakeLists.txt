@@ -416,6 +416,8 @@ qt_add_executable(appVelixHost
     src/ui/indicatortile.cpp
     src/ui/statictile.h
     src/ui/statictile.cpp
+    src/ui/channelprofilesdialog.h
+    src/ui/channelprofilesdialog.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
     src/ui/valuetile.h
@@ -818,6 +820,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/glowfader.cpp src/ui/glowfader.h
     src/ui/standardbuttontext.cpp src/ui/standardbuttontext.h
     src/ui/channelpanel.cpp src/ui/channelpanel.h
+    src/ui/channelprofilesdialog.cpp src/ui/channelprofilesdialog.h
     src/ui/functiondialog.cpp src/ui/functiondialog.h
     src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/virtualchannelgrapheditor.cpp

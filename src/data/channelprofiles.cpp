@@ -82,6 +82,19 @@ bool ChannelProfiles::remove(const QString &id)
     return true;
 }
 
+void ChannelProfiles::setAll(const QMap<QString, Profile> &profiles, const QString &current, ChannelStore *store)
+{
+    m_profiles = profiles;
+    m_current = current.trimmed();
+    if (m_current.isEmpty())
+        return;
+    if (!m_profiles.contains(m_current))
+        m_profiles.insert(m_current, {});
+    const Profile &profile = m_profiles[m_current];
+    store->setAliases(profile.names);
+    store->setUnits(profile.units);
+}
+
 QJsonObject ChannelProfiles::toJson() const
 {
     QJsonObject profiles;

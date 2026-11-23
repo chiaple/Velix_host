@@ -22,6 +22,7 @@ struct SettingsActions
     std::function<bool(const QJsonArray &, QString *)> saveProtocols;
     std::function<void()> checkUpdates;
     std::function<void()> exportCsv;
+    std::function<void()> editChannelProfiles;  // 「通道方案(设备代号)…」
     std::function<qsizetype()> bufferFrames;         // 现在缓冲区存多少帧
     std::function<void(qsizetype)> setBufferFrames;  // 改缓冲区大小(马上生效，数据留着)
     std::function<ServerBridge::Config()> serverConfig;            // 服务器转发的设置

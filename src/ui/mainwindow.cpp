@@ -101,6 +101,7 @@
 #include "ui/consolepanel.h"
 #include "ui/configdialog.h"
 #include "ui/csvexportdialog.h"
+#include "ui/channelprofilesdialog.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/connection/modbuspanel.h"
 #ifdef VELIX_HAS_RTT
@@ -661,6 +662,12 @@ void MainWindow::setupToolBar()
         };
         actions.checkUpdates = [this] { checkForUpdates(false); };
         actions.exportCsv = [this] { exportCsv(); };
+        actions.editChannelProfiles = [this] {
+            // 从设置窗口里打开：挂在当前的窗口(设置窗口)上，关了回到设置
+            ChannelProfilesDialog profiles(m_workspace->channelProfiles(), m_store,
+                                           QApplication::activeWindow() ? QApplication::activeWindow() : this);
+            profiles.exec();
+        };
         actions.bufferFrames = [this] { return m_store->capacity(); };
         actions.setBufferFrames = [this](qsizetype frames) {
             m_store->setCapacity(frames);

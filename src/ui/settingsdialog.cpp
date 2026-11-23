@@ -225,6 +225,14 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
                                  tr("导出 CSV…"), actions.exportCsv);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
 
+    // 通道方案：下位机发「#ID 代号」时按代号套用的通道名、单位，不接板子也能编辑
+    if (actions.editChannelProfiles) {
+        auto *profiles = new QPushButton(tr("通道方案(设备代号)…"), widget);
+        profiles->setToolTip(tr("按下位机发的「#ID 代号」记通道名、单位：选代号逐路填，换板子、切模式时自动换"));
+        connect(profiles, &QPushButton::clicked, this, [action = actions.editChannelProfiles] { action(); });
+        layout->insertWidget(layout->count() - 1, profiles, 0, Qt::AlignLeft);
+    }
+
     // 缓冲区大小：最多存多少帧。越大能往回翻、能导出的越多，占的内存也越多
     auto *row = new QHBoxLayout;
     auto *label = new QLabel(tr("缓冲区大小"), widget);
