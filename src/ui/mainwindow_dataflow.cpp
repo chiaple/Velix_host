@@ -485,6 +485,19 @@ void MainWindow::connectDecoder()
         if (removed > 0)
             m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
     });
+    // 设备发了 "#ID 代号"：按代号换成用户存的通道名、单位(见 ChannelProfiles)。同一个代号重发不提示
+    connect(m_decoder, &StreamDecoder::deviceIdReceived, this, [this](const QString &id) {
+        const ChannelProfiles::Result result = m_workspace->channelProfiles()->switchTo(id, m_store);
+        if (!result.changed)
+            return;
+        if (result.known)
+            m_console->appendInfo(tr("设备代号「%1」：套用了这个代号下存的 %2 个通道名").arg(id).arg(result.names));
+        else if (result.names > 0)
+            m_console->appendInfo(tr("设备代号「%1」：第一次收到，现在的 %2 个通道名记在这个代号下，之后改的名字也记在这里")
+                                      .arg(id).arg(result.names));
+        else
+            m_console->appendInfo(tr("设备代号「%1」：新代号，通道名从设备给的开始；在通道列表里改的名字会记在这个代号下").arg(id));
+    });
     // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
     connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {
         TimeWindow *window = m_workspace->timeWindow();

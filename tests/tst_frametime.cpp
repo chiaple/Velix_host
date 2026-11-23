@@ -1,5 +1,6 @@
 // 横轴按时间显示：时间写成文字(单位、小数位)、设的 Δt 跟实测对不对得上、TimeWindow 存 Δt
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
 #include <QThread>
@@ -12,6 +13,8 @@
 #include "data/channelstore.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
+#include "comm/streamdecoder.h"
+#include "data/channelprofiles.h"
 #include "data/scrollclock.h"
 
 class TestFrameTime : public QObject
@@ -20,6 +23,7 @@ class TestFrameTime : public QObject
 private slots:
     void formatPicksUnit();
     void timestampChannel();
+    void deviceIdProfiles();
     void formatFollowsResolution();
     void range();
     void mismatch();
@@ -515,6 +519,86 @@ void TestFrameTime::timestampChannel()
     QCOMPARE(window.timeOfFrame(4), 0.04);
     window.setTimestampChannel(QString(), 1000.0);
     QVERIFY(window.timestampChannel().isEmpty());
+}
+
+// 设备代号 #ID：解码器认出来；按代号记、换通道名和单位
+void TestFrameTime::deviceIdProfiles()
+{
+    StreamDecoder decoder;
+    QSignalSpy ids(&decoder, &StreamDecoder::deviceIdReceived);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    decoder.feed("#ID  电机板v2 \n#ID \nhello\n");
+    QCOMPARE(ids.size(), 1);
+    QCOMPARE(ids.first().first().toString(), QStringLiteral("电机板v2"));
+    QCOMPARE(texts.size(), 2);  // 「#ID 」后面没写代号：照普通文字显示，用户看得到写错了
+
+    // 「仅 JustFloat」模式：波形帧中间插一行 #ID / #CH(还拆成两段到)，照样认，帧不受影响；别的文字照旧不认
+    auto frame = [](float a, float b) {
+        QByteArray bytes(reinterpret_cast<const char *>(&a), 4);
+        bytes.append(reinterpret_cast<const char *>(&b), 4);
+        bytes.append("\x00\x00\x80\x7f", 4);
+        return bytes;
+    };
+    StreamDecoder justFloat;
+    justFloat.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy jfIds(&justFloat, &StreamDecoder::deviceIdReceived);
+    QSignalSpy jfChannels(&justFloat, &StreamDecoder::channelInfoReceived);
+    QSignalSpy jfFrames(&justFloat, &StreamDecoder::framesDecoded);
+    QSignalSpy jfTexts(&justFloat, &StreamDecoder::textReceived);
+    justFloat.feed(frame(1, 2) + frame(3, 4) + frame(5, 6) + "#ID ab");
+    justFloat.feed(QByteArray("c\n#CH Ia[A],Ib[A]\n") + frame(7, 8));
+    QCOMPARE(jfIds.size(), 1);
+    QCOMPARE(jfIds.first().first().toString(), QStringLiteral("abc"));
+    QCOMPARE(jfChannels.size(), 1);
+    QCOMPARE(jfTexts.size(), 0);
+    QList<QList<float>> all;
+    for (const QList<QVariant> &signal : jfFrames)
+        all += signal.first().value<QList<QList<float>>>();
+    QCOMPARE(all.size(), 4);
+    QCOMPARE(all.last(), (QList<float>{7, 8}));
+
+    ChannelStore store(100);
+    store.applyMeta({{QStringLiteral("CH0"), QString()}, {QStringLiteral("CH1"), QString()}});
+    store.setAlias(0, QStringLiteral("Ia"));  // 用代号以前改的名字
+    ChannelProfiles profiles;
+    // 第一次收到代号：现在的名字记在它下面，不丢
+    ChannelProfiles::Result r = profiles.switchTo(QStringLiteral("电机板v2"), &store);
+    QVERIFY(r.changed);
+    QVERIFY(!r.known);
+    QCOMPARE(r.names, 1);
+    QCOMPARE(store.alias(0), QStringLiteral("Ia"));
+    store.setAlias(1, QStringLiteral("Ib"));
+    store.setUnit(1, QStringLiteral("A"));
+    // 同一个代号重发：什么都不做
+    QVERIFY(!profiles.switchTo(QStringLiteral("电机板v2"), &store).changed);
+    // 换了一块板子：新代号从设备给的名字开始
+    r = profiles.switchTo(QStringLiteral("编码器板"), &store);
+    QVERIFY(r.changed && !r.known);
+    QVERIFY(store.alias(0).isEmpty());
+    QCOMPARE(store.channel(0).name, QStringLiteral("CH0"));
+    store.setAlias(0, QStringLiteral("角度"));
+    // 换回来：套用存的名字和单位
+    r = profiles.switchTo(QStringLiteral("电机板v2"), &store);
+    QVERIFY(r.known);
+    QCOMPARE(r.names, 2);
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
+    QCOMPARE(store.channel(1).name, QStringLiteral("Ib"));
+    QCOMPARE(store.channel(1).unit, QStringLiteral("A"));
+
+    // 存进布局再读回来：当前代号和两份名字都在
+    profiles.capture(store);
+    ChannelProfiles loaded;
+    loaded.fromJson(profiles.toJson());
+    QCOMPARE(loaded.current(), QStringLiteral("电机板v2"));
+    QCOMPARE(loaded.ids().size(), 2);
+    QCOMPARE(loaded.profile(QStringLiteral("编码器板"))->names.value(0), QStringLiteral("角度"));
+    QVERIFY(loaded.remove(QStringLiteral("电机板v2")));
+    QVERIFY(loaded.current().isEmpty());
+    // 老布局没有：不用代号
+    ChannelProfiles empty;
+    empty.fromJson(QJsonObject());
+    QVERIFY(empty.current().isEmpty());
+    QVERIFY(empty.ids().isEmpty());
 }
 
 #include "tst_frametime.moc"

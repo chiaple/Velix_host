@@ -848,7 +848,9 @@ void MainWindow::setupCentralArea()
     m_filePanel = new FilePanel(m_files, this);
     m_console->setFileStore(m_files);
     m_console->setCommandStore(m_commands);
-    m_sidebar = new SideBar(new ChannelPanel(m_store, m_functions, this), m_commandPanel, m_flowPanel,
+    auto *channelPanel = new ChannelPanel(m_store, m_functions, this);
+    channelPanel->setChannelProfiles(m_workspace->channelProfiles());
+    m_sidebar = new SideBar(channelPanel, m_commandPanel, m_flowPanel,
                             m_filePanel, this);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角

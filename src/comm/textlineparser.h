@@ -22,3 +22,19 @@ public:
     // 认出来返回 true，microseconds 是换算成的微秒；写错了(不是数、单位不认识、负数)返回 false
     static bool parseInterval(const QString &spec, double *microseconds);
 };
+
+// 只认设备的说明行：「#CH …」「#DT …」「#ID …」，一整行(到换行)。
+// 选了「仅 JustFloat」或者自定义协议时也要认它们：设备在波形数据中间插一行 #ID / #CH / #DT 照样生效，
+// 别的文字还是不认(那两种模式就是不想要文字误判)。拆出来的消息跟 TextLineParser 一样
+class DescriptorLineParser : public ProtocolParser
+{
+public:
+    Match probe(QByteArrayView data) const override;
+    Message take(QByteArrayView data, qsizetype length) override;
+    QString displayName() const override { return QStringLiteral("#CH / #DT / #ID"); }
+    // 说明行只会从 # 开头：到下一个 # 之前的字节肯定不是(只认 JustFloat 时跳过一大段乱码用)
+    qsizetype skippableBytes(QByteArrayView data) const override;
+
+private:
+    TextLineParser m_text;
+};

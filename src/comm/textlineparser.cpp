@@ -115,10 +115,46 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
     } else if (line.startsWith(QLatin1String("#DT ")) && parseInterval(line.mid(4), &message.intervalUs)) {
         // 写错了(比如 "#DT abc")就不当成间隔，照普通文字显示在命令行里，用户看得到哪里写错了
         message.kind = Message::Kind::FrameInterval;
+    } else if (line.startsWith(QLatin1String("#ID ")) && !line.mid(4).trimmed().isEmpty()) {
+        message.kind = Message::Kind::DeviceId;
+        message.deviceId = line.mid(4).trimmed();
     } else if (!line.isEmpty() && parseFireWater(line, message.values)) {
         message.kind = Message::Kind::Frame;
     } else {
         message.kind = Message::Kind::Text;
     }
     return message;
+}
+
+Match DescriptorLineParser::probe(QByteArrayView data) const
+{
+    static const QByteArrayView prefixes[] = {QByteArrayView("#CH "), QByteArrayView("#DT "), QByteArrayView("#ID ")};
+    bool possible = false;
+    for (const QByteArrayView prefix : prefixes) {
+        const qsizetype n = qMin(prefix.size(), data.size());
+        if (data.first(n) == prefix.first(n)) {
+            possible = true;
+            break;
+        }
+    }
+    if (!possible)
+        return {Match::NoMatch, 0};
+    if (data.size() < 4)
+        return {Match::NeedMore, 0};
+    const qsizetype limit = qMin<qsizetype>(data.size(), TextLineParser::kMaxChannelLineLength);
+    const qsizetype end = data.first(limit).indexOf('\n');
+    if (end >= 0)
+        return {Match::Strong, end + 1};
+    return {limit >= TextLineParser::kMaxChannelLineLength ? Match::NoMatch : Match::NeedMore, 0};
+}
+
+Message DescriptorLineParser::take(QByteArrayView data, qsizetype length)
+{
+    return m_text.take(data, length);
+}
+
+qsizetype DescriptorLineParser::skippableBytes(QByteArrayView data) const
+{
+    const qsizetype hash = data.indexOf('#');
+    return hash < 0 ? data.size() : hash;
 }

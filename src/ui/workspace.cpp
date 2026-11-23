@@ -944,6 +944,10 @@ QJsonObject Workspace::saveLayout() const
         {"trigger", m_window->triggerToJson()},            // 波形触发(老布局没有这一项，读出来是没开)
         {"pages", pages},
     };
+    // 通道方案：现在的名字先记到当前代号下(设置了代号才存这一项)
+    m_profiles->capture(*m_store);
+    if (!m_profiles->current().isEmpty() || !m_profiles->ids().isEmpty())
+        layout.insert("channelProfiles", m_profiles->toJson());
     if (!m_window->timestampChannel().isEmpty())
         layout.insert("timestamp", QJsonObject{{"channel", m_window->timestampChannel()}, {"unitUs", m_window->timestampUnitUs()}});
     // 通道名字不归工作台管(在 ChannelStore 里)，但跟布局存在一起：分享布局时，图上显示的名字也跟着走
@@ -982,6 +986,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
             aliases.insert(index, it.value().toString());
     }
     m_store->setAliases(aliases);
+    m_profiles->fromJson(layout.value("channelProfiles").toObject());  // 老布局没有：不用代号
 
     // 用户改的单位，旧布局没有这一项就全用设备/协议给的
     QHash<int, QString> units;

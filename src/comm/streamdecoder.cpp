@@ -137,12 +137,12 @@ QList<ProtocolParser *> StreamDecoder::activeParsers()
 {
     switch (m_mode) {
     case Mode::JustFloatOnly:
-        return {&m_justFloat};
+        return {&m_descriptor, &m_justFloat};
     case Mode::TextOnly:
         return {&m_textLine};
     case Mode::Custom:
         if (m_custom)
-            return {m_custom.get()};
+            return {&m_descriptor, m_custom.get()};
         break;  // 没设解析器：退回自动识别
     case Mode::Auto:
         break;
@@ -254,8 +254,11 @@ void StreamDecoder::process(bool settled)
                     break;
                 case Message::Kind::ChannelInfo:
                 case Message::Kind::FrameInterval:
+                case Message::Kind::DeviceId:
                     record.kind = FrameLog::Kind::Info;
-                    record.source = message.kind == Message::Kind::ChannelInfo ? QStringLiteral("#CH") : QStringLiteral("#DT");
+                    record.source = message.kind == Message::Kind::ChannelInfo     ? QStringLiteral("#CH")
+                                    : message.kind == Message::Kind::FrameInterval ? QStringLiteral("#DT")
+                                                                                   : QStringLiteral("#ID");
                     record.note = message.text;
                     break;
                 case Message::Kind::Discarded:
@@ -309,6 +312,11 @@ void StreamDecoder::process(bool settled)
                 emit textDisplayed(message.text, true);
                 m_lineOpen = false;
                 emit frameIntervalReceived(message.intervalUs);
+                break;
+            case Message::Kind::DeviceId:
+                emit textDisplayed(message.text, true);
+                m_lineOpen = false;
+                emit deviceIdReceived(message.deviceId);
                 break;
             case Message::Kind::Discarded:
                 m_stats.unknownBytes += best.length;

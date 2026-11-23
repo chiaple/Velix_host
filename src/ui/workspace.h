@@ -4,6 +4,10 @@
 #include <QJsonObject>
 #include <QRect>
 #include <QWidget>
+
+#include <memory>
+
+#include "data/channelprofiles.h"
 #include <QImage>
 
 #include <functional>
@@ -74,6 +78,8 @@ public:
     bool isLayoutLocked() const { return m_layoutLocked; }
     // 所有波形图共用的横轴，导出 CSV 时读测量游标的位置
     TimeWindow *timeWindow() const { return m_window; }
+    // 通道方案(设备发 #ID 代号时按代号记通道名)：跟布局一起存
+    ChannelProfiles *channelProfiles() const { return m_profiles.get(); }
     // 通道列表右键「添加到波形」的子菜单：列出当前页面的每个波形控件。
     // 子菜单打开时每个波形中间显示编号，鼠标指着哪一项哪个控件就亮边框；选了就把 channels 加进去
     void fillWaveformMenu(QMenu *menu, const QList<int> &channels);
@@ -170,4 +176,5 @@ private:
     QUndoStack *m_layoutHistory = nullptr;
     QToolButton *m_closeNotice = nullptr;
     QTimer *m_noticeTimer = nullptr;
+    std::unique_ptr<ChannelProfiles> m_profiles = std::make_unique<ChannelProfiles>();
 };

@@ -1,4 +1,5 @@
 #include "ui/channelpanel.h"
+#include "data/channelprofiles.h"
 
 #include <cmath>
 
@@ -171,6 +172,28 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用")
                                         .arg(keep)
                                   : tr("还没收到数据：连上设备、收到数据后再用"));
+        // 通道方案：设备发「#ID 代号」时按代号记通道名(见 ChannelProfiles)
+        if (m_profiles) {
+            QMenu *profiles = menu.addMenu(tr("通道方案(设备代号)"));
+            const QString current = m_profiles->current();
+            profiles->addAction(current.isEmpty() ? tr("设备还没发过代号(#ID 代号)") : tr("现在的代号：%1").arg(current))
+                ->setEnabled(false);
+            if (!m_profiles->ids().isEmpty())
+                profiles->addSeparator();
+            for (const QString &id : m_profiles->ids()) {
+                const ChannelProfiles::Profile *profile = m_profiles->profile(id);
+                QMenu *item = profiles->addMenu(tr("%1(%2 个改过的名字)").arg(id).arg(profile ? profile->names.size() : 0));
+                item->addAction(tr("换成这个代号的名字"), store, [this, store, id] { m_profiles->switchTo(id, store); })
+                    ->setEnabled(id != current);
+                item->addAction(tr("删除这个代号…"), this, [this, id] {
+                    if (QMessageBox::question(this, tr("删除代号"), tr("删除代号「%1」和它下面存的通道名吗？现在通道上显示的名字不变").arg(id))
+                        == QMessageBox::Yes)
+                        m_profiles->remove(id);
+                });
+            }
+            profiles->setToolTipsVisible(true);
+            profiles->menuAction()->setToolTip(tr("下位机发一行「#ID 代号」，上位机按代号记你改的通道名、单位；换板子、切模式时发另一个代号"));
+        }
         menu.setToolTipsVisible(true);
         menu.exec(table->viewport()->mapToGlobal(pos));
     });

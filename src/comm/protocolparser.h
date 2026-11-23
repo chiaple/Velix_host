@@ -21,6 +21,7 @@ struct Message
         Text,         // 一行文字：显示到命令行
         ChannelInfo,  // 设备发来的通道名称和单位
         FrameInterval,  // 设备发来的每帧间隔(#DT 100us)
+        DeviceId,       // 设备发来的代号(#ID 电机板v2)：上位机按代号套用用户存的通道名、单位
         Discarded,    // 格式上像，但不能信(比如通道数对不上的一帧)：吃掉这些字节，计入"未识别"
         Image,        // 一张图(VXIM 图像帧)
     };
@@ -30,6 +31,7 @@ struct Message
     QString text;                 // Text 用；文字行解析出来的其它几种(数字行、#CH、#DT)也带着原文，命令行照样显示
     QList<ChannelMeta> channels;  // ChannelInfo 用
     double intervalUs = 0.0;      // FrameInterval 用：每帧多少微秒
+    QString deviceId;             // DeviceId 用：代号(去掉前后空白)
     ImageFrame image;             // Image 用
 };
 
