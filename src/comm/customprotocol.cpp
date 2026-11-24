@@ -201,6 +201,9 @@ bool CustomProtocolDefinition::validate(QString *error) const
 
     if (name.trimmed().isEmpty())
         return fail(QCoreApplication::translate("CustomProtocol", "协议名不能为空"));
+    QString syntaxError;
+    if (!descriptors.validate(&syntaxError))
+        return fail(syntaxError);
 
     if (format == CustomFormat::Script) {
         if (scriptChannels.isEmpty())
@@ -350,6 +353,7 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
 
     definition.name = json.value(QStringLiteral("name")).toString().trimmed();
     definition.notes = json.value(QStringLiteral("notes")).toString();
+    definition.descriptors = DescriptorSyntax::fromJson(json.value(QStringLiteral("descriptors")).toObject());
 
     // 老定义没有 format：都是二进制
     const QString format = json.value(QStringLiteral("format")).toString(QStringLiteral("binary")).trimmed().toLower();
@@ -495,6 +499,8 @@ QJsonObject CustomProtocolDefinition::toJson() const
     QJsonObject json;
     json[QStringLiteral("version")] = kVersion;
     json[QStringLiteral("name")] = name;
+    if (!descriptors.isDefault())
+        json[QStringLiteral("descriptors")] = descriptors.toJson();
     if (format == CustomFormat::Script) {
         json[QStringLiteral("format")] = QStringLiteral("script");
         json[QStringLiteral("script")] = script;
@@ -894,6 +900,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
 TextTemplateParser::TextTemplateParser(const CustomProtocolDefinition &definition)
     : m_name(definition.name)
 {
+    m_lines.setSyntax(definition.descriptors);
     const QList<ChannelMeta> channels = definition.channels();
     m_channelCount = int(channels.size());
     for (const QString &line : definition.templates) {

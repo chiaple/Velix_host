@@ -83,6 +83,7 @@ private slots:
     void builtInExamples();
     void generatedCode();
     void scriptStaticValues();
+    void customDescriptorSyntax();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -1054,6 +1055,92 @@ void TestProtocol::scriptStaticValues()
     for (const QList<QVariant> &signal : frames)
         count += int(signal.first().value<QList<QList<float>>>().size());
     QCOMPARE(count, 2);
+}
+
+// 说明行的前缀、分隔符可以改：设备已经在发 "STAT:mode=2;fault=0x1F" 这种(固件改不了)也能当静态通道；
+// 前缀空着 = 不认；以字母结尾的前缀后面要跟空格；默认的不写进 JSON，老定义照样读
+void TestProtocol::customDescriptorSyntax()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("改了说明行");
+    definition.format = CustomFormat::Text;
+    definition.templates = {QStringLiteral("I={I:A}")};
+    definition.descriptors.statics = QStringLiteral("STAT:");
+    definition.descriptors.channels = QString();  // 不认通道名行
+    definition.descriptors.deviceId = QStringLiteral("BOARD");
+    definition.descriptors.assign = QStringLiteral(":");
+    definition.descriptors.separator = QStringLiteral(";");
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+
+    // JSON 来回一趟不变；默认的不写 descriptors
+    const QJsonObject json = definition.toJson();
+    QVERIFY(json.contains(QStringLiteral("descriptors")));
+    const CustomProtocolDefinition loaded = CustomProtocolDefinition::fromJson(json, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(loaded.descriptors == definition.descriptors);
+    CustomProtocolDefinition plain = definition;
+    plain.descriptors = {};
+    QVERIFY(!plain.toJson().contains(QStringLiteral("descriptors")));
+    QVERIFY(CustomProtocolDefinition::fromJson(plain.toJson()).descriptors.isDefault());
+
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setDescriptorSyntax(definition.descriptors);
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy ids(&decoder, &StreamDecoder::deviceIdReceived);
+    QSignalSpy channels(&decoder, &StreamDecoder::channelInfoReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    decoder.feed("I=1.5\nSTAT:模式:2; 故障码[bit]:0x1F\nBOARD 电机板\nBOARDX\n#VAL 模式=3\n#CH a,b\nI=2\n");
+    QCOMPARE(statics.size(), 1);
+    const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
+    QCOMPARE(names.size(), 2);
+    QCOMPARE(names.at(1).name, QStringLiteral("故障码"));
+    QCOMPARE(names.at(1).unit, QStringLiteral("bit"));
+    QCOMPARE(statics.first().at(1).value<QList<float>>(), (QList<float>{2, 31}));
+    QCOMPARE(ids.size(), 1);
+    QCOMPARE(ids.first().first().toString(), QStringLiteral("电机板"));
+    QCOMPARE(channels.size(), 0);  // 通道名前缀空着：#CH 不认
+    QCOMPARE(frames.size(), 1);
+    QCOMPARE(frames.first().first().value<QList<QList<float>>>().size(), 2);
+    // BOARDX(前缀后面没空格)、默认写法的 #VAL、#CH 都当普通文字
+    QCOMPARE(texts.size(), 3);
+    QCOMPARE(texts.at(1).first().toString(), QStringLiteral("#VAL 模式=3"));
+
+    // 二进制协议：前缀改成符号结尾的，插在帧中间照样认；默认的 #VAL 不认了
+    CustomProtocolDefinition binary;
+    binary.name = QStringLiteral("二进制");
+    binary.header = QByteArray::fromHex("AA");
+    binary.length.frameLength = 2;
+    binary.fields = {CustomField{QStringLiteral("x"), QString(), CustomFieldType::UInt8, CustomEndianness::Little, 1, 1.0, 0.0}};
+    binary.descriptors.statics = QStringLiteral("$S,");
+    QVERIFY2(binary.validate(&error), qPrintable(error));
+    StreamDecoder binaryDecoder;
+    binaryDecoder.setCustomParser(binary.makeParser());
+    binaryDecoder.setDescriptorSyntax(binary.descriptors);
+    binaryDecoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy binaryStatics(&binaryDecoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy binaryFrames(&binaryDecoder, &StreamDecoder::framesDecoded);
+    binaryDecoder.feed(QByteArray::fromHex("AA01") + "$S,档位=4\n" + QByteArray::fromHex("AA02") + "#VAL 档位=5\n" + QByteArray::fromHex("AA03"));
+    QCOMPARE(binaryStatics.size(), 1);
+    QCOMPARE(binaryStatics.first().at(1).value<QList<float>>(), (QList<float>{4}));
+    int count = 0;
+    for (const QList<QVariant> &signal : binaryFrames)
+        count += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(count, 3);
+
+    // 写错了的组合
+    DescriptorSyntax bad;
+    bad.separator = QStringLiteral("=");
+    QVERIFY(!bad.validate(&error));
+    bad = {};
+    bad.deviceId = QStringLiteral("#VAL");
+    QVERIFY(!bad.validate(&error));
+    bad = {};
+    bad.assign = QString();
+    QVERIFY(!bad.validate(&error));
 }
 
 #include "tst_protocol.moc"

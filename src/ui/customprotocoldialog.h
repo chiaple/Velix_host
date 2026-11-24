@@ -110,6 +110,17 @@ private:
     QComboBox *m_checksumEndian = nullptr;
     QCheckBox *m_checksumComplement = nullptr;
 
+    // 说明行(#CH / #DT / #ID / #VAL)的前缀和分隔符
+    QGroupBox *m_descriptorGroup = nullptr;
+    QLineEdit *m_prefixChannels = nullptr;
+    QLineEdit *m_prefixInterval = nullptr;
+    QLineEdit *m_prefixDeviceId = nullptr;
+    QLineEdit *m_prefixStatic = nullptr;
+    QLineEdit *m_assign = nullptr;
+    QLineEdit *m_separator = nullptr;
+    DescriptorSyntax formSyntax() const;
+    void loadSyntax(const DescriptorSyntax &syntax);
+
     QPlainTextEdit *m_testInput = nullptr;
     QPlainTextEdit *m_testOutput = nullptr;
     QLabel *m_error = nullptr;

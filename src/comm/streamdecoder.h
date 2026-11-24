@@ -61,6 +61,9 @@ public:
     // 自定义协议（Issue #6）：按表单定义解析的解析器。传 nullptr 表示不用了。
     // 换解析器会把缓冲区里的半截数据清掉，免得按旧格式留下的字节被新格式误读
     void setCustomParser(std::unique_ptr<ProtocolParser> parser);
+    // 说明行(#CH / #DT / #ID / #VAL)怎么写：自定义协议可以改前缀和分隔符，别的协议用默认的
+    void setDescriptorSyntax(const DescriptorSyntax &syntax);
+    const DescriptorSyntax &descriptorSyntax() const { return m_syntax; }
 
     // 重新连接时调用：清掉缓冲区里的半截数据和 JustFloat 锁定的通道数
     void reset();
@@ -117,6 +120,7 @@ private:
     JustFloatParser m_justFloat;
     TextLineParser m_textLine;
     DescriptorLineParser m_descriptor;  // 「仅 JustFloat」、自定义协议时也认 #CH / #DT / #ID
+    DescriptorSyntax m_syntax;
     std::unique_ptr<ProtocolParser> m_custom;  // 选了自定义协议才有
     Mode m_mode = Mode::Auto;
     QByteArray m_buffer;  // 还没解析完的字节

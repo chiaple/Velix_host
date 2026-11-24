@@ -440,7 +440,51 @@ void CustomProtocolDialog::buildUi()
     checksumForm->addRow(checksumHint);
     checksumLayout->addWidget(m_checksumDetails);
     formLayout->addWidget(checksumGroup);
+
+    // 说明行：设备发的通道名、帧间隔、代号、静态通道这几种文字行怎么写。默认 #CH / #DT / #ID / #VAL，
+    // 设备固件已经在发别的格式(改不了)时在这里改成一样的
+    m_descriptorGroup = new QGroupBox(tr("说明行"), m_formPage);
+    m_descriptorGroup->setObjectName(QStringLiteral("descriptorGroup"));
+    auto *descriptorLayout = new QVBoxLayout(m_descriptorGroup);
+    auto *descriptorHint = new QLabel(
+        tr("设备在数据中间插一行文字告诉上位机通道名、帧间隔、代号、静态通道的值。默认写法是「#VAL 模式=2,故障码=1」，"
+           "设备已经在发别的格式时把前缀、分隔符改成一样的，比如「STAT:mode=2;fault=1」。"
+           "前缀以字母、数字结尾时后面要跟一个空格；前缀空着就是不认这种行"),
+        m_descriptorGroup);
+    descriptorHint->setProperty("role", "hint");
+    descriptorHint->setWordWrap(true);
+    HelpText::attach(descriptorHint);
+    auto makeEdit = [this](const char *name, const QString &placeholder) {
+        auto *edit = new QLineEdit(m_descriptorGroup);
+        edit->setObjectName(QLatin1String(name));
+        edit->setPlaceholderText(placeholder);
+        edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        return edit;
+    };
+    m_prefixStatic = makeEdit("prefixStatic", tr("空着：不认"));
+    m_prefixChannels = makeEdit("prefixChannels", tr("空着：不认"));
+    m_prefixDeviceId = makeEdit("prefixDeviceId", tr("空着：不认"));
+    m_prefixInterval = makeEdit("prefixInterval", tr("空着：不认"));
+    m_assign = makeEdit("descriptorAssign", QStringLiteral("="));
+    m_separator = makeEdit("descriptorSeparator", QStringLiteral(","));
+    auto *descriptorForm = new QFormLayout;
+    descriptorForm->addRow(tr("静态通道前缀"), m_prefixStatic);
+    descriptorForm->addRow(tr("通道名前缀"), m_prefixChannels);
+    descriptorForm->addRow(tr("代号前缀"), m_prefixDeviceId);
+    descriptorForm->addRow(tr("帧间隔前缀"), m_prefixInterval);
+    descriptorForm->addRow(tr("名字和值之间"), m_assign);
+    descriptorForm->addRow(tr("各项之间"), m_separator);
+    auto *resetSyntax = new QPushButton(tr("恢复默认(#CH / #DT / #ID / #VAL)"), m_descriptorGroup);
+    connect(resetSyntax, &QPushButton::clicked, this, [this] { loadSyntax({}); });
+    auto *resetRow = new QHBoxLayout;
+    resetRow->addWidget(resetSyntax);
+    resetRow->addStretch();
+    descriptorLayout->addWidget(descriptorHint);
+    descriptorLayout->addLayout(descriptorForm);
+    descriptorLayout->addLayout(resetRow);
+    formLayout->addWidget(m_descriptorGroup);
     formLayout->addStretch();
+    loadSyntax({});
 
     auto *formScroll = new QScrollArea(tabs);
     formScroll->setWidgetResizable(true);
@@ -798,11 +842,35 @@ void CustomProtocolDialog::loadDefinition(int index)
     setComboData(m_checksumEndian, definition.checksum.endian == CustomEndianness::Big ? QStringLiteral("big")
                                                                                        : QStringLiteral("little"));
     m_checksumComplement->setChecked(definition.checksum.complement);
+    loadSyntax(m_definitions.at(index).descriptors);
 
     updateLengthRows();
     updateChecksumRows();
     updateFormatRows();
     m_error->hide();
+}
+
+DescriptorSyntax CustomProtocolDialog::formSyntax() const
+{
+    DescriptorSyntax syntax;
+    syntax.channels = m_prefixChannels->text().trimmed();
+    syntax.interval = m_prefixInterval->text().trimmed();
+    syntax.deviceId = m_prefixDeviceId->text().trimmed();
+    syntax.statics = m_prefixStatic->text().trimmed();
+    // 分隔符两边的空格多半是手滑(「, 」)：去掉。真要带空格的设备，名字、值两边的空白本来就会去掉
+    syntax.assign = m_assign->text().trimmed();
+    syntax.separator = m_separator->text().trimmed();
+    return syntax;
+}
+
+void CustomProtocolDialog::loadSyntax(const DescriptorSyntax &syntax)
+{
+    m_prefixChannels->setText(syntax.channels);
+    m_prefixInterval->setText(syntax.interval);
+    m_prefixDeviceId->setText(syntax.deviceId);
+    m_prefixStatic->setText(syntax.statics);
+    m_assign->setText(syntax.assign);
+    m_separator->setText(syntax.separator);
 }
 
 void CustomProtocolDialog::updateLengthRows()
@@ -927,12 +995,14 @@ bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, 
     QJsonObject json;
     json[QStringLiteral("version")] = 1;
     json[QStringLiteral("name")] = m_name->text().trimmed();
+    json[QStringLiteral("descriptors")] = formSyntax().toJson();
     if (formatKey() == QLatin1String("script")) {
         CustomProtocolDefinition parsed;
         parsed.name = m_name->text().trimmed();
         parsed.format = CustomFormat::Script;
         parsed.script = m_script->toPlainText();
         parsed.scriptChannels = parseChannelText(m_scriptChannels->text());
+        parsed.descriptors = formSyntax();
         if (m_current >= 0 && m_current < m_definitions.size())
             parsed.notes = m_definitions.at(m_current).notes;
         QString validation;

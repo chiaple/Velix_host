@@ -114,6 +114,8 @@ struct CustomProtocolDefinition
     QList<CustomField> fields;
     CustomChecksum checksum;
     QString notes;  // 备注，导出 / 界面上显示
+    // 说明行(#CH / #DT / #ID / #VAL)的写法，三种格式都管。默认的不写进 JSON(老文件、老版本照样读)
+    DescriptorSyntax descriptors;
 
     // JSON ↔ 结构体。fromJson 出错时把原因写进 error（可以为空），返回已经读到的部分
     static CustomProtocolDefinition fromJson(const QJsonObject &json, QString *error = nullptr);

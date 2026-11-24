@@ -1509,6 +1509,7 @@ void MainWindow::applyProtocol()
         const QString name = key.mid(int(QLatin1String("custom:").size()));
         if (const CustomProtocolDefinition *definition = m_customProtocols->find(name)) {
             m_decoder->setCustomParser(definition->makeParser());
+            m_decoder->setDescriptorSyntax(definition->descriptors);
             m_decoder->setMode(StreamDecoder::Mode::Custom);
             applyCustomChannels();
             return;
@@ -1518,6 +1519,7 @@ void MainWindow::applyProtocol()
     if (key.startsWith(QLatin1String("plugin:"))) {
         if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7))) {
             m_decoder->setCustomParser(std::make_unique<PluginProtocolParser>(plugin));
+            m_decoder->setDescriptorSyntax({});
             m_decoder->setMode(StreamDecoder::Mode::Custom);
             applyCustomChannels();
             return;
@@ -1525,6 +1527,7 @@ void MainWindow::applyProtocol()
     }
 
     // 内置格式（或者选中的自定义协议已经不在了：退回自动识别）
+    m_decoder->setDescriptorSyntax({});
     m_decoder->setCustomParser(nullptr);
     if (key == QLatin1String("justfloat"))
         m_decoder->setMode(StreamDecoder::Mode::JustFloatOnly);

@@ -56,6 +56,13 @@ void StreamDecoder::setCustomParser(std::unique_ptr<ProtocolParser> parser)
     reset();  // 换了解析器，旧格式留下的半截数据不能再用
 }
 
+void StreamDecoder::setDescriptorSyntax(const DescriptorSyntax &syntax)
+{
+    m_syntax = syntax;
+    m_descriptor.setSyntax(syntax);
+    m_textLine.setSyntax(syntax);
+}
+
 void StreamDecoder::setTerminalPassthrough(bool on)
 {
     m_passthrough = on;
@@ -257,10 +264,10 @@ void StreamDecoder::process(bool settled)
                 case Message::Kind::DeviceId:
                 case Message::Kind::StaticValues:
                     record.kind = FrameLog::Kind::Info;
-                    record.source = message.kind == Message::Kind::ChannelInfo     ? QStringLiteral("#CH")
-                                    : message.kind == Message::Kind::FrameInterval ? QStringLiteral("#DT")
-                                    : message.kind == Message::Kind::DeviceId      ? QStringLiteral("#ID")
-                                                                                   : QStringLiteral("#VAL");
+                    record.source = m_syntax.label(message.kind == Message::Kind::ChannelInfo     ? DescriptorSyntax::Kind::Channels
+                                                   : message.kind == Message::Kind::FrameInterval ? DescriptorSyntax::Kind::Interval
+                                                   : message.kind == Message::Kind::DeviceId      ? DescriptorSyntax::Kind::DeviceId
+                                                                                                  : DescriptorSyntax::Kind::Statics);
                     record.note = message.text;
                     break;
                 case Message::Kind::Discarded:
