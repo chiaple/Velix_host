@@ -253,12 +253,19 @@ bool generateC(const CustomProtocolDefinition &definition, QString *code, QStrin
 
     // 二进制帧：算出帧长。固定长度就是它；长度字段的按「所有正偏移的字段都在」算，负偏移的(校验、帧尾)接在后面
     const CustomLength &length = definition.length;
-    int total = length.frameLength;
-    int payload = 0;
-    if (length.mode == CustomLength::Mode::Field) {
-        int end = qMax(int(definition.header.size()), length.offset + length.size);
+    struct Layout
+    {
+        int total = 0;
+        int payload = 0;
+    };
+    auto layoutOf = [&](const QList<CustomField> &fields, int kind, int matchEnd) {
+        Layout layout;
+        layout.total = definition.fixedLength(kind);
+        if (length.mode != CustomLength::Mode::Field)
+            return layout;
+        int end = qMax(qMax(int(definition.header.size()), length.offset + length.size), matchEnd);
         int tailRoom = int(definition.tail.size());
-        for (const CustomField &field : definition.fields) {
+        for (const CustomField &field : fields) {
             const int size = CustomProtocolDefinition::typeSize(field.type);
             if (field.offset >= 0)
                 end = qMax(end, field.offset + size);
@@ -273,13 +280,13 @@ bool generateC(const CustomProtocolDefinition &definition, QString *code, QStrin
                 tailRoom = qMax(tailRoom, -definition.checksum.offset);
         }
         if (length.includesHeader) {
-            total = end + tailRoom;
+            layout.total = end + tailRoom;
         } else {
-            payload = qMax(0, end - length.payloadStart);
-            total = length.payloadStart + payload + length.trailerLength;
+            layout.payload = qMax(0, end - length.payloadStart);
+            layout.total = length.payloadStart + layout.payload + length.trailerLength;
         }
-    }
-    auto at = [total](int offset) { return offset >= 0 ? offset : total + offset; };
+        return layout;
+    };
 
     if (definition.checksum.type != Checksum::Type::None)
         c += checksumFunction(definition.checksum.type, prefix) + QLatin1Char('\n');
@@ -287,49 +294,90 @@ bool generateC(const CustomProtocolDefinition &definition, QString *code, QStrin
     c += QStringLiteral("static inline void %1_put(uint8_t *p, uint64_t v, int n, int big)\n{\n"
                         "    for (int i = 0; i < n; i++) p[big ? n - 1 - i : i] = (uint8_t)(v >> (8 * i));\n}\n\n")
              .arg(prefix);
-    c += QStringLiteral("#define %1_FRAME_SIZE %2u\n\n").arg(upper).arg(total);
-    c += QStringLiteral("/* %1 */\n").arg(comment(tr("打包一帧到 buf(至少 %1_FRAME_SIZE 字节)，返回帧长；值按「原始值 = (实际值 − 偏移) / 系数」换算").arg(upper)));
-    c += QStringLiteral("static inline uint32_t %1_pack(const %1_values_t *v, uint8_t *buf)\n{\n").arg(prefix);
-    c += QStringLiteral("    memset(buf, 0, %1_FRAME_SIZE);\n").arg(upper);
-    for (int i = 0; i < definition.header.size(); ++i)
-        c += QStringLiteral("    buf[%1] = %2;\n").arg(i).arg(hexByte(quint8(definition.header.at(i))));
-    if (length.mode == CustomLength::Mode::Field)
-        c += QStringLiteral("    %1_put(buf + %2, %3u, %4, %5); /* %6 */\n")
-                 .arg(prefix).arg(length.offset).arg(length.includesHeader ? total : payload).arg(length.size)
-                 .arg(length.endian == CustomEndianness::Big ? 1 : 0)
-                 .arg(comment(length.includesHeader ? tr("长度：整帧") : tr("长度：数据部分")));
-    for (int i = 0; i < definition.fields.size(); ++i) {
-        const CustomField &field = definition.fields.at(i);
-        const int size = CustomProtocolDefinition::typeSize(field.type);
-        const int pos = at(field.offset);
-        const QString value = field.bias != 0.0
-                                  ? QStringLiteral("(v->%1 - %2) / %3").arg(names.at(i), number(field.bias), number(field.scale))
-                                  : (field.scale != 1.0 ? QStringLiteral("v->%1 / %2").arg(names.at(i), number(field.scale))
-                                                        : QStringLiteral("v->%1").arg(names.at(i)));
-        const int big = field.endian == CustomEndianness::Big ? 1 : 0;
-        c += QStringLiteral("    { /* %1 */\n").arg(comment(field.name));
-        if (isFloat(field.type)) {
-            const QString bits = size == 4 ? QStringLiteral("uint32_t") : QStringLiteral("uint64_t");
-            c += QStringLiteral("        %1 f = (%1)(%2);\n        %3 raw;\n        memcpy(&raw, &f, sizeof raw);\n")
-                     .arg(QLatin1String(cType(field.type)), value, bits);
-        } else {
-            c += QStringLiteral("        float x = %1;\n        %2 raw = (%2)(x >= 0 ? x + 0.5f : x - 0.5f);\n")
-                     .arg(value, QLatin1String(cType(field.type)));
+
+    // 打包函数：波形帧和每种静态帧共用一套写法。members：结构体里每个字段的成员名；match：认帧的字节写进去
+    auto packFunction = [&](const QList<CustomField> &fields, const QStringList &members, const QString &type, const QString &function,
+                            const QString &macro, const Layout &layout, int matchOffset, const QByteArray &match) {
+        const int total = layout.total;
+        auto at = [total](int offset) { return offset >= 0 ? offset : total + offset; };
+        QString f;
+        f += QStringLiteral("#define %1 %2u\n\n").arg(macro).arg(total);
+        f += QStringLiteral("/* %1 */\n").arg(comment(tr("打包一帧到 buf(至少 %1 字节)，返回帧长；值按「原始值 = (实际值 − 偏移) / 系数」换算").arg(macro)));
+        f += QStringLiteral("static inline uint32_t %1(const %2 *v, uint8_t *buf)\n{\n").arg(function, type);
+        f += QStringLiteral("    memset(buf, 0, %1);\n").arg(macro);
+        for (int i = 0; i < definition.header.size(); ++i)
+            f += QStringLiteral("    buf[%1] = %2;\n").arg(i).arg(hexByte(quint8(definition.header.at(i))));
+        for (int i = 0; i < match.size(); ++i)
+            f += QStringLiteral("    buf[%1] = %2; /* %3 */\n").arg(matchOffset + i).arg(hexByte(quint8(match.at(i)))).arg(comment(tr("帧类型")));
+        if (length.mode == CustomLength::Mode::Field)
+            f += QStringLiteral("    %1_put(buf + %2, %3u, %4, %5); /* %6 */\n")
+                     .arg(prefix).arg(length.offset).arg(length.includesHeader ? total : layout.payload).arg(length.size)
+                     .arg(length.endian == CustomEndianness::Big ? 1 : 0)
+                     .arg(comment(length.includesHeader ? tr("长度：整帧") : tr("长度：数据部分")));
+        for (int i = 0; i < fields.size(); ++i) {
+            const CustomField &field = fields.at(i);
+            const int size = CustomProtocolDefinition::typeSize(field.type);
+            const int pos = at(field.offset);
+            const QString value = field.bias != 0.0
+                                      ? QStringLiteral("(v->%1 - %2) / %3").arg(members.at(i), number(field.bias), number(field.scale))
+                                      : (field.scale != 1.0 ? QStringLiteral("v->%1 / %2").arg(members.at(i), number(field.scale))
+                                                            : QStringLiteral("v->%1").arg(members.at(i)));
+            const int big = field.endian == CustomEndianness::Big ? 1 : 0;
+            f += QStringLiteral("    { /* %1 */\n").arg(comment(field.name));
+            if (isFloat(field.type)) {
+                const QString bits = size == 4 ? QStringLiteral("uint32_t") : QStringLiteral("uint64_t");
+                f += QStringLiteral("        %1 f = (%1)(%2);\n        %3 raw;\n        memcpy(&raw, &f, sizeof raw);\n")
+                         .arg(QLatin1String(cType(field.type)), value, bits);
+            } else {
+                f += QStringLiteral("        float x = %1;\n        %2 raw = (%2)(x >= 0 ? x + 0.5f : x - 0.5f);\n")
+                         .arg(value, QLatin1String(cType(field.type)));
+            }
+            f += QStringLiteral("        %1_put(buf + %2, (uint64_t)raw, %3, %4);\n    }\n").arg(prefix).arg(pos).arg(size).arg(big);
         }
-        c += QStringLiteral("        %1_put(buf + %2, (uint64_t)raw, %3, %4);\n    }\n").arg(prefix).arg(pos).arg(size).arg(big);
+        for (int i = 0; i < definition.tail.size(); ++i)
+            f += QStringLiteral("    buf[%1] = %2;\n").arg(total - definition.tail.size() + i).arg(hexByte(quint8(definition.tail.at(i))));
+        if (definition.checksum.type != Checksum::Type::None) {
+            const CustomChecksum &check = definition.checksum;
+            const int size = check.size > 0 ? check.size : CustomProtocolDefinition::checksumSize(check.type);
+            const int from = at(check.from), to = at(check.to);
+            f += QStringLiteral("    %1_put(buf + %2, %3%1_%4(buf + %5, %6u), %7, %8); /* %9 */\n")
+                     .arg(prefix).arg(at(check.offset)).arg(check.complement ? QStringLiteral("~") : QString(), checksumCall(check.type))
+                     .arg(from).arg(to - from).arg(size).arg(check.endian == CustomEndianness::Big ? 1 : 0)
+                     .arg(comment(tr("校验：第 %1 ~ %2 字节").arg(from).arg(to - 1)));
+        }
+        f += QStringLiteral("    return %1;\n}\n").arg(macro);
+        return f;
+    };
+
+    c += packFunction(definition.fields, names, prefix + QStringLiteral("_values_t"), prefix + QStringLiteral("_pack"),
+                      upper + QStringLiteral("_FRAME_SIZE"),
+                      layoutOf(definition.fields, -1, definition.matchBytes.isEmpty() ? 0 : definition.matchOffset + int(definition.matchBytes.size())),
+                      definition.matchOffset, definition.matchBytes);
+
+    // 静态帧：每种一个结构体 + 打包函数。值变了才打包发一帧
+    for (int k = 0; k < definition.staticFrames.size(); ++k) {
+        const CustomStaticFrame &frame = definition.staticFrames.at(k);
+        const QString tag = definition.staticFrames.size() > 1 ? QStringLiteral("static%1").arg(k + 1) : QStringLiteral("static");
+        QStringList members;
+        QSet<QString> usedMembers;
+        c += QStringLiteral("\n/* %1 */\ntypedef struct {\n").arg(comment(tr("静态帧(帧类型 %1)：模式、故障码这类变了才发的值")
+                                                                       .arg(QString::fromLatin1(frame.matchBytes.toHex(' ')).toUpper())));
+        for (int i = 0; i < frame.fields.size(); ++i) {
+            QString member = identifier(frame.fields.at(i).name, i);
+            while (usedMembers.contains(member))
+                member += QLatin1Char('_');
+            usedMembers.insert(member);
+            members << member;
+            const QString note = frame.fields.at(i).unit.isEmpty() ? frame.fields.at(i).name
+                                                                    : QStringLiteral("%1 (%2)").arg(frame.fields.at(i).name, frame.fields.at(i).unit);
+            c += QStringLiteral("    float %1; /* %2 */\n").arg(member, comment(note));
+        }
+        c += QStringLiteral("} %1_%2_t;\n\n").arg(prefix, tag);
+        c += packFunction(frame.fields, members, QStringLiteral("%1_%2_t").arg(prefix, tag), QStringLiteral("%1_%2_pack").arg(prefix, tag),
+                          QStringLiteral("%1_%2_SIZE").arg(upper, tag.toUpper()),
+                          layoutOf(frame.fields, k, frame.matchOffset + int(frame.matchBytes.size())), frame.matchOffset, frame.matchBytes);
     }
-    for (int i = 0; i < definition.tail.size(); ++i)
-        c += QStringLiteral("    buf[%1] = %2;\n").arg(total - definition.tail.size() + i).arg(hexByte(quint8(definition.tail.at(i))));
-    if (definition.checksum.type != Checksum::Type::None) {
-        const CustomChecksum &check = definition.checksum;
-        const int size = check.size > 0 ? check.size : CustomProtocolDefinition::checksumSize(check.type);
-        const int from = at(check.from), to = at(check.to);
-        c += QStringLiteral("    %1_put(buf + %2, %3%1_%4(buf + %5, %6u), %7, %8); /* %9 */\n")
-                 .arg(prefix).arg(at(check.offset)).arg(check.complement ? QStringLiteral("~") : QString(), checksumCall(check.type))
-                 .arg(from).arg(to - from).arg(size).arg(check.endian == CustomEndianness::Big ? 1 : 0)
-                 .arg(comment(tr("校验：第 %1 ~ %2 字节").arg(from).arg(to - 1)));
-    }
-    c += QStringLiteral("    return %1_FRAME_SIZE;\n}\n\n#endif\n").arg(upper);
+    c += QStringLiteral("\n#endif\n");
     *code = c;
     return true;
 }

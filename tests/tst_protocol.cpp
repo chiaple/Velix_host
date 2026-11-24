@@ -85,6 +85,7 @@ private slots:
     void scriptStaticValues();
     void customDescriptorSyntax();
     void textStaticTemplates();
+    void binaryStaticFrames();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -1217,6 +1218,136 @@ void TestProtocol::textStaticTemplates()
     run.start(binary, {});
     QVERIFY(run.waitForFinished(10000));
     QCOMPARE(run.readAllStandardOutput(), QByteArray("$CFG,3,1200\nFAULT 5\n"));
+}
+
+// 二进制静态帧：靠帧类型字节认出来，按名字更新静态通道，跟波形帧共用帧头、长度、校验；
+// 固定长度时静态帧可以另有长度；C 代码多一个 xxx_static_pack，打出来的帧解析回去值一样
+void TestProtocol::binaryStaticFrames()
+{
+    // AA 55 01 <I i16> <V u16> 和校验：波形帧(8 字节)；AA 55 02 <模式 u8> <故障 u16 大端> 和校验：静态帧(7 字节)
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("drive");
+    definition.header = QByteArray::fromHex("AA55");
+    definition.length.frameLength = 8;
+    definition.fields = {CustomField{QStringLiteral("I"), QStringLiteral("A"), CustomFieldType::Int16, CustomEndianness::Little, 3, 0.01, 0.0},
+                         CustomField{QStringLiteral("V"), QStringLiteral("V"), CustomFieldType::UInt16, CustomEndianness::Little, 5, 0.1, 0.0}};
+    definition.checksum.type = Checksum::Type::Sum8;
+    definition.checksum.offset = -1;
+    definition.checksum.from = 0;
+    definition.checksum.to = -1;
+    CustomStaticFrame statics;
+    statics.matchOffset = 2;
+    statics.matchBytes = QByteArray::fromHex("02");
+    statics.frameLength = 7;
+    statics.fields = {CustomField{QStringLiteral("模式"), QString(), CustomFieldType::UInt8, CustomEndianness::Little, 3, 1.0, 0.0},
+                      CustomField{QStringLiteral("故障码"), QString(), CustomFieldType::UInt16, CustomEndianness::Big, 4, 1.0, 0.0}};
+    definition.staticFrames = {statics};
+    definition.matchOffset = 2;  // 波形帧也写了怎么认：01
+    definition.matchBytes = QByteArray::fromHex("01");
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+    QCOMPARE(definition.channels().size(), 2);  // 静态帧的字段不算波形通道
+
+    const CustomProtocolDefinition loaded = CustomProtocolDefinition::fromJson(definition.toJson(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(loaded.staticFrames.size(), 1);
+    QCOMPARE(loaded.staticFrames.first().matchBytes, statics.matchBytes);
+    QCOMPARE(loaded.staticFrames.first().frameLength, 7);
+    QCOMPARE(loaded.staticFrames.first().fields.at(1).endian, CustomEndianness::Big);
+    QCOMPARE(loaded.matchBytes, definition.matchBytes);
+    QVERIFY(!loaded.toJson().value(QStringLiteral("staticFrames")).toArray().isEmpty());
+
+    auto withSum = [](QByteArray frame) {
+        quint8 sum = 0;
+        for (char c : frame)
+            sum = quint8(sum + quint8(c));
+        return frame + char(sum);
+    };
+    const QByteArray wave = withSum(QByteArray::fromHex("AA550164007800"));  // I = 1.00 A, V = 12.0 V
+    const QByteArray stat = withSum(QByteArray::fromHex("AA550203001F"));    // 模式 3，故障码 0x001F
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy staticsSpy(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    decoder.feed(wave + stat.left(2));  // 静态帧拆成两半到：前半段等着
+    decoder.feed(stat.mid(2) + wave);
+    decoder.feed(withSum(QByteArray::fromHex("AA550764007800")));  // 帧类型 07 哪种都不是：不要
+    QCOMPARE(staticsSpy.size(), 1);
+    QCOMPARE(staticsSpy.first().at(0).value<QList<ChannelMeta>>().at(1).name, QStringLiteral("故障码"));
+    QCOMPARE(staticsSpy.first().at(1).value<QList<float>>(), (QList<float>{3, 31}));
+    int count = 0;
+    for (const QList<QVariant> &signal : frames)
+        count += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(count, 2);
+    QVERIFY(decoder.stats().unknownBytes > 0);  // 只有那个 07 帧
+
+    // 长度写在帧里：AA 55 <长度> <类型> …，静态帧短一点也能认
+    CustomProtocolDefinition field = definition;
+    field.length = {};
+    field.length.mode = CustomLength::Mode::Field;
+    field.length.offset = 2;
+    field.length.size = 1;
+    field.fields[0].offset = 4;
+    field.fields[1].offset = 6;
+    field.staticFrames[0].matchOffset = 3;
+    field.matchOffset = 3;
+    field.staticFrames[0].frameLength = 0;
+    field.staticFrames[0].fields[0].offset = 4;
+    field.staticFrames[0].fields[1].offset = 5;
+    QVERIFY2(field.validate(&error), qPrintable(error));
+    StreamDecoder fieldDecoder;
+    fieldDecoder.setCustomParser(field.makeParser());
+    fieldDecoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy fieldStatics(&fieldDecoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy fieldFrames(&fieldDecoder, &StreamDecoder::framesDecoded);
+    fieldDecoder.feed(withSum(QByteArray::fromHex("AA550901640078 00").replace(' ', "")) + withSum(QByteArray::fromHex("AA550802050000")));
+    QCOMPARE(fieldStatics.size(), 1);
+    QCOMPARE(fieldStatics.first().at(1).value<QList<float>>(), (QList<float>{5, 0}));
+    QCOMPARE(fieldFrames.size(), 1);
+
+    // 写错了：没写怎么认、字段没名字、跟波形通道重名、超出帧长
+    CustomProtocolDefinition bad = definition;
+    bad.staticFrames[0].matchBytes.clear();
+    QVERIFY(!bad.validate(&error));
+    bad = definition;
+    bad.staticFrames[0].fields[0].name.clear();
+    QVERIFY(!bad.validate(&error));
+    bad = definition;
+    bad.staticFrames[0].fields[0].name = QStringLiteral("I");
+    QVERIFY(!bad.validate(&error));
+    bad = definition;
+    bad.staticFrames[0].frameLength = 5;
+    QVERIFY(!bad.validate(&error));
+
+    // C 代码：静态帧一个结构体 + 打包函数，打出来跟上面手写的一样
+    QString code;
+    QVERIFY2(ProtocolCodegen::generateC(definition, &code, &error), qPrintable(error));
+    QVERIFY(code.contains(QStringLiteral("drive_static_t")));
+    QVERIFY(code.contains(QStringLiteral("drive_static_pack(const drive_static_t *v, uint8_t *buf)")));
+    QVERIFY(code.contains(QStringLiteral("#define DRIVE_STATIC_SIZE 7u")));
+    const QString compiler = QStandardPaths::findExecutable(QStringLiteral("cc"));
+    if (compiler.isEmpty())
+        QSKIP("没有 C 编译器(cc)：只检查了能生成");
+    QTemporaryDir dir;
+    const QString source = dir.filePath(QStringLiteral("frame.c"));
+    const QString binary = dir.filePath(QStringLiteral("frame"));
+    QFile file(source);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write((code + QStringLiteral("\n#include <stdio.h>\nint main(void) {\n    uint8_t buf[32];\n"
+                                      "    drive_values_t v = {1.0f, 12.0f};\n    uint32_t n = drive_pack(&v, buf);\n"
+                                      "    for (uint32_t i = 0; i < n; i++) printf(\"%02X\", buf[i]);\n"
+                                      "    drive_static_t s = {3, 31};\n    n = drive_static_pack(&s, buf);\n"
+                                      "    for (uint32_t i = 0; i < n; i++) printf(\"%02X\", buf[i]);\n    return 0;\n}\n")).toUtf8());
+    file.close();
+    QProcess cc;
+    cc.start(compiler, {QStringLiteral("-std=c99"), QStringLiteral("-Wall"), QStringLiteral("-Werror"), source, QStringLiteral("-o"), binary});
+    QVERIFY(cc.waitForFinished(30000));
+    QVERIFY2(cc.exitCode() == 0, qPrintable(QString::fromLocal8Bit(cc.readAllStandardError())));
+    QProcess run;
+    run.start(binary, {});
+    QVERIFY(run.waitForFinished(10000));
+    QCOMPARE(QByteArray::fromHex(run.readAllStandardOutput()).toHex(' '), (wave + stat).toHex(' '));
 }
 
 #include "tst_protocol.moc"

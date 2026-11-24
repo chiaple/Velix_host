@@ -397,29 +397,62 @@ void CustomProtocolDialog::buildUi()
     // 字段
     auto *fieldsGroup = m_fieldsGroup = new QGroupBox(tr("字段"), m_formPage);
     auto *fieldsLayout = new QVBoxLayout(fieldsGroup);
-    m_fields = new QTableWidget(fieldsGroup);
-    m_fields->setColumnCount(7);
-    m_fields->setHorizontalHeaderLabels({tr("名字"), tr("单位"), tr("类型"), tr("字节序"), tr("偏移"),
-                                         tr("缩放"), tr("偏移量")});
-    m_fields->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    // 下拉框放在单元格里时 ResizeToContents 量不准，会把「类型」「字节序」挤成「u1」「小端 (lit」
-    const int widths[] = {55, 90, 120, 65, 75, 65};
-    for (int column = 1; column < 7; ++column) {
-        m_fields->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
-        m_fields->setColumnWidth(column, widths[column - 1]);
-    }
-    m_fields->verticalHeader()->hide();
-    m_fields->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_fields->setMinimumHeight(140);
+    m_fields = makeFieldTable(fieldsGroup);
     auto *addField = new QPushButton(tr("＋ 字段"), fieldsGroup);
     m_removeField = new QPushButton(tr("－ 删除选中字段"), fieldsGroup);
     auto *fieldButtons = new QHBoxLayout;
     fieldButtons->addWidget(addField);
     fieldButtons->addWidget(m_removeField);
     fieldButtons->addStretch();
+    // 波形帧怎么认：有静态帧、帧里有帧类型字节时写上，两种都对不上的帧就不要
+    auto *waveMatchRow = new QHBoxLayout;
+    m_matchOffset = new QSpinBox(fieldsGroup);
+    m_matchOffset->setRange(0, 4096);
+    m_matchBytes = new QLineEdit(fieldsGroup);
+    m_matchBytes->setObjectName(QStringLiteral("waveMatch"));
+    m_matchBytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_matchBytes->setPlaceholderText(tr("可以不写；比如 01"));
+    waveMatchRow->addWidget(new QLabel(tr("认帧：第"), fieldsGroup));
+    waveMatchRow->addWidget(m_matchOffset);
+    waveMatchRow->addWidget(new QLabel(tr("字节起等于"), fieldsGroup));
+    waveMatchRow->addWidget(m_matchBytes, 1);
+    fieldsLayout->addLayout(waveMatchRow);
     fieldsLayout->addWidget(m_fields);
     fieldsLayout->addLayout(fieldButtons);
     formLayout->addWidget(fieldsGroup);
+
+    // 静态帧：模式、故障码这类变了才发的值单独一种帧，靠命令字 / 帧类型字节认出来
+    m_staticGroup = new QGroupBox(tr("静态帧"), m_formPage);
+    m_staticGroup->setObjectName(QStringLiteral("staticFrames"));
+    auto *staticOuter = new QVBoxLayout(m_staticGroup);
+    auto *frameHint = new QLabel(tr("可以不加。设备把模式、故障码这类变了才发的值单独发一种帧时加一种静态帧：写清楚帧里第几个字节等于什么"
+                                     "(一般是命令字 / 帧类型)，对上的帧按字段名字更新静态通道，没对上的还是波形帧。"
+                                     "帧头、帧尾、长度算法、校验跟波形帧一样"),
+                                  m_staticGroup);
+    frameHint->setProperty("role", "hint");
+    frameHint->setWordWrap(true);
+    HelpText::attach(frameHint);
+    m_staticLayout = new QVBoxLayout;
+    auto *addStatic = new QPushButton(tr("＋ 静态帧"), m_staticGroup);
+    addStatic->setObjectName(QStringLiteral("addStaticFrame"));
+    connect(addStatic, &QPushButton::clicked, this, [this] {
+        CustomStaticFrame frame;
+        frame.matchOffset = int(m_header->text().remove(QLatin1Char(' ')).size() / 2);  // 一般紧跟在帧头后面
+        frame.matchBytes = QByteArray(1, char(0x02));
+        CustomField field;
+        field.name = tr("模式");
+        field.type = CustomFieldType::UInt8;
+        field.offset = frame.matchOffset + 1;
+        frame.fields = {field};
+        addStaticFrame(frame);
+    });
+    auto *addStaticRow = new QHBoxLayout;
+    addStaticRow->addWidget(addStatic);
+    addStaticRow->addStretch();
+    staticOuter->addWidget(frameHint);
+    staticOuter->addLayout(m_staticLayout);
+    staticOuter->addLayout(addStaticRow);
+    formLayout->addWidget(m_staticGroup);
 
     // 校验
     auto *checksumGroup = m_checksumGroup = new QGroupBox(tr("校验"), m_formPage);
@@ -651,6 +684,7 @@ void CustomProtocolDialog::updateFormatRows()
     m_basicForm->setRowVisible(m_tail, binary);
     m_lengthGroup->setVisible(binary);
     m_fieldsGroup->setVisible(binary);
+    m_staticGroup->setVisible(binary);
     m_checksumGroup->setVisible(binary);
     m_templateGroup->setVisible(text);
     m_scriptGroup->setVisible(script);
@@ -857,6 +891,11 @@ void CustomProtocolDialog::loadDefinition(int index)
     m_removeField->setEnabled(false);
     for (const CustomField &field : definition.fields)
         addFieldRow(field);
+    m_matchOffset->setValue(definition.matchOffset);
+    m_matchBytes->setText(QString::fromLatin1(definition.matchBytes.toHex(' ')).toUpper());
+    clearStaticFrames();
+    for (const CustomStaticFrame &frame : definition.staticFrames)
+        addStaticFrame(frame);
 
     setComboData(m_checksumType, checksumKey(definition.checksum.type));
     m_checksumOffset->setValue(definition.checksum.offset);
@@ -901,6 +940,8 @@ void CustomProtocolDialog::updateLengthRows()
     const bool fieldLength = m_lengthMode->currentIndex() == 1;
     m_fixedLengthPage->setVisible(!fieldLength);
     m_fieldLengthPage->setVisible(fieldLength);
+    for (const StaticFrameEditor &editor : std::as_const(m_staticEditors))
+        editor.lengthRow->setVisible(!fieldLength);
     const bool payload = fieldLength && !m_includesHeader->isChecked();
     m_payloadStart->setEnabled(payload);
     m_trailerLength->setEnabled(payload);
@@ -914,12 +955,37 @@ void CustomProtocolDialog::updateChecksumRows()
 
 void CustomProtocolDialog::addFieldRow(const CustomField &field)
 {
-    const int row = m_fields->rowCount();
-    m_fields->insertRow(row);
-    m_fields->setItem(row, 0, new QTableWidgetItem(field.name));
-    m_fields->setItem(row, 1, new QTableWidgetItem(field.unit));
+    addFieldRow(m_fields, field);
+    m_removeField->setEnabled(true);
+}
 
-    auto *type = makeTypeCombo(m_fields);
+QTableWidget *CustomProtocolDialog::makeFieldTable(QWidget *parent)
+{
+    auto *table = new QTableWidget(parent);
+    table->setColumnCount(7);
+    table->setHorizontalHeaderLabels({tr("名字"), tr("单位"), tr("类型"), tr("字节序"), tr("偏移"),
+                                      tr("缩放"), tr("偏移量")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    // 下拉框放在单元格里时 ResizeToContents 量不准，会把「类型」「字节序」挤成「u1」「小端 (lit」
+    const int widths[] = {55, 90, 120, 65, 75, 65};
+    for (int column = 1; column < 7; ++column) {
+        table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+        table->setColumnWidth(column, widths[column - 1]);
+    }
+    table->verticalHeader()->hide();
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setMinimumHeight(140);
+    return table;
+}
+
+void CustomProtocolDialog::addFieldRow(QTableWidget *table, const CustomField &field)
+{
+    const int row = table->rowCount();
+    table->insertRow(row);
+    table->setItem(row, 0, new QTableWidgetItem(field.name));
+    table->setItem(row, 1, new QTableWidgetItem(field.unit));
+
+    auto *type = makeTypeCombo(table);
     setComboData(type, [] (CustomFieldType value) {
         switch (value) {
         case CustomFieldType::UInt8: return QStringLiteral("u8");
@@ -933,17 +999,106 @@ void CustomProtocolDialog::addFieldRow(const CustomField &field)
         }
         return QStringLiteral("u16");
     }(field.type));
-    m_fields->setCellWidget(row, 2, type);
+    table->setCellWidget(row, 2, type);
 
-    auto *endian = makeEndianCombo(m_fields);
+    auto *endian = makeEndianCombo(table);
     setComboData(endian, field.endian == CustomEndianness::Big ? QStringLiteral("big") : QStringLiteral("little"));
-    m_fields->setCellWidget(row, 3, endian);
+    table->setCellWidget(row, 3, endian);
 
-    m_fields->setItem(row, 4, new QTableWidgetItem(QString::number(field.offset)));
-    m_fields->setItem(row, 5, new QTableWidgetItem(QString::number(field.scale, 'g', 10)));
-    m_fields->setItem(row, 6, new QTableWidgetItem(QString::number(field.bias, 'g', 10)));
-    m_fields->setRowHeight(row, 32);
-    m_removeField->setEnabled(true);
+    table->setItem(row, 4, new QTableWidgetItem(QString::number(field.offset)));
+    table->setItem(row, 5, new QTableWidgetItem(QString::number(field.scale, 'g', 10)));
+    table->setItem(row, 6, new QTableWidgetItem(QString::number(field.bias, 'g', 10)));
+    table->setRowHeight(row, 32);
+}
+
+void CustomProtocolDialog::addStaticFrame(const CustomStaticFrame &frame)
+{
+    StaticFrameEditor editor;
+    auto *box = new QGroupBox(m_staticGroup);
+    editor.box = box;
+    auto *layout = new QVBoxLayout(box);
+    auto *matchRow = new QHBoxLayout;
+    editor.offset = new QSpinBox(box);
+    editor.offset->setRange(0, 4096);
+    editor.offset->setValue(frame.matchOffset);
+    editor.match = new QLineEdit(QString::fromLatin1(frame.matchBytes.toHex(' ')).toUpper(), box);
+    editor.match->setPlaceholderText(tr("比如 02"));
+    editor.match->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    matchRow->addWidget(new QLabel(tr("认帧：第"), box));
+    matchRow->addWidget(editor.offset);
+    matchRow->addWidget(new QLabel(tr("字节起等于"), box));
+    matchRow->addWidget(editor.match, 1);
+    layout->addLayout(matchRow);
+
+    editor.lengthRow = new QWidget(box);
+    auto *lengthLayout = new QHBoxLayout(editor.lengthRow);
+    lengthLayout->setContentsMargins(0, 0, 0, 0);
+    editor.length = new QSpinBox(editor.lengthRow);
+    editor.length->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
+    editor.length->setSpecialValueText(tr("跟波形帧一样"));
+    editor.length->setValue(frame.frameLength);
+    lengthLayout->addWidget(new QLabel(tr("整帧字节数"), editor.lengthRow));
+    lengthLayout->addWidget(editor.length);
+    lengthLayout->addStretch();
+    editor.lengthRow->setVisible(m_lengthMode->currentIndex() == 0);
+    layout->addWidget(editor.lengthRow);
+
+    editor.fields = makeFieldTable(box);
+    editor.fields->setMinimumHeight(100);
+    editor.fields->setMaximumHeight(170);
+    for (const CustomField &field : frame.fields)
+        addFieldRow(editor.fields, field);
+    layout->addWidget(editor.fields);
+    auto *buttons = new QHBoxLayout;
+    auto *addField = new QPushButton(tr("＋ 字段"), box);
+    auto *removeField = new QPushButton(tr("－ 删除选中字段"), box);
+    auto *removeFrame = new QPushButton(tr("删除这种静态帧"), box);
+    buttons->addWidget(addField);
+    buttons->addWidget(removeField);
+    buttons->addStretch();
+    buttons->addWidget(removeFrame);
+    layout->addLayout(buttons);
+    QTableWidget *table = editor.fields;
+    connect(addField, &QPushButton::clicked, this, [table] {
+        CustomField field;
+        field.name = tr("状态%1").arg(table->rowCount() + 1);
+        field.type = CustomFieldType::UInt8;
+        addFieldRow(table, field);
+    });
+    connect(removeField, &QPushButton::clicked, this, [table] {
+        if (table->rowCount() > 0)
+            table->removeRow(table->currentRow() >= 0 ? table->currentRow() : table->rowCount() - 1);
+    });
+    connect(removeFrame, &QPushButton::clicked, this, [this, box] { removeStaticFrame(box); });
+
+    m_staticLayout->addWidget(box);
+    m_staticEditors.append(editor);
+    renumberStaticFrames();
+}
+
+void CustomProtocolDialog::removeStaticFrame(QWidget *box)
+{
+    for (int k = 0; k < m_staticEditors.size(); ++k) {
+        if (m_staticEditors.at(k).box == box) {
+            m_staticEditors.removeAt(k);
+            box->deleteLater();
+            break;
+        }
+    }
+    renumberStaticFrames();
+}
+
+void CustomProtocolDialog::clearStaticFrames()
+{
+    for (const StaticFrameEditor &editor : std::as_const(m_staticEditors))
+        delete editor.box;
+    m_staticEditors.clear();
+}
+
+void CustomProtocolDialog::renumberStaticFrames()
+{
+    for (int k = 0; k < m_staticEditors.size(); ++k)
+        static_cast<QGroupBox *>(m_staticEditors.at(k).box)->setTitle(tr("第 %1 种静态帧").arg(k + 1));
 }
 
 void CustomProtocolDialog::removeFieldRow()
@@ -1013,6 +1168,50 @@ void CustomProtocolDialog::deleteProtocol()
     refreshList(qMin(m_current, m_definitions.size() - 1));
 }
 
+bool CustomProtocolDialog::tableFields(const QTableWidget *table, QJsonArray *fields, QString *error, const QString &where)
+{
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const auto *typeCombo = qobject_cast<QComboBox *>(table->cellWidget(row, 2));
+        const auto *endianCombo = qobject_cast<QComboBox *>(table->cellWidget(row, 3));
+        const QString offsetText = table->item(row, 4) ? table->item(row, 4)->text().trimmed() : QString();
+        const QString scaleText = table->item(row, 5) ? table->item(row, 5)->text().trimmed() : QString();
+        const QString biasText = table->item(row, 6) ? table->item(row, 6)->text().trimmed() : QString();
+
+        bool offsetOk = true;
+        const int offset = offsetText.isEmpty() ? 0 : offsetText.toInt(&offsetOk);
+        if (!offsetOk) {
+            if (error)
+                *error = where + tr("第 %1 个字段的偏移不是整数").arg(row + 1);
+            return false;
+        }
+        bool scaleOk = true;
+        const double scale = scaleText.isEmpty() ? 1.0 : scaleText.toDouble(&scaleOk);
+        if (!scaleOk) {
+            if (error)
+                *error = where + tr("第 %1 个字段的缩放不是数字").arg(row + 1);
+            return false;
+        }
+        bool biasOk = true;
+        const double bias = biasText.isEmpty() ? 0.0 : biasText.toDouble(&biasOk);
+        if (!biasOk) {
+            if (error)
+                *error = where + tr("第 %1 个字段的偏移量不是数字").arg(row + 1);
+            return false;
+        }
+
+        QJsonObject field;
+        field[QStringLiteral("name")] = table->item(row, 0) ? table->item(row, 0)->text().trimmed() : QString();
+        field[QStringLiteral("unit")] = table->item(row, 1) ? table->item(row, 1)->text().trimmed() : QString();
+        field[QStringLiteral("type")] = typeCombo ? typeCombo->currentData().toString() : QStringLiteral("u16");
+        field[QStringLiteral("endian")] = endianCombo ? endianCombo->currentData().toString() : QStringLiteral("little");
+        field[QStringLiteral("offset")] = offset;
+        field[QStringLiteral("scale")] = scale;
+        field[QStringLiteral("bias")] = bias;
+        fields->append(field);
+    }
+    return true;
+}
+
 bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, QString *error) const
 {
     QJsonObject json;
@@ -1076,46 +1275,29 @@ bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, 
     json[QStringLiteral("length")] = length;
 
     QJsonArray fields;
-    for (int row = 0; row < m_fields->rowCount(); ++row) {
-        const auto *typeCombo = qobject_cast<QComboBox *>(m_fields->cellWidget(row, 2));
-        const auto *endianCombo = qobject_cast<QComboBox *>(m_fields->cellWidget(row, 3));
-        const QString offsetText = m_fields->item(row, 4) ? m_fields->item(row, 4)->text().trimmed() : QString();
-        const QString scaleText = m_fields->item(row, 5) ? m_fields->item(row, 5)->text().trimmed() : QString();
-        const QString biasText = m_fields->item(row, 6) ? m_fields->item(row, 6)->text().trimmed() : QString();
-
-        bool offsetOk = true;
-        const int offset = offsetText.isEmpty() ? 0 : offsetText.toInt(&offsetOk);
-        if (!offsetOk) {
-            if (error)
-                *error = tr("第 %1 个字段的偏移不是整数").arg(row + 1);
-            return false;
-        }
-        bool scaleOk = true;
-        const double scale = scaleText.isEmpty() ? 1.0 : scaleText.toDouble(&scaleOk);
-        if (!scaleOk) {
-            if (error)
-                *error = tr("第 %1 个字段的缩放不是数字").arg(row + 1);
-            return false;
-        }
-        bool biasOk = true;
-        const double bias = biasText.isEmpty() ? 0.0 : biasText.toDouble(&biasOk);
-        if (!biasOk) {
-            if (error)
-                *error = tr("第 %1 个字段的偏移量不是数字").arg(row + 1);
-            return false;
-        }
-
-        QJsonObject field;
-        field[QStringLiteral("name")] = m_fields->item(row, 0) ? m_fields->item(row, 0)->text().trimmed() : QString();
-        field[QStringLiteral("unit")] = m_fields->item(row, 1) ? m_fields->item(row, 1)->text().trimmed() : QString();
-        field[QStringLiteral("type")] = typeCombo ? typeCombo->currentData().toString() : QStringLiteral("u16");
-        field[QStringLiteral("endian")] = endianCombo ? endianCombo->currentData().toString() : QStringLiteral("little");
-        field[QStringLiteral("offset")] = offset;
-        field[QStringLiteral("scale")] = scale;
-        field[QStringLiteral("bias")] = bias;
-        fields.append(field);
-    }
+    if (!tableFields(m_fields, &fields, error, QString()))
+        return false;
     json[QStringLiteral("fields")] = fields;
+    if (!m_matchBytes->text().trimmed().isEmpty())
+        json[QStringLiteral("match")] = QJsonObject{{QStringLiteral("offset"), m_matchOffset->value()},
+                                                    {QStringLiteral("bytes"), m_matchBytes->text()}};
+
+    QJsonArray staticFrames;
+    for (int k = 0; k < m_staticEditors.size(); ++k) {
+        const StaticFrameEditor &editor = m_staticEditors.at(k);
+        const QString where = tr("第 %1 种静态帧：").arg(k + 1);
+        QJsonArray staticFields;
+        if (!tableFields(editor.fields, &staticFields, error, where))
+            return false;
+        QJsonObject frame{{QStringLiteral("match"), QJsonObject{{QStringLiteral("offset"), editor.offset->value()},
+                                                                {QStringLiteral("bytes"), editor.match->text()}}},
+                          {QStringLiteral("fields"), staticFields}};
+        if (m_lengthMode->currentIndex() == 0 && editor.length->value() > 0)
+            frame[QStringLiteral("frame")] = editor.length->value();
+        staticFrames.append(frame);
+    }
+    if (!staticFrames.isEmpty())
+        json[QStringLiteral("staticFrames")] = staticFrames;
 
     QJsonObject checksum;
     const QString checksumType = m_checksumType->currentData().toString();
@@ -1291,9 +1473,17 @@ void CustomProtocolDialog::parseTest()
                 values << QStringLiteral("%1 = %2").arg(channels.at(i).name, value);
             }
             lines << tr("第 %1 帧（%2 字节）：%3").arg(frameNumber).arg(match.length).arg(values.join(QStringLiteral(", ")));
+        } else if (message.kind == Message::Kind::StaticValues) {
+            QStringList values;
+            for (int i = 0; i < message.channels.size() && i < message.values.size(); ++i)
+                values << QStringLiteral("%1 = %2%3").arg(message.channels.at(i).name)
+                              .arg(double(message.values.at(i)), 0, 'g', 8)
+                              .arg(message.channels.at(i).unit.isEmpty() ? QString() : QLatin1Char(' ') + message.channels.at(i).unit);
+            lines << tr("静态帧（%1 字节）：%2").arg(match.length).arg(values.join(QStringLiteral(", ")));
         } else {
             ++discarded;
-            lines << tr("丢弃第 %1 段（%2 字节）：校验不对").arg(discarded).arg(match.length);
+            lines << tr("丢弃第 %1 段（%2 字节）：%3").arg(discarded).arg(match.length)
+                         .arg(message.text.isEmpty() ? tr("校验不对") : message.text);
         }
         offset += match.length;
     }

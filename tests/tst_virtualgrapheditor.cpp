@@ -11,6 +11,7 @@
 #include <QListWidget>
 #include "data/channelprofiles.h"
 #include "ui/channelprofilesdialog.h"
+#include "ui/customprotocoldialog.h"
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QToolButton>
@@ -37,6 +38,8 @@
 #include "ui/codeeditor.h"
 #include "data/functionscript.h"
 #include <QLabel>
+#include <QGroupBox>
+#include <QScrollArea>
 #include "ui/shortcutdialog.h"
 #include "ui/shortcuts.h"
 #include "ui/standardbuttontext.h"
@@ -59,6 +62,7 @@ private slots:
     }
     void codeRoundTrip();
     void channelProfilesDialog();
+    void customProtocolStaticFrames();
     void addressColumnSeparateFromName();
     void functionReadsByAddress();
     void commonFilters();
@@ -908,4 +912,73 @@ void TestVirtualGraphEditor::channelProfilesDialog()
 }
 
 QTEST_MAIN(TestVirtualGraphEditor)
+// 协议设置：静态帧、波形帧的认帧字节、说明行前缀在表单里改，保存出来的定义跟改的一样。
+// 设了 VELIX_PROTOCOL_SHOT 时把窗口存成图片看
+void TestVirtualGraphEditor::customProtocolStaticFrames()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("drive");
+    definition.header = QByteArray::fromHex("AA55");
+    definition.length.frameLength = 6;
+    definition.matchOffset = 2;
+    definition.matchBytes = QByteArray::fromHex("01");
+    definition.fields = {CustomField{QStringLiteral("I"), QStringLiteral("A"), CustomFieldType::Int16, CustomEndianness::Little, 3, 0.01, 0.0}};
+    CustomStaticFrame statics;
+    statics.matchOffset = 2;
+    statics.matchBytes = QByteArray::fromHex("02");
+    statics.fields = {CustomField{QStringLiteral("模式"), QString(), CustomFieldType::UInt8, CustomEndianness::Little, 3, 1.0, 0.0}};
+    definition.staticFrames = {statics};
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+
+    CustomProtocolDialog dialog(QJsonArray{definition.toJson()});
+    auto *waveMatch = dialog.findChild<QLineEdit *>(QStringLiteral("waveMatch"));
+    auto *addStatic = dialog.findChild<QPushButton *>(QStringLiteral("addStaticFrame"));
+    auto *prefixStatic = dialog.findChild<QLineEdit *>(QStringLiteral("prefixStatic"));
+    QVERIFY(waveMatch && addStatic && prefixStatic);
+    QCOMPARE(waveMatch->text(), QStringLiteral("01"));
+    QCOMPARE(prefixStatic->text(), QStringLiteral("#VAL"));
+
+    // 再加一种静态帧：默认紧跟帧头(第 2 字节)、等于 02，跟第一种撞了，改成 03、字段改名
+    addStatic->click();
+    auto *staticGroup = dialog.findChild<QGroupBox *>(QStringLiteral("staticFrames"));
+    QVERIFY(staticGroup);
+    const QList<QTableWidget *> tables = staticGroup->findChildren<QTableWidget *>();
+    QCOMPARE(tables.size(), 2);
+    QVERIFY(!dialog.commit(&error));  // 两种认帧字节一样：保存不了
+    QVERIFY2(error.contains(QStringLiteral("一样")), qPrintable(error));
+    QList<QLineEdit *> matches;
+    for (QLineEdit *edit : staticGroup->findChildren<QLineEdit *>()) {
+        if (edit->placeholderText() == QStringLiteral("比如 02"))
+            matches << edit;
+    }
+    QCOMPARE(matches.size(), 2);
+    matches.last()->setText(QStringLiteral("03"));
+    tables.last()->item(0, 0)->setText(QStringLiteral("故障码"));
+    prefixStatic->setText(QStringLiteral("STAT:"));
+
+    if (!qEnvironmentVariableIsEmpty("VELIX_PROTOCOL_SHOT")) {
+        dialog.resize(1000, 900);
+        dialog.show();
+        auto *scroll = dialog.findChild<QScrollArea *>();
+        QVERIFY(scroll);
+        QApplication::processEvents();
+        scroll->ensureWidgetVisible(staticGroup, 0, 0);
+        QApplication::processEvents();
+        dialog.grab().save(qEnvironmentVariable("VELIX_PROTOCOL_SHOT"));
+    }
+
+    QVERIFY2(dialog.commit(&error), qPrintable(error));
+    const QJsonArray saved = dialog.protocols();
+    QCOMPARE(saved.size(), 1);
+    const CustomProtocolDefinition result = CustomProtocolDefinition::fromJson(saved.first().toObject(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(result.matchBytes, QByteArray::fromHex("01"));
+    QCOMPARE(result.staticFrames.size(), 2);
+    QCOMPARE(result.staticFrames.at(1).matchBytes, QByteArray::fromHex("03"));
+    QCOMPARE(result.staticFrames.at(1).fields.first().name, QStringLiteral("故障码"));
+    QCOMPARE(result.staticFrames.at(0).fields.first().name, QStringLiteral("模式"));
+    QCOMPARE(result.descriptors.statics, QStringLiteral("STAT:"));
+}
+
 #include "tst_virtualgrapheditor.moc"

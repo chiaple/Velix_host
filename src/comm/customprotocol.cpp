@@ -166,6 +166,53 @@ bool checksumRange(const CustomChecksum &checksum, qsizetype frameSize, qsizetyp
     return *from >= 0 && *to <= frameSize && *from <= *to;
 }
 
+// 一个字段的 JSON(fields、staticFrames[].fields 共用)。出错写进 error 返回 false
+bool fieldFromJson(const QJsonObject &fieldJson, int i, CustomField *out, QString *error)
+{
+    CustomField field;
+    field.name = fieldJson.value(QStringLiteral("name")).toString().trimmed();
+    if (field.name.isEmpty())
+        field.name = QStringLiteral("CH%1").arg(i);
+    field.unit = fieldJson.value(QStringLiteral("unit")).toString().trimmed();
+
+    if (!fieldJson.contains(QStringLiteral("type"))) {
+        setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 type").arg(i + 1));
+        return false;
+    }
+    if (!fieldTypeFromName(fieldJson.value(QStringLiteral("type")).toString(), &field.type)) {
+        setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的类型不认识：%2")
+                            .arg(i + 1)
+                            .arg(fieldJson.value(QStringLiteral("type")).toString()));
+        return false;
+    }
+    if (!fieldJson.contains(QStringLiteral("offset"))) {
+        setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 offset").arg(i + 1));
+        return false;
+    }
+    field.offset = fieldJson.value(QStringLiteral("offset")).toInt(0);
+    if (!endianFromName(fieldJson.value(QStringLiteral("endian")).toString(), &field.endian)) {
+        setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的 endian 只能是 little 或 big").arg(i + 1));
+        return false;
+    }
+    field.scale = fieldJson.value(QStringLiteral("scale")).toDouble(1.0);
+    field.bias = fieldJson.value(QStringLiteral("bias")).toDouble(0.0);
+    *out = field;
+    return true;
+}
+
+QJsonObject fieldToJson(const CustomField &field)
+{
+    QJsonObject fieldJson;
+    fieldJson[QStringLiteral("name")] = field.name;
+    fieldJson[QStringLiteral("unit")] = field.unit;
+    fieldJson[QStringLiteral("type")] = fieldTypeName(field.type);
+    fieldJson[QStringLiteral("endian")] = endianName(field.endian);
+    fieldJson[QStringLiteral("offset")] = field.offset;
+    fieldJson[QStringLiteral("scale")] = field.scale;
+    fieldJson[QStringLiteral("bias")] = field.bias;
+    return fieldJson;
+}
+
 } // namespace
 
 int CustomProtocolDefinition::typeSize(CustomFieldType type)
@@ -314,6 +361,69 @@ bool CustomProtocolDefinition::validate(QString *error) const
         }
     }
 
+    if (matchBytes.size() > 16 || matchOffset < 0 || matchOffset > 4096)
+        return fail(QCoreApplication::translate("CustomProtocol", "波形帧认帧的字节位置不对"));
+    if (!matchBytes.isEmpty() && length.mode == CustomLength::Mode::Fixed && matchOffset + matchBytes.size() > length.frameLength)
+        return fail(QCoreApplication::translate("CustomProtocol", "波形帧认帧的字节超出这一帧"));
+    // 静态帧：认帧的字节、长度、字段都要在帧里；名字不能空、不能重名、不能跟波形通道重名
+    if (staticFrames.size() > 16)
+        return fail(QCoreApplication::translate("CustomProtocol", "静态帧太多了（最多 16 种）"));
+    QStringList staticNames;
+    for (int k = 0; k < staticFrames.size(); ++k) {
+        const CustomStaticFrame &frame = staticFrames.at(k);
+        const QString which = QCoreApplication::translate("CustomProtocol", "第 %1 种静态帧").arg(k + 1);
+        if (frame.matchBytes.isEmpty())
+            return fail(QCoreApplication::translate("CustomProtocol", "%1：要写怎么认出来(第几个字节等于什么)").arg(which));
+        if (frame.matchBytes.size() > 16 || frame.matchOffset < 0 || frame.matchOffset > 4096)
+            return fail(QCoreApplication::translate("CustomProtocol", "%1：认帧的字节位置不对").arg(which));
+        if (frame.matchOffset == matchOffset && frame.matchBytes == matchBytes)
+            return fail(QCoreApplication::translate("CustomProtocol", "%1 和波形帧认帧的字节一样").arg(which));
+        for (int j = 0; j < k; ++j) {
+            const CustomStaticFrame &other = staticFrames.at(j);
+            if (other.matchOffset == frame.matchOffset && other.matchBytes == frame.matchBytes)
+                return fail(QCoreApplication::translate("CustomProtocol", "%1 和第 %2 种认帧的字节一样").arg(which).arg(j + 1));
+        }
+        if (frame.fields.isEmpty())
+            return fail(QCoreApplication::translate("CustomProtocol", "%1：至少要有一个字段").arg(which));
+        if (frame.frameLength < 0 || frame.frameLength > kMaxFrameLength)
+            return fail(QCoreApplication::translate("CustomProtocol", "%1：帧长不对").arg(which));
+        const int total = length.mode == CustomLength::Mode::Fixed ? fixedLength(k) : 0;
+        if (length.mode == CustomLength::Mode::Fixed) {
+            if (total < header.size() || total < tail.size())
+                return fail(QCoreApplication::translate("CustomProtocol", "%1：帧长比帧头或帧尾还短").arg(which));
+            if (frame.matchOffset + frame.matchBytes.size() > total)
+                return fail(QCoreApplication::translate("CustomProtocol", "%1：认帧的字节超出这一帧").arg(which));
+            if (checksum.type != CustomChecksum::Type::None) {
+                const qsizetype pos = resolveOffset(checksum.offset, total);
+                qsizetype from = 0;
+                qsizetype to = 0;
+                if (pos < 0 || pos + checksumSize(checksum.type) > total || !checksumRange(checksum, total, &from, &to) || from == to)
+                    return fail(QCoreApplication::translate("CustomProtocol", "%1：校验超出这一帧").arg(which));
+            }
+        }
+        for (const CustomField &field : frame.fields) {
+            if (field.name.trimmed().isEmpty())
+                return fail(QCoreApplication::translate("CustomProtocol", "%1：字段要写名字(静态通道按名字更新)").arg(which));
+            if (!std::isfinite(field.scale) || !std::isfinite(field.bias))
+                return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的 scale / bias 不是有效数字").arg(field.name));
+            for (const CustomField &wave : fields) {
+                if (wave.name == field.name)
+                    return fail(QCoreApplication::translate("CustomProtocol", "「%1」既是波形通道又是静态通道，换个名字").arg(field.name));
+            }
+            if (staticNames.contains(field.name))
+                return fail(QCoreApplication::translate("CustomProtocol", "静态通道「%1」重名了").arg(field.name));
+            staticNames << field.name;
+            const int size = typeSize(field.type);
+            if (length.mode == CustomLength::Mode::Fixed) {
+                const qsizetype pos = resolveOffset(field.offset, total);
+                if (pos < 0 || pos + size > total)
+                    return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」超出这一帧的范围").arg(field.name));
+            } else if (qAbs(field.offset) + size > kMaxFrameLength) {
+                return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的偏移太大").arg(field.name));
+            }
+        }
+    }
+
     if (checksum.type != CustomChecksum::Type::None) {
         const int size = checksumSize(checksum.type);
         if (size <= 0)
@@ -444,35 +554,34 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
         return definition;
     }
     for (int i = 0; i < fieldsJson.size(); ++i) {
-        const QJsonObject fieldJson = fieldsJson.at(i).toObject();
         CustomField field;
-        field.name = fieldJson.value(QStringLiteral("name")).toString().trimmed();
-        if (field.name.isEmpty())
-            field.name = QStringLiteral("CH%1").arg(i);
-        field.unit = fieldJson.value(QStringLiteral("unit")).toString().trimmed();
-
-        if (!fieldJson.contains(QStringLiteral("type"))) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 type").arg(i + 1));
+        if (!fieldFromJson(fieldsJson.at(i).toObject(), i, &field, error))
             return definition;
-        }
-        if (!fieldTypeFromName(fieldJson.value(QStringLiteral("type")).toString(), &field.type)) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的类型不认识：%2")
-                                .arg(i + 1)
-                                .arg(fieldJson.value(QStringLiteral("type")).toString()));
-            return definition;
-        }
-        if (!fieldJson.contains(QStringLiteral("offset"))) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段缺少 offset").arg(i + 1));
-            return definition;
-        }
-        field.offset = fieldJson.value(QStringLiteral("offset")).toInt(0);
-        if (!endianFromName(fieldJson.value(QStringLiteral("endian")).toString(), &field.endian)) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字段的 endian 只能是 little 或 big").arg(i + 1));
-            return definition;
-        }
-        field.scale = fieldJson.value(QStringLiteral("scale")).toDouble(1.0);
-        field.bias = fieldJson.value(QStringLiteral("bias")).toDouble(0.0);
         definition.fields.append(field);
+    }
+    const QJsonObject waveMatch = json.value(QStringLiteral("match")).toObject();
+    definition.matchOffset = waveMatch.value(QStringLiteral("offset")).toInt(0);
+    if (!parseHex(waveMatch.value(QStringLiteral("bytes")).toString(), &definition.matchBytes, error))
+        return definition;
+    const QJsonArray staticJson = json.value(QStringLiteral("staticFrames")).toArray();
+    for (int k = 0; k < staticJson.size(); ++k) {
+        const QJsonObject frameJson = staticJson.at(k).toObject();
+        CustomStaticFrame frame;
+        const QJsonObject match = frameJson.value(QStringLiteral("match")).toObject();
+        frame.matchOffset = match.value(QStringLiteral("offset")).toInt(0);
+        if (!parseHex(match.value(QStringLiteral("bytes")).toString(), &frame.matchBytes, error))
+            return definition;
+        frame.frameLength = frameJson.value(QStringLiteral("frame")).toInt(0);
+        const QJsonArray staticFields = frameJson.value(QStringLiteral("fields")).toArray();
+        for (int i = 0; i < staticFields.size(); ++i) {
+            CustomField field;
+            if (!fieldFromJson(staticFields.at(i).toObject(), i, &field, error))
+                return definition;
+            if (staticFields.at(i).toObject().value(QStringLiteral("name")).toString().trimmed().isEmpty())
+                field.name.clear();  // 静态通道按名字更新：不给 CH0 这种默认名，validate 会说要写名字
+            frame.fields.append(field);
+        }
+        definition.staticFrames.append(frame);
     }
 
     const QJsonObject checksumJson = json.value(QStringLiteral("checksum")).toObject();
@@ -561,18 +670,26 @@ QJsonObject CustomProtocolDefinition::toJson() const
     json[QStringLiteral("length")] = lengthJson;
 
     QJsonArray fieldsJson;
-    for (const CustomField &field : fields) {
-        QJsonObject fieldJson;
-        fieldJson[QStringLiteral("name")] = field.name;
-        fieldJson[QStringLiteral("unit")] = field.unit;
-        fieldJson[QStringLiteral("type")] = fieldTypeName(field.type);
-        fieldJson[QStringLiteral("endian")] = endianName(field.endian);
-        fieldJson[QStringLiteral("offset")] = field.offset;
-        fieldJson[QStringLiteral("scale")] = field.scale;
-        fieldJson[QStringLiteral("bias")] = field.bias;
-        fieldsJson.append(fieldJson);
-    }
+    for (const CustomField &field : fields)
+        fieldsJson.append(fieldToJson(field));
     json[QStringLiteral("fields")] = fieldsJson;
+    if (!matchBytes.isEmpty())
+        json[QStringLiteral("match")] = QJsonObject{{QStringLiteral("offset"), matchOffset}, {QStringLiteral("bytes"), hexText(matchBytes)}};
+    if (!staticFrames.isEmpty()) {
+        QJsonArray staticJson;
+        for (const CustomStaticFrame &frame : staticFrames) {
+            QJsonArray staticFields;
+            for (const CustomField &field : frame.fields)
+                staticFields.append(fieldToJson(field));
+            QJsonObject frameJson{{QStringLiteral("match"), QJsonObject{{QStringLiteral("offset"), frame.matchOffset},
+                                                                        {QStringLiteral("bytes"), hexText(frame.matchBytes)}}},
+                                  {QStringLiteral("fields"), staticFields}};
+            if (frame.frameLength > 0)
+                frameJson[QStringLiteral("frame")] = frame.frameLength;
+            staticJson.append(frameJson);
+        }
+        json[QStringLiteral("staticFrames")] = staticJson;
+    }
 
     QJsonObject checksumJson;
     checksumJson[QStringLiteral("type")] = checksumTypeName(checksum.type);
@@ -621,10 +738,51 @@ QList<ChannelMeta> CustomProtocolDefinition::channels() const
     return result;
 }
 
+int CustomProtocolDefinition::fixedLength(int kind) const
+{
+    if (kind >= 0 && kind < staticFrames.size() && staticFrames.at(kind).frameLength > 0)
+        return staticFrames.at(kind).frameLength;
+    return length.frameLength;
+}
+
+int CustomProtocolDefinition::frameKind(QByteArrayView data, bool *needMore) const
+{
+    if (needMore)
+        *needMore = false;
+    for (int k = 0; k < staticFrames.size(); ++k) {
+        const CustomStaticFrame &frame = staticFrames.at(k);
+        const qsizetype end = frame.matchOffset + frame.matchBytes.size();
+        const qsizetype have = qBound<qsizetype>(0, data.size() - frame.matchOffset, frame.matchBytes.size());
+        if (have > 0 && std::memcmp(data.constData() + frame.matchOffset, frame.matchBytes.constData(), size_t(have)) != 0)
+            continue;  // 收到的那部分已经对不上：不是这种
+        if (data.size() < end) {
+            if (needMore)
+                *needMore = true;
+            return -1;
+        }
+        return k;
+    }
+    if (!matchBytes.isEmpty()) {
+        const qsizetype have = qBound<qsizetype>(0, data.size() - matchOffset, matchBytes.size());
+        if (have > 0 && std::memcmp(data.constData() + matchOffset, matchBytes.constData(), size_t(have)) != 0)
+            return -2;
+        if (data.size() < matchOffset + matchBytes.size()) {
+            if (needMore)
+                *needMore = true;
+            return -1;
+        }
+    }
+    return -1;
+}
+
 qsizetype CustomProtocolDefinition::minimumFrameLength() const
 {
-    if (length.mode == CustomLength::Mode::Fixed)
-        return length.frameLength;
+    if (length.mode == CustomLength::Mode::Fixed) {
+        qsizetype minimum = length.frameLength;
+        for (int k = 0; k < staticFrames.size(); ++k)
+            minimum = qMin<qsizetype>(minimum, fixedLength(k));
+        return minimum;
+    }
 
     qsizetype minimum = qMax<qsizetype>(header.size(), length.offset + length.size);
     if (!length.includesHeader)
@@ -634,8 +792,14 @@ qsizetype CustomProtocolDefinition::minimumFrameLength() const
 
 qsizetype CustomProtocolDefinition::frameLength(QByteArrayView data) const
 {
-    if (length.mode == CustomLength::Mode::Fixed)
-        return length.frameLength > 0 ? length.frameLength : -1;
+    if (length.mode == CustomLength::Mode::Fixed) {
+        bool needMore = false;
+        const int kind = frameKind(data, &needMore);
+        if (needMore || kind == -2)
+            return -1;
+        const int total = fixedLength(kind);
+        return total > 0 ? total : -1;
+    }
 
     const qsizetype need = length.offset + length.size;
     if (need <= 0 || data.size() < need)
@@ -676,6 +840,15 @@ Match CustomProtocolParser::probe(QByteArrayView data) const
             return {Match::NeedMore, 0};
     }
 
+    // 固定长度又有静态帧：先要收到认帧用的那几个字节，才知道这一帧多长
+    if (m_definition.length.mode == CustomLength::Mode::Fixed
+        && (!m_definition.staticFrames.isEmpty() || !m_definition.matchBytes.isEmpty())) {
+        bool needMore = false;
+        m_definition.frameKind(data, &needMore);
+        if (needMore)
+            return {Match::NeedMore, 0};
+    }
+
     // 3. 算出整帧长度，等收齐
     const qsizetype total = m_definition.frameLength(data);
     if (total <= 0)
@@ -683,8 +856,10 @@ Match CustomProtocolParser::probe(QByteArrayView data) const
     if (data.size() < total)
         return {Match::NeedMore, 0};
 
-    // 4. 帧尾不对：这一帧看起来是假的，让解码器跳过开头一个字节重新找
+    // 4. 帧尾不对、帧类型哪种都不是：这一帧看起来是假的，让解码器跳过开头一个字节重新找
     const QByteArrayView frame(data.constData(), total);
+    if (m_definition.frameKind(frame) == -2)
+        return {};
     if (!tailMatches(frame))
         return {};
 
@@ -713,16 +888,44 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
         return message;
     }
 
+    const int kind = m_definition.frameKind(frame);
+    if (kind == -2) {
+        message.kind = Message::Kind::Discarded;
+        message.text = QCoreApplication::translate("CustomProtocol", "帧类型对不上");
+        return message;
+    }
+    if (kind >= 0) {  // 静态帧：按名字更新静态通道
+        const CustomStaticFrame &statics = m_definition.staticFrames.at(kind);
+        if (!readFields(statics.fields, frame, &message.values, &message.text)) {
+            message.kind = Message::Kind::Discarded;
+            return message;
+        }
+        message.kind = Message::Kind::StaticValues;
+        for (const CustomField &field : statics.fields)
+            message.channels.append({field.name, field.unit});
+        return message;
+    }
+    if (!readFields(m_definition.fields, frame, &message.values, &message.text)) {
+        message.kind = Message::Kind::Discarded;
+        return message;
+    }
     message.kind = Message::Kind::Frame;
-    message.values.reserve(m_definition.fields.size());
-    for (const CustomField &field : m_definition.fields) {
+    return message;
+}
+
+bool CustomProtocolParser::readFields(const QList<CustomField> &fields, QByteArrayView frame, QList<float> *values, QString *why)
+{
+    const qsizetype length = frame.size();
+    values->clear();
+    values->reserve(fields.size());
+    for (const CustomField &field : fields) {
         const int size = CustomProtocolDefinition::typeSize(field.type);
         const qsizetype pos = resolveOffset(field.offset, length);
         if (pos < 0 || pos + size > length) {
-            message.kind = Message::Kind::Discarded;
-            message.values.clear();
-            message.text = QCoreApplication::translate("CustomProtocol", "字段 %1 超出了这一帧").arg(field.name);
-            return message;
+            values->clear();
+            if (why)
+                *why = QCoreApplication::translate("CustomProtocol", "字段 %1 超出了这一帧").arg(field.name);
+            return false;
         }
 
         const uchar *p = reinterpret_cast<const uchar *>(frame.constData()) + pos;
@@ -761,9 +964,9 @@ Message CustomProtocolParser::take(QByteArrayView data, qsizetype length)
             break;
         }
         }
-        message.values.append(float(raw * field.scale + field.bias));
+        values->append(float(raw * field.scale + field.bias));
     }
-    return message;
+    return true;
 }
 
 bool CustomProtocolParser::tailMatches(QByteArrayView frame) const

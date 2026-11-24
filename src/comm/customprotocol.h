@@ -90,6 +90,16 @@ struct CustomChecksum
     bool complement = false;  // 算完按位取反（有些设备这么发）
 };
 
+// 静态帧(二进制)：模式、故障码这类变了才发的值单独一种帧，跟波形帧共用帧头、帧尾、长度算法、校验，
+// 靠帧里某几个字节(一般是命令字 / 帧类型)认出来。字段按名字更新静态通道(跟 #VAL 一样)
+struct CustomStaticFrame
+{
+    int matchOffset = 0;    // 认这种帧：从帧头算第几个字节开始
+    QByteArray matchBytes;  // 等于这几个字节(比如 02)
+    int frameLength = 0;    // 固定长度时这种帧多长；0 = 跟波形帧一样长。长度写在帧里时不用
+    QList<CustomField> fields;  // 每个字段一个静态通道，名字不能空
+};
+
 // 帧是二进制字节，还是一行行文字
 enum class CustomFormat {
     Binary,  // 帧头、长度、字段、校验(表单)
@@ -115,6 +125,10 @@ struct CustomProtocolDefinition
     QByteArray tail;    // 帧尾字节，可以空
     CustomLength length;
     QList<CustomField> fields;
+    // 波形帧怎么认(可以不写)：写了的话两种都对不上的帧不要；不写就是「不是静态帧的都是波形帧」
+    int matchOffset = 0;
+    QByteArray matchBytes;
+    QList<CustomStaticFrame> staticFrames;  // 静态帧(二进制)，可以没有
     CustomChecksum checksum;
     QString notes;  // 备注，导出 / 界面上显示
     // 说明行(#CH / #DT / #ID / #VAL)的写法，三种格式都管。默认的不写进 JSON(老文件、老版本照样读)
@@ -144,6 +158,11 @@ struct CustomProtocolDefinition
     qsizetype minimumFrameLength() const;  // 判断一帧至少要收到多少字节
     // 从数据开头算出整帧长度；长度字段还没收全、值不合法时返回 -1
     qsizetype frameLength(QByteArrayView data) const;
+    // 开头这一帧是哪种：-1 波形帧，0、1……第几种静态帧，-2 哪种都不是(波形帧写了怎么认、又对不上)。
+    // needMore：还没收到认帧用的那几个字节
+    int frameKind(QByteArrayView data, bool *needMore = nullptr) const;
+    // 固定长度时第 kind 种帧多长(-1 是波形帧)
+    int fixedLength(int kind) const;
 
     static int typeSize(CustomFieldType type);              // 1/2/4/8
     static int checksumSize(CustomChecksum::Type type);     // 0/1/2/4
@@ -199,6 +218,9 @@ public:
     Message take(QByteArrayView data, qsizetype length) override;
     void reset() override {}  // 解析没有跨帧状态，不用清
     QString displayName() const override { return m_definition.name; }
+
+    // 按字段取值(换算好)：字段超出这一帧时返回 false，why 里写是哪个字段
+    static bool readFields(const QList<CustomField> &fields, QByteArrayView frame, QList<float> *values, QString *why);
 
 private:
     bool tailMatches(QByteArrayView frame) const;
