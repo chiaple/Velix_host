@@ -106,6 +106,9 @@ struct CustomProtocolDefinition
     QString name;
     CustomFormat format = CustomFormat::Binary;
     QStringList templates;  // 文本模板(format = Text 时用)：一行一个，哪个对上用哪个
+    // 静态通道模板(format = Text)：对上的一行按名字更新静态通道(跟 #VAL 一样，变了才发)，
+    // 比如 "$CFG,{模式},{目标转速:rpm}"。不算波形通道
+    QStringList staticTemplates;
     QString script;                     // JavaScript 解析函数(format = Script 时用)
     QList<ChannelMeta> scriptChannels;  // 脚本出的每个通道(名字、单位)，values 按这个顺序 / 名字
     QByteArray header;  // 帧头字节，可以空
@@ -161,6 +164,8 @@ public:
 
     // 一行文字按模板拆成一帧：对上了返回 true，values 是每个通道的值(没有的是 NaN)。解析测试也用它
     bool parseLine(const QString &line, QList<float> *values) const;
+    // 一行文字按静态通道模板拆：对上了返回 true，names / values 是这一行里的静态通道和值
+    bool parseStaticLine(const QString &line, QList<ChannelMeta> *names, QList<float> *values) const;
 
 private:
     struct Compiled
@@ -170,6 +175,12 @@ private:
     };
     QString m_name;
     QList<Compiled> m_templates;
+    struct CompiledStatic
+    {
+        QRegularExpression pattern;
+        QList<ChannelMeta> names;
+    };
+    QList<CompiledStatic> m_staticTemplates;
     int m_channelCount = 0;
     TextLineParser m_lines;
 };

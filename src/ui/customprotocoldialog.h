@@ -78,6 +78,7 @@ private:
     QGroupBox *m_checksumGroup = nullptr;
     QGroupBox *m_templateGroup = nullptr;
     QPlainTextEdit *m_templates = nullptr;
+    QPlainTextEdit *m_staticTemplates = nullptr;  // 静态通道模板
     QLabel *m_templatePreview = nullptr;
     QGroupBox *m_scriptGroup = nullptr;   // JavaScript 解析函数
     QLineEdit *m_scriptChannels = nullptr;  // 「Speed[rpm], Iq[A]」

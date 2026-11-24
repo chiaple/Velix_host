@@ -1,10 +1,13 @@
 #include "comm/protocolcodegen.h"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 
 #include <algorithm>
+#include <functional>
 
 #include "comm/customprotocol.h"
 
@@ -161,51 +164,88 @@ bool generateC(const CustomProtocolDefinition &definition, QString *code, QStrin
     c += QStringLiteral("#ifndef %1_PROTOCOL_H\n#define %1_PROTOCOL_H\n\n#include <stdint.h>\n#include <string.h>\n").arg(upper);
     if (definition.format == CustomFormat::Text)
         c += QStringLiteral("#include <stdio.h>\n");
-    c += QStringLiteral("\n/* %1 */\ntypedef struct {\n").arg(comment(tr("每个通道的实际值(跟上位机通道列表里看到的一样)")));
-    for (int i = 0; i < channels.size(); ++i) {
-        const QString note = channels.at(i).unit.isEmpty() ? channels.at(i).name
-                                                            : QStringLiteral("%1 (%2)").arg(channels.at(i).name, channels.at(i).unit);
-        c += QStringLiteral("    float %1; /* %2 */\n").arg(names.at(i), comment(note));
+    if (!channels.isEmpty()) {  // 只有静态通道模板的文本协议没有波形通道
+        c += QStringLiteral("\n/* %1 */\ntypedef struct {\n").arg(comment(tr("每个通道的实际值(跟上位机通道列表里看到的一样)")));
+        for (int i = 0; i < channels.size(); ++i) {
+            const QString note = channels.at(i).unit.isEmpty() ? channels.at(i).name
+                                                                : QStringLiteral("%1 (%2)").arg(channels.at(i).name, channels.at(i).unit);
+            c += QStringLiteral("    float %1; /* %2 */\n").arg(names.at(i), comment(note));
+        }
+        c += QStringLiteral("} %1_values_t;\n\n").arg(prefix);
     }
-    c += QStringLiteral("} %1_values_t;\n\n").arg(prefix);
 
     if (definition.format == CustomFormat::Text) {
-        // 文本：第一行模板，{名字:单位} 换成 %g，{*} 不写，{{ }} 是花括号，% 写两遍
-        const QString pattern = definition.templates.value(0);
-        QString format;
-        QStringList args;
-        for (int i = 0; i < pattern.size(); ++i) {
-            const QChar ch = pattern.at(i);
-            if (ch == QLatin1Char('{') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('{')) {
-                format += QLatin1Char('{');
-                ++i;
-            } else if (ch == QLatin1Char('}') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('}')) {
-                format += QLatin1Char('}');
-                ++i;
-            } else if (ch == QLatin1Char('{')) {
-                const int end = pattern.indexOf(QLatin1Char('}'), i);
-                const QString inner = pattern.mid(i + 1, end - i - 1).trimmed();
-                i = end;
-                if (inner == QLatin1String("*"))
-                    continue;
-                const QString name = inner.section(QLatin1Char(':'), 0, 0).trimmed();
-                const int index = int(std::find_if(channels.begin(), channels.end(),
-                                                   [&](const ChannelMeta &m) { return m.name == name; })
-                                      - channels.begin());
-                format += QStringLiteral("%g");
-                args << QStringLiteral("(double)v->%1").arg(names.value(index, QStringLiteral("ch0")));
-            } else if (ch == QLatin1Char('%')) {
-                format += QStringLiteral("%%");
-            } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\\')) {
-                format += QLatin1Char('\\') + ch;
-            } else {
-                format += ch;
+        // 文本：模板换成 printf 格式。{名字:单位} 换成 %g，{*} 不写，{{ }} 是花括号，% 写两遍。
+        // argument：这个名字对应的参数表达式
+        auto toFormat = [](const QString &pattern, const std::function<QString(const QString &)> &argument, QStringList *args) {
+            QString format;
+            for (int i = 0; i < pattern.size(); ++i) {
+                const QChar ch = pattern.at(i);
+                if (ch == QLatin1Char('{') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('{')) {
+                    format += QLatin1Char('{');
+                    ++i;
+                } else if (ch == QLatin1Char('}') && i + 1 < pattern.size() && pattern.at(i + 1) == QLatin1Char('}')) {
+                    format += QLatin1Char('}');
+                    ++i;
+                } else if (ch == QLatin1Char('{')) {
+                    const int end = int(pattern.indexOf(QLatin1Char('}'), i));
+                    const QString inner = pattern.mid(i + 1, end - i - 1).trimmed();
+                    i = end;
+                    if (inner == QLatin1String("*"))
+                        continue;
+                    format += QStringLiteral("%g");
+                    *args << argument(inner.section(QLatin1Char(':'), 0, 0).trimmed());
+                } else if (ch == QLatin1Char('%')) {
+                    format += QStringLiteral("%%");
+                } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\\')) {
+                    format += QLatin1Char('\\') + ch;
+                } else {
+                    format += ch;
+                }
             }
+            return format;
+        };
+        if (!definition.templates.isEmpty()) {
+            QStringList args;
+            const QString format = toFormat(definition.templates.value(0), [&](const QString &name) {
+                const int index = int(std::find_if(channels.begin(), channels.end(), [&](const ChannelMeta &m) { return m.name == name; })
+                                      - channels.begin());
+                return QStringLiteral("(double)v->%1").arg(names.value(index, QStringLiteral("ch0")));
+            }, &args);
+            c += QStringLiteral("/* %1 */\n").arg(comment(tr("拼一行文字(带换行)到 buf，返回写了多少字节；单片机的 printf 要打开浮点支持")));
+            c += QStringLiteral("static inline int %1_format(const %1_values_t *v, char *buf, size_t size)\n{\n").arg(prefix);
+            c += QStringLiteral("    return snprintf(buf, size, \"%1\\n\"%2);\n}\n")
+                     .arg(format, args.isEmpty() ? QString() : QStringLiteral(", ") + args.join(QStringLiteral(", ")));
         }
-        c += QStringLiteral("/* %1 */\n").arg(comment(tr("拼一行文字(带换行)到 buf，返回写了多少字节；单片机的 printf 要打开浮点支持")));
-        c += QStringLiteral("static inline int %1_format(const %1_values_t *v, char *buf, size_t size)\n{\n").arg(prefix);
-        c += QStringLiteral("    return snprintf(buf, size, \"%1\\n\"%2);\n}\n")
-                 .arg(format, args.isEmpty() ? QString() : QStringLiteral(", ") + args.join(QStringLiteral(", ")));
+        // 静态通道模板：每行一个函数，参数是这一行里的几个值。变了才调、才发
+        for (int t = 0; t < definition.staticTemplates.size(); ++t) {
+            QRegularExpression pattern;
+            QList<ChannelMeta> metas;
+            if (!CustomProtocolDefinition::compileTemplate(definition.staticTemplates.at(t), &pattern, &metas))
+                continue;
+            QStringList params;
+            QSet<QString> usedParams;
+            QHash<QString, QString> paramOf;
+            for (int i = 0; i < metas.size(); ++i) {
+                QString param = identifier(metas.at(i).name, i);
+                while (usedParams.contains(param) || param == QLatin1String("buf") || param == QLatin1String("size"))
+                    param += QLatin1Char('_');
+                usedParams.insert(param);
+                paramOf.insert(metas.at(i).name, param);
+                params << QStringLiteral("float %1").arg(param);
+            }
+            QStringList args;
+            const QString format = toFormat(definition.staticTemplates.at(t), [&](const QString &name) {
+                return QStringLiteral("(double)%1").arg(paramOf.value(name, QStringLiteral("0")));
+            }, &args);
+            const QString function = definition.staticTemplates.size() > 1 ? QStringLiteral("%1_static%2_format").arg(prefix).arg(t + 1)
+                                                                           : QStringLiteral("%1_static_format").arg(prefix);
+            c += QStringLiteral("\n/* %1 */\n").arg(comment(tr("静态通道：值变了才拼这一行发出去(%1)").arg(definition.staticTemplates.at(t))));
+            c += QStringLiteral("static inline int %1(%2char *buf, size_t size)\n{\n")
+                     .arg(function, params.isEmpty() ? QString() : params.join(QStringLiteral(", ")) + QStringLiteral(", "));
+            c += QStringLiteral("    return snprintf(buf, size, \"%1\\n\"%2);\n}\n")
+                     .arg(format, args.isEmpty() ? QString() : QStringLiteral(", ") + args.join(QStringLiteral(", ")));
+        }
         c += QStringLiteral("\n#endif\n");
         *code = c;
         return true;

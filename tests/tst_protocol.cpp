@@ -84,6 +84,7 @@ private slots:
     void generatedCode();
     void scriptStaticValues();
     void customDescriptorSyntax();
+    void textStaticTemplates();
 };
 
 void TestProtocol::largeFramesAcrossFeeds()
@@ -1141,6 +1142,81 @@ void TestProtocol::customDescriptorSyntax()
     bad = {};
     bad.assign = QString();
     QVERIFY(!bad.validate(&error));
+}
+
+// 文本模板协议的静态通道模板：设备发 "$CFG,2,1500" 这种不带名字的行也能当静态通道；
+// 不算波形通道，名字不能跟波形通道重名；生成的 C 代码多一个拼这一行的函数
+void TestProtocol::textStaticTemplates()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("motor");
+    definition.format = CustomFormat::Text;
+    definition.templates = {QStringLiteral("I={I:A},V={V:V}")};
+    definition.staticTemplates = {QStringLiteral("$CFG,{mode},{target:rpm}"), QStringLiteral("FAULT {fault}")};
+    QString error;
+    QVERIFY2(definition.validate(&error), qPrintable(error));
+    QCOMPARE(definition.channels().size(), 2);  // 静态的不算波形通道
+
+    const CustomProtocolDefinition loaded = CustomProtocolDefinition::fromJson(definition.toJson(), &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(loaded.staticTemplates, definition.staticTemplates);
+
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    decoder.feed("I=1,V=12\n$CFG,2,1.5e3\nFAULT 0x1F\n#VAL 档位=3\n$CFG,x,1\n");
+    QCOMPARE(statics.size(), 3);
+    const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
+    QCOMPARE(names.size(), 2);
+    QCOMPARE(names.at(0).name, QStringLiteral("mode"));
+    QCOMPARE(names.at(1).unit, QStringLiteral("rpm"));
+    QCOMPARE(statics.first().at(1).value<QList<float>>(), (QList<float>{2, 1500}));
+    QCOMPARE(statics.at(1).at(1).value<QList<float>>(), (QList<float>{31}));
+    QCOMPARE(statics.at(2).at(0).value<QList<ChannelMeta>>().first().name, QStringLiteral("档位"));  // #VAL 行照样认
+    QCOMPARE(frames.size(), 1);
+    QCOMPARE(texts.size(), 1);  // 对不上的 "$CFG,x,1" 照普通文字
+
+    // 跟波形通道重名不行；只有静态模板也行
+    CustomProtocolDefinition clash = definition;
+    clash.staticTemplates = {QStringLiteral("S {I}")};
+    QVERIFY(!clash.validate(&error));
+    QVERIFY(error.contains(QStringLiteral("I")));
+    CustomProtocolDefinition onlyStatic = definition;
+    onlyStatic.templates.clear();
+    QVERIFY2(onlyStatic.validate(&error), qPrintable(error));
+
+    // C 代码：两个静态通道函数，编译、运行一下，拼出来的行再解析回去
+    QString code;
+    QVERIFY2(ProtocolCodegen::generateC(definition, &code, &error), qPrintable(error));
+    QVERIFY(code.contains(QStringLiteral("motor_static1_format(float mode, float target, char *buf, size_t size)")));
+    QVERIFY(code.contains(QStringLiteral("motor_static2_format(float fault, char *buf, size_t size)")));
+    QString onlyCode;
+    QVERIFY2(ProtocolCodegen::generateC(onlyStatic, &onlyCode, &error), qPrintable(error));
+    QVERIFY(!onlyCode.contains(QStringLiteral("_values_t")));
+    QVERIFY(onlyCode.contains(QStringLiteral("motor_static1_format")));
+    const QString compiler = QStandardPaths::findExecutable(QStringLiteral("cc"));
+    if (compiler.isEmpty())
+        QSKIP("没有 C 编译器(cc)：只检查了能生成");
+    QTemporaryDir dir;
+    const QString source = dir.filePath(QStringLiteral("static.c"));
+    const QString binary = dir.filePath(QStringLiteral("static"));
+    QFile file(source);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write((code + QStringLiteral("\nint main(void) {\n    char buf[64];\n    motor_static1_format(3, 1200, buf, sizeof buf);\n"
+                                      "    fputs(buf, stdout);\n    motor_static2_format(5, buf, sizeof buf);\n    fputs(buf, stdout);\n"
+                                      "    return 0;\n}\n")).toUtf8());
+    file.close();
+    QProcess cc;
+    cc.start(compiler, {QStringLiteral("-std=c99"), QStringLiteral("-Wall"), QStringLiteral("-Werror"), source, QStringLiteral("-o"), binary});
+    QVERIFY(cc.waitForFinished(30000));
+    QVERIFY2(cc.exitCode() == 0, qPrintable(QString::fromLocal8Bit(cc.readAllStandardError())));
+    QProcess run;
+    run.start(binary, {});
+    QVERIFY(run.waitForFinished(10000));
+    QCOMPARE(run.readAllStandardOutput(), QByteArray("$CFG,3,1200\nFAULT 5\n"));
 }
 
 #include "tst_protocol.moc"

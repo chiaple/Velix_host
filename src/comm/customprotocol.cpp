@@ -216,9 +216,9 @@ bool CustomProtocolDefinition::validate(QString *error) const
         return true;
     }
     if (format == CustomFormat::Text) {
-        if (templates.isEmpty())
+        if (templates.isEmpty() && staticTemplates.isEmpty())
             return fail(QCoreApplication::translate("CustomProtocol", "至少要写一行模板"));
-        if (templates.size() > 64)
+        if (templates.size() > 64 || staticTemplates.size() > 64)
             return fail(QCoreApplication::translate("CustomProtocol", "模板太多了（最多 64 行）"));
         QHash<QString, QString> units;  // 同一个名字在几行模板里单位要一样
         for (int i = 0; i < templates.size(); ++i) {
@@ -239,6 +239,18 @@ bool CustomProtocolDefinition::validate(QString *error) const
         }
         if (units.size() > JustFloatParser::kMaxChannels)
             return fail(QCoreApplication::translate("CustomProtocol", "通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
+        // 静态通道模板：名字不能跟波形通道重名(一个名字只能是一种)
+        for (int i = 0; i < staticTemplates.size(); ++i) {
+            QRegularExpression pattern;
+            QList<ChannelMeta> names;
+            QString templateError;
+            if (!compileTemplate(staticTemplates.at(i), &pattern, &names, &templateError))
+                return fail(QCoreApplication::translate("CustomProtocol", "静态通道模板第 %1 行：%2").arg(i + 1).arg(templateError));
+            for (const ChannelMeta &meta : names) {
+                if (units.contains(meta.name))
+                    return fail(QCoreApplication::translate("CustomProtocol", "「%1」既是波形通道又是静态通道，换个名字").arg(meta.name));
+            }
+        }
         return true;
     }
     if (header.size() > 256)
@@ -364,6 +376,11 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
             const QString line = value.toString();
             if (!line.trimmed().isEmpty())
                 definition.templates.append(line.trimmed());
+        }
+        for (const QJsonValue &value : json.value(QStringLiteral("staticTemplates")).toArray()) {
+            const QString line = value.toString();
+            if (!line.trimmed().isEmpty())
+                definition.staticTemplates.append(line.trimmed());
         }
         QString validation;
         if (!definition.validate(&validation))
@@ -515,6 +532,8 @@ QJsonObject CustomProtocolDefinition::toJson() const
     if (format == CustomFormat::Text) {
         json[QStringLiteral("format")] = QStringLiteral("text");
         json[QStringLiteral("templates")] = QJsonArray::fromStringList(templates);
+        if (!staticTemplates.isEmpty())
+            json[QStringLiteral("staticTemplates")] = QJsonArray::fromStringList(staticTemplates);
         if (!notes.isEmpty())
             json[QStringLiteral("notes")] = notes;
         return json;
@@ -919,6 +938,48 @@ TextTemplateParser::TextTemplateParser(const CustomProtocolDefinition &definitio
         compiled.pattern.optimize();
         m_templates.append(compiled);
     }
+    for (const QString &line : definition.staticTemplates) {
+        CompiledStatic compiled;
+        if (!CustomProtocolDefinition::compileTemplate(line, &compiled.pattern, &compiled.names))
+            continue;
+        compiled.pattern.optimize();
+        m_staticTemplates.append(compiled);
+    }
+}
+
+namespace {
+
+// 模板里 {名字} 那个位置取出来的数：整数、小数、科学计数法、0x 十六进制，可以带正负号
+double templateNumber(QString number)
+{
+    bool negative = false;
+    if (number.startsWith(QLatin1Char('-')) || number.startsWith(QLatin1Char('+'))) {
+        negative = number.startsWith(QLatin1Char('-'));
+        number.remove(0, 1);
+    }
+    const double value = number.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) ? double(number.mid(2).toULongLong(nullptr, 16))
+                                                                                       : number.toDouble();
+    return negative ? -value : value;
+}
+
+} // namespace
+
+bool TextTemplateParser::parseStaticLine(const QString &line, QList<ChannelMeta> *names, QList<float> *values) const
+{
+    for (const CompiledStatic &compiled : m_staticTemplates) {
+        const QRegularExpressionMatch match = compiled.pattern.match(line);
+        if (!match.hasMatch())
+            continue;
+        QList<float> result;
+        for (int i = 0; i < compiled.names.size(); ++i)
+            result.append(float(templateNumber(match.captured(i + 1))));
+        if (names)
+            *names = compiled.names;
+        if (values)
+            *values = result;
+        return true;
+    }
+    return false;
 }
 
 Match TextTemplateParser::probe(QByteArrayView data) const
@@ -933,20 +994,8 @@ bool TextTemplateParser::parseLine(const QString &line, QList<float> *values) co
         if (!match.hasMatch())
             continue;
         QList<float> result(m_channelCount, std::numeric_limits<float>::quiet_NaN());
-        for (int i = 0; i < compiled.channels.size(); ++i) {
-            QString number = match.captured(i + 1);
-            bool negative = false;
-            if (number.startsWith(QLatin1Char('-')) || number.startsWith(QLatin1Char('+'))) {
-                negative = number.startsWith(QLatin1Char('-'));
-                number.remove(0, 1);
-            }
-            double value = 0.0;
-            if (number.startsWith(QLatin1String("0x"), Qt::CaseInsensitive))
-                value = double(number.mid(2).toULongLong(nullptr, 16));
-            else
-                value = number.toDouble();
-            result[compiled.channels.at(i)] = float(negative ? -value : value);
-        }
+        for (int i = 0; i < compiled.channels.size(); ++i)
+            result[compiled.channels.at(i)] = float(templateNumber(match.captured(i + 1)));
         if (values)
             *values = result;
         return true;
@@ -958,8 +1007,13 @@ Message TextTemplateParser::take(QByteArrayView data, qsizetype length)
 {
     Message message = m_lines.take(data, length);
     QList<float> values;
+    QList<ChannelMeta> names;
     if (!message.text.isEmpty() && parseLine(message.text, &values)) {
         message.kind = Message::Kind::Frame;
+        message.values = values;
+    } else if (!message.text.isEmpty() && message.kind != Message::Kind::StaticValues && parseStaticLine(message.text, &names, &values)) {
+        message.kind = Message::Kind::StaticValues;
+        message.channels = names;
         message.values = values;
     } else if (message.kind == Message::Kind::Frame) {
         // 对不上模板的数字行(FireWater "1,2,3")不当数据：通道是按模板定的，顺序对不上会把数画到别的通道上

@@ -289,8 +289,23 @@ void CustomProtocolDialog::buildUi()
     m_templatePreview = new QLabel(m_templateGroup);
     m_templatePreview->setProperty("role", "hint");
     m_templatePreview->setWordWrap(true);
+    // 静态通道模板：对上的行按名字更新静态通道(跟 #VAL 一样)，设备格式固定、带不了名字时用
+    auto *staticHint = new QLabel(tr("静态通道模板(可以不写)：模式、故障码这类变了才发的值。对上的一行按名字更新静态通道，"
+                                     "没写到的保持原来的值。设备发的不是「名字=值」时用，比如「$CFG,{模式},{目标转速:rpm}」"),
+                                  m_templateGroup);
+    staticHint->setProperty("role", "hint");
+    staticHint->setWordWrap(true);
+    HelpText::attach(staticHint);
+    m_staticTemplates = new QPlainTextEdit(m_templateGroup);
+    m_staticTemplates->setObjectName(QStringLiteral("staticTemplates"));
+    m_staticTemplates->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_staticTemplates->setPlaceholderText(QStringLiteral("$CFG,{模式},{目标转速:rpm}"));
+    m_staticTemplates->setMinimumHeight(70);
+    m_staticTemplates->setMaximumHeight(110);
     templateLayout->addWidget(templateHint);
     templateLayout->addWidget(m_templates);
+    templateLayout->addWidget(staticHint);
+    templateLayout->addWidget(m_staticTemplates);
     templateLayout->addWidget(m_templatePreview);
     formLayout->addWidget(m_templateGroup);
 
@@ -592,6 +607,7 @@ void CustomProtocolDialog::buildUi()
     connect(m_list, &QListWidget::currentRowChanged, this, &CustomProtocolDialog::currentChanged);
     connect(m_format, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateFormatRows);
     connect(m_templates, &QPlainTextEdit::textChanged, this, &CustomProtocolDialog::updateTemplatePreview);
+    connect(m_staticTemplates, &QPlainTextEdit::textChanged, this, &CustomProtocolDialog::updateTemplatePreview);
     connect(m_lengthMode, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateLengthRows);
     connect(m_includesHeader, &QCheckBox::toggled, this, &CustomProtocolDialog::updateLengthRows);
     connect(m_checksumType, &QComboBox::currentIndexChanged, this, &CustomProtocolDialog::updateChecksumRows);
@@ -655,29 +671,35 @@ void CustomProtocolDialog::updateTemplatePreview()
     if (!isTextFormat())
         return;
     QStringList channels;
+    QStringList statics;
     QStringList errors;
-    const QStringList lines = m_templates->toPlainText().split(QLatin1Char('\n'));
-    int number = 0;
-    for (const QString &line : lines) {
-        if (line.trimmed().isEmpty())
-            continue;
-        ++number;
-        QRegularExpression pattern;
-        QList<ChannelMeta> names;
-        QString error;
-        if (!CustomProtocolDefinition::compileTemplate(line, &pattern, &names, &error)) {
-            errors << tr("第 %1 行：%2").arg(number).arg(error);
-            continue;
+    auto collect = [&](const QString &all, QStringList *out, bool isStatic) {
+        int number = 0;
+        for (const QString &line : all.split(QLatin1Char('\n'))) {
+            if (line.trimmed().isEmpty())
+                continue;
+            ++number;
+            QRegularExpression pattern;
+            QList<ChannelMeta> names;
+            QString error;
+            if (!CustomProtocolDefinition::compileTemplate(line, &pattern, &names, &error)) {
+                errors << (isStatic ? tr("静态通道模板第 %1 行：%2") : tr("第 %1 行：%2")).arg(number).arg(error);
+                continue;
+            }
+            for (const ChannelMeta &meta : names) {
+                const QString item = meta.unit.isEmpty() ? meta.name : QStringLiteral("%1 (%2)").arg(meta.name, meta.unit);
+                if (!out->contains(item))
+                    out->append(item);
+            }
         }
-        for (const ChannelMeta &meta : names) {
-            const QString item = meta.unit.isEmpty() ? meta.name : QStringLiteral("%1 (%2)").arg(meta.name, meta.unit);
-            if (!channels.contains(item))
-                channels << item;
-        }
-    }
+    };
+    collect(m_templates->toPlainText(), &channels, false);
+    collect(m_staticTemplates->toPlainText(), &statics, true);
     QString text;
     if (!channels.isEmpty())
         text = tr("通道：%1").arg(channels.join(tr("、")));
+    if (!statics.isEmpty())
+        text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + tr("静态通道：%1").arg(statics.join(tr("、")));
     if (!errors.isEmpty())
         text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + errors.join(QLatin1Char('\n'));
     if (text.isEmpty())
@@ -814,6 +836,7 @@ void CustomProtocolDialog::loadDefinition(int index)
                            : format == CustomFormat::Script ? QStringLiteral("script")
                                                             : QStringLiteral("binary"));
     m_templates->setPlainText(m_definitions.at(index).templates.join(QLatin1Char('\n')));
+    m_staticTemplates->setPlainText(m_definitions.at(index).staticTemplates.join(QLatin1Char('\n')));
     const CustomProtocolDefinition definition = text ? defaultDefinition() : m_definitions.at(index);
 
     m_header->setText(QString::fromLatin1(definition.header.toHex(' ')).toUpper());
@@ -1019,6 +1042,7 @@ bool CustomProtocolDialog::formDefinition(CustomProtocolDefinition *definition, 
     if (isTextFormat()) {
         json[QStringLiteral("format")] = QStringLiteral("text");
         json[QStringLiteral("templates")] = QJsonArray::fromStringList(m_templates->toPlainText().split(QLatin1Char('\n')));
+        json[QStringLiteral("staticTemplates")] = QJsonArray::fromStringList(m_staticTemplates->toPlainText().split(QLatin1Char('\n')));
         if (m_current >= 0 && m_current < m_definitions.size() && !m_definitions.at(m_current).notes.isEmpty())
             json[QStringLiteral("notes")] = m_definitions.at(m_current).notes;
         QString parseError;
@@ -1139,7 +1163,22 @@ void CustomProtocolDialog::parseTest()
                 continue;
             QList<float> values;
             if (!parser.parseLine(line, &values)) {
-                lines << tr("文字：%1").arg(line);
+                // 不是波形：看是不是静态通道(模板或说明行)、别的说明行，都不是才算文字
+                const QByteArray bytes = line.toUtf8() + '\n';
+                const Message message = parser.take(bytes, bytes.size());
+                if (message.kind == Message::Kind::StaticValues) {
+                    QStringList parts;
+                    for (int i = 0; i < message.channels.size() && i < message.values.size(); ++i)
+                        parts << QStringLiteral("%1 = %2%3").arg(message.channels.at(i).name)
+                                     .arg(double(message.values.at(i)), 0, 'g', 8)
+                                     .arg(message.channels.at(i).unit.isEmpty() ? QString() : QLatin1Char(' ') + message.channels.at(i).unit);
+                    lines << tr("静态通道：%1").arg(parts.join(QStringLiteral(", ")));
+                } else if (message.kind == Message::Kind::ChannelInfo || message.kind == Message::Kind::FrameInterval
+                           || message.kind == Message::Kind::DeviceId) {
+                    lines << tr("说明行：%1").arg(line);
+                } else {
+                    lines << tr("文字：%1").arg(line);
+                }
                 continue;
             }
             ++frames;
