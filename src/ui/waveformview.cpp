@@ -337,6 +337,8 @@ void WaveformView::recordScrollFrame(double paintMs)
         m_scrollIntervals.clear();
         m_scrollPaints.clear();
         m_scrollFills.clear();
+        m_extraPaints = 0;
+        m_extraPaintMs = 0.0;
         m_lastScrollFrame = 0;
         m_scrollWindowStart = 0;
         return;
@@ -358,22 +360,28 @@ void WaveformView::recordScrollFrame(double paintMs)
     const auto late = std::count_if(m_scrollIntervals.begin(), m_scrollIntervals.end(),
                                     [budget](double gap) { return gap > budget * 2; });
     const double paintP95 = percentile(m_scrollPaints, .95);
-    if (late > 0 || paintP95 > budget) {
-        const double seconds = (now - m_scrollWindowStart) / 1000.0;
+    const double seconds = (now - m_scrollWindowStart) / 1000.0;
+    // 额外重画一秒超过 100 ms 也记：画面不一定掉帧，但主线程被它占了
+    const bool busyExtra = m_extraPaintMs / seconds > 100.0;
+    if (late > 0 || paintP95 > budget || busyExtra) {
         const QString message =
             tr("波形滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · "
-               "绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13")
+               "绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13 · "
+               "另外非新帧重画 %14 次、共 %15 ms")
                 .arg(seconds, 0, 'f', 0).arg(rate, 0, 'f', 0).arg(m_scrollIntervals.size())
                 .arg(double(m_scrollIntervals.size()) / seconds, 0, 'f', 0).arg(late)
                 .arg(percentile(m_scrollIntervals, 1.0), 0, 'f', 1)
                 .arg(percentile(m_scrollPaints, .5), 0, 'f', 1).arg(paintP95, 0, 'f', 1)
                 .arg(percentile(m_scrollPaints, 1.0), 0, 'f', 1).arg(percentile(m_scrollFills, .95), 0, 'f', 1)
-                .arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size()).arg(devicePixelRatioF());
+                .arg(m_window->size()).arg(m_showAll ? m_store->count() : m_shown.size()).arg(devicePixelRatioF())
+                .arg(m_extraPaints).arg(m_extraPaintMs, 0, 'f', 0);
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     }
     m_scrollIntervals.clear();
     m_scrollPaints.clear();
     m_scrollFills.clear();
+    m_extraPaints = 0;
+    m_extraPaintMs = 0.0;
     m_scrollWindowStart = now;
 }
 
@@ -696,8 +704,12 @@ void WaveformView::paintEvent(QPaintEvent *)
     const bool advanceAnimation = !m_displayClock || m_countFramePending;
     // 实时滚动时的帧间隔和绘制耗时，每 10 秒看一次有没有掉帧(见 recordScrollFrame)
     const auto recordScroll = qScopeGuard([this, &paintClock, advanceAnimation] {
-        if (advanceAnimation && !m_window->isPaused())
+        if (advanceAnimation && !m_window->isPaused()) {
             recordScrollFrame(paintClock.nsecsElapsed() / 1e6);
+        } else if (!m_window->isPaused()) {
+            ++m_extraPaints;
+            m_extraPaintMs += paintClock.nsecsElapsed() / 1e6;
+        }
     });
     if (!m_displayClock) m_frameDirty = false;
     if (advanceAnimation) ++m_paintsThisSecond;

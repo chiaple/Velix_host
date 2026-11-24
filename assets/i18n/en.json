@@ -2103,7 +2103,7 @@
  "波形慢帧：绘制 %1 ms · 其中画曲线 %2 ms · 窗口 %3 点 × %4 通道 · DPR %5 · 曲线 %6 点 · %7": "Slow waveform frame: paint %1 ms · curves %2 ms · window %3 points × %4 channels · DPR %5 · curve %6 points · %7",
  "波形显示的那一段横着分成几格；「自动」根据控件宽度和通道数分格，格子铺满绘图区": "How many segments the shown span is split into horizontally; \"Auto\" chooses from the tile width and channel count so the cells fill the plot",
  "波形测量报告": "Waveform measurement report",
- "波形滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · 绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13": "Waveform scroll stats (%1 s): display %2 Hz · %3 frames (avg %4 FPS) · gaps over two frames %5 times, longest %6 ms · paint p50 / p95 / max %7 / %8 / %9 ms · curves p95 %10 ms · window %11 points × %12 channels · DPR %13",
+ "波形滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · 绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13 · 另外非新帧重画 %14 次、共 %15 ms": "Waveform scrolling stats (%1 s): display %2 Hz · %3 frames (average %4 FPS) · gaps over two frames: %5, longest %6 ms · paint p50 / p95 / max %7 / %8 / %9 ms · curve drawing p95 %10 ms · window %11 points × %12 channels · DPR %13 · other repaints (not new frames): %14, total %15 ms",
  "波形设置": "Waveform Settings",
  "波特率": "Baud rate",
  "波特率无效": "Invalid baud rate",

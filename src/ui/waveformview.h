@@ -268,6 +268,10 @@ private:
     double m_scrollWindowStart = 0;
     std::vector<double> m_scrollIntervals;
     std::vector<double> m_scrollPaints;
+    // 同一段时间里不是新波形帧的重画(背景、遮挡恢复、鼠标……)：次数和总耗时。
+    // 这部分也占主线程，多了就是别处在频繁让波形图重画
+    int m_extraPaints = 0;
+    double m_extraPaintMs = 0.0;
     std::vector<double> m_scrollFills;
     std::vector<TraceCache> m_traceCache;
     quint64 m_tracePreparationCount = 0;
