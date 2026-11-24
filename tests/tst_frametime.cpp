@@ -458,6 +458,15 @@ void TestFrameTime::trimEmptyChannels()
     QCOMPARE(garbage.trimEmptyActualChannels(2), 0);
     QCOMPARE(garbage.trimEmptyActualChannels(2, 200), 2);
     QCOMPARE(garbage.actualChannelCount(), 2);
+
+    // 连上以后自动检查时：乱帧是这次连接的第一帧。窗口算上它就删不掉，跳过开头 50 帧才删得掉
+    ChannelStore startup(1000);
+    startup.appendFrames({QList<float>(33, 5.0f)});  // 没对齐时错拆出的 33 路
+    for (int i = 0; i < 249; ++i)
+        startup.appendFrames({QList<float>(14, 1.0f)});
+    QCOMPARE(startup.trimEmptyActualChannels(14, 250), 0);
+    QCOMPARE(startup.trimEmptyActualChannels(14, 250 - 50), 19);
+    QCOMPARE(startup.actualChannelCount(), 14);
 }
 
 // 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到

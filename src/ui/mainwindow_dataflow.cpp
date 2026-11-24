@@ -403,11 +403,15 @@ void MainWindow::connectDecoder()
         if (!frames.isEmpty())
             m_widestFrame = int(frames.last().size());
         m_framesSinceOpen += frames.size();
-        if (m_framesSinceOpen < 200)
+        // 刚连上的头几帧不算：那时还没对齐，JustFloat 锁定通道数之前可能错拆出一两帧很宽的乱帧，
+        // 后面那些通道因此有了零星的值。算进去的话这些多出来的通道就一直删不掉
+        constexpr qint64 kStartupFrames = 50;
+        constexpr qint64 kCheckFrames = 200;
+        if (m_framesSinceOpen < kStartupFrames + kCheckFrames)
             return;
         m_emptyChannelsChecked = true;
-        // 只看这次连接以来收到的：以前错拆出来的零星乱值不算「有数据」
-        const int removed = m_store->trimEmptyActualChannels(m_widestFrame, m_framesSinceOpen);
+        // 只看这次连接、跳过开头那几帧以后收到的：以前的数据、刚连上时错拆的乱值都不算「有数据」
+        const int removed = m_store->trimEmptyActualChannels(m_widestFrame, m_framesSinceOpen - kStartupFrames);
         if (removed > 0)
             m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在发 %2 路)").arg(removed).arg(m_widestFrame));
     });
