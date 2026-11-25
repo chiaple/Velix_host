@@ -133,8 +133,10 @@ QList<int> WaveformView::shownChannels() const
 void WaveformView::setAutoY()
 {
     m_yZoom.stop();
-    if (!m_autoY)
+    if (!m_autoY) {
         m_ySmoother.setCurrent(m_yMin, m_yMax);  // 从手动时看到的范围滑到自动算出的范围
+        m_yTarget.reset();
+    }
     m_autoY = true;
     requestVisualFrame();
 }
@@ -736,6 +738,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         invalidateMeasurements();
         m_ySmoother.reset();  // 数据清空了：下次有数据直接到位，不从清空前的范围滑过来
+        m_yTarget.reset();
         drawHint(painter, m_window->isPaused() ? tr("显示已暂停\n点击底部「继续」查看数据")
                                               : tr("等待数据…\n连接后自动识别 JustFloat / FireWater / 文字"));
         return;
@@ -866,6 +869,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         m_cursorPanel.rect = m_measurePanel.rect = QRectF();
         invalidateMeasurements();
         m_ySmoother.reset();
+        m_yTarget.reset();
         if (!m_showAll && !m_shown.isEmpty()) {
             // 选了通道，只是这些通道现在还没有(设备没连、还没发到这么多路)：说清楚在等哪个
             QStringList waiting;
@@ -889,13 +893,13 @@ void WaveformView::paintEvent(QPaintEvent *)
                 yMin -= 1.0f;
                 yMax += 1.0f;
             }
-            const float padding = (yMax - yMin) * 0.05f;
+            m_yTarget.update(double(yMin), double(yMax));
             // 算出来的是目标范围，显示的范围往它滑过去，来了个很大的数也不会一下跳过去。
             // 两次重画之间最多按 50 ms 算：数据停了一阵再来，也照样滑过去，不会因为隔得久直接跳到位
             if (!m_ySmoothClock.isValid())
                 m_ySmoothClock.start();
             const double elapsed = double(std::min<qint64>(m_ySmoothClock.restart(), 50));
-            m_yAnimating = m_ySmoother.step(double(yMin - padding), double(yMax + padding), elapsed);
+            m_yAnimating = m_ySmoother.step(m_yTarget.low(), m_yTarget.high(), elapsed);
             m_yMin = m_ySmoother.low();  // 记下来：用户开始手动调时，从现在看到的范围接着调
             m_yMax = m_ySmoother.high();
         } else if (m_yZoom.isActive()) {

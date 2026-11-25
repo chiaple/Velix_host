@@ -37,6 +37,26 @@ bool AxisSmoother::step(double targetLow, double targetHigh, double elapsedMs)
     return !(lowDone && highDone);
 }
 
+void AutoRangeTarget::update(double dataLow, double dataHigh)
+{
+    const double span = std::max(dataHigh - dataLow, 0.0);
+    auto setTarget = [&](double padding) {
+        m_low = dataLow - span * padding;
+        m_high = dataHigh + span * padding;
+        m_valid = true;
+    };
+    if (!m_valid || !m_hysteresis || !std::isfinite(m_low) || !std::isfinite(m_high)) {
+        setTarget(kPadding);
+        return;
+    }
+    if (dataLow < m_low || dataHigh > m_high) {
+        setTarget(kGrowPadding);
+        return;
+    }
+    if (span < (m_high - m_low) * kShrinkRatio)
+        setTarget(kPadding);
+}
+
 bool ZoomSmoother::zoom(double low, double high, double center, double factor)
 {
     const double fromLow = m_active ? m_targetLow : low;

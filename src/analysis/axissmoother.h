@@ -39,6 +39,34 @@ private:
     double m_high = 0.0;
 };
 
+// 自动纵轴的目标范围，带一点"迟滞"：数据还在现在的目标里、又占了它的大半时，目标不动。
+// 不这样的话，窗口里的最大、最小值一变(一个尖峰滚进来、滚出去)目标就跟着变，纵轴几乎一直在滑，
+// 每一帧都要整张重画；纵轴不动时只画右边新进来的几列(见 WaveformView 的滚动缓存)，快好几倍。
+//   - 数据超出目标：目标放大到数据范围再上下各留 kGrowPadding，小幅的新高不会马上又超出
+//   - 数据收到目标的 kShrinkRatio 以下：目标收紧到数据范围上下各留 kPadding
+// 纯计算，不碰界面
+class AutoRangeTarget
+{
+public:
+    static constexpr double kPadding = 0.05;
+    static constexpr double kGrowPadding = 0.10;
+    static constexpr double kShrinkRatio = 0.6;
+
+    void reset() { m_valid = false; }
+    // 关掉时每次都按数据上下各留 kPadding(以前的做法)
+    void setHysteresis(bool on) { m_hysteresis = on; }
+    // 这一帧数据的最小、最大值(已经处理过全是 NaN、一条直线的情况)，算出目标
+    void update(double dataLow, double dataHigh);
+    double low() const { return m_low; }
+    double high() const { return m_high; }
+
+private:
+    bool m_valid = false;
+    bool m_hysteresis = true;
+    double m_low = 0.0;
+    double m_high = 0.0;
+};
+
 // 滚轮缩放的平滑(手动范围时)：滚一格只定一个目标范围，画的时候每一帧往目标靠一点(一阶低通，
 // 时间常数 kZoomMs，约 0.2 秒到位，跟横轴缩放一样)。连着滚时在还没到位的目标上接着缩放，滚得快放得快。
 // 波形图的纵轴、XY 散点的两个轴、3D 轨迹时间轴视角的纵轴都用它。纯计算，不碰界面

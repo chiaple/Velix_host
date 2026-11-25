@@ -289,6 +289,7 @@ private:
     double m_yMax = 1.0;
     // 自适应时纵轴不一下跳到新范围，而是滑过去(见 AxisSmoother)。还在滑的时候没有新数据也要接着重画
     AxisSmoother m_ySmoother;
+    AutoRangeTarget m_yTarget;  // 自动纵轴的目标(带迟滞，纵轴少动、少整张重画)
     QElapsedTimer m_ySmoothClock;  // 两次重画隔了多久，平滑按时间走，跟刷新率无关
     bool m_yAnimating = false;
     // 手动纵轴的滚轮缩放也平滑：滚一格只改目标范围，画的时候往目标靠(时间常数跟横轴缩放一样 60 ms)。

@@ -18,6 +18,7 @@ private slots:
     void noTimeNoMove();
     void disabledJumpsStraightThere();
     void zoomSmootherAccumulatesAndSettles();
+    void autoRangeTargetHysteresis();
 };
 
 void TestAxisSmoother::firstStepJumpsToTarget()
@@ -154,6 +155,40 @@ void TestAxisSmoother::zoomSmootherAccumulatesAndSettles()
 
     QVERIFY(!zoom.zoom(1.0, 1.0 + 1e-12, 1.0, 0.5));  // 放大过头：不改
     QVERIFY(!zoom.isActive());
+}
+
+// 自动纵轴的目标带迟滞：数据在目标里、又占了大半时不动(纵轴不动，波形图只画新进来的几列)；
+// 超出就放大并多留一点，收到六成以下才收紧
+void TestAxisSmoother::autoRangeTargetHysteresis()
+{
+    AutoRangeTarget target;
+    target.update(-1.0, 1.0);  // 第一次：数据上下各留 5%
+    QCOMPARE(target.low(), -1.1);
+    QCOMPARE(target.high(), 1.1);
+    // 尖峰滚出去、数据小了一点：还在目标里、占了大半，不动
+    target.update(-0.8, 0.9);
+    QCOMPARE(target.low(), -1.1);
+    QCOMPARE(target.high(), 1.1);
+    // 新高超出：放大，上下各留 10%
+    target.update(-1.0, 2.0);
+    QCOMPARE(target.low(), -1.3);
+    QCOMPARE(target.high(), 2.3);
+    // 稍微再高一点(还在留出来的地方)：不动
+    target.update(-1.0, 2.2);
+    QCOMPARE(target.high(), 2.3);
+    // 收到不到六成：收紧到上下各留 5%
+    target.update(0.0, 1.0);
+    QCOMPARE(target.low(), -0.05);
+    QCOMPARE(target.high(), 1.05);
+    // 关掉迟滞：每次都跟着数据
+    target.setHysteresis(false);
+    target.update(0.0, 0.9);
+    QCOMPARE(target.high(), 0.945);
+    // reset 以后从头来
+    target.setHysteresis(true);
+    target.reset();
+    target.update(10.0, 20.0);
+    QCOMPARE(target.low(), 9.5);
 }
 
 QTEST_GUILESS_MAIN(TestAxisSmoother)
