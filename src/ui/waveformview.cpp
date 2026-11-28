@@ -45,7 +45,10 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
 {
     // 纵轴平滑跟着「设置」里的总开关
     setYSmoothing(Smoothing::axis());
-    connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] { setYSmoothing(Smoothing::axis()); });
+    connect(Smoothing::notifier(), &Smoothing::Notifier::changed, this, [this] {
+        setYSmoothing(Smoothing::axis());
+        updateRefreshRate();  // 「设置」里改了波形最高刷新率
+    });
 
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
     setToolTip(tr("滚轮：缩放横轴(所有波形图一起；暂停时以鼠标为中心)\n"
@@ -212,7 +215,8 @@ void WaveformView::updateRefreshRate()
 {
     const QScreen *s = screen();
     const double rate = s && s->refreshRate() > 1.0 ? s->refreshRate() : kDefaultRefreshRate;
-    const double clamped = qBound(kMinRefreshRate, rate, kMaxRefreshRate);
+    m_frameDivisor = Smoothing::frameDivisor(rate, Smoothing::waveformMaxFps());
+    const double clamped = qBound(kMinRefreshRate, rate / m_frameDivisor, kMaxRefreshRate);
     m_timer->setInterval(qMax(1, qRound(1000.0 / clamped)));
     if (isVisible()) m_timer->start();
     else m_timer->stop();
@@ -277,6 +281,9 @@ bool WaveformView::needsFrame() const
 bool WaveformView::displayFrame(quint64 serial)
 {
     if (!isVisible()) return false;
+    // 限了最高刷新率：每 m_frameDivisor 次屏幕刷新才画一次(所有波形图按同一个序号，同一次一起画)。
+    // 没轮到时有活儿也先不画，告诉时钟下次接着叫
+    if (m_frameDivisor > 1 && serial % quint64(m_frameDivisor) != 0) return needsFrame();
     m_window->beginPresentationFrame(serial);
     if (!needsFrame()) return false;
     m_lastRefreshTotal = m_store->totalFrames();
@@ -353,7 +360,7 @@ void WaveformView::recordScrollFrame(double paintMs)
         return;
 
     const QScreen *s = screen();
-    const double rate = s && s->refreshRate() > 1.0 ? s->refreshRate() : 60.0;
+    const double rate = (s && s->refreshRate() > 1.0 ? s->refreshRate() : 60.0) / m_frameDivisor;  // 限了刷新率按限过的算
     const double budget = 1000.0 / rate;
     auto percentile = [](std::vector<double> values, double p) {
         std::sort(values.begin(), values.end());

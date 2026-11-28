@@ -166,6 +166,7 @@ private:
     bool displayFrame(quint64 serial);
     TimeWindow::Range displayedRange() const;
     void updateRefreshRate();
+    int m_frameDivisor = 1;  // 每几次屏幕刷新画一次(「设置」里的波形最高刷新率)
     void countFrameRate();
     void recordScrollFrame(double paintMs);  // 实时滚动的帧间隔、绘制耗时，掉帧时每 10 秒记一行日志
     void drawHint(QPainter &painter, const QString &text);

@@ -126,6 +126,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
             Smoothing::setAxis(m_axisSmooth->isChecked());
+        if (m_waveformFps)
+            Smoothing::setWaveformMaxFps(m_waveformFps->currentData().toInt());
         if (m_language) {
             const QString code = m_language->currentData().toString();
             if (code != Language::current()) {
@@ -366,6 +368,23 @@ QWidget *SettingsDialog::makeGeneralPage()
     m_axisSmooth->setChecked(Smoothing::axis());
     m_axisSmooth->setToolTip(tr("波形图、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
     layout->insertWidget(layout->count() - 1, m_axisSmooth);
+
+    // 波形最高刷新率：屏幕 120 / 144 Hz、开着几个大波形图时，每次屏幕刷新都画很占主线程
+    auto *fpsRow = new QHBoxLayout;
+    fpsRow->addWidget(new QLabel(tr("波形刷新率"), widget));
+    m_waveformFps = new QComboBox(widget);
+    m_waveformFps->setObjectName(QStringLiteral("waveformMaxFps"));
+    m_waveformFps->addItem(tr("跟屏幕一样"), 0);
+    for (int fps : {120, 60, 30})
+        m_waveformFps->addItem(tr("最高 %1 Hz").arg(fps), fps);
+    const int currentFps = m_waveformFps->findData(Smoothing::waveformMaxFps());
+    m_waveformFps->setCurrentIndex(currentFps >= 0 ? currentFps : 0);
+    m_waveformFps->setToolTip(tr("波形图每秒最多画几次。屏幕是 120 / 144 Hz、开着几个大波形图时，每次屏幕刷新都画很占电脑，"
+                                 "界面会一顿一顿；设成 60 Hz 能省一大半，滚动看着还是顺的。\n"
+                                 "按屏幕刷新的整数分之一画，节奏均匀：144 Hz 的屏幕设 60 Hz 实际是 48 Hz"));
+    fpsRow->addWidget(m_waveformFps);
+    fpsRow->addStretch(1);
+    layout->insertLayout(layout->count() - 1, fpsRow);
 
     // 界面语言：选项用各自语言的名字，换了语言也认得出
     auto *languageRow = new QHBoxLayout;

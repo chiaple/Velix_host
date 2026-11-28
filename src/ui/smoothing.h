@@ -13,6 +13,13 @@ void setTimeline(bool on);
 bool axis();
 void setAxis(bool on);
 
+// 波形图最高刷新率(Hz)：0 = 跟屏幕一样。屏幕 144 Hz、开着几个大波形图时，每秒画 144 次很占主线程，
+// 设成 60 能省一大半。按屏幕刷新的整数分之一画(144 Hz 设 60 实际是隔两次画一次，48 Hz)，节奏均匀不抖
+int waveformMaxFps();
+void setWaveformMaxFps(int fps);
+// 按屏幕刷新率和上限算：每几次屏幕刷新画一次(至少 1)
+int frameDivisor(double screenRate, int maxFps);
+
 // 开关改了发 changed：已经建好的波形图、频谱图接上它跟着改
 class Notifier : public QObject
 {

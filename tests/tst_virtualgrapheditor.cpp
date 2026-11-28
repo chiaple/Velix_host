@@ -12,6 +12,7 @@
 #include "data/channelprofiles.h"
 #include "ui/channelprofilesdialog.h"
 #include "ui/customprotocoldialog.h"
+#include "ui/smoothing.h"
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QToolButton>
@@ -63,6 +64,7 @@ private slots:
     void codeRoundTrip();
     void channelProfilesDialog();
     void customProtocolStaticFrames();
+    void waveformFrameDivisor();
     void addressColumnSeparateFromName();
     void functionReadsByAddress();
     void commonFilters();
@@ -979,6 +981,20 @@ void TestVirtualGraphEditor::customProtocolStaticFrames()
     QCOMPARE(result.staticFrames.at(1).fields.first().name, QStringLiteral("故障码"));
     QCOMPARE(result.staticFrames.at(0).fields.first().name, QStringLiteral("模式"));
     QCOMPARE(result.descriptors.statics, QStringLiteral("STAT:"));
+}
+
+// 波形最高刷新率：按屏幕刷新的整数分之一画(节奏均匀)，0 = 跟屏幕一样
+void TestVirtualGraphEditor::waveformFrameDivisor()
+{
+    QCOMPARE(Smoothing::frameDivisor(144.0, 0), 1);
+    QCOMPARE(Smoothing::frameDivisor(144.0, 60), 3);   // 48 Hz
+    QCOMPARE(Smoothing::frameDivisor(120.0, 60), 2);
+    QCOMPARE(Smoothing::frameDivisor(60.0, 60), 1);
+    QCOMPARE(Smoothing::frameDivisor(60.05, 60), 1);   // 60.05 Hz 的屏幕不算超
+    QCOMPARE(Smoothing::frameDivisor(144.0, 120), 2);  // 72 Hz
+    QCOMPARE(Smoothing::frameDivisor(180.0, 30), 6);
+    QCOMPARE(Smoothing::frameDivisor(0.0, 60), 1);     // 不知道屏幕刷新率
+    QCOMPARE(Smoothing::frameDivisor(50.0, 60), 1);
 }
 
 #include "tst_virtualgrapheditor.moc"

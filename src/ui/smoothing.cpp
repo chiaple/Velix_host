@@ -2,11 +2,14 @@
 
 #include <QSettings>
 
+#include <cmath>
+
 namespace Smoothing {
 
 namespace {
 const char kTimelineKey[] = "smoothing/timeline";
 const char kAxisKey[] = "smoothing/axis";
+const char kMaxFpsKey[] = "display/waveformMaxFps";
 
 void set(const char *key, bool on)
 {
@@ -36,6 +39,28 @@ bool axis()
 void setAxis(bool on)
 {
     set(kAxisKey, on);
+}
+
+int waveformMaxFps()
+{
+    return qMax(0, QSettings().value(QLatin1String(kMaxFpsKey), 0).toInt());
+}
+
+void setWaveformMaxFps(int fps)
+{
+    fps = qMax(0, fps);
+    if (waveformMaxFps() == fps)
+        return;
+    QSettings().setValue(QLatin1String(kMaxFpsKey), fps);
+    emit notifier()->changed();
+}
+
+int frameDivisor(double screenRate, int maxFps)
+{
+    if (maxFps <= 0 || !(screenRate > 1.0))
+        return 1;
+    // 多画一点点不算超(比如 60.0x Hz 的屏幕设 60)：留 2% 余量
+    return qMax(1, int(std::ceil(screenRate / double(maxFps) - 0.02)));
 }
 
 Notifier *notifier()
