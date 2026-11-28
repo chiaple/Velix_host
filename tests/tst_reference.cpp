@@ -59,6 +59,7 @@ private slots:
     void denseWaveformAntiAliased();
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
+    void columnRasterScrollWraps();
     void jumpyDataRedrawsQuickly();
     void scrollingMatchesFullRedraw_data();
     void scrollingMatchesFullRedraw();
@@ -1059,6 +1060,46 @@ void TestReference::scrollingMatchesFullRedraw()
                  qPrintable(QStringLiteral("第 %1 步左移重画跟整个重画不一样").arg(step)));
     }
     QVERIFY2(view.scrolledFrames() - scrolledBefore >= 20, "实时滚动没有走左移上一帧的路");
+}
+
+// 左移接着画：画布比看得见的宽一半，左移只挪起点，挪到头才搬回最左边。
+// 挪很多次(跨过好几次搬回)，每次都跟整个重画的结果一模一样，搬回时没清干净的旧像素也不能留下
+void TestReference::columnRasterScrollWraps()
+{
+    const QSize size(100, 40);
+    ColumnRaster scrolled;
+    scrolled.begin(size, 1.0);
+    qint64 origin = 0;  // 画面最左边是第几帧(一帧一列)
+    auto points = [&](qint64 from) {
+        std::vector<QPointF> line;
+        for (qint64 frame = from - 2; frame <= from + size.width() + 1; ++frame) {
+            // 隔一段断一下线(NaN)，也有大的跳变
+            const double y = frame % 37 == 0 ? std::nan("") : 20.0 + 15.0 * std::sin(double(frame) * 0.3) + (frame % 11 == 0 ? 8.0 : 0.0);
+            line.emplace_back(double(frame - from) + 0.5, y);
+        }
+        return line;
+    };
+    scrolled.drawPolyline(points(origin), Qt::red, 1.0);
+    int wraps = 0;
+    for (int step = 0; step < 60; ++step) {
+        const int shift = 1 + (step * 7) % 9;
+        origin += shift;
+        const QImage before = scrolled.image();
+        const uchar *firstBefore = before.constBits();
+        QVERIFY(scrolled.beginScrolled(size, 1.0, shift, size.width() - shift - 3));
+        if (scrolled.image().constBits() < firstBefore)
+            ++wraps;  // 起点回到了画布左边：搬过一次
+        scrolled.drawPolyline(points(origin), Qt::red, 1.0);
+        ColumnRaster full;
+        full.begin(size, 1.0);
+        full.drawPolyline(points(origin), Qt::red, 1.0);
+        const QImage a = scrolled.image(), b = full.image();
+        // 最左边两列允许不同(跟 scrolledMatchesFullRedraw 一样：左移时还带着刚移出去的数据的线宽)
+        for (int y = 0; y < size.height(); ++y)
+            for (int x = 2; x < size.width(); ++x)
+                QVERIFY2(a.pixel(x, y) == b.pixel(x, y), qPrintable(QStringLiteral("第 %1 步 (%2, %3)").arg(step).arg(x).arg(y)));
+    }
+    QVERIFY2(wraps >= 3, qPrintable(QString::number(wraps)));
 }
 
 void TestReference::denseWaveformAntiAliased()

@@ -21,6 +21,8 @@ public:
 
     // 实时滚动时接着上一帧画：上一帧的图整体左移 shift 列，只清掉并重画第 redrawFrom 列往右的部分
     // (新进来的数据，加上旧图最右边还没收全的那几列)。左边的列跟上一帧画的是同样的数据，原样留着。
+    // 画布比看得见的宽一半：左移只是把「看得见的从画布第几列开始」往右挪，挪到头了才把看得见的那段搬回最左边，
+    // 不用每帧把整张图在内存里挪一遍(那一步原来占了画波形三成的时间)。
     // 跟 begin 一样要先调它，再对每个通道 drawPolyline(传完整的折线，左边的部分会跳过)。
     // 画布尺寸、dpr 变了，或者移的列数不合理时返回 false，什么都不做，调用的人改用 begin 整个重画
     bool beginScrolled(const QSize &size, qreal dpr, int shift, int redrawFrom);
@@ -29,8 +31,8 @@ public:
     // 画布外的部分裁掉。lineWidth：线宽(物理像素)，Retina 上 1 个逻辑像素 = 2
     void drawPolyline(const std::vector<QPointF> &points, const QColor &color, double lineWidth);
 
-    // 画好的图
-    const QImage &image() const { return m_image; }
+    // 画好的图(看得见的那一段，不拷贝，直接指着画布的内存)
+    QImage image() const;
     // 画了东西的几块地方。画布按 kStripWidth 列分成竖条，每条只算曲线经过的那几行，相邻差不多高的竖条并成一块。
     // 合成到窗口时只贴这几块：平滑的细曲线只占画布很小一部分，整张透明画布贴上去要多混合好几倍的像素
     std::vector<QRect> paintedRects() const;
@@ -44,10 +46,13 @@ public:
 private:
     void markSub(int sub, double low, double high);
     void fillColumns(const QColor &color, double lineWidth);
-    void clearColumns(int from, int to);  // 清掉这几列画过的像素(按竖条一段一段清)
+    void clearColumns(int from, int to);  // 清掉这几列(看得见的第几列)画过的像素
+    void clearPhysical(int from, int to);  // 清掉画布上这几列(按竖条一段一段清)
 
-    QImage m_image;
-    // 每列这次画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次只清这几行
+    QImage m_storage;  // 画布：比看得见的宽一半
+    int m_width = 0;   // 看得见的宽度
+    int m_offset = 0;  // 看得见的第 0 列在画布的第几列
+    // 画布上每列画了哪几行(top > bottom 表示没画)：合成时只贴这几行，下次只清这几行
     std::vector<int> m_colTop;
     std::vector<int> m_colBottom;
     int m_writeFrom = 0;  // 这一帧从第几列开始写(整个重画是 0)

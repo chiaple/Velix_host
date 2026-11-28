@@ -54,48 +54,71 @@ struct SubSpan
 
 void ColumnRaster::begin(const QSize &size, qreal dpr)
 {
-    if (m_image.size() != size) {
-        m_image = QImage(size, QImage::Format_ARGB32_Premultiplied);
-        m_image.fill(Qt::transparent);
-        m_low.assign(size_t(qMax(0, size.width())) * kSub, kInf);
+    if (m_width != size.width() || m_storage.height() != size.height()) {
+        m_width = qMax(0, size.width());
+        // 多出来一半宽：左移时只挪起点，挪到头才搬一次(见 beginScrolled)
+        const int storage = m_width > 0 ? m_width + qMax(kStripWidth, m_width / 2) : 0;
+        m_storage = QImage(QSize(storage, size.height()), QImage::Format_ARGB32_Premultiplied);
+        m_storage.fill(Qt::transparent);
+        m_offset = 0;
+        m_low.assign(size_t(m_width) * kSub, kInf);
         m_high.assign(m_low.size(), -kInf);
-        m_colTop.assign(size_t(qMax(0, size.width())), size.height());
+        m_colTop.assign(size_t(storage), size.height());
         m_colBottom.assign(m_colTop.size(), -1);
     } else {
-        clearColumns(0, size.width() - 1);  // 上次画过的地方清掉
+        clearColumns(0, m_width - 1);  // 上次画过的地方清掉
     }
-    m_image.setDevicePixelRatio(dpr);
+    m_storage.setDevicePixelRatio(dpr);
     m_writeFrom = 0;
     m_firstSub = int(m_low.size());
     m_lastSub = -1;
 }
 
+QImage ColumnRaster::image() const
+{
+    if (m_storage.isNull() || m_width <= 0)
+        return {};
+    QImage view(m_storage.constBits() + size_t(m_offset) * sizeof(QRgb), m_width, m_storage.height(), m_storage.bytesPerLine(),
+                m_storage.format());
+    view.setDevicePixelRatio(m_storage.devicePixelRatio());
+    return view;
+}
+
 bool ColumnRaster::beginScrolled(const QSize &size, qreal dpr, int shift, int redrawFrom)
 {
     const int width = size.width();
-    if (m_image.size() != size || m_image.devicePixelRatio() != dpr || shift < 0 || shift >= width
-        || redrawFrom < 0 || redrawFrom > width - shift)
+    if (width != m_width || m_storage.height() != size.height() || m_storage.devicePixelRatio() != dpr || shift < 0
+        || shift >= width || redrawFrom < 0 || redrawFrom > width - shift)
         return false;
-    if (shift > 0) {
-        // 画过的那几行整体左移 shift 列(左边移出去的不要了)，每列画过哪几行也跟着移
-        int top = m_image.height(), bottom = -1;
-        for (int c = 0; c < width; ++c) {
-            top = std::min(top, m_colTop[size_t(c)]);
-            bottom = std::max(bottom, m_colBottom[size_t(c)]);
+    const int storage = m_storage.width();
+    if (shift > 0 && m_offset + shift + width <= storage) {
+        m_offset += shift;  // 只挪起点：右边新露出来的列画过什么都记着，下面清的时候按记录清
+    } else if (shift > 0) {
+        // 挪到头了：把看得见的(左移之后的)那一段搬回画布最左边，其余的清掉
+        const int from = m_offset + shift;  // 留下的那段在画布上从这列开始，共 width - shift 列
+        const int keep = width - shift;
+        int top = m_storage.height(), bottom = -1;
+        for (int p = from; p < from + keep; ++p) {
+            top = std::min(top, m_colTop[size_t(p)]);
+            bottom = std::max(bottom, m_colBottom[size_t(p)]);
         }
+        clearPhysical(0, from - 1);           // 左边不要的(搬过来的地方先清干净)
+        clearPhysical(from + keep, storage - 1);  // 右边还没露出来的
         for (int y = top; y <= bottom; ++y) {
-            QRgb *row = reinterpret_cast<QRgb *>(m_image.scanLine(y));
-            std::memmove(row, row + shift, size_t(width - shift) * sizeof(QRgb));
+            QRgb *row = reinterpret_cast<QRgb *>(m_storage.scanLine(y));
+            std::memmove(row, row + from, size_t(keep) * sizeof(QRgb));
         }
-        for (int c = 0; c < width - shift; ++c) {
-            m_colTop[size_t(c)] = m_colTop[size_t(c + shift)];
-            m_colBottom[size_t(c)] = m_colBottom[size_t(c + shift)];
+        // 每列画过哪几行跟着搬；搬完原地还留着旧像素的那几列记成画过(下次清)
+        for (int p = 0; p < keep; ++p) {
+            m_colTop[size_t(p)] = m_colTop[size_t(p + from)];
+            m_colBottom[size_t(p)] = m_colBottom[size_t(p + from)];
         }
-        // 最右边 shift 列还留着旧图(没被盖掉)：记成画过，下面跟要重画的列一起清
-        for (int c = width - shift; c < width; ++c) {
-            m_colTop[size_t(c)] = top;
-            m_colBottom[size_t(c)] = bottom;
+        for (int p = keep; p < from + keep; ++p) {
+            const bool stale = p >= from;
+            m_colTop[size_t(p)] = stale ? top : m_storage.height();
+            m_colBottom[size_t(p)] = stale ? bottom : -1;
         }
+        m_offset = 0;
     }
     clearColumns(redrawFrom, width - 1);
     m_writeFrom = redrawFrom;
@@ -106,19 +129,27 @@ bool ColumnRaster::beginScrolled(const QSize &size, qreal dpr, int shift, int re
 
 void ColumnRaster::clearColumns(int from, int to)
 {
+    if (from <= to)
+        clearPhysical(from + m_offset, to + m_offset);
+}
+
+void ColumnRaster::clearPhysical(int from, int to)
+{
+    from = std::max(0, from);
+    to = std::min(m_storage.width() - 1, to);
     // 按竖条清：竖条里取画过的最上、最下一行，一行一行清掉竖条那一段(连着的内存)
     for (int x0 = from; x0 <= to; x0 = (x0 / kStripWidth + 1) * kStripWidth) {
         const int x1 = std::min(to, (x0 / kStripWidth + 1) * kStripWidth - 1);
-        int top = m_image.height(), bottom = -1;
+        int top = m_storage.height(), bottom = -1;
         for (int c = x0; c <= x1; ++c) {
             top = std::min(top, m_colTop[size_t(c)]);
             bottom = std::max(bottom, m_colBottom[size_t(c)]);
-            m_colTop[size_t(c)] = m_image.height();
+            m_colTop[size_t(c)] = m_storage.height();
             m_colBottom[size_t(c)] = -1;
         }
         const size_t bytes = size_t(x1 - x0 + 1) * sizeof(QRgb);
         for (int y = top; y <= bottom; ++y)
-            std::memset(m_image.scanLine(y) + size_t(x0) * sizeof(QRgb), 0, bytes);
+            std::memset(m_storage.scanLine(y) + size_t(x0) * sizeof(QRgb), 0, bytes);
     }
 }
 
@@ -135,7 +166,7 @@ void ColumnRaster::markSub(int sub, double low, double high)
 void ColumnRaster::drawPolyline(const std::vector<QPointF> &points, const QColor &color, double lineWidth)
 {
     const int subs = int(m_low.size());
-    if (subs <= 0 || m_image.height() <= 0)
+    if (subs <= 0 || m_storage.height() <= 0)
         return;
     // 接着上一帧画时，只要写的那几列和它左边线宽能影响到的子列，再往左的不用算
     const int floorSub = std::max(0, (m_writeFrom - 1) * kSub - int(std::ceil(lineWidth * kSub)) - kSub);
@@ -185,15 +216,15 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
     if (m_firstSub > m_lastSub)
         return;
     const int subs = int(m_low.size());
-    const int height = m_image.height();
+    const int height = m_storage.height();
     const double half = lineWidth / 2.0;
     // 线有粗细：每个子列的范围再并上左右 radius 个子列的(横向加粗)，上下各加半个线宽(纵向加粗)。
     // 子列宽 1 / kSub 像素，加粗后线宽约 (2 × radius + 1) / kSub 像素
     const int radius = std::max(0, int(std::ceil((lineWidth * kSub - 1.0) / 2.0)));
     const QRgb solid = qPremultiply(color.rgba());
     const bool opaque = color.alpha() == 255;
-    QRgb *bits = reinterpret_cast<QRgb *>(m_image.bits());
-    const qsizetype stride = m_image.bytesPerLine() / qsizetype(sizeof(QRgb));  // 一行多少个像素
+    QRgb *bits = reinterpret_cast<QRgb *>(m_storage.bits()) + m_offset;  // 看得见的第 0 列
+    const qsizetype stride = m_storage.bytesPerLine() / qsizetype(sizeof(QRgb));  // 一行多少个像素
 
     // 1. 横向加粗后每个子列的上下范围(上面小、下面大)，再上下各加半个线宽、裁到画布里
     const int from = std::max(0, m_firstSub - radius);
@@ -266,8 +297,8 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
         }
         if (rowFirst > rowLast)
             continue;
-        m_colTop[size_t(c)] = std::min(m_colTop[size_t(c)], rowFirst);
-        m_colBottom[size_t(c)] = std::max(m_colBottom[size_t(c)], rowLast);
+        m_colTop[size_t(c + m_offset)] = std::min(m_colTop[size_t(c + m_offset)], rowFirst);
+        m_colBottom[size_t(c + m_offset)] = std::max(m_colBottom[size_t(c + m_offset)], rowLast);
 
         QRgb *column = bits + c;
         auto blendRows = [&](int firstRow, int lastRow) {
@@ -297,12 +328,12 @@ void ColumnRaster::fillColumns(const QColor &color, double lineWidth)
 std::vector<QRect> ColumnRaster::paintedRects() const
 {
     std::vector<QRect> rects;
-    for (int x = 0; x < m_image.width(); x += kStripWidth) {
-        const int x1 = std::min(m_image.width(), x + kStripWidth);
-        int top = m_image.height(), bottom = -1;
+    for (int x = 0; x < m_width; x += kStripWidth) {
+        const int x1 = std::min(m_width, x + kStripWidth);
+        int top = m_storage.height(), bottom = -1;
         for (int c = x; c < x1; ++c) {
-            top = std::min(top, m_colTop[size_t(c)]);
-            bottom = std::max(bottom, m_colBottom[size_t(c)]);
+            top = std::min(top, m_colTop[size_t(c + m_offset)]);
+            bottom = std::max(bottom, m_colBottom[size_t(c + m_offset)]);
         }
         if (top > bottom)
             continue;
