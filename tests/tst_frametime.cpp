@@ -37,6 +37,7 @@ private slots:
     void playbackPauseAndResume();
     void timeWindowInterval();
     void timeWindowZoomBy();
+    void rememberedDeviceNames();
     void timeWindowSmoothScroll();
     void storeCapacityChange();
     void trimEmptyChannels();
@@ -486,6 +487,42 @@ void TestFrameTime::trimEmptyChannels()
     QCOMPARE(startup.trimEmptyActualChannels(14, 250), 0);
     QCOMPARE(startup.trimEmptyActualChannels(14, 250 - 50), 19);
     QCOMPARE(startup.actualChannelCount(), 14);
+}
+
+// 设备上次用 #CH 发的名字记下来(存进布局)：重开软件、连上时错过了那一行，新建的设备通道先用它；
+// 用户改的名字优先；设备再发 #CH 以设备的为准；读布局时已经有的默认名字通道也套上
+void TestFrameTime::rememberedDeviceNames()
+{
+    ChannelStore store(100);
+    store.setRememberedDeviceMeta({{QStringLiteral("Ia"), QStringLiteral("A")}, {QStringLiteral("Ib"), QStringLiteral("A")}});
+    store.setAlias(1, QStringLiteral("B相"));
+    store.appendFrames({{1.0f, 2.0f, 3.0f}});  // 设备没发 #CH 就开始发数据
+    QCOMPARE(store.channel(0).name, QStringLiteral("Ia"));
+    QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
+    QCOMPARE(store.channel(0).deviceName, QStringLiteral("Ia"));
+    QCOMPARE(store.channel(1).name, QStringLiteral("B相"));  // 用户改的优先
+    QCOMPARE(store.channel(1).unit, QStringLiteral("A"));
+    QCOMPARE(store.channel(2).name, QStringLiteral("CH2"));  // 没记过的还是默认名字
+
+    // 设备发了新的 #CH：以设备的为准
+    store.applyMeta({{QStringLiteral("Iq"), QStringLiteral("A")}});
+    store.rememberDeviceMeta({{QStringLiteral("Iq"), QStringLiteral("A")}});
+    QCOMPARE(store.channel(0).name, QStringLiteral("Iq"));
+    QCOMPARE(store.rememberedDeviceMeta().size(), 1);
+
+    // 已经有通道(默认名字)时读布局：套上；设备给过名字的不动
+    ChannelStore existing(100);
+    existing.appendFrames({{1.0f, 2.0f}});
+    existing.applyMeta({{QString(), QString()}, {QStringLiteral("设备给的"), QString()}});
+    existing.setRememberedDeviceMeta({{QStringLiteral("Ia"), QStringLiteral("A")}, {QStringLiteral("Ib"), QString()}});
+    QCOMPARE(existing.channel(0).name, QStringLiteral("Ia"));
+    QCOMPARE(existing.channel(0).unit, QStringLiteral("A"));
+    QCOMPARE(existing.channel(1).name, QStringLiteral("设备给的"));
+
+    // 换了数据源(reset)：记的名字留着，下一个设备没发 #CH 时也先用它
+    store.reset();
+    store.appendFrames({{1.0f}});
+    QCOMPARE(store.channel(0).name, QStringLiteral("Iq"));
 }
 
 // 自动化按名字找通道：显示的名字 → 地址 → 设备给的名字；改了名按地址照样找得到

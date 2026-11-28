@@ -495,6 +495,7 @@ void MainWindow::connectDecoder()
                    && channels.at(i).unit == channel.deviceUnit;
         }
         m_store->applyMeta(channels);
+        m_store->rememberDeviceMeta(channels);  // 存进布局：重开软件、错过了这一行时先用上次的(见 ChannelStore)
         if (!same)
             m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
         // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉

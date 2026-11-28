@@ -105,6 +105,12 @@ public:
 
     void appendFrames(const QList<QList<float>> &frames);
     void applyMeta(const QList<ChannelMeta> &meta);
+    // 设备上次用 #CH 发的通道名、单位(按第几路)。存进布局，重开软件、连上时错过了那一行，
+    // 新建的设备通道先用它(还是以设备再发的 #CH 为准，用户改的名字优先)。CSV、自定义协议的通道名不算
+    void rememberDeviceMeta(const QList<ChannelMeta> &meta) { m_rememberedMeta = meta; }
+    const QList<ChannelMeta> &rememberedDeviceMeta() const { return m_rememberedMeta; }
+    // 读布局时：记下来，已经有的、还是默认名字(CH0、CH1……)的设备通道也套上
+    void setRememberedDeviceMeta(const QList<ChannelMeta> &meta);
     void clear();  // 清空数据，保留通道
     void reset();  // 连通道一起删掉，从零开始(换了一种数据源时用)。用户改的名字留着
 
@@ -152,7 +158,8 @@ private:
     void refreshName(int index);  // 按"用户改的 → 设备给的"重新定显示的名字
     void refreshUnit(int index);  // 按"用户改的 → 设备/协议给的"重新定显示的单位
 
-    QHash<int, QString> m_aliases;  // QHash：键 → 值的表，跟 Python 的 dict 一样
+    QHash<int, QString> m_aliases;
+    QList<ChannelMeta> m_rememberedMeta;  // 见 rememberDeviceMeta  // QHash：键 → 值的表，跟 Python 的 dict 一样
     QHash<int, QString> m_units;    // 用户改的单位，键是通道编号
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;

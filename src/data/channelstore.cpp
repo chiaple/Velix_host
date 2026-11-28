@@ -76,6 +76,25 @@ void ChannelStore::applyMeta(const QList<ChannelMeta> &meta)
     emit channelsChanged();
 }
 
+void ChannelStore::setRememberedDeviceMeta(const QList<ChannelMeta> &meta)
+{
+    m_rememberedMeta = meta;
+    bool changed = false;
+    for (int n = 0; n < actualChannelCount() && n < meta.size(); ++n) {
+        const int index = actualChannelIndex(n);
+        Channel &channel = m_channels[size_t(index)];
+        if (meta.at(n).name.isEmpty() || channel.deviceName != QStringLiteral("CH%1").arg(n))
+            continue;  // 已经有设备给的名字了
+        channel.deviceName = meta.at(n).name;
+        channel.deviceUnit = meta.at(n).unit;
+        refreshName(index);
+        refreshUnit(index);
+        changed = true;
+    }
+    if (changed)
+        emit channelsChanged();
+}
+
 QStringList ChannelStore::setStaticValues(const QList<ChannelMeta> &names, const QList<float> &values)
 {
     QStringList created;
@@ -443,9 +462,12 @@ void ChannelStore::ensureChannels(int wanted)
     const qsizetype backlog = bufferedFrames();
     while (actualChannelCount() < wanted) {
         Channel channel;
-        channel.deviceName = QStringLiteral("CH%1").arg(actualChannelCount());
+        // 设备上次用 #CH 说过这一路叫什么(见 rememberDeviceMeta)：先用着，设备再发 #CH 时换成新的
+        const ChannelMeta remembered = m_rememberedMeta.value(actualChannelCount());
+        channel.deviceName = remembered.name.isEmpty() ? QStringLiteral("CH%1").arg(actualChannelCount()) : remembered.name;
+        channel.deviceUnit = remembered.unit;
         channel.name = m_aliases.value(count(), channel.deviceName);
-        channel.unit = m_units.value(count());
+        channel.unit = m_units.value(count(), channel.deviceUnit);
         channel.color = QColor(kPalette[count() % kPaletteSize]);
         channel.address = m_addresses.value(actualChannelCount(), defaultAddress(actualChannelCount()));
         channel.samples.setCapacity(m_capacity);
