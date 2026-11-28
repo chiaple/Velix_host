@@ -311,6 +311,25 @@ void TestFrameTime::timeWindowZoomBy()
     const TimeWindow::Range after = window.currentRange();
     const double anchorAfter = double(after.first) - after.fraction + 0.5 * double(after.count - 1);
     QVERIFY2(std::abs(anchorAfter - anchor) <= 1.0, qPrintable(QStringLiteral("%1 -> %2").arg(anchor).arg(anchorAfter)));
+
+    // 点数多时最后那一截不拖着：离目标不到千分之二直接到位(每变一个点波形图都要整张重画)。
+    // 一阶低通时间常数 60 ms，走到千分之二大约 0.4 秒；以前要等到差半个点，多拖好几百毫秒
+    ChannelStore big(50000);
+    QList<QList<float>> many;
+    for (int i = 0; i < 40000; ++i)
+        many.append(QList<float>{float(i)});
+    big.appendFrames(many);
+    TimeWindow wide(&big);
+    wide.setSize(20000);
+    QList<qsizetype> sizes;  // 过渡中每一步的点数
+    connect(&wide, &TimeWindow::changed, &wide, [&] { sizes.append(wide.size()); });
+    wide.zoomBy(0.5, 1.0);
+    QTRY_VERIFY_WITH_TIMEOUT(!wide.isZooming(), 2000);
+    QCOMPARE(wide.size(), qsizetype(10000));
+    for (qsizetype size : std::as_const(sizes)) {
+        // 中间的每一步都离目标千分之二以上：到了那么近就直接跳到目标，不再一点一点挪
+        QVERIFY2(size == 10000 || std::abs(double(size) - 10000.0) >= 10000.0 * 0.002 - 1.0, qPrintable(QString::number(size)));
+    }
 }
 
 // 时间轴滑条的平滑滚动：不一下跳过去，慢慢跟到目标；连着滚时目标累加

@@ -1,5 +1,7 @@
 #include "data/timewindow.h"
 
+#include <algorithm>
+
 #include <cmath>
 
 #include "data/channelstore.h"
@@ -100,7 +102,9 @@ void TimeWindow::onZoomTick()
     // 一阶低通：每一步走剩下距离的一部分，时间常数 60 ms(约 0.2 秒到位)，屏幕刷新快慢不影响时长
     const double elapsed = double(qMax<qint64>(1, m_zoomClock.restart()));
     m_zoomCurrent += (m_zoomTarget - m_zoomCurrent) * (1.0 - std::exp(-elapsed / 60.0));
-    if (std::abs(m_zoomTarget - m_zoomCurrent) < 0.5) {
+    // 离目标不到千分之二(或半个点)就直接到位：最后那一截每次只差一两个点，画面上看不出在动，
+    // 可是点数一变每个波形图都要整张重画，拖着几百毫秒，缩放快结束时就显得卡一下
+    if (std::abs(m_zoomTarget - m_zoomCurrent) < std::max(0.5, m_zoomTarget * 0.002)) {
         m_zoomCurrent = m_zoomTarget;
         m_zoomTimer.stop();
     }
