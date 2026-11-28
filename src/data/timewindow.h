@@ -30,6 +30,12 @@ public:
         // 往回翻时不足一帧的那部分(0 ~ 1)：画面整体再往右挪这么多帧，拖动时不用一帧一帧地跳。
         // 要画的话还得用到 first 前面的那一帧(first 一定 > 0，不然翻不了这么多)
         double fraction = 0.0;
+        // 左边空着几帧：数据还不够一屏时(刚连上、刚清空)，横轴照样按一整屏的比例，数据靠右画，左边先空着，
+        // 像示波器那样从右边进来往左走。不然每来一批数据横轴比例就变一次，波形图每帧都得整张重画。
+        // 只影响「画在哪」：取数据还是 first / count
+        qsizetype lead = 0;
+        qint64 viewFirst() const { return firstFrameNumber - lead; }  // 画面最左边算第几帧
+        qsizetype span() const { return count + lead; }               // 画面一共算几帧宽
     };
 
     static constexpr qsizetype kMinSize = 10;  // 横轴最少显示多少帧，再放大就没意义了

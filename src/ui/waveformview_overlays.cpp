@@ -457,8 +457,8 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
     const double windowDt = m_window->frameIntervalUs();
     const double scale = windowDt > 0.0 && m_reference.intervalUs > 0.0 ? windowDt / m_reference.intervalUs : 1.0;
     auto referenceIndex = [&](double frame) { return (frame - double(m_reference.anchor)) * scale; };
-    const double firstFrame = double(range.firstFrameNumber) - range.fraction;
-    const double framesPerPixel = double(range.count - 1) / plot.width();
+    const double firstFrame = double(range.viewFirst()) - range.fraction;  // 画面最左边(不够一屏时左边空着)
+    const double framesPerPixel = double(range.span() - 1) / plot.width();
     const double referencePerPixel = framesPerPixel * scale / devicePixelRatioF();
     const double dpr = devicePixelRatioF();
     const double denseOrigin = std::round((plot.left() - firstFrame / framesPerPixel) * dpr) / dpr;
@@ -471,14 +471,14 @@ std::vector<WaveformView::ReferenceTrace> WaveformView::referenceTraces(const Ti
         if (referencePerPixel <= 2.0) {
             // 点不多：每个点一个，连成线
             const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
-            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.count)))) + 1);
+            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.span())))) + 1);
             for (qsizetype k = from; k <= to; ++k) {
                 const double frame = double(k) / scale + double(m_reference.anchor);
                 trace.points.append(QPointF(plot.left() + (frame - firstFrame) / framesPerPixel, double(samples[size_t(k)])));
             }
         } else {
             const qsizetype from = qMax<qsizetype>(0, qsizetype(std::floor(referenceIndex(firstFrame))) - 1);
-            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.count)))) + 1);
+            const qsizetype to = qMin<qsizetype>(total - 1, qsizetype(std::ceil(referenceIndex(firstFrame + double(range.span())))) + 1);
             const auto envelope = Binning::orderedEnvelope(samples, from, to - from + 1, from, referencePerPixel);
             for (const auto &point : envelope) {
                 const double frame = double(from + point.offset) / scale + double(m_reference.anchor);
@@ -517,8 +517,8 @@ void WaveformView::drawTrigger(QPainter &painter, const TimeWindow::Range &range
     painter.setRenderHint(QPainter::Antialiasing);
     const double marker = m_window->triggerMarkerFrame();
     if (std::isfinite(marker)) {
-        const double x = plot.left() + (marker - double(range.firstFrameNumber) + range.fraction) * plot.width()
-                                           / double(qMax<qsizetype>(1, range.count - 1));
+        const double x = plot.left() + (marker - double(range.viewFirst()) + range.fraction) * plot.width()
+                                           / double(qMax<qsizetype>(1, range.span() - 1));
         if (x >= plot.left() - 0.5 && x <= plot.right() + 0.5) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(color);

@@ -424,16 +424,17 @@ double WaveformView::xOfFrame(const TimeWindow::Range &range, qint64 frame) cons
 {
     const QRectF plot = plotRect();
     // range.fraction：往回翻了不到一帧的零头，整体再往右挪这么多(拖动时画面跟手)
-    return plot.left() + (double(frame - range.firstFrameNumber) + range.fraction) * plot.width()
-                             / double(qMax<qsizetype>(1, range.count - 1));
+    return plot.left() + (double(frame - range.viewFirst()) + range.fraction) * plot.width()
+                             / double(qMax<qsizetype>(1, range.span() - 1));
 }
 
 // 反过来：横坐标 x 离哪一帧最近。超出两头就算最边上那一帧
 qint64 WaveformView::frameAtX(const TimeWindow::Range &range, double x) const
 {
     const QRectF plot = plotRect();
-    const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.count - 1)) / plot.width() - range.fraction;
-    return range.firstFrameNumber + qBound<qint64>(0, std::llround(index), qMax<qsizetype>(0, range.count - 1));
+    const double index = (x - plot.left()) * double(qMax<qsizetype>(1, range.span() - 1)) / plot.width() - range.fraction;
+    // 左边空着的地方没有数据：算最老的那一帧
+    return range.viewFirst() + qBound<qint64>(range.lead, std::llround(index), qMax<qsizetype>(range.lead, range.span() - 1));
 }
 
 double WaveformView::yOfValue(double value) const
@@ -619,7 +620,7 @@ void WaveformView::mouseMoveEvent(QMouseEvent *event)
         // 像素换算成帧数，不够一帧的也挪(TimeWindow 记着零头)，画面跟着鼠标走
         if (!m_window->isPaused())
             m_window->setPaused(true);
-        const double framesPerPixel = double(qMax<qsizetype>(1, displayedRange().count - 1)) / plot.width();
+        const double framesPerPixel = double(qMax<qsizetype>(1, displayedRange().span() - 1)) / plot.width();
         m_window->scrollByFrames((pos.x() - m_dragLastX) * framesPerPixel);
         m_dragLastX = pos.x();
     }
@@ -737,6 +738,9 @@ void WaveformView::paintEvent(QPaintEvent *)
     const qsizetype first = range.first;
     const qsizetype count = range.count;
     const qint64 firstFrameNumber = range.firstFrameNumber;
+    // 横轴按 span 帧的比例画(不够一屏时左边空着 lead 帧，见 TimeWindow::Range::lead)
+    const qsizetype span = range.span();
+    const double lead = double(range.lead);
     m_lastPresentedEnd = double(range.firstFrameNumber + range.count) - range.fraction;
 
     if (plot.width() < 20 || plot.height() < 20) { m_yAnimating = false; return; }
@@ -755,14 +759,14 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double dpr = devicePixelRatioF();
     const double physicalWidth = qMax(1.0, plot.width() * dpr);
     const int columns = int(std::ceil(physicalWidth));
-    const bool decimate = count > qsizetype(columns) * 2;  // 点比像素多很多才降采样
+    const bool decimate = span > qsizetype(columns) * 2;  // 点比像素多很多才降采样(按整屏算，不够一屏时也不变)
     // 拖动时不足一帧的零头：整体右移 fraction 帧，左边用前一帧补齐并裁切
     const double fraction = range.fraction;
     const qsizetype extra = fraction > 0.0 && first > 0 ? 1 : 0;
     // 降采样按物理像素分组，每组画最小到最大。分组按数据的绝对帧号定(第 a 帧在第 floor(a / 每组帧数) 组)，
     // 不按画面左边数：画面平移时每组里还是那些点，曲线整体平滑地挪，不会闪、不会一像素一像素地跳。
     // 组的位置按组中间那一帧算横坐标(带小数)，最左、最右两组可能只露出一部分，画在图外面的被裁掉
-    const double framesPerColumn = double(count - 1) / physicalWidth;
+    const double framesPerColumn = double(span - 1) / physicalWidth;
     const double firstColumn = std::floor(double(range.firstFrameNumber) / framesPerColumn);
     const int columnCount = columns + 2;  // 两头各多一组：左边露半组、右边露半组
     std::vector<double> columnX;
@@ -770,8 +774,8 @@ void WaveformView::paintEvent(QPaintEvent *)
         // 每组正好一物理像素宽：只算第一组的位置，对齐到屏幕像素(高分屏按物理像素)，后面每组严格加一个物理像素。
         // 每组各算各的小数再各自取整的话，个别组会因为浮点误差取整到隔壁像素，画面里随机地左右跳，看着在闪
         const double centerFrame = (firstColumn + 0.5) * framesPerColumn;
-        const double x0 = plot.left() + (centerFrame - double(range.firstFrameNumber) + fraction)
-                                            * plot.width() / double(count - 1);
+        const double x0 = plot.left() + (centerFrame - double(range.viewFirst()) + fraction)
+                                            * plot.width() / double(span - 1);
         const double snapped = std::round(x0 * dpr) / dpr;
         columnX.resize(size_t(columnCount));
         for (int k = 0; k < columnCount; ++k)
@@ -920,12 +924,12 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double yLow = m_yMin;
     const double yHigh = m_yMax;
 
-    auto mapX = [&](double index) { return plot.left() + (index + fraction) * plot.width() / double(count - 1); };
+    auto mapX = [&](double index) { return plot.left() + (index + lead + fraction) * plot.width() / double(span - 1); };
     auto mapY = [&](double v) { return plot.bottom() - (v - yLow) * plot.height() / (yHigh - yLow); };
     // 所有连线统一吸附整个时间原点(最多半个物理像素)，避免滚动时抗锯齿覆盖率逐列闪动。
     // 组内点仍使用真实采样时刻，不再压到同一列上。
-    const double xScale = plot.width() / double(count - 1);
-    const double denseOrigin = std::round((plot.left() - (double(firstFrameNumber) - fraction) * xScale) * dpr) / dpr;
+    const double xScale = plot.width() / double(span - 1);
+    const double denseOrigin = std::round((plot.left() - (double(range.viewFirst()) - fraction) * xScale) * dpr) / dpr;
 
     // ---- 3. 网格和刻度 ----
     // 网格线都是横平竖直的一像素细线：画到屏幕上时直接填一像素宽的长条，一次写一整段内存。
@@ -973,7 +977,9 @@ void WaveformView::paintEvent(QPaintEvent *)
         const qint64 lastFrame = firstFrameNumber + count - 1;
         const double tFirst = m_window->timeOfFrame(double(firstFrameNumber));
         const double tLast = m_window->timeOfFrame(double(lastFrame));
-        const double tStep = niceStep(tLast > tFirst ? tLast - tFirst : double(count) * m_window->secondsOfFrame(1.0), 6);
+        // 刻度间隔按整屏算：不够一屏时(左边空着)间隔也不跟着数据变
+        const double tStep = range.lead > 0 ? niceStep(double(span) * m_window->secondsOfFrame(1.0), 6)
+                                            : niceStep(tLast > tFirst ? tLast - tFirst : double(count) * m_window->secondsOfFrame(1.0), 6);
         for (double t = std::ceil(tFirst / tStep) * tStep; tStep > 0.0 && t <= tLast + tStep * 1e-9; t += tStep) {
             const double px = mapX(m_window->frameOfTime(t, firstFrameNumber, lastFrame) - double(firstFrameNumber));
             if (px > plot.right() + 0.5)  // 往右挪了零点几帧：最右边那个刻度可能挪出去了
@@ -982,7 +988,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             drawXLabel(painter, px, plot.bottom() + 4, FrameTime::format(t, tStep), 0, width());
         }
     } else {
-        const double xStep = niceStep(double(count), 6);
+        const double xStep = niceStep(double(span), 6);
         for (double x = std::ceil(firstFrameNumber / xStep) * xStep; x < firstFrameNumber + count; x += xStep) {
             const double px = mapX(x - firstFrameNumber);
             if (px > plot.right() + 0.5)
@@ -1030,7 +1036,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     // 点少(放大看细节)时线段又长又少，交给 QPainter 抗锯齿描线，斜线更圆滑，耗时也小。
     // 导出 SVG / PDF 时画的不是位图，照旧描线，保留矢量
     const bool columnFill = !m_pointsOnly && painter.paintEngine()->type() == QPaintEngine::Raster
-        && double(count - 1) >= physicalWidth / 4.0;
+        && double(span - 1) >= physicalWidth / 4.0;
     if (columnFill) {
         QElapsedTimer fillClock; fillClock.start();
         const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));

@@ -566,8 +566,10 @@ TimeWindow::Range TimeWindow::currentRange() const
 
     range.count = qMin(m_size, qsizetype(end));
     range.first = qsizetype(end) - range.count;
-    if (range.first == 0)
+    if (range.first == 0) {
         range.fraction = 0.0;  // 前面没有帧可补了
+        range.lead = m_size - range.count;  // 不够一屏：左边空着(见 Range::lead)
+    }
     range.firstFrameNumber = total - buffered + range.first;
     return range;
 }

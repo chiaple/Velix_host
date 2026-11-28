@@ -60,6 +60,7 @@ private slots:
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
     void columnRasterScrollWraps();
+    void partialWindowFillsFromRight();
     void jumpyDataRedrawsQuickly();
     void scrollingMatchesFullRedraw_data();
     void scrollingMatchesFullRedraw();
@@ -1100,6 +1101,74 @@ void TestReference::columnRasterScrollWraps()
                 QVERIFY2(a.pixel(x, y) == b.pixel(x, y), qPrintable(QStringLiteral("第 %1 步 (%2, %3)").arg(step).arg(x).arg(y)));
     }
     QVERIFY2(wraps >= 3, qPrintable(QString::number(wraps)));
+}
+
+// 刚连上、数据还不够一屏：横轴照样按一整屏的比例，数据靠右，左边空着(像示波器那样从右边进来)。
+// 比例不变，所以来了新数据也走「左移上一帧、只画右边几列」的路，画出来跟整个重画一样；攒满一屏后跟平时一样
+void TestReference::partialWindowFillsFromRight()
+{
+    ChannelStore store(50000);
+    qint64 total = 0;
+    auto append = [&](int n) {
+        QList<QList<float>> rows;
+        for (int i = 0; i < n; ++i, ++total)
+            rows.append(QList<float>{float(std::sin(double(total) * 0.01))});
+        store.appendFrames(rows);
+    };
+    append(3000);
+    TimeWindow time(&store);
+    time.setSize(12000);
+    const TimeWindow::Range range = time.currentRange();
+    QCOMPARE(range.count, qsizetype(3000));
+    QCOMPARE(range.lead, qsizetype(9000));
+    QCOMPARE(range.span(), qsizetype(12000));
+
+    WaveformView view(&store, &time);
+    view.resize(700, 300); view.setShowAllChannels(true); view.setManualYRange(-1.5, 1.5);
+    view.setInfoVisible(false); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    // 曲线只在右边四分之一：左边一大半没有曲线的颜色
+    auto inkColumns = [&](const QImage &image) {
+        const QColor ink = store.channel(0).color;
+        int left = image.width(), right = -1;
+        // 只看中间那一条：左上角的通道名标签也是通道的颜色
+        for (int x = 0; x < image.width(); ++x)
+            for (int y = image.height() / 4; y < image.height() * 3 / 4; ++y) {
+                const QColor c = image.pixelColor(x, y);
+                if (std::abs(c.red() - ink.red()) < 30 && std::abs(c.green() - ink.green()) < 30 && std::abs(c.blue() - ink.blue()) < 30) {
+                    left = std::min(left, x);
+                    right = std::max(right, x);
+                    break;
+                }
+            }
+        return std::make_pair(left, right);
+    };
+    const QImage first = view.grab().toImage();
+    const auto [inkLeft, inkRight] = inkColumns(first);
+    QVERIFY2(inkLeft > first.width() * 0.6, qPrintable(QString::number(inkLeft)));
+    QVERIFY2(inkRight > first.width() * 0.9, qPrintable(QString::number(inkRight)));
+
+    // 一批批来数据(还没满一屏)：走左移的路，跟整个重画一样
+    const auto scrolledBefore = view.scrolledFrames();
+    for (int step = 0; step < 10; ++step) {
+        append(step % 3 == 0 ? 7 : 40);
+        const QImage scrolled = view.grab().toImage();
+        view.m_scrollState.valid = false;
+        const QImage full = view.grab().toImage();
+        const int skip = int(std::ceil(2 * full.devicePixelRatio()));
+        QVERIFY2(scrolled.copy(skip, 0, scrolled.width() - skip, scrolled.height())
+                     == full.copy(skip, 0, full.width() - skip, full.height()),
+                 qPrintable(QStringLiteral("第 %1 步不一样").arg(step)));
+    }
+    QVERIFY2(view.scrolledFrames() - scrolledBefore >= 8, "数据还不够一屏时没有走左移的路");
+
+    // 攒满一屏：不再空着
+    append(12000);
+    QCOMPARE(time.currentRange().lead, qsizetype(0));
+    const auto [fullLeft, fullRight] = inkColumns(view.grab().toImage());
+    QVERIFY2(fullLeft < first.width() * 0.2, qPrintable(QString::number(fullLeft)));
+    Q_UNUSED(fullRight);
 }
 
 void TestReference::denseWaveformAntiAliased()
