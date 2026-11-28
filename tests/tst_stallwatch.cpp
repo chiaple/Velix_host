@@ -1,5 +1,6 @@
 // 主线程卡顿记录：某个事件处理太久记一行(说清楚是什么事件、交给谁)；
 // 事件里又跑了一层事件循环(菜单、对话框)的不算；套在一起的慢事件只记最里面的
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QObject>
 #include <QStringList>
@@ -7,6 +8,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include "data/perfmonitor.h"
 #include "ui/stallwatchapplication.h"
 
 namespace {
@@ -29,6 +31,15 @@ class Busy : public QObject
 public:
     using QObject::QObject;
     Q_INVOKABLE void work(int ms) { QThread::msleep(ulong(ms)); }
+    // 真的在算(占着 CPU)：跟 work 一样慢，但不是被系统停住
+    Q_INVOKABLE void compute(int ms)
+    {
+        QElapsedTimer clock;
+        clock.start();
+        volatile double x = 0.0;
+        while (clock.elapsed() < ms)
+            x = x + 1.0;
+    }
     // 里面跑一层事件循环，像弹出菜单、对话框那样等一阵
     Q_INVOKABLE void modal(int ms)
     {
@@ -69,6 +80,29 @@ private slots:
         QCOMPARE(g_logs.size(), 1);
         QVERIFY2(g_logs.first().contains(QStringLiteral("MetaCall")), qPrintable(g_logs.first()));
         QVERIFY2(g_logs.first().contains(QStringLiteral("忙的对象")), qPrintable(g_logs.first()));
+    }
+
+    // 只是等着(主线程没在算，像系统把程序停住了)：记一行说明，不报卡顿；真的在算：报卡顿
+    void pausedVersusBusy()
+    {
+        QTest::qWait(1100);  // 上一个用例刚写过一行，同一秒里只写一行
+        g_logs.clear();
+        PerfMonitor::takeStalls();
+        Busy busy;
+        QMetaObject::invokeMethod(&busy, "work", Qt::QueuedConnection, Q_ARG(int, 150));
+        settle();
+        QCOMPARE(g_logs.size(), 1);
+        QVERIFY2(g_logs.first().contains(QStringLiteral("系统把程序停住了")), qPrintable(g_logs.first()));
+        QVERIFY(PerfMonitor::takeStalls().isEmpty());
+
+        g_logs.clear();
+        QTest::qWait(1100);  // 同一秒里只写一行
+        QMetaObject::invokeMethod(&busy, "compute", Qt::QueuedConnection, Q_ARG(int, 150));
+        settle();
+        QCOMPARE(g_logs.size(), 1);
+        QVERIFY2(!g_logs.first().contains(QStringLiteral("系统把程序停住了")), qPrintable(g_logs.first()));
+        QVERIFY2(g_logs.first().contains(QStringLiteral("其中在算")), qPrintable(g_logs.first()));
+        QCOMPARE(PerfMonitor::takeStalls().size(), 1);
     }
 
     void fastEventsAreQuiet()

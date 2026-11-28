@@ -24,10 +24,14 @@ private:
     struct Frame
     {
         QElapsedTimer clock;
+        qint64 cpuStartNs = 0;  // 开始时主线程用掉的 CPU 时间
         int loopLevel = 0;
         bool nestedLoop = false;  // 处理这个事件时又跑了一层事件循环(菜单、对话框)
         bool reported = false;    // 里面套着的事件已经记过了，外面这层不再重复记
     };
+    // 主线程到现在一共用了多少 CPU 时间(纳秒)。拿不到时返回 -1
+    static qint64 threadCpuNs();
+
     std::vector<Frame> m_frames;
     QElapsedTimer m_lastReport;
 };
