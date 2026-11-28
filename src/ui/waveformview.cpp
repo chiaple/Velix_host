@@ -928,8 +928,32 @@ void WaveformView::paintEvent(QPaintEvent *)
     const double denseOrigin = std::round((plot.left() - (double(firstFrameNumber) - fraction) * xScale) * dpr) / dpr;
 
     // ---- 3. 网格和刻度 ----
-    painter.setPen(QPen(grid(), 0));
-    painter.drawRect(plot);
+    // 网格线都是横平竖直的一像素细线：画到屏幕上时直接填一像素宽的长条，一次写一整段内存。
+    // QPainter 画细线是一个像素一个像素地填，高分屏上一根竖线八百多个像素，网格加起来占了画一帧一成多的时间。
+    // 导出 SVG / PDF 时照旧画线(保留矢量)
+    const bool rasterGrid = painter.paintEngine()->type() == QPaintEngine::Raster;
+    const QColor gridColor = grid();
+    auto snap = [dpr](double v) { return std::floor(v * dpr) / dpr; };
+    auto gridHLine = [&](double y, double x1, double x2) {
+        if (rasterGrid) {
+            painter.fillRect(QRectF(snap(x1), snap(y), snap(x2) - snap(x1) + 1.0 / dpr, 1.0 / dpr), gridColor);
+        } else {
+            painter.setPen(QPen(gridColor, 0));
+            painter.drawLine(QPointF(x1, y), QPointF(x2, y));
+        }
+    };
+    auto gridVLine = [&](double x, double y1, double y2) {
+        if (rasterGrid) {
+            painter.fillRect(QRectF(snap(x), snap(y1), 1.0 / dpr, snap(y2) - snap(y1) + 1.0 / dpr), gridColor);
+        } else {
+            painter.setPen(QPen(gridColor, 0));
+            painter.drawLine(QPointF(x, y1), QPointF(x, y2));
+        }
+    };
+    gridHLine(plot.top(), plot.left(), plot.right());
+    gridHLine(plot.bottom(), plot.left(), plot.right());
+    gridVLine(plot.left(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
+    gridVLine(plot.right(), plot.top() + 1.0 / dpr, plot.bottom() - 1.0 / dpr);
 
     const double yStep = niceStep(yHigh - yLow, qBound(2, int(plot.height() / 28), 5));  // 矮的图上少几个刻度
     // 有效数字位数跟着刻度间隔走：放大很多倍时 1.0001 和 1.0002 也要能分清
@@ -939,8 +963,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     std::vector<std::pair<double, QString>> yLabels;
     for (double y = std::ceil(yLow / yStep) * yStep; y <= yHigh; y += yStep) {
         const double py = mapY(y);
-        painter.setPen(QPen(grid(), 0));
-        painter.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py));
+        gridHLine(py, plot.left(), plot.right());
         yLabels.emplace_back(py, QString::number(std::abs(y) < yStep * 1e-6 ? 0.0 : y, 'g', digits));
     }
 
@@ -955,8 +978,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             const double px = mapX(m_window->frameOfTime(t, firstFrameNumber, lastFrame) - double(firstFrameNumber));
             if (px > plot.right() + 0.5)  // 往右挪了零点几帧：最右边那个刻度可能挪出去了
                 continue;
-            painter.setPen(QPen(grid(), 0));
-            painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
+            gridVLine(px, plot.top(), plot.bottom());
             drawXLabel(painter, px, plot.bottom() + 4, FrameTime::format(t, tStep), 0, width());
         }
     } else {
@@ -965,8 +987,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             const double px = mapX(x - firstFrameNumber);
             if (px > plot.right() + 0.5)
                 continue;
-            painter.setPen(QPen(grid(), 0));
-            painter.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()));
+            gridVLine(px, plot.top(), plot.bottom());
             drawXLabel(painter, px, plot.bottom() + 4, QString::number(qint64(x)), 0, width());
         }
     }
@@ -1021,6 +1042,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         for (const Trace &trace : traces)
             drawn.emplace_back(trace.channel, trace.color.rgba());
         bool scrolled = false;
+        int writeFrom = 0;  // 左移接着画时从第几列(物理像素)开始重画
         const ScrollState &last = m_scrollState;
         if (last.valid && last.canvas == canvas && last.dpr == dpr && last.yMin == m_yMin && last.yMax == m_yMax
             && last.framesPerColumn == framesPerColumn && last.decimate == decimate && last.channels == drawn
@@ -1049,11 +1071,18 @@ void WaveformView::paintEvent(QPaintEvent *)
             }
             if (redrawFrom > 0)
                 scrolled = m_columnRaster.beginScrolled(canvas, dpr, shift, redrawFrom);
+            if (scrolled)
+                writeFrom = redrawFrom;
         }
         if (!scrolled)
             m_columnRaster.begin(canvas, dpr);
         m_scrolledFrames += scrolled ? 1 : 0;
         std::vector<QPointF> points;
+        // 左移接着画时只重画右边几列：只把那附近的点交给 ColumnRaster(往左多留线宽和一个点连线)，
+        // 不用每帧把整个窗口上万个点都换算一遍坐标再一个个跳过
+        const double fromFrame = writeFrom > 0
+            ? ((double(writeFrom) - dpr - 4.0) / dpr + plot.left() - denseOrigin) / xScale - double(firstFrameNumber - extra)
+            : -1.0;  // 相对 firstFrameNumber - extra 的帧位置
         for (const Trace &trace : traces) {
             points.clear();
             points.reserve(decimate ? trace.envelope.size() : trace.lo.size());
@@ -1063,10 +1092,18 @@ void WaveformView::paintEvent(QPaintEvent *)
                                     (mapY(double(value)) - plot.top()) * dpr);
             };
             if (decimate) {
-                for (const auto &point : trace.envelope)
-                    add(double(firstFrameNumber - extra) + double(point.offset), point.value);
+                auto begin = trace.envelope.begin();
+                if (fromFrame > 0.0) {
+                    begin = std::lower_bound(trace.envelope.begin(), trace.envelope.end(), fromFrame,
+                                             [](const auto &point, double frame) { return double(point.offset) < frame; });
+                    if (begin != trace.envelope.begin())
+                        --begin;  // 前一个点：跟重画区里的第一个点连上
+                }
+                for (auto it = begin; it != trace.envelope.end(); ++it)
+                    add(double(firstFrameNumber - extra) + double(it->offset), it->value);
             } else {
-                for (size_t i = 0; i < trace.lo.size(); ++i)
+                const size_t start = fromFrame > 1.0 ? std::min(trace.lo.size(), size_t(std::floor(fromFrame)) - 1) : 0;
+                for (size_t i = start; i < trace.lo.size(); ++i)
                     add(double(firstFrameNumber - extra + qint64(i)), trace.lo[i]);
             }
             m_columnRaster.drawPolyline(points, trace.color, dpr);  // 线宽 1 个逻辑像素
