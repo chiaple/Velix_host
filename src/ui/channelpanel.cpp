@@ -290,11 +290,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         menu.exec(header->mapToGlobal(pos));
     });
 
-    // 分隔行跨所有列显示「function」；模型重置后要重新设
+    // 分组的小标题行(「静态通道」「function」)跨所有列显示；模型重置后要重新设
     auto updateSeparatorSpan = [table, model] {
         table->clearSpans();
-        const int row = model->separatorRow();
-        if (row >= 0)
+        for (int row : model->separatorRows())
             table->setSpan(row, 0, 1, ChannelListModel::ColumnCount);
     };
     connect(store, &ChannelStore::channelsChanged, this, updateSeparatorSpan);
@@ -343,26 +342,33 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     noMatches->setProperty("role", "hint");
     noMatches->setAlignment(Qt::AlignCenter);
     auto filter = [store, model, table, search, noMatches] {
-        bool actualVisible = false, virtualVisible = false;
+        bool anyVisible = false;
+        int header = -1;            // 当前这一组的小标题行
+        bool headerNeeded = false;  // 这一组有没有露出来的通道
+        auto closeGroup = [&] {
+            if (header >= 0)
+                table->setRowHidden(header, !headerNeeded);
+        };
         const QString query = search->text().trimmed();
         for (int row = 0; row < model->rowCount(); ++row) {
             const int channel = model->channelIndexAt(row);
-            if (channel < 0)
+            if (channel < 0) {
+                closeGroup();
+                header = row;
+                headerNeeded = false;
                 continue;
+            }
             const auto &value = store->channel(channel);
             const bool shown = (value.name.contains(query, Qt::CaseInsensitive) || value.unit.contains(query, Qt::CaseInsensitive)
                     || value.deviceName.contains(query, Qt::CaseInsensitive));
             table->setRowHidden(row, !shown);
             if (!shown)
                 table->selectionModel()->select(model->index(row, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
-            else if (value.virtualChannel)
-                virtualVisible = true;
-            else
-                actualVisible = true;
+            headerNeeded = headerNeeded || shown;
+            anyVisible = anyVisible || shown;
         }
-        if (model->separatorRow() >= 0)
-            table->setRowHidden(model->separatorRow(), !actualVisible || !virtualVisible);
-        noMatches->setVisible(store->count() > 0 && !actualVisible && !virtualVisible);
+        closeGroup();
+        noMatches->setVisible(store->count() > 0 && !anyVisible);
     };
     connect(search, &QLineEdit::textChanged, this, filter);
     connect(model, &QAbstractItemModel::modelReset, this, filter);

@@ -13,46 +13,81 @@
 ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
     : QAbstractTableModel(parent)
     , m_store(store)
-    , m_rows(store->count())
 {
+    rebuild();
     // 通道数量、名称变了：整张表重新来过
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         beginResetModel();
-        m_rows = m_store->count();
+        rebuild();
         endResetModel();
     });
 }
 
-int ChannelListModel::separatorRow() const
+void ChannelListModel::rebuild()
 {
-    const int actual = m_store->actualChannelCount();
-    return actual > 0 && actual < m_rows ? actual : -1;
+    m_rowChannel.clear();
+    m_rowTitle.clear();
+    // 显示顺序按组排，存储槽位保持稳定；后到的设备通道也不会混进别的组
+    std::vector<int> actual, statics, functions;
+    for (int n = 0; n < m_store->actualChannelCount(); ++n)
+        actual.push_back(m_store->actualChannelIndex(n));
+    for (int i = 0; i < m_store->count(); ++i) {
+        const ChannelStore::Channel &channel = m_store->channel(i);
+        if (channel.staticChannel)
+            statics.push_back(i);
+        else if (channel.virtualChannel)
+            functions.push_back(i);
+    }
+    const int groups = int(!actual.empty()) + int(!statics.empty()) + int(!functions.empty());
+    auto add = [&](const std::vector<int> &channels, const QString &title) {
+        if (channels.empty())
+            return;
+        if (groups > 1 && !title.isEmpty()) {
+            m_rowChannel.push_back(-1);
+            m_rowTitle.push_back(title);
+        }
+        for (int channel : channels) {
+            m_rowChannel.push_back(channel);
+            m_rowTitle.push_back(QString());
+        }
+    };
+    add(actual, QString());  // 设备通道在最上面，不要标题
+    add(statics, tr("静态通道"));
+    add(functions, tr("function"));
+}
+
+QList<int> ChannelListModel::separatorRows() const
+{
+    QList<int> rows;
+    for (int row = 0; row < int(m_rowChannel.size()); ++row) {
+        if (m_rowChannel[size_t(row)] < 0)
+            rows.append(row);
+    }
+    return rows;
 }
 
 int ChannelListModel::channelIndexAt(int row) const
 {
-    const int separator = separatorRow();
-    if (row < 0 || row >= rowCount())
+    if (row < 0 || row >= int(m_rowChannel.size()))
         return -1;
-    if (separator >= 0 && row == separator)
+    return m_rowChannel[size_t(row)];
+}
+
+int ChannelListModel::staticNumber(const ChannelStore *store, int channel)
+{
+    if (channel < 0 || channel >= store->count() || !store->channel(channel).staticChannel)
         return -1;
-    // 显示顺序按实际/虚拟分组，存储槽位保持稳定；后到的实际通道也不会混进虚拟组。
-    const int actual = m_store->actualChannelCount();
-    if (row < actual)
-        return m_store->actualChannelIndex(row);
-    int virtualRow = row - actual - (separator >= 0 ? 1 : 0);
-    for (int i = 0; i < m_store->count(); ++i) {
-        if (m_store->channel(i).virtualChannel && virtualRow-- == 0)
-            return i;
-    }
-    return -1;
+    int number = 0;
+    for (int i = 0; i < channel; ++i)
+        number += store->channel(i).staticChannel ? 1 : 0;
+    return number;
 }
 
 int ChannelListModel::rowCount(const QModelIndex &parent) const
 {
     if (parent.isValid())
         return 0;  // 表格没有子项，只有根节点下面有行
-    return m_rows + (separatorRow() >= 0 ? 1 : 0);
+    return int(m_rowChannel.size());
 }
 
 int ChannelListModel::columnCount(const QModelIndex &parent) const
@@ -68,10 +103,10 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
     const int channelRow = channelIndexAt(index.row());
     if (channelRow < 0) {
-        // 实际通道和虚拟通道之间的分隔行：跨列显示一行小标题
+        // 分组的小标题行：跨列显示
         if (index.column() == NameColumn) {
             if (role == Qt::DisplayRole)
-                return tr("function");
+                return m_rowTitle[size_t(index.row())];
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::FontRole) {
@@ -119,8 +154,10 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     case AddressColumn:
         // 地址跟名字分开：侧边栏改名不影响它(Modbus 寄存器 40001，别的连接方式 CH0)
         if (role == Qt::DisplayRole) {
-            if (channel.staticChannel)
-                return channel.stale ? tr("静态 · 上次") : tr("静态");
+            if (channel.staticChannel) {
+                const QString number = QStringLiteral("S%1").arg(staticNumber(m_store, channelRow));
+                return channel.stale ? tr("%1 · 上次").arg(number) : number;
+            }
             return channel.address;
         }
         if (role == Qt::ForegroundRole)

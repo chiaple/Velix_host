@@ -2,6 +2,8 @@
 
 #include <QAbstractTableModel>
 
+#include <vector>
+
 class ChannelStore;
 class FunctionManager;
 
@@ -30,13 +32,18 @@ public:
     // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来
     void refreshValues();
 
-    // 实际通道和虚拟通道之间的分隔行；没有虚拟通道或全是虚拟通道时返回 -1。
-    // 这个行不是通道，channelIndexAt() 会返回 -1
-    int separatorRow() const;
+    // 分组：设备通道 / 静态通道 / function，后两组前面各有一行小标题(只有一组时不要标题)。
+    // 小标题行不是通道，channelIndexAt() 返回 -1
+    QList<int> separatorRows() const;
     int channelIndexAt(int row) const;
+    // 静态通道按出现的先后编号 S0、S1……(通道那一列显示，跟设备通道的 CH0 对应)。不是静态通道返回 -1
+    static int staticNumber(const ChannelStore *store, int channel);
 
 private:
+    void rebuild();  // 通道变了：重新排每一行是哪个通道
+
     ChannelStore *m_store;
     FunctionManager *m_functions = nullptr;
-    int m_rows = 0;
+    std::vector<int> m_rowChannel;  // 每一行是第几个通道，小标题行是 -1
+    std::vector<QString> m_rowTitle;  // 小标题行的标题
 };

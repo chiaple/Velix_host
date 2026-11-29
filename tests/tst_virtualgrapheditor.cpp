@@ -431,7 +431,7 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     store.addVirtualChannel("V", "", Qt::red);
     store.applyMeta({{"A", "A"}, {"B", "V"}});
     QCOMPARE(model.rowCount(), 4);
-    QCOMPARE(model.separatorRow(), 2);
+    QCOMPARE(model.separatorRows(), QList<int>{2});
     QCOMPARE(model.channelIndexAt(0), 1);
     QCOMPARE(model.channelIndexAt(1), 2);
     QCOMPARE(model.channelIndexAt(2), -1);
@@ -439,6 +439,17 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QVERIFY(model.setData(model.index(3, ChannelListModel::NameColumn), "renamed V", Qt::EditRole));
     QCOMPARE(store.channel(0).name, QString("renamed V"));
     QCOMPARE(store.channel(1).name, QString("A"));
+
+    // 静态通道单独一组，在 function 前面，通道那一列按出现先后编号 S0、S1
+    store.setStaticValues({{QStringLiteral("模式"), QString()}, {QStringLiteral("故障码"), QString()}}, {1.0f, 2.0f});
+    QCOMPARE(model.rowCount(), 7);  // 2 个设备通道 + 标题 + 2 个静态 + 标题 + 1 个 function
+    QCOMPARE(model.separatorRows(), (QList<int>{2, 5}));
+    QCOMPARE(model.data(model.index(2, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("静态通道"));
+    QCOMPARE(model.data(model.index(5, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("function"));
+    QCOMPARE(store.channel(model.channelIndexAt(3)).name, QStringLiteral("模式"));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S0"));
+    QCOMPARE(model.data(model.index(4, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S1"));
+    QCOMPARE(store.channel(model.channelIndexAt(6)).name, QString("renamed V"));
 }
 
 // 删掉一个 function 的输出：波形选的通道跟着往前挪，被删的那个去掉；中间插入时往后挪。

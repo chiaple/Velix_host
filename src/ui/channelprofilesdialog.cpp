@@ -1,4 +1,5 @@
 #include "ui/channelprofilesdialog.h"
+#include "ui/channellistmodel.h"
 
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
@@ -217,7 +218,10 @@ void ChannelProfilesDialog::loadTable()
     for (int row = 0; row < rows; ++row) {
         const bool exists = row < m_store->count();
         const ChannelStore::Channel *channel = exists ? &m_store->channel(row) : nullptr;
-        auto *number = new QTableWidgetItem(channel && channel->staticChannel ? tr("%1(静态)").arg(row) : QStringLiteral("CH%1").arg(row));
+        // 静态通道跟通道列表一样写 S0、S1……
+        auto *number = new QTableWidgetItem(channel && channel->staticChannel
+                                                ? QStringLiteral("S%1").arg(ChannelListModel::staticNumber(m_store, row))
+                                                : QStringLiteral("CH%1").arg(row));
         number->setFlags(Qt::ItemIsEnabled);
         auto *device = new QTableWidgetItem(channel ? channel->deviceName : QString());
         device->setFlags(Qt::ItemIsEnabled);
