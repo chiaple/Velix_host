@@ -1,7 +1,20 @@
-// 串口参数(数据位、校验、停止位、流控)的说明文字和存取
+// 串口参数(数据位、校验、停止位、流控)的说明文字和存取；串口在单独线程里读，界面卡住也不丢字节
+#include <QSignalSpy>
 #include <QTest>
+#include <QThread>
+
+#include <atomic>
+#include <thread>
+
+#ifdef Q_OS_LINUX
+#include <fcntl.h>
+#include <pty.h>
+#include <termios.h>
+#include <unistd.h>
+#endif
 
 #include "comm/serialoptions.h"
+#include "comm/serialsource.h"
 
 class TestSerialOptions : public QObject
 {
@@ -11,6 +24,7 @@ private slots:
     void summary();
     void saveAndLoad();
     void unknownValuesUseDefaults();
+    void readsWhileMainThreadBusy();
 };
 
 void TestSerialOptions::summary()
@@ -49,6 +63,60 @@ void TestSerialOptions::unknownValuesUseDefaults()
         {{"dataBits", 12}, {"parity", "X"}, {"stopBits", 3}, {"flowControl", "magic"}});
     QVERIFY(options == SerialOptions());
     QVERIFY(SerialOptions::fromJson({}) == SerialOptions());
+}
+
+// 界面线程卡住 0.6 秒(画图、拖动)时设备照常在发：串口在自己的线程里读走，一个字节都不丢、顺序不乱。
+// 用伪终端(pty)当串口，写的一头不等(非阻塞，写不进就算丢)，跟 USB 虚拟串口缓冲满了丢数据一样。
+// 原来在界面线程里读，卡住时缓冲一满后面的就丢了
+void TestSerialOptions::readsWhileMainThreadBusy()
+{
+#ifndef Q_OS_LINUX
+    QSKIP("只在 Linux 上用伪终端测");
+#else
+    int master = -1, slave = -1;
+    char name[256] = {};
+    QVERIFY(openpty(&master, &slave, name, nullptr, nullptr) == 0);
+    termios raw{};
+    tcgetattr(slave, &raw);
+    cfmakeraw(&raw);
+    tcsetattr(slave, TCSANOW, &raw);
+    fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK);
+
+    SerialSource source;
+    QByteArray received;
+    connect(&source, &DataSource::bytesReceived, &source, [&](const QByteArray &data) { received += data; });
+    QVERIFY(source.open(QString::fromLocal8Bit(name), 2000000));
+    ::close(slave);  // QSerialPort 自己又打开了一份
+
+    // 设备那一头：0.4 秒里发 200 KB(每 2 ms 1 KB)，写不进的算丢
+    QByteArray sent;
+    std::atomic<qint64> dropped{0};
+    std::thread writer([&] {
+        for (int chunk = 0; chunk < 200; ++chunk) {
+            QByteArray bytes(1024, '\0');
+            for (int i = 0; i < bytes.size(); ++i)
+                bytes[i] = char((chunk * 1024 + i) * 7 % 251);
+            qsizetype off = 0;
+            while (off < bytes.size()) {
+                const ssize_t n = ::write(master, bytes.constData() + off, size_t(bytes.size() - off));
+                if (n <= 0) {
+                    dropped += bytes.size() - off;  // 缓冲满了：丢
+                    break;
+                }
+                off += n;
+            }
+            sent += bytes.left(off);
+            QThread::msleep(2);
+        }
+    });
+    QThread::msleep(600);  // 界面线程卡住
+    writer.join();
+    QTRY_COMPARE_WITH_TIMEOUT(received.size(), sent.size(), 5000);
+    QCOMPARE(dropped.load(), qint64(0));
+    QVERIFY(received == sent);
+    source.close();
+    ::close(master);
+#endif
 }
 
 QTEST_GUILESS_MAIN(TestSerialOptions)

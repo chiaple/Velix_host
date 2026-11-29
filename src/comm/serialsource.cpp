@@ -1,12 +1,80 @@
 #include "comm/serialsource.h"
 
+#include <QSerialPort>
+#include <QThread>
+
+namespace {
+
+// 住在读串口的线程里：串口对象只在这个线程里建、读、写、关。
+// QSerialPort 收到数据时发 readyRead(相当于固件里的串口接收中断回调)，在这个线程里马上读走，
+// 再排队交给界面线程。界面卡住时数据在队列里等着，不会憋在系统的串口缓冲里溢出丢掉
+struct SerialWorker : QObject
+{
+    QSerialPort *port = nullptr;
+    quint64 session = 0;  // 这次打开是第几次(跟 SerialSource::m_session 对)
+};
+
+} // namespace
+
 SerialSource::SerialSource(QObject *parent)
     : DataSource(parent)
-    , m_port(new QSerialPort(this))
+    , m_thread(new QThread(this))
 {
-    // 串口收到数据时 QSerialPort 发出 readyRead，相当于固件里的串口接收中断回调
-    connect(m_port, &QSerialPort::readyRead, this, &SerialSource::onReadyRead);
-    connect(m_port, &QSerialPort::errorOccurred, this, &SerialSource::onError);
+    m_thread->setObjectName(QStringLiteral("serialReader"));
+    auto *worker = new SerialWorker;
+    m_worker = worker;
+    worker->moveToThread(m_thread);
+    connect(m_thread, &QThread::finished, worker, &QObject::deleteLater);
+    m_thread->start();
+
+    // 串口对象在读串口的线程里建，它的信号也在那个线程里处理
+    QMetaObject::invokeMethod(worker, [this, worker] {
+        worker->port = new QSerialPort(worker);
+        connect(worker->port, &QSerialPort::readyRead, worker, [this, worker] {
+            const QByteArray data = worker->port->readAll();
+            if (data.isEmpty())
+                return;
+            const quint64 session = worker->session;
+            QMetaObject::invokeMethod(this, [this, data, session] {
+                if (m_open && session == m_session)
+                    emit bytesReceived(data);
+            }, Qt::QueuedConnection);
+        });
+        connect(worker->port, &QSerialPort::errorOccurred, worker, [this, worker](QSerialPort::SerialPortError error) {
+            // 打开失败已经在 open() 里报过了，这里只管已经打开之后出的错
+            if (error == QSerialPort::NoError || !worker->port->isOpen())
+                return;
+            const QString message = worker->port->errorString();
+            // ResourceError 一般是 USB 线被拔了，端口已经不存在，只能关掉
+            const bool lost = error == QSerialPort::ResourceError;
+            if (lost)
+                worker->port->close();
+            const quint64 session = worker->session;
+            QMetaObject::invokeMethod(this, [this, message, lost, session] {
+                if (!m_open || session != m_session)
+                    return;
+                emit errorOccurred(tr("串口错误：%1").arg(message));
+                if (lost) {
+                    m_open = false;
+                    ++m_session;
+                    emit closed();
+                }
+            }, Qt::QueuedConnection);
+        });
+    }, Qt::BlockingQueuedConnection);
+}
+
+SerialSource::~SerialSource()
+{
+    if (!m_thread->isRunning())
+        return;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    QMetaObject::invokeMethod(worker, [worker] {
+        if (worker->port->isOpen())
+            worker->port->close();
+    }, Qt::BlockingQueuedConnection);
+    m_thread->quit();
+    m_thread->wait();  // 线程结束时把 worker(连同串口对象)在它自己的线程里删掉
 }
 
 bool SerialSource::open(const QString &portName, qint32 baudRate, const SerialOptions &options)
@@ -15,18 +83,34 @@ bool SerialSource::open(const QString &portName, qint32 baudRate, const SerialOp
 
     // 默认 8N1、无流控，绝大多数单片机串口都是这样；要别的在「串口设置」里改
     m_options = options;
-    m_port->setPortName(portName);
-    m_port->setBaudRate(baudRate);
-    m_port->setDataBits(options.dataBits);
-    m_port->setParity(options.parity);
-    m_port->setStopBits(options.stopBits);
-    m_port->setFlowControl(options.flowControl);
+    m_portName = portName;
+    m_baudRate = baudRate;
+    const quint64 session = ++m_session;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    QString error;
+    bool ok = false;
+    QMetaObject::invokeMethod(worker, [worker, portName, baudRate, options, session, &error] {
+        QSerialPort *port = worker->port;
+        worker->session = session;
+        port->setPortName(portName);
+        port->setBaudRate(baudRate);
+        port->setDataBits(options.dataBits);
+        port->setParity(options.parity);
+        port->setStopBits(options.stopBits);
+        port->setFlowControl(options.flowControl);
+        port->setReadBufferSize(0);  // 读缓冲不设上限：收到多少攒多少，不丢
+        if (!port->open(QIODevice::ReadWrite)) {
+            error = port->errorString();
+            return false;
+        }
+        return true;
+    }, Qt::BlockingQueuedConnection, &ok);
 
-    if (!m_port->open(QIODevice::ReadWrite)) {
-        emit errorOccurred(tr("打开 %1 失败：%2").arg(portName, m_port->errorString()));
+    if (!ok) {
+        emit errorOccurred(tr("打开 %1 失败：%2").arg(portName, error));
         return false;
     }
-
+    m_open = true;
     emit opened();
     return true;
 }
@@ -34,73 +118,106 @@ bool SerialSource::open(const QString &portName, qint32 baudRate, const SerialOp
 bool SerialSource::setOptions(const SerialOptions &options)
 {
     m_options = options;
-    if (!m_port->isOpen())
+    if (!m_open)
         return true;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    bool ok = false;
     // QSerialPort 打开着也能改，当场生效
-    return m_port->setDataBits(options.dataBits) && m_port->setParity(options.parity)
-           && m_port->setStopBits(options.stopBits) && m_port->setFlowControl(options.flowControl);
+    QMetaObject::invokeMethod(worker, [worker, options] {
+        QSerialPort *port = worker->port;
+        return port->setDataBits(options.dataBits) && port->setParity(options.parity)
+               && port->setStopBits(options.stopBits) && port->setFlowControl(options.flowControl);
+    }, Qt::BlockingQueuedConnection, &ok);
+    return ok;
 }
 
 bool SerialSource::setDtr(bool on)
 {
-    return m_port->isOpen() && m_port->setDataTerminalReady(on);
+    if (!m_open)
+        return false;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    bool ok = false;
+    QMetaObject::invokeMethod(worker, [worker, on] {
+        return worker->port->isOpen() && worker->port->setDataTerminalReady(on);
+    }, Qt::BlockingQueuedConnection, &ok);
+    return ok;
 }
 
 bool SerialSource::setRts(bool on)
 {
-    if (!m_port->isOpen() || m_port->flowControl() == QSerialPort::HardwareControl)
+    if (!m_open)
         return false;
-    return m_port->setRequestToSend(on);
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    bool ok = false;
+    QMetaObject::invokeMethod(worker, [worker, on] {
+        QSerialPort *port = worker->port;
+        if (!port->isOpen() || port->flowControl() == QSerialPort::HardwareControl)
+            return false;
+        return port->setRequestToSend(on);
+    }, Qt::BlockingQueuedConnection, &ok);
+    return ok;
 }
 
 bool SerialSource::dtr() const
 {
-    return m_port->isOpen() && m_port->isDataTerminalReady();
+    if (!m_open)
+        return false;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    bool on = false;
+    QMetaObject::invokeMethod(worker, [worker] { return worker->port->isOpen() && worker->port->isDataTerminalReady(); },
+                              Qt::BlockingQueuedConnection, &on);
+    return on;
 }
 
 bool SerialSource::rts() const
 {
-    return m_port->isOpen() && m_port->isRequestToSend();
+    if (!m_open)
+        return false;
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    bool on = false;
+    QMetaObject::invokeMethod(worker, [worker] { return worker->port->isOpen() && worker->port->isRequestToSend(); },
+                              Qt::BlockingQueuedConnection, &on);
+    return on;
 }
 
 void SerialSource::close()
 {
-    if (!m_port->isOpen())
+    if (!m_open)
         return;
-
-    m_port->close();
+    m_open = false;
+    ++m_session;  // 还在路上的字节不要了
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    QMetaObject::invokeMethod(worker, [worker] {
+        QSerialPort *port = worker->port;
+        if (!port->isOpen())
+            return;
+        // 前面排队的写(比如关通道前发的 "C\r")先发完再关
+        if (port->bytesToWrite() > 0)
+            port->waitForBytesWritten(200);
+        port->close();
+    }, Qt::BlockingQueuedConnection);
     emit closed();
 }
 
 bool SerialSource::isOpen() const
 {
-    return m_port->isOpen();
+    return m_open;
 }
 
 qint64 SerialSource::write(const QByteArray &data)
 {
-    return m_port->isOpen() ? m_port->write(data) : -1;
+    if (!m_open)
+        return -1;
+    // 排队到读串口的线程里写(写不会卡住界面)。按顺序写，跟以前一样
+    auto *worker = static_cast<SerialWorker *>(m_worker);
+    QMetaObject::invokeMethod(worker, [worker, data] {
+        if (worker->port->isOpen())
+            worker->port->write(data);
+    }, Qt::QueuedConnection);
+    return data.size();
 }
 
 QString SerialSource::description() const
 {
-    return QStringLiteral("%1 @ %2 %3").arg(m_port->portName()).arg(m_port->baudRate()).arg(m_options.summary());
-}
-
-void SerialSource::onReadyRead()
-{
-    emit bytesReceived(m_port->readAll());
-}
-
-void SerialSource::onError(QSerialPort::SerialPortError error)
-{
-    // 打开失败已经在 open() 里报过了，这里只管已经打开之后出的错
-    if (error == QSerialPort::NoError || !m_port->isOpen())
-        return;
-
-    emit errorOccurred(tr("串口错误：%1").arg(m_port->errorString()));
-
-    // ResourceError 一般是 USB 线被拔了，端口已经不存在，只能关掉
-    if (error == QSerialPort::ResourceError)
-        close();
+    return QStringLiteral("%1 @ %2 %3").arg(m_portName).arg(m_baudRate).arg(m_options.summary());
 }

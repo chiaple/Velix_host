@@ -10,6 +10,8 @@ SerialSource::SerialSource(QObject *parent)
 {
 }
 
+SerialSource::~SerialSource() = default;
+
 bool SerialSource::open(const QString &, qint32, const SerialOptions &options)
 {
     m_options = options;
@@ -62,10 +64,3 @@ QString SerialSource::description() const
     return {};
 }
 
-void SerialSource::onReadyRead()
-{
-}
-
-void SerialSource::onError(QSerialPort::SerialPortError)
-{
-}
