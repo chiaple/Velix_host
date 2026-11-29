@@ -251,6 +251,7 @@ void MainWindow::connectSources()
         // 连接状态
         connect(source, &DataSource::opened, this, [this, source] {
             m_emptyChannelsChecked = false;  // 新连接：重新数设备发几路
+            m_hasPendingChannelInfo = false;  // 上次连接没核对完的 #CH 不要了
             m_framesSinceOpen = 0;
             m_widestFrame = 0;
             m_lastReceive.invalidate();
@@ -486,22 +487,33 @@ void MainWindow::connectDecoder()
     };
     connect(m_workspace, &Workspace::pageChanged, this, markRead);
     connect(m_workspace, &Workspace::collapsedChanged, this, markRead);
+    // 设备发了 #CH：先不套，等后面的波形帧来了核对路数(见下面 framesDecoded)。
+    // 串口丢了字节时 #CH 可能少了几个名字，直接套上会把名字安错位置
     connect(m_decoder, &StreamDecoder::channelInfoReceived, this, [this](const QList<ChannelMeta> &channels) {
-        // 设备可能隔一会儿就重发一次 #CH(怕上位机后连上错过)：跟现在的一样就不提示，免得刷屏
-        bool same = channels.size() <= m_store->actualChannelCount();
-        for (int i = 0; same && i < channels.size(); ++i) {
-            const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
-            same = (channels.at(i).name.isEmpty() || channels.at(i).name == channel.deviceName)
-                   && channels.at(i).unit == channel.deviceUnit;
+        m_pendingChannelInfo = channels;
+        m_pendingChannelFrames = 0;
+        m_hasPendingChannelInfo = true;
+    });
+    connect(m_decoder, &StreamDecoder::framesDecoded, this, [this](const QList<QList<float>> &frames) {
+        if (!m_hasPendingChannelInfo || frames.isEmpty())
+            return;
+        // 后面 20 帧里有路数对得上的就套上(刚切模式时可能还夹着几帧旧路数的)；都对不上就不要
+        constexpr int kCheckFrames = 20;
+        const qsizetype names = m_pendingChannelInfo.size();
+        for (const QList<float> &frame : frames) {
+            if (frame.size() == names) {
+                m_hasPendingChannelInfo = false;
+                applyChannelInfo(m_pendingChannelInfo);
+                return;
+            }
+            if (++m_pendingChannelFrames >= kCheckFrames)
+                break;
         }
-        m_store->applyMeta(channels);
-        m_store->rememberDeviceMeta(channels);  // 存进布局：重开软件、错过了这一行时先用上次的(见 ChannelStore)
-        if (!same)
-            m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
-        // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉
-        const int removed = m_store->trimEmptyActualChannels(int(channels.size()));
-        if (removed > 0)
-            m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
+        if (m_pendingChannelFrames >= kCheckFrames) {
+            m_hasPendingChannelInfo = false;
+            m_console->appendInfo(tr("设备发的通道名有 %1 个，跟波形的 %2 路对不上，没有用(可能收坏了，设备再发一次就好)")
+                                      .arg(names).arg(frames.last().size()));
+        }
     });
     // 静态通道：设备发了 "#VAL 模式=2"(或者自定义协议的脚本返回了 static)。第一次出现的在命令行说一声
     connect(m_decoder, &StreamDecoder::staticValuesReceived, this,
@@ -533,6 +545,26 @@ void MainWindow::connectDecoder()
                                                        .arg(FrameTime::formatInterval(microseconds))
                                                  : tr("设备取消了每帧间隔，横轴按帧号显示"));
     });
+}
+
+// 设备发的 #CH 跟后面的波形帧路数对上了：套上通道名(见 connectDecoder)
+void MainWindow::applyChannelInfo(const QList<ChannelMeta> &channels)
+{
+    // 设备可能隔一会儿就重发一次 #CH(怕上位机后连上错过)：跟现在的一样就不提示，免得刷屏
+    bool same = channels.size() <= m_store->actualChannelCount();
+    for (int i = 0; same && i < channels.size(); ++i) {
+        const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
+        same = (channels.at(i).name.isEmpty() || channels.at(i).name == channel.deviceName)
+               && channels.at(i).unit == channel.deviceUnit;
+    }
+    m_store->applyMeta(channels);
+    m_store->rememberDeviceMeta(channels);  // 存进布局：重开软件、错过了这一行时先用上次的(见 ChannelStore)
+    if (!same)
+        m_console->appendInfo(tr("设备更新了 %1 个通道的名称").arg(channels.size()));
+    // 设备说了自己有几路：多出来、一直是空的通道(上次的设备路数多，恢复 function 位置时补出来的)去掉
+    const int removed = m_store->trimEmptyActualChannels(int(channels.size()));
+    if (removed > 0)
+        m_console->appendInfo(tr("去掉了 %1 个没有数据的旧通道(设备现在只有 %2 路)").arg(removed).arg(channels.size()));
 }
 
 // 自动化：规则、流程、提示音、变量、方案

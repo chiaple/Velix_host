@@ -471,6 +471,15 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QCOMPARE(model.data(model.index(3, ChannelListModel::UnitColumn), Qt::DisplayRole).toString(), QStringLiteral("ms"));
     window.setFrameIntervalUs(0.0);  // 取消：这一行没了
     QCOMPARE(model.rowCount(), 7);
+
+    // 「删除全部静态通道」：从后往前删，function 的输出还在，静态通道那一组没了
+    for (int i = store.count() - 1; i >= 0; --i) {
+        if (store.channel(i).staticChannel)
+            store.removeVirtualChannel(i);
+    }
+    QCOMPARE(store.staticChannelCount(), 0);
+    QCOMPARE(model.rowCount(), 4);  // 2 个设备通道 + 标题 + 1 个 function
+    QCOMPARE(store.channel(model.channelIndexAt(3)).name, QString("renamed V"));
 }
 
 // 删掉一个 function 的输出：波形选的通道跟着往前挪，被删的那个去掉；中间插入时往后挪。

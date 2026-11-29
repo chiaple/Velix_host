@@ -1105,8 +1105,10 @@ void TestProtocol::customDescriptorSyntax()
     QCOMPARE(ids.size(), 1);
     QCOMPARE(ids.first().first().toString(), QStringLiteral("电机板"));
     QCOMPARE(channels.size(), 0);  // 通道名前缀空着：#CH 不认
-    QCOMPARE(frames.size(), 1);
-    QCOMPARE(frames.first().first().value<QList<QList<float>>>().size(), 2);
+    int frameCount = 0;  // 说明行之前的帧先交出去，所以可能分几次
+    for (const QList<QVariant> &signal : frames)
+        frameCount += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(frameCount, 2);
     // BOARDX(前缀后面没空格)、默认写法的 #VAL、#CH 都当普通文字
     QCOMPARE(texts.size(), 3);
     QCOMPARE(texts.at(1).first().toString(), QStringLiteral("#VAL 模式=3"));

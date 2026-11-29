@@ -144,6 +144,20 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                     return;
                 store->removeVirtualChannel(row);  // 控件里记着的编号、function 的输出编号都会跟着挪
             });
+            // 静态通道：一次全删掉(串口收坏过、设备换了一套名字，留下一堆不要的)。设备再发 #VAL 会重新建
+            if (store->channel(row).staticChannel) {
+                const int statics = store->staticChannelCount();
+                menu.addAction(tr("删除全部静态通道(%1 个)…").arg(statics), this, [this, store, statics] {
+                    if (QMessageBox::question(this, tr("删除静态通道"),
+                                              tr("删除全部 %1 个静态通道和它们记下的数据吗？设备再发「#VAL」时会重新建").arg(statics))
+                        != QMessageBox::Yes)
+                        return;
+                    for (int i = store->count() - 1; i >= 0; --i) {
+                        if (store->channel(i).staticChannel)
+                            store->removeVirtualChannel(i);
+                    }
+                });
+            }
             menu.addSeparator();
         }
         menu.addAction(tr("改名…"), table, [table, index] {

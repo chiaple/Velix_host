@@ -323,6 +323,21 @@ void StreamDecoder::process(bool settled)
                 m_lineOpen = false;
                 break;
             case Message::Kind::ChannelInfo:
+            case Message::Kind::FrameInterval:
+            case Message::Kind::DeviceId:
+            case Message::Kind::StaticValues:
+                // 说明行之前收到的帧先交出去：收到的人才分得清哪些帧在它后面(比如 #CH 要跟后面帧的路数核对)
+                if (!frames.isEmpty()) {
+                    emit framesDecoded(frames);
+                    frames.clear();
+                }
+                break;
+            default:
+                break;
+            }
+            // 再交出各种说明行(上面先交了它前面的帧)
+            switch (message.kind) {
+            case Message::Kind::ChannelInfo:
                 emit textDisplayed(message.text, true);  // #CH、#DT 这两种描述行也是设备打的字，照样显示
                 m_lineOpen = false;
                 emit channelInfoReceived(message.channels);
@@ -348,6 +363,9 @@ void StreamDecoder::process(bool settled)
             case Message::Kind::Image:
                 emit imageReceived(message.image);
                 break;
+            case Message::Kind::Frame:
+            case Message::Kind::Text:
+                break;  // 上面已经处理了
             }
             continue;
         }

@@ -158,6 +158,7 @@ private:
     void updateBrandGlow();
     void updateLinkStats();
     void updatePerfHint();
+    void applyChannelInfo(const QList<ChannelMeta> &channels);
     void flushSkipLog();
     bool waitForFunctions(const QString &what);  // 等 function 在后台算完(久了弹进度框)，见实现  // 每秒把 function 后台跳过的帧汇总一行写进运行日志  // 每秒看一次主线程被谁占着，占多了在状态栏提示(卡顿提示)
     // 人手动发送(命令行、指令、按钮控件)都走 sendManual：流程正在跑时按设置先问一下。
@@ -302,7 +303,11 @@ private:
     QLabel *m_bridgeLabel = nullptr;   // 状态栏：「☁ 服务器已连接」，没开不显示
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
     int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示
-    PerfMonitor::BusyJudge m_busyJudge;  // 哪一样占得太多(波形图要连着几秒)
+    PerfMonitor::BusyJudge m_busyJudge;
+    // 设备发的 #CH 还没套：等后面的波形帧核对路数(见 connectDecoder)
+    QList<ChannelMeta> m_pendingChannelInfo;
+    int m_pendingChannelFrames = 0;
+    bool m_hasPendingChannelInfo = false;  // 哪一样占得太多(波形图要连着几秒)
     QHash<QString, qint64> m_perfHinted;
     qint64 m_skippedFunctionFrames = 0;  // function 后台跳过的帧，攒着一分钟在命令行提示一次
     // 这一秒 function 后台跳过的帧(每秒汇总一行写进运行日志)

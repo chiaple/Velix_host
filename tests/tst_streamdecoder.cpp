@@ -88,6 +88,7 @@ private slots:
     void staticChannels();
     void lateIdleTimerKeepsPartialFrame();
     void damagedDescriptorLinesRejected();
+    void framesBeforeDescriptorComeFirst();
     void functionDefinitionRoundTrip();
     void functionManagerWritesMultipleOutputs();
     void functionRemoveKeepsOtherIndices();
@@ -762,6 +763,36 @@ void TestStreamDecoder::damagedDescriptorLinesRejected()
     QCOMPARE(statics.first().at(0).value<QList<ChannelMeta>>().at(2).unit, QStringLiteral("0.5V/(A·s)"));
     QCOMPARE(channels.size(), 1);
     QCOMPARE(ids.size(), 1);
+}
+
+// 一批数据里说明行前后都有帧：说明行之前的帧先交出去，再交说明行，再交后面的帧。
+// 主窗口靠这个顺序拿 #CH 跟它后面的帧核对路数(切模式时前面还是旧路数)
+void TestStreamDecoder::framesBeforeDescriptorComeFirst()
+{
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QStringList events;
+    connect(&decoder, &StreamDecoder::framesDecoded, this, [&](const QList<QList<float>> &frames) {
+        events << QStringLiteral("帧x%1(%2路)").arg(frames.size()).arg(frames.first().size());
+    });
+    connect(&decoder, &StreamDecoder::channelInfoReceived, this, [&](const QList<ChannelMeta> &channels) {
+        events << QStringLiteral("#CH(%1个)").arg(channels.size());
+    });
+    auto frame = [](int n) {
+        QByteArray bytes;
+        for (int i = 0; i < n; ++i) {
+            const float v = float(i);
+            bytes.append(reinterpret_cast<const char *>(&v), 4);
+        }
+        bytes.append("\x00\x00\x80\x7f", 4);
+        return bytes;
+    };
+    decoder.feed(frame(2) + frame(2) + frame(2) + "#CH a,b,c\r\n" + frame(3) + frame(3) + frame(3));
+    // 路数变了要连着 3 帧才认(JustFloat 锁定)，所以后面那批只出来最后一帧；要看的是先后顺序
+    QCOMPARE(events.size(), 3);
+    QCOMPARE(events.at(0), QStringLiteral("帧x3(2路)"));
+    QCOMPARE(events.at(1), QStringLiteral("#CH(3个)"));
+    QVERIFY2(events.at(2).endsWith(QStringLiteral("(3路)")), qPrintable(events.at(2)));
 }
 
 // 界面线程卡住时，停顿定时器会迟到：那不是设备停了，手里半截的波形帧不能当乱码跳过
