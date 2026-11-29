@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
+#include <QThread>
 
 #include <cmath>
 #include <cstring>
@@ -85,6 +86,7 @@ private slots:
     void storeKeepsUserUnits();
     void virtualChannelComputes();
     void staticChannels();
+    void lateIdleTimerKeepsPartialFrame();
     void functionDefinitionRoundTrip();
     void functionManagerWritesMultipleOutputs();
     void functionRemoveKeepsOtherIndices();
@@ -730,6 +732,37 @@ void TestStreamDecoder::storeKeepsUserUnits()
     QCOMPARE(store.channel(0).unit, QStringLiteral("A"));
     QCOMPARE(store.channel(1).unit, QString());
     QCOMPARE(store.units().size(), 1);
+}
+
+// 界面线程卡住时，停顿定时器会迟到：那不是设备停了，手里半截的波形帧不能当乱码跳过
+// (后面的字节还排着队没交过来，接上就是完整的一帧)
+void TestStreamDecoder::lateIdleTimerKeepsPartialFrame()
+{
+    StreamDecoder decoder;
+    decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    auto frame = [](float a, float b) {
+        QByteArray bytes;
+        bytes.append(reinterpret_cast<const char *>(&a), 4);
+        bytes.append(reinterpret_cast<const char *>(&b), 4);
+        bytes.append("\x00\x00\x80\x7f", 4);
+        return bytes;
+    };
+    const QByteArray next = frame(3.0f, 4.0f);
+    decoder.feed(frame(1.0f, 2.0f) + next.left(5));  // 第二帧只到了一半
+    QThread::msleep(300);                             // 界面线程卡住：定时器到点了没法触发
+    QCoreApplication::processEvents();                // 卡完先轮到定时器(迟到 200 ms)
+    decoder.feed(next.mid(5));                        // 排队的字节这才交过来
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+    int count = 0;
+    for (const QList<QVariant> &signal : frames)
+        count += int(signal.first().value<QList<QList<float>>>().size());
+    QCOMPARE(count, 2);
+
+    // 真的停了(定时器准时)：照样按停了处理，半截的跳过
+    decoder.feed(next.left(5));
+    QTest::qWait(StreamDecoder::kIdleFlushMs * 3);
+    QCOMPARE(decoder.stats().unknownBytes, 5);
 }
 
 // 一路输出的 function(以前的虚拟通道)：JS 用实际通道当前帧的值算出输出，写回 ChannelStore

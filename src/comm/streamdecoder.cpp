@@ -39,6 +39,15 @@ void StreamDecoder::setIdleFlushMs(int ms)
 
 void StreamDecoder::onIdle()
 {
+    // 定时器迟到了很多：不是设备停了，是界面线程卡住了一阵(画图、拖动)，后面的字节可能还排着队没交过来。
+    // 这时候当成「停了」会把手里半截的波形帧当乱码跳过、半截的说明行当一整行交出去，
+    // 跟后面来的接不上。再等一轮：真停了的话下一次准时到
+    const qint64 late = m_lastFeed.isValid() ? m_lastFeed.elapsed() - m_idleTimer->interval() : 0;
+    if (late > kLateToleranceMs) {
+        m_lastFeed.restart();
+        m_idleTimer->start();
+        return;
+    }
     process(true);
     if (m_idleFlushMs > 0)
         flushIdleText();
@@ -161,6 +170,7 @@ void StreamDecoder::feed(QByteArrayView bytes)
 {
     m_stats.bytes += bytes.size();
     m_buffer.append(bytes);
+    m_lastFeed.restart();
     process(false);
 
     // 还剩半截：重新开始计时，这么久没有新数据就按收完了再过一遍(见 onIdle)

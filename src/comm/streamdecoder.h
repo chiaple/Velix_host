@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QList>
+#include <QElapsedTimer>
 #include <QObject>
 
 #include <memory>
@@ -70,6 +71,7 @@ public:
     // 数据停了这么久还没等到换行，就把半截文字当成一行交出去。默认 kIdleFlushMs，可以改；
     // 设成 0 表示不提前交出去，一直等到换行
     static constexpr int kIdleFlushMs = 100;
+    static constexpr int kLateToleranceMs = 50;  // 停顿定时器迟到超过这么多：界面线程卡过，不算设备停了
     void setIdleFlushMs(int ms);
     int idleFlushMs() const { return m_idleFlushMs; }
 
@@ -126,6 +128,7 @@ private:
     QByteArray m_buffer;  // 还没解析完的字节
     Stats m_stats;
     QTimer *m_idleTimer;
+    QElapsedTimer m_lastFeed;  // 上次收到字节到现在多久(看定时器是不是迟到了，见 onIdle)
     int m_idleFlushMs = kIdleFlushMs;
     bool m_lineOpen = false;  // 命令行上有一行还没完(先显示了半截)
     bool m_passthrough = false;
