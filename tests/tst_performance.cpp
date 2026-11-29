@@ -25,6 +25,7 @@ private slots:
     void channelRulesPerFrame();
     void slowGenerateFunctionDoesNotFreeze();
     void busyTimeReported();
+    void busyJudgeWaitsForWaveform();
 };
 
 static QList<QList<float>> makeFrames(int count, int channels, int offset = 0)
@@ -176,6 +177,45 @@ void TestPerformance::busyTimeReported()
     QCOMPARE(usage.first().name, QStringLiteral("滤波"));
     QVERIFY(usage.first().ms > 0);
     QVERIFY(PerfMonitor::take().isEmpty());  // 取过就清零
+}
+
+// 卡顿提示：两个波形图画同一组通道(名字一样)各算各的；波形图要连着 3 秒都超过才提示
+// (缩放、纵轴变化、切模式时整张重画一两秒不算)；function 超过马上提示
+void TestPerformance::busyJudgeWaitsForWaveform()
+{
+    PerfMonitor::take();
+    int a = 0, b = 0;  // 两个波形图(只用地址区分)
+    PerfMonitor::add(PerfMonitor::Kind::Waveform, QStringLiteral("A、B、C"), 200'000'000, &a);
+    PerfMonitor::add(PerfMonitor::Kind::Waveform, QStringLiteral("A、B、C"), 150'000'000, &b);
+    QList<PerfMonitor::Usage> usage = PerfMonitor::take();
+    QCOMPARE(usage.size(), 2);  // 没有合成 350 ms 一项
+    QCOMPARE(usage.first().ms, 200.0);
+    PerfMonitor::BusyJudge judge;
+    QCOMPARE(judge.pick(usage, 1.0), -1);  // 各自都没到 300 ms
+
+    // 同一个图中途改了名(通道改名)：还是一项，名字用最后的
+    PerfMonitor::add(PerfMonitor::Kind::Waveform, QStringLiteral("A"), 100'000'000, &a);
+    PerfMonitor::add(PerfMonitor::Kind::Waveform, QStringLiteral("A相电流"), 300'000'000, &a);
+    usage = PerfMonitor::take();
+    QCOMPARE(usage.size(), 1);
+    QCOMPARE(usage.first().name, QStringLiteral("A相电流"));
+
+    // 只忙一两秒(缩放、切模式)：不提示；连着第 3 秒才提示
+    auto busySecond = [&] {
+        PerfMonitor::add(PerfMonitor::Kind::Waveform, QStringLiteral("A、B、C"), 600'000'000, &a);
+        return judge.pick(PerfMonitor::take(), 1.0);
+    };
+    QCOMPARE(busySecond(), -1);
+    QCOMPARE(busySecond(), -1);
+    QCOMPARE(judge.pick({}, 1.0), -1);  // 中间闲了一秒：重新数
+    QCOMPARE(busySecond(), -1);
+    QCOMPARE(busySecond(), -1);
+    QCOMPARE(busySecond(), 0);
+
+    // function 超过马上提示
+    PerfMonitor::add(PerfMonitor::Kind::Function, QStringLiteral("滤波"), 400'000'000);
+    PerfMonitor::BusyJudge fresh;
+    QCOMPARE(fresh.pick(PerfMonitor::take(), 1.0), 0);
 }
 
 QTEST_GUILESS_MAIN(TestPerformance)

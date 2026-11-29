@@ -2,6 +2,8 @@
 
 
 #include <QMainWindow>
+
+#include "data/perfmonitor.h"
 #include <QRegion>
 #include <QElapsedTimer>
 #include <QSet>
@@ -300,6 +302,7 @@ private:
     QLabel *m_bridgeLabel = nullptr;   // 状态栏：「☁ 服务器已连接」，没开不显示
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
     int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示
+    PerfMonitor::BusyJudge m_busyJudge;  // 哪一样占得太多(波形图要连着几秒)
     QHash<QString, qint64> m_perfHinted;
     qint64 m_skippedFunctionFrames = 0;  // function 后台跳过的帧，攒着一分钟在命令行提示一次
     // 这一秒 function 后台跳过的帧(每秒汇总一行写进运行日志)

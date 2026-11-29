@@ -1021,7 +1021,6 @@ void MainWindow::updatePerfHint()
     const double seconds = qMax(0.001, m_perfClock.restart() / 1000.0);
     const QList<PerfMonitor::Usage> usage = PerfMonitor::take();
     const QList<PerfMonitor::Stall> stalls = PerfMonitor::takeStalls();
-    constexpr double kBusyMsPerSecond = 300.0;
 
     auto describe = [](const PerfMonitor::Usage &item) {
         switch (item.kind) {
@@ -1055,8 +1054,9 @@ void MainWindow::updatePerfHint()
     QString cause;    // 状态栏上的短句
     QString detail;   // 悬停提示和命令行里的完整说明
     QString key;      // 同一个原因不重复写进命令行
-    if (!usage.isEmpty() && usage.first().ms / seconds >= kBusyMsPerSecond) {
-        const PerfMonitor::Usage &top = usage.first();
+    const int busy = m_busyJudge.pick(usage, seconds);
+    if (busy >= 0) {
+        const PerfMonitor::Usage &top = usage.at(busy);
         const int percent = qRound(top.ms / seconds / 10.0);  // 一秒 1000 ms，占百分之几
         cause = tr("⚠ 卡顿：%1").arg(describe(top));
         detail = tr("%1每秒占主线程 %2 ms(%3%)，界面会一顿一顿。%4")

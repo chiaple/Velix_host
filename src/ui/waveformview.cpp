@@ -701,7 +701,7 @@ void WaveformView::paintEvent(QPaintEvent *)
     const auto previousPoints = m_columnPointCount;
     const auto reportSlowFrame = qScopeGuard([this, &paintClock, previousPoints] {
         const double elapsed = paintClock.nsecsElapsed() / 1e6;
-        PerfMonitor::add(PerfMonitor::Kind::Waveform, perfName(), paintClock.nsecsElapsed());
+        PerfMonitor::add(PerfMonitor::Kind::Waveform, perfName(), paintClock.nsecsElapsed(), this);  // 两个图画同一组通道也各算各的
         if (elapsed < 40 || (m_slowReportClock.isValid() && m_slowReportClock.elapsed() < 10000)) return;
         m_slowReportClock.start();
         const QString message = tr("波形慢帧：绘制 %1 ms · 其中画曲线 %2 ms · 窗口 %3 点 × %4 通道 · DPR %5 · 曲线 %6 点 · %7")
