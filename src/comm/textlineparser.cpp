@@ -38,17 +38,37 @@ QList<ChannelMeta> parseChannelInfo(const QString &spec, const QString &separato
     return channels;
 }
 
+// 说明行里能不能用这段文字：不能有替换字符 U+FFFD(收到的字节拼不成合法的 UTF-8，多半是丢了字节、从半个汉字开始收)，
+// 不能有控制字符，名字里不能有 '#'(丢了换行时下一行的 "#VAL " 会接在名字里)。
+// 不合格的整行不当说明行：照普通文字显示，看得出收坏了，不会拿它建出乱码的通道
+bool cleanText(const QString &text, bool allowHash = true)
+{
+    for (const QChar c : text) {
+        if (c == QChar(QChar::ReplacementCharacter) || (c.unicode() < 0x20 && c != QLatin1Char('\t')) || c.unicode() == 0x7f)
+            return false;
+        if (!allowHash && c == QLatin1Char('#'))
+            return false;
+    }
+    return true;
+}
+
 // #VAL 模式=2,故障码=0x01,目标转速[rpm]=1500：名字(可以带 [单位])= 数(整数、小数、科学计数法、0x 十六进制)。
-// 写错的项跳过；一项都没对上返回 false(整行当普通文字显示，看得出写错了)
+// 有一项写错(没有等号、值不是数、名字里有 '#' 或乱码)整行都不认，返回 false(整行当普通文字显示，看得出写错了)：
+// 收的时候丢了字节，两行拼在一起时，往往只有中间那一项是坏的，只跳过坏的那项就会留下拼错的名字。
+// 空的项(比如末尾多了个逗号)不算错
 bool parseStaticValues(const QString &spec, const DescriptorSyntax &syntax, QList<ChannelMeta> *names, QList<float> *values)
 {
+    QList<ChannelMeta> parsedNames;
+    QList<float> parsedValues;
     for (const QString &raw : spec.split(syntax.separator)) {
+        if (raw.trimmed().isEmpty())
+            continue;
         const qsizetype equal = raw.indexOf(syntax.assign);
         if (equal <= 0)
-            continue;
+            return false;
         const QList<ChannelMeta> meta = parseChannelInfo(raw.left(equal), syntax.separator);
-        if (meta.isEmpty() || meta.first().name.isEmpty())
-            continue;
+        if (meta.isEmpty() || meta.first().name.isEmpty() || !cleanText(meta.first().name, false))
+            return false;
         const QString text = raw.mid(equal + syntax.assign.size()).trimmed();
         bool ok = false;
         double value = 0.0;
@@ -61,11 +81,15 @@ bool parseStaticValues(const QString &spec, const DescriptorSyntax &syntax, QLis
             value = text.toDouble(&ok);
         }
         if (!ok || !std::isfinite(value))
-            continue;
-        names->append(meta.first());
-        values->append(float(value));
+            return false;
+        parsedNames.append(meta.first());
+        parsedValues.append(float(value));
     }
-    return !names->isEmpty();
+    if (parsedNames.isEmpty())
+        return false;
+    *names = parsedNames;
+    *values = parsedValues;
+    return true;
 }
 
 // FireWater："1.5,2,3" 或 "前缀:1.5,2,3"，逗号分开的每一项都必须是数字
@@ -255,12 +279,21 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
         QString rest;
         if (!DescriptorSyntax::matches(line, prefix.text, &rest))
             continue;
+        if (!cleanText(rest))
+            break;  // 收坏了的行(乱码、控制字符)：不当说明行，照普通文字显示
         // 写错了(比如 "#DT abc"、一项都对不上的 "#VAL")就不当说明行，照普通文字显示在命令行里，用户看得到哪里写错了
         switch (prefix.kind) {
-        case DescriptorSyntax::Kind::Channels:
+        case DescriptorSyntax::Kind::Channels: {
+            // 名字里有 '#'：多半是丢了换行，下一行接了进来
+            const QList<ChannelMeta> channels = parseChannelInfo(rest, m_syntax.separator);
+            if (std::any_of(channels.cbegin(), channels.cend(), [](const ChannelMeta &meta) {
+                    return !cleanText(meta.name, false) || !cleanText(meta.unit, false);
+                }))
+                break;
             message.kind = Message::Kind::ChannelInfo;
-            message.channels = parseChannelInfo(rest, m_syntax.separator);
+            message.channels = channels;
             return message;
+        }
         case DescriptorSyntax::Kind::Interval:
             if (parseInterval(rest, &message.intervalUs)) {
                 message.kind = Message::Kind::FrameInterval;
@@ -276,7 +309,7 @@ Message TextLineParser::take(QByteArrayView data, qsizetype length)
             message.values.clear();
             break;
         case DescriptorSyntax::Kind::DeviceId:
-            if (!rest.isEmpty()) {
+            if (!rest.isEmpty() && cleanText(rest, false)) {
                 message.kind = Message::Kind::DeviceId;
                 message.deviceId = rest;
                 return message;

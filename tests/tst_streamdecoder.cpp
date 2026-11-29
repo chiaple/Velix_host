@@ -87,6 +87,7 @@ private slots:
     void virtualChannelComputes();
     void staticChannels();
     void lateIdleTimerKeepsPartialFrame();
+    void damagedDescriptorLinesRejected();
     void functionDefinitionRoundTrip();
     void functionManagerWritesMultipleOutputs();
     void functionRemoveKeepsOtherIndices();
@@ -734,6 +735,35 @@ void TestStreamDecoder::storeKeepsUserUnits()
     QCOMPARE(store.units().size(), 1);
 }
 
+// 收的时候丢了字节，说明行少了一截跟下一行拼在一起(下面几行都是实际收到过的)：
+// 有乱码、名字里带 '#'、有一项不对，整行都不当说明行，不建通道、不改通道名，只当普通文字显示
+void TestStreamDecoder::damagedDescriptorLinesRejected()
+{
+    StreamDecoder decoder;
+    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
+    QSignalSpy channels(&decoder, &StreamDecoder::channelInfoReceived);
+    QSignalSpy ids(&decoder, &StreamDecoder::deviceIdReceived);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    const QByteArray q = QByteArray("#VAL q") + QByteArray("\xe8\xbd", 2) + "=0.5\r\n";            // 半个汉字(q 轴…)
+    decoder.feed(q);
+    decoder.feed("#VAL 编码器状态#VAL 观测器=1\r\n");                                              // 换行丢了，下一行接了进来
+    decoder.feed("#VAL 起转步骤=2,速度环#VAL 电流限制=20\r\n");                                     // 前面一项是好的也不行
+    decoder.feed("#CH Ia[A],Ib[A],编码器#VAL x[rpm]\r\n");
+    decoder.feed(QByteArray("#ID Velix-") + QByteArray("\xe8", 1) + "\r\n");
+    decoder.feed("#ID Velix-老板子#VAL 模式=1\r\n");
+    QCOMPARE(statics.size(), 0);
+    QCOMPARE(channels.size(), 0);
+    QCOMPARE(ids.size(), 0);
+    QCOMPARE(texts.size(), 4);  // 照普通文字显示；带乱码的两行本来就当乱码不显示(算进「未识别」)
+
+    // 好的照常认
+    decoder.feed("#VAL 起转步骤=2,观测器=1,q轴电流环Ki[0.5V/(A·s)]=0.5\r\n#CH Ia[A],Ib[A]\r\n#ID Velix-老板子\r\n");
+    QCOMPARE(statics.size(), 1);
+    QCOMPARE(statics.first().at(0).value<QList<ChannelMeta>>().at(2).unit, QStringLiteral("0.5V/(A·s)"));
+    QCOMPARE(channels.size(), 1);
+    QCOMPARE(ids.size(), 1);
+}
+
 // 界面线程卡住时，停顿定时器会迟到：那不是设备停了，手里半截的波形帧不能当乱码跳过
 // (后面的字节还排着队没交过来，接上就是完整的一帧)
 void TestStreamDecoder::lateIdleTimerKeepsPartialFrame()
@@ -780,8 +810,9 @@ void TestStreamDecoder::staticChannels()
         bytes.append("\x00\x00\x80\x7f", 4);
         return bytes;
     };
-    decoder.feed(frame(1) + frame(2) + frame(3) + "#VAL 模式=2, 故障码=0x1F ,目标转速[rpm]=1.5e3,坏的=abc,=3\n" + frame(4));
-    decoder.feed("#VAL 全错=x\n");  // 一项都不对：不算静态通道，照普通文字显示，看得出写错了
+    decoder.feed(frame(1) + frame(2) + frame(3) + "#VAL 模式=2, 故障码=0x1F ,目标转速[rpm]=1.5e3,\n" + frame(4));
+    // 有一项不对整行都不认(照普通文字显示，看得出写错了)：只跳过坏的那项会留下拼错的名字
+    decoder.feed("#VAL 好的=1,坏的=abc\n");
     QCOMPARE(statics.size(), 1);
     const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
     const auto values = statics.first().at(1).value<QList<float>>();
@@ -795,7 +826,7 @@ void TestStreamDecoder::staticChannels()
         frameCount += int(signal.first().value<QList<QList<float>>>().size());
     QCOMPARE(frameCount, 4);  // 波形帧一帧不少
     QCOMPARE(texts.size(), 1);
-    QCOMPARE(texts.first().first().toString(), QStringLiteral("#VAL 全错=x"));
+    QCOMPARE(texts.first().first().toString(), QStringLiteral("#VAL 好的=1,坏的=abc"));
 
     // 数据中心：按名字建，同名更新；没发波形也看得到值；每来一帧补上记住的值
     ChannelStore store(100);
