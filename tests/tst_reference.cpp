@@ -61,6 +61,7 @@ private slots:
     void columnRasterBreaksAndClips();
     void columnRasterScrollWraps();
     void partialWindowFillsFromRight();
+    void autoRangeGrowthKeepsScrolling();
     void jumpyDataRedrawsQuickly();
     void scrollingMatchesFullRedraw_data();
     void scrollingMatchesFullRedraw();
@@ -1169,6 +1170,57 @@ void TestReference::partialWindowFillsFromRight()
     const auto [fullLeft, fullRight] = inkColumns(view.grab().toImage());
     QVERIFY2(fullLeft < first.width() * 0.2, qPrintable(QString::number(fullLeft)));
     Q_UNUSED(fullRight);
+}
+
+// 数据一下超出自动纵轴的范围：纵轴往新范围滑的那零点几秒里，画布按目标范围画、贴的时候竖着拉伸，
+// 只有开始那一帧整张画，之后每帧只画新进来的几列；滑到位以后跟整个重画一模一样
+void TestReference::autoRangeGrowthKeepsScrolling()
+{
+    ChannelStore store(50000);
+    qint64 total = 0;
+    double amplitude = 1.0;
+    auto append = [&](int n) {
+        QList<QList<float>> rows;
+        for (int i = 0; i < n; ++i, ++total)
+            rows.append(QList<float>{float(amplitude * std::sin(double(total) * 0.05))});
+        store.appendFrames(rows);
+    };
+    append(8000);
+    TimeWindow time(&store);
+    time.setSize(6000);
+    WaveformView view(&store, &time);
+    view.resize(700, 300); view.setShowAllChannels(true);
+    view.setInfoVisible(false); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QEvent leave(QEvent::Leave); QCoreApplication::sendEvent(&view, &leave);
+    QVERIFY(view.isAutoY());
+    for (int i = 0; i < 40; ++i) { append(5); view.grab(); QTest::qWait(25); }  // 纵轴先停稳
+    const double settledHigh = view.yMax();
+
+    // 幅度一下变成 3 倍：纵轴要往大里滑
+    amplitude = 3.0;
+    const auto scrolledBefore = view.scrolledFrames();
+    int frames = 0;
+    for (QElapsedTimer clock; !clock.isValid() || clock.elapsed() < 600; ++frames) {
+        if (!clock.isValid()) clock.start();
+        append(5);
+        view.grab();
+        QTest::qWait(10);
+    }
+    QVERIFY2(view.yMax() > settledHigh * 2.5, qPrintable(QString::number(view.yMax())));  // 纵轴确实滑过去了
+    // 只有超出的那一刻整张画(目标变了)，其余都是接着上一帧画
+    QVERIFY2(view.scrolledFrames() - scrolledBefore >= quint64(frames - 3),
+             qPrintable(QStringLiteral("%1 / %2").arg(view.scrolledFrames() - scrolledBefore).arg(frames)));
+
+    // 停稳以后：接着画的跟整个重画一模一样
+    for (int i = 0; i < 40; ++i) { append(5); view.grab(); QTest::qWait(25); }
+    append(5);
+    const QImage scrolled = view.grab().toImage();
+    view.m_scrollState.valid = false;
+    const QImage full = view.grab().toImage();
+    const int skip = int(std::ceil(2 * full.devicePixelRatio()));
+    QVERIFY(scrolled.copy(skip, 0, scrolled.width() - skip, scrolled.height())
+            == full.copy(skip, 0, full.width() - skip, full.height()));
 }
 
 void TestReference::denseWaveformAntiAliased()

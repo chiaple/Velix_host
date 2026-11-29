@@ -53,6 +53,7 @@ public:
     static constexpr double kShrinkRatio = 0.6;
 
     void reset() { m_valid = false; }
+    bool isValid() const { return m_valid; }
     // 关掉时每次都按数据上下各留 kPadding(以前的做法)
     void setHysteresis(bool on) { m_hysteresis = on; }
     // 这一帧数据的最小、最大值(已经处理过全是 NaN、一条直线的情况)，算出目标

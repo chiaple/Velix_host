@@ -1040,6 +1040,16 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (columnFill) {
         QElapsedTimer fillClock; fillClock.start();
         const QSize canvas(int(std::ceil(plot.width() * dpr)), int(std::ceil(plot.height() * dpr)));
+        // 画布按纵轴要去的地方(自动纵轴的目标范围)画，不按正在滑的范围：纵轴滑的那零点几秒里，
+        // 画布只在开始时整张画一次，之后每帧只画新进来的几列，贴到窗口上时再按现在的范围竖着拉伸。
+        // 不然纵轴每滑一步都得整张重画，数据密、跳变大时一帧十几毫秒，一超出范围就卡一下。
+        // 目标范围一定包住了所有数据，拉伸时不会有曲线被切掉；滑到位以后两个范围一样，就是原样贴
+        const bool towardTarget = m_autoY && m_yTarget.isValid() && m_yTarget.high() > m_yTarget.low();
+        const double rasterLow = towardTarget ? m_yTarget.low() : yLow;
+        const double rasterHigh = towardTarget ? m_yTarget.high() : yHigh;
+        auto rasterY = [&](float value) {  // 画布上的纵坐标(物理像素)
+            return (rasterHigh - double(value)) * plot.height() / (rasterHigh - rasterLow) * dpr;
+        };
         // 实时滚动：新的一帧只是上一帧整体左移几个像素、右边多了几列新数据。
         // 纵轴、每列点数、画哪些通道和颜色都没变，左边那部分的数据也没被改写(比如 function 重算)时，
         // 上一帧的图左移，只重画右边几列(见 ColumnRaster::beginScrolled)；不然整个重画
@@ -1050,7 +1060,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         bool scrolled = false;
         int writeFrom = 0;  // 左移接着画时从第几列(物理像素)开始重画
         const ScrollState &last = m_scrollState;
-        if (last.valid && last.canvas == canvas && last.dpr == dpr && last.yMin == m_yMin && last.yMax == m_yMax
+        if (last.valid && last.canvas == canvas && last.dpr == dpr && last.yMin == rasterLow && last.yMax == rasterHigh
             && last.framesPerColumn == framesPerColumn && last.decimate == decimate && last.channels == drawn
             && origin <= last.origin && last.origin - origin < canvas.width() / 2) {
             const int shift = int(last.origin - origin);
@@ -1094,8 +1104,7 @@ void WaveformView::paintEvent(QPaintEvent *)
             points.reserve(decimate ? trace.envelope.size() : trace.lo.size());
             // 画布左上角是绘图区左上角；纵坐标是 NaN 时 mapY 也是 NaN，画的时候在那里断线
             auto add = [&](double frame, float value) {
-                points.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr,
-                                    (mapY(double(value)) - plot.top()) * dpr);
+                points.emplace_back((denseOrigin + frame * xScale - plot.left()) * dpr, rasterY(value));
             };
             if (decimate) {
                 auto begin = trace.envelope.begin();
@@ -1115,16 +1124,28 @@ void WaveformView::paintEvent(QPaintEvent *)
             m_columnRaster.drawPolyline(points, trace.color, dpr);  // 线宽 1 个逻辑像素
             m_columnPointCount += points.size();
         }
-        // 只贴画了曲线的几块，不贴整张透明画布
+        // 只贴画了曲线的几块，不贴整张透明画布。纵轴还在往目标滑：竖着拉伸到现在的范围
+        // (画布第 r 行是数值 v，现在 v 该画在 top + (yHigh - v) / (yHigh - yLow) × 高 那里，对 r 是线性的)
+        const bool stretched = rasterLow != yLow || rasterHigh != yHigh;
+        if (stretched) {
+            painter.save();
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
+            painter.translate(0.0, plot.top() + (yHigh - rasterHigh) / (yHigh - yLow) * plot.height());
+            painter.scale(1.0, scale);
+            painter.translate(0.0, -plot.top());
+        }
         for (const QRect &part : m_columnRaster.paintedRects())
             painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
                               m_columnRaster.image(), part);
+        if (stretched)
+            painter.restore();
         m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
         m_scrollState.valid = true;
         m_scrollState.canvas = canvas;
         m_scrollState.dpr = dpr;
-        m_scrollState.yMin = m_yMin;
-        m_scrollState.yMax = m_yMax;
+        m_scrollState.yMin = rasterLow;  // 画布按哪个纵轴范围画的
+        m_scrollState.yMax = rasterHigh;
         m_scrollState.framesPerColumn = framesPerColumn;
         m_scrollState.decimate = decimate;
         m_scrollState.origin = origin;
