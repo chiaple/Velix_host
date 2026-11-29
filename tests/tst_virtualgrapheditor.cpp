@@ -450,6 +450,27 @@ void TestVirtualGraphEditor::channelRowsFollowStableSlots()
     QCOMPARE(model.data(model.index(3, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S0"));
     QCOMPARE(model.data(model.index(4, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("S1"));
     QCOMPARE(store.channel(model.channelIndexAt(6)).name, QString("renamed V"));
+
+    // 设了 Δt：静态通道那一组最上面多一行只读的「帧间隔」，不是通道
+    TimeWindow window(&store);
+    model.setTimeWindow(&window);
+    QCOMPARE(model.rowCount(), 7);  // 还没设 Δt
+    window.setFrameIntervalUs(800.0);
+    QCOMPARE(model.rowCount(), 8);
+    QVERIFY(model.isIntervalRow(3));
+    QCOMPARE(model.channelIndexAt(3), -1);
+    QCOMPARE(model.separatorRows(), (QList<int>{2, 6}));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("帧间隔"));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::AddressColumn), Qt::DisplayRole).toString(), QStringLiteral("Δt"));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::ValueColumn), Qt::DisplayRole).toString(), QStringLiteral("800"));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::UnitColumn), Qt::DisplayRole).toString(), QStringLiteral("µs"));
+    QVERIFY(!(model.flags(model.index(3, ChannelListModel::NameColumn)) & Qt::ItemIsEditable));
+    QVERIFY(!model.setData(model.index(3, ChannelListModel::NameColumn), "x", Qt::EditRole));
+    window.setFrameIntervalUs(2000.0);  // 改了：跟着变
+    QCOMPARE(model.data(model.index(3, ChannelListModel::ValueColumn), Qt::DisplayRole).toString(), QStringLiteral("2"));
+    QCOMPARE(model.data(model.index(3, ChannelListModel::UnitColumn), Qt::DisplayRole).toString(), QStringLiteral("ms"));
+    window.setFrameIntervalUs(0.0);  // 取消：这一行没了
+    QCOMPARE(model.rowCount(), 7);
 }
 
 // 删掉一个 function 的输出：波形选的通道跟着往前挪，被删的那个去掉；中间插入时往后挪。

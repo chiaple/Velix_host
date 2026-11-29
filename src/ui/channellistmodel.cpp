@@ -4,10 +4,13 @@
 #include <QFont>
 #include <QFontDatabase>
 
+#include <algorithm>
 #include <cmath>
 
 #include "data/channelstore.h"
+#include "data/frametime.h"
 #include "data/functionmanager.h"
+#include "data/timewindow.h"
 #include "ui/theme.h"
 
 ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
@@ -21,6 +24,39 @@ ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
         rebuild();
         endResetModel();
     });
+}
+
+namespace {
+constexpr int kIntervalRow = -2;  // m_rowChannel 里「帧间隔 Δt」那一行
+}
+
+void ChannelListModel::setTimeWindow(TimeWindow *window)
+{
+    m_window = window;
+    auto sync = [this] {
+        const double interval = m_window ? m_window->frameIntervalUs() : 0.0;
+        if (interval == m_intervalUs)
+            return;
+        if ((interval > 0.0) != (m_intervalUs > 0.0)) {  // 这一行要出现 / 消失
+            beginResetModel();
+            m_intervalUs = interval;
+            rebuild();
+            endResetModel();
+            return;
+        }
+        m_intervalUs = interval;
+        for (int row = 0; row < int(m_rowChannel.size()); ++row) {
+            if (m_rowChannel[size_t(row)] == kIntervalRow)
+                emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+        }
+    };
+    connect(window, &TimeWindow::changed, this, sync);
+    sync();
+}
+
+bool ChannelListModel::isIntervalRow(int row) const
+{
+    return row >= 0 && row < int(m_rowChannel.size()) && m_rowChannel[size_t(row)] == kIntervalRow;
 }
 
 void ChannelListModel::rebuild()
@@ -38,6 +74,8 @@ void ChannelListModel::rebuild()
         else if (channel.virtualChannel)
             functions.push_back(i);
     }
+    if (m_intervalUs > 0.0)
+        statics.insert(statics.begin(), kIntervalRow);  // 帧间隔放在静态通道那一组最上面
     const int groups = int(!actual.empty()) + int(!statics.empty()) + int(!functions.empty());
     auto add = [&](const std::vector<int> &channels, const QString &title) {
         if (channels.empty())
@@ -60,7 +98,7 @@ QList<int> ChannelListModel::separatorRows() const
 {
     QList<int> rows;
     for (int row = 0; row < int(m_rowChannel.size()); ++row) {
-        if (m_rowChannel[size_t(row)] < 0)
+        if (m_rowChannel[size_t(row)] == -1)
             rows.append(row);
     }
     return rows;
@@ -70,7 +108,7 @@ int ChannelListModel::channelIndexAt(int row) const
 {
     if (row < 0 || row >= int(m_rowChannel.size()))
         return -1;
-    return m_rowChannel[size_t(row)];
+    return std::max(-1, m_rowChannel[size_t(row)]);
 }
 
 int ChannelListModel::staticNumber(const ChannelStore *store, int channel)
@@ -100,6 +138,47 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 {
     if (!index.isValid() || index.row() >= rowCount())
         return {};
+
+    if (isIntervalRow(index.row())) {
+        // 「帧间隔 Δt」：只读，数值和单位按大小选 µs / ms / s
+        const QString text = FrameTime::formatInterval(m_intervalUs);  // 「800 µs」
+        const qsizetype space = text.lastIndexOf(QLatin1Char(' '));
+        switch (index.column()) {
+        case NameColumn:
+            if (role == Qt::DisplayRole)
+                return tr("帧间隔");
+            if (role == Qt::DecorationRole)
+                return Theme::color(QStringLiteral("mutedText"));
+            break;
+        case AddressColumn:
+            if (role == Qt::DisplayRole)
+                return QStringLiteral("Δt");
+            if (role == Qt::ForegroundRole)
+                return Theme::color(QStringLiteral("mutedText"));
+            if (role == Qt::FontRole)
+                return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            break;
+        case ValueColumn:
+            if (role == Qt::DisplayRole)
+                return space > 0 ? text.left(space) : text;
+            if (role == Qt::TextAlignmentRole)
+                return int(Qt::AlignRight | Qt::AlignVCenter);
+            if (role == Qt::FontRole)
+                return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            break;
+        case UnitColumn:
+            if (role == Qt::DisplayRole)
+                return space > 0 ? text.mid(space + 1) : QString();
+            if (role == Qt::ForegroundRole)
+                return Theme::color(QStringLiteral("mutedText"));
+            break;
+        default:
+            break;
+        }
+        if (role == Qt::ToolTipRole)
+            return tr("每帧间隔(只读)：设备发「#DT 100us」或者在底部「Δt」按钮里填的，横轴按它算时间。要改点底部的「Δt」");
+        return {};
+    }
 
     const int channelRow = channelIndexAt(index.row());
     if (channelRow < 0) {
@@ -209,6 +288,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
 
 Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
 {
+    if (isIntervalRow(index.row()))
+        return Qt::ItemIsEnabled;  // 只读，也不能选(不能拖到波形上)
     if (channelIndexAt(index.row()) < 0)
         return Qt::NoItemFlags;
     Qt::ItemFlags flags = QAbstractTableModel::flags(index);

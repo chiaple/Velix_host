@@ -857,6 +857,7 @@ void MainWindow::setupCentralArea()
     m_console->setCommandStore(m_commands);
     auto *channelPanel = new ChannelPanel(m_store, m_functions, this);
     channelPanel->setChannelProfiles(m_workspace->channelProfiles());
+    channelPanel->setTimeWindow(m_workspace->timeWindow());  // 设了 Δt 时列表里多一行「帧间隔」
     m_sidebar = new SideBar(channelPanel, m_commandPanel, m_flowPanel,
                             m_filePanel, this);
 

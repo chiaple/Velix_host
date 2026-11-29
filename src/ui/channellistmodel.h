@@ -6,6 +6,7 @@
 
 class ChannelStore;
 class FunctionManager;
+class TimeWindow;
 
 // 通道列表的数据模型：把 ChannelStore 里的通道包装成一张表(名称 | 通道 | 数值 | 单位)交给 QTableView 显示。
 //
@@ -36,6 +37,10 @@ public:
     // 小标题行不是通道，channelIndexAt() 返回 -1
     QList<int> separatorRows() const;
     int channelIndexAt(int row) const;
+    // 「帧间隔 Δt」那一行(只读，放在静态通道那一组最上面)：设了 Δt(设备发 #DT 或者手动填)才有。
+    // 它不是通道，channelIndexAt() 也返回 -1
+    void setTimeWindow(TimeWindow *window);
+    bool isIntervalRow(int row) const;
     // 静态通道按出现的先后编号 S0、S1……(通道那一列显示，跟设备通道的 CH0 对应)。不是静态通道返回 -1
     static int staticNumber(const ChannelStore *store, int channel);
 
@@ -44,6 +49,8 @@ private:
 
     ChannelStore *m_store;
     FunctionManager *m_functions = nullptr;
+    TimeWindow *m_window = nullptr;
+    double m_intervalUs = 0.0;  // 现在显示的 Δt(0 = 没有这一行)
     std::vector<int> m_rowChannel;  // 每一行是第几个通道，小标题行是 -1
     std::vector<QString> m_rowTitle;  // 小标题行的标题
 };

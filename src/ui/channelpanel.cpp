@@ -49,7 +49,7 @@ private:
 ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWidget *parent)
     : QWidget(parent)
 {
-    auto *model = new ChannelListModel(store, this);
+    auto *model = m_model = new ChannelListModel(store, this);
     model->setFunctions(functions);
 
     auto *table = new QTableView(this);
@@ -351,6 +351,13 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         };
         const QString query = search->text().trimmed();
         for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->isIntervalRow(row)) {
+                const bool shown = query.isEmpty() || tr("帧间隔").contains(query, Qt::CaseInsensitive)
+                                   || QStringLiteral("Δt").contains(query, Qt::CaseInsensitive);
+                table->setRowHidden(row, !shown);
+                headerNeeded = headerNeeded || shown;
+                continue;
+            }
             const int channel = model->channelIndexAt(row);
             if (channel < 0) {
                 closeGroup();
@@ -381,6 +388,11 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     layout->addWidget(noMatches);
     layout->addWidget(table, 1);
     layout->addWidget(hint, 1);
+}
+
+void ChannelPanel::setTimeWindow(TimeWindow *window)
+{
+    m_model->setTimeWindow(window);
 }
 
 QList<int> ChannelPanel::selectedChannels() const

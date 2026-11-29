@@ -8,6 +8,8 @@ class ChannelProfiles;
 class ChannelStore;
 class FunctionManager;
 class QMenu;
+class ChannelListModel;
+class TimeWindow;
 
 // 通道列表(侧边栏的「通道」标签)：颜色、名称、实时数值、单位。
 // 哪个波形图显示哪些通道，在各个图右键菜单的"通道"里选
@@ -22,6 +24,8 @@ public:
     QList<int> selectedChannels() const;
     // 通道方案(设备发 #ID 代号)：右键菜单里能看当前代号、手动换代号、删掉不要的
     void setChannelProfiles(ChannelProfiles *profiles) { m_profiles = profiles; }
+    // 共用的时间窗口：设了 Δt 时列表里多一行只读的「帧间隔」
+    void setTimeWindow(TimeWindow *window);
 
 signals:
     // 右键「添加到波形」：menu 是空的子菜单，接收方(工作台)往里面填目标波形。必须直接连接(同一线程，马上填好)
@@ -32,4 +36,5 @@ signals:
 private:
     std::function<QList<int>()> m_selectedChannels;
     ChannelProfiles *m_profiles = nullptr;
+    ChannelListModel *m_model = nullptr;
 };
