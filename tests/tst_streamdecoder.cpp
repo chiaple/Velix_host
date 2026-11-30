@@ -1601,20 +1601,18 @@ void TestStreamDecoder::simulatedSourceThroughDecoder()
     QVERIFY(frames.first().at(9) >= 0.0f && frames.first().at(9) < 360.0f);
     QCOMPARE(decoder.stats().unknownBytes, 0);
 
-    source.write("PING\r\n");  // 发命令，下一批数据里回显
-    QTest::qWait(60);
-    bool echoed = false;
-    for (const QList<QVariant> &args : textSpy)
-        echoed = echoed || args.at(0).toString() == QStringLiteral("收到命令：PING");
-    QVERIFY(echoed);
+    // 发命令，下一批数据里回显。等到出现为止(最多 2 秒)：慢机器(macOS 打包机忙的时候)上 60 ms 不一定够
+    auto echoed = [&textSpy](const QString &line) {
+        for (const QList<QVariant> &args : textSpy)
+            if (args.at(0).toString() == line) return true;
+        return false;
+    };
+    source.write("PING\r\n");
+    QTRY_VERIFY_WITH_TIMEOUT(echoed(QStringLiteral("收到命令：PING")), 2000);
 
     // 不是文字的命令按十六进制回显
     source.write(QByteArray("\xAA\x55\x01", 3));
-    QTest::qWait(60);
-    echoed = false;
-    for (const QList<QVariant> &args : textSpy)
-        echoed = echoed || args.at(0).toString() == QStringLiteral("收到命令(十六进制)：AA 55 01");
-    QVERIFY(echoed);
+    QTRY_VERIFY_WITH_TIMEOUT(echoed(QStringLiteral("收到命令(十六进制)：AA 55 01")), 2000);
 
     source.close();
     QVERIFY(!source.isOpen());
