@@ -10,7 +10,7 @@
 
 - **连接方式**：工具栏上一个固定宽度的按钮(比如「串口 · COM3 · 115200 ⌄」)，点开是连接卡片：选怎么连设备、改参数、连接 / 断开，
   工具栏不会随连接方式变长变短；各方式的参数各存各的，切回来还是原来填的。
-  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「WebSocket」「MQTT」「SSH」「Modbus」「J-Link RTT」「CAN(SLCAN 适配器)」「回放文件」「CSV 文件」「测试数据」，蓝牙等在做(见 Issue #4)。
+  现在有「串口」「TCP 客户端」「TCP 服务器」「UDP」「WebSocket」「MQTT」「SSH」「Modbus」「J-Link RTT」「调试器变量(J-Link)」「CAN(SLCAN 适配器)」「CAN 卡」「回放文件」「CSV 文件」「测试数据」，蓝牙等在做(见 Issue #4)。
   「协议」和「连接 / 断开」所有方式共用：**左上角的 VELIX 就是连接按钮**，没连时白字、正在连橙色、连上绿色(外面一圈光晕慢慢呼吸)，鼠标移上去变红提醒点一下会断开；颜色、光晕都是慢慢变过去的。
   - **TCP 客户端**：填设备的地址和端口主动连(ESP32 开热点时一般是 192.168.4.1)，连上前命令行提示「正在连接」
   - **TCP 服务器**：本机开一个端口等设备连上来，可以同时连好几个：收到的合在一起，发的发给所有设备，设备连上 / 断开在命令行记一笔
@@ -39,7 +39,16 @@
     CAN 波特率(10k ~ 1M)，可选「只听」(不应答 ACK，接到正在跑的总线上不影响它)。选了 `.dbc` 就按它把报文里的信号
     换算成物理值变成通道(名字、单位自动设好，支持 Intel / Motorola、有符号、复用)；没选 `.dbc` 时每帧一行
     `123#DEADBEEF` 显示在命令行。发报文：命令行、指令、按钮里写 `123#DEADBEEF`、`18FF50E5#01 02`(扩展帧)、
-    `7DF#R8`(远程帧)，一行一帧。PCAN、Vector、周立功这类专用驱动的适配器还不支持
+    `7DF#R8`(远程帧)，一行一帧。PCAN、Vector、Kvaser 这类专用驱动的 CAN 卡用下面的「CAN 卡」。
+    「不解读 / CANopen / J1939」下拉框：命令行列出的每帧后面跟一句它是什么(CANopen 的 NMT、SYNC、EMCY、PDO、SDO 读写哪个对象和
+    中止代码、心跳；J1939 的优先级、PGN、源 / 目标地址，常见 PGN 写名字，转速、扭矩、水温、车速这些直接算出物理值)，只解读不改数据
+  - **CAN 卡**：专用驱动的 CAN 卡走 Qt SerialBus：选驱动(装了哪些列哪些：PEAK PCAN、Vector、SocketCAN、SYS TEC、TinyCAN、
+    J2534 PassThru、虚拟 CAN……)、通道、波特率、CAN FD(数据段波特率)、只听、`.dbc`、CANopen / J1939 解读，用法跟 SLCAN 一样；
+    超过 8 字节的报文自动按 FD 帧发。「虚拟 CAN」是本机几个程序之间互发，没有硬件时能试。要 Qt SerialBus 模块，没装就不出现这一项
+  - **调试器变量(J-Link)**：跟 J-Scope、STM32CubeMonitor 一样，芯片里的程序不用改：J-Link 在芯片跑着的时候(Cortex-M 后台读，
+    不停 CPU)按间隔(1 ms 起)读几个变量的内存，变成通道画波形。「选 ELF…」读编译出来的 `.elf` / `.axf` 的符号表，
+    「变量…」→「从 ELF 添加…」搜索、勾选全局 / 静态变量；也可以手填地址(结构体成员、数组元素填地址 + 偏移)；
+    每个变量选类型、系数、单位。最后多一路「采样时间」(ms)，读得慢、间隔不匀时选它当时间戳通道
   - **录制 / 回放文件**：「连接」旁边的「录制」把收到的原始字节连同时间存成 `.vxrec`，按钮上显示录了多久；
     录制文件头还会保存当时的 function 定义，回放时自动恢复，function 照常重新计算。
     连接方式选「回放文件」按原来的节奏重放(0.25 ~ 10 倍速或最快，可以循环)，解析、波形、流程跟真设备一样。
@@ -64,7 +73,8 @@
   波特率旁边的 ⚙ 是串口设置：数据位、校验、停止位、流控(无 / RTS/CTS / XON/XOFF)，默认 8N1、无流控，
   连着也能改、当场生效；DTR、RTS 两根控制线勾选一下马上拉高 / 拉低(手动复位板子、进 Bootloader 用)。
   打开串口时不动 DTR / RTS，免得复位脚接在上面的板子一连接就被复位。
-  串口框也能直接输入路径，连列表里没有的虚拟串口(比如 socat 建的 `/tmp/velix-host`)
+  串口框也能直接输入路径，连列表里没有的虚拟串口(比如 socat 建的 `/tmp/velix-host`)。
+  串口在单独的线程里读：界面卡住(画图、拖动、弹对话框)时照样一收到就读走，系统的串口缓冲不会溢出丢字节
 - **协议自动识别**，同一个串口里不同格式的数据自动分开：
   - JustFloat 二进制波形帧 → 波形和通道列表(自动算通道数)
   - FireWater 数字行(`1.5,2,3` 或 `前缀:1.5,2,3`) → 波形和通道列表
@@ -75,6 +85,9 @@
     数据停了 100 ms 还没等到帧尾就不是波形，跳过它(计入「未识别」)，后面的文字照常显示，不会扣到下一次数据来才出来
   - `#CH` 通道描述行 → 通道名称和单位(见下面的[约定](#设备自描述通道ch))
   - `#DT` 每帧间隔行 → 波形横轴按时间显示(见下面的[约定](#设备自描述每帧间隔dt))
+  - `#ID` 设备代号 → 按代号换成存的通道名(见[设备代号](#设备代号id))；`#VAL` 静态通道 → 变了才发的值(见[静态通道](#静态通道val))。
+    这几种说明行「仅 JustFloat」、自定义协议下也认；收坏了的行(乱码、两行拼在一起)整行不认，不会建出乱码通道。
+    单片机这边怎么发写在 [docs/device-protocol.md](docs/device-protocol.md)
   - VXIM 图像帧 → 实时图像控件(见下面的[约定](#图像帧vxim))，跟波形、文字混在一起也能分开
   - 收到的数据一大半认不出来(每秒 1 KB 以上、连着 3 秒)时，状态栏标「⚠ 大多认不出来」，命令行提示可能是协议或波特率选错了
   - 通道列表里的名称和单位都可以双击改；用户改的优先于设备/协议值，清空恢复原值，随布局保存
@@ -117,21 +130,33 @@
   通道名和单位会按定义创建。也可以选「文本模板」：设备打印 `speed=1500,iq=2.3` 这种文字时，写一行模板
   `speed={Speed:rpm},iq={Iq:A}` 就拆成通道(可以写好几行模板，`{*}` 跳过不要的部分)。格式和限制见 [docs/custom-protocol.md](docs/custom-protocol.md)；
   协议定义会跟 `.velix` 配置一起导出 / 导入。表单写不出来的格式(变长、几种帧混在一起)选「JavaScript 函数」：
-  写一个 `parse(bytes)` 返回拆出来的一帧，内置取整数 / 浮点、校验、找帧头的小函数，写法见同一份说明
+  写一个 `parse(bytes)` 返回拆出来的一帧，内置取整数 / 浮点、校验、找帧头的小函数，写法见同一份说明。
+  - 「＋ 新建」菜单里有 7 个示例协议(定长帧、长度 + 累加和、长度 + CRC16 + 帧尾、三个 float + 异或、文本键值对、
+    文本逗号分隔、JavaScript 变长帧)，复制一份改
+  - **静态通道**：二进制格式可以加「静态帧」(靠命令字 / 帧类型字节认出来，按字段名字更新静态通道，波形帧也可以写怎么认)；
+    文本模板可以加「静态通道模板」(`$CFG,{模式},{目标转速:rpm}`)；JavaScript 函数返回 `{length, static: {模式: 2}}`
+  - **说明行**：`#CH` / `#DT` / `#ID` / `#VAL` 的前缀和分隔符可以改成设备已经在发的格式(比如 `STAT:mode=2;fault=1`)，固件不用改
+  - **单片机代码**页：按表单生成单片机发送用的 C 头文件(C99，不用 malloc)，二进制帧是 `xxx_pack`，文本模板是 `xxx_format`，
+    静态帧 / 静态模板各多一个函数
 - **服务器转发**：「设置」→「服务器」，连着设备的同时再连到自己的服务器(MQTT / WebSocket / TCP 三选一)：
   原样上传设备发来的字节，或者隔一段时间上传一次各通道的最新值(JSON)；勾上「允许服务器下发命令」才会把服务器发来的
   原样转发给设备(默认不允许)。断了每 5 秒重连，没连上时数据先攒着(最多 1 MB)。状态栏显示连没连上
-- **插件**：别的开发者用 `sdk/include/velix/velixplugin.h`(只有这一个头文件，只用 Qt 的公开接口)写控件，编译成动态库
+- **插件**：别的开发者用 `sdk/include/velix/velixplugin.h`(只用 Qt 的公开接口)写控件，编译成动态库
   放进数据文件夹的 `plugins`、程序旁边的 `plugins` 或 `VELIX_PLUGIN_PATH` 指的文件夹，启动时加载，出现在「更多控件…」的
   「插件」分类里。要跟上位机用同一版 Qt、同一种编译器。「设置」→「插件」列出加载了哪些、哪些加载不了和原因。
-  例子在 `examples/plugins/led`
+  例子在 `examples/plugins/led`。
+  还有两种插件(只用 QtCore)：**协议插件**(`velixprotocol.h`，出现在「协议」下拉框里「名字(插件)」，例子 `examples/plugins/protocol`)
+  和**信号处理插件**(`velixprocessor.h`，function 里 `plugins.create("类型", {参数})` 建处理器、每帧 `.process([…])`，
+  例子 `examples/plugins/processor` 是一维卡尔曼滤波)
 - **设置窗口**：工具栏最右边的「设置」打开设置窗口，左边导航栏：常规、外观、快捷键、协议(自定义协议)、数据、日志、更新、配置备份(导出 / 导入 / 恢复)、关于，
   右边大标题写现在是哪一页。外观、快捷键、协议在窗口里直接改，「确定 / 应用」保存，「取消」外观退回打开前的样子。
   - **常规**：「显示说明文字」(虚线框提示、对话框里的灰字说明、侧边栏空着时的引导；熟悉了可以关掉省地方，报错和预览不受影响)；
     「时间轴平滑」(拖时间轴滑块、点滑轨、在滑条上滚滚轮时画面平滑跟过去，关了直接到位)；
     「纵轴平滑」(波形图、频谱图的自动纵轴范围变了时滑过去，波形图、XY 散点、3D 轨迹的滚轮缩放平滑过渡；关了一下到位)。都默认开。
+    「波形刷新率」：跟屏幕一样 / 最高 120 / 60 / 30 Hz，按屏幕刷新的整数分之一画(144 Hz 设 60 实际 48 Hz)，
+    高刷新率屏幕上开着几个大波形图时调低能省一大半
     「语言」：中文 / English，重启后生效(见下面「界面语言」)
-  - **数据**：导出 CSV；缓冲区大小(20 万 ~ 1000 万帧，改了马上生效，已经收到的留着)；function 最长延时；录制时同时存一份 CSV
+  - **数据**：导出 CSV / MDF 4；通道方案(设备代号)；缓冲区大小(20 万 ~ 1000 万帧，改了马上生效，已经收到的留着)；function 最长延时；录制时同时存一份 CSV
   - **日志**：日志文件夹(默认 文稿/Velix/logs)，下面三类：「收发记录」(命令行里的收发、自动化日志和提示，按天一个文件，勾上才记)、
     「流程报告」(每次流程跑完一份：开始结束时间、每一步、结果，产线追溯用)、「运行日志」(软件自己的诊断记录，一直记，只留最近 7 天，
     遇到问题发给开发者)。「查看日志…」在软件里直接看，能搜索、跟着正在写的文件自动刷新
@@ -160,7 +185,8 @@
   布局和导出文件先写临时文件、成功后再替换；布局另保留上一份有效的 `workspace.json.bak`，
   主文件无法解析时自动尝试恢复备份，并在命令行提示。保存失败会明确报告，不静默覆盖。
   导入前先备份完整配置，备份失败就停止导入；「配置备份」页的「恢复导入前配置…」可选要恢复的部分。
-- **导出数据 (CSV)**：设置 →「数据」页 → 导出 CSV…(或快捷键)。范围选缓冲区里的全部数据，或者测量游标 A ~ B 之间
+- **导出数据 (CSV / MDF 4)**：设置 →「数据」页 → 导出 CSV…(或快捷键)，保存时文件类型可以选「MDF 4 测量数据 (*.mf4)」
+  (ASAM MDF 4.10，CANape、INCA、asammdf、MATLAB 能直接打开；第一路是时间，后面每个通道一路 float)。范围选缓冲区里的全部数据，或者测量游标 A ~ B 之间
   (开着游标时默认选这个)；通道默认全勾，可以只勾要的。第一列是帧号(跟波形横轴、游标读数一样；设了 Δt 第二列是时间，单位秒)，
   后面每个通道一列，表头「名字 (单位)」；没有值的单元格留空。文件是带 BOM 的 UTF-8，Windows 上的 Excel 直接打开中文不乱码
 - **界面语言**：「设置」→「常规」→「语言」选中文或 English，重启后生效。一种语言就是一个翻译表 `<代码>.json`
@@ -200,7 +226,8 @@
 - **控件**：
   - **波形**：右键「通道」独立选择显示哪些通道(设备通道在前，function 的输出另起一段)；选的通道暂时还没有(设备没连)时图里写「等待 CH10 的数据…」。纵轴各自自适应(来了很大或很小的数，纵轴在零点几秒里滑过去，不一下跳过去：变大快、约 0.25 秒，变小慢、约 1 秒；频谱图也一样；「设置」→「常规」关掉「纵轴平滑」就一下跳过去)；所有波形图共用显示点数和暂停，
     横轴同步；最大最小值降采样(按帧号分组，实时滚动时不闪)，点多时按像素列直接填色(带抗锯齿，数据突变处也不起台阶)，
-    实时滚动时只重画右边新进来的几列，几十万点、高帧率也流畅。右键「只画点(不连线)」每个采样点画一个圆点，看数据是不是断续的。鼠标操作：
+    实时滚动时只重画右边新进来的几列，几十万点、高帧率也流畅；纵轴往新范围滑、刚连上数据还不够一屏(像示波器那样从右边进来)
+    时也照样只画新进来的几列。右键「只画点(不连线)」每个采样点画一个圆点，看数据是不是断续的。鼠标操作：
 
     | 操作 | 效果 |
     |---|---|
@@ -223,7 +250,8 @@
     **横轴按时间显示**：工作台底部时间轴上的「Δt 未设」点开填每帧间隔(µs / ms / s)，横轴刻度就按时间写(0、10 ms、20 ms……)，
     「显示」下拉框按时间选(10 ms、100 ms、1 s……，鼠标停在上面能看到换算出来的点数)，也可以直接输入时间(300 ms、2 s)或点数，悬停读数、底部时间轴也写时间，
     游标表格多出「时间」一行和两处的差，还有一行「1 / Δ」把时间差换算成频率(两条游标卡住一个周期就读出多少 Hz)；
-    导出 CSV 多一列「时间 (s)」。时间是按 第 n 帧 × Δt 算的，设备丢帧时会偏短。
+    导出 CSV 多一列「时间 (s)」。时间是按 第 n 帧 × Δt 算的，设备丢帧时会偏短；
+    设备每帧带一路时间(比如单片机的毫秒计数)时，在「Δt」对话框里选它当**时间戳通道**，刻度、游标、悬停读数都按设备的真实时间，丢帧、发得不匀也准。
     上位机实测的间隔(最近 5 秒平均)在「Δt」的悬停提示里，提示开着时实时刷新；正在收数据、跟填的差 5% 以上时，
     「Δt」按钮四边慢慢亮起来、呼吸，差得越多越红，填错了一眼看得出来，数据停了慢慢熄灭；对话框里「用实测值」一键填进去。Δt 存进布局，填 0 回到按帧号显示。
     设备也可以自己发一行 `#DT 100us` 告诉上位机(见下面的[约定](#设备自描述每帧间隔dt))，收到就换上，命令行记一笔
@@ -254,13 +282,15 @@
 
     **触发**：右键勾「触发」，周期信号定住不滚动(跟示波器一样)。「触发设置…」选通道、上升 / 下降沿、电平、回差、
     自动 / 正常 / 单次、触发点在横轴的位置；上下拖右边的 T 改电平。所有波形图共用一个触发。
+    还可以按斜率触发(变化得比多快还快才算)；单次触发捕获后可以自动存一份 CSV(触发前后的数据)。
 
     **自动测量**：右键「测量」→「自动测量」，右下角列出每个通道的峰峰值、最大、最小、平均、有效值、频率、占空比，
     还可以选标准差、绝对峰值、积分、绝对积分(「测量项目」里勾)；只统计画面上看得见的采样，开着游标时只算 A ~ B 之间。
     读数框可以拖动、靠边吸附、折叠。还可以勾上升时间(10% ~ 90%)、下降时间(90% ~ 10%)：以这一段的最小、最大值为
     0% / 100%，每条完整的边取平均。触发设置里可以按脉宽触发(脉宽大于 / 小于多少，设了 Δt 按 ms)。
 
-    **参考波形**：右键「参考波形」→「加载 CSV…」，以前导出或录制时存的 CSV 当虚线叠在现在的波形上对比。
+    **参考波形**：右键「参考波形」→「加载 CSV…」，以前导出或录制时存的 CSV 当虚线叠在现在的波形上对比；
+    「加载录制…」直接读 `.vxrec` 录制文件(按录制时的协议重新解析，不用先回放、导出)。
     参考波形也进自动测量(「REF · 名字」一行)和游标读数，跟设备通道直接比周期、幅值。
     **导出**：波形、频谱存成 PNG / SVG；自动测量结果存成 CSV 或 PDF 测量报告(带测量的帧范围、纵轴、采样间隔)
   - **按钮**：点一下发一条命令，右键「设置…」里改按钮文字、命令和行尾；按住按钮拖动就能移动。
@@ -312,7 +342,7 @@
     适合看两个量随时间形成的空间轨迹
   - **转子角度**：2D 转子截面(定子刻度、磁钢、d / q 轴)，实测角(编码器)一根粗指针，最多 3 路估计角(HFI、SMO、观测器……)
     各一根细指针，左下角列出每路角度和误差(按电角度算)。单位可选弧度 / 度 / 编码器计数，设备发的是电角度还是机械角、
-    极对数、按电角度还是机械角画都能设
+    极对数、按电角度还是机械角画都能设。右键「3D 视图」：转子画成一段斜着看的圆柱(铁芯、一圈 N / S 磁钢、轴)，按实测角转
   - **3D 姿态**：低多边形飞机模型，真正的透视 3D，不是平面地平仪。横滚 / 俯仰 / 航向各绑一个通道(单位度)，
     模型按姿态转；鼠标左键拖动绕模型任意看，滚轮缩放，双击回到默认视角。绘制用软件逐像素深度缓冲，
     机翼 / 机身 / 座舱这些相交的面也按真实深度遮挡，转动时不会一会儿盖住、一会儿露出来。底部显示 R / P / Y 数值(可以关掉)，
@@ -326,6 +356,8 @@
   - **枚举显示**：把通道的数值换成文字显示，比如设备用一路通道发状态码，0 = 停机、1 = 运行、2 = 故障(跟 C 的 enum 一个意思)。
     右键「设置…」里选通道、填对照表(数值 → 文字)，每一项可以选颜色：普通、蓝、绿(正常)、橙(警告)、红(故障)。
     通道的值先四舍五入成整数再查表，表里没有的显示「未定义」；文字下面小字显示原始数值(可以关掉)。新放的控件带着 停机 / 运行 / 故障 的例子
+  - **静态通道**：一格一格列出设备用 `#VAL` 发的静态通道(名字、值、单位、多久前更新)，值变了那一格亮一下；
+    可以只列几个，每个可以写「0=停机, 1=运行」把数换成文字
   - **柱状图**：几个通道并排成柱子(默认像电平表一格一格)，比各路大小；自动量程或手填
   - **热力图**：每个通道一行，横着按时间分格上色，通道多时一眼看出哪几路什么时候变大
   - **阵列图**：一组通道排成格子(8×8 ToF、温度阵列、电池模组)，按通道名自动认出行列；可以「把现在的存为参考」，
@@ -364,7 +396,11 @@
   设置 →「更新」页能手动检查、关掉「启动时自动检查更新」，「关于」页显示当前版本
 - **右侧边栏**：「通道」「指令」「自动化」「文件」四个标签页切换，工作台占满左边整个高度。
   右上角 » 收起，工作台占满整个窗口；工作台标题栏最右边的 « 再展开
-  - **通道**：颜色、名称、通道(Modbus 是寄存器地址，别的连接方式是 CH0、CH1)、实时数值、单位，列宽可以拖(只跟相邻的列换宽度)；设备通道在前，function 的输出在「function」分隔行下面。上面的搜索框按名称、单位找。
+  - **通道**：颜色、名称、通道(Modbus 是寄存器地址，别的连接方式是 CH0、CH1)、实时数值、单位，列宽可以拖(只跟相邻的列换宽度)；设备通道在前；静态通道(`#VAL`，编号 S0、S1……)和 function 的输出各一组，前面有小标题；
+    设了 Δt 时静态通道那一组最上面有一行只读的「帧间隔」。上面的搜索框按名称、单位找。
+    设备用 `#CH` 发的名字、单位会存进布局：重开软件、上位机比板子晚连上错过了那一行，先用上次的。
+    右键「通道方案(设备代号)」看现在的代号、换代号、「管理…」不接板子也能按代号逐路编辑名字和单位；
+    「去掉没有数据的旧通道」；静态通道可以删一个或「删除全部静态通道…」。
     **双击名字改名**(或右键「改名…」)，名字清空、右键「恢复设备给的名字」就用回设备发的；
     改的名字按通道编号记，比设备 `#CH` 发的优先，设备重发、换数据源都不会盖掉，跟工作台布局存在一起。
     选一个或几个通道(Ctrl / ⌘、Shift 多选)右键「添加到波形」：子菜单列出当前页面的每个波形(编号 · 它在画的通道)，
@@ -479,7 +515,8 @@
   连上设备(串口或测试数据)时整条状态栏变成绿色，断开变回灰色
 - **卡顿提示**(状态栏)：function、波形图画图、触发规则、流程等待都在界面主线程上算，哪一样一秒里占了 300 ms 以上，
   或者界面卡住 300 ms 以上，状态栏显示「⚠ 卡顿：function「滤波」」，悬停看占了多少、怎么减轻，命令行也提示一句。
-  主线程处理一件事超过 100 ms 会记进运行日志
+  主线程处理一件事超过 100 ms 会记进运行日志(写出这段时间真正算了多久，系统把程序停住的——屏幕唤醒、App Nap——不报卡顿)；
+  波形图要连着 3 秒都占 30% 以上才提示(缩放、纵轴变化时整张重画一两秒不算)
 
 - **第一次打开的默认外观**：`assets/defaults/default.velix`(跟「设置 → 导出」同一个格式)打包在程序里，
   还没改过外观时用其中的外观部分；不写进用户设置，改过外观的用户不受影响
@@ -653,7 +690,7 @@ src/
 ├── main.cpp                程序入口
 ├── comm/                   通信和协议解析(不含界面代码)
 │   ├── datasource.h          数据源接口：串口、TCP、CAN……都实现它
-│   ├── serialsource.*        串口数据源
+│   ├── serialsource.*        串口数据源(单独的线程里读，界面卡住也不丢字节)
 │   ├── serialsource_wasm.cpp 网页版的串口数据源：Qt 网页版没有串口模块，打开时只提示「暂不支持」
 │   ├── wasm/                 网页版用的替身头文件 <QSerialPort> / <QSerialPortInfo>，只有网页版加进搜索路径
 │   ├── serialoptions.*       串口参数：数据位、校验、停止位、流控，说明文字("8N1")和存取
@@ -665,6 +702,7 @@ src/
 │   ├── mqttsource.*          MQTT 客户端数据源：订阅收、发布发
 │   ├── sshsource.*           SSH 数据源：后台线程跑 libssh，登录、开 shell(装了 libssh 才编)
 │   ├── recording.*           录制文件(.vxrec)：存原始字节和到达时间，读回来
+│   ├── recordingframes.*     录制文件按当时的协议重新解析成帧(参考波形直接加载录制用)
 │   ├── replaysource.*        回放文件数据源：按原来的间隔重放，倍速、循环
 │   ├── csvsource.*           CSV 文件数据源：把导入的 CSV 一次放进通道(只读)
 │   ├── simulatedsource.*     测试数据源：自己生成演示数据
@@ -673,9 +711,12 @@ src/
 │   ├── xmodem.*              XMODEM / XMODEM-1K / YMODEM 发送方
 │   ├── protocolparser.h      解析器接口：每种协议格式一个子类
 │   ├── justfloatparser.*     JustFloat
-│   ├── textlineparser.*      文字行、FireWater、#CH、#DT
+│   ├── textlineparser.*      文字行、FireWater、#CH / #DT / #ID / #VAL 说明行(前缀、分隔符可改；收坏的行不认)
 │   ├── customprotocol.*      自定义协议：按 JSON 定义(帧头、长度、字段、校验)拆帧
 │   ├── customprotocolstore.* 自定义协议列表：QSettings 存取、JSON 往返、名字查重
+│   ├── customprotocolexamples.* 内置的示例协议(「＋ 新建」菜单)
+│   ├── protocolcodegen.*     按自定义协议生成单片机发送用的 C 代码
+│   ├── pluginprotocol.*      协议插件接进解码器
 │   ├── imageframe.*          VXIM 图像帧：编码、各格式解成图片
 │   ├── imageframeparser.*    VXIM 图像帧解析器(混合流里自动分出来)
 │   ├── checksum.*            校验算法：累加和、异或、CRC8 / 16 / 32(自定义协议、指令补校验、Modbus 共用)
@@ -686,6 +727,10 @@ src/
 │   ├── dbc.*                 .dbc 文件解析：报文、信号(Intel / Motorola、有符号、复用)，换算成物理值
 │   ├── candecoder.*          SLCAN 字节 → 按 .dbc 打成 #CH + JustFloat 帧，或每帧一行文字
 │   ├── slcansource.*         CAN(SLCAN 适配器)数据源：串口上设波特率、打开总线、收发报文
+│   ├── canbussource.*        CAN 卡数据源(Qt SerialBus：PCAN、Vector、SocketCAN、虚拟 CAN……，装了 Qt SerialBus 才编)
+│   ├── canprotocols.*        CANopen / J1939 报文解读(命令行里每帧后面那一句)
+│   ├── elfsymbols.*          读 ELF 符号表：全局 / 静态变量的地址和大小
+│   ├── memorysource.*        调试器变量数据源：J-Link 后台读芯片内存里的变量
 │   ├── scriptprotocol.*      自定义协议的「JavaScript 函数」格式：parse(bytes) 拆帧
 │   ├── serverbridge.*        服务器转发：连着设备时再连到服务器，上传数据、转发服务器下发的命令
 │   ├── stm32isp.*            STM32 串口 ISP(AN3155)：同步、擦除、写入、校验、运行
@@ -695,7 +740,10 @@ src/
 │   └── appupdater.*          软件内更新：下载、核对 SHA-256、启动安装助手(assets/updater/)
 ├── data/                   数据中心(不含界面代码)
 │   ├── ringbuffer.h          环形缓冲区(模板)
-│   ├── channelstore.*        所有通道的名称、颜色、数据
+│   ├── channelstore.*        所有通道的名称、颜色、数据；静态通道；设备上次发的 #CH 名字
+│   ├── channelprofiles.*     通道方案：按设备代号(#ID)记通道名、单位
+│   ├── mdfexport.*           导出 ASAM MDF 4.10(.mf4)
+│   ├── pluginregistry.*      插件登记表：协议插件、信号处理插件和 function 里的 plugins 对象
 │   ├── functiondefinition.*  function 定义：名称、代码、输出(key、通道名、单位、颜色)，JSON 存取，旧虚拟通道转换
 │   ├── functionmanager.*     function 引擎：跟着设备帧算、没数据时按采样率生成、输出放回原位；当场算或放到后台线程算(最长延时)
 │   ├── functionscript.*      一个 function 脚本：自己的 QJSEngine、ctx、隔开算(每几帧 / 每隔一段时间)
@@ -781,9 +829,11 @@ src/
 │   ├── rotortile.*           转子角度控件(2D 转子截面，实测角和估计角对比)
 │   ├── plugintile.*          插件控件的外壳：放进控件卡片、存进布局
 │   ├── pluginmanager.*       插件加载：扫插件文件夹、核对接口版本、记下加载不了的原因
+│   ├── channelprofilesdialog.* 通道方案窗口：按设备代号逐路编辑通道名、单位
 │   ├── codeeditor.*          带行号、能标出错行的代码框(function、JavaScript 协议共用)
 │   ├── xytile.*              XY 散点 / 李萨如图(两路通道 + 余辉轨迹)
 │   ├── trajectorytile.*      3D 轨迹(X / Y / 时间，透视 3D)
+│   ├── statictile.*          静态通道控件：列出 #VAL 发的值、多久前更新、数换成文字
 │   ├── enumtile.*            枚举显示控件：通道的数值换成文字(0 = 停机、1 = 运行……)，每项可选颜色
 │   ├── numbertile.*          数值输入控件：精确输入一个共享参数(保留值的变量)
 │   ├── indicatortile.*       状态灯控件：看一个通道或变量，按阈值显示正常 / 警告 / 故障
@@ -821,6 +871,8 @@ src/
 │   │   ├── modbuspanel.*       Modbus：RTU / TCP、站号、轮询间隔、寄存器表
 │   │   ├── rttpanel.*          J-Link RTT：芯片、接口、速度、J-Link 库
 │   │   ├── canpanel.*          CAN(SLCAN 适配器)：串口、CAN 波特率、只听、.dbc
+│   │   ├── canbuspanel.*       CAN 卡：驱动、通道、波特率、CAN FD、只听、.dbc、解读
+│   │   ├── memorypanel.*       调试器变量(J-Link)：芯片、采样间隔、ELF、变量表
 │   │   ├── replaypanel.*       回放文件：选文件、倍速、循环
 │   │   ├── csvpanel.*          CSV 文件：选文件、预览
 │   │   └── simulatedpanel.*    测试数据
@@ -859,7 +911,7 @@ src/
 │   ├── customprotocoldialog.* 自定义协议管理：协议列表、表单、十六进制解析测试
 │   └── theme.*               外观：读 colors.json、套样式表、按名字取颜色(Theme::color)
 └── style/                  样式表(theme.qss，颜色写成 @名字)、配色表(colors.json，夜间 / 白天默认颜色)和图标
-tests/                      单元测试(53 个，`tools/build.sh test` 全跑)：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(function 编辑、错误显示、通道列表、控件绑定跟着挪)；testfunctions.h 是测试里建一路输出 function 的小工具、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示、时间轴平滑滚动)、tst_channelsender(通道发送)、tst_numbertile(数值输入控件)、tst_axissmoother(纵轴平滑)、tst_modbus、tst_rtt、tst_imageframe、tst_trigger、tst_computation(测量)、tst_threephase、tst_binning、tst_arraygrid、tst_harmonicdecomposition、tst_measuredresponse、tst_bode、tst_plotexport、tst_reference(参考波形、按列画波形和滚动复用)、tst_waterfall、tst_frameinspector、tst_selecttile、tst_knobtile、tst_joystick、tst_parametertile、tst_imagetile、tst_templates、tst_theme、tst_logging、tst_recordingui、tst_stallwatch、tst_language(翻译表)、tst_performance(主线程耗时)、tst_functionasync(function 后台计算)、tst_can(SLCAN、.dbc)、tst_rotor(转子角度)、tst_plugins(加载例子插件)；fakeprogrammer 是测外部烧录工具用的假工具；test_update_install.py 测更新安装脚本
+tests/                      单元测试(53 个，`tools/build.sh test` 全跑)：tst_streamdecoder(通信、数据和脚本保护)、tst_protocol(自定义协议)、tst_attitude(姿态角度 / 3D 投影)、tst_modelmesh(OBJ / STL 模型)、tst_automation(自动化)、tst_filetransfer(文件传输)、tst_serialoptions(串口参数、界面卡住时串口不丢字节)、tst_configbundle(配置备份恢复和导入导出)、tst_network(TCP / UDP 收发)、tst_recording(录制和回放)、tst_mqtt(MQTT 报文和假服务器)、tst_terminal(终端屏幕)、tst_virtualgrapheditor(function 编辑、错误显示、通道列表、控件绑定跟着挪)；testfunctions.h 是测试里建一路输出 function 的小工具、tst_layoutlock(布局锁定与按钮拖动)、tst_csvexport(CSV 导出)、tst_buttontile(按钮绑定指令)、tst_commands(指令分组、排序、循环发送)、tst_commandpanel(指令列表拖动排序)、tst_frametime(横轴按时间显示、时间轴平滑滚动)、tst_channelsender(通道发送)、tst_numbertile(数值输入控件)、tst_axissmoother(纵轴平滑)、tst_modbus、tst_rtt、tst_imageframe、tst_trigger、tst_computation(测量)、tst_threephase、tst_binning、tst_arraygrid、tst_harmonicdecomposition、tst_measuredresponse、tst_bode、tst_plotexport、tst_reference(参考波形、按列画波形和滚动复用)、tst_waterfall、tst_frameinspector、tst_selecttile、tst_knobtile、tst_joystick、tst_parametertile、tst_imagetile、tst_templates、tst_theme、tst_logging、tst_recordingui、tst_stallwatch、tst_language(翻译表)、tst_performance(主线程耗时)、tst_functionasync(function 后台计算)、tst_can(SLCAN、CAN 卡、.dbc、CANopen / J1939 解读)、tst_rotor(转子角度、3D 视图)、tst_plugins(加载控件、协议、信号处理例子插件)；fakeprogrammer 是测外部烧录工具用的假工具；test_update_install.py 测更新安装脚本
 third_party/libvterm/        终端控制序列解释库 libvterm 0.3.3(MIT，来源和版本见 README.velix.md)
 assets/icon/                应用图标(gen_icons.py 从 source.png 生成)
 assets/defaults/default.velix  第一次打开时的默认配置(现在用其中的外观部分)
@@ -869,7 +921,9 @@ assets/i18n/                界面翻译表(en.json：中文原文 → 英文)
 assets/updater/             软件内更新的安装助手脚本(macOS / Windows)
 examples/commands/          指令的导入例子
 examples/plugins/led/       插件例子：状态灯控件(通道大于阈值就亮)
-sdk/include/velix/velixplugin.h  插件 SDK：写控件插件用的接口(唯一的公开头文件)
+examples/plugins/protocol/  协议插件例子：A5 + 个数 + int16 + 异或，夹 # 文字行
+examples/plugins/processor/ 信号处理插件例子：一维卡尔曼滤波
+sdk/include/velix/          插件 SDK：velixplugin.h(控件)、velixprotocol.h(协议)、velixprocessor.h(信号处理)
 examples/csv/               CSV 导入的例子(周期信号、阶跃与响应、噪声与空值)
 tools/
 ├── fake_device.py          模拟设备：配合虚拟串口(socat)发 #CH、#DT 和 JustFloat 波形，不接板子测串口
@@ -880,7 +934,7 @@ docs/
 ├── images/                 文档用的截图
 ├── releases/               每个版本的更新说明(发布时贴到 Releases 页面)
 ├── dev-notes.md            开发备忘：Windows 上的坑、发布流程、排查方法
-├── device-protocol.md      下位机发送格式：JustFloat / FireWater 波形、#ID / #CH / #DT 说明行、单片机示例
+├── device-protocol.md      下位机发送格式：JustFloat / FireWater 波形、#ID / #CH / #DT / #VAL 说明行、单片机示例
 ├── function-design.md      function(用 JavaScript 算通道)的设计：多路输出、引擎、旧虚拟通道怎么兼容
 ├── csv-import-format.md    CSV 文件导入的格式规范
 ├── channel-send.md         通道发送到下位机的用法
@@ -940,7 +994,7 @@ StreamDecoder：JustFloatParser、TextLineParser
 
 ## 设备自描述通道(#CH)
 
-> 下位机该发什么(JustFloat / FireWater 波形、`#ID` / `#CH` / `#DT` 说明行、完整的单片机示例)集中写在
+> 下位机该发什么(JustFloat / FireWater 波形、`#ID` / `#CH` / `#DT` / `#VAL` 说明行、完整的单片机示例)集中写在
 > [docs/device-protocol.md](docs/device-protocol.md)。
 
 设备可以发一行文字，告诉上位机每个通道叫什么、单位是什么：
@@ -954,6 +1008,8 @@ StreamDecoder：JustFloatParser、TextLineParser
 - 方括号里是单位，可以省略：`#CH Ia[A],Mode`
 - 切换模式、通道含义变了时，再发一行新的即可
 - 一行最长 4096 字节(几十上百路通道也放得下)
+- **发一次就行**：收到的名字、单位存进布局，重开软件、上位机比板子晚连上错过了这一行，都先用上次的
+- 名字个数要跟后面波形帧的路数一样才套上(收坏了少几个名字时不会把名字安错位置)；名字里不能有 `#` `,`
 
 不发这一行也能用，通道名默认是 CH0、CH1……
 在侧边栏「通道」里双击名字自己改的名字优先于 `#CH` 发的(设备重发也不会盖掉)。
@@ -1003,12 +1059,36 @@ UART_Send((const uint8_t *)interval, strlen(interval));
 - 以 `#ID ` 开头(注意有一个空格)，以换行结尾；代号随便起
 - 发一次就行：上位机记住最后一次收到的代号(存进布局，重启也接着用)，要换的时候再发一次
 - 见过的代号：自动换成它下面存的通道名；新代号：之后改的名字记在它下面(第一次用代号时沿用现在的名字)
-- 选「仅 JustFloat」或自定义协议时，`#ID`、`#CH`、`#DT` 这三种说明行也认
-- 通道列表右键「通道方案(设备代号)」：看现在的代号、手动切换、删除不要的代号
+- 选「仅 JustFloat」或自定义协议时，`#ID`、`#CH`、`#DT`、`#VAL` 这几种说明行也认
+- 通道列表右键「通道方案(设备代号)」：看现在的代号、手动切换、删除不要的代号；「管理…」(或「设置」→「数据」)
+  不接板子也能按代号逐路填名字、单位
 
 ```c
 const char *id = "#ID 电机板v2\r\n";   // 上电发一次
 UART_Send((const uint8_t *)id, strlen(id));
+```
+
+## 静态通道(#VAL)
+
+模式、故障码、极对数、目标转速这类很少变的值不用放进每一帧波形，变了的时候发一行：
+
+```
+#VAL 模式=2,故障码=0x01,目标转速[rpm]=1500
+```
+
+- 以 `#VAL ` 开头(注意有一个空格)，以换行结尾；每一项是 `名字=值`，名字后面可以跟 `[单位]`
+- 值可以是整数、小数、科学计数法、`0x` 十六进制；有一项写错整行都不认(照普通文字显示，看得出写错了)
+- 只发变了的：没写到的保持原来的值。上位机按名字区分，新名字多一个静态通道(通道列表「静态通道」那一组，编号 S0、S1……)
+- 上位机记住这个值，每来一帧都补上，所以静态通道也能画波形(台阶)、导出、录制回放；function 里 `ctx.value("模式")`、
+  规则、流程、控件都能用。「静态通道」控件专门列出这些值
+- 存进布局：重开软件、重连时留在原位，显示上次的值(灰色，「S2 · 上次」)，设备发了新的再变正常
+- 自定义协议里也能有静态通道：二进制的「静态帧」、文本的「静态通道模板」、JavaScript 返回 `static`
+
+```c
+if (mode != last_mode) {   // 只在变化时发，平时不占串口
+    printf("#VAL 模式=%d\r\n", mode);
+    last_mode = mode;
+}
 ```
 
 ## 图像帧(VXIM)
