@@ -8,7 +8,7 @@
 
 class QTimer;
 
-// 文件怎么传。存在文件区的每个文件上(默认用哪种)，流程的「传输文件」步骤也可以自己指定
+// 文件怎么传。流程的「传输文件」步骤里设，手动发文件时在弹出的窗口里选(文件区只放文件)
 struct TransferOptions
 {
     enum class Protocol {
