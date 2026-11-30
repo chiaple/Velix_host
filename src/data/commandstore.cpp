@@ -1,5 +1,7 @@
 #include "data/commandstore.h"
 
+#include "data/hexvalue.h"
+
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStringDecoder>
@@ -30,6 +32,26 @@ QByteArray Command::payload(bool *ok) const
     if (ok)
         *ok = true;
     return content.toUtf8() + lineEnding;
+}
+
+bool Command::fill(const QString &name, double value, const QString &text, QString *error)
+{
+    if (format == Format::Text) {
+        content.replace(QStringLiteral("${") + name + QLatin1Char('}'), text);
+        return true;
+    }
+    return HexValue::fill(&content, [&](const QString &key, double *out) {
+        if (key != name) return false;
+        *out = value;
+        return true;
+    }, error);
+}
+
+bool Command::hasPlaceholder(const QString &name) const
+{
+    if (format == Format::Text)
+        return content.contains(QStringLiteral("${") + name + QLatin1Char('}'));
+    return HexValue::contains(content, name);
 }
 
 QByteArray Command::parseHex(const QString &text, bool *ok)

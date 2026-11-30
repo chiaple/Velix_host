@@ -230,6 +230,8 @@ qt_add_library(velixcore STATIC
     src/data/modelmesh.cpp
     src/data/commandstore.h
     src/data/commandstore.cpp
+    src/data/hexvalue.h
+    src/data/hexvalue.cpp
     src/data/filestore.h
     src/data/filestore.cpp
     src/data/terminalscreen.h

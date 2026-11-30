@@ -15,6 +15,7 @@
 #include "automation/describe.h"
 #include "automation/flowvalidator.h"
 #include "data/commandstore.h"
+#include "data/hexvalue.h"
 #include "data/scriptwatchdog.h"
 
 namespace Automation {
@@ -321,6 +322,18 @@ void FlowRunner::execute(const Step &step)
             command = m_commands->at(index);
         }
         command.content = expand(command.content);  // 发送的内容里可以有 ${运行中的变量}
+        if (command.format == Command::Format::Hex && HexValue::contains(command.content)) {
+            // 十六进制里的 ${变量:i16le} 这种：按变量现在的值编成字节。值写成 0x1F 也认
+            QString problem;
+            if (!fillHexVariables(&command.content, m_vars, &problem)) {
+                finishFrame(Result::Failed, tr("要发送的内容填不了值：%1").arg(problem));
+                return;
+            }
+            if (HexValue::contains(command.content)) {
+                finishFrame(Result::Failed, tr("要发送的内容里有没有值的变量：%1").arg(command.content));
+                return;
+            }
+        }
         bool ok = false;
         m_lastSent = command.payload(&ok);
         if (!ok || m_lastSent.isEmpty()) {

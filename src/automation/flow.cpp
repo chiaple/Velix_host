@@ -5,6 +5,7 @@
 #include <QObject>
 
 #include "automation/variables.h"
+#include "data/hexvalue.h"
 
 #include <algorithm>
 #include <iterator>
@@ -166,6 +167,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.inlineCommand.payload(&ok);
         if (!ok && !hasVariable(step.inlineCommand.content))  // 有 ${变量} 的换完再查
             return fail(QObject::tr("十六进制 \"%1\" 写错了").arg(step.inlineCommand.content));
+        QString problem;  // ${变量:i16le} 这种：值要到运行时才有，先查类型写得对不对
+        if (step.inlineCommand.format == Command::Format::Hex && !HexValue::check(step.inlineCommand.content, &problem, true))
+            return fail(problem);
         break;
     }
     case Type::Wait: {

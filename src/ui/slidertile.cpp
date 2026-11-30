@@ -213,10 +213,13 @@ QByteArray SliderTile::payloadFor(const QString &value, QString *error) const
         *error = tr("绑定的指令已经在侧边栏里删掉了，右键「设置…」重新选");
         return {};
     }
-    // 复制一份再填值，不改侧边栏里的那条。十六进制指令没法填值，原样发
+    // 复制一份再填值，不改侧边栏里的那条。十六进制指令按 ${value:类型} 编成字节；没写占位符的原样发
     Command command = *bound;
-    if (command.format == Command::Format::Text)
-        command.content.replace(kPlaceholder, value);
+    QString problem;
+    if (!command.fill(QStringLiteral("value"), value.toDouble(), value, &problem)) {
+        *error = tr("指令「%1」：%2").arg(command.name, problem);
+        return {};
+    }
     bool ok = false;
     const QByteArray payload = command.payload(&ok);
     if (!ok)
@@ -407,6 +410,7 @@ void SliderTile::openSettings()
         source->setCurrentIndex(index);
     }
     source->setToolTip(tr("用侧边栏「指令」里的指令：在指令里写 ${value}，发送时换成滑条的值。\n"
+                          "十六进制指令写 ${value:i16le} 这种，按类型编成字节(u8 i16le u16be f32le……，可以加 *10 换算)。\n"
                           "以后在侧边栏里改了指令，滑条发的跟着变"));
 
     auto *command = new QLineEdit(m_command, &dialog);
@@ -449,21 +453,39 @@ void SliderTile::openSettings()
         if (!id.isEmpty() && m_commands && m_commands->indexOf(id) >= 0)
             bound = &m_commands->at(m_commands->indexOf(id));
         const QString text = id.isEmpty() ? command->text().trimmed() : (bound ? bound->content : QString());
-        // 十六进制指令没法填值，原样发(下面预览里说明)，不要求写 ${value}
+        // 十六进制指令写 ${value:i16le} 这种按类型编成字节；一个占位符都没有的原样发(下面预览里说明)
         const bool hex = bound && bound->format == Command::Format::Hex;
+        const bool hexTemplate = hex && bound->hasPlaceholder(QStringLiteral("value"));
         if (error.isEmpty() && !id.isEmpty() && !bound)
             error = tr("这条指令已经在侧边栏里删掉了，换一条");
         else if (error.isEmpty() && !hex && !text.isEmpty() && !text.contains(kPlaceholder))
             error = bound ? tr("指令「%1」里没有 ${value}：到侧边栏「指令」里改一下，写上 ${value}").arg(bound->name)
                           : tr("命令里要有 ${value}，发送时换成滑条的值");
-        if (error.isEmpty()) {
+        QString sample;
+        if (error.isEmpty() && !text.isEmpty()) {
             const double value = qBound(minimum->value(), m_value, maximum->value());
-            QString sample = text;
-            sample.replace(kPlaceholder, QString::number(value, 'f', decimals->value()));
+            const QString valueText = QString::number(value, 'f', decimals->value());
+            if (hexTemplate) {
+                Command filled = *bound;
+                QString problem;
+                bool ok = filled.fill(QStringLiteral("value"), valueText.toDouble(), valueText, &problem);
+                const QByteArray bytes = ok ? filled.payload(&ok) : QByteArray();
+                if (!ok)
+                    error = problem.isEmpty() ? tr("指令「%1」的十六进制写错了").arg(bound->name)
+                                              : tr("指令「%1」：%2").arg(bound->name, problem);
+                else
+                    sample = QString::fromLatin1(bytes.toHex(' ').toUpper());
+            } else {
+                sample = text;
+                sample.replace(kPlaceholder, valueText);
+            }
+        }
+        if (error.isEmpty()) {
             if (text.isEmpty())
                 preview->setText(tr("还没填命令：拖滑条不会发送"));
-            else if (hex)
-                preview->setText(tr("十六进制指令没法填值，每次原样发送：%1").arg(text));
+            else if (hex && !hexTemplate)
+                preview->setText(tr("十六进制指令里没有 ${value:类型}，每次原样发送：%1。"
+                                    "要填值写成比如 AA 55 ${value:i16le}").arg(text));
             else
                 preview->setText(tr("现在的值会发送：%1").arg(sample));
         } else {

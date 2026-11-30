@@ -1,5 +1,7 @@
 #include "ui/stepdialog.h"
 
+#include "data/hexvalue.h"
+
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -740,8 +742,19 @@ void StepDialog::refresh()
             Command expanded = parsed.inlineCommand;
             QStringList missing;
             expanded.content = Automation::expandVariables(expanded.content, m_variables, &missing);
-            const QByteArray bytes = expanded.payload();
-            m_preview->setText(tr("实际发送 %1 字节：%2").arg(bytes.size()).arg(QString::fromLatin1(bytes.toHex(' ').toUpper())));
+            QString problem;
+            bool ok = expanded.format != Command::Format::Hex
+                      || Automation::fillHexVariables(&expanded.content, m_variables, &problem);
+            // ${变量:i16le} 的变量还没有值(运行中才 set / saveAs 的)：按 0 算，看个字节排布
+            const bool zeroed = ok && HexValue::contains(expanded.content);
+            if (zeroed)
+                ok = HexValue::fill(&expanded.content, [](const QString &, double *value) { *value = 0; return true; }, &problem);
+            const QByteArray bytes = ok ? expanded.payload(&ok) : QByteArray();
+            if (!problem.isEmpty())
+                m_preview->setText(problem);
+            else if (ok)
+                m_preview->setText((zeroed ? tr("没有值的变量按 0 算，实际发送 %1 字节：%2") : tr("实际发送 %1 字节：%2"))
+                                       .arg(bytes.size()).arg(QString::fromLatin1(bytes.toHex(' ').toUpper())));
         }
         m_preview->setVisible(!m_preview->text().isEmpty());
     }

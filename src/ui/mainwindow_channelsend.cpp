@@ -223,24 +223,27 @@ void MainWindow::configureChannelSend(int channelIndex)
     auto *templateSource = new QComboBox(&dialog);
     templateSource->addItem(tr("自定义模板"));
     templateSource->addItem(tr("预设指令"));
-    templateSource->setToolTip(tr("自定义模板：直接写发送的内容\n预设指令：用侧边栏「指令」里的一条文本指令"));
+    templateSource->setToolTip(tr("自定义模板：直接写发送的内容\n预设指令：用侧边栏「指令」里的一条指令"));
     auto *preset = new QComboBox(&dialog);
     for (int i = 0; i < m_commands->count(); ++i) {
         const Command &command = m_commands->at(i);
-        if (command.format == Command::Format::Text)
+        // 文本指令都列(内容里要有 {value})；十六进制指令要有 ${value:类型} 才能填值
+        if (command.format == Command::Format::Text || command.hasPlaceholder(QStringLiteral("value")))
             preset->addItem(command.name, command.id);
     }
     const QString savedCommandId = m_channelSender->config().commandId;
     if (!savedCommandId.isEmpty()) {
         int index = preset->findData(savedCommandId);
         if (index < 0) {
-            preset->addItem(tr("原预设指令已删除或不再是文本指令"), savedCommandId);
+            preset->addItem(tr("原预设指令已删除或不能填值"), savedCommandId);
             index = preset->count() - 1;
         }
         preset->setCurrentIndex(index);
         templateSource->setCurrentIndex(1);
     }
-    auto *presetNote = new QLabel(tr("预设指令的内容需包含 {value}；发送时沿用指令的行尾设置。修改预设后下次发送即生效。"), &dialog);
+    auto *presetNote = new QLabel(tr("文本预设指令的内容需包含 {value}，发送时沿用指令的行尾设置；"
+                                     "十六进制指令写 ${value:类型}，比如 AA 55 ${value:i16le*10}，按类型编成字节、自动补校验。"
+                                     "修改预设后下次发送即生效。"), &dialog);
     presetNote->setWordWrap(true);
     auto updateTemplateSource = [form, templateSource, preset, format, presetNote] {
         const bool usePreset = templateSource->currentIndex() == 1;

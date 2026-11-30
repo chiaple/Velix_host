@@ -6,6 +6,7 @@
 
 #include "data/commandloop.h"
 #include "data/commandstore.h"
+#include "data/hexvalue.h"
 
 class TestCommands : public QObject
 {
@@ -24,6 +25,9 @@ private slots:
     void escapeForDisplay();
     void appendsChecksum();
     void checksumJsonRoundTrip();
+    void hexValueEncoding();
+    void hexValueFill();
+    void commandFillsValue();
 };
 
 static QString addCommand(CommandStore &store, const QString &name, const QString &group = {}, int intervalMs = 1000)
@@ -261,6 +265,115 @@ void TestCommands::checksumJsonRoundTrip()
     loaded.loadJson(QJsonArray{old});
     QCOMPARE(loaded.at(0).checksum, Checksum::Type::None);
     QCOMPARE(loaded.at(0).payload(), QByteArray("\xAA"));
+}
+
+// ${value:类型}：类型、字节序、换算、取整、限幅
+void TestCommands::hexValueEncoding()
+{
+    auto bytes = [](const QString &spec, double value) {
+        HexValue::Spec parsed;
+        if (!HexValue::parseSpec(spec, &parsed)) return QByteArray("bad");
+        return HexValue::encode(parsed, value).toHex(' ');
+    };
+    QCOMPARE(bytes("u8", 18), QByteArray("12"));
+    QCOMPARE(bytes("i16le", 1000), QByteArray("e8 03"));
+    QCOMPARE(bytes("i16be", 1000), QByteArray("03 e8"));
+    QCOMPARE(bytes("i16", -2), QByteArray("fe ff"));         // 不写字节序是 le；负数是补码
+    QCOMPARE(bytes("u32be", 0x12345678), QByteArray("12 34 56 78"));
+    QCOMPARE(bytes("i32le", -1), QByteArray("ff ff ff ff"));
+    QCOMPARE(bytes("f32le", 1.0), QByteArray("00 00 80 3f"));
+    QCOMPARE(bytes("f32be", -2.5), QByteArray("c0 20 00 00"));
+    QCOMPARE(bytes("f64le", 1.0), QByteArray("00 00 00 00 00 00 f0 3f"));
+    // 换算从左往右算，整数四舍五入(.5 远离 0)
+    QCOMPARE(bytes("i16le*10", 150.3), QByteArray("df 05"));  // 1503
+    QCOMPARE(bytes("u8+40", -15), QByteArray("19"));          // 25
+    QCOMPARE(bytes("u16le/2", 5), QByteArray("03 00"));       // 2.5 → 3
+    QCOMPARE(bytes("i8", -2.5), QByteArray("fd"));            // -3
+    QCOMPARE(bytes("u16le * 100 - 5", 1), QByteArray("5f 00"));  // 空格不影响：95
+    QCOMPARE(bytes("I16LE", 1), QByteArray("01 00"));         // 大小写不影响
+    // 超出范围取边界
+    QCOMPARE(bytes("u8", 300), QByteArray("ff"));
+    QCOMPARE(bytes("u8", -5), QByteArray("00"));
+    QCOMPARE(bytes("i16le", 40000), QByteArray("ff 7f"));
+    QCOMPARE(bytes("i16le", -40000), QByteArray("00 80"));
+    QCOMPARE(bytes("u32le", 1e12), QByteArray("ff ff ff ff"));
+    // 不是数字：编不出来
+    HexValue::Spec spec;
+    QVERIFY(HexValue::parseSpec("u8", &spec));
+    QVERIFY(HexValue::encode(spec, std::nan("")).isEmpty());
+    // 写错的类型
+    QString error;
+    for (const char *bad : {"", "int16", "u24", "i16xx", "u8*", "u8*a", "u16le/0"}) {
+        QVERIFY2(!HexValue::parseSpec(bad, &spec, &error), bad);
+        QVERIFY(!error.isEmpty());
+    }
+    QCOMPARE(HexValue::size(HexValue::Spec::Type::F64), 8);
+}
+
+void TestCommands::hexValueFill()
+{
+    auto values = [](const QString &name, double *value) {
+        if (name == QLatin1String("value")) { *value = 1000; return true; }
+        if (name == QLatin1String("text")) { *value = std::nan(""); return true; }
+        return false;
+    };
+    QString content = QStringLiteral("AA 55 ${value:i16le}${value:u8/10} 0D");
+    QVERIFY(HexValue::fill(&content, values));
+    QCOMPARE(Command::parseHex(content).toHex(' '), QByteArray("aa 55 e8 03 64 0d"));
+    // 不认识的名字原样留着
+    content = QStringLiteral("AA ${other:u8}");
+    QVERIFY(HexValue::fill(&content, values));
+    QCOMPARE(content, QStringLiteral("AA ${other:u8}"));
+    QVERIFY(HexValue::contains(content));
+    QVERIFY(HexValue::contains(content, "other"));
+    QVERIFY(!HexValue::contains(content, "value"));
+    QVERIFY(!HexValue::contains(QStringLiteral("AA 55")));
+    // 没写类型、类型写错、值不是数字：失败，内容不动
+    QString error;
+    for (const QString &bad : {QStringLiteral("AA ${value}"), QStringLiteral("AA ${value:x9}"), QStringLiteral("AA ${text:u8}")}) {
+        content = bad;
+        error.clear();
+        QVERIFY2(!HexValue::fill(&content, values, &error), qPrintable(bad));
+        QCOMPARE(content, bad);
+        QVERIFY(!error.isEmpty());
+    }
+    // check：不知道值，只看写法
+    QVERIFY(HexValue::check(QStringLiteral("AA ${value:i16le} ${speed:f32be*2}")));
+    QVERIFY(!HexValue::check(QStringLiteral("AA ${value}"), &error));
+    QVERIFY(error.contains("i16le"));
+}
+
+// Command::fill：文本换成调用方写好的文字，十六进制按类型编码，校验在填完之后算
+void TestCommands::commandFillsValue()
+{
+    Command text;
+    text.content = QStringLiteral("SPEED ${value}");
+    text.lineEnding = "\n";
+    QVERIFY(text.hasPlaceholder("value"));
+    QVERIFY(text.fill("value", 12.5, QStringLiteral("12.50")));
+    QCOMPARE(text.content, QStringLiteral("SPEED 12.50"));
+
+    Command hex;
+    hex.format = Command::Format::Hex;
+    hex.content = QStringLiteral("01 06 00 10 ${value:u16be}");
+    hex.checksum = Checksum::Type::Crc16Modbus;
+    QVERIFY(hex.hasPlaceholder("value"));
+    QVERIFY(!Command{hex}.hasPlaceholder("speed"));
+    bool ok = true;
+    hex.payload(&ok);
+    QVERIFY(!ok);  // 没填值发不出去
+    QVERIFY(hex.fill("value", 1500, QStringLiteral("1500")));
+    // 01 06 00 10 05 DC，CRC16 Modbus 低字节在前
+    QCOMPARE(hex.payload(&ok).toHex(' '), QByteArray("01 06 00 10 05 dc 8a c6"));
+    QVERIFY(ok);
+
+    Command untyped;
+    untyped.format = Command::Format::Hex;
+    untyped.content = QStringLiteral("AA ${value}");
+    QVERIFY(untyped.hasPlaceholder("value"));
+    QString error;
+    QVERIFY(!untyped.fill("value", 1, "1", &error));
+    QVERIFY(!error.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestCommands)

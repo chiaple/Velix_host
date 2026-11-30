@@ -114,10 +114,21 @@ void TestChannelSender::followsPresetCommand()
     QVERIFY2(sender.sendOnce(&source, &error), qPrintable(error));
     QCOMPARE(source.writes.last(), QByteArray("V=12.5;电压\n"));
 
+    // 十六进制：要写 ${value:类型}，按类型编成字节，校验在填完后算
     command.format = Command::Format::Hex;
     commands.update(0, command);
     QVERIFY(!sender.sendOnce(&source, &error));
-    QVERIFY(error.contains(QStringLiteral("文本")));
+    QVERIFY(error.contains(QStringLiteral("${value:")));
+    command.content = QStringLiteral("AA 55 ${value:i16le*10}");
+    command.checksum = Checksum::Type::Sum8;
+    command.checksumFrom = 2;
+    commands.update(0, command);
+    QVERIFY2(sender.sendOnce(&source, &error), qPrintable(error));
+    QCOMPARE(source.writes.last().toHex(' '), QByteArray("aa 55 7d 00 7d"));  // 12.5 × 10 = 125 = 0x7D
+    command.content = QStringLiteral("AA ${value:int16}");
+    commands.update(0, command);
+    QVERIFY(!sender.sendOnce(&source, &error));
+    QVERIFY(error.contains(QStringLiteral("int16")));
     command.format = Command::Format::Text;
     commands.update(0, command);
     commands.remove(0);

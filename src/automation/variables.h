@@ -31,4 +31,9 @@ QString expandVariables(const QString &text, const Variables &variables, QString
 // 同上，但是对一整段 JSON：对象、数组里所有的字符串值都换(键名不换)
 QJsonValue expandVariables(const QJsonValue &value, const Variables &variables, QStringList *missing);
 
+// 十六进制发送内容里的 ${变量:i16le} 这种：按变量的值编成字节(见 HexValue)。变量的值写成 0x1F 也认。
+// 不带类型的 ${变量} 要先用 expandVariables 按文字换掉。值不是数字、类型写错返回 false，error 写原因；
+// variables 里没有的变量原样留着
+bool fillHexVariables(QString *content, const Variables &variables, QString *error);
+
 } // namespace Automation

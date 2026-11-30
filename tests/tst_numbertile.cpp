@@ -52,6 +52,14 @@ void TestNumberTile::sharesValueAndSendsPreset()
     automation.setSharedValue(QStringLiteral("TARGET"), QStringLiteral("20"));
     QCOMPARE(box->value(), 20.0);
     QCOMPARE(sent.size(), 1); // 流程改变量只更新显示，不向下位机重复发送
+
+    // 十六进制指令：${value:u16be} 按类型编成字节
+    command.format = Command::Format::Hex;
+    command.content = QStringLiteral("01 06 00 10 ${value:u16be*10}");
+    commands.update(0, command);
+    box->setValue(30.5);
+    QCOMPARE(sent.size(), 2);
+    QCOMPARE(sent.last().first().toByteArray().toHex(' '), QByteArray("01 06 00 10 01 31"));  // 305
 }
 
 void TestNumberTile::indicatorTracksChannel()

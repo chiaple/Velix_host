@@ -31,8 +31,16 @@ struct Command
 
     static constexpr int kMinIntervalMs = 10;  // 太快了串口和命令行都扛不住
 
-    // 真正要发出去的字节。十六进制写错了返回空，ok 置成 false
+    // 真正要发出去的字节。十六进制写错了(包括还有 ${value:…} 没填)返回空，ok 置成 false
     QByteArray payload(bool *ok = nullptr) const;
+
+    // 填值：内容里的 ${name} 换成值(调用前先复制一份，不改侧边栏里的那条)。
+    //   文本：${name} 换成 text(调用方按要显示的小数位写好的)
+    //   十六进制：${name:类型} 按类型编成字节，比如 ${value:i16le*10}(见 HexValue)
+    // 十六进制里写错了(没写类型、类型不认得)返回 false，error 写原因
+    bool fill(const QString &name, double value, const QString &text, QString *error = nullptr);
+    // 内容里有没有 ${name}(十六进制里也认 ${name:…})，有才能拿来填值
+    bool hasPlaceholder(const QString &name) const;
 
     // 十六进制文字 -> 字节。字节之间可以用空格、逗号隔开，可以带 0x：
     // "AA 55 01"、"AA5501"、"0xAA, 0x55, 0x1" 都是 AA 55 01。单个数字当一个字节("5" 是 05)

@@ -15,6 +15,7 @@
 
 #include "automation/automationstore.h"
 #include "data/commandstore.h"
+#include "data/hexvalue.h"
 
 NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store, CommandStore *commands,
                        QWidget *parent)
@@ -36,10 +37,13 @@ NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store,
         if (!m_commands || m_commandId.isEmpty()) return;
         const int index = m_commands->indexOf(m_commandId);
         if (index < 0) return;
+        // 文本指令把 ${value} 换成数字；十六进制指令按 ${value:i16le} 这种编成字节
         Command command = m_commands->at(index);
-        if (command.format != Command::Format::Text || !command.content.contains(QStringLiteral("${value}"))) return;
-        command.content.replace(QStringLiteral("${value}"), QString::number(value, 'f', m_decimals));
-        emit commandRequested(command.payload());
+        if (!command.hasPlaceholder(QStringLiteral("value"))) return;
+        const QString text = QString::number(value, 'f', m_decimals);
+        bool ok = command.fill(QStringLiteral("value"), text.toDouble(), text);
+        const QByteArray payload = ok ? command.payload(&ok) : QByteArray();
+        if (ok) emit commandRequested(payload);
     });
     if (store) {
         connect(store, &Automation::AutomationStore::keptValueChanged, this,
@@ -99,7 +103,9 @@ void NumberTile::openSettings()
     if (m_commands) {
         for (int i = 0; i < m_commands->count(); ++i) {
             const Command &item = m_commands->at(i);
-            if (item.format == Command::Format::Text && item.content.contains(QStringLiteral("${value}")))
+            // 能填值的指令：文本里有 ${value}，或者十六进制里有写对了的 ${value:类型}
+            if (item.hasPlaceholder(QStringLiteral("value"))
+                && (item.format == Command::Format::Text || HexValue::check(item.content)))
                 command->addItem(item.name, item.id);
         }
     }

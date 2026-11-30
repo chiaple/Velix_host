@@ -11,6 +11,7 @@
 
 #include <cmath>
 
+#include "data/commandstore.h"
 #include "ui/knobtile.h"
 #include "ui/slidertile.h"
 
@@ -22,6 +23,7 @@ private slots:
     void gapDoesNotJump();
     void saveAndLoad();
     void sliderStillWorks();
+    void sliderFillsHexCommand();
     void triggerModes();
     void triggerSettingsRoundtrip();
 };
@@ -124,6 +126,35 @@ void TestKnobTile::sliderStillWorks()
     slider->setValue(20);  // 键盘 / 滚轮改的值：攒 100 ms 发一条
     QTRY_COMPARE(sent.size(), 1);
     QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED 20\n"));
+}
+
+// 绑定十六进制指令：${value:i16le} 按类型编成字节；没写占位符的十六进制指令原样发
+void TestKnobTile::sliderFillsHexCommand()
+{
+    CommandStore commands;
+    Command command;
+    command.name = QStringLiteral("转速");
+    command.format = Command::Format::Hex;
+    command.content = QStringLiteral("AA 55 ${value:i16le}");
+    command.checksum = Checksum::Type::Xor8;
+    const QString id = commands.add(command);
+    SliderTile tile(QStringLiteral("t"), &commands);
+    QJsonObject json = settings();
+    json.insert("commandId", id);
+    json.insert("min", -100);
+    tile.loadJson(QJsonObject{{"settings", json}});
+    auto *box = tile.findChild<QDoubleSpinBox *>();  // 滑条按格子数走，负数值从数值框填
+    QVERIFY(box);
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    box->setValue(-2);
+    QTRY_COMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray().toHex(' '), QByteArray("aa 55 fe ff fe"));  // XOR8 = AA^55^FE^FF = FE
+
+    command.content = QStringLiteral("AA 55 01");
+    commands.update(0, command);
+    box->setValue(3);
+    QTRY_COMPARE(sent.size(), 2);
+    QCOMPARE(sent.at(1).at(0).toByteArray().toHex(' '), QByteArray("aa 55 01 fe"));
 }
 
 void TestKnobTile::triggerModes()

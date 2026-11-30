@@ -24,6 +24,7 @@
 
 #include "data/commandloop.h"
 #include "data/commandstore.h"
+#include "data/hexvalue.h"
 #include "ui/elidedlabel.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
@@ -619,18 +620,35 @@ void CommandPanel::edit(const QString &id)
     auto refresh = [&] {
         const Command edited = current();
         const bool hex = edited.format == Command::Format::Hex;
-        // 文本指令可以写 ${value}：工作台的滑条绑定这条指令后，发送时换成滑条的值
-        content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 STOP；给滑条用写 SPEED ${value}"));
-        content->setToolTip(hex ? QString() : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
+        // 可以写 ${value}：工作台的滑条绑定这条指令后，发送时换成滑条的值。
+        // 十六进制要写类型 ${value:i16le}，按类型编成字节(见 HexValue)
+        content->setPlaceholderText(hex ? tr("比如 AA 55 01；给滑条用写 AA 55 ${value:i16le}")
+                                        : tr("比如 STOP；给滑条用写 SPEED ${value}"));
+        content->setToolTip(hex ? tr("${value:类型} 的地方，滑条、旋钮、数值输入、通道发送绑定这条指令后，发送时按类型换成字节：\n"
+                                     "u8 i8 u16 i16 u32 i32 f32 f64，多字节的后面加 le(低字节在前)或 be(高字节在前)；\n"
+                                     "后面可以接换算，比如 ${value:i16le*10}、${value:u8+40}。流程里用 ${变量名:类型}")
+                                : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
         ending->setEnabled(!hex);  // 十六进制按写的字节原样发，不加行尾
         checksum->setEnabled(hex);
         checksumFrom->setEnabled(hex && edited.checksum != Checksum::Type::None);
         checksumOrder->setEnabled(hex && Checksum::size(edited.checksum) > 1);
 
-        bool ok = false;
-        const QByteArray data = edited.payload(&ok);
-        if (!ok)
+        // 十六进制里的 ${value:i16le} 这种：先检查写法，预览按值都是 0 算
+        QString problem;
+        Command sample = edited;
+        const bool hexTemplate = hex && HexValue::contains(edited.content);
+        bool ok = !hexTemplate || HexValue::fill(&sample.content, [](const QString &, double *value) {
+            *value = 0;
+            return true;
+        }, &problem);
+        const QByteArray data = ok ? sample.payload(&ok) : QByteArray();
+        if (!problem.isEmpty())
+            preview->setText(problem);
+        else if (!ok)
             preview->setText(tr("十六进制写错了：每个字节两位，只能用 0-9、A-F"));
+        else if (hexTemplate)
+            preview->setText(tr("要由滑条、旋钮、数值输入、通道发送或流程填值后发送。值都是 0 时发送 %1 字节：%2")
+                                 .arg(data.size()).arg(hexText(data)));
         else if (edited.content.isEmpty())
             preview->setText(tr("还没填内容"));
         else if (edited.checksum != Checksum::Type::None) {

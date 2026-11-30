@@ -317,6 +317,7 @@ private slots:
     void transferStep();
     void transferStepFailsOrStops();
     void variablesExpand();
+    void hexVariables();
     void storeVariables();
     void fileTags();
     void variableFileBy();
@@ -1931,6 +1932,49 @@ void TestAutomation::variablesExpand()
     QString error;
     QVERIFY(!Condition::fromJson(QJsonDocument::fromJson(R"({"op": "==", "compare": "number", "expected": "X"})").object(),
                                  condition, &error));
+}
+
+// 十六进制发送里的 ${变量:类型}：按变量的值编成字节，不带类型的照旧按文字换
+void TestAutomation::hexVariables()
+{
+    // 读配置时：带类型的留到发送时换，只记下用到了哪个变量
+    QStringList missing;
+    QCOMPARE(expandVariables(QString("AA ${N:u8} ${N}"), Variables{{"N", "3"}}, &missing), QString("AA ${N:u8} 3"));
+    QVERIFY(missing.isEmpty());
+    QCOMPARE(expandVariables(QString("AA ${speed:i16le*10}"), Variables{}, &missing), QString("AA ${speed:i16le*10}"));
+    QCOMPARE(missing, QStringList{"speed"});
+
+    QString content = QStringLiteral("${a:u8} ${b:u16be} ${c:u8}");
+    QString error;
+    QVERIFY(fillHexVariables(&content, Variables{{"a", "0x1F"}, {"b", " 300 "}}, &error));  // 0x 开头也认，c 没有值原样留着
+    QCOMPARE(content.simplified(), QString("1F 01 2C ${c:u8}"));
+    content = QStringLiteral("${a:u8}");
+    QVERIFY(!fillHexVariables(&content, Variables{{"a", "abc"}}, &error));
+    QVERIFY(error.contains("不是数字"));
+
+    // 读配置时查类型写法；不带类型的 ${addr}(变量里存着 "08 00" 这种)照旧能用
+    Flow flow;
+    QVERIFY(!Flow::fromJson(QJsonDocument::fromJson(
+        R"({"id": "A", "steps": [{"type": "send", "data": "AA ${x:int16}", "format": "hex"}]})").object(), flow, &error));
+    QVERIFY(error.contains("int16"));
+    QVERIFY(Flow::fromJson(QJsonDocument::fromJson(
+        R"({"id": "A", "steps": [{"type": "send", "data": "AA ${addr}", "format": "hex"}]})").object(), flow, &error));
+
+    FlowRunner runner;
+    runner.setVariables(Variables{{"speed", "150.3"}, {"addr", "08 00"}, {"bad", "快"}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Send", "steps": [
+            {"type": "send", "data": "AA ${addr} ${speed:i16le*10}", "format": "hex"},
+            {"type": "set", "name": "speed", "value": "-1"},
+            {"type": "send", "data": "BB ${speed:i16be}", "format": "hex"}]},
+        {"id": "Bad", "steps": [{"type": "send", "data": "AA ${bad:u8}", "format": "hex"}]}])json"));
+    FakeDevice device(runner);
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Send", &log), FlowRunner::Result::Success);
+    QCOMPARE(device.received, (QList<QByteArray>{QByteArray("\xAA\x08\x00\xDF\x05", 5), QByteArray("\xBB\xFF\xFF", 3)}));
+    QVERIFY(log.contains("发送：AA 08 00 DF 05"));
+    QCOMPARE(runFlow(runner, "Bad", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('\n').contains("不是数字"));
 }
 
 void TestAutomation::storeVariables()

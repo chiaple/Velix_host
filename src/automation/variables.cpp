@@ -4,6 +4,10 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
+#include <limits>
+
+#include "data/hexvalue.h"
+
 namespace Automation {
 
 namespace {
@@ -45,8 +49,18 @@ QString expandVariables(const QString &text, const Variables &variables, QString
     auto it = variablePattern().globalMatch(text);
     while (it.hasNext()) {
         const QRegularExpressionMatch match = it.next();
-        const QString name = match.captured(1).trimmed();
+        QString name = match.captured(1).trimmed();
         result += text.mid(last, match.capturedStart() - last);
+        const qsizetype colon = name.indexOf(QLatin1Char(':'));
+        if (colon >= 0) {
+            // ${名字:类型}：十六进制指令里按类型编成字节，发送时才换(见 HexValue)。这里原样留着，只记下用到了这个变量
+            name = name.left(colon).trimmed();
+            result += match.captured(0);
+            if (!variables.contains(name) && missing && !missing->contains(name))
+                missing->append(name);
+            last = match.capturedEnd();
+            continue;
+        }
         if (variables.contains(name)) {
             result += variables.value(name);
         } else {
@@ -58,6 +72,19 @@ QString expandVariables(const QString &text, const Variables &variables, QString
     }
     result += text.mid(last);
     return result;
+}
+
+bool fillHexVariables(QString *content, const Variables &variables, QString *error)
+{
+    return HexValue::fill(content, [&variables](const QString &name, double *value) {
+        if (!variables.contains(name)) return false;
+        const QString text = variables.value(name).trimmed();
+        bool ok = false;
+        *value = text.toDouble(&ok);
+        if (!ok) *value = double(text.toLongLong(&ok, 0));
+        if (!ok) *value = std::numeric_limits<double>::quiet_NaN();
+        return true;
+    }, error);
 }
 
 QJsonValue expandVariables(const QJsonValue &value, const Variables &variables, QStringList *missing)

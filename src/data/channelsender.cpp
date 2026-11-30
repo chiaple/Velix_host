@@ -4,6 +4,7 @@
 
 #include "data/channelstore.h"
 #include "data/commandstore.h"
+#include "data/hexvalue.h"
 
 namespace {
 bool prepareCommand(const ChannelSender::Config &config, const CommandStore *commands,
@@ -20,9 +21,13 @@ bool prepareCommand(const ChannelSender::Config &config, const CommandStore *com
             return false;
         }
         *command = commands->at(index);
-        if (command->format != Command::Format::Text) {
-            if (error) *error = QObject::tr("通道值发送目前只支持文本预设指令");
-            return false;
+        // 十六进制指令：${value:i16le} 这种按类型编成字节(见 HexValue)
+        if (command->format == Command::Format::Hex) {
+            if (!command->hasPlaceholder(QStringLiteral("value"))) {
+                if (error) *error = QObject::tr("十六进制指令里要写 ${value:类型}，比如 AA 55 ${value:i16le}，用来填入通道值");
+                return false;
+            }
+            return HexValue::check(command->content, error);
         }
     }
     if (!command->content.contains(QStringLiteral("{value}"))) {
@@ -166,8 +171,12 @@ bool ChannelSender::sendFrame(DataSource *source, qint64 frame, QString *error)
     if (!std::isfinite(value)) return false;
     Command command;
     if (!prepareCommand(m_config, m_commands, &command, error)) return false;
-    command.content.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
-    command.content.replace(QStringLiteral("{name}"), m_config.channelName);
+    if (command.format == Command::Format::Hex) {
+        if (!command.fill(QStringLiteral("value"), double(value), QString(), error)) return false;
+    } else {
+        command.content.replace(QStringLiteral("{value}"), QString::number(double(value), 'g', 8));
+        command.content.replace(QStringLiteral("{name}"), m_config.channelName);
+    }
     if (m_config.commandId.isEmpty())
         command.content.replace(QStringLiteral("\\r"), QStringLiteral("\r"))
             .replace(QStringLiteral("\\n"), QStringLiteral("\n"))
