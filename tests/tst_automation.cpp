@@ -2177,10 +2177,19 @@ void TestAutomation::missingTransferFiles()
     FileEntry flash;
     flash.name = "PINE102V1030215-7583";
     flash.tags = {"7583"};
+    flash.path = "D:/桌面/主程序/PINE102V1030215-7583.bin";  // 别的电脑上的路径
     files.add(flash);
     FileEntry ee;
     ee.name = "EE";
+    ee.path = QCoreApplication::applicationFilePath();  // 一个肯定在的文件
     files.add(ee);
+    missing = Automation::missingTransferFiles(store.runtimeFlows(), files);
+    QCOMPARE(missing.size(), 1);  // 文件区里有，但路径不存在：也提醒
+    QVERIFY(missing.at(0).pathMissing);
+    QCOMPARE(missing.at(0).reason, flash.path);
+    FileEntry fixed = files.at(0);
+    fixed.path = QCoreApplication::applicationFilePath();
+    files.update(0, fixed);
     QVERIFY(Automation::missingTransferFiles(store.runtimeFlows(), files).isEmpty());
 }
 

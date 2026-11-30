@@ -1460,6 +1460,8 @@ void FlowPanel::reportMissingFiles(const QJsonArray &carried)
     QList<FileEntry> useful;
     QStringList usefulText;
     for (const Automation::MissingFile &item : missing) {
+        if (item.pathMissing)
+            continue;  // 文件区里已经有了，只是路径不对：不用再加
         const int index = offered.find(item.key, item.match);
         if (index < 0)
             continue;
@@ -1491,13 +1493,20 @@ void FlowPanel::reportMissingFiles(const QJsonArray &carried)
     const QList<Automation::MissingFile> still = Automation::missingTransferFiles(m_store->runtimeFlows(), *m_files);
     if (still.isEmpty())
         return;
-    QStringList lines;
+    QStringList absent;
+    QStringList moved;
     for (const Automation::MissingFile &item : still)
-        lines.append(describe(item));
+        (item.pathMissing ? moved : absent).append(item.pathMissing ? tr("%1：%2").arg(describe(item), item.reason)
+                                                                     : describe(item));
+    QStringList parts;
+    if (!absent.isEmpty())
+        parts.append(tr("这台电脑的文件区里还没有(或者有好几个对得上)：\n%1\n"
+                        "文件区是每台电脑自己的，到「文件」标签添加文件，打上对应的名字或标签。").arg(absent.join('\n')));
+    if (!moved.isEmpty())
+        parts.append(tr("文件区里有，但路径在这台电脑上不存在(多半是从别的电脑来的)：\n%1\n"
+                        "到「文件」标签点「在文件夹里找…」，选放固件的文件夹，一次对上。").arg(moved.join('\n')));
     QMessageBox::information(this, tr("文件区里缺文件"),
-                             tr("方案「%1」用到的这些文件，这台电脑的文件区里还没有(或者有好几个对得上)：\n\n%2\n\n"
-                                "文件区是每台电脑自己的，到「文件」标签添加文件，打上对应的名字或标签。")
-                                 .arg(m_profiles->currentName(), lines.join('\n')));
+                             tr("方案「%1」用到的文件：\n\n%2").arg(m_profiles->currentName(), parts.join(QStringLiteral("\n\n"))));
 }
 
 // 「复制给 AI」的内容：

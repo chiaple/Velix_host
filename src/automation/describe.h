@@ -25,7 +25,7 @@ QString describeExtract(const Extract &extract);
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
 
-// 流程里「传输文件」步骤要的文件，这台电脑的文件区里找不到(或者好几个都对得上)的。
+// 流程里「传输文件」步骤要的文件，这台电脑的文件区里找不到(或者好几个都对得上)、或者找到了但路径不存在的。
 // flows 用变量换成值以后的(AutomationStore::runtimeFlows)；文件写的是运行中才有值的 ${变量} 的跳过
 struct MissingFile
 {
@@ -33,6 +33,8 @@ struct MissingFile
     QString key;     // 步骤里写的文件(名字或标签)
     FileStore::Match match = FileStore::Match::Any;
     QString reason;  // FileStore::find 说的原因
+    // true：文件区里有这个文件，只是路径在这台电脑上不存在(从别的电脑来的)，reason 是那个路径
+    bool pathMissing = false;
 };
 QList<MissingFile> missingTransferFiles(const QList<Flow> &flows, const FileStore &files);
 

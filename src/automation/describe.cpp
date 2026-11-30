@@ -1,5 +1,6 @@
 #include "automation/describe.h"
 
+#include <QFileInfo>
 #include <QObject>
 
 #include <algorithm>
@@ -182,12 +183,15 @@ void collectMissing(const Flow &flow, const std::vector<Step> &steps, const File
     for (const Step &step : steps) {
         if (step.type == Step::Type::Transfer && !step.file.isEmpty() && !hasVariable(step.file)) {
             QString reason;
-            if (files.find(step.file, step.fileBy, &reason) < 0) {
+            const int index = files.find(step.file, step.fileBy, &reason);
+            const bool pathMissing = index >= 0 && !QFileInfo::exists(files.at(index).path);
+            if (index < 0 || pathMissing) {
                 const bool seen = std::any_of(out.cbegin(), out.cend(), [&](const MissingFile &item) {
                     return item.flow == flow.name && item.key == step.file && item.match == step.fileBy;
                 });
                 if (!seen)
-                    out.append({flow.name, step.file, step.fileBy, reason});
+                    out.append({flow.name, step.file, step.fileBy, pathMissing ? files.at(index).path : reason,
+                                pathMissing});
             }
         }
         collectMissing(flow, step.thenSteps, files, out);
