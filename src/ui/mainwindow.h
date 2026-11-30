@@ -254,7 +254,7 @@ private:
     QString m_lastRecordedEvent;
     qint64 m_lastRecordedEventMs = -1000;
     Recorder *m_recorder = nullptr;     // 录制收到的原始字节
-    // 方案：一套流程 + 规则 + 文件区。当前方案的内容就在上面的 m_automation、m_files 里
+    // 方案：一套流程 + 规则。当前方案的内容就在上面的 m_automation 里(文件区 m_files 所有方案共用)
     Automation::ProfileStore *m_profiles = nullptr;
     QString m_currentProfileId;         // 换了方案时在命令行记一笔
     FileTransfer *m_transfer = nullptr; // 正在进行的传输，没有就是空

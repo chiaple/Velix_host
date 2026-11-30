@@ -11,16 +11,14 @@ ProfileStore::ProfileStore(AutomationStore *automation, FileStore *files, const 
     , m_files(files)
     , m_commands(commands)
 {
-    m_profiles.append({newId(), tr("默认"), {}, {}});  // 至少有一个方案
+    m_profiles.append({newId(), tr("默认"), {}});  // 至少有一个方案
 }
 
 ProfileStore::Profile ProfileStore::snapshot(int index) const
 {
     Profile profile = m_profiles.at(index);
-    if (index == m_current) {
+    if (index == m_current)
         profile.automation = m_automation->toJson();
-        profile.files = m_files->toJson();
-    }
     return profile;
 }
 
@@ -31,13 +29,23 @@ QStringList ProfileStore::restore(const QJsonObject &layout)
 
     const QJsonObject saved = layout.value("profiles").toObject();
     const QString currentId = saved.value("current").toString();
+    // 共用的文件区在前面，后面接老布局里各方案自己的(当前方案的排在前面：标签冲突时留它的)
+    QList<QJsonArray> fileAreas{layout.value("files").toArray()};
+    QList<QJsonArray> otherAreas;
+    bool hasFiles = layout.contains("files");  // 一份文件区都没有(比如导入配置时只合了流程)：文件区不动
+    for (const QJsonValue &value : saved.value("list").toArray()) {
+        const QJsonObject json = value.toObject();
+        hasFiles = hasFiles || json.contains("files");
+        if (json.contains("files"))
+            (json.value("id").toString() == currentId ? fileAreas : otherAreas).append(json.value("files").toArray());
+    }
+    fileAreas += otherAreas;
     for (const QJsonValue &value : saved.value("list").toArray()) {
         const QJsonObject json = value.toObject();
         Profile profile;
         profile.id = json.value("id").toString();
         profile.name = json.value("name").toString().trimmed();
         profile.automation = json.value("automation").toObject();
-        profile.files = json.value("files").toArray();
         if (profile.id.isEmpty() || idTaken(profile.id))  // 手改坏了：重新编号
             profile.id = newId();
         if (profile.name.isEmpty() || nameTaken(profile.name, -1))
@@ -48,11 +56,12 @@ QStringList ProfileStore::restore(const QJsonObject &layout)
     }
     if (m_profiles.isEmpty()) {
         // 老布局：只有一套流程和文件，就是「默认」方案
-        m_profiles.append({newId(), tr("默认"), layout.value("automation").toObject(), layout.value("files").toArray()});
+        m_profiles.append({newId(), tr("默认"), layout.value("automation").toObject()});
     }
 
     const Profile &current = m_profiles.at(m_current);
-    m_files->loadJson(current.files);
+    if (hasFiles)
+        m_files->loadJson(FileStore::mergeJson(fileAreas));
     const QStringList errors = m_automation->restore(current.automation, m_commands);
     emit changed();
     return errors;
@@ -63,10 +72,7 @@ void ProfileStore::save(QJsonObject *layout) const
     QJsonArray list;
     for (int i = 0; i < count(); ++i) {
         const Profile profile = snapshot(i);
-        list.append(QJsonObject{{"id", profile.id},
-                                {"name", profile.name},
-                                {"automation", profile.automation},
-                                {"files", profile.files}});
+        list.append(QJsonObject{{"id", profile.id}, {"name", profile.name}, {"automation", profile.automation}});
     }
     layout->insert("profiles", QJsonObject{{"current", m_profiles.at(m_current).id}, {"list", list}});
     layout->insert("automation", m_automation->toJson());
@@ -76,7 +82,6 @@ void ProfileStore::save(QJsonObject *layout) const
 void ProfileStore::storeCurrent()
 {
     m_profiles[m_current].automation = m_automation->toJson();
-    m_profiles[m_current].files = m_files->toJson();
 }
 
 QStringList ProfileStore::switchTo(int index)
@@ -85,8 +90,6 @@ QStringList ProfileStore::switchTo(int index)
         return {};
     storeCurrent();
     m_current = index;
-    // 先换文件区再换流程：流程的「传输文件」步骤按名字找文件，两边要对得上
-    m_files->loadJson(m_profiles.at(index).files);
     // restore 而不是 load：读不进来也换过去，那份配置原样留着，不会因为切换一次就丢了
     const QStringList errors = m_automation->restore(m_profiles.at(index).automation, m_commands);
     emit changed();
@@ -98,7 +101,7 @@ int ProfileStore::create(const QString &name, QString *error)
     const QString checked = checkName(name, -1, error);
     if (checked.isEmpty())
         return -1;
-    m_profiles.append({newId(), checked, {}, {}});
+    m_profiles.append({newId(), checked, {}});
     emit changed();
     return count() - 1;
 }
@@ -138,14 +141,14 @@ bool ProfileStore::remove(int index, QString *error)
 QJsonObject ProfileStore::exportProfile(int index) const
 {
     const Profile profile = snapshot(index);
-    return {{"velixProfile", kFormatVersion},
-            {"name", profile.name},
-            {"automation", profile.automation},
-            {"files", profile.files}};
+    return {{"velixProfile", kFormatVersion}, {"name", profile.name}, {"automation", profile.automation}};
 }
 
-int ProfileStore::importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors)
+int ProfileStore::importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors,
+                                QJsonArray *files)
 {
+    if (files)
+        *files = QJsonArray();
     Profile profile;
     QString name;
     if (json.contains("velixProfile")) {
@@ -156,7 +159,8 @@ int ProfileStore::importProfile(const QJsonObject &json, const QString &fallback
         }
         name = json.value("name").toString();
         profile.automation = json.value("automation").toObject();
-        profile.files = json.value("files").toArray();
+        if (files)
+            *files = json.value("files").toArray();  // 以前导出的带着文件区：不放进这台电脑的，交给界面
     } else if (json.contains("flows") || json.contains("rules")) {
         profile.automation = json;  // 只有流程和规则的配置(「编辑 JSON」里那份)
     } else {

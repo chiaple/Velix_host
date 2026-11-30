@@ -1,5 +1,7 @@
 #include "data/configbundle.h"
 
+#include "data/filestore.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QJsonArray>
@@ -76,7 +78,7 @@ QString label(Part part)
     case Part::Flows:
         return QCoreApplication::translate("ConfigBundle", "流程和触发规则(所有方案)");
     case Part::Files:
-        return QCoreApplication::translate("ConfigBundle", "文件区(所有方案)");
+        return QCoreApplication::translate("ConfigBundle", "文件区(这台电脑上的文件路径，换电脑多半对不上)");
     case Part::Protocols:
         return QCoreApplication::translate("ConfigBundle", "自定义协议(帧格式定义)");
     case Part::Connection:
@@ -112,12 +114,23 @@ QJsonObject flowsPart(const QJsonObject &profiles)
     return onlyField(profiles, QStringLiteral("automation"), true);
 }
 
-QJsonObject filesPart(const QJsonObject &profiles)
+QJsonObject filesPart(const QJsonArray &files)
 {
-    return onlyField(profiles, QStringLiteral("files"), false);
+    return {{"files", files}};
 }
 
-QJsonObject mergeProfiles(const QJsonObject &current, const QJsonObject &flows, const QJsonObject &files)
+QJsonArray filesFromPart(const QJsonObject &part)
+{
+    if (part.contains("files"))
+        return part.value("files").toArray();
+    // 以前的版本按方案分开：{"list": [{"id", "name", "files"}]}，合成一份
+    QList<QJsonArray> areas;
+    for (const QJsonValue &value : part.value("list").toArray())
+        areas.append(value.toObject().value("files").toArray());
+    return FileStore::mergeJson(areas);
+}
+
+QJsonObject mergeProfiles(const QJsonObject &current, const QJsonObject &flows)
 {
     QJsonArray list = current.value("list").toArray();
 
@@ -140,7 +153,6 @@ QJsonObject mergeProfiles(const QJsonObject &current, const QJsonObject &flows, 
         }
     };
     mergeField(flows, QStringLiteral("automation"));
-    mergeField(files, QStringLiteral("files"));
 
     QString currentId = current.value("current").toString();
     const QString importedCurrent = flows.value("current").toString();

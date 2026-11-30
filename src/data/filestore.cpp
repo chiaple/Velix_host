@@ -1,5 +1,9 @@
 #include "data/filestore.h"
 
+#include <QSet>
+
+#include <QDirIterator>
+#include <QHash>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
@@ -435,4 +439,143 @@ void FileStore::loadJson(const QJsonArray &array)
         m_files.append(file);
     }
     emit changed();
+}
+
+QJsonArray FileStore::mergeJson(const QList<QJsonArray> &arrays)
+{
+    QJsonArray merged;
+    QSet<QString> ids;
+    QSet<QString> namePaths;
+    QSet<QString> folders;
+    QSet<QString> tags;
+    for (const QJsonArray &array : arrays) {
+        for (const QJsonValue &value : array) {
+            QJsonObject json = value.toObject();
+            if (json.value("type").toString() == QLatin1String("folder")) {
+                const QString name = json.value("name").toString();
+                if (!folders.contains(name)) {
+                    folders.insert(name);
+                    merged.append(json);
+                }
+                continue;
+            }
+            const QString id = json.value("id").toString();
+            const QString namePath = json.value("name").toString() + QLatin1Char('\n') + json.value("path").toString();
+            if ((!id.isEmpty() && ids.contains(id)) || namePaths.contains(namePath))
+                continue;
+            ids.insert(id);
+            namePaths.insert(namePath);
+            QJsonArray kept;
+            for (const QJsonValue &tag : json.value("tags").toArray()) {
+                const QString text = tag.toString().trimmed();
+                if (text.isEmpty() || tags.contains(text))
+                    continue;
+                tags.insert(text);
+                kept.append(text);
+            }
+            if (kept.isEmpty())
+                json.remove("tags");
+            else
+                json.insert("tags", kept);
+            merged.append(json);
+        }
+    }
+    return merged;
+}
+
+namespace {
+
+// 路径拆成一层一层(Windows 的 \ 也认)，比较时不分大小写
+QStringList pathParts(const QString &path)
+{
+    QString normal = path;
+    normal.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    return normal.toLower().split(QLatin1Char('/'), Qt::SkipEmptyParts);
+}
+
+// 两个路径从文件名往上数，有几层文件夹名一样(文件名本身不算)
+int sameTail(const QStringList &a, const QStringList &b)
+{
+    int same = 0;
+    for (qsizetype i = 2; i <= qMin(a.size(), b.size()); ++i) {
+        if (a.at(a.size() - i) != b.at(b.size() - i))
+            break;
+        ++same;
+    }
+    return same;
+}
+
+} // namespace
+
+int FileStore::missingCount() const
+{
+    int missing = 0;
+    for (const FileEntry &file : m_files)
+        missing += QFileInfo::exists(file.path) ? 0 : 1;
+    return missing;
+}
+
+FileStore::Relink FileStore::findMissingIn(const QString &folder, int maxFiles) const
+{
+    Relink result;
+    // 要找的文件名(小写) → 文件区里哪几个文件要它
+    QHash<QString, QList<int>> wanted;
+    for (int i = 0; i < m_files.size(); ++i) {
+        if (QFileInfo::exists(m_files.at(i).path))
+            continue;
+        const QStringList parts = pathParts(m_files.at(i).path);
+        if (parts.isEmpty())
+            result.notFound.append(i);
+        else
+            wanted[parts.last()].append(i);
+    }
+    if (wanted.isEmpty())
+        return result;
+
+    // 不加 QDir::Hidden：隐藏的文件和文件夹都不列出来，也就不会进去
+    QHash<QString, QStringList> candidates;
+    QDirIterator it(folder, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    int scanned = 0;
+    while (it.hasNext()) {
+        const QString path = it.next();
+        if (++scanned > maxFiles) {
+            result.stopped = true;
+            break;
+        }
+        const QString name = it.fileName().toLower();
+        if (wanted.contains(name))
+            candidates[name].append(path);
+    }
+
+    for (auto entry = wanted.cbegin(); entry != wanted.cend(); ++entry) {
+        const QStringList paths = candidates.value(entry.key());
+        for (int index : entry.value()) {
+            if (paths.isEmpty()) {
+                result.notFound.append(index);
+                continue;
+            }
+            const QStringList old = pathParts(m_files.at(index).path);
+            int best = -1;
+            QString bestPath;
+            bool tie = false;
+            for (const QString &path : paths) {
+                const int score = sameTail(old, pathParts(path));
+                if (score > best) {
+                    best = score;
+                    bestPath = path;
+                    tie = false;
+                } else if (score == best) {
+                    tie = true;
+                }
+            }
+            if (tie)
+                result.ambiguous.append(index);
+            else
+                result.found.append({index, bestPath});
+        }
+    }
+    std::sort(result.found.begin(), result.found.end());
+    std::sort(result.ambiguous.begin(), result.ambiguous.end());
+    std::sort(result.notFound.begin(), result.notFound.end());
+    return result;
 }

@@ -6,6 +6,7 @@
 #include <QDir>
 
 #include "data/configbundle.h"
+#include "data/filestore.h"
 #include "data/safeconfigfile.h"
 
 namespace {
@@ -49,7 +50,7 @@ private slots:
     void splitProfiles();
     void mergeOnlyFlowsKeepsFiles();
     void mergeAddsNewProfiles();
-    void mergeKeepsCurrentWhenFlowsNotImported();
+    void mergeFileAreas();
     void safeConfigRecoversBackup();
     void backupFailureKeepsOriginal();
 };
@@ -124,11 +125,16 @@ void TestConfigBundle::splitProfiles()
     const QJsonObject flows = ConfigBundle::flowsPart(profiles);
     QCOMPARE(flows.value("current").toString(), QString("b"));
     QCOMPARE(flowName(find(flows, "b")), QString("烧录"));
-    QVERIFY(!find(flows, "b").contains("files"));  // 只导出流程时不带文件区
+    QVERIFY(!find(flows, "b").contains("files"));  // 流程那部分不带文件区
 
-    const QJsonObject files = ConfigBundle::filesPart(profiles);
-    QCOMPARE(fileName(find(files, "a")), QString("fw.bin"));
-    QVERIFY(!find(files, "a").contains("automation"));
+    // 文件区：这台电脑共用的一份，原样包进去、取出来
+    const QJsonArray area{QJsonObject{{"id", "f1"}, {"name", "fw"}, {"path", "/tmp/fw.bin"}}};
+    QCOMPARE(ConfigBundle::filesFromPart(ConfigBundle::filesPart(area)), area);
+    // 以前的版本按方案分开存：合成一份
+    const QJsonObject old{{"list", QJsonArray{profile("a", "调试", "握手", "fw.bin"), profile("b", "量产", "烧录", "app.bin")}}};
+    const QJsonArray merged = ConfigBundle::filesFromPart(old);
+    QCOMPARE(merged.size(), 2);
+    QCOMPARE(merged.at(1).toObject().value("name").toString(), QString("app.bin"));
 }
 
 void TestConfigBundle::mergeOnlyFlowsKeepsFiles()
@@ -136,10 +142,10 @@ void TestConfigBundle::mergeOnlyFlowsKeepsFiles()
     const QJsonObject current{{"current", "a"}, {"list", QJsonArray{profile("a", "调试", "旧流程", "本机.bin")}}};
     const QJsonObject imported{{"current", "a"}, {"list", QJsonArray{profile("a", "调试(新)", "新流程", "别人.bin")}}};
 
-    const QJsonObject merged = ConfigBundle::mergeProfiles(current, ConfigBundle::flowsPart(imported), {});
+    const QJsonObject merged = ConfigBundle::mergeProfiles(current, ConfigBundle::flowsPart(imported));
     const QJsonObject a = find(merged, "a");
     QCOMPARE(flowName(a), QString("新流程"));    // 流程换成文件里的
-    QCOMPARE(fileName(a), QString("本机.bin"));  // 文件区没导入，保持原样
+    QCOMPARE(fileName(a), QString("本机.bin"));  // 别的东西不动
     QCOMPARE(a.value("name").toString(), QString("调试(新)"));
 }
 
@@ -148,25 +154,29 @@ void TestConfigBundle::mergeAddsNewProfiles()
     const QJsonObject current{{"current", "a"}, {"list", QJsonArray{profile("a", "调试", "握手", "fw.bin")}}};
     const QJsonObject imported{{"current", "b"}, {"list", QJsonArray{profile("b", "量产", "烧录", "app.bin")}}};
 
-    const QJsonObject merged =
-        ConfigBundle::mergeProfiles(current, ConfigBundle::flowsPart(imported), ConfigBundle::filesPart(imported));
+    const QJsonObject merged = ConfigBundle::mergeProfiles(current, ConfigBundle::flowsPart(imported));
     QCOMPARE(merged.value("list").toArray().size(), 2);  // 现有的方案保留
     QCOMPARE(flowName(find(merged, "a")), QString("握手"));
     QCOMPARE(flowName(find(merged, "b")), QString("烧录"));
-    QCOMPARE(fileName(find(merged, "b")), QString("app.bin"));
-    QCOMPARE(merged.value("current").toString(), QString("b"));  // 导入了流程：当前方案跟着文件
+    QVERIFY(!find(merged, "b").contains("files"));
+    QCOMPARE(merged.value("current").toString(), QString("b"));  // 当前方案跟着文件
 }
 
-void TestConfigBundle::mergeKeepsCurrentWhenFlowsNotImported()
+// 几份文件区合成一份：同编号 / 同名同路径只留前面的，标签冲突时前面的留着
+void TestConfigBundle::mergeFileAreas()
 {
-    const QJsonObject current{{"current", "a"}, {"list", QJsonArray{profile("a", "调试", "握手", "fw.bin")}}};
-    const QJsonObject imported{{"current", "b"}, {"list", QJsonArray{profile("b", "量产", "烧录", "app.bin")}}};
-
-    const QJsonObject merged = ConfigBundle::mergeProfiles(current, {}, ConfigBundle::filesPart(imported));
-    QCOMPARE(merged.value("current").toString(), QString("a"));
-    const QJsonObject b = find(merged, "b");
-    QCOMPARE(fileName(b), QString("app.bin"));
-    QVERIFY(!b.contains("automation"));  // 新方案没导入流程：流程是空的
+    const QJsonArray first{QJsonObject{{"type", "folder"}, {"name", "主控"}},
+                           QJsonObject{{"id", "f1"}, {"name", "fw"}, {"path", "/a/fw.bin"}, {"tags", QJsonArray{"7583"}}}};
+    const QJsonArray second{QJsonObject{{"type", "folder"}, {"name", "主控"}},
+                            QJsonObject{{"id", "f1"}, {"name", "fw 改名"}, {"path", "/b/fw.bin"}},          // 同编号
+                            QJsonObject{{"id", "f2"}, {"name", "fw"}, {"path", "/a/fw.bin"}},              // 同名同路径
+                            QJsonObject{{"id", "f3"}, {"name", "ee"}, {"path", "/a/ee.bin"},
+                                        {"tags", QJsonArray{"7583", "de14"}}}};                            // 标签冲突
+    const QJsonArray merged = FileStore::mergeJson({first, second});
+    QCOMPARE(merged.size(), 3);  // 一个文件夹 + f1 + f3
+    QCOMPARE(merged.at(1).toObject().value("path").toString(), QString("/a/fw.bin"));
+    QCOMPARE(merged.at(2).toObject().value("id").toString(), QString("f3"));
+    QCOMPARE(merged.at(2).toObject().value("tags").toArray(), (QJsonArray{"de14"}));
 }
 
 QTEST_GUILESS_MAIN(TestConfigBundle)

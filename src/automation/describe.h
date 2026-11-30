@@ -3,9 +3,9 @@
 #include <QString>
 
 #include "automation/flow.h"
+#include "data/filestore.h"
 
 class CommandStore;
-class FileStore;
 
 namespace Automation {
 
@@ -24,6 +24,17 @@ QString describeExtract(const Extract &extract);
 
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
+
+// 流程里「传输文件」步骤要的文件，这台电脑的文件区里找不到(或者好几个都对得上)的。
+// flows 用变量换成值以后的(AutomationStore::runtimeFlows)；文件写的是运行中才有值的 ${变量} 的跳过
+struct MissingFile
+{
+    QString flow;    // 流程的名字
+    QString key;     // 步骤里写的文件(名字或标签)
+    FileStore::Match match = FileStore::Match::Any;
+    QString reason;  // FileStore::find 说的原因
+};
+QList<MissingFile> missingTransferFiles(const QList<Flow> &flows, const FileStore &files);
 
 // 等待步骤等什么：按字节等是「字节 AA 55 ?? 00」，按行等跟 describeCheck 一样
 QString describeWait(const Step &step);

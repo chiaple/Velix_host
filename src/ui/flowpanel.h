@@ -7,6 +7,8 @@
 #include <QPointer>
 #include <QWidget>
 
+#include <QJsonArray>
+
 #include "data/filestore.h"  // 要用里面的 FileStore::Match，光写 class FileStore; 不够
 
 class GlowFader;
@@ -43,7 +45,7 @@ class FlowPanel : public QWidget
 
 public:
     FlowPanel(Automation::AutomationStore *store, Automation::ProfileStore *profiles, const CommandStore *commands,
-              const FileStore *files, QWidget *parent = nullptr);
+              FileStore *files, QWidget *parent = nullptr);
 
     // 运行状态。path 是「示例主流程 › 等版本号」这样的当前位置，没在运行时不用
     // flowId：正在跑的最外层流程的编号，按它找卡片发光(名字可能重复)；不传就沿用上次的
@@ -92,7 +94,7 @@ private:
 
     // ---- 方案 ----
     void rebuildProfiles();      // 下拉框按方案列表重新填
-    void switchProfile(int index);
+    void switchProfile(int index, const QJsonArray &carried = QJsonArray());
     // 换方案会停掉正在运行的流程：运行中先问一下，返回 true 表示可以继续
     bool confirmStop(const QString &action);
     void newProfile();
@@ -100,7 +102,9 @@ private:
     void removeProfile();
     void importProfile();
     void exportProfile();
-    void reportMissingFiles();   // 换过去的方案里有文件在这台电脑上找不到：提醒一下
+    // 换过去的方案里「传输文件」要的文件，这台电脑的文件区里没有：提醒一下。
+    // carried：导入的方案文件里带的文件区(以前的版本导出的)，里面有缺的就问要不要加进文件区
+    void reportMissingFiles(const QJsonArray &carried = QJsonArray());
 
     // 「格式说明」：预览格式说明(排好版)，底下两个复制按钮：
     //   复制给 AI —— 说明 + 当前方案的配置 + 写需求的地方，粘贴给 AI 就能让它照着写
@@ -111,7 +115,7 @@ private:
     Automation::AutomationStore *m_store;
     Automation::ProfileStore *m_profiles;
     const CommandStore *m_commands;
-    const FileStore *m_files;
+    FileStore *m_files;
     bool m_running = false;
     bool m_settingVariable = false;  // 正在换变量：弹窗抢走焦点时输入框又发一次「改完了」，不能再换一次
 

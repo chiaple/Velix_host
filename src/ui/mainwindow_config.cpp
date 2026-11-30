@@ -141,7 +141,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
     QJsonObject profiles;
     {
         QJsonObject layout;
-        m_profiles->save(&layout);  // 所有方案的流程和文件区
+        m_profiles->save(&layout);  // 所有方案的流程
         profiles = layout.value("profiles").toObject();
     }
 
@@ -170,7 +170,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             value = ConfigBundle::flowsPart(profiles);
             break;
         case Part::Files:
-            value = ConfigBundle::filesPart(profiles);
+            value = ConfigBundle::filesPart(m_files->toJson());
             break;
         case Part::Protocols:
             value = m_customProtocols->toJson();
@@ -511,14 +511,16 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
         m_workspace->restoreLayout(workspace);
     }
 
-    const bool flows = selected.contains(Part::Flows);
-    const bool files = selected.contains(Part::Files);
-    if (flows || files) {
+    // 文件区：跟这台电脑上的合在一起，同一个文件用导入的(恢复导入前配置时就回到备份的样子)
+    if (selected.contains(Part::Files))
+        m_files->loadJson(FileStore::mergeJson({ConfigBundle::filesFromPart(value(Part::Files).toObject()),
+                                                m_files->toJson()}));
+    if (selected.contains(Part::Flows)) {
         QJsonObject layout;
         m_profiles->save(&layout);
         const QJsonObject merged = ConfigBundle::mergeProfiles(layout.value("profiles").toObject(),
-                                                               flows ? value(Part::Flows).toObject() : QJsonObject(),
-                                                               files ? value(Part::Files).toObject() : QJsonObject());
+                                                               value(Part::Flows).toObject());
+        // 只给 "profiles"，不给 "files"：restore 不动文件区
         const QStringList errors = m_profiles->restore(QJsonObject{{"profiles", merged}});
         for (const QString &error : errors)
             m_console->appendInfo(tr("流程配置读不进来：%1").arg(error));

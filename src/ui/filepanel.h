@@ -68,6 +68,8 @@ private:
     void drop(const QMimeData *mime, const QString &folder);
     void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
+    // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
+    void findInFolder();
 
     FileStore *m_store;
     QVBoxLayout *m_rows;
@@ -75,6 +77,8 @@ private:
     QLabel *m_hint;
     QLineEdit *m_search;
     QLabel *m_noMatch;               // 搜不到时的提示
+    QWidget *m_missingRow = nullptr;  // 有文件找不到时：「有 N 个文件在这台电脑上找不到 [在文件夹里找…]」
+    QLabel *m_missingText = nullptr;
     QSet<QString> m_collapsed;       // 折叠起来的文件夹(记在 QSettings 里，下次打开还是折叠的)
     // 拖动：按下时在哪一行、按在哪。QPointer：那一行被删掉后自动变成空指针，不会指向已经释放的内存
     QPointer<QWidget> m_pressedRow;

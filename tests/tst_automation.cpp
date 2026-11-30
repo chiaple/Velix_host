@@ -321,6 +321,7 @@ private slots:
     void hexVariables();
     void bytePattern();
     void waitForBytes();
+    void missingTransferFiles();
     void storeVariables();
     void fileTags();
     void variableFileBy();
@@ -1718,7 +1719,7 @@ void TestAutomation::startWithDelay()
     QVERIFY(device.received.isEmpty());
 }
 
-// 方案：新建、切换(各自的流程和文件区互不影响)、改名、删除，存进布局再读回来
+// 方案：新建、切换(各自的流程互不影响，文件区共用)、改名、删除，存进布局再读回来
 void TestAutomation::profilesSwitchAndSave()
 {
     CommandStore commands;
@@ -1748,16 +1749,16 @@ void TestAutomation::profilesSwitchAndSave()
     QCOMPARE(profiles.at(aging).name, QString("老化测试"));  // 去掉两边的空格
     QCOMPARE(profiles.currentIndex(), 0);  // 新建不切换
 
-    // 切到新方案：空的
+    // 切到新方案：流程是空的，文件区还是这台电脑的那份
     QSignalSpy rulesChanged(&automation, &AutomationStore::rulesChanged);
     QVERIFY(profiles.switchTo(aging).isEmpty());
     QCOMPARE(profiles.currentName(), QString("老化测试"));
     QCOMPARE(automation.flows().size(), 0);
     QCOMPARE(automation.rules().size(), 0);
-    QCOMPARE(files.count(), 0);
+    QCOMPARE(files.count(), 1);
     QVERIFY(rulesChanged.count() > 0);  // 规则引擎会跟着换
 
-    // 在新方案里加一个流程、一个文件，切回去再切回来，各自的内容都在
+    // 在新方案里加一个流程、一个文件，切回去再切回来：流程各是各的，文件两边都看得到
     const QJsonObject oneFlow = QJsonDocument::fromJson(R"({"flows": [{"id": "Aging", "name": "老化",
         "steps": [{"type": "log", "message": "开始"}]}]})").object();
     QVERIFY(automation.load(oneFlow, &commands, nullptr));
@@ -1767,11 +1768,11 @@ void TestAutomation::profilesSwitchAndSave()
     files.add(entry);
     QVERIFY(profiles.switchTo(0).isEmpty());
     QCOMPARE(int(automation.flows().size()), exampleFlows);
-    QCOMPARE(files.at(0).name, QString("固件"));
+    QCOMPARE(files.count(), 2);
     QVERIFY(profiles.switchTo(aging).isEmpty());
     QCOMPARE(automation.flows().size(), 1);
     QCOMPARE(automation.flows().first().id, QString("Aging"));
-    QCOMPARE(files.at(0).name, QString("老化脚本"));
+    QCOMPARE(files.at(1).name, QString("老化脚本"));
 
     // 改名：不能跟别的重名，跟自己一样可以
     QVERIFY(!profiles.rename(aging, "默认", &error));
@@ -1782,6 +1783,9 @@ void TestAutomation::profilesSwitchAndSave()
     QJsonObject layout;
     profiles.save(&layout);
     QCOMPARE(layout.value("automation").toObject().value("flows").toArray().size(), 1);  // 旧版本程序也能读到当前方案
+    QCOMPARE(layout.value("files").toArray().size(), 2);  // 文件区只存一份
+    for (const QJsonValue &item : layout.value("profiles").toObject().value("list").toArray())
+        QVERIFY(!item.toObject().contains("files"));
     AutomationStore automation2;
     FileStore files2;
     ProfileStore profiles2(&automation2, &files2, &commands);
@@ -1791,7 +1795,32 @@ void TestAutomation::profilesSwitchAndSave()
     QCOMPARE(automation2.flows().first().id, QString("Aging"));
     QVERIFY(profiles2.switchTo(0).isEmpty());
     QCOMPARE(int(automation2.flows().size()), exampleFlows);
+    QCOMPARE(files2.count(), 2);
     QCOMPARE(files2.at(0).path, QString("/tmp/fw.bin"));
+
+    // 以前的布局：每个方案各有一份文件区，读进来合成一份(当前方案的在前面，标签冲突时留它的)
+    const QJsonObject oldLayout = QJsonDocument::fromJson(R"json({"profiles": {"current": "p2", "list": [
+        {"id": "p1", "name": "调试", "automation": {}, "files": [{"id": "a", "name": "A", "path": "/a.bin", "tags": ["7583"]}]},
+        {"id": "p2", "name": "量产", "automation": {}, "files": [{"id": "b", "name": "B", "path": "/b.bin", "tags": ["7583"]}]}]},
+        "files": [{"id": "b", "name": "B", "path": "/b.bin", "tags": ["7583"]}]})json").object();
+    AutomationStore automation3;
+    FileStore files3;
+    ProfileStore profiles3(&automation3, &files3, &commands);
+    QVERIFY(profiles3.restore(oldLayout).isEmpty());
+    QCOMPARE(files3.count(), 2);
+    QCOMPARE(files3.at(files3.find("7583")).id, QString("b"));
+    QVERIFY(files3.at(files3.indexOf("a")).tags.isEmpty());
+    // 只给方案、不给文件区(导入配置时只合流程)：文件区不动
+    QJsonObject onlyProfiles = oldLayout.value("profiles").toObject();
+    QJsonArray withoutFiles;
+    for (const QJsonValue &item : onlyProfiles.value("list").toArray()) {
+        QJsonObject profile = item.toObject();
+        profile.remove("files");
+        withoutFiles.append(profile);
+    }
+    onlyProfiles.insert("list", withoutFiles);
+    QVERIFY(profiles3.restore(QJsonObject{{"profiles", onlyProfiles}}).isEmpty());
+    QCOMPARE(files3.count(), 2);
 
     // 删除：删当前的会换到旁边那个；最后一个删不了
     QVERIFY(profiles2.remove(0, &error));
@@ -1825,7 +1854,7 @@ void TestAutomation::profilesImportExport()
     const QJsonObject exported = profiles.exportProfile(0);
     QCOMPARE(exported.value("velixProfile").toInt(), ProfileStore::kFormatVersion);
     QCOMPARE(exported.value("name").toString(), QString("默认"));
-    QCOMPARE(exported.value("files").toArray().size(), 1);
+    QVERIFY(!exported.contains("files"));  // 文件区是这台电脑的，不跟方案走
 
     // 导入：重名就加 (2)，不切换过去
     QStringList errors;
@@ -1836,12 +1865,20 @@ void TestAutomation::profilesImportExport()
     QCOMPARE(profiles.currentIndex(), 0);
     QVERIFY(profiles.switchTo(copy).isEmpty());
     QCOMPARE(automation.flows().size(), AutomationStore::example().value("flows").toArray().size());
-    QCOMPARE(files.at(0).path, QString("/tmp/fw.bin"));
+    QCOMPARE(files.count(), 1);
 
-    // 只有流程和规则的配置(比如 boot5.json)：用文件名当名字，文件区是空的
-    const int bare = profiles.importProfile(AutomationStore::example(), "boot5", &errors);
+    // 以前导出的方案带着文件区：交出来，不放进这台电脑的文件区
+    QJsonObject oldExport = exported;
+    oldExport.insert("files", QJsonArray{QJsonObject{{"id", "x"}, {"name", "别人的"}, {"path", "D:/fw.bin"}}});
+    QJsonArray carried;
+    QVERIFY(profiles.importProfile(oldExport, "旧", &errors, &carried) >= 0);
+    QCOMPARE(carried.size(), 1);
+    QCOMPARE(files.count(), 1);
+
+    // 只有流程和规则的配置(比如 boot5.json)：用文件名当名字
+    const int bare = profiles.importProfile(AutomationStore::example(), "boot5", &errors, &carried);
     QCOMPARE(profiles.at(bare).name, QString("boot5"));
-    QCOMPARE(profiles.snapshot(bare).files.size(), 0);
+    QVERIFY(carried.isEmpty());
 
     // 流程写错了：不导入，原因写清楚
     const int count = profiles.count();
@@ -2111,6 +2148,40 @@ void TestAutomation::waitForBytes()
         {"type": "wait", "bytes": "AA ${speed:u8}", "timeoutMs": 100},
         {"type": "log", "message": "${speed}"}]}]})json").object();
     QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+}
+
+// 流程「传输文件」要的文件，这台电脑的文件区里有没有(导入、切换方案后提醒)
+void TestAutomation::missingTransferFiles()
+{
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {"FLASH_TARGET": {"value": "7583", "fileBy": "tag"}},
+        "flows": [{"id": "F", "name": "固件更新", "steps": [
+            {"type": "transfer", "file": "${FLASH_TARGET}"},
+            {"type": "if", "condition": {"op": "exists"}, "then": [
+                {"type": "transfer", "file": "EE", "fileBy": "name"},
+                {"type": "transfer", "file": "EE", "fileBy": "name"}]},
+            {"type": "set", "name": "PICK", "value": "x"},
+            {"type": "transfer", "file": "${PICK}"}]}]})json").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FileStore files;
+    QList<MissingFile> missing = Automation::missingTransferFiles(store.runtimeFlows(), files);
+    QCOMPARE(missing.size(), 2);  // ${PICK} 运行中才有值，不算；EEPROM 两步只记一次
+    QCOMPARE(missing.at(0).flow, QString("固件更新"));
+    QCOMPARE(missing.at(0).key, QString("7583"));
+    QCOMPARE(missing.at(0).match, FileStore::Match::Tag);
+    QCOMPARE(missing.at(1).key, QString("EE"));
+
+    FileEntry flash;
+    flash.name = "PINE102V1030215-7583";
+    flash.tags = {"7583"};
+    files.add(flash);
+    FileEntry ee;
+    ee.name = "EE";
+    files.add(ee);
+    QVERIFY(Automation::missingTransferFiles(store.runtimeFlows(), files).isEmpty());
 }
 
 void TestAutomation::storeVariables()

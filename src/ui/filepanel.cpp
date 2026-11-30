@@ -2,6 +2,7 @@
 #include "ui/elidedlabel.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QDialog>
 #include <QApplication>
 #include <QComboBox>
@@ -105,9 +106,23 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
-    m_hint->setText(tr("还没有文件\n\n点「＋ 添加文件」选一个要发给设备的文件(比如固件)，"
-                       "设好用 YMODEM、XMODEM 还是原样发送；也可以直接把文件拖进来。\n\n"
-                       "这里只记文件的位置，重新编译覆盖以后发的就是新的"));
+    m_hint->setText(tr("还没有文件\n\n点「＋ 添加文件」选一个要发给设备的文件(比如固件)，也可以直接把文件拖进来。"
+                       "怎么传在发送时或者流程的「传输文件」步骤里选。\n\n"
+                       "这里只记文件的位置，重新编译覆盖以后发的就是新的。文件区是这台电脑自己的，所有方案共用，导出方案不带它"));
+
+    // 换了电脑、文件挪了地方：一行提示 + 「在文件夹里找…」
+    m_missingRow = new QWidget(this);
+    m_missingText = new QLabel(m_missingRow);
+    m_missingText->setProperty("role", "hintError");
+    m_missingText->setWordWrap(true);
+    auto *findButton = new QPushButton(tr("在文件夹里找…"), m_missingRow);
+    findButton->setObjectName(QStringLiteral("findMissingFiles"));
+    findButton->setToolTip(tr("选一个文件夹(比如放固件的文件夹)，按文件名把找不到的文件一次对上，子文件夹也会找"));
+    connect(findButton, &QPushButton::clicked, this, &FilePanel::findInFolder);
+    auto *missingLayout = new QHBoxLayout(m_missingRow);
+    missingLayout->setContentsMargins(0, 0, 0, 0);
+    missingLayout->addWidget(m_missingText, 1);
+    missingLayout->addWidget(findButton);
 
     auto *list = new QWidget;
     m_rows->setContentsMargins(0, 0, 0, 0);
@@ -126,6 +141,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addLayout(buttons);
+    layout->addWidget(m_missingRow);
     layout->addWidget(m_search);
     layout->addWidget(m_noMatch);
     layout->addWidget(m_hint, 1);
@@ -219,6 +235,9 @@ void FilePanel::rebuild()
     const bool empty = m_store->count() == 0 && folders.isEmpty();
     m_search->setVisible(!empty);
     m_hint->setVisible(empty && HelpText::shown());  // 关了说明文字就空着
+    const int missing = m_store->missingCount();
+    m_missingText->setText(tr("有 %1 个文件在这台电脑上找不到").arg(missing));
+    m_missingRow->setVisible(missing > 0);
     m_scroll->setVisible(!empty);
 }
 
@@ -698,4 +717,35 @@ void FilePanel::remove(const QString &id)
                                               tr("从文件区移除「%1」？电脑上的文件不会删").arg(m_store->at(index).name));
     if (answer == QMessageBox::Yes)
         m_store->remove(index);
+}
+
+void FilePanel::findInFolder()
+{
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("在哪个文件夹里找"), QDir::homePath());
+    if (folder.isEmpty())
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);  // 文件夹大的话要翻一会儿
+    const FileStore::Relink result = m_store->findMissingIn(folder);
+    QApplication::restoreOverrideCursor();
+
+    for (const auto &[index, path] : result.found) {
+        FileEntry entry = m_store->at(index);
+        entry.path = path;
+        m_store->update(index, entry);
+    }
+    QStringList parts;
+    parts.append(tr("找回了 %1 个文件。").arg(result.found.size()));
+    auto names = [this](const QList<int> &indexes) {
+        QStringList lines;
+        for (int index : indexes)
+            lines.append(tr("「%1」 %2").arg(m_store->at(index).name, m_store->at(index).fileName()));
+        return lines.join('\n');
+    };
+    if (!result.ambiguous.isEmpty())
+        parts.append(tr("这些有好几个同名的文件，分不出该用哪个，点它旁边的 ⚙ 自己选：\n%1").arg(names(result.ambiguous)));
+    if (!result.notFound.isEmpty())
+        parts.append(tr("这些在这个文件夹里没找到，可以换个文件夹再找，或者点 ⚙ 自己选：\n%1").arg(names(result.notFound)));
+    if (result.stopped)
+        parts.append(tr("文件夹里的文件太多，翻到一部分就停了，可以选小一点的文件夹再找一次"));
+    QMessageBox::information(this, tr("在文件夹里找"), parts.join(QStringLiteral("\n\n")));
 }

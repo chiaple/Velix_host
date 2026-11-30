@@ -4,6 +4,7 @@
 #include <QJsonArray>
 #include <QList>
 #include <QObject>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 
@@ -39,7 +40,8 @@ struct FileEntry
     static quint32 crc32(QByteArrayView data);
 };
 
-// 文件区：所有文件，按列表顺序。存进工作台布局文件的 "files"(跟指令一样)
+// 文件区：所有文件，按列表顺序。存进工作台布局文件的 "files"(跟指令一样)。
+// 文件放在电脑上哪儿是每台电脑自己的事：文件区属于这台电脑，所有方案共用；导出 / 导入方案不带它
 class FileStore : public QObject
 {
     Q_OBJECT
@@ -94,12 +96,29 @@ public:
     // 用户输入的「0x1234, Flash」拆成标签：中英文逗号、空格都能分隔，去掉空的和重复的
     static QStringList parseTags(const QString &text);
 
+    // 在文件夹里找回：文件区里路径在这台电脑上不存在的文件，到 folder(连同子文件夹)里按文件名找。
+    // 文件名不分大小写；同名的有好几个时，挑路径最后几层文件夹名跟原来一样多的那个，还分不出来就不选(免得烧错)。
+    // 隐藏的文件夹不进去；翻过的文件超过 maxFiles 个就停下(选了整个硬盘也不会一直翻)
+    struct Relink
+    {
+        QList<QPair<int, QString>> found;  // 文件区里第几个 → 找到的新路径
+        QList<int> ambiguous;              // 有好几个同名的、分不出该用哪个
+        QList<int> notFound;
+        bool stopped = false;              // 翻到上限停下了，可能还有没翻到的
+    };
+    Relink findMissingIn(const QString &folder, int maxFiles = 200000) const;
+    int missingCount() const;  // 路径在这台电脑上不存在的文件有几个
+
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
     void update(int index, const FileEntry &file);
     void remove(int index);
 
     QJsonArray toJson() const;
     void loadJson(const QJsonArray &array);
+    // 几份文件区(toJson 的格式)合成一份：老布局里每个方案各有一份，现在合成这台电脑共用的一份。
+    // 同一个编号、或者名字和路径都一样的算同一个文件，只留前面那份；
+    // 标签已经打在前面某个文件上的，后面的文件去掉这个标签(同一个标签只能有一个文件，不然流程不知道传哪个)
+    static QJsonArray mergeJson(const QList<QJsonArray> &arrays);
 
 signals:
     void changed();

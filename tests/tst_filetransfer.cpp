@@ -1,6 +1,7 @@
 // 文件区和文件传输协议的测试。
 // 传输协议用一个"假接收方"测：它按 XMODEM / YMODEM 接收方的规矩解析收到的块、回 ACK / NAK，
 // 还能故意回错、装死、取消，看发送方处理得对不对。不用接板子
+#include <QDir>
 #include <QFile>
 #include <functional>
 #include <memory>
@@ -139,6 +140,7 @@ class TestFileTransfer : public QObject
 
 private slots:
     void checksums();
+    void findMissingFilesInFolder();
     void xmodemCrc();
     void xmodemChecksum();
     void xmodem1kBlockSizes();
@@ -407,6 +409,51 @@ void TestFileTransfer::leftoverBytesAfterFinish()
     RawTransfer raw(256, 0);
     raw.start(sampleData(10), "a.bin");
     QCOMPARE(raw.feed("hello"), qsizetype(0));  // 原样发送不看回复，设备的文字照常显示
+}
+
+// 换了电脑，文件区里的路径对不上：选一个文件夹，按文件名找回
+void TestFileTransfer::findMissingFilesInFolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString root = dir.path();
+    auto touch = [&](const QString &relative) {
+        QDir().mkpath(QFileInfo(root + "/" + relative).absolutePath());
+        QFile file(root + "/" + relative);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    };
+    touch("主程序/fw.bin");
+    touch("备份/fw.bin");
+    touch("测试程序/单相/a.bin");
+    touch(".hidden/b.bin");
+    touch("here.bin");
+
+    FileStore store;
+    auto add = [&](const QString &name, const QString &path) {
+        FileEntry entry;
+        entry.name = name;
+        entry.path = path;
+        store.add(entry);
+    };
+    add("主程序", "D:/桌面/主程序/fw.bin");      // 0：两个 fw.bin，跟「主程序」那个对得上一层
+    add("单相", "D:\\桌面\\测试程序\\单相\\A.BIN");  // 1：Windows 的 \、大小写不一样
+    add("说不清", "D:/别处/fw.bin");            // 2：两个 fw.bin 都对不上，不选
+    add("隐藏", "D:/x/b.bin");                 // 3：只在隐藏文件夹里，不算
+    add("本来就在", root + "/here.bin");        // 4：路径在，不管
+    QCOMPARE(store.missingCount(), 4);
+
+    const FileStore::Relink result = store.findMissingIn(root);
+    QCOMPARE(result.found.size(), 2);
+    QCOMPARE(result.found.at(0).first, 0);
+    QCOMPARE(QDir::cleanPath(result.found.at(0).second), QDir::cleanPath(root + "/主程序/fw.bin"));
+    QCOMPARE(result.found.at(1).first, 1);
+    QCOMPARE(QDir::cleanPath(result.found.at(1).second), QDir::cleanPath(root + "/测试程序/单相/a.bin"));
+    QCOMPARE(result.ambiguous, QList<int>{2});
+    QCOMPARE(result.notFound, QList<int>{3});
+    QVERIFY(!result.stopped);
+
+    QVERIFY(store.findMissingIn(root, 1).stopped);  // 翻到上限就停
 }
 
 QTEST_GUILESS_MAIN(TestFileTransfer)
