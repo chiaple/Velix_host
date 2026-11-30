@@ -97,7 +97,6 @@ private:
     QComboBox *m_flow = nullptr;     // 调用
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
-    QCheckBox *m_ownOptions = nullptr;
     TransferOptionsEditor *m_transfer = nullptr;
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;

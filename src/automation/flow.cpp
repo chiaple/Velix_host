@@ -281,7 +281,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("要写传哪个文件 file(文件区里的文件)"));
         if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
             return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
-        if (json.contains("transfer")) {  // 不写就用文件区里设好的
+        if (json.contains("transfer")) {  // 老流程没写：用老版本在文件上设的(见 FileEntry::legacyOptions)
             step.ownTransferOptions = true;
             if (!TransferOptions::fromJson(json.value("transfer").toObject(), step.transferOptions, &detail))
                 return fail(detail);

@@ -308,8 +308,8 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         }
         if (step.ownTransferOptions)
             text += QStringLiteral(" · ") + step.transferOptions.describe();
-        else if (entry)
-            text += QStringLiteral(" · ") + entry->options.describe();
+        else if (entry)  // 老流程没设传输方式：用老版本在文件上设的(没有就是默认的)
+            text += QStringLiteral(" · ") + entry->legacyOptions.describe();
         if (step.continueOnFail)
             text += QObject::tr(" · 失败也继续");
         return text;

@@ -392,7 +392,9 @@ QJsonArray FileStore::toJson() const
             array.append(QJsonObject{{"type", "folder"}, {"name", folder}});
     }
     for (const FileEntry &file : m_files) {
-        QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}, {"transfer", file.options.toJson()}};
+        QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}};
+        if (file.hasLegacyOptions)  // 老版本设的传输方式原样留着(老流程还要用)
+            json.insert("transfer", file.legacyOptions.toJson());
         if (!file.tags.isEmpty())
             json.insert("tags", QJsonArray::fromStringList(file.tags));
         if (!file.folder.isEmpty())
@@ -422,8 +424,11 @@ void FileStore::loadJson(const QJsonArray &array)
             if (!text.isEmpty() && !file.tags.contains(text))
                 file.tags.append(text);
         }
-        // 传输方式写坏了就用默认的，文件本身留着
-        TransferOptions::fromJson(json.value("transfer").toObject(), file.options, nullptr);
+        // 老版本在文件上设的传输方式：写坏了就用默认的，文件本身留着
+        if (json.contains("transfer")) {
+            file.hasLegacyOptions = true;
+            TransferOptions::fromJson(json.value("transfer").toObject(), file.legacyOptions, nullptr);
+        }
         if (file.id.isEmpty() || indexOf(file.id) >= 0)
             file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         rememberFolder(file.folder);

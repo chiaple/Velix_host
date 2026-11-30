@@ -142,7 +142,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
                 const FileEntry &file = m_files->at(i);
                 const QString id = file.id;
                 QAction *action = menus.value(file.folder, fileMenu)
-                                      ->addAction(tr("%1  ·  %2").arg(file.name, file.options.describe()));
+                                      ->addAction(file.name);  // 点了弹窗口选传输方式(见 MainWindow::sendFile)
                 connect(action, &QAction::triggered, this, [this, id] { emit sendFileRequested(id); });
             }
             // 空文件夹(里面和子文件夹里都没有文件)点开什么都没有，灰掉。倒着查：先查到子文件夹

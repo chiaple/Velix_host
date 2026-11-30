@@ -1471,7 +1471,6 @@ QString FlowPanel::aiText() const
             line += QStringLiteral("; tags: \"%1\"").arg(file.tags.join(QStringLiteral("\", \"")));
         if (!file.folder.isEmpty())
             line += QStringLiteral("; folder: %1").arg(file.folder);
-        line += QStringLiteral("; protocol: %1").arg(TransferOptions::protocolName(file.options.protocol));
         files.append(line);
     }
     return aiSpecText()

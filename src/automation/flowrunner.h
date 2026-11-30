@@ -120,7 +120,7 @@ signals:
     void sendRequested(const QByteArray &data, const QString &shown);
     void keptVariableChanged(const QString &name, const QString &value);
     // 要传文件区里的文件 file(fileBy：按名字 / 标签 / 都找)。
-    // ownOptions 为 false 用文件区里设好的传输方式，否则用 options(TransferOptions 的 JSON)。
+    // ownOptions 为 false(老流程没设)用老版本在文件上设的传输方式，否则用 options(TransferOptions 的 JSON)。
     // fileBy 放在最后：只接前三个参数的槽照样能连(Qt 允许槽比信号少几个参数)
     // 执行引擎不碰串口和文件，真正传由主窗口做，传完调 transferFinished
     void transferRequested(const QString &file, bool ownOptions, const QJsonObject &options, FileStore::Match fileBy);

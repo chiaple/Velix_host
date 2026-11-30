@@ -133,6 +133,7 @@
 #include "ui/sidebar.h"
 #include "ui/soundplayer.h"
 #include "ui/theme.h"
+#include "ui/transferoptionseditor.h"
 #include "ui/workspace.h"
 #include "ui/helptext.h"
 #include "ui/logsettings.h"
@@ -1816,19 +1817,62 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     m_reportTrigger.clear();
 }
 
+// 手动发文件(文件区的「发送」、命令行的「文件」菜单)：每次弹窗口选传输方式再发，传错方式板子那边没反应、容易误会。
+// 窗口里先填上次手动发用的；第一次用老版本在这个文件上设的；都没有用默认的(YMODEM)。
+// 流程的「传输文件」步骤在步骤里设好，不弹
 void MainWindow::sendFile(const QString &fileId)
 {
     const int index = m_files->indexOf(fileId);
     if (index < 0)
         return;
-    const FileEntry &file = m_files->at(index);
-    const QString label = tr("%1 · %2").arg(file.name, file.options.describe());
+    const FileEntry file = m_files->at(index);  // 拷一份：窗口开着时文件区可能变
+
+    TransferOptions options;
+    QSettings settings;
+    const QJsonObject last = QJsonDocument::fromJson(settings.value(QStringLiteral("transfer/lastManual")).toByteArray()).object();
+    if (!last.isEmpty())
+        TransferOptions::fromJson(last, options, nullptr);
+    else if (file.hasLegacyOptions)
+        options = file.legacyOptions;
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("发送文件"));
+    auto *what = new QLabel(tr("「%1」 · %2").arg(file.name, QDir::toNativeSeparators(file.path)), &dialog);
+    what->setProperty("role", "commandContent");
+    what->setWordWrap(true);
+    auto *editor = new TransferOptionsEditor(&dialog);
+    editor->setObjectName(QStringLiteral("manualTransferOptions"));
+    editor->setValue(options);
+    auto *note = new QLabel(tr("按设备那边怎么收来选(Bootloader 用的协议)。下次手动发会先填上这次选的；"
+                               "流程的「传输文件」步骤在步骤里设"),
+                            &dialog);
+    note->setProperty("role", "hint");
+    note->setWordWrap(true);
+    HelpText::attach(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("发送"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("role", "primary");
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(what);
+    layout->addWidget(editor);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    options = editor->value();
+    settings.setValue(QStringLiteral("transfer/lastManual"), QJsonDocument(options.toJson()).toJson(QJsonDocument::Compact));
+
+    const QString label = tr("%1 · %2").arg(file.name, options.describe());
     if (!confirmManualSend(label))  // 流程正在跑时，跟手动发命令一样先问一下
         return;
 
     QByteArray data;
     QString error;
-    if (!file.read(&data, &error) || !startTransfer(data, file.fileName(), file.options, label, false, &error)) {
+    if (!file.read(&data, &error) || !startTransfer(data, file.fileName(), options, label, false, &error)) {
         m_console->appendInfo(tr("没有发送文件：%1").arg(error));
         statusBar()->showMessage(tr("没有发送文件：%1").arg(error), 5000);
     }
@@ -1910,7 +1954,8 @@ void MainWindow::startFlowTransfer(const QString &file, bool ownOptions, const Q
         return;
     }
     const FileEntry &entry = m_files->at(index);
-    TransferOptions transfer = entry.options;
+    // 步骤里设了传输方式就用它；老流程没设的，用老版本在文件上设的(都没有就是默认的)
+    TransferOptions transfer = entry.legacyOptions;
     if (ownOptions && !TransferOptions::fromJson(options, transfer, &error)) {
         m_runner->transferFinished(false, error);
         return;

@@ -318,7 +318,6 @@ void TestFileTransfer::fileStore()
     FileEntry entry;
     entry.name = "固件";
     entry.path = path;
-    entry.options.protocol = TransferOptions::Protocol::Xmodem1K;
     const QString id = store.add(entry);
     QVERIFY(!id.isEmpty());
 
@@ -333,7 +332,20 @@ void TestFileTransfer::fileStore()
     QCOMPARE(copy.count(), 1);
     QCOMPARE(copy.at(0).id, id);
     QCOMPARE(copy.at(0).path, path);
-    QCOMPARE(copy.at(0).options.protocol, TransferOptions::Protocol::Xmodem1K);
+    // 文件不再带传输方式(流程步骤里设、手动发时选)：新文件存出来没有 "transfer"
+    QVERIFY(!store.toJson().last().toObject().contains("transfer"));
+    QVERIFY(!copy.at(0).hasLegacyOptions);
+    // 老版本存的文件带着传输方式：读进来记成 legacyOptions，原样存回去(老流程还要用)
+    QJsonArray old = store.toJson();
+    QJsonObject oldFile = old.last().toObject();
+    oldFile.insert("transfer", QJsonObject{{"protocol", "xmodem1k"}, {"handshakeTimeoutMs", 5000}});
+    old.replace(old.size() - 1, oldFile);
+    FileStore legacy;
+    legacy.loadJson(old);
+    QVERIFY(legacy.at(0).hasLegacyOptions);
+    QCOMPARE(legacy.at(0).legacyOptions.protocol, TransferOptions::Protocol::Xmodem1K);
+    QCOMPARE(legacy.at(0).legacyOptions.handshakeTimeoutMs, 5000);
+    QVERIFY(legacy.toJson().last().toObject().contains("transfer"));
 
     // 文件被删了：读的时候说清楚
     QFile::remove(path);

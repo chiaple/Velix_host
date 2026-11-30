@@ -297,10 +297,6 @@ QWidget *FilePanel::createRow(int index)
     // 名字放不下时末尾变「…」：文件名大多没有空格，折行折不开，硬切会切在半个字母上压住旁边的标签
     auto *name = new ElidedLabel(entry.name, row);
     name->setProperty("role", "commandName");
-    auto *tag = new QLabel(TransferOptions::protocolName(entry.options.protocol).toUpper(), row);
-    tag->setProperty("role", "commandTag");
-    tag->setToolTip(entry.options.describe());
-    tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
     bool missing = false;
     auto *info = new ElidedLabel(fileInfoText(entry, &missing), row);
@@ -328,14 +324,13 @@ QWidget *FilePanel::createRow(int index)
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
-    grid->addWidget(tag, 0, 1, Qt::AlignVCenter);
     grid->setColumnStretch(0, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
     grid->addWidget(send, 0, 3);
     grid->addWidget(editButton, 0, 4);
     grid->addWidget(removeButton, 0, 5);
     grid->addWidget(info, 1, 0, 1, 6);
 
-    // 标签一个个排成小方块，跟上面的协议标签同一种样子
+    // 标签一个个排成小方块
     if (!entry.tags.isEmpty()) {
         auto *tags = new QHBoxLayout;
         tags->setSpacing(4);
@@ -634,9 +629,6 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     pathRow->addWidget(path, 1);
     pathRow->addWidget(browse);
 
-    auto *options = new TransferOptionsEditor(&dialog);
-    options->setValue(entry.options);
-
     auto *info = new QLabel(&dialog);
     info->setWordWrap(true);
 
@@ -682,7 +674,6 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     form->addRow(QString(), tagError);
     form->addRow(tr("文件"), pathRow);
     form->addRow(QString(), info);
-    form->addRow(options);
     form->addRow(buttons);
     form->setSizeConstraint(QLayout::SetFixedSize);
 
@@ -692,7 +683,6 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     entry.name = name->text().trimmed().isEmpty() ? QFileInfo(entry.path).fileName() : name->text().trimmed();
     entry.tags = FileStore::parseTags(tags->text());
     entry.folder = folder->currentText().trimmed();
-    entry.options = options->value();
     if (index >= 0)
         m_store->update(index, entry);
     else

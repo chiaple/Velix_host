@@ -9,7 +9,9 @@
 
 #include "comm/filetransfer.h"
 
-// 文件区里的一个文件：起个名字，记住它在电脑上的位置和默认怎么传。
+// 文件区里的一个文件：起个名字，记住它在电脑上的位置。
+// 怎么传(XMODEM、YMODEM、STM32 ISP……、等接收方多久)不归文件管：跟要烧的设备、发文件之前做了什么有关，
+// 流程的「传输文件」步骤里设，手动发时弹窗口选(记住上次的)。
 //
 // 只记路径，不把文件内容存进来：每次发送前重新从磁盘读。
 // 改完固件重新编译、覆盖了同名文件，下次发的就是新的，不用重新添加
@@ -24,7 +26,10 @@ struct FileEntry
     // 流程找文件不看它。空的算「未分类」
     QString folder;
     QString path;  // 电脑上的完整路径
-    TransferOptions options;  // 默认的传输方式
+    // 老版本在文件上设的传输方式(界面上不再显示，原样存回去)：老流程里没设传输方式的「传输文件」步骤用它，
+    // 编辑这种步骤时先填上它；手动发第一次也先填上它。新加的文件没有
+    TransferOptions legacyOptions;
+    bool hasLegacyOptions = false;
 
     QString fileName() const;  // 路径里的文件名部分，YMODEM 发给接收方
     // 读出文件内容。文件不在了、读不了返回 false，error 里写原因
