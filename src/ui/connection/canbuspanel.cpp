@@ -41,7 +41,7 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     , m_canFd(new QCheckBox(QStringLiteral("CAN FD"), this))
     , m_dataBitrate(new QComboBox(this))
     , m_listenOnly(new QCheckBox(tr("只听"), this))
-    , m_showFrames(new QCheckBox(tr("命令行列出每帧"), this))
+    , m_showFrames(new QCheckBox(tr("终端列出每帧"), this))
     , m_layer(new QComboBox(this))
     , m_dbc(new QLabel(this))
     , m_chooseDbc(new QPushButton(tr("选 .dbc…"), this))
@@ -62,11 +62,11 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     m_dataBitrate->setCurrentIndex(m_dataBitrate->findData(2000));
     m_canFd->setToolTip(tr("CAN FD：一帧最多 64 字节，数据段可以更快。卡和总线都要支持"));
     m_listenOnly->setToolTip(tr("只听不发：接到正在跑的车 / 设备上，上位机不往总线上发报文"));
-    m_showFrames->setToolTip(tr("选了 .dbc 时命令行默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
+    m_showFrames->setToolTip(tr("选了 .dbc 时终端默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
     m_layer->addItem(tr("不解读"), QStringLiteral("none"));
     m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
     m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));
-    m_layer->setToolTip(tr("命令行列出的每帧后面写上它在这种协议里是什么"));
+    m_layer->setToolTip(tr("终端列出的每帧后面写上它在这种协议里是什么"));
     m_dbc->setProperty("role", "note");
     m_dbc->setWordWrap(true);
 
@@ -215,7 +215,7 @@ QString CanBusPanel::brief() const
 void CanBusPanel::updateDbcLabel()
 {
     if (m_dbcPath.isEmpty()) {
-        m_dbc->setText(tr("没选 .dbc：每帧一行「123#DEADBEEF」显示在命令行；发报文也这么写"));
+        m_dbc->setText(tr("没选 .dbc：每帧一行「123#DEADBEEF」显示在终端；发报文也这么写"));
         m_clearDbc->hide();
         return;
     }

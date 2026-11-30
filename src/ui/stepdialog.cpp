@@ -396,7 +396,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_level->addItem(swatch(custom ? QColor(step.level) : QColor(Qt::transparent)),
                              custom ? tr("自定义 %1").arg(step.level) : tr("自定义…"), custom ? step.level : QStringLiteral("#"));
             m_level->setCurrentIndex(custom ? customIndex : qMax(0, m_level->findData(step.level)));
-            m_level->setToolTip(tr("这一行在命令行里显示成什么颜色。预设的颜色跟着夜间 / 白天换深浅；"
+            m_level->setToolTip(tr("这一行在终端里显示成什么颜色。预设的颜色跟着夜间 / 白天换深浅；"
                                    "「自定义…」任选一个颜色，夜间白天都用它"));
             // 选到「自定义」：弹调色板，选好了这一项记下颜色；取消就回到原来选的
             auto previous = std::make_shared<int>(m_level->currentIndex());

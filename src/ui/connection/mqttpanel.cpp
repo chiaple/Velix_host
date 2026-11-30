@@ -35,7 +35,7 @@ MqttPanel::MqttPanel(QWidget *parent)
     m_subscribe->setPlaceholderText(tr("收：设备发到的主题"));
     m_subscribe->setToolTip(tr("订阅这个主题，设备往这里发的消息会显示出来。可以用通配符，比如 velix/#"));
     m_publish->setPlaceholderText(tr("发：设备订阅的主题"));
-    m_publish->setToolTip(tr("命令行、指令、按钮发的东西发到这个主题"));
+    m_publish->setToolTip(tr("终端、指令、按钮发的东西发到这个主题"));
     m_settingsButton->setObjectName(QStringLiteral("settingsButton"));
     m_settingsButton->setText(QStringLiteral("⚙"));
     m_settingsButton->setToolTip(tr("客户端 ID、用户名、密码、保活时间"));
@@ -98,7 +98,7 @@ void MqttPanel::openSettings()
     keepAlive->setRange(5, 3600);
     keepAlive->setValue(m_keepAlive);
     keepAlive->setSuffix(tr(" 秒"));
-    auto *newline = new QCheckBox(tr("每条消息后面没有换行就补一个(命令行里一条一行)"), &dialog);
+    auto *newline = new QCheckBox(tr("每条消息后面没有换行就补一个(终端里一条一行)"), &dialog);
     newline->setChecked(m_appendNewline);
     auto *note = new QLabel(tr("设备发的是 JustFloat 这类二进制波形时，把补换行去掉"), &dialog);
     note->setProperty("role", "note");

@@ -487,7 +487,7 @@ void TestReference::displayClockIgnoresEmptyTailButReportsRealStalls()
     deliverDelayed(false);
     QCOMPARE(clock->m_lastSlowReportMs, qint64(-10000));
     // 持续刷新中确实提交新画面：仍报告长间隔，计数只算本次提交画面的控件。
-    QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("界面刷新停顿：.*活跃波形 1")));
+    QTest::ignoreMessage(QtInfoMsg, QRegularExpression(QStringLiteral("界面刷新停顿：.*活跃示波器 1")));
     deliverDelayed(true);
     QVERIFY(clock->m_lastSlowReportMs >= 0);
     QCoreApplication::sendPostedEvents(clock, QEvent::MetaCall);

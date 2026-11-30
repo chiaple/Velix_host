@@ -184,7 +184,7 @@ HeatmapTile::HeatmapTile(const QString &title, ChannelStore *store, TimeWindow *
 {
     enableSettings();
     setContent(m_view);
-    m_view->setToolTip(tr("每行一个通道，横着是波形显示的那一段，颜色越亮值越大。右键「设置…」选通道、格数"));
+    m_view->setToolTip(tr("每行一个通道，横着是示波器显示的那一段，颜色越亮值越大。右键「设置…」选通道、格数"));
 }
 
 void HeatmapTile::channelRemoved(int index)
@@ -209,7 +209,7 @@ void HeatmapTile::openSettings()
     columns->setRange(3, 200);
     columns->setSpecialValueText(tr("自动"));  // 最小值 3 显示成「自动」
     columns->setValue(m_view->columns > 0 ? m_view->columns : 3);
-    columns->setToolTip(tr("波形显示的那一段横着分成几格；「自动」根据控件宽度和通道数分格，格子铺满绘图区"));
+    columns->setToolTip(tr("示波器显示的那一段横着分成几格；「自动」根据控件宽度和通道数分格，格子铺满绘图区"));
     auto *shared = new QCheckBox(tr("所有行用同一个量程(几路之间比大小)"), &dialog);
     shared->setChecked(m_view->sharedRange);
 

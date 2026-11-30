@@ -186,14 +186,14 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     settingsButton->setObjectName(QStringLiteral("settingsButton"));  // 样式表里画成跟旁边按钮一样大
     m_settingsButton = settingsButton;
     settingsButton->setText(QStringLiteral("⚙"));
-    settingsButton->setToolTip(tr("终端模式、命令行设置"));
+    settingsButton->setToolTip(tr("逐键模式、终端设置"));
     // ⚙ 点开是个小菜单：「终端模式」(打勾 = 开着；用得不多，不在底下常驻一个按钮)、「命令行设置…」。
     // InstantPopup：点一下直接弹出菜单(默认要按住一会儿才弹)
     auto *settingsMenu = new QMenu(settingsButton);
-    m_terminalAction = settingsMenu->addAction(tr("终端模式"));
+    m_terminalAction = settingsMenu->addAction(tr("逐键模式"));
     m_terminalAction->setCheckable(true);
     m_terminalAction->setToolTip(tr("每按一个键就发给设备，能用设备的命令行(Tab 补全、方向键、Ctrl+C、颜色)。"
-                                    "回车、退格发什么在「命令行设置…」里设"));
+                                    "回车、退格发什么在「终端设置…」里设"));
     connect(m_terminalAction, &QAction::toggled, this, [this](bool on) {
         if (m_source)
             m_source->setTerminalMode(on);  // 镜子：切本体，它再通知所有镜子
@@ -202,7 +202,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     });
     settingsMenu->addSeparator();
     // 镜子(工作台上的命令行控件)上点：打开本体的设置，改的是同一份
-    settingsMenu->addAction(tr("命令行设置…"), this, [this] { (m_source ? m_source : this)->openSettings(this); });
+    settingsMenu->addAction(tr("终端设置…"), this, [this] { (m_source ? m_source : this)->openSettings(this); });
     settingsMenu->setToolTipsVisible(true);
     settingsButton->setMenu(settingsMenu);
     settingsButton->setPopupMode(QToolButton::InstantPopup);
@@ -364,7 +364,7 @@ void ConsolePanel::reportDropped()
     if (m_droppedThisSecond > 0) {
         const QString color = Theme::color(QStringLiteral("infoLog")).name();
         writeLine(timeText(), QStringLiteral("•"), color,
-                  tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，波形、录制不受影响)").arg(m_droppedThisSecond),
+                  tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，示波器、录制不受影响)").arg(m_droppedThisSecond),
                   color);
     }
     m_shownThisSecond = 0;
@@ -547,7 +547,7 @@ void ConsolePanel::showHistoryMenu()
 void ConsolePanel::showTerminalMenu(const QPoint &globalPos)
 {
     QMenu menu(this);
-    menu.addAction(tr("切换回命令行"), this, [this] {
+    menu.addAction(tr("切换回普通模式"), this, [this] {
         if (m_source)
             m_source->setTerminalMode(false);  // 镜子：切本体，它再通知所有镜子
         else
@@ -648,7 +648,7 @@ void ConsolePanel::openSettings(QWidget *anchor)
 {
     // 本体是藏起来的，以它为父窗口的话对话框会弹到屏幕角落；以点 ⚙ 的那个(看得见的)为父窗口
     QDialog dialog(anchor ? anchor : this);
-    dialog.setWindowTitle(tr("命令行设置"));
+    dialog.setWindowTitle(tr("终端设置"));
 
     auto *quiet = new QSpinBox(&dialog);
     quiet->setRange(0, 5000);
@@ -714,11 +714,11 @@ void ConsolePanel::openSettings(QWidget *anchor)
     form->addRow(tr("没换行的文字多久先显示"), idle);
     form->addRow(hint(tr("设备发了文字但一直不换行(比如 Bootloader 一直发 C、提示符 \"> \")，"
                          "停了这么久就先显示出来，规则和流程也能等到它。")));
-    form->addRow(tr("终端：回车发"), enter);
-    form->addRow(tr("终端：退格发"), backspace);
-    form->addRow(hint(tr("终端模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
+    form->addRow(tr("逐键模式：回车发"), enter);
+    form->addRow(tr("逐键模式：退格发"), backspace);
+    form->addRow(hint(tr("逐键模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
                          "回车没反应试 \\r\\n，退格删不掉试 BS。"
-                         "敲的字看不到说明设备不回显，这种设备用普通命令行(关掉「终端」)更合适。")));
+                         "敲的字看不到说明设备不回显，这种设备用普通模式(关掉「逐键模式」)更合适。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 

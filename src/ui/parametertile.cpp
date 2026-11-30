@@ -352,7 +352,7 @@ void ParameterTile::writeRow(int row)
     }
     const QString command = commandFor(deviceName(m_listed.at(row)), value);
     emit commandRequested(command.toUtf8() + m_lineEnding);
-    m_status->setText(tr("已发送 %1。写没写成看命令行，当前值会跟着变").arg(command));
+    m_status->setText(tr("已发送 %1。写没写成看终端，当前值会跟着变").arg(command));
 }
 
 void ParameterTile::refreshOtherRow()
@@ -378,7 +378,7 @@ void ParameterTile::writeDirect()
     }
     const QString command = commandFor(address, value);
     emit commandRequested(command.toUtf8() + m_lineEnding);
-    m_status->setText(tr("已发送 %1。写没写成看命令行").arg(command));
+    m_status->setText(tr("已发送 %1。写没写成看终端").arg(command));
 }
 
 QJsonObject ParameterTile::exportValues() const
@@ -465,7 +465,7 @@ void ParameterTile::writeFromFile()
         return;
     for (const QByteArray &command : commands)
         emit commandRequested(command);
-    m_status->setText(tr("从文件发了 %1 条。写没写成看命令行").arg(commands.size()));
+    m_status->setText(tr("从文件发了 %1 条。写没写成看终端").arg(commands.size()));
 }
 
 void ParameterTile::fillContextMenu(QMenu *menu)

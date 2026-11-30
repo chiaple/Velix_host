@@ -366,7 +366,7 @@ void HarmonicPanel::refresh(bool force)
         m_result = {};
         m_waves.clear();
         m_result.error = m_channel >= m_store->count() && m_channel >= 0 ? tr("等待 CH%1 的数据。").arg(m_channel)
-                                                                         : tr("请先在这个波形控件中选择通道。");
+                                                                         : tr("请先在这个示波器中选择通道。");
         updateTable();
         redraw();
         return;

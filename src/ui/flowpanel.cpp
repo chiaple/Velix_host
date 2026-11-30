@@ -347,7 +347,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
     m_manualSend->addItem(tr("先提示"), int(AutomationStore::ManualSend::Ask));
     m_manualSend->addItem(tr("直接发送"), int(AutomationStore::ManualSend::Allow));
-    m_manualSend->setToolTip(tr("流程运行时，在命令行、指令、按钮上手动发送：\n"
+    m_manualSend->setToolTip(tr("流程运行时，在终端、指令、按钮上手动发送：\n"
                                 "先提示 —— 弹窗确认了才发，免得打乱流程\n"
                                 "直接发送 —— 不问，照常发"));
     connect(m_manualSend, &QComboBox::currentIndexChanged, this, [this] {
@@ -606,7 +606,7 @@ void FlowPanel::rebuild()
     // 配置文件读不进来时也是空的，但这时不能让人点「加入示例」把原来那份盖掉
     auto *hint = m_empty->findChild<QLabel *>(QStringLiteral("emptyHint"));
     hint->setText(m_store->hasUnparsed()
-                      ? tr("保存的流程配置读不进来\n\n原因写在命令行里。点下面的「编辑 JSON」改好以后才能用，"
+                      ? tr("保存的流程配置读不进来\n\n原因写在终端里。点下面的「编辑 JSON」改好以后才能用，"
                            "改好之前那份配置原样保留")
                       : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
                            "规则在设备的回复满足条件时自动启动流程。\n\n"

@@ -148,7 +148,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 在哪个图上打开 / 关掉，别的图的勾选也跟着变：TimeWindow 一变就把勾同步过来。
     // QSignalBlocker 在同步时暂时不让 toggled 发出去，免得"同步勾选 → toggled → 又去设 TimeWindow"绕圈
     m_cursorAction->setCheckable(true);
-    m_cursorAction->setToolTip(tr("两条竖线量两处的值和差。拖动竖线移动，点一下波形图后 ← / → 一次挪一帧"));
+    m_cursorAction->setToolTip(tr("两条竖线量两处的值和差。拖动竖线移动，点一下示波器后 ← / → 一次挪一帧"));
     connect(m_cursorAction, &QAction::toggled, window, &TimeWindow::setCursorsShown);
     connect(window, &TimeWindow::changed, this, [this, window] {
         const QSignalBlocker blocker(m_cursorAction);
@@ -166,7 +166,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 第一次打开时还没选过触发通道：用这个图画的第一个通道，电平设在它的中间，多半直接就能定住
     m_triggerAction->setCheckable(true);
     m_triggerAction->setToolTip(tr("周期信号定住不滚动：信号穿过触发电平的那一刻固定画在同一个位置。\n"
-                                   "打开后上下拖波形右边的 T 改触发电平"));
+                                   "打开后上下拖示波器右边的 T 改触发电平"));
     connect(m_triggerAction, &QAction::toggled, this, [this](bool on) {
         TimeWindow::Trigger trigger = m_window->trigger();
         if (on && (trigger.channel < 0 || trigger.channel >= m_store->count())) {
@@ -260,7 +260,7 @@ void WaveformTile::updateAnalysisSizes()
 void WaveformTile::openSettings()
 {
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("波形设置"));
+    dialog.setWindowTitle(tr("示波器设置"));
 
     auto *rate = new QDoubleSpinBox(&dialog);
     rate->setRange(0.0, 100e6);
@@ -564,8 +564,8 @@ void WaveformTile::fillContextMenu(QMenu *menu)
     auto *exports = menu->addMenu(tr("导出"));
     exports->setObjectName(QStringLiteral("plotExportMenu"));
     for (const auto &format : {QStringLiteral("png"), QStringLiteral("svg")}) {
-        exports->addAction(tr("波形 %1…").arg(format.toUpper()), this, [this, format] {
-            PlotExport::chooseImage(m_view, tr("导出波形"), format);
+        exports->addAction(tr("示波器图片 %1…").arg(format.toUpper()), this, [this, format] {
+            PlotExport::chooseImage(m_view, tr("导出示波器图片"), format);
         });
         exports->addAction(tr("频谱 %1…").arg(format.toUpper()), this, [this, format] {
             PlotExport::chooseImage(m_spectrum, tr("导出频谱"), format);

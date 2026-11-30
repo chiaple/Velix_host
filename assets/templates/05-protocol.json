@@ -1,6 +1,6 @@
 {
     "name": "协议调试",
-    "description": "对新设备、新协议时用：上面看解析出的波形，中间「协议帧」看每一帧的原始字节和解析结果，下面是命令行",
+    "description": "对新设备、新协议时用：上面示波器看解析出的数据，中间「协议帧」看每一帧的原始字节和解析结果，下面是终端",
     "tiles": [
         {"type": "waveform", "x": 0, "y": 0, "w": 240, "h": 40, "settings": {"showAll": true, "yAuto": true}},
         {"type": "frames", "x": 0, "y": 42, "w": 240, "h": 70, "settings": {"filter": 0}},

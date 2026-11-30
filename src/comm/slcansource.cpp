@@ -61,7 +61,7 @@ bool SlcanSource::open(const Config &config, QString *error)
                             .arg(QFileInfo(config.dbcPath).fileName())
                             .arg(m_dbc->messages().size())
                             .arg(m_dbc->channels().size())
-                      : tr("CAN %1 kbps%2，没选 .dbc：每帧一行显示在命令行")
+                      : tr("CAN %1 kbps%2，没选 .dbc：每帧一行显示在终端")
                             .arg(config.bitrateKbps)
                             .arg(config.listenOnly ? tr("，只听") : QString()));
     return true;

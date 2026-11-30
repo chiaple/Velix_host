@@ -150,7 +150,7 @@ QString measurementHtml(const QJsonObject &report)
 {
     QString html = QStringLiteral(
         "<html><head><meta charset='utf-8'><style>body{font-family:sans-serif;font-size:9pt}table{border-collapse:collapse}th,td{padding:6px}</style></head><body>");
-    html += "<h1>" + QObject::tr("波形测量报告").toHtmlEscaped() + "</h1><p>" +
+    html += "<h1>" + QObject::tr("示波器测量报告").toHtmlEscaped() + "</h1><p>" +
         report.value("exportedAt").toString().toHtmlEscaped() + "</p>";
     html += "<p>" +
         QObject::tr("测量帧范围：%1 ～ %2；纵轴：%3 ～ %4；采样间隔：%5 μs。范围外采样不参与测量，积分不跨越缺口。")

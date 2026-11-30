@@ -277,7 +277,7 @@ void CustomProtocolDialog::buildUi()
     auto *templateHint = new QLabel(
         tr("一行一个模板，设备发来的一行对上哪个就按哪个拆。{名字} 或 {名字:单位} 的地方是一个数，"
            "{*} 是不要的任意文字（比如开头的时间戳），空格对应任意多个空白，其余字符原样对。\n"
-           "对不上的行照普通文字显示在命令行里。几行模板里同名的是同一个通道"),
+           "对不上的行照普通文字显示在终端里。几行模板里同名的是同一个通道"),
         m_templateGroup);
     templateHint->setProperty("role", "hint");
     templateHint->setWordWrap(true);

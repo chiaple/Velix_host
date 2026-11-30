@@ -111,7 +111,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     // 控件、面板的不透明度：背景图和毛玻璃共用，越小越透出底下的图 / 毛玻璃。分开调：可以控件不透明、侧边栏透明
     m_tileOpacity->setRange(0, 100);  // 0：完全透明，只剩文字和边框
     m_tileOpacity->setValue(m_edited.tileOpacity);
-    m_tileOpacity->setToolTip(tr("工作台控件、波形图透出底下背景图或毛玻璃的程度：越小越透"));
+    m_tileOpacity->setToolTip(tr("工作台控件、示波器透出底下背景图或毛玻璃的程度：越小越透"));
     m_panelOpacity->setRange(0, 100);
     m_panelOpacity->setValue(m_edited.panelOpacity);
     m_panelOpacity->setToolTip(tr("顶部工具栏、侧边栏、状态栏、输入框透出底下背景图或毛玻璃的程度：越小越透"));

@@ -51,7 +51,7 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     });
 
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
-    setToolTip(tr("滚轮：缩放横轴(所有波形图一起；暂停时以鼠标为中心)\n"
+    setToolTip(tr("滚轮：缩放横轴(所有示波器一起；暂停时以鼠标为中心)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
                   "上下拖动：平移纵轴；左右拖动：往回翻看(会先暂停，点「继续」回到最新)\n"
                   "双击：纵轴恢复自适应\n"
@@ -374,7 +374,7 @@ void WaveformView::recordScrollFrame(double paintMs)
     const bool busyExtra = m_extraPaintMs / seconds > 100.0;
     if (late > 0 || paintP95 > budget || busyExtra) {
         const QString message =
-            tr("波形滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · "
+            tr("示波器滚动统计(%1 秒)：屏幕 %2 Hz · %3 帧(平均 %4 FPS) · 间隔超过两帧 %5 次、最长 %6 ms · "
                "绘制 p50 / p95 / 最长 %7 / %8 / %9 ms · 其中画曲线 p95 %10 ms · 窗口 %11 点 × %12 通道 · DPR %13 · "
                "另外非新帧重画 %14 次、共 %15 ms")
                 .arg(seconds, 0, 'f', 0).arg(rate, 0, 'f', 0).arg(m_scrollIntervals.size())
@@ -704,7 +704,7 @@ void WaveformView::paintEvent(QPaintEvent *)
         PerfMonitor::add(PerfMonitor::Kind::Waveform, perfName(), paintClock.nsecsElapsed(), this);  // 两个图画同一组通道也各算各的
         if (elapsed < 40 || (m_slowReportClock.isValid() && m_slowReportClock.elapsed() < 10000)) return;
         m_slowReportClock.start();
-        const QString message = tr("波形慢帧：绘制 %1 ms · 其中画曲线 %2 ms · 窗口 %3 点 × %4 通道 · DPR %5 · 曲线 %6 点 · %7")
+        const QString message = tr("示波器慢帧：绘制 %1 ms · 其中画曲线 %2 ms · 窗口 %3 点 × %4 通道 · DPR %5 · 曲线 %6 点 · %7")
             .arg(elapsed, 0, 'f', 1).arg(m_lastFillMs, 0, 'f', 1).arg(m_window->size())
             .arg(m_showAll ? m_store->count() : m_shown.size()).arg(devicePixelRatioF())
             .arg(m_columnPointCount - previousPoints).arg(m_window->isPaused() ? tr("暂停") : tr("滚动"));

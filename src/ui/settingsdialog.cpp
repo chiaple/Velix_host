@@ -366,12 +366,12 @@ QWidget *SettingsDialog::makeGeneralPage()
     layout->insertWidget(layout->count() - 1, m_timelineSmooth);
     m_axisSmooth = new QCheckBox(tr("纵轴平滑"), widget);
     m_axisSmooth->setChecked(Smoothing::axis());
-    m_axisSmooth->setToolTip(tr("波形图、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
+    m_axisSmooth->setToolTip(tr("示波器、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
     layout->insertWidget(layout->count() - 1, m_axisSmooth);
 
-    // 波形最高刷新率：屏幕 120 / 144 Hz、开着几个大波形图时，每次屏幕刷新都画很占主线程
+    // 波形最高刷新率：屏幕 120 / 144 Hz、开着几个大示波器时，每次屏幕刷新都画很占主线程
     auto *fpsRow = new QHBoxLayout;
-    fpsRow->addWidget(new QLabel(tr("波形刷新率"), widget));
+    fpsRow->addWidget(new QLabel(tr("示波器刷新率"), widget));
     m_waveformFps = new QComboBox(widget);
     m_waveformFps->setObjectName(QStringLiteral("waveformMaxFps"));
     m_waveformFps->addItem(tr("跟屏幕一样"), 0);
@@ -379,7 +379,7 @@ QWidget *SettingsDialog::makeGeneralPage()
         m_waveformFps->addItem(tr("最高 %1 Hz").arg(fps), fps);
     const int currentFps = m_waveformFps->findData(Smoothing::waveformMaxFps());
     m_waveformFps->setCurrentIndex(currentFps >= 0 ? currentFps : 0);
-    m_waveformFps->setToolTip(tr("波形图每秒最多画几次。屏幕是 120 / 144 Hz、开着几个大波形图时，每次屏幕刷新都画很占电脑，"
+    m_waveformFps->setToolTip(tr("示波器每秒最多画几次。屏幕是 120 / 144 Hz、开着几个大示波器时，每次屏幕刷新都画很占电脑，"
                                  "界面会一顿一顿；设成 60 Hz 能省一大半，滚动看着还是顺的。\n"
                                  "按屏幕刷新的整数分之一画，节奏均匀：144 Hz 的屏幕设 60 Hz 实际是 48 Hz"));
     fpsRow->addWidget(m_waveformFps);
@@ -405,7 +405,7 @@ QWidget *SettingsDialog::makeGeneralPage()
 QWidget *SettingsDialog::makeLogPage()
 {
     auto *widget = page(tr("日志"),
-                        tr("日志都放在下面这个文件夹里，分三个子文件夹：「收发记录」是命令行里的收发、自动化日志和提示，"
+                        tr("日志都放在下面这个文件夹里，分三个子文件夹：「收发记录」是终端里的收发、自动化日志和提示，"
                            "按天分文件；「流程报告」是每次流程跑完的记录(开始结束时间、每一步、结果)，产线追溯用；"
                            "「运行日志」是软件自己的诊断记录，一直记、只留最近 7 天，遇到问题时发给开发者。"),
                         m_pages);
@@ -441,7 +441,7 @@ QWidget *SettingsDialog::makeLogPage()
 
     m_saveTraffic = new QCheckBox(tr("把收发记录存成文件"), widget);
     m_saveTraffic->setChecked(LogSettings::saveTraffic());
-    m_saveTraffic->setToolTip(tr("命令行里收到的(←)、发出的(→)、自动化日志(⚙)、提示(•)，每行带日期时间，按天一个文件，"
+    m_saveTraffic->setToolTip(tr("终端里收到的(←)、发出的(→)、自动化日志(⚙)、提示(•)，每行带日期时间，按天一个文件，"
                                  "一个文件超过 50 MB 另起一个。收到的文字显示不过来时也照记；二进制波形帧不记"));
     layout->insertWidget(at++, m_saveTraffic);
     m_saveReports = new QCheckBox(tr("每次流程跑完存一份运行报告"), widget);
@@ -509,7 +509,7 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     interval->setSuffix(tr(" ms"));
     interval->setValue(config.intervalMs);
     interval->setToolTip(tr("原样转发：攒这么久发一次(MQTT 一次一条消息)；最新值：隔这么久发一次"));
-    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令(发来的东西原样发给设备，命令行里会记一笔)"), widget);
+    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令(发来的东西原样发给设备，终端里会记一笔)"), widget);
     allowCommands->setChecked(config.allowCommands);
     form->addRow(tr("协议"), kind);
     form->addRow(tr("地址"), host);

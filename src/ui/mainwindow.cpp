@@ -866,7 +866,7 @@ void MainWindow::setupCentralArea()
     auto *expandWorkspace = new QToolButton(this);
     expandWorkspace->setObjectName(QStringLiteral("sidebarToggle"));
     expandWorkspace->setText(QStringLiteral("»"));
-    expandWorkspace->setToolTip(tr("展开工作台(波形、按钮、数值……)"));
+    expandWorkspace->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expandWorkspace, &QToolButton::clicked, this, [this] { m_workspace->setCollapsed(false); });
     m_expandWorkspace = expandWorkspace;
     m_expandWorkspace->hide();
@@ -951,7 +951,7 @@ void MainWindow::setupStatusBar()
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
     m_replyButton = new QToolButton(this);
     m_replyButton->setObjectName(QStringLiteral("latestReply"));
-    m_replyButton->setToolTip(tr("点一下打开命令行"));
+    m_replyButton->setToolTip(tr("点一下打开终端"));
     m_replyButton->hide();
     statusBar()->addWidget(m_replyButton);
 
@@ -1029,7 +1029,7 @@ void MainWindow::updatePerfHint()
         case PerfMonitor::Kind::Function:
             return tr("function「%1」").arg(item.name);
         case PerfMonitor::Kind::Waveform:
-            return item.name.isEmpty() ? tr("波形图") : tr("波形图(%1)").arg(item.name);
+            return item.name.isEmpty() ? tr("示波器") : tr("示波器(%1)").arg(item.name);
         case PerfMonitor::Kind::Rules:
             return tr("触发规则");
         case PerfMonitor::Kind::Flow:
@@ -1043,8 +1043,8 @@ void MainWindow::updatePerfHint()
             return tr("每来一帧数据(持续生成时每个采样点)都要跑一遍脚本：把脚本写简单些(循环、大数组放到 ctx.state 里只算一次)，"
                       "降低设备的发送帧率 / 持续生成的采样率，或者在「设置」→「数据」里给 function 设一个最长延时(放到后台算)");
         case PerfMonitor::Kind::Waveform:
-            return tr("画的点太多：减少横轴显示的点数、少显示几个通道，或者把这个波形图缩小一些；"
-                      "屏幕是 120 / 144 Hz 的话，在「设置」→「常规」→「波形刷新率」设成最高 60 Hz 能省一大半");
+            return tr("画的点太多：减少横轴显示的点数、少显示几个通道，或者把这个示波器缩小一些；"
+                      "屏幕是 120 / 144 Hz 的话，在「设置」→「常规」→「示波器刷新率」设成最高 60 Hz 能省一大半");
         case PerfMonitor::Kind::Rules:
             return tr("每一行数据都要跟每条规则比一遍：停用用不着的规则，正则写简单些");
         case PerfMonitor::Kind::Flow:

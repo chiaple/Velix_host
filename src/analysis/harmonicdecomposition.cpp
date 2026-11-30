@@ -54,7 +54,7 @@ Result analyze(const std::vector<float> &samples, double rate, double fundamenta
     Result result;
     result.sampleRate = rate;
     if (!std::isfinite(rate) || rate <= 0) {
-        result.error = QCoreApplication::translate("HarmonicDecomposition", "采样率未知，请在波形设置中填写频谱采样率或设置 Δt。");
+        result.error = QCoreApplication::translate("HarmonicDecomposition", "采样率未知，请在示波器设置中填写频谱采样率或设置 Δt。");
         return result;
     }
     if (samples.size() < 64 || samples.size() > 8192) {

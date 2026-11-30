@@ -1,6 +1,6 @@
 {
     "name": "PID 调参",
-    "description": "波形看响应，三根滑条调 Kp / Ki / Kd，开关使能、下拉框切模式、急停按钮。命令是示例(KP 1.50 这种)，右键「设置…」改成设备认的",
+    "description": "示波器看响应，三根滑条调 Kp / Ki / Kd，开关使能、下拉框切模式、急停按钮。命令是示例(KP 1.50 这种)，右键「设置…」改成设备认的",
     "tiles": [
         {"type": "waveform", "x": 0, "y": 0, "w": 170, "h": 70, "settings": {"showAll": true, "yAuto": true}},
         {"type": "switch", "title": "使能", "x": 172, "y": 0, "w": 68, "h": 16,

@@ -52,7 +52,7 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     dialog.setWindowTitle(tr("触发设置"));
 
     auto *note = new QLabel(tr("跟示波器的触发一样：信号每次穿过触发电平，就把那一刻画在横轴的同一个位置，"
-                               "周期信号就定住不滚动了。所有波形图共用一个触发。"),
+                               "周期信号就定住不滚动了。所有示波器共用一个触发。"),
                             &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
@@ -180,7 +180,7 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     auto *autoExport = new QCheckBox(tr("单次触发后把这一屏自动存成 CSV"), &dialog);
     autoExport->setObjectName(QStringLiteral("triggerAutoExport"));
     autoExport->setChecked(trigger.autoExport);
-    autoExport->setToolTip(tr("存在数据文件夹的 captures 里，文件名是触发的时间；命令行里提示存到了哪"));
+    autoExport->setToolTip(tr("存在数据文件夹的 captures 里，文件名是触发的时间；终端里提示存到了哪"));
     auto updateMode = [=] { autoExport->setEnabled(mode->currentData().toInt() == TimeWindow::Trigger::Single); };
     QObject::connect(mode, &QComboBox::currentIndexChanged, &dialog, updateMode);
     updateMode();

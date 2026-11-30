@@ -44,7 +44,7 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
     form->addRow(tr("通道数"), m_performanceChannels);
     layout->addWidget(fields);
     auto *stressNote = new QLabel(tr("每四路依次为阶跃、尖峰、量程切换、密集跳变；量程每 2 秒切换，8 秒循环。\n"
-                                       "建议先用 5000 帧/秒、8 通道，逐步增加负载；波形可开启帧率显示观察。"), this);
+                                       "建议先用 5000 帧/秒、8 通道，逐步增加负载；示波器可开启帧率显示观察。"), this);
     stressNote->setProperty("role", "note");
     stressNote->setWordWrap(true);
     layout->addWidget(stressNote);

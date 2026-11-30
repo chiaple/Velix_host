@@ -59,7 +59,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到波形」"));
+    table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到示波器」"));
 
     m_selectedChannels = [model, table] {
         QList<int> channels;
@@ -98,8 +98,8 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         QMenu menu(table);
         // 「添加到波形」子菜单：工作台往里填当前页面的波形(打开时每个波形上显示编号)
         const QList<int> channels = selectedChannels();
-        QMenu *targets = menu.addMenu(channels.size() > 1 ? tr("添加到波形(%1 个通道)").arg(channels.size())
-                                                          : tr("添加到波形"));
+        QMenu *targets = menu.addMenu(channels.size() > 1 ? tr("添加到示波器(%1 个通道)").arg(channels.size())
+                                                          : tr("添加到示波器"));
         emit waveformMenuRequested(targets, channels);
         // 「… · 已发送」记的是发出去的值，不能再拿来发送
         if (!ChannelSender::isEchoChannelName(store->channel(row).name))

@@ -49,7 +49,7 @@ ReplayPanel::ReplayPanel(QWidget *parent)
     m_events->setObjectName(QStringLiteral("replayEvents"));
     m_events->setMinimumContentsLength(24);
     m_events->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_events->setToolTip(tr("录制中的手动标记与警告、错误。定位后暂停波形显示，回放继续接收；底部「继续」可回到最新。"));
+    m_events->setToolTip(tr("录制中的手动标记与警告、错误。定位后暂停示波器显示，回放继续接收；底部「继续」可回到最新。"));
     m_jump = new QPushButton(tr("定位事件"), this);
     m_events->setPlaceholderText(tr("打开录制后显示事件标记"));
     m_events->setEnabled(false);

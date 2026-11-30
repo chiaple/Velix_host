@@ -56,7 +56,7 @@ SpectrumView::SpectrumView(ChannelStore *store, TimeWindow *window, FrameRateMet
 
     setMinimumSize(200, 80);
     setMouseTracking(true);  // 不按鼠标键移动也收到 mouseMoveEvent，悬停读数要用
-    setToolTip(tr("频谱：上面波形图正在显示的那一段数据\n"
+    setToolTip(tr("频谱：上面示波器正在显示的那一段数据\n"
                   "滚轮：缩放频率轴；左右拖动：平移；双击：显示全部频率\n"
                   "左上角的峰值是当前显示的频率范围里最高的那个"));
 
@@ -520,7 +520,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
         return;
     }
     if (m_lastChannels.isEmpty()) {
-        drawHint(painter, tr("频谱：上面的波形图还没有选择通道"));
+        drawHint(painter, tr("频谱：上面的示波器还没有选择通道"));
         return;
     }
     if (m_traces.empty()) {

@@ -22,6 +22,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
+#include <QRegularExpression>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -100,7 +101,7 @@ struct TileKind
 
 const TileKind kTileKinds[] = {
     {"bode", QT_TRANSLATE_NOOP("Workspace", "传递函数 / 伯德图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "输入传递函数或选择已有输入 / 输出通道，查看频响、相干度并与模型比较。")},
-    {"waveform", QT_TRANSLATE_NOOP("Workspace", "波形"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看时域波形，带测量游标、自动测量和触发；右键「频域分析」里有 FFT 频谱、谐波表、谐波分解重构。")},
+    {"waveform", QT_TRANSLATE_NOOP("Workspace", "示波器"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看时域波形，带测量游标、自动测量和触发；右键「频域分析」里有 FFT 频谱、谐波表、谐波分解重构。")},
     {"button", QT_TRANSLATE_NOOP("Workspace", "按钮"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "发送命令或运行流程，支持按下与松开分别触发。")},
     {"switch", QT_TRANSLATE_NOOP("Workspace", "开关"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "在开关两种状态间切换，分别发送设备命令。")},
     {"select", QT_TRANSLATE_NOOP("Workspace", "模式选择"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "在多个工作模式之间选择，并发送对应命令。")},
@@ -122,19 +123,20 @@ const TileKind kTileKinds[] = {
     {"trajectory", QT_TRANSLATE_NOOP("Workspace", "3D 轨迹"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "将通道值与时间组合成可旋转的三维轨迹。")},
     {"enum", QT_TRANSLATE_NOOP("Workspace", "枚举显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "把数值映射为可读的状态名称。")},
     {"params", QT_TRANSLATE_NOOP("Workspace", "参数表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "以表格查看和编辑多路参数。")},
-    {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。只看某一段的频谱，用波形右键「频域分析」就行。")},
-    {"console", QT_TRANSLATE_NOOP("Workspace", "命令行"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并发送调试命令。")},
+    {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。只看某一段的频谱，用示波器右键「频域分析」就行。")},
+    {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并发送调试命令。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
     {"particles", QT_TRANSLATE_NOOP("Workspace", "粒子流"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "通过粒子流动展现实时通道变化。")},
     {"imagecontour", QT_TRANSLATE_NOOP("Workspace", "图像轮廓曲线"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
-    {"feed", QT_TRANSLATE_NOOP("Workspace", "事件流"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "命令行记录的大屏版：一行一条，带序号和分类标签。平时用命令行就够了。")},
+    {"feed", QT_TRANSLATE_NOOP("Workspace", "事件流"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "终端记录的大屏版：一行一条，带序号和分类标签。平时用终端就够了。")},
 };
 
 // 2：网格从 12 列 × 40 像素改成 24 列 × 15 像素，格子数是原来的 2 倍。读 1 的布局时乘 2
 // 4：命令行从侧边栏拿掉，只有工作台上的命令行控件。读 3 及以前的布局时，一个命令行控件都没有就补一个
 // 5：虚拟通道并进 function，只写 "functions"。读 4 及以前的布局时 "virtualChannels" 转成一路输出的 function
-constexpr int kLayoutVersion = 5;
+// 6：命令行改叫「终端」、波形改叫「示波器」。读 5 及以前的布局时，还是默认名字的控件标题跟着改
+constexpr int kLayoutVersion = 6;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值：超过缓冲区大小的不列(默认存 20 万帧，「设置」→「数据」里能改大)
@@ -223,7 +225,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     addMenu->addSeparator();
     m_lockAction = addMenu->addAction(tr("锁定布局"));
     m_lockAction->setCheckable(true);
-    m_lockAction->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和波形操作不受影响"));
+    m_lockAction->setToolTip(tr("锁定后不能添加、移动、缩放或关闭控件；按钮、滑条和示波器操作不受影响"));
     connect(m_lockAction, &QAction::toggled, this, &Workspace::setLayoutLocked);
     addMenu->setToolTipsVisible(true);
     auto *addButton = new QPushButton(tr("工作台"), this);
@@ -232,7 +234,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     addButton->setMenu(addMenu);
     m_addButton = addButton;
 
-    // 显示最近多少帧：可以在下拉框里选，也可以在波形图上用滚轮缩放，两边保持一致
+    // 显示最近多少帧：可以在下拉框里选，也可以在示波器上用滚轮缩放，两边保持一致
     for (int frames : kWindowPresets) {
         if (frames <= store->capacity())
             m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
@@ -351,7 +353,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *expand = new QToolButton(m_strip);
     expand->setObjectName(QStringLiteral("sidebarToggle"));
     expand->setText(QStringLiteral("»"));
-    expand->setToolTip(tr("展开工作台(波形、按钮、数值……)"));
+    expand->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
     auto *stripLayout = new QVBoxLayout(m_strip);
     stripLayout->setContentsMargins(0, 0, 0, 0);
@@ -456,7 +458,7 @@ void Workspace::fillWaveformMenu(QMenu *menu, const QList<int> &channels)
         }
     }
     if (plots.isEmpty()) {
-        menu->addAction(tr("当前页面没有波形控件"))->setEnabled(false);
+        menu->addAction(tr("当前页面没有示波器"))->setEnabled(false);
         return;
     }
 
@@ -529,11 +531,11 @@ void Workspace::addPage(const QString &name)
     hint->setProperty("role", "note");
     HelpText::attach(hint);
     hint->setAlignment(Qt::AlignCenter);
-    auto *addConsole = new QPushButton(tr("添加命令行"), empty);
-    addConsole->setToolTip(tr("占满这一页的命令行。几个命令行控件显示的是同一份记录"));
+    auto *addConsole = new QPushButton(tr("添加终端"), empty);
+    addConsole->setToolTip(tr("占满这一页的终端。几个终端控件显示的是同一份记录"));
     connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
-    auto *addWaveform = new QPushButton(tr("添加波形图"), empty);
-    addWaveform->setToolTip(tr("占满这一页的波形图"));
+    auto *addWaveform = new QPushButton(tr("添加示波器"), empty);
+    addWaveform->setToolTip(tr("占满这一页的示波器"));
     connect(addWaveform, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("waveform")); });
     // 示例页面：不知道从哪下手时，挑一个摆好的(示波器、PID 调参、遥控……)
     auto *addTemplate = new QPushButton(tr("从模板…"), empty);
@@ -687,7 +689,7 @@ Tile *Workspace::createTile(const QString &type)
         bode->setDataContext(m_store, m_window, m_rateMeter); tile = bode;
     }
     else if (type == QLatin1String("waveform"))
-        tile = new WaveformTile(tr("波形 %1").arg(number), m_store, m_window, m_rateMeter);
+        tile = new WaveformTile(tr("示波器 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button")) {
         auto *button = new ButtonTile(tr("按钮 %1").arg(number), m_commands);
         button->setAutomationStore(m_automation);
@@ -757,7 +759,7 @@ Tile *Workspace::createTile(const QString &type)
     else if (type == QLatin1String("frames") && m_frameLog)
         tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
     else if (type == QLatin1String("console") && m_console)
-        tile = new ConsoleTile(tr("命令行 %1").arg(number), m_console);
+        tile = new ConsoleTile(tr("终端 %1").arg(number), m_console);
     else if (type == QLatin1String("feed") && m_console)
         tile = new FeedTile(tr("事件流 %1").arg(number), m_console);
 
@@ -1050,7 +1052,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         if (TileCanvas *canvas = currentCanvas())
             canvas->setScreen(page.value("screen").toBool());
 
-        addTilesFromJson(page.value("tiles").toArray(), scale);
+        addTilesFromJson(page.value("tiles").toArray(), scale, version < 6);
     }
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
@@ -1111,10 +1113,10 @@ void Workspace::syncWindowBox()
     }
     m_windowBox->setCurrentIndex(index);
     m_windowBox->lineEdit()->setModified(false);  // 程序改的文字不算用户打的
-    m_windowBox->setToolTip(interval > 0.0 ? tr("横轴显示 %1(%L2 点)。可以直接输入 300 ms、2 s 或点数，也可以在波形图上用滚轮缩放")
+    m_windowBox->setToolTip(interval > 0.0 ? tr("横轴显示 %1(%L2 点)。可以直接输入 300 ms、2 s 或点数，也可以在示波器上用滚轮缩放")
                                                  .arg(label(size))
                                                  .arg(size)
-                                           : tr("横轴显示多少点。可以直接输入点数，也可以在波形图上用滚轮缩放"));
+                                           : tr("横轴显示多少点。可以直接输入点数，也可以在示波器上用滚轮缩放"));
     m_windowBox->lineEdit()->setToolTip(m_windowBox->toolTip());
 }
 
@@ -1261,11 +1263,21 @@ void Workspace::editFrameInterval()
     m_window->setTimestampChannel(stampChannel->currentData().toString(), stampUnit->currentData().toDouble());
 }
 
-void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale)
+void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bool renameDefaults)
 {
+    // 以前的默认名字(中文、英文界面各一套)：「命令行 2」→「终端 2」，「波形 1」「波形图」→「示波器 1」「示波器」
+    static const QRegularExpression oldConsole(QStringLiteral("^(命令行|Console)( \\d+)?$"));
+    static const QRegularExpression oldWaveform(QStringLiteral("^(波形图?|Waveform)( \\d+)?$"));
     for (const QJsonValue &tileValue : tiles) {
-        const QJsonObject json = tileValue.toObject();
-        Tile *tile = createTile(json.value("type").toString());
+        QJsonObject json = tileValue.toObject();
+        const QString type = json.value("type").toString();
+        if (renameDefaults && (type == QLatin1String("console") || type == QLatin1String("waveform"))) {
+            const QRegularExpressionMatch match =
+                (type == QLatin1String("console") ? oldConsole : oldWaveform).match(json.value("title").toString());
+            if (match.hasMatch())
+                json.insert("title", (type == QLatin1String("console") ? tr("终端") : tr("示波器")) + match.captured(2));
+        }
+        Tile *tile = createTile(type);
         if (!tile)
             continue;
         tile->loadJson(json);

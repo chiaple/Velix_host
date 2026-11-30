@@ -1,6 +1,6 @@
 {
     "name": "示波器",
-    "description": "大波形图带自动测量，下面是频谱和谐波表；右键波形「触发」能把周期信号定住",
+    "description": "大示波器带自动测量，下面是频谱和谐波表；右键示波器「触发」能把周期信号定住",
     "tiles": [
         {"type": "waveform", "x": 0, "y": 0, "w": 240, "h": 110,
          "settings": {"showAll": true, "yAuto": true, "measure": true,

@@ -451,10 +451,10 @@ void MainWindow::connectDecoder()
         DataSource *source = activeSource();
         if (!source || !source->terminalFixedAtConnect())
             return;
-        QMessageBox box(QMessageBox::Question, tr("终端模式"),
+        QMessageBox box(QMessageBox::Question, tr("逐键模式"),
                         on ? tr("%1 的终端类型在连接时就定了，要重新连接，清屏、颜色、全屏程序(top、vi)才能用。\n"
                                 "重新连接会结束现在的 shell。").arg(source->description())
-                           : tr("要重新连接，%1 才会换回普通命令行的输出(不带颜色控制码)。\n"
+                           : tr("要重新连接，%1 才会换回普通模式的输出(不带颜色控制码)。\n"
                                 "重新连接会结束现在的 shell。").arg(source->description()),
                         QMessageBox::NoButton, this);
         QPushButton *reconnect = box.addButton(tr("重新连接"), QMessageBox::AcceptRole);
@@ -463,7 +463,7 @@ void MainWindow::connectDecoder()
         box.setDefaultButton(reconnect);
         box.exec();
         if (box.clickedButton() != reconnect) {
-            m_console->appendInfo(tr("终端模式要重新连接才生效"));
+            m_console->appendInfo(tr("逐键模式要重新连接才生效"));
             return;
         }
         // SingleShotConnection：只连一次，断开完成(closed)时调一次就自动断掉这条连接。

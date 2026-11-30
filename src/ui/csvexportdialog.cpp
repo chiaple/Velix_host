@@ -37,7 +37,7 @@ CsvExportDialog::CsvExportDialog(const ChannelStore *store, const TimeWindow *wi
                             .arg(m_cursorRange.first)
                             .arg(m_cursorRange.last)
                             .arg(m_cursorRange.count())
-                      : tr("测量游标 A ~ B 之间(没开测量游标：波形图上右键「测量游标」)"),
+                      : tr("测量游标 A ~ B 之间(没开测量游标：示波器上右键「测量游标」)"),
         this);
     m_cursors->setEnabled(cursorsUsable);
     // 开着游标多半就是想导出这一段，默认选它

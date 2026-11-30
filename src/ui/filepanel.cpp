@@ -95,7 +95,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_collapsed = QSet<QString>(collapsed.cbegin(), collapsed.cend());
 
     auto *addButton = new QPushButton(tr("＋ 添加文件"), this);
-    addButton->setToolTip(tr("固件、配置文件……添加后命令行和流程都能选"));
+    addButton->setToolTip(tr("固件、配置文件……添加后终端和流程都能选"));
     connect(addButton, &QPushButton::clicked, this, [this] { addFile(); });
     auto *folderButton = new QPushButton(tr("＋ 文件夹"), this);
     folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));

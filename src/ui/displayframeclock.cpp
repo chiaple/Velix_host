@@ -15,7 +15,7 @@ DisplayFrameClock::DisplayFrameClock(QWidget *root, QWindow *handle)
     setObjectName(QStringLiteral("velixDisplayFrameClock"));
     handle->installEventFilter(this);
     if (QGuiApplication::platformName() == QLatin1String("cocoa"))
-        qInfo().noquote() << tr("波形刷新：系统屏幕同步 · %1 Hz").arg(handle->screen() ? handle->screen()->refreshRate() : 0);
+        qInfo().noquote() << tr("示波器刷新：系统屏幕同步 · %1 Hz").arg(handle->screen() ? handle->screen()->refreshRate() : 0);
 }
 
 DisplayFrameClock *DisplayFrameClock::forWidget(QWidget *widget)
@@ -77,7 +77,7 @@ bool DisplayFrameClock::eventFilter(QObject *object, QEvent *event)
     // 空闲后的唤醒以及断开后的空回调不应当成数据延迟。
     if (wasActive && again && gap >= 50 && now / 1000000 - m_lastSlowReportMs >= 10000) {
         m_lastSlowReportMs = now / 1000000;
-        const QString message = tr("界面刷新停顿：间隔 %1 ms · 上帧处理 %2 ms · 活跃波形 %3")
+        const QString message = tr("界面刷新停顿：间隔 %1 ms · 上帧处理 %2 ms · 活跃示波器 %3")
             .arg(gap, 0, 'f', 1).arg(previousWorkMs, 0, 'f', 1).arg(submitted);
         QMetaObject::invokeMethod(this, [message] { qInfo().noquote() << message; }, Qt::QueuedConnection);
     }

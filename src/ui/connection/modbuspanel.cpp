@@ -179,7 +179,7 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     m_transport->addWidget(tcp);
 
     m_slave->setToolTip(tr("设备的站号(从站地址)。TCP 里叫单元号，直连设备一般填 1，有的填 255"));
-    m_interval->setToolTip(tr("每隔多久读一轮所有的点。同时也是波形横轴每一点的间隔"));
+    m_interval->setToolTip(tr("每隔多久读一轮所有的点。同时也是示波器横轴每一点的间隔"));
     m_timeout->setToolTip(tr("一条请求等多久没应答算超时"));
     m_pointsButton->setToolTip(tr("要读哪些寄存器、线圈，每个点就是一个通道"));
     m_pointsLabel->setProperty("role", "note");
@@ -332,7 +332,7 @@ void ModbusPanel::editPoints()
 
     auto *note = new QLabel(tr("每一行是一个点(一个通道)，连上后每轮都读。地址从 0 开始：手册写 40001 的保持寄存器填 0。"
                                "通道值 = 原始值 × 系数 + 偏移。\n"
-                               "写入：命令行、指令、按钮发「W 名字 值」按这个点的类型写，"
+                               "写入：终端、指令、按钮发「W 名字 值」按这个点的类型写，"
                                "「W 地址 值」写一个保持寄存器。"),
                             &dialog);
     note->setProperty("role", "note");
