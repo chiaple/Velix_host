@@ -155,7 +155,9 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_missingRow = new QWidget(this);
     m_missingText = new QLabel(m_missingRow);
     m_missingText->setProperty("role", "hintError");
-    m_missingText->setWordWrap(true);
+    // 不折行：折行的标签放在横排里，高度按窄的宽度算，整行会比实际要的高 / 矮，压到下面的搜索框
+    m_missingText->setWordWrap(false);
+    m_missingText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 面板窄时让给按钮，字截掉
     auto *findButton = new QPushButton(tr("在文件夹里找…"), m_missingRow);
     findButton->setObjectName(QStringLiteral("findMissingFiles"));
     findButton->setToolTip(tr("选一个文件夹(比如放固件的文件夹)，按文件名把找不到的文件一次对上，子文件夹也会找"));
