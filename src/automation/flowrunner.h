@@ -13,6 +13,7 @@
 #include <memory>
 #include <vector>
 
+#include "automation/bytepattern.h"
 #include "automation/flow.h"
 #include "automation/variables.h"
 
@@ -87,6 +88,8 @@ public:
 
     // 设备发来的每一行都交给它
     void feedLine(const QString &line);
+    // 设备发来的原始字节也交给它：等待步骤按字节等(bytes)时拿它匹配，别的时候不看
+    void feedBytes(const QByteArray &data);
     // 通道数值条件(取值方式是 channel)：等待步骤每来一帧判断一次(主窗口在一批帧写好后调)；
     // 判断、循环结束条件直接读通道最新的有效值
     void setChannelReader(const ChannelReader &reader) { m_channelReader = reader; }
@@ -204,6 +207,10 @@ private:
     // 防止"回复来得太快，还没开始等就错过了"
     bool m_advancing = false;
     QStringList m_pendingLines;
+    QByteArray m_pendingBytes;
+    // 按字节等：这次等待开始以后收到、还没对上的字节，和解析好的写法
+    QByteArray m_byteBuffer;
+    BytePattern m_bytePattern;
 };
 
 } // namespace Automation

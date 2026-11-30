@@ -19,6 +19,7 @@
 #include "automation/describe.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
+#include "automation/bytepattern.h"
 #include "automation/flow.h"
 #include "automation/flowrunner.h"
 #include "automation/flowvalidator.h"
@@ -318,6 +319,8 @@ private slots:
     void transferStepFailsOrStops();
     void variablesExpand();
     void hexVariables();
+    void bytePattern();
+    void waitForBytes();
     void storeVariables();
     void fileTags();
     void variableFileBy();
@@ -1975,6 +1978,139 @@ void TestAutomation::hexVariables()
     QVERIFY(log.contains("发送：AA 08 00 DF 05"));
     QCOMPARE(runFlow(runner, "Bad", &log), FlowRunner::Result::Failed);
     QVERIFY(log.join('\n').contains("不是数字"));
+}
+
+// 按字节等的写法：十六进制、??、| 隔开的几种、${变量:类型}
+void TestAutomation::bytePattern()
+{
+    BytePattern pattern;
+    QString error;
+    QVERIFY(BytePattern::parse("AA 55 ?? 00", &pattern, &error));
+    QCOMPARE(pattern.maxLength(), 4);
+    const QByteArray data = QByteArray::fromHex("01AA55AA5512000B");
+    BytePattern::Match match = pattern.find(data);
+    QVERIFY(match.found());
+    QCOMPARE(match.start, 3);  // 第一个 AA 55 后面是 AA 55，对不上 00
+    QCOMPARE(match.length, 4);
+
+    // | 隔开的几种：取最早出现的；同一个位置取先写的
+    QVERIFY(BytePattern::parse("1F | 79", &pattern, &error));
+    match = pattern.find(QByteArray::fromHex("00791F"));
+    QCOMPARE(match.start, 1);
+    QCOMPARE(match.alternative, 1);
+    QVERIFY(BytePattern::parse("79 | ??", &pattern));
+    QCOMPARE(pattern.find(QByteArray::fromHex("79")).alternative, 0);
+
+    // 连着写、0x、逗号、单个数字都认
+    QVERIFY(BytePattern::parse("0xAA,55 5 AA55", &pattern));
+    QVERIFY(pattern.find(QByteArray::fromHex("AA5505AA55")).found());
+
+    // ${变量:类型}：占几个字节、解出来的值(换算倒着算)
+    QVERIFY(BytePattern::parse("AA 55 ${speed:i16le*10} ${mode:u8} ??", &pattern, &error));
+    QCOMPARE(pattern.maxLength(), 6);
+    const QByteArray frame = QByteArray::fromHex("00AA55DF05027E");
+    match = pattern.find(frame);
+    QCOMPARE(match.start, 1);
+    const auto values = pattern.captures(match, frame);
+    QCOMPARE(values.size(), 2);
+    QCOMPARE(values.at(0), (QPair<QString, QString>{"speed", "150.3"}));
+    QCOMPARE(values.at(1), (QPair<QString, QString>{"mode", "2"}));
+    QCOMPARE(BytePattern::variableNames("AA ${speed:i16le} ${ mode : u8 } ${x}"), (QStringList{"speed", "mode"}));
+    QVERIFY(BytePattern::hasUntypedVariable("AA ${x}"));
+    QVERIFY(!BytePattern::hasUntypedVariable("AA ${x:u8}"));
+
+    // 有符号、大端、浮点解出来对
+    QVERIFY(BytePattern::parse("${a:i16be} ${b:f32le}", &pattern));
+    const QByteArray numbers = QByteArray::fromHex("FFFE" "0000C03F");
+    const auto decoded = pattern.captures(pattern.find(numbers), numbers);
+    QCOMPARE(decoded.at(0).second, QString("-2"));
+    QCOMPARE(decoded.at(1).second, QString("1.5"));
+
+    // 写错的
+    for (const char *bad : {"", "AA |", "GG", "ABC", "?", "${x}", "${x:int16}", "${1x:u8}", "${x:u8"}) {
+        error.clear();
+        QVERIFY2(!BytePattern::parse(bad, &pattern, &error), bad);
+        QVERIFY2(!error.isEmpty(), bad);
+    }
+}
+
+// 等待步骤按字节等：跨几次收到也能拼上、只看等待开始以后收到的、解出来的值存进变量、后面的判断拿等到的字节比
+void TestAutomation::waitForBytes()
+{
+    // JSON 来回
+    Step step;
+    QString error;
+    QVERIFY(Step::fromJson(QJsonDocument::fromJson(R"({"type": "wait", "bytes": "79 | 1F", "timeoutMs": 300})").object(),
+                           step, "x", &error));
+    QCOMPARE(step.bytes, QString("79 | 1F"));
+    QCOMPARE(step.toJson().value("bytes").toString(), QString("79 | 1F"));
+    QVERIFY(!step.toJson().contains("condition"));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "wait", "bytes": "GG"})").object(), step, "x", &error));
+    QVERIFY(error.contains("bytes"));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "wait", "bytes": "79", "match": "OK"})").object(),
+                            step, "x", &error));
+    QVERIFY(Step::fromJson(QJsonDocument::fromJson(R"({"type": "wait", "bytes": "AA ${HEAD}"})").object(), step, "x", &error));
+
+    FlowRunner runner;
+    runner.setVariables(Variables{{"HEAD", "AA 55"}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Read", "steps": [
+            {"type": "send", "data": "01", "format": "hex"},
+            {"type": "wait", "bytes": "${HEAD} ${speed:i16le*10} ??", "timeoutMs": 2000, "saveAs": "FRAME"},
+            {"type": "log", "message": "转速 ${speed}，整帧 ${FRAME}"}]},
+        {"id": "Ack", "steps": [
+            {"type": "send", "data": "7F", "format": "hex"},
+            {"type": "wait", "bytes": "79 | 1F", "timeoutMs": 2000},
+            {"type": "if", "condition": {"op": "==", "expected": "79"},
+             "then": [{"type": "log", "message": "ACK"}], "else": [{"type": "return", "result": "fail"}]},
+            {"type": "wait", "bytes": "79", "timeoutMs": 2000},
+            {"type": "log", "message": "第二个 ACK"}]},
+        {"id": "Lines", "steps": [
+            {"type": "send", "data": "02", "format": "hex"},
+            {"type": "wait", "bytes": "79", "timeoutMs": 200, "retries": 1, "resend": true}]}])json"));
+
+    // 设备分几次回，前面带垃圾；发送之前收到的不算
+    QList<QByteArray> chunks;
+    QObject context;
+    QObject::connect(&runner, &FlowRunner::sendRequested, &context, [&](const QByteArray &data) {
+        QList<QByteArray> replies = chunks;
+        if (data == QByteArray::fromHex("02")) {  // 只回文字行：按字节等的不看行
+            QTimer::singleShot(5, &context, [&runner] { runner.feedLine("79"); });
+            return;
+        }
+        int delay = 5;
+        for (const QByteArray &chunk : replies) {
+            QTimer::singleShot(delay, &context, [&runner, chunk] { runner.feedBytes(chunk); });
+            delay += 5;
+        }
+    });
+    runner.feedBytes(QByteArray::fromHex("AA55FFFF00"));  // 没在运行：不管
+    chunks = {QByteArray::fromHex("0011AA"), QByteArray::fromHex("55DF"), QByteArray::fromHex("0599")};
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Read", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("转速 150.3，整帧 AA 55 DF 05 99"), qPrintable(log.join('|')));
+    QCOMPARE(runner.variables().value("speed"), QString("150.3"));
+
+    // 两个 ACK 一次收到：第一个等待用掉 79，剩下的 79 给紧接着的第二个等待
+    chunks = {QByteArray::fromHex("7979")};
+    QCOMPARE(runFlow(runner, "Ack", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("ACK"));
+    QVERIFY(log.contains("第二个 ACK"));
+    // NACK：等到了 1F，判断走 else
+    chunks = {QByteArray::fromHex("1F")};
+    QCOMPARE(runFlow(runner, "Ack", &log), FlowRunner::Result::Failed);
+
+    // 文字行不算，重试一次还是超时
+    QCOMPARE(runFlow(runner, "Lines", &log), FlowRunner::Result::Timeout);
+    QVERIFY(log.join('|').contains("字节 79"));
+
+    // 存到的变量在配置里算定义过(后面能用 ${speed})
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"json({"flows": [{"id": "F", "steps": [
+        {"type": "wait", "bytes": "AA ${speed:u8}", "timeoutMs": 100},
+        {"type": "log", "message": "${speed}"}]}]})json").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
 }
 
 void TestAutomation::storeVariables()

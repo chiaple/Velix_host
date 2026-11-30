@@ -138,6 +138,51 @@ QByteArray encode(const Spec &spec, double value)
     return bytes;
 }
 
+double decode(const Spec &spec, QByteArrayView bytes)
+{
+    const int n = size(spec.type);
+    if (bytes.size() < n)
+        return std::numeric_limits<double>::quiet_NaN();
+    quint64 bits = 0;
+    for (int i = 0; i < n; ++i) {
+        const quint64 byte = quint8(bytes[spec.bigEndian ? n - 1 - i : i]);
+        bits |= byte << (8 * i);
+    }
+    double value = 0;
+    switch (spec.type) {
+    case Spec::Type::U8:
+    case Spec::Type::U16:
+    case Spec::Type::U32: value = double(bits); break;
+    case Spec::Type::I8: value = double(qint8(quint8(bits))); break;
+    case Spec::Type::I16: value = double(qint16(quint16(bits))); break;
+    case Spec::Type::I32: value = double(qint32(quint32(bits))); break;
+    case Spec::Type::F32: {
+        const quint32 raw = quint32(bits);
+        float f = 0;
+        std::memcpy(&f, &raw, sizeof f);
+        value = double(f);
+        break;
+    }
+    case Spec::Type::F64: std::memcpy(&value, &bits, sizeof value); break;
+    }
+    // 换算倒着算：编码时先乘 10 再加 40，解码就先减 40 再除以 10
+    for (auto it = spec.steps.crbegin(); it != spec.steps.crend(); ++it) {
+        switch (it->first.unicode()) {
+        case '*': value /= it->second; break;
+        case '/': value *= it->second; break;
+        case '+': value -= it->second; break;
+        case '-': value += it->second; break;
+        default: break;
+        }
+    }
+    return value;
+}
+
+QString valueText(const Spec &spec, double value)
+{
+    return QString::number(value, 'g', spec.type == Spec::Type::F32 ? 7 : 15);
+}
+
 bool fill(QString *content, const Lookup &lookup, QString *error)
 {
     if (!content->contains(QLatin1String("${")))

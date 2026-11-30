@@ -237,8 +237,27 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_saveAs = new QLineEdit(step.saveAs, this);
         m_saveAs->setPlaceholderText(tr("可以不填；填了后面用 ${名字} 取值"));
         m_saveAs->setToolTip(tr("等到以后，把按上面的取值方式取出来的值存进这个变量(没设取值方式就是整行)"));
+        // 等什么：设备回一行文字(上面的取值 + 条件)，还是二进制应答(按字节等)
+        m_waitKind = new QComboBox(this);
+        m_waitKind->setObjectName(QStringLiteral("waitKind"));
+        m_waitKind->addItem(tr("设备发来的一行文字"));
+        m_waitKind->addItem(tr("字节(二进制应答)"));
+        m_waitKind->setCurrentIndex(step.bytes.isEmpty() ? 0 : 1);
+        m_bytes = new QLineEdit(step.bytes, this);
+        m_bytes->setObjectName(QStringLiteral("waitBytes"));
+        m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00"));
+        m_bytesNote = new QLabel(tr("十六进制；?? 是任意一个字节；| 隔开几种，等到哪种都算。"
+                                    "${变量:类型} 把那几个字节解成数存进变量，比如 AA 55 ${speed:i16le} ??，类型写法跟十六进制指令填值一样。"
+                                    "等到的字节写成「AA 55 01 00」，后面的「判断」拿它比"),
+                                 this);
+        m_bytesNote->setProperty("role", "note");
+        m_bytesNote->setWordWrap(true);
 
+        m_form->addRow(tr("等什么"), m_waitKind);
         m_form->addRow(m_match);
+        m_form->addRow(tr("字节"), m_bytes);
+        m_form->addRow(QString(), m_bytesNote);
         m_form->addRow(tr("超时"), m_timeout);
         m_form->addRow(tr("超时后重试"), m_retries);
         m_form->addRow(QString(), m_resend);
@@ -249,6 +268,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_retries, &QSpinBox::valueChanged, this, &StepDialog::refresh);
         connect(m_onTimeout, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_waitKind, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_bytes, &QLineEdit::textChanged, this, &StepDialog::refresh);
         break;
     }
     case Step::Type::Repeat: {
@@ -578,9 +599,17 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::If: {
         Automation::Extract extract;
         Automation::Condition condition;
-        if (m_match->value(&extract, &condition, nullptr)) {
-            json.insert("extract", extract.toJson());
-            json.insert("condition", condition.toJson());
+        if (m_waitKind && m_waitKind->currentIndex() == 1) {  // 按字节等：不要取值、条件
+            json.remove("extract");
+            json.remove("condition");
+            json.remove("match");
+            json.insert("bytes", m_bytes->text().trimmed());
+        } else {
+            json.remove("bytes");
+            if (m_match->value(&extract, &condition, nullptr)) {
+                json.insert("extract", extract.toJson());
+                json.insert("condition", condition.toJson());
+            }
         }
         if (m_step.type == Step::Type::If) {
             if (m_checkSource->currentIndex() == 1)
@@ -724,7 +753,17 @@ void StepDialog::refresh()
                                            : tr("选要跳到哪一步");
     if (m_step.type == Step::Type::Notify && m_message->text().trimmed().isEmpty() && error.isEmpty())
         error = tr("填要提示的话");
-    if (m_match && error.isEmpty() && (!m_until || m_until->isChecked()))
+    const bool waitBytes = m_waitKind && m_waitKind->currentIndex() == 1;
+    if (m_waitKind) {
+        m_form->setRowVisible(m_match, !waitBytes);
+        m_form->setRowVisible(m_bytes, waitBytes);
+        m_form->setRowVisible(m_bytesNote, waitBytes && HelpText::shown());
+        m_saveAs->setToolTip(waitBytes ? tr("等到以后，把等到的字节(写成 AA 55 01 00)存进这个变量")
+                                       : tr("等到以后，把按上面的取值方式取出来的值存进这个变量(没设取值方式就是整行)"));
+        if (waitBytes && m_bytes->text().trimmed().isEmpty() && error.isEmpty())
+            error = tr("填要等的字节，比如 79");
+    }
+    if (m_match && !waitBytes && error.isEmpty() && (!m_until || m_until->isChecked()))
         m_match->value(nullptr, nullptr, &error);
 
     // 上面那些常见的先用好懂的话说；其余交给引擎自己的检查

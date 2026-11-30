@@ -174,6 +174,11 @@ QString describeVariableCheck(const QString &variable, const Extract &extract, c
     return QObject::tr("%1：%2").arg(name, describeCheck(extract, condition));
 }
 
+QString describeWait(const Step &step)
+{
+    return step.bytes.isEmpty() ? describeCheck(step.extract, step.condition) : QObject::tr("字节 %1").arg(step.bytes);
+}
+
 QString describeCheckPlain(const Extract &extract, const Condition &condition)
 {
     QString subject = describeExtract(extract);
@@ -232,7 +237,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return ending.isEmpty() ? command.content : QStringLiteral("%1  %2").arg(command.content, ending);
     }
     case Step::Type::Wait: {
-        QStringList parts = {describeCheck(step.extract, step.condition), QObject::tr("%1 ms").arg(step.timeoutMs)};
+        QStringList parts = {describeWait(step), QObject::tr("%1 ms").arg(step.timeoutMs)};
         if (step.retries > 0)
             parts.append(step.resendOnRetry ? QObject::tr("重发重试 %1 次").arg(step.retries)
                                             : QObject::tr("重试 %1 次").arg(step.retries));

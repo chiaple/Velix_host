@@ -133,6 +133,8 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
     m_lastSent.clear();
     m_lastLine.clear();
     m_pendingLines.clear();
+    m_pendingBytes.clear();
+    m_byteBuffer.clear();
     // 运行中的变量每次都从头来：全局变量的值，再加上 set / saveAs 用到、但全局里没有的(空的)
     m_vars = m_globals;
     for (const QString &name : std::as_const(m_runtimeNames)) {
@@ -171,6 +173,8 @@ void FlowRunner::stop()
     m_stack.clear();
     m_waiting = Waiting::None;
     m_pendingLines.clear();
+    m_pendingBytes.clear();
+    m_byteBuffer.clear();
     emit logMessage(tr("已停止"));
     emit finished(Result::Cancelled, tr("手动停止"));
     emit runningChanged(false);
@@ -197,7 +201,7 @@ QString FlowRunner::monitorText() const
     switch (m_waiting) {
     case Waiting::Line: {
         const Step &step = *m_waitStep;
-        parts << tr("等 %1").arg(describeCheck(step.extract, step.condition))
+        parts << tr("等 %1").arg(describeWait(step))
               << tr("已等 %1 s%2").arg(seconds(waited), limit);
         if (step.retries > 0)
             parts << tr("第 %1/%2 次").arg(m_attempt).arg(step.retries + 1);
@@ -291,6 +295,7 @@ void FlowRunner::advance()
             break;
         feedLine(line);
     }
+    feedBytes(std::exchange(m_pendingBytes, QByteArray()));  // 不在按字节等的话 feedBytes 自己扔掉
 }
 
 void FlowRunner::execute(const Step &step)
@@ -350,6 +355,13 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Wait:
         m_waitStep = &step;
         m_attempt = 1;
+        if (!step.bytes.isEmpty()) {
+            QString problem;
+            if (!BytePattern::parse(expand(step.bytes), &m_bytePattern, &problem)) {
+                finishFrame(Result::Failed, tr("等待的字节写错了：%1").arg(problem));
+                return;
+            }
+        }
         startWaitAttempt();
         return;
     case Step::Type::Delay:
@@ -444,11 +456,12 @@ void FlowRunner::startWaitAttempt()
     const Step &step = *m_waitStep;
     const int attempts = step.retries + 1;
     emit logMessage(attempts > 1 ? tr("等待 %1(%2 ms，第 %3/%4 次)")
-                                       .arg(describeCheck(step.extract, step.condition))
+                                       .arg(describeWait(step))
                                        .arg(step.timeoutMs)
                                        .arg(m_attempt)
                                        .arg(attempts)
-                                 : tr("等待 %1(%2 ms)").arg(describeCheck(step.extract, step.condition)).arg(step.timeoutMs));
+                                 : tr("等待 %1(%2 ms)").arg(describeWait(step)).arg(step.timeoutMs));
+    m_byteBuffer.clear();  // 按字节等：只看这一次等待开始以后收到的
     m_waiting = Waiting::Line;
     m_waitClock.start();
     m_waitLimitMs = step.timeoutMs;
@@ -467,8 +480,8 @@ void FlowRunner::feedLine(const QString &line)
         m_pendingLines.append(line);
         return;
     }
-    if (m_waiting != Waiting::Line || m_waitStep->extract.isChannel())
-        return;  // 没在等，或者等的是通道数值(按帧判断，见 feedFrames)：这一行跟流程无关
+    if (m_waiting != Waiting::Line || m_waitStep->extract.isChannel() || !m_waitStep->bytes.isEmpty())
+        return;  // 没在等，或者等的是通道数值(按帧判断，见 feedFrames)、字节(见 feedBytes)：这一行跟流程无关
 
     if (!check(*m_waitStep, line).matched)
         return;
@@ -480,7 +493,8 @@ void FlowRunner::feedLine(const QString &line)
 
 void FlowRunner::feedFrames(qint64 firstFrame, int count)
 {
-    if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->extract.isChannel() || !m_channelReader)
+    if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->bytes.isEmpty() || !m_waitStep->extract.isChannel()
+        || !m_channelReader)
         return;
     QElapsedTimer clock;
     clock.start();
@@ -497,6 +511,39 @@ void FlowRunner::feedFrames(qint64 firstFrame, int count)
         waitMatched(tr("%1 = %2").arg(channel, value), value);
         return;  // 已经往下走了：后面的帧不归这个等待步骤管
     }
+}
+
+void FlowRunner::feedBytes(const QByteArray &data)
+{
+    if (data.isEmpty())
+        return;
+    if (m_advancing) {
+        m_pendingBytes += data;
+        return;
+    }
+    if (m_waiting != Waiting::Line || m_waitStep->bytes.isEmpty())
+        return;
+    m_byteBuffer += data;
+    const BytePattern::Match match = m_bytePattern.find(m_byteBuffer);
+    if (!match.found()) {
+        // 没等到：只留最后几个字节(可能是一帧的开头，后面的还没来)，前面的不可能再对上了
+        const qsizetype keep = qMax(0, m_bytePattern.maxLength() - 1);
+        if (m_byteBuffer.size() > keep)
+            m_byteBuffer.remove(0, m_byteBuffer.size() - keep);
+        return;
+    }
+    const QByteArray matched = m_byteBuffer.mid(match.start, match.length);
+    // 后面剩下的：跟排队的行一样，接下来马上又是按字节等的话交给它，不然扔掉(见 advance)
+    m_pendingBytes = m_byteBuffer.mid(match.start + match.length);
+    const auto captured = m_bytePattern.captures(match, m_byteBuffer);
+    m_byteBuffer.clear();
+    const QString shown = QString::fromLatin1(matched.toHex(' ').toUpper());
+    m_lastLine = shown;  // 后面的「判断」拿它比(比如 == "79")
+    for (const auto &[name, value] : captured) {
+        assign(name, value);
+        emit logMessage(tr("变量 %1 = %2").arg(name, value));
+    }
+    waitMatched(shown, shown);
 }
 
 void FlowRunner::waitMatched(const QString &shown, const QString &value)
@@ -548,7 +595,7 @@ void FlowRunner::onTimer()
         return;
 
     const Step &step = *m_waitStep;
-    const QString what = describeCheck(step.extract, step.condition);
+    const QString what = describeWait(step);
     if (m_attempt <= step.retries) {  // 还有重试次数
         ++m_attempt;
         emit logMessage(tr("没等到 %1，重试").arg(what));

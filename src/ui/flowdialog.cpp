@@ -236,7 +236,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
     const std::pair<Step::Type, QString> types[] = {
         {Step::Type::Send, tr("发送 —— 发一条命令")},
         {Step::Type::ChannelSend, tr("通道发送 —— 启动、停止或发送一次当前值")},
-        {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据")},
+        {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据，或者一串字节(二进制应答)")},
         {Step::Type::Delay, tr("延时")},
         {Step::Type::If, tr("判断 —— 按等到的那一行(或者变量)分两路")},
         {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者执行到满足条件")},

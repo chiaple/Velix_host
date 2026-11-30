@@ -244,8 +244,12 @@ void MainWindow::connectSources()
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
-            if (used < data.size())
+            if (used < data.size()) {
+                // 流程的等待步骤按字节等(设备回二进制应答)时拿原始字节匹配；先给它，再解码成行和帧
+                if (!replay || !replay->isSeeking())
+                    m_runner->feedBytes(used > 0 ? data.mid(used) : data);
                 m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
+            }
         });
 
         // 连接状态

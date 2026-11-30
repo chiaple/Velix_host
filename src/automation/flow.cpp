@@ -4,6 +4,7 @@
 
 #include <QObject>
 
+#include "automation/bytepattern.h"
 #include "automation/variables.h"
 #include "data/hexvalue.h"
 
@@ -59,6 +60,10 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
                                                              : QString();
         if (!name.isEmpty() && !names.contains(name))
             names.append(name);
+        if (step.type == Step::Type::Wait) {  // 按字节等：${变量:类型} 等到了会存进变量
+            for (const QString &captured : BytePattern::variableNames(step.bytes))
+                if (!names.contains(captured)) names.append(captured);
+        }
         collectRuntimeNames(step.thenSteps, names);
         collectRuntimeNames(step.elseSteps, names);
         collectRuntimeNames(step.repeatSteps, names);
@@ -173,8 +178,16 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     }
     case Type::Wait: {
-        if (!readCheck(true))
+        if (json.contains("bytes")) {  // 按字节等：不看 match、extract、condition
+            if (json.contains("match") || json.contains("condition"))
+                return fail(QObject::tr("bytes(按字节等)和 match / condition(按行等)只能写一种"));
+            step.bytes = json.value("bytes").toString().trimmed();
+            // 有不带类型的 ${变量}(按文字换的)：运行到这一步换完再查
+            if (!BytePattern::hasUntypedVariable(step.bytes) && !BytePattern::parse(step.bytes, nullptr, &detail))
+                return fail(QObject::tr("bytes：%1").arg(detail));
+        } else if (!readCheck(true)) {
             return false;
+        }
         step.timeoutMs = json.value("timeoutMs").toInt(1000);
         step.retries = json.value("retries").toInt(0);
         step.resendOnRetry = json.value("resend").toBool(false);
@@ -325,8 +338,12 @@ QJsonObject Step::toJson() const
         }
         break;
     case Type::Wait:
-        json.insert("extract", extract.toJson());
-        json.insert("condition", condition.toJson());
+        if (!bytes.isEmpty()) {
+            json.insert("bytes", bytes);
+        } else {
+            json.insert("extract", extract.toJson());
+            json.insert("condition", condition.toJson());
+        }
         json.insert("timeoutMs", timeoutMs);
         if (retries > 0)
             json.insert("retries", retries);

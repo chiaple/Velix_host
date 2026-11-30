@@ -269,6 +269,8 @@ qt_add_library(velixcore STATIC
     src/automation/condition.cpp
     src/automation/rule.h
     src/automation/rule.cpp
+    src/automation/bytepattern.h
+    src/automation/bytepattern.cpp
     src/automation/flow.h
     src/automation/flow.cpp
     src/automation/flowvalidator.h

@@ -61,6 +61,9 @@ struct Step
     QString saveAs;
     // Wait 的 onTimeout 为 goto 时、Goto 步骤：跳到 id 是这个的步骤
     QString gotoTarget;
+    // Wait：按字节等(见 BytePattern)，比如 "79 | 1F"、"AA 55 ${speed:i16le} ??"。空 = 按行等(上面的 extract + condition)。
+    // 等到的那段写成 "AA 55 01 00" 当成"最近等到的一行"，后面的判断、saveAs 都拿它
+    QString bytes;
     // Wait
     int timeoutMs = 1000;
     int retries = 0;            // 超时后再等几次

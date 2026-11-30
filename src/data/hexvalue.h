@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QList>
 #include <QPair>
 #include <QString>
@@ -28,6 +29,10 @@ bool parseSpec(const QString &text, Spec *spec, QString *error = nullptr);
 int size(Spec::Type type);  // 占几个字节
 // 换算、取整、限幅，再按字节序编成字节。值不是数字(NaN、无穷)返回空
 QByteArray encode(const Spec &spec, double value);
+// 反过来：从字节里解出数值，换算倒着算(写 i16le*10 时，收到 1503 解出 150.3)。bytes 不够长返回 NaN
+double decode(const Spec &spec, QByteArrayView bytes);
+// 解出来的数写成文字：整数不带小数点，f32 按 7 位有效数字(1.1 不会写成 1.10000002)
+QString valueText(const Spec &spec, double value);
 
 // 按名字取值。返回 false：不认识这个名字(占位符原样留着)；认识但不是数字就把 *value 设成 NaN
 using Lookup = std::function<bool(const QString &name, double *value)>;

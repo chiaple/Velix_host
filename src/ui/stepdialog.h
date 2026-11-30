@@ -74,6 +74,9 @@ private:
     Automation::Variables m_variables;  // 发送预览时把变量换成现在的值
     QLabel *m_preview = nullptr;     // 发送：实际发哪些字节
     MatchEditor *m_match = nullptr;  // 等待、判断
+    QComboBox *m_waitKind = nullptr;  // 等待：等一行文字 / 等字节(二进制应答)
+    QLineEdit *m_bytes = nullptr;     // 等待：按字节等的写法(见 BytePattern)
+    QLabel *m_bytesNote = nullptr;
     QSpinBox *m_timeout = nullptr;
     QSpinBox *m_retries = nullptr;
     QCheckBox *m_resend = nullptr;

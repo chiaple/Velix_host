@@ -25,6 +25,9 @@ QString describeExtract(const Extract &extract);
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
 
+// 等待步骤等什么：按字节等是「字节 AA 55 ?? 00」，按行等跟 describeCheck 一样
+QString describeWait(const Step &step);
+
 // 判断变量的(if / repeat 的 until 写了 variable)：「变量 COUNT >= "3"」；取值不是整行时「变量 COUNT：……」。
 // value 不是空的(QString())就在变量名后面带上现在的值：「变量 COUNT(2) >= "3"」(运行日志用)
 QString describeVariableCheck(const QString &variable, const Extract &extract, const Condition &condition,
