@@ -144,11 +144,8 @@ QJsonObject ProfileStore::exportProfile(int index) const
     return {{"velixProfile", kFormatVersion}, {"name", profile.name}, {"automation", profile.automation}};
 }
 
-int ProfileStore::importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors,
-                                QJsonArray *files)
+int ProfileStore::importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors)
 {
-    if (files)
-        *files = QJsonArray();
     Profile profile;
     QString name;
     if (json.contains("velixProfile")) {
@@ -159,8 +156,6 @@ int ProfileStore::importProfile(const QJsonObject &json, const QString &fallback
         }
         name = json.value("name").toString();
         profile.automation = json.value("automation").toObject();
-        if (files)
-            *files = json.value("files").toArray();  // 以前导出的带着文件区：不放进这台电脑的，交给界面
     } else if (json.contains("flows") || json.contains("rules")) {
         profile.automation = json;  // 只有流程和规则的配置(「编辑 JSON」里那份)
     } else {

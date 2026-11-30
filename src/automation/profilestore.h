@@ -32,7 +32,7 @@ class AutomationStore;
 //
 // 导出 / 导入的文件(一个方案)：
 //   {"velixProfile": 1, "name": "产线烧录", "automation": {...}}
-// 以前导出的带 "files"：导入时不放进文件区，交给调用的人(界面问用户要不要把缺的文件条目加进来)。
+// 以前导出的带 "files"：导入时不看，文件区不动。
 // 导入也认只有流程和规则的配置(就是「编辑 JSON」里那份，比如 boot5.json)
 class ProfileStore : public QObject
 {
@@ -77,9 +77,8 @@ public:
     QJsonObject exportProfile(int index) const;
     // 导入：成功返回新方案的位置(不切换过去)，失败返回 -1、errors 里写原因。
     // fallbackName：文件里没写名字时用(一般是文件名)；重名就在后面加 (2)、(3)……
-    // files：以前导出的方案文件里带的文件区(不放进这台电脑的文件区，交给调用的人决定)；没带是空的
-    int importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors,
-                      QJsonArray *files = nullptr);
+    // 以前导出的方案文件带着 "files"：不看(文件区是这台电脑的，方案不涉及文件)
+    int importProfile(const QJsonObject &json, const QString &fallbackName, QStringList *errors);
 
 signals:
     // 方案列表、名字、当前方案变了(内容的变化看 AutomationStore / FileStore 自己的信号)

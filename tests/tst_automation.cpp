@@ -321,7 +321,6 @@ private slots:
     void hexVariables();
     void bytePattern();
     void waitForBytes();
-    void missingTransferFiles();
     void storeVariables();
     void fileTags();
     void variableFileBy();
@@ -1867,18 +1866,15 @@ void TestAutomation::profilesImportExport()
     QCOMPARE(automation.flows().size(), AutomationStore::example().value("flows").toArray().size());
     QCOMPARE(files.count(), 1);
 
-    // 以前导出的方案带着文件区：交出来，不放进这台电脑的文件区
+    // 以前导出的方案带着文件区：不看，这台电脑的文件区不动
     QJsonObject oldExport = exported;
     oldExport.insert("files", QJsonArray{QJsonObject{{"id", "x"}, {"name", "别人的"}, {"path", "D:/fw.bin"}}});
-    QJsonArray carried;
-    QVERIFY(profiles.importProfile(oldExport, "旧", &errors, &carried) >= 0);
-    QCOMPARE(carried.size(), 1);
+    QVERIFY(profiles.importProfile(oldExport, "旧", &errors) >= 0);
     QCOMPARE(files.count(), 1);
 
     // 只有流程和规则的配置(比如 boot5.json)：用文件名当名字
-    const int bare = profiles.importProfile(AutomationStore::example(), "boot5", &errors, &carried);
+    const int bare = profiles.importProfile(AutomationStore::example(), "boot5", &errors);
     QCOMPARE(profiles.at(bare).name, QString("boot5"));
-    QVERIFY(carried.isEmpty());
 
     // 流程写错了：不导入，原因写清楚
     const int count = profiles.count();
@@ -2148,49 +2144,6 @@ void TestAutomation::waitForBytes()
         {"type": "wait", "bytes": "AA ${speed:u8}", "timeoutMs": 100},
         {"type": "log", "message": "${speed}"}]}]})json").object();
     QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
-}
-
-// 流程「传输文件」要的文件，这台电脑的文件区里有没有(导入、切换方案后提醒)
-void TestAutomation::missingTransferFiles()
-{
-    AutomationStore store;
-    QStringList errors;
-    const QJsonObject config = QJsonDocument::fromJson(R"json({
-        "variables": {"FLASH_TARGET": {"value": "7583", "fileBy": "tag"}},
-        "flows": [{"id": "F", "name": "固件更新", "steps": [
-            {"type": "transfer", "file": "${FLASH_TARGET}"},
-            {"type": "if", "condition": {"op": "exists"}, "then": [
-                {"type": "transfer", "file": "EE", "fileBy": "name"},
-                {"type": "transfer", "file": "EE", "fileBy": "name"}]},
-            {"type": "set", "name": "PICK", "value": "x"},
-            {"type": "transfer", "file": "${PICK}"}]}]})json").object();
-    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
-
-    FileStore files;
-    QList<MissingFile> missing = Automation::missingTransferFiles(store.runtimeFlows(), files);
-    QCOMPARE(missing.size(), 2);  // ${PICK} 运行中才有值，不算；EEPROM 两步只记一次
-    QCOMPARE(missing.at(0).flow, QString("固件更新"));
-    QCOMPARE(missing.at(0).key, QString("7583"));
-    QCOMPARE(missing.at(0).match, FileStore::Match::Tag);
-    QCOMPARE(missing.at(1).key, QString("EE"));
-
-    FileEntry flash;
-    flash.name = "PINE102V1030215-7583";
-    flash.tags = {"7583"};
-    flash.path = "D:/桌面/主程序/PINE102V1030215-7583.bin";  // 别的电脑上的路径
-    files.add(flash);
-    FileEntry ee;
-    ee.name = "EE";
-    ee.path = QCoreApplication::applicationFilePath();  // 一个肯定在的文件
-    files.add(ee);
-    missing = Automation::missingTransferFiles(store.runtimeFlows(), files);
-    QCOMPARE(missing.size(), 1);  // 文件区里有，但路径不存在：也提醒
-    QVERIFY(missing.at(0).pathMissing);
-    QCOMPARE(missing.at(0).reason, flash.path);
-    FileEntry fixed = files.at(0);
-    fixed.path = QCoreApplication::applicationFilePath();
-    files.update(0, fixed);
-    QVERIFY(Automation::missingTransferFiles(store.runtimeFlows(), files).isEmpty());
 }
 
 void TestAutomation::storeVariables()

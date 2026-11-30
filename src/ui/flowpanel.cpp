@@ -215,7 +215,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     m_profileBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);  // 方案名长了也不撑宽
     m_profileBox->setMinimumContentsLength(6);
     // activated 只在用户自己选的时候发；程序里 setCurrentIndex 不发，免得重填下拉框时又切一次
-    connect(m_profileBox, &QComboBox::activated, this, [this](int index) { switchProfile(index); });
+    connect(m_profileBox, &QComboBox::activated, this, &FlowPanel::switchProfile);
 
     auto *manageButton = new QPushButton(tr("管理"), this);
     manageButton->setToolTip(tr("新建、改名、删除方案，导入或导出方案文件"));
@@ -1320,7 +1320,7 @@ bool FlowPanel::confirmStop(const QString &action)
            == QMessageBox::Yes;
 }
 
-void FlowPanel::switchProfile(int index, const QJsonArray &carried)
+void FlowPanel::switchProfile(int index)
 {
     if (index == m_profiles->currentIndex())
         return;
@@ -1334,7 +1334,6 @@ void FlowPanel::switchProfile(int index, const QJsonArray &carried)
                              tr("方案「%1」的流程配置有问题，先原样留着，点「编辑 JSON」改好以后才能用：\n\n%2")
                                  .arg(m_profiles->currentName(), errors.join('\n')));
     }
-    reportMissingFiles(carried);
 }
 
 void FlowPanel::newProfile()
@@ -1384,7 +1383,6 @@ void FlowPanel::removeProfile()
     QString error;
     if (!m_profiles->remove(m_profiles->currentIndex(), &error))
         QMessageBox::warning(this, tr("没有删除"), error);
-    reportMissingFiles();
 }
 
 // 导入成一个新方案，再换过去。文件可以是导出的方案，也可以是只有流程和规则的配置
@@ -1410,10 +1408,8 @@ void FlowPanel::importProfile()
     }
 
     QStringList errors;
-    QJsonArray carried;  // 以前的版本导出的方案带着文件区：不放进这台电脑的文件区，缺文件时再问
     // completeBaseName：文件名去掉最后的扩展名，boot5.json → boot5。文件里没写方案名字时用它
-    const int index = m_profiles->importProfile(document.object(), QFileInfo(path).completeBaseName(), &errors,
-                                                &carried);
+    const int index = m_profiles->importProfile(document.object(), QFileInfo(path).completeBaseName(), &errors);
     if (index < 0) {
         QMessageBox::warning(this, tr("没有导入"), errors.join('\n'));
         return;
@@ -1423,7 +1419,7 @@ void FlowPanel::importProfile()
                                  tr("已导入为方案「%1」，在上面的下拉框里可以换过去").arg(m_profiles->at(index).name));
         return;
     }
-    switchProfile(index, carried);
+    switchProfile(index);
 }
 
 void FlowPanel::exportProfile()
@@ -1439,74 +1435,6 @@ void FlowPanel::exportProfile()
         return;
     }
     file.write(prettyJson(m_profiles->exportProfile(m_profiles->currentIndex())).toUtf8());
-}
-
-// 流程按名字 / 标签找文件，文件区是这台电脑自己的：换过去的方案要的文件这里可能还没加
-void FlowPanel::reportMissingFiles(const QJsonArray &carried)
-{
-    const QList<Automation::MissingFile> missing = Automation::missingTransferFiles(m_store->runtimeFlows(), *m_files);
-    if (missing.isEmpty())
-        return;
-    auto describe = [](const Automation::MissingFile &item) {
-        const QString what = item.match == FileStore::Match::Tag    ? tr("标签「%1」").arg(item.key)
-                             : item.match == FileStore::Match::Name ? tr("名字「%1」").arg(item.key)
-                                                                    : tr("「%1」").arg(item.key);
-        return tr("流程「%1」要用 %2 的文件").arg(item.flow, what);
-    };
-
-    // 以前导出的方案带着文件区：里面有对得上的，问要不要把这些条目(名字、标签)加进来，路径之后再找
-    FileStore offered;
-    offered.loadJson(carried);
-    QList<FileEntry> useful;
-    QStringList usefulText;
-    for (const Automation::MissingFile &item : missing) {
-        if (item.pathMissing)
-            continue;  // 文件区里已经有了，只是路径不对：不用再加
-        const int index = offered.find(item.key, item.match);
-        if (index < 0)
-            continue;
-        const FileEntry &entry = offered.at(index);
-        if (std::any_of(useful.cbegin(), useful.cend(), [&](const FileEntry &e) { return e.id == entry.id; }))
-            continue;
-        useful.append(entry);
-        usefulText.append(tr("「%1」 %2").arg(entry.name, entry.path));
-    }
-    if (!useful.isEmpty()
-        && QMessageBox::question(this, tr("文件区里缺文件"),
-                                 tr("方案「%1」要用的一些文件，这台电脑的文件区里还没有。"
-                                    "导入的方案文件里记着它们(名字和标签)：\n\n%2\n\n"
-                                    "要加进文件区吗？路径是原来那台电脑上的，加进来以后到「文件」标签点「在文件夹里找…」对上。")
-                                     .arg(m_profiles->currentName(), usefulText.join('\n')))
-               == QMessageBox::Yes) {
-        for (FileEntry entry : std::as_const(useful)) {
-            // 标签已经打在这台电脑的别的文件上：不抢(同一个标签只能有一个文件)
-            QStringList tags;
-            for (const QString &tag : std::as_const(entry.tags))
-                if (m_files->tagOwner(tag) < 0) tags.append(tag);
-            entry.tags = tags;
-            if (m_files->indexOf(entry.id) >= 0)
-                entry.id.clear();  // 编号撞了就重新分配
-            m_files->add(entry);
-        }
-    }
-
-    const QList<Automation::MissingFile> still = Automation::missingTransferFiles(m_store->runtimeFlows(), *m_files);
-    if (still.isEmpty())
-        return;
-    QStringList absent;
-    QStringList moved;
-    for (const Automation::MissingFile &item : still)
-        (item.pathMissing ? moved : absent).append(item.pathMissing ? tr("%1：%2").arg(describe(item), item.reason)
-                                                                     : describe(item));
-    QStringList parts;
-    if (!absent.isEmpty())
-        parts.append(tr("这台电脑的文件区里还没有(或者有好几个对得上)：\n%1\n"
-                        "文件区是每台电脑自己的，到「文件」标签添加文件，打上对应的名字或标签。").arg(absent.join('\n')));
-    if (!moved.isEmpty())
-        parts.append(tr("文件区里有，但路径在这台电脑上不存在(多半是从别的电脑来的)：\n%1\n"
-                        "到「文件」标签点「在文件夹里找…」，选放固件的文件夹，一次对上。").arg(moved.join('\n')));
-    QMessageBox::information(this, tr("文件区里缺文件"),
-                             tr("方案「%1」用到的文件：\n\n%2").arg(m_profiles->currentName(), parts.join(QStringLiteral("\n\n"))));
 }
 
 // 「复制给 AI」的内容：

@@ -1,6 +1,5 @@
 #include "automation/describe.h"
 
-#include <QFileInfo>
 #include <QObject>
 
 #include <algorithm>
@@ -175,38 +174,6 @@ QString describeVariableCheck(const QString &variable, const Extract &extract, c
             return name + check.mid(whole.size());
     }
     return QObject::tr("%1：%2").arg(name, describeCheck(extract, condition));
-}
-
-namespace {
-void collectMissing(const Flow &flow, const std::vector<Step> &steps, const FileStore &files, QList<MissingFile> &out)
-{
-    for (const Step &step : steps) {
-        if (step.type == Step::Type::Transfer && !step.file.isEmpty() && !hasVariable(step.file)) {
-            QString reason;
-            const int index = files.find(step.file, step.fileBy, &reason);
-            const bool pathMissing = index >= 0 && !QFileInfo::exists(files.at(index).path);
-            if (index < 0 || pathMissing) {
-                const bool seen = std::any_of(out.cbegin(), out.cend(), [&](const MissingFile &item) {
-                    return item.flow == flow.name && item.key == step.file && item.match == step.fileBy;
-                });
-                if (!seen)
-                    out.append({flow.name, step.file, step.fileBy, pathMissing ? files.at(index).path : reason,
-                                pathMissing});
-            }
-        }
-        collectMissing(flow, step.thenSteps, files, out);
-        collectMissing(flow, step.elseSteps, files, out);
-        collectMissing(flow, step.repeatSteps, files, out);
-    }
-}
-} // namespace
-
-QList<MissingFile> missingTransferFiles(const QList<Flow> &flows, const FileStore &files)
-{
-    QList<MissingFile> missing;
-    for (const Flow &flow : flows)
-        collectMissing(flow, flow.steps, files, missing);
-    return missing;
 }
 
 QString describeWait(const Step &step)
