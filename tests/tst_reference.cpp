@@ -547,8 +547,13 @@ void TestReference::playbackClockRefreshesBetweenPackets()
     const auto previous = end();
     QTRY_VERIFY_WITH_TIMEOUT(view.starts.size() > before && end() > previous, 1000);
     QCOMPARE(store.totalFrames(), frameCount);
-    window.setPaused(true); QTest::qWait(50);
-    const auto pausedPaints = view.starts.size(); const double stopped = end();
+    // 暂停前已经排好的那一次重画可能还在路上(慢机器上晚到)：等它画完、连着 50 ms 不再画，再看暂停后是不是一直不动
+    window.setPaused(true);
+    auto pausedPaints = view.starts.size();
+    QElapsedTimer settle; settle.start();
+    do { pausedPaints = view.starts.size(); QTest::qWait(50); }
+    while (view.starts.size() != pausedPaints && settle.elapsed() < 1000);
+    const double stopped = end();
     QTest::qWait(30);
     QCOMPARE(view.starts.size(), pausedPaints); QCOMPARE(end(), stopped);
 }

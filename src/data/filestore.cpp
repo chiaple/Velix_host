@@ -546,12 +546,17 @@ FileStore::Relink FileStore::findMissingIn(const QString &folder, int maxFiles) 
     if (wanted.isEmpty())
         return result;
 
-    // 不加 QDir::Hidden：隐藏的文件和文件夹都不列出来，也就不会进去
+    // 不加 QDir::Hidden：系统认为隐藏的不列出来。点开头的文件夹(.git、.cache)再自己跳过一遍：
+    // Windows 不按名字算隐藏(看文件属性)，macOS 上也不一定跳过
     QHash<QString, QStringList> candidates;
+    const QDir root(folder);
     QDirIterator it(folder, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
     int scanned = 0;
     while (it.hasNext()) {
         const QString path = it.next();
+        const QStringList relative = root.relativeFilePath(path).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (std::any_of(relative.cbegin(), relative.cend(), [](const QString &part) { return part.startsWith(QLatin1Char('.')); }))
+            continue;
         if (++scanned > maxFiles) {
             result.stopped = true;
             break;
