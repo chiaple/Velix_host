@@ -2,6 +2,7 @@
 
 #include <QEasingCurve>
 #include <QMouseEvent>
+#include <QLayout>
 #include <QPainter>
 #include <QPropertyAnimation>
 #include <QUndoStack>
@@ -217,6 +218,10 @@ void TileCanvas::placeEmptyWidget()
     if (!m_emptyWidget)
         return;
     m_emptyWidget->setVisible(m_tiles.isEmpty());
+    // 先套上样式表再算大小：没套之前字号、按钮内边距还是默认的，算小了，按钮会压住上面的说明(用户截图)
+    m_emptyWidget->ensurePolished();
+    if (m_emptyWidget->layout())
+        m_emptyWidget->layout()->invalidate();
     m_emptyWidget->adjustSize();  // 按内容算出合适的大小
     QRect area(QPoint(0, 0), m_emptyWidget->size());
     area.moveCenter(rect().center());

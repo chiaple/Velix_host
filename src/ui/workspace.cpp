@@ -529,10 +529,11 @@ void Workspace::addPage(const QString &name)
     hint->setProperty("role", "note");
     HelpText::attach(hint);
     hint->setAlignment(Qt::AlignCenter);
-    auto *addConsole = new QPushButton(tr("放一个命令行"), empty);
+    auto *addConsole = new QPushButton(tr("添加命令行"), empty);
     addConsole->setToolTip(tr("占满这一页的命令行。几个命令行控件显示的是同一份记录"));
     connect(addConsole, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("console")); });
-    auto *addWaveform = new QPushButton(tr("放一个波形"), empty);
+    auto *addWaveform = new QPushButton(tr("添加波形图"), empty);
+    addWaveform->setToolTip(tr("占满这一页的波形图"));
     connect(addWaveform, &QPushButton::clicked, this, [this, canvas] { fillPage(canvas, QStringLiteral("waveform")); });
     // 示例页面：不知道从哪下手时，挑一个摆好的(示波器、PID 调参、遥控……)
     auto *addTemplate = new QPushButton(tr("从模板…"), empty);
