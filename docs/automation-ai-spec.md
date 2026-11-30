@@ -32,10 +32,16 @@ The JSON Schema appended below is authoritative for fields, types, enums and def
 - `send`: prefer `data`; `command` refers to ids you don't know — keep existing ones, never invent.
 - `channelSend`: `{"type":"channelSend","action":"start"|"stop"|"once"}` controls a channel-send configuration saved from the channel list; add `"profile": "<id>"` to pick a named configuration (omit for the default one). It requires an open physical connection. A flow-started stream keeps running after the flow finishes successfully; it stops on a `stop` step, manual stop, disconnect, or when the flow fails / times out / is cancelled. A one-step `start` flow is enough (e.g. rule "temp > 80" starts it, another rule starts a one-step `stop` flow). Do not create a tight loop of `once` steps.
 - `log`: optional `"level"` colors the console line: `"success"` (green), `"error"` (red), `"warning"` (orange), `"blue"`, `"cyan"`, `"purple"`, `"pink"`, `"gray"`, or `"#rrggbb"`. Use success/error for pass/fail results.
-- `wait`: either `match` or `extract`+`condition`. `if`: `extract`+`condition` only.
+- `wait`: either `match` or `extract`+`condition`, or `bytes` for binary replies: hex bytes, `??` = any byte, `|` = alternatives,
+  `${NAME:type}` decodes those bytes into a runtime variable (e.g. `"bytes":"79 | 1F"`, `"AA 55 ${SPEED:i16le*10} ??"`).
+  The matched bytes become the last waited line as `"AA 55 01 00"` (then `if` with `"expected":"79"`). `if`: `extract`+`condition` only.
+- `send` with `"format":"hex"`: `${NAME:type}` encodes a variable's number — types `u8 i8 u16 i16 u32 i32 f32 f64`,
+  multi-byte + `le`/`be` (default `le`), optional `*n /n +n -n`; e.g. `"data":"AA 55 ${SPEED:i16le*10}"`.
 - `sound`: plays a notification and continues immediately (never waits). Typical: last step before `return`,
   `done` on success, `error` on failure.
-- `transfer`: XMODEM/YMODEM wait for the receiver's 'C' themselves — send the menu key, then `transfer` directly.
+- `transfer`: ALWAYS write `"transfer": {"protocol": ...}` (the file area holds no transfer settings; ask the user which
+  protocol the device's bootloader uses if unknown). XMODEM/YMODEM wait for the receiver's 'C' themselves
+  (`handshakeTimeoutMs`, default 30000) — send the menu key, then `transfer` directly.
   `file` lookup: name, then tag (one tag belongs to one file); folders don't matter.
   Flashing: `"protocol":"stm32isp"` (STM32 system bootloader over serial, 8E1, BOOT0 high; fields address/erase/verify/go)
   or `"protocol":"programmer"` (external tool, no connection needed; `tool` jlink|stlink|openocd|dfu|custom, `device`,
