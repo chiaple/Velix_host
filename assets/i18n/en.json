@@ -2890,6 +2890,7 @@
  "这个颜色本身是全透明的(0%)，看不见：点色块选颜色时把不透明度(Alpha)调上去": "This color is fully transparent (0%) and invisible: raise the opacity (Alpha) when choosing a color from the swatch",
  "这些在这个文件夹里没找到，可以换个文件夹再找，或者点 ⚙ 自己选：\n%1": "These were not found in this folder; try another folder or pick them with ⚙:\n%1",
  "这些有好几个同名的文件，分不出该用哪个，点它旁边的 ⚙ 自己选：\n%1": "These have several files with the same name and it is unclear which to use; pick one with the ⚙ next to it:\n%1",
+ "这台电脑上找不到「%1」(「文件」标签里可以在文件夹里找)": "\"%1\" is not on this computer (use Find in folder in the \"Files\" tab)",
  "这套全部恢复默认": "Restore all of these to defaults",
  "这张图读不出来，换一张试试": "Can't read this image; try another one",
  "这条指令已经在侧边栏里删掉了，换一条": "This command was deleted in the sidebar; choose another",

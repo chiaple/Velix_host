@@ -1,4 +1,6 @@
 #include "ui/flowpanel.h"
+
+#include "automation/variables.h"
 #include "ui/elidedlabel.h"
 
 #include <QClipboard>
@@ -883,13 +885,27 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
-    auto *usage = new QLabel(fileBy == FileStore::Match::Any
-                                 ? tr("在条件、发送内容旁边点「变量」插入")
-                                 : tr("「传输文件」里选它就是这个文件；在条件里用是它的值"),
-                             row);
+    // 一行，放不下末尾变「…」：折行的标签在卡片里高度算不准，会压到卡片底边(用户截图)
+    auto *usage = new ElidedLabel(fileBy == FileStore::Match::Any
+                                      ? tr("在条件、发送内容旁边点「变量」插入")
+                                      : tr("「传输文件」里选它就是这个文件；在条件里用是它的值"),
+                                  row);
     usage->setProperty("role", "commandContent");
-    usage->setWordWrap(true);  // 侧边栏窄，说明折行显示全
     HelpText::attach(usage);
+
+    // 文件类型的变量：这台电脑的文件区里有没有这个文件、文件在不在。不弹窗，就在这张卡片里标红
+    ElidedLabel *problem = nullptr;
+    if (fileBy != FileStore::Match::Any && !value.isEmpty() && !Automation::hasVariable(value)) {
+        QString reason;
+        const int index = m_files->find(value, fileBy, &reason);
+        if (index >= 0 && !QFileInfo::exists(m_files->at(index).path))
+            reason = tr("这台电脑上找不到「%1」(「文件」标签里可以在文件夹里找)").arg(m_files->at(index).name);
+        if (!reason.isEmpty()) {
+            problem = new ElidedLabel(reason, row);
+            problem->setObjectName(QStringLiteral("variableFileProblem"));
+            problem->setProperty("role", "hintError");
+        }
+    }
 
     auto *grid = new QGridLayout(row);
     grid->setContentsMargins(10, 8, 6, 8);
@@ -913,6 +929,8 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     grid->addLayout(header, 0, 0);
     grid->addLayout(values, 1, 0);
     grid->addWidget(usage, 2, 0);
+    if (problem)
+        grid->addWidget(problem, 3, 0);
     return row;
 }
 
