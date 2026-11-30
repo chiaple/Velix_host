@@ -1204,13 +1204,18 @@ void TestProtocol::textStaticTemplates()
     if (compiler.isEmpty())
         QSKIP("没有 C 编译器(cc)：只检查了能生成");
     QTemporaryDir dir;
+    // 生成的是头文件，跟单片机工程里一样 #include 进来用：clang 对 .c 里没调用的 static inline 函数报 unused，头文件里的不报
+    QFile header(dir.filePath(QStringLiteral("motor_protocol.h")));
+    QVERIFY(header.open(QIODevice::WriteOnly));
+    header.write(code.toUtf8());
+    header.close();
     const QString source = dir.filePath(QStringLiteral("static.c"));
     const QString binary = dir.filePath(QStringLiteral("static"));
     QFile file(source);
     QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write((code + QStringLiteral("\nint main(void) {\n    char buf[64];\n    motor_static1_format(3, 1200, buf, sizeof buf);\n"
-                                      "    fputs(buf, stdout);\n    motor_static2_format(5, buf, sizeof buf);\n    fputs(buf, stdout);\n"
-                                      "    return 0;\n}\n")).toUtf8());
+    file.write(QStringLiteral("#include \"motor_protocol.h\"\nint main(void) {\n    char buf[64];\n    motor_static1_format(3, 1200, buf, sizeof buf);\n"
+                              "    fputs(buf, stdout);\n    motor_static2_format(5, buf, sizeof buf);\n    fputs(buf, stdout);\n"
+                              "    return 0;\n}\n").toUtf8());
     file.close();
     QProcess cc;
     cc.start(compiler, {QStringLiteral("-std=c99"), QStringLiteral("-Wall"), QStringLiteral("-Werror"), source, QStringLiteral("-o"), binary});
@@ -1219,7 +1224,8 @@ void TestProtocol::textStaticTemplates()
     QProcess run;
     run.start(binary, {});
     QVERIFY(run.waitForFinished(10000));
-    QCOMPARE(run.readAllStandardOutput(), QByteArray("$CFG,3,1200\nFAULT 5\n"));
+    // Windows 上标准输出是文本模式，\n 写出来变成 \r\n
+    QCOMPARE(run.readAllStandardOutput().replace("\r\n", "\n"), QByteArray("$CFG,3,1200\nFAULT 5\n"));
 }
 
 // 二进制静态帧：靠帧类型字节认出来，按名字更新静态通道，跟波形帧共用帧头、长度、校验；
