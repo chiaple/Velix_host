@@ -83,7 +83,7 @@
         "id": {"type": "string", "description": "label shown in logs"},
         "data": {"type": "string", "minLength": 1},
         "command": {"type": "string", "minLength": 1, "description": "id of an entry in the user's command list; keep existing ones, never invent (use data)"},
-        "format": {"enum": ["text", "hex"], "default": "text", "description": "hex: \"AA 55 01\" or \"0xAA,0x55\", sent raw without line ending"},
+        "format": {"enum": ["text", "hex"], "default": "text", "description": "hex: \"AA 55 01\" or \"0xAA,0x55\", sent raw without line ending; ${var:type} (u8 i8 u16 i16 u32 i32 f32 f64, multi-byte + le/be, optional *n /n +n -n) encodes the variable's number, e.g. \"AA ${speed:i16le*10}\""},
         "lineEnding": {"type": "string", "default": "\r\n", "description": "single-letter menu keys usually need \"\""}
       }
     },
