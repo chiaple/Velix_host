@@ -141,6 +141,7 @@ class TestFileTransfer : public QObject
 private slots:
     void checksums();
     void findMissingFilesInFolder();
+    void removeSeveralAndClear();
     void xmodemCrc();
     void xmodemChecksum();
     void xmodem1kBlockSizes();
@@ -454,6 +455,30 @@ void TestFileTransfer::findMissingFilesInFolder()
     QVERIFY(!result.stopped);
 
     QVERIFY(store.findMissingIn(root, 1).stopped);  // 翻到上限就停
+}
+
+// 多选删除：一次移除几个只通知一次；全部删除连文件夹一起清掉
+void TestFileTransfer::removeSeveralAndClear()
+{
+    FileStore store;
+    QStringList ids;
+    for (const char *name : {"a", "b", "c"}) {
+        FileEntry entry;
+        entry.name = name;
+        entry.folder = "主控";
+        ids.append(store.add(entry));
+    }
+    QSignalSpy changed(&store, &FileStore::changed);
+    store.removeFiles({ids.at(0), ids.at(2), "不存在"});
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(store.count(), 1);
+    QCOMPARE(store.at(0).name, QString("b"));
+    store.removeFiles({"不存在"});
+    QCOMPARE(changed.size(), 1);  // 什么都没删：不通知
+
+    store.clear();
+    QCOMPARE(store.count(), 0);
+    QVERIFY(store.folders().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestFileTransfer)

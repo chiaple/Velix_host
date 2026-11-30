@@ -8,6 +8,7 @@
 class QMimeData;
 
 class QLabel;
+class QPushButton;
 class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
@@ -70,6 +71,13 @@ private:
     void remove(const QString &id);
     // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
     void findInFolder();
+    // 多选：点「选择」进入，每行前面出一个勾，点一行就选上 / 取消；⌘ / Ctrl + 点一行也直接进来。
+    // 选好了可以一起挪到文件夹、一起删；全选了删就是「全部删除」(文件夹也清掉)
+    void setSelecting(bool on);
+    void toggleSelected(const QString &id);
+    void refreshSelection();  // 选中的行换颜色、勾对上，底下那排按钮的字跟着变
+    void moveSelected();
+    void deleteSelected();
 
     FileStore *m_store;
     QVBoxLayout *m_rows;
@@ -79,6 +87,13 @@ private:
     QLabel *m_noMatch;               // 搜不到时的提示
     QWidget *m_missingRow = nullptr;  // 有文件找不到时：「有 N 个文件在这台电脑上找不到 [在文件夹里找…]」
     QLabel *m_missingText = nullptr;
+    QWidget *m_normalBar = nullptr;   // 平时：＋ 添加文件、＋ 文件夹、选择
+    QWidget *m_selectBar = nullptr;   // 多选时：全选、移到…、删除、完成
+    QPushButton *m_selectAll = nullptr;
+    QPushButton *m_moveSelected = nullptr;
+    QPushButton *m_deleteSelected = nullptr;
+    bool m_selecting = false;
+    QSet<QString> m_selected;         // 选中的文件编号
     QSet<QString> m_collapsed;       // 折叠起来的文件夹(记在 QSettings 里，下次打开还是折叠的)
     // 拖动：按下时在哪一行、按在哪。QPointer：那一行被删掉后自动变成空指针，不会指向已经释放的内存
     QPointer<QWidget> m_pressedRow;

@@ -383,6 +383,20 @@ void FileStore::remove(int index)
     emit changed();
 }
 
+void FileStore::removeFiles(const QStringList &ids)
+{
+    const auto removed = m_files.removeIf([&ids](const FileEntry &file) { return ids.contains(file.id); });
+    if (removed > 0)
+        emit changed();
+}
+
+void FileStore::clear()
+{
+    m_files.clear();
+    m_folders.clear();
+    emit changed();
+}
+
 // 每个存成 {"id": "...", "name": "固件", "path": "E:/fw/app.bin", "tags": ["0x1234"], "transfer": {"protocol": "ymodem", ...}}
 // 没有标签就不写 "tags"，以前的布局文件照样能读
 //

@@ -112,6 +112,10 @@ public:
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
     void update(int index, const FileEntry &file);
     void remove(int index);
+    // 一次移除好几个(多选删除)，只发一次 changed
+    void removeFiles(const QStringList &ids);
+    // 全部删除：文件和文件夹都清掉(电脑上的文件不动)
+    void clear();
 
     QJsonArray toJson() const;
     void loadJson(const QJsonArray &array);

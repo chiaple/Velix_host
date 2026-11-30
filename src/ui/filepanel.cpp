@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QDialog>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDrag>
 #include <QDragMoveEvent>
@@ -99,9 +100,49 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     auto *folderButton = new QPushButton(tr("＋ 文件夹"), this);
     folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
     connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
-    auto *buttons = new QHBoxLayout;
+    auto *selectButton = new QPushButton(tr("选择"), this);
+    selectButton->setObjectName(QStringLiteral("selectFiles"));
+    selectButton->setToolTip(tr("多选：选好几个文件一起挪到文件夹、一起删除，也可以全部删除。\n"
+                                "按住 ⌘ / Ctrl 点一个文件也能直接开始多选"));
+    connect(selectButton, &QPushButton::clicked, this, [this] { setSelecting(true); });
+    m_normalBar = new QWidget(this);
+    auto *buttons = new QHBoxLayout(m_normalBar);
+    buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(addButton, 1);
     buttons->addWidget(folderButton);
+    buttons->addWidget(selectButton);
+
+    // 多选时换成这一排
+    m_selectBar = new QWidget(this);
+    m_selectAll = new QPushButton(m_selectBar);
+    m_selectAll->setObjectName(QStringLiteral("selectAllFiles"));
+    connect(m_selectAll, &QPushButton::clicked, this, [this] {
+        const bool all = m_selected.size() == m_store->count();
+        m_selected.clear();
+        if (!all) {
+            for (int i = 0; i < m_store->count(); ++i)
+                m_selected.insert(m_store->at(i).id);
+        }
+        refreshSelection();
+    });
+    m_moveSelected = new QPushButton(tr("移到…"), m_selectBar);
+    m_moveSelected->setToolTip(tr("把选中的文件挪到一个文件夹"));
+    connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
+    m_deleteSelected = new QPushButton(m_selectBar);
+    m_deleteSelected->setObjectName(QStringLiteral("deleteSelectedFiles"));
+    m_deleteSelected->setProperty("role", "dangerButton");
+    m_deleteSelected->setToolTip(tr("从文件区移除选中的文件(电脑上的文件不会删)"));
+    connect(m_deleteSelected, &QPushButton::clicked, this, &FilePanel::deleteSelected);
+    auto *done = new QPushButton(tr("完成"), m_selectBar);
+    done->setProperty("role", "primary");
+    connect(done, &QPushButton::clicked, this, [this] { setSelecting(false); });
+    auto *selectLayout = new QHBoxLayout(m_selectBar);
+    selectLayout->setContentsMargins(0, 0, 0, 0);
+    selectLayout->addWidget(m_selectAll);
+    selectLayout->addWidget(m_moveSelected);
+    selectLayout->addWidget(m_deleteSelected, 1);
+    selectLayout->addWidget(done);
+    m_selectBar->hide();
 
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
@@ -140,7 +181,8 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    layout->addLayout(buttons);
+    layout->addWidget(m_normalBar);
+    layout->addWidget(m_selectBar);
     layout->addWidget(m_missingRow);
     layout->addWidget(m_search);
     layout->addWidget(m_noMatch);
@@ -238,6 +280,12 @@ void FilePanel::rebuild()
     const int missing = m_store->missingCount();
     m_missingText->setText(tr("有 %1 个文件在这台电脑上找不到").arg(missing));
     m_missingRow->setVisible(missing > 0);
+    // 删掉了的文件不再算选中；一个文件都没有了就退出多选
+    for (auto it = m_selected.begin(); it != m_selected.end();)
+        it = m_store->indexOf(*it) < 0 ? m_selected.erase(it) : std::next(it);
+    if (m_selecting && m_store->count() == 0)
+        setSelecting(false);
+    refreshSelection();
     m_scroll->setVisible(!empty);
 }
 
@@ -342,12 +390,26 @@ QWidget *FilePanel::createRow(int index)
     grid->setContentsMargins(10, 8, 6, 8);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
-    grid->addWidget(name, 0, 0);
-    grid->setColumnStretch(0, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
-    grid->addWidget(send, 0, 3);
-    grid->addWidget(editButton, 0, 4);
-    grid->addWidget(removeButton, 0, 5);
-    grid->addWidget(info, 1, 0, 1, 6);
+    // 多选时最前面一列是勾，发送 / 修改 / 移除藏起来(点一行就是选它)
+    const int first = m_selecting ? 1 : 0;
+    if (m_selecting) {
+        auto *check = new QCheckBox(row);
+        check->setObjectName(QStringLiteral("fileCheck"));
+        check->setChecked(m_selected.contains(id));
+        connect(check, &QCheckBox::clicked, this, [this, id] { toggleSelected(id); });
+        grid->addWidget(check, 0, 0);
+        send->hide();
+        editButton->hide();
+        removeButton->hide();
+    }
+    grid->addWidget(name, 0, first);
+    grid->setColumnStretch(first, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
+    if (!m_selecting) {
+        grid->addWidget(send, 0, 3);
+        grid->addWidget(editButton, 0, 4);
+        grid->addWidget(removeButton, 0, 5);
+    }
+    grid->addWidget(info, 1, first, 1, 6);
 
     // 标签一个个排成小方块
     if (!entry.tags.isEmpty()) {
@@ -360,7 +422,7 @@ QWidget *FilePanel::createRow(int index)
             tags->addWidget(chip);
         }
         tags->addStretch();
-        grid->addLayout(tags, 2, 0, 1, 6);
+        grid->addLayout(tags, 2, first, 1, 6);
     }
     return row;
 }
@@ -442,6 +504,24 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
             && (widget->property("fileId").isValid() || widget->property("folderPath").isValid())) {
             m_pressedRow = widget;
             m_pressPos = mouse->globalPosition().toPoint();
+        }
+        break;
+    }
+    case QEvent::MouseButtonRelease: {
+        // 按下又松开、没拖动：点了一行。多选时选上 / 取消；平时按住 ⌘ / Ctrl 点就进入多选
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const QString id = widget->property("fileId").toString();
+        if (m_pressedRow != widget || id.isEmpty() || mouse->button() != Qt::LeftButton)
+            break;
+        m_pressedRow = nullptr;
+        if (m_selecting) {
+            toggleSelected(id);
+            return true;
+        }
+        if (mouse->modifiers() & Qt::ControlModifier) {  // macOS 上 ⌘ 在 Qt 里就是 ControlModifier
+            setSelecting(true);
+            toggleSelected(id);
+            return true;
         }
         break;
     }
@@ -748,4 +828,101 @@ void FilePanel::findInFolder()
     if (result.stopped)
         parts.append(tr("文件夹里的文件太多，翻到一部分就停了，可以选小一点的文件夹再找一次"));
     QMessageBox::information(this, tr("在文件夹里找"), parts.join(QStringLiteral("\n\n")));
+}
+
+void FilePanel::setSelecting(bool on)
+{
+    if (m_selecting == on)
+        return;
+    m_selecting = on;
+    if (!on)
+        m_selected.clear();
+    m_normalBar->setVisible(!on);
+    m_selectBar->setVisible(on);
+    rebuild();  // 每行换成带勾的样子(或者换回来)
+}
+
+void FilePanel::toggleSelected(const QString &id)
+{
+    if (m_selected.contains(id))
+        m_selected.remove(id);
+    else
+        m_selected.insert(id);
+    refreshSelection();
+}
+
+void FilePanel::refreshSelection()
+{
+    // 只改颜色和勾，不重建列表(重建会闪、滚动位置会跳)
+    for (QFrame *row : m_scroll->widget()->findChildren<QFrame *>()) {
+        const QString id = row->property("fileId").toString();
+        if (id.isEmpty())
+            continue;
+        const bool selected = m_selecting && m_selected.contains(id);
+        if (row->property("selected").toBool() != selected) {
+            row->setProperty("selected", selected);
+            Theme::repolish(row);
+        }
+        if (auto *check = row->findChild<QCheckBox *>(QStringLiteral("fileCheck")))
+            check->setChecked(selected);
+    }
+    const int count = int(m_selected.size());
+    const bool all = count > 0 && count == m_store->count();
+    m_selectAll->setText(all ? tr("全不选") : tr("全选"));
+    m_moveSelected->setEnabled(count > 0);
+    m_deleteSelected->setEnabled(count > 0);
+    m_deleteSelected->setText(all ? tr("全部删除") : count > 0 ? tr("删除 %1 个").arg(count) : tr("删除"));
+}
+
+void FilePanel::moveSelected()
+{
+    if (m_selected.isEmpty())
+        return;
+    QMenu menu(this);
+    QStringList folders = m_store->folders();
+    folders.removeAll(QString());
+    for (const QString &folder : std::as_const(folders)) {
+        const QString shown = QString(FileStore::folderDepth(folder) * 2, QLatin1Char(' ')) + FileStore::folderName(folder);
+        menu.addAction(shown)->setData(folder);
+    }
+    if (!folders.isEmpty())
+        menu.addSeparator();
+    menu.addAction(tr("未分类"))->setData(QString());
+    menu.addAction(tr("新建文件夹…"))->setData(QStringLiteral("\n"));  // 不会是文件夹名字的特殊值
+    QAction *chosen = menu.exec(m_moveSelected->mapToGlobal(QPoint(0, m_moveSelected->height())));
+    if (!chosen)
+        return;
+    QString target = chosen->data().toString();
+    if (target == QLatin1String("\n")) {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("新建文件夹"), tr("文件夹名字："), QLineEdit::Normal,
+                                                   QString(), &ok);
+        if (!ok)
+            return;
+        target = m_store->addFolder(name.trimmed());
+        if (target.isEmpty()) {
+            QMessageBox::warning(this, tr("没有新建"), tr("名字不能是空的、不能带 /，也不能跟已有的文件夹重名"));
+            return;
+        }
+    }
+    for (const QString &id : QStringList(m_selected.cbegin(), m_selected.cend()))
+        m_store->moveToFolder(id, target);
+}
+
+void FilePanel::deleteSelected()
+{
+    if (m_selected.isEmpty())
+        return;
+    const bool all = int(m_selected.size()) == m_store->count();
+    const QString question =
+        all ? tr("从文件区移除全部 %1 个文件，文件夹也一起清掉？电脑上的文件不会删").arg(m_store->count())
+            : tr("从文件区移除选中的 %1 个文件？电脑上的文件不会删").arg(m_selected.size());
+    if (QMessageBox::question(this, all ? tr("全部删除") : tr("移除文件"), question) != QMessageBox::Yes)
+        return;
+    if (all)
+        m_store->clear();
+    else
+        m_store->removeFiles(QStringList(m_selected.cbegin(), m_selected.cend()));
+    m_selected.clear();
+    refreshSelection();
 }
