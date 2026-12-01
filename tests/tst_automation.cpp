@@ -333,6 +333,7 @@ private slots:
     void flowGotoOutOfRepeat();
     void flowSetAndSaveAs();
     void storeRuntimeVariables();
+    void askedVariables();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2638,6 +2639,61 @@ void TestAutomation::flowSetAndSaveAs()
 }
 
 // 全局变量也被 set 改的：读配置时不换，运行时全局的值是初值；每次运行重新从初值开始
+// 运行前问的变量、可选值、数字范围
+void TestAutomation::askedVariables()
+{
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {
+            "SN": {"value": "", "ask": true, "label": "板子序列号"},
+            "MODEL": {"value": "A", "ask": true, "choices": ["A", "B"]},
+            "VOLT": {"value": 12, "min": 0, "max": 24},
+            "UNUSED": {"value": "", "ask": true}},
+        "flows": [
+            {"id": "Main", "steps": [{"type": "log", "message": "${SN}"}, {"type": "call", "flow": "Sub"}]},
+            {"id": "Sub", "steps": [{"type": "if", "condition": {"op": "==", "expected": "${MODEL}"},
+                                     "then": [{"type": "send", "data": "V ${VOLT}"}]}]}]})json").object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.variableInput("SN").label, QString("板子序列号"));
+    QCOMPARE(store.variableInput("MODEL").choices, (QStringList{"A", "B"}));
+    QCOMPARE(*store.variableInput("VOLT").max, 24.0);
+    // Main 连同子流程 Sub 用到的、要问的：SN、MODEL(VOLT 不问，UNUSED 没用到)
+    QCOMPARE(store.askVariables("Main"), (QStringList{"MODEL", "SN"}));
+    QCOMPARE(store.askVariables("Sub"), QStringList{"MODEL"});
+
+    // 存回去再读：设置都还在
+    AutomationStore copy;
+    QVERIFY(copy.load(store.toJson(), nullptr, &errors));
+    QCOMPARE(copy.askVariables("Main"), (QStringList{"MODEL", "SN"}));
+    QCOMPARE(*copy.variableInput("VOLT").min, 0.0);
+
+    // 填值：不合规矩的整批不改
+    QString error;
+    QVERIFY(!store.setVariableValues({{"SN", "001"}, {"MODEL", "C"}}, &error));
+    QVERIFY(error.contains("C"));
+    QCOMPARE(store.variables().value("SN"), QString());
+    QVERIFY(!store.setVariableValues({{"VOLT", "30"}}, &error));
+    QVERIFY(!store.setVariableValues({{"VOLT", "abc"}}, &error));
+    QSignalSpy runtime(&store, &AutomationStore::runtimeValuesChanged);
+    QVERIFY2(store.setVariableValues({{"SN", "001"}, {"MODEL", "B"}, {"VOLT", "5"}}, &error), qPrintable(error));
+    QCOMPARE(store.variables().value("MODEL"), QString("B"));
+    QCOMPARE(runtime.size(), 1);
+    // 运行用的那份已经换成新值
+    QCOMPARE(store.runtimeFlows().at(0).steps.at(0).message, QString("001"));
+
+    // 读配置时查：值不在 choices 里、超范围、min > max、写成别的类型
+    for (const char *bad : {R"({"variables": {"M": {"value": "C", "choices": ["A"]}}})",
+                            R"({"variables": {"V": {"value": 30, "max": 24}}})",
+                            R"({"variables": {"V": {"value": 1, "min": 5, "max": 2}}})",
+                            R"({"variables": {"V": {"value": 1, "min": "0"}}})",
+                            R"({"variables": {"V": {"value": "A", "choices": ["A"], "max": 2}}})"}) {
+        errors.clear();
+        QVERIFY2(!copy.load(QJsonDocument::fromJson(bad).object(), nullptr, &errors), bad);
+        QVERIFY(!errors.isEmpty());
+    }
+}
+
 void TestAutomation::storeRuntimeVariables()
 {
     const QJsonObject config = QJsonDocument::fromJson(R"json({

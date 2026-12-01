@@ -33,7 +33,12 @@
               "value": {"type": ["string", "number"]},
               "fileBy": {"enum": ["tag", "name"], "description": "transfer steps whose file is exactly \"${NAME}\" look up files only by tag / only by name"},
               "static": {"type": "boolean", "default": false, "description": "static variable (like C static): not reset when a flow starts; set/saveAs updates the stored value (shared by all flows, survives restarts)"},
-              "keep": {"type": "boolean", "description": "old name of static, still read"}
+              "keep": {"type": "boolean", "description": "old name of static, still read"},
+              "ask": {"type": "boolean", "default": false, "description": "ask the operator before every run of a flow (or its sub-flows) that uses it, e.g. serial number; last answer becomes the default"},
+              "label": {"type": "string", "description": "prompt text shown when asking"},
+              "choices": {"type": "array", "items": {"type": ["string", "number"]}, "description": "only these values allowed (drop-down); not together with min/max"},
+              "min": {"type": "number", "description": "value must be a number >= min"},
+              "max": {"type": "number", "description": "value must be a number <= max"}
             }
           }
         ]

@@ -1,0 +1,99 @@
+#include "ui/variableprompt.h"
+
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMap>
+#include <QPushButton>
+
+#include <functional>
+
+#include "automation/automationstore.h"
+#include "ui/theme.h"
+
+namespace VariablePrompt {
+
+bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flowName, const QStringList &names)
+{
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("variablePrompt"));
+    dialog.setWindowTitle(QObject::tr("运行「%1」").arg(flowName));
+    auto *form = new QFormLayout(&dialog);
+    auto *note = new QLabel(QObject::tr("运行前填一下这几项："), &dialog);
+    note->setProperty("role", "note");
+    form->addRow(note);
+
+    QMap<QString, std::function<QString()>> readers;  // 变量名 → 取现在填的值
+    QWidget *first = nullptr;
+    auto *error = new QLabel(&dialog);
+    error->setProperty("role", "hintError");
+    error->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QPushButton *run = buttons->button(QDialogButtonBox::Ok);
+    run->setText(QObject::tr("运行"));
+    run->setProperty("role", "primary");
+    Theme::repolish(run);
+    buttons->button(QDialogButtonBox::Cancel)->setText(QObject::tr("取消"));
+
+    // 每改一个字查一遍：哪一项不对写在下面，「运行」灰掉
+    auto refresh = [&] {
+        QString problem;
+        for (auto it = readers.cbegin(); it != readers.cend() && problem.isEmpty(); ++it) {
+            const Automation::VariableInput input = store->variableInput(it.key());
+            const QString why = input.check(it.value()());
+            if (!why.isEmpty())
+                problem = QObject::tr("%1：%2").arg(input.label.isEmpty() ? it.key() : input.label, why);
+        }
+        error->setText(problem);
+        error->setVisible(!problem.isEmpty());
+        run->setEnabled(problem.isEmpty());
+    };
+
+    for (const QString &name : names) {
+        const Automation::VariableInput input = store->variableInput(name);
+        const QString value = store->variables().value(name);
+        QWidget *field = nullptr;
+        if (!input.choices.isEmpty()) {
+            auto *box = new QComboBox(&dialog);
+            box->addItems(input.choices);
+            box->setCurrentIndex(qMax(0, box->findText(value)));
+            QObject::connect(box, &QComboBox::currentIndexChanged, &dialog, refresh);
+            readers.insert(name, [box] { return box->currentText(); });
+            field = box;
+        } else {
+            auto *edit = new QLineEdit(value, &dialog);
+            if (input.min || input.max) {
+                QStringList range;
+                if (input.min) range.append(QObject::tr("最小 %1").arg(*input.min));
+                if (input.max) range.append(QObject::tr("最大 %1").arg(*input.max));
+                edit->setPlaceholderText(range.join(QStringLiteral("，")));
+            }
+            edit->selectAll();  // 一般每次都换(序列号)：直接打字就盖掉上次的
+            QObject::connect(edit, &QLineEdit::textChanged, &dialog, refresh);
+            readers.insert(name, [edit] { return edit->text().trimmed(); });
+            field = edit;
+        }
+        field->setObjectName(QStringLiteral("ask_") + name);
+        field->setMinimumWidth(240);
+        if (!first) first = field;
+        form->addRow(input.label.isEmpty() ? name : input.label, field);
+    }
+    form->addRow(error);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    refresh();
+    if (first) first->setFocus();
+
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    QMap<QString, QString> values;
+    for (auto it = readers.cbegin(); it != readers.cend(); ++it)
+        values.insert(it.key(), it.value()());
+    return store->setVariableValues(values);
+}
+
+} // namespace VariablePrompt

@@ -86,6 +86,8 @@ private:
     // 返回「显示的文字 → 变量的值」，选了一项或者搜索选中以后，用它换回真正的值
     QHash<QString, QString> fillVariableBox(QComboBox *box, FileStore::Match fileBy) const;
     void removeVariable(const QString &name);
+    // 变量卡片的 ⚙：运行前询问、问的时候的说明、可选值、数字范围
+    void editVariableInput(const QString &name);
     // 改了变量表的配置交给 applyConfig；有问题弹窗说明，返回是否换上了
     bool applyVariables(const QJsonObject &variables, const QString &failTitle);
     // 换一份配置(界面上改流程 / 规则都走这里)：有问题返回问题列表，配置不变。

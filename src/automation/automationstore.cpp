@@ -135,6 +135,87 @@ bool AutomationStore::setSharedValue(const QString &name, const QString &value)
     return true;
 }
 
+QString VariableInput::check(const QString &value) const
+{
+    if (!choices.isEmpty() && !choices.contains(value))
+        return QObject::tr("「%1」不在可选的值里(%2)").arg(value, choices.join(QStringLiteral("、")));
+    if (min || max) {
+        bool ok = false;
+        const double number = value.trimmed().toDouble(&ok);
+        if (!ok)
+            return QObject::tr("「%1」不是数字").arg(value);
+        if (min && number < *min)
+            return QObject::tr("%1 比最小值 %2 还小").arg(value).arg(*min);
+        if (max && number > *max)
+            return QObject::tr("%1 比最大值 %2 还大").arg(value).arg(*max);
+    }
+    return {};
+}
+
+QStringList AutomationStore::askVariables(const QString &flowId) const
+{
+    // 流程和它调用的子流程(一层层往下找，调用过的不重复看)里写到的 ${名字}
+    QStringList referenced;
+    QSet<QString> visited;
+    QStringList pending{flowId};
+    while (!pending.isEmpty()) {
+        const QString id = pending.takeFirst();
+        if (visited.contains(id))
+            continue;
+        visited.insert(id);
+        const Flow *flow = findFlow(id);
+        if (!flow)
+            continue;
+        const QJsonObject json = flow->toJson();
+        expandVariables(json, {}, &referenced);
+        // 子流程：步骤里 "type": "call" 的 "flow"
+        std::function<void(const QJsonArray &)> collect = [&](const QJsonArray &steps) {
+            for (const QJsonValue &value : steps) {
+                const QJsonObject step = value.toObject();
+                if (step.value("type").toString() == QLatin1String("call"))
+                    pending.append(step.value("flow").toString());
+                for (const char *key : {"then", "else", "steps"})
+                    collect(step.value(QLatin1String(key)).toArray());
+            }
+        };
+        collect(json.value("steps").toArray());
+    }
+    QStringList asked;
+    for (const QString &name : std::as_const(referenced))
+        if (m_variableInputs.value(name).ask && m_variables.contains(name)) asked.append(name);
+    std::sort(asked.begin(), asked.end());
+    return asked;
+}
+
+bool AutomationStore::setVariableValues(const QMap<QString, QString> &values, QString *error)
+{
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (!m_variables.contains(it.key())) {
+            if (error) *error = tr("没有变量「%1」").arg(it.key());
+            return false;
+        }
+        const QString why = variableInput(it.key()).check(it.value());
+        if (!why.isEmpty()) {
+            if (error) *error = tr("%1：%2").arg(variableInput(it.key()).label.isEmpty() ? it.key() : variableInput(it.key()).label, why);
+            return false;
+        }
+    }
+    bool changedAny = false;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        if (m_variables.value(it.key()) == it.value())
+            continue;
+        m_variables.insert(it.key(), it.value());
+        changedAny = true;
+        if (isKept(it.key()))
+            emit keptValueChanged(it.key(), it.value());
+    }
+    if (!changedAny)
+        return true;
+    refreshRuntimeValues();  // 发 runtimeValuesChanged：规则引擎、执行引擎换成新值
+    emit changed();          // 存进配置：下次问的时候默认填这次的
+    return true;
+}
+
 void AutomationStore::setOnConnect(const QString &flowId, int delayMs)
 {
     const QString flow = findFlow(flowId) ? flowId : QString();  // 不存在的流程当成不自动运行
@@ -193,6 +274,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     Variables variables;
     QMap<QString, FileStore::Match> variableFileBy;
     QSet<QString> keptVariables;
+    QMap<QString, VariableInput> variableInputs;
     const QJsonObject variablesJson = json.value("variables").toObject();
     for (auto it = variablesJson.begin(); it != variablesJson.end(); ++it) {
         if (!isValidVariableName(it.key())) {
@@ -212,6 +294,35 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                 // 静态变量："static": true(刚加这个功能时写的是 "keep": true，也认)
                 if (object.value("static").toBool(false) || object.value("keep").toBool(false))
                     keptVariables.insert(it.key());
+                // 怎么填：运行前问、可选值、数字范围
+                VariableInput input;
+                input.ask = object.value("ask").toBool(false);
+                input.label = object.value("label").toString().trimmed();
+                for (const QJsonValue &choice : object.value("choices").toArray()) {
+                    const QString text = choice.isDouble() ? QString::number(choice.toDouble(), 'g', 15) : choice.toString();
+                    if (!text.isEmpty() && !input.choices.contains(text)) input.choices.append(text);
+                }
+                for (const char *key : {"min", "max"}) {
+                    if (!object.contains(QLatin1String(key)))
+                        continue;
+                    if (!object.value(QLatin1String(key)).isDouble())
+                        problems.append(tr("变量「%1」的 %2 要写成数字").arg(it.key(), QLatin1String(key)));
+                    else
+                        (QLatin1String(key) == QLatin1String("min") ? input.min : input.max) = object.value(QLatin1String(key)).toDouble();
+                }
+                if (input.min && input.max && *input.min > *input.max)
+                    problems.append(tr("变量「%1」的 min 比 max 还大").arg(it.key()));
+                if (!input.choices.isEmpty() && (input.min || input.max))
+                    problems.append(tr("变量「%1」的 choices 和 min / max 只能写一种").arg(it.key()));
+                // 值为空(还没填过，运行前问)不查；有值就要合规矩
+                const QString current = variables.value(it.key());
+                if (!current.isEmpty() && !(input.min && input.max && *input.min > *input.max)) {
+                    const QString why = input.check(current);
+                    if (!why.isEmpty())
+                        problems.append(tr("变量「%1」：%2").arg(it.key(), why));
+                }
+                if (!input.isDefault())
+                    variableInputs.insert(it.key(), input);
             }
         } else if (it.value().isString())
             variables.insert(it.key(), it.value().toString());
@@ -324,6 +435,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_variables = variables;
     m_variableFileBy = variableFileBy;
     m_keptVariables = keptVariables;
+    m_variableInputs = variableInputs;
     m_runtimeRules = runtimeRules;
     m_runtimeFlows = runtimeFlows;
     m_manualSend = manualSend;
@@ -363,7 +475,8 @@ QJsonObject AutomationStore::toJson() const
         QJsonObject variables;
         for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it) {
             const FileStore::Match by = variableFileBy(it.key());
-            if (by == FileStore::Match::Any && !isKept(it.key())) {
+            const VariableInput input = variableInput(it.key());
+            if (by == FileStore::Match::Any && !isKept(it.key()) && input.isDefault()) {
                 variables.insert(it.key(), it.value());  // 只有值：照以前的简单写法
                 continue;
             }
@@ -372,6 +485,16 @@ QJsonObject AutomationStore::toJson() const
                 object.insert("fileBy", FileStore::matchKey(by));
             if (isKept(it.key()))
                 object.insert("static", true);
+            if (input.ask)
+                object.insert("ask", true);
+            if (!input.label.isEmpty())
+                object.insert("label", input.label);
+            if (!input.choices.isEmpty())
+                object.insert("choices", QJsonArray::fromStringList(input.choices));
+            if (input.min)
+                object.insert("min", *input.min);
+            if (input.max)
+                object.insert("max", *input.max);
             variables.insert(it.key(), object);
         }
         json.insert("variables", variables);
@@ -391,6 +514,7 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     m_variables.clear();
     m_variableFileBy.clear();
     m_keptVariables.clear();
+    m_variableInputs.clear();
     m_runtimeRules.clear();
     m_runtimeFlows.clear();
     m_manualSend = json.value("manualSend").toString() == QLatin1String("allow") ? ManualSend::Allow : ManualSend::Ask;

@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "ui/variableprompt.h"
 #include "comm/pluginprotocol.h"
 #include "comm/recordingframes.h"
 #include "data/pluginregistry.h"
@@ -1810,6 +1811,14 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     if (!activeSource()) {
         m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flow->name));
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
+        return;
+    }
+    if (m_runner->isRunning())
+        return;  // 已经有流程在跑：不启动，也就不用问
+    // 流程里用到了「运行前询问」的变量(序列号、型号……)：先弹窗问，取消就不运行
+    const QStringList asked = m_automation->askVariables(flowId);
+    if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flow->name, asked)) {
+        m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flow->name));
         return;
     }
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的

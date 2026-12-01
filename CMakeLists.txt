@@ -331,6 +331,8 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow.cpp
     src/ui/mainwindow_dataflow.cpp
     src/ui/mainwindow_config.cpp
+    src/ui/variableprompt.h
+    src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
     src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/consolepanel.h

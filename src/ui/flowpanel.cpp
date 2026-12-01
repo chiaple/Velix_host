@@ -12,6 +12,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QCheckBox>
 #include <QFormLayout>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -814,8 +816,26 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     // 值：文本类型就是普通输入框；文件类型是可搜索的下拉框(按文件夹分组)
     QWidget *valueWidget = nullptr;
     std::function<QString()> currentValue;  // 取现在填的值(两种控件取法不一样)
-    if (fileBy == FileStore::Match::Any) {
+    const Automation::VariableInput input = m_store->variableInput(name);
+    if (fileBy == FileStore::Match::Any && !input.choices.isEmpty()) {
+        // 有可选值：只能从里面选
+        auto *box = new QComboBox(row);
+        box->addItems(input.choices);
+        box->setCurrentIndex(qMax(0, box->findText(value)));
+        connect(box, &QComboBox::activated, this, [this, name, box, kind] {
+            setVariable(name, box->currentText(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
+        });
+        currentValue = [box] { return box->currentText(); };
+        valueWidget = box;
+    } else if (fileBy == FileStore::Match::Any) {
         auto *edit = new QLineEdit(value, row);
+        if (input.min || input.max) {
+            QStringList range;
+            if (input.min) range.append(tr("最小 %1").arg(*input.min));
+            if (input.max) range.append(tr("最大 %1").arg(*input.max));
+            edit->setPlaceholderText(range.join(QStringLiteral("，")));
+            edit->setToolTip(tr("数字，%1").arg(range.join(QStringLiteral("，"))));
+        }
         edit->setPlaceholderText(tr("变量的值"));
         connect(edit, &QLineEdit::editingFinished, this, [this, name, edit, kind] {
             setVariable(name, edit->text(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
@@ -858,8 +878,15 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     // 保留值：流程之间不重置，所有流程共用，流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它。
     // 放在第一排(名字右边)，做成跟规则启用一样的小开关；开着时名字后面标「· 保留」
     const bool kept = m_store->isKept(name);
+    QStringList marks;
     if (kept)
-        label->setFullText(tr("%1 · 保留").arg(name));
+        marks.append(tr("保留"));
+    if (input.ask)
+        marks.append(tr("运行前问"));
+    if (!marks.isEmpty())
+        label->setFullText(QStringLiteral("%1 · %2").arg(name, marks.join(QStringLiteral(" · "))));
+    if (!input.label.isEmpty())
+        label->setToolTip(input.label);
     auto *keepLabel = new QLabel(tr("保留值"), row);
     keepLabel->setProperty("role", "commandContent");
     auto *keep = new SwitchView(row);
@@ -884,6 +911,12 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     remove->setText(QStringLiteral("✕"));
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
+
+    auto *settings = new QToolButton(row);
+    settings->setObjectName(QStringLiteral("variableSettings"));
+    settings->setText(QStringLiteral("⚙"));
+    settings->setToolTip(tr("运行前询问、可选值、数字范围"));
+    connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
 
     // 一行，放不下末尾变「…」：折行的标签在卡片里高度算不准，会压到卡片底边(用户截图)
     auto *usage = new ElidedLabel(fileBy == FileStore::Match::Any
@@ -925,6 +958,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     header->addWidget(keepLabel);
     header->addWidget(keep);
     header->addSpacing(4);
+    header->addWidget(settings);
     header->addWidget(remove);
     grid->addLayout(header, 0, 0);
     grid->addLayout(values, 1, 0);
@@ -1037,18 +1071,84 @@ void FlowPanel::setVariable(const QString &name, const QString &value, FileStore
     // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
     const QScopedValueRollback guard(m_settingVariable, true);
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    if (fileBy == FileStore::Match::Any && !keep) {
-        variables.insert(name, value);
-    } else {
-        QJsonObject object{{"value", value}};
-        if (fileBy != FileStore::Match::Any)
-            object.insert("fileBy", FileStore::matchKey(fileBy));
-        if (keep)
-            object.insert("static", true);
+    // 从原来的写法改：运行前询问、可选值、范围这些设置留着
+    QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject() : QJsonObject();
+    object.insert("value", value);
+    object.remove("fileBy");
+    object.remove("static");
+    object.remove("keep");
+    if (fileBy != FileStore::Match::Any)
+        object.insert("fileBy", FileStore::matchKey(fileBy));
+    if (keep)
+        object.insert("static", true);
+    if (object.size() == 1)
+        variables.insert(name, value);  // 只有值：照简单写法
+    else
         variables.insert(name, object);
-    }
     if (!applyVariables(variables, tr("没有改")))
         rebuild();  // 换不上：下拉框里还是刚才打的字，按配置重新显示
+}
+
+void FlowPanel::editVariableInput(const QString &name)
+{
+    const Automation::VariableInput input = m_store->variableInput(name);
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("变量「%1」怎么填").arg(name));
+    auto *ask = new QCheckBox(tr("每次运行用到它的流程前问一下(序列号、批次、型号这类每次不一样的)"), &dialog);
+    ask->setChecked(input.ask);
+    auto *label = new QLineEdit(input.label, &dialog);
+    label->setPlaceholderText(tr("问的时候显示的说明，比如「板子序列号」；不填显示变量名"));
+    auto *choices = new QLineEdit(input.choices.join(QStringLiteral(", ")), &dialog);
+    choices->setPlaceholderText(tr("比如 A, B, C；填了就只能从这几个里选(下拉框)"));
+    auto *minimum = new QLineEdit(input.min ? QString::number(*input.min, 'g', 15) : QString(), &dialog);
+    minimum->setPlaceholderText(tr("不限"));
+    auto *maximum = new QLineEdit(input.max ? QString::number(*input.max, 'g', 15) : QString(), &dialog);
+    maximum->setPlaceholderText(tr("不限"));
+    auto *note = new QLabel(tr("最小值、最大值填了，这个变量就只能填数字。可选值和范围只能设一种"), &dialog);
+    note->setProperty("role", "note");
+    note->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto *form = new QFormLayout(&dialog);
+    form->addRow(ask);
+    form->addRow(tr("说明"), label);
+    form->addRow(tr("可选值"), choices);
+    form->addRow(tr("最小值"), minimum);
+    form->addRow(tr("最大值"), maximum);
+    form->addRow(note);
+    form->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QJsonObject variables = m_store->toJson().value("variables").toObject();
+    QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject()
+                                                          : QJsonObject{{"value", variables.value(name)}};
+    for (const char *key : {"ask", "label", "choices", "min", "max"})
+        object.remove(QLatin1String(key));
+    if (ask->isChecked())
+        object.insert("ask", true);
+    if (!label->text().trimmed().isEmpty())
+        object.insert("label", label->text().trimmed());
+    static const QRegularExpression separators(QStringLiteral("[,，]"));
+    QJsonArray list;
+    for (const QString &choice : choices->text().split(separators, Qt::SkipEmptyParts))
+        if (!choice.trimmed().isEmpty()) list.append(choice.trimmed());
+    if (!list.isEmpty())
+        object.insert("choices", list);
+    // 范围：填了不是数字的，原样写成文字，读配置时会说清楚哪里不对
+    for (const auto &[key, edit] : {std::pair{"min", minimum}, std::pair{"max", maximum}}) {
+        const QString text = edit->text().trimmed();
+        if (text.isEmpty())
+            continue;
+        bool ok = false;
+        const double number = text.toDouble(&ok);
+        object.insert(QLatin1String(key), ok ? QJsonValue(number) : QJsonValue(text));
+    }
+    variables.insert(name, object);
+    applyVariables(variables, tr("没有改"));
 }
 
 void FlowPanel::removeVariable(const QString &name)

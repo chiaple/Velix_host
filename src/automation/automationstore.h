@@ -6,6 +6,8 @@
 #include <QSet>
 #include <QStringList>
 
+#include <optional>
+
 #include "automation/flow.h"
 #include "automation/rule.h"
 #include "automation/variables.h"
@@ -13,6 +15,23 @@
 class CommandStore;
 
 namespace Automation {
+
+// 变量的填写方式(配置里变量写成对象时的几项，都可以不写)：
+//   "ask": true          每次运行用到它的流程前弹窗问(产线上填序列号、批次、选型号)，上次填的当默认值
+//   "label": "板子序列号"  问的时候显示的说明，不写就显示变量名
+//   "choices": ["A", "B"]  只能从这几个里选(下拉框)
+//   "min": 0, "max": 24    是数字，不能超出范围(写一个也行)
+struct VariableInput
+{
+    bool ask = false;
+    QString label;
+    QStringList choices;
+    std::optional<double> min;
+    std::optional<double> max;
+    bool isDefault() const { return !ask && label.isEmpty() && choices.isEmpty() && !min && !max; }
+    // 这个值能不能用：不在可选值里、不是数字、超出范围时返回原因，能用返回空
+    QString check(const QString &value) const;
+};
 
 // 所有规则和流程，以及"流程运行时手动发送怎么办"。存在 workspace.json 的 "automation" 里：
 // {"manualSend": "ask", "onConnect": {"flow": "Boot", "delayMs": 500}, "variables": {...}, "rules": [...], "flows": [...]}
@@ -45,6 +64,14 @@ public:
     // 变量拿来找文件时按什么找(只按标签 / 只按名字)，没设过的是 Any(都找)。
     // 「传输文件」的 file 正好写成 "${这个变量}" 时，运行用的那份步骤带上这个设置
     FileStore::Match variableFileBy(const QString &name) const { return m_variableFileBy.value(name, FileStore::Match::Any); }
+    // 变量怎么填(运行前问、下拉、数字范围)，没设过的是默认(随便填)
+    VariableInput variableInput(const QString &name) const { return m_variableInputs.value(name); }
+    // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
+    QStringList askVariables(const QString &flowId) const;
+    // 一次改几个变量的值(运行前问到的)：先查能不能用，有一个不行就都不改、返回 false；
+    // 改了就重新代入运行用的那份，下次问的时候默认填这次的
+    bool setVariableValues(const QMap<QString, QString> &values, QString *error = nullptr);
+
     // 保留的变量("keep": true)：每次流程开始不回到初始值，接着用上次的值；所有流程共用；值写回配置，重启也在
     bool isKept(const QString &name) const { return m_keptVariables.contains(name); }
     QSet<QString> keptVariables() const { return m_keptVariables; }
@@ -98,6 +125,7 @@ private:
     Variables m_variables;
     QMap<QString, FileStore::Match> m_variableFileBy;  // 只存不是 Any 的
     QSet<QString> m_keptVariables;
+    QMap<QString, VariableInput> m_variableInputs;  // 只存不是默认的
     QList<Rule> m_runtimeRules;
     QList<Flow> m_runtimeFlows;
     // 改了会影响运行用的那份(读配置时就代入)的变量：规则里写了 ${名字} 的，
