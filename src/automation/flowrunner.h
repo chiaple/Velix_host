@@ -33,6 +33,9 @@ public:
 } // namespace Automation
 
 class QTimer;
+class QProcess;
+class QNetworkAccessManager;
+class QNetworkReply;
 class CommandStore;
 
 namespace Automation {
@@ -156,7 +159,7 @@ private:
         const Step *callStep = nullptr;  // 调用它的那个 call 步骤(最外层是空的)
         QList<Block> blocks;
     };
-    enum class Waiting { None, Line, Delay, Transfer, User };
+    enum class Waiting { None, Line, Delay, Transfer, User, External };  // External：等程序跑完 / HTTP 回来
 
     void advance();
     void execute(const Step &step);
@@ -210,6 +213,15 @@ private:
     bool m_advancing = false;
     QStringList m_pendingLines;
     QString m_recordFolder;
+    // 运行程序、HTTP 请求：正在等的那一步，和那个程序 / 请求(同时只有一个)
+    const Step *m_externalStep = nullptr;
+    QProcess *m_process = nullptr;
+    QNetworkAccessManager *m_network = nullptr;  // 用到时才建
+    QNetworkReply *m_reply = nullptr;
+    void startExternal(const Step &step);
+    // 程序跑完 / 请求回来 / 超时：结果存进变量，失败按 onFail 处理，然后接着往下
+    void externalFinished(bool ok, int code, const QString &output, const QString &error);
+    void cancelExternal();  // 不等了(停止、超时)：断开信号再停掉，免得结束信号再进来
     QByteArray m_pendingBytes;
     // 按字节等：这次等待开始以后收到、还没对上的字节，和解析好的写法
     QByteArray m_byteBuffer;

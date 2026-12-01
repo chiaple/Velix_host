@@ -105,6 +105,14 @@ private:
     QLineEdit *m_recordFile = nullptr;      // 记录到表格：写到哪个 CSV
     QPlainTextEdit *m_columns = nullptr;    // 每行一列「列名 = 值」
     QCheckBox *m_recordTime = nullptr;
+    // 运行程序 / HTTP 请求
+    QLineEdit *m_program = nullptr;
+    QLineEdit *m_arguments = nullptr;
+    QComboBox *m_method = nullptr;
+    QLineEdit *m_url = nullptr;
+    QPlainTextEdit *m_headers = nullptr;  // 每行一个「名字: 值」
+    QPlainTextEdit *m_body = nullptr;
+    QLineEdit *m_codeAs = nullptr;
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;
     SoundPlayer *m_player = nullptr;       // 试听

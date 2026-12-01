@@ -12,6 +12,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QFontDatabase>
+#include <QProcess>
 #include <QToolButton>
 #include <QPlainTextEdit>
 #include <QFormLayout>
@@ -390,6 +391,80 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_columns, &QPlainTextEdit::textChanged, this, &StepDialog::refresh);
         break;
     }
+    case Step::Type::Run:
+    case Step::Type::Http: {
+        const bool run = step.type == Step::Type::Run;
+        if (run) {
+            m_program = new QLineEdit(step.program, this);
+            m_program->setPlaceholderText(tr("比如 python3，或者 C:/tools/check.exe"));
+            auto *browse = new QToolButton(this);
+            browse->setText(tr("选择…"));
+            connect(browse, &QToolButton::clicked, this, [this] {
+                const QString path = QFileDialog::getOpenFileName(this, tr("选程序"), m_program->text());
+                if (!path.isEmpty())
+                    m_program->setText(path);
+            });
+            auto *programRow = new QHBoxLayout;
+            programRow->addWidget(m_program, 1);
+            programRow->addWidget(browse);
+            // 参数写成一行，带空格的用引号括起来(跟命令行里一样)，存的时候拆成一个个
+            QStringList quoted;
+            for (const QString &argument : step.arguments)
+                quoted.append(argument.contains(QLatin1Char(' ')) || argument.isEmpty() ? QStringLiteral("\"%1\"").arg(argument) : argument);
+            m_arguments = new QLineEdit(quoted.join(QLatin1Char(' ')), this);
+            m_arguments->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            m_arguments->setPlaceholderText(tr("比如 check.py ${SN}；带空格的用引号括起来"));
+            m_form->addRow(tr("程序"), programRow);
+            m_form->addRow(tr("参数"), withVariableButton(m_arguments, allVariables, variableKinds, this));
+            connect(m_program, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        } else {
+            m_method = new QComboBox(this);
+            m_method->addItems({QStringLiteral("GET"), QStringLiteral("POST"), QStringLiteral("PUT"),
+                                QStringLiteral("PATCH"), QStringLiteral("DELETE")});
+            m_method->setCurrentText(step.method);
+            m_url = new QLineEdit(step.url, this);
+            m_url->setPlaceholderText(tr("比如 http://192.168.1.10/api/result?sn=${SN}"));
+            QStringList headerLines;
+            for (const auto &[name, value] : step.headers)
+                headerLines.append(QStringLiteral("%1: %2").arg(name, value));
+            m_headers = new QPlainTextEdit(headerLines.join('\n'), this);
+            m_headers->setPlaceholderText(tr("每行一个，比如 Authorization: Bearer xxx(可以不填)"));
+            m_headers->setMaximumHeight(60);
+            m_body = new QPlainTextEdit(step.body, this);
+            m_body->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            m_body->setPlaceholderText(tr("POST / PUT 发的内容，可以写 ${变量}，比如 {\"sn\": \"${SN}\", \"result\": \"${RESULT}\"}"));
+            m_body->setMinimumHeight(80);
+            m_form->addRow(tr("方法"), m_method);
+            m_form->addRow(tr("地址"), withVariableButton(m_url, allVariables, variableKinds, this));
+            m_form->addRow(tr("请求头"), m_headers);
+            m_form->addRow(tr("内容"), m_body);
+            connect(m_url, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        }
+        m_timeout = msSpin(step.timeoutMs, 0, this);
+        m_timeout->setSpecialValueText(tr("不限"));
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setPlaceholderText(run ? tr("可以不填；程序输出的文字存进这个变量") : tr("可以不填；服务器回的内容存进这个变量"));
+        m_codeAs = new QLineEdit(step.codeAs, this);
+        m_codeAs->setPlaceholderText(run ? tr("可以不填；退出码(0 是成功)存进这个变量") : tr("可以不填；状态码(200 是成功)存进这个变量"));
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(run ? tr("等程序跑完再往下。退出码不是 0、起不来、超时算失败")
+                                    : tr("等服务器回复再往下。连不上、状态码 400 以上、超时算失败"),
+                                this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("最多等"), m_timeout);
+        m_form->addRow(run ? tr("输出存进") : tr("响应存进"), m_saveAs);
+        m_form->addRow(run ? tr("退出码存进") : tr("状态码存进"), m_codeAs);
+        m_form->addRow(tr("失败时"), m_onFail);
+        m_form->addRow(note);
+        connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_codeAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Notify: {
         m_message = new QLineEdit(step.message, this);
         m_message->setPlaceholderText(tr("比如 插上下一块板子"));
@@ -709,6 +784,36 @@ QJsonObject StepDialog::buildJson() const
         json.insert("message", m_message->text());
         json.insert("wait", m_waitForUser->isChecked());
         break;
+    case Step::Type::Run:
+    case Step::Type::Http: {
+        if (m_step.type == Step::Type::Run) {
+            json.insert("program", m_program->text().trimmed());
+            json.insert("arguments", QJsonArray::fromStringList(QProcess::splitCommand(m_arguments->text())));
+        } else {
+            json.insert("method", m_method->currentText());
+            json.insert("url", m_url->text().trimmed());
+            QJsonObject headers;
+            for (const QString &line : m_headers->toPlainText().split('\n')) {
+                const qsizetype colon = line.indexOf(QLatin1Char(':'));
+                if (colon > 0)
+                    headers.insert(line.left(colon).trimmed(), line.mid(colon + 1).trimmed());
+            }
+            json.remove("headers");
+            if (!headers.isEmpty())
+                json.insert("headers", headers);
+            json.remove("body");
+            if (!m_body->toPlainText().isEmpty())
+                json.insert("body", m_body->toPlainText());
+        }
+        json.insert("timeoutMs", m_timeout->value());
+        for (const auto &[key, edit] : {std::pair{"saveAs", m_saveAs}, std::pair{"codeAs", m_codeAs}}) {
+            json.remove(QLatin1String(key));
+            if (!edit->text().trimmed().isEmpty())
+                json.insert(QLatin1String(key), edit->text().trimmed());
+        }
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
+    }
     case Step::Type::Record: {
         json.insert("file", m_recordFile->text().trimmed());
         // 「列名 = 值」：第一个 = 前面是列名，后面是值(值里可以再有 =)；没有 = 的整行当列名、值空着

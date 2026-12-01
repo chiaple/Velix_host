@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 
 #include <QObject>
+#include <QUrl>
 
 #include "automation/bytepattern.h"
 #include "automation/variables.h"
@@ -29,6 +30,8 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Notify, "notify"},
     {Step::Type::ChannelSend, "channelSend"},
     {Step::Type::Record, "record"},
+    {Step::Type::Run, "run"},
+    {Step::Type::Http, "http"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -57,10 +60,13 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
 {
     for (const Step &step : steps) {
         const QString name = step.type == Step::Type::Set ? step.variable
-                             : step.type == Step::Type::Wait ? step.saveAs
-                                                             : QString();
+                             : (step.type == Step::Type::Wait || step.type == Step::Type::Run
+                                || step.type == Step::Type::Http) ? step.saveAs
+                                                                  : QString();
         if (!name.isEmpty() && !names.contains(name))
             names.append(name);
+        if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
+            names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
         if (step.type == Step::Type::Wait) {  // 按字节等：${变量:类型} 等到了会存进变量
             for (const QString &captured : BytePattern::variableNames(step.bytes))
                 if (!names.contains(captured)) names.append(captured);
@@ -277,6 +283,43 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
         break;
     }
+    case Type::Run:
+    case Type::Http: {
+        if (step.type == Type::Run) {
+            step.program = json.value("program").toString().trimmed();
+            if (step.program.isEmpty())
+                return fail(QObject::tr("要写运行哪个程序 program(比如 \"python3\"、\"C:/tools/check.exe\")"));
+            for (const QJsonValue &argument : json.value("arguments").toArray())
+                step.arguments.append(argument.toString());
+            step.timeoutMs = json.value("timeoutMs").toInt(60000);
+        } else {
+            step.method = json.value("method").toString(QStringLiteral("GET")).trimmed().toUpper();
+            static const QStringList methods{QStringLiteral("GET"), QStringLiteral("POST"), QStringLiteral("PUT"),
+                                             QStringLiteral("PATCH"), QStringLiteral("DELETE")};
+            if (!methods.contains(step.method))
+                return fail(QObject::tr("method 只能是 GET、POST、PUT、PATCH、DELETE"));
+            step.url = json.value("url").toString().trimmed();
+            if (step.url.isEmpty())
+                return fail(QObject::tr("要写请求哪个地址 url"));
+            if (!hasVariable(step.url) && !QUrl(step.url).isValid())
+                return fail(QObject::tr("url「%1」写得不对").arg(step.url));
+            const QJsonObject headers = json.value("headers").toObject();
+            for (auto it = headers.begin(); it != headers.end(); ++it)
+                step.headers.append({it.key(), it.value().toString()});
+            step.body = json.value("body").toString();
+            step.timeoutMs = json.value("timeoutMs").toInt(10000);
+        }
+        if (step.timeoutMs < 0)
+            return fail(QObject::tr("timeoutMs 不能是负数(0 是不限)"));
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        step.codeAs = json.value("codeAs").toString().trimmed();
+        for (const QString &name : {step.saveAs, step.codeAs}) {
+            if (!name.isEmpty() && !isValidVariableName(name))
+                return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
+        }
+        step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
+        break;
+    }
     case Type::Notify:
         step.message = json.value("message").toString();
         if (step.message.isEmpty())
@@ -424,6 +467,32 @@ QJsonObject Step::toJson() const
             json.insert("onFail", "continue");
         break;
     }
+    case Type::Run:
+    case Type::Http:
+        if (type == Type::Run) {
+            json.insert("program", program);
+            if (!arguments.isEmpty())
+                json.insert("arguments", QJsonArray::fromStringList(arguments));
+        } else {
+            json.insert("method", method);
+            json.insert("url", url);
+            if (!headers.isEmpty()) {
+                QJsonObject object;
+                for (const auto &[name, value] : headers)
+                    object.insert(name, value);
+                json.insert("headers", object);
+            }
+            if (!body.isEmpty())
+                json.insert("body", body);
+        }
+        json.insert("timeoutMs", timeoutMs);
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
+        if (!codeAs.isEmpty())
+            json.insert("codeAs", codeAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
     case Type::Notify:
         json.insert("message", message);
         if (waitForUser)

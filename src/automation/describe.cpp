@@ -86,6 +86,8 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Set: return QObject::tr("设变量");
     case Step::Type::Notify: return QObject::tr("提示");
     case Step::Type::Record: return QObject::tr("记录到表格");
+    case Step::Type::Run: return QObject::tr("运行程序");
+    case Step::Type::Http: return QObject::tr("HTTP 请求");
     }
     return QString();
 }
@@ -279,6 +281,15 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                          : QStringLiteral("%1 = %2").arg(step.variable, step.value);
     case Step::Type::Notify:
         return step.waitForUser ? QObject::tr("%1 · 等用户点继续").arg(step.message) : step.message;
+    case Step::Type::Run:
+    case Step::Type::Http: {
+        QString text = step.type == Step::Type::Run
+                           ? QStringList(QStringList{step.program} + step.arguments).join(QLatin1Char(' '))
+                           : QStringLiteral("%1 %2").arg(step.method, step.url);
+        if (!step.saveAs.isEmpty())
+            text += QObject::tr(" · 存进 %1").arg(step.saveAs);
+        return text;
+    }
     case Step::Type::Record: {
         QStringList names;
         for (const auto &column : step.columns)

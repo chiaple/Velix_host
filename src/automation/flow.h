@@ -40,6 +40,8 @@ struct Step
         Set,       // 运行中给变量赋值，后面的步骤用 ${名字} 取
         Notify,    // 弹出提示；可以等用户点「继续」再往下走(比如"请插上下一块板子")
         Record,    // 记录到表格：往 CSV 追加一行(序列号、读到的值、结果)，产线汇总用
+        Run,       // 运行程序：调电脑上的程序 / 脚本(python、bat)，等它结束，输出和退出码存进变量
+        Http,      // HTTP 请求：把结果传给产线系统(MES)、从服务器取参数，响应和状态码存进变量
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -121,6 +123,16 @@ struct Step
     // Record：写到哪个 CSV(file，可以带 ${变量}；不是完整路径就放在日志文件夹的「测试记录」里)、每列的名字和值
     QList<QPair<QString, QString>> columns;  // (列名, 值)，值可以写 ${变量}
     bool recordTime = true;                  // 第一列自动写时间
+
+    // Run：程序、参数(每个都可以带 ${变量})；Http：方法、地址、请求头、内容。
+    // 两种都用 timeoutMs(0 = 不限)、saveAs(输出 / 响应存进这个变量)、codeAs(退出码 / HTTP 状态码)、continueOnFail
+    QString program;
+    QStringList arguments;
+    QString method = QStringLiteral("GET");
+    QString url;
+    QList<QPair<QString, QString>> headers;
+    QString body;
+    QString codeAs;
 
     // 读配置。where 是这一步的位置，出错时拼进 error，比如"第 2 步(if) → then 第 1 步"
     static bool fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error);

@@ -9,6 +9,11 @@
 #include <QJSEngine>
 #include <QJSValue>
 #include <QTimer>
+#include <QUrl>
+#include <QProcess>
+#include <QNetworkRequest>
+#include <QNetworkReply>
+#include <QNetworkAccessManager>
 
 #include <cmath>
 #include <limits>
@@ -179,6 +184,8 @@ void FlowRunner::stop()
     m_pendingLines.clear();
     m_pendingBytes.clear();
     m_byteBuffer.clear();
+    cancelExternal();
+    m_externalStep = nullptr;
     emit logMessage(tr("已停止"));
     emit finished(Result::Cancelled, tr("手动停止"));
     emit runningChanged(false);
@@ -219,6 +226,9 @@ QString FlowRunner::monitorText() const
         break;
     case Waiting::User:
         parts << tr("等你点「继续」，已 %1 s").arg(seconds(waited));
+        break;
+    case Waiting::External:
+        parts << (m_process ? tr("等程序跑完") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
         break;
     case Waiting::None:
         break;
@@ -438,6 +448,10 @@ void FlowRunner::execute(const Step &step)
         emit logMessage(tr("记录到 %1：%2").arg(QFileInfo(path).fileName(), values.join(QStringLiteral(", "))));
         return;
     }
+    case Step::Type::Run:
+    case Step::Type::Http:
+        startExternal(step);
+        return;
     case Step::Type::Notify:
         emit logMessage(tr("提示：%1").arg(expand(step.message)));
         if (step.waitForUser) {
@@ -613,8 +627,128 @@ void FlowRunner::notifyAnswered(bool proceed)
     advance();
 }
 
+void FlowRunner::startExternal(const Step &step)
+{
+    m_externalStep = &step;
+    m_waiting = Waiting::External;  // 先标成在等：程序起不来时信号可能当场就来
+    m_waitClock.start();
+    m_waitLimitMs = step.timeoutMs;
+    if (step.type == Step::Type::Run) {
+#if QT_CONFIG(process)
+        const QString program = expand(step.program);
+        QStringList arguments;
+        for (const QString &argument : step.arguments)
+            arguments.append(expand(argument));
+        emit logMessage(tr("运行：%1").arg(QStringList(QStringList{program} + arguments).join(QLatin1Char(' '))));
+        m_process = new QProcess(this);
+        m_process->setProcessChannelMode(QProcess::MergedChannels);  // 输出和出错信息合在一起
+        connect(m_process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            const QString output = QString::fromLocal8Bit(m_process->readAll());
+            if (status == QProcess::CrashExit)
+                externalFinished(false, code, output, tr("程序崩溃退出了"));
+            else
+                externalFinished(code == 0, code, output, tr("程序退出码是 %1(不是 0 算失败)").arg(code));
+        });
+        connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                externalFinished(false, -1, QString(), tr("程序起不来：%1(路径对不对？)").arg(m_process->errorString()));
+        });
+        if (step.timeoutMs > 0)
+            m_timer->start(step.timeoutMs);
+        m_process->start(program, arguments);
+#else
+        externalFinished(false, -1, QString(), tr("这个版本(网页版)不能运行程序"));
+#endif
+        return;
+    }
+
+    if (!m_network)
+        m_network = new QNetworkAccessManager(this);
+    const QString url = expand(step.url);
+    QNetworkRequest request{QUrl(url)};
+    for (const auto &[name, value] : step.headers)
+        request.setRawHeader(name.toUtf8(), expand(value).toUtf8());
+    const QByteArray body = expand(step.body).toUtf8();
+    if (!body.isEmpty() && !request.hasRawHeader("Content-Type"))
+        request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    emit logMessage(tr("HTTP %1 %2").arg(step.method, url));
+    m_reply = m_network->sendCustomRequest(request, step.method.toLatin1(), body);
+    connect(m_reply, &QNetworkReply::finished, this, [this] {
+        const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString response = QString::fromUtf8(m_reply->readAll());
+        if (m_reply->error() != QNetworkReply::NoError && status == 0)
+            externalFinished(false, 0, response, tr("请求没成功：%1").arg(m_reply->errorString()));
+        else
+            externalFinished(status < 400, status, response, tr("服务器回了 %1").arg(status));
+    });
+    if (step.timeoutMs > 0)
+        m_timer->start(step.timeoutMs);
+}
+
+void FlowRunner::cancelExternal()
+{
+    if (m_process) {
+        m_process->disconnect(this);
+        m_process->kill();
+        m_process->waitForFinished(1000);
+        m_process->deleteLater();
+        m_process = nullptr;
+    }
+    if (m_reply) {
+        m_reply->disconnect(this);
+        m_reply->abort();
+        m_reply->deleteLater();
+        m_reply = nullptr;
+    }
+}
+
+void FlowRunner::externalFinished(bool ok, int code, const QString &output, const QString &error)
+{
+    if (m_waiting != Waiting::External || !m_externalStep)
+        return;
+    m_timer->stop();
+    m_waiting = Waiting::None;
+    const Step &step = *m_externalStep;
+    m_externalStep = nullptr;
+    if (m_process) {
+        m_process->disconnect(this);
+        m_process->deleteLater();
+        m_process = nullptr;
+    }
+    if (m_reply) {
+        m_reply->disconnect(this);
+        m_reply->deleteLater();
+        m_reply = nullptr;
+    }
+    const QString trimmed = output.trimmed();
+    if (!trimmed.isEmpty()) {
+        // 输出可能很长：日志里只写开头几行
+        QStringList lines = trimmed.split(QLatin1Char('\n'));
+        const bool cut = lines.size() > 5;
+        lines = lines.mid(0, 5);
+        emit logMessage(tr("输出：%1%2").arg(lines.join(QStringLiteral(" ⏎ ")), cut ? tr(" …") : QString()));
+    }
+    if (!step.saveAs.isEmpty())
+        assign(step.saveAs, trimmed);
+    if (!step.codeAs.isEmpty())
+        assign(step.codeAs, QString::number(code));
+    if (!ok) {
+        if (step.continueOnFail)
+            emit logMessage(tr("%1，按配置继续往下").arg(error), QStringLiteral("warning"));
+        else
+            finishFrame(Result::Failed, error);
+    }
+    advance();
+}
+
 void FlowRunner::onTimer()
 {
+    if (m_waiting == Waiting::External) {
+        const int limit = m_waitLimitMs;
+        cancelExternal();
+        externalFinished(false, -1, QString(), tr("超过 %1 秒还没完，停掉了").arg(double(limit) / 1000.0));
+        return;
+    }
     if (m_waiting == Waiting::Delay) {
         m_waiting = Waiting::None;
         advance();

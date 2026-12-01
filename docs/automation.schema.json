@@ -64,8 +64,43 @@
         {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
-        {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"}
+        {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
+        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}
       ]
+    },
+    "run": {
+      "type": "object",
+      "required": ["type", "program"],
+      "description": "run a program/script on this computer and wait for it; fails on non-zero exit code, start failure or timeout",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "run"},
+        "id": {"type": "string"},
+        "program": {"type": "string", "minLength": 1, "description": "executable (in PATH or full path), may contain ${var}"},
+        "arguments": {"type": "array", "items": {"type": "string"}, "description": "one item per argument, may contain ${var}"},
+        "timeoutMs": {"type": "integer", "minimum": 0, "default": 60000, "description": "0 = no limit; killed when exceeded"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the program output (stdout+stderr, trimmed)"},
+        "codeAs": {"$ref": "#/$defs/variableName", "description": "store the exit code"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
+    },
+    "http": {
+      "type": "object",
+      "required": ["type", "url"],
+      "description": "HTTP request (e.g. upload results to a MES); fails on connection error, status >= 400 or timeout",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "http"},
+        "id": {"type": "string"},
+        "method": {"enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "default": "GET"},
+        "url": {"type": "string", "minLength": 1, "description": "may contain ${var}"},
+        "headers": {"type": "object", "additionalProperties": {"type": "string"}, "description": "values may contain ${var}"},
+        "body": {"type": "string", "description": "may contain ${var}; Content-Type defaults to application/json"},
+        "timeoutMs": {"type": "integer", "minimum": 0, "default": 10000, "description": "0 = no limit"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the response body"},
+        "codeAs": {"$ref": "#/$defs/variableName", "description": "store the HTTP status code"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
     },
     "record": {
       "type": "object",

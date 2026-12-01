@@ -1533,6 +1533,30 @@ void FlowPanel::importProfile()
         return;
     }
 
+    // 方案里有「运行程序」步骤：等于让写方案的人在这台电脑上执行命令，先让用户看一眼要运行什么
+    QStringList programs;
+    std::function<void(const QJsonValue &)> findPrograms = [&](const QJsonValue &value) {
+        if (value.isArray()) {
+            for (const QJsonValue &item : value.toArray()) findPrograms(item);
+        } else if (value.isObject()) {
+            const QJsonObject object = value.toObject();
+            if (object.value("type").toString() == QLatin1String("run")) {
+                QStringList command{object.value("program").toString()};
+                for (const QJsonValue &argument : object.value("arguments").toArray()) command.append(argument.toString());
+                if (!programs.contains(command.join(' '))) programs.append(command.join(' '));
+            }
+            for (auto it = object.begin(); it != object.end(); ++it) findPrograms(it.value());
+        }
+    };
+    findPrograms(document.object());
+    if (!programs.isEmpty()
+        && QMessageBox::warning(this, tr("导入方案"),
+                                tr("这个方案里的流程会在你的电脑上运行这些程序：\n\n%1\n\n"
+                                   "只导入来源可信的方案。确定导入吗？").arg(programs.join('\n')),
+                                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+               != QMessageBox::Yes)
+        return;
+
     QStringList errors;
     // completeBaseName：文件名去掉最后的扩展名，boot5.json → boot5。文件里没写方案名字时用它
     const int index = m_profiles->importProfile(document.object(), QFileInfo(path).completeBaseName(), &errors);

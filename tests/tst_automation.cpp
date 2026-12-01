@@ -8,6 +8,9 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTcpSocket>
+#include <QTcpServer>
+#include <QStandardPaths>
 #include <QDir>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -339,6 +342,8 @@ private slots:
     void askedVariables();
     void ruleSources();
     void recordStep();
+    void runProgramStep();
+    void httpStep();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2822,6 +2827,110 @@ void TestAutomation::recordStep()
     QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "columns": [{"name": "a"}]})").object(), step, "x", &error));
     QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "file": "a.csv", "columns": []})").object(), step, "x", &error));
     QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "file": "a.csv", "columns": [{"value": "x"}]})").object(), step, "x", &error));
+}
+
+// 运行程序：输出、退出码存进变量；退出码不是 0、起不来、超时算失败。用 cmake -E(打包机上都有 cmake)
+void TestAutomation::runProgramStep()
+{
+    const QString cmake = QStandardPaths::findExecutable(QStringLiteral("cmake"));
+    if (cmake.isEmpty())
+        QSKIP("找不到 cmake");
+    FlowRunner runner;
+    runner.setVariables(Variables{{"SN", "HS001"}, {"CMAKE", cmake}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Ok", "steps": [
+            {"type": "run", "program": "${CMAKE}", "arguments": ["-E", "echo", "sn=${SN}"], "saveAs": "OUT", "codeAs": "CODE"},
+            {"type": "log", "message": "输出 ${OUT} 退出码 ${CODE}"}]},
+        {"id": "Bad", "steps": [{"type": "run", "program": "${CMAKE}", "arguments": ["-E", "false"], "codeAs": "CODE"}]},
+        {"id": "Go", "steps": [
+            {"type": "run", "program": "${CMAKE}", "arguments": ["-E", "false"], "codeAs": "CODE", "onFail": "continue"},
+            {"type": "log", "message": "接着走 ${CODE}"}]},
+        {"id": "Missing", "steps": [{"type": "run", "program": "/no/such/program-velix"}]},
+        {"id": "Slow", "steps": [{"type": "run", "program": "${CMAKE}", "arguments": ["-E", "sleep", "5"], "timeoutMs": 300}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Ok", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("输出 sn=HS001 退出码 0"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "Bad", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('|').contains("退出码"));
+    QCOMPARE(runFlow(runner, "Go", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("接着走 1"));
+    QCOMPARE(runFlow(runner, "Missing", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('|').contains("起不来"));
+    QElapsedTimer clock;
+    clock.start();
+    QCOMPARE(runFlow(runner, "Slow", &log), FlowRunner::Result::Failed);
+    QVERIFY(clock.elapsed() < 3000);  // 超时就停掉，不等它睡满 5 秒
+    QVERIFY(log.join('|').contains("停掉了"));
+
+    // 停止流程时程序跟着停
+    runner.setFlows(makeFlows(R"json([{"id": "S", "steps": [{"type": "run", "program": "${CMAKE}", "arguments": ["-E", "sleep", "5"]}]}])json"));
+    QVERIFY(runner.start("S"));
+    QTest::qWait(100);
+    clock.restart();
+    runner.stop();
+    QVERIFY(!runner.isRunning());
+    QVERIFY(clock.elapsed() < 2000);
+}
+
+// HTTP 请求：在测试里起一个只会回固定内容的小服务器
+void TestAutomation::httpStep()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    QByteArray lastRequest;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        QTcpSocket *socket = server.nextPendingConnection();
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [&lastRequest, socket] {
+            lastRequest += socket->readAll();
+            const qsizetype end = lastRequest.indexOf("\r\n\r\n");
+            if (end < 0)
+                return;
+            const QByteArray head = lastRequest.left(end);
+            qsizetype length = 0;
+            for (const QByteArray &line : head.split('\n'))
+                if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toLongLong();
+            if (lastRequest.size() < end + 4 + length)
+                return;
+            if (head.contains("/slow"))
+                return;  // 一直不回
+            const bool missing = head.contains("/missing");
+            const QByteArray body = missing ? QByteArray("not found") : QByteArray("{\"ok\":true}");
+            socket->write((missing ? "HTTP/1.1 404 Not Found\r\n" : "HTTP/1.1 200 OK\r\n") + QByteArray("Content-Length: ")
+                          + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+            socket->disconnectFromHost();
+        });
+    });
+    const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+
+    FlowRunner runner;
+    runner.setVariables(Variables{{"SN", "HS001"}, {"BASE", base}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Post", "steps": [
+            {"type": "http", "method": "POST", "url": "${BASE}/result",
+             "body": "sn=${SN}", "headers": {"Content-Type": "text/plain", "X-Line": "A3"}, "saveAs": "RESP", "codeAs": "STATUS"},
+            {"type": "log", "message": "${STATUS} ${RESP}"}]},
+        {"id": "Missing", "steps": [{"type": "http", "url": "${BASE}/missing", "codeAs": "STATUS"}]},
+        {"id": "Slow", "steps": [{"type": "http", "url": "${BASE}/slow", "timeoutMs": 300}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Post", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("200 {\"ok\":true}"), qPrintable(log.join('|')));
+    QVERIFY(lastRequest.startsWith("POST /result"));
+    QVERIFY(lastRequest.contains("X-Line: A3"));
+    QVERIFY(lastRequest.endsWith("sn=HS001"));
+    lastRequest.clear();
+    QCOMPARE(runFlow(runner, "Missing", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('|').contains("404"));
+    lastRequest.clear();
+    QCOMPARE(runFlow(runner, "Slow", &log), FlowRunner::Result::Failed);
+
+    // 写错的配置
+    Step step;
+    QString error;
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "http"})").object(), step, "x", &error));
+    // 不用原始字符串写网址：moc 不认原始字符串，里面的 // 会被它当成注释
+    QVERIFY(!Step::fromJson(QJsonObject{{"type", "http"}, {"url", "http" "://a"}, {"method", "FETCH"}}, step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "run"})").object(), step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "run", "program": "a", "saveAs": "1x"})").object(), step, "x", &error));
 }
 
 void TestAutomation::storeRuntimeVariables()

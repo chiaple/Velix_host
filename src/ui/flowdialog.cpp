@@ -248,6 +248,8 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Sound, tr("提示音 —— 响一声，比如流程完成时提醒你")},
         {Step::Type::Notify, tr("提示 —— 弹一个提示框，可以等你点「继续」")},
         {Step::Type::Record, tr("记录到表格 —— 往 CSV 追加一行(序列号、读到的值、结果)")},
+        {Step::Type::Run, tr("运行程序 —— 调电脑上的程序或脚本，等它跑完")},
+        {Step::Type::Http, tr("HTTP 请求 —— 把结果传给服务器(MES)，或者取参数")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
     };
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
@@ -268,6 +270,12 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
         break;
     case Step::Type::Delay:
         step.ms = 500;
+        break;
+    case Step::Type::Run:
+        step.timeoutMs = 60000;
+        break;
+    case Step::Type::Http:
+        step.timeoutMs = 10000;
         break;
     case Step::Type::Record:
         step.file = QStringLiteral("测试记录.csv");
