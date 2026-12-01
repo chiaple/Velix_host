@@ -25,6 +25,11 @@ QString describeExtract(const Extract &extract);
 // 等什么 / 判断什么：「INV Flash CRC 后面 != "0x1234"」「整行 包含 "OK"」
 QString describeCheck(const Extract &extract, const Condition &condition);
 
+// 流程(连同它调用的子流程)里「传输文件」要的文件，这台电脑上对不上的：文件区里没有这个文件名 / 标签(或者好几个对得上)，
+// 或者有但电脑上找不到这个文件。flows 用变量换成值以后的那份(AutomationStore::runtimeFlows)；
+// 运行中才有值的(${…} 还在)跳过。每条写成「传 Flash 固件：这台电脑上找不到「PINE…」」，没问题返回空
+QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files);
+
 // 等待步骤等什么：按字节等是「字节 AA 55 ?? 00」，按行等跟 describeCheck 一样
 QString describeWait(const Step &step);
 

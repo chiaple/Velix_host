@@ -345,6 +345,7 @@ private slots:
     void runProgramStep();
     void httpStep();
     void scriptStep();
+    void transferProblemsBeforeRun();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2983,6 +2984,58 @@ void TestAutomation::scriptStep()
         {"type": "log", "message": "${RESULT} ${COUNT}"}]}]})json").object();
     QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
     QCOMPARE(store.flows().first().steps.front().code, QString("vars.RESULT = 'ok'; vars.COUNT += 1; log(`${vars.RESULT}`);"));
+}
+
+// 运行前查要传的文件：文件区里没有、电脑上找不到；子流程里的也查；运行中才有值的不查
+void TestAutomation::transferProblemsBeforeRun()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile real(dir.filePath("fw.bin"));
+    QVERIFY(real.open(QIODevice::WriteOnly));
+    real.write("x");
+    real.close();
+
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {"FLASH": "7583", "EE": "de14"},
+        "flows": [
+            {"id": "Main", "steps": [
+                {"type": "transfer", "id": "传 Flash", "file": "${FLASH}", "fileBy": "tag"},
+                {"type": "set", "name": "PICK", "value": "x"},
+                {"type": "transfer", "file": "${PICK}"},
+                {"type": "call", "flow": "Sub"}]},
+            {"id": "Sub", "steps": [{"type": "if", "condition": {"op": "exists"},
+                                     "then": [{"type": "transfer", "file": "${EE}", "fileBy": "tag"}]}]}]})json").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FileStore files;
+    QStringList problems = transferProblems(store.runtimeFlows(), "Main", files);
+    QCOMPARE(problems.size(), 2);  // 7583、de14 都没有；${PICK} 运行中才有值，不查
+    QVERIFY(problems.at(0).startsWith("传 Flash："));
+    QVERIFY(problems.at(1).contains("de14"));
+
+    FileEntry flash;
+    flash.name = "主控";
+    flash.tags = {"7583"};
+    flash.path = dir.filePath("fw.bin");
+    files.add(flash);
+    FileEntry ee;
+    ee.name = "EEPROM";
+    ee.tags = {"de14"};
+    ee.path = "D:/桌面/eeprom.bin";  // 别的电脑上的路径
+    files.add(ee);
+    problems = transferProblems(store.runtimeFlows(), "Main", files);
+    QCOMPARE(problems.size(), 1);
+    QVERIFY(problems.first().contains("找不到「EEPROM」"));
+
+    ee.path = dir.filePath("fw.bin");
+    files.update(1, ee);
+    QVERIFY(transferProblems(store.runtimeFlows(), "Main", files).isEmpty());
+    // 变量的值写错了：也查得出来
+    QVERIFY(store.setVariableValues({{"FLASH", "7584"}}));
+    QCOMPARE(transferProblems(store.runtimeFlows(), "Main", files).size(), 1);
 }
 
 void TestAutomation::storeRuntimeVariables()

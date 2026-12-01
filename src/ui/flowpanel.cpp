@@ -711,26 +711,9 @@ QWidget *FlowPanel::createFlowRow(int index)
     grid->addWidget(remove, 0, 3);
     grid->addWidget(detail, 1, 0, 1, 4);
 
-    // 「传输文件」要的文件这台电脑上有没有：文件区是每台电脑自己的，换了电脑多半要重新加 / 找回。
+    // 「传输文件」要的文件这台电脑上有没有(连同调用的子流程)：文件区是每台电脑自己的，换了电脑多半要重新加 / 找回。
     // 看变量换成值以后的那份(${FLASH_TARGET} → 7583)；运行中才有值的跳过
-    QStringList problems;
-    std::function<void(const std::vector<Automation::Step> &)> check = [&](const std::vector<Automation::Step> &steps) {
-        for (const Automation::Step &step : steps) {
-            if (step.type == Automation::Step::Type::Transfer && !step.file.isEmpty() && !Automation::hasVariable(step.file)) {
-                QString reason;
-                const int found = m_files->find(step.file, step.fileBy, &reason);
-                if (found >= 0 && !QFileInfo::exists(m_files->at(found).path))
-                    reason = tr("这台电脑上找不到「%1」").arg(m_files->at(found).name);
-                if (!reason.isEmpty())
-                    problems.append(tr("%1：%2").arg(step.id.isEmpty() ? tr("传「%1」").arg(step.file) : step.id, reason));
-            }
-            check(step.thenSteps);
-            check(step.elseSteps);
-            check(step.repeatSteps);
-        }
-    };
-    for (const Flow &runtime : m_store->runtimeFlows())
-        if (runtime.id == id) check(runtime.steps);
+    const QStringList problems = Automation::transferProblems(m_store->runtimeFlows(), id, *m_files);
     if (!problems.isEmpty()) {
         auto *problem = new ElidedLabel(problems.size() == 1 ? tr("⚠ %1").arg(problems.first())
                                                              : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1),

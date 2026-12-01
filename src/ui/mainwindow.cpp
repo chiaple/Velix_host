@@ -1,4 +1,5 @@
 #include "ui/mainwindow.h"
+#include "automation/describe.h"
 #include "ui/variableprompt.h"
 #include "comm/pluginprotocol.h"
 #include "comm/recordingframes.h"
@@ -1820,6 +1821,22 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flow->name, asked)) {
         m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flow->name));
         return;
+    }
+    // 要传的文件先查一遍(变量已经换成刚填的值)：文件区里没有、电脑上找不到的，跑到一半才失败(可能已经擦了一半)
+    const QStringList problems = Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files);
+    if (!problems.isEmpty()) {
+        m_console->appendAutomation(tr("流程「%1」要传的文件对不上：%2").arg(flow->name, problems.join(QStringLiteral("；"))));
+        QMessageBox box(QMessageBox::Warning, tr("要传的文件对不上"),
+                        tr("流程「%1」要传的文件在这台电脑上对不上：\n\n%2\n\n"
+                           "到「文件」标签添加文件、打好标签，或者点「在文件夹里找…」找回；也可能是变量的值写错了。")
+                            .arg(flow->name, problems.join('\n')),
+                        QMessageBox::NoButton, this);
+        QPushButton *runAnyway = box.addButton(tr("仍然运行"), QMessageBox::AcceptRole);
+        box.addButton(tr("不运行"), QMessageBox::RejectRole);
+        box.setDefaultButton(qobject_cast<QPushButton *>(box.buttons().last()));
+        box.exec();
+        if (box.clickedButton() != runAnyway)
+            return;
     }
     m_runner->setRecordFolder(LogSettings::recordFolder());  // 日志文件夹在设置里可能改过
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的

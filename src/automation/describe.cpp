@@ -1,6 +1,9 @@
 #include "automation/describe.h"
 
 #include <QObject>
+#include <functional>
+#include <QSet>
+#include <QFileInfo>
 
 #include <algorithm>
 
@@ -178,6 +181,44 @@ QString describeVariableCheck(const QString &variable, const Extract &extract, c
             return name + check.mid(whole.size());
     }
     return QObject::tr("%1：%2").arg(name, describeCheck(extract, condition));
+}
+
+QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files)
+{
+    QStringList problems;
+    QStringList pending{flowId};
+    QSet<QString> visited;
+    while (!pending.isEmpty()) {
+        const QString id = pending.takeFirst();
+        if (visited.contains(id))
+            continue;
+        visited.insert(id);
+        const auto flow = std::find_if(flows.cbegin(), flows.cend(), [&id](const Flow &f) { return f.id == id; });
+        if (flow == flows.cend())
+            continue;
+        std::function<void(const std::vector<Step> &)> check = [&](const std::vector<Step> &steps) {
+            for (const Step &step : steps) {
+                if (step.type == Step::Type::Call)
+                    pending.append(step.flow);
+                if (step.type == Step::Type::Transfer && !step.file.isEmpty() && !hasVariable(step.file)) {
+                    QString reason;
+                    const int found = files.find(step.file, step.fileBy, &reason);
+                    if (found >= 0 && !QFileInfo::exists(files.at(found).path))
+                        reason = QObject::tr("这台电脑上找不到「%1」").arg(files.at(found).name);
+                    if (!reason.isEmpty()) {
+                        const QString what = step.id.isEmpty() ? QObject::tr("传「%1」").arg(step.file) : step.id;
+                        const QString line = QObject::tr("%1：%2").arg(what, reason);
+                        if (!problems.contains(line)) problems.append(line);
+                    }
+                }
+                check(step.thenSteps);
+                check(step.elseSteps);
+                check(step.repeatSteps);
+            }
+        };
+        check(flow->steps);
+    }
+    return problems;
 }
 
 QString describeWait(const Step &step)
