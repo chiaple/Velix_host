@@ -169,9 +169,6 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
         case Part::Flows:
             value = ConfigBundle::flowsPart(profiles);
             break;
-        case Part::Files:
-            value = ConfigBundle::filesPart(m_files->toJson());
-            break;
         case Part::Protocols:
             value = m_customProtocols->toJson();
             break;
@@ -511,10 +508,6 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
         m_workspace->restoreLayout(workspace);
     }
 
-    // 文件区：跟这台电脑上的合在一起，同一个文件用导入的(恢复导入前配置时就回到备份的样子)
-    if (selected.contains(Part::Files))
-        m_files->loadJson(FileStore::mergeJson({ConfigBundle::filesFromPart(value(Part::Files).toObject()),
-                                                m_files->toJson()}));
     if (selected.contains(Part::Flows)) {
         QJsonObject layout;
         m_profiles->save(&layout);

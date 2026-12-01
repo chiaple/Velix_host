@@ -102,7 +102,10 @@ void TestConfigBundle::fileRoundTrip()
     QString error;
     QCOMPARE(ConfigBundle::parts(ConfigBundle::makeFile(parts), &error), parts);
     QVERIFY(error.isEmpty());
-    QCOMPARE(ConfigBundle::allParts().size(), 7);
+    QCOMPARE(ConfigBundle::allParts().size(), 6);
+    // 文件区不导出：记的是这台电脑上的路径。以前导出的文件里的 "files" 不算哪一部分(导入时不列出来)
+    for (ConfigBundle::Part part : ConfigBundle::allParts())
+        QVERIFY(ConfigBundle::key(part) != QLatin1String("files"));
     QCOMPARE(ConfigBundle::key(ConfigBundle::Part::Protocols), QStringLiteral("protocols"));
     QVERIFY(ConfigBundle::label(ConfigBundle::Part::Protocols).contains(QStringLiteral("自定义协议")));
 }
@@ -127,14 +130,6 @@ void TestConfigBundle::splitProfiles()
     QCOMPARE(flowName(find(flows, "b")), QString("烧录"));
     QVERIFY(!find(flows, "b").contains("files"));  // 流程那部分不带文件区
 
-    // 文件区：这台电脑共用的一份，原样包进去、取出来
-    const QJsonArray area{QJsonObject{{"id", "f1"}, {"name", "fw"}, {"path", "/tmp/fw.bin"}}};
-    QCOMPARE(ConfigBundle::filesFromPart(ConfigBundle::filesPart(area)), area);
-    // 以前的版本按方案分开存：合成一份
-    const QJsonObject old{{"list", QJsonArray{profile("a", "调试", "握手", "fw.bin"), profile("b", "量产", "烧录", "app.bin")}}};
-    const QJsonArray merged = ConfigBundle::filesFromPart(old);
-    QCOMPARE(merged.size(), 2);
-    QCOMPARE(merged.at(1).toObject().value("name").toString(), QString("app.bin"));
 }
 
 void TestConfigBundle::mergeOnlyFlowsKeepsFiles()
