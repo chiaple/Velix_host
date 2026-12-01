@@ -1,7 +1,9 @@
 // 指令列表的拖动排序：用真的鼠标按下 / 移动 / 松开拖把手 ⠿。
-// 松手时 moveTo 会让列表整个重建、删掉正在被拖的那一行，这里专门检查这一步不崩(最好开 AddressSanitizer 跑)。
+// 松手时只换顺序的话，行不重建、只挪位置；拖空了一个组时整个重建、删掉正在被拖的那一行，这里专门检查这一步不崩(最好开 AddressSanitizer 跑)。
 // 要在 xcb 平台下跑(xvfb-run)，offscreen 下鼠标事件也能用，但真拖一次更接近实际
 #include <QLabel>
+
+#include <algorithm>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QToolButton>
@@ -50,6 +52,21 @@ static QLabel *handleOf(CommandPanel &panel, const QString &id)
     return nullptr;
 }
 
+// 列表里从上到下显示的是哪几条(按行的位置排)
+static QStringList shownOrder(CommandPanel &panel)
+{
+    QList<QPair<int, QString>> rows;
+    for (QLabel *label : panel.findChildren<QLabel *>()) {
+        const QString id = label->property("commandId").toString();
+        if (!id.isEmpty() && label->isVisible())
+            rows.append({label->parentWidget()->mapTo(&panel, QPoint()).y(), id});
+    }
+    std::sort(rows.begin(), rows.end());
+    QStringList ids;
+    for (const auto &row : rows) ids.append(row.second);
+    return ids;
+}
+
 // 按住 from 的把手，拖到 target 控件的 targetPos(target 自己的坐标)松开
 static void drag(QWidget *handle, QWidget *target, const QPoint &targetPos)
 {
@@ -78,8 +95,12 @@ void TestCommandPanel::dragReordersWithinGroup()
     QLabel *handleC = handleOf(panel, c);
     QWidget *rowA = handleOf(panel, a)->parentWidget();
     QVERIFY(handleC && rowA);
+    QWidget *rowC = handleC->parentWidget();
     drag(handleC, rowA, QPoint(rowA->width() / 2, 4));
     QCOMPARE(names(store), (QStringList{"c/", "a/", "b/"}));
+    // 只换了顺序：还是原来那一行控件(没重建)，显示的顺序跟着变
+    QCOMPARE(handleOf(panel, c)->parentWidget(), rowC);
+    QCOMPARE(shownOrder(panel), (QStringList{c, a, store.at(2).id}));
 
     // 再把 c 拖到最下面
     handleC = handleOf(panel, c);
@@ -108,6 +129,16 @@ void TestCommandPanel::dragIntoOtherGroup()
     QWidget *rowB = handleOf(panel, b)->parentWidget();
     drag(handleOf(panel, c), rowB, QPoint(rowB->width() / 2, rowB->height() - 4));
     QCOMPARE(names(store), (QStringList{"b/电机", "c/电机", "a/电源"}));
+    QCOMPARE(shownOrder(panel), (QStringList{b, c, a}));
+
+    // 把「电源」组最后一条拖走：组空了，标题要去掉，整个重建
+    rowB = handleOf(panel, b)->parentWidget();
+    drag(handleOf(panel, a), rowB, QPoint(rowB->width() / 2, 4));
+    QCOMPARE(names(store), (QStringList{"a/电机", "b/电机", "c/电机"}));
+    QCOMPARE(shownOrder(panel), (QStringList{a, b, c}));
+    for (QWidget *widget : panel.findChildren<QWidget *>())
+        QVERIFY(!(widget->property("role").toString() == "commandGroup" && widget->isVisible()
+                  && widget->property("group").toString() == "电源"));
 }
 
 void TestCommandPanel::loopButtonFollowsState()

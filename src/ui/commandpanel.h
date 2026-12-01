@@ -62,6 +62,9 @@ private:
     };
 
     void rebuild();  // 指令有变化就把列表整个重做一遍，几十条以内很快，比逐条增删简单
+    // 拖动换了顺序：已有的行不删不重建，只在列表里挪位置(重建几十行要给每个控件套一遍样式表，
+    // macOS 上开着毛玻璃时松手会卡一下)。分组的标题对不上(拖空了一个组)时返回 false，照样整个重做
+    bool reorderRows();
     QWidget *createRow(int index);
     QWidget *createGroupHeader(const QString &group, int count);
     void edit(const QString &id);  // id 为空表示新建
@@ -91,5 +94,6 @@ private:
     QPoint m_dragStart;
     bool m_dragging = false;
     QPointer<QWidget> m_dragRow;
+    bool m_reorderOnly = false;  // 这次 changed 是拖动换顺序引起的：rebuild 先试 reorderRows
     QPointer<QWidget> m_highlighted;
 };

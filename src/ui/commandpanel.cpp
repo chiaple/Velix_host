@@ -1,5 +1,7 @@
 #include "ui/commandpanel.h"
 
+#include <utility>
+
 #include <QApplication>
 #include <QComboBox>
 #include <QContextMenuEvent>
@@ -105,6 +107,8 @@ void CommandPanel::rebuild()
 {
     if (m_dragging)
         finishDrag(false);  // 拖到一半指令变了(比如导入配置)：取消这次拖动
+    if (std::exchange(m_reorderOnly, false) && reorderRows())
+        return;
 
     // 先拆掉旧的行。用 deleteLater 而不是直接 delete：
     // 点某一行的 ✕、松开某一行的拖动把手时，正是那一行的控件在执行代码，立刻删掉它会出事，等这次事件处理完再删
@@ -147,6 +151,57 @@ void CommandPanel::rebuild()
     m_scroll->setVisible(!empty);
     m_dropLine->raise();  // 插入线一直在所有行上面
     refreshLoopButtons();
+}
+
+bool CommandPanel::reorderRows()
+{
+    // 现在有的：组标题按组名、指令行按编号
+    QHash<QString, QWidget *> headers;
+    QHash<QString, QWidget *> rows;
+    for (const Entry &entry : std::as_const(m_entries)) {
+        if (!entry.widget)
+            return false;
+        (entry.id.isEmpty() ? headers[entry.group] : rows[entry.id]) = entry.widget;
+    }
+    const QStringList groups = m_store->groups();
+    const bool showHeaders = !(groups.isEmpty() || (groups.size() == 1 && groups.first().isEmpty()));
+    if (rows.size() != m_store->count() || (showHeaders ? headers.size() != groups.size() : !headers.isEmpty()))
+        return false;
+    for (const QString &group : groups)
+        if (showHeaders && !headers.contains(group)) return false;
+
+    // 按新顺序排出来：先全部从布局里拿出来(控件不删)，再一个个插回去
+    QList<Entry> entries;
+    for (const QString &group : groups) {
+        int count = 0;
+        for (int i = 0; i < m_store->count(); ++i)
+            count += m_store->at(i).group == group ? 1 : 0;
+        if (showHeaders) {
+            QWidget *header = headers.value(group);
+            // 组标题右边的数字跟着变(从别的组拖进来、拖出去)
+            for (QLabel *label : header->findChildren<QLabel *>())
+                if (label->property("role").toString() == QLatin1String("commandTag")) label->setText(QString::number(count));
+            entries.append({header, group, QString()});
+        }
+        const bool collapsed = showHeaders && m_collapsed.contains(group);
+        for (int i = 0; i < m_store->count(); ++i) {
+            const Command &command = m_store->at(i);
+            if (command.group != group)
+                continue;
+            QWidget *row = rows.value(command.id);
+            if (!row)
+                return false;
+            row->setVisible(!collapsed);
+            entries.append({row, group, command.id});
+        }
+    }
+    while (m_rows->count() > 1)  // 最后一个是弹簧，留着
+        delete m_rows->takeAt(0);  // 只删布局里的格子，控件还在
+    for (const Entry &entry : std::as_const(entries))
+        m_rows->insertWidget(m_rows->count() - 1, entry.widget);
+    m_entries = entries;
+    m_dropLine->raise();
+    return true;
 }
 
 // 组标题：▾ 电机  3          点一下折叠 / 展开，右键改名、解散
@@ -479,8 +534,11 @@ void CommandPanel::finishDrag(bool drop, const QPoint &globalPos)
     }
     m_dragRow = nullptr;
 
-    if (drop && wasDragging)
+    if (drop && wasDragging) {
+        m_reorderOnly = true;  // 只是换了顺序：rebuild 挪行就行，不用重建
         m_store->moveTo(id, target.group, target.beforeId);
+        m_reorderOnly = false;  // moveTo 没发 changed(放回原处)时也别留到下一次
+    }
 }
 
 void CommandPanel::groupMenu(const QString &group, const QPoint &globalPos)
