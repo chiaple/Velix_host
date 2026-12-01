@@ -169,7 +169,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
 
     auto *list = new QWidget;
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(8);
+    m_rows->setSpacing(2);
     m_rows->addStretch();
     list->setLayout(m_rows);
     m_scroll->setWidget(list);
@@ -329,7 +329,8 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
 
     // 右边的 ⋯：在这里添加文件、改名、删除(「未分类」只能添加文件)
     auto *more = new QToolButton;
-    Theme::setButtonIcon(more, QStringLiteral("more"), QStringLiteral("iconText"), 14);
+    more->setAutoRaise(true);
+    Theme::setButtonIcon(more, QStringLiteral("more"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     more->setToolTip(tr("文件夹操作"));
     more->setPopupMode(QToolButton::InstantPopup);  // 一点就弹出菜单
     auto *menu = new QMenu(more);
@@ -378,18 +379,20 @@ QWidget *FilePanel::createRow(int index)
     connect(send, &QPushButton::clicked, this, [this, id] { emit sendRequested(id); });
 
     auto *editButton = new QToolButton(row);
-    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
+    editButton->setAutoRaise(true);
+    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     editButton->setToolTip(tr("修改"));
     connect(editButton, &QToolButton::clicked, this, [this, id] { edit(id); });
 
     auto *removeButton = new QToolButton(row);
     removeButton->setObjectName(QStringLiteral("closeButton"));
-    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    removeButton->setAutoRaise(true);
+    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     removeButton->setToolTip(tr("从文件区移除(电脑上的文件不会删)"));
     connect(removeButton, &QToolButton::clicked, this, [this, id] { remove(id); });
 
     auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setContentsMargins(8, 6, 4, 6);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     // 多选时最前面一列是勾，发送 / 修改 / 移除藏起来(点一行就是选它)

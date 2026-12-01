@@ -75,7 +75,7 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     // 指令多了要能上下滚：列表放进 QScrollArea。
     // setWidgetResizable：里面的控件跟着滚动区变宽变窄，只在竖直方向滚
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(8);
+    m_rows->setSpacing(2);
     m_rows->addStretch();  // 最后放一个弹簧，指令少的时候都挤在上面
     m_list->setLayout(m_rows);
 
@@ -281,19 +281,21 @@ QWidget *CommandPanel::createRow(int index)
     connect(sendButton, &QPushButton::clicked, this, [this, id] { send(id); });
 
     auto *editButton = new QToolButton(row);
-    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
+    editButton->setAutoRaise(true);
+    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     editButton->setToolTip(tr("修改"));
     connect(editButton, &QToolButton::clicked, this, [this, id] { edit(id); });
 
     auto *removeButton = new QToolButton(row);
     removeButton->setObjectName(QStringLiteral("closeButton"));  // 跟控件的 ✕ 一样，鼠标放上去变红
-    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    removeButton->setAutoRaise(true);
+    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     removeButton->setToolTip(tr("删除"));
     connect(removeButton, &QToolButton::clicked, this, [this, id] { remove(id); });
 
     // QGridLayout：按行、列摆放，(行, 列, 占几行, 占几列)
     auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(4, 8, 6, 8);
+    grid->setContentsMargins(4, 6, 4, 6);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     // 第一行：名字拿走多出来的宽度，窄了先截名字(末尾变「…」)，按钮一直在右边。

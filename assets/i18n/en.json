@@ -1852,7 +1852,6 @@
  "时间轴视角": "Timeline view",
  "时间轴跟随工作台底部的「显示 N 点」、暂停和时间滑块；\n这里只设置 X / Y 通道。鼠标拖动旋转，滚轮缩放，双击复位。": "The timeline follows \"Show N points\", pause and the time slider at the bottom of the workspace;\nonly the X / Y channels are set here. Drag to rotate, scroll to zoom, double-click to reset.",
  "时间间隔必须大于 0 且不超过 1 小时": "The time interval must be greater than 0 and at most 1 hour",
- "显示": "Show",
  "显示 4 周期": "Show 4 periods",
  "显示 X / Y / Z 坐标轴": "Show X / Y / Z axes",
  "显示全部": "Show all",

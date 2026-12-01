@@ -6,6 +6,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QJsonDocument>
 #include <QUndoGroup>
 #include <QUndoStack>
@@ -240,11 +241,20 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
             m_windowBox->addItem(tr("%L1 点").arg(frames), frames);  // %L1：按本地习惯加千分位
     }
     // 按内容定宽：「100 ms」「200,000 点」都完整显示，不被截掉
+    m_windowBox->setProperty("size", "small");
     m_windowBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     // 可以直接打字：「300 ms」「2s」按时间(要设了 Δt)，「5000」「5000 点」按点数。
     // NoInsert：打完回车不把打的字加成下拉列表里的新一项(列表只放预设)，由下面自己处理
     m_windowBox->setEditable(true);
     m_windowBox->setInsertPolicy(QComboBox::NoInsert);
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        if (m_windowBox->font().pointSizeF() > 0)
+            mono.setPointSizeF(m_windowBox->font().pointSizeF());
+        m_windowBox->setFont(mono);
+        if (m_windowBox->lineEdit())
+            m_windowBox->lineEdit()->setFont(mono);
+    }
     m_window->setSize(5000);
     syncWindowBox();
     // 从列表里选了一项(activated：用户点选的才算，程序改的不算)
@@ -323,8 +333,6 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     header->addWidget(m_tabBar);     // 页面标签：多了放不下时被压窄，两边出滚动箭头
     header->addWidget(addPageButton);  // ＋ 紧跟在最后一个标签后面
     header->addStretch();
-    header->addWidget(new QLabel(tr("显示"), this));
-    header->addWidget(m_windowBox);
 
     // 平时显示的全部东西放进 m_body，收起时整个藏起来，换成窄边
     m_body = new QWidget(this);
@@ -337,9 +345,9 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     bodyLayout->addWidget(m_headerBar);
     bodyLayout->addWidget(m_stack, 1);
     bodyLayout->addWidget(m_closeNotice, 0, Qt::AlignLeft);
-    // 底部时间轴，所有页面共用。「Δt」和对不上时的橙色「实测」放在它的时间段文字旁边(都跟时间有关)，
-    // 暂停 / 继续也在它右边；标题栏只留「显示」
+    // 底部时间轴，所有页面共用。窗口时长、「Δt」和暂停 / 继续都放在时间轴右侧
     auto *timeline = new TimelineBar(store, m_window, this);
+    timeline->addWidget(m_windowBox);
     timeline->addWidget(m_intervalButton);
     bodyLayout->addWidget(timeline);
     m_timeline = timeline;

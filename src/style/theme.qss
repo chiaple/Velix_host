@@ -20,7 +20,7 @@ QWidget {
 QListWidget#settingsNav, QListWidget#catalogCategories {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 7px;
     padding: 8px;
     font-size: 14px;
     outline: none;
@@ -62,7 +62,7 @@ QListWidget#catalogTiles::item:selected {
 QTreeWidget#logFileList {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 7px;
     padding: 6px;
     outline: none;
 }
@@ -110,8 +110,8 @@ QToolBar {
     background: @toolbarBg;
     border: none;
     border-bottom: 1px solid @border;
-    padding: 8px 12px;
-    spacing: 8px;
+    padding: 6px 12px;
+    spacing: 6px;
 }
 
 QToolBar::separator {
@@ -263,7 +263,7 @@ QDialogButtonBox {
 QPushButton {
     background: @buttonBg;
     border: 1px solid @buttonBorder;
-    border-radius: 6px;
+    border-radius: 5px;
     padding: 6px 14px;
     min-height: 18px;
 }
@@ -467,7 +467,7 @@ QPushButton[role="primary"]:hover {
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextBrowser {
     background: @inputBg;
     border: 1px solid @border;
-    border-radius: 6px;
+    border-radius: 5px;
     padding: 5px 8px;
     selection-background-color: @accent;
     selection-color: @onAccent;
@@ -534,7 +534,7 @@ QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::down-arrow:disabled {
 QGroupBox {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 7px;
     margin-top: 24px;
     padding: 10px;
 }
@@ -557,6 +557,7 @@ QTabBar::tab {
     border-bottom: 2px solid transparent;
     padding: 8px 14px;
     margin-right: 2px;
+    font-weight: 500;
 }
 
 QTabBar::tab:hover {
@@ -571,13 +572,24 @@ QTabWidget#sidebarTabs > QTabBar::tab {
 QTabBar::tab:selected {
     color: @text;
     border-bottom-color: @accent;
+    font-weight: 600;
 }
 
 /* ---------- 小标题、提示文字 ---------- */
 
 QLabel[role="sectionTitle"] {
     color: @mutedText;
+    font-size: 11px;
     font-weight: 600;
+    letter-spacing: 0.5px;
+}
+
+QFrame[role="sectionDivider"] {
+    background: @border;
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
+    margin: 4px 0 2px 0;
 }
 
 /* 文件区的文件夹标题：▾ 主控 Flash  2，整行能点(折叠 / 展开) */
@@ -652,8 +664,16 @@ QLabel[role="hint"] {
 
 /* 面板标题栏里的小按钮 */
 QPushButton[size="small"] {
+    border-radius: 4px;
     padding: 3px 10px;
-    min-height: 14px;
+    min-height: 15px;
+    font-size: 12px;
+}
+
+QComboBox[size="small"] {
+    border-radius: 4px;
+    padding: 2px 6px;
+    min-height: 15px;
     font-size: 12px;
 }
 
@@ -662,7 +682,7 @@ QPushButton[size="small"] {
 QFrame[role="tile"] {
     background: @tileBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 7px;
 }
 
 /* 「添加到波形」选目标时：鼠标指着的那个控件边框变成强调色，每个波形中间显示编号 */
@@ -680,15 +700,15 @@ QLabel[role="tileBadge"] {
     padding: 0 8px;
 }
 
-/* 控件名字：浮在内容角上的小标签，半透明底色，压在曲线、日志上也看得清 */
+/* 控件名字：浮在内容角上的小标签，去硬边框，只保留轻量半透明角标 */
 QLabel[role="tileTitle"] {
     color: @text;
     font-weight: 600;
-    font-size: 12px;
+    font-size: 11px;
     background: @overlayBg;
-    border: 1px solid @cardBorder;
+    border: none;
     border-radius: 4px;
-    padding: 1px 6px;
+    padding: 2px 7px;
 }
 
 /* 全屏显示页面时上面浮出的「按 Esc 退出」 */
@@ -829,7 +849,7 @@ QScrollArea, QScrollArea > QWidget > QWidget {
 QTabWidget::pane {
     border: none;
     border-top: 1px solid @cardBorder;
-    padding-top: 8px;
+    padding-top: 6px;
 }
 
 /* 不画标签栏自带的底线，深色主题下它是一条刺眼的白线 */
@@ -848,7 +868,7 @@ QToolButton#addPageButton {
 QToolButton#settingsButton {
     background: @buttonBg;
     border: 1px solid @buttonBorder;
-    border-radius: 6px;
+    border-radius: 5px;
     color: @iconText;
     padding: 5px 8px;
     min-height: 20px;
@@ -899,15 +919,16 @@ QTabBar::close-button:hover {
 
 /* ---------- 指令列表(侧边栏的「指令」标签) ---------- */
 
-/* 一条指令一张小卡片，跟工作台的控件同一种底色和圆角 */
+/* 侧边栏列表项（指令 / 文件 / 流程 / 规则 / 变量）：去独立卡片框，改用无边框悬停高亮行 */
 QFrame[role="commandRow"] {
-    background: @surfaceBg;
-    border: 1px solid @cardBorder;
-    border-radius: 8px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
 }
 
 QFrame[role="commandRow"]:hover {
-    border-color: @strongBorder;
+    background: @buttonBg;
+    border-color: transparent;
 }
 
 /* 正在循环发送的指令：边框换成强调色 */
@@ -974,12 +995,13 @@ QLabel[role="commandContent"] {
     color: @mutedText;
 }
 
-/* 名字旁边的小标签：HEX，或者行尾 \r\n */
+/* 名字旁边的小标签：柔和底色微胶囊，去掉硬边框 */
 QLabel[role="commandTag"] {
     color: @mutedText;
-    border: 1px solid @border;
+    background: @buttonBg;
+    border: none;
     border-radius: 4px;
-    padding: 0 4px;
+    padding: 1px 5px;
     font-size: 11px;
 }
 
@@ -1009,7 +1031,7 @@ QLabel[role="timelineLabel"] {
 QTableView {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 7px;
     selection-background-color: @accentSoft;
     selection-color: @text;
     outline: none;
@@ -1090,12 +1112,12 @@ QFrame[role="tile"] QSplitter::handle:hover {
 
 QScrollBar:vertical {
     background: transparent;
-    width: 10px;
+    width: 8px;
 }
 
 QScrollBar:horizontal {
     background: transparent;
-    height: 10px;
+    height: 8px;
 }
 
 QScrollBar::handle {
@@ -1135,11 +1157,17 @@ QToolTip {
 
 /* ---------- 流程(侧边栏的「自动化」标签) ---------- */
 
-/* 最上面的状态卡片，跟指令卡片同一种底色 */
+/* 最上面的状态卡片，精简圆角 */
 QFrame[role="flowStatus"] {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
-    border-radius: 8px;
+    border-radius: 6px;
+}
+
+/* 自动化运行设置：去边框卡片，改用通栏分区排版 */
+QFrame[role="flowSettings"] {
+    background: transparent;
+    border: none;
 }
 
 QLabel[role="flowState"] {

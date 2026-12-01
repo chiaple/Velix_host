@@ -35,6 +35,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QSaveFile>
 #include <QIcon>
 #include <QInputDialog>
@@ -929,6 +930,10 @@ void MainWindow::setupStatusBar()
     m_stateLabel = new QLabel(this);
     m_stateLabel->setObjectName(QStringLiteral("connectionState"));
     m_statsLabel = new QLabel(this);
+    QFont statusMonoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (m_statsLabel->font().pointSizeF() > 0)
+        statusMonoFont.setPointSizeF(m_statsLabel->font().pointSizeF());
+    m_statsLabel->setFont(statusMonoFont);
     statusBar()->addWidget(m_stateLabel);
     m_channelSendLabel = new QLabel(tr("● 通道发送中"), this);
     m_channelSendLabel->setToolTip(tr("右键通道可以停止或修改通道发送"));
@@ -964,6 +969,7 @@ void MainWindow::setupStatusBar()
     // 传文件时的进度：「固件 · YMODEM  ▓▓▓▓░░  21.6 / 48.0 KB  取消」，靠右放，不会被临时消息盖住
     m_transferBar = new QWidget(this);
     m_transferText = new QLabel(m_transferBar);
+    m_transferText->setFont(statusMonoFont);
     m_transferProgress = new QProgressBar(m_transferBar);
     m_transferProgress->setTextVisible(false);  // 数字写在旁边的文字里
     auto *cancel = new QPushButton(tr("取消"), m_transferBar);

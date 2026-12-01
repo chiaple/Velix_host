@@ -72,7 +72,8 @@ Tile::Tile(const QString &title, QWidget *parent)
     m_title->installEventFilter(this);          // 双击名字改名，见 eventFilter
 
     m_close->setObjectName(QStringLiteral("closeButton"));
-    Theme::setButtonIcon(m_close, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    m_close->setAutoRaise(true);
+    Theme::setButtonIcon(m_close, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     m_close->setToolTip(tr("关闭"));
     // 只发信号，删不删由页面决定：控件不应该自己删自己
     connect(m_close, &QToolButton::clicked, this, [this] {

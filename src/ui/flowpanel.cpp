@@ -74,21 +74,31 @@ QLabel *sectionTitle(const QString &text)
 }
 
 // 小标题 + 右边的「＋」：「流程 ＋」「触发规则 ＋」「变量 ＋」，在哪一类下面加东西一目了然
-QWidget *sectionHeader(const QString &text, const QString &addTip, const std::function<void()> &add)
+QWidget *sectionHeader(const QString &text, const QString &addTip, const std::function<void()> &add,
+                       bool withDivider = false)
 {
-    auto *header = new QWidget;
-    auto *layout = new QHBoxLayout(header);
-    layout->setContentsMargins(0, 4, 0, 0);
+    auto *box = new QWidget;
+    auto *outer = new QVBoxLayout(box);
+    outer->setContentsMargins(0, withDivider ? 4 : 0, 0, 0);
+    outer->setSpacing(4);
+    if (withDivider) {
+        auto *line = new QFrame(box);
+        line->setProperty("role", "sectionDivider");
+        outer->addWidget(line);
+    }
+    auto *layout = new QHBoxLayout;
+    layout->setContentsMargins(4, 2, 2, 2);
     layout->addWidget(sectionTitle(text));
     layout->addStretch();
-    auto *button = new QToolButton(header);
+    auto *button = new QToolButton(box);
     button->setObjectName(QStringLiteral("sectionAdd"));
-    Theme::setButtonIcon(button, QStringLiteral("plus"), QStringLiteral("iconText"), 12);
+    Theme::setButtonIcon(button, QStringLiteral("plus"), QStringLiteral("mutedText"), 12, QStringLiteral("text"));
     button->setToolTip(addTip);
     button->setAutoRaise(true);
-    QObject::connect(button, &QToolButton::clicked, header, add);
+    QObject::connect(button, &QToolButton::clicked, box, add);
     layout->addWidget(button);
-    return header;
+    outer->addLayout(layout);
+    return box;
 }
 
 // 把 JSON 解析出错的位置(第几个字符)换成"第几行第几列"，手改配置时好找
@@ -303,10 +313,10 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     // ---- 流程、规则列表(多了能上下滚) ----
     auto *list = new QWidget;
     m_rows->setContentsMargins(0, 0, 0, 0);
-    m_rows->setSpacing(8);
+    m_rows->setSpacing(2);
     auto *listLayout = new QVBoxLayout(list);
     listLayout->setContentsMargins(0, 0, 0, 0);
-    listLayout->setSpacing(8);
+    listLayout->setSpacing(6);
     listLayout->addLayout(m_rows);       // 变量、流程、规则(配置一变整个重做)
     listLayout->addWidget(m_settings);   // 运行设置(一直在，不重做)
     listLayout->addStretch();
@@ -380,18 +390,23 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     onConnect->addWidget(m_onConnectFlow, 1);
     onConnect->addWidget(m_onConnectDelay);
 
-    // ---- 列表最后：运行设置(一张卡片，跟流程、规则一起滚) ----
+    // ---- 列表最后：运行设置(去卡片框，改用细分隔线分区，跟流程、规则一起滚) ----
     auto *settingsCard = new QFrame(m_settings);
-    settingsCard->setProperty("role", "commandRow");
+    settingsCard->setProperty("role", "flowSettings");
     auto *settingsForm = new QFormLayout(settingsCard);
-    settingsForm->setContentsMargins(10, 8, 10, 8);
+    settingsForm->setContentsMargins(4, 2, 4, 4);
     settingsForm->setRowWrapPolicy(QFormLayout::WrapLongRows);  // 侧边栏窄：放不下就把下拉框换到标签下面
     settingsForm->addRow(tr("连接后自动运行"), onConnect);
     settingsForm->addRow(tr("流程运行期间手动发送"), m_manualSend);
     auto *settingsLayout = new QVBoxLayout(m_settings);
-    settingsLayout->setContentsMargins(0, 0, 0, 0);
-    settingsLayout->setSpacing(8);
-    settingsLayout->addWidget(sectionTitle(tr("运行设置")));
+    settingsLayout->setContentsMargins(0, 4, 0, 0);
+    settingsLayout->setSpacing(4);
+    auto *settingsDivider = new QFrame(m_settings);
+    settingsDivider->setProperty("role", "sectionDivider");
+    settingsLayout->addWidget(settingsDivider);
+    auto *settingsTitle = sectionTitle(tr("运行设置"));
+    settingsTitle->setContentsMargins(4, 2, 0, 0);
+    settingsLayout->addWidget(settingsTitle);
     settingsLayout->addWidget(settingsCard);
 
     auto *layout = new QVBoxLayout(this);
@@ -530,8 +545,8 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(m_color, 1.0));
         painter.setBrush(Qt::NoBrush);
-        // 跟 theme.qss 里卡片(commandRow)的边框重合：1 像素、圆角 8
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0);
+        // 跟 theme.qss 里列表行(commandRow)的圆角一致：1 像素、圆角 6
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6.0, 6.0);
     }
 
 private:
@@ -587,18 +602,18 @@ void FlowPanel::rebuild()
     // 有内容时三个小标题都在(哪怕这一类还没有)，新建按钮「＋」在各自小标题右边
     if (!empty && !m_store->hasUnparsed()) {
         m_rows->addWidget(sectionHeader(tr("流程"), tr("新建流程：一步步添加发送、等待、判断、调用子流程……"),
-                                        [this] { editFlow(QString()); }));
+                                        [this] { editFlow(QString()); }, false));
         for (int i = 0; i < m_store->flows().size(); ++i)
             m_rows->addWidget(createFlowRow(i));
         m_rows->addWidget(sectionHeader(tr("触发规则"), tr("新建规则：设备发来的某一行满足条件时，自动启动一个流程"),
-                                        [this] { editRule(QString()); }));
+                                        [this] { editRule(QString()); }, true));
         for (int i = 0; i < m_store->rules().size(); ++i)
             m_rows->addWidget(createRuleRow(i));
         m_rows->addWidget(sectionHeader(tr("变量"),
                                         tr("新建变量：几个地方要用同一个值(比如目标 CRC)时，定义成变量；"
                                            "编辑步骤、规则时点「变量」插入。\n"
                                            "改一下变量，用到它的地方全跟着变。也可以绑定文件区的文件，「传输文件」里直接选它"),
-                                        [this] { newVariable(); }));
+                                        [this] { newVariable(); }, true));
         for (auto it = variables.cbegin(); it != variables.cend(); ++it)
             m_rows->addWidget(createVariableRow(it.key(), it.value()));  // 按什么找在里面问 m_store
     }
@@ -691,17 +706,19 @@ QWidget *FlowPanel::createFlowRow(int index)
     m_runButtons.append(run);
 
     auto *edit = new QToolButton(row);
-    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
+    edit->setAutoRaise(true);
+    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     edit->setToolTip(tr("修改"));
     connect(edit, &QToolButton::clicked, this, [this, id] { editFlow(id); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    remove->setAutoRaise(true);
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, id] { removeFlow(id); });
 
     auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setContentsMargins(8, 6, 4, 6);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
@@ -783,17 +800,19 @@ QWidget *FlowPanel::createRuleRow(int index)
     });
 
     auto *edit = new QToolButton(row);
-    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
+    edit->setAutoRaise(true);
+    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     edit->setToolTip(tr("修改"));
     connect(edit, &QToolButton::clicked, this, [this, id] { editRule(id); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    remove->setAutoRaise(true);
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, id] { removeRule(id); });
 
     auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(10, 8, 6, 8);
+    grid->setContentsMargins(8, 6, 4, 6);
     grid->setHorizontalSpacing(4);
     grid->setVerticalSpacing(2);
     grid->addWidget(name, 0, 0);
@@ -865,17 +884,19 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 
     auto *settings = new QToolButton(row);
     settings->setObjectName(QStringLiteral("variableSettings"));
-    Theme::setButtonIcon(settings, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
+    settings->setAutoRaise(true);
+    Theme::setButtonIcon(settings, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     settings->setToolTip(tr("运行前询问、可选值、数字范围"));
     connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
+    remove->setAutoRaise(true);
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
     auto *layout = new QHBoxLayout(row);
-    layout->setContentsMargins(10, 6, 6, 6);
+    layout->setContentsMargins(8, 5, 4, 5);
     layout->setSpacing(6);
     layout->addWidget(label, 2);
     layout->addWidget(valueWidget, 3);

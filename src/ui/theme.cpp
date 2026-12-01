@@ -586,7 +586,7 @@ QColor color(const QString &key)
     return g_current.value(key, QColor(Qt::magenta));
 }
 
-QIcon icon(const QString &name, const QString &colorKey, int size)
+QIcon icon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey)
 {
     const QIcon source(QStringLiteral(":/style/%1.svg").arg(name));
     const QPixmap base = source.pixmap(QSize(size * 2, size * 2));
@@ -604,21 +604,23 @@ QIcon icon(const QString &name, const QString &colorKey, int size)
     };
     QIcon result;
     result.addPixmap(tint(color(colorKey)), QIcon::Normal);
+    result.addPixmap(tint(color(hoverColorKey.isEmpty() ? QStringLiteral("text") : hoverColorKey)), QIcon::Active);
     result.addPixmap(tint(color(QStringLiteral("disabledText"))), QIcon::Disabled);
     return result;
 }
 
-void setButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size)
+void setButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size,
+                   const QString &hoverColorKey)
 {
     if (!button)
         return;
     button->setText(QString());
     button->setIconSize(QSize(size, size));
-    button->setIcon(icon(name, colorKey, size));
+    button->setIcon(icon(name, colorKey, size, hoverColorKey));
     QPointer<QAbstractButton> guard(button);
-    QObject::connect(notifier(), &Notifier::changed, button, [guard, name, colorKey, size] {
+    QObject::connect(notifier(), &Notifier::changed, button, [guard, name, colorKey, size, hoverColorKey] {
         if (guard)
-            guard->setIcon(icon(name, colorKey, size));
+            guard->setIcon(icon(name, colorKey, size, hoverColorKey));
     });
 }
 
