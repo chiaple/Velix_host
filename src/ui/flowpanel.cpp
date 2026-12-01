@@ -347,11 +347,11 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     createLayout->addWidget(newFlow);
 
     // ---- 最下面：手动发送的处理方式、编辑 JSON ----
-    m_manualSend->addItem(tr("先提示"), int(AutomationStore::ManualSend::Ask));
+    m_manualSend->addItem(tr("发送前确认"), int(AutomationStore::ManualSend::Ask));
     m_manualSend->addItem(tr("直接发送"), int(AutomationStore::ManualSend::Allow));
-    m_manualSend->setToolTip(tr("流程运行时，在终端、指令、按钮上手动发送：\n"
-                                "先提示 —— 弹窗确认了才发，免得打乱流程\n"
-                                "直接发送 —— 不问，照常发"));
+    m_manualSend->setToolTip(tr("流程运行期间，从终端、指令或控件手动发送数据时的处理方式(流程自身的发送步骤不受影响)：\n"
+                                "发送前确认 —— 弹出确认框，确认后发送，避免干扰正在运行的流程\n"
+                                "直接发送 —— 不确认，直接发送"));
     connect(m_manualSend, &QComboBox::currentIndexChanged, this, [this] {
         m_store->setManualSend(AutomationStore::ManualSend(m_manualSend->currentData().toInt()));
     });
@@ -387,7 +387,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     settingsForm->setContentsMargins(10, 8, 10, 8);
     settingsForm->setRowWrapPolicy(QFormLayout::WrapLongRows);  // 侧边栏窄：放不下就把下拉框换到标签下面
     settingsForm->addRow(tr("连接后自动运行"), onConnect);
-    settingsForm->addRow(tr("运行时手动发送"), m_manualSend);
+    settingsForm->addRow(tr("流程运行期间手动发送"), m_manualSend);
     auto *settingsLayout = new QVBoxLayout(m_settings);
     settingsLayout->setContentsMargins(0, 0, 0, 0);
     settingsLayout->setSpacing(8);

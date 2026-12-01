@@ -1699,11 +1699,11 @@ bool MainWindow::confirmManualSend(const QString &shown)
     QMessageBox box(this);
     box.setIcon(QMessageBox::Question);
     box.setWindowTitle(tr("流程正在运行"));
-    box.setText(tr("流程「%1」正在运行，手动发送「%2」可能打乱它。\n还要发送吗？").arg(m_runningFlowName, shown));
+    box.setText(tr("流程「%1」正在运行，手动发送「%2」可能影响流程的执行。\n是否继续发送？").arg(m_runningFlowName, shown));
     QPushButton *send = box.addButton(tr("发送"), QMessageBox::AcceptRole);
     box.addButton(tr("取消"), QMessageBox::RejectRole);
     box.setDefaultButton(send);
-    auto *dontAsk = new QCheckBox(tr("以后不再询问(在「自动化」标签里能改回来)"), &box);
+    auto *dontAsk = new QCheckBox(tr("不再询问(可在「自动化」→「运行设置」中更改)"), &box);
     box.setCheckBox(dontAsk);  // QMessageBox 自带一个放勾选框的位置
     box.exec();
 
