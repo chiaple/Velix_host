@@ -94,10 +94,12 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     const QStringList collapsed = QSettings().value("files/collapsedFolders").toStringList();
     m_collapsed = QSet<QString>(collapsed.cbegin(), collapsed.cend());
 
-    auto *addButton = new QPushButton(tr("＋ 添加文件"), this);
+    auto *addButton = new QPushButton(tr("添加文件"), this);
+    Theme::attachButtonIcon(addButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
     addButton->setToolTip(tr("固件、配置文件……添加后终端和流程都能选"));
     connect(addButton, &QPushButton::clicked, this, [this] { addFile(); });
-    auto *folderButton = new QPushButton(tr("＋ 文件夹"), this);
+    auto *folderButton = new QPushButton(tr("文件夹"), this);
+    Theme::attachButtonIcon(folderButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
     folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
     connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
     auto *selectButton = new QPushButton(tr("选择"), this);

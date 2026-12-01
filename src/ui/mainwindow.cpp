@@ -611,6 +611,7 @@ void MainWindow::setupToolBar()
         qWarning("自定义协议读取失败：%s", qPrintable(protocolError));
 
     m_protocolBox = new QComboBox(bar);
+    m_protocolBox->setToolTip(tr("数据解析协议：默认自动识别，误判时可手动锁定"));
     refreshProtocolBox();
 
     // 录制：把收到的原始字节连同时间存成 .vxrec，以后连接方式选「回放文件」按原来的节奏重放
@@ -639,7 +640,6 @@ void MainWindow::setupToolBar()
     bar->addWidget(brand);
     bar->addWidget(m_connectionChip);
     bar->addSeparator();
-    bar->addWidget(new QLabel(tr("协议"), bar));
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
 
@@ -865,7 +865,8 @@ void MainWindow::setupCentralArea()
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
     auto *expandWorkspace = new QToolButton(this);
     expandWorkspace->setObjectName(QStringLiteral("sidebarToggle"));
-    Theme::setButtonIcon(expandWorkspace, QStringLiteral("chevrons-right"), QStringLiteral("iconText"), 14);
+    expandWorkspace->setAutoRaise(true);
+    Theme::setButtonIcon(expandWorkspace, QStringLiteral("chevrons-right"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
     expandWorkspace->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expandWorkspace, &QToolButton::clicked, this, [this] { m_workspace->setCollapsed(false); });
     m_expandWorkspace = expandWorkspace;
@@ -875,7 +876,8 @@ void MainWindow::setupCentralArea()
     m_expandSidebar = new QWidget(this);
     auto *expandSidebar = new QToolButton(m_expandSidebar);
     expandSidebar->setObjectName(QStringLiteral("sidebarToggle"));
-    Theme::setButtonIcon(expandSidebar, QStringLiteral("chevrons-left"), QStringLiteral("iconText"), 14);
+    expandSidebar->setAutoRaise(true);
+    Theme::setButtonIcon(expandSidebar, QStringLiteral("chevrons-left"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
     expandSidebar->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
     connect(expandSidebar, &QToolButton::clicked, this, [this] { m_sidebar->setCollapsed(false); });
     auto *expandLayout = new QHBoxLayout(m_expandSidebar);

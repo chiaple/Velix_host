@@ -609,12 +609,11 @@ QIcon icon(const QString &name, const QString &colorKey, int size, const QString
     return result;
 }
 
-void setButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size,
-                   const QString &hoverColorKey)
+void attachButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size,
+                      const QString &hoverColorKey)
 {
     if (!button)
         return;
-    button->setText(QString());
     button->setIconSize(QSize(size, size));
     button->setIcon(icon(name, colorKey, size, hoverColorKey));
     QPointer<QAbstractButton> guard(button);
@@ -622,6 +621,15 @@ void setButtonIcon(QAbstractButton *button, const QString &name, const QString &
         if (guard)
             guard->setIcon(icon(name, colorKey, size, hoverColorKey));
     });
+}
+
+void setButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size,
+                   const QString &hoverColorKey)
+{
+    if (!button)
+        return;
+    button->setText(QString());
+    attachButtonIcon(button, name, colorKey, size, hoverColorKey);
 }
 
 Notifier *notifier()

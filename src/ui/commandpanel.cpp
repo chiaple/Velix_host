@@ -62,7 +62,8 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
     , m_hint(new QLabel(this))
     , m_dropLine(new QFrame(m_list))
 {
-    auto *addButton = new QPushButton(tr("＋ 新建指令"), this);
+    auto *addButton = new QPushButton(tr("新建指令"), this);
+    Theme::attachButtonIcon(addButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
     addButton->setToolTip(tr("把常用的命令存下来，以后点一下就发"));
     connect(addButton, &QPushButton::clicked, this, [this] { edit(QString()); });
 

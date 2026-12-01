@@ -1,6 +1,7 @@
 #include "ui/connectionpopover.h"
 
 #include <QApplication>
+#include <QGraphicsDropShadowEffect>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -48,6 +49,11 @@ ConnectionPopover::ConnectionPopover(QWidget *window)
 {
     setObjectName(QStringLiteral("connectionPopover"));
     setAttribute(Qt::WA_StyledBackground);
+    auto *shadow = new QGraphicsDropShadowEffect(this);
+    shadow->setBlurRadius(24);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(0, 0, 0, 110));
+    setGraphicsEffect(shadow);
     hide();
 }
 

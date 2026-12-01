@@ -122,6 +122,10 @@ QColor color(const QString &key);
 // 从 :/style/<name>.svg 生成单色图标（2x 矢量渲染后按 colorKey 着色；悬停用 hoverColorKey，禁用态使用 disabledText）
 QIcon icon(const QString &name, const QString &colorKey = QStringLiteral("iconText"), int size = 16,
            const QString &hoverColorKey = QString());
+// 为已有文字的按钮附加单色 SVG 图标；主题或自定义配色变更时自动更新颜色
+void attachButtonIcon(QAbstractButton *button, const QString &name,
+                      const QString &colorKey = QStringLiteral("iconText"), int size = 12,
+                      const QString &hoverColorKey = QString());
 // 为按钮绑定单色 SVG 图标并清空文字；主题或自定义配色变更时自动更新颜色
 void setButtonIcon(QAbstractButton *button, const QString &name,
                    const QString &colorKey = QStringLiteral("iconText"), int size = 14,

@@ -292,7 +292,8 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *addPageButton = new QToolButton(this);
     m_addButtons.append(addPageButton);
     addPageButton->setObjectName(QStringLiteral("addPageButton"));
-    Theme::setButtonIcon(addPageButton, QStringLiteral("plus"), QStringLiteral("iconText"), 13);
+    addPageButton->setAutoRaise(true);
+    Theme::setButtonIcon(addPageButton, QStringLiteral("plus"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
     addPageButton->setToolTip(tr("新建空白页面"));
     connect(addPageButton, &QToolButton::clicked, this, [this] { addPage(); });
     m_tabBar->setTabsClosable(true);
@@ -322,7 +323,8 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用流程、指令的时候)
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));  // 跟侧边栏的 » « 一个样子
-    Theme::setButtonIcon(collapse, QStringLiteral("chevrons-left"), QStringLiteral("iconText"), 14);
+    collapse->setAutoRaise(true);
+    Theme::setButtonIcon(collapse, QStringLiteral("chevrons-left"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
     collapse->setToolTip(tr("收起工作台，侧边栏占满整个窗口"));
     connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
 
@@ -360,7 +362,8 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     m_strip = new QWidget(this);
     auto *expand = new QToolButton(m_strip);
     expand->setObjectName(QStringLiteral("sidebarToggle"));
-    Theme::setButtonIcon(expand, QStringLiteral("chevrons-right"), QStringLiteral("iconText"), 14);
+    expand->setAutoRaise(true);
+    Theme::setButtonIcon(expand, QStringLiteral("chevrons-right"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
     expand->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
     auto *stripLayout = new QVBoxLayout(m_strip);

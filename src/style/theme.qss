@@ -421,11 +421,11 @@ QPushButton#connectionChip {
     padding: 6px 30px 6px 12px;
 }
 
-/* 点开的连接卡片：跟弹出菜单同色(总是不透明)，圆角卡片 */
+/* 点开的连接卡片：跟弹出菜单同色(总是不透明)，清晰浮层边界 */
 QFrame#connectionPopover {
     background: @popupBg;
-    border: 1px solid @cardBorder;
-    border-radius: 10px;
+    border: 1px solid @strongBorder;
+    border-radius: 8px;
 }
 
 /* 卡片里的连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
@@ -784,12 +784,12 @@ QToolButton#closeButton:hover {
 QMenu {
     background: @popupBg;
     border: 1px solid @border;
-    padding: 4px;
+    padding: 5px;
 }
 
 QMenu::item {
-    padding: 5px 16px 5px 8px;
-    border-radius: 4px;
+    padding: 6px 18px 6px 10px;
+    border-radius: 5px;
 }
 
 QMenu::item:selected {

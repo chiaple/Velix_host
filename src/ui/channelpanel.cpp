@@ -11,8 +11,10 @@
 #include <memory>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QSettings>
 #include <QMessageBox>
+#include <QStyledItemDelegate>
 #include <QTableView>
 #include <QTimer>
 #include <QToolButton>
@@ -27,8 +29,47 @@
 #include <QMenu>
 #include "ui/channellistmodel.h"
 #include "ui/helptext.h"
+#include "ui/theme.h"
 
 namespace {
+class RowHoverDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void setHoveredRow(int row) { m_hoveredRow = row; }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        if (index.row() == m_hoveredRow && !(option.state & QStyle::State_Selected)
+            && (index.flags() & Qt::ItemIsEnabled)) {
+            QColor bg = Theme::color(QStringLiteral("buttonBg"));
+            bg.setAlpha(qMin(bg.alpha(), 150));
+            painter->fillRect(option.rect, bg);
+        }
+        QStyledItemDelegate::paint(painter, option, index);
+    }
+
+private:
+    int m_hoveredRow = -1;
+};
+
+class LeaveWatcher : public QObject
+{
+public:
+    LeaveWatcher(std::function<void()> callback, QObject *parent)
+        : QObject(parent), m_callback(std::move(callback)) {}
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Leave)
+            m_callback();
+        return QObject::eventFilter(watched, event);
+    }
+private:
+    std::function<void()> m_callback;
+};
+
 class ResizeWatcher : public QObject
 {
 public:
@@ -59,6 +100,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table->setMouseTracking(true);
+    auto *hoverDelegate = new RowHoverDelegate(table);
+    table->setItemDelegate(hoverDelegate);
+    connect(table, &QTableView::entered, this, [table, hoverDelegate](const QModelIndex &index) {
+        hoverDelegate->setHoveredRow(index.row());
+        table->viewport()->update();
+    });
+    table->viewport()->installEventFilter(new LeaveWatcher([table, hoverDelegate] {
+        hoverDelegate->setHoveredRow(-1);
+        table->viewport()->update();
+    }, table));
     table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到示波器」"));
 
     m_selectedChannels = [model, table] {

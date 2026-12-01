@@ -252,7 +252,6 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     manageButton->setMenu(manageMenu);
 
     auto *profileRow = new QHBoxLayout;
-    profileRow->addWidget(new QLabel(tr("方案"), this));
     profileRow->addWidget(m_profileBox, 1);
     profileRow->addWidget(manageButton);
 
@@ -348,8 +347,9 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     emptyLayout->addWidget(emptyHint, 1);
     emptyLayout->addLayout(emptyButtons);
 
-    // ---- 空的时候的「＋ 新建流程」(有内容以后，新建按钮在各小标题右边) ----
-    auto *newFlow = new QPushButton(tr("＋ 新建流程"), m_createRow);
+    // ---- 空的时候的新建流程按钮(有内容以后，新建按钮在各小标题右边) ----
+    auto *newFlow = new QPushButton(tr("新建流程"), m_createRow);
+    Theme::attachButtonIcon(newFlow, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
     newFlow->setToolTip(tr("一步步添加：发送、等待、判断、调用子流程……"));
     connect(newFlow, &QPushButton::clicked, this, [this] { editFlow(QString()); });
     auto *createLayout = new QHBoxLayout(m_createRow);

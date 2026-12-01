@@ -77,9 +77,10 @@ TimelineBar::TimelineBar(ChannelStore *store, TimeWindow *window, QWidget *paren
 
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(10);
+    layout->setSpacing(6);
     layout->addWidget(m_bar, 1);
     layout->addWidget(m_label);
+    layout->addSpacing(4);
     layout->addWidget(m_pause);
 
     refresh();
@@ -187,7 +188,7 @@ void TimelineBar::scrollBy(double frames)
 void TimelineBar::addWidget(QWidget *widget)
 {
     auto *box = static_cast<QHBoxLayout *>(layout());
-    box->insertWidget(box->indexOf(m_pause), widget);  // 插在「暂停」按钮前面
+    box->insertWidget(qMax(0, box->indexOf(m_pause) - 1), widget);  // 作为时间控制簇插在分隔留白前
 }
 
 void TimelineBar::pause()

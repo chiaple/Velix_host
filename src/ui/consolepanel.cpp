@@ -70,7 +70,12 @@ ConsolePanel::ConsolePanel(QWidget *parent)
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
     // 输入框里靠右的小时钟：点开是发送过的命令，点一条直接发。
     // addAction(…, TrailingPosition)：在输入框里面的右端放一个可以点的小图标(跟清空的 ✕ 一样)
-    QAction *historyAction = m_input->addAction(QIcon(QStringLiteral(":/style/history.svg")), QLineEdit::TrailingPosition);
+    QAction *historyAction = m_input->addAction(
+        Theme::icon(QStringLiteral("history"), QStringLiteral("mutedText"), 14, QStringLiteral("text")),
+        QLineEdit::TrailingPosition);
+    connect(Theme::notifier(), &Theme::Notifier::changed, historyAction, [historyAction] {
+        historyAction->setIcon(Theme::icon(QStringLiteral("history"), QStringLiteral("mutedText"), 14, QStringLiteral("text")));
+    });
     historyAction->setToolTip(tr("发送过的命令，点一条直接发送"));
     connect(historyAction, &QAction::triggered, this, &ConsolePanel::showHistoryMenu);
     m_input->installEventFilter(this);  // ↑ / ↓ 翻历史(见 eventFilter)
