@@ -272,7 +272,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     if (mode == QLatin1String("allow"))
         manualSend = ManualSend::Allow;
     else if (mode != QLatin1String("ask"))
-        problems.append(tr("manualSend 只能是 ask(先提示)或 allow(直接发送)"));
+        problems.append(tr("manualSend 只能是 ask(发送前确认)或 allow(直接发送)"));
 
     const QJsonObject onConnect = json.value("onConnect").toObject();
     const QString onConnectFlow = onConnect.value("flow").toString().trimmed();

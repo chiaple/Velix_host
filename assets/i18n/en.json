@@ -460,7 +460,7 @@
  "function「%1」已暂停：%2": "function \"%1\" paused: %2",
  "length.mode 只能是 fixed 或 field": "length.mode must be fixed or field",
  "level 只能是 %1，或者 \"#rrggbb\" 这样的颜色，或者不写": "level must be %1, a color like \"#rrggbb\", or left out",
- "manualSend 只能是 ask(先提示)或 allow(直接发送)": "manualSend must be ask (prompt first) or allow (send directly)",
+ "manualSend 只能是 ask(发送前确认)或 allow(直接发送)": "manualSend must be ask (confirm before sending) or allow (send directly)",
  "match 不能是空的": "match can't be empty",
  "method 只能是 GET、POST、PUT、PATCH、DELETE": "method must be GET, POST, PUT, PATCH or DELETE",
  "ms(通道里 1 = 1 ms)": "ms (1 in the channel = 1 ms)",

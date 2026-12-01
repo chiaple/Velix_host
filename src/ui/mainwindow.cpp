@@ -1689,7 +1689,7 @@ void MainWindow::sendManual(const QByteArray &data, const QString &shown)
 }
 
 // 流程正在等设备回复时，手动插一条命令可能让设备回别的东西，流程就等不到了。
-// 设成「先提示」时弹窗确认；勾上"以后不再询问"就改成「直接发送」(在「自动化」标签里能改回来)
+// 设成「发送前确认」时弹窗确认；勾上"不再询问"就改成「直接发送」(在「自动化」→「运行设置」里能改回来)
 bool MainWindow::confirmManualSend(const QString &shown)
 {
     if (!m_runner->isRunning() || m_automation->manualSend() == Automation::AutomationStore::ManualSend::Allow)
