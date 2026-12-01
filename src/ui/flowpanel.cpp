@@ -366,7 +366,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     m_onConnectDelay->setRange(0, 600000);
     m_onConnectDelay->setSingleStep(100);
     m_onConnectDelay->setSuffix(QStringLiteral(" ms"));
-    m_onConnectDelay->setSpecialValueText(tr("马上"));
+    m_onConnectDelay->setSpecialValueText(tr("立即"));
     m_onConnectDelay->setToolTip(tr("连上后等多久再运行：设备上电还在打印启动信息时，等它打完"));
     auto applyOnConnect = [this] {
         m_store->setOnConnect(m_onConnectFlow->currentData().toString(), m_onConnectDelay->value());
@@ -466,7 +466,7 @@ void FlowPanel::updateResumeButton()
     m_resumeButton->setVisible(shown);
     if (!shown)
         return;
-    m_resumeButton->setText(tr("从第 %1 步重跑").arg(m_failedStep + 1));
+    m_resumeButton->setText(tr("从第 %1 步重新运行").arg(m_failedStep + 1));
     m_resumeButton->setToolTip(tr("从失败的那一步接着跑，前面做过的步骤跳过(变量从初值开始，前面存的不会有)。\n"
                                   "点旁边的箭头选从别的步开始"));
     QMenu *menu = m_resumeButton->menu();
@@ -475,7 +475,7 @@ void FlowPanel::updateResumeButton()
     for (size_t i = 0; i < flow->steps.size(); ++i) {
         QString text = tr("从第 %1 步：%2").arg(i + 1).arg(describeStep(flow->steps[i], m_commands));
         if (int(i) == m_failedStep)
-            text += tr("  ← 失败在这里");
+            text += tr("  ← 失败位置");
         menu->addAction(text, this, [this, flowId, i] { emit resumeRequested(flowId, int(i)); });
     }
 }
@@ -754,7 +754,7 @@ QWidget *FlowPanel::createRuleRow(int index)
     switch (rule.source) {
     case Automation::Rule::Source::Bytes: sourceText = tr("收到字节 %1").arg(rule.bytes); break;
     case Automation::Rule::Source::Timer: sourceText = tr("每 %1 秒").arg(double(rule.intervalMs) / 1000.0); break;
-    case Automation::Rule::Source::Disconnect: sourceText = tr("设备断开时"); break;
+    case Automation::Rule::Source::Disconnect: sourceText = tr("设备断开"); break;
     case Automation::Rule::Source::Line: break;
     }
     const QString detailText = describe(sourceText.isEmpty() ? Automation::describeCheckPlain(rule.extract, rule.condition) : sourceText);
@@ -823,7 +823,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     if (m_store->isKept(name))
         marks.append(tr("共享"));  // 控件绑定了它(或者老配置开了保留值)：控件和流程改的值都记住
     if (input.ask)
-        marks.append(tr("运行前问"));
+        marks.append(tr("运行前询问"));
     if (!marks.isEmpty())
         label->setFullText(QStringLiteral("%1 · %2").arg(name, marks.join(QStringLiteral(" · "))));
     label->setToolTip(input.label.isEmpty() ? tr("流程里写 ${%1}").arg(name) : tr("%1\n流程里写 ${%2}").arg(input.label, name));
@@ -898,16 +898,16 @@ void FlowPanel::newVariable()
     if (!ok || name.isEmpty())
         return;
     if (!Automation::isValidVariableName(name)) {
-        QMessageBox::warning(this, tr("没有新建"), tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
+        QMessageBox::warning(this, tr("未新建"), tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
         return;
     }
     if (m_store->variables().contains(name)) {
-        QMessageBox::warning(this, tr("没有新建"), tr("已经有变量「%1」了").arg(name));
+        QMessageBox::warning(this, tr("未新建"), tr("已经有变量「%1」了").arg(name));
         return;
     }
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     variables.insert(name, QString());  // 默认是普通文本变量，值在那一行里填；要绑定文件就把类型改成「文件」
-    applyVariables(variables, tr("没有新建"));
+    applyVariables(variables, tr("未新建"));
 }
 
 void FlowPanel::setVariable(const QString &name, const QString &value, bool keep)
@@ -929,7 +929,7 @@ void FlowPanel::setVariable(const QString &name, const QString &value, bool keep
         variables.insert(name, value);  // 只有值：照简单写法
     else
         variables.insert(name, object);
-    if (!applyVariables(variables, tr("没有改")))
+    if (!applyVariables(variables, tr("未修改")))
         rebuild();  // 换不上：输入框里还是刚才打的字，按配置重新显示
 }
 
@@ -938,7 +938,7 @@ void FlowPanel::editVariableInput(const QString &name)
     const Automation::VariableInput input = m_store->variableInput(name);
     QDialog dialog(this);
     dialog.setWindowTitle(tr("变量「%1」").arg(name));
-    auto *ask = new QCheckBox(tr("每次运行用到它的流程前问一下(序列号、批次、型号这类每次不一样的)"), &dialog);
+    auto *ask = new QCheckBox(tr("运行前询问(每次运行使用该变量的流程前填写，如序列号、批次、型号)"), &dialog);
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
     label->setPlaceholderText(tr("问的时候显示的说明，比如「板子序列号」；不填显示变量名"));
@@ -958,7 +958,7 @@ void FlowPanel::editVariableInput(const QString &name)
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
     form->addRow(ask);
-    form->addRow(tr("说明"), label);
+    form->addRow(tr("提示文字"), label);
     form->addRow(tr("可选值"), choices);
     form->addRow(tr("最小值"), minimum);
     form->addRow(tr("最大值"), maximum);
@@ -992,7 +992,7 @@ void FlowPanel::editVariableInput(const QString &name)
         object.insert(QLatin1String(key), ok ? QJsonValue(number) : QJsonValue(text));
     }
     variables.insert(name, object);
-    applyVariables(variables, tr("没有改"));
+    applyVariables(variables, tr("未修改"));
 }
 
 void FlowPanel::removeVariable(const QString &name)
@@ -1001,7 +1001,7 @@ void FlowPanel::removeVariable(const QString &name)
         return;
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     variables.remove(name);
-    applyVariables(variables, tr("没有删除"));  // 还有流程在用的话会说是哪个
+    applyVariables(variables, tr("未删除"));  // 还有流程在用的话会说是哪个
 }
 
 bool FlowPanel::applyVariables(const QJsonObject &variables, const QString &failTitle)
@@ -1112,7 +1112,7 @@ void FlowPanel::editJson()
         return;
     QStringList errors;
     if (!m_store->load(parsed, m_commands, &errors))  // 上面检查过，正常不会走到这里
-        QMessageBox::warning(this, tr("没有保存"), errors.join('\n'));
+        QMessageBox::warning(this, tr("未保存"), errors.join('\n'));
 }
 
 void FlowPanel::loadExample()
@@ -1178,7 +1178,7 @@ void FlowPanel::removeFlow(const QString &id)
             users.append(tr("「%1」").arg(rule.name));
     }
     if (!users.isEmpty()) {
-        QMessageBox::information(this, tr("没有删除"),
+        QMessageBox::information(this, tr("未删除"),
                                  tr("规则 %1 要启动流程「%2」，先把规则删掉或者改成启动别的流程")
                                      .arg(users.join(QStringLiteral("、")), flow->name));
         return;
@@ -1199,7 +1199,7 @@ void FlowPanel::removeFlow(const QString &id)
     // 还有规则要启动它、或者别的流程调用它，就删不了，告诉用户是哪个
     const QStringList errors = applyConfig(json);
     if (!errors.isEmpty())
-        QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
+        QMessageBox::warning(this, tr("未删除"), errors.join('\n'));
 }
 
 void FlowPanel::editRule(const QString &id)
@@ -1260,7 +1260,7 @@ void FlowPanel::removeRule(const QString &id)
     json.insert("rules", rules);
     const QStringList errors = applyConfig(json);
     if (!errors.isEmpty())
-        QMessageBox::warning(this, tr("没有删除"), errors.join('\n'));
+        QMessageBox::warning(this, tr("未删除"), errors.join('\n'));
 }
 
 // ---------- 方案 ----------
@@ -1309,7 +1309,7 @@ void FlowPanel::newProfile()
     QString error;
     const int index = m_profiles->create(name, &error);
     if (index < 0) {
-        QMessageBox::warning(this, tr("没有新建"), error);
+        QMessageBox::warning(this, tr("未新建"), error);
         return;
     }
     switchProfile(index);  // 新建是为了马上往里加流程，直接换过去
@@ -1319,19 +1319,19 @@ void FlowPanel::renameProfile()
 {
     const int index = m_profiles->currentIndex();
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("重命名方案"), tr("新名字："), QLineEdit::Normal,
+    const QString name = QInputDialog::getText(this, tr("重命名方案"), tr("新名称："), QLineEdit::Normal,
                                                m_profiles->currentName(), &ok);
     if (!ok)
         return;
     QString error;
     if (!m_profiles->rename(index, name, &error))
-        QMessageBox::warning(this, tr("没有改名"), error);
+        QMessageBox::warning(this, tr("未重命名"), error);
 }
 
 void FlowPanel::removeProfile()
 {
     if (m_profiles->count() == 1) {
-        QMessageBox::information(this, tr("没有删除"), tr("至少要留一个方案"));
+        QMessageBox::information(this, tr("未删除"), tr("至少要留一个方案"));
         return;
     }
     const QString name = m_profiles->currentName();
@@ -1344,7 +1344,7 @@ void FlowPanel::removeProfile()
         return;
     QString error;
     if (!m_profiles->remove(m_profiles->currentIndex(), &error))
-        QMessageBox::warning(this, tr("没有删除"), error);
+        QMessageBox::warning(this, tr("未删除"), error);
 }
 
 // 导入成一个新方案，再换过去。文件可以是导出的方案，也可以是只有流程和规则的配置
@@ -1356,14 +1356,14 @@ void FlowPanel::importProfile()
         return;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        QMessageBox::warning(this, tr("没有导入"), tr("打不开文件：%1").arg(file.errorString()));
+        QMessageBox::warning(this, tr("导入失败"), tr("打不开文件：%1").arg(file.errorString()));
         return;
     }
     const QString text = stripCommentLines(QString::fromUtf8(file.readAll()));  // AI 生成的文件可能带 // 注释行
     QJsonParseError parseError;
     const QJsonDocument document = QJsonDocument::fromJson(text.toUtf8(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
-        QMessageBox::warning(this, tr("没有导入"),
+        QMessageBox::warning(this, tr("导入失败"),
                              parseError.error != QJsonParseError::NoError ? jsonErrorText(text, parseError)
                                                                           : tr("最外面要是一个 { } 对象"));
         return;
@@ -1397,10 +1397,10 @@ void FlowPanel::importProfile()
     // completeBaseName：文件名去掉最后的扩展名，boot5.json → boot5。文件里没写方案名字时用它
     const int index = m_profiles->importProfile(document.object(), QFileInfo(path).completeBaseName(), &errors);
     if (index < 0) {
-        QMessageBox::warning(this, tr("没有导入"), errors.join('\n'));
+        QMessageBox::warning(this, tr("导入失败"), errors.join('\n'));
         return;
     }
-    if (!confirmStop(tr("换到导入的方案"))) {
+    if (!confirmStop(tr("切换到导入的方案"))) {
         QMessageBox::information(this, tr("已导入"),
                                  tr("已导入为方案「%1」，在上面的下拉框里可以换过去").arg(m_profiles->at(index).name));
         return;
@@ -1417,7 +1417,7 @@ void FlowPanel::exportProfile()
         return;
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(this, tr("没有导出"), tr("写不了文件：%1").arg(file.errorString()));
+        QMessageBox::warning(this, tr("导出失败"), tr("写不了文件：%1").arg(file.errorString()));
         return;
     }
     file.write(prettyJson(m_profiles->exportProfile(m_profiles->currentIndex())).toUtf8());

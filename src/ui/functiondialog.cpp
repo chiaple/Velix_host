@@ -334,7 +334,7 @@ QWidget *FunctionDialog::buildCodePage()
     m_trialInputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_trialInputs->verticalHeader()->hide();
     m_trialInputs->setMaximumHeight(130);
-    auto *tryButton = new QPushButton(tr("试一下"), trial);
+    auto *tryButton = new QPushButton(tr("测试"), trial);
     tryButton->setObjectName(QStringLiteral("functionTry"));
     tryButton->setToolTip(tr("用左边填的输入值跑一次 tick，看输出是多少。连点几次 ctx.state 会接着累积(滤波收敛)"));
     auto *resetButton = new QPushButton(tr("从头开始"), trial);

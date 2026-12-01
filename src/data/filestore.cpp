@@ -25,7 +25,7 @@ bool FileEntry::read(QByteArray *data, QString *error) const
     if (!file.open(QIODevice::ReadOnly)) {
         if (error)
             *error = QFileInfo::exists(path) ? QObject::tr("读不了文件 %1：%2").arg(path, file.errorString())
-                                             : QObject::tr("文件不在了：%1").arg(path);
+                                             : QObject::tr("文件不存在：%1").arg(path);
         return false;
     }
     *data = file.readAll();

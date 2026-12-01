@@ -87,7 +87,7 @@ MatchEditor::MatchEditor(QWidget *parent)
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 
     m_mode->addItem(tr("整行"), "whole_line");
-    m_mode->addItem(tr("关键字后面"), "after_keyword");
+    m_mode->addItem(tr("关键字之后"), "after_keyword");
     m_mode->addItem(tr("按分隔符切开，取第几段"), "split");
     m_mode->addItem(tr("固定位置"), "fixed");
     m_mode->addItem(tr("正则表达式"), "regex");
@@ -150,16 +150,16 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_form->setContentsMargins(0, 0, 0, 0);
     m_form->addRow(tr("取值方式"), m_mode);
     m_form->addRow(tr("关键字"), m_keyword);
-    m_form->addRow(tr("从第几位"), m_position);
+    m_form->addRow(tr("起始位置"), m_position);
     m_form->addRow(tr("分隔符"), m_delimiter);
-    m_form->addRow(tr("第几段"), m_index);
-    m_form->addRow(tr("从第几个字符"), m_offset);
-    m_form->addRow(tr("取几位"), m_length);
+    m_form->addRow(tr("段序号"), m_index);
+    m_form->addRow(tr("起始字符位置"), m_offset);
+    m_form->addRow(tr("截取长度"), m_length);
     m_form->addRow(tr("正则"), m_pattern);
     m_form->addRow(tr("字段路径"), m_path);
     m_form->addRow(tr("通道"), m_channel);
     m_form->addRow(tr("条件"), conditionRow);
-    m_form->addRow(tr("试一下"), m_sample);
+    m_form->addRow(tr("测试"), m_sample);
     m_form->addRow(QString(), m_result);
 
     // 改了任何一项都刷新。textChanged 这些信号带参数，refresh() 不要参数也能连：Qt 会把多出来的参数丢掉
@@ -294,7 +294,7 @@ void MatchEditor::refresh()
                                                ? std::optional<QString>(m_sample->text().trimmed())
                                                : Automation::extract(extract, m_sample->text());
         const Automation::Evaluation result = Automation::evaluate(condition, got);
-        const QString gotText = got ? tr("取到 \"%1\"").arg(*got) : tr("没取到");
+        const QString gotText = got ? tr("取到 \"%1\"").arg(*got) : tr("未提取到");
         if (result.matched) {
             text = tr("%1 → 满足").arg(gotText);
             state = QStringLiteral("ok");

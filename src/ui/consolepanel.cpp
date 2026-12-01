@@ -654,14 +654,14 @@ void ConsolePanel::openSettings(QWidget *anchor)
     quiet->setRange(0, 5000);
     quiet->setSingleStep(10);
     quiet->setSuffix(QStringLiteral(" ms"));
-    quiet->setSpecialValueText(tr("不攒，马上显示"));  // 0 显示成这几个字
+    quiet->setSpecialValueText(tr("立即显示"));  // 0 显示成这几个字
     quiet->setValue(m_quietMs);
 
     auto *idle = new QSpinBox(&dialog);
     idle->setRange(0, 5000);
     idle->setSingleStep(10);
     idle->setSuffix(QStringLiteral(" ms"));
-    idle->setSpecialValueText(tr("一直等换行"));
+    idle->setSpecialValueText(tr("等待换行"));
     idle->setValue(m_idleFlushMs);
 
     auto hint = [&dialog](const QString &text) {
@@ -706,7 +706,7 @@ void ConsolePanel::openSettings(QWidget *anchor)
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto *form = new QFormLayout(&dialog);
-    form->addRow(tr("每行前面的时间"), time);
+    form->addRow(tr("行首时间戳"), time);
     form->addRow(hint(tr("侧边栏窄的时候可以只显示到秒，或者不显示。只影响之后的新记录")));
     form->addRow(tr("设备停多久算打完"), quiet);
     form->addRow(hint(tr("设备连续打印时(启动信息、菜单)，上位机的提示和流程日志先攒着，"

@@ -164,7 +164,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     }
     case Step::Type::Send: {
         m_source = new QComboBox(this);
-        m_source->addItem(tr("直接写内容"));
+        m_source->addItem(tr("直接输入"));
         m_source->addItem(tr("用「指令」标签里的指令"));
         m_command = new QComboBox(this);
         for (int i = 0; commands && i < commands->count(); ++i)
@@ -189,7 +189,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                 m_command->setCurrentIndex(index);
         }
 
-        m_form->addRow(tr("发什么"), m_source);
+        m_form->addRow(tr("发送内容"), m_source);
         m_form->addRow(tr("指令"), m_command);
         m_contentRow = new QHBoxLayout;  // 内容 + 「变量」按钮
         auto *contentRow = m_contentRow;
@@ -233,8 +233,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_resend->setChecked(step.resendOnRetry);
         m_onTimeout = new QComboBox(this);
         m_onTimeout->addItem(tr("流程失败"));
-        m_onTimeout->addItem(tr("记一笔，继续往下"));
-        m_onTimeout->addItem(tr("跳到某一步"));
+        m_onTimeout->addItem(tr("记录并继续"));
+        m_onTimeout->addItem(tr("跳转到指定步骤"));
         m_onTimeout->setCurrentIndex(!step.gotoTarget.isEmpty() ? 2 : step.continueOnTimeout ? 1 : 0);
         makeGotoBox();
         m_saveAs = new QLineEdit(step.saveAs, this);
@@ -243,7 +243,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         // 等什么：设备回一行文字(上面的取值 + 条件)，还是二进制应答(按字节等)
         m_waitKind = new QComboBox(this);
         m_waitKind->setObjectName(QStringLiteral("waitKind"));
-        m_waitKind->addItem(tr("设备发来的一行文字"));
+        m_waitKind->addItem(tr("设备返回的文本行"));
         m_waitKind->addItem(tr("字节(二进制应答)"));
         m_waitKind->setCurrentIndex(step.bytes.isEmpty() ? 0 : 1);
         m_bytes = new QLineEdit(step.bytes, this);
@@ -257,16 +257,16 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_bytesNote->setProperty("role", "note");
         m_bytesNote->setWordWrap(true);
 
-        m_form->addRow(tr("等什么"), m_waitKind);
+        m_form->addRow(tr("等待内容"), m_waitKind);
         m_form->addRow(m_match);
         m_form->addRow(tr("字节"), m_bytes);
         m_form->addRow(QString(), m_bytesNote);
         m_form->addRow(tr("超时"), m_timeout);
-        m_form->addRow(tr("超时后重试"), m_retries);
+        m_form->addRow(tr("重试次数"), m_retries);
         m_form->addRow(QString(), m_resend);
-        m_form->addRow(tr("都没等到"), m_onTimeout);
-        m_form->addRow(tr("跳到"), m_gotoTarget);
-        m_form->addRow(tr("存进变量"), m_saveAs);
+        m_form->addRow(tr("超时处理"), m_onTimeout);
+        m_form->addRow(tr("跳转目标"), m_gotoTarget);
+        m_form->addRow(tr("保存到变量"), m_saveAs);
         connect(m_timeout, &QSpinBox::valueChanged, this, &StepDialog::refresh);
         connect(m_retries, &QSpinBox::valueChanged, this, &StepDialog::refresh);
         connect(m_onTimeout, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
@@ -307,7 +307,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         auto *note = new QLabel(tr("只能跳到同一层或者外面几层的步骤；往回跳时中间要有「等待」或「延时」"), this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
-        m_form->addRow(tr("跳到"), m_gotoTarget);
+        m_form->addRow(tr("跳转目标"), m_gotoTarget);
         m_form->addRow(note);
         HelpText::attach(note);
         break;
@@ -318,7 +318,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_setValue = new QLineEdit(step.value, this);
         m_setValue->setPlaceholderText(tr("比如 通过、fw-${VERSION}"));
         m_setValueRow = withVariableButton(m_setValue, allVariables, variableKinds, this);
-        m_setCalc = new QCheckBox(tr("当成算式计算"), this);
+        m_setCalc = new QCheckBox(tr("按表达式计算"), this);
         m_setCalc->setChecked(step.calc);
         m_setCalc->setToolTip(tr("用 JavaScript 算：变量名直接写(N + 1、T * 0.5)，ch(\"温度\") 是通道最新的值，\n"
                                  "可以比较(T > 80 得到 true / false)、用 Math.round 这些函数、拼文字(\"fw-\" + VERSION)"));
@@ -356,7 +356,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         auto *browse = new QToolButton(this);
         browse->setText(tr("选择…"));
         connect(browse, &QToolButton::clicked, this, [this] {
-            const QString path = QFileDialog::getSaveFileName(this, tr("记到哪个表格"), m_recordFile->text(),
+            const QString path = QFileDialog::getSaveFileName(this, tr("选择表格文件"), m_recordFile->text(),
                                                               tr("表格 (*.csv)"), nullptr, QFileDialog::DontConfirmOverwrite);
             if (!path.isEmpty())
                 m_recordFile->setText(path);
@@ -372,21 +372,21 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_columns->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_columns->setPlaceholderText(tr("每行一列：列名 = 值\n序列号 = ${SN}\n电压 = ${VOLT}\n结果 = 通过"));
         m_columns->setMinimumHeight(110);
-        m_recordTime = new QCheckBox(tr("第一列写时间"), this);
+        m_recordTime = new QCheckBox(tr("首列写入时间"), this);
         m_recordTime->setChecked(step.recordTime);
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
-        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         auto *note = new QLabel(tr("值里写 ${变量}(等待存下的、运行前问到的)。用 Excel 打开时文件被占着会写不进去"), this);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         HelpText::attach(note);
         m_form->addRow(tr("文件"), fileRow);
-        m_form->addRow(tr("列"), m_columns);
+        m_form->addRow(tr("列定义"), m_columns);
         m_form->addRow(QString(), m_recordTime);
         m_form->addRow(note);
-        m_form->addRow(tr("写不进去时"), m_onFail);
+        m_form->addRow(tr("失败处理"), m_onFail);
         connect(m_recordFile, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_columns, &QPlainTextEdit::textChanged, this, &StepDialog::refresh);
         break;
@@ -400,7 +400,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             auto *browse = new QToolButton(this);
             browse->setText(tr("选择…"));
             connect(browse, &QToolButton::clicked, this, [this] {
-                const QString path = QFileDialog::getOpenFileName(this, tr("选程序"), m_program->text());
+                const QString path = QFileDialog::getOpenFileName(this, tr("选择程序"), m_program->text());
                 if (!path.isEmpty())
                     m_program->setText(path);
             });
@@ -448,7 +448,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_codeAs->setPlaceholderText(run ? tr("可以不填；退出码(0 是成功)存进这个变量") : tr("可以不填；状态码(200 是成功)存进这个变量"));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
-        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         auto *note = new QLabel(run ? tr("等程序跑完再往下。退出码不是 0、起不来、超时算失败")
                                     : tr("等服务器回复再往下。连不上、状态码 400 以上、超时算失败"),
@@ -456,10 +456,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         HelpText::attach(note);
-        m_form->addRow(tr("最多等"), m_timeout);
-        m_form->addRow(run ? tr("输出存进") : tr("响应存进"), m_saveAs);
-        m_form->addRow(run ? tr("退出码存进") : tr("状态码存进"), m_codeAs);
-        m_form->addRow(tr("失败时"), m_onFail);
+        m_form->addRow(tr("超时时间"), m_timeout);
+        m_form->addRow(run ? tr("输出保存到") : tr("响应保存到"), m_saveAs);
+        m_form->addRow(run ? tr("退出码保存到") : tr("状态码保存到"), m_codeAs);
+        m_form->addRow(tr("失败处理"), m_onFail);
         m_form->addRow(note);
         connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_codeAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
@@ -480,7 +480,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_saveAs->setPlaceholderText(tr("可以不填；return 的值存进这个变量"));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
-        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         auto *note = new QLabel(tr("JavaScript。vars.名字 读写变量(改了的后面的步骤能用)，line 是最近等到的那一行，"
                                    "ch(\"通道\") 读通道最新的值，log(...) 写日志；return false 或出错算失败。"
@@ -491,8 +491,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         HelpText::attach(note);
         m_form->addRow(tr("代码"), m_code);
         m_form->addRow(note);
-        m_form->addRow(tr("结果存进"), m_saveAs);
-        m_form->addRow(tr("失败时"), m_onFail);
+        m_form->addRow(tr("返回值保存到"), m_saveAs);
+        m_form->addRow(tr("失败处理"), m_onFail);
         connect(m_code, &QPlainTextEdit::textChanged, this, &StepDialog::refresh);
         connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         break;
@@ -522,7 +522,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_form->addRow(tr("结果"), m_success);
         }
         m_message = new QLineEdit(step.message, this);
-        m_message->setPlaceholderText(step.type == Step::Type::Log ? tr("写进运行日志的话") : tr("可以不填，比如「CRC 不对」"));
+        m_message->setPlaceholderText(step.type == Step::Type::Log ? tr("日志内容") : tr("可以不填，比如「CRC 不对」"));
         auto *messageRow = new QHBoxLayout;
         messageRow->setContentsMargins(0, 0, 0, 0);
         messageRow->addWidget(m_message, 1);
@@ -597,7 +597,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_soundSeconds->setDecimals(1);
         m_soundSeconds->setSingleStep(1);
         m_soundSeconds->setSuffix(tr(" 秒"));
-        m_soundSeconds->setSpecialValueText(tr("放一遍"));
+        m_soundSeconds->setSpecialValueText(tr("播放一次"));
         m_soundSeconds->setValue(step.durationMs / 1000.0);
 
         m_player = new SoundPlayer(this);
@@ -635,10 +635,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_flow->setCurrentIndex(qMax(0, m_flow->findData(step.flow)));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("这个流程也跟着失败"));
-        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         m_form->addRow(tr("调用流程"), m_flow);
-        m_form->addRow(tr("子流程失败时"), m_onFail);
+        m_form->addRow(tr("子流程失败处理"), m_onFail);
         break;
     }
     case Step::Type::Transfer: {
@@ -678,13 +678,13 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                     m_file->addItem(files->at(i).name, files->at(i).name);
             }
             for (auto it = stepVariables.cbegin(); it != stepVariables.cend(); ++it)
-                m_file->addItem(tr("变量 %1 的值「%2」").arg(it.key(), it.value()), QStringLiteral("${%1}").arg(it.key()));
+                m_file->addItem(tr("变量 %1(当前值：%2)").arg(it.key(), it.value()), QStringLiteral("${%1}").arg(it.key()));
             int index = m_file->findData(selected);
             // 老流程按编号写的文件：换成它的名字
             for (int i = 0; index < 0 && files && i < files->count(); ++i)
                 if (files->at(i).id == selected) index = m_file->findData(files->at(i).name);
             if (index < 0 && !selected.isEmpty()) {  // 文件区里现在没有(别的电脑上的)：原样列出来，不悄悄换掉
-                m_file->addItem(tr("%1(文件区里没有)").arg(selected), selected);
+                m_file->addItem(tr("%1(文件区中不存在)").arg(selected), selected);
                 index = m_file->count() - 1;
             }
             m_file->setCurrentIndex(qMax(0, index));
@@ -707,17 +707,17 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_transfer->setValue(options);
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
-        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
-        auto *note = new QLabel(tr("XMODEM / YMODEM 会自己等设备发 'C' 再开始(最多等上面「等接收方」设的时间)，前面不用加「等待」"), this);
+        auto *note = new QLabel(tr("XMODEM / YMODEM 收到接收方发送的 'C' 后开始传输，等待时长由「握手超时」决定，无需另加等待步骤"), this);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         HelpText::attach(note);
 
-        m_form->addRow(tr("按什么找"), m_fileBy);
-        m_form->addRow(tr("找哪个"), m_file);
+        m_form->addRow(tr("查找方式"), m_fileBy);
+        m_form->addRow(tr("匹配值"), m_file);
         m_form->addRow(m_transfer);
-        m_form->addRow(tr("传输失败时"), m_onFail);
+        m_form->addRow(tr("失败处理"), m_onFail);
         m_form->addRow(note);
         connect(m_file, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_transfer, &TransferOptionsEditor::changed, this, &StepDialog::refresh);
@@ -733,7 +733,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
-    m_form->addRow(tr("备注名"), m_id);
+    m_form->addRow(tr("步骤名称"), m_id);
     m_form->addRow(m_error);
     m_form->addRow(m_buttons);
     m_form->setSizeConstraint(QLayout::SetFixedSize);  // 显示的项变多变少时，对话框跟着变大变小
@@ -940,7 +940,7 @@ void StepDialog::fillSounds(const QString &select)
         m_sound->addItem(sound, sound);
     // 配置里写的声音找不到(导入的文件被删了)：也列出来，让人看得到是哪个
     if (m_sound->findData(select) < 0 && !select.isEmpty())
-        m_sound->addItem(tr("%1(找不到文件)").arg(select), select);
+        m_sound->addItem(tr("%1(文件不存在)").arg(select), select);
     m_sound->insertSeparator(m_sound->count());
     m_sound->addItem(tr("导入声音文件…"));  // 没有 data：选到它就是要导入
     m_sound->setCurrentIndex(qMax(0, m_sound->findData(select)));
@@ -961,7 +961,7 @@ void StepDialog::refresh()
         if (useCommand && m_command->count() == 0)
             error = tr("「指令」标签里还没有指令，先去那里新建，或者选「直接写内容」");
         else if (!useCommand && m_content->text().isEmpty())
-            error = tr("填要发送的内容");
+            error = tr("请输入发送内容");
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
         error = tr("还没有别的流程可以调用，先新建一个");
@@ -983,9 +983,9 @@ void StepDialog::refresh()
     if ((m_step.type == Step::Type::Goto || (m_onTimeout && m_onTimeout->currentIndex() == 2))
         && m_gotoTarget->currentText().trimmed().isEmpty() && error.isEmpty())
         error = stepIdsEmpty(m_gotoTarget) ? tr("流程里还没有起了备注名的步骤：先给要跳到的那一步填个「备注名」")
-                                           : tr("选要跳到哪一步");
+                                           : tr("请选择跳转目标");
     if (m_step.type == Step::Type::Notify && m_message->text().trimmed().isEmpty() && error.isEmpty())
-        error = tr("填要提示的话");
+        error = tr("请输入提示内容");
     const bool waitBytes = m_waitKind && m_waitKind->currentIndex() == 1;
     if (m_waitKind) {
         m_form->setRowVisible(m_match, !waitBytes);

@@ -354,7 +354,7 @@ void TestFileTransfer::fileStore()
     QFile::remove(path);
     QString error;
     QVERIFY(!copy.at(0).read(&data, &error));
-    QVERIFY(error.contains("文件不在了"));
+    QVERIFY(error.contains("文件不存在"));
 }
 
 // 「测试数据」里的假 Bootloader 跟发送方对一遍：三种协议都要能收全，收到的 CRC32 跟原文件一样

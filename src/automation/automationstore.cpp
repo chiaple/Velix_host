@@ -201,7 +201,7 @@ bool AutomationStore::setVariableValues(const QMap<QString, QString> &values, QS
 {
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         if (!m_variables.contains(it.key())) {
-            if (error) *error = tr("没有变量「%1」").arg(it.key());
+            if (error) *error = tr("变量「%1」不存在").arg(it.key());
             return false;
         }
         const QString why = variableInput(it.key()).check(it.value());

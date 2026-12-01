@@ -22,9 +22,9 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     , m_chunk(new QSpinBox(this))
     , m_interval(new QSpinBox(this))
     , m_address(new QLineEdit(this))
-    , m_erase(new QCheckBox(tr("先整片擦除"), this))
-    , m_verify(new QCheckBox(tr("写完读回来校验"), this))
-    , m_go(new QCheckBox(tr("最后运行"), this))
+    , m_erase(new QCheckBox(tr("整片擦除"), this))
+    , m_verify(new QCheckBox(tr("写入后校验"), this))
+    , m_go(new QCheckBox(tr("写入后运行"), this))
     , m_tool(new QComboBox(this))
     , m_programRow(new QWidget(this))
     , m_program(new QLineEdit(this))
@@ -46,7 +46,7 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     m_tool->addItem(tr("ST-Link(STM32CubeProgrammer)"), int(TransferOptions::Tool::StLink));
     m_tool->addItem(tr("OpenOCD"), int(TransferOptions::Tool::OpenOcd));
     m_tool->addItem(tr("USB DFU(dfu-util)"), int(TransferOptions::Tool::Dfu));
-    m_tool->addItem(tr("自己写命令"), int(TransferOptions::Tool::Custom));
+    m_tool->addItem(tr("自定义命令"), int(TransferOptions::Tool::Custom));
     m_program->setPlaceholderText(tr("空着：在常见安装位置和 PATH 里找"));
     auto *browse = new QPushButton(tr("选择…"), m_programRow);
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -100,18 +100,18 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     m_interval->setToolTip(tr("设备处理不过来(比如要写 Flash)时调大"));
 
     m_form->setContentsMargins(0, 0, 0, 0);
-    m_form->addRow(tr("传输方式"), m_protocol);
-    m_form->addRow(tr("等接收方"), m_handshake);
-    m_form->addRow(tr("每块"), m_chunk);
+    m_form->addRow(tr("传输协议"), m_protocol);
+    m_form->addRow(tr("握手超时"), m_handshake);
+    m_form->addRow(tr("块大小"), m_chunk);
     m_form->addRow(tr("块间隔"), m_interval);
     m_form->addRow(tr("工具"), m_tool);
-    m_form->addRow(tr("工具在哪"), m_programRow);
+    m_form->addRow(tr("工具路径"), m_programRow);
     m_form->addRow(tr("芯片 / 目标"), m_device);
     m_form->addRow(tr("接口"), m_interface);
     m_form->addRow(tr("速度"), m_speed);
     m_form->addRow(tr("参数"), m_arguments);
     m_form->addRow(QString(), m_toolHint);
-    m_form->addRow(tr("写到地址"), m_address);
+    m_form->addRow(tr("起始地址"), m_address);
     m_form->addRow(QString(), m_ispChecks);
 
     connect(m_protocol, &QComboBox::currentIndexChanged, this, &TransferOptionsEditor::refresh);
@@ -186,7 +186,7 @@ void TransferOptionsEditor::refresh()
     m_form->setRowVisible(m_speed, programmer && (tool == TransferOptions::Tool::JLink || tool == TransferOptions::Tool::StLink));
     m_form->setRowVisible(m_arguments, programmer && tool == TransferOptions::Tool::Custom);
     m_form->setRowVisible(m_toolHint, programmer);
-    m_go->setText(programmer ? tr("写完复位运行") : tr("最后运行"));
+    m_go->setText(programmer ? tr("写入后复位运行") : tr("写入后运行"));
     if (programmer) {
         switch (tool) {
         case TransferOptions::Tool::JLink:
@@ -223,7 +223,7 @@ void TransferOptionsEditor::refresh()
         else if (found.isEmpty())
             hint = tr("没找到工具：先装 %1，或者在「工具在哪」里选。").arg(tr(installs[int(tool)]));
         else
-            hint = tr("找到了：%1").arg(QDir::toNativeSeparators(found));
+            hint = tr("已找到：%1").arg(QDir::toNativeSeparators(found));
         m_toolHint->setText(hint + tr("\n不走串口：没连接也能烧。.hex / .elf 文件里自带地址，不用下面的地址。"));
     }
     m_handshake->setToolTip(isp ? tr("最多等多久芯片应答同步字节 0x7F(BOOT0 没拉高时一直不回)")

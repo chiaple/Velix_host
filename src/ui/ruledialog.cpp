@@ -42,10 +42,10 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_name->setPlaceholderText(tr("比如 CRC 不对就升级"));
     m_match->setValue(rule.extract, rule.condition);
     m_source->setObjectName(QStringLiteral("ruleSource"));
-    m_source->addItem(tr("设备发来的一行(或通道数值)满足条件"), int(Rule::Source::Line));
-    m_source->addItem(tr("收到一串字节(设备回二进制)"), int(Rule::Source::Bytes));
-    m_source->addItem(tr("定时(连着设备时每隔一段时间)"), int(Rule::Source::Timer));
-    m_source->addItem(tr("设备断开时"), int(Rule::Source::Disconnect));
+    m_source->addItem(tr("设备文本行或通道数值满足条件"), int(Rule::Source::Line));
+    m_source->addItem(tr("收到指定字节序列"), int(Rule::Source::Bytes));
+    m_source->addItem(tr("定时(仅在已连接时)"), int(Rule::Source::Timer));
+    m_source->addItem(tr("设备断开"), int(Rule::Source::Disconnect));
     m_source->setCurrentIndex(qMax(0, m_source->findData(int(rule.source))));
     m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00(?? 是任意一个字节)"));
@@ -73,7 +73,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_delay->setRange(0, 600000);
     m_delay->setSingleStep(100);
     m_delay->setSuffix(QStringLiteral(" ms"));
-    m_delay->setSpecialValueText(tr("马上启动"));  // 0 显示成这几个字
+    m_delay->setSpecialValueText(tr("立即启动"));  // 0 显示成这几个字
     m_delay->setValue(rule.delayMs);
     m_delay->setToolTip(tr("条件满足后等多久再启动流程。\n"
                            "设备还在打印(比如菜单才打了一半)时，等它打完再发命令"));
@@ -102,11 +102,11 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     auto *form = new QFormLayout(this);
     m_form = form;
     form->addRow(tr("名称"), m_name);
-    form->addRow(tr("什么时候"), m_source);
+    form->addRow(tr("触发来源"), m_source);
     form->addRow(m_match);  // 取值方式、条件、试一下
     form->addRow(tr("字节"), m_bytes);
-    form->addRow(tr("每隔"), m_interval);
-    form->addRow(tr("触发"), triggerRow);
+    form->addRow(tr("触发间隔"), m_interval);
+    form->addRow(tr("触发方式"), triggerRow);
     form->addRow(QString(), m_once);
     form->addRow(tr("触发后延时"), m_delay);
     form->addRow(tr("启动流程"), m_flow);

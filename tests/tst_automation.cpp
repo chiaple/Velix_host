@@ -3028,7 +3028,7 @@ void TestAutomation::transferProblemsBeforeRun()
     files.add(ee);
     problems = transferProblems(store.runtimeFlows(), "Main", files);
     QCOMPARE(problems.size(), 1);
-    QVERIFY(problems.first().contains("找不到「EEPROM」"));
+    QVERIFY(problems.first().contains("本机不存在文件「EEPROM」"));
 
     ee.path = dir.filePath("fw.bin");
     files.update(1, ee);

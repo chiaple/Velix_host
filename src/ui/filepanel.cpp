@@ -64,7 +64,7 @@ QString fileInfoText(const FileEntry &entry, bool *missing)
     QByteArray data;
     if (!info.exists() || !entry.read(&data, nullptr)) {
         *missing = true;
-        return QObject::tr("文件不在了：%1").arg(entry.path);
+        return QObject::tr("文件不存在：%1").arg(entry.path);
     }
     *missing = false;
     // formattedDataSize：按 1024 换算成 KB、MB，跟系统里看到的一样
@@ -125,7 +125,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
         }
         refreshSelection();
     });
-    m_moveSelected = new QPushButton(tr("移到…"), m_selectBar);
+    m_moveSelected = new QPushButton(tr("移动到…"), m_selectBar);
     m_moveSelected->setToolTip(tr("把选中的文件挪到一个文件夹"));
     connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
     m_deleteSelected = new QPushButton(m_selectBar);
@@ -158,7 +158,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     // 不折行：折行的标签放在横排里，高度按窄的宽度算，整行会比实际要的高 / 矮，压到下面的搜索框
     m_missingText->setWordWrap(false);
     m_missingText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 面板窄时让给按钮，字截掉
-    auto *findButton = new QPushButton(tr("在文件夹里找…"), m_missingRow);
+    auto *findButton = new QPushButton(tr("在文件夹中查找…"), m_missingRow);
     findButton->setObjectName(QStringLiteral("findMissingFiles"));
     findButton->setToolTip(tr("选一个文件夹(比如放固件的文件夹)，按文件名把找不到的文件一次对上，子文件夹也会找"));
     connect(findButton, &QPushButton::clicked, this, &FilePanel::findInFolder);
@@ -280,7 +280,7 @@ void FilePanel::rebuild()
     m_search->setVisible(!empty);
     m_hint->setVisible(empty && HelpText::shown());  // 关了说明文字就空着
     const int missing = m_store->missingCount();
-    m_missingText->setText(tr("有 %1 个文件在这台电脑上找不到").arg(missing));
+    m_missingText->setText(tr("%1 个文件在本机不存在").arg(missing));
     m_missingRow->setVisible(missing > 0);
     // 删掉了的文件不再算选中；一个文件都没有了就退出多选
     for (auto it = m_selected.begin(); it != m_selected.end();)
@@ -607,7 +607,7 @@ bool FilePanel::eventFilter(QObject *watched, QEvent *event)
                                     : m_store->moveFolder(dragged, FileStore::folderParent(target), target,
                                                           zone == FolderDrop::After);
                 if (!ok) {
-                    QMessageBox::warning(this, tr("没有挪动"),
+                    QMessageBox::warning(this, tr("未移动"),
                                          tr("那里已经有一个叫「%1」的文件夹了").arg(FileStore::folderName(dragged)));
                 } else if (zone == FolderDrop::Into) {
                     m_collapsed.remove(target);  // 放进去了：展开，让人看到
@@ -647,11 +647,11 @@ void FilePanel::newFolder(const QString &parent)
     if (!ok || name.isEmpty())
         return;
     if (name.contains(QLatin1Char('/'))) {
-        QMessageBox::warning(this, tr("没有新建"), tr("文件夹名字里不能有 /"));
+        QMessageBox::warning(this, tr("未新建"), tr("文件夹名字里不能有 /"));
         return;
     }
     if (m_store->addFolder(name, parent).isEmpty()) {
-        QMessageBox::warning(this, tr("没有新建"), tr("这里已经有文件夹「%1」了").arg(name));
+        QMessageBox::warning(this, tr("未新建"), tr("这里已经有文件夹「%1」了").arg(name));
         return;
     }
     m_collapsed.remove(parent);  // 在折叠着的文件夹里建了子文件夹：展开，让人看到
@@ -661,15 +661,15 @@ void FilePanel::renameFolder(const QString &folder)
 {
     bool ok = false;
     const QString oldName = FileStore::folderName(folder);
-    const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名字："), QLineEdit::Normal, oldName, &ok).trimmed();
+    const QString name = QInputDialog::getText(this, tr("重命名文件夹"), tr("新名称："), QLineEdit::Normal, oldName, &ok).trimmed();
     if (!ok || name.isEmpty() || name == oldName)
         return;
     if (name.contains(QLatin1Char('/'))) {
-        QMessageBox::warning(this, tr("没有改名"), tr("文件夹名字里不能有 /"));
+        QMessageBox::warning(this, tr("未重命名"), tr("文件夹名字里不能有 /"));
         return;
     }
     if (!m_store->renameFolder(folder, name)) {
-        QMessageBox::warning(this, tr("没有改名"), tr("这里已经有文件夹「%1」了").arg(name));
+        QMessageBox::warning(this, tr("未重命名"), tr("这里已经有文件夹「%1」了").arg(name));
         return;
     }
     const QString parent = FileStore::folderParent(folder);
@@ -748,7 +748,7 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
         FileEntry probe;
         probe.path = path->text().trimmed();
         bool missing = false;
-        info->setText(probe.path.isEmpty() ? tr("选一个文件") : fileInfoText(probe, &missing));
+        info->setText(probe.path.isEmpty() ? tr("选择文件") : fileInfoText(probe, &missing));
         missing = missing || probe.path.isEmpty();
         info->setProperty("role", missing ? "hintError" : "commandContent");
         Theme::repolish(info);
@@ -829,7 +829,7 @@ void FilePanel::findInFolder()
         parts.append(tr("这些在这个文件夹里没找到，可以换个文件夹再找，或者点 ⚙ 自己选：\n%1").arg(names(result.notFound)));
     if (result.stopped)
         parts.append(tr("文件夹里的文件太多，翻到一部分就停了，可以选小一点的文件夹再找一次"));
-    QMessageBox::information(this, tr("在文件夹里找"), parts.join(QStringLiteral("\n\n")));
+    QMessageBox::information(this, tr("在文件夹中查找"), parts.join(QStringLiteral("\n\n")));
 }
 
 void FilePanel::setSelecting(bool on)
@@ -897,13 +897,13 @@ void FilePanel::moveSelected()
     QString target = chosen->data().toString();
     if (target == QLatin1String("\n")) {
         bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("新建文件夹"), tr("文件夹名字："), QLineEdit::Normal,
+        const QString name = QInputDialog::getText(this, tr("新建文件夹"), tr("文件夹名称："), QLineEdit::Normal,
                                                    QString(), &ok);
         if (!ok)
             return;
         target = m_store->addFolder(name.trimmed());
         if (target.isEmpty()) {
-            QMessageBox::warning(this, tr("没有新建"), tr("名字不能是空的、不能带 /，也不能跟已有的文件夹重名"));
+            QMessageBox::warning(this, tr("未新建"), tr("名字不能是空的、不能带 /，也不能跟已有的文件夹重名"));
             return;
         }
     }

@@ -708,7 +708,7 @@ void CommandPanel::edit(const QString &id)
             preview->setText(tr("要由滑条、旋钮、数值输入、通道发送或流程填值后发送。值都是 0 时发送 %1 字节：%2")
                                  .arg(data.size()).arg(hexText(data)));
         else if (edited.content.isEmpty())
-            preview->setText(tr("还没填内容"));
+            preview->setText(tr("内容为空"));
         else if (edited.checksum != Checksum::Type::None) {
             const int size = Checksum::size(edited.checksum);
             preview->setText(tr("实际发送 %1 字节：%2\n最后 %3 字节是 %4：%5")

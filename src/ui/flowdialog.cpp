@@ -135,7 +135,7 @@ void FlowDialog::addStepList(std::vector<Step> *steps, const QString &numberPref
             auto *bodyLayout = new QVBoxLayout(body);
             bodyLayout->setContentsMargins(kBranchIndent, 0, 0, 4);
             bodyLayout->setSpacing(6);
-            bodyLayout->addWidget(branchTitle(tr("循环里")));
+            bodyLayout->addWidget(branchTitle(tr("循环体")));
             addStepList(&step.repeatSteps, number + QStringLiteral("."), bodyLayout);
             bodyLayout->addWidget(createAddButton(&step.repeatSteps), 0, Qt::AlignLeft);
             layout->addWidget(body);

@@ -22,7 +22,7 @@ bool ask(QWidget *parent, Automation::AutomationStore *store, const QString &flo
     dialog.setObjectName(QStringLiteral("variablePrompt"));
     dialog.setWindowTitle(QObject::tr("运行「%1」").arg(flowName));
     auto *form = new QFormLayout(&dialog);
-    auto *note = new QLabel(QObject::tr("运行前填一下这几项："), &dialog);
+    auto *note = new QLabel(QObject::tr("运行前请填写以下参数："), &dialog);
     note->setProperty("role", "note");
     form->addRow(note);
 

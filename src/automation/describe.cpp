@@ -204,7 +204,7 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
                     QString reason;
                     const int found = files.find(step.file, step.fileBy, &reason);
                     if (found >= 0 && !QFileInfo::exists(files.at(found).path))
-                        reason = QObject::tr("这台电脑上找不到「%1」").arg(files.at(found).name);
+                        reason = QObject::tr("本机不存在文件「%1」").arg(files.at(found).name);
                     if (!reason.isEmpty()) {
                         const QString what = step.id.isEmpty() ? QObject::tr("传「%1」").arg(step.file) : step.id;
                         const QString line = QObject::tr("%1：%2").arg(what, reason);
