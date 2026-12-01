@@ -2696,6 +2696,17 @@ void TestAutomation::askedVariables()
     // 运行用的那份已经换成新值
     QCOMPARE(store.runtimeFlows().at(0).steps.at(0).message, QString("001"));
 
+    // 控件绑定变量：变成共享的(保留)，存进配置；没有的变量绑不上
+    QVERIFY(!store.isKept("VOLT"));
+    QSignalSpy saved(&store, &AutomationStore::changed);
+    QVERIFY(store.share("VOLT"));
+    QVERIFY(store.isKept("VOLT"));
+    QCOMPARE(saved.size(), 1);
+    QVERIFY(store.share("VOLT"));  // 已经是了：不再发
+    QCOMPARE(saved.size(), 1);
+    QVERIFY(!store.share("NOPE"));
+    QVERIFY(store.toJson().value("variables").toObject().value("VOLT").toObject().value("static").toBool());
+
     // 读配置时查：值不在 choices 里、超范围、min > max、写成别的类型
     for (const char *bad : {R"({"variables": {"M": {"value": "C", "choices": ["A"]}}})",
                             R"({"variables": {"V": {"value": 30, "max": 24}}})",

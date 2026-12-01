@@ -75,6 +75,9 @@ public:
     // 流程改了保留的变量：记下现在的值(保存配置、换方案、function 的 ctx.var 都用它)。
     // 不发 changed：流程可能每秒改很多次，不能每次都重建界面，只发 keptValueChanged 让界面改那一格
     void updateKeptValue(const QString &name, const QString &value);
+    // 控件(滑条、旋钮、数值输入、状态灯)绑定了这个变量：变成共享的(保留的)，控件和流程改的值都记住、重启也在。
+    // 界面上没有「保留值」开关了，变量由绑定它的东西决定怎么用。没有这个变量返回 false
+    bool share(const QString &name);
     // 工作台控件修改共享参数；只允许已定义的「静态」文本变量。
     bool setSharedValue(const QString &name, const QString &value);
     // 静态变量改动后重新代入规则 / 流程模板；失败时保留上一次可用的运行配置。

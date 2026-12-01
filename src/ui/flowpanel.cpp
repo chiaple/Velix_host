@@ -838,7 +838,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     const Automation::VariableInput input = m_store->variableInput(name);
     QStringList marks;
     if (m_store->isKept(name))
-        marks.append(tr("保留"));
+        marks.append(tr("共享"));  // 控件绑定了它(或者老配置开了保留值)：控件和流程改的值都记住
     if (input.ask)
         marks.append(tr("运行前问"));
     if (!marks.isEmpty())
@@ -883,7 +883,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *settings = new QToolButton(row);
     settings->setObjectName(QStringLiteral("variableSettings"));
     settings->setText(QStringLiteral("⚙"));
-    settings->setToolTip(tr("保留值、运行前询问、可选值、数字范围"));
+    settings->setToolTip(tr("运行前询问、可选值、数字范围"));
     connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
@@ -955,10 +955,6 @@ void FlowPanel::editVariableInput(const QString &name)
     const Automation::VariableInput input = m_store->variableInput(name);
     QDialog dialog(this);
     dialog.setWindowTitle(tr("变量「%1」").arg(name));
-    auto *keep = new QCheckBox(tr("保留值：流程改了它就记住，下次运行接着用(计数、跨流程的阶段)"), &dialog);
-    keep->setChecked(m_store->isKept(name));
-    keep->setToolTip(tr("每次流程开始不回到这里填的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
-                        "流程改了它，变量那一格跟着变；在那一格改值就是重置(比如计数清零)"));
     auto *ask = new QCheckBox(tr("每次运行用到它的流程前问一下(序列号、批次、型号这类每次不一样的)"), &dialog);
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
@@ -978,7 +974,6 @@ void FlowPanel::editVariableInput(const QString &name)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
-    form->addRow(keep);
     form->addRow(ask);
     form->addRow(tr("说明"), label);
     form->addRow(tr("可选值"), choices);
@@ -992,10 +987,8 @@ void FlowPanel::editVariableInput(const QString &name)
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject()
                                                           : QJsonObject{{"value", variables.value(name)}};
-    for (const char *key : {"ask", "label", "choices", "min", "max", "static", "keep", "fileBy"})
-        object.remove(QLatin1String(key));
-    if (keep->isChecked())
-        object.insert("static", true);
+    for (const char *key : {"ask", "label", "choices", "min", "max", "fileBy"})
+        object.remove(QLatin1String(key));  // 保留("static")不在这里改：控件绑定了就保留
     if (ask->isChecked())
         object.insert("ask", true);
     if (!label->text().trimmed().isEmpty())

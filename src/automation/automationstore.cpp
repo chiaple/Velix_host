@@ -122,6 +122,18 @@ void AutomationStore::refreshRuntimeValues()
     emit runtimeValuesChanged();
 }
 
+bool AutomationStore::share(const QString &name)
+{
+    if (!m_variables.contains(name))
+        return false;
+    if (m_keptVariables.contains(name))
+        return true;
+    m_keptVariables.insert(name);
+    emit runtimeValuesChanged();  // 主窗口把保留的变量交给执行引擎
+    emit changed();               // 存进配置
+    return true;
+}
+
 bool AutomationStore::setSharedValue(const QString &name, const QString &value)
 {
     if (!isKept(name))

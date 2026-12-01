@@ -73,7 +73,7 @@ void NumberTile::refresh()
     const bool available = m_store && m_store->isKept(m_variable) && !m_variable.isEmpty();
     m_box->setEnabled(available);
     if (!available) {
-        m_box->setToolTip(tr("在设置里绑定自动化里开了「保留值」的变量"));
+        m_box->setToolTip(tr("右键「设置…」绑定自动化里的一个变量"));
         return;
     }
     bool ok = false;
@@ -89,11 +89,10 @@ void NumberTile::openSettings()
     dialog.setWindowTitle(tr("数值输入设置"));
     auto *form = new QFormLayout(&dialog);
     auto *variable = new QComboBox(&dialog);
-    variable->addItem(tr("请选择保留值的变量"), QString());
+    variable->addItem(tr("选一个变量"), QString());
     if (m_store) {
         for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it)
-            if (m_store->isKept(it.key()))
-                variable->addItem(it.key(), it.key());
+            variable->addItem(it.key(), it.key());
     }
     if (!m_variable.isEmpty() && variable->findData(m_variable) < 0)
         variable->addItem(tr("原变量已删除：%1").arg(m_variable), m_variable);
@@ -140,7 +139,7 @@ void NumberTile::openSettings()
     auto validate = [=] {
         const QString name = variable->currentData().toString();
         buttons->button(QDialogButtonBox::Save)->setEnabled(
-            minimum->value() < maximum->value() && m_store && m_store->isKept(name)
+            minimum->value() < maximum->value() && m_store && m_store->variables().contains(name)
             && (command->currentData().toString().isEmpty()
                 || (m_commands && m_commands->indexOf(command->currentData().toString()) >= 0)));
     };
@@ -151,6 +150,8 @@ void NumberTile::openSettings()
     validate();
     if (dialog.exec() != QDialog::Accepted) return;
     m_variable = variable->currentData().toString();
+    if (m_store && !m_variable.isEmpty())
+        m_store->share(m_variable);  // 绑定了就是共享的
     m_commandId = command->currentData().toString();
     m_minimum = minimum->value();
     m_maximum = maximum->value();

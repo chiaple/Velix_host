@@ -97,8 +97,7 @@ void IndicatorTile::openSettings()
     auto *variable = new QComboBox(&dialog);
     if (m_automation) {
         for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it)
-            if (m_automation->isKept(it.key()))
-                variable->addItem(it.key());
+            variable->addItem(it.key());
     }
     if (!m_variable.isEmpty() && variable->findText(m_variable) < 0) variable->addItem(m_variable);
     variable->setCurrentText(m_variable);
@@ -139,6 +138,8 @@ void IndicatorTile::openSettings()
     if (dialog.exec() != QDialog::Accepted) return;
     m_channel = source->currentIndex() == 0 ? channel->currentText() : QString();
     m_variable = source->currentIndex() == 1 ? variable->currentText() : QString();
+    if (m_automation && !m_variable.isEmpty())
+        m_automation->share(m_variable);  // 绑定了就是共享的：流程改了它，灯跟着变
     m_warning = warning->value();
     m_danger = danger->value();
     m_scannedIndex = -1;

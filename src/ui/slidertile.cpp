@@ -384,8 +384,7 @@ void SliderTile::openSettings()
     variable->addItem(tr("不绑定变量"), QString());
     if (m_automation) {
         for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it) {
-            if (m_automation->isKept(it.key()))
-                variable->addItem(it.key(), it.key());
+            variable->addItem(it.key(), it.key());
         }
     }
     if (!m_variableName.isEmpty() && variable->findData(m_variableName) < 0)
@@ -506,7 +505,7 @@ void SliderTile::openSettings()
     form->addRow(tr("最大值"), maximum);
     form->addRow(tr("步长"), step);
     form->addRow(tr("小数位数"), decimals);
-    form->addRow(tr("共享变量（保留值）"), variable);
+    form->addRow(tr("共享变量"), variable);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
@@ -523,6 +522,8 @@ void SliderTile::openSettings()
     m_step = step->value();
     m_decimals = decimals->value();
     m_variableName = variable->currentData().toString();
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->share(m_variableName);  // 绑定了就是共享的：拖滑条改的值流程读得到，流程改的滑条跟着变
     m_commandId = source->currentData().toString();
     m_command = command->text().trimmed();  // 选了指令也留着自己填的，切回「自己填写」时还在
     m_lineEnding = ending->currentData().toByteArray();
