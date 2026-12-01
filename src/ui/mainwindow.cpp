@@ -1821,6 +1821,7 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flow->name));
         return;
     }
+    m_runner->setRecordFolder(LogSettings::recordFolder());  // 日志文件夹在设置里可能改过
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的
     m_runner->start(flowId, delayMs, triggerLine, triggerValue, fromStep);  // 已经有流程在跑就不启动(返回 false)
     m_reportTrigger.clear();

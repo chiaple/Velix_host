@@ -8,6 +8,8 @@
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QTest>
+#include <QDir>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <algorithm>
@@ -21,6 +23,7 @@
 #include "automation/extractor.h"
 #include "automation/bytepattern.h"
 #include "automation/flow.h"
+#include "automation/recordfile.h"
 #include "automation/flowrunner.h"
 #include "automation/flowvalidator.h"
 #include "automation/rule.h"
@@ -335,6 +338,7 @@ private slots:
     void storeRuntimeVariables();
     void askedVariables();
     void ruleSources();
+    void recordStep();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2491,7 +2495,8 @@ void TestAutomation::schemaMatchesEngine()
         schemaTypes.append(defs.value(def).toObject().value("properties").toObject().value("type").toObject().value("const").toString());
     }
     QStringList engineTypes;
-    for (int t = int(Step::Type::Send); t <= int(Step::Type::Notify); ++t)
+    // 枚举从 0 连着排：一直数到没有名字的那个(新加的步骤类型自动算进来)
+    for (int t = 0; !stepTypeName(Step::Type(t)).isEmpty(); ++t)
         engineTypes.append(stepTypeName(Step::Type(t)));
     schemaTypes.sort();
     engineTypes.sort();
@@ -2765,6 +2770,58 @@ void TestAutomation::ruleSources()
     engine.setTimersActive(true);
     QTest::qWait(250);
     QCOMPARE(triggered.size(), count);
+}
+
+// 记录到表格：新文件先写 BOM 和表头，以后只追加；格子里有逗号、引号的加引号；相对路径放在记录文件夹
+void TestAutomation::recordStep()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QCOMPARE(RecordFile::escape("a,b"), QString("\"a,b\""));
+    QCOMPARE(RecordFile::escape("说\"好\""), QString("\"说\"\"好\"\"\""));
+    QCOMPARE(RecordFile::escape("plain"), QString("plain"));
+
+    FlowRunner runner;
+    runner.setRecordFolder(dir.filePath("测试记录"));
+    runner.setVariables(Variables{{"SN", "001"}, {"BATCH", "B7"}});
+    runner.setFlows(makeFlows(R"json([{"id": "R", "steps": [
+        {"type": "record", "file": "${BATCH}.csv", "time": false,
+         "columns": [{"name": "序列号", "value": "${SN}"}, {"name": "备注", "value": "a,b"}]}]}])json"));
+    QCOMPARE(runFlow(runner, "R"), FlowRunner::Result::Success);
+    runner.setVariables(Variables{{"SN", "002"}, {"BATCH", "B7"}});
+    QCOMPARE(runFlow(runner, "R"), FlowRunner::Result::Success);
+    QFile file(dir.filePath("测试记录/B7.csv"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("\xEF\xBB\xBF") + QString("序列号,备注\r\n001,\"a,b\"\r\n002,\"a,b\"\r\n").toUtf8());
+    file.close();
+
+    // 第一列写时间
+    runner.setFlows(makeFlows(R"json([{"id": "T", "steps": [
+        {"type": "record", "file": "t.csv", "columns": [{"name": "结果", "value": "通过"}]}]}])json"));
+    QCOMPARE(runFlow(runner, "T"), FlowRunner::Result::Success);
+    QFile timed(dir.filePath("测试记录/t.csv"));
+    QVERIFY(timed.open(QIODevice::ReadOnly));
+    const QStringList lines = QString::fromUtf8(timed.readAll()).split("\r\n", Qt::SkipEmptyParts);
+    QVERIFY(lines.at(0).endsWith("时间,结果"));
+    QVERIFY(QRegularExpression("^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d,通过$").match(lines.at(1)).hasMatch());
+
+    // 写不进去(路径是个文件夹)：默认流程失败；onFail continue 接着走
+    QDir().mkpath(dir.filePath("测试记录/dir.csv"));
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Bad", "steps": [{"type": "record", "file": "dir.csv", "columns": [{"name": "a"}]}]},
+        {"id": "Go", "steps": [{"type": "record", "file": "dir.csv", "columns": [{"name": "a"}], "onFail": "continue"},
+                               {"type": "log", "message": "接着走"}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Bad", &log), FlowRunner::Result::Failed);
+    QCOMPARE(runFlow(runner, "Go", &log), FlowRunner::Result::Success);
+    QVERIFY(log.contains("接着走"));
+
+    // 写错的配置
+    Step step;
+    QString error;
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "columns": [{"name": "a"}]})").object(), step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "file": "a.csv", "columns": []})").object(), step, "x", &error));
+    QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "record", "file": "a.csv", "columns": [{"value": "x"}]})").object(), step, "x", &error));
 }
 
 void TestAutomation::storeRuntimeVariables()

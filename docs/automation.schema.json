@@ -64,8 +64,26 @@
         {"$ref": "#/$defs/send"}, {"$ref": "#/$defs/wait"}, {"$ref": "#/$defs/delay"}, {"$ref": "#/$defs/if"},
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
-        {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}
+        {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"}
       ]
+    },
+    "record": {
+      "type": "object",
+      "required": ["type", "file", "columns"],
+      "description": "append one row to a CSV table (production log); header written when the file is new",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "record"},
+        "id": {"type": "string"},
+        "file": {"type": "string", "minLength": 1, "description": "CSV path, may contain ${var}; relative paths go to the log folder's \"测试记录\" subfolder"},
+        "columns": {
+          "type": "array", "minItems": 1,
+          "items": {"type": "object", "required": ["name"], "additionalProperties": false,
+                    "properties": {"name": {"type": "string", "minLength": 1}, "value": {"type": "string", "description": "may contain ${var}"}}}
+        },
+        "time": {"type": "boolean", "default": true, "description": "first column is the current time"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail", "description": "file can't be written (e.g. open in Excel)"}
+      }
     },
     "channelSend": {
       "type": "object",

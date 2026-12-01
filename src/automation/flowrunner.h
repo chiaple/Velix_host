@@ -69,6 +69,8 @@ public:
     // 保留的变量：set / saveAs 改了它时同时改掉初值(m_globals)，下次运行接着用；发 keptVariableChanged 让主窗口写回配置
     void setKeptVariables(const QSet<QString> &names) { m_kept = names; }
     void setSharedValue(const QString &name, const QString &value);
+    // 「记录到表格」写的 CSV 不是完整路径时放在这个文件夹(主窗口设成日志文件夹里的「测试记录」)
+    void setRecordFolder(const QString &folder) { m_recordFolder = folder; }
     // 运行中变量现在的值(界面显示、测试用)
     const Variables &variables() const { return m_vars; }
 
@@ -207,6 +209,7 @@ private:
     // 防止"回复来得太快，还没开始等就错过了"
     bool m_advancing = false;
     QStringList m_pendingLines;
+    QString m_recordFolder;
     QByteArray m_pendingBytes;
     // 按字节等：这次等待开始以后收到、还没对上的字节，和解析好的写法
     QByteArray m_byteBuffer;

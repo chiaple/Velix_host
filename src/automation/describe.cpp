@@ -85,6 +85,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Goto: return QObject::tr("跳转");
     case Step::Type::Set: return QObject::tr("设变量");
     case Step::Type::Notify: return QObject::tr("提示");
+    case Step::Type::Record: return QObject::tr("记录到表格");
     }
     return QString();
 }
@@ -278,6 +279,12 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                          : QStringLiteral("%1 = %2").arg(step.variable, step.value);
     case Step::Type::Notify:
         return step.waitForUser ? QObject::tr("%1 · 等用户点继续").arg(step.message) : step.message;
+    case Step::Type::Record: {
+        QStringList names;
+        for (const auto &column : step.columns)
+            names.append(column.first);
+        return QObject::tr("%1：%2").arg(step.file, names.join(QStringLiteral("、")));
+    }
     case Step::Type::Sound: {
         const QString name = builtinSoundTitle(step.sound);
         const QString shown = name.isEmpty() ? QStringLiteral("「%1」").arg(step.sound) : name;

@@ -12,6 +12,8 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QFontDatabase>
+#include <QToolButton>
+#include <QPlainTextEdit>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -345,6 +347,49 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         });
         break;
     }
+    case Step::Type::Record: {
+        m_recordFile = new QLineEdit(step.file, this);
+        m_recordFile->setPlaceholderText(tr("比如 测试记录.csv，或者 ${BATCH}.csv"));
+        m_recordFile->setToolTip(tr("不是完整路径的放在日志文件夹的「测试记录」里(「设置」→「日志」能改日志文件夹)。\n"
+                                    "文件不存在就新建、先写表头；已经有了就往后追加一行"));
+        auto *browse = new QToolButton(this);
+        browse->setText(tr("选择…"));
+        connect(browse, &QToolButton::clicked, this, [this] {
+            const QString path = QFileDialog::getSaveFileName(this, tr("记到哪个表格"), m_recordFile->text(),
+                                                              tr("表格 (*.csv)"), nullptr, QFileDialog::DontConfirmOverwrite);
+            if (!path.isEmpty())
+                m_recordFile->setText(path);
+        });
+        auto *fileRow = new QHBoxLayout;
+        fileRow->addWidget(m_recordFile, 1);
+        fileRow->addWidget(browse);
+        QStringList lines;
+        for (const auto &[name, value] : step.columns)
+            lines.append(QStringLiteral("%1 = %2").arg(name, value));
+        m_columns = new QPlainTextEdit(lines.join('\n'), this);
+        m_columns->setObjectName(QStringLiteral("recordColumns"));
+        m_columns->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_columns->setPlaceholderText(tr("每行一列：列名 = 值\n序列号 = ${SN}\n电压 = ${VOLT}\n结果 = 通过"));
+        m_columns->setMinimumHeight(110);
+        m_recordTime = new QCheckBox(tr("第一列写时间"), this);
+        m_recordTime->setChecked(step.recordTime);
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("值里写 ${变量}(等待存下的、运行前问到的)。用 Excel 打开时文件被占着会写不进去"), this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("文件"), fileRow);
+        m_form->addRow(tr("列"), m_columns);
+        m_form->addRow(QString(), m_recordTime);
+        m_form->addRow(note);
+        m_form->addRow(tr("写不进去时"), m_onFail);
+        connect(m_recordFile, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_columns, &QPlainTextEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Notify: {
         m_message = new QLineEdit(step.message, this);
         m_message->setPlaceholderText(tr("比如 插上下一块板子"));
@@ -664,6 +709,23 @@ QJsonObject StepDialog::buildJson() const
         json.insert("message", m_message->text());
         json.insert("wait", m_waitForUser->isChecked());
         break;
+    case Step::Type::Record: {
+        json.insert("file", m_recordFile->text().trimmed());
+        // 「列名 = 值」：第一个 = 前面是列名，后面是值(值里可以再有 =)；没有 = 的整行当列名、值空着
+        QJsonArray columns;
+        for (const QString &line : m_columns->toPlainText().split('\n')) {
+            if (line.trimmed().isEmpty())
+                continue;
+            const qsizetype equal = line.indexOf(QLatin1Char('='));
+            const QString name = (equal < 0 ? line : line.left(equal)).trimmed();
+            const QString value = equal < 0 ? QString() : line.mid(equal + 1).trimmed();
+            columns.append(QJsonObject{{"name", name}, {"value", value}});
+        }
+        json.insert("columns", columns);
+        json.insert("time", m_recordTime->isChecked());
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
+        break;
+    }
     case Step::Type::Delay:
         json.insert("ms", m_ms->value());
         break;

@@ -2,6 +2,9 @@
 #include "data/perfmonitor.h"
 #include <QScopeGuard>
 #include <QElapsedTimer>
+#include <QFileInfo>
+#include <QDir>
+#include <QDateTime>
 
 #include <QJSEngine>
 #include <QJSValue>
@@ -14,6 +17,7 @@
 
 #include "automation/describe.h"
 #include "automation/flowvalidator.h"
+#include "automation/recordfile.h"
 #include "data/commandstore.h"
 #include "data/hexvalue.h"
 #include "data/scriptwatchdog.h"
@@ -407,6 +411,31 @@ void FlowRunner::execute(const Step &step)
         }
         assign(step.variable, value);
         emit logMessage(tr("变量 %1 = %2").arg(step.variable, value));
+        return;
+    }
+    case Step::Type::Record: {
+        QString path = expand(step.file);
+        if (QFileInfo(path).isRelative())
+            path = QDir(m_recordFolder.isEmpty() ? QDir::currentPath() : m_recordFolder).filePath(path);
+        QStringList headers;
+        QStringList values;
+        if (step.recordTime) {
+            headers.append(tr("时间"));
+            values.append(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        }
+        for (const auto &[name, value] : step.columns) {
+            headers.append(name);
+            values.append(expand(value));
+        }
+        QString error;
+        if (!RecordFile::append(path, headers, values, &error)) {
+            if (step.continueOnFail)
+                emit logMessage(tr("没记下来(%1)，按配置继续往下").arg(error), QStringLiteral("warning"));
+            else
+                finishFrame(Result::Failed, tr("记录到表格失败：%1").arg(error));
+            return;
+        }
+        emit logMessage(tr("记录到 %1：%2").arg(QFileInfo(path).fileName(), values.join(QStringLiteral(", "))));
         return;
     }
     case Step::Type::Notify:

@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QPair>
 #include <QString>
 
 #include <vector>
@@ -38,6 +39,7 @@ struct Step
         Goto,      // 跳到同一层或外层的某一步(按步骤 id 找)
         Set,       // 运行中给变量赋值，后面的步骤用 ${名字} 取
         Notify,    // 弹出提示；可以等用户点「继续」再往下走(比如"请插上下一块板子")
+        Record,    // 记录到表格：往 CSV 追加一行(序列号、读到的值、结果)，产线汇总用
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -115,6 +117,10 @@ struct Step
     FileStore::Match fileBy = FileStore::Match::Any;  // 只按名字 / 只按标签找；不写两种都找
     bool ownTransferOptions = false;  // false：用文件区里给这个文件设好的传输方式
     TransferOptions transferOptions;  // ownTransferOptions 为 true 时用这个
+
+    // Record：写到哪个 CSV(file，可以带 ${变量}；不是完整路径就放在日志文件夹的「测试记录」里)、每列的名字和值
+    QList<QPair<QString, QString>> columns;  // (列名, 值)，值可以写 ${变量}
+    bool recordTime = true;                  // 第一列自动写时间
 
     // 读配置。where 是这一步的位置，出错时拼进 error，比如"第 2 步(if) → then 第 1 步"
     static bool fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error);

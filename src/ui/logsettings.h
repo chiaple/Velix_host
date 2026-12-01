@@ -22,6 +22,7 @@ void setSaveFlowReports(bool on);
 QString trafficFolder();     // <日志文件夹>/收发记录
 QString flowReportFolder();  // <日志文件夹>/流程报告
 QString appLogFolder();      // <日志文件夹>/运行日志
+QString recordFolder();      // <日志文件夹>/测试记录：流程「记录到表格」写的 CSV 不是完整路径时放这里
 
 constexpr int kAppLogKeepDays = 7;
 constexpr qint64 kMaxFileBytes = 50LL * 1024 * 1024;  // 一个日志文件最大 50 MB，超过另起一个

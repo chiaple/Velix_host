@@ -28,6 +28,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Repeat, "repeat"}, {Step::Type::Goto, "goto"},     {Step::Type::Set, "set"},
     {Step::Type::Notify, "notify"},
     {Step::Type::ChannelSend, "channelSend"},
+    {Step::Type::Record, "record"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -259,6 +260,23 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (step.calc && step.value.trimmed().isEmpty())
             return fail(QObject::tr("算式 value 不能是空的"));
         break;
+    case Type::Record: {
+        step.file = json.value("file").toString().trimmed();
+        if (step.file.isEmpty())
+            return fail(QObject::tr("要写记到哪个文件 file(比如 \"测试记录.csv\")"));
+        for (const QJsonValue &value : json.value("columns").toArray()) {
+            const QJsonObject column = value.toObject();
+            const QString name = column.value("name").toString().trimmed();
+            if (name.isEmpty())
+                return fail(QObject::tr("columns 里每一列都要写列名 name"));
+            step.columns.append({name, column.value("value").toString()});
+        }
+        if (step.columns.isEmpty())
+            return fail(QObject::tr("要写记哪几列 columns，比如 [{\"name\": \"序列号\", \"value\": \"${SN}\"}]"));
+        step.recordTime = json.value("time").toBool(true);
+        step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
+        break;
+    }
     case Type::Notify:
         step.message = json.value("message").toString();
         if (step.message.isEmpty())
@@ -394,6 +412,18 @@ QJsonObject Step::toJson() const
         if (calc)
             json.insert("calc", true);
         break;
+    case Type::Record: {
+        json.insert("file", file);
+        QJsonArray list;
+        for (const auto &[name, value] : columns)
+            list.append(QJsonObject{{"name", name}, {"value", value}});
+        json.insert("columns", list);
+        if (!recordTime)
+            json.insert("time", false);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    }
     case Type::Notify:
         json.insert("message", message);
         if (waitForUser)

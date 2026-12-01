@@ -15,6 +15,7 @@ class QFormLayout;
 class QHBoxLayout;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QSpinBox;
 class CommandStore;
 class FileStore;
@@ -101,6 +102,9 @@ private:
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
     TransferOptionsEditor *m_transfer = nullptr;
+    QLineEdit *m_recordFile = nullptr;      // 记录到表格：写到哪个 CSV
+    QPlainTextEdit *m_columns = nullptr;    // 每行一列「列名 = 值」
+    QCheckBox *m_recordTime = nullptr;
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;
     SoundPlayer *m_player = nullptr;       // 试听

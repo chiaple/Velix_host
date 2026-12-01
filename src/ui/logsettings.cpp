@@ -76,6 +76,11 @@ QString appLogFolder()
     return QDir(folder()).filePath(QStringLiteral("运行日志"));
 }
 
+QString recordFolder()
+{
+    return QDir(folder()).filePath(QStringLiteral("测试记录"));
+}
+
 Notifier *notifier()
 {
     static Notifier instance;
