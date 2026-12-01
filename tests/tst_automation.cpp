@@ -2288,7 +2288,7 @@ void TestAutomation::variableFileBy()
     QCOMPARE(files.find("主控固件", FileStore::Match::Tag, &error), -1);
     QVERIFY(error.contains("标签"));
 
-    // 变量写成 {"value", "fileBy"}：用它的传输步骤(包括 if 分支里的)运行时只按标签找
+    // 老配置：变量写成 {"value", "fileBy"}。读进来时挪到用它的传输步骤上(包括 if 分支里的)，变量变回普通变量
     const char *config = R"json({
       "variables": {"FLASH_TARGET": {"value": "0x1234", "fileBy": "tag"}, "OTHER": "x"},
       "flows": [{"id": "Boot", "steps": [
@@ -2301,20 +2301,22 @@ void TestAutomation::variableFileBy()
     QStringList errors;
     QVERIFY2(store.load(QJsonDocument::fromJson(config).object(), nullptr, &errors), qPrintable(errors.join('\n')));
     QCOMPARE(store.variables().value("FLASH_TARGET"), QString("0x1234"));
-    QCOMPARE(store.variableFileBy("FLASH_TARGET"), FileStore::Match::Tag);
-    QCOMPARE(store.variableFileBy("OTHER"), FileStore::Match::Any);
     const Flow &runtime = store.runtimeFlows().first();
     QCOMPARE(runtime.steps[0].file, QString("0x1234"));
     QCOMPARE(runtime.steps[0].fileBy, FileStore::Match::Tag);
     QCOMPARE(runtime.steps[1].fileBy, FileStore::Match::Any);
     QCOMPARE(runtime.steps[2].fileBy, FileStore::Match::Name);  // 步骤自己写了就用自己的
     QCOMPARE(runtime.steps[3].thenSteps[0].fileBy, FileStore::Match::Tag);
-    QCOMPARE(store.flows().first().steps[0].fileBy, FileStore::Match::Any);  // 原样那份不动
+    QCOMPARE(store.flows().first().steps[0].fileBy, FileStore::Match::Tag);  // 配置里那份也挪过去了(保存时就写在步骤上)
 
-    // 保存：设了 fileBy 的写成对象，没设的还是简单写法；读回来一样
+    // 保存：变量就是普通变量，fileBy 写在传输步骤上；读回来一样
     const QJsonObject saved = store.toJson().value("variables").toObject();
-    QCOMPARE(saved.value("FLASH_TARGET").toObject().value("fileBy").toString(), QString("tag"));
+    QCOMPARE(saved.value("FLASH_TARGET").toString(), QString("0x1234"));
     QCOMPARE(saved.value("OTHER").toString(), QString("x"));
+    const QJsonArray savedSteps = store.toJson().value("flows").toArray().at(0).toObject().value("steps").toArray();
+    QCOMPARE(savedSteps.at(0).toObject().value("fileBy").toString(), QString("tag"));
+    QVERIFY(!savedSteps.at(1).toObject().contains("fileBy"));
+    QCOMPARE(savedSteps.at(2).toObject().value("fileBy").toString(), QString("name"));
     AutomationStore copy;
     QVERIFY(copy.load(store.toJson(), nullptr, nullptr));
     QCOMPARE(copy.toJson(), store.toJson());

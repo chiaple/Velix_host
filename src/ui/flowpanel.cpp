@@ -710,6 +710,36 @@ QWidget *FlowPanel::createFlowRow(int index)
     grid->addWidget(edit, 0, 2);
     grid->addWidget(remove, 0, 3);
     grid->addWidget(detail, 1, 0, 1, 4);
+
+    // 「传输文件」要的文件这台电脑上有没有：文件区是每台电脑自己的，换了电脑多半要重新加 / 找回。
+    // 看变量换成值以后的那份(${FLASH_TARGET} → 7583)；运行中才有值的跳过
+    QStringList problems;
+    std::function<void(const std::vector<Automation::Step> &)> check = [&](const std::vector<Automation::Step> &steps) {
+        for (const Automation::Step &step : steps) {
+            if (step.type == Automation::Step::Type::Transfer && !step.file.isEmpty() && !Automation::hasVariable(step.file)) {
+                QString reason;
+                const int found = m_files->find(step.file, step.fileBy, &reason);
+                if (found >= 0 && !QFileInfo::exists(m_files->at(found).path))
+                    reason = tr("这台电脑上找不到「%1」").arg(m_files->at(found).name);
+                if (!reason.isEmpty())
+                    problems.append(tr("%1：%2").arg(step.id.isEmpty() ? tr("传「%1」").arg(step.file) : step.id, reason));
+            }
+            check(step.thenSteps);
+            check(step.elseSteps);
+            check(step.repeatSteps);
+        }
+    };
+    for (const Flow &runtime : m_store->runtimeFlows())
+        if (runtime.id == id) check(runtime.steps);
+    if (!problems.isEmpty()) {
+        auto *problem = new ElidedLabel(problems.size() == 1 ? tr("⚠ %1").arg(problems.first())
+                                                             : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1),
+                                        row);
+        problem->setObjectName(QStringLiteral("flowFileProblem"));
+        problem->setProperty("role", "hintError");
+        problem->setToolTip(problems.join('\n') + tr("\n\n到「文件」标签添加文件，或者点「在文件夹里找…」找回"));
+        grid->addWidget(problem, 2, 0, 1, 4);
+    }
     return row;
 }
 
@@ -793,9 +823,10 @@ QWidget *FlowPanel::createRuleRow(int index)
 }
 
 // 一行：
-//   FLASH_TARGET  [0x1234        ▾] ✕
-//   流程里写 ${FLASH_TARGET}
-// 下拉框可以直接打字，也可以选文件区里的标签或文件名(固件按 CRC 打标签时，选一个就同时定了目标 CRC 和要传的固件)
+//   FLASH_TARGET · 保留   [7583              ]  ⚙ ✕
+// 变量就是一个名字一个值。保留值、运行前询问、可选值、范围在 ⚙ 里设；有可选值的是下拉框。
+// 打字时提示文件区里的标签和文件名(固件按 CRC 打标签，变量写 CRC，「传输文件」写 ${变量})，但变量不分「文件类型」：
+// 按标签还是按文件名找文件是「传输文件」步骤自己的设置
 QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 {
     auto *row = new QFrame;
@@ -804,39 +835,27 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     // 变量名没有空格(FLASH_TARGET_CRC)，折行折不开：放不下时末尾变「…」，不把整个列表撑宽
     auto *label = new ElidedLabel(name, row);
     label->setProperty("role", "commandName");
-
-    const FileStore::Match fileBy = m_store->variableFileBy(name);
-
-    // 变量类型：默认是普通文本；也可以绑定一个文件(按标签或文件名找)。
-    // 绑定文件的变量在「传输文件」里代表那个文件，在条件、发送里代表它的值(比如 0x1234)
-    auto *kind = new QComboBox(row);
-    kind->addItem(tr("文本"), int(FileStore::Match::Any));
-    kind->addItem(tr("文件 · 按标签"), int(FileStore::Match::Tag));
-    kind->addItem(tr("文件 · 按文件名"), int(FileStore::Match::Name));
-    kind->setCurrentIndex(qMax(0, kind->findData(int(fileBy))));
-    // 宽度按「最少显示几个字」算，不按最长的选项撑开：侧边栏窄时能缩
-    kind->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    kind->setMinimumContentsLength(4);
-    kind->setToolTip(tr("文本 —— 普通变量，值是一段文字\n"
-                        "文件 · 按标签 —— 值从文件区的标签里选，「传输文件」用它时只按标签找文件\n"
-                        "文件 · 按文件名 —— 值从文件区的文件名里选，「传输文件」用它时只按文件名找"));
-
-    // 值：文本类型就是普通输入框；文件类型是可搜索的下拉框(按文件夹分组)
-    QWidget *valueWidget = nullptr;
-    std::function<QString()> currentValue;  // 取现在填的值(两种控件取法不一样)
     const Automation::VariableInput input = m_store->variableInput(name);
-    if (fileBy == FileStore::Match::Any && !input.choices.isEmpty()) {
+    QStringList marks;
+    if (m_store->isKept(name))
+        marks.append(tr("保留"));
+    if (input.ask)
+        marks.append(tr("运行前问"));
+    if (!marks.isEmpty())
+        label->setFullText(QStringLiteral("%1 · %2").arg(name, marks.join(QStringLiteral(" · "))));
+    label->setToolTip(input.label.isEmpty() ? tr("流程里写 ${%1}").arg(name) : tr("%1\n流程里写 ${%2}").arg(input.label, name));
+
+    QWidget *valueWidget = nullptr;
+    if (!input.choices.isEmpty()) {
         // 有可选值：只能从里面选
         auto *box = new QComboBox(row);
         box->addItems(input.choices);
         box->setCurrentIndex(qMax(0, box->findText(value)));
-        connect(box, &QComboBox::activated, this, [this, name, box, kind] {
-            setVariable(name, box->currentText(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
-        });
-        currentValue = [box] { return box->currentText(); };
+        connect(box, &QComboBox::activated, this, [this, name, box] { setVariable(name, box->currentText(), m_store->isKept(name)); });
         valueWidget = box;
-    } else if (fileBy == FileStore::Match::Any) {
+    } else {
         auto *edit = new QLineEdit(value, row);
+        edit->setPlaceholderText(tr("变量的值"));
         if (input.min || input.max) {
             QStringList range;
             if (input.min) range.append(tr("最小 %1").arg(*input.min));
@@ -844,208 +863,47 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
             edit->setPlaceholderText(range.join(QStringLiteral("，")));
             edit->setToolTip(tr("数字，%1").arg(range.join(QStringLiteral("，"))));
         }
-        edit->setPlaceholderText(tr("变量的值"));
-        connect(edit, &QLineEdit::editingFinished, this, [this, name, edit, kind] {
-            setVariable(name, edit->text(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
-        });
+        // 打字时提示文件区里的标签和文件名(不分大小写，中间几个字也行)
+        if (m_files && m_files->count() > 0) {
+            QStringList candidates = m_files->allTags();
+            for (int i = 0; i < m_files->count(); ++i)
+                if (!candidates.contains(m_files->at(i).name)) candidates.append(m_files->at(i).name);
+            auto *completer = new QCompleter(candidates, edit);
+            completer->setCaseSensitivity(Qt::CaseInsensitive);
+            completer->setFilterMode(Qt::MatchContains);
+            edit->setCompleter(completer);
+        }
+        connect(edit, &QLineEdit::editingFinished, this, [this, name, edit] { setVariable(name, edit->text(), m_store->isKept(name)); });
         edit->setProperty("variableName", name);  // 保留的变量被流程改了：按名字找到这一格更新(见构造函数)
-        currentValue = [edit] { return edit->text(); };
         valueWidget = edit;
-    } else {
-        auto *box = new QComboBox(row);
-        box->setEditable(true);  // 可编辑的下拉框：既能选，也能自己打字
-        box->setInsertPolicy(QComboBox::NoInsert);  // 打的字不往列表里加
-        // std::make_shared：几个 lambda 共用同一张表，最后一个 lambda 没了表才释放
-        const auto values = std::make_shared<QHash<QString, QString>>(fillVariableBox(box, fileBy));
-        box->setCurrentText(value);
-        box->setToolTip(tr("从下拉框里选，也可以打几个字搜索(标签、文件名、文件夹都行)"));
-        box->setMinimumContentsLength(6);
-        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        // 选中的是「0x1234    主控固件」这样的显示文字，换回真正的值「0x1234」
-        currentValue = [box, values] { return values->value(box->currentText(), box->currentText()); };
-        // 选了一项、或者打完字按回车 / 点到别处，才算改完。setVariable 里没变就不动，几个信号都来也只换一次配置
-        auto commit = [this, name, box, kind, currentValue] {
-            const QString v = currentValue();
-            if (v != box->currentText())
-                box->setEditText(v);
-            setVariable(name, v, FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
-        };
-        connect(box, &QComboBox::activated, this, commit);
-        connect(box->lineEdit(), &QLineEdit::editingFinished, this, commit);
-        // 搜索候选里选了一项：它先把整行文字填进输入框，等它填完(下一轮事件循环)再换成值
-        connect(box->completer(), qOverload<const QString &>(&QCompleter::activated), this,
-                [box, commit] { QTimer::singleShot(0, box, commit); });
-        valueWidget = box;
     }
     valueWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    // 换类型：值先留着(比如从文本改成按标签，原来写的 0x1234 正好是标签)
-    connect(kind, &QComboBox::activated, this, [this, name, kind, currentValue] {
-        setVariable(name, currentValue(), FileStore::Match(kind->currentData().toInt()), m_store->isKept(name));
-    });
+    valueWidget->setMinimumWidth(80);
 
-    // 保留值：流程之间不重置，所有流程共用，流程改了它就写回配置(重启也在)。计数、跨流程的阶段用它。
-    // 放在第一排(名字右边)，做成跟规则启用一样的小开关；开着时名字后面标「· 保留」
-    const bool kept = m_store->isKept(name);
-    QStringList marks;
-    if (kept)
-        marks.append(tr("保留"));
-    if (input.ask)
-        marks.append(tr("运行前问"));
-    if (!marks.isEmpty())
-        label->setFullText(QStringLiteral("%1 · %2").arg(name, marks.join(QStringLiteral(" · "))));
-    if (!input.label.isEmpty())
-        label->setToolTip(input.label);
-    auto *keepLabel = new QLabel(tr("保留值"), row);
-    keepLabel->setProperty("role", "commandContent");
-    auto *keep = new SwitchView(row);
-    keep->setObjectName(QStringLiteral("keepSwitch"));
-    keep->setFixedSize(34, 20);
-    keep->setOn(kept);
-    const QString keepTip = tr("保留值：每次流程开始不回到这里填的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
-                               "流程改了它，这一格跟着变；在这里改值就是重置(比如计数清零)");
-    keep->setToolTip(keepTip);
-    keepLabel->setToolTip(keepTip);
-    connect(keep, &QAbstractButton::clicked, this, [this, name, kind, currentValue, keep] {
-        keep->setOn(!keep->isOn());
-        // 改配置会重建整个列表：等圆钮滑完再改，不然动画看不到
-        const bool on = keep->isOn();
-        const QString value = currentValue();
-        const auto fileBy = FileStore::Match(kind->currentData().toInt());
-        QTimer::singleShot(150, this, [this, name, value, fileBy, on] { setVariable(name, value, fileBy, on); });
-    });
-
+    auto *settings = new QToolButton(row);
+    settings->setObjectName(QStringLiteral("variableSettings"));
+    settings->setText(QStringLiteral("⚙"));
+    settings->setToolTip(tr("保留值、运行前询问、可选值、数字范围"));
+    connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
     remove->setText(QStringLiteral("✕"));
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
-    auto *settings = new QToolButton(row);
-    settings->setObjectName(QStringLiteral("variableSettings"));
-    settings->setText(QStringLiteral("⚙"));
-    settings->setToolTip(tr("运行前询问、可选值、数字范围"));
-    connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
-
-    // 一行，放不下末尾变「…」：折行的标签在卡片里高度算不准，会压到卡片底边(用户截图)
-    auto *usage = new ElidedLabel(fileBy == FileStore::Match::Any
-                                      ? tr("在条件、发送内容旁边点「变量」插入")
-                                      : tr("「传输文件」里选它就是这个文件；在条件里用是它的值"),
-                                  row);
-    usage->setProperty("role", "commandContent");
-    HelpText::attach(usage);
-
-    // 文件类型的变量：这台电脑的文件区里有没有这个文件、文件在不在。不弹窗，就在这张卡片里标红
-    ElidedLabel *problem = nullptr;
-    if (fileBy != FileStore::Match::Any && !value.isEmpty() && !Automation::hasVariable(value)) {
-        QString reason;
-        const int index = m_files->find(value, fileBy, &reason);
-        if (index >= 0 && !QFileInfo::exists(m_files->at(index).path))
-            reason = tr("这台电脑上找不到「%1」(「文件」标签里可以在文件夹里找)").arg(m_files->at(index).name);
-        if (!reason.isEmpty()) {
-            problem = new ElidedLabel(reason, row);
-            problem->setObjectName(QStringLiteral("variableFileProblem"));
-            problem->setProperty("role", "hintError");
-        }
-    }
-
-    auto *grid = new QGridLayout(row);
-    grid->setContentsMargins(10, 8, 6, 8);
-    grid->setHorizontalSpacing(6);
-    grid->setVerticalSpacing(2);
-    // 分两排：侧边栏窄，变量名 + 类型 + 值 + ✕ 排一行会比侧边栏还宽，把整个列表撑出去(右边被裁掉)
-    //   FLASH_TARGET · 保留      保留值 [◯ ] ✕
-    //   [文件 · 按标签 ▾] [0x1234     ▾]
-    //   说明
-    auto *values = new QHBoxLayout;
-    values->setSpacing(6);
-    values->addWidget(kind, 1);  // 两个平分第二排的宽度
-    values->addWidget(valueWidget, 1);
-    auto *header = new QHBoxLayout;
-    header->setSpacing(6);
-    header->addWidget(label, 1);
-    header->addWidget(keepLabel);
-    header->addWidget(keep);
-    header->addSpacing(4);
-    header->addWidget(settings);
-    header->addWidget(remove);
-    grid->addLayout(header, 0, 0);
-    grid->addLayout(values, 1, 0);
-    grid->addWidget(usage, 2, 0);
-    if (problem)
-        grid->addWidget(problem, 3, 0);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(10, 6, 6, 6);
+    layout->setSpacing(6);
+    layout->addWidget(label, 2);
+    layout->addWidget(valueWidget, 3);
+    layout->addWidget(settings);
+    layout->addWidget(remove);
     return row;
 }
 
 QHash<QString, QString> FlowPanel::variableKinds() const
 {
-    QHash<QString, QString> kinds;
-    for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it) {
-        const FileStore::Match by = m_store->variableFileBy(it.key());
-        if (by == FileStore::Match::Tag)
-            kinds.insert(it.key(), tr("文件 · 按标签"));
-        else if (by == FileStore::Match::Name)
-            kinds.insert(it.key(), tr("文件 · 按文件名"));
-    }
-    return kinds;
-}
-
-QHash<QString, QString> FlowPanel::fillVariableBox(QComboBox *box, FileStore::Match fileBy) const
-{
-    QHash<QString, QString> values;
-    if (!m_files)
-        return values;
-
-    // 每一项：显示的文字、真正的值、所在的文件夹
-    struct Choice
-    {
-        QString text;
-        QString value;
-    };
-    const QStringList folders = m_files->folders();
-    const bool grouped = !(folders.size() == 1 && folders.first().isEmpty());
-    auto *completerModel = new QStandardItemModel(box);  // 搜索用：每项带上文件夹，打文件夹名也能搜到
-    for (const QString &folder : folders) {
-        QList<Choice> choices;
-        for (int i = 0; i < m_files->count(); ++i) {
-            const FileEntry &file = m_files->at(i);
-            if (file.folder != folder)
-                continue;
-            if (fileBy != FileStore::Match::Name) {
-                for (const QString &tag : file.tags)
-                    choices.append({tr("%1    %2").arg(tag, file.name), tag});
-            }
-            if (fileBy != FileStore::Match::Tag)
-                choices.append({file.name, file.name});
-        }
-        if (choices.isEmpty())
-            continue;
-        // 子文件夹写完整路径：主控 / Flash
-        const QString folderName = folder.isEmpty() ? tr("未分类") : QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "));
-        if (grouped) {
-            // 组标题：灰的、点不了。QComboBox 默认的数据模型是 QStandardItemModel，能单独设每一项
-            box->addItem(tr("── %1 ──").arg(folderName));
-            if (auto *model = qobject_cast<QStandardItemModel *>(box->model()))
-                model->item(box->count() - 1)->setEnabled(false);
-        }
-        for (const Choice &choice : std::as_const(choices)) {
-            box->addItem(choice.text, choice.value);
-            values.insert(choice.text, choice.value);
-            const QString searchText = grouped ? tr("%1    · %2").arg(choice.text, folderName) : choice.text;
-            auto *item = new QStandardItem(searchText);
-            completerModel->appendRow(item);
-            values.insert(searchText, choice.value);
-        }
-    }
-
-    // 打字搜索：QCompleter 是输入框下面弹出的候选列表。MatchContains：包含就算，不用从头对上
-    auto *completer = new QCompleter(completerModel, box);
-    completer->setFilterMode(Qt::MatchContains);
-    completer->setCaseSensitivity(Qt::CaseInsensitive);
-    completer->setCompletionMode(QCompleter::PopupCompletion);
-    box->setCompleter(completer);
-    // 下拉列表按最长的一项定宽，标签后面的文件名不被截掉
-    box->view()->setMinimumWidth(box->view()->sizeHintForColumn(0) + 24);
-    return values;
+    return {};  // 变量不再分「文本 / 文件」：都是普通变量
 }
 
 void FlowPanel::newVariable()
@@ -1069,11 +927,9 @@ void FlowPanel::newVariable()
     applyVariables(variables, tr("没有新建"));
 }
 
-void FlowPanel::setVariable(const QString &name, const QString &value, FileStore::Match fileBy, bool keep)
+void FlowPanel::setVariable(const QString &name, const QString &value, bool keep)
 {
-    if (m_settingVariable
-        || (m_store->variables().value(name) == value && m_store->variableFileBy(name) == fileBy
-            && m_store->isKept(name) == keep))
+    if (m_settingVariable || (m_store->variables().value(name) == value && m_store->isKept(name) == keep))
         return;
     // QScopedValueRollback：这个函数结束时(不管从哪返回)把 m_settingVariable 改回原来的值，
     // 跟进临界区关中断、出来再开一个意思，不会忘了恢复
@@ -1082,11 +938,8 @@ void FlowPanel::setVariable(const QString &name, const QString &value, FileStore
     // 从原来的写法改：运行前询问、可选值、范围这些设置留着
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject() : QJsonObject();
     object.insert("value", value);
-    object.remove("fileBy");
     object.remove("static");
     object.remove("keep");
-    if (fileBy != FileStore::Match::Any)
-        object.insert("fileBy", FileStore::matchKey(fileBy));
     if (keep)
         object.insert("static", true);
     if (object.size() == 1)
@@ -1094,14 +947,18 @@ void FlowPanel::setVariable(const QString &name, const QString &value, FileStore
     else
         variables.insert(name, object);
     if (!applyVariables(variables, tr("没有改")))
-        rebuild();  // 换不上：下拉框里还是刚才打的字，按配置重新显示
+        rebuild();  // 换不上：输入框里还是刚才打的字，按配置重新显示
 }
 
 void FlowPanel::editVariableInput(const QString &name)
 {
     const Automation::VariableInput input = m_store->variableInput(name);
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("变量「%1」怎么填").arg(name));
+    dialog.setWindowTitle(tr("变量「%1」").arg(name));
+    auto *keep = new QCheckBox(tr("保留值：流程改了它就记住，下次运行接着用(计数、跨流程的阶段)"), &dialog);
+    keep->setChecked(m_store->isKept(name));
+    keep->setToolTip(tr("每次流程开始不回到这里填的值，接着用上次的值；所有流程共用，程序重启也保留。\n"
+                        "流程改了它，变量那一格跟着变；在那一格改值就是重置(比如计数清零)"));
     auto *ask = new QCheckBox(tr("每次运行用到它的流程前问一下(序列号、批次、型号这类每次不一样的)"), &dialog);
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
@@ -1121,6 +978,7 @@ void FlowPanel::editVariableInput(const QString &name)
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
+    form->addRow(keep);
     form->addRow(ask);
     form->addRow(tr("说明"), label);
     form->addRow(tr("可选值"), choices);
@@ -1134,8 +992,10 @@ void FlowPanel::editVariableInput(const QString &name)
     QJsonObject variables = m_store->toJson().value("variables").toObject();
     QJsonObject object = variables.value(name).isObject() ? variables.value(name).toObject()
                                                           : QJsonObject{{"value", variables.value(name)}};
-    for (const char *key : {"ask", "label", "choices", "min", "max"})
+    for (const char *key : {"ask", "label", "choices", "min", "max", "static", "keep", "fileBy"})
         object.remove(QLatin1String(key));
+    if (keep->isChecked())
+        object.insert("static", true);
     if (ask->isChecked())
         object.insert("ask", true);
     if (!label->text().trimmed().isEmpty())

@@ -665,9 +665,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         // 文件区里的固件按 CRC 打标签(或者命名)，改一下变量就换了要传的固件
         for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
             const QString reference = QStringLiteral("${%1}").arg(it.key());
-            // 绑定文件的变量写明是哪种；普通文本变量的值也可以是文件名或标签
-            const QString kind = variableKinds.value(it.key(), tr("文本"));
-            m_file->addItem(tr("变量 %1  ·  %2「%3」").arg(it.key(), kind, it.value()), reference);
+            m_file->addItem(tr("变量 %1「%2」").arg(it.key(), it.value()), reference);
             if (step.file == reference)
                 m_file->setCurrentIndex(m_file->count() - 1);
         }
@@ -690,11 +688,21 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         note->setWordWrap(true);
         HelpText::attach(note);
 
+        // 文件写的是变量时，变量的值按什么去文件区找(以前是变量的「文件 · 按标签」，现在归这一步)
+        m_fileBy = new QComboBox(this);
+        m_fileBy->setObjectName(QStringLiteral("transferFileBy"));
+        m_fileBy->addItem(tr("先按文件名，再按标签"), int(FileStore::Match::Any));
+        m_fileBy->addItem(tr("只按标签(固件按 CRC 打标签时)"), int(FileStore::Match::Tag));
+        m_fileBy->addItem(tr("只按文件名"), int(FileStore::Match::Name));
+        m_fileBy->setCurrentIndex(qMax(0, m_fileBy->findData(int(step.fileBy))));
+        m_fileBy->setToolTip(tr("变量的值(比如 7583)去文件区里怎么找文件：只按标签找就不会被同名的文件抢走"));
         m_form->addRow(tr("文件"), m_file);
+        m_form->addRow(tr("变量按什么找"), m_fileBy);
         m_form->addRow(m_transfer);
         m_form->addRow(tr("传输失败时"), m_onFail);
         m_form->addRow(note);
         connect(m_file, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        connect(m_fileBy, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_transfer, &TransferOptionsEditor::changed, this, &StepDialog::refresh);
         break;
     }
@@ -893,6 +901,10 @@ QJsonObject StepDialog::buildJson() const
         break;
     case Step::Type::Transfer:
         json.insert("file", m_file->currentData().toString());
+        json.remove("fileBy");
+        // 只对写变量的有意义(选的是具体文件 / 标签时本来就知道是什么)
+        if (Automation::hasVariable(m_file->currentData().toString()) && m_fileBy->currentData().toInt() != int(FileStore::Match::Any))
+            json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
         json.insert("transfer", m_transfer->value().toJson());
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
@@ -942,6 +954,8 @@ void StepDialog::refresh()
         if (m_file->count() == 0)
             error = tr("文件区里还没有文件，先到「文件」标签添加");
     }
+    if (m_fileBy)  // 只有文件写的是变量时才要选按什么找
+        m_form->setRowVisible(m_fileBy, Automation::hasVariable(m_file->currentData().toString()));
     if (m_onTimeout)
         m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
     if (m_checkSource) {

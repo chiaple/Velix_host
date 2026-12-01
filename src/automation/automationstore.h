@@ -61,9 +61,6 @@ public:
     const QList<Flow> &flows() const { return m_flows; }
     const Flow *findFlow(const QString &id) const;
     const Variables &variables() const { return m_variables; }
-    // 变量拿来找文件时按什么找(只按标签 / 只按名字)，没设过的是 Any(都找)。
-    // 「传输文件」的 file 正好写成 "${这个变量}" 时，运行用的那份步骤带上这个设置
-    FileStore::Match variableFileBy(const QString &name) const { return m_variableFileBy.value(name, FileStore::Match::Any); }
     // 变量怎么填(运行前问、下拉、数字范围)，没设过的是默认(随便填)
     VariableInput variableInput(const QString &name) const { return m_variableInputs.value(name); }
     // 运行这个流程前要问的变量：流程(连同它调用的子流程)里用到的、设了 "ask" 的，按名字排
@@ -123,7 +120,6 @@ private:
     QList<Rule> m_rules;
     QList<Flow> m_flows;
     Variables m_variables;
-    QMap<QString, FileStore::Match> m_variableFileBy;  // 只存不是 Any 的
     QSet<QString> m_keptVariables;
     QMap<QString, VariableInput> m_variableInputs;  // 只存不是默认的
     QList<Rule> m_runtimeRules;

@@ -384,7 +384,7 @@ void SliderTile::openSettings()
     variable->addItem(tr("不绑定变量"), QString());
     if (m_automation) {
         for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it) {
-            if (m_automation->isKept(it.key()) && m_automation->variableFileBy(it.key()) == FileStore::Match::Any)
+            if (m_automation->isKept(it.key()))
                 variable->addItem(it.key(), it.key());
         }
     }

@@ -101,6 +101,7 @@ private:
     QComboBox *m_flow = nullptr;     // 调用
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
+    QComboBox *m_fileBy = nullptr;   // 传输：文件是变量时按什么找(名字和标签 / 只按标签 / 只按文件名)
     TransferOptionsEditor *m_transfer = nullptr;
     QLineEdit *m_recordFile = nullptr;      // 记录到表格：写到哪个 CSV
     QPlainTextEdit *m_columns = nullptr;    // 每行一列「列名 = 值」

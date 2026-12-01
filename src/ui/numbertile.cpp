@@ -92,7 +92,7 @@ void NumberTile::openSettings()
     variable->addItem(tr("请选择保留值的变量"), QString());
     if (m_store) {
         for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it)
-            if (m_store->isKept(it.key()) && m_store->variableFileBy(it.key()) == FileStore::Match::Any)
+            if (m_store->isKept(it.key()))
                 variable->addItem(it.key(), it.key());
     }
     if (!m_variable.isEmpty() && variable->findData(m_variable) < 0)
@@ -141,7 +141,6 @@ void NumberTile::openSettings()
         const QString name = variable->currentData().toString();
         buttons->button(QDialogButtonBox::Save)->setEnabled(
             minimum->value() < maximum->value() && m_store && m_store->isKept(name)
-            && m_store->variableFileBy(name) == FileStore::Match::Any
             && (command->currentData().toString().isEmpty()
                 || (m_commands && m_commands->indexOf(command->currentData().toString()) >= 0)));
     };

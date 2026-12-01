@@ -16,8 +16,9 @@ namespace Automation {
 
 namespace {
 
-// 「传输文件」的 file 正好是 "${变量}"、自己又没写 fileBy 时，按变量的设置补上 fileBy。
-// 在换变量之前做(换完就看不出用的是哪个变量了)；if 的分支、repeat 的循环体里也要找
+// 以前变量可以设成「文件 · 按标签 / 按文件名」("fileBy")，现在变量就是变量，按什么找文件归「传输文件」步骤。
+// 读老配置时：file 正好是 "${这个变量}"、自己又没写 fileBy 的传输步骤，补上变量原来的设置，运行起来跟以前一样。
+// if 的分支、repeat 的循环体里也要找
 void applyFileBy(QJsonArray &steps, const QMap<QString, FileStore::Match> &fileBy)
 {
     static const QRegularExpression whole(QStringLiteral(R"(^\$\{\s*([^}]*?)\s*\}$)"));
@@ -100,9 +101,6 @@ void AutomationStore::refreshRuntimeValues()
     for (const Flow &flow : std::as_const(m_flows)) {
         QStringList missing;
         QJsonObject object = flow.toJson();
-        QJsonArray steps = object.value("steps").toArray();
-        applyFileBy(steps, m_variableFileBy);
-        object.insert("steps", steps);
         const QJsonObject expanded = expandVariables(object, loadTime, &missing).toObject();
         for (const QString &name : std::as_const(runtimeNames))
             missing.removeAll(name);  // 运行中的变量本来就留到运行时再换(跟 load 一样)
@@ -126,7 +124,7 @@ void AutomationStore::refreshRuntimeValues()
 
 bool AutomationStore::setSharedValue(const QString &name, const QString &value)
 {
-    if (!isKept(name) || variableFileBy(name) != FileStore::Match::Any)
+    if (!isKept(name))
         return false;
     if (m_variables.value(name) == value) return true;
     // 跟流程改静态变量一样只发 keptValueChanged：拖滑条时每一下都会到这里，
@@ -334,8 +332,14 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
 
     QList<Flow> flows;
     for (const QJsonValue &value : json.value("flows").toArray()) {
+        QJsonObject object = value.toObject();
+        if (!variableFileBy.isEmpty()) {  // 老配置：变量上的 fileBy 挪到传输步骤上
+            QJsonArray steps = object.value("steps").toArray();
+            applyFileBy(steps, variableFileBy);
+            object.insert("steps", steps);
+        }
         Flow flow;
-        if (Flow::fromJson(value.toObject(), flow, &error))
+        if (Flow::fromJson(object, flow, &error))
             flows.append(flow);
         else
             problems.append(error);
@@ -373,11 +377,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     QList<Flow> runtimeFlows;
     for (const Flow &flow : std::as_const(flows)) {
         QStringList missing;
-        QJsonObject withFileBy = flow.toJson();
-        QJsonArray steps = withFileBy.value("steps").toArray();
-        applyFileBy(steps, variableFileBy);
-        withFileBy.insert("steps", steps);
-        const QJsonObject expanded = expandVariables(withFileBy, loadTime, &missing).toObject();
+        const QJsonObject expanded = expandVariables(flow.toJson(), loadTime, &missing).toObject();
         for (const QString &name : std::as_const(runtimeNames))
             missing.removeAll(name);  // 运行中的变量本来就要留到运行时
         Flow runtime;
@@ -433,7 +433,6 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     m_rules = rules;
     m_flows = flows;
     m_variables = variables;
-    m_variableFileBy = variableFileBy;
     m_keptVariables = keptVariables;
     m_variableInputs = variableInputs;
     m_runtimeRules = runtimeRules;
@@ -474,15 +473,12 @@ QJsonObject AutomationStore::toJson() const
     if (!m_variables.isEmpty()) {
         QJsonObject variables;
         for (auto it = m_variables.cbegin(); it != m_variables.cend(); ++it) {
-            const FileStore::Match by = variableFileBy(it.key());
             const VariableInput input = variableInput(it.key());
-            if (by == FileStore::Match::Any && !isKept(it.key()) && input.isDefault()) {
+            if (!isKept(it.key()) && input.isDefault()) {
                 variables.insert(it.key(), it.value());  // 只有值：照以前的简单写法
                 continue;
             }
             QJsonObject object{{"value", it.value()}};
-            if (by != FileStore::Match::Any)
-                object.insert("fileBy", FileStore::matchKey(by));
             if (isKept(it.key()))
                 object.insert("static", true);
             if (input.ask)
@@ -512,7 +508,6 @@ QStringList AutomationStore::restore(const QJsonObject &json, const CommandStore
     m_rules.clear();
     m_flows.clear();
     m_variables.clear();
-    m_variableFileBy.clear();
     m_keptVariables.clear();
     m_variableInputs.clear();
     m_runtimeRules.clear();

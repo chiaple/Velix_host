@@ -81,10 +81,7 @@ private:
     void removeRule(const QString &id);
     void newVariable();
     // keep：保留的变量(流程之间不重置、写回配置)
-    void setVariable(const QString &name, const QString &value, FileStore::Match fileBy, bool keep);
-    // 填变量的下拉框：按文件夹分组，按标签找就只列标签(后面跟着文件名)，按名字找就只列文件名，不限就都列。
-    // 返回「显示的文字 → 变量的值」，选了一项或者搜索选中以后，用它换回真正的值
-    QHash<QString, QString> fillVariableBox(QComboBox *box, FileStore::Match fileBy) const;
+    void setVariable(const QString &name, const QString &value, bool keep);
     void removeVariable(const QString &name);
     // 变量卡片的 ⚙：运行前询问、问的时候的说明、可选值、数字范围
     void editVariableInput(const QString &name);
