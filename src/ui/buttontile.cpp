@@ -152,6 +152,8 @@ void ButtonTile::refreshButton()
     setDragHandle(m_trigger == QLatin1String("release") ? m_button : nullptr);
     m_button->installEventFilter(this);
     m_button->setText(displayLabel());
+    m_button->setProperty("tone", m_tone == QLatin1String("default") ? QVariant() : QVariant(m_tone));
+    Theme::repolish(m_button);
     QString tip;
     if (!m_flowId.isEmpty())
         tip = m_automation && m_automation->findFlow(m_flowId)
@@ -175,6 +177,13 @@ void ButtonTile::openSettings()
 
     auto *label = new QLineEdit(m_label, &dialog);
     label->setMinimumWidth(240);
+    auto *tone = new QComboBox(&dialog);
+    tone->setObjectName(QStringLiteral("buttonTone"));
+    tone->addItem(tr("默认（强调色）"), QStringLiteral("default"));
+    tone->addItem(tr("成功（绿色）"), QStringLiteral("success"));
+    tone->addItem(tr("警示（琥珀）"), QStringLiteral("warning"));
+    tone->addItem(tr("危险（红色）"), QStringLiteral("danger"));
+    tone->setCurrentIndex(qMax(0, tone->findData(m_tone)));
     auto *action = new QComboBox(&dialog);
     action->addItem(tr("发送指令"));
     action->addItem(tr("运行自动化流程"));
@@ -190,7 +199,7 @@ void ButtonTile::openSettings()
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号(itemData)，空 = 自己填
     auto *source = new QComboBox(&dialog);
-    source->addItem(tr("自己填写命令"), QString());
+    source->addItem(tr("自定义命令"), QString());
     if (m_commands) {
         for (int i = 0; i < m_commands->count(); ++i) {
             const Command &item = m_commands->at(i);
@@ -223,7 +232,7 @@ void ButtonTile::openSettings()
     trigger->setCurrentIndex(trigger->findData(m_trigger));
     auto *releaseSource = new QComboBox(&dialog);
     releaseSource->setObjectName(QStringLiteral("releaseCommandSource"));
-    releaseSource->addItem(tr("自己填写命令"), QString());
+    releaseSource->addItem(tr("自定义命令"), QString());
     if (m_commands) for (int i = 0; i < m_commands->count(); ++i)
         releaseSource->addItem(m_commands->at(i).name, m_commands->at(i).id);
     if (!m_releaseCommandId.isEmpty() && releaseSource->findData(m_releaseCommandId) < 0)
@@ -296,7 +305,7 @@ void ButtonTile::openSettings()
             if (bound)
                 preview->setText(tr("点按钮发送：%1").arg(bound->content));
             else if (command->text().trimmed().isEmpty())
-                preview->setText(tr("还没填命令：点按钮会打开这个设置"));
+                preview->setText(tr("尚未配置命令：点击按钮将打开设置窗口"));
             else
                 preview->setText(tr("点按钮发送：%1").arg(command->text().trimmed()));
         } else {
@@ -315,6 +324,7 @@ void ButtonTile::openSettings()
     connect(command, &QLineEdit::textChanged, &dialog, refresh);
 
     form->addRow(tr("按钮文字"), label);
+    form->addRow(tr("按钮样式"), tone);
     form->addRow(tr("触发时机"), trigger);
     form->addRow(tr("执行动作"), action);
     form->addRow(tr("流程"), flow);
@@ -338,6 +348,7 @@ void ButtonTile::openSettings()
     m_releaseEnding = releaseEnding->currentData().toByteArray();
     m_commandId = source->currentData().toString();
     m_flowId = action->currentIndex() == 1 ? flow->currentData().toString() : QString();
+    m_tone = tone->currentData().toString();
     m_label = label->text().trimmed();
     if (!m_flowId.isEmpty() && m_label == tr("按钮")) m_label.clear();
     if (m_label.isEmpty() && m_commandId.isEmpty() && m_flowId.isEmpty())
@@ -354,6 +365,7 @@ QJsonObject ButtonTile::saveSettings() const
 {
     return {
         {"label", m_label},
+        {"tone", m_tone},
         {"command", m_command},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
@@ -374,6 +386,10 @@ void ButtonTile::loadSettings(const QJsonObject &settings)
     m_releaseCommand = settings.value("releaseCommand").toString();
     m_releaseEnding = settings.value("releaseEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_label = settings.value("label").toString(m_label);
+    m_tone = settings.value("tone").toString(QStringLiteral("default"));
+    if (m_tone != QLatin1String("success") && m_tone != QLatin1String("warning")
+        && m_tone != QLatin1String("danger"))
+        m_tone = QStringLiteral("default");
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_commandId = settings.value("commandId").toString();

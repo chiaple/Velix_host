@@ -37,7 +37,7 @@ MqttPanel::MqttPanel(QWidget *parent)
     m_publish->setPlaceholderText(tr("发：设备订阅的主题"));
     m_publish->setToolTip(tr("终端、指令、按钮发的东西发到这个主题"));
     m_settingsButton->setObjectName(QStringLiteral("settingsButton"));
-    m_settingsButton->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(m_settingsButton, QStringLiteral("settings"), QStringLiteral("iconText"), 15);
     m_settingsButton->setToolTip(tr("客户端 ID、用户名、密码、保活时间"));
 
     auto *layout = new QHBoxLayout(this);
@@ -98,7 +98,7 @@ void MqttPanel::openSettings()
     keepAlive->setRange(5, 3600);
     keepAlive->setValue(m_keepAlive);
     keepAlive->setSuffix(tr(" 秒"));
-    auto *newline = new QCheckBox(tr("每条消息后面没有换行就补一个(终端里一条一行)"), &dialog);
+    auto *newline = new QCheckBox(tr("消息末尾无换行时自动补换行"), &dialog);
     newline->setChecked(m_appendNewline);
     auto *note = new QLabel(tr("设备发的是 JustFloat 这类二进制波形时，把补换行去掉"), &dialog);
     note->setProperty("role", "note");

@@ -282,7 +282,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *addPageButton = new QToolButton(this);
     m_addButtons.append(addPageButton);
     addPageButton->setObjectName(QStringLiteral("addPageButton"));
-    addPageButton->setText(QStringLiteral("＋"));
+    Theme::setButtonIcon(addPageButton, QStringLiteral("plus"), QStringLiteral("iconText"), 13);
     addPageButton->setToolTip(tr("新建空白页面"));
     connect(addPageButton, &QToolButton::clicked, this, [this] { addPage(); });
     m_tabBar->setTabsClosable(true);
@@ -312,7 +312,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     // 标题左边的 «：收起工作台，侧边栏铺满窗口(比如只用流程、指令的时候)
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));  // 跟侧边栏的 » « 一个样子
-    collapse->setText(QStringLiteral("«"));
+    Theme::setButtonIcon(collapse, QStringLiteral("chevrons-left"), QStringLiteral("iconText"), 14);
     collapse->setToolTip(tr("收起工作台，侧边栏占满整个窗口"));
     connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
 
@@ -352,7 +352,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     m_strip = new QWidget(this);
     auto *expand = new QToolButton(m_strip);
     expand->setObjectName(QStringLiteral("sidebarToggle"));
-    expand->setText(QStringLiteral("»"));
+    Theme::setButtonIcon(expand, QStringLiteral("chevrons-right"), QStringLiteral("iconText"), 14);
     expand->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
     auto *stripLayout = new QVBoxLayout(m_strip);
@@ -652,7 +652,7 @@ void Workspace::renamePage(int index)
     if (index < 0 || m_layoutLocked)
         return;
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("页面改名"), tr("页面名称："),
+    const QString name = QInputDialog::getText(this, tr("重命名页面"), tr("页面名称："),
                                                QLineEdit::Normal, m_tabBar->tabText(index), &ok);
     if (ok && !name.trimmed().isEmpty())
         m_tabBar->setTabText(index, name.trimmed());
@@ -894,7 +894,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
     fillQuickMenu(&menu, nullptr, canvas, pos);
     menu.addAction(tr("更多控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
     menu.addSeparator();
-    menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示这一页"), this,
+    menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示当前页"), this,
                    [this] { emit presentRequested(!m_presenting); });
     // 展示用的功能收进「实验」子菜单，不跟常用的混在一起
     QMenu *experimental = menu.addMenu(tr("实验"));
@@ -1182,7 +1182,7 @@ void Workspace::editFrameInterval()
     auto *value = new QDoubleSpinBox(&dialog);
     value->setDecimals(3);
     value->setRange(0.0, 1e6);
-    value->setSpecialValueText(tr("不设(显示帧号)"));
+    value->setSpecialValueText(tr("未设置(按帧号显示)"));
     value->setMinimumWidth(160);
 
     auto setMicroseconds = [unit, value](double us) {
@@ -1197,9 +1197,9 @@ void Workspace::editFrameInterval()
     auto *measuredLabel = new QLabel(measured > 0.0 ? tr("实测约 %1(每秒 %L2 帧，最近 5 秒平均)")
                                                           .arg(FrameTime::formatInterval(measured))
                                                           .arg(qRound(rate))
-                                                    : tr("还没收到数据，测不出来"),
+                                                    : tr("尚未收到数据，无法测算"),
                                      &dialog);
-    auto *useMeasured = new QPushButton(tr("用实测值"), &dialog);
+    auto *useMeasured = new QPushButton(tr("采用实测值"), &dialog);
     useMeasured->setEnabled(measured > 0.0);
     connect(useMeasured, &QPushButton::clicked, &dialog, [setMicroseconds, measured] { setMicroseconds(measured); });
 
@@ -1220,7 +1220,8 @@ void Workspace::editFrameInterval()
     // 时间戳通道：设备每帧带一路时间，横轴的时刻按它算，丢帧也准
     auto *stampChannel = new QComboBox(&dialog);
     stampChannel->setObjectName(QStringLiteral("timestampChannel"));
-    stampChannel->addItem(tr("不用(按上面的 Δt 算)"), QString());
+    stampChannel->addItem(tr("不使用"), QString());
+    stampChannel->setToolTip(tr("不使用时按上方采样间隔 Δt 计算横轴时间"));
     for (int i = 0; i < m_store->count(); ++i) {
         const QString name = m_store->channel(i).name;
         if (stampChannel->findData(name) < 0)
@@ -1230,9 +1231,10 @@ void Workspace::editFrameInterval()
         stampChannel->addItem(m_window->timestampChannel(), m_window->timestampChannel());  // 通道还没来：留着原来选的
     stampChannel->setCurrentIndex(qMax(0, stampChannel->findData(m_window->timestampChannel())));
     auto *stampUnit = new QComboBox(&dialog);
-    stampUnit->addItem(tr("µs(通道里 1 = 1 µs)"), 1.0);
-    stampUnit->addItem(tr("ms(通道里 1 = 1 ms)"), 1e3);
-    stampUnit->addItem(tr("s(通道里 1 = 1 s)"), 1e6);
+    stampUnit->addItem(QStringLiteral("µs"), 1.0);
+    stampUnit->addItem(QStringLiteral("ms"), 1e3);
+    stampUnit->addItem(QStringLiteral("s"), 1e6);
+    stampUnit->setToolTip(tr("时间戳通道数值 1 对应的时间单位"));
     stampUnit->setCurrentIndex(qMax(0, stampUnit->findData(m_window->timestampUnitUs())));
     auto updateStamp = [=] { stampUnit->setEnabled(!stampChannel->currentData().toString().isEmpty()); };
     connect(stampChannel, &QComboBox::currentIndexChanged, &dialog, updateStamp);

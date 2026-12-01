@@ -40,12 +40,12 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     , m_bitrate(new QComboBox(this))
     , m_canFd(new QCheckBox(QStringLiteral("CAN FD"), this))
     , m_dataBitrate(new QComboBox(this))
-    , m_listenOnly(new QCheckBox(tr("只听"), this))
+    , m_listenOnly(new QCheckBox(tr("仅监听"), this))
     , m_showFrames(new QCheckBox(tr("终端列出每帧"), this))
     , m_layer(new QComboBox(this))
     , m_dbc(new QLabel(this))
-    , m_chooseDbc(new QPushButton(tr("选 .dbc…"), this))
-    , m_clearDbc(new QPushButton(tr("不用"), this))
+    , m_chooseDbc(new QPushButton(tr("选择 .dbc…"), this))
+    , m_clearDbc(new QPushButton(tr("清除"), this))
 {
     for (const QString &plugin : CanBusSource::plugins())
         m_plugin->addItem(pluginLabel(plugin), plugin);
@@ -63,7 +63,7 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     m_canFd->setToolTip(tr("CAN FD：一帧最多 64 字节，数据段可以更快。卡和总线都要支持"));
     m_listenOnly->setToolTip(tr("只听不发：接到正在跑的车 / 设备上，上位机不往总线上发报文"));
     m_showFrames->setToolTip(tr("选了 .dbc 时终端默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
-    m_layer->addItem(tr("不解读"), QStringLiteral("none"));
+    m_layer->addItem(tr("不解析"), QStringLiteral("none"));
     m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
     m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));
     m_layer->setToolTip(tr("终端列出的每帧后面写上它在这种协议里是什么"));
@@ -79,7 +79,7 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     connect(m_bitrate, &QComboBox::currentIndexChanged, this, &ConnectionPanel::summaryChanged);
     connect(m_canFd, &QCheckBox::toggled, m_dataBitrate, &QWidget::setEnabled);
     connect(m_chooseDbc, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("选 .dbc 文件"), m_dbcPath, tr("CAN 数据库 (*.dbc);;所有文件 (*)"));
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择 .dbc 文件"), m_dbcPath, tr("CAN 数据库 (*.dbc);;所有文件 (*)"));
         if (!path.isEmpty()) {
             m_dbcPath = path;
             updateDbcLabel();

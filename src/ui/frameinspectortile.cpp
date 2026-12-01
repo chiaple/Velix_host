@@ -80,8 +80,8 @@ FrameInspectorTile::FrameInspectorTile(const QString &title, FrameLog *log, Chan
     m_lastSequence = m_log->lastSequence();  // 只看从现在起收到的
 
     m_filter->addItem(tr("全部"), int(Filter::All));
-    m_filter->addItem(tr("只看数据帧"), int(Filter::Frames));
-    m_filter->addItem(tr("只看有问题的"), int(Filter::Problems));
+    m_filter->addItem(tr("仅显示数据帧"), int(Filter::Frames));
+    m_filter->addItem(tr("仅显示异常帧"), int(Filter::Problems));
     m_filter->setToolTip(tr("有问题的：校验不对、帧尾不对被丢掉的，和谁都认不出的字节"));
     connect(m_filter, &QComboBox::currentIndexChanged, this, &FrameInspectorTile::rebuild);
 

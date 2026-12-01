@@ -25,6 +25,7 @@
 #include "data/channelstore.h"
 #include "ui/helptext.h"
 #include "ui/lineending.h"
+#include "ui/theme.h"
 
 SelectTile::SelectTile(const QString &title, ChannelStore *store, QWidget *parent)
     : Tile(title, parent)
@@ -183,7 +184,8 @@ void SelectTile::openSettings()
         command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         command->setPlaceholderText(tr("发送的命令，比如 MODE 1"));
         auto *remove = new QToolButton(widget);
-        remove->setText(QStringLiteral("✕"));
+        remove->setObjectName(QStringLiteral("closeButton"));
+        Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
         remove->setToolTip(tr("删掉这一行"));
 
         auto *layout = new QHBoxLayout(widget);
@@ -208,7 +210,7 @@ void SelectTile::openSettings()
     for (const Option &option : m_options)
         addRow(option);
 
-    auto *add = new QPushButton(tr("＋ 加一项"), &dialog);
+    auto *add = new QPushButton(tr("＋ 添加项"), &dialog);
     add->setProperty("size", "small");
     connect(add, &QPushButton::clicked, &dialog, [&] {
         qint64 next = 0;
@@ -227,7 +229,7 @@ void SelectTile::openSettings()
     LineEnding::populate(ending, m_lineEnding);
 
     auto *feedback = new QComboBox(&dialog);
-    feedback->addItem(tr("不跟，选了就停在那一项"), -1);
+    feedback->addItem(tr("不绑定(选择后保持选中项)"), -1);
     const int count = qMax(m_store->count(), m_feedbackChannel + 1);
     for (int i = 0; i < count; ++i) {
         const QString name = i < m_store->count() ? m_store->channel(i).name : QStringLiteral("CH%1").arg(i);
@@ -260,7 +262,7 @@ void SelectTile::openSettings()
     form->addRow(scroll);
     form->addRow(add);
     form->addRow(tr("行尾"), ending);
-    form->addRow(tr("显示跟着"), feedback);
+    form->addRow(tr("状态绑定通道"), feedback);
     form->addRow(error);
     form->addRow(buttons);
     dialog.resize(520, dialog.sizeHint().height());

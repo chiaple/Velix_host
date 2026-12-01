@@ -189,7 +189,7 @@ QToolButton#updateNotice {
 /* 连上设备：整条状态栏变成绿底白字(像 VS Code)。比强调绿深一点，白字看得清 */
 QStatusBar[connected="true"] {
     background: @connectedBg;
-    border-top: 1px solid @connectedBg;
+    border-top: 2px solid @success;
     color: @onConnected;
 }
 
@@ -200,22 +200,22 @@ QStatusBar[connected="true"] QToolButton {
 }
 
 QStatusBar[connected="true"] QToolButton:hover {
-    background: rgba(255, 255, 255, 0.15);
+    background: @successSoft;
 }
 
-/* 传文件时状态栏里的进度条和「取消」：在绿底上用半透明的深色底、白色进度 */
+/* 传文件时状态栏里的进度条和「取消」 */
 QStatusBar[connected="true"] QProgressBar {
-    background: rgba(0, 0, 0, 0.25);
-    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: @successSoft;
+    border: 1px solid @success;
 }
 
 QStatusBar[connected="true"] QProgressBar::chunk {
-    background: @onConnected;
+    background: @success;
 }
 
 QStatusBar[connected="true"] QPushButton {
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: @surfaceBg;
+    border: 1px solid @strongBorder;
     color: @onConnected;
 }
 
@@ -327,6 +327,48 @@ QPushButton#commandButton:hover {
 
 QPushButton#commandButton:pressed {
     background: @accent;
+}
+
+QPushButton#commandButton[tone="success"] {
+    background: @successSoft;
+    border-color: @success;
+}
+
+QPushButton#commandButton[tone="success"]:hover {
+    background: @successSoftHover;
+}
+
+QPushButton#commandButton[tone="success"]:pressed {
+    background: @success;
+    color: #ffffff;
+}
+
+QPushButton#commandButton[tone="warning"] {
+    background: @warningSoft;
+    border-color: @warning;
+}
+
+QPushButton#commandButton[tone="warning"]:hover {
+    background: @warningSoftHover;
+}
+
+QPushButton#commandButton[tone="warning"]:pressed {
+    background: @warning;
+    color: #ffffff;
+}
+
+QPushButton#commandButton[tone="danger"] {
+    background: @dangerSoft;
+    border-color: @danger;
+}
+
+QPushButton#commandButton[tone="danger"]:hover {
+    background: @dangerSoftHover;
+}
+
+QPushButton#commandButton[tone="danger"]:pressed {
+    background: @danger;
+    color: #ffffff;
 }
 
 /* 开关控件：拨动开关旁边的字，跟按钮控件上的字一样大 */
@@ -523,7 +565,7 @@ QTabBar::tab:hover {
 
 /* 侧边栏的标签：五个挤在一起，左右留白收窄 */
 QTabWidget#sidebarTabs > QTabBar::tab {
-    padding: 8px 9px;
+    padding: 8px 14px;
 }
 
 QTabBar::tab:selected {
@@ -744,17 +786,14 @@ QMenu::separator {
     margin: 4px 6px;
 }
 
-/* 数值显示控件 */
+/* 数值显示控件（字号随控件尺寸动态调整） */
 QLabel[role="bigValue"] {
     color: @text;
-    font-size: 26px;
     font-weight: 600;
 }
 
 QLabel[role="unit"] {
     color: @mutedText;
-    font-size: 13px;
-    padding-bottom: 4px;
 }
 
 /* 枚举显示控件：数值换成的文字。每一项可以选一种颜色，代码里只设 state 属性 */
@@ -811,8 +850,7 @@ QToolButton#settingsButton {
     border: 1px solid @buttonBorder;
     border-radius: 6px;
     color: @iconText;
-    font-size: 16px;
-    padding: 4px 9px;
+    padding: 5px 8px;
     min-height: 20px;
 }
 

@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 
 #include "comm/simulatedsource.h"
+#include "ui/helptext.h"
 
 SimulatedPanel::SimulatedPanel(QWidget *parent)
     : ConnectionPanel(parent)
@@ -18,6 +19,7 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
                                "状态(停机 / 运行 / 警告 / 故障)、风矢量和几行文字；发 f / e 会像 Bootloader 一样收文件"),
                             this);
     note->setProperty("role", "note");
+    HelpText::attach(note);
     m_array->setToolTip(tr("一行一行排的 48 路温度 T1-1 ~ T6-8，从 CH16 开始；故障时右上角会多一块很烫的地方。下次连接时生效"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -47,6 +49,7 @@ SimulatedPanel::SimulatedPanel(QWidget *parent)
                                        "建议先用 5000 帧/秒、8 通道，逐步增加负载；示波器可开启帧率显示观察。"), this);
     stressNote->setProperty("role", "note");
     stressNote->setWordWrap(true);
+    HelpText::attach(stressNote);
     layout->addWidget(stressNote);
     fields->setEnabled(false);
     connect(m_performance, &QCheckBox::toggled, this, [this, fields](bool enabled) {

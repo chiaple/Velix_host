@@ -335,7 +335,7 @@ void WaterfallTile::openSettings()
     rate->setRange(0.0, 100e6);
     rate->setDecimals(2);
     rate->setSuffix(tr(" Hz"));
-    rate->setSpecialValueText(tr("自动(设了 Δt 用 1/Δt，否则用实测帧率)"));
+    rate->setSpecialValueText(tr("自动(优先使用 1/Δt，否则使用实测帧率)"));
     rate->setValue(m_manualRate);
     rate->setMinimumWidth(220);
 

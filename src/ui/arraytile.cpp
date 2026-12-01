@@ -319,7 +319,7 @@ bool ArrayTile::autoDetect()
 
 void ArrayTile::fillContextMenu(QMenu *menu)
 {
-    menu->addAction(tr("把现在的存为参考"), m_view, [this] {
+    menu->addAction(tr("将当前帧存为参考"), m_view, [this] {
         m_view->reference = m_view->currentValues();
         m_view->update();
     });

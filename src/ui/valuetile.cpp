@@ -3,11 +3,15 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QResizeEvent>
 #include <QSpinBox>
 #include <QTimer>
+#include <QVBoxLayout>
 
 #include <cmath>
 
@@ -16,22 +20,32 @@
 ValueTile::ValueTile(const QString &title, ChannelStore *store, QWidget *parent)
     : Tile(title, parent)
     , m_store(store)
-    , m_value(new QLabel(this))
-    , m_unit(new QLabel(this))
+    , m_content(new QWidget(this))
+    , m_value(new QLabel(m_content))
+    , m_unit(new QLabel(m_content))
 {
     m_value->setProperty("role", "bigValue");
-    m_value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_value->setAlignment(Qt::AlignCenter);
+    m_value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_unit->setProperty("role", "unit");
+    m_unit->setVisible(false);
 
-    auto *content = new QWidget(this);
-    auto *layout = new QHBoxLayout(content);
-    layout->setContentsMargins(4, 0, 4, 0);  // 缩放把手平时藏着、移上来才浮在角上，不用另外留位置
-    layout->setSpacing(6);
-    layout->addWidget(m_value, 1);
-    layout->addWidget(m_unit, 0, Qt::AlignBottom);
+    auto *row = new QHBoxLayout();
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(6);
+    row->addStretch(1);
+    row->addWidget(m_value, 0, Qt::AlignBottom);
+    row->addWidget(m_unit, 0, Qt::AlignBottom);
+    row->addStretch(1);
+
+    auto *outer = new QVBoxLayout(m_content);
+    outer->setContentsMargins(6, 16, 6, 4);
+    outer->addStretch(1);
+    outer->addLayout(row);
+    outer->addStretch(1);
 
     enableSettings();
-    setContent(content);
+    setContent(m_content);
 
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &ValueTile::refresh);
@@ -39,11 +53,59 @@ ValueTile::ValueTile(const QString &title, ChannelStore *store, QWidget *parent)
     refresh();
 }
 
+void ValueTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    updateFontSize();
+}
+
+void ValueTile::titleSizeChanged(const QSize &size)
+{
+    m_titleHeight = size.height();
+    if (auto *outer = qobject_cast<QVBoxLayout *>(m_content->layout()))
+        outer->setContentsMargins(6, qMax(16, m_titleHeight + 4), 6, 4);
+    updateFontSize();
+}
+
+void ValueTile::updateFontSize()
+{
+    const QSize box = m_content->size().isEmpty() ? size() : m_content->size();
+    const int availW = qMax(60, box.width() - 16);
+    const int availH = qMax(24, box.height() - qMax(16, m_titleHeight + 4) - 8);
+    int px = qBound(18, int(availH * 0.56), 48);
+
+    QFont valFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    valFont.setWeight(QFont::DemiBold);
+    const QString unitText = m_unit->isVisible() ? m_unit->text() : QString();
+    const QString valText = m_value->text();
+
+    while (px > 18) {
+        valFont.setPixelSize(px);
+        QFont unitFont = font();
+        unitFont.setPixelSize(qMax(12, qRound(px * 0.45)));
+        const int w = QFontMetrics(valFont).horizontalAdvance(valText)
+                      + (unitText.isEmpty() ? 0 : 6 + QFontMetrics(unitFont).horizontalAdvance(unitText));
+        if (w <= availW)
+            break;
+        px -= 2;
+    }
+
+    valFont.setPixelSize(px);
+    m_value->setFont(valFont);
+
+    QFont unitFont = font();
+    unitFont.setPixelSize(qMax(12, qRound(px * 0.45)));
+    m_unit->setFont(unitFont);
+    m_unit->setContentsMargins(0, 0, 0, qMax(1, px / 12));
+}
+
 void ValueTile::refresh()
 {
     if (m_channel >= m_store->count() || m_store->channel(m_channel).samples.isEmpty()) {
         m_value->setText(QStringLiteral("—"));
         m_unit->clear();
+        m_unit->setVisible(false);
+        updateFontSize();
         return;
     }
 
@@ -51,6 +113,8 @@ void ValueTile::refresh()
     const float value = channel.samples.last();
     m_value->setText(std::isfinite(value) ? QString::number(value, 'f', m_decimals) : QStringLiteral("—"));
     m_unit->setText(channel.unit);
+    m_unit->setVisible(!channel.unit.isEmpty());
+    updateFontSize();
 }
 
 void ValueTile::openSettings()

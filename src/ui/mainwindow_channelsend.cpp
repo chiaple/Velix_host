@@ -187,7 +187,7 @@ void MainWindow::configureChannelSend(int channelIndex)
         profiles->addItem(item.value("name").toString(), item.value("id").toString());
     }
     auto *newProfile = new QPushButton(tr("新建"), &dialog);
-    auto *renameProfile = new QPushButton(tr("改名"), &dialog);
+    auto *renameProfile = new QPushButton(tr("重命名"), &dialog);
     auto *deleteProfile = new QPushButton(tr("删除"), &dialog);
     auto *profileRow = new QHBoxLayout;
     profileRow->addWidget(profiles, 1);
@@ -402,7 +402,7 @@ void MainWindow::configureChannelSend(int channelIndex)
     });
     connect(renameProfile, &QPushButton::clicked, &dialog, [this, &dialog, profiles, currentSender] {
         bool ok = false;
-        const QString name = QInputDialog::getText(&dialog, tr("发送配置改名"), tr("名称"),
+        const QString name = QInputDialog::getText(&dialog, tr("重命名发送配置"), tr("名称"),
                                                    QLineEdit::Normal, profiles->currentText(), &ok).trimmed();
         if (!ok || name.isEmpty()) return;
         const int duplicate = profiles->findText(name);

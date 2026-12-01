@@ -22,7 +22,7 @@ RttPanel::RttPanel(QWidget *parent)
     , m_serial(new QLineEdit(this))
     , m_library(new QLabel(this))
     , m_chooseLibrary(new QPushButton(tr("选择…"), this))
-    , m_autoLibrary(new QPushButton(tr("自动找"), this))
+    , m_autoLibrary(new QPushButton(tr("自动查找"), this))
 {
     m_device->setPlaceholderText(tr("比如 STM32F407VG"));
     m_device->setToolTip(tr("芯片型号，写法跟 J-Link 的芯片列表一样(J-Flash、Ozone 里选的那个)。\n"

@@ -184,9 +184,9 @@ ImageCropDialog::ImageCropDialog(const QPixmap &source, int rotation, double asp
     HelpText::attach(note);
 
     m_zoom->setRange(kSliderScale, int(CropView::kMaxZoom * kSliderScale));
-    auto *reset = new QPushButton(tr("用整张图"), this);
-    auto *rotateLeft = new QPushButton(tr("向左转 90°"), this);
-    auto *rotateRight = new QPushButton(tr("向右转 90°"), this);
+    auto *reset = new QPushButton(tr("使用整张图片"), this);
+    auto *rotateLeft = new QPushButton(tr("逆时针旋转 90°"), this);
+    auto *rotateRight = new QPushButton(tr("顺时针旋转 90°"), this);
     auto *zoomRow = new QHBoxLayout;
     zoomRow->addWidget(rotateLeft);
     zoomRow->addWidget(rotateRight);

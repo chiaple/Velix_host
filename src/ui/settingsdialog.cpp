@@ -115,13 +115,12 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     auto *applyButton = new QPushButton(tr("应用"), this);
     auto *cancelButton = new QPushButton(tr("取消"), this);
     auto *okButton = new QPushButton(tr("确定"), this);
+    okButton->setProperty("role", "primary");
     okButton->setDefault(true);
     applyButton->setToolTip(tr("保存现在的设置，窗口不关"));
     auto applyAll = [this] {
         if (m_applyServer)
             m_applyServer();
-        if (m_showHelp)
-            HelpText::setShown(m_showHelp->isChecked());
         if (m_timelineSmooth)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
@@ -272,7 +271,7 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
         delays.append(currentDelay);
     std::sort(delays.begin(), delays.end());
     for (int ms : delays)
-        delayBox->addItem(ms == 0 ? tr("0(当场算)") : tr("%1 ms").arg(ms), ms);
+        delayBox->addItem(ms == 0 ? tr("0(同步计算)") : tr("%1 ms").arg(ms), ms);
     delayBox->setCurrentIndex(delayBox->findData(currentDelay));
     delayRow->addWidget(new QLabel(tr("function 最长延时"), widget));
     delayRow->addWidget(delayBox);
@@ -293,7 +292,8 @@ QWidget *SettingsDialog::makeDataPage(const SettingsActions &actions)
     layout->insertWidget(layout->count() - 1, delayHint);
 
     // 录制时同时存 CSV：缓冲区装不下的长时间记录，解析好的数据直接能用 Excel / Python 打开
-    auto *recordCsv = new QCheckBox(tr("录制时同时存一份 CSV(解析后的通道数据，跟录制文件同名)"), widget);
+    auto *recordCsv = new QCheckBox(tr("录制时同步导出 CSV"), widget);
+    recordCsv->setToolTip(tr("将解析后的通道数据导出为与录制文件同名的 CSV"));
     recordCsv->setChecked(QSettings().value(QStringLiteral("data/recordCsv"), false).toBool());
     connect(recordCsv, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("data/recordCsv"), on); });
     auto *recordHint = new QLabel(tr("「录制」本来就是边收边写盘(原始字节，.vxrec，回放时重新解析)，录多久都行，不受缓冲区限制。\n"
@@ -349,15 +349,8 @@ QWidget *SettingsDialog::makeConfigPage(const SettingsActions &actions)
 
 QWidget *SettingsDialog::makeGeneralPage()
 {
-    auto *widget = page(tr("常规"),
-                        tr("界面上的说明文字(虚线框里的提示、对话框里的灰字说明、侧边栏空着时的引导)"
-                           "可以在这里关掉，省出地方。报错和预览不受影响，一直显示。"),
-                        m_pages);
+    auto *widget = page(tr("常规"), QString(), m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
-    m_showHelp = new QCheckBox(tr("显示说明文字"), widget);
-    m_showHelp->setChecked(HelpText::shown());
-    m_showHelp->setToolTip(tr("刚开始用时建议打开；熟悉了可以关掉，需要时再回来打开"));
-    layout->insertWidget(layout->count() - 1, m_showHelp);
 
     // 平滑的两个总开关(原来纵轴平滑在每个波形的右键菜单里，收到这里统一管)
     m_timelineSmooth = new QCheckBox(tr("时间轴平滑"), widget);
@@ -374,7 +367,7 @@ QWidget *SettingsDialog::makeGeneralPage()
     fpsRow->addWidget(new QLabel(tr("示波器刷新率"), widget));
     m_waveformFps = new QComboBox(widget);
     m_waveformFps->setObjectName(QStringLiteral("waveformMaxFps"));
-    m_waveformFps->addItem(tr("跟屏幕一样"), 0);
+    m_waveformFps->addItem(tr("跟随屏幕刷新率"), 0);
     for (int fps : {120, 60, 30})
         m_waveformFps->addItem(tr("最高 %1 Hz").arg(fps), fps);
     const int currentFps = m_waveformFps->findData(Smoothing::waveformMaxFps());
@@ -439,12 +432,12 @@ QWidget *SettingsDialog::makeLogPage()
     folderRow->addWidget(reset);
     layout->insertLayout(at++, folderRow);
 
-    m_saveTraffic = new QCheckBox(tr("把收发记录存成文件"), widget);
+    m_saveTraffic = new QCheckBox(tr("保存收发记录到文件"), widget);
     m_saveTraffic->setChecked(LogSettings::saveTraffic());
     m_saveTraffic->setToolTip(tr("终端里收到的(←)、发出的(→)、自动化日志(⚙)、提示(•)，每行带日期时间，按天一个文件，"
                                  "一个文件超过 50 MB 另起一个。收到的文字显示不过来时也照记；二进制波形帧不记"));
     layout->insertWidget(at++, m_saveTraffic);
-    m_saveReports = new QCheckBox(tr("每次流程跑完存一份运行报告"), widget);
+    m_saveReports = new QCheckBox(tr("流程结束后自动保存运行报告"), widget);
     m_saveReports->setChecked(LogSettings::saveFlowReports());
     m_saveReports->setToolTip(tr("流程报告/年-月/ 里，文件名是「时间_流程名_结果.txt」"));
     layout->insertWidget(at++, m_saveReports);
@@ -499,17 +492,18 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     auto *uploadTopic = new QLineEdit(config.uploadTopic, widget);
     auto *commandTopic = new QLineEdit(config.commandTopic, widget);
     auto *upload = new QComboBox(widget);
-    upload->addItem(tr("原样转发设备发来的字节"), int(ServerBridge::Config::Upload::Raw));
-    upload->addItem(tr("隔一段时间发一次各通道的最新值(JSON)"), int(ServerBridge::Config::Upload::Values));
-    upload->addItem(tr("不上传(只收下发的命令)"), int(ServerBridge::Config::Upload::Off));
+    upload->addItem(tr("原始字节流转发"), int(ServerBridge::Config::Upload::Raw));
+    upload->addItem(tr("定时上传通道值 (JSON)"), int(ServerBridge::Config::Upload::Values));
+    upload->addItem(tr("不上传"), int(ServerBridge::Config::Upload::Off));
     upload->setCurrentIndex(qMax(0, upload->findData(int(config.upload))));
-    upload->setToolTip(tr("最新值的格式：{\"time\": \"2026-11-21T10:00:00.123\", \"frame\": 1234, \"values\": {\"Speed\": 1500, …}}，一条一行"));
+    upload->setToolTip(tr("不上传时仅接收服务器下发命令；JSON 最新值格式：{\"time\": \"2026-11-21T10:00:00.123\", \"frame\": 1234, \"values\": {\"Speed\": 1500, …}}"));
     auto *interval = new QSpinBox(widget);
     interval->setRange(20, 60000);
     interval->setSuffix(tr(" ms"));
     interval->setValue(config.intervalMs);
     interval->setToolTip(tr("原样转发：攒这么久发一次(MQTT 一次一条消息)；最新值：隔这么久发一次"));
-    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令(发来的东西原样发给设备，终端里会记一笔)"), widget);
+    auto *allowCommands = new QCheckBox(tr("允许服务器下发命令"), widget);
+    allowCommands->setToolTip(tr("将服务器下发的命令原样转发至设备并在终端记录"));
     allowCommands->setChecked(config.allowCommands);
     form->addRow(tr("协议"), kind);
     form->addRow(tr("地址"), host);
@@ -518,9 +512,9 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     form->addRow(tr("用户名"), username);
     form->addRow(tr("密码"), password);
     form->addRow(tr("客户端 ID"), clientId);
-    form->addRow(tr("上传到主题"), uploadTopic);
+    form->addRow(tr("上传主题"), uploadTopic);
     form->addRow(tr("命令主题"), commandTopic);
-    form->addRow(tr("上传什么"), upload);
+    form->addRow(tr("上传内容"), upload);
     form->addRow(tr("间隔"), interval);
     form->addRow(QString(), allowCommands);
     layout->insertLayout(at++, form);
@@ -529,7 +523,7 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     state->setWordWrap(true);
     layout->insertWidget(at++, state);
     auto refreshState = [state, actions] {
-        state->setText(tr("现在：%1").arg(actions.serverState ? actions.serverState() : QString()));
+        state->setText(tr("当前状态：%1").arg(actions.serverState ? actions.serverState() : QString()));
     };
     refreshState();
     auto *timer = new QTimer(widget);
@@ -609,13 +603,13 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
     layout->insertLayout(at++, folderRow);
     const QStringList loaded = actions.pluginsLoaded ? actions.pluginsLoaded() : QStringList();
     const QStringList errors = actions.pluginErrors ? actions.pluginErrors() : QStringList();
-    auto *loadedLabel = new QLabel(loaded.isEmpty() ? tr("还没有加载插件") : tr("已加载：\n%1").arg(loaded.join(QLatin1Char('\n'))),
+    auto *loadedLabel = new QLabel(loaded.isEmpty() ? tr("未加载插件") : tr("已加载：\n%1").arg(loaded.join(QLatin1Char('\n'))),
                                    widget);
     loadedLabel->setWordWrap(true);
     loadedLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->insertWidget(at++, loadedLabel);
     if (!errors.isEmpty()) {
-        auto *errorLabel = new QLabel(tr("加载不了：\n%1").arg(errors.join(QLatin1Char('\n'))), widget);
+        auto *errorLabel = new QLabel(tr("加载失败：\n%1").arg(errors.join(QLatin1Char('\n'))), widget);
         errorLabel->setProperty("role", "hint");
         errorLabel->setProperty("error", true);
         errorLabel->setWordWrap(true);

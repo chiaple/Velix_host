@@ -84,7 +84,7 @@ void ReplayPanel::setPath(const QString &path)
 {
     m_path = path;
     if (m_events) { m_events->clear(); m_events->setEnabled(false); m_jump->setEnabled(false); }
-    m_name->setText(path.isEmpty() ? tr("还没选文件") : QFileInfo(path).fileName());
+    m_name->setText(path.isEmpty() ? tr("未选择文件") : QFileInfo(path).fileName());
     m_name->setToolTip(path);
 }
 

@@ -83,7 +83,7 @@ QWidget *sectionHeader(const QString &text, const QString &addTip, const std::fu
     layout->addStretch();
     auto *button = new QToolButton(header);
     button->setObjectName(QStringLiteral("sectionAdd"));
-    button->setText(QStringLiteral("＋"));
+    Theme::setButtonIcon(button, QStringLiteral("plus"), QStringLiteral("iconText"), 12);
     button->setToolTip(addTip);
     button->setAutoRaise(true);
     QObject::connect(button, &QToolButton::clicked, header, add);
@@ -226,10 +226,10 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     auto *manageMenu = new QMenu(manageButton);
     connect(manageMenu->addAction(tr("新建方案…")), &QAction::triggered, this, &FlowPanel::newProfile);
     connect(manageMenu->addAction(tr("重命名…")), &QAction::triggered, this, &FlowPanel::renameProfile);
-    connect(manageMenu->addAction(tr("删除这个方案…")), &QAction::triggered, this, &FlowPanel::removeProfile);
+    connect(manageMenu->addAction(tr("删除当前方案…")), &QAction::triggered, this, &FlowPanel::removeProfile);
     manageMenu->addSeparator();
     connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
-    connect(manageMenu->addAction(tr("导出这个方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
+    connect(manageMenu->addAction(tr("导出当前方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
     manageMenu->addSeparator();
     // 流程、规则、变量都写在一份 JSON 里：整份改(或者贴 AI 写好的)从这里进
     QAction *editJsonAction = manageMenu->addAction(tr("编辑 JSON…"));
@@ -691,12 +691,12 @@ QWidget *FlowPanel::createFlowRow(int index)
     m_runButtons.append(run);
 
     auto *edit = new QToolButton(row);
-    edit->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
     edit->setToolTip(tr("修改"));
     connect(edit, &QToolButton::clicked, this, [this, id] { editFlow(id); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    remove->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, id] { removeFlow(id); });
 
@@ -720,7 +720,7 @@ QWidget *FlowPanel::createFlowRow(int index)
                                         row);
         problem->setObjectName(QStringLiteral("flowFileProblem"));
         problem->setProperty("role", "hintError");
-        problem->setToolTip(problems.join('\n') + tr("\n\n到「文件」标签添加文件，或者点「在文件夹里找…」找回"));
+        problem->setToolTip(problems.join('\n') + tr("\n\n请在「文件」标签中添加文件，或点击「在文件夹中查找…」重新关联"));
         grid->addWidget(problem, 2, 0, 1, 4);
     }
     return row;
@@ -783,12 +783,12 @@ QWidget *FlowPanel::createRuleRow(int index)
     });
 
     auto *edit = new QToolButton(row);
-    edit->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(edit, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
     edit->setToolTip(tr("修改"));
     connect(edit, &QToolButton::clicked, this, [this, id] { editRule(id); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    remove->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, id] { removeRule(id); });
 
@@ -865,12 +865,12 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 
     auto *settings = new QToolButton(row);
     settings->setObjectName(QStringLiteral("variableSettings"));
-    settings->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(settings, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
     settings->setToolTip(tr("运行前询问、可选值、数字范围"));
     connect(settings, &QToolButton::clicked, this, [this, name] { editVariableInput(name); });
     auto *remove = new QToolButton(row);
     remove->setObjectName(QStringLiteral("closeButton"));
-    remove->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     remove->setToolTip(tr("删除"));
     connect(remove, &QToolButton::clicked, this, [this, name] { removeVariable(name); });
 
@@ -938,7 +938,8 @@ void FlowPanel::editVariableInput(const QString &name)
     const Automation::VariableInput input = m_store->variableInput(name);
     QDialog dialog(this);
     dialog.setWindowTitle(tr("变量「%1」").arg(name));
-    auto *ask = new QCheckBox(tr("运行前询问(每次运行使用该变量的流程前填写，如序列号、批次、型号)"), &dialog);
+    auto *ask = new QCheckBox(tr("运行前询问"), &dialog);
+    ask->setToolTip(tr("每次运行使用该变量的流程前弹窗填写（如序列号、批次、型号）"));
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
     label->setPlaceholderText(tr("问的时候显示的说明，比如「板子序列号」；不填显示变量名"));
@@ -951,6 +952,7 @@ void FlowPanel::editVariableInput(const QString &name)
     auto *note = new QLabel(tr("最小值、最大值填了，这个变量就只能填数字。可选值和范围只能设一种"), &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(tr("确定"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
@@ -1125,7 +1127,7 @@ QStringList FlowPanel::applyConfig(const QJsonObject &json)
     if (m_running) {
         const auto answer = QMessageBox::question(this, tr("流程正在运行"), tr("保存会停止正在运行的流程，继续吗？"));
         if (answer != QMessageBox::Yes)
-            return {tr("没有保存：流程正在运行")};
+            return {tr("未保存：流程正在运行")};
     }
     QStringList errors;
     m_store->load(json, m_commands, &errors);  // 整体校验，有错配置不变
@@ -1292,7 +1294,7 @@ void FlowPanel::switchProfile(int index)
     }
     const QStringList errors = m_profiles->switchTo(index);
     if (!errors.isEmpty()) {
-        QMessageBox::warning(this, tr("流程配置读不进来"),
+        QMessageBox::warning(this, tr("流程配置加载失败"),
                              tr("方案「%1」的流程配置有问题，先原样留着，点「编辑 JSON」改好以后才能用：\n\n%2")
                                  .arg(m_profiles->currentName(), errors.join('\n')));
     }
@@ -1302,7 +1304,7 @@ void FlowPanel::newProfile()
 {
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("新建方案"),
-                                               tr("方案名字(比如 产线烧录、老化测试)："),
+                                               tr("方案名称(例如：产线烧录、老化测试)："),
                                                QLineEdit::Normal, QString(), &ok);
     if (!ok)
         return;
@@ -1356,7 +1358,7 @@ void FlowPanel::importProfile()
         return;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
-        QMessageBox::warning(this, tr("导入失败"), tr("打不开文件：%1").arg(file.errorString()));
+        QMessageBox::warning(this, tr("导入失败"), tr("无法打开文件：%1").arg(file.errorString()));
         return;
     }
     const QString text = stripCommentLines(QString::fromUtf8(file.readAll()));  // AI 生成的文件可能带 // 注释行
@@ -1417,7 +1419,7 @@ void FlowPanel::exportProfile()
         return;
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        QMessageBox::warning(this, tr("导出失败"), tr("写不了文件：%1").arg(file.errorString()));
+        QMessageBox::warning(this, tr("导出失败"), tr("无法写入文件：%1").arg(file.errorString()));
         return;
     }
     file.write(prettyJson(m_profiles->exportProfile(m_profiles->currentIndex())).toUtf8());

@@ -170,7 +170,8 @@ void EnumTile::openSettings()
             color->addItem(tr(choice.label), QString::fromLatin1(choice.key));
         color->setCurrentIndex(qMax(0, color->findData(item.color)));
         auto *remove = new QToolButton(widget);
-        remove->setText(QStringLiteral("✕"));
+        remove->setObjectName(QStringLiteral("closeButton"));
+        Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
         remove->setToolTip(tr("删掉这一行"));
 
         auto *layout = new QHBoxLayout(widget);
@@ -195,7 +196,7 @@ void EnumTile::openSettings()
     for (const Item &item : m_items)
         addRow(item);
 
-    auto *add = new QPushButton(tr("＋ 加一行"), &dialog);
+    auto *add = new QPushButton(tr("＋ 添加行"), &dialog);
     add->setProperty("size", "small");
     connect(add, &QPushButton::clicked, &dialog, [&] {
         // 新的一行数值接着最大的往下排，省得每次手改

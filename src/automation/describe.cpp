@@ -339,7 +339,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             if (!codeLine.trimmed().isEmpty()) { first = codeLine.trimmed(); break; }
         }
         if (first.size() > 40) first = first.left(40) + QStringLiteral("…");
-        return step.saveAs.isEmpty() ? first : QObject::tr("%1 · 结果存进 %2").arg(first, step.saveAs);
+        return step.saveAs.isEmpty() ? first : QObject::tr("%1 · 保存到 %2").arg(first, step.saveAs);
     }
     case Step::Type::Record: {
         QStringList names;
@@ -351,7 +351,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         const QString name = builtinSoundTitle(step.sound);
         const QString shown = name.isEmpty() ? QStringLiteral("「%1」").arg(step.sound) : name;
         return step.durationMs > 0 ? QObject::tr("%1 · 循环 %2 秒").arg(shown).arg(step.durationMs / 1000.0)
-                                   : QObject::tr("%1 · 放一遍").arg(shown);
+                                   : QObject::tr("%1 · 播放一次").arg(shown);
     }
     case Step::Type::Return: {
         const QString result = step.success ? QObject::tr("成功") : QObject::tr("失败");

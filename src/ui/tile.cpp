@@ -72,7 +72,7 @@ Tile::Tile(const QString &title, QWidget *parent)
     m_title->installEventFilter(this);          // 双击名字改名，见 eventFilter
 
     m_close->setObjectName(QStringLiteral("closeButton"));
-    m_close->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(m_close, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     m_close->setToolTip(tr("关闭"));
     // 只发信号，删不删由页面决定：控件不应该自己删自己
     connect(m_close, &QToolButton::clicked, this, [this] {
@@ -242,7 +242,7 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
     if (m_hasSettings)
         menu.addAction(tr("设置…"), this, [this] { openSettings(); });
     if (canRename() && !m_layoutLocked)
-        menu.addAction(tr("改名…"), this, &Tile::rename);
+        menu.addAction(tr("重命名…"), this, &Tile::rename);
     menu.addSeparator();
     QAction *close = menu.addAction(tr("关闭"));
     close->setEnabled(!m_layoutLocked);
@@ -283,7 +283,7 @@ void Tile::leaveEvent(QEvent *event)
 void Tile::rename()
 {
     bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("改名"), tr("控件名称："), QLineEdit::Normal, title(), &ok);
+    const QString name = QInputDialog::getText(this, tr("重命名"), tr("控件名称："), QLineEdit::Normal, title(), &ok);
     if (ok && !name.trimmed().isEmpty())
         setTitle(name.trimmed());
 }

@@ -33,7 +33,7 @@ DataSource *CsvPanel::source() const { return m_source; }
 void CsvPanel::setPath(const QString &path)
 {
     m_path = path;
-    m_name->setText(path.isEmpty() ? tr("还没选文件") : QFileInfo(path).fileName());
+    m_name->setText(path.isEmpty() ? tr("未选择文件") : QFileInfo(path).fileName());
     m_name->setToolTip(path);
 }
 

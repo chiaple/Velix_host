@@ -17,6 +17,7 @@
 
 #include "comm/sshsource.h"
 #include "ui/helptext.h"
+#include "ui/theme.h"
 
 SshPanel::SshPanel(QWidget *parent)
     : ConnectionPanel(parent)
@@ -34,7 +35,7 @@ SshPanel::SshPanel(QWidget *parent)
     m_user->setPlaceholderText(tr("用户名"));
     m_user->setMaximumWidth(110);
     m_settingsButton->setObjectName(QStringLiteral("settingsButton"));
-    m_settingsButton->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(m_settingsButton, QStringLiteral("settings"), QStringLiteral("iconText"), 15);
     m_settingsButton->setToolTip(tr("登录方式：密钥、密码或者指定私钥文件"));
 
     auto *layout = new QHBoxLayout(this);
@@ -105,14 +106,16 @@ void SshPanel::openSettings()
     dialog.setWindowTitle(tr("SSH 登录方式"));
 
     auto *auth = new QComboBox(&dialog);
-    auth->addItem(tr("密钥(ssh-agent 或 ~/.ssh 里的私钥)"), int(Auth::Auto));
+    auth->addItem(tr("密钥"), int(Auth::Auto));
     auth->addItem(tr("密码"), int(Auth::Password));
     auth->addItem(tr("指定私钥文件"), int(Auth::KeyFile));
+    auth->setToolTip(tr("密钥方式会自动尝试 ssh-agent 或 ~/.ssh 下的私钥"));
     auth->setCurrentIndex(auth->findData(int(m_auth)));
 
     auto *password = new QLineEdit(m_password, &dialog);
     password->setEchoMode(QLineEdit::Password);
-    auto *remember = new QCheckBox(tr("记住密码(存在本机设置里；不勾的话每次连接时问)"), &dialog);
+    auto *remember = new QCheckBox(tr("记住密码"), &dialog);
+    remember->setToolTip(tr("保存于本机设置；未勾选时每次连接询问"));
     remember->setChecked(m_rememberPassword);
 
     auto *keyFile = new QLineEdit(m_keyFile, &dialog);

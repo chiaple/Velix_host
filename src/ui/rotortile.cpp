@@ -20,6 +20,7 @@
 
 #include "analysis/model3dmath.h"
 #include "data/channelstore.h"
+#include "ui/helptext.h"
 #include "ui/plotstyle.h"
 #include "ui/theme.h"
 
@@ -397,7 +398,7 @@ void RotorTile::openSettings()
     dialog.setWindowTitle(tr("转子角度设置"));
     auto channelBox = [&](int current) {
         auto *box = new QComboBox(&dialog);
-        box->addItem(tr("不用"), -1);
+        box->addItem(tr("不使用"), -1);
         for (int i = 0; i < m_store->count(); ++i)
             box->addItem(QStringLiteral("%1  (%2)").arg(m_store->channel(i).name, m_store->channel(i).address), i);
         box->setCurrentIndex(qMax(0, box->findData(current)));
@@ -444,6 +445,7 @@ void RotorTile::openSettings()
                             &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
+    HelpText::attach(hint);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
@@ -455,10 +457,10 @@ void RotorTile::openSettings()
     for (int i = 0; i < kMaxEstimates; ++i)
         form->addRow(tr("估计角 %1").arg(i + 1), estimates[i]);
     form->addRow(tr("单位"), unit);
-    form->addRow(tr("一圈的计数"), fullScale);
-    form->addRow(tr("设备发的是"), input);
+    form->addRow(tr("每圈计数"), fullScale);
+    form->addRow(tr("输入角度类型"), input);
     form->addRow(tr("极对数"), pairs);
-    form->addRow(tr("显示成"), display);
+    form->addRow(tr("显示角度类型"), display);
     form->addRow(tr("视图"), view);
     form->addRow(hint);
     form->addRow(buttons);

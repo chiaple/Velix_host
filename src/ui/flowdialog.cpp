@@ -18,6 +18,7 @@
 #include "automation/describe.h"
 #include "data/filestore.h"
 #include "ui/stepdialog.h"
+#include "ui/theme.h"
 #include "ui/variablebutton.h"
 
 using Automation::Flow;
@@ -27,10 +28,10 @@ namespace {
 
 constexpr int kBranchIndent = 24;  // 分支里的步骤往右缩进多少
 
-QToolButton *cardButton(const QString &text, const QString &tip, QWidget *parent)
+QToolButton *cardButton(const QString &iconName, int iconSize, const QString &tip, QWidget *parent)
 {
     auto *button = new QToolButton(parent);
-    button->setText(text);
+    Theme::setButtonIcon(button, iconName, QStringLiteral("iconText"), iconSize);
     button->setToolTip(tip);
     return button;
 }
@@ -188,10 +189,10 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     content->setWordWrap(true);
     content->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
-    auto *up = cardButton(QStringLiteral("↑"), tr("上移"), card);
-    auto *down = cardButton(QStringLiteral("↓"), tr("下移"), card);
-    auto *edit = cardButton(QStringLiteral("⚙"), tr("修改"), card);
-    auto *remove = cardButton(QStringLiteral("✕"), tr("删除"), card);
+    auto *up = cardButton(QStringLiteral("arrow-up"), 13, tr("上移"), card);
+    auto *down = cardButton(QStringLiteral("arrow-down"), 13, tr("下移"), card);
+    auto *edit = cardButton(QStringLiteral("settings"), 13, tr("修改"), card);
+    auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), card);
     remove->setObjectName(QStringLiteral("closeButton"));
     up->setEnabled(index > 0);
     down->setEnabled(index + 1 < int(steps->size()));

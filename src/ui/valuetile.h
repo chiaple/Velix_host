@@ -3,6 +3,8 @@
 #include "ui/tile.h"
 
 class QLabel;
+class QResizeEvent;
+class QWidget;
 class ChannelStore;
 
 // 数值显示控件：大字显示某个通道的最新值和单位，每秒刷新 10 次。
@@ -24,14 +26,19 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    void resizeEvent(QResizeEvent *event) override;
+    void titleSizeChanged(const QSize &size) override;
 
 private:
     void refresh();
+    void updateFontSize();
 
     ChannelStore *m_store;
     int m_channel = 0;   // 通道编号
     int m_decimals = 3;  // 小数位数
+    int m_titleHeight = 0;
 
+    QWidget *m_content;
     QLabel *m_value;
     QLabel *m_unit;
 };

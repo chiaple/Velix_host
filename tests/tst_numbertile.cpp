@@ -117,12 +117,12 @@ void TestNumberTile::loadingDoesNotOverwriteVariable()
     QCOMPARE(changed.size(), 0);
 }
 
-// 「设置」→「常规」→「显示说明文字」：默认显示；关掉后说明连同表单里那一行一起藏起来，打开又回来
+// 静态说明文字默认关闭，绑定 HelpText::attach 后在窗体和表单中整行隐藏
 void TestNumberTile::helpTextToggle()
 {
     QCoreApplication::setOrganizationName(QStringLiteral("VelixHostTest"));  // 不碰真正的设置
     QSettings().remove(QStringLiteral("ui/showHelp"));
-    QVERIFY(HelpText::shown());
+    QVERIFY(!HelpText::shown());
 
     QWidget window;
     auto *form = new QFormLayout(&window);
@@ -131,22 +131,15 @@ void TestNumberTile::helpTextToggle()
     form->addRow(label);
     HelpText::attach(label);
     window.show();
-    QVERIFY(label->isVisible());
-
-    QSignalSpy changed(HelpText::notifier(), &HelpText::Notifier::changed);
-    HelpText::setShown(false);
-    QCOMPARE(changed.size(), 1);
+    QCoreApplication::processEvents();
     QVERIFY(!label->isVisible());
     QVERIFY(!form->isRowVisible(label));
-    HelpText::setShown(true);
-    QVERIFY(label->isVisible());
 
-    // 关着的时候新打开的对话框：一开始就不显示
-    HelpText::setShown(false);
     QWidget other;
     auto *note = new QLabel(QStringLiteral("说明"), &other);
     HelpText::attach(note);
     other.show();
+    QCoreApplication::processEvents();
     QVERIFY(!note->isVisible());
     QSettings().remove(QStringLiteral("ui/showHelp"));
 }

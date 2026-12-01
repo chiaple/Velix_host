@@ -19,6 +19,7 @@
 #include <QVBoxLayout>
 
 #include "ui/connection/serialpanel.h"
+#include "ui/helptext.h"
 
 namespace {
 
@@ -198,9 +199,8 @@ ModbusPanel::ModbusPanel(QWidget *parent)
     second->addWidget(new QLabel(tr("站号"), this));
     second->addWidget(m_slave);
     second->addSpacing(8);
-    second->addWidget(new QLabel(tr("每"), this));
+    second->addWidget(new QLabel(tr("轮询间隔"), this));
     second->addWidget(m_interval);
-    second->addWidget(new QLabel(tr("读一轮"), this));
     second->addSpacing(8);
     second->addWidget(new QLabel(tr("超时"), this));
     second->addWidget(m_timeout);
@@ -337,6 +337,7 @@ void ModbusPanel::editPoints()
                             &dialog);
     note->setProperty("role", "note");
     note->setWordWrap(true);
+    HelpText::attach(note);
 
     auto *table = new QTableWidget(0, ColCount, &dialog);
     table->setHorizontalHeaderLabels({tr("名称"), tr("单位"), tr("区域"), tr("地址"), tr("数据类型"), tr("字序"),

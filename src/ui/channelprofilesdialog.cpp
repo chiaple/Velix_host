@@ -38,10 +38,10 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     m_list->setMinimumWidth(170);
     m_list->setMaximumWidth(240);
     auto *add = new QPushButton(tr("＋ 新建"), this);
-    auto *rename = new QPushButton(tr("改名"), this);
+    auto *rename = new QPushButton(tr("重命名"), this);
     auto *remove = new QPushButton(tr("删除"), this);
     remove->setProperty("role", "danger");
-    auto *use = new QPushButton(tr("设为现在用的"), this);
+    auto *use = new QPushButton(tr("设为当前方案"), this);
     use->setToolTip(tr("现在就按这个代号显示通道名(跟设备发了这个代号一样)；设备再发别的代号会换走"));
     auto *listButtons = new QHBoxLayout;
     listButtons->addWidget(add);
@@ -53,12 +53,12 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     left->addLayout(listButtons);
     left->addWidget(use);
 
-    m_table->setHorizontalHeaderLabels({tr("第几路"), tr("设备给的名字"), tr("名字"), tr("单位")});
+    m_table->setHorizontalHeaderLabels({tr("通道序号"), tr("设备默认名称"), tr("自定义名称"), tr("单位")});
     m_table->verticalHeader()->hide();
     m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    auto *more = new QPushButton(tr("＋ 多加一路"), this);
-    auto *fromCurrent = new QPushButton(tr("用现在通道上的名字"), this);
+    auto *more = new QPushButton(tr("＋ 添加通道"), this);
+    auto *fromCurrent = new QPushButton(tr("从当前通道导入"), this);
     fromCurrent->setToolTip(tr("把通道列表里现在显示的名字、单位整个抄进这个代号"));
     auto *clear = new QPushButton(tr("清空"), this);
     m_hint->setProperty("role", "hint");
@@ -98,7 +98,7 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
         if (id.isEmpty())
             return;
         if (m_edited.contains(id)) {
-            QMessageBox::information(this, tr("新建代号"), tr("已经有「%1」了").arg(id));
+            QMessageBox::information(this, tr("新建代号"), tr("代号「%1」已存在").arg(id));
             return;
         }
         storeTable();
@@ -109,11 +109,11 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
         const QString old = selectedId();
         if (old.isEmpty())
             return;
-        const QString id = QInputDialog::getText(this, tr("改名"), tr("新的代号："), QLineEdit::Normal, old).trimmed();
+        const QString id = QInputDialog::getText(this, tr("重命名"), tr("新代号："), QLineEdit::Normal, old).trimmed();
         if (id.isEmpty() || id == old)
             return;
         if (m_edited.contains(id)) {
-            QMessageBox::information(this, tr("改名"), tr("已经有「%1」了").arg(id));
+            QMessageBox::information(this, tr("重命名"), tr("代号「%1」已存在").arg(id));
             return;
         }
         storeTable();

@@ -8,7 +8,7 @@ void populate(QComboBox *box, const QByteArray &current)
 {
     box->addItem(QStringLiteral("\\r\\n"), QByteArray("\r\n"));
     box->addItem(QStringLiteral("\\n"), QByteArray("\n"));
-    box->addItem(QObject::tr("不加"), QByteArray());
+    box->addItem(QObject::tr("无"), QByteArray());
     box->setToolTip(QObject::tr("命令末尾自动加的换行符"));
 
     const int index = box->findData(current);

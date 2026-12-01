@@ -267,7 +267,7 @@ void WaveformTile::openSettings()
     rate->setDecimals(2);
     rate->setSuffix(tr(" Hz"));
     // specialValueText：数值等于最小值(这里是 0)时不显示数字，显示这段文字，正好用来表示"自动"
-    rate->setSpecialValueText(tr("自动(设了 Δt 用 1/Δt，否则用实测帧率)"));
+    rate->setSpecialValueText(tr("自动(优先使用 1/Δt，否则使用实测帧率)"));
     rate->setValue(m_spectrum->manualSampleRate());
     rate->setMinimumWidth(220);
 
@@ -280,15 +280,16 @@ void WaveformTile::openSettings()
     HelpText::attach(rateHint);
 
     auto *scale = new QComboBox(&dialog);
-    scale->addItem(tr("线性(跟原数据同单位)"), false);
-    scale->addItem(tr("dB(小的谐波也看得见)"), true);
+    scale->addItem(tr("线性"), false);
+    scale->addItem(tr("对数 (dB)"), true);
+    scale->setToolTip(tr("线性刻度与原数据同单位；对数刻度按分贝 (dB) 显示"));
     scale->setCurrentIndex(m_spectrum->isDecibel() ? 1 : 0);
 
     auto *fundamental = new QDoubleSpinBox(&dialog);
     fundamental->setRange(0.0, 50e6);
     fundamental->setDecimals(3);
     fundamental->setSuffix(tr(" Hz"));
-    fundamental->setSpecialValueText(tr("自动(频谱里最高的峰)"));
+    fundamental->setSpecialValueText(tr("自动(取频谱主峰)"));
     fundamental->setValue(m_spectrum->fundamentalHz());
     fundamental->setToolTip(tr("谐波表按哪个频率当基波。某次谐波比基波还大时自动会认错，在这里填基波大概的频率"));
 
@@ -300,7 +301,7 @@ void WaveformTile::openSettings()
     form->addRow(tr("频谱采样率"), rate);
     form->addRow(QString(), rateHint);
     form->addRow(tr("频谱纵轴"), scale);
-    form->addRow(tr("谐波表的基波"), fundamental);
+    form->addRow(tr("谐波基频"), fundamental);
     form->addRow(buttons);
 
     if (dialog.exec() != QDialog::Accepted)
@@ -367,7 +368,7 @@ void WaveformTile::rebuildChannelMenu()
 
     if (m_store->count() == 0) {
         m_channelMenu->addSeparator();
-        m_channelMenu->addAction(tr("还没有通道"))->setEnabled(false);
+        m_channelMenu->addAction(tr("暂无通道"))->setEnabled(false);
         return;
     }
 

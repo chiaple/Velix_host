@@ -252,7 +252,7 @@ void FilePanel::rebuild()
             return !folder.isEmpty() && FileStore::folderParent(f) == folder;
         });
         if (members.isEmpty() && !hasChildren && HelpText::shown()) {  // 空文件夹：提示怎么往里放文件
-            auto *empty = new QLabel(tr("空文件夹。把文件拖到这里，或者点右边的 ⋯ →「在这里添加文件」"));
+            auto *empty = new QLabel(tr("空文件夹。可将文件拖放至此，或点击右侧 ⋯ →「在此添加文件…」"));
             empty->setProperty("role", "commandContent");
             empty->setWordWrap(true);
             empty->setContentsMargins(indent + 14, 0, 0, 4);
@@ -273,7 +273,7 @@ void FilePanel::rebuild()
             }
         }
     }
-    m_noMatch->setText(tr("没有对得上「%1」的文件").arg(query.trimmed()));
+    m_noMatch->setText(tr("未找到匹配「%1」的文件").arg(query.trimmed()));
     m_noMatch->setVisible(searching && shown == 0);
 
     const bool empty = m_store->count() == 0 && folders.isEmpty();
@@ -329,11 +329,11 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
 
     // 右边的 ⋯：在这里添加文件、改名、删除(「未分类」只能添加文件)
     auto *more = new QToolButton;
-    more->setText(QStringLiteral("⋯"));
+    Theme::setButtonIcon(more, QStringLiteral("more"), QStringLiteral("iconText"), 14);
     more->setToolTip(tr("文件夹操作"));
     more->setPopupMode(QToolButton::InstantPopup);  // 一点就弹出菜单
     auto *menu = new QMenu(more);
-    connect(menu->addAction(tr("在这里添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
+    connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     if (!folder.isEmpty()) {
         connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
@@ -378,13 +378,13 @@ QWidget *FilePanel::createRow(int index)
     connect(send, &QPushButton::clicked, this, [this, id] { emit sendRequested(id); });
 
     auto *editButton = new QToolButton(row);
-    editButton->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
     editButton->setToolTip(tr("修改"));
     connect(editButton, &QToolButton::clicked, this, [this, id] { edit(id); });
 
     auto *removeButton = new QToolButton(row);
     removeButton->setObjectName(QStringLiteral("closeButton"));
-    removeButton->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     removeButton->setToolTip(tr("从文件区移除(电脑上的文件不会删)"));
     connect(removeButton, &QToolButton::clicked, this, [this, id] { remove(id); });
 
@@ -803,7 +803,7 @@ void FilePanel::remove(const QString &id)
 
 void FilePanel::findInFolder()
 {
-    const QString folder = QFileDialog::getExistingDirectory(this, tr("在哪个文件夹里找"), QDir::homePath());
+    const QString folder = QFileDialog::getExistingDirectory(this, tr("选择查找目录"), QDir::homePath());
     if (folder.isEmpty())
         return;
     QApplication::setOverrideCursor(Qt::WaitCursor);  // 文件夹大的话要翻一会儿

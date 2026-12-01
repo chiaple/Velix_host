@@ -19,6 +19,7 @@
 #include <QSignalBlocker>
 
 #include "data/channelstore.h"
+#include "ui/theme.h"
 
 namespace {
 constexpr char kGraphPrefix[] = "// velix-graph: ";
@@ -349,15 +350,16 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         value2->lineEdit()->setPlaceholderText(tr("限幅上限"));
 
         auto *up = new QToolButton(card);
-        up->setText(QStringLiteral("↑"));
+        Theme::setButtonIcon(up, QStringLiteral("arrow-up"), QStringLiteral("iconText"), 13);
         up->setToolTip(tr("上移"));
         up->setEnabled(i > 0);
         auto *down = new QToolButton(card);
-        down->setText(QStringLiteral("↓"));
+        Theme::setButtonIcon(down, QStringLiteral("arrow-down"), QStringLiteral("iconText"), 13);
         down->setToolTip(tr("下移"));
         down->setEnabled(i + 1 < int(m_steps.size()));
         auto *remove = new QToolButton(card);
-        remove->setText(QStringLiteral("✕"));
+        remove->setObjectName(QStringLiteral("closeButton"));
+        Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);
         remove->setToolTip(tr("删除这一步"));
 
         row->addWidget(op);

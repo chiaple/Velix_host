@@ -552,10 +552,17 @@ qt_add_resources(appVelixHost "theme"
         src/style/colors.json
         src/style/chevron-down.svg
         src/style/chevron-up.svg
+        src/style/chevrons-left.svg
         src/style/chevrons-right.svg
         src/style/close.svg
         src/style/check.svg
         src/style/history.svg
+        src/style/settings.svg
+        src/style/more.svg
+        src/style/plus.svg
+        src/style/reset.svg
+        src/style/arrow-up.svg
+        src/style/arrow-down.svg
 )
 
 # 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
@@ -1071,6 +1078,7 @@ qt_add_executable(tst_bode tests/tst_bode.cpp
     src/ui/bodetile.cpp src/ui/bodetile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/helptext.cpp src/ui/helptext.h
     src/ui/theme.cpp src/ui/theme.h)
 target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)

@@ -217,14 +217,14 @@ void TransferOptionsEditor::refresh()
         };
         QString hint;
         if (tool == TransferOptions::Tool::Custom)
-            hint = tr("写任何命令行烧录工具：程序选上面的「工具在哪」，参数里 ${file}、${address} 会换成实际的。");
+            hint = tr("支持任意命令行烧录工具：在上方「工具路径」中选择程序，参数中的 ${file}、${address} 会自动替换为实际值。");
         else if (!m_program->text().trimmed().isEmpty())
-            hint = tr("用上面填的工具。");
+            hint = tr("使用上方指定的工具路径。");
         else if (found.isEmpty())
-            hint = tr("没找到工具：先装 %1，或者在「工具在哪」里选。").arg(tr(installs[int(tool)]));
+            hint = tr("未找到工具：请先安装 %1，或在「工具路径」中手动选择。").arg(tr(installs[int(tool)]));
         else
             hint = tr("已找到：%1").arg(QDir::toNativeSeparators(found));
-        m_toolHint->setText(hint + tr("\n不走串口：没连接也能烧。.hex / .elf 文件里自带地址，不用下面的地址。"));
+        m_toolHint->setText(hint + tr("\n无需串口连接即可烧录。.hex / .elf 文件自带地址信息，无需填写起始地址。"));
     }
     m_handshake->setToolTip(isp ? tr("最多等多久芯片应答同步字节 0x7F(BOOT0 没拉高时一直不回)")
                                 : tr("开始传之前最多等多久接收方发 'C'"));

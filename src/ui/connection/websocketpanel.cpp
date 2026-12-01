@@ -16,8 +16,8 @@ WebSocketPanel::WebSocketPanel(QWidget *parent)
 {
     m_url->setMinimumWidth(220);
     m_url->setToolTip(tr("ws:// 或者 wss://(加密)开头的地址"));
-    m_format->addItem(tr("发文本"), true);
-    m_format->addItem(tr("发二进制"), false);
+    m_format->addItem(tr("文本帧"), true);
+    m_format->addItem(tr("二进制帧"), false);
     m_format->setToolTip(tr("发出去的消息用文本帧还是二进制帧，看设备那边怎么收"));
 
     auto *layout = new QHBoxLayout(this);

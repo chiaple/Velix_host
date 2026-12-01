@@ -65,7 +65,6 @@ private:
     AppearanceDialog *m_appearance = nullptr;
     ShortcutDialog *m_shortcuts = nullptr;
     CustomProtocolDialog *m_protocols = nullptr;
-    QCheckBox *m_showHelp = nullptr;  // 「常规」：显示说明文字
     QCheckBox *m_timelineSmooth = nullptr;  // 「常规」：时间轴平滑
     QCheckBox *m_axisSmooth = nullptr;      // 「常规」：纵轴平滑
     QComboBox *m_waveformFps = nullptr;     // 「常规」：波形最高刷新率

@@ -10,6 +10,7 @@
 #include <QHideEvent>
 #include <QTabWidget>
 #include <QScrollArea>
+#include "ui/helptext.h"
 #include "ui/theme.h"
 #include "ui/plotstyle.h"
 #include <QPainter>
@@ -596,6 +597,7 @@ void BodeTile::editSettings(bool preferMeasured)
     auto *hint = new QLabel(theory);
     hint->setWordWrap(true);
     hint->setProperty("role", "hint");
+    HelpText::attach(hint);
     form->addRow(hint);
     auto *preview = new QLabel(theory);
     preview->setTextFormat(Qt::PlainText);
@@ -701,6 +703,7 @@ void BodeTile::editSettings(bool preferMeasured)
         measured);
     explanation->setWordWrap(true);
     explanation->setProperty("role", "hint");
+    HelpText::attach(explanation);
     measurementForm->addRow(explanation);
     auto syncMode = [&] {
         tabs->setTabEnabled(0, mode->currentData().toString() != "measured");

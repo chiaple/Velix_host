@@ -89,7 +89,7 @@ void NumberTile::openSettings()
     dialog.setWindowTitle(tr("数值输入设置"));
     auto *form = new QFormLayout(&dialog);
     auto *variable = new QComboBox(&dialog);
-    variable->addItem(tr("选一个变量"), QString());
+    variable->addItem(tr("请选择变量"), QString());
     if (m_store) {
         for (auto it = m_store->variables().cbegin(); it != m_store->variables().cend(); ++it)
             variable->addItem(it.key(), it.key());

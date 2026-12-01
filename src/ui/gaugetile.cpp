@@ -281,7 +281,7 @@ void GaugeTile::openSettings()
     auto *minimum = number(m_view->minimum);
     auto *maximum = number(m_view->maximum);
     auto *warn = number(m_view->warn);
-    auto *warnEnabled = new QCheckBox(tr("超过就标红"), &dialog);
+    auto *warnEnabled = new QCheckBox(tr("超过警戒值时标红"), &dialog);
     warnEnabled->setChecked(m_view->warnEnabled);
     warn->setEnabled(m_view->warnEnabled);
     connect(warnEnabled, &QCheckBox::toggled, warn, &QWidget::setEnabled);

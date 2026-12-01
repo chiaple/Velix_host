@@ -88,7 +88,7 @@ MatchEditor::MatchEditor(QWidget *parent)
 
     m_mode->addItem(tr("整行"), "whole_line");
     m_mode->addItem(tr("关键字之后"), "after_keyword");
-    m_mode->addItem(tr("按分隔符切开，取第几段"), "split");
+    m_mode->addItem(tr("按分隔符分段"), "split");
     m_mode->addItem(tr("固定位置"), "fixed");
     m_mode->addItem(tr("正则表达式"), "regex");
     m_mode->addItem(tr("JSON 字段"), "json");
@@ -105,7 +105,7 @@ MatchEditor::MatchEditor(QWidget *parent)
                              "判断和循环结束条件看这个通道最新的有效值"));
 
     m_keyword->setPlaceholderText(tr("比如 INV Flash CRC"));
-    m_keyword->setToolTip(tr("取关键字后面的内容"));
+    m_keyword->setToolTip(tr("提取关键字之后的内容"));
     m_position->setRange(0, 9999);
     m_position->setValue(1);
     m_position->setSpecialValueText(tr("自动(跳过空格和 : =)"));  // 0：老配置的取法
@@ -129,14 +129,14 @@ MatchEditor::MatchEditor(QWidget *parent)
         m_op->addItem(tr(item.text), item.op);
     m_expected->setPlaceholderText(tr("目标值，比如 0x1234"));
     m_compare->addItem(tr("自动"), QString());
-    m_compare->addItem(tr("按文字"), "text");
+    m_compare->addItem(tr("按文本"), "text");
     m_compare->addItem(tr("按数值"), "number");
     m_compare->setToolTip(tr("按数值：0x1234、0X1234、4660 都算相等\n"
                              "自动：大于小于按数值，等于不等于按文字"));
 
     m_sample->setFont(mono);
     m_sample->setMinimumWidth(320);
-    m_sample->setPlaceholderText(tr("把设备发的一行粘贴到这里，看取到什么"));
+    m_sample->setPlaceholderText(tr("粘贴设备返回示例行以测试提取和匹配结果"));
     m_result->setProperty("role", "matchResult");
     m_result->setWordWrap(true);
     m_result->setTextInteractionFlags(Qt::TextSelectableByMouse);

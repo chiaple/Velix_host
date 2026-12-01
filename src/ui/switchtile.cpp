@@ -115,7 +115,7 @@ void SwitchTile::openSettings()
 
     // 「状态跟着」：第一项是不跟，后面列出现有通道；还没有数据时也能先按编号选好
     auto *feedback = new QComboBox(&dialog);
-    feedback->addItem(tr("不跟，点了就切换"), -1);
+    feedback->addItem(tr("不绑定(点击即切换)"), -1);
     const int count = qMax(m_store->count(), m_feedbackChannel + 1);
     for (int i = 0; i < count; ++i) {
         const QString name = i < m_store->count() ? m_store->channel(i).name : QStringLiteral("CH%1").arg(i);
@@ -137,10 +137,10 @@ void SwitchTile::openSettings()
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("文字"), text);
-    form->addRow(tr("拨到「开」发送"), onCommand);
-    form->addRow(tr("拨到「关」发送"), offCommand);
+    form->addRow(tr("开启时发送"), onCommand);
+    form->addRow(tr("关闭时发送"), offCommand);
     form->addRow(tr("行尾"), ending);
-    form->addRow(tr("状态跟着"), feedback);
+    form->addRow(tr("状态绑定通道"), feedback);
     form->addRow(feedbackHint);
     form->addRow(buttons);
 

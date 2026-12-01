@@ -357,7 +357,7 @@ bool SliderTile::eventFilter(QObject *watched, QEvent *event)
 void SliderTile::fillContextMenu(QMenu *menu)
 {
     // 比如设备重启了、刚连上：值没变，但想让设备再收一次
-    menu->addAction(tr("再发一次当前值"), this, [this] { sendValue(true); })->setEnabled(hasTarget());
+    menu->addAction(tr("重新发送当前值"), this, [this] { sendValue(true); })->setEnabled(hasTarget());
 }
 
 void SliderTile::openSettings()
@@ -393,7 +393,7 @@ void SliderTile::openSettings()
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号，空 = 自己填
     auto *source = new QComboBox(&dialog);
-    source->addItem(tr("自己填写命令"), QString());
+    source->addItem(tr("自定义命令"), QString());
     if (m_commands) {
         for (int i = 0; i < m_commands->count(); ++i) {
             const Command &item = m_commands->at(i);
@@ -481,7 +481,7 @@ void SliderTile::openSettings()
         }
         if (error.isEmpty()) {
             if (text.isEmpty())
-                preview->setText(tr("还没填命令：拖滑条不会发送"));
+                preview->setText(tr("尚未配置命令：拖动滑条不会发送数据"));
             else if (hex && !hexTemplate)
                 preview->setText(tr("十六进制指令里没有 ${value:类型}，每次原样发送：%1。"
                                     "要填值写成比如 AA 55 ${value:i16le}").arg(text));

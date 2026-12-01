@@ -31,20 +31,22 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     , m_interval(new QSpinBox(this))
     , m_trigger(new QComboBox(this))
     , m_count(new QSpinBox(this))
-    , m_once(new QCheckBox(tr("只触发一次(重新连接设备后才会再触发)"), this))
+    , m_once(new QCheckBox(tr("只触发一次"), this))
     , m_delay(new QSpinBox(this))
     , m_flow(new QComboBox(this))
     , m_enabled(new QCheckBox(tr("启用"), this))
     , m_error(new QLabel(this))
 {
     setWindowTitle(tr("触发规则"));
+    m_once->setToolTip(tr("重新连接设备后才会再次触发"));
 
     m_name->setPlaceholderText(tr("比如 CRC 不对就升级"));
     m_match->setValue(rule.extract, rule.condition);
     m_source->setObjectName(QStringLiteral("ruleSource"));
     m_source->addItem(tr("设备文本行或通道数值满足条件"), int(Rule::Source::Line));
     m_source->addItem(tr("收到指定字节序列"), int(Rule::Source::Bytes));
-    m_source->addItem(tr("定时(仅在已连接时)"), int(Rule::Source::Timer));
+    m_source->addItem(tr("定时"), int(Rule::Source::Timer));
+    m_source->setToolTip(tr("定时规则仅在已连接时生效"));
     m_source->addItem(tr("设备断开"), int(Rule::Source::Disconnect));
     m_source->setCurrentIndex(qMax(0, m_source->findData(int(rule.source))));
     m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));

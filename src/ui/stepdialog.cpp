@@ -112,11 +112,11 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     // 判断 / 循环结束条件：判断哪个(最近等到的那一行，或者一个变量)
     auto addCheckSource = [&] {
         m_checkSource = new QComboBox(this);
-        m_checkSource->addItem(tr("上一个「等待」等到的那一行"));
-        m_checkSource->addItem(tr("变量的值"));
+        m_checkSource->addItem(tr("上一「等待」步骤匹配的文本行"));
+        m_checkSource->addItem(tr("变量值"));
         m_checkSource->setCurrentIndex(step.variable.isEmpty() ? 0 : 1);
         m_checkVariable = variableNameBox(variableNames, step.variable, this);
-        m_form->addRow(tr("判断"), m_checkSource);
+        m_form->addRow(tr("判断对象"), m_checkSource);
         m_form->addRow(tr("变量"), m_checkVariable);
         connect(m_checkSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_checkVariable, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
@@ -127,8 +127,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_gotoTarget->setEditable(true);
         m_gotoTarget->addItems(stepIds);
         m_gotoTarget->setCurrentText(step.gotoTarget);
-        m_gotoTarget->setToolTip(tr("要跳到的那一步得先在「备注名」里起个名字。\n"
-                                    "只能跳到同一层或者外面几层的步骤(比如从判断的分支里跳回前面、从循环里跳到循环后面)"));
+        m_gotoTarget->setToolTip(tr("目标步骤需先设置「步骤名称」。\n"
+                                    "仅支持跳转到同级或外层步骤(如从条件分支跳回前序步骤，或从循环内跳出至循环之后)"));
         connect(m_gotoTarget, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
     };
 
@@ -165,7 +165,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Send: {
         m_source = new QComboBox(this);
         m_source->addItem(tr("直接输入"));
-        m_source->addItem(tr("用「指令」标签里的指令"));
+        m_source->addItem(tr("使用预设指令"));
         m_command = new QComboBox(this);
         for (int i = 0; commands && i < commands->count(); ++i)
             m_command->addItem(commands->at(i).name, commands->at(i).id);  // 显示名字，背后存编号
@@ -229,7 +229,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_retries->setRange(0, 99);
         m_retries->setSuffix(tr(" 次"));
         m_retries->setValue(step.retries);
-        m_resend = new QCheckBox(tr("重试前把上一次发送的内容再发一遍"), this);
+        m_resend = new QCheckBox(tr("重试前重新发送上一条数据"), this);
         m_resend->setChecked(step.resendOnRetry);
         m_onTimeout = new QComboBox(this);
         m_onTimeout->addItem(tr("流程失败"));
@@ -261,7 +261,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(m_match);
         m_form->addRow(tr("字节"), m_bytes);
         m_form->addRow(QString(), m_bytesNote);
-        m_form->addRow(tr("超时"), m_timeout);
+        m_form->addRow(tr("超时时间"), m_timeout);
         m_form->addRow(tr("重试次数"), m_retries);
         m_form->addRow(QString(), m_resend);
         m_form->addRow(tr("超时处理"), m_onTimeout);
@@ -278,22 +278,23 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Repeat: {
         m_times = new QSpinBox(this);
         m_times->setRange(0, Step::kMaxRepeat);
-        m_times->setSuffix(tr(" 遍"));
+        m_times->setSuffix(tr(" 次"));
         m_times->setSpecialValueText(tr("不限次数"));  // 0 显示成这几个字
         m_times->setValue(step.times);
-        m_until = new QCheckBox(tr("满足条件就结束循环(每执行完一遍判断一次)"), this);
+        m_until = new QCheckBox(tr("满足条件时结束循环"), this);
+        m_until->setToolTip(tr("每轮循环结束后判断是否满足结束条件"));
         m_until->setChecked(step.hasUntil);
         m_match = new MatchEditor(this);
         m_match->setVariables(allVariables, variableKinds);
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
-        auto *note = new QLabel(tr("循环里的步骤在流程编辑窗口里这一步下面添加。循环里要有「等待」或「延时」，"
-                                   "不然一口气执行太多步会被当成死循环停掉。提前结束循环：在判断里「跳转」到循环后面的一步"),
+        auto *note = new QLabel(tr("循环体内的步骤请在流程编辑窗口中该步骤下方添加。循环中应包含「等待」或「延时」步骤，"
+                                   "避免连续执行过多步骤被判定为死循环而中止。如需提前结束循环，可在判断分支中使用「跳转」跳至循环后续步骤"),
                                 this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
         HelpText::attach(note);
-        m_form->addRow(tr("执行"), m_times);
+        m_form->addRow(tr("循环次数"), m_times);
         m_form->addRow(QString(), m_until);
         addCheckSource();
         m_form->addRow(m_match);
@@ -330,10 +331,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             const bool calc = m_setCalc->isChecked();
             m_setValue->setPlaceholderText(calc ? tr("比如 N + 1、ch(\"温度\") * 0.5、T > 80")
                                                 : tr("比如 通过、fw-${VERSION}"));
-            m_setNote->setText(calc ? tr("算出来的结果存进变量：数就是数，比较的结果是 true / false。"
-                                         "变量的值像数时当数算。每次流程开始时，变量回到「变量」里设的值")
-                                    : tr("不做加减运算：写 ${N}+1 得到的是文字，要算请勾「当成算式计算」。"
-                                         "每次流程开始时，变量回到「变量」里设的值(没设就是空的)"));
+            m_setNote->setText(calc ? tr("计算结果将存入变量：数值保持数值类型，比较结果为 true / false。"
+                                         "每次运行流程时，变量重置为初始值")
+                                    : tr("按纯文本赋值，不执行运算(如 ${N}+1 视为文本)；如需计算，请勾选「按表达式计算」。"
+                                         "每次运行流程时，变量重置为初始值"));
         };
         updateSetNote();
         m_form->addRow(tr("变量名"), m_setName);
@@ -378,7 +379,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_onFail->addItem(tr("流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
-        auto *note = new QLabel(tr("值里写 ${变量}(等待存下的、运行前问到的)。用 Excel 打开时文件被占着会写不进去"), this);
+        auto *note = new QLabel(tr("支持使用 ${变量}(如等待步骤保存或运行前输入的变量)。若文件正被 Excel 占用，将无法写入"), this);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         HelpText::attach(note);
@@ -500,7 +501,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Notify: {
         m_message = new QLineEdit(step.message, this);
         m_message->setPlaceholderText(tr("比如 插上下一块板子"));
-        m_waitForUser = new QCheckBox(tr("等用户点「继续」再往下走(点「停止流程」就取消)"), this);
+        m_waitForUser = new QCheckBox(tr("等待用户确认后继续"), this);
+        m_waitForUser->setToolTip(tr("等待期间点击「停止流程」可中止执行"));
         m_waitForUser->setChecked(step.waitForUser);
         m_form->addRow(tr("提示"), withVariableButton(m_message, allVariables, variableKinds, this));
         m_form->addRow(QString(), m_waitForUser);
@@ -602,7 +604,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 
         m_player = new SoundPlayer(this);
         auto *listen = new QPushButton(tr("试听"), this);
-        auto *stopListen = new QPushButton(tr("停"), this);
+        auto *stopListen = new QPushButton(tr("停止"), this);
         connect(listen, &QPushButton::clicked, this, [this] {
             if (m_sound->currentData().isValid())
                 m_player->play(m_sound->currentData().toString(), qRound(m_soundSeconds->value() * 1000));
@@ -617,8 +619,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         soundRow->addWidget(stopListen);
         m_form->addRow(tr("声音"), soundRow);
         m_form->addRow(tr("时长"), m_soundSeconds);
-        auto *note = new QLabel(tr("「放一遍」就是声音本身的长度；填秒数就一直循环放，到时间停(人不在电脑旁边时有用)。\n"
-                                   "流程不等声音放完，马上走下一步。导入的声音复制到程序的数据文件夹里，导出配置时不带，换电脑要重新导入"),
+        auto *note = new QLabel(tr("「播放一次」按音频原长播放；填写秒数则循环播放直至达到指定时长。\n"
+                                   "流程不等待播放结束，会立即执行下一步。导入的音频会复制到程序数据目录，不包含在导出配置中"),
                                 this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
@@ -634,7 +636,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         }
         m_flow->setCurrentIndex(qMax(0, m_flow->findData(step.flow)));
         m_onFail = new QComboBox(this);
-        m_onFail->addItem(tr("这个流程也跟着失败"));
+        m_onFail->addItem(tr("当前流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         m_form->addRow(tr("调用流程"), m_flow);
@@ -959,15 +961,15 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_ending, !useCommand && !hex);  // 十六进制按写的字节原样发，不加行尾
         m_content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 f"));
         if (useCommand && m_command->count() == 0)
-            error = tr("「指令」标签里还没有指令，先去那里新建，或者选「直接写内容」");
+            error = tr("「指令」列表中尚无指令，请先新建或选择「直接输入」");
         else if (!useCommand && m_content->text().isEmpty())
             error = tr("请输入发送内容");
     }
     if (m_step.type == Step::Type::Call && m_flow->count() == 0)
-        error = tr("还没有别的流程可以调用，先新建一个");
+        error = tr("暂无可调用的其他流程，请先新建");
     if (m_step.type == Step::Type::Transfer) {
         if (m_file->count() == 0)
-            error = tr("文件区里还没有文件，先到「文件」标签添加");
+            error = tr("文件区暂无文件，请先在「文件」标签中添加");
     }
     if (m_onTimeout)
         m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
@@ -978,11 +980,11 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_checkVariable, checking && m_checkSource->currentIndex() == 1);
         m_form->setRowVisible(m_match, checking);
         if (m_until && !m_until->isChecked() && m_times->value() == 0)
-            error = tr("「不限次数」要配「满足条件就结束循环」，不然停不下来");
+            error = tr("选择「不限次数」时须启用「满足条件时结束循环」，否则无法终止");
     }
     if ((m_step.type == Step::Type::Goto || (m_onTimeout && m_onTimeout->currentIndex() == 2))
         && m_gotoTarget->currentText().trimmed().isEmpty() && error.isEmpty())
-        error = stepIdsEmpty(m_gotoTarget) ? tr("流程里还没有起了备注名的步骤：先给要跳到的那一步填个「备注名」")
+        error = stepIdsEmpty(m_gotoTarget) ? tr("当前流程中尚无已命名步骤：请先为目标步骤设置「步骤名称」")
                                            : tr("请选择跳转目标");
     if (m_step.type == Step::Type::Notify && m_message->text().trimmed().isEmpty() && error.isEmpty())
         error = tr("请输入提示内容");

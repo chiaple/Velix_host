@@ -68,7 +68,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     , m_modeGroup(new QButtonGroup(this))
     , m_paletteTabs(new QTabBar(this))
     , m_imageName(new QLabel(this))
-    , m_clearImage(new QPushButton(tr("不用背景图"), this))
+    , m_clearImage(new QPushButton(tr("清除背景图"), this))
     , m_cropImage(new QPushButton(tr("裁剪…"), this))
     , m_dim(new QSlider(Qt::Horizontal, this))
     , m_blur(new QSlider(Qt::Horizontal, this))
@@ -78,7 +78,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     , m_blurValue(new QLabel(this))
     , m_tileOpacityValue(new QLabel(this))
     , m_panelOpacityValue(new QLabel(this))
-    , m_glass(new QCheckBox(tr("窗口毛玻璃：透出后面模糊的桌面，字照样清楚"), this))
+    , m_glass(new QCheckBox(tr("启用窗口毛玻璃效果"), this))
     , m_glassNote(new QLabel(this))
 {
     if (m_embedded)
@@ -157,6 +157,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     auto *ambientNote = new QLabel(tr("蓝紫、粉色与青色柔和交融。启用时替代背景图；调低上方不透明度可让面板透出流光。"), ambientBox);
     ambientNote->setWordWrap(true);
     ambientNote->setProperty("role", "note");
+    HelpText::attach(ambientNote);
     ambientGrid->addWidget(new QLabel(tr("流动速度"), ambientBox), 3, 0);
     ambientGrid->addWidget(m_ambientSpeed, 3, 1);
     ambientGrid->addWidget(m_ambientSpeedValue, 3, 2);
@@ -260,7 +261,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         swatch->setMinimumWidth(150);  // 各组的色块列对齐
         swatch->setToolTip(tr("点一下选颜色"));
         auto *reset = new QToolButton(box);
-        reset->setText(QStringLiteral("↺"));
+        Theme::setButtonIcon(reset, QStringLiteral("reset"), QStringLiteral("iconText"), 13);
         reset->setToolTip(tr("恢复默认颜色"));
         // 藏起来也占着位置，不然有的行有 ↺ 有的行没有，色块对不齐
         QSizePolicy keep = reset->sizePolicy();
@@ -290,7 +291,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     listLayout->addStretch();
 
     // ---- 底部按钮 ----
-    auto *resetAllButton = new QPushButton(tr("这套全部恢复默认"), this);
+    auto *resetAllButton = new QPushButton(tr("恢复当前主题默认配色"), this);
     QDialogButtonBox *buttons = nullptr;
     if (!m_embedded) {
         buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -408,7 +409,7 @@ void AppearanceDialog::refreshBackground()
     m_ambientStrength->setEnabled(m_edited.ambientBackground);
     m_ambientValue->setText(QStringLiteral("%1%").arg(m_edited.ambientStrength));
     const bool hasImage = !m_edited.backgroundImage.isEmpty();
-    m_imageName->setText(hasImage ? tr("已设置背景图") : tr("没有背景图"));
+    m_imageName->setText(hasImage ? tr("已设置背景图") : tr("未设置背景图"));
     m_clearImage->setEnabled(hasImage);
     m_cropImage->setEnabled(hasImage);
     // 没有背景图时这两个滑条不起作用，灰掉
@@ -421,15 +422,15 @@ void AppearanceDialog::refreshBackground()
     // 毛玻璃的提示：只说现在要注意的那一件事
     m_glass->setEnabled(Theme::glassSupported());
     if (!Theme::glassSupported())
-        m_glassNote->setText(tr("要 macOS 或 Windows 11(22H2 以上)，这台电脑的系统不支持"));
+        m_glassNote->setText(tr("需要 macOS 或 Windows 11 (22H2 及以上)，当前系统不支持"));
     else if (m_edited.systemGlass && m_edited.ambientBackground)
         m_glassNote->setText(tr("流光渐变正在替代窗口毛玻璃，关闭流光后恢复"));
     else if (m_edited.systemGlass && hasImage)
-        m_glassNote->setText(tr("设了背景图时，图会把毛玻璃整个盖住；想用毛玻璃先点「不用背景图」"));
+        m_glassNote->setText(tr("已设置背景图时会覆盖毛玻璃效果；如需使用，请先点击「清除背景图」"));
     else if (m_edited.systemGlass && !Theme::glassReady())
         m_glassNote->setText(tr("重启程序后生效(窗口要在打开时就设成可以透明)"));
     else
-        m_glassNote->setText(tr("控件、面板透出多少用上面两个「不透明度」各自调"));
+        m_glassNote->setText(tr("可通过上方的「控件不透明度」和「面板不透明度」分别调节透出程度"));
     m_dimValue->setText(QStringLiteral("%1%").arg(m_edited.imageDim));
     m_blurValue->setText(QString::number(m_edited.imageBlur));
     m_tileOpacityValue->setText(QStringLiteral("%1%").arg(m_edited.tileOpacity));

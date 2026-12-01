@@ -55,10 +55,10 @@ MemoryPanel::MemoryPanel(QWidget *parent)
     , m_interval(new QSpinBox(this))
     , m_summary(new QLabel(this))
     , m_editVariables(new QPushButton(tr("变量…"), this))
-    , m_chooseElf(new QPushButton(tr("选 ELF…"), this))
+    , m_chooseElf(new QPushButton(tr("选择 ELF…"), this))
     , m_library(new QLabel(this))
     , m_chooseLibrary(new QPushButton(tr("选择…"), this))
-    , m_autoLibrary(new QPushButton(tr("自动找"), this))
+    , m_autoLibrary(new QPushButton(tr("自动查找"), this))
 {
     m_device->setPlaceholderText(tr("比如 STM32F407VG"));
     m_device->setToolTip(tr("芯片型号，写法跟 J-Link 的芯片列表一样；不知道具体型号可以填内核，比如 Cortex-M4"));
@@ -84,7 +84,7 @@ MemoryPanel::MemoryPanel(QWidget *parent)
 
     connect(m_editVariables, &QPushButton::clicked, this, &MemoryPanel::editVariables);
     connect(m_chooseElf, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("选 ELF 文件"), m_elfPath,
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择 ELF 文件"), m_elfPath,
                                                           tr("ELF 程序 (*.elf *.axf *.out);;所有文件 (*)"));
         if (path.isEmpty())
             return;
@@ -214,8 +214,8 @@ void MemoryPanel::updateLabels()
     QStringList names;
     for (const MemoryVariable &variable : std::as_const(m_variables))
         names << variable.name;
-    const QString elf = m_elfPath.isEmpty() ? tr("没选 ELF") : QFileInfo(m_elfPath).fileName();
-    m_summary->setText(m_variables.isEmpty() ? tr("%1 · 还没选变量").arg(elf)
+    const QString elf = m_elfPath.isEmpty() ? tr("未选择 ELF") : QFileInfo(m_elfPath).fileName();
+    m_summary->setText(m_variables.isEmpty() ? tr("%1 · 未选择变量").arg(elf)
                                              : tr("%1 · %2 个变量：%3").arg(elf).arg(m_variables.size()).arg(names.join(QStringLiteral("、"))));
     if (!m_libraryPath.isEmpty()) {
         m_library->setText(tr("J-Link 库：%1(手动选的)").arg(QDir::toNativeSeparators(m_libraryPath)));
@@ -265,7 +265,7 @@ void MemoryPanel::editVariables()
     auto *fromElf = new QPushButton(tr("从 ELF 添加…"), &dialog);
     fromElf->setEnabled(!m_elfPath.isEmpty());
     fromElf->setToolTip(m_elfPath.isEmpty() ? tr("先在连接卡片里「选 ELF…」") : QDir::toNativeSeparators(m_elfPath));
-    auto *manual = new QPushButton(tr("手填地址"), &dialog);
+    auto *manual = new QPushButton(tr("手动添加地址"), &dialog);
     auto *remove = new QPushButton(tr("删除选中"), &dialog);
     remove->setProperty("role", "danger");
     connect(manual, &QPushButton::clicked, &dialog, [&] {
@@ -291,7 +291,7 @@ void MemoryPanel::editVariables()
             return;
         }
         QDialog picker(&dialog);
-        picker.setWindowTitle(tr("从 ELF 选变量"));
+        picker.setWindowTitle(tr("从 ELF 选择变量"));
         auto *search = new QLineEdit(&picker);
         search->setPlaceholderText(tr("搜索变量名"));
         search->setClearButtonEnabled(true);

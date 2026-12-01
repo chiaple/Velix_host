@@ -95,7 +95,7 @@ ParameterTile::ParameterTile(const QString &title, ChannelStore *store, QWidget 
     m_directAddress = new QLineEdit(m_direct);
     m_directValue = new QLineEdit(m_direct);
     m_directValue->setPlaceholderText(tr("值"));
-    auto *directWrite = new QPushButton(tr("写"), m_direct);
+    auto *directWrite = new QPushButton(tr("写入"), m_direct);
     directWrite->setProperty("size", "small");
     connect(directWrite, &QPushButton::clicked, this, &ParameterTile::writeDirect);
     connect(m_directValue, &QLineEdit::returnPressed, this, &ParameterTile::writeDirect);
@@ -327,7 +327,7 @@ void ParameterTile::rebuild()
             }
         });
         m_table->setCellWidget(row, NewColumn, edit);
-        auto *write = new QPushButton(tr("写"), m_table);
+        auto *write = new QPushButton(tr("写入"), m_table);
         write->setProperty("size", "small");
         write->setToolTip(tr("把新值发给设备"));
         connect(write, &QPushButton::clicked, this, [this, write] {
@@ -347,7 +347,7 @@ void ParameterTile::writeRow(int row)
     auto *edit = qobject_cast<QLineEdit *>(m_table->cellWidget(row, NewColumn));
     const QString value = edit ? edit->text().trimmed() : QString();
     if (value.isEmpty()) {
-        m_status->setText(tr("「%1」还没填新值").arg(m_store->channel(m_listed.at(row)).name));
+        m_status->setText(tr("「%1」尚未填写新值").arg(m_store->channel(m_listed.at(row)).name));
         return;
     }
     const QString command = commandFor(deviceName(m_listed.at(row)), value);
@@ -495,12 +495,14 @@ void ParameterTile::openSettings()
 
     auto *format = new QComboBox(&dialog);
     format->addItem(tr("十进制"), int(Format::Decimal));
-    format->addItem(tr("十六进制(整数)"), int(Format::Hex));
-    format->addItem(tr("二进制(整数，看每一位)"), int(Format::Binary));
+    format->addItem(tr("十六进制"), int(Format::Hex));
+    format->addItem(tr("二进制"), int(Format::Binary));
+    format->setToolTip(tr("十六进制和二进制仅适用于整数"));
     format->setCurrentIndex(format->findData(int(m_format)));
-    auto *showOther = new QCheckBox(tr("表格下面显示「写其他参数」(写表里没有的参数 / 地址)"), &dialog);
+    auto *showOther = new QCheckBox(tr("在表格下方显示「写入其他参数」"), &dialog);
     showOther->setChecked(m_showOther);
-    auto *showAll = new QCheckBox(tr("列出全部通道(以后新出现的也列)"), &dialog);
+    auto *showAll = new QCheckBox(tr("显示全部通道"), &dialog);
+    showAll->setToolTip(tr("包含后续新增的通道"));
     showAll->setChecked(m_showAll);
     auto *list = new QListWidget(&dialog);
     for (int i = 0; i < m_store->count(); ++i) {
@@ -517,13 +519,13 @@ void ParameterTile::openSettings()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto *form = new QFormLayout(&dialog);
-    form->addRow(tr("写命令"), command);
+    form->addRow(tr("写入命令模板"), command);
     form->addRow(QString(), commandHint);
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("当前值显示"), format);
     form->addRow(tr("小数位数"), decimals);
     form->addRow(QString(), showOther);
-    form->addRow(tr("列哪些通道"), showAll);
+    form->addRow(tr("显示通道"), showAll);
     form->addRow(QString(), list);
     form->addRow(buttons);
     if (dialog.exec() != QDialog::Accepted)

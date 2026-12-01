@@ -77,9 +77,9 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     // 没算的帧输出沿用上一次的值
     m_pace = new QComboBox(this);
     m_pace->setObjectName(QStringLiteral("functionPace"));
-    m_pace->addItem(tr("每一帧都算"), 0);
-    m_pace->addItem(tr("每隔几帧算一次"), 1);
-    m_pace->addItem(tr("每隔一段时间算一次"), 2);
+    m_pace->addItem(tr("每帧计算"), 0);
+    m_pace->addItem(tr("按帧间隔计算"), 1);
+    m_pace->addItem(tr("按时间间隔计算"), 2);
     m_paceValue = new QSpinBox(this);
     m_paceValue->setObjectName(QStringLiteral("functionPaceValue"));
     m_pace->setToolTip(tr("数据很快、又不需要每一帧都算时(比如只想每秒看一次平均值)，隔开算能省很多计算量。\n"
@@ -337,7 +337,7 @@ QWidget *FunctionDialog::buildCodePage()
     auto *tryButton = new QPushButton(tr("测试"), trial);
     tryButton->setObjectName(QStringLiteral("functionTry"));
     tryButton->setToolTip(tr("用左边填的输入值跑一次 tick，看输出是多少。连点几次 ctx.state 会接着累积(滤波收敛)"));
-    auto *resetButton = new QPushButton(tr("从头开始"), trial);
+    auto *resetButton = new QPushButton(tr("重置状态"), trial);
     resetButton->setObjectName(QStringLiteral("functionTryReset"));
     resetButton->setToolTip(tr("清掉 ctx.state，下一次从第 1 次算起"));
     connect(tryButton, &QPushButton::clicked, this, &FunctionDialog::runTrial);

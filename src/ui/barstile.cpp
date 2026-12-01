@@ -238,7 +238,7 @@ void BarsTile::openSettings()
     dialog.setWindowTitle(tr("柱状图设置"));
     QListWidget *list = ChannelCheckList::create(m_store, m_view->channels, &dialog);
     list->setToolTip(tr("一个都不勾 = 显示全部通道"));
-    auto *autoRange = new QCheckBox(tr("自动量程(按示波器显示的那一段)"), &dialog);
+    auto *autoRange = new QCheckBox(tr("自动量程(按示波器当前窗口)"), &dialog);
     autoRange->setChecked(m_view->autoRange);
     auto *minimum = new QDoubleSpinBox(&dialog);
     auto *maximum = new QDoubleSpinBox(&dialog);
@@ -257,7 +257,7 @@ void BarsTile::openSettings()
     auto *decimals = new QSpinBox(&dialog);
     decimals->setRange(0, 6);
     decimals->setValue(m_view->decimals);
-    auto *segmented = new QCheckBox(tr("分格显示(像电平表)"), &dialog);
+    auto *segmented = new QCheckBox(tr("分格显示(电平表样式)"), &dialog);
     segmented->setChecked(m_view->segmented);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);

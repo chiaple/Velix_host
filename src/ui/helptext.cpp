@@ -14,15 +14,11 @@ const char kKey[] = "ui/showHelp";
 
 bool shown()
 {
-    return QSettings().value(QLatin1String(kKey), true).toBool();  // 新装默认显示
+    return false;
 }
 
-void setShown(bool on)
+void setShown(bool)
 {
-    if (shown() == on)
-        return;
-    QSettings().setValue(QLatin1String(kKey), on);
-    emit notifier()->changed(on);
 }
 
 Notifier *notifier()

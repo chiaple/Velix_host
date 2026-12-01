@@ -281,13 +281,13 @@ QWidget *CommandPanel::createRow(int index)
     connect(sendButton, &QPushButton::clicked, this, [this, id] { send(id); });
 
     auto *editButton = new QToolButton(row);
-    editButton->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("iconText"), 14);
     editButton->setToolTip(tr("修改"));
     connect(editButton, &QToolButton::clicked, this, [this, id] { edit(id); });
 
     auto *removeButton = new QToolButton(row);
     removeButton->setObjectName(QStringLiteral("closeButton"));  // 跟控件的 ✕ 一样，鼠标放上去变红
-    removeButton->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(removeButton, QStringLiteral("close"), QStringLiteral("iconText"), 11);
     removeButton->setToolTip(tr("删除"));
     connect(removeButton, &QToolButton::clicked, this, [this, id] { remove(id); });
 
@@ -545,14 +545,14 @@ void CommandPanel::groupMenu(const QString &group, const QPoint &globalPos)
 {
     QMenu menu(this);
     QAction *rename = menu.addAction(tr("重命名分组…"));
-    QAction *dissolve = menu.addAction(tr("解散分组(指令变成未分组)"));
+    QAction *dissolve = menu.addAction(tr("解散分组(指令移至未分组)"));
     rename->setEnabled(!group.isEmpty());
     dissolve->setEnabled(!group.isEmpty());
     QAction *chosen = menu.exec(globalPos);
     if (chosen == rename) {
         bool ok = false;
         const QString name =
-            QInputDialog::getText(this, tr("重命名分组"), tr("新名字(跟已有的组同名就合并到一起)"),
+            QInputDialog::getText(this, tr("重命名分组"), tr("新名称(与已有分组同名时将自动合并)："),
                                   QLineEdit::Normal, group, &ok)
                 .trimmed();
         if (ok && !name.isEmpty()) {

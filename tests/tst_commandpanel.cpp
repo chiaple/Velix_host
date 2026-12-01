@@ -179,11 +179,11 @@ void TestCommandPanel::narrowPanelKeepsButtonsVisible()
     QWidget *viewport = panel.findChild<QScrollArea *>()->viewport();
     const QRect visible = viewport->rect();
     for (QToolButton *button : panel.findChildren<QToolButton *>()) {
-        if (!button->isVisible() || button->text() != QStringLiteral("✕"))
+        if (!button->isVisible() || button->objectName() != QStringLiteral("closeButton"))
             continue;
         const QRect inViewport(button->mapTo(viewport, QPoint(0, 0)), button->size());
         QVERIFY2(visible.contains(inViewport),
-                 qPrintable(QStringLiteral("✕ 在 %1,%2 宽 %3，视口宽 %4").arg(inViewport.x()).arg(inViewport.y())
+                 qPrintable(QStringLiteral("关闭按钮在 %1,%2 宽 %3，视口宽 %4").arg(inViewport.x()).arg(inViewport.y())
                                 .arg(inViewport.width()).arg(visible.width())));
     }
     QLabel *name = nullptr;

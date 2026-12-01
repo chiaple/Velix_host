@@ -50,7 +50,7 @@ VariableField::VariableField(QWidget *parent)
     , m_button(new VariableButton(nullptr, this))
 {
     m_chip->setProperty("role", "variableChip");
-    m_clear->setText(QStringLiteral("✕"));
+    Theme::setButtonIcon(m_clear, QStringLiteral("close"), QStringLiteral("iconText"), 10);
     m_clear->setToolTip(tr("不用变量，改成手写"));
 
     auto *layout = new QHBoxLayout(this);

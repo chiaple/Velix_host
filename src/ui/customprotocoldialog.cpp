@@ -259,8 +259,8 @@ void CustomProtocolDialog::buildUi()
     m_name = new QLineEdit(basic);
     m_format = new QComboBox(basic);
     m_format->addItem(tr("二进制帧（帧头、长度、字段、校验）"), QStringLiteral("binary"));
-    m_format->addItem(tr("文本模板（一行行文字，比如 speed=1500,iq=2.3）"), QStringLiteral("text"));
-    m_format->addItem(tr("JavaScript 函数（表单写不了的格式：变长、几种帧混在一起……）"), QStringLiteral("script"));
+    m_format->addItem(tr("文本模板（按行匹配，如 speed=1500,iq=2.3）"), QStringLiteral("text"));
+    m_format->addItem(tr("JavaScript 函数（适用于变长帧、混合帧等复杂协议）"), QStringLiteral("script"));
     m_header = new QLineEdit(basic);
     m_header->setPlaceholderText(tr("比如 AA 55；没有帧头就留空"));
     m_tail = new QLineEdit(basic);
@@ -357,9 +357,9 @@ void CustomProtocolDialog::buildUi()
     auto *lengthLayout = new QVBoxLayout(lengthGroup);
     m_lengthMode = new QComboBox(lengthGroup);
     m_lengthMode->addItem(tr("固定长度"), int(CustomLength::Mode::Fixed));
-    m_lengthMode->addItem(tr("长度写在帧里"), int(CustomLength::Mode::Field));
+    m_lengthMode->addItem(tr("帧内长度字段"), int(CustomLength::Mode::Field));
     auto *modeRow = new QHBoxLayout;
-    modeRow->addWidget(new QLabel(tr("怎么算"), lengthGroup));
+    modeRow->addWidget(new QLabel(tr("长度计算方式"), lengthGroup));
     modeRow->addWidget(m_lengthMode);
     modeRow->addStretch();
     lengthLayout->addLayout(modeRow);
@@ -378,7 +378,7 @@ void CustomProtocolDialog::buildUi()
     m_lengthOffset->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
     m_lengthSize = makeSizeCombo(m_fieldLengthPage);
     m_lengthEndian = makeEndianCombo(m_fieldLengthPage);
-    m_includesHeader = new QCheckBox(tr("这个值就是整帧长度"), m_fieldLengthPage);
+    m_includesHeader = new QCheckBox(tr("长度字段包含整帧长度"), m_fieldLengthPage);
     m_includesHeader->setChecked(true);
     m_payloadStart = new QSpinBox(m_fieldLengthPage);
     m_payloadStart->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
@@ -388,8 +388,8 @@ void CustomProtocolDialog::buildUi()
     fieldForm->addRow(tr("长度字段大小"), m_lengthSize);
     fieldForm->addRow(tr("长度字段字节序"), m_lengthEndian);
     fieldForm->addRow(QString(), m_includesHeader);
-    fieldForm->addRow(tr("payload 开始位置"), m_payloadStart);
-    fieldForm->addRow(tr("payload 后面字节数"), m_trailerLength);
+    fieldForm->addRow(tr("Payload 起始偏移"), m_payloadStart);
+    fieldForm->addRow(tr("Payload 后续字节数"), m_trailerLength);
     lengthLayout->addWidget(m_fixedLengthPage);
     lengthLayout->addWidget(m_fieldLengthPage);
     formLayout->addWidget(lengthGroup);
@@ -412,7 +412,7 @@ void CustomProtocolDialog::buildUi()
     m_matchBytes->setObjectName(QStringLiteral("waveMatch"));
     m_matchBytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_matchBytes->setPlaceholderText(tr("可以不写；比如 01"));
-    waveMatchRow->addWidget(new QLabel(tr("认帧：第"), fieldsGroup));
+    waveMatchRow->addWidget(new QLabel(tr("帧识别：第"), fieldsGroup));
     waveMatchRow->addWidget(m_matchOffset);
     waveMatchRow->addWidget(new QLabel(tr("字节起等于"), fieldsGroup));
     waveMatchRow->addWidget(m_matchBytes, 1);
@@ -476,10 +476,10 @@ void CustomProtocolDialog::buildUi()
     m_checksumTo->setRange(-CustomProtocolDefinition::kMaxFrameLength,
                            CustomProtocolDefinition::kMaxFrameLength);
     m_checksumEndian = makeEndianCombo(m_checksumDetails);
-    m_checksumComplement = new QCheckBox(tr("算完按位取反"), m_checksumDetails);
+    m_checksumComplement = new QCheckBox(tr("结果按位取反"), m_checksumDetails);
     checksumForm->addRow(tr("校验值位置"), m_checksumOffset);
-    checksumForm->addRow(tr("参与计算从"), m_checksumFrom);
-    checksumForm->addRow(tr("参与计算到（不含）"), m_checksumTo);
+    checksumForm->addRow(tr("校验起始位置"), m_checksumFrom);
+    checksumForm->addRow(tr("校验结束位置（不含）"), m_checksumTo);
     checksumForm->addRow(tr("校验值字节序"), m_checksumEndian);
     checksumForm->addRow(QString(), m_checksumComplement);
     auto *checksumHint = new QLabel(tr("字节数按类型自动（和 / CRC8 = 1，CRC16 = 2，CRC32 = 4）"), m_checksumDetails);
@@ -509,10 +509,10 @@ void CustomProtocolDialog::buildUi()
         edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         return edit;
     };
-    m_prefixStatic = makeEdit("prefixStatic", tr("空着：不认"));
-    m_prefixChannels = makeEdit("prefixChannels", tr("空着：不认"));
-    m_prefixDeviceId = makeEdit("prefixDeviceId", tr("空着：不认"));
-    m_prefixInterval = makeEdit("prefixInterval", tr("空着：不认"));
+    m_prefixStatic = makeEdit("prefixStatic", tr("留空则不识别"));
+    m_prefixChannels = makeEdit("prefixChannels", tr("留空则不识别"));
+    m_prefixDeviceId = makeEdit("prefixDeviceId", tr("留空则不识别"));
+    m_prefixInterval = makeEdit("prefixInterval", tr("留空则不识别"));
     m_assign = makeEdit("descriptorAssign", QStringLiteral("="));
     m_separator = makeEdit("descriptorSeparator", QStringLiteral(","));
     auto *descriptorForm = new QFormLayout;
@@ -520,8 +520,8 @@ void CustomProtocolDialog::buildUi()
     descriptorForm->addRow(tr("通道名前缀"), m_prefixChannels);
     descriptorForm->addRow(tr("代号前缀"), m_prefixDeviceId);
     descriptorForm->addRow(tr("帧间隔前缀"), m_prefixInterval);
-    descriptorForm->addRow(tr("名字和值之间"), m_assign);
-    descriptorForm->addRow(tr("各项之间"), m_separator);
+    descriptorForm->addRow(tr("键值分隔符"), m_assign);
+    descriptorForm->addRow(tr("项分隔符"), m_separator);
     auto *resetSyntax = new QPushButton(tr("恢复默认(#CH / #DT / #ID / #VAL)"), m_descriptorGroup);
     connect(resetSyntax, &QPushButton::clicked, this, [this] { loadSyntax({}); });
     auto *resetRow = new QHBoxLayout;
@@ -577,7 +577,7 @@ void CustomProtocolDialog::buildUi()
     code->setReadOnly(true);
     code->setLineWrapMode(QPlainTextEdit::NoWrap);
     auto *copy = new QPushButton(tr("复制"), codePage);
-    auto *save = new QPushButton(tr("存成 .h…"), codePage);
+    auto *save = new QPushButton(tr("导出 .h…"), codePage);
     auto *codeButtons = new QHBoxLayout;
     codeButtons->addStretch();
     codeButtons->addWidget(copy);
@@ -601,13 +601,13 @@ void CustomProtocolDialog::buildUi()
     });
     connect(copy, &QPushButton::clicked, this, [code] { QGuiApplication::clipboard()->setText(code->toPlainText()); });
     connect(save, &QPushButton::clicked, this, [this, code] {
-        const QString path = QFileDialog::getSaveFileName(this, tr("存成 C 头文件"), m_name->text().trimmed() + QStringLiteral("_protocol.h"),
+        const QString path = QFileDialog::getSaveFileName(this, tr("导出 C 头文件"), m_name->text().trimmed() + QStringLiteral("_protocol.h"),
                                                           tr("C 头文件 (*.h)"));
         if (path.isEmpty())
             return;
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate) || file.write(code->toPlainText().toUtf8()) < 0)
-            QMessageBox::warning(this, tr("存成 C 头文件"), tr("写不进 %1：%2").arg(path, file.errorString()));
+            QMessageBox::warning(this, tr("导出 C 头文件"), tr("写不进 %1：%2").arg(path, file.errorString()));
     });
 
     auto *top = new QHBoxLayout;
@@ -1024,7 +1024,7 @@ void CustomProtocolDialog::addStaticFrame(const CustomStaticFrame &frame)
     editor.match = new QLineEdit(QString::fromLatin1(frame.matchBytes.toHex(' ')).toUpper(), box);
     editor.match->setPlaceholderText(tr("比如 02"));
     editor.match->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    matchRow->addWidget(new QLabel(tr("认帧：第"), box));
+    matchRow->addWidget(new QLabel(tr("帧识别：第"), box));
     matchRow->addWidget(editor.offset);
     matchRow->addWidget(new QLabel(tr("字节起等于"), box));
     matchRow->addWidget(editor.match, 1);
@@ -1035,7 +1035,7 @@ void CustomProtocolDialog::addStaticFrame(const CustomStaticFrame &frame)
     lengthLayout->setContentsMargins(0, 0, 0, 0);
     editor.length = new QSpinBox(editor.lengthRow);
     editor.length->setRange(0, CustomProtocolDefinition::kMaxFrameLength);
-    editor.length->setSpecialValueText(tr("跟波形帧一样"));
+    editor.length->setSpecialValueText(tr("与波形帧一致"));
     editor.length->setValue(frame.frameLength);
     lengthLayout->addWidget(new QLabel(tr("整帧字节数"), editor.lengthRow));
     lengthLayout->addWidget(editor.length);
@@ -1052,7 +1052,7 @@ void CustomProtocolDialog::addStaticFrame(const CustomStaticFrame &frame)
     auto *buttons = new QHBoxLayout;
     auto *addField = new QPushButton(tr("＋ 字段"), box);
     auto *removeField = new QPushButton(tr("－ 删除选中字段"), box);
-    auto *removeFrame = new QPushButton(tr("删除这种静态帧"), box);
+    auto *removeFrame = new QPushButton(tr("删除此静态帧"), box);
     buttons->addWidget(addField);
     buttons->addWidget(removeField);
     buttons->addStretch();

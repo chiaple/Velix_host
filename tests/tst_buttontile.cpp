@@ -26,6 +26,7 @@ private slots:
     void runsBoundFlow();
     void triggerPhasesAndReleaseOutside();
     void separateReleaseBindingAndSettings();
+    void semanticTonePersistsAndAppliesProperty();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -211,6 +212,23 @@ void TestButtonTile::separateReleaseBindingAndSettings()
     tile.openSettings();
     QCOMPARE(tile.toJson().value("settings").toObject().value("trigger").toString(), QStringLiteral("both"));
     QCOMPARE(tile.toJson().value("settings").toObject().value("releaseCommand").toString(), QStringLiteral("OFF"));
+}
+
+void TestButtonTile::semanticTonePersistsAndAppliesProperty()
+{
+    ButtonTile tile(QStringLiteral("t"));
+    QCOMPARE(buttonOf(tile)->property("tone").toString(), QString());
+
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"label", "急停"}, {"tone", "danger"}}}});
+    QCOMPARE(buttonOf(tile)->property("tone").toString(), QStringLiteral("danger"));
+
+    ButtonTile copy(QStringLiteral("copy"));
+    copy.loadJson(tile.toJson());
+    QCOMPARE(copy.toJson().value("settings").toObject().value("tone").toString(), QStringLiteral("danger"));
+    QCOMPARE(buttonOf(copy)->property("tone").toString(), QStringLiteral("danger"));
+
+    copy.loadJson(QJsonObject{{"settings", QJsonObject{{"tone", "invalid"}}}});
+    QVERIFY(!buttonOf(copy)->property("tone").isValid());
 }
 
 QTEST_MAIN(TestButtonTile)

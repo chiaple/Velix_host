@@ -160,17 +160,17 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
             }
             menu.addSeparator();
         }
-        menu.addAction(tr("改名…"), table, [table, index] {
+        menu.addAction(tr("重命名…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::NameColumn));
         });
-        QAction *restoreName = menu.addAction(tr("恢复设备给的名字(%1)").arg(store->channel(row).deviceName),
+        QAction *restoreName = menu.addAction(tr("恢复设备默认名称(%1)").arg(store->channel(row).deviceName),
                                               store, [store, row] { store->setAlias(row, QString()); });
         restoreName->setEnabled(!store->alias(row).isEmpty());
         menu.addSeparator();
-        menu.addAction(tr("改单位…"), table, [table, index] {
+        menu.addAction(tr("修改单位…"), table, [table, index] {
             table->edit(index.siblingAtColumn(ChannelListModel::UnitColumn));
         });
-        QAction *restoreUnit = menu.addAction(tr("恢复设备给的单位(%1)").arg(store->channel(row).deviceUnit),
+        QAction *restoreUnit = menu.addAction(tr("恢复设备默认单位(%1)").arg(store->channel(row).deviceUnit),
                                               store, [store, row] { store->setUnit(row, QString()); });
         restoreUnit->setEnabled(!store->unitOverride(row).isEmpty());
         // 设备现在发的路数后面、最近没有数据(数值那一列是「—」)的旧通道：一次去掉。
@@ -182,7 +182,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
                 keep = n + 1;
         }
         const int empty = store->actualChannelCount() - keep;
-        QAction *trim = menu.addAction(tr("去掉没有数据的旧通道(%1 个)").arg(empty), store, [store, keep] { store->trimEmptyActualChannels(keep, 20000); });
+        QAction *trim = menu.addAction(tr("清理无数据的旧通道(%1 个)").arg(empty), store, [store, keep] { store->trimEmptyActualChannels(keep, 20000); });
         trim->setEnabled(empty > 0 && keep > 0);
         trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用")
                                         .arg(keep)
@@ -191,16 +191,16 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         if (m_profiles) {
             QMenu *profiles = menu.addMenu(tr("通道方案(设备代号)"));
             const QString current = m_profiles->current();
-            profiles->addAction(current.isEmpty() ? tr("设备还没发过代号(#ID 代号)") : tr("现在的代号：%1").arg(current))
+            profiles->addAction(current.isEmpty() ? tr("设备尚未发送代号(#ID 代号)") : tr("当前代号：%1").arg(current))
                 ->setEnabled(false);
             if (!m_profiles->ids().isEmpty())
                 profiles->addSeparator();
             for (const QString &id : m_profiles->ids()) {
                 const ChannelProfiles::Profile *profile = m_profiles->profile(id);
-                QMenu *item = profiles->addMenu(tr("%1(%2 个改过的名字)").arg(id).arg(profile ? profile->names.size() : 0));
-                item->addAction(tr("换成这个代号的名字"), store, [this, store, id] { m_profiles->switchTo(id, store); })
+                QMenu *item = profiles->addMenu(tr("%1(%2 个自定义名称)").arg(id).arg(profile ? profile->names.size() : 0));
+                item->addAction(tr("应用此代号的名称"), store, [this, store, id] { m_profiles->switchTo(id, store); })
                     ->setEnabled(id != current);
-                item->addAction(tr("删除这个代号…"), this, [this, id] {
+                item->addAction(tr("删除此代号…"), this, [this, id] {
                     if (QMessageBox::question(this, tr("删除代号"), tr("删除代号「%1」和它下面存的通道名吗？现在通道上显示的名字不变").arg(id))
                         == QMessageBox::Yes)
                         m_profiles->remove(id);
@@ -328,7 +328,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     });
 
     // 没有数据时表格是空的，给个提示
-    auto *hint = new QLabel(tr("还没有通道\n连接后收到数据会自动出现"), this);
+    auto *hint = new QLabel(tr("暂无通道\n连接设备并收到数据后将自动显示"), this);
     hint->setProperty("role", "hint");
     hint->setAlignment(Qt::AlignCenter);
     auto updateHint = [this, store, hint, table] {

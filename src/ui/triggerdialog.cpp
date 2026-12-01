@@ -62,13 +62,14 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     for (int i = 0; i < store->count(); ++i)
         channel->addItem(store->channel(i).name, i);
     if (store->count() == 0)
-        channel->addItem(tr("还没有通道(连接后再选)"), -1);
+        channel->addItem(tr("暂无通道(连接后选择)"), -1);
     channel->setCurrentIndex(qMax(0, channel->findData(trigger.channel)));
 
     auto *edge = new QComboBox(&dialog);
-    edge->addItem(tr("上升沿(从下往上穿过电平)"), int(EdgeTrigger::Rising));
-    edge->addItem(tr("下降沿(从上往下穿过电平)"), int(EdgeTrigger::Falling));
-    edge->addItem(tr("上升沿和下降沿都算"), int(EdgeTrigger::Either));
+    edge->addItem(tr("上升沿"), int(EdgeTrigger::Rising));
+    edge->addItem(tr("下降沿"), int(EdgeTrigger::Falling));
+    edge->addItem(tr("双边沿"), int(EdgeTrigger::Either));
+    edge->setToolTip(tr("双边沿会在上升沿和下降沿都触发"));
     edge->setCurrentIndex(edge->findData(int(trigger.edge)));
 
     // 电平可以是任意大小的数：范围放得很宽，小数位给够
@@ -77,7 +78,7 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     level->setDecimals(6);
     level->setValue(trigger.level);
     level->setMinimumWidth(160);
-    auto *middle = new QPushButton(tr("设到中间"), &dialog);
+    auto *middle = new QPushButton(tr("设为中值"), &dialog);
     middle->setToolTip(tr("设成这个通道现在画面上最大值和最小值的中间"));
     QObject::connect(middle, &QPushButton::clicked, &dialog, [=] {
         level->setValue(middleLevel(store, window, channel->currentData().toInt()));
@@ -101,7 +102,8 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     const double framesPerUnit = timed ? 1000.0 / window->frameIntervalUs() : 1.0;  // 1 ms 是多少帧
     auto *widthCondition = new QComboBox(&dialog);
     widthCondition->setObjectName(QStringLiteral("triggerWidthCondition"));
-    widthCondition->addItem(tr("不限(普通边沿触发)"), int(EdgeTrigger::AnyWidth));
+    widthCondition->addItem(tr("不限"), int(EdgeTrigger::AnyWidth));
+    widthCondition->setToolTip(tr("选择「不限」时为普通边沿触发"));
     widthCondition->addItem(tr("脉宽大于"), int(EdgeTrigger::Longer));
     widthCondition->addItem(tr("脉宽小于"), int(EdgeTrigger::Shorter));
     widthCondition->setCurrentIndex(qMax(0, widthCondition->findData(int(trigger.widthCondition))));
@@ -164,9 +166,10 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     updateSlope();
 
     auto *mode = new QComboBox(&dialog);
-    mode->addItem(tr("自动：超过一屏没等到触发就照常滚动"), int(TimeWindow::Trigger::Auto));
-    mode->addItem(tr("正常：只在触发时更新画面"), int(TimeWindow::Trigger::Normal));
-    mode->addItem(tr("单次：触发一次就暂停，点「继续」再等一次"), int(TimeWindow::Trigger::Single));
+    mode->addItem(tr("自动"), int(TimeWindow::Trigger::Auto));
+    mode->addItem(tr("正常"), int(TimeWindow::Trigger::Normal));
+    mode->addItem(tr("单次"), int(TimeWindow::Trigger::Single));
+    mode->setToolTip(tr("自动：超时未触发时自动滚动\n正常：仅在触发时更新画面\n单次：触发后暂停，点击「继续」重新等待"));
     mode->setCurrentIndex(mode->findData(int(trigger.mode)));
 
     auto *position = new QDoubleSpinBox(&dialog);
@@ -177,7 +180,7 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     position->setValue(trigger.position * 100.0);
     position->setToolTip(tr("触发点画在横轴的什么位置：0 % 最左(只看触发之后)，50 % 正中间，100 % 最右(只看触发之前)"));
 
-    auto *autoExport = new QCheckBox(tr("单次触发后把这一屏自动存成 CSV"), &dialog);
+    auto *autoExport = new QCheckBox(tr("单次触发后自动导出当前屏为 CSV"), &dialog);
     autoExport->setObjectName(QStringLiteral("triggerAutoExport"));
     autoExport->setChecked(trigger.autoExport);
     autoExport->setToolTip(tr("存在数据文件夹的 captures 里，文件名是触发的时间；终端里提示存到了哪"));

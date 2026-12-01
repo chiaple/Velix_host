@@ -584,9 +584,6 @@ void MainWindow::setupToolBar()
         typeRow->addWidget(m_connectionBox);
         typeRow->addStretch(1);
         auto *bottom = new QHBoxLayout;
-        auto *hint = new QLabel(tr("也可以直接点左上角的 VELIX 连接 / 断开"), m_connectionPopover);
-        hint->setProperty("role", "note");
-        bottom->addWidget(hint);
         bottom->addStretch(1);
         bottom->addWidget(m_popoverConnect);
         auto *layout = new QVBoxLayout(m_connectionPopover);
@@ -867,7 +864,7 @@ void MainWindow::setupCentralArea()
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
     auto *expandWorkspace = new QToolButton(this);
     expandWorkspace->setObjectName(QStringLiteral("sidebarToggle"));
-    expandWorkspace->setText(QStringLiteral("»"));
+    Theme::setButtonIcon(expandWorkspace, QStringLiteral("chevrons-right"), QStringLiteral("iconText"), 14);
     expandWorkspace->setToolTip(tr("展开工作台(示波器、按钮、数值……)"));
     connect(expandWorkspace, &QToolButton::clicked, this, [this] { m_workspace->setCollapsed(false); });
     m_expandWorkspace = expandWorkspace;
@@ -877,7 +874,7 @@ void MainWindow::setupCentralArea()
     m_expandSidebar = new QWidget(this);
     auto *expandSidebar = new QToolButton(m_expandSidebar);
     expandSidebar->setObjectName(QStringLiteral("sidebarToggle"));
-    expandSidebar->setText(QStringLiteral("«"));
+    Theme::setButtonIcon(expandSidebar, QStringLiteral("chevrons-left"), QStringLiteral("iconText"), 14);
     expandSidebar->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
     connect(expandSidebar, &QToolButton::clicked, this, [this] { m_sidebar->setCollapsed(false); });
     auto *expandLayout = new QHBoxLayout(m_expandSidebar);

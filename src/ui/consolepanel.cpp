@@ -178,14 +178,14 @@ ConsolePanel::ConsolePanel(QWidget *parent)
             connect(action, &QAction::triggered, this, [this, id] { emit sendCommandRequested(id); });
         }
         if (commandMenu->isEmpty())
-            commandMenu->addAction(tr("还没有指令，到「指令」标签里新建"))->setEnabled(false);
+            commandMenu->addAction(tr("暂无指令，请在「指令」标签中新建"))->setEnabled(false);
     });
     commandButton->setMenu(commandMenu);
 
     auto *settingsButton = new QToolButton(this);
     settingsButton->setObjectName(QStringLiteral("settingsButton"));  // 样式表里画成跟旁边按钮一样大
     m_settingsButton = settingsButton;
-    settingsButton->setText(QStringLiteral("⚙"));
+    Theme::setButtonIcon(settingsButton, QStringLiteral("settings"), QStringLiteral("iconText"), 15);
     settingsButton->setToolTip(tr("逐键模式、终端设置"));
     // ⚙ 点开是个小菜单：「终端模式」(打勾 = 开着；用得不多，不在底下常驻一个按钮)、「命令行设置…」。
     // InstantPopup：点一下直接弹出菜单(默认要按住一会儿才弹)
@@ -525,7 +525,7 @@ void ConsolePanel::showHistoryMenu()
     QMenu menu(this);
     const QStringList history = owner()->m_history;
     if (history.isEmpty())
-        menu.addAction(tr("还没有发送过命令"))->setEnabled(false);
+        menu.addAction(tr("暂无发送记录"))->setEnabled(false);
     for (const QString &text : history) {
         // 太长的截断显示；菜单项文字里的 & 会被当成快捷键标记，写成 && 才显示成 &
         QString shown = fontMetrics().elidedText(text, Qt::ElideRight, 360);
@@ -708,14 +708,14 @@ void ConsolePanel::openSettings(QWidget *anchor)
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("行首时间戳"), time);
     form->addRow(hint(tr("侧边栏窄的时候可以只显示到秒，或者不显示。只影响之后的新记录")));
-    form->addRow(tr("设备停多久算打完"), quiet);
+    form->addRow(tr("输出静默等待时间"), quiet);
     form->addRow(hint(tr("设备连续打印时(启动信息、菜单)，上位机的提示和流程日志先攒着，"
                          "设备停了这么久再显示，不插在中间。要比设备两行之间的间隔长。")));
-    form->addRow(tr("没换行的文字多久先显示"), idle);
+    form->addRow(tr("未换行文本刷新延迟"), idle);
     form->addRow(hint(tr("设备发了文字但一直不换行(比如 Bootloader 一直发 C、提示符 \"> \")，"
                          "停了这么久就先显示出来，规则和流程也能等到它。")));
-    form->addRow(tr("逐键模式：回车发"), enter);
-    form->addRow(tr("逐键模式：退格发"), backspace);
+    form->addRow(tr("逐键模式回车发送"), enter);
+    form->addRow(tr("逐键模式退格发送"), backspace);
     form->addRow(hint(tr("逐键模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
                          "回车没反应试 \\r\\n，退格删不掉试 BS。"
                          "敲的字看不到说明设备不回显，这种设备用普通模式(关掉「逐键模式」)更合适。")));

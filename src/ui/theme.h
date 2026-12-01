@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QIcon>
 #include <QImage>
 #include <QHash>
 #include <QJsonObject>
@@ -10,6 +11,7 @@
 #include <QRectF>
 #include <QString>
 
+class QAbstractButton;
 class QApplication;
 class QWidget;
 
@@ -116,6 +118,12 @@ QPixmap loadImage(const QString &path, int rotation = 0);
 QString importBackgroundImage(const QString &sourcePath);
 // 现在这套配色里某个颜色：用户改过用改过的，没改用默认值。名字写错会得到品红色，一眼看得出来
 QColor color(const QString &key);
+
+// 从 :/style/<name>.svg 生成单色图标（2x 矢量渲染后按 colorKey 着色；禁用态使用 disabledText）
+QIcon icon(const QString &name, const QString &colorKey = QStringLiteral("iconText"), int size = 16);
+// 为按钮绑定单色 SVG 图标并清空文字；主题或自定义配色变更时自动更新颜色
+void setButtonIcon(QAbstractButton *button, const QString &name,
+                   const QString &colorKey = QStringLiteral("iconText"), int size = 14);
 
 // 外观变了会发 changed 信号。用 QPainter 自己画、又不会被样式表触发重画的控件可以连它
 class Notifier : public QObject

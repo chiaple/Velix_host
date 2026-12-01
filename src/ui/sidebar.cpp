@@ -9,6 +9,7 @@
 #include "ui/commandpanel.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
+#include "ui/theme.h"
 
 namespace {
 
@@ -37,7 +38,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     // 标签栏右边的 »：收起
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));
-    collapse->setText(QStringLiteral("»"));
+    Theme::setButtonIcon(collapse, QStringLiteral("chevrons-right"), QStringLiteral("iconText"), 14);
     collapse->setToolTip(tr("收起侧边栏，工作台占满整个窗口"));
     connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
     m_tabs->setCornerWidget(collapse, Qt::TopRightCorner);
@@ -45,7 +46,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     // 收起后的窄边：最上面一个 «
     auto *expand = new QToolButton(m_strip);
     expand->setObjectName(QStringLiteral("sidebarToggle"));
-    expand->setText(QStringLiteral("«"));
+    Theme::setButtonIcon(expand, QStringLiteral("chevrons-left"), QStringLiteral("iconText"), 14);
     expand->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
     connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
 

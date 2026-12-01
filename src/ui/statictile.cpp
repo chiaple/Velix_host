@@ -302,9 +302,9 @@ void StaticTile::openSettings()
     auto *form = new QFormLayout(&dialog);
     form->addRow(note);
     form->addRow(all);
-    form->addRow(tr("只显示"), list);
+    form->addRow(tr("筛选通道"), list);
     if (!names.isEmpty())
-        form->addRow(tr("显示成"), new QWidget(&dialog));
+        form->addRow(tr("显示格式"), new QWidget(&dialog));
     form->addRow(labelsForm);
     form->addRow(tr("小数位数"), decimals);
     form->addRow(buttons);

@@ -12,8 +12,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPalette>
+#include <QAbstractButton>
 #include <QAbstractSpinBox>
+#include <QDialogButtonBox>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QRegularExpression>
 #include <QSettings>
@@ -21,6 +25,7 @@
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QTimer>
 #include <QWidget>
 #include <QPainter>
 #include <QRadialGradient>
@@ -53,9 +58,22 @@ public:
         QProxyStyle::polish(widget);
         // 数字框里的字是框里内嵌的输入框画的，样式表的 padding 管不到它，字会贴着左边框。
         // 给它左边留白，跟下拉框、输入框里的字对齐
-        if (qobject_cast<QAbstractSpinBox *>(widget))
+        if (qobject_cast<QAbstractSpinBox *>(widget)) {
             if (auto *edit = widget->findChild<QLineEdit *>(QString(), Qt::FindDirectChildrenOnly))
                 edit->setTextMargins(6, 0, 0, 0);
+        }
+        // 统一对话框主确认按钮的主色调（未单独指定 role 的确定/保存/打开按钮）
+        if (auto *box = qobject_cast<QDialogButtonBox *>(widget)) {
+            for (QAbstractButton *button : box->buttons()) {
+                const auto standard = box->standardButton(button);
+                if ((standard == QDialogButtonBox::Ok || standard == QDialogButtonBox::Save
+                     || standard == QDialogButtonBox::Open)
+                    && !button->property("role").isValid()) {
+                    button->setProperty("role", QStringLiteral("primary"));
+                    QTimer::singleShot(0, button, [button] { Theme::repolish(button); });
+                }
+            }
+        }
     }
 };
 
@@ -566,6 +584,42 @@ QColor color(const QString &key)
     if (g_current.isEmpty())
         rebuild();  // 还没 apply 就有人要颜色(比如单独测试某个控件)：先按默认值算一遍
     return g_current.value(key, QColor(Qt::magenta));
+}
+
+QIcon icon(const QString &name, const QString &colorKey, int size)
+{
+    const QIcon source(QStringLiteral(":/style/%1.svg").arg(name));
+    const QPixmap base = source.pixmap(QSize(size * 2, size * 2));
+    if (base.isNull())
+        return {};
+    auto tint = [&base](const QColor &tintColor) {
+        QPixmap colored(base.size());
+        colored.setDevicePixelRatio(2.0);
+        colored.fill(Qt::transparent);
+        QPainter painter(&colored);
+        painter.drawPixmap(0, 0, base);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(colored.rect(), tintColor);
+        return colored;
+    };
+    QIcon result;
+    result.addPixmap(tint(color(colorKey)), QIcon::Normal);
+    result.addPixmap(tint(color(QStringLiteral("disabledText"))), QIcon::Disabled);
+    return result;
+}
+
+void setButtonIcon(QAbstractButton *button, const QString &name, const QString &colorKey, int size)
+{
+    if (!button)
+        return;
+    button->setText(QString());
+    button->setIconSize(QSize(size, size));
+    button->setIcon(icon(name, colorKey, size));
+    QPointer<QAbstractButton> guard(button);
+    QObject::connect(notifier(), &Notifier::changed, button, [guard, name, colorKey, size] {
+        if (guard)
+            guard->setIcon(icon(name, colorKey, size));
+    });
 }
 
 Notifier *notifier()

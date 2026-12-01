@@ -1275,15 +1275,19 @@ void WaveformView::paintEvent(QPaintEvent *)
     if (!m_reference.isEmpty())
         drawTag(tr("参考：%1").arg(m_reference.fileName), axisText());
 
-    if (m_infoVisible) {
-        const QString info = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
-        const double width = metrics.horizontalAdvance(info) + 12;
+    if (m_infoVisible && plot.width() >= 240.0) {
         const auto &trigger = m_window->trigger();
         const bool hasTrigger = trigger.enabled && trigger.channel >= 0 && trigger.channel < m_store->count()
                                 && isChannelShown(trigger.channel);
         const double right = hasTrigger ? triggerHandleRight() - 18.0 - 6.0 : plot.right() - 6.0;
+        const QString fullInfo = tr("%1 FPS · %2 点 × %3 通道").arg(m_fps).arg(count).arg(traces.size());
+        const QString compactInfo = tr("%1 FPS").arg(m_fps);
+        const double fullWidth = metrics.horizontalAdvance(fullInfo) + 12;
+        const bool useCompact = plot.width() < 380.0 || (right - fullWidth < x + 8.0);
+        const QString &info = useCompact ? compactInfo : fullInfo;
+        const double width = useCompact ? metrics.horizontalAdvance(compactInfo) + 12 : fullWidth;
         QRectF box(right - width, tagTop, width, tagHeight);
-        if (box.left() < x)  // 图太窄，跟左边的提示撞上了：挪到下一行
+        if (box.left() < x + 4.0)  // 图太窄，跟左边的提示撞上了：挪到下一行
             box.translate(0, tagHeight + 4);
         drawOverlay(box, info, axisText());
     }

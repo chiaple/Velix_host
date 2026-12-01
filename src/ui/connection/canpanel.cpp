@@ -19,12 +19,12 @@ CanPanel::CanPanel(QWidget *parent)
     , m_refresh(new QPushButton(tr("刷新"), this))
     , m_serialBaud(new QComboBox(this))
     , m_bitrate(new QComboBox(this))
-    , m_listenOnly(new QCheckBox(tr("只听"), this))
+    , m_listenOnly(new QCheckBox(tr("仅监听"), this))
     , m_showFrames(new QCheckBox(tr("终端列出每帧"), this))
     , m_layer(new QComboBox(this))
     , m_dbc(new QLabel(this))
-    , m_chooseDbc(new QPushButton(tr("选 .dbc…"), this))
-    , m_clearDbc(new QPushButton(tr("不用"), this))
+    , m_chooseDbc(new QPushButton(tr("选择 .dbc…"), this))
+    , m_clearDbc(new QPushButton(tr("清除"), this))
 {
     m_port->setEditable(true);
     m_port->setMinimumWidth(170);
@@ -39,7 +39,7 @@ CanPanel::CanPanel(QWidget *parent)
     m_bitrate->setToolTip(tr("CAN 总线波特率，要跟总线上的设备一样"));
     m_listenOnly->setToolTip(tr("只听不发：不应答 ACK，接到正在跑的车 / 设备上不影响总线。只听时不能发报文"));
     m_showFrames->setToolTip(tr("选了 .dbc 时信号变成通道，终端默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
-    m_layer->addItem(tr("不解读"), QStringLiteral("none"));
+    m_layer->addItem(tr("不解析"), QStringLiteral("none"));
     m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
     m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));
     m_layer->setToolTip(tr("终端列出的每帧后面写上它在这种协议里是什么：CANopen 的 NMT / PDO / SDO / 心跳 / EMCY，"
@@ -49,7 +49,7 @@ CanPanel::CanPanel(QWidget *parent)
     m_chooseDbc->setToolTip(tr("选 CAN 数据库(.dbc)：报文里的信号按它换算成物理值，变成通道画波形"));
     connect(m_refresh, &QPushButton::clicked, this, [this] { SerialPanel::fillPorts(m_port, m_port->currentData().toString()); });
     connect(m_chooseDbc, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("选 .dbc 文件"), m_dbcPath,
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择 .dbc 文件"), m_dbcPath,
                                                           tr("CAN 数据库 (*.dbc);;所有文件 (*)"));
         if (!path.isEmpty()) {
             m_dbcPath = path;

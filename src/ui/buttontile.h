@@ -51,6 +51,7 @@ private:
     Automation::AutomationStore *m_automation = nullptr;
     QString m_flowId;
     QString m_label;      // 空 = 绑定了指令时显示指令的名字，没绑定时显示「按钮」
+    QString m_tone = QStringLiteral("default");
     QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;
     QByteArray m_lineEnding = "\r\n";

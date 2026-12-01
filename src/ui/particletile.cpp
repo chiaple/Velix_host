@@ -261,7 +261,7 @@ void ParticleTile::openSettings()
     auto channelBox = [&](int current, bool allowNone) {
         auto *box = new QComboBox(&dialog);
         if (allowNone)
-            box->addItem(tr("不用(只按 X 往右流)"), -1);
+            box->addItem(tr("不使用(仅沿 X 轴流动)"), -1);
         const int n = qMax(m_store->count(), current + 1);
         for (int i = 0; i < n; ++i)
             box->addItem(i < m_store->count() ? m_store->channel(i).name : QStringLiteral("CH%1").arg(i), i);

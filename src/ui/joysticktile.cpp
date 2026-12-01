@@ -217,7 +217,7 @@ void JoystickTile::refreshToolTip()
 
 void JoystickTile::fillContextMenu(QMenu *menu)
 {
-    menu->addAction(tr("回到中间并发送"), this, [this] {
+    menu->addAction(tr("复位居中并发送"), this, [this] {
         m_pad->setPosition({});
         send(true);
     })->setEnabled(!m_command.trimmed().isEmpty());
@@ -270,7 +270,7 @@ void JoystickTile::openSettings()
     interval->setSuffix(tr(" ms"));
     interval->setValue(m_intervalMs);
     interval->setToolTip(tr("拖动时最多多久发一条，值没变不发"));
-    auto *center = new QCheckBox(tr("松手回到中间，并发送中间值"), &dialog);
+    auto *center = new QCheckBox(tr("松开时自动回中并发送中值"), &dialog);
     center->setChecked(m_returnToCenter);
 
     auto *note = new QLabel(tr("命令里写 ${x}、${y}，发送时换成摇杆的值。往右、往上是最大值，正中间是两个量程的中间"),

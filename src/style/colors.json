@@ -8,10 +8,10 @@
                 { "key": "ambientViolet", "label": "流光：紫色", "dark": "#9953e8", "light": "#bea0f5" },
                 { "key": "ambientPink", "label": "流光：粉色", "dark": "#e762a3", "light": "#f4acca" },
                 { "key": "ambientTeal", "label": "流光：青色", "dark": "#29b6b0", "light": "#87ded3" },
-                { "key": "windowBg", "label": "窗口背景", "dark": "#17181b", "light": "#eef0f3" },
+                { "key": "windowBg", "label": "窗口背景", "dark": "#121316", "light": "#eef0f3" },
                 { "key": "toolbarBg", "label": "顶部工具栏(没改过就跟着「面板」)", "dark": "#1f2125", "light": "#ffffff" },
                 { "key": "surfaceBg", "label": "面板(状态栏、表格、菜单)", "dark": "#1f2125", "light": "#ffffff" },
-                { "key": "tileBg", "label": "工作台控件", "dark": "#1b1c20", "light": "#ffffff" },
+                { "key": "tileBg", "label": "工作台控件", "dark": "#1c1e22", "light": "#ffffff" },
                 { "key": "inputBg", "label": "输入框、命令行", "dark": "#111214", "light": "#f7f8fa" },
                 { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" }
             ]
@@ -25,14 +25,14 @@
                 { "key": "buttonBorder", "label": "按钮边框", "dark": "#33373d", "light": "#d3d8df" },
                 { "key": "buttonHoverBorder", "label": "按钮边框(鼠标悬停)", "dark": "#41464d", "light": "#bfc5ce" },
                 { "key": "buttonDisabledBorder", "label": "按钮边框(不能用时)", "dark": "#2a2d31", "light": "#e3e6eb" },
-                { "key": "iconText", "label": "设置按钮上的 ⚙", "dark": "#c2c7ce", "light": "#4b5563" }
+                { "key": "iconText", "label": "图标颜色", "dark": "#c2c7ce", "light": "#4b5563" }
             ]
         },
         {
             "name": "边框和线",
             "colors": [
                 { "key": "border", "label": "分隔线、输入框边框", "dark": "#2f3338", "light": "#d8dce2" },
-                { "key": "cardBorder", "label": "卡片、控件边框", "dark": "#2a2d32", "light": "#e1e4e9" },
+                { "key": "cardBorder", "label": "卡片、控件边框", "dark": "#2d3138", "light": "#e1e4e9" },
                 { "key": "strongBorder", "label": "勾选框、滚动条", "dark": "#3a3f45", "light": "#c2c8d0" },
                 { "key": "scrollHover", "label": "滚动条(鼠标悬停)", "dark": "#4a5058", "light": "#9aa2ad" }
             ]
@@ -67,10 +67,15 @@
             "colors": [
                 { "key": "danger", "label": "危险(断开、关闭、出错)", "dark": "#e5484d", "light": "#dc2626" },
                 { "key": "dangerSoft", "label": "危险按钮的悬停底色", "dark": "#26e5484d", "light": "#26dc2626" },
+                { "key": "dangerSoftHover", "label": "危险语义按钮悬停底色", "dark": "#3de5484d", "light": "#3ddc2626" },
                 { "key": "success", "label": "成功、正常", "dark": "#30a46c", "light": "#16a34a" },
+                { "key": "successSoft", "label": "成功语义按钮底色", "dark": "#2630a46c", "light": "#2616a34a" },
+                { "key": "successSoftHover", "label": "成功语义按钮悬停底色", "dark": "#3d30a46c", "light": "#3d16a34a" },
                 { "key": "warning", "label": "警告(已暂停)", "dark": "#f5a524", "light": "#d97706" },
-                { "key": "connectedBg", "label": "连上设备后的状态栏", "dark": "#238551", "light": "#15803d" },
-                { "key": "onConnected", "label": "连上设备后状态栏的文字", "dark": "#ffffff", "light": "#ffffff" }
+                { "key": "warningSoft", "label": "警告语义按钮底色", "dark": "#26f5a524", "light": "#26d97706" },
+                { "key": "warningSoftHover", "label": "警告语义按钮悬停底色", "dark": "#3df5a524", "light": "#3dd97706" },
+                { "key": "connectedBg", "label": "连上设备后的状态栏", "dark": "#183125", "light": "#e3f3ea" },
+                { "key": "onConnected", "label": "连上设备后状态栏的文字", "dark": "#c8ebd6", "light": "#14532d" }
             ]
         },
         {
