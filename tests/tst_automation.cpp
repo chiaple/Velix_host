@@ -344,6 +344,7 @@ private slots:
     void recordStep();
     void runProgramStep();
     void httpStep();
+    void scriptStep();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2931,6 +2932,44 @@ void TestAutomation::httpStep()
     QVERIFY(!Step::fromJson(QJsonObject{{"type", "http"}, {"url", "http" "://a"}, {"method", "FETCH"}}, step, "x", &error));
     QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "run"})").object(), step, "x", &error));
     QVERIFY(!Step::fromJson(QJsonDocument::fromJson(R"({"type": "run", "program": "a", "saveAs": "1x"})").object(), step, "x", &error));
+}
+
+// 运行脚本：vars 读写变量、line 是最近等到的一行、log 写日志、return false 失败；代码里的 ${} 不当变量换
+void TestAutomation::scriptStep()
+{
+    FlowRunner runner;
+    runner.setVariables(Variables{{"SN", "007"}, {"N", "2"}});
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Parse", "steps": [
+            {"type": "send", "data": "ver"},
+            {"type": "wait", "match": "VER", "timeoutMs": 500},
+            {"type": "script", "code": "const m = line.match(/VER (\\S+) build (\\d+)/);\nif (!m) return false;\nvars.VERSION = m[1];\nvars.BUILD = Number(m[2]) + vars.N;\nlog('版本', vars.VERSION, `共 ${vars.N} 项`);\nreturn vars.BUILD * 2;", "saveAs": "DOUBLE"},
+            {"type": "log", "message": "${VERSION} ${BUILD} ${DOUBLE} ${SN}"}]},
+        {"id": "Fail", "steps": [{"type": "script", "code": "return false;"}]},
+        {"id": "Throw", "steps": [{"type": "script", "code": "nope();"}]},
+        {"id": "Loop", "steps": [{"type": "script", "code": "while (true) {}", "onFail": "continue"},
+                                 {"type": "log", "message": "接着走"}]}])json"));
+    FakeDevice device(runner);
+    device.replies.insert("ver\r\n", {"VER 1.2.3 build 45"});
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Parse", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("1.2.3 47 94 007"), qPrintable(log.join('|')));  // SN 没动过：还是 007，不变成 7
+    QVERIFY(log.contains("脚本：版本 1.2.3 共 2 项"));                     // 模板字符串里的 ${} 是 JS 自己的
+    QCOMPARE(runFlow(runner, "Fail", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('|').contains("false"));
+    QCOMPARE(runFlow(runner, "Throw", &log), FlowRunner::Result::Failed);
+    QVERIFY(log.join('|').contains("脚本出错"));
+    QCOMPARE(runFlow(runner, "Loop", &log), FlowRunner::Result::Success);  // 死循环被看门狗打断，按配置接着走
+    QVERIFY(log.contains("接着走"));
+
+    // 配置里：脚本改的变量算运行中的变量(后面的步骤能用，不算没定义)；代码里的 ${x} 不当变量查
+    AutomationStore store;
+    QStringList errors;
+    const QJsonObject config = QJsonDocument::fromJson(R"json({"flows": [{"id": "F", "steps": [
+        {"type": "script", "code": "vars.RESULT = 'ok'; vars.COUNT += 1; log(`${vars.RESULT}`);"},
+        {"type": "log", "message": "${RESULT} ${COUNT}"}]}]})json").object();
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    QCOMPARE(store.flows().first().steps.front().code, QString("vars.RESULT = 'ok'; vars.COUNT += 1; log(`${vars.RESULT}`);"));
 }
 
 void TestAutomation::storeRuntimeVariables()

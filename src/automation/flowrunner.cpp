@@ -8,6 +8,7 @@
 
 #include <QJSEngine>
 #include <QJSValue>
+#include <QJSValueIterator>
 #include <QTimer>
 #include <QUrl>
 #include <QProcess>
@@ -452,6 +453,16 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Http:
         startExternal(step);
         return;
+    case Step::Type::Script: {
+        QString error;
+        if (!runScript(step, &error)) {
+            if (step.continueOnFail)
+                emit logMessage(tr("%1，按配置继续往下").arg(error), QStringLiteral("warning"));
+            else
+                finishFrame(Result::Failed, error);
+        }
+        return;
+    }
     case Step::Type::Notify:
         emit logMessage(tr("提示：%1").arg(expand(step.message)));
         if (step.waitForUser) {
@@ -866,16 +877,84 @@ double CalcChannels::value(const QString &name) const
     return number ? *number : std::numeric_limits<double>::quiet_NaN();
 }
 
-bool FlowRunner::calculate(const QString &expression, QString *result, QString *error)
+void FlowRunner::ensureCalcEngine()
 {
     if (!m_calcEngine) {
         m_calcEngine = std::make_unique<QJSEngine>();
         m_watchdog = std::make_unique<ScriptWatchdog>();
         m_calcChannels = new CalcChannels(m_calcEngine.get());
         m_calcEngine->globalObject().setProperty(QStringLiteral("__channels"), m_calcEngine->newQObject(m_calcChannels));
-        m_calcEngine->evaluate(QStringLiteral("function ch(name) { return __channels.value(String(name)); }"));
+        m_calcEngine->evaluate(QStringLiteral("function ch(name) { return __channels.value(String(name)); }\n"
+                                              "var __logs = [];\n"
+                                              "function log() { __logs.push(Array.prototype.map.call(arguments, String).join(' ')); }"));
     }
     m_calcChannels->reader = m_channelReader;
+}
+
+bool FlowRunner::runScript(const Step &step, QString *error)
+{
+    ensureCalcEngine();
+    QJSEngine &engine = *m_calcEngine;
+    QJSValue global = engine.globalObject();
+    // vars：运行中的变量，像数的当数；跑完跟原来的比，改了的写回去("007" 没动过就还是 "007"，不会变成 7)
+    QJSValue vars = engine.newObject();
+    QHash<QString, QJSValue> before;
+    for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it) {
+        const QJSValue value = variableValue(it.value());
+        vars.setProperty(it.key(), value);
+        before.insert(it.key(), value);
+    }
+    global.setProperty(QStringLiteral("vars"), vars);
+    global.setProperty(QStringLiteral("line"), m_lastLine);
+    global.setProperty(QStringLiteral("__logs"), engine.newArray());
+
+    QString message;
+    QJSValue value;
+    // 包进函数里跑：代码里可以直接 return
+    const QString wrapped = QStringLiteral("(function () {\n%1\n})()").arg(step.code);
+    m_watchdog->execute(&engine, [&] {
+        value = engine.evaluate(wrapped);
+        if (value.isError())
+            message = scriptErrorText(value);
+        else if (engine.hasError())
+            message = scriptErrorText(engine.catchError());
+    }, message);
+
+    const QJSValue logs = global.property(QStringLiteral("__logs"));
+    const int count = logs.property(QStringLiteral("length")).toInt();
+    for (int i = 0; i < count && i < 50; ++i)
+        emit logMessage(tr("脚本：%1").arg(logs.property(quint32(i)).toString()));
+    if (!message.isEmpty()) {
+        if (error) *error = tr("脚本出错：%1").arg(message);
+        return false;
+    }
+    QJSValueIterator it(vars);
+    while (it.hasNext()) {
+        it.next();
+        if (!isValidVariableName(it.name()))
+            continue;
+        const auto old = before.constFind(it.name());
+        if (old != before.cend() && old->strictlyEquals(it.value()))
+            continue;
+        const QString text = calcResultText(it.value());
+        assign(it.name(), text);
+        emit logMessage(tr("变量 %1 = %2").arg(it.name(), text));
+    }
+    if (value.isBool() && !value.toBool()) {
+        if (error) *error = tr("脚本返回了 false");
+        return false;
+    }
+    if (!step.saveAs.isEmpty()) {
+        const QString text = calcResultText(value);
+        assign(step.saveAs, text);
+        emit logMessage(tr("变量 %1 = %2").arg(step.saveAs, text));
+    }
+    return true;
+}
+
+bool FlowRunner::calculate(const QString &expression, QString *result, QString *error)
+{
+    ensureCalcEngine();
     QJSEngine &engine = *m_calcEngine;
     QJSValue global = engine.globalObject();
     // 变量名直接当名字用：N + 1、VERSION + "-rc"

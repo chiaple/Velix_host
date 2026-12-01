@@ -99,8 +99,12 @@ QJsonValue expandVariables(const QJsonValue &value, const Variables &variables, 
     }
     if (value.isObject()) {
         QJsonObject object = value.toObject();
-        for (auto it = object.begin(); it != object.end(); ++it)
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            // 脚本步骤的代码不换：里面的 ${…} 是 JavaScript 自己的模板字符串，变量用 vars.名字 取
+            if (it.key() == QLatin1String("code"))
+                continue;
             it.value() = expandVariables(it.value(), variables, missing);
+        }
         return object;
     }
     return value;  // 数字、true / false、null 原样

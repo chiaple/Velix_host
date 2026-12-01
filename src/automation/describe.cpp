@@ -88,6 +88,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Record: return QObject::tr("记录到表格");
     case Step::Type::Run: return QObject::tr("运行程序");
     case Step::Type::Http: return QObject::tr("HTTP 请求");
+    case Step::Type::Script: return QObject::tr("运行脚本");
     }
     return QString();
 }
@@ -289,6 +290,15 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (!step.saveAs.isEmpty())
             text += QObject::tr(" · 存进 %1").arg(step.saveAs);
         return text;
+    }
+    case Step::Type::Script: {
+        // 第一行不空的代码，太长截掉
+        QString first;
+        for (const QString &codeLine : step.code.split(QLatin1Char('\n'))) {
+            if (!codeLine.trimmed().isEmpty()) { first = codeLine.trimmed(); break; }
+        }
+        if (first.size() > 40) first = first.left(40) + QStringLiteral("…");
+        return step.saveAs.isEmpty() ? first : QObject::tr("%1 · 结果存进 %2").arg(first, step.saveAs);
     }
     case Step::Type::Record: {
         QStringList names;

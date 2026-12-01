@@ -42,6 +42,7 @@ struct Step
         Record,    // 记录到表格：往 CSV 追加一行(序列号、读到的值、结果)，产线汇总用
         Run,       // 运行程序：调电脑上的程序 / 脚本(python、bat)，等它结束，输出和退出码存进变量
         Http,      // HTTP 请求：把结果传给产线系统(MES)、从服务器取参数，响应和状态码存进变量
+        Script,    // 运行脚本：一段 JavaScript，读写变量(vars.名字)、看最近一行(line)、读通道(ch)，return false 算失败
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -133,6 +134,8 @@ struct Step
     QList<QPair<QString, QString>> headers;
     QString body;
     QString codeAs;
+    // Script：代码。里面不用 ${变量}(会跟 JavaScript 的模板字符串打架)，用 vars.名字
+    QString code;
 
     // 读配置。where 是这一步的位置，出错时拼进 error，比如"第 2 步(if) → then 第 1 步"
     static bool fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error);

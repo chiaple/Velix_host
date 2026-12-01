@@ -32,6 +32,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Record, "record"},
     {Step::Type::Run, "run"},
     {Step::Type::Http, "http"},
+    {Step::Type::Script, "script"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -67,6 +68,17 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
             names.append(name);
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
             names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
+        if (step.type == Step::Type::Script) {
+            // 脚本里 vars.名字 = … 改的变量、return 存进的 saveAs
+            static const QRegularExpression assigned(QStringLiteral(R"(\bvars\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:[-+*/%]?=)(?!=))"));
+            auto it = assigned.globalMatch(step.code);
+            while (it.hasNext()) {
+                const QString changed = it.next().captured(1);
+                if (!names.contains(changed)) names.append(changed);
+            }
+            if (!step.saveAs.isEmpty() && !names.contains(step.saveAs))
+                names.append(step.saveAs);
+        }
         if (step.type == Step::Type::Wait) {  // 按字节等：${变量:类型} 等到了会存进变量
             for (const QString &captured : BytePattern::variableNames(step.bytes))
                 if (!names.contains(captured)) names.append(captured);
@@ -320,6 +332,15 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
         break;
     }
+    case Type::Script:
+        step.code = json.value("code").toString();
+        if (step.code.trimmed().isEmpty())
+            return fail(QObject::tr("要写脚本 code"));
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
+        step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
+        break;
     case Type::Notify:
         step.message = json.value("message").toString();
         if (step.message.isEmpty())
@@ -490,6 +511,13 @@ QJsonObject Step::toJson() const
             json.insert("saveAs", saveAs);
         if (!codeAs.isEmpty())
             json.insert("codeAs", codeAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    case Type::Script:
+        json.insert("code", code);
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;

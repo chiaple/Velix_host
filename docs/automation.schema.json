@@ -65,8 +65,21 @@
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
-        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}
+        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"}
       ]
+    },
+    "script": {
+      "type": "object",
+      "required": ["type", "code"],
+      "description": "run JavaScript: vars.NAME reads/writes variables (changed ones are kept for later steps), line = last waited line, ch(\"channel\") = latest channel value, log(...) writes the log; return false or an exception fails; ${...} is NOT substituted here; >100 ms = stopped as endless loop",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "script"},
+        "id": {"type": "string"},
+        "code": {"type": "string", "minLength": 1, "description": "function body; may use return"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the returned value"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
     },
     "run": {
       "type": "object",

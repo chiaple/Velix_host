@@ -250,6 +250,7 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Record, tr("记录到表格 —— 往 CSV 追加一行(序列号、读到的值、结果)")},
         {Step::Type::Run, tr("运行程序 —— 调电脑上的程序或脚本，等它跑完")},
         {Step::Type::Http, tr("HTTP 请求 —— 把结果传给服务器(MES)，或者取参数")},
+        {Step::Type::Script, tr("运行脚本 —— 写一段 JavaScript 处理复杂的判断、解析")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
     };
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
@@ -273,6 +274,9 @@ void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
         break;
     case Step::Type::Run:
         step.timeoutMs = 60000;
+        break;
+    case Step::Type::Script:
+        step.code = QStringLiteral("log(line);");
         break;
     case Step::Type::Http:
         step.timeoutMs = 10000;

@@ -113,6 +113,7 @@ private:
     QPlainTextEdit *m_headers = nullptr;  // 每行一个「名字: 值」
     QPlainTextEdit *m_body = nullptr;
     QLineEdit *m_codeAs = nullptr;
+    QPlainTextEdit *m_code = nullptr;       // 运行脚本
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;
     SoundPlayer *m_player = nullptr;       // 试听

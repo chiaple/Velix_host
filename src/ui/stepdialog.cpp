@@ -465,6 +465,38 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_codeAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         break;
     }
+    case Step::Type::Script: {
+        m_code = new QPlainTextEdit(step.code, this);
+        m_code->setObjectName(QStringLiteral("scriptCode"));
+        m_code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_code->setPlaceholderText(tr("// 比如从「VER 1.2.3 build 45」里取出版本号和编译号\n"
+                                      "const m = line.match(/VER (\\S+) build (\\d+)/);\n"
+                                      "if (!m) return false;       // 返回 false：这一步失败\n"
+                                      "vars.VERSION = m[1];\n"
+                                      "vars.BUILD = Number(m[2]);\n"
+                                      "log(\"版本\", vars.VERSION);"));
+        m_code->setMinimumSize(420, 180);
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setPlaceholderText(tr("可以不填；return 的值存进这个变量"));
+        m_onFail = new QComboBox(this);
+        m_onFail->addItem(tr("流程失败"));
+        m_onFail->addItem(tr("记一笔，继续往下"));
+        m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
+        auto *note = new QLabel(tr("JavaScript。vars.名字 读写变量(改了的后面的步骤能用)，line 是最近等到的那一行，"
+                                   "ch(\"通道\") 读通道最新的值，log(...) 写日志；return false 或出错算失败。"
+                                   "这里不用 ${变量}。跑超过 100 ms 当成死循环停掉"),
+                                this);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        HelpText::attach(note);
+        m_form->addRow(tr("代码"), m_code);
+        m_form->addRow(note);
+        m_form->addRow(tr("结果存进"), m_saveAs);
+        m_form->addRow(tr("失败时"), m_onFail);
+        connect(m_code, &QPlainTextEdit::textChanged, this, &StepDialog::refresh);
+        connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        break;
+    }
     case Step::Type::Notify: {
         m_message = new QLineEdit(step.message, this);
         m_message->setPlaceholderText(tr("比如 插上下一块板子"));
@@ -783,6 +815,13 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::Notify:
         json.insert("message", m_message->text());
         json.insert("wait", m_waitForUser->isChecked());
+        break;
+    case Step::Type::Script:
+        json.insert("code", m_code->toPlainText());
+        json.remove("saveAs");
+        if (!m_saveAs->text().trimmed().isEmpty())
+            json.insert("saveAs", m_saveAs->text().trimmed());
+        json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     case Step::Type::Run:
     case Step::Type::Http: {

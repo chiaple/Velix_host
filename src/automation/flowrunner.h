@@ -186,6 +186,9 @@ private:
     CalcChannels *m_calcChannels = nullptr;  // 归 m_calcEngine 管(父对象)
     // 算一个算式：成功返回 true，result 是结果写成的文字；失败 error 里写原因
     bool calculate(const QString &expression, QString *result, QString *error);
+    void ensureCalcEngine();
+    // 「运行脚本」：跑代码，vars 改了的写回变量，log 写进日志；return false 或出错返回 false、error 写原因
+    bool runScript(const Step &step, QString *error);
 
     QList<Frame> m_stack;
     Waiting m_waiting = Waiting::None;
