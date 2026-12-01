@@ -642,39 +642,65 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         break;
     }
     case Step::Type::Transfer: {
+        // 先选按什么找(文件名 / 标签)，再选拿什么去找：文件区里的文件名或标签，或者某个变量的值。
+        // 变量本身不是文件，是拿它的值(比如 CRC 7583)去文件区里找；改一下变量就换了要传的固件
+        m_fileBy = new QComboBox(this);
+        m_fileBy->setObjectName(QStringLiteral("transferFileBy"));
+        m_fileBy->addItem(tr("文件名"), int(FileStore::Match::Name));
+        m_fileBy->addItem(tr("标签"), int(FileStore::Match::Tag));
+        // 老流程没写按什么找的：写的正好是某个标签(又不是文件名)就算按标签
+        // (写的是变量就看变量现在的值)
+        FileStore::Match by = step.fileBy;
+        if (by == FileStore::Match::Any) {
+            QStringList missing;
+            const QString key = Automation::expandVariables(step.file, variables, &missing);
+            const bool isTag = files && files->allTags().contains(key);
+            bool isName = false;
+            for (int i = 0; files && i < files->count(); ++i)
+                isName = isName || files->at(i).name == key || files->at(i).id == key;
+            by = isTag && !isName ? FileStore::Match::Tag : FileStore::Match::Name;
+        }
+        m_fileBy->setCurrentIndex(by == FileStore::Match::Tag ? 1 : 0);
+        m_fileBy->setToolTip(tr("固件按 CRC 打标签时选「标签」，再选写着 CRC 的变量：改一下变量就换了要传的固件"));
         m_file = new QComboBox(this);
-        bool matched = false;  // 已经按编号 / 名字选中了，后面的标签、变量就不再抢
-        for (int i = 0; files && i < files->count(); ++i) {
-            const FileEntry &file = files->at(i);
-            m_file->addItem(file.name, file.id);
-            if (!matched && (file.id == step.file || file.name == step.file)) {
-                m_file->setCurrentIndex(i);
-                matched = true;
+        m_file->setObjectName(QStringLiteral("transferFile"));
+        // 按什么找换了：重新列出能选的(文件名 / 标签，后面跟着变量)，能留着的选择留着
+        const Automation::Variables stepVariables = variables;
+        auto fill = [this, files, stepVariables](const QString &selected) {
+            const QSignalBlocker block(m_file);
+            m_file->clear();
+            const bool byTag = m_fileBy->currentData().toInt() == int(FileStore::Match::Tag);
+            if (byTag) {
+                for (const QString &tag : files ? files->allTags() : QStringList())
+                    m_file->addItem(tag, tag);
+            } else {
+                for (int i = 0; files && i < files->count(); ++i)
+                    m_file->addItem(files->at(i).name, files->at(i).name);
             }
-        }
-        // 文件后面是标签：选了标签，运行时传带这个标签的文件(有好几个带同一个标签会报错)
-        const QStringList tags = files ? files->allTags() : QStringList();
-        for (const QString &tag : tags) {
-            m_file->addItem(tr("标签 %1").arg(tag), tag);
-            if (!matched && step.file == tag) {
-                m_file->setCurrentIndex(m_file->count() - 1);
-                matched = true;
+            for (auto it = stepVariables.cbegin(); it != stepVariables.cend(); ++it)
+                m_file->addItem(tr("变量 %1 的值「%2」").arg(it.key(), it.value()), QStringLiteral("${%1}").arg(it.key()));
+            int index = m_file->findData(selected);
+            // 老流程按编号写的文件：换成它的名字
+            for (int i = 0; index < 0 && files && i < files->count(); ++i)
+                if (files->at(i).id == selected) index = m_file->findData(files->at(i).name);
+            if (index < 0 && !selected.isEmpty()) {  // 文件区里现在没有(别的电脑上的)：原样列出来，不悄悄换掉
+                m_file->addItem(tr("%1(文件区里没有)").arg(selected), selected);
+                index = m_file->count() - 1;
             }
-        }
-        // 再后面是变量：选了变量，运行时按变量的值(标签或文件名)去文件区找。
-        // 文件区里的固件按 CRC 打标签(或者命名)，改一下变量就换了要传的固件
-        for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
-            const QString reference = QStringLiteral("${%1}").arg(it.key());
-            m_file->addItem(tr("变量 %1「%2」").arg(it.key(), it.value()), reference);
-            if (step.file == reference)
-                m_file->setCurrentIndex(m_file->count() - 1);
-        }
+            m_file->setCurrentIndex(qMax(0, index));
+        };
+        fill(step.file);
+        connect(m_fileBy, &QComboBox::currentIndexChanged, this, [this, fill] {
+            fill(m_file->currentData().toString());
+            refresh();
+        });
         // 传输方式、等接收方多久在这一步里设(跟要烧的设备、前面做了什么有关，不归文件管)。
         // 老流程这一步没设的：先填上老版本在那个文件上设的，保存后就记在这一步里
         m_transfer = new TransferOptionsEditor(this);
         TransferOptions options = step.transferOptions;
         if (!step.ownTransferOptions && files) {
-            const int index = files->find(step.file, step.fileBy);
+            QStringList missing;  // 写的是变量：拿变量现在的值去找(${FLASH_TARGET} → 7583)
+            const int index = files->find(Automation::expandVariables(step.file, variables, &missing), step.fileBy);
             if (index >= 0 && files->at(index).hasLegacyOptions)
                 options = files->at(index).legacyOptions;
         }
@@ -688,21 +714,12 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         note->setWordWrap(true);
         HelpText::attach(note);
 
-        // 文件写的是变量时，变量的值按什么去文件区找(以前是变量的「文件 · 按标签」，现在归这一步)
-        m_fileBy = new QComboBox(this);
-        m_fileBy->setObjectName(QStringLiteral("transferFileBy"));
-        m_fileBy->addItem(tr("先按文件名，再按标签"), int(FileStore::Match::Any));
-        m_fileBy->addItem(tr("只按标签(固件按 CRC 打标签时)"), int(FileStore::Match::Tag));
-        m_fileBy->addItem(tr("只按文件名"), int(FileStore::Match::Name));
-        m_fileBy->setCurrentIndex(qMax(0, m_fileBy->findData(int(step.fileBy))));
-        m_fileBy->setToolTip(tr("变量的值(比如 7583)去文件区里怎么找文件：只按标签找就不会被同名的文件抢走"));
-        m_form->addRow(tr("文件"), m_file);
-        m_form->addRow(tr("变量按什么找"), m_fileBy);
+        m_form->addRow(tr("按什么找"), m_fileBy);
+        m_form->addRow(tr("找哪个"), m_file);
         m_form->addRow(m_transfer);
         m_form->addRow(tr("传输失败时"), m_onFail);
         m_form->addRow(note);
         connect(m_file, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
-        connect(m_fileBy, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_transfer, &TransferOptionsEditor::changed, this, &StepDialog::refresh);
         break;
     }
@@ -901,10 +918,8 @@ QJsonObject StepDialog::buildJson() const
         break;
     case Step::Type::Transfer:
         json.insert("file", m_file->currentData().toString());
-        json.remove("fileBy");
-        // 只对写变量的有意义(选的是具体文件 / 标签时本来就知道是什么)
-        if (Automation::hasVariable(m_file->currentData().toString()) && m_fileBy->currentData().toInt() != int(FileStore::Match::Any))
-            json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
+        // 按什么找总是写明(name / tag)
+        json.insert("fileBy", FileStore::matchKey(FileStore::Match(m_fileBy->currentData().toInt())));
         json.insert("transfer", m_transfer->value().toJson());
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
@@ -954,8 +969,6 @@ void StepDialog::refresh()
         if (m_file->count() == 0)
             error = tr("文件区里还没有文件，先到「文件」标签添加");
     }
-    if (m_fileBy)  // 只有文件写的是变量时才要选按什么找
-        m_form->setRowVisible(m_fileBy, Automation::hasVariable(m_file->currentData().toString()));
     if (m_onTimeout)
         m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
     if (m_checkSource) {
