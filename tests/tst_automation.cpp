@@ -334,6 +334,7 @@ private slots:
     void flowSetAndSaveAs();
     void storeRuntimeVariables();
     void askedVariables();
+    void ruleSources();
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
@@ -2692,6 +2693,78 @@ void TestAutomation::askedVariables()
         QVERIFY2(!copy.load(QJsonDocument::fromJson(bad).object(), nullptr, &errors), bad);
         QVERIFY(!errors.isEmpty());
     }
+}
+
+// 规则的别的来源：收到字节、定时、设备断开
+void TestAutomation::ruleSources()
+{
+    auto rule = [](const char *json) {
+        Rule out;
+        QString error;
+        if (!Rule::fromJson(QJsonDocument::fromJson(json).object(), out, &error))
+            qFatal("规则写错了：%s", qPrintable(error));
+        return out;
+    };
+    const Rule bytes = rule(R"({"id": "b", "source": "bytes", "bytes": "79 | 1F", "startFlow": "F"})");
+    const Rule timer = rule(R"({"id": "t", "source": "timer", "intervalMs": 100, "startFlow": "F"})");
+    const Rule gone = rule(R"({"id": "d", "source": "disconnect", "startFlow": "F"})");
+    QCOMPARE(bytes.source, Rule::Source::Bytes);
+    QCOMPARE(timer.intervalMs, 100);
+    // 存回去再读一样
+    Rule copy;
+    QVERIFY(Rule::fromJson(bytes.toJson(), copy, nullptr));
+    QCOMPARE(copy.bytes, QString("79 | 1F"));
+    QVERIFY(!bytes.toJson().contains("condition"));
+    QVERIFY(Rule::fromJson(timer.toJson(), copy, nullptr));
+    QCOMPARE(copy.source, Rule::Source::Timer);
+    // 写错的
+    QString error;
+    for (const char *bad : {R"({"id": "x", "source": "bytes", "bytes": "GG", "startFlow": "F"})",
+                            R"({"id": "x", "source": "bytes", "bytes": "AA ${v:u8}", "startFlow": "F"})",
+                            R"({"id": "x", "source": "timer", "intervalMs": 10, "startFlow": "F"})",
+                            R"({"id": "x", "source": "radio", "startFlow": "F"})"}) {
+        QVERIFY2(!Rule::fromJson(QJsonDocument::fromJson(bad).object(), copy, &error), bad);
+        QVERIFY(!error.isEmpty());
+    }
+
+    RuleEngine engine;
+    engine.setRules({bytes, timer, gone});
+    QSignalSpy triggered(&engine, &RuleEngine::triggered);
+    // 字节：分两次收到也能拼上；一批里有两处对上就触发两次；文字行不看
+    engine.feedLine("79");
+    engine.feedBytes(QByteArray::fromHex("0007"));
+    engine.feedBytes(QByteArray::fromHex("9F1F79"));
+    QCOMPARE(triggered.size(), 2);
+    QCOMPARE(triggered.at(0).at(0).toString(), QString("b"));
+    QCOMPARE(triggered.at(0).at(2).toString(), QString("1F"));
+    QCOMPARE(triggered.at(1).at(3).toString(), QString("79"));
+    // 有流程在跑：不触发
+    engine.setBusy(true);
+    engine.feedBytes(QByteArray::fromHex("79"));
+    QCOMPARE(triggered.size(), 2);
+    engine.setBusy(false);
+
+    // 断开
+    engine.feedDisconnect();
+    QCOMPARE(triggered.size(), 3);
+    QCOMPARE(triggered.last().at(0).toString(), QString("d"));
+
+    // 定时：没连着(不活动)时不走；连着每 100 ms 一次
+    triggered.clear();
+    QTest::qWait(250);
+    QCOMPARE(triggered.size(), 0);
+    engine.setTimersActive(true);
+    QTRY_VERIFY_WITH_TIMEOUT(triggered.size() >= 2, 2000);
+    QCOMPARE(triggered.first().at(0).toString(), QString("t"));
+    engine.setTimersActive(false);
+    const auto count = triggered.size();
+    QTest::qWait(250);
+    QCOMPARE(triggered.size(), count);
+    // 规则换掉(定时规则没了)：定时器跟着删
+    engine.setRules({bytes});
+    engine.setTimersActive(true);
+    QTest::qWait(250);
+    QCOMPARE(triggered.size(), count);
 }
 
 void TestAutomation::storeRuntimeVariables()

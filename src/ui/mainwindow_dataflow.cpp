@@ -246,8 +246,11 @@ void MainWindow::connectSources()
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
             if (used < data.size()) {
                 // 流程的等待步骤按字节等(设备回二进制应答)时拿原始字节匹配；先给它，再解码成行和帧
-                if (!replay || !replay->isSeeking())
-                    m_runner->feedBytes(used > 0 ? data.mid(used) : data);
+                if (!replay || !replay->isSeeking()) {
+                    const QByteArray rest = used > 0 ? data.mid(used) : data;
+                    m_runner->feedBytes(rest);
+                    m_ruleEngine->feedBytes(rest);  // 按字节触发的规则
+                }
                 m_decoder->feed(QByteArrayView(data).sliced(used));  // 剩下的(比如设备打印的结果)照常显示
             }
         });
@@ -336,6 +339,8 @@ void MainWindow::connectSources()
             m_console->focusTerminal();  // 终端模式：连上就能直接打字
             updateConnectionState();
             // 连接后自动运行：只在真的连上下位机时(CSV 文件、录制回放发不出东西，不运行)
+            // 定时规则只在真的连上下位机时走(CSV 文件、录制回放发不出东西)
+            m_ruleEngine->setTimersActive(!csvFile && !qobject_cast<ReplaySource *>(source));
             const QString autoFlow = m_automation->onConnectFlow();
             if (!autoFlow.isEmpty() && !csvFile && !qobject_cast<ReplaySource *>(source)) {
                 if (const Automation::Flow *flow = m_automation->findFlow(autoFlow)) {
@@ -358,6 +363,10 @@ void MainWindow::connectSources()
             }
             m_console->appendInfo(tr("已断开"));
             updateConnectionState();
+            m_ruleEngine->setTimersActive(false);
+            // 「设备断开」触发的规则(CSV 文件、录制回放放完不算断开)
+            if (!qobject_cast<CsvSource *>(source) && !qobject_cast<ReplaySource *>(source))
+                m_ruleEngine->feedDisconnect();
         });
         connect(source, &DataSource::errorOccurred, this, [this](const QString &message) {
             statusBar()->showMessage(message, 5000);
@@ -595,13 +604,18 @@ void MainWindow::connectAutomation()
     });
     connect(m_ruleEngine, &Automation::RuleEngine::triggered, this,
             [this](const QString &ruleId, const QString &flowId, const QString &line, const QString &value) {
-                m_console->appendAutomation(tr("收到「%1」，规则触发").arg(line));
                 int delayMs = 0;
+                bool offline = false;
+                QString name = ruleId;
                 for (const Automation::Rule &rule : m_automation->rules()) {
-                    if (rule.id == ruleId)
-                        delayMs = rule.delayMs;
+                    if (rule.id != ruleId)
+                        continue;
+                    delayMs = rule.delayMs;
+                    name = rule.name;
+                    offline = rule.source == Automation::Rule::Source::Disconnect;  // 断开了也要跑
                 }
-                startFlow(flowId, delayMs, line, value);
+                m_console->appendAutomation(tr("规则「%1」触发：%2").arg(name, line));
+                startFlow(flowId, delayMs, line, value, 0, offline);
             });
     connect(m_ruleEngine, &Automation::RuleEngine::suppressed, this, [this](const QString &ruleId, const QString &reason) {
         if (!m_suppressedRules.contains(ruleId)) {

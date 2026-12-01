@@ -176,8 +176,9 @@ private:
     QAction *m_exitPresent = nullptr;  // Esc，只在全屏时有效
     // 手动点「运行」或者规则触发，没连接设备时不跑。delayMs：规则的触发后延时
     // triggerLine / triggerValue：规则启动时触发的那一行和取到的值(流程里的 ${TRIGGER_LINE}、${TRIGGER_VALUE})
+    // offline：没连着设备也运行(规则「设备断开」触发的：记一笔、响一声、写表格，发不出东西)
     void startFlow(const QString &flowId, int delayMs = 0, const QString &triggerLine = QString(),
-                   const QString &triggerValue = QString(), int fromStep = 0);
+                   const QString &triggerValue = QString(), int fromStep = 0, bool offline = false);
 
     // 文件传输。同一时间只传一个；没连接、已经在传时返回 false，error 里写原因
     void sendFile(const QString &fileId);  // 人从文件区、命令行点的

@@ -304,12 +304,16 @@
     },
     "rule": {
       "type": "object",
-      "required": ["id", "condition", "startFlow"],
+      "required": ["id", "startFlow"],
+      "description": "source line (default) needs condition; bytes needs bytes; timer needs intervalMs; disconnect needs nothing else",
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "minLength": 1},
         "name": {"type": "string"},
         "enabled": {"type": "boolean", "default": true},
+        "source": {"enum": ["line", "bytes", "timer", "disconnect"], "default": "line", "description": "line: a device line (or channel value) matches extract+condition; bytes: raw bytes match `bytes`; timer: every intervalMs while connected (skipped while a flow runs); disconnect: when the device disconnects (the flow runs offline: log/sound/record only)"},
+        "bytes": {"type": "string", "minLength": 1, "description": "source bytes: hex bytes, ?? = any byte, | = alternatives (no ${var:type}); the matched bytes are ${TRIGGER_LINE} in the flow, e.g. \"AA 55 01\""},
+        "intervalMs": {"type": "integer", "minimum": 100, "description": "source timer: interval"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
         "trigger": {

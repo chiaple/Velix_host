@@ -1,4 +1,6 @@
 #include "automation/rule.h"
+
+#include <QTimer>
 #include "data/perfmonitor.h"
 
 #include <QElapsedTimer>
@@ -28,10 +30,31 @@ bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
         return fail(QObject::tr("规则「%1」没写触发后启动哪个流程 startFlow").arg(rule.name));
 
     QString detail;
-    if (!Extract::fromJson(json.value("extract").toObject(), rule.extract, &detail))
-        return fail(QObject::tr("规则「%1」的提取方式：%2").arg(rule.name, detail));
-    if (!Condition::fromJson(json.value("condition").toObject(), rule.condition, &detail))
-        return fail(QObject::tr("规则「%1」的条件：%2").arg(rule.name, detail));
+    const QString source = json.value("source").toString(QStringLiteral("line"));
+    if (source == QLatin1String("line")) {
+        rule.source = Source::Line;
+        if (!Extract::fromJson(json.value("extract").toObject(), rule.extract, &detail))
+            return fail(QObject::tr("规则「%1」的提取方式：%2").arg(rule.name, detail));
+        if (!Condition::fromJson(json.value("condition").toObject(), rule.condition, &detail))
+            return fail(QObject::tr("规则「%1」的条件：%2").arg(rule.name, detail));
+    } else if (source == QLatin1String("bytes")) {
+        rule.source = Source::Bytes;
+        rule.bytes = json.value("bytes").toString().trimmed();
+        if (!BytePattern::variableNames(rule.bytes).isEmpty())
+            return fail(QObject::tr("规则「%1」的 bytes 里不能写 ${变量:类型}：等到的字节在流程里是 ${TRIGGER_LINE}，"
+                                    "要取数在流程里用等待步骤取").arg(rule.name));
+        if (!BytePattern::hasUntypedVariable(rule.bytes) && !BytePattern::parse(rule.bytes, nullptr, &detail))
+            return fail(QObject::tr("规则「%1」的 bytes：%2").arg(rule.name, detail));
+    } else if (source == QLatin1String("timer")) {
+        rule.source = Source::Timer;
+        rule.intervalMs = json.value("intervalMs").toInt(0);
+        if (rule.intervalMs < 100)
+            return fail(QObject::tr("规则「%1」的定时间隔 intervalMs 至少 100 毫秒").arg(rule.name));
+    } else if (source == QLatin1String("disconnect")) {
+        rule.source = Source::Disconnect;
+    } else {
+        return fail(QObject::tr("规则「%1」的 source \"%2\" 不认识，可以用 line、bytes、timer、disconnect").arg(rule.name, source));
+    }
 
     const QJsonObject trigger = json.value("trigger").toObject();
     const QString mode = trigger.value("mode").toString(QStringLiteral("every"));
@@ -88,15 +111,31 @@ QJsonObject Rule::toJson() const
     if (delayMs > 0)
         trigger.insert("delayMs", delayMs);
 
-    return {
+    QJsonObject json{
         {"id", id},
         {"name", name},
         {"enabled", enabled},
-        {"extract", extract.toJson()},
-        {"condition", condition.toJson()},
         {"trigger", trigger},
         {"startFlow", startFlow},
     };
+    switch (source) {
+    case Source::Line:
+        json.insert("extract", extract.toJson());
+        json.insert("condition", condition.toJson());
+        break;
+    case Source::Bytes:
+        json.insert("source", "bytes");
+        json.insert("bytes", bytes);
+        break;
+    case Source::Timer:
+        json.insert("source", "timer");
+        json.insert("intervalMs", intervalMs);
+        break;
+    case Source::Disconnect:
+        json.insert("source", "disconnect");
+        break;
+    }
+    return json;
 }
 
 RuleEngine::RuleEngine(QObject *parent)
@@ -108,6 +147,96 @@ void RuleEngine::setRules(const QList<Rule> &rules)
 {
     m_rules = rules;
     m_states.clear();
+    rebuildSources();
+}
+
+void RuleEngine::rebuildSources()
+{
+    m_patterns.clear();
+    QSet<QString> keepTimers;
+    for (const Rule &rule : std::as_const(m_rules)) {
+        if (!rule.enabled)
+            continue;
+        if (rule.source == Rule::Source::Bytes) {
+            BytePattern pattern;
+            if (BytePattern::parse(rule.bytes, &pattern))
+                m_patterns.insert(rule.id, pattern);
+        } else if (rule.source == Rule::Source::Timer) {
+            keepTimers.insert(rule.id);
+            QTimer *timer = m_timers.value(rule.id);
+            if (!timer) {
+                timer = new QTimer(this);
+                const QString id = rule.id;
+                connect(timer, &QTimer::timeout, this, [this, id] {
+                    for (const Rule &current : std::as_const(m_rules)) {
+                        if (current.id == id && current.enabled && current.source == Rule::Source::Timer) {
+                            const Rule copy = current;  // 触发后接收方可能换规则
+                            fire(copy, true, QString(), [&copy] {
+                                return tr("定时(每 %1 秒)").arg(double(copy.intervalMs) / 1000.0);
+                            });
+                            return;
+                        }
+                    }
+                });
+                m_timers.insert(rule.id, timer);
+            }
+            if (timer->interval() != rule.intervalMs || timer->isActive() != m_timersActive) {
+                timer->setInterval(rule.intervalMs);
+                if (m_timersActive) timer->start(); else timer->stop();
+            }
+        }
+    }
+    for (auto it = m_byteBuffers.begin(); it != m_byteBuffers.end();)
+        it = m_patterns.contains(it.key()) ? std::next(it) : m_byteBuffers.erase(it);
+    for (auto it = m_timers.begin(); it != m_timers.end();) {
+        if (keepTimers.contains(it.key())) {
+            ++it;
+            continue;
+        }
+        it.value()->deleteLater();
+        it = m_timers.erase(it);
+    }
+}
+
+void RuleEngine::setTimersActive(bool active)
+{
+    m_timersActive = active;
+    for (QTimer *timer : std::as_const(m_timers)) {
+        if (active) timer->start(); else timer->stop();
+    }
+}
+
+void RuleEngine::feedBytes(const QByteArray &data)
+{
+    if (m_patterns.isEmpty() || data.isEmpty())
+        return;
+    const QList<Rule> rules = m_rules;
+    for (const Rule &rule : rules) {
+        if (!rule.enabled || rule.source != Rule::Source::Bytes || !m_patterns.contains(rule.id))
+            continue;
+        const BytePattern pattern = m_patterns.value(rule.id);
+        QByteArray &buffer = m_byteBuffers[rule.id];
+        buffer += data;
+        // 一批里可能有好几处对上(设备连着回了几个应答)：每处都算一次
+        for (BytePattern::Match match = pattern.find(buffer); match.found(); match = pattern.find(buffer)) {
+            // ${TRIGGER_LINE}、${TRIGGER_VALUE} 都是等到的那段字节，写成 "AA 55 01"
+            const QString shown = QString::fromLatin1(buffer.mid(match.start, match.length).toHex(' ').toUpper());
+            buffer.remove(0, match.start + match.length);
+            fire(rule, true, shown, [shown] { return shown; });
+        }
+        const qsizetype keep = qMax(0, pattern.maxLength() - 1);
+        if (buffer.size() > keep)
+            buffer.remove(0, buffer.size() - keep);
+    }
+}
+
+void RuleEngine::feedDisconnect()
+{
+    const QList<Rule> rules = m_rules;
+    for (const Rule &rule : rules) {
+        if (rule.enabled && rule.source == Rule::Source::Disconnect)
+            fire(rule, true, QString(), [] { return tr("设备断开"); });
+    }
 }
 
 void RuleEngine::updateRules(const QList<Rule> &rules)
@@ -119,11 +248,13 @@ void RuleEngine::updateRules(const QList<Rule> &rules)
         else ++it;
     }
     m_rules = rules;
+    rebuildSources();
 }
 
 void RuleEngine::reset()
 {
     m_states.clear();
+    m_byteBuffers.clear();
 }
 
 void RuleEngine::feedLine(const QString &line)
@@ -136,7 +267,7 @@ void RuleEngine::feedLine(const QString &line)
     // Qt 的容器是"隐式共享"的：复制时只是多一个引用，没人改就不会真的拷贝，几乎不花时间
     const QList<Rule> rules = m_rules;
     for (const Rule &rule : rules) {
-        if (!rule.enabled || rule.extract.isChannel())  // 通道数值规则按帧检查，见 feedFrames
+        if (!rule.enabled || rule.source != Rule::Source::Line || rule.extract.isChannel())  // 通道数值规则按帧检查，见 feedFrames
             continue;
         const std::optional<QString> value = extract(rule.extract, line);
         // 提取不到这个字段的行跟这条规则无关：不算满足，也不打断"连续"
@@ -150,7 +281,7 @@ void RuleEngine::feedLine(const QString &line)
 bool RuleEngine::hasChannelRules() const
 {
     return std::any_of(m_rules.cbegin(), m_rules.cend(),
-                       [](const Rule &rule) { return rule.enabled && rule.extract.isChannel(); });
+                       [](const Rule &rule) { return rule.enabled && rule.source == Rule::Source::Line && rule.extract.isChannel(); });
 }
 
 void RuleEngine::feedFrames(qint64 firstFrame, int count)
@@ -163,7 +294,7 @@ void RuleEngine::feedFrames(qint64 firstFrame, int count)
     const QList<Rule> rules = m_rules;
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
         for (const Rule &rule : rules) {
-            if (!rule.enabled || !rule.extract.isChannel())
+            if (!rule.enabled || rule.source != Rule::Source::Line || !rule.extract.isChannel())
                 continue;
             const std::optional<double> number = m_channelReader(rule.extract.channel, frame);
             if (!number)  // 这一帧这个通道没有有效值：跟这条规则无关
@@ -184,11 +315,19 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     const Evaluation evaluation = evaluate(rule.condition, value);
     if (evaluation.invalid)
         emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context(), evaluation.reason));
+    fire(rule, evaluation.matched, value.value_or(QString()), context);
+}
+
+void RuleEngine::fire(const Rule &rule, bool matched, const QString &value, const ContextText &context)
+{
+    State &state = m_states[rule.id];
+    if (rule.once && state.fired)
+        return;
     if (rule.trigger == Rule::Trigger::Rising) {
-        applyRising(rule, state, evaluation.matched, value.value_or(QString()), context);
+        applyRising(rule, state, matched, value, context);
         return;
     }
-    if (!evaluation.matched) {
+    if (!matched) {
         if (rule.trigger == Rule::Trigger::Consecutive)
             state.matches = 0;  // 断了，从头数
         return;
@@ -206,7 +345,7 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     state.matches = 0;
     if (rule.once)
         state.fired = true;
-    emit triggered(rule.id, rule.startFlow, context(), value.value_or(QString()));
+    emit triggered(rule.id, rule.startFlow, context(), value);
 }
 
 void RuleEngine::applyRising(const Rule &rule, State &state, bool matched, const QString &value,

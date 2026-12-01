@@ -1803,12 +1803,12 @@ void MainWindow::writeFlowReport()
 }
 
 void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &triggerLine, const QString &triggerValue,
-                           int fromStep)
+                           int fromStep, bool offline)
 {
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
         return;
-    if (!activeSource()) {
+    if (!activeSource() && !offline) {
         m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flow->name));
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
         return;

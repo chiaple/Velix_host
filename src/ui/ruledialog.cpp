@@ -1,4 +1,6 @@
 #include "ui/ruledialog.h"
+#include "automation/bytepattern.h"
+#include <QFontDatabase>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -23,7 +25,10 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     , m_rule(rule)
     , m_apply(std::move(apply))
     , m_name(new QLineEdit(rule.name, this))
+    , m_source(new QComboBox(this))
     , m_match(new MatchEditor(this))
+    , m_bytes(new QLineEdit(rule.bytes, this))
+    , m_interval(new QSpinBox(this))
     , m_trigger(new QComboBox(this))
     , m_count(new QSpinBox(this))
     , m_once(new QCheckBox(tr("只触发一次(重新连接设备后才会再触发)"), this))
@@ -36,6 +41,20 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
 
     m_name->setPlaceholderText(tr("比如 CRC 不对就升级"));
     m_match->setValue(rule.extract, rule.condition);
+    m_source->setObjectName(QStringLiteral("ruleSource"));
+    m_source->addItem(tr("设备发来的一行(或通道数值)满足条件"), int(Rule::Source::Line));
+    m_source->addItem(tr("收到一串字节(设备回二进制)"), int(Rule::Source::Bytes));
+    m_source->addItem(tr("定时(连着设备时每隔一段时间)"), int(Rule::Source::Timer));
+    m_source->addItem(tr("设备断开时"), int(Rule::Source::Disconnect));
+    m_source->setCurrentIndex(qMax(0, m_source->findData(int(rule.source))));
+    m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00(?? 是任意一个字节)"));
+    m_bytes->setToolTip(tr("十六进制；?? 是任意一个字节；| 隔开几种，收到哪种都算。\n"
+                           "等到的字节在流程里是 ${TRIGGER_LINE}(写成 AA 55 01 00)"));
+    m_interval->setRange(1, 86400);
+    m_interval->setSuffix(tr(" 秒"));
+    m_interval->setValue(qMax(1, rule.intervalMs / 1000));
+    m_interval->setToolTip(tr("连着设备时每隔这么久启动一次流程(定期读参数、心跳)；没连着时不走。流程还在跑就跳过这一次"));
 
     m_trigger->addItem(tr("每次满足都触发"), int(Rule::Trigger::Every));
     m_trigger->addItem(tr("累计满足 N 次触发一次"), int(Rule::Trigger::Count));
@@ -76,12 +95,17 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto *triggerRow = new QHBoxLayout;
+    m_triggerRow = triggerRow;
     triggerRow->addWidget(m_trigger, 1);
     triggerRow->addWidget(m_count);
 
     auto *form = new QFormLayout(this);
+    m_form = form;
     form->addRow(tr("名称"), m_name);
+    form->addRow(tr("什么时候"), m_source);
     form->addRow(m_match);  // 取值方式、条件、试一下
+    form->addRow(tr("字节"), m_bytes);
+    form->addRow(tr("每隔"), m_interval);
     form->addRow(tr("触发"), triggerRow);
     form->addRow(QString(), m_once);
     form->addRow(tr("触发后延时"), m_delay);
@@ -93,6 +117,8 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
 
     connect(m_match, &MatchEditor::changed, this, &RuleDialog::refresh);
     connect(m_trigger, &QComboBox::currentIndexChanged, this, &RuleDialog::refresh);
+    connect(m_source, &QComboBox::currentIndexChanged, this, &RuleDialog::refresh);
+    connect(m_bytes, &QLineEdit::textChanged, this, &RuleDialog::refresh);
     connect(m_name, &QLineEdit::textChanged, this, &RuleDialog::refresh);
     refresh();
 }
@@ -105,12 +131,26 @@ void RuleDialog::setVariables(const Automation::Variables &variables, const QHas
 void RuleDialog::refresh()
 {
     m_count->setVisible(Rule::Trigger(m_trigger->currentData().toInt()) != Rule::Trigger::Every);
+    const auto source = Rule::Source(m_source->currentData().toInt());
+    m_form->setRowVisible(m_match, source == Rule::Source::Line);
+    m_form->setRowVisible(m_bytes, source == Rule::Source::Bytes);
+    m_form->setRowVisible(m_interval, source == Rule::Source::Timer);
+    // 断开只有一次，没有累计、连续这些说法
+    m_form->setRowVisible(m_triggerRow, source != Rule::Source::Disconnect);
 
     QString error;
     if (m_flow->count() == 0)
         error = tr("还没有流程。规则是用来启动流程的，先新建一个流程");
-    else
+    else if (source == Rule::Source::Line)
         m_match->value(nullptr, nullptr, &error);
+    else if (source == Rule::Source::Bytes) {
+        if (m_bytes->text().trimmed().isEmpty())
+            error = tr("填要等的字节，比如 79");
+        else if (!Automation::BytePattern::variableNames(m_bytes->text()).isEmpty())
+            error = tr("规则里不能写 ${变量:类型}：等到的字节在流程里是 ${TRIGGER_LINE}");
+        else if (!Automation::BytePattern::hasUntypedVariable(m_bytes->text()))
+            Automation::BytePattern::parse(m_bytes->text(), nullptr, &error);
+    }
     m_error->setText(error);
     m_error->setVisible(!error.isEmpty());
     m_save->setEnabled(error.isEmpty());
@@ -119,10 +159,16 @@ void RuleDialog::refresh()
 void RuleDialog::save()
 {
     Rule rule = m_rule;  // 编号不变
-    if (!m_match->value(&rule.extract, &rule.condition, nullptr))
+    rule.source = Rule::Source(m_source->currentData().toInt());
+    if (rule.source == Rule::Source::Line && !m_match->value(&rule.extract, &rule.condition, nullptr))
         return;
+    rule.bytes = rule.source == Rule::Source::Bytes ? m_bytes->text().trimmed() : QString();
+    rule.intervalMs = rule.source == Rule::Source::Timer ? m_interval->value() * 1000 : 0;
+
     rule.name = m_name->text().trimmed().isEmpty() ? rule.id : m_name->text().trimmed();
     rule.trigger = Rule::Trigger(m_trigger->currentData().toInt());
+    if (rule.source == Rule::Source::Disconnect)
+        rule.trigger = Rule::Trigger::Every;  // 断开只有一次，没有累计、连续这些说法
     rule.n = m_count->value();
     rule.once = m_once->isChecked();
     rule.delayMs = m_delay->value();

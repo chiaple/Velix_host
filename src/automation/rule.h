@@ -1,13 +1,17 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QString>
 
+#include "automation/bytepattern.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
+
+class QTimer;
 
 namespace Automation {
 
@@ -24,9 +28,20 @@ struct Rule
                       // 不满足了以后再满足才又触发。超温报警这类：刚超温处理一次，降回去再超温再处理
     };
 
+    // 看什么来判断(不写是 line)
+    enum class Source {
+        Line,        // 设备发来的一行(或通道数值)：extract + condition，原来就有的
+        Bytes,       // 收到一串字节(设备回二进制)：bytes 写法跟等待步骤按字节等一样(见 BytePattern)
+        Timer,       // 定时：连着设备时每隔 intervalMs 触发一次(定期读参数、心跳)
+        Disconnect,  // 设备断开时触发一次(记一笔、响一声；这时发不出东西)
+    };
+
     QString id;    // 唯一编号，规则的计数状态按它记
     QString name;  // 给人看的名字
     bool enabled = true;
+    Source source = Source::Line;
+    QString bytes;       // Bytes：等哪些字节
+    int intervalMs = 0;  // Timer：间隔
     Extract extract;
     Condition condition;
     Trigger trigger = Trigger::Every;
@@ -40,7 +55,9 @@ struct Rule
     //  "extract": {...}, "condition": {...},
     //  "trigger": {"mode": "every" | "count" | "consecutive" | "rising" | "once", "n": 3, "once": true, "delayMs": 300},
     //  "startFlow": "DeviceUpgrade"}
-    // "mode": "once" 是 every + once 的简写
+    // "mode": "once" 是 every + once 的简写。
+    // 别的来源："source": "bytes", "bytes": "79 | 1F"；"source": "timer", "intervalMs": 60000；"source": "disconnect"
+    // (这几种不写 extract / condition)
     static bool fromJson(const QJsonObject &json, Rule &out, QString *error);
     QJsonObject toJson() const;
 };
@@ -72,6 +89,12 @@ public:
     void reset();
 
     void feedLine(const QString &line);
+    // 设备发来的原始字节：按字节触发的规则拿它匹配(分几次收到也能拼上)
+    void feedBytes(const QByteArray &data);
+    // 设备断开了：按断开触发的规则触发一次
+    void feedDisconnect();
+    // 定时规则只在连着设备时走(没连着时触发了流程也发不出东西)。主窗口连上 / 断开时调
+    void setTimersActive(bool active);
     // 通道数值规则(取值方式是 channel)不看文字行，而是每来一帧数据检查一遍：
     // 主窗口在一批帧(设备帧和 function 输出都写好)之后调 feedFrames。
     // 某一帧这个通道没有有效值(NaN、通道还没有)跟这条规则无关：不算满足，也不打断"连续"
@@ -101,12 +124,19 @@ private:
     // context 用到时才拼(通道数值规则每帧都要判断，绝大多数帧不触发，不用每帧拼「温度 = 85」)
     using ContextText = std::function<QString()>;
     void apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context);
+    // 已经判断好满不满足(按字节、定时、断开)，后面计数、触发跟 apply 一样
+    void fire(const Rule &rule, bool matched, const QString &value, const ContextText &context);
+    void rebuildSources();  // 换了规则：按字节的写法重新解析，定时器重新建
     void applyRising(const Rule &rule, State &state, bool matched, const QString &value, const ContextText &context);
 
     ChannelReader m_channelReader;
     QList<Rule> m_rules;
     QHash<QString, State> m_states;  // QHash：按键查值的表，跟 Python 的 dict 一样
     bool m_busy = false;
+    QHash<QString, BytePattern> m_patterns;     // 按字节触发的规则：解析好的写法
+    QHash<QString, QByteArray> m_byteBuffers;   // 还没对上的字节
+    QHash<QString, QTimer *> m_timers;          // 定时规则的定时器
+    bool m_timersActive = false;
 };
 
 } // namespace Automation

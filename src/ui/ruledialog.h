@@ -13,6 +13,8 @@ class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QFormLayout;
+class QLayout;
 class QPushButton;
 class QSpinBox;
 class MatchEditor;
@@ -43,7 +45,12 @@ private:
     Apply m_apply;
 
     QLineEdit *m_name;
+    QComboBox *m_source;      // 看什么：一行 / 字节 / 定时 / 断开
     MatchEditor *m_match;
+    QLineEdit *m_bytes;       // 收到字节：等哪些字节
+    QSpinBox *m_interval;     // 定时：间隔(秒)
+    QFormLayout *m_form = nullptr;
+    QLayout *m_triggerRow = nullptr;
     QComboBox *m_trigger;
     QSpinBox *m_count;
     QCheckBox *m_once;

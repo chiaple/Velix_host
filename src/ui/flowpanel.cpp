@@ -736,8 +736,16 @@ QWidget *FlowPanel::createRuleRow(int index)
         return rule.delayMs > 0 ? tr("%1 → %2 ms 后启动「%3」").arg(check).arg(rule.delayMs).arg(flowName)
                                 : tr("%1 → 启动「%2」").arg(check, flowName);
     };
-    const QString detailText = describe(Automation::describeCheckPlain(rule.extract, rule.condition));
-    const QString exactText = describe(Automation::describeCheck(rule.extract, rule.condition));
+    // 别的来源(字节、定时、断开)没有取值和条件，写它自己是什么
+    QString sourceText;
+    switch (rule.source) {
+    case Automation::Rule::Source::Bytes: sourceText = tr("收到字节 %1").arg(rule.bytes); break;
+    case Automation::Rule::Source::Timer: sourceText = tr("每 %1 秒").arg(double(rule.intervalMs) / 1000.0); break;
+    case Automation::Rule::Source::Disconnect: sourceText = tr("设备断开时"); break;
+    case Automation::Rule::Source::Line: break;
+    }
+    const QString detailText = describe(sourceText.isEmpty() ? Automation::describeCheckPlain(rule.extract, rule.condition) : sourceText);
+    const QString exactText = describe(sourceText.isEmpty() ? Automation::describeCheck(rule.extract, rule.condition) : sourceText);
     // 条件里的 ${变量} 显示成变量名加现在的值
     auto *detail = new QLabel(variablesRichText(detailText, m_store->variables()), row);
     detail->setTextFormat(Qt::RichText);
