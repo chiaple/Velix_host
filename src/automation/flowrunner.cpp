@@ -1059,8 +1059,21 @@ void FlowRunner::setSharedValue(const QString &name, const QString &value)
 {
     if (!m_kept.contains(name)) return;
     m_globals.insert(name, value);
-    if (!isScoped(name))
+    if (!isScoped(name)) {
         m_vars.insert(name, value);
+        return;
+    }
+    // 正被某层流程的同名参数 / 局部变量遮住：改最外层那份快照(就是共享变量本身)，
+    // 那层流程结束、恢复外层变量时用上新值，不会退回到进入前的旧值
+    for (Frame &frame : m_stack) {
+        for (SavedVar &saved : frame.savedVars) {
+            if (saved.name == name) {
+                saved.existed = true;
+                saved.value = value;
+                return;
+            }
+        }
+    }
 }
 
 namespace {

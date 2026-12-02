@@ -361,6 +361,7 @@ private slots:
     void localsKeepDeclarationOrder();
     void callSaveAsTakesOnlyReturnValue();
     void exprRejectsChannelExtract();
+    void sharedValueWhileShadowedByLocal();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3658,6 +3659,35 @@ void TestAutomation::exprRejectsChannelExtract()
     const QJsonObject textWait{{"type", "wait"}, {"expr", "line.includes(\"OK\")"}, {"timeoutMs", 1000},
                                {"extract", QJsonObject{{"mode", "after_keyword"}, {"keyword", "OK"}}}};
     QVERIFY2(Step::fromJson(textWait, step, QStringLiteral("测试"), &error), qPrintable(error));
+}
+
+// 共享变量被子流程的同名局部变量遮住时，控件改的值不影响子流程里的局部变量，
+// 子流程结束、外层恢复后用的是新值，而不是进入子流程前的旧值
+void TestAutomation::sharedValueWhileShadowedByLocal()
+{
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {"SPEED": {"value": "1", "keep": true}},
+        "flows": [
+            {"id": "Main", "steps": [
+                {"type": "call", "flow": "Sub"},
+                {"type": "log", "message": "outer=${SPEED}"}]},
+            {"id": "Sub", "locals": [{"name": "SPEED", "value": "local"}], "steps": [
+                {"type": "wait", "match": "GO", "timeoutMs": 5000},
+                {"type": "log", "message": "inner=${SPEED}"}]}]})json").object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    runner.setKeptVariables(store.keptVariables());
+    QStringList logs;
+    connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &message) { logs.append(message); });
+    QVERIFY(runner.start(QStringLiteral("Main")));
+    runner.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("9"));  // 控件在子流程等待期间改了值
+    runner.feedLine(QStringLiteral("GO"));
+    QVERIFY2(logs.contains(QStringLiteral("inner=local")), qPrintable(logs.join('\n')));
+    QVERIFY2(logs.contains(QStringLiteral("outer=9")), qPrintable(logs.join('\n')));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
