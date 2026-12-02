@@ -821,6 +821,10 @@ void FlowPanel::editJson()
             errors.append(tr("最外面要是一个 { } 对象"));
         } else {
             parsed = document.object();
+            if (!parsed.contains("flows") && parsed.value("automation").isObject()) {
+                parsed = parsed.value("automation").toObject();
+                warnings.append(tr("检测到整份方案 JSON，已自动提取其中的 automation 自动化配置（文件列表请用「管理 → 导入…」导入）"));
+            }
             // 先读进一个临时的存储里试一下，真正的配置要点了「保存」才换
             AutomationStore trial;
             trial.load(parsed, m_commands, &errors, &warnings);
