@@ -952,8 +952,8 @@ qt_add_executable(tst_theme tests/tst_theme.cpp
     src/ui/helptext.cpp src/ui/helptext.h
     src/ui/theme.cpp src/ui/theme.h
 )
-qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
-target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
+qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss src/style/close.svg)
+target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
 add_test(NAME tst_theme COMMAND tst_theme)
 qt_add_executable(tst_templates tests/tst_templates.cpp)
 target_link_libraries(tst_templates PRIVATE Qt6::Core Qt6::Test)

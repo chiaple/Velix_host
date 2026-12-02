@@ -60,6 +60,7 @@ private slots:
     void plainSettings();
     void settingsFromRemovedStyle();
     void settingsFromRemovedBackgroundLog();
+    void themedIconNotCroppedAtLowDpr();
 };
 
 void TestTheme::timelineLiveTriggerDoesNotJitter()
@@ -470,6 +471,41 @@ void TestTheme::settingsFromRemovedStyle()
     json.insert("style", "default");
     settings = Theme::Settings::fromJson(json);
     QCOMPARE(settings.dark.value(QStringLiteral("accent")), QColor(QStringLiteral("#ff00ff")));
+}
+
+void TestTheme::themedIconNotCroppedAtLowDpr()
+{
+    const QIcon icon = Theme::icon(QStringLiteral("close"), QStringLiteral("mutedText"), 11, QStringLiteral("danger"));
+    QVERIFY(!icon.isNull());
+
+    auto checkMode = [&](QIcon::Mode mode, const QColor &expectedColor) {
+        const QImage image = icon.pixmap(QSize(11, 11), 2.0, mode).toImage();
+        QVERIFY(!image.isNull());
+        const int midX = image.width() / 2;
+        const int midY = image.height() / 2;
+        int quadrants[4] = {0, 0, 0, 0};  // 左上 / 右上 / 左下 / 右下
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor pixel = image.pixelColor(x, y);
+                if (pixel.alpha() <= 64)
+                    continue;
+                if (pixel.alpha() >= 200) {
+                    // 着色后的像素 RGB 应与目标主题色一致（允许预乘反算的 ±1 舍入误差）
+                    QVERIFY(std::abs(pixel.red() - expectedColor.red()) <= 1);
+                    QVERIFY(std::abs(pixel.green() - expectedColor.green()) <= 1);
+                    QVERIFY(std::abs(pixel.blue() - expectedColor.blue()) <= 1);
+                }
+                const int q = (y >= midY ? 2 : 0) + (x >= midX ? 1 : 0);
+                ++quadrants[q];
+            }
+        }
+        // × 图标四个象限都应有笔画；若非 2× 屏发生左上角裁切，右上/左下象限会为空
+        for (int q = 0; q < 4; ++q)
+            QVERIFY2(quadrants[q] > 0, qPrintable(QStringLiteral("象限 %1 为空，图标被裁切").arg(q)));
+    };
+
+    checkMode(QIcon::Normal, Theme::color(QStringLiteral("mutedText")));
+    checkMode(QIcon::Active, Theme::color(QStringLiteral("danger")));
 }
 
 // 背景日志：存进去读出来一样；老设置没有这一项是关着的；不透明度超范围夹回来

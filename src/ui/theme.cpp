@@ -589,17 +589,18 @@ QColor color(const QString &key)
 QIcon icon(const QString &name, const QString &colorKey, int size, const QString &hoverColorKey)
 {
     const QIcon source(QStringLiteral(":/style/%1.svg").arg(name));
-    const QPixmap base = source.pixmap(QSize(size * 2, size * 2));
+    // 直接按目标逻辑尺寸和 2× 像素比栅格化，避免在非 2× 屏上把 base 按更大逻辑尺寸绘制导致只裁出左上角
+    const QPixmap base = source.pixmap(QSize(size, size), 2.0);
     if (base.isNull())
         return {};
     auto tint = [&base](const QColor &tintColor) {
         QPixmap colored(base.size());
-        colored.setDevicePixelRatio(2.0);
+        colored.setDevicePixelRatio(base.devicePixelRatio());
         colored.fill(Qt::transparent);
         QPainter painter(&colored);
         painter.drawPixmap(0, 0, base);
         painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
-        painter.fillRect(colored.rect(), tintColor);
+        painter.fillRect(QRectF(QPointF(0, 0), colored.deviceIndependentSize()), tintColor);
         return colored;
     };
     QIcon result;
