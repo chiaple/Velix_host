@@ -529,6 +529,9 @@ qt_add_executable(appVelixHost
     src/ui/glowfader.cpp
     src/ui/customprotocoldialog.h
     src/ui/customprotocoldialog.cpp
+    src/ui/customprotocoldialog_ui.cpp
+    src/ui/customprotocoldialog_parsetest.cpp
+    src/ui/customprotocoldialog_parts.h
     src/ui/connection/connectionpanel.h
     src/ui/connection/serialpanel.h
     src/ui/connection/serialpanel.cpp
@@ -851,6 +854,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/channelpanel.cpp src/ui/channelpanel.h
     src/ui/channelprofilesdialog.cpp src/ui/channelprofilesdialog.h
     src/ui/customprotocoldialog.cpp src/ui/customprotocoldialog.h
+    src/ui/customprotocoldialog_ui.cpp src/ui/customprotocoldialog_parsetest.cpp src/ui/customprotocoldialog_parts.h
     src/ui/functiondialog.cpp src/ui/functiondialog.h
     src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/virtualchannelgrapheditor.cpp
