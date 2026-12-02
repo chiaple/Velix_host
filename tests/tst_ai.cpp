@@ -143,6 +143,26 @@ private slots:
         QVERIFY(payload.value(QStringLiteral("tools")).toArray().size() >= 6);
     }
 
+    // 写入流程 / 变量会重新加载配置、停止正在运行的流程：确认卡片上要写明；没在运行、或者只读的操作不提
+    void approvalWarnsWhenFlowRunning()
+    {
+        bool running = false;
+        Ai::ToolHost host;
+        host.isFlowRunning = [&running] { return running; };
+        const Ai::ToolCall upsert{QStringLiteral("c1"), QStringLiteral("upsert_flow"),
+                                  QJsonObject{{QStringLiteral("code"), QStringLiteral("flow A {\n    log \"x\"\n}\n")}}};
+        const Ai::ToolCall variable{QStringLiteral("c2"), QStringLiteral("set_global_variable"),
+                                    QJsonObject{{QStringLiteral("name"), QStringLiteral("N")}, {QStringLiteral("value"), QStringLiteral("1")}}};
+        const Ai::ToolCall send{QStringLiteral("c3"), QStringLiteral("send_command"),
+                                QJsonObject{{QStringLiteral("data"), QStringLiteral("AT")}}};
+        QVERIFY(!Ai::describeApproval(upsert, host).contains(QStringLiteral("停止")));
+        running = true;
+        QVERIFY(Ai::describeApproval(upsert, host).contains(QStringLiteral("停止")));
+        QVERIFY(Ai::describeApproval(variable, host).contains(QStringLiteral("停止")));
+        QVERIFY(!Ai::describeApproval(send, host).contains(QStringLiteral("停止")));  // 发指令另有手动发送确认
+        QVERIFY(!Ai::describeApproval(upsert).contains(QStringLiteral("停止")));       // 不知道运行状态时不提醒
+    }
+
     void agentToolsValidateAndUpsert()
     {
         // 只读工具免审批，写 / 硬件工具必须审批

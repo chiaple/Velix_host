@@ -26,6 +26,8 @@ struct ToolHost
     std::function<QStringList(int maxLines)> readRecentTerminal;
     std::function<bool(const QString &data, bool isHex, const QByteArray &lineEnding, QString *error)> sendToDevice;
     std::function<bool(const QString &flowId, QString *error)> startFlow;
+    // 有没有流程正在运行：写入流程 / 变量会重新加载配置、停止正在运行的流程，确认卡片上要写明
+    std::function<bool()> isFlowRunning;
 };
 
 struct ToolResult
@@ -37,7 +39,8 @@ struct ToolResult
 QList<ToolSpec> defaultTools();
 bool toolRequiresApproval(const QString &name);
 QString toolDisplayTitle(const QString &name);
-QString describeApproval(const ToolCall &call);
+// 确认卡片上的说明：要做什么；会停止正在运行的流程时附上提醒
+QString describeApproval(const ToolCall &call, const ToolHost &host = {});
 ToolResult executeTool(const ToolCall &call, const ToolHost &host);
 QString defaultSystemPrompt();
 

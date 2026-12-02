@@ -338,7 +338,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
     auto *title = new QLabel(tr("待确认操作：%1").arg(Ai::toolDisplayTitle(call.name)), card);
     title->setProperty("role", "sectionTitle");
 
-    auto *preview = new QLabel(Ai::describeApproval(call), card);
+    auto *preview = new QLabel(Ai::describeApproval(call, m_host), card);
     preview->setTextFormat(Qt::PlainText);
     preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     preview->setWordWrap(true);

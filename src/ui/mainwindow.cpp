@@ -897,9 +897,17 @@ void MainWindow::setupCentralArea()
                 *error = isHex ? tr("十六进制格式无效") : tr("指令内容为空");
             return false;
         }
-        sendToDevice(bytes);
+        // 跟手动发送一样：流程运行中按「流程运行期间手动发送」的设置先确认
+        const QString shown = isHex ? QString::fromLatin1(bytes.toHex(' ').toUpper()) : data;
+        if (!confirmManualSend(shown)) {
+            if (error)
+                *error = tr("流程正在运行，用户取消了发送");
+            return false;
+        }
+        sendBytes(bytes, shown);
         return true;
     };
+    agentHost.isFlowRunning = [this] { return m_runner && m_runner->isRunning(); };
     agentHost.startFlow = [this](const QString &flowId, QString *error) {
         if (!m_automation || !m_automation->findFlow(flowId)) {
             if (error)

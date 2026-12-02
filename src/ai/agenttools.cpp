@@ -130,7 +130,24 @@ QString toolDisplayTitle(const QString &name)
     return name;
 }
 
-QString describeApproval(const ToolCall &call)
+namespace {
+
+QString describeAction(const ToolCall &call);
+
+} // namespace
+
+QString describeApproval(const ToolCall &call, const ToolHost &host)
+{
+    QString text = describeAction(call);
+    const bool reloads = call.name == QLatin1String("upsert_flow") || call.name == QLatin1String("set_global_variable");
+    if (reloads && host.isFlowRunning && host.isFlowRunning())
+        text = QObject::tr("⚠ 当前有流程正在运行，执行后会停止该流程。") + QStringLiteral("\n\n") + text;
+    return text;
+}
+
+namespace {
+
+QString describeAction(const ToolCall &call)
 {
     if (call.name == QLatin1String("upsert_flow")) {
         const QString code = call.arguments.value(QStringLiteral("code")).toString().trimmed();
@@ -161,6 +178,8 @@ QString describeApproval(const ToolCall &call)
     }
     return QString::fromUtf8(QJsonDocument(call.arguments).toJson(QJsonDocument::Indented));
 }
+
+} // namespace
 
 ToolResult executeTool(const ToolCall &call, const ToolHost &host)
 {
