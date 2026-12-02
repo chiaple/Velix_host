@@ -1,11 +1,14 @@
 #include "ui/agentpanel.h"
 
 #include <QCheckBox>
+#include <QGuiApplication>
+#include <QClipboard>
 #include <QGraphicsOpacityEffect>
 #include <QPropertyAnimation>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPlainTextEdit>
@@ -18,6 +21,69 @@
 namespace {
 
 constexpr int kTerminalAttachLines = 40;
+
+// 自动换行的标签，缓存「给定宽度下的高度」。
+// 对话区里任何一个标签变了，Qt 就会把所有自动换行的标签重新量一遍高度，而 QLabel 每次都把文字重排一遍：
+// 回答一长、对话一多，逐字推出时每帧要排版几千字，滚动就卡。文字、格式、字体都没变时直接用上次的结果
+class WrapLabel : public QLabel
+{
+public:
+    explicit WrapLabel(const QString &text, QWidget *parent) : QLabel(text, parent) { init(); }
+    explicit WrapLabel(QWidget *parent) : QLabel(parent) { init(); }
+
+    int heightForWidth(int width) const override
+    {
+        const QString current = text();
+        if (current != m_cachedText || textFormat() != m_cachedFormat) {
+            m_cache.clear();
+            m_cachedText = current;
+            m_cachedFormat = textFormat();
+        }
+        auto it = m_cache.constFind(width);
+        if (it != m_cache.cend()) {
+            m_lastWidth = width;
+            return it.value();
+        }
+        if (m_cache.size() > 8)
+            m_cache.clear();
+        const int height = QLabel::heightForWidth(width);
+        m_cache.insert(width, height);
+        m_lastWidth = width;
+        return height;
+    }
+
+    // QLabel 算「理想尺寸」时要用几种宽度把文字反复排版来试，文字每变一次都重算，是逐字推出时最大的开销。
+    // 这里的标签横向都是跟着卡片宽度走(Ignored)，用不到理想宽度：高度直接用上面缓存的结果
+    QSize sizeHint() const override
+    {
+        // 布局真正用的是 heightForWidth；这里不为另一个宽度再排一遍版，直接借用最近算过的结果
+        if (text() == m_cachedText && textFormat() == m_cachedFormat && m_lastWidth > 0)
+            return {m_lastWidth, m_cache.value(m_lastWidth)};
+        const int w = width() > 0 ? width() : 200;
+        return {w, heightForWidth(w)};
+    }
+    QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            m_cache.clear();
+        QLabel::changeEvent(event);
+    }
+
+private:
+    void init()
+    {
+        setWordWrap(true);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 横向跟着卡片宽度走
+    }
+
+    mutable QHash<int, int> m_cache;  // 宽度 → 高度
+    mutable QString m_cachedText;
+    mutable Qt::TextFormat m_cachedFormat = Qt::AutoText;
+    mutable int m_lastWidth = -1;
+};
 
 } // namespace
 
@@ -111,7 +177,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
             m_client->abort();
             m_pendingTools.clear();
             flushReveal();
-            m_streamingLabel = nullptr;
+            m_streamingBody = nullptr;
             setBusy(false);
             appendErrorCard(tr("已停止生成"));
             return;
@@ -162,18 +228,17 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     });
 
     connect(m_client, &Ai::Client::deltaText, this, [this](const QString &chunk) {
-        if (!m_streamingLabel) {
+        if (!m_streamingBody) {
             flushReveal();  // 上一段回复还没显示完：先显示完再开新卡片
-            m_streamingLabel = appendMessageCard(tr("AI"), QString(), false);
-            m_revealLabel = m_streamingLabel;
+            m_streamingBody = appendReplyCard();
+            m_revealBody = m_streamingBody;
             m_revealPlain.clear();
-            m_revealSolidHtml.clear();
-            m_fading.clear();
+            m_activeLines.clear();
         }
         queueReveal(chunk);
     });
     connect(m_client, &Ai::Client::responseFinished, this, [this](const Ai::Message &assistantMsg) {
-        m_streamingLabel = nullptr;
+        m_streamingBody = nullptr;
         m_history.append(assistantMsg);
         if (assistantMsg.toolCalls.isEmpty()) {
             setBusy(false);
@@ -184,7 +249,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     });
     connect(m_client, &Ai::Client::errorOccurred, this, [this](const QString &err) {
         flushReveal();
-        m_streamingLabel = nullptr;
+        m_streamingBody = nullptr;
         m_pendingTools.clear();
         setBusy(false);
         appendErrorCard(err);
@@ -274,7 +339,7 @@ void AgentPanel::startModelTurn()
     }
     ++m_stepCount;
     setBusy(true);
-    m_streamingLabel = nullptr;
+    m_streamingBody = nullptr;
     m_client->send(m_config, m_history, Ai::defaultTools());
 }
 
@@ -307,12 +372,12 @@ void AgentPanel::clearConversation()
     m_client->abort();
     m_revealTimer->stop();
     m_revealPending.clear();
-    m_revealLabel = nullptr;
-    m_fading.clear();
+    m_revealBody = nullptr;
+    m_activeLines.clear();
     m_pendingTools.clear();
     m_awaitingApproval = false;
     m_history.clear();
-    m_streamingLabel = nullptr;
+    m_streamingBody = nullptr;
     setBusy(false);
 
     // 删除除欢迎卡和末尾 stretch 外的所有消息卡片
@@ -360,6 +425,46 @@ void AgentPanel::smoothScrollToBottom()
     m_scrollAnim->start();
 }
 
+QWidget *AgentPanel::appendReplyCard()
+{
+    auto *card = new QFrame(m_chatBody);
+    card->setProperty("role", "staticCard");
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(8, 6, 8, 6);
+    layout->setSpacing(4);
+
+    auto *tag = new QLabel(tr("AI"), card);
+    tag->setProperty("role", "commandTag");
+    tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto *body = new QWidget(card);
+    body->setObjectName(QStringLiteral("aiReplyBody"));
+    auto *bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(0, 0, 0, 0);
+    bodyLayout->setSpacing(0);
+    // 按行拆成多个标签后不能跨行拖选：一键复制整段回答
+    auto *copy = new QPushButton(tr("复制"), card);
+    copy->setObjectName(QStringLiteral("aiCopyButton"));
+    copy->setProperty("size", "small");
+    copy->setToolTip(tr("复制这段回答"));
+    connect(copy, &QPushButton::clicked, body, [body, copy] {
+        QGuiApplication::clipboard()->setText(body->property("fullText").toString());
+        copy->setText(tr("已复制"));
+        QTimer::singleShot(1500, copy, [copy] { copy->setText(tr("复制")); });
+    });
+
+    auto *header = new QHBoxLayout;
+    header->setContentsMargins(0, 0, 0, 0);
+    header->addWidget(tag);
+    header->addStretch();
+    header->addWidget(copy);
+    layout->addLayout(header);
+    layout->addWidget(body);
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    fadeIn(card);
+    scrollToBottom(false);  // AI 的回复只在原本停在底部时跟随
+    return body;
+}
+
 QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &text, bool isUser)
 {
     auto *card = new QFrame(m_chatBody);
@@ -372,7 +477,7 @@ QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &t
     tag->setProperty("role", isUser ? "sectionTitle" : "commandTag");
     tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-    auto *body = new QLabel(text, card);
+    auto *body = new WrapLabel(text, card);
     body->setTextFormat(Qt::PlainText);
     body->setWordWrap(true);
     body->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -388,7 +493,7 @@ QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &t
 
 void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &detail)
 {
-    auto *label = new QLabel(ok ? tr("✓ %1").arg(title) : tr("✕ %1").arg(title), m_chatBody);
+    auto *label = new WrapLabel(ok ? tr("✓ %1").arg(title) : tr("✕ %1").arg(title), m_chatBody);
     label->setProperty("role", "commandContent");
     label->setToolTip(detail);
     label->setWordWrap(true);
@@ -408,14 +513,14 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
     auto *title = new QLabel(tr("待确认操作：%1").arg(Ai::toolDisplayTitle(call.name)), card);
     title->setProperty("role", "sectionTitle");
 
-    auto *preview = new QLabel(Ai::describeApproval(call, m_host), card);
+    auto *preview = new WrapLabel(Ai::describeApproval(call, m_host), card);
     preview->setTextFormat(Qt::PlainText);
     preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     preview->setWordWrap(true);
     preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
     preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
-    auto *status = new QLabel(card);
+    auto *status = new WrapLabel(card);
     status->setProperty("role", "commandContent");
     status->hide();
 
@@ -464,7 +569,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
 
 void AgentPanel::appendErrorCard(const QString &error)
 {
-    auto *label = new QLabel(error, m_chatBody);
+    auto *label = new WrapLabel(error, m_chatBody);
     label->setProperty("role", "hint");
     label->setProperty("error", true);
     label->setWordWrap(true);
@@ -476,6 +581,8 @@ void AgentPanel::appendErrorCard(const QString &error)
 void AgentPanel::queueReveal(const QString &chunk)
 {
     m_revealPending += chunk;
+    if (m_revealBody)
+        m_revealBody->setProperty("fullText", m_revealBody->property("fullText").toString() + chunk);
     if (!m_revealTimer->isActive()) {
         m_revealCarry = 0;
         m_revealClock.start();
@@ -483,9 +590,20 @@ void AgentPanel::queueReveal(const QString &chunk)
     }
 }
 
+void AgentPanel::startRevealLine()
+{
+    auto *label = new WrapLabel(m_revealBody);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_revealBody->layout()->addWidget(label);
+    m_activeLines.append(RevealLine{label, {}, {}, {}});
+}
+
 void AgentPanel::revealTick()
 {
-    if (!m_revealLabel) {
+    if (!m_revealBody) {
         m_revealTimer->stop();
         return;
     }
@@ -500,11 +618,21 @@ void AgentPanel::revealTick()
         if (count > 0) {
             m_revealCarry -= count;
             const qint64 now = m_animClock.elapsed();
+            if (m_activeLines.isEmpty())
+                startRevealLine();
             int i = 0;
             while (i < count) {
+                const QChar c = m_revealPending.at(i);
+                if (c == QLatin1Char('\n')) {  // 换行：这一行不再加字，新起一行
+                    startRevealLine();
+                    ++i;
+                    continue;
+                }
                 // 一个字一项；表情等四字节字符的两个 QChar 放在一起，不拆开
-                const int width = (m_revealPending.at(i).isHighSurrogate() && i + 1 < m_revealPending.size()) ? 2 : 1;
-                m_fading.append({m_revealPending.mid(i, width), now});
+                const int width = (c.isHighSurrogate() && i + 1 < m_revealPending.size()) ? 2 : 1;
+                RevealLine &line = m_activeLines.last();
+                line.fading.append({m_revealPending.mid(i, width), now});
+                line.plain += m_revealPending.mid(i, width);
                 i += width;
             }
             m_revealPlain += m_revealPending.left(i);
@@ -514,65 +642,98 @@ void AgentPanel::revealTick()
         m_revealClock.restart();
     }
     renderReveal();
-    if (m_revealPending.isEmpty() && m_fading.isEmpty())
-        finishRevealLabel();
+    if (m_revealPending.isEmpty() && m_activeLines.size() <= 1
+        && (m_activeLines.isEmpty() || m_activeLines.first().fading.isEmpty()))
+        finishReveal();
 }
 
 void AgentPanel::renderReveal()
 {
-    // 淡入完的字并进不透明的部分，后面不用再算
-    const qint64 now = m_animClock.elapsed();
-    while (!m_fading.isEmpty() && now - m_fading.first().shownAt >= kCharFadeMs)
-        m_revealSolidHtml += m_fading.takeFirst().text.toHtmlEscaped();
-    if (!m_revealLabel)
+    if (!m_revealBody)
         return;
-    if (m_fading.isEmpty() && m_revealPending.isEmpty())
-        return;  // 交给 finishRevealLabel
-    // 正在淡入的字：透明度分 8 档，相邻同一档的字合成一段，减少要排版的标签数量
-    const QColor base = m_revealLabel->palette().color(QPalette::WindowText);
-    QString html = QStringLiteral("<div style=\"white-space:pre-wrap\">") + m_revealSolidHtml;
-    int bucket = -1;
-    QString run;
-    auto flushRun = [&] {
-        if (run.isEmpty())
-            return;
-        const int alpha = qBound(0, (bucket + 1) * 255 / 8, 255);
-        html += QStringLiteral("<span style=\"color:rgba(%1,%2,%3,%4)\">%5</span>")
-                    .arg(base.red()).arg(base.green()).arg(base.blue()).arg(alpha).arg(run.toHtmlEscaped());
-        run.clear();
-    };
-    for (const FadingChar &c : std::as_const(m_fading)) {
-        const double progress = qBound(0.0, double(now - c.shownAt) / kCharFadeMs, 1.0);
-        const int b = qMin(7, int(progress * 8));
-        if (b != bucket) {
-            flushRun();
-            bucket = b;
+    m_revealBody->setProperty("revealedText", m_revealPlain);
+    const qint64 now = m_animClock.elapsed();
+    const QColor base = m_revealBody->palette().color(QPalette::WindowText);
+    for (int i = 0; i < m_activeLines.size();) {
+        RevealLine &line = m_activeLines[i];
+        // 淡入完的字并进不透明的部分，后面不用再算
+        while (!line.fading.isEmpty() && now - line.fading.first().shownAt >= kCharFadeMs)
+            line.solidHtml += line.fading.takeFirst().text.toHtmlEscaped();
+        const bool current = i == m_activeLines.size() - 1;
+        if (line.fading.isEmpty()) {
+            // 这一行淡入完了：固定成普通文字。空行放一个空格，保留一行的高度
+            const QString text = line.plain.isEmpty() && !current ? QStringLiteral(" ") : line.plain;
+            if (line.label->textFormat() != Qt::PlainText || line.label->text() != text) {
+                line.label->setTextFormat(Qt::PlainText);
+                line.label->setText(text);
+            }
+            if (!current) {
+                m_activeLines.removeAt(i);
+                continue;
+            }
+            ++i;
+            continue;
         }
-        run += c.text;
+        // 正在淡入的字：透明度分 8 档，相邻同一档的字合成一段
+        QString html = QStringLiteral("<div style=\"white-space:pre-wrap\">") + line.solidHtml;
+        int bucket = -1;
+        QString run;
+        auto flushRun = [&] {
+            if (run.isEmpty())
+                return;
+            const int alpha = qBound(0, (bucket + 1) * 255 / 8, 255);
+            html += QStringLiteral("<span style=\"color:rgba(%1,%2,%3,%4)\">%5</span>")
+                        .arg(base.red()).arg(base.green()).arg(base.blue()).arg(alpha).arg(run.toHtmlEscaped());
+            run.clear();
+        };
+        for (const FadingChar &c : std::as_const(line.fading)) {
+            const double progress = qBound(0.0, double(now - c.shownAt) / kCharFadeMs, 1.0);
+            const int b = qMin(7, int(progress * 8));
+            if (b != bucket) {
+                flushRun();
+                bucket = b;
+            }
+            run += c.text;
+        }
+        flushRun();
+        html += QStringLiteral("</div>");
+        line.label->setTextFormat(Qt::RichText);
+        line.label->setText(html);
+        ++i;
     }
-    flushRun();
-    html += QStringLiteral("</div>");
-    m_revealLabel->setTextFormat(Qt::RichText);
-    m_revealLabel->setText(html);
-    m_revealLabel->setProperty("revealedText", m_revealPlain);
 }
 
-void AgentPanel::finishRevealLabel()
+void AgentPanel::finishReveal()
 {
     m_revealTimer->stop();
-    m_fading.clear();
-    if (!m_revealLabel)
-        return;
-    m_revealLabel->setTextFormat(Qt::PlainText);
-    m_revealLabel->setText(m_revealPlain);
-    m_revealLabel->setProperty("revealedText", m_revealPlain);
+    for (RevealLine &line : m_activeLines) {
+        line.label->setTextFormat(Qt::PlainText);
+        line.label->setText(line.plain);
+    }
+    m_activeLines.clear();
+    if (m_revealBody)
+        m_revealBody->setProperty("revealedText", m_revealPlain);
 }
 
 void AgentPanel::flushReveal()
 {
+    // 剩下的一次性显示出来：按行放进标签(不淡入)
+    if (m_revealBody && !m_revealPending.isEmpty()) {
+        if (m_activeLines.isEmpty())
+            startRevealLine();
+        const QStringList parts = m_revealPending.split(QLatin1Char('\n'));
+        for (int i = 0; i < parts.size(); ++i) {
+            if (i > 0)
+                startRevealLine();
+            m_activeLines.last().plain += parts.at(i);
+        }
+        for (int i = 0; i + 1 < m_activeLines.size(); ++i)
+            if (m_activeLines[i].plain.isEmpty())
+                m_activeLines[i].plain = QStringLiteral(" ");
+    }
     m_revealPlain += m_revealPending;
     m_revealPending.clear();
-    finishRevealLabel();
+    finishReveal();
 }
 
 void AgentPanel::fadeIn(QWidget *widget)

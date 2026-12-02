@@ -11,7 +11,10 @@
 #include <QScrollBar>
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QTest>
+#include <QTimer>
 #include <QWheelEvent>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -337,21 +340,23 @@ private slots:
         panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
         panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
 
-        // 正在推出的卡片把已显示的文字记在 revealedText 属性里(推出时标签里是带透明度的富文本)
-        QLabel *body = nullptr;
+        // 回答的正文容器把已显示的文字记在 revealedText 属性里；正文按行拆成多个标签
+        QWidget *body = nullptr;
         auto shownLength = [&panel, &body]() -> int {
-            for (QLabel *label : panel.findChildren<QLabel *>())
-                if (label->property("revealedText").toString().startsWith(QChar(0x7532))) {
-                    body = label;
-                    return int(label->property("revealedText").toString().size());
-                }
-            return 0;
+            const auto bodies = panel.findChildren<QWidget *>(QStringLiteral("aiReplyBody"));
+            if (bodies.isEmpty())
+                return 0;
+            body = bodies.last();
+            return int(body->property("revealedText").toString().size());
         };
         // 推出过程中出现过半透明的字(淡入)
         bool sawFading = false;
         auto sampleFading = [&] {
-            if (body && body->textFormat() == Qt::RichText && body->text().contains(QStringLiteral("rgba(")))
-                sawFading = true;
+            if (!body)
+                return;
+            for (QLabel *label : body->findChildren<QLabel *>())
+                if (label->textFormat() == Qt::RichText && label->text().contains(QStringLiteral("rgba(")))
+                    sawFading = true;
         };
         // 回复已经全部收到，但文字还在逐步显示：出现过「显示了一部分」的状态
         QTRY_VERIFY(shownLength() > 0);
@@ -364,9 +369,22 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(shownLength(), int(full.size()), AgentPanel::kRevealCatchUpMs * 4);
         sampleFading();
         QVERIFY(sawFading);
-        // 淡入结束后切回普通文字：内容完整，选中、复制跟平常一样
-        QTRY_COMPARE(body->textFormat(), Qt::PlainText);
-        QCOMPARE(body->text(), full);
+        // 淡入结束后每行都是普通文字，内容完整
+        QTRY_VERIFY([&] {
+            for (QLabel *label : body->findChildren<QLabel *>())
+                if (label->textFormat() != Qt::PlainText)
+                    return false;
+            return true;
+        }());
+        QString shown;
+        for (QLabel *label : body->findChildren<QLabel *>())
+            shown += label->text();
+        QCOMPARE(shown, full);
+        // 「复制」：整段回答进剪贴板
+        auto *copy = body->parentWidget()->findChild<QPushButton *>(QStringLiteral("aiCopyButton"));
+        QVERIFY(copy);
+        copy->click();
+        QCOMPARE(QGuiApplication::clipboard()->text(), full);
 
         // Qt 的富文本认 rgba() 颜色(淡入靠它)
         QTextDocument doc;
@@ -475,7 +493,7 @@ private slots:
         QSettings().clear();
         QString lines;
         for (int i = 0; i < 60; ++i)
-            lines += QStringLiteral("第 %1 行\\\\n").arg(i);
+            lines += QStringLiteral("第 %1 行\\n").arg(i);
         const QString reply = QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"%1\"}}]}\n\ndata: [DONE]\n\n").arg(lines);
         FakeApi api({reply, reply});
         Ai::Config config;
@@ -529,6 +547,48 @@ private slots:
         QCOMPARE(bar->value(), userValue);              // 视图停在用户翻到的位置
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+    }
+
+
+    // 多行回答：每行一个标签(显示完的行不再重排，回答长了也不卡)；空行保留一行的高度；「复制」拿到原文
+    void panelSplitsReplyIntoLines()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"第一行\\n\\n第三行 😀\"}}]}\n\ndata: [DONE]\n\n")});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+        const QString original = QStringLiteral("第一行\n\n第三行 😀");
+        QWidget *body = nullptr;
+        QTRY_VERIFY((body = panel.findChild<QWidget *>(QStringLiteral("aiReplyBody"))) != nullptr);
+        QTRY_COMPARE(body->property("revealedText").toString(), original);
+        QTRY_VERIFY([&] {
+            for (QLabel *label : body->findChildren<QLabel *>())
+                if (label->textFormat() != Qt::PlainText)
+                    return false;
+            return true;
+        }());
+        const auto labels = body->findChildren<QLabel *>();
+        QCOMPARE(labels.size(), 3);
+        QCOMPARE(labels.at(0)->text(), QStringLiteral("第一行"));
+        QCOMPARE(labels.at(1)->text(), QStringLiteral(" "));       // 空行：一个空格，保留一行高度
+        QCOMPARE(labels.at(2)->text(), QStringLiteral("第三行 😀"));  // 四字节的表情没有被拆开
+        QVERIFY(labels.at(1)->heightForWidth(200) > 0);
+        body->parentWidget()->findChild<QPushButton *>(QStringLiteral("aiCopyButton"))->click();
+        QCOMPARE(QGuiApplication::clipboard()->text(), original);
+        QSettings().clear();
     }
 
     void agentToolsValidateAndUpsert()
