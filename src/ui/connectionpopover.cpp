@@ -1,4 +1,5 @@
 #include "ui/connectionpopover.h"
+#include "ui/theme.h"
 
 #include <QApplication>
 #include <QGraphicsDropShadowEffect>
@@ -52,13 +53,15 @@ ConnectionPopover::ConnectionPopover(QWidget *window)
     auto *shadow = new QGraphicsDropShadowEffect(this);
     shadow->setBlurRadius(24);
     shadow->setOffset(0, 6);
-    shadow->setColor(QColor(0, 0, 0, 110));
     setGraphicsEffect(shadow);
     hide();
 }
 
 void ConnectionPopover::popUp(QWidget *anchor)
 {
+    // 阴影颜色每次弹出时按当前主题取(白天浅一点、夜间深一点，见 colors.json)，切换主题后跟着变
+    if (auto *shadow = qobject_cast<QGraphicsDropShadowEffect *>(graphicsEffect()))
+        shadow->setColor(Theme::color(QStringLiteral("popoverShadow")));
     m_anchor = anchor;
     reposition();
     show();

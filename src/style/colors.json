@@ -33,6 +33,7 @@
             "colors": [
                 { "key": "border", "label": "分隔线、输入框边框", "dark": "#23262d", "light": "#e2e5ea" },
                 { "key": "cardBorder", "label": "卡片、控件边框", "dark": "#22252c", "light": "#e6e8ed" },
+                { "key": "popoverShadow", "label": "连接弹出框的阴影", "dark": "#6e000000", "light": "#40000000" },
                 { "key": "strongBorder", "label": "勾选框、滚动条", "dark": "#323742", "light": "#c2c8d0" },
                 { "key": "scrollHover", "label": "滚动条(鼠标悬停)", "dark": "#4a5058", "light": "#9aa2ad" }
             ]
