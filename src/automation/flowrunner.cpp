@@ -1000,10 +1000,11 @@ void FlowRunner::finishFrame(Result result, const QString &message, const QStrin
     }
 
     if (result == Result::Success) {
-        if (done.callStep && !done.callStep->saveAs.isEmpty()) {
-            const QString val = !returnValue.isEmpty() ? returnValue : message;
-            assign(done.callStep->saveAs, val);
-            emit logMessage(tr("变量 %1 = %2").arg(done.callStep->saveAs, val));
+        // 只接收 return 写的返回值；没写返回值(或没有 return)时调用方的变量保持原值，
+        // 不拿 return 的提示文字充当返回值
+        if (done.callStep && !done.callStep->saveAs.isEmpty() && !returnValue.isEmpty()) {
+            assign(done.callStep->saveAs, returnValue);
+            emit logMessage(tr("变量 %1 = %2").arg(done.callStep->saveAs, returnValue));
         }
         return;  // 回到上一层，接着执行 call 后面的步骤
     }

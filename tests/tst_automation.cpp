@@ -359,6 +359,7 @@ private slots:
     void flowCodeRoundTripAllSteps();
     void exprConditionsWhileBreakContinueAndReturnValue();
     void localsKeepDeclarationOrder();
+    void callSaveAsTakesOnlyReturnValue();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3609,6 +3610,38 @@ void TestAutomation::localsKeepDeclarationOrder()
     connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &message) { logs.append(message); });
     QVERIFY(runner.start(QStringLiteral("Main")));
     QVERIFY2(logs.contains(QStringLiteral("A=1")), qPrintable(logs.join('\n')));
+}
+
+// call 的 saveAs 只接收 return 写的返回值：只有提示文字、或者没有 return 时，变量保持原值
+void TestAutomation::callSaveAsTakesOnlyReturnValue()
+{
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "flows": [
+            {"id": "Main", "steps": [
+                {"type": "set", "name": "R", "value": "old"},
+                {"type": "call", "flow": "MessageOnly", "saveAs": "R"},
+                {"type": "log", "message": "A=${R}"},
+                {"type": "call", "flow": "NoReturn", "saveAs": "R"},
+                {"type": "log", "message": "B=${R}"},
+                {"type": "call", "flow": "WithValue", "saveAs": "R"},
+                {"type": "log", "message": "C=${R}"}]},
+            {"id": "MessageOnly", "steps": [{"type": "return", "result": "success", "message": "done"}]},
+            {"id": "NoReturn", "steps": [{"type": "delay", "ms": 0}]},
+            {"id": "WithValue", "steps": [{"type": "return", "result": "success", "value": "42"}]}]})json").object();
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    QStringList logs;
+    connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &message) { logs.append(message); });
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QVERIFY(runner.start(QStringLiteral("Main")));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY2(logs.contains(QStringLiteral("A=old")), qPrintable(logs.join('\n')));
+    QVERIFY(logs.contains(QStringLiteral("B=old")));
+    QVERIFY(logs.contains(QStringLiteral("C=42")));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

@@ -341,7 +341,7 @@
         "id": {"type": "string"},
         "flow": {"type": "string", "minLength": 1, "description": "flow id; no cycles; depth <= 16"},
         "args": {"type": "object", "description": "arguments passed to target flow's declared params"},
-        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the subflow's return value"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the subflow's return value (return.value); left unchanged when the subflow returns no value"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
     },
