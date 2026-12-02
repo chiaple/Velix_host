@@ -123,6 +123,12 @@ void FlowRunner::abort(const QString &message)
     m_stack.clear();
     m_waiting = Waiting::None;
     m_currentStep = nullptr;
+    m_waitStep = nullptr;
+    m_pendingLines.clear();
+    m_pendingBytes.clear();
+    m_byteBuffer.clear();
+    cancelExternal();
+    m_externalStep = nullptr;
     emit logMessage(tr("流程失败：%1").arg(message), QStringLiteral("error"));
     emit finished(Result::Failed, message);
     emit runningChanged(false);
@@ -140,6 +146,9 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
     m_runClock.start();
 
     m_waiting = Waiting::None;
+    m_currentStep = nullptr;
+    m_waitStep = nullptr;
+    m_externalStep = nullptr;
     m_lastSent.clear();
     m_lastLine.clear();
     m_pendingLines.clear();
@@ -182,6 +191,8 @@ void FlowRunner::stop()
     m_timer->stop();
     m_stack.clear();
     m_waiting = Waiting::None;
+    m_currentStep = nullptr;
+    m_waitStep = nullptr;
     m_pendingLines.clear();
     m_pendingBytes.clear();
     m_byteBuffer.clear();
@@ -254,63 +265,87 @@ void FlowRunner::advance()
     if (m_advancing)
         return;  // 已经在执行了(比如步骤里发出的信号绕回来又调到这里)，外层的循环会接着走
     m_advancing = true;
+    const auto resetAdvancing = qScopeGuard([this] { m_advancing = false; });
 
-    int executed = 0;  // 这一口气执行了几步(循环体重新开始也算一步)，超过上限当成死循环
-    while (!m_stack.isEmpty() && m_waiting == Waiting::None) {
-        if (++executed > kMaxStepsWithoutWait) {
-            abort(tr("连续执行了 %1 步都没有等待或延时，可能是死循环(goto 跳回去、循环里没有等待)。"
-                     "在循环里加一个等待或延时").arg(kMaxStepsWithoutWait));
-            break;
-        }
-        Frame &frame = m_stack.last();
-        if (frame.blocks.isEmpty()) {  // 这个流程的步骤都走完了：成功返回
-            finishFrame(Result::Success, QString());
-            continue;
-        }
-        Block &block = frame.blocks.last();
-        if (block.index >= block.steps->size()) {  // 这一串(比如 if 的分支)走完了
-            if (block.repeat) {  // 是循环体：看要不要再来一遍
-                const Step &repeat = *block.repeat;
-                bool done = false;
-                if (repeat.hasUntil) {
-                    const Evaluation result = check(repeat, m_lastLine);
-                    const QString subject = repeat.variable.isEmpty()
-                                                ? describeCheck(repeat.extract, repeat.condition)
-                                                : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
-                                                                        expand(QStringLiteral("${%1}").arg(repeat.variable)));
-                    emit logMessage(tr("循环结束条件 %1：%2")
-                                        .arg(subject,
-                                             result.matched ? tr("满足，结束循环") : tr("不满足")));
-                    done = result.matched;
-                }
-                if (!done && repeat.times > 0 && block.iteration >= repeat.times)
-                    done = true;
-                if (!done) {
-                    ++block.iteration;
-                    block.index = 0;
-                    emit logMessage(repeat.times > 0 ? tr("第 %1/%2 遍").arg(block.iteration).arg(repeat.times)
-                                                     : tr("第 %1 遍").arg(block.iteration));
-                    continue;
-                }
+    for (;;) {
+        int executed = 0;  // 这一口气执行了几步(循环体重新开始也算一步)，超过上限当成死循环
+        while (!m_stack.isEmpty() && m_waiting == Waiting::None) {
+            if (++executed > kMaxStepsWithoutWait) {
+                abort(tr("连续执行了 %1 步都没有等待或延时，可能是死循环(goto 跳回去、循环里没有等待)。"
+                         "在循环里加一个等待或延时").arg(kMaxStepsWithoutWait));
+                break;
             }
-            frame.blocks.removeLast();  // 回到外面那一串
-            continue;
+            Frame &frame = m_stack.last();
+            if (frame.blocks.isEmpty()) {  // 这个流程的步骤都走完了：成功返回
+                finishFrame(Result::Success, QString());
+                continue;
+            }
+            Block &block = frame.blocks.last();
+            if (block.index >= block.steps->size()) {  // 这一串(比如 if 的分支)走完了
+                if (block.repeat) {  // 是循环体：看要不要再来一遍
+                    const Step &repeat = *block.repeat;
+                    bool done = false;
+                    if (repeat.hasUntil) {
+                        const Evaluation result = check(repeat, m_lastLine);
+                        const QString subject = repeat.variable.isEmpty()
+                                                    ? describeCheck(repeat.extract, repeat.condition)
+                                                    : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
+                                                                            expand(QStringLiteral("${%1}").arg(repeat.variable)));
+                        emit logMessage(tr("循环结束条件 %1：%2")
+                                            .arg(subject,
+                                                 result.matched ? tr("满足，结束循环") : tr("不满足")));
+                        done = result.matched;
+                    }
+                    if (!done && repeat.times > 0 && block.iteration >= repeat.times)
+                        done = true;
+                    if (!done) {
+                        ++block.iteration;
+                        block.index = 0;
+                        emit logMessage(repeat.times > 0 ? tr("第 %1/%2 遍").arg(block.iteration).arg(repeat.times)
+                                                         : tr("第 %1 遍").arg(block.iteration));
+                        continue;
+                    }
+                }
+                frame.blocks.removeLast();  // 回到外面那一串
+                continue;
+            }
+            // 先把下标往后挪再执行：执行时可能往栈里压东西，frame、block 这两个引用之后就不能再用了
+            const Step &step = (*block.steps)[block.index++];
+            execute(step);
         }
-        // 先把下标往后挪再执行：执行时可能往栈里压东西，frame、block 这两个引用之后就不能再用了
-        const Step &step = (*block.steps)[block.index++];
-        execute(step);
-    }
 
-    m_advancing = false;
-
-    // 执行过程中排队的行：正在等的话拿出来看看；不在等就扔掉(它们不是给后面的等待步骤的)
-    const QStringList pending = std::exchange(m_pendingLines, QStringList());
-    for (const QString &line : pending) {
-        if (m_waiting != Waiting::Line)
+        // 执行过程中排队的行/字节：如果正好停在对应的等待步骤上，就在这里循环消费掉，避免递归深挖调用栈
+        bool matchedPending = false;
+        while (m_waiting == Waiting::Line && m_waitStep && !m_waitStep->extract.isChannel()
+               && m_waitStep->bytes.isEmpty() && !m_pendingLines.isEmpty()) {
+            const QString line = m_pendingLines.takeFirst();
+            if (!check(*m_waitStep, line).matched)
+                continue;
+            m_lastLine = line;
+            const QString value = extract(m_waitStep->extract, line).value_or(QString());
+            m_timer->stop();
+            m_waiting = Waiting::None;
+            emit logMessage(tr("等到：%1").arg(line));
+            if (!m_waitStep->saveAs.isEmpty()) {
+                assign(m_waitStep->saveAs, value);
+                emit logMessage(tr("变量 %1 = %2").arg(m_waitStep->saveAs, value));
+            }
+            matchedPending = true;
             break;
-        feedLine(line);
+        }
+        if (matchedPending)
+            continue;
+
+        if (m_waiting == Waiting::Line && m_waitStep && !m_waitStep->bytes.isEmpty() && !m_pendingBytes.isEmpty()) {
+            const QByteArray pending = std::exchange(m_pendingBytes, QByteArray());
+            if (tryConsumeBytes(pending))
+                continue;
+        }
+
+        m_pendingLines.clear();
+        m_pendingBytes.clear();
+        break;
     }
-    feedBytes(std::exchange(m_pendingBytes, QByteArray()));  // 不在按字节等的话 feedBytes 自己扔掉
 }
 
 void FlowRunner::execute(const Step &step)
@@ -567,16 +602,10 @@ void FlowRunner::feedFrames(qint64 firstFrame, int count)
     }
 }
 
-void FlowRunner::feedBytes(const QByteArray &data)
+bool FlowRunner::tryConsumeBytes(const QByteArray &data)
 {
-    if (data.isEmpty())
-        return;
-    if (m_advancing) {
-        m_pendingBytes += data;
-        return;
-    }
-    if (m_waiting != Waiting::Line || m_waitStep->bytes.isEmpty())
-        return;
+    if (m_waiting != Waiting::Line || !m_waitStep || m_waitStep->bytes.isEmpty())
+        return false;
     m_byteBuffer += data;
     const BytePattern::Match match = m_bytePattern.find(m_byteBuffer);
     if (!match.found()) {
@@ -584,10 +613,10 @@ void FlowRunner::feedBytes(const QByteArray &data)
         const qsizetype keep = qMax(0, m_bytePattern.maxLength() - 1);
         if (m_byteBuffer.size() > keep)
             m_byteBuffer.remove(0, m_byteBuffer.size() - keep);
-        return;
+        return false;
     }
     const QByteArray matched = m_byteBuffer.mid(match.start, match.length);
-    // 后面剩下的：跟排队的行一样，接下来马上又是按字节等的话交给它，不然扔掉(见 advance)
+    // 后面剩下的：如果接着又是按字节等，由 advance 外层循环继续消费，不递归调用
     m_pendingBytes = m_byteBuffer.mid(match.start + match.length);
     const auto captured = m_bytePattern.captures(match, m_byteBuffer);
     m_byteBuffer.clear();
@@ -597,7 +626,26 @@ void FlowRunner::feedBytes(const QByteArray &data)
         assign(name, value);
         emit logMessage(tr("变量 %1 = %2").arg(name, value));
     }
-    waitMatched(shown, shown);
+    m_timer->stop();
+    m_waiting = Waiting::None;
+    emit logMessage(tr("等到：%1").arg(shown));
+    if (!m_waitStep->saveAs.isEmpty()) {
+        assign(m_waitStep->saveAs, shown);
+        emit logMessage(tr("变量 %1 = %2").arg(m_waitStep->saveAs, shown));
+    }
+    return true;
+}
+
+void FlowRunner::feedBytes(const QByteArray &data)
+{
+    if (data.isEmpty())
+        return;
+    if (m_advancing) {
+        m_pendingBytes += data;
+        return;
+    }
+    if (tryConsumeBytes(data))
+        advance();
 }
 
 void FlowRunner::waitMatched(const QString &shown, const QString &value)
@@ -683,6 +731,8 @@ void FlowRunner::startExternal(const Step &step)
     if (!body.isEmpty() && !request.hasRawHeader("Content-Type"))
         request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     emit logMessage(tr("HTTP %1 %2").arg(step.method, url));
+    if (step.timeoutMs > 0)
+        m_timer->start(step.timeoutMs);
     m_reply = m_network->sendCustomRequest(request, step.method.toLatin1(), body);
     connect(m_reply, &QNetworkReply::finished, this, [this] {
         const int status = m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -690,10 +740,9 @@ void FlowRunner::startExternal(const Step &step)
         if (m_reply->error() != QNetworkReply::NoError && status == 0)
             externalFinished(false, 0, response, tr("请求没成功：%1").arg(m_reply->errorString()));
         else
-            externalFinished(status < 400, status, response, tr("服务器回了 %1").arg(status));
+            externalFinished(m_reply->error() == QNetworkReply::NoError && status >= 200 && status < 400,
+                             status, response, tr("服务器回了 %1").arg(status));
     });
-    if (step.timeoutMs > 0)
-        m_timer->start(step.timeoutMs);
 }
 
 void FlowRunner::cancelExternal()
@@ -807,6 +856,12 @@ void FlowRunner::finishFrame(Result result, const QString &message)
     if (m_stack.isEmpty()) {
         m_timer->stop();
         m_waiting = Waiting::None;
+        m_waitStep = nullptr;
+        m_pendingLines.clear();
+        m_pendingBytes.clear();
+        m_byteBuffer.clear();
+        cancelExternal();
+        m_externalStep = nullptr;
         if (result == Result::Failed || result == Result::Timeout)
             noteFailure(done);
         emit finished(result, message);
@@ -825,7 +880,10 @@ void FlowRunner::finishFrame(Result result, const QString &message)
 
 
 
-FlowRunner::~FlowRunner() = default;
+FlowRunner::~FlowRunner()
+{
+    cancelExternal();
+}
 
 void FlowRunner::assign(const QString &name, const QString &value)
 {
@@ -957,9 +1015,32 @@ bool FlowRunner::calculate(const QString &expression, QString *result, QString *
     ensureCalcEngine();
     QJSEngine &engine = *m_calcEngine;
     QJSValue global = engine.globalObject();
-    // 变量名直接当名字用：N + 1、VERSION + "-rc"
-    for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it)
+    struct SavedGlobal {
+        QString name;
+        bool existed = false;
+        QJSValue value;
+    };
+    QList<SavedGlobal> saved;
+    saved.reserve(m_vars.size());
+    // 变量名直接当名字用：N + 1、VERSION + "-rc"；跳过内置函数与内部变量，算完立即恢复/清理，避免污染后续运行或覆盖 ch()
+    for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it) {
+        if (!isValidVariableName(it.key()) || it.key().startsWith(QLatin1String("__")))
+            continue;
+        const bool existed = global.hasOwnProperty(it.key());
+        const QJSValue current = existed ? global.property(it.key()) : QJSValue();
+        if (existed && current.isCallable())
+            continue;
+        saved.append({it.key(), existed, current});
         global.setProperty(it.key(), variableValue(it.value()));
+    }
+    const auto restoreGlobals = qScopeGuard([&] {
+        for (const SavedGlobal &item : std::as_const(saved)) {
+            if (item.existed)
+                global.setProperty(item.name, item.value);
+            else
+                global.deleteProperty(item.name);
+        }
+    });
 
     QString message;
     QJSValue value;

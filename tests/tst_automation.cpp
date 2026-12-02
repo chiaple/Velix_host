@@ -349,6 +349,11 @@ private slots:
     void flowNotify();
     void flowEndlessLoopStops();
     void flowNewStepErrors();
+    void stopAndSetFlowsDoNotDangleCurrentStep();
+    void calculateDoesNotPolluteGlobalEngine();
+    void ruleCountAndConsecutiveWhileBusy();
+    void scriptIncrementAndNaNNumberParsing();
+    void byteWaitManyBackToBackMatchesWithoutRecursion();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -412,26 +417,61 @@ void TestAutomation::sharedValueUpdatesRunner()
     rules.updateRules(store.runtimeRules());
     rules.feedLine(QStringLiteral("200"));
     QCOMPARE(triggered.size(), 1); // 变量更新不能让 once 规则重新触发
-    QCOMPARE(store.runtimeFlows().first().steps.front().inlineCommand.content, QStringLiteral("SPEED 150"));
+    QCOMPARE(store.runtimeFlows().first().steps.front().inlineCommand.content, QStringLiteral("SPEED ${SPEED}"));
+    runner.setFlows(store.runtimeFlows());
+    QStringList sent;
+    QObject::connect(&runner, &FlowRunner::sendRequested, &runner,
+                     [&sent](const QByteArray &data, const QString &) { sent.append(QString::fromUtf8(data).trimmed()); });
+    QVERIFY(runner.start(QStringLiteral("Send")));
+    QCOMPARE(sent, QStringList{QStringLiteral("SPEED 150")});
     QVERIFY(store.toJson().value("variables").toObject().value("SPEED").toObject().value("value").toString()
             == QStringLiteral("150"));
     QVERIFY(!store.setSharedValue(QStringLiteral("UNKNOWN"), QStringLiteral("1")));
 
-    // 没被规则 / 流程(读配置时)用到的静态变量，改了不用重新代入
+    // 共享变量在运行中途被滑条/控件修改时，正在跑的流程后续步骤立刻用到新值
+    AutomationStore live;
+    const QJsonObject liveConfig{
+        {"variables", QJsonObject{{"SPEED", QJsonObject{{"value", "150"}, {"static", true}}}}},
+        {"flows", QJsonArray{QJsonObject{{"id", "Live"}, {"steps", QJsonArray{
+            QJsonObject{{"type", "wait"}, {"match", "OK"}, {"timeoutMs", 1000}},
+            QJsonObject{{"type", "send"}, {"data", "SPEED ${SPEED}"}}}}}}}};
+    QVERIFY2(live.load(liveConfig, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowRunner liveRunner;
+    liveRunner.setFlows(live.runtimeFlows());
+    liveRunner.setVariables(live.variables());
+    liveRunner.setKeptVariables(live.keptVariables());
+    QObject::connect(&live, &AutomationStore::keptValueChanged, &liveRunner, &FlowRunner::setSharedValue);
+    QStringList liveSent;
+    QObject::connect(&liveRunner, &FlowRunner::sendRequested, &liveRunner,
+                     [&liveSent](const QByteArray &data, const QString &) { liveSent.append(QString::fromUtf8(data).trimmed()); });
+    QVERIFY(liveRunner.start(QStringLiteral("Live")));
+    QVERIFY(live.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("180")));
+    liveRunner.feedLine(QStringLiteral("OK"));
+    QVERIFY(!liveRunner.isRunning());
+    QCOMPARE(liveSent, QStringList{QStringLiteral("SPEED 180")});
+
+    // 非结构性共享变量只更新运行时变量表，不需要重建规则/流程；结构性位置(如正则/规则阈值)才需刷新
     AutomationStore plain;
     const QJsonObject plainConfig{{"variables", QJsonObject{
         {"SPEED", QJsonObject{{"value", "100"}, {"static", true}}},
+        {"LIMIT", QJsonObject{{"value", "10"}, {"static", true}}},
         {"COUNT", QJsonObject{{"value", "0"}, {"static", true}}}}},
         {"flows", QJsonArray{QJsonObject{{"id", "Send"}, {"steps", QJsonArray{
             QJsonObject{{"type", "send"}, {"data", "SPEED ${SPEED}"}},
-            QJsonObject{{"type", "set"}, {"name", "COUNT"}, {"value", "${COUNT} + 1"}}}}}}}};
+            QJsonObject{{"type", "set"}, {"name", "COUNT"}, {"value", "${COUNT} + 1"}}}}}}},
+        {"rules", QJsonArray{QJsonObject{{"id", "High"}, {"name", "High"},
+            {"extract", QJsonObject{{"mode", "whole_line"}}},
+            {"condition", QJsonObject{{"op", ">"}, {"expected", "${LIMIT}"}}},
+            {"startFlow", "Send"}}}}};
     QVERIFY2(plain.load(plainConfig, nullptr, &errors), qPrintable(errors.join('\n')));
     QSignalSpy refreshed(&plain, &AutomationStore::runtimeValuesChanged);
-    QVERIFY(plain.setSharedValue(QStringLiteral("COUNT"), QStringLiteral("5")));  // 流程运行时才换的
+    QVERIFY(plain.setSharedValue(QStringLiteral("COUNT"), QStringLiteral("5")));
     QCOMPARE(refreshed.size(), 0);
     QVERIFY(plain.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("120")));
+    QCOMPARE(refreshed.size(), 0);
+    QVERIFY(plain.setSharedValue(QStringLiteral("LIMIT"), QStringLiteral("20")));
     QCOMPARE(refreshed.size(), 1);
-    QCOMPARE(plain.runtimeFlows().first().steps.front().inlineCommand.content, QStringLiteral("SPEED 120"));
+    QCOMPARE(plain.runtimeRules().first().condition.expected, QStringLiteral("20"));
 }
 
 void TestAutomation::extractAfterKeyword()
@@ -3171,6 +3211,137 @@ void TestAutomation::flowNewStepErrors()
         {"type": "repeat", "times": 2, "steps": [{"type": "if", "condition": {"op": "exists"},
             "then": [{"type": "goto", "target": "top"}]}]}]}])json");
     QVERIFY(validateFlows(good, nullptr).isEmpty());
+}
+
+void TestAutomation::stopAndSetFlowsDoNotDangleCurrentStep()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Old", "steps": [{"type": "wait", "id": "WaitOld", "match": "OK", "timeoutMs": 5000}]},
+        {"id": "New", "steps": [{"type": "log", "id": "StepNew", "message": "hi"}]}
+    ])json"));
+
+    QString seenPathOnStart;
+    connect(&runner, &FlowRunner::runningChanged, &runner, [&](bool running) {
+        if (running)
+            seenPathOnStart = runner.currentPath();
+    });
+
+    QVERIFY(runner.start(QStringLiteral("Old")));
+    QVERIFY(runner.isRunning());
+    // 运行中途替换流程(内部 stop + 清空旧 Flow)：不能保留指向已释放 Step 的 m_currentStep
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Fresh", "steps": [{"type": "log", "id": "StepFresh", "message": "ok"}]}
+    ])json"));
+    QVERIFY(!runner.isRunning());
+    QCOMPARE(runner.currentPath(), QString());
+
+    seenPathOnStart.clear();
+    QVERIFY(runner.start(QStringLiteral("Fresh")));
+    QCOMPARE(seenPathOnStart, QStringLiteral("Fresh"));
+}
+
+void TestAutomation::calculateDoesNotPolluteGlobalEngine()
+{
+    FlowRunner runner;
+    double temp = 25.0;
+    runner.setChannelReader([&temp](const QString &name, qint64) -> std::optional<double> {
+        return name == QStringLiteral("温度") ? std::optional<double>(temp) : std::nullopt;
+    });
+    runner.setFlows(makeFlows(R"json([
+        {"id": "First", "steps": [
+            {"type": "set", "name": "ch", "value": "99"},
+            {"type": "set", "name": "LEAK", "value": "123", "calc": true},
+            {"type": "log", "message": "${ch} ${LEAK}"}
+        ]},
+        {"id": "Second", "steps": [
+            {"type": "set", "name": "T", "value": "ch(\"温度\") + 1", "calc": true},
+            {"type": "log", "message": "${T}"}
+        ]}
+    ])json"));
+
+    QCOMPARE(runFlow(runner, "First"), FlowRunner::Result::Success);
+
+    // First 里叫 "ch" 的变量和 "LEAK" 不能覆盖全局 ch() 函数或残留到下一次运行
+    QStringList log;
+    QCOMPARE(runFlow(runner, "Second", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains(QStringLiteral("26")), qPrintable(log.join('\n')));
+
+    // 换一组流程(没有 LEAK 变量)：旧全局不能留在 JS 引擎里
+    runner.setFlows(makeFlows(R"json([
+        {"id": "UseDeletedVar", "steps": [
+            {"type": "set", "name": "BAD", "value": "LEAK + 1", "calc": true}
+        ]}
+    ])json"));
+    QCOMPARE(runFlow(runner, "UseDeletedVar"), FlowRunner::Result::Failed);
+}
+
+void TestAutomation::ruleCountAndConsecutiveWhileBusy()
+{
+    RuleEngine engine;
+    engine.setRules({makeRule(R"({"id": "cnt", "startFlow": "Go", "trigger": {"mode": "count", "n": 3},
+        "extract": {"mode": "whole_line"}, "condition": {"op": "==", "expected": "ERR"}})")});
+    QSignalSpy suppressed(&engine, &RuleEngine::suppressed);
+    QSignalSpy triggered(&engine, &RuleEngine::triggered);
+
+    engine.setBusy(true);
+    engine.feedLine(QStringLiteral("ERR"));
+    engine.feedLine(QStringLiteral("ERR"));
+    // 前 2 次还没到达阈值 n=3，不应误报 suppressed
+    QCOMPARE(suppressed.size(), 0);
+    QCOMPARE(triggered.size(), 0);
+    // 第 3 次到达阈值且 busy，触发被抑制
+    engine.feedLine(QStringLiteral("ERR"));
+    QCOMPARE(suppressed.size(), 1);
+    QCOMPARE(triggered.size(), 0);
+
+    // 空闲后下一次命中立刻达到第 3 次并触发
+    engine.setBusy(false);
+    engine.feedLine(QStringLiteral("ERR"));
+    QCOMPARE(triggered.size(), 1);
+
+    // 字节规则在 triggered 槽里 reset/setRules 不能崩溃
+    RuleEngine byteEngine;
+    byteEngine.setRules({makeRule(R"({"id": "b", "startFlow": "F", "source": "bytes", "bytes": "AA 55",
+        "trigger": {"mode": "every"}})")});
+    QSignalSpy byteTrig(&byteEngine, &RuleEngine::triggered);
+    connect(&byteEngine, &RuleEngine::triggered, &byteEngine, [&byteEngine] {
+        byteEngine.reset();
+    });
+    byteEngine.feedBytes(QByteArray::fromHex("AA55AA55AA55"));
+    QCOMPARE(byteTrig.size(), 3);
+}
+
+void TestAutomation::scriptIncrementAndNaNNumberParsing()
+{
+    const auto steps = makeFlows(R"json([{"id": "S", "steps": [
+        {"type": "script", "code": "vars.A++; vars.B--; ++vars.C; vars['D'] += 1;"}
+    ]}])json").first().steps;
+    const QStringList names = runtimeVariableNames(steps);
+    QVERIFY(names.contains(QStringLiteral("A")));
+    QVERIFY(names.contains(QStringLiteral("B")));
+    QVERIFY(names.contains(QStringLiteral("C")));
+    QVERIFY(names.contains(QStringLiteral("D")));
+
+    QVERIFY(!parseNumber(QStringLiteral("NaN")).has_value());
+    QVERIFY(!parseNumber(QStringLiteral("inf")).has_value());
+    QVERIFY(!parseNumber(QStringLiteral("-Infinity")).has_value());
+    QCOMPARE(parseNumber(QStringLiteral("0x1F")).value(), 31.0);
+    QCOMPARE(parseNumber(QStringLiteral("12.5")).value(), 12.5);
+}
+
+void TestAutomation::byteWaitManyBackToBackMatchesWithoutRecursion()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([{"id": "Burst", "steps": [
+        {"type": "repeat", "times": 300, "steps": [
+            {"type": "wait", "bytes": "AA 55", "timeoutMs": 1000}
+        ]}
+    ]}])json"));
+    QVERIFY(runner.start(QStringLiteral("Burst")));
+    const QByteArray one = QByteArray::fromHex("AA55");
+    runner.feedBytes(one.repeated(300));
+    QVERIFY(!runner.isRunning());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

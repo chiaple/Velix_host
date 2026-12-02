@@ -69,12 +69,23 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
             names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
         if (step.type == Step::Type::Script) {
-            // 脚本里 vars.名字 = … 改的变量、return 存进的 saveAs
-            static const QRegularExpression assigned(QStringLiteral(R"(\bvars\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:[-+*/%]?=)(?!=))"));
-            auto it = assigned.globalMatch(step.code);
+            // 脚本里 vars.名字 = / ++ / -- / 复合赋值、vars["名字"] = 及 return 存进的 saveAs
+            static const QRegularExpression dotAssigned(
+                QStringLiteral(R"((?:\+\+|--)\s*vars\.([A-Za-z_][A-Za-z0-9_]*)\b|\bvars\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+\+|--|\*\*=|<<=|>>=|>>>=|[-+*/%&|^]?=(?!=)))"));
+            auto it = dotAssigned.globalMatch(step.code);
             while (it.hasNext()) {
-                const QString changed = it.next().captured(1);
-                if (!names.contains(changed)) names.append(changed);
+                const QRegularExpressionMatch m = it.next();
+                const QString changed = m.captured(1).isEmpty() ? m.captured(2) : m.captured(1);
+                if (!changed.isEmpty() && !names.contains(changed))
+                    names.append(changed);
+            }
+            static const QRegularExpression bracketAssigned(
+                QStringLiteral(R"(\bvars\s*\[\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\]\s*(?:\+\+|--|\*\*=|<<=|>>=|>>>=|[-+*/%&|^]?=(?!=)))"));
+            auto bit = bracketAssigned.globalMatch(step.code);
+            while (bit.hasNext()) {
+                const QString changed = bit.next().captured(1);
+                if (!names.contains(changed))
+                    names.append(changed);
             }
             if (!step.saveAs.isEmpty() && !names.contains(step.saveAs))
                 names.append(step.saveAs);

@@ -438,8 +438,8 @@ void MainWindow::connectDecoder()
     connect(m_functions, &FunctionManager::framesReady, this, [this](qint64 firstFrame, int count) {
         if (qobject_cast<CsvSource *>(activeSource())) return;
         if (auto *replay = qobject_cast<ReplaySource *>(activeSource()); replay && replay->isSeeking()) return;
-        m_ruleEngine->feedFrames(firstFrame, count);
         m_runner->feedFrames(firstFrame, count);
+        m_ruleEngine->feedFrames(firstFrame, count);
     });
     connect(m_decoder, &StreamDecoder::textDisplayed, m_console, &ConsolePanel::appendReceivedText);
     // 终端模式：解码器把波形帧以外的字节(带颜色、光标这些控制序列)原样交给终端屏幕去"画"。
@@ -636,6 +636,8 @@ void MainWindow::connectAutomation()
         if (DataSource *source = activeSource()) {
             source->write(data);
             m_console->appendSent(shown);  // 跟手动发送一样记一行 →，发往设备的东西都看得到
+        } else {
+            m_console->appendAutomation(tr("未连接设备，已跳过发送：%1").arg(shown), QStringLiteral("warning"));
         }
     });
     connect(m_runner, &Automation::FlowRunner::logMessage, m_console, &ConsolePanel::appendAutomation);
@@ -668,9 +670,9 @@ void MainWindow::connectAutomation()
                 m_flowPanel->setFailedStep(m_runner->lastFailedFlow(), m_runner->lastFailedStep());
                 statusBar()->showMessage(tr("流程%1").arg(text), 5000);
             });
-    // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，正在跑的流程不受影响
+    // 配置变了：规则、流程分开换。只是启用 / 停用一条规则时，保留其它规则的 once / 计数状态，正在跑的流程也不受影响
     connect(m_automation, &Automation::AutomationStore::rulesChanged, this, [this] {
-        m_ruleEngine->setRules(m_automation->runtimeRules());
+        m_ruleEngine->updateRules(m_automation->runtimeRules());
         m_unevaluableRules.clear();  // 规则改过了，有问题的话再提示一次
     });
     connect(m_automation, &Automation::AutomationStore::flowsChanged, this, [this] {
@@ -721,11 +723,13 @@ void MainWindow::connectAutomation()
         });
         box->show();
     });
-    // 换了方案：在命令行记一笔，回头看日志知道当时用的是哪套流程
+    // 换了方案：重置规则状态，并在命令行记一笔，回头看日志知道当时用的是哪套流程
     connect(m_profiles, &Automation::ProfileStore::changed, this, [this] {
         const QString id = m_profiles->at(m_profiles->currentIndex()).id;
-        if (!m_currentProfileId.isEmpty() && id != m_currentProfileId)
+        if (!m_currentProfileId.isEmpty() && id != m_currentProfileId) {
+            m_ruleEngine->reset();
             m_console->appendAutomation(tr("切换到方案「%1」").arg(m_profiles->currentName()));
+        }
         m_currentProfileId = id;
     });
     // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值

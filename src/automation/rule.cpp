@@ -215,18 +215,21 @@ void RuleEngine::feedBytes(const QByteArray &data)
         if (!rule.enabled || rule.source != Rule::Source::Bytes || !m_patterns.contains(rule.id))
             continue;
         const BytePattern pattern = m_patterns.value(rule.id);
-        QByteArray &buffer = m_byteBuffers[rule.id];
-        buffer += data;
-        // 一批里可能有好几处对上(设备连着回了几个应答)：每处都算一次
-        for (BytePattern::Match match = pattern.find(buffer); match.found(); match = pattern.find(buffer)) {
-            // ${TRIGGER_LINE}、${TRIGGER_VALUE} 都是等到的那段字节，写成 "AA 55 01"
-            const QString shown = QString::fromLatin1(buffer.mid(match.start, match.length).toHex(' ').toUpper());
-            buffer.remove(0, match.start + match.length);
-            fire(rule, true, shown, [shown] { return shown; });
+        QStringList matchedTexts;
+        {
+            QByteArray &buffer = m_byteBuffers[rule.id];
+            buffer += data;
+            // 先收集命中并裁剪缓冲，再发触发信号，防止槽函数重入或修改规则导致引用悬空
+            for (BytePattern::Match match = pattern.find(buffer); match.found(); match = pattern.find(buffer)) {
+                matchedTexts.append(QString::fromLatin1(buffer.mid(match.start, match.length).toHex(' ').toUpper()));
+                buffer.remove(0, match.start + match.length);
+            }
+            const qsizetype keep = qMax(0, pattern.maxLength() - 1);
+            if (buffer.size() > keep)
+                buffer.remove(0, buffer.size() - keep);
         }
-        const qsizetype keep = qMax(0, pattern.maxLength() - 1);
-        if (buffer.size() > keep)
-            buffer.remove(0, buffer.size() - keep);
+        for (const QString &shown : std::as_const(matchedTexts))
+            fire(rule, true, shown, [shown] { return shown; });
     }
 }
 
@@ -333,14 +336,15 @@ void RuleEngine::fire(const Rule &rule, bool matched, const QString &value, cons
         return;
     }
 
+    if (rule.trigger != Rule::Trigger::Every && state.matches + 1 < rule.n) {
+        ++state.matches;
+        return;
+    }
+
     if (m_busy) {
         emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
         return;
     }
-
-    ++state.matches;
-    if (rule.trigger != Rule::Trigger::Every && state.matches < rule.n)
-        return;
 
     state.matches = 0;
     if (rule.once)

@@ -1953,6 +1953,7 @@
  "未设置背景图": "No background image",
  "未识别": "Unrecognized",
  "未连接": "Not connected",
+ "未连接设备，已跳过发送：%1": "Not connected; skipped sending: %1",
  "未连接，循环发送已停止": "Not connected; loop sending stopped",
  "未连接，没有发送：%1": "Not connected, not sent: %1",
  "未连接，没有运行流程「%1」": "Not connected; flow \"%1\" not run",

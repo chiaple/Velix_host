@@ -235,6 +235,7 @@ private:
     QJsonArray m_channelSendProfiles;
     QSet<ChannelSender *> m_flowSenders;
     bool m_runtimeFlowRefreshPending = false;
+    bool m_startingFlow = false;
     CommandStore *m_commands = nullptr;  // 自定义指令，跟工作台布局存在同一个文件里
     Automation::AutomationStore *m_automation = nullptr;  // 流程和规则，也存在布局文件里
     Automation::RuleEngine *m_ruleEngine = nullptr;

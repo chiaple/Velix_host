@@ -50,6 +50,7 @@
 #include <QProgressDialog>
 #include "comm/appupdater.h"
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QStyle>
 #include <QStyleOptionToolBar>
@@ -1814,27 +1815,39 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
     const Automation::Flow *flow = m_automation->findFlow(flowId);
     if (!flow)
         return;
+    const QString flowName = flow->name;
     if (!activeSource() && !offline) {
-        m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flow->name));
+        m_console->appendAutomation(tr("未连接，没有运行流程「%1」").arg(flowName));
         statusBar()->showMessage(tr("先连接设备(或者连接方式选「测试数据」再连接)再运行流程"), 3000);
         return;
     }
-    if (m_runner->isRunning())
-        return;  // 已经有流程在跑：不启动，也就不用问
+    if (m_startingFlow || m_runner->isRunning())
+        return;  // 正在弹确认框或已经有流程在跑：不重入启动
+
+    m_startingFlow = true;
+    m_ruleEngine->setBusy(true);
+    const auto unlock = qScopeGuard([this] {
+        m_startingFlow = false;
+        m_ruleEngine->setBusy(m_runner->isRunning());
+    });
+
     // 流程里用到了「运行前询问」的变量(序列号、型号……)：先弹窗问，取消就不运行
     const QStringList asked = m_automation->askVariables(flowId);
-    if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flow->name, asked)) {
-        m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flow->name));
+    if (!asked.isEmpty() && !VariablePrompt::ask(this, m_automation, flowName, asked)) {
+        m_console->appendAutomation(tr("取消了，没有运行流程「%1」").arg(flowName));
         return;
     }
+    if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
+        return;
+
     // 要传的文件先查一遍(变量已经换成刚填的值)：文件区里没有、电脑上找不到的，跑到一半才失败(可能已经擦了一半)
     const QStringList problems = Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files);
     if (!problems.isEmpty()) {
-        m_console->appendAutomation(tr("流程「%1」要传的文件对不上：%2").arg(flow->name, problems.join(QStringLiteral("；"))));
+        m_console->appendAutomation(tr("流程「%1」要传的文件对不上：%2").arg(flowName, problems.join(QStringLiteral("；"))));
         QMessageBox box(QMessageBox::Warning, tr("要传的文件对不上"),
                         tr("流程「%1」要传的文件在这台电脑上对不上：\n\n%2\n\n"
                            "到「文件」标签添加文件、打好标签，或者点「在文件夹里找…」找回；也可能是变量的值写错了。")
-                            .arg(flow->name, problems.join('\n')),
+                            .arg(flowName, problems.join('\n')),
                         QMessageBox::NoButton, this);
         QPushButton *runAnyway = box.addButton(tr("仍然运行"), QMessageBox::AcceptRole);
         box.addButton(tr("不运行"), QMessageBox::RejectRole);
@@ -1843,6 +1856,9 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         if (box.clickedButton() != runAnyway)
             return;
     }
+    if ((!offline && !activeSource()) || !m_automation->findFlow(flowId) || m_runner->isRunning())
+        return;
+
     m_runner->setRecordFolder(LogSettings::recordFolder());  // 日志文件夹在设置里可能改过
     m_reportTrigger = triggerLine;  // 流程报告开头写上是哪一行触发的
     m_runner->start(flowId, delayMs, triggerLine, triggerValue, fromStep);  // 已经有流程在跑就不启动(返回 false)

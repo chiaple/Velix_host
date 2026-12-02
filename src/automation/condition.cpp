@@ -7,6 +7,7 @@
 #include "automation/variables.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace Automation {
@@ -74,7 +75,7 @@ std::optional<double> parseNumber(const QString &text)
         return ok ? std::optional<double>(double(v)) : std::nullopt;
     }
     const double v = t.toDouble(&ok);  // 十进制，可以是 1.5、-3、1e3
-    return ok ? std::optional<double>(v) : std::nullopt;
+    return (ok && std::isfinite(v)) ? std::optional<double>(v) : std::nullopt;
 }
 
 Condition::Compare Condition::effectiveCompare() const

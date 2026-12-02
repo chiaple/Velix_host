@@ -174,6 +174,7 @@ private:
     Evaluation check(const Step &step, const QString &line, qint64 frame = -1) const;
     // 等待步骤等到了：shown 写进日志，value 是取到的值(存进 saveAs 的变量)
     void waitMatched(const QString &shown, const QString &value);
+    bool tryConsumeBytes(const QByteArray &data);
     QString stepLabel(const Step &step) const;
     void assign(const QString &name, const QString &value);  // 改运行中的变量(保留的变量顺带记成下次的初值)
 
