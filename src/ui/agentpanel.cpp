@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QGraphicsOpacityEffect>
 #include <QPropertyAnimation>
+#include <QWheelEvent>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -206,26 +207,25 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_revealTimer->setInterval(16);
     connect(m_revealTimer, &QTimer::timeout, this, &AgentPanel::revealTick);
     m_animClock.start();
-    // 新内容出现时平滑地滑到底；用户往上翻看时不自动跟随，滚回底部后恢复
-    m_scrollAnim = new QPropertyAnimation(m_scroll->verticalScrollBar(), "value", this);
-    m_scrollAnim->setDuration(kScrollAnimMs);
-    m_scrollAnim->setEasingCurve(QEasingCurve::OutCubic);
-    connect(m_scrollAnim, &QPropertyAnimation::finished, this, [this] { m_scrollingByAnimation = false; });
+    // 新内容出现时平滑地跟到底(弹簧式运动，见 followTick)；用户往上翻看时不自动跟随，自己滚回最底部后恢复
+    m_followTimer = new QTimer(this);
+    m_followTimer->setTimerType(Qt::PreciseTimer);
+    m_followTimer->setInterval(16);
+    connect(m_followTimer, &QTimer::timeout, this, &AgentPanel::followTick);
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         if (m_scrollingByAnimation)
-            return;  // 动画在滑：不是用户翻看
-        m_stickToBottom = value >= m_scroll->verticalScrollBar()->maximum() - 24;
+            return;  // 自动跟随在改位置：不是用户翻看
+        // 用户自己滚回最底部才恢复跟随(往上翻的那一下已经在 eventFilter 里停掉了跟随)
+        if (value >= m_scroll->verticalScrollBar()->maximum() - 2)
+            m_stickToBottom = true;
     });
     connect(m_scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
         if (m_stickToBottom)
             smoothScrollToBottom();
     });
-    // 用户动了滚轮或拖了滚动条：停下自动滑动，交给用户
+    // 用户动了滚轮、拖了滚动条：停下自动跟随，交给用户
     m_scroll->viewport()->installEventFilter(this);
-    connect(m_scroll->verticalScrollBar(), &QScrollBar::sliderPressed, this, [this] {
-        m_scrollAnim->stop();
-        m_scrollingByAnimation = false;
-    });
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::sliderPressed, this, [this] { stopFollowing(); });
 
     connect(m_client, &Ai::Client::deltaText, this, [this](const QString &chunk) {
         if (!m_streamingBody) {
@@ -274,9 +274,11 @@ void AgentPanel::refreshConfig()
 bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_scroll->viewport() && event->type() == QEvent::Wheel) {
-        m_scrollAnim->stop();
-        m_scrollingByAnimation = false;
-        return QWidget::eventFilter(watched, event);  // 滚轮照常滚，valueChanged 里判断还要不要跟随
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        const int dy = wheel->pixelDelta().y() != 0 ? wheel->pixelDelta().y() : wheel->angleDelta().y();
+        if (dy > 0)
+            stopFollowing();  // 往上滚：哪怕只动了一点，也不再把视图拉回底部(触控板轻轻一滚就会和跟随来回拉扯)
+        return QWidget::eventFilter(watched, event);  // 滚轮照常滚；滚回最底部时 valueChanged 恢复跟随
     }
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
@@ -414,15 +416,51 @@ void AgentPanel::scrollToBottom(bool force)
 void AgentPanel::smoothScrollToBottom()
 {
     QScrollBar *bar = m_scroll->verticalScrollBar();
-    const int target = bar->maximum();
-    if (bar->value() == target)
+    if (bar->value() == bar->maximum() && !m_followTimer->isActive())
         return;
-    // 正在滑的时候又来了新行：从当前位置接着滑向新的底部，不重头开始，也不跳
-    m_scrollAnim->stop();
-    m_scrollAnim->setStartValue(bar->value());
-    m_scrollAnim->setEndValue(target);
+    // 已经在跟随：目标(最底部)变了不用重来，followTick 每帧都朝最新的底部走，速度连续
+    if (!m_followTimer->isActive()) {
+        m_followPos = bar->value();
+        m_followVelocity = 0;
+        m_followClock.start();
+        m_followTimer->start();
+    }
+}
+
+void AgentPanel::followTick()
+{
+    QScrollBar *bar = m_scroll->verticalScrollBar();
+    if (!m_stickToBottom) {
+        stopFollowing();
+        return;
+    }
+    // 临界阻尼弹簧：加速度 = ω²(目标 − 位置) − 2ω·速度。没有回弹、速度连续：
+    // 每出一行只是目标往下挪一点，运动接着走，不会像每行重放一次缓动动画那样一顿一顿。
+    // ω 取 8 / kScrollAnimMs：差距大约在 kScrollAnimMs 内走完
+    const double dt = qMin(0.05, m_followClock.restart() / 1000.0);
+    const double omega = 8.0 * 1000.0 / kScrollAnimMs;
+    const double target = bar->maximum();
+    const double accel = omega * omega * (target - m_followPos) - 2.0 * omega * m_followVelocity;
+    m_followVelocity += accel * dt;
+    m_followPos += m_followVelocity * dt;
+    if (m_followPos > target)  // 不超过底部
+        m_followPos = target, m_followVelocity = 0;
     m_scrollingByAnimation = true;
-    m_scrollAnim->start();
+    bar->setValue(qRound(m_followPos));
+    m_scrollingByAnimation = false;
+    if (qAbs(target - m_followPos) < 0.5 && qAbs(m_followVelocity) < 5) {
+        m_scrollingByAnimation = true;
+        bar->setValue(bar->maximum());
+        m_scrollingByAnimation = false;
+        m_followTimer->stop();
+    }
+}
+
+void AgentPanel::stopFollowing()
+{
+    m_followTimer->stop();
+    m_followVelocity = 0;
+    m_stickToBottom = false;
 }
 
 QWidget *AgentPanel::appendReplyCard()

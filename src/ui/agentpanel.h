@@ -30,7 +30,7 @@ public:
     static constexpr int kRevealMinCharsPerSecond = 90;
     static constexpr int kRevealCatchUpMs = 600;
     static constexpr int kCharFadeMs = 220;     // 每个字从透明到不透明用多久
-    static constexpr int kScrollAnimMs = 220;   // 新行出现时滑到底用多久
+    static constexpr int kScrollAnimMs = 250;   // 自动跟随：新出现的距离大约多久走完
 
     void refreshConfig();
 
@@ -57,7 +57,9 @@ private:
     void renderReveal();             // 按每个字出现了多久设透明度，重新排出还在变化的那几行
     void finishReveal();             // 这张卡片的文字全部显示完：每行都固定成普通文字
     void startRevealLine();          // 新起一行(新建这一行的标签)
-    void smoothScrollToBottom();     // 滑动到底(动画)，代替瞬间跳到底
+    void smoothScrollToBottom();     // 平滑跟到底，代替瞬间跳到底
+    void followTick();               // 自动跟随的一帧(弹簧式运动)
+    void stopFollowing();            // 用户往上翻、拖滚动条：停止自动跟随
 
     QLabel *appendMessageCard(const QString &senderTag, const QString &text, bool isUser);
     // AI 回复卡片：右上角「复制」，正文是按行排列的容器(每行一个标签，见 revealTick)。返回正文容器
@@ -98,8 +100,11 @@ private:
     };
     QList<RevealLine> m_activeLines;  // 还在变化的行：最后一行是正在出字的，前面的是还没淡入完的
     QElapsedTimer m_animClock;        // 淡入用的时钟(从面板创建开始走)
-    QPropertyAnimation *m_scrollAnim = nullptr;
-    bool m_scrollingByAnimation = false;  // 动画在改滚动条：这时的位置变化不算用户翻看
+    QTimer *m_followTimer = nullptr;      // 自动跟随到底
+    QElapsedTimer m_followClock;
+    double m_followPos = 0;               // 跟随的位置(小数，滚动条只接受整数)
+    double m_followVelocity = 0;          // 像素 / 秒
+    bool m_scrollingByAnimation = false;  // 自动跟随在改滚动条：这时的位置变化不算用户翻看
     QTimer *m_revealTimer = nullptr;
     QElapsedTimer m_revealClock;
     double m_revealCarry = 0;         // 上一帧没凑够一个字的零头

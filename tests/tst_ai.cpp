@@ -14,6 +14,9 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QTest>
+
+#include <functional>
+#include <memory>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QTextCursor>
@@ -52,8 +55,18 @@ public:
                 if (buffer->size() < headerEnd + 4 + length) return;
                 ++requests;
                 const QByteArray body = m_replies.isEmpty() ? QByteArray("data: [DONE]\n\n") : m_replies.takeFirst().toUtf8();
-                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" + body);
-                socket->disconnectFromHost();
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                // 回复里的 \x01 表示停 80 ms 再接着发：模拟真实接口一小段一小段地到
+                auto parts = std::make_shared<QList<QByteArray>>(body.split('\x01'));
+                auto sendNext = std::make_shared<std::function<void()>>();
+                *sendNext = [socket, parts, sendNext] {
+                    socket->write(parts->takeFirst());
+                    if (parts->isEmpty())
+                        socket->disconnectFromHost();
+                    else
+                        QTimer::singleShot(80, socket, *sendNext);
+                };
+                (*sendNext)();
             });
         });
     }
@@ -518,12 +531,18 @@ private slots:
         bool sawMiddle = false;
         QElapsedTimer clock;
         clock.start();
+        int previous = bar->value();
+        bool movedBack = false;  // 自动跟随时位置往回跳(上下抽动)
         while (clock.elapsed() < 4000 && !(bar->maximum() > 0 && bar->value() == bar->maximum()
                                             && panel.findChildren<QLabel *>().size() > 0 && sawMiddle)) {
             QTest::qWait(4);
             if (bar->value() > 0 && bar->value() < bar->maximum())
                 sawMiddle = true;
+            if (bar->value() < previous)
+                movedBack = true;
+            previous = bar->value();
         }
+        QVERIFY(!movedBack);
         QVERIFY(bar->maximum() > 0);
         QVERIFY(sawMiddle);
         QTRY_COMPARE(bar->value(), bar->maximum());  // 最后停在底部
@@ -588,6 +607,61 @@ private slots:
         QVERIFY(labels.at(1)->heightForWidth(200) > 0);
         body->parentWidget()->findChild<QPushButton *>(QStringLiteral("aiCopyButton"))->click();
         QCOMPARE(QGuiApplication::clipboard()->text(), original);
+        QSettings().clear();
+    }
+
+    // 往上只轻轻滚一点(离底部还很近)：后面新出的文字也不把视图拉回去，不会和自动跟随来回拉扯；
+    // 自己滚回最底部后恢复跟随
+    void panelSmallScrollUpStopsFollowing()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        QString reply;
+        for (int i = 0; i < 80; ++i)
+            reply += QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"第 %1 段第一行\\n第二行\\n第三行\\n\"}}]}\n\n\x01").arg(i);
+        reply += QStringLiteral("data: [DONE]\n\n");
+        FakeApi api({reply});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.resize(320, 360);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        auto *area = panel.findChild<QScrollArea *>();
+        QScrollBar *bar = area->verticalScrollBar();
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+        // 已经在出字，而且自动跟随跟在底部附近
+        QTRY_VERIFY_WITH_TIMEOUT(bar->maximum() > 200 && bar->maximum() - bar->value() < 16, 8000);
+
+        // 触控板往上轻轻一下：只有几个像素
+        QWheelEvent wheel(QPointF(10, 10), panel.mapToGlobal(QPointF(10, 10)), QPoint(0, 6), QPoint(0, 15),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(area->viewport(), &wheel);
+        const int userValue = bar->value();
+        const int maxAtWheel = bar->maximum();
+        QVERIFY(bar->maximum() - userValue < 24);         // 离底部还很近(旧版本仍会当成「停在底部」)
+        QTRY_VERIFY(bar->maximum() > maxAtWheel + 60);  // 后面还在出字
+        QTest::qWait(AgentPanel::kScrollAnimMs * 2);
+        QCOMPARE(bar->value(), userValue);
+
+        // 自己滚回最底部：恢复跟随
+        bar->setValue(bar->maximum());
+        const int maxAtResume = bar->maximum();
+        // 还有新内容就应该跟上(内容还在长时会落后几个像素)；回复恰好已经发完就停在底部
+        if (QTest::qWaitFor([&] { return bar->maximum() > maxAtResume + 40; }, 3000))
+            QTRY_VERIFY(bar->maximum() - bar->value() < 24);
+        else
+            QCOMPARE(bar->value(), bar->maximum());
         QSettings().clear();
     }
 
