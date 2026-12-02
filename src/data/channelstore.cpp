@@ -229,6 +229,7 @@ int ChannelStore::addVirtualChannel(const QString &name, const QString &unit, co
         if (actual >= index)
             ++actual;
     }
+    invalidateNameIndex();
     if (inserted)
         emit virtualChannelInserted(index);
     emit channelsChanged();
@@ -244,6 +245,7 @@ void ChannelStore::removeVirtualChannel(int index)
         if (actual > index)
             --actual;
     }
+    invalidateNameIndex();
     emit virtualChannelRemoved(index);
     emit channelsChanged();
 }
@@ -259,6 +261,7 @@ void ChannelStore::updateVirtualChannel(int index, const QString &name, const QS
     channel.unit = unit.trimmed();
     channel.deviceUnit = channel.unit;
     channel.color = color;
+    invalidateNameIndex();
     emit channelsChanged();
 }
 
@@ -358,6 +361,7 @@ void ChannelStore::refreshName(int index)
 {
     Channel &channel = m_channels[size_t(index)];
     channel.name = m_aliases.value(index, channel.deviceName);  // 没改过名就用设备给的
+    invalidateNameIndex();
 }
 
 void ChannelStore::refreshUnit(int index)
@@ -372,6 +376,7 @@ void ChannelStore::reset()
     m_channels.clear();
     m_actualIndices.clear();
     m_totalFrames = 0;
+    invalidateNameIndex();
     emit dataCleared();
     emit channelsChanged();
 }
@@ -386,6 +391,7 @@ void ChannelStore::setAddresses(const QStringList &addresses)
     m_addresses = addresses;
     for (int n = 0; n < actualChannelCount(); ++n)
         m_channels[size_t(m_actualIndices[size_t(n)])].address = m_addresses.value(n, defaultAddress(n));
+    invalidateNameIndex();
     emit channelsChanged();
 }
 
@@ -393,19 +399,25 @@ int ChannelStore::findChannel(const QString &key) const
 {
     if (key.isEmpty())
         return -1;
-    for (int i = 0; i < count(); ++i) {
-        if (m_channels[size_t(i)].name == key)
-            return i;
+    if (!m_nameIndexValid) {
+        m_nameIndex.clear();
+        m_nameIndex.reserve(count() * 2);
+        // 按优先级倒序 + 下标倒序写入，保证同名/冲突时与原三轮线性查找结果完全一致(name > address > deviceName，靠前者优先)
+        for (int i = count() - 1; i >= 0; --i) {
+            if (!m_channels[size_t(i)].deviceName.isEmpty())
+                m_nameIndex.insert(m_channels[size_t(i)].deviceName, i);
+        }
+        for (int i = count() - 1; i >= 0; --i) {
+            if (!m_channels[size_t(i)].address.isEmpty())
+                m_nameIndex.insert(m_channels[size_t(i)].address, i);
+        }
+        for (int i = count() - 1; i >= 0; --i) {
+            if (!m_channels[size_t(i)].name.isEmpty())
+                m_nameIndex.insert(m_channels[size_t(i)].name, i);
+        }
+        m_nameIndexValid = true;
     }
-    for (int i = 0; i < count(); ++i) {
-        if (m_channels[size_t(i)].address == key)
-            return i;
-    }
-    for (int i = 0; i < count(); ++i) {
-        if (m_channels[size_t(i)].deviceName == key)
-            return i;
-    }
-    return -1;
+    return m_nameIndex.value(key, -1);
 }
 
 float ChannelStore::latestValue(int index, qsizetype lookback) const
@@ -454,6 +466,7 @@ int ChannelStore::trimEmptyActualChannels(int keep, qsizetype recentFrames)
             if (actual > index)
                 --actual;
         }
+        invalidateNameIndex();
         ++removed;
         emit virtualChannelRemoved(index);
     }
@@ -485,5 +498,6 @@ void ChannelStore::ensureChannels(int wanted)
         m_actualIndices.push_back(count());
         m_channels.push_back(std::move(channel));
     }
+    invalidateNameIndex();
     emit channelsChanged();
 }

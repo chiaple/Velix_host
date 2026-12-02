@@ -157,6 +157,7 @@ private:
     void ensureChannels(int count);
     void refreshName(int index);  // 按"用户改的 → 设备给的"重新定显示的名字
     void refreshUnit(int index);  // 按"用户改的 → 设备/协议给的"重新定显示的单位
+    void invalidateNameIndex() { m_nameIndexValid = false; }
 
     QHash<int, QString> m_aliases;
     QList<ChannelMeta> m_rememberedMeta;  // 见 rememberDeviceMeta  // QHash：键 → 值的表，跟 Python 的 dict 一样
@@ -164,6 +165,8 @@ private:
     std::vector<Channel> m_channels;
     std::vector<int> m_actualIndices;
     QStringList m_addresses;  // 按设备第几路
+    mutable QHash<QString, int> m_nameIndex;  // 名字 / 地址 / 设备名 → 通道下标(惰性构建，channelsChanged 时失效)
+    mutable bool m_nameIndexValid = false;
     qsizetype m_capacity;
     qint64 m_totalFrames = 0;
     quint64 m_rewriteRevision = 0;

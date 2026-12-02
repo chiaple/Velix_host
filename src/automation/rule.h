@@ -120,17 +120,28 @@ private:
         bool fired = false;  // once 规则触发过了
     };
 
+    // 预处理过的通道数值规则：启动时解析好数值目标，热路径直接按 double 比较，不反复转字符串
+    struct PreparedChannelRule
+    {
+        Rule rule;
+        bool numeric = false;
+        std::optional<double> expectedNumber;
+    };
+
     // 一条规则拿到一个值以后：判断、计数、触发。context 写进 triggered 和日志(那一行，或者「温度 = 85」)
     // context 用到时才拼(通道数值规则每帧都要判断，绝大多数帧不触发，不用每帧拼「温度 = 85」)
     using ContextText = std::function<QString()>;
     void apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context);
     // 已经判断好满不满足(按字节、定时、断开)，后面计数、触发跟 apply 一样
     void fire(const Rule &rule, bool matched, const QString &value, const ContextText &context);
-    void rebuildSources();  // 换了规则：按字节的写法重新解析，定时器重新建
+    // 通道数值热路径：只有真正触发时才格式化数值字符串
+    void fireNumeric(const Rule &rule, bool matched, double number);
+    void rebuildSources();  // 换了规则：按字节的写法重新解析，定时器重新建，通道规则预处理
     void applyRising(const Rule &rule, State &state, bool matched, const QString &value, const ContextText &context);
 
     ChannelReader m_channelReader;
     QList<Rule> m_rules;
+    QList<PreparedChannelRule> m_channelRules;
     QHash<QString, State> m_states;  // QHash：按键查值的表，跟 Python 的 dict 一样
     bool m_busy = false;
     QHash<QString, BytePattern> m_patterns;     // 按字节触发的规则：解析好的写法

@@ -41,6 +41,8 @@ struct Condition
 
     // 实际用哪种比较：Auto 按运算符定
     Compare effectiveCompare() const;
+    // 是否属于按数值比较的运算符(== != > < >= <= 且 compare 实际为 Number)
+    bool isNumericComparison() const;
 
     // 从配置读。写错了(运算符不认识、数值比较但目标值不是数、正则写错)返回 false，error 里写原因
     static bool fromJson(const QJsonObject &json, Condition &out, QString *error);
@@ -59,6 +61,9 @@ struct Evaluation
 
 // value 是 extract() 的结果，没提取到就是空的 optional
 Evaluation evaluate(const Condition &condition, const std::optional<QString> &value);
+// 直接用数值比较(通道数值规则热路径：免去 double -> QString -> double 往返和重复解析目标值)
+Evaluation evaluateNumber(const Condition &condition, double actual,
+                          const std::optional<double> &preparsedExpected = std::nullopt);
 
 // 文字 -> 数：0x 开头十六进制，0b 开头二进制，其余按十进制(可以带小数、负号)。不是数返回空。
 // 十六进制和二进制按无符号整数解析，最多 64 位

@@ -153,11 +153,19 @@ void RuleEngine::setRules(const QList<Rule> &rules)
 void RuleEngine::rebuildSources()
 {
     m_patterns.clear();
+    m_channelRules.clear();
     QSet<QString> keepTimers;
     for (const Rule &rule : std::as_const(m_rules)) {
         if (!rule.enabled)
             continue;
-        if (rule.source == Rule::Source::Bytes) {
+        if (rule.source == Rule::Source::Line && rule.extract.isChannel()) {
+            PreparedChannelRule item;
+            item.rule = rule;
+            item.numeric = rule.condition.isNumericComparison();
+            if (item.numeric)
+                item.expectedNumber = parseNumber(rule.condition.expected);
+            m_channelRules.append(std::move(item));
+        } else if (rule.source == Rule::Source::Bytes) {
             BytePattern pattern;
             if (BytePattern::parse(rule.bytes, &pattern))
                 m_patterns.insert(rule.id, pattern);
@@ -283,29 +291,93 @@ void RuleEngine::feedLine(const QString &line)
 
 bool RuleEngine::hasChannelRules() const
 {
-    return std::any_of(m_rules.cbegin(), m_rules.cend(),
-                       [](const Rule &rule) { return rule.enabled && rule.source == Rule::Source::Line && rule.extract.isChannel(); });
+    return !m_channelRules.isEmpty();
 }
 
 void RuleEngine::feedFrames(qint64 firstFrame, int count)
 {
-    if (!m_channelReader || count <= 0 || !hasChannelRules())
+    if (!m_channelReader || count <= 0 || m_channelRules.isEmpty())
         return;
     QElapsedTimer clock;
     clock.start();
     const auto report = qScopeGuard([&clock] { PerfMonitor::add(PerfMonitor::Kind::Rules, {}, clock.nsecsElapsed()); });
-    const QList<Rule> rules = m_rules;
+    const QList<PreparedChannelRule> rules = m_channelRules;
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
-        for (const Rule &rule : rules) {
-            if (!rule.enabled || rule.source != Rule::Source::Line || !rule.extract.isChannel())
-                continue;
+        for (const PreparedChannelRule &item : rules) {
+            const Rule &rule = item.rule;
+            if (rule.once) {
+                const auto it = m_states.constFind(rule.id);
+                if (it != m_states.cend() && it->fired)
+                    continue;
+            }
             const std::optional<double> number = m_channelReader(rule.extract.channel, frame);
             if (!number)  // 这一帧这个通道没有有效值：跟这条规则无关
                 continue;
+            if (item.numeric) {
+                const Evaluation evaluation = evaluateNumber(rule.condition, *number, item.expectedNumber);
+                if (evaluation.invalid) {
+                    const QString value = channelValueText(*number);
+                    emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较")
+                                                     .arg(rule.name, tr("%1 = %2").arg(rule.extract.channel, value),
+                                                          evaluation.reason));
+                }
+                fireNumeric(rule, evaluation.matched, *number);
+                continue;
+            }
             const QString value = channelValueText(*number);
             apply(rule, value, [&rule, &value] { return tr("%1 = %2").arg(rule.extract.channel, value); });
         }
     }
+}
+
+void RuleEngine::fireNumeric(const Rule &rule, bool matched, double number)
+{
+    if (!matched) {
+        if (rule.trigger == Rule::Trigger::Consecutive) {
+            auto it = m_states.find(rule.id);
+            if (it != m_states.end())
+                it->matches = 0;
+        } else if (rule.trigger == Rule::Trigger::Rising) {
+            auto it = m_states.find(rule.id);
+            if (it != m_states.end()) {
+                it->matches = 0;
+                it->active = false;
+            }
+        }
+        return;
+    }
+    State &state = m_states[rule.id];
+    if (rule.once && state.fired)
+        return;
+    if (rule.trigger == Rule::Trigger::Rising) {
+        if (state.active)
+            return;
+        if (++state.matches < qMax(1, rule.n))
+            return;
+        if (m_busy) {
+            emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
+            return;
+        }
+        state.active = true;
+        if (rule.once)
+            state.fired = true;
+        const QString value = channelValueText(number);
+        emit triggered(rule.id, rule.startFlow, tr("%1 = %2").arg(rule.extract.channel, value), value);
+        return;
+    }
+    if (rule.trigger != Rule::Trigger::Every && state.matches + 1 < rule.n) {
+        ++state.matches;
+        return;
+    }
+    if (m_busy) {
+        emit suppressed(rule.id, tr("有流程正在运行，规则「%1」没有启动「%2」").arg(rule.name, rule.startFlow));
+        return;
+    }
+    state.matches = 0;
+    if (rule.once)
+        state.fired = true;
+    const QString value = channelValueText(number);
+    emit triggered(rule.id, rule.startFlow, tr("%1 = %2").arg(rule.extract.channel, value), value);
 }
 
 void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context)

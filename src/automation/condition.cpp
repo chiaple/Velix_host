@@ -85,6 +85,37 @@ Condition::Compare Condition::effectiveCompare() const
     return isOrdering(op) ? Compare::Number : Compare::Text;
 }
 
+bool Condition::isNumericComparison() const
+{
+    return comparesValues(op) && effectiveCompare() == Compare::Number;
+}
+
+namespace {
+
+Evaluation compareNumbers(Condition::Op op, double actual, double expected)
+{
+    switch (op) {
+    case Condition::Op::Equal: return result(actual == expected);
+    case Condition::Op::NotEqual: return result(actual != expected);
+    case Condition::Op::Greater: return result(actual > expected);
+    case Condition::Op::Less: return result(actual < expected);
+    case Condition::Op::GreaterEqual: return result(actual >= expected);
+    case Condition::Op::LessEqual: return result(actual <= expected);
+    default: break;
+    }
+    return result(false);
+}
+
+} // namespace
+
+Evaluation evaluateNumber(const Condition &condition, double actual, const std::optional<double> &preparsedExpected)
+{
+    const std::optional<double> expected = preparsedExpected ? preparsedExpected : parseNumber(condition.expected);
+    if (!expected)
+        return {false, QObject::tr("目标值 \"%1\" 不是数字").arg(condition.expected), true};
+    return compareNumbers(condition.op, actual, *expected);
+}
+
 Evaluation evaluate(const Condition &condition, const std::optional<QString> &value)
 {
     using Op = Condition::Op;
@@ -133,16 +164,7 @@ Evaluation evaluate(const Condition &condition, const std::optional<QString> &va
         return {false, QObject::tr("提取到的 \"%1\" 不是数字").arg(text), true};
     if (!expected)
         return {false, QObject::tr("目标值 \"%1\" 不是数字").arg(condition.expected), true};
-    switch (condition.op) {
-    case Op::Equal: return result(*actual == *expected);
-    case Op::NotEqual: return result(*actual != *expected);
-    case Op::Greater: return result(*actual > *expected);
-    case Op::Less: return result(*actual < *expected);
-    case Op::GreaterEqual: return result(*actual >= *expected);
-    case Op::LessEqual: return result(*actual <= *expected);
-    default: break;
-    }
-    return result(false);
+    return compareNumbers(condition.op, *actual, *expected);
 }
 
 bool Condition::fromJson(const QJsonObject &json, Condition &out, QString *error)
