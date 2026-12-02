@@ -102,6 +102,15 @@ Evaluation FlowRunner::check(const Step &step, const QString &line, qint64 frame
     return evaluate(condition, extract(ext, input));
 }
 
+bool FlowRunner::evaluateCondition(const Step &step, const QString &line, bool *matched, QString *error, qint64 frame)
+{
+    if (!step.expression.isEmpty())
+        return evaluateBoolExpression(step.expression, line, matched, error);
+    if (matched)
+        *matched = check(step, line, frame).matched;
+    return true;
+}
+
 bool FlowRunner::jumpTo(const QString &target)
 {
     // 从最里面那一串往外找：先找同一层，找不到再去外面一层(跳出 if 分支、跳出循环)
@@ -299,19 +308,42 @@ void FlowRunner::advance()
                 if (block.repeat) {  // 是循环体：看要不要再来一遍
                     const Step &repeat = *block.repeat;
                     bool done = false;
-                    if (repeat.hasUntil) {
-                        const Evaluation result = check(repeat, m_lastLine);
-                        const QString subject = repeat.variable.isEmpty()
-                                                    ? describeCheck(repeat.extract, repeat.condition)
-                                                    : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
-                                                                            expand(QStringLiteral("${%1}").arg(repeat.variable)));
-                        emit logMessage(tr("循环结束条件 %1：%2")
-                                            .arg(subject,
-                                                 result.matched ? tr("满足，结束循环") : tr("不满足")));
-                        done = result.matched;
+                    if (repeat.whileMode) {
+                        if (repeat.times > 0 && block.iteration >= repeat.times) {
+                            done = true;
+                        } else {
+                            bool matched = false;
+                            QString exprError;
+                            if (!evaluateCondition(repeat, m_lastLine, &matched, &exprError)) {
+                                finishFrame(Result::Failed, tr("循环条件表达式出错：%1").arg(exprError));
+                                continue;
+                            }
+                            done = !matched;
+                            if (done)
+                                emit logMessage(tr("循环条件不再满足，结束循环"));
+                        }
+                    } else {
+                        if (repeat.hasUntil) {
+                            bool matched = false;
+                            QString exprError;
+                            if (!evaluateCondition(repeat, m_lastLine, &matched, &exprError)) {
+                                finishFrame(Result::Failed, tr("循环结束条件表达式出错：%1").arg(exprError));
+                                continue;
+                            }
+                            const QString subject = !repeat.expression.isEmpty()
+                                                        ? tr("表达式(%1)").arg(repeat.expression)
+                                                        : (repeat.variable.isEmpty()
+                                                               ? describeCheck(repeat.extract, repeat.condition)
+                                                               : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
+                                                                                       expand(QStringLiteral("${%1}").arg(repeat.variable))));
+                            emit logMessage(tr("循环结束条件 %1：%2")
+                                                .arg(subject,
+                                                     matched ? tr("满足，结束循环") : tr("不满足")));
+                            done = matched;
+                        }
+                        if (!done && repeat.times > 0 && block.iteration >= repeat.times)
+                            done = true;
                     }
-                    if (!done && repeat.times > 0 && block.iteration >= repeat.times)
-                        done = true;
                     if (!done) {
                         ++block.iteration;
                         block.index = 0;
@@ -333,10 +365,19 @@ void FlowRunner::advance()
         while (m_waiting == Waiting::Line && m_waitStep && !m_waitStep->extract.isChannel()
                && m_waitStep->bytes.isEmpty() && !m_pendingLines.isEmpty()) {
             const QString line = m_pendingLines.takeFirst();
-            if (!check(*m_waitStep, line).matched)
+            bool matched = false;
+            QString exprError;
+            if (!evaluateCondition(*m_waitStep, line, &matched, &exprError)) {
+                m_timer->stop();
+                m_waiting = Waiting::None;
+                finishFrame(Result::Failed, tr("等待条件表达式出错：%1").arg(exprError));
+                matchedPending = true;
+                break;
+            }
+            if (!matched)
                 continue;
             m_lastLine = line;
-            const QString value = extract(m_waitStep->extract, line).value_or(QString());
+            const QString value = extract(resolvedExtract(*m_waitStep), line).value_or(QString());
             m_timer->stop();
             m_waiting = Waiting::None;
             emit logMessage(tr("等到：%1").arg(line));
@@ -436,15 +477,22 @@ void FlowRunner::execute(const Step &step)
         m_timer->start(step.ms);
         return;
     case Step::Type::If: {
-        const Evaluation result = check(step, m_lastLine);
+        bool matched = false;
+        QString exprError;
+        if (!evaluateCondition(step, m_lastLine, &matched, &exprError)) {
+            finishFrame(Result::Failed, tr("判断条件表达式出错：%1").arg(exprError));
+            return;
+        }
         // 判断变量时写出变量名和它现在的值，不写成「整行」(会误会成在判断设备那一行)
-        const QString subject = step.variable.isEmpty()
-                                    ? describeCheck(step.extract, step.condition)
-                                    : describeVariableCheck(step.variable, step.extract, step.condition,
-                                                            expand(QStringLiteral("${%1}").arg(step.variable)));
+        const QString subject = !step.expression.isEmpty()
+                                    ? tr("表达式(%1)").arg(step.expression)
+                                    : (step.variable.isEmpty()
+                                           ? describeCheck(step.extract, step.condition)
+                                           : describeVariableCheck(step.variable, step.extract, step.condition,
+                                                                   expand(QStringLiteral("${%1}").arg(step.variable))));
         emit logMessage(tr("判断 %1：%2").arg(subject,
-                                               result.matched ? tr("满足") : tr("不满足")));
-        const std::vector<Step> &branch = result.matched ? step.thenSteps : step.elseSteps;
+                                               matched ? tr("满足") : tr("不满足")));
+        const std::vector<Step> &branch = matched ? step.thenSteps : step.elseSteps;
         m_stack.last().blocks.append(Block{&branch, 0});
         return;
     }
@@ -452,9 +500,48 @@ void FlowRunner::execute(const Step &step)
         emit logMessage(expand(step.message), step.level);
         return;
     case Step::Type::Repeat:
+        if (step.whileMode) {
+            bool matched = false;
+            QString exprError;
+            if (!evaluateCondition(step, m_lastLine, &matched, &exprError)) {
+                finishFrame(Result::Failed, tr("循环条件表达式出错：%1").arg(exprError));
+                return;
+            }
+            if (!matched) {
+                emit logMessage(tr("循环条件不满足，跳过循环"));
+                return;
+            }
+        }
         emit logMessage(step.times > 0 ? tr("开始循环(共 %1 遍)").arg(step.times) : tr("开始循环"));
         m_stack.last().blocks.append(Block{&step.repeatSteps, 0, &step, 1});
         return;
+    case Step::Type::Break: {
+        Frame &frame = m_stack.last();
+        for (qsizetype b = frame.blocks.size() - 1; b >= 0; --b) {
+            if (frame.blocks[b].repeat) {
+                while (frame.blocks.size() > b)
+                    frame.blocks.removeLast();
+                emit logMessage(tr("跳出循环"));
+                return;
+            }
+        }
+        finishFrame(Result::Failed, tr("break 只能写在循环体内"));
+        return;
+    }
+    case Step::Type::Continue: {
+        Frame &frame = m_stack.last();
+        for (qsizetype b = frame.blocks.size() - 1; b >= 0; --b) {
+            if (frame.blocks[b].repeat) {
+                while (frame.blocks.size() > b + 1)
+                    frame.blocks.removeLast();
+                frame.blocks[b].index = frame.blocks[b].steps->size();
+                emit logMessage(tr("继续下一轮循环"));
+                return;
+            }
+        }
+        finishFrame(Result::Failed, tr("continue 只能写在循环体内"));
+        return;
+    }
     case Step::Type::Goto:
         emit logMessage(tr("跳到「%1」").arg(step.gotoTarget));
         if (!jumpTo(step.gotoTarget))
@@ -526,7 +613,7 @@ void FlowRunner::execute(const Step &step)
         emit soundRequested(step.sound, step.durationMs);
         return;
     case Step::Type::Return:
-        finishFrame(step.success ? Result::Success : Result::Failed, expand(step.message));
+        finishFrame(step.success ? Result::Success : Result::Failed, expand(step.message), expand(step.value));
         return;
     case Step::Type::Call: {
         const auto found = m_flows.constFind(step.flow);
@@ -598,7 +685,16 @@ void FlowRunner::feedLine(const QString &line)
     if (m_waiting != Waiting::Line || m_waitStep->extract.isChannel() || !m_waitStep->bytes.isEmpty())
         return;  // 没在等，或者等的是通道数值(按帧判断，见 feedFrames)、字节(见 feedBytes)：这一行跟流程无关
 
-    if (!check(*m_waitStep, line).matched)
+    bool matched = false;
+    QString exprError;
+    if (!evaluateCondition(*m_waitStep, line, &matched, &exprError)) {
+        m_timer->stop();
+        m_waiting = Waiting::None;
+        finishFrame(Result::Failed, tr("等待条件表达式出错：%1").arg(exprError));
+        advance();
+        return;
+    }
+    if (!matched)
         return;
 
     m_lastLine = line;
@@ -871,7 +967,7 @@ void FlowRunner::onTimer()
 
 // 当前这一层流程结束。最外层结束就是整个运行结束；
 // 子流程结束就回到调用它的地方，失败的话看 call 步骤要不要一起失败
-void FlowRunner::finishFrame(Result result, const QString &message)
+void FlowRunner::finishFrame(Result result, const QString &message, const QString &returnValue)
 {
     const Frame done = m_stack.takeLast();
     // 恢复被当前流程参数 / 局部变量覆盖的外层变量
@@ -903,8 +999,14 @@ void FlowRunner::finishFrame(Result result, const QString &message)
         return;
     }
 
-    if (result == Result::Success)
+    if (result == Result::Success) {
+        if (done.callStep && !done.callStep->saveAs.isEmpty()) {
+            const QString val = !returnValue.isEmpty() ? returnValue : message;
+            assign(done.callStep->saveAs, val);
+            emit logMessage(tr("变量 %1 = %2").arg(done.callStep->saveAs, val));
+        }
         return;  // 回到上一层，接着执行 call 后面的步骤
+    }
     if (result != Result::Cancelled && done.callStep && done.callStep->continueOnFail) {
         emit logMessage(tr("子流程没成功，按配置继续往下"));
         return;
@@ -1117,6 +1219,64 @@ bool FlowRunner::calculate(const QString &expression, QString *result, QString *
     }
     if (result)
         *result = calcResultText(value);
+    return true;
+}
+
+bool FlowRunner::evaluateBoolExpression(const QString &expression, const QString &line, bool *matched, QString *error)
+{
+    ensureCalcEngine();
+    QJSEngine &engine = *m_calcEngine;
+    QJSValue global = engine.globalObject();
+    struct SavedGlobal {
+        QString name;
+        bool existed = false;
+        QJSValue value;
+    };
+    QList<SavedGlobal> saved;
+    saved.reserve(m_vars.size() + 2);
+
+    auto bindGlobal = [&](const QString &name, const QJSValue &val) {
+        const bool existed = global.hasOwnProperty(name);
+        const QJSValue current = existed ? global.property(name) : QJSValue();
+        if (existed && current.isCallable())
+            return;
+        saved.append({name, existed, current});
+        global.setProperty(name, val);
+    };
+
+    for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it) {
+        if (!isValidVariableName(it.key()) || it.key().startsWith(QLatin1String("__")))
+            continue;
+        bindGlobal(it.key(), variableValue(it.value()));
+    }
+    bindGlobal(QStringLiteral("line"), QJSValue(line));
+
+    const auto restoreGlobals = qScopeGuard([&] {
+        for (qsizetype i = saved.size() - 1; i >= 0; --i) {
+            const SavedGlobal &item = saved.at(i);
+            if (item.existed)
+                global.setProperty(item.name, item.value);
+            else
+                global.deleteProperty(item.name);
+        }
+    });
+
+    QString message;
+    QJSValue value;
+    m_watchdog->execute(&engine, [&] {
+        value = engine.evaluate(QStringLiteral("Boolean(%1)").arg(expression));
+        if (value.isError())
+            message = scriptErrorText(value);
+        else if (engine.hasError())
+            message = scriptErrorText(engine.catchError());
+    }, message);
+    if (!message.isEmpty()) {
+        if (error)
+            *error = message;
+        return false;
+    }
+    if (matched)
+        *matched = value.toBool();
     return true;
 }
 

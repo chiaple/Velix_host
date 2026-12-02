@@ -32,6 +32,7 @@ private slots:
     void waitForBytes();
     void recordColumns();
     void callStepParameters();
+    void exprWhileAndReturnUi();
     void flowDialogVisualCodeSync();
     void ruleTimerAndBytes();
     void variablePromptFillsValues();
@@ -281,16 +282,58 @@ void TestAutomationUi::callStepParameters()
     StepDialog dialog(step, {sub}, QStringLiteral("Main"), nullptr, nullptr, vars);
     auto *cmdEdit = dialog.findChild<QLineEdit *>(QStringLiteral("callArg_CMD"));
     auto *targetEdit = dialog.findChild<QLineEdit *>(QStringLiteral("callArg_TARGET"));
-    QVERIFY(cmdEdit && targetEdit);
+    auto *saveAsEdit = dialog.findChild<QLineEdit *>(QStringLiteral("callSaveAs"));
+    QVERIFY(cmdEdit && targetEdit && saveAsEdit);
     cmdEdit->setText(QStringLiteral("e"));
     targetEdit->setText(QStringLiteral("${EEPROM_TARGET}"));
+    saveAsEdit->setText(QStringLiteral("RET_CRC"));
     QVERIFY(okButton(&dialog)->isEnabled());
 
     const Step result = dialog.step();
     QCOMPARE(result.flow, QStringLiteral("Upgrade"));
+    QCOMPARE(result.saveAs, QStringLiteral("RET_CRC"));
     QCOMPARE(result.callArgs.size(), 2);
     QCOMPARE(result.callArgs.at(0), qMakePair(QStringLiteral("CMD"), QStringLiteral("e")));
     QCOMPARE(result.callArgs.at(1), qMakePair(QStringLiteral("TARGET"), QStringLiteral("${EEPROM_TARGET}")));
+}
+
+// 表达式等待、while 表达式循环、带返回值的返回步骤界面测试
+void TestAutomationUi::exprWhileAndReturnUi()
+{
+    Step waitStep;
+    waitStep.type = Step::Type::Wait;
+    StepDialog waitDlg(waitStep, {}, {}, nullptr, nullptr, {});
+    auto *kind = waitDlg.findChild<QComboBox *>(QStringLiteral("waitKind"));
+    auto *waitExpr = waitDlg.findChild<QLineEdit *>(QStringLiteral("stepExpr"));
+    QVERIFY(kind && waitExpr);
+    kind->setCurrentIndex(2);
+    QVERIFY(!okButton(&waitDlg)->isEnabled());
+    waitExpr->setText(QStringLiteral("line.includes(\"OK\") || line.includes(\"ERR\")"));
+    QVERIFY(okButton(&waitDlg)->isEnabled());
+    QCOMPARE(waitDlg.step().expression, QStringLiteral("line.includes(\"OK\") || line.includes(\"ERR\")"));
+
+    Step repStep;
+    repStep.type = Step::Type::Repeat;
+    StepDialog repDlg(repStep, {}, {}, nullptr, nullptr, {});
+    auto *mode = repDlg.findChild<QComboBox *>(QStringLiteral("repeatMode"));
+    auto *src = repDlg.findChild<QComboBox *>(QStringLiteral("checkSource"));
+    auto *repExpr = repDlg.findChild<QLineEdit *>(QStringLiteral("stepExpr"));
+    QVERIFY(mode && src && repExpr);
+    mode->setCurrentIndex(2);
+    src->setCurrentIndex(2);
+    repExpr->setText(QStringLiteral("RETRY < 3"));
+    QVERIFY(okButton(&repDlg)->isEnabled());
+    QVERIFY(repDlg.step().whileMode);
+    QCOMPARE(repDlg.step().expression, QStringLiteral("RETRY < 3"));
+
+    Step retStep;
+    retStep.type = Step::Type::Return;
+    StepDialog retDlg(retStep, {}, {}, nullptr, nullptr, {});
+    auto *retVal = retDlg.findChild<QLineEdit *>(QStringLiteral("returnValue"));
+    QVERIFY(retVal);
+    retVal->setText(QStringLiteral("${CRC}"));
+    QVERIFY(okButton(&retDlg)->isEnabled());
+    QCOMPARE(retDlg.step().value, QStringLiteral("${CRC}"));
 }
 
 // 流程对话框：图形步骤与代码视图 1:1 双向同步、语法错误标红阻止切回、保存同步生效

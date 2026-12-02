@@ -55,6 +55,8 @@
       "properties": {
         "id": {"type": "string", "minLength": 1, "description": "ASCII; referenced by rule.startFlow and call.flow"},
         "name": {"type": "string"},
+        "params": {"type": ["array", "object"], "description": "Flow parameters received by call.args; optional default values"},
+        "locals": {"type": ["object", "array"], "description": "Flow-scoped local variables initialized on entry and restored on exit"},
         "steps": {"$ref": "#/$defs/steps"}
       }
     },
@@ -65,7 +67,8 @@
         {"$ref": "#/$defs/log"}, {"$ref": "#/$defs/return"}, {"$ref": "#/$defs/call"}, {"$ref": "#/$defs/transfer"},
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
-        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"}
+        {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"},
+        {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}
       ]
     },
     "script": {
@@ -161,13 +164,14 @@
     "wait": {
       "type": "object",
       "required": ["type"],
-      "anyOf": [{"required": ["match"]}, {"required": ["condition"]}, {"required": ["bytes"]}],
+      "anyOf": [{"required": ["match"]}, {"required": ["condition"]}, {"required": ["bytes"]}, {"required": ["expr"]}],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "wait"},
         "id": {"type": "string"},
         "match": {"type": "string", "minLength": 1, "description": "shorthand: whole line contains this (case-sensitive); use instead of extract+condition"},
-        "bytes": {"type": "string", "minLength": 1, "description": "wait for raw bytes instead of a line (binary replies): hex bytes, ?? = any byte, | separates alternatives, ${var:type} (same types as send hex) decodes a number into a runtime variable. The matched bytes, written \"AA 55 01 00\", become the last waited line for if/saveAs. Not together with match/condition"},
+        "bytes": {"type": "string", "minLength": 1, "description": "wait for raw bytes instead of a line (binary replies): hex bytes, ?? = any byte, | separates alternatives, ${var:type} (same types as send hex) decodes a number into a runtime variable. The matched bytes, written \"AA 55 01 00\", become the last waited line for if/saveAs. Not together with match/condition/expr"},
+        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression evaluated per incoming line (has line, variables, ch(\"name\"))"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
         "timeoutMs": {"type": "integer", "exclusiveMinimum": 0, "default": 1000},
@@ -190,11 +194,13 @@
     },
     "if": {
       "type": "object",
-      "required": ["type", "condition"],
+      "required": ["type"],
+      "anyOf": [{"required": ["condition"]}, {"required": ["expr"]}],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "if"},
         "id": {"type": "string"},
+        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression (supports &&, ||, !, variables, line, ch(\"name\"))"},
         "variable": {"$ref": "#/$defs/variableName", "description": "test this variable's current value instead of the last waited line"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
@@ -229,24 +235,55 @@
     "repeat": {
       "type": "object",
       "required": ["type", "steps"],
-      "anyOf": [{"required": ["times"]}, {"required": ["until"]}],
+      "anyOf": [{"required": ["times"]}, {"required": ["until"]}, {"required": ["while"]}],
       "additionalProperties": false,
       "properties": {
         "type": {"const": "repeat"},
         "id": {"type": "string"},
-        "times": {"type": "integer", "minimum": 0, "maximum": 100000, "default": 0, "description": "0 = unlimited (needs until)"},
+        "times": {"type": "integer", "minimum": 0, "maximum": 100000, "default": 0, "description": "0 = unlimited (needs until or while)"},
         "until": {
           "type": "object",
-          "required": ["condition"],
+          "anyOf": [{"required": ["condition"]}, {"required": ["expr"]}],
           "additionalProperties": false,
           "description": "checked after each pass; true ends the loop",
           "properties": {
+            "expr": {"type": "string", "minLength": 1},
+            "variable": {"$ref": "#/$defs/variableName", "description": "test this variable instead of the last waited line"},
+            "extract": {"$ref": "#/$defs/extract"},
+            "condition": {"$ref": "#/$defs/condition"}
+          }
+        },
+        "while": {
+          "type": "object",
+          "anyOf": [{"required": ["condition"]}, {"required": ["expr"]}],
+          "additionalProperties": false,
+          "description": "checked before each pass; false ends the loop",
+          "properties": {
+            "expr": {"type": "string", "minLength": 1},
             "variable": {"$ref": "#/$defs/variableName", "description": "test this variable instead of the last waited line"},
             "extract": {"$ref": "#/$defs/extract"},
             "condition": {"$ref": "#/$defs/condition"}
           }
         },
         "steps": {"$ref": "#/$defs/steps"}
+      }
+    },
+    "break": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "break"},
+        "id": {"type": "string"}
+      }
+    },
+    "continue": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "continue"},
+        "id": {"type": "string"}
       }
     },
     "goto": {
@@ -291,7 +328,8 @@
         "type": {"const": "return"},
         "id": {"type": "string"},
         "result": {"enum": ["success", "fail"], "default": "success"},
-        "message": {"type": "string"}
+        "message": {"type": "string"},
+        "value": {"type": "string", "description": "optional return value passed back to caller's call.saveAs"}
       }
     },
     "call": {
@@ -302,6 +340,8 @@
         "type": {"const": "call"},
         "id": {"type": "string"},
         "flow": {"type": "string", "minLength": 1, "description": "flow id; no cycles; depth <= 16"},
+        "args": {"type": "object", "description": "arguments passed to target flow's declared params"},
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the subflow's return value"},
         "onFail": {"enum": ["fail", "continue"], "default": "fail"}
       }
     },

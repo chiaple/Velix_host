@@ -30,10 +30,14 @@ void collect(const std::vector<Step> &steps, QList<const Step *> &calls, QString
 // 检查 goto(和等待的「超时跳到」)：目标只能是同一串里、或者外面几层里的步骤(从里往外找，跟执行时一样)。
 // ancestors：从流程最外层到当前这一串，一层一层的步骤列表
 void checkGotos(const std::vector<Step> &steps, QList<const std::vector<Step> *> &ancestors, const QString &flowId,
-                QStringList &problems)
+                int loopDepth, QStringList &problems)
 {
     ancestors.append(&steps);
     for (const Step &step : steps) {
+        if ((step.type == Step::Type::Break || step.type == Step::Type::Continue) && loopDepth <= 0) {
+            problems.append(QObject::tr("流程「%1」中的 %2 只能写在循环体内")
+                                .arg(flowId, stepTypeName(step.type)));
+        }
         const bool jumps = step.type == Step::Type::Goto || (step.type == Step::Type::Wait && !step.gotoTarget.isEmpty());
         if (jumps) {
             const bool found = std::any_of(ancestors.cbegin(), ancestors.cend(), [&](const std::vector<Step> *list) {
@@ -43,9 +47,9 @@ void checkGotos(const std::vector<Step> &steps, QList<const std::vector<Step> *>
                 problems.append(QObject::tr("流程「%1」里要跳到的步骤「%2」不存在(只能跳到同一层或者外面几层的步骤)")
                                     .arg(flowId, step.gotoTarget));
         }
-        checkGotos(step.thenSteps, ancestors, flowId, problems);
-        checkGotos(step.elseSteps, ancestors, flowId, problems);
-        checkGotos(step.repeatSteps, ancestors, flowId, problems);
+        checkGotos(step.thenSteps, ancestors, flowId, loopDepth, problems);
+        checkGotos(step.elseSteps, ancestors, flowId, loopDepth, problems);
+        checkGotos(step.repeatSteps, ancestors, flowId, loopDepth + 1, problems);
     }
     ancestors.removeLast();
 }
@@ -67,7 +71,7 @@ QStringList validateFlows(const QList<Flow> &flows, const CommandStore *commandS
         QStringList commands;
         collect(flow.steps, callSteps, commands);
         QList<const std::vector<Step> *> ancestors;
-        checkGotos(flow.steps, ancestors, flow.id, problems);
+        checkGotos(flow.steps, ancestors, flow.id, 0, problems);
 
         QStringList callIds;
         for (const Step *callStep : std::as_const(callSteps)) {

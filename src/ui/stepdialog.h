@@ -76,7 +76,9 @@ private:
     Automation::Variables m_variables;  // 发送预览时把变量换成现在的值
     QLabel *m_preview = nullptr;     // 发送：实际发哪些字节
     MatchEditor *m_match = nullptr;  // 等待、判断
-    QComboBox *m_waitKind = nullptr;  // 等待：等一行文字 / 等字节(二进制应答)
+    QLineEdit *m_expr = nullptr;     // 等待、判断、循环：JS 布尔表达式
+    QLabel *m_exprNote = nullptr;
+    QComboBox *m_waitKind = nullptr;  // 等待：等一行文字 / 等字节(二进制应答) / 表达式条件
     QLineEdit *m_bytes = nullptr;     // 等待：按字节等的写法(见 BytePattern)
     QLabel *m_bytesNote = nullptr;
     QSpinBox *m_timeout = nullptr;
@@ -84,11 +86,11 @@ private:
     QCheckBox *m_resend = nullptr;
     QComboBox *m_onTimeout = nullptr;
     QComboBox *m_gotoTarget = nullptr;   // 等待超时跳到哪、跳转步骤的目标(可以手打)
-    QLineEdit *m_saveAs = nullptr;       // 等待：存进哪个变量
-    QComboBox *m_checkSource = nullptr;  // 判断、循环结束条件：判断那一行 / 判断变量
+    QLineEdit *m_saveAs = nullptr;       // 等待、调用、运行、HTTP、脚本：存进哪个变量
+    QComboBox *m_checkSource = nullptr;  // 判断、循环条件：那一行 / 变量 / 表达式
     QComboBox *m_checkVariable = nullptr;
     QSpinBox *m_times = nullptr;         // 循环
-    QCheckBox *m_until = nullptr;
+    QComboBox *m_repeatMode = nullptr;   // 循环模式：固定次数 / until / while
     QComboBox *m_setName = nullptr;      // 设变量
     QLineEdit *m_setValue = nullptr;
     QHBoxLayout *m_setValueRow = nullptr;
@@ -97,6 +99,7 @@ private:
     QCheckBox *m_waitForUser = nullptr;  // 提示
     QSpinBox *m_ms = nullptr;        // 延时
     QLineEdit *m_message = nullptr;  // 日志、返回
+    QLineEdit *m_returnValue = nullptr;  // 返回：可选返回值
     QComboBox *m_success = nullptr;  // 返回：成功 / 失败
     QComboBox *m_level = nullptr;    // 日志：在命令行里的颜色
     QComboBox *m_flow = nullptr;     // 调用

@@ -71,6 +71,7 @@ void collectWrittenVariables(const std::vector<Step> &steps, const QString &pref
             record(step.variable, number);
             break;
         case Step::Type::Wait:
+        case Step::Type::Call:
         case Step::Type::Script:
             record(step.saveAs, number);
             break;
@@ -564,7 +565,9 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据，或者一串字节(二进制应答)")},
         {Step::Type::Delay, tr("延时")},
         {Step::Type::If, tr("判断 —— 按等到的那一行(或者变量)分两路")},
-        {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者执行到满足条件")},
+        {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者按条件循环")},
+        {Step::Type::Break, tr("跳出循环 —— 立即结束当前循环")},
+        {Step::Type::Continue, tr("继续循环 —— 跳过本次循环剩余步骤，进入下一轮")},
         {Step::Type::Goto, tr("跳转 —— 跳到流程里的某一步")},
         {Step::Type::Set, tr("设变量 —— 运行中给变量赋值，后面用 ${名字} 取")},
         {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},

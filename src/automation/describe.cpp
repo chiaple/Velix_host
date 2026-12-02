@@ -92,6 +92,8 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Run: return QObject::tr("运行程序");
     case Step::Type::Http: return QObject::tr("HTTP 请求");
     case Step::Type::Script: return QObject::tr("运行脚本");
+    case Step::Type::Break: return QObject::tr("跳出循环");
+    case Step::Type::Continue: return QObject::tr("继续循环");
     }
     return QString();
 }
@@ -223,7 +225,11 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
 
 QString describeWait(const Step &step)
 {
-    return step.bytes.isEmpty() ? describeCheck(step.extract, step.condition) : QObject::tr("字节 %1").arg(step.bytes);
+    if (!step.bytes.isEmpty())
+        return QObject::tr("字节 %1").arg(step.bytes);
+    if (!step.expression.isEmpty())
+        return QObject::tr("表达式 %1").arg(step.expression);
+    return describeCheck(step.extract, step.condition);
 }
 
 QString describeCheckPlain(const Extract &extract, const Condition &condition)
@@ -298,6 +304,8 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
     case Step::Type::Delay:
         return QObject::tr("%1 ms").arg(step.ms);
     case Step::Type::If:
+        if (!step.expression.isEmpty())
+            return QObject::tr("表达式 %1").arg(step.expression);
         // 判断变量时主语是变量：「变量 COUNT >= "3"」
         return step.variable.isEmpty()
                    ? describeCheck(step.extract, step.condition)
@@ -306,15 +314,34 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return step.message;
     case Step::Type::Repeat: {
         QStringList parts;
+        if (step.whileMode) {
+            const QString cond = !step.expression.isEmpty()
+                                     ? QObject::tr("表达式 %1").arg(step.expression)
+                                     : (step.variable.isEmpty()
+                                            ? describeCheck(step.extract, step.condition)
+                                            : describeVariableCheck(step.variable, step.extract, step.condition));
+            parts.append(QObject::tr("当 %1 满足时循环").arg(cond));
+            if (step.times > 0)
+                parts.append(QObject::tr("最多 %1 遍").arg(step.times));
+            return parts.join(QStringLiteral(" · "));
+        }
         if (step.times > 0)
             parts.append(QObject::tr("%1 遍").arg(step.times));
         if (step.hasUntil) {
-            const QString check = describeCheck(step.extract, step.condition);
-            parts.append(step.variable.isEmpty() ? QObject::tr("直到 %1").arg(check)
-                                                 : QObject::tr("直到%1").arg(describeVariableCheck(step.variable, step.extract, step.condition)));
+            if (!step.expression.isEmpty()) {
+                parts.append(QObject::tr("直到表达式 %1").arg(step.expression));
+            } else {
+                const QString check = describeCheck(step.extract, step.condition);
+                parts.append(step.variable.isEmpty() ? QObject::tr("直到 %1").arg(check)
+                                                     : QObject::tr("直到%1").arg(describeVariableCheck(step.variable, step.extract, step.condition)));
+            }
         }
         return parts.join(QStringLiteral(" · "));
     }
+    case Step::Type::Break:
+        return QObject::tr("跳出当前循环");
+    case Step::Type::Continue:
+        return QObject::tr("进入下一轮循环");
     case Step::Type::Goto:
         return QObject::tr("跳到「%1」").arg(step.gotoTarget);
     case Step::Type::Set:
@@ -357,8 +384,12 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                                    : QObject::tr("%1 · 播放一次").arg(shown);
     }
     case Step::Type::Return: {
-        const QString result = step.success ? QObject::tr("成功") : QObject::tr("失败");
-        return step.message.isEmpty() ? result : QStringLiteral("%1：%2").arg(result, step.message);
+        QString text = step.success ? QObject::tr("成功") : QObject::tr("失败");
+        if (!step.message.isEmpty())
+            text = QStringLiteral("%1：%2").arg(text, step.message);
+        if (!step.value.isEmpty())
+            text += QObject::tr(" · 返回值 %1").arg(step.value);
+        return text;
     }
     case Step::Type::Call: {
         QString name = step.flow;
@@ -373,7 +404,9 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                 args.append(QStringLiteral("%1=%2").arg(k, v));
             text += QStringLiteral("(%1)").arg(args.join(QStringLiteral(", ")));
         }
-        return step.continueOnFail ? QObject::tr("%1· 失败也继续").arg(text) : text;
+        if (step.continueOnFail)
+            text = QObject::tr("%1· 失败也继续").arg(text);
+        return step.saveAs.isEmpty() ? text : QStringLiteral("%1 = %2").arg(step.saveAs, text);
     }
     case Step::Type::Transfer: {
         // 文件区里找得到就显示名字和它设好的传输方式。file 可以写编号、名字、标签，也可以是变量

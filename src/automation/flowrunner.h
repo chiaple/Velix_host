@@ -176,13 +176,15 @@ private:
     void execute(const Step &step);
     void startWaitAttempt();
     void onTimer();
-    void finishFrame(Result result, const QString &message);
+    void finishFrame(Result result, const QString &message, const QString &returnValue = QString());
     void abort(const QString &message);  // 整个运行按失败结束，不管有没有 call 的 onFail continue
     bool jumpTo(const QString &target);  // goto：在当前流程里从里往外找这个 id 的步骤，找到就从那一步接着执行
     QString expand(const QString &text) const;  // 把 ${名字} 换成运行中变量现在的值
-    // if / until / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
+    // if / until / while / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
     // 取值方式是 channel 时不看 line，读通道 frame 那一帧的值(负数 = 最新)
     Evaluation check(const Step &step, const QString &line, qint64 frame = -1) const;
+    // 统一判断入口：若 step.expression 非空则按 JS 布尔表达式求值，否则走 check()；返回 false 表示表达式出错
+    bool evaluateCondition(const Step &step, const QString &line, bool *matched, QString *error, qint64 frame = -1);
     // 等待步骤等到了：shown 写进日志，value 是取到的值(存进 saveAs 的变量)
     void waitMatched(const QString &shown, const QString &value);
     bool tryConsumeBytes(const QByteArray &data);
@@ -192,12 +194,13 @@ private:
     QHash<QString, Flow> m_flows;
     const CommandStore *m_commands = nullptr;
     ChannelReader m_channelReader;
-    // 「设变量」的算式用的 JS 引擎(用到时才建)，放在看门狗下面跑，写了死循环也能打断
+    // 「设变量」的算式与表达式条件用的 JS 引擎(用到时才建)，放在看门狗下面跑，写了死循环也能打断
     std::unique_ptr<QJSEngine> m_calcEngine;
     std::unique_ptr<ScriptWatchdog> m_watchdog;
     CalcChannels *m_calcChannels = nullptr;  // 归 m_calcEngine 管(父对象)
     // 算一个算式：成功返回 true，result 是结果写成的文字；失败 error 里写原因
     bool calculate(const QString &expression, QString *result, QString *error);
+    bool evaluateBoolExpression(const QString &expression, const QString &line, bool *matched, QString *error);
     void ensureCalcEngine();
     // 「运行脚本」：跑代码，vars 改了的写回变量，log 写进日志；return false 或出错返回 false、error 写原因
     bool runScript(const Step &step, QString *error);

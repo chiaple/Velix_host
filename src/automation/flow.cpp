@@ -33,6 +33,8 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Run, "run"},
     {Step::Type::Http, "http"},
     {Step::Type::Script, "script"},
+    {Step::Type::Break, "break"},
+    {Step::Type::Continue, "continue"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -62,8 +64,8 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
     for (const Step &step : steps) {
         const QString name = step.type == Step::Type::Set ? step.variable
                              : (step.type == Step::Type::Wait || step.type == Step::Type::Run
-                                || step.type == Step::Type::Http) ? step.saveAs
-                                                                  : QString();
+                                || step.type == Step::Type::Http || step.type == Step::Type::Call) ? step.saveAs
+                                                                                                    : QString();
         if (!name.isEmpty() && !names.contains(name))
             names.append(name);
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
@@ -157,6 +159,16 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     // source：从哪个对象里读(repeat 的 until 是一个子对象)。allowVariable：可以写 variable 判断变量
     auto readCheck = [&](bool allowMatch, const QJsonObject &source = {}, bool allowVariable = false) {
         const QJsonObject &json = source.isEmpty() ? json_ : source;
+        if (json.contains("expr")) {
+            step.expression = json.value("expr").toString().trimmed();
+            if (step.expression.isEmpty())
+                return fail(QObject::tr("表达式 expr 不能为空"));
+            if (json.contains("extract")) {
+                if (!Extract::fromJson(json.value("extract").toObject(), step.extract, &detail))
+                    return fail(QObject::tr("提取方式：%1").arg(detail));
+            }
+            return true;
+        }
         if (allowVariable) {
             step.variable = json.value("variable").toString().trimmed();
             if (!step.variable.isEmpty() && !isValidVariableName(step.variable))
@@ -171,8 +183,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return true;
         }
         if (!json.contains("condition"))
-            return fail(allowMatch ? QObject::tr("缺少等待条件：match，或 extract + condition")
-                                   : QObject::tr("缺少判断条件 condition"));
+            return fail(allowMatch ? QObject::tr("缺少等待条件：match、expr 或 extract + condition")
+                                   : QObject::tr("缺少判断条件 condition 或 expr"));
         if (!Extract::fromJson(json.value("extract").toObject(), step.extract, &detail))
             return fail(QObject::tr("提取方式：%1").arg(detail));
         if (!Condition::fromJson(json.value("condition").toObject(), step.condition, &detail))
@@ -208,9 +220,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         break;
     }
     case Type::Wait: {
-        if (json.contains("bytes")) {  // 按字节等：不看 match、extract、condition
-            if (json.contains("match") || json.contains("condition"))
-                return fail(QObject::tr("bytes(按字节等)和 match / condition(按行等)只能写一种"));
+        if (json.contains("bytes")) {  // 按字节等：不看 match、extract、condition、expr
+            if (json.contains("match") || json.contains("condition") || json.contains("expr"))
+                return fail(QObject::tr("bytes(按字节等)和 match / condition / expr(按行等)只能写一种"));
             step.bytes = json.value("bytes").toString().trimmed();
             // 有不带类型的 ${变量}(按文字换的)：运行到这一步换完再查
             if (!BytePattern::hasUntypedVariable(step.bytes) && !BytePattern::parse(step.bytes, nullptr, &detail))
@@ -263,18 +275,27 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Repeat: {
         step.times = json.value("times").toInt(0);
         if (step.times < 0 || step.times > Step::kMaxRepeat)
-            return fail(QObject::tr("times 要在 0 ~ %1 之间(0 表示不限次数，要配 until)").arg(Step::kMaxRepeat));
+            return fail(QObject::tr("times 要在 0 ~ %1 之间(0 表示不限次数，要配 until 或 while)").arg(Step::kMaxRepeat));
+        if (json.contains("until") && json.contains("while"))
+            return fail(QObject::tr("until 和 while 只能写一种"));
         if (json.contains("until")) {
             step.hasUntil = true;
             if (!readCheck(false, json.value("until").toObject(), true))
                 return false;
+        } else if (json.contains("while")) {
+            step.whileMode = true;
+            if (!readCheck(false, json.value("while").toObject(), true))
+                return false;
         }
-        if (step.times == 0 && !step.hasUntil)
-            return fail(QObject::tr("缺少循环次数 times 或结束条件 until"));
+        if (step.times == 0 && !step.hasUntil && !step.whileMode)
+            return fail(QObject::tr("缺少循环次数 times 或条件 until / while"));
         if (!stepsFromJson(json.value("steps").toArray(), step.repeatSteps, where + QObject::tr(" → 循环 "), error))
             return false;
         break;
     }
+    case Type::Break:
+    case Type::Continue:
+        break;
     case Type::Goto:
         step.gotoTarget = json.value("target").toString().trimmed();
         if (step.gotoTarget.isEmpty())
@@ -373,6 +394,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("result 只能是 success 或 fail"));
         step.success = result == QLatin1String("success");
         step.message = json.value("message").toString();
+        step.value = json.value("value").toString();
         break;
     }
     case Type::Call: {
@@ -398,6 +420,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 step.callArgs.append({it.key(), val});
             }
         }
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("saveAs「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
         const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
         if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
             return fail(QObject::tr("onFail 只能是 fail 或 continue"));
@@ -452,6 +477,10 @@ QJsonObject Step::toJson() const
     case Type::Wait:
         if (!bytes.isEmpty()) {
             json.insert("bytes", bytes);
+        } else if (!expression.isEmpty()) {
+            json.insert("expr", expression);
+            if (extract.mode != Extract::Mode::WholeLine)
+                json.insert("extract", extract.toJson());
         } else {
             json.insert("extract", extract.toJson());
             json.insert("condition", condition.toJson());
@@ -474,10 +503,14 @@ QJsonObject Step::toJson() const
         json.insert("ms", ms);
         break;
     case Type::If:
-        if (!variable.isEmpty())
-            json.insert("variable", variable);
-        json.insert("extract", extract.toJson());
-        json.insert("condition", condition.toJson());
+        if (!expression.isEmpty()) {
+            json.insert("expr", expression);
+        } else {
+            if (!variable.isEmpty())
+                json.insert("variable", variable);
+            json.insert("extract", extract.toJson());
+            json.insert("condition", condition.toJson());
+        }
         json.insert("then", stepsToJson(thenSteps));
         json.insert("else", stepsToJson(elseSteps));
         break;
@@ -489,13 +522,22 @@ QJsonObject Step::toJson() const
     case Type::Repeat:
         if (times > 0)
             json.insert("times", times);
-        if (hasUntil) {
-            QJsonObject until{{"extract", extract.toJson()}, {"condition", condition.toJson()}};
-            if (!variable.isEmpty())
-                until.insert("variable", variable);
-            json.insert("until", until);
+        if (hasUntil || whileMode) {
+            QJsonObject cond;
+            if (!expression.isEmpty()) {
+                cond.insert("expr", expression);
+            } else {
+                cond.insert("extract", extract.toJson());
+                cond.insert("condition", condition.toJson());
+                if (!variable.isEmpty())
+                    cond.insert("variable", variable);
+            }
+            json.insert(whileMode ? "while" : "until", cond);
         }
         json.insert("steps", stepsToJson(repeatSteps));
+        break;
+    case Type::Break:
+    case Type::Continue:
         break;
     case Type::Goto:
         json.insert("target", gotoTarget);
@@ -565,6 +607,8 @@ QJsonObject Step::toJson() const
         json.insert("result", success ? "success" : "fail");
         if (!message.isEmpty())
             json.insert("message", message);
+        if (!value.isEmpty())
+            json.insert("value", value);
         break;
     case Type::Call:
         json.insert("flow", flow);
@@ -574,6 +618,8 @@ QJsonObject Step::toJson() const
                 args.insert(name, val);
             json.insert("args", args);
         }
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;

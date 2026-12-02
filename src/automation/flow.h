@@ -43,6 +43,8 @@ struct Step
         Run,       // 运行程序：调电脑上的程序 / 脚本(python、bat)，等它结束，输出和退出码存进变量
         Http,      // HTTP 请求：把结果传给产线系统(MES)、从服务器取参数，响应和状态码存进变量
         Script,    // 运行脚本：一段 JavaScript，读写变量(vars.名字)、看最近一行(line)、读通道(ch)，return false 算失败
+        Break,     // 跳出当前所在的最内层循环
+        Continue,  // 跳过当前循环体剩余步骤，直接进入下一轮判断
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -56,17 +58,19 @@ struct Step
     QString channelAction = QStringLiteral("start");
     QString channelProfile;  // 空 = 旧版默认发送配置；否则是命名配置的稳定 ID
 
-    // Wait、If、Repeat 的 until
+    // Wait、If、Repeat 的 until / while
     Extract extract;
     Condition condition;
-    // If、Repeat 的 until：判断这个变量的值，而不是"最近等到的那一行"。空 = 判断那一行
+    // Wait、If、Repeat：JavaScript 布尔表达式（非空时优先按表达式求值，支持 &&、||、!、line、变量名、ch("通道")）
+    QString expression;
+    // If、Repeat 的 until / while：判断这个变量的值，而不是"最近等到的那一行"。空 = 判断那一行
     // Set：要赋值的变量名
     QString variable;
-    // Wait：等到的那一行按 extract 取出来的值存进这个变量(运行中的变量)，空 = 不存
+    // Wait / Call / Run / Http / Script：结果存进这个变量(运行中的变量)，空 = 不存
     QString saveAs;
     // Wait 的 onTimeout 为 goto 时、Goto 步骤：跳到 id 是这个的步骤
     QString gotoTarget;
-    // Wait：按字节等(见 BytePattern)，比如 "79 | 1F"、"AA 55 ${speed:i16le} ??"。空 = 按行等(上面的 extract + condition)。
+    // Wait：按字节等(见 BytePattern)，比如 "79 | 1F"、"AA 55 ${speed:i16le} ??"。空 = 按行等(上面的 extract + condition 或 expression)。
     // 等到的那段写成 "AA 55 01 00" 当成"最近等到的一行"，后面的判断、saveAs 都拿它
     QString bytes;
     // Wait
@@ -84,12 +88,14 @@ struct Step
     std::vector<Step> thenSteps;
     std::vector<Step> elseSteps;
 
-    // Repeat：执行几次(0 = 不限次数，这时必须有 until)；hasUntil 时每执行完一遍判断一次，满足就结束循环
+    // Repeat：执行几次(0 = 不限次数，这时必须有 until 或 while)；
+    // hasUntil：每执行完一遍判断一次，满足就结束；whileMode：每遍开始前判断一次，满足才继续执行
     int times = 0;
     bool hasUntil = false;
+    bool whileMode = false;
     std::vector<Step> repeatSteps;
 
-    // Set：赋的值，可以带 ${别的变量}
+    // Set：赋的值，可以带 ${别的变量}；Return：可选返回值（供调用方 saveAs 接收）
     QString value;
     // Set：value 当成算式(JavaScript)算出结果再存。变量名直接当名字用(N + 1)，ch("通道名") 取通道最新值，
     // ${N} 的写法也照样先换成值。没勾时 value 是普通文字(${N}+1 得到的是文字 5+1)

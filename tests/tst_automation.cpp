@@ -357,6 +357,7 @@ private slots:
     void byteWaitManyBackToBackMatchesWithoutRecursion();
     void flowParamsLocalsAndCallArgs();
     void flowCodeRoundTripAllSteps();
+    void exprConditionsWhileBreakContinueAndReturnValue();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3499,6 +3500,85 @@ void TestAutomation::flowCodeRoundTripAllSteps()
     QVERIFY(!FlowCode::parse(QStringLiteral("flow Bad {\n    // 注释\n    unknown_cmd \"x\"\n}\n"), &bad, &err, &errLine));
     QCOMPARE(errLine, 3);
     QVERIFY(err.contains(QStringLiteral("第 3 行")));
+}
+
+void TestAutomation::exprConditionsWhileBreakContinueAndReturnValue()
+{
+    const QString helperCode = QStringLiteral(
+        "flow ReadVal \"读值\" (TAG) {\n"
+        "    local V\n"
+        "    V = wait after(\"${TAG}\", 1, 4) exists timeout 1000ms\n"
+        "    return ok value \"${V}\"\n"
+        "}\n");
+    const QString mainCode = QStringLiteral(
+        "flow Main \"主流程\" {\n"
+        "    local RETRY = \"0\"\n"
+        "    local LINE\n"
+        "    local CRC\n"
+        "\n"
+        "    CRC = call ReadVal(TAG=\"CRC:\")\n"
+        "    while expr(RETRY < 3) max 10 {\n"
+        "        LINE = wait expr(line.includes(\"OK\") || line.includes(\"ERR\")) timeout 1000ms\n"
+        "        if expr(LINE.includes(\"OK\") && String(CRC).toLowerCase() == \"7583\") {\n"
+        "            log \"DONE ${CRC} retry=${RETRY}\"\n"
+        "            break\n"
+        "        } else if expr(LINE.includes(\"ERR\")) {\n"
+        "            RETRY = calc \"RETRY + 1\"\n"
+        "            log \"RETRY ${RETRY}\"\n"
+        "            continue\n"
+        "        } else {\n"
+        "            log \"UNEXPECTED\"\n"
+        "        }\n"
+        "        log \"SHOULD_SKIP\"\n"
+        "    }\n"
+        "    return ok \"ALL_OK\" value \"${CRC}\"\n"
+        "}\n");
+
+    Flow helperFlow, mainFlow;
+    QString err;
+    int errLine = 0;
+    QVERIFY2(FlowCode::parse(helperCode, &helperFlow, &err, &errLine), qPrintable(err));
+    QVERIFY2(FlowCode::parse(mainCode, &mainFlow, &err, &errLine), qPrintable(err));
+
+    // 1:1 代码视图无损往返（含 expr、else if、while max、break、continue、call saveAs、return value）
+    const QString formattedMain = FlowCode::format(mainFlow);
+    QVERIFY(formattedMain.contains(QStringLiteral("} else if expr(")));
+    QVERIFY(formattedMain.contains(QStringLiteral("while expr(RETRY < 3) max 10 {")));
+    QVERIFY(formattedMain.contains(QStringLiteral("CRC = call ReadVal(TAG=\"CRC:\")")));
+    Flow reparsedMain;
+    QVERIFY2(FlowCode::parse(formattedMain, &reparsedMain, &err, &errLine), qPrintable(err));
+    QCOMPARE(reparsedMain.toJson(), mainFlow.toJson());
+
+    // 运行端到端验证
+    const QJsonObject cfg{{"flows", QJsonArray{helperFlow.toJson(), mainFlow.toJson()}}};
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(cfg, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    QStringList logs;
+    connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &msg) { logs.append(msg); });
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+
+    QVERIFY(runner.start(QStringLiteral("Main")));
+    runner.feedLine(QStringLiteral("CRC:7583"));
+    runner.feedLine(QStringLiteral("BUSY"));       // 不匹配 wait expr，应被忽略
+    runner.feedLine(QStringLiteral("ERR: retry")); // 命中 else if -> RETRY=1 -> continue（跳过 SHOULD_SKIP）
+    runner.feedLine(QStringLiteral("OK: ready"));  // 命中 if -> break -> 结束流程
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+    QCOMPARE(finished.at(0).at(1).toString(), QStringLiteral("ALL_OK"));
+    QVERIFY(logs.contains(QStringLiteral("RETRY 1")));
+    QVERIFY(logs.contains(QStringLiteral("DONE 7583 retry=1")));
+    QVERIFY(!logs.contains(QStringLiteral("SHOULD_SKIP")));
+
+    // 校验：循环外使用 break / continue 必须报错
+    Flow badLoop;
+    QVERIFY2(FlowCode::parse(QStringLiteral("flow BadLoop {\n    break\n}\n"), &badLoop, &err, &errLine), qPrintable(err));
+    const QStringList badProblems = validateFlows({badLoop}, nullptr);
+    QVERIFY(!badProblems.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

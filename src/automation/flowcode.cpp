@@ -175,8 +175,16 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             if (!step.saveAs.isEmpty())
                 line += QStringLiteral("%1 = ").arg(step.saveAs);
             line += QStringLiteral("wait ");
-            line += step.bytes.isEmpty() ? formatCheck(step.extract, step.condition)
-                                         : QStringLiteral("bytes %1").arg(quote(step.bytes));
+            if (!step.bytes.isEmpty()) {
+                line += QStringLiteral("bytes %1").arg(quote(step.bytes));
+            } else if (!step.expression.isEmpty()) {
+                line += QStringLiteral("expr(%1)").arg(step.expression);
+                const QString ext = formatExtract(step.extract);
+                if (!ext.isEmpty())
+                    line += QStringLiteral(" extract %1").arg(ext);
+            } else {
+                line += formatCheck(step.extract, step.condition);
+            }
             line += QStringLiteral(" timeout %1").arg(formatDuration(step.timeoutMs));
             if (step.retries > 0) {
                 line += QStringLiteral(" retries %1").arg(step.retries);
@@ -192,31 +200,61 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
         }
 
         case Step::Type::If: {
-            QString head = prefix + QStringLiteral("if ");
-            if (!step.variable.isEmpty())
-                head += QStringLiteral("var %1 ").arg(step.variable);
-            head += formatCheck(step.extract, step.condition) + QStringLiteral(" {");
-            lines.append(head);
+            auto formatIfCond = [](const Step &s) {
+                if (!s.expression.isEmpty())
+                    return QStringLiteral("expr(%1)").arg(s.expression);
+                QString cond;
+                if (!s.variable.isEmpty())
+                    cond += QStringLiteral("var %1 ").arg(s.variable);
+                cond += formatCheck(s.extract, s.condition);
+                return cond;
+            };
+            lines.append(QStringLiteral("%1if %2 {").arg(prefix, formatIfCond(step)));
             formatSteps(step.thenSteps, indent + 1, lines);
-            if (step.elseSteps.empty()) {
+            const Step *cur = &step;
+            while (cur->elseSteps.size() == 1 && cur->elseSteps[0].type == Step::Type::If
+                   && cur->elseSteps[0].id.isEmpty()) {
+                cur = &cur->elseSteps[0];
+                lines.append(QStringLiteral("%1} else if %2 {").arg(pad, formatIfCond(*cur)));
+                formatSteps(cur->thenSteps, indent + 1, lines);
+            }
+            if (cur->elseSteps.empty()) {
                 lines.append(pad + QStringLiteral("}"));
             } else {
                 lines.append(pad + QStringLiteral("} else {"));
-                formatSteps(step.elseSteps, indent + 1, lines);
+                formatSteps(cur->elseSteps, indent + 1, lines);
                 lines.append(pad + QStringLiteral("}"));
             }
             break;
         }
 
         case Step::Type::Repeat: {
-            QString head = prefix + QStringLiteral("repeat");
-            if (step.times > 0)
-                head += QStringLiteral(" %1").arg(step.times);
-            if (step.hasUntil) {
-                head += QStringLiteral(" until ");
-                if (!step.variable.isEmpty())
-                    head += QStringLiteral("var %1 ").arg(step.variable);
-                head += formatCheck(step.extract, step.condition);
+            QString head = prefix;
+            if (step.whileMode) {
+                head += QStringLiteral("while ");
+                if (!step.expression.isEmpty()) {
+                    head += QStringLiteral("expr(%1)").arg(step.expression);
+                } else {
+                    if (!step.variable.isEmpty())
+                        head += QStringLiteral("var %1 ").arg(step.variable);
+                    head += formatCheck(step.extract, step.condition);
+                }
+                if (step.times > 0)
+                    head += QStringLiteral(" max %1").arg(step.times);
+            } else {
+                head += QStringLiteral("repeat");
+                if (step.times > 0)
+                    head += QStringLiteral(" %1").arg(step.times);
+                if (step.hasUntil) {
+                    head += QStringLiteral(" until ");
+                    if (!step.expression.isEmpty()) {
+                        head += QStringLiteral("expr(%1)").arg(step.expression);
+                    } else {
+                        if (!step.variable.isEmpty())
+                            head += QStringLiteral("var %1 ").arg(step.variable);
+                        head += formatCheck(step.extract, step.condition);
+                    }
+                }
             }
             head += QStringLiteral(" {");
             lines.append(head);
@@ -224,6 +262,14 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             lines.append(pad + QStringLiteral("}"));
             break;
         }
+
+        case Step::Type::Break:
+            lines.append(prefix + QStringLiteral("break"));
+            break;
+
+        case Step::Type::Continue:
+            lines.append(prefix + QStringLiteral("continue"));
+            break;
 
         case Step::Type::Goto:
             lines.append(QStringLiteral("%1goto %2").arg(prefix, quote(step.gotoTarget)));
@@ -241,12 +287,17 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             QString line = QStringLiteral("%1return %2").arg(prefix, step.success ? QStringLiteral("ok") : QStringLiteral("fail"));
             if (!step.message.isEmpty())
                 line += QLatin1Char(' ') + quote(step.message);
+            if (!step.value.isEmpty())
+                line += QStringLiteral(" value %1").arg(quote(step.value));
             lines.append(line);
             break;
         }
 
         case Step::Type::Call: {
-            QString line = QStringLiteral("%1call %2").arg(prefix, step.flow);
+            QString line = prefix;
+            if (!step.saveAs.isEmpty())
+                line += QStringLiteral("%1 = ").arg(step.saveAs);
+            line += QStringLiteral("call %1").arg(step.flow);
             if (!step.callArgs.isEmpty()) {
                 QStringList args;
                 for (const auto &[k, v] : step.callArgs)
@@ -383,6 +434,7 @@ struct Token
         String,
         Number,
         Symbol,
+        Expr,
     };
     Kind kind = Kind::Eof;
     QString text;
@@ -560,12 +612,51 @@ private:
                 m_tokens.append(Token{Token::Kind::Number, m_src.mid(start, i - start), line});
                 continue;
             }
-            // 标识符
+            // 标识符（特殊识别 expr(...) 原始 JS 表达式块）
             if (c.isLetter() || c == QLatin1Char('_')) {
                 const int start = i;
                 while (i < n && (m_src.at(i).isLetterOrNumber() || m_src.at(i) == QLatin1Char('_') || m_src.at(i) == QLatin1Char('-')))
                     ++i;
-                m_tokens.append(Token{Token::Kind::Ident, m_src.mid(start, i - start), line});
+                const QString word = m_src.mid(start, i - start);
+                if (word == QLatin1String("expr") && i < n && m_src.at(i) == QLatin1Char('(')) {
+                    const int startLine = line;
+                    ++i;  // skip '('
+                    int depth = 1;
+                    const int bodyStart = i;
+                    QChar quoteChar;
+                    while (i < n && depth > 0) {
+                        const QChar ch = m_src.at(i);
+                        if (ch == QLatin1Char('\n'))
+                            ++line;
+                        if (!quoteChar.isNull()) {
+                            if (ch == QLatin1Char('\\') && i + 1 < n) {
+                                i += 2;
+                                continue;
+                            }
+                            if (ch == quoteChar)
+                                quoteChar = QChar();
+                            ++i;
+                            continue;
+                        }
+                        if (ch == QLatin1Char('"') || ch == QLatin1Char('\'') || ch == QLatin1Char('`')) {
+                            quoteChar = ch;
+                        } else if (ch == QLatin1Char('(')) {
+                            ++depth;
+                        } else if (ch == QLatin1Char(')')) {
+                            --depth;
+                            if (depth == 0)
+                                break;
+                        }
+                        ++i;
+                    }
+                    if (depth != 0)
+                        return fail(startLine, QObject::tr("expr(...) 缺少结束括号「)」"));
+                    const QString body = m_src.mid(bodyStart, i - bodyStart).trimmed();
+                    ++i;  // skip ')'
+                    m_tokens.append(Token{Token::Kind::Expr, body, startLine});
+                    continue;
+                }
+                m_tokens.append(Token{Token::Kind::Ident, word, line});
                 continue;
             }
             // 双字符运算符
@@ -907,6 +998,12 @@ private:
         if (consumeIdent(QStringLiteral("bytes"))) {
             if (!readString(&step->bytes, QObject::tr("等待字节模式")))
                 return false;
+        } else if (peek().kind == Token::Kind::Expr) {
+            step->expression = next().text;
+            if (consumeIdent(QStringLiteral("extract"))) {
+                if (!parseExtract(&step->extract))
+                    return false;
+            }
         } else {
             if (!parseCheck(&step->extract, &step->condition))
                 return false;
@@ -1034,6 +1131,69 @@ private:
         return parseOnFail(&step->continueOnFail);
     }
 
+    bool parseCallStep(Step *step, const QString &saveAs)
+    {
+        step->type = Step::Type::Call;
+        step->saveAs = saveAs;
+        if (!readIdentOrString(&step->flow, QObject::tr("子流程编号")))
+            return false;
+        if (consumeSymbol(QStringLiteral("("))) {
+            if (!consumeSymbol(QStringLiteral(")"))) {
+                for (;;) {
+                    QString argName, argVal;
+                    if (!readIdent(&argName, QObject::tr("参数名")))
+                        return false;
+                    if (!expectSymbol(QStringLiteral("=")))
+                        return false;
+                    if (!readScalar(&argVal))
+                        return false;
+                    step->callArgs.append({argName, argVal});
+                    if (consumeSymbol(QStringLiteral(","))) {
+                        if (peekSymbol(QStringLiteral(")"))) { next(); break; }
+                        continue;
+                    }
+                    if (!expectSymbol(QStringLiteral(")")))
+                        return false;
+                    break;
+                }
+            }
+        }
+        return parseOnFail(&step->continueOnFail);
+    }
+
+    bool parseIfStep(Step *step)
+    {
+        step->type = Step::Type::If;
+        if (peek().kind == Token::Kind::Expr) {
+            step->expression = next().text;
+        } else {
+            if (consumeIdent(QStringLiteral("var"))) {
+                if (!readIdent(&step->variable, QObject::tr("变量名")))
+                    return false;
+            }
+            if (!parseCheck(&step->extract, &step->condition))
+                return false;
+        }
+        if (!expectSymbol(QStringLiteral("{")))
+            return false;
+        if (!parseBlock(step->thenSteps))
+            return false;
+        if (consumeIdent(QStringLiteral("else"))) {
+            if (consumeIdent(QStringLiteral("if"))) {
+                Step nested;
+                if (!parseIfStep(&nested))
+                    return false;
+                step->elseSteps.push_back(std::move(nested));
+            } else {
+                if (!expectSymbol(QStringLiteral("{")))
+                    return false;
+                if (!parseBlock(step->elseSteps))
+                    return false;
+            }
+        }
+        return true;
+    }
+
     bool parseStep(Step *step)
     {
         if (consumeSymbol(QStringLiteral("@"))) {
@@ -1042,7 +1202,7 @@ private:
         }
 
         // 左值赋值前缀：
-        //   VAR = wait ... / run ... / http ... / script ... / calc "..." / "..."
+        //   VAR = wait ... / call ... / run ... / http ... / script ... / calc "..." / "..."
         //   OUT, CODE = run ... / http ...
         if (peek().kind == Token::Kind::Ident
             && (peekSymbol(QStringLiteral("="), 1)
@@ -1057,6 +1217,11 @@ private:
                 if (!second.isEmpty())
                     return fail(peek().line, QObject::tr("wait 语句只能赋值给一个变量"));
                 return parseWaitStep(step, saveAs);
+            }
+            if (consumeIdent(QStringLiteral("call"))) {
+                if (!second.isEmpty())
+                    return fail(peek().line, QObject::tr("call 语句只能赋值给一个变量"));
+                return parseCallStep(step, saveAs);
             }
             if (consumeIdent(QStringLiteral("run")))
                 return parseRunStep(step, saveAs, second);
@@ -1081,6 +1246,8 @@ private:
         const Token &kw = peek();
         if (consumeIdent(QStringLiteral("wait")))
             return parseWaitStep(step, QString());
+        if (consumeIdent(QStringLiteral("call")))
+            return parseCallStep(step, QString());
         if (consumeIdent(QStringLiteral("run")))
             return parseRunStep(step, QString(), QString());
         if (consumeIdent(QStringLiteral("http")))
@@ -1126,25 +1293,29 @@ private:
             return readDurationMs(&step->ms, QObject::tr("延时时长"));
         }
 
-        if (consumeIdent(QStringLiteral("if"))) {
-            step->type = Step::Type::If;
-            if (consumeIdent(QStringLiteral("var"))) {
-                if (!readIdent(&step->variable, QObject::tr("变量名")))
+        if (consumeIdent(QStringLiteral("if")))
+            return parseIfStep(step);
+
+        if (consumeIdent(QStringLiteral("while"))) {
+            step->type = Step::Type::Repeat;
+            step->whileMode = true;
+            if (peek().kind == Token::Kind::Expr) {
+                step->expression = next().text;
+            } else {
+                if (consumeIdent(QStringLiteral("var"))) {
+                    if (!readIdent(&step->variable, QObject::tr("变量名")))
+                        return false;
+                }
+                if (!parseCheck(&step->extract, &step->condition))
                     return false;
             }
-            if (!parseCheck(&step->extract, &step->condition))
-                return false;
+            if (consumeIdent(QStringLiteral("max"))) {
+                if (!readInt(&step->times, QObject::tr("最大循环次数")))
+                    return false;
+            }
             if (!expectSymbol(QStringLiteral("{")))
                 return false;
-            if (!parseBlock(step->thenSteps))
-                return false;
-            if (consumeIdent(QStringLiteral("else"))) {
-                if (!expectSymbol(QStringLiteral("{")))
-                    return false;
-                if (!parseBlock(step->elseSteps))
-                    return false;
-            }
-            return true;
+            return parseBlock(step->repeatSteps);
         }
 
         if (consumeIdent(QStringLiteral("repeat"))) {
@@ -1155,16 +1326,30 @@ private:
             }
             if (consumeIdent(QStringLiteral("until"))) {
                 step->hasUntil = true;
-                if (consumeIdent(QStringLiteral("var"))) {
-                    if (!readIdent(&step->variable, QObject::tr("变量名")))
+                if (peek().kind == Token::Kind::Expr) {
+                    step->expression = next().text;
+                } else {
+                    if (consumeIdent(QStringLiteral("var"))) {
+                        if (!readIdent(&step->variable, QObject::tr("变量名")))
+                            return false;
+                    }
+                    if (!parseCheck(&step->extract, &step->condition))
                         return false;
                 }
-                if (!parseCheck(&step->extract, &step->condition))
-                    return false;
             }
             if (!expectSymbol(QStringLiteral("{")))
                 return false;
             return parseBlock(step->repeatSteps);
+        }
+
+        if (consumeIdent(QStringLiteral("break"))) {
+            step->type = Step::Type::Break;
+            return true;
+        }
+
+        if (consumeIdent(QStringLiteral("continue"))) {
+            step->type = Step::Type::Continue;
+            return true;
         }
 
         if (consumeIdent(QStringLiteral("goto"))) {
@@ -1193,35 +1378,11 @@ private:
                 return fail(peek().line, QObject::tr("return 后应写 ok 或 fail"));
             if (peek().kind == Token::Kind::String)
                 step->message = next().text;
-            return true;
-        }
-
-        if (consumeIdent(QStringLiteral("call"))) {
-            step->type = Step::Type::Call;
-            if (!readIdentOrString(&step->flow, QObject::tr("子流程编号")))
-                return false;
-            if (consumeSymbol(QStringLiteral("("))) {
-                if (!consumeSymbol(QStringLiteral(")"))) {
-                    for (;;) {
-                        QString argName, argVal;
-                        if (!readIdent(&argName, QObject::tr("参数名")))
-                            return false;
-                        if (!expectSymbol(QStringLiteral("=")))
-                            return false;
-                        if (!readScalar(&argVal))
-                            return false;
-                        step->callArgs.append({argName, argVal});
-                        if (consumeSymbol(QStringLiteral(","))) {
-                            if (peekSymbol(QStringLiteral(")"))) { next(); break; }
-                            continue;
-                        }
-                        if (!expectSymbol(QStringLiteral(")")))
-                            return false;
-                        break;
-                    }
-                }
+            if (consumeIdent(QStringLiteral("value"))) {
+                if (!readScalar(&step->value))
+                    return false;
             }
-            return parseOnFail(&step->continueOnFail);
+            return true;
         }
 
         if (consumeIdent(QStringLiteral("transfer"))) {

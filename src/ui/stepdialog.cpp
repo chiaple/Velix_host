@@ -108,15 +108,32 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             allVariables.insert(name, tr("运行中赋值"));
     }
     const QStringList variableNames = allVariables.keys();
-    // 判断 / 循环结束条件：判断哪个(最近等到的那一行，或者一个变量)
+    auto makeExprField = [&](const QString &placeholder) {
+        m_expr = new QLineEdit(step.expression, this);
+        m_expr->setObjectName(QStringLiteral("stepExpr"));
+        m_expr->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        m_expr->setPlaceholderText(placeholder);
+        m_exprNote = new QLabel(tr("JavaScript 布尔表达式：支持 &&、||、!、括号、变量名、line（文本行）、ch(\"通道名\")；"
+                                   "例如 line.includes(\"OK\") || line.includes(\"ERR\")"),
+                                this);
+        m_exprNote->setProperty("role", "note");
+        m_exprNote->setWordWrap(true);
+        connect(m_expr, &QLineEdit::textChanged, this, &StepDialog::refresh);
+    };
+    // 判断 / 循环条件：判断哪个(最近等到的那一行，一个变量，或 JS 表达式)
     auto addCheckSource = [&] {
         m_checkSource = new QComboBox(this);
+        m_checkSource->setObjectName(QStringLiteral("checkSource"));
         m_checkSource->addItem(tr("上一「等待」步骤匹配的文本行"));
         m_checkSource->addItem(tr("变量值"));
-        m_checkSource->setCurrentIndex(step.variable.isEmpty() ? 0 : 1);
+        m_checkSource->addItem(tr("表达式（JS）"));
+        m_checkSource->setCurrentIndex(!step.expression.isEmpty() ? 2 : step.variable.isEmpty() ? 0 : 1);
         m_checkVariable = variableNameBox(variableNames, step.variable, this);
+        makeExprField(tr("例如 FLASH_CRC != FLASH_TARGET && RETRY < 3"));
         m_form->addRow(tr("判断对象"), m_checkSource);
         m_form->addRow(tr("变量"), m_checkVariable);
+        m_form->addRow(tr("表达式"), m_expr);
+        m_form->addRow(QString(), m_exprNote);
         connect(m_checkSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_checkVariable, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
     };
@@ -239,12 +256,13 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_saveAs = new QLineEdit(step.saveAs, this);
         m_saveAs->setPlaceholderText(tr("可以不填；填了后面用 ${名字} 取值"));
         m_saveAs->setToolTip(tr("等待成功后，将按上方取值方式提取的值存入此变量(未设置取值方式时为整行)"));
-        // 等什么：设备回一行文字(上面的取值 + 条件)，还是二进制应答(按字节等)
+        // 等什么：设备回一行文字(取值 + 条件)、二进制应答(按字节等)、或表达式条件
         m_waitKind = new QComboBox(this);
         m_waitKind->setObjectName(QStringLiteral("waitKind"));
         m_waitKind->addItem(tr("设备返回的文本行"));
         m_waitKind->addItem(tr("字节(二进制应答)"));
-        m_waitKind->setCurrentIndex(step.bytes.isEmpty() ? 0 : 1);
+        m_waitKind->addItem(tr("表达式条件（JS）"));
+        m_waitKind->setCurrentIndex(!step.bytes.isEmpty() ? 1 : !step.expression.isEmpty() ? 2 : 0);
         m_bytes = new QLineEdit(step.bytes, this);
         m_bytes->setObjectName(QStringLiteral("waitBytes"));
         m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -255,11 +273,14 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                  this);
         m_bytesNote->setProperty("role", "note");
         m_bytesNote->setWordWrap(true);
+        makeExprField(tr("例如 line.includes(\"OK\") || line.includes(\"ERR\")"));
 
         m_form->addRow(tr("等待内容"), m_waitKind);
         m_form->addRow(m_match);
         m_form->addRow(tr("字节"), m_bytes);
         m_form->addRow(QString(), m_bytesNote);
+        m_form->addRow(tr("表达式"), m_expr);
+        m_form->addRow(QString(), m_exprNote);
         m_form->addRow(tr("超时时间"), m_timeout);
         m_form->addRow(tr("重试次数"), m_retries);
         m_form->addRow(QString(), m_resend);
@@ -280,26 +301,40 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_times->setSuffix(tr(" 次"));
         m_times->setSpecialValueText(tr("不限次数"));  // 0 显示成这几个字
         m_times->setValue(step.times);
-        m_until = new QCheckBox(tr("满足条件时结束循环"), this);
-        m_until->setToolTip(tr("每轮循环结束后判断是否满足结束条件"));
-        m_until->setChecked(step.hasUntil);
+        m_repeatMode = new QComboBox(this);
+        m_repeatMode->setObjectName(QStringLiteral("repeatMode"));
+        m_repeatMode->addItem(tr("仅按固定次数"));
+        m_repeatMode->addItem(tr("满足条件时结束循环（until）"));
+        m_repeatMode->addItem(tr("当条件满足时循环（while）"));
+        m_repeatMode->setCurrentIndex(step.whileMode ? 2 : step.hasUntil ? 1 : 0);
         m_match = new MatchEditor(this);
         m_match->setVariables(allVariables);
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
         auto *note = new QLabel(tr("循环体内的步骤请在流程编辑窗口中该步骤下方添加。循环中应包含「等待」或「延时」步骤，"
-                                   "避免连续执行过多步骤被判定为死循环而中止。如需提前结束循环，可在判断分支中使用「跳转」跳至循环后续步骤"),
+                                   "避免连续执行过多步骤被判定为死循环而中止。如需提前结束或跳过本轮，可在循环内添加「跳出循环」或「继续循环」步骤"),
                                 this);
         note->setProperty("role", "note");
         note->setWordWrap(true);
         HelpText::attach(note);
-        m_form->addRow(tr("循环次数"), m_times);
-        m_form->addRow(QString(), m_until);
+        m_form->addRow(tr("循环方式"), m_repeatMode);
+        m_form->addRow(tr("最大次数"), m_times);
         addCheckSource();
         m_form->addRow(m_match);
         m_form->addRow(note);
         connect(m_times, &QSpinBox::valueChanged, this, &StepDialog::refresh);
-        connect(m_until, &QCheckBox::toggled, this, &StepDialog::refresh);
+        connect(m_repeatMode, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
+        break;
+    }
+    case Step::Type::Break:
+    case Step::Type::Continue: {
+        auto *note = new QLabel(step.type == Step::Type::Break
+                                    ? tr("立即跳出当前所在的最内层循环，继续执行循环后面的步骤。")
+                                    : tr("跳过本次循环剩余步骤，直接进入下一轮循环条件判断。"),
+                                this);
+        note->setProperty("role", "note");
+        note->setWordWrap(true);
+        m_form->addRow(note);
         break;
     }
     case Step::Type::Goto: {
@@ -533,6 +568,13 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         messageRow->addWidget(messageVariable);
         m_form->addRow(step.type == Step::Type::Log ? tr("内容") : tr("说明"), messageRow);
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        if (step.type == Step::Type::Return) {
+            m_returnValue = new QLineEdit(step.value, this);
+            m_returnValue->setObjectName(QStringLiteral("returnValue"));
+            m_returnValue->setPlaceholderText(tr("可选；供调用方保存到变量，支持 ${变量}"));
+            m_form->addRow(tr("返回值"), withVariableButton(m_returnValue, allVariables, this));
+            connect(m_returnValue, &QLineEdit::textChanged, this, &StepDialog::refresh);
+        }
         if (step.type == Step::Type::Log) {
             // 命令行里这一行的颜色：比如「CRC 正确」绿色、「CRC 不对」红色，扫一眼就知道结果
             // 每项前面一个小色块；最后「自定义…」打开调色板选任意颜色(存成 #rrggbb)
@@ -641,14 +683,19 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_callArgsForm = new QFormLayout(m_callArgsBox);
         m_callArgsForm->setContentsMargins(0, 0, 0, 0);
         m_callArgsForm->setSpacing(6);
+        m_saveAs = new QLineEdit(step.saveAs, this);
+        m_saveAs->setObjectName(QStringLiteral("callSaveAs"));
+        m_saveAs->setPlaceholderText(tr("可选；接收子流程返回的值"));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("当前流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         m_form->addRow(tr("调用流程"), m_flow);
         m_form->addRow(tr("传入参数"), m_callArgsBox);
+        m_form->addRow(tr("保存到变量"), m_saveAs);
         m_form->addRow(tr("子流程失败处理"), m_onFail);
         rebuildCallArgs(step.callArgs);
+        connect(m_saveAs, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_flow, &QComboBox::currentIndexChanged, this, [this] {
             rebuildCallArgs({});
             refresh();
@@ -790,25 +837,27 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::If: {
         Automation::Extract extract;
         Automation::Condition condition;
-        if (m_waitKind && m_waitKind->currentIndex() == 1) {  // 按字节等：不要取值、条件
-            json.remove("extract");
-            json.remove("condition");
-            json.remove("match");
+        json.remove("bytes");
+        json.remove("expr");
+        json.remove("match");
+        json.remove("extract");
+        json.remove("condition");
+        json.remove("variable");
+        if (m_step.type == Step::Type::Wait && m_waitKind && m_waitKind->currentIndex() == 1) {  // 按字节等
             json.insert("bytes", m_bytes->text().trimmed());
+        } else if ((m_step.type == Step::Type::Wait && m_waitKind && m_waitKind->currentIndex() == 2)
+                   || (m_step.type == Step::Type::If && m_checkSource && m_checkSource->currentIndex() == 2)) {
+            json.insert("expr", m_expr->text().trimmed());
         } else {
-            json.remove("bytes");
             if (m_match->value(&extract, &condition, nullptr)) {
                 json.insert("extract", extract.toJson());
                 json.insert("condition", condition.toJson());
             }
-        }
-        if (m_step.type == Step::Type::If) {
-            if (m_checkSource->currentIndex() == 1)
+            if (m_step.type == Step::Type::If && m_checkSource->currentIndex() == 1)
                 json.insert("variable", m_checkVariable->currentText().trimmed());
-            else
-                json.remove("variable");
-            break;
         }
+        if (m_step.type == Step::Type::If)
+            break;
         json.insert("timeoutMs", m_timeout->value());
         json.insert("retries", m_retries->value());
         json.insert("resend", m_resend->isChecked());
@@ -828,20 +877,29 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::Repeat: {
         json.insert("times", m_times->value());
         json.remove("until");
-        if (m_until->isChecked()) {
-            Automation::Extract extract;
-            Automation::Condition condition;
-            QJsonObject until;
-            if (m_match->value(&extract, &condition, nullptr)) {
-                until.insert("extract", extract.toJson());
-                until.insert("condition", condition.toJson());
+        json.remove("while");
+        const int mode = m_repeatMode->currentIndex();
+        if (mode == 1 || mode == 2) {
+            QJsonObject cond;
+            if (m_checkSource->currentIndex() == 2) {
+                cond.insert("expr", m_expr->text().trimmed());
+            } else {
+                Automation::Extract extract;
+                Automation::Condition condition;
+                if (m_match->value(&extract, &condition, nullptr)) {
+                    cond.insert("extract", extract.toJson());
+                    cond.insert("condition", condition.toJson());
+                }
+                if (m_checkSource->currentIndex() == 1)
+                    cond.insert("variable", m_checkVariable->currentText().trimmed());
             }
-            if (m_checkSource->currentIndex() == 1)
-                until.insert("variable", m_checkVariable->currentText().trimmed());
-            json.insert("until", until);
+            json.insert(mode == 2 ? "while" : "until", cond);
         }
         break;
     }
+    case Step::Type::Break:
+    case Step::Type::Continue:
+        break;
     case Step::Type::Goto:
         json.insert("target", m_gotoTarget->currentText().trimmed());
         break;
@@ -921,6 +979,9 @@ QJsonObject StepDialog::buildJson() const
     case Step::Type::Return:
         json.insert("result", m_success->currentIndex() == 0 ? "success" : "fail");
         json.insert("message", m_message->text());
+        json.remove("value");
+        if (m_returnValue && !m_returnValue->text().isEmpty())
+            json.insert("value", m_returnValue->text());
         break;
     case Step::Type::Sound:
         json.insert("sound", m_sound->currentData().toString());
@@ -934,8 +995,12 @@ QJsonObject StepDialog::buildJson() const
             if (!val.isEmpty())
                 args.insert(pName, val);
         }
+        json.remove("args");
         if (!args.isEmpty())
             json.insert("args", args);
+        json.remove("saveAs");
+        if (m_saveAs && !m_saveAs->text().trimmed().isEmpty())
+            json.insert("saveAs", m_saveAs->text().trimmed());
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
     }
@@ -1026,14 +1091,18 @@ void StepDialog::refresh()
     }
     if (m_onTimeout)
         m_form->setRowVisible(m_gotoTarget, m_onTimeout->currentIndex() == 2);
+    const bool checkExpr = m_checkSource && m_checkSource->currentIndex() == 2;
+    const bool checkingRepeat = !m_repeatMode || m_repeatMode->currentIndex() != 0;
     if (m_checkSource) {
-        // 循环：没勾「满足条件就结束」时，判断哪个、条件都藏起来
-        const bool checking = !m_until || m_until->isChecked();
-        m_form->setRowVisible(m_checkSource, checking);
-        m_form->setRowVisible(m_checkVariable, checking && m_checkSource->currentIndex() == 1);
-        m_form->setRowVisible(m_match, checking);
-        if (m_until && !m_until->isChecked() && m_times->value() == 0)
-            error = tr("选择「不限次数」时须启用「满足条件时结束循环」，否则无法终止");
+        m_form->setRowVisible(m_checkSource, checkingRepeat);
+        m_form->setRowVisible(m_checkVariable, checkingRepeat && m_checkSource->currentIndex() == 1);
+        m_form->setRowVisible(m_expr, checkingRepeat && checkExpr);
+        m_form->setRowVisible(m_exprNote, checkingRepeat && checkExpr && HelpText::shown());
+        m_form->setRowVisible(m_match, checkingRepeat && !checkExpr);
+        if (m_repeatMode && m_repeatMode->currentIndex() == 0 && m_times->value() == 0)
+            error = tr("选择「不限次数」时须设置循环条件（until 或 while），否则无法终止");
+        if (checkingRepeat && checkExpr && m_expr->text().trimmed().isEmpty() && error.isEmpty())
+            error = tr("请输入条件表达式");
     }
     if ((m_step.type == Step::Type::Goto || (m_onTimeout && m_onTimeout->currentIndex() == 2))
         && m_gotoTarget->currentText().trimmed().isEmpty() && error.isEmpty())
@@ -1042,16 +1111,22 @@ void StepDialog::refresh()
     if (m_step.type == Step::Type::Notify && m_message->text().trimmed().isEmpty() && error.isEmpty())
         error = tr("请输入提示内容");
     const bool waitBytes = m_waitKind && m_waitKind->currentIndex() == 1;
+    const bool waitExpr = m_waitKind && m_waitKind->currentIndex() == 2;
     if (m_waitKind) {
-        m_form->setRowVisible(m_match, !waitBytes);
+        m_form->setRowVisible(m_match, !waitBytes && !waitExpr);
         m_form->setRowVisible(m_bytes, waitBytes);
         m_form->setRowVisible(m_bytesNote, waitBytes && HelpText::shown());
+        m_form->setRowVisible(m_expr, waitExpr);
+        m_form->setRowVisible(m_exprNote, waitExpr && HelpText::shown());
         m_saveAs->setToolTip(waitBytes ? tr("等待成功后，将收到的字节(形如 AA 55 01 00)存入此变量")
-                                       : tr("等待成功后，将按上方取值方式提取的值存入此变量(未设置取值方式时为整行)"));
+                             : waitExpr ? tr("等待成功后，将匹配到的整行文本存入此变量")
+                                        : tr("等待成功后，将按上方取值方式提取的值存入此变量(未设置取值方式时为整行)"));
         if (waitBytes && m_bytes->text().trimmed().isEmpty() && error.isEmpty())
             error = tr("请填写要等待的字节，例如 79");
+        if (waitExpr && m_expr->text().trimmed().isEmpty() && error.isEmpty())
+            error = tr("请输入等待条件表达式");
     }
-    if (m_match && !waitBytes && error.isEmpty() && (!m_until || m_until->isChecked()))
+    if (m_match && !waitBytes && !waitExpr && !checkExpr && error.isEmpty() && checkingRepeat)
         m_match->value(nullptr, nullptr, &error);
 
     // 上面那些常见的先用好懂的话说；其余交给引擎自己的检查
