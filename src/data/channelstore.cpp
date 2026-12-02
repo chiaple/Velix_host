@@ -6,8 +6,6 @@
 #include <cmath>
 #include <limits>
 
-#include <limits>
-
 namespace {
 
 // 通道颜色，按顺序循环使用。在深色背景上都看得清，相邻两个颜色差别明显
@@ -43,16 +41,27 @@ float ChannelStore::valueAt(int index, qint64 frameNumber) const
 
 void ChannelStore::appendFrames(const QList<QList<float>> &frames)
 {
-    if (!frames.isEmpty())
-        emit actualInputStarting();
-    for (const QList<float> &frame : frames) {
-        ensureChannels(int(qMin<qsizetype>(frame.size(), kMaxChannels)));
+    if (frames.isEmpty())
+        return;
+    emit actualInputStarting();
 
-        for (Channel &channel : m_channels)
-            channel.samples.push(channel.staticChannel ? channel.heldValue : kNaN);  // 静态通道：每帧补上记住的值
-        for (int i = 0; i < actualChannelCount() && i < frame.size(); ++i) {
-            auto &samples = m_channels[size_t(actualChannelIndex(i))].samples;
-            samples.setAt(samples.size() - 1, frame[i]);
+    qsizetype maxWidth = 0;
+    for (const QList<float> &frame : frames)
+        maxWidth = qMax(maxWidth, frame.size());
+    ensureChannels(int(qMin<qsizetype>(maxWidth, kMaxChannels)));
+
+    const int actualCount = actualChannelCount();
+    const bool hasVirtual = int(m_channels.size()) > actualCount;
+    for (const QList<float> &frame : frames) {
+        // 实际通道直接 push 真实值(缺路补 NaN)，不再先 push NaN 再 setAt 写两遍
+        for (int i = 0; i < actualCount; ++i) {
+            m_channels[size_t(m_actualIndices[size_t(i)])].samples.push(i < frame.size() ? frame[i] : kNaN);
+        }
+        if (hasVirtual) {
+            for (Channel &channel : m_channels) {
+                if (channel.virtualChannel)
+                    channel.samples.push(channel.staticChannel ? channel.heldValue : kNaN);  // 静态通道：每帧补上记住的值
+            }
         }
         ++m_totalFrames;
     }

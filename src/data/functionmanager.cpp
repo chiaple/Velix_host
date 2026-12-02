@@ -107,6 +107,9 @@ FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     connect(&m_idleTimer, &QTimer::timeout, this, &FunctionManager::onIdle);
     m_idleTimer.start();
 
+    // 通道名 / 地址 / 数量变化时让名字→列号映射缓存失效
+    connect(store, &ChannelStore::channelsChanged, this, [this] { m_columnsDirty = true; });
+
     // 数据中心删了一个(虚拟)通道：它后面的通道编号都往前挪了一位，这边记着的输出编号跟着减一
     connect(store, &ChannelStore::virtualChannelRemoved, this, [this](int index) {
         for (const auto &runtime : m_functions) {
@@ -718,6 +721,33 @@ void FunctionManager::refreshVariables()
         m_variables = m_variableSource();
 }
 
+void FunctionManager::rebuildColumnsCache(int staticWidth)
+{
+    m_columnsCache.clear();
+    // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找。
+    // ctx.value() 按地址(Modbus 40001)、设备给的名字、显示的名字都能取；重名时显示的名字优先(最后写)
+    for (int i = 0; i < m_store->actualChannelCount(); ++i) {
+        const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
+        if (!channel.address.isEmpty())
+            m_columnsCache.insert(channel.address, i);
+        m_columnsCache.insert(channel.deviceName, i);
+        m_columnsCache.insert(channel.name, i);
+    }
+    if (staticWidth >= 0) {
+        int staticOffset = 0;
+        for (int c = 0; c < m_store->count(); ++c) {
+            const ChannelStore::Channel &channel = m_store->channel(c);
+            if (!channel.staticChannel)
+                continue;
+            m_columnsCache.insert(channel.deviceName, staticWidth + staticOffset);
+            m_columnsCache.insert(channel.name, staticWidth + staticOffset);
+            ++staticOffset;
+        }
+    }
+    m_cachedStaticWidth = staticWidth;
+    m_columnsDirty = false;
+}
+
 void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double seconds, qint64 firstFrame)
 {
     if (frames.isEmpty() || !std::isfinite(seconds) || seconds < 0)
@@ -755,30 +785,19 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         emit definitionsReplaced();
     }
 
-    // 名字 → 帧里第几路，这一批帧共用一张表(以前每帧建一张、每个 function 再拷一份，5000 帧/秒时比脚本本身还费时间)。
-    // 帧里的第 i 路不一定是数据中心的第 i 个通道(function 的输出可能排在前面)，按实际通道的编号找。
-    // ctx.value() 按地址(Modbus 40001)、设备给的名字、显示的名字都能取；重名时显示的名字优先(最后写)
-    QHash<QString, int> columns;
-    for (int i = 0; i < m_store->actualChannelCount(); ++i) {
-        const ChannelStore::Channel &channel = m_store->channel(m_store->actualChannelIndex(i));
-        if (!channel.address.isEmpty())
-            columns.insert(channel.address, i);
-        columns.insert(channel.deviceName, i);
-        columns.insert(channel.name, i);
-    }
     // 静态通道(#VAL)不在设备帧里：把它们记住的值接在每一帧后面，ctx.value("模式") 照样取得到
     QList<QList<float>> withStatic;
+    int staticWidth = -1;
     if (m_store->staticChannelCount() > 0) {
         int width = m_store->actualChannelCount();
         for (const QList<float> &row : frames)
             width = qMax(width, int(row.size()));
+        staticWidth = width;
         QList<float> held;
         for (int c = 0; c < m_store->count(); ++c) {
             const ChannelStore::Channel &channel = m_store->channel(c);
             if (!channel.staticChannel)
                 continue;
-            columns.insert(channel.deviceName, width + int(held.size()));
-            columns.insert(channel.name, width + int(held.size()));
             held.append(channel.heldValue);
         }
         withStatic.reserve(frames.size());
@@ -788,6 +807,9 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
             withStatic.append(std::move(row));
         }
     }
+    // 名字 → 帧里第几路：只在 channelsChanged 或静态通道起始偏移变了时重建，平时直接复用缓存(QHash 隐式共享)
+    if (m_columnsDirty || m_cachedStaticWidth != staticWidth)
+        rebuildColumnsCache(staticWidth);
     const QList<QList<float>> &rows = withStatic.isEmpty() ? frames : withStatic;
 
     if (m_worker) {
@@ -802,7 +824,7 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
             if (runtime->definition.enabled && runtime->error.isEmpty())
                 job.ids.append(runtime->id);
         }
-        job.columns = std::move(columns);
+        job.columns = m_columnsCache;
         // 按文件时间算的(打开 CSV、回放录制)：要一帧不落地算完、马上能用，等后台算好再往下走
         post(std::move(job), m_inputTimestamp >= 0);
         return;
@@ -814,7 +836,7 @@ void FunctionManager::processFramesAt(const QList<QList<float>> &frames, double 
         const qint64 frame = firstFrame + fi;
         const double time = rate > 0 ? start + double(fi + 1) / rate : seconds;
         for (int fn = 0; fn < int(m_functions.size()); ++fn) {
-            run(fn, frame, time, rate, &columns, &row,
+            run(fn, frame, time, rate, &m_columnsCache, &row,
                 [this, frame](int index, float value) { m_store->setSampleAtFrame(index, frame, value); });
         }
     }

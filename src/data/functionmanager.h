@@ -145,11 +145,16 @@ private:
              const QList<float> *row,
              const std::function<void(int, float)> &write);
 
+    void rebuildColumnsCache(int staticWidth);
+
     ChannelStore *m_store;
     std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<std::unique_ptr<Runtime>> m_functions;
     std::function<FunctionVariables()> m_variableSource;
     FunctionVariables m_variables;  // 这一批帧用的变量快照
+    QHash<QString, int> m_columnsCache;  // 通道名/地址 → 帧下标，只在 channelsChanged 或静态列宽变化时重建
+    int m_cachedStaticWidth = -1;        // 静态通道接在帧后面的起始偏移(-1 = 无静态通道)
+    bool m_columnsDirty = true;
     std::unique_ptr<Worker> m_worker;  // 后台线程(最长延时大于 0 时才有)
     int m_maxDelayMs = 0;
     quint64 m_nextId = 0;
