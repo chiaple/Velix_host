@@ -162,11 +162,11 @@ void FlowPanel::newVariable()
         return;
     }
     if (m_store->variables().contains(name)) {
-        QMessageBox::warning(this, tr("未新建"), tr("已经有变量「%1」了").arg(name));
+        QMessageBox::warning(this, tr("未新建"), tr("变量「%1」已存在").arg(name));
         return;
     }
     QJsonObject variables = m_store->toJson().value("variables").toObject();
-    variables.insert(name, QString());  // 默认是普通文本变量，值在那一行里填；要绑定文件就把类型改成「文件」
+    variables.insert(name, QString());  // 初始值为空，可在该行直接填写
     applyVariables(variables, tr("未新建"));
 }
 

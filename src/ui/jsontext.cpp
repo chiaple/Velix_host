@@ -13,7 +13,7 @@ QString jsonErrorText(const QString &text, const QJsonParseError &error)
     const QByteArray before = utf8.left(error.offset);
     const int line = before.count('\n') + 1;
     const int column = QString::fromUtf8(before.mid(before.lastIndexOf('\n') + 1)).size() + 1;
-    return QObject::tr("JSON 格式不对(第 %1 行第 %2 列)：%3").arg(line).arg(column).arg(error.errorString());
+    return QObject::tr("JSON 格式有误（第 %1 行第 %2 列）：%3").arg(line).arg(column).arg(error.errorString());
 }
 
 // 去掉整行以 // 开头的注释行(前面可以有空格)。只认整行的，免得把字符串里的 "http://" 当成注释。

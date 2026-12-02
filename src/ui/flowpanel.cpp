@@ -163,7 +163,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     , m_profileBox(new QComboBox(this))
 {
     // ---- 方案：下拉框切换，「管理」菜单新建 / 改名 / 删除 / 导入 / 导出 ----
-    m_profileBox->setToolTip(tr("方案 = 一套流程、规则和文件区。\n"
+    m_profileBox->setToolTip(tr("方案 = 一套变量、流程和触发规则（文件区为本机共用）。\n"
                                 "仅当前方案的规则会自动触发，各方案互不影响"));
     m_profileBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_profileBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);  // 方案名长了也不撑宽

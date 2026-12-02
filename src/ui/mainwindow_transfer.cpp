@@ -175,8 +175,8 @@ void MainWindow::sendFile(const QString &fileId)
     auto *editor = new TransferOptionsEditor(&dialog);
     editor->setObjectName(QStringLiteral("manualTransferOptions"));
     editor->setValue(options);
-    auto *note = new QLabel(tr("按设备那边怎么收来选(Bootloader 用的协议)。下次手动发会先填上这次选的；"
-                               "流程的「传输文件」步骤在步骤里设"),
+    auto *note = new QLabel(tr("请按设备端接收方式选择（Bootloader 协议）。下次手动发送将默认沿用本次设置；"
+                               "流程中的「传输文件」步骤需在对应步骤中单独配置"),
                             &dialog);
     note->setProperty("role", "hint");
     note->setWordWrap(true);

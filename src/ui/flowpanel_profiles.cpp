@@ -91,7 +91,7 @@ void FlowPanel::switchProfile(int index)
     const QStringList errors = m_profiles->switchTo(index);
     if (!errors.isEmpty()) {
         QMessageBox::warning(this, tr("流程配置加载失败"),
-                             tr("方案「%1」的流程配置有问题，先原样留着，点「编辑 JSON」改好以后才能用：\n\n%2")
+                             tr("方案「%1」的流程配置有误，已保留原内容，单击「编辑 JSON」修正后方可使用：\n\n%2")
                                  .arg(m_profiles->currentName(), errors.join('\n')));
     }
 }
@@ -134,8 +134,8 @@ void FlowPanel::removeProfile()
     }
     const QString name = m_profiles->currentName();
     if (QMessageBox::question(this, tr("删除方案"),
-                              tr("删除方案「%1」？\n\n里面的流程、规则和文件区列表都会删掉"
-                                 "(电脑上的文件本身不受影响)。想留个备份可以先「导出」。").arg(name))
+                              tr("删除方案「%1」？\n\n该方案中的变量、流程和触发规则均会被删除"
+                                 "（文件区属于本机共用，不受影响）。如需备份，请先「导出」。").arg(name))
         != QMessageBox::Yes)
         return;
     if (!confirmStop(tr("删除正在用的方案")))
