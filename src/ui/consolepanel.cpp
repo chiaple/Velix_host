@@ -1,4 +1,5 @@
 #include "ui/consolepanel.h"
+#include "ui/loglevel.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -418,7 +419,7 @@ void ConsolePanel::appendAutomation(const QString &line, const QString &level)
     // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开。
     // 日志步骤选了颜色(成功 / 错误 / 警告)、流程成功 / 失败那一行：文字换成主题的绿 / 红 / 橙，⚙ 还是自动化的颜色
     const QColor marker = Theme::color(QStringLiteral("automationLog"));
-    appendLine(QStringLiteral("⚙"), marker, line, logLevelColor(level));
+    appendLine(QStringLiteral("⚙"), marker, line, LogLevel::color(level));
     noticeInTerminal(QStringLiteral("⚙ ") + line);
 }
 
@@ -469,32 +470,6 @@ void ConsolePanel::recolorLog()
             cursor.mergeCharFormat(format);
         }
     }
-}
-
-QColor ConsolePanel::logLevelColor(const QString &level)
-{
-    static const QHash<QString, QString> keys = {
-        {QStringLiteral("success"), QStringLiteral("success")}, {QStringLiteral("error"), QStringLiteral("danger")},
-        {QStringLiteral("warning"), QStringLiteral("warning")}, {QStringLiteral("blue"), QStringLiteral("logBlue")},
-        {QStringLiteral("cyan"), QStringLiteral("logCyan")},    {QStringLiteral("purple"), QStringLiteral("logPurple")},
-        {QStringLiteral("pink"), QStringLiteral("logPink")},    {QStringLiteral("gray"), QStringLiteral("logGray")},
-    };
-    if (keys.contains(level))
-        return Theme::color(keys.value(level));
-    if (level.startsWith(QLatin1Char('#'))) {  // 用户在调色板里自己选的
-        const QColor custom(level);
-        if (custom.isValid())
-            return custom;
-    }
-    return Theme::color(QStringLiteral("automationLog"));
-}
-
-QList<QPair<QString, QString>> ConsolePanel::logLevelChoices()
-{
-    return {{QStringLiteral("success"), tr("绿色(成功)")}, {QStringLiteral("error"), tr("红色(错误)")},
-            {QStringLiteral("warning"), tr("橙色(警告)")}, {QStringLiteral("blue"), tr("蓝色")},
-            {QStringLiteral("cyan"), tr("青色")},           {QStringLiteral("purple"), tr("紫色")},
-            {QStringLiteral("pink"), tr("粉色")},           {QStringLiteral("gray"), tr("灰色")}};
 }
 
 void ConsolePanel::noticeInTerminal(const QString &text)

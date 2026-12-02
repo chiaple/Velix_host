@@ -29,7 +29,7 @@
 #include "automation/describe.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
-#include "ui/consolepanel.h"
+#include "ui/loglevel.h"
 #include "ui/lineending.h"
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
@@ -542,9 +542,9 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                 pixmap.fill(color);
                 return QIcon(pixmap);
             };
-            m_level->addItem(swatch(ConsolePanel::logLevelColor(QString())), tr("默认"), QString());
-            for (const auto &[level, title] : ConsolePanel::logLevelChoices())
-                m_level->addItem(swatch(ConsolePanel::logLevelColor(level)), title, level);
+            m_level->addItem(swatch(LogLevel::color(QString())), tr("默认"), QString());
+            for (const auto &[level, title] : LogLevel::choices())
+                m_level->addItem(swatch(LogLevel::color(level)), title, level);
             const int customIndex = m_level->count();
             const bool custom = step.level.startsWith(QLatin1Char('#'));
             m_level->addItem(swatch(custom ? QColor(step.level) : QColor(Qt::transparent)),

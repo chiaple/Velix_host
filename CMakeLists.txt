@@ -340,6 +340,8 @@ qt_add_executable(appVelixHost
     src/ui/ambientrenderer.cpp src/ui/ambientrenderer.h
     src/ui/consolepanel.h
     src/ui/consolepanel.cpp
+    src/ui/loglevel.h
+    src/ui/loglevel.cpp
     src/ui/channellistmodel.h
     src/ui/channellistmodel.cpp
     src/ui/channelpanel.h
