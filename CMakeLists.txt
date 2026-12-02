@@ -333,6 +333,7 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow.cpp
     src/ui/mainwindow_dataflow.cpp
     src/ui/mainwindow_config.cpp
+    src/ui/mainwindow_transfer.cpp
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
@@ -475,6 +476,10 @@ qt_add_executable(appVelixHost
     src/ui/commandpanel.cpp
     src/ui/flowpanel.h
     src/ui/flowpanel.cpp
+    src/ui/flowpanel_variables.cpp
+    src/ui/flowpanel_profiles.cpp
+    src/ui/jsontext.h
+    src/ui/jsontext.cpp
     src/ui/filepanel.h
     src/ui/filepanel.cpp
     src/ui/transferoptionseditor.h
