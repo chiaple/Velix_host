@@ -43,7 +43,7 @@ QString FlowReport::text() const
         out << (m_message.isEmpty() ? QObject::tr("结果：%1").arg(m_resultText)
                                     : QObject::tr("结果：%1(%2)").arg(m_resultText, m_message));
     } else {
-        out << QObject::tr("结果：没跑完");
+        out << QObject::tr("结果：未完成");
     }
     out << QString() << QObject::tr("运行记录：");
     for (const Line &line : m_lines)
@@ -58,7 +58,7 @@ QString FlowReport::fileName() const
     name.replace(QRegularExpression(QStringLiteral("[\\\\/:*?\"<>|\\x00-\\x1f]")), QStringLiteral("_"));
     if (name.isEmpty())
         name = QObject::tr("流程");
-    const QString result = !isFinished() ? QObject::tr("没跑完") : m_success ? QObject::tr("成功") : QObject::tr("失败");
+    const QString result = !isFinished() ? QObject::tr("未完成") : m_success ? QObject::tr("成功") : QObject::tr("失败");
     return QStringLiteral("%1_%2_%3.txt")
         .arg(m_started.toString(QStringLiteral("yyyy-MM-dd_HHmmss")), name, result);
 }

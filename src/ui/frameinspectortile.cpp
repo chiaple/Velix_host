@@ -82,7 +82,7 @@ FrameInspectorTile::FrameInspectorTile(const QString &title, FrameLog *log, Chan
     m_filter->addItem(tr("全部"), int(Filter::All));
     m_filter->addItem(tr("仅显示数据帧"), int(Filter::Frames));
     m_filter->addItem(tr("仅显示异常帧"), int(Filter::Problems));
-    m_filter->setToolTip(tr("有问题的：校验不对、帧尾不对被丢掉的，和谁都认不出的字节"));
+    m_filter->setToolTip(tr("异常数据：因校验错误、帧尾错误被丢弃的帧，以及无法识别的字节"));
     connect(m_filter, &QComboBox::currentIndexChanged, this, &FrameInspectorTile::rebuild);
 
     m_pause->setCheckable(true);
@@ -286,7 +286,7 @@ void FrameInspectorTile::addRow(const FrameLog::Record &record)
         break;
     case FrameLog::Kind::Unknown:
         content = hexBytes(record.raw, kPreviewBytes);
-        detail = tr("认不出的字节，跳过");
+        detail = tr("无法识别的字节，已跳过");
         break;
     }
     const QStringList cells = {time, record.source, QString::number(record.length), content, detail};

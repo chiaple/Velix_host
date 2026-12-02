@@ -64,7 +64,7 @@ void SelectTile::rebuild()
     m_box->clear();
     for (const Option &option : m_options)
         m_box->addItem(option.text.isEmpty() ? QString::number(option.value) : option.text);
-    m_box->setPlaceholderText(m_options.isEmpty() ? tr("点一下添加选项") : tr("请选择"));
+    m_box->setPlaceholderText(m_options.isEmpty() ? tr("单击添加选项") : tr("请选择"));
     m_label->setText(m_text);
     m_label->setVisible(!m_text.isEmpty());
     show(m_current);
@@ -76,7 +76,7 @@ void SelectTile::show(int index)
     const QSignalBlocker blocker(m_box);
     m_box->setCurrentIndex(m_current);
     if (m_options.isEmpty()) {
-        m_box->setToolTip(tr("还没有选项，点一下去设置"));
+        m_box->setToolTip(tr("尚无选项，单击进行设置"));
     } else if (m_current < 0) {
         m_box->setToolTip(tr("选一项，发送它对应的命令"));
     } else {
@@ -144,7 +144,7 @@ void SelectTile::openSettings()
     dialog.setWindowTitle(tr("模式选择设置"));
 
     auto *text = new QLineEdit(m_text, &dialog);
-    text->setPlaceholderText(tr("下拉框旁边显示的字，比如 控制模式"));
+    text->setPlaceholderText(tr("下拉框旁显示的文字，例如 控制模式"));
 
     // 选项表：每行 数值、文字、命令，右边 ✕ 删掉这一行。行多了可以滚动(写法跟枚举显示控件的对照表一样)
     struct Row
@@ -182,7 +182,7 @@ void SelectTile::openSettings()
         label->setPlaceholderText(tr("显示的文字"));
         auto *command = new QLineEdit(option.command, widget);
         command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        command->setPlaceholderText(tr("发送的命令，比如 MODE 1"));
+        command->setPlaceholderText(tr("发送的命令，例如 MODE 1"));
         auto *remove = new QToolButton(widget);
         remove->setObjectName(QStringLiteral("closeButton"));
         Theme::setButtonIcon(remove, QStringLiteral("close"), QStringLiteral("iconText"), 11);

@@ -235,7 +235,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::ToolTipRole)
-                return tr("还没起名，双击起个名称(通道 %1 不变)").arg(channel.address);
+                return tr("尚未命名，双击设置名称(通道 %1 不变)").arg(channel.address);
         }
         if (role == Qt::DisplayRole || role == Qt::EditRole)  // EditRole：开始编辑时输入框里先填的文字
             return channel.name;
@@ -260,12 +260,12 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         if (role == Qt::ForegroundRole)
             return Theme::color(QStringLiteral("mutedText"));
         if (role == Qt::ToolTipRole && channel.staticChannel)
-            return channel.stale ? tr("静态通道(设备发「#VAL 名字=值」，变了才发)。现在是上次连接时的值，设备还没发新的")
+            return channel.stale ? tr("静态通道(设备发送「#VAL 名字=值」，仅在变化时发送)。当前为上次连接时的值，设备尚未发送新值")
                                  : tr("静态通道(设备发「#VAL 名字=值」，变了才发)：值一直保持到设备发新的");
         if (role == Qt::FontRole)
             return m_fixedFont;
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
-            return tr("这一路在设备里的位置：Modbus 是寄存器地址，别的连接方式是第几路(CH0)。改名称不影响它");
+            return tr("该通道在设备中的位置：Modbus 为寄存器地址，其他连接方式为通道序号(CH0)。修改名称不影响此项");
         break;
 
     case ValueColumn:

@@ -203,8 +203,8 @@ void ProgrammerTransfer::start(const QByteArray &data, const QString &fileName)
     if ((m_options.tool == TransferOptions::Tool::JLink || m_options.tool == TransferOptions::Tool::OpenOcd)
         && m_options.device.trimmed().isEmpty()) {
         finish(Result::Failed, m_options.tool == TransferOptions::Tool::JLink
-                                   ? tr("J-Link 要填芯片型号(比如 STM32F407VG)")
-                                   : tr("OpenOCD 要填 target 配置(比如 target/stm32f4x.cfg)"));
+                                   ? tr("J-Link 需填写芯片型号(例如 STM32F407VG)")
+                                   : tr("OpenOCD 需填写 target 配置(例如 target/stm32f4x.cfg)"));
         return;
     }
     // 固件写进临时文件：工具要的是文件路径。后缀照原来的(.hex / .elf 里自带地址)
@@ -221,7 +221,7 @@ void ProgrammerTransfer::start(const QByteArray &data, const QString &fileName)
     const Command command = ProgrammerTransfer::command(m_options, QDir::toNativeSeparators(file), scriptPath);
     if (command.program.isEmpty()) {
         finish(Result::Failed, m_options.tool == TransferOptions::Tool::Custom
-                                   ? tr("没填要运行的程序")
+                                   ? tr("未填写要运行的程序")
                                    : tr("没找到 %1：先装好，或者在传输方式里填它的路径").arg(TransferOptions::toolName(m_options.tool)));
         return;
     }

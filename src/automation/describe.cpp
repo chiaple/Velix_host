@@ -293,7 +293,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         else if (step.continueOnTimeout)
             parts.append(QObject::tr("超时也继续"));
         if (!step.saveAs.isEmpty())
-            parts.append(QObject::tr("存进 %1").arg(step.saveAs));
+            parts.append(QObject::tr("存入 %1").arg(step.saveAs));
         return parts.join(QStringLiteral(" · "));
     }
     case Step::Type::Delay:
@@ -329,7 +329,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
                            ? QStringList(QStringList{step.program} + step.arguments).join(QLatin1Char(' '))
                            : QStringLiteral("%1 %2").arg(step.method, step.url);
         if (!step.saveAs.isEmpty())
-            text += QObject::tr(" · 存进 %1").arg(step.saveAs);
+            text += QObject::tr(" · 存入 %1").arg(step.saveAs);
         return text;
     }
     case Step::Type::Script: {

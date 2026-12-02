@@ -208,8 +208,8 @@ bool Condition::fromJson(const QJsonObject &json, Condition &out, QString *error
         // 两种改法都说：写成 0x…，或者取值时跳过 0x、改成按文字比
         static const QRegularExpression hexDigits(QStringLiteral("^[0-9A-Fa-f]+$"));
         const QString hint = hexDigits.match(condition.expected.trimmed()).hasMatch()
-                                 ? QObject::tr("。按数值比较时十六进制要写 0x 开头(0x%1)；"
-                                               "要比 %1 这样的文字，把比较方式改成「按文字」")
+                                 ? QObject::tr("。按数值比较时十六进制须以 0x 开头(0x%1)；"
+                                               "如需比较 %1 这类文本，请将比较方式改为「按文字」")
                                        .arg(condition.expected.trimmed())
                                  : QString();
         return fail(QObject::tr("按数值比较，但目标值 \"%1\" 不是数字%2").arg(condition.expected, hint));

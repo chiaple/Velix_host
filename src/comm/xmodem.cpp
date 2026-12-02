@@ -214,7 +214,7 @@ void XmodemTransfer::sendEot()
 void XmodemTransfer::resend()
 {
     if (++m_retries > kMaxRetries) {
-        fail(tr("同一块重发了 %1 次都没成功(已确认 %2 / %3 字节)").arg(kMaxRetries).arg(m_offset).arg(m_data.size()));
+        fail(tr("同一数据块重发 %1 次均未成功(已确认 %2 / %3 字节)").arg(kMaxRetries).arg(m_offset).arg(m_data.size()));
         return;
     }
     emit sendRequested(m_lastSent);
@@ -225,7 +225,7 @@ void XmodemTransfer::onTimeout()
 {
     switch (m_state) {
     case State::WaitStart:
-        fail(tr("等了 %1 秒，接收方没有发 'C'。确认设备已经进入接收状态(比如先发了 f)")
+        fail(tr("等待 %1 秒后接收方仍未发送 'C'。请确认设备已进入接收状态(例如已先发送 f)")
                  .arg(m_handshakeTimeoutMs / 1000.0, 0, 'g', 3));
         break;
     case State::WaitDataStart:

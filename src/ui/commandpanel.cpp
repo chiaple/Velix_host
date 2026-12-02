@@ -64,14 +64,14 @@ CommandPanel::CommandPanel(CommandStore *store, QWidget *parent)
 {
     auto *addButton = new QPushButton(tr("新建指令"), this);
     Theme::attachButtonIcon(addButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
-    addButton->setToolTip(tr("把常用的命令存下来，以后点一下就发"));
+    addButton->setToolTip(tr("保存常用命令，之后单击即可发送"));
     connect(addButton, &QPushButton::clicked, this, [this] { edit(QString()); });
 
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
-    m_hint->setText(tr("还没有指令\n\n点「＋ 新建指令」把常用的命令存下来，以后点一下就发。\n"
-                       "指令跟工作台布局一起保存"));
+    m_hint->setText(tr("尚无指令\n\n单击「＋ 新建指令」保存常用命令，之后单击即可发送。\n"
+                       "指令随工作台布局一起保存"));
 
     // 指令多了要能上下滚：列表放进 QScrollArea。
     // setWidgetResizable：里面的控件跟着滚动区变宽变窄，只在竖直方向滚
@@ -212,7 +212,7 @@ QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
     header->setProperty("role", "commandGroup");
     header->setProperty("group", group);
     header->setCursor(Qt::PointingHandCursor);
-    header->setToolTip(tr("点一下折叠 / 展开，右键改名或解散这个组"));
+    header->setToolTip(tr("单击折叠 / 展开，右键可重命名或解散该组"));
     header->installEventFilter(this);  // 点击、右键在 eventFilter 里处理
 
     const bool collapsed = m_collapsed.contains(group);
@@ -248,7 +248,7 @@ QWidget *CommandPanel::createRow(int index)
     handle->setProperty("role", "commandHandle");
     handle->setProperty("commandId", id);
     handle->setCursor(Qt::OpenHandCursor);
-    handle->setToolTip(tr("按住上下拖动，换位置或者拖进别的组"));
+    handle->setToolTip(tr("按住上下拖动以调整顺序，或拖入其他组"));
     handle->installEventFilter(this);
 
     auto *name = new ElidedLabel(command.name, row);
@@ -327,8 +327,8 @@ void CommandPanel::refreshLoopButtons()
         const bool running = m_loop->isRunning(it.key());
         QPushButton *button = it.value();
         button->setChecked(running);
-        button->setToolTip(running ? tr("正在每 %1 ms 发一次，点一下停止").arg(m_store->at(index).intervalMs)
-                                   : tr("每 %1 ms 发一次(间隔在 ⚙ 里改)").arg(m_store->at(index).intervalMs));
+        button->setToolTip(running ? tr("正在每 %1 ms 发送一次，单击停止").arg(m_store->at(index).intervalMs)
+                                   : tr("每 %1 ms 发送一次(间隔可在 ⚙ 中修改)").arg(m_store->at(index).intervalMs));
         // 正在循环的那一行边框变成强调色，一眼看出哪些在发
         QWidget *row = button->parentWidget();
         if (row->property("looping").toBool() != running) {
@@ -594,7 +594,7 @@ void CommandPanel::edit(const QString &id)
     dialog.setWindowTitle(index >= 0 ? tr("修改指令") : tr("新建指令"));
 
     auto *name = new QLineEdit(command.name, &dialog);
-    name->setPlaceholderText(tr("比如 停止"));
+    name->setPlaceholderText(tr("例如 停止"));
 
     auto *format = new QComboBox(&dialog);
     format->addItem(tr("文本"), int(Command::Format::Text));
@@ -638,7 +638,7 @@ void CommandPanel::edit(const QString &id)
     checksumFrom->setValue(command.checksumFrom);
     checksumFrom->setPrefix(tr("从第 "));
     checksumFrom->setSuffix(tr(" 字节算起"));
-    checksumFrom->setToolTip(tr("0 是第一个字节。帧头不参与校验时跳过它，比如帧头 AA 55 填 2"));
+    checksumFrom->setToolTip(tr("0 表示第一个字节。帧头不参与校验时应跳过，例如帧头为 AA 55 时填 2"));
     auto *checksumOrder = new QComboBox(&dialog);
     checksumOrder->addItem(tr("低字节在前"), false);
     checksumOrder->addItem(tr("高字节在前"), true);
@@ -683,11 +683,11 @@ void CommandPanel::edit(const QString &id)
         const bool hex = edited.format == Command::Format::Hex;
         // 可以写 ${value}：工作台的滑条绑定这条指令后，发送时换成滑条的值。
         // 十六进制要写类型 ${value:i16le}，按类型编成字节(见 HexValue)
-        content->setPlaceholderText(hex ? tr("比如 AA 55 01；给滑条用写 AA 55 ${value:i16le}")
-                                        : tr("比如 STOP；给滑条用写 SPEED ${value}"));
+        content->setPlaceholderText(hex ? tr("例如 AA 55 01；供滑条使用时写作 AA 55 ${value:i16le}")
+                                        : tr("例如 STOP；供滑条使用时写作 SPEED ${value}"));
         content->setToolTip(hex ? tr("${value:类型} 的地方，滑条、旋钮、数值输入、通道发送绑定这条指令后，发送时按类型换成字节：\n"
                                      "u8 i8 u16 i16 u32 i32 f32 f64，多字节的后面加 le(低字节在前)或 be(高字节在前)；\n"
-                                     "后面可以接换算，比如 ${value:i16le*10}、${value:u8+40}。流程里用 ${变量名:类型}")
+                                     "后面可以接换算，例如 ${value:i16le*10}、${value:u8+40}。流程里用 ${变量名:类型}")
                                 : tr("写 ${value} 的地方，滑条绑定这条指令后发送时换成滑条的值"));
         ending->setEnabled(!hex);  // 十六进制按写的字节原样发，不加行尾
         checksum->setEnabled(hex);

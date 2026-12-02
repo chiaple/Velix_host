@@ -110,9 +110,9 @@ int FileStore::find(const QString &key, Match match, QString *error) const
             for (int i : std::as_const(matches))
                 names.append(QObject::tr("「%1」").arg(m_files.at(i).name));
             if (error)
-                *error = byTag ? QObject::tr("文件区里有 %1 个文件都带标签「%2」：%3，不知道传哪个")
+                *error = byTag ? QObject::tr("文件区中有 %1 个文件带有标签「%2」：%3，无法确定要传输的文件")
                                      .arg(matches.size()).arg(key, names.join(QStringLiteral("、")))
-                               : QObject::tr("文件区里有 %1 个文件都叫「%2」，不知道传哪个").arg(matches.size()).arg(key);
+                               : QObject::tr("文件区中有 %1 个文件名为「%2」，无法确定要传输的文件").arg(matches.size()).arg(key);
             return -1;
         }
     }

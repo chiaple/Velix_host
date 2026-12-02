@@ -57,7 +57,7 @@ SerialPanel::SerialPanel(QWidget *parent)
     // 可编辑：列表里没有的串口(socat 建的虚拟串口 /dev/ttys003 这类)可以直接输入路径
     m_portBox->setEditable(true);
     m_portBox->setInsertPolicy(QComboBox::NoInsert);  // 输入的不加进列表，下次刷新照样按系统里有的列
-    m_portBox->setToolTip(tr("选一个串口，或者直接输入串口路径(比如虚拟串口 /dev/ttys003)"));
+    m_portBox->setToolTip(tr("选择串口，或直接输入串口路径(例如虚拟串口 /dev/ttys003)"));
 
     // 可编辑：列表外的波特率直接输入
     m_baudBox->setEditable(true);
@@ -89,8 +89,8 @@ SerialPanel::SerialPanel(QWidget *parent)
     });
 
     // DTR / RTS：点一下马上改电平。改不了(没连接、虚拟串口、硬件流控时的 RTS)就弹回去
-    m_dtr->setToolTip(tr("勾上是拉高(有效)。有的板子把 DTR 接到复位脚，拉一下就复位。连上后才能点"));
-    m_rts->setToolTip(tr("勾上是拉高(有效)。硬件流控时 RTS 归串口自己管，不能手动改。连上后才能点"));
+    m_dtr->setToolTip(tr("勾选表示拉高(有效)。部分开发板将 DTR 接至复位引脚，拉高一次即可复位。连接后可用"));
+    m_rts->setToolTip(tr("勾选表示拉高(有效)。启用硬件流控时 RTS 由串口自动控制，不可手动修改。连接后可用"));
     connect(m_dtr, &QCheckBox::toggled, this, [this](bool on) {
         if (!m_serial->setDtr(on))
             refreshLines();
@@ -166,7 +166,7 @@ void SerialPanel::optionsEdited()
     m_options.stopBits = QSerialPort::StopBits(m_stopBits->currentData().toInt());
     m_options.flowControl = QSerialPort::FlowControl(m_flow->currentData().toInt());
     if (!m_serial->setOptions(m_options))  // 串口开着就当场生效
-        emit message(tr("串口参数没改成功，断开重新连接试试"));
+        emit message(tr("串口参数修改失败，请断开后重新连接"));
     refreshLines();         // 流控换成 / 换掉硬件流控，RTS 能不能点跟着变
     emit summaryChanged();  // 状态栏写着现在的参数
 }

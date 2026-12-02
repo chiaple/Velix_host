@@ -31,14 +31,14 @@ CanPanel::CanPanel(QWidget *parent)
     m_port->setToolTip(tr("USB-CAN 适配器的虚拟串口(CANable、USBtin 这类走 SLCAN 协议的)"));
     for (int baud : {115200, 230400, 460800, 921600, 1000000, 2000000})
         m_serialBaud->addItem(QString::number(baud), baud);
-    m_serialBaud->setToolTip(tr("适配器串口的波特率。CANable 这类 USB 虚拟串口不看它，随便选；"
-                                "接 USB 转串口的 SLCAN 模块按模块说明填"));
+    m_serialBaud->setToolTip(tr("适配器串口的波特率。CANable 等 USB 虚拟串口不使用此项，可任选；"
+                                "经 USB 转串口连接的 SLCAN 模块请按模块说明填写"));
     for (int kbps : {10, 20, 50, 100, 125, 250, 500, 800, 1000})
         m_bitrate->addItem(tr("%1 kbps").arg(kbps), kbps);
     m_bitrate->setCurrentIndex(m_bitrate->findData(500));
     m_bitrate->setToolTip(tr("CAN 总线波特率，要跟总线上的设备一样"));
     m_listenOnly->setToolTip(tr("只听不发：不应答 ACK，接到正在跑的车 / 设备上不影响总线。只听时不能发报文"));
-    m_showFrames->setToolTip(tr("选了 .dbc 时信号变成通道，终端默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
+    m_showFrames->setToolTip(tr("选择 .dbc 后信号转换为通道，终端默认不显示原始报文(总线繁忙时会大量刷屏)。勾选后同时显示"));
     m_layer->addItem(tr("不解析"), QStringLiteral("none"));
     m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
     m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));

@@ -146,7 +146,7 @@ bool parseHexBytes(const QString &text, QByteArray *out, QString *error)
     }
     if (digits.size() % 2 != 0) {
         if (error)
-            *error = QCoreApplication::translate("CustomProtocolDialog", "十六进制要写成完整字节，比如 AA 55");
+            *error = QCoreApplication::translate("CustomProtocolDialog", "十六进制须为完整字节，例如 AA 55");
         return false;
     }
     *out = QByteArray::fromHex(digits.toLatin1());
@@ -262,9 +262,9 @@ void CustomProtocolDialog::buildUi()
     m_format->addItem(tr("文本模板（按行匹配，如 speed=1500,iq=2.3）"), QStringLiteral("text"));
     m_format->addItem(tr("JavaScript 函数（适用于变长帧、混合帧等复杂协议）"), QStringLiteral("script"));
     m_header = new QLineEdit(basic);
-    m_header->setPlaceholderText(tr("比如 AA 55；没有帧头就留空"));
+    m_header->setPlaceholderText(tr("例如 AA 55；没有帧头就留空"));
     m_tail = new QLineEdit(basic);
-    m_tail->setPlaceholderText(tr("比如 0D 0A；没有帧尾就留空"));
+    m_tail->setPlaceholderText(tr("例如 0D 0A；没有帧尾就留空"));
     basicForm->addRow(tr("协议名"), m_name);
     basicForm->addRow(tr("格式"), m_format);
     basicForm->addRow(tr("帧头"), m_header);
@@ -275,9 +275,9 @@ void CustomProtocolDialog::buildUi()
     m_templateGroup = new QGroupBox(tr("模板"), m_formPage);
     auto *templateLayout = new QVBoxLayout(m_templateGroup);
     auto *templateHint = new QLabel(
-        tr("一行一个模板，设备发来的一行对上哪个就按哪个拆。{名字} 或 {名字:单位} 的地方是一个数，"
-           "{*} 是不要的任意文字（比如开头的时间戳），空格对应任意多个空白，其余字符原样对。\n"
-           "对不上的行照普通文字显示在终端里。几行模板里同名的是同一个通道"),
+        tr("每行一个模板，设备发送的每行文本按匹配的模板拆分。{名字} 或 {名字:单位} 处为一个数值，"
+           "{*} 匹配需忽略的任意文本（例如开头的时间戳），空格匹配任意数量的空白，其余字符须完全一致。\n"
+           "未匹配的行作为普通文本显示在终端中。多个模板中的同名字段属于同一通道"),
         m_templateGroup);
     templateHint->setProperty("role", "hint");
     templateHint->setWordWrap(true);
@@ -290,8 +290,8 @@ void CustomProtocolDialog::buildUi()
     m_templatePreview->setProperty("role", "hint");
     m_templatePreview->setWordWrap(true);
     // 静态通道模板：对上的行按名字更新静态通道(跟 #VAL 一样)，设备格式固定、带不了名字时用
-    auto *staticHint = new QLabel(tr("静态通道模板(可以不写)：模式、故障码这类变了才发的值。对上的一行按名字更新静态通道，"
-                                     "没写到的保持原来的值。设备发的不是「名字=值」时用，比如「$CFG,{模式},{目标转速:rpm}」"),
+    auto *staticHint = new QLabel(tr("静态通道模板(可选)：用于模式、故障码等仅在变化时发送的值。匹配的行按名称更新静态通道，"
+                                     "未包含的通道保持原值。设备发送的格式不是「名字=值」时使用，例如「$CFG,{模式},{目标转速:rpm}」"),
                                   m_templateGroup);
     staticHint->setProperty("role", "hint");
     staticHint->setWordWrap(true);
@@ -313,9 +313,9 @@ void CustomProtocolDialog::buildUi()
     m_scriptGroup = new QGroupBox(tr("解析函数"), m_formPage);
     auto *scriptLayout = new QVBoxLayout(m_scriptGroup);
     auto *scriptHint = new QLabel(
-        tr("写一个 function parse(bytes)：bytes 是还没解析的字节，看开头是不是一帧，"
-           "返回 {length, values} / {length, text} / {skip}，没收全就不返回。写法见代码里的注释。\n"
-           "通道按顺序写在下面，用逗号隔开，单位写在方括号里"),
+        tr("编写 function parse(bytes)：bytes 为尚未解析的字节，判断开头是否为完整一帧，"
+           "返回 {length, values} / {length, text} / {skip}，数据不完整时不返回。写法见代码中的注释。\n"
+           "通道按顺序填写在下方，以逗号分隔，单位写在方括号中"),
         m_scriptGroup);
     scriptHint->setProperty("role", "hint");
     scriptHint->setWordWrap(true);
@@ -411,7 +411,7 @@ void CustomProtocolDialog::buildUi()
     m_matchBytes = new QLineEdit(fieldsGroup);
     m_matchBytes->setObjectName(QStringLiteral("waveMatch"));
     m_matchBytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_matchBytes->setPlaceholderText(tr("可以不写；比如 01"));
+    m_matchBytes->setPlaceholderText(tr("可选；例如 01"));
     waveMatchRow->addWidget(new QLabel(tr("帧识别：第"), fieldsGroup));
     waveMatchRow->addWidget(m_matchOffset);
     waveMatchRow->addWidget(new QLabel(tr("字节起等于"), fieldsGroup));
@@ -495,9 +495,9 @@ void CustomProtocolDialog::buildUi()
     m_descriptorGroup->setObjectName(QStringLiteral("descriptorGroup"));
     auto *descriptorLayout = new QVBoxLayout(m_descriptorGroup);
     auto *descriptorHint = new QLabel(
-        tr("设备在数据中间插一行文字告诉上位机通道名、帧间隔、代号、静态通道的值。默认写法是「#VAL 模式=2,故障码=1」，"
-           "设备已经在发别的格式时把前缀、分隔符改成一样的，比如「STAT:mode=2;fault=1」。"
-           "前缀以字母、数字结尾时后面要跟一个空格；前缀空着就是不认这种行"),
+        tr("设备在数据中插入一行文本，向上位机告知通道名、帧间隔、代号和静态通道的值。默认写法是「#VAL 模式=2,故障码=1」，"
+           "若设备已使用其他格式，将前缀、分隔符修改为一致即可，例如「STAT:mode=2;fault=1」。"
+           "前缀以字母或数字结尾时，其后须跟一个空格；前缀留空表示不识别此类行"),
         m_descriptorGroup);
     descriptorHint->setProperty("role", "hint");
     descriptorHint->setWordWrap(true);
@@ -737,7 +737,7 @@ void CustomProtocolDialog::updateTemplatePreview()
     if (!errors.isEmpty())
         text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + errors.join(QLatin1Char('\n'));
     if (text.isEmpty())
-        text = tr("还没写模板");
+        text = tr("尚未填写模板");
     m_templatePreview->setText(text);
     m_templatePreview->setProperty("error", !errors.isEmpty());
     m_templatePreview->style()->unpolish(m_templatePreview);  // 换了 error 属性，样式表要重新套一次才变色
@@ -1022,7 +1022,7 @@ void CustomProtocolDialog::addStaticFrame(const CustomStaticFrame &frame)
     editor.offset->setRange(0, 4096);
     editor.offset->setValue(frame.matchOffset);
     editor.match = new QLineEdit(QString::fromLatin1(frame.matchBytes.toHex(' ')).toUpper(), box);
-    editor.match->setPlaceholderText(tr("比如 02"));
+    editor.match->setPlaceholderText(tr("例如 02"));
     editor.match->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     matchRow->addWidget(new QLabel(tr("帧识别：第"), box));
     matchRow->addWidget(editor.offset);
@@ -1402,7 +1402,7 @@ void CustomProtocolDialog::parseTest()
         while (offset < data.size()) {
             const ScriptProtocolParser::Result result = script.parse(QByteArrayView(data).mid(offset));
             if (result.kind == ScriptProtocolParser::Result::NeedMore) {
-                lines << tr("剩下 %1 字节：parse 没返回(还没收全)").arg(data.size() - offset);
+                lines << tr("剩余 %1 字节：parse 未返回(数据尚未接收完整)").arg(data.size() - offset);
                 break;
             }
             if (result.kind == ScriptProtocolParser::Result::Error) {
@@ -1489,9 +1489,9 @@ void CustomProtocolDialog::parseTest()
     }
 
     if (unknown > 0)
-        lines << tr("跳过 %1 个认不出的字节").arg(unknown);
+        lines << tr("跳过 %1 个无法识别的字节").arg(unknown);
     if (offset < data.size())
-        lines << tr("剩下 %1 字节：帧还没收全").arg(data.size() - offset);
+        lines << tr("剩余 %1 字节：帧尚未接收完整").arg(data.size() - offset);
     if (lines.isEmpty())
         lines << tr("没有解析出帧");
     m_testOutput->setPlainText(lines.join(QLatin1Char('\n')));

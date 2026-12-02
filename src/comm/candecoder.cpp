@@ -49,7 +49,7 @@ QByteArray CanDecoder::feed(const QByteArray &bytes)
             m_pending.clear();
         } else if (c == '\a') {  // 适配器说上一条命令不行
             m_pending.clear();
-            out += QCoreApplication::translate("CanDecoder", "CAN 适配器回了错误(命令不支持，或者还没打开通道)").toUtf8() + "\r\n";
+            out += QCoreApplication::translate("CanDecoder", "CAN 适配器返回错误(命令不受支持，或通道尚未打开)").toUtf8() + "\r\n";
         } else if (m_pending.size() < 256) {
             m_pending.append(c);
         }

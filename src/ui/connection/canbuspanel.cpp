@@ -53,7 +53,7 @@ CanBusPanel::CanBusPanel(QWidget *parent)
                             "「虚拟 CAN」是本机几个程序之间互发，没有硬件时试用"));
     m_interface->setEditable(true);
     m_interface->setMinimumWidth(110);
-    m_interface->setToolTip(tr("通道：PCAN 是 usb0、usb1……，SocketCAN 是 can0，虚拟 CAN 随便填(两边一样就能互发)"));
+    m_interface->setToolTip(tr("通道：PCAN 为 usb0、usb1……，SocketCAN 为 can0，虚拟 CAN 可任意填写(两端一致即可互通)"));
     for (int kbps : {10, 20, 50, 100, 125, 250, 500, 800, 1000})
         m_bitrate->addItem(tr("%1 kbps").arg(kbps), kbps);
     m_bitrate->setCurrentIndex(m_bitrate->findData(500));
@@ -62,7 +62,7 @@ CanBusPanel::CanBusPanel(QWidget *parent)
     m_dataBitrate->setCurrentIndex(m_dataBitrate->findData(2000));
     m_canFd->setToolTip(tr("CAN FD：一帧最多 64 字节，数据段可以更快。卡和总线都要支持"));
     m_listenOnly->setToolTip(tr("只听不发：接到正在跑的车 / 设备上，上位机不往总线上发报文"));
-    m_showFrames->setToolTip(tr("选了 .dbc 时终端默认不列原始报文(总线忙时会刷屏)。勾上也列出来"));
+    m_showFrames->setToolTip(tr("选择 .dbc 后终端默认不显示原始报文(总线繁忙时会大量刷屏)。勾选后同时显示"));
     m_layer->addItem(tr("不解析"), QStringLiteral("none"));
     m_layer->addItem(QStringLiteral("CANopen"), QStringLiteral("canopen"));
     m_layer->addItem(QStringLiteral("J1939"), QStringLiteral("j1939"));

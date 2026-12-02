@@ -101,7 +101,7 @@ void ButtonTile::press()
     if (!ok) {
         // 十六进制写错了：按钮下面浮出一行提示，不发
         QToolTip::showText(m_button->mapToGlobal(QPoint(0, m_button->height())),
-                           tr("指令「%1」的十六进制写错了，到侧边栏「指令」里改").arg(bound->name), m_button);
+                           tr("指令「%1」的十六进制格式有误，请在侧边栏「指令」中修改").arg(bound->name), m_button);
         return;
     }
     emit commandRequested(payload);
@@ -158,13 +158,13 @@ void ButtonTile::refreshButton()
     if (!m_flowId.isEmpty())
         tip = m_automation && m_automation->findFlow(m_flowId)
                   ? tr("运行流程「%1」").arg(m_automation->findFlow(m_flowId)->name)
-                  : tr("绑定的流程已删除，点一下重新选择");
+                  : tr("绑定的流程已删除，单击重新选择");
     else if (m_commandId.isEmpty())
-        tip = m_command.isEmpty() ? tr("还没设置命令，点一下去设置") : tr("发送：%1").arg(m_command);
+        tip = m_command.isEmpty() ? tr("尚未设置命令，单击进行设置") : tr("发送：%1").arg(m_command);
     else if (const Command *bound = boundCommand())
         tip = tr("发送指令「%1」：%2").arg(bound->name, bound->content);
     else
-        tip = tr("绑定的指令已经在侧边栏里删掉了，点一下重新选");
+        tip = tr("绑定的指令已在侧边栏中删除，单击重新选择");
     if (m_trigger == QLatin1String("both")) tip += tr("\n按下执行上面的动作；松开发送：%1").arg(m_releaseCommandId.isEmpty() ? m_releaseCommand : tr("绑定的指令"));
     m_button->setToolTip(tip + (m_trigger == QLatin1String("release") ? tr("\n松开触发；按住拖动可以移动") : tr("\n按下触发；从控件边缘拖动可以移动")));
 }
@@ -214,11 +214,11 @@ void ButtonTile::openSettings()
         }
         source->setCurrentIndex(index);
     }
-    source->setToolTip(tr("用侧边栏「指令」里的指令：以后在侧边栏里改了指令，按钮发的跟着变"));
+    source->setToolTip(tr("使用侧边栏「指令」中的指令：在侧边栏修改指令后，按钮发送的内容随之更新"));
 
     auto *command = new QLineEdit(m_command, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    command->setPlaceholderText(tr("比如 STOP"));
+    command->setPlaceholderText(tr("例如 STOP"));
     command->setMinimumWidth(240);
 
     auto *ending = new QComboBox(&dialog);

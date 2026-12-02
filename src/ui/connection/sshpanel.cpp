@@ -27,7 +27,7 @@ SshPanel::SshPanel(QWidget *parent)
     , m_user(new QLineEdit(QStringLiteral("root"), this))
     , m_settingsButton(new QToolButton(this))
 {
-    m_host->setPlaceholderText(tr("地址，比如 raspberrypi.local"));
+    m_host->setPlaceholderText(tr("地址，例如 raspberrypi.local"));
     m_host->setMinimumWidth(170);
     m_port->setRange(1, 65535);
     m_port->setValue(22);
@@ -72,7 +72,7 @@ bool SshPanel::open(QString *error)
     case Auth::KeyFile:
         options.keyFile = m_keyFile;
         if (m_keyFile.isEmpty()) {
-            *error = tr("登录方式选了私钥文件，但还没选文件(点 ⚙)");
+            *error = tr("登录方式为私钥文件，但尚未选择文件(单击 ⚙)");
             return false;
         }
         break;

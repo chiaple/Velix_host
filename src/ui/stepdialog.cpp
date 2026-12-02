@@ -99,7 +99,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 {
     setWindowTitle(tr("%1步骤").arg(Automation::stepTypeTitle(step.type)));
     m_variables = variables;
-    m_id->setPlaceholderText(tr("可以不填；写了会显示在运行日志里，比如「等握手」"));
+    m_id->setPlaceholderText(tr("可选；填写后将显示在运行日志中，例如「等握手」"));
     m_id->setMinimumWidth(340);  // 对话框跟着内容定大小，给输入框一个最小宽度，免得提示文字被截掉
 
     // 插入变量时能选的：全局变量 + 这个流程里运行中才赋值的(显示成「运行中赋值」)
@@ -154,7 +154,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("操作"), m_channelAction);
         m_form->addRow(tr("发送配置"), m_channelProfile);
         auto *channelNote = new QLabel(tr("使用通道列表右键配置的通道、发送方式和模板。\n"
-                                          "启动后流程正常跑完也继续发送，直到「停止持续发送」步骤、手动停止或断开连接；"
+                                          "启动后即使流程正常结束也会继续发送，直到「停止持续发送」步骤、手动停止或断开连接；"
                                           "流程失败或被停止时一起停。"), this);
         channelNote->setWordWrap(true);
         HelpText::attach(channelNote);
@@ -239,7 +239,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         makeGotoBox();
         m_saveAs = new QLineEdit(step.saveAs, this);
         m_saveAs->setPlaceholderText(tr("可以不填；填了后面用 ${名字} 取值"));
-        m_saveAs->setToolTip(tr("等到以后，把按上面的取值方式取出来的值存进这个变量(没设取值方式就是整行)"));
+        m_saveAs->setToolTip(tr("等待成功后，将按上方取值方式提取的值存入此变量(未设置取值方式时为整行)"));
         // 等什么：设备回一行文字(上面的取值 + 条件)，还是二进制应答(按字节等)
         m_waitKind = new QComboBox(this);
         m_waitKind->setObjectName(QStringLiteral("waitKind"));
@@ -249,10 +249,10 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_bytes = new QLineEdit(step.bytes, this);
         m_bytes->setObjectName(QStringLiteral("waitBytes"));
         m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00"));
-        m_bytesNote = new QLabel(tr("十六进制；?? 是任意一个字节；| 隔开几种，等到哪种都算。"
-                                    "${变量:类型} 把那几个字节解成数存进变量，比如 AA 55 ${speed:i16le} ??，类型写法跟十六进制指令填值一样。"
-                                    "等到的字节写成「AA 55 01 00」，后面的「判断」拿它比"),
+        m_bytes->setPlaceholderText(tr("例如 79 | 1F，或者 AA 55 ?? 00"));
+        m_bytesNote = new QLabel(tr("十六进制；?? 表示任意一个字节；用 | 分隔多种模式，匹配任意一种即可。"
+                                    "${变量:类型} 将对应字节解码为数值并存入变量，例如 AA 55 ${speed:i16le} ??，类型写法与十六进制指令填值相同。"
+                                    "收到的字节以「AA 55 01 00」形式保存，供后续「判断」步骤比较"),
                                  this);
         m_bytesNote->setProperty("role", "note");
         m_bytesNote->setWordWrap(true);
@@ -317,7 +317,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_setName = variableNameBox(variableNames, step.variable, this);
         m_setName->setToolTip(tr("可以选已有的变量，也可以打一个新名字(字母、数字、下划线，不以数字开头)"));
         m_setValue = new QLineEdit(step.value, this);
-        m_setValue->setPlaceholderText(tr("比如 通过、fw-${VERSION}"));
+        m_setValue->setPlaceholderText(tr("例如 通过、fw-${VERSION}"));
         m_setValueRow = withVariableButton(m_setValue, allVariables, variableKinds, this);
         m_setCalc = new QCheckBox(tr("按表达式计算"), this);
         m_setCalc->setChecked(step.calc);
@@ -329,8 +329,8 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         HelpText::attach(m_setNote);
         auto updateSetNote = [this] {
             const bool calc = m_setCalc->isChecked();
-            m_setValue->setPlaceholderText(calc ? tr("比如 N + 1、ch(\"温度\") * 0.5、T > 80")
-                                                : tr("比如 通过、fw-${VERSION}"));
+            m_setValue->setPlaceholderText(calc ? tr("例如 N + 1、ch(\"温度\") * 0.5、T > 80")
+                                                : tr("例如 通过、fw-${VERSION}"));
             m_setNote->setText(calc ? tr("计算结果将存入变量：数值保持数值类型，比较结果为 true / false。"
                                          "每次运行流程时，变量重置为初始值")
                                     : tr("按纯文本赋值，不执行运算(如 ${N}+1 视为文本)；如需计算，请勾选「按表达式计算」。"
@@ -352,7 +352,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Record: {
         m_recordFile = new QLineEdit(step.file, this);
         m_recordFile->setObjectName(QStringLiteral("recordFile"));
-        m_recordFile->setPlaceholderText(tr("比如 测试记录.csv，或者 ${BATCH}.csv"));
+        m_recordFile->setPlaceholderText(tr("例如 测试记录.csv，或者 ${BATCH}.csv"));
         m_recordFile->setToolTip(tr("不是完整路径的放在日志文件夹的「测试记录」里(「设置」→「日志」能改日志文件夹)。\n"
                                     "文件不存在就新建、先写表头；已经有了就往后追加一行"));
         auto *browse = new QToolButton(this);
@@ -398,7 +398,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         const bool run = step.type == Step::Type::Run;
         if (run) {
             m_program = new QLineEdit(step.program, this);
-            m_program->setPlaceholderText(tr("比如 python3，或者 C:/tools/check.exe"));
+            m_program->setPlaceholderText(tr("例如 python3，或者 C:/tools/check.exe"));
             auto *browse = new QToolButton(this);
             browse->setText(tr("选择…"));
             connect(browse, &QToolButton::clicked, this, [this] {
@@ -415,7 +415,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                 quoted.append(argument.contains(QLatin1Char(' ')) || argument.isEmpty() ? QStringLiteral("\"%1\"").arg(argument) : argument);
             m_arguments = new QLineEdit(quoted.join(QLatin1Char(' ')), this);
             m_arguments->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            m_arguments->setPlaceholderText(tr("比如 check.py ${SN}；带空格的用引号括起来"));
+            m_arguments->setPlaceholderText(tr("例如 check.py ${SN}；含空格的参数请用引号括起"));
             m_form->addRow(tr("程序"), programRow);
             m_form->addRow(tr("参数"), withVariableButton(m_arguments, allVariables, variableKinds, this));
             connect(m_program, &QLineEdit::textChanged, this, &StepDialog::refresh);
@@ -425,16 +425,16 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                 QStringLiteral("PATCH"), QStringLiteral("DELETE")});
             m_method->setCurrentText(step.method);
             m_url = new QLineEdit(step.url, this);
-            m_url->setPlaceholderText(tr("比如 http://192.168.1.10/api/result?sn=${SN}"));
+            m_url->setPlaceholderText(tr("例如 http://192.168.1.10/api/result?sn=${SN}"));
             QStringList headerLines;
             for (const auto &[name, value] : step.headers)
                 headerLines.append(QStringLiteral("%1: %2").arg(name, value));
             m_headers = new QPlainTextEdit(headerLines.join('\n'), this);
-            m_headers->setPlaceholderText(tr("每行一个，比如 Authorization: Bearer xxx(可以不填)"));
+            m_headers->setPlaceholderText(tr("每行一个，例如 Authorization: Bearer xxx(可选)"));
             m_headers->setMaximumHeight(60);
             m_body = new QPlainTextEdit(step.body, this);
             m_body->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            m_body->setPlaceholderText(tr("POST / PUT 发的内容，可以写 ${变量}，比如 {\"sn\": \"${SN}\", \"result\": \"${RESULT}\"}"));
+            m_body->setPlaceholderText(tr("POST / PUT 发送的内容，可使用 ${变量}，例如 {\"sn\": \"${SN}\", \"result\": \"${RESULT}\"}"));
             m_body->setMinimumHeight(80);
             m_form->addRow(tr("方法"), m_method);
             m_form->addRow(tr("地址"), withVariableButton(m_url, allVariables, variableKinds, this));
@@ -445,14 +445,14 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_timeout = msSpin(step.timeoutMs, 0, this);
         m_timeout->setSpecialValueText(tr("不限"));
         m_saveAs = new QLineEdit(step.saveAs, this);
-        m_saveAs->setPlaceholderText(run ? tr("可以不填；程序输出的文字存进这个变量") : tr("可以不填；服务器回的内容存进这个变量"));
+        m_saveAs->setPlaceholderText(run ? tr("可选；程序输出的文本存入此变量") : tr("可选；服务器返回的内容存入此变量"));
         m_codeAs = new QLineEdit(step.codeAs, this);
-        m_codeAs->setPlaceholderText(run ? tr("可以不填；退出码(0 是成功)存进这个变量") : tr("可以不填；状态码(200 是成功)存进这个变量"));
+        m_codeAs->setPlaceholderText(run ? tr("可选；退出码(0 表示成功)存入此变量") : tr("可选；状态码(200 表示成功)存入此变量"));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
-        auto *note = new QLabel(run ? tr("等程序跑完再往下。退出码不是 0、起不来、超时算失败")
+        auto *note = new QLabel(run ? tr("等待程序运行结束后继续。退出码非 0、无法启动或超时视为失败")
                                     : tr("等服务器回复再往下。连不上、状态码 400 以上、超时算失败"),
                                 this);
         note->setProperty("role", "commandContent");
@@ -471,7 +471,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_code = new QPlainTextEdit(step.code, this);
         m_code->setObjectName(QStringLiteral("scriptCode"));
         m_code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        m_code->setPlaceholderText(tr("// 比如从「VER 1.2.3 build 45」里取出版本号和编译号\n"
+        m_code->setPlaceholderText(tr("// 例如从「VER 1.2.3 build 45」里取出版本号和编译号\n"
                                       "const m = line.match(/VER (\\S+) build (\\d+)/);\n"
                                       "if (!m) return false;       // 返回 false：这一步失败\n"
                                       "vars.VERSION = m[1];\n"
@@ -479,14 +479,14 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
                                       "log(\"版本\", vars.VERSION);"));
         m_code->setMinimumSize(420, 180);
         m_saveAs = new QLineEdit(step.saveAs, this);
-        m_saveAs->setPlaceholderText(tr("可以不填；return 的值存进这个变量"));
+        m_saveAs->setPlaceholderText(tr("可选；return 的值存入此变量"));
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
-        auto *note = new QLabel(tr("JavaScript。vars.名字 读写变量(改了的后面的步骤能用)，line 是最近等到的那一行，"
-                                   "ch(\"通道\") 读通道最新的值，log(...) 写日志；return false 或出错算失败。"
-                                   "这里不用 ${变量}。跑超过 100 ms 当成死循环停掉"),
+        auto *note = new QLabel(tr("JavaScript。vars.名字 读写变量(修改后后续步骤可用)，line 为最近等待到的一行，"
+                                   "ch(\"通道\") 读取通道最新值，log(...) 写入日志；return false 或出错视为失败。"
+                                   "此处不使用 ${变量}。运行超过 100 ms 将视为死循环并停止"),
                                 this);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
@@ -501,7 +501,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     }
     case Step::Type::Notify: {
         m_message = new QLineEdit(step.message, this);
-        m_message->setPlaceholderText(tr("比如 插上下一块板子"));
+        m_message->setPlaceholderText(tr("例如 插入下一块板子"));
         m_waitForUser = new QCheckBox(tr("等待用户确认后继续"), this);
         m_waitForUser->setToolTip(tr("等待期间点击「停止流程」可中止执行"));
         m_waitForUser->setChecked(step.waitForUser);
@@ -525,7 +525,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_form->addRow(tr("结果"), m_success);
         }
         m_message = new QLineEdit(step.message, this);
-        m_message->setPlaceholderText(step.type == Step::Type::Log ? tr("日志内容") : tr("可以不填，比如「CRC 不对」"));
+        m_message->setPlaceholderText(step.type == Step::Type::Log ? tr("日志内容") : tr("可选，例如「CRC 不一致」"));
         auto *messageRow = new QHBoxLayout;
         messageRow->setContentsMargins(0, 0, 0, 0);
         messageRow->addWidget(m_message, 1);
@@ -664,7 +664,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             by = isTag && !isName ? FileStore::Match::Tag : FileStore::Match::Name;
         }
         m_fileBy->setCurrentIndex(by == FileStore::Match::Tag ? 1 : 0);
-        m_fileBy->setToolTip(tr("固件按 CRC 打标签时选「标签」，再选写着 CRC 的变量：改一下变量就换了要传的固件"));
+        m_fileBy->setToolTip(tr("固件按 CRC 设置标签时选择「标签」，再选择存放 CRC 的变量：修改变量即可切换要传输的固件"));
         m_file = new QComboBox(this);
         m_file->setObjectName(QStringLiteral("transferFile"));
         // 按什么找换了：重新列出能选的(文件名 / 标签，后面跟着变量)，能留着的选择留着
@@ -960,7 +960,7 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_contentRow, !useCommand);  // 内容那一行是个布局(输入框 + 变量按钮)
         m_form->setRowVisible(m_format, !useCommand);
         m_form->setRowVisible(m_ending, !useCommand && !hex);  // 十六进制按写的字节原样发，不加行尾
-        m_content->setPlaceholderText(hex ? tr("比如 AA 55 01") : tr("比如 f"));
+        m_content->setPlaceholderText(hex ? tr("例如 AA 55 01") : tr("例如 f"));
         if (useCommand && m_command->count() == 0)
             error = tr("「指令」列表中尚无指令，请先新建或选择「直接输入」");
         else if (!useCommand && m_content->text().isEmpty())
@@ -994,10 +994,10 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_match, !waitBytes);
         m_form->setRowVisible(m_bytes, waitBytes);
         m_form->setRowVisible(m_bytesNote, waitBytes && HelpText::shown());
-        m_saveAs->setToolTip(waitBytes ? tr("等到以后，把等到的字节(写成 AA 55 01 00)存进这个变量")
-                                       : tr("等到以后，把按上面的取值方式取出来的值存进这个变量(没设取值方式就是整行)"));
+        m_saveAs->setToolTip(waitBytes ? tr("等待成功后，将收到的字节(形如 AA 55 01 00)存入此变量")
+                                       : tr("等待成功后，将按上方取值方式提取的值存入此变量(未设置取值方式时为整行)"));
         if (waitBytes && m_bytes->text().trimmed().isEmpty() && error.isEmpty())
-            error = tr("填要等的字节，比如 79");
+            error = tr("请填写要等待的字节，例如 79");
     }
     if (m_match && !waitBytes && error.isEmpty() && (!m_until || m_until->isChecked()))
         m_match->value(nullptr, nullptr, &error);

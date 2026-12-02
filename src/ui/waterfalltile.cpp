@@ -224,7 +224,7 @@ WaterfallTile::WaterfallTile(const QString &title, ChannelStore *store, TimeWind
     });
     enableSettings();
     setContent(m_view);
-    m_view->setToolTip(tr("一行是一次频谱，最新的在最上面往下流，越亮越强。右键「设置…」选通道、点数、颜色范围"));
+    m_view->setToolTip(tr("一行是一次频谱，最新的在最上面往下流，越亮越强。可右键「设置…」选择通道、点数、颜色范围"));
 
     m_timer = new QTimer(this);
     m_timer->setInterval(kIntervalMs);
@@ -346,7 +346,7 @@ void WaterfallTile::openSettings()
     range->setSingleStep(10.0);
     range->setSuffix(tr(" dB"));
     range->setValue(m_rangeDb);
-    range->setToolTip(tr("最亮的颜色是画面里最强的点，往下这么多 dB 是最暗的颜色。调大了弱的谐波也看得见"));
+    range->setToolTip(tr("最亮的颜色对应画面中最强的点，向下此 dB 数对应最暗的颜色。调大后较弱的谐波也可见"));
 
     auto *rate = new QDoubleSpinBox(&dialog);
     rate->setRange(0.0, 100e6);
@@ -356,7 +356,7 @@ void WaterfallTile::openSettings()
     rate->setValue(m_manualRate);
     rate->setMinimumWidth(220);
 
-    auto *note = new QLabel(tr("每 50 ms 拿这个通道最近的点做一次 FFT，画成一行，最新的在最上面。暂停时不往下流"), &dialog);
+    auto *note = new QLabel(tr("每 50 ms 对该通道最近的数据做一次 FFT 并绘制为一行，最新的在最上方。暂停时停止滚动"), &dialog);
     note->setProperty("role", "hint");
     note->setWordWrap(true);
     HelpText::attach(note);

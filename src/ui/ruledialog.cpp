@@ -40,7 +40,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     setWindowTitle(tr("触发规则"));
     m_once->setToolTip(tr("重新连接设备后才会再次触发"));
 
-    m_name->setPlaceholderText(tr("比如 CRC 不对就升级"));
+    m_name->setPlaceholderText(tr("例如 CRC 不一致时升级"));
     m_match->setValue(rule.extract, rule.condition);
     m_source->setObjectName(QStringLiteral("ruleSource"));
     m_source->addItem(tr("设备文本行或通道数值满足条件"), int(Rule::Source::Line));
@@ -51,7 +51,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_source->setCurrentIndex(qMax(0, m_source->findData(int(rule.source))));
     m_bytes->setObjectName(QStringLiteral("ruleBytes"));
     m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00(?? 是任意一个字节)"));
+    m_bytes->setPlaceholderText(tr("例如 79 | 1F，或者 AA 55 ?? 00(?? 是任意一个字节)"));
     m_bytes->setToolTip(tr("十六进制；?? 是任意一个字节；| 隔开几种，收到哪种都算。\n"
                            "等到的字节在流程里是 ${TRIGGER_LINE}(写成 AA 55 01 00)"));
     m_interval->setObjectName(QStringLiteral("ruleInterval"));
@@ -73,14 +73,14 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_count->setSuffix(tr(" 次"));
     m_count->setValue(rule.n);
     m_once->setChecked(rule.once);
-    m_once->setToolTip(tr("设备每次重启都会打印，但流程只想跑一遍时勾上，免得一遍遍启动"));
+    m_once->setToolTip(tr("设备每次重启都会输出该内容、但流程只需运行一次时勾选，避免重复启动"));
     m_delay->setRange(0, 600000);
     m_delay->setSingleStep(100);
     m_delay->setSuffix(QStringLiteral(" ms"));
     m_delay->setSpecialValueText(tr("立即启动"));  // 0 显示成这几个字
     m_delay->setValue(rule.delayMs);
-    m_delay->setToolTip(tr("条件满足后等多久再启动流程。\n"
-                           "设备还在打印(比如菜单才打了一半)时，等它打完再发命令"));
+    m_delay->setToolTip(tr("条件满足后延迟多久启动流程。\n"
+                           "设备仍在输出时(例如菜单尚未输出完整)，等待输出结束后再发送命令"));
 
     for (const Flow &flow : flows)
         m_flow->addItem(flow.name, flow.id);
@@ -144,12 +144,12 @@ void RuleDialog::refresh()
 
     QString error;
     if (m_flow->count() == 0)
-        error = tr("还没有流程。规则是用来启动流程的，先新建一个流程");
+        error = tr("尚无流程。规则用于启动流程，请先新建流程");
     else if (source == Rule::Source::Line)
         m_match->value(nullptr, nullptr, &error);
     else if (source == Rule::Source::Bytes) {
         if (m_bytes->text().trimmed().isEmpty())
-            error = tr("填要等的字节，比如 79");
+            error = tr("请填写要等待的字节，例如 79");
         else if (!Automation::BytePattern::variableNames(m_bytes->text()).isEmpty())
             error = tr("规则里不能写 ${变量:类型}：等到的字节在流程里是 ${TRIGGER_LINE}");
         else if (!Automation::BytePattern::hasUntypedVariable(m_bytes->text()))

@@ -171,7 +171,7 @@ void TimelineBar::refresh()
     }
     const bool paused = m_window->isPaused();
     m_pause->setText(paused ? tr("继续") : tr("暂停"));
-    m_pause->setToolTip(paused ? tr("显示已暂停，数据仍在接收和录制。点一下回到最新、恢复实时")
+    m_pause->setToolTip(paused ? tr("显示已暂停，数据仍在接收和录制。单击回到最新数据并恢复实时显示")
                                : tr("只暂停图表显示，数据仍继续接收和录制"));
 }
 

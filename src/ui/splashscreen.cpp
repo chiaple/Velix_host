@@ -39,7 +39,7 @@ SplashScreen::SplashScreen(QWidget *parent)
     setWindowFlags(Qt::SplashScreen | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setCursor(Qt::PointingHandCursor);
-    setToolTip(tr("点一下跳过"));
+    setToolTip(tr("单击跳过"));
 
     auto *logo = new QLabel(this);
     // 原图 400×400，按屏幕像素密度取图，缩小显示不会糊

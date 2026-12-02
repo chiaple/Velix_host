@@ -242,7 +242,7 @@ void MainWindow::configureChannelSend(int channelIndex)
         templateSource->setCurrentIndex(1);
     }
     auto *presetNote = new QLabel(tr("文本预设指令的内容需包含 {value}，发送时沿用指令的行尾设置；"
-                                     "十六进制指令写 ${value:类型}，比如 AA 55 ${value:i16le*10}，按类型编成字节、自动补校验。"
+                                     "十六进制指令写 ${value:类型}，例如 AA 55 ${value:i16le*10}，按类型编成字节、自动补校验。"
                                      "修改预设后下次发送即生效。"), &dialog);
     presetNote->setWordWrap(true);
     auto updateTemplateSource = [form, templateSource, preset, format, presetNote] {

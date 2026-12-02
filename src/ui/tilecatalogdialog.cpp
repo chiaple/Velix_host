@@ -294,6 +294,6 @@ void TileCatalogDialog::updateSelection()
     const QString type = selectedType();
     m_add->setEnabled(!type.isEmpty());
     const int row = m_tiles->currentRow();
-    m_description->setText(type.isEmpty() ? tr("没有匹配的控件，试试其他关键词或分类。")
+    m_description->setText(type.isEmpty() ? tr("没有匹配的控件，请尝试其他关键词或分类。")
                                           : m_entries[row].description + tr(" · 双击预览可添加"));
 }

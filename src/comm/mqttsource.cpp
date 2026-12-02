@@ -115,7 +115,7 @@ qint64 MqttSource::write(const QByteArray &data)
     if (!m_open)
         return -1;
     if (m_options.publishTopic.isEmpty()) {
-        emit errorOccurred(tr("没填发布主题，发不出去"));
+        emit errorOccurred(tr("未填写发布主题，无法发送"));
         return -1;
     }
     m_socket->write(Mqtt::publishPacket(m_options.publishTopic, data));

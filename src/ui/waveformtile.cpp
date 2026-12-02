@@ -148,7 +148,7 @@ WaveformTile::WaveformTile(const QString &title, ChannelStore *store, TimeWindow
     // 在哪个图上打开 / 关掉，别的图的勾选也跟着变：TimeWindow 一变就把勾同步过来。
     // QSignalBlocker 在同步时暂时不让 toggled 发出去，免得"同步勾选 → toggled → 又去设 TimeWindow"绕圈
     m_cursorAction->setCheckable(true);
-    m_cursorAction->setToolTip(tr("两条竖线量两处的值和差。拖动竖线移动，点一下示波器后 ← / → 一次挪一帧"));
+    m_cursorAction->setToolTip(tr("两条竖线测量两处的值及差值。拖动竖线可移动，单击示波器后可用 ← / → 逐帧移动"));
     connect(m_cursorAction, &QAction::toggled, window, &TimeWindow::setCursorsShown);
     connect(window, &TimeWindow::changed, this, [this, window] {
         const QSignalBlocker blocker(m_cursorAction);
@@ -272,9 +272,9 @@ void WaveformTile::openSettings()
     rate->setMinimumWidth(220);
 
     const double measured = m_meter->rate();
-    auto *rateHint = new QLabel(tr("每秒发多少帧。比如每 0.8 ms 发一帧就是 1250 Hz\n%1")
+    auto *rateHint = new QLabel(tr("每秒发送的帧数。例如每 0.8 ms 发送一帧即为 1250 Hz\n%1")
                                     .arg(measured > 0.0 ? tr("现在实测 %L1 帧/秒").arg(measured, 0, 'f', 1)
-                                                        : tr("现在还没有数据，测不出帧率")),
+                                                        : tr("暂无数据，无法测量帧率")),
                                 &dialog);
     rateHint->setProperty("role", "hint");
     HelpText::attach(rateHint);
@@ -555,7 +555,7 @@ void WaveformTile::fillContextMenu(QMenu *menu)
         QString error;
         if (!loadReference(path, m_view->timeWindow()->currentRange().firstFrameNumber, &error))
             QMessageBox::warning(this, tr("参考波形"), tr("读不了：%1").arg(error));
-    })->setToolTip(tr("录制文件(.vxrec)直接当参考：按录制时的协议重新解析，不用先回放、导出 CSV"));
+    })->setToolTip(tr("录制文件(.vxrec)可直接用作参考：按录制时的协议重新解析，无需先回放并导出 CSV"));
     const bool hasReference = !m_view->reference().isEmpty();
     reference->addAction(tr("对齐到画面左边"), m_view, &WaveformView::alignReferenceToView)->setEnabled(hasReference);
     reference->addAction(tr("移除"), this, [this] {
@@ -632,7 +632,7 @@ QString WaveformTile::channelSummary() const
         return tr("显示全部通道");
     const QList<int> channels = m_view->shownChannels();
     if (channels.isEmpty())
-        return tr("还没选通道");
+        return tr("尚未选择通道");
     constexpr int kMaxListed = 3;  // 菜单项不要太长
     QStringList names;
     for (int i = 0; i < channels.size() && i < kMaxListed; ++i) {

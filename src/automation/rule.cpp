@@ -317,7 +317,7 @@ void RuleEngine::feedFrames(qint64 firstFrame, int count)
                 const Evaluation evaluation = evaluateNumber(rule.condition, *number, item.expectedNumber);
                 if (evaluation.invalid) {
                     const QString value = channelValueText(*number);
-                    emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较")
+                    emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，无法比较")
                                                      .arg(rule.name, tr("%1 = %2").arg(rule.extract.channel, value),
                                                           evaluation.reason));
                 }
@@ -389,7 +389,7 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
 
     const Evaluation evaluation = evaluate(rule.condition, value);
     if (evaluation.invalid)
-        emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，没法比较").arg(rule.name, context(), evaluation.reason));
+        emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，无法比较").arg(rule.name, context(), evaluation.reason));
     fire(rule, evaluation.matched, value.value_or(QString()), context);
 }
 

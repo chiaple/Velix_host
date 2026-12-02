@@ -82,9 +82,9 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_pace->addItem(tr("按时间间隔计算"), 2);
     m_paceValue = new QSpinBox(this);
     m_paceValue->setObjectName(QStringLiteral("functionPaceValue"));
-    m_pace->setToolTip(tr("数据很快、又不需要每一帧都算时(比如只想每秒看一次平均值)，隔开算能省很多计算量。\n"
-                          "按时间隔开用的是数据本身的时间(回放、打开 CSV 时也一样)，不是电脑现在的时钟。\n"
-                          "没算的帧输出沿用上一次算出的值，波形是一级级的台阶"));
+    m_pace->setToolTip(tr("数据速率较高且无需逐帧计算时(例如仅需每秒查看一次平均值)，间隔计算可显著降低计算量。\n"
+                          "按时间间隔时使用数据自身的时间(回放、打开 CSV 时同样适用)，而非电脑的当前时钟。\n"
+                          "未计算的帧沿用上一次的输出值，波形呈阶梯状"));
     m_paceValue->setToolTip(m_pace->toolTip());
     auto updatePace = [this] {
         const int mode = m_pace->currentData().toInt();
@@ -642,7 +642,7 @@ void FunctionDialog::setMultiOutput(bool multi)
     }
     m_tabs->setCurrentIndex(recognized ? 0 : 1);
     if (multi)
-        m_syncHint->setText(tr("多路输出：tick 要返回一个对象，key 对应上面的输出表，比如 "
+        m_syncHint->setText(tr("多路输出：tick 须返回一个对象，key 对应上方的输出表，例如 "
                                "return { value: x, value2: x * 2 };"));
     else if (!graph)
         m_syncHint->setText(tr("tick 返回一个数，就是这个通道的值。"));

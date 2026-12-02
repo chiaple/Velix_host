@@ -90,7 +90,7 @@ std::optional<Frame> parseText(const QString &text, QString *error)
     const QString trimmed = text.trimmed();
     const qsizetype hash = trimmed.indexOf(QLatin1Char('#'));
     if (hash <= 0)
-        return fail(tr("CAN 报文写成「ID#数据」，比如 123#DEADBEEF"));
+        return fail(tr("CAN 报文写成「ID#数据」，例如 123#DEADBEEF"));
     Frame frame;
     const QByteArray id = trimmed.left(hash).toLatin1();
     if (!hexValue(id, &frame.id))

@@ -65,10 +65,10 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     setWindowTitle(tr("编辑流程"));
     resize(680, 600);
 
-    m_name->setPlaceholderText(tr("比如 上电检查"));
+    m_name->setPlaceholderText(tr("例如 上电检查"));
     auto *idLabel = new QLabel(tr("编号 %1").arg(flow.id), this);
     idLabel->setProperty("role", "commandContent");
-    idLabel->setToolTip(tr("规则、调用子流程按编号找这个流程，所以编号不变；名字随便改"));
+    idLabel->setToolTip(tr("规则和子流程调用按编号查找此流程，因此编号保持不变；名称可自由修改"));
 
     auto *header = new QFormLayout;
     auto *nameRow = new QHBoxLayout;
@@ -246,10 +246,10 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
         {Step::Type::Call, tr("调用 —— 执行另一个流程")},
         {Step::Type::Log, tr("日志 —— 在终端写一句话")},
-        {Step::Type::Sound, tr("提示音 —— 响一声，比如流程完成时提醒你")},
+        {Step::Type::Sound, tr("提示音 —— 播放声音，例如在流程完成时提醒")},
         {Step::Type::Notify, tr("提示 —— 弹一个提示框，可以等你点「继续」")},
         {Step::Type::Record, tr("记录到表格 —— 往 CSV 追加一行(序列号、读到的值、结果)")},
-        {Step::Type::Run, tr("运行程序 —— 调电脑上的程序或脚本，等它跑完")},
+        {Step::Type::Run, tr("运行程序 —— 调用电脑上的程序或脚本，并等待其运行结束")},
         {Step::Type::Http, tr("HTTP 请求 —— 把结果传给服务器(MES)，或者取参数")},
         {Step::Type::Script, tr("运行脚本 —— 写一段 JavaScript 处理复杂的判断、解析")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},

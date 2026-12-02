@@ -359,7 +359,7 @@ QWidget *SettingsDialog::makeGeneralPage()
     layout->insertWidget(layout->count() - 1, m_timelineSmooth);
     m_axisSmooth = new QCheckBox(tr("纵轴平滑"), widget);
     m_axisSmooth->setChecked(Smoothing::axis());
-    m_axisSmooth->setToolTip(tr("示波器、频谱图的自动纵轴范围变了时，在零点几秒里滑过去；关了就一下跳过去"));
+    m_axisSmooth->setToolTip(tr("示波器、频谱图的自动纵轴范围变化时，在零点几秒内平滑过渡；关闭后立即切换"));
     layout->insertWidget(layout->count() - 1, m_axisSmooth);
 
     // 波形最高刷新率：屏幕 120 / 144 Hz、开着几个大示波器时，每次屏幕刷新都画很占主线程
@@ -372,9 +372,9 @@ QWidget *SettingsDialog::makeGeneralPage()
         m_waveformFps->addItem(tr("最高 %1 Hz").arg(fps), fps);
     const int currentFps = m_waveformFps->findData(Smoothing::waveformMaxFps());
     m_waveformFps->setCurrentIndex(currentFps >= 0 ? currentFps : 0);
-    m_waveformFps->setToolTip(tr("示波器每秒最多画几次。屏幕是 120 / 144 Hz、开着几个大示波器时，每次屏幕刷新都画很占电脑，"
-                                 "界面会一顿一顿；设成 60 Hz 能省一大半，滚动看着还是顺的。\n"
-                                 "按屏幕刷新的整数分之一画，节奏均匀：144 Hz 的屏幕设 60 Hz 实际是 48 Hz"));
+    m_waveformFps->setToolTip(tr("示波器每秒最多绘制的次数。屏幕为 120 / 144 Hz 且打开多个大尺寸示波器时，每次屏幕刷新都绘制会占用较多资源，"
+                                 "导致界面卡顿；设为 60 Hz 可显著降低开销，滚动仍然流畅。\n"
+                                 "按屏幕刷新率的整数分之一绘制以保持节奏均匀：144 Hz 屏幕设为 60 Hz 时实际为 48 Hz"));
     fpsRow->addWidget(m_waveformFps);
     fpsRow->addStretch(1);
     layout->insertLayout(layout->count() - 1, fpsRow);
@@ -387,7 +387,7 @@ QWidget *SettingsDialog::makeGeneralPage()
         m_language->addItem(entry.name, entry.code);
     m_language->setCurrentIndex(qMax(0, m_language->findData(Language::current())));
     m_language->setToolTip(tr("界面文字的语言，重启程序后生效。\n"
-                              "想加别的语言：照着内置的英文翻译表写一份「语言代码.json」，放进 %1")
+                              "添加其他语言：参照内置的英文翻译表编写「语言代码.json」，放入 %1")
                                .arg(QDir::toNativeSeparators(Language::userFolder())));
     languageRow->addWidget(m_language);
     languageRow->addStretch(1);
@@ -399,7 +399,7 @@ QWidget *SettingsDialog::makeLogPage()
 {
     auto *widget = page(tr("日志"),
                         tr("日志都放在下面这个文件夹里，分三个子文件夹：「收发记录」是终端里的收发、自动化日志和提示，"
-                           "按天分文件；「流程报告」是每次流程跑完的记录(开始结束时间、每一步、结果)，产线追溯用；"
+                           "按天分文件；「流程报告」是每次流程运行结束后的记录(开始结束时间、每一步、结果)，产线追溯用；"
                            "「运行日志」是软件自己的诊断记录，一直记、只留最近 7 天，遇到问题时发给开发者。"),
                         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
@@ -456,9 +456,9 @@ QWidget *SettingsDialog::makeLogPage()
 QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
 {
     auto *widget = page(tr("服务器"),
-                        tr("连着设备的同时，再连一条到自己的服务器：设备发来的数据传上去(原样转发，或者隔一段时间发一次各通道的最新值)，"
-                           "异地也能看、能存档；勾上「允许服务器下发命令」后，服务器发来的东西当成命令发给设备。\n"
-                           "要从服务器接收设备的数据(设备把数据发到服务器)，连接方式选 MQTT / WebSocket / TCP 客户端就行，不用在这里设。"),
+                        tr("连接设备的同时建立一条到自有服务器的连接：将设备数据上传(原样转发，或定期发送各通道的最新值)，"
+                           "便于远程查看和存档；勾选「允许服务器下发命令」后，服务器发送的内容将作为命令转发给设备。\n"
+                           "如需从服务器接收设备数据(设备将数据发送到服务器)，连接方式选择 MQTT / WebSocket / TCP 客户端即可，无需在此设置。"),
                         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     int at = layout->count() - 1;
@@ -478,7 +478,7 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
     kind->addItem(tr("TCP"), int(ServerBridge::Config::Kind::Tcp));
     kind->setCurrentIndex(qMax(0, kind->findData(int(config.kind))));
     auto *host = new QLineEdit(config.host, widget);
-    host->setPlaceholderText(tr("服务器地址，比如 broker.example.com 或 192.168.1.10"));
+    host->setPlaceholderText(tr("服务器地址，例如 broker.example.com 或 192.168.1.10"));
     auto *port = new QSpinBox(widget);
     port->setRange(1, 65535);
     port->setValue(config.port);
@@ -582,9 +582,9 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
 QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
 {
     auto *widget = page(tr("插件"),
-                        tr("别的开发者用插件 SDK 写的控件，编译好的动态库(Windows .dll、macOS .dylib)放进插件文件夹，"
-                           "重启后出现在「更多控件…」的「插件」分类里。插件要跟上位机用同一个 Qt 版本和编译器编译。\n"
-                           "插件能读通道数据、能给设备发命令：只装信任的插件。"),
+                        tr("其他开发者使用插件 SDK 编写的控件，将编译好的动态库(Windows .dll、macOS .dylib)放入插件文件夹，"
+                           "重启后显示在「更多控件…」的「插件」分类中。插件须与上位机使用相同的 Qt 版本和编译器编译。\n"
+                           "插件可读取通道数据并向设备发送命令：请仅安装可信的插件。"),
                         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     int at = layout->count() - 1;

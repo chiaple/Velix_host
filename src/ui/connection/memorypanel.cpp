@@ -60,8 +60,8 @@ MemoryPanel::MemoryPanel(QWidget *parent)
     , m_chooseLibrary(new QPushButton(tr("选择…"), this))
     , m_autoLibrary(new QPushButton(tr("自动查找"), this))
 {
-    m_device->setPlaceholderText(tr("比如 STM32F407VG"));
-    m_device->setToolTip(tr("芯片型号，写法跟 J-Link 的芯片列表一样；不知道具体型号可以填内核，比如 Cortex-M4"));
+    m_device->setPlaceholderText(tr("例如 STM32F407VG"));
+    m_device->setToolTip(tr("芯片型号，写法与 J-Link 芯片列表一致；不确定具体型号时可填写内核，例如 Cortex-M4"));
     m_device->setMinimumWidth(150);
     m_interface->addItem(QStringLiteral("SWD"), true);
     m_interface->addItem(QStringLiteral("JTAG"), false);
@@ -69,7 +69,7 @@ MemoryPanel::MemoryPanel(QWidget *parent)
     m_speed->setValue(4000);
     m_speed->setSuffix(QStringLiteral(" kHz"));
     m_serial->setPlaceholderText(tr("默认"));
-    m_serial->setToolTip(tr("插了好几个 J-Link 时填要用的那个的序列号"));
+    m_serial->setToolTip(tr("连接多个 J-Link 时，填写要使用的序列号"));
     m_serial->setMaximumWidth(100);
     m_interval->setRange(1, 60000);
     m_interval->setValue(10);
@@ -78,7 +78,7 @@ MemoryPanel::MemoryPanel(QWidget *parent)
     m_summary->setProperty("role", "note");
     m_summary->setWordWrap(true);
     m_editVariables->setToolTip(tr("选要看的变量：从 ELF 的符号表里挑，或者手填地址；每个变量选类型、系数、单位"));
-    m_chooseElf->setToolTip(tr("编译出来的 .elf / .axf(带符号表的那个，不是 .hex / .bin)：从里面选变量，不用查 map 文件"));
+    m_chooseElf->setToolTip(tr("编译生成的 .elf / .axf(含符号表，非 .hex / .bin)：可从中选择变量，无需查阅 map 文件"));
     m_library->setProperty("role", "note");
     m_library->setWordWrap(true);
 
@@ -158,11 +158,11 @@ bool MemoryPanel::open(QString *error)
 {
     const MemoryConfig current = config();
     if (current.link.device.isEmpty()) {
-        *error = tr("请先填芯片型号(不知道就填内核，比如 Cortex-M4)");
+        *error = tr("请先填写芯片型号(不确定时可填写内核，例如 Cortex-M4)");
         return false;
     }
     if (current.variables.isEmpty()) {
-        *error = tr("还没选变量：点「变量…」从 ELF 里选，或者手填地址");
+        *error = tr("尚未选择变量：单击「变量…」从 ELF 中选择，或手动填写地址");
         return false;
     }
     m_source->open(current);
@@ -312,7 +312,7 @@ void MemoryPanel::editVariables()
         connect(buttons, &QDialogButtonBox::accepted, &picker, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
         auto *layout = new QVBoxLayout(&picker);
-        layout->addWidget(new QLabel(tr("%1 里有 %2 个变量；4 字节的先当 float，整数变量添加后在表里改类型")
+        layout->addWidget(new QLabel(tr("%1 里有 %2 个变量；4 字节变量默认视为 float，整数变量添加后可在表中修改类型")
                                          .arg(QFileInfo(m_elfPath).fileName())
                                          .arg(symbols.size()),
                                      &picker));

@@ -152,7 +152,7 @@ QString connAckError(const Packet &packet)
     case 1:
         return QCoreApplication::translate("Mqtt", "服务器不支持 MQTT 3.1.1");
     case 2:
-        return QCoreApplication::translate("Mqtt", "客户端 ID 不被接受(换一个试试)");
+        return QCoreApplication::translate("Mqtt", "客户端 ID 不被接受(请更换后重试)");
     case 3:
         return QCoreApplication::translate("Mqtt", "服务器暂时不可用");
     case 4:

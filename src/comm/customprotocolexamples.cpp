@@ -42,17 +42,17 @@ Example make(const QString &title, const QString &description, QJsonObject json,
 QString defaultScript()
 {
     return QStringLiteral(
-        "// bytes：还没解析的字节(Uint8Array)。返回：\n"
+        "// bytes：尚未解析的字节(Uint8Array)。返回：\n"
         "//   {length: n, values: [...]}  开头 n 个字节是一帧，values 按上面通道的顺序(也可以写 {Speed: 1500})\n"
         "//   {length: n, text: \"...\"}   开头 n 个字节是一行文字\n"
-        "//   {skip: n}                   开头 n 个字节认不出，丢掉\n"
-        "//   不返回                      还没收全\n"
+        "//   {skip: n}                   开头 n 个字节无法识别，丢掉\n"
+        "//   不返回                      尚未收全\n"
         "// 能直接用：u16le / i16be / f32le …(取数)、crc16modbus / sum8 / xor8 …(校验)、find(找帧头)\n"
         "function parse(bytes) {\n"
         "    const start = find(bytes, [0xAA, 0x55]);\n"
         "    if (start < 0) return bytes.length > 1 ? {skip: bytes.length - 1} : undefined;\n"
         "    if (start > 0) return {skip: start};       // 帧头前面的乱码\n"
-        "    if (bytes.length < 3) return;               // 长度还没到\n"
+        "    if (bytes.length < 3) return;               // 长度尚未到\n"
         "    const count = bytes[2];                     // 后面有几个 int16\n"
         "    const total = 3 + count * 2 + 2;\n"
         "    if (bytes.length < total) return;\n"
@@ -106,7 +106,7 @@ QList<Example> all()
                      QJsonObject{{"format", "text"}, {"templates", QJsonArray{"speed={Speed:rpm},iq={Iq:A}"}}},
                      QByteArrayLiteral("speed=1500,iq=2.5\n"), {1500.0f, 2.5f});
 
-    examples << make(tr("文本：逗号分隔"), tr("设备每行打印几个用逗号隔开的数，比如 12.5,3.3,100"),
+    examples << make(tr("文本：逗号分隔"), tr("设备每行输出若干以逗号分隔的数值，例如 12.5,3.3,100"),
                      QJsonObject{{"format", "text"}, {"templates", QJsonArray{"{CH1},{CH2},{CH3}"}}},
                      QByteArrayLiteral("12.5,3.3,100\n"), {12.5f, 3.3f, 100.0f});
 

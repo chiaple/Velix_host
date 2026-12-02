@@ -106,7 +106,7 @@ void HeatmapView::paintEvent(QPaintEvent *)
     if (shown.isEmpty()) {
         painter.setPen(pal.dim);
         painter.setFont(ScreenStyle::font(11));
-        painter.drawText(rect(), Qt::AlignCenter, tr("还没有通道\n连接后自动显示，右键「设置…」选通道"));
+        painter.drawText(rect(), Qt::AlignCenter, tr("尚无通道\n连接后自动显示，可右键「设置…」选择通道"));
         return;
     }
 
@@ -218,7 +218,7 @@ HeatmapTile::HeatmapTile(const QString &title, ChannelStore *store, TimeWindow *
 {
     enableSettings();
     setContent(m_view);
-    m_view->setToolTip(tr("每行一个通道，横着是示波器显示的那一段，颜色越亮值越大。右键「设置…」选通道、格数"));
+    m_view->setToolTip(tr("每行一个通道，横着是示波器显示的那一段，颜色越亮值越大。可右键「设置…」选择通道、格数"));
 }
 
 void HeatmapTile::channelRemoved(int index)

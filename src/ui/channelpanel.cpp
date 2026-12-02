@@ -238,7 +238,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         trim->setEnabled(empty > 0 && keep > 0);
         trim->setToolTip(keep > 0 ? tr("设备发的最后一路(第 %1 路)后面、最近没有数据(数值是「—」)的通道；连上设备、收到数据后再用")
                                         .arg(keep)
-                                  : tr("还没收到数据：连上设备、收到数据后再用"));
+                                  : tr("尚未收到数据：请连接设备并收到数据后再使用"));
         // 通道方案：设备发「#ID 代号」时按代号记通道名(见 ChannelProfiles)
         if (m_profiles) {
             QMenu *profiles = menu.addMenu(tr("通道方案(设备代号)"));

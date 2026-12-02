@@ -240,7 +240,7 @@ QString FlowRunner::monitorText() const
         parts << tr("等你点「继续」，已 %1 s").arg(seconds(waited));
         break;
     case Waiting::External:
-        parts << (m_process ? tr("等程序跑完") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
+        parts << (m_process ? tr("等待程序运行结束") : tr("等服务器回复")) << tr("已等 %1 s%2").arg(seconds(waited), limit);
         break;
     case Waiting::None:
         break;
@@ -271,8 +271,8 @@ void FlowRunner::advance()
         int executed = 0;  // 这一口气执行了几步(循环体重新开始也算一步)，超过上限当成死循环
         while (!m_stack.isEmpty() && m_waiting == Waiting::None) {
             if (++executed > kMaxStepsWithoutWait) {
-                abort(tr("连续执行了 %1 步都没有等待或延时，可能是死循环(goto 跳回去、循环里没有等待)。"
-                         "在循环里加一个等待或延时").arg(kMaxStepsWithoutWait));
+                abort(tr("连续执行 %1 步均无等待或延时，可能存在死循环(如 goto 跳回、循环中无等待)。"
+                         "请在循环中添加等待或延时步骤").arg(kMaxStepsWithoutWait));
                 break;
             }
             Frame &frame = m_stack.last();
@@ -806,7 +806,7 @@ void FlowRunner::onTimer()
     if (m_waiting == Waiting::External) {
         const int limit = m_waitLimitMs;
         cancelExternal();
-        externalFinished(false, -1, QString(), tr("超过 %1 秒还没完，停掉了").arg(double(limit) / 1000.0));
+        externalFinished(false, -1, QString(), tr("超过 %1 秒仍未完成，已停止").arg(double(limit) / 1000.0));
         return;
     }
     if (m_waiting == Waiting::Delay) {

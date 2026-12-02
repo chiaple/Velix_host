@@ -110,7 +110,7 @@ const TileKind kTileKinds[] = {
     {"knob", QT_TRANSLATE_NOOP("Workspace", "旋钮"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "用旋钮调节参数，支持连续变化和松开触发。")},
     {"joystick", QT_TRANSLATE_NOOP("Workspace", "摇杆"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "通过二维摇杆发送 X/Y 指令，支持死区和回中。")},
     {"number", QT_TRANSLATE_NOOP("Workspace", "数值输入"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "精确输入数值，发送参数或修改共享变量。")},
-    {"static", QT_TRANSLATE_NOOP("Workspace", "静态通道"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "列出设备用 #VAL 发的静态通道：模式、故障码这类变了才发的值，可以换成文字，变了闪一下。")},
+    {"static", QT_TRANSLATE_NOOP("Workspace", "静态通道"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "列出设备通过 #VAL 发送的静态通道：模式、故障码等仅在变化时发送的值，可映射为文本，变化时闪烁提示。")},
     {"indicator", QT_TRANSLATE_NOOP("Workspace", "状态灯"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "根据通道或变量状态显示指示灯。")},
     {"value", QT_TRANSLATE_NOOP("Workspace", "数值显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "醒目显示实时通道数值和单位。")},
     {"gauge", QT_TRANSLATE_NOOP("Workspace", "仪表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "用仪表指针直观显示速度、电压等实时数值。")},
@@ -124,7 +124,7 @@ const TileKind kTileKinds[] = {
     {"trajectory", QT_TRANSLATE_NOOP("Workspace", "3D 轨迹"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "将通道值与时间组合成可旋转的三维轨迹。")},
     {"enum", QT_TRANSLATE_NOOP("Workspace", "枚举显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "把数值映射为可读的状态名称。")},
     {"params", QT_TRANSLATE_NOOP("Workspace", "参数表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "以表格查看和编辑多路参数。")},
-    {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。只看某一段的频谱，用示波器右键「频域分析」就行。")},
+    {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。如需查看某一段的频谱，可使用示波器右键「频域分析」。")},
     {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并发送调试命令。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
@@ -1253,8 +1253,8 @@ void Workspace::editFrameInterval()
     auto *stampRow = new QHBoxLayout;
     stampRow->addWidget(stampChannel, 1);
     stampRow->addWidget(stampUnit);
-    auto *stampHint = new QLabel(tr("设备每帧带一路时间(比如单片机的毫秒计数)时选它：横轴刻度、游标、悬停读数都按这个时间，"
-                                    "丢帧、发得不匀也准；Δt 换成按时间戳实测的平均间隔。曲线还是一帧一格等距画"),
+    auto *stampHint = new QLabel(tr("设备每帧附带时间通道(例如单片机的毫秒计数)时选择此项：横轴刻度、游标、悬停读数均按此时间计算，"
+                                    "丢帧或发送不均匀时仍然准确；Δt 改为按时间戳实测的平均间隔。曲线仍按每帧一格等距绘制"),
                                  &dialog);
     stampHint->setProperty("role", "hint");
     stampHint->setWordWrap(true);

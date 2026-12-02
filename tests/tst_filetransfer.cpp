@@ -245,7 +245,7 @@ void TestFileTransfer::handshakeTimeout()
     FakeReceiver receiver;
     QString message;
     QCOMPARE(run(transfer, receiver, sampleData(10), &message, false), FileTransfer::Result::Failed);
-    QVERIFY(message.contains("没有发 'C'"));
+    QVERIFY(message.contains("仍未发送 'C'"));
     QVERIFY(receiver.gotCancel);  // 放弃时告诉接收方
 }
 

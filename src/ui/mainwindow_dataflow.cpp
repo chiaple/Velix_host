@@ -125,7 +125,7 @@ void MainWindow::connectChannels()
         if (qobject_cast<CsvSource *>(source) || qobject_cast<ReplaySource *>(source)) source = nullptr;
         if (action == QLatin1String("once")) {
             *ok = sender->sendOnce(source, error);
-            if (!*ok && error->isEmpty()) *error = tr("通道还没有有效值");
+            if (!*ok && error->isEmpty()) *error = tr("通道尚无有效值");
         } else {
             *ok = sender->start(source, error);
             if (*ok) m_flowSenders.insert(sender);
@@ -510,7 +510,7 @@ void MainWindow::connectDecoder()
             m_console->appendInfo(tr("设备代号「%1」：第一次收到，现在的 %2 个通道名记在这个代号下，之后改的名字也记在这里")
                                       .arg(id).arg(result.names));
         else
-            m_console->appendInfo(tr("设备代号「%1」：新代号，通道名从设备给的开始；在通道列表里改的名字会记在这个代号下").arg(id));
+            m_console->appendInfo(tr("设备代号「%1」：新代号，通道名以设备提供的为准；在通道列表中修改的名称将记录在此代号下").arg(id));
     });
     // 设备发了 "#DT 100us"：设到所有波形图共用的横轴上。设备重发同样的值不再提示
     connect(m_decoder, &StreamDecoder::frameIntervalReceived, this, [this](double microseconds) {

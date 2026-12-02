@@ -186,7 +186,7 @@ double SliderTile::valueAt(int position) const
 
 QString SliderTile::noCommandHint()
 {
-    return tr("还没设置命令，拖滑条不会发送。右键「设置…」填上命令");
+    return tr("尚未设置命令，拖动滑条不会发送。请右键「设置…」填写命令");
 }
 
 const Command *SliderTile::boundCommand() const
@@ -408,13 +408,13 @@ void SliderTile::openSettings()
         }
         source->setCurrentIndex(index);
     }
-    source->setToolTip(tr("用侧边栏「指令」里的指令：在指令里写 ${value}，发送时换成滑条的值。\n"
-                          "十六进制指令写 ${value:i16le} 这种，按类型编成字节(u8 i16le u16be f32le……，可以加 *10 换算)。\n"
-                          "以后在侧边栏里改了指令，滑条发的跟着变"));
+    source->setToolTip(tr("使用侧边栏「指令」中的指令：在指令中写 ${value}，发送时替换为滑条的值。\n"
+                          "十六进制指令写作 ${value:i16le} 形式，按类型编码为字节(u8 i16le u16be f32le……，可加 *10 等换算)。\n"
+                          "在侧边栏修改指令后，滑条发送的内容随之更新"));
 
     auto *command = new QLineEdit(m_command, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    command->setPlaceholderText(tr("比如 SPEED ${value}"));
+    command->setPlaceholderText(tr("例如 SPEED ${value}"));
     command->setMinimumWidth(260);
 
     auto *ending = new QComboBox(&dialog);
@@ -458,7 +458,7 @@ void SliderTile::openSettings()
         if (error.isEmpty() && !id.isEmpty() && !bound)
             error = tr("这条指令已经在侧边栏里删掉了，换一条");
         else if (error.isEmpty() && !hex && !text.isEmpty() && !text.contains(kPlaceholder))
-            error = bound ? tr("指令「%1」里没有 ${value}：到侧边栏「指令」里改一下，写上 ${value}").arg(bound->name)
+            error = bound ? tr("指令「%1」中缺少 ${value}：请在侧边栏「指令」中修改，加入 ${value}").arg(bound->name)
                           : tr("命令里要有 ${value}，发送时换成滑条的值");
         QString sample;
         if (error.isEmpty() && !text.isEmpty()) {
@@ -483,8 +483,8 @@ void SliderTile::openSettings()
             if (text.isEmpty())
                 preview->setText(tr("尚未配置命令：拖动滑条不会发送数据"));
             else if (hex && !hexTemplate)
-                preview->setText(tr("十六进制指令里没有 ${value:类型}，每次原样发送：%1。"
-                                    "要填值写成比如 AA 55 ${value:i16le}").arg(text));
+                preview->setText(tr("十六进制指令中没有 ${value:类型}，每次将原样发送：%1。"
+                                    "如需填值，请写作 AA 55 ${value:i16le} 等形式").arg(text));
             else
                 preview->setText(tr("现在的值会发送：%1").arg(sample));
         } else {

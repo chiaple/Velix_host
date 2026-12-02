@@ -177,7 +177,7 @@ ImageCropDialog::ImageCropDialog(const QPixmap &source, int rotation, double asp
     setWindowTitle(tr("裁剪背景图"));
     resize(760, 560);
 
-    auto *note = new QLabel(tr("框的长宽比跟主窗口一样，框住的部分就是背景显示的部分。图片方向不对先转一下；拖动框换位置，滚轮或下面的滑条调大小"),
+    auto *note = new QLabel(tr("裁剪框的长宽比与主窗口一致，框内部分即为背景显示区域。图片方向不正确时请先旋转；拖动裁剪框调整位置，使用滚轮或下方滑条调整大小"),
                             this);
     note->setProperty("role", "note");
     note->setWordWrap(true);

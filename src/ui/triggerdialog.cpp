@@ -91,8 +91,8 @@ bool edit(QWidget *parent, ChannelStore *store, TimeWindow *window, int preferre
     hysteresis->setRange(0.0, 1e12);
     hysteresis->setDecimals(6);
     hysteresis->setValue(trigger.hysteresis);
-    auto *hysteresisHint = new QLabel(tr("信号要先退到电平另一边这么远，下一次穿过才算。\n"
-                                         "信号带噪声、在电平附近来回跳时填一点，0 = 不用"),
+    auto *hysteresisHint = new QLabel(tr("信号须先回退到电平另一侧超过此幅度，下一次穿越才计入。\n"
+                                         "信号含噪声、在电平附近反复跳变时可适当填写，0 = 不使用"),
                                       &dialog);
     hysteresisHint->setProperty("role", "hint");
     HelpText::attach(hysteresisHint);

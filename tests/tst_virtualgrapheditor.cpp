@@ -992,7 +992,7 @@ void TestVirtualGraphEditor::customProtocolStaticFrames()
     QVERIFY2(error.contains(QStringLiteral("一样")), qPrintable(error));
     QList<QLineEdit *> matches;
     for (QLineEdit *edit : staticGroup->findChildren<QLineEdit *>()) {
-        if (edit->placeholderText() == QStringLiteral("比如 02"))
+        if (edit->placeholderText() == QStringLiteral("例如 02"))
             matches << edit;
     }
     QCOMPARE(matches.size(), 2);

@@ -520,7 +520,7 @@ void SpectrumView::paintEvent(QPaintEvent *)
         return;
     }
     if (m_lastChannels.isEmpty()) {
-        drawHint(painter, tr("频谱：上面的示波器还没有选择通道"));
+        drawHint(painter, tr("频谱：上方示波器尚未选择通道"));
         return;
     }
     if (m_traces.empty()) {

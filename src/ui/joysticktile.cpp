@@ -205,7 +205,7 @@ void JoystickTile::send(bool force)
 void JoystickTile::refreshToolTip()
 {
     m_pad->setToolTip(m_command.trimmed().isEmpty()
-                          ? tr("还没设置命令，右键「设置…」填上，比如 JOY ${x} ${y}")
+                          ? tr("尚未设置命令，请右键「设置…」填写，例如 JOY ${x} ${y}")
                           : tr("按住拖动，发送 %1\nX：%2 ~ %3，Y：%4 ~ %5%6")
                                 .arg(m_command)
                                 .arg(m_x.minimum)
@@ -230,7 +230,7 @@ void JoystickTile::openSettings()
 
     auto *command = new QLineEdit(m_command, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    command->setPlaceholderText(tr("比如 JOY ${x} ${y}"));
+    command->setPlaceholderText(tr("例如 JOY ${x} ${y}"));
     command->setMinimumWidth(260);
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, m_lineEnding);
@@ -264,7 +264,7 @@ void JoystickTile::openSettings()
     deadZone->setRange(0, 90);
     deadZone->setSuffix(tr(" %"));
     deadZone->setValue(int(std::lround(m_deadZone * 100.0)));
-    deadZone->setToolTip(tr("推不到这么远算没推(发中间值)。手抖、回中不准时调大一点"));
+    deadZone->setToolTip(tr("推动幅度小于此值时视为未推动(发送中间值)。手部抖动或回中不准时可适当调大"));
     auto *interval = new QSpinBox(&dialog);
     interval->setRange(20, 2000);
     interval->setSuffix(tr(" ms"));

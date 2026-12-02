@@ -15,8 +15,8 @@ ConfigDialog::ConfigDialog(Mode mode, const QList<ConfigBundle::Part> &available
     const bool exporting = mode == Mode::Export;
     setWindowTitle(exporting ? tr("导出配置") : tr("导入配置"));
 
-    auto *note = new QLabel(exporting ? tr("勾选要导出的部分，全部存进一个文件，可以拿到别的电脑上导入。背景图也会一起存进去")
-                                      : tr("灰色的是文件里没有的部分。勾上的部分会换成文件里的；"
+    auto *note = new QLabel(exporting ? tr("勾选要导出的部分，全部保存到一个文件中，可在其他电脑上导入。背景图片也会一并保存")
+                                      : tr("灰色表示文件中不包含的部分。勾选的部分将替换为文件中的内容；"
                                            "流程按方案合并：同一个方案更新，新方案加进来，现有的其他方案保留。"
                                            "文件区是这台电脑自己的，不导出也不导入。"
                                            "导入前会自动备份当前完整配置，可从设置菜单选择「恢复导入前配置…」。"),

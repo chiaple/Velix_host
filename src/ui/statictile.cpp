@@ -67,8 +67,8 @@ protected:
             painter.setPen(color("mutedText"));
             painter.drawText(rect().adjusted(8, 8, -8, -8), Qt::AlignCenter | Qt::TextWordWrap,
                              m_tile->m_store->staticChannelCount() == 0
-                                 ? StaticTile::tr("还没有静态通道\n下位机发一行「#VAL 名字=值」就会出现在这里")
-                                 : StaticTile::tr("选的静态通道还没出现"));
+                                 ? StaticTile::tr("尚无静态通道\n下位机发送一行「#VAL 名字=值」后将在此显示")
+                                 : StaticTile::tr("所选静态通道尚未出现"));
             return;
         }
         const int gap = 6;
@@ -141,7 +141,7 @@ protected:
                                .arg(channel.name)
                                .arg(double(channel.heldValue), 0, 'g', 10)
                                .arg(channel.unit,
-                                    channel.stale ? StaticTile::tr("上次连接时的值，设备这次还没发")
+                                    channel.stale ? StaticTile::tr("上次连接时的值，设备本次尚未发送")
                                     : channel.updatedMs > 0
                                         ? StaticTile::tr("%1更新").arg(QDateTime::fromMSecsSinceEpoch(channel.updatedMs).toString(QStringLiteral("HH:mm:ss ")))
                                         : QString()));
@@ -324,7 +324,7 @@ void StaticTile::openSettings()
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(m_channels.contains(name) ? Qt::Checked : Qt::Unchecked);
         auto *edit = new QLineEdit(m_labels.value(name), &dialog);
-        edit->setPlaceholderText(tr("比如 0=停机, 1=运行"));
+        edit->setPlaceholderText(tr("例如 0=停机, 1=运行"));
         labelsForm->addRow(name, edit);
         labelEdits.insert(name, edit);
     }

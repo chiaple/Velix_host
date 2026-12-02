@@ -237,7 +237,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
     m_paletteTabs->addTab(tr("白天配色"));
     m_paletteTabs->setCurrentIndex(Theme::isDark() ? 0 : 1);
 
-    auto *note = new QLabel(tr("点色块改颜色，改的时候当场预览；改过的颜色右边有 ↺，点一下恢复默认"), this);
+    auto *note = new QLabel(tr("单击色块修改颜色，修改时实时预览；已修改的颜色右侧显示 ↺，单击可恢复默认"), this);
     note->setProperty("role", "note");
     note->setWordWrap(true);
     HelpText::attach(note);
@@ -259,7 +259,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         swatch->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         swatch->setIconSize(QSize(28, 16));
         swatch->setMinimumWidth(150);  // 各组的色块列对齐
-        swatch->setToolTip(tr("点一下选颜色"));
+        swatch->setToolTip(tr("单击选择颜色"));
         auto *reset = new QToolButton(box);
         Theme::setButtonIcon(reset, QStringLiteral("reset"), QStringLiteral("iconText"), 13);
         reset->setToolTip(tr("恢复默认颜色"));
@@ -369,7 +369,7 @@ void AppearanceDialog::chooseImage()
         return;
     const QString imported = Theme::importBackgroundImage(path);
     if (imported.isEmpty()) {
-        m_imageName->setText(tr("这张图读不出来，换一张试试"));
+        m_imageName->setText(tr("无法读取该图片，请更换其他图片"));
         return;
     }
     m_edited.backgroundImage = imported;

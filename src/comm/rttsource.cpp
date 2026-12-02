@@ -213,7 +213,7 @@ bool JLinkRttBackend::start(const RttConfig &config, QString *error)
             return fail(QCoreApplication::translate("RttSource", "找不到序列号是 %1 的 J-Link").arg(config.serialNumber));
     }
     if (const char *openError = api.openEx(&onLog, &onError))
-        return fail(QCoreApplication::translate("RttSource", "打开 J-Link 失败：%1(插好了吗？别的软件占着吗？)")
+        return fail(QCoreApplication::translate("RttSource", "打开 J-Link 失败：%1(请检查是否已连接，或是否被其他软件占用)")
                         .arg(QString::fromLocal8Bit(openError)));
     m_opened = true;
 

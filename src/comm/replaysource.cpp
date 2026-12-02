@@ -141,7 +141,7 @@ void ReplaySource::close()
 
 qint64 ReplaySource::write(const QByteArray &)
 {
-    emit errorOccurred(tr("回放时没有真设备，发不出去"));
+    emit errorOccurred(tr("回放时未连接实际设备，无法发送"));
     return -1;
 }
 

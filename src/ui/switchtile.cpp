@@ -88,7 +88,7 @@ void SwitchTile::refreshText()
         tips << tr("关：发送 %1").arg(m_offCommand);
     if (m_feedbackChannel >= 0)
         tips << tr("开关的状态跟着通道 CH%1(0 = 关，1 = 开)").arg(m_feedbackChannel);
-    m_switch->setToolTip(tips.isEmpty() ? tr("还没设置命令，点一下去设置") : tips.join(QLatin1Char('\n')));
+    m_switch->setToolTip(tips.isEmpty() ? tr("尚未设置命令，单击进行设置") : tips.join(QLatin1Char('\n')));
 }
 
 void SwitchTile::openSettings()
@@ -97,7 +97,7 @@ void SwitchTile::openSettings()
     dialog.setWindowTitle(tr("开关设置"));
 
     auto *text = new QLineEdit(m_text, &dialog);
-    text->setPlaceholderText(tr("开关旁边显示的字，比如 电机使能"));
+    text->setPlaceholderText(tr("开关旁显示的文字，例如 电机使能"));
 
     // 两条命令用等宽字体，看清空格和大小写
     auto commandEdit = [&dialog](const QString &value, const QString &placeholder) {
@@ -107,8 +107,8 @@ void SwitchTile::openSettings()
         edit->setMinimumWidth(240);
         return edit;
     };
-    auto *onCommand = commandEdit(m_onCommand, tr("比如 MOTOR ON"));
-    auto *offCommand = commandEdit(m_offCommand, tr("比如 MOTOR OFF"));
+    auto *onCommand = commandEdit(m_onCommand, tr("例如 MOTOR ON"));
+    auto *offCommand = commandEdit(m_offCommand, tr("例如 MOTOR OFF"));
 
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, m_lineEnding);

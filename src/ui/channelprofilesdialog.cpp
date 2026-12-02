@@ -42,7 +42,7 @@ ChannelProfilesDialog::ChannelProfilesDialog(ChannelProfiles *profiles, ChannelS
     auto *remove = new QPushButton(tr("删除"), this);
     remove->setProperty("role", "danger");
     auto *use = new QPushButton(tr("设为当前方案"), this);
-    use->setToolTip(tr("现在就按这个代号显示通道名(跟设备发了这个代号一样)；设备再发别的代号会换走"));
+    use->setToolTip(tr("立即按此代号显示通道名(与设备发送该代号效果相同)；设备发送其他代号时将被替换"));
     auto *listButtons = new QHBoxLayout;
     listButtons->addWidget(add);
     listButtons->addWidget(rename);
@@ -207,7 +207,7 @@ void ChannelProfilesDialog::loadTable()
     m_table->setRowCount(0);
     m_table->setEnabled(!id.isEmpty());
     if (id.isEmpty()) {
-        m_hint->setText(m_edited.isEmpty() ? tr("还没有代号：点「＋ 新建」，或者让下位机发一行「#ID 代号」") : QString());
+        m_hint->setText(m_edited.isEmpty() ? tr("尚无代号：单击「＋ 新建」，或由下位机发送一行「#ID 代号」") : QString());
         return;
     }
     m_hint->setText(id == m_current ? tr("「%1」是现在用的代号：保存后通道上的名字马上换成这里填的").arg(id)

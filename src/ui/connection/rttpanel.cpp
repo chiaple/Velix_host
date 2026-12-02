@@ -24,9 +24,9 @@ RttPanel::RttPanel(QWidget *parent)
     , m_chooseLibrary(new QPushButton(tr("选择…"), this))
     , m_autoLibrary(new QPushButton(tr("自动查找"), this))
 {
-    m_device->setPlaceholderText(tr("比如 STM32F407VG"));
-    m_device->setToolTip(tr("芯片型号，写法跟 J-Link 的芯片列表一样(J-Flash、Ozone 里选的那个)。\n"
-                            "不知道具体型号可以填内核：Cortex-M0 / Cortex-M3 / Cortex-M4 / Cortex-M7"));
+    m_device->setPlaceholderText(tr("例如 STM32F407VG"));
+    m_device->setToolTip(tr("芯片型号，写法与 J-Link 芯片列表一致(即 J-Flash、Ozone 中选择的型号)。\n"
+                            "不确定具体型号时可填写内核：Cortex-M0 / Cortex-M3 / Cortex-M4 / Cortex-M7"));
     m_device->setMinimumWidth(170);
     m_interface->addItem(QStringLiteral("SWD"), true);
     m_interface->addItem(QStringLiteral("JTAG"), false);
@@ -37,17 +37,17 @@ RttPanel::RttPanel(QWidget *parent)
     m_upBuffer->setRange(0, 31);
     m_upBuffer->setToolTip(tr("读芯片的第几个 RTT 上行缓冲区。SEGGER_RTT_printf / Write(0, …) 写的是 0"));
     m_controlBlock->setPlaceholderText(tr("自动搜索"));
-    m_controlBlock->setToolTip(tr("RTT 控制块的地址：map 文件里 _SEGGER_RTT 那一行，比如 0x20000400。\n"
-                                  "空着让 J-Link 在内存里自动找；内存大、找不到时再填"));
+    m_controlBlock->setToolTip(tr("RTT 控制块地址：map 文件中 _SEGGER_RTT 所在行，例如 0x20000400。\n"
+                                  "留空则由 J-Link 在内存中自动搜索；内存较大或搜索不到时再填写"));
     m_controlBlock->setMaximumWidth(130);
     m_serial->setPlaceholderText(tr("默认"));
-    m_serial->setToolTip(tr("电脑上插了好几个 J-Link 时，填要用的那个的序列号(J-Link 背面、J-Link Commander 里能看到)"));
+    m_serial->setToolTip(tr("电脑连接多个 J-Link 时，填写要使用的序列号(可在 J-Link 背面或 J-Link Commander 中查看)"));
     m_serial->setMaximumWidth(110);
     m_library->setProperty("role", "note");
     m_library->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_chooseLibrary->setToolTip(tr("手动指定 J-Link 库：Windows 是 JLink_x64.dll，macOS 是 libjlinkarm.dylib，"
                                    "在 SEGGER 的安装文件夹里"));
-    m_autoLibrary->setToolTip(tr("不用手动选的，在常见安装位置里自动找最新版"));
+    m_autoLibrary->setToolTip(tr("无需手动选择，将在常见安装位置自动查找最新版本"));
 
     connect(m_chooseLibrary, &QPushButton::clicked, this, [this] {
 #if defined(Q_OS_WIN)
@@ -128,7 +128,7 @@ bool RttPanel::open(QString *error)
 {
     const RttConfig current = config();
     if (current.device.isEmpty()) {
-        *error = tr("请先填芯片型号(不知道就填内核，比如 Cortex-M4)");
+        *error = tr("请先填写芯片型号(不确定时可填写内核，例如 Cortex-M4)");
         return false;
     }
     m_source->open(current);

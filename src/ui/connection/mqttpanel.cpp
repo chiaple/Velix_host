@@ -33,7 +33,7 @@ MqttPanel::MqttPanel(QWidget *parent)
     m_port->setValue(1883);
     m_port->setGroupSeparatorShown(false);
     m_subscribe->setPlaceholderText(tr("收：设备发到的主题"));
-    m_subscribe->setToolTip(tr("订阅这个主题，设备往这里发的消息会显示出来。可以用通配符，比如 velix/#"));
+    m_subscribe->setToolTip(tr("订阅此主题后，设备发布到该主题的消息将显示出来。可使用通配符，例如 velix/#"));
     m_publish->setPlaceholderText(tr("发：设备订阅的主题"));
     m_publish->setToolTip(tr("终端、指令、按钮发的东西发到这个主题"));
     m_settingsButton->setObjectName(QStringLiteral("settingsButton"));

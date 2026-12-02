@@ -1349,10 +1349,10 @@ void TestAutomation::flowParseErrors()
     };
     QVERIFY(error(R"json({"steps": []})json").contains("id"));
     QVERIFY(error(R"json({"id": "A", "steps": [{"type": "jump"}]})json").contains("步骤类型"));
-    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "send"}]})json").contains("发什么"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "send"}]})json").contains("发送内容"));
     QVERIFY(error(R"json({"id": "A", "steps": [{"type": "send", "data": "GG", "format": "hex"}]})json").contains("十六进制"));
     QVERIFY(error(R"json({"id": "A", "steps": [{"type": "wait", "match": "C", "timeoutMs": 0}]})json").contains("timeoutMs"));
-    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "wait"}]})json").contains("等什么"));
+    QVERIFY(error(R"json({"id": "A", "steps": [{"type": "wait"}]})json").contains("等待条件"));
     QVERIFY(error(R"json({"id": "A", "steps": [{"type": "delay"}]})json").contains("ms"));
     QVERIFY(error(R"json({"id": "A", "steps": [{"type": "call"}]})json").contains("flow"));
 
@@ -2915,7 +2915,7 @@ void TestAutomation::runProgramStep()
     clock.start();
     QCOMPARE(runFlow(runner, "Slow", &log), FlowRunner::Result::Failed);
     QVERIFY(clock.elapsed() < 3000);  // 超时就停掉，不等它睡满 5 秒
-    QVERIFY(log.join('|').contains("停掉了"));
+    QVERIFY(log.join('|').contains("已停止"));
 
     // 停止流程时程序跟着停
     runner.setFlows(makeFlows(R"json([{"id": "S", "steps": [{"type": "run", "program": "${CMAKE}", "arguments": ["-E", "sleep", "5"]}]}])json"));

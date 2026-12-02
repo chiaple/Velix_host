@@ -143,7 +143,7 @@ void BarsView::paintEvent(QPaintEvent *)
     if (shown.isEmpty()) {
         painter.setPen(pal.dim);
         painter.setFont(ScreenStyle::font(11));
-        painter.drawText(rect(), Qt::AlignCenter, tr("还没有通道\n连接后自动显示，右键「设置…」选通道"));
+        painter.drawText(rect(), Qt::AlignCenter, tr("尚无通道\n连接后自动显示，可右键「设置…」选择通道"));
         return;
     }
 

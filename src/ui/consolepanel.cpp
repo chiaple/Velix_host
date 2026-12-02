@@ -66,7 +66,7 @@ ConsolePanel::ConsolePanel(QWidget *parent)
 
     m_input->setFont(mono);
     m_input->setPlaceholderText(tr("输入命令，回车发送"));
-    m_input->setToolTip(tr("可以写转义字符：\\r 回车、\\n 换行、\\t Tab、\\0、\\xHH 任意一个字节(比如 \\x1B)、\\\\ 反斜杠本身。\n"
+    m_input->setToolTip(tr("可以写转义字符：\\r 回车、\\n 换行、\\t Tab、\\0、\\xHH 任意一个字节(例如 \\x1B)、\\\\ 反斜杠本身。\n"
                            "末尾的行尾在右边选。↑ / ↓ 翻发送过的命令"));
     m_input->setClearButtonEnabled(true);
     connect(m_input, &QLineEdit::returnPressed, this, &ConsolePanel::send);
@@ -695,13 +695,13 @@ void ConsolePanel::openSettings(QWidget *anchor)
     form->addRow(hint(tr("设备连续打印时(启动信息、菜单)，上位机的提示和流程日志先攒着，"
                          "设备停了这么久再显示，不插在中间。要比设备两行之间的间隔长。")));
     form->addRow(tr("未换行文本刷新延迟"), idle);
-    form->addRow(hint(tr("设备发了文字但一直不换行(比如 Bootloader 一直发 C、提示符 \"> \")，"
-                         "停了这么久就先显示出来，规则和流程也能等到它。")));
+    form->addRow(hint(tr("设备发送文本但持续不换行时(例如 Bootloader 持续发送 C、提示符 \"> \")，"
+                         "停顿超过此时长即先行显示，规则和流程也可匹配到该内容。")));
     form->addRow(tr("逐键模式回车发送"), enter);
     form->addRow(tr("逐键模式退格发送"), backspace);
-    form->addRow(hint(tr("逐键模式下用。大多数设备(Linux、RT-Thread、Bootloader)用默认就行；"
-                         "回车没反应试 \\r\\n，退格删不掉试 BS。"
-                         "敲的字看不到说明设备不回显，这种设备用普通模式(关掉「逐键模式」)更合适。")));
+    form->addRow(hint(tr("用于逐键模式。大多数设备(Linux、RT-Thread、Bootloader)使用默认值即可；"
+                         "回车无响应时可尝试 \\r\\n，退格无法删除时可尝试 BS。"
+                         "输入的字符不显示说明设备不回显，此类设备建议使用普通模式(关闭「逐键模式」)。")));
     form->addRow(buttons);
     dialog.setMinimumWidth(440);
 

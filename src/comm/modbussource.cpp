@@ -77,7 +77,7 @@ bool ModbusSource::open(const ModbusConfig &config, QString *error)
 {
     if (config.points.isEmpty()) {
         if (error)
-            *error = tr("还没设置要读的寄存器：点「寄存器…」添加");
+            *error = tr("尚未设置要读取的寄存器：单击「寄存器…」添加");
         return false;
     }
     if (config.mode == ModbusConfig::Mode::Rtu) {

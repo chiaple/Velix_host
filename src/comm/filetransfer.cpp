@@ -125,7 +125,7 @@ bool TransferOptions::fromJson(const QJsonObject &json, TransferOptions &out, QS
                                                                                  : text.toULongLong(&ok, 10);
         }
         if (!ok || address > 0xFFFFFFFFull)
-            return fail(QObject::tr("地址 address 要写成 \"0x08000000\" 这样"));
+            return fail(QObject::tr("地址 address 应采用 \"0x08000000\" 格式"));
         options.address = quint32(address);
     }
     options.erase = json.value("erase").toBool(options.erase);

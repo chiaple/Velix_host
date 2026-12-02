@@ -41,7 +41,7 @@ TcpClientPanel::TcpClientPanel(QWidget *parent)
 {
     m_host->setPlaceholderText(tr("IP 地址或域名"));
     m_host->setMinimumWidth(150);
-    m_host->setToolTip(tr("设备的 IP 地址，比如 ESP32 开热点时一般是 192.168.4.1"));
+    m_host->setToolTip(tr("设备的 IP 地址，例如 ESP32 开热点时一般是 192.168.4.1"));
     QHBoxLayout *layout = panelLayout(this);
     layout->addWidget(new QLabel(tr("地址"), this));
     layout->addWidget(m_host);

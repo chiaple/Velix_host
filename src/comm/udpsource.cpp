@@ -62,7 +62,7 @@ qint64 UdpSource::write(const QByteArray &data)
         return m_socket->writeDatagram(data, m_remote, m_remotePort);
     if (m_lastSenderPort != 0)
         return m_socket->writeDatagram(data, m_lastSender, m_lastSenderPort);
-    emit errorOccurred(tr("没填对方地址，也还没收到过数据，不知道发给谁"));
+    emit errorOccurred(tr("未填写对方地址，且尚未收到数据，无法确定发送目标"));
     return -1;
 }
 

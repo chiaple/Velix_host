@@ -104,8 +104,8 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
     auto *selectButton = new QPushButton(tr("选择"), this);
     selectButton->setObjectName(QStringLiteral("selectFiles"));
-    selectButton->setToolTip(tr("多选：选好几个文件一起挪到文件夹、一起删除，也可以全部删除。\n"
-                                "按住 ⌘ / Ctrl 点一个文件也能直接开始多选"));
+    selectButton->setToolTip(tr("多选：选择多个文件后统一移动到文件夹或删除，也可全部删除。\n"
+                                "按住 ⌘ / Ctrl 单击文件也可直接进入多选"));
     connect(selectButton, &QPushButton::clicked, this, [this] { setSelecting(true); });
     m_normalBar = new QWidget(this);
     auto *buttons = new QHBoxLayout(m_normalBar);
@@ -128,7 +128,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
         refreshSelection();
     });
     m_moveSelected = new QPushButton(tr("移动到…"), m_selectBar);
-    m_moveSelected->setToolTip(tr("把选中的文件挪到一个文件夹"));
+    m_moveSelected->setToolTip(tr("将选中的文件移动到文件夹"));
     connect(m_moveSelected, &QPushButton::clicked, this, &FilePanel::moveSelected);
     m_deleteSelected = new QPushButton(m_selectBar);
     m_deleteSelected->setObjectName(QStringLiteral("deleteSelectedFiles"));
@@ -149,9 +149,9 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_hint->setProperty("role", "hint");
     m_hint->setAlignment(Qt::AlignCenter);
     m_hint->setWordWrap(true);
-    m_hint->setText(tr("还没有文件\n\n点「＋ 添加文件」选一个要发给设备的文件(比如固件)，也可以直接把文件拖进来。"
-                       "怎么传在发送时或者流程的「传输文件」步骤里选。\n\n"
-                       "这里只记文件的位置，重新编译覆盖以后发的就是新的。文件区是这台电脑自己的，所有方案共用，导出方案不带它"));
+    m_hint->setText(tr("尚无文件\n\n单击「＋ 添加文件」选择要发送给设备的文件(例如固件)，也可直接将文件拖入此处。"
+                       "传输方式在发送时或流程的「传输文件」步骤中设置。\n\n"
+                       "此处仅记录文件位置，重新编译覆盖后发送的即为新文件。文件区属于本机，所有方案共用，导出方案时不包含文件区"));
 
     // 换了电脑、文件挪了地方：一行提示 + 「在文件夹里找…」
     m_missingRow = new QWidget(this);
@@ -162,7 +162,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     m_missingText->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 面板窄时让给按钮，字截掉
     auto *findButton = new QPushButton(tr("在文件夹中查找…"), m_missingRow);
     findButton->setObjectName(QStringLiteral("findMissingFiles"));
-    findButton->setToolTip(tr("选一个文件夹(比如放固件的文件夹)，按文件名把找不到的文件一次对上，子文件夹也会找"));
+    findButton->setToolTip(tr("选择一个文件夹(例如存放固件的文件夹)，按文件名一次性重新关联所有缺失的文件，包括子文件夹"));
     connect(findButton, &QPushButton::clicked, this, &FilePanel::findInFolder);
     auto *missingLayout = new QHBoxLayout(m_missingRow);
     missingLayout->setContentsMargins(0, 0, 0, 0);
@@ -310,8 +310,8 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
                         .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"), title)
                         .arg(count));
     header->setToolTip(folder.isEmpty() ? (collapsed ? tr("展开") : tr("折叠"))
-                                        : tr("点一下%1。\n按住拖到别的文件夹标题上：拖到上沿 / 下沿是排在它前面 / 后面，"
-                                             "拖到中间是放进它里面")
+                                        : tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
+                                             "拖到中间则放入其中")
                                               .arg(collapsed ? tr("展开") : tr("折叠")));
     if (!folder.isEmpty()) {  // 文件夹能拖：按住标题拖
         header->setProperty("folderPath", folder);
@@ -364,7 +364,7 @@ QWidget *FilePanel::createRow(int index)
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
     row->setProperty("fileId", id);          // 拖动时知道拖的是哪个文件
-    row->setToolTip(tr("按住拖到文件夹上，就挪进那个文件夹"));
+    row->setToolTip(tr("按住拖动到文件夹上即可移入该文件夹"));
 
     // 名字放不下时末尾变「…」：文件名大多没有空格，折行折不开，硬切会切在半个字母上压住旁边的标签
     auto *name = new ElidedLabel(entry.name, row);
@@ -686,7 +686,7 @@ void FilePanel::removeFolder(const QString &folder)
 {
     const QString parent = FileStore::folderParent(folder);
     const QString where = parent.isEmpty() ? tr("「未分类」") : tr("上一层「%1」").arg(FileStore::folderName(parent));
-    const QString question = tr("删除文件夹「%1」？\n里面的文件和子文件夹不会删，挪到%2")
+    const QString question = tr("删除文件夹「%1」？\n其中的文件和子文件夹不会删除，将移至%2")
                                  .arg(FileStore::folderName(folder), parent.isEmpty() ? tr("最外面(文件放进「未分类」)") : where);
     if (QMessageBox::question(this, tr("删除文件夹"), question) == QMessageBox::Yes)
         m_store->removeFolder(folder);
@@ -707,7 +707,7 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     dialog.setWindowTitle(index >= 0 ? tr("修改文件") : tr("添加文件"));
 
     auto *name = new QLineEdit(entry.name, &dialog);
-    name->setPlaceholderText(tr("比如 固件"));
+    name->setPlaceholderText(tr("例如 固件"));
     // 文件夹：可编辑的下拉框，选已有的，或者打一个新名字就是新文件夹
     auto *folder = new QComboBox(&dialog);
     folder->setEditable(true);
@@ -719,9 +719,9 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
     folder->setCurrentText(entry.folder);
     folder->lineEdit()->setPlaceholderText(tr("可以不填；选一个，或者打个新名字"));
     auto *tags = new QLineEdit(entry.tags.join(QStringLiteral(", ")), &dialog);
-    tags->setPlaceholderText(tr("可以不填；比如 0x1234, Flash(逗号或空格分开)"));
-    tags->setToolTip(tr("流程的「传输文件」可以写标签，按标签找文件。\n"
-                        "比如固件按 CRC 打标签，流程里用变量写目标 CRC，改一下变量就换了要传的固件"));
+    tags->setPlaceholderText(tr("可选；例如 0x1234, Flash(以逗号或空格分隔)"));
+    tags->setToolTip(tr("流程的「传输文件」步骤可按标签查找文件。\n"
+                        "例如按 CRC 为固件设置标签，流程中用变量指定目标 CRC，修改变量即可切换要传输的固件"));
     auto *path = new QLineEdit(entry.path, &dialog);
     path->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     path->setMinimumWidth(360);

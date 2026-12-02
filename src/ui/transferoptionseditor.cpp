@@ -69,18 +69,18 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     for (QLineEdit *edit : {m_program, m_device, m_interface, m_arguments})
         connect(edit, &QLineEdit::textChanged, this, &TransferOptionsEditor::changed);
     connect(m_speed, &QSpinBox::valueChanged, this, &TransferOptionsEditor::changed);
-    m_protocol->setToolTip(tr("设备进入接收状态后一直发 'C'：用 XMODEM 或 YMODEM\n"
-                              "设备直接收原始字节：用原样发送\n"
-                              "STM32 芯片里还没有程序 / 没有自己的 Bootloader：BOOT0 拉高复位进系统 Bootloader，"
-                              "用 STM32 串口 ISP(串口要设成偶校验 8E1)"));
+    m_protocol->setToolTip(tr("设备进入接收状态后持续发送 'C'：使用 XMODEM 或 YMODEM\n"
+                              "设备直接接收原始字节：使用原样发送\n"
+                              "STM32 芯片中尚无程序或无自有 Bootloader：将 BOOT0 拉高后复位进入系统 Bootloader，"
+                              "使用 STM32 串口 ISP(串口须设为偶校验 8E1)"));
     m_address->setText(QStringLiteral("0x08000000"));
     m_address->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("0[xX][0-9a-fA-F]{1,8}")), this));
     m_address->setToolTip(tr("固件写到哪：一般是 Flash 开头 0x08000000；带自己 Bootloader 的写到应用区"));
     m_erase->setChecked(true);
     m_verify->setChecked(true);
     m_go->setChecked(true);
-    m_erase->setToolTip(tr("写之前把整片 Flash 擦掉(芯片里原来的程序、数据都没了)"));
-    m_go->setToolTip(tr("写完从上面的地址开始运行，不用拔 BOOT0 再复位"));
+    m_erase->setToolTip(tr("写入前擦除整片 Flash(芯片中原有的程序和数据将全部清除)"));
+    m_go->setToolTip(tr("写入完成后从上述地址开始运行，无需拔除 BOOT0 再复位"));
     auto *ispChecks = new QWidget(this);
     auto *ispLayout = new QHBoxLayout(ispChecks);
     ispLayout->setContentsMargins(0, 0, 0, 0);
@@ -97,7 +97,7 @@ TransferOptionsEditor::TransferOptionsEditor(QWidget *parent)
     m_chunk->setSuffix(tr(" 字节"));
     m_interval->setRange(0, 10000);
     m_interval->setSuffix(QStringLiteral(" ms"));
-    m_interval->setToolTip(tr("设备处理不过来(比如要写 Flash)时调大"));
+    m_interval->setToolTip(tr("设备处理速度不足(例如需写入 Flash)时调大"));
 
     m_form->setContentsMargins(0, 0, 0, 0);
     m_form->addRow(tr("传输协议"), m_protocol);
@@ -190,7 +190,7 @@ void TransferOptionsEditor::refresh()
     if (programmer) {
         switch (tool) {
         case TransferOptions::Tool::JLink:
-            m_device->setPlaceholderText(tr("芯片型号，比如 STM32F407VG(跟 J-Flash 里选的一样)"));
+            m_device->setPlaceholderText(tr("芯片型号，例如 STM32F407VG(跟 J-Flash 里选的一样)"));
             m_interface->setPlaceholderText(QStringLiteral("SWD"));
             break;
         case TransferOptions::Tool::StLink:
@@ -201,7 +201,7 @@ void TransferOptionsEditor::refresh()
             m_interface->setPlaceholderText(QStringLiteral("interface/stlink.cfg"));
             break;
         case TransferOptions::Tool::Dfu:
-            m_device->setPlaceholderText(tr("VID:PID，比如 0483:df11(只插了一个可以空着)"));
+            m_device->setPlaceholderText(tr("VID:PID，例如 0483:df11(仅连接一个设备时可留空)"));
             break;
         case TransferOptions::Tool::Custom:
             break;

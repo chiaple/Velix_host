@@ -71,8 +71,8 @@ bool parseSpec(const QString &text, Spec *spec, QString *error)
     const QRegularExpressionMatch match = re.match(compact);
     if (!match.hasMatch()) {
         if (error)
-            *error = QCoreApplication::translate("HexValue", "「%1」不是认得的类型：可以写 u8 i8 u16 i16 u32 i32 f32 f64，多字节的后面加 le 或 be，"
-                        "再接换算，比如 i16le*10").arg(text.trimmed());
+            *error = QCoreApplication::translate("HexValue", "「%1」不是可识别的类型：可用类型为 u8 i8 u16 i16 u32 i32 f32 f64，多字节类型后加 le 或 be，"
+                        "再接换算，例如 i16le*10").arg(text.trimmed());
         return false;
     }
     static const QHash<QString, Spec::Type> types = {
@@ -202,7 +202,7 @@ bool fill(QString *content, const Lookup &lookup, QString *error)
         }
         if (!match.hasCaptured(2)) {
             if (error)
-                *error = QCoreApplication::translate("HexValue", "十六进制里要写类型，不然不知道 ${%1} 占几个字节：比如 ${%1:i16le}、${%1:u8}、${%1:f32le}").arg(name);
+                *error = QCoreApplication::translate("HexValue", "十六进制中须指定类型，以确定 ${%1} 占用的字节数：例如 ${%1:i16le}、${%1:u8}、${%1:f32le}").arg(name);
             return false;
         }
         Spec spec;

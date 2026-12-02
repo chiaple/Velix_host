@@ -164,7 +164,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
 {
     // ---- 方案：下拉框切换，「管理」菜单新建 / 改名 / 删除 / 导入 / 导出 ----
     m_profileBox->setToolTip(tr("方案 = 一套流程、规则和文件区。\n"
-                                "只有当前方案的规则会自动触发，别的方案互不干扰"));
+                                "仅当前方案的规则会自动触发，各方案互不影响"));
     m_profileBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_profileBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);  // 方案名长了也不撑宽
     m_profileBox->setMinimumContentsLength(6);
@@ -422,8 +422,8 @@ void FlowPanel::updateResumeButton()
     if (!shown)
         return;
     m_resumeButton->setText(tr("从第 %1 步重新运行").arg(m_failedStep + 1));
-    m_resumeButton->setToolTip(tr("从失败的那一步接着跑，前面做过的步骤跳过(变量从初值开始，前面存的不会有)。\n"
-                                  "点旁边的箭头选从别的步开始"));
+    m_resumeButton->setToolTip(tr("从失败的步骤继续运行，跳过之前已完成的步骤(变量从初始值开始，之前保存的值不保留)。\n"
+                                  "单击旁边的箭头可选择从其他步骤开始"));
     QMenu *menu = m_resumeButton->menu();
     menu->clear();
     const QString flowId = m_failedFlow;
@@ -550,9 +550,9 @@ void FlowPanel::rebuild()
         for (int i = 0; i < m_store->rules().size(); ++i)
             m_rows->addWidget(createRuleRow(i));
         m_rows->addWidget(sectionHeader(tr("变量"),
-                                        tr("新建变量：几个地方要用同一个值(比如目标 CRC)时，定义成变量；"
-                                           "编辑步骤、规则时点「变量」插入。\n"
-                                           "改一下变量，用到它的地方全跟着变。也可以绑定文件区的文件，「传输文件」里直接选它"),
+                                        tr("新建变量：多处需要使用同一个值(例如目标 CRC)时，可定义为变量；"
+                                           "编辑步骤、规则时单击「变量」插入。\n"
+                                           "修改变量后，所有引用该变量的位置随之更新"),
                                         [this] { newVariable(); }, true));
         for (auto it = variables.cbegin(); it != variables.cend(); ++it)
             m_rows->addWidget(createVariableRow(it.key(), it.value()));  // 按什么找在里面问 m_store
@@ -565,9 +565,9 @@ void FlowPanel::rebuild()
     hint->setText(m_store->hasUnparsed()
                       ? tr("保存的流程配置读不进来\n\n原因写在终端里。点下面的「编辑 JSON」改好以后才能用，"
                            "改好之前那份配置原样保留")
-                      : tr("还没有流程\n\n流程是一串步骤：发命令、等回复、判断……\n"
+                      : tr("尚无流程\n\n流程由一系列步骤组成：发送命令、等待回复、判断……\n"
                            "规则在设备的回复满足条件时自动启动流程。\n\n"
-                           "点「＋ 新建流程」一步步添加，或者先加入示例看看"));
+                           "单击「＋ 新建流程」逐步添加，或先加入示例参考"));
     m_empty->findChild<QPushButton *>(QStringLiteral("emptyJsonButton"))->setVisible(m_store->hasUnparsed());
     hint->setVisible(m_store->hasUnparsed() || HelpText::shown());  // 读不进来是报错，一直显示
     m_empty->findChild<QPushButton *>(QStringLiteral("exampleButton"))->setVisible(!m_store->hasUnparsed());
@@ -629,7 +629,7 @@ QWidget *FlowPanel::createFlowRow(int index)
         else
             brief.append(title);
     }
-    QString summary = stepCount == 0 ? tr("还没有步骤") : brief.join(QStringLiteral(" → "));
+    QString summary = stepCount == 0 ? tr("尚无步骤") : brief.join(QStringLiteral(" → "));
     if (stepCount > kBriefSteps)
         summary += tr(" … 共 %1 步").arg(stepCount);
     auto *detail = new QLabel(summary, row);
@@ -729,8 +729,8 @@ QWidget *FlowPanel::createRuleRow(int index)
     toggle->setObjectName(QStringLiteral("ruleSwitch"));
     toggle->setFixedSize(34, 20);
     toggle->setOn(rule.enabled);
-    toggle->setToolTip(rule.enabled ? tr("已启用：条件满足时自动启动流程。点一下停用")
-                                    : tr("已停用：不会自动启动流程。点一下启用"));
+    toggle->setToolTip(rule.enabled ? tr("已启用：条件满足时自动启动流程。单击停用")
+                                    : tr("已停用：不会自动启动流程。单击启用"));
     name->setProperty("off", !rule.enabled);
     connect(toggle, &QAbstractButton::clicked, this, [this, id, toggle] {
         toggle->setOn(!toggle->isOn());
@@ -928,7 +928,7 @@ void FlowPanel::removeFlow(const QString &id)
     }
     if (!users.isEmpty()) {
         QMessageBox::information(this, tr("未删除"),
-                                 tr("规则 %1 要启动流程「%2」，先把规则删掉或者改成启动别的流程")
+                                 tr("规则 %1 会启动流程「%2」，请先删除该规则或将其改为启动其他流程")
                                      .arg(users.join(QStringLiteral("、")), flow->name));
         return;
     }

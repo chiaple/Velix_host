@@ -24,7 +24,7 @@ bool prepareCommand(const ChannelSender::Config &config, const CommandStore *com
         // 十六进制指令：${value:i16le} 这种按类型编成字节(见 HexValue)
         if (command->format == Command::Format::Hex) {
             if (!command->hasPlaceholder(QStringLiteral("value"))) {
-                if (error) *error = QObject::tr("十六进制指令里要写 ${value:类型}，比如 AA 55 ${value:i16le}，用来填入通道值");
+                if (error) *error = QObject::tr("十六进制指令中须包含 ${value:类型}，例如 AA 55 ${value:i16le}，用于填入通道值");
                 return false;
             }
             return HexValue::check(command->content, error);
@@ -54,7 +54,7 @@ ChannelSender::ChannelSender(ChannelStore *store, QObject *parent)
 int ChannelSender::channelIndex(QString *error) const
 {
     if (isEchoChannelName(m_config.channelName)) {
-        if (error) *error = tr("「%1」记的是已经发出去的值，不能再拿来发送，请选原来的通道").arg(m_config.channelName);
+        if (error) *error = tr("「%1」记录的是已发送的值，不能再用于发送，请选择原始通道").arg(m_config.channelName);
         return -1;
     }
     int found = -1;

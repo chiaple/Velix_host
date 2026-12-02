@@ -137,7 +137,7 @@ bool generateC(const CustomProtocolDefinition &definition, QString *code, QStrin
         return false;
     };
     if (definition.format == CustomFormat::Script)
-        return fail(tr("JavaScript 函数格式的协议没法反推出发送代码：parse 只说怎么拆，不说怎么拼"));
+        return fail(tr("JavaScript 函数格式的协议无法反向生成发送代码：parse 仅定义如何解析，未定义如何组帧"));
     QString validateError;
     if (!definition.validate(&validateError))
         return fail(validateError);

@@ -44,7 +44,7 @@ bool parseHex(const QString &text, QByteArray *out, QString *error)
     }
 
     if (digits.size() % 2 != 0) {
-        setError(error, QCoreApplication::translate("CustomProtocol", "十六进制要写成完整字节，比如 AA 55"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "十六进制须为完整字节，例如 AA 55"));
         return false;
     }
     *out = QByteArray::fromHex(digits.toLatin1());
@@ -264,7 +264,7 @@ bool CustomProtocolDefinition::validate(QString *error) const
     }
     if (format == CustomFormat::Text) {
         if (templates.isEmpty() && staticTemplates.isEmpty())
-            return fail(QCoreApplication::translate("CustomProtocol", "至少要写一行模板"));
+            return fail(QCoreApplication::translate("CustomProtocol", "至少需要一行模板"));
         if (templates.size() > 64 || staticTemplates.size() > 64)
             return fail(QCoreApplication::translate("CustomProtocol", "模板太多了（最多 64 行）"));
         QHash<QString, QString> units;  // 同一个名字在几行模板里单位要一样
@@ -373,7 +373,7 @@ bool CustomProtocolDefinition::validate(QString *error) const
         const CustomStaticFrame &frame = staticFrames.at(k);
         const QString which = QCoreApplication::translate("CustomProtocol", "第 %1 种静态帧").arg(k + 1);
         if (frame.matchBytes.isEmpty())
-            return fail(QCoreApplication::translate("CustomProtocol", "%1：要写怎么认出来(第几个字节等于什么)").arg(which));
+            return fail(QCoreApplication::translate("CustomProtocol", "%1：缺少帧识别条件(第几个字节等于何值)").arg(which));
         if (frame.matchBytes.size() > 16 || frame.matchOffset < 0 || frame.matchOffset > 4096)
             return fail(QCoreApplication::translate("CustomProtocol", "%1：认帧的字节位置不对").arg(which));
         if (frame.matchOffset == matchOffset && frame.matchBytes == matchBytes)
@@ -403,7 +403,7 @@ bool CustomProtocolDefinition::validate(QString *error) const
         }
         for (const CustomField &field : frame.fields) {
             if (field.name.trimmed().isEmpty())
-                return fail(QCoreApplication::translate("CustomProtocol", "%1：字段要写名字(静态通道按名字更新)").arg(which));
+                return fail(QCoreApplication::translate("CustomProtocol", "%1：字段缺少名称(静态通道按名称更新)").arg(which));
             if (!std::isfinite(field.scale) || !std::isfinite(field.bias))
                 return fail(QCoreApplication::translate("CustomProtocol", "字段「%1」的 scale / bias 不是有效数字").arg(field.name));
             for (const CustomField &wave : fields) {
@@ -550,7 +550,7 @@ CustomProtocolDefinition CustomProtocolDefinition::fromJson(const QJsonObject &j
 
     const QJsonArray fieldsJson = json.value(QStringLiteral("fields")).toArray();
     if (fieldsJson.isEmpty()) {
-        setError(error, QCoreApplication::translate("CustomProtocol", "至少要写一个 fields"));
+        setError(error, QCoreApplication::translate("CustomProtocol", "至少需要一个 fields"));
         return definition;
     }
     for (int i = 0; i < fieldsJson.size(); ++i) {
@@ -1057,7 +1057,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
             continue;
         }
         if (c == QLatin1Char('}')) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 } 前面没有 {（要写字面上的 } 就写 }}）").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 } 前面没有 {（如需字面 }，请写作 }}）").arg(i + 1));
             return false;
         }
         if (c.isSpace()) {
@@ -1073,7 +1073,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
         }
         const qsizetype close = trimmed.indexOf(QLatin1Char('}'), i + 1);
         if (close < 0) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 { 没有配对的 }（要写字面上的 { 就写 {{）").arg(i + 1));
+            setError(error, QCoreApplication::translate("CustomProtocol", "第 %1 个字符的 { 没有配对的 }（如需字面 {，请写作 {{）").arg(i + 1));
             return false;
         }
         const QString inside = trimmed.mid(i + 1, close - i - 1).trimmed();
@@ -1088,7 +1088,7 @@ bool CustomProtocolDefinition::compileTemplate(const QString &text, QRegularExpr
         meta.name = (colon >= 0 ? inside.left(colon) : inside).trimmed();
         meta.unit = colon >= 0 ? inside.mid(colon + 1).trimmed() : QString();
         if (meta.name.isEmpty()) {
-            setError(error, QCoreApplication::translate("CustomProtocol", "{ } 里要写通道名，比如 {Speed} 或 {Speed:rpm}"));
+            setError(error, QCoreApplication::translate("CustomProtocol", "{ } 中须填写通道名，例如 {Speed} 或 {Speed:rpm}"));
             return false;
         }
         for (const ChannelMeta &other : found) {

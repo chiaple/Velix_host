@@ -325,7 +325,7 @@ void TestChannelSender::echoChannelCannotBeSent()
     sender.setConfig({"电压 · 已发送", "{value}", 10, {}, ChannelSender::Config::Mode::Interval});
     QString error;
     QVERIFY(!sender.start(&source, &error));
-    QVERIFY2(error.contains(QStringLiteral("不能再拿来发送")), qPrintable(error));
+    QVERIFY2(error.contains(QStringLiteral("不能再用于发送")), qPrintable(error));
     QCOMPARE(store.count(), 2);  // 没有多出「已发送 · 已发送」
 }
 

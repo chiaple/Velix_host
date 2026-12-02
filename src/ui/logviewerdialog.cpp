@@ -230,7 +230,7 @@ void LogViewerDialog::rebuildList(Kind select)
     QTreeWidgetItem *toSelect = nullptr;
     for (const Group &group : groups) {
         const QStringList files = filesIn(group.folder, group.pattern);
-        auto *top = new QTreeWidgetItem(m_list, {files.isEmpty() ? tr("%1(还没有)").arg(group.title)
+        auto *top = new QTreeWidgetItem(m_list, {files.isEmpty() ? tr("%1(暂无)").arg(group.title)
                                                                  : tr("%1(%2)").arg(group.title).arg(files.size())});
         top->setFlags(Qt::ItemIsEnabled);
         for (const QString &path : files) {
@@ -258,8 +258,8 @@ void LogViewerDialog::rebuildList(Kind select)
     } else {
         m_path.clear();
         m_shownSize = -1;
-        m_text->setPlainText(tr("这一类还没有日志。\n\n收发记录要在「设置」→「日志」里勾上「把收发记录存成文件」才会记；"
-                                "流程报告在流程跑完时存；运行日志一直在记。"));
+        m_text->setPlainText(tr("此类别暂无日志。\n\n收发记录需在「设置」→「日志」中勾选「把收发记录存成文件」后才会记录；"
+                                "流程报告在流程运行结束时保存；运行日志始终记录。"));
         m_info->setText(LogSettings::folder());
     }
 }
@@ -287,7 +287,7 @@ void LogViewerDialog::reload(bool keepPosition)
         file.seek(size - kMaxShownBytes);
         bytes = file.readAll();
         bytes = bytes.mid(bytes.indexOf('\n') + 1);  // 从一整行开始
-        note = tr("(文件有 %1，只显示最后 4 MB；完整的点「在文件夹中显示」用别的软件打开)\n").arg(sizeText(size));
+        note = tr("(文件大小 %1，仅显示最后 4 MB；查看完整内容请单击「在文件夹中显示」并用其他软件打开)\n").arg(sizeText(size));
     } else {
         bytes = file.readAll();
     }

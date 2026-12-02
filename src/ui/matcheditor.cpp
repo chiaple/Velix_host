@@ -93,26 +93,26 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_mode->addItem(tr("正则表达式"), "regex");
     m_mode->addItem(tr("JSON 字段"), "json");
     m_mode->addItem(tr("通道数值"), "channel");
-    m_mode->setToolTip(tr("从设备发来的一行里取出要判断的那部分；\n"
-                          "「通道数值」不看文字，判断某个通道(设备通道或 function 输出)的值，比如温度 > 80"));
+    m_mode->setToolTip(tr("从设备发送的一行中提取需要判断的部分；\n"
+                          "「通道数值」不检查文本，而是判断某个通道(设备通道或 function 输出)的值，例如温度 > 80"));
     m_channel->setEditable(true);
     m_channel->setObjectName(QStringLiteral("matchChannel"));
     if (channelNameProvider())
         m_channel->addItems(channelNameProvider()());
     m_channel->setCurrentText(QString());
-    m_channel->lineEdit()->setPlaceholderText(tr("通道名，比如 温度"));
+    m_channel->lineEdit()->setPlaceholderText(tr("通道名，例如 温度"));
     m_channel->setToolTip(tr("按通道列表里显示的名字找。等待和规则每来一帧数据检查一次；\n"
                              "判断和循环结束条件看这个通道最新的有效值"));
 
-    m_keyword->setPlaceholderText(tr("比如 INV Flash CRC"));
+    m_keyword->setPlaceholderText(tr("例如 INV Flash CRC"));
     m_keyword->setToolTip(tr("提取关键字之后的内容"));
     m_position->setRange(0, 9999);
     m_position->setValue(1);
     m_position->setSpecialValueText(tr("自动(跳过空格和 : =)"));  // 0：老配置的取法
-    m_position->setToolTip(tr("关键字后面第 1 个字符算第 1 位，空格、冒号都算，原样数。\n"
-                              "比如「INV Flash CRC    :0xb76a」：第 1~4 位是空格，第 5 位是冒号，第 6 位起是 0xb76a\n"
-                              "选到最小是「自动」：跳过空格和一个 : 或 =，取到行尾"));
-    m_delimiter->setPlaceholderText(tr("比如 ,"));
+    m_position->setToolTip(tr("关键字后的第 1 个字符为第 1 位，空格、冒号均计入。\n"
+                              "例如「INV Flash CRC    :0xb76a」：第 1~4 位是空格，第 5 位是冒号，第 6 位起是 0xb76a\n"
+                              "最小值为「自动」：跳过空格和一个 : 或 =，取至行尾"));
+    m_delimiter->setPlaceholderText(tr("例如 ,"));
     m_index->setRange(-99, 99);
     m_index->setToolTip(tr("从 0 数起；-1 是最后一段"));
     m_offset->setRange(0, 9999);
@@ -121,13 +121,13 @@ MatchEditor::MatchEditor(QWidget *parent)
     m_length->setValue(-1);
     m_length->setSpecialValueText(tr("到行尾"));  // 值是 -1(最小值)时显示这几个字
     m_pattern->setFont(mono);
-    m_pattern->setPlaceholderText(tr("比如 CRC\\s*:\\s*(0x[0-9a-fA-F]+)"));
+    m_pattern->setPlaceholderText(tr("例如 CRC\\s*:\\s*(0x[0-9a-fA-F]+)"));
     m_pattern->setToolTip(tr("有括号取第一个括号里的，没有括号取整个匹配"));
-    m_path->setPlaceholderText(tr("比如 inv.crc"));
+    m_path->setPlaceholderText(tr("例如 inv.crc"));
 
     for (const OpItem &item : kOps)
         m_op->addItem(tr(item.text), item.op);
-    m_expected->setPlaceholderText(tr("目标值，比如 0x1234"));
+    m_expected->setPlaceholderText(tr("目标值，例如 0x1234"));
     m_compare->addItem(tr("自动"), QString());
     m_compare->addItem(tr("按文本"), "text");
     m_compare->addItem(tr("按数值"), "number");
@@ -266,15 +266,15 @@ void MatchEditor::refresh()
     m_form->setRowVisible(m_path, mode == QLatin1String("json"));
     const bool channel = mode == QLatin1String("channel");
     m_form->setRowVisible(m_channel, channel);
-    m_sample->setPlaceholderText(channel ? tr("填一个通道值试试，比如 85")
+    m_sample->setPlaceholderText(channel ? tr("输入通道值进行测试，例如 85")
                                          : tr("把设备发的一行粘贴到这里，看取到什么"));
 
     const QString op = m_op->currentData().toString();
     m_expected->setVisible(needsExpected(op));
     m_compare->setVisible(comparesValues(op));
     m_expected->setPlaceholderText(op == QLatin1String("regex") ? tr("正则表达式")
-                                   : channel                    ? tr("目标值，比如 80")
-                                                                : tr("目标值，比如 0x1234"));
+                                   : channel                    ? tr("目标值，例如 80")
+                                                                : tr("目标值，例如 0x1234"));
 
     // 试一下
     QString text;

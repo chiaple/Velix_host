@@ -118,7 +118,7 @@ void TestLogging::reportsFlowRun()
     QCOMPARE(report.fileName(), QStringLiteral("2026-11-10_093000_固件_更新_A_成功.txt"));
 
     report.start(QStringLiteral("B"), QString(), start);
-    QVERIFY(report.text().contains(QStringLiteral("结果：没跑完")));
+    QVERIFY(report.text().contains(QStringLiteral("结果：未完成")));
     QVERIFY(!report.text().contains(QStringLiteral("产线")));  // 重新开始：上一次的清掉
     report.finish(false, QStringLiteral("失败"), QString(), start.addSecs(1));
     QVERIFY(report.fileName().endsWith(QStringLiteral("_B_失败.txt")));

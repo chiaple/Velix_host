@@ -248,8 +248,8 @@ void ParameterTile::refresh()
             unit->setText(channel.unit);
     }
     if (m_listed.isEmpty())
-        m_status->setText(tr("还没有通道：连上设备后这里列出每个通道的当前值。Modbus 连接里填的每个点就是一行"));
-    else if (m_status->text().startsWith(tr("还没有通道")))
+        m_status->setText(tr("尚无通道：连接设备后此处列出各通道的当前值。Modbus 连接中配置的每个点对应一行"));
+    else if (m_status->text().startsWith(tr("尚无通道")))
         m_status->clear();
 }
 
@@ -295,7 +295,7 @@ void ParameterTile::rebuild()
         if (m_store->channel(channel).unnamed())
             name->setForeground(Theme::color(QStringLiteral("mutedText")));
         name->setToolTip(m_store->channel(channel).unnamed()
-                             ? tr("还没起名：在侧边栏通道列表里双击起名。发送时 ${name} 换成「%1」").arg(deviceName(channel))
+                             ? tr("尚未命名：在侧边栏通道列表中双击命名。发送时 ${name} 替换为「%1」").arg(deviceName(channel))
                              : tr("发送时 ${name} 换成「%1」").arg(deviceName(channel)));
         name->setFlags(readOnly);
         m_table->setItem(row, NameColumn, name);
@@ -304,7 +304,7 @@ void ParameterTile::rebuild()
         address->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         m_table->setItem(row, AddressColumn, address);
         auto *note = new QTableWidgetItem(m_notes.value(deviceName(channel)));
-        note->setToolTip(tr("双击写备注，比如这个地址是什么、正常范围多少"));
+        note->setToolTip(tr("双击填写备注，例如该地址的含义、正常范围等"));
         note->setFlags(Qt::ItemIsEnabled | Qt::ItemIsEditable);
         m_table->setItem(row, NoteColumn, note);
         auto *value = new QTableWidgetItem;
@@ -482,8 +482,8 @@ void ParameterTile::openSettings()
     auto *command = new QLineEdit(m_template, &dialog);
     command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     command->setMinimumWidth(260);
-    auto *commandHint = new QLabel(tr("${name} 换成设备给的通道名，${value} 换成填的新值。\n"
-                                      "Modbus 连接用默认的「W ${name} ${value}」；别的设备改成它认的写法"),
+    auto *commandHint = new QLabel(tr("${name} 替换为设备提供的通道名，${value} 替换为填写的新值。\n"
+                                      "Modbus 连接使用默认的「W ${name} ${value}」；其他设备请改为其支持的格式"),
                                    &dialog);
     commandHint->setProperty("role", "hint");
     HelpText::attach(commandHint);

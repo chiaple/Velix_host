@@ -47,7 +47,7 @@ bool BytePattern::parse(const QString &text, BytePattern *pattern, QString *erro
                 const qsizetype colon = inner.indexOf(QLatin1Char(':'));
                 const QString name = (colon < 0 ? inner : inner.left(colon)).trimmed();
                 if (colon < 0)
-                    return fail(QObject::tr("${%1} 要写类型，不然不知道占几个字节：比如 ${%1:u8}、${%1:i16le}").arg(name));
+                    return fail(QObject::tr("${%1} 须指定类型以确定占用的字节数：例如 ${%1:u8}、${%1:i16le}").arg(name));
                 if (!isValidVariableName(name))
                     return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(name));
                 Capture capture;
@@ -76,19 +76,19 @@ bool BytePattern::parse(const QString &text, BytePattern *pattern, QString *erro
                 ++end;
             QString digits = part.mid(i, end - i);
             if (digits.isEmpty())
-                return fail(QObject::tr("认不出「%1」：写十六进制字节(AA 55)、?? 或者 ${变量:类型}").arg(part.mid(i).trimmed()));
+                return fail(QObject::tr("无法识别「%1」：应为十六进制字节(AA 55)、?? 或 ${变量:类型}").arg(part.mid(i).trimmed()));
             if (digits.size() == 1)
                 digits.prepend(QLatin1Char('0'));  // "5" 当成 05，跟指令一样
             if (digits.size() % 2 != 0)
-                return fail(QObject::tr("「%1」是单数位，不知道怎么拆成字节").arg(digits));
+                return fail(QObject::tr("「%1」位数为奇数，无法拆分为字节").arg(digits));
             const QByteArray bytes = QByteArray::fromHex(digits.toLatin1());
             alternative.bytes.append(bytes);
             alternative.mask.append(bytes.size(), char(0xFF));
             i = end;
         }
         if (alternative.bytes.isEmpty())
-            return fail(text.trimmed().isEmpty() ? QObject::tr("要写等哪些字节，比如 79 或 AA 55 ?? 00")
-                                                 : QObject::tr("| 两边都要写字节"));
+            return fail(text.trimmed().isEmpty() ? QObject::tr("请填写要等待的字节，例如 79 或 AA 55 ?? 00")
+                                                 : QObject::tr("| 两侧均须填写字节"));
         result.m_alternatives.append(alternative);
     }
     if (pattern) *pattern = result;

@@ -339,7 +339,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
             const QJsonObject object = it.value().toObject();
             FileStore::Match by = FileStore::Match::Any;
             if (!object.value("value").isString() && !object.value("value").isDouble())
-                problems.append(tr("变量「%1」要写 value(变量的值)").arg(it.key()));
+                problems.append(tr("变量「%1」缺少 value(变量的值)").arg(it.key()));
             else if (!FileStore::matchFromKey(object.value("fileBy").toString(), &by))
                 problems.append(tr("变量「%1」的 fileBy 只能是 name(按名字找文件)或 tag(按标签找文件)").arg(it.key()));
             else {
@@ -362,7 +362,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
                     if (!object.contains(QLatin1String(key)))
                         continue;
                     if (!object.value(QLatin1String(key)).isDouble())
-                        problems.append(tr("变量「%1」的 %2 要写成数字").arg(it.key(), QLatin1String(key)));
+                        problems.append(tr("变量「%1」的 %2 应为数字").arg(it.key(), QLatin1String(key)));
                     else
                         (QLatin1String(key) == QLatin1String("min") ? input.min : input.max) = object.value(QLatin1String(key)).toDouble();
                 }
@@ -385,7 +385,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
         else if (it.value().isDouble())  // 写成数字也行
             variables.insert(it.key(), QString::number(it.value().toDouble(), 'g', 15));
         else
-            problems.append(tr("变量「%1」的值要写成文字或数字").arg(it.key()));
+            problems.append(tr("变量「%1」的值应为文本或数字").arg(it.key()));
     }
 
     QList<Flow> flows;

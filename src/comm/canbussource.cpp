@@ -202,7 +202,7 @@ qint64 CanBusSource::write(const QByteArray &data)
             out.setPayload(frame->data);
         out.setFlexibleDataRateFormat(m_config.canFd && frame->data.size() > 8);
         if (!m_device->writeFrame(out)) {
-            emit errorOccurred(tr("发不出去「%1」：%2").arg(line, m_device->errorString()));
+            emit errorOccurred(tr("无法发送「%1」：%2").arg(line, m_device->errorString()));
             continue;
         }
         ++sent;

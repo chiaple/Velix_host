@@ -237,7 +237,7 @@ ParticleTile::ParticleTile(const QString &title, ChannelStore *store, QWidget *p
 {
     enableSettings();
     setContent(m_view);
-    m_view->setToolTip(tr("粒子顺着 (X, Y) 矢量流动：方向是流向，大小是流速和亮度。右键「设置…」选通道"));
+    m_view->setToolTip(tr("粒子顺着 (X, Y) 矢量流动：方向是流向，大小是流速和亮度。可右键「设置…」选择通道"));
 }
 
 void ParticleTile::channelRemoved(int index)

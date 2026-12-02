@@ -171,8 +171,8 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return true;
         }
         if (!json.contains("condition"))
-            return fail(allowMatch ? QObject::tr("要写等什么：match，或者 extract + condition")
-                                   : QObject::tr("要写判断条件 condition"));
+            return fail(allowMatch ? QObject::tr("缺少等待条件：match，或 extract + condition")
+                                   : QObject::tr("缺少判断条件 condition"));
         if (!Extract::fromJson(json.value("extract").toObject(), step.extract, &detail))
             return fail(QObject::tr("提取方式：%1").arg(detail));
         if (!Condition::fromJson(json.value("condition").toObject(), step.condition, &detail))
@@ -197,7 +197,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                                                                                           : Command::Format::Text;
         step.inlineCommand.lineEnding = json.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
         if (step.inlineCommand.content.isEmpty())
-            return fail(QObject::tr("要写发什么：command(指令台里的指令编号)或者 data"));
+            return fail(QObject::tr("缺少发送内容：command(指令编号)或 data"));
         bool ok = false;
         step.inlineCommand.payload(&ok);
         if (!ok && !hasVariable(step.inlineCommand.content))  // 有 ${变量} 的换完再查
@@ -229,7 +229,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (onTimeout == QLatin1String("goto")) {
             step.gotoTarget = json.value("goto").toString().trimmed();
             if (step.gotoTarget.isEmpty())
-                return fail(QObject::tr("onTimeout 是 goto 时要写跳到哪一步 goto(步骤的 id)"));
+                return fail(QObject::tr("onTimeout 为 goto 时须指定跳转目标 goto(步骤的 id)"));
         }
         step.saveAs = json.value("saveAs").toString().trimmed();
         if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
@@ -243,7 +243,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Delay:
         step.ms = json.value("ms").toInt(-1);
         if (step.ms < 0)
-            return fail(QObject::tr("要写延时多少毫秒 ms"));
+            return fail(QObject::tr("缺少延时时长 ms(毫秒)"));
         break;
     case Type::If:
         if (!readCheck(false, {}, true))
@@ -270,7 +270,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 return false;
         }
         if (step.times == 0 && !step.hasUntil)
-            return fail(QObject::tr("要写循环几次 times，或者循环到什么时候 until"));
+            return fail(QObject::tr("缺少循环次数 times 或结束条件 until"));
         if (!stepsFromJson(json.value("steps").toArray(), step.repeatSteps, where + QObject::tr(" → 循环 "), error))
             return false;
         break;
@@ -278,7 +278,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Goto:
         step.gotoTarget = json.value("target").toString().trimmed();
         if (step.gotoTarget.isEmpty())
-            return fail(QObject::tr("要写跳到哪一步 target(步骤的 id)"));
+            return fail(QObject::tr("缺少跳转目标 target(步骤的 id)"));
         break;
     case Type::Set:
         step.variable = json.value("name").toString().trimmed();
@@ -292,16 +292,16 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Record: {
         step.file = json.value("file").toString().trimmed();
         if (step.file.isEmpty())
-            return fail(QObject::tr("要写记到哪个文件 file(比如 \"测试记录.csv\")"));
+            return fail(QObject::tr("缺少记录文件 file(例如 \"测试记录.csv\")"));
         for (const QJsonValue &value : json.value("columns").toArray()) {
             const QJsonObject column = value.toObject();
             const QString name = column.value("name").toString().trimmed();
             if (name.isEmpty())
-                return fail(QObject::tr("columns 里每一列都要写列名 name"));
+                return fail(QObject::tr("columns 中每一列都须填写列名 name"));
             step.columns.append({name, column.value("value").toString()});
         }
         if (step.columns.isEmpty())
-            return fail(QObject::tr("要写记哪几列 columns，比如 [{\"name\": \"序列号\", \"value\": \"${SN}\"}]"));
+            return fail(QObject::tr("缺少记录列 columns，例如 [{\"name\": \"序列号\", \"value\": \"${SN}\"}]"));
         step.recordTime = json.value("time").toBool(true);
         step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
         break;
@@ -311,7 +311,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         if (step.type == Type::Run) {
             step.program = json.value("program").toString().trimmed();
             if (step.program.isEmpty())
-                return fail(QObject::tr("要写运行哪个程序 program(比如 \"python3\"、\"C:/tools/check.exe\")"));
+                return fail(QObject::tr("缺少要运行的程序 program(例如 \"python3\"、\"C:/tools/check.exe\")"));
             for (const QJsonValue &argument : json.value("arguments").toArray())
                 step.arguments.append(argument.toString());
             step.timeoutMs = json.value("timeoutMs").toInt(60000);
@@ -323,7 +323,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 return fail(QObject::tr("method 只能是 GET、POST、PUT、PATCH、DELETE"));
             step.url = json.value("url").toString().trimmed();
             if (step.url.isEmpty())
-                return fail(QObject::tr("要写请求哪个地址 url"));
+                return fail(QObject::tr("缺少请求地址 url"));
             if (!hasVariable(step.url) && !QUrl(step.url).isValid())
                 return fail(QObject::tr("url「%1」写得不对").arg(step.url));
             const QJsonObject headers = json.value("headers").toObject();
@@ -346,7 +346,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Script:
         step.code = json.value("code").toString();
         if (step.code.trimmed().isEmpty())
-            return fail(QObject::tr("要写脚本 code"));
+            return fail(QObject::tr("缺少脚本 code"));
         step.saveAs = json.value("saveAs").toString().trimmed();
         if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
             return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
@@ -355,7 +355,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Notify:
         step.message = json.value("message").toString();
         if (step.message.isEmpty())
-            return fail(QObject::tr("要写提示什么 message"));
+            return fail(QObject::tr("缺少提示内容 message"));
         step.waitForUser = json.value("wait").toBool(false);
         break;
     case Type::Sound:
@@ -378,7 +378,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Call: {
         step.flow = json.value("flow").toString();
         if (step.flow.isEmpty())
-            return fail(QObject::tr("要写调用哪个流程 flow"));
+            return fail(QObject::tr("缺少要调用的流程 flow"));
         const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
         if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
             return fail(QObject::tr("onFail 只能是 fail 或 continue"));
@@ -388,7 +388,7 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     case Type::Transfer: {
         step.file = json.value("file").toString().trimmed();
         if (step.file.isEmpty())
-            return fail(QObject::tr("要写传哪个文件 file(文件区里的文件)"));
+            return fail(QObject::tr("缺少要传输的文件 file(文件区中的文件)"));
         if (!FileStore::matchFromKey(json.value("fileBy").toString(), &step.fileBy))
             return fail(QObject::tr("fileBy 只能是 name(按名字找)或 tag(按标签找)，不写就两种都找"));
         if (json.contains("transfer")) {  // 老流程没写：用老版本在文件上设的(见 FileEntry::legacyOptions)

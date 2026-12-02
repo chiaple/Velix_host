@@ -153,7 +153,7 @@ void FlowPanel::newVariable()
 {
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("新建变量"),
-                                               tr("变量名(字母、数字、下划线，比如 FLASH_TARGET)："),
+                                               tr("变量名(字母、数字、下划线，例如 FLASH_TARGET)："),
                                                QLineEdit::Normal, QString(), &ok).trimmed();
     if (!ok || name.isEmpty())
         return;
@@ -202,9 +202,9 @@ void FlowPanel::editVariableInput(const QString &name)
     ask->setToolTip(tr("每次运行使用该变量的流程前弹窗填写（如序列号、批次、型号）"));
     ask->setChecked(input.ask);
     auto *label = new QLineEdit(input.label, &dialog);
-    label->setPlaceholderText(tr("问的时候显示的说明，比如「板子序列号」；不填显示变量名"));
+    label->setPlaceholderText(tr("询问时显示的说明，例如「板子序列号」；留空则显示变量名"));
     auto *choices = new QLineEdit(input.choices.join(QStringLiteral(", ")), &dialog);
-    choices->setPlaceholderText(tr("比如 A, B, C；填了就只能从这几个里选(下拉框)"));
+    choices->setPlaceholderText(tr("例如 A, B, C；填写后只能从中选择(下拉框)"));
     auto *minimum = new QLineEdit(input.min ? QString::number(*input.min, 'g', 15) : QString(), &dialog);
     minimum->setPlaceholderText(tr("不限"));
     auto *maximum = new QLineEdit(input.max ? QString::number(*input.max, 'g', 15) : QString(), &dialog);

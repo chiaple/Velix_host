@@ -220,7 +220,7 @@ bool MainWindow::startTransfer(const QByteArray &data, const QString &fileName, 
         return false;
     }
     if (m_transfer) {
-        *error = tr("「%1」还没传完").arg(m_transferLabel);
+        *error = tr("「%1」尚未传输完成").arg(m_transferLabel);
         return false;
     }
 

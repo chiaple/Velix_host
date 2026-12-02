@@ -64,7 +64,7 @@ bool TcpServerSource::isOpen() const
 qint64 TcpServerSource::write(const QByteArray &data)
 {
     if (m_clients.isEmpty()) {
-        emit errorOccurred(tr("还没有设备连上来，发不出去"));
+        emit errorOccurred(tr("尚无设备连接，无法发送"));
         return -1;
     }
     for (QTcpSocket *client : std::as_const(m_clients))

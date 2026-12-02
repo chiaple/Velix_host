@@ -240,8 +240,8 @@ MainWindow::MainWindow(QWidget *parent)
         if (now - m_perfHinted.value(key, 0) < 60000)
             return;
         m_perfHinted.insert(key, now);
-        m_console->appendInfo(tr("function 在后台算不过来，跳过了 %L1 帧没算(这些帧的输出留空)。"
-                                 "可以把脚本写简单些，或者在「设置」→「数据」里把「function 最长延时」调大")
+        m_console->appendInfo(tr("function 后台计算跟不上，已跳过 %L1 帧(这些帧的输出为空)。"
+                                 "可简化脚本，或在「设置」→「数据」中调大「function 最长延时」")
                                   .arg(m_skippedFunctionFrames));
         m_skippedFunctionFrames = 0;
     });
@@ -373,7 +373,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_updates = new UpdateChecker(this);
     connect(m_updates, &UpdateChecker::newVersion, this, [this](const ReleaseInfo &release) {
         m_updateButton->setText(tr("有新版本 %1").arg(release.version));
-        m_updateButton->setToolTip(tr("点一下看更新说明，去下载"));
+        m_updateButton->setToolTip(tr("单击查看更新说明并下载"));
         m_updateButton->disconnect();  // 去掉上一次查到时连的(再查一次可能是更新的版本)
         connect(m_updateButton, &QToolButton::clicked, this, [this, release] { showUpdate(release); });
         m_updateButton->show();
@@ -958,7 +958,7 @@ void MainWindow::setupStatusBar()
     // 命令行看不见的时候，设备的最新一条回复显示在这里，点一下切到命令行
     m_replyButton = new QToolButton(this);
     m_replyButton->setObjectName(QStringLiteral("latestReply"));
-    m_replyButton->setToolTip(tr("点一下打开终端"));
+    m_replyButton->setToolTip(tr("单击打开终端"));
     m_replyButton->hide();
     statusBar()->addWidget(m_replyButton);
 
@@ -1048,11 +1048,11 @@ void MainWindow::updatePerfHint()
     auto advice = [](PerfMonitor::Kind kind) {
         switch (kind) {
         case PerfMonitor::Kind::Function:
-            return tr("每来一帧数据(持续生成时每个采样点)都要跑一遍脚本：把脚本写简单些(循环、大数组放到 ctx.state 里只算一次)，"
-                      "降低设备的发送帧率 / 持续生成的采样率，或者在「设置」→「数据」里给 function 设一个最长延时(放到后台算)");
+            return tr("每收到一帧数据(持续生成时为每个采样点)都会运行一次脚本：请简化脚本(循环、大数组放入 ctx.state 中只计算一次)，"
+                      "降低设备的发送帧率 / 持续生成的采样率，或在「设置」→「数据」中为 function 设置最长延时(改为后台计算)");
         case PerfMonitor::Kind::Waveform:
-            return tr("画的点太多：减少横轴显示的点数、少显示几个通道，或者把这个示波器缩小一些；"
-                      "屏幕是 120 / 144 Hz 的话，在「设置」→「常规」→「示波器刷新率」设成最高 60 Hz 能省一大半");
+            return tr("绘制的点过多：请减少横轴显示点数、减少显示的通道，或缩小此示波器；"
+                      "若屏幕为 120 / 144 Hz，在「设置」→「常规」→「示波器刷新率」中设为最高 60 Hz 可显著降低开销");
         case PerfMonitor::Kind::Rules:
             return tr("每一行数据都要跟每条规则比一遍：停用用不着的规则，正则写简单些");
         case PerfMonitor::Kind::Flow:
@@ -1406,7 +1406,7 @@ void MainWindow::toggleConnection()
         const int automatic = m_protocolBox->findData(QStringLiteral("auto"));
         if (automatic >= 0) {
             m_protocolBox->setCurrentIndex(automatic);
-            m_console->appendInfo(tr("测试数据固定发 JustFloat / 文字，协议已切回自动识别"));
+            m_console->appendInfo(tr("测试数据固定以 JustFloat / 文字格式发送，协议已切换回自动识别"));
         }
     }
 
@@ -1461,10 +1461,10 @@ void MainWindow::updateConnectionState()
 
     if (source) {
         updateReceiveStatus();
-        m_brand->setToolTip(tr("已连接 %1，点一下断开").arg(source->description()));
+        m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
     } else if (pending) {
         m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
-        m_brand->setToolTip(tr("正在连接 %1… 点一下取消").arg(pending->description()));
+        m_brand->setToolTip(tr("正在连接 %1… 单击取消").arg(pending->description()));
     } else {
         m_commandPanel->stopAllLoops();  // 断开了：循环发送停掉，重新连上不会自己接着发
         m_stateLabel->setText(tr("● 未连接"));
@@ -1652,11 +1652,11 @@ void MainWindow::updateLinkStats()
         QString hint;
         if (m_garbledSeconds >= 3) {
             hint = m_decoder->mode() == StreamDecoder::Mode::Auto
-                ? tr("收到的数据一大半认不出来(每秒约 %L1 字节)：检查波特率、串口参数对不对；"
-                     "设备发的是自己的格式的话，在「设置」→「协议」里配置自定义协议").arg(unknown)
-                : tr("收到的数据一大半认不出来(每秒约 %L1 字节)：协议选的是「%2」，可能选错了，试试「自动识别」")
+                ? tr("收到的数据大部分无法识别(每秒约 %L1 字节)：请检查波特率和串口参数；"
+                     "若设备使用自定义格式，请在「设置」→「协议」中配置自定义协议").arg(unknown)
+                : tr("收到的数据大部分无法识别(每秒约 %L1 字节)：当前协议为「%2」，可能选择有误，请尝试「自动识别」")
                       .arg(unknown).arg(m_protocolBox->currentText());
-            text += tr(" · ⚠ 大多认不出来");
+            text += tr(" · ⚠ 大部分无法识别");
             if (!m_garbledHinted) {
                 m_garbledHinted = true;
                 m_console->appendInfo(hint);

@@ -20,7 +20,7 @@ ConnectionChip::ConnectionChip(QWidget *parent)
 void ConnectionChip::setFullText(const QString &text)
 {
     m_fullText = text;
-    setToolTip(tr("%1\n点一下选择连接方式、改参数").arg(text));
+    setToolTip(tr("%1\n单击选择连接方式、修改参数").arg(text));
     updateElided();
 }
 

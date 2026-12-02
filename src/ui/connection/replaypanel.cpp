@@ -120,5 +120,5 @@ void ReplayPanel::loadSettings(const QJsonObject &settings)
 
 QString ReplayPanel::brief() const
 {
-    return m_path.isEmpty() ? tr("还没选文件") : QFileInfo(m_path).fileName();
+    return m_path.isEmpty() ? tr("尚未选择文件") : QFileInfo(m_path).fileName();
 }

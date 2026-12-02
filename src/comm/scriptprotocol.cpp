@@ -168,10 +168,10 @@ ScriptProtocolParser::Result ScriptProtocolParser::parse(QByteArrayView data) co
             result.kind = Result::NeedMore;
         } else if (kind == QLatin1String("notObject")) {
             result.kind = Result::Error;
-            result.error = tr("parse 要返回一个对象，比如 {length: 8, values: [...]}");
+            result.error = tr("parse 须返回一个对象，例如 {length: 8, values: [...]}");
         } else if (kind == QLatin1String("noLength")) {
             result.kind = Result::Error;
-            result.error = tr("返回的对象里要写 length(这一帧占几个字节)或 skip");
+            result.error = tr("返回的对象中须包含 length(该帧的字节数)或 skip");
         } else if (kind == QLatin1String("error")) {
             result.kind = Result::Error;
             const int line = value.property(QStringLiteral("line")).toInt();

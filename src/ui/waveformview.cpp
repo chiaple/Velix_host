@@ -53,10 +53,10 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     setMinimumSize(200, 60);  // 不能比 3 行高的控件能给的地方大，不然横轴会被挤出去
     setToolTip(tr("滚轮：缩放横轴(所有示波器一起；暂停时以鼠标为中心)\n"
                   "左侧刻度上滚轮，或按住 ⌥ / ⌘ 滚轮：缩放纵轴\n"
-                  "上下拖动：平移纵轴；左右拖动：往回翻看(会先暂停，点「继续」回到最新)\n"
+                  "上下拖动：平移纵轴；左右拖动：回看历史(自动暂停，单击「继续」回到最新)\n"
                   "双击：纵轴恢复自适应\n"
-                  "右键「测量游标」：A / B 两条竖线量两处的差，拖动竖线移动，← / → 一次挪一帧\n"
-                  "右键「触发」：周期信号定住不滚动，上下拖右边的 T 改触发电平"));
+                  "右键「测量游标」：A / B 两条竖线测量两处的差值，拖动竖线可移动，← / → 逐帧移动\n"
+                  "右键「触发」：使周期信号稳定显示，上下拖动右侧的 T 调整触发电平"));
     // 点一下波形图就拿到键盘焦点，← / → 才能挪测量游标。ClickFocus：只有点它才拿，按 Tab 切换时跳过它
     setFocusPolicy(Qt::ClickFocus);
 
@@ -890,7 +890,7 @@ void WaveformView::paintEvent(QPaintEvent *)
                 waiting = waiting.mid(0, 3) << tr("…");
             drawHint(painter, tr("等待 %1 的数据…\n设备发来这个通道就会画出来").arg(waiting.join(tr("、"))));
         } else {
-            drawHint(painter, tr("这个图还没有选择通道\n右键选「通道」，勾上要显示的通道"));
+            drawHint(painter, tr("此图尚未选择通道\n右键选择「通道」，勾选要显示的通道"));
         }
         return;
     }
