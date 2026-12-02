@@ -26,6 +26,7 @@
 #include "automation/extractor.h"
 #include "automation/bytepattern.h"
 #include "automation/flow.h"
+#include "automation/flowcode.h"
 #include "automation/recordfile.h"
 #include "automation/flowrunner.h"
 #include "automation/flowvalidator.h"
@@ -354,6 +355,8 @@ private slots:
     void ruleCountAndConsecutiveWhileBusy();
     void scriptIncrementAndNaNNumberParsing();
     void byteWaitManyBackToBackMatchesWithoutRecursion();
+    void flowParamsLocalsAndCallArgs();
+    void flowCodeRoundTripAllSteps();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3342,6 +3345,160 @@ void TestAutomation::byteWaitManyBackToBackMatchesWithoutRecursion()
     const QByteArray one = QByteArray::fromHex("AA55");
     runner.feedBytes(one.repeated(300));
     QVERIFY(!runner.isRunning());
+}
+
+void TestAutomation::flowParamsLocalsAndCallArgs()
+{
+    AutomationStore store;
+    const QJsonObject config = QJsonDocument::fromJson(R"json({
+        "variables": {
+            "FLASH_TARGET": "7583",
+            "EEPROM_TARGET": "de14",
+            "CRC": {"value": "GLOBAL_KEEP", "static": true},
+            "LABEL": {"value": "ASK_GLOBAL", "ask": true}
+        },
+        "flows": [
+            {
+                "id": "UpgradePart",
+                "name": "升级分区",
+                "params": ["LABEL", "CMD", {"name": "TARGET", "default": "0000"}],
+                "locals": {"CRC": "init"},
+                "steps": [
+                    {"type": "wait", "extract": {"mode": "after_keyword", "keyword": "${LABEL}", "position": 1, "length": 4},
+                     "condition": {"op": "exists"}, "saveAs": "CRC", "timeoutMs": 1000},
+                    {"type": "if", "variable": "CRC", "extract": {"mode": "whole_line"},
+                     "condition": {"op": "!=", "expected": "${TARGET}", "caseSensitive": false},
+                     "then": [
+                         {"type": "send", "data": "${CMD}", "lineEnding": ""},
+                         {"type": "log", "message": "UPGRADE ${LABEL} ${CRC}->${TARGET}"}
+                     ],
+                     "else": [
+                         {"type": "log", "message": "OK ${LABEL} ${CRC}"}
+                     ]}
+                ]
+            },
+            {
+                "id": "Main",
+                "name": "主流程",
+                "locals": {"OUTER": "keepme"},
+                "steps": [
+                    {"type": "call", "flow": "UpgradePart",
+                     "args": {"LABEL": "FLASH:", "CMD": "f", "TARGET": "${FLASH_TARGET}"}},
+                    {"type": "call", "flow": "UpgradePart",
+                     "args": {"LABEL": "EEPROM:", "CMD": "e", "TARGET": "${EEPROM_TARGET}"}},
+                    {"type": "log", "message": "AFTER CRC=${CRC} OUTER=${OUTER}"}
+                ]
+            }
+        ]
+    })json").object();
+    QStringList errors;
+    QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    // 子流程自己的参数 LABEL 不应触发全局 LABEL 的运行前询问
+    QVERIFY(!store.askVariables(QStringLiteral("Main")).contains(QStringLiteral("LABEL")));
+
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    runner.setKeptVariables(store.keptVariables());
+    QStringList sent;
+    QStringList logs;
+    QSignalSpy keptSpy(&runner, &FlowRunner::keptVariableChanged);
+    connect(&runner, &FlowRunner::sendRequested, &runner, [&](const QByteArray &data) {
+        sent.append(QString::fromUtf8(data));
+    });
+    connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &msg) {
+        logs.append(msg);
+    });
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+
+    QVERIFY(runner.start(QStringLiteral("Main")));
+    runner.feedLine(QStringLiteral("FLASH:1111"));   // 不匹配 7583 -> 发 "f"
+    runner.feedLine(QStringLiteral("EEPROM:DE14"));  // 忽略大小写匹配 de14 -> 不发 "e"
+    QCOMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+    QCOMPARE(sent, (QStringList{"f"}));
+    QVERIFY(logs.contains(QStringLiteral("UPGRADE FLASH: 1111->7583")));
+    QVERIFY(logs.contains(QStringLiteral("OK EEPROM: DE14")));
+    // 离开子流程后外层同名全局变量 CRC 应被恢复，且子流程的局部变量 CRC 不会改写全局共享变量
+    QVERIFY(logs.contains(QStringLiteral("AFTER CRC=GLOBAL_KEEP OUTER=keepme")));
+    QCOMPARE(keptSpy.size(), 0);
+
+    // 校验：传入未声明参数应报错
+    QJsonObject badConfig = config;
+    QJsonArray flows = badConfig.value("flows").toArray();
+    QJsonObject mainObj = flows.at(1).toObject();
+    QJsonArray mainSteps = mainObj.value("steps").toArray();
+    QJsonObject callObj = mainSteps.at(0).toObject();
+    callObj.insert("args", QJsonObject{{"TYPO", "x"}});
+    mainSteps.replace(0, callObj);
+    mainObj.insert("steps", mainSteps);
+    flows.replace(1, mainObj);
+    badConfig.insert("flows", flows);
+    QVERIFY(!store.load(badConfig, nullptr, &errors));
+    QVERIFY2(errors.join('\n').contains(QStringLiteral("TYPO")), qPrintable(errors.join('\n')));
+}
+
+void TestAutomation::flowCodeRoundTripAllSteps()
+{
+    const QJsonObject raw = QJsonDocument::fromJson(R"json({
+        "id": "FullDemo",
+        "name": "全步骤示例",
+        "params": ["CMD", {"name": "TARGET", "default": "7583"}],
+        "locals": {"NEED_MENU": "0", "CRC": ""},
+        "steps": [
+            {"type": "set", "name": "NEED_MENU", "value": "0"},
+            {"type": "set", "name": "NEED_MENU", "value": "NEED_MENU + 1", "calc": true},
+            {"type": "send", "command": "cmd-1"},
+            {"type": "send", "data": "f", "lineEnding": ""},
+            {"type": "send", "data": "AA 55", "format": "hex"},
+            {"type": "channelSend", "action": "start", "profile": "p1"},
+            {"type": "delay", "ms": 250},
+            {"id": "等 Flash CRC", "type": "wait",
+             "extract": {"mode": "after_keyword", "keyword": "INV Flash CRC", "position": 8, "length": 4, "caseSensitive": false},
+             "condition": {"op": "exists"}, "saveAs": "CRC", "timeoutMs": 2000, "retries": 2, "resend": true,
+             "onTimeout": "continue"},
+            {"type": "wait", "bytes": "79 | 1F", "saveAs": "ACK", "timeoutMs": 1500, "onTimeout": "goto", "goto": "等 Flash CRC"},
+            {"type": "if", "variable": "CRC", "extract": {"mode": "whole_line"},
+             "condition": {"op": "!=", "expected": "${TARGET}", "caseSensitive": false, "compare": "text"},
+             "then": [
+                 {"type": "log", "message": "Flash CRC=${CRC}", "level": "warning"},
+                 {"type": "transfer", "file": "${TARGET}", "fileBy": "tag",
+                  "transfer": {"protocol": "xmodem1k", "handshakeTimeoutMs": 30000}, "onFail": "continue"},
+                 {"type": "call", "flow": "SubFlow", "args": {"A": "1", "B": "${TARGET}"}, "onFail": "continue"}
+             ],
+             "else": [
+                 {"type": "sound", "sound": "done", "durationMs": 1500},
+                 {"type": "notify", "message": "继续", "wait": true}
+             ]},
+            {"type": "repeat", "times": 3,
+             "until": {"extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">=", "expected": "80", "compare": "number"}},
+             "steps": [
+                 {"type": "record", "file": "log.csv", "columns": [{"name": "SN", "value": "${CRC}"}], "time": false, "onFail": "continue"},
+                 {"type": "run", "program": "python3", "arguments": ["check.py", "${CRC}"], "timeoutMs": 5000, "saveAs": "OUT", "codeAs": "RC", "onFail": "continue"},
+                 {"type": "http", "method": "POST", "url": "http://127.0.0.1/api", "headers": {"X-Key": "1"}, "body": "{\"a\":1}", "timeoutMs": 3000, "saveAs": "RESP", "codeAs": "CODE"},
+                 {"type": "script", "code": "const m = line.match(/(\\d+)/);\nif (!m) return false;\nvars.CRC = m[1];", "saveAs": "S_OUT", "onFail": "continue"},
+                 {"type": "goto", "target": "等 Flash CRC"}
+             ]},
+            {"type": "return", "result": "success", "message": "完成"}
+        ]
+    })json").object();
+
+    Flow original;
+    QString err;
+    QVERIFY2(Flow::fromJson(raw, original, &err), qPrintable(err));
+
+    const QString code = FlowCode::format(original);
+    Flow parsed;
+    int errLine = 0;
+    QVERIFY2(FlowCode::parse(code, &parsed, &err, &errLine), qPrintable(QStringLiteral("%1\n---\n%2").arg(err, code)));
+    QCOMPARE(parsed.toJson(), original.toJson());
+
+    // 带注释与错误行号提示
+    Flow bad;
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow Bad {\n    // 注释\n    unknown_cmd \"x\"\n}\n"), &bad, &err, &errLine));
+    QCOMPARE(errLine, 3);
+    QVERIFY(err.contains(QStringLiteral("第 3 行")));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

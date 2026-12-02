@@ -109,47 +109,55 @@ void AutomationStore::updateKeptValue(const QString &name, const QString &value)
 void AutomationStore::updateLoadTimeNames()
 {
     // 拿空变量表代入一遍，「没定义」的就是写到的全部名字
-    QSet<QString> deferNames;
+    QSet<QString> globalDefer;
     for (const Flow &flow : std::as_const(m_flows))
         for (const QString &name : runtimeVariableNames(flow.steps))
-            deferNames.insert(name);
+            globalDefer.insert(name);
     const QSet<QString> structural = structuralVariableNames(m_flows);
     for (const QString &kept : std::as_const(m_keptVariables))
         if (!structural.contains(kept))
-            deferNames.insert(kept);
+            globalDefer.insert(kept);
     QStringList referenced;
     for (const Rule &rule : std::as_const(m_rules))
         expandVariables(rule.toJson(), {}, &referenced);
     m_loadTimeNames = QSet<QString>(referenced.cbegin(), referenced.cend());
-    QStringList inFlows;
-    for (const Flow &flow : std::as_const(m_flows))
-        expandVariables(flow.toJson(), {}, &inFlows);
-    for (const QString &name : std::as_const(inFlows))
-        if (!deferNames.contains(name))
-            m_loadTimeNames.insert(name);
+    for (const Flow &flow : std::as_const(m_flows)) {
+        QSet<QString> flowDefer = globalDefer;
+        for (const QString &name : flow.paramNames()) flowDefer.insert(name);
+        for (const QString &name : flow.localNames()) flowDefer.insert(name);
+        QStringList inFlow;
+        expandVariables(flow.toJson(), {}, &inFlow);
+        for (const QString &name : std::as_const(inFlow))
+            if (!flowDefer.contains(name))
+                m_loadTimeNames.insert(name);
+    }
 }
 
 void AutomationStore::refreshRuntimeValues()
 {
     QString error;
-    QStringList deferNames;
+    QStringList globalDefer;
     for (const Flow &flow : std::as_const(m_flows)) {
         for (const QString &name : runtimeVariableNames(flow.steps))
-            if (!deferNames.contains(name)) deferNames.append(name);
+            if (!globalDefer.contains(name)) globalDefer.append(name);
     }
     const QSet<QString> structural = structuralVariableNames(m_flows);
     for (const QString &kept : std::as_const(m_keptVariables))
-        if (!structural.contains(kept) && !deferNames.contains(kept))
-            deferNames.append(kept);
-    Variables loadTime = m_variables;
-    for (const QString &name : std::as_const(deferNames)) loadTime.remove(name);
+        if (!structural.contains(kept) && !globalDefer.contains(kept))
+            globalDefer.append(kept);
     QList<Flow> flows;
     for (const Flow &flow : std::as_const(m_flows)) {
+        QStringList deferNames = globalDefer;
+        for (const QString &name : flow.paramNames())
+            if (!deferNames.contains(name)) deferNames.append(name);
+        for (const QString &name : flow.localNames())
+            if (!deferNames.contains(name)) deferNames.append(name);
+        Variables loadTime = m_variables;
+        for (const QString &name : std::as_const(deferNames)) loadTime.remove(name);
         QStringList missing;
-        QJsonObject object = flow.toJson();
-        const QJsonObject expanded = expandVariables(object, loadTime, &missing).toObject();
+        const QJsonObject expanded = expandVariables(flow.toJson(), loadTime, &missing).toObject();
         for (const QString &name : std::as_const(deferNames))
-            missing.removeAll(name);  // 运行中的变量和共享变量本来就留到运行时再换
+            missing.removeAll(name);  // 运行中的变量、参数、局部变量和共享变量留到运行时再换
         Flow runtime;
         if (!missing.isEmpty() || !Flow::fromJson(expanded, runtime, &error))
             return;
@@ -223,7 +231,14 @@ QStringList AutomationStore::askVariables(const QString &flowId) const
         if (!flow)
             continue;
         const QJsonObject json = flow->toJson();
-        expandVariables(json, {}, &referenced);
+        QStringList flowRefs;
+        expandVariables(json, {}, &flowRefs);
+        const QStringList flowParams = flow->paramNames();
+        const QStringList flowLocals = flow->localNames();
+        for (const QString &ref : std::as_const(flowRefs)) {
+            if (!flowParams.contains(ref) && !flowLocals.contains(ref) && !referenced.contains(ref))
+                referenced.append(ref);
+        }
         // 子流程：步骤里 "type": "call" 的 "flow"
         std::function<void(const QJsonArray &)> collect = [&](const QJsonArray &steps) {
             for (const QJsonValue &value : steps) {
@@ -421,28 +436,37 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     // 先转回 JSON 换字符串，再用同一个 fromJson 读：数字、正则这些检查不用再写一份
     // set、saveAs 改的变量(运行中的变量)读配置时不换：留着 ${名字}，运行到那一步再换成当时的值。
     // 它们在全局变量里有同名的，全局的值就是每次运行开始时的初值
-    QStringList deferNames;
+    QStringList globalDefer;
     for (const Flow &flow : std::as_const(flows)) {
         for (const QString &name : runtimeVariableNames(flow.steps)) {
-            if (!deferNames.contains(name))
-                deferNames.append(name);
+            if (!globalDefer.contains(name))
+                globalDefer.append(name);
         }
     }
     const QSet<QString> structuralVars = structuralVariableNames(flows);
     for (const QString &kept : std::as_const(keptVariables)) {
-        if (!structuralVars.contains(kept) && !deferNames.contains(kept))
-            deferNames.append(kept);
+        if (!structuralVars.contains(kept) && !globalDefer.contains(kept))
+            globalDefer.append(kept);
     }
-    Variables loadTime = variables;
-    for (const QString &name : std::as_const(deferNames))
-        loadTime.remove(name);
 
     QList<Flow> runtimeFlows;
     for (const Flow &flow : std::as_const(flows)) {
+        QStringList deferNames = globalDefer;
+        for (const QString &name : flow.paramNames()) {
+            if (!deferNames.contains(name))
+                deferNames.append(name);
+        }
+        for (const QString &name : flow.localNames()) {
+            if (!deferNames.contains(name))
+                deferNames.append(name);
+        }
+        Variables loadTime = variables;
+        for (const QString &name : std::as_const(deferNames))
+            loadTime.remove(name);
         QStringList missing;
         const QJsonObject expanded = expandVariables(flow.toJson(), loadTime, &missing).toObject();
         for (const QString &name : std::as_const(deferNames))
-            missing.removeAll(name);  // 运行中的变量和共享变量本来就要留到运行时
+            missing.removeAll(name);  // 运行中的变量、参数、局部变量和共享变量留到运行时
         Flow runtime;
         if (!missing.isEmpty())
             problems.append(tr("流程「%1」用到的变量 %2 没有定义").arg(flow.id, missing.join(QStringLiteral("、"))));

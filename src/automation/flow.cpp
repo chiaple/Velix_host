@@ -379,6 +379,25 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
         step.flow = json.value("flow").toString();
         if (step.flow.isEmpty())
             return fail(QObject::tr("缺少要调用的流程 flow"));
+        if (json.contains("args")) {
+            if (!json.value("args").isObject())
+                return fail(QObject::tr("args 应为对象"));
+            const QJsonObject args = json.value("args").toObject();
+            for (auto it = args.begin(); it != args.end(); ++it) {
+                if (!isValidVariableName(it.key()))
+                    return fail(QObject::tr("参数名「%1」格式不正确").arg(it.key()));
+                QString val;
+                if (it.value().isString())
+                    val = it.value().toString();
+                else if (it.value().isDouble())
+                    val = QString::number(it.value().toDouble(), 'g', 15);
+                else if (it.value().isBool())
+                    val = it.value().toBool() ? QStringLiteral("true") : QStringLiteral("false");
+                else
+                    return fail(QObject::tr("参数「%1」的值应为文本、数字或布尔值").arg(it.key()));
+                step.callArgs.append({it.key(), val});
+            }
+        }
         const QString onFail = json.value("onFail").toString(QStringLiteral("fail"));
         if (onFail != QLatin1String("fail") && onFail != QLatin1String("continue"))
             return fail(QObject::tr("onFail 只能是 fail 或 continue"));
@@ -549,6 +568,12 @@ QJsonObject Step::toJson() const
         break;
     case Type::Call:
         json.insert("flow", flow);
+        if (!callArgs.isEmpty()) {
+            QJsonObject args;
+            for (const auto &[name, val] : callArgs)
+                args.insert(name, val);
+            json.insert("args", args);
+        }
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;
@@ -565,8 +590,66 @@ QJsonObject Step::toJson() const
     return json;
 }
 
+QStringList Flow::paramNames() const
+{
+    QStringList names;
+    names.reserve(params.size());
+    for (const auto &[pName, def] : params) {
+        Q_UNUSED(def);
+        names.append(pName);
+    }
+    return names;
+}
+
+QStringList Flow::localNames() const
+{
+    QStringList names;
+    names.reserve(locals.size());
+    for (const auto &[lName, init] : locals) {
+        Q_UNUSED(init);
+        names.append(lName);
+    }
+    return names;
+}
+
+QStringList runtimeVariableNames(const Flow &flow)
+{
+    QStringList names = runtimeVariableNames(flow.steps);
+    for (const auto &[pName, def] : flow.params) {
+        Q_UNUSED(def);
+        if (!names.contains(pName))
+            names.append(pName);
+    }
+    for (const auto &[lName, init] : flow.locals) {
+        Q_UNUSED(init);
+        if (!names.contains(lName))
+            names.append(lName);
+    }
+    return names;
+}
+
 bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
 {
+    auto scalarText = [](const QJsonValue &v, QString *text) {
+        if (v.isUndefined() || v.isNull()) {
+            *text = QString();
+            return true;
+        }
+        if (v.isString()) {
+            *text = v.toString();
+            return true;
+        }
+        if (v.isDouble()) {
+            *text = QString::number(v.toDouble(), 'g', 15);
+            return true;
+        }
+        if (v.isBool()) {
+            *text = v.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+            return true;
+        }
+        return false;
+    };
+
     Flow flow;
     flow.id = json.value("id").toString().trimmed();
     if (flow.id.isEmpty()) {
@@ -575,7 +658,126 @@ bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
         return false;
     }
     flow.name = json.value("name").toString(flow.id);
-    if (!stepsFromJson(json.value("steps").toArray(), flow.steps, QObject::tr("流程「%1」").arg(flow.id), error))
+    const QString where = QObject::tr("流程「%1」").arg(flow.id);
+
+    QStringList seenParams;
+    if (json.contains("params")) {
+        const QJsonValue raw = json.value("params");
+        if (raw.isArray()) {
+            for (const QJsonValue &item : raw.toArray()) {
+                QString pName;
+                QString def;
+                if (item.isString()) {
+                    pName = item.toString().trimmed();
+                } else if (item.isObject()) {
+                    const QJsonObject obj = item.toObject();
+                    pName = obj.value("name").toString().trimmed();
+                    if (!scalarText(obj.value("default"), &def)) {
+                        if (error)
+                            *error = QObject::tr("%1：参数「%2」的默认值应为文本、数字或布尔值").arg(where, pName);
+                        return false;
+                    }
+                } else {
+                    if (error)
+                        *error = QObject::tr("%1：params 列表项应为参数名或对象").arg(where);
+                    return false;
+                }
+                if (!isValidVariableName(pName)) {
+                    if (error)
+                        *error = QObject::tr("%1：参数名「%2」格式不正确").arg(where, pName);
+                    return false;
+                }
+                if (seenParams.contains(pName)) {
+                    if (error)
+                        *error = QObject::tr("%1：参数「%2」重复定义").arg(where, pName);
+                    return false;
+                }
+                seenParams.append(pName);
+                flow.params.append({pName, def});
+            }
+        } else if (raw.isObject()) {
+            const QJsonObject obj = raw.toObject();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                const QString pName = it.key().trimmed();
+                QString def;
+                if (!isValidVariableName(pName)) {
+                    if (error)
+                        *error = QObject::tr("%1：参数名「%2」格式不正确").arg(where, pName);
+                    return false;
+                }
+                if (!scalarText(it.value(), &def)) {
+                    if (error)
+                        *error = QObject::tr("%1：参数「%2」的默认值应为文本、数字或布尔值").arg(where, pName);
+                    return false;
+                }
+                seenParams.append(pName);
+                flow.params.append({pName, def});
+            }
+        } else {
+            if (error)
+                *error = QObject::tr("%1：params 应为数组或对象").arg(where);
+            return false;
+        }
+    }
+
+    QStringList seenLocals;
+    if (json.contains("locals")) {
+        const QJsonValue raw = json.value("locals");
+        auto addLocal = [&](const QString &lName, const QJsonValue &val) {
+            if (!isValidVariableName(lName)) {
+                if (error)
+                    *error = QObject::tr("%1：局部变量名「%2」格式不正确").arg(where, lName);
+                return false;
+            }
+            if (seenParams.contains(lName)) {
+                if (error)
+                    *error = QObject::tr("%1：局部变量「%2」与参数重名").arg(where, lName);
+                return false;
+            }
+            if (seenLocals.contains(lName)) {
+                if (error)
+                    *error = QObject::tr("%1：局部变量「%2」重复定义").arg(where, lName);
+                return false;
+            }
+            QString init;
+            if (!scalarText(val, &init)) {
+                if (error)
+                    *error = QObject::tr("%1：局部变量「%2」的初值应为文本、数字或布尔值").arg(where, lName);
+                return false;
+            }
+            seenLocals.append(lName);
+            flow.locals.append({lName, init});
+            return true;
+        };
+        if (raw.isObject()) {
+            const QJsonObject obj = raw.toObject();
+            for (auto it = obj.begin(); it != obj.end(); ++it) {
+                if (!addLocal(it.key().trimmed(), it.value()))
+                    return false;
+            }
+        } else if (raw.isArray()) {
+            for (const QJsonValue &item : raw.toArray()) {
+                if (item.isString()) {
+                    if (!addLocal(item.toString().trimmed(), QJsonValue()))
+                        return false;
+                } else if (item.isObject()) {
+                    const QJsonObject obj = item.toObject();
+                    if (!addLocal(obj.value("name").toString().trimmed(), obj.value("value")))
+                        return false;
+                } else {
+                    if (error)
+                        *error = QObject::tr("%1：locals 列表项应为变量名或对象").arg(where);
+                    return false;
+                }
+            }
+        } else {
+            if (error)
+                *error = QObject::tr("%1：locals 应为对象或数组").arg(where);
+            return false;
+        }
+    }
+
+    if (!stepsFromJson(json.value("steps").toArray(), flow.steps, where, error))
         return false;
     out = std::move(flow);
     return true;
@@ -583,7 +785,25 @@ bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
 
 QJsonObject Flow::toJson() const
 {
-    return {{"id", id}, {"name", name}, {"steps", stepsToJson(steps)}};
+    QJsonObject json{{"id", id}, {"name", name}};
+    if (!params.isEmpty()) {
+        QJsonArray list;
+        for (const auto &[pName, def] : params) {
+            if (def.isEmpty())
+                list.append(pName);
+            else
+                list.append(QJsonObject{{"name", pName}, {"default", def}});
+        }
+        json.insert("params", list);
+    }
+    if (!locals.isEmpty()) {
+        QJsonObject obj;
+        for (const auto &[lName, init] : locals)
+            obj.insert(lName, init);
+        json.insert("locals", obj);
+    }
+    json.insert("steps", stepsToJson(steps));
+    return json;
 }
 
 } // namespace Automation

@@ -292,9 +292,8 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             parts.append(QObject::tr("超时跳到「%1」").arg(step.gotoTarget));
         else if (step.continueOnTimeout)
             parts.append(QObject::tr("超时也继续"));
-        if (!step.saveAs.isEmpty())
-            parts.append(QObject::tr("存入 %1").arg(step.saveAs));
-        return parts.join(QStringLiteral(" · "));
+        const QString body = parts.join(QStringLiteral(" · "));
+        return step.saveAs.isEmpty() ? body : QStringLiteral("%1 = %2").arg(step.saveAs, body);
     }
     case Step::Type::Delay:
         return QObject::tr("%1 ms").arg(step.ms);
@@ -325,12 +324,16 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         return step.waitForUser ? QObject::tr("%1 · 等用户点继续").arg(step.message) : step.message;
     case Step::Type::Run:
     case Step::Type::Http: {
-        QString text = step.type == Step::Type::Run
-                           ? QStringList(QStringList{step.program} + step.arguments).join(QLatin1Char(' '))
-                           : QStringLiteral("%1 %2").arg(step.method, step.url);
+        const QString body = step.type == Step::Type::Run
+                                 ? QStringList(QStringList{step.program} + step.arguments).join(QLatin1Char(' '))
+                                 : QStringLiteral("%1 %2").arg(step.method, step.url);
+        if (!step.saveAs.isEmpty() && !step.codeAs.isEmpty())
+            return QStringLiteral("%1, %2 = %3").arg(step.saveAs, step.codeAs, body);
         if (!step.saveAs.isEmpty())
-            text += QObject::tr(" · 存入 %1").arg(step.saveAs);
-        return text;
+            return QStringLiteral("%1 = %2").arg(step.saveAs, body);
+        if (!step.codeAs.isEmpty())
+            return QStringLiteral("%1 = %2").arg(step.codeAs, body);
+        return body;
     }
     case Step::Type::Script: {
         // 第一行不空的代码，太长截掉
@@ -339,7 +342,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             if (!codeLine.trimmed().isEmpty()) { first = codeLine.trimmed(); break; }
         }
         if (first.size() > 40) first = first.left(40) + QStringLiteral("…");
-        return step.saveAs.isEmpty() ? first : QObject::tr("%1 · 保存到 %2").arg(first, step.saveAs);
+        return step.saveAs.isEmpty() ? first : QStringLiteral("%1 = %2").arg(step.saveAs, first);
     }
     case Step::Type::Record: {
         QStringList names;
@@ -363,7 +366,14 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             if (flows->at(i).id == step.flow)
                 name = flows->at(i).name;
         }
-        return step.continueOnFail ? QObject::tr("「%1」· 失败也继续").arg(name) : QObject::tr("「%1」").arg(name);
+        QString text = QObject::tr("「%1」").arg(name);
+        if (!step.callArgs.isEmpty()) {
+            QStringList args;
+            for (const auto &[k, v] : step.callArgs)
+                args.append(QStringLiteral("%1=%2").arg(k, v));
+            text += QStringLiteral("(%1)").arg(args.join(QStringLiteral(", ")));
+        }
+        return step.continueOnFail ? QObject::tr("%1· 失败也继续").arg(text) : text;
     }
     case Step::Type::Transfer: {
         // 文件区里找得到就显示名字和它设好的传输方式。file 可以写编号、名字、标签，也可以是变量

@@ -108,6 +108,7 @@ struct Step
 
     // Call
     QString flow;
+    QList<QPair<QString, QString>> callArgs;  // 传给子流程的参数：(参数名, 值表达式，支持 ${变量})
     bool continueOnFail = false;  // 子流程失败了：false 一起失败，true 记一笔接着往下走(Transfer 也用)
 
     // Sound：引擎只说"放哪个、放多久"，真正放声音的是界面(SoundPlayer)
@@ -142,14 +143,21 @@ struct Step
     QJsonObject toJson() const;
 };
 
-// 一个流程：编号、名字、一串步骤
+// 一个流程：编号、名字、可选的参数/局部变量、一串步骤
 struct Flow
 {
     QString id;
     QString name;
+    // 参数：(参数名, 默认值)。被 call 调用时接收实参，未传或直接运行时使用默认值；离开该流程时自动恢复外层同名变量
+    QList<QPair<QString, QString>> params;
+    // 局部变量：(变量名, 初值，支持 ${变量})。每次进入流程初始化，作用域限于本流程（不污染外层同名变量）
+    QList<QPair<QString, QString>> locals;
     std::vector<Step> steps;
 
-    // {"id": "DeviceUpgrade", "name": "设备升级", "steps": [...]}
+    QStringList paramNames() const;
+    QStringList localNames() const;
+
+    // {"id": "DeviceUpgrade", "name": "设备升级", "params": [...], "locals": {...}, "steps": [...]}
     static bool fromJson(const QJsonObject &json, Flow &out, QString *error);
     QJsonObject toJson() const;
 };
@@ -163,5 +171,7 @@ inline const QString kTriggerValue = QStringLiteral("TRIGGER_VALUE");
 // 运行中会变的变量名：内置的 TRIGGER_LINE、TRIGGER_VALUE，加上这些步骤里 set、wait 的 saveAs 用到的
 // (包括 if、repeat 里面的)。读配置时不换成值，运行到那一步才换
 QStringList runtimeVariableNames(const std::vector<Step> &steps);
+// 同上，并包含流程自身声明的参数与局部变量
+QStringList runtimeVariableNames(const Flow &flow);
 
 } // namespace Automation

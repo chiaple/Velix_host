@@ -75,19 +75,31 @@ QString FlowRunner::expand(const QString &text) const
     return expandVariables(text, m_vars, &missing);
 }
 
+Extract FlowRunner::resolvedExtract(const Step &step) const
+{
+    Extract ext = step.extract;
+    if (hasVariable(ext.keyword)) ext.keyword = expand(ext.keyword);
+    if (hasVariable(ext.delimiter)) ext.delimiter = expand(ext.delimiter);
+    if (hasVariable(ext.pattern)) ext.pattern = expand(ext.pattern);
+    if (hasVariable(ext.path)) ext.path = expand(ext.path);
+    if (hasVariable(ext.channel)) ext.channel = expand(ext.channel);
+    return ext;
+}
+
 Evaluation FlowRunner::check(const Step &step, const QString &line, qint64 frame) const
 {
-    // 目标值里可以写 ${变量}：运行到这里才换成变量现在的值(比如上一步 saveAs 存下来的)
+    // 目标值与提取规则里都可以写 ${变量}(含子流程参数、局部变量、上一步 saveAs 存下来的值)
     Condition condition = step.condition;
     condition.expected = expand(condition.expected);
-    if (step.extract.isChannel()) {
+    const Extract ext = resolvedExtract(step);
+    if (ext.isChannel()) {
         // 通道数值：通道没有、或者这一帧没有有效值，就是"字段不存在"
         const std::optional<double> number =
-            m_channelReader ? m_channelReader(step.extract.channel, frame) : std::nullopt;
+            m_channelReader ? m_channelReader(ext.channel, frame) : std::nullopt;
         return evaluate(condition, number ? std::optional<QString>(channelValueText(*number)) : std::nullopt);
     }
     const QString input = step.variable.isEmpty() ? line : m_vars.value(step.variable);
-    return evaluate(condition, extract(step.extract, input));
+    return evaluate(condition, extract(ext, input));
 }
 
 bool FlowRunner::jumpTo(const QString &target)
@@ -164,7 +176,9 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
     m_vars.insert(kTriggerValue, triggerValue);
 
     const Flow &flow = m_flows[flowId];
-    m_stack.append(Frame{&flow, nullptr, {Block{&flow.steps, size_t(fromStep)}}});
+    Frame root{&flow, nullptr, {Block{&flow.steps, size_t(fromStep)}}, {}, {}};
+    enterScope(root, flow, {});
+    m_stack.append(std::move(root));
     emit runningChanged(true);
     if (delayMs > 0) {
         // 跟延时步骤一样：开定时器，到了 onTimer 里接着 advance()。这期间收到的行不拿去匹配
@@ -524,8 +538,20 @@ void FlowRunner::execute(const Step &step)
             finishFrame(Result::Failed, tr("子流程嵌套超过 %1 层").arg(kMaxCallDepth));
             return;
         }
-        emit logMessage(tr("调用子流程「%1」").arg(found->name));
-        m_stack.append(Frame{&*found, &step, {Block{&found->steps, 0}}});
+        // 实参在调用方作用域中求值，再压入子流程作用域
+        QHash<QString, QString> resolvedArgs;
+        QStringList argLog;
+        for (const auto &[argName, argExpr] : step.callArgs) {
+            const QString val = expand(argExpr);
+            resolvedArgs.insert(argName, val);
+            argLog.append(QStringLiteral("%1=%2").arg(argName, val));
+        }
+        emit logMessage(argLog.isEmpty()
+                            ? tr("调用子流程「%1」").arg(found->name)
+                            : tr("调用子流程「%1」(%2)").arg(found->name, argLog.join(QStringLiteral(", "))));
+        Frame child{&*found, &step, {Block{&found->steps, 0}}, {}, {}};
+        enterScope(child, *found, resolvedArgs);
+        m_stack.append(std::move(child));
         return;
     }
     case Step::Type::Transfer:
@@ -577,7 +603,7 @@ void FlowRunner::feedLine(const QString &line)
 
     m_lastLine = line;
     // 存的是按 extract 取出来的那部分(没设提取方式就是整行)
-    waitMatched(line, extract(m_waitStep->extract, line).value_or(QString()));
+    waitMatched(line, extract(resolvedExtract(*m_waitStep), line).value_or(QString()));
 }
 
 void FlowRunner::feedFrames(qint64 firstFrame, int count)
@@ -591,7 +617,7 @@ void FlowRunner::feedFrames(qint64 firstFrame, int count)
         PerfMonitor::add(PerfMonitor::Kind::Flow, m_stack.isEmpty() ? QString() : m_stack.first().flow->name,
                          clock.nsecsElapsed());
     });
-    const QString &channel = m_waitStep->extract.channel;
+    const QString channel = expand(m_waitStep->extract.channel);
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
         const std::optional<double> number = m_channelReader(channel, frame);
         if (!number || !check(*m_waitStep, QString(), frame).matched)
@@ -848,6 +874,14 @@ void FlowRunner::onTimer()
 void FlowRunner::finishFrame(Result result, const QString &message)
 {
     const Frame done = m_stack.takeLast();
+    // 恢复被当前流程参数 / 局部变量覆盖的外层变量
+    for (qsizetype i = done.savedVars.size() - 1; i >= 0; --i) {
+        const SavedVar &saved = done.savedVars.at(i);
+        if (saved.existed)
+            m_vars.insert(saved.name, saved.value);
+        else
+            m_vars.remove(saved.name);
+    }
     m_currentStep = nullptr;
     emit logMessage(message.isEmpty() ? tr("流程「%1」%2").arg(done.flow->name, resultText(result))
                                       : tr("流程「%1」%2：%3").arg(done.flow->name, resultText(result), message),
@@ -878,7 +912,31 @@ void FlowRunner::finishFrame(Result result, const QString &message)
     finishFrame(result, message);  // 上一层也跟着结束，一直传到最外层或者允许继续的那一层
 }
 
+void FlowRunner::enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args)
+{
+    auto bind = [&](const QString &name, const QString &value) {
+        const bool existed = m_vars.contains(name);
+        frame.savedVars.append(SavedVar{name, existed, existed ? m_vars.value(name) : QString()});
+        frame.scopedNames.insert(name);
+        m_vars.insert(name, value);
+    };
+    for (const auto &[pName, def] : flow.params) {
+        const QString val = args.contains(pName) ? args.value(pName) : expand(def);
+        bind(pName, val);
+    }
+    for (const auto &[lName, init] : flow.locals) {
+        bind(lName, expand(init));
+    }
+}
 
+bool FlowRunner::isScoped(const QString &name) const
+{
+    for (const Frame &frame : m_stack) {
+        if (frame.scopedNames.contains(name))
+            return true;
+    }
+    return false;
+}
 
 FlowRunner::~FlowRunner()
 {
@@ -888,7 +946,7 @@ FlowRunner::~FlowRunner()
 void FlowRunner::assign(const QString &name, const QString &value)
 {
     m_vars.insert(name, value);
-    if (!m_kept.contains(name))
+    if (!m_kept.contains(name) || isScoped(name))
         return;
     m_globals.insert(name, value);  // 下次运行从这个值开始
     emit keptVariableChanged(name, value);
@@ -898,7 +956,8 @@ void FlowRunner::setSharedValue(const QString &name, const QString &value)
 {
     if (!m_kept.contains(name)) return;
     m_globals.insert(name, value);
-    m_vars.insert(name, value);
+    if (!isScoped(name))
+        m_vars.insert(name, value);
 }
 
 namespace {

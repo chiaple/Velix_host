@@ -13,12 +13,12 @@ namespace Automation {
 
 namespace {
 
-// 把一串步骤(包括 if 分支里的)走一遍，收集它调用了哪些流程、引用了哪些指令
-void collect(const std::vector<Step> &steps, QStringList &calls, QStringList &commands)
+// 把一串步骤(包括 if 分支里的)走一遍，收集它调用了哪些流程、传入的参数、以及引用了哪些指令
+void collect(const std::vector<Step> &steps, QList<const Step *> &calls, QStringList &commands)
 {
     for (const Step &step : steps) {
         if (step.type == Step::Type::Call)
-            calls.append(step.flow);
+            calls.append(&step);
         if (step.type == Step::Type::Send && !step.command.isEmpty())
             commands.append(step.command);
         collect(step.thenSteps, calls, commands);
@@ -63,17 +63,32 @@ QStringList validateFlows(const QList<Flow> &flows, const CommandStore *commandS
             problems.append(QObject::tr("有两个流程的编号都是「%1」").arg(flow.id));
             continue;
         }
-        QStringList calls;
+        QList<const Step *> callSteps;
         QStringList commands;
-        collect(flow.steps, calls, commands);
+        collect(flow.steps, callSteps, commands);
         QList<const std::vector<Step> *> ancestors;
         checkGotos(flow.steps, ancestors, flow.id, problems);
-        callGraph.insert(flow.id, calls);
 
-        for (const QString &target : std::as_const(calls)) {
-            if (std::none_of(flows.cbegin(), flows.cend(), [&](const Flow &f) { return f.id == target; }))
-                problems.append(QObject::tr("流程「%1」调用的流程「%2」不存在").arg(flow.id, target));
+        QStringList callIds;
+        for (const Step *callStep : std::as_const(callSteps)) {
+            callIds.append(callStep->flow);
+            const auto targetIt = std::find_if(flows.cbegin(), flows.cend(),
+                                               [&](const Flow &f) { return f.id == callStep->flow; });
+            if (targetIt == flows.cend()) {
+                problems.append(QObject::tr("流程「%1」调用的流程「%2」不存在").arg(flow.id, callStep->flow));
+                continue;
+            }
+            if (!callStep->callArgs.isEmpty()) {
+                const QStringList declared = targetIt->paramNames();
+                for (const auto &[argName, argVal] : callStep->callArgs) {
+                    Q_UNUSED(argVal);
+                    if (!declared.contains(argName))
+                        problems.append(QObject::tr("流程「%1」调用「%2」时传入了未定义的参数「%3」")
+                                            .arg(flow.id, targetIt->id, argName));
+                }
+            }
         }
+        callGraph.insert(flow.id, callIds);
         if (commandStore) {
             for (const QString &command : std::as_const(commands)) {
                 if (commandStore->indexOf(command) < 0)

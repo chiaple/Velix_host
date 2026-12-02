@@ -153,14 +153,25 @@ private:
         int iteration = 1;             // repeat：现在是第几遍
     };
     // 调用栈的一层：一个流程。if 分支在同一层里再压一个 Block
+    struct SavedVar
+    {
+        QString name;
+        bool existed = false;
+        QString value;
+    };
     struct Frame
     {
         const Flow *flow = nullptr;
         const Step *callStep = nullptr;  // 调用它的那个 call 步骤(最外层是空的)
         QList<Block> blocks;
+        QList<SavedVar> savedVars;       // 本层参数 / 局部变量覆盖的外层变量快照，返回时恢复
+        QSet<QString> scopedNames;       // 本层声明的参数与局部变量名（不穿透修改全局共享变量）
     };
     enum class Waiting { None, Line, Delay, Transfer, User, External };  // External：等程序跑完 / HTTP 回来
 
+    void enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args);
+    bool isScoped(const QString &name) const;
+    Extract resolvedExtract(const Step &step) const;
     void advance();
     void execute(const Step &step);
     void startWaitAttempt();
