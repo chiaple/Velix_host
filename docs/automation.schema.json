@@ -56,7 +56,7 @@
         "id": {"type": "string", "minLength": 1, "description": "ASCII; referenced by rule.startFlow and call.flow"},
         "name": {"type": "string"},
         "params": {"type": ["array", "object"], "description": "Flow parameters received by call.args; optional default values"},
-        "locals": {"type": ["object", "array"], "description": "Flow-scoped local variables initialized on entry and restored on exit"},
+        "locals": {"type": ["object", "array"], "description": "Flow-scoped local variables initialized on entry (in order; an initial value may use ${an earlier local}) and restored on exit. Written as an array of names or {\"name\", \"value\"}; an object is also read, but its key order is not kept"},
         "steps": {"$ref": "#/$defs/steps"}
       }
     },

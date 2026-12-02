@@ -843,10 +843,15 @@ QJsonObject Flow::toJson() const
         json.insert("params", list);
     }
     if (!locals.isEmpty()) {
-        QJsonObject obj;
-        for (const auto &[lName, init] : locals)
-            obj.insert(lName, init);
-        json.insert("locals", obj);
+        // 写成数组保留声明顺序：后面的局部变量初值可以引用前面的(${A})，JSON 对象会按键名重新排序
+        QJsonArray list;
+        for (const auto &[lName, init] : locals) {
+            if (init.isEmpty())
+                list.append(lName);
+            else
+                list.append(QJsonObject{{"name", lName}, {"value", init}});
+        }
+        json.insert("locals", list);
     }
     json.insert("steps", stepsToJson(steps));
     return json;

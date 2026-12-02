@@ -358,6 +358,7 @@ private slots:
     void flowParamsLocalsAndCallArgs();
     void flowCodeRoundTripAllSteps();
     void exprConditionsWhileBreakContinueAndReturnValue();
+    void localsKeepDeclarationOrder();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3579,6 +3580,35 @@ void TestAutomation::exprConditionsWhileBreakContinueAndReturnValue()
     QVERIFY2(FlowCode::parse(QStringLiteral("flow BadLoop {\n    break\n}\n"), &badLoop, &err, &errLine), qPrintable(err));
     const QStringList badProblems = validateFlows({badLoop}, nullptr);
     QVERIFY(!badProblems.isEmpty());
+}
+
+// 局部变量按声明顺序初始化：后面的初值引用前面的，存成 JSON 再读回来顺序不变
+void TestAutomation::localsKeepDeclarationOrder()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Main");
+    flow.locals = {{QStringLiteral("Z"), QStringLiteral("1")}, {QStringLiteral("A"), QStringLiteral("${Z}")},
+                   {QStringLiteral("M"), QString()}};
+    Step log;
+    log.type = Step::Type::Log;
+    log.message = QStringLiteral("A=${A}");
+    flow.steps.push_back(log);
+
+    Flow back;
+    QString error;
+    QVERIFY2(Flow::fromJson(flow.toJson(), back, &error), qPrintable(error));
+    QCOMPARE(back.locals, flow.locals);
+
+    AutomationStore store;
+    QStringList errors;
+    QVERIFY2(store.load(QJsonObject{{"flows", QJsonArray{flow.toJson()}}}, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowRunner runner;
+    runner.setFlows(store.runtimeFlows());
+    runner.setVariables(store.variables());
+    QStringList logs;
+    connect(&runner, &FlowRunner::logMessage, &runner, [&](const QString &message) { logs.append(message); });
+    QVERIFY(runner.start(QStringLiteral("Main")));
+    QVERIFY2(logs.contains(QStringLiteral("A=1")), qPrintable(logs.join('\n')));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)
