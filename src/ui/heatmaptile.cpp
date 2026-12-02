@@ -41,12 +41,31 @@ public:
         , m_window(window)
     {
         setMouseTracking(true);
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this] {
+        m_timer = new QTimer(this);
+        m_timer->setInterval(50);  // 20 次 / 秒，格子变色看得清
+        connect(m_timer, &QTimer::timeout, this, [this] {
+            if (!isVisible())
+                return;
+            const qint64 frames = m_store->totalFrames();
+            const quint64 rewrite = m_store->rewriteRevision();
+            if (m_lastFrames >= 0 && m_window->isPaused() && rewrite == m_lastRewrite)
+                return;
+            if (frames == m_lastFrames && rewrite == m_lastRewrite)
+                return;
+            m_lastFrames = frames;
+            m_lastRewrite = rewrite;
+            update();
+        });
+        connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+            m_lastFrames = -1;
             if (isVisible())
                 update();
         });
-        timer->start(50);  // 20 次 / 秒，格子变色看得清
+        connect(m_window, &TimeWindow::changed, this, [this] {
+            m_lastFrames = -1;
+            if (isVisible())
+                update();
+        });
     }
 
     QList<int> channels;  // 空 = 全部
@@ -54,12 +73,27 @@ public:
     bool sharedRange = false;
 
 protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        m_lastFrames = -1;
+        m_timer->start();
+        update();
+    }
+    void hideEvent(QHideEvent *event) override
+    {
+        m_timer->stop();
+        QWidget::hideEvent(event);
+    }
     void paintEvent(QPaintEvent *) override;
     void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
     ChannelStore *m_store;
     TimeWindow *m_window;
+    QTimer *m_timer = nullptr;
+    qint64 m_lastFrames = -1;
+    quint64 m_lastRewrite = 0;
 };
 
 void HeatmapView::paintEvent(QPaintEvent *)

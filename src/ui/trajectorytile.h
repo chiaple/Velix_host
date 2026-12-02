@@ -7,6 +7,7 @@ class FrameRateMeter;
 class TimeWindow;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
+class QTimer;
 class QWidget;
 class TrajectoryView;
 
@@ -30,6 +31,8 @@ protected:
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
     QString titleText() const override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -53,5 +56,8 @@ private:
     QWidget *m_buttonBar = nullptr;
     QGraphicsOpacityEffect *m_buttonOpacity = nullptr;
     QPropertyAnimation *m_buttonFade = nullptr;
+    QTimer *m_hoverTimer = nullptr;
+    QTimer *m_timer = nullptr;
     qint64 m_lastPaintedFrames = -1;
+    quint64 m_lastRewrite = 0;
 };

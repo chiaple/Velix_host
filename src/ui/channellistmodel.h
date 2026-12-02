@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QFont>
 
 #include <vector>
 
@@ -20,7 +21,7 @@ public:
     enum Column { NameColumn, AddressColumn, ValueColumn, UnitColumn, ColumnCount };
 
     explicit ChannelListModel(ChannelStore *store, QObject *parent = nullptr);
-    void setFunctions(FunctionManager *manager) { m_functions = manager; }
+    void setFunctions(FunctionManager *manager);
 
     int rowCount(const QModelIndex &parent = {}) const override;
     int columnCount(const QModelIndex &parent = {}) const override;
@@ -30,8 +31,8 @@ public:
     Qt::ItemFlags flags(const QModelIndex &index) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
 
-    // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来
-    void refreshValues();
+    // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来；无新数据时跳过
+    void refreshValues(bool force = false);
 
     // 分组：设备通道 / 静态通道 / function，后两组前面各有一行小标题(只有一组时不要标题)。
     // 小标题行不是通道，channelIndexAt() 返回 -1
@@ -50,7 +51,12 @@ private:
     ChannelStore *m_store;
     FunctionManager *m_functions = nullptr;
     TimeWindow *m_window = nullptr;
+    QFont m_fixedFont;
+    QFont m_fixedUnderlineFont;
     double m_intervalUs = 0.0;  // 现在显示的 Δt(0 = 没有这一行)
+    qint64 m_lastTotalFrames = -1;
+    quint64 m_lastRewrite = 0;
+    quint64 m_lastStaticState = 0;
     std::vector<int> m_rowChannel;  // 每一行是第几个通道，小标题行是 -1
     std::vector<QString> m_rowTitle;  // 小标题行的标题
 };

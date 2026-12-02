@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "data/channelstore.h"
 #include "data/frametime.h"
@@ -16,14 +17,31 @@
 ChannelListModel::ChannelListModel(ChannelStore *store, QObject *parent)
     : QAbstractTableModel(parent)
     , m_store(store)
+    , m_fixedFont(QFontDatabase::systemFont(QFontDatabase::FixedFont))
+    , m_fixedUnderlineFont(m_fixedFont)
 {
+    m_fixedUnderlineFont.setUnderline(true);
     rebuild();
     // 通道数量、名称变了：整张表重新来过
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_lastTotalFrames = -1;
         beginResetModel();
         rebuild();
         endResetModel();
     });
+}
+
+void ChannelListModel::setFunctions(FunctionManager *manager)
+{
+    if (m_functions == manager)
+        return;
+    if (m_functions)
+        disconnect(m_functions, nullptr, this, nullptr);
+    m_functions = manager;
+    if (m_functions) {
+        connect(m_functions, &FunctionManager::functionStateChanged, this, [this] { refreshValues(true); });
+        connect(m_functions, &FunctionManager::definitionsChanged, this, [this] { refreshValues(true); });
+    }
 }
 
 namespace {
@@ -156,7 +174,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             if (role == Qt::ForegroundRole)
                 return Theme::color(QStringLiteral("mutedText"));
             if (role == Qt::FontRole)
-                return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+                return m_fixedFont;
             break;
         case ValueColumn:
             if (role == Qt::DisplayRole)
@@ -164,7 +182,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             if (role == Qt::TextAlignmentRole)
                 return int(Qt::AlignRight | Qt::AlignVCenter);
             if (role == Qt::FontRole)
-                return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+                return m_fixedFont;
             break;
         case UnitColumn:
             if (role == Qt::DisplayRole)
@@ -245,7 +263,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             return channel.stale ? tr("静态通道(设备发「#VAL 名字=值」，变了才发)。现在是上次连接时的值，设备还没发新的")
                                  : tr("静态通道(设备发「#VAL 名字=值」，变了才发)：值一直保持到设备发新的");
         if (role == Qt::FontRole)
-            return QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            return m_fixedFont;
         if (role == Qt::ToolTipRole && !channel.address.isEmpty())
             return tr("这一路在设备里的位置：Modbus 是寄存器地址，别的连接方式是第几路(CH0)。改名称不影响它");
         break;
@@ -267,11 +285,8 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
         }
         if (role == Qt::TextAlignmentRole)
             return int(Qt::AlignRight | Qt::AlignVCenter);
-        if (role == Qt::FontRole) {
-            QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-            font.setUnderline(!failure.isEmpty()); // 可点击错误入口，不只靠颜色提示
-            return font;
-        }
+        if (role == Qt::FontRole)
+            return failure.isEmpty() ? m_fixedFont : m_fixedUnderlineFont;  // 可点击错误入口，不只靠颜色提示
         break;
 
     case UnitColumn:
@@ -342,9 +357,29 @@ QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, 
     return {};
 }
 
-void ChannelListModel::refreshValues()
+void ChannelListModel::refreshValues(bool force)
 {
-    if (rowCount() > 0)
-        emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn),
-                         {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole, Qt::FontRole});
+    if (rowCount() <= 0)
+        return;
+    const qint64 total = m_store->totalFrames();
+    const quint64 rewrite = m_store->rewriteRevision();
+    quint64 staticState = 14695981039346656037ULL;
+    for (int i = 0; i < m_store->count(); ++i) {
+        const ChannelStore::Channel &ch = m_store->channel(i);
+        if (!ch.staticChannel)
+            continue;
+        quint32 bits = 0;
+        std::memcpy(&bits, &ch.heldValue, sizeof(bits));
+        staticState ^= quint64(ch.updatedMs);
+        staticState *= 1099511628211ULL;
+        staticState ^= (quint64(bits) << 1) | (ch.stale ? 1ULL : 0ULL);
+        staticState *= 1099511628211ULL;
+    }
+    if (!force && total == m_lastTotalFrames && rewrite == m_lastRewrite && staticState == m_lastStaticState)
+        return;
+    m_lastTotalFrames = total;
+    m_lastRewrite = rewrite;
+    m_lastStaticState = staticState;
+    emit dataChanged(index(0, ValueColumn), index(rowCount() - 1, ValueColumn),
+                     {Qt::DisplayRole, Qt::ToolTipRole, Qt::ForegroundRole, Qt::FontRole});
 }

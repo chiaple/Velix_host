@@ -226,9 +226,12 @@ WaterfallTile::WaterfallTile(const QString &title, ChannelStore *store, TimeWind
     setContent(m_view);
     m_view->setToolTip(tr("一行是一次频谱，最新的在最上面往下流，越亮越强。右键「设置…」选通道、点数、颜色范围"));
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] { captureRow(); });
-    timer->start(kIntervalMs);
+    m_timer = new QTimer(this);
+    m_timer->setInterval(kIntervalMs);
+    connect(m_timer, &QTimer::timeout, this, [this] {
+        if (isVisible())
+            captureRow();
+    });
     // 数据清空了 / 换了数据源：以前的行跟现在的数据对不上了
     connect(m_store, &ChannelStore::channelsChanged, this, [this] {
         if (m_store->totalFrames() == 0) {
@@ -239,6 +242,20 @@ WaterfallTile::WaterfallTile(const QString &title, ChannelStore *store, TimeWind
         refreshInfo();
     });
     refreshInfo();
+}
+
+void WaterfallTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    if (m_timer)
+        m_timer->start();
+}
+
+void WaterfallTile::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 double WaterfallTile::sampleRate() const

@@ -392,10 +392,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     connect(HelpText::notifier(), &HelpText::Notifier::changed, this, updateHint);
     updateHint();
 
-    // 数值每秒刷新 10 次
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, model, &ChannelListModel::refreshValues);
-    timer->start(100);
+    // 数值每秒刷新 10 次（仅面板可见时运行）
+    m_refreshTimer = new QTimer(this);
+    m_refreshTimer->setInterval(100);
+    connect(m_refreshTimer, &QTimer::timeout, model, [model] { model->refreshValues(); });
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -464,4 +464,20 @@ void ChannelPanel::setTimeWindow(TimeWindow *window)
 QList<int> ChannelPanel::selectedChannels() const
 {
     return m_selectedChannels ? m_selectedChannels() : QList<int>();
+}
+
+void ChannelPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (m_model)
+        m_model->refreshValues(true);
+    if (m_refreshTimer)
+        m_refreshTimer->start();
+}
+
+void ChannelPanel::hideEvent(QHideEvent *event)
+{
+    if (m_refreshTimer)
+        m_refreshTimer->stop();
+    QWidget::hideEvent(event);
 }

@@ -10,6 +10,7 @@
 
 class ChannelStore;
 class FrameRateMeter;
+class QTimer;
 class TimeWindow;
 template <typename Result> class LatestComputation;
 
@@ -74,6 +75,8 @@ public:
     WaterfallView *view() const { return m_view; }
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -88,6 +91,7 @@ private:
     TimeWindow *m_window;
     FrameRateMeter *m_meter;
     WaterfallView *m_view;
+    QTimer *m_timer = nullptr;
     struct Analysis
     {
         WaterfallView::Row row;

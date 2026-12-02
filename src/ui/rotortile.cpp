@@ -343,15 +343,41 @@ RotorTile::RotorTile(const QString &title, ChannelStore *store, QWidget *parent)
     m_view->setCursor(Qt::OpenHandCursor);
     enableSettings();
     setContent(m_view);
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &RotorTile::refresh);
-    timer->start(16);
+    m_timer = new QTimer(this);
+    m_timer->setInterval(16);
+    connect(m_timer, &QTimer::timeout, this, &RotorTile::refresh);
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_lastFrames = -1;
+        if (isVisible())
+            m_view->update();
+    });
+}
+
+void RotorTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    m_lastFrames = -1;
+    m_timer->start();
+    refresh();
+}
+
+void RotorTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void RotorTile::refresh()
 {
-    if (isVisible())
-        m_view->update();
+    if (!isVisible())
+        return;
+    const qint64 frames = m_store->totalFrames();
+    const quint64 rewrite = m_store->rewriteRevision();
+    if (frames == m_lastFrames && rewrite == m_lastRewrite)
+        return;
+    m_lastFrames = frames;
+    m_lastRewrite = rewrite;
+    m_view->update();
 }
 
 double RotorTile::electricalAngle(int channel) const

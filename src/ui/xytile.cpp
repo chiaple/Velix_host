@@ -133,11 +133,12 @@ protected:
             *targetHigh = high + padding;
         };
 
+        bool animating = false;
         if (xAuto) {
             double targetLow = 0;
             double targetHigh = 1;
             padRange(xMin, xMax, &targetLow, &targetHigh);
-            m_xSmoother.step(targetLow, targetHigh, elapsed);
+            animating = m_xSmoother.step(targetLow, targetHigh, elapsed) || animating;
             m_lowX = m_xSmoother.low();
             m_highX = m_xSmoother.high();
         }
@@ -145,16 +146,17 @@ protected:
             double targetLow = 0;
             double targetHigh = 1;
             padRange(yMin, yMax, &targetLow, &targetHigh);
-            m_ySmoother.step(targetLow, targetHigh, elapsed);
+            animating = m_ySmoother.step(targetLow, targetHigh, elapsed) || animating;
             m_lowY = m_ySmoother.low();
             m_highY = m_ySmoother.high();
         }
-        // 手动范围的滚轮缩放：往目标靠一步(控件每 16 ms 重画一次，不用另外催)
+        // 手动范围的滚轮缩放：往目标靠一步
         const double zoomElapsed = double(std::min<qint64>(elapsed, 50));
         if (!xAuto)
-            m_xZoom.step(m_lowX, m_highX, zoomElapsed);
+            animating = m_xZoom.step(m_lowX, m_highX, zoomElapsed) || animating;
         if (!yAuto)
-            m_yZoom.step(m_lowY, m_highY, zoomElapsed);
+            animating = m_yZoom.step(m_lowY, m_highY, zoomElapsed) || animating;
+        m_animating = animating;
 
         if (!(m_highX > m_lowX) || !(m_highY > m_lowY))
             return;
@@ -455,6 +457,13 @@ private:
                          Qt::AlignLeft | Qt::AlignVCenter, yText);
     }
 
+public:
+    bool needsContinuousUpdate() const
+    {
+        return m_animating || (!xAuto && m_xZoom.isActive()) || (!yAuto && m_yZoom.isActive());
+    }
+
+private:
     ChannelStore *m_store;
     double m_lowX = 0.0;
     double m_highX = 1.0;
@@ -466,6 +475,7 @@ private:
     ZoomSmoother m_yZoom;
     QElapsedTimer m_paintClock;
     bool m_panning = false;
+    bool m_animating = false;
     QPointF m_lastMouse;
 };
 
@@ -477,12 +487,38 @@ XYTile::XYTile(const QString &title, ChannelStore *store, QWidget *parent)
     enableSettings();
     setContent(m_view);
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] {
+    m_timer = new QTimer(this);
+    m_timer->setInterval(16);
+    connect(m_timer, &QTimer::timeout, this, [this] {
+        if (!isVisible())
+            return;
+        const qint64 frames = m_store->totalFrames();
+        const quint64 rewrite = m_store->rewriteRevision();
+        if (frames == m_lastFrames && rewrite == m_lastRewrite && !m_view->needsContinuousUpdate())
+            return;
+        m_lastFrames = frames;
+        m_lastRewrite = rewrite;
+        m_view->update();
+    });
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_lastFrames = -1;
         if (isVisible())
             m_view->update();
     });
-    timer->start(16);
+}
+
+void XYTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    m_lastFrames = -1;
+    m_timer->start();
+    m_view->update();
+}
+
+void XYTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void XYTile::openSettings()

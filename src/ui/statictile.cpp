@@ -158,25 +158,66 @@ private:
 };
 
 StaticTile::StaticTile(const QString &title, ChannelStore *store, QWidget *parent)
-    : Tile(title, parent), m_store(store)
+    : Tile(title, parent), m_store(store), m_view(new StaticView(this))
 {
-    auto *view = new StaticView(this);
     auto *content = new QWidget(this);
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(4, 16, 4, 4);
-    layout->addWidget(view);
+    layout->addWidget(m_view);
     enableSettings();
     setContent(content);
-    // 每 0.2 秒重画：「几秒前」、边框闪的动画都靠它
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, view, qOverload<>(&QWidget::update));
-    timer->start(200);
+    // 每 0.2 秒检查一次：边框闪烁期间流畅褪色，平时只在「几秒前」跳秒或数据更新时重画
+    m_timer = new QTimer(this);
+    m_timer->setInterval(200);
+    connect(m_timer, &QTimer::timeout, this, &StaticTile::refresh);
+    connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+        m_lastUpdatedMs = -1;
+        if (isVisible())
+            m_view->update();
+    });
+}
+
+void StaticTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    m_lastUpdatedMs = -1;
+    m_timer->start();
+    m_view->update();
+}
+
+void StaticTile::hideEvent(QHideEvent *event)
+{
+    m_timer->stop();
+    Tile::hideEvent(event);
+}
+
+void StaticTile::refresh()
+{
+    if (!isVisible())
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qint64 newestUpdate = 0;
+    bool flashing = false;
+    for (int index : shownChannels()) {
+        const ChannelStore::Channel &channel = m_store->channel(index);
+        newestUpdate = qMax(newestUpdate, channel.updatedMs);
+        if (channel.changedMs > 0 && now - channel.changedMs <= kFlashMs + 200)
+            flashing = true;
+    }
+    const qint64 second = now / 1000;
+    const bool ageTick = newestUpdate > 0 && second != m_lastSecond;
+    if (!flashing && newestUpdate == m_lastUpdatedMs && !ageTick)
+        return;
+    m_lastSecond = second;
+    m_lastUpdatedMs = newestUpdate;
+    m_view->update();
 }
 
 void StaticTile::setChannels(const QStringList &channels)
 {
     m_channels = channels;
-    update();
+    m_lastUpdatedMs = -1;
+    m_view->update();
 }
 
 void StaticTile::setValueLabels(const QString &channel, const QString &labels)
@@ -193,8 +234,9 @@ QString StaticTile::valueText(const QString &channel, float value) const
         return QStringLiteral("—");
     const QString labels = m_labels.value(channel);
     if (!labels.isEmpty()) {
+        static const QRegularExpression separator(QStringLiteral("[,，;；\\n]"));
         const long long key = std::llround(double(value));
-        for (const QString &item : labels.split(QRegularExpression(QStringLiteral("[,，;；\\n]")), Qt::SkipEmptyParts)) {
+        for (const QString &item : labels.split(separator, Qt::SkipEmptyParts)) {
             const qsizetype equal = item.indexOf(QLatin1Char('='));
             if (equal <= 0)
                 continue;

@@ -2,6 +2,7 @@
 
 #include "ui/tile.h"
 
+class QTimer;
 class ChannelStore;
 class XYView;
 
@@ -22,6 +23,8 @@ public:
 protected:
     bool showsTitle() const override { return false; }
     bool canRename() const override { return false; }
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -31,4 +34,7 @@ protected:
 private:
     ChannelStore *m_store;
     XYView *m_view;
+    QTimer *m_timer = nullptr;
+    qint64 m_lastFrames = -1;
+    quint64 m_lastRewrite = 0;
 };

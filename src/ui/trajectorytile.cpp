@@ -1446,23 +1446,25 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     m_view->setMouseTracking(true);
     setContent(content);
 
-    auto *hoverTimer = new QTimer(this);
-    connect(hoverTimer, &QTimer::timeout, this, &TrajectoryTile::updateButtonVisibility);
-    hoverTimer->start(80);
+    m_hoverTimer = new QTimer(this);
+    m_hoverTimer->setInterval(80);
+    connect(m_hoverTimer, &QTimer::timeout, this, &TrajectoryTile::updateButtonVisibility);
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [this] {
+    m_timer = new QTimer(this);
+    m_timer->setInterval(16);
+    connect(m_timer, &QTimer::timeout, this, [this] {
         if (!isVisible())
             return;
         const qint64 total = m_store->totalFrames();
+        const quint64 rewrite = m_store->rewriteRevision();
         const bool paused = m_window && m_window->isPaused();
-        const bool newData = !paused && total != m_lastPaintedFrames;
+        const bool newData = !paused && (total != m_lastPaintedFrames || rewrite != m_lastRewrite);
         if (!newData && !m_view->needsContinuousUpdate())
             return;
         m_lastPaintedFrames = total;
+        m_lastRewrite = rewrite;
         m_view->update();
     });
-    timer->start(16);
     if (m_window) {
         connect(m_window, &TimeWindow::changed, m_view, qOverload<>(&QWidget::update));
         connect(m_window, &TimeWindow::transitionStep, m_view, qOverload<>(&QWidget::update));
@@ -1470,6 +1472,27 @@ TrajectoryTile::TrajectoryTile(const QString &title, ChannelStore *store, TimeWi
     connect(m_store, &ChannelStore::channelsChanged, m_view, qOverload<>(&QWidget::update));
     connect(m_store, &ChannelStore::channelsChanged, this, [this] { refreshTitle(); });
     refreshTitle();
+}
+
+void TrajectoryTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    m_lastPaintedFrames = -1;
+    if (m_hoverTimer)
+        m_hoverTimer->start();
+    if (m_timer)
+        m_timer->start();
+    updateButtonVisibility();
+    m_view->update();
+}
+
+void TrajectoryTile::hideEvent(QHideEvent *event)
+{
+    if (m_hoverTimer)
+        m_hoverTimer->stop();
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 QString TrajectoryTile::titleText() const

@@ -3,6 +3,7 @@
 #include "analysis/rotorangle.h"
 #include "ui/tile.h"
 
+class QTimer;
 class ChannelStore;
 class RotorView;
 
@@ -50,6 +51,8 @@ public:
 
 protected:
     bool isDragAnywhere() const override { return true; }
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
@@ -61,6 +64,9 @@ private:
 
     ChannelStore *m_store;
     RotorView *m_view;
+    QTimer *m_timer = nullptr;
+    qint64 m_lastFrames = -1;
+    quint64 m_lastRewrite = 0;
     Settings m_settings;
     friend class RotorView;
 };

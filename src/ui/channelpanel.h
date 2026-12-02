@@ -8,6 +8,7 @@ class ChannelProfiles;
 class ChannelStore;
 class FunctionManager;
 class QMenu;
+class QTimer;
 class ChannelListModel;
 class TimeWindow;
 
@@ -33,8 +34,13 @@ signals:
     void channelSendRequested(int channelIndex);
     void countChanged(int count);  // 通道数变了，侧边栏写到标签上
 
+protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+
 private:
     std::function<QList<int>()> m_selectedChannels;
     ChannelProfiles *m_profiles = nullptr;
     ChannelListModel *m_model = nullptr;
+    QTimer *m_refreshTimer = nullptr;
 };

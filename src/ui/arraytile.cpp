@@ -46,12 +46,24 @@ public:
         , m_store(store)
     {
         setMouseTracking(true);
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this] {
+        m_timer = new QTimer(this);
+        m_timer->setInterval(50);
+        connect(m_timer, &QTimer::timeout, this, [this] {
+            if (!isVisible())
+                return;
+            const qint64 frames = m_store->totalFrames();
+            const quint64 rewrite = m_store->rewriteRevision();
+            if (frames == m_lastFrames && rewrite == m_lastRewrite && !m_rangeSettling)
+                return;
+            m_lastFrames = frames;
+            m_lastRewrite = rewrite;
+            update();
+        });
+        connect(m_store, &ChannelStore::channelsChanged, this, [this] {
+            m_lastFrames = -1;
             if (isVisible())
                 update();
         });
-        timer->start(50);
     }
 
     int first = 0;
@@ -80,6 +92,18 @@ public:
     }
 
 protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        m_lastFrames = -1;
+        m_timer->start();
+        update();
+    }
+    void hideEvent(QHideEvent *event) override
+    {
+        m_timer->stop();
+        QWidget::hideEvent(event);
+    }
     void paintEvent(QPaintEvent *) override;
     void mouseMoveEvent(QMouseEvent *event) override;
 
@@ -95,6 +119,10 @@ private:
     void updateRange(const QList<double> &values);
 
     ChannelStore *m_store;
+    QTimer *m_timer = nullptr;
+    qint64 m_lastFrames = -1;
+    quint64 m_lastRewrite = 0;
+    bool m_rangeSettling = false;
     double m_low = 0.0, m_high = 1.0;
     bool m_rangeStarted = false;
 };
@@ -133,18 +161,25 @@ void ArrayView::updateRange(const QList<double> &values)
             }
         }
     }
-    if (low > high)
+    if (low > high) {
+        m_rangeSettling = false;
         return;
+    }
     if (high - low < 1e-12)
         high = low + 1.0;
     if (!m_rangeStarted) {
         m_low = low;
         m_high = high;
         m_rangeStarted = true;
+        m_rangeSettling = false;
         return;
     }
-    m_low = low < m_low ? low : m_low + (low - m_low) * 0.05;
-    m_high = high > m_high ? high : m_high + (high - m_high) * 0.05;
+    const double nextLow = low < m_low ? low : m_low + (low - m_low) * 0.05;
+    const double nextHigh = high > m_high ? high : m_high + (high - m_high) * 0.05;
+    const double eps = 1e-4 * std::max(1.0, nextHigh - nextLow);
+    m_rangeSettling = std::abs(nextLow - low) > eps || std::abs(nextHigh - high) > eps;
+    m_low = nextLow;
+    m_high = nextHigh;
 }
 
 void ArrayView::paintEvent(QPaintEvent *)
