@@ -1,4 +1,5 @@
 #include "ui/flowdialog.h"
+#include "ui/revealhover.h"
 
 #include <QDialogButtonBox>
 #include <QFontDatabase>
@@ -515,6 +516,7 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
 
     auto *card = new QFrame;
     card->setProperty("role", "commandRow");
+    RevealHover::attach(card);
 
     auto *numberLabel = new QLabel(number, card);
     numberLabel->setProperty("role", "commandContent");

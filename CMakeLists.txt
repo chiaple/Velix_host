@@ -487,6 +487,8 @@ qt_add_executable(appVelixHost
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h
     src/ui/sidebar.cpp
+    src/ui/revealhover.h
+    src/ui/revealhover.cpp
     src/ui/agentpanel.h
     src/ui/agentpanel.cpp
     src/ui/commandpanel.h
@@ -860,6 +862,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/glowfader.cpp src/ui/glowfader.h
     src/ui/standardbuttontext.cpp src/ui/standardbuttontext.h
     src/ui/channelpanel.cpp src/ui/channelpanel.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/channelprofilesdialog.cpp src/ui/channelprofilesdialog.h
     src/ui/customprotocoldialog.cpp src/ui/customprotocoldialog.h
     src/ui/customprotocoldialog_ui.cpp src/ui/customprotocoldialog_parsetest.cpp src/ui/customprotocoldialog_parts.h
@@ -1019,6 +1022,7 @@ add_test(NAME tst_numbertile COMMAND tst_numbertile)
 
 qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
     src/ui/commandpanel.cpp src/ui/commandpanel.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/elidedlabel.cpp src/ui/elidedlabel.h
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/theme.cpp src/ui/theme.h
@@ -1030,6 +1034,7 @@ add_test(NAME tst_commandpanel COMMAND tst_commandpanel)
 # 自动化相关对话框(流程、步骤、触发规则、运行前询问变量)：只编对话框自己用到的界面文件
 qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/flowdialog.cpp src/ui/flowdialog.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/stepdialog.cpp src/ui/stepdialog.h
     src/ui/ruledialog.cpp src/ui/ruledialog.h

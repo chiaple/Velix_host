@@ -1,5 +1,6 @@
 // 自动化面板的「变量」部分：变量卡片、新建、修改值、⚙ 里的运行前询问 / 可选值 / 范围、删除
 #include "ui/flowpanel.h"
+#include "ui/revealhover.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -38,6 +39,7 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
 {
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
+    RevealHover::attach(row);
 
     // 变量名没有空格(FLASH_TARGET_CRC)，折行折不开：放不下时末尾变「…」，不把整个列表撑宽
     auto *label = new ElidedLabel(name, row);

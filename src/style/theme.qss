@@ -919,7 +919,7 @@ QTabBar::close-button:hover {
 
 /* ---------- 指令列表(侧边栏的「指令」标签) ---------- */
 
-/* 侧边栏列表项（指令 / 文件 / 流程 / 规则 / 变量）：去独立卡片框，改用无边框极淡透明悬停微亮 */
+/* 侧边栏列表项（指令 / 文件 / 流程 / 规则 / 变量）：无底色填充，由 RevealHover 在鼠标附近绘制局部圆角亮边 */
 QFrame[role="commandRow"] {
     background: transparent;
     border: 1px solid transparent;
@@ -927,7 +927,7 @@ QFrame[role="commandRow"] {
 }
 
 QFrame[role="commandRow"]:hover {
-    background: @rowHoverBg;
+    background: transparent;
     border-color: transparent;
 }
 
@@ -982,7 +982,7 @@ QFrame[role="commandGroup"] {
 }
 
 QFrame[role="commandGroup"]:hover {
-    background: @rowHoverBg;
+    background: transparent;
 }
 
 QFrame[role="commandGroup"][dropTarget="true"] {

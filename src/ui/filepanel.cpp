@@ -1,5 +1,6 @@
 #include "ui/filepanel.h"
 #include "ui/elidedlabel.h"
+#include "ui/revealhover.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -363,6 +364,7 @@ QWidget *FilePanel::createRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
+    RevealHover::attach(row);
     row->setProperty("fileId", id);          // 拖动时知道拖的是哪个文件
     row->setToolTip(tr("按住拖动到文件夹上即可移入该文件夹"));
 

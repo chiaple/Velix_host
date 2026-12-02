@@ -1,4 +1,5 @@
 #include "ui/commandpanel.h"
+#include "ui/revealhover.h"
 
 #include <utility>
 
@@ -210,6 +211,7 @@ QWidget *CommandPanel::createGroupHeader(const QString &group, int count)
 {
     auto *header = new QFrame;
     header->setProperty("role", "commandGroup");
+    RevealHover::attach(header);
     header->setProperty("group", group);
     header->setCursor(Qt::PointingHandCursor);
     header->setToolTip(tr("单击折叠 / 展开，右键可重命名或解散该组"));
@@ -242,6 +244,7 @@ QWidget *CommandPanel::createRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
+    RevealHover::attach(row);
 
     // 拖动把手：按住上下拖就能换位置、拖进别的组
     auto *handle = new QLabel(QStringLiteral("⠿"), row);

@@ -11,6 +11,7 @@
 #include <memory>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QSettings>
 #include <QMessageBox>
@@ -29,6 +30,7 @@
 #include <QMenu>
 #include "ui/channellistmodel.h"
 #include "ui/helptext.h"
+#include "ui/revealhover.h"
 #include "ui/theme.h"
 
 namespace {
@@ -37,35 +39,46 @@ class RowHoverDelegate : public QStyledItemDelegate
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    void setHoveredRow(int row) { m_hoveredRow = row; }
+    void setCursorPos(const QPointF &pos) { m_cursorPos = pos; m_hasCursor = true; }
+    void clearCursor() { m_hasCursor = false; }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
-        if (index.row() == m_hoveredRow && !(option.state & QStyle::State_Selected)
-            && (index.flags() & Qt::ItemIsEnabled)) {
-            painter->fillRect(option.rect, Theme::color(QStringLiteral("rowHoverBg")));
-        }
         QStyledItemDelegate::paint(painter, option, index);
+        if (m_hasCursor && !(option.state & QStyle::State_Selected)
+            && (index.flags() & Qt::ItemIsEnabled)) {
+            const int viewWidth = option.widget ? option.widget->width() : option.rect.right();
+            const QRectF rowRect(2.5, option.rect.top() + 0.5, viewWidth - 5.0, option.rect.height() - 1.0);
+            painter->save();
+            painter->setClipRect(option.rect);
+            RevealHover::paintBorder(painter, rowRect, m_cursorPos, 110.0, 6.0);
+            painter->restore();
+        }
     }
 
 private:
-    int m_hoveredRow = -1;
+    QPointF m_cursorPos;
+    bool m_hasCursor = false;
 };
 
-class LeaveWatcher : public QObject
+class CursorWatcher : public QObject
 {
 public:
-    LeaveWatcher(std::function<void()> callback, QObject *parent)
-        : QObject(parent), m_callback(std::move(callback)) {}
+    CursorWatcher(std::function<void(const QPointF &)> onMove, std::function<void()> onLeave, QObject *parent)
+        : QObject(parent), m_onMove(std::move(onMove)), m_onLeave(std::move(onLeave)) {}
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event->type() == QEvent::Leave)
-            m_callback();
+        if (event->type() == QEvent::MouseMove) {
+            m_onMove(static_cast<QMouseEvent *>(event)->position());
+        } else if (event->type() == QEvent::Leave) {
+            m_onLeave();
+        }
         return QObject::eventFilter(watched, event);
     }
 private:
-    std::function<void()> m_callback;
+    std::function<void(const QPointF &)> m_onMove;
+    std::function<void()> m_onLeave;
 };
 
 class ResizeWatcher : public QObject
@@ -99,16 +112,19 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     table->setMouseTracking(true);
+    table->viewport()->setMouseTracking(true);
     auto *hoverDelegate = new RowHoverDelegate(table);
     table->setItemDelegate(hoverDelegate);
-    connect(table, &QTableView::entered, this, [table, hoverDelegate](const QModelIndex &index) {
-        hoverDelegate->setHoveredRow(index.row());
-        table->viewport()->update();
-    });
-    table->viewport()->installEventFilter(new LeaveWatcher([table, hoverDelegate] {
-        hoverDelegate->setHoveredRow(-1);
-        table->viewport()->update();
-    }, table));
+    table->viewport()->installEventFilter(new CursorWatcher(
+        [table, hoverDelegate](const QPointF &pos) {
+            hoverDelegate->setCursorPos(pos);
+            table->viewport()->update();
+        },
+        [table, hoverDelegate] {
+            hoverDelegate->clearCursor();
+            table->viewport()->update();
+        },
+        table));
     table->setToolTip(tr("Ctrl/⌘ 或 Shift 多选通道，右键「添加到示波器」"));
 
     m_selectedChannels = [model, table] {

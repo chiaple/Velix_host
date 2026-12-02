@@ -3,6 +3,7 @@
 
 #include "automation/variables.h"
 #include "ui/elidedlabel.h"
+#include "ui/revealhover.h"
 
 #include <QClipboard>
 #include <QComboBox>
@@ -593,6 +594,7 @@ QWidget *FlowPanel::createFlowRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");  // 跟指令列表同一种小卡片
+    RevealHover::attach(row);
     m_flowCards.insert(flow.id, row);
 
     auto *name = new QLabel(flow.name, row);
@@ -688,6 +690,7 @@ QWidget *FlowPanel::createRuleRow(int index)
 
     auto *row = new QFrame;
     row->setProperty("role", "commandRow");
+    RevealHover::attach(row);
 
     auto *name = new QLabel(rule.name, row);
     name->setProperty("role", "commandName");
