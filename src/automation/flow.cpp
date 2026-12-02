@@ -166,6 +166,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             if (json.contains("extract")) {
                 if (!Extract::fromJson(json.value("extract").toObject(), step.extract, &detail))
                     return fail(QObject::tr("提取方式：%1").arg(detail));
+                // 表达式只按文本行求值，按通道判断时会被忽略：不允许混用
+                if (step.extract.isChannel())
+                    return fail(QObject::tr("表达式 expr 不能与「通道数值」取值同时使用；判断通道请在表达式中使用 ch(\"通道名\")"));
             }
             return true;
         }

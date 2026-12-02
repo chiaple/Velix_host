@@ -360,6 +360,7 @@ private slots:
     void exprConditionsWhileBreakContinueAndReturnValue();
     void localsKeepDeclarationOrder();
     void callSaveAsTakesOnlyReturnValue();
+    void exprRejectsChannelExtract();
 };
 
 void TestAutomation::flowControlsChannelSend()
@@ -3642,6 +3643,21 @@ void TestAutomation::callSaveAsTakesOnlyReturnValue()
     QVERIFY2(logs.contains(QStringLiteral("A=old")), qPrintable(logs.join('\n')));
     QVERIFY(logs.contains(QStringLiteral("B=old")));
     QVERIFY(logs.contains(QStringLiteral("C=42")));
+}
+
+// 表达式条件只按文本行求值：跟「通道数值」取值写在一起时读配置就报错，不悄悄忽略表达式
+void TestAutomation::exprRejectsChannelExtract()
+{
+    Step step;
+    QString error;
+    const QJsonObject wait{{"type", "wait"}, {"expr", "T > 80"}, {"timeoutMs", 1000},
+                           {"extract", QJsonObject{{"mode", "channel"}, {"channel", "T"}}}};
+    QVERIFY(!Step::fromJson(wait, step, QStringLiteral("测试"), &error));
+    QVERIFY2(error.contains("ch("), qPrintable(error));
+    // 按文本取值可以跟表达式一起写(等到后 saveAs 存取出的部分)
+    const QJsonObject textWait{{"type", "wait"}, {"expr", "line.includes(\"OK\")"}, {"timeoutMs", 1000},
+                               {"extract", QJsonObject{{"mode", "after_keyword"}, {"keyword", "OK"}}}};
+    QVERIFY2(Step::fromJson(textWait, step, QStringLiteral("测试"), &error), qPrintable(error));
 }
 
 QTEST_GUILESS_MAIN(TestAutomation)

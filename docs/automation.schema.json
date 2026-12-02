@@ -171,7 +171,7 @@
         "id": {"type": "string"},
         "match": {"type": "string", "minLength": 1, "description": "shorthand: whole line contains this (case-sensitive); use instead of extract+condition"},
         "bytes": {"type": "string", "minLength": 1, "description": "wait for raw bytes instead of a line (binary replies): hex bytes, ?? = any byte, | separates alternatives, ${var:type} (same types as send hex) decodes a number into a runtime variable. The matched bytes, written \"AA 55 01 00\", become the last waited line for if/saveAs. Not together with match/condition/expr"},
-        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression evaluated per incoming line (has line, variables, ch(\"name\"))"},
+        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression evaluated per incoming line (has line, variables, ch(\"name\")); cannot be combined with a channel extract"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
         "timeoutMs": {"type": "integer", "exclusiveMinimum": 0, "default": 1000},
@@ -200,7 +200,7 @@
       "properties": {
         "type": {"const": "if"},
         "id": {"type": "string"},
-        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression (supports &&, ||, !, variables, line, ch(\"name\"))"},
+        "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression (supports &&, ||, !, variables, line, ch(\"name\")); cannot be combined with a channel extract"},
         "variable": {"$ref": "#/$defs/variableName", "description": "test this variable's current value instead of the last waited line"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},

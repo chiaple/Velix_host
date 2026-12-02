@@ -2837,6 +2837,7 @@
  "表格文件名": "CSV file name",
  "表达式": "Expression",
  "表达式 %1": "expr %1",
+ "表达式 expr 不能与「通道数值」取值同时使用；判断通道请在表达式中使用 ch(\"通道名\")": "expr cannot be combined with a \"Channel value\" extract; use ch(\"channel\") in the expression to check a channel",
  "表达式 expr 不能为空": "Expression expr cannot be empty",
  "表达式(%1)": "expr(%1)",
  "表达式条件（JS）": "Expression condition (JS)",
