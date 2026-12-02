@@ -13,6 +13,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QStackedWidget;
+class QTimer;
 class QVBoxLayout;
 class CodeEditor;
 class CommandStore;
@@ -30,6 +31,7 @@ public:
     // std::function：能装任何"可以调用的东西"(普通函数、lambda)的变量，
     // 跟 C 里的函数指针一个用途，但 lambda 能带着它捕获的变量一起传进来
     using Apply = std::function<QStringList(const Automation::Flow &)>;
+    static constexpr int kCodeCheckDelayMs = 500;  // 代码视图停止输入多久后检查语法
 
     FlowDialog(const Automation::Flow &flow, const QList<Automation::Flow> &allFlows, const CommandStore *commands,
                const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr);
@@ -40,7 +42,9 @@ private:
     void addParam();
     void addLocal();
     void switchToCode();
-    bool syncFromCode();
+    // 解析代码视图并标出错误(出错行标红、下方显示原因)；成功时 parsed 写解析结果
+    bool checkCode(Automation::Flow *parsed);
+    bool syncFromCode();  // 解析成功就换掉图形视图里的流程
     void switchToVisual();
     void formatCode();
     Automation::Variables effectiveVariables() const;
@@ -68,4 +72,5 @@ private:
     QVBoxLayout *m_listLayout;
     CodeEditor *m_codeEditor;
     QLabel *m_error;
+    QTimer *m_checkTimer;  // 代码视图停止输入后延时检查
 };

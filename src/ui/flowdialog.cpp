@@ -15,6 +15,7 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -113,6 +114,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     , m_listLayout(new QVBoxLayout)
     , m_codeEditor(new CodeEditor(this))
     , m_error(new QLabel(this))
+    , m_checkTimer(new QTimer(this))
 {
     setWindowTitle(tr("编辑流程"));
     resize(740, 640);
@@ -172,12 +174,21 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     new FlowCodeHighlighter(m_codeEditor->document());  // 归文档所有
     m_codeEditor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_codeEditor->setLineWrapMode(QPlainTextEdit::NoWrap);
+    // 边写边检查：停止输入约半秒后解析一遍，出错的行标红、下方显示原因；只检查，不改图形视图
+    m_checkTimer->setSingleShot(true);
+    m_checkTimer->setInterval(kCodeCheckDelayMs);
+    connect(m_checkTimer, &QTimer::timeout, this, [this] {
+        if (m_pages->currentIndex() == 1)
+            checkCode(nullptr);
+    });
+    connect(m_codeEditor, &QPlainTextEdit::textChanged, m_checkTimer, qOverload<>(&QTimer::start));
     codeLayout->addLayout(codeBar);
     codeLayout->addWidget(m_codeEditor, 1);
 
     m_pages->addWidget(scroll);
     m_pages->addWidget(codePage);
 
+    m_error->setObjectName(QStringLiteral("flowError"));
     m_error->setProperty("role", "hint");
     m_error->setProperty("error", true);
     m_error->setWordWrap(true);
@@ -339,12 +350,12 @@ void FlowDialog::addParam()
     if (!ok || name.isEmpty())
         return;
     if (!Automation::isValidVariableName(name)) {
-        m_error->setText(tr("参数名「%1」格式不对，只能用字母、数字和下划线，且不能数字开头").arg(name));
+        m_error->setText(tr("参数名「%1」格式不正确：只能使用字母、数字和下划线，且不能以数字开头").arg(name));
         m_error->show();
         return;
     }
     if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
-        m_error->setText(tr("变量「%1」已经声明过了").arg(name));
+        m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();
         return;
     }
@@ -362,12 +373,12 @@ void FlowDialog::addLocal()
     if (!ok || name.isEmpty())
         return;
     if (!Automation::isValidVariableName(name)) {
-        m_error->setText(tr("变量名「%1」格式不对，只能用字母、数字和下划线，且不能数字开头").arg(name));
+        m_error->setText(tr("变量名「%1」格式不正确：只能使用字母、数字和下划线，且不能以数字开头").arg(name));
         m_error->show();
         return;
     }
     if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
-        m_error->setText(tr("变量「%1」已经声明过了").arg(name));
+        m_error->setText(tr("变量「%1」已声明").arg(name));
         m_error->show();
         return;
     }
@@ -385,6 +396,7 @@ void FlowDialog::switchToCode()
     }
     m_flow.name = m_name->text().trimmed().isEmpty() ? m_flow.id : m_name->text().trimmed();
     m_codeEditor->setPlainText(Automation::FlowCode::format(m_flow));
+    m_checkTimer->stop();  // 刚排版出来的代码不用再查
     m_codeEditor->setErrorLine(0);
     m_error->hide();
     m_pages->setCurrentIndex(1);
@@ -392,27 +404,33 @@ void FlowDialog::switchToCode()
     m_codeTab->setChecked(true);
 }
 
-bool FlowDialog::syncFromCode()
+bool FlowDialog::checkCode(Flow *parsed)
 {
-    Flow parsed;
+    Flow result;
     QString err;
     int errLine = 0;
-    if (!Automation::FlowCode::parse(m_codeEditor->toPlainText(), &parsed, &err, &errLine)) {
-        m_codeEditor->setErrorLine(errLine);
-        m_error->setText(err);
-        m_error->show();
-        return false;
+    bool ok = Automation::FlowCode::parse(m_codeEditor->toPlainText(), &result, &err, &errLine);
+    if (ok && result.id != m_flow.id) {
+        ok = false;
+        errLine = 1;
+        err = tr("流程编号须保持为「%1」（规则和子流程按编号引用它）").arg(m_flow.id);
     }
-    if (parsed.id != m_flow.id) {
-        m_codeEditor->setErrorLine(1);
-        m_error->setText(tr("流程编号需保持为「%1」（规则和子流程按编号引用它）").arg(m_flow.id));
-        m_error->show();
+    m_codeEditor->setErrorLine(ok ? 0 : errLine);
+    m_error->setText(err);
+    m_error->setVisible(!ok);
+    if (ok && parsed)
+        *parsed = std::move(result);
+    return ok;
+}
+
+bool FlowDialog::syncFromCode()
+{
+    m_checkTimer->stop();
+    Flow parsed;
+    if (!checkCode(&parsed))
         return false;
-    }
     m_flow = std::move(parsed);
     m_name->setText(m_flow.name);
-    m_codeEditor->setErrorLine(0);
-    m_error->hide();
     rebuild();
     return true;
 }

@@ -5,6 +5,7 @@
 #include <QDialogButtonBox>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -36,6 +37,7 @@ private slots:
     void callStepParameters();
     void exprWhileAndReturnUi();
     void flowDialogVisualCodeSync();
+    void flowCodeLiveCheck();
     void ruleTimerAndBytes();
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
@@ -416,6 +418,51 @@ void TestAutomationUi::flowDialogVisualCodeSync()
     QCOMPARE(int(saved.steps.at(2).thenSteps.size()), 1);
     QCOMPARE(saved.steps.at(2).thenSteps.at(0).callArgs.at(0),
              qMakePair(QStringLiteral("A"), QStringLiteral("${CRC}")));
+}
+
+// 代码视图边写边检查：停止输入约半秒后标出出错的行和原因，改对后清除；检查不改图形视图
+void TestAutomationUi::flowCodeLiveCheck()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Main");
+    flow.name = QStringLiteral("主流程");
+    Step log;
+    log.type = Step::Type::Log;
+    log.message = QStringLiteral("原来的步骤");
+    flow.steps.push_back(log);
+    FlowDialog dialog(flow, {flow}, nullptr, nullptr, {}, [](const Flow &) { return QStringList(); });
+    auto *codeTab = dialog.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
+    auto *editor = dialog.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    auto *error = dialog.findChild<QLabel *>(QStringLiteral("flowError"));
+    QVERIFY(codeTab && editor && error);
+    dialog.show();
+    codeTab->click();
+    QCOMPARE(editor->errorLine(), 0);
+
+    // 第 3 行写错：刚输入时不打扰，停一会儿后标红第 3 行并显示原因
+    editor->setPlainText(QStringLiteral("flow Main \"主流程\" {\n    log \"a\"\n    unknown_cmd 1\n}\n"));
+    QCOMPARE(editor->errorLine(), 0);
+    QTRY_COMPARE_WITH_TIMEOUT(editor->errorLine(), 3, FlowDialog::kCodeCheckDelayMs * 4);
+    QVERIFY(error->isVisible());
+    QVERIFY(!error->text().isEmpty());
+
+    // 改对了：标记和提示都清掉
+    editor->setPlainText(QStringLiteral("flow Main \"主流程\" {\n    log \"a\"\n}\n"));
+    QTRY_COMPARE_WITH_TIMEOUT(editor->errorLine(), 0, FlowDialog::kCodeCheckDelayMs * 4);
+    QVERIFY(!error->isVisible());
+
+    // 改了流程编号：规则和子流程按编号引用它，标在第 1 行
+    editor->setPlainText(QStringLiteral("flow Other \"主流程\" {\n}\n"));
+    QTRY_COMPARE_WITH_TIMEOUT(editor->errorLine(), 1, FlowDialog::kCodeCheckDelayMs * 4);
+    QVERIFY(error->text().contains(QStringLiteral("Main")));
+
+    // 连续输入时只在停下来以后检查一次：每次改动都重新计时
+    editor->setPlainText(QStringLiteral("flow Main \"主流程\" {\n    bad\n}\n"));
+    QTest::qWait(FlowDialog::kCodeCheckDelayMs / 2);
+    editor->setPlainText(QStringLiteral("flow Main \"主流程\" {\n}\n"));
+    QTest::qWait(FlowDialog::kCodeCheckDelayMs / 2 + 100);
+    QCOMPARE(editor->errorLine(), 1);  // 上一次的检查结果还在，计时重新开始了，还没查新内容
+    QTRY_COMPARE_WITH_TIMEOUT(editor->errorLine(), 0, FlowDialog::kCodeCheckDelayMs * 4);
 }
 
 // 代码视图高亮：substring 开头那个字符属于哪一类(不上色返回 -1)
