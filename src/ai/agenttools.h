@@ -43,5 +43,7 @@ QString toolDisplayTitle(const QString &name);
 QString describeApproval(const ToolCall &call, const ToolHost &host = {});
 ToolResult executeTool(const ToolCall &call, const ToolHost &host);
 QString defaultSystemPrompt();
+// 系统提示词里附的完整示例流程(代码视图写法)；单元测试检查它始终能被解析器接受
+QString exampleFlowCode();
 
 } // namespace Ai

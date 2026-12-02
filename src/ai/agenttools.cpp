@@ -9,6 +9,7 @@
 #include "automation/flow.h"
 #include "automation/flowcode.h"
 #include "automation/flowvalidator.h"
+#include "automation/rule.h"
 #include "automation/variables.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
@@ -203,6 +204,14 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 out.append(QString());
             }
         }
+        out.append(QStringLiteral("## Rules (trigger rules that start flows automatically, JSON)"));
+        if (host.automation->rules().isEmpty()) {
+            out.append(QStringLiteral("(none)"));
+        } else {
+            for (const Automation::Rule &rule : host.automation->rules())
+                out.append(QStringLiteral("- ") + QString::fromUtf8(QJsonDocument(rule.toJson()).toJson(QJsonDocument::Compact)));
+        }
+        out.append(QString());
         out.append(QStringLiteral("## Files"));
         if (!host.files || host.files->count() == 0) {
             out.append(QStringLiteral("(none)"));
@@ -337,6 +346,26 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
     return {false, QStringLiteral("Unknown tool: %1").arg(call.name)};
 }
 
+QString exampleFlowCode()
+{
+    return QStringLiteral(
+        "flow ReadCrc \"读取 CRC\" (TARGET = \"7583\") {\n"
+        "    local CRC\n"
+        "    local RETRY = \"0\"\n"
+        "    while expr(Number(RETRY) < 3) max 5 {\n"
+        "        send \"crc\"\n"
+        "        CRC = wait after(\"CRC:\", 1, 4) exists timeout 2000ms on_timeout continue\n"
+        "        if expr(String(CRC) == TARGET) {\n"
+        "            log \"CRC OK ${CRC}\" level \"success\"\n"
+        "            return ok \"done\" value \"${CRC}\"\n"
+        "        }\n"
+        "        RETRY = calc \"RETRY + 1\"\n"
+        "        delay 500ms\n"
+        "    }\n"
+        "    return fail \"CRC mismatch\"\n"
+        "}\n");
+}
+
 QString defaultSystemPrompt()
 {
     return QStringLiteral(
@@ -358,8 +387,19 @@ QString defaultSystemPrompt()
         "    [RET =] call <SubFlowId>(P1=\"v1\") [on_fail continue]\n"
         "    transfer [tag | name] \"${TARGET}\" [on_fail continue]\n"
         "    log \"msg\" [level \"warning\"] | sound \"done\" | notify \"msg\" [wait]\n"
+        "    record \"result.csv\" { \"SN\" = \"${SN}\", \"Result\" = \"PASS\" } [no_time] [on_fail continue]\n"
+        "    [OUT, CODE =] run \"python3\" [\"check.py\", \"${SN}\"] timeout 5000ms [on_fail continue]\n"
+        "    [RESP, STATUS =] http POST \"http://host/api\" [headers { \"X-Key\": \"1\" }] [body \"{...}\"] timeout 3000ms\n"
+        "    [RES =] script [on_fail continue] \"\"\"\n<JavaScript: vars.NAME, line, ch(\"channel\"), log(...); return false = fail>\n    \"\"\"\n"
+        "    channel_send start|stop|once [profile \"p1\"]\n"
+        "    @StepName log \"...\"   then   goto \"StepName\"\n"
         "    return ok|fail [\"msg\"] [value \"${RET}\"]\n"
-        "}\n");
+        "}\n"
+        "Text in quotes is a string; bare numbers and durations (1000ms) are numbers. In expr(...) variables that look like\n"
+        "numbers are numbers: use String(VAR) before string methods.\n\n"
+        "## Example\n"
+        "```flowcode\n")
+        + exampleFlowCode() + QStringLiteral("```\n");
 }
 
 } // namespace Ai

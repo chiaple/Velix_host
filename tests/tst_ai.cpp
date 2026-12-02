@@ -13,6 +13,8 @@
 #include "ai/aiclient.h"
 #include "ai/aiconfig.h"
 #include "automation/automationstore.h"
+#include "automation/flowvalidator.h"
+#include "automation/flowcode.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "ui/agentpanel.h"
@@ -305,6 +307,33 @@ private slots:
         QVERIFY(Ai::Client::describeHttpError(404, "model not found").contains(QStringLiteral("model not found")));
         const QString offline = Ai::Client::describeHttpError(0, QByteArray(), QStringLiteral("Connection refused"));
         QVERIFY2(offline.contains(QStringLiteral("网络")) && offline.contains(QStringLiteral("Connection refused")), qPrintable(offline));
+    }
+
+    // 系统提示词里的示例流程必须能被解析器接受(语法改了提示词跟着改)；概览里列出触发规则
+    void promptExampleParsesAndOverviewListsRules()
+    {
+        Automation::Flow flow;
+        QString error;
+        int line = 0;
+        QVERIFY2(Automation::FlowCode::parse(Ai::exampleFlowCode(), &flow, &error, &line),
+                 qPrintable(QStringLiteral("%1 @%2").arg(error).arg(line)));
+        QVERIFY(Ai::defaultSystemPrompt().contains(Ai::exampleFlowCode()));
+        QVERIFY(Automation::validateFlows({flow}, nullptr).isEmpty());
+
+        const QJsonObject config = QJsonDocument::fromJson(R"json({
+            "flows": [{"id": "Upgrade", "steps": [{"type": "log", "message": "x"}]}],
+            "rules": [{"id": "boot", "name": "开机升级", "condition": {"op": "contains", "expected": "BOOT"},
+                       "startFlow": "Upgrade"}]})json").object();
+        Automation::AutomationStore store;
+        QStringList errors;
+        QVERIFY2(store.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+        Ai::ToolHost host;
+        host.automation = &store;
+        const auto overview = Ai::executeTool({QStringLiteral("c1"), QStringLiteral("get_automation_overview"), {}}, host);
+        QVERIFY(overview.ok);
+        QVERIFY2(overview.output.contains(QStringLiteral("## Rules")) && overview.output.contains(QStringLiteral("开机升级"))
+                     && overview.output.contains(QStringLiteral("Upgrade")),
+                 qPrintable(overview.output));
     }
 
     void agentToolsValidateAndUpsert()
