@@ -84,7 +84,11 @@ void TestSerialOptions::readsWhileMainThreadBusy()
 
     SerialSource source;
     QByteArray received;
-    connect(&source, &DataSource::bytesReceived, &source, [&](const QByteArray &data) { received += data; });
+    int deliveries = 0;
+    connect(&source, &DataSource::bytesReceived, &source, [&](const QByteArray &data) {
+        received += data;
+        ++deliveries;
+    });
     QVERIFY(source.open(QString::fromLocal8Bit(name), 2000000));
     ::close(slave);  // QSerialPort 自己又打开了一份
 
@@ -114,6 +118,8 @@ void TestSerialOptions::readsWhileMainThreadBusy()
     QTRY_COMPARE_WITH_TIMEOUT(received.size(), sent.size(), 5000);
     QCOMPARE(dropped.load(), qint64(0));
     QVERIFY(received == sent);
+    // 主线程阻塞期间写进来的 200 个分片应当被合并为少量批次，而不是逐片投递 200 次
+    QVERIFY2(deliveries < 20, qPrintable(QStringLiteral("expected coalesced batches, got %1").arg(deliveries)));
     source.close();
     ::close(master);
 #endif

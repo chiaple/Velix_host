@@ -1,17 +1,32 @@
 #include "comm/serialsource.h"
 
+#include <QMutex>
+#include <QMutexLocker>
 #include <QSerialPort>
 #include <QThread>
 
+#include <memory>
+
 namespace {
+
+// 读串口线程与主线程之间的合并队列：高波特率下 readyRead 可能每毫秒触发多次小分片，
+// 先在队列里拼成一批，主线程一次取走，避免事件队列积压大量碎片字节块
+struct PendingQueue
+{
+    QMutex mutex;
+    QByteArray bytes;
+    quint64 session = 0;
+    bool scheduled = false;
+};
 
 // 住在读串口的线程里：串口对象只在这个线程里建、读、写、关。
 // QSerialPort 收到数据时发 readyRead(相当于固件里的串口接收中断回调)，在这个线程里马上读走，
-// 再排队交给界面线程。界面卡住时数据在队列里等着，不会憋在系统的串口缓冲里溢出丢掉
+// 再合并排队交给界面线程。界面卡住时数据在内存缓冲里攒着，不会憋在系统的串口缓冲里溢出丢掉
 struct SerialWorker : QObject
 {
     QSerialPort *port = nullptr;
     quint64 session = 0;  // 这次打开是第几次(跟 SerialSource::m_session 对)
+    std::shared_ptr<PendingQueue> pending = std::make_shared<PendingQueue>();
 };
 
 } // namespace
@@ -34,10 +49,33 @@ SerialSource::SerialSource(QObject *parent)
             const QByteArray data = worker->port->readAll();
             if (data.isEmpty())
                 return;
-            const quint64 session = worker->session;
-            QMetaObject::invokeMethod(this, [this, data, session] {
-                if (m_open && session == m_session)
-                    emit bytesReceived(data);
+            const auto queue = worker->pending;
+            bool needSchedule = false;
+            {
+                QMutexLocker lock(&queue->mutex);
+                if (queue->session != worker->session) {
+                    queue->bytes.clear();
+                    queue->session = worker->session;
+                }
+                queue->bytes.append(data);
+                if (!queue->scheduled) {
+                    queue->scheduled = true;
+                    needSchedule = true;
+                }
+            }
+            if (!needSchedule)
+                return;
+            QMetaObject::invokeMethod(this, [this, queue] {
+                QByteArray batch;
+                quint64 session = 0;
+                {
+                    QMutexLocker lock(&queue->mutex);
+                    batch.swap(queue->bytes);
+                    session = queue->session;
+                    queue->scheduled = false;
+                }
+                if (m_open && session == m_session && !batch.isEmpty())
+                    emit bytesReceived(batch);
             }, Qt::QueuedConnection);
         });
         connect(worker->port, &QSerialPort::errorOccurred, worker, [this, worker](QSerialPort::SerialPortError error) {
@@ -92,6 +130,11 @@ bool SerialSource::open(const QString &portName, qint32 baudRate, const SerialOp
     QMetaObject::invokeMethod(worker, [worker, portName, baudRate, options, session, &error] {
         QSerialPort *port = worker->port;
         worker->session = session;
+        {
+            QMutexLocker lock(&worker->pending->mutex);
+            worker->pending->bytes.clear();
+            worker->pending->session = session;
+        }
         port->setPortName(portName);
         port->setBaudRate(baudRate);
         port->setDataBits(options.dataBits);
@@ -195,6 +238,10 @@ void SerialSource::close()
         if (port->bytesToWrite() > 0)
             port->waitForBytesWritten(200);
         port->close();
+        {
+            QMutexLocker lock(&worker->pending->mutex);
+            worker->pending->bytes.clear();
+        }
     }, Qt::BlockingQueuedConnection);
     emit closed();
 }
