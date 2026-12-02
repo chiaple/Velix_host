@@ -1008,6 +1008,28 @@ qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
 target_link_libraries(tst_commandpanel PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_commandpanel COMMAND tst_commandpanel)
 
+# 自动化相关对话框(步骤、触发规则、运行前询问变量)：只编对话框自己用到的界面文件
+qt_add_executable(tst_automationui tests/tst_automationui.cpp
+    src/ui/stepdialog.cpp src/ui/stepdialog.h
+    src/ui/ruledialog.cpp src/ui/ruledialog.h
+    src/ui/variableprompt.cpp src/ui/variableprompt.h
+    src/ui/matcheditor.cpp src/ui/matcheditor.h
+    src/ui/transferoptionseditor.cpp src/ui/transferoptionseditor.h
+    src/ui/variablebutton.cpp src/ui/variablebutton.h
+    src/ui/soundplayer.cpp src/ui/soundplayer.h
+    src/ui/loglevel.cpp src/ui/loglevel.h
+    src/ui/lineending.cpp src/ui/lineending.h
+    src/ui/elidedlabel.cpp src/ui/elidedlabel.h
+    src/ui/theme.cpp src/ui/theme.h
+    src/ui/helptext.cpp src/ui/helptext.h
+)
+target_link_libraries(tst_automationui PRIVATE velixcore Qt6::Widgets Qt6::Test)
+if(TARGET Qt6::Multimedia)
+    target_link_libraries(tst_automationui PRIVATE Qt6::Multimedia)
+    target_compile_definitions(tst_automationui PRIVATE VELIX_HAS_MULTIMEDIA)
+endif()
+add_test(NAME tst_automationui COMMAND tst_automationui)
+
 qt_add_executable(tst_commands tests/tst_commands.cpp)
 target_link_libraries(tst_commands PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_commands COMMAND tst_commands)
@@ -1098,6 +1120,6 @@ set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetransfer tst_serialoptions
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
-                      tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
+                      tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
                       tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins
                       PROPERTIES WIN32_EXECUTABLE FALSE)

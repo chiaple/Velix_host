@@ -351,6 +351,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     }
     case Step::Type::Record: {
         m_recordFile = new QLineEdit(step.file, this);
+        m_recordFile->setObjectName(QStringLiteral("recordFile"));
         m_recordFile->setPlaceholderText(tr("比如 测试记录.csv，或者 ${BATCH}.csv"));
         m_recordFile->setToolTip(tr("不是完整路径的放在日志文件夹的「测试记录」里(「设置」→「日志」能改日志文件夹)。\n"
                                     "文件不存在就新建、先写表头；已经有了就往后追加一行"));

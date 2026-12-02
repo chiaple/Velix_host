@@ -49,10 +49,12 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     m_source->setToolTip(tr("定时规则仅在已连接时生效"));
     m_source->addItem(tr("设备断开"), int(Rule::Source::Disconnect));
     m_source->setCurrentIndex(qMax(0, m_source->findData(int(rule.source))));
+    m_bytes->setObjectName(QStringLiteral("ruleBytes"));
     m_bytes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_bytes->setPlaceholderText(tr("比如 79 | 1F，或者 AA 55 ?? 00(?? 是任意一个字节)"));
     m_bytes->setToolTip(tr("十六进制；?? 是任意一个字节；| 隔开几种，收到哪种都算。\n"
                            "等到的字节在流程里是 ${TRIGGER_LINE}(写成 AA 55 01 00)"));
+    m_interval->setObjectName(QStringLiteral("ruleInterval"));
     m_interval->setRange(1, 86400);
     m_interval->setSuffix(tr(" 秒"));
     m_interval->setValue(qMax(1, rule.intervalMs / 1000));
