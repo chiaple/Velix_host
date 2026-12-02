@@ -28,10 +28,12 @@ namespace {
 
 constexpr int kBranchIndent = 24;  // 分支里的步骤往右缩进多少
 
-QToolButton *cardButton(const QString &iconName, int iconSize, const QString &tip, QWidget *parent)
+QToolButton *cardButton(const QString &iconName, int iconSize, const QString &tip, QWidget *parent,
+                        const QString &hoverColorKey = QString())
 {
     auto *button = new QToolButton(parent);
-    Theme::setButtonIcon(button, iconName, QStringLiteral("iconText"), iconSize);
+    button->setAutoRaise(true);
+    Theme::setButtonIcon(button, iconName, QStringLiteral("iconText"), iconSize, hoverColorKey);
     button->setToolTip(tip);
     return button;
 }
@@ -190,7 +192,7 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     auto *up = cardButton(QStringLiteral("arrow-up"), 13, tr("上移"), card);
     auto *down = cardButton(QStringLiteral("arrow-down"), 13, tr("下移"), card);
     auto *edit = cardButton(QStringLiteral("settings"), 13, tr("修改"), card);
-    auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), card);
+    auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), card, QStringLiteral("danger"));
     remove->setObjectName(QStringLiteral("closeButton"));
     up->setEnabled(index > 0);
     down->setEnabled(index + 1 < int(steps->size()));
