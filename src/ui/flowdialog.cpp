@@ -105,7 +105,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     , m_variables(variables)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
-    , m_visualTab(new QPushButton(tr("图形步骤"), this))
+    , m_visualTab(new QPushButton(tr("图形视图"), this))
     , m_codeTab(new QPushButton(tr("代码视图"), this))
     , m_pages(new QStackedWidget(this))
     , m_list(nullptr)
@@ -141,7 +141,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     nameRow->addWidget(m_codeTab);
     header->addRow(tr("名称"), nameRow);
 
-    // 页面 0：图形步骤（顶部参数/局部变量面板 + 步骤卡片列表）
+    // 页面 0：图形视图（顶部参数/局部变量面板 + 步骤卡片列表）
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -159,7 +159,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     codeLayout->setContentsMargins(0, 0, 0, 0);
     codeLayout->setSpacing(6);
     auto *codeBar = new QHBoxLayout;
-    auto *codeHint = new QLabel(tr("与图形步骤 1:1 双向同步，切换回图形视图或点击保存时生效"), codePage);
+    auto *codeHint = new QLabel(tr("与图形视图 1:1 双向同步，切换回图形视图或点击保存时生效"), codePage);
     codeHint->setProperty("role", "note");
     auto *formatBtn = new QPushButton(tr("格式化"), codePage);
     formatBtn->setObjectName(QStringLiteral("flowCodeFormat"));
@@ -221,7 +221,7 @@ QWidget *FlowDialog::createVariablesPanel()
     layout->setSpacing(6);
 
     auto *top = new QHBoxLayout;
-    auto *title = new QLabel(tr("参数与局部变量"), panel);
+    auto *title = new QLabel(tr("输入参数与局部变量"), panel);
     title->setProperty("role", "sectionTitle");
     auto *addParamBtn = new QPushButton(tr("＋ 参数"), panel);
     addParamBtn->setObjectName(QStringLiteral("addParamButton"));
@@ -313,7 +313,7 @@ QWidget *FlowDialog::createVariablesPanel()
             implicit.append(tr("%1（第 %2 步）").arg(it.key(), it.value().join(QStringLiteral(", "))));
     }
     if (!implicit.isEmpty()) {
-        auto *note = new QLabel(tr("步骤内写入的变量：%1").arg(implicit.join(QStringLiteral(" · "))), panel);
+        auto *note = new QLabel(tr("步骤写入变量：%1").arg(implicit.join(QStringLiteral(" · "))), panel);
         note->setProperty("role", "commandContent");
         note->setWordWrap(true);
         note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -564,21 +564,21 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
         {Step::Type::ChannelSend, tr("通道发送 —— 启动、停止或发送一次当前值")},
         {Step::Type::Wait, tr("等待 —— 等设备回一行满足条件的数据，或者一串字节(二进制应答)")},
         {Step::Type::Delay, tr("延时")},
-        {Step::Type::If, tr("判断 —— 按等到的那一行(或者变量)分两路")},
+        {Step::Type::If, tr("条件判断 —— 按等到的那一行、变量或表达式分两路")},
         {Step::Type::Repeat, tr("循环 —— 里面的步骤执行几遍，或者按条件循环")},
         {Step::Type::Break, tr("跳出循环 —— 立即结束当前循环")},
         {Step::Type::Continue, tr("继续循环 —— 跳过本次循环剩余步骤，进入下一轮")},
         {Step::Type::Goto, tr("跳转 —— 跳到流程里的某一步")},
-        {Step::Type::Set, tr("设变量 —— 运行中给变量赋值，后面用 ${名字} 取")},
-        {Step::Type::Transfer, tr("传输文件 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
-        {Step::Type::Call, tr("调用 —— 执行另一个流程")},
+        {Step::Type::Set, tr("变量赋值 —— 运行中给变量赋值，后面用 ${名字} 取")},
+        {Step::Type::Transfer, tr("文件传输 —— XMODEM / YMODEM / 原样发送文件区里的文件")},
+        {Step::Type::Call, tr("调用子流程 —— 执行另一个流程，支持传参与接收返回值")},
         {Step::Type::Log, tr("日志 —— 在终端写一句话")},
         {Step::Type::Sound, tr("提示音 —— 播放声音，例如在流程完成时提醒")},
-        {Step::Type::Notify, tr("提示 —— 弹一个提示框，可以等你点「继续」")},
-        {Step::Type::Record, tr("记录到表格 —— 往 CSV 追加一行(序列号、读到的值、结果)")},
-        {Step::Type::Run, tr("运行程序 —— 调用电脑上的程序或脚本，并等待其运行结束")},
+        {Step::Type::Notify, tr("弹窗提示 —— 弹一个提示框，可以等你点「继续」")},
+        {Step::Type::Record, tr("写入表格 —— 往 CSV 追加一行(序列号、读到的值、结果)")},
+        {Step::Type::Run, tr("执行程序 —— 调用电脑上的程序或脚本，并等待其运行结束")},
         {Step::Type::Http, tr("HTTP 请求 —— 把结果传给服务器(MES)，或者取参数")},
-        {Step::Type::Script, tr("运行脚本 —— 写一段 JavaScript 处理复杂的判断、解析")},
+        {Step::Type::Script, tr("执行脚本 —— 写一段 JavaScript 处理复杂的判断、解析")},
         {Step::Type::Return, tr("返回 —— 结束这个流程，成功或失败")},
     };
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量

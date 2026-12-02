@@ -1636,7 +1636,7 @@ void TestAutomation::describeSteps()
     QList<Flow> named = flows;
     named.first().name = "升级";
     QCOMPARE(describeStep(steps[8], nullptr, &named), QString("「升级」· 失败也继续"));  // 有流程表就显示名字
-    QCOMPARE(stepTypeTitle(Step::Type::If), QString("判断"));
+    QCOMPARE(stepTypeTitle(Step::Type::If), QString("条件判断"));
 
     // 指令台里有这条指令：显示指令名
     CommandStore commands;

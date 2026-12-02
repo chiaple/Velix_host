@@ -169,15 +169,15 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
     connect(manageMenu->addAction(tr("删除当前方案…")), &QAction::triggered, this, &FlowPanel::removeProfile);
     manageMenu->addSeparator();
     connect(manageMenu->addAction(tr("导入…")), &QAction::triggered, this, &FlowPanel::importProfile);
-    connect(manageMenu->addAction(tr("导出当前方案…")), &QAction::triggered, this, &FlowPanel::exportProfile);
+    connect(manageMenu->addAction(tr("导出…")), &QAction::triggered, this, &FlowPanel::exportProfile);
     manageMenu->addSeparator();
     // 流程、规则、变量都写在一份 JSON 里：整份改(或者贴 AI 写好的)从这里进
-    QAction *editJsonAction = manageMenu->addAction(tr("编辑 JSON…"));
-    editJsonAction->setToolTip(tr("流程和规则都写在一份 JSON 里，写法见「格式说明」"));
+    QAction *editJsonAction = manageMenu->addAction(tr("编辑自动化 JSON…"));
+    editJsonAction->setToolTip(tr("流程、触发规则和全局变量都写在一份 JSON 里，写法见「JSON 格式说明」"));
     connect(editJsonAction, &QAction::triggered, this, &FlowPanel::editJson);
-    connect(manageMenu->addAction(tr("格式说明(可复制给 AI)…")), &QAction::triggered, this, [this] { showReference(this); });
+    connect(manageMenu->addAction(tr("JSON 格式说明…")), &QAction::triggered, this, [this] { showReference(this); });
     manageMenu->addSeparator();
-    connect(manageMenu->addAction(tr("查看流程报告…")), &QAction::triggered, this,
+    connect(manageMenu->addAction(tr("运行报告…")), &QAction::triggered, this,
             [this] { LogViewerDialog::open(this, LogViewerDialog::Kind::FlowReports); });
     manageButton->setMenu(manageMenu);
 
@@ -539,8 +539,8 @@ void FlowPanel::rebuild()
                                         [this] { editRule(QString()); }, true));
         for (int i = 0; i < m_store->rules().size(); ++i)
             m_rows->addWidget(createRuleRow(i));
-        m_rows->addWidget(sectionHeader(tr("变量"),
-                                        tr("新建变量：多处需要使用同一个值(例如目标 CRC)时，可定义为变量；"
+        m_rows->addWidget(sectionHeader(tr("全局变量"),
+                                        tr("新建全局变量：多处需要使用同一个值(例如目标 CRC)时，可定义为全局变量；"
                                            "编辑步骤、规则时单击「变量」插入。\n"
                                            "修改变量后，所有引用该变量的位置随之更新"),
                                         [this] { newVariable(); }, true));

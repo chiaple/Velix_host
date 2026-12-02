@@ -78,20 +78,20 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::ChannelSend: return QObject::tr("通道发送");
     case Step::Type::Wait: return QObject::tr("等待");
     case Step::Type::Delay: return QObject::tr("延时");
-    case Step::Type::If: return QObject::tr("判断");
+    case Step::Type::If: return QObject::tr("条件判断");
     case Step::Type::Log: return QObject::tr("日志");
     case Step::Type::Return: return QObject::tr("返回");
     case Step::Type::Call: return QObject::tr("调用");
-    case Step::Type::Transfer: return QObject::tr("传输");
+    case Step::Type::Transfer: return QObject::tr("文件传输");
     case Step::Type::Sound: return QObject::tr("提示音");
     case Step::Type::Repeat: return QObject::tr("循环");
     case Step::Type::Goto: return QObject::tr("跳转");
-    case Step::Type::Set: return QObject::tr("设变量");
-    case Step::Type::Notify: return QObject::tr("提示");
-    case Step::Type::Record: return QObject::tr("记录到表格");
-    case Step::Type::Run: return QObject::tr("运行程序");
+    case Step::Type::Set: return QObject::tr("变量赋值");
+    case Step::Type::Notify: return QObject::tr("弹窗提示");
+    case Step::Type::Record: return QObject::tr("写入表格");
+    case Step::Type::Run: return QObject::tr("执行程序");
     case Step::Type::Http: return QObject::tr("HTTP 请求");
-    case Step::Type::Script: return QObject::tr("运行脚本");
+    case Step::Type::Script: return QObject::tr("执行脚本");
     case Step::Type::Break: return QObject::tr("跳出循环");
     case Step::Type::Continue: return QObject::tr("继续循环");
     }
