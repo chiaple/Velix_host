@@ -7,7 +7,14 @@
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QApplication>
+#include <QElapsedTimer>
 #include <QTest>
+#include <QWheelEvent>
+#include <QTextCursor>
+#include <QTextDocument>
 
 #include "ai/agenttools.h"
 #include "ai/aiclient.h"
@@ -330,19 +337,43 @@ private slots:
         panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
         panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
 
-        auto shownLength = [&panel]() -> int {
+        // 正在推出的卡片把已显示的文字记在 revealedText 属性里(推出时标签里是带透明度的富文本)
+        QLabel *body = nullptr;
+        auto shownLength = [&panel, &body]() -> int {
             for (QLabel *label : panel.findChildren<QLabel *>())
-                if (label->text().startsWith(QChar(0x7532)))
-                    return int(label->text().size());
+                if (label->property("revealedText").toString().startsWith(QChar(0x7532))) {
+                    body = label;
+                    return int(label->property("revealedText").toString().size());
+                }
             return 0;
+        };
+        // 推出过程中出现过半透明的字(淡入)
+        bool sawFading = false;
+        auto sampleFading = [&] {
+            if (body && body->textFormat() == Qt::RichText && body->text().contains(QStringLiteral("rgba(")))
+                sawFading = true;
         };
         // 回复已经全部收到，但文字还在逐步显示：出现过「显示了一部分」的状态
         QTRY_VERIFY(shownLength() > 0);
         QVERIFY2(shownLength() < full.size(), qPrintable(QString::number(shownLength())));
         const int partial = shownLength();
+        sampleFading();
         QTRY_VERIFY(shownLength() > partial);
+        sampleFading();
         // 积压时加速：300 字最多约 kRevealCatchUpMs 多一点就显示完
         QTRY_COMPARE_WITH_TIMEOUT(shownLength(), int(full.size()), AgentPanel::kRevealCatchUpMs * 4);
+        sampleFading();
+        QVERIFY(sawFading);
+        // 淡入结束后切回普通文字：内容完整，选中、复制跟平常一样
+        QTRY_COMPARE(body->textFormat(), Qt::PlainText);
+        QCOMPARE(body->text(), full);
+
+        // Qt 的富文本认 rgba() 颜色(淡入靠它)
+        QTextDocument doc;
+        doc.setHtml(QStringLiteral("<span style=\"color:rgba(10,20,30,64)\">x</span>"));
+        QTextCursor cursor(&doc);
+        cursor.movePosition(QTextCursor::Right);
+        QCOMPARE(cursor.charFormat().foreground().color().alpha(), 64);
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
     }
@@ -417,6 +448,70 @@ private slots:
         config.apiKey.clear();
         config.save();
         QVERIFY(Ai::Config::load().apiKey.isEmpty());
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+    }
+
+    // 新内容出现时滚动条平滑滑到底(经过中间位置)，不是一下子跳到底；用户滚了滚轮就不再自动跟随
+    void panelScrollsSmoothly()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        QString lines;
+        for (int i = 0; i < 60; ++i)
+            lines += QStringLiteral("第 %1 行\\\\n").arg(i);
+        const QString reply = QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"%1\"}}]}\n\ndata: [DONE]\n\n").arg(lines);
+        FakeApi api({reply, reply});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.resize(320, 360);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        QScrollBar *bar = panel.findChild<QScrollArea *>()->verticalScrollBar();
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+
+        // 采样：内容在变长的过程中，出现过「已经离开原位、但还没到底」的中间位置
+        bool sawMiddle = false;
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 4000 && !(bar->maximum() > 0 && bar->value() == bar->maximum()
+                                            && panel.findChildren<QLabel *>().size() > 0 && sawMiddle)) {
+            QTest::qWait(4);
+            if (bar->value() > 0 && bar->value() < bar->maximum())
+                sawMiddle = true;
+        }
+        QVERIFY(bar->maximum() > 0);
+        QVERIFY(sawMiddle);
+        QTRY_COMPARE(bar->value(), bar->maximum());  // 最后停在底部
+
+        // AI 正在输出时用户往上滚：之后新出现的内容不再把视图拉回底部
+        auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
+        auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
+        QTRY_COMPARE(send->text(), QStringLiteral("发送"));
+        const int firstMax = bar->maximum();
+        input->setPlainText(QStringLiteral("再来"));
+        send->click();
+        QTRY_VERIFY(bar->maximum() > firstMax + 40);  // 第二段回复开始出现
+        QWheelEvent wheel(QPointF(10, 10), panel.mapToGlobal(QPointF(10, 10)), QPoint(), QPoint(0, 480),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(panel.findChild<QScrollArea *>()->viewport(), &wheel);
+        QTRY_VERIFY(bar->value() < bar->maximum() - 24);
+        const int userValue = bar->value();
+        const int maxAtWheel = bar->maximum();
+        QTRY_VERIFY(bar->maximum() > maxAtWheel + 40);  // 后面还在出新内容
+        QTest::qWait(AgentPanel::kScrollAnimMs * 2);
+        QCOMPARE(bar->value(), userValue);              // 视图停在用户翻到的位置
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
     }

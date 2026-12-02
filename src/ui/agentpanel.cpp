@@ -139,13 +139,26 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_revealTimer->setTimerType(Qt::PreciseTimer);
     m_revealTimer->setInterval(16);
     connect(m_revealTimer, &QTimer::timeout, this, &AgentPanel::revealTick);
-    // 用户往上翻看时不自动滚到底；滚回底部后恢复
+    m_animClock.start();
+    // 新内容出现时平滑地滑到底；用户往上翻看时不自动跟随，滚回底部后恢复
+    m_scrollAnim = new QPropertyAnimation(m_scroll->verticalScrollBar(), "value", this);
+    m_scrollAnim->setDuration(kScrollAnimMs);
+    m_scrollAnim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_scrollAnim, &QPropertyAnimation::finished, this, [this] { m_scrollingByAnimation = false; });
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
+        if (m_scrollingByAnimation)
+            return;  // 动画在滑：不是用户翻看
         m_stickToBottom = value >= m_scroll->verticalScrollBar()->maximum() - 24;
     });
-    connect(m_scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
         if (m_stickToBottom)
-            m_scroll->verticalScrollBar()->setValue(max);
+            smoothScrollToBottom();
+    });
+    // 用户动了滚轮或拖了滚动条：停下自动滑动，交给用户
+    m_scroll->viewport()->installEventFilter(this);
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::sliderPressed, this, [this] {
+        m_scrollAnim->stop();
+        m_scrollingByAnimation = false;
     });
 
     connect(m_client, &Ai::Client::deltaText, this, [this](const QString &chunk) {
@@ -153,6 +166,9 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
             flushReveal();  // 上一段回复还没显示完：先显示完再开新卡片
             m_streamingLabel = appendMessageCard(tr("AI"), QString(), false);
             m_revealLabel = m_streamingLabel;
+            m_revealPlain.clear();
+            m_revealSolidHtml.clear();
+            m_fading.clear();
         }
         queueReveal(chunk);
     });
@@ -192,6 +208,11 @@ void AgentPanel::refreshConfig()
 
 bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_scroll->viewport() && event->type() == QEvent::Wheel) {
+        m_scrollAnim->stop();
+        m_scrollingByAnimation = false;
+        return QWidget::eventFilter(watched, event);  // 滚轮照常滚，valueChanged 里判断还要不要跟随
+    }
     if (watched == m_input && event->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(event);
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
@@ -287,6 +308,7 @@ void AgentPanel::clearConversation()
     m_revealTimer->stop();
     m_revealPending.clear();
     m_revealLabel = nullptr;
+    m_fading.clear();
     m_pendingTools.clear();
     m_awaitingApproval = false;
     m_history.clear();
@@ -312,13 +334,30 @@ void AgentPanel::setBusy(bool busy)
     m_input->setReadOnly(busy || m_awaitingApproval);
 }
 
-void AgentPanel::scrollToBottom()
+void AgentPanel::scrollToBottom(bool force)
 {
-    m_stickToBottom = true;
-    QTimer::singleShot(0, this, [this] {
-        if (QScrollBar *bar = m_scroll->verticalScrollBar())
-            bar->setValue(bar->maximum());
+    if (force)
+        m_stickToBottom = true;
+    else if (!m_stickToBottom)
+        return;  // 用户往上翻着看：不打扰
+    QTimer::singleShot(0, this, [this] {  // 等新卡片排好版、滚动范围更新后再滑
+        if (m_stickToBottom)
+            smoothScrollToBottom();
     });
+}
+
+void AgentPanel::smoothScrollToBottom()
+{
+    QScrollBar *bar = m_scroll->verticalScrollBar();
+    const int target = bar->maximum();
+    if (bar->value() == target)
+        return;
+    // 正在滑的时候又来了新行：从当前位置接着滑向新的底部，不重头开始，也不跳
+    m_scrollAnim->stop();
+    m_scrollAnim->setStartValue(bar->value());
+    m_scrollAnim->setEndValue(target);
+    m_scrollingByAnimation = true;
+    m_scrollAnim->start();
 }
 
 QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &text, bool isUser)
@@ -343,7 +382,7 @@ QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &t
     layout->addWidget(body);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
     fadeIn(card);
-    scrollToBottom();
+    scrollToBottom(isUser);  // 自己发的消息一定滚到底；AI 的回复只在原本停在底部时跟随
     return body;
 }
 
@@ -355,7 +394,7 @@ void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &de
     label->setWordWrap(true);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
     fadeIn(label);
-    scrollToBottom();
+    scrollToBottom(false);
 }
 
 void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
@@ -420,7 +459,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
 
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
     fadeIn(card);
-    scrollToBottom();
+    scrollToBottom(true);  // 要用户处理的确认卡片：滚到能看见
 }
 
 void AgentPanel::appendErrorCard(const QString &error)
@@ -431,7 +470,7 @@ void AgentPanel::appendErrorCard(const QString &error)
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
-    scrollToBottom();
+    scrollToBottom(false);
 }
 
 void AgentPanel::queueReveal(const QString &chunk)
@@ -446,35 +485,94 @@ void AgentPanel::queueReveal(const QString &chunk)
 
 void AgentPanel::revealTick()
 {
-    if (!m_revealLabel || m_revealPending.isEmpty()) {
+    if (!m_revealLabel) {
         m_revealTimer->stop();
         return;
     }
-    // 按真实经过的时间算这一帧显示几个字：帧率掉了也不会变慢。
-    // 速度 = 基础速度和"积压量在 kRevealCatchUpMs 内追上"两者取大，所以积压多时自然加快
-    const double elapsedMs = double(m_revealClock.restart());
-    const double perSecond = qMax(double(kRevealMinCharsPerSecond),
-                                  m_revealPending.size() * 1000.0 / kRevealCatchUpMs);
-    m_revealCarry += perSecond * elapsedMs / 1000.0;
-    int count = int(m_revealCarry);
-    if (count < 1)
+    if (!m_revealPending.isEmpty()) {
+        // 按真实经过的时间算这一帧显示几个字：帧率掉了也不会变慢。
+        // 速度 = 基础速度和"积压量在 kRevealCatchUpMs 内追上"两者取大，所以积压多时自然加快
+        const double elapsedMs = double(m_revealClock.restart());
+        const double perSecond = qMax(double(kRevealMinCharsPerSecond),
+                                      m_revealPending.size() * 1000.0 / kRevealCatchUpMs);
+        m_revealCarry += perSecond * elapsedMs / 1000.0;
+        int count = qMin(int(m_revealCarry), int(m_revealPending.size()));
+        if (count > 0) {
+            m_revealCarry -= count;
+            const qint64 now = m_animClock.elapsed();
+            int i = 0;
+            while (i < count) {
+                // 一个字一项；表情等四字节字符的两个 QChar 放在一起，不拆开
+                const int width = (m_revealPending.at(i).isHighSurrogate() && i + 1 < m_revealPending.size()) ? 2 : 1;
+                m_fading.append({m_revealPending.mid(i, width), now});
+                i += width;
+            }
+            m_revealPlain += m_revealPending.left(i);
+            m_revealPending.remove(0, i);
+        }
+    } else {
+        m_revealClock.restart();
+    }
+    renderReveal();
+    if (m_revealPending.isEmpty() && m_fading.isEmpty())
+        finishRevealLabel();
+}
+
+void AgentPanel::renderReveal()
+{
+    // 淡入完的字并进不透明的部分，后面不用再算
+    const qint64 now = m_animClock.elapsed();
+    while (!m_fading.isEmpty() && now - m_fading.first().shownAt >= kCharFadeMs)
+        m_revealSolidHtml += m_fading.takeFirst().text.toHtmlEscaped();
+    if (!m_revealLabel)
         return;
-    m_revealCarry -= count;
-    count = qMin(count, int(m_revealPending.size()));
-    if (count < m_revealPending.size() && m_revealPending.at(count - 1).isHighSurrogate())
-        ++count;  // 不把一个表情等四字节字符拆成两半
-    m_revealLabel->setText(m_revealLabel->text() + m_revealPending.left(count));
-    m_revealPending.remove(0, count);
-    if (m_revealPending.isEmpty())
-        m_revealTimer->stop();
+    if (m_fading.isEmpty() && m_revealPending.isEmpty())
+        return;  // 交给 finishRevealLabel
+    // 正在淡入的字：透明度分 8 档，相邻同一档的字合成一段，减少要排版的标签数量
+    const QColor base = m_revealLabel->palette().color(QPalette::WindowText);
+    QString html = QStringLiteral("<div style=\"white-space:pre-wrap\">") + m_revealSolidHtml;
+    int bucket = -1;
+    QString run;
+    auto flushRun = [&] {
+        if (run.isEmpty())
+            return;
+        const int alpha = qBound(0, (bucket + 1) * 255 / 8, 255);
+        html += QStringLiteral("<span style=\"color:rgba(%1,%2,%3,%4)\">%5</span>")
+                    .arg(base.red()).arg(base.green()).arg(base.blue()).arg(alpha).arg(run.toHtmlEscaped());
+        run.clear();
+    };
+    for (const FadingChar &c : std::as_const(m_fading)) {
+        const double progress = qBound(0.0, double(now - c.shownAt) / kCharFadeMs, 1.0);
+        const int b = qMin(7, int(progress * 8));
+        if (b != bucket) {
+            flushRun();
+            bucket = b;
+        }
+        run += c.text;
+    }
+    flushRun();
+    html += QStringLiteral("</div>");
+    m_revealLabel->setTextFormat(Qt::RichText);
+    m_revealLabel->setText(html);
+    m_revealLabel->setProperty("revealedText", m_revealPlain);
+}
+
+void AgentPanel::finishRevealLabel()
+{
+    m_revealTimer->stop();
+    m_fading.clear();
+    if (!m_revealLabel)
+        return;
+    m_revealLabel->setTextFormat(Qt::PlainText);
+    m_revealLabel->setText(m_revealPlain);
+    m_revealLabel->setProperty("revealedText", m_revealPlain);
 }
 
 void AgentPanel::flushReveal()
 {
-    m_revealTimer->stop();
-    if (m_revealLabel && !m_revealPending.isEmpty())
-        m_revealLabel->setText(m_revealLabel->text() + m_revealPending);
+    m_revealPlain += m_revealPending;
     m_revealPending.clear();
+    finishRevealLabel();
 }
 
 void AgentPanel::fadeIn(QWidget *widget)
