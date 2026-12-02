@@ -46,6 +46,7 @@ class SettingsDialog : public QDialog
 
 public:
     explicit SettingsDialog(const SettingsActions &actions, QWidget *parent = nullptr);
+    void selectAiPage();
 
 private:
     QWidget *makeIntroPage(const QString &title, const QString &description,
@@ -57,8 +58,11 @@ private:
     QWidget *makeAboutPage();
     QWidget *makeLogPage();
     QWidget *makeServerPage(const SettingsActions &actions);
+    QWidget *makeAiPage();
     QWidget *makePluginPage(const SettingsActions &actions);
     std::function<void()> m_applyServer;  // 「应用」「确定」时把服务器页的设置存下来
+    std::function<void()> m_applyAi;      // 「应用」「确定」时把 AI 助手设置存下来
+    int m_aiPageRow = -1;
 
     QListWidget *m_categories = nullptr;
     QStackedWidget *m_pages = nullptr;

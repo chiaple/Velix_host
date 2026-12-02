@@ -1,0 +1,401 @@
+#include "ui/agentpanel.h"
+
+#include <QCheckBox>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace {
+
+constexpr int kTerminalAttachLines = 40;
+
+} // namespace
+
+AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
+    : QWidget(parent)
+    , m_host(host)
+    , m_client(new Ai::Client(this))
+{
+    // ---- 顶部栏：模型状态 + 配置 + 清空 ----
+    m_modelLabel = new QLabel(this);
+    m_modelLabel->setProperty("role", "commandContent");
+    m_modelLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    auto *configBtn = new QPushButton(tr("配置"), this);
+    configBtn->setObjectName(QStringLiteral("aiConfigButton"));
+    configBtn->setProperty("size", "small");
+    connect(configBtn, &QPushButton::clicked, this, &AgentPanel::configureRequested);
+
+    auto *clearBtn = new QPushButton(tr("清空"), this);
+    clearBtn->setObjectName(QStringLiteral("aiClearButton"));
+    clearBtn->setProperty("size", "small");
+    connect(clearBtn, &QPushButton::clicked, this, &AgentPanel::clearConversation);
+
+    auto *topRow = new QHBoxLayout;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(6);
+    topRow->addWidget(m_modelLabel, 1);
+    topRow->addWidget(configBtn);
+    topRow->addWidget(clearBtn);
+
+    // ---- 对话区 ----
+    m_scroll = new QScrollArea(this);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    m_chatBody = new QWidget;
+    m_chatLayout = new QVBoxLayout(m_chatBody);
+    m_chatLayout->setContentsMargins(0, 4, 0, 4);
+    m_chatLayout->setSpacing(8);
+
+    // 空状态欢迎卡 + 快捷提问
+    m_welcome = new QFrame(m_chatBody);
+    m_welcome->setProperty("role", "commandRow");
+    auto *welcomeLayout = new QVBoxLayout(m_welcome);
+    welcomeLayout->setContentsMargins(10, 10, 10, 10);
+    welcomeLayout->setSpacing(8);
+    auto *welcomeTitle = new QLabel(tr("Velix AI 调试助手"), m_welcome);
+    welcomeTitle->setProperty("role", "sectionTitle");
+    auto *welcomeDesc = new QLabel(
+        tr("接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n"
+           "只读查询自动执行，修改流程、变量或向设备发指令前会弹出确认卡片。"),
+        m_welcome);
+    welcomeDesc->setProperty("role", "note");
+    welcomeDesc->setWordWrap(true);
+    welcomeLayout->addWidget(welcomeTitle);
+    welcomeLayout->addWidget(welcomeDesc);
+
+    const QList<QPair<QString, QString>> quickPrompts = {
+        {tr("分析最近终端日志"), tr("请查看最近的终端日志，帮我分析设备当前状态和可能的问题。")},
+        {tr("检查并优化当前流程"), tr("请读取当前自动化方案，检查现有流程是否有潜在问题，并给出优化建议。")},
+        {tr("生成新自动化流程"), tr("我想新建一个自动化流程，请先查看当前方案的全局变量和文件列表，再引导我描述需求。")},
+    };
+    for (const auto &[label, prompt] : quickPrompts) {
+        auto *btn = new QPushButton(label, m_welcome);
+        btn->setProperty("size", "small");
+        connect(btn, &QPushButton::clicked, this, [this, prompt] { sendUserInput(prompt); });
+        welcomeLayout->addWidget(btn);
+    }
+
+    m_chatLayout->addWidget(m_welcome);
+    m_chatLayout->addStretch();
+    m_scroll->setWidget(m_chatBody);
+
+    // ---- 底部输入区 ----
+    m_input = new QPlainTextEdit(this);
+    m_input->setObjectName(QStringLiteral("aiPromptInput"));
+    m_input->setPlaceholderText(tr("输入问题或需求（Enter 发送，Shift+Enter 换行）…"));
+    m_input->setFixedHeight(72);
+    m_input->installEventFilter(this);
+
+    m_attachTerminal = new QCheckBox(tr("附带终端日志"), this);
+    m_attachTerminal->setToolTip(tr("发送时自动附带最近 %1 行终端输出作为上下文").arg(kTerminalAttachLines));
+
+    m_sendButton = new QPushButton(tr("发送"), this);
+    m_sendButton->setObjectName(QStringLiteral("aiSendButton"));
+    m_sendButton->setProperty("role", "primary");
+    m_sendButton->setProperty("size", "small");
+    connect(m_sendButton, &QPushButton::clicked, this, [this] {
+        if (m_client->isBusy()) {
+            m_client->abort();
+            m_pendingTools.clear();
+            m_streamingLabel = nullptr;
+            setBusy(false);
+            appendErrorCard(tr("已停止生成"));
+            return;
+        }
+        sendUserInput();
+    });
+
+    auto *bottomRow = new QHBoxLayout;
+    bottomRow->setContentsMargins(0, 0, 0, 0);
+    bottomRow->setSpacing(6);
+    bottomRow->addWidget(m_attachTerminal);
+    bottomRow->addStretch();
+    bottomRow->addWidget(m_sendButton);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(6, 6, 6, 6);
+    layout->setSpacing(6);
+    layout->addLayout(topRow);
+    layout->addWidget(m_scroll, 1);
+    layout->addWidget(m_input);
+    layout->addLayout(bottomRow);
+
+    // ---- 客户端信号 ----
+    connect(m_client, &Ai::Client::deltaText, this, [this](const QString &chunk) {
+        if (!m_streamingLabel)
+            m_streamingLabel = appendMessageCard(tr("AI"), QString(), false);
+        m_streamingLabel->setText(m_streamingLabel->text() + chunk);
+        scrollToBottom();
+    });
+    connect(m_client, &Ai::Client::responseFinished, this, [this](const Ai::Message &assistantMsg) {
+        m_streamingLabel = nullptr;
+        m_history.append(assistantMsg);
+        if (assistantMsg.toolCalls.isEmpty()) {
+            setBusy(false);
+            return;
+        }
+        m_pendingTools = assistantMsg.toolCalls;
+        processNextPendingTool();
+    });
+    connect(m_client, &Ai::Client::errorOccurred, this, [this](const QString &err) {
+        m_streamingLabel = nullptr;
+        m_pendingTools.clear();
+        setBusy(false);
+        appendErrorCard(err);
+    });
+
+    refreshConfig();
+}
+
+void AgentPanel::refreshConfig()
+{
+    m_config = Ai::Config::load();
+    QString reason;
+    if (m_config.isReady(&reason)) {
+        m_modelLabel->setText(tr("模型：%1").arg(m_config.model));
+        m_modelLabel->setToolTip(m_config.endpointUrl().toString());
+    } else {
+        m_modelLabel->setText(tr("未配置 API"));
+        m_modelLabel->setToolTip(reason);
+    }
+}
+
+bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_input && event->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+            && !(ke->modifiers() & Qt::ShiftModifier)) {
+            if (!m_client->isBusy() && m_pendingTools.isEmpty())
+                sendUserInput();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void AgentPanel::sendUserInput(const QString &overridePrompt)
+{
+    if (m_client->isBusy() || !m_pendingTools.isEmpty())
+        return;
+
+    m_config = Ai::Config::load();
+    QString reason;
+    if (!m_config.isReady(&reason)) {
+        appendErrorCard(reason);
+        return;
+    }
+
+    const QString text = overridePrompt.isEmpty() ? m_input->toPlainText().trimmed() : overridePrompt.trimmed();
+    if (text.isEmpty())
+        return;
+    if (overridePrompt.isEmpty())
+        m_input->clear();
+
+    m_welcome->hide();
+    appendMessageCard(tr("你"), text, true);
+
+    QString contentForModel = text;
+    if (m_attachTerminal->isChecked() && m_host.readRecentTerminal) {
+        const QStringList lines = m_host.readRecentTerminal(kTerminalAttachLines);
+        if (!lines.isEmpty()) {
+            contentForModel += QStringLiteral("\n\n[Recent terminal output]\n") + lines.join(QLatin1Char('\n'));
+        }
+    }
+
+    if (m_history.isEmpty()) {
+        QString sys = Ai::defaultSystemPrompt();
+        if (!m_config.extraSystemPrompt.trimmed().isEmpty())
+            sys += QStringLiteral("\n\n## User Custom Instructions\n") + m_config.extraSystemPrompt.trimmed();
+        m_history.append(Ai::Message{QStringLiteral("system"), sys, {}, {}, {}});
+    }
+    m_history.append(Ai::Message{QStringLiteral("user"), contentForModel, {}, {}, {}});
+    m_stepCount = 0;
+    startModelTurn();
+}
+
+void AgentPanel::startModelTurn()
+{
+    if (m_stepCount >= kMaxAgentSteps) {
+        setBusy(false);
+        appendErrorCard(tr("已达到单次对话最大工具调用步数（%1 步），请继续追问以接着执行").arg(kMaxAgentSteps));
+        return;
+    }
+    ++m_stepCount;
+    setBusy(true);
+    m_streamingLabel = nullptr;
+    m_client->send(m_config, m_history, Ai::defaultTools());
+}
+
+void AgentPanel::processNextPendingTool()
+{
+    while (!m_pendingTools.isEmpty()) {
+        const Ai::ToolCall call = m_pendingTools.takeFirst();
+        if (Ai::toolRequiresApproval(call.name)) {
+            setBusy(false);
+            appendApprovalCard(call);
+            return;
+        }
+        const Ai::ToolResult res = Ai::executeTool(call, m_host);
+        appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(180));
+        m_history.append(Ai::Message{QStringLiteral("tool"), res.output, {}, call.id, call.name});
+    }
+    startModelTurn();
+}
+
+void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText)
+{
+    m_history.append(Ai::Message{QStringLiteral("tool"), resultText, {}, call.id, call.name});
+    processNextPendingTool();
+}
+
+void AgentPanel::clearConversation()
+{
+    m_client->abort();
+    m_pendingTools.clear();
+    m_history.clear();
+    m_streamingLabel = nullptr;
+    setBusy(false);
+
+    // 删除除欢迎卡和末尾 stretch 外的所有消息卡片
+    while (m_chatLayout->count() > 2) {
+        QLayoutItem *item = m_chatLayout->takeAt(1);
+        if (QWidget *w = item->widget())
+            w->deleteLater();
+        delete item;
+    }
+    m_welcome->show();
+}
+
+void AgentPanel::setBusy(bool busy)
+{
+    m_sendButton->setText(busy ? tr("停止") : tr("发送"));
+    m_input->setReadOnly(busy);
+}
+
+void AgentPanel::scrollToBottom()
+{
+    QTimer::singleShot(0, this, [this] {
+        if (QScrollBar *bar = m_scroll->verticalScrollBar())
+            bar->setValue(bar->maximum());
+    });
+}
+
+QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &text, bool isUser)
+{
+    auto *card = new QFrame(m_chatBody);
+    card->setProperty("role", "commandRow");
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(8, 6, 8, 6);
+    layout->setSpacing(4);
+
+    auto *tag = new QLabel(senderTag, card);
+    tag->setProperty("role", isUser ? "sectionTitle" : "commandTag");
+    tag->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
+    auto *body = new QLabel(text, card);
+    body->setTextFormat(Qt::PlainText);
+    body->setWordWrap(true);
+    body->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    body->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    layout->addWidget(tag);
+    layout->addWidget(body);
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    scrollToBottom();
+    return body;
+}
+
+void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &detail)
+{
+    auto *label = new QLabel(ok ? tr("✓ %1").arg(title) : tr("✕ %1").arg(title), m_chatBody);
+    label->setProperty("role", "commandContent");
+    label->setToolTip(detail);
+    label->setWordWrap(true);
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
+    scrollToBottom();
+}
+
+void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
+{
+    auto *card = new QFrame(m_chatBody);
+    card->setProperty("role", "commandRow");
+    auto *layout = new QVBoxLayout(card);
+    layout->setContentsMargins(10, 8, 10, 8);
+    layout->setSpacing(6);
+
+    auto *title = new QLabel(tr("待确认操作：%1").arg(Ai::toolDisplayTitle(call.name)), card);
+    title->setProperty("role", "sectionTitle");
+
+    auto *preview = new QLabel(Ai::describeApproval(call), card);
+    preview->setTextFormat(Qt::PlainText);
+    preview->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    preview->setWordWrap(true);
+    preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
+    auto *status = new QLabel(card);
+    status->setProperty("role", "commandContent");
+    status->hide();
+
+    auto *approveBtn = new QPushButton(tr("批准执行"), card);
+    approveBtn->setProperty("role", "primary");
+    approveBtn->setProperty("size", "small");
+    auto *rejectBtn = new QPushButton(tr("拒绝"), card);
+    rejectBtn->setProperty("size", "small");
+
+    auto *btnRow = new QHBoxLayout;
+    btnRow->addStretch();
+    btnRow->addWidget(rejectBtn);
+    btnRow->addWidget(approveBtn);
+
+    layout->addWidget(title);
+    layout->addWidget(preview);
+    layout->addWidget(status);
+    layout->addLayout(btnRow);
+
+    connect(approveBtn, &QPushButton::clicked, this, [this, call, approveBtn, rejectBtn, status] {
+        approveBtn->setEnabled(false);
+        rejectBtn->setEnabled(false);
+        approveBtn->hide();
+        rejectBtn->hide();
+        const Ai::ToolResult res = Ai::executeTool(call, m_host);
+        status->setText(res.ok ? tr("✓ 已执行：%1").arg(res.output) : tr("✕ 执行失败：%1").arg(res.output));
+        status->show();
+        finishPendingTool(call, res.output);
+    });
+    connect(rejectBtn, &QPushButton::clicked, this, [this, call, approveBtn, rejectBtn, status] {
+        approveBtn->setEnabled(false);
+        rejectBtn->setEnabled(false);
+        approveBtn->hide();
+        rejectBtn->hide();
+        status->setText(tr("已拒绝执行"));
+        status->show();
+        finishPendingTool(call, QStringLiteral("User declined to execute this action."));
+    });
+
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    scrollToBottom();
+}
+
+void AgentPanel::appendErrorCard(const QString &error)
+{
+    auto *label = new QLabel(error, m_chatBody);
+    label->setProperty("role", "hint");
+    label->setProperty("error", true);
+    label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
+    scrollToBottom();
+}

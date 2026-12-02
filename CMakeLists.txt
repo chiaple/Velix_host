@@ -292,6 +292,12 @@ qt_add_library(velixcore STATIC
     src/automation/describe.cpp
     src/automation/variables.h
     src/automation/variables.cpp
+    src/ai/aiconfig.h
+    src/ai/aiconfig.cpp
+    src/ai/aiclient.h
+    src/ai/aiclient.cpp
+    src/ai/agenttools.h
+    src/ai/agenttools.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
@@ -481,6 +487,8 @@ qt_add_executable(appVelixHost
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h
     src/ui/sidebar.cpp
+    src/ui/agentpanel.h
+    src/ui/agentpanel.cpp
     src/ui/commandpanel.h
     src/ui/commandpanel.cpp
     src/ui/flowpanel.h
@@ -1127,6 +1135,10 @@ target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Con
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 add_test(NAME tst_bode COMMAND tst_bode)
 
+qt_add_executable(tst_ai tests/tst_ai.cpp)
+target_link_libraries(tst_ai PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_ai COMMAND tst_ai)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1135,5 +1147,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai
                       PROPERTIES WIN32_EXECUTABLE FALSE)

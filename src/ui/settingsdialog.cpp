@@ -19,6 +19,7 @@
 #include <QListWidget>
 #include <QFormLayout>
 #include <QSpinBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QSettings>
@@ -27,6 +28,8 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include "ai/aiclient.h"
+#include "ai/aiconfig.h"
 #include "comm/updatechecker.h"
 #include "data/language.h"
 #include "ui/appearancedialog.h"
@@ -86,11 +89,13 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
         {tr("数据"), makeDataPage(actions)},
         {tr("日志"), makeLogPage()},
         {tr("服务器"), makeServerPage(actions)},
+        {tr("AI 助手"), makeAiPage()},
         {tr("插件"), makePluginPage(actions)},
         {tr("更新"), makeUpdatePage(actions)},
         {tr("配置备份"), makeConfigPage(actions)},
         {tr("关于"), makeAboutPage()},
     };
+    m_aiPageRow = 7;
     for (const auto &[title, widget] : pages) {
         m_categories->addItem(title);
         if (widget == m_appearance) {
@@ -121,6 +126,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     auto applyAll = [this] {
         if (m_applyServer)
             m_applyServer();
+        if (m_applyAi)
+            m_applyAi();
         if (m_timelineSmooth)
             Smoothing::setTimeline(m_timelineSmooth->isChecked());
         if (m_axisSmooth)
@@ -631,5 +638,129 @@ QWidget *SettingsDialog::makeAboutPage()
         QDesktopServices::openUrl(UpdateChecker::website());
     });
     layout->insertWidget(layout->count() - 1, website, 0, Qt::AlignLeft);
+    return widget;
+}
+
+void SettingsDialog::selectAiPage()
+{
+    if (m_aiPageRow >= 0 && m_categories)
+        m_categories->setCurrentRow(m_aiPageRow);
+}
+
+QWidget *SettingsDialog::makeAiPage()
+{
+    auto *widget = page(
+        tr("AI 助手"),
+        tr("接入你自己购买的 API Key（支持 OpenAI 兼容接口和 Anthropic Claude，也支持本地 Ollama）。"
+           "API Key 仅保存在本机，不会随方案或配置导出。"),
+        m_pages);
+    auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
+
+    const Ai::Config current = Ai::Config::load();
+    auto *form = new QFormLayout;
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(10);
+
+    auto *providerBox = new QComboBox(widget);
+    for (const Ai::ProviderPreset &p : Ai::Config::presets())
+        providerBox->addItem(p.name, p.id);
+    providerBox->setCurrentIndex(qMax(0, providerBox->findData(current.providerId)));
+
+    auto *formatBox = new QComboBox(widget);
+    formatBox->addItem(tr("OpenAI 兼容 (/chat/completions)"), int(Ai::ApiFormat::OpenAi));
+    formatBox->addItem(tr("Anthropic (/v1/messages)"), int(Ai::ApiFormat::Anthropic));
+    formatBox->setCurrentIndex(qMax(0, formatBox->findData(int(current.format))));
+
+    auto *baseUrlEdit = new QLineEdit(current.baseUrl, widget);
+    baseUrlEdit->setPlaceholderText(QStringLiteral("https://api.deepseek.com/v1"));
+
+    auto *apiKeyEdit = new QLineEdit(current.apiKey, widget);
+    apiKeyEdit->setEchoMode(QLineEdit::Password);
+    apiKeyEdit->setPlaceholderText(tr("sk-...（本地 Ollama 可留空）"));
+    auto *toggleKeyBtn = new QPushButton(tr("显示"), widget);
+    toggleKeyBtn->setProperty("size", "small");
+    connect(toggleKeyBtn, &QPushButton::clicked, widget, [apiKeyEdit, toggleKeyBtn] {
+        const bool hidden = apiKeyEdit->echoMode() == QLineEdit::Password;
+        apiKeyEdit->setEchoMode(hidden ? QLineEdit::Normal : QLineEdit::Password);
+        toggleKeyBtn->setText(hidden ? tr("隐藏") : tr("显示"));
+    });
+    auto *keyRow = new QHBoxLayout;
+    keyRow->setContentsMargins(0, 0, 0, 0);
+    keyRow->addWidget(apiKeyEdit, 1);
+    keyRow->addWidget(toggleKeyBtn);
+
+    auto *modelEdit = new QLineEdit(current.model, widget);
+    modelEdit->setPlaceholderText(QStringLiteral("deepseek-chat"));
+
+    auto *extraPromptEdit = new QPlainTextEdit(current.extraSystemPrompt, widget);
+    extraPromptEdit->setPlaceholderText(tr("可选；例如补充你的下位机协议约定、常用指令或项目背景"));
+    extraPromptEdit->setFixedHeight(84);
+
+    // 切换服务商预设时自动填充接口格式、地址和默认模型（自定义除外）
+    connect(providerBox, &QComboBox::activated, widget, [=] {
+        const Ai::ProviderPreset p = Ai::Config::presetById(providerBox->currentData().toString());
+        if (p.id == QLatin1String("custom"))
+            return;
+        formatBox->setCurrentIndex(qMax(0, formatBox->findData(int(p.format))));
+        baseUrlEdit->setText(p.baseUrl);
+        modelEdit->setText(p.defaultModel);
+    });
+
+    auto readConfig = [=]() -> Ai::Config {
+        Ai::Config cfg = Ai::Config::load();
+        cfg.providerId = providerBox->currentData().toString();
+        cfg.format = Ai::ApiFormat(formatBox->currentData().toInt());
+        cfg.baseUrl = baseUrlEdit->text().trimmed();
+        cfg.apiKey = apiKeyEdit->text().trimmed();
+        cfg.model = modelEdit->text().trimmed();
+        cfg.extraSystemPrompt = extraPromptEdit->toPlainText();
+        return cfg;
+    };
+
+    auto *testBtn = new QPushButton(tr("测试连接"), widget);
+    auto *testStatus = new QLabel(widget);
+    testStatus->setProperty("role", "hint");
+    testStatus->setWordWrap(true);
+    auto *testClient = new Ai::Client(widget);
+    connect(testClient, &Ai::Client::responseFinished, widget, [testBtn, testStatus](const Ai::Message &msg) {
+        testBtn->setEnabled(true);
+        testStatus->setProperty("error", false);
+        testStatus->setText(tr("连接成功：%1").arg(msg.content.trimmed().left(80)));
+    });
+    connect(testClient, &Ai::Client::errorOccurred, widget, [testBtn, testStatus](const QString &err) {
+        testBtn->setEnabled(true);
+        testStatus->setProperty("error", true);
+        testStatus->setText(tr("连接失败：%1").arg(err));
+    });
+    connect(testBtn, &QPushButton::clicked, widget, [readConfig, testBtn, testStatus, testClient] {
+        const Ai::Config cfg = readConfig();
+        QString reason;
+        if (!cfg.isReady(&reason)) {
+            testStatus->setProperty("error", true);
+            testStatus->setText(reason);
+            return;
+        }
+        testBtn->setEnabled(false);
+        testStatus->setProperty("error", false);
+        testStatus->setText(tr("正在测试连接…"));
+        testClient->testConnection(cfg);
+    });
+
+    auto *testRow = new QHBoxLayout;
+    testRow->setContentsMargins(0, 0, 0, 0);
+    testRow->addWidget(testBtn);
+    testRow->addWidget(testStatus, 1);
+
+    form->addRow(tr("服务商预设"), providerBox);
+    form->addRow(tr("接口协议"), formatBox);
+    form->addRow(tr("接口地址"), baseUrlEdit);
+    form->addRow(tr("API Key"), keyRow);
+    form->addRow(tr("模型名称"), modelEdit);
+    form->addRow(tr("附加提示词"), extraPromptEdit);
+    form->addRow(QString(), testRow);
+
+    layout->insertLayout(layout->count() - 1, form);
+
+    m_applyAi = [readConfig] { readConfig().save(); };
     return widget;
 }

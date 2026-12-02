@@ -9,6 +9,7 @@
 
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
+#include "ui/agentpanel.h"
 #include "ui/pluginmanager.h"
 
 #include <QCoreApplication>
@@ -642,52 +643,7 @@ void MainWindow::setupToolBar()
     config->setObjectName(QStringLiteral("settingsButton"));
     m_settingsButton = config;
     config->setToolTip(tr("打开设置窗口"));
-    connect(config, &QPushButton::clicked, this, [this] {
-        SettingsActions actions;
-        actions.loadProtocols = [this] { return m_customProtocols->toJson(); };
-        actions.saveProtocols = [this](const QJsonArray &array, QString *error) {
-            if (!m_customProtocols->fromJson(array, error))
-                return false;
-            m_customProtocols->save();
-            refreshProtocolBox();
-            m_console->appendInfo(tr("自定义协议已更新"));
-            return true;
-        };
-        actions.checkUpdates = [this] { checkForUpdates(false); };
-        actions.exportCsv = [this] { exportCsv(); };
-        actions.editChannelProfiles = [this] {
-            // 从设置窗口里打开：挂在当前的窗口(设置窗口)上，关了回到设置
-            ChannelProfilesDialog profiles(m_workspace->channelProfiles(), m_store,
-                                           QApplication::activeWindow() ? QApplication::activeWindow() : this);
-            profiles.exec();
-        };
-        actions.bufferFrames = [this] { return m_store->capacity(); };
-        actions.setBufferFrames = [this](qsizetype frames) {
-            m_store->setCapacity(frames);
-            QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
-        };
-        actions.pluginsLoaded = [this] { return m_plugins->loaded(); };
-        actions.pluginErrors = [this] { return m_plugins->errors(); };
-        actions.serverConfig = [this] { return m_bridge->config(); };
-        actions.setServerConfig = [this](const ServerBridge::Config &config) {
-            config.save();
-            m_bridge->setConfig(config);
-        };
-        actions.serverState = [this] { return m_bridge->stateText(); };
-        actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
-        actions.setFunctionMaxDelay = [this](int ms) {
-            m_functions->setMaxDelayMs(ms);
-            QSettings().setValue(QStringLiteral("functions/maxDelayMs"), m_functions->maxDelayMs());
-        };
-        actions.exportConfig = [this] { exportConfig(); };
-        actions.importConfig = [this] { importConfig(); };
-        actions.restoreImport = [this] {
-            importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
-        };
-        actions.restoreImportAvailable = QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix"));
-        SettingsDialog dialog(actions, this);
-        dialog.exec();
-    });
+    connect(config, &QPushButton::clicked, this, [this] { openSettingsDialog(false); });
 
 
     bar->addWidget(spacer);
@@ -700,6 +656,58 @@ void MainWindow::setupToolBar()
     if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button")))
         connect(extension, &QToolButton::toggled, bar, qOverload<>(&QWidget::update));
     bar->installEventFilter(this);  // 工具栏的底色在 eventFilter 里画
+}
+
+void MainWindow::openSettingsDialog(bool focusAi)
+{
+    SettingsActions actions;
+    actions.loadProtocols = [this] { return m_customProtocols->toJson(); };
+    actions.saveProtocols = [this](const QJsonArray &array, QString *error) {
+        if (!m_customProtocols->fromJson(array, error))
+            return false;
+        m_customProtocols->save();
+        refreshProtocolBox();
+        m_console->appendInfo(tr("自定义协议已更新"));
+        return true;
+    };
+    actions.checkUpdates = [this] { checkForUpdates(false); };
+    actions.exportCsv = [this] { exportCsv(); };
+    actions.editChannelProfiles = [this] {
+        // 从设置窗口里打开：挂在当前的窗口(设置窗口)上，关了回到设置
+        ChannelProfilesDialog profiles(m_workspace->channelProfiles(), m_store,
+                                       QApplication::activeWindow() ? QApplication::activeWindow() : this);
+        profiles.exec();
+    };
+    actions.bufferFrames = [this] { return m_store->capacity(); };
+    actions.setBufferFrames = [this](qsizetype frames) {
+        m_store->setCapacity(frames);
+        QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
+    };
+    actions.pluginsLoaded = [this] { return m_plugins->loaded(); };
+    actions.pluginErrors = [this] { return m_plugins->errors(); };
+    actions.serverConfig = [this] { return m_bridge->config(); };
+    actions.setServerConfig = [this](const ServerBridge::Config &config) {
+        config.save();
+        m_bridge->setConfig(config);
+    };
+    actions.serverState = [this] { return m_bridge->stateText(); };
+    actions.functionMaxDelay = [this] { return m_functions->maxDelayMs(); };
+    actions.setFunctionMaxDelay = [this](int ms) {
+        m_functions->setMaxDelayMs(ms);
+        QSettings().setValue(QStringLiteral("functions/maxDelayMs"), m_functions->maxDelayMs());
+    };
+    actions.exportConfig = [this] { exportConfig(); };
+    actions.importConfig = [this] { importConfig(); };
+    actions.restoreImport = [this] {
+        importConfigFile(layoutFilePath() + QStringLiteral(".before-import.velix"));
+    };
+    actions.restoreImportAvailable = QFile::exists(layoutFilePath() + QStringLiteral(".before-import.velix"));
+    SettingsDialog dialog(actions, this);
+    if (focusAi)
+        dialog.selectAiPage();
+    dialog.exec();
+    if (m_agentPanel)
+        m_agentPanel->refreshConfig();
 }
 
 void MainWindow::setupTitleBar(QToolBar *bar)
@@ -851,8 +859,71 @@ void MainWindow::setupCentralArea()
     auto *channelPanel = new ChannelPanel(m_store, m_functions, this);
     channelPanel->setChannelProfiles(m_workspace->channelProfiles());
     channelPanel->setTimeWindow(m_workspace->timeWindow());  // 设了 Δt 时列表里多一行「帧间隔」
+    Ai::ToolHost agentHost;
+    agentHost.automation = m_automation;
+    agentHost.commands = m_commands;
+    agentHost.files = m_files;
+    agentHost.readChannels = [this]() {
+        QList<QPair<QString, double>> list;
+        if (!m_store)
+            return list;
+        list.reserve(m_store->count());
+        for (int i = 0; i < m_store->count(); ++i) {
+            const auto &ch = m_store->channel(i);
+            list.append({ch.name, double(m_store->latestValue(i))});
+        }
+        return list;
+    };
+    agentHost.readRecentTerminal = [this](int maxLines) {
+        if (maxLines <= 0 || m_recentTerminalLines.isEmpty())
+            return QStringList{};
+        const int start = qMax(0, int(m_recentTerminalLines.size()) - maxLines);
+        return m_recentTerminalLines.mid(start);
+    };
+    agentHost.sendToDevice = [this](const QString &data, bool isHex, const QByteArray &lineEnding, QString *error) {
+        if (!activeSource()) {
+            if (error)
+                *error = tr("未连接设备，无法发送指令");
+            return false;
+        }
+        Command cmd;
+        cmd.format = isHex ? Command::Format::Hex : Command::Format::Text;
+        cmd.content = data;
+        cmd.lineEnding = lineEnding;
+        bool ok = false;
+        const QByteArray bytes = cmd.payload(&ok);
+        if (!ok || bytes.isEmpty()) {
+            if (error)
+                *error = isHex ? tr("十六进制格式无效") : tr("指令内容为空");
+            return false;
+        }
+        sendToDevice(bytes);
+        return true;
+    };
+    agentHost.startFlow = [this](const QString &flowId, QString *error) {
+        if (!m_automation || !m_automation->findFlow(flowId)) {
+            if (error)
+                *error = tr("找不到指定流程");
+            return false;
+        }
+        if (!activeSource()) {
+            if (error)
+                *error = tr("未连接设备，无法运行流程");
+            return false;
+        }
+        if (m_runner && m_runner->isRunning()) {
+            if (error)
+                *error = tr("已有流程正在运行");
+            return false;
+        }
+        startFlow(flowId);
+        return true;
+    };
+    m_agentPanel = new AgentPanel(agentHost, this);
+    connect(m_agentPanel, &AgentPanel::configureRequested, this, [this] { openSettingsDialog(true); });
+
     m_sidebar = new SideBar(channelPanel, m_commandPanel, m_flowPanel,
-                            m_filePanel, this);
+                            m_filePanel, m_agentPanel, this);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
     auto *expandWorkspace = new QToolButton(this);
@@ -870,7 +941,7 @@ void MainWindow::setupCentralArea()
     expandSidebar->setObjectName(QStringLiteral("sidebarToggle"));
     expandSidebar->setAutoRaise(true);
     Theme::setButtonIcon(expandSidebar, QStringLiteral("chevrons-left"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
-    expandSidebar->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
+    expandSidebar->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件、AI)"));
     connect(expandSidebar, &QToolButton::clicked, this, [this] { m_sidebar->setCollapsed(false); });
     auto *expandLayout = new QHBoxLayout(m_expandSidebar);
     expandLayout->setContentsMargins(0, 0, 0, 0);
@@ -1291,6 +1362,9 @@ void MainWindow::wireLogs()
     connect(AppLog::notifier(), &AppLog::Notifier::appended, this,
             [this](quint64, const QDateTime &, const QString &text) { maybeRecordEvent(text); }, Qt::QueuedConnection);
     connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
+        m_recentTerminalLines.append(marker + QLatin1Char(' ') + text);
+        if (m_recentTerminalLines.size() > 200)
+            m_recentTerminalLines.remove(0, m_recentTerminalLines.size() - 200);
         maybeRecordEvent(text);
         // 流程运行中：自动化的日志也记进这次的报告
         if (marker == QStringLiteral("⚙"))

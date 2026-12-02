@@ -1,0 +1,243 @@
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTest>
+
+#include "ai/agenttools.h"
+#include "ai/aiclient.h"
+#include "ai/aiconfig.h"
+#include "automation/automationstore.h"
+#include "data/commandstore.h"
+#include "data/filestore.h"
+
+class TestAi : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void configPresetsAndEndpoints()
+    {
+        const auto presets = Ai::Config::presets();
+        QVERIFY(presets.size() >= 6);
+
+        const auto deepseek = Ai::Config::presetById(QStringLiteral("deepseek"));
+        QCOMPARE(deepseek.id, QStringLiteral("deepseek"));
+        QCOMPARE(deepseek.format, Ai::ApiFormat::OpenAi);
+        QVERIFY(!deepseek.keyOptional);
+
+        const auto ollama = Ai::Config::presetById(QStringLiteral("ollama"));
+        QCOMPARE(ollama.id, QStringLiteral("ollama"));
+        QVERIFY(ollama.keyOptional);
+
+        Ai::Config cfg;
+        cfg.providerId = QStringLiteral("deepseek");
+        cfg.format = Ai::ApiFormat::OpenAi;
+        cfg.baseUrl = QStringLiteral("https://api.deepseek.com/v1/");
+        cfg.model = QStringLiteral("deepseek-chat");
+        cfg.apiKey.clear();
+        QString reason;
+        QVERIFY(!cfg.isReady(&reason));
+        QVERIFY(!reason.isEmpty());
+
+        cfg.apiKey = QStringLiteral("sk-test");
+        QVERIFY(cfg.isReady(&reason));
+        QCOMPARE(cfg.endpointUrl().toString(), QStringLiteral("https://api.deepseek.com/v1/chat/completions"));
+
+        cfg.baseUrl = QStringLiteral("https://example.com/v1/chat/completions");
+        QCOMPARE(cfg.endpointUrl().toString(), QStringLiteral("https://example.com/v1/chat/completions"));
+
+        cfg.providerId = QStringLiteral("ollama");
+        cfg.baseUrl = QStringLiteral("http://127.0.0.1:11434/v1");
+        cfg.apiKey.clear();
+        cfg.model = QStringLiteral("qwen2.5:14b");
+        QVERIFY(cfg.isReady(&reason));
+
+        cfg.providerId = QStringLiteral("anthropic");
+        cfg.format = Ai::ApiFormat::Anthropic;
+        cfg.baseUrl = QStringLiteral("https://api.anthropic.com");
+        cfg.apiKey = QStringLiteral("sk-ant-test");
+        cfg.model = QStringLiteral("claude-sonnet-4-20250514");
+        QVERIFY(cfg.isReady(&reason));
+        QCOMPARE(cfg.endpointUrl().toString(), QStringLiteral("https://api.anthropic.com/v1/messages"));
+
+        cfg.baseUrl = QStringLiteral("https://api.anthropic.com/v1");
+        QCOMPARE(cfg.endpointUrl().toString(), QStringLiteral("https://api.anthropic.com/v1/messages"));
+    }
+
+    void openAiSseStreamingAndTools()
+    {
+        Ai::SseParser parser(Ai::ApiFormat::OpenAi);
+
+        const QByteArray chunk1 =
+            "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"content\":\"，世界\"}}]}\n\n"
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\","
+            "\"function\":{\"name\":\"validate_flow_code\",\"arguments\":\"{\\\"co\"}}]}}]}\n\n";
+        const QByteArray chunk2 =
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,"
+            "\"function\":{\"arguments\":\"de\\\":\\\"flow \\\\\\\"T\\\\\\\" {\\\\n}\\\"}\"}}]}}]}\n\n"
+            "data: [DONE]\n\n";
+
+        QCOMPARE(parser.feed(chunk1), QStringLiteral("你好，世界"));
+        QCOMPARE(parser.feed(chunk2), QString());
+        QCOMPARE(parser.finish(), QString());
+        QVERIFY(parser.errorText().isEmpty());
+        QCOMPARE(parser.fullText(), QStringLiteral("你好，世界"));
+
+        const auto calls = parser.toolCalls();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls[0].id, QStringLiteral("call_1"));
+        QCOMPARE(calls[0].name, QStringLiteral("validate_flow_code"));
+        QCOMPARE(calls[0].arguments.value(QStringLiteral("code")).toString(),
+                 QStringLiteral("flow \"T\" {\n}"));
+
+        Ai::Config cfg;
+        cfg.model = QStringLiteral("gpt-4o");
+        const QList<Ai::Message> msgs = {
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}},
+            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}},
+        };
+        const QJsonObject payload = Ai::Client::buildOpenAiPayload(cfg, msgs, Ai::defaultTools(), true);
+        QCOMPARE(payload.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4o"));
+        QCOMPARE(payload.value(QStringLiteral("stream")).toBool(), true);
+        QCOMPARE(payload.value(QStringLiteral("messages")).toArray().size(), 2);
+        QVERIFY(payload.value(QStringLiteral("tools")).toArray().size() >= 6);
+    }
+
+    void anthropicSseStreamingAndTools()
+    {
+        Ai::SseParser parser(Ai::ApiFormat::Anthropic);
+
+        const QByteArray sse =
+            "event: content_block_start\n"
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            "event: content_block_delta\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"正在检查\"}}\n\n"
+            "event: content_block_start\n"
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"get_channels\"}}\n\n"
+            "event: content_block_delta\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n"
+            "event: message_stop\n"
+            "data: {\"type\":\"message_stop\"}\n\n";
+
+        QCOMPARE(parser.feed(sse), QStringLiteral("正在检查"));
+        QCOMPARE(parser.finish(), QString());
+        QVERIFY(parser.errorText().isEmpty());
+        QCOMPARE(parser.fullText(), QStringLiteral("正在检查"));
+
+        const auto calls = parser.toolCalls();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls[0].id, QStringLiteral("toolu_1"));
+        QCOMPARE(calls[0].name, QStringLiteral("get_channels"));
+
+        Ai::Config cfg;
+        cfg.format = Ai::ApiFormat::Anthropic;
+        cfg.model = QStringLiteral("claude-sonnet-4-20250514");
+        const QList<Ai::Message> msgs = {
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}},
+            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}},
+        };
+        const QJsonObject payload = Ai::Client::buildAnthropicPayload(cfg, msgs, Ai::defaultTools(), true);
+        QCOMPARE(payload.value(QStringLiteral("system")).toString(), QStringLiteral("sys"));
+        QCOMPARE(payload.value(QStringLiteral("messages")).toArray().size(), 1);
+        QVERIFY(payload.value(QStringLiteral("tools")).toArray().size() >= 6);
+    }
+
+    void agentToolsValidateAndUpsert()
+    {
+        // 只读工具免审批，写 / 硬件工具必须审批
+        QVERIFY(!Ai::toolRequiresApproval(QStringLiteral("get_automation_overview")));
+        QVERIFY(!Ai::toolRequiresApproval(QStringLiteral("validate_flow_code")));
+        QVERIFY(!Ai::toolRequiresApproval(QStringLiteral("get_channels")));
+        QVERIFY(!Ai::toolRequiresApproval(QStringLiteral("get_recent_terminal")));
+        QVERIFY(Ai::toolRequiresApproval(QStringLiteral("upsert_flow")));
+        QVERIFY(Ai::toolRequiresApproval(QStringLiteral("set_global_variable")));
+        QVERIFY(Ai::toolRequiresApproval(QStringLiteral("send_command")));
+        QVERIFY(Ai::toolRequiresApproval(QStringLiteral("run_flow")));
+
+        Automation::AutomationStore store;
+        CommandStore commands;
+        FileStore files;
+
+        Ai::ToolHost host;
+        host.automation = &store;
+        host.commands = &commands;
+        host.files = &files;
+        host.readChannels = []() -> QList<QPair<QString, double>> {
+            return {{QStringLiteral("VBUS"), 12.34}, {QStringLiteral("TEMP"), 36.5}};
+        };
+        host.readRecentTerminal = [](int maxLines) -> QStringList {
+            QStringList lines = {QStringLiteral("→ AT"), QStringLiteral("← OK")};
+            return lines.mid(qMax(0, int(lines.size()) - maxLines));
+        };
+
+        // 1. validate_flow_code（有效）
+        const QString validCode = QStringLiteral(
+            "flow \"握手测试\" {\n"
+            "    send \"AT\" line=\"\\r\\n\"\n"
+            "    wait contains \"OK\" timeout 1s\n"
+            "}\n");
+        const auto valOk = Ai::executeTool(
+            {QStringLiteral("c1"), QStringLiteral("validate_flow_code"),
+             QJsonObject{{QStringLiteral("code"), validCode}}},
+            host);
+        QVERIFY2(valOk.ok, qPrintable(valOk.output));
+
+        // 2. validate_flow_code（语法错误）
+        const auto valBad = Ai::executeTool(
+            {QStringLiteral("c2"), QStringLiteral("validate_flow_code"),
+             QJsonObject{{QStringLiteral("code"), QStringLiteral("flow \"坏\" {\n  unknown_stmt\n}")}}},
+            host);
+        QVERIFY(!valBad.ok);
+
+        // 3. upsert_flow 新建
+        const auto up1 = Ai::executeTool(
+            {QStringLiteral("c3"), QStringLiteral("upsert_flow"),
+             QJsonObject{{QStringLiteral("code"), validCode}}},
+            host);
+        QVERIFY2(up1.ok, qPrintable(up1.output));
+        QCOMPARE(store.flows().size(), 1);
+        QCOMPARE(store.flows().at(0).name, QStringLiteral("握手测试"));
+
+        // 4. upsert_flow 同名更新（不重复创建）
+        const QString updatedCode = QStringLiteral(
+            "flow \"握手测试\" {\n"
+            "    send \"AT+VER\" line=\"\\r\\n\"\n"
+            "    wait contains \"OK\" timeout 2s\n"
+            "}\n");
+        const auto up2 = Ai::executeTool(
+            {QStringLiteral("c4"), QStringLiteral("upsert_flow"),
+             QJsonObject{{QStringLiteral("code"), updatedCode}}},
+            host);
+        QVERIFY2(up2.ok, qPrintable(up2.output));
+        QCOMPARE(store.flows().size(), 1);
+
+        // 5. set_global_variable
+        const auto varRes = Ai::executeTool(
+            {QStringLiteral("c5"), QStringLiteral("set_global_variable"),
+             QJsonObject{{QStringLiteral("name"), QStringLiteral("TARGET_V")},
+                         {QStringLiteral("value"), QStringLiteral("12.0")}}},
+            host);
+        QVERIFY2(varRes.ok, qPrintable(varRes.output));
+        QCOMPARE(store.variables().value(QStringLiteral("TARGET_V")), QStringLiteral("12.0"));
+
+        // 6. get_automation_overview / get_channels / get_recent_terminal
+        const auto overview = Ai::executeTool({QStringLiteral("c6"), QStringLiteral("get_automation_overview"), {}}, host);
+        QVERIFY(overview.ok);
+        QVERIFY(overview.output.contains(QStringLiteral("握手测试")));
+        QVERIFY(overview.output.contains(QStringLiteral("TARGET_V")));
+
+        const auto ch = Ai::executeTool({QStringLiteral("c7"), QStringLiteral("get_channels"), {}}, host);
+        QVERIFY(ch.ok);
+        QVERIFY(ch.output.contains(QStringLiteral("VBUS")));
+
+        const auto term = Ai::executeTool({QStringLiteral("c8"), QStringLiteral("get_recent_terminal"),
+                                           QJsonObject{{QStringLiteral("max_lines"), 10}}},
+                                          host);
+        QVERIFY(term.ok);
+        QVERIFY(term.output.contains(QStringLiteral("AT")));
+    }
+};
+
+QTEST_MAIN(TestAi)
+#include "tst_ai.moc"

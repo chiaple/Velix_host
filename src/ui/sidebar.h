@@ -3,12 +3,13 @@
 #include <QWidget>
 
 class QTabWidget;
+class AgentPanel;
 class ChannelPanel;
 class CommandPanel;
 class FilePanel;
 class FlowPanel;
 
-// 右侧边栏：「通道」「指令」「自动化」「文件」四个标签页竖着放，左边的工作台就能占满整个高度。
+// 右侧边栏：「通道」「指令」「自动化」「文件」「AI」五个标签页竖着放，左边的工作台就能占满整个高度。
 // 右上角 » 收起成一条窄边，工作台占满整个窗口；窄边上的 « 再展开。
 // 命令行不在这里，在工作台上(命令行控件)
 class SideBar : public QWidget
@@ -16,10 +17,10 @@ class SideBar : public QWidget
     Q_OBJECT
 
 public:
-    enum Tab { ChannelsTab = 0, CommandsTab = 1, FlowsTab = 2, FilesTab = 3 };
+    enum Tab { ChannelsTab = 0, CommandsTab = 1, FlowsTab = 2, FilesTab = 3, AiTab = 4 };
 
     SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flows, FilePanel *files,
-            QWidget *parent = nullptr);
+            AgentPanel *agent = nullptr, QWidget *parent = nullptr);
 
     int currentTab() const;
     void setCurrentTab(int tab);

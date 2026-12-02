@@ -52,6 +52,7 @@ class QStackedWidget;
 class ConnectionChip;
 class ConnectionPopover;
 class SideBar;
+class AgentPanel;
 class Workspace;
 class QAction;
 class QToolBar;
@@ -168,6 +169,7 @@ private:
     bool confirmManualSend(const QString &shown);
     void sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
+    void openSettingsDialog(bool focusAi = false);
     void applySidebarWidth();
     // 全屏显示当前页面：藏起顶栏、侧边栏、状态栏，窗口全屏；Esc 或再按一次快捷键退出，回到原来的样子
     void setPresenting(bool on);
@@ -269,6 +271,8 @@ private:
     CommandPanel *m_commandPanel = nullptr;
     FlowPanel *m_flowPanel = nullptr;
     FilePanel *m_filePanel = nullptr;
+    AgentPanel *m_agentPanel = nullptr;
+    QStringList m_recentTerminalLines;
     QWidget *m_transferBar = nullptr;   // 状态栏里的传输进度：名字、进度条、取消，传输时才显示
     QLabel *m_transferText = nullptr;
     QProgressBar *m_transferProgress = nullptr;

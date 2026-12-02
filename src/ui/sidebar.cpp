@@ -5,6 +5,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "ui/agentpanel.h"
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/filepanel.h"
@@ -13,12 +14,13 @@
 
 namespace {
 
-constexpr int kExpandedMinWidth = 320;  // 四个标签都要放得下
+constexpr int kExpandedMinWidth = 340;  // 五个标签都要放得下
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度
 
 } // namespace
 
-SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flows, FilePanel *files, QWidget *parent)
+SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flows, FilePanel *files,
+                 AgentPanel *agent, QWidget *parent)
     : QWidget(parent)
     , m_tabs(new QTabWidget(this))
     , m_strip(new QWidget(this))
@@ -29,6 +31,8 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     m_tabs->addTab(commands, tr("指令"));
     m_tabs->addTab(flows, tr("自动化"));
     m_tabs->addTab(files, tr("文件"));
+    if (agent)
+        m_tabs->addTab(agent, tr("AI"));
 
     // 通道数写在标签上，跟原来面板标题里的"通道 7"一样
     connect(channels, &ChannelPanel::countChanged, this, [this](int count) {

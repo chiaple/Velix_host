@@ -1,0 +1,113 @@
+#pragma once
+
+#include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
+#include <QList>
+#include <QObject>
+#include <QString>
+
+#include "ai/aiconfig.h"
+
+class QNetworkAccessManager;
+class QNetworkReply;
+class QTimer;
+
+namespace Ai {
+
+struct ToolCall
+{
+    QString id;
+    QString name;
+    QJsonObject arguments;
+};
+
+struct Message
+{
+    QString role;  // "system" | "user" | "assistant" | "tool"
+    QString content;
+    QList<ToolCall> toolCalls;  // assistant 发出的工具调用
+    QString toolCallId;         // tool 返回对应的调用 ID
+    QString toolName;           // tool 返回对应的工具名
+};
+
+struct ToolSpec
+{
+    QString name;
+    QString description;
+    QJsonObject parameters;       // JSON Schema object
+    bool requiresApproval = false;
+};
+
+// 解析 OpenAI / Anthropic 的 SSE 流式数据块，拼出增量文本与完整工具调用列表（无网络依赖，可直接单测）
+class SseParser
+{
+public:
+    explicit SseParser(ApiFormat format);
+
+    // 喂入新到达的原始字节，返回本次解析出的增量文本片段
+    QString feed(const QByteArray &chunk);
+    // 流结束后调用：补处理末尾无换行的残留缓冲与非流式 JSON 响应
+    QString finish();
+
+    QString fullText() const { return m_fullText; }
+    QList<ToolCall> toolCalls() const;
+    QString errorText() const { return m_error; }
+
+private:
+    struct PendingTool
+    {
+        QString id;
+        QString name;
+        QString argsJson;
+    };
+
+    void processLine(const QByteArray &rawLine, QString *deltaOut);
+    void processOpenAiJson(const QJsonObject &obj, QString *deltaOut);
+    void processAnthropicJson(const QJsonObject &obj, QString *deltaOut);
+
+    ApiFormat m_format;
+    QByteArray m_buffer;
+    QByteArray m_rawAll;
+    bool m_sawSse = false;
+    QString m_fullText;
+    QString m_error;
+    QHash<int, PendingTool> m_pendingTools;
+    QList<int> m_toolOrder;
+};
+
+// 通用 AI 客户端：支持 OpenAI 兼容与 Anthropic 流式对话及工具调用
+class Client : public QObject
+{
+    Q_OBJECT
+
+public:
+    explicit Client(QObject *parent = nullptr);
+    ~Client() override;
+
+    bool isBusy() const { return m_reply != nullptr; }
+    void send(const Config &config, const QList<Message> &messages, const QList<ToolSpec> &tools = {});
+    void testConnection(const Config &config);
+    void abort();
+
+    static QJsonObject buildOpenAiPayload(const Config &config, const QList<Message> &messages,
+                                          const QList<ToolSpec> &tools, bool stream = true);
+    static QJsonObject buildAnthropicPayload(const Config &config, const QList<Message> &messages,
+                                             const QList<ToolSpec> &tools, bool stream = true);
+
+signals:
+    void deltaText(const QString &chunk);
+    void responseFinished(const Ai::Message &assistantMessage);
+    void errorOccurred(const QString &error);
+
+private:
+    void cleanupReply();
+
+    QNetworkAccessManager *m_network = nullptr;
+    QNetworkReply *m_reply = nullptr;
+    QTimer *m_timeout = nullptr;
+    SseParser *m_parser = nullptr;
+    bool m_aborted = false;
+};
+
+} // namespace Ai
