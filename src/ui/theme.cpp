@@ -211,6 +211,9 @@ void rebuild()
     const bool seeThrough = g_settings.ambientBackground || !background().isNull() || glassActive();
     g_current.insert(QStringLiteral("mainWindowBg"),
                      seeThrough ? QColor(Qt::transparent) : g_current.value(QStringLiteral("windowBg")));
+    //   rowHoverBg：列表行悬停的极淡半透明微亮(夜间柔白、白天极浅灰)，在深色 / 流光 / 背景图上都不会发黑
+    g_current.insert(QStringLiteral("rowHoverBg"),
+                     dark ? QColor(255, 255, 255, 14) : QColor(15, 23, 42, 11));
 
     // 有背景图或毛玻璃时，控件和面板按各自的「不透明度」变成半透明，透出底下的图 / 毛玻璃。
     // 颜色本身的不透明度(取色时的 Alpha)再乘上滑条的值：两个都是 100% 才完全不透明

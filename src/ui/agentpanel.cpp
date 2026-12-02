@@ -59,7 +59,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
 
     // 空状态欢迎卡 + 快捷提问
     m_welcome = new QFrame(m_chatBody);
-    m_welcome->setProperty("role", "commandRow");
+    m_welcome->setProperty("role", "staticCard");
     auto *welcomeLayout = new QVBoxLayout(m_welcome);
     welcomeLayout->setContentsMargins(10, 10, 10, 10);
     welcomeLayout->setSpacing(8);
@@ -295,7 +295,7 @@ void AgentPanel::scrollToBottom()
 QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &text, bool isUser)
 {
     auto *card = new QFrame(m_chatBody);
-    card->setProperty("role", "commandRow");
+    card->setProperty("role", "staticCard");
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(8, 6, 8, 6);
     layout->setSpacing(4);
@@ -330,7 +330,7 @@ void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &de
 void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
 {
     auto *card = new QFrame(m_chatBody);
-    card->setProperty("role", "commandRow");
+    card->setProperty("role", "staticCard");
     auto *layout = new QVBoxLayout(card);
     layout->setContentsMargins(10, 8, 10, 8);
     layout->setSpacing(6);

@@ -43,9 +43,7 @@ public:
     {
         if (index.row() == m_hoveredRow && !(option.state & QStyle::State_Selected)
             && (index.flags() & Qt::ItemIsEnabled)) {
-            QColor bg = Theme::color(QStringLiteral("buttonBg"));
-            bg.setAlpha(qMin(bg.alpha(), 150));
-            painter->fillRect(option.rect, bg);
+            painter->fillRect(option.rect, Theme::color(QStringLiteral("rowHoverBg")));
         }
         QStyledItemDelegate::paint(painter, option, index);
     }

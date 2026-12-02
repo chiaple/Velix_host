@@ -228,7 +228,7 @@ void FlowDialog::rebuild()
 QWidget *FlowDialog::createVariablesPanel()
 {
     auto *panel = new QFrame;
-    panel->setProperty("role", "commandRow");
+    panel->setProperty("role", "staticCard");
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(10, 8, 8, 8);
     layout->setSpacing(6);

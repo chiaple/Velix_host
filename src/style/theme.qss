@@ -32,7 +32,7 @@ QListWidget#settingsNav::item, QListWidget#catalogCategories::item {
     border-radius: 6px;
 }
 QListWidget#settingsNav::item:hover, QListWidget#catalogCategories::item:hover {
-    background: @buttonHoverBg;
+    background: @rowHoverBg;
 }
 QListWidget#settingsNav::item:selected, QListWidget#catalogCategories::item:selected {
     background: @accentSoft;
@@ -52,7 +52,7 @@ QListWidget#catalogTiles::item {
     border-radius: 8px;
     padding: 4px;
 }
-QListWidget#catalogTiles::item:hover { background: @buttonHoverBg; }
+QListWidget#catalogTiles::item:hover { background: @rowHoverBg; }
 QListWidget#catalogTiles::item:selected {
     background: @accentSoft;
     border-color: @accent;
@@ -72,7 +72,7 @@ QTreeWidget#logFileList::item {
     border-radius: 6px;
 }
 QTreeWidget#logFileList::item:hover {
-    background: @buttonHoverBg;
+    background: @rowHoverBg;
 }
 QTreeWidget#logFileList::item:selected {
     background: @accentSoft;
@@ -919,7 +919,7 @@ QTabBar::close-button:hover {
 
 /* ---------- 指令列表(侧边栏的「指令」标签) ---------- */
 
-/* 侧边栏列表项（指令 / 文件 / 流程 / 规则 / 变量）：去独立卡片框，改用无边框悬停高亮行 */
+/* 侧边栏列表项（指令 / 文件 / 流程 / 规则 / 变量）：去独立卡片框，改用无边框极淡透明悬停微亮 */
 QFrame[role="commandRow"] {
     background: transparent;
     border: 1px solid transparent;
@@ -927,8 +927,15 @@ QFrame[role="commandRow"] {
 }
 
 QFrame[role="commandRow"]:hover {
-    background: @buttonBg;
+    background: @rowHoverBg;
     border-color: transparent;
+}
+
+/* 静态卡片（AI 聊天消息、审批卡片、流程参数面板）：细边框，不做整行悬停变色 */
+QFrame[role="staticCard"] {
+    background: transparent;
+    border: 1px solid @cardBorder;
+    border-radius: 6px;
 }
 
 /* 正在循环发送的指令：边框换成强调色 */
@@ -975,7 +982,7 @@ QFrame[role="commandGroup"] {
 }
 
 QFrame[role="commandGroup"]:hover {
-    background: @surfaceBg;
+    background: @rowHoverBg;
 }
 
 QFrame[role="commandGroup"][dropTarget="true"] {
