@@ -45,13 +45,15 @@ public:
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         QStyledItemDelegate::paint(painter, option, index);
-        if (m_hasCursor && !(option.state & QStyle::State_Selected)
+        // 只给鼠标所在的那一行画边框(白色，越靠近鼠标越亮)；附近的其他行不画，免得一片行之间的线都亮起来
+        const bool cursorInRow = m_cursorPos.y() >= option.rect.top() && m_cursorPos.y() < option.rect.bottom() + 1;
+        if (m_hasCursor && cursorInRow && !(option.state & QStyle::State_Selected)
             && (index.flags() & Qt::ItemIsEnabled)) {
             const int viewWidth = option.widget ? option.widget->width() : option.rect.right();
             const QRectF rowRect(2.5, option.rect.top() + 0.5, viewWidth - 5.0, option.rect.height() - 1.0);
             painter->save();
             painter->setClipRect(option.rect);
-            RevealHover::paintBorder(painter, rowRect, m_cursorPos, 110.0, 6.0);
+            RevealHover::paintBorder(painter, rowRect, m_cursorPos, 110.0, 6.0, Theme::color(QStringLiteral("text")));
             painter->restore();
         }
     }

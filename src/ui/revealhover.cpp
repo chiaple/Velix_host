@@ -253,14 +253,14 @@ void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
 }
 
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,
-                 qreal radius, qreal cornerRadius)
+                 qreal radius, qreal cornerRadius, const QColor &color)
 {
     if (!painter || rect.width() <= 1.0 || rect.height() <= 1.0 || radius <= 1.0)
         return;
     if (!rect.adjusted(-radius, -radius, radius, radius).contains(cursorLocal))
         return;
 
-    const QColor base = revealColor();
+    const QColor base = color.isValid() ? color : revealColor();
     const bool dark = Theme::isDark();
     QColor peak = base;
     peak.setAlpha(dark ? 155 : 135);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QPointF>
 #include <QRectF>
 
@@ -19,7 +20,8 @@ void attach(QWidget *widget, qreal radius = 110.0, qreal cornerRadius = 6.0);
 void attachOverlay(QWidget *widget, qreal radius = 160.0, qreal cornerRadius = 7.0);
 
 // 供自定义绘制（如 QTableView 行代理）直接绘制同样的径向渐变局部亮边。
+// color：亮边的颜色，不给就用默认(文字色混一点强调色)
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,
-                 qreal radius = 110.0, qreal cornerRadius = 6.0);
+                 qreal radius = 110.0, qreal cornerRadius = 6.0, const QColor &color = QColor());
 
 } // namespace RevealHover
