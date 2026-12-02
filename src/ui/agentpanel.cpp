@@ -1,6 +1,8 @@
 #include "ui/agentpanel.h"
 
 #include <QCheckBox>
+#include <QGraphicsOpacityEffect>
+#include <QPropertyAnimation>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -108,6 +110,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
         if (m_client->isBusy()) {
             m_client->abort();
             m_pendingTools.clear();
+            flushReveal();
             m_streamingLabel = nullptr;
             setBusy(false);
             appendErrorCard(tr("已停止生成"));
@@ -132,11 +135,26 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     layout->addLayout(bottomRow);
 
     // ---- 客户端信号 ----
+    m_revealTimer = new QTimer(this);
+    m_revealTimer->setTimerType(Qt::PreciseTimer);
+    m_revealTimer->setInterval(16);
+    connect(m_revealTimer, &QTimer::timeout, this, &AgentPanel::revealTick);
+    // 用户往上翻看时不自动滚到底；滚回底部后恢复
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
+        m_stickToBottom = value >= m_scroll->verticalScrollBar()->maximum() - 24;
+    });
+    connect(m_scroll->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
+        if (m_stickToBottom)
+            m_scroll->verticalScrollBar()->setValue(max);
+    });
+
     connect(m_client, &Ai::Client::deltaText, this, [this](const QString &chunk) {
-        if (!m_streamingLabel)
+        if (!m_streamingLabel) {
+            flushReveal();  // 上一段回复还没显示完：先显示完再开新卡片
             m_streamingLabel = appendMessageCard(tr("AI"), QString(), false);
-        m_streamingLabel->setText(m_streamingLabel->text() + chunk);
-        scrollToBottom();
+            m_revealLabel = m_streamingLabel;
+        }
+        queueReveal(chunk);
     });
     connect(m_client, &Ai::Client::responseFinished, this, [this](const Ai::Message &assistantMsg) {
         m_streamingLabel = nullptr;
@@ -149,6 +167,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
         processNextPendingTool();
     });
     connect(m_client, &Ai::Client::errorOccurred, this, [this](const QString &err) {
+        flushReveal();
         m_streamingLabel = nullptr;
         m_pendingTools.clear();
         setBusy(false);
@@ -265,6 +284,9 @@ void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resu
 void AgentPanel::clearConversation()
 {
     m_client->abort();
+    m_revealTimer->stop();
+    m_revealPending.clear();
+    m_revealLabel = nullptr;
     m_pendingTools.clear();
     m_awaitingApproval = false;
     m_history.clear();
@@ -292,6 +314,7 @@ void AgentPanel::setBusy(bool busy)
 
 void AgentPanel::scrollToBottom()
 {
+    m_stickToBottom = true;
     QTimer::singleShot(0, this, [this] {
         if (QScrollBar *bar = m_scroll->verticalScrollBar())
             bar->setValue(bar->maximum());
@@ -319,6 +342,7 @@ QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &t
     layout->addWidget(tag);
     layout->addWidget(body);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    fadeIn(card);
     scrollToBottom();
     return body;
 }
@@ -330,6 +354,7 @@ void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &de
     label->setToolTip(detail);
     label->setWordWrap(true);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
+    fadeIn(label);
     scrollToBottom();
 }
 
@@ -394,6 +419,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
     });
 
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
+    fadeIn(card);
     scrollToBottom();
 }
 
@@ -406,4 +432,62 @@ void AgentPanel::appendErrorCard(const QString &error)
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
     scrollToBottom();
+}
+
+void AgentPanel::queueReveal(const QString &chunk)
+{
+    m_revealPending += chunk;
+    if (!m_revealTimer->isActive()) {
+        m_revealCarry = 0;
+        m_revealClock.start();
+        m_revealTimer->start();
+    }
+}
+
+void AgentPanel::revealTick()
+{
+    if (!m_revealLabel || m_revealPending.isEmpty()) {
+        m_revealTimer->stop();
+        return;
+    }
+    // 按真实经过的时间算这一帧显示几个字：帧率掉了也不会变慢。
+    // 速度 = 基础速度和"积压量在 kRevealCatchUpMs 内追上"两者取大，所以积压多时自然加快
+    const double elapsedMs = double(m_revealClock.restart());
+    const double perSecond = qMax(double(kRevealMinCharsPerSecond),
+                                  m_revealPending.size() * 1000.0 / kRevealCatchUpMs);
+    m_revealCarry += perSecond * elapsedMs / 1000.0;
+    int count = int(m_revealCarry);
+    if (count < 1)
+        return;
+    m_revealCarry -= count;
+    count = qMin(count, int(m_revealPending.size()));
+    if (count < m_revealPending.size() && m_revealPending.at(count - 1).isHighSurrogate())
+        ++count;  // 不把一个表情等四字节字符拆成两半
+    m_revealLabel->setText(m_revealLabel->text() + m_revealPending.left(count));
+    m_revealPending.remove(0, count);
+    if (m_revealPending.isEmpty())
+        m_revealTimer->stop();
+}
+
+void AgentPanel::flushReveal()
+{
+    m_revealTimer->stop();
+    if (m_revealLabel && !m_revealPending.isEmpty())
+        m_revealLabel->setText(m_revealLabel->text() + m_revealPending);
+    m_revealPending.clear();
+}
+
+void AgentPanel::fadeIn(QWidget *widget)
+{
+    // 新卡片 180 ms 淡入，结束后去掉透明度效果(留着会让卡片里的文字渲染变慢)
+    auto *effect = new QGraphicsOpacityEffect(widget);
+    effect->setOpacity(0.0);
+    widget->setGraphicsEffect(effect);
+    auto *animation = new QPropertyAnimation(effect, "opacity", widget);
+    animation->setDuration(180);
+    animation->setStartValue(0.0);
+    animation->setEndValue(1.0);
+    animation->setEasingCurve(QEasingCurve::OutCubic);
+    connect(animation, &QPropertyAnimation::finished, widget, [widget] { widget->setGraphicsEffect(nullptr); });
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
 }

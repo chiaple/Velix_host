@@ -1,6 +1,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -248,6 +249,44 @@ private slots:
         QTRY_COMPARE(api.requests, 2);           // 操作结果交回给 AI，继续这一轮
         QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("发送"));
         QVERIFY(!input->isReadOnly());
+        QSettings().clear();
+    }
+
+    // 回复文字平滑推出：一次收到一大段时不是一下子全部出现，而是逐步显示，最后完整显示
+    void panelRevealsTextGradually()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        const QString full = QString(300, QChar(0x7532));  // 300 个「甲」
+        FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"%1\"}}]}\n\ndata: [DONE]\n\n").arg(full)});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+
+        auto shownLength = [&panel]() -> int {
+            for (QLabel *label : panel.findChildren<QLabel *>())
+                if (label->text().startsWith(QChar(0x7532)))
+                    return int(label->text().size());
+            return 0;
+        };
+        // 回复已经全部收到，但文字还在逐步显示：出现过「显示了一部分」的状态
+        QTRY_VERIFY(shownLength() > 0);
+        QVERIFY2(shownLength() < full.size(), qPrintable(QString::number(shownLength())));
+        const int partial = shownLength();
+        QTRY_VERIFY(shownLength() > partial);
+        // 积压时加速：300 字最多约 kRevealCatchUpMs 多一点就显示完
+        QTRY_COMPARE_WITH_TIMEOUT(shownLength(), int(full.size()), AgentPanel::kRevealCatchUpMs * 4);
         QSettings().clear();
     }
 
