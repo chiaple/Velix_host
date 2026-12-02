@@ -46,8 +46,7 @@ public:
     // flows：所有流程(调用子流程时选)；selfId：正在编辑的流程，不能调用自己
     StepDialog(const Automation::Step &step, const QList<Automation::Flow> &flows, const QString &selfId,
                const CommandStore *commands, const FileStore *files, const Automation::Variables &variables,
-               const QHash<QString, QString> &variableKinds, QWidget *parent = nullptr,
-               const QStringList &stepIds = {}, const QStringList &runtimeVariables = {});
+               QWidget *parent = nullptr, const QStringList &stepIds = {}, const QStringList &runtimeVariables = {});
     // stepIds：这个流程里所有写了备注名的步骤(跳转选目标)；
     // runtimeVariables：这个流程里 set / saveAs 写的变量名(插入变量、判断变量时也能选)
 

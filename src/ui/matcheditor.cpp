@@ -238,10 +238,10 @@ bool MatchEditor::value(Extract *extract, Condition *condition, QString *error) 
     return true;
 }
 
-void MatchEditor::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+void MatchEditor::setVariables(const Automation::Variables &variables)
 {
     m_variables = variables;
-    m_expected->setVariables(variables, kinds);
+    m_expected->setVariables(variables);
     refresh();
 }
 

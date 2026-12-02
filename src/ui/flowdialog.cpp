@@ -47,15 +47,13 @@ QLabel *branchTitle(const QString &text)
 } // namespace
 
 FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands,
-                       const FileStore *files, const Automation::Variables &variables,
-                       const QHash<QString, QString> &variableKinds, Apply apply, QWidget *parent)
+                       const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent)
     : QDialog(parent)
     , m_flow(flow)
     , m_allFlows(allFlows)
     , m_commands(commands)
     , m_files(files)
     , m_variables(variables)
-    , m_variableKinds(variableKinds)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
     , m_list(nullptr)
@@ -324,7 +322,7 @@ bool FlowDialog::editStep(Step &step)
         }
     };
     collect(m_flow.steps);
-    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, m_variableKinds, this, ids,
+    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, this, ids,
                       Automation::runtimeVariableNames(m_flow.steps));
     if (dialog.exec() != QDialog::Accepted)
         return false;

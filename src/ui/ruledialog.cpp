@@ -127,9 +127,9 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     refresh();
 }
 
-void RuleDialog::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+void RuleDialog::setVariables(const Automation::Variables &variables)
 {
-    m_match->setVariables(variables, kinds);
+    m_match->setVariables(variables);
 }
 
 void RuleDialog::refresh()

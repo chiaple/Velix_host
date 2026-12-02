@@ -71,14 +71,13 @@ QComboBox *variableNameBox(const QStringList &names, const QString &current, QWi
 }
 
 // 插入变量的下拉按钮放在输入框右边，排成一行
-QHBoxLayout *withVariableButton(QLineEdit *edit, const Automation::Variables &variables,
-                                const QHash<QString, QString> &kinds, QWidget *parent)
+QHBoxLayout *withVariableButton(QLineEdit *edit, const Automation::Variables &variables, QWidget *parent)
 {
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->addWidget(edit, 1);
     auto *button = new VariableButton(edit, parent);
-    button->setVariables(variables, kinds);
+    button->setVariables(variables);
     row->addWidget(button);
     return row;
 }
@@ -86,9 +85,8 @@ QHBoxLayout *withVariableButton(QLineEdit *edit, const Automation::Variables &va
 } // namespace
 
 StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString &selfId, const CommandStore *commands,
-                       const FileStore *files, const Automation::Variables &variables,
-                       const QHash<QString, QString> &variableKinds, QWidget *parent, const QStringList &stepIds,
-                       const QStringList &runtimeVariables)
+                       const FileStore *files, const Automation::Variables &variables, QWidget *parent,
+                       const QStringList &stepIds, const QStringList &runtimeVariables)
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
@@ -196,7 +194,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         contentRow->setContentsMargins(0, 0, 0, 0);
         contentRow->addWidget(m_content, 1);
         auto *contentVariable = new VariableButton(m_content, this);
-        contentVariable->setVariables(variables, variableKinds);
+        contentVariable->setVariables(variables);
         contentRow->addWidget(contentVariable);
         m_form->addRow(tr("内容"), contentRow);
         m_form->addRow(tr("格式"), m_format);
@@ -212,7 +210,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     case Step::Type::Wait:
     case Step::Type::If: {
         m_match = new MatchEditor(this);
-        m_match->setVariables(variables, variableKinds);
+        m_match->setVariables(variables);
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
         if (step.type == Step::Type::If) {
@@ -285,7 +283,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_until->setToolTip(tr("每轮循环结束后判断是否满足结束条件"));
         m_until->setChecked(step.hasUntil);
         m_match = new MatchEditor(this);
-        m_match->setVariables(allVariables, variableKinds);
+        m_match->setVariables(allVariables);
         m_match->setValue(step.extract, step.condition);
         connect(m_match, &MatchEditor::changed, this, &StepDialog::refresh);
         auto *note = new QLabel(tr("循环体内的步骤请在流程编辑窗口中该步骤下方添加。循环中应包含「等待」或「延时」步骤，"
@@ -318,7 +316,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_setName->setToolTip(tr("可以选已有的变量，也可以打一个新名字(字母、数字、下划线，不以数字开头)"));
         m_setValue = new QLineEdit(step.value, this);
         m_setValue->setPlaceholderText(tr("例如 通过、fw-${VERSION}"));
-        m_setValueRow = withVariableButton(m_setValue, allVariables, variableKinds, this);
+        m_setValueRow = withVariableButton(m_setValue, allVariables, this);
         m_setCalc = new QCheckBox(tr("按表达式计算"), this);
         m_setCalc->setChecked(step.calc);
         m_setCalc->setToolTip(tr("用 JavaScript 算：变量名直接写(N + 1、T * 0.5)，ch(\"温度\") 是通道最新的值，\n"
@@ -417,7 +415,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_arguments->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
             m_arguments->setPlaceholderText(tr("例如 check.py ${SN}；含空格的参数请用引号括起"));
             m_form->addRow(tr("程序"), programRow);
-            m_form->addRow(tr("参数"), withVariableButton(m_arguments, allVariables, variableKinds, this));
+            m_form->addRow(tr("参数"), withVariableButton(m_arguments, allVariables, this));
             connect(m_program, &QLineEdit::textChanged, this, &StepDialog::refresh);
         } else {
             m_method = new QComboBox(this);
@@ -437,7 +435,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             m_body->setPlaceholderText(tr("POST / PUT 发送的内容，可使用 ${变量}，例如 {\"sn\": \"${SN}\", \"result\": \"${RESULT}\"}"));
             m_body->setMinimumHeight(80);
             m_form->addRow(tr("方法"), m_method);
-            m_form->addRow(tr("地址"), withVariableButton(m_url, allVariables, variableKinds, this));
+            m_form->addRow(tr("地址"), withVariableButton(m_url, allVariables, this));
             m_form->addRow(tr("请求头"), m_headers);
             m_form->addRow(tr("内容"), m_body);
             connect(m_url, &QLineEdit::textChanged, this, &StepDialog::refresh);
@@ -505,7 +503,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_waitForUser = new QCheckBox(tr("等待用户确认后继续"), this);
         m_waitForUser->setToolTip(tr("等待期间点击「停止流程」可中止执行"));
         m_waitForUser->setChecked(step.waitForUser);
-        m_form->addRow(tr("提示"), withVariableButton(m_message, allVariables, variableKinds, this));
+        m_form->addRow(tr("提示"), withVariableButton(m_message, allVariables, this));
         m_form->addRow(QString(), m_waitForUser);
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);
         connect(m_waitForUser, &QCheckBox::toggled, this, &StepDialog::refresh);
@@ -530,7 +528,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         messageRow->setContentsMargins(0, 0, 0, 0);
         messageRow->addWidget(m_message, 1);
         auto *messageVariable = new VariableButton(m_message, this);
-        messageVariable->setVariables(variables, variableKinds);
+        messageVariable->setVariables(variables);
         messageRow->addWidget(messageVariable);
         m_form->addRow(step.type == Step::Type::Log ? tr("内容") : tr("说明"), messageRow);
         connect(m_message, &QLineEdit::textChanged, this, &StepDialog::refresh);

@@ -60,7 +60,7 @@ void TestAutomationUi::transferByTagVariable()
     Step step;
     step.type = Step::Type::Transfer;
     const Variables variables{{QStringLiteral("FLASH_TARGET"), QStringLiteral("7583")}};
-    StepDialog dialog(step, {}, {}, nullptr, &files, variables, {});
+    StepDialog dialog(step, {}, {}, nullptr, &files, variables);
     auto *by = dialog.findChild<QComboBox *>(QStringLiteral("transferFileBy"));
     auto *file = dialog.findChild<QComboBox *>(QStringLiteral("transferFile"));
     QVERIFY(by && file);
@@ -95,7 +95,7 @@ void TestAutomationUi::transferLegacyOptions()
     step.file = QStringLiteral("${FLASH_TARGET}");
     step.fileBy = FileStore::Match::Any;
     const Variables variables{{QStringLiteral("FLASH_TARGET"), QStringLiteral("7583")}};
-    StepDialog dialog(step, {}, {}, nullptr, &files, variables, {});
+    StepDialog dialog(step, {}, {}, nullptr, &files, variables);
     QVERIFY(okButton(&dialog)->isEnabled());
     QCOMPARE(dialog.step().fileBy, FileStore::Match::Tag);
     QCOMPARE(dialog.step().file, QStringLiteral("${FLASH_TARGET}"));
@@ -108,7 +108,7 @@ void TestAutomationUi::waitForBytes()
 {
     Step step;
     step.type = Step::Type::Wait;
-    StepDialog dialog(step, {}, {}, nullptr, nullptr, {}, {});
+    StepDialog dialog(step, {}, {}, nullptr, nullptr, {});
     auto *kind = dialog.findChild<QComboBox *>(QStringLiteral("waitKind"));
     auto *bytes = dialog.findChild<QLineEdit *>(QStringLiteral("waitBytes"));
     QVERIFY(kind && bytes);
@@ -128,7 +128,7 @@ void TestAutomationUi::recordColumns()
 {
     Step step;
     step.type = Step::Type::Record;
-    StepDialog dialog(step, {}, {}, nullptr, nullptr, {}, {});
+    StepDialog dialog(step, {}, {}, nullptr, nullptr, {});
     auto *file = dialog.findChild<QLineEdit *>(QStringLiteral("recordFile"));
     auto *columns = dialog.findChild<QPlainTextEdit *>(QStringLiteral("recordColumns"));
     QVERIFY(file && columns);

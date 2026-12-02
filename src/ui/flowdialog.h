@@ -39,8 +39,7 @@ public:
     using Apply = std::function<QStringList(const Automation::Flow &)>;
 
     FlowDialog(const Automation::Flow &flow, const QList<Automation::Flow> &allFlows, const CommandStore *commands,
-               const FileStore *files, const Automation::Variables &variables,
-               const QHash<QString, QString> &variableKinds, Apply apply, QWidget *parent = nullptr);
+               const FileStore *files, const Automation::Variables &variables, Apply apply, QWidget *parent = nullptr);
 
 private:
     void rebuild();
@@ -57,7 +56,6 @@ private:
     const CommandStore *m_commands;
     const FileStore *m_files;
     Automation::Variables m_variables;  // 步骤里能插入的变量；传输步骤选文件时也能选变量
-    QHash<QString, QString> m_variableKinds;  // 绑定文件的变量是哪种(「文件 · 按标签」)
     Apply m_apply;
 
     QLineEdit *m_name;

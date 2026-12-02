@@ -20,16 +20,14 @@ VariableButton::VariableButton(QLineEdit *target, QWidget *parent)
     hide();  // 有变量才显示
 }
 
-void VariableButton::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+void VariableButton::setVariables(const Automation::Variables &variables)
 {
     QMenu *menu = this->menu();
     menu->clear();
     for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
         const QString name = it.key();
-        // 菜单里写：FLASH_TARGET  =  0x1234  (文件 · 按标签)
-        QString text = tr("%1  =  %2").arg(name, it.value().isEmpty() ? tr("(空)") : it.value());
-        if (kinds.contains(name))
-            text += tr("  (%1)").arg(kinds.value(name));
+        // 菜单里写：FLASH_TARGET  =  0x1234
+        const QString text = tr("%1  =  %2").arg(name, it.value().isEmpty() ? tr("(空)") : it.value());
         connect(menu->addAction(text), &QAction::triggered, this, [this, name] {
             if (m_target) {
                 // insert：在光标处插入(选中了一段就替换那一段)，跟打字一样
@@ -93,10 +91,10 @@ void VariableField::setPlaceholderText(const QString &text)
     m_edit->setPlaceholderText(text);
 }
 
-void VariableField::setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds)
+void VariableField::setVariables(const Automation::Variables &variables)
 {
     m_variables = variables;
-    m_button->setVariables(variables, kinds);
+    m_button->setVariables(variables);
     showState();
 }
 

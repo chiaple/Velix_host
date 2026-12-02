@@ -34,8 +34,8 @@ public:
     RuleDialog(const Automation::Rule &rule, const QList<Automation::Flow> &flows, Apply apply,
                QWidget *parent = nullptr);
 
-    // 条件的目标值旁边能插入的变量(kinds：绑定文件的变量是哪种)
-    void setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds);
+    // 条件的目标值旁边能插入的变量
+    void setVariables(const Automation::Variables &variables);
 
 private:
     void refresh();

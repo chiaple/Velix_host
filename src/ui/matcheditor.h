@@ -38,8 +38,8 @@ public:
     bool value(Automation::Extract *extract, Automation::Condition *condition, QString *error) const;
 
     void setSampleLine(const QString &line);  // 「试一下」里预先填一行(比如命令行里最近收到的)
-    // 能插入的变量(kinds：绑定文件的变量写明是哪种，菜单里标出来)。「试一下」时目标值里的变量换成现在的值再判断
-    void setVariables(const Automation::Variables &variables, const QHash<QString, QString> &kinds = {});
+    // 能插入的变量。「试一下」时目标值里的变量换成现在的值再判断
+    void setVariables(const Automation::Variables &variables);
 
     // 「通道数值」的通道下拉框列出哪些通道名。主窗口启动时设一次(编辑器各处都在用，挨个传太绕)
     static void setChannelNameProvider(const std::function<QStringList()> &provider);

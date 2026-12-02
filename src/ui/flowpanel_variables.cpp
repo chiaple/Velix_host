@@ -144,11 +144,6 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     return row;
 }
 
-QHash<QString, QString> FlowPanel::variableKinds() const
-{
-    return {};  // 变量不再分「文本 / 文件」：都是普通变量
-}
-
 void FlowPanel::newVariable()
 {
     bool ok = false;

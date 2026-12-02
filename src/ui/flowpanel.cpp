@@ -896,7 +896,7 @@ void FlowPanel::editFlow(const QString &id)
     }
 
     // 保存时：把这个流程放进整份配置(替换同编号的，或者加在最后)，交给 applyConfig 检查和换上
-    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(), variableKinds(),
+    FlowDialog dialog(flow, m_store->flows(), m_commands, m_files, m_store->variables(),
                       [this](const Flow &edited) {
         QJsonObject json = m_store->toJson();
         QJsonArray flows = json.value("flows").toArray();
@@ -989,7 +989,7 @@ void FlowPanel::editRule(const QString &id)
         json.insert("rules", rules);
         return applyConfig(json);
     }, this);
-    dialog.setVariables(m_store->variables(), variableKinds());
+    dialog.setVariables(m_store->variables());
     dialog.exec();
 }
 
