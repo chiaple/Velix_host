@@ -53,6 +53,7 @@ public:
     QString fullText() const { return m_fullText; }
     QList<ToolCall> toolCalls() const;
     QString errorText() const { return m_error; }
+    QByteArray rawData() const { return m_rawAll; }  // 收到的全部原始字节(出错时取服务商返回的说明)
 
 private:
     struct PendingTool
@@ -92,6 +93,8 @@ public:
 
     static QJsonObject buildOpenAiPayload(const Config &config, const QList<Message> &messages,
                                           const QList<ToolSpec> &tools, bool stream = true);
+    // HTTP 出错时给用户看的说明：按状态码说明可能的原因，再附上服务商返回的原文(网页不贴源码)
+    static QString describeHttpError(int status, const QByteArray &body, const QString &networkError = QString());
     static QJsonObject buildAnthropicPayload(const Config &config, const QList<Message> &messages,
                                              const QList<ToolSpec> &tools, bool stream = true);
 

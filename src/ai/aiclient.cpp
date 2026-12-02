@@ -431,6 +431,7 @@ void Client::send(const Config &config, const QList<Message> &messages, const QL
         const QString netErrStr = m_reply->errorString();
         const bool aborted = m_aborted;
         const QString parserErr = m_parser->errorText();
+        const QByteArray rawBody = m_parser->rawData();
         Message msg;
         msg.role = QStringLiteral("assistant");
         msg.content = m_parser->fullText();
@@ -439,16 +440,54 @@ void Client::send(const Config &config, const QList<Message> &messages, const QL
 
         if (aborted)
             return;
-        if (!parserErr.isEmpty()) {
+        if (status >= 400 || (netErr != QNetworkReply::NoError && status == 0)) {
+            emit errorOccurred(describeHttpError(status, rawBody, netErrStr));
+            return;
+        }
+        if (!parserErr.isEmpty()) {  // 状态正常但流里带了错误事件
             emit errorOccurred(parserErr);
             return;
         }
-        if (netErr != QNetworkReply::NoError || (status >= 400 && status != 0)) {
-            emit errorOccurred(status > 0 ? tr("HTTP %1：%2").arg(status).arg(netErrStr) : netErrStr);
+        if (netErr != QNetworkReply::NoError) {
+            emit errorOccurred(netErrStr);
             return;
         }
         emit responseFinished(msg);
     });
+}
+
+QString Client::describeHttpError(int status, const QByteArray &body, const QString &networkError)
+{
+    QString reason;
+    if (status == 0)
+        reason = tr("无法连接 AI 接口，请检查网络和接口地址");
+    else if (status == 400)
+        reason = tr("请求被拒绝，请检查模型名称和参数");
+    else if (status == 401 || status == 403)
+        reason = tr("API Key 无效或没有权限");
+    else if (status == 402)
+        reason = tr("账户余额不足");
+    else if (status == 404)
+        reason = tr("接口地址或模型不存在");
+    else if (status == 408 || status == 504)
+        reason = tr("AI 接口响应超时");
+    else if (status == 429)
+        reason = tr("请求过于频繁或额度已用完，请稍后再试");
+    else if (status >= 500)
+        reason = tr("AI 服务暂时不可用，请稍后再试");
+    else
+        reason = tr("请求失败");
+    if (status > 0)
+        reason += QStringLiteral(" (HTTP %1)").arg(status);
+
+    // 服务商的原文：JSON 取其中的 message；网页(网关、代理返回的错误页)不贴源码
+    QString detail;
+    const QByteArray trimmed = body.trimmed();
+    if (!trimmed.isEmpty() && !trimmed.startsWith('<'))
+        detail = extractApiError(trimmed).simplified().left(300);
+    if (detail.isEmpty() && status == 0)
+        detail = networkError;
+    return detail.isEmpty() ? reason : tr("%1：%2").arg(reason, detail);
 }
 
 void Client::testConnection(const Config &config)

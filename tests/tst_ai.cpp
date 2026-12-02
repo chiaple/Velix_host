@@ -290,6 +290,23 @@ private slots:
         QSettings().clear();
     }
 
+    // HTTP 出错：中文说明可能的原因，附上服务商的原文；网页不贴源码；连不上时说明网络问题
+    void httpErrorDescriptions()
+    {
+        const QString key = Ai::Client::describeHttpError(
+            401, R"({"error":{"message":"Incorrect API key provided","type":"invalid_request_error"}})");
+        QVERIFY2(key.contains(QStringLiteral("API Key")) && key.contains(QStringLiteral("401"))
+                     && key.contains(QStringLiteral("Incorrect API key provided")),
+                 qPrintable(key));
+        const QString balance = Ai::Client::describeHttpError(402, R"({"message":"Insufficient Balance"})");
+        QVERIFY2(balance.contains(QStringLiteral("余额")) && balance.contains(QStringLiteral("Insufficient Balance")), qPrintable(balance));
+        const QString html = Ai::Client::describeHttpError(502, "<html><body><h1>502 Bad Gateway</h1></body></html>");
+        QVERIFY2(html.contains(QStringLiteral("502")) && !html.contains(QStringLiteral("<html>")), qPrintable(html));
+        QVERIFY(Ai::Client::describeHttpError(404, "model not found").contains(QStringLiteral("model not found")));
+        const QString offline = Ai::Client::describeHttpError(0, QByteArray(), QStringLiteral("Connection refused"));
+        QVERIFY2(offline.contains(QStringLiteral("网络")) && offline.contains(QStringLiteral("Connection refused")), qPrintable(offline));
+    }
+
     void agentToolsValidateAndUpsert()
     {
         // 只读工具免审批，写 / 硬件工具必须审批
