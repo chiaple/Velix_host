@@ -2242,6 +2242,7 @@
  "检测到整份方案 JSON，已自动提取其中的 automation 自动化配置（文件列表请用「管理 → 导入…」导入）": "Detected a full profile JSON; automatically extracted its \"automation\" section (use \"Manage -> Import...\" to import the file list)",
  "模型": "Model",
  "模型名称": "Model",
+ "模型拒绝回答该请求，请换一种说法或改用其他模型": "The model declined this request. Rephrase it or use a different model",
  "模型朝上": "Model up axis",
  "模型读不进来：%1": "Can't load model: %1",
  "模型采样率 Fs": "Model sample rate Fs",

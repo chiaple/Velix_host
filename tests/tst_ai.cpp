@@ -102,7 +102,7 @@ private slots:
         cfg.format = Ai::ApiFormat::Anthropic;
         cfg.baseUrl = QStringLiteral("https://api.anthropic.com");
         cfg.apiKey = QStringLiteral("sk-ant-test");
-        cfg.model = QStringLiteral("claude-sonnet-4-20250514");
+        cfg.model = QStringLiteral("claude-opus-5-5");
         QVERIFY(cfg.isReady(&reason));
         QCOMPARE(cfg.endpointUrl().toString(), QStringLiteral("https://api.anthropic.com/v1/messages"));
 
@@ -140,8 +140,8 @@ private slots:
         Ai::Config cfg;
         cfg.model = QStringLiteral("gpt-4o");
         const QList<Ai::Message> msgs = {
-            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}},
-            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}},
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}, {}},
+            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}, {}},
         };
         const QJsonObject payload = Ai::Client::buildOpenAiPayload(cfg, msgs, Ai::defaultTools(), true);
         QCOMPARE(payload.value(QStringLiteral("model")).toString(), QStringLiteral("gpt-4o"));
@@ -178,15 +178,67 @@ private slots:
 
         Ai::Config cfg;
         cfg.format = Ai::ApiFormat::Anthropic;
-        cfg.model = QStringLiteral("claude-sonnet-4-20250514");
+        cfg.model = QStringLiteral("claude-opus-5-5");
         const QList<Ai::Message> msgs = {
-            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}},
-            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}},
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}, {}},
+            {QStringLiteral("user"), QStringLiteral("hi"), {}, {}, {}, {}},
         };
         const QJsonObject payload = Ai::Client::buildAnthropicPayload(cfg, msgs, Ai::defaultTools(), true);
         QCOMPARE(payload.value(QStringLiteral("system")).toString(), QStringLiteral("sys"));
         QCOMPARE(payload.value(QStringLiteral("messages")).toArray().size(), 1);
         QVERIFY(payload.value(QStringLiteral("tools")).toArray().size() >= 6);
+    }
+
+    // Anthropic：思考块(带签名)、文字、工具调用按收到的顺序完整保存，下一轮原样传回；
+    // 请求里不带 temperature(新接口版本和新模型都不接受)，max_tokens 给足思考的余量；拒绝回答时给出提示
+    void anthropicThinkingBlocksEchoedVerbatim()
+    {
+        Ai::SseParser parser(Ai::ApiFormat::Anthropic);
+        const QByteArray sse =
+            "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"abc\"}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"查看日志\"}}\n\n"
+            "data: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_9\",\"name\":\"get_recent_terminal\",\"input\":{}}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"lin\"}}\n\n"
+            "data: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"es\\\":5}\"}}\n\n"
+            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\n"
+            "data: {\"type\":\"message_stop\"}\n\n";
+        QCOMPARE(parser.feed(sse), QStringLiteral("查看日志"));
+        parser.finish();
+        QVERIFY(parser.errorText().isEmpty());
+        const QJsonArray content = parser.anthropicContent();
+        QCOMPARE(content.size(), 3);
+        QCOMPARE(content.at(0).toObject().value("type").toString(), QStringLiteral("thinking"));
+        QCOMPARE(content.at(0).toObject().value("signature").toString(), QStringLiteral("sig-abc"));
+        QCOMPARE(content.at(1).toObject().value("text").toString(), QStringLiteral("查看日志"));
+        QCOMPARE(content.at(2).toObject().value("input").toObject().value("lines").toInt(), 5);
+
+        Ai::Message assistant{QStringLiteral("assistant"), parser.fullText(), parser.toolCalls(), {}, {}, content};
+        const QList<Ai::Message> history = {
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}, {}},
+            {QStringLiteral("user"), QStringLiteral("看看日志"), {}, {}, {}, {}},
+            assistant,
+            {QStringLiteral("tool"), QStringLiteral("(empty)"), {}, QStringLiteral("toolu_9"), QStringLiteral("get_recent_terminal"), {}},
+        };
+        Ai::Config cfg;
+        cfg.format = Ai::ApiFormat::Anthropic;
+        cfg.model = QStringLiteral("claude-opus-5-5");
+        cfg.maxTokens = 4096;
+        const QJsonObject payload = Ai::Client::buildAnthropicPayload(cfg, history, Ai::defaultTools(), true);
+        const QJsonArray messages = payload.value("messages").toArray();
+        QCOMPARE(messages.size(), 3);
+        QCOMPARE(messages.at(1).toObject().value("content").toArray(), content);  // 原样传回
+        QCOMPARE(messages.at(2).toObject().value("content").toArray().at(0).toObject().value("tool_use_id").toString(),
+                 QStringLiteral("toolu_9"));
+        QVERIFY(!payload.contains(QStringLiteral("temperature")));
+        QVERIFY(payload.value("max_tokens").toInt() >= Ai::Client::kAnthropicMinMaxTokens);
+
+        Ai::SseParser refused(Ai::ApiFormat::Anthropic);
+        refused.feed("data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n");
+        refused.finish();
+        QVERIFY(!refused.errorText().isEmpty());
     }
 
     // 写入流程 / 变量会重新加载配置、停止正在运行的流程：确认卡片上要写明；没在运行、或者只读的操作不提

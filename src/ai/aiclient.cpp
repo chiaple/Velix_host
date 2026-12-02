@@ -94,6 +94,10 @@ QString SseParser::finish()
                 }
             } else {
                 const QJsonArray blocks = obj.value(QStringLiteral("content")).toArray();
+                for (int i = 0; i < blocks.size(); ++i)
+                    m_anthropicBlocks.insert(i, blocks.at(i).toObject());
+                if (obj.value(QStringLiteral("stop_reason")).toString() == QLatin1String("refusal"))
+                    m_error = QObject::tr("模型拒绝回答该请求，请换一种说法或改用其他模型");
                 for (int i = 0; i < blocks.size(); ++i) {
                     const QJsonObject blk = blocks.at(i).toObject();
                     const QString type = blk.value(QStringLiteral("type")).toString();
@@ -179,7 +183,7 @@ void SseParser::processAnthropicJson(const QJsonObject &obj, QString *deltaOut)
     const QString type = obj.value(QStringLiteral("type")).toString();
     if (type == QLatin1String("content_block_start")) {
         const int idx = obj.value(QStringLiteral("index")).toInt(0);
-        const QJsonObject blk = obj.value(QStringLiteral("content_block")).toObject();
+        QJsonObject blk = obj.value(QStringLiteral("content_block")).toObject();
         if (blk.value(QStringLiteral("type")).toString() == QLatin1String("tool_use")) {
             if (!m_pendingTools.contains(idx)) {
                 m_toolOrder.append(idx);
@@ -188,21 +192,52 @@ void SseParser::processAnthropicJson(const QJsonObject &obj, QString *deltaOut)
             m_pendingTools[idx].id = blk.value(QStringLiteral("id")).toString();
             m_pendingTools[idx].name = blk.value(QStringLiteral("name")).toString();
         }
+        m_anthropicBlocks.insert(idx, blk);
     } else if (type == QLatin1String("content_block_delta")) {
         const int idx = obj.value(QStringLiteral("index")).toInt(0);
         const QJsonObject delta = obj.value(QStringLiteral("delta")).toObject();
         const QString deltaType = delta.value(QStringLiteral("type")).toString();
+        QJsonObject &blk = m_anthropicBlocks[idx];
+        // 把增量拼回内容块：传回接口时要跟收到的完全一样
+        auto appendField = [&blk](const QString &field, const QString &piece) {
+            blk.insert(field, blk.value(field).toString() + piece);
+        };
         if (deltaType == QLatin1String("text_delta")) {
             const QString text = delta.value(QStringLiteral("text")).toString();
+            appendField(QStringLiteral("text"), text);
             if (!text.isEmpty()) {
                 m_fullText += text;
                 if (deltaOut)
                     *deltaOut += text;
             }
+        } else if (deltaType == QLatin1String("thinking_delta")) {
+            appendField(QStringLiteral("thinking"), delta.value(QStringLiteral("thinking")).toString());
+        } else if (deltaType == QLatin1String("signature_delta")) {
+            appendField(QStringLiteral("signature"), delta.value(QStringLiteral("signature")).toString());
         } else if (deltaType == QLatin1String("input_json_delta") && m_pendingTools.contains(idx)) {
             m_pendingTools[idx].argsJson += delta.value(QStringLiteral("partial_json")).toString();
         }
+    } else if (type == QLatin1String("message_delta")) {
+        // 模型拒绝回答(安全策略)：HTTP 200，stop_reason 是 refusal，内容可能是空的
+        if (obj.value(QStringLiteral("delta")).toObject().value(QStringLiteral("stop_reason")).toString()
+            == QLatin1String("refusal"))
+            m_error = QObject::tr("模型拒绝回答该请求，请换一种说法或改用其他模型");
     }
+}
+
+QJsonArray SseParser::anthropicContent() const
+{
+    QJsonArray content;
+    for (auto it = m_anthropicBlocks.cbegin(); it != m_anthropicBlocks.cend(); ++it) {
+        QJsonObject blk = it.value();
+        if (blk.value(QStringLiteral("type")).toString() == QLatin1String("tool_use")) {
+            // 工具参数是一段段 JSON 文本拼起来的：解析成对象放回 input
+            const QJsonDocument doc = QJsonDocument::fromJson(m_pendingTools.value(it.key()).argsJson.toUtf8());
+            blk.insert(QStringLiteral("input"), doc.isObject() ? doc.object() : blk.value(QStringLiteral("input")).toObject());
+        }
+        content.append(blk);
+    }
+    return content;
 }
 
 QList<ToolCall> SseParser::toolCalls() const
@@ -331,6 +366,12 @@ QJsonObject Client::buildAnthropicPayload(const Config &config, const QList<Mess
                                       {QStringLiteral("content"), results}});
             continue;
         }
+        if (m.role == QLatin1String("assistant") && !m.anthropicContent.isEmpty()) {
+            // 接口返回的内容块原样传回(思考块的签名绑定了对话内容，不能删改)
+            msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                      {QStringLiteral("content"), m.anthropicContent}});
+            continue;
+        }
         if (m.role == QLatin1String("assistant") && !m.toolCalls.isEmpty()) {
             QJsonArray content;
             if (!m.content.isEmpty())
@@ -355,8 +396,9 @@ QJsonObject Client::buildAnthropicPayload(const Config &config, const QList<Mess
         {QStringLiteral("model"), config.model},
         {QStringLiteral("messages"), msgArr},
         {QStringLiteral("stream"), stream},
-        {QStringLiteral("max_tokens"), config.maxTokens},
-        {QStringLiteral("temperature"), config.temperature},
+        // 新模型的思考也占 max_tokens：给足余量，太小会在思考中途被截断
+        {QStringLiteral("max_tokens"), qMax(config.maxTokens, kAnthropicMinMaxTokens)},
+        // 不发 temperature：接口版本 2026-10-21 起 Messages 请求带它一律报错，新模型也只接受默认值
     };
     if (!systemText.isEmpty())
         payload.insert(QStringLiteral("system"), systemText);
@@ -389,7 +431,7 @@ void Client::send(const Config &config, const QList<Message> &messages, const QL
     if (config.format == ApiFormat::Anthropic) {
         if (!config.apiKey.isEmpty())
             req.setRawHeader("x-api-key", config.apiKey.toUtf8());
-        req.setRawHeader("anthropic-version", "2023-06-01");
+        req.setRawHeader("anthropic-version", "2026-10-21");
     } else if (!config.apiKey.isEmpty()) {
         req.setRawHeader("Authorization", "Bearer " + config.apiKey.toUtf8());
     }
@@ -436,6 +478,7 @@ void Client::send(const Config &config, const QList<Message> &messages, const QL
         msg.role = QStringLiteral("assistant");
         msg.content = m_parser->fullText();
         msg.toolCalls = m_parser->toolCalls();
+        msg.anthropicContent = m_parser->anthropicContent();
         cleanupReply();
 
         if (aborted)
@@ -494,7 +537,7 @@ void Client::testConnection(const Config &config)
 {
     Config pingCfg = config;
     pingCfg.maxTokens = 32;
-    send(pingCfg, {Message{QStringLiteral("user"), QStringLiteral("Reply with OK."), {}, {}, {}}}, {});
+    send(pingCfg, {Message{QStringLiteral("user"), QStringLiteral("Reply with OK."), {}, {}, {}, {}}}, {});
 }
 
 void Client::abort()

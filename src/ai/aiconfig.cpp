@@ -19,7 +19,7 @@ QList<ProviderPreset> Config::presets()
         {QStringLiteral("siliconflow"), QObject::tr("硅基流动 (SiliconFlow)"), ApiFormat::OpenAi,
          QStringLiteral("https://api.siliconflow.cn/v1"), QStringLiteral("Qwen/Qwen2.5-72B-Instruct"), false},
         {QStringLiteral("anthropic"), QStringLiteral("Anthropic (Claude)"), ApiFormat::Anthropic,
-         QStringLiteral("https://api.anthropic.com"), QStringLiteral("claude-sonnet-4-20250514"), false},
+         QStringLiteral("https://api.anthropic.com"), QStringLiteral("claude-opus-5-5"), false},
         {QStringLiteral("ollama"), QObject::tr("本地 Ollama"), ApiFormat::OpenAi,
          QStringLiteral("http://127.0.0.1:11434/v1"), QStringLiteral("qwen2.5:7b"), true},
         {QStringLiteral("custom"), QObject::tr("自定义兼容接口"), ApiFormat::OpenAi,

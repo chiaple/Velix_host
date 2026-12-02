@@ -237,9 +237,9 @@ void AgentPanel::sendUserInput(const QString &overridePrompt)
         QString sys = Ai::defaultSystemPrompt();
         if (!m_config.extraSystemPrompt.trimmed().isEmpty())
             sys += QStringLiteral("\n\n## User Custom Instructions\n") + m_config.extraSystemPrompt.trimmed();
-        m_history.append(Ai::Message{QStringLiteral("system"), sys, {}, {}, {}});
+        m_history.append(Ai::Message{QStringLiteral("system"), sys, {}, {}, {}, {}});
     }
-    m_history.append(Ai::Message{QStringLiteral("user"), contentForModel, {}, {}, {}});
+    m_history.append(Ai::Message{QStringLiteral("user"), contentForModel, {}, {}, {}, {}});
     m_stepCount = 0;
     startModelTurn();
 }
@@ -269,7 +269,7 @@ void AgentPanel::processNextPendingTool()
         }
         const Ai::ToolResult res = Ai::executeTool(call, m_host);
         appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(180));
-        m_history.append(Ai::Message{QStringLiteral("tool"), res.output, {}, call.id, call.name});
+        m_history.append(Ai::Message{QStringLiteral("tool"), res.output, {}, call.id, call.name, {}});
     }
     startModelTurn();
 }
@@ -277,7 +277,7 @@ void AgentPanel::processNextPendingTool()
 void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText)
 {
     m_awaitingApproval = false;
-    m_history.append(Ai::Message{QStringLiteral("tool"), resultText, {}, call.id, call.name});
+    m_history.append(Ai::Message{QStringLiteral("tool"), resultText, {}, call.id, call.name, {}});
     processNextPendingTool();
 }
 

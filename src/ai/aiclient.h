@@ -2,8 +2,10 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QObject>
 #include <QString>
 
@@ -29,6 +31,9 @@ struct Message
     QList<ToolCall> toolCalls;  // assistant 发出的工具调用
     QString toolCallId;         // tool 返回对应的调用 ID
     QString toolName;           // tool 返回对应的工具名
+    // Anthropic：assistant 回复的全部内容块(文字、思考、工具调用……)，按收到的顺序原样保存。
+    // 下一轮请求原样传回：思考块带签名，删改会让接口报错或丢掉模型的推理
+    QJsonArray anthropicContent;
 };
 
 struct ToolSpec
@@ -53,6 +58,8 @@ public:
     QString fullText() const { return m_fullText; }
     QList<ToolCall> toolCalls() const;
     QString errorText() const { return m_error; }
+    // Anthropic：这次回复的全部内容块(见 Message::anthropicContent)
+    QJsonArray anthropicContent() const;
     QByteArray rawData() const { return m_rawAll; }  // 收到的全部原始字节(出错时取服务商返回的说明)
 
 private:
@@ -74,6 +81,7 @@ private:
     QString m_fullText;
     QString m_error;
     QHash<int, PendingTool> m_pendingTools;
+    QMap<int, QJsonObject> m_anthropicBlocks;  // 内容块序号 → 块(流式增量拼完整)
     QList<int> m_toolOrder;
 };
 
@@ -91,6 +99,7 @@ public:
     void testConnection(const Config &config);
     void abort();
 
+    static constexpr int kAnthropicMinMaxTokens = 16000;
     static QJsonObject buildOpenAiPayload(const Config &config, const QList<Message> &messages,
                                           const QList<ToolSpec> &tools, bool stream = true);
     // HTTP 出错时给用户看的说明：按状态码说明可能的原因，再附上服务商返回的原文(网页不贴源码)
