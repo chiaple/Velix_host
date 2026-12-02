@@ -1,6 +1,13 @@
 #include "ui/sidebar.h"
 
+#include <QGuiApplication>
+#include <QIcon>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -16,6 +23,41 @@ namespace {
 
 constexpr int kExpandedMinWidth = 340;  // 五个标签都要放得下
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度
+constexpr int kAiIconSize = 18;
+
+// 四角星(闪光)：中心 c，半径 r，四个尖角之间向内收的弧线
+QPainterPath sparkle(QPointF c, qreal r)
+{
+    QPainterPath path;
+    const qreal k = r * 0.18;  // 收腰的程度：越小越尖
+    path.moveTo(c.x(), c.y() - r);
+    path.quadTo(c.x() + k, c.y() - k, c.x() + r, c.y());
+    path.quadTo(c.x() + k, c.y() + k, c.x(), c.y() + r);
+    path.quadTo(c.x() - k, c.y() + k, c.x() - r, c.y());
+    path.quadTo(c.x() - k, c.y() - k, c.x(), c.y() - r);
+    return path;
+}
+
+// 「AI」标签的彩色图标：一大一小两个闪光，蓝 → 紫 → 粉渐变。颜色取主题色，夜间 / 白天各用各的
+QIcon aiIcon()
+{
+    const qreal dpr = qMax<qreal>(2.0, qApp ? qApp->devicePixelRatio() : 1.0);
+    QPixmap pixmap(QSize(kAiIconSize, kAiIconSize) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    // 左下蓝 → 右上粉：大闪光偏蓝紫，右上的小闪光偏粉
+    QLinearGradient gradient(QPointF(1, kAiIconSize - 1), QPointF(kAiIconSize - 1, 1));
+    gradient.setColorAt(0.0, Theme::color(QStringLiteral("logBlue")));
+    gradient.setColorAt(0.55, Theme::color(QStringLiteral("logPurple")));
+    gradient.setColorAt(1.0, Theme::color(QStringLiteral("logPink")));
+    QPainterPath path = sparkle(QPointF(7.5, 10.5), 7.0);
+    path.addPath(sparkle(QPointF(14.5, 4.0), 3.2));
+    painter.fillPath(path, gradient);
+    return QIcon(pixmap);
+}
+
 
 } // namespace
 
@@ -31,8 +73,14 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     m_tabs->addTab(commands, tr("指令"));
     m_tabs->addTab(flows, tr("自动化"));
     m_tabs->addTab(files, tr("文件"));
-    if (agent)
-        m_tabs->addTab(agent, tr("AI"));
+    if (agent) {
+        // AI 标签只放一个彩色图标，悬停显示名字；主题变了重画(颜色跟着主题走)
+        const int index = m_tabs->addTab(agent, aiIcon(), QString());
+        m_tabs->setTabToolTip(index, tr("AI 助手"));
+        m_tabs->tabBar()->setIconSize(QSize(kAiIconSize, kAiIconSize));
+        connect(Theme::notifier(), &Theme::Notifier::changed, this,
+                [this, index] { m_tabs->setTabIcon(index, aiIcon()); });
+    }
 
     // 通道数写在标签上，跟原来面板标题里的"通道 7"一样
     connect(channels, &ChannelPanel::countChanged, this, [this](int count) {
@@ -53,7 +101,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     expand->setObjectName(QStringLiteral("sidebarToggle"));
     expand->setAutoRaise(true);
     Theme::setButtonIcon(expand, QStringLiteral("chevrons-left"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
-    expand->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件)"));
+    expand->setToolTip(tr("展开侧边栏(通道、指令、自动化、文件、AI)"));
     connect(expand, &QToolButton::clicked, this, [this] { setCollapsed(false); });
 
     auto *stripLayout = new QVBoxLayout(m_strip);

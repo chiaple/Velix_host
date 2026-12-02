@@ -1525,7 +1525,6 @@
  "局部变量": "Local variable",
  "局部变量名": "local variable name",
  "展开": "Expand",
- "展开侧边栏(通道、指令、自动化、文件)": "Expand the sidebar (channels, commands, automation, files)",
  "展开侧边栏(通道、指令、自动化、文件、AI)": "Expand sidebar (Channels, Commands, Automation, Files, AI)",
  "展开工作台(示波器、按钮、数值……)": "Expand the workspace (oscilloscopes, buttons, values…)",
  "峰峰值": "Peak-to-peak",
