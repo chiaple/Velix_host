@@ -354,6 +354,8 @@ qt_add_executable(appVelixHost
     src/ui/functiondialog.cpp
     src/ui/codeeditor.h
     src/ui/codeeditor.cpp
+    src/ui/flowcodehighlighter.h
+    src/ui/flowcodehighlighter.cpp
     src/ui/rotortile.h
     src/ui/rotortile.cpp
     src/ui/plugintile.h
@@ -1017,6 +1019,7 @@ qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/stepdialog.cpp src/ui/stepdialog.h
     src/ui/ruledialog.cpp src/ui/ruledialog.h
     src/ui/variableprompt.cpp src/ui/variableprompt.h
+    src/ui/flowcodehighlighter.cpp src/ui/flowcodehighlighter.h
     src/ui/matcheditor.cpp src/ui/matcheditor.h
     src/ui/transferoptionseditor.cpp src/ui/transferoptionseditor.h
     src/ui/variablebutton.cpp src/ui/variablebutton.h

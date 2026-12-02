@@ -90,6 +90,18 @@
             ]
         },
         {
+            "name": "代码视图",
+            "colors": [
+                { "key": "codeKeyword", "label": "流程代码中的关键字(flow、if、wait……)", "dark": "#7aa2f7", "light": "#1d4ed8" },
+                { "key": "codeString", "label": "流程代码中的文本(引号内)", "dark": "#9ece6a", "light": "#2f7d32" },
+                { "key": "codeNumber", "label": "流程代码中的数字和时长", "dark": "#ff9e64", "light": "#b45309" },
+                { "key": "codeVariable", "label": "流程代码中的变量(${名字}、参数、局部变量)", "dark": "#c084fc", "light": "#7e22ce" },
+                { "key": "codeExpression", "label": "流程代码中的表达式(expr 括号内)", "dark": "#2ac3de", "light": "#0e7490" },
+                { "key": "codeLabel", "label": "流程代码中的流程名和步骤名", "dark": "#e0af68", "light": "#94610a" },
+                { "key": "codeComment", "label": "流程代码中的注释", "dark": "#6b7280", "light": "#8a8f98" }
+            ]
+        },
+        {
             "name": "3D 模型",
             "colors": [
                 { "key": "modelBody", "label": "机身", "dark": "#3b82f6", "light": "#2563eb" },

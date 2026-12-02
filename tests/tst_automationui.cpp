@@ -17,6 +17,7 @@
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
 #include "ui/flowdialog.h"
+#include "ui/flowcodehighlighter.h"
 #include "ui/ruledialog.h"
 #include "ui/stepdialog.h"
 #include "ui/variableprompt.h"
@@ -27,6 +28,7 @@ class TestAutomationUi : public QObject
 {
     Q_OBJECT
 private slots:
+    void flowCodeHighlight();
     void transferByTagVariable();
     void transferLegacyOptions();
     void waitForBytes();
@@ -414,6 +416,58 @@ void TestAutomationUi::flowDialogVisualCodeSync()
     QCOMPARE(int(saved.steps.at(2).thenSteps.size()), 1);
     QCOMPARE(saved.steps.at(2).thenSteps.at(0).callArgs.at(0),
              qMakePair(QStringLiteral("A"), QStringLiteral("${CRC}")));
+}
+
+// 代码视图高亮：substring 开头那个字符属于哪一类(不上色返回 -1)
+static int kindAt(const QString &line, const QString &substring)
+{
+    const int pos = int(line.indexOf(substring));
+    for (const FlowCodeHighlighter::Span &span : FlowCodeHighlighter::classify(line))
+        if (pos >= span.start && pos < span.start + span.length)
+            return int(span.kind);
+    return -1;
+}
+
+void TestAutomationUi::flowCodeHighlight()
+{
+    using K = FlowCodeHighlighter::Kind;
+    QString line = QStringLiteral("flow ReadVal \"读值\" (TAG, MODE=\"A\") {");
+    QCOMPARE(kindAt(line, "flow"), int(K::Keyword));
+    QCOMPARE(kindAt(line, "ReadVal"), int(K::Label));
+    QCOMPARE(kindAt(line, "\"读值\""), int(K::String));
+    QCOMPARE(kindAt(line, "TAG"), int(K::Variable));
+    QCOMPARE(kindAt(line, "MODE"), int(K::Variable));
+
+    line = QStringLiteral("    local RETRY = \"0\"");
+    QCOMPARE(kindAt(line, "local"), int(K::Keyword));
+    QCOMPARE(kindAt(line, "RETRY"), int(K::Variable));
+    QCOMPARE(kindAt(line, "\"0\""), int(K::String));  // 引号里的是文本，不是数字
+
+    line = QStringLiteral("    CRC = call ReadVal(TAG=\"CRC:\")");
+    QCOMPARE(kindAt(line, "CRC ="), int(K::Variable));
+    QCOMPARE(kindAt(line, "call"), int(K::Keyword));
+    QCOMPARE(kindAt(line, "ReadVal"), int(K::Label));
+    QCOMPARE(kindAt(line, "TAG"), int(K::Variable));
+    QCOMPARE(kindAt(line, "\"CRC:\""), int(K::String));
+
+    line = QStringLiteral("    V = wait after(\"key ${TAG}\", 1, 4) exists timeout 1000ms");
+    QCOMPARE(kindAt(line, "\"key"), int(K::String));
+    QCOMPARE(kindAt(line, "${TAG}"), int(K::Variable));  // 文本里的变量单独上色
+    QCOMPARE(kindAt(line, "1,"), int(K::Number));
+    QCOMPARE(kindAt(line, "1000ms"), int(K::Number));
+    QCOMPARE(kindAt(line, "timeout"), int(K::Keyword));
+
+    line = QStringLiteral("    while expr(RETRY < 3 && line.includes(\")\")) max 10 {");
+    QCOMPARE(kindAt(line, "RETRY"), int(K::Expression));
+    QCOMPARE(kindAt(line, "line.includes"), int(K::Expression));
+    QCOMPARE(kindAt(line, "max"), int(K::Keyword));   // 表达式在配对的右括号结束，引号里的括号不算
+    QCOMPARE(kindAt(line, "10"), int(K::Number));
+
+    line = QStringLiteral("    @\"等 CRC\" log \"a // b\" // 注释");
+    QCOMPARE(kindAt(line, "@"), int(K::Label));
+    QCOMPARE(kindAt(line, "\"a"), int(K::String));    // 文本里的 // 不是注释
+    QCOMPARE(kindAt(line, "// 注释"), int(K::Comment));
+    QCOMPARE(FlowCodeHighlighter::colorKey(K::Variable), QStringLiteral("codeVariable"));
 }
 
 QTEST_MAIN(TestAutomationUi)

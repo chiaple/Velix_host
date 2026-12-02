@@ -24,6 +24,7 @@
 #include "automation/flowcode.h"
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
+#include "ui/flowcodehighlighter.h"
 #include "ui/stepdialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
@@ -168,6 +169,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     codeBar->addWidget(codeHint, 1);
     codeBar->addWidget(formatBtn);
     m_codeEditor->setObjectName(QStringLiteral("flowCodeEditor"));
+    new FlowCodeHighlighter(m_codeEditor->document());  // 归文档所有
     m_codeEditor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     m_codeEditor->setLineWrapMode(QPlainTextEdit::NoWrap);
     codeLayout->addLayout(codeBar);
