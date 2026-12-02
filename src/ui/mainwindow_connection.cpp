@@ -1,0 +1,338 @@
+// 主窗口的连接：当前连接方式、连接 / 断开、连接状态和收发统计、数据解析协议的切换
+#include "ui/mainwindow.h"
+
+#include <QComboBox>
+#include <QLabel>
+#include <QMessageBox>
+#include <QStatusBar>
+#include <QToolButton>
+
+#include "comm/customprotocolstore.h"
+#include "comm/datasource.h"
+#include "comm/pluginprotocol.h"
+#include "data/channelstore.h"
+#include "data/pluginregistry.h"
+#include "ui/commandpanel.h"
+#include "ui/connection/connectionpanel.h"
+#include "ui/connectionpopover.h"
+#include "ui/consolepanel.h"
+#include "ui/customprotocoldialog.h"
+#include "ui/glowfader.h"
+#include "ui/theme.h"
+
+ConnectionPanel *MainWindow::currentPanel() const
+{
+    return m_panels.value(m_connectionBox->currentIndex(), m_panels.first());
+}
+
+DataSource *MainWindow::activeSource() const
+{
+    for (ConnectionPanel *panel : m_panels) {
+        if (panel->source()->isOpen())
+            return panel->source();
+    }
+    return nullptr;
+}
+
+DataSource *MainWindow::connectingSource() const
+{
+    for (ConnectionPanel *panel : m_panels) {
+        if (panel->source()->isConnecting())
+            return panel->source();
+    }
+    return nullptr;
+}
+
+void MainWindow::toggleConnection()
+{
+    // 连着就断开(不管是哪种)；正在连就取消；没连就按下拉框选的方式打开。
+    // 正在连的时候不能再开别的：不然两个都连上，数据混在一起，后连上的还会把通道名清掉
+    if (DataSource *source = activeSource()) {
+        source->close();
+        return;
+    }
+    if (DataSource *source = connectingSource()) {
+        source->close();
+        m_console->appendInfo(tr("已取消连接"));
+        updateConnectionState();
+        return;
+    }
+    // 测试数据固定发 JustFloat / 文字。如果协议下拉框还停在某个自定义协议，
+    // 自定义解析器会一帧都认不出来，看起来就像"测试数据没数据"。连测试数据时切回自动识别
+    if (currentPanel()->key() == QLatin1String("simulated")
+        && m_protocolBox->currentData().toString().startsWith(QLatin1String("custom:"))) {
+        const int automatic = m_protocolBox->findData(QStringLiteral("auto"));
+        if (automatic >= 0) {
+            m_protocolBox->setCurrentIndex(automatic);
+            m_console->appendInfo(tr("测试数据固定以 JustFloat / 文字格式发送，协议已切换回自动识别"));
+        }
+    }
+
+    QString error;
+    if (!currentPanel()->open(&error) && !error.isEmpty())
+        statusBar()->showMessage(error, 3000);
+}
+
+QJsonObject MainWindow::panelSettings() const
+{
+    QJsonObject panels;
+    for (ConnectionPanel *panel : m_panels)
+        panels.insert(panel->key(), panel->saveSettings());
+    return panels;
+}
+
+void MainWindow::loadPanelSettings(const QJsonObject &panels, const QString &kind)
+{
+    for (ConnectionPanel *panel : std::as_const(m_panels)) {
+        if (panels.contains(panel->key()))
+            panel->loadSettings(panels.value(panel->key()).toObject());
+    }
+    const int index = m_connectionBox->findData(kind);
+    if (index >= 0 && !activeSource())  // 连着的时候不换(导入配置时可能正连着)
+        m_connectionBox->setCurrentIndex(index);
+    updateConnectionChip();
+}
+
+void MainWindow::updateConnectionChip()
+{
+    const ConnectionPanel *panel = currentPanel();
+    const QString brief = panel->brief();
+    m_connectionChip->setFullText(brief.isEmpty() ? panel->title() : tr("%1 · %2").arg(panel->title(), brief));
+    // 卡片里的按钮：没连是蓝色「连接」，正在连「取消」，连上了是红框「断开」(红色只给危险操作)
+    const char *state = activeSource() ? "connected" : connectingSource() ? "connecting" : "idle";
+    m_popoverConnect->setText(activeSource() ? tr("断开") : connectingSource() ? tr("取消连接") : tr("连接"));
+    m_popoverConnect->setProperty("state", QString::fromLatin1(state));
+    Theme::repolish(m_popoverConnect);
+}
+
+void MainWindow::updateConnectionState()
+{
+    const DataSource *source = activeSource();
+    const DataSource *pending = source ? nullptr : connectingSource();
+    const bool open = source != nullptr;
+
+    // VELIX 就是连接按钮：颜色表示状态(没连白、正在连橙、连上绿)，点一下连接 / 取消 / 断开
+    m_connectionBox->setEnabled(!open && !pending);
+    updateConnectionChip();
+    for (ConnectionPanel *panel : std::as_const(m_panels))
+        panel->setConnected(panel->source()->isOpen() || panel->source()->isConnecting());
+
+    if (source) {
+        updateReceiveStatus();
+        m_brand->setToolTip(tr("已连接 %1，单击断开").arg(source->description()));
+    } else if (pending) {
+        m_stateLabel->setText(tr("● 正在连接 %1…").arg(pending->description()));
+        m_brand->setToolTip(tr("正在连接 %1… 单击取消").arg(pending->description()));
+    } else {
+        m_commandPanel->stopAllLoops();  // 断开了：循环发送停掉，重新连上不会自己接着发
+        m_stateLabel->setText(tr("● 未连接"));
+        m_brand->setToolTip(tr("点击连接设备"));
+    }
+
+    // 样式表里按 connected / connecting 属性给 VELIX 和状态文字换颜色，改完属性要刷新样式
+    m_brand->setProperty("connected", open);
+    m_brand->setProperty("connecting", pending != nullptr);
+    m_stateLabel->setProperty("connected", source != nullptr);
+    statusBar()->setProperty("connected", source != nullptr);  // 连上了整条状态栏变绿(像 VS Code 那样)
+    Theme::repolish(m_brand);
+    Theme::repolishTree(statusBar());
+    updateBrandGlow();  // 字色变了，外面的光晕也跟着换颜色
+
+    m_statsLabel->clear();
+}
+
+// 「协议」下拉框：内置三项 + 用户保存的自定义协议。
+// 重建时保留当前选择；如果选中的自定义协议被删了，退回自动识别
+void MainWindow::refreshProtocolBox()
+{
+    if (!m_protocolBox || !m_customProtocols)
+        return;
+
+    const QString current = m_protocolBox->currentData().toString();
+    {
+        const QSignalBlocker blocker(m_protocolBox);  // 重建时别触发 currentIndexChanged
+        m_protocolBox->clear();
+        m_protocolBox->addItem(tr("自动识别"), QStringLiteral("auto"));
+        m_protocolBox->addItem(tr("仅 JustFloat"), QStringLiteral("justfloat"));
+        m_protocolBox->addItem(tr("仅文字 / FireWater"), QStringLiteral("text"));
+        for (const CustomProtocolDefinition &definition : m_customProtocols->definitions())
+            m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
+        for (const VelixProtocolPlugin *plugin : PluginRegistry::protocols())  // 协议插件
+            m_protocolBox->addItem(tr("%1(插件)").arg(plugin->name()), QStringLiteral("plugin:") + plugin->type());
+
+        int index = m_protocolBox->findData(current);
+        if (index < 0)
+            index = 0;
+        m_protocolBox->setCurrentIndex(index);
+    }
+    applyProtocol();  // 信号被挡住了，这里手动应用一次
+}
+
+void MainWindow::applyProtocol()
+{
+    if (!m_protocolBox || !m_decoder)
+        return;
+
+    const QString key = m_protocolBox->currentData().toString();
+    if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
+        const QString name = key.mid(int(QLatin1String("custom:").size()));
+        if (const CustomProtocolDefinition *definition = m_customProtocols->find(name)) {
+            m_decoder->setCustomParser(definition->makeParser());
+            m_decoder->setDescriptorSyntax(definition->descriptors);
+            m_decoder->setMode(StreamDecoder::Mode::Custom);
+            applyCustomChannels();
+            return;
+        }
+    }
+
+    if (key.startsWith(QLatin1String("plugin:"))) {
+        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7))) {
+            m_decoder->setCustomParser(std::make_unique<PluginProtocolParser>(plugin));
+            m_decoder->setDescriptorSyntax({});
+            m_decoder->setMode(StreamDecoder::Mode::Custom);
+            applyCustomChannels();
+            return;
+        }
+    }
+
+    // 内置格式（或者选中的自定义协议已经不在了：退回自动识别）
+    m_decoder->setDescriptorSyntax({});
+    m_decoder->setCustomParser(nullptr);
+    if (key == QLatin1String("justfloat"))
+        m_decoder->setMode(StreamDecoder::Mode::JustFloatOnly);
+    else if (key == QLatin1String("text"))
+        m_decoder->setMode(StreamDecoder::Mode::TextOnly);
+    else
+        m_decoder->setMode(StreamDecoder::Mode::Auto);
+}
+
+// 自定义协议的通道名 / 单位。连接时 ChannelStore 会 reset，所以连上之后要再套一次
+void MainWindow::applyCustomChannels()
+{
+    if (!m_protocolBox || !m_customProtocols || !m_store)
+        return;
+    const QString key = m_protocolBox->currentData().toString();
+    if (key.startsWith(QLatin1String("plugin:"))) {
+        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7)))
+            m_store->applyMeta(PluginProtocolParser(plugin).channels());
+        return;
+    }
+    if (!key.startsWith(QLatin1String("custom:")))
+        return;
+    if (const CustomProtocolDefinition *definition =
+            m_customProtocols->find(key.mid(int(QLatin1String("custom:").size())))) {
+        m_store->applyMeta(definition->channels());
+    }
+}
+
+// 设置 → 自定义协议…：列表 + 表单 + 解析测试；保存前检查格式，改完刷新协议下拉框
+void MainWindow::editCustomProtocols()
+{
+    if (!m_customProtocols)
+        return;
+
+    CustomProtocolDialog dialog(m_customProtocols->toJson(), this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    QString error;
+    if (!m_customProtocols->fromJson(dialog.protocols(), &error)) {
+        QMessageBox::warning(this, tr("自定义协议"), error);
+        return;
+    }
+    m_customProtocols->save();
+    refreshProtocolBox();
+    m_console->appendInfo(tr("自定义协议已更新"));
+}
+
+// VELIX 外面那圈光晕的颜色：
+//   没连、鼠标不在上面 -> 不发光；移上去 -> 强调蓝(告诉用户能点)
+//   正在连接 -> 橙色；连上 -> 绿色(不用移鼠标也看得见)
+//   连上 / 连接中鼠标移上去 -> 红色(点一下会断开 / 取消)
+void MainWindow::updateBrandGlow()
+{
+    if (!m_brand || !m_brandGlow)
+        return;
+
+    const bool connected = m_brand->property("connected").toBool();
+    const bool connecting = m_brand->property("connecting").toBool();
+
+    QString key;
+    if (connected)
+        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("success");
+    else if (connecting)
+        key = m_brandHovered ? QStringLiteral("danger") : QStringLiteral("warning");
+    else if (m_brandHovered)
+        key = QStringLiteral("accent");
+
+    QColor color = key.isEmpty() ? QColor() : Theme::color(key);
+    if (color.isValid()) {
+        color = color.lighter(135);  // 光晕比字本身亮一点，在深色底上才看得出来
+        color.setAlpha(255);
+    }
+    // 连上 / 连接中、鼠标不在上面时让光晕“呼吸”：一眼就看得出现在是活的。
+    // 颜色、亮灭、呼吸的开关都是渐变的(GlowFader)；没连、鼠标不在上面就慢慢熄灭
+    const bool pulse = !m_brandHovered && (connected || connecting);
+    m_brandFader->setTarget(color, pulse);
+
+    // 字的颜色：跟光晕同一个状态，没连、鼠标不在上面是普通文字色
+    QString textKey = key.isEmpty() ? QStringLiteral("text") : key;
+    if (m_brandPressed && textKey == QLatin1String("accent"))
+        textKey = QStringLiteral("accentPressed");
+    m_brandTextFader->setTarget(Theme::color(textKey), false);
+}
+
+// 状态栏右侧：这一秒收到多少帧、多少行文字、多少认不出的字节、多少数据量
+void MainWindow::updateLinkStats()
+{
+    updateReceiveStatus();
+    const StreamDecoder::Stats now = m_decoder->stats();
+    const StreamDecoder::Stats &last = m_lastStats;
+
+    if (activeSource()) {
+        QString text = tr("%L1 帧/s · 文字 %L2 行/s · 未识别 %L3 B/s · %4 KB/s")
+                           .arg(now.frames - last.frames)
+                           .arg(now.lines - last.lines)
+                           .arg(now.unknownBytes - last.unknownBytes)
+                           .arg((now.bytes - last.bytes) / 1024.0, 0, 'f', 1);
+        if (m_decoder->lockedChannels() > 0)
+            text.prepend(tr("JustFloat %1 通道 · ").arg(m_decoder->lockedChannels()));
+
+        // 认不出的字节每秒 1 KB 以上、占收到的一半以上，连着 3 秒：多半是协议或波特率选错了。
+        // 只看状态栏的「未识别 xxx B/s」很容易漏掉，在状态栏标出来，命令行里也提示一次。
+        // 终端模式下设备发的颜色、光标控制字符本来就不是波形，不提示
+        const qint64 bytes = now.bytes - last.bytes;
+        const qint64 unknown = now.unknownBytes - last.unknownBytes;
+        if (!m_console->terminalMode() && unknown >= 1024 && unknown * 2 >= bytes)
+            ++m_garbledSeconds;
+        else
+            m_garbledSeconds = 0;
+        QString hint;
+        if (m_garbledSeconds >= 3) {
+            hint = m_decoder->mode() == StreamDecoder::Mode::Auto
+                ? tr("收到的数据大部分无法识别(每秒约 %L1 字节)：请检查波特率和串口参数；"
+                     "若设备使用自定义格式，请在「设置」→「协议」中配置自定义协议").arg(unknown)
+                : tr("收到的数据大部分无法识别(每秒约 %L1 字节)：当前协议为「%2」，可能选择有误，请尝试「自动识别」")
+                      .arg(unknown).arg(m_protocolBox->currentText());
+            text += tr(" · ⚠ 大部分无法识别");
+            if (!m_garbledHinted) {
+                m_garbledHinted = true;
+                m_console->appendInfo(hint);
+            }
+        }
+        m_statsLabel->setText(text);
+        m_statsLabel->setToolTip(hint);
+    }
+    m_lastStats = now;
+}
+
+void MainWindow::updateReceiveStatus()
+{
+    const DataSource *source = activeSource();
+    if (!source)
+        return; // 未连接/正在连接由 updateConnectionState 处理
+    const QString state = !m_lastReceive.isValid() ? tr("等待数据")
+        : m_lastReceive.elapsed() >= 2000 ? tr("暂无新数据") : tr("正在接收");
+    m_stateLabel->setText(tr("● 已连接 %1 · %2").arg(source->description(), state));
+    m_stateLabel->setToolTip(tr("连接状态与图表暂停互不影响；暂无新数据不代表连接已断开"));
+}
