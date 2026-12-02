@@ -16,6 +16,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QTextCursor>
 #include <QTime>
@@ -307,7 +308,7 @@ void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
     } else if (!text.isEmpty() || !lineEnded) {
         // 设备的输出马上显示，不排队
         writeLine(timeText(), QStringLiteral("←"),
-                  Theme::color(QStringLiteral("consoleReceived")).name(), text);
+                  Theme::color(QStringLiteral("consoleReceived")), text);
     }
     m_lineOpen = !lineEnded;
     if (m_quietMs > 0)
@@ -343,11 +344,13 @@ void ConsolePanel::appendReceivedBytes(const QByteArray &data)
     if (!m_hexMode || data.isEmpty())
         return;
     // 一批字节一行(太长就每 32 个字节折一行)，跟收到的先后一致
+    const QColor markerColor = Theme::color(QStringLiteral("consoleReceived"));
+    const QString time = timeText();
     for (qsizetype i = 0; i < data.size(); i += kHexBytesPerLine) {
         if (!allowReceivedLine())
             continue;
         const QByteArray part = data.mid(i, kHexBytesPerLine);
-        writeLine(timeText(), QStringLiteral("←"), Theme::color(QStringLiteral("consoleReceived")).name(),
+        writeLine(time, QStringLiteral("←"), markerColor,
                   QString::fromLatin1(part.toHex(' ').toUpper()));
     }
     if (m_quietMs > 0)
@@ -367,7 +370,7 @@ bool ConsolePanel::allowReceivedLine()
 void ConsolePanel::reportDropped()
 {
     if (m_droppedThisSecond > 0) {
-        const QString color = Theme::color(QStringLiteral("infoLog")).name();
+        const QColor color = Theme::color(QStringLiteral("infoLog"));
         writeLine(timeText(), QStringLiteral("•"), color,
                   tr("收到的太多，这一秒还有 %L1 行没显示(数据照样收到了，示波器、录制不受影响)").arg(m_droppedThisSecond),
                   color);
@@ -395,7 +398,7 @@ void ConsolePanel::appendSent(const QString &line)
     flushPending();
     logOther(QStringLiteral("→"), line);
     writeLine(timeText(), QStringLiteral("→"),
-              Theme::color(QStringLiteral("consoleSent")).name(), line);
+              Theme::color(QStringLiteral("consoleSent")), line);
     noticeInTerminal(QStringLiteral("→ ") + line);
 }
 
@@ -403,7 +406,7 @@ void ConsolePanel::appendSent(const QString &line)
 void ConsolePanel::appendInfo(const QString &line)
 {
     logOther(QStringLiteral("•"), line);
-    const QString color = Theme::color(QStringLiteral("infoLog")).name();
+    const QColor color = Theme::color(QStringLiteral("infoLog"));
     appendLine(QStringLiteral("•"), color, line, color);
     noticeInTerminal(line);
 }
@@ -414,8 +417,8 @@ void ConsolePanel::appendAutomation(const QString &line, const QString &level)
     logOther(QStringLiteral("⚙"), line);
     // 自动化的日志整行用单独的颜色(配色表里的 automationLog)，跟设备发来的文字一眼分得开。
     // 日志步骤选了颜色(成功 / 错误 / 警告)、流程成功 / 失败那一行：文字换成主题的绿 / 红 / 橙，⚙ 还是自动化的颜色
-    const QString marker = Theme::color(QStringLiteral("automationLog")).name();
-    appendLine(QStringLiteral("⚙"), marker, line, logLevelColor(level).name());
+    const QColor marker = Theme::color(QStringLiteral("automationLog"));
+    appendLine(QStringLiteral("⚙"), marker, line, logLevelColor(level));
     noticeInTerminal(QStringLiteral("⚙ ") + line);
 }
 
@@ -736,8 +739,8 @@ void ConsolePanel::openSettings(QWidget *anchor)
     m_terminal->setBackspace(TerminalScreen::Backspace(backspace->currentData().toInt()));
 }
 
-void ConsolePanel::appendLine(const QString &marker, const QString &markerColor, const QString &text,
-                              const QString &textColor)
+void ConsolePanel::appendLine(const QString &marker, const QColor &markerColor, const QString &text,
+                              const QColor &textColor)
 {
     const QString time = timeText();  // 记下实际发生的时间
     if (m_quietTimer->isActive()) {
@@ -756,25 +759,43 @@ void ConsolePanel::flushPending()
         writeLine(line.time, line.marker, line.color, line.text, line.textColor);
 }
 
-// 一行记录：灰色时间 + 彩色箭头 + 内容。用 HTML 上色，内容要转义，免得里面的 < > 被当成标签
-void ConsolePanel::writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text,
-                             const QString &textColor)
+// 直接用 QTextCursor + QTextCharFormat 写入一行：保留连续空格和 Tab，免去 HTML 转义与解析开销，
+// 主题切换时 recolorLog() 同样按 ForegroundBrush 换色
+void ConsolePanel::insertLine(const QString &time, const QString &marker, const QColor &markerColor, const QString &text,
+                              const QColor &textColor)
+{
+    QScrollBar *vbar = m_log->verticalScrollBar();
+    const bool atBottom = !vbar || vbar->value() >= vbar->maximum() - 2;
+    QTextDocument *document = m_log->document();
+    QTextCursor cursor(document);
+    cursor.movePosition(QTextCursor::End);
+    cursor.beginEditBlock();
+    if (!document->isEmpty())
+        cursor.insertBlock();
+    if (!time.isEmpty()) {
+        QTextCharFormat timeFmt;
+        timeFmt.setForeground(Theme::color(QStringLiteral("consoleTime")));
+        cursor.insertText(time + QLatin1Char(' '), timeFmt);
+    }
+    QTextCharFormat markerFmt;
+    if (markerColor.isValid())
+        markerFmt.setForeground(markerColor);
+    cursor.insertText(marker + QLatin1Char(' '), markerFmt);
+    QTextCharFormat textFmt;
+    if (textColor.isValid())
+        textFmt.setForeground(textColor);
+    cursor.insertText(text, textFmt);
+    cursor.endEditBlock();
+    if (atBottom && vbar)
+        vbar->setValue(vbar->maximum());
+}
+
+void ConsolePanel::writeLine(const QString &time, const QString &marker, const QColor &markerColor, const QString &text,
+                             const QColor &textColor)
 {
     m_lineOpen = false;  // 中间插进来别的(发出的命令、提示)：设备那半截行到此为止，后面的另起一行
-    // white-space:pre-wrap：HTML 默认把连续的空格合并成一个、Tab 也变成空格，
-    // 设备发的 "CRC  :" 会显示成 "CRC :"，按位置取值时就对不上了。这样写就原样显示
-    // 时间不显示时整段省掉，箭头顶格
-    const QString timeHtml = time.isEmpty() ? QString()
-                                            : QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;")
-                                                  .arg(Theme::color(QStringLiteral("consoleTime")).name(), time);
-    const QString html = timeHtml
-                         + QStringLiteral("<span style=\"color:%1\">%2</span>&nbsp;"
-                                          "<span style=\"white-space:pre-wrap%3\">%4</span>")
-                               .arg(markerColor, marker,
-                                    textColor.isEmpty() ? QString() : QStringLiteral(";color:%1").arg(textColor),
-                                    text.toHtmlEscaped());
-    m_log->appendHtml(html);
-    emit lineWritten(html);
+    insertLine(time, marker, markerColor, text, textColor);
+    emit lineWritten(time, marker, markerColor, text, textColor);
 }
 
 QString ConsolePanel::timeText() const
@@ -864,7 +885,7 @@ void ConsolePanel::followConsole(ConsolePanel *source)
     m_log->moveCursor(QTextCursor::End);
     // 镜子里不再加工(不攒、不加时间)，照着显示就行。这里的 lambda 写的是镜子自己的 m_log，
     // 不能调 appendToLastLine / clearLog，那两个还会再发信号
-    connect(source, &ConsolePanel::lineWritten, this, [this](const QString &html) { m_log->appendHtml(html); });
+    connect(source, &ConsolePanel::lineWritten, this, &ConsolePanel::insertLine);
     connect(source, &ConsolePanel::textAppended, this, [this](const QString &text) {
         QTextCursor cursor(m_log->document());
         cursor.movePosition(QTextCursor::End);

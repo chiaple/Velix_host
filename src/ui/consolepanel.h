@@ -123,8 +123,9 @@ signals:
     void logLine(const QString &marker, const QString &text);
     void terminalNotice(const QString &text);  // 终端模式下的提示，发给镜子：各自在终端底部浮出来  // focusTerminal 发给镜子：哪个看得见哪个拿焦点
 
-    // 给镜子用：写了一整行(HTML)、往最后一行后面接了文字、清空了
-    void lineWritten(const QString &html);
+    // 给镜子用：写了一整行(结构化参数，免去重复拼装和解析 HTML)、往最后一行后面接了文字、清空了
+    void lineWritten(const QString &time, const QString &marker, const QColor &markerColor,
+                     const QString &text, const QColor &textColor);
     void textAppended(const QString &text);
     void logCleared();
 
@@ -146,11 +147,13 @@ private:
     // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行
     void arrangeButtons();
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
-    // textColor：这一行文字的颜色，空的就是普通文字色(设备发来的、发出去的)；自动化日志整行换个颜色好区分
-    void appendLine(const QString &marker, const QString &markerColor, const QString &text,
-                    const QString &textColor = QString());
-    void writeLine(const QString &time, const QString &marker, const QString &markerColor, const QString &text,
-                   const QString &textColor = QString());
+    // textColor：这一行文字的颜色，无效色就是普通文字色(设备发来的、发出去的)；自动化日志整行换个颜色好区分
+    void appendLine(const QString &marker, const QColor &markerColor, const QString &text,
+                    const QColor &textColor = QColor());
+    void writeLine(const QString &time, const QString &marker, const QColor &markerColor, const QString &text,
+                   const QColor &textColor = QColor());
+    void insertLine(const QString &time, const QString &marker, const QColor &markerColor, const QString &text,
+                    const QColor &textColor);
     bool allowReceivedLine();  // 这一秒还能不能再显示一行收到的(超过上限就记一笔"没显示")
     void reportDropped();      // 每秒一次：上一秒有没显示的，补一行提示
 
@@ -197,9 +200,9 @@ private:
     {
         QString time;
         QString marker;
-        QString color;
+        QColor color;
         QString text;
-        QString textColor;
+        QColor textColor;
     };
     QList<PendingLine> m_pending;
     QTimer *m_quietTimer;  // 设备每来一段就重新计时，到点说明设备停了

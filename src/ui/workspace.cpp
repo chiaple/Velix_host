@@ -1383,8 +1383,14 @@ bool Workspace::isConsoleVisible() const
 {
     if (isCollapsed())
         return false;
-    const QList<ConsoleTile *> tiles = findChildren<ConsoleTile *>();
-    return std::any_of(tiles.cbegin(), tiles.cend(), [](const ConsoleTile *tile) { return tile->isVisible(); });
+    const TileCanvas *canvas = currentCanvas();
+    if (!canvas)
+        return false;
+    for (const Tile *tile : canvas->tiles()) {
+        if (qobject_cast<const ConsoleTile *>(tile) && tile->isVisible())
+            return true;
+    }
+    return false;
 }
 
 // 状态栏里点设备的回复时调：跳到有命令行控件的那一页；哪页都没有，就在当前页放一个
