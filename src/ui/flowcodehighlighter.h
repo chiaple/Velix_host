@@ -19,7 +19,7 @@ public:
         Kind kind = Kind::Keyword;
     };
     // 把一行代码分成要上色的几段(没列出的部分用默认文字颜色)。不依赖界面，单元测试直接调用
-    static QList<Span> classify(const QString &line);
+    static QList<Span> classify(const QString &line, bool inTripleQuote = false, bool *outInTripleQuote = nullptr);
     // 每种类型对应的主题颜色名
     static QString colorKey(Kind kind);
 

@@ -563,6 +563,30 @@ void TestAutomationUi::flowCodeHighlight()
     QCOMPARE(kindAt(line, "\"a"), int(K::String));    // 文本里的 // 不是注释
     QCOMPARE(kindAt(line, "// 注释"), int(K::Comment));
     QCOMPARE(FlowCodeHighlighter::colorKey(K::Variable), QStringLiteral("codeVariable"));
+
+    // var 判断目标、双赋值左边两个变量、字符串内未闭合 ${ 不越过右引号、多行 script """...""" 块
+    line = QStringLiteral("    if var FLASH_CRC != \"${a\" { log \"ok\" }");
+    QCOMPARE(kindAt(line, "var"), int(K::Keyword));
+    QCOMPARE(kindAt(line, "FLASH_CRC"), int(K::Variable));
+    QCOMPARE(kindAt(line, "\"${a\""), int(K::String));
+    QCOMPARE(kindAt(line, "log"), int(K::Keyword));
+
+    line = QStringLiteral("    OUT, CODE = run \"python3\"");
+    QCOMPARE(kindAt(line, "OUT"), int(K::Variable));
+    QCOMPARE(kindAt(line, "CODE"), int(K::Variable));
+    QCOMPARE(kindAt(line, "run"), int(K::Keyword));
+
+    bool inTriple = false;
+    const auto openSpans = FlowCodeHighlighter::classify(QStringLiteral("    S = script \"\"\""), false, &inTriple);
+    QVERIFY(inTriple);
+    QVERIFY(!openSpans.isEmpty());
+    const auto midSpans = FlowCodeHighlighter::classify(QStringLiteral("    if (vars.X) return 1;"), inTriple, &inTriple);
+    QVERIFY(inTriple);
+    QCOMPARE(midSpans.size(), 1);
+    QCOMPARE(midSpans.first().kind, K::Expression);
+    const auto closeSpans = FlowCodeHighlighter::classify(QStringLiteral("    \"\"\""), inTriple, &inTriple);
+    QVERIFY(!inTriple);
+    QVERIFY(!closeSpans.isEmpty());
 }
 
 QTEST_MAIN(TestAutomationUi)

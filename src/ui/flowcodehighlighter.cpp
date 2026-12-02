@@ -42,7 +42,8 @@ bool isIdentifierPart(QChar c) { return c.isLetterOrNumber() || c == QLatin1Char
 
 } // namespace
 
-QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &line)
+QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &line, bool inTripleQuote,
+                                                               bool *outInTripleQuote)
 {
     QList<Span> spans;
     const int n = int(line.size());
@@ -50,36 +51,79 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
         if (length > 0)
             spans.append({start, length, kind});
     };
-    // 文本 "…"：里面的 ${变量} 单独标成变量色。返回结束位置(右引号之后)
-    auto scanString = [&](int i) {
-        const int start = i++;
-        int segment = start;
-        while (i < n && line.at(i) != QLatin1Char('"')) {
-            if (line.at(i) == QLatin1Char('\\') && i + 1 < n) {
-                i += 2;
+
+    auto isTripleQuoteAt = [&](int pos) {
+        return pos + 2 < n && line.at(pos) == QLatin1Char('"') && line.at(pos + 1) == QLatin1Char('"')
+               && line.at(pos + 2) == QLatin1Char('"');
+    };
+    auto isEscapedTripleQuoteAt = [&](int pos) {
+        return pos + 3 < n && line.at(pos) == QLatin1Char('\\') && line.at(pos + 1) == QLatin1Char('"')
+               && line.at(pos + 2) == QLatin1Char('"') && line.at(pos + 3) == QLatin1Char('"');
+    };
+
+    bool tripleOpen = inTripleQuote;
+    int i = 0;
+
+    // 多行脚本块 """...""" 延续行：整段按表达式色着重，遇到未转义的结束 """ 恢复正常扫描
+    if (tripleOpen) {
+        int j = 0;
+        while (j < n) {
+            if (isEscapedTripleQuoteAt(j)) {
+                j += 4;
                 continue;
             }
-            if (line.at(i) == QLatin1Char('$') && i + 1 < n && line.at(i + 1) == QLatin1Char('{')) {
-                const int close = int(line.indexOf(QLatin1Char('}'), i));
-                if (close > i) {
-                    add(segment, i - segment, Kind::String);
-                    add(i, close - i + 1, Kind::Variable);
-                    i = close + 1;
-                    segment = i;
+            if (isTripleQuoteAt(j)) {
+                add(0, j, Kind::Expression);
+                add(j, 3, Kind::String);
+                tripleOpen = false;
+                i = j + 3;
+                break;
+            }
+            ++j;
+        }
+        if (tripleOpen) {
+            add(0, n, Kind::Expression);
+            if (outInTripleQuote)
+                *outInTripleQuote = true;
+            return spans;
+        }
+    }
+
+    // 文本 "…"：里面的 ${变量} 单独标成变量色，且 } 必须落在当前字符串结束引号之前。返回结束位置(右引号之后)
+    auto scanString = [&](int pos) {
+        const int start = pos++;
+        int segment = start;
+        while (pos < n && line.at(pos) != QLatin1Char('"')) {
+            if (line.at(pos) == QLatin1Char('\\') && pos + 1 < n) {
+                pos += 2;
+                continue;
+            }
+            if (line.at(pos) == QLatin1Char('$') && pos + 1 < n && line.at(pos + 1) == QLatin1Char('{')) {
+                int close = pos + 2;
+                while (close < n && line.at(close) != QLatin1Char('}') && line.at(close) != QLatin1Char('"')) {
+                    if (line.at(close) == QLatin1Char('\\') && close + 1 < n)
+                        close += 2;
+                    else
+                        ++close;
+                }
+                if (close < n && line.at(close) == QLatin1Char('}')) {
+                    add(segment, pos - segment, Kind::String);
+                    add(pos, close - pos + 1, Kind::Variable);
+                    pos = close + 1;
+                    segment = pos;
                     continue;
                 }
             }
-            ++i;
+            ++pos;
         }
-        if (i < n) ++i;  // 右引号
-        add(segment, i - segment, Kind::String);
-        return i;
+        if (pos < n) ++pos;  // 右引号
+        add(segment, pos - segment, Kind::String);
+        return pos;
     };
 
     bool flowHeader = false;   // flow 名称 "说明" (参数…)：括号里的是参数
     int parenDepth = 0;
-    QString previousWord;      // 上一个关键字(local 后面的名字是变量，flow / call / goto 后面的是名称)
-    int i = 0;
+    QString previousWord;      // 上一个关键字(local / var 后面的名字是变量，flow / call / goto 后面的是名称)
     while (i < n) {
         const QChar c = line.at(i);
         if (c.isSpace()) {
@@ -89,6 +133,32 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
         if (c == QLatin1Char('/') && i + 1 < n && line.at(i + 1) == QLatin1Char('/')) {
             add(i, n - i, Kind::Comment);
             break;
+        }
+        if (isTripleQuoteAt(i)) {
+            add(i, 3, Kind::String);
+            int j = i + 3;
+            bool closed = false;
+            while (j < n) {
+                if (isEscapedTripleQuoteAt(j)) {
+                    j += 4;
+                    continue;
+                }
+                if (isTripleQuoteAt(j)) {
+                    add(i + 3, j - (i + 3), Kind::Expression);
+                    add(j, 3, Kind::String);
+                    i = j + 3;
+                    closed = true;
+                    break;
+                }
+                ++j;
+            }
+            if (!closed) {
+                add(i + 3, n - (i + 3), Kind::Expression);
+                tripleOpen = true;
+                break;
+            }
+            previousWord.clear();
+            continue;
         }
         if (c == QLatin1Char('"')) {
             i = scanString(i);
@@ -143,7 +213,7 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
                         else if (ch == quote) quote = QChar();
                         continue;
                     }
-                    if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')) quote = ch;
+                    if (ch == QLatin1Char('"') || ch == QLatin1Char('\'') || ch == QLatin1Char('`')) quote = ch;
                     else if (ch == QLatin1Char('(')) ++depth;
                     else if (ch == QLatin1Char(')') && --depth == 0) break;
                 }
@@ -152,11 +222,23 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
                 previousWord.clear();
                 continue;
             }
-            const bool assignment = after == QLatin1Char('=') && (next + 1 >= n || line.at(next + 1) != QLatin1Char('='));
+            bool assignment = after == QLatin1Char('=') && (next + 1 >= n || line.at(next + 1) != QLatin1Char('='));
+            // 双变量赋值：OUT, CODE = run ... / http ...
+            if (!assignment && after == QLatin1Char(',')) {
+                int p = next + 1;
+                while (p < n && line.at(p).isSpace()) ++p;
+                if (p < n && isIdentifierStart(line.at(p))) {
+                    while (p < n && isIdentifierPart(line.at(p))) ++p;
+                    while (p < n && line.at(p).isSpace()) ++p;
+                    if (p < n && line.at(p) == QLatin1Char('=') && (p + 1 >= n || line.at(p + 1) != QLatin1Char('=')))
+                        assignment = true;
+                }
+            }
             Kind kind = Kind::Keyword;
             bool colored = true;
-            if (previousWord == QLatin1String("local") || assignment || (flowHeader && parenDepth > 0))
-                kind = Kind::Variable;  // 声明的局部变量、赋值的左边、参数、调用时传的参数名
+            if (previousWord == QLatin1String("local") || previousWord == QLatin1String("var")
+                || assignment || (flowHeader && parenDepth > 0))
+                kind = Kind::Variable;  // 声明的局部变量、var 判断目标、赋值左边、参数、调用实参名
             else if (previousWord == QLatin1String("flow") || previousWord == QLatin1String("call")
                      || previousWord == QLatin1String("goto"))
                 kind = Kind::Label;     // 流程名、跳转目标
@@ -175,6 +257,8 @@ QList<FlowCodeHighlighter::Span> FlowCodeHighlighter::classify(const QString &li
         previousWord.clear();
         ++i;
     }
+    if (outInTripleQuote)
+        *outInTripleQuote = tripleOpen;
     return spans;
 }
 
@@ -200,11 +284,13 @@ FlowCodeHighlighter::FlowCodeHighlighter(QTextDocument *document)
 
 void FlowCodeHighlighter::highlightBlock(const QString &text)
 {
-    for (const Span &span : classify(text)) {
+    bool nextTriple = false;
+    for (const Span &span : classify(text, previousBlockState() == 1, &nextTriple)) {
         QTextCharFormat format;
         format.setForeground(Theme::color(colorKey(span.kind)));
         if (span.kind == Kind::Comment)
             format.setFontItalic(true);
         setFormat(span.start, span.length, format);
     }
+    setCurrentBlockState(nextTriple ? 1 : 0);
 }
