@@ -652,7 +652,7 @@ QWidget *SettingsDialog::makeAiPage()
     auto *widget = page(
         tr("AI 助手"),
         tr("接入你自己购买的 API Key（支持 OpenAI 兼容接口和 Anthropic Claude，也支持本地 Ollama）。"
-           "API Key 仅保存在本机，不会随方案或配置导出。"),
+           "API Key 仅保存在本机(Windows、macOS 上存入系统凭据库)，不会随方案或配置导出。"),
         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
 

@@ -1,5 +1,7 @@
 #include "ai/aiconfig.h"
+#include "ai/secretstore.h"
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QSettings>
 
@@ -44,7 +46,16 @@ Config Config::load()
     const QString fmt = settings.value(QStringLiteral("ai/format"), QStringLiteral("openai")).toString();
     cfg.format = fmt == QLatin1String("anthropic") ? ApiFormat::Anthropic : ApiFormat::OpenAi;
     cfg.baseUrl = settings.value(QStringLiteral("ai/baseUrl"), cfg.baseUrl).toString().trimmed();
-    cfg.apiKey = settings.value(QStringLiteral("ai/apiKey")).toString().trimmed();
+    const QString legacyKey = settings.value(QStringLiteral("ai/apiKey")).toString().trimmed();
+    if (SecretStore::available() && SecretStore::read(apiKeySecretName(), &cfg.apiKey)) {
+        cfg.apiKey = cfg.apiKey.trimmed();
+    } else {
+        cfg.apiKey = legacyKey;
+        // 旧版本明文存在设置里的 Key：搬进系统凭据库，搬成功就从设置里删掉
+        if (!legacyKey.isEmpty() && SecretStore::available()
+            && SecretStore::write(apiKeySecretName(), legacyKey))
+            settings.remove(QStringLiteral("ai/apiKey"));
+    }
     cfg.model = settings.value(QStringLiteral("ai/model"), cfg.model).toString().trimmed();
     cfg.extraSystemPrompt = settings.value(QStringLiteral("ai/extraSystemPrompt")).toString();
     cfg.maxTokens = qBound(256, settings.value(QStringLiteral("ai/maxTokens"), cfg.maxTokens).toInt(), 32768);
@@ -59,11 +70,28 @@ void Config::save() const
     settings.setValue(QStringLiteral("ai/format"),
                       format == ApiFormat::Anthropic ? QStringLiteral("anthropic") : QStringLiteral("openai"));
     settings.setValue(QStringLiteral("ai/baseUrl"), baseUrl.trimmed());
-    settings.setValue(QStringLiteral("ai/apiKey"), apiKey.trimmed());
+    const QString key = apiKey.trimmed();
+    bool stored = false;
+    if (SecretStore::available()) {
+        stored = key.isEmpty() ? SecretStore::remove(apiKeySecretName())
+                               : SecretStore::write(apiKeySecretName(), key);
+    }
+    if (stored)
+        settings.remove(QStringLiteral("ai/apiKey"));  // 存进凭据库了：设置里不留明文
+    else if (key.isEmpty())
+        settings.remove(QStringLiteral("ai/apiKey"));
+    else
+        settings.setValue(QStringLiteral("ai/apiKey"), key);  // 没有凭据库(或写入失败)：退回存在本机设置里
     settings.setValue(QStringLiteral("ai/model"), model.trimmed());
     settings.setValue(QStringLiteral("ai/extraSystemPrompt"), extraSystemPrompt);
     settings.setValue(QStringLiteral("ai/maxTokens"), maxTokens);
     settings.setValue(QStringLiteral("ai/temperature"), temperature);
+}
+
+QString Config::apiKeySecretName()
+{
+    return QStringLiteral("%1/%2/ai-api-key")
+        .arg(QCoreApplication::organizationName(), QCoreApplication::applicationName());
 }
 
 bool Config::isReady(QString *reason) const

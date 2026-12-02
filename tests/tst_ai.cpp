@@ -12,6 +12,7 @@
 #include "ai/agenttools.h"
 #include "ai/aiclient.h"
 #include "ai/aiconfig.h"
+#include "ai/secretstore.h"
 #include "automation/automationstore.h"
 #include "automation/flowvalidator.h"
 #include "automation/flowcode.h"
@@ -304,6 +305,7 @@ private slots:
         QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("发送"));
         QVERIFY(!input->isReadOnly());
         QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
     }
 
     // 回复文字平滑推出：一次收到一大段时不是一下子全部出现，而是逐步显示，最后完整显示
@@ -342,6 +344,7 @@ private slots:
         // 积压时加速：300 字最多约 kRevealCatchUpMs 多一点就显示完
         QTRY_COMPARE_WITH_TIMEOUT(shownLength(), int(full.size()), AgentPanel::kRevealCatchUpMs * 4);
         QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
     }
 
     // HTTP 出错：中文说明可能的原因，附上服务商的原文；网页不贴源码；连不上时说明网络问题
@@ -386,6 +389,36 @@ private slots:
         QVERIFY2(overview.output.contains(QStringLiteral("## Rules")) && overview.output.contains(QStringLiteral("开机升级"))
                      && overview.output.contains(QStringLiteral("Upgrade")),
                  qPrintable(overview.output));
+    }
+
+    // API Key 保存后能读回来；有系统凭据库时不在本机设置里留明文。旧版本明文存在设置里的 Key 读的时候照样能用
+    void apiKeyStorage()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_key"));
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+
+        Ai::Config config;
+        config.apiKey = QStringLiteral("sk-roundtrip");
+        config.save();
+        QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-roundtrip"));
+        QString stored;
+        if (Ai::SecretStore::read(Ai::Config::apiKeySecretName(), &stored))
+            QVERIFY(!QSettings().contains(QStringLiteral("ai/apiKey")));  // 进了凭据库就不留明文
+
+        // 旧版本：Key 明文在设置里
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+        QSettings().setValue(QStringLiteral("ai/apiKey"), QStringLiteral("sk-legacy"));
+        QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-legacy"));
+        QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-legacy"));  // 搬进凭据库后再读还是它
+
+        // 清空 Key：两处都没有
+        config.apiKey.clear();
+        config.save();
+        QVERIFY(Ai::Config::load().apiKey.isEmpty());
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
     }
 
     void agentToolsValidateAndUpsert()

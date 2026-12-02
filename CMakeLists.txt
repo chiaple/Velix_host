@@ -294,6 +294,8 @@ qt_add_library(velixcore STATIC
     src/automation/variables.cpp
     src/ai/aiconfig.h
     src/ai/aiconfig.cpp
+    src/ai/secretstore.h
+    src/ai/secretstore.cpp
     src/ai/aiclient.h
     src/ai/aiclient.cpp
     src/ai/agenttools.h
@@ -303,6 +305,12 @@ qt_add_library(velixcore STATIC
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
 target_include_directories(velixcore PUBLIC src sdk/include)  # sdk/include：协议、信号处理插件的公开接口
 target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
+# AI 助手的 API Key 存进系统凭据库(src/ai/secretstore.cpp)：Windows 凭据管理器在 advapi32，macOS 钥匙串在 Security
+if(WIN32)
+    target_link_libraries(velixcore PRIVATE advapi32)
+elseif(APPLE)
+    target_link_libraries(velixcore PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
 if(EMSCRIPTEN)
     # 替身头文件 <QSerialPort> / <QSerialPortInfo> 放在 src/comm/wasm/，只有网页版加进搜索路径
     target_sources(velixcore PRIVATE src/comm/serialsource_wasm.cpp)
