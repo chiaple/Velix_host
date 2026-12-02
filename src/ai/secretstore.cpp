@@ -35,6 +35,16 @@ bool available()
     return true;
 }
 
+bool preferred()
+{
+    return true;  // 凭据管理器按 Windows 用户账户认人，不看程序签名，读的时候不弹窗
+}
+
+bool exists(const QString &name)
+{
+    return read(name, nullptr);
+}
+
 bool write(const QString &name, const QString &secret, QString *error)
 {
     const std::wstring target = targetName(name);
@@ -97,6 +107,21 @@ bool available()
     return true;
 }
 
+bool preferred()
+{
+    return false;  // 本地签名的程序每次升级都会被当成新程序，读钥匙串要弹窗输密码
+}
+
+bool exists(const QString &name)
+{
+    // 不要 kSecReturnData：只查条目在不在，不读密码内容，不触发授权弹窗
+    CFMutableDictionaryRef query = makeQuery(name);
+    CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
+    const OSStatus status = SecItemCopyMatching(query, nullptr);
+    CFRelease(query);
+    return status == errSecSuccess;
+}
+
 bool write(const QString &name, const QString &secret, QString *error)
 {
     CFMutableDictionaryRef query = makeQuery(name);
@@ -147,6 +172,16 @@ bool remove(const QString &name)
 #else
 
 bool available()
+{
+    return false;
+}
+
+bool preferred()
+{
+    return false;
+}
+
+bool exists(const QString &)
 {
     return false;
 }

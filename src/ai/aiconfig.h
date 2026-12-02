@@ -21,8 +21,8 @@ struct ProviderPreset
     bool keyOptional = false;  // 本地 Ollama 等可不填 API Key
 };
 
-// AI 助手接入配置（仅存本机，不随方案 / 配置导出）。API Key 存进系统凭据库(Windows 凭据管理器、
-// macOS 钥匙串)，没有凭据库的系统(Linux)存在本机设置里；其余设置存在本机设置(QSettings)里
+// AI 助手接入配置（仅存本机，不随方案 / 配置导出）。API Key 在 Windows 上存进凭据管理器，
+// 其他系统存在本机设置文件里(只有当前用户能读)；其余设置都存在本机设置(QSettings)里
 struct Config
 {
     QString providerId = QStringLiteral("deepseek");
@@ -37,7 +37,11 @@ struct Config
     static QList<ProviderPreset> presets();
     static ProviderPreset presetById(const QString &id);
 
-    static Config load();
+    // includeKey = false：不读 API Key 本身，只记下有没有(hasKey)。启动、刷新状态时用，
+    // 真正发请求、打开设置页时再读 Key(旧版本存在 macOS 钥匙串里的 Key 读的时候系统会弹窗)
+    static Config load(bool includeKey = true);
+    bool hasKey = false;     // 有没有 API Key(apiKey 可能没读出来)
+    bool keyLoaded = true;   // apiKey 是不是读出来的值；load(false) 为 false，这时 save() 不动 Key
     void save() const;
 
     // API Key 在系统凭据库里的条目名：带上程序的组织名和程序名，测试程序不会覆盖正式程序的 Key

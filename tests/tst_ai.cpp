@@ -435,8 +435,10 @@ private slots:
         config.save();
         QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-roundtrip"));
         QString stored;
-        if (Ai::SecretStore::read(Ai::Config::apiKeySecretName(), &stored))
-            QVERIFY(!QSettings().contains(QStringLiteral("ai/apiKey")));  // 进了凭据库就不留明文
+        if (Ai::SecretStore::preferred() && Ai::SecretStore::read(Ai::Config::apiKeySecretName(), &stored))
+            QVERIFY(!QSettings().contains(QStringLiteral("ai/apiKey")));  // Windows：进了凭据管理器就不留明文
+        if (!Ai::SecretStore::preferred())
+            QVERIFY(!Ai::SecretStore::exists(Ai::Config::apiKeySecretName()));  // macOS / Linux：不存进凭据库
 
         // 旧版本：Key 明文在设置里
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
@@ -444,10 +446,23 @@ private slots:
         QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-legacy"));
         QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-legacy"));  // 搬进凭据库后再读还是它
 
-        // 清空 Key：两处都没有
-        config.apiKey.clear();
-        config.save();
+        // 只查有没有、不读 Key(启动和刷新状态时用)：知道有 Key，可以用；拿它保存其他设置时 Key 原样保留
+        Ai::Config light = Ai::Config::load(false);
+        QVERIFY(light.hasKey);
+        QVERIFY(light.apiKey.isEmpty());
+        QVERIFY(light.isReady() || light.baseUrl.isEmpty() || light.model.isEmpty());
+        light.model = QStringLiteral("other-model");
+        light.save();
+        QCOMPARE(Ai::Config::load().apiKey, QStringLiteral("sk-legacy"));
+        QCOMPARE(Ai::Config::load().model, QStringLiteral("other-model"));
+
+        // 在设置页清空 Key(读出来的配置里有 Key)：真的删掉，两处都没有
+        Ai::Config full = Ai::Config::load();
+        QVERIFY(full.hasKey);
+        full.apiKey.clear();
+        full.save();
         QVERIFY(Ai::Config::load().apiKey.isEmpty());
+        QVERIFY(!Ai::Config::load(false).hasKey);
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
     }

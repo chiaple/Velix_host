@@ -1822,7 +1822,7 @@
  "换语言要重启程序才生效。现在重启吗？": "Changing the language takes effect after restarting the app. Restart now?",
  "排队最久 %1 ms，最长延时 %2 ms": "waited up to %1 ms in the queue, max delay %2 ms",
  "接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n只读查询自动执行，修改流程、变量或向设备发指令前会弹出确认卡片。": "Connect your own API Key (DeepSeek / OpenAI / Qwen / Claude / local Ollama).\nRead-only queries run automatically; modifying flows, variables, or sending commands requires your confirmation.",
- "接入你自己购买的 API Key（支持 OpenAI 兼容接口和 Anthropic Claude，也支持本地 Ollama）。API Key 仅保存在本机(Windows、macOS 上存入系统凭据库)，不会随方案或配置导出。": "Use your own API key (OpenAI-compatible APIs and Anthropic Claude, plus local Ollama). The API key is stored only on this computer (in the system credential store on Windows and macOS) and is never included in exported profiles or settings.",
+ "接入你自己购买的 API Key（支持 OpenAI 兼容接口和 Anthropic Claude，也支持本地 Ollama）。API Key 仅保存在本机(Windows 上存入凭据管理器)，不会随方案或配置导出。": "Use your own API key (OpenAI-compatible APIs and Anthropic Claude, plus local Ollama). The API key is stored only on this computer (in Credential Manager on Windows) and is never included in exported profiles or settings.",
  "接口": "Interface",
  "接口协议": "API Format",
  "接口地址": "Base URL",

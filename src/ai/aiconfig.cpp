@@ -38,7 +38,7 @@ ProviderPreset Config::presetById(const QString &id)
     return presets().first();
 }
 
-Config Config::load()
+Config Config::load(bool includeKey)
 {
     QSettings settings;
     Config cfg;
@@ -46,22 +46,61 @@ Config Config::load()
     const QString fmt = settings.value(QStringLiteral("ai/format"), QStringLiteral("openai")).toString();
     cfg.format = fmt == QLatin1String("anthropic") ? ApiFormat::Anthropic : ApiFormat::OpenAi;
     cfg.baseUrl = settings.value(QStringLiteral("ai/baseUrl"), cfg.baseUrl).toString().trimmed();
-    const QString legacyKey = settings.value(QStringLiteral("ai/apiKey")).toString().trimmed();
-    if (SecretStore::available() && SecretStore::read(apiKeySecretName(), &cfg.apiKey)) {
-        cfg.apiKey = cfg.apiKey.trimmed();
+
+    const QString name = apiKeySecretName();
+    const QString settingsKey = settings.value(QStringLiteral("ai/apiKey")).toString().trimmed();
+    cfg.keyLoaded = includeKey;
+    if (!includeKey) {
+        cfg.hasKey = !settingsKey.isEmpty() || SecretStore::exists(name);
+    } else if (SecretStore::preferred()) {
+        // Windows：凭据管理器里没有、设置里有(旧版本存的)：搬进凭据管理器，成功就删掉设置里的明文
+        if (SecretStore::read(name, &cfg.apiKey)) {
+            cfg.apiKey = cfg.apiKey.trimmed();
+        } else {
+            cfg.apiKey = settingsKey;
+            if (!settingsKey.isEmpty() && SecretStore::write(name, settingsKey))
+                settings.remove(QStringLiteral("ai/apiKey"));
+        }
     } else {
-        cfg.apiKey = legacyKey;
-        // 旧版本明文存在设置里的 Key：搬进系统凭据库，搬成功就从设置里删掉
-        if (!legacyKey.isEmpty() && SecretStore::available()
-            && SecretStore::write(apiKeySecretName(), legacyKey))
-            settings.remove(QStringLiteral("ai/apiKey"));
+        cfg.apiKey = settingsKey;
+        // macOS：上一版存进钥匙串的 Key 搬回设置文件(读的时候系统最后弹一次窗)，然后删掉钥匙串里的记录
+        QString legacy;
+        if (settingsKey.isEmpty() && SecretStore::exists(name) && SecretStore::read(name, &legacy)) {
+            cfg.apiKey = legacy.trimmed();
+            settings.setValue(QStringLiteral("ai/apiKey"), cfg.apiKey);
+            SecretStore::remove(name);
+        }
     }
+    if (includeKey)
+        cfg.hasKey = !cfg.apiKey.isEmpty();
     cfg.model = settings.value(QStringLiteral("ai/model"), cfg.model).toString().trimmed();
     cfg.extraSystemPrompt = settings.value(QStringLiteral("ai/extraSystemPrompt")).toString();
     cfg.maxTokens = qBound(256, settings.value(QStringLiteral("ai/maxTokens"), cfg.maxTokens).toInt(), 32768);
     cfg.temperature = qBound(0.0, settings.value(QStringLiteral("ai/temperature"), cfg.temperature).toDouble(), 2.0);
     return cfg;
 }
+
+namespace {
+
+// 保存 API Key：Windows 存进凭据管理器(成功就删掉设置里的明文)，其他系统存在本机设置里；空的就两处都删
+void saveKey(const QString &key)
+{
+    QSettings settings;
+    const QString name = Config::apiKeySecretName();
+    if (SecretStore::preferred()) {
+        const bool stored = key.isEmpty() ? SecretStore::remove(name) : SecretStore::write(name, key);
+        if (stored) {
+            settings.remove(QStringLiteral("ai/apiKey"));
+            return;
+        }
+    }
+    if (key.isEmpty())
+        settings.remove(QStringLiteral("ai/apiKey"));
+    else
+        settings.setValue(QStringLiteral("ai/apiKey"), key);
+}
+
+} // namespace
 
 void Config::save() const
 {
@@ -70,18 +109,8 @@ void Config::save() const
     settings.setValue(QStringLiteral("ai/format"),
                       format == ApiFormat::Anthropic ? QStringLiteral("anthropic") : QStringLiteral("openai"));
     settings.setValue(QStringLiteral("ai/baseUrl"), baseUrl.trimmed());
-    const QString key = apiKey.trimmed();
-    bool stored = false;
-    if (SecretStore::available()) {
-        stored = key.isEmpty() ? SecretStore::remove(apiKeySecretName())
-                               : SecretStore::write(apiKeySecretName(), key);
-    }
-    if (stored)
-        settings.remove(QStringLiteral("ai/apiKey"));  // 存进凭据库了：设置里不留明文
-    else if (key.isEmpty())
-        settings.remove(QStringLiteral("ai/apiKey"));
-    else
-        settings.setValue(QStringLiteral("ai/apiKey"), key);  // 没有凭据库(或写入失败)：退回存在本机设置里
+    if (keyLoaded)
+        saveKey(apiKey.trimmed());  // load(false) 载入的配置没读 Key：只存其他设置，Key 原样不动
     settings.setValue(QStringLiteral("ai/model"), model.trimmed());
     settings.setValue(QStringLiteral("ai/extraSystemPrompt"), extraSystemPrompt);
     settings.setValue(QStringLiteral("ai/maxTokens"), maxTokens);
@@ -112,7 +141,7 @@ bool Config::isReady(QString *reason) const
     const bool keyOptional = presetById(providerId).keyOptional
                              || url.host() == QLatin1String("127.0.0.1")
                              || url.host() == QLatin1String("localhost");
-    if (!keyOptional && apiKey.trimmed().isEmpty()) {
+    if (!keyOptional && apiKey.trimmed().isEmpty() && !hasKey) {
         if (reason) *reason = QObject::tr("请先在「设置 → AI 助手」中填写 API Key");
         return false;
     }

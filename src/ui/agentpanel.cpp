@@ -195,7 +195,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
 
 void AgentPanel::refreshConfig()
 {
-    m_config = Ai::Config::load();
+    m_config = Ai::Config::load(false);  // 只看有没有 Key，不读出来：发消息时再读
     QString reason;
     if (m_config.isReady(&reason)) {
         m_modelLabel->setText(tr("模型：%1").arg(m_config.model));
