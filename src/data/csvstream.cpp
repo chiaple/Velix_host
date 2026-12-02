@@ -49,11 +49,13 @@ bool CsvStream::flush(const ChannelStore &store, double frameIntervalUs, QString
         m_headerWritten = true;
     }
 
-    const qint64 oldest = total - store.bufferedFrames();
+    const qint64 oldest = store.totalFrames() - store.bufferedFrames();
     if (m_next < oldest) {  // 来不及写的已经被挤出缓冲区了
         m_lost += oldest - m_next;
         m_next = oldest;
     }
+    if (m_next >= total)
+        return true;
     QByteArray buffer;
     buffer.reserve(int(qMin<qint64>(total - m_next, 100000) * (16 + 12 * m_channels.size())));
     for (qint64 frame = m_next; frame < total; ++frame) {

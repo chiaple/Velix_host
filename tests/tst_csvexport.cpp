@@ -311,6 +311,27 @@ void TestCsvExport::streamWhileRecording()
     QVERIFY(stream.flush(small, 0.0));
     QCOMPARE(stream.rowsWritten(), 1001);
     stream.stop(small, 0.0);
+
+    // 后台 function 落后(readyFrames < totalFrames)且缓冲区滚动时，挤出的帧仍按实际缓冲区起点计丢帧，不写出 NaN
+    ChannelStore lagged(100);
+    lagged.applyMeta({{QStringLiteral("x"), QString()}});
+    QVERIFY(stream.start(path, lagged, &error));
+    QList<QList<float>> batch;
+    for (int i = 0; i < 150; ++i)
+        batch.append(QList<float>{float(i)});
+    lagged.appendFrames(batch);  // 缓冲区实际只剩 [50, 149]
+    // readyFrames 还在已被挤出的区间：计丢 50 帧、不写空行、也不回退 m_next
+    QVERIFY(stream.flush(lagged, 0.0, &error, 30));
+    QCOMPARE(stream.framesLost(), 50);
+    QCOMPARE(stream.rowsWritten(), 0);
+    // readyFrames 推进到缓冲区中间：写出 [50, 119] 共 70 帧，不重复计丢帧
+    QVERIFY(stream.flush(lagged, 0.0, &error, 120));
+    QCOMPARE(stream.framesLost(), 50);
+    QCOMPARE(stream.rowsWritten(), 70);
+    // 停止时写出剩余 [120, 149] 共 30 帧
+    stream.stop(lagged, 0.0);
+    QCOMPARE(stream.framesLost(), 50);
+    QCOMPARE(stream.rowsWritten(), 100);
     QFile::remove(path);
 }
 
