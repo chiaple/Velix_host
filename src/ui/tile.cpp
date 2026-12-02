@@ -1,4 +1,5 @@
 #include "ui/tile.h"
+#include "ui/revealhover.h"
 
 #include <QStyle>
 
@@ -85,6 +86,8 @@ Tile::Tile(const QString &title, QWidget *parent)
     m_layout->setContentsMargins(4, 4, 4, 4);
 
     setChromeVisible(false);
+    // 鼠标附近的局部亮边(跟侧边栏一样)：画在最上层的覆盖层上，不会被示波器这类画满整块的内容盖住
+    RevealHover::attachOverlay(this);
 }
 
 QString Tile::title() const

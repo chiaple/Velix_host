@@ -13,6 +13,11 @@ namespace RevealHover {
 // 远离鼠标的部分平滑渐隐，中间保持通透不铺底色。
 void attach(QWidget *widget, qreal radius = 110.0, qreal cornerRadius = 6.0);
 
+// 跟 attach 一样的亮边，但画在盖在最上层的透明覆盖层上：用于工作台控件这类内容会画满整块的控件
+// (示波器、图片……)，直接画在控件上会被里面的子控件盖住。覆盖层不接鼠标事件，跟着控件改变大小，
+// 控件里新加了子控件时自动回到最上层；鼠标移动时只刷新边框那一圈，不让里面的内容整块重画
+void attachOverlay(QWidget *widget, qreal radius = 160.0, qreal cornerRadius = 7.0);
+
 // 供自定义绘制（如 QTableView 行代理）直接绘制同样的径向渐变局部亮边。
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,
                  qreal radius = 110.0, qreal cornerRadius = 6.0);

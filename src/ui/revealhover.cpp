@@ -7,6 +7,8 @@
 #include <QPen>
 #include <QPointer>
 #include <QRadialGradient>
+#include <QRegion>
+#include <QTimer>
 #include <QVector>
 #include <QWidget>
 
@@ -41,6 +43,7 @@ public:
         qreal radius = 110.0;
         qreal cornerRadius = 6.0;
         bool wasLit = false;
+        QPointer<QWidget> overlay;  // attachOverlay：亮边画在这个覆盖层上(widget 是被照亮的控件)
     };
 
     static RevealTracker *instance()
@@ -64,8 +67,28 @@ public:
                 return;
             }
         }
-        m_entries.append({widget, radius, cornerRadius, false});
+        m_entries.append({widget, radius, cornerRadius, false, {}});
         widget->installEventFilter(this);
+    }
+
+    void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
+    {
+        if (!widget)
+            return;
+        for (const auto &entry : m_entries)
+            if (entry.widget == widget)
+                return;
+        auto *overlay = new QWidget(widget);
+        overlay->setObjectName(QStringLiteral("revealOverlay"));
+        overlay->setAttribute(Qt::WA_TransparentForMouseEvents);  // 鼠标穿过去，不影响控件操作
+        overlay->setAttribute(Qt::WA_NoSystemBackground);
+        overlay->setAttribute(Qt::WA_TranslucentBackground);
+        overlay->setGeometry(widget->rect());
+        overlay->show();
+        overlay->raise();
+        m_entries.append({widget, radius, cornerRadius, false, overlay});
+        widget->installEventFilter(this);   // 跟着改变大小、新加子控件时回到最上层
+        overlay->installEventFilter(this);  // 在覆盖层的绘制里画亮边
     }
 
 protected:
@@ -89,6 +112,25 @@ protected:
         case QEvent::Paint:
             if (auto *w = qobject_cast<QWidget *>(watched))
                 paintIfRegistered(w);
+            return false;
+
+        case QEvent::Resize:
+            if (auto *w = qobject_cast<QWidget *>(watched))
+                if (QWidget *overlay = overlayOf(w))
+                    overlay->setGeometry(w->rect());
+            return false;
+
+        case QEvent::ChildAdded:
+            if (auto *w = qobject_cast<QWidget *>(watched)) {
+                if (QWidget *overlay = overlayOf(w)) {
+                    // 子控件可能是在构造之后加进来的(子类的内容)：等它们都加完再回到最上层
+                    QPointer<QWidget> guard(overlay);
+                    QTimer::singleShot(0, overlay, [guard] {
+                        if (guard)
+                            guard->raise();
+                    });
+                }
+            }
             return false;
 
         default:
@@ -125,7 +167,7 @@ private:
                 && isNear(w, globalPos, entry.radius);
             if (lit || entry.wasLit) {
                 entry.wasLit = lit;
-                w->update();
+                updateTarget(entry);
             }
         }
     }
@@ -143,20 +185,44 @@ private:
             }
             if (entry.wasLit) {
                 entry.wasLit = false;
-                entry.widget->update();
+                updateTarget(entry);
             }
         }
+    }
+
+    QWidget *overlayOf(QWidget *w) const
+    {
+        for (const auto &entry : m_entries)
+            if (entry.widget == w)
+                return entry.overlay;
+        return nullptr;
+    }
+
+    // 请求重画：普通控件整块；覆盖层只重画边框那一圈(里面是示波器之类的内容，整块重画太费)
+    static void updateTarget(const Entry &entry)
+    {
+        if (!entry.overlay) {
+            entry.widget->update();
+            return;
+        }
+        const QRect outer = entry.overlay->rect();
+        const QRegion ring = QRegion(outer).subtracted(QRegion(outer.adjusted(3, 3, -3, -3)));
+        entry.overlay->update(ring);
     }
 
     void paintIfRegistered(QWidget *w) const
     {
         if (!m_hasCursor)
             return;
-        if (w->property("selected").toBool() || w->property("looping").toBool())
-            return;
         for (const auto &entry : m_entries) {
-            if (entry.widget != w)
+            const bool onOverlay = entry.overlay && entry.overlay == w;
+            if (entry.widget != w && !onOverlay)
                 continue;
+            if (!onOverlay && entry.overlay)
+                return;  // 控件本身：亮边画在覆盖层上
+            QWidget *target = entry.widget;
+            if (!target || target->property("selected").toBool() || target->property("looping").toBool())
+                return;
             if (!entry.wasLit)
                 return;
             const QPointF local = w->mapFromGlobal(m_cursorGlobal);
@@ -178,6 +244,12 @@ void attach(QWidget *widget, qreal radius, qreal cornerRadius)
 {
     if (auto *tracker = RevealTracker::instance())
         tracker->attachWidget(widget, radius, cornerRadius);
+}
+
+void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
+{
+    if (auto *tracker = RevealTracker::instance())
+        tracker->attachOverlay(widget, radius, cornerRadius);
 }
 
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,

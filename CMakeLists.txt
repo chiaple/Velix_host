@@ -798,6 +798,7 @@ foreach(example protocol processor)
 endforeach()
 qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/plugintile.cpp src/ui/plugintile.h
     src/ui/pluginmanager.cpp src/ui/pluginmanager.h
     src/ui/theme.cpp src/ui/theme.h
@@ -900,6 +901,7 @@ qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
     src/ui/pageclosecommand.cpp src/ui/pageclosecommand.h
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/tilecanvas.cpp src/ui/tilecanvas.h
     src/ui/buttontile.cpp src/ui/buttontile.h
     src/ui/theme.cpp src/ui/theme.h
@@ -910,6 +912,7 @@ add_test(NAME tst_layoutlock COMMAND tst_layoutlock)
 qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/buttontile.cpp src/ui/buttontile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -919,6 +922,7 @@ add_test(NAME tst_buttontile COMMAND tst_buttontile)
 qt_add_executable(tst_selecttile tests/tst_selecttile.cpp
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/selecttile.cpp src/ui/selecttile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -928,6 +932,7 @@ add_test(NAME tst_selecttile COMMAND tst_selecttile)
 qt_add_executable(tst_knobtile tests/tst_knobtile.cpp
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/slidertile.cpp src/ui/slidertile.h
     src/ui/knobtile.cpp src/ui/knobtile.h
     src/ui/theme.cpp src/ui/theme.h
@@ -937,6 +942,7 @@ target_link_libraries(tst_knobtile PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_knobtile COMMAND tst_knobtile)
 qt_add_executable(tst_rotor tests/tst_rotor.cpp
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/rotortile.cpp src/ui/rotortile.h
     src/ui/statictile.cpp src/ui/statictile.h
     src/ui/theme.cpp src/ui/theme.h
@@ -947,6 +953,7 @@ qt_add_resources(tst_rotor "rotor_test_colors" PREFIX "/" BASE src FILES src/sty
 add_test(NAME tst_rotor COMMAND tst_rotor)
 qt_add_executable(tst_frameinspector tests/tst_frameinspector.cpp
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/frameinspectortile.cpp src/ui/frameinspectortile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -955,6 +962,7 @@ target_link_libraries(tst_frameinspector PRIVATE velixcore Qt6::Widgets Qt6::Tes
 add_test(NAME tst_frameinspector COMMAND tst_frameinspector)
 qt_add_executable(tst_waterfall tests/tst_waterfall.cpp
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/waterfalltile.cpp src/ui/waterfalltile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -964,6 +972,7 @@ add_test(NAME tst_waterfall COMMAND tst_waterfall)
 qt_add_executable(tst_joystick tests/tst_joystick.cpp
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/joysticktile.cpp src/ui/joysticktile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -992,6 +1001,7 @@ add_test(NAME tst_templates COMMAND tst_templates)
 qt_add_executable(tst_parametertile tests/tst_parametertile.cpp
     src/ui/lineending.cpp src/ui/lineending.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/parametertile.cpp src/ui/parametertile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
@@ -1002,6 +1012,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/connection/connectionpanel.h
     src/ui/connection/simulatedpanel.cpp src/ui/connection/simulatedpanel.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/waveformtile.cpp src/ui/waveformtile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/harmonicpanel.cpp src/ui/harmonicpanel.h
@@ -1020,6 +1031,7 @@ target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6
 add_test(NAME tst_reference COMMAND tst_reference)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/numbertile.cpp src/ui/numbertile.h
     src/ui/indicatortile.cpp src/ui/indicatortile.h
     src/ui/theme.cpp src/ui/theme.h
@@ -1125,6 +1137,7 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
         src/ui/imagetile.cpp src/ui/imagetile.h
         src/ui/contourtile.cpp src/ui/contourtile.h
         src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
         src/ui/theme.cpp src/ui/theme.h)
     target_link_libraries(tst_imagetile PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
     qt_add_resources(tst_imagetile "test_image_colors" PREFIX "/" BASE src FILES src/style/colors.json)
@@ -1142,6 +1155,7 @@ qt_add_executable(tst_bode tests/tst_bode.cpp
     src/ui/bodetile.cpp src/ui/bodetile.h
     src/ui/plotexport.cpp src/ui/plotexport.h
     src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/helptext.cpp src/ui/helptext.h
     src/ui/theme.cpp src/ui/theme.h)
 target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
