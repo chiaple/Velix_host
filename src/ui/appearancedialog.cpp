@@ -279,7 +279,7 @@ AppearanceDialog::AppearanceDialog(QWidget *parent, bool embedded)
         hint->hide();
 
         const int row = grid->rowCount();
-        // 颜色名可以换行：有几个名字很长(比如命令行里提示那一行)，不换行会把整页撑得比窗口宽，多出横向滚动条
+        // 颜色名可以换行：有几个名字很长(比如终端里提示那一行)，不换行会把整页撑得比窗口宽，多出横向滚动条
         auto *label = new QLabel(info.label, box);
         label->setWordWrap(true);
         grid->addWidget(label, row, 0);

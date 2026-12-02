@@ -1,5 +1,5 @@
 {
-    "_说明": "界面上所有颜色的默认值。theme.qss 里写的 @名字 和波形图、仪表这些自己画的地方都从这里取色。每个颜色有夜间(dark)和白天(light)两个默认值，用户在「外观」里改过的会覆盖默认值。颜色写 #rrggbb；要半透明写 #aarrggbb(前两位是不透明度，00 全透明、ff 不透明)",
+    "_说明": "界面上所有颜色的默认值。theme.qss 里写的 @名字 和示波器、仪表这些自己画的地方都从这里取色。每个颜色有夜间(dark)和白天(light)两个默认值，用户在「外观」里改过的会覆盖默认值。颜色写 #rrggbb；要半透明写 #aarrggbb(前两位是不透明度，00 全透明、ff 不透明)",
     "groups": [
         {
             "name": "背景",
@@ -12,7 +12,7 @@
                 { "key": "toolbarBg", "label": "顶部工具栏(没改过就跟着「面板」)", "dark": "#16181c", "light": "#ffffff" },
                 { "key": "surfaceBg", "label": "面板(状态栏、表格、菜单)", "dark": "#16181c", "light": "#ffffff" },
                 { "key": "tileBg", "label": "工作台控件", "dark": "#16181c", "light": "#ffffff" },
-                { "key": "inputBg", "label": "输入框、命令行", "dark": "#111316", "light": "#f7f8fa" },
+                { "key": "inputBg", "label": "输入框、终端", "dark": "#111316", "light": "#f7f8fa" },
                 { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" }
             ]
         },
@@ -44,11 +44,11 @@
                 { "key": "text", "label": "主要文字", "dark": "#e6e8eb", "light": "#1f2328" },
                 { "key": "mutedText", "label": "次要文字、坐标轴数字", "dark": "#8a9099", "light": "#5f6773" },
                 { "key": "disabledText", "label": "不能用的文字、刻度", "dark": "#5a5f66", "light": "#9ca3af" },
-                { "key": "consoleReceived", "label": "命令行里收到的箭头(←)", "dark": "#30a46c", "light": "#16a34a" },
-                { "key": "consoleSent", "label": "命令行里发出的箭头(→)", "dark": "#3b82f6", "light": "#2563eb" },
-                { "key": "consoleTime", "label": "命令行每行前面的时间", "dark": "#5a5f66", "light": "#9ca3af" },
-                { "key": "automationLog", "label": "命令行里自动化的日志(⚙ 开头那几行)", "dark": "#dcb162", "light": "#94610a" },
-                { "key": "infoLog", "label": "命令行里上位机的提示(• 开头那几行：已连接、传输文件……)", "dark": "#7fa7d4", "light": "#3b6aa0" }
+                { "key": "consoleReceived", "label": "终端中收到的箭头(←)", "dark": "#30a46c", "light": "#16a34a" },
+                { "key": "consoleSent", "label": "终端中发出的箭头(→)", "dark": "#3b82f6", "light": "#2563eb" },
+                { "key": "consoleTime", "label": "终端每行前的时间", "dark": "#5a5f66", "light": "#9ca3af" },
+                { "key": "automationLog", "label": "终端中的自动化日志(以 ⚙ 开头的行)", "dark": "#dcb162", "light": "#94610a" },
+                { "key": "infoLog", "label": "终端中的上位机提示(以 • 开头的行：已连接、传输文件……)", "dark": "#7fa7d4", "light": "#3b6aa0" }
             ]
         },
         {
@@ -80,7 +80,7 @@
             ]
         },
         {
-            "name": "命令行日志",
+            "name": "终端日志",
             "colors": [
                 { "key": "logBlue", "label": "日志步骤选的蓝色", "dark": "#60a5fa", "light": "#1d4ed8" },
                 { "key": "logCyan", "label": "日志步骤选的青色", "dark": "#22d3ee", "light": "#0e7490" },
@@ -108,7 +108,7 @@
             ]
         },
         {
-            "name": "波形图",
+            "name": "示波器",
             "colors": [
                 { "key": "plotBg", "label": "绘图区背景", "dark": "#141518", "light": "#fbfbfc" },
                 { "key": "plotGrid", "label": "网格线", "dark": "#24272c", "light": "#e6e8ec" },
