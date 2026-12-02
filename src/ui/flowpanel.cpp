@@ -6,21 +6,14 @@
 
 #include <QClipboard>
 #include <QComboBox>
-#include <QCompleter>
-#include <QAbstractItemView>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFile>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QRegularExpression>
-#include <QCheckBox>
 #include <QFormLayout>
 #include <QFontDatabase>
 #include <QGridLayout>
 #include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -30,10 +23,8 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QSpinBox>
-#include <QStandardItemModel>
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTimer>
@@ -42,7 +33,6 @@
 
 #include <algorithm>
 #include <functional>
-#include <memory>
 
 #include "automation/automationstore.h"
 #include "automation/describe.h"

@@ -1,67 +1,33 @@
 // 自动化面板的「变量」部分：变量卡片、新建、修改值、⚙ 里的运行前询问 / 可选值 / 范围、删除
 #include "ui/flowpanel.h"
-#include "ui/jsontext.h"
 
-#include "automation/variables.h"
-#include "ui/elidedlabel.h"
-
-#include <QClipboard>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
-#include <QAbstractItemView>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFile>
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QRegularExpression>
-#include <QCheckBox>
 #include <QFormLayout>
-#include <QFontDatabase>
-#include <QGridLayout>
-#include <QGuiApplication>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
-#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScopedValueRollback>
-#include <QScrollArea>
-#include <QSpinBox>
-#include <QStandardItemModel>
-#include <QTextBrowser>
-#include <QTextCursor>
-#include <QTimer>
 #include <QToolButton>
-#include <QVBoxLayout>
 
-#include <algorithm>
-#include <functional>
-#include <memory>
+#include <utility>
 
 #include "automation/automationstore.h"
-#include "automation/describe.h"
-#include "automation/profilestore.h"
+#include "automation/variables.h"
 #include "data/filestore.h"
-#include "ui/flowdialog.h"
-#include "ui/glowfader.h"
-#include "ui/ruledialog.h"
-#include "ui/switchview.h"
-#include "ui/logviewerdialog.h"
-#include "ui/theme.h"
-#include "ui/variablebutton.h"
+#include "ui/elidedlabel.h"
 #include "ui/helptext.h"
-
-using Automation::AutomationStore;
-using Automation::Flow;
-using Automation::ProfileStore;
-using Automation::Rule;
+#include "ui/theme.h"
 
 // 一行：
 //   FLASH_TARGET · 保留   [7583              ]  ⚙ ✕

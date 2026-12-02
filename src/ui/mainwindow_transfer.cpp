@@ -1,153 +1,29 @@
 // 主窗口的文件传输：手动发文件(弹窗口选传输方式)、开始 / 结束传输、流程「传输文件」步骤
 #include "ui/mainwindow.h"
-#include "automation/describe.h"
-#include "ui/variableprompt.h"
-#include "comm/pluginprotocol.h"
-#include "comm/recordingframes.h"
-#include "data/pluginregistry.h"
-#include "data/perfmonitor.h"
-#include "ui/ambientrenderer.h"
-#include "ui/connectionpopover.h"
 
-#include "ui/glowfader.h"
-
-#include "comm/replaysource.h"
-#include "comm/serverbridge.h"
-#include "ui/pluginmanager.h"
-
-#include <QCoreApplication>
-#include <QApplication>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
-#include <QSpinBox>
-#include <QLineEdit>
-#include <QTextBrowser>
-#include <QVBoxLayout>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDateTime>
-#include <QEventLoop>
 #include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QTemporaryDir>
-#include <QMenu>
-#include <QMouseEvent>
-#include <QFileDialog>
-#include <QFontDatabase>
-#include <QSaveFile>
-#include <QIcon>
-#include <QInputDialog>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
-#include <QGraphicsDropShadowEffect>
-#include <QHBoxLayout>
 #include <QLocale>
-#include <QMessageBox>
-#include <QPainter>
 #include <QProgressBar>
-#include <QProgressDialog>
-#include "comm/appupdater.h"
 #include <QPushButton>
-#include <QScopeGuard>
 #include <QSettings>
-#include <QStyle>
-#include <QStyleOptionToolBar>
-#include <QSplitter>
-#include <QStandardPaths>
-#include <QStackedWidget>
 #include <QStatusBar>
-#include <QTimer>
-#include <QToolBar>
-#include <QToolButton>
-#include <QWindow>
-#include <QUuid>
+#include <QVBoxLayout>
 
-
-#include <cmath>
-#include <optional>
-
-#include "automation/automationstore.h"
-#include "automation/profilestore.h"
-#include "automation/flowrunner.h"
-#include "automation/rule.h"
-#include "comm/updatechecker.h"
-#include "comm/customprotocol.h"
-#include "comm/customprotocolstore.h"
-#include "comm/modbussource.h"
-#include "comm/filetransfer.h"
-#include "comm/datasource.h"
-#include "comm/recording.h"
-#include "data/channelstore.h"
-#include "data/channelsender.h"
-#include "comm/csvsource.h"
-#include "data/functiondefinition.h"
-#include "data/functionmanager.h"
-#include "data/safeconfigfile.h"
-#include "data/commandstore.h"
-#include "data/filestore.h"
-#include "data/terminalscreen.h"
-#include "data/timewindow.h"
-#include "data/frametime.h"
-#include "ui/appearancedialog.h"
-#include "ui/settingsdialog.h"
-#include "ui/shortcutdialog.h"
-#include "ui/imageeffects.h"
-#ifdef Q_OS_MACOS
-#include "ui/macwindow.h"
-#endif
-#ifdef Q_OS_WIN
-#include "ui/winwindow.h"
-#endif
-#include "ui/channelpanel.h"
-#include "ui/commandpanel.h"
-#include "ui/consolepanel.h"
-#include "ui/configdialog.h"
-#include "ui/csvexportdialog.h"
-#include "ui/channelprofilesdialog.h"
-#include "ui/customprotocoldialog.h"
-#include "ui/connection/modbuspanel.h"
-#ifdef VELIX_HAS_RTT
-#include "ui/connection/rttpanel.h"
-#include "ui/connection/memorypanel.h"
-#endif
-#include "ui/connection/canpanel.h"
-#ifdef VELIX_HAS_SERIALBUS
-#include "ui/connection/canbuspanel.h"
-#endif
-#include "ui/connection/mqttpanel.h"
-#include "ui/connection/networkpanels.h"
-#include "ui/connection/replaypanel.h"
-#include "ui/connection/csvpanel.h"
-#include "ui/matcheditor.h"
-#include "ui/shortcuts.h"
-#include "ui/waveformview.h"
-#include "ui/connection/serialpanel.h"
-#include "ui/connection/simulatedpanel.h"
-#ifdef VELIX_HAS_WEBSOCKETS
-#include "ui/connection/websocketpanel.h"
-#endif
-#ifdef VELIX_HAS_LIBSSH
-#include "ui/connection/sshpanel.h"
-#endif
-#include "ui/consoletile.h"
-#include "ui/filepanel.h"
-#include "ui/flowpanel.h"
-#include "ui/sidebar.h"
-#include "ui/soundplayer.h"
-#include "ui/theme.h"
-#include "ui/transferoptionseditor.h"
-#include "ui/workspace.h"
-#include "ui/helptext.h"
-#include "ui/logsettings.h"
-#include "data/applog.h"
-
-#include <algorithm>
-#include <climits>
-#include <memory>
 #include <utility>
+
+#include "automation/flowrunner.h"
+#include "comm/datasource.h"
+#include "comm/filetransfer.h"
+#include "comm/streamdecoder.h"
+#include "data/filestore.h"
+#include "ui/consolepanel.h"
+#include "ui/helptext.h"
+#include "ui/transferoptionseditor.h"
 
 // 手动发文件(文件区的「发送」、命令行的「文件」菜单)：每次弹窗口选传输方式再发，传错方式板子那边没反应、容易误会。
 // 窗口里先填上次手动发用的；第一次用老版本在这个文件上设的；都没有用默认的(YMODEM)。

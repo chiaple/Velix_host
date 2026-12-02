@@ -2,66 +2,23 @@
 #include "ui/flowpanel.h"
 #include "ui/jsontext.h"
 
-#include "automation/variables.h"
-#include "ui/elidedlabel.h"
-
-#include <QClipboard>
 #include <QComboBox>
-#include <QCompleter>
-#include <QAbstractItemView>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QRegularExpression>
-#include <QCheckBox>
-#include <QFormLayout>
-#include <QFontDatabase>
-#include <QGridLayout>
-#include <QGuiApplication>
-#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QLabel>
+#include <QJsonObject>
+#include <QJsonParseError>
+#include <QJsonValue>
 #include <QLineEdit>
-#include <QMenu>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPlainTextEdit>
-#include <QPushButton>
-#include <QScopedValueRollback>
-#include <QScrollArea>
-#include <QSpinBox>
-#include <QStandardItemModel>
-#include <QTextBrowser>
-#include <QTextCursor>
-#include <QTimer>
-#include <QToolButton>
-#include <QVBoxLayout>
+#include <QSignalBlocker>
 
-#include <algorithm>
 #include <functional>
-#include <memory>
 
-#include "automation/automationstore.h"
-#include "automation/describe.h"
 #include "automation/profilestore.h"
-#include "data/filestore.h"
-#include "ui/flowdialog.h"
-#include "ui/glowfader.h"
-#include "ui/ruledialog.h"
-#include "ui/switchview.h"
-#include "ui/logviewerdialog.h"
-#include "ui/theme.h"
-#include "ui/variablebutton.h"
-#include "ui/helptext.h"
-
-using Automation::AutomationStore;
-using Automation::Flow;
-using Automation::ProfileStore;
-using Automation::Rule;
 
 void FlowPanel::rebuildProfiles()
 {
