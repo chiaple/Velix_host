@@ -11,22 +11,15 @@
 
 class QLabel;
 class QLineEdit;
+class QPushButton;
+class QStackedWidget;
 class QVBoxLayout;
+class CodeEditor;
 class CommandStore;
 class FileStore;
 
-// 编辑一个流程：名字 + 一串步骤，每一步一张小卡片，可以上下移、修改、删除。
-// 判断步骤下面缩进显示两个分支「满足时」「不满足时」，分支里也能再加步骤(包括再嵌一个判断)。
-//
-//   1  发送   f                               ↑ ↓ ⚙ ✕
-//   2  判断   INV Flash CRC != "0x1234"        ↑ ↓ ⚙ ✕
-//        满足时
-//        2.1  调用  「Flash 升级」              ↑ ↓ ⚙ ✕
-//        [＋ 添加步骤]
-//        不满足时
-//        [＋ 添加步骤]
-//   [＋ 添加步骤]
-//
+// 编辑一个流程：支持「图形步骤」与「代码视图」1:1 双向同步编辑。
+// 顶部可声明流程参数（供子流程调用传参）与局部变量，并自动列出步骤内写入的变量来源。
 // 窗口里改的是一份副本，点「保存」才交给 apply 去换掉存储里的那个流程。
 // apply 返回问题列表(比如调用的子流程不存在)，有问题就显示出来、窗口不关
 class FlowDialog : public QDialog
@@ -43,6 +36,15 @@ public:
 
 private:
     void rebuild();
+    QWidget *createVariablesPanel();
+    void addParam();
+    void addLocal();
+    void switchToCode();
+    bool syncFromCode();
+    void switchToVisual();
+    void formatCode();
+    Automation::Variables effectiveVariables() const;
+
     // 把一串步骤(流程本身的，或者某个判断的分支)排成卡片，放进 layout
     void addStepList(std::vector<Automation::Step> *steps, const QString &numberPrefix, QVBoxLayout *layout);
     QWidget *createStepCard(std::vector<Automation::Step> *steps, int index, const QString &number);
@@ -55,11 +57,15 @@ private:
     QList<Automation::Flow> m_allFlows;
     const CommandStore *m_commands;
     const FileStore *m_files;
-    Automation::Variables m_variables;  // 步骤里能插入的变量；传输步骤选文件时也能选变量
+    Automation::Variables m_variables;  // 全局变量；叠加流程参数与局部变量后传给步骤
     Apply m_apply;
 
     QLineEdit *m_name;
+    QPushButton *m_visualTab;
+    QPushButton *m_codeTab;
+    QStackedWidget *m_pages;
     QWidget *m_list;           // 放所有卡片的容器，重做时整个换掉
     QVBoxLayout *m_listLayout;
+    CodeEditor *m_codeEditor;
     QLabel *m_error;
 };

@@ -54,11 +54,13 @@ public:
 
 private:
     void refresh();
+    void rebuildCallArgs(const QList<QPair<QString, QString>> &initial);
     void fillSounds(const QString &select);  // 提示音下拉框：内置的、导入的，最后是「导入…」
     QJsonObject buildJson() const;  // 按现在填的内容拼出这一步的配置
 
     Automation::Step m_step;  // 一开始是传进来的那一步；判断步骤的分支原样留着
     const CommandStore *m_commands;
+    QList<Automation::Flow> m_allFlows;
     QFormLayout *m_form;
 
     // 每种类型只建自己用到的控件，没用到的保持空指针
@@ -98,6 +100,9 @@ private:
     QComboBox *m_success = nullptr;  // 返回：成功 / 失败
     QComboBox *m_level = nullptr;    // 日志：在命令行里的颜色
     QComboBox *m_flow = nullptr;     // 调用
+    QWidget *m_callArgsBox = nullptr;
+    QFormLayout *m_callArgsForm = nullptr;
+    QList<QPair<QString, QLineEdit *>> m_callArgEdits;
     QComboBox *m_onFail = nullptr;   // 调用、传输
     QComboBox *m_file = nullptr;     // 传输
     QComboBox *m_fileBy = nullptr;   // 传输：文件是变量时按什么找(名字和标签 / 只按标签 / 只按文件名)

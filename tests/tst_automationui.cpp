@@ -15,6 +15,8 @@
 #include "automation/automationstore.h"
 #include "comm/filetransfer.h"
 #include "data/filestore.h"
+#include "ui/codeeditor.h"
+#include "ui/flowdialog.h"
 #include "ui/ruledialog.h"
 #include "ui/stepdialog.h"
 #include "ui/variableprompt.h"
@@ -29,6 +31,8 @@ private slots:
     void transferLegacyOptions();
     void waitForBytes();
     void recordColumns();
+    void callStepParameters();
+    void flowDialogVisualCodeSync();
     void ruleTimerAndBytes();
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
@@ -260,6 +264,113 @@ void TestAutomationUi::variablePromptRejectsInvalid()
     QVERIFY(!VariablePrompt::ask(nullptr, &store, QStringLiteral("Main"), {"VOLT"}));
     QVERIFY(checked);
     QCOMPARE(store.variables().value("VOLT"), QStringLiteral("12"));
+}
+
+// 调用子流程：选中有参数的子流程后，动态列出参数输入框并写入 callArgs
+void TestAutomationUi::callStepParameters()
+{
+    Flow sub;
+    sub.id = QStringLiteral("Upgrade");
+    sub.name = QStringLiteral("通用升级");
+    sub.params = {{QStringLiteral("CMD"), QStringLiteral("f")}, {QStringLiteral("TARGET"), QString()}};
+
+    Step step;
+    step.type = Step::Type::Call;
+    step.flow = sub.id;
+    const Variables vars{{QStringLiteral("EEPROM_TARGET"), QStringLiteral("0x1234")}};
+    StepDialog dialog(step, {sub}, QStringLiteral("Main"), nullptr, nullptr, vars);
+    auto *cmdEdit = dialog.findChild<QLineEdit *>(QStringLiteral("callArg_CMD"));
+    auto *targetEdit = dialog.findChild<QLineEdit *>(QStringLiteral("callArg_TARGET"));
+    QVERIFY(cmdEdit && targetEdit);
+    cmdEdit->setText(QStringLiteral("e"));
+    targetEdit->setText(QStringLiteral("${EEPROM_TARGET}"));
+    QVERIFY(okButton(&dialog)->isEnabled());
+
+    const Step result = dialog.step();
+    QCOMPARE(result.flow, QStringLiteral("Upgrade"));
+    QCOMPARE(result.callArgs.size(), 2);
+    QCOMPARE(result.callArgs.at(0), qMakePair(QStringLiteral("CMD"), QStringLiteral("e")));
+    QCOMPARE(result.callArgs.at(1), qMakePair(QStringLiteral("TARGET"), QStringLiteral("${EEPROM_TARGET}")));
+}
+
+// 流程对话框：图形步骤与代码视图 1:1 双向同步、语法错误标红阻止切回、保存同步生效
+void TestAutomationUi::flowDialogVisualCodeSync()
+{
+    Flow sub;
+    sub.id = QStringLiteral("Sub");
+    sub.name = QStringLiteral("子流程");
+    sub.params = {{QStringLiteral("A"), QString()}};
+
+    Flow flow;
+    flow.id = QStringLiteral("Upgrade");
+    flow.name = QStringLiteral("固件升级");
+
+    Flow saved;
+    int applyCount = 0;
+    FlowDialog dialog(flow, {flow, sub}, nullptr, nullptr, {}, [&](const Flow &f) {
+        saved = f;
+        ++applyCount;
+        return QStringList();
+    });
+
+    auto *visualTab = dialog.findChild<QPushButton *>(QStringLiteral("flowVisualTab"));
+    auto *codeTab = dialog.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
+    auto *editor = dialog.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    QVERIFY(visualTab && codeTab && editor);
+    QVERIFY(visualTab->isChecked());
+
+    // 切到代码视图
+    codeTab->click();
+    QVERIFY(codeTab->isChecked());
+    QVERIFY(editor->toPlainText().contains(QStringLiteral("flow Upgrade \"固件升级\"")));
+
+    // 写入错误语法，切回图形视图应被拦下并标出错行
+    editor->setPlainText(QStringLiteral("flow Upgrade \"固件升级\" {\n  unknown_cmd 123\n}\n"));
+    visualTab->click();
+    QVERIFY(codeTab->isChecked());
+    QVERIFY(!visualTab->isChecked());
+    QVERIFY(editor->errorLine() > 0);
+
+    // 写回合法代码，含参数列表 / local / send / wait / if / call(args)
+    editor->setPlainText(QStringLiteral(
+        "flow Upgrade \"通用升级\" (CMD = \"f\", TARGET) {\n"
+        "  local CRC = \"\"\n"
+        "  send \"${CMD}\"\n"
+        "  CRC = wait regex(\"CRC=([0-9a-f]+)\") exists timeout 3000ms\n"
+        "  if var CRC != \"${TARGET}\" {\n"
+        "    call Sub(A=\"${CRC}\")\n"
+        "  }\n"
+        "}\n"));
+    visualTab->click();
+    QVERIFY(visualTab->isChecked());
+    QCOMPARE(editor->errorLine(), 0);
+
+    // 图形视图的顶部面板已同步出 param 与 local 输入框，改默认值后切回代码视图也应同步
+    auto *cmdDefault = dialog.findChild<QLineEdit *>(QStringLiteral("paramDefault_CMD"));
+    auto *crcLocal = dialog.findChild<QLineEdit *>(QStringLiteral("localValue_CRC"));
+    QVERIFY(cmdDefault && crcLocal);
+    QCOMPARE(cmdDefault->text(), QStringLiteral("f"));
+    cmdDefault->setText(QStringLiteral("e"));
+    emit cmdDefault->textEdited(QStringLiteral("e"));
+
+    codeTab->click();
+    QVERIFY(editor->toPlainText().contains(QStringLiteral("CMD = \"e\"")));
+
+    auto *saveBtn = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    QVERIFY(saveBtn);
+    saveBtn->click();
+    QCOMPARE(applyCount, 1);
+    QCOMPARE(saved.id, QStringLiteral("Upgrade"));
+    QCOMPARE(saved.name, QStringLiteral("通用升级"));
+    QCOMPARE(saved.params.size(), 2);
+    QCOMPARE(saved.params.at(0), qMakePair(QStringLiteral("CMD"), QStringLiteral("e")));
+    QCOMPARE(saved.locals.size(), 1);
+    QCOMPARE(saved.locals.at(0).first, QStringLiteral("CRC"));
+    QCOMPARE(int(saved.steps.size()), 3);
+    QCOMPARE(saved.steps.at(1).saveAs, QStringLiteral("CRC"));
+    QCOMPARE(int(saved.steps.at(2).thenSteps.size()), 1);
+    QCOMPARE(saved.steps.at(2).thenSteps.at(0).callArgs.at(0),
+             qMakePair(QStringLiteral("A"), QStringLiteral("${CRC}")));
 }
 
 QTEST_MAIN(TestAutomationUi)

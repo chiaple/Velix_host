@@ -90,6 +90,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
     : QDialog(parent)
     , m_step(step)
     , m_commands(commands)
+    , m_allFlows(flows)
     , m_form(new QFormLayout(this))
     , m_id(new QLineEdit(step.id, this))
     , m_error(new QLabel(this))
@@ -628,18 +629,30 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         break;
     }
     case Step::Type::Call: {
+        m_variables = allVariables;
         m_flow = new QComboBox(this);
+        m_flow->setObjectName(QStringLiteral("callFlow"));
         for (const Flow &flow : flows) {
             if (flow.id != selfId)  // 自己调用自己会没完没了，不放进来
                 m_flow->addItem(flow.name, flow.id);
         }
         m_flow->setCurrentIndex(qMax(0, m_flow->findData(step.flow)));
+        m_callArgsBox = new QWidget(this);
+        m_callArgsForm = new QFormLayout(m_callArgsBox);
+        m_callArgsForm->setContentsMargins(0, 0, 0, 0);
+        m_callArgsForm->setSpacing(6);
         m_onFail = new QComboBox(this);
         m_onFail->addItem(tr("当前流程失败"));
         m_onFail->addItem(tr("记录并继续"));
         m_onFail->setCurrentIndex(step.continueOnFail ? 1 : 0);
         m_form->addRow(tr("调用流程"), m_flow);
+        m_form->addRow(tr("传入参数"), m_callArgsBox);
         m_form->addRow(tr("子流程失败处理"), m_onFail);
+        rebuildCallArgs(step.callArgs);
+        connect(m_flow, &QComboBox::currentIndexChanged, this, [this] {
+            rebuildCallArgs({});
+            refresh();
+        });
         break;
     }
     case Step::Type::Transfer: {
@@ -913,10 +926,19 @@ QJsonObject StepDialog::buildJson() const
         json.insert("sound", m_sound->currentData().toString());
         json.insert("durationMs", qRound(m_soundSeconds->value() * 1000));
         break;
-    case Step::Type::Call:
+    case Step::Type::Call: {
         json.insert("flow", m_flow->currentData().toString());
+        QJsonObject args;
+        for (const auto &[pName, edit] : m_callArgEdits) {
+            const QString val = edit->text();
+            if (!val.isEmpty())
+                args.insert(pName, val);
+        }
+        if (!args.isEmpty())
+            json.insert("args", args);
         json.insert("onFail", m_onFail->currentIndex() == 1 ? "continue" : "fail");
         break;
+    }
     case Step::Type::Transfer:
         json.insert("file", m_file->currentData().toString());
         // 按什么找总是写明(name / tag)
@@ -926,6 +948,38 @@ QJsonObject StepDialog::buildJson() const
         break;
     }
     return json;
+}
+
+void StepDialog::rebuildCallArgs(const QList<QPair<QString, QString>> &initial)
+{
+    if (!m_callArgsForm || !m_flow)
+        return;
+    while (m_callArgsForm->rowCount() > 0)
+        m_callArgsForm->removeRow(0);
+    m_callArgEdits.clear();
+
+    const QString targetId = m_flow->currentData().toString();
+    const Flow *target = nullptr;
+    for (const Flow &flow : std::as_const(m_allFlows)) {
+        if (flow.id == targetId) {
+            target = &flow;
+            break;
+        }
+    }
+    if (target) {
+        QHash<QString, QString> initMap;
+        for (const auto &[k, v] : initial)
+            initMap.insert(k, v);
+        for (const auto &[pName, def] : target->params) {
+            auto *edit = new QLineEdit(initMap.value(pName), m_callArgsBox);
+            edit->setObjectName(QStringLiteral("callArg_") + pName);
+            edit->setPlaceholderText(def.isEmpty() ? tr("可选") : tr("默认：%1").arg(def));
+            connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
+            m_callArgsForm->addRow(pName, withVariableButton(edit, m_variables, m_callArgsBox));
+            m_callArgEdits.append({pName, edit});
+        }
+    }
+    m_form->setRowVisible(m_callArgsBox, !m_callArgEdits.isEmpty());
 }
 
 void StepDialog::fillSounds(const QString &select)

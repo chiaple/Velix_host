@@ -622,11 +622,15 @@ QWidget *FlowPanel::createFlowRow(int index)
     QString summary = stepCount == 0 ? tr("尚无步骤") : brief.join(QStringLiteral(" → "));
     if (stepCount > kBriefSteps)
         summary += tr(" … 共 %1 步").arg(stepCount);
+    if (!flow.params.isEmpty())
+        summary.prepend(tr("参数：%1 · ").arg(flow.paramNames().join(QStringLiteral(", "))));
     auto *detail = new QLabel(summary, row);
     detail->setProperty("role", "commandContent");
     detail->setTextFormat(Qt::PlainText);
     detail->setWordWrap(true);
     detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    if (!flow.params.isEmpty())
+        full.prepend(tr("参数：%1").arg(flow.paramNames().join(QStringLiteral(", "))));
     full.prepend(tr("编号 %1(JSON 里用)").arg(flow.id));
     detail->setToolTip(full.join(QLatin1Char('\n')));
 

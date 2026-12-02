@@ -1010,8 +1010,10 @@ qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
 target_link_libraries(tst_commandpanel PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_commandpanel COMMAND tst_commandpanel)
 
-# 自动化相关对话框(步骤、触发规则、运行前询问变量)：只编对话框自己用到的界面文件
+# 自动化相关对话框(流程、步骤、触发规则、运行前询问变量)：只编对话框自己用到的界面文件
 qt_add_executable(tst_automationui tests/tst_automationui.cpp
+    src/ui/flowdialog.cpp src/ui/flowdialog.h
+    src/ui/codeeditor.cpp src/ui/codeeditor.h
     src/ui/stepdialog.cpp src/ui/stepdialog.h
     src/ui/ruledialog.cpp src/ui/ruledialog.h
     src/ui/variableprompt.cpp src/ui/variableprompt.h

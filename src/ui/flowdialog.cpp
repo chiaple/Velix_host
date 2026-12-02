@@ -1,22 +1,29 @@
 #include "ui/flowdialog.h"
 
 #include <QDialogButtonBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMap>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
+#include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <utility>
 
 #include "automation/describe.h"
+#include "automation/flowcode.h"
 #include "data/filestore.h"
+#include "ui/codeeditor.h"
 #include "ui/stepdialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
@@ -46,6 +53,45 @@ QLabel *branchTitle(const QString &text)
     return label;
 }
 
+void collectWrittenVariables(const std::vector<Step> &steps, const QString &prefix,
+                             QMap<QString, QStringList> *written)
+{
+    auto record = [&](const QString &name, const QString &number) {
+        if (name.isEmpty())
+            return;
+        QStringList &list = (*written)[name];
+        if (!list.contains(number))
+            list.append(number);
+    };
+    for (int i = 0; i < int(steps.size()); ++i) {
+        const QString number = prefix + QString::number(i + 1);
+        const Step &step = steps[i];
+        switch (step.type) {
+        case Step::Type::Set:
+            record(step.variable, number);
+            break;
+        case Step::Type::Wait:
+        case Step::Type::Script:
+            record(step.saveAs, number);
+            break;
+        case Step::Type::Run:
+        case Step::Type::Http:
+            record(step.saveAs, number);
+            record(step.codeAs, number);
+            break;
+        case Step::Type::If:
+            collectWrittenVariables(step.thenSteps, number + QStringLiteral("."), written);
+            collectWrittenVariables(step.elseSteps, number + QStringLiteral("."), written);
+            break;
+        case Step::Type::Repeat:
+            collectWrittenVariables(step.repeatSteps, number + QStringLiteral("."), written);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
 } // namespace
 
 FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const CommandStore *commands,
@@ -58,25 +104,43 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     , m_variables(variables)
     , m_apply(std::move(apply))  // std::move：把 apply 里装的东西直接挪过来，不再复制一份
     , m_name(new QLineEdit(flow.name, this))
+    , m_visualTab(new QPushButton(tr("图形步骤"), this))
+    , m_codeTab(new QPushButton(tr("代码视图"), this))
+    , m_pages(new QStackedWidget(this))
     , m_list(nullptr)
     , m_listLayout(new QVBoxLayout)
+    , m_codeEditor(new CodeEditor(this))
     , m_error(new QLabel(this))
 {
     setWindowTitle(tr("编辑流程"));
-    resize(680, 600);
+    resize(740, 640);
 
     m_name->setPlaceholderText(tr("例如 上电检查"));
     auto *idLabel = new QLabel(tr("编号 %1").arg(flow.id), this);
     idLabel->setProperty("role", "commandContent");
     idLabel->setToolTip(tr("规则和子流程调用按编号查找此流程，因此编号保持不变；名称可自由修改"));
 
+    m_visualTab->setObjectName(QStringLiteral("flowVisualTab"));
+    m_visualTab->setProperty("size", "small");
+    m_visualTab->setCheckable(true);
+    m_visualTab->setChecked(true);
+    m_codeTab->setObjectName(QStringLiteral("flowCodeTab"));
+    m_codeTab->setProperty("size", "small");
+    m_codeTab->setCheckable(true);
+    m_codeTab->setChecked(false);
+    connect(m_visualTab, &QPushButton::clicked, this, &FlowDialog::switchToVisual);
+    connect(m_codeTab, &QPushButton::clicked, this, &FlowDialog::switchToCode);
+
     auto *header = new QFormLayout;
     auto *nameRow = new QHBoxLayout;
     nameRow->addWidget(m_name, 1);
     nameRow->addWidget(idLabel);
+    nameRow->addSpacing(8);
+    nameRow->addWidget(m_visualTab);
+    nameRow->addWidget(m_codeTab);
     header->addRow(tr("名称"), nameRow);
 
-    // 卡片多了能上下滚
+    // 页面 0：图形步骤（顶部参数/局部变量面板 + 步骤卡片列表）
     auto *scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
@@ -87,6 +151,29 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
     holderLayout->addLayout(m_listLayout);
     holderLayout->addStretch();
     scroll->setWidget(holder);
+
+    // 页面 1：1:1 双向代码视图
+    auto *codePage = new QWidget(this);
+    auto *codeLayout = new QVBoxLayout(codePage);
+    codeLayout->setContentsMargins(0, 0, 0, 0);
+    codeLayout->setSpacing(6);
+    auto *codeBar = new QHBoxLayout;
+    auto *codeHint = new QLabel(tr("与图形步骤 1:1 双向同步，切换回图形视图或点击保存时生效"), codePage);
+    codeHint->setProperty("role", "note");
+    auto *formatBtn = new QPushButton(tr("格式化"), codePage);
+    formatBtn->setObjectName(QStringLiteral("flowCodeFormat"));
+    formatBtn->setProperty("size", "small");
+    connect(formatBtn, &QPushButton::clicked, this, &FlowDialog::formatCode);
+    codeBar->addWidget(codeHint, 1);
+    codeBar->addWidget(formatBtn);
+    m_codeEditor->setObjectName(QStringLiteral("flowCodeEditor"));
+    m_codeEditor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    m_codeEditor->setLineWrapMode(QPlainTextEdit::NoWrap);
+    codeLayout->addLayout(codeBar);
+    codeLayout->addWidget(m_codeEditor, 1);
+
+    m_pages->addWidget(scroll);
+    m_pages->addWidget(codePage);
 
     m_error->setProperty("role", "hint");
     m_error->setProperty("error", true);
@@ -101,7 +188,7 @@ FlowDialog::FlowDialog(const Flow &flow, const QList<Flow> &allFlows, const Comm
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(header);
-    layout->addWidget(scroll, 1);
+    layout->addWidget(m_pages, 1);
     layout->addWidget(m_error);
     layout->addWidget(buttons);
 
@@ -119,8 +206,245 @@ void FlowDialog::rebuild()
     auto *layout = new QVBoxLayout(m_list);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
+    layout->addWidget(createVariablesPanel());
     addStepList(&m_flow.steps, QString(), layout);
     m_listLayout->addWidget(m_list);
+}
+
+QWidget *FlowDialog::createVariablesPanel()
+{
+    auto *panel = new QFrame;
+    panel->setProperty("role", "commandRow");
+    auto *layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(10, 8, 8, 8);
+    layout->setSpacing(6);
+
+    auto *top = new QHBoxLayout;
+    auto *title = new QLabel(tr("参数与局部变量"), panel);
+    title->setProperty("role", "sectionTitle");
+    auto *addParamBtn = new QPushButton(tr("＋ 参数"), panel);
+    addParamBtn->setObjectName(QStringLiteral("addParamButton"));
+    addParamBtn->setProperty("size", "small");
+    connect(addParamBtn, &QPushButton::clicked, this, &FlowDialog::addParam);
+    auto *addLocalBtn = new QPushButton(tr("＋ 局部变量"), panel);
+    addLocalBtn->setObjectName(QStringLiteral("addLocalButton"));
+    addLocalBtn->setProperty("size", "small");
+    connect(addLocalBtn, &QPushButton::clicked, this, &FlowDialog::addLocal);
+    top->addWidget(title);
+    top->addStretch();
+    top->addWidget(addParamBtn);
+    top->addWidget(addLocalBtn);
+    layout->addLayout(top);
+
+    QSet<QString> declared;
+    for (int i = 0; i < m_flow.params.size(); ++i) {
+        const auto &[pName, def] = m_flow.params.at(i);
+        declared.insert(pName);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(6);
+        auto *tag = new QLabel(tr("参数"), panel);
+        tag->setProperty("role", "commandTag");
+        auto *nameLabel = new QLabel(pName, panel);
+        nameLabel->setMinimumWidth(110);
+        auto *eq = new QLabel(QStringLiteral("="), panel);
+        auto *edit = new QLineEdit(def, panel);
+        edit->setObjectName(QStringLiteral("paramDefault_") + pName);
+        edit->setPlaceholderText(tr("默认值（可选）"));
+        connect(edit, &QLineEdit::textEdited, this, [this, i](const QString &text) {
+            if (i < m_flow.params.size())
+                m_flow.params[i].second = text;
+        });
+        auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), panel, QStringLiteral("danger"));
+        remove->setObjectName(QStringLiteral("closeButton"));
+        connect(remove, &QToolButton::clicked, this, [this, i] {
+            if (i < m_flow.params.size()) {
+                m_flow.params.removeAt(i);
+                rebuild();
+            }
+        });
+        row->addWidget(tag);
+        row->addWidget(nameLabel);
+        row->addWidget(eq);
+        row->addWidget(edit, 1);
+        row->addWidget(remove);
+        layout->addLayout(row);
+    }
+
+    for (int i = 0; i < m_flow.locals.size(); ++i) {
+        const auto &[lName, init] = m_flow.locals.at(i);
+        declared.insert(lName);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(6);
+        auto *tag = new QLabel(tr("局部"), panel);
+        tag->setProperty("role", "commandTag");
+        auto *nameLabel = new QLabel(lName, panel);
+        nameLabel->setMinimumWidth(110);
+        auto *eq = new QLabel(QStringLiteral("="), panel);
+        auto *edit = new QLineEdit(init, panel);
+        edit->setObjectName(QStringLiteral("localValue_") + lName);
+        edit->setPlaceholderText(tr("初值（可选）"));
+        connect(edit, &QLineEdit::textEdited, this, [this, i](const QString &text) {
+            if (i < m_flow.locals.size())
+                m_flow.locals[i].second = text;
+        });
+        auto *remove = cardButton(QStringLiteral("close"), 11, tr("删除"), panel, QStringLiteral("danger"));
+        remove->setObjectName(QStringLiteral("closeButton"));
+        connect(remove, &QToolButton::clicked, this, [this, i] {
+            if (i < m_flow.locals.size()) {
+                m_flow.locals.removeAt(i);
+                rebuild();
+            }
+        });
+        row->addWidget(tag);
+        row->addWidget(nameLabel);
+        row->addWidget(eq);
+        row->addWidget(edit, 1);
+        row->addWidget(remove);
+        layout->addLayout(row);
+    }
+
+    // 扫描步骤内写入的变量（等待存结果、设变量等），标出写入步骤编号，方便一眼找到变量来源
+    QMap<QString, QStringList> written;
+    collectWrittenVariables(m_flow.steps, QString(), &written);
+    QStringList implicit;
+    for (auto it = written.cbegin(); it != written.cend(); ++it) {
+        if (!declared.contains(it.key()))
+            implicit.append(tr("%1（第 %2 步）").arg(it.key(), it.value().join(QStringLiteral(", "))));
+    }
+    if (!implicit.isEmpty()) {
+        auto *note = new QLabel(tr("步骤内写入的变量：%1").arg(implicit.join(QStringLiteral(" · "))), panel);
+        note->setProperty("role", "commandContent");
+        note->setWordWrap(true);
+        note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        layout->addWidget(note);
+    }
+    else if (m_flow.params.isEmpty() && m_flow.locals.isEmpty()) {
+        auto *empty = new QLabel(tr("无参数或局部变量；需要复用此流程时可添加参数"), panel);
+        empty->setProperty("role", "note");
+        empty->setWordWrap(true);
+        layout->addWidget(empty);
+    }
+    return panel;
+}
+
+void FlowDialog::addParam()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("添加流程参数"),
+                                               tr("参数名（字母或下划线开头，如 CMD、TARGET）："),
+                                               QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    if (!Automation::isValidVariableName(name)) {
+        m_error->setText(tr("参数名「%1」格式不对，只能用字母、数字和下划线，且不能数字开头").arg(name));
+        m_error->show();
+        return;
+    }
+    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
+        m_error->setText(tr("变量「%1」已经声明过了").arg(name));
+        m_error->show();
+        return;
+    }
+    m_error->hide();
+    m_flow.params.append({name, QString()});
+    rebuild();
+}
+
+void FlowDialog::addLocal()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("添加局部变量"),
+                                               tr("变量名（字母或下划线开头，如 CRC、FAIL_COUNT）："),
+                                               QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    if (!Automation::isValidVariableName(name)) {
+        m_error->setText(tr("变量名「%1」格式不对，只能用字母、数字和下划线，且不能数字开头").arg(name));
+        m_error->show();
+        return;
+    }
+    if (m_flow.paramNames().contains(name) || m_flow.localNames().contains(name)) {
+        m_error->setText(tr("变量「%1」已经声明过了").arg(name));
+        m_error->show();
+        return;
+    }
+    m_error->hide();
+    m_flow.locals.append({name, QString()});
+    rebuild();
+}
+
+void FlowDialog::switchToCode()
+{
+    if (m_pages->currentIndex() == 1) {
+        m_codeTab->setChecked(true);
+        m_visualTab->setChecked(false);
+        return;
+    }
+    m_flow.name = m_name->text().trimmed().isEmpty() ? m_flow.id : m_name->text().trimmed();
+    m_codeEditor->setPlainText(Automation::FlowCode::format(m_flow));
+    m_codeEditor->setErrorLine(0);
+    m_error->hide();
+    m_pages->setCurrentIndex(1);
+    m_visualTab->setChecked(false);
+    m_codeTab->setChecked(true);
+}
+
+bool FlowDialog::syncFromCode()
+{
+    Flow parsed;
+    QString err;
+    int errLine = 0;
+    if (!Automation::FlowCode::parse(m_codeEditor->toPlainText(), &parsed, &err, &errLine)) {
+        m_codeEditor->setErrorLine(errLine);
+        m_error->setText(err);
+        m_error->show();
+        return false;
+    }
+    if (parsed.id != m_flow.id) {
+        m_codeEditor->setErrorLine(1);
+        m_error->setText(tr("流程编号需保持为「%1」（规则和子流程按编号引用它）").arg(m_flow.id));
+        m_error->show();
+        return false;
+    }
+    m_flow = std::move(parsed);
+    m_name->setText(m_flow.name);
+    m_codeEditor->setErrorLine(0);
+    m_error->hide();
+    rebuild();
+    return true;
+}
+
+void FlowDialog::switchToVisual()
+{
+    if (m_pages->currentIndex() == 0) {
+        m_visualTab->setChecked(true);
+        m_codeTab->setChecked(false);
+        return;
+    }
+    if (!syncFromCode()) {
+        m_codeTab->setChecked(true);
+        m_visualTab->setChecked(false);
+        return;
+    }
+    m_pages->setCurrentIndex(0);
+    m_visualTab->setChecked(true);
+    m_codeTab->setChecked(false);
+}
+
+void FlowDialog::formatCode()
+{
+    if (syncFromCode())
+        m_codeEditor->setPlainText(Automation::FlowCode::format(m_flow));
+}
+
+Automation::Variables FlowDialog::effectiveVariables() const
+{
+    Automation::Variables vars = m_variables;
+    for (const auto &[pName, def] : m_flow.params)
+        vars.insert(pName, def.isEmpty() ? tr("参数") : def);
+    for (const auto &[lName, init] : m_flow.locals)
+        vars.insert(lName, init.isEmpty() ? tr("局部变量") : init);
+    return vars;
 }
 
 void FlowDialog::addStepList(std::vector<Step> *steps, const QString &numberPrefix, QVBoxLayout *layout)
@@ -182,7 +506,7 @@ QWidget *FlowDialog::createStepCard(std::vector<Step> *steps, int index, const Q
     if (!step.id.isEmpty())
         text = QStringLiteral("%1 · %2").arg(step.id, text);
     // 说明里的 ${变量} 显示成强调色的变量名加现在的值(富文本)，不用看一串 ${...}
-    auto *content = new QLabel(variablesRichText(text, m_variables), card);
+    auto *content = new QLabel(variablesRichText(text, effectiveVariables()), card);
     content->setTextFormat(Qt::RichText);
     // 太长就换行显示，卡片跟着变高；水平方向设成 Ignored，长文字不会把窗口撑宽。
     // 换行的 QLabel 按"给多宽就算出要多高"(heightForWidth)排版，网格布局会照这个高度给它留地方
@@ -324,8 +648,8 @@ bool FlowDialog::editStep(Step &step)
         }
     };
     collect(m_flow.steps);
-    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, m_variables, this, ids,
-                      Automation::runtimeVariableNames(m_flow.steps));
+    StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, effectiveVariables(), this, ids,
+                      Automation::runtimeVariableNames(m_flow));
     if (dialog.exec() != QDialog::Accepted)
         return false;
     step = dialog.step();
@@ -334,7 +658,13 @@ bool FlowDialog::editStep(Step &step)
 
 void FlowDialog::save()
 {
-    m_flow.name = m_name->text().trimmed().isEmpty() ? m_flow.id : m_name->text().trimmed();
+    if (m_pages->currentIndex() == 1) {
+        if (!syncFromCode())
+            return;
+    }
+    else {
+        m_flow.name = m_name->text().trimmed().isEmpty() ? m_flow.id : m_name->text().trimmed();
+    }
     const QStringList problems = m_apply(m_flow);
     if (problems.isEmpty()) {
         accept();
