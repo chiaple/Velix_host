@@ -53,6 +53,7 @@ private:
     QList<Ai::Message> m_history;
     QList<Ai::ToolCall> m_pendingTools;
     int m_stepCount = 0;
+    bool m_awaitingApproval = false;  // 有确认卡片还没处理：不能发新消息(对话记录里还缺这次操作的结果)
 
     QLabel *m_modelLabel = nullptr;
     QScrollArea *m_scroll = nullptr;

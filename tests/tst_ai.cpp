@@ -1,6 +1,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTest>
 
 #include "ai/agenttools.h"
@@ -9,6 +14,44 @@
 #include "automation/automationstore.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "ui/agentpanel.h"
+
+namespace {
+
+// 本地假 AI 接口：按顺序给每个请求回一段预先写好的 SSE 流(OpenAI 兼容格式)
+class FakeApi : public QObject
+{
+public:
+    explicit FakeApi(QStringList replies) : m_replies(std::move(replies))
+    {
+        m_server.listen(QHostAddress::LocalHost);
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *socket = m_server.nextPendingConnection();
+            auto buffer = std::make_shared<QByteArray>();
+            connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer] {
+                buffer->append(socket->readAll());
+                const qsizetype headerEnd = buffer->indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                const QByteArray headers = buffer->left(headerEnd).toLower();
+                const qsizetype at = headers.indexOf("content-length:");
+                const int length = at < 0 ? 0 : headers.mid(at + 15, headers.indexOf("\r\n", at) - at - 15).trimmed().toInt();
+                if (buffer->size() < headerEnd + 4 + length) return;
+                ++requests;
+                const QByteArray body = m_replies.isEmpty() ? QByteArray("data: [DONE]\n\n") : m_replies.takeFirst().toUtf8();
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            });
+        });
+    }
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(m_server.serverPort()); }
+    int requests = 0;
+
+private:
+    QTcpServer m_server;
+    QStringList m_replies;
+};
+
+} // namespace
 
 class TestAi : public QObject
 {
@@ -161,6 +204,51 @@ private slots:
         QVERIFY(Ai::describeApproval(variable, host).contains(QStringLiteral("停止")));
         QVERIFY(!Ai::describeApproval(send, host).contains(QStringLiteral("停止")));  // 发指令另有手动发送确认
         QVERIFY(!Ai::describeApproval(upsert).contains(QStringLiteral("停止")));       // 不知道运行状态时不提醒
+    }
+
+    // AI 请求一个需要确认的操作时，在确认卡片上做出选择之前不能发新消息(对话记录里还缺这次操作的结果)
+    void panelLocksInputWhileAwaitingApproval()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        FakeApi api({
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"type\":\"function\","
+                           "\"function\":{\"name\":\"set_global_variable\",\"arguments\":\"{\\\"name\\\":\\\"N\\\",\\\"value\\\":\\\"1\\\"}\"}}]}}]}\n\n"
+                           "data: [DONE]\n\n"),
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"已设置\"}}]}\n\ndata: [DONE]\n\n"),
+        });
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
+        auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
+        QVERIFY(input && send);
+
+        input->setPlainText(QStringLiteral("把 N 设成 1"));
+        send->click();
+        QPushButton *approve = nullptr;
+        QTRY_VERIFY((approve = panel.findChild<QPushButton *>(QStringLiteral("aiApproveButton"))) != nullptr);
+        QTRY_VERIFY(!send->isEnabled());
+        QVERIFY(input->isReadOnly());
+        input->setPlainText(QStringLiteral("再问一句"));
+        QTest::keyClick(input, Qt::Key_Return);  // 按 Enter 也发不出去
+        QCOMPARE(api.requests, 1);
+
+        approve->click();
+        QCOMPARE(store.variables().value(QStringLiteral("N")), QStringLiteral("1"));
+        QTRY_COMPARE(api.requests, 2);           // 操作结果交回给 AI，继续这一轮
+        QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("发送"));
+        QVERIFY(!input->isReadOnly());
+        QSettings().clear();
     }
 
     void agentToolsValidateAndUpsert()

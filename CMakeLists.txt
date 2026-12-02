@@ -1140,8 +1140,8 @@ target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Con
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 add_test(NAME tst_bode COMMAND tst_bode)
 
-qt_add_executable(tst_ai tests/tst_ai.cpp)
-target_link_libraries(tst_ai PRIVATE velixcore Qt6::Test)
+qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpanel.h)
+target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)
 
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)

@@ -177,7 +177,7 @@ bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
         auto *ke = static_cast<QKeyEvent *>(event);
         if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
             && !(ke->modifiers() & Qt::ShiftModifier)) {
-            if (!m_client->isBusy() && m_pendingTools.isEmpty())
+            if (!m_client->isBusy() && m_pendingTools.isEmpty() && !m_awaitingApproval)
                 sendUserInput();
             return true;
         }
@@ -187,7 +187,7 @@ bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
 
 void AgentPanel::sendUserInput(const QString &overridePrompt)
 {
-    if (m_client->isBusy() || !m_pendingTools.isEmpty())
+    if (m_client->isBusy() || !m_pendingTools.isEmpty() || m_awaitingApproval)
         return;
 
     m_config = Ai::Config::load();
@@ -243,6 +243,7 @@ void AgentPanel::processNextPendingTool()
     while (!m_pendingTools.isEmpty()) {
         const Ai::ToolCall call = m_pendingTools.takeFirst();
         if (Ai::toolRequiresApproval(call.name)) {
+            m_awaitingApproval = true;
             setBusy(false);
             appendApprovalCard(call);
             return;
@@ -256,6 +257,7 @@ void AgentPanel::processNextPendingTool()
 
 void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText)
 {
+    m_awaitingApproval = false;
     m_history.append(Ai::Message{QStringLiteral("tool"), resultText, {}, call.id, call.name});
     processNextPendingTool();
 }
@@ -264,6 +266,7 @@ void AgentPanel::clearConversation()
 {
     m_client->abort();
     m_pendingTools.clear();
+    m_awaitingApproval = false;
     m_history.clear();
     m_streamingLabel = nullptr;
     setBusy(false);
@@ -281,7 +284,10 @@ void AgentPanel::clearConversation()
 void AgentPanel::setBusy(bool busy)
 {
     m_sendButton->setText(busy ? tr("停止") : tr("发送"));
-    m_input->setReadOnly(busy);
+    // 等待确认时不能发新消息：先在确认卡片上选择「执行」或「拒绝」
+    m_sendButton->setEnabled(busy || !m_awaitingApproval);
+    m_sendButton->setToolTip(!busy && m_awaitingApproval ? tr("请先处理上方的确认卡片") : QString());
+    m_input->setReadOnly(busy || m_awaitingApproval);
 }
 
 void AgentPanel::scrollToBottom()
@@ -350,9 +356,11 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
     status->hide();
 
     auto *approveBtn = new QPushButton(tr("批准执行"), card);
+    approveBtn->setObjectName(QStringLiteral("aiApproveButton"));
     approveBtn->setProperty("role", "primary");
     approveBtn->setProperty("size", "small");
     auto *rejectBtn = new QPushButton(tr("拒绝"), card);
+    rejectBtn->setObjectName(QStringLiteral("aiRejectButton"));
     rejectBtn->setProperty("size", "small");
 
     auto *btnRow = new QHBoxLayout;
