@@ -24,57 +24,74 @@ bool load(const QString &path, QList<Chunk> *chunks, QString *error, QJsonObject
         *error = file.errorString();
         return false;
     }
-    const QByteArray all = file.readAll();
-    const bool version3 = all.startsWith(kMagic3);
-    const bool current = version3 || all.startsWith(kMagic2);
-    if (!current && !all.startsWith(kMagic1)) {
+    const qint64 fileSize = file.size();
+    const QByteArray magic = file.read(kMagic1.size());
+    const bool version3 = magic == kMagic3;
+    const bool current = version3 || magic == kMagic2;
+    if (!current && magic != kMagic1) {
         *error = QObject::tr("不是录制文件(.vxrec)");
         return false;
     }
-    qsizetype pos = current ? kMagic2.size() : kMagic1.size();
     if (current) {
-        if (all.size() - pos < 4) {
+        char sizeBuf[4];
+        if (file.read(sizeBuf, sizeof sizeBuf) != sizeof sizeBuf) {
             *error = QObject::tr("录制文件头不完整");
             return false;
         }
-        const quint32 metadataSize = qFromLittleEndian<quint32>(all.constData() + pos);
-        pos += 4;
-        if (all.size() - pos < qsizetype(metadataSize)) {
+        const quint32 metadataSize = qFromLittleEndian<quint32>(sizeBuf);
+        if (qint64(metadataSize) > fileSize - file.pos()) {
             *error = QObject::tr("录制文件头不完整");
             return false;
         }
         if (metadata) {
-            const QJsonDocument doc = QJsonDocument::fromJson(all.mid(pos, qsizetype(metadataSize)));
+            const QByteArray metaBytes = file.read(qint64(metadataSize));
+            if (metaBytes.size() != qsizetype(metadataSize)) {
+                *error = QObject::tr("录制文件头不完整");
+                return false;
+            }
+            const QJsonDocument doc = QJsonDocument::fromJson(metaBytes);
             if (doc.isObject())
                 *metadata = doc.object();
+        } else if (!file.seek(file.pos() + qint64(metadataSize))) {
+            *error = QObject::tr("录制文件头不完整");
+            return false;
         }
-        pos += metadataSize;
     }
-    while (pos < all.size()) {
-        if (all.size() - pos < 8) {
+    while (!file.atEnd()) {
+        char header[8];
+        const qint64 got = file.read(header, sizeof header);
+        if (got == 0)
+            break;
+        if (got != sizeof header) {
             *error = QObject::tr("文件结尾不完整(录制时程序可能异常退出了)，前面的照样能放");
             return false;
         }
         // qFromLittleEndian：按小端读一个 uint32，跟 STM32 上 memcpy 一个 uint32_t 的字节顺序一样
-        const quint32 time = qFromLittleEndian<quint32>(all.constData() + pos);
-        const quint32 tag = qFromLittleEndian<quint32>(all.constData() + pos + 4);
+        const quint32 time = qFromLittleEndian<quint32>(header);
+        const quint32 tag = qFromLittleEndian<quint32>(header + 4);
         const bool marker = version3 && (tag & 0x80000000u);
         const quint32 size = marker ? (tag & 0x7fffffffu) : tag;
-        pos += 8;
-        if (all.size() - pos < qsizetype(size)) {
+        if (qint64(size) > fileSize - file.pos()) {
+            *error = QObject::tr("文件结尾不完整(录制时程序可能异常退出了)，前面的照样能放");
+            return false;
+        }
+        QByteArray payload = file.read(qint64(size));
+        if (payload.size() != qsizetype(size)) {
             *error = QObject::tr("文件结尾不完整(录制时程序可能异常退出了)，前面的照样能放");
             return false;
         }
         if (marker) {
-            const auto doc = QJsonDocument::fromJson(all.mid(pos, size));
+            const auto doc = QJsonDocument::fromJson(payload);
             const auto object = doc.object();
             if (!doc.isObject() || object.value("text").toString().trimmed().isEmpty()) {
                 *error = QObject::tr("录制事件标记损坏，前面的数据仍可回放");
                 return false;
             }
-            if (markers) markers->append({time, object.value("text").toString(), object.value("kind").toString("manual")});
-        } else chunks->append({time, all.mid(pos, size)});
-        pos += size;
+            if (markers)
+                markers->append({time, object.value("text").toString(), object.value("kind").toString("manual")});
+        } else {
+            chunks->append({time, std::move(payload)});
+        }
     }
     return true;
 }
