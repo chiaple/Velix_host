@@ -69,6 +69,7 @@ void TestNumberTile::indicatorTracksChannel()
     IndicatorTile tile(QStringLiteral("温度状态"), &channels, nullptr);
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"channel", "温度"},
         {"warning", 70}, {"danger", 90}}}});
+    tile.show();
     QLabel *state = nullptr;
     for (QLabel *label : tile.findChildren<QLabel *>())
         if (label->property("role").toString() == QLatin1String("enumText")) state = label;

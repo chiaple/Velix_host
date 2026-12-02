@@ -228,10 +228,25 @@ GaugeTile::GaugeTile(const QString &title, ChannelStore *store, QWidget *parent)
     enableSettings();
     setContent(m_view);
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &GaugeTile::refresh);
-    timer->start(16);  // 约 60 次 / 秒，跟屏幕刷新一样快；值没变就不重画(见 refresh)
+    m_timer = new QTimer(this);
+    m_timer->setInterval(16);  // 约 60 次 / 秒，跟屏幕刷新一样快；仅可见时运行，值没变就不重画
+    connect(m_timer, &QTimer::timeout, this, &GaugeTile::refresh);
     refresh();
+}
+
+void GaugeTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refresh();
+    if (m_timer)
+        m_timer->start();
+}
+
+void GaugeTile::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void GaugeTile::refresh()
@@ -240,18 +255,24 @@ void GaugeTile::refresh()
     if (channel < m_store->count() && !m_store->channel(channel).samples.isEmpty()) {
         const ChannelStore::Channel &data = m_store->channel(channel);
         const double value = data.samples.last();
-        // 数据没变(比如断开了、暂停了)就不重画，一秒 60 次也不白费 CPU
-        if (m_view->hasValue && value == m_view->value && m_view->name == data.name)
+        const bool finite = std::isfinite(value);
+        const QColor color = data.color.isValid() ? data.color : m_view->color;
+        // 数据没变(断开、暂停或持续 NaN)就不重画，避免每秒 60 次空刷
+        const bool sameValue = finite ? (m_view->hasValue && value == m_view->value) : !m_view->hasValue;
+        if (sameValue && m_view->name == data.name && m_view->unit == data.unit && m_view->color == color)
             return;
-        m_view->hasValue = true;
-        m_view->value = value;
+        m_view->hasValue = finite;
+        m_view->value = finite ? value : 0.0;
         m_view->name = data.name;
         m_view->unit = data.unit;
-        if (data.color.isValid())
-            m_view->color = data.color;
+        m_view->color = color;
     } else {
+        const QString name = channel < m_store->count() ? m_store->channel(channel).name
+                                                        : QStringLiteral("CH%1").arg(channel);
+        if (!m_view->hasValue && m_view->name == name && m_view->unit.isEmpty())
+            return;
         m_view->hasValue = false;
-        m_view->name = channel < m_store->count() ? m_store->channel(channel).name : QStringLiteral("CH%1").arg(channel);
+        m_view->name = name;
         m_view->unit.clear();
     }
     m_view->update();

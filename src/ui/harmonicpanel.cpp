@@ -307,13 +307,25 @@ HarmonicPanel::HarmonicPanel(ChannelStore *store, TimeWindow *window, std::funct
     connect(m_watcher, &QFutureWatcher<Bundle>::finished, this,
         [this] { finishAnalysis(m_watcher->result(), m_runningRevision); });
 #endif
-    auto *timer = new QTimer(this);
-    timer->setInterval(125);
-    connect(timer, &QTimer::timeout, this, [this] {
+    m_timer = new QTimer(this);
+    m_timer->setInterval(125);
+    connect(m_timer, &QTimer::timeout, this, [this] {
         if (isVisible())
             refresh();
     });
-    timer->start();
+}
+void HarmonicPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    refresh();
+    if (m_timer)
+        m_timer->start();
+}
+void HarmonicPanel::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    QWidget::hideEvent(event);
 }
 void HarmonicPanel::refresh(bool force)
 {

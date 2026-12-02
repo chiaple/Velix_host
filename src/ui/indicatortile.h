@@ -4,6 +4,7 @@
 
 class ChannelStore;
 class QLabel;
+class QTimer;
 namespace Automation { class AutomationStore; }
 
 // 监看一个通道或静态变量，按两个阈值显示正常、警告、故障。
@@ -18,6 +19,8 @@ public:
     QSize minimumGridSize() const override { return {35, 15}; }
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
@@ -27,6 +30,7 @@ private:
     ChannelStore *m_channels;
     Automation::AutomationStore *m_automation;
     QLabel *m_label;
+    QTimer *m_timer = nullptr;
     QString m_channel;
     QString m_variable;
     double m_warning = 70;

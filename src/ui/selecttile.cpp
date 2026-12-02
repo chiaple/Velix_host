@@ -51,11 +51,26 @@ SelectTile::SelectTile(const QString &title, ChannelStore *store, QWidget *paren
     enableSettings();
     setContent(content);
 
-    // 跟着通道走时每秒看 10 次通道的值，跟开关控件一样
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &SelectTile::refreshFromChannel);
-    timer->start(100);
+    // 跟着通道走时每秒看 10 次通道的值（仅可见时运行），跟开关控件一样
+    m_timer = new QTimer(this);
+    m_timer->setInterval(100);
+    connect(m_timer, &QTimer::timeout, this, &SelectTile::refreshFromChannel);
     rebuild();
+}
+
+void SelectTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refreshFromChannel();
+    if (m_timer)
+        m_timer->start();
+}
+
+void SelectTile::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void SelectTile::rebuild()

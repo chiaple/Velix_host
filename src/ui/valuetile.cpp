@@ -47,10 +47,25 @@ ValueTile::ValueTile(const QString &title, ChannelStore *store, QWidget *parent)
     enableSettings();
     setContent(m_content);
 
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &ValueTile::refresh);
-    timer->start(100);
+    m_timer = new QTimer(this);
+    m_timer->setInterval(100);
+    connect(m_timer, &QTimer::timeout, this, &ValueTile::refresh);
     refresh();
+}
+
+void ValueTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refresh();
+    if (m_timer)
+        m_timer->start();
+}
+
+void ValueTile::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void ValueTile::resizeEvent(QResizeEvent *event)

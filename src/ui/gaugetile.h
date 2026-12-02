@@ -4,6 +4,7 @@
 
 class ChannelStore;
 class GaugeView;
+class QTimer;
 
 // 仪表控件：一段 270° 的圆弧，从最小值填到现在的值(颜色跟通道一样)，中间大字显示数值和单位。
 // 圆弧会按控件大小铺满：控件够大时一圈都写刻度数字，小到写不下时只在圆弧两头的下方写最小值 / 最大值。
@@ -25,6 +26,8 @@ protected:
     bool showsTitle() const override { return false; }    // 数字下面已经写着通道名
     bool canRename() const override { return false; }
     bool isDragAnywhere() const override { return true; }  // 表盘不响应点击，按住哪里都能拖
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -36,4 +39,5 @@ private:
 
     ChannelStore *m_store;
     GaugeView *m_view;
+    QTimer *m_timer = nullptr;
 };

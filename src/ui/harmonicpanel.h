@@ -17,6 +17,7 @@ class QCheckBox;
 class QTableWidget;
 class QLabel;
 class QSplitter;
+class QTimer;
 class HarmonicPlot;
 class HarmonicPanel : public QWidget
 {
@@ -31,6 +32,9 @@ public:
     void channelInserted(int index);
     HarmonicDecomposition::Result result() const { return m_result; }
     bool isAnalyzing() const { return m_running; }
+protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 private:
     struct Request {
         std::vector<float> samples;
@@ -67,6 +71,7 @@ private:
     QLabel *m_status;
     HarmonicPlot *m_plot;
     QSplitter *m_splitter;
+    QTimer *m_timer = nullptr;
     QSet<int> m_selected;
     HarmonicDecomposition::Result m_result;
     int m_channel = -1, m_lastChannel = -2;

@@ -29,10 +29,25 @@ IndicatorTile::IndicatorTile(const QString &title, ChannelStore *channels,
     layout->addWidget(m_label);
     enableSettings();
     setContent(content);
-    auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, &IndicatorTile::refresh);
-    timer->start(100);
+    m_timer = new QTimer(this);
+    m_timer->setInterval(100);
+    connect(m_timer, &QTimer::timeout, this, &IndicatorTile::refresh);
     refresh();
+}
+
+void IndicatorTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    refresh();
+    if (m_timer)
+        m_timer->start();
+}
+
+void IndicatorTile::hideEvent(QHideEvent *event)
+{
+    if (m_timer)
+        m_timer->stop();
+    Tile::hideEvent(event);
 }
 
 void IndicatorTile::refresh()

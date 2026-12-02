@@ -6,6 +6,7 @@
 
 class ChannelStore;
 class QLabel;
+class QTimer;
 
 // 枚举显示控件：把某个通道的数值换成文字显示，比如设备用一路通道发状态码，0 = 停机、1 = 运行、2 = 故障。
 // 跟 C 里的 enum 一个意思：每个整数对应一个名字。每个值还可以选一种颜色(正常绿、警告橙、危险红……)。
@@ -31,6 +32,8 @@ public:
     };
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -47,4 +50,5 @@ private:
 
     QLabel *m_text;
     QLabel *m_raw;
+    QTimer *m_timer = nullptr;
 };

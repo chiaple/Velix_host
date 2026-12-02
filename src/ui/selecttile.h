@@ -7,6 +7,7 @@
 class ChannelStore;
 class QComboBox;
 class QLabel;
+class QTimer;
 
 // 模式选择控件：一个下拉框，每一项对应一条命令，选哪项就发哪条(比如「速度环」发 "MODE 1"、「位置环」发 "MODE 2")。
 // 选项(数值、文字、命令)、行尾在右键「设置…」里改；一项都没有时，点下拉框直接打开设置。
@@ -36,6 +37,8 @@ public:
 protected:
     bool isTitleAlwaysShown() const override { return false; }  // 下拉框旁边本来就写着字，名字移上来才出现
 
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;
     void channelInserted(int index) override;
     QJsonObject saveSettings() const override;
@@ -52,6 +55,7 @@ private:
     ChannelStore *m_store;
     QComboBox *m_box;
     QLabel *m_label;
+    QTimer *m_timer = nullptr;
 
     QString m_text;
     QList<Option> m_options;

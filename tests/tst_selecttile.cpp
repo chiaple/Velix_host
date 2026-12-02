@@ -70,6 +70,7 @@ void TestSelectTile::followsFeedbackChannel()
     store.appendFrames({{0.0f}});
     SelectTile tile(QStringLiteral("t"), &store);
     tile.loadJson(QJsonObject{{"settings", settings(0)}});
+    tile.setVisible(true);
     QComboBox *box = boxOf(tile);
     QCOMPARE(box->currentIndex(), 0);  // 设备说现在是 0：停机
 
