@@ -38,6 +38,7 @@ private slots:
     void exprWhileAndReturnUi();
     void flowDialogVisualCodeSync();
     void flowCodeLiveCheck();
+    void flowCodeSaveAndFormat();
     void ruleTimerAndBytes();
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
@@ -463,6 +464,53 @@ void TestAutomationUi::flowCodeLiveCheck()
     QTest::qWait(FlowDialog::kCodeCheckDelayMs / 2 + 100);
     QCOMPARE(editor->errorLine(), 1);  // 上一次的检查结果还在，计时重新开始了，还没查新内容
     QTRY_COMPARE_WITH_TIMEOUT(editor->errorLine(), 0, FlowDialog::kCodeCheckDelayMs * 4);
+}
+
+// 在代码视图里直接保存：有错不保存、窗口不关；没错按代码保存。「格式化」整理缩进，有错时只标出错误
+void TestAutomationUi::flowCodeSaveAndFormat()
+{
+    Flow flow;
+    flow.id = QStringLiteral("Main");
+    flow.name = QStringLiteral("主流程");
+    Flow saved;
+    int applyCount = 0;
+    FlowDialog dialog(flow, {flow}, nullptr, nullptr, {}, [&](const Flow &f) {
+        saved = f;
+        ++applyCount;
+        return QStringList();
+    });
+    auto *codeTab = dialog.findChild<QPushButton *>(QStringLiteral("flowCodeTab"));
+    auto *editor = dialog.findChild<CodeEditor *>(QStringLiteral("flowCodeEditor"));
+    auto *format = dialog.findChild<QPushButton *>(QStringLiteral("flowCodeFormat"));
+    auto *save = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    QVERIFY(codeTab && editor && format && save);
+    codeTab->click();
+
+    // 格式化：缩进乱的整理好；有错时内容不动、标出错行
+    editor->setPlainText(QStringLiteral("flow Main \"主流程\" {\nlog \"a\"\n        delay 100ms\n}\n"));
+    format->click();
+    QCOMPARE(editor->errorLine(), 0);
+    QVERIFY2(editor->toPlainText().contains(QStringLiteral("\n    log \"a\"\n    delay 100ms\n")),
+             qPrintable(editor->toPlainText()));
+    const QString broken = QStringLiteral("flow Main \"主流程\" {\n    log \"a\"\n    oops\n}\n");
+    editor->setPlainText(broken);
+    format->click();
+    QCOMPARE(editor->toPlainText(), broken);
+    QCOMPARE(editor->errorLine(), 3);
+
+    // 有错时保存：不交给 apply，窗口不关
+    save->click();
+    QCOMPARE(applyCount, 0);
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+
+    // 改对后在代码视图里直接保存
+    editor->setPlainText(QStringLiteral("flow Main \"新名字\" {\n    log \"done\"\n}\n"));
+    save->click();
+    QCOMPARE(applyCount, 1);
+    QCOMPARE(saved.name, QStringLiteral("新名字"));
+    QCOMPARE(int(saved.steps.size()), 1);
+    QCOMPARE(saved.steps.at(0).message, QStringLiteral("done"));
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
 }
 
 // 代码视图高亮：substring 开头那个字符属于哪一类(不上色返回 -1)
