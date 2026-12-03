@@ -43,6 +43,9 @@ public:
     virtual bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
     QSize contentAreaSize() const;  // 放内容的那块(去掉边框和内边距)，按长宽比调整大小时用
+    // 锁定内容的长宽比(宽 / 高)：拖动缩放时高度跟着宽度走。0 = 不锁定
+    void setAspectLock(double ratio) { m_aspectLock = ratio > 0 ? ratio : 0.0; }
+    double aspectLock() const { return m_aspectLock; }
 
     // 保存 / 恢复布局：基类负责类型、标题、位置，子类只管自己的设置(saveSettings / loadSettings)
     QJsonObject toJson() const;
@@ -146,6 +149,7 @@ private:
     bool m_layoutLocked = false;
     bool m_hovered = false;
     bool m_titleSuppressed = false;
+    double m_aspectLock = 0.0;
     // 拖动把手(setDragHandle)：按下的位置、是不是已经开始拖了
     QWidget *m_dragHandle = nullptr;
     QPoint m_handlePress;  // 屏幕坐标

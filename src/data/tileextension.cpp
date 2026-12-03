@@ -1653,6 +1653,8 @@ export interface VelixSdk {
     setTitle(title: string): void;
     /** 按内容的长宽比调整控件大小(宽度不变，挡住别的控件时改宽度)；布局锁定时不调整 */
     fitAspectRatio(width: number, height: number): void;
+    /** 锁定长宽比：用户拖动缩放时保持这个比例；传 0, 0 取消 */
+    setAspectLock(width: number, height: number): void;
   };
 
   readonly files: {

@@ -151,9 +151,10 @@ void TestLayoutLock::fitAspectRatioKeepsWidthOrNarrows()
     emit tile->aspectRatioRequested(16.0 / 9.0);
     QCOMPARE(tile->gridRect().width(), before.width());  // 宽度不变，只调高度
     QVERIFY(tile->gridRect().height() > before.height());
-    QVERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));
+    QTRY_VERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));  // 滑过去的
     canvas.undoStack()->undo();
     QCOMPARE(tile->gridRect(), before);
+    QTest::qWait(400);
 
     // 下面放着别的控件：保持高度、改窄
     auto *below = new ButtonTile("below");
@@ -161,13 +162,28 @@ void TestLayoutLock::fitAspectRatioKeepsWidthOrNarrows()
     emit tile->aspectRatioRequested(16.0 / 9.0);
     QCOMPARE(tile->gridRect().height(), before.height());
     QVERIFY(tile->gridRect().width() < before.width());
-    QVERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));
+    QTRY_VERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));
 
     // 布局锁定时不调整
     const QRect locked = tile->gridRect();
     canvas.setLayoutLocked(true);
     emit tile->aspectRatioRequested(1.0);
     QCOMPARE(tile->gridRect(), locked);
+    canvas.setLayoutLocked(false);
+
+    // 锁定比例：拖右下角缩放，高度跟着宽度走
+    below->deleteLater();
+    canvas.removeTile(below);
+    QTest::qWait(400);
+    tile->setAspectLock(16.0 / 9.0);
+    QTest::mouseMove(tile, tile->rect().bottomRight() - QPoint(10, 10));
+    QWidget *grip = tile->resizeGrip();
+    const QPoint origin = grip->rect().center();
+    QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, origin);
+    QTest::mouseMove(grip, origin + QPoint(160, 0), 30);  // 只往右拉
+    QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, origin + QPoint(160, 0));
+    QVERIFY(tile->gridRect().height() > locked.height());  // 高度也跟着变大
+    QTRY_VERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.08, qPrintable(QString::number(contentRatio())));
 }
 
 void TestLayoutLock::pageCloseRestoresInstanceAndHistory()

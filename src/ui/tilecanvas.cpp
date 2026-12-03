@@ -393,10 +393,11 @@ void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
         return;
 
     const QPointer<Tile> guarded(tile);
+    // 滑到新大小(跟拖完松手一样的动画)，不突变
     m_undoStack->push(new LayoutCommand(this, tr("适应内容比例"), [this, guarded, fitted] {
-        if (guarded) { guarded->setGridRect(fitted); layoutTiles(); }
+        if (guarded) { guarded->setGridRect(fitted); settle(guarded); layoutTiles(); }
     }, [this, guarded, cells] {
-        if (guarded) { guarded->setGridRect(cells); layoutTiles(); }
+        if (guarded) { guarded->setGridRect(cells); settle(guarded); layoutTiles(); }
     }));
 }
 
@@ -581,11 +582,21 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
         m_preview = GridPlacement::nearestFree(QRect(topLeft, start.size()), occupied, kColumns, weight);
     } else {
         // 想拉到多大(小数格)；右边、下边先吸到邻居的边上，再在不碰到邻居的范围里取最近的
-        const QSize mouse = m_dragStartGeometry.size() + QSize(delta.x(), delta.y());
+        QSize mouse = m_dragStartGeometry.size() + QSize(delta.x(), delta.y());
+        const double lockedRatio = m_dragTile->aspectLock();
+        if (lockedRatio > 0) {
+            // 锁定了长宽比：按宽度算高度(内容区保持比例，边框内边距另算)
+            const QSize content = m_dragTile->contentAreaSize();
+            const int insetW = qMax(0, m_dragTile->width() - content.width());
+            const int insetH = qMax(0, m_dragTile->height() - content.height());
+            mouse.setHeight(int(std::round((mouse.width() - insetW) / lockedRatio)) + insetH);
+        }
         const QSizeF desired((mouse.width() + kGap) / column, double(mouse.height() + kGap) / kRowHeight);
         const QSize minimum = m_dragTile->minimumGridSize();
-        const QSize snapped = GridPlacement::snapResize(start.topLeft(), desired, minimum, occupied, kColumns,
-                                                        threshold);
+        // 锁定比例时不吸附到邻居的边上，吸过去比例就不对了
+        const QSize snapped = lockedRatio > 0
+            ? QSize(qMax(minimum.width(), int(std::round(desired.width()))), qMax(minimum.height(), int(std::round(desired.height()))))
+            : GridPlacement::snapResize(start.topLeft(), desired, minimum, occupied, kColumns, threshold);
         const QSize size = GridPlacement::largestFree(start.topLeft(), snapped, minimum, occupied, kColumns, weight);
         m_preview = QRect(start.topLeft(), size);
 
