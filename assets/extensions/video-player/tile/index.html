@@ -269,19 +269,26 @@
       opacity: 0;
       pointer-events: none;
       background: color-mix(in srgb, var(--glass-tint) 55%, transparent);
-      -webkit-backdrop-filter: blur(18px) saturate(160%);
-      backdrop-filter: blur(18px) saturate(160%);
-      transition: opacity 0.8s ease;  /* 鼠标移出后慢慢淡出，完整显示视频 */
+      /* 模糊也跟着渐变：只淡化透明度时，WebKit 会在最后一刻把模糊整块撤掉，看起来是突变 */
+      -webkit-backdrop-filter: blur(0px) saturate(100%);
+      backdrop-filter: blur(0px) saturate(100%);
+      transition: opacity 0.8s ease, -webkit-backdrop-filter 0.8s ease, backdrop-filter 0.8s ease;
     }
 
     /* 托着控件的名字(左上)和关闭按钮(右上) */
+    /* 毛玻璃靠视频那一侧逐渐变淡，跟画面之间没有硬边 */
     .overlay-top {
       top: 0;
-      height: 30px;
+      height: 46px;
       padding: 0;
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0.18) 88%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 45%, rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0.18) 88%, transparent 100%);
     }
 
     .overlay-bottom {
+      padding-top: 22px;
+      -webkit-mask-image: linear-gradient(to top, #000 0%, #000 68%, rgba(0, 0, 0, 0.55) 84%, rgba(0, 0, 0, 0.18) 94%, transparent 100%);
+      mask-image: linear-gradient(to top, #000 0%, #000 68%, rgba(0, 0, 0, 0.55) 84%, rgba(0, 0, 0, 0.18) 94%, transparent 100%);
       padding-right: 22px;
       bottom: 0;
       flex-direction: column;
@@ -293,7 +300,9 @@
     .stage:hover .overlay-bottom {
       opacity: 1;
       pointer-events: auto;
-      transition-duration: 0.18s;
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+      transition-duration: 0.25s;
     }
 
     .ctl-btn.icon {
