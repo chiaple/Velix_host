@@ -141,7 +141,9 @@ bool Config::isReady(QString *reason) const
     const bool keyOptional = presetById(providerId).keyOptional
                              || url.host() == QLatin1String("127.0.0.1")
                              || url.host() == QLatin1String("localhost");
-    if (!keyOptional && apiKey.trimmed().isEmpty() && !hasKey) {
+    const bool missingKey = keyLoaded ? apiKey.trimmed().isEmpty()
+                                      : (apiKey.trimmed().isEmpty() && !hasKey);
+    if (!keyOptional && missingKey) {
         if (reason) *reason = QObject::tr("请先在「设置 → AI 助手」中填写 API Key");
         return false;
     }

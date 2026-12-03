@@ -49,7 +49,10 @@ public:
         const bool cursorInRow = m_cursorPos.y() >= option.rect.top() && m_cursorPos.y() < option.rect.bottom() + 1;
         if (m_hasCursor && cursorInRow && !(option.state & QStyle::State_Selected)
             && (index.flags() & Qt::ItemIsEnabled)) {
-            const int viewWidth = option.widget ? option.widget->width() : option.rect.right();
+            const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
+            const int viewWidth = view && view->viewport()
+                                      ? view->viewport()->width()
+                                      : (option.widget ? option.widget->width() : option.rect.right());
             const QRectF rowRect(2.5, option.rect.top() + 0.5, viewWidth - 5.0, option.rect.height() - 1.0);
             painter->save();
             painter->setClipRect(option.rect);

@@ -1,13 +1,16 @@
 #pragma once
 
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QRect>
 #include <QWidget>
 
 #include <memory>
 
 #include "data/channelprofiles.h"
+#include "ui/customtile.h"
 #include <QImage>
 
 #include <functional>
@@ -46,6 +49,7 @@ namespace Automation { class AutomationStore; }
 //   - 左上角 « 收起成一条窄边，侧边栏铺满窗口；窄边上的 » 再展开
 // 所有波形图共用一个 TimeWindow，横轴同步；共用一个 FrameRateMeter，频谱换算 Hz
 class PluginManager;
+class TileExtensionStore;
 
 class Workspace : public QWidget
 {
@@ -59,6 +63,27 @@ public:
     // cells 是想放的格子，空的就自动找空位
     Tile *addTile(const QString &type, QRect cells = {});
     void addPage(const QString &name = {});
+
+    // ---- 编程式工作台与控件操控接口（供 AI 助手等使用，非阻塞不弹窗）----
+    int pageCount() const;
+    int currentPageIndex() const;
+    QString pageName(int index) const;
+    bool switchToPage(int index);
+    bool renamePageTo(int index, const QString &name, QString *error = nullptr);
+    bool closePageAt(int index, QString *error = nullptr);
+    bool setPageScreen(int index, bool screen, QString *error = nullptr);
+    bool addPageFromTemplateName(const QString &templateName, QString *error = nullptr);
+    QJsonObject inspectLayout() const;
+    Tile *addTileOnPage(int pageIndex, const QString &type, const QString &title, QRect cells,
+                        const QJsonObject &settings, QString *error = nullptr);
+    bool moveTileAt(int pageIndex, int tileIndex, QRect cells, QString *error = nullptr);
+    bool arrangePageTiles(int pageIndex, const QList<QPair<int, QRect>> &placements, QString *error = nullptr);
+    bool arrangePagePreset(int pageIndex, const QString &preset, QString *error = nullptr);
+    bool updateTileAt(int pageIndex, int tileIndex, const QString &newTitle, const QJsonObject &settingsPatch,
+                      bool mergeSettings, QString *error = nullptr);
+    bool removeTileAt(int pageIndex, int tileIndex, QString *error = nullptr);
+    bool undoLayout();
+    bool redoLayout();
     // 示例页面(assets/templates/*.json，编进程序资源)：{"name": "示波器", "description": "...", "tiles": [...]}，
     // tiles 跟布局文件里一页的写法一样。按文件名排好
     static QList<QJsonObject> pageTemplates();
@@ -85,12 +110,15 @@ public:
     void fillWaveformMenu(QMenu *menu, const QList<int> &channels);
 
     // 侧边栏的命令行：「命令行」控件照着它显示。恢复布局之前设好，不然布局里的命令行控件建不出来
-    void setConsole(ConsolePanel *console) { m_console = console; }
+    void setConsole(ConsolePanel *console);
     // 侧边栏「指令」里的指令：滑条可以绑定其中一条，把值填进去发
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
+    void setCustomTiles(TileExtensionStore *customTiles) { m_customTiles = customTiles; }  // 用户开发的自定义工作台控件
+    void setConnectionState(bool connected, bool connecting, const QString &description);
+    void openCustomTileStudio(const QString &selectId = QString());
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -110,6 +138,8 @@ signals:
     void collapsedChanged(bool collapsed);
     void pageChanged();  // 切换了页面
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
+    void connectionStateChanged(const QJsonObject &state);
+    void terminalLineAdded(const QJsonObject &entry);
 
 protected:
     // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)
@@ -117,6 +147,7 @@ protected:
 
 private:
     Tile *createTile(const QString &type);
+    CustomTile::HostContext customTileHostContext() const;
     bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
     TileCanvas *currentCanvas() const;
@@ -146,10 +177,18 @@ private:
     bool m_replacingFunctions = false;  // function 整套换定义时，通道编号不用跟着挪
     void forEachTile(const std::function<void(Tile *)> &visit);
     ConsolePanel *m_console = nullptr;
+    QMetaObject::Connection m_consoleLogConn;
+    QList<QJsonObject> m_recentTerminalLines;
+    QJsonObject m_connectionState{
+        {QStringLiteral("connected"), false},
+        {QStringLiteral("connecting"), false},
+        {QStringLiteral("description"), QString()},
+    };
     CommandStore *m_commands = nullptr;
     Automation::AutomationStore *m_automation = nullptr;
     FrameLog *m_frameLog = nullptr;
     PluginManager *m_plugins = nullptr;
+    TileExtensionStore *m_customTiles = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行

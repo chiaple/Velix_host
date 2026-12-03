@@ -1,31 +1,44 @@
 #include "ui/agentpanel.h"
 
-#include <QCheckBox>
-#include <QGuiApplication>
+#include <QAction>
 #include <QClipboard>
-#include <QGraphicsOpacityEffect>
-#include <QPropertyAnimation>
-#include <QWheelEvent>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGraphicsOpacityEffect>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
+#include <QPainter>
 #include <QPlainTextEdit>
+#include <QPointer>
+#include <QPropertyAnimation>
 #include <QPushButton>
+#include <QScopeGuard>
+#include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
+#include <QShowEvent>
+#include <QStyle>
+#include <QTextDocument>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <QWindow>
+
+#include <cmath>
 
 namespace {
 
 constexpr int kTerminalAttachLines = 40;
 
 // 自动换行的标签，缓存「给定宽度下的高度」。
-// 对话区里任何一个标签变了，Qt 就会把所有自动换行的标签重新量一遍高度，而 QLabel 每次都把文字重排一遍：
-// 回答一长、对话一多，逐字推出时每帧要排版几千字，滚动就卡。文字、格式、字体都没变时直接用上次的结果
 class WrapLabel : public QLabel
 {
 public:
@@ -53,11 +66,8 @@ public:
         return height;
     }
 
-    // QLabel 算「理想尺寸」时要用几种宽度把文字反复排版来试，文字每变一次都重算，是逐字推出时最大的开销。
-    // 这里的标签横向都是跟着卡片宽度走(Ignored)，用不到理想宽度：高度直接用上面缓存的结果
     QSize sizeHint() const override
     {
-        // 布局真正用的是 heightForWidth；这里不为另一个宽度再排一遍版，直接借用最近算过的结果
         if (text() == m_cachedText && textFormat() == m_cachedFormat && m_lastWidth > 0)
             return {m_lastWidth, m_cache.value(m_lastWidth)};
         const int w = width() > 0 ? width() : 200;
@@ -86,6 +96,289 @@ private:
     mutable int m_lastWidth = -1;
 };
 
+// 正在执行像素马赛克解码的单个字符（或代理对）
+struct MosaicGlyph
+{
+    int start = 0;        // 在 m_fadeText 中的 UTF-16 起点
+    int length = 1;       // 1，或代理对为 2
+    float progress = 0.f; // 0.0 -> 1.0
+    quint32 seed = 0;     // 由位置与码点派生的稳定种子
+};
+
+inline quint32 mosaicHash(quint32 x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    x ^= x >> 16;
+    return x;
+}
+
+// 流式像素马赛克解码专用的整段纯文本标签：
+// 1. 全程使用同一个控件，绝不拆行再合并，高度始终严格单调不减，彻底避免滚动条回弹；
+// 2. 用 QTextLayout 原生绘制文字，并在解码中的字位置叠加 ctOS 风格细碎像素马赛克，零横向抖动；
+// 3. 仅在文字或宽度变化时才重新排布 QTextLayout；仅在高度变化时才调用 updateGeometry()，
+//    纯粹推进解码与透明度时只调 update() 重绘。
+class FadeBlockLabel : public WrapLabel
+{
+public:
+    explicit FadeBlockLabel(QWidget *parent) : WrapLabel(parent)
+    {
+        setTextFormat(Qt::PlainText);
+        setTextInteractionFlags(Qt::TextSelectableByMouse);
+    }
+
+    // 返回高度是否发生变化
+    bool setFadeState(const QString &plain,
+                      const QList<QTextLayout::FormatRange> &formats,
+                      const QList<MosaicGlyph> &mosaicGlyphs = {},
+                      qint64 animTimeMs = 0)
+    {
+        if (formats.isEmpty() && mosaicGlyphs.isEmpty()) {
+            const bool wasFading = m_fadingActive;
+            m_fadingActive = false;
+            m_fadeFormats.clear();
+            m_mosaicGlyphs.clear();
+            m_fadeText.clear();
+            m_animTimeMs = 0;
+            setProperty("fading", false);
+            if (wasFading || text() != plain) {
+                const int oldH = m_lastSentHeight;
+                setTextFormat(Qt::PlainText);
+                QLabel::setText(plain);
+                const int w = width() > 0 ? width() : 200;
+                const int newH = WrapLabel::heightForWidth(w);
+                m_lastSentHeight = newH;
+                return oldH != newH || wasFading;
+            }
+            return false;
+        }
+
+        const bool textChanged = !m_fadingActive || (m_fadeText != plain);
+        m_fadingActive = true;
+        setProperty("fading", true);
+        m_fadeText = plain;
+        m_fadeFormats = formats;
+        m_mosaicGlyphs = mosaicGlyphs;
+        m_animTimeMs = animTimeMs;
+        if (textChanged)
+            m_layoutDirty = true;
+
+        const int w = width() > 0 ? width() : 200;
+        const int newH = layoutHeightForWidth(w);
+        const bool heightChanged = (newH != m_lastSentHeight);
+        if (heightChanged) {
+            m_lastSentHeight = newH;
+            updateGeometry();
+        } else {
+            update();
+        }
+        return heightChanged;
+    }
+
+    bool hasHeightForWidth() const override
+    {
+        return m_fadingActive || WrapLabel::hasHeightForWidth();
+    }
+
+    int heightForWidth(int width) const override
+    {
+        if (m_fadingActive)
+            return layoutHeightForWidth(width);
+        return WrapLabel::heightForWidth(width);
+    }
+
+    QSize sizeHint() const override
+    {
+        if (m_fadingActive) {
+            const int w = width() > 0 ? width() : 200;
+            return {w, layoutHeightForWidth(w)};
+        }
+        return WrapLabel::sizeHint();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (!m_fadingActive) {
+            WrapLabel::paintEvent(event);
+            return;
+        }
+        const QRect cr = contentsRect();
+        const int drawW = cr.width() > 0 ? cr.width() : (width() > 0 ? width() : 200);
+        ensureLayout(drawW);
+        QPainter painter(this);
+        const QColor textColor = palette().color(QPalette::WindowText);
+        painter.setPen(textColor);
+        // 先绘制已完成或正在渐显的真实字形
+        m_layout.draw(&painter, QPointF(cr.topLeft()), m_fadeFormats);
+
+        if (m_mosaicGlyphs.isEmpty())
+            return;
+
+        // 在正在解码的字符矩形上叠加 Watch Dogs ctOS 风格像素马赛克
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.setPen(Qt::NoPen);
+        QColor accentColor = palette().color(QPalette::Highlight);
+        if (!accentColor.isValid())
+            accentColor = QColor(56, 189, 248);
+
+        const QRectF clipRect = event->rect();
+        const QPointF origin = cr.topLeft();
+        const quint32 step = quint32(qMax<qint64>(0, m_animTimeMs) / 42);
+
+        for (const MosaicGlyph &g : std::as_const(m_mosaicGlyphs)) {
+            if (g.start < 0 || g.start + g.length > m_fadeText.size())
+                continue;
+            if (m_fadeText.at(g.start).isSpace())
+                continue;
+
+            QTextLine line = m_layout.lineForTextPosition(g.start);
+            if (!line.isValid())
+                continue;
+
+            const qreal lineTop = origin.y() + line.y();
+            const qreal lineBottom = lineTop + line.height();
+            if (lineBottom < clipRect.top() || lineTop > clipRect.bottom())
+                continue;
+
+            const qreal x1 = line.cursorToX(g.start);
+            const qreal x2 = line.cursorToX(g.start + g.length);
+            const qreal gx = origin.x() + qMin(x1, x2);
+            const qreal gw = qMax(qAbs(x2 - x1), 3.0);
+            const qreal gy = lineTop + line.height() * 0.14;
+            const qreal gh = qMax(4.0, line.height() * 0.74);
+
+            const int cols = (gw >= gh * 0.72) ? 3 : 2;
+            const int rows = 3;
+            const qreal cellW = gw / cols;
+            const qreal cellH = gh / rows;
+            const qreal gapX = cellW >= 3.2 ? 1.0 : 0.0;
+            const qreal gapY = cellH >= 3.2 ? 1.0 : 0.0;
+            const float p = qBound(0.0f, g.progress, 1.0f);
+
+            for (int r = 0; r < rows; ++r) {
+                for (int c = 0; c < cols; ++c) {
+                    const quint32 cellId = quint32(r * 4 + c);
+                    const quint32 baseH = mosaicHash(g.seed ^ (cellId * 0x9e3779b9u));
+                    const float cellThresh = 0.24f + float(baseH & 0xFFu) / 255.0f * 0.56f;
+                    const quint32 dynH = mosaicHash(baseH ^ (step * 0x85ebca6bu));
+
+                    bool draw = false;
+                    bool useAccent = false;
+                    int alpha = 0;
+
+                    if (p < 0.28f) {
+                        if ((dynH & 0xFFu) < 178u) {
+                            draw = true;
+                            useAccent = ((dynH >> 8) & 0xFFu) < 78u;
+                            const float fadeInRamp = qBound(0.0f, p / 0.08f, 1.0f);
+                            const int rawAlpha = 130 + int((dynH >> 16) & 0x7Fu);
+                            alpha = qRound(rawAlpha * fadeInRamp);
+                        }
+                    } else if (p < 0.82f) {
+                        if (p <= cellThresh + 0.08f) {
+                            if (p >= cellThresh - 0.06f) {
+                                draw = true;
+                                useAccent = true;
+                                const float sparkT = qBound(0.0f, (cellThresh + 0.08f - p) / 0.14f, 1.0f);
+                                alpha = qRound(225.0f * sparkT);
+                            } else if ((dynH & 0xFFu) < 180u) {
+                                draw = true;
+                                useAccent = ((dynH >> 8) & 0xFFu) < 92u;
+                                const float taper = qBound(0.0f, (cellThresh - p) / 0.45f, 1.0f);
+                                const int rawAlpha = 115 + int((dynH >> 16) & 0x7Fu);
+                                alpha = qRound(rawAlpha * (0.45f + 0.55f * taper));
+                            }
+                        }
+                    } else {
+                        const int totalCells = cols * rows;
+                        if ((g.seed & 3u) == 0u && int(cellId) == int(baseH % quint32(totalCells))) {
+                            draw = true;
+                            useAccent = true;
+                            const float tailT = qBound(0.0f, (1.0f - p) / 0.18f, 1.0f);
+                            alpha = qRound(150.0f * tailT);
+                        }
+                    }
+
+                    if (!draw || alpha <= 2)
+                        continue;
+
+                    QColor color = useAccent ? accentColor : textColor;
+                    color.setAlpha(qBound(0, alpha, 255));
+                    const QRect rect(qRound(gx + c * cellW),
+                                     qRound(gy + r * cellH),
+                                     qMax(1, qRound(cellW - gapX)),
+                                     qMax(1, qRound(cellH - gapY)));
+                    painter.fillRect(rect, color);
+                }
+            }
+        }
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            m_layoutDirty = true;
+        WrapLabel::changeEvent(event);
+    }
+
+private:
+    void ensureLayout(int width) const
+    {
+        const int w = qMax(1, width);
+        if (!m_layoutDirty && m_layoutWidth == w && m_layoutText == m_fadeText)
+            return;
+
+        m_layout.clearLayout();
+        m_layout.setFont(font());
+        QString layoutStr = m_fadeText;
+        layoutStr.replace(QLatin1Char('\n'), QChar::LineSeparator);
+        m_layout.setText(layoutStr);
+        QTextOption opt;
+        opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        m_layout.setTextOption(opt);
+
+        m_layout.beginLayout();
+        qreal y = 0;
+        for (;;) {
+            QTextLine line = m_layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(w);
+            line.setPosition(QPointF(0, y));
+            y += line.height();
+        }
+        m_layout.endLayout();
+
+        m_layoutWidth = w;
+        m_layoutText = m_fadeText;
+        m_layoutDirty = false;
+    }
+
+    int layoutHeightForWidth(int width) const
+    {
+        const QMargins cm = contentsMargins();
+        const int innerW = qMax(1, width - cm.left() - cm.right() - 2 * margin());
+        ensureLayout(innerW);
+        const int flags = int(alignment()) | Qt::TextWordWrap | Qt::TextExpandTabs;
+        const QRect bounds = fontMetrics().boundingRect(QRect(0, 0, innerW, 16777215), flags, m_fadeText);
+        return qMax(fontMetrics().height(), bounds.height()) + cm.top() + cm.bottom() + 2 * margin();
+    }
+
+    bool m_fadingActive = false;
+    QString m_fadeText;
+    QList<QTextLayout::FormatRange> m_fadeFormats;
+    QList<MosaicGlyph> m_mosaicGlyphs;
+    qint64 m_animTimeMs = 0;
+    mutable QTextLayout m_layout;
+    mutable int m_layoutWidth = -1;
+    mutable QString m_layoutText;
+    mutable bool m_layoutDirty = true;
+    int m_lastSentHeight = -1;
+};
+
 } // namespace
 
 AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
@@ -93,29 +386,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     , m_host(host)
     , m_client(new Ai::Client(this))
 {
-    // ---- 顶部栏：模型状态 + 配置 + 清空 ----
-    m_modelLabel = new QLabel(this);
-    m_modelLabel->setProperty("role", "commandContent");
-    m_modelLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-
-    auto *configBtn = new QPushButton(tr("配置"), this);
-    configBtn->setObjectName(QStringLiteral("aiConfigButton"));
-    configBtn->setProperty("size", "small");
-    connect(configBtn, &QPushButton::clicked, this, &AgentPanel::configureRequested);
-
-    auto *clearBtn = new QPushButton(tr("清空"), this);
-    clearBtn->setObjectName(QStringLiteral("aiClearButton"));
-    clearBtn->setProperty("size", "small");
-    connect(clearBtn, &QPushButton::clicked, this, &AgentPanel::clearConversation);
-
-    auto *topRow = new QHBoxLayout;
-    topRow->setContentsMargins(0, 0, 0, 0);
-    topRow->setSpacing(6);
-    topRow->addWidget(m_modelLabel, 1);
-    topRow->addWidget(configBtn);
-    topRow->addWidget(clearBtn);
-
-    // ---- 对话区 ----
+    // ---- 对话区（顶部零占用，直接从最上方开始）----
     m_scroll = new QScrollArea(this);
     m_scroll->setWidgetResizable(true);
     m_scroll->setFrameShape(QFrame::NoFrame);
@@ -132,11 +403,12 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     auto *welcomeLayout = new QVBoxLayout(m_welcome);
     welcomeLayout->setContentsMargins(10, 10, 10, 10);
     welcomeLayout->setSpacing(8);
-    auto *welcomeTitle = new QLabel(tr("Velix AI 调试助手"), m_welcome);
+    auto *welcomeTitle = new QLabel(tr("Velix AI 全权助手"), m_welcome);
     welcomeTitle->setProperty("role", "sectionTitle");
     auto *welcomeDesc = new QLabel(
         tr("接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n"
-           "只读查询自动执行，修改流程、变量或向设备发指令前会弹出确认卡片。"),
+           "已开放软件内全权操控：连接与协议、工作台页面与控件拖动排列、通道与 JS function、指令、自动化流程与录制导出。\n"
+           "可通过左下角「⋯」切换全权自动执行、附带终端日志或清空对话。"),
         m_welcome);
     welcomeDesc->setProperty("role", "note");
     welcomeDesc->setWordWrap(true);
@@ -144,13 +416,14 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     welcomeLayout->addWidget(welcomeDesc);
 
     const QList<QPair<QString, QString>> quickPrompts = {
-        {tr("分析最近终端日志"), tr("请查看最近的终端日志，帮我分析设备当前状态和可能的问题。")},
-        {tr("检查并优化当前流程"), tr("请读取当前自动化方案，检查现有流程是否有潜在问题，并给出优化建议。")},
-        {tr("生成新自动化流程"), tr("我想新建一个自动化流程，请先查看当前方案的全局变量和文件列表，再引导我描述需求。")},
+        {tr("分析最近终端日志"), tr("请查看最近的终端日志与软件状态，帮我分析设备当前状态和可能的问题。")},
+        {tr("整理工作台控件布局"), tr("请读取当前工作台布局和通道列表，帮我把控件整理排列得更清晰合理。")},
+        {tr("检查并优化当前流程"), tr("请读取当前自动化方案，检查现有流程与规则是否有潜在问题，并给出优化建议。")},
     };
-    for (const auto &[label, prompt] : quickPrompts) {
-        auto *btn = new QPushButton(label, m_welcome);
+    for (const auto &item : quickPrompts) {
+        auto *btn = new QPushButton(item.first, m_welcome);
         btn->setProperty("size", "small");
+        const QString prompt = item.second;
         connect(btn, &QPushButton::clicked, this, [this, prompt] { sendUserInput(prompt); });
         welcomeLayout->addWidget(btn);
     }
@@ -159,25 +432,74 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_chatLayout->addStretch();
     m_scroll->setWidget(m_chatBody);
 
-    // ---- 底部输入区 ----
-    m_input = new QPlainTextEdit(this);
+    // ---- 底部一体化极简输入卡片 ----
+    m_composer = new QFrame(this);
+    m_composer->setObjectName(QStringLiteral("aiComposer"));
+    auto *composerLayout = new QVBoxLayout(m_composer);
+    composerLayout->setContentsMargins(8, 6, 8, 6);
+    composerLayout->setSpacing(4);
+
+    m_input = new QPlainTextEdit(m_composer);
     m_input->setObjectName(QStringLiteral("aiPromptInput"));
-    m_input->setPlaceholderText(tr("输入问题或需求（Enter 发送，Shift+Enter 换行）…"));
-    m_input->setFixedHeight(72);
+    m_input->setPlaceholderText(tr("输入问题或指令…"));
+    m_input->setToolTip(tr("Enter 发送，Shift+Enter 换行"));
+    m_input->setFrameShape(QFrame::NoFrame);
     m_input->installEventFilter(this);
+    connect(m_input, &QPlainTextEdit::textChanged, this, &AgentPanel::updateInputHeight);
+    updateInputHeight();
 
-    m_attachTerminal = new QCheckBox(tr("附带终端日志"), this);
-    m_attachTerminal->setToolTip(tr("发送时自动附带最近 %1 行终端输出作为上下文").arg(kTerminalAttachLines));
+    m_configButton = new QPushButton(m_composer);
+    m_configButton->setObjectName(QStringLiteral("aiConfigButton"));
+    m_configButton->setProperty("role", "aiGhost");
+    m_configButton->setFlat(true);
+    m_configButton->setCursor(Qt::PointingHandCursor);
+    connect(m_configButton, &QPushButton::clicked, this, &AgentPanel::configureRequested);
 
-    m_sendButton = new QPushButton(tr("发送"), this);
+    m_menuButton = new QToolButton(m_composer);
+    m_menuButton->setObjectName(QStringLiteral("aiMenuButton"));
+    m_menuButton->setProperty("role", "aiGhost");
+    m_menuButton->setText(QStringLiteral("⋯"));
+    m_menuButton->setPopupMode(QToolButton::InstantPopup);
+    m_menuButton->setCursor(Qt::PointingHandCursor);
+
+    auto *menu = new QMenu(m_menuButton);
+    m_autoApproveAction = menu->addAction(tr("全权自动执行"));
+    m_autoApproveAction->setCheckable(true);
+    m_autoApproveAction->setChecked(QSettings().value(QStringLiteral("ai/autoApprove"), true).toBool());
+    connect(m_autoApproveAction, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue(QStringLiteral("ai/autoApprove"), on);
+        updateAutoApproveUi();
+    });
+
+    m_attachTerminalAction = menu->addAction(tr("附带终端日志"));
+    m_attachTerminalAction->setCheckable(true);
+    m_attachTerminalAction->setChecked(false);
+    connect(m_attachTerminalAction, &QAction::toggled, this, [this](bool) {
+        updateAutoApproveUi();
+    });
+
+    menu->addSeparator();
+    QAction *configAction = menu->addAction(tr("配置 API…"));
+    connect(configAction, &QAction::triggered, this, &AgentPanel::configureRequested);
+    QAction *clearAction = menu->addAction(tr("清空对话"));
+    connect(clearAction, &QAction::triggered, this, &AgentPanel::clearConversation);
+    m_menuButton->setMenu(menu);
+    updateAutoApproveUi();
+
+    m_sendButton = new QPushButton(QStringLiteral("↵"), m_composer);
     m_sendButton->setObjectName(QStringLiteral("aiSendButton"));
-    m_sendButton->setProperty("role", "primary");
-    m_sendButton->setProperty("size", "small");
+    m_sendButton->setFlat(true);
+    m_sendButton->setCursor(Qt::PointingHandCursor);
+    m_sendButton->setFixedSize(26, 22);
+    m_sendButton->setToolTip(tr("发送 (Enter)"));
+    m_sendButton->setProperty("hasText", false);
+    m_sendButton->setProperty("busy", false);
     connect(m_sendButton, &QPushButton::clicked, this, [this] {
         if (m_client->isBusy()) {
             m_client->abort();
             m_pendingTools.clear();
             flushReveal();
+            finalizeInterruptedReply(true);
             m_streamingBody = nullptr;
             setBusy(false);
             appendErrorCard(tr("已停止生成"));
@@ -188,34 +510,31 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
 
     auto *bottomRow = new QHBoxLayout;
     bottomRow->setContentsMargins(0, 0, 0, 0);
-    bottomRow->setSpacing(6);
-    bottomRow->addWidget(m_attachTerminal);
-    bottomRow->addStretch();
+    bottomRow->setSpacing(4);
+    bottomRow->addWidget(m_configButton);
+    bottomRow->addWidget(m_menuButton);
+    bottomRow->addStretch(1);
     bottomRow->addWidget(m_sendButton);
+
+    composerLayout->addWidget(m_input);
+    composerLayout->addLayout(bottomRow);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
-    layout->addLayout(topRow);
     layout->addWidget(m_scroll, 1);
-    layout->addWidget(m_input);
-    layout->addLayout(bottomRow);
+    layout->addWidget(m_composer);
 
-    // ---- 客户端信号 ----
-    m_revealTimer = new QTimer(this);
-    m_revealTimer->setTimerType(Qt::PreciseTimer);
-    m_revealTimer->setInterval(16);
-    connect(m_revealTimer, &QTimer::timeout, this, &AgentPanel::revealTick);
+    // ---- 统一动画定时器（文字淡入 + 弹簧跟随同帧完成，和屏幕刷新率匹配）----
+    m_animTimer = new QTimer(this);
+    m_animTimer->setTimerType(Qt::PreciseTimer);
+    updateAnimInterval();
+    connect(m_animTimer, &QTimer::timeout, this, &AgentPanel::animTick);
     m_animClock.start();
-    // 新内容出现时平滑地跟到底(弹簧式运动，见 followTick)；用户往上翻看时不自动跟随，自己滚回最底部后恢复
-    m_followTimer = new QTimer(this);
-    m_followTimer->setTimerType(Qt::PreciseTimer);
-    m_followTimer->setInterval(16);
-    connect(m_followTimer, &QTimer::timeout, this, &AgentPanel::followTick);
+
     connect(m_scroll->verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int value) {
         if (m_scrollingByAnimation)
             return;  // 自动跟随在改位置：不是用户翻看
-        // 用户自己滚回最底部才恢复跟随(往上翻的那一下已经在 eventFilter 里停掉了跟随)
         if (value >= m_scroll->verticalScrollBar()->maximum() - 2)
             m_stickToBottom = true;
     });
@@ -232,13 +551,25 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
             flushReveal();  // 上一段回复还没显示完：先显示完再开新卡片
             m_streamingBody = appendReplyCard();
             m_revealBody = m_streamingBody;
+            m_revealLabel = new FadeBlockLabel(m_revealBody);
+            m_revealBody->layout()->addWidget(m_revealLabel);
             m_revealPlain.clear();
-            m_activeLines.clear();
+            m_solidLen = 0;
+            m_fadingChars.clear();
         }
         queueReveal(chunk);
     });
     connect(m_client, &Ai::Client::responseFinished, this, [this](const Ai::Message &assistantMsg) {
         m_streamingBody = nullptr;
+        if (m_revealBody && m_revealPending.isEmpty() && m_fadingChars.isEmpty())
+            finishReveal();
+        const bool emptyReply = assistantMsg.content.isEmpty() && assistantMsg.toolCalls.isEmpty()
+                                && assistantMsg.anthropicContent.isEmpty();
+        if (emptyReply) {
+            setBusy(false);
+            appendErrorCard(tr("模型返回了空回复"));
+            return;
+        }
         m_history.append(assistantMsg);
         if (assistantMsg.toolCalls.isEmpty()) {
             setBusy(false);
@@ -249,6 +580,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     });
     connect(m_client, &Ai::Client::errorOccurred, this, [this](const QString &err) {
         flushReveal();
+        finalizeInterruptedReply(false);
         m_streamingBody = nullptr;
         m_pendingTools.clear();
         setBusy(false);
@@ -263,12 +595,88 @@ void AgentPanel::refreshConfig()
     m_config = Ai::Config::load(false);  // 只看有没有 Key，不读出来：发消息时再读
     QString reason;
     if (m_config.isReady(&reason)) {
-        m_modelLabel->setText(tr("模型：%1").arg(m_config.model));
-        m_modelLabel->setToolTip(m_config.endpointUrl().toString());
+        const QString elided = m_configButton->fontMetrics().elidedText(m_config.model, Qt::ElideRight, 140);
+        m_configButton->setText(elided);
+        m_configButton->setToolTip(tr("当前模型：%1\n%2\n点击修改配置").arg(m_config.model, m_config.endpointUrl().toString()));
+        m_configButton->setProperty("unconfigured", false);
     } else {
-        m_modelLabel->setText(tr("未配置 API"));
-        m_modelLabel->setToolTip(reason);
+        m_configButton->setText(tr("未配置 API"));
+        m_configButton->setToolTip(reason);
+        m_configButton->setProperty("unconfigured", true);
     }
+    m_configButton->style()->unpolish(m_configButton);
+    m_configButton->style()->polish(m_configButton);
+}
+
+bool AgentPanel::autoApprove() const
+{
+    return m_autoApproveAction && m_autoApproveAction->isChecked();
+}
+
+void AgentPanel::setAutoApprove(bool enabled)
+{
+    if (m_autoApproveAction)
+        m_autoApproveAction->setChecked(enabled);
+}
+
+void AgentPanel::updateAutoApproveUi()
+{
+    if (!m_menuButton)
+        return;
+    const QString modeText = autoApprove() ? tr("全权自动执行：开启") : tr("全权自动执行：关闭（写操作需确认）");
+    const QString logText = (m_attachTerminalAction && m_attachTerminalAction->isChecked())
+                                ? tr("附带终端日志：开启")
+                                : tr("附带终端日志：关闭");
+    m_menuButton->setToolTip(tr("对话选项\n%1\n%2").arg(modeText, logText));
+}
+
+void AgentPanel::updateInputHeight()
+{
+    if (!m_input)
+        return;
+    const int lineH = qMax(16, m_input->fontMetrics().lineSpacing());
+    const int lines = qBound(2, int(std::ceil(m_input->document()->size().height())), 5);
+    const int target = lines * lineH + 10;
+    if (m_input->height() != target)
+        m_input->setFixedHeight(target);
+    if (m_sendButton) {
+        const bool hasText = !m_input->toPlainText().trimmed().isEmpty();
+        if (m_sendButton->property("hasText").toBool() != hasText) {
+            m_sendButton->setProperty("hasText", hasText);
+            m_sendButton->style()->unpolish(m_sendButton);
+            m_sendButton->style()->polish(m_sendButton);
+            m_sendButton->update();
+        }
+    }
+}
+
+void AgentPanel::updateAnimInterval()
+{
+    if (!m_animTimer)
+        return;
+    qreal hz = 60.0;
+    if (window() && window()->windowHandle() && window()->windowHandle()->screen())
+        hz = window()->windowHandle()->screen()->refreshRate();
+    else if (QGuiApplication::primaryScreen())
+        hz = QGuiApplication::primaryScreen()->refreshRate();
+    if (hz < 30.0)
+        hz = 60.0;
+    const int intervalMs = qBound(7, int(std::round(1000.0 / hz)), 16);
+    if (m_animTimer->interval() != intervalMs)
+        m_animTimer->setInterval(intervalMs);
+}
+
+void AgentPanel::ensureAnimRunning()
+{
+    updateAnimInterval();
+    if (!m_animTimer->isActive())
+        m_animTimer->start();
+}
+
+void AgentPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    updateAnimInterval();
 }
 
 bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
@@ -277,16 +685,25 @@ bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
         auto *wheel = static_cast<QWheelEvent *>(event);
         const int dy = wheel->pixelDelta().y() != 0 ? wheel->pixelDelta().y() : wheel->angleDelta().y();
         if (dy > 0)
-            stopFollowing();  // 往上滚：哪怕只动了一点，也不再把视图拉回底部(触控板轻轻一滚就会和跟随来回拉扯)
-        return QWidget::eventFilter(watched, event);  // 滚轮照常滚；滚回最底部时 valueChanged 恢复跟随
+            stopFollowing();  // 往上滚：哪怕只动了一点，也不再把视图拉回底部
+        return QWidget::eventFilter(watched, event);
     }
-    if (watched == m_input && event->type() == QEvent::KeyPress) {
-        auto *ke = static_cast<QKeyEvent *>(event);
-        if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
-            && !(ke->modifiers() & Qt::ShiftModifier)) {
-            if (!m_client->isBusy() && m_pendingTools.isEmpty() && !m_awaitingApproval)
-                sendUserInput();
-            return true;
+    if (watched == m_input) {
+        if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) {
+            if (m_composer) {
+                m_composer->setProperty("focused", event->type() == QEvent::FocusIn);
+                m_composer->style()->unpolish(m_composer);
+                m_composer->style()->polish(m_composer);
+                m_composer->update();
+            }
+        } else if (event->type() == QEvent::KeyPress) {
+            auto *ke = static_cast<QKeyEvent *>(event);
+            if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
+                && !(ke->modifiers() & Qt::ShiftModifier)) {
+                if (!m_client->isBusy() && !m_executingTool && m_pendingTools.isEmpty() && !m_awaitingApproval)
+                    sendUserInput();
+                return true;
+            }
         }
     }
     return QWidget::eventFilter(watched, event);
@@ -294,7 +711,7 @@ bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
 
 void AgentPanel::sendUserInput(const QString &overridePrompt)
 {
-    if (m_client->isBusy() || !m_pendingTools.isEmpty() || m_awaitingApproval)
+    if (m_client->isBusy() || m_executingTool || !m_pendingTools.isEmpty() || m_awaitingApproval)
         return;
 
     m_config = Ai::Config::load();
@@ -310,11 +727,25 @@ void AgentPanel::sendUserInput(const QString &overridePrompt)
     if (overridePrompt.isEmpty())
         m_input->clear();
 
+    const bool wasWelcome = m_welcome->isVisible();
     m_welcome->hide();
     appendMessageCard(tr("你"), text, true);
+    if (wasWelcome) {
+        if (m_chatBody->layout())
+            m_chatBody->layout()->activate();
+        m_chatBody->adjustSize();
+        m_followActive = false;
+        m_followPos = 0;
+        m_followVelocity = 0;
+        m_followTargetLast = 0;
+        m_followTargetVel = 0;
+        m_scrollingByAnimation = true;
+        m_scroll->verticalScrollBar()->setValue(0);
+        m_scrollingByAnimation = false;
+    }
 
     QString contentForModel = text;
-    if (m_attachTerminal->isChecked() && m_host.readRecentTerminal) {
+    if (m_attachTerminalAction && m_attachTerminalAction->isChecked() && m_host.readRecentTerminal) {
         const QStringList lines = m_host.readRecentTerminal(kTerminalAttachLines);
         if (!lines.isEmpty()) {
             contentForModel += QStringLiteral("\n\n[Recent terminal output]\n") + lines.join(QLatin1Char('\n'));
@@ -339,6 +770,15 @@ void AgentPanel::startModelTurn()
         appendErrorCard(tr("已达到单次对话最大工具调用步数（%1 步），请继续追问以接着执行").arg(kMaxAgentSteps));
         return;
     }
+    if (!m_config.keyLoaded) {
+        m_config = Ai::Config::load();
+        QString reason;
+        if (!m_config.isReady(&reason)) {
+            setBusy(false);
+            appendErrorCard(reason);
+            return;
+        }
+    }
     ++m_stepCount;
     setBusy(true);
     m_streamingBody = nullptr;
@@ -349,14 +789,22 @@ void AgentPanel::processNextPendingTool()
 {
     while (!m_pendingTools.isEmpty()) {
         const Ai::ToolCall call = m_pendingTools.takeFirst();
-        if (Ai::toolRequiresApproval(call.name)) {
+        if (!autoApprove() && Ai::toolRequiresApproval(call.name)) {
             m_awaitingApproval = true;
             setBusy(false);
             appendApprovalCard(call);
             return;
         }
+        const QPointer<AgentPanel> guard(this);
+        m_executingTool = true;
+        auto resetFlag = qScopeGuard([guard] {
+            if (guard)
+                guard->m_executingTool = false;
+        });
         const Ai::ToolResult res = Ai::executeTool(call, m_host);
-        appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(180));
+        if (!guard)
+            return;
+        appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(240));
         m_history.append(Ai::Message{QStringLiteral("tool"), res.output, {}, call.id, call.name, {}});
     }
     startModelTurn();
@@ -369,13 +817,31 @@ void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resu
     processNextPendingTool();
 }
 
+void AgentPanel::finalizeInterruptedReply(bool aborted)
+{
+    if (m_streamingBody && !m_revealPlain.isEmpty()) {
+        m_history.append(Ai::Message{QStringLiteral("assistant"), m_revealPlain, {}, {}, {}, {}});
+        return;
+    }
+    if (!aborted && !m_history.isEmpty() && m_history.last().role == QLatin1String("user"))
+        m_history.removeLast();
+}
+
 void AgentPanel::clearConversation()
 {
     m_client->abort();
-    m_revealTimer->stop();
+    m_animTimer->stop();
+    m_followActive = false;
+    m_followVelocity = 0;
+    m_followTargetLast = 0;
+    m_followTargetVel = 0;
+    m_stickToBottom = true;
     m_revealPending.clear();
     m_revealBody = nullptr;
-    m_activeLines.clear();
+    m_revealLabel = nullptr;
+    m_revealPlain.clear();
+    m_solidLen = 0;
+    m_fadingChars.clear();
     m_pendingTools.clear();
     m_awaitingApproval = false;
     m_history.clear();
@@ -394,10 +860,15 @@ void AgentPanel::clearConversation()
 
 void AgentPanel::setBusy(bool busy)
 {
-    m_sendButton->setText(busy ? tr("停止") : tr("发送"));
+    m_sendButton->setText(busy ? QStringLiteral("■") : QStringLiteral("↵"));
+    m_sendButton->setProperty("busy", busy);
+    m_sendButton->style()->unpolish(m_sendButton);
+    m_sendButton->style()->polish(m_sendButton);
+    m_sendButton->update();
     // 等待确认时不能发新消息：先在确认卡片上选择「执行」或「拒绝」
     m_sendButton->setEnabled(busy || !m_awaitingApproval);
-    m_sendButton->setToolTip(!busy && m_awaitingApproval ? tr("请先处理上方的确认卡片") : QString());
+    m_sendButton->setToolTip(busy ? tr("停止生成")
+                                  : (m_awaitingApproval ? tr("请先处理上方的确认卡片") : tr("发送 (Enter)")));
     m_input->setReadOnly(busy || m_awaitingApproval);
 }
 
@@ -416,51 +887,73 @@ void AgentPanel::scrollToBottom(bool force)
 void AgentPanel::smoothScrollToBottom()
 {
     QScrollBar *bar = m_scroll->verticalScrollBar();
-    if (bar->value() == bar->maximum() && !m_followTimer->isActive())
+    if (bar->value() == bar->maximum() && !m_followActive)
         return;
-    // 已经在跟随：目标(最底部)变了不用重来，followTick 每帧都朝最新的底部走，速度连续
-    if (!m_followTimer->isActive()) {
+    if (!m_followActive) {
         m_followPos = bar->value();
         m_followVelocity = 0;
+        m_followTargetLast = bar->maximum();
+        m_followTargetVel = 0;
         m_followClock.start();
-        m_followTimer->start();
+        m_followActive = true;
     }
+    ensureAnimRunning();
 }
 
-void AgentPanel::followTick()
+bool AgentPanel::followStep()
 {
+    if (!m_followActive)
+        return false;
     QScrollBar *bar = m_scroll->verticalScrollBar();
     if (!m_stickToBottom) {
         stopFollowing();
-        return;
+        return false;
     }
-    // 临界阻尼弹簧：加速度 = ω²(目标 − 位置) − 2ω·速度。没有回弹、速度连续：
-    // 每出一行只是目标往下挪一点，运动接着走，不会像每行重放一次缓动动画那样一顿一顿。
-    // ω 取 8 / kScrollAnimMs：差距大约在 kScrollAnimMs 内走完
-    const double dt = qMin(0.05, m_followClock.restart() / 1000.0);
-    const double omega = 8.0 * 1000.0 / kScrollAnimMs;
+    // 临界阻尼弹簧的闭式解析解 + 内容增长速度前馈：
+    // 既有 250 ms 平滑阻尼手感，又在高速流式输出时保持紧贴底部不掉队
+    const double rawDt = m_followClock.restart() / 1000.0;
+    const double dt = qMin(0.05, qMax(0.001, rawDt));
+    const double omega = 10.0 * 1000.0 / kScrollAnimMs;
     const double target = bar->maximum();
-    const double accel = omega * omega * (target - m_followPos) - 2.0 * omega * m_followVelocity;
-    m_followVelocity += accel * dt;
-    m_followPos += m_followVelocity * dt;
-    if (m_followPos > target)  // 不超过底部
-        m_followPos = target, m_followVelocity = 0;
+    const double dTarget = qMax(0.0, target - m_followTargetLast);
+    m_followTargetLast = target;
+    const double instVel = qMin(2000.0, dTarget / dt);
+    const double velBlend = 1.0 - std::exp(-omega * 0.5 * dt);
+    m_followTargetVel += (instVel - m_followTargetVel) * velBlend;
+
+    const double effectiveTarget = target + 1.5 * m_followTargetVel / omega;
+    const double x0 = m_followPos - effectiveTarget;
+    const double v0 = m_followVelocity;
+    const double decay = std::exp(-omega * dt);
+    m_followPos = effectiveTarget + (x0 + (v0 + omega * x0) * dt) * decay;
+    m_followVelocity = (v0 - omega * (v0 + omega * x0) * dt) * decay;
+    if (m_followPos > target) {
+        m_followPos = target;
+        m_followVelocity = qMin(m_followVelocity, m_followTargetVel);
+    }
     m_scrollingByAnimation = true;
     bar->setValue(qRound(m_followPos));
     m_scrollingByAnimation = false;
-    if (qAbs(target - m_followPos) < 0.5 && qAbs(m_followVelocity) < 5) {
+    if (qAbs(target - m_followPos) < 0.5 && m_followTargetVel < 5.0 && qAbs(m_followVelocity) < 5.0) {
         m_scrollingByAnimation = true;
         bar->setValue(bar->maximum());
         m_scrollingByAnimation = false;
-        m_followTimer->stop();
+        m_followActive = false;
+        m_followVelocity = 0;
+        m_followTargetVel = 0;
+        return false;
     }
+    return true;
 }
 
 void AgentPanel::stopFollowing()
 {
-    m_followTimer->stop();
+    m_followActive = false;
     m_followVelocity = 0;
+    m_followTargetVel = 0;
     m_stickToBottom = false;
+    if (!m_revealBody || (m_revealPending.isEmpty() && m_fadingChars.isEmpty()))
+        m_animTimer->stop();
 }
 
 QWidget *AgentPanel::appendReplyCard()
@@ -479,7 +972,6 @@ QWidget *AgentPanel::appendReplyCard()
     auto *bodyLayout = new QVBoxLayout(body);
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(0);
-    // 按行拆成多个标签后不能跨行拖选：一键复制整段回答
     auto *copy = new QPushButton(tr("复制"), card);
     copy->setObjectName(QStringLiteral("aiCopyButton"));
     copy->setProperty("size", "small");
@@ -498,8 +990,7 @@ QWidget *AgentPanel::appendReplyCard()
     layout->addLayout(header);
     layout->addWidget(body);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
-    fadeIn(card);
-    scrollToBottom(false);  // AI 的回复只在原本停在底部时跟随
+    scrollToBottom(false);
     return body;
 }
 
@@ -525,7 +1016,7 @@ QLabel *AgentPanel::appendMessageCard(const QString &senderTag, const QString &t
     layout->addWidget(body);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
     fadeIn(card);
-    scrollToBottom(isUser);  // 自己发的消息一定滚到底；AI 的回复只在原本停在底部时跟随
+    scrollToBottom(isUser);
     return body;
 }
 
@@ -536,7 +1027,6 @@ void AgentPanel::appendToolPill(const QString &title, bool ok, const QString &de
     label->setToolTip(detail);
     label->setWordWrap(true);
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, label);
-    fadeIn(label);
     scrollToBottom(false);
 }
 
@@ -581,11 +1071,21 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
     layout->addLayout(btnRow);
 
     connect(approveBtn, &QPushButton::clicked, this, [this, call, approveBtn, rejectBtn, status] {
+        if (m_executingTool)
+            return;
         approveBtn->setEnabled(false);
         rejectBtn->setEnabled(false);
         approveBtn->hide();
         rejectBtn->hide();
+        const QPointer<AgentPanel> guard(this);
+        m_executingTool = true;
+        auto resetFlag = qScopeGuard([guard] {
+            if (guard)
+                guard->m_executingTool = false;
+        });
         const Ai::ToolResult res = Ai::executeTool(call, m_host);
+        if (!guard)
+            return;
         status->setText(res.ok ? tr("✓ 已执行：%1").arg(res.output) : tr("✕ 执行失败：%1").arg(res.output));
         status->show();
         finishPendingTool(call, res.output);
@@ -618,165 +1118,164 @@ void AgentPanel::appendErrorCard(const QString &error)
 
 void AgentPanel::queueReveal(const QString &chunk)
 {
-    m_revealPending += chunk;
+    QString normalized = chunk;
+    if (normalized.contains(QLatin1Char('\r')))
+        normalized.remove(QLatin1Char('\r'));
+    m_revealPending += normalized;
     if (m_revealBody)
-        m_revealBody->setProperty("fullText", m_revealBody->property("fullText").toString() + chunk);
-    if (!m_revealTimer->isActive()) {
+        m_revealBody->setProperty("fullText", m_revealBody->property("fullText").toString() + normalized);
+    if (!m_animTimer->isActive() || (m_revealPending.size() == normalized.size() && m_fadingChars.isEmpty())) {
         m_revealCarry = 0;
         m_revealClock.start();
-        m_revealTimer->start();
     }
+    ensureAnimRunning();
 }
 
-void AgentPanel::startRevealLine()
+void AgentPanel::animTick()
 {
-    auto *label = new WrapLabel(m_revealBody);
-    label->setTextFormat(Qt::PlainText);
-    label->setWordWrap(true);
-    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_revealBody->layout()->addWidget(label);
-    m_activeLines.append(RevealLine{label, {}, {}, {}});
+    const bool revealMore = revealStep();
+    const bool followMore = followStep();
+    if (!revealMore && !followMore)
+        m_animTimer->stop();
 }
 
-void AgentPanel::revealTick()
+bool AgentPanel::revealStep()
 {
-    if (!m_revealBody) {
-        m_revealTimer->stop();
-        return;
-    }
+    if (!m_revealBody || !m_revealLabel)
+        return false;
+
+    bool addedText = false;
     if (!m_revealPending.isEmpty()) {
-        // 按真实经过的时间算这一帧显示几个字：帧率掉了也不会变慢。
-        // 速度 = 基础速度和"积压量在 kRevealCatchUpMs 内追上"两者取大，所以积压多时自然加快
         const double elapsedMs = double(m_revealClock.restart());
         const double perSecond = qMax(double(kRevealMinCharsPerSecond),
                                       m_revealPending.size() * 1000.0 / kRevealCatchUpMs);
         m_revealCarry += perSecond * elapsedMs / 1000.0;
-        int count = qMin(int(m_revealCarry), int(m_revealPending.size()));
+        const int count = qMin(int(m_revealCarry), int(m_revealPending.size()));
         if (count > 0) {
             m_revealCarry -= count;
             const qint64 now = m_animClock.elapsed();
-            if (m_activeLines.isEmpty())
-                startRevealLine();
             int i = 0;
             while (i < count) {
                 const QChar c = m_revealPending.at(i);
-                if (c == QLatin1Char('\n')) {  // 换行：这一行不再加字，新起一行
-                    startRevealLine();
-                    ++i;
-                    continue;
-                }
-                // 一个字一项；表情等四字节字符的两个 QChar 放在一起，不拆开
                 const int width = (c.isHighSurrogate() && i + 1 < m_revealPending.size()) ? 2 : 1;
-                RevealLine &line = m_activeLines.last();
-                line.fading.append({m_revealPending.mid(i, width), now});
-                line.plain += m_revealPending.mid(i, width);
+                const QString piece = m_revealPending.mid(i, width);
+                m_fadingChars.append({piece, now});
                 i += width;
             }
             m_revealPlain += m_revealPending.left(i);
             m_revealPending.remove(0, i);
+            m_revealBody->setProperty("revealedText", m_revealPlain);
+            addedText = true;
         }
     } else {
         m_revealClock.restart();
     }
-    renderReveal();
-    if (m_revealPending.isEmpty() && m_activeLines.size() <= 1
-        && (m_activeLines.isEmpty() || m_activeLines.first().fading.isEmpty()))
-        finishReveal();
+
+    const bool heightChanged = renderReveal();
+    if ((addedText || heightChanged) && m_stickToBottom) {
+        if (m_revealBody->layout())
+            m_revealBody->layout()->activate();
+        if (m_chatBody->layout())
+            m_chatBody->layout()->activate();
+        smoothScrollToBottom();
+    }
+
+    if (m_revealPending.isEmpty() && m_fadingChars.isEmpty()) {
+        if (!m_streamingBody)
+            finishReveal();
+        return false;
+    }
+    return true;
 }
 
-void AgentPanel::renderReveal()
+bool AgentPanel::renderReveal()
 {
-    if (!m_revealBody)
-        return;
-    m_revealBody->setProperty("revealedText", m_revealPlain);
+    if (!m_revealLabel)
+        return false;
     const qint64 now = m_animClock.elapsed();
-    const QColor base = m_revealBody->palette().color(QPalette::WindowText);
-    for (int i = 0; i < m_activeLines.size();) {
-        RevealLine &line = m_activeLines[i];
-        // 淡入完的字并进不透明的部分，后面不用再算
-        while (!line.fading.isEmpty() && now - line.fading.first().shownAt >= kCharFadeMs)
-            line.solidHtml += line.fading.takeFirst().text.toHtmlEscaped();
-        const bool current = i == m_activeLines.size() - 1;
-        if (line.fading.isEmpty()) {
-            // 这一行淡入完了：固定成普通文字。空行放一个空格，保留一行的高度
-            const QString text = line.plain.isEmpty() && !current ? QStringLiteral(" ") : line.plain;
-            if (line.label->textFormat() != Qt::PlainText || line.label->text() != text) {
-                line.label->setTextFormat(Qt::PlainText);
-                line.label->setText(text);
-            }
-            if (!current) {
-                m_activeLines.removeAt(i);
-                continue;
-            }
-            ++i;
-            continue;
+    const QColor base = m_revealLabel->palette().color(QPalette::WindowText);
+
+    while (!m_fadingChars.isEmpty() && now - m_fadingChars.first().shownAt >= kCharFadeMs)
+        m_solidLen += int(m_fadingChars.takeFirst().text.size());
+
+    auto *fadeLabel = static_cast<FadeBlockLabel *>(m_revealLabel);
+    if (m_fadingChars.isEmpty())
+        return fadeLabel->setFadeState(m_revealPlain, {}, {}, 0);
+
+    QList<QTextLayout::FormatRange> formats;
+    QList<MosaicGlyph> mosaicGlyphs;
+    mosaicGlyphs.reserve(m_fadingChars.size());
+
+    int pos = m_solidLen;
+    int lastAlpha = -1;
+    int runStart = pos;
+    int runLen = 0;
+    auto flushRun = [&] {
+        if (runLen <= 0)
+            return;
+        QTextLayout::FormatRange range;
+        range.start = runStart;
+        range.length = runLen;
+        range.format.setForeground(QColor(base.red(), base.green(), base.blue(), lastAlpha));
+        formats.append(range);
+        runLen = 0;
+    };
+
+    for (const FadingChar &c : std::as_const(m_fadingChars)) {
+        const double progress = qBound(0.0, double(now - c.shownAt) / kCharFadeMs, 1.0);
+        int textAlpha = 255;
+        if (progress < 0.30) {
+            textAlpha = 0;
+        } else if (progress < 0.78) {
+            const double t = (progress - 0.30) / 0.48;
+            const double eased = 1.0 - (1.0 - t) * (1.0 - t);
+            textAlpha = (qRound(eased * 15.0) * 255) / 15;
         }
-        // 正在淡入的字：透明度分 8 档，相邻同一档的字合成一段
-        QString html = QStringLiteral("<div style=\"white-space:pre-wrap\">") + line.solidHtml;
-        int bucket = -1;
-        QString run;
-        auto flushRun = [&] {
-            if (run.isEmpty())
-                return;
-            const int alpha = qBound(0, (bucket + 1) * 255 / 8, 255);
-            html += QStringLiteral("<span style=\"color:rgba(%1,%2,%3,%4)\">%5</span>")
-                        .arg(base.red()).arg(base.green()).arg(base.blue()).arg(alpha).arg(run.toHtmlEscaped());
-            run.clear();
-        };
-        for (const FadingChar &c : std::as_const(line.fading)) {
-            const double progress = qBound(0.0, double(now - c.shownAt) / kCharFadeMs, 1.0);
-            const int b = qMin(7, int(progress * 8));
-            if (b != bucket) {
-                flushRun();
-                bucket = b;
-            }
-            run += c.text;
+
+        const int len = int(c.text.size());
+        if (textAlpha != lastAlpha) {
+            flushRun();
+            lastAlpha = textAlpha;
+            runStart = pos;
         }
-        flushRun();
-        html += QStringLiteral("</div>");
-        line.label->setTextFormat(Qt::RichText);
-        line.label->setText(html);
-        ++i;
+        runLen += len;
+
+        if (!c.text.isEmpty() && !c.text.at(0).isSpace()) {
+            const quint32 seed = mosaicHash((quint32(pos) * 2654435761u) ^ quint32(c.text.at(0).unicode()));
+            mosaicGlyphs.append({pos, len, float(progress), seed});
+        }
+        pos += len;
     }
+    flushRun();
+
+    return fadeLabel->setFadeState(m_revealPlain, formats, mosaicGlyphs, now);
 }
 
 void AgentPanel::finishReveal()
 {
-    m_revealTimer->stop();
-    for (RevealLine &line : m_activeLines) {
-        line.label->setTextFormat(Qt::PlainText);
-        line.label->setText(line.plain);
-    }
-    m_activeLines.clear();
+    m_fadingChars.clear();
+    m_solidLen = int(m_revealPlain.size());
     if (m_revealBody)
         m_revealBody->setProperty("revealedText", m_revealPlain);
+    if (m_revealLabel) {
+        auto *fadeLabel = static_cast<FadeBlockLabel *>(m_revealLabel);
+        fadeLabel->setFadeState(m_revealPlain, {});
+    }
+    if (!m_followActive)
+        m_animTimer->stop();
 }
 
 void AgentPanel::flushReveal()
 {
-    // 剩下的一次性显示出来：按行放进标签(不淡入)
-    if (m_revealBody && !m_revealPending.isEmpty()) {
-        if (m_activeLines.isEmpty())
-            startRevealLine();
-        const QStringList parts = m_revealPending.split(QLatin1Char('\n'));
-        for (int i = 0; i < parts.size(); ++i) {
-            if (i > 0)
-                startRevealLine();
-            m_activeLines.last().plain += parts.at(i);
-        }
-        for (int i = 0; i + 1 < m_activeLines.size(); ++i)
-            if (m_activeLines[i].plain.isEmpty())
-                m_activeLines[i].plain = QStringLiteral(" ");
-    }
-    m_revealPlain += m_revealPending;
+    if (m_revealBody && !m_revealPending.isEmpty())
+        m_revealPlain += m_revealPending;
     m_revealPending.clear();
     finishReveal();
 }
 
 void AgentPanel::fadeIn(QWidget *widget)
 {
-    // 新卡片 180 ms 淡入，结束后去掉透明度效果(留着会让卡片里的文字渲染变慢)
+    // 静态卡片 180 ms 淡入，结束后立即移除透明度效果
     auto *effect = new QGraphicsOpacityEffect(widget);
     effect->setOpacity(0.0);
     widget->setGraphicsEffect(effect);

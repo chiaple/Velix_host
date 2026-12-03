@@ -238,6 +238,10 @@ qt_add_library(velixcore STATIC
     src/data/terminalscreen.cpp
     src/data/configbundle.h
     src/data/configbundle.cpp
+    src/data/tileextension.h
+    src/data/tileextension.cpp
+    src/data/appplugin.h
+    src/data/appplugin.cpp
     src/analysis/threephase.h
     src/analysis/threephase.cpp
     src/analysis/rotorangle.h
@@ -353,6 +357,7 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow_transfer.cpp
     src/ui/mainwindow_connection.cpp
     src/ui/mainwindow_recording.cpp
+    src/ui/mainwindow_agent.cpp
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
@@ -377,6 +382,15 @@ qt_add_executable(appVelixHost
     src/ui/rotortile.cpp
     src/ui/plugintile.h
     src/ui/plugintile.cpp
+    src/ui/webviewhost.h
+    src/ui/customtile.h
+    src/ui/customtile.cpp
+    src/ui/customtilestudio.h
+    src/ui/customtilestudio.cpp
+    src/ui/apppluginhost.h
+    src/ui/apppluginhost.cpp
+    src/ui/pluginmarketplacedialog.h
+    src/ui/pluginmarketplacedialog.cpp
     src/ui/pluginmanager.h
     src/ui/pluginmanager.cpp
     sdk/include/velix/velixplugin.h
@@ -676,13 +690,16 @@ if(APPLE)
     set_target_properties(appVelixHost PROPERTIES MACOSX_BUNDLE_ICON_FILE velix.icns)
 
     # macOS 原生窗口设置(标题栏不画窗口名)：Objective-C++ 写的(开头打开了 OBJCXX 语言)，要链接 AppKit
-    target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
-    target_link_libraries(appVelixHost PRIVATE "-framework AppKit")
-elseif(WIN32)
-    target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
-    # Windows 11 的窗口毛玻璃(亚克力)：调 DWM 的接口，要链接 dwmapi(系统自带的库)
-    target_sources(appVelixHost PRIVATE src/ui/winwindow.h src/ui/winwindow.cpp)
-    target_link_libraries(appVelixHost PRIVATE dwmapi)
+    target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm src/ui/webviewhost_mac.mm)
+    target_link_libraries(appVelixHost PRIVATE "-framework AppKit" "-framework WebKit")
+else()
+    target_sources(appVelixHost PRIVATE src/ui/webviewhost_stub.cpp)
+    if(WIN32)
+        target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
+        # Windows 11 的窗口毛玻璃(亚克力)：调 DWM 的接口，要链接 dwmapi(系统自带的库)
+        target_sources(appVelixHost PRIVATE src/ui/winwindow.h src/ui/winwindow.cpp)
+        target_link_libraries(appVelixHost PRIVATE dwmapi)
+    endif()
 endif()
 
 # 编出来的程序叫 Velix(macOS 上是 Velix.app，Windows 上是 Velix.exe)；CMake 里的目标名还叫 appVelixHost，IDE 里的运行配置不用改
@@ -1166,6 +1183,14 @@ qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpane
 target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)
 
+qt_add_executable(tst_tileextension tests/tst_tileextension.cpp)
+target_link_libraries(tst_tileextension PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_tileextension COMMAND tst_tileextension)
+
+qt_add_executable(tst_appplugins tests/tst_appplugins.cpp)
+target_link_libraries(tst_appplugins PRIVATE velixcore Qt6::Network Qt6::Test)
+add_test(NAME tst_appplugins COMMAND tst_appplugins)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1174,5 +1199,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins
                       PROPERTIES WIN32_EXECUTABLE FALSE)

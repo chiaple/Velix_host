@@ -1,3 +1,4 @@
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -7,6 +8,7 @@
 #include <QSettings>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTemporaryDir>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QApplication>
@@ -29,9 +31,19 @@
 #include "automation/automationstore.h"
 #include "automation/flowvalidator.h"
 #include "automation/flowcode.h"
+#include "automation/profilestore.h"
+#include "comm/customprotocolstore.h"
+#include "data/channelprofiles.h"
+#include "data/channelstore.h"
+#include "data/commandloop.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
+#include "data/framelog.h"
+#include "data/functiondefinition.h"
+#include "data/functionmanager.h"
+#include "data/timewindow.h"
 #include "ui/agentpanel.h"
+#include <QCheckBox>
 
 namespace {
 
@@ -54,6 +66,14 @@ public:
                 const int length = at < 0 ? 0 : headers.mid(at + 15, headers.indexOf("\r\n", at) - at - 15).trimmed().toInt();
                 if (buffer->size() < headerEnd + 4 + length) return;
                 ++requests;
+                const qsizetype authAt = headers.indexOf("authorization:");
+                if (authAt >= 0) {
+                    const qsizetype lineEnd = headers.indexOf("\r\n", authAt);
+                    const QByteArray rawHdr = buffer->left(headerEnd).mid(authAt + 14, lineEnd < 0 ? -1 : lineEnd - authAt - 14).trimmed();
+                    authHeaders.append(QString::fromLatin1(rawHdr));
+                } else {
+                    authHeaders.append(QString());
+                }
                 const QByteArray body = m_replies.isEmpty() ? QByteArray("data: [DONE]\n\n") : m_replies.takeFirst().toUtf8();
                 socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
                 // 回复里的 \x01 表示停 80 ms 再接着发：模拟真实接口一小段一小段地到
@@ -72,6 +92,7 @@ public:
     }
     QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1/v1").arg(m_server.serverPort()); }
     int requests = 0;
+    QStringList authHeaders;
 
 private:
     QTcpServer m_server;
@@ -308,6 +329,8 @@ private slots:
         Ai::ToolHost host;
         host.automation = &store;
         AgentPanel panel(host);
+        QVERIFY(panel.autoApprove());
+        panel.setAutoApprove(false);  // 关闭全权模式：写操作必须弹出确认卡片并锁定输入
         auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
         auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
         QVERIFY(input && send);
@@ -325,7 +348,7 @@ private slots:
         approve->click();
         QCOMPARE(store.variables().value(QStringLiteral("N")), QStringLiteral("1"));
         QTRY_COMPARE(api.requests, 2);           // 操作结果交回给 AI，继续这一轮
-        QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("发送"));
+        QTRY_VERIFY(send->isEnabled() && send->text() == QStringLiteral("↵"));
         QVERIFY(!input->isReadOnly());
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
@@ -362,14 +385,22 @@ private slots:
             body = bodies.last();
             return int(body->property("revealedText").toString().size());
         };
-        // 推出过程中出现过半透明的字(淡入)
+        // 推出过程中出现过半透明的字 / 像素马赛克解码态(FadeBlockLabel 的 fading 动态属性)
         bool sawFading = false;
+        bool grabbedMosaic = false;
         auto sampleFading = [&] {
             if (!body)
                 return;
-            for (QLabel *label : body->findChildren<QLabel *>())
-                if (label->textFormat() == Qt::RichText && label->text().contains(QStringLiteral("rgba(")))
+            for (QLabel *label : body->findChildren<QLabel *>()) {
+                if (label->property("fading").toBool()) {
                     sawFading = true;
+                    if (!grabbedMosaic) {
+                        const QPixmap pix = body->grab();
+                        QVERIFY(!pix.isNull());
+                        grabbedMosaic = true;
+                    }
+                }
+            }
         };
         // 回复已经全部收到，但文字还在逐步显示：出现过「显示了一部分」的状态
         QTRY_VERIFY(shownLength() > 0);
@@ -382,10 +413,14 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(shownLength(), int(full.size()), AgentPanel::kRevealCatchUpMs * 4);
         sampleFading();
         QVERIFY(sawFading);
-        // 淡入结束后每行都是普通文字，内容完整
+        QVERIFY(grabbedMosaic);
+        // 淡入结束后合并为单个纯文本标签，内容完整
         QTRY_VERIFY([&] {
-            for (QLabel *label : body->findChildren<QLabel *>())
-                if (label->textFormat() != Qt::PlainText)
+            const auto labels = body->findChildren<QLabel *>();
+            if (labels.isEmpty())
+                return false;
+            for (QLabel *label : labels)
+                if (label->textFormat() != Qt::PlainText || label->property("fading").toBool())
                     return false;
             return true;
         }());
@@ -399,12 +434,6 @@ private slots:
         copy->click();
         QCOMPARE(QGuiApplication::clipboard()->text(), full);
 
-        // Qt 的富文本认 rgba() 颜色(淡入靠它)
-        QTextDocument doc;
-        doc.setHtml(QStringLiteral("<span style=\"color:rgba(10,20,30,64)\">x</span>"));
-        QTextCursor cursor(&doc);
-        cursor.movePosition(QTextCursor::Right);
-        QCOMPARE(cursor.charFormat().foreground().color().alpha(), 64);
         QSettings().clear();
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
     }
@@ -550,7 +579,7 @@ private slots:
         // AI 正在输出时用户往上滚：之后新出现的内容不再把视图拉回底部
         auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
         auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
-        QTRY_COMPARE(send->text(), QStringLiteral("发送"));
+        QTRY_COMPARE(send->text(), QStringLiteral("↵"));
         const int firstMax = bar->maximum();
         input->setPlainText(QStringLiteral("再来"));
         send->click();
@@ -594,17 +623,15 @@ private slots:
         QTRY_VERIFY((body = panel.findChild<QWidget *>(QStringLiteral("aiReplyBody"))) != nullptr);
         QTRY_COMPARE(body->property("revealedText").toString(), original);
         QTRY_VERIFY([&] {
-            for (QLabel *label : body->findChildren<QLabel *>())
-                if (label->textFormat() != Qt::PlainText)
-                    return false;
-            return true;
+            const auto labels = body->findChildren<QLabel *>();
+            return labels.size() == 1
+                   && !labels.at(0)->property("fading").toBool()
+                   && labels.at(0)->textFormat() == Qt::PlainText;
         }());
         const auto labels = body->findChildren<QLabel *>();
-        QCOMPARE(labels.size(), 3);
-        QCOMPARE(labels.at(0)->text(), QStringLiteral("第一行"));
-        QCOMPARE(labels.at(1)->text(), QStringLiteral(" "));       // 空行：一个空格，保留一行高度
-        QCOMPARE(labels.at(2)->text(), QStringLiteral("第三行 😀"));  // 四字节的表情没有被拆开
-        QVERIFY(labels.at(1)->heightForWidth(200) > 0);
+        QCOMPARE(labels.size(), 1);
+        QCOMPARE(labels.at(0)->text(), original);
+        QVERIFY(labels.at(0)->heightForWidth(200) >= labels.at(0)->fontMetrics().height() * 2);
         body->parentWidget()->findChild<QPushButton *>(QStringLiteral("aiCopyButton"))->click();
         QCOMPARE(QGuiApplication::clipboard()->text(), original);
         QSettings().clear();
@@ -754,10 +781,356 @@ private slots:
         QVERIFY(ch.output.contains(QStringLiteral("VBUS")));
 
         const auto term = Ai::executeTool({QStringLiteral("c8"), QStringLiteral("get_recent_terminal"),
-                                           QJsonObject{{QStringLiteral("max_lines"), 10}}},
+                                           QJsonObject{{QStringLiteral("lines"), 1}}},
                                           host);
         QVERIFY(term.ok);
-        QVERIFY(term.output.contains(QStringLiteral("AT")));
+        QCOMPARE(term.output, QStringLiteral("← OK"));
+    }
+
+    // 默认开启「全权自动执行」：写操作免确认卡片直接执行并继续把结果交回模型
+    void panelAutoApproveExecutesDirectly()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel_auto"));
+        QSettings().clear();
+        FakeApi api({
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"type\":\"function\","
+                           "\"function\":{\"name\":\"set_global_variable\",\"arguments\":\"{\\\"name\\\":\\\"POWER\\\",\\\"value\\\":\\\"ON\\\"}\"}}]}}]}\n\n"
+                           "data: [DONE]\n\n"),
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"已完成\"}}]}\n\ndata: [DONE]\n\n"),
+        });
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-auto");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        QVERIFY(panel.autoApprove());
+
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("设置 POWER"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+
+        QTRY_COMPARE(api.requests, 2);
+        QCOMPARE(store.variables().value(QStringLiteral("POWER")), QStringLiteral("ON"));
+        QVERIFY(panel.findChild<QPushButton *>(QStringLiteral("aiApproveButton")) == nullptr);
+        QTRY_COMPARE(panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->text(), QStringLiteral("↵"));
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+    }
+
+    // 清空 Key 时 isReady() 必须拦截；审批期间调用 refreshConfig() 后批准继续请求不能丢 Key
+    void configIsReadyAndRefreshDuringApproval()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_keycheck"));
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+
+        Ai::Config cleared;
+        cleared.providerId = QStringLiteral("deepseek");
+        cleared.baseUrl = QStringLiteral("https://api.deepseek.com/v1");
+        cleared.model = QStringLiteral("deepseek-chat");
+        cleared.apiKey.clear();
+        cleared.keyLoaded = true;
+        cleared.hasKey = true;  // 即使残留旧 hasKey=true，keyLoaded=true 且 apiKey 为空也不应放行
+        QString reason;
+        QVERIFY(!cleared.isReady(&reason));
+
+        FakeApi api({
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"type\":\"function\","
+                           "\"function\":{\"name\":\"set_global_variable\",\"arguments\":\"{\\\"name\\\":\\\"V\\\",\\\"value\\\":\\\"42\\\"}\"}}]}}]}\n\n"
+                           "data: [DONE]\n\n"),
+            QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"OK\"}}]}\n\ndata: [DONE]\n\n"),
+        });
+        Ai::Config cfg;
+        cfg.providerId = QStringLiteral("custom");
+        cfg.baseUrl = api.baseUrl();
+        cfg.model = QStringLiteral("fake");
+        cfg.apiKey = QStringLiteral("sk-keep-me");
+        cfg.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.setAutoApprove(false);
+
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("设置 V"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+        QPushButton *approve = nullptr;
+        QTRY_VERIFY((approve = panel.findChild<QPushButton *>(QStringLiteral("aiApproveButton"))) != nullptr);
+
+        // 模拟审批期间打开设置并取消（会触发 refreshConfig -> load(false)）
+        panel.refreshConfig();
+        approve->click();
+        QTRY_COMPARE(api.requests, 2);
+        QCOMPARE(api.authHeaders.size(), 2);
+        QCOMPARE(api.authHeaders.at(0), QStringLiteral("Bearer sk-keep-me"));
+        QCOMPARE(api.authHeaders.at(1), QStringLiteral("Bearer sk-keep-me"));
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+    }
+
+    // Anthropic：连续 user / tool+user 自动合并、空 assistant 被跳过
+    void anthropicConsecutiveUsersAndEmptyReply()
+    {
+        Ai::Config cfg;
+        cfg.format = Ai::ApiFormat::Anthropic;
+        cfg.model = QStringLiteral("claude-opus-5-5");
+        const QList<Ai::Message> history = {
+            {QStringLiteral("user"), QStringLiteral("第一问"), {}, {}, {}, {}},
+            {QStringLiteral("assistant"), QString(), {}, {}, {}, {}},  // 空 assistant 应被跳过
+            {QStringLiteral("tool"), QStringLiteral("tool-out"), {}, QStringLiteral("call_1"), QStringLiteral("get_channels"), {}},
+            {QStringLiteral("user"), QStringLiteral("追问"), {}, {}, {}, {}},
+        };
+        const QJsonObject payload = Ai::Client::buildAnthropicPayload(cfg, history, {}, true);
+        const QJsonArray msgs = payload.value(QStringLiteral("messages")).toArray();
+        QCOMPARE(msgs.size(), 1);
+        QCOMPARE(msgs.at(0).toObject().value(QStringLiteral("role")).toString(), QStringLiteral("user"));
+        const QJsonArray blocks = msgs.at(0).toObject().value(QStringLiteral("content")).toArray();
+        QCOMPARE(blocks.size(), 3);
+        QCOMPARE(blocks.at(0).toObject().value(QStringLiteral("text")).toString(), QStringLiteral("第一问"));
+        QCOMPARE(blocks.at(1).toObject().value(QStringLiteral("type")).toString(), QStringLiteral("tool_result"));
+        QCOMPARE(blocks.at(2).toObject().value(QStringLiteral("text")).toString(), QStringLiteral("追问"));
+    }
+
+    // 全权工具集覆盖验证：工作台、连接/协议、指令、通道/JS function、自定义协议、时间窗、规则/方案、文件/设置
+    void fullControlToolsCoverage()
+    {
+        Automation::AutomationStore automation;
+        CommandStore commands;
+        FileStore files;
+        Automation::ProfileStore profiles(&automation, &files, &commands);
+        CommandLoop cmdLoop(&commands);
+        ChannelStore channels;
+        channels.ensureActualChannels(2);
+        channels.appendFrames({{1.0f, 2.0f}, {3.0f, 4.0f}});
+        FunctionManager functions(&channels);
+        CustomProtocolStore protocols;
+        ChannelProfiles channelProfiles;
+        TimeWindow timeWindow(&channels);
+        FrameLog frameLog;
+
+        bool frameCapture = false;
+        QString uiLog;
+        QJsonObject fakeWorkspace{
+            {QStringLiteral("currentPage"), 0},
+            {QStringLiteral("pages"), QJsonArray{QJsonObject{{QStringLiteral("index"), 0}, {QStringLiteral("name"), QStringLiteral("P1")}}}}
+        };
+
+        Ai::ToolHost host;
+        host.automation = &automation;
+        host.profiles = &profiles;
+        host.commands = &commands;
+        host.commandLoop = &cmdLoop;
+        host.files = &files;
+        host.channels = &channels;
+        host.functions = &functions;
+        host.protocols = &protocols;
+        host.channelProfiles = &channelProfiles;
+        host.timeWindow = &timeWindow;
+        host.frameLog = &frameLog;
+        host.readAppState = [] { return QJsonObject{{QStringLiteral("ok"), true}}; };
+        host.readWorkspaceLayout = [&fakeWorkspace] { return fakeWorkspace; };
+        host.setFrameCapture = [&frameCapture, &frameLog](bool on) {
+            if (on != frameCapture) {
+                frameCapture = on;
+                if (on) frameLog.acquire();
+                else frameLog.release();
+            }
+            return true;
+        };
+        host.controlWorkspace = [&uiLog](const QString &action, const QJsonObject &args, QJsonObject *res, QString *) {
+            uiLog = action + QStringLiteral(":") + args.value(QStringLiteral("preset")).toString();
+            if (res) res->insert(QStringLiteral("action"), action);
+            return true;
+        };
+        host.controlConnection = [&uiLog](const QString &action, const QString &kind, const QJsonObject &, const QString &proto, QString *) {
+            uiLog = action + QStringLiteral("/") + kind + QStringLiteral("/") + proto;
+            return true;
+        };
+        host.controlUiAndSettings = [&uiLog](const QString &action, const QJsonObject &, QJsonObject *, QString *) {
+            uiLog = action;
+            return true;
+        };
+        host.controlTransferAndRecording = [&uiLog](const QString &action, const QJsonObject &, QJsonObject *, QString *) {
+            uiLog = action;
+            return true;
+        };
+        host.manageChannelSend = [&uiLog](const QString &action, const QJsonObject &, QString *) {
+            uiLog = action;
+            return true;
+        };
+
+        QVERIFY(Ai::executeTool({QStringLiteral("1"), QStringLiteral("get_app_state"), {}}, host).ok);
+        QVERIFY(Ai::executeTool({QStringLiteral("2"), QStringLiteral("get_workspace_layout"), {}}, host).ok);
+        const auto chSamples = Ai::executeTool(
+            {QStringLiteral("3"), QStringLiteral("get_channels"),
+             QJsonObject{{QStringLiteral("channel"), QStringLiteral("0")}, {QStringLiteral("samples"), 2}}},
+            host);
+        QVERIFY2(chSamples.ok && chSamples.output.contains(QStringLiteral("avg")), qPrintable(chSamples.output));
+
+        QVERIFY(Ai::executeTool({QStringLiteral("4"), QStringLiteral("get_recent_frames"),
+                                 QJsonObject{{QStringLiteral("enable_capture"), true}, {QStringLiteral("count"), 5}}},
+                                host).ok);
+        QVERIFY(frameCapture);
+
+        QVERIFY(Ai::executeTool({QStringLiteral("5"), QStringLiteral("manage_workspace_tile"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("arrange")},
+                                             {QStringLiteral("preset"), QStringLiteral("left_right")}}},
+                                host).ok);
+        QCOMPARE(uiLog, QStringLiteral("tile.arrange:left_right"));
+
+        QVERIFY(Ai::executeTool({QStringLiteral("6"), QStringLiteral("control_connection"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("set_protocol")},
+                                             {QStringLiteral("protocol"), QStringLiteral("justfloat")}}},
+                                host).ok);
+        QCOMPARE(uiLog, QStringLiteral("set_protocol//justfloat"));
+
+        QVERIFY2(Ai::executeTool({QStringLiteral("7"), QStringLiteral("manage_commands"),
+                                  QJsonObject{{QStringLiteral("action"), QStringLiteral("upsert")},
+                                              {QStringLiteral("id"), QStringLiteral("cmd1")},
+                                              {QStringLiteral("name"), QStringLiteral("Reset")},
+                                              {QStringLiteral("content"), QStringLiteral("RST")}}},
+                                 host).ok,
+                 "manage_commands upsert failed");
+        QCOMPARE(commands.count(), 1);
+
+        QVERIFY(Ai::executeTool({QStringLiteral("8"), QStringLiteral("manage_channels"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("rename")},
+                                             {QStringLiteral("channel"), QStringLiteral("0")},
+                                             {QStringLiteral("name"), QStringLiteral("VBUS")}}},
+                                host).ok);
+        QCOMPARE(channels.channel(0).name, QStringLiteral("VBUS"));
+
+        const auto fnRes = Ai::executeTool(
+            {QStringLiteral("9"), QStringLiteral("manage_function"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("add")},
+                         {QStringLiteral("definition"), QJsonObject{
+                             {QStringLiteral("name"), QStringLiteral("Double")},
+                             {QStringLiteral("code"), QStringLiteral("function tick(ctx) { return ctx.ch(0) * 2; }")},
+                             {QStringLiteral("outputs"), QJsonArray{QJsonObject{{QStringLiteral("key"), QStringLiteral("value")},
+                                                                                {QStringLiteral("name"), QStringLiteral("VBUSx2")}}}}}}}},
+            host);
+        QVERIFY2(fnRes.ok, qPrintable(fnRes.output));
+        QCOMPARE(functions.functionCount(), 1);
+
+        const auto protoRes = Ai::executeTool(
+            {QStringLiteral("10"), QStringLiteral("manage_custom_protocol"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("upsert")},
+                         {QStringLiteral("definition"), QJsonObject{
+                             {QStringLiteral("name"), QStringLiteral("MyText")},
+                             {QStringLiteral("format"), QStringLiteral("text")},
+                             {QStringLiteral("templates"), QJsonArray{QStringLiteral("v={V:V}")}}}}}},
+            host);
+        QVERIFY2(protoRes.ok, qPrintable(protoRes.output));
+        QCOMPARE(protocols.count(), 1);
+
+        QVERIFY(Ai::executeTool({QStringLiteral("11"), QStringLiteral("control_time_window"),
+                                 QJsonObject{{QStringLiteral("paused"), true},
+                                             {QStringLiteral("window_frames"), 2000},
+                                             {QStringLiteral("cursors_shown"), true}}},
+                                host).ok);
+        QVERIFY(timeWindow.isPaused());
+        QCOMPARE(timeWindow.size(), 2000);
+        QVERIFY(timeWindow.cursorsShown());
+
+        QVERIFY(Ai::executeTool({QStringLiteral("12"), QStringLiteral("get_functions_and_protocols"), {}}, host).ok);
+        QVERIFY(Ai::executeTool({QStringLiteral("13"), QStringLiteral("manage_files_and_recording"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("start_recording")}}},
+                                host).ok);
+        QVERIFY(Ai::executeTool({QStringLiteral("14"), QStringLiteral("control_ui_and_settings"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("set_theme")},
+                                             {QStringLiteral("mode"), QStringLiteral("light")}}},
+                                host).ok);
+        QCOMPARE(uiLog, QStringLiteral("set_theme"));
+    }
+
+    void httpRequestAndLocalFilesTools()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QByteArray fakeImage("\x89PNG\r\n\x1a\n\x00\x01\x02\x03", 12);
+        QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+            while (QTcpSocket *sock = server.nextPendingConnection()) {
+                QObject::connect(sock, &QTcpSocket::readyRead, sock, [sock, fakeImage] {
+                    const QByteArray req = sock->readAll();
+                    if (req.startsWith("GET /api ")) {
+                        const QByteArray body = R"({"title":"Bing Daily","url":"/img.bin"})";
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+                    } else if (req.startsWith("GET /img.bin ")) {
+                        sock->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: "
+                                    + QByteArray::number(fakeImage.size()) + "\r\nConnection: close\r\n\r\n" + fakeImage);
+                    } else {
+                        sock->write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                    sock->disconnectFromHost();
+                });
+            }
+        });
+
+        const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        Ai::ToolHost host;
+
+        // 1. JSON API GET
+        const auto apiRes = Ai::executeTool(
+            {QStringLiteral("h1"), QStringLiteral("http_request"),
+             QJsonObject{{QStringLiteral("url"), base + QStringLiteral("/api")}}},
+            host);
+        QVERIFY2(apiRes.ok, qPrintable(apiRes.output));
+        QVERIFY(apiRes.output.contains(QStringLiteral("Bing Daily")));
+
+        // 2. Binary download to disk
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString imgPath = dir.filePath(QStringLiteral("wallpaper.png"));
+        const auto dlRes = Ai::executeTool(
+            {QStringLiteral("h2"), QStringLiteral("http_request"),
+             QJsonObject{{QStringLiteral("url"), base + QStringLiteral("/img.bin")},
+                         {QStringLiteral("save_to"), imgPath}}},
+            host);
+        QVERIFY2(dlRes.ok, qPrintable(dlRes.output));
+        QFile savedImg(imgPath);
+        QVERIFY(savedImg.open(QIODevice::ReadOnly));
+        QCOMPARE(savedImg.readAll(), fakeImage);
+
+        // 3. Reject unsupported scheme
+        const auto badUrl = Ai::executeTool(
+            {QStringLiteral("h3"), QStringLiteral("http_request"),
+             QJsonObject{{QStringLiteral("url"), QStringLiteral("file:///etc/passwd")}}},
+            host);
+        QVERIFY(!badUrl.ok);
+
+        // 4. Local file write/read/list/delete
+        const QString txtPath = dir.filePath(QStringLiteral("sub/note.txt"));
+        QVERIFY(Ai::executeTool({QStringLiteral("f1"), QStringLiteral("manage_local_files"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("write")},
+                                             {QStringLiteral("path"), txtPath},
+                                             {QStringLiteral("content"), QStringLiteral("hello velix")}}},
+                                host).ok);
+        const auto readRes = Ai::executeTool(
+            {QStringLiteral("f2"), QStringLiteral("manage_local_files"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("read")},
+                         {QStringLiteral("path"), txtPath}}},
+            host);
+        QVERIFY(readRes.ok && readRes.output.contains(QStringLiteral("hello velix")));
+        const auto listRes = Ai::executeTool(
+            {QStringLiteral("f3"), QStringLiteral("manage_local_files"),
+             QJsonObject{{QStringLiteral("action"), QStringLiteral("list")},
+                         {QStringLiteral("path"), dir.filePath(QStringLiteral("sub"))}}},
+            host);
+        QVERIFY(listRes.ok && listRes.output.contains(QStringLiteral("note.txt")));
+        QVERIFY(Ai::executeTool({QStringLiteral("f4"), QStringLiteral("manage_local_files"),
+                                 QJsonObject{{QStringLiteral("action"), QStringLiteral("delete")},
+                                             {QStringLiteral("path"), txtPath}}},
+                                host).ok);
+        QVERIFY(!QFile::exists(txtPath));
     }
 };
 

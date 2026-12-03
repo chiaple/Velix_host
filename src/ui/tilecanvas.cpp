@@ -5,6 +5,7 @@
 #include <QLayout>
 #include <QPainter>
 #include <QPropertyAnimation>
+#include <QSet>
 #include <QUndoStack>
 #include <QStyle>
 #include <QUndoCommand>
@@ -181,6 +182,127 @@ void TileCanvas::restoreGeometry(Tile *tile, const QRect &cells)
     tile->setGridRect(cells);
     layoutTiles();
     update();
+}
+
+bool TileCanvas::moveTile(Tile *tile, QRect cells, bool record)
+{
+    if (m_layoutLocked || !tile || !m_tiles.contains(tile))
+        return false;
+    const QSize minimum = tile->minimumGridSize();
+    const int w = qBound(minimum.width(), cells.width() > 0 ? cells.width() : tile->gridRect().width(), kColumns);
+    const int h = qMax(minimum.height(), cells.height() > 0 ? cells.height() : tile->gridRect().height());
+    QRect target(qBound(0, cells.x(), kColumns - w), qMax(0, cells.y()), w, h);
+    const QList<QRect> occupied = occupiedExcept(tile);
+    const QSizeF weight(columnWidth() > 0 ? columnWidth() : 4.0, double(kRowHeight));
+    if (!GridPlacement::isFree(target, occupied, kColumns))
+        target = GridPlacement::nearestFree(target, occupied, kColumns, weight);
+
+    const QRect before = tile->gridRect();
+    if (before == target)
+        return true;
+
+    if (QPropertyAnimation *animation = m_settling.take(tile))
+        animation->stop();
+    tile->setGridRect(target);
+    settle(tile);
+    layoutTiles();
+    update();
+
+    if (record) {
+        const QPointer<Tile> guarded(tile);
+        m_undoStack->push(new LayoutCommand(
+            this, tr("移动控件"),
+            [this, guarded, target] { restoreGeometry(guarded, target); },
+            [this, guarded, before] { restoreGeometry(guarded, before); },
+            [lifetime = retainTile(tile)] { Q_UNUSED(lifetime); }, true));
+    }
+    return true;
+}
+
+bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, bool record)
+{
+    if (m_layoutLocked)
+        return false;
+
+    QSet<const Tile *> targeted;
+    for (const auto &item : placements) {
+        if (item.first && m_tiles.contains(item.first))
+            targeted.insert(item.first);
+    }
+    QList<QRect> occupied;
+    for (const Tile *other : m_tiles) {
+        if (!targeted.contains(other))
+            occupied.append(other->gridRect());
+    }
+
+    struct Change {
+        QPointer<Tile> tile;
+        QRect before;
+        QRect after;
+    };
+    QList<Change> changes;
+    QSet<const Tile *> seen;
+    const QSizeF weight(columnWidth() > 0 ? columnWidth() : 4.0, double(kRowHeight));
+
+    for (const auto &[tile, desired] : placements) {
+        if (!tile || !m_tiles.contains(tile) || seen.contains(tile))
+            continue;
+        seen.insert(tile);
+        const QSize minimum = tile->minimumGridSize();
+        const int w = qBound(minimum.width(), desired.width() > 0 ? desired.width() : tile->gridRect().width(), kColumns);
+        const int h = qMax(minimum.height(), desired.height() > 0 ? desired.height() : tile->gridRect().height());
+        QRect target(qBound(0, desired.x(), kColumns - w), qMax(0, desired.y()), w, h);
+        if (!GridPlacement::isFree(target, occupied, kColumns))
+            target = GridPlacement::nearestFree(target, occupied, kColumns, weight);
+        occupied.append(target);
+        if (tile->gridRect() != target)
+            changes.append({tile, tile->gridRect(), target});
+    }
+
+    if (changes.isEmpty())
+        return true;
+
+    for (const Change &c : changes) {
+        if (QPropertyAnimation *animation = m_settling.take(c.tile))
+            animation->stop();
+        c.tile->setGridRect(c.after);
+        settle(c.tile);
+    }
+    layoutTiles();
+    update();
+
+    if (record) {
+        QList<std::shared_ptr<Tile>> retained;
+        retained.reserve(changes.size());
+        for (const Change &c : changes)
+            retained.append(retainTile(c.tile));
+        m_undoStack->push(new LayoutCommand(
+            this, tr("排列控件"),
+            [this, changes] {
+                for (const Change &c : changes) {
+                    if (!c.tile || !m_tiles.contains(c.tile))
+                        continue;
+                    if (QPropertyAnimation *a = m_settling.take(c.tile))
+                        a->stop();
+                    c.tile->setGridRect(c.after);
+                }
+                layoutTiles();
+                update();
+            },
+            [this, changes] {
+                for (const Change &c : changes) {
+                    if (!c.tile || !m_tiles.contains(c.tile))
+                        continue;
+                    if (QPropertyAnimation *a = m_settling.take(c.tile))
+                        a->stop();
+                    c.tile->setGridRect(c.before);
+                }
+                layoutTiles();
+                update();
+            },
+            [retained = std::move(retained)] { Q_UNUSED(retained); }, true));
+    }
+    return true;
 }
 
 // 按每个控件的格子算出像素位置，摆好；画布高度跟着最下面的控件变

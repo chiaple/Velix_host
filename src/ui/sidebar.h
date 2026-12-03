@@ -1,10 +1,14 @@
 #pragma once
 
+#include <QList>
 #include <QWidget>
 
 class QTabWidget;
 class AgentPanel;
+class AppPluginHostWidget;
+class AppPluginStore;
 class ChannelPanel;
+class ChannelStore;
 class CommandPanel;
 class FilePanel;
 class FlowPanel;
@@ -32,11 +36,31 @@ public:
     // 标签栏最左边放一个别人给的控件(主窗口放"展开工作台"的 »)
     void setLeftCornerWidget(QWidget *widget);
 
+    // 侧边栏应用插件（懒加载挂载在内置标签 0..4 之后，互不干扰）
+    void syncAppPlugins(AppPluginStore *store, ChannelStore *channels);
+    bool switchToAppPlugin(const QString &pluginId);
+
 signals:
     void collapsedChanged(bool collapsed);
+    void openMarketplaceRequested();
+    void pluginCommandRequested(const QByteArray &data);
 
 private:
+    static constexpr int kBuiltinTabCount = 5;
+
+    struct PluginTabSlot
+    {
+        QString id;
+        QWidget *placeholder = nullptr;
+        AppPluginHostWidget *host = nullptr;
+    };
+
+    void ensurePluginTabLoaded(int tabIndex);
+
     QTabWidget *m_tabs;
     QWidget *m_strip;       // 收起后剩下的窄边
     bool m_collapsed = false;
+    AppPluginStore *m_pluginStore = nullptr;
+    ChannelStore *m_pluginChannels = nullptr;
+    QList<PluginTabSlot> m_pluginSlots;
 };

@@ -4,6 +4,7 @@
 #include "ui/pageclosecommand.h"
 #include <QPointer>
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
@@ -47,9 +48,14 @@
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
 #include "data/frameratemeter.h"
+#include "data/framelog.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
+#include "data/tileextension.h"
 #include "ui/buttontile.h"
+#include "ui/consolepanel.h"
+#include "ui/customtile.h"
+#include "ui/customtilestudio.h"
 #include "ui/imagetile.h"
 #include "ui/contourtile.h"
 #include "ui/bodetile.h"
@@ -205,6 +211,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *catalogAction = addMenu->addAction(tr("更多控件…"), this, [this] { showTileCatalog(); });
     catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
     catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
+    addMenu->addAction(tr("自定义控件开发…"), this, [this] { openCustomTileStudio(); });
     connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu, catalogAction] {
         for (auto *action : std::as_const(m_quickActions)) delete action;
         m_quickActions = fillQuickMenu(addMenu, catalogAction);
@@ -684,13 +691,78 @@ void Workspace::removeAllPages()
 
 // ---------- 控件 ----------
 
+CustomTile::HostContext Workspace::customTileHostContext() const
+{
+    CustomTile::HostContext ctx;
+    ctx.timeWindow = m_window;
+    ctx.frameLog = m_frameLog;
+    ctx.console = m_console;
+    ctx.connectionState = [this] { return m_connectionState; };
+    ctx.recentTerminalLines = [this](int limit) {
+        QJsonArray arr;
+        const int take = qBound(1, limit, 300);
+        const int start = qMax(0, int(m_recentTerminalLines.size()) - take);
+        for (int i = start; i < m_recentTerminalLines.size(); ++i)
+            arr.append(m_recentTerminalLines.at(i));
+        return arr;
+    };
+    return ctx;
+}
+
+void Workspace::setConsole(ConsolePanel *console)
+{
+    if (m_consoleLogConn) {
+        QObject::disconnect(m_consoleLogConn);
+        m_consoleLogConn = {};
+    }
+    m_console = console;
+    if (!m_console)
+        return;
+    m_consoleLogConn = connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
+        const QJsonObject entry{
+            {QStringLiteral("timestampMs"), QDateTime::currentMSecsSinceEpoch()},
+            {QStringLiteral("marker"), marker},
+            {QStringLiteral("text"), text},
+        };
+        m_recentTerminalLines.append(entry);
+        while (m_recentTerminalLines.size() > 300)
+            m_recentTerminalLines.removeFirst();
+        emit terminalLineAdded(entry);
+    });
+}
+
+void Workspace::setConnectionState(bool connected, bool connecting, const QString &description)
+{
+    m_connectionState = QJsonObject{
+        {QStringLiteral("connected"), connected},
+        {QStringLiteral("connecting"), connecting},
+        {QStringLiteral("description"), description},
+    };
+    emit connectionStateChanged(m_connectionState);
+}
+
 // 工厂：按类型名造控件。调用的人只需要知道类型名，不用 include 每种控件的头文件
 Tile *Workspace::createTile(const QString &type)
 {
     const int number = ++m_counters[type];
 
     Tile *tile = nullptr;
-    if (type.startsWith(PluginTile::typePrefix())) {
+    if (type.startsWith(CustomTile::typePrefix())) {
+        const QString extId = type.mid(CustomTile::typePrefix().size());
+        const auto ext = m_customTiles ? m_customTiles->find(extId) : std::nullopt;
+        const QString title = ext ? QStringLiteral("%1 %2").arg(ext->name).arg(number) : extId;
+        auto *custom = new CustomTile(title, extId, m_customTiles, m_store, m_automation);
+        custom->setHostContext(customTileHostContext());
+        connect(this, &Workspace::connectionStateChanged, custom, &CustomTile::onConnectionStateChanged);
+        connect(this, &Workspace::terminalLineAdded, custom, &CustomTile::onTerminalLineAdded);
+        connect(custom, &CustomTile::editExtensionRequested, this, &Workspace::openCustomTileStudio);
+        connect(custom, &CustomTile::flowRequested, this, [this, custom](const QString &id) {
+            if (isOpenTile(custom))
+                emit flowRequested(id);
+        });
+        tile = custom;
+    }
+    else if (type.startsWith(PluginTile::typePrefix())) {
         // 插件做的控件：插件没装(或者加载不了)时不认识，跟新版本存的类型拿到旧版本打开一样跳过
         if (VelixTilePlugin *plugin = m_plugins ? m_plugins->tilePlugin(type.mid(PluginTile::typePrefix().size())) : nullptr)
             tile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store);
@@ -873,20 +945,65 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
     return actions;
 }
 
+void Workspace::openCustomTileStudio(const QString &selectId)
+{
+    if (!m_customTiles)
+        return;
+    auto *studio = new CustomTileStudioDialog(
+        m_customTiles, m_store, m_automation, customTileHostContext(), selectId, this);
+    studio->setAttribute(Qt::WA_DeleteOnClose);
+    connect(this, &Workspace::connectionStateChanged, studio, &CustomTileStudioDialog::onConnectionStateChanged);
+    connect(this, &Workspace::terminalLineAdded, studio, &CustomTileStudioDialog::onTerminalLineAdded);
+    connect(studio, &CustomTileStudioDialog::addToWorkspaceRequested, this, [this](const QString &tileType) {
+        if (!m_layoutLocked) {
+            addTile(tileType);
+            TileUsage::record(tileType);
+        }
+    });
+    studio->show();
+    studio->raise();
+    studio->activateWindow();
+}
+
 // 右键空白处：常用控件可以直接添加，其他控件从控件库中选择。
 void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
 {
     if (m_layoutLocked) return;
     QPointer<TileCanvas> target = canvas ? canvas : currentCanvas();
     if (!target) return;
-    QList<TileCatalogEntry> entries;
-    for (const TileKind &kind : kTileKinds)
-        entries.append({QString::fromLatin1(kind.type), tr(kind.label), tr(kind.category), tr(kind.description)});
-    if (m_plugins) {
-        for (VelixTilePlugin *plugin : m_plugins->tilePlugins())
-            entries.append({PluginTile::typePrefix() + plugin->type(), plugin->name(), plugin->category(), plugin->description()});
+    auto buildEntries = [this] {
+        QList<TileCatalogEntry> entries;
+        for (const TileKind &kind : kTileKinds)
+            entries.append({QString::fromLatin1(kind.type), tr(kind.label), tr(kind.category), tr(kind.description)});
+        if (m_plugins) {
+            for (VelixTilePlugin *plugin : m_plugins->tilePlugins())
+                entries.append({PluginTile::typePrefix() + plugin->type(), plugin->name(), plugin->category(), plugin->description()});
+        }
+        if (m_customTiles) {
+            for (const TileExtension &ext : m_customTiles->extensions()) {
+                entries.append({
+                    CustomTile::typePrefix() + ext.id,
+                    ext.name,
+                    ext.category.isEmpty() ? tr("自定义控件") : ext.category,
+                    ext.description.isEmpty() ? tr("用户自定义工作台控件 (%1)").arg(ext.id) : ext.description,
+                });
+            }
+        }
+        return entries;
+    };
+    TileCatalogDialog dialog(buildEntries(), this);
+    if (m_customTiles) {
+        dialog.setCustomTileActions(
+            [this, &dialog] {
+                dialog.reject();
+                QTimer::singleShot(0, this, [this] { openCustomTileStudio(); });
+            },
+            [this, &dialog, &buildEntries] {
+                const QString id = CustomTileStudioDialog::importWithConfirmation(m_customTiles, &dialog);
+                if (!id.isEmpty())
+                    dialog.setEntries(buildEntries());
+            });
     }
-    TileCatalogDialog dialog(entries, this);
     if (dialog.exec() != QDialog::Accepted || m_layoutLocked || !target) return;
     if (Tile *tile = createTile(dialog.selectedType())) {
         target->addTile(tile, canvas ? QRect(target->cellAt(pos), tile->defaultGridSize()) : QRect(), true);
@@ -904,6 +1021,7 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
     }
     fillQuickMenu(&menu, nullptr, canvas, pos);
     menu.addAction(tr("更多控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
+    menu.addAction(tr("自定义控件开发…"), this, [this] { openCustomTileStudio(); });
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示当前页"), this,
                    [this] { emit presentRequested(!m_presenting); });
@@ -1413,4 +1531,410 @@ void Workspace::revealConsole()
         if (Tile *tile = createTile(QStringLiteral("console")))
             canvas->addTile(tile, QRect());  // 空的区域 = 自动找空位
     }
+}
+
+int Workspace::pageCount() const
+{
+    return m_tabBar->count();
+}
+
+int Workspace::currentPageIndex() const
+{
+    return m_tabBar->currentIndex();
+}
+
+QString Workspace::pageName(int index) const
+{
+    return (index >= 0 && index < m_tabBar->count()) ? m_tabBar->tabText(index) : QString();
+}
+
+bool Workspace::switchToPage(int index)
+{
+    if (index < 0 || index >= m_tabBar->count())
+        return false;
+    setCollapsed(false);
+    m_tabBar->setCurrentIndex(index);
+    return true;
+}
+
+bool Workspace::renamePageTo(int index, const QString &name, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    if (index < 0 || index >= m_tabBar->count()) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error) *error = tr("页面名称不能为空");
+        return false;
+    }
+    m_tabBar->setTabText(index, trimmed);
+    return true;
+}
+
+bool Workspace::closePageAt(int index, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    if (m_tabBar->count() <= 1) {
+        if (error) *error = tr("至少要保留一个页面");
+        return false;
+    }
+    if (index < 0 || index >= m_tabBar->count()) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    m_layoutHistory->push(new PageCloseCommand(m_tabBar, m_stack, index, [this] {
+        updateCloseButtons();
+        emit pageChanged();
+    }));
+    return true;
+}
+
+bool Workspace::setPageScreen(int index, bool screen, QString *error)
+{
+    TileCanvas *canvas = canvasAt(index < 0 ? currentPageIndex() : index);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    canvas->setScreen(screen);
+    return true;
+}
+
+bool Workspace::addPageFromTemplateName(const QString &templateName, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    const QString key = templateName.trimmed();
+    for (const QJsonObject &tpl : pageTemplates()) {
+        if (tpl.value(QStringLiteral("name")).toString().compare(key, Qt::CaseInsensitive) == 0) {
+            addPageFromTemplate(tpl);
+            return true;
+        }
+    }
+    if (error) *error = tr("找不到名为「%1」的页面模板").arg(templateName);
+    return false;
+}
+
+QJsonObject Workspace::inspectLayout() const
+{
+    QJsonArray pages;
+    int visibleRows = 100;
+    for (int i = 0; i < m_tabBar->count(); ++i) {
+        TileCanvas *canvas = canvasAt(i);
+        QJsonArray tilesJson;
+        if (canvas) {
+            if (i == m_tabBar->currentIndex() && canvas->parentWidget())
+                visibleRows = qMax(40, canvas->parentWidget()->height() / TileCanvas::kRowHeight);
+            const auto &tiles = canvas->tiles();
+            for (int t = 0; t < tiles.size(); ++t) {
+                Tile *tile = tiles.at(t);
+                QJsonObject obj = tile->toJson();
+                obj.insert(QStringLiteral("index"), t);
+                const QSize minSize = tile->minimumGridSize();
+                obj.insert(QStringLiteral("minW"), minSize.width());
+                obj.insert(QStringLiteral("minH"), minSize.height());
+                tilesJson.append(obj);
+            }
+        }
+        pages.append(QJsonObject{
+            {QStringLiteral("index"), i},
+            {QStringLiteral("name"), m_tabBar->tabText(i)},
+            {QStringLiteral("screen"), canvas ? canvas->isScreen() : false},
+            {QStringLiteral("tiles"), tilesJson},
+        });
+    }
+
+    QJsonArray types;
+    for (const TileKind &kind : kTileKinds) {
+        types.append(QJsonObject{
+            {QStringLiteral("type"), QString::fromLatin1(kind.type)},
+            {QStringLiteral("label"), tr(kind.label)},
+            {QStringLiteral("category"), tr(kind.category)},
+        });
+    }
+    if (m_plugins) {
+        for (VelixTilePlugin *plugin : m_plugins->tilePlugins()) {
+            types.append(QJsonObject{
+                {QStringLiteral("type"), PluginTile::typePrefix() + plugin->type()},
+                {QStringLiteral("label"), plugin->name()},
+                {QStringLiteral("category"), plugin->category()},
+            });
+        }
+    }
+    if (m_customTiles) {
+        for (const TileExtension &ext : m_customTiles->extensions()) {
+            types.append(QJsonObject{
+                {QStringLiteral("type"), CustomTile::typePrefix() + ext.id},
+                {QStringLiteral("label"), ext.name},
+                {QStringLiteral("category"), ext.category.isEmpty() ? tr("自定义控件") : ext.category},
+            });
+        }
+    }
+
+    QJsonArray templates;
+    for (const QJsonObject &tpl : pageTemplates()) {
+        templates.append(QJsonObject{
+            {QStringLiteral("name"), tpl.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("description"), tpl.value(QStringLiteral("description")).toString()},
+        });
+    }
+
+    return QJsonObject{
+        {QStringLiteral("columns"), TileCanvas::kColumns},
+        {QStringLiteral("rowHeightPx"), TileCanvas::kRowHeight},
+        {QStringLiteral("visibleRows"), visibleRows},
+        {QStringLiteral("currentPage"), m_tabBar->currentIndex()},
+        {QStringLiteral("layoutLocked"), m_layoutLocked},
+        {QStringLiteral("collapsed"), isCollapsed()},
+        {QStringLiteral("presenting"), m_presenting},
+        {QStringLiteral("pages"), pages},
+        {QStringLiteral("availableTileTypes"), types},
+        {QStringLiteral("pageTemplates"), templates},
+    };
+}
+
+Tile *Workspace::addTileOnPage(int pageIndex, const QString &type, const QString &title, QRect cells,
+                               const QJsonObject &settings, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return nullptr;
+    }
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return nullptr;
+    }
+    Tile *tile = createTile(type);
+    if (!tile) {
+        if (error) *error = tr("未知控件类型：%1").arg(type);
+        return nullptr;
+    }
+    if (!title.trimmed().isEmpty() || !settings.isEmpty()) {
+        QJsonObject json = tile->toJson();
+        if (!title.trimmed().isEmpty())
+            json.insert(QStringLiteral("title"), title.trimmed());
+        if (!settings.isEmpty()) {
+            QJsonObject merged = json.value(QStringLiteral("settings")).toObject();
+            for (auto it = settings.begin(); it != settings.end(); ++it)
+                merged.insert(it.key(), it.value());
+            json.insert(QStringLiteral("settings"), merged);
+        }
+        tile->loadJson(json);
+    }
+    canvas->addTile(tile, cells, true);
+    TileUsage::record(type);
+    return tile;
+}
+
+bool Workspace::moveTileAt(int pageIndex, int tileIndex, QRect cells, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    if (tileIndex < 0 || tileIndex >= tiles.size()) {
+        if (error) *error = tr("控件序号无效");
+        return false;
+    }
+    return canvas->moveTile(tiles.at(tileIndex), cells, true);
+}
+
+bool Workspace::arrangePageTiles(int pageIndex, const QList<QPair<int, QRect>> &placements, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    QList<QPair<Tile *, QRect>> mapped;
+    mapped.reserve(placements.size());
+    for (const auto &[idx, rect] : placements) {
+        if (idx < 0 || idx >= tiles.size()) {
+            if (error) *error = tr("控件序号 %1 超出范围").arg(idx);
+            return false;
+        }
+        mapped.append({tiles.at(idx), rect});
+    }
+    return canvas->arrangeTiles(mapped, true);
+}
+
+bool Workspace::arrangePagePreset(int pageIndex, const QString &preset, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    const int n = int(tiles.size());
+    if (n == 0)
+        return true;
+
+    const int vpH = canvas->parentWidget() ? canvas->parentWidget()->height() : 500;
+    const int totalRows = qMax(48, vpH / TileCanvas::kRowHeight);
+    QList<QPair<Tile *, QRect>> plan;
+    plan.reserve(n);
+
+    const QString mode = preset.trimmed().toLower();
+    if (mode == QLatin1String("top_bottom")) {
+        const int eachH = qMax(16, totalRows / n);
+        int y = 0;
+        for (int i = 0; i < n; ++i) {
+            const int h = qMax(tiles.at(i)->minimumGridSize().height(),
+                               (i == n - 1) ? qMax(eachH, totalRows - y) : eachH);
+            plan.append({tiles.at(i), QRect(0, y, TileCanvas::kColumns, h)});
+            y += h;
+        }
+    } else if (mode == QLatin1String("left_right") && n >= 2) {
+        const int leftW = TileCanvas::kColumns / 2;
+        const int rightW = TileCanvas::kColumns - leftW;
+        plan.append({tiles.at(0), QRect(0, 0, leftW, qMax(tiles.at(0)->minimumGridSize().height(), totalRows))});
+        const int rightCount = n - 1;
+        const int eachH = qMax(16, totalRows / rightCount);
+        int y = 0;
+        for (int i = 1; i < n; ++i) {
+            const int h = qMax(tiles.at(i)->minimumGridSize().height(),
+                               (i == n - 1) ? qMax(eachH, totalRows - y) : eachH);
+            plan.append({tiles.at(i), QRect(leftW, y, rightW, h)});
+            y += h;
+        }
+    } else if (mode == QLatin1String("focus_first") && n >= 2) {
+        const int mainW = 160;
+        const int sideW = TileCanvas::kColumns - mainW;
+        plan.append({tiles.at(0), QRect(0, 0, mainW, qMax(tiles.at(0)->minimumGridSize().height(), totalRows))});
+        const int sideCount = n - 1;
+        const int eachH = qMax(16, totalRows / sideCount);
+        int y = 0;
+        for (int i = 1; i < n; ++i) {
+            const int h = qMax(tiles.at(i)->minimumGridSize().height(),
+                               (i == n - 1) ? qMax(eachH, totalRows - y) : eachH);
+            plan.append({tiles.at(i), QRect(mainW, y, sideW, h)});
+            y += h;
+        }
+    } else {
+        // 默认 "grid" 均匀网格
+        const int cols = (n <= 1) ? 1 : (n <= 4 ? 2 : 3);
+        const int rows = (n + cols - 1) / cols;
+        const int baseW = TileCanvas::kColumns / cols;
+        const int rowH = qMax(20, totalRows / rows);
+        int y = 0;
+        for (int r = 0; r < rows; ++r) {
+            int maxRowH = rowH;
+            for (int c = 0; c < cols; ++c) {
+                const int idx = r * cols + c;
+                if (idx >= n) break;
+                maxRowH = qMax(maxRowH, tiles.at(idx)->minimumGridSize().height());
+            }
+            int x = 0;
+            for (int c = 0; c < cols; ++c) {
+                const int idx = r * cols + c;
+                if (idx >= n) break;
+                const int w = (c == cols - 1 || idx == n - 1) ? (TileCanvas::kColumns - x) : baseW;
+                plan.append({tiles.at(idx), QRect(x, y, w, maxRowH)});
+                x += w;
+            }
+            y += maxRowH;
+        }
+    }
+
+    return canvas->arrangeTiles(plan, true);
+}
+
+bool Workspace::updateTileAt(int pageIndex, int tileIndex, const QString &newTitle, const QJsonObject &settingsPatch,
+                             bool mergeSettings, QString *error)
+{
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    if (tileIndex < 0 || tileIndex >= tiles.size()) {
+        if (error) *error = tr("控件序号无效");
+        return false;
+    }
+    Tile *tile = tiles.at(tileIndex);
+    QJsonObject json = tile->toJson();
+    if (!newTitle.trimmed().isEmpty())
+        json.insert(QStringLiteral("title"), newTitle.trimmed());
+    if (!settingsPatch.isEmpty() || !mergeSettings) {
+        if (mergeSettings) {
+            QJsonObject merged = json.value(QStringLiteral("settings")).toObject();
+            for (auto it = settingsPatch.begin(); it != settingsPatch.end(); ++it)
+                merged.insert(it.key(), it.value());
+            json.insert(QStringLiteral("settings"), merged);
+        } else {
+            json.insert(QStringLiteral("settings"), settingsPatch);
+        }
+    }
+    tile->loadJson(json);
+    return true;
+}
+
+bool Workspace::removeTileAt(int pageIndex, int tileIndex, QString *error)
+{
+    if (m_layoutLocked) {
+        if (error) *error = tr("工作台布局已锁定");
+        return false;
+    }
+    const int targetPage = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(targetPage);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    if (tileIndex < 0 || tileIndex >= tiles.size()) {
+        if (error) *error = tr("控件序号无效");
+        return false;
+    }
+    canvas->closeTile(tiles.at(tileIndex));
+    return true;
+}
+
+bool Workspace::undoLayout()
+{
+    if (!m_layoutHistory || !m_layoutHistory->canUndo())
+        return false;
+    m_layoutHistory->undo();
+    return true;
+}
+
+bool Workspace::redoLayout()
+{
+    if (!m_layoutHistory || !m_layoutHistory->canRedo())
+        return false;
+    m_layoutHistory->redo();
+    return true;
 }

@@ -19,6 +19,7 @@
 #include "ui/customprotocoldialog.h"
 #include "ui/glowfader.h"
 #include "ui/theme.h"
+#include "ui/workspace.h"
 
 ConnectionPanel *MainWindow::currentPanel() const
 {
@@ -139,6 +140,12 @@ void MainWindow::updateConnectionState()
     updateBrandGlow();  // 字色变了，外面的光晕也跟着换颜色
 
     m_statsLabel->clear();
+
+    if (m_workspace) {
+        const QString desc = source ? source->description()
+                                    : (pending ? pending->description() : QString());
+        m_workspace->setConnectionState(open, pending != nullptr, desc);
+    }
 }
 
 // 「协议」下拉框：内置三项 + 用户保存的自定义协议。

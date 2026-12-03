@@ -9,8 +9,11 @@
 
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
+#include "data/appplugin.h"
+#include "data/tileextension.h"
 #include "ui/agentpanel.h"
 #include "ui/pluginmanager.h"
+#include "ui/pluginmarketplacedialog.h"
 
 #include <QCoreApplication>
 #include <QApplication>
@@ -685,6 +688,7 @@ void MainWindow::openSettingsDialog(bool focusAi)
     };
     actions.pluginsLoaded = [this] { return m_plugins->loaded(); };
     actions.pluginErrors = [this] { return m_plugins->errors(); };
+    actions.openPluginMarketplace = [this] { openPluginMarketplace(); };
     actions.serverConfig = [this] { return m_bridge->config(); };
     actions.setServerConfig = [this](const ServerBridge::Config &config) {
         config.save();
@@ -708,6 +712,18 @@ void MainWindow::openSettingsDialog(bool focusAi)
     dialog.exec();
     if (m_agentPanel)
         m_agentPanel->refreshConfig();
+}
+
+void MainWindow::openPluginMarketplace()
+{
+    if (!m_appPlugins)
+        return;
+    PluginMarketplaceDialog dialog(m_appPlugins, this);
+    connect(&dialog, &PluginMarketplaceDialog::openPluginInSidebarRequested, this, [this](const QString &id) {
+        if (m_sidebar)
+            m_sidebar->switchToAppPlugin(id);
+    });
+    dialog.exec();
 }
 
 void MainWindow::setupTitleBar(QToolBar *bar)
@@ -843,6 +859,11 @@ void MainWindow::setupCentralArea()
     m_plugins = new PluginManager(this);
     m_plugins->load(PluginManager::defaultFolders());
     m_workspace->setPlugins(m_plugins);
+    m_customTiles = new TileExtensionStore(QString(), this);
+    m_customTiles->reload();
+    m_workspace->setCustomTiles(m_customTiles);
+    m_appPlugins = new AppPluginStore(QString(), this);
+    m_appPlugins->reload();
     refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
     for (const QString &line : m_plugins->loaded())
         qInfo().noquote() << tr("已加载插件：%1").arg(line);
@@ -859,79 +880,18 @@ void MainWindow::setupCentralArea()
     auto *channelPanel = new ChannelPanel(m_store, m_functions, this);
     channelPanel->setChannelProfiles(m_workspace->channelProfiles());
     channelPanel->setTimeWindow(m_workspace->timeWindow());  // 设了 Δt 时列表里多一行「帧间隔」
-    Ai::ToolHost agentHost;
-    agentHost.automation = m_automation;
-    agentHost.commands = m_commands;
-    agentHost.files = m_files;
-    agentHost.readChannels = [this]() {
-        QList<QPair<QString, double>> list;
-        if (!m_store)
-            return list;
-        list.reserve(m_store->count());
-        for (int i = 0; i < m_store->count(); ++i) {
-            const auto &ch = m_store->channel(i);
-            list.append({ch.name, double(m_store->latestValue(i))});
-        }
-        return list;
-    };
-    agentHost.readRecentTerminal = [this](int maxLines) {
-        if (maxLines <= 0 || m_recentTerminalLines.isEmpty())
-            return QStringList{};
-        const int start = qMax(0, int(m_recentTerminalLines.size()) - maxLines);
-        return m_recentTerminalLines.mid(start);
-    };
-    agentHost.sendToDevice = [this](const QString &data, bool isHex, const QByteArray &lineEnding, QString *error) {
-        if (!activeSource()) {
-            if (error)
-                *error = tr("未连接设备，无法发送指令");
-            return false;
-        }
-        Command cmd;
-        cmd.format = isHex ? Command::Format::Hex : Command::Format::Text;
-        cmd.content = data;
-        cmd.lineEnding = lineEnding;
-        bool ok = false;
-        const QByteArray bytes = cmd.payload(&ok);
-        if (!ok || bytes.isEmpty()) {
-            if (error)
-                *error = isHex ? tr("十六进制格式无效") : tr("指令内容为空");
-            return false;
-        }
-        // 跟手动发送一样：流程运行中按「流程运行期间手动发送」的设置先确认
-        const QString shown = isHex ? QString::fromLatin1(bytes.toHex(' ').toUpper()) : data;
-        if (!confirmManualSend(shown)) {
-            if (error)
-                *error = tr("流程正在运行，用户取消了发送");
-            return false;
-        }
-        sendBytes(bytes, shown);
-        return true;
-    };
-    agentHost.isFlowRunning = [this] { return m_runner && m_runner->isRunning(); };
-    agentHost.startFlow = [this](const QString &flowId, QString *error) {
-        if (!m_automation || !m_automation->findFlow(flowId)) {
-            if (error)
-                *error = tr("找不到指定流程");
-            return false;
-        }
-        if (!activeSource()) {
-            if (error)
-                *error = tr("未连接设备，无法运行流程");
-            return false;
-        }
-        if (m_runner && m_runner->isRunning()) {
-            if (error)
-                *error = tr("已有流程正在运行");
-            return false;
-        }
-        startFlow(flowId);
-        return true;
-    };
-    m_agentPanel = new AgentPanel(agentHost, this);
+    m_agentPanel = new AgentPanel(makeAgentHost(), this);
     connect(m_agentPanel, &AgentPanel::configureRequested, this, [this] { openSettingsDialog(true); });
 
     m_sidebar = new SideBar(channelPanel, m_commandPanel, m_flowPanel,
                             m_filePanel, m_agentPanel, this);
+    m_sidebar->syncAppPlugins(m_appPlugins, m_store);
+    connect(m_appPlugins, &AppPluginStore::changed, this, [this] {
+        if (m_sidebar)
+            m_sidebar->syncAppPlugins(m_appPlugins, m_store);
+    });
+    connect(m_sidebar, &SideBar::openMarketplaceRequested, this, &MainWindow::openPluginMarketplace);
+    connect(m_sidebar, &SideBar::pluginCommandRequested, this, &MainWindow::sendToDevice);
 
     // 只收起一边时用的展开按钮：工作台收起时 » 在侧边栏左上角，侧边栏收起时 « 在工作台右上角
     auto *expandWorkspace = new QToolButton(this);

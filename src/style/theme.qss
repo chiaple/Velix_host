@@ -1256,3 +1256,101 @@ QPushButton#recordButton {
     padding: 6px;
     min-width: 20px;
 }
+
+/* ---------- AI 助手面板 ---------- */
+
+QFrame#aiComposer {
+    background: @inputBg;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
+QFrame#aiComposer[focused="true"] {
+    border-color: @accent;
+}
+
+QPlainTextEdit#aiPromptInput {
+    background: transparent;
+    border: none;
+    border-radius: 0px;
+    padding: 2px 2px;
+}
+
+QPlainTextEdit#aiPromptInput:focus {
+    border: none;
+}
+
+QPushButton[role="aiGhost"],
+QToolButton[role="aiGhost"] {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 3px 6px;
+    color: @mutedText;
+    font-size: 12px;
+    min-height: 16px;
+}
+
+QPushButton[role="aiGhost"]:hover,
+QToolButton[role="aiGhost"]:hover {
+    background: @buttonHoverBg;
+    color: @text;
+}
+
+QPushButton[role="aiGhost"]:pressed,
+QToolButton[role="aiGhost"]:pressed,
+QToolButton[role="aiGhost"]:open {
+    background: @buttonPressedBg;
+    color: @text;
+}
+
+QToolButton[role="aiGhost"]::menu-indicator {
+    image: none;
+    width: 0px;
+}
+
+QPushButton[role="aiGhost"][unconfigured="true"] {
+    color: @warning;
+}
+
+QPushButton#aiSendButton {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 0px;
+    color: @mutedText;
+    font-size: 14px;
+    font-weight: 600;
+    min-height: 0px;
+}
+
+QPushButton#aiSendButton:hover {
+    background: @buttonHoverBg;
+    color: @text;
+}
+
+QPushButton#aiSendButton[hasText="true"] {
+    background: @accentSoft;
+    color: @accent;
+}
+
+QPushButton#aiSendButton[hasText="true"]:hover {
+    background: @accent;
+    color: @onAccent;
+}
+
+QPushButton#aiSendButton[busy="true"] {
+    background: @dangerSoft;
+    color: @danger;
+    font-size: 11px;
+}
+
+QPushButton#aiSendButton[busy="true"]:hover {
+    background: @dangerSoftHover;
+    color: @danger;
+}
+
+QPushButton#aiSendButton:disabled {
+    color: @disabledText;
+    background: transparent;
+}

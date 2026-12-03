@@ -144,6 +144,17 @@ QPixmap preview(const QString &type, qreal ratio)
         p.setPen(QPen(accent, 2));
         p.setBrush(type == "imagecontour" ? QBrush(Qt::NoBrush) : QBrush(accent));
         p.drawPolygon(shape);
+    } else if (type.startsWith(QLatin1String("custom:"))) {
+        p.setPen(QPen(accent, 1.8));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(QRectF(44, 24, 152, 84), 8, 8);
+        line({44, 44}, {196, 44}, grid);
+        p.setBrush(accent);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(56, 34), 3, 3);
+        p.drawEllipse(QPointF(66, 34), 3, 3);
+        p.drawEllipse(QPointF(76, 34), 3, 3);
+        label({44, 48, 152, 56}, QStringLiteral("</>"), 24);
     } else if (type == "particles") {
         for (int i = 0; i < 48; ++i) {
             const double a = i * 6.283185307 / 48;
@@ -228,9 +239,15 @@ TileCatalogDialog::TileCatalogDialog(const QList<TileCatalogEntry> &entries, QWi
     m_add->setObjectName(QStringLiteral("catalogAdd"));
     m_add->setDefault(true);
     m_add->setProperty("role", "primary");
+    m_studioBtn = new QPushButton(tr("自定义控件开发…"), this);
+    m_studioBtn->hide();
+    m_importBtn = new QPushButton(tr("导入控件…"), this);
+    m_importBtn->hide();
     auto *cancel = new QPushButton(tr("取消"), this);
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(m_count);
+    bottom->addWidget(m_studioBtn);
+    bottom->addWidget(m_importBtn);
     bottom->addStretch();
     bottom->addWidget(cancel);
     bottom->addWidget(m_add);
@@ -261,6 +278,68 @@ QString TileCatalogDialog::selectedType() const
 {
     const auto *item = m_tiles->currentItem();
     return item && !item->isHidden() ? item->data(Qt::UserRole).toString() : QString();
+}
+
+void TileCatalogDialog::setEntries(const QList<TileCatalogEntry> &entries)
+{
+    const QString prevCategory = m_categories->currentItem() ? m_categories->currentItem()->text() : QString();
+    const QString prevType = selectedType();
+    m_entries = entries;
+
+    m_categories->blockSignals(true);
+    m_categories->clear();
+    m_categories->addItem(tr("全部控件"));
+    QStringList categories;
+    int restoreCatRow = 0;
+    for (const auto &entry : m_entries) {
+        if (!categories.contains(entry.category)) {
+            categories.append(entry.category);
+            m_categories->addItem(entry.category);
+            if (entry.category == prevCategory)
+                restoreCatRow = m_categories->count() - 1;
+        }
+    }
+    m_categories->setCurrentRow(restoreCatRow);
+    m_categories->blockSignals(false);
+
+    m_tiles->clear();
+    int restoreTileRow = -1;
+    for (int i = 0; i < m_entries.size(); ++i) {
+        const auto &entry = m_entries[i];
+        auto *item = new QListWidgetItem(entry.title, m_tiles);
+        item->setData(Qt::UserRole, entry.type);
+        item->setToolTip(entry.description);
+        item->setSizeHint(QSize(260, 174));
+        item->setTextAlignment(Qt::AlignHCenter);
+        if (entry.type == prevType)
+            restoreTileRow = i;
+    }
+    refreshPreviews();
+    if (restoreTileRow >= 0)
+        m_tiles->setCurrentRow(restoreTileRow);
+    filter();
+}
+
+void TileCatalogDialog::setCustomTileActions(std::function<void()> openStudio, std::function<void()> importTile)
+{
+    if (m_studioBtn) {
+        disconnect(m_studioBtn, &QPushButton::clicked, nullptr, nullptr);
+        if (openStudio) {
+            connect(m_studioBtn, &QPushButton::clicked, this, [openStudio] { openStudio(); });
+            m_studioBtn->show();
+        } else {
+            m_studioBtn->hide();
+        }
+    }
+    if (m_importBtn) {
+        disconnect(m_importBtn, &QPushButton::clicked, nullptr, nullptr);
+        if (importTile) {
+            connect(m_importBtn, &QPushButton::clicked, this, [importTile] { importTile(); });
+            m_importBtn->show();
+        } else {
+            m_importBtn->hide();
+        }
+    }
 }
 void TileCatalogDialog::refreshPreviews()
 {

@@ -340,6 +340,31 @@ QJsonObject Client::buildAnthropicPayload(const Config &config, const QList<Mess
 {
     QString systemText;
     QJsonArray msgArr;
+    auto appendUserBlocks = [&msgArr](const QJsonArray &blocks) {
+        if (blocks.isEmpty())
+            return;
+        if (!msgArr.isEmpty() && msgArr.last().toObject().value(QStringLiteral("role")).toString() == QLatin1String("user")) {
+            QJsonObject prev = msgArr.last().toObject();
+            const QJsonValue prevContent = prev.value(QStringLiteral("content"));
+            QJsonArray merged;
+            if (prevContent.isArray()) {
+                merged = prevContent.toArray();
+            } else {
+                const QString text = prevContent.toString();
+                if (!text.isEmpty())
+                    merged.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                                              {QStringLiteral("text"), text}});
+            }
+            for (const QJsonValue &b : blocks)
+                merged.append(b);
+            prev.insert(QStringLiteral("content"), merged);
+            msgArr.replace(msgArr.size() - 1, prev);
+            return;
+        }
+        msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
+                                  {QStringLiteral("content"), blocks}});
+    };
+
     for (int i = 0; i < messages.size(); ++i) {
         const Message &m = messages.at(i);
         if (m.role == QLatin1String("system")) {
@@ -362,31 +387,49 @@ QJsonObject Client::buildAnthropicPayload(const Config &config, const QList<Mess
                 ++j;
             }
             i = j - 1;
-            msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("user")},
-                                      {QStringLiteral("content"), results}});
+            appendUserBlocks(results);
             continue;
         }
-        if (m.role == QLatin1String("assistant") && !m.anthropicContent.isEmpty()) {
-            // 接口返回的内容块原样传回(思考块的签名绑定了对话内容，不能删改)
-            msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
-                                      {QStringLiteral("content"), m.anthropicContent}});
-            continue;
-        }
-        if (m.role == QLatin1String("assistant") && !m.toolCalls.isEmpty()) {
-            QJsonArray content;
-            if (!m.content.isEmpty())
-                content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
-                                           {QStringLiteral("text"), m.content}});
-            for (const ToolCall &tc : m.toolCalls) {
-                content.append(QJsonObject{
-                    {QStringLiteral("type"), QStringLiteral("tool_use")},
-                    {QStringLiteral("id"), tc.id},
-                    {QStringLiteral("name"), tc.name},
-                    {QStringLiteral("input"), tc.arguments},
-                });
+        if (m.role == QLatin1String("assistant")) {
+            if (!m.anthropicContent.isEmpty()) {
+                // 接口返回的内容块原样传回(思考块的签名绑定了对话内容，不能删改)
+                msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                          {QStringLiteral("content"), m.anthropicContent}});
+                continue;
             }
+            if (!m.toolCalls.isEmpty()) {
+                QJsonArray content;
+                if (!m.content.isEmpty())
+                    content.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                                               {QStringLiteral("text"), m.content}});
+                for (const ToolCall &tc : m.toolCalls) {
+                    content.append(QJsonObject{
+                        {QStringLiteral("type"), QStringLiteral("tool_use")},
+                        {QStringLiteral("id"), tc.id},
+                        {QStringLiteral("name"), tc.name},
+                        {QStringLiteral("input"), tc.arguments},
+                    });
+                }
+                msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
+                                          {QStringLiteral("content"), content}});
+                continue;
+            }
+            if (m.content.isEmpty())
+                continue;
             msgArr.append(QJsonObject{{QStringLiteral("role"), QStringLiteral("assistant")},
-                                      {QStringLiteral("content"), content}});
+                                      {QStringLiteral("content"), m.content}});
+            continue;
+        }
+        if (m.role == QLatin1String("user")) {
+            if (!msgArr.isEmpty() && msgArr.last().toObject().value(QStringLiteral("role")).toString() == QLatin1String("user")) {
+                QJsonArray textBlock;
+                if (!m.content.isEmpty())
+                    textBlock.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                                                 {QStringLiteral("text"), m.content}});
+                appendUserBlocks(textBlock);
+            } else {
+                msgArr.append(QJsonObject{{QStringLiteral("role"), m.role}, {QStringLiteral("content"), m.content}});
+            }
             continue;
         }
         msgArr.append(QJsonObject{{QStringLiteral("role"), m.role}, {QStringLiteral("content"), m.content}});

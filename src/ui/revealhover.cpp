@@ -68,7 +68,7 @@ public:
             }
         }
         m_entries.append({widget, radius, cornerRadius, false, {}});
-        widget->installEventFilter(this);
+        widget->installEventFilter(m_widgetFilter);
     }
 
     void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
@@ -87,8 +87,8 @@ public:
         overlay->show();
         overlay->raise();
         m_entries.append({widget, radius, cornerRadius, false, overlay});
-        widget->installEventFilter(this);   // 跟着改变大小、新加子控件时回到最上层
-        overlay->installEventFilter(this);  // 在覆盖层的绘制里画亮边
+        widget->installEventFilter(m_widgetFilter);   // 跟着改变大小、新加子控件时回到最上层
+        overlay->installEventFilter(m_widgetFilter);  // 在覆盖层的绘制里画亮边
     }
 
 protected:
@@ -109,37 +109,58 @@ protected:
                 clearCursor();
             return false;
 
-        case QEvent::Paint:
-            if (auto *w = qobject_cast<QWidget *>(watched))
-                paintIfRegistered(w);
-            return false;
-
-        case QEvent::Resize:
-            if (auto *w = qobject_cast<QWidget *>(watched))
-                if (QWidget *overlay = overlayOf(w))
-                    overlay->setGeometry(w->rect());
-            return false;
-
-        case QEvent::ChildAdded:
-            if (auto *w = qobject_cast<QWidget *>(watched)) {
-                if (QWidget *overlay = overlayOf(w)) {
-                    // 子控件可能是在构造之后加进来的(子类的内容)：等它们都加完再回到最上层
-                    QPointer<QWidget> guard(overlay);
-                    QTimer::singleShot(0, overlay, [guard] {
-                        if (guard)
-                            guard->raise();
-                    });
-                }
-            }
-            return false;
-
         default:
             return false;
         }
     }
 
 private:
-    explicit RevealTracker(QObject *parent) : QObject(parent) {}
+    class WidgetFilter : public QObject
+    {
+    public:
+        explicit WidgetFilter(RevealTracker *owner) : QObject(owner), m_owner(owner) {}
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            switch (event->type()) {
+            case QEvent::Paint:
+                if (auto *w = qobject_cast<QWidget *>(watched))
+                    m_owner->paintIfRegistered(w);
+                return false;
+
+            case QEvent::Resize:
+                if (auto *w = qobject_cast<QWidget *>(watched))
+                    if (QWidget *overlay = m_owner->overlayOf(w))
+                        overlay->setGeometry(w->rect());
+                return false;
+
+            case QEvent::ChildAdded:
+                if (auto *w = qobject_cast<QWidget *>(watched)) {
+                    if (QWidget *overlay = m_owner->overlayOf(w)) {
+                        // 子控件可能是在构造之后加进来的(子类的内容)：等它们都加完再回到最上层
+                        QPointer<QWidget> guard(overlay);
+                        QTimer::singleShot(0, overlay, [guard] {
+                            if (guard)
+                                guard->raise();
+                        });
+                    }
+                }
+                return false;
+
+            default:
+                return false;
+            }
+        }
+
+    private:
+        RevealTracker *m_owner;
+    };
+
+    explicit RevealTracker(QObject *parent)
+        : QObject(parent)
+        , m_widgetFilter(new WidgetFilter(this))
+    {}
 
     static bool isNear(QWidget *w, const QPoint &globalPos, qreal radius)
     {
@@ -233,6 +254,7 @@ private:
         }
     }
 
+    WidgetFilter *m_widgetFilter = nullptr;
     QVector<Entry> m_entries;
     QPoint m_cursorGlobal;
     bool m_hasCursor = false;

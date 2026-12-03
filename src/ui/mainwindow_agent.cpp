@@ -1,0 +1,1091 @@
+// MainWindow 对接 AI 全权助手的宿主实现（非阻塞操作软件内全部功能，避免在 velixcore 中引入界面依赖）
+#include "ui/mainwindow.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSettings>
+#include <QStatusBar>
+#include <QUuid>
+
+#include "ai/agenttools.h"
+#include "automation/automationstore.h"
+#include "automation/flowrunner.h"
+#include "automation/profilestore.h"
+#include "comm/csvsource.h"
+#include "comm/customprotocolstore.h"
+#include "comm/datasource.h"
+#include "comm/filetransfer.h"
+#include "comm/recording.h"
+#include "comm/recordingframes.h"
+#include "comm/replaysource.h"
+#include "comm/serverbridge.h"
+#include "comm/streamdecoder.h"
+#include "data/channelsender.h"
+#include "data/channelstore.h"
+#include "data/commandloop.h"
+#include "data/commandstore.h"
+#include "data/configbundle.h"
+#include "data/csvexport.h"
+#include "data/filestore.h"
+#include "data/framelog.h"
+#include "data/functionmanager.h"
+#include "data/mdfexport.h"
+#include "data/safeconfigfile.h"
+#include "data/timewindow.h"
+#include "ui/commandpanel.h"
+#include "ui/connection/connectionpanel.h"
+#include "ui/consolepanel.h"
+#include "ui/helptext.h"
+#include "ui/sidebar.h"
+#include "ui/smoothing.h"
+#include "ui/theme.h"
+#include "ui/workspace.h"
+
+namespace {
+
+void mergeJsonObject(QJsonObject &dst, const QJsonObject &patch)
+{
+    for (auto it = patch.constBegin(); it != patch.constEnd(); ++it) {
+        if (it.value().isObject() && dst.value(it.key()).isObject()) {
+            QJsonObject nested = dst.value(it.key()).toObject();
+            mergeJsonObject(nested, it.value().toObject());
+            dst.insert(it.key(), nested);
+        } else {
+            dst.insert(it.key(), it.value());
+        }
+    }
+}
+
+int resolveTileIndex(const QJsonObject &layout, int pageIdx, const QJsonValue &tileVal, QString *error)
+{
+    const QJsonArray pages = layout.value(QStringLiteral("pages")).toArray();
+    if (pageIdx < 0 || pageIdx >= pages.size()) {
+        if (error) *error = QObject::tr("工作台页面序号无效");
+        return -1;
+    }
+    const QJsonArray tiles = pages.at(pageIdx).toObject().value(QStringLiteral("tiles")).toArray();
+    if (tileVal.isDouble()) {
+        const int idx = tileVal.toInt(-1);
+        if (idx >= 0 && idx < tiles.size())
+            return idx;
+    }
+    const QString s = tileVal.toString().trimmed();
+    bool ok = false;
+    const int idx = s.toInt(&ok);
+    if (ok && idx >= 0 && idx < tiles.size())
+        return idx;
+    for (int i = 0; i < tiles.size(); ++i) {
+        if (tiles.at(i).toObject().value(QStringLiteral("title")).toString().compare(s, Qt::CaseInsensitive) == 0)
+            return i;
+    }
+    for (int i = 0; i < tiles.size(); ++i) {
+        if (tiles.at(i).toObject().value(QStringLiteral("title")).toString().contains(s, Qt::CaseInsensitive))
+            return i;
+    }
+    if (error) *error = QObject::tr("找不到工作台控件「%1」").arg(s);
+    return -1;
+}
+
+QList<ConfigBundle::Part> parseConfigParts(const QJsonArray &arr)
+{
+    if (arr.isEmpty())
+        return ConfigBundle::allParts();
+    QList<ConfigBundle::Part> out;
+    for (const QJsonValue &v : arr) {
+        const QString k = v.toString().trimmed().toLower();
+        for (ConfigBundle::Part p : ConfigBundle::allParts()) {
+            if (ConfigBundle::key(p).compare(k, Qt::CaseInsensitive) == 0 && !out.contains(p))
+                out.append(p);
+        }
+    }
+    return out.isEmpty() ? ConfigBundle::allParts() : out;
+}
+
+} // namespace
+
+bool MainWindow::startRecordingTo(const QString &path, QString *error)
+{
+    if (m_recorder->isRecording()) {
+        if (error) *error = tr("正在录制到 %1").arg(m_recorder->path());
+        return false;
+    }
+    QString target = path.trimmed();
+    if (target.isEmpty()) {
+        const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"));
+        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 录制 %1.vxrec").arg(stamp);
+    } else if (!target.endsWith(QLatin1String(".vxrec"), Qt::CaseInsensitive)) {
+        target += QStringLiteral(".vxrec");
+    }
+    QDir().mkpath(QFileInfo(target).absolutePath());
+
+    QJsonObject metadata;
+    metadata.insert(QStringLiteral("virtualTimeOrigin"), m_functions->currentTime());
+    metadata.insert(QStringLiteral("functions"), m_functions->functions());
+    metadata.insert(QStringLiteral("frameIntervalUs"), m_workspace->timeWindow()->frameIntervalUs());
+    QJsonArray channelMeta;
+    for (int c = 0; c < m_store->actualChannelCount(); ++c) {
+        const auto &channel = m_store->channel(m_store->actualChannelIndex(c));
+        channelMeta.append(QJsonObject{{QStringLiteral("name"), channel.deviceName},
+                                       {QStringLiteral("unit"), channel.deviceUnit}});
+    }
+    metadata.insert(QStringLiteral("channelMeta"), channelMeta);
+    const QString key = m_protocolBox ? m_protocolBox->currentData().toString() : QString();
+    QJsonObject custom;
+    if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
+        if (const CustomProtocolDefinition *definition = m_customProtocols->find(key.mid(7)))
+            custom = definition->toJson();
+    }
+    const QJsonObject protocol = RecordingFrames::protocolMetadata(key, custom);
+    for (auto it = protocol.begin(); it != protocol.end(); ++it)
+        metadata.insert(it.key(), it.value());
+
+    if (!m_recorder->start(target, metadata, error))
+        return false;
+
+    m_lastRecordedEvent.clear();
+    m_lastRecordedEventMs = -1000;
+    m_console->appendInfo(tr("开始录制到 %1").arg(target));
+    if (QSettings().value(QStringLiteral("data/recordCsv"), false).toBool()) {
+        const QFileInfo info(target);
+        const QString csvPath = info.dir().filePath(info.completeBaseName() + QStringLiteral(".csv"));
+        QString csvError;
+        if (m_csvStream.start(csvPath, *m_store, &csvError)) {
+            if (!m_csvTimer) {
+                m_csvTimer = new QTimer(this);
+                connect(m_csvTimer, &QTimer::timeout, this, &MainWindow::flushCsvStream);
+            }
+            m_csvTimer->start(200);
+            m_console->appendInfo(tr("同时把通道数据写进 %1").arg(csvPath));
+        }
+    }
+    updateRecordButton();
+    return true;
+}
+
+bool MainWindow::stopRecordingSession(QString *summary, QString *error)
+{
+    if (!m_recorder->isRecording()) {
+        if (error) *error = tr("当前没有在录制");
+        return false;
+    }
+    m_recorder->stop();
+    const QString recSummary = tr("录制结束，存在 %1(%L2 字节)").arg(m_recorder->path()).arg(m_recorder->bytesRecorded());
+    m_console->appendInfo(recSummary);
+    if (m_csvStream.isActive()) {
+        m_csvTimer->stop();
+        waitForFunctions(tr("停止录制"));
+        m_csvStream.stop(*m_store, m_workspace->timeWindow()->frameIntervalUs());
+        m_console->appendInfo(tr("CSV 存在 %1(%L2 行)").arg(m_csvStream.path()).arg(m_csvStream.rowsWritten()));
+    }
+    updateRecordButton();
+    if (summary) *summary = recSummary;
+    return true;
+}
+
+bool MainWindow::addRecordingMarkerText(const QString &text, QString *error)
+{
+    if (!m_recorder->isRecording()) {
+        if (error) *error = tr("请先开始录制");
+        return false;
+    }
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty()) {
+        if (error) *error = tr("标记内容不能为空");
+        return false;
+    }
+    if (!m_recorder->addMarker(trimmed, QStringLiteral("manual"), error))
+        return false;
+    updateRecordButton();
+    statusBar()->showMessage(tr("已标记：%1").arg(trimmed), 3000);
+    return true;
+}
+
+bool MainWindow::exportCsvTo(const QString &path, const QList<int> &channels, qint64 firstFrame, qint64 lastFrame,
+                             QString *summary, QString *error)
+{
+    if (m_store->bufferedFrames() == 0) {
+        if (error) *error = tr("当前缓冲区没有可导出的数据");
+        return false;
+    }
+    QString target = path.trimmed();
+    if (target.isEmpty()) {
+        const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 数据 %1.csv").arg(stamp);
+    }
+    const bool mdf = target.endsWith(QLatin1String(".mf4"), Qt::CaseInsensitive);
+    if (!mdf && !target.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive))
+        target += QStringLiteral(".csv");
+    QDir().mkpath(QFileInfo(target).absolutePath());
+
+    QList<int> cols = channels;
+    if (cols.isEmpty()) {
+        for (int i = 0; i < m_store->count(); ++i)
+            cols.append(i);
+    }
+    const CsvExport::Range allRange = CsvExport::bufferedRange(*m_store);
+    const CsvExport::Range req{firstFrame >= 0 ? firstFrame : allRange.first,
+                               lastFrame >= 0 ? lastFrame : allRange.last};
+    waitForFunctions(tr("导出数据"));
+    const CsvExport::Range range = CsvExport::clampToBuffer(*m_store, req);
+
+    QSaveFile file(target);
+    QString err;
+    if (!file.open(QIODevice::WriteOnly)) {
+        err = file.errorString();
+    } else if (mdf) {
+        const TimeWindow *window = m_workspace->timeWindow();
+        auto timeFn = [window](qint64 frame) {
+            return window->hasFrameInterval() ? window->timeOfFrame(double(frame)) : double(frame);
+        };
+        if (!MdfExport::write(*m_store, cols, range, &file, &err, timeFn) || !file.commit())
+            err = err.isEmpty() ? file.errorString() : err;
+    } else if (!CsvExport::write(*m_store, cols, range, &file, &err, m_workspace->timeWindow()->frameIntervalUs())
+               || !file.commit()) {
+        err = err.isEmpty() ? file.errorString() : err;
+    }
+    if (!err.isEmpty()) {
+        if (error) *error = err;
+        return false;
+    }
+    const QString msg = tr("已导出 %1 帧 × %2 个通道到 %3").arg(range.count()).arg(cols.size()).arg(target);
+    m_console->appendInfo(msg);
+    if (summary) *summary = msg;
+    return true;
+}
+
+bool MainWindow::sendFileNonInteractive(const QString &fileIdOrKey, const QString &protocol, QString *error)
+{
+    int index = m_files->indexOf(fileIdOrKey);
+    if (index < 0)
+        index = m_files->find(fileIdOrKey, FileStore::Match::Any, error);
+    if (index < 0) {
+        if (error && error->isEmpty())
+            *error = tr("找不到文件「%1」").arg(fileIdOrKey);
+        return false;
+    }
+    const FileEntry file = m_files->at(index);
+    TransferOptions options;
+    const QJsonObject last = QJsonDocument::fromJson(
+        QSettings().value(QStringLiteral("transfer/lastManual")).toByteArray()).object();
+    if (!last.isEmpty())
+        TransferOptions::fromJson(last, options, nullptr);
+    else if (file.hasLegacyOptions)
+        options = file.legacyOptions;
+    if (!protocol.trimmed().isEmpty()) {
+        TransferOptions::Protocol proto;
+        if (!TransferOptions::protocolFromName(protocol.trimmed().toLower(), &proto)) {
+            if (error) *error = tr("未知传输协议：%1").arg(protocol);
+            return false;
+        }
+        options.protocol = proto;
+    }
+    const QString label = tr("%1 · %2").arg(file.name, options.describe());
+    if (!confirmManualSend(label)) {
+        if (error) *error = tr("流程正在运行，用户取消了发送");
+        return false;
+    }
+    QByteArray data;
+    if (!file.read(&data, error))
+        return false;
+    return startTransfer(data, file.fileName(), options, label, false, error);
+}
+
+bool MainWindow::exportConfigTo(const QString &path, const QList<ConfigBundle::Part> &parts, QString *error)
+{
+    QString target = path.trimmed();
+    if (target.isEmpty())
+        target = QDir::homePath() + QCoreApplication::translate("MainWindow", "/Velix 配置.velix");
+    else if (!target.endsWith(QLatin1String(".velix"), Qt::CaseInsensitive))
+        target += QStringLiteral(".velix");
+    QDir().mkpath(QFileInfo(target).absolutePath());
+
+    const QJsonObject data = ConfigBundle::makeFile(collectConfig(parts));
+    if (!SafeConfigFile::write(target, data, error, false))
+        return false;
+    m_console->appendInfo(tr("配置已导出到 %1").arg(target));
+    return true;
+}
+
+bool MainWindow::importConfigNonInteractive(const QString &path, const QList<ConfigBundle::Part> &requested, QString *error)
+{
+    QFile file(path.trimmed());
+    QJsonParseError parseError;
+    const QJsonDocument doc = file.open(QIODevice::ReadOnly)
+                                  ? QJsonDocument::fromJson(file.readAll(), &parseError)
+                                  : QJsonDocument();
+    QString err = file.isOpen() ? parseError.errorString() : file.errorString();
+    file.close();
+    const QJsonObject parts = doc.isObject() ? ConfigBundle::parts(doc.object(), &err) : QJsonObject();
+    if (parts.isEmpty()) {
+        if (error) *error = err.isEmpty() ? tr("无法读取配置文件") : err;
+        return false;
+    }
+    QList<ConfigBundle::Part> toApply;
+    for (ConfigBundle::Part p : requested) {
+        if (parts.contains(ConfigBundle::key(p)))
+            toApply.append(p);
+    }
+    if (toApply.isEmpty()) {
+        if (error) *error = tr("配置文件中没有指定的部分");
+        return false;
+    }
+    const QString backupPath = layoutFilePath() + QStringLiteral(".before-import.velix");
+    QDir().mkpath(QFileInfo(backupPath).absolutePath());
+    if (!SafeConfigFile::write(backupPath, ConfigBundle::makeFile(collectConfig(ConfigBundle::allParts())),
+                               error, false))
+        return false;
+    applyConfig(parts, toApply);
+    saveState();
+    m_console->appendInfo(tr("已从 %1 导入配置").arg(path));
+    return true;
+}
+
+Ai::ToolHost MainWindow::makeAgentHost()
+{
+    Ai::ToolHost host;
+    host.automation = m_automation;
+    host.profiles = m_profiles;
+    host.commands = m_commands;
+    host.commandLoop = m_commandPanel ? m_commandPanel->loop() : nullptr;
+    host.files = m_files;
+    host.channels = m_store;
+    host.functions = m_functions;
+    host.protocols = m_customProtocols;
+    host.channelProfiles = m_workspace ? m_workspace->channelProfiles() : nullptr;
+    host.timeWindow = m_workspace ? m_workspace->timeWindow() : nullptr;
+    host.frameLog = m_frameLog;
+    host.customTiles = m_customTiles;
+
+    host.readChannels = [this]() {
+        QList<QPair<QString, double>> list;
+        if (!m_store)
+            return list;
+        list.reserve(m_store->count());
+        for (int i = 0; i < m_store->count(); ++i) {
+            const auto &ch = m_store->channel(i);
+            list.append({ch.name, double(m_store->latestValue(i))});
+        }
+        return list;
+    };
+
+    host.readRecentTerminal = [this](int maxLines) {
+        if (maxLines <= 0 || m_recentTerminalLines.isEmpty())
+            return QStringList{};
+        const int start = qMax(0, int(m_recentTerminalLines.size()) - maxLines);
+        return m_recentTerminalLines.mid(start);
+    };
+
+    host.readAppState = [this]() {
+        DataSource *active = activeSource();
+        DataSource *connecting = active ? nullptr : connectingSource();
+        QJsonArray connKinds;
+        QJsonObject connPanels;
+        for (ConnectionPanel *panel : std::as_const(m_panels)) {
+            connKinds.append(QJsonObject{{QStringLiteral("kind"), panel->key()},
+                                         {QStringLiteral("title"), panel->title()}});
+            connPanels.insert(panel->key(), panel->saveSettings());
+        }
+        QJsonArray protos;
+        if (m_protocolBox) {
+            for (int i = 0; i < m_protocolBox->count(); ++i) {
+                protos.append(QJsonObject{{QStringLiteral("key"), m_protocolBox->itemData(i).toString()},
+                                          {QStringLiteral("label"), m_protocolBox->itemText(i)}});
+            }
+        }
+        const QStringList tabIds = {QStringLiteral("channels"), QStringLiteral("commands"),
+                                    QStringLiteral("automation"), QStringLiteral("files"), QStringLiteral("ai")};
+        QJsonObject state{
+            {QStringLiteral("connection"), QJsonObject{
+                {QStringLiteral("status"), active ? QStringLiteral("connected")
+                                                  : (connecting ? QStringLiteral("connecting") : QStringLiteral("disconnected"))},
+                {QStringLiteral("currentKind"), currentPanel() ? currentPanel()->key() : QString()},
+                {QStringLiteral("description"), active ? active->description()
+                                                       : (connecting ? connecting->description() : QString())},
+                {QStringLiteral("availableKinds"), connKinds},
+                {QStringLiteral("panelSettings"), connPanels},
+            }},
+            {QStringLiteral("protocol"), QJsonObject{
+                {QStringLiteral("current"), m_protocolBox ? m_protocolBox->currentData().toString() : QString()},
+                {QStringLiteral("available"), protos},
+            }},
+            {QStringLiteral("recording"), QJsonObject{
+                {QStringLiteral("active"), m_recorder ? m_recorder->isRecording() : false},
+                {QStringLiteral("path"), m_recorder ? m_recorder->path() : QString()},
+                {QStringLiteral("elapsedMs"), m_recorder ? m_recorder->elapsedMs() : 0},
+                {QStringLiteral("bytes"), m_recorder ? m_recorder->bytesRecorded() : 0},
+            }},
+            {QStringLiteral("transfer"), QJsonObject{
+                {QStringLiteral("active"), m_transfer != nullptr},
+                {QStringLiteral("label"), m_transferLabel},
+            }},
+            {QStringLiteral("flowRunner"), QJsonObject{
+                {QStringLiteral("running"), m_runner ? m_runner->isRunning() : false},
+                {QStringLiteral("flowId"), m_runner ? m_runner->currentFlowId() : QString()},
+                {QStringLiteral("path"), m_runner ? m_runner->currentPath() : QString()},
+                {QStringLiteral("monitor"), m_runner ? m_runner->monitorText() : QString()},
+            }},
+            {QStringLiteral("sidebar"), QJsonObject{
+                {QStringLiteral("collapsed"), m_sidebar ? m_sidebar->isCollapsed() : false},
+                {QStringLiteral("tabIndex"), m_sidebar ? m_sidebar->currentTab() : 0},
+                {QStringLiteral("tab"), m_sidebar ? tabIds.value(m_sidebar->currentTab()) : QString()},
+            }},
+            {QStringLiteral("workspace"), QJsonObject{
+                {QStringLiteral("collapsed"), m_workspace ? m_workspace->isCollapsed() : false},
+                {QStringLiteral("presenting"), m_workspace ? m_workspace->isPresenting() : false},
+                {QStringLiteral("layoutLocked"), m_workspace ? m_workspace->isLayoutLocked() : false},
+                {QStringLiteral("currentPage"), m_workspace ? m_workspace->currentPageIndex() : 0},
+                {QStringLiteral("pageCount"), m_workspace ? m_workspace->pageCount() : 0},
+            }},
+            {QStringLiteral("terminal"), QJsonObject{
+                {QStringLiteral("terminalMode"), m_console ? m_console->terminalMode() : false},
+                {QStringLiteral("hexMode"), m_console ? m_console->hexMode() : false},
+                {QStringLiteral("quietMs"), m_console ? m_console->quietMs() : 0},
+                {QStringLiteral("idleFlushMs"), m_console ? m_console->idleFlushMs() : 0},
+            }},
+            {QStringLiteral("theme"), Theme::settings().toJson()},
+            {QStringLiteral("bufferCapacity"), m_store ? qint64(m_store->capacity()) : 0},
+            {QStringLiteral("helpTextShown"), HelpText::shown()},
+            {QStringLiteral("serverBridge"), m_bridge ? m_bridge->config().toJson() : QJsonObject{}},
+        };
+        return state;
+    };
+
+    host.readWorkspaceLayout = [this]() {
+        return m_workspace ? m_workspace->inspectLayout() : QJsonObject{};
+    };
+
+    host.sendToDevice = [this](const QString &data, bool isHex, const QByteArray &lineEnding, QString *error) {
+        if (!activeSource()) {
+            if (error) *error = tr("未连接设备，无法发送指令");
+            return false;
+        }
+        Command cmd;
+        cmd.format = isHex ? Command::Format::Hex : Command::Format::Text;
+        cmd.content = data;
+        cmd.lineEnding = lineEnding;
+        bool ok = false;
+        const QByteArray bytes = cmd.payload(&ok);
+        if (!ok || bytes.isEmpty()) {
+            if (error) *error = isHex ? tr("十六进制格式无效") : tr("指令内容为空");
+            return false;
+        }
+        const QString shown = isHex ? QString::fromLatin1(bytes.toHex(' ').toUpper()) : data;
+        if (!confirmManualSend(shown)) {
+            if (error) *error = tr("流程正在运行，用户取消了发送");
+            return false;
+        }
+        sendBytes(bytes, shown);
+        return true;
+    };
+
+    host.isFlowRunning = [this] { return m_runner && m_runner->isRunning(); };
+
+    host.startFlow = [this](const QString &flowId, QString *error) {
+        if (!m_automation || !m_automation->findFlow(flowId)) {
+            if (error) *error = tr("找不到指定流程");
+            return false;
+        }
+        if (!activeSource()) {
+            if (error) *error = tr("未连接设备，无法运行流程");
+            return false;
+        }
+        if (m_runner && m_runner->isRunning()) {
+            if (error) *error = tr("已有流程正在运行");
+            return false;
+        }
+        startFlow(flowId);
+        return true;
+    };
+
+    host.startFlowFromStep = [this](const QString &flowId, int fromStep, QString *error) {
+        if (!m_automation || !m_automation->findFlow(flowId)) {
+            if (error) *error = tr("找不到指定流程");
+            return false;
+        }
+        if (!activeSource()) {
+            if (error) *error = tr("未连接设备，无法运行流程");
+            return false;
+        }
+        if (m_runner && m_runner->isRunning()) {
+            if (error) *error = tr("已有流程正在运行");
+            return false;
+        }
+        startFlow(flowId, 0, QString(), QString(), fromStep);
+        return true;
+    };
+
+    host.stopFlow = [this] {
+        if (m_runner && m_runner->isRunning())
+            m_runner->stop();
+    };
+
+    host.controlConnection = [this](const QString &action, const QString &kind, const QJsonObject &settings,
+                                    const QString &protocol, QString *error) -> bool {
+        auto applyProtocolKey = [&](const QString &key) -> bool {
+            if (!m_protocolBox || key.isEmpty())
+                return true;
+            int idx = m_protocolBox->findData(key);
+            if (idx < 0) {
+                for (int i = 0; i < m_protocolBox->count(); ++i) {
+                    if (m_protocolBox->itemData(i).toString().compare(key, Qt::CaseInsensitive) == 0
+                        || m_protocolBox->itemText(i).compare(key, Qt::CaseInsensitive) == 0) {
+                        idx = i;
+                        break;
+                    }
+                }
+            }
+            if (idx < 0) {
+                if (error) *error = tr("找不到协议「%1」").arg(key);
+                return false;
+            }
+            m_protocolBox->setCurrentIndex(idx);
+            return true;
+        };
+
+        auto findPanelIndex = [&](const QString &k) -> int {
+            if (!m_connectionBox)
+                return -1;
+            const int idx = m_connectionBox->findData(k);
+            if (idx >= 0)
+                return idx;
+            for (int i = 0; i < m_panels.size(); ++i) {
+                if (m_panels.at(i)->key().compare(k, Qt::CaseInsensitive) == 0
+                    || m_panels.at(i)->title().compare(k, Qt::CaseInsensitive) == 0)
+                    return i;
+            }
+            return -1;
+        };
+
+        if (action == QLatin1String("disconnect")) {
+            if (DataSource *s = activeSource())
+                s->close();
+            else if (DataSource *c = connectingSource()) {
+                c->close();
+                updateConnectionState();
+            }
+            return true;
+        }
+        if (action == QLatin1String("set_protocol"))
+            return applyProtocolKey(protocol);
+
+        if (action == QLatin1String("configure") || action == QLatin1String("connect")) {
+            if (!kind.isEmpty()) {
+                const int idx = findPanelIndex(kind);
+                if (idx < 0) {
+                    if (error) *error = tr("未知连接方式「%1」").arg(kind);
+                    return false;
+                }
+                const bool busy = activeSource() != nullptr || connectingSource() != nullptr;
+                if (busy && idx != m_connectionBox->currentIndex()) {
+                    if (action == QLatin1String("connect")) {
+                        if (DataSource *s = activeSource()) s->close();
+                        if (DataSource *c = connectingSource()) c->close();
+                        updateConnectionState();
+                    } else {
+                        if (error) *error = tr("已连接设备，无法切换连接方式");
+                        return false;
+                    }
+                }
+                if (!busy)
+                    m_connectionBox->setCurrentIndex(idx);
+            }
+            ConnectionPanel *panel = currentPanel();
+            if (panel && !settings.isEmpty()) {
+                QJsonObject merged = panel->saveSettings();
+                mergeJsonObject(merged, settings);
+                panel->loadSettings(merged);
+                updateConnectionChip();
+            }
+            if (!protocol.isEmpty() && !applyProtocolKey(protocol))
+                return false;
+            if (action == QLatin1String("connect")) {
+                if (activeSource() || connectingSource())
+                    return true;
+                if (panel && panel->key() == QLatin1String("simulated")
+                    && m_protocolBox && m_protocolBox->currentData().toString().startsWith(QLatin1String("custom:"))) {
+                    const int autoIdx = m_protocolBox->findData(QStringLiteral("auto"));
+                    if (autoIdx >= 0)
+                        m_protocolBox->setCurrentIndex(autoIdx);
+                }
+                if (!panel || !panel->open(error))
+                    return false;
+                updateConnectionState();
+            }
+            return true;
+        }
+        if (error) *error = tr("未知连接操作：%1").arg(action);
+        return false;
+    };
+
+    host.controlWorkspace = [this](const QString &action, const QJsonObject &args,
+                                   QJsonObject *result, QString *error) -> bool {
+        if (!m_workspace) {
+            if (error) *error = tr("工作台不可用");
+            return false;
+        }
+        const int rawPage = args.contains(QStringLiteral("page")) ? args.value(QStringLiteral("page")).toInt(-1) : -1;
+        const int page = (rawPage < 0) ? m_workspace->currentPageIndex() : rawPage;
+
+        if (action == QLatin1String("page.add")) {
+            if (m_workspace->isLayoutLocked()) {
+                if (error) *error = tr("工作台布局已锁定");
+                return false;
+            }
+            m_workspace->addPage(args.value(QStringLiteral("name")).toString());
+        } else if (action == QLatin1String("page.add_template")) {
+            if (!m_workspace->addPageFromTemplateName(args.value(QStringLiteral("name")).toString(), error))
+                return false;
+        } else if (action == QLatin1String("page.switch")) {
+            if (!m_workspace->switchToPage(page)) {
+                if (error) *error = tr("页面序号无效");
+                return false;
+            }
+        } else if (action == QLatin1String("page.rename")) {
+            if (!m_workspace->renamePageTo(page, args.value(QStringLiteral("name")).toString(), error))
+                return false;
+        } else if (action == QLatin1String("page.close")) {
+            if (!m_workspace->closePageAt(page, error))
+                return false;
+        } else if (action == QLatin1String("page.set_screen")) {
+            if (!m_workspace->setPageScreen(page, args.value(QStringLiteral("screen")).toBool(true), error))
+                return false;
+        } else if (action == QLatin1String("page.set_locked")) {
+            m_workspace->setLayoutLocked(args.value(QStringLiteral("locked")).toBool(false));
+        } else if (action == QLatin1String("page.reset_default")) {
+            m_workspace->resetToDefault();
+        } else if (action == QLatin1String("page.undo")) {
+            if (!m_workspace->undoLayout()) {
+                if (error) *error = tr("没有可撤销的工作台操作");
+                return false;
+            }
+        } else if (action == QLatin1String("page.redo")) {
+            if (!m_workspace->redoLayout()) {
+                if (error) *error = tr("没有可重做的工作台操作");
+                return false;
+            }
+        } else if (action == QLatin1String("tile.add")) {
+            QRect cells;
+            if (args.contains(QStringLiteral("x")) || args.contains(QStringLiteral("y"))
+                || args.contains(QStringLiteral("w")) || args.contains(QStringLiteral("h"))) {
+                cells = QRect(args.value(QStringLiteral("x")).toInt(0),
+                              args.value(QStringLiteral("y")).toInt(0),
+                              args.value(QStringLiteral("w")).toInt(0),
+                              args.value(QStringLiteral("h")).toInt(0));
+            }
+            if (!m_workspace->addTileOnPage(page, args.value(QStringLiteral("type")).toString(),
+                                            args.value(QStringLiteral("title")).toString(), cells,
+                                            args.value(QStringLiteral("settings")).toObject(), error))
+                return false;
+        } else if (action == QLatin1String("tile.move")) {
+            const QJsonObject layout = m_workspace->inspectLayout();
+            const int tileIdx = resolveTileIndex(layout, page, args.value(QStringLiteral("tile")), error);
+            if (tileIdx < 0)
+                return false;
+            const QJsonObject cur = layout.value(QStringLiteral("pages")).toArray()
+                                        .at(page).toObject().value(QStringLiteral("tiles")).toArray()
+                                        .at(tileIdx).toObject();
+            const QRect cells(args.contains(QStringLiteral("x")) ? args.value(QStringLiteral("x")).toInt() : cur.value(QStringLiteral("x")).toInt(),
+                              args.contains(QStringLiteral("y")) ? args.value(QStringLiteral("y")).toInt() : cur.value(QStringLiteral("y")).toInt(),
+                              args.contains(QStringLiteral("w")) ? args.value(QStringLiteral("w")).toInt() : cur.value(QStringLiteral("w")).toInt(),
+                              args.contains(QStringLiteral("h")) ? args.value(QStringLiteral("h")).toInt() : cur.value(QStringLiteral("h")).toInt());
+            if (!m_workspace->moveTileAt(page, tileIdx, cells, error))
+                return false;
+        } else if (action == QLatin1String("tile.update")) {
+            const QJsonObject layout = m_workspace->inspectLayout();
+            const int tileIdx = resolveTileIndex(layout, page, args.value(QStringLiteral("tile")), error);
+            if (tileIdx < 0)
+                return false;
+            if (!m_workspace->updateTileAt(page, tileIdx, args.value(QStringLiteral("title")).toString(),
+                                           args.value(QStringLiteral("settings")).toObject(),
+                                           args.value(QStringLiteral("merge")).toBool(true), error))
+                return false;
+        } else if (action == QLatin1String("tile.remove")) {
+            const QJsonObject layout = m_workspace->inspectLayout();
+            const int tileIdx = resolveTileIndex(layout, page, args.value(QStringLiteral("tile")), error);
+            if (tileIdx < 0)
+                return false;
+            if (!m_workspace->removeTileAt(page, tileIdx, error))
+                return false;
+        } else if (action == QLatin1String("tile.arrange")) {
+            const QJsonArray arr = args.value(QStringLiteral("placements")).toArray();
+            if (!arr.isEmpty()) {
+                const QJsonObject layout = m_workspace->inspectLayout();
+                const QJsonArray curTiles = layout.value(QStringLiteral("pages")).toArray()
+                                                .at(page).toObject().value(QStringLiteral("tiles")).toArray();
+                QList<QPair<int, QRect>> plan;
+                for (const QJsonValue &v : arr) {
+                    const QJsonObject item = v.toObject();
+                    const int idx = resolveTileIndex(layout, page, item.value(QStringLiteral("tile")), error);
+                    if (idx < 0)
+                        return false;
+                    const QJsonObject cur = curTiles.at(idx).toObject();
+                    const QRect rect(item.contains(QStringLiteral("x")) ? item.value(QStringLiteral("x")).toInt() : cur.value(QStringLiteral("x")).toInt(),
+                                     item.contains(QStringLiteral("y")) ? item.value(QStringLiteral("y")).toInt() : cur.value(QStringLiteral("y")).toInt(),
+                                     item.contains(QStringLiteral("w")) ? item.value(QStringLiteral("w")).toInt() : cur.value(QStringLiteral("w")).toInt(),
+                                     item.contains(QStringLiteral("h")) ? item.value(QStringLiteral("h")).toInt() : cur.value(QStringLiteral("h")).toInt());
+                    plan.append({idx, rect});
+                }
+                if (!m_workspace->arrangePageTiles(page, plan, error))
+                    return false;
+            } else {
+                const QString preset = args.value(QStringLiteral("preset")).toString(QStringLiteral("grid"));
+                if (!m_workspace->arrangePagePreset(page, preset, error))
+                    return false;
+            }
+        } else {
+            if (error) *error = tr("未知工作台操作：%1").arg(action);
+            return false;
+        }
+
+        if (result)
+            *result = m_workspace->inspectLayout();
+        return true;
+    };
+
+    host.refreshProtocols = [this] { refreshProtocolBox(); };
+
+    host.listChannelSendProfiles = [this] { return m_channelSendProfiles; };
+
+    host.manageChannelSend = [this](const QString &action, const QJsonObject &args, QString *error) -> bool {
+        const QString profileId = args.value(QStringLiteral("profile_id")).toString(QStringLiteral("default")).trimmed();
+        const QString id = profileId.isEmpty() ? QStringLiteral("default") : profileId;
+        ChannelSender *sender = channelSenderFor(id);
+
+        if (action == QLatin1String("upsert_profile")) {
+            QString createdId = id;
+            if (!sender) {
+                sender = new ChannelSender(m_store, this);
+                sender->setCommandStore(m_commands);
+                if (id == QLatin1String("default"))
+                    createdId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                m_channelSenders.insert(createdId, sender);
+                wireChannelSender(sender);
+            }
+            ChannelSender::Config cfg = sender->config();
+            if (args.contains(QStringLiteral("channel"))) cfg.channelName = args.value(QStringLiteral("channel")).toString();
+            if (args.contains(QStringLiteral("format"))) cfg.format = args.value(QStringLiteral("format")).toString();
+            if (args.contains(QStringLiteral("interval_ms"))) cfg.intervalMs = qMax(10, args.value(QStringLiteral("interval_ms")).toInt(20));
+            if (args.contains(QStringLiteral("command_id"))) cfg.commandId = args.value(QStringLiteral("command_id")).toString();
+            if (args.contains(QStringLiteral("mode"))) {
+                cfg.mode = args.value(QStringLiteral("mode")).toString().trimmed().toLower() == QLatin1String("follow_data")
+                               ? ChannelSender::Config::Mode::FollowData
+                               : ChannelSender::Config::Mode::Interval;
+            }
+            sender->stop();
+            sender->setConfig(cfg);
+            const QString displayName = args.value(QStringLiteral("name")).toString(cfg.channelName);
+            if (createdId != QLatin1String("default"))
+                sender->setEchoLabel(displayName);
+
+            bool updated = false;
+            for (int i = 0; i < m_channelSendProfiles.size(); ++i) {
+                QJsonObject item = m_channelSendProfiles.at(i).toObject();
+                if (item.value(QStringLiteral("id")).toString() == createdId) {
+                    item.insert(QStringLiteral("name"), displayName);
+                    item.insert(QStringLiteral("channel"), cfg.channelName);
+                    item.insert(QStringLiteral("format"), cfg.format);
+                    item.insert(QStringLiteral("intervalMs"), cfg.intervalMs);
+                    item.insert(QStringLiteral("commandId"), cfg.commandId);
+                    item.insert(QStringLiteral("mode"), cfg.mode == ChannelSender::Config::Mode::FollowData ? QStringLiteral("follow") : QStringLiteral("interval"));
+                    m_channelSendProfiles.replace(i, item);
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                m_channelSendProfiles.append(QJsonObject{
+                    {QStringLiteral("id"), createdId},
+                    {QStringLiteral("name"), displayName},
+                    {QStringLiteral("channel"), cfg.channelName},
+                    {QStringLiteral("format"), cfg.format},
+                    {QStringLiteral("intervalMs"), cfg.intervalMs},
+                    {QStringLiteral("commandId"), cfg.commandId},
+                    {QStringLiteral("mode"), cfg.mode == ChannelSender::Config::Mode::FollowData ? QStringLiteral("follow") : QStringLiteral("interval")},
+                });
+            }
+            saveChannelSendProfiles();
+            if (createdId == QLatin1String("default")) {
+                QSettings settings;
+                settings.setValue(QStringLiteral("channelSend/name"), cfg.channelName);
+                settings.setValue(QStringLiteral("channelSend/intervalMs"), cfg.intervalMs);
+                settings.setValue(QStringLiteral("channelSend/format"), cfg.format);
+                settings.setValue(QStringLiteral("channelSend/commandId"), cfg.commandId);
+                settings.setValue(QStringLiteral("channelSend/mode"),
+                                  cfg.mode == ChannelSender::Config::Mode::FollowData ? QStringLiteral("follow") : QStringLiteral("interval"));
+            }
+            return true;
+        }
+        if (!sender) {
+            if (error) *error = tr("找不到通道发送配置「%1」").arg(id);
+            return false;
+        }
+        if (action == QLatin1String("remove_profile")) {
+            if (id == QLatin1String("default")) {
+                if (error) *error = tr("默认发送配置不能删除");
+                return false;
+            }
+            sender->stop();
+            sender->removeEchoChannel();
+            m_flowSenders.remove(sender);
+            sender->deleteLater();
+            m_channelSenders.remove(id);
+            for (int i = m_channelSendProfiles.size() - 1; i >= 0; --i) {
+                if (m_channelSendProfiles.at(i).toObject().value(QStringLiteral("id")).toString() == id)
+                    m_channelSendProfiles.removeAt(i);
+            }
+            saveChannelSendProfiles();
+            return true;
+        }
+        auto physicalSource = [this]() -> DataSource * {
+            DataSource *s = activeSource();
+            return qobject_cast<CsvSource *>(s) || qobject_cast<ReplaySource *>(s) ? nullptr : s;
+        };
+        if (action == QLatin1String("stop")) {
+            sender->stop();
+            m_flowSenders.remove(sender);
+            return true;
+        }
+        if (action == QLatin1String("start")) {
+            if (!confirmManualSend(tr("启动通道发送"))) {
+                if (error) *error = tr("流程正在运行，用户取消了操作");
+                return false;
+            }
+            if (!sender->start(physicalSource(), error))
+                return false;
+            m_flowSenders.remove(sender);
+            return true;
+        }
+        if (action == QLatin1String("once")) {
+            if (!confirmManualSend(tr("发送一次通道值"))) {
+                if (error) *error = tr("流程正在运行，用户取消了操作");
+                return false;
+            }
+            return sender->sendOnce(physicalSource(), error);
+        }
+        if (error) *error = tr("未知通道发送操作：%1").arg(action);
+        return false;
+    };
+
+    host.setFrameCapture = [this](bool enable) {
+        if (!m_frameLog || enable == m_agentFrameCapture)
+            return true;
+        m_agentFrameCapture = enable;
+        if (enable)
+            m_frameLog->acquire();
+        else
+            m_frameLog->release();
+        return true;
+    };
+
+    host.controlTransferAndRecording = [this](const QString &action, const QJsonObject &args,
+                                              QJsonObject *result, QString *error) -> bool {
+        if (action == QLatin1String("send_file")) {
+            return sendFileNonInteractive(args.value(QStringLiteral("id")).toString(),
+                                          args.value(QStringLiteral("protocol")).toString(), error);
+        }
+        if (action == QLatin1String("cancel_transfer")) {
+            if (!m_transfer) {
+                if (error) *error = tr("当前没有正在进行的文件传输");
+                return false;
+            }
+            m_transfer->cancel();
+            return true;
+        }
+        if (action == QLatin1String("start_recording"))
+            return startRecordingTo(args.value(QStringLiteral("path")).toString(), error);
+        if (action == QLatin1String("stop_recording")) {
+            QString msg;
+            if (!stopRecordingSession(&msg, error))
+                return false;
+            if (result) result->insert(QStringLiteral("message"), msg);
+            return true;
+        }
+        if (action == QLatin1String("add_marker"))
+            return addRecordingMarkerText(args.value(QStringLiteral("text")).toString(), error);
+        if (action == QLatin1String("export_csv")) {
+            QList<int> cols;
+            for (const QJsonValue &v : args.value(QStringLiteral("channels")).toArray()) {
+                if (v.isDouble()) {
+                    const int idx = v.toInt(-1);
+                    if (idx >= 0 && idx < m_store->count())
+                        cols.append(idx);
+                } else {
+                    const int idx = m_store->findChannel(v.toString());
+                    if (idx >= 0)
+                        cols.append(idx);
+                }
+            }
+            const qint64 f0 = args.contains(QStringLiteral("first_frame")) ? args.value(QStringLiteral("first_frame")).toInteger(-1) : -1;
+            const qint64 f1 = args.contains(QStringLiteral("last_frame")) ? args.value(QStringLiteral("last_frame")).toInteger(-1) : -1;
+            QString msg;
+            if (!exportCsvTo(args.value(QStringLiteral("path")).toString(), cols, f0, f1, &msg, error))
+                return false;
+            if (result) result->insert(QStringLiteral("message"), msg);
+            return true;
+        }
+        if (action == QLatin1String("clear_terminal")) {
+            if (m_console)
+                m_console->clearLog();
+            m_recentTerminalLines.clear();
+            return true;
+        }
+        if (action == QLatin1String("set_terminal_options")) {
+            if (!m_console) {
+                if (error) *error = tr("终端不可用");
+                return false;
+            }
+            if (args.contains(QStringLiteral("hex_display")))
+                m_console->setHexMode(args.value(QStringLiteral("hex_display")).toBool());
+            if (args.contains(QStringLiteral("terminal_mode")))
+                m_console->setTerminalMode(args.value(QStringLiteral("terminal_mode")).toBool());
+            else if (args.contains(QStringLiteral("raw_key_mode")))
+                m_console->setTerminalMode(args.value(QStringLiteral("raw_key_mode")).toBool());
+            if (args.contains(QStringLiteral("quiet_ms")))
+                m_console->setQuietMs(args.value(QStringLiteral("quiet_ms")).toInt());
+            if (args.contains(QStringLiteral("idle_flush_ms")))
+                m_console->setIdleFlushMs(args.value(QStringLiteral("idle_flush_ms")).toInt());
+            return true;
+        }
+        if (error) *error = tr("未知操作：%1").arg(action);
+        return false;
+    };
+
+    host.controlUiAndSettings = [this](const QString &action, const QJsonObject &args,
+                                       QJsonObject *result, QString *error) -> bool {
+        if (action == QLatin1String("set_theme")) {
+            QJsonObject json = Theme::settings().toJson();
+            if (args.contains(QStringLiteral("mode")))
+                json.insert(QStringLiteral("mode"), args.value(QStringLiteral("mode")).toString());
+            const QJsonObject patch = args.value(QStringLiteral("settings")).toObject();
+            if (!patch.isEmpty())
+                mergeJsonObject(json, patch);
+
+            const QJsonObject bgPatch = patch.value(QStringLiteral("background")).toObject();
+            const QString topBgImg = args.value(QStringLiteral("background_image")).toString().trimmed();
+            if (!topBgImg.isEmpty()) {
+                QJsonObject bg = json.value(QStringLiteral("background")).toObject();
+                bg.insert(QStringLiteral("image"), topBgImg);
+                json.insert(QStringLiteral("background"), bg);
+            }
+
+            QJsonObject bg = json.value(QStringLiteral("background")).toObject();
+            const QString imgPath = bg.value(QStringLiteral("image")).toString().trimmed();
+            const bool requestedImg = !topBgImg.isEmpty() || bgPatch.contains(QStringLiteral("image"));
+            if (requestedImg && !imgPath.isEmpty()) {
+                if (!QFileInfo::exists(imgPath)) {
+                    if (error) *error = tr("找不到背景图片文件：%1").arg(imgPath);
+                    return false;
+                }
+                const QString imported = Theme::importBackgroundImage(imgPath);
+                if (!imported.isEmpty())
+                    bg.insert(QStringLiteral("image"), imported);
+                if (!bgPatch.contains(QStringLiteral("ambient")))
+                    bg.insert(QStringLiteral("ambient"), false);
+                json.insert(QStringLiteral("background"), bg);
+            }
+
+            const Theme::Settings next = Theme::Settings::fromJson(json);
+            Theme::setSettings(next, true);
+            if (result) {
+                *result = QJsonObject{
+                    {QStringLiteral("applied"), true},
+                    {QStringLiteral("mode"), json.value(QStringLiteral("mode")).toString()},
+                    {QStringLiteral("backgroundImage"), next.backgroundImage},
+                    {QStringLiteral("ambient"), next.ambientBackground},
+                };
+            }
+            return true;
+        }
+        if (action == QLatin1String("switch_sidebar_tab")) {
+            if (!m_sidebar) {
+                if (error) *error = tr("侧边栏不可用");
+                return false;
+            }
+            const QString tab = args.value(QStringLiteral("tab")).toString().trimmed().toLower();
+            int idx = -1;
+            bool ok = false;
+            const int parsed = tab.toInt(&ok);
+            if (ok) idx = parsed;
+            else if (tab == QLatin1String("channels")) idx = SideBar::ChannelsTab;
+            else if (tab == QLatin1String("commands")) idx = SideBar::CommandsTab;
+            else if (tab == QLatin1String("automation") || tab == QLatin1String("flows")) idx = SideBar::FlowsTab;
+            else if (tab == QLatin1String("files")) idx = SideBar::FilesTab;
+            else if (tab == QLatin1String("ai")) idx = SideBar::AiTab;
+            if (idx < 0 || idx > SideBar::AiTab) {
+                if (error) *error = tr("未知侧边栏标签页：%1").arg(tab);
+                return false;
+            }
+            m_sidebar->setCollapsed(false);
+            m_sidebar->setCurrentTab(idx);
+            return true;
+        }
+        if (action == QLatin1String("set_sidebar_collapsed")) {
+            if (!m_sidebar)
+                return false;
+            m_sidebar->setCollapsed(args.value(QStringLiteral("enabled")).toBool(true));
+            return true;
+        }
+        if (action == QLatin1String("set_workspace_collapsed")) {
+            if (!m_workspace)
+                return false;
+            m_workspace->setCollapsed(args.value(QStringLiteral("enabled")).toBool(true));
+            return true;
+        }
+        if (action == QLatin1String("set_presenting")) {
+            setPresenting(args.value(QStringLiteral("enabled")).toBool(true));
+            return true;
+        }
+        if (action == QLatin1String("reveal_console")) {
+            if (m_workspace)
+                m_workspace->revealConsole();
+            return true;
+        }
+        if (action == QLatin1String("set_buffer_frames")) {
+            m_store->setCapacity(args.value(QStringLiteral("frames")).toInteger(ChannelStore::kDefaultCapacity));
+            QSettings().setValue(QStringLiteral("data/bufferFrames"), qlonglong(m_store->capacity()));
+            return true;
+        }
+        if (action == QLatin1String("set_smoothing")) {
+            if (args.contains(QStringLiteral("timeline")))
+                Smoothing::setTimeline(args.value(QStringLiteral("timeline")).toBool());
+            if (args.contains(QStringLiteral("axis")))
+                Smoothing::setAxis(args.value(QStringLiteral("axis")).toBool());
+            if (args.contains(QStringLiteral("max_fps")))
+                Smoothing::setWaveformMaxFps(args.value(QStringLiteral("max_fps")).toInt());
+            return true;
+        }
+        if (action == QLatin1String("set_help_text")) {
+            HelpText::setShown(args.value(QStringLiteral("enabled")).toBool(true));
+            return true;
+        }
+        if (action == QLatin1String("set_server_bridge")) {
+            if (!m_bridge)
+                return false;
+            QJsonObject merged = m_bridge->config().toJson();
+            mergeJsonObject(merged, args.value(QStringLiteral("settings")).toObject());
+            const ServerBridge::Config cfg = ServerBridge::Config::fromJson(merged);
+            cfg.save();
+            m_bridge->setConfig(cfg);
+            return true;
+        }
+        if (action == QLatin1String("export_config")) {
+            return exportConfigTo(args.value(QStringLiteral("path")).toString(),
+                                  parseConfigParts(args.value(QStringLiteral("parts")).toArray()), error);
+        }
+        if (action == QLatin1String("import_config")) {
+            return importConfigNonInteractive(args.value(QStringLiteral("path")).toString(),
+                                              parseConfigParts(args.value(QStringLiteral("parts")).toArray()), error);
+        }
+        if (error) *error = tr("未知界面或设置操作：%1").arg(action);
+        return false;
+    };
+
+    return host;
+}

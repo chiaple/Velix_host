@@ -36,6 +36,8 @@ public:
 
     // 放一个控件进来。cells 能放就放在那里，放不下(或者没给)就找第一个空位
     void addTile(Tile *tile, QRect cells = {}, bool record = false);
+    bool moveTile(Tile *tile, QRect cells, bool record = true);
+    bool arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, bool record = true);
     void removeTile(Tile *tile);
     void closeTile(Tile *tile);
     QUndoStack *undoStack() const { return m_undoStack; }

@@ -12,6 +12,7 @@
 #include <QUrl>
 #include <QLineEdit>
 #include <QFileDialog>
+#include <QFrame>
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -37,6 +38,7 @@
 #include "ui/shortcutdialog.h"
 #include "ui/helptext.h"
 #include "ui/smoothing.h"
+#include "ui/theme.h"
 #include "ui/logsettings.h"
 #include "ui/logviewerdialog.h"
 
@@ -595,6 +597,25 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
                         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
     int at = layout->count() - 1;
+    if (actions.openPluginMarketplace) {
+        auto *appCard = new QFrame(widget);
+        appCard->setProperty("role", "flowStatus");
+        auto *appLayout = new QHBoxLayout(appCard);
+        appLayout->setContentsMargins(12, 10, 12, 10);
+        auto *appDesc = new QLabel(
+            tr("应用扩展与插件市场（侧边栏独立沙盒插件：网易云音乐 / QQ / 迷你浏览器 / 工具应用等，与工作台自定义控件与 C++ 插件隔离）"),
+            appCard);
+        appDesc->setWordWrap(true);
+        auto *openMarket = new QPushButton(tr("打开插件市场…"), appCard);
+        openMarket->setProperty("role", "primary");
+        connect(openMarket, &QPushButton::clicked, this, [actions, this] {
+            accept();
+            actions.openPluginMarketplace();
+        });
+        appLayout->addWidget(appDesc, 1);
+        appLayout->addWidget(openMarket);
+        layout->insertWidget(at++, appCard);
+    }
     const QString folder = PluginManager::defaultFolders().value(0);
     auto *folderRow = new QHBoxLayout;
     auto *folderLabel = new QLabel(tr("插件文件夹：%1").arg(QDir::toNativeSeparators(folder)), widget);
@@ -725,11 +746,13 @@ QWidget *SettingsDialog::makeAiPage()
     connect(testClient, &Ai::Client::responseFinished, widget, [testBtn, testStatus](const Ai::Message &msg) {
         testBtn->setEnabled(true);
         testStatus->setProperty("error", false);
+        Theme::repolish(testStatus);
         testStatus->setText(tr("连接成功：%1").arg(msg.content.trimmed().left(80)));
     });
     connect(testClient, &Ai::Client::errorOccurred, widget, [testBtn, testStatus](const QString &err) {
         testBtn->setEnabled(true);
         testStatus->setProperty("error", true);
+        Theme::repolish(testStatus);
         testStatus->setText(tr("连接失败：%1").arg(err));
     });
     connect(testBtn, &QPushButton::clicked, widget, [readConfig, testBtn, testStatus, testClient] {
@@ -737,11 +760,13 @@ QWidget *SettingsDialog::makeAiPage()
         QString reason;
         if (!cfg.isReady(&reason)) {
             testStatus->setProperty("error", true);
+            Theme::repolish(testStatus);
             testStatus->setText(reason);
             return;
         }
         testBtn->setEnabled(false);
         testStatus->setProperty("error", false);
+        Theme::repolish(testStatus);
         testStatus->setText(tr("正在测试连接…"));
         testClient->testConnection(cfg);
     });

@@ -12,12 +12,17 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include "data/appplugin.h"
+#include "data/channelstore.h"
 #include "ui/agentpanel.h"
+#include "ui/apppluginhost.h"
 #include "ui/channelpanel.h"
 #include "ui/commandpanel.h"
 #include "ui/filepanel.h"
 #include "ui/flowpanel.h"
 #include "ui/theme.h"
+
+#include <QHBoxLayout>
 
 namespace {
 
@@ -68,6 +73,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     , m_strip(new QWidget(this))
 {
     m_tabs->setObjectName(QStringLiteral("sidebarTabs"));  // 样式表里给侧边栏的标签收窄一点
+    m_tabs->setUsesScrollButtons(true);
     // addTab 会把面板的父对象改成标签页控件，面板跟着侧边栏一起显示、一起销毁
     m_tabs->addTab(channels, tr("通道"));
     m_tabs->addTab(commands, tr("指令"));
@@ -87,14 +93,30 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
         m_tabs->setTabText(ChannelsTab, count > 0 ? tr("通道 %1").arg(count) : tr("通道"));
     });
 
-    // 标签栏右边的 »：收起
+    // 标签栏右上角：扩展市场入口 + 收起 »
+    auto *marketBtn = new QToolButton(this);
+    marketBtn->setObjectName(QStringLiteral("sidebarMarketButton"));
+    marketBtn->setAutoRaise(true);
+    marketBtn->setText(QStringLiteral("⊞"));
+    marketBtn->setToolTip(tr("打开插件市场与扩展管理（网易云 / QQ / 浏览器 / 离线工具…）"));
+    connect(marketBtn, &QToolButton::clicked, this, &SideBar::openMarketplaceRequested);
+
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));
     collapse->setAutoRaise(true);
     Theme::setButtonIcon(collapse, QStringLiteral("chevrons-right"), QStringLiteral("mutedText"), 14, QStringLiteral("text"));
     collapse->setToolTip(tr("收起侧边栏，工作台占满整个窗口"));
     connect(collapse, &QToolButton::clicked, this, [this] { setCollapsed(true); });
-    m_tabs->setCornerWidget(collapse, Qt::TopRightCorner);
+
+    auto *rightCorner = new QWidget(this);
+    auto *cornerLayout = new QHBoxLayout(rightCorner);
+    cornerLayout->setContentsMargins(0, 0, 2, 0);
+    cornerLayout->setSpacing(2);
+    cornerLayout->addWidget(marketBtn);
+    cornerLayout->addWidget(collapse);
+    m_tabs->setCornerWidget(rightCorner, Qt::TopRightCorner);
+
+    connect(m_tabs, &QTabWidget::currentChanged, this, &SideBar::ensurePluginTabLoaded);
 
     // 收起后的窄边：最上面一个 «
     auto *expand = new QToolButton(m_strip);
@@ -148,4 +170,108 @@ int SideBar::currentTab() const
 void SideBar::setCurrentTab(int tab)
 {
     m_tabs->setCurrentIndex(qBound(0, tab, m_tabs->count() - 1));
+}
+
+void SideBar::syncAppPlugins(AppPluginStore *store, ChannelStore *channels)
+{
+    m_pluginStore = store;
+    m_pluginChannels = channels;
+
+    QString activePluginId;
+    const int curIdx = m_tabs->currentIndex();
+    if (curIdx >= kBuiltinTabCount) {
+        const int slotIdx = curIdx - kBuiltinTabCount;
+        if (slotIdx >= 0 && slotIdx < m_pluginSlots.size())
+            activePluginId = m_pluginSlots.at(slotIdx).id;
+    }
+
+    QList<AppPlugin> enabledPlugins;
+    if (store) {
+        for (const AppPlugin &p : store->installed()) {
+            if (p.enabled)
+                enabledPlugins.append(p);
+        }
+    }
+
+    QMap<QString, AppPlugin> enabledMap;
+    for (const AppPlugin &p : enabledPlugins)
+        enabledMap.insert(p.id, p);
+
+    // 先移除已卸载或已停用的插件标签（从后往前删除以保持索引准确）
+    for (int i = m_pluginSlots.size() - 1; i >= 0; --i) {
+        const PluginTabSlot slot = m_pluginSlots.at(i);
+        if (!enabledMap.contains(slot.id)) {
+            const int tabIdx = kBuiltinTabCount + i;
+            if (tabIdx < m_tabs->count())
+                m_tabs->removeTab(tabIdx);
+            if (slot.placeholder)
+                slot.placeholder->deleteLater();
+            m_pluginSlots.removeAt(i);
+        } else {
+            const AppPlugin &updated = enabledMap.value(slot.id);
+            const int tabIdx = kBuiltinTabCount + i;
+            m_tabs->setTabText(tabIdx, updated.tabTitle());
+            m_tabs->setTabToolTip(tabIdx, updated.name + QStringLiteral("\n") + updated.description);
+        }
+    }
+
+    // 追加新启用/新安装的插件标签（初始仅放轻量占位容器，点开时懒加载真实 WebView 沙盒）
+    for (const AppPlugin &p : enabledPlugins) {
+        bool exists = false;
+        for (const PluginTabSlot &slot : std::as_const(m_pluginSlots)) {
+            if (slot.id == p.id) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists)
+            continue;
+        auto *placeholder = new QWidget(m_tabs);
+        auto *phLayout = new QVBoxLayout(placeholder);
+        phLayout->setContentsMargins(0, 0, 0, 0);
+        phLayout->setSpacing(0);
+        const int idx = m_tabs->addTab(placeholder, p.tabTitle());
+        m_tabs->setTabToolTip(idx, p.name + QStringLiteral("\n") + p.description);
+        m_pluginSlots.append(PluginTabSlot{p.id, placeholder, nullptr});
+    }
+
+    if (!activePluginId.isEmpty())
+        switchToAppPlugin(activePluginId);
+}
+
+bool SideBar::switchToAppPlugin(const QString &pluginId)
+{
+    for (int i = 0; i < m_pluginSlots.size(); ++i) {
+        if (m_pluginSlots.at(i).id == pluginId) {
+            const int tabIdx = kBuiltinTabCount + i;
+            if (m_collapsed)
+                setCollapsed(false);
+            m_tabs->setCurrentIndex(tabIdx);
+            ensurePluginTabLoaded(tabIdx);
+            return true;
+        }
+    }
+    return false;
+}
+
+void SideBar::ensurePluginTabLoaded(int tabIndex)
+{
+    if (!m_pluginStore || tabIndex < kBuiltinTabCount)
+        return;
+    const int slotIdx = tabIndex - kBuiltinTabCount;
+    if (slotIdx < 0 || slotIdx >= m_pluginSlots.size())
+        return;
+    PluginTabSlot &slot = m_pluginSlots[slotIdx];
+    if (slot.host || !slot.placeholder)
+        return;
+    const auto plugin = m_pluginStore->findInstalled(slot.id);
+    if (!plugin)
+        return;
+
+    auto *host = new AppPluginHostWidget(*plugin, m_pluginStore, m_pluginChannels, slot.placeholder);
+    connect(host, &AppPluginHostWidget::commandRequested, this, &SideBar::pluginCommandRequested);
+    connect(host, &AppPluginHostWidget::openMarketplaceRequested, this, &SideBar::openMarketplaceRequested);
+    if (slot.placeholder->layout())
+        slot.placeholder->layout()->addWidget(host);
+    slot.host = host;
 }

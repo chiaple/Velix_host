@@ -27,6 +27,7 @@ private slots:
     void pageCloseRestoresInstanceAndHistory();
     void pageCloseOrderAndLifetime();
     void pageCloseKeyboardUndo();
+    void moveAndArrangeTilesUndoAtomically();
 };
 
 void TestLayoutLock::lockedButtonStillSends()
@@ -267,6 +268,34 @@ void TestLayoutLock::pageCloseKeyboardUndo()
     dialogButton->setFocus();
     QTest::keySequence(dialogButton, QKeySequence(QKeySequence::Redo));
     QCOMPARE(pages->count(), 2); // 其他窗口不能误触发主窗口的撤销/重做。
+}
+
+void TestLayoutLock::moveAndArrangeTilesUndoAtomically()
+{
+    TileCanvas canvas;
+    canvas.resize(800, 400);
+    auto *a = new ButtonTile(QStringLiteral("A"));
+    auto *b = new ButtonTile(QStringLiteral("B"));
+    const QRect initA(0, 0, 80, 30);
+    const QRect initB(80, 0, 80, 30);
+    canvas.addTile(a, initA, true);
+    canvas.addTile(b, initB, true);
+
+    QVERIFY(canvas.moveTile(a, QRect(160, 0, 80, 30), true));
+    QCOMPARE(a->gridRect(), QRect(160, 0, 80, 30));
+    canvas.undoStack()->undo();
+    QCOMPARE(a->gridRect(), initA);
+
+    // 批量排列：如果故意传重叠矩形，应自动避让而不重叠，且一次撤销全部还原
+    const QList<QPair<Tile *, QRect>> overlapping = {
+        {a, QRect(0, 0, 120, 40)},
+        {b, QRect(0, 0, 120, 40)},
+    };
+    QVERIFY(canvas.arrangeTiles(overlapping, true));
+    QVERIFY(!a->gridRect().intersects(b->gridRect()));
+    canvas.undoStack()->undo();
+    QCOMPARE(a->gridRect(), initA);
+    QCOMPARE(b->gridRect(), initB);
 }
 
 QTEST_MAIN(TestLayoutLock)

@@ -30,6 +30,7 @@ struct SettingsActions
     std::function<QString()> serverState;                           // 「已连接 …」「5 秒后重连(…)」
     std::function<QStringList()> pluginsLoaded;    // 加载了的插件(一行一个)
     std::function<QStringList()> pluginErrors;     // 加载不了的插件和原因
+    std::function<void()> openPluginMarketplace;   // 打开 VS Code 风格插件市场（侧边栏应用扩展）
     std::function<int()> functionMaxDelay;            // function 最长延时(毫秒，0 = 当场算)
     std::function<void(int)> setFunctionMaxDelay;     // 改了马上生效
     std::function<void()> exportConfig;
