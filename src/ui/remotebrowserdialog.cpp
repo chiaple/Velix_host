@@ -43,6 +43,24 @@ constexpr int kRoleId = Qt::UserRole;
 constexpr int kRolePath = Qt::UserRole + 1;
 constexpr int kRoleDir = Qt::UserRole + 2;
 
+// 地址补上协议、检查协议对不对。不对返回空，error 里写原因
+QString normalizedUrl(const QString &kind, const QString &text, QString *error)
+{
+    QString url = text.trimmed();
+    const QString scheme = kind == QLatin1String("webdav") ? QStringLiteral("https") : kind;
+    if (!url.isEmpty() && !url.contains(QLatin1String("://")))
+        url.prepend(scheme + QStringLiteral("://"));
+    const QUrl parsed(url);
+    const QStringList allowed = kind == QLatin1String("webdav") ? QStringList{"http", "https"} : QStringList{kind};
+    if (!parsed.isValid() || parsed.host().isEmpty() || !allowed.contains(parsed.scheme())) {
+        *error = kind == QLatin1String("webdav")
+                     ? RemoteConnectionDialog::tr("服务器地址应以 http:// 或 https:// 开头")
+                     : RemoteConnectionDialog::tr("服务器地址格式应为 %1://主机[:端口][/路径]").arg(kind);
+        return {};
+    }
+    return url;
+}
+
 }  // namespace
 
 // ───────────────────────── 添加 / 编辑连接 ─────────────────────────
@@ -128,7 +146,10 @@ RemoteConnectionDialog::RemoteConnectionDialog(RemoteConnectionStore *store, con
     m_kindTitle->setProperty("role", "sectionTitle");
     m_kindHint->setProperty("role", "hint");
     m_kindHint->setWordWrap(true);
-    m_url->setPlaceholderText(QStringLiteral("https://dav.jianguoyun.com/dav/"));
+    m_name->setObjectName(QStringLiteral("remoteName"));
+    m_url->setObjectName(QStringLiteral("remoteUrl"));
+    m_user->setObjectName(QStringLiteral("remoteUser"));
+    m_password->setObjectName(QStringLiteral("remotePassword"));
     m_url->setInputMethodHints(Qt::ImhUrlCharactersOnly);
     m_user->setInputMethodHints(Qt::ImhNoAutoUppercase);
     m_password->setEchoMode(QLineEdit::Password);
@@ -185,11 +206,21 @@ void RemoteConnectionDialog::showForm(const QString &kind)
 {
     m_connection.kind = kind;
     m_kindTitle->setText(kindLabel(kind));
-    if (kind == QLatin1String("webdav"))
+    if (kind == QLatin1String("webdav")) {
+        m_url->setPlaceholderText(QStringLiteral("https://dav.jianguoyun.com/dav/"));
         m_kindHint->setText(tr("坚果云、Nextcloud、群晖 NAS 等支持 WebDAV；百度网盘、阿里云盘等可通过 Alist 转为 WebDAV。"
                                "坚果云的密码应填写「第三方应用密码」。"));
-    else
+    } else if (kind == QLatin1String("sftp")) {
+        m_url->setPlaceholderText(QStringLiteral("sftp://192.168.1.10/home/pi"));
+        m_kindHint->setText(tr("通过 SSH 访问 Linux 开发板、树莓派、服务器或 NAS 上的文件。端口默认 22，可在地址后附加起始路径。"
+                               "优先使用 ssh-agent 和 ~/.ssh 中的私钥登录，失败时使用密码。"));
+    } else if (kind == QLatin1String("ftp")) {
+        m_url->setPlaceholderText(QStringLiteral("ftp://192.168.1.10/"));
+        m_kindHint->setText(tr("端口默认 21；用户名留空表示匿名登录。FTP 以明文传输密码，建议仅在局域网中使用。"));
+    } else {
+        m_url->setPlaceholderText(QString());
         m_kindHint->clear();
+    }
     m_kindHint->setVisible(!m_kindHint->text().isEmpty());
     if (m_name->text().isEmpty())
         m_name->setPlaceholderText(kindLabel(kind));
@@ -204,23 +235,27 @@ RemoteConnection RemoteConnectionDialog::formConnection() const
     c.url = m_url->text().trimmed();
     c.user = m_user->text().trimmed();
     c.name = m_name->text().trimmed();
-    if (c.name.isEmpty())
-        c.name = QUrl(c.url).host().isEmpty() ? kindLabel(c.kind) : QUrl(c.url).host();
+    if (c.name.isEmpty()) {
+        QString ignored;
+        const QString host = QUrl(normalizedUrl(c.kind, c.url, &ignored)).host();
+        c.name = host.isEmpty() ? kindLabel(c.kind) : host;
+    }
     return c;
 }
 
 void RemoteConnectionDialog::testConnection()
 {
-    const RemoteConnection c = formConnection();
-    const QUrl url(c.url);
+    RemoteConnection c = formConnection();
     auto showResult = [this](const QString &text, bool ok) {
         m_result->setText(text);
         m_result->setProperty("role", ok ? "hint" : "hintError");
         Theme::repolish(m_result);
         m_result->show();
     };
-    if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
-        showResult(tr("服务器地址应以 http:// 或 https:// 开头"), false);
+    QString urlError;
+    c.url = normalizedUrl(c.kind, c.url, &urlError);
+    if (c.url.isEmpty()) {
+        showResult(urlError, false);
         return;
     }
     QString password = m_password->text();
@@ -246,11 +281,11 @@ void RemoteConnectionDialog::testConnection()
 
 void RemoteConnectionDialog::save()
 {
-    const RemoteConnection c = formConnection();
-    const QUrl url(c.url);
-    if (!url.isValid() || url.host().isEmpty()
-        || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
-        m_result->setText(tr("服务器地址应以 http:// 或 https:// 开头"));
+    RemoteConnection c = formConnection();
+    QString urlError;
+    c.url = normalizedUrl(c.kind, c.url, &urlError);
+    if (c.url.isEmpty()) {
+        m_result->setText(urlError);
         m_result->setProperty("role", "hintError");
         Theme::repolish(m_result);
         m_result->show();

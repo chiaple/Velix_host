@@ -2,6 +2,7 @@
 // VELIX_SCREENSHOT=路径 时把窗口截图存下来
 #include <QApplication>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QStandardPaths>
@@ -77,6 +78,7 @@ private slots:
     void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
     void browseAndAdd();
     void kindPickerOffersAllKinds();
+    void ftpFormFillsScheme();
 };
 
 void TestRemoteUi::browseAndAdd()
@@ -127,6 +129,23 @@ void TestRemoteUi::browseAndAdd()
     add->click();
     QTRY_VERIFY(add->isEnabled());
     QCOMPARE(files.count(), 1);
+}
+
+void TestRemoteUi::ftpFormFillsScheme()
+{
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    RemoteConnectionDialog dialog(&connections, RemoteConnection{});
+    dialog.findChild<QPushButton *>("remoteKind_ftp")->click();
+    dialog.findChild<QLineEdit *>("remoteUrl")->setText("192.168.1.10/pub");
+    for (QPushButton *b : dialog.findChildren<QPushButton *>())
+        if (b->text() == QStringLiteral("保存"))
+            b->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    const RemoteConnection saved = *connections.find(dialog.savedId());
+    QCOMPARE(saved.kind, QStringLiteral("ftp"));
+    QCOMPARE(saved.url, QStringLiteral("ftp://192.168.1.10/pub"));
+    QCOMPARE(saved.name, QStringLiteral("192.168.1.10"));
 }
 
 void TestRemoteUi::kindPickerOffersAllKinds()
