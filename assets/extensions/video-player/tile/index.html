@@ -253,6 +253,10 @@
     }
 
     /* 悬浮顶栏与底栏：仅鼠标在控件上时显示；移开完全隐身 */
+    /* 毛玻璃底色：随主题取实色再调淡，模糊底下的视频，按钮不受画面明暗影响 */
+    :root { --glass-tint: #16181c; }
+    :root[data-theme="light"] { --glass-tint: #ffffff; }
+
     .overlay-top, .overlay-bottom {
       position: absolute;
       left: 0;
@@ -264,14 +268,17 @@
       padding: 8px 10px;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.16s ease;
+      background: color-mix(in srgb, var(--glass-tint) 55%, transparent);
+      -webkit-backdrop-filter: blur(18px) saturate(160%);
+      backdrop-filter: blur(18px) saturate(160%);
+      transition: opacity 0.8s ease;  /* 鼠标移出后慢慢淡出，完整显示视频 */
     }
 
-    /* 控件的名字(左上)、关闭按钮(右上)、缩放把手(右下)浮在页面上：播控栏让开这几处 */
+    /* 托着控件的名字(左上)和关闭按钮(右上) */
     .overlay-top {
       top: 0;
-      padding-top: 30px;
-      background: linear-gradient(to bottom, color-mix(in srgb, var(--surface) 88%, transparent), transparent);
+      height: 30px;
+      padding: 0;
     }
 
     .overlay-bottom {
@@ -280,17 +287,34 @@
       flex-direction: column;
       align-items: stretch;
       gap: 5px;
-      padding-top: 16px;
-      background: linear-gradient(to top, color-mix(in srgb, var(--surface) 92%, transparent), transparent);
     }
 
     .stage:hover .overlay-top,
-    .stage:hover .overlay-bottom,
-    .stage:focus-within .overlay-top,
-    .stage:focus-within .overlay-bottom {
+    .stage:hover .overlay-bottom {
       opacity: 1;
       pointer-events: auto;
+      transition-duration: 0.18s;
     }
+
+    .ctl-btn.icon {
+      width: 28px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .ctl-btn.icon svg {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .ctl-btn.icon svg .solid { fill: currentColor; }
 
     .src-badge {
       flex: 1;
@@ -418,15 +442,8 @@
   <div id="stage" class="stage" tabindex="0">
     <video id="video" playsinline preload="metadata"></video>
 
-    <div class="overlay-top">
-      <div id="srcName" class="src-badge">未选择视频</div>
-      <select id="topFileSel" class="ctl-sel" title="直接切换侧栏「文件」里的视频" style="display:none"></select>
-      <button id="btnChange" class="ctl-btn" type="button">换视频</button>
-      <button id="btnMirror" class="ctl-btn" type="button" title="水平镜像翻转">镜像</button>
-      <button id="btnFit" class="ctl-btn" type="button" title="适应 / 铺满">适应</button>
-      <button id="btnSnap" class="ctl-btn" type="button" title="保存当前视频帧 PNG">截图</button>
-      <button id="btnFull" class="ctl-btn" type="button" title="切换全屏">全屏</button>
-    </div>
+    <!-- 顶部只是一条毛玻璃，托着控件的名字和关闭按钮(名字跟着视频名) -->
+    <div class="overlay-top"></div>
 
     <div class="overlay-bottom">
       <div class="seek-row">
@@ -435,9 +452,9 @@
         <span id="durTime" class="time-text">00:00</span>
       </div>
       <div class="ctl-row">
-        <button id="btnPlay" class="ctl-btn active" type="button">播放</button>
-        <button id="btnPrevFrame" class="ctl-btn" type="button" title="后退 1 帧 ( , )">-1帧</button>
-        <button id="btnNextFrame" class="ctl-btn" type="button" title="前进 1 帧 ( . )">+1帧</button>
+        <button id="btnPlay" class="ctl-btn icon" type="button" title="播放 / 暂停 (空格)"></button>
+        <button id="btnPrevFrame" class="ctl-btn icon" type="button" title="后退 1 帧 ( , )"></button>
+        <button id="btnNextFrame" class="ctl-btn icon" type="button" title="前进 1 帧 ( . )"></button>
         <select id="rateSel" class="ctl-sel" title="播放倍速">
           <option value="0.25">0.25x</option>
           <option value="0.5">0.5x</option>
@@ -447,9 +464,14 @@
           <option value="1.5">1.5x</option>
           <option value="2">2.0x</option>
         </select>
-        <button id="btnLoop" class="ctl-btn" type="button">循环</button>
+        <button id="btnLoop" class="ctl-btn icon" type="button" title="循环播放"></button>
         <div class="spacer"></div>
-        <button id="btnMute" class="ctl-btn" type="button">静音</button>
+        <button id="btnChange" class="ctl-btn icon" type="button" title="更换视频"></button>
+        <button id="btnMirror" class="ctl-btn icon" type="button" title="水平镜像"></button>
+        <button id="btnFit" class="ctl-btn icon" type="button" title="适应 / 铺满"></button>
+        <button id="btnSnap" class="ctl-btn icon" type="button" title="截图(保存当前帧为 PNG)"></button>
+        <button id="btnFull" class="ctl-btn icon" type="button" title="全屏"></button>
+        <button id="btnMute" class="ctl-btn icon" type="button" title="静音"></button>
         <input id="volBar" class="range vol" type="range" min="0" max="1" step="0.05" value="0.8" title="音量">
       </div>
     </div>
@@ -490,11 +512,34 @@
     (function () {
       'use strict';
 
+      // 图标(24×24 线条)：能用图标的按钮都不放文字，悬停提示说明用途
+      var ICONS = {
+        play: '<polygon class="solid" points="7 4 20 12 7 20 7 4"/>',
+        pause: '<rect class="solid" x="6" y="4" width="4" height="16" rx="1"/><rect class="solid" x="14" y="4" width="4" height="16" rx="1"/>',
+        replay: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+        prev: '<polygon class="solid" points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>',
+        next: '<polygon class="solid" points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>',
+        loop: '<path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+        folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+        mirror: '<line x1="12" y1="3" x2="12" y2="21"/><path d="M8 7L3 12l5 5z"/><path d="M16 7l5 5-5 5z"/>',
+        fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
+        camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
+        full: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>',
+        volume: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
+        muted: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>'
+      };
+      function setIcon(btn, name) {
+        if (btn) btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>';
+      }
+      [['btnPlay', 'play'], ['btnPrevFrame', 'prev'], ['btnNextFrame', 'next'], ['btnLoop', 'loop'],
+       ['btnChange', 'folder'], ['btnMirror', 'mirror'], ['btnFit', 'fit'], ['btnSnap', 'camera'],
+       ['btnFull', 'full'], ['btnMute', 'volume']].forEach(function (p) {
+        setIcon(document.getElementById(p[0]), p[1]);
+      });
+
       var stage = document.getElementById('stage');
       var video = document.getElementById('video');
       var picker = document.getElementById('picker');
-      var srcName = document.getElementById('srcName');
-      var topFileSel = document.getElementById('topFileSel');
       var filesList = document.getElementById('filesList');
       var filesCountHint = document.getElementById('filesCountHint');
       var fileInput = document.getElementById('fileInput');
@@ -554,10 +599,11 @@
         rateSel.value = String(video.playbackRate);
         btnLoop.classList.toggle('active', video.loop);
         btnMute.classList.toggle('active', video.muted);
-        btnMute.textContent = video.muted ? '已静音' : '静音';
+        setIcon(btnMute, video.muted ? 'muted' : 'volume');
+        btnMute.title = video.muted ? '取消静音' : '静音';
         video.classList.toggle('cover', !!prefs.cover);
         btnFit.classList.toggle('active', !!prefs.cover);
-        btnFit.textContent = prefs.cover ? '铺满' : '适应';
+        btnFit.title = prefs.cover ? '铺满(点击改为适应)' : '适应(点击改为铺满)';
         video.classList.toggle('mirror', !!prefs.mirror);
         btnMirror.classList.toggle('active', !!prefs.mirror);
         if (prefs.lastUrl && !urlInput.value) urlInput.value = prefs.lastUrl;
@@ -597,13 +643,14 @@
         revokeBlob();
         if (isBlob) activeBlobUrl = src;
         hasSource = true;
-        srcName.textContent = label || '未命名视频';
+        // 控件的名字直接用视频名
+        if (window.velix && window.velix.tile && window.velix.tile.setTitle)
+          window.velix.tile.setTitle(label || '未命名视频');
         picker.classList.add('hidden');
         btnBackToVideo.style.display = 'inline-flex';
         if (fileId !== undefined) {
           prefs.lastFileId = fileId;
           savePrefs();
-          if (topFileSel.value !== fileId) topFileSel.value = fileId;
         }
         video.src = src;
         video.load();
@@ -692,21 +739,6 @@
           });
         }
 
-        // 顶部快捷切换下拉框
-        topFileSel.innerHTML = '';
-        var ph = document.createElement('option');
-        ph.value = '';
-        ph.textContent = videos.length > 0 ? ('文件区 (' + videos.length + ')') : ('文件区 (' + ordered.length + ')');
-        topFileSel.appendChild(ph);
-        ordered.forEach(function (f) {
-          if (!f.exists) return;
-          var opt = document.createElement('option');
-          opt.value = f.id;
-          opt.textContent = (isVideoFileName(f.fileName || f.name) ? '🎬 ' : '') + (f.name || f.fileName);
-          if (prefs.lastFileId && prefs.lastFileId === f.id) opt.selected = true;
-          topFileSel.appendChild(opt);
-        });
-        topFileSel.style.display = ordered.some(function (f) { return f.exists; }) ? 'inline-block' : 'none';
       }
 
       function togglePlay() {
@@ -797,17 +829,6 @@
         if (fileInput.files && fileInput.files[0]) loadFileObject(fileInput.files[0]);
       });
 
-      topFileSel.addEventListener('change', function () {
-        var id = topFileSel.value;
-        if (!id) return;
-        for (var i = 0; i < sidebarFiles.length; ++i) {
-          if (sidebarFiles[i].id === id) {
-            playSidebarFile(sidebarFiles[i]);
-            break;
-          }
-        }
-      });
-
       document.getElementById('btnChange').addEventListener('click', function () {
         picker.classList.remove('hidden');
       });
@@ -861,9 +882,9 @@
         isSeeking = false;
       });
 
-      video.addEventListener('play', function () { btnPlay.textContent = '暂停'; });
-      video.addEventListener('pause', function () { btnPlay.textContent = '播放'; });
-      video.addEventListener('ended', function () { btnPlay.textContent = '重播'; });
+      video.addEventListener('play', function () { setIcon(btnPlay, 'pause'); btnPlay.title = '暂停 (空格)'; });
+      video.addEventListener('pause', function () { setIcon(btnPlay, 'play'); btnPlay.title = '播放 (空格)'; });
+      video.addEventListener('ended', function () { setIcon(btnPlay, 'replay'); btnPlay.title = '重播 (空格)'; });
       video.addEventListener('loadedmetadata', function () { durTimeEl.textContent = fmtTime(video.duration); });
       video.addEventListener('timeupdate', function () {
         curTimeEl.textContent = fmtTime(video.currentTime);
