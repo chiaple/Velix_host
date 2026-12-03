@@ -168,6 +168,20 @@ void TestFileTransfer::checksums()
     // 两个都是公认的校验值("123456789" 这串的标准结果)
     QCOMPARE(XmodemTransfer::crc16("123456789"), quint16(0x31C3));
     QCOMPARE(FileEntry::crc32("123456789"), quint32(0xCBF43926));
+
+    // 边读边算：超过一块(1 MB)的文件跟整个读进来算的一样
+    QTemporaryDir dir;
+    QFile file(dir.filePath("big.bin"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QByteArray big(3 * 1024 * 1024 + 17, Qt::Uninitialized);
+    for (int i = 0; i < big.size(); ++i)
+        big[i] = char(i * 31 + (i >> 8));
+    file.write(big);
+    file.close();
+    quint32 crc = 0;
+    QVERIFY(FileEntry::crc32OfFile(file.fileName(), &crc));
+    QCOMPARE(crc, FileEntry::crc32(big));
+    QVERIFY(!FileEntry::crc32OfFile(dir.filePath("none.bin"), &crc));
 }
 
 void TestFileTransfer::xmodemCrc()

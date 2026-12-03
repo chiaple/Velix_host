@@ -33,9 +33,12 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QToolButton>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <optional>
 
 #include "comm/remotefs.h"
 #include "data/filestore.h"
@@ -59,22 +62,6 @@ FolderDrop folderDropZone(const QWidget *bar, qreal y)
 {
     const qreal h = bar->height();
     return y < h * 0.3 ? FolderDrop::Before : y > h * 0.7 ? FolderDrop::After : FolderDrop::Into;
-}
-
-// 列表里文件那一行的说明：在的话写名字、大小、CRC32(修改时间放在鼠标提示里，侧边栏窄)；不在了写出来(红字)
-QString fileInfoText(const FileEntry &entry, bool *missing)
-{
-    const QFileInfo info(entry.path);
-    QByteArray data;
-    if (!info.exists() || !entry.read(&data, nullptr)) {
-        *missing = true;
-        return QObject::tr("文件不存在：%1").arg(entry.path);
-    }
-    *missing = false;
-    // formattedDataSize：按 1024 换算成 KB、MB，跟系统里看到的一样
-    return QStringLiteral("%1 · %2 · CRC32 %3")
-        .arg(info.fileName(), QLocale().formattedDataSize(info.size()),
-             QStringLiteral("%1").arg(FileEntry::crc32(data), 8, 16, QLatin1Char('0')).toUpper());
 }
 
 } // namespace
@@ -207,6 +194,68 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
 
     connect(m_store, &FileStore::changed, this, &FilePanel::rebuild);
     rebuild();
+}
+
+// 列表里文件那一行的说明：在的话写名字、大小、CRC32(修改时间放在鼠标提示里，侧边栏窄)；不在了写出来(红字)。
+// CRC 按路径 + 大小 + 修改时间缓存：切到文件标签时不用每次把所有文件重读一遍。
+// 大文件(视频、大固件)放到后台算，先显示「计算中…」，算完只改那一行的字
+QString FilePanel::fileInfoText(const FileEntry &entry, bool *missing)
+{
+    const QFileInfo info(entry.path);
+    if (!info.isFile() || !info.isReadable()) {
+        *missing = true;
+        return tr("文件不存在：%1").arg(entry.path);
+    }
+    *missing = false;
+    const QString key = info.absoluteFilePath();
+    const qint64 size = info.size();
+    const QDateTime modified = info.lastModified();
+    auto hex = [](quint32 crc) { return QStringLiteral("%1").arg(crc, 8, 16, QLatin1Char('0')).toUpper(); };
+    QString crcText;
+    const auto cached = m_crc.constFind(key);
+    if (cached != m_crc.cend() && cached->size == size && cached->modified == modified) {
+        crcText = hex(cached->crc);
+    } else if (size <= kSyncCrcBytes) {
+        quint32 crc = 0;
+        if (FileEntry::crc32OfFile(key, &crc)) {
+            m_crc.insert(key, {size, modified, crc});
+            crcText = hex(crc);
+        } else {
+            *missing = true;
+            return tr("文件不存在：%1").arg(entry.path);
+        }
+    } else {
+        crcText = tr("计算中…");
+        if (!m_crcPending.contains(key)) {
+            m_crcPending.insert(key);
+            auto *watcher = new QFutureWatcher<std::optional<quint32>>(this);
+            connect(watcher, &QFutureWatcher<std::optional<quint32>>::finished, this, [this, watcher, key, size, modified] {
+                watcher->deleteLater();
+                m_crcPending.remove(key);
+                if (const std::optional<quint32> crc = watcher->result())
+                    m_crc.insert(key, {size, modified, *crc});
+                // 只改显示这个文件的那几行，不整个重建(拖动中重建会删掉正被拖的行)
+                const auto labels = findChildren<QLabel *>(QStringLiteral("fileInfo"));
+                for (QLabel *found : labels) {
+                    auto *label = dynamic_cast<ElidedLabel *>(found);
+                    if (!label || QFileInfo(label->property("filePath").toString()).absoluteFilePath() != key)
+                        continue;
+                    FileEntry probe;
+                    probe.path = label->property("filePath").toString();
+                    bool gone = false;
+                    label->setFullText(fileInfoText(probe, &gone));
+                }
+            });
+            watcher->setFuture(QtConcurrent::run([key]() -> std::optional<quint32> {
+                quint32 crc = 0;
+                if (FileEntry::crc32OfFile(key, &crc))
+                    return crc;
+                return std::nullopt;
+            }));
+        }
+    }
+    // formattedDataSize：按 1024 换算成 KB、MB，跟系统里看到的一样
+    return QStringLiteral("%1 · %2 · CRC32 %3").arg(info.fileName(), QLocale().formattedDataSize(size), crcText);
 }
 
 void FilePanel::showEvent(QShowEvent *event)
@@ -386,6 +435,8 @@ QWidget *FilePanel::createRow(int index)
     bool missing = false;
     const bool updating = m_updating.contains(id);
     auto *info = new ElidedLabel(updating ? tr("正在从在线位置更新…") : fileInfoText(entry, &missing), row);
+    info->setObjectName(QStringLiteral("fileInfo"));
+    info->setProperty("filePath", entry.path);
     info->setProperty("role", missing ? "hintError" : "commandContent");
     QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     const RemoteRef remote = RemoteRef::parse(entry.remote);

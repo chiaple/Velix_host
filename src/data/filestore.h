@@ -40,6 +40,8 @@ struct FileEntry
 
     // CRC32(跟 zip、以太网同一种)，列表里显示，方便确认是不是同一个文件
     static quint32 crc32(QByteArrayView data);
+    // 边读边算文件的 CRC32(不把整个文件读进内存，大文件也行)。读不了返回 false
+    static bool crc32OfFile(const QString &path, quint32 *crc, QString *error = nullptr);
 };
 
 // 文件区：所有文件，按列表顺序。存进工作台布局文件的 "files"(跟指令一样)。

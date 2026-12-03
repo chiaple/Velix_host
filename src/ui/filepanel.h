@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QDateTime>
+#include <QHash>
 #include <QPoint>
 #include <QPointer>
 #include <QSet>
@@ -13,6 +15,7 @@ class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
 class FileStore;
+struct FileEntry;
 class RemoteConnectionStore;
 
 // 文件区(侧边栏的「文件」标签)：要发给设备的文件(固件、配置……)存在这里，
@@ -58,6 +61,7 @@ protected:
 
 private:
     void rebuild();
+    QString fileInfoText(const FileEntry &entry, bool *missing);
     QWidget *createRow(int index);
     QWidget *createFolderHeader(const QString &folder, int count);
     // id 为空表示新建；folder 是新建时默认放进的文件夹
@@ -85,7 +89,17 @@ private:
 
     FileStore *m_store;
     RemoteConnectionStore *m_remote;
-    QSet<QString> m_updating;  // 正在从在线位置更新的文件
+    QSet<QString> m_updating;
+    // CRC 缓存(见 fileInfoText)：路径 → 算的时候的大小、修改时间、结果
+    struct CrcCache
+    {
+        qint64 size;
+        QDateTime modified;
+        quint32 crc;
+    };
+    QHash<QString, CrcCache> m_crc;
+    QSet<QString> m_crcPending;
+    static constexpr qint64 kSyncCrcBytes = 4 * 1024 * 1024;  // 不超过这么大的当场算  // 正在从在线位置更新的文件
     QVBoxLayout *m_rows;
     QScrollArea *m_scroll;
     QLabel *m_hint;

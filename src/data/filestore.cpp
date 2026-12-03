@@ -32,10 +32,12 @@ bool FileEntry::read(QByteArray *data, QString *error) const
     return true;
 }
 
-quint32 FileEntry::crc32(QByteArrayView data)
+namespace {
+
+// 查表法：先把 0~255 每个字节的结果算好放进表里，之后每个字节查一次表。
+// static 局部变量只在第一次调用时初始化，跟单片机里放在 Flash 里的常量表一个意思
+quint32 crc32Update(quint32 crc, QByteArrayView data)
 {
-    // 查表法：先把 0~255 每个字节的结果算好放进表里，之后每个字节查一次表。
-    // static 局部变量只在第一次调用时初始化，跟单片机里放在 Flash 里的常量表一个意思
     static const std::array<quint32, 256> table = [] {
         std::array<quint32, 256> t{};
         for (quint32 i = 0; i < 256; ++i) {
@@ -46,11 +48,41 @@ quint32 FileEntry::crc32(QByteArrayView data)
         }
         return t;
     }();
-
-    quint32 crc = 0xFFFFFFFFu;
     for (char byte : data)
         crc = table[(crc ^ quint8(byte)) & 0xFF] ^ (crc >> 8);
-    return crc ^ 0xFFFFFFFFu;
+    return crc;
+}
+
+}  // namespace
+
+quint32 FileEntry::crc32(QByteArrayView data)
+{
+    return crc32Update(0xFFFFFFFFu, data) ^ 0xFFFFFFFFu;
+}
+
+bool FileEntry::crc32OfFile(const QString &path, quint32 *crc, QString *error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = file.errorString();
+        return false;
+    }
+    quint32 state = 0xFFFFFFFFu;
+    QByteArray chunk(1 << 20, Qt::Uninitialized);
+    for (;;) {
+        const qint64 n = file.read(chunk.data(), chunk.size());
+        if (n < 0) {
+            if (error)
+                *error = file.errorString();
+            return false;
+        }
+        if (n == 0)
+            break;
+        state = crc32Update(state, QByteArrayView(chunk.constData(), n));
+    }
+    *crc = state ^ 0xFFFFFFFFu;
+    return true;
 }
 
 FileStore::FileStore(QObject *parent)
