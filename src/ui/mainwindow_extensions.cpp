@@ -186,7 +186,15 @@ void MainWindow::setupExtensions()
         return result;
     });
 
-    // 等主窗口显示出来再加载：可能要弹权限确认
+    // 等主窗口显示出来再加载(见 showEvent)：可能要弹权限确认
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QMainWindow::showEvent(event);
+    if (m_extensionsLoaded)
+        return;
+    m_extensionsLoaded = true;
     QTimer::singleShot(0, this, &MainWindow::reloadExtensions);
 }
 

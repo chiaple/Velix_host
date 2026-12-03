@@ -102,6 +102,8 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     // 窗口状态变了(进出全屏)：全屏时 macOS 收起红黄绿按钮，工具栏左边不用再让出位置
     void changeEvent(QEvent *event) override;
+    // 第一次显示(启动画面放完)时加载扩展：可能要弹权限确认，得让用户先看到主窗口
+    void showEvent(QShowEvent *event) override;
 
 private:
     void setupToolBar();
