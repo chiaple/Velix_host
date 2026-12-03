@@ -910,8 +910,25 @@ void Workspace::removeTile(Tile *tile)
 
 QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanvas *canvas, const QPoint &pos)
 {
+    // 能直接添加的全部控件：内置、插件、自定义 / 扩展控件(用过的自定义控件也进「常用控件」)
     QStringList known;
-    for (const TileKind &kind : kTileKinds) known.append(QString::fromLatin1(kind.type));
+    QHash<QString, QString> labels;
+    for (const TileKind &kind : kTileKinds) {
+        known.append(QString::fromLatin1(kind.type));
+        labels.insert(QString::fromLatin1(kind.type), tr(kind.label));
+    }
+    if (m_plugins) {
+        for (VelixTilePlugin *plugin : m_plugins->tilePlugins()) {
+            known.append(PluginTile::typePrefix() + plugin->type());
+            labels.insert(known.last(), plugin->name());
+        }
+    }
+    if (m_customTiles) {
+        for (const TileExtension &ext : m_customTiles->allTiles()) {
+            known.append(CustomTile::typePrefix() + ext.id);
+            labels.insert(known.last(), ext.name);
+        }
+    }
     QList<QAction *> actions;
     // 小标题用一个点不了的菜单项：带文字的分隔线在 Windows / Linux 的样式和 macOS 的菜单里都不画文字，
     // 只剩一条空线
@@ -920,9 +937,8 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
     menu->insertAction(before, heading);
     actions.append(heading);
     for (const QString &type : TileUsage::quickTypes(known)) {
-        for (const TileKind &kind : kTileKinds) {
-            if (type != QLatin1String(kind.type)) continue;
-            auto *action = new QAction(tr(kind.label), menu);
+        {
+            auto *action = new QAction(labels.value(type), menu);
             action->setObjectName(QStringLiteral("quickTile_") + type);
             action->setData(type);
             action->setToolTip(tr("直接添加；前两项为最近使用，其余按添加次数排序"));
@@ -938,7 +954,6 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
                 }
             });
             menu->insertAction(before, action); actions.append(action);
-            break;
         }
     }
     auto *separator = new QAction(menu);
