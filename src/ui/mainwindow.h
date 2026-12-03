@@ -12,6 +12,7 @@
 
 #include "automation/flowreport.h"
 #include "data/configbundle.h"
+#include "data/extension.h"
 #include "data/logfile.h"
 #include "data/filestore.h"
 #include "data/csvstream.h"
@@ -22,6 +23,9 @@
 // 不用 #include 它们的头文件，改动时少重新编译一些文件
 class QComboBox;
 class AmbientRenderer;
+class QAbstractButton;
+class QFrame;
+class QTabBar;
 class QTimer;
 class GlowFader;
 class QGraphicsDropShadowEffect;
@@ -55,6 +59,8 @@ class QStackedWidget;
 class ConnectionChip;
 class ConnectionPopover;
 class SideBar;
+class ActivityBar;
+class AppPluginHostWidget;
 class CommandRegistry;
 class CommandPalette;
 namespace Extension { class Host; struct Manifest; }
@@ -64,6 +70,7 @@ namespace Ai {
 struct ToolHost;
 }
 class QAction;
+class QFileSystemWatcher;
 class QToolBar;
 namespace CsvImport { struct Result; }
 
@@ -312,10 +319,16 @@ private:
     QProgressBar *m_transferProgress = nullptr;
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
+    ActivityBar *m_activityBar = nullptr;
+    QWidget *m_mainStage = nullptr;
+    QFrame *m_stageBar = nullptr;
+    QTabBar *m_stageTabs = nullptr;
+    QToolButton *m_dockToSidebarBtn = nullptr;
+    QStackedWidget *m_stageStack = nullptr;
+    QHash<QString, AppPluginHostWidget *> m_mainPluginHosts;
     QSplitter *m_mainSplitter = nullptr;
-    // 只收起一边时，收起的那边整个让出来，展开按钮放在另一边的标题栏里(不留窄边)
-    QWidget *m_expandWorkspace = nullptr;  // 侧边栏标签栏最左边的 »
-    QWidget *m_expandSidebar = nullptr;    // 工作台标题栏最右边的 «  // 左边工作台、右边侧边栏
+    // 工作台收起时，展开工作台的 » 放在侧边栏标题栏最左边
+    QWidget *m_expandWorkspace = nullptr;
     int m_sidebarWidth = 340;             // 侧边栏展开时多宽，收起再展开时恢复，也存进设置
     QComboBox *m_connectionBox = nullptr;           // 连接方式
     QStackedWidget *m_connectionStack = nullptr;    // 这种连接方式的参数，跟着下拉框换
@@ -331,15 +344,22 @@ private:
     bool m_brandHovered = false;                       // 鼠标是不是在 VELIX 上(决定光晕颜色)
     bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
-    QPushButton *m_settingsButton = nullptr;
-    // 工具栏右上角(「设置」左边)：插件、扩展面板的入口，点了在侧边栏里打开
-    QWidget *m_panelButtons = nullptr;
-    void refreshPanelButtons();
+    QAbstractButton *m_settingsButton = nullptr;
+    void openPluginInMainArea(const QString &pluginId);
+    void closePluginInMainArea(const QString &pluginId, bool dockToSidebar);
+    void syncActivityBar();
     QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
     CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 扩展)
     CommandPalette *m_commandPalette = nullptr;
     Extension::Host *m_extensionHost = nullptr;    // 运行扩展的 JS(mainwindow_extensions.cpp)
+    QList<Extension::Manifest> m_allExtensions;
+    QList<Extension::Catalog::Problem> m_extensionProblems;
     QList<QAction *> m_extensionKeyActions;        // 扩展 contributes.keybindings 的快捷键，重新加载时换掉
+    QHash<QString, QToolButton *> m_extensionStatusButtons;  // contributes.statusBar 状态栏项
+    QFileSystemWatcher *m_extensionWatcher = nullptr;
+    QTimer *m_extensionWatchTimer = nullptr;
+    void rebuildExtensionStatusBar(const QList<Extension::Manifest> &usable);
+    void syncExtensionWatcher();
     bool m_runningExtensionStep = false;
     bool m_extensionsLoaded = false;  // 第一次显示时加载过扩展了  // 正在执行流程里的扩展步骤：扩展发送不受「流程运行期间手动发送」限制
     QLabel *m_stateLabel = nullptr;

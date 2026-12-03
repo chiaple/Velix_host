@@ -395,6 +395,8 @@ qt_add_executable(appVelixHost
     src/ui/plugintile.h
     src/ui/plugintile.cpp
     src/ui/webviewhost.h
+    src/ui/localmediaserver.h
+    src/ui/localmediaserver.cpp
     src/ui/customtile.h
     src/ui/customtile.cpp
     src/ui/customtilestudio.h
@@ -626,6 +628,13 @@ qt_add_resources(appVelixHost "theme"
         src/style/reset.svg
         src/style/arrow-up.svg
         src/style/arrow-down.svg
+        src/style/channels.svg
+        src/style/commands.svg
+        src/style/automation.svg
+        src/style/files.svg
+        src/style/extensions.svg
+        src/style/expand-main.svg
+        src/style/dock-sidebar.svg
 )
 
 # 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
@@ -681,6 +690,15 @@ qt_add_resources(appVelixHost "extensions"
         assets/extensions/nmea-gps/protocol.js
         assets/extensions/nmea-gps/steps.js
         assets/extensions/nmea-gps/distance.js
+        assets/extensions/snapshot-diff/manifest.json
+        assets/extensions/snapshot-diff/icon.svg
+        assets/extensions/snapshot-diff/analyzer.js
+        assets/extensions/snapshot-diff/report.js
+        assets/extensions/snapshot-diff/extension.js
+        assets/extensions/snapshot-diff/panel/index.html
+        assets/extensions/snapshot-diff/panel/style.css
+        assets/extensions/snapshot-diff/panel/app.js
+        assets/extensions/snapshot-diff/tile/index.html
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取

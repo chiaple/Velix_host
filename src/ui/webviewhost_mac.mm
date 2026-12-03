@@ -13,6 +13,7 @@
 #include "data/appplugin.h"
 #include "data/tileextension.h"
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
 
@@ -50,7 +51,8 @@ QString applyOfflineCsp(const QString &html)
         return html;
     const QString meta = QStringLiteral(
         "<meta http-equiv=\"Content-Security-Policy\" "
-        "content=\"default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: velix-tile:;\">\n");
+        "content=\"default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: file: velix-tile: http://127.0.0.1:*; "
+        "media-src 'self' data: blob: file: velix-tile: http://127.0.0.1:*;\">\n");
     static const QRegularExpression headRe(QStringLiteral("<head[^>]*>"),
                                            QRegularExpression::CaseInsensitiveOption);
     const QRegularExpressionMatch m = headRe.match(html);
@@ -95,6 +97,30 @@ QString mimeTypeForRelativePath(const QString &relPath)
         return QStringLiteral("font/ttf");
     if (ext == QLatin1String("otf"))
         return QStringLiteral("font/otf");
+    if (ext == QLatin1String("mp4"))
+        return QStringLiteral("video/mp4");
+    if (ext == QLatin1String("m4v"))
+        return QStringLiteral("video/x-m4v");
+    if (ext == QLatin1String("mov"))
+        return QStringLiteral("video/quicktime");
+    if (ext == QLatin1String("webm"))
+        return QStringLiteral("video/webm");
+    if (ext == QLatin1String("mkv"))
+        return QStringLiteral("video/x-matroska");
+    if (ext == QLatin1String("avi"))
+        return QStringLiteral("video/x-msvideo");
+    if (ext == QLatin1String("ogv"))
+        return QStringLiteral("video/ogg");
+    if (ext == QLatin1String("m3u8"))
+        return QStringLiteral("application/vnd.apple.mpegurl");
+    if (ext == QLatin1String("mp3"))
+        return QStringLiteral("audio/mpeg");
+    if (ext == QLatin1String("wav"))
+        return QStringLiteral("audio/wav");
+    if (ext == QLatin1String("ogg"))
+        return QStringLiteral("audio/ogg");
+    if (ext == QLatin1String("m4a"))
+        return QStringLiteral("audio/mp4");
     if (ext == QLatin1String("txt") || ext == QLatin1String("csv"))
         return QStringLiteral("text/plain; charset=utf-8");
     return QStringLiteral("application/octet-stream");
@@ -171,7 +197,9 @@ QUrl toQUrl(NSURL *url)
     (void)webView;
     NSURL *url = navigationAction.request.URL;
     NSString *scheme = url.scheme.lowercaseString;
-    const BOOL isExternalHttp = [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+    NSString *hostStr = url.host.lowercaseString;
+    const BOOL isLoopback = ([scheme isEqualToString:@"http"] && [hostStr isEqualToString:@"127.0.0.1"]);
+    const BOOL isExternalHttp = !isLoopback && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]);
     if (isExternalHttp) {
         if (!self.networkAllowed) {
             decisionHandler(WKNavigationActionPolicyCancel);
@@ -234,6 +262,24 @@ QUrl toQUrl(NSURL *url)
     }, Qt::QueuedConnection);
 }
 
+- (void)webView:(WKWebView *)webView
+    runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+              initiatedByFrame:(WKFrameInfo *)frame
+             completionHandler:(void (^)(NSArray<NSURL *> * _Nullable))completionHandler
+{
+    (void)webView;
+    (void)frame;
+    if (!completionHandler)
+        return;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+    panel.canChooseDirectories = parameters.allowsDirectories;
+    panel.canChooseFiles = YES;
+    [panel beginWithCompletionHandler:^(NSModalResponse result) {
+        completionHandler(result == NSModalResponseOK ? panel.URLs : nil);
+    }];
+}
+
 @end
 
 @implementation VelixTileSchemeHandler
@@ -243,6 +289,147 @@ QUrl toQUrl(NSURL *url)
     (void)webView;
     NSURL *nsUrl = urlSchemeTask.request.URL;
     const QUrl qUrl = toQUrl(nsUrl);
+    const QString urlPath = qUrl.path();
+    static constexpr const char kStreamPrefix[] = "/__velix_stream__/";
+
+    if (self.owner && urlPath.startsWith(QLatin1String(kStreamPrefix))) {
+        const QString key = QUrl::fromPercentEncoding(urlPath.mid(int(sizeof(kStreamPrefix) - 1)).toUtf8());
+        const QString diskPath = self.owner->resolveStreamFile(key);
+        QFile f(diskPath);
+        if (diskPath.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:nsUrl
+                                                                  statusCode:404
+                                                                 HTTPVersion:@"HTTP/1.1"
+                                                                headerFields:@{
+                                                                    @"Content-Type": @"text/plain; charset=utf-8",
+                                                                    @"Access-Control-Allow-Origin": @"*",
+                                                                }];
+            [urlSchemeTask didReceiveResponse:resp];
+            [resp release];
+            [urlSchemeTask didFinish];
+            return;
+        }
+
+        const qint64 totalSize = f.size();
+        const QString mime = mimeTypeForRelativePath(diskPath);
+        const QByteArray mimeUtf8 = mime.toUtf8();
+        NSString *nsMime = [NSString stringWithUTF8String:mimeUtf8.constData()];
+        if (!nsMime)
+            nsMime = @"application/octet-stream";
+
+        QString rangeHeader;
+        NSDictionary<NSString *, NSString *> *reqHeaders = urlSchemeTask.request.allHTTPHeaderFields;
+        for (NSString *hk in reqHeaders) {
+            if ([hk caseInsensitiveCompare:@"Range"] == NSOrderedSame) {
+                NSString *hv = reqHeaders[hk];
+                if (hv)
+                    rangeHeader = QString::fromUtf8([hv UTF8String]);
+                break;
+            }
+        }
+
+        const bool isHead = (urlSchemeTask.request.HTTPMethod
+                             && [urlSchemeTask.request.HTTPMethod caseInsensitiveCompare:@"HEAD"] == NSOrderedSame);
+        constexpr qint64 kMaxChunkBytes = 4LL * 1024 * 1024;
+
+        bool hasRange = false;
+        qint64 start = 0;
+        qint64 end = qMax<qint64>(0, totalSize - 1);
+        if (rangeHeader.startsWith(QLatin1String("bytes="), Qt::CaseInsensitive)) {
+            const QString spec = rangeHeader.mid(6).section(QLatin1Char(','), 0, 0).trimmed();
+            const int dash = spec.indexOf(QLatin1Char('-'));
+            if (dash >= 0) {
+                const QString left = spec.left(dash).trimmed();
+                const QString right = spec.mid(dash + 1).trimmed();
+                bool okLeft = false;
+                bool okRight = false;
+                if (!left.isEmpty()) {
+                    start = left.toLongLong(&okLeft);
+                    end = right.isEmpty() ? qMin(totalSize - 1, start + kMaxChunkBytes - 1) : right.toLongLong(&okRight);
+                    hasRange = okLeft && (right.isEmpty() || okRight);
+                } else if (!right.isEmpty()) {
+                    const qint64 suffix = right.toLongLong(&okRight);
+                    if (okRight && suffix > 0) {
+                        start = qMax<qint64>(0, totalSize - suffix);
+                        end = qMax<qint64>(0, totalSize - 1);
+                        hasRange = true;
+                    }
+                }
+            }
+        }
+
+        if (totalSize == 0) {
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:nsUrl
+                                                                  statusCode:200
+                                                                 HTTPVersion:@"HTTP/1.1"
+                                                                headerFields:@{
+                                                                    @"Content-Type": nsMime,
+                                                                    @"Accept-Ranges": @"bytes",
+                                                                    @"Content-Length": @"0",
+                                                                    @"Access-Control-Allow-Origin": @"*",
+                                                                }];
+            [urlSchemeTask didReceiveResponse:resp];
+            [resp release];
+            [urlSchemeTask didFinish];
+            return;
+        }
+
+        if (hasRange && (start < 0 || start >= totalSize || end < start)) {
+            NSString *cr = [NSString stringWithFormat:@"bytes */%lld", (long long)totalSize];
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:nsUrl
+                                                                  statusCode:416
+                                                                 HTTPVersion:@"HTTP/1.1"
+                                                                headerFields:@{
+                                                                    @"Content-Range": cr,
+                                                                    @"Access-Control-Allow-Origin": @"*",
+                                                                }];
+            [urlSchemeTask didReceiveResponse:resp];
+            [resp release];
+            [urlSchemeTask didFinish];
+            return;
+        }
+
+        end = qMin(totalSize - 1, end);
+        if (hasRange)
+            end = qMin(end, start + kMaxChunkBytes - 1);
+        const qint64 length = end - start + 1;
+
+        NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"Content-Type": nsMime,
+            @"Accept-Ranges": @"bytes",
+            @"Content-Length": [NSString stringWithFormat:@"%lld", (long long)length],
+            @"Cache-Control": @"no-store",
+            @"Access-Control-Allow-Origin": @"*",
+        }];
+        if (hasRange) {
+            headers[@"Content-Range"] = [NSString stringWithFormat:@"bytes %lld-%lld/%lld",
+                                                                   (long long)start,
+                                                                   (long long)end,
+                                                                   (long long)totalSize];
+        }
+
+        NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:nsUrl
+                                                              statusCode:(hasRange ? 206 : 200)
+                                                             HTTPVersion:@"HTTP/1.1"
+                                                            headerFields:headers];
+        [urlSchemeTask didReceiveResponse:resp];
+        [resp release];
+
+        if (!isHead && f.seek(start)) {
+            qint64 remaining = length;
+            while (remaining > 0) {
+                const QByteArray chunk = f.read(qMin<qint64>(remaining, 1024LL * 1024));
+                if (chunk.isEmpty())
+                    break;
+                NSData *nsChunk = [NSData dataWithBytes:chunk.constData() length:NSUInteger(chunk.size())];
+                [urlSchemeTask didReceiveData:nsChunk];
+                remaining -= chunk.size();
+            }
+        }
+        [urlSchemeTask didFinish];
+        return;
+    }
+
     QByteArray body;
     QString mimeType = QStringLiteral("text/plain; charset=utf-8");
     int statusCode = 404;
@@ -299,6 +486,7 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &sandboxPartition, bool 
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     config.userContentController = m_impl->controller;
+    config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     m_impl->schemeHandler = [[VelixTileSchemeHandler alloc] init];
     m_impl->schemeHandler.owner = this;
     [config setURLSchemeHandler:m_impl->schemeHandler forURLScheme:@"velix-tile"];
@@ -489,20 +677,35 @@ bool WebViewHost::resolveLocalAsset(const QUrl &url, QByteArray *body, QString *
     if (m_localAssetRoot.isEmpty())
         return false;
 
-    const QString absPath = QDir(m_localAssetRoot).filePath(relPath);
-    const QString canonRoot = QFileInfo(m_localAssetRoot).canonicalFilePath();
-    const QFileInfo targetInfo(absPath);
-    if (!targetInfo.exists() || !targetInfo.isFile())
-        return false;
+    QString targetPath;
+    if (m_localAssetRoot.startsWith(QStringLiteral(":/"))) {
+        const QString cleanRoot = QDir::cleanPath(m_localAssetRoot);
+        const QString cleanTarget = QDir::cleanPath(QDir(cleanRoot).filePath(relPath));
+        if (!cleanTarget.startsWith(cleanRoot + QLatin1Char('/'))) {
+            if (statusCode)
+                *statusCode = 403;
+            return false;
+        }
+        if (!QFileInfo::exists(cleanTarget))
+            return false;
+        targetPath = cleanTarget;
+    } else {
+        const QString absPath = QDir(m_localAssetRoot).filePath(relPath);
+        const QString canonRoot = QFileInfo(m_localAssetRoot).canonicalFilePath();
+        const QFileInfo targetInfo(absPath);
+        if (!targetInfo.exists() || !targetInfo.isFile())
+            return false;
 
-    const QString canonFile = targetInfo.canonicalFilePath();
-    if (canonRoot.isEmpty() || canonFile.isEmpty() || !canonFile.startsWith(canonRoot + QLatin1Char('/'))) {
-        if (statusCode)
-            *statusCode = 403;
-        return false;
+        const QString canonFile = targetInfo.canonicalFilePath();
+        if (canonRoot.isEmpty() || canonFile.isEmpty() || !canonFile.startsWith(canonRoot + QLatin1Char('/'))) {
+            if (statusCode)
+                *statusCode = 403;
+            return false;
+        }
+        targetPath = canonFile;
     }
 
-    QFile file(canonFile);
+    QFile file(targetPath);
     if (!file.open(QIODevice::ReadOnly))
         return false;
 
@@ -518,6 +721,16 @@ bool WebViewHost::resolveLocalAsset(const QUrl &url, QByteArray *body, QString *
     if (statusCode)
         *statusCode = 200;
     return true;
+}
+
+void WebViewHost::setStreamFileResolver(std::function<QString(const QString &)> resolver)
+{
+    m_streamFileResolver = std::move(resolver);
+}
+
+QString WebViewHost::resolveStreamFile(const QString &key) const
+{
+    return m_streamFileResolver ? m_streamFileResolver(key) : QString();
 }
 
 void WebViewHost::setHtml(const QString &html, const QUrl &baseUrl, const QString &bootstrapScript)

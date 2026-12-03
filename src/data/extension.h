@@ -1,14 +1,17 @@
 #pragma once
 
+#include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
+#include <QMap>
 #include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
 
+class AppPluginStore;
 struct AppPlugin;
 struct CustomProtocolDefinition;
 struct FunctionDefinition;
@@ -44,6 +47,8 @@ struct SidebarView
     QString entry;  // 本地网页(相对路径)；跟 url 二选一
     QString url;    // 网页地址(http / https)
     QString html;   // 旧插件转换来的内嵌网页(没有文件)
+    QStringList allowedDomains;  // 可选：限制跳转域名白名单（["*"] 表示不限域名，空则仅限 url 所在域名）
+    QString userAgent;           // 可选："mobile" | "desktop" | 自定义 UA
 };
 
 struct Tile
@@ -241,5 +246,61 @@ private:
     QList<Manifest> m_extensions;
     QList<Problem> m_problems;
 };
+
+// ---------------- 统一扩展打包、安装、启停与旧版插件迁移 ----------------
+
+struct CatalogItem
+{
+    Manifest manifest;
+    QMap<QString, QByteArray> files;
+    QString category;
+    QString downloadUrl;
+    QString sha256;
+};
+
+bool isBuiltIn(const Manifest &manifest);
+QJsonObject exportPackageToJson(const Manifest &manifest, QString *error = nullptr);
+bool exportPackage(const Manifest &manifest, const QString &filePath, QString *error = nullptr);
+// 同时兼容新版 v2（#9 统一扩展 .vxext）与旧版 v1（AppPlugin .vxext）
+bool parsePackageJson(const QJsonObject &pkg,
+                      Manifest *outManifest,
+                      QMap<QString, QByteArray> *outFiles = nullptr,
+                      QString *error = nullptr);
+bool parsePackage(const QString &filePath,
+                  Manifest *outManifest,
+                  QMap<QString, QByteArray> *outFiles = nullptr,
+                  QString *error = nullptr);
+bool installPackage(const QString &extensionsRoot,
+                    const Manifest &manifest,
+                    const QMap<QString, QByteArray> &files = {},
+                    QString *error = nullptr);
+bool installFromFolder(const QString &extensionsRoot,
+                       const QString &sourceDir,
+                       QString *installedId = nullptr,
+                       QString *error = nullptr);
+bool uninstall(const QString &extensionsRoot,
+               const QString &extensionId,
+               QString *error = nullptr);
+
+QStringList disabledIds(const QString &settingsKey = QStringLiteral("extensions/disabled"));
+bool isDisabled(const QString &extensionId, const QString &settingsKey = QStringLiteral("extensions/disabled"));
+void setDisabled(const QString &extensionId,
+                 bool disabled,
+                 const QString &settingsKey = QStringLiteral("extensions/disabled"));
+
+// 将旧版 AppPluginStore 中用户已安装的侧边栏插件一次性迁移至 extensionsRoot
+QStringList migrateLegacyAppPlugins(AppPluginStore *legacyStore,
+                                    const QString &extensionsRoot,
+                                    const QString &disabledSettingsKey = QStringLiteral("extensions/disabled"));
+// 内置精选调试工具（以标准 #9 扩展条目形式提供给统一扩展市场）
+QList<CatalogItem> builtInMarketplaceItems();
+
+// 后端扩展脚本 TypeScript 声明（velix-host.d.ts）与多文件起始扩展模板
+QString hostTypeDefinitions();
+bool ensureHostTypeDefinitionsInDir(const QString &dirPath, QString *error = nullptr);
+bool createStarterExtension(const QString &targetDir,
+                            const QString &id,
+                            const QString &name,
+                            QString *error = nullptr);
 
 } // namespace Extension

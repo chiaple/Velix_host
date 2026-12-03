@@ -464,6 +464,176 @@ private slots:
         QVERIFY(!isSafeRelativePath("C:/x.js"));
         QVERIFY(isSafeRelativePath("ui/view.html"));
     }
+
+    void unifiedVxextPackagingAndInstall()
+    {
+        QTemporaryDir srcDir;
+        QTemporaryDir extRoot;
+        QVERIFY(srcDir.isValid() && extRoot.isValid());
+
+        writeExampleFiles(srcDir.path());
+        const QByteArray iconBytes("\x89PNG\r\n\x1a\n\x00\x01", 10);
+        writeFile(QDir(srcDir.path()).filePath("icon.svg"), iconBytes);
+        writeFile(QDir(srcDir.path()).filePath("velix.d.ts"), "export {};\n");
+        QJsonObject json = exampleManifest();
+        QJsonObject c = json.value("contributes").toObject();
+        QJsonArray views = c.value("sidebarViews").toArray();
+        QJsonObject v0 = views.at(0).toObject();
+        v0.insert("userAgent", "desktop");
+        views[0] = v0;
+        c.insert("sidebarViews", views);
+        json.insert("contributes", c);
+        writeFile(QDir(srcDir.path()).filePath("manifest.json"), QJsonDocument(json).toJson());
+
+        Manifest loaded;
+        QStringList errs;
+        QVERIFY2(Manifest::load(srcDir.path(), &loaded, &errs), qPrintable(errs.join('\n')));
+        QCOMPARE(loaded.contributes.sidebarViews.first().userAgent, QStringLiteral("desktop"));
+
+        QString err;
+        const QJsonObject pkg = exportPackageToJson(loaded, &err);
+        QVERIFY2(!pkg.isEmpty(), qPrintable(err));
+        QCOMPARE(pkg.value("velixExtension").toInt(), 2);
+        QVERIFY(!pkg.value("files").toObject().contains("velix.d.ts"));
+
+        Manifest parsed;
+        QMap<QString, QByteArray> parsedFiles;
+        QVERIFY2(parsePackageJson(pkg, &parsed, &parsedFiles, &err), qPrintable(err));
+        QCOMPARE(parsed.id, QStringLiteral("acme.modbus-tools"));
+        QCOMPARE(parsedFiles.value("icon.svg"), iconBytes);
+
+        QVERIFY2(installPackage(extRoot.path(), parsed, parsedFiles, &err), qPrintable(err));
+        const QString installedDir = QDir(extRoot.path()).filePath("acme.modbus-tools");
+        Manifest reloaded;
+        QVERIFY2(Manifest::load(installedDir, &reloaded, &errs), qPrintable(errs.join('\n')));
+        QCOMPARE(reloaded.contributes.sidebarViews.first().userAgent, QStringLiteral("desktop"));
+
+        // 从本地扩展目录安装另一个副本验证 installFromFolder
+        QTemporaryDir extRoot2;
+        QVERIFY(extRoot2.isValid());
+        QString installedId;
+        QVERIFY2(installFromFolder(extRoot2.path(), installedDir, &installedId, &err), qPrintable(err));
+        QCOMPARE(installedId, QStringLiteral("acme.modbus-tools"));
+
+        // 测试启停状态持久化
+        const QString disabledKey = QStringLiteral("test/extensions/disabled");
+        QVERIFY(!isDisabled(installedId, disabledKey));
+        setDisabled(installedId, true, disabledKey);
+        QVERIFY(isDisabled(installedId, disabledKey));
+        QCOMPARE(disabledIds(disabledKey), QStringList{installedId});
+        setDisabled(installedId, false, disabledKey);
+        QVERIFY(!isDisabled(installedId, disabledKey));
+
+        QVERIFY2(uninstall(extRoot.path(), installedId, &err), qPrintable(err));
+        QVERIFY(!QDir(installedDir).exists());
+    }
+
+    void legacyVxextCompatAndMigration()
+    {
+        QTemporaryDir legacyRoot;
+        QTemporaryDir extRoot;
+        QVERIFY(legacyRoot.isValid() && extRoot.isValid());
+
+        // 1. 构建一个旧版 v1 应用插件并打包，验证 Extension::parsePackageJson 能向下兼容解析
+        AppPlugin legacyLocal;
+        legacyLocal.id = QStringLiteral("old-calc");
+        legacyLocal.name = QStringLiteral("旧版计算器");
+        legacyLocal.shortTitle = QStringLiteral("计算");
+        legacyLocal.kind = QStringLiteral("local_app");
+        legacyLocal.html = QStringLiteral("<html><body>calc</body></html>");
+        legacyLocal.permissions = {QStringLiteral("storage")};
+        legacyLocal.enabled = false;
+
+        AppPluginStore legacyStore(legacyRoot.path());
+        QString err;
+        QVERIFY2(legacyStore.installOrUpdate(legacyLocal, {}, &err), qPrintable(err));
+        QVERIFY(legacyStore.savePluginState(legacyLocal.id, QJsonObject{{QStringLiteral("mode"), 2}}));
+
+        const QJsonObject legacyPkg = legacyStore.exportPackageToJson(legacyLocal.id, &err);
+        QVERIFY2(!legacyPkg.isEmpty(), qPrintable(err));
+        Manifest compatManifest;
+        QMap<QString, QByteArray> compatFiles;
+        QVERIFY2(parsePackageJson(legacyPkg, &compatManifest, &compatFiles, &err), qPrintable(err));
+        QCOMPARE(compatManifest.id, QStringLiteral("local.old-calc"));
+        QVERIFY(compatManifest.legacySource.isEmpty());
+        QCOMPARE(compatManifest.contributes.sidebarViews.size(), 1);
+        QVERIFY(compatFiles.contains(QStringLiteral("index.html")));
+
+        // 2. 自动迁移旧版用户插件至统一扩展目录（并保留停用状态与插件持久化数据）
+        const QString disabledKey = QStringLiteral("test/extensions/disabled_migrate");
+        setDisabled(QStringLiteral("local.old-calc"), false, disabledKey);
+        const QStringList migrated = migrateLegacyAppPlugins(&legacyStore, extRoot.path(), disabledKey);
+        QCOMPARE(migrated, QStringList{QStringLiteral("旧版计算器")});
+        QVERIFY(!legacyStore.isInstalled(QStringLiteral("old-calc")));
+        QVERIFY(isDisabled(QStringLiteral("local.old-calc"), disabledKey));
+        setDisabled(QStringLiteral("local.old-calc"), false, disabledKey);
+
+        Manifest migratedManifest;
+        QStringList errs;
+        QVERIFY2(Manifest::load(QDir(extRoot.path()).filePath("local.old-calc"), &migratedManifest, &errs),
+                 qPrintable(errs.join('\n')));
+        const QJsonObject migratedState = legacyStore.loadPluginState(QStringLiteral("local.old-calc"));
+        QCOMPARE(migratedState.value(QStringLiteral("mode")).toInt(), 2);
+
+        // 3. 验证内置推荐市场条目均合法且可无损安装
+        const QList<CatalogItem> marketItems = builtInMarketplaceItems();
+        QVERIFY(marketItems.size() >= 7);
+        for (const CatalogItem &item : marketItems) {
+            QVERIFY(item.manifest.id.startsWith(QStringLiteral("velix.")));
+            QVERIFY(item.manifest.legacySource.isEmpty());
+            const AppPlugin roundTripped = toAppPlugin(item.manifest, item.manifest.contributes.sidebarViews.first());
+            if (roundTripped.isWebApp() && roundTripped.id == QLatin1String("velix.mini-browser"))
+                QCOMPARE(roundTripped.allowedDomains, QStringList{QStringLiteral("*")});
+        }
+    }
+
+    void hostDtsScaffoldAndSvgIcon()
+    {
+        const QString dts = hostTypeDefinitions();
+        QVERIFY(dts.contains(QStringLiteral("interface VelixHostApi")));
+        QVERIFY(dts.contains(QStringLiteral("fetch(url: string")));
+        QVERIFY(dts.contains(QStringLiteral("showInputBox(")));
+        QVERIFY(dts.contains(QStringLiteral("showQuickPick")));
+        QVERIFY(dts.contains(QStringLiteral("setStatusBarItem(")));
+        QVERIFY(dts.contains(QStringLiteral("function require(relativePath: string)")));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString target = root.filePath(QStringLiteral("local.demo-ext"));
+        QString err;
+        QVERIFY2(createStarterExtension(target, QStringLiteral("local.demo-ext"), QStringLiteral("示范扩展"), &err),
+                 qPrintable(err));
+        QVERIFY(QFile::exists(QDir(target).filePath(QStringLiteral("manifest.json"))));
+        QVERIFY(QFile::exists(QDir(target).filePath(QStringLiteral("extension.js"))));
+        QVERIFY(QFile::exists(QDir(target).filePath(QStringLiteral("helper.js"))));
+        QVERIFY(QFile::exists(QDir(target).filePath(QStringLiteral("velix-host.d.ts"))));
+
+        Manifest loaded;
+        QStringList errs;
+        QVERIFY2(Manifest::load(target, &loaded, &errs), qPrintable(errs.join('\n')));
+        const QJsonObject pkg = exportPackageToJson(loaded, &err);
+        QVERIFY(!pkg.isEmpty());
+        QVERIFY(!pkg.value(QStringLiteral("files")).toObject().contains(QStringLiteral("velix-host.d.ts")));
+
+        // 验证 sidebarViews SVG 文件路径解析为 iconPath
+        QTemporaryDir iconDir;
+        writeFile(iconDir.filePath(QStringLiteral("icon.svg")), "<svg></svg>");
+        writeFile(iconDir.filePath(QStringLiteral("view.html")), "<html></html>");
+        Manifest iconManifest;
+        iconManifest.id = QStringLiteral("acme.icon-test");
+        iconManifest.publisher = QStringLiteral("acme");
+        iconManifest.name = QStringLiteral("图标测试");
+        iconManifest.version = QStringLiteral("1.0.0");
+        iconManifest.dirPath = iconDir.path();
+        SidebarView sv;
+        sv.id = QStringLiteral("acme.view");
+        sv.title = QStringLiteral("视图");
+        sv.icon = QStringLiteral("icon.svg");
+        sv.entry = QStringLiteral("view.html");
+        const AppPlugin converted = toAppPlugin(iconManifest, sv);
+        QCOMPARE(converted.iconPath, QDir(iconDir.path()).filePath(QStringLiteral("icon.svg")));
+        QVERIFY(converted.iconGlyph.isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestExtension)

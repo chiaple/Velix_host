@@ -125,9 +125,9 @@ protected:
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
 
 private:
-    void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
     void rename();
 
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)

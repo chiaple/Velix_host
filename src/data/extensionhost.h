@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QVariant>
 #include <QObject>
@@ -9,6 +11,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "data/extension.h"
 
@@ -66,6 +69,19 @@ public:
         std::function<void(const QString &text, int timeoutMs)> statusMessage;
         // 扩展申请了危险权限(发送、自动化、网络)：启动前问用户。不给 = 都不许
         std::function<bool(const Manifest &extension)> approve;
+
+        // 交互对话与剪贴板（由主窗口实现，异步 Promise 派发，不阻塞看门狗）
+        std::function<std::optional<QString>(const QJsonObject &options)> showInputBox;
+        std::function<std::optional<int>(const QJsonArray &items, const QJsonObject &options)> showQuickPick;
+        std::function<std::optional<QJsonObject>(const QJsonObject &options)> showOpenDialog;
+        std::function<std::optional<QJsonObject>(const QByteArray &content, const QJsonObject &options)> showSaveDialog;
+        std::function<QString()> clipboardRead;
+        std::function<void(const QString &text)> clipboardWrite;
+
+        // 自动化变量与流程触发（需 automation 权限）
+        std::function<QString(const QString &name)> getAutomationVar;
+        std::function<void(const QString &name, const QString &value)> setAutomationVar;
+        std::function<bool(const QString &flowId, QString *error)> runAutomationFlow;
     };
 
     struct Status
@@ -109,8 +125,9 @@ public:
     bool providesFlowStep(const QString &type) const;
     void runFlowStep(StepCall *call);
 
-    // 设备发来一行文字：给 onDidReceiveLine 的扩展
+    // 设备发来一行文字 / 连接状态变化：分别通知 onDidReceiveLine 与 onDidChangeConnection
     void notifyLine(const QString &line);
+    void notifyConnectionChanged(bool connected, const QString &description = QString());
 
     // 面板 / 控件页面(ID 是侧边栏面板 ID 或控件类型)。哪个扩展声明的；不是扩展的返回空
     QString ownerOfView(const QString &viewId) const;
@@ -130,6 +147,13 @@ signals:
     void logMessage(const QString &extensionId, Extension::Host::Level level, const QString &text);
     // 扩展调 velix.views.postMessage：发给这个 ID 的页面(同类型的控件可能有好几个，都发)
     void viewMessage(const QString &viewId, const QJsonValue &data);
+    // 扩展更新了 contributes.statusBar 中声明的状态栏项
+    void statusBarItemUpdated(const QString &extensionId,
+                              const QString &itemId,
+                              const QString &text,
+                              const QString &tooltip,
+                              bool visible);
+    void configurationChanged(const QString &extensionId, const QString &key, const QJsonValue &value);
 
 private:
     friend class Runtime;

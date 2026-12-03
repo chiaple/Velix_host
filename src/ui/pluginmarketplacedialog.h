@@ -1,26 +1,45 @@
 #pragma once
 
+#include <QByteArray>
 #include <QDialog>
 #include <QList>
+#include <QMap>
+
+#include <functional>
 
 #include "data/appplugin.h"
+#include "data/extension.h"
+
+namespace Extension { class Host; }
 
 class QComboBox;
+class QFormLayout;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
 
-// VS Code 风格的独立「插件市场与扩展管理」窗口：
-// 展示内置推荐(只放调试相关的：器件资料、正则测试、C/C++ 参考、迷你浏览器、校验计算、进制换算、通道监控)、
-// 远程 registry.json 插件源以及本机已安装的 .vxext 应用扩展；
-// 安装时检查高权限申请并独立隔离沙盒。
+struct ExtensionManagerContext
+{
+    Extension::Host *host = nullptr;
+    QString extensionsDir;
+    std::function<QList<Extension::Manifest>()> loadedExtensions;
+    std::function<QList<Extension::Catalog::Problem>()> loadProblems;
+    std::function<void()> reloadExtensions;
+};
+
+// 统一的 Velix 扩展管理与市场（#9）：
+// 合并展示内置扩展（如 NMEA 0183 定位）、用户已安装的扩展（命令/协议/步骤/Function/控件/侧边栏面板）、
+// 推荐市场工具以及远程源与 .vxext（兼容 v1/v2）导入导出。
 class PluginMarketplaceDialog : public QDialog
 {
     Q_OBJECT
 
 public:
-    explicit PluginMarketplaceDialog(AppPluginStore *store, QWidget *parent = nullptr);
+    explicit PluginMarketplaceDialog(AppPluginStore *store,
+                                     const ExtensionManagerContext &context = {},
+                                     QWidget *parent = nullptr);
 
 signals:
     void openPluginInSidebarRequested(const QString &pluginId);
@@ -28,28 +47,43 @@ signals:
 private:
     struct Entry
     {
-        AppPlugin plugin;
+        Extension::Manifest manifest;
+        QMap<QString, QByteArray> files;
+        QString category;
+        QString downloadUrl;
+        QString sha256;
         bool installed = false;
-        bool enabled = true;
+        bool builtIn = false;
+        bool disabled = false;
+        bool hasLoadError = false;
+        QString loadErrorText;
     };
 
+    QString extensionsDir() const;
+    void reloadHostAndList(const QString &selectId = QString());
     void rebuildCatalog();
     void refreshList(const QString &selectId = QString());
     void updateDetail();
+    void rebuildConfigForm(const Entry *e);
     const Entry *currentEntry() const;
-    bool confirmPermissions(const AppPlugin &plugin);
+    bool confirmPermissions(const Extension::Manifest &manifest);
 
     void installSelected();
     void toggleEnabledSelected();
     void openInSidebarSelected();
     void exportSelected();
+    void openFolderSelected();
     void uninstallSelected();
     void importPackageFile();
-    void createWebPlugin();
+    void installFromLocalFolder();
+    void createStarterExtensionProject();
+    void generateHostTypeDefinitions();
+    void createWebExtension();
     void refreshRemoteCatalog();
 
     AppPluginStore *m_store = nullptr;
-    QList<AppPlugin> m_remoteCatalog;
+    ExtensionManagerContext m_context;
+    QList<Extension::CatalogItem> m_remoteCatalog;
     QList<Entry> m_entries;
 
     QLineEdit *m_search = nullptr;
@@ -60,6 +94,9 @@ private:
     QLabel *m_titleLabel = nullptr;
     QLabel *m_metaLabel = nullptr;
     QLabel *m_descLabel = nullptr;
+    QLabel *m_contributesLabel = nullptr;
+    QFrame *m_configBox = nullptr;
+    QFormLayout *m_configForm = nullptr;
     QLabel *m_sandboxLabel = nullptr;
     QLabel *m_permsLabel = nullptr;
 
@@ -67,6 +104,7 @@ private:
     QPushButton *m_toggleBtn = nullptr;
     QPushButton *m_openBtn = nullptr;
     QPushButton *m_exportBtn = nullptr;
+    QPushButton *m_openDirBtn = nullptr;
     QPushButton *m_uninstallBtn = nullptr;
 
     QLineEdit *m_registryEdit = nullptr;

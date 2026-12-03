@@ -1,4 +1,5 @@
 #include "data/appplugin.h"
+#include "data/extension.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -823,6 +824,8 @@ QString AppPluginStore::statePath(const QString &id) const
         if (p.id == id)
             return QDir(m_rootDir).filePath(QStringLiteral(".extension-pages/%1.json").arg(id));
     }
+    if (Extension::isValidExtensionId(id))
+        return QDir(m_rootDir).filePath(QStringLiteral(".extension-pages/%1.json").arg(id));
     if (!AppPlugin::isValidId(id))
         return {};
     return QDir(pluginDir(id)).filePath(QStringLiteral("state.json"));

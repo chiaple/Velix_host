@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>实验快照对比</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">Δ</div>
+        <div>
+          <div class="brand-title">实验快照对比工坊</div>
+          <div class="brand-sub" id="statusSub">等待同步宿主状态…</div>
+        </div>
+      </div>
+      <div class="toolbar">
+        <input id="labelInput" class="input" type="text" placeholder="输入快照名称（如：PID调参后）" maxlength="60">
+        <button id="btnCapture" class="btn btn-primary" type="button">拍摄快照</button>
+        <button id="btnDemo" class="btn" type="button" title="无需连接设备，一键生成两组对比演示数据">演示对比</button>
+        <button id="btnCopyMd" class="btn" type="button" title="将对比结果复制为 Markdown 表格">复制 MD</button>
+        <button id="btnExportHtml" class="btn" type="button" title="导出包含矢量对比图的独立 HTML 报告">导出 HTML</button>
+        <button id="btnClear" class="btn btn-danger-ghost" type="button" title="清空已保存的所有快照">清空</button>
+      </div>
+    </header>
+
+    <section class="pair-bar">
+      <div class="pair-side">
+        <span class="dot dot-a"></span>
+        <span class="pair-label">基线 A</span>
+        <select id="selectBase" class="select"></select>
+        <button id="btnDelBase" class="icon-btn" type="button" title="删除选中的基线快照">×</button>
+      </div>
+      <button id="btnSwap" class="icon-btn swap-btn" type="button" title="互换基线与对比快照">⇄</button>
+      <div class="pair-side">
+        <span class="dot dot-b"></span>
+        <span class="pair-label">对比 B</span>
+        <select id="selectTarget" class="select"></select>
+        <button id="btnDelTarget" class="icon-btn" type="button" title="删除选中的对比快照">×</button>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <div id="emptyState" class="empty-card">
+      <div class="empty-icon">📸</div>
+      <h3>还没有实验快照可对比</h3>
+      <p>连接设备或开启数据流后点击上方「拍摄快照」，即可冻结当前全通道波形与统计特征；也可先点击「演示对比」体验完整波形叠加、指标对比与报告导出。</p>
+      <div class="empty-actions">
+        <button id="btnEmptyDemo" class="btn btn-primary" type="button">载入 PID 调参演示对比</button>
+        <button id="btnEmptyCapture" class="btn" type="button">尝试立即拍快照</button>
+      </div>
+    </div>
+
+    <main id="content" class="content hidden">
+      <section class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">对齐通道</div>
+          <div class="kpi-val" id="kpiMatched">0</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">显著变化通道</div>
+          <div class="kpi-val" id="kpiSig">0</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">最大波动幅度</div>
+          <div class="kpi-val" id="kpiMaxPct">0%</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">帧数对比 (A / B)</div>
+          <div class="kpi-val small" id="kpiFrames">—</div>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <div class="card-header">
+          <div class="channel-pills" id="channelPills"></div>
+          <div class="chart-toggles">
+            <label class="toggle"><input type="checkbox" id="chkFill" checked><span>差值阴影</span></label>
+            <label class="toggle"><input type="checkbox" id="chkNorm"><span>归一化 (0~100%)</span></label>
+          </div>
+        </div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="waveCanvas"></canvas>
+          <div id="hoverTip" class="hover-tip hidden"></div>
+        </div>
+        <div class="chart-foot" id="chartFoot">
+          <span class="legend"><i class="dot dot-a"></i><span id="legendBase">基线 A</span></span>
+          <span class="legend"><i class="dot dot-b"></i><span id="legendTarget">对比 B</span></span>
+          <span class="legend muted" id="legendDetail">移动鼠标可逐点查看 A/B 数值与 Δ</span>
+        </div>
+      </section>
+
+      <section class="panel-card">
+        <div class="card-header">
+          <span class="section-title">全通道统计指标对比</span>
+          <span class="muted" id="thresholdHint">显著阈值 ≥ 5%</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>通道</th>
+                <th class="num">基线均值</th>
+                <th class="num">目标均值</th>
+                <th class="num">Δ 均值</th>
+                <th class="num">基线峰峰值</th>
+                <th class="num">目标峰峰值</th>
+                <th class="num">Δ 峰峰值</th>
+                <th class="num">Δ RMS</th>
+                <th class="center">状态</th>
+              </tr>
+            </thead>
+            <tbody id="diffBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

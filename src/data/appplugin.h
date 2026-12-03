@@ -23,6 +23,7 @@ struct AppPlugin
     QString category = QStringLiteral("实用工具");
     QString description;
     QString iconGlyph = QStringLiteral("🧩");
+    QString iconPath;  // 若声明了 SVG/PNG 相对图标路径则优先用真实图标
     QString kind = QStringLiteral("web_app");  // "web_app" | "local_app"
     QString url;
     QString entry = QStringLiteral("index.html");

@@ -2,9 +2,12 @@
 
 #include "data/extensionpages.h"
 
+#include <QApplication>
+#include <QCursor>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHideEvent>
 #include <QJsonDocument>
@@ -22,8 +25,10 @@
 
 #include "automation/automationstore.h"
 #include "data/channelstore.h"
+#include "data/filestore.h"
 #include "data/framelog.h"
 #include "data/timewindow.h"
+#include "ui/localmediaserver.h"
 #include "ui/theme.h"
 #include "ui/webviewhost.h"
 
@@ -174,6 +179,31 @@ QJsonArray CustomTile::snapshotFrames(const FrameLog *log, qint64 sinceSeq, int 
     return arr;
 }
 
+QJsonArray CustomTile::snapshotFiles(const FileStore *files, const QString &hostId)
+{
+    Q_UNUSED(hostId);
+    QJsonArray out;
+    if (!files)
+        return out;
+    for (int i = 0; i < files->count(); ++i) {
+        const FileEntry &fe = files->at(i);
+        const QFileInfo info(fe.path);
+        const bool exists = !fe.path.isEmpty() && info.exists() && info.isFile();
+        const QString url = exists ? LocalMediaServer::instance()->urlForPath(fe.path) : QString();
+        out.append(QJsonObject{
+            {QStringLiteral("id"), fe.id},
+            {QStringLiteral("name"), fe.name},
+            {QStringLiteral("fileName"), fe.fileName()},
+            {QStringLiteral("folder"), fe.folder},
+            {QStringLiteral("tags"), QJsonArray::fromStringList(fe.tags)},
+            {QStringLiteral("exists"), exists},
+            {QStringLiteral("size"), exists ? double(info.size()) : 0.0},
+            {QStringLiteral("url"), url},
+        });
+    }
+    return out;
+}
+
 bool CustomTile::applyTimeWindowCommand(const QString &type, const QJsonObject &message, TimeWindow *window)
 {
     if (!window)
@@ -317,15 +347,18 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
                                          const QJsonArray &channels,
                                          const QJsonObject &connectionState,
                                          const QJsonObject &timeWindowState,
-                                         const QJsonObject &channelStats)
+                                         const QJsonObject &channelStats,
+                                         const QJsonArray &files)
 {
     const bool allowChannels = ext.permissions.contains(QStringLiteral("channels:read"));
     const bool allowTheme = ext.permissions.contains(QStringLiteral("theme:read"));
     const bool allowStorage = ext.permissions.contains(QStringLiteral("storage"));
+    const bool allowFiles = ext.permissions.contains(QStringLiteral("files:read"));
 
     const QJsonObject initialColors = allowTheme ? themeColors : QJsonObject();
     const QJsonArray initialChannels = allowChannels ? channels : QJsonArray();
     const QJsonObject initialSettings = allowStorage ? settings : QJsonObject();
+    const QJsonArray initialFiles = allowFiles ? files : QJsonArray();
     const QJsonObject initialStats = (allowChannels && !channelStats.isEmpty())
                                          ? channelStats
                                          : snapshotChannelStats(nullptr);
@@ -349,6 +382,7 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
     const QString extIdJson = toCompactJson(ext.id);
     const QString connJson = toCompactJson(initialConn);
     const QString twJson = toCompactJson(initialTw);
+    const QString filesJson = toCompactJson(initialFiles);
 
     QString script = QStringLiteral(R"JS((function(){
   if (window.velix) return;
@@ -360,6 +394,7 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
   let _dark = %6;
   let _connection = %8;
   let _timeWindow = %9;
+  let _files = %10;
   let _reqSeq = 1;
   const _pendingReqs = new Map();
   const _frameListeners = new Set();
@@ -370,6 +405,7 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
   const _timeWindowListeners = new Set();
   const _themeListeners = new Set();
   const _extensionListeners = new Set();
+  const _fileListeners = new Set();
 
   function post(obj) {
     const raw = JSON.stringify(obj);
@@ -468,6 +504,9 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
       _themeListeners.forEach(fn => { try { fn({ dark: _dark, colors: Object.assign({}, _colors) }); } catch (e) {} });
     } else if (type === 'settings') {
       if (payload && typeof payload === 'object') _settings = payload;
+    } else if (type === 'files') {
+      _files = Array.isArray(payload) ? payload : [];
+      _fileListeners.forEach(fn => { try { fn(_files.slice()); } catch (e) {} });
     } else if (type === 'extension.message') {
       _extensionListeners.forEach(fn => { try { fn(payload); } catch (e) {} });
     }
@@ -638,6 +677,21 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
         post({ type: 'tile.setTitle', title: String(title || '') });
       }
     }),
+    files: Object.freeze({
+      list() { return perms.has('files:read') ? _files.slice() : []; },
+      onChange(cb) {
+        if (typeof cb !== 'function') return () => {};
+        _fileListeners.add(cb);
+        return () => _fileListeners.delete(cb);
+      },
+      pick(opts) {
+        const o = (opts && typeof opts === 'object') ? opts : {};
+        return request('files.pick', {
+          title: String(o.title || ''),
+          filter: String(o.filter || '')
+        });
+      }
+    }),
     // 扩展(#9)的面板 / 控件页面跟扩展的 JS 互发消息(扩展那边是 velix.views.postMessage / onDidReceiveMessage)
     extension: Object.freeze({
       postMessage(data) {
@@ -659,7 +713,8 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
                               isDark ? QStringLiteral("true") : QStringLiteral("false"),
                               extIdJson,
                               connJson,
-                              twJson);
+                              twJson,
+                              filesJson);
 
     script += QStringLiteral(
                   "\n(function(){const fn=()=>{%1};"
@@ -685,12 +740,11 @@ CustomTile::CustomTile(const QString &title,
     m_stack = new QStackedLayout(container);
     m_stack->setContentsMargins(0, 0, 0, 0);
 
-    // 顶部留出约 24px 细边框给标题与关闭按钮，底部留出 14px 给右下角缩放把手，四周 4px 给边缘拖拽，
-    // 确保原生 WKWebView 绝不遮挡工作台控件的拖拽、双击改名、右键菜单与缩放交互。
+    // 默认全幅无边框，鼠标悬停时动态留出标题与缩放把手安全区
     auto *webWrap = new QWidget(container);
-    auto *wrapLayout = new QVBoxLayout(webWrap);
-    wrapLayout->setContentsMargins(4, 24, 4, 14);
-    wrapLayout->setSpacing(2);
+    m_wrapLayout = new QVBoxLayout(webWrap);
+    m_wrapLayout->setContentsMargins(0, 0, 0, 0);
+    m_wrapLayout->setSpacing(2);
 
     m_errorBar = new QWidget(webWrap);
     m_errorBar->setVisible(false);
@@ -711,8 +765,19 @@ CustomTile::CustomTile(const QString &title,
     errLayout->addWidget(dismissErrBtn);
 
     m_web = new WebViewHost(webWrap);
-    wrapLayout->addWidget(m_errorBar);
-    wrapLayout->addWidget(m_web, 1);
+    m_web->setStreamFileResolver([this](const QString &key) -> QString {
+        if (key.startsWith(QLatin1String("picked:")))
+            return m_pickedFiles.value(key);
+        if (key.startsWith(QLatin1String("file:"))) {
+            if (!hasPermission(QStringLiteral("files:read")) || !m_host.files)
+                return {};
+            const int idx = m_host.files->indexOf(key.mid(5));
+            return (idx >= 0) ? m_host.files->at(idx).path : QString();
+        }
+        return {};
+    });
+    m_wrapLayout->addWidget(m_errorBar);
+    m_wrapLayout->addWidget(m_web, 1);
 
     m_missingLabel = new QLabel(container);
     m_missingLabel->setAlignment(Qt::AlignCenter);
@@ -729,6 +794,7 @@ CustomTile::CustomTile(const QString &title,
         pushTheme();
         pushChannelsIfChanged(true);
         pushTimeWindowIfDirty(true);
+        pushFiles();
         if (m_host.connectionState)
             onConnectionStateChanged(m_host.connectionState());
     });
@@ -777,6 +843,8 @@ CustomTile::~CustomTile()
     }
     if (m_timeWindowConn)
         QObject::disconnect(m_timeWindowConn);
+    if (m_filesConn)
+        QObject::disconnect(m_filesConn);
 }
 
 void CustomTile::setHostContext(const HostContext &ctx)
@@ -789,6 +857,10 @@ void CustomTile::setHostContext(const HostContext &ctx)
         QObject::disconnect(m_timeWindowConn);
         m_timeWindowConn = {};
     }
+    if (m_filesConn) {
+        QObject::disconnect(m_filesConn);
+        m_filesConn = {};
+    }
 
     m_host = ctx;
     if (m_host.timeWindow) {
@@ -796,9 +868,13 @@ void CustomTile::setHostContext(const HostContext &ctx)
             m_timeWindowDirty = true;
         });
     }
+    if (m_host.files) {
+        m_filesConn = connect(m_host.files, &FileStore::changed, this, &CustomTile::pushFiles);
+    }
     syncFrameLogAcquire();
     if (m_pageLoaded && isVisible()) {
         pushTimeWindowIfDirty(true);
+        pushFiles();
         if (m_host.connectionState)
             onConnectionStateChanged(m_host.connectionState());
     }
@@ -887,7 +963,8 @@ void CustomTile::reloadContent()
     const QJsonObject stats = allowCh ? snapshotChannelStats(m_store) : snapshotChannelStats(nullptr);
     const QJsonObject conn = m_host.connectionState ? m_host.connectionState() : QJsonObject();
     const QJsonObject tw = snapshotTimeWindow(m_host.timeWindow);
-    const QString bootstrap = buildBootstrapScript(m_ext, colors, Theme::isDark(), m_settings, channels, conn, tw, stats);
+    const QJsonArray files = hasPermission(QStringLiteral("files:read")) ? snapshotFiles(m_host.files, m_ext.id) : QJsonArray();
+    const QString bootstrap = buildBootstrapScript(m_ext, colors, Theme::isDark(), m_settings, channels, conn, tw, stats, files);
 
     if (!m_ext.dirPath.isEmpty()) {
         m_web->setLocalAssetRoot(m_ext.dirPath, m_ext.id);
@@ -926,10 +1003,73 @@ void CustomTile::hideEvent(QHideEvent *event)
         m_frameLogAcquired = false;
     }
     m_pendingTerminalLines = QJsonArray();
+    syncHoverChrome(true);
+}
+
+void CustomTile::enterEvent(QEnterEvent *event)
+{
+    Tile::enterEvent(event);
+    syncHoverChrome();
+}
+
+void CustomTile::leaveEvent(QEvent *event)
+{
+    Tile::leaveEvent(event);
+    syncHoverChrome();
+}
+
+void CustomTile::syncHoverChrome(bool immediateCollapse)
+{
+    if (!m_wrapLayout)
+        return;
+
+    if (immediateCollapse) {
+        m_leavePending = false;
+        if (m_chromeExpanded) {
+            m_chromeExpanded = false;
+            m_wrapLayout->setContentsMargins(0, 0, 0, 0);
+        }
+        setChromeVisible(false);
+        return;
+    }
+
+    const bool popupOpen = (QApplication::activePopupWidget() != nullptr) || (QApplication::activeModalWidget() != nullptr);
+    const bool inside = isVisible() && isActiveWindow() && rect().contains(mapFromGlobal(QCursor::pos()));
+    if (inside || (m_chromeExpanded && popupOpen)) {
+        m_leavePending = false;
+        if (!m_chromeExpanded) {
+            m_chromeExpanded = true;
+            m_wrapLayout->setContentsMargins(2, 24, 2, isLayoutLocked() ? 2 : 12);
+        }
+        setChromeVisible(true);
+        return;
+    }
+
+    if (!m_leavePending) {
+        m_leavePending = true;
+        m_leaveTimer.restart();
+        return;
+    }
+    if (m_leaveTimer.elapsed() >= 180) {
+        m_leavePending = false;
+        if (m_chromeExpanded) {
+            m_chromeExpanded = false;
+            m_wrapLayout->setContentsMargins(0, 0, 0, 0);
+        }
+        setChromeVisible(false);
+    }
+}
+
+void CustomTile::pushFiles()
+{
+    if (!m_pageLoaded || !hasPermission(QStringLiteral("files:read")))
+        return;
+    m_web->evaluateJavaScript(buildDispatchScript(QStringLiteral("files"), snapshotFiles(m_host.files, m_ext.id)));
 }
 
 void CustomTile::pushTick()
 {
+    syncHoverChrome();
     if (!m_pageLoaded || !isVisible())
         return;
     pushChannelsIfChanged(false);
@@ -1165,6 +1305,36 @@ void CustomTile::onBridgeMessage(const QJsonObject &message)
         const QString nextTitle = message.value(QStringLiteral("title")).toString().trimmed();
         if (!nextTitle.isEmpty())
             setTitle(nextTitle);
+    } else if (type == QLatin1String("files.pick")) {
+        const QString title = message.value(QStringLiteral("title")).toString().trimmed();
+        const QString filter = message.value(QStringLiteral("filter")).toString().trimmed();
+        QPointer<CustomTile> guard(this);
+        QTimer::singleShot(0, this, [guard, reqId, title, filter] {
+            if (!guard)
+                return;
+            const QString path = QFileDialog::getOpenFileName(
+                guard->window(),
+                title.isEmpty() ? tr("选择文件") : title,
+                QString(),
+                filter.isEmpty() ? tr("所有文件 (*)") : filter);
+            if (!guard)
+                return;
+            if (path.isEmpty()) {
+                if (!reqId.isEmpty() && guard->m_web)
+                    guard->m_web->evaluateJavaScript(buildResolveScript(reqId, QJsonValue(QJsonValue::Null)));
+                return;
+            }
+            const QFileInfo info(path);
+            const QString url = LocalMediaServer::instance()->urlForPath(path);
+            const QJsonObject out{
+                {QStringLiteral("name"), info.fileName()},
+                {QStringLiteral("fileName"), info.fileName()},
+                {QStringLiteral("size"), double(info.size())},
+                {QStringLiteral("url"), url},
+            };
+            if (!reqId.isEmpty() && guard->m_web)
+                guard->m_web->evaluateJavaScript(buildResolveScript(reqId, out));
+        });
     }
 }
 
@@ -1182,6 +1352,18 @@ void CustomTile::loadSettings(const QJsonObject &settings)
 
 void CustomTile::fillContextMenu(QMenu *menu)
 {
+    const bool providedByExtension = m_extensions && m_extensions->isProvided(m_extensionId);
+    if (providedByExtension) {
+        menu->addAction(tr("重新加载"), this, &CustomTile::reloadContent);
+        if (m_hasExtension && !m_ext.dirPath.isEmpty() && !m_ext.dirPath.startsWith(QLatin1String(":/"))) {
+            menu->addAction(tr("打开扩展目录"), this, [this] {
+                QDesktopServices::openUrl(QUrl::fromLocalFile(m_ext.dirPath));
+            });
+        }
+        menu->addSeparator();
+        return;
+    }
+
     menu->addAction(tr("编辑控件代码…"), this, [this] {
         emit editExtensionRequested(m_extensionId);
     });

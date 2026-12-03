@@ -1,14 +1,19 @@
 #include "data/extension.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QKeySequence>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
+#include <QSettings>
+#include <QStringDecoder>
 #include <QUrl>
 
 #include "comm/customprotocol.h"
@@ -172,9 +177,9 @@ QStringList knownPermissions()
 {
     return {
         QStringLiteral("channels:read"),     QStringLiteral("frames:read"),  QStringLiteral("terminal:read"),
-        QStringLiteral("theme:read"),        QStringLiteral("storage"),      QStringLiteral("session:persist"),
-        QStringLiteral("device:send"),       QStringLiteral("automation"),   QStringLiteral("timewindow:control"),
-        QStringLiteral("network"),
+        QStringLiteral("theme:read"),        QStringLiteral("storage"),      QStringLiteral("files:read"),
+        QStringLiteral("session:persist"),   QStringLiteral("device:send"),  QStringLiteral("automation"),
+        QStringLiteral("timewindow:control"), QStringLiteral("network"),
     };
 }
 
@@ -185,6 +190,7 @@ QString permissionLabel(const QString &permission)
     if (permission == QLatin1String("terminal:read")) return tr("读取终端内容");
     if (permission == QLatin1String("theme:read")) return tr("读取外观颜色");
     if (permission == QLatin1String("storage")) return tr("保存扩展自身的数据");
+    if (permission == QLatin1String("files:read")) return tr("读取侧边栏「文件」列表中的文件");
     if (permission == QLatin1String("session:persist")) return tr("保留网页登录状态");
     if (permission == QLatin1String("device:send")) return tr("向设备发送数据");
     if (permission == QLatin1String("automation")) return tr("运行和修改自动化流程");
@@ -287,6 +293,12 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
         item.icon = check.text(o, QStringLiteral("icon"), w, false);
         item.entry = check.text(o, QStringLiteral("entry"), w, false);
         item.url = check.text(o, QStringLiteral("url"), w, false);
+        item.userAgent = check.text(o, QStringLiteral("userAgent"), w, false);
+        for (const QJsonValue &dv : arrayOf(o, QStringLiteral("allowedDomains"), check, w)) {
+            const QString d = dv.toString().trimmed();
+            if (!d.isEmpty() && !item.allowedDomains.contains(d))
+                item.allowedDomains.append(d);
+        }
         check.contributionId(item.id, m.publisher, w + QStringLiteral(".id"), &ids);
         if (item.entry.isEmpty() == item.url.isEmpty())
             check.fail(w, tr("entry(本地网页)与 url(网页地址)须填写其中一项"));
@@ -576,6 +588,9 @@ QJsonObject Manifest::toJson() const
         put(o, "icon", x.icon);
         put(o, "entry", x.entry);
         put(o, "url", x.url);
+        put(o, "userAgent", x.userAgent);
+        if (!x.allowedDomains.isEmpty())
+            o.insert("allowedDomains", QJsonArray::fromStringList(x.allowedDomains));
         a.append(o);
     }
     if (!a.isEmpty()) c.insert("sidebarViews", a);
@@ -691,12 +706,17 @@ Manifest Manifest::fromAppPlugin(const AppPlugin &plugin)
     view.id = m.id;
     view.title = plugin.shortTitle.isEmpty() ? plugin.name : plugin.shortTitle;
     view.icon = plugin.iconGlyph;
-    if (plugin.isWebApp())
+    view.userAgent = plugin.userAgent;
+    if (plugin.isWebApp()) {
         view.url = plugin.url;
-    else if (!plugin.html.isEmpty())
+        view.allowedDomains = plugin.allowedDomains.isEmpty()
+                                  ? QStringList{QStringLiteral("*")}
+                                  : plugin.allowedDomains;
+    } else if (!plugin.html.isEmpty()) {
         view.html = plugin.html;
-    else
+    } else {
         view.entry = plugin.entry;
+    }
     m.contributes.sidebarViews.append(view);
     m.activationEvents.append(QStringLiteral("onView:") + view.id);
     return m;
@@ -712,10 +732,16 @@ AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view)
     plugin.author = manifest.publisher;
     plugin.description = manifest.description;
     plugin.category = QStringLiteral("扩展");
-    // 图标：一两个字符的(表情、符号)直接当标签图标；图标文件第 6 阶段再支持
-    if (!view.icon.isEmpty() && view.icon.size() <= 2)
+    // 图标：含 '.' 且非路径越界则按 SVG/PNG 图标文件处理；否则一两个字符(表情/符号)当文字图标
+    if (!view.icon.isEmpty() && view.icon.contains(QLatin1Char('.')) && !manifest.dirPath.isEmpty()) {
+        plugin.iconPath = QDir(manifest.dirPath).filePath(view.icon);
+        plugin.iconGlyph.clear();
+    } else if (!view.icon.isEmpty() && view.icon.size() <= 2) {
         plugin.iconGlyph = view.icon;
+    }
     plugin.dirPath = manifest.dirPath;
+    if (!view.userAgent.isEmpty())
+        plugin.userAgent = view.userAgent;
     plugin.permissions.clear();  // AppPlugin 默认带 network、session:persist：只给扩展申请了的
     for (const QString &permission : manifest.permissions) {
         if (AppPlugin::allPermissions().contains(permission))
@@ -726,9 +752,13 @@ AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view)
         plugin.kind = QStringLiteral("web_app");
         plugin.url = view.url;
         plugin.showNavBar = true;
-        const QString host = QUrl(view.url).host();
-        if (!host.isEmpty())
-            plugin.allowedDomains = {host};
+        if (!view.allowedDomains.isEmpty()) {
+            plugin.allowedDomains = view.allowedDomains;
+        } else {
+            const QString host = QUrl(view.url).host();
+            if (!host.isEmpty())
+                plugin.allowedDomains = {host};
+        }
         // 网页面板一定要能连网才能打开(申请了 network 才会被加载，见主窗口的权限确认)
     } else {
         plugin.kind = QStringLiteral("local_app");
@@ -926,6 +956,760 @@ const Manifest *Catalog::ownerOf(const QString &contributionId) const
         if (contributionIds(m).contains(contributionId))
             return &m;
     return nullptr;
+}
+
+// ---------------- 统一扩展打包、安装、启停与旧版插件迁移 ----------------
+
+namespace {
+
+constexpr int kUnifiedPackageVersion = 2;
+
+bool writeAtomicBytes(const QString &path, const QByteArray &data, QString *error)
+{
+    const QFileInfo fi(path);
+    QDir().mkpath(fi.absolutePath());
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = tr("无法写入文件 %1：%2").arg(path, file.errorString());
+        return false;
+    }
+    if (file.write(data) != data.size()) {
+        file.cancelWriting();
+        if (error)
+            *error = tr("写入文件失败 %1：%2").arg(path, file.errorString());
+        return false;
+    }
+    if (!file.commit()) {
+        if (error)
+            *error = tr("提交文件失败 %1：%2").arg(path, file.errorString());
+        return false;
+    }
+    return true;
+}
+
+bool isUtf8TextBytes(const QByteArray &bytes)
+{
+    if (bytes.contains('\0'))
+        return false;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+    const QString decoded = decoder(bytes);
+    return !decoder.hasError();
+}
+
+void collectDirectoryFiles(const QString &dirPath, QMap<QString, QByteArray> *outFiles)
+{
+    if (!outFiles || dirPath.isEmpty())
+        return;
+    outFiles->clear();
+    const QDir dir(dirPath);
+    if (!dir.exists())
+        return;
+    QDirIterator it(dir.absolutePath(), QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString absPath = it.next();
+        const QString relPath = dir.relativeFilePath(absPath);
+        if (relPath == QLatin1String("manifest.json")
+            || relPath == QLatin1String("velix.d.ts")
+            || relPath == QLatin1String("velix-host.d.ts")
+            || relPath.endsWith(QLatin1String(".DS_Store"))
+            || !isSafeRelativePath(relPath)) {
+            continue;
+        }
+        QFile f(absPath);
+        if (f.open(QIODevice::ReadOnly))
+            outFiles->insert(relPath, f.readAll());
+    }
+}
+
+QStringList referencedRelativeFiles(const Manifest &m)
+{
+    QStringList files;
+    if (!m.main.isEmpty())
+        files.append(m.main);
+    for (const SidebarView &v : m.contributes.sidebarViews) {
+        if (!v.entry.isEmpty())
+            files.append(v.entry);
+        if (!v.icon.isEmpty() && v.icon.contains(QLatin1Char('.')))
+            files.append(v.icon);
+    }
+    for (const Tile &t : m.contributes.tiles) {
+        if (!t.entry.isEmpty())
+            files.append(t.entry);
+    }
+    for (const Protocol &p : m.contributes.protocols) {
+        if (!p.parser.isEmpty())
+            files.append(p.parser);
+    }
+    for (const FlowStep &s : m.contributes.flowSteps) {
+        if (!s.handler.isEmpty())
+            files.append(s.handler);
+    }
+    for (const Function &f : m.contributes.functions) {
+        if (!f.script.isEmpty())
+            files.append(f.script);
+    }
+    files.removeDuplicates();
+    return files;
+}
+
+} // namespace
+
+bool isBuiltIn(const Manifest &manifest)
+{
+    return manifest.dirPath.startsWith(QLatin1String(":/"));
+}
+
+QJsonObject exportPackageToJson(const Manifest &manifest, QString *error)
+{
+    if (!isValidExtensionId(manifest.id)) {
+        if (error)
+            *error = tr("扩展 ID 无效，无法导出：%1").arg(manifest.id);
+        return {};
+    }
+
+    QMap<QString, QByteArray> rawFiles;
+    collectDirectoryFiles(manifest.dirPath, &rawFiles);
+
+    QJsonObject filesObj;
+    for (auto it = rawFiles.constBegin(); it != rawFiles.constEnd(); ++it) {
+        QJsonObject entry;
+        if (isUtf8TextBytes(it.value())) {
+            entry.insert(QStringLiteral("encoding"), QStringLiteral("utf8"));
+            entry.insert(QStringLiteral("data"), QString::fromUtf8(it.value()));
+        } else {
+            entry.insert(QStringLiteral("encoding"), QStringLiteral("base64"));
+            entry.insert(QStringLiteral("data"), QString::fromLatin1(it.value().toBase64()));
+        }
+        filesObj.insert(it.key(), entry);
+    }
+
+    // 兼容无磁盘目录的内嵌网页条目
+    for (const SidebarView &v : manifest.contributes.sidebarViews) {
+        if (!v.html.isEmpty() && filesObj.isEmpty()) {
+            const QString entryName = v.entry.isEmpty() ? QStringLiteral("index.html") : v.entry;
+            if (!filesObj.contains(entryName)) {
+                filesObj.insert(entryName, QJsonObject{
+                    {QStringLiteral("encoding"), QStringLiteral("utf8")},
+                    {QStringLiteral("data"), v.html},
+                });
+            }
+        }
+    }
+
+    QJsonObject pkg;
+    pkg.insert(QStringLiteral("velixExtension"), kUnifiedPackageVersion);
+    pkg.insert(QStringLiteral("exportedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    pkg.insert(QStringLiteral("manifest"), manifest.toJson());
+    pkg.insert(QStringLiteral("files"), filesObj);
+    return pkg;
+}
+
+bool exportPackage(const Manifest &manifest, const QString &filePath, QString *error)
+{
+    const QJsonObject pkg = exportPackageToJson(manifest, error);
+    if (pkg.isEmpty())
+        return false;
+    return writeAtomicBytes(filePath, QJsonDocument(pkg).toJson(QJsonDocument::Indented), error);
+}
+
+bool parsePackageJson(const QJsonObject &pkg,
+                      Manifest *outManifest,
+                      QMap<QString, QByteArray> *outFiles,
+                      QString *error)
+{
+    const int extVer = pkg.value(QStringLiteral("velixExtension")).toInt();
+    if (extVer == kUnifiedPackageVersion) {
+        const QJsonObject manifestObj = pkg.value(QStringLiteral("manifest")).toObject();
+        Manifest m;
+        QStringList errors;
+        if (!Manifest::parse(manifestObj, QString(), &m, &errors)) {
+            if (error)
+                *error = errors.join(QStringLiteral("；"));
+            return false;
+        }
+
+        QMap<QString, QByteArray> decoded;
+        const QJsonObject filesObj = pkg.value(QStringLiteral("files")).toObject();
+        for (auto it = filesObj.constBegin(); it != filesObj.constEnd(); ++it) {
+            const QString relPath = it.key();
+            if (!isSafeRelativePath(relPath) || relPath == QLatin1String("manifest.json")) {
+                if (error)
+                    *error = tr("扩展包包含非法文件路径：%1").arg(relPath);
+                return false;
+            }
+            const QJsonObject fileObj = it.value().toObject();
+            const QString enc = fileObj.value(QStringLiteral("encoding")).toString(QStringLiteral("utf8"));
+            const QString dataStr = fileObj.value(QStringLiteral("data")).toString();
+            const QByteArray bytes = (enc == QLatin1String("base64"))
+                                         ? QByteArray::fromBase64(dataStr.toLatin1())
+                                         : dataStr.toUtf8();
+            decoded.insert(relPath, bytes);
+        }
+
+        for (const QString &reqFile : referencedRelativeFiles(m)) {
+            if (!decoded.contains(reqFile)) {
+                if (error)
+                    *error = tr("扩展包缺少清单引用的文件：%1").arg(reqFile);
+                return false;
+            }
+        }
+
+        if (outManifest)
+            *outManifest = m;
+        if (outFiles)
+            *outFiles = decoded;
+        return true;
+    }
+
+    // 向后兼容旧版 v1 应用插件 .vxext（{"velixAppPlugin": 1, ...}）
+    if (pkg.contains(QStringLiteral("velixAppPlugin"))) {
+        AppPlugin legacy;
+        QMap<QString, QByteArray> extra;
+        if (!AppPluginStore::parsePackageJson(pkg, &legacy, &extra, error))
+            return false;
+        Manifest m = Manifest::fromAppPlugin(legacy);
+        m.legacySource.clear();
+        m.dirPath.clear();
+        if (!legacy.isWebApp() && !m.contributes.sidebarViews.isEmpty()) {
+            const QString entry = legacy.entry.isEmpty() ? QStringLiteral("index.html") : legacy.entry;
+            m.contributes.sidebarViews[0].entry = entry;
+            m.contributes.sidebarViews[0].html.clear();
+            if (!extra.contains(entry))
+                extra.insert(entry, legacy.html.toUtf8());
+        }
+        if (outManifest)
+            *outManifest = m;
+        if (outFiles)
+            *outFiles = extra;
+        return true;
+    }
+
+    if (error)
+        *error = tr("不支持的 .vxext 扩展包格式或版本号");
+    return false;
+}
+
+bool parsePackage(const QString &filePath,
+                  Manifest *outManifest,
+                  QMap<QString, QByteArray> *outFiles,
+                  QString *error)
+{
+    QFile f(filePath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = tr("无法打开扩展包：%1").arg(f.errorString());
+        return false;
+    }
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error)
+            *error = tr("扩展包不是有效的 JSON 格式：%1").arg(pe.errorString());
+        return false;
+    }
+    return parsePackageJson(doc.object(), outManifest, outFiles, error);
+}
+
+bool installPackage(const QString &extensionsRoot,
+                    const Manifest &manifest,
+                    const QMap<QString, QByteArray> &files,
+                    QString *error)
+{
+    if (extensionsRoot.trimmed().isEmpty()) {
+        if (error)
+            *error = tr("扩展安装目录不能为空");
+        return false;
+    }
+    if (!isValidExtensionId(manifest.id)) {
+        if (error)
+            *error = tr("扩展 ID 无效：%1").arg(manifest.id);
+        return false;
+    }
+
+    Manifest clean = manifest;
+    clean.dirPath.clear();
+    clean.legacySource.clear();
+
+    QMap<QString, QByteArray> allFiles = files;
+    for (int i = 0; i < clean.contributes.sidebarViews.size(); ++i) {
+        SidebarView &v = clean.contributes.sidebarViews[i];
+        if (v.url.isEmpty()) {
+            if (v.entry.isEmpty())
+                v.entry = QStringLiteral("index.html");
+            if (!allFiles.contains(v.entry) && !v.html.isEmpty())
+                allFiles.insert(v.entry, v.html.toUtf8());
+            v.html.clear();
+        }
+    }
+
+    for (auto it = allFiles.constBegin(); it != allFiles.constEnd(); ++it) {
+        if (!isSafeRelativePath(it.key()) || it.key() == QLatin1String("manifest.json")) {
+            if (error)
+                *error = tr("扩展文件相对路径非法：%1").arg(it.key());
+            return false;
+        }
+    }
+
+    const QString targetDir = QDir(extensionsRoot).filePath(clean.id);
+    QDir existingDir(targetDir);
+    if (existingDir.exists())
+        existingDir.removeRecursively();
+    if (!QDir().mkpath(targetDir)) {
+        if (error)
+            *error = tr("无法创建扩展目录：%1").arg(targetDir);
+        return false;
+    }
+
+    QDir dir(targetDir);
+    const QByteArray manifestBytes = QJsonDocument(clean.toJson()).toJson(QJsonDocument::Indented);
+    if (!writeAtomicBytes(dir.filePath(QStringLiteral("manifest.json")), manifestBytes, error)) {
+        dir.removeRecursively();
+        return false;
+    }
+    for (auto it = allFiles.constBegin(); it != allFiles.constEnd(); ++it) {
+        if (!writeAtomicBytes(dir.filePath(it.key()), it.value(), error)) {
+            dir.removeRecursively();
+            return false;
+        }
+    }
+
+    QStringList errs;
+    Manifest verified;
+    if (!Manifest::load(targetDir, &verified, &errs)) {
+        dir.removeRecursively();
+        if (error)
+            *error = errs.join(QStringLiteral("；"));
+        return false;
+    }
+    return true;
+}
+
+bool installFromFolder(const QString &extensionsRoot,
+                       const QString &sourceDir,
+                       QString *installedId,
+                       QString *error)
+{
+    Manifest loaded;
+    QStringList errors;
+    if (!Manifest::load(sourceDir, &loaded, &errors)) {
+        if (error)
+            *error = errors.join(QStringLiteral("；"));
+        return false;
+    }
+    QMap<QString, QByteArray> files;
+    collectDirectoryFiles(sourceDir, &files);
+    if (!installPackage(extensionsRoot, loaded, files, error))
+        return false;
+    if (installedId)
+        *installedId = loaded.id;
+    return true;
+}
+
+bool uninstall(const QString &extensionsRoot,
+               const QString &extensionId,
+               QString *error)
+{
+    if (!isValidExtensionId(extensionId)) {
+        if (error)
+            *error = tr("扩展 ID 无效：%1").arg(extensionId);
+        return false;
+    }
+    const QString targetDir = QDir(extensionsRoot).filePath(extensionId);
+    QDir dir(targetDir);
+    if (dir.exists() && !dir.removeRecursively()) {
+        if (error)
+            *error = tr("删除扩展目录失败：%1").arg(targetDir);
+        return false;
+    }
+    setDisabled(extensionId, false);
+    return true;
+}
+
+QStringList disabledIds(const QString &settingsKey)
+{
+    return QSettings().value(settingsKey).toStringList();
+}
+
+bool isDisabled(const QString &extensionId, const QString &settingsKey)
+{
+    return disabledIds(settingsKey).contains(extensionId);
+}
+
+void setDisabled(const QString &extensionId, bool disabled, const QString &settingsKey)
+{
+    QSettings settings;
+    QStringList list = settings.value(settingsKey).toStringList();
+    if (disabled) {
+        if (!list.contains(extensionId))
+            list.append(extensionId);
+    } else {
+        list.removeAll(extensionId);
+    }
+    if (list.isEmpty())
+        settings.remove(settingsKey);
+    else
+        settings.setValue(settingsKey, list);
+}
+
+QStringList migrateLegacyAppPlugins(AppPluginStore *legacyStore,
+                                    const QString &extensionsRoot,
+                                    const QString &disabledSettingsKey)
+{
+    QStringList migratedNames;
+    if (!legacyStore || extensionsRoot.trimmed().isEmpty())
+        return migratedNames;
+
+    const QList<AppPlugin> installed = legacyStore->installed();
+    if (installed.isEmpty())
+        return migratedNames;
+
+    QSet<QString> catalogIds;
+    for (const AppPlugin &cat : AppPluginStore::builtInCatalog())
+        catalogIds.insert(cat.id);
+
+    for (const AppPlugin &plugin : installed) {
+        Manifest m = Manifest::fromAppPlugin(plugin);
+        if (catalogIds.contains(plugin.id)) {
+            m.publisher = QStringLiteral("velix");
+            m.id = QStringLiteral("velix.") + plugin.id;
+            if (!m.contributes.sidebarViews.isEmpty())
+                m.contributes.sidebarViews[0].id = m.id;
+            m.activationEvents = {QStringLiteral("onView:") + m.id};
+        }
+        m.legacySource.clear();
+
+        QMap<QString, QByteArray> files;
+        collectDirectoryFiles(plugin.dirPath, &files);
+        if (!plugin.isWebApp() && !m.contributes.sidebarViews.isEmpty()) {
+            const QString entry = plugin.entry.isEmpty() ? QStringLiteral("index.html") : plugin.entry;
+            m.contributes.sidebarViews[0].entry = entry;
+            m.contributes.sidebarViews[0].html.clear();
+            if (!files.contains(entry) && !plugin.html.isEmpty())
+                files.insert(entry, plugin.html.toUtf8());
+        }
+
+        const QString targetDir = QDir(extensionsRoot).filePath(m.id);
+        bool ok = QFileInfo::exists(QDir(targetDir).filePath(QStringLiteral("manifest.json")));
+        if (!ok)
+            ok = installPackage(extensionsRoot, m, files);
+        if (!ok)
+            continue;
+
+        const QJsonObject savedState = legacyStore->loadPluginState(plugin.id);
+        if (!savedState.isEmpty())
+            legacyStore->savePluginState(m.id, savedState);
+
+        if (!plugin.enabled)
+            setDisabled(m.id, true, disabledSettingsKey);
+
+        legacyStore->uninstall(plugin.id);
+        migratedNames.append(plugin.name);
+    }
+    return migratedNames;
+}
+
+QList<CatalogItem> builtInMarketplaceItems()
+{
+    QList<CatalogItem> items;
+    for (const AppPlugin &plugin : AppPluginStore::builtInCatalog()) {
+        Manifest m = Manifest::fromAppPlugin(plugin);
+        m.legacySource.clear();
+        m.dirPath.clear();
+        CatalogItem item;
+        if (!plugin.isWebApp() && !m.contributes.sidebarViews.isEmpty()) {
+            const QString entry = plugin.entry.isEmpty() ? QStringLiteral("index.html") : plugin.entry;
+            m.contributes.sidebarViews[0].entry = entry;
+            m.contributes.sidebarViews[0].html.clear();
+            if (!plugin.html.isEmpty())
+                item.files.insert(entry, plugin.html.toUtf8());
+        }
+        item.manifest = m;
+        item.category = plugin.category;
+        item.downloadUrl = plugin.downloadUrl;
+        item.sha256 = plugin.sha256;
+        items.append(item);
+    }
+    return items;
+}
+
+QString hostTypeDefinitions()
+{
+    return QStringLiteral(R"TS(// Auto-generated by VelixHost Extension Host v2 (#9)
+// Add `/// <reference path="./velix-host.d.ts" />` at the top of extension.js / steps.js for IntelliSense.
+
+export {};
+
+export interface VelixDisposable {
+  dispose(): void;
+}
+
+export interface VelixExtensionContext {
+  readonly subscriptions: VelixDisposable[];
+  readonly extensionPath: string;
+  readonly extensionId: string;
+}
+
+export interface VelixHostChannel {
+  index: number;
+  name: string;
+  unit: string;
+  address: string;
+  virtual: boolean;
+}
+
+export interface VelixChannelRangeOptions {
+  fromFrame?: number;
+  count?: number;
+  targetPoints?: number;
+}
+
+export interface VelixChannelRangeResult {
+  index: number;
+  name: string;
+  unit: string;
+  totalFrames: number;
+  oldestFrame: number;
+  firstFrame: number;
+  lastFrame: number;
+  sampleCount: number;
+  decimated: boolean;
+  frames: number[];
+  values: Array<number | null>;
+}
+
+export interface VelixQuickPickItem {
+  label: string;
+  description?: string;
+  detail?: string;
+  [key: string]: unknown;
+}
+
+export interface VelixFetchResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly statusText: string;
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly text: string;
+  json<T = unknown>(): T;
+}
+
+export interface VelixHostApi {
+  readonly extension: {
+    readonly id: string;
+    readonly name: string;
+    readonly version: string;
+    readonly path: string;
+  };
+  readonly commands: {
+    registerCommand(id: string, handler: (...args: unknown[]) => unknown): VelixDisposable;
+    executeCommand(id: string, ...args: unknown[]): unknown;
+    getCommands(): string[];
+  };
+  readonly channels: {
+    list(): VelixHostChannel[];
+    latest(nameOrIndex: number | string): number | null;
+    stats(): { count: number; totalFrames: number; bufferedFrames: number; capacity: number };
+    range(nameOrIndex: number | string, opts?: VelixChannelRangeOptions): VelixChannelRangeResult;
+    onDidUpdate(listener: (ev: { frames: number }) => void): VelixDisposable;
+  };
+  readonly device: {
+    isConnected(): boolean;
+    send(data: string | number[] | Uint8Array | ArrayBuffer): boolean;
+    onDidReceiveLine(listener: (line: string) => void): VelixDisposable;
+    onDidChangeConnection(listener: (ev: { connected: boolean; description: string }) => void): VelixDisposable;
+  };
+  readonly window: {
+    showInformationMessage(message: string): void;
+    showWarningMessage(message: string): void;
+    showErrorMessage(message: string): void;
+    setStatusBarMessage(message: string, timeoutMs?: number): void;
+    setStatusBarItem(id: string, opts: string | { text?: string; tooltip?: string; visible?: boolean }): void;
+    showInputBox(opts?: { title?: string; prompt?: string; value?: string; password?: boolean }): Promise<string | null>;
+    showQuickPick<T extends string | VelixQuickPickItem>(items: T[], opts?: { title?: string; placeHolder?: string }): Promise<T | null>;
+    showOpenDialog(opts?: { title?: string; filter?: string; readAs?: 'text' | 'base64' | 'none' }): Promise<{ path: string; name: string; size: number; text?: string; base64?: string } | null>;
+    showSaveDialog(content: string | number[], opts?: { title?: string; defaultName?: string; filter?: string; encoding?: 'utf8' | 'base64' }): Promise<{ path: string; bytesWritten: number } | null>;
+  };
+  readonly net: {
+    fetch(url: string, opts?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }): Promise<VelixFetchResponse>;
+  };
+  readonly clipboard: {
+    readText(): string;
+    writeText(text: string): void;
+  };
+  readonly automation: {
+    getVar(name: string): string;
+    setVar(name: string, value: string | number | boolean): void;
+    runFlow(flowId: string): boolean;
+  };
+  readonly storage: {
+    get<T = unknown>(key: string, fallback?: T): T;
+    set(key: string, value: unknown): void;
+    keys(): string[];
+  };
+  readonly views: {
+    postMessage(viewId: string, data: unknown): void;
+    onDidReceiveMessage(viewId: string, listener: (data: unknown) => void): VelixDisposable;
+  };
+  readonly configuration: {
+    get<T = unknown>(key: string): T;
+    update(key: string, value: unknown): void;
+    onDidChange(listener: (ev: { key: string; value: unknown }) => void): VelixDisposable;
+  };
+}
+
+export interface VelixFlowStepContext {
+  readonly vars: Record<string, string | number>;
+  readonly line: string;
+  log(...args: unknown[]): void;
+}
+
+declare global {
+  const velix: VelixHostApi;
+  function require(relativePath: string): any;
+  const module: { exports: any };
+  const exports: any;
+  function setTimeout(fn: () => void, ms?: number): number;
+  function setInterval(fn: () => void, ms?: number): number;
+  function clearTimeout(id: number): void;
+  function clearInterval(id: number): void;
+}
+)TS");
+}
+
+bool ensureHostTypeDefinitionsInDir(const QString &dirPath, QString *error)
+{
+    if (dirPath.trimmed().isEmpty()) {
+        if (error)
+            *error = tr("目标目录为空");
+        return false;
+    }
+    const QString dtsPath = QDir(dirPath).filePath(QStringLiteral("velix-host.d.ts"));
+    const QByteArray desired = hostTypeDefinitions().toUtf8();
+    QFile existing(dtsPath);
+    if (existing.exists() && existing.open(QIODevice::ReadOnly)) {
+        if (existing.readAll() == desired)
+            return true;
+    }
+    return writeAtomicBytes(dtsPath, desired, error);
+}
+
+bool createStarterExtension(const QString &targetDir,
+                            const QString &id,
+                            const QString &name,
+                            QString *error)
+{
+    const QString cleanId = id.trimmed().toLower();
+    if (!isValidExtensionId(cleanId)) {
+        if (error)
+            *error = tr("扩展 ID 无效，应写成「发布者.名称」（如 local.my-tool）：%1").arg(id);
+        return false;
+    }
+    const QString cleanName = name.trimmed().isEmpty() ? cleanId : name.trimmed();
+    const QString publisher = cleanId.section(QLatin1Char('.'), 0, 0);
+    const QString cmdId = cleanId + QStringLiteral(".greet");
+    const QString statusId = cleanId + QStringLiteral(".status");
+    const QString cfgKey = cleanId + QStringLiteral(".greeting");
+
+    Manifest m;
+    m.id = cleanId;
+    m.publisher = publisher;
+    m.name = cleanName;
+    m.version = QStringLiteral("1.0.0");
+    m.description = tr("多文件扩展项目模板，演示 require('./helper.js')、命令面板、状态栏与配置表单");
+    m.main = QStringLiteral("extension.js");
+    m.activationEvents = {QStringLiteral("onStartup"), QStringLiteral("onCommand:") + cmdId};
+    m.permissions = {QStringLiteral("channels:read"), QStringLiteral("storage")};
+
+    Command cmd;
+    cmd.command = cmdId;
+    cmd.title = tr("运行示例命令");
+    cmd.category = cleanName;
+    m.contributes.commands.append(cmd);
+
+    StatusItem status;
+    status.id = statusId;
+    status.text = cleanName;
+    status.tooltip = tr("点击运行示例命令");
+    status.command = cmdId;
+    m.contributes.statusBar.append(status);
+
+    Setting setting;
+    setting.key = cfgKey;
+    setting.type = QStringLiteral("string");
+    setting.title = tr("问候语");
+    setting.defaultValue = tr("你好，Velix 扩展！");
+    m.contributes.configuration.append(setting);
+
+    QMap<QString, QByteArray> files;
+    files.insert(QStringLiteral("helper.js"),
+                 QStringLiteral(
+                     "/// <reference path=\"./velix-host.d.ts\" />\n"
+                     "exports.formatStatus = function (prefix, chCount) {\n"
+                     "    return prefix + ' · ' + chCount + ' CH';\n"
+                     "};\n")
+                     .toUtf8());
+
+    QString escapedName = cleanName;
+    escapedName.replace(QLatin1Char('\\'), QStringLiteral("\\\\"))
+               .replace(QLatin1Char('\''), QStringLiteral("\\'"));
+    files.insert(QStringLiteral("extension.js"),
+                 QStringLiteral(
+                     "/// <reference path=\"./velix-host.d.ts\" />\n"
+                     "var helper = require('./helper.js');\n\n"
+                     "exports.activate = function (context) {\n"
+                     "    function refreshBar() {\n"
+                     "        var prefix = String(velix.configuration.get('%1') || '%2');\n"
+                     "        velix.window.setStatusBarItem('%3', {\n"
+                     "            text: helper.formatStatus(prefix, velix.channels.list().length)\n"
+                     "        });\n"
+                     "    }\n"
+                     "    refreshBar();\n"
+                     "    context.subscriptions.push(velix.configuration.onDidChange(refreshBar));\n"
+                     "    context.subscriptions.push(velix.channels.onDidUpdate(refreshBar));\n"
+                     "    context.subscriptions.push(\n"
+                     "        velix.commands.registerCommand('%4', function () {\n"
+                     "            velix.window.showInputBox({\n"
+                     "                title: '%2',\n"
+                     "                prompt: '输入新的状态栏前缀',\n"
+                     "                value: String(velix.configuration.get('%1') || '')\n"
+                     "            }).then(function (text) {\n"
+                     "                if (text !== null) {\n"
+                     "                    velix.configuration.update('%1', text);\n"
+                     "                    velix.window.showInformationMessage('已更新配置：' + text);\n"
+                     "                }\n"
+                     "            });\n"
+                     "        })\n"
+                     "    );\n"
+                     "};\n")
+                     .arg(cfgKey, escapedName, statusId, cmdId)
+                     .toUtf8());
+
+    if (!QDir().mkpath(targetDir)) {
+        if (error)
+            *error = tr("无法创建目录：%1").arg(targetDir);
+        return false;
+    }
+    const QDir dir(targetDir);
+    if (!writeAtomicBytes(dir.filePath(QStringLiteral("manifest.json")),
+                          QJsonDocument(m.toJson()).toJson(QJsonDocument::Indented), error)) {
+        return false;
+    }
+    for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+        if (!writeAtomicBytes(dir.filePath(it.key()), it.value(), error))
+            return false;
+    }
+    if (!ensureHostTypeDefinitionsInDir(targetDir, error))
+        return false;
+    QStringList errs;
+    Manifest verified;
+    if (!Manifest::load(targetDir, &verified, &errs)) {
+        if (error)
+            *error = errs.join(QStringLiteral("；"));
+        return false;
+    }
+    return true;
 }
 
 } // namespace Extension

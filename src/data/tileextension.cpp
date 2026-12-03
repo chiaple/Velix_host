@@ -104,6 +104,7 @@ QStringList TileExtension::allPermissions()
         QStringLiteral("automation"),
         QStringLiteral("theme:read"),
         QStringLiteral("storage"),
+        QStringLiteral("files:read"),
         QStringLiteral("network"),
     };
 }
@@ -126,6 +127,8 @@ QString TileExtension::permissionLabel(const QString &perm)
         return QObject::tr("读取软件外观主题与配色");
     if (perm == QLatin1String("storage"))
         return QObject::tr("保存与恢复控件配置到工作台布局");
+    if (perm == QLatin1String("files:read"))
+        return QObject::tr("读取侧边栏「文件」列表中的文件");
     if (perm == QLatin1String("network"))
         return QObject::tr("访问外部网络资源与在线接口（高权限）");
     return perm;
@@ -613,6 +616,19 @@ void TileExtensionStore::setProvided(const QList<TileExtension> &tiles)
     // 工作台上已经放着的扩展控件跟着刷新(没了的显示「找不到」)
     for (const QString &id : std::as_const(changedIds))
         emit extensionUpserted(id);
+}
+
+bool TileExtensionStore::isProvided(const QString &id) const
+{
+    for (const TileExtension &ext : m_extensions) {
+        if (ext.id == id)
+            return false;
+    }
+    for (const TileExtension &ext : m_provided) {
+        if (ext.id == id)
+            return true;
+    }
+    return false;
 }
 
 bool TileExtensionStore::contains(const QString &id) const
@@ -1611,6 +1627,17 @@ export interface VelixSdk {
 
   readonly tile: {
     setTitle(title: string): void;
+  };
+
+  readonly files: {
+    list(): Array<{ id: string; name: string; fileName: string; folder: string; tags: string[]; exists: boolean; size: number; url: string }>;
+    onChange(cb: (files: Array<{ id: string; name: string; fileName: string; folder: string; tags: string[]; exists: boolean; size: number; url: string }>) => void): () => void;
+    pick(opts?: { title?: string; filter?: string }): Promise<{ name: string; fileName: string; size: number; url: string } | null>;
+  };
+
+  readonly extension: {
+    postMessage(data: unknown): void;
+    onMessage(cb: (data: unknown) => void): () => void;
   };
 }
 

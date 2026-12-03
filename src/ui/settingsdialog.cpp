@@ -603,10 +603,10 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         auto *appLayout = new QHBoxLayout(appCard);
         appLayout->setContentsMargins(12, 10, 12, 10);
         auto *appDesc = new QLabel(
-            tr("应用扩展与插件市场（侧边栏独立沙盒插件：资料查询、校验计算、进制换算等调试工具，与工作台自定义控件和 C++ 插件互相隔离）"),
+            tr("Velix 扩展管理与市场（统一管理 #9 扩展包的命令、协议、自动化步骤、Function、工作台控件与侧边栏调试面板，与 C++ 原生动态库插件互相独立）"),
             appCard);
         appDesc->setWordWrap(true);
-        auto *openMarket = new QPushButton(tr("打开插件市场…"), appCard);
+        auto *openMarket = new QPushButton(tr("打开扩展管理与市场…"), appCard);
         openMarket->setProperty("role", "primary");
         connect(openMarket, &QPushButton::clicked, this, [actions, this] {
             accept();

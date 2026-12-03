@@ -569,7 +569,7 @@ void MainWindow::restoreState()
         m_wantedProtocolKey = protocolKey;  // 扩展稍后才加载
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
-    m_sidebarWidth = qMax(320, settings.value("sidebar/width", m_sidebarWidth).toInt());
+    m_sidebarWidth = qMax(280, settings.value("sidebar/width", m_sidebarWidth).toInt());
     // 标签的编号：命令行从侧边栏拿掉以前是 通道 0、命令行 1、指令 2、自动化 3、文件 4，现在少了命令行。
     // 老设置(没有 sidebar/tabs4)按旧编号换算，停在命令行的换成通道
     int tab = settings.value("sidebar/tab", SideBar::ChannelsTab).toInt();

@@ -133,6 +133,11 @@ AppPluginHostWidget::AppPluginHostWidget(const AppPlugin &plugin,
         }
     });
     connect(Theme::notifier(), &Theme::Notifier::changed, this, &AppPluginHostWidget::pushTheme);
+    connect(ExtensionPages::hub(), &ExtensionPages::Hub::messageToPage, this,
+            [this](const QString &id, const QJsonValue &data) {
+                if (id == m_plugin.id && m_pageLoaded)
+                    m_web->evaluateJavaScript(CustomTile::buildDispatchScript(QStringLiteral("extension.message"), data));
+            });
 
     m_channelTimer = new QTimer(this);
     m_channelTimer->setInterval(50);
@@ -206,10 +211,15 @@ void AppPluginHostWidget::loadCurrentPlugin()
             m_channelTimer->start();
         else
             m_channelTimer->stop();
-        const QUrl baseUrl = m_plugin.dirPath.isEmpty()
-                                 ? QUrl()
-                                 : QUrl::fromLocalFile(QDir(m_plugin.dirPath).filePath(m_plugin.entry));
-        m_web->setHtml(m_plugin.html, baseUrl, buildLocalBootstrap());
+        if (!m_plugin.dirPath.isEmpty()) {
+            m_web->setLocalAssetRoot(m_plugin.dirPath, m_plugin.id);
+            m_web->setEntryHtmlOverride(m_plugin.entry, m_plugin.html);
+            m_web->loadLocalEntry(m_plugin.entry, buildLocalBootstrap());
+        } else {
+            m_web->setLocalAssetRoot(QString(), QString());
+            m_web->setEntryHtmlOverride(QString(), QString());
+            m_web->setHtml(m_plugin.html, QUrl(), buildLocalBootstrap());
+        }
     }
     emit ExtensionPages::hub()->pageOpened(m_plugin.id);  // 扩展提供的面板：启动扩展
 }

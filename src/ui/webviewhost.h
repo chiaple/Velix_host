@@ -5,6 +5,8 @@
 #include <QUrl>
 #include <QWidget>
 
+#include <functional>
+
 // 轻量原生 WebView 宿主控件：
 // - macOS 上直接内嵌系统 WKWebView（免捆绑 Chromium，极轻且启动迅速）
 // - 支持传入 sandboxPartition 与 persistentSession 构造完全隔离的插件沙盒数据仓
@@ -30,6 +32,8 @@ public:
     void setEntryHtmlOverride(const QString &entryRelPath, const QString &html);
     void loadLocalEntry(const QString &entryRelPath, const QString &bootstrapScript = QString());
     bool resolveLocalAsset(const QUrl &url, QByteArray *body, QString *mimeType, int *statusCode) const;
+    void setStreamFileResolver(std::function<QString(const QString &key)> resolver);
+    QString resolveStreamFile(const QString &key) const;
 
     void setHtml(const QString &html, const QUrl &baseUrl = QUrl(), const QString &bootstrapScript = QString());
     void loadUrl(const QUrl &url, const QString &bootstrapScript = QString());
@@ -59,5 +63,6 @@ private:
     QString m_localHostId;
     QString m_entryOverridePath;
     QString m_entryOverrideHtml;
+    std::function<QString(const QString &)> m_streamFileResolver;
     quint64 m_localLoadSeq = 0;
 };

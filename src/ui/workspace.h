@@ -29,6 +29,7 @@ class QTimer;
 class QToolButton;
 class ChannelStore;
 class QMenu;
+class FileStore;
 class FrameLog;
 class FunctionManager;
 class CommandStore;
@@ -115,6 +116,7 @@ public:
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
+    void setFileStore(FileStore *files) { m_files = files; }  // 自定义控件按 files:read 权限读取侧栏文件区
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
     void setCustomTiles(TileExtensionStore *customTiles) { m_customTiles = customTiles; }  // 用户开发的自定义工作台控件
     void setConnectionState(bool connected, bool connecting, const QString &description);
@@ -187,6 +189,7 @@ private:
     CommandStore *m_commands = nullptr;
     Automation::AutomationStore *m_automation = nullptr;
     FrameLog *m_frameLog = nullptr;
+    FileStore *m_files = nullptr;
     PluginManager *m_plugins = nullptr;
     TileExtensionStore *m_customTiles = nullptr;
     TimeWindow *m_window;

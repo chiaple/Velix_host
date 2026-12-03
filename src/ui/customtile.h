@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -15,10 +17,12 @@
 namespace Automation { class AutomationStore; }
 class ChannelStore;
 class ConsolePanel;
+class FileStore;
 class FrameLog;
 class QLabel;
 class QStackedLayout;
 class QTimer;
+class QVBoxLayout;
 class TimeWindow;
 class WebViewHost;
 
@@ -37,6 +41,7 @@ public:
     {
         QPointer<TimeWindow> timeWindow;
         QPointer<FrameLog> frameLog;
+        QPointer<FileStore> files;
         QPointer<ConsolePanel> console;
         std::function<QJsonObject()> connectionState;
         std::function<QJsonArray(int)> recentTerminalLines;
@@ -64,6 +69,7 @@ public:
     static QJsonArray snapshotChannelHistory(const ChannelStore *store, const QJsonValue &nameOrIndex, int maxPoints, int *resolvedIndex = nullptr, QString *resolvedName = nullptr, QString *resolvedUnit = nullptr);
     static QJsonObject snapshotTimeWindow(const TimeWindow *window);
     static QJsonArray snapshotFrames(const FrameLog *log, qint64 sinceSeq, int maxCount, qint64 *outLastSeq = nullptr);
+    static QJsonArray snapshotFiles(const FileStore *files, const QString &hostId);
     static bool applyTimeWindowCommand(const QString &type, const QJsonObject &message, TimeWindow *window);
     static QJsonObject snapshotThemeColors();
     static QString buildCssVarsScript(const QJsonObject &themeColors, bool isDark);
@@ -76,7 +82,8 @@ public:
                                         const QJsonArray &channels,
                                         const QJsonObject &connectionState = QJsonObject(),
                                         const QJsonObject &timeWindowState = QJsonObject(),
-                                        const QJsonObject &channelStats = QJsonObject());
+                                        const QJsonObject &channelStats = QJsonObject(),
+                                        const QJsonArray &files = QJsonArray());
 
 public slots:
     void reloadContent();
@@ -89,21 +96,26 @@ signals:
     void runtimeLogReceived(const QString &level, const QString &message);
 
 protected:
+    bool isTitleAlwaysShown() const override { return false; }
     QPoint titlePosition(const QSize &titleSize) const override { Q_UNUSED(titleSize); return {8, 4}; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void fillContextMenu(QMenu *menu) override;
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
 private:
     bool hasPermission(const QString &perm) const;
+    void syncHoverChrome(bool immediateCollapse = false);
     void syncFrameLogAcquire();
     void pushTick();
     void pushChannelsIfChanged(bool force = false);
     void pushTopologyChanged();
     void pushTimeWindowIfDirty(bool force = false);
     void pushFramesSinceLast();
+    void pushFiles();
     void flushTerminalLines();
     void pushTheme();
     void setRuntimeError(const QString &message);
@@ -115,19 +127,26 @@ private:
     Automation::AutomationStore *m_automation = nullptr;
     HostContext m_host;
     QMetaObject::Connection m_timeWindowConn;
+    QMetaObject::Connection m_filesConn;
     TileExtension m_ext;
     bool m_hasExtension = false;
     bool m_pageLoaded = false;
     bool m_frameLogAcquired = false;
     bool m_timeWindowDirty = false;
+    bool m_chromeExpanded = false;
+    bool m_leavePending = false;
+    QElapsedTimer m_leaveTimer;
     qint64 m_lastFrameSeq = 0;
 
     QJsonObject m_settings;
     QJsonArray m_pendingTerminalLines;
     QVector<double> m_lastValues;
     int m_lastChannelCount = -1;
+    QHash<QString, QString> m_pickedFiles;
+    int m_nextPickToken = 1;
 
     QStackedLayout *m_stack = nullptr;
+    QVBoxLayout *m_wrapLayout = nullptr;
     QLabel *m_missingLabel = nullptr;
     QWidget *m_errorBar = nullptr;
     QLabel *m_errorLabel = nullptr;

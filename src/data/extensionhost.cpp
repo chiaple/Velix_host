@@ -3,18 +3,26 @@
 #include "data/channelstore.h"
 #include "data/commandregistry.h"
 #include "data/scriptwatchdog.h"
+#include "data/tileextension.h"
 
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJSEngine>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJSValueIterator>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPointer>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -22,6 +30,8 @@
 namespace Extension {
 
 namespace {
+
+constexpr qint64 kMaxFetchBytes = 10LL * 1024 * 1024;
 
 // velix.* 接口：用 JS 包一层原生的 bridge(权限检查、数据转换都在原生那边)，
 // 让扩展拿到的是 VS Code 那种写法：registerCommand 返回带 dispose() 的对象、事件用 onDidXxx(回调)
@@ -58,6 +68,27 @@ const char kPrelude[] = R"JS(
         }
         throw new TypeError('send 只接受文本、字节数组、Uint8Array 或 ArrayBuffer');
     }
+    var _nextReqId = 1;
+    var _pending = {};
+    function makeAsync(starter) {
+        return new Promise(function (resolve, reject) {
+            var id = _nextReqId++;
+            _pending[id] = { resolve: resolve, reject: reject };
+            try {
+                starter(id);
+            } catch (e) {
+                delete _pending[id];
+                reject(e);
+            }
+        });
+    }
+    function settle(id, ok, value, errMsg) {
+        var entry = _pending[id];
+        if (!entry) return;
+        delete _pending[id];
+        if (ok) entry.resolve(value);
+        else entry.reject(new Error(errMsg || '操作失败'));
+    }
     var velix = {
         extension: Object.freeze(info),
         commands: Object.freeze({
@@ -75,18 +106,76 @@ const char kPrelude[] = R"JS(
         channels: Object.freeze({
             list: function () { return bridge.channelList(); },
             latest: function (key) { return bridge.channelLatest(key); },
+            stats: function () { return bridge.channelStats(); },
+            range: function (key, opts) { return bridge.channelRange(key, opts === undefined ? {} : opts); },
             onDidUpdate: function (fn) { return listen('channels', fn); }
         }),
         device: Object.freeze({
             isConnected: function () { return bridge.deviceConnected(); },
             send: function (data) { return bridge.deviceSend(bytes(data)); },
-            onDidReceiveLine: function (fn) { return listen('line', fn); }
+            onDidReceiveLine: function (fn) { return listen('line', fn); },
+            onDidChangeConnection: function (fn) { return listen('connection', fn); }
         }),
         window: Object.freeze({
             showInformationMessage: function (m) { bridge.message(0, String(m)); },
             showWarningMessage: function (m) { bridge.message(1, String(m)); },
             showErrorMessage: function (m) { bridge.message(2, String(m)); },
-            setStatusBarMessage: function (m, ms) { bridge.statusMessage(String(m), Number(ms) || 0); }
+            setStatusBarMessage: function (m, ms) { bridge.statusMessage(String(m), Number(ms) || 0); },
+            setStatusBarItem: function (itemId, opts) {
+                var o = (opts && typeof opts === 'object') ? opts : { text: String(opts === undefined ? '' : opts) };
+                bridge.setStatusBarItem(String(itemId || ''), o);
+            },
+            showInputBox: function (opts) {
+                return makeAsync(function (id) {
+                    bridge.windowInputBox(id, (opts && typeof opts === 'object') ? opts : {});
+                });
+            },
+            showQuickPick: function (items, opts) {
+                var list = Array.isArray(items) ? items.slice() : [];
+                if (list.length === 0) return Promise.resolve(null);
+                return makeAsync(function (id) {
+                    bridge.windowQuickPick(id, list, (opts && typeof opts === 'object') ? opts : {});
+                }).then(function (idx) {
+                    return (typeof idx === 'number' && idx >= 0 && idx < list.length) ? list[idx] : null;
+                });
+            },
+            showOpenDialog: function (opts) {
+                return makeAsync(function (id) {
+                    bridge.windowOpenDialog(id, (opts && typeof opts === 'object') ? opts : {});
+                });
+            },
+            showSaveDialog: function (content, opts) {
+                return makeAsync(function (id) {
+                    bridge.windowSaveDialog(id, content === undefined ? '' : content,
+                                            (opts && typeof opts === 'object') ? opts : {});
+                });
+            }
+        }),
+        net: Object.freeze({
+            fetch: function (url, options) {
+                return makeAsync(function (id) {
+                    bridge.netFetch(id, String(url || ''), (options && typeof options === 'object') ? options : {});
+                }).then(function (res) {
+                    return Object.freeze({
+                        ok: !!res.ok,
+                        status: Number(res.status) || 0,
+                        statusText: String(res.statusText || ''),
+                        url: String(res.url || ''),
+                        headers: res.headers || {},
+                        text: String(res.text || ''),
+                        json: function () { return JSON.parse(String(res.text || 'null')); }
+                    });
+                });
+            }
+        }),
+        clipboard: Object.freeze({
+            readText: function () { return bridge.clipboardReadText(); },
+            writeText: function (s) { bridge.clipboardWriteText(String(s === undefined ? '' : s)); }
+        }),
+        automation: Object.freeze({
+            getVar: function (name) { return bridge.automationGetVar(String(name || '')); },
+            setVar: function (name, value) { bridge.automationSetVar(String(name || ''), String(value === undefined ? '' : value)); },
+            runFlow: function (flowId) { return bridge.automationRunFlow(String(flowId || '')); }
         }),
         storage: Object.freeze({
             get: function (key, fallback) {
@@ -102,7 +191,8 @@ const char kPrelude[] = R"JS(
         }),
         configuration: Object.freeze({
             get: function (key) { return bridge.configGet(String(key)); },
-            update: function (key, value) { bridge.configUpdate(String(key), value); }
+            update: function (key, value) { bridge.configUpdate(String(key), value); },
+            onDidChange: function (fn) { return listen('config', fn); }
         })
     };
     var console = Object.freeze({
@@ -118,6 +208,10 @@ const char kPrelude[] = R"JS(
         setInterval: function (fn, ms) { needFunction(fn); return bridge.setTimer(fn, Number(ms) || 0, true); },
         clearTimeout: function (id) { bridge.clearTimer(Number(id) || 0); },
         clearInterval: function (id) { bridge.clearTimer(Number(id) || 0); },
+        makeRequire: function (fromDir) {
+            return function require(request) { return bridge.requireModule(fromDir, String(request || '')); };
+        },
+        settle: settle,
         // activate / 命令返回 Promise 时：失败了记下来(没人等它)
         watch: function (result) {
             if (result && typeof result.then === 'function')
@@ -159,6 +253,39 @@ QJsonObject readJsonFile(const QString &path)
     return QJsonDocument::fromJson(file.readAll()).object();
 }
 
+QJSValue toJsValue(QJSEngine *engine, const QJsonValue &value)
+{
+    if (!engine)
+        return {};
+    switch (value.type()) {
+    case QJsonValue::Undefined:
+        return QJSValue(QJSValue::UndefinedValue);
+    case QJsonValue::Null:
+        return QJSValue(QJSValue::NullValue);
+    case QJsonValue::Bool:
+        return QJSValue(value.toBool());
+    case QJsonValue::Double:
+        return QJSValue(value.toDouble());
+    case QJsonValue::String:
+        return QJSValue(value.toString());
+    case QJsonValue::Array: {
+        const QJsonArray arr = value.toArray();
+        QJSValue jsArr = engine->newArray(uint(arr.size()));
+        for (int i = 0; i < arr.size(); ++i)
+            jsArr.setProperty(quint32(i), toJsValue(engine, arr.at(i)));
+        return jsArr;
+    }
+    case QJsonValue::Object: {
+        const QJsonObject obj = value.toObject();
+        QJSValue jsObj = engine->newObject();
+        for (auto it = obj.constBegin(); it != obj.constEnd(); ++it)
+            jsObj.setProperty(it.key(), toJsValue(engine, it.value()));
+        return jsObj;
+    }
+    }
+    return QJSValue(QJSValue::UndefinedValue);
+}
+
 } // namespace
 
 // 一个扩展运行起来的样子：自己的 JS 引擎、看门狗、注册的命令、定时器和事件回调。
@@ -191,7 +318,7 @@ public:
     void runFlowStep(const FlowStep &declaration, StepCall *call);
     void emitEvent(const QString &event, const QJSValueList &args);
     bool hasListeners(const QString &event) const;
-    QJSValue toScript(const QJsonValue &value) { return m_engine->toScriptValue(value.toVariant()); }
+    QJSValue toScript(const QJsonValue &value) { return toJsValue(m_engine.get(), value); }
 
     // ---- 给 JS 的 bridge ----
     Q_INVOKABLE void registerCommand(const QString &id, const QJSValue &fn);
@@ -200,17 +327,31 @@ public:
     Q_INVOKABLE QStringList commandIds() const;
     Q_INVOKABLE QJSValue channelList();
     Q_INVOKABLE QJSValue channelLatest(const QJSValue &key);
+    Q_INVOKABLE QJSValue channelStats();
+    Q_INVOKABLE QJSValue channelRange(const QJSValue &key, const QJSValue &opts);
     Q_INVOKABLE int addListener(const QString &event, const QJSValue &fn);
     Q_INVOKABLE void removeListener(int handle);
     Q_INVOKABLE bool deviceConnected() const;
     Q_INVOKABLE bool deviceSend(const QJSValue &data);
     Q_INVOKABLE void message(int level, const QString &text);
     Q_INVOKABLE void statusMessage(const QString &text, int timeoutMs);
+    Q_INVOKABLE void setStatusBarItem(const QString &itemId, const QJSValue &opts);
+    Q_INVOKABLE void windowInputBox(int reqId, const QJSValue &opts);
+    Q_INVOKABLE void windowQuickPick(int reqId, const QJSValue &items, const QJSValue &opts);
+    Q_INVOKABLE void windowOpenDialog(int reqId, const QJSValue &opts);
+    Q_INVOKABLE void windowSaveDialog(int reqId, const QJSValue &content, const QJSValue &opts);
+    Q_INVOKABLE void netFetch(int reqId, const QString &url, const QJSValue &opts);
+    Q_INVOKABLE QString clipboardReadText();
+    Q_INVOKABLE void clipboardWriteText(const QString &text);
+    Q_INVOKABLE QString automationGetVar(const QString &name);
+    Q_INVOKABLE void automationSetVar(const QString &name, const QString &value);
+    Q_INVOKABLE bool automationRunFlow(const QString &flowId);
     Q_INVOKABLE QJSValue storageGet(const QString &key);
     Q_INVOKABLE void storageSet(const QString &key, const QJSValue &value);
     Q_INVOKABLE QStringList storageKeys();
     Q_INVOKABLE QJSValue configGet(const QString &key);
     Q_INVOKABLE void configUpdate(const QString &key, const QJSValue &value);
+    Q_INVOKABLE QJSValue requireModule(const QString &fromDir, const QString &request);
     Q_INVOKABLE int setTimer(const QJSValue &fn, int ms, bool repeat);
     Q_INVOKABLE void clearTimer(int id);
     Q_INVOKABLE void log(int level, const QString &text);
@@ -218,6 +359,7 @@ public:
 
 private:
     bool loadModule(const QString &file, QJSValue *exports, QString *error);
+    void settleAsync(int reqId, bool ok, const QJSValue &value, const QString &error = {});
     bool require(const QString &permission);
     void throwError(const QString &message);
     QJsonObject &storage();
@@ -233,8 +375,11 @@ private:
     QJSValue m_context;   // 传给 activate 的 context
     QHash<QString, QJSValue> m_commands;
     QHash<QString, QJSValue> m_stepModules;  // 流程步骤的 handler 文件 → exports(同一个文件只执行一次)
+    QHash<QString, QJSValue> m_moduleCache;  // require('./...') 已加载模块缓存
     QHash<int, QPair<QString, QJSValue>> m_listeners;  // 编号 → (事件, 回调)
     QHash<int, QTimer *> m_timers;
+    QNetworkAccessManager *m_nam = nullptr;
+    QSet<QNetworkReply *> m_replies;
     QTimer *m_channelTimer = nullptr;
     qint64 m_lastFrames = -1;
     int m_nextId = 1;
@@ -290,21 +435,130 @@ bool Runtime::loadModule(const QString &file, QJSValue *exports, QString *error)
     const QString source = QString::fromUtf8(handle.readAll());
     // 包成函数(开头不换行，报错的行号跟文件对得上)
     QJSValue module = m_engine->newObject();
-    module.setProperty(QStringLiteral("exports"), m_engine->newObject());
+    QJSValue initialExports = m_engine->newObject();
+    module.setProperty(QStringLiteral("exports"), initialExports);
+    m_moduleCache.insert(file, initialExports);
+
     QJSValue factory;
     QString failure;
-    const bool loaded = m_watchdog.execute(m_engine.get(), [&] {
-        factory = m_engine->evaluate(QStringLiteral("(function (module, exports) {") + source + QStringLiteral("\n})"),
-                                     file);
-    }, failure, Host::kCallTimeoutMs);
+    const QString wrapped = QStringLiteral("(function (module, exports, require) {") + source + QStringLiteral("\n})");
+    bool loaded = true;
+    if (m_depth > 0) {
+        factory = m_engine->evaluate(wrapped, file);
+    } else {
+        loaded = m_watchdog.execute(m_engine.get(), [&] {
+            factory = m_engine->evaluate(wrapped, file);
+        }, failure, Host::kCallTimeoutMs);
+    }
     if (!loaded || factory.isError()) {
+        m_moduleCache.remove(file);
         *error = loaded ? scriptErrorText(factory) : failure;
         return false;
     }
-    if (!call(factory, {module, module.property(QStringLiteral("exports"))}, tr("加载 %1").arg(file), nullptr, error))
+
+    const QString modDir = QFileInfo(file).path();
+    const QString cleanDir = (modDir == QLatin1String(".")) ? QString() : modDir;
+    const QJSValue reqFn = m_helpers.property(QStringLiteral("makeRequire")).call({QJSValue(cleanDir)});
+    if (!call(factory, {module, initialExports, reqFn}, tr("加载 %1").arg(file), nullptr, error)) {
+        m_moduleCache.remove(file);
         return false;
-    *exports = module.property(QStringLiteral("exports"));
+    }
+    const QJSValue finalExports = module.property(QStringLiteral("exports"));
+    m_moduleCache.insert(file, finalExports);
+    *exports = finalExports;
     return true;
+}
+
+QJSValue Runtime::requireModule(const QString &fromDir, const QString &request)
+{
+    if (m_manifest.dirPath.isEmpty()) {
+        throwError(tr("当前扩展无目录上下文，无法加载模块：%1").arg(request));
+        return {};
+    }
+    const QString trimmed = request.trimmed();
+    if (!trimmed.startsWith(QLatin1String("./")) && !trimmed.startsWith(QLatin1String("../"))) {
+        throwError(tr("仅支持扩展目录内的相对路径模块（例如 ./utils.js）：%1").arg(request));
+        return {};
+    }
+
+    const QString joined = fromDir.isEmpty() ? trimmed : (fromDir + QLatin1Char('/') + trimmed);
+    const QString cleaned = QDir::cleanPath(joined);
+    QStringList candidates;
+    if (cleaned == QLatin1String(".")) {
+        candidates << QStringLiteral("index.js");
+    } else {
+        candidates << cleaned;
+        if (!cleaned.endsWith(QLatin1String(".js"), Qt::CaseInsensitive)
+            && !cleaned.endsWith(QLatin1String(".json"), Qt::CaseInsensitive)) {
+            candidates << (cleaned + QStringLiteral(".js"))
+                       << (cleaned + QStringLiteral(".json"))
+                       << (cleaned + QStringLiteral("/index.js"));
+        }
+    }
+
+    const bool isResource = m_manifest.dirPath.startsWith(QLatin1String(":/"));
+    const QString canonRoot = isResource ? QString() : QFileInfo(m_manifest.dirPath).canonicalFilePath();
+
+    QString resolvedRel;
+    for (const QString &cand : std::as_const(candidates)) {
+        if (!isSafeRelativePath(cand))
+            continue;
+        const QString fullPath = QDir(m_manifest.dirPath).filePath(cand);
+        const QFileInfo fi(fullPath);
+        if (!fi.exists() || !fi.isFile())
+            continue;
+        if (!isResource) {
+            const QString canonFile = fi.canonicalFilePath();
+            if (canonRoot.isEmpty() || canonFile.isEmpty() || !canonFile.startsWith(canonRoot + QLatin1Char('/'))) {
+                throwError(tr("模块路径超出扩展目录沙盒：%1").arg(request));
+                return {};
+            }
+        }
+        resolvedRel = cand;
+        break;
+    }
+
+    if (resolvedRel.isEmpty()) {
+        throwError(tr("找不到模块：%1").arg(request));
+        return {};
+    }
+    if (m_moduleCache.contains(resolvedRel))
+        return m_moduleCache.value(resolvedRel);
+
+    if (resolvedRel.endsWith(QLatin1String(".json"), Qt::CaseInsensitive)) {
+        QFile f(QDir(m_manifest.dirPath).filePath(resolvedRel));
+        if (!f.open(QIODevice::ReadOnly)) {
+            throwError(tr("无法读取模块 %1").arg(resolvedRel));
+            return {};
+        }
+        QJsonParseError pe;
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
+        if (pe.error != QJsonParseError::NoError) {
+            throwError(tr("JSON 模块解析失败 %1：%2").arg(resolvedRel, pe.errorString()));
+            return {};
+        }
+        const QJsonValue rootVal = doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object());
+        const QJSValue val = toScript(rootVal);
+        m_moduleCache.insert(resolvedRel, val);
+        return val;
+    }
+
+    QJSValue exports;
+    QString err;
+    if (!loadModule(resolvedRel, &exports, &err)) {
+        throwError(err);
+        return {};
+    }
+    return exports;
+}
+
+void Runtime::settleAsync(int reqId, bool ok, const QJSValue &value, const QString &error)
+{
+    if (m_dead || !m_helpers.isObject())
+        return;
+    const QJSValue settleFn = m_helpers.property(QStringLiteral("settle"));
+    if (settleFn.isCallable())
+        call(settleFn, {QJSValue(reqId), QJSValue(ok), value, QJSValue(error)}, QStringLiteral("asyncCallback"));
 }
 
 // 流程步骤：handler 文件导出 run(args, ctx)。ctx.vars 读写变量，ctx.line 最近等到的一行，ctx.log(...) 写日志；
@@ -403,11 +657,21 @@ void Runtime::shutdown()
         timer->deleteLater();
     }
     m_timers.clear();
+    const auto replies = m_replies;
+    m_replies.clear();
+    for (QNetworkReply *reply : replies) {
+        if (reply) {
+            reply->disconnect(this);
+            reply->abort();
+            reply->deleteLater();
+        }
+    }
     if (m_channelTimer) {
         m_channelTimer->stop();
         m_channelTimer->deleteLater();
         m_channelTimer = nullptr;
     }
+    m_moduleCache.clear();
     m_listeners.clear();
     m_commands.clear();
 }
@@ -470,9 +734,15 @@ void Runtime::emitEvent(const QString &event, const QJSValueList &args)
     const auto listeners = m_listeners;
     for (auto it = listeners.cbegin(); it != listeners.cend() && !m_dead; ++it) {
         if (it.value().first == event && m_listeners.contains(it.key()))
-            call(it.value().second, args, event == QLatin1String("line")       ? QStringLiteral("onDidReceiveLine")
-                                          : event.startsWith(QLatin1String("view:")) ? QStringLiteral("onDidReceiveMessage")
-                                                                                      : QStringLiteral("onDidUpdate"));
+            call(it.value().second, args,
+                 event == QLatin1String("line")
+                     ? QStringLiteral("onDidReceiveLine")
+                     : (event == QLatin1String("connection")
+                            ? QStringLiteral("onDidChangeConnection")
+                            : (event == QLatin1String("config")
+                                   ? QStringLiteral("onDidChange")
+                                   : (event.startsWith(QLatin1String("view:")) ? QStringLiteral("onDidReceiveMessage")
+                                                                               : QStringLiteral("onDidUpdate")))));
     }
 }
 
@@ -602,6 +872,42 @@ QJSValue Runtime::channelLatest(const QJSValue &key)
     return std::isnan(value) ? QJSValue(QJSValue::NullValue) : QJSValue(double(value));
 }
 
+QJSValue Runtime::channelStats()
+{
+    if (!require(QStringLiteral("channels:read")))
+        return {};
+    ChannelStore *store = m_host->m_channels;
+    QJSValue obj = m_engine->newObject();
+    obj.setProperty(QStringLiteral("count"), store ? store->count() : 0);
+    obj.setProperty(QStringLiteral("totalFrames"), store ? double(store->totalFrames()) : 0.0);
+    obj.setProperty(QStringLiteral("bufferedFrames"), store ? double(store->bufferedFrames()) : 0.0);
+    obj.setProperty(QStringLiteral("capacity"), store ? double(store->capacity()) : 0.0);
+    return obj;
+}
+
+QJSValue Runtime::channelRange(const QJSValue &key, const QJSValue &opts)
+{
+    if (!require(QStringLiteral("channels:read")))
+        return {};
+    qint64 fromFrame = -1;
+    qint64 count = 5000;
+    int targetPoints = 1000;
+    if (opts.isObject()) {
+        const QJSValue fv = opts.property(QStringLiteral("fromFrame"));
+        if (fv.isNumber())
+            fromFrame = qint64(fv.toNumber());
+        const QJSValue cv = opts.property(QStringLiteral("count"));
+        if (cv.isNumber())
+            count = qint64(cv.toNumber());
+        const QJSValue tv = opts.property(QStringLiteral("targetPoints"));
+        if (tv.isNumber())
+            targetPoints = tv.toInt();
+    }
+    const QJsonValue keyJson = QJsonValue::fromVariant(key.toVariant());
+    const QJsonObject res = TileExtension::queryChannelRange(m_host->m_channels, keyJson, fromFrame, count, targetPoints);
+    return toScript(res);
+}
+
 int Runtime::addListener(const QString &event, const QJSValue &fn)
 {
     if (event == QLatin1String("channels")) {
@@ -618,6 +924,8 @@ int Runtime::addListener(const QString &event, const QJSValue &fn)
     } else if (event == QLatin1String("line")) {
         if (!require(QStringLiteral("terminal:read")))
             return 0;
+    } else if (event == QLatin1String("connection") || event == QLatin1String("config")) {
+        // 连接状态和扩展自身配置变更无需额外危险权限
     } else if (event.startsWith(QLatin1String("view:"))) {
         const QString viewId = event.mid(5);
         if (m_host->ownerOfView(viewId) != m_manifest.id) {
@@ -698,6 +1006,291 @@ void Runtime::statusMessage(const QString &text, int timeoutMs)
         m_host->m_services.statusMessage(text, qMax(0, timeoutMs));
 }
 
+void Runtime::setStatusBarItem(const QString &itemId, const QJSValue &opts)
+{
+    const StatusItem *declared = nullptr;
+    for (const StatusItem &s : m_manifest.contributes.statusBar) {
+        if (s.id == itemId) {
+            declared = &s;
+            break;
+        }
+    }
+    if (!declared) {
+        throwError(tr("状态栏项未在 contributes.statusBar 中声明：%1").arg(itemId));
+        return;
+    }
+    QString text = declared->text;
+    QString tooltip = declared->tooltip;
+    bool visible = true;
+    if (opts.isObject()) {
+        const QJSValue tv = opts.property(QStringLiteral("text"));
+        if (!tv.isUndefined())
+            text = tv.toString();
+        const QJSValue tipv = opts.property(QStringLiteral("tooltip"));
+        if (!tipv.isUndefined())
+            tooltip = tipv.toString();
+        const QJSValue vv = opts.property(QStringLiteral("visible"));
+        if (!vv.isUndefined())
+            visible = vv.toBool();
+    }
+    emit m_host->statusBarItemUpdated(m_manifest.id, itemId, text, tooltip, visible);
+}
+
+void Runtime::windowInputBox(int reqId, const QJSValue &opts)
+{
+    const QJsonObject optObj = opts.isObject() ? QJsonValue::fromVariant(opts.toVariant()).toObject() : QJsonObject();
+    QPointer<Runtime> guard(this);
+    QTimer::singleShot(0, this, [guard, reqId, optObj] {
+        if (!guard || guard->m_dead)
+            return;
+        if (!guard->m_host->m_services.showInputBox) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("当前环境不支持输入框"));
+            return;
+        }
+        const std::optional<QString> res = guard->m_host->m_services.showInputBox(optObj);
+        if (!guard || guard->m_dead)
+            return;
+        guard->settleAsync(reqId, true, res ? QJSValue(*res) : QJSValue(QJSValue::NullValue));
+    });
+}
+
+void Runtime::windowQuickPick(int reqId, const QJSValue &items, const QJSValue &opts)
+{
+    QJsonArray itemArr;
+    const int n = items.property(QStringLiteral("length")).toInt();
+    for (int i = 0; i < n; ++i) {
+        const QJSValue it = items.property(quint32(i));
+        if (it.isObject()) {
+            QJsonObject obj;
+            obj.insert(QStringLiteral("label"), it.property(QStringLiteral("label")).toString());
+            const QJSValue desc = it.property(QStringLiteral("description"));
+            if (!desc.isUndefined())
+                obj.insert(QStringLiteral("description"), desc.toString());
+            const QJSValue detail = it.property(QStringLiteral("detail"));
+            if (!detail.isUndefined())
+                obj.insert(QStringLiteral("detail"), detail.toString());
+            itemArr.append(obj);
+        } else {
+            itemArr.append(QJsonObject{{QStringLiteral("label"), it.toString()}});
+        }
+    }
+    const QJsonObject optObj = opts.isObject() ? QJsonValue::fromVariant(opts.toVariant()).toObject() : QJsonObject();
+    QPointer<Runtime> guard(this);
+    QTimer::singleShot(0, this, [guard, reqId, itemArr, optObj] {
+        if (!guard || guard->m_dead)
+            return;
+        if (!guard->m_host->m_services.showQuickPick) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("当前环境不支持快选列表"));
+            return;
+        }
+        const std::optional<int> picked = guard->m_host->m_services.showQuickPick(itemArr, optObj);
+        if (!guard || guard->m_dead)
+            return;
+        guard->settleAsync(reqId, true, picked ? QJSValue(*picked) : QJSValue(QJSValue::NullValue));
+    });
+}
+
+void Runtime::windowOpenDialog(int reqId, const QJSValue &opts)
+{
+    const QJsonObject optObj = opts.isObject() ? QJsonValue::fromVariant(opts.toVariant()).toObject() : QJsonObject();
+    QPointer<Runtime> guard(this);
+    QTimer::singleShot(0, this, [guard, reqId, optObj] {
+        if (!guard || guard->m_dead)
+            return;
+        if (!guard->m_host->m_services.showOpenDialog) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("当前环境不支持文件打开对话框"));
+            return;
+        }
+        const std::optional<QJsonObject> res = guard->m_host->m_services.showOpenDialog(optObj);
+        if (!guard || guard->m_dead)
+            return;
+        guard->settleAsync(reqId, true,
+                           res ? guard->toScript(*res) : QJSValue(QJSValue::NullValue));
+    });
+}
+
+void Runtime::windowSaveDialog(int reqId, const QJSValue &content, const QJSValue &opts)
+{
+    const QJsonObject optObj = opts.isObject() ? QJsonValue::fromVariant(opts.toVariant()).toObject() : QJsonObject();
+    const QString encoding = optObj.value(QStringLiteral("encoding")).toString(QStringLiteral("utf8")).toLower();
+    QByteArray bytes;
+    if (content.isString()) {
+        const QString s = content.toString();
+        bytes = (encoding == QLatin1String("base64")) ? QByteArray::fromBase64(s.toLatin1()) : s.toUtf8();
+    } else if (content.isArray()) {
+        const int n = content.property(QStringLiteral("length")).toInt();
+        bytes.reserve(n);
+        for (int i = 0; i < n; ++i)
+            bytes.append(char(content.property(quint32(i)).toInt() & 0xff));
+    }
+
+    QPointer<Runtime> guard(this);
+    QTimer::singleShot(0, this, [guard, reqId, bytes, optObj] {
+        if (!guard || guard->m_dead)
+            return;
+        if (!guard->m_host->m_services.showSaveDialog) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("当前环境不支持文件保存对话框"));
+            return;
+        }
+        const std::optional<QJsonObject> res = guard->m_host->m_services.showSaveDialog(bytes, optObj);
+        if (!guard || guard->m_dead)
+            return;
+        guard->settleAsync(reqId, true,
+                           res ? guard->toScript(*res) : QJSValue(QJSValue::NullValue));
+    });
+}
+
+void Runtime::netFetch(int reqId, const QString &urlStr, const QJSValue &opts)
+{
+    if (!require(QStringLiteral("network")))
+        return;
+
+    const QUrl url(urlStr.trimmed());
+    const QString scheme = url.scheme().toLower();
+    if (!url.isValid() || (scheme != QLatin1String("http") && scheme != QLatin1String("https"))) {
+        throwError(tr("仅支持 http/https 请求：%1").arg(urlStr));
+        return;
+    }
+
+    QString method = QStringLiteral("GET");
+    QByteArray body;
+    int timeoutMs = 15000;
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    req.setRawHeader("User-Agent", "VelixHost/2.0");
+
+    if (opts.isObject()) {
+        const QJSValue mv = opts.property(QStringLiteral("method"));
+        if (!mv.isUndefined() && !mv.toString().trimmed().isEmpty())
+            method = mv.toString().trimmed().toUpper();
+        const QJSValue hv = opts.property(QStringLiteral("headers"));
+        if (hv.isObject()) {
+            QJSValueIterator it(hv);
+            while (it.hasNext()) {
+                it.next();
+                req.setRawHeader(it.name().toUtf8(), it.value().toString().toUtf8());
+            }
+        }
+        const QJSValue bv = opts.property(QStringLiteral("body"));
+        if (!bv.isUndefined() && !bv.isNull())
+            body = bv.toString().toUtf8();
+        const QJSValue tv = opts.property(QStringLiteral("timeoutMs"));
+        if (tv.isNumber())
+            timeoutMs = qBound(1000, tv.toInt(), 30000);
+    }
+
+    if (!m_nam)
+        m_nam = new QNetworkAccessManager(this);
+
+    if (!body.isEmpty() && !req.hasRawHeader("Content-Type"))
+        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/plain; charset=utf-8"));
+
+    QNetworkReply *reply = m_nam->sendCustomRequest(req, method.toLatin1(), body);
+    if (!reply) {
+        throwError(tr("无法创建网络请求"));
+        return;
+    }
+    m_replies.insert(reply);
+
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    auto timedOut = std::make_shared<bool>(false);
+    auto tooLarge = std::make_shared<bool>(false);
+    QPointer<Runtime> guard(this);
+
+    connect(timer, &QTimer::timeout, reply, [reply, timedOut] {
+        *timedOut = true;
+        reply->abort();
+    });
+    connect(reply, &QNetworkReply::downloadProgress, reply, [reply, tooLarge](qint64 rec, qint64 tot) {
+        if (rec > kMaxFetchBytes || tot > kMaxFetchBytes) {
+            *tooLarge = true;
+            reply->abort();
+        }
+    });
+    connect(reply, &QNetworkReply::finished, this, [guard, reqId, reply, timer, timedOut, tooLarge] {
+        timer->stop();
+        timer->deleteLater();
+        if (guard)
+            guard->m_replies.remove(reply);
+
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString statusText = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
+        const QString finalUrl = reply->url().toString();
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const QString errStr = reply->errorString();
+        const auto rawHeaders = reply->rawHeaderPairs();
+        const QByteArray payload = (*timedOut || *tooLarge) ? QByteArray() : reply->readAll();
+        reply->deleteLater();
+
+        if (!guard || guard->m_dead)
+            return;
+        if (*timedOut) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("网络请求超时"));
+            return;
+        }
+        if (*tooLarge) {
+            guard->settleAsync(reqId, false, QJSValue(), tr("响应体超过 10MB 限制"));
+            return;
+        }
+        if (netErr != QNetworkReply::NoError && status == 0) {
+            guard->settleAsync(reqId, false, QJSValue(), errStr);
+            return;
+        }
+
+        QJSValue resObj = guard->m_engine->newObject();
+        resObj.setProperty(QStringLiteral("ok"), status >= 200 && status < 300);
+        resObj.setProperty(QStringLiteral("status"), status);
+        resObj.setProperty(QStringLiteral("statusText"), statusText);
+        resObj.setProperty(QStringLiteral("url"), finalUrl);
+        resObj.setProperty(QStringLiteral("text"), QString::fromUtf8(payload));
+        QJSValue hdrObj = guard->m_engine->newObject();
+        for (const auto &pair : rawHeaders)
+            hdrObj.setProperty(QString::fromLatin1(pair.first).toLower(), QString::fromUtf8(pair.second));
+        resObj.setProperty(QStringLiteral("headers"), hdrObj);
+        guard->settleAsync(reqId, true, resObj);
+    });
+    timer->start(timeoutMs);
+}
+
+QString Runtime::clipboardReadText()
+{
+    return m_host->m_services.clipboardRead ? m_host->m_services.clipboardRead() : QString();
+}
+
+void Runtime::clipboardWriteText(const QString &text)
+{
+    if (m_host->m_services.clipboardWrite)
+        m_host->m_services.clipboardWrite(text);
+}
+
+QString Runtime::automationGetVar(const QString &name)
+{
+    if (!require(QStringLiteral("automation")))
+        return {};
+    return m_host->m_services.getAutomationVar ? m_host->m_services.getAutomationVar(name) : QString();
+}
+
+void Runtime::automationSetVar(const QString &name, const QString &value)
+{
+    if (!require(QStringLiteral("automation")))
+        return;
+    if (m_host->m_services.setAutomationVar)
+        m_host->m_services.setAutomationVar(name, value);
+}
+
+bool Runtime::automationRunFlow(const QString &flowId)
+{
+    if (!require(QStringLiteral("automation")))
+        return false;
+    QString err = tr("当前环境不支持运行自动化流程");
+    if (!m_host->m_services.runAutomationFlow || !m_host->m_services.runAutomationFlow(flowId, &err)) {
+        throwError(err);
+        return false;
+    }
+    return true;
+}
+
 QJsonObject &Runtime::storage()
 {
     if (!m_storageLoaded) {
@@ -727,7 +1320,7 @@ QJSValue Runtime::storageGet(const QString &key)
     const QJsonValue value = storage().value(key);
     if (value.isUndefined())
         return {};
-    return m_engine->toScriptValue(value.toVariant());
+    return toScript(value);
 }
 
 void Runtime::storageSet(const QString &key, const QJSValue &value)
@@ -759,7 +1352,7 @@ QJSValue Runtime::configGet(const QString &key)
         throwError(tr("设置项未在 contributes.configuration 中声明：%1").arg(key));
         return {};
     }
-    return m_engine->toScriptValue(value.toVariant());
+    return toScript(value);
 }
 
 void Runtime::configUpdate(const QString &key, const QJSValue &value)
@@ -1074,6 +1667,20 @@ void Host::notifyLine(const QString &line)
     }
 }
 
+void Host::notifyConnectionChanged(bool connected, const QString &description)
+{
+    const auto runtimes = m_runtimes;
+    for (const auto &runtime : runtimes) {
+        if (!runtime->hasListeners(QStringLiteral("connection")))
+            continue;
+        const QJsonObject payload{
+            {QStringLiteral("connected"), connected},
+            {QStringLiteral("description"), description},
+        };
+        runtime->emitEvent(QStringLiteral("connection"), {runtime->toScript(payload)});
+    }
+}
+
 QString Host::ownerOfView(const QString &viewId) const
 {
     for (const Manifest &manifest : m_extensions) {
@@ -1148,19 +1755,26 @@ bool Host::updateConfiguration(const QString &extensionId, const QString &key, c
     const QString settingsKey = m_settingsPrefix + QLatin1Char('/') + extensionId + QLatin1Char('/') + key;
     if (value.isNull() || value.isUndefined()) {
         QSettings().remove(settingsKey);  // 恢复默认
-        return true;
+    } else {
+        const QString &type = setting->type;
+        if (type == QLatin1String("number") && !value.isDouble())
+            return reject(tr("设置项 %1 应为数字").arg(key));
+        if (type == QLatin1String("boolean") && !value.isBool())
+            return reject(tr("设置项 %1 应为 true 或 false").arg(key));
+        if (type == QLatin1String("string") && !value.isString())
+            return reject(tr("设置项 %1 应为文本").arg(key));
+        if (type == QLatin1String("enum") && !setting->enumValues.contains(value.toString()))
+            return reject(tr("设置项 %1 只能是：%2").arg(key, setting->enumValues.join(QStringLiteral("、"))));
+        QSettings().setValue(settingsKey,
+                             QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("v"), value}}).toJson(QJsonDocument::Compact)));
     }
-    const QString &type = setting->type;
-    if (type == QLatin1String("number") && !value.isDouble())
-        return reject(tr("设置项 %1 应为数字").arg(key));
-    if (type == QLatin1String("boolean") && !value.isBool())
-        return reject(tr("设置项 %1 应为 true 或 false").arg(key));
-    if (type == QLatin1String("string") && !value.isString())
-        return reject(tr("设置项 %1 应为文本").arg(key));
-    if (type == QLatin1String("enum") && !setting->enumValues.contains(value.toString()))
-        return reject(tr("设置项 %1 只能是：%2").arg(key, setting->enumValues.join(QStringLiteral("、"))));
-    QSettings().setValue(settingsKey,
-                         QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("v"), value}}).toJson(QJsonDocument::Compact)));
+    const QJsonValue effective = configuration(extensionId, key);
+    emit configurationChanged(extensionId, key, effective);
+    if (const std::shared_ptr<Runtime> runtime = m_runtimes.value(extensionId);
+        runtime && runtime->hasListeners(QStringLiteral("config"))) {
+        const QJsonObject ev{{QStringLiteral("key"), key}, {QStringLiteral("value"), effective}};
+        runtime->emitEvent(QStringLiteral("config"), {runtime->toScript(ev)});
+    }
     return true;
 }
 

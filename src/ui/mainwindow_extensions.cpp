@@ -6,6 +6,7 @@
 #include "automation/extensionsteps.h"
 #include "automation/flowrunner.h"
 #include "comm/customprotocolstore.h"
+#include "comm/datasource.h"
 #include "comm/streamdecoder.h"
 #include "data/commandregistry.h"
 #include "data/commandstore.h"
@@ -20,17 +21,32 @@
 #include "ui/sidebar.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
+#include <QToolButton>
 #include <QUrl>
+#include <QVBoxLayout>
 
 #include <algorithm>
 
@@ -118,7 +134,142 @@ void MainWindow::setupExtensions()
         statusBar()->showMessage(text, timeoutMs);
     };
     services.approve = [this](const Extension::Manifest &extension) { return approveExtension(extension); };
+    services.showInputBox = [this](const QJsonObject &opts) -> std::optional<QString> {
+        bool ok = false;
+        const QString title = opts.value(QStringLiteral("title")).toString(tr("扩展输入"));
+        const QString prompt = opts.value(QStringLiteral("prompt")).toString(tr("请输入："));
+        const QString val = opts.value(QStringLiteral("value")).toString();
+        const bool password = opts.value(QStringLiteral("password")).toBool(false);
+        const QString res = QInputDialog::getText(
+            this, title, prompt, password ? QLineEdit::Password : QLineEdit::Normal, val, &ok);
+        return ok ? std::optional<QString>(res) : std::nullopt;
+    };
+    services.showQuickPick = [this](const QJsonArray &items, const QJsonObject &opts) -> std::optional<int> {
+        if (items.isEmpty())
+            return std::nullopt;
+        QDialog dlg(this);
+        dlg.setWindowTitle(opts.value(QStringLiteral("title")).toString(tr("选择一项")));
+        dlg.resize(440, 320);
+        auto *layout = new QVBoxLayout(&dlg);
+        auto *filterEdit = new QLineEdit(&dlg);
+        filterEdit->setPlaceholderText(opts.value(QStringLiteral("placeHolder")).toString(tr("输入关键字筛选…")));
+        filterEdit->setClearButtonEnabled(true);
+        auto *list = new QListWidget(&dlg);
+        auto populate = [&](const QString &q) {
+            list->clear();
+            for (int i = 0; i < items.size(); ++i) {
+                const QJsonObject obj = items.at(i).toObject();
+                const QString label = obj.value(QStringLiteral("label")).toString();
+                const QString desc = obj.value(QStringLiteral("description")).toString();
+                if (!q.isEmpty() && !label.contains(q, Qt::CaseInsensitive) && !desc.contains(q, Qt::CaseInsensitive))
+                    continue;
+                const QString text = desc.isEmpty() ? label : QStringLiteral("%1  —  %2").arg(label, desc);
+                auto *it = new QListWidgetItem(text, list);
+                it->setData(Qt::UserRole, i);
+            }
+            if (list->count() > 0)
+                list->setCurrentRow(0);
+        };
+        populate(QString());
+        connect(filterEdit, &QLineEdit::textChanged, &dlg, populate);
+        connect(list, &QListWidget::itemDoubleClicked, &dlg, [&dlg](QListWidgetItem *) { dlg.accept(); });
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        layout->addWidget(filterEdit);
+        layout->addWidget(list, 1);
+        layout->addWidget(buttons);
+        filterEdit->setFocus();
+        if (dlg.exec() != QDialog::Accepted || !list->currentItem())
+            return std::nullopt;
+        return list->currentItem()->data(Qt::UserRole).toInt();
+    };
+    services.showOpenDialog = [this](const QJsonObject &opts) -> std::optional<QJsonObject> {
+        const QString title = opts.value(QStringLiteral("title")).toString(tr("选择文件"));
+        const QString filter = opts.value(QStringLiteral("filter")).toString(tr("所有文件 (*)"));
+        const QString path = QFileDialog::getOpenFileName(this, title, QString(), filter);
+        if (path.isEmpty())
+            return std::nullopt;
+        const QFileInfo fi(path);
+        QJsonObject out{
+            {QStringLiteral("path"), path},
+            {QStringLiteral("name"), fi.fileName()},
+            {QStringLiteral("size"), qint64(fi.size())},
+        };
+        const QString readAs = opts.value(QStringLiteral("readAs")).toString(QStringLiteral("text")).toLower();
+        if (readAs != QLatin1String("none")) {
+            constexpr qint64 kMaxReadBytes = 16LL * 1024 * 1024;
+            if (fi.size() > kMaxReadBytes)
+                return std::nullopt;
+            QFile f(path);
+            if (f.open(QIODevice::ReadOnly)) {
+                const QByteArray raw = f.readAll();
+                if (readAs == QLatin1String("base64"))
+                    out.insert(QStringLiteral("base64"), QString::fromLatin1(raw.toBase64()));
+                else
+                    out.insert(QStringLiteral("text"), QString::fromUtf8(raw));
+            }
+        }
+        return out;
+    };
+    services.showSaveDialog = [this](const QByteArray &content, const QJsonObject &opts) -> std::optional<QJsonObject> {
+        const QString title = opts.value(QStringLiteral("title")).toString(tr("保存文件"));
+        const QString defaultName = opts.value(QStringLiteral("defaultName")).toString();
+        const QString filter = opts.value(QStringLiteral("filter")).toString(tr("所有文件 (*)"));
+        const QString path = QFileDialog::getSaveFileName(this, title, defaultName, filter);
+        if (path.isEmpty())
+            return std::nullopt;
+        QSaveFile f(path);
+        if (!f.open(QIODevice::WriteOnly) || f.write(content) != content.size() || !f.commit())
+            return std::nullopt;
+        return QJsonObject{
+            {QStringLiteral("path"), path},
+            {QStringLiteral("bytesWritten"), qint64(content.size())},
+        };
+    };
+    services.clipboardRead = [] {
+        QClipboard *cb = QApplication::clipboard();
+        return cb ? cb->text() : QString();
+    };
+    services.clipboardWrite = [](const QString &text) {
+        if (QClipboard *cb = QApplication::clipboard())
+            cb->setText(text);
+    };
+    services.getAutomationVar = [this](const QString &name) {
+        return m_automation ? m_automation->variables().value(name) : QString();
+    };
+    services.setAutomationVar = [this](const QString &name, const QString &value) {
+        if (!m_automation)
+            return;
+        if (m_automation->isKept(name))
+            m_automation->setSharedValue(name, value);
+        else
+            m_automation->setVariableValues({{name, value}});
+    };
+    services.runAutomationFlow = [this](const QString &flowId, QString *error) {
+        if (!m_automation || !m_automation->findFlow(flowId)) {
+            if (error)
+                *error = tr("未找到自动化流程：%1").arg(flowId);
+            return false;
+        }
+        if (m_runner && m_runner->isRunning()) {
+            if (error)
+                *error = tr("已有流程正在运行");
+            return false;
+        }
+        startFlow(flowId);
+        return true;
+    };
     m_extensionHost->setServices(services);
+
+    connect(m_extensionHost, &Extension::Host::statusBarItemUpdated, this,
+            [this](const QString &extId, const QString &itemId, const QString &text, const QString &tooltip, bool visible) {
+                if (QToolButton *btn = m_extensionStatusButtons.value(extId + QLatin1Char(':') + itemId)) {
+                    btn->setText(text);
+                    btn->setToolTip(tooltip);
+                    btn->setVisible(visible);
+                }
+            });
 
     connect(m_extensionHost, &Extension::Host::logMessage, this,
             [this](const QString &id, Extension::Host::Level level, const QString &text) {
@@ -161,6 +312,20 @@ void MainWindow::setupExtensions()
     });
     add(QStringLiteral("velix.extensions.reload"), tr("重新加载扩展"), [this] { reloadExtensions(); });
 
+    m_extensionWatcher = new QFileSystemWatcher(this);
+    m_extensionWatchTimer = new QTimer(this);
+    m_extensionWatchTimer->setSingleShot(true);
+    m_extensionWatchTimer->setInterval(250);
+    connect(m_extensionWatchTimer, &QTimer::timeout, this, &MainWindow::reloadExtensions);
+    auto onFsChanged = [this](const QString &path) {
+        if (path.endsWith(QLatin1String(".d.ts")) || path.endsWith(QLatin1String(".DS_Store")))
+            return;
+        if (m_extensionsLoaded && m_extensionWatchTimer)
+            m_extensionWatchTimer->start();
+    };
+    connect(m_extensionWatcher, &QFileSystemWatcher::directoryChanged, this, onFsChanged);
+    connect(m_extensionWatcher, &QFileSystemWatcher::fileChanged, this, onFsChanged);
+
     // 视图：显示侧边栏里的插件面板、扩展面板(跟内置的五个标签一样能从命令面板打开)
     m_commandRegistry->addProvider(QStringLiteral("velix"), [this] {
         QList<CommandRegistry::Command> result;
@@ -179,7 +344,10 @@ void MainWindow::setupExtensions()
             command.run = [this, id] {
                 if (m_presenting)
                     setPresenting(false);
-                m_sidebar->switchToAppPlugin(id);
+                if (m_mainPluginHosts.contains(id))
+                    openPluginInMainArea(id);
+                else
+                    m_sidebar->switchToAppPlugin(id);
             };
             result.append(command);
         }
@@ -200,6 +368,13 @@ void MainWindow::showEvent(QShowEvent *event)
 
 void MainWindow::reloadExtensions()
 {
+    if (m_appPlugins) {
+        const QStringList migrated = Extension::migrateLegacyAppPlugins(m_appPlugins, extensionsFolder());
+        if (!migrated.isEmpty())
+            m_console->appendInfo(tr("已将 %1 个旧版侧边栏插件自动迁移为扩展：%2")
+                                      .arg(migrated.size()).arg(migrated.join(QStringLiteral("、"))));
+    }
+
     Extension::Catalog catalog;
     catalog.loadFolder(extensionsFolder());
     // 内置扩展(编进软件的 :/extensions)：用户文件夹里已有同 ID 的就用用户那份(改着调试、换新版本)
@@ -211,13 +386,17 @@ void MainWindow::reloadExtensions()
     }
     QList<Extension::Catalog::Problem> problems = catalog.problems();
     problems.append(builtIn.problems());
+    m_allExtensions = catalog.extensions();
+    m_extensionProblems = problems;
     for (const Extension::Catalog::Problem &problem : std::as_const(problems))
         m_console->appendInfo(tr("扩展加载失败(%1)：%2")
                                   .arg(QFileInfo(problem.source).fileName(), problem.errors.join(QStringLiteral("；"))));
 
     QList<Extension::Manifest> usable;
     const QString appVersion = QCoreApplication::applicationVersion();
-    for (const Extension::Manifest &manifest : catalog.extensions()) {
+    for (const Extension::Manifest &manifest : std::as_const(m_allExtensions)) {
+        if (Extension::isDisabled(manifest.id))
+            continue;
         if (!manifest.isCompatibleWith(appVersion)) {
             m_console->appendInfo(tr("扩展「%1」要求软件版本 %2，当前版本为 %3，未加载")
                                       .arg(manifest.name, manifest.engine, appVersion));
@@ -314,6 +493,74 @@ void MainWindow::reloadExtensions()
             m_commandRegistry->setKeyText(command, key.toString(QKeySequence::NativeText));
         }
     }
+    rebuildExtensionStatusBar(usable);
+    syncExtensionWatcher();
+    if (m_extensionWatchTimer)
+        m_extensionWatchTimer->stop();
     if (!usable.isEmpty())
         qInfo().noquote() << tr("已加载 %1 个扩展").arg(usable.size());
+}
+
+void MainWindow::rebuildExtensionStatusBar(const QList<Extension::Manifest> &usable)
+{
+    for (QToolButton *btn : std::as_const(m_extensionStatusButtons)) {
+        if (btn) {
+            statusBar()->removeWidget(btn);
+            btn->deleteLater();
+        }
+    }
+    m_extensionStatusButtons.clear();
+
+    for (const Extension::Manifest &manifest : usable) {
+        for (const Extension::StatusItem &item : manifest.contributes.statusBar) {
+            auto *btn = new QToolButton(this);
+            btn->setObjectName(QStringLiteral("extensionStatusItem"));
+            btn->setAutoRaise(true);
+            btn->setFocusPolicy(Qt::NoFocus);
+            btn->setText(item.text);
+            btn->setToolTip(item.tooltip.isEmpty() ? manifest.name : item.tooltip);
+            if (!item.command.isEmpty()) {
+                const QString cmd = item.command;
+                connect(btn, &QToolButton::clicked, this, [this, cmd] {
+                    if (m_commandRegistry)
+                        m_commandRegistry->execute(cmd);
+                });
+            }
+            statusBar()->addPermanentWidget(btn);
+            btn->show();
+            m_extensionStatusButtons.insert(manifest.id + QLatin1Char(':') + item.id, btn);
+        }
+    }
+}
+
+void MainWindow::syncExtensionWatcher()
+{
+    if (!m_extensionWatcher)
+        return;
+    const QStringList oldDirs = m_extensionWatcher->directories();
+    if (!oldDirs.isEmpty())
+        m_extensionWatcher->removePaths(oldDirs);
+    const QStringList oldFiles = m_extensionWatcher->files();
+    if (!oldFiles.isEmpty())
+        m_extensionWatcher->removePaths(oldFiles);
+
+    const QString root = extensionsFolder();
+    QDir().mkpath(root);
+    QStringList dirs{root};
+    QStringList files;
+    QDirIterator it(root, QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QFileInfo fi(it.next());
+        if (fi.isDir()) {
+            dirs.append(fi.absoluteFilePath());
+        } else if (!fi.fileName().endsWith(QLatin1String(".d.ts")) && fi.fileName() != QLatin1String(".DS_Store")) {
+            files.append(fi.absoluteFilePath());
+        }
+    }
+    dirs.removeDuplicates();
+    files.removeDuplicates();
+    if (!dirs.isEmpty())
+        m_extensionWatcher->addPaths(dirs);
+    if (!files.isEmpty())
+        m_extensionWatcher->addPaths(files);
 }

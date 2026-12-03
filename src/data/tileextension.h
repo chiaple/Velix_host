@@ -80,6 +80,7 @@ public:
     // 扩展(#9)提供的控件：只在内存里，不写进控件目录、不进开发工作室，扩展重新加载时整批换掉
     void setProvided(const QList<TileExtension> &tiles);
     const QList<TileExtension> &provided() const { return m_provided; }
+    bool isProvided(const QString &id) const;
     // 添加控件的列表用：用户自己的控件 + 扩展提供的
     QList<TileExtension> allTiles() const { return m_extensions + m_provided; }
 

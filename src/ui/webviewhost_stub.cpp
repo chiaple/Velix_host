@@ -86,6 +86,16 @@ bool WebViewHost::resolveLocalAsset(const QUrl &, QByteArray *, QString *, int *
     return false;
 }
 
+void WebViewHost::setStreamFileResolver(std::function<QString(const QString &)> resolver)
+{
+    m_streamFileResolver = std::move(resolver);
+}
+
+QString WebViewHost::resolveStreamFile(const QString &key) const
+{
+    return m_streamFileResolver ? m_streamFileResolver(key) : QString();
+}
+
 void WebViewHost::setHtml(const QString &, const QUrl &baseUrl, const QString &)
 {
     if (m_impl)

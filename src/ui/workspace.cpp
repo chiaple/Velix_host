@@ -1,4 +1,5 @@
 #include "ui/workspace.h"
+#include "data/filestore.h"
 #include "ui/tilecatalogdialog.h"
 #include "ui/tileusage.h"
 #include "ui/pageclosecommand.h"
@@ -696,6 +697,7 @@ CustomTile::HostContext Workspace::customTileHostContext() const
     CustomTile::HostContext ctx;
     ctx.timeWindow = m_window;
     ctx.frameLog = m_frameLog;
+    ctx.files = m_files;
     ctx.console = m_console;
     ctx.connectionState = [this] { return m_connectionState; };
     ctx.recentTerminalLines = [this](int limit) {

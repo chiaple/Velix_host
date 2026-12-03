@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -41,6 +43,11 @@ private slots:
     void viewMessaging();
     void flowSteps();
     void nmeaExample();  // 内置扩展 assets/extensions/nmea-gps：协议解析、「检查定位」步骤、「距起点距离」function
+    void multiFileRequireAndSandbox();
+    void asyncFetchWithLocalServer();
+    void interactiveWindowAndClipboardAndStatusBar();
+    void channelsRangeAutomationConfigAndConnectionEvents();
+    void snapshotDiffExample();
 
 private:
     // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
@@ -740,4 +747,368 @@ void TestExtensionHost::nmeaExample()
     QVERIFY(script.tryOnce(watchdog, 2, {{"纬度", 31.002}, {"经度", 121.0}, {"速度", 0.2}}, &out, &error));
     QVERIFY(std::abs(out[0] - 222.39) < 0.1);
     QVERIFY(std::abs(out[1] - 111.19) < 0.1);  // 静止漂移不算里程
+}
+
+void TestExtensionHost::multiFileRequireAndSandbox()
+{
+    const QString extDir = m_dir->filePath(QStringLiteral("multifile"));
+    QDir().mkpath(QDir(extDir).filePath(QStringLiteral("sub")));
+
+    {
+        QFile f(QDir(extDir).filePath(QStringLiteral("config.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"factor\": 7}");
+    }
+    {
+        QFile f(QDir(extDir).filePath(QStringLiteral("sub/math.js")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(
+            "var cfg = require('../config');\n"
+            "var calls = 0;\n"
+            "exports.calc = function (x) { ++calls; return x * cfg.factor + calls; };\n"
+            "exports.calls = function () { return calls; };\n");
+    }
+
+    const QString script = QStringLiteral(
+        "var m1 = require('./sub/math');\n"
+        "var m2 = require('./sub/math.js');\n"
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.calc', function () {\n"
+        "        return m1.calc(3) + (m1 === m2 ? 100 : 0) + m2.calls();\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.escape', function () {\n"
+        "        return require('../../etc/passwd');\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.bare', function () {\n"
+        "        return require('fs');\n"
+        "    }));\n"
+        "};\n");
+
+    const Extension::Manifest m = make(QStringLiteral("multifile"), script,
+                                       commands({"acme.calc", "acme.escape", "acme.bare"}));
+    Host *host = newHost();
+    host->load({m});
+
+    QVariant result;
+    QString error;
+    QVERIFY2(host->executeCommand(QStringLiteral("acme.calc"), {}, &result, &error), qPrintable(error));
+    // 3 * 7 + 1 (=22) + 100 (same cached object) + 1 (=123)
+    QCOMPARE(result.toInt(), 123);
+
+    QVERIFY(!host->executeCommand(QStringLiteral("acme.escape"), {}, nullptr, &error));
+    QVERIFY(!host->executeCommand(QStringLiteral("acme.bare"), {}, nullptr, &error));
+}
+
+void TestExtensionHost::asyncFetchWithLocalServer()
+{
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    connect(&server, &QTcpServer::newConnection, this, [&server] {
+        while (QTcpSocket *sock = server.nextPendingConnection()) {
+            connect(sock, &QTcpSocket::readyRead, sock, [sock] {
+                const QByteArray req = sock->readAll();
+                if (!req.contains("\r\n\r\n"))
+                    return;
+                const QByteArray json = "{\"ok\":true,\"echo\":\"pong\",\"hasHdr\":"
+                                        + QByteArray(req.toLower().contains("x-velix-test: 42") ? "true" : "false")
+                                        + "}";
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/json\r\n"
+                    "Connection: close\r\n"
+                    "Content-Length: " + QByteArray::number(json.size()) + "\r\n\r\n" + json;
+                sock->write(resp);
+                sock->disconnectFromHost();
+            });
+            connect(sock, &QTcpSocket::disconnected, sock, &QTcpSocket::deleteLater);
+        }
+    });
+
+    const QString urlExpr = QStringLiteral("http:") + QStringLiteral("//127.0.0.1:%1/api").arg(server.serverPort());
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.fetch', function (u) {\n"
+        "        velix.net.fetch(u, { method: 'POST', headers: { 'X-Velix-Test': '42' }, body: 'hi' })\n"
+        "            .then(function (res) {\n"
+        "                var data = res.json();\n"
+        "                velix.window.showInformationMessage(res.status + ':' + data.echo + ':' + data.hasHdr);\n"
+        "            })\n"
+        "            .catch(function (err) {\n"
+        "                velix.window.showErrorMessage(String(err));\n"
+        "            });\n"
+        "    }));\n"
+        "};\n");
+
+    // 1. 缺 network 权限：触发异步 reject
+    Host *hostNoNet = newHost();
+    hostNoNet->load({make(QStringLiteral("netdeny"), script, commands({"acme.fetch"}))});
+    QVERIFY(hostNoNet->executeCommand(QStringLiteral("acme.fetch"), {urlExpr}));
+    QTRY_COMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().first, Host::Level::Error);
+
+    // 2. 授予 network 权限：真实请求本地服务并异步解析 JSON
+    m_messages.clear();
+    QJsonObject extra = commands({"acme.fetch"});
+    extra.insert(QStringLiteral("permissions"), QJsonArray{QStringLiteral("network")});
+    Host *hostNet = newHost();
+    hostNet->load({make(QStringLiteral("netok"), script, extra)});
+    QString err;
+    QVERIFY2(hostNet->executeCommand(QStringLiteral("acme.fetch"), {urlExpr}, nullptr, &err), qPrintable(err));
+    QTRY_COMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().first, Host::Level::Info);
+    QCOMPARE(m_messages.first().second, QStringLiteral("200:pong:true"));
+}
+
+void TestExtensionHost::interactiveWindowAndClipboardAndStatusBar()
+{
+    QString clipText;
+    QJsonObject savedMeta;
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.ui', function () {\n"
+        "        velix.clipboard.writeText('clip-from-ext');\n"
+        "        var name = '', pickedVal = 0;\n"
+        "        velix.window.showInputBox({ prompt: 'Name' }).then(function (n) {\n"
+        "            name = n;\n"
+        "            return velix.window.showQuickPick([{ label: 'A', v: 10 }, { label: 'B', v: 20 }]);\n"
+        "        }).then(function (picked) {\n"
+        "            pickedVal = picked.v;\n"
+        "            return velix.window.showOpenDialog({ readAs: 'text' });\n"
+        "        }).then(function (opened) {\n"
+        "            return velix.window.showSaveDialog('out:' + name + ':' + pickedVal + ':' + opened.text, { defaultName: 'r.txt' });\n"
+        "        }).then(function (saved) {\n"
+        "            velix.window.setStatusBarItem('acme.stat', { text: 'OK ' + saved.bytesWritten, tooltip: 'done' });\n"
+        "            velix.window.showInformationMessage(velix.clipboard.readText() + '|' + saved.path);\n"
+        "        });\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.badstat', function () {\n"
+        "        velix.window.setStatusBarItem('acme.missing', 'x');\n"
+        "    }));\n"
+        "};\n");
+
+    QJsonObject extra = commands({"acme.ui", "acme.badstat"},
+                                 {{"statusBar", QJsonArray{QJsonObject{{"id", "acme.stat"}, {"text", "Init"}, {"command", "acme.ui"}}}}});
+    Host *host = newHost();
+    Host::Services svc;
+    svc.isConnected = [this] { return m_connected; };
+    svc.showMessage = [this](const Extension::Manifest &, Host::Level level, const QString &text) {
+        m_messages.append({level, text});
+    };
+    svc.showInputBox = [](const QJsonObject &) { return QStringLiteral("Alice"); };
+    svc.showQuickPick = [](const QJsonArray &, const QJsonObject &) { return 1; };
+    svc.showOpenDialog = [](const QJsonObject &) {
+        return QJsonObject{{QStringLiteral("path"), QStringLiteral("/tmp/in.txt")},
+                           {QStringLiteral("name"), QStringLiteral("in.txt")},
+                           {QStringLiteral("text"), QStringLiteral("DATA")},
+                           {QStringLiteral("size"), 4}};
+    };
+    svc.showSaveDialog = [&savedMeta](const QByteArray &content, const QJsonObject &opts) {
+        savedMeta.insert(QStringLiteral("content"), QString::fromUtf8(content));
+        savedMeta.insert(QStringLiteral("defaultName"), opts.value(QStringLiteral("defaultName")).toString());
+        return QJsonObject{{QStringLiteral("path"), QStringLiteral("/tmp/r.txt")},
+                           {QStringLiteral("bytesWritten"), qint64(content.size())}};
+    };
+    svc.clipboardRead = [&clipText] { return clipText; };
+    svc.clipboardWrite = [&clipText](const QString &t) { clipText = t; };
+    host->setServices(svc);
+
+    QSignalSpy statusSpy(host, &Host::statusBarItemUpdated);
+    host->load({make(QStringLiteral("uikit"), script, extra)});
+
+    QString err;
+    QVERIFY2(host->executeCommand(QStringLiteral("acme.ui"), {}, nullptr, &err), qPrintable(err));
+    QTRY_COMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().second, QStringLiteral("clip-from-ext|/tmp/r.txt"));
+    QCOMPARE(savedMeta.value(QStringLiteral("content")).toString(), QStringLiteral("out:Alice:20:DATA"));
+    QCOMPARE(statusSpy.count(), 1);
+    QCOMPARE(statusSpy.first().at(1).toString(), QStringLiteral("acme.stat"));
+    QCOMPARE(statusSpy.first().at(2).toString(), QStringLiteral("OK 17"));
+
+    QVERIFY(!host->executeCommand(QStringLiteral("acme.badstat"), {}, nullptr, &err));
+}
+
+void TestExtensionHost::channelsRangeAutomationConfigAndConnectionEvents()
+{
+    m_channels->applyMeta({{QStringLiteral("ch0"), QStringLiteral("V")}});
+    m_channels->appendFrames({{1.0f}, {9.5f}, {2.0f}, {-4.0f}});
+
+    QHash<QString, QString> autoVars{{QStringLiteral("TARGET"), QStringLiteral("50")}};
+    QStringList ranFlows;
+
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.device.onDidChangeConnection(function (ev) {\n"
+        "        velix.window.showInformationMessage('conn:' + ev.connected + ':' + ev.description);\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.configuration.onDidChange(function (ev) {\n"
+        "        velix.window.showInformationMessage('cfg:' + ev.key + '=' + ev.value);\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.ops', function () {\n"
+        "        var r = velix.channels.range(0, { fromFrame: 0, count: 4, targetPoints: 16 });\n"
+        "        var st = velix.channels.stats();\n"
+        "        var oldV = velix.automation.getVar('TARGET');\n"
+        "        velix.automation.setVar('TARGET', '88');\n"
+        "        velix.automation.runFlow('BootFlow');\n"
+        "        return r.values.length + ':' + st.totalFrames + ':' + oldV;\n"
+        "    }));\n"
+        "};\n");
+
+    QJsonObject extra = commands({"acme.ops"},
+                                 {{"configuration", QJsonArray{QJsonObject{{"key", "acme.rate"}, {"type", "number"}, {"title", "Rate"}, {"default", 10}}}}});
+    extra.insert(QStringLiteral("activationEvents"), QJsonArray{QStringLiteral("onStartup")});
+    extra.insert(QStringLiteral("permissions"), QJsonArray{QStringLiteral("channels:read"), QStringLiteral("automation")});
+
+    Host *host = newHost();
+    Host::Services svc;
+    svc.isConnected = [this] { return m_connected; };
+    svc.showMessage = [this](const Extension::Manifest &, Host::Level level, const QString &text) {
+        m_messages.append({level, text});
+    };
+    svc.approve = [this](const Extension::Manifest &) { return m_approve; };
+    svc.getAutomationVar = [&autoVars](const QString &k) { return autoVars.value(k); };
+    svc.setAutomationVar = [&autoVars](const QString &k, const QString &v) { autoVars.insert(k, v); };
+    svc.runAutomationFlow = [&ranFlows](const QString &flowId, QString *) {
+        ranFlows.append(flowId);
+        return true;
+    };
+    host->setServices(svc);
+    host->load({make(QStringLiteral("v2all"), script, extra)});
+    QTRY_VERIFY(host->isActive(QStringLiteral("acme.v2all")));
+
+    QVariant result;
+    QString err;
+    QVERIFY2(host->executeCommand(QStringLiteral("acme.ops"), {}, &result, &err), qPrintable(err));
+    QCOMPARE(result.toString(), QStringLiteral("4:4:50"));
+    QCOMPARE(autoVars.value(QStringLiteral("TARGET")), QStringLiteral("88"));
+    QCOMPARE(ranFlows, QStringList{QStringLiteral("BootFlow")});
+
+    host->notifyConnectionChanged(true, QStringLiteral("COM9 @ 115200"));
+    QVERIFY(host->updateConfiguration(QStringLiteral("acme.v2all"), QStringLiteral("acme.rate"), 25, &err));
+    QCOMPARE(m_messages.size(), 2);
+    QCOMPARE(m_messages.at(0).second, QStringLiteral("conn:true:COM9 @ 115200"));
+    QCOMPARE(m_messages.at(1).second, QStringLiteral("cfg:acme.rate=25"));
+}
+
+void TestExtensionHost::snapshotDiffExample()
+{
+    Extension::Manifest manifest;
+    QStringList problems;
+    QVERIFY2(Extension::Manifest::load(QStringLiteral(VELIX_SOURCE_DIR "/assets/extensions/snapshot-diff"),
+                                       &manifest, &problems),
+             qPrintable(problems.join(QStringLiteral("; "))));
+    QCOMPARE(manifest.id, QStringLiteral("velix.snapshot-diff"));
+    QCOMPARE(manifest.contributes.sidebarViews.size(), 1);
+    QCOMPARE(manifest.contributes.tiles.size(), 1);
+    QCOMPARE(manifest.contributes.commands.size(), 6);
+    QCOMPARE(manifest.contributes.statusBar.size(), 1);
+    QCOMPARE(manifest.contributes.configuration.size(), 4);
+    QCOMPARE(manifest.contributes.keybindings.size(), 1);
+
+    QString pkgErr;
+    const QJsonObject pkg = Extension::exportPackageToJson(manifest, &pkgErr);
+    QVERIFY2(!pkg.isEmpty(), qPrintable(pkgErr));
+    Extension::Manifest parsed;
+    QMap<QString, QByteArray> files;
+    QVERIFY2(Extension::parsePackageJson(pkg, &parsed, &files, &pkgErr), qPrintable(pkgErr));
+    QCOMPARE(files.size(), 8);
+    QVERIFY(files.contains(QStringLiteral("icon.svg")));
+    QVERIFY(files.contains(QStringLiteral("analyzer.js")));
+    QVERIFY(files.contains(QStringLiteral("report.js")));
+    QVERIFY(files.contains(QStringLiteral("extension.js")));
+    QVERIFY(files.contains(QStringLiteral("panel/index.html")));
+    QVERIFY(files.contains(QStringLiteral("panel/style.css")));
+    QVERIFY(files.contains(QStringLiteral("panel/app.js")));
+    QVERIFY(files.contains(QStringLiteral("tile/index.html")));
+
+    m_channels->applyMeta({
+        {QStringLiteral("转速"), QStringLiteral("rpm")},
+        {QStringLiteral("电流"), QStringLiteral("A")},
+    });
+    m_channels->appendFrames({{10.0f, 1.0f}, {12.0f, 1.2f}, {14.0f, 1.4f}});
+
+    QString clipText;
+    QString savedHtml;
+    QString savedTitle;
+
+    Host *host = newHost();
+    Host::Services svc;
+    svc.isConnected = [this] { return m_connected; };
+    svc.showMessage = [this](const Extension::Manifest &, Host::Level level, const QString &text) {
+        m_messages.append({level, text});
+    };
+    svc.approve = [this](const Extension::Manifest &) { return m_approve; };
+    svc.clipboardRead = [&clipText] { return clipText; };
+    svc.clipboardWrite = [&clipText](const QString &text) { clipText = text; };
+    svc.showSaveDialog = [&savedHtml, &savedTitle](const QByteArray &content, const QJsonObject &opts) {
+        savedHtml = QString::fromUtf8(content);
+        savedTitle = opts.value(QStringLiteral("title")).toString();
+        return std::optional<QJsonObject>(QJsonObject{
+            {QStringLiteral("path"), QStringLiteral("/tmp/velix-snapshot-diff.html")},
+            {QStringLiteral("bytesWritten"), int(content.size())},
+        });
+    };
+    host->setServices(svc);
+
+    QSignalSpy statusSpy(host, &Host::statusBarItemUpdated);
+    QSignalSpy viewSpy(host, &Host::viewMessage);
+
+    host->load({manifest});
+    QTRY_VERIFY(host->isActive(QStringLiteral("velix.snapshot-diff")));
+    QVERIFY(!statusSpy.isEmpty());
+    QCOMPARE(statusSpy.last().at(1).toString(), QStringLiteral("velix.snapshot-diff.status"));
+    QCOMPARE(statusSpy.last().at(2).toString(), QStringLiteral("快照 0"));
+
+    QVariant res1;
+    QString err;
+    QVERIFY2(host->executeCommand(QStringLiteral("velix.snapshot-diff.quickCapture"),
+                                  {QStringLiteral("基线测试")}, &res1, &err),
+             qPrintable(err));
+    QVERIFY(!res1.toString().isEmpty());
+
+    m_channels->appendFrames({{20.0f, 2.0f}, {24.0f, 2.4f}, {28.0f, 2.8f}});
+    QVariant res2;
+    QVERIFY2(host->executeCommand(QStringLiteral("velix.snapshot-diff.quickCapture"),
+                                  {QStringLiteral("对比测试")}, &res2, &err),
+             qPrintable(err));
+    QVERIFY(!res2.toString().isEmpty());
+    QVERIFY(res1.toString() != res2.toString());
+    QCOMPARE(statusSpy.last().at(2).toString(), QStringLiteral("快照 2"));
+
+    QVariant mdOk;
+    QVERIFY2(host->executeCommand(QStringLiteral("velix.snapshot-diff.copyMarkdown"), {}, &mdOk, &err),
+             qPrintable(err));
+    QCOMPARE(mdOk.toBool(), true);
+    QVERIFY(clipText.contains(QStringLiteral("基线测试")));
+    QVERIFY(clipText.contains(QStringLiteral("对比测试")));
+    QVERIFY(clipText.contains(QStringLiteral("转速 [rpm]")));
+    QVERIFY2(clipText.contains(QStringLiteral("+50.00%")), qPrintable(clipText));
+
+    QVERIFY2(host->executeCommand(QStringLiteral("velix.snapshot-diff.exportHtml"), {}, nullptr, &err),
+             qPrintable(err));
+    QTRY_VERIFY(!savedHtml.isEmpty());
+    QVERIFY(savedHtml.contains(QStringLiteral("<svg")));
+    QVERIFY(savedHtml.contains(QStringLiteral("基线测试")));
+    QVERIFY(savedHtml.contains(QStringLiteral("对比测试")));
+    QVERIFY(!savedTitle.isEmpty());
+
+    viewSpy.clear();
+    QVERIFY(host->deliverViewMessage(QStringLiteral("velix.snapshot-diff.panel"),
+                                     QJsonObject{{QStringLiteral("type"), QStringLiteral("loadDemo")}}));
+    bool sawPanel = false;
+    bool sawTile = false;
+    for (const QList<QVariant> &args : std::as_const(viewSpy)) {
+        const QString vid = args.at(0).toString();
+        const QJsonObject payload = args.at(1).toJsonValue().toObject();
+        if (payload.value(QStringLiteral("type")).toString() != QLatin1String("state"))
+            continue;
+        const QJsonArray diffRows = payload.value(QStringLiteral("diff")).toObject().value(QStringLiteral("channels")).toArray();
+        QVERIFY(diffRows.size() >= 3);
+        if (vid == QLatin1String("velix.snapshot-diff.panel"))
+            sawPanel = true;
+        else if (vid == QLatin1String("velix.snapshot-diff.summary-tile"))
+            sawTile = true;
+    }
+    QVERIFY(sawPanel);
+    QVERIFY(sawTile);
+    QVERIFY2(errors().isEmpty(), qPrintable(errors().join(QStringLiteral("; "))));
 }
