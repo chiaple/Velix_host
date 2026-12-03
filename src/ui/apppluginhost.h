@@ -27,6 +27,7 @@ public:
                         QWidget *parent = nullptr);
 
     QString pluginId() const { return m_plugin.id; }
+    const AppPlugin &plugin() const { return m_plugin; }
     void reloadPlugin(const AppPlugin &plugin);
 
 signals:

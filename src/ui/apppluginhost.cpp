@@ -1,5 +1,7 @@
 #include "ui/apppluginhost.h"
 
+#include "data/extensionpages.h"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QHBoxLayout>
@@ -209,6 +211,7 @@ void AppPluginHostWidget::loadCurrentPlugin()
                                  : QUrl::fromLocalFile(QDir(m_plugin.dirPath).filePath(m_plugin.entry));
         m_web->setHtml(m_plugin.html, baseUrl, buildLocalBootstrap());
     }
+    emit ExtensionPages::hub()->pageOpened(m_plugin.id);  // 扩展提供的面板：启动扩展
 }
 
 void AppPluginHostWidget::pushChannelsIfChanged(bool force)
@@ -258,6 +261,10 @@ void AppPluginHostWidget::onBridgeMessage(const QJsonObject &message)
     const QString type = message.value(QStringLiteral("type")).toString();
     const QString reqId = message.value(QStringLiteral("reqId")).toString();
 
+    if (type == QLatin1String("extension.postMessage")) {
+        emit ExtensionPages::hub()->messageFromPage(m_plugin.id, message.value(QStringLiteral("data")));
+        return;
+    }
     if (type == QLatin1String("channels.history")) {
         if (!hasPermission(QStringLiteral("channels:read"))) {
             if (!reqId.isEmpty())

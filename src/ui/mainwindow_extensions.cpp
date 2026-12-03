@@ -7,9 +7,13 @@
 #include "comm/streamdecoder.h"
 #include "data/commandregistry.h"
 #include "data/commandstore.h"
+#include "data/appplugin.h"
 #include "data/extension.h"
 #include "data/extensionhost.h"
+#include "data/extensionpages.h"
+#include "data/tileextension.h"
 #include "ui/consolepanel.h"
+#include "ui/sidebar.h"
 
 #include <QAction>
 #include <QCoreApplication>
@@ -21,7 +25,10 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTimer>
 #include <QUrl>
+
+#include <algorithm>
 
 namespace {
 constexpr char kApprovalKey[] = "extensions/approved/";
@@ -42,6 +49,31 @@ QString approvalText(const Extension::Manifest &manifest)
 QString MainWindow::extensionsFolder()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + QStringLiteral("/extensions");
+}
+
+bool MainWindow::approveExtension(const Extension::Manifest &extension)
+{
+    const QString key = QString::fromLatin1(kApprovalKey) + extension.id;
+    if (QSettings().value(key).toString() == approvalText(extension))
+        return true;
+    QStringList lines;
+    for (const QString &permission : extension.permissions) {
+        if (Extension::isDangerousPermission(permission))
+            lines.append(QStringLiteral("· ") + Extension::permissionLabel(permission));
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setWindowTitle(tr("扩展权限"));
+    box.setText(tr("扩展「%1」(%2，版本 %3)申请以下权限：\n\n%4\n\n是否允许？")
+                    .arg(extension.name, extension.id, extension.version, lines.join(QLatin1Char('\n'))));
+    QPushButton *allow = box.addButton(tr("允许"), QMessageBox::AcceptRole);
+    box.addButton(tr("不允许"), QMessageBox::RejectRole);
+    box.setDefaultButton(allow);
+    box.exec();
+    if (box.clickedButton() != allow)
+        return false;
+    QSettings().setValue(key, approvalText(extension));
+    return true;
 }
 
 void MainWindow::setupExtensions()
@@ -80,29 +112,7 @@ void MainWindow::setupExtensions()
     services.statusMessage = [this](const QString &text, int timeoutMs) {
         statusBar()->showMessage(text, timeoutMs);
     };
-    services.approve = [this](const Extension::Manifest &extension) {
-        const QString key = QString::fromLatin1(kApprovalKey) + extension.id;
-        if (QSettings().value(key).toString() == approvalText(extension))
-            return true;
-        QStringList lines;
-        for (const QString &permission : extension.permissions) {
-            if (Extension::isDangerousPermission(permission))
-                lines.append(QStringLiteral("· ") + Extension::permissionLabel(permission));
-        }
-        QMessageBox box(this);
-        box.setIcon(QMessageBox::Question);
-        box.setWindowTitle(tr("扩展权限"));
-        box.setText(tr("扩展「%1」(%2，版本 %3)申请以下权限：\n\n%4\n\n是否允许？")
-                        .arg(extension.name, extension.id, extension.version, lines.join(QLatin1Char('\n'))));
-        QPushButton *allow = box.addButton(tr("允许"), QMessageBox::AcceptRole);
-        box.addButton(tr("不允许"), QMessageBox::RejectRole);
-        box.setDefaultButton(allow);
-        box.exec();
-        if (box.clickedButton() != allow)
-            return false;
-        QSettings().setValue(key, approvalText(extension));
-        return true;
-    };
+    services.approve = [this](const Extension::Manifest &extension) { return approveExtension(extension); };
     m_extensionHost->setServices(services);
 
     connect(m_extensionHost, &Extension::Host::logMessage, this,
@@ -116,6 +126,11 @@ void MainWindow::setupExtensions()
             });
     // 设备发来的文字行给 onDidReceiveLine
     connect(m_decoder, &StreamDecoder::textReceived, m_extensionHost, &Extension::Host::notifyLine);
+    // 扩展的面板 / 控件页面：打开时启动扩展，两边互发消息
+    ExtensionPages::Hub *pages = ExtensionPages::hub();
+    connect(pages, &ExtensionPages::Hub::pageOpened, m_extensionHost, &Extension::Host::viewOpened);
+    connect(pages, &ExtensionPages::Hub::messageFromPage, m_extensionHost, &Extension::Host::deliverViewMessage);
+    connect(m_extensionHost, &Extension::Host::viewMessage, pages, &ExtensionPages::Hub::messageToPage);
     // 退出前先停用扩展(调 deactivate)，这时主窗口还完整
     connect(qApp, &QCoreApplication::aboutToQuit, m_extensionHost, &Extension::Host::unloadAll);
 
@@ -135,7 +150,33 @@ void MainWindow::setupExtensions()
     });
     add(QStringLiteral("velix.extensions.reload"), tr("重新加载扩展"), [this] { reloadExtensions(); });
 
-    reloadExtensions();
+    // 视图：显示侧边栏里的插件面板、扩展面板(跟内置的五个标签一样能从命令面板打开)
+    m_commandRegistry->addProvider(QStringLiteral("velix"), [this] {
+        QList<CommandRegistry::Command> result;
+        QList<AppPlugin> panels;
+        for (const AppPlugin &plugin : m_appPlugins->installed()) {
+            if (plugin.enabled)
+                panels.append(plugin);
+        }
+        panels.append(m_appPlugins->provided());
+        for (const AppPlugin &plugin : std::as_const(panels)) {
+            CommandRegistry::Command command;
+            command.id = QStringLiteral("velix.sidebar.panel:") + plugin.id;
+            command.category = tr("视图");
+            command.title = tr("显示「%1」面板").arg(plugin.shortTitle.isEmpty() ? plugin.name : plugin.shortTitle);
+            const QString id = plugin.id;
+            command.run = [this, id] {
+                if (m_presenting)
+                    setPresenting(false);
+                m_sidebar->switchToAppPlugin(id);
+            };
+            result.append(command);
+        }
+        return result;
+    });
+
+    // 等主窗口显示出来再加载：可能要弹权限确认
+    QTimer::singleShot(0, this, &MainWindow::reloadExtensions);
 }
 
 void MainWindow::reloadExtensions()
@@ -154,9 +195,30 @@ void MainWindow::reloadExtensions()
                                       .arg(manifest.name, manifest.engine, appVersion));
             continue;
         }
+        // 申请了危险权限的先问用户；不允许的整个不加载(它的面板、控件页面也就拿不到这些权限)
+        const bool dangerous = std::any_of(manifest.permissions.cbegin(), manifest.permissions.cend(),
+                                           Extension::isDangerousPermission);
+        if (dangerous && !approveExtension(manifest)) {
+            m_console->appendInfo(tr("未授权扩展「%1」使用其申请的权限，未加载").arg(manifest.name));
+            continue;
+        }
         usable.append(manifest);
     }
     m_extensionHost->load(usable);
+
+    // 扩展的侧边栏面板、工作台控件交给现有的网页宿主(旧格式转换来的本来就在各自的列表里)
+    QList<AppPlugin> views;
+    QList<TileExtension> tiles;
+    for (const Extension::Manifest &manifest : std::as_const(usable)) {
+        if (!manifest.legacySource.isEmpty())
+            continue;
+        for (const Extension::SidebarView &view : manifest.contributes.sidebarViews)
+            views.append(Extension::toAppPlugin(manifest, view));
+        for (const Extension::Tile &tile : manifest.contributes.tiles)
+            tiles.append(Extension::toTileExtension(manifest, tile));
+    }
+    m_appPlugins->setProvided(views);
+    m_customTiles->setProvided(tiles);
 
     // 快捷键：跟内置快捷键冲突的不生效(内置的优先)，在终端里说明
     qDeleteAll(m_extensionKeyActions);

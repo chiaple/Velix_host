@@ -191,6 +191,7 @@ void SideBar::syncAppPlugins(AppPluginStore *store, ChannelStore *channels)
             if (p.enabled)
                 enabledPlugins.append(p);
         }
+        enabledPlugins.append(store->provided());  // 扩展提供的面板排在插件后面
     }
 
     QMap<QString, AppPlugin> enabledMap;
@@ -212,6 +213,10 @@ void SideBar::syncAppPlugins(AppPluginStore *store, ChannelStore *channels)
             const int tabIdx = kBuiltinTabCount + i;
             m_tabs->setTabText(tabIdx, updated.tabTitle());
             m_tabs->setTabToolTip(tabIdx, updated.name + QStringLiteral("\n") + updated.description);
+            // 内容变了(扩展重新加载、插件更新)：已经打开的页面重新载入
+            if (slot.host && (slot.host->plugin().toManifestJson() != updated.toManifestJson()
+                              || slot.host->plugin().html != updated.html))
+                slot.host->reloadPlugin(updated);
         }
     }
 
@@ -264,7 +269,7 @@ void SideBar::ensurePluginTabLoaded(int tabIndex)
     PluginTabSlot &slot = m_pluginSlots[slotIdx];
     if (slot.host || !slot.placeholder)
         return;
-    const auto plugin = m_pluginStore->findInstalled(slot.id);
+    const auto plugin = m_pluginStore->find(slot.id);
     if (!plugin)
         return;
 

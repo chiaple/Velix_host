@@ -56,7 +56,7 @@ class ConnectionPopover;
 class SideBar;
 class CommandRegistry;
 class CommandPalette;
-namespace Extension { class Host; }
+namespace Extension { class Host; struct Manifest; }
 class AgentPanel;
 class Workspace;
 namespace Ai {
@@ -131,6 +131,8 @@ private:
     void setupExtensions();
     void reloadExtensions();
     static QString extensionsFolder();
+    // 扩展申请了发送、自动化、网络这类权限：加载前问用户(同一版本、同样的权限允许过就不再问)
+    bool approveExtension(const Extension::Manifest &extension);
 
     void toggleConnection();
     void addRecordingMarker();

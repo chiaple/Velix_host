@@ -980,7 +980,7 @@ void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
                 entries.append({PluginTile::typePrefix() + plugin->type(), plugin->name(), plugin->category(), plugin->description()});
         }
         if (m_customTiles) {
-            for (const TileExtension &ext : m_customTiles->extensions()) {
+            for (const TileExtension &ext : m_customTiles->allTiles()) {
                 entries.append({
                     CustomTile::typePrefix() + ext.id,
                     ext.name,
@@ -1672,7 +1672,7 @@ QJsonObject Workspace::inspectLayout() const
         }
     }
     if (m_customTiles) {
-        for (const TileExtension &ext : m_customTiles->extensions()) {
+        for (const TileExtension &ext : m_customTiles->allTiles()) {
             types.append(QJsonObject{
                 {QStringLiteral("type"), CustomTile::typePrefix() + ext.id},
                 {QStringLiteral("label"), ext.name},

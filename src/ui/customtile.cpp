@@ -1,5 +1,7 @@
 #include "ui/customtile.h"
 
+#include "data/extensionpages.h"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
@@ -367,6 +369,7 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
   const _connectionListeners = new Set();
   const _timeWindowListeners = new Set();
   const _themeListeners = new Set();
+  const _extensionListeners = new Set();
 
   function post(obj) {
     const raw = JSON.stringify(obj);
@@ -465,6 +468,8 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
       _themeListeners.forEach(fn => { try { fn({ dark: _dark, colors: Object.assign({}, _colors) }); } catch (e) {} });
     } else if (type === 'settings') {
       if (payload && typeof payload === 'object') _settings = payload;
+    } else if (type === 'extension.message') {
+      _extensionListeners.forEach(fn => { try { fn(payload); } catch (e) {} });
     }
   };
 
@@ -632,6 +637,17 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
       setTitle(title) {
         post({ type: 'tile.setTitle', title: String(title || '') });
       }
+    }),
+    // 扩展(#9)的面板 / 控件页面跟扩展的 JS 互发消息(扩展那边是 velix.views.postMessage / onDidReceiveMessage)
+    extension: Object.freeze({
+      postMessage(data) {
+        post({ type: 'extension.postMessage', data: data === undefined ? null : data });
+      },
+      onMessage(cb) {
+        if (typeof cb !== 'function') return () => {};
+        _extensionListeners.add(cb);
+        return () => _extensionListeners.delete(cb);
+      }
     })
   });
 })();)JS")
@@ -718,6 +734,12 @@ CustomTile::CustomTile(const QString &title,
     });
 
     connect(Theme::notifier(), &Theme::Notifier::changed, this, &CustomTile::pushTheme);
+    // 扩展发来的消息：同类型的控件都收到(页面还没载入完的收不到，跟 VS Code 的 webview 一样)
+    connect(ExtensionPages::hub(), &ExtensionPages::Hub::messageToPage, this,
+            [this](const QString &id, const QJsonValue &data) {
+                if (id == m_extensionId && m_pageLoaded)
+                    m_web->evaluateJavaScript(buildDispatchScript(QStringLiteral("extension.message"), data));
+            });
 
     if (m_store) {
         auto onTopo = [this] { pushTopologyChanged(); };
@@ -875,6 +897,7 @@ void CustomTile::reloadContent()
         m_web->setHtml(m_ext.html, QUrl(), bootstrap);
     }
     emit minimumGridSizeChanged();
+    emit ExtensionPages::hub()->pageOpened(m_extensionId);  // 扩展提供的控件：启动扩展
 }
 
 void CustomTile::showEvent(QShowEvent *event)
@@ -1136,6 +1159,8 @@ void CustomTile::onBridgeMessage(const QJsonObject &message)
         if (!hasPermission(QStringLiteral("storage")))
             return;
         m_settings = message.value(QStringLiteral("settings")).toObject();
+    } else if (type == QLatin1String("extension.postMessage")) {
+        emit ExtensionPages::hub()->messageFromPage(m_extensionId, message.value(QStringLiteral("data")));
     } else if (type == QLatin1String("tile.setTitle")) {
         const QString nextTitle = message.value(QStringLiteral("title")).toString().trimmed();
         if (!nextTitle.isEmpty())
