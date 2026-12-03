@@ -74,6 +74,7 @@ private:
     void settle(Tile *tile);        // 控件从现在的位置滑到它格子的位置
     void layoutTiles();
     void growToMinimum(Tile *tile);
+    void fitAspectRatio(Tile *tile, double ratio);
     void placeEmptyWidget();
 
     void beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos);

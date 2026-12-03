@@ -263,6 +263,11 @@ void Tile::setChromeVisible(bool visible)
     placeOverlays();
 }
 
+QSize Tile::contentAreaSize() const
+{
+    return m_layout->contentsRect().size();
+}
+
 void Tile::makeChromeNative()
 {
     for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip,

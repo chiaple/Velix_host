@@ -679,6 +679,10 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
     tile: Object.freeze({
       setTitle(title) {
         post({ type: 'tile.setTitle', title: String(title || '') });
+      },
+      // 按内容的长宽比调整控件大小(比如视频的 videoWidth / videoHeight)；布局锁定时不调整
+      fitAspectRatio(width, height) {
+        post({ type: 'tile.fitAspectRatio', width: Number(width) || 0, height: Number(height) || 0 });
       }
     }),
     files: Object.freeze({
@@ -1311,6 +1315,11 @@ void CustomTile::onBridgeMessage(const QJsonObject &message)
         const QString nextTitle = message.value(QStringLiteral("title")).toString().trimmed();
         if (!nextTitle.isEmpty())
             setTitle(nextTitle);
+    } else if (type == QLatin1String("tile.fitAspectRatio")) {
+        const double w = message.value(QStringLiteral("width")).toDouble();
+        const double h = message.value(QStringLiteral("height")).toDouble();
+        if (w > 0 && h > 0)
+            emit aspectRatioRequested(w / h);
     } else if (type == QLatin1String("files.pick")) {
         const QString title = message.value(QStringLiteral("title")).toString().trimmed();
         const QString filter = message.value(QStringLiteral("filter")).toString().trimmed();

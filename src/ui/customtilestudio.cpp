@@ -981,7 +981,7 @@ void CustomTileStudioDialog::showApiReference()
         "    (--velix-bg / tile-bg / surface / surface-alt / border / text / muted / text-muted / accent / success / warning / danger，\n"
         "     底色随外观的不透明度变化，页面不要另写深色底)\n"
         "  velix.storage.get(k, def) / set(k, v) / getAll() / setAll(obj)        // 需 storage\n"
-        "  velix.tile.setTitle('新标题')");
+        "  velix.tile.setTitle('新标题') / velix.tile.fitAspectRatio(16, 9)   // 按内容比例调整控件大小");
     QMessageBox::information(this, tr("window.velix SDK v2 API 速查"), doc);
 }
 

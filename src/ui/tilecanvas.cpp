@@ -111,6 +111,7 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
     tile->installEventFilter(this);                 // 标题栏拖动
     tile->resizeGrip()->installEventFilter(this);   // 右下角缩放
     connect(tile, &Tile::minimumGridSizeChanged, this, [this, tile] { growToMinimum(tile); });
+    connect(tile, &Tile::aspectRatioRequested, this, [this, tile](double ratio) { fitAspectRatio(tile, ratio); });
     // 按住按钮这种拖动把手移动：鼠标事件被按钮接住了，上面的事件过滤器收不到，由控件转告这里
     connect(tile, &Tile::handleDragStarted, this, [this](Tile *dragged, const QPoint &start) {
         beginDrag(dragged, DragMode::Move, start);
@@ -363,6 +364,40 @@ void TileCanvas::growToMinimum(Tile *tile)
         return;
     tile->setGridRect(grown);
     layoutTiles();
+}
+
+// 保持宽度、按长宽比算高度；往下挡住了别的控件就保持高度、改宽度(变窄总放得下)。左上角不动
+void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
+{
+    if (m_layoutLocked || !m_tiles.contains(tile) || !(ratio > 0.05 && ratio < 20.0))
+        return;
+    const QRect cells = tile->gridRect();
+    const QRect pixels = cellsToPixels(cells);
+    // 边框、内边距：控件大小减去放内容的那块
+    const QSize content = tile->contentAreaSize();
+    const int insetW = qMax(0, tile->width() - content.width());
+    const int insetH = qMax(0, tile->height() - content.height());
+    const QSize minimum = tile->minimumGridSize();
+    const QList<QRect> occupied = occupiedExcept(tile);
+
+    const double wantHeight = (pixels.width() - insetW) / ratio + insetH;
+    QRect fitted(cells.topLeft(), QSize(cells.width(), qMax(minimum.height(), int(std::round((wantHeight + kGap) / kRowHeight)))));
+    if (!GridPlacement::isFree(fitted, occupied, kColumns)) {
+        const double wantWidth = (pixels.height() - insetH) * ratio + insetW;
+        const int columns = qBound(minimum.width(), int(std::round((wantWidth + kGap) / columnWidth())), kColumns - cells.x());
+        fitted = QRect(cells.topLeft(), QSize(columns, cells.height()));
+        if (!GridPlacement::isFree(fitted, occupied, kColumns))
+            return;
+    }
+    if (fitted == cells)
+        return;
+
+    const QPointer<Tile> guarded(tile);
+    m_undoStack->push(new LayoutCommand(this, tr("适应内容比例"), [this, guarded, fitted] {
+        if (guarded) { guarded->setGridRect(fitted); layoutTiles(); }
+    }, [this, guarded, cells] {
+        if (guarded) { guarded->setGridRect(cells); layoutTiles(); }
+    }));
 }
 
 void TileCanvas::resizeEvent(QResizeEvent *event)

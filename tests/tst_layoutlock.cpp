@@ -1,3 +1,4 @@
+#include <cmath>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
@@ -24,6 +25,7 @@ private slots:
     void lockedButtonStillSends();
     void closeUndoKeepsStateAndLifetime();
     void resizeCanBeUndone();
+    void fitAspectRatioKeepsWidthOrNarrows();  // 内容要求长宽比(视频)：调高度；下面挡住了改宽度；可撤销
     void pageCloseRestoresInstanceAndHistory();
     void pageCloseOrderAndLifetime();
     void pageCloseKeyboardUndo();
@@ -130,6 +132,42 @@ void TestLayoutLock::resizeCanBeUndone()
     QCOMPARE(tile->gridRect(), before);
     canvas.undoStack()->redo();
     QCOMPARE(tile->gridRect(), after);
+}
+
+void TestLayoutLock::fitAspectRatioKeepsWidthOrNarrows()
+{
+    TileCanvas canvas;
+    canvas.resize(960, 600);
+    auto *tile = new ButtonTile("video");
+    canvas.addTile(tile, QRect(0, 0, 96, 30));
+    canvas.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+    auto contentRatio = [tile] {
+        const QSize c = tile->contentAreaSize();
+        return double(c.width()) / c.height();
+    };
+
+    const QRect before = tile->gridRect();
+    emit tile->aspectRatioRequested(16.0 / 9.0);
+    QCOMPARE(tile->gridRect().width(), before.width());  // 宽度不变，只调高度
+    QVERIFY(tile->gridRect().height() > before.height());
+    QVERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));
+    canvas.undoStack()->undo();
+    QCOMPARE(tile->gridRect(), before);
+
+    // 下面放着别的控件：保持高度、改窄
+    auto *below = new ButtonTile("below");
+    canvas.addTile(below, QRect(0, 30, 96, 20));
+    emit tile->aspectRatioRequested(16.0 / 9.0);
+    QCOMPARE(tile->gridRect().height(), before.height());
+    QVERIFY(tile->gridRect().width() < before.width());
+    QVERIFY2(std::abs(contentRatio() - 16.0 / 9.0) < 0.06, qPrintable(QString::number(contentRatio())));
+
+    // 布局锁定时不调整
+    const QRect locked = tile->gridRect();
+    canvas.setLayoutLocked(true);
+    emit tile->aspectRatioRequested(1.0);
+    QCOMPARE(tile->gridRect(), locked);
 }
 
 void TestLayoutLock::pageCloseRestoresInstanceAndHistory()

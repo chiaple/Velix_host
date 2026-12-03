@@ -1651,6 +1651,8 @@ export interface VelixSdk {
 
   readonly tile: {
     setTitle(title: string): void;
+    /** 按内容的长宽比调整控件大小(宽度不变，挡住别的控件时改宽度)；布局锁定时不调整 */
+    fitAspectRatio(width: number, height: number): void;
   };
 
   readonly files: {

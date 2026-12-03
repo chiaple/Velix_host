@@ -42,6 +42,7 @@ public:
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
     virtual bool isInHeader(const QPoint &pos) const;
     QWidget *resizeGrip() const { return m_grip; }
+    QSize contentAreaSize() const;  // 放内容的那块(去掉边框和内边距)，按长宽比调整大小时用
 
     // 保存 / 恢复布局：基类负责类型、标题、位置，子类只管自己的设置(saveSettings / loadSettings)
     QJsonObject toJson() const;
@@ -50,6 +51,8 @@ public:
 signals:
     void closeRequested(Tile *tile);
     void minimumGridSizeChanged();                  // 最小尺寸变了(比如波形打开了频谱)，页面会试着把控件拉大
+    // 内容想要这个长宽比(宽 / 高，比如视频画面)：页面按网格调整控件大小，挡住了就改宽度；可以撤销
+    void aspectRatioRequested(double ratio);
     void commandRequested(const QByteArray &data);  // 按钮这类控件要发命令给设备
     // 按住拖动把手(见 setDragHandle)移动了：页面照着拖。globalStart 是按下时鼠标的位置(屏幕坐标)
     void handleDragStarted(Tile *tile, const QPoint &globalStart);
