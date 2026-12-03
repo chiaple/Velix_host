@@ -308,6 +308,20 @@
       transition-duration: 0.25s;
     }
 
+    /* 控件正在改变大小(适应视频比例的动画、拖动缩放)：模糊每一帧都要重算，最费时间。
+       这期间换成不模糊、底色稍浓的玻璃，停下后模糊再渐渐回来 */
+    body.resizing .overlay-top,
+    body.resizing .overlay-bottom,
+    body.resizing .ctl-btn {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      transition: none !important;
+    }
+    body.resizing .overlay-top,
+    body.resizing .overlay-bottom {
+      background: color-mix(in srgb, var(--glass-tint) 78%, transparent);
+    }
+
     .ctl-btn.icon {
       width: 28px;
       padding: 0;
@@ -1025,6 +1039,13 @@
           }
         }
       }
+      // 改变大小期间关掉模糊(见 body.resizing)，最后一次改变 160ms 后恢复
+      var resizeTimer = 0;
+      window.addEventListener('resize', function () {
+        document.body.classList.add('resizing');
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(function () { document.body.classList.remove('resizing'); }, 160);
+      });
       window.addEventListener('pagehide', function () { savePosition(); revokeBlob(); });
     })();
   </script>
