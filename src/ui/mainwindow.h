@@ -54,6 +54,8 @@ class QStackedWidget;
 class ConnectionChip;
 class ConnectionPopover;
 class SideBar;
+class CommandRegistry;
+class CommandPalette;
 class AgentPanel;
 class Workspace;
 namespace Ai {
@@ -121,6 +123,9 @@ private:
     // 快捷键：「设置 → 快捷键」里那张表的每个功能建一个窗口级 QAction，按键改了重新套(applyShortcuts)
     void setupShortcuts();
     void applyShortcuts();
+    // 命令面板(mainwindow_commands.cpp)：内置功能登记成命令，Ctrl+Shift+P 打开
+    void setupCommands();
+    void openCommandPalette();
 
     void toggleConnection();
     void addRecordingMarker();
@@ -314,7 +319,9 @@ private:
     bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;
-    QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
+    QHash<QString, QAction *> m_shortcutActions;
+    CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 以后的扩展)
+    CommandPalette *m_commandPalette = nullptr;  // 功能编号 → 它的 QAction
     QLabel *m_stateLabel = nullptr;
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;

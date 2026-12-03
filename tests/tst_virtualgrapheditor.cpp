@@ -694,12 +694,18 @@ void TestVirtualGraphEditor::shortcutsSaveAndConflict()
     auto *table = dialog.findChild<QTableWidget *>("shortcutTable");
     QVERIFY(table);
     QCOMPARE(table->rowCount(), int(Shortcuts::actions().size()));
-    qobject_cast<QKeySequenceEdit *>(table->cellWidget(1, 1))->setKeySequence(QKeySequence("F5"));
+    int pauseRow = -1;
+    for (int i = 0; i < Shortcuts::actions().size(); ++i) {
+        if (Shortcuts::actions().at(i).id == QLatin1String("pause"))
+            pauseRow = i;
+    }
+    QVERIFY(pauseRow >= 0);
+    qobject_cast<QKeySequenceEdit *>(table->cellWidget(pauseRow, 1))->setKeySequence(QKeySequence("F5"));
     QString error;
     QVERIFY(!dialog.save(&error));
     QVERIFY2(error.contains(QStringLiteral("同一个快捷键")), qPrintable(error));
     QCOMPARE(changed.size(), 1);
-    qobject_cast<QKeySequenceEdit *>(table->cellWidget(1, 1))->setKeySequence(QKeySequence("F6"));
+    qobject_cast<QKeySequenceEdit *>(table->cellWidget(pauseRow, 1))->setKeySequence(QKeySequence("F6"));
     QVERIFY(dialog.save(&error));
     QCOMPARE(Shortcuts::load().value("pause"), QKeySequence("F6"));
 
@@ -710,6 +716,19 @@ void TestVirtualGraphEditor::shortcutsSaveAndConflict()
     keys = Shortcuts::load();
     QCOMPARE(keys.value("pause"), QKeySequence("F9"));
     QCOMPARE(keys.value("connect"), QKeySequence("Ctrl+Shift+K"));
+    QCOMPARE(keys.value("commandPalette"), QKeySequence("Ctrl+Shift+P"));
+
+    // 加命令面板之前存的设置：暂停还是旧默认 Ctrl+Shift+P 的，让给命令面板
+    QSettings().clear();
+    QSettings().setValue("shortcuts2", QJsonObject{{"pause", "Ctrl+Shift+P"}, {"connect", "F5"}});
+    keys = Shortcuts::load();
+    QCOMPARE(keys.value("commandPalette"), QKeySequence("Ctrl+Shift+P"));
+    QCOMPARE(keys.value("pause"), QKeySequence("Ctrl+Shift+Space"));
+    // 用户特意把别的功能设成 Ctrl+Shift+P：不抢，命令面板先不设键
+    QSettings().setValue("shortcuts2", QJsonObject{{"pause", "F9"}, {"record", "Ctrl+Shift+P"}});
+    keys = Shortcuts::load();
+    QVERIFY(keys.value("commandPalette").isEmpty());
+    QCOMPARE(keys.value("record"), QKeySequence("Ctrl+Shift+P"));
     QSettings().clear();
 }
 

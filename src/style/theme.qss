@@ -428,6 +428,25 @@ QFrame#connectionPopover {
     border-radius: 8px;
 }
 
+/* 命令面板(Ctrl+Shift+P)：跟连接卡片一样的浮层；列表每行由代码自己画(选中、悬停、匹配的字) */
+QFrame#commandPalette {
+    background: @popupBg;
+    border: 1px solid @strongBorder;
+    border-radius: 10px;
+}
+
+QLineEdit#commandPaletteInput {
+    min-height: 30px;
+    padding: 2px 10px;
+    border-radius: 6px;
+}
+
+QListWidget#commandPaletteList {
+    background: transparent;
+    border: none;
+    outline: none;
+}
+
 /* 卡片里的连接按钮：未连接时是蓝色主按钮，连接后变成红框的"断开" */
 QPushButton#popoverConnect[state="idle"] {
     background: @accent;

@@ -362,6 +362,7 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow_connection.cpp
     src/ui/mainwindow_recording.cpp
     src/ui/mainwindow_agent.cpp
+    src/ui/mainwindow_commands.cpp
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
@@ -509,6 +510,8 @@ qt_add_executable(appVelixHost
     src/ui/logviewerdialog.cpp
     src/ui/connectionpopover.h
     src/ui/connectionpopover.cpp
+    src/ui/commandpalette.h
+    src/ui/commandpalette.cpp
     src/ui/overlayscrollbar.h
     src/ui/overlayscrollbar.cpp
     src/ui/sidebar.h
@@ -1203,6 +1206,12 @@ qt_add_executable(tst_commandregistry tests/tst_commandregistry.cpp)
 target_link_libraries(tst_commandregistry PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_commandregistry COMMAND tst_commandregistry)
 
+qt_add_executable(tst_commandpalette tests/tst_commandpalette.cpp
+    src/ui/commandpalette.cpp src/ui/commandpalette.h src/ui/theme.cpp src/ui/theme.h)
+target_link_libraries(tst_commandpalette PRIVATE velixcore Qt6::Widgets Qt6::Test)
+qt_add_resources(tst_commandpalette "command_palette_colors" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss)
+add_test(NAME tst_commandpalette COMMAND tst_commandpalette)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1211,5 +1220,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette
                       PROPERTIES WIN32_EXECUTABLE FALSE)

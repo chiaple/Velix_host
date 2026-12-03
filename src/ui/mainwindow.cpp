@@ -334,6 +334,7 @@ MainWindow::MainWindow(QWidget *parent)
     setupStatusBar();
     connectDataFlow();
     setupShortcuts();
+    setupCommands();
 
     m_ambientRenderer = new AmbientRenderer(this);
     connect(m_ambientRenderer, &AmbientRenderer::frameReady, this, [this](QImage image) {
@@ -1188,6 +1189,7 @@ void MainWindow::setupShortcuts()
 {
     TimeWindow *window = m_workspace->timeWindow();
     const QHash<QString, std::function<void()>> handlers = {
+        {QStringLiteral("commandPalette"), [this] { openCommandPalette(); }},
         {QStringLiteral("connect"), [this] { toggleConnection(); }},
         {QStringLiteral("pause"), [window] { window->setPaused(!window->isPaused()); }},
         {QStringLiteral("clear"), [this] { m_store->clear(); }},

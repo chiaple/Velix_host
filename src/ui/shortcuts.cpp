@@ -20,8 +20,9 @@ QString tr(const char *text)
 QList<Action> actions()
 {
     return {
+        {QStringLiteral("commandPalette"), tr("命令面板"), QKeySequence(QStringLiteral("Ctrl+Shift+P"))},
         {QStringLiteral("connect"), tr("连接 / 断开"), QKeySequence(QStringLiteral("Ctrl+Shift+K"))},
-        {QStringLiteral("pause"), tr("暂停 / 继续"), QKeySequence(QStringLiteral("Ctrl+Shift+P"))},
+        {QStringLiteral("pause"), tr("暂停 / 继续"), QKeySequence(QStringLiteral("Ctrl+Shift+Space"))},
         {QStringLiteral("clear"), tr("清空数据"), QKeySequence(QStringLiteral("Ctrl+Shift+L"))},
         {QStringLiteral("cursors"), tr("测量游标 A / B"), QKeySequence(QStringLiteral("Ctrl+Shift+M"))},
         {QStringLiteral("record"), tr("开始 / 停止录制"), QKeySequence(QStringLiteral("Ctrl+Shift+R"))},
@@ -45,6 +46,19 @@ QHash<QString, QKeySequence> load()
         for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
             if (keys.contains(it.key()))
                 keys.insert(it.key(), QKeySequence(it.value().toString(), QKeySequence::PortableText));
+        }
+        // 加命令面板之前存的设置：Ctrl+Shift+P 原来是「暂停 / 继续」的默认键，现在让给命令面板(跟 VS Code 一致)。
+        // 用户没动过暂停键就改成新默认；别的功能被用户特意设成 Ctrl+Shift+P 的，命令面板先不占这个键
+        if (!saved.contains(QStringLiteral("commandPalette"))) {
+            const QKeySequence oldPause(QStringLiteral("Ctrl+Shift+P"));
+            if (keys.value(QStringLiteral("pause")) == oldPause)
+                keys.insert(QStringLiteral("pause"), QKeySequence(QStringLiteral("Ctrl+Shift+Space")));
+            for (auto it = keys.cbegin(); it != keys.cend(); ++it) {
+                if (it.key() != QLatin1String("commandPalette") && it.value() == oldPause) {
+                    keys.insert(QStringLiteral("commandPalette"), QKeySequence());
+                    break;
+                }
+            }
         }
         return keys;
     }
