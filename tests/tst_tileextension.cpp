@@ -362,7 +362,7 @@ private slots:
                 v = -888.25f;
             else if (i == 9995)
                 v = std::numeric_limits<float>::quiet_NaN();
-            frames.append({v});
+            frames.append(QList<float>{v});
         }
         store.appendFrames(frames);
 
