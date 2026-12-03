@@ -484,7 +484,6 @@
         <button id="btnMirror" class="ctl-btn icon" type="button" title="水平镜像"></button>
         <button id="btnFit" class="ctl-btn icon" type="button" title="适应 / 铺满"></button>
         <button id="btnSnap" class="ctl-btn icon" type="button" title="截图(保存当前帧为 PNG)"></button>
-        <button id="btnFull" class="ctl-btn icon" type="button" title="全屏"></button>
         <button id="btnMute" class="ctl-btn icon" type="button" title="静音"></button>
         <input id="volBar" class="range vol" type="range" min="0" max="1" step="0.05" value="0.8" title="音量">
       </div>
@@ -538,7 +537,6 @@
         mirror: '<line x1="12" y1="3" x2="12" y2="21"/><path d="M8 7L3 12l5 5z"/><path d="M16 7l5 5-5 5z"/>',
         fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
         camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
-        full: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>',
         volume: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
         muted: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>'
       };
@@ -556,7 +554,7 @@
       }
       [['btnPlay', 'play'], ['btnPrevFrame', 'prev'], ['btnNextFrame', 'next'], ['btnLoop', 'loop'],
        ['btnChange', 'folder'], ['btnMirror', 'mirror'], ['btnFit', 'fit'], ['btnSnap', 'camera'],
-       ['btnFull', 'full'], ['btnMute', 'volume']].forEach(function (p) {
+       ['btnMute', 'volume']].forEach(function (p) {
         setIcon(document.getElementById(p[0]), p[1]);
       });
 
@@ -575,7 +573,6 @@
       var btnMute = document.getElementById('btnMute');
       var btnMirror = document.getElementById('btnMirror');
       var btnFit = document.getElementById('btnFit');
-      var btnFull = document.getElementById('btnFull');
       var rateSel = document.getElementById('rateSel');
       var volBar = document.getElementById('volBar');
       var btnBackToVideo = document.getElementById('btnBackToVideo');
@@ -788,18 +785,6 @@
         video.currentTime = Math.max(0, Math.min(video.duration || Infinity, (video.currentTime || 0) + dir * (1 / 30)));
       }
 
-      function toggleFullscreen() {
-        var fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-        if (!fsEl) {
-          if (stage.requestFullscreen) stage.requestFullscreen().catch(function () {});
-          else if (stage.webkitRequestFullscreen) stage.webkitRequestFullscreen();
-          else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
-        } else {
-          if (document.exitFullscreen) document.exitFullscreen();
-          else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-        }
-      }
-
       function captureSnapshot() {
         if (!hasSource || video.videoWidth <= 0 || video.videoHeight <= 0) {
           showToast('当前没有可截取的视频画面', true);
@@ -880,7 +865,6 @@
       btnMirror.addEventListener('click', function () { prefs.mirror = !prefs.mirror; applyPrefs(); savePrefs(); });
       btnFit.addEventListener('click', function () { prefs.cover = !prefs.cover; applyPrefs(); savePrefs(); });
       document.getElementById('btnSnap').addEventListener('click', captureSnapshot);
-      btnFull.addEventListener('click', toggleFullscreen);
 
       rateSel.addEventListener('change', function () {
         prefs.playbackRate = Number(rateSel.value) || 1.0;
@@ -909,7 +893,13 @@
       video.addEventListener('play', function () { setIcon(btnPlay, 'pause'); btnPlay.title = '暂停 (空格)'; });
       video.addEventListener('pause', function () { setIcon(btnPlay, 'play'); btnPlay.title = '播放 (空格)'; });
       video.addEventListener('ended', function () { setIcon(btnPlay, 'replay'); btnPlay.title = '重播 (空格)'; });
-      video.addEventListener('loadedmetadata', function () { durTimeEl.textContent = fmtTime(video.duration); });
+      video.addEventListener('loadedmetadata', function () {
+        durTimeEl.textContent = fmtTime(video.duration);
+        // 控件按视频画面的长宽比调整大小(布局锁定时软件不调整)
+        if (video.videoWidth > 0 && video.videoHeight > 0 && window.velix && window.velix.tile
+            && window.velix.tile.fitAspectRatio)
+          window.velix.tile.fitAspectRatio(video.videoWidth, video.videoHeight);
+      });
       video.addEventListener('timeupdate', function () {
         curTimeEl.textContent = fmtTime(video.currentTime);
         if (!isSeeking && isFinite(video.duration) && video.duration > 0)
