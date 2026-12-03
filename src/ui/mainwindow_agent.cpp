@@ -138,10 +138,8 @@ bool MainWindow::startRecordingTo(const QString &path, QString *error)
     metadata.insert(QStringLiteral("channelMeta"), channelMeta);
     const QString key = m_protocolBox ? m_protocolBox->currentData().toString() : QString();
     QJsonObject custom;
-    if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
-        if (const CustomProtocolDefinition *definition = m_customProtocols->find(key.mid(7)))
-            custom = definition->toJson();
-    }
+    if (const CustomProtocolDefinition *definition = protocolDefinition(key))
+        custom = definition->toJson();
     const QJsonObject protocol = RecordingFrames::protocolMetadata(key, custom);
     for (auto it = protocol.begin(); it != protocol.end(); ++it)
         metadata.insert(it.key(), it.value());
@@ -609,7 +607,7 @@ Ai::ToolHost MainWindow::makeAgentHost()
                 if (activeSource() || connectingSource())
                     return true;
                 if (panel && panel->key() == QLatin1String("simulated")
-                    && m_protocolBox && m_protocolBox->currentData().toString().startsWith(QLatin1String("custom:"))) {
+                    && m_protocolBox && protocolDefinition(m_protocolBox->currentData().toString())) {
                     const int autoIdx = m_protocolBox->findData(QStringLiteral("auto"));
                     if (autoIdx >= 0)
                         m_protocolBox->setCurrentIndex(autoIdx);

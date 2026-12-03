@@ -8,6 +8,8 @@
 #include <QStringList>
 
 struct AppPlugin;
+struct CustomProtocolDefinition;
+struct FunctionDefinition;
 struct TileExtension;
 
 // VS Code 式扩展(#9)：一个扩展包 = 文件夹里的 manifest.json + JS / HTML / 图标等文件。
@@ -54,25 +56,53 @@ struct Tile
     QSize minSize{24, 16};
 };
 
+// 通道 / 输出：manifest 里写 "转速[rpm]" 或 {"name": "转速", "unit": "rpm"}；function 的输出还可以写 key
+struct ChannelSpec
+{
+    QString key;  // function 的输出：tick 返回对象的键(不写跟 name 一样)
+    QString name;
+    QString unit;
+};
+
+// 协议：parser 是一个 JS 文件，写法跟自定义协议的「脚本」格式一样(定义 parse(bytes))，
+// 在「协议」下拉框里出现，跟自定义协议一样解析(独立的引擎，只有取数、校验这些小函数，不需要权限)
 struct Protocol
 {
     QString id;
     QString title;
     QString parser;  // JS 文件
+    QList<ChannelSpec> channels;  // parse 返回 values 时各通道的名字、单位(可以不写)
 };
 
+// 流程步骤的一个参数(步骤编辑窗口里的一项)
+struct StepParam
+{
+    QString name;   // 传给 run(args) 的键
+    QString title;  // 编辑窗口里显示的名字(不写用 name)
+    QString type = QStringLiteral("string");  // string | number | boolean | enum
+    QJsonValue defaultValue;
+    QStringList enumValues;
+    QString description;
+};
+
+// 流程步骤：handler 是一个 JS 文件(CommonJS)，导出 run(args, ctx)，在扩展自己的引擎里运行(能用 velix.*)
 struct FlowStep
 {
     QString type;
     QString title;
     QString handler;  // JS 文件
+    QString description;
+    QList<StepParam> params;
 };
 
+// function：script 是一个 function 脚本(定义 tick)，用户新建 function 时可以从这里选，代码复制进 function
 struct Function
 {
     QString id;
     QString title;
     QString script;  // JS 文件
+    QString description;
+    QList<ChannelSpec> outputs;  // 不写就是一个输出 value
 };
 
 struct Setting
@@ -150,6 +180,12 @@ struct Manifest
 // 页面拿到的权限是扩展申请的权限里该宿主认识的那些。旧格式转换来的扩展(legacySource 不空)不用转回去
 AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view);
 TileExtension toTileExtension(const Manifest &manifest, const Tile &tile);
+// 协议 → 自定义协议的脚本格式(名字是协议标题)；function → 一个新 function 的定义(id 留空，加进去时再给)。
+// 读不了 JS 文件时返回 false
+bool toCustomProtocol(const Manifest &manifest, const Protocol &protocol, CustomProtocolDefinition *out,
+                      QString *error = nullptr);
+bool toFunctionDefinition(const Manifest &manifest, const Function &function, FunctionDefinition *out,
+                          QString *error = nullptr);
 
 // 权限：扩展要用哪些接口，安装时列给用户同意
 QStringList knownPermissions();

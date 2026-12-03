@@ -9,8 +9,10 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "comm/customprotocol.h"
 #include "data/appplugin.h"
 #include "data/extension.h"
+#include "data/functiondefinition.h"
 #include "data/tileextension.h"
 
 using namespace Extension;
@@ -153,6 +155,101 @@ private slots:
         tiles.setProvided({});
         QCOMPARE(upserted.size(), 2);  // 去掉的也通知一次(工作台上的控件显示「找不到」)
         QVERIFY(!tiles.find("acme.gauge").has_value());
+    }
+
+    // 协议、function、流程步骤的附加项，以及转成自定义协议 / function 定义
+    void protocolsFunctionsAndSteps()
+    {
+        QTemporaryDir dir;
+        writeExampleFiles(dir.path());
+        writeFile(QDir(dir.path()).filePath("parser.js"),
+                  "function parse(bytes) {\n"
+                  "    if (bytes.length < 3) return;\n"
+                  "    if (bytes[0] !== 0xAA) return {skip: 1};\n"
+                  "    return {length: 3, values: [bytes[1], bytes[2] / 10]};\n"
+                  "}\n");
+        writeFile(QDir(dir.path()).filePath("kalman.js"), "function tick(ctx) { return {x: 1, p: 2}; }\n");
+        QJsonObject json = exampleManifest();
+        setContribution(json, "protocols", QJsonArray{QJsonObject{
+            {"id", "acme.frame"}, {"title", "ACME 帧"}, {"parser", "parser.js"},
+            {"channels", QJsonArray{"转速[rpm]", QJsonObject{{"name", "电流"}, {"unit", "A"}}}}}});
+        setContribution(json, "functions", QJsonArray{QJsonObject{
+            {"id", "acme.kalman"}, {"title", "卡尔曼滤波"}, {"script", "kalman.js"},
+            {"outputs", QJsonArray{QJsonObject{{"key", "x"}, {"name", "估计值"}}, "协方差"}}}});
+        setContribution(json, "flowSteps", QJsonArray{QJsonObject{
+            {"type", "acme.readReg"}, {"title", "读寄存器"}, {"handler", "steps.js"}, {"description", "读一个寄存器"},
+            {"params", QJsonArray{QJsonObject{{"name", "address"}, {"title", "地址"}, {"type", "number"}, {"default", 1}},
+                                  QJsonObject{{"name", "mode"}, {"type", "enum"}, {"enum", QJsonArray{"RTU", "ASCII"}}}}}}});
+        Manifest m;
+        QStringList errors;
+        QVERIFY2(Manifest::parse(json, dir.path(), &m, &errors), qPrintable(errors.join('\n')));
+
+        const Protocol &protocol = m.contributes.protocols.first();
+        QCOMPARE(protocol.channels.size(), 2);
+        QCOMPARE(protocol.channels.at(0).name, QStringLiteral("转速"));
+        QCOMPARE(protocol.channels.at(0).unit, QStringLiteral("rpm"));
+        QCOMPARE(protocol.channels.at(1).unit, QStringLiteral("A"));
+        const FlowStep &step = m.contributes.flowSteps.first();
+        QCOMPARE(step.description, QStringLiteral("读一个寄存器"));
+        QCOMPARE(step.params.size(), 2);
+        QCOMPARE(step.params.at(0).type, QStringLiteral("number"));
+        QCOMPARE(step.params.at(0).defaultValue.toInt(), 1);
+        QCOMPARE(step.params.at(1).enumValues, (QStringList{"RTU", "ASCII"}));
+        // 写回 JSON 再读一遍，附加项不丢
+        Manifest again;
+        QVERIFY(Manifest::parse(m.toJson(), dir.path(), &again, &errors));
+        QCOMPARE(again.contributes.flowSteps.first().params.size(), 2);
+        QCOMPARE(again.contributes.functions.first().outputs.first().key, QStringLiteral("x"));
+        QCOMPARE(again.contributes.protocols.first().channels.size(), 2);
+
+        // 协议 → 脚本格式的自定义协议，真的能解析
+        CustomProtocolDefinition definition;
+        QVERIFY(toCustomProtocol(m, protocol, &definition));
+        QCOMPARE(definition.name, QStringLiteral("ACME 帧"));
+        QCOMPARE(definition.format, CustomFormat::Script);
+        QCOMPARE(definition.channels().size(), 2);
+        auto parser = definition.makeParser();
+        const QByteArray bytes("\xAA\x07\x0F", 3);
+        const Match match = parser->probe(bytes);
+        QCOMPARE(match.length, 3);
+        const Message message = parser->take(bytes, match.length);
+        QCOMPARE(message.kind, Message::Kind::Frame);
+        QCOMPARE(message.values, (QList<float>{7.0f, 1.5f}));
+
+        // function → 定义：代码、输出(key 不写跟名字一样)
+        FunctionDefinition function;
+        QVERIFY(toFunctionDefinition(m, m.contributes.functions.first(), &function));
+        QCOMPARE(function.name, QStringLiteral("卡尔曼滤波"));
+        QVERIFY(function.code.contains("function tick"));
+        QCOMPARE(function.outputs.size(), 2);
+        QCOMPARE(function.outputs.at(0).key, QStringLiteral("x"));
+        QCOMPARE(function.outputs.at(1).key, QStringLiteral("协方差"));
+
+        // 没写输出：一个 value
+        Function bare{"acme.bare", "直通", "kalman.js", {}, {}};
+        QVERIFY(toFunctionDefinition(m, bare, &function));
+        QCOMPARE(function.outputs.size(), 1);
+        QCOMPARE(function.outputs.first().key, QStringLiteral("value"));
+
+        // 文件读不了：报出来
+        QString error;
+        Protocol missing{"acme.missing", "缺文件", "nope.js", {}};
+        QVERIFY(!toCustomProtocol(m, missing, &definition, &error));
+        QVERIFY(error.contains("nope.js"));
+
+        // 写错的附加项
+        QVERIFY(errorsAfter([](QJsonObject &j) {
+            setContribution(j, "flowSteps", QJsonArray{QJsonObject{{"type", "acme.s"}, {"title", "x"}, {"handler", "steps.js"},
+                {"params", QJsonArray{QJsonObject{{"name", "1bad"}, {"type", "date"}}}}}});
+        }).contains("1bad"));
+        QVERIFY(errorsAfter([](QJsonObject &j) {
+            setContribution(j, "flowSteps", QJsonArray{QJsonObject{{"type", "acme.s"}, {"title", "x"}, {"handler", "steps.js"},
+                {"params", QJsonArray{QJsonObject{{"name", "m"}, {"type", "enum"}}}}}});
+        }).contains("enum"));
+        QVERIFY(errorsAfter([](QJsonObject &j) {
+            setContribution(j, "protocols", QJsonArray{QJsonObject{{"id", "acme.p"}, {"title", "x"}, {"parser", "parser.js"},
+                {"channels", QJsonArray{"a", "a"}}}});
+        }).contains("重复"));
     }
 
     void parsesIssueExample()

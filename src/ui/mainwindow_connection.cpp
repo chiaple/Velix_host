@@ -166,8 +166,17 @@ void MainWindow::refreshProtocolBox()
             m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
         for (const VelixProtocolPlugin *plugin : PluginRegistry::protocols())  // 协议插件
             m_protocolBox->addItem(tr("%1(插件)").arg(plugin->name()), QStringLiteral("plugin:") + plugin->type());
+        for (const CustomProtocolStore::Provided &provided : m_customProtocols->provided())  // 扩展提供的
+            m_protocolBox->addItem(tr("%1(扩展)").arg(provided.definition.name), QStringLiteral("extension:") + provided.id);
 
         int index = m_protocolBox->findData(current);
+        if (!m_wantedProtocolKey.isEmpty()) {
+            const int wanted = m_protocolBox->findData(m_wantedProtocolKey);
+            if (wanted >= 0) {
+                index = wanted;
+                m_wantedProtocolKey.clear();
+            }
+        }
         if (index < 0)
             index = 0;
         m_protocolBox->setCurrentIndex(index);
@@ -181,15 +190,12 @@ void MainWindow::applyProtocol()
         return;
 
     const QString key = m_protocolBox->currentData().toString();
-    if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
-        const QString name = key.mid(int(QLatin1String("custom:").size()));
-        if (const CustomProtocolDefinition *definition = m_customProtocols->find(name)) {
-            m_decoder->setCustomParser(definition->makeParser());
-            m_decoder->setDescriptorSyntax(definition->descriptors);
-            m_decoder->setMode(StreamDecoder::Mode::Custom);
-            applyCustomChannels();
-            return;
-        }
+    if (const CustomProtocolDefinition *definition = protocolDefinition(key)) {
+        m_decoder->setCustomParser(definition->makeParser());
+        m_decoder->setDescriptorSyntax(definition->descriptors);
+        m_decoder->setMode(StreamDecoder::Mode::Custom);
+        applyCustomChannels();
+        return;
     }
 
     if (key.startsWith(QLatin1String("plugin:"))) {
@@ -224,12 +230,19 @@ void MainWindow::applyCustomChannels()
             m_store->applyMeta(PluginProtocolParser(plugin).channels());
         return;
     }
-    if (!key.startsWith(QLatin1String("custom:")))
-        return;
-    if (const CustomProtocolDefinition *definition =
-            m_customProtocols->find(key.mid(int(QLatin1String("custom:").size())))) {
+    if (const CustomProtocolDefinition *definition = protocolDefinition(key))
         m_store->applyMeta(definition->channels());
-    }
+}
+
+const CustomProtocolDefinition *MainWindow::protocolDefinition(const QString &key) const
+{
+    if (!m_customProtocols)
+        return nullptr;
+    if (key.startsWith(QLatin1String("custom:")))
+        return m_customProtocols->find(key.mid(int(QLatin1String("custom:").size())));
+    if (key.startsWith(QLatin1String("extension:")))
+        return m_customProtocols->findProvided(key.mid(int(QLatin1String("extension:").size())));
+    return nullptr;
 }
 
 // 设置 → 自定义协议…：列表 + 表单 + 解析测试；保存前检查格式，改完刷新协议下拉框

@@ -36,9 +36,22 @@ public:
     bool load(QString *error = nullptr);
     void save() const;
 
+    // 扩展提供的协议(#9)：只在内存里，不保存、不导出，用户不能在「自定义协议」窗口里改。
+    // 「协议」下拉框里的键是 extension:<id>
+    struct Provided
+    {
+        QString id;  // acme.frame
+        QString extensionName;
+        CustomProtocolDefinition definition;
+    };
+    void setProvided(const QList<Provided> &provided);
+    const QList<Provided> &provided() const { return m_provided; }
+    const CustomProtocolDefinition *findProvided(const QString &id) const;
+
 signals:
     void changed();
 
 private:
     QList<CustomProtocolDefinition> m_definitions;
+    QList<Provided> m_provided;
 };

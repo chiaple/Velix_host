@@ -11,7 +11,9 @@
 #include <QSet>
 #include <QUrl>
 
+#include "comm/customprotocol.h"
 #include "data/appplugin.h"
+#include "data/functiondefinition.h"
 #include "data/tileextension.h"
 
 namespace Extension {
@@ -319,8 +321,8 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
         m.contributes.tiles.append(item);
     }
 
-    auto scripted = [&](const QString &key, const QString &idKey, const QString &fileKey,
-                        auto &list, auto make) {
+    // protocols / flowSteps / functions：ID、标题、一个 JS 文件，再加各自的附加项
+    auto scripted = [&](const QString &key, const QString &idKey, const QString &fileKey, auto extra) {
         const QJsonArray a = arrayOf(c, key, check, cw);
         for (int i = 0; i < a.size(); ++i) {
             const QJsonObject o = a.at(i).toObject();
@@ -330,15 +332,100 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
             const QString file = check.text(o, fileKey, w, true);
             check.contributionId(id, m.publisher, w + QLatin1Char('.') + idKey, &ids);
             check.file(file, w + QLatin1Char('.') + fileKey);
-            list.append(make(id, title, file));
+            extra(o, w, id, title, file);
         }
     };
-    scripted(QStringLiteral("protocols"), QStringLiteral("id"), QStringLiteral("parser"), m.contributes.protocols,
-             [](const QString &id, const QString &t, const QString &f) { return Protocol{id, t, f}; });
-    scripted(QStringLiteral("flowSteps"), QStringLiteral("type"), QStringLiteral("handler"), m.contributes.flowSteps,
-             [](const QString &id, const QString &t, const QString &f) { return FlowStep{id, t, f}; });
-    scripted(QStringLiteral("functions"), QStringLiteral("id"), QStringLiteral("script"), m.contributes.functions,
-             [](const QString &id, const QString &t, const QString &f) { return Function{id, t, f}; });
+    // "转速[rpm]" 或 {"name": "转速", "unit": "rpm", "key": "speed"}
+    auto channelList = [&](const QJsonObject &o, const QString &key, const QString &w, bool withKey) {
+        QList<ChannelSpec> list;
+        const QJsonArray a = arrayOf(o, key, check, w);
+        static const QRegularExpression unitRe(QStringLiteral("^(.*?)\\s*\\[([^\\]]*)\\]$"));
+        QSet<QString> seen;
+        for (int i = 0; i < a.size(); ++i) {
+            const QString where = QStringLiteral("%1.%2[%3]").arg(w, key).arg(i);
+            ChannelSpec spec;
+            if (a.at(i).isString()) {
+                const QString text = a.at(i).toString().trimmed();
+                const QRegularExpressionMatch match = unitRe.match(text);
+                spec.name = match.hasMatch() ? match.captured(1).trimmed() : text;
+                spec.unit = match.hasMatch() ? match.captured(2).trimmed() : QString();
+            } else if (a.at(i).isObject()) {
+                const QJsonObject item = a.at(i).toObject();
+                spec.name = check.text(item, QStringLiteral("name"), where, true);
+                spec.unit = check.text(item, QStringLiteral("unit"), where, false);
+                if (withKey)
+                    spec.key = check.text(item, QStringLiteral("key"), where, false);
+            } else {
+                check.fail(where, tr("应写成「名称[单位]」或 {\"name\": …, \"unit\": …}"));
+                continue;
+            }
+            if (spec.name.isEmpty()) {
+                check.fail(where, tr("名称不能为空"));
+                continue;
+            }
+            if (spec.key.isEmpty())
+                spec.key = spec.name;
+            if (seen.contains(spec.key))
+                check.fail(where, tr("重复：%1").arg(spec.key));
+            seen.insert(spec.key);
+            list.append(spec);
+        }
+        return list;
+    };
+    scripted(QStringLiteral("protocols"), QStringLiteral("id"), QStringLiteral("parser"),
+             [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
+                 Protocol item{id, title, file, {}};
+                 item.channels = channelList(o, QStringLiteral("channels"), w, false);
+                 m.contributes.protocols.append(item);
+             });
+    scripted(QStringLiteral("flowSteps"), QStringLiteral("type"), QStringLiteral("handler"),
+             [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
+                 FlowStep item;
+                 item.type = id;
+                 item.title = title;
+                 item.handler = file;
+                 item.description = check.text(o, QStringLiteral("description"), w, false);
+                 const QJsonArray params = arrayOf(o, QStringLiteral("params"), check, w);
+                 QSet<QString> names;
+                 static const QRegularExpression nameRe(QStringLiteral("^[A-Za-z_][A-Za-z0-9_]*$"));
+                 for (int i = 0; i < params.size(); ++i) {
+                     const QString pw = QStringLiteral("%1.params[%2]").arg(w).arg(i);
+                     const QJsonObject po = params.at(i).toObject();
+                     StepParam param;
+                     param.name = check.text(po, QStringLiteral("name"), pw, true);
+                     param.title = check.text(po, QStringLiteral("title"), pw, false);
+                     param.description = check.text(po, QStringLiteral("description"), pw, false);
+                     const QString type = check.text(po, QStringLiteral("type"), pw, false);
+                     if (!type.isEmpty())
+                         param.type = type;
+                     if (!param.name.isEmpty() && !nameRe.match(param.name).hasMatch())
+                         check.fail(pw + QStringLiteral(".name"), tr("只能使用字母、数字和下划线，且不能以数字开头：%1").arg(param.name));
+                     if (names.contains(param.name))
+                         check.fail(pw + QStringLiteral(".name"), tr("重复：%1").arg(param.name));
+                     names.insert(param.name);
+                     static const QStringList types{QStringLiteral("string"), QStringLiteral("number"),
+                                                    QStringLiteral("boolean"), QStringLiteral("enum")};
+                     if (!types.contains(param.type))
+                         check.fail(pw + QStringLiteral(".type"), tr("应为 string、number、boolean 或 enum：%1").arg(param.type));
+                     for (const QJsonValue &v : arrayOf(po, QStringLiteral("enum"), check, pw))
+                         param.enumValues.append(v.toVariant().toString());
+                     if (param.type == QLatin1String("enum") && param.enumValues.isEmpty())
+                         check.fail(pw + QStringLiteral(".enum"), tr("enum 类型需要列出可选值"));
+                     param.defaultValue = po.value(QStringLiteral("default"));
+                     item.params.append(param);
+                 }
+                 m.contributes.flowSteps.append(item);
+             });
+    scripted(QStringLiteral("functions"), QStringLiteral("id"), QStringLiteral("script"),
+             [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
+                 Function item;
+                 item.id = id;
+                 item.title = title;
+                 item.script = file;
+                 item.description = check.text(o, QStringLiteral("description"), w, false);
+                 item.outputs = channelList(o, QStringLiteral("outputs"), w, true);
+                 m.contributes.functions.append(item);
+             });
 
     arr = arrayOf(c, QStringLiteral("configuration"), check, cw);
     for (int i = 0; i < arr.size(); ++i) {
@@ -501,16 +588,46 @@ QJsonObject Manifest::toJson() const
     }
     if (!a.isEmpty()) c.insert("tiles", a);
     a = {};
-    for (const Protocol &x : contributes.protocols)
-        a.append(QJsonObject{{"id", x.id}, {"title", x.title}, {"parser", x.parser}});
+    auto channelsJson = [](const QList<ChannelSpec> &list, bool withKey) {
+        QJsonArray out;
+        for (const ChannelSpec &spec : list) {
+            QJsonObject o{{"name", spec.name}};
+            if (!spec.unit.isEmpty()) o.insert("unit", spec.unit);
+            if (withKey && spec.key != spec.name) o.insert("key", spec.key);
+            out.append(o);
+        }
+        return out;
+    };
+    for (const Protocol &x : contributes.protocols) {
+        QJsonObject o{{"id", x.id}, {"title", x.title}, {"parser", x.parser}};
+        if (!x.channels.isEmpty()) o.insert("channels", channelsJson(x.channels, false));
+        a.append(o);
+    }
     if (!a.isEmpty()) c.insert("protocols", a);
     a = {};
-    for (const FlowStep &x : contributes.flowSteps)
-        a.append(QJsonObject{{"type", x.type}, {"title", x.title}, {"handler", x.handler}});
+    for (const FlowStep &x : contributes.flowSteps) {
+        QJsonObject o{{"type", x.type}, {"title", x.title}, {"handler", x.handler}};
+        put(o, "description", x.description);
+        QJsonArray params;
+        for (const StepParam &p : x.params) {
+            QJsonObject po{{"name", p.name}, {"type", p.type}};
+            put(po, "title", p.title);
+            put(po, "description", p.description);
+            if (!p.defaultValue.isUndefined()) po.insert("default", p.defaultValue);
+            if (!p.enumValues.isEmpty()) po.insert("enum", QJsonArray::fromStringList(p.enumValues));
+            params.append(po);
+        }
+        if (!params.isEmpty()) o.insert("params", params);
+        a.append(o);
+    }
     if (!a.isEmpty()) c.insert("flowSteps", a);
     a = {};
-    for (const Function &x : contributes.functions)
-        a.append(QJsonObject{{"id", x.id}, {"title", x.title}, {"script", x.script}});
+    for (const Function &x : contributes.functions) {
+        QJsonObject o{{"id", x.id}, {"title", x.title}, {"script", x.script}};
+        put(o, "description", x.description);
+        if (!x.outputs.isEmpty()) o.insert("outputs", channelsJson(x.outputs, true));
+        a.append(o);
+    }
     if (!a.isEmpty()) c.insert("functions", a);
     a = {};
     for (const Setting &x : contributes.configuration) {
@@ -650,6 +767,59 @@ TileExtension toTileExtension(const Manifest &manifest, const Tile &tile)
     }
     ext.permissions.removeDuplicates();
     return ext;
+}
+
+namespace {
+bool readScript(const Manifest &manifest, const QString &file, QString *code, QString *error)
+{
+    QFile f(QDir(manifest.dirPath).filePath(file));
+    if (manifest.dirPath.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = tr("扩展「%1」：无法读取 %2").arg(manifest.name, file);
+        return false;
+    }
+    *code = QString::fromUtf8(f.readAll());
+    return true;
+}
+} // namespace
+
+bool toCustomProtocol(const Manifest &manifest, const Protocol &protocol, CustomProtocolDefinition *out,
+                      QString *error)
+{
+    CustomProtocolDefinition definition;
+    definition.name = protocol.title;
+    definition.format = CustomFormat::Script;
+    definition.notes = manifest.name;
+    for (const ChannelSpec &channel : protocol.channels)
+        definition.scriptChannels.append({channel.name, channel.unit});
+    if (!readScript(manifest, protocol.parser, &definition.script, error))
+        return false;
+    *out = definition;
+    return true;
+}
+
+bool toFunctionDefinition(const Manifest &manifest, const Function &function, FunctionDefinition *out,
+                          QString *error)
+{
+    FunctionDefinition definition;
+    definition.name = function.title;
+    for (const ChannelSpec &spec : function.outputs) {
+        FunctionOutput output;
+        output.key = spec.key;
+        output.name = spec.name;
+        output.unit = spec.unit;
+        definition.outputs.append(output);
+    }
+    if (definition.outputs.isEmpty()) {
+        FunctionOutput output;
+        output.key = QStringLiteral("value");
+        output.name = function.title;
+        definition.outputs.append(output);
+    }
+    if (!readScript(manifest, function.script, &definition.code, error))
+        return false;
+    *out = definition;
+    return true;
 }
 
 Manifest Manifest::fromTileExtension(const TileExtension &tile)

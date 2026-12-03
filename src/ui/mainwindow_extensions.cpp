@@ -4,6 +4,7 @@
 
 #include "automation/automationstore.h"
 #include "automation/flowrunner.h"
+#include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
 #include "data/commandregistry.h"
 #include "data/commandstore.h"
@@ -12,7 +13,9 @@
 #include "data/extensionhost.h"
 #include "data/extensionpages.h"
 #include "data/tileextension.h"
+#include "data/functiondefinition.h"
 #include "ui/consolepanel.h"
+#include "ui/functiondialog.h"
 #include "ui/sidebar.h"
 
 #include <QAction>
@@ -219,6 +222,31 @@ void MainWindow::reloadExtensions()
     }
     m_appPlugins->setProvided(views);
     m_customTiles->setProvided(tiles);
+
+    // 协议进「协议」下拉框；function 进 function 编辑窗口的「示例」。JS 文件读不了的在终端说明
+    QList<CustomProtocolStore::Provided> protocols;
+    QList<FunctionDialog::Example> functionExamples;
+    for (const Extension::Manifest &manifest : std::as_const(usable)) {
+        QString error;
+        for (const Extension::Protocol &protocol : manifest.contributes.protocols) {
+            CustomProtocolStore::Provided provided{protocol.id, manifest.name, {}};
+            if (Extension::toCustomProtocol(manifest, protocol, &provided.definition, &error))
+                protocols.append(provided);
+            else
+                m_console->appendInfo(error);
+        }
+        for (const Extension::Function &function : manifest.contributes.functions) {
+            FunctionDefinition definition;
+            if (Extension::toFunctionDefinition(manifest, function, &definition, &error))
+                functionExamples.append({tr("%1(%2)").arg(function.title, manifest.name), definition.code,
+                                         definition.outputs});
+            else
+                m_console->appendInfo(error);
+        }
+    }
+    m_customProtocols->setProvided(protocols);
+    refreshProtocolBox();
+    FunctionDialog::setExtensionExamples(functionExamples);
 
     // 快捷键：跟内置快捷键冲突的不生效(内置的优先)，在终端里说明
     qDeleteAll(m_extensionKeyActions);

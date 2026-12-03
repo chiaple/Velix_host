@@ -45,6 +45,9 @@ public:
         QList<FunctionOutput> outputs;
     };
     static QList<Example> examples();
+    // 扩展提供的 function(#9)：列在「示例」菜单下面
+    static void setExtensionExamples(const QList<Example> &examples);
+    static QList<Example> extensionExamples();
     void applyExample(const Example &example);
 
 private:

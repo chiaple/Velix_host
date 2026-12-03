@@ -56,10 +56,8 @@ void MainWindow::toggleRecording()
     {
         const QString key = m_protocolBox ? m_protocolBox->currentData().toString() : QString();
         QJsonObject custom;
-        if (key.startsWith(QLatin1String("custom:")) && m_customProtocols) {
-            if (const CustomProtocolDefinition *definition = m_customProtocols->find(key.mid(7)))
-                custom = definition->toJson();
-        }
+        if (const CustomProtocolDefinition *definition = protocolDefinition(key))
+            custom = definition->toJson();
         const QJsonObject protocol = RecordingFrames::protocolMetadata(key, custom);
         for (auto it = protocol.begin(); it != protocol.end(); ++it)
             metadata.insert(it.key(), it.value());

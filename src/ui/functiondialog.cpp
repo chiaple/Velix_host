@@ -306,6 +306,18 @@ QWidget *FunctionDialog::buildCodePage()
             applyExample(example);
         });
     }
+    const QList<Example> fromExtensions = extensionExamples();
+    if (!fromExtensions.isEmpty())
+        menu->addSection(tr("扩展提供"));
+    for (const Example &example : fromExtensions) {
+        menu->addAction(example.title, this, [this, example] {
+            if (m_code->document()->isModified() && !m_code->toPlainText().trimmed().isEmpty()
+                && QMessageBox::question(this, tr("示例"), tr("用「%1」替换现在的代码吗？").arg(example.title))
+                       != QMessageBox::Yes)
+                return;
+            applyExample(example);
+        });
+    }
     examplesButton->setMenu(menu);
     auto *apiHint = new QLabel(tr("ctx.value(\"通道名\") 取这一帧的值，ctx.state 跨帧保存，ctx.time 秒，ctx.var(\"变量\") 读自动化变量"), page);
     apiHint->setProperty("role", "hint");
@@ -481,6 +493,24 @@ void FunctionDialog::runTrial()
     m_trialResult->setProperty("error", false);
     m_trialResult->style()->unpolish(m_trialResult);
     m_trialResult->style()->polish(m_trialResult);
+}
+
+namespace {
+QList<FunctionDialog::Example> &extensionExampleList()
+{
+    static QList<FunctionDialog::Example> list;
+    return list;
+}
+} // namespace
+
+void FunctionDialog::setExtensionExamples(const QList<Example> &examples)
+{
+    extensionExampleList() = examples;
+}
+
+QList<FunctionDialog::Example> FunctionDialog::extensionExamples()
+{
+    return extensionExampleList();
 }
 
 QList<FunctionDialog::Example> FunctionDialog::examples()

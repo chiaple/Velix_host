@@ -130,3 +130,18 @@ void CustomProtocolStore::save() const
     settings.setValue(QLatin1String(kSettingsKey),
                       QJsonDocument(toJson()).toJson(QJsonDocument::Compact));
 }
+
+void CustomProtocolStore::setProvided(const QList<Provided> &provided)
+{
+    m_provided = provided;
+    emit changed();
+}
+
+const CustomProtocolDefinition *CustomProtocolStore::findProvided(const QString &id) const
+{
+    for (const Provided &item : m_provided) {
+        if (item.id == id)
+            return &item.definition;
+    }
+    return nullptr;
+}
