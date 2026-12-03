@@ -73,6 +73,12 @@ public:
     std::optional<AppPlugin> findInstalled(const QString &id) const;
     bool isInstalled(const QString &id) const;
 
+    // 扩展(#9)提供的侧边栏面板：只在内存里，不写进插件目录、不在插件市场里列出，扩展重新加载时整批换掉
+    void setProvided(const QList<AppPlugin> &plugins);
+    const QList<AppPlugin> &provided() const { return m_provided; }
+    // 先找装上的插件，再找扩展提供的面板
+    std::optional<AppPlugin> find(const QString &id) const;
+
     void reload();
     bool installOrUpdate(const AppPlugin &plugin,
                          const QMap<QString, QByteArray> &extraFiles = {},
@@ -117,8 +123,10 @@ signals:
 
 private:
     QString pluginDir(const QString &id) const;
+    QString statePath(const QString &id) const;  // 无效 ID 返回空
     static std::optional<AppPlugin> loadFromDir(const QString &dirPath, QString *error = nullptr);
 
     QString m_rootDir;
     QList<AppPlugin> m_installed;
+    QList<AppPlugin> m_provided;
 };

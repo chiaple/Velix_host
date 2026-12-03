@@ -1,9 +1,11 @@
 // VS Code 式扩展(#9)第 1 阶段：清单解析与校验、权限、旧格式转换、扩展目录
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -85,6 +87,74 @@ class TestExtension : public QObject
     Q_OBJECT
 
 private slots:
+    // 第 4 阶段：扩展的面板 / 控件转成现有网页宿主用的格式，放进两个仓库的「扩展提供」列表
+    void viewsAndTilesForWebHosts()
+    {
+        QTemporaryDir dir;
+        writeExampleFiles(dir.path());
+        writeFile(QDir(dir.path()).filePath("view.html"), "<h1>寄存器</h1>");
+        Manifest m;
+        QStringList errors;
+        QJsonObject json = exampleManifest();
+        json.insert("permissions", QJsonArray{"channels:read", "device:send", "frames:read", "network"});
+        QVERIFY2(Manifest::parse(json, dir.path(), &m, &errors), qPrintable(errors.join('\n')));
+
+        const AppPlugin view = toAppPlugin(m, m.contributes.sidebarViews.first());
+        QCOMPARE(view.id, QStringLiteral("acme.registers"));
+        QCOMPARE(view.tabTitle().contains(QStringLiteral("寄存器")), true);
+        QCOMPARE(view.kind, QStringLiteral("local_app"));
+        QCOMPARE(view.html, QStringLiteral("<h1>寄存器</h1>"));  // 读入口文件
+        QCOMPARE(view.dirPath, dir.path());
+        // 面板宿主不认识 frames:read：不带
+        QCOMPARE(view.permissions, (QStringList{"channels:read", "device:send", "network"}));
+
+        SidebarView web;
+        web.id = "acme.docs";
+        web.title = "文档";
+        web.url = QStringLiteral("https:") + "//docs.example.com/start";
+        web.icon = "📘";
+        const AppPlugin webView = toAppPlugin(m, web);
+        QVERIFY(webView.isWebApp());
+        QCOMPARE(webView.allowedDomains, QStringList{"docs.example.com"});
+        QCOMPARE(webView.iconGlyph, QStringLiteral("📘"));
+
+        const TileExtension tile = toTileExtension(m, m.contributes.tiles.first());
+        QCOMPARE(tile.id, QStringLiteral("acme.gauge"));
+        QCOMPARE(tile.name, QStringLiteral("仪表(扩展)"));
+        QCOMPARE(tile.category, QStringLiteral("Modbus 工具箱"));  // 没写分类：用扩展名
+        QCOMPARE(tile.entry, QStringLiteral("tile.html"));
+        QCOMPARE(tile.dirPath, dir.path());
+        QCOMPARE(tile.defaultSize, QSize(60, 40));
+        QCOMPARE(tile.permissions, (QStringList{"channels:read", "device:send", "frames:read", "network"}));
+
+        // 仓库：扩展提供的只在内存里，find 找得到，不算「装上的」，不进控件目录
+        QTemporaryDir root;
+        AppPluginStore plugins(root.filePath("plugins"));
+        QSignalSpy pluginsChanged(&plugins, &AppPluginStore::changed);
+        plugins.setProvided({view});
+        QCOMPARE(pluginsChanged.size(), 1);
+        QVERIFY(plugins.find("acme.registers").has_value());
+        QVERIFY(!plugins.isInstalled("acme.registers"));
+        QVERIFY(plugins.installed().isEmpty());
+        // 面板的页面状态存在隐藏目录里，重新扫描插件目录时不会被当成插件
+        QVERIFY(plugins.savePluginState("acme.registers", QJsonObject{{"x", 1}}));
+        QCOMPARE(plugins.loadPluginState("acme.registers").value("x").toInt(), 1);
+        QVERIFY(QFile::exists(root.filePath("plugins/.extension-pages/acme.registers.json")));
+        plugins.reload();
+        QVERIFY(plugins.installed().isEmpty());
+
+        TileExtensionStore tiles(root.filePath("tiles"));
+        QSignalSpy upserted(&tiles, &TileExtensionStore::extensionUpserted);
+        tiles.setProvided({tile});
+        QCOMPARE(upserted.size(), 1);
+        QVERIFY(tiles.find("acme.gauge").has_value());
+        QVERIFY(tiles.extensions().isEmpty());  // 开发工作室里不出现
+        QCOMPARE(tiles.allTiles().size(), 1);
+        tiles.setProvided({});
+        QCOMPARE(upserted.size(), 2);  // 去掉的也通知一次(工作台上的控件显示「找不到」)
+        QVERIFY(!tiles.find("acme.gauge").has_value());
+    }
+
     void parsesIssueExample()
     {
         QTemporaryDir dir;

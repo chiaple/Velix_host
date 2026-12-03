@@ -585,6 +585,73 @@ Manifest Manifest::fromAppPlugin(const AppPlugin &plugin)
     return m;
 }
 
+AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view)
+{
+    AppPlugin plugin;
+    plugin.id = view.id;
+    plugin.name = manifest.name;
+    plugin.shortTitle = view.title;
+    plugin.version = manifest.version;
+    plugin.author = manifest.publisher;
+    plugin.description = manifest.description;
+    plugin.category = QStringLiteral("扩展");
+    // 图标：一两个字符的(表情、符号)直接当标签图标；图标文件第 6 阶段再支持
+    if (!view.icon.isEmpty() && view.icon.size() <= 2)
+        plugin.iconGlyph = view.icon;
+    plugin.dirPath = manifest.dirPath;
+    plugin.permissions.clear();  // AppPlugin 默认带 network、session:persist：只给扩展申请了的
+    for (const QString &permission : manifest.permissions) {
+        if (AppPlugin::allPermissions().contains(permission))
+            plugin.permissions.append(permission);
+    }
+    plugin.permissions.removeDuplicates();
+    if (!view.url.isEmpty()) {
+        plugin.kind = QStringLiteral("web_app");
+        plugin.url = view.url;
+        plugin.showNavBar = true;
+        const QString host = QUrl(view.url).host();
+        if (!host.isEmpty())
+            plugin.allowedDomains = {host};
+        // 网页面板一定要能连网才能打开(申请了 network 才会被加载，见主窗口的权限确认)
+    } else {
+        plugin.kind = QStringLiteral("local_app");
+        plugin.showNavBar = false;
+        plugin.entry = view.entry.isEmpty() ? QStringLiteral("index.html") : view.entry;
+        plugin.html = view.html;
+        if (plugin.html.isEmpty() && !manifest.dirPath.isEmpty()) {
+            QFile file(QDir(manifest.dirPath).filePath(plugin.entry));
+            if (file.open(QIODevice::ReadOnly))
+                plugin.html = QString::fromUtf8(file.readAll());
+        }
+    }
+    plugin.persistentSession = manifest.permissions.contains(QStringLiteral("session:persist"));
+    plugin.enabled = true;
+    return plugin;
+}
+
+TileExtension toTileExtension(const Manifest &manifest, const Tile &tile)
+{
+    TileExtension ext;
+    ext.id = tile.type;
+    ext.name = tile.title;
+    ext.version = manifest.version;
+    ext.author = manifest.publisher;
+    ext.category = tile.category.isEmpty() ? manifest.name : tile.category;
+    ext.description = manifest.description;
+    ext.entry = tile.entry.isEmpty() ? QStringLiteral("index.html") : tile.entry;
+    ext.html = tile.html;
+    ext.dirPath = tile.html.isEmpty() ? manifest.dirPath : QString();
+    ext.defaultSize = tile.defaultSize;
+    ext.minSize = tile.minSize;
+    ext.permissions.clear();
+    for (const QString &permission : manifest.permissions) {
+        if (TileExtension::allPermissions().contains(permission))
+            ext.permissions.append(permission);
+    }
+    ext.permissions.removeDuplicates();
+    return ext;
+}
+
 Manifest Manifest::fromTileExtension(const TileExtension &tile)
 {
     Manifest m;

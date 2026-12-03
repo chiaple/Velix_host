@@ -43,6 +43,8 @@ class Runtime;
 //   velix.window     showInformationMessage / showWarningMessage / showErrorMessage / setStatusBarMessage
 //   velix.storage    get / set / keys                              需要 storage
 //   velix.configuration  get / update(只能是 contributes.configuration 里声明的)
+//   velix.views      postMessage / onDidReceiveMessage：跟自己声明的侧边栏面板、工作台控件的页面互发消息
+//                    (页面里是 velix.extension.postMessage / onMessage)
 //   setTimeout / setInterval / clearTimeout / clearInterval、console.log / warn / error
 //
 // 属于 velixcore，不依赖界面：发送、提示、权限确认都由主窗口通过 Services 给出。
@@ -104,6 +106,13 @@ public:
     // 设备发来一行文字：给 onDidReceiveLine 的扩展
     void notifyLine(const QString &line);
 
+    // 面板 / 控件页面(ID 是侧边栏面板 ID 或控件类型)。哪个扩展声明的；不是扩展的返回空
+    QString ownerOfView(const QString &viewId) const;
+    // 页面打开了：启动声明它的扩展(跟 VS Code 一样，声明了面板就隐含 onView 启动)
+    void viewOpened(const QString &viewId);
+    // 页面发来消息：交给声明它的扩展(没启动就先启动)的 onDidReceiveMessage。不是扩展的页面返回 false
+    bool deliverViewMessage(const QString &viewId, const QJsonValue &data);
+
     // 扩展的设置项现在的值(没改过就是默认值)
     QJsonValue configuration(const QString &extensionId, const QString &key) const;
     bool updateConfiguration(const QString &extensionId, const QString &key, const QJsonValue &value,
@@ -113,6 +122,8 @@ signals:
     void stateChanged(const QString &extensionId);
     // console.log / 异常 / 超时：level 为 Error 的主窗口显示在终端里
     void logMessage(const QString &extensionId, Extension::Host::Level level, const QString &text);
+    // 扩展调 velix.views.postMessage：发给这个 ID 的页面(同类型的控件可能有好几个，都发)
+    void viewMessage(const QString &viewId, const QJsonValue &data);
 
 private:
     friend class Runtime;

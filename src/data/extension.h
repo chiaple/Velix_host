@@ -145,6 +145,12 @@ struct Manifest
     static Manifest fromTileExtension(const TileExtension &tile);
 };
 
+// 反过来：扩展的侧边栏面板 / 工作台控件交给现有的网页宿主显示(AppPluginHostWidget、CustomTile)。
+// 面板 ID、控件类型就是转换后的插件 ID、控件 ID(acme.panel → 控件类型 custom:acme.panel)；
+// 页面拿到的权限是扩展申请的权限里该宿主认识的那些。旧格式转换来的扩展(legacySource 不空)不用转回去
+AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view);
+TileExtension toTileExtension(const Manifest &manifest, const Tile &tile);
+
 // 权限：扩展要用哪些接口，安装时列给用户同意
 QStringList knownPermissions();
 QString permissionLabel(const QString &permission);

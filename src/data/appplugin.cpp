@@ -404,6 +404,23 @@ bool AppPluginStore::isInstalled(const QString &id) const
     return findInstalled(id).has_value();
 }
 
+void AppPluginStore::setProvided(const QList<AppPlugin> &plugins)
+{
+    m_provided = plugins;
+    emit changed();
+}
+
+std::optional<AppPlugin> AppPluginStore::find(const QString &id) const
+{
+    if (auto plugin = findInstalled(id))
+        return plugin;
+    for (const AppPlugin &p : m_provided) {
+        if (p.id == id)
+            return p;
+    }
+    return std::nullopt;
+}
+
 void AppPluginStore::reload()
 {
     m_installed.clear();
@@ -799,11 +816,24 @@ bool AppPluginStore::installFromRemote(const AppPlugin &entry, QString *error, i
     return installOrUpdate(pkgPlugin, extra, error);
 }
 
-QJsonObject AppPluginStore::loadPluginState(const QString &id) const
+QString AppPluginStore::statePath(const QString &id) const
 {
+    // 扩展提供的面板：存在隐藏的 .extension-pages 里，不在插件目录里建「acme.panel」这种文件夹
+    for (const AppPlugin &p : m_provided) {
+        if (p.id == id)
+            return QDir(m_rootDir).filePath(QStringLiteral(".extension-pages/%1.json").arg(id));
+    }
     if (!AppPlugin::isValidId(id))
         return {};
-    QFile f(QDir(pluginDir(id)).filePath(QStringLiteral("state.json")));
+    return QDir(pluginDir(id)).filePath(QStringLiteral("state.json"));
+}
+
+QJsonObject AppPluginStore::loadPluginState(const QString &id) const
+{
+    const QString path = statePath(id);
+    if (path.isEmpty())
+        return {};
+    QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return {};
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
@@ -812,12 +842,13 @@ QJsonObject AppPluginStore::loadPluginState(const QString &id) const
 
 bool AppPluginStore::savePluginState(const QString &id, const QJsonObject &state, QString *error) const
 {
-    if (!AppPlugin::isValidId(id)) {
+    const QString path = statePath(id);
+    if (path.isEmpty()) {
         if (error)
             *error = tr("插件 ID 无效：%1").arg(id);
         return false;
     }
-    return writeAtomicBytes(QDir(pluginDir(id)).filePath(QStringLiteral("state.json")),
+    return writeAtomicBytes(path,
                             QJsonDocument(state).toJson(QJsonDocument::Compact),
                             error);
 }

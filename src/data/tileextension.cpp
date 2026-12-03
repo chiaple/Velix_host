@@ -594,7 +594,25 @@ std::optional<TileExtension> TileExtensionStore::find(const QString &id) const
         if (ext.id == id)
             return ext;
     }
+    for (const TileExtension &ext : m_provided) {
+        if (ext.id == id)
+            return ext;
+    }
     return std::nullopt;
+}
+
+void TileExtensionStore::setProvided(const QList<TileExtension> &tiles)
+{
+    QSet<QString> changedIds;
+    for (const TileExtension &ext : std::as_const(m_provided))
+        changedIds.insert(ext.id);
+    for (const TileExtension &ext : tiles)
+        changedIds.insert(ext.id);
+    m_provided = tiles;
+    emit changed();
+    // 工作台上已经放着的扩展控件跟着刷新(没了的显示「找不到」)
+    for (const QString &id : std::as_const(changedIds))
+        emit extensionUpserted(id);
 }
 
 bool TileExtensionStore::contains(const QString &id) const

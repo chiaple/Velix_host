@@ -95,6 +95,10 @@ const char kPrelude[] = R"JS(
             set: function (key, value) { bridge.storageSet(String(key), value); },
             keys: function () { return bridge.storageKeys(); }
         }),
+        views: Object.freeze({
+            postMessage: function (id, data) { bridge.postToView(String(id), data === undefined ? null : data); },
+            onDidReceiveMessage: function (id, fn) { return listen('view:' + String(id), fn); }
+        }),
         configuration: Object.freeze({
             get: function (key) { return bridge.configGet(String(key)); },
             update: function (key, value) { bridge.configUpdate(String(key), value); }
@@ -167,6 +171,7 @@ public:
     bool runCommand(const QString &id, const QVariantList &args, QVariant *result, QString *error);
     void emitEvent(const QString &event, const QJSValueList &args);
     bool hasListeners(const QString &event) const;
+    QJSValue toScript(const QJsonValue &value) { return m_engine->toScriptValue(value.toVariant()); }
 
     // ---- 给 JS 的 bridge ----
     Q_INVOKABLE void registerCommand(const QString &id, const QJSValue &fn);
@@ -189,6 +194,7 @@ public:
     Q_INVOKABLE int setTimer(const QJSValue &fn, int ms, bool repeat);
     Q_INVOKABLE void clearTimer(int id);
     Q_INVOKABLE void log(int level, const QString &text);
+    Q_INVOKABLE void postToView(const QString &viewId, const QJSValue &data);
 
 private:
     bool require(const QString &permission);
@@ -361,8 +367,9 @@ void Runtime::emitEvent(const QString &event, const QJSValueList &args)
     const auto listeners = m_listeners;
     for (auto it = listeners.cbegin(); it != listeners.cend() && !m_dead; ++it) {
         if (it.value().first == event && m_listeners.contains(it.key()))
-            call(it.value().second, args, event == QLatin1String("line") ? QStringLiteral("onDidReceiveLine")
-                                                                           : QStringLiteral("onDidUpdate"));
+            call(it.value().second, args, event == QLatin1String("line")       ? QStringLiteral("onDidReceiveLine")
+                                          : event.startsWith(QLatin1String("view:")) ? QStringLiteral("onDidReceiveMessage")
+                                                                                      : QStringLiteral("onDidUpdate"));
     }
 }
 
@@ -508,6 +515,12 @@ int Runtime::addListener(const QString &event, const QJSValue &fn)
     } else if (event == QLatin1String("line")) {
         if (!require(QStringLiteral("terminal:read")))
             return 0;
+    } else if (event.startsWith(QLatin1String("view:"))) {
+        const QString viewId = event.mid(5);
+        if (m_host->ownerOfView(viewId) != m_manifest.id) {
+            throwError(tr("只能接收自己声明的面板或控件的消息：%1").arg(viewId));
+            return 0;
+        }
     } else {
         throwError(tr("不支持的事件：%1").arg(event));
         return 0;
@@ -677,6 +690,15 @@ void Runtime::clearTimer(int id)
         timer->stop();
         timer->deleteLater();  // 可能正在它自己的 timeout 里
     }
+}
+
+void Runtime::postToView(const QString &viewId, const QJSValue &data)
+{
+    if (m_host->ownerOfView(viewId) != m_manifest.id) {
+        throwError(tr("只能给自己声明的面板或控件发消息：%1").arg(viewId));
+        return;
+    }
+    emit m_host->viewMessage(viewId, QJsonValue::fromVariant(data.toVariant()));
 }
 
 void Runtime::log(int level, const QString &text)
@@ -909,6 +931,42 @@ void Host::notifyLine(const QString &line)
         if (runtime->hasListeners(QStringLiteral("line")))
             runtime->emitEvent(QStringLiteral("line"), {QJSValue(line)});
     }
+}
+
+QString Host::ownerOfView(const QString &viewId) const
+{
+    for (const Manifest &manifest : m_extensions) {
+        for (const SidebarView &view : manifest.contributes.sidebarViews) {
+            if (view.id == viewId)
+                return manifest.id;
+        }
+        for (const Tile &tile : manifest.contributes.tiles) {
+            if (tile.type == viewId)
+                return manifest.id;
+        }
+    }
+    return {};
+}
+
+void Host::viewOpened(const QString &viewId)
+{
+    const QString owner = ownerOfView(viewId);
+    if (!owner.isEmpty() && !m_runtimes.contains(owner) && status(owner).state != State::Failed)
+        activate(owner);
+}
+
+bool Host::deliverViewMessage(const QString &viewId, const QJsonValue &data)
+{
+    const QString owner = ownerOfView(viewId);
+    if (owner.isEmpty())
+        return false;
+    if (!m_runtimes.contains(owner) && (status(owner).state == State::Failed || !activate(owner)))
+        return false;
+    const std::shared_ptr<Runtime> runtime = m_runtimes.value(owner);
+    if (!runtime)
+        return false;
+    runtime->emitEvent(QStringLiteral("view:") + viewId, {runtime->toScript(data)});
+    return true;
 }
 
 QJsonValue Host::configuration(const QString &extensionId, const QString &key) const

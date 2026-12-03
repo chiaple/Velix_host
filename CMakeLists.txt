@@ -248,6 +248,8 @@ qt_add_library(velixcore STATIC
     src/data/commandregistry.cpp
     src/data/extensionhost.h
     src/data/extensionhost.cpp
+    src/data/extensionpages.h
+    src/data/extensionpages.cpp
     src/analysis/threephase.h
     src/analysis/threephase.cpp
     src/analysis/rotorangle.h

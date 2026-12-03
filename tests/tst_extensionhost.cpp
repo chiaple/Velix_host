@@ -34,6 +34,7 @@ private slots:
     void deviceLinesAndChannelEvents();
     void deactivateDisposesSubscriptions();
     void crossExtensionCommandsAndBuiltIns();
+    void viewMessaging();
 
 private:
     // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
@@ -464,6 +465,62 @@ void TestExtensionHost::crossExtensionCommandsAndBuiltIns()
     QVERIFY2(error.contains("automation"), qPrintable(error));
     QTest::qWait(20);
     QCOMPARE(builtinRuns, 1);
+}
+
+// 第 4 阶段：扩展跟自己的面板 / 控件页面互发消息；页面打开时启动扩展
+void TestExtensionHost::viewMessaging()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.views.onDidReceiveMessage('acme.panel', function (msg) {\n"
+        "        velix.views.postMessage('acme.panel', {echo: msg.text, n: msg.n + 1});\n"
+        "        if (msg.text === 'tile') velix.views.postMessage('acme.meter', 42);\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.steal', function () {\n"
+        "        velix.views.postMessage('other.panel', 1);\n"
+        "    }));\n"
+        "};\n");
+    QJsonObject extra = commands({"acme.steal"},
+                                 {{"sidebarViews", QJsonArray{QJsonObject{{"id", "acme.panel"}, {"title", "面板"},
+                                                                          {"entry", "extension.js"}}}},
+                                  {"tiles", QJsonArray{QJsonObject{{"type", "acme.meter"}, {"title", "表"},
+                                                                   {"entry", "extension.js"}}}}});
+    Host *host = newHost();
+    QSignalSpy toPage(host, &Host::viewMessage);
+    host->load({make("views", script, extra)});
+    QCOMPARE(host->ownerOfView("acme.panel"), QStringLiteral("acme.views"));
+    QCOMPARE(host->ownerOfView("acme.meter"), QStringLiteral("acme.views"));
+    QVERIFY(host->ownerOfView("velix-tool").isEmpty());
+
+    // 页面打开：启动扩展
+    host->viewOpened("acme.panel");
+    QVERIFY(host->isActive("acme.views"));
+
+    // 页面发消息 → 扩展收到 → 回给页面
+    QVERIFY(host->deliverViewMessage("acme.panel", QJsonObject{{"text", "hi"}, {"n", 1}}));
+    QCOMPARE(toPage.size(), 1);
+    QCOMPARE(toPage.first().at(0).toString(), QStringLiteral("acme.panel"));
+    const QJsonObject reply = toPage.first().at(1).value<QJsonValue>().toObject();
+    QCOMPARE(reply.value("echo").toString(), QStringLiteral("hi"));
+    QCOMPARE(reply.value("n").toInt(), 2);
+    QVERIFY(host->deliverViewMessage("acme.panel", QJsonObject{{"text", "tile"}, {"n", 0}}));
+    QCOMPARE(toPage.size(), 3);
+    QCOMPARE(toPage.last().at(0).toString(), QStringLiteral("acme.meter"));
+    QCOMPARE(toPage.last().at(1).value<QJsonValue>().toInt(), 42);
+
+    // 不是扩展的页面(旧插件)发的：不管
+    QVERIFY(!host->deliverViewMessage("velix-tool", QJsonObject{}));
+    // 只能给自己声明的页面发
+    QString error;
+    QVERIFY(!host->executeCommand("acme.steal", {}, nullptr, &error));
+    QVERIFY2(error.contains("other.panel"), qPrintable(error));
+    QCOMPARE(toPage.size(), 3);
+
+    // 停用后再收到页面消息：按需重新启动
+    host->deactivate("acme.views");
+    QVERIFY(host->deliverViewMessage("acme.panel", QJsonObject{{"text", "again"}, {"n", 5}}));
+    QVERIFY(host->isActive("acme.views"));
+    QCOMPARE(toPage.last().at(1).value<QJsonValue>().toObject().value("n").toInt(), 6);
 }
 
 QTEST_GUILESS_MAIN(TestExtensionHost)
