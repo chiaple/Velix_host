@@ -42,6 +42,7 @@ private slots:
     void crossExtensionCommandsAndBuiltIns();
     void viewMessaging();
     void flowSteps();
+    void builtInManifests();  // assets/extensions 下每个内置扩展的清单都能通过检查
     void nmeaExample();  // 内置扩展 assets/extensions/nmea-gps：协议解析、「检查定位」步骤、「距起点距离」function
     void multiFileRequireAndSandbox();
     void asyncFetchWithLocalServer();
@@ -635,6 +636,19 @@ QByteArray nmea(const QByteArray &body)
     return '$' + body + '*' + QByteArray::number(sum, 16).toUpper().rightJustified(2, '0') + "\r\n";
 }
 }  // namespace
+
+void TestExtensionHost::builtInManifests()
+{
+    const QDir root(QStringLiteral(VELIX_SOURCE_DIR "/assets/extensions"));
+    const QStringList dirs = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    QVERIFY(dirs.contains(QStringLiteral("video-player")));
+    for (const QString &dir : dirs) {
+        Extension::Manifest manifest;
+        QStringList problems;
+        QVERIFY2(Extension::Manifest::load(root.filePath(dir), &manifest, &problems),
+                 qPrintable(dir + QStringLiteral(": ") + problems.join('\n')));
+    }
+}
 
 void TestExtensionHost::nmeaExample()
 {

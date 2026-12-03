@@ -699,6 +699,8 @@ qt_add_resources(appVelixHost "extensions"
         assets/extensions/snapshot-diff/panel/style.css
         assets/extensions/snapshot-diff/panel/app.js
         assets/extensions/snapshot-diff/tile/index.html
+        assets/extensions/video-player/manifest.json
+        assets/extensions/video-player/tile/index.html
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
