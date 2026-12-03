@@ -1,0 +1,584 @@
+#include "ui/remotebrowserdialog.h"
+
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QStackedWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "comm/remotefs.h"
+#include "data/filestore.h"
+#include "ui/theme.h"
+
+namespace {
+
+struct KindInfo
+{
+    const char *kind;
+    const char *group;  // 分组标题
+};
+
+// 跟 iOS「文件」的「添加连接」同样的三组
+const KindInfo kKinds[] = {
+    {"dropbox", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "云存储")},
+    {"googledrive", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "云存储")},
+    {"box", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "云存储")},
+    {"onedrive", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "云存储")},
+    {"webdav", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "网络连接")},
+    {"ftp", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "网络连接")},
+    {"sftp", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "网络连接")},
+    {"smb", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "网络连接")},
+    {"sharepoint", QT_TRANSLATE_NOOP("RemoteConnectionDialog", "其他")},
+};
+
+constexpr int kRoleId = Qt::UserRole;
+constexpr int kRolePath = Qt::UserRole + 1;
+constexpr int kRoleDir = Qt::UserRole + 2;
+
+}  // namespace
+
+// ───────────────────────── 添加 / 编辑连接 ─────────────────────────
+
+QString RemoteConnectionDialog::kindLabel(const QString &kind)
+{
+    if (kind == QLatin1String("dropbox"))
+        return QStringLiteral("Dropbox");
+    if (kind == QLatin1String("googledrive"))
+        return tr("Google 云端硬盘");
+    if (kind == QLatin1String("box"))
+        return QStringLiteral("Box");
+    if (kind == QLatin1String("onedrive"))
+        return QStringLiteral("OneDrive");
+    if (kind == QLatin1String("webdav"))
+        return tr("WebDAV 服务器");
+    if (kind == QLatin1String("ftp"))
+        return tr("FTP 服务器");
+    if (kind == QLatin1String("sftp"))
+        return tr("SFTP 服务器");
+    if (kind == QLatin1String("smb"))
+        return tr("Windows 共享(SMB)");
+    if (kind == QLatin1String("sharepoint"))
+        return QStringLiteral("SharePoint");
+    return kind;
+}
+
+RemoteConnectionDialog::RemoteConnectionDialog(RemoteConnectionStore *store, const RemoteConnection &connection,
+                                               QWidget *parent)
+    : QDialog(parent)
+    , m_store(store)
+    , m_connection(connection)
+    , m_pages(new QStackedWidget(this))
+    , m_name(new QLineEdit(this))
+    , m_url(new QLineEdit(this))
+    , m_user(new QLineEdit(this))
+    , m_password(new QLineEdit(this))
+    , m_kindTitle(new QLabel(this))
+    , m_kindHint(new QLabel(this))
+    , m_result(new QLabel(this))
+    , m_test(new QPushButton(tr("测试连接"), this))
+    , m_back(new QPushButton(tr("上一步"), this))
+{
+    setWindowTitle(connection.id.isEmpty() ? tr("添加连接") : tr("编辑连接"));
+    setMinimumWidth(440);
+
+    // 第一页：选种类
+    auto *kindPage = new QWidget(m_pages);
+    auto *kindLayout = new QVBoxLayout(kindPage);
+    kindLayout->setContentsMargins(0, 0, 0, 0);
+    kindLayout->setSpacing(4);
+    QString lastGroup;
+    for (const KindInfo &info : kKinds) {
+        const QString kind = QString::fromLatin1(info.kind);
+        const QString group = tr(info.group);
+        if (group != lastGroup) {
+            auto *title = new QLabel(tr("添加%1").arg(group), kindPage);
+            title->setProperty("role", "sectionTitle");
+            if (!lastGroup.isEmpty())
+                kindLayout->addSpacing(8);
+            kindLayout->addWidget(title);
+            lastGroup = group;
+        }
+        const bool supported = RemoteConnection::supportedKinds().contains(kind);
+        auto *button = new QPushButton(supported ? kindLabel(kind) : tr("%1(暂不支持)").arg(kindLabel(kind)), kindPage);
+        button->setObjectName(QStringLiteral("remoteKind_") + kind);
+        button->setProperty("role", "remoteKind");
+        button->setEnabled(supported);
+        if (!supported)
+            button->setToolTip(tr("将在后续版本中支持"));
+        connect(button, &QPushButton::clicked, this, [this, kind] { showForm(kind); });
+        kindLayout->addWidget(button);
+    }
+    kindLayout->addStretch();
+    auto *kindButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, kindPage);
+    kindButtons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
+    connect(kindButtons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    kindLayout->addWidget(kindButtons);
+    m_pages->addWidget(kindPage);
+
+    // 第二页：表单
+    auto *formPage = new QWidget(m_pages);
+    m_kindTitle->setProperty("role", "sectionTitle");
+    m_kindHint->setProperty("role", "hint");
+    m_kindHint->setWordWrap(true);
+    m_url->setPlaceholderText(QStringLiteral("https://dav.jianguoyun.com/dav/"));
+    m_url->setInputMethodHints(Qt::ImhUrlCharactersOnly);
+    m_user->setInputMethodHints(Qt::ImhNoAutoUppercase);
+    m_password->setEchoMode(QLineEdit::Password);
+    if (!connection.id.isEmpty())
+        m_password->setPlaceholderText(tr("留空表示不修改"));
+    m_name->setText(connection.name);
+    m_url->setText(connection.url);
+    m_user->setText(connection.user);
+    m_result->setWordWrap(true);
+    m_result->hide();
+
+    auto *form = new QFormLayout;
+    form->addRow(tr("名称"), m_name);
+    form->addRow(tr("服务器地址"), m_url);
+    form->addRow(tr("用户名"), m_user);
+    form->addRow(tr("密码"), m_password);
+
+    auto *buttons = new QDialogButtonBox(formPage);
+    auto *saveButton = buttons->addButton(tr("保存"), QDialogButtonBox::AcceptRole);
+    saveButton->setProperty("role", "primary");
+    buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::accepted, this, &RemoteConnectionDialog::save);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(m_test, &QPushButton::clicked, this, &RemoteConnectionDialog::testConnection);
+    connect(m_back, &QPushButton::clicked, this, [this] { m_pages->setCurrentIndex(0); });
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(m_back);
+    bottom->addWidget(m_test);
+    bottom->addStretch();
+    bottom->addWidget(buttons);
+
+    auto *formLayout = new QVBoxLayout(formPage);
+    formLayout->setContentsMargins(0, 0, 0, 0);
+    formLayout->addWidget(m_kindTitle);
+    formLayout->addWidget(m_kindHint);
+    formLayout->addLayout(form);
+    formLayout->addWidget(m_result);
+    formLayout->addStretch();
+    formLayout->addLayout(bottom);
+    m_pages->addWidget(formPage);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->addWidget(m_pages);
+
+    if (connection.id.isEmpty()) {
+        m_pages->setCurrentIndex(0);
+    } else {
+        showForm(connection.kind);
+        m_back->hide();  // 编辑时不换种类
+    }
+}
+
+void RemoteConnectionDialog::showForm(const QString &kind)
+{
+    m_connection.kind = kind;
+    m_kindTitle->setText(kindLabel(kind));
+    if (kind == QLatin1String("webdav"))
+        m_kindHint->setText(tr("坚果云、Nextcloud、群晖 NAS 等支持 WebDAV；百度网盘、阿里云盘等可通过 Alist 转为 WebDAV。"
+                               "坚果云的密码应填写「第三方应用密码」。"));
+    else
+        m_kindHint->clear();
+    m_kindHint->setVisible(!m_kindHint->text().isEmpty());
+    if (m_name->text().isEmpty())
+        m_name->setPlaceholderText(kindLabel(kind));
+    m_result->hide();
+    m_pages->setCurrentIndex(1);
+    m_url->setFocus();
+}
+
+RemoteConnection RemoteConnectionDialog::formConnection() const
+{
+    RemoteConnection c = m_connection;
+    c.url = m_url->text().trimmed();
+    c.user = m_user->text().trimmed();
+    c.name = m_name->text().trimmed();
+    if (c.name.isEmpty())
+        c.name = QUrl(c.url).host().isEmpty() ? kindLabel(c.kind) : QUrl(c.url).host();
+    return c;
+}
+
+void RemoteConnectionDialog::testConnection()
+{
+    const RemoteConnection c = formConnection();
+    const QUrl url(c.url);
+    auto showResult = [this](const QString &text, bool ok) {
+        m_result->setText(text);
+        m_result->setProperty("role", ok ? "hint" : "hintError");
+        Theme::repolish(m_result);
+        m_result->show();
+    };
+    if (!url.isValid() || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
+        showResult(tr("服务器地址应以 http:// 或 https:// 开头"), false);
+        return;
+    }
+    QString password = m_password->text();
+    if (password.isEmpty() && !c.id.isEmpty())
+        password = m_store->password(c.id);
+    delete m_testFs;
+    m_testFs = RemoteFs::create(c, password, this);
+    if (!m_testFs)
+        return;
+    m_test->setEnabled(false);
+    showResult(tr("正在连接…"), true);
+    connect(m_testFs, &RemoteFs::listed, this, [this, showResult](const QString &, const QList<RemoteItem> &items,
+                                                                   const QString &error) {
+        m_test->setEnabled(true);
+        if (error.isEmpty())
+            showResult(tr("连接成功，根目录下有 %n 项", nullptr, int(items.size())), true);
+        else
+            showResult(tr("连接失败：%1").arg(error), false);
+        m_testFs->deleteLater();
+    });
+    m_testFs->list(QStringLiteral("/"));
+}
+
+void RemoteConnectionDialog::save()
+{
+    const RemoteConnection c = formConnection();
+    const QUrl url(c.url);
+    if (!url.isValid() || url.host().isEmpty()
+        || (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))) {
+        m_result->setText(tr("服务器地址应以 http:// 或 https:// 开头"));
+        m_result->setProperty("role", "hintError");
+        Theme::repolish(m_result);
+        m_result->show();
+        m_url->setFocus();
+        return;
+    }
+    m_savedId = m_store->save(c, m_password->text(), !c.id.isEmpty());
+    accept();
+}
+
+// ───────────────────────── 浏览在线位置 ─────────────────────────
+
+RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, FileStore *files, const QString &folder,
+                                         QWidget *parent)
+    : QDialog(parent)
+    , m_connections(connections)
+    , m_files(files)
+    , m_folder(folder)
+    , m_connectionList(new QListWidget(this))
+    , m_editConnection(new QPushButton(tr("编辑"), this))
+    , m_removeConnection(new QPushButton(tr("删除"), this))
+    , m_up(new QPushButton(this))
+    , m_refresh(new QPushButton(this))
+    , m_path(new QLabel(this))
+    , m_items(new QListWidget(this))
+    , m_status(new QLabel(this))
+    , m_add(new QPushButton(tr("添加到文件区"), this))
+{
+    setWindowTitle(tr("在线位置"));
+    resize(760, 480);
+
+    m_connectionList->setObjectName(QStringLiteral("remoteConnections"));
+    m_connectionList->setFixedWidth(200);
+    connect(m_connectionList, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+        openConnection(item ? item->data(kRoleId).toString() : QString());
+    });
+    auto *addConnectionButton = new QPushButton(tr("添加连接"), this);
+    Theme::attachButtonIcon(addConnectionButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12,
+                            QStringLiteral("text"));
+    connect(addConnectionButton, &QPushButton::clicked, this, &RemoteBrowserDialog::addConnection);
+    connect(m_editConnection, &QPushButton::clicked, this, &RemoteBrowserDialog::editConnection);
+    m_removeConnection->setProperty("role", "dangerButton");
+    connect(m_removeConnection, &QPushButton::clicked, this, &RemoteBrowserDialog::removeConnection);
+    auto *connectionButtons = new QHBoxLayout;
+    connectionButtons->addWidget(m_editConnection);
+    connectionButtons->addWidget(m_removeConnection);
+    auto *left = new QVBoxLayout;
+    left->addWidget(addConnectionButton);
+    left->addWidget(m_connectionList, 1);
+    left->addLayout(connectionButtons);
+
+    Theme::setButtonIcon(m_up, QStringLiteral("arrow-up"), QStringLiteral("iconText"), 13, QStringLiteral("text"));
+    m_up->setToolTip(tr("上一级"));
+    connect(m_up, &QPushButton::clicked, this, [this] {
+        const int slash = m_cwd.lastIndexOf(QLatin1Char('/'));
+        navigate(slash <= 0 ? QStringLiteral("/") : m_cwd.left(slash));
+    });
+    Theme::setButtonIcon(m_refresh, QStringLiteral("reset"), QStringLiteral("iconText"), 13, QStringLiteral("text"));
+    m_refresh->setToolTip(tr("刷新"));
+    connect(m_refresh, &QPushButton::clicked, this, [this] { navigate(m_cwd); });
+    m_path->setProperty("role", "commandName");
+    m_path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *pathBar = new QHBoxLayout;
+    pathBar->addWidget(m_up);
+    pathBar->addWidget(m_refresh);
+    pathBar->addWidget(m_path, 1);
+
+    m_items->setObjectName(QStringLiteral("remoteItems"));
+    m_items->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_items->setIconSize(QSize(16, 16));
+    connect(m_items, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (item->data(kRoleDir).toBool())
+            navigate(item->data(kRolePath).toString());
+        else
+            addSelected();
+    });
+    connect(m_items, &QListWidget::itemSelectionChanged, this, &RemoteBrowserDialog::updateButtons);
+
+    m_status->setProperty("role", "commandContent");
+    m_status->setWordWrap(true);
+    m_add->setProperty("role", "primary");
+    m_add->setToolTip(tr("下载到本机缓存并添加到文件区；以后可在文件区「从在线位置更新」"));
+    connect(m_add, &QPushButton::clicked, this, &RemoteBrowserDialog::addSelected);
+    auto *close = new QPushButton(tr("关闭"), this);
+    connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(m_status, 1);
+    bottom->addWidget(m_add);
+    bottom->addWidget(close);
+
+    auto *right = new QVBoxLayout;
+    right->addLayout(pathBar);
+    right->addWidget(m_items, 1);
+    right->addLayout(bottom);
+
+    auto *layout = new QHBoxLayout(this);
+    layout->setSpacing(12);
+    layout->addLayout(left);
+    layout->addLayout(right, 1);
+
+    reloadConnections();
+    if (m_connectionList->count() == 0)
+        updateButtons();
+}
+
+void RemoteBrowserDialog::reloadConnections(const QString &select)
+{
+    const QString current = select.isEmpty() ? m_connectionId : select;
+    const QSignalBlocker blocker(m_connectionList);
+    m_connectionList->clear();
+    QListWidgetItem *toSelect = nullptr;
+    for (const RemoteConnection &c : m_connections->connections()) {
+        auto *item = new QListWidgetItem(Theme::icon(QStringLiteral("cloud"), QStringLiteral("iconText"), 16),
+                                         c.name, m_connectionList);
+        item->setData(kRoleId, c.id);
+        item->setToolTip(QStringLiteral("%1\n%2").arg(RemoteConnectionDialog::kindLabel(c.kind), c.url));
+        if (c.id == current || !toSelect)
+            toSelect = item;
+    }
+    if (toSelect) {
+        m_connectionList->setCurrentItem(toSelect);
+        if (toSelect->data(kRoleId).toString() != m_connectionId || !select.isEmpty())
+            openConnection(toSelect->data(kRoleId).toString());
+    } else {
+        openConnection(QString());
+    }
+}
+
+void RemoteBrowserDialog::openConnection(const QString &id)
+{
+    if (m_fs)
+        m_fs->deleteLater();
+    m_fs = nullptr;
+    m_connectionId = id;
+    m_items->clear();
+    const auto connection = m_connections->find(id);
+    if (!connection) {
+        m_path->clear();
+        m_status->setText(m_connections->connections().isEmpty()
+                              ? tr("尚无在线位置。单击「＋ 添加连接」连接 WebDAV 服务器等")
+                              : QString());
+        updateButtons();
+        return;
+    }
+    m_fs = RemoteFs::create(*connection, m_connections->password(id), this);
+    if (!m_fs) {
+        m_path->clear();
+        m_status->setText(tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
+        updateButtons();
+        return;
+    }
+    connect(m_fs, &RemoteFs::listed, this, &RemoteBrowserDialog::showItems);
+    navigate(QStringLiteral("/"));
+}
+
+void RemoteBrowserDialog::navigate(const QString &path)
+{
+    if (!m_fs)
+        return;
+    m_cwd = path.isEmpty() ? QStringLiteral("/") : path;
+    const auto connection = m_connections->find(m_connectionId);
+    m_path->setText((connection ? connection->name : QString()) + (m_cwd == QLatin1String("/") ? QString() : m_cwd));
+    m_items->clear();
+    m_status->setText(tr("正在读取…"));
+    updateButtons();
+    m_fs->list(m_cwd);
+}
+
+void RemoteBrowserDialog::showItems(const QString &path, const QList<RemoteItem> &items, const QString &error)
+{
+    if (sender() != m_fs || path != m_cwd)
+        return;  // 已经换了连接或文件夹
+    m_items->clear();
+    if (!error.isEmpty()) {
+        m_status->setText(tr("读取失败：%1").arg(error));
+        m_status->setProperty("role", "hintError");
+        Theme::repolish(m_status);
+        updateButtons();
+        return;
+    }
+    m_status->setProperty("role", "commandContent");
+    Theme::repolish(m_status);
+    const QLocale locale;
+    for (const RemoteItem &entry : items) {
+        auto *item = new QListWidgetItem(
+            Theme::icon(entry.isDir ? QStringLiteral("files") : QStringLiteral("file"), QStringLiteral("iconText"), 16),
+            entry.name, m_items);
+        item->setData(kRolePath, entry.path);
+        item->setData(kRoleDir, entry.isDir);
+        QStringList tip{entry.path};
+        if (entry.size >= 0)
+            tip.append(locale.formattedDataSize(entry.size));
+        if (entry.modified.isValid())
+            tip.append(tr("修改时间 %1").arg(entry.modified.toLocalTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+        item->setToolTip(tip.join(QLatin1Char('\n')));
+    }
+    m_status->setText(items.isEmpty() ? tr("此文件夹为空") : tr("双击文件夹进入，选择文件后添加到文件区"));
+    updateButtons();
+}
+
+void RemoteBrowserDialog::addConnection()
+{
+    RemoteConnectionDialog dialog(m_connections, RemoteConnection{}, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadConnections(dialog.savedId());
+}
+
+void RemoteBrowserDialog::editConnection()
+{
+    const auto connection = m_connections->find(m_connectionId);
+    if (!connection)
+        return;
+    RemoteConnectionDialog dialog(m_connections, *connection, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadConnections(dialog.savedId());
+}
+
+void RemoteBrowserDialog::removeConnection()
+{
+    const auto connection = m_connections->find(m_connectionId);
+    if (!connection)
+        return;
+    const auto answer = QMessageBox::question(
+        this, tr("删除连接"),
+        tr("删除连接「%1」？\n已添加到文件区的文件保留在本机，但无法再从在线位置更新。").arg(connection->name));
+    if (answer != QMessageBox::Yes)
+        return;
+    m_connectionId.clear();
+    m_connections->remove(connection->id);
+    reloadConnections();
+}
+
+void RemoteBrowserDialog::addSelected()
+{
+    if (!m_queue.isEmpty())
+        return;
+    for (QListWidgetItem *item : m_items->selectedItems())
+        if (!item->data(kRoleDir).toBool())
+            m_queue.append(RemoteRef{m_connectionId, item->data(kRolePath).toString()});
+    m_queueTotal = int(m_queue.size());
+    m_added = 0;
+    m_failed.clear();
+    if (m_queue.isEmpty())
+        return;
+    const auto connection = m_connections->find(m_connectionId);
+    if (!connection) {
+        m_queue.clear();
+        return;
+    }
+    // 下载用单独一个，浏览时换连接、换文件夹不影响正在下载的
+    RemoteFs *fs = RemoteFs::create(*connection, m_connections->password(connection->id), this);
+    if (!fs) {
+        m_queue.clear();
+        return;
+    }
+    connect(fs, &RemoteFs::downloadProgress, this, [this](const QString &path, qint64 received, qint64 total) {
+        const QString name = path.section(QLatin1Char('/'), -1);
+        const int done = m_queueTotal - int(m_queue.size());
+        m_status->setText(total > 0 ? tr("正在下载 %1(%2/%3)… %4%")
+                                          .arg(name).arg(done).arg(m_queueTotal).arg(received * 100 / total)
+                                    : tr("正在下载 %1(%2/%3)…").arg(name).arg(done).arg(m_queueTotal));
+    });
+    connect(fs, &RemoteFs::downloaded, this, [this, fs](const QString &path, const QString &localFile,
+                                                       const QString &error) {
+        const QString connectionId = fs->property("connectionId").toString();
+        if (!error.isEmpty()) {
+            m_failed.append(tr("%1：%2").arg(path.section(QLatin1Char('/'), -1), error));
+        } else {
+            // 同一个在线文件添加过：只更新缓存，不重复添加
+            const QString remote = RemoteRef{connectionId, path}.toString();
+            int existing = -1;
+            for (int i = 0; i < m_files->count(); ++i)
+                if (m_files->at(i).remote == remote)
+                    existing = i;
+            if (existing >= 0) {
+                FileEntry entry = m_files->at(existing);
+                entry.path = localFile;
+                m_files->update(existing, entry);
+            } else {
+                FileEntry entry;
+                entry.name = QFileInfo(localFile).completeBaseName();
+                entry.path = localFile;
+                entry.remote = remote;
+                entry.folder = m_folder;
+                m_files->add(entry);
+            }
+            ++m_added;
+        }
+        if (m_queue.isEmpty()) {
+            m_downloader = nullptr;
+            fs->deleteLater();
+            if (m_failed.isEmpty()) {
+                m_status->setText(tr("已添加 %n 个文件到文件区", nullptr, m_added));
+                m_status->setProperty("role", "commandContent");
+            } else {
+                m_status->setText(tr("已添加 %1 个，%2 个失败：\n%3").arg(m_added).arg(m_failed.size())
+                                      .arg(m_failed.join(QLatin1Char('\n'))));
+                m_status->setProperty("role", "hintError");
+            }
+            Theme::repolish(m_status);
+            updateButtons();
+        } else {
+            downloadNext();
+        }
+    });
+    fs->setProperty("connectionId", connection->id);
+    m_downloader = fs;
+    updateButtons();
+    downloadNext();
+}
+
+void RemoteBrowserDialog::downloadNext()
+{
+    if (!m_downloader || m_queue.isEmpty())
+        return;
+    const RemoteRef ref = m_queue.takeFirst();
+    m_downloader->download(ref.path, RemoteConnectionStore::cachePath(ref));
+}
+
+void RemoteBrowserDialog::updateButtons()
+{
+    const bool hasConnection = m_connections->find(m_connectionId).has_value();
+    m_editConnection->setEnabled(hasConnection);
+    m_removeConnection->setEnabled(hasConnection);
+    m_up->setEnabled(m_fs && m_cwd != QLatin1String("/"));
+    m_refresh->setEnabled(m_fs);
+    bool anyFile = false;
+    for (QListWidgetItem *item : m_items->selectedItems())
+        anyFile = anyFile || !item->data(kRoleDir).toBool();
+    m_add->setEnabled(anyFile && !m_downloader);
+}

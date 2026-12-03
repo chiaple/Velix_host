@@ -37,7 +37,10 @@
 
 #include <algorithm>
 
+#include "comm/remotefs.h"
 #include "data/filestore.h"
+#include "data/remoteconnections.h"
+#include "ui/remotebrowserdialog.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
 #include "ui/helptext.h"
@@ -79,6 +82,7 @@ QString fileInfoText(const FileEntry &entry, bool *missing)
 FilePanel::FilePanel(FileStore *store, QWidget *parent)
     : QWidget(parent)
     , m_store(store)
+    , m_remote(new RemoteConnectionStore(QString(), this))
     , m_rows(new QVBoxLayout)
     , m_scroll(new QScrollArea(this))
     , m_hint(new QLabel(this))
@@ -103,6 +107,11 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     Theme::attachButtonIcon(folderButton, QStringLiteral("plus"), QStringLiteral("iconText"), 12, QStringLiteral("text"));
     folderButton->setToolTip(tr("在文件区里建一个分类，把文件放进去，文件多了好找(不会在电脑上建文件夹)"));
     connect(folderButton, &QPushButton::clicked, this, [this] { newFolder(); });
+    auto *remoteButton = new QPushButton(tr("在线位置"), this);
+    remoteButton->setObjectName(QStringLiteral("remoteLocations"));
+    Theme::attachButtonIcon(remoteButton, QStringLiteral("cloud"), QStringLiteral("iconText"), 13, QStringLiteral("text"));
+    remoteButton->setToolTip(tr("连接 WebDAV 等在线位置，将其中的文件添加到文件区"));
+    connect(remoteButton, &QPushButton::clicked, this, [this] { openRemote(); });
     auto *selectButton = new QPushButton(tr("选择"), this);
     selectButton->setObjectName(QStringLiteral("selectFiles"));
     selectButton->setToolTip(tr("多选：选择多个文件后统一移动到文件夹或删除，也可全部删除。\n"
@@ -113,6 +122,7 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(addButton, 1);
     buttons->addWidget(folderButton);
+    buttons->addWidget(remoteButton);
     buttons->addWidget(selectButton);
 
     // 多选时换成这一排
@@ -338,6 +348,7 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     more->setPopupMode(QToolButton::InstantPopup);  // 一点就弹出菜单
     auto *menu = new QMenu(more);
     connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
+    connect(menu->addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
     if (!folder.isEmpty()) {
         connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
@@ -373,14 +384,33 @@ QWidget *FilePanel::createRow(int index)
     name->setProperty("role", "commandName");
 
     bool missing = false;
-    auto *info = new ElidedLabel(fileInfoText(entry, &missing), row);
+    const bool updating = m_updating.contains(id);
+    auto *info = new ElidedLabel(updating ? tr("正在从在线位置更新…") : fileInfoText(entry, &missing), row);
     info->setProperty("role", missing ? "hintError" : "commandContent");
-    info->setToolTip(tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+    QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    const RemoteRef remote = RemoteRef::parse(entry.remote);
+    if (remote.isValid()) {
+        const auto connection = m_remote->find(remote.connectionId);
+        infoTip += tr("\n来自在线位置：%1%2").arg(connection ? connection->name : tr("(连接已删除)"), remote.path);
+    }
+    info->setToolTip(infoTip);
 
     auto *send = new QPushButton(tr("发送"), row);
     send->setProperty("size", "small");
     send->setEnabled(!missing);
     connect(send, &QPushButton::clicked, this, [this, id] { emit sendRequested(id); });
+
+    // 从在线位置添加的：多一个「从在线位置更新」
+    QToolButton *updateButton = nullptr;
+    if (remote.isValid()) {
+        updateButton = new QToolButton(row);
+        updateButton->setObjectName(QStringLiteral("updateFromRemote"));
+        updateButton->setAutoRaise(true);
+        Theme::setButtonIcon(updateButton, QStringLiteral("cloud"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
+        updateButton->setToolTip(tr("从在线位置更新"));
+        updateButton->setEnabled(!updating);
+        connect(updateButton, &QToolButton::clicked, this, [this, id] { updateFromRemote(id); });
+    }
 
     auto *editButton = new QToolButton(row);
     editButton->setAutoRaise(true);
@@ -408,13 +438,17 @@ QWidget *FilePanel::createRow(int index)
         connect(check, &QCheckBox::clicked, this, [this, id] { toggleSelected(id); });
         grid->addWidget(check, 0, 0);
         send->hide();
+        if (updateButton)
+            updateButton->hide();
         editButton->hide();
         removeButton->hide();
     }
     grid->addWidget(name, 0, first);
     grid->setColumnStretch(first, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
     if (!m_selecting) {
-        grid->addWidget(send, 0, 3);
+        grid->addWidget(send, 0, 2);
+        if (updateButton)
+            grid->addWidget(updateButton, 0, 3);
         grid->addWidget(editButton, 0, 4);
         grid->addWidget(removeButton, 0, 5);
     }
@@ -795,6 +829,48 @@ void FilePanel::edit(const QString &id, const QString &newPath, const QString &n
         m_store->update(index, entry);
     else
         m_store->add(entry);
+}
+
+void FilePanel::openRemote(const QString &folder)
+{
+    RemoteBrowserDialog dialog(m_remote, m_store, folder, this);
+    dialog.exec();
+}
+
+void FilePanel::updateFromRemote(const QString &id)
+{
+    const int index = m_store->indexOf(id);
+    if (index < 0 || m_updating.contains(id))
+        return;
+    const RemoteRef ref = RemoteRef::parse(m_store->at(index).remote);
+    const auto connection = m_remote->find(ref.connectionId);
+    if (!connection) {
+        QMessageBox::warning(this, tr("无法更新"), tr("此文件所属的在线位置连接已删除。"));
+        return;
+    }
+    RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
+    if (!fs) {
+        QMessageBox::warning(this, tr("无法更新"),
+                             tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
+        return;
+    }
+    m_updating.insert(id);
+    rebuild();
+    connect(fs, &RemoteFs::downloaded, this, [this, fs, id](const QString &, const QString &localFile, const QString &error) {
+        fs->deleteLater();
+        m_updating.remove(id);
+        const int at = m_store->indexOf(id);
+        if (error.isEmpty() && at >= 0) {
+            FileEntry entry = m_store->at(at);
+            entry.path = localFile;
+            m_store->update(at, entry);  // 发 changed，列表重新读大小、CRC
+        } else {
+            rebuild();
+        }
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("无法更新"), tr("从在线位置更新失败：%1").arg(error));
+    });
+    fs->download(ref.path, RemoteConnectionStore::cachePath(ref));
 }
 
 void FilePanel::remove(const QString &id)

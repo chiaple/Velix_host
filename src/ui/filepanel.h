@@ -13,6 +13,7 @@ class QLineEdit;
 class QScrollArea;
 class QVBoxLayout;
 class FileStore;
+class RemoteConnectionStore;
 
 // 文件区(侧边栏的「文件」标签)：要发给设备的文件(固件、配置……)存在这里，
 // 命令行的「发送文件」、流程的「传输文件」步骤都从这里选。
@@ -44,6 +45,8 @@ public:
 
     // 先选文件，再起名字、选传输方式。命令行的「添加文件…」也调它。folder：放进哪个文件夹(空的是未分类)
     void addFile(const QString &folder = QString());
+    // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
+    void openRemote(const QString &folder = QString());
 
 signals:
     void sendRequested(const QString &fileId);
@@ -69,6 +72,7 @@ private:
     void drop(const QMimeData *mime, const QString &folder);
     void setDropHighlight(QWidget *widget, bool on);
     void remove(const QString &id);
+    void updateFromRemote(const QString &id);  // 从在线位置重新下载，覆盖本机缓存
     // 换了电脑路径对不上：选一个文件夹，按文件名把找不到的文件一次对上(见 FileStore::findMissingIn)
     void findInFolder();
     // 多选：点「选择」进入，每行前面出一个勾，点一行就选上 / 取消；⌘ / Ctrl + 点一行也直接进来。
@@ -80,6 +84,8 @@ private:
     void deleteSelected();
 
     FileStore *m_store;
+    RemoteConnectionStore *m_remote;
+    QSet<QString> m_updating;  // 正在从在线位置更新的文件
     QVBoxLayout *m_rows;
     QScrollArea *m_scroll;
     QLabel *m_hint;

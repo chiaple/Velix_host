@@ -17,7 +17,7 @@ QWidget {
 }
 
 /* 设置窗口左边的分类：每项高一点，选中是圆角的强调色底，悬停浅一点 */
-QListWidget#settingsNav, QListWidget#catalogCategories {
+QListWidget#settingsNav, QListWidget#catalogCategories, QListWidget#remoteConnections {
     background: @surfaceBg;
     border: 1px solid @cardBorder;
     border-radius: 7px;
@@ -25,20 +25,40 @@ QListWidget#settingsNav, QListWidget#catalogCategories {
     font-size: 14px;
     outline: none;
 }
-QListWidget#settingsNav::item, QListWidget#catalogCategories::item {
+QListWidget#settingsNav::item, QListWidget#catalogCategories::item, QListWidget#remoteConnections::item {
     color: @text;
     padding: 9px 14px;
     margin: 2px 0;
     border-radius: 6px;
 }
-QListWidget#settingsNav::item:hover, QListWidget#catalogCategories::item:hover {
+QListWidget#settingsNav::item:hover, QListWidget#catalogCategories::item:hover, QListWidget#remoteConnections::item:hover {
     background: @rowHoverBg;
 }
-QListWidget#settingsNav::item:selected, QListWidget#catalogCategories::item:selected {
+QListWidget#settingsNav::item:selected, QListWidget#catalogCategories::item:selected, QListWidget#remoteConnections::item:selected {
     background: @accentSoft;
     color: @text;
     font-weight: 600;
 }
+/* 在线位置窗口：文件列表跟左边连接列表同一种卡片底，行高一点；添加连接时选种类的按钮靠左排 */
+QListWidget#remoteItems {
+    background: @surfaceBg;
+    border: 1px solid @cardBorder;
+    border-radius: 7px;
+    padding: 6px;
+    outline: none;
+}
+QListWidget#remoteItems::item {
+    color: @text;
+    padding: 6px 8px;
+    border-radius: 5px;
+}
+QListWidget#remoteItems::item:hover { background: @rowHoverBg; }
+QListWidget#remoteItems::item:selected { background: @accentSoft; color: @text; }
+QPushButton[role="remoteKind"] {
+    text-align: left;
+    padding: 8px 12px;
+}
+
 /* 控件库预览卡片沿用窗口的圆角、强调色和悬停配色。 */
 QListWidget#catalogTiles {
     background: transparent;

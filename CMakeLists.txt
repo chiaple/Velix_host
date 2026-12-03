@@ -543,6 +543,8 @@ qt_add_executable(appVelixHost
     src/ui/jsontext.cpp
     src/ui/filepanel.h
     src/ui/filepanel.cpp
+    src/ui/remotebrowserdialog.h
+    src/ui/remotebrowserdialog.cpp
     src/ui/transferoptionseditor.h
     src/ui/transferoptionseditor.cpp
     src/ui/flowdialog.h
@@ -636,6 +638,8 @@ qt_add_resources(appVelixHost "theme"
         src/style/commands.svg
         src/style/automation.svg
         src/style/files.svg
+        src/style/file.svg
+        src/style/cloud.svg
         src/style/extensions.svg
         src/style/expand-main.svg
         src/style/dock-sidebar.svg
@@ -1123,6 +1127,16 @@ qt_add_executable(tst_commandpanel tests/tst_commandpanel.cpp
 target_link_libraries(tst_commandpanel PRIVATE velixcore Qt6::Widgets Qt6::Test)
 add_test(NAME tst_commandpanel COMMAND tst_commandpanel)
 
+# 文件区的「在线位置」窗口
+qt_add_executable(tst_remoteui tests/tst_remoteui.cpp
+    src/ui/remotebrowserdialog.cpp src/ui/remotebrowserdialog.h
+    src/ui/theme.cpp src/ui/theme.h
+)
+qt_add_resources(tst_remoteui "remote_ui_style" PREFIX "/" BASE src FILES src/style/colors.json src/style/theme.qss
+    src/style/cloud.svg src/style/file.svg src/style/files.svg src/style/plus.svg src/style/reset.svg src/style/arrow-up.svg)
+target_link_libraries(tst_remoteui PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Svg)
+add_test(NAME tst_remoteui COMMAND tst_remoteui)
+
 # 自动化相关对话框(流程、步骤、触发规则、运行前询问变量)：只编对话框自己用到的界面文件
 qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/flowdialog.cpp src/ui/flowdialog.h
@@ -1277,5 +1291,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui
                       PROPERTIES WIN32_EXECUTABLE FALSE)

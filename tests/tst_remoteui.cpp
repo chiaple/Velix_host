@@ -1,0 +1,151 @@
+// 文件区的「在线位置」窗口(#10)：连上一个假的 WebDAV 服务器，列出文件、进文件夹、添加到文件区、再添加一次不重复。
+// VELIX_SCREENSHOT=路径 时把窗口截图存下来
+#include <QApplication>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QUrl>
+
+#include "data/filestore.h"
+#include "data/remoteconnections.h"
+#include "ui/remotebrowserdialog.h"
+#include "ui/theme.h"
+
+namespace {
+
+// 匿名的 WebDAV：根目录有文件夹「固件」和文件 boot.bin；「固件」里有 app.bin
+class FakeDav : public QObject
+{
+public:
+    QTcpServer server;
+    FakeDav()
+    {
+        server.listen(QHostAddress::LocalHost);
+        connect(&server, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s] {
+                const QByteArray head = s->readAll();
+                const QList<QByteArray> first = head.left(head.indexOf('\r')).split(' ');
+                const QString path = QUrl::fromPercentEncoding(first.value(1));
+                QByteArray status = "404 Not Found", body;
+                auto response = [](const QByteArray &href, bool dir) {
+                    return "<d:response><d:href>" + href + "</d:href><d:propstat><d:prop><d:resourcetype>"
+                           + (dir ? QByteArray("<d:collection/>") : QByteArray()) + "</d:resourcetype>"
+                           + (dir ? QByteArray() : QByteArray("<d:getcontentlength>4</d:getcontentlength>"))
+                           + "</d:prop></d:propstat></d:response>";
+                };
+                if (first.value(0) == "PROPFIND" && path == QStringLiteral("/")) {
+                    status = "207 Multi-Status";
+                    body = "<d:multistatus xmlns:d=\"DAV:\">" + response("/", true)
+                           + response("/%E5%9B%BA%E4%BB%B6/", true) + response("/boot.bin", false) + "</d:multistatus>";
+                } else if (first.value(0) == "PROPFIND" && path == QStringLiteral("/固件/")) {
+                    status = "207 Multi-Status";
+                    body = "<d:multistatus xmlns:d=\"DAV:\">" + response("/%E5%9B%BA%E4%BB%B6/", true)
+                           + response("/%E5%9B%BA%E4%BB%B6/app.bin", false) + "</d:multistatus>";
+                } else if (first.value(0) == "GET" && (path == QStringLiteral("/boot.bin") || path == QStringLiteral("/固件/app.bin"))) {
+                    status = "200 OK";
+                    body = "DATA";
+                }
+                s->write("HTTP/1.1 " + status + "\r\nContent-Length: " + QByteArray::number(body.size())
+                         + "\r\nConnection: close\r\n\r\n" + body);
+                s->disconnectFromHost();
+            });
+            connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+        });
+    }
+};
+
+QListWidgetItem *itemNamed(QListWidget *list, const QString &name)
+{
+    for (int i = 0; i < list->count(); ++i)
+        if (list->item(i)->text() == name)
+            return list->item(i);
+    return nullptr;
+}
+
+}  // namespace
+
+class TestRemoteUi : public QObject
+{
+    Q_OBJECT
+private slots:
+    void initTestCase() { QStandardPaths::setTestModeEnabled(true); }
+    void browseAndAdd();
+    void kindPickerOffersAllKinds();
+};
+
+void TestRemoteUi::browseAndAdd()
+{
+    FakeDav dav;
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    connections.save({QString(), "webdav", "测试服务器",
+                      QStringLiteral("http://127.0.0.1:%1/").arg(dav.server.serverPort()), QString()},
+                     QString());
+    FileStore files;
+    RemoteBrowserDialog dialog(&connections, &files, QStringLiteral("主控"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *items = dialog.findChild<QListWidget *>("remoteItems");
+    QTRY_COMPARE(items->count(), 2);
+    QCOMPARE(items->item(0)->text(), QStringLiteral("固件"));  // 文件夹在前
+
+    // 进文件夹
+    emit items->itemDoubleClicked(items->item(0));
+    QTRY_VERIFY(itemNamed(items, "app.bin"));
+    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT"); !shot.isEmpty()) {
+        items->item(0)->setSelected(true);
+        QTest::qWait(100);
+        dialog.grab().save(QString::fromLocal8Bit(shot));
+    }
+    items->clearSelection();
+    itemNamed(items, "app.bin")->setSelected(true);
+    QPushButton *add = nullptr;
+    for (QPushButton *b : dialog.findChildren<QPushButton *>())
+        if (b->text() == QStringLiteral("添加到文件区"))
+            add = b;
+    QVERIFY(add);
+    QVERIFY(add->isEnabled());
+    add->click();
+    QTRY_COMPARE(files.count(), 1);
+    QCOMPARE(files.at(0).name, QStringLiteral("app"));
+    QCOMPARE(files.at(0).folder, QStringLiteral("主控"));
+    QVERIFY(files.at(0).remote.endsWith(QStringLiteral(":/固件/app.bin")));
+    QByteArray data;
+    QString error;
+    QVERIFY2(files.at(0).read(&data, &error), qPrintable(error));
+    QCOMPARE(data, QByteArray("DATA"));
+
+    // 再添加一次：只更新缓存，不重复
+    QTRY_VERIFY(add->isEnabled());
+    add->click();
+    QTRY_VERIFY(add->isEnabled());
+    QCOMPARE(files.count(), 1);
+}
+
+void TestRemoteUi::kindPickerOffersAllKinds()
+{
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    RemoteConnectionDialog dialog(&connections, RemoteConnection{});
+    for (const char *kind : {"dropbox", "googledrive", "box", "onedrive", "webdav", "ftp", "sftp", "smb", "sharepoint"}) {
+        auto *button = dialog.findChild<QPushButton *>(QStringLiteral("remoteKind_") + QLatin1String(kind));
+        QVERIFY2(button, kind);
+        QCOMPARE(button->isEnabled(), RemoteConnection::supportedKinds().contains(QLatin1String(kind)));
+    }
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    Theme::apply(app);
+    TestRemoteUi test;
+    return QTest::qExec(&test, argc, argv);
+}
+#include "tst_remoteui.moc"
