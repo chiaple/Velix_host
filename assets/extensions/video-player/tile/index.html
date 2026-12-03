@@ -66,7 +66,10 @@
       align-items: center;
       justify-content: center;
       padding: 12px;
-      background: var(--bg);
+      /* 选择视频时整块盖一层毛玻璃，后面的画面只剩模糊的颜色，不干扰卡片上的文字 */
+      background: color-mix(in srgb, var(--glass-tint) 40%, transparent);
+      -webkit-backdrop-filter: blur(22px) saturate(140%);
+      backdrop-filter: blur(22px) saturate(140%);
       z-index: 6;
       overflow-y: auto;
     }
@@ -80,7 +83,7 @@
       max-width: 480px;
       border: 1px solid var(--border);
       border-radius: 12px;
-      background: var(--surface);
+      background: color-mix(in srgb, var(--glass-tint) 55%, transparent);
       padding: 14px;
       display: flex;
       flex-direction: column;
@@ -376,7 +379,9 @@
       appearance: none;
       height: 4px;
       border-radius: 999px;
-      background: color-mix(in srgb, var(--text) 28%, transparent);
+      /* 已播放 / 当前音量的部分用强调色填满(--pct 由脚本按数值更新) */
+      background: linear-gradient(to right, var(--accent) 0, var(--accent) var(--pct, 0%),
+                  color-mix(in srgb, var(--text) 28%, transparent) var(--pct, 0%));
       outline: none;
       cursor: pointer;
     }
@@ -537,6 +542,15 @@
         volume: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>',
         muted: '<path class="solid" d="M11 5L6 9H2v6h4l5 4z"/><line x1="22" y1="9" x2="16" y2="15"/><line x1="16" y1="9" x2="22" y2="15"/>'
       };
+      function paintRange(el) {
+        var min = Number(el.min) || 0, max = Number(el.max) || 1;
+        var pct = max > min ? ((Number(el.value) - min) / (max - min)) * 100 : 0;
+        el.style.setProperty('--pct', Math.max(0, Math.min(100, pct)) + '%');
+      }
+      document.addEventListener('input', function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('range')) paintRange(ev.target);
+      });
+
       function setIcon(btn, name) {
         if (btn) btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>';
       }
@@ -605,6 +619,7 @@
         video.playbackRate = Number(prefs.playbackRate) || 1.0;
 
         volBar.value = String(video.volume);
+        paintRange(volBar);
         rateSel.value = String(video.playbackRate);
         btnLoop.classList.toggle('active', video.loop);
         btnMute.classList.toggle('active', video.muted);
@@ -899,6 +914,7 @@
         curTimeEl.textContent = fmtTime(video.currentTime);
         if (!isSeeking && isFinite(video.duration) && video.duration > 0)
           seekBar.value = String(Math.round((video.currentTime / video.duration) * 1000));
+        paintRange(seekBar);
       });
       video.addEventListener('error', function () {
         var code = video.error ? video.error.code : 0;
