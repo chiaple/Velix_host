@@ -48,6 +48,8 @@ public:
     // 移除某个来源登记的全部命令和动态命令组(扩展卸载时用)
     void removeSource(const QString &source);
     bool contains(const QString &id) const;
+    // 改固定命令显示的快捷键(扩展的快捷键登记后补上)。找不到返回 false
+    bool setKeyText(const QString &id, const QString &keyText);
 
     QList<Command> all() const;  // 固定命令和动态命令组按登记的先后排
     bool find(const QString &id, Command *out) const;
@@ -56,7 +58,8 @@ public:
     bool execute(const QString &id);
 
     // 按输入搜索：空输入 = 最近用过的在前，然后是其余全部(按登记顺序)；
-    // 有输入时按匹配程度排序(整个开头 > 词首 > 连续子串 > 依次出现的字母)，同分的最近用过的在前。
+    // 有输入时按匹配程度排序(整个开头 > 词首 > 连续子串 > 依次出现的字母)，同分的最近用过的在前；
+    // 名字对不上的再按命令 ID 找，排在后面。
     // 不可用的命令不列出
     QList<Match> search(const QString &text) const;
 

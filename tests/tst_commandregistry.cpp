@@ -52,6 +52,9 @@ void TestCommandRegistry::addAndExecute()
     QCOMPARE(executed.size(), 1);
     QVERIFY(!registry.execute("velix.missing"));
     QCOMPARE(registry.recent(), QStringList{"velix.connect"});
+    QVERIFY(registry.setKeyText("velix.connect", "F5"));
+    QCOMPARE(registry.search("").first().command.keyText, QStringLiteral("F5"));
+    QVERIFY(!registry.setKeyText("velix.missing", "F6"));
     QCOMPARE(make("a", "运行", "流程").label(), QStringLiteral("流程: 运行"));
 }
 
@@ -132,6 +135,12 @@ void TestCommandRegistry::fuzzyRanking()
     QVERIFY(CommandRegistry::matchScore("开始 / 停止录制", "停止") > CommandRegistry::matchScore("开始停止录制", "停止"));
     QVERIFY(CommandRegistry::matchScore("开始停止录制", "停止") > CommandRegistry::matchScore("停一下再止", "停止"));
     QCOMPARE(CommandRegistry::matchScore("abc", "abd"), -1);
+
+    // 名字对不上时按 ID 找(中文标题用英文搜)，排在名字匹配的后面
+    QCOMPARE(ids(registry.search("checkupd")), QStringList{"checkUpdates"});
+    registry.add(make("csvTools", "表格工具"));
+    QCOMPARE(ids(registry.search("csv")), (QStringList{"exportCsv", "csvTools"}));
+    QVERIFY(registry.search("csv").last().positions.isEmpty());
 
     // 同分的最近用过的在前
     registry.execute("exportConfig");

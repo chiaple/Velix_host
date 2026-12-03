@@ -125,6 +125,17 @@ bool CommandRegistry::contains(const QString &id) const
                        [&id](const Entry &entry) { return !entry.provider && entry.command.id == id; });
 }
 
+bool CommandRegistry::setKeyText(const QString &id, const QString &keyText)
+{
+    for (Entry &entry : m_entries) {
+        if (!entry.provider && entry.command.id == id) {
+            entry.command.keyText = keyText;
+            return true;
+        }
+    }
+    return false;
+}
+
 QList<CommandRegistry::Command> CommandRegistry::all() const
 {
     // 固定命令的 ID 先记下：动态命令跟它撞了不要(不管谁先登记)
@@ -251,8 +262,14 @@ QList<CommandRegistry::Match> CommandRegistry::search(const QString &text) const
                 labelPositions = titlePositions;
             }
         }
-        if (score < 0)
-            continue;
+        // 名字对不上时也按命令 ID 找(acme.readAll、velix.exportCsv)：中文标题也能用英文搜到，排在名字匹配的后面
+        if (score < 0) {
+            const int idScore = matchScore(command.id, query);
+            if (idScore < 0)
+                continue;
+            score = qMax(1, idScore / 4);
+            labelPositions.clear();
+        }
         result.append({command, score, labelPositions});
     }
     std::stable_sort(result.begin(), result.end(), [&recentRank](const Match &a, const Match &b) {
