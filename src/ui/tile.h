@@ -126,6 +126,8 @@ protected:
     void leaveEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
+    // 名字、✕、缩放把手、编号改成原生视图：内容是原生视图(网页)时，它们才能叠在内容上面而不是被盖住
+    void makeChromeNative();
 
 private:
     void rename();

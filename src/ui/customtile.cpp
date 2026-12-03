@@ -748,7 +748,7 @@ CustomTile::CustomTile(const QString &title,
     m_stack = new QStackedLayout(container);
     m_stack->setContentsMargins(0, 0, 0, 0);
 
-    // 默认全幅无边框，鼠标悬停时动态留出标题与缩放把手安全区
+    // 全幅无边框：鼠标悬停时名字、✕、缩放把手浮在网页上面，网页大小不变(变了视频之类的画面会跳)
     auto *webWrap = new QWidget(container);
     m_wrapLayout = new QVBoxLayout(webWrap);
     m_wrapLayout->setContentsMargins(0, 0, 0, 0);
@@ -795,6 +795,7 @@ CustomTile::CustomTile(const QString &title,
     m_stack->addWidget(webWrap);
     m_stack->addWidget(m_missingLabel);
     setContent(container);
+    makeChromeNative();
 
     connect(m_web, &WebViewHost::bridgeMessageReceived, this, &CustomTile::onBridgeMessage);
     connect(m_web, &WebViewHost::pageLoaded, this, [this] {
@@ -1038,10 +1039,7 @@ void CustomTile::syncHoverChrome(bool immediateCollapse)
 
     if (immediateCollapse) {
         m_leavePending = false;
-        if (m_chromeExpanded) {
-            m_chromeExpanded = false;
-            m_wrapLayout->setContentsMargins(0, 0, 0, 0);
-        }
+        m_chromeExpanded = false;
         setChromeVisible(false);
         return;
     }
@@ -1050,10 +1048,7 @@ void CustomTile::syncHoverChrome(bool immediateCollapse)
     const bool inside = isVisible() && isActiveWindow() && rect().contains(mapFromGlobal(QCursor::pos()));
     if (inside || (m_chromeExpanded && popupOpen)) {
         m_leavePending = false;
-        if (!m_chromeExpanded) {
-            m_chromeExpanded = true;
-            m_wrapLayout->setContentsMargins(2, 24, 2, isLayoutLocked() ? 2 : 12);
-        }
+        m_chromeExpanded = true;
         setChromeVisible(true);
         return;
     }
@@ -1065,10 +1060,7 @@ void CustomTile::syncHoverChrome(bool immediateCollapse)
     }
     if (m_leaveTimer.elapsed() >= 180) {
         m_leavePending = false;
-        if (m_chromeExpanded) {
-            m_chromeExpanded = false;
-            m_wrapLayout->setContentsMargins(0, 0, 0, 0);
-        }
+        m_chromeExpanded = false;
         setChromeVisible(false);
     }
 }

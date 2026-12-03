@@ -263,6 +263,14 @@ void Tile::setChromeVisible(bool visible)
     placeOverlays();
 }
 
+void Tile::makeChromeNative()
+{
+    for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip,
+                       static_cast<QWidget *>(m_badge)})
+        w->setAttribute(Qt::WA_NativeWindow);
+    placeOverlays();
+}
+
 void Tile::setLayoutLocked(bool locked)
 {
     m_layoutLocked = locked;
