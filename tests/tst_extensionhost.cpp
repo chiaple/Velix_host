@@ -1,0 +1,470 @@
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "comm/protocolparser.h"
+#include "data/channelstore.h"
+#include "data/commandregistry.h"
+#include "data/extensionhost.h"
+
+using Extension::Host;
+
+// 扩展宿主(#9 第 3 阶段)：运行扩展的 JS、velix.* 接口、权限、按需启动、超时停用
+class TestExtensionHost : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void init();
+    void cleanup();
+    void commandActivatesOnDemand();
+    void startupActivationAndTimers();
+    void permissionsEnforced();
+    void deviceSendNeedsApproval();
+    void timeoutDisablesExtension();
+    void exceptionKeepsExtensionAlive();
+    void storageAndConfiguration();
+    void deviceLinesAndChannelEvents();
+    void deactivateDisposesSubscriptions();
+    void crossExtensionCommandsAndBuiltIns();
+
+private:
+    // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
+    Extension::Manifest make(const QString &name, const QString &script, const QJsonObject &extra = {});
+    Host *newHost();
+    QStringList errors() const;
+
+    std::unique_ptr<QTemporaryDir> m_dir;
+    std::unique_ptr<CommandRegistry> m_registry;
+    std::unique_ptr<ChannelStore> m_channels;
+    std::unique_ptr<Host> m_host;
+    QList<QPair<Host::Level, QString>> m_messages;  // showMessage
+    QList<QPair<QString, QString>> m_logs;          // logMessage：(级别, 文字)
+    QList<QByteArray> m_sent;
+    bool m_connected = true;
+    bool m_approve = true;
+    int m_approvalAsked = 0;
+};
+
+void TestExtensionHost::init()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+    QCoreApplication::setApplicationName(QStringLiteral("extensionhost"));
+    QSettings().clear();
+    m_dir = std::make_unique<QTemporaryDir>();
+    m_registry = std::make_unique<CommandRegistry>();
+    m_channels = std::make_unique<ChannelStore>(1000);
+    m_messages.clear();
+    m_logs.clear();
+    m_sent.clear();
+    m_connected = true;
+    m_approve = true;
+    m_approvalAsked = 0;
+}
+
+void TestExtensionHost::cleanup()
+{
+    m_host.reset();
+    QSettings().clear();
+}
+
+Host *TestExtensionHost::newHost()
+{
+    m_host = std::make_unique<Host>(m_registry.get(), m_channels.get());
+    Host::Services services;
+    services.send = [this](const QByteArray &data, QString *error) {
+        if (!m_connected) {
+            *error = QStringLiteral("未连接");
+            return false;
+        }
+        m_sent.append(data);
+        return true;
+    };
+    services.isConnected = [this] { return m_connected; };
+    services.showMessage = [this](const Extension::Manifest &, Host::Level level, const QString &text) {
+        m_messages.append({level, text});
+    };
+    services.approve = [this](const Extension::Manifest &) {
+        ++m_approvalAsked;
+        return m_approve;
+    };
+    m_host->setServices(services);
+    m_host->setStorageDir(m_dir->filePath(QStringLiteral("storage")));
+    connect(m_host.get(), &Host::logMessage, this, [this](const QString &, Host::Level level, const QString &text) {
+        m_logs.append({level == Host::Level::Error ? QStringLiteral("error") : QStringLiteral("log"), text});
+    });
+    return m_host.get();
+}
+
+QStringList TestExtensionHost::errors() const
+{
+    QStringList result;
+    for (const auto &entry : m_logs) {
+        if (entry.first == QLatin1String("error"))
+            result.append(entry.second);
+    }
+    return result;
+}
+
+Extension::Manifest TestExtensionHost::make(const QString &name, const QString &script, const QJsonObject &extra)
+{
+    const QString dir = m_dir->filePath(name);
+    QDir().mkpath(dir);
+    QJsonObject json{{"id", "acme." + name}, {"name", name}, {"version", "1.0.0"}, {"main", "extension.js"}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        json.insert(it.key(), it.value());
+    QFile manifest(dir + "/manifest.json");
+    if (!manifest.open(QIODevice::WriteOnly))
+        qFatal("cannot write manifest");
+    manifest.write(QJsonDocument(json).toJson());
+    manifest.close();
+    QFile code(dir + "/extension.js");
+    if (!code.open(QIODevice::WriteOnly))
+        qFatal("cannot write script");
+    code.write(script.toUtf8());
+    code.close();
+    Extension::Manifest result;
+    QStringList problems;
+    if (!Extension::Manifest::load(dir, &result, &problems))
+        qWarning() << problems;
+    return result;
+}
+
+namespace {
+QJsonObject commands(const QStringList &ids, const QJsonObject &more = {})
+{
+    QJsonArray list;
+    for (const QString &id : ids)
+        list.append(QJsonObject{{"command", id}, {"title", "命令 " + id}});
+    QJsonObject contributes = more;
+    contributes.insert("commands", list);
+    return QJsonObject{{"contributes", contributes}};
+}
+} // namespace
+
+void TestExtensionHost::commandActivatesOnDemand()
+{
+    const QString script = QStringLiteral(
+        "var count = 0;\n"
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.hello', function (who) {\n"
+        "        count += 1;\n"
+        "        velix.window.showInformationMessage('你好 ' + (who || '世界') + ' ' + count);\n"
+        "        return count;\n"
+        "    }));\n"
+        "};\n");
+    Host *host = newHost();
+    host->load({make("hello", script, commands({"acme.hello"}))});
+    QVERIFY(!host->isActive("acme.hello"));
+    // 声明的命令进命令面板：分类没写时用扩展名
+    CommandRegistry::Command command;
+    QVERIFY(m_registry->find("acme.hello", &command));
+    QCOMPARE(command.label(), QStringLiteral("hello: 命令 acme.hello"));
+
+    QVERIFY(m_registry->execute("acme.hello"));  // 按需启动
+    QVERIFY(host->isActive("acme.hello"));
+    QCOMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().second, QStringLiteral("你好 世界 1"));
+    QVariant result;
+    QVERIFY(host->executeCommand("acme.hello", {"Velix"}, &result));
+    QCOMPARE(result.toInt(), 2);
+    QCOMPARE(m_messages.last().second, QStringLiteral("你好 Velix 2"));
+    QVERIFY(errors().isEmpty());
+
+    // 重新加载：命令换成新的一批
+    host->load({});
+    QVERIFY(!m_registry->find("acme.hello", nullptr));
+}
+
+void TestExtensionHost::startupActivationAndTimers()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function () {\n"
+        "    var ticks = 0;\n"
+        "    var id = setInterval(function () {\n"
+        "        ticks += 1;\n"
+        "        if (ticks === 3) { clearInterval(id); velix.window.showInformationMessage('ticks ' + ticks); }\n"
+        "    }, 10);\n"
+        "    var never = setTimeout(function () { velix.window.showErrorMessage('不应执行'); }, 20);\n"
+        "    clearTimeout(never);\n"
+        "    setTimeout(function () { console.log('一次', {a: 1}); }, 0);\n"
+        "};\n");
+    Host *host = newHost();
+    host->load({make("timers", script, {{"activationEvents", QJsonArray{"onStartup"}}})});
+    QVERIFY(!host->isActive("acme.timers"));  // 下一轮事件循环才启动
+    QTRY_VERIFY(host->isActive("acme.timers"));
+    QTRY_COMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().second, QStringLiteral("ticks 3"));
+    QTRY_VERIFY(!m_logs.isEmpty());
+    QCOMPARE(m_logs.first().second, QStringLiteral("一次 {\"a\":1}"));
+    QTest::qWait(60);
+    QCOMPARE(m_messages.size(), 1);  // 清掉的定时器没有执行
+}
+
+void TestExtensionHost::permissionsEnforced()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.read', function () {\n"
+        "        return velix.channels.list().length;\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.store', function () {\n"
+        "        velix.storage.set('x', 1);\n"
+        "    }));\n"
+        "};\n");
+    Host *host = newHost();
+    host->load({make("noperm", script, commands({"acme.read", "acme.store"}))});
+    QString error;
+    QVERIFY(!host->executeCommand("acme.read", {}, nullptr, &error));
+    QVERIFY2(error.contains("channels:read"), qPrintable(error));
+    QVERIFY(!host->executeCommand("acme.store", {}, nullptr, &error));
+    QVERIFY2(error.contains("storage"), qPrintable(error));
+    QVERIFY(host->isActive("acme.noperm"));  // 异常不停用扩展
+    QCOMPARE(m_approvalAsked, 0);            // 没有危险权限不用问
+
+    // 命令 ID 必须以发布者开头
+    const QString bad = QStringLiteral(
+        "exports.activate = function () { velix.commands.registerCommand('other.x', function () {}); };");
+    host->load({make("badid", bad, {{"activationEvents", QJsonArray{"onStartup"}}})});
+    QTRY_COMPARE(host->status("acme.badid").state, Host::State::Failed);
+    QVERIFY2(host->status("acme.badid").lastError.contains("acme."), qPrintable(host->status("acme.badid").lastError));
+}
+
+void TestExtensionHost::deviceSendNeedsApproval()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.send', function () {\n"
+        "        velix.device.send('AT\\r\\n');\n"
+        "        velix.device.send([0xAA, 0x55, 0x101]);\n"
+        "        velix.device.send(new Uint8Array([1, 2]).buffer);\n"
+        "        return velix.device.isConnected();\n"
+        "    }));\n"
+        "};\n");
+    Host *host = newHost();
+    QJsonObject extra = commands({"acme.send"});
+    extra.insert("permissions", QJsonArray{"device:send"});
+    host->load({make("sender", script, extra)});
+
+    m_approve = false;
+    QString error;
+    QVERIFY(!host->executeCommand("acme.send", {}, nullptr, &error));
+    QVERIFY2(error.contains("授权"), qPrintable(error));
+    QCOMPARE(m_approvalAsked, 1);
+    QVERIFY(m_sent.isEmpty());
+    QVERIFY(!host->executeCommand("acme.send", {}, nullptr, &error));
+    QCOMPARE(m_approvalAsked, 1);  // 这次运行里不再问
+
+    m_approve = true;
+    host->load({make("sender", script, extra)});  // 重新加载：重新问
+    QVariant connected;
+    QVERIFY2(host->executeCommand("acme.send", {}, &connected, &error), qPrintable(error));
+    QCOMPARE(m_approvalAsked, 2);
+    QCOMPARE(m_sent, (QList<QByteArray>{"AT\r\n", QByteArray("\xAA\x55\x01"), QByteArray("\x01\x02")}));
+    QCOMPARE(connected.toBool(), true);
+
+    // 发送失败(没连接)：在扩展里是异常，原因原样带回
+    m_connected = false;
+    QVERIFY(!host->executeCommand("acme.send", {}, nullptr, &error));
+    QVERIFY2(error.contains("未连接"), qPrintable(error));
+}
+
+void TestExtensionHost::timeoutDisablesExtension()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.spin', function () { while (true) {} }));\n"
+        "};\n");
+    Host *host = newHost();
+    QSignalSpy changed(host, &Host::stateChanged);
+    host->load({make("spin", script, commands({"acme.spin"}))});
+    QElapsedTimer timer;
+    timer.start();
+    QString error;
+    QVERIFY(!host->executeCommand("acme.spin", {}, nullptr, &error));
+    QVERIFY(timer.elapsed() < Host::kCallTimeoutMs + 3000);
+    QVERIFY2(error.contains("停用"), qPrintable(error));
+    QCOMPARE(host->status("acme.spin").state, Host::State::Failed);
+    QVERIFY(!errors().isEmpty());
+    // 停用的扩展的命令在命令面板里不再列出
+    QVERIFY(m_registry->search("acme.spin").isEmpty());
+    QVERIFY(!host->executeCommand("acme.spin", {}, nullptr, &error));
+}
+
+void TestExtensionHost::exceptionKeepsExtensionAlive()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.boom', function () {\n"
+        "        throw new Error('坏了');\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.later', function () {\n"
+        "        return Promise.reject(new Error('异步坏了'));\n"
+        "    }));\n"
+        "};\n");
+    Host *host = newHost();
+    host->load({make("boom", script, commands({"acme.boom", "acme.later"}))});
+    QString error;
+    QVERIFY(!host->executeCommand("acme.boom", {}, nullptr, &error));
+    QVERIFY2(error.contains("第 3 行") && error.contains("坏了"), qPrintable(error));  // 行号对得上文件
+    QVERIFY(host->isActive("acme.boom"));
+    QVERIFY(host->executeCommand("acme.later"));
+    QTRY_VERIFY(errors().join('\n').contains("异步坏了"));
+
+    // 启动时就出错：状态是失败，写明原因
+    host->load({make("broken", "exports.activate = function () { nope(); };",
+                     {{"activationEvents", QJsonArray{"onStartup"}}})});
+    QTRY_COMPARE(host->status("acme.broken").state, Host::State::Failed);
+    QVERIFY(host->status("acme.broken").lastError.contains("nope"));
+}
+
+void TestExtensionHost::storageAndConfiguration()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.bump', function () {\n"
+        "        var n = velix.storage.get('n', 0) + 1;\n"
+        "        velix.storage.set('n', n);\n"
+        "        velix.storage.set('obj', {list: [1, 2], name: '温度'});\n"
+        "        return n;\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.cfg', function (value) {\n"
+        "        if (value !== undefined) velix.configuration.update('acme.slaveId', value);\n"
+        "        return velix.configuration.get('acme.slaveId');\n"
+        "    }));\n"
+        "};\n");
+    QJsonObject extra = commands({"acme.bump", "acme.cfg"},
+                                 {{"configuration", QJsonArray{QJsonObject{{"key", "acme.slaveId"}, {"type", "number"},
+                                                                           {"title", "从站地址"}, {"default", 1}}}}});
+    extra.insert("permissions", QJsonArray{"storage"});
+    Host *host = newHost();
+    host->load({make("store", script, extra)});
+    QVariant result;
+    QVERIFY(host->executeCommand("acme.bump", {}, &result));
+    QCOMPARE(result.toInt(), 1);
+    host->load({make("store", script, extra)});  // 重新加载后还在
+    QVERIFY(host->executeCommand("acme.bump", {}, &result));
+    QCOMPARE(result.toInt(), 2);
+    QFile saved(m_dir->filePath("storage/acme.store.json"));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(QJsonDocument::fromJson(saved.readAll()).object().value("obj").toObject().value("name").toString(),
+             QStringLiteral("温度"));
+
+    QVERIFY(host->executeCommand("acme.cfg", {}, &result));
+    QCOMPARE(result.toInt(), 1);  // 默认值
+    QVERIFY(host->executeCommand("acme.cfg", {5}, &result));
+    QCOMPARE(result.toInt(), 5);
+    QCOMPARE(host->configuration("acme.store", "acme.slaveId").toInt(), 5);
+    QString error;
+    QVERIFY(!host->executeCommand("acme.cfg", {"abc"}, &result, &error));  // 类型不对
+    QVERIFY2(error.contains("数字"), qPrintable(error));
+    QVERIFY(!host->updateConfiguration("acme.store", "acme.unknown", 1, &error));
+    QVERIFY(host->updateConfiguration("acme.store", "acme.slaveId", QJsonValue::Null));  // 恢复默认
+    QCOMPARE(host->configuration("acme.store", "acme.slaveId").toInt(), 1);
+}
+
+void TestExtensionHost::deviceLinesAndChannelEvents()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.device.onDidReceiveLine(function (line) {\n"
+        "        if (line.indexOf('OK') === 0) velix.window.showInformationMessage('收到 ' + line);\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.channels.onDidUpdate(function (e) {\n"
+        "        var temp = velix.channels.latest('温度');\n"
+        "        velix.window.showInformationMessage('温度 ' + temp + ' 共 ' + velix.channels.list().length + ' 路');\n"
+        "    }));\n"
+        "};\n");
+    QJsonObject extra{{"activationEvents", QJsonArray{"onStartup"}},
+                      {"permissions", QJsonArray{"terminal:read", "channels:read"}}};
+    Host *host = newHost();
+    host->load({make("watch", script, extra)});
+    QTRY_VERIFY(host->isActive("acme.watch"));
+    host->notifyLine("ERROR");
+    host->notifyLine("OK 1");
+    QCOMPARE(m_messages.size(), 1);
+    QCOMPARE(m_messages.first().second, QStringLiteral("收到 OK 1"));
+
+    m_channels->applyMeta({ChannelMeta{QStringLiteral("温度"), QStringLiteral("℃")}});
+    m_channels->appendFrames({{20.5f}, {21.5f}});
+    QTRY_COMPARE(m_messages.size(), 2);
+    QCOMPARE(m_messages.last().second, QStringLiteral("温度 21.5 共 1 路"));
+    QTest::qWait(Host::kChannelEventIntervalMs * 3);
+    QCOMPARE(m_messages.size(), 2);  // 没有新数据不再通知
+}
+
+void TestExtensionHost::deactivateDisposesSubscriptions()
+{
+    const QString script = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.a', function () { return 1; }));\n"
+        "    context.subscriptions.push({ dispose: function () { velix.window.showInformationMessage('清理'); } });\n"
+        "};\n"
+        "exports.deactivate = function () { velix.window.showInformationMessage('停用'); };\n");
+    Host *host = newHost();
+    host->load({make("life", script, commands({"acme.a"}))});
+    QVERIFY(host->executeCommand("acme.a"));
+    host->deactivate("acme.life");
+    QVERIFY(!host->isActive("acme.life"));
+    QCOMPARE(m_messages.size(), 2);
+    QCOMPARE(m_messages.at(0).second, QStringLiteral("停用"));
+    QCOMPARE(m_messages.at(1).second, QStringLiteral("清理"));
+    // 命令还声明着：再执行就重新启动
+    QVERIFY(host->executeCommand("acme.a"));
+    QVERIFY(host->isActive("acme.life"));
+}
+
+void TestExtensionHost::crossExtensionCommandsAndBuiltIns()
+{
+    const QString provider = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.sum', function (a, b) {\n"
+        "        return {total: a + b};\n"
+        "    }));\n"
+        "};\n");
+    const QString user = QStringLiteral(
+        "exports.activate = function (context) {\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.use', function () {\n"
+        "        var r = velix.commands.executeCommand('acme.sum', 2, 3);\n"
+        "        var queued = velix.commands.executeCommand('velix.builtin');\n"
+        "        var ids = velix.commands.getCommands();\n"
+        "        return r.total * 10 + (queued ? 1 : 0) + (ids.indexOf('acme.sum') >= 0 ? 100 : 0);\n"
+        "    }));\n"
+        "    context.subscriptions.push(velix.commands.registerCommand('acme.flow', function () {\n"
+        "        velix.commands.executeCommand('velix.flow.run:x');\n"
+        "    }));\n"
+        "};\n");
+    int builtinRuns = 0;
+    CommandRegistry::Command builtin;
+    builtin.id = "velix.builtin";
+    builtin.title = "内置";
+    builtin.run = [&builtinRuns] { ++builtinRuns; };
+    m_registry->add(builtin);
+    builtin.id = "velix.flow.run:x";
+    m_registry->add(builtin);
+
+    Host *host = newHost();
+    host->load({make("provider", provider, commands({"acme.sum"})), make("user", user, commands({"acme.use", "acme.flow"}))});
+    QVariant result;
+    QString error;
+    QVERIFY2(host->executeCommand("acme.use", {}, &result, &error), qPrintable(error));
+    QCOMPARE(result.toInt(), 151);
+    QVERIFY(host->isActive("acme.provider"));  // 被调用时按需启动
+    QCOMPARE(builtinRuns, 0);                  // 内置命令排到扩展代码结束后
+    QTRY_COMPARE(builtinRuns, 1);
+    // 运行流程要 automation 权限
+    QVERIFY(!host->executeCommand("acme.flow", {}, nullptr, &error));
+    QVERIFY2(error.contains("automation"), qPrintable(error));
+    QTest::qWait(20);
+    QCOMPARE(builtinRuns, 1);
+}
+
+QTEST_GUILESS_MAIN(TestExtensionHost)
+#include "tst_extensionhost.moc"

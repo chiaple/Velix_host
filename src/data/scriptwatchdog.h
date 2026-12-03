@@ -21,8 +21,9 @@ class ScriptWatchdog : private QThread
 public:
     ~ScriptWatchdog() override;
 
-    // 在看门狗的保护下执行 operation(里面调用户脚本)。超过 timeoutMs()(默认 100 ms)就打断脚本，error 里写原因，返回 false
-    bool execute(QJSEngine *engine, const std::function<void()> &operation, QString &error);
+    // 在看门狗的保护下执行 operation(里面调用户脚本)。超过 timeoutMs()(默认 100 ms)就打断脚本，error 里写原因，返回 false。
+    // limitMs > 0 时用它作这一次的上限(扩展的命令可以比 function 的每帧计算慢得多)
+    bool execute(QJSEngine *engine, const std::function<void()> &operation, QString &error, int limitMs = 0);
 
     // 超时上限，所有看门狗共用。程序里一直是默认的 100 ms；单元测试里放宽一些：
     // 机器忙(十几个测试一起跑)时 JS 引擎第一次加载脚本可能就超过 100 ms，被误当成死循环

@@ -9,12 +9,13 @@ ScriptWatchdog::~ScriptWatchdog()
     wait();
 }
 
-bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &operation, QString &error)
+bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &operation, QString &error, int limitMs)
 {
 #ifdef Q_OS_WASM
     // 单线程网页版没有独立看门狗，不能假装具有超时保护。
     Q_UNUSED(engine);
     Q_UNUSED(operation);
+    Q_UNUSED(limitMs);
     error = QObject::tr("网页版暂不支持受保护的 function 脚本，请使用桌面版");
     return false;
 #else
@@ -24,7 +25,7 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
             start();
         engine->setInterrupted(false);
         m_engine = engine;
-        m_deadline = QDeadlineTimer(timeoutMs());
+        m_deadline = QDeadlineTimer(limitMs > 0 ? limitMs : timeoutMs());
         ++m_generation;
         // 只在看门狗线程闲着(没在计时)时叫醒它。它正在计时的话，截止时间只会往后挪，
         // 等它到点醒来发现换了一次(generation 变了)，再按新的截止时间接着等。
@@ -38,7 +39,7 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
     m_engine = nullptr;
     ++m_generation;
     if (engine->isInterrupted())
-        error = QObject::tr("脚本执行超过 %1 ms，已暂停；请检查死循环或减少计算量").arg(timeoutMs());
+        error = QObject::tr("脚本执行超过 %1 ms，已暂停；请检查死循环或减少计算量").arg(limitMs > 0 ? limitMs : timeoutMs());
     return error.isEmpty();
 #endif
 }
