@@ -335,6 +335,8 @@ private:
     CommandPalette *m_commandPalette = nullptr;
     Extension::Host *m_extensionHost = nullptr;    // 运行扩展的 JS(mainwindow_extensions.cpp)
     QList<QAction *> m_extensionKeyActions;        // 扩展 contributes.keybindings 的快捷键，重新加载时换掉
+    bool m_runningExtensionStep = false;
+    bool m_extensionsLoaded = false;  // 第一次显示时加载过扩展了  // 正在执行流程里的扩展步骤：扩展发送不受「流程运行期间手动发送」限制
     QLabel *m_stateLabel = nullptr;
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;

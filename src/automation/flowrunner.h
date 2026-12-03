@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 #include <memory>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "automation/bytepattern.h"
 #include "automation/flow.h"
 #include "automation/variables.h"
+#include "data/extension.h"
 
 class QJSEngine;
 class ScriptWatchdog;
@@ -30,6 +32,10 @@ public:
     ChannelReader reader;
     Q_INVOKABLE double value(const QString &name) const;
 };
+} // namespace Automation
+
+namespace Automation {
+using ExtensionStepCall = Extension::StepCall;  // 扩展步骤(#9)的一次调用
 } // namespace Automation
 
 class QTimer;
@@ -127,6 +133,8 @@ signals:
     void channelSendRequested(const QString &action, const QString &profile, bool *ok, QString *error);
     void sendRequested(const QByteArray &data, const QString &shown);
     void keptVariableChanged(const QString &name, const QString &value);
+    // 扩展步骤：同线程直接连接，接的人当场执行并填好 call(没人接就按「没有扩展提供这个步骤」失败)
+    void extensionStepRequested(Extension::StepCall *call);
     // 要传文件区里的文件 file(fileBy：按名字 / 标签 / 都找)。
     // ownOptions 为 false(老流程没设)用老版本在文件上设的传输方式，否则用 options(TransferOptions 的 JSON)。
     // fileBy 放在最后：只接前三个参数的槽照样能连(Qt 允许槽比信号少几个参数)

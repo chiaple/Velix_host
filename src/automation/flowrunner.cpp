@@ -589,6 +589,41 @@ void FlowRunner::execute(const Step &step)
     case Step::Type::Http:
         startExternal(step);
         return;
+    case Step::Type::Extension: {
+        ExtensionStepCall call;
+        call.step = step.extensionStep;
+        for (const auto &[name, value] : step.extensionArgs)
+            call.args.insert(name, expand(value));
+        for (auto it = m_vars.cbegin(); it != m_vars.cend(); ++it)
+            call.vars.insert(it.key(), it.value());
+        call.line = m_lastLine;
+        emit extensionStepRequested(&call);
+        for (const QString &text : std::as_const(call.logs))
+            emit logMessage(tr("%1：%2").arg(step.id.isEmpty() ? step.extensionStep : step.id, text));
+        for (auto it = call.changedVars.cbegin(); it != call.changedVars.cend(); ++it) {
+            if (!isValidVariableName(it.key()))
+                continue;
+            assign(it.key(), it.value());
+            emit logMessage(tr("变量 %1 = %2").arg(it.key(), it.value()));
+        }
+        QString error;
+        if (!call.handled)
+            error = tr("没有已加载的扩展提供步骤 %1(请检查扩展是否已安装并启用)").arg(step.extensionStep);
+        else if (!call.ok)
+            error = call.error.isEmpty() ? tr("步骤 %1 返回了 false").arg(step.extensionStep) : call.error;
+        if (!error.isEmpty()) {
+            if (step.continueOnFail)
+                emit logMessage(tr("%1，按配置继续往下").arg(error), QStringLiteral("warning"));
+            else
+                finishFrame(Result::Failed, error);
+            return;
+        }
+        if (!step.saveAs.isEmpty()) {
+            assign(step.saveAs, call.result);
+            emit logMessage(tr("变量 %1 = %2").arg(step.saveAs, call.result));
+        }
+        return;
+    }
     case Step::Type::Script: {
         QString error;
         if (!runScript(step, &error)) {

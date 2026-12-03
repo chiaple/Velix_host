@@ -397,6 +397,23 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             break;
         }
 
+        case Step::Type::Extension: {
+            QString line = prefix;
+            if (!step.saveAs.isEmpty())
+                line += QStringLiteral("%1 = ").arg(step.saveAs);
+            line += QStringLiteral("ext %1").arg(quote(step.extensionStep));
+            if (!step.extensionArgs.isEmpty()) {
+                QStringList args;
+                for (const auto &[name, value] : step.extensionArgs)
+                    args.append(QStringLiteral("%1 = %2").arg(name, quote(value)));
+                line += QStringLiteral("(%1)").arg(args.join(QStringLiteral(", ")));
+            }
+            if (step.continueOnFail)
+                line += QStringLiteral(" on_fail continue");
+            lines.append(line);
+            break;
+        }
+
         case Step::Type::Script: {
             QString head = prefix;
             if (!step.saveAs.isEmpty())

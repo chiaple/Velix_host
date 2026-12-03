@@ -1,4 +1,5 @@
 #include "automation/describe.h"
+#include "automation/extensionsteps.h"
 
 #include <QObject>
 #include <functional>
@@ -94,6 +95,7 @@ QString stepTypeTitle(Step::Type type)
     case Step::Type::Script: return QObject::tr("执行脚本");
     case Step::Type::Break: return QObject::tr("跳出循环");
     case Step::Type::Continue: return QObject::tr("继续循环");
+    case Step::Type::Extension: return QObject::tr("扩展步骤");
     }
     return QString();
 }
@@ -361,6 +363,32 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (!step.codeAs.isEmpty())
             return QStringLiteral("%1 = %2").arg(step.codeAs, body);
         return body;
+    }
+    case Step::Type::Extension: {
+        // 「读寄存器：地址 = 1、模式 = RTU」；扩展没加载时用步骤类型
+        const std::optional<ExtensionSteps::Info> info = ExtensionSteps::find(step.extensionStep);
+        const QString title = info ? info->step.title : step.extensionStep;
+        // 先按扩展声明的顺序列，再列没声明的
+        QStringList args;
+        QStringList listed;
+        if (info) {
+            for (const Extension::StepParam &param : info->step.params) {
+                for (const auto &[name, value] : step.extensionArgs) {
+                    if (name == param.name) {
+                        args.append(QStringLiteral("%1 = %2").arg(param.title.isEmpty() ? name : param.title, value));
+                        listed.append(name);
+                    }
+                }
+            }
+        }
+        for (const auto &[name, value] : step.extensionArgs) {
+            if (!listed.contains(name))
+                args.append(QStringLiteral("%1 = %2").arg(name, value));
+        }
+        QString text = args.isEmpty() ? title : QObject::tr("%1：%2").arg(title, args.join(QStringLiteral("、")));
+        if (!info)
+            text += QObject::tr("(扩展未加载)");
+        return step.saveAs.isEmpty() ? text : QStringLiteral("%1 = %2").arg(step.saveAs, text);
     }
     case Step::Type::Script: {
         // 第一行不空的代码，太长截掉

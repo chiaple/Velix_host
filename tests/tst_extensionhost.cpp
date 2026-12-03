@@ -35,6 +35,7 @@ private slots:
     void deactivateDisposesSubscriptions();
     void crossExtensionCommandsAndBuiltIns();
     void viewMessaging();
+    void flowSteps();
 
 private:
     // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
@@ -525,3 +526,89 @@ void TestExtensionHost::viewMessaging()
 
 QTEST_GUILESS_MAIN(TestExtensionHost)
 #include "tst_extensionhost.moc"
+
+// 流程步骤：handler 文件导出 run(args, ctx)，没有 main 的扩展也能用
+void TestExtensionHost::flowSteps()
+{
+    const QString dir = m_dir->filePath("steps");
+    QDir().mkpath(dir);
+    QFile handler(dir + "/steps.js");
+    if (!handler.open(QIODevice::WriteOnly))
+        qFatal("cannot write handler");
+    handler.write(
+        "var calls = 0;\n"
+        "exports.run = function (args, ctx) {\n"
+        "    calls++;\n"
+        "    if (args.mode === 'fail') return false;\n"
+        "    if (args.mode === 'throw') throw new Error('寄存器超时');\n"
+        "    if (args.mode === 'async') return Promise.resolve(1);\n"
+        "    if (args.mode === 'send') { velix.device.send('READ ' + args.address + '\\n'); return; }\n"
+        "    ctx.vars.COUNT = (ctx.vars.COUNT || 0) + 1;\n"
+        "    ctx.log('地址', args.address, typeof args.address, args.verbose, ctx.line);\n"
+        "    return {value: args.address + 1, calls: calls, sn: ctx.vars.SN};\n"
+        "};\n");
+    handler.close();
+    QFile other(dir + "/other.js");
+    if (!other.open(QIODevice::WriteOnly))
+        qFatal("cannot write handler");
+    other.write("exports.nothing = 1;\n");
+    other.close();
+    const QJsonArray params{QJsonObject{{"name", "address"}, {"type", "number"}},
+                            QJsonObject{{"name", "verbose"}, {"type", "boolean"}},
+                            QJsonObject{{"name", "mode"}, {"type", "string"}}};
+    const QJsonObject extra{{"main", ""}, {"permissions", QJsonArray{"device:send"}},
+                            {"contributes", QJsonObject{{"flowSteps", QJsonArray{
+                                QJsonObject{{"type", "acme.readReg"}, {"title", "读寄存器"}, {"handler", "steps.js"}, {"params", params}},
+                                QJsonObject{{"type", "acme.broken"}, {"title", "坏的"}, {"handler", "other.js"}}}}}}};
+    Host *host = newHost();
+    host->load({make("steps", QString(), extra)});
+    QVERIFY(host->providesFlowStep("acme.readReg"));
+    QVERIFY(!host->isActive("acme.steps"));
+
+    auto run = [host](const QVariantMap &args, const QHash<QString, QString> &vars = {}) {
+        Extension::StepCall call;
+        call.step = QStringLiteral("acme.readReg");
+        call.args = args;
+        call.vars = vars;
+        call.line = QStringLiteral("OK");
+        host->runFlowStep(&call);
+        return call;
+    };
+    Extension::StepCall call = run({{"address", "16"}, {"verbose", "true"}}, {{"SN", "007"}, {"COUNT", "2"}});
+    QVERIFY(call.handled);
+    QVERIFY2(call.ok, qPrintable(call.error));
+    QVERIFY(host->isActive("acme.steps"));  // 用到时启动
+    // 数字参数是数字(16 + 1)，对象返回值写成 JSON；SN 没动过不交回去，COUNT 改了
+    QCOMPARE(QJsonDocument::fromJson(call.result.toUtf8()).object(),
+             (QJsonObject{{"value", 17}, {"calls", 1}, {"sn", 7}}));
+    QCOMPARE(call.changedVars, (QHash<QString, QString>{{"COUNT", "3"}}));
+    QCOMPARE(call.logs, QStringList{"地址 16 number true OK"});
+    // 同一个文件只执行一次：calls 累加
+    call = run({{"address", "1"}});
+    QVERIFY(call.result.contains("\"calls\":2"));
+
+    call = run({{"mode", "fail"}});
+    QVERIFY(call.handled && !call.ok && call.error.isEmpty());
+    call = run({{"mode", "throw"}});
+    QVERIFY(!call.ok);
+    QVERIFY2(call.error.contains("寄存器超时"), qPrintable(call.error));
+    QVERIFY(host->isActive("acme.steps"));  // 普通异常不停用
+    call = run({{"mode", "async"}});
+    QVERIFY(!call.ok);
+    QVERIFY(call.error.contains("Promise"));
+    call = run({{"mode", "send"}, {"address", "5"}});
+    QVERIFY(call.ok);
+    QCOMPARE(call.result, QString());
+    QCOMPARE(m_sent, QList<QByteArray>{"READ 5\n"});
+
+    Extension::StepCall broken;
+    broken.step = QStringLiteral("acme.broken");
+    host->runFlowStep(&broken);
+    QVERIFY(broken.handled && !broken.ok);
+    QVERIFY2(broken.error.contains("run"), qPrintable(broken.error));
+
+    Extension::StepCall unknown;
+    unknown.step = QStringLiteral("other.step");
+    host->runFlowStep(&unknown);
+    QVERIFY(!unknown.handled);
+}

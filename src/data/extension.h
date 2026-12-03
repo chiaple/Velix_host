@@ -1,11 +1,13 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QList>
 #include <QSize>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 struct AppPlugin;
 struct CustomProtocolDefinition;
@@ -93,6 +95,21 @@ struct FlowStep
     QString handler;  // JS 文件
     QString description;
     QList<StepParam> params;
+};
+
+// 流程运行到扩展步骤时的一次调用：流程引擎填前四项，扩展宿主运行 run(args, ctx) 后填后面的
+struct StepCall
+{
+    QString step;          // acme.readReg
+    QVariantMap args;      // 参数，${变量} 已经换成值(文字)；宿主按声明的类型转成数字、true / false
+    QHash<QString, QString> vars;  // 运行中变量现在的值(ctx.vars)
+    QString line;          // 最近等到的那一行(ctx.line)
+    bool handled = false;  // 有扩展提供这个步骤
+    bool ok = false;
+    QString result;        // 返回值写成的文字(存进 saveAs)
+    QHash<QString, QString> changedVars;  // ctx.vars 里改了的
+    QStringList logs;      // ctx.log 写的
+    QString error;
 };
 
 // function：script 是一个 function 脚本(定义 tick)，用户新建 function 时可以从这里选，代码复制进 function

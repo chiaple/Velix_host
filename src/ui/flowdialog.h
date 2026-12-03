@@ -53,7 +53,7 @@ private:
     void addStepList(std::vector<Automation::Step> *steps, const QString &numberPrefix, QVBoxLayout *layout);
     QWidget *createStepCard(std::vector<Automation::Step> *steps, int index, const QString &number);
     QWidget *createAddButton(std::vector<Automation::Step> *steps);
-    void addStep(std::vector<Automation::Step> *steps, Automation::Step::Type type);
+    void addStep(std::vector<Automation::Step> *steps, Automation::Step::Type type, const QString &extensionStep = {});
     bool editStep(Automation::Step &step);  // 打开步骤对话框，点了确定返回 true
     void save();
 

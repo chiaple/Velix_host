@@ -3,6 +3,7 @@
 #include "ui/mainwindow.h"
 
 #include "automation/automationstore.h"
+#include "automation/extensionsteps.h"
 #include "automation/flowrunner.h"
 #include "comm/customprotocolstore.h"
 #include "comm/streamdecoder.h"
@@ -92,8 +93,9 @@ void MainWindow::setupExtensions()
             *error = tr("未连接设备，无法发送");
             return false;
         }
-        // 「流程运行期间手动发送」为「发送前确认」时不弹窗(扩展代码在看门狗计时中，不能等用户)，直接拒绝
-        if (m_runner->isRunning()
+        // 「流程运行期间手动发送」为「发送前确认」时不弹窗(扩展代码在看门狗计时中，不能等用户)，直接拒绝。
+        // 流程自己的扩展步骤发送是流程的一部分，不受限
+        if (m_runner->isRunning() && !m_runningExtensionStep
             && m_automation->manualSend() != Automation::AutomationStore::ManualSend::Allow) {
             *error = tr("流程正在运行，扩展不能发送(可在「自动化」→「运行设置」中改为「直接发送」)");
             return false;
@@ -134,6 +136,12 @@ void MainWindow::setupExtensions()
     connect(pages, &ExtensionPages::Hub::pageOpened, m_extensionHost, &Extension::Host::viewOpened);
     connect(pages, &ExtensionPages::Hub::messageFromPage, m_extensionHost, &Extension::Host::deliverViewMessage);
     connect(m_extensionHost, &Extension::Host::viewMessage, pages, &ExtensionPages::Hub::messageToPage);
+    // 流程运行到扩展步骤：交给扩展宿主(同线程直接调用，当场填好结果)
+    connect(m_runner, &Automation::FlowRunner::extensionStepRequested, this, [this](Extension::StepCall *call) {
+        m_runningExtensionStep = true;
+        m_extensionHost->runFlowStep(call);
+        m_runningExtensionStep = false;
+    });
     // 退出前先停用扩展(调 deactivate)，这时主窗口还完整
     connect(qApp, &QCoreApplication::aboutToQuit, m_extensionHost, &Extension::Host::unloadAll);
 
@@ -245,6 +253,13 @@ void MainWindow::reloadExtensions()
         }
     }
     m_customProtocols->setProvided(protocols);
+    // 流程步骤：流程编辑窗口的「添加步骤」、步骤说明、AI 助手从这里查
+    QList<Automation::ExtensionSteps::Info> steps;
+    for (const Extension::Manifest &manifest : std::as_const(usable)) {
+        for (const Extension::FlowStep &step : manifest.contributes.flowSteps)
+            steps.append({step, manifest.id, manifest.name});
+    }
+    Automation::ExtensionSteps::setAll(steps);
     refreshProtocolBox();
     FunctionDialog::setExtensionExamples(functionExamples);
 

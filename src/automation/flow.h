@@ -45,6 +45,7 @@ struct Step
         Script,    // 运行脚本：一段 JavaScript，读写变量(vars.名字)、看最近一行(line)、读通道(ch)，return false 算失败
         Break,     // 跳出当前所在的最内层循环
         Continue,  // 跳过当前循环体剩余步骤，直接进入下一轮判断
+        Extension, // 扩展提供的步骤(#9)：交给声明它的扩展的 run(args, ctx)，返回值存进 saveAs
     };
 
     static constexpr int kMaxRepeat = 100000;  // 循环次数上限
@@ -143,6 +144,11 @@ struct Step
     QString codeAs;
     // Script：代码。里面不用 ${变量}(会跟 JavaScript 的模板字符串打架)，用 vars.名字
     QString code;
+
+    // Extension：扩展声明的步骤类型(acme.readReg)和参数(参数名, 值，值可以带 ${变量})。
+    // 用 saveAs(返回值)、continueOnFail
+    QString extensionStep;
+    QList<QPair<QString, QString>> extensionArgs;
 
     // 读配置。where 是这一步的位置，出错时拼进 error，比如"第 2 步(if) → then 第 1 步"
     static bool fromJson(const QJsonObject &json, Step &out, const QString &where, QString *error);

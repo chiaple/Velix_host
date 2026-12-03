@@ -10,6 +10,7 @@
 #include <QJSEngine>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJSValueIterator>
 #include <QPointer>
 #include <QSaveFile>
 #include <QSettings>
@@ -132,6 +133,24 @@ const char kPrelude[] = R"JS(
 })
 )JS";
 
+// 返回值写成文字存进变量：整数不带 .0，对象 / 数组写成 JSON
+QString resultText(const QJSValue &value)
+{
+    if (value.isUndefined() || value.isNull())
+        return QString();
+    if (value.isBool())
+        return value.toBool() ? QStringLiteral("true") : QStringLiteral("false");
+    if (value.isNumber()) {
+        const double number = value.toNumber();
+        if (std::isfinite(number) && number == std::floor(number) && std::abs(number) < 1e15)
+            return QString::number(qint64(number));
+        return QString::number(number, 'g', 15);
+    }
+    if (value.isString())
+        return value.toString();
+    return QString::fromUtf8(QJsonDocument::fromVariant(value.toVariant()).toJson(QJsonDocument::Compact));
+}
+
 QJsonObject readJsonFile(const QString &path)
 {
     QFile file(path);
@@ -169,6 +188,7 @@ public:
     bool call(const QJSValue &fn, const QJSValueList &args, const QString &what, QJSValue *result = nullptr,
               QString *error = nullptr);
     bool runCommand(const QString &id, const QVariantList &args, QVariant *result, QString *error);
+    void runFlowStep(const FlowStep &declaration, StepCall *call);
     void emitEvent(const QString &event, const QJSValueList &args);
     bool hasListeners(const QString &event) const;
     QJSValue toScript(const QJsonValue &value) { return m_engine->toScriptValue(value.toVariant()); }
@@ -197,6 +217,7 @@ public:
     Q_INVOKABLE void postToView(const QString &viewId, const QJSValue &data);
 
 private:
+    bool loadModule(const QString &file, QJSValue *exports, QString *error);
     bool require(const QString &permission);
     void throwError(const QString &message);
     QJsonObject &storage();
@@ -211,6 +232,7 @@ private:
     QJSValue m_exports;   // module.exports
     QJSValue m_context;   // 传给 activate 的 context
     QHash<QString, QJSValue> m_commands;
+    QHash<QString, QJSValue> m_stepModules;  // 流程步骤的 handler 文件 → exports(同一个文件只执行一次)
     QHash<int, QPair<QString, QJSValue>> m_listeners;  // 编号 → (事件, 回调)
     QHash<int, QTimer *> m_timers;
     QTimer *m_channelTimer = nullptr;
@@ -224,14 +246,6 @@ private:
 
 bool Runtime::start(QString *error)
 {
-    const QString path = QDir(m_manifest.dirPath).filePath(m_manifest.main);
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        *error = tr("无法读取 %1").arg(m_manifest.main);
-        return false;
-    }
-    const QString source = QString::fromUtf8(file.readAll());
-
     QJSValue prelude = m_engine->evaluate(QString::fromUtf8(kPrelude), QStringLiteral("velix-prelude.js"));
     QJSValue info = m_engine->newObject();
     info.setProperty(QStringLiteral("id"), m_manifest.id);
@@ -247,27 +261,14 @@ bool Runtime::start(QString *error)
     for (const char *name : {"velix", "console", "setTimeout", "setInterval", "clearTimeout", "clearInterval"})
         global.setProperty(QString::fromLatin1(name), m_helpers.property(QString::fromLatin1(name)));
 
-    // CommonJS：包成函数(开头不换行，报错的行号跟文件对得上)
-    QJSValue module = m_engine->newObject();
-    module.setProperty(QStringLiteral("exports"), m_engine->newObject());
-    QJSValue factory;
-    QString failure;
-    const bool loaded = m_watchdog.execute(m_engine.get(), [&] {
-        factory = m_engine->evaluate(QStringLiteral("(function (module, exports) {") + source + QStringLiteral("\n})"),
-                                     m_manifest.main);
-    }, failure, Host::kCallTimeoutMs);
-    if (!loaded || factory.isError()) {
-        *error = loaded ? scriptErrorText(factory) : failure;
-        return false;
-    }
-    if (!call(factory, {module, module.property(QStringLiteral("exports"))}, tr("加载"), nullptr, error))
-        return false;
-    m_exports = module.property(QStringLiteral("exports"));
-
     m_context = m_engine->newObject();
     m_context.setProperty(QStringLiteral("subscriptions"), m_engine->newArray());
     m_context.setProperty(QStringLiteral("extensionPath"), m_manifest.dirPath);
     m_context.setProperty(QStringLiteral("extensionId"), m_manifest.id);
+    if (m_manifest.main.isEmpty())
+        return true;  // 只有流程步骤这类单独文件的扩展：没有 activate
+    if (!loadModule(m_manifest.main, &m_exports, error))
+        return false;
     const QJSValue activate = m_exports.property(QStringLiteral("activate"));
     if (activate.isCallable()) {
         QJSValue result;
@@ -276,6 +277,108 @@ bool Runtime::start(QString *error)
         m_helpers.property(QStringLiteral("watch")).call({result});
     }
     return !m_dead;
+}
+
+// 按 CommonJS 执行扩展里的一个 JS 文件，拿到它的 exports
+bool Runtime::loadModule(const QString &file, QJSValue *exports, QString *error)
+{
+    QFile handle(QDir(m_manifest.dirPath).filePath(file));
+    if (!handle.open(QIODevice::ReadOnly)) {
+        *error = tr("无法读取 %1").arg(file);
+        return false;
+    }
+    const QString source = QString::fromUtf8(handle.readAll());
+    // 包成函数(开头不换行，报错的行号跟文件对得上)
+    QJSValue module = m_engine->newObject();
+    module.setProperty(QStringLiteral("exports"), m_engine->newObject());
+    QJSValue factory;
+    QString failure;
+    const bool loaded = m_watchdog.execute(m_engine.get(), [&] {
+        factory = m_engine->evaluate(QStringLiteral("(function (module, exports) {") + source + QStringLiteral("\n})"),
+                                     file);
+    }, failure, Host::kCallTimeoutMs);
+    if (!loaded || factory.isError()) {
+        *error = loaded ? scriptErrorText(factory) : failure;
+        return false;
+    }
+    if (!call(factory, {module, module.property(QStringLiteral("exports"))}, tr("加载 %1").arg(file), nullptr, error))
+        return false;
+    *exports = module.property(QStringLiteral("exports"));
+    return true;
+}
+
+// 流程步骤：handler 文件导出 run(args, ctx)。ctx.vars 读写变量，ctx.line 最近等到的一行，ctx.log(...) 写日志；
+// 返回 false 或抛异常算失败，其他返回值存进 saveAs。返回 Promise 不等(流程是同步执行的)，算出错
+void Runtime::runFlowStep(const FlowStep &declaration, StepCall *call)
+{
+    QJSValue exports = m_stepModules.value(declaration.handler);
+    if (exports.isUndefined()) {
+        if (!loadModule(declaration.handler, &exports, &call->error))
+            return;
+        m_stepModules.insert(declaration.handler, exports);
+    }
+    const QJSValue run = exports.property(QStringLiteral("run"));
+    if (!run.isCallable()) {
+        call->error = tr("%1 未导出 run(args, ctx) 函数").arg(declaration.handler);
+        return;
+    }
+    // 参数按声明的类型转换：number → 数字，boolean → true / false，其余是文字
+    QJSValue args = m_engine->newObject();
+    for (auto it = call->args.cbegin(); it != call->args.cend(); ++it) {
+        const QString text = it.value().toString();
+        QString type;
+        for (const StepParam &param : declaration.params) {
+            if (param.name == it.key())
+                type = param.type;
+        }
+        bool isNumber = false;
+        const double number = text.trimmed().toDouble(&isNumber);
+        if (type == QLatin1String("number") && isNumber)
+            args.setProperty(it.key(), number);
+        else if (type == QLatin1String("boolean"))
+            args.setProperty(it.key(), text.trimmed() == QLatin1String("true") || text.trimmed() == QLatin1String("1"));
+        else
+            args.setProperty(it.key(), text);
+    }
+    // 变量：像数的是数(跟「执行脚本」一样)；跑完跟原来的比，改了的交回去
+    QJSValue vars = m_engine->newObject();
+    QHash<QString, QJSValue> before;
+    for (auto it = call->vars.cbegin(); it != call->vars.cend(); ++it) {
+        bool isNumber = false;
+        const double number = it.value().trimmed().toDouble(&isNumber);
+        const QJSValue value = isNumber && !it.value().trimmed().isEmpty() ? QJSValue(number) : QJSValue(it.value());
+        vars.setProperty(it.key(), value);
+        before.insert(it.key(), value);
+    }
+    QJSValue logs = m_engine->newArray();
+    QJSValue ctx = m_engine->evaluate(QStringLiteral(
+        "(function (vars, line, logs, text) { return { vars: vars, line: line, "
+        "log: function () { logs.push(Array.prototype.map.call(arguments, function (a) {"
+        " return typeof a === 'string' ? a : JSON.stringify(a); }).join(' ')); } }; })"))
+        .call({vars, QJSValue(call->line), logs});
+    QJSValue value;
+    const bool ran = this->call(run, {args, ctx}, tr("流程步骤 %1").arg(declaration.type), &value, &call->error);
+    const int count = logs.property(QStringLiteral("length")).toInt();
+    for (int i = 0; i < count && i < 50; ++i)
+        call->logs.append(logs.property(quint32(i)).toString());
+    if (!ran)
+        return;
+    QJSValueIterator it(vars);
+    while (it.hasNext()) {
+        it.next();
+        const auto old = before.constFind(it.name());
+        if (old != before.cend() && old->strictlyEquals(it.value()))
+            continue;
+        call->changedVars.insert(it.name(), resultText(it.value()));
+    }
+    if (value.isBool() && !value.toBool())
+        return;  // ok 保持 false，error 空：引擎写「返回了 false」
+    if (value.isObject() && value.property(QStringLiteral("then")).isCallable()) {
+        call->error = tr("流程步骤 %1 返回了 Promise：run 需要直接返回结果，不能是 async 函数").arg(declaration.type);
+        return;
+    }
+    call->result = resultText(value);
+    call->ok = true;
 }
 
 void Runtime::stop()
@@ -806,8 +909,8 @@ bool Host::activate(const QString &id, QString *error)
     const Manifest *manifest = find(id);
     if (!manifest) {
         failure = tr("未找到扩展：%1").arg(id);
-    } else if (manifest->main.isEmpty()) {
-        setState(id, State::Active);  // 只有声明(面板、控件)、没有代码的扩展
+    } else if (manifest->main.isEmpty() && manifest->contributes.flowSteps.isEmpty()) {
+        setState(id, State::Active);  // 只有声明(面板、控件、协议)、没有代码的扩展
         return true;
     } else if (!approved(*manifest)) {
         failure = tr("用户未授权扩展「%1」使用其申请的权限").arg(manifest->name);
@@ -922,6 +1025,44 @@ bool Host::executeCommand(const QString &commandId, const QVariantList &args, QV
         }
     }
     return runtime->runCommand(commandId, args, result, error);
+}
+
+bool Host::providesFlowStep(const QString &type) const
+{
+    for (const Manifest &manifest : m_extensions) {
+        for (const FlowStep &step : manifest.contributes.flowSteps) {
+            if (step.type == type)
+                return true;
+        }
+    }
+    return false;
+}
+
+void Host::runFlowStep(StepCall *call)
+{
+    const Manifest *owner = nullptr;
+    const FlowStep *declaration = nullptr;
+    for (const Manifest &manifest : std::as_const(m_extensions)) {
+        for (const FlowStep &step : manifest.contributes.flowSteps) {
+            if (step.type == call->step) {
+                owner = &manifest;
+                declaration = &step;
+            }
+        }
+    }
+    if (!owner)
+        return;  // handled 保持 false
+    call->handled = true;
+    const FlowStep step = *declaration;  // 先拷一份：启动扩展时 m_extensions 可能被改动
+    const QString ownerId = owner->id;
+    if (!activate(ownerId, &call->error))
+        return;
+    const std::shared_ptr<Runtime> runtime = m_runtimes.value(ownerId);
+    if (!runtime) {
+        call->error = tr("扩展「%1」未运行").arg(owner->name);
+        return;
+    }
+    runtime->runFlowStep(step, call);
 }
 
 void Host::notifyLine(const QString &line)

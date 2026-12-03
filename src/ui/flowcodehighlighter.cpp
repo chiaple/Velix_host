@@ -18,6 +18,7 @@ const QSet<QString> &keywords()
         QStringLiteral("delay"),     QStringLiteral("log"),         QStringLiteral("notify"),
         QStringLiteral("sound"),     QStringLiteral("transfer"),    QStringLiteral("record"),
         QStringLiteral("run"),       QStringLiteral("http"),        QStringLiteral("script"),
+        QStringLiteral("ext"),
         QStringLiteral("channel_send"), QStringLiteral("calc"),     QStringLiteral("var"),
         QStringLiteral("cmd"),       QStringLiteral("hex"),         QStringLiteral("text"),
         QStringLiteral("bytes"),     QStringLiteral("timeout"),     QStringLiteral("retries"),

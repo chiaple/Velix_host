@@ -68,8 +68,27 @@
         {"$ref": "#/$defs/sound"}, {"$ref": "#/$defs/repeat"}, {"$ref": "#/$defs/goto"}, {"$ref": "#/$defs/set"},
         {"$ref": "#/$defs/notify"}, {"$ref": "#/$defs/channelSend"}, {"$ref": "#/$defs/record"},
         {"$ref": "#/$defs/run"}, {"$ref": "#/$defs/http"}, {"$ref": "#/$defs/script"},
-        {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}
+        {"$ref": "#/$defs/break"}, {"$ref": "#/$defs/continue"}, {"$ref": "#/$defs/extension"}
       ]
+    },
+    "extension": {
+      "type": "object",
+      "required": ["type", "step"],
+      "description": "a step contributed by an installed extension (manifest contributes.flowSteps): runs the handler's run(args, ctx) synchronously in the extension's JavaScript engine; ctx.vars reads/writes variables, ctx.line = last waited line, ctx.log(...) writes the log; return false or an exception fails; fails when no loaded extension provides the step",
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "extension"},
+        "id": {"type": "string"},
+        "step": {"type": "string", "minLength": 1, "description": "step type declared by the extension, e.g. acme.readReg"},
+        "args": {
+          "type": "object",
+          "description": "parameter name -> value; values may contain ${var}; converted to number / boolean as the extension declares",
+          "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "additionalProperties": {"type": ["string", "number", "boolean"]}
+        },
+        "saveAs": {"$ref": "#/$defs/variableName", "description": "store the returned value"},
+        "onFail": {"enum": ["fail", "continue"], "default": "fail"}
+      }
     },
     "script": {
       "type": "object",

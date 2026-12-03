@@ -45,6 +45,7 @@ class Runtime;
 //   velix.configuration  get / update(只能是 contributes.configuration 里声明的)
 //   velix.views      postMessage / onDidReceiveMessage：跟自己声明的侧边栏面板、工作台控件的页面互发消息
 //                    (页面里是 velix.extension.postMessage / onMessage)
+// 流程步骤的 handler 文件也按 CommonJS 写，导出 run(args, ctx)(见 Runtime::runFlowStep)
 //   setTimeout / setInterval / clearTimeout / clearInterval、console.log / warn / error
 //
 // 属于 velixcore，不依赖界面：发送、提示、权限确认都由主窗口通过 Services 给出。
@@ -102,6 +103,11 @@ public:
     bool executeCommand(const QString &commandId, const QVariantList &args = {}, QVariant *result = nullptr,
                         QString *error = nullptr);
     bool providesCommand(const QString &commandId) const;
+
+    // 流程步骤(contributes.flowSteps)：扩展还没启动就先启动，运行 handler 文件导出的 run(args, ctx)。
+    // 不是扩展的步骤 call->handled 为 false
+    bool providesFlowStep(const QString &type) const;
+    void runFlowStep(StepCall *call);
 
     // 设备发来一行文字：给 onDidReceiveLine 的扩展
     void notifyLine(const QString &line);

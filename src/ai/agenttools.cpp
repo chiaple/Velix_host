@@ -23,6 +23,7 @@
 #include <limits>
 
 #include "automation/automationstore.h"
+#include "automation/extensionsteps.h"
 #include "automation/flow.h"
 #include "automation/flowcode.h"
 #include "automation/flowvalidator.h"
@@ -838,6 +839,26 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                                .arg(fe.id, fe.name, fe.folder.isEmpty() ? QStringLiteral("-") : fe.folder,
                                     fe.tags.join(QStringLiteral(", ")), fe.path));
             }
+        }
+        // 扩展提供的流程步骤：FlowCode 里写 ext "类型"(参数 = 值)
+        out.append(QStringLiteral("\n## Extension Steps (use: [VAR =] ext \"type\"(param = value))"));
+        const QList<Automation::ExtensionSteps::Info> extensionSteps = Automation::ExtensionSteps::all();
+        if (extensionSteps.isEmpty())
+            out.append(QStringLiteral("(none)"));
+        for (const Automation::ExtensionSteps::Info &info : extensionSteps) {
+            QStringList params;
+            for (const Extension::StepParam &param : info.step.params) {
+                QString text = QStringLiteral("%1:%2").arg(param.name, param.type);
+                if (!param.enumValues.isEmpty())
+                    text += QStringLiteral("[%1]").arg(param.enumValues.join(QLatin1Char('|')));
+                if (!param.title.isEmpty() || !param.description.isEmpty())
+                    text += QStringLiteral(" (%1)").arg(QStringList{param.title, param.description}.join(QStringLiteral("; ")));
+                params.append(text);
+            }
+            out.append(QStringLiteral("- %1 \"%2\" [extension: %3]%4 params: %5")
+                           .arg(info.step.type, info.step.title, info.extensionName,
+                                info.step.description.isEmpty() ? QString() : QStringLiteral(" - ") + info.step.description,
+                                params.isEmpty() ? QStringLiteral("(none)") : params.join(QStringLiteral(", "))));
         }
         return {true, out.join(QLatin1Char('\n'))};
     }
@@ -1980,6 +2001,7 @@ QString defaultSystemPrompt()
         "    [OUT, CODE =] run \"python3\" [\"check.py\", \"${SN}\"] timeout 5000ms [on_fail continue]\n"
         "    [RESP, STATUS =] http POST \"http://host/api\" [headers { \"X-Key\": \"1\" }] [body \"{...}\"] timeout 3000ms\n"
         "    [RES =] script [on_fail continue] \"\"\"\n<JavaScript: vars.NAME, line, ch(\"channel\"), log(...); return false = fail>\n    \"\"\"\n"
+        "    [RES =] ext \"publisher.stepType\"(param = \"v\", n = 1) [on_fail continue]  // step contributed by an installed extension (see extensionSteps in get_automation_overview)\n"
         "    channel_send start|stop|once [profile \"p1\"]\n"
         "    @StepName log \"...\"   then   goto \"StepName\"\n"
         "    return ok|fail [\"msg\"] [value \"${RET}\"]\n"

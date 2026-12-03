@@ -724,27 +724,47 @@ private:
         step->saveAs = saveAs;
         if (!readIdentOrString(&step->flow, QObject::tr("子流程编号")))
             return false;
-        if (consumeSymbol(QStringLiteral("("))) {
-            if (!consumeSymbol(QStringLiteral(")"))) {
-                for (;;) {
-                    QString argName, argVal;
-                    if (!readIdent(&argName, QObject::tr("参数名")))
-                        return false;
-                    if (!expectSymbol(QStringLiteral("=")))
-                        return false;
-                    if (!readScalar(&argVal))
-                        return false;
-                    step->callArgs.append({argName, argVal});
-                    if (consumeSymbol(QStringLiteral(","))) {
-                        if (peekSymbol(QStringLiteral(")"))) { next(); break; }
-                        continue;
-                    }
-                    if (!expectSymbol(QStringLiteral(")")))
-                        return false;
-                    break;
-                }
+        if (!parseArgs(&step->callArgs))
+            return false;
+        return parseOnFail(&step->continueOnFail);
+    }
+
+    // 可选的 (名字 = 值, ...)
+    bool parseArgs(QList<QPair<QString, QString>> *args)
+    {
+        if (!consumeSymbol(QStringLiteral("(")))
+            return true;
+        if (consumeSymbol(QStringLiteral(")")))
+            return true;
+        for (;;) {
+            QString argName, argVal;
+            if (!readIdent(&argName, QObject::tr("参数名")))
+                return false;
+            if (!expectSymbol(QStringLiteral("=")))
+                return false;
+            if (!readScalar(&argVal))
+                return false;
+            args->append({argName, argVal});
+            if (consumeSymbol(QStringLiteral(","))) {
+                if (peekSymbol(QStringLiteral(")"))) { next(); break; }
+                continue;
             }
+            if (!expectSymbol(QStringLiteral(")")))
+                return false;
+            break;
         }
+        return true;
+    }
+
+    // ext "acme.readReg"(address = 1, mode = "RTU") on_fail continue
+    bool parseExtensionStep(Step *step, const QString &saveAs)
+    {
+        step->type = Step::Type::Extension;
+        step->saveAs = saveAs;
+        if (!readString(&step->extensionStep, QObject::tr("扩展步骤类型")))
+            return false;
+        if (!parseArgs(&step->extensionArgs))
+            return false;
         return parseOnFail(&step->continueOnFail);
     }
 
@@ -789,7 +809,7 @@ private:
         }
 
         // 左值赋值前缀：
-        //   VAR = wait ... / call ... / run ... / http ... / script ... / calc "..." / "..."
+        //   VAR = wait ... / call ... / run ... / http ... / script ... / ext ... / calc "..." / "..."
         //   OUT, CODE = run ... / http ...
         if (peek().kind == Token::Kind::Ident
             && (peekSymbol(QStringLiteral("="), 1)
@@ -819,6 +839,11 @@ private:
                     return fail(peek().line, QObject::tr("script 语句只能赋值给一个变量"));
                 return parseScriptStep(step, saveAs);
             }
+            if (consumeIdent(QStringLiteral("ext"))) {
+                if (!second.isEmpty())
+                    return fail(peek().line, QObject::tr("ext 语句只能赋值给一个变量"));
+                return parseExtensionStep(step, saveAs);
+            }
             if (!second.isEmpty())
                 return fail(peek().line, QObject::tr("普通赋值只能赋值给一个变量"));
             step->type = Step::Type::Set;
@@ -841,6 +866,8 @@ private:
             return parseHttpStep(step, QString(), QString());
         if (consumeIdent(QStringLiteral("script")))
             return parseScriptStep(step, QString());
+        if (consumeIdent(QStringLiteral("ext")))
+            return parseExtensionStep(step, QString());
 
         if (consumeIdent(QStringLiteral("send"))) {
             step->type = Step::Type::Send;

@@ -302,6 +302,8 @@ qt_add_library(velixcore STATIC
     src/automation/flowreport.cpp
     src/automation/describe.h
     src/automation/describe.cpp
+    src/automation/extensionsteps.h
+    src/automation/extensionsteps.cpp
     src/automation/variables.h
     src/automation/variables.cpp
     src/ai/aiconfig.h

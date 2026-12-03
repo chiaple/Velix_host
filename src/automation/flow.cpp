@@ -35,6 +35,7 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Script, "script"},
     {Step::Type::Break, "break"},
     {Step::Type::Continue, "continue"},
+    {Step::Type::Extension, "extension"},
 };
 
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
@@ -70,6 +71,8 @@ void collectRuntimeNames(const std::vector<Step> &steps, QStringList &names)
             names.append(name);
         if (!step.codeAs.isEmpty() && !names.contains(step.codeAs))
             names.append(step.codeAs);  // 运行程序的退出码、HTTP 的状态码
+        if (step.type == Step::Type::Extension && !step.saveAs.isEmpty() && !names.contains(step.saveAs))
+            names.append(step.saveAs);
         if (step.type == Step::Type::Script) {
             // 脚本里 vars.名字 = / ++ / -- / 复合赋值、vars["名字"] = 及 return 存进的 saveAs
             static const QRegularExpression dotAssigned(
@@ -376,6 +379,31 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
         step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
         break;
+    case Type::Extension: {
+        step.extensionStep = json.value("step").toString().trimmed();
+        if (step.extensionStep.isEmpty())
+            return fail(QObject::tr("缺少扩展步骤类型 step"));
+        const QJsonValue args = json.value("args");
+        if (!args.isUndefined() && !args.isObject())
+            return fail(QObject::tr("args 应为对象(参数名: 值)"));
+        const QJsonObject object = args.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            const QJsonValue value = it.value();
+            if (!isValidVariableName(it.key()))
+                return fail(QObject::tr("参数名「%1」只能用字母、数字、下划线，不能以数字开头").arg(it.key()));
+            if (value.isString())
+                step.extensionArgs.append({it.key(), value.toString()});
+            else if (value.isDouble() || value.isBool())
+                step.extensionArgs.append({it.key(), value.toVariant().toString()});
+            else
+                return fail(QObject::tr("参数 %1 应为文本、数字或 true / false").arg(it.key()));
+        }
+        step.saveAs = json.value("saveAs").toString().trimmed();
+        if (!step.saveAs.isEmpty() && !isValidVariableName(step.saveAs))
+            return fail(QObject::tr("变量名「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.saveAs));
+        step.continueOnFail = json.value("onFail").toString() == QLatin1String("continue");
+        break;
+    }
     case Type::Notify:
         step.message = json.value("message").toString();
         if (step.message.isEmpty())
@@ -596,6 +624,19 @@ QJsonObject Step::toJson() const
         if (continueOnFail)
             json.insert("onFail", "continue");
         break;
+    case Type::Extension: {
+        json.insert("step", extensionStep);
+        QJsonObject object;
+        for (const auto &[name, value] : extensionArgs)
+            object.insert(name, value);
+        if (!object.isEmpty())
+            json.insert("args", object);
+        if (!saveAs.isEmpty())
+            json.insert("saveAs", saveAs);
+        if (continueOnFail)
+            json.insert("onFail", "continue");
+        break;
+    }
     case Type::Notify:
         json.insert("message", message);
         if (waitForUser)

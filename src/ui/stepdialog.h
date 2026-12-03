@@ -122,6 +122,7 @@ private:
     QPlainTextEdit *m_body = nullptr;
     QLineEdit *m_codeAs = nullptr;
     QPlainTextEdit *m_code = nullptr;       // 运行脚本
+    QList<QPair<QString, QWidget *>> m_extensionArgs;  // 扩展步骤：每个参数一个输入(QLineEdit / QComboBox)
     QComboBox *m_sound = nullptr;          // 提示音
     QDoubleSpinBox *m_soundSeconds = nullptr;
     SoundPlayer *m_player = nullptr;       // 试听
