@@ -1,0 +1,303 @@
+// VS Code 式扩展(#9)第 1 阶段：清单解析与校验、权限、旧格式转换、扩展目录
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include "data/appplugin.h"
+#include "data/extension.h"
+#include "data/tileextension.h"
+
+using namespace Extension;
+
+namespace {
+
+void writeFile(const QString &path, const QByteArray &content = "// placeholder\n")
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(content);
+}
+
+// Issue #9 里的示例清单(网址类字段单独设置：测试文件里的原始字符串不能出现双斜杠，moc 会读错)
+QJsonObject exampleManifest()
+{
+    const QByteArray text = R"json({
+        "id": "acme.modbus-tools",
+        "name": "Modbus 工具箱",
+        "version": "1.2.0",
+        "publisher": "acme",
+        "engines": {"velix": ">=0.11"},
+        "main": "extension.js",
+        "activationEvents": ["onStartup", "onCommand:acme.readAll", "onView:acme.registers"],
+        "permissions": ["channels:read", "device:send"],
+        "contributes": {
+            "commands": [{"command": "acme.readAll", "title": "读取全部寄存器", "category": "Modbus"}],
+            "sidebarViews": [{"id": "acme.registers", "title": "寄存器", "icon": "icon.svg", "entry": "view.html"}],
+            "tiles": [{"type": "acme.gauge", "title": "仪表(扩展)", "entry": "tile.html", "defaultSize": [60, 40]}],
+            "protocols": [{"id": "acme.frame", "title": "ACME 帧", "parser": "parser.js"}],
+            "flowSteps": [{"type": "acme.readReg", "title": "读寄存器", "handler": "steps.js"}],
+            "functions": [{"id": "acme.kalman", "title": "卡尔曼滤波", "script": "kalman.js"}],
+            "configuration": [{"key": "acme.slaveId", "type": "number", "default": 1, "title": "从站地址"},
+                              {"key": "acme.mode", "type": "enum", "enum": ["RTU", "ASCII"], "default": "RTU", "title": "模式"}],
+            "statusBar": [{"id": "acme.status", "text": "就绪", "command": "acme.readAll"}],
+            "keybindings": [{"command": "acme.readAll", "key": "Ctrl+Shift+R"}]
+        }
+    })json";
+    return QJsonDocument::fromJson(text).object();
+}
+
+void writeExampleFiles(const QString &dir)
+{
+    for (const char *name : {"extension.js", "view.html", "tile.html", "parser.js", "steps.js", "kalman.js", "icon.svg"})
+        writeFile(QDir(dir).filePath(QString::fromLatin1(name)));
+}
+
+// 改清单里的一处后解析，返回出错信息(全部连在一起)
+QString errorsAfter(const std::function<void(QJsonObject &)> &edit, const QString &dir = QString())
+{
+    QJsonObject json = exampleManifest();
+    edit(json);
+    QStringList errors;
+    Manifest m;
+    if (Manifest::parse(json, dir, &m, &errors))
+        return QString();
+    return errors.join(QLatin1Char('\n'));
+}
+
+QJsonObject contributes(const QJsonObject &json) { return json.value("contributes").toObject(); }
+
+void setContribution(QJsonObject &json, const QString &key, const QJsonArray &items)
+{
+    QJsonObject c = contributes(json);
+    c.insert(key, items);
+    json.insert("contributes", c);
+}
+
+} // namespace
+
+class TestExtension : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void parsesIssueExample()
+    {
+        QTemporaryDir dir;
+        writeExampleFiles(dir.path());
+        Manifest m;
+        QStringList errors;
+        QVERIFY2(Manifest::parse(exampleManifest(), dir.path(), &m, &errors), qPrintable(errors.join('\n')));
+        QCOMPARE(m.id, QStringLiteral("acme.modbus-tools"));
+        QCOMPARE(m.publisher, QStringLiteral("acme"));
+        QCOMPARE(m.contributes.commands.size(), 1);
+        QCOMPARE(m.contributes.commands.first().category, QStringLiteral("Modbus"));
+        QCOMPARE(m.contributes.sidebarViews.first().entry, QStringLiteral("view.html"));
+        QCOMPARE(m.contributes.tiles.first().defaultSize, QSize(60, 40));
+        QCOMPARE(m.contributes.tiles.first().minSize, QSize(24, 16));  // 默认
+        QCOMPARE(m.contributes.protocols.first().parser, QStringLiteral("parser.js"));
+        QCOMPARE(m.contributes.flowSteps.first().type, QStringLiteral("acme.readReg"));
+        QCOMPARE(m.contributes.functions.first().script, QStringLiteral("kalman.js"));
+        QCOMPARE(m.contributes.configuration.size(), 2);
+        QCOMPARE(m.contributes.configuration.at(1).enumValues, (QStringList{"RTU", "ASCII"}));
+        QCOMPARE(m.contributes.keybindings.first().key, QStringLiteral("Ctrl+Shift+R"));
+        QCOMPARE(m.permissions, (QStringList{"channels:read", "device:send"}));
+
+        // 写回去再读，内容不变
+        Manifest again;
+        QVERIFY2(Manifest::parse(m.toJson(), dir.path(), &again, &errors), qPrintable(errors.join('\n')));
+        QCOMPARE(again.toJson(), m.toJson());
+
+        // 从文件夹读
+        QFile f(QDir(dir.path()).filePath("manifest.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QJsonDocument(exampleManifest()).toJson());
+        f.close();
+        Manifest loaded;
+        QVERIFY2(Manifest::load(dir.path(), &loaded, &errors), qPrintable(errors.join('\n')));
+        QCOMPARE(loaded.dirPath, dir.path());
+    }
+
+    void reportsMistakes()
+    {
+        QTemporaryDir dir;
+        writeExampleFiles(dir.path());
+        auto has = [](const QString &errors, const QString &part) {
+            if (!errors.contains(part))
+                qWarning().noquote() << "期望出错信息包含" << part << "实际：" << errors;
+            return errors.contains(part);
+        };
+
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["id"] = "ModbusTools"; }), QStringLiteral("id")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["version"] = "1.2"; }), QStringLiteral("version")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["publisher"] = "other"; }), QStringLiteral("publisher")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["permissions"] = QJsonArray{"root"}; }), QStringLiteral("root")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["engines"] = QJsonObject{{"velix", "newest"}}; }),
+                    QStringLiteral("engines.velix")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j.remove("main"); }), QStringLiteral("main")));
+        // 贡献项 ID 要以发布者开头，扩展内不重复
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "commands", QJsonArray{QJsonObject{{"command", "connect"}, {"title", "连接"}}});
+                        j["activationEvents"] = QJsonArray{};
+                        QJsonObject c = contributes(j);
+                        c.remove("statusBar");
+                        c.remove("keybindings");
+                        j["contributes"] = c;
+                    }),
+                    QStringLiteral("acme.")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "functions", QJsonArray{QJsonObject{{"id", "acme.readAll"}, {"title", "x"}, {"script", "kalman.js"}}});
+                    }, dir.path()),
+                    QStringLiteral("重复")));
+        // 文件路径：不能跳出扩展文件夹，文件要存在
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["main"] = "../escape.js"; }, dir.path()), QStringLiteral("..")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["main"] = QDir::rootPath() + "etc/x.js"; }, dir.path()),
+                    QStringLiteral("相对路径")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["main"] = "missing.js"; }, dir.path()), QStringLiteral("missing.js")));
+        // 侧边栏面板：entry 和 url 二选一；打开网页要 network 权限
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "sidebarViews", QJsonArray{QJsonObject{{"id", "acme.v"}, {"title", "v"}}});
+                    }),
+                    QStringLiteral("entry")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "sidebarViews", QJsonArray{QJsonObject{
+                            {"id", "acme.v"}, {"title", "v"}, {"url", QStringLiteral("https:") + "//example.com/"}}});
+                        j["activationEvents"] = QJsonArray{};
+                    }),
+                    QStringLiteral("network")));
+        // 设置项：默认值跟类型一致
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "configuration", QJsonArray{QJsonObject{
+                            {"key", "acme.mode"}, {"type", "enum"}, {"enum", QJsonArray{"RTU"}}, {"default", "TCP"}, {"title", "模式"}}});
+                    }),
+                    QStringLiteral("可选值")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "configuration", QJsonArray{QJsonObject{
+                            {"key", "acme.n"}, {"type", "number"}, {"default", "1"}, {"title", "n"}}});
+                    }),
+                    QStringLiteral("数字")));
+        // 快捷键：命令要声明过、写法要对
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "keybindings", QJsonArray{QJsonObject{{"command", "acme.nothing"}, {"key", "Ctrl+K"}}});
+                    }),
+                    QStringLiteral("acme.nothing")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "keybindings", QJsonArray{QJsonObject{{"command", "acme.readAll"}, {"key", "Ctrl+Shit+R"}}});
+                    }),
+                    QStringLiteral("快捷键")));
+        // 启动时机：引用的东西要声明过，写法要认得
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["activationEvents"] = QJsonArray{"onCommand:acme.gone"}; }),
+                    QStringLiteral("acme.gone")));
+        QVERIFY(has(errorsAfter([](QJsonObject &j) { j["activationEvents"] = QJsonArray{"onBoot"}; }),
+                    QStringLiteral("onBoot")));
+        // 控件默认尺寸不能小于最小尺寸
+        QVERIFY(has(errorsAfter([](QJsonObject &j) {
+                        setContribution(j, "tiles", QJsonArray{QJsonObject{
+                            {"type", "acme.t"}, {"title", "t"}, {"entry", "tile.html"},
+                            {"defaultSize", QJsonArray{10, 10}}, {"minSize", QJsonArray{20, 20}}}});
+                    }),
+                    QStringLiteral("minSize")));
+    }
+
+    void engineCompatibility()
+    {
+        Manifest m;
+        m.engine = QStringLiteral(">=0.11");
+        QVERIFY(!m.isCompatibleWith("0.10.9"));
+        QVERIFY(m.isCompatibleWith("0.11.0"));
+        QVERIFY(m.isCompatibleWith("v0.12.1"));
+        m.engine = QStringLiteral("^0.11.2");  // 0.x：次版本也要相同
+        QVERIFY(m.isCompatibleWith("0.11.5"));
+        QVERIFY(!m.isCompatibleWith("0.11.1"));
+        QVERIFY(!m.isCompatibleWith("0.12.0"));
+        m.engine = QStringLiteral("^1.2");
+        QVERIFY(m.isCompatibleWith("1.9.0"));
+        QVERIFY(!m.isCompatibleWith("2.0.0"));
+        m.engine = QStringLiteral("0.11.0");
+        QVERIFY(m.isCompatibleWith("0.11.0"));
+        QVERIFY(!m.isCompatibleWith("0.11.1"));
+        m.engine = QStringLiteral("*");
+        QVERIFY(m.isCompatibleWith("0.1.0"));
+        QCOMPARE(compareVersions("0.10.0", "0.9.9"), 1);
+        QCOMPARE(compareVersions("v1.0.0-beta", "1.0.0"), 0);
+    }
+
+    // 旧的侧边栏应用插件、自定义控件读的时候转换成扩展：面板 / 控件都在，控件保留 custom:<id> 类型名
+    void convertsLegacyPlugins()
+    {
+        Catalog catalog;
+        for (const AppPlugin &plugin : AppPluginStore::builtInCatalog()) {
+            const Manifest m = Manifest::fromAppPlugin(plugin);
+            QVERIFY2(isValidExtensionId(m.id), qPrintable(m.id));
+            QVERIFY(m.id.startsWith(QStringLiteral("velix.")));
+            QCOMPARE(m.legacySource, QStringLiteral("appPlugin"));
+            QCOMPARE(m.contributes.sidebarViews.size(), 1);
+            const SidebarView &view = m.contributes.sidebarViews.first();
+            if (plugin.isWebApp())
+                QCOMPARE(view.url, plugin.url);
+            else
+                QVERIFY(!view.html.isEmpty() || !view.entry.isEmpty());
+            QCOMPARE(m.permissions, plugin.permissions);
+            QVERIFY2(catalog.add(m), qPrintable(m.id));
+        }
+
+        TileExtension tile;
+        tile.id = QStringLiteral("my_gauge");
+        tile.name = QStringLiteral("我的仪表");
+        tile.html = QStringLiteral("<html></html>");
+        tile.defaultSize = QSize(50, 30);
+        const Manifest m = Manifest::fromTileExtension(tile);
+        QCOMPARE(m.id, QStringLiteral("local.my_gauge"));
+        QCOMPARE(m.contributes.tiles.size(), 1);
+        QCOMPARE(m.contributes.tiles.first().legacyType, QStringLiteral("custom:my_gauge"));
+        QCOMPARE(m.contributes.tiles.first().defaultSize, QSize(50, 30));
+        QVERIFY(catalog.add(m));
+        QCOMPARE(catalog.ownerOf(QStringLiteral("custom:my_gauge"))->id, m.id);
+    }
+
+    // 扫描扩展文件夹：读不了的记下原因、不影响别的；不同扩展的贡献项 ID 撞了，后来的不收
+    void catalogLoadsFolders()
+    {
+        QTemporaryDir root;
+        const QString good = QDir(root.path()).filePath("a-good");
+        writeExampleFiles(good);
+        writeFile(QDir(good).filePath("manifest.json"), QJsonDocument(exampleManifest()).toJson());
+
+        const QString clash = QDir(root.path()).filePath("b-clash");  // 同一发布者的另一个扩展，命令重名
+        QJsonObject other = exampleManifest();
+        other["id"] = "acme.other";
+        writeExampleFiles(clash);
+        writeFile(QDir(clash).filePath("manifest.json"), QJsonDocument(other).toJson());
+
+        const QString broken = QDir(root.path()).filePath("c-broken");
+        writeFile(QDir(broken).filePath("manifest.json"), "{ not json");
+
+        Catalog catalog;
+        QCOMPARE(catalog.loadFolder(root.path()), 1);
+        QCOMPARE(catalog.extensions().size(), 1);
+        QVERIFY(catalog.find("acme.modbus-tools"));
+        QCOMPARE(catalog.ownerOf("acme.readAll")->id, QStringLiteral("acme.modbus-tools"));
+        QCOMPARE(catalog.problems().size(), 2);
+        QVERIFY(catalog.problems().at(0).errors.join(' ').contains(QStringLiteral("acme.modbus-tools")));
+        QVERIFY(catalog.problems().at(1).errors.join(' ').contains(QStringLiteral("JSON")));
+    }
+
+    void permissionsAreDescribed()
+    {
+        for (const QString &p : knownPermissions())
+            QVERIFY2(permissionLabel(p) != p, qPrintable(p));
+        QVERIFY(isDangerousPermission("device:send"));
+        QVERIFY(isDangerousPermission("network"));
+        QVERIFY(!isDangerousPermission("theme:read"));
+        QVERIFY(!isSafeRelativePath("a/../../b"));
+        QVERIFY(!isSafeRelativePath("C:/x.js"));
+        QVERIFY(isSafeRelativePath("ui/view.html"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestExtension)
+#include "tst_extension.moc"
