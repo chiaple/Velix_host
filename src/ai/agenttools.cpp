@@ -515,7 +515,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("version"), stringProp(QStringLiteral("Version string"))},
                 {QStringLiteral("author"), stringProp(QStringLiteral("Author name"))},
                 {QStringLiteral("description"), stringProp(QStringLiteral("Description"))},
-                {QStringLiteral("html"), stringProp(QStringLiteral("Complete HTML/CSS/JS source using window.velix SDK & --velix-* CSS variables"))},
+                {QStringLiteral("html"), stringProp(QStringLiteral("Complete HTML/CSS/JS source using window.velix SDK & CSS variables --velix-bg, --velix-surface, --velix-surface-alt, --velix-border, --velix-text, --velix-muted, --velix-accent, --velix-success, --velix-warning, --velix-danger. Keep html/body background transparent (the tile already draws the themed background)"))},
                 {QStringLiteral("permissions"), arrProp(QStringLiteral("Permissions array: channels:read, device:send, automation, theme:read, storage, network"))},
                 {QStringLiteral("w"), intProp(QStringLiteral("Default grid width (12-240)"))},
                 {QStringLiteral("h"), intProp(QStringLiteral("Default grid height (10-200)"))},

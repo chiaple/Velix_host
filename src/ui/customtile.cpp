@@ -312,6 +312,10 @@ QString CustomTile::buildCssVarsScript(const QJsonObject &themeColors, bool isDa
         {QStringLiteral("--velix-success"), pick("success", "#30a46c")},
         {QStringLiteral("--velix-warning"), pick("warning", "#f5a524")},
         {QStringLiteral("--velix-danger"), pick("danger", "#e5484d")},
+        // 别名：生成的页面常用这几个名字，没有就会退回页面里写死的深色
+        {QStringLiteral("--velix-tile-bg"), pick("tileBg", isDark ? "#16181c" : "#ffffff")},
+        {QStringLiteral("--velix-text-muted"), pick("mutedText", isDark ? "#8a9099" : "#5f6773")},
+        {QStringLiteral("--velix-surface-alt"), pick("buttonBg", isDark ? "#22262d" : "#eef0f3")},
     }).toJson(QJsonDocument::Compact));
 
     return QStringLiteral(

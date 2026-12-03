@@ -978,6 +978,8 @@ void CustomTileStudioDialog::showApiReference()
         "  velix.device.send('AT\\r\\n', { hex: false })                          // 需 device:send\n"
         "  await velix.automation.getVar(k) / setVar(k, v) / runFlow(id)         // 需 automation\n"
         "  velix.theme.isDark() / colors() / onChange(cb) + CSS 变量 --velix-*\n"
+        "    (--velix-bg / tile-bg / surface / surface-alt / border / text / muted / text-muted / accent / success / warning / danger，\n"
+        "     底色随外观的不透明度变化，页面不要另写深色底)\n"
         "  velix.storage.get(k, def) / set(k, v) / getAll() / setAll(obj)        // 需 storage\n"
         "  velix.tile.setTitle('新标题')");
     QMessageBox::information(this, tr("window.velix SDK v2 API 速查"), doc);
