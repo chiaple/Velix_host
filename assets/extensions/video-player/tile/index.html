@@ -267,12 +267,15 @@
       transition: opacity 0.16s ease;
     }
 
+    /* 控件的名字(左上)、关闭按钮(右上)、缩放把手(右下)浮在页面上：播控栏让开这几处 */
     .overlay-top {
       top: 0;
+      padding-top: 30px;
       background: linear-gradient(to bottom, color-mix(in srgb, var(--surface) 88%, transparent), transparent);
     }
 
     .overlay-bottom {
+      padding-right: 22px;
       bottom: 0;
       flex-direction: column;
       align-items: stretch;
