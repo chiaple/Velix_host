@@ -259,11 +259,14 @@ Message ScriptProtocolParser::take(QByteArrayView data, qsizetype length)
         message.text = result.text;
         break;
     case Result::Static:
-        message.kind = result.staticNames.isEmpty() ? Message::Kind::Discarded : Message::Kind::StaticValues;
+        message.kind = result.staticNames.isEmpty() ? Message::Kind::Consumed : Message::Kind::StaticValues;
         message.channels = result.staticNames;
         message.values = result.values;
         break;
-    default:  // skip / consume：吃掉这些字节
+    case Result::Consume:  // 有用但不出数
+        message.kind = Message::Kind::Consumed;
+        break;
+    default:  // skip：认不出，吃掉这些字节
         message.kind = Message::Kind::Discarded;
         break;
     }

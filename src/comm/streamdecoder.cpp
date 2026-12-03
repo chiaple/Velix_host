@@ -288,6 +288,9 @@ void StreamDecoder::process(bool settled)
                     record.kind = FrameLog::Kind::Info;
                     record.note = message.text;  // 「#0 96×64 RGB565」
                     break;
+                case Message::Kind::Consumed:  // 心跳、应答这类：帧记录里照样看得到原始字节
+                    record.kind = FrameLog::Kind::Info;
+                    break;
                 }
                 // 空行(\r\n 分两批到时多出来的那个 \n)不记
                 if (!(record.kind == FrameLog::Kind::Text && record.note.isEmpty()))
@@ -363,6 +366,7 @@ void StreamDecoder::process(bool settled)
             case Message::Kind::Image:
                 emit imageReceived(message.image);
                 break;
+            case Message::Kind::Consumed:  // 有用但不出数：吃掉，不算「未识别」
             case Message::Kind::Frame:
             case Message::Kind::Text:
                 break;  // 上面已经处理了

@@ -79,6 +79,7 @@ private slots:
     void textTemplateThroughDecoder();
     void scriptProtocolParse();
     void scriptProtocolThroughDecoder();
+    void scriptConsumeIsNotUnknown();  // 返回 {length: n}(心跳、应答)：吃掉但不算「未识别」；{skip: n} 才算
     void frameLogRecords();
     void builtInExamples();
     void generatedCode();
@@ -846,6 +847,27 @@ void TestProtocol::scriptProtocolThroughDecoder()
     QCOMPARE(got.at(0), (QList<float>{10.0f, 2.0f}));
     QCOMPARE(got.at(1), (QList<float>{-10.0f, -2.0f}));
     QCOMPARE(text.count(), 1);
+}
+
+void TestProtocol::scriptConsumeIsNotUnknown()
+{
+    CustomProtocolDefinition definition;
+    definition.name = QStringLiteral("心跳");
+    definition.format = CustomFormat::Script;
+    const QString code = QStringLiteral(
+        "function parse(b) {\n"
+        "    if (b[0] === 0xCC) return b.length < 3 ? undefined : {length: 3};\n"
+        "    if (b[0] === 0xEE) return {length: 2, static: {}};\n"
+        "    return {skip: 1};\n"
+        "}\n");
+    definition.script = code;
+    StreamDecoder decoder;
+    decoder.setCustomParser(definition.makeParser());
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    decoder.feed(bytesFromHex("CC 01 02 EE 00 CC 03 04"));
+    QCOMPARE(decoder.stats().unknownBytes, 0);
+    decoder.feed(bytesFromHex("01 02"));
+    QCOMPARE(decoder.stats().unknownBytes, 2);
 }
 
 void TestProtocol::frameLogRecords()
