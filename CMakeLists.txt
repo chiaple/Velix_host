@@ -244,6 +244,8 @@ qt_add_library(velixcore STATIC
     src/data/appplugin.cpp
     src/data/extension.h
     src/data/extension.cpp
+    src/data/commandregistry.h
+    src/data/commandregistry.cpp
     src/analysis/threephase.h
     src/analysis/threephase.cpp
     src/analysis/rotorangle.h
@@ -1197,6 +1199,10 @@ qt_add_executable(tst_extension tests/tst_extension.cpp)
 target_link_libraries(tst_extension PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_extension COMMAND tst_extension)
 
+qt_add_executable(tst_commandregistry tests/tst_commandregistry.cpp)
+target_link_libraries(tst_commandregistry PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_commandregistry COMMAND tst_commandregistry)
+
 set_tests_properties(tst_streamdecoder PROPERTIES TIMEOUT 60)
 
 # qt_add_executable 在 Windows 上默认编成「窗口程序」(没有控制台)，测试打印的结果和出错信息全丢了，
@@ -1205,5 +1211,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry
                       PROPERTIES WIN32_EXECUTABLE FALSE)
