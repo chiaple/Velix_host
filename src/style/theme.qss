@@ -145,6 +145,10 @@ QPushButton#panelButton {
     padding: 6px 12px;
 }
 
+QPushButton#marketButton {
+    padding: 6px 10px;
+}
+
 QPushButton#panelButton:checked {
     background: @accentSoft;
     border-color: @accent;

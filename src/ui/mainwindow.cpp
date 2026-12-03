@@ -659,7 +659,15 @@ void MainWindow::setupToolBar()
     refreshPanelButtons();
 
     bar->addWidget(spacer);
+    // 插件市场与扩展管理：常驻在面板按钮和「设置」之间
+    auto *market = new QPushButton(QStringLiteral("⊞"), bar);
+    market->setObjectName(QStringLiteral("marketButton"));
+    market->setFocusPolicy(Qt::NoFocus);
+    market->setToolTip(tr("打开插件市场与扩展管理(资料查询、校验计算、进制换算等)"));
+    connect(market, &QPushButton::clicked, this, &MainWindow::openPluginMarketplace);
+
     bar->addWidget(m_panelButtons);
+    bar->addWidget(market);
     bar->addWidget(config);
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。

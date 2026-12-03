@@ -93,14 +93,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
         m_tabs->setTabText(ChannelsTab, count > 0 ? tr("通道 %1").arg(count) : tr("通道"));
     });
 
-    // 标签栏右上角：扩展市场入口 + 收起 »
-    auto *marketBtn = new QToolButton(this);
-    marketBtn->setObjectName(QStringLiteral("sidebarMarketButton"));
-    marketBtn->setAutoRaise(true);
-    marketBtn->setText(QStringLiteral("⊞"));
-    marketBtn->setToolTip(tr("打开插件市场与扩展管理（资料查询、校验计算、进制换算等）"));
-    connect(marketBtn, &QToolButton::clicked, this, &SideBar::openMarketplaceRequested);
-
+    // 标签栏右上角：收起 »(插件市场的入口在工具栏右上角)
     auto *collapse = new QToolButton(this);
     collapse->setObjectName(QStringLiteral("sidebarToggle"));
     collapse->setAutoRaise(true);
@@ -112,7 +105,6 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     auto *cornerLayout = new QHBoxLayout(rightCorner);
     cornerLayout->setContentsMargins(0, 0, 2, 0);
     cornerLayout->setSpacing(2);
-    cornerLayout->addWidget(marketBtn);
     cornerLayout->addWidget(collapse);
     m_tabs->setCornerWidget(rightCorner, Qt::TopRightCorner);
 
