@@ -40,7 +40,7 @@ private slots:
     void crossExtensionCommandsAndBuiltIns();
     void viewMessaging();
     void flowSteps();
-    void nmeaExample();  // examples/extensions/nmea-gps：协议解析、「检查定位」步骤、「距起点距离」function
+    void nmeaExample();  // 内置扩展 assets/extensions/nmea-gps：协议解析、「检查定位」步骤、「距起点距离」function
 
 private:
     // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
@@ -633,7 +633,7 @@ void TestExtensionHost::nmeaExample()
 {
     Extension::Manifest manifest;
     QStringList problems;
-    QVERIFY2(Extension::Manifest::load(QStringLiteral(VELIX_SOURCE_DIR "/examples/extensions/nmea-gps"), &manifest, &problems),
+    QVERIFY2(Extension::Manifest::load(QStringLiteral(VELIX_SOURCE_DIR "/assets/extensions/nmea-gps"), &manifest, &problems),
              qPrintable(problems.join('\n')));
 
     // 协议：GGA / RMC 出一帧(各通道取最新值)，GSV / GSA 只更新状态，TXT 和普通行是文字，校验和不对丢弃

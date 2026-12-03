@@ -672,6 +672,17 @@ qt_add_resources(appVelixHost "templates"
         assets/templates/11-harmonics.json
 )
 
+# 内置扩展(#9)：跟用户装在扩展文件夹里的一样加载；用户文件夹里有同 ID 的扩展时用用户那份
+qt_add_resources(appVelixHost "extensions"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/extensions/nmea-gps/manifest.json
+        assets/extensions/nmea-gps/protocol.js
+        assets/extensions/nmea-gps/steps.js
+        assets/extensions/nmea-gps/distance.js
+)
+
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
 qt_add_resources(appVelixHost "sounds"
     PREFIX "/"

@@ -202,7 +202,16 @@ void MainWindow::reloadExtensions()
 {
     Extension::Catalog catalog;
     catalog.loadFolder(extensionsFolder());
-    for (const Extension::Catalog::Problem &problem : catalog.problems())
+    // 内置扩展(编进软件的 :/extensions)：用户文件夹里已有同 ID 的就用用户那份(改着调试、换新版本)
+    Extension::Catalog builtIn;
+    builtIn.loadFolder(QStringLiteral(":/extensions"));
+    for (const Extension::Manifest &manifest : builtIn.extensions()) {
+        if (!catalog.find(manifest.id))
+            catalog.add(manifest);
+    }
+    QList<Extension::Catalog::Problem> problems = catalog.problems();
+    problems.append(builtIn.problems());
+    for (const Extension::Catalog::Problem &problem : std::as_const(problems))
         m_console->appendInfo(tr("扩展加载失败(%1)：%2")
                                   .arg(QFileInfo(problem.source).fileName(), problem.errors.join(QStringLiteral("；"))));
 
