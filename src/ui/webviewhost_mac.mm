@@ -547,7 +547,12 @@ WebViewHost::~WebViewHost()
         if (m_impl->webView) {
             m_impl->webView.navigationDelegate = nil;
             m_impl->webView.UIDelegate = nil;
+            // 视图可能还被外层窗口持有，没立即释放：先停掉音视频、换成空页面，再从窗口上拿下来
+            [m_impl->webView evaluateJavaScript:@"document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});"
+                              completionHandler:nil];
             [m_impl->webView stopLoading];
+            [m_impl->webView loadHTMLString:@"" baseURL:nil];
+            [m_impl->webView removeFromSuperview];
             [m_impl->webView release];
             m_impl->webView = nil;
         }

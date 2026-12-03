@@ -1000,6 +1000,11 @@ void CustomTile::showEvent(QShowEvent *event)
 void CustomTile::hideEvent(QHideEvent *event)
 {
     Tile::hideEvent(event);
+    // 控件关闭(留着供撤销)或切到别的页面时只是隐藏，网页还活着：暂停里面的音视频，不然会在后台继续播放。
+    // 窗口最小化这类系统隐藏不暂停
+    if (m_web && !event->spontaneous())
+        m_web->evaluateJavaScript(QStringLiteral(
+            "document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});"));
     if (m_timer && m_timer->isActive())
         m_timer->stop();
     if (m_frameLogAcquired && m_host.frameLog) {
