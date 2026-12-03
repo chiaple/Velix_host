@@ -651,7 +651,15 @@ void MainWindow::setupToolBar()
     connect(config, &QPushButton::clicked, this, [this] { openSettingsDialog(false); });
 
 
+    m_panelButtons = new QWidget(bar);
+    m_panelButtons->setObjectName(QStringLiteral("panelButtons"));
+    auto *panelLayout = new QHBoxLayout(m_panelButtons);
+    panelLayout->setContentsMargins(0, 0, 0, 0);
+    panelLayout->setSpacing(6);
+    refreshPanelButtons();
+
     bar->addWidget(spacer);
+    bar->addWidget(m_panelButtons);
     bar->addWidget(config);
 
     // 窗口窄、按钮放不下时，右边的 » 展开：工具栏临时变高、盖在下面的内容上。
@@ -661,6 +669,46 @@ void MainWindow::setupToolBar()
     if (auto *extension = bar->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button")))
         connect(extension, &QToolButton::toggled, bar, qOverload<>(&QWidget::update));
     bar->installEventFilter(this);  // 工具栏的底色在 eventFilter 里画
+}
+
+// 每个面板一个按钮(图标 + 简称)，正在侧边栏里显示的那个是选中状态；再点一下收起侧边栏
+void MainWindow::refreshPanelButtons()
+{
+    if (!m_panelButtons || !m_sidebar || !m_appPlugins)
+        return;
+    const QStringList ids = m_sidebar->appPluginIds();
+    const QString current = m_sidebar->currentAppPlugin();
+    QList<QPushButton *> buttons = m_panelButtons->findChildren<QPushButton *>(Qt::FindDirectChildrenOnly);
+    QStringList existing;
+    for (QPushButton *button : std::as_const(buttons))
+        existing.append(button->property("pluginId").toString());
+    if (existing != ids) {
+        qDeleteAll(buttons);
+        buttons.clear();
+        for (const QString &id : ids) {
+            const std::optional<AppPlugin> plugin = m_appPlugins->find(id);
+            if (!plugin)
+                continue;
+            auto *button = new QPushButton(plugin->tabTitle(), m_panelButtons);
+            button->setObjectName(QStringLiteral("panelButton"));
+            button->setProperty("pluginId", id);
+            button->setCheckable(true);
+            button->setFocusPolicy(Qt::NoFocus);
+            button->setToolTip(plugin->description.isEmpty() ? plugin->name
+                                                             : plugin->name + QLatin1Char('\n') + plugin->description);
+            connect(button, &QPushButton::clicked, this, [this, id] {
+                if (m_presenting)
+                    setPresenting(false);
+                m_sidebar->toggleAppPlugin(id);
+                refreshPanelButtons();  // 再点一下收起时，按钮的选中状态以侧边栏为准
+            });
+            m_panelButtons->layout()->addWidget(button);
+            buttons.append(button);
+        }
+    }
+    for (QPushButton *button : std::as_const(buttons))
+        button->setChecked(button->property("pluginId").toString() == current);
+    m_panelButtons->setVisible(!buttons.isEmpty());
 }
 
 void MainWindow::openSettingsDialog(bool focusAi)
@@ -896,6 +944,9 @@ void MainWindow::setupCentralArea()
         if (m_sidebar)
             m_sidebar->syncAppPlugins(m_appPlugins, m_store);
     });
+    connect(m_sidebar, &SideBar::appPluginsChanged, this, &MainWindow::refreshPanelButtons);
+    connect(m_sidebar, &SideBar::currentAppPluginChanged, this, &MainWindow::refreshPanelButtons);
+    refreshPanelButtons();
     connect(m_sidebar, &SideBar::openMarketplaceRequested, this, &MainWindow::openPluginMarketplace);
     connect(m_sidebar, &SideBar::pluginCommandRequested, this, &MainWindow::sendToDevice);
 

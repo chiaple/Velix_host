@@ -117,6 +117,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     m_tabs->setCornerWidget(rightCorner, Qt::TopRightCorner);
 
     connect(m_tabs, &QTabWidget::currentChanged, this, &SideBar::ensurePluginTabLoaded);
+    connect(m_tabs, &QTabWidget::currentChanged, this, &SideBar::currentAppPluginChanged);
 
     // 收起后的窄边：最上面一个 «
     auto *expand = new QToolButton(m_strip);
@@ -155,6 +156,7 @@ void SideBar::setCollapsed(bool collapsed)
     setMaximumWidth(collapsed ? kStripWidth : QWIDGETSIZE_MAX);
 
     emit collapsedChanged(collapsed);
+    emit currentAppPluginChanged();
 }
 
 void SideBar::setLeftCornerWidget(QWidget *widget)
@@ -237,11 +239,38 @@ void SideBar::syncAppPlugins(AppPluginStore *store, ChannelStore *channels)
         phLayout->setSpacing(0);
         const int idx = m_tabs->addTab(placeholder, p.tabTitle());
         m_tabs->setTabToolTip(idx, p.name + QStringLiteral("\n") + p.description);
+        m_tabs->tabBar()->setTabVisible(idx, false);  // 入口在工具栏右上角
         m_pluginSlots.append(PluginTabSlot{p.id, placeholder, nullptr});
     }
 
     if (!activePluginId.isEmpty())
         switchToAppPlugin(activePluginId);
+    emit appPluginsChanged();
+    emit currentAppPluginChanged();
+}
+
+void SideBar::toggleAppPlugin(const QString &pluginId)
+{
+    if (currentAppPlugin() == pluginId)
+        setCollapsed(true);
+    else
+        switchToAppPlugin(pluginId);
+}
+
+QStringList SideBar::appPluginIds() const
+{
+    QStringList ids;
+    for (const PluginTabSlot &slot : m_pluginSlots)
+        ids.append(slot.id);
+    return ids;
+}
+
+QString SideBar::currentAppPlugin() const
+{
+    const int slotIdx = m_tabs->currentIndex() - kBuiltinTabCount;
+    if (m_collapsed || slotIdx < 0 || slotIdx >= m_pluginSlots.size())
+        return {};
+    return m_pluginSlots.at(slotIdx).id;
 }
 
 bool SideBar::switchToAppPlugin(const QString &pluginId)

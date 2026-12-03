@@ -332,6 +332,9 @@ private:
     bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;
+    // 工具栏右上角(「设置」左边)：插件、扩展面板的入口，点了在侧边栏里打开
+    QWidget *m_panelButtons = nullptr;
+    void refreshPanelButtons();
     QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
     CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 扩展)
     CommandPalette *m_commandPalette = nullptr;

@@ -140,6 +140,17 @@ QToolBar QToolButton#qt_toolbar_ext_button:pressed {
     border-color: @accent;
 }
 
+/* 工具栏右上角的面板按钮(插件、扩展的侧边栏面板)：正在侧边栏里显示的那个用强调色 */
+QPushButton#panelButton {
+    padding: 6px 12px;
+}
+
+QPushButton#panelButton:checked {
+    background: @accentSoft;
+    border-color: @accent;
+    color: @text;
+}
+
 QToolBar QLabel {
     color: @mutedText;
 }
