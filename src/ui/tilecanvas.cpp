@@ -40,6 +40,8 @@ private:
 
 constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
 constexpr int kSettleMs = 200;      // 松手后滑到位的时间
+// 适应内容比例(视频打开时)：变化幅度大，慢一点、两头缓，看得出是在平滑变形而不是跳过去
+constexpr int kFitMs = 420;
 
 // 颜色从当前外观里现取(见 Theme::color)
 QColor hintColor() { return Theme::color(QStringLiteral("disabledText")); }
@@ -395,9 +397,9 @@ void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
     const QPointer<Tile> guarded(tile);
     // 滑到新大小(跟拖完松手一样的动画)，不突变
     m_undoStack->push(new LayoutCommand(this, tr("适应内容比例"), [this, guarded, fitted] {
-        if (guarded) { guarded->setGridRect(fitted); settle(guarded); layoutTiles(); }
+        if (guarded) { guarded->setGridRect(fitted); settle(guarded, kFitMs, QEasingCurve::InOutCubic); layoutTiles(); }
     }, [this, guarded, cells] {
-        if (guarded) { guarded->setGridRect(cells); settle(guarded); layoutTiles(); }
+        if (guarded) { guarded->setGridRect(cells); settle(guarded, kFitMs, QEasingCurve::InOutCubic); layoutTiles(); }
     }));
 }
 
@@ -647,20 +649,25 @@ void TileCanvas::endDrag()
     }
 }
 
-void TileCanvas::settle(Tile *tile)
+void TileCanvas::settle(Tile *tile, int durationMs, QEasingCurve::Type easing)
 {
     const QRect target = cellsToPixels(tile->gridRect());
+    if (QPropertyAnimation *running = m_settling.take(tile))
+        running->stop();  // DeleteWhenStopped：停下就删；下面从现在的位置接着滑
     if (tile->geometry() == target)
         return;
     // QPropertyAnimation：在一段时间里把某个属性(这里是控件的 geometry)从起点一点点改到终点，
     // 每一帧由 Qt 的定时器推动，跟单片机里用定时器中断做斜坡给定一个意思。
     // OutCubic：开始快、快到了慢下来，像 macOS 里东西"落"到位的感觉
     auto *animation = new QPropertyAnimation(tile, "geometry", this);
-    animation->setDuration(kSettleMs);
-    animation->setEasingCurve(QEasingCurve::OutCubic);
+    animation->setDuration(durationMs);
+    animation->setEasingCurve(easing);
     animation->setStartValue(tile->geometry());
     animation->setEndValue(target);
-    connect(animation, &QPropertyAnimation::finished, this, [this, tile] { m_settling.remove(tile); });
+    connect(animation, &QPropertyAnimation::finished, this, [this, tile, animation] {
+        if (m_settling.value(tile) == animation)
+            m_settling.remove(tile);
+    });
     m_settling.insert(tile, animation);
     animation->start(QAbstractAnimation::DeleteWhenStopped);  // 放完自己删掉
 }

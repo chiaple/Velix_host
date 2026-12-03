@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QEasingCurve>
+
 #include <QHash>
 #include <QList>
 #include <QPointer>
@@ -71,7 +73,8 @@ private:
     QRect guideToPixels(const GridPlacement::Guide &guide) const;
     QRect dragOverlayRect() const;  // 拖动时画布上要重画的那块(落点框 + 参考线)
     bool previewShown() const;      // 落点离控件现在的位置远(想放的地方被占了)才画落点框
-    void settle(Tile *tile);        // 控件从现在的位置滑到它格子的位置
+    // 控件从现在的位置滑到它格子的位置。正在滑的先停下，从当前位置接着滑(不会两段动画抢着改大小)
+    void settle(Tile *tile, int durationMs = 200, QEasingCurve::Type easing = QEasingCurve::OutCubic);
     void layoutTiles();
     void growToMinimum(Tile *tile);
     void fitAspectRatio(Tile *tile, double ratio);
