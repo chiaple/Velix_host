@@ -603,6 +603,31 @@
         toastTimer = setTimeout(function () { toast.classList.remove('visible'); }, 2600);
       }
 
+      // 播放位置记忆：每个视频(文件区按文件、其他按名字或地址)记住看到哪里，下次打开从那里继续
+      var POSITION_LIMIT = 50;
+      var positions = {};
+      var currentKey = '';
+      var lastPositionSave = 0;
+      if (window.velix && window.velix.storage) {
+        var savedPositions = window.velix.storage.get('positions', null);
+        if (savedPositions && typeof savedPositions === 'object') positions = savedPositions;
+      }
+
+      function savePosition() {
+        if (!currentKey || !isFinite(video.duration) || video.duration <= 0) return;
+        var t = video.currentTime || 0;
+        if (video.ended || t > video.duration - 3) delete positions[currentKey];  // 看完了：下次从头
+        else if (t > 3) positions[currentKey] = { t: t, at: Date.now() };
+        else return;
+        var keys = Object.keys(positions);
+        if (keys.length > POSITION_LIMIT) {
+          keys.sort(function (a, b) { return positions[a].at - positions[b].at; });
+          keys.slice(0, keys.length - POSITION_LIMIT).forEach(function (k) { delete positions[k]; });
+        }
+        lastPositionSave = Date.now();
+        if (window.velix && window.velix.storage) window.velix.storage.set('positions', positions);
+      }
+
       function savePrefs() {
         if (window.velix && window.velix.storage) {
           window.velix.storage.set('prefs', prefs);
@@ -661,6 +686,8 @@
 
       function openMediaSource(src, label, isBlob, fileId) {
         if (!src) return;
+        savePosition();  // 换视频前记下上一个看到哪里
+        currentKey = fileId !== undefined && fileId !== '' ? ('file:' + fileId) : ('src:' + (label || src));
         revokeBlob();
         if (isBlob) activeBlobUrl = src;
         hasSource = true;
@@ -892,9 +919,20 @@
 
       video.addEventListener('play', function () { setIcon(btnPlay, 'pause'); btnPlay.title = '暂停 (空格)'; });
       video.addEventListener('pause', function () { setIcon(btnPlay, 'play'); btnPlay.title = '播放 (空格)'; });
-      video.addEventListener('ended', function () { setIcon(btnPlay, 'replay'); btnPlay.title = '重播 (空格)'; });
+      video.addEventListener('ended', function () {
+        setIcon(btnPlay, 'replay');
+        btnPlay.title = '重播 (空格)';
+        savePosition();
+      });
+      video.addEventListener('pause', savePosition);  // 控件关闭、切页时软件会暂停视频，也走这里
+      video.addEventListener('seeked', savePosition);
       video.addEventListener('loadedmetadata', function () {
         durTimeEl.textContent = fmtTime(video.duration);
+        var saved = currentKey ? positions[currentKey] : null;
+        if (saved && saved.t > 3 && isFinite(video.duration) && saved.t < video.duration - 3) {
+          video.currentTime = saved.t;
+          showToast('已从 ' + fmtTime(saved.t) + ' 继续播放');
+        }
         // 控件按视频画面的长宽比调整大小(布局锁定时软件不调整)
         if (video.videoWidth > 0 && video.videoHeight > 0 && window.velix && window.velix.tile
             && window.velix.tile.fitAspectRatio)
@@ -902,6 +940,7 @@
       });
       video.addEventListener('timeupdate', function () {
         curTimeEl.textContent = fmtTime(video.currentTime);
+        if (Date.now() - lastPositionSave > 3000) savePosition();
         if (!isSeeking && isFinite(video.duration) && video.duration > 0)
           seekBar.value = String(Math.round((video.currentTime / video.duration) * 1000));
         paintRange(seekBar);
@@ -965,7 +1004,7 @@
           }
         }
       }
-      window.addEventListener('pagehide', revokeBlob);
+      window.addEventListener('pagehide', function () { savePosition(); revokeBlob(); });
     })();
   </script>
 </body>
