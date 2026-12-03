@@ -335,6 +335,7 @@ MainWindow::MainWindow(QWidget *parent)
     connectDataFlow();
     setupShortcuts();
     setupCommands();
+    setupExtensions();
 
     m_ambientRenderer = new AmbientRenderer(this);
     connect(m_ambientRenderer, &AmbientRenderer::frameReady, this, [this](QImage image) {

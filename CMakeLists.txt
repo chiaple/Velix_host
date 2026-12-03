@@ -365,6 +365,7 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow_recording.cpp
     src/ui/mainwindow_agent.cpp
     src/ui/mainwindow_commands.cpp
+    src/ui/mainwindow_extensions.cpp
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp

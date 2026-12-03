@@ -56,6 +56,7 @@ class ConnectionPopover;
 class SideBar;
 class CommandRegistry;
 class CommandPalette;
+namespace Extension { class Host; }
 class AgentPanel;
 class Workspace;
 namespace Ai {
@@ -126,6 +127,10 @@ private:
     // 命令面板(mainwindow_commands.cpp)：内置功能登记成命令，Ctrl+Shift+P 打开
     void setupCommands();
     void openCommandPalette();
+    // 扩展(#9)：从扩展文件夹加载，声明的命令进命令面板、快捷键生效、onStartup 的启动
+    void setupExtensions();
+    void reloadExtensions();
+    static QString extensionsFolder();
 
     void toggleConnection();
     void addRecordingMarker();
@@ -319,9 +324,11 @@ private:
     bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
     QPushButton *m_settingsButton = nullptr;
-    QHash<QString, QAction *> m_shortcutActions;
-    CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 以后的扩展)
-    CommandPalette *m_commandPalette = nullptr;  // 功能编号 → 它的 QAction
+    QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
+    CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 扩展)
+    CommandPalette *m_commandPalette = nullptr;
+    Extension::Host *m_extensionHost = nullptr;    // 运行扩展的 JS(mainwindow_extensions.cpp)
+    QList<QAction *> m_extensionKeyActions;        // 扩展 contributes.keybindings 的快捷键，重新加载时换掉
     QLabel *m_stateLabel = nullptr;
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;
