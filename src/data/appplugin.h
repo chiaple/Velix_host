@@ -79,6 +79,10 @@ public:
                          QString *error = nullptr);
     bool setEnabled(const QString &id, bool enabled, QString *error = nullptr);
     bool uninstall(const QString &id, QString *error = nullptr);
+    // 以前内置推荐、后来撤下的插件(QQ、网易云音乐、B 站、番茄钟)：升级后卸掉已装的，只做一次
+    // (记在设置里，之后用户自己导入同名插件不会再被删)。返回卸掉的插件名称
+    QStringList removeRetiredBuiltIns();
+    static QStringList retiredBuiltInIds();
 
     // 内置精选市场条目（可一键安装）
     static QList<AppPlugin> builtInCatalog();

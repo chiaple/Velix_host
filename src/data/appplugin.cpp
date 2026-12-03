@@ -556,6 +556,28 @@ bool AppPluginStore::uninstall(const QString &id, QString *error)
     return true;
 }
 
+QStringList AppPluginStore::retiredBuiltInIds()
+{
+    return {QStringLiteral("qq-web"), QStringLiteral("netease-music"), QStringLiteral("bilibili-mini"),
+            QStringLiteral("pomodoro-focus")};
+}
+
+QStringList AppPluginStore::removeRetiredBuiltIns()
+{
+    const QString doneKey = QStringLiteral("appPlugins/retiredBuiltInsRemoved");
+    QSettings settings;
+    if (settings.value(doneKey, false).toBool())
+        return {};
+    QStringList removed;
+    for (const QString &id : retiredBuiltInIds()) {
+        const auto plugin = findInstalled(id);
+        if (plugin && uninstall(id))
+            removed.append(plugin->name);
+    }
+    settings.setValue(doneKey, true);
+    return removed;
+}
+
 QJsonObject AppPluginStore::exportPackageToJson(const QString &id, QString *error) const
 {
     const auto found = findInstalled(id);

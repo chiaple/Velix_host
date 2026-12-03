@@ -865,6 +865,7 @@ void MainWindow::setupCentralArea()
     m_workspace->setCustomTiles(m_customTiles);
     m_appPlugins = new AppPluginStore(QString(), this);
     m_appPlugins->reload();
+    const QStringList retired = m_appPlugins->removeRetiredBuiltIns();
     refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
     for (const QString &line : m_plugins->loaded())
         qInfo().noquote() << tr("已加载插件：%1").arg(line);
@@ -872,6 +873,9 @@ void MainWindow::setupCentralArea()
         qWarning().noquote() << tr("插件加载不了：%1").arg(line);
         m_console->appendInfo(tr("插件加载不了：%1").arg(line));
     }
+    if (!retired.isEmpty())
+        m_console->appendInfo(tr("已卸载不再提供的插件：%1(插件市场的推荐已改为调试相关的工具)")
+                                  .arg(retired.join(QStringLiteral("、"))));
     m_decoder->setFrameLog(m_frameLog);
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);

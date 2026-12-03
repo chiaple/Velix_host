@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QSettings>
 #include <QTemporaryDir>
 
 #include "data/appplugin.h"
@@ -81,6 +82,36 @@ private slots:
 
         QVERIFY2(reloaded.uninstall(QStringLiteral("mini-browser"), &err), qPrintable(err));
         QVERIFY(!reloaded.isInstalled(QStringLiteral("mini-browser")));
+    }
+
+    // 撤下的内置推荐：升级后卸掉已装的(只卸那几个，只做一次)
+    void retiredBuiltInsRemovedOnce()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("appplugins-retired"));
+        QSettings().clear();
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        AppPluginStore store(root.path());
+        AppPlugin qq;
+        qq.id = QStringLiteral("qq-web");
+        qq.name = QStringLiteral("QQ");
+        qq.url = QStringLiteral("https://im.qq.com/");
+        qq.permissions = {QStringLiteral("network")};
+        QString err;
+        QVERIFY2(store.installOrUpdate(qq, {}, &err), qPrintable(err));
+        AppPlugin keep = AppPluginStore::builtInCatalog().first();
+        QVERIFY2(store.installOrUpdate(keep, {}, &err), qPrintable(err));
+        store.reload();
+
+        QCOMPARE(store.removeRetiredBuiltIns(), QStringList{QStringLiteral("QQ")});
+        QVERIFY(!store.isInstalled(QStringLiteral("qq-web")));
+        QVERIFY(store.isInstalled(keep.id));
+        // 之后用户自己再装同名的：不再删
+        QVERIFY2(store.installOrUpdate(qq, {}, &err), qPrintable(err));
+        QVERIFY(store.removeRetiredBuiltIns().isEmpty());
+        QVERIFY(store.isInstalled(QStringLiteral("qq-web")));
+        QSettings().clear();
     }
 
     void vxextExportParseImportAndSecurity()

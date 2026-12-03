@@ -1676,6 +1676,7 @@
  "已加载 %1 个在线源插件": "",
  "已加载插件：%1": "Plugin loaded: %1",
  "已加载：\n%1": "Loaded:\n%1",
+ "已卸载不再提供的插件：%1(插件市场的推荐已改为调试相关的工具)": "Uninstalled discontinued plugins: %1 (the plugin marketplace now recommends debugging tools only)",
  "已卸载插件「%1」": "",
  "已发送 %1。写没写成看终端": "Sent %1. Check the terminal to see whether it was written",
  "已发送 %1。写没写成看终端，当前值会跟着变": "Sent %1. Check the terminal to see whether it was written; the current value will follow",
