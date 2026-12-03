@@ -9,10 +9,14 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include "comm/customprotocol.h"
 #include "comm/protocolparser.h"
+#include "comm/scriptprotocol.h"
 #include "data/channelstore.h"
 #include "data/commandregistry.h"
 #include "data/extensionhost.h"
+#include "data/functionscript.h"
+#include "data/scriptwatchdog.h"
 
 using Extension::Host;
 
@@ -36,6 +40,7 @@ private slots:
     void crossExtensionCommandsAndBuiltIns();
     void viewMessaging();
     void flowSteps();
+    void nmeaExample();  // examples/extensions/nmea-gps：协议解析、「检查定位」步骤、「距起点距离」function
 
 private:
     // 在临时目录里建一个扩展(manifest.json + extension.js)，读回 Manifest
@@ -611,4 +616,128 @@ void TestExtensionHost::flowSteps()
     unknown.step = QStringLiteral("other.step");
     host->runFlowStep(&unknown);
     QVERIFY(!unknown.handled);
+}
+
+namespace {
+// 补上 NMEA 校验和：$ 和 * 之间所有字符异或
+QByteArray nmea(const QByteArray &body)
+{
+    quint8 sum = 0;
+    for (const char c : body)
+        sum ^= quint8(c);
+    return '$' + body + '*' + QByteArray::number(sum, 16).toUpper().rightJustified(2, '0') + "\r\n";
+}
+}  // namespace
+
+void TestExtensionHost::nmeaExample()
+{
+    Extension::Manifest manifest;
+    QStringList problems;
+    QVERIFY2(Extension::Manifest::load(QStringLiteral(VELIX_SOURCE_DIR "/examples/extensions/nmea-gps"), &manifest, &problems),
+             qPrintable(problems.join('\n')));
+
+    // 协议：GGA / RMC 出一帧(各通道取最新值)，GSV / GSA 只更新状态，TXT 和普通行是文字，校验和不对丢弃
+    CustomProtocolDefinition definition;
+    QString error;
+    QVERIFY2(Extension::toCustomProtocol(manifest, manifest.contributes.protocols.first(), &definition, &error), qPrintable(error));
+    ScriptProtocolParser parser(definition);
+    QVERIFY2(parser.isReady(), qPrintable(parser.lastError()));
+    using R = ScriptProtocolParser::Result;
+    const auto near = [](float a, double b) { return std::abs(double(a) - b) < 1e-4; };
+
+    const QByteArray gsvGp = nmea("GPGSV,3,1,11,03,03,111,00,04,15,270,00,06,01,010,00,13,06,292,00");
+    R r = parser.parse(gsvGp);
+    QCOMPARE(r.kind, R::Consume);
+    QCOMPARE(r.length, gsvGp.size());
+    QCOMPARE(parser.parse(nmea("BDGSV,1,1,04,01,45,120,40")).kind, R::Consume);
+    QCOMPARE(parser.parse(nmea("GNGSA,A,3,04,05,,09,12,,,24,,,,,2.5,1.3,2.1")).kind, R::Consume);
+
+    const QByteArray gga = nmea("GPGGA,123519,4807.038,N,01131.000,E,4,08,0.9,545.4,M,46.9,M,,");
+    QCOMPARE(parser.parse(gga.left(20)).kind, R::NeedMore);
+    r = parser.parse(gga);
+    QCOMPARE(r.kind, R::Frame);
+    QCOMPARE(r.length, gga.size());
+    QCOMPARE(r.values.size(), 9);  // 纬度 经度 海拔 速度 航向 定位质量 卫星数 可见卫星数 HDOP
+    QVERIFY(near(r.values[0], 48 + 7.038 / 60));
+    QVERIFY(near(r.values[1], 11 + 31.0 / 60));
+    QVERIFY(near(r.values[2], 545.4));
+    QVERIFY(std::isnan(r.values[3]));  // 还没收到 RMC
+    QCOMPARE(r.values.mid(5), (QList<float>{4, 8, 15, 0.9f}));  // 可见卫星数 = GP 11 + BD 4
+
+    r = parser.parse(nmea("GNRMC,123520,A,3413.087,S,11849.150,W,010.0,084.4,230394,003.1,W"));
+    QCOMPARE(r.kind, R::Frame);
+    QVERIFY(near(r.values[0], -(34 + 13.087 / 60)));  // 南纬、西经为负
+    QVERIFY(near(r.values[1], -(118 + 49.150 / 60)));
+    QVERIFY(near(r.values[3], 18.52));  // 10 节
+    QVERIFY(near(r.values[4], 84.4));
+
+    r = parser.parse(nmea("GPGGA,123521,,,,,0,00,99.99,,,,,,"));  // 失去定位：经纬度为空值
+    QCOMPARE(r.kind, R::Frame);
+    QVERIFY(std::isnan(r.values[0]) && std::isnan(r.values[1]));
+    QCOMPARE(r.values[5], 0.0f);
+
+    r = parser.parse(nmea("GPTXT,01,01,01,ANTENNA OPEN"));
+    QCOMPARE(r.kind, R::Text);
+    QCOMPARE(r.text, QStringLiteral("定位模块消息：ANTENNA OPEN"));
+    r = parser.parse("OK\r\n" + gga);
+    QCOMPARE(r.kind, R::Text);
+    QCOMPARE(r.text, QStringLiteral("OK"));
+    QCOMPARE(r.length, 4);
+    QByteArray corrupted = gga;
+    corrupted[10] = '9';
+    r = parser.parse(corrupted);
+    QCOMPARE(r.kind, R::Skip);
+    QCOMPARE(r.length, gga.size());
+    QCOMPARE(parser.parse("1.000,E,1,08,0.9,545.4,M,46.9,M,,*47\r\n").kind, R::Skip);  // 截断的半条
+    QCOMPARE(parser.parse(nmea("PMTK001,604,3")).kind, R::Consume);
+
+    // 「检查定位」：按通道的最新值判断，失败时写明原因
+    Host *host = newHost();
+    host->load({manifest});
+    QVERIFY(host->providesFlowStep("velix.nmea-gps.check-fix"));
+    auto check = [host](const QVariantMap &args) {
+        Extension::StepCall call;
+        call.step = QStringLiteral("velix.nmea-gps.check-fix");
+        call.args = args;
+        host->runFlowStep(&call);
+        return call;
+    };
+    const QVariantMap defaults{{"minSatellites", "4"}, {"maxHdop", "2.5"}, {"quality", "任意定位"}};
+    Extension::StepCall call = check(defaults);
+    QVERIFY(!call.ok);
+    QVERIFY2(call.error.contains("尚未收到定位数据"), qPrintable(call.error));
+
+    QList<ChannelMeta> metas;
+    const QStringList names{"纬度", "经度", "海拔", "速度", "航向", "定位质量", "卫星数", "可见卫星数", "HDOP"};
+    for (const QString &name : names)
+        metas.append(ChannelMeta{name, QString()});
+    m_channels->applyMeta(metas);
+    m_channels->appendFrames({{31.2304f, 121.4737f, 10, 0, 0, 1, 6, 12, 1.2f}});
+    call = check(defaults);
+    QVERIFY2(call.ok, qPrintable(call.error));
+    QCOMPARE(call.result, QStringLiteral("31.230400,121.473701"));
+    QCOMPARE(call.logs, QStringList{"单点定位，卫星数 6，HDOP 1.2"});
+    call = check({{"minSatellites", "8"}, {"maxHdop", "2.5"}, {"quality", "任意定位"}});
+    QVERIFY(!call.ok);
+    QVERIFY2(call.error.contains("卫星数 6 低于要求的 8"), qPrintable(call.error));
+    call = check({{"minSatellites", "4"}, {"maxHdop", "1"}, {"quality", "任意定位"}});
+    QVERIFY2(call.error.contains("HDOP"), qPrintable(call.error));
+    call = check({{"minSatellites", "4"}, {"maxHdop", "2.5"}, {"quality", "RTK 固定解"}});
+    QVERIFY2(call.error.contains("当前为单点定位"), qPrintable(call.error));
+
+    // 「距起点距离」：起点是第一个有效点；纬度差 0.001° ≈ 111.2 m；速度低于 1 km/h 不累计里程
+    FunctionDefinition function;
+    QVERIFY2(Extension::toFunctionDefinition(manifest, manifest.contributes.functions.first(), &function, &error), qPrintable(error));
+    QCOMPARE(function.outputs.size(), 2);
+    ScriptWatchdog watchdog;
+    FunctionScript script;
+    QVERIFY2(script.compile(function, watchdog, &error), qPrintable(error));
+    QList<double> out;
+    QVERIFY2(script.tryOnce(watchdog, 0, {{"纬度", 31.0}, {"经度", 121.0}, {"速度", 5.0}}, &out, &error), qPrintable(error));
+    QCOMPARE(out, (QList<double>{0, 0}));
+    QVERIFY(script.tryOnce(watchdog, 1, {{"纬度", 31.001}, {"经度", 121.0}, {"速度", 5.0}}, &out, &error));
+    QVERIFY2(std::abs(out[0] - 111.19) < 0.1 && std::abs(out[1] - 111.19) < 0.1, qPrintable(QString::number(out[0])));
+    QVERIFY(script.tryOnce(watchdog, 2, {{"纬度", 31.002}, {"经度", 121.0}, {"速度", 0.2}}, &out, &error));
+    QVERIFY(std::abs(out[0] - 222.39) < 0.1);
+    QVERIFY(std::abs(out[1] - 111.19) < 0.1);  // 静止漂移不算里程
 }

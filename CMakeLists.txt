@@ -1215,6 +1215,7 @@ add_test(NAME tst_commandregistry COMMAND tst_commandregistry)
 
 qt_add_executable(tst_extensionhost tests/tst_extensionhost.cpp)
 target_link_libraries(tst_extensionhost PRIVATE velixcore Qt6::Test)
+target_compile_definitions(tst_extensionhost PRIVATE VELIX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME tst_extensionhost COMMAND tst_extensionhost)
 
 qt_add_executable(tst_commandpalette tests/tst_commandpalette.cpp
