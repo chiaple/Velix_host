@@ -1050,7 +1050,9 @@ void CustomTile::syncHoverChrome(bool immediateCollapse)
     }
 
     const bool popupOpen = (QApplication::activePopupWidget() != nullptr) || (QApplication::activeModalWidget() != nullptr);
-    const bool inside = isVisible() && isActiveWindow() && rect().contains(mapFromGlobal(QCursor::pos()));
+    // 鼠标下面是本窗口(不看是不是活动窗口：刚从控件库这类对话框回来时主窗口还没激活，标题和关闭按钮会出不来)
+    const QPoint cursor = QCursor::pos();
+    const bool inside = isVisible() && QApplication::topLevelAt(cursor) == window() && rect().contains(mapFromGlobal(cursor));
     if (inside || (m_chromeExpanded && popupOpen)) {
         m_leavePending = false;
         m_chromeExpanded = true;
