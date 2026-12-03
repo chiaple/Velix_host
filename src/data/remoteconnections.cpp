@@ -26,7 +26,11 @@ const QString kConnectionsKey = QStringLiteral("remote/connections");
 
 QStringList RemoteConnection::supportedKinds()
 {
-    return {QStringLiteral("webdav")};
+#ifdef VELIX_HAS_LIBSSH
+    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("sftp")};
+#else
+    return {QStringLiteral("webdav"), QStringLiteral("ftp")};
+#endif
 }
 
 QJsonObject RemoteConnection::toJson() const

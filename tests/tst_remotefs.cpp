@@ -6,7 +6,9 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 
+#include "comm/ftpremote.h"
 #include "comm/remotefs.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
@@ -81,6 +83,11 @@ private slots:
     void webDavListAndDownload();
     void webDavWrongPassword();
     void fileEntryKeepsRemote();
+    void ftpParsers();
+    void joinPaths();
+    // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
+    // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
+    void realServer();
 };
 
 void TestRemoteFs::parseMultiStatus()
@@ -203,6 +210,90 @@ void TestRemoteFs::fileEntryKeepsRemote()
     FileStore copy;
     copy.loadJson(store.toJson());
     QCOMPARE(copy.at(0).remote, QStringLiteral("abc:/fw/app.bin"));
+}
+
+void TestRemoteFs::ftpParsers()
+{
+    RemoteItem item;
+    QVERIFY(FtpRemote::parseMlsdLine("type=file;size=42;modify=20261202080000; app v1.bin", &item));
+    QCOMPARE(item.name, QStringLiteral("app v1.bin"));
+    QCOMPARE(item.size, 42);
+    QVERIFY(!item.isDir);
+    QCOMPARE(item.modified.toUTC(), QDateTime(QDate(2026, 12, 2), QTime(8, 0), QTimeZone::UTC));
+    QVERIFY(FtpRemote::parseMlsdLine("Type=dir;Modify=20261202080000; 固件", &item));
+    QVERIFY(item.isDir);
+    QCOMPARE(item.name, QStringLiteral("固件"));
+    QVERIFY(!FtpRemote::parseMlsdLine("type=cdir; /pub", &item));
+    QVERIFY(!FtpRemote::parseMlsdLine("type=pdir; ..", &item));
+
+    QVERIFY(FtpRemote::parseListLine("-rw-r--r--    1 1000     1000        11 Dec  2  2025 hello world.txt", &item));
+    QCOMPARE(item.name, QStringLiteral("hello world.txt"));
+    QCOMPARE(item.size, 11);
+    QCOMPARE(item.modified.date(), QDate(2025, 12, 2));
+    QVERIFY(FtpRemote::parseListLine("drwxr-xr-x 2 pi pi 4096 Jan 5 09:30 docs", &item));
+    QVERIFY(item.isDir);
+    QCOMPARE(item.modified.time(), QTime(9, 30));
+    QVERIFY(FtpRemote::parseListLine("lrwxrwxrwx 1 root root 7 Jan 5 2024 bin -> usr/bin", &item));
+    QCOMPARE(item.name, QStringLiteral("bin"));
+    QVERIFY(FtpRemote::parseListLine("12-02-26  08:05PM       <DIR>          Firmware", &item));
+    QVERIFY(item.isDir);
+    QCOMPARE(item.modified, QDateTime(QDate(2026, 12, 2), QTime(20, 5)));
+    QVERIFY(FtpRemote::parseListLine("12-02-26  12:00AM                 1024 boot.bin", &item));
+    QCOMPARE(item.size, 1024);
+    QCOMPARE(item.modified.time(), QTime(0, 0));
+    QVERIFY(!FtpRemote::parseListLine("total 12", &item));
+
+    QHostAddress host;
+    QCOMPARE(FtpRemote::parsePasvPort("227 Entering Passive Mode (192,168,1,2,19,137).", &host), 19 * 256 + 137);
+    QCOMPARE(host, QHostAddress("192.168.1.2"));
+    QCOMPARE(FtpRemote::parseEpsvPort("229 Entering Extended Passive Mode (|||50001|)"), 50001);
+    QCOMPARE(FtpRemote::parseEpsvPort("500 nope"), -1);
+}
+
+void TestRemoteFs::joinPaths()
+{
+    QCOMPARE(remoteJoinPath("/home/pi/", "/fw/a.bin"), QStringLiteral("/home/pi/fw/a.bin"));
+    QCOMPARE(remoteJoinPath("", "/"), QStringLiteral("/"));
+    QCOMPARE(remoteJoinPath("/srv", "/"), QStringLiteral("/srv"));
+}
+
+void TestRemoteFs::realServer()
+{
+    const QStringList spec = qEnvironmentVariable("VELIX_TEST_REMOTE").split('|');
+    if (spec.size() < 4)
+        QSKIP("未设置 VELIX_TEST_REMOTE");
+    std::unique_ptr<RemoteFs> fs(RemoteFs::create({"t", spec[0], "t", spec[1], spec[2]}, spec[3]));
+    QVERIFY(fs);
+    QSignalSpy listed(fs.get(), &RemoteFs::listed);
+    fs->list("/");
+    QTRY_COMPARE_WITH_TIMEOUT(listed.size(), 1, 20000);
+    QVERIFY2(listed.at(0).at(2).toString().isEmpty(), qPrintable(listed.at(0).at(2).toString()));
+    const auto items = listed.at(0).at(1).value<QList<RemoteItem>>();
+    QStringList names;
+    for (const RemoteItem &item : items)
+        names << (item.isDir ? item.name + "/" : item.name);
+    qInfo() << names;
+    QVERIFY(names.contains("hello.txt"));
+
+    QTemporaryDir dir;
+    QSignalSpy downloaded(fs.get(), &RemoteFs::downloaded);
+    fs->download("/hello.txt", dir.filePath("h.txt"));
+    QTRY_COMPARE_WITH_TIMEOUT(downloaded.size(), 1, 20000);
+    QVERIFY2(downloaded.at(0).at(2).toString().isEmpty(), qPrintable(downloaded.at(0).at(2).toString()));
+    QFile file(dir.filePath("h.txt"));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll().trimmed(), QByteArray("hello"));
+
+    fs->download("/none.bin", dir.filePath("n.bin"));
+    QTRY_COMPARE_WITH_TIMEOUT(downloaded.size(), 2, 20000);
+    QVERIFY(!downloaded.at(1).at(2).toString().isEmpty());
+    qInfo() << downloaded.at(1).at(2).toString();
+    QVERIFY(!QFile::exists(dir.filePath("n.bin")));
+
+    fs->list("/没有这个文件夹");
+    QTRY_COMPARE_WITH_TIMEOUT(listed.size(), 2, 20000);
+    qInfo() << listed.at(1).at(2).toString();
+    QVERIFY(!listed.at(1).at(2).toString().isEmpty());
 }
 
 QTEST_MAIN(TestRemoteFs)

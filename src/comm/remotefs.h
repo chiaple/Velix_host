@@ -7,9 +7,15 @@
 #include <QPointer>
 #include <QString>
 
+#include <atomic>
+#include <functional>
+#include <memory>
+
 #include "data/remoteconnections.h"
 
 class QFile;
+class QIODevice;
+class QThread;
 class QNetworkAccessManager;
 class QNetworkReply;
 
@@ -72,3 +78,45 @@ private:
     QUrl urlFor(const QString &path, bool dir) const;
     static QString replyError(QNetworkReply *reply);
 };
+
+// 阻塞式的在线位置访问(SFTP、FTP：底层的库 / 协议都是一问一答地等)。只在 ThreadedRemoteFs 的后台线程里用，
+// 同一个对象的函数不会同时被调用；连接可以留着给下一次用，断了下次再连
+class BlockingRemote
+{
+public:
+    virtual ~BlockingRemote() = default;
+    virtual bool list(const QString &path, QList<RemoteItem> *items, QString *error) = 0;
+    // 写到 out；progress 返回 false 表示取消
+    virtual bool download(const QString &path, QIODevice *out,
+                          const std::function<bool(qint64 received, qint64 total)> &progress, QString *error) = 0;
+};
+
+class ThreadedRemoteWorker;
+
+// 把 BlockingRemote 放到单独的线程里跑，对外跟 WebDavFs 一样是异步信号。
+// 操作按顺序一个个做；销毁时不等正在做的那一步(连不上最多要等超时)，线程做完自己收尾
+class ThreadedRemoteFs : public RemoteFs
+{
+    Q_OBJECT
+
+public:
+    // factory 在后台线程里调用，造出 BlockingRemote
+    explicit ThreadedRemoteFs(std::function<std::unique_ptr<BlockingRemote>()> factory, QObject *parent = nullptr);
+    ~ThreadedRemoteFs() override;
+
+    void list(const QString &path) override;
+    void download(const QString &path, const QString &localFile) override;
+    void cancel() override;
+
+private:
+    QThread *m_thread;
+    ThreadedRemoteWorker *m_worker;
+    std::shared_ptr<std::atomic_bool> m_cancel;
+};
+
+// 在线路径统一成 "/a/b"：开头一个 "/"，结尾不带 "/"(根目录就是 "/")
+QString remoteNormalizePath(const QString &path);
+// 服务器上的完整路径：basePath(连接地址里的路径部分，比如 /home/pi) + 在线路径
+QString remoteJoinPath(const QString &basePath, const QString &path);
+// 文件夹在前，然后按名字(本地化排序)
+void remoteSortItems(QList<RemoteItem> *items);

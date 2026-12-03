@@ -314,6 +314,8 @@ qt_add_library(velixcore STATIC
     src/data/remoteconnections.cpp
     src/comm/remotefs.h
     src/comm/remotefs.cpp
+    src/comm/ftpremote.h
+    src/comm/ftpremote.cpp
     src/ai/aiclient.h
     src/ai/aiclient.cpp
     src/ai/agenttools.h
@@ -355,7 +357,7 @@ if(TARGET Qt6::SerialBus)
     target_compile_definitions(velixcore PUBLIC VELIX_HAS_SERIALBUS)
 endif()
 if(TARGET ssh)
-    target_sources(velixcore PRIVATE src/comm/sshsource.h src/comm/sshsource.cpp)
+    target_sources(velixcore PRIVATE src/comm/sshsource.h src/comm/sshsource.cpp src/comm/sftpremote.h src/comm/sftpremote.cpp)
     target_link_libraries(velixcore PUBLIC ssh)
     target_compile_definitions(velixcore PUBLIC VELIX_HAS_LIBSSH)
 endif()

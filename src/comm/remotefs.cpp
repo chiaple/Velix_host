@@ -1,8 +1,13 @@
 #include "comm/remotefs.h"
+#include "comm/ftpremote.h"
+#ifdef VELIX_HAS_LIBSSH
+#include "comm/sftpremote.h"
+#endif
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QThread>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -14,11 +19,9 @@
 
 namespace {
 
-// 在线路径统一成 "/a/b" 的样子：开头一个 "/"，结尾不带 "/"(根目录就是 "/")
 QString normalizePath(const QString &path)
 {
-    QString p = QLatin1Char('/') + path.split(QLatin1Char('/'), Qt::SkipEmptyParts).join(QLatin1Char('/'));
-    return p;
+    return remoteNormalizePath(path);
 }
 
 QString lastSegment(const QString &path)
@@ -29,11 +32,170 @@ QString lastSegment(const QString &path)
 
 }  // namespace
 
+QString remoteNormalizePath(const QString &path)
+{
+    return QLatin1Char('/') + path.split(QLatin1Char('/'), Qt::SkipEmptyParts).join(QLatin1Char('/'));
+}
+
+QString remoteJoinPath(const QString &basePath, const QString &path)
+{
+    const QString base = remoteNormalizePath(basePath);
+    const QString rel = remoteNormalizePath(path);
+    if (base == QLatin1String("/"))
+        return rel;
+    return rel == QLatin1String("/") ? base : base + rel;
+}
+
+void remoteSortItems(QList<RemoteItem> *items)
+{
+    std::stable_sort(items->begin(), items->end(), [](const RemoteItem &a, const RemoteItem &b) {
+        if (a.isDir != b.isDir)
+            return a.isDir;
+        return a.name.localeAwareCompare(b.name) < 0;
+    });
+}
+
 RemoteFs *RemoteFs::create(const RemoteConnection &connection, const QString &password, QObject *parent)
 {
     if (connection.kind == QLatin1String("webdav"))
         return new WebDavFs(connection.url, connection.user, password, parent);
+    if (connection.kind == QLatin1String("ftp")) {
+        const RemoteConnection c = connection;
+        return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new FtpRemote(c.url, c.user, password)); }, parent);
+    }
+#ifdef VELIX_HAS_LIBSSH
+    if (connection.kind == QLatin1String("sftp")) {
+        const RemoteConnection c = connection;
+        return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new SftpRemote(c.url, c.user, password)); }, parent);
+    }
+#endif
     return nullptr;
+}
+
+// ───────────────────────── 后台线程 ─────────────────────────
+
+class ThreadedRemoteWorker : public QObject
+{
+    Q_OBJECT
+
+public:
+    ThreadedRemoteWorker(std::function<std::unique_ptr<BlockingRemote>()> factory, std::shared_ptr<std::atomic_bool> cancel)
+        : m_factory(std::move(factory)), m_cancel(std::move(cancel)) {}
+
+public slots:
+    void list(const QString &path)
+    {
+        QList<RemoteItem> items;
+        QString error;
+        if (!backend(&error) || !m_backend->list(path, &items, &error))
+            items.clear();
+        if (m_cancel->load())
+            error = tr("已取消");
+        remoteSortItems(&items);
+        emit listed(path, items, error);
+    }
+
+    void download(const QString &path, const QString &localFile)
+    {
+        QString error;
+        QDir().mkpath(QFileInfo(localFile).absolutePath());
+        QFile file(localFile + QStringLiteral(".part"));
+        if (!file.open(QIODevice::WriteOnly)) {
+            emit downloaded(path, localFile, tr("无法写入本机文件：%1").arg(file.errorString()));
+            return;
+        }
+        bool ok = backend(&error);
+        if (ok) {
+            ok = m_backend->download(path, &file, [this, path](qint64 received, qint64 total) {
+                emit downloadProgress(path, received, total);
+                return !m_cancel->load();
+            }, &error);
+        }
+        if (m_cancel->load()) {
+            ok = false;
+            error = tr("已取消");
+        }
+        if (ok && !file.flush()) {
+            ok = false;
+            error = tr("无法写入本机文件：%1").arg(file.errorString());
+        }
+        file.close();
+        if (ok) {
+            QFile::remove(localFile);
+            if (!QFile::rename(file.fileName(), localFile)) {
+                ok = false;
+                error = tr("无法保存到本机：%1").arg(localFile);
+            }
+        }
+        if (!ok) {
+            QFile::remove(file.fileName());
+            if (error.isEmpty())
+                error = tr("下载失败");
+        }
+        emit downloaded(path, localFile, ok ? QString() : error);
+    }
+
+signals:
+    void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
+    void downloadProgress(const QString &path, qint64 received, qint64 total);
+    void downloaded(const QString &path, const QString &localFile, const QString &error);
+
+private:
+    bool backend(QString *error)
+    {
+        if (!m_backend)
+            m_backend = m_factory();
+        if (!m_backend && error)
+            *error = tr("暂不支持此类型的连接");
+        return m_backend != nullptr;
+    }
+
+    std::function<std::unique_ptr<BlockingRemote>()> m_factory;
+    std::shared_ptr<std::atomic_bool> m_cancel;
+    std::unique_ptr<BlockingRemote> m_backend;
+};
+
+ThreadedRemoteFs::ThreadedRemoteFs(std::function<std::unique_ptr<BlockingRemote>()> factory, QObject *parent)
+    : RemoteFs(parent)
+    , m_thread(new QThread)
+    , m_cancel(std::make_shared<std::atomic_bool>(false))
+{
+    qRegisterMetaType<RemoteItem>();
+    qRegisterMetaType<QList<RemoteItem>>();
+    m_worker = new ThreadedRemoteWorker(std::move(factory), m_cancel);
+    m_worker->moveToThread(m_thread);
+    connect(m_worker, &ThreadedRemoteWorker::listed, this, &RemoteFs::listed);
+    connect(m_worker, &ThreadedRemoteWorker::downloadProgress, this, &RemoteFs::downloadProgress);
+    connect(m_worker, &ThreadedRemoteWorker::downloaded, this, &RemoteFs::downloaded);
+    // 线程结束时删掉 worker(在它自己的线程里删，连接也在那里断开)和线程本身
+    connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
+    m_thread->start();
+}
+
+ThreadedRemoteFs::~ThreadedRemoteFs()
+{
+    m_cancel->store(true);
+    disconnect(m_worker, nullptr, this, nullptr);
+    m_thread->quit();  // 正在做的那一步做完(或超时)线程就退出，不在这里等
+}
+
+void ThreadedRemoteFs::list(const QString &path)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "list", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)));
+}
+
+void ThreadedRemoteFs::download(const QString &path, const QString &localFile)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "download", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
+                              Q_ARG(QString, localFile));
+}
+
+void ThreadedRemoteFs::cancel()
+{
+    m_cancel->store(true);
 }
 
 WebDavFs::WebDavFs(const QString &baseUrl, const QString &user, const QString &password, QObject *parent)
@@ -158,11 +320,7 @@ QList<RemoteItem> WebDavFs::parseMultiStatus(const QByteArray &xml, const QStrin
     }
     if (reader.hasError() && error)
         *error = tr("无法解析服务器的回复：%1").arg(reader.errorString());
-    std::stable_sort(items.begin(), items.end(), [](const RemoteItem &a, const RemoteItem &b) {
-        if (a.isDir != b.isDir)
-            return a.isDir;
-        return a.name.localeAwareCompare(b.name) < 0;
-    });
+    remoteSortItems(&items);
     return items;
 }
 
@@ -222,3 +380,5 @@ void WebDavFs::cancel()
         if (reply)
             reply->abort();
 }
+
+#include "remotefs.moc"
