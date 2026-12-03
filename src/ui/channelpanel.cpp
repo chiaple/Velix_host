@@ -45,18 +45,21 @@ public:
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         QStyledItemDelegate::paint(painter, option, index);
-        // 只给鼠标所在的那一行画边框(白色，越靠近鼠标越亮)；附近的其他行不画，免得一片行之间的线都亮起来
-        const bool cursorInRow = m_cursorPos.y() >= option.rect.top() && m_cursorPos.y() < option.rect.bottom() + 1;
-        if (m_hasCursor && cursorInRow && !(option.state & QStyle::State_Selected)
+        // 跟指令、文件那些卡片一样：鼠标附近的行都画亮边(白色，越靠近鼠标越亮，超出半径就没有)。
+        // 行与行上下留一点缝，相邻两行的边框不会叠成一条粗线
+        constexpr qreal kRadius = 110.0;
+        const bool nearCursor = m_cursorPos.y() >= option.rect.top() - kRadius
+                                && m_cursorPos.y() <= option.rect.bottom() + kRadius;
+        if (m_hasCursor && nearCursor && !(option.state & QStyle::State_Selected)
             && (index.flags() & Qt::ItemIsEnabled)) {
             const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
             const int viewWidth = view && view->viewport()
                                       ? view->viewport()->width()
                                       : (option.widget ? option.widget->width() : option.rect.right());
-            const QRectF rowRect(2.5, option.rect.top() + 0.5, viewWidth - 5.0, option.rect.height() - 1.0);
+            const QRectF rowRect(2.5, option.rect.top() + 1.5, viewWidth - 5.0, option.rect.height() - 3.0);
             painter->save();
             painter->setClipRect(option.rect);
-            RevealHover::paintBorder(painter, rowRect, m_cursorPos, 110.0, 6.0, Theme::color(QStringLiteral("text")));
+            RevealHover::paintBorder(painter, rowRect, m_cursorPos, kRadius, 6.0, Theme::color(QStringLiteral("text")));
             painter->restore();
         }
     }
