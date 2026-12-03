@@ -27,6 +27,8 @@ struct FileEntry
     // 流程找文件不看它。空的算「未分类」
     QString folder;
     QString path;  // 电脑上的完整路径
+    // 从在线位置添加的文件(#10)：来源 "<连接编号>:<在线路径>"，path 是缓存到本机的位置。可以重新从在线位置更新
+    QString remote;
     // 老版本在文件上设的传输方式(界面上不再显示，原样存回去)：老流程里没设传输方式的「传输文件」步骤用它，
     // 编辑这种步骤时先填上它；手动发第一次也先填上它。新加的文件没有
     TransferOptions legacyOptions;

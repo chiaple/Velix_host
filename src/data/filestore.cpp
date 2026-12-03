@@ -411,6 +411,8 @@ QJsonArray FileStore::toJson() const
     }
     for (const FileEntry &file : m_files) {
         QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}};
+        if (!file.remote.isEmpty())
+            json.insert("remote", file.remote);
         if (file.hasLegacyOptions)  // 老版本设的传输方式原样留着(老流程还要用)
             json.insert("transfer", file.legacyOptions.toJson());
         if (!file.tags.isEmpty())
@@ -436,6 +438,7 @@ void FileStore::loadJson(const QJsonArray &array)
         file.id = json.value("id").toString();
         file.name = json.value("name").toString();
         file.path = json.value("path").toString();
+        file.remote = json.value("remote").toString();
         file.folder = json.value("folder").toString().trimmed();
         for (const QJsonValue &tag : json.value("tags").toArray()) {
             const QString text = tag.toString().trimmed();
