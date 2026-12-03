@@ -521,10 +521,15 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &sandboxPartition, bool 
     m_impl->webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     if ([m_impl->webView respondsToSelector:@selector(setValue:forKey:)])
         [m_impl->webView setValue:@NO forKey:@"drawsBackground"];
+    if (@available(macOS 12.0, *))
+        m_impl->webView.underPageBackgroundColor = [NSColor clearColor];
 
+    setAttribute(Qt::WA_TranslucentBackground);
     QWindow *win = QWindow::fromWinId(reinterpret_cast<WId>(m_impl->webView));
     if (win) {
         m_impl->container = QWidget::createWindowContainer(win, this);
+        // 原生视图默认不透明，没画东西的地方是黑底：网页透明时要透出控件底色，这两层都设成透明
+        m_impl->container->setAttribute(Qt::WA_TranslucentBackground);
         layout->addWidget(m_impl->container);
     }
 }

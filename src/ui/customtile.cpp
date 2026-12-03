@@ -750,6 +750,9 @@ CustomTile::CustomTile(const QString &title,
 
     // 全幅无边框：鼠标悬停时名字、✕、缩放把手浮在网页上面，网页大小不变(变了视频之类的画面会跳)
     auto *webWrap = new QWidget(container);
+    // 网页是原生视图，它外面这几层也会变成原生视图，原生视图默认不透明(黑底)：设成透明，透出控件底色
+    container->setAttribute(Qt::WA_TranslucentBackground);
+    webWrap->setAttribute(Qt::WA_TranslucentBackground);
     m_wrapLayout = new QVBoxLayout(webWrap);
     m_wrapLayout->setContentsMargins(0, 0, 0, 0);
     m_wrapLayout->setSpacing(2);

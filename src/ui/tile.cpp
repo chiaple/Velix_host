@@ -267,7 +267,10 @@ void Tile::makeChromeNative()
 {
     for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip,
                        static_cast<QWidget *>(m_badge)})
+    {
+        w->setAttribute(Qt::WA_TranslucentBackground);  // 原生视图默认不透明，不设会是黑方块
         w->setAttribute(Qt::WA_NativeWindow);
+    }
     placeOverlays();
 }
 
