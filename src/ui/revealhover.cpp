@@ -1,6 +1,7 @@
 #include "ui/revealhover.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QCursor>
 #include <QEvent>
 #include <QPainter>
@@ -44,6 +45,7 @@ public:
         qreal cornerRadius = 6.0;
         bool wasLit = false;
         QPointer<QWidget> overlay;  // attachOverlay：亮边画在这个覆盖层上(widget 是被照亮的控件)
+        bool paintAfter = false;    // 先让控件画完(背景、边框)再画亮边，免得被控件自己的边框盖住
     };
 
     static RevealTracker *instance()
@@ -91,15 +93,19 @@ public:
         overlay->installEventFilter(m_widgetFilter);  // 在覆盖层的绘制里画亮边
     }
 
-    void detachOverlay(QWidget *widget)
+    // 覆盖层变成了原生视图：控件里放进了原生内容(网页控件的 WKWebView)，Qt 把同级的覆盖层也变成原生视图，
+    // 原生视图上「不接鼠标」不起作用，点击会被覆盖层接走。去掉覆盖层，亮边改画在控件本身的边框上(内容外面那一圈)
+    void dropNativeOverlay(QWidget *overlay)
     {
-        for (int i = m_entries.size() - 1; i >= 0; --i) {
-            if (m_entries.at(i).widget != widget || !m_entries.at(i).overlay)
+        for (auto &entry : m_entries) {
+            if (entry.overlay != overlay)
                 continue;
-            QWidget *overlay = m_entries.at(i).overlay;
-            m_entries.removeAt(i);
-            widget->removeEventFilter(m_widgetFilter);
-            delete overlay;
+            entry.overlay = nullptr;
+            entry.paintAfter = true;
+            overlay->hide();
+            overlay->deleteLater();
+            if (entry.widget)
+                entry.widget->update();
         }
     }
 
@@ -137,8 +143,24 @@ private:
         {
             switch (event->type()) {
             case QEvent::Paint:
-                if (auto *w = qobject_cast<QWidget *>(watched))
-                    m_owner->paintIfRegistered(w);
+                if (auto *w = qobject_cast<QWidget *>(watched)) {
+                    if (!m_inPaint && m_owner->paintsAfter(w)) {
+                        // 在这次绘制里先把事件交给控件自己画，再叠上亮边
+                        m_inPaint = true;
+                        QCoreApplication::sendEvent(w, event);
+                        m_inPaint = false;
+                        m_owner->paintIfRegistered(w);
+                        return true;
+                    }
+                    if (!m_inPaint)
+                        m_owner->paintIfRegistered(w);
+                }
+                return false;
+
+            case QEvent::WinIdChange:
+                if (auto *w = qobject_cast<QWidget *>(watched); w && w->objectName() == QLatin1String("revealOverlay")
+                                                               && w->internalWinId())
+                    m_owner->dropNativeOverlay(w);
                 return false;
 
             case QEvent::Resize:
@@ -167,6 +189,7 @@ private:
 
     private:
         RevealTracker *m_owner;
+        bool m_inPaint = false;
     };
 
     explicit RevealTracker(QObject *parent)
@@ -221,6 +244,14 @@ private:
                 updateTarget(entry);
             }
         }
+    }
+
+    bool paintsAfter(QWidget *w) const
+    {
+        for (const auto &entry : m_entries)
+            if (entry.widget == w)
+                return entry.paintAfter;
+        return false;
     }
 
     QWidget *overlayOf(QWidget *w) const
@@ -284,12 +315,6 @@ void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
 {
     if (auto *tracker = RevealTracker::instance())
         tracker->attachOverlay(widget, radius, cornerRadius);
-}
-
-void detachOverlay(QWidget *widget)
-{
-    if (auto *tracker = RevealTracker::instance())
-        tracker->detachOverlay(widget);
 }
 
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,

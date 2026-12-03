@@ -1,5 +1,4 @@
 #include "ui/customtile.h"
-#include "ui/revealhover.h"
 
 #include "data/extensionpages.h"
 
@@ -741,9 +740,6 @@ CustomTile::CustomTile(const QString &title,
     , m_store(store)
     , m_automation(automation)
 {
-    // 网页是原生视图(macOS 的 WKWebView)：控件上不能盖悬停亮边的覆盖层，否则网页里的点击、右键、拖入都被它接走
-    RevealHover::detachOverlay(this);
-
     auto *container = new QWidget(this);
     m_stack = new QStackedLayout(container);
     m_stack->setContentsMargins(0, 0, 0, 0);
