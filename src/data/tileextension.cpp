@@ -612,10 +612,34 @@ void TileExtensionStore::setProvided(const QList<TileExtension> &tiles)
     for (const TileExtension &ext : tiles)
         changedIds.insert(ext.id);
     m_provided = tiles;
+    // 扩展控件取代的旧自定义控件：删掉(删除时发 extensionRemoved，工作台上的旧控件改用扩展控件)
+    for (const TileExtension &ext : tiles) {
+        for (const QString &oldId : ext.replaces) {
+            changedIds.insert(oldId);
+            const bool own = std::any_of(m_extensions.cbegin(), m_extensions.cend(),
+                                         [&](const TileExtension &e) { return e.id == oldId; });
+            QString error;
+            if (own && !remove(oldId, &error))  // remove 会重读 m_extensions，所以先查完再删
+                qWarning("TileExtensionStore: %s", qPrintable(error));
+        }
+    }
     emit changed();
     // 工作台上已经放着的扩展控件跟着刷新(没了的显示「找不到」)
     for (const QString &id : std::as_const(changedIds))
         emit extensionUpserted(id);
+}
+
+QString TileExtensionStore::resolveId(const QString &id) const
+{
+    for (const TileExtension &ext : m_extensions) {
+        if (ext.id == id)
+            return id;
+    }
+    for (const TileExtension &ext : m_provided) {
+        if (ext.replaces.contains(id))
+            return ext.id;
+    }
+    return id;
 }
 
 bool TileExtensionStore::isProvided(const QString &id) const

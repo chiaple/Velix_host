@@ -61,6 +61,8 @@ struct Tile
     QString html;        // 旧控件转换来的内嵌网页(没有文件)
     QSize defaultSize{60, 36};  // 格：240 列，一行 5 像素
     QSize minSize{24, 16};
+    // 取代的旧自定义控件 ID(用户自己导入的同一个控件的旧版)：加载时删掉旧控件，工作台上放着的旧控件改用这个
+    QStringList replaces;
 };
 
 // 通道 / 输出：manifest 里写 "转速[rpm]" 或 {"name": "转速", "unit": "rpm"}；function 的输出还可以写 key

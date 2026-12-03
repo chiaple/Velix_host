@@ -936,6 +936,8 @@ void CustomTile::reloadContent()
         m_errorBar->setVisible(false);
     m_pendingTerminalLines = QJsonArray();
 
+    if (m_extensions)
+        m_extensionId = m_extensions->resolveId(m_extensionId);  // 旧控件被内置扩展取代：改用扩展的，保存布局时也存新 ID
     const auto found = m_extensions ? m_extensions->find(m_extensionId) : std::nullopt;
     if (!found) {
         m_hasExtension = false;

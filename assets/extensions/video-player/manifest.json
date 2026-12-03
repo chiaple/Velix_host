@@ -27,6 +27,9 @@
         "defaultSize": [
           96,
           60
+        ],
+        "replaces": [
+          "video-player"
         ]
       }
     ]

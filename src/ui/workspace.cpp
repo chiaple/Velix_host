@@ -750,7 +750,8 @@ Tile *Workspace::createTile(const QString &type)
 
     Tile *tile = nullptr;
     if (type.startsWith(CustomTile::typePrefix())) {
-        const QString extId = type.mid(CustomTile::typePrefix().size());
+        const QString extId = m_customTiles ? m_customTiles->resolveId(type.mid(CustomTile::typePrefix().size()))
+                                            : type.mid(CustomTile::typePrefix().size());
         const auto ext = m_customTiles ? m_customTiles->find(extId) : std::nullopt;
         const QString title = ext ? QStringLiteral("%1 %2").arg(ext->name).arg(number) : extId;
         auto *custom = new CustomTile(title, extId, m_customTiles, m_store, m_automation);

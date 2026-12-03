@@ -328,6 +328,13 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
         check.file(item.entry, w + QStringLiteral(".entry"));
         item.minSize = sizeOf(o.value(QStringLiteral("minSize")), item.minSize, check, w + QStringLiteral(".minSize"));
         item.defaultSize = sizeOf(o.value(QStringLiteral("defaultSize")), item.defaultSize, check, w + QStringLiteral(".defaultSize"));
+        for (const QJsonValue &rv : arrayOf(o, QStringLiteral("replaces"), check, w)) {
+            const QString id = rv.toString().trimmed();
+            if (!TileExtension::isValidId(id))
+                check.fail(w + QStringLiteral(".replaces"), tr("自定义控件 ID 无效：%1").arg(rv.toString()));
+            else if (!item.replaces.contains(id))
+                item.replaces.append(id);
+        }
         if (item.defaultSize.width() < item.minSize.width() || item.defaultSize.height() < item.minSize.height())
             check.fail(w + QStringLiteral(".defaultSize"), tr("不能小于 minSize"));
         m.contributes.tiles.append(item);
@@ -599,6 +606,8 @@ QJsonObject Manifest::toJson() const
         QJsonObject o{{"type", x.type}, {"title", x.title}, {"defaultSize", size(x.defaultSize)}, {"minSize", size(x.minSize)}};
         put(o, "category", x.category);
         put(o, "entry", x.entry);
+        if (!x.replaces.isEmpty())
+            o.insert("replaces", QJsonArray::fromStringList(x.replaces));
         a.append(o);
     }
     if (!a.isEmpty()) c.insert("tiles", a);
@@ -790,6 +799,7 @@ TileExtension toTileExtension(const Manifest &manifest, const Tile &tile)
     ext.dirPath = tile.html.isEmpty() ? manifest.dirPath : QString();
     ext.defaultSize = tile.defaultSize;
     ext.minSize = tile.minSize;
+    ext.replaces = tile.replaces;
     ext.permissions.clear();
     for (const QString &permission : manifest.permissions) {
         if (TileExtension::allPermissions().contains(permission))

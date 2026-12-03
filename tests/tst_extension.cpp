@@ -155,6 +155,20 @@ private slots:
         tiles.setProvided({});
         QCOMPARE(upserted.size(), 2);  // 去掉的也通知一次(工作台上的控件显示「找不到」)
         QVERIFY(!tiles.find("acme.gauge").has_value());
+
+        // replaces：取代用户自己导入的旧控件。加载时删掉旧控件，布局里的旧 ID 改用扩展控件
+        TileExtension old = TileExtensionStore::createStarterTemplate(QStringLiteral("old-gauge"), QStringLiteral("旧仪表"), QStringLiteral("blank"));
+        QVERIFY(tiles.installOrUpdate(old));
+        QCOMPARE(tiles.resolveId("old-gauge"), QStringLiteral("old-gauge"));
+        QSignalSpy removed(&tiles, &TileExtensionStore::extensionRemoved);
+        TileExtension replacing = tile;
+        replacing.replaces = {QStringLiteral("old-gauge")};
+        tiles.setProvided({replacing});
+        QCOMPARE(removed.size(), 1);
+        QVERIFY(tiles.extensions().isEmpty());
+        QVERIFY(!QFileInfo::exists(root.filePath("tiles/old-gauge")));
+        QCOMPARE(tiles.resolveId("old-gauge"), QStringLiteral("acme.gauge"));
+        QCOMPARE(tiles.resolveId("other"), QStringLiteral("other"));
     }
 
     // 协议、function、流程步骤的附加项，以及转成自定义协议 / function 定义

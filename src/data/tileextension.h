@@ -39,6 +39,7 @@ struct TileExtension
                             QStringLiteral("theme:read"),
                             QStringLiteral("storage")};
     QJsonObject defaultSettings;
+    QStringList replaces;  // 扩展提供的控件：取代的旧自定义控件 ID(见 Extension::Tile::replaces)
 
     bool isDevLinked() const { return !sourceDir.isEmpty(); }
     bool isApiCompatible() const { return minApiVersion <= kSdkApiVersion; }
@@ -81,6 +82,8 @@ public:
     void setProvided(const QList<TileExtension> &tiles);
     const QList<TileExtension> &provided() const { return m_provided; }
     bool isProvided(const QString &id) const;
+    // 布局里存的控件 ID → 现在该用的：被扩展控件取代(replaces)且用户没有这个控件时，换成扩展控件的 ID
+    QString resolveId(const QString &id) const;
     // 添加控件的列表用：用户自己的控件 + 扩展提供的
     QList<TileExtension> allTiles() const { return m_extensions + m_provided; }
 
