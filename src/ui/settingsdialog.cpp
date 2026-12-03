@@ -603,7 +603,7 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         auto *appLayout = new QHBoxLayout(appCard);
         appLayout->setContentsMargins(12, 10, 12, 10);
         auto *appDesc = new QLabel(
-            tr("应用扩展与插件市场（侧边栏独立沙盒插件：网易云音乐 / QQ / 迷你浏览器 / 工具应用等，与工作台自定义控件与 C++ 插件隔离）"),
+            tr("应用扩展与插件市场（侧边栏独立沙盒插件：资料查询、校验计算、进制换算等调试工具，与工作台自定义控件和 C++ 插件互相隔离）"),
             appCard);
         appDesc->setWordWrap(true);
         auto *openMarket = new QPushButton(tr("打开插件市场…"), appCard);

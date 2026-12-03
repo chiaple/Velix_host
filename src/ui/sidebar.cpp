@@ -98,7 +98,7 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     marketBtn->setObjectName(QStringLiteral("sidebarMarketButton"));
     marketBtn->setAutoRaise(true);
     marketBtn->setText(QStringLiteral("⊞"));
-    marketBtn->setToolTip(tr("打开插件市场与扩展管理（网易云 / QQ / 浏览器 / 离线工具…）"));
+    marketBtn->setToolTip(tr("打开插件市场与扩展管理（资料查询、校验计算、进制换算等）"));
     connect(marketBtn, &QToolButton::clicked, this, &SideBar::openMarketplaceRequested);
 
     auto *collapse = new QToolButton(this);

@@ -38,12 +38,15 @@ private slots:
                 QVERIFY(!p.html.isEmpty());
             }
         }
-        QVERIFY(ids.contains(QStringLiteral("netease-music")));
-        QVERIFY(ids.contains(QStringLiteral("qq-web")));
-        QVERIFY(ids.contains(QStringLiteral("mini-browser")));
-        QVERIFY(ids.contains(QStringLiteral("pomodoro-focus")));
-        QVERIFY(ids.contains(QStringLiteral("dev-scratchpad")));
-        QVERIFY(ids.contains(QStringLiteral("channel-watch-app")));
+        // 内置推荐只放调试相关的(2026-12：去掉了 QQ、网易云音乐、B 站、番茄钟)
+        for (const QString &id : {QStringLiteral("lcsc-datasheet"), QStringLiteral("regex101"),
+                                  QStringLiteral("cppreference-zh"), QStringLiteral("mini-browser"),
+                                  QStringLiteral("checksum-calc"), QStringLiteral("dev-scratchpad"),
+                                  QStringLiteral("channel-watch-app")})
+            QVERIFY2(ids.contains(id), qPrintable(id));
+        for (const QString &id : {QStringLiteral("qq-web"), QStringLiteral("netease-music"),
+                                  QStringLiteral("bilibili-mini"), QStringLiteral("pomodoro-focus")})
+            QVERIFY2(!ids.contains(id), qPrintable(id));
     }
 
     void installEnableDisableStateAndUninstall()
@@ -53,31 +56,31 @@ private slots:
 
         AppPluginStore store(root.path());
         const QList<AppPlugin> catalog = AppPluginStore::builtInCatalog();
-        AppPlugin netease;
+        AppPlugin web;
         for (const AppPlugin &p : catalog) {
-            if (p.id == QLatin1String("netease-music")) {
-                netease = p;
+            if (p.id == QLatin1String("mini-browser")) {
+                web = p;
                 break;
             }
         }
         QString err;
-        QVERIFY2(store.installOrUpdate(netease, {}, &err), qPrintable(err));
-        QVERIFY(store.isInstalled(QStringLiteral("netease-music")));
+        QVERIFY2(store.installOrUpdate(web, {}, &err), qPrintable(err));
+        QVERIFY(store.isInstalled(QStringLiteral("mini-browser")));
 
-        QVERIFY(store.savePluginState(QStringLiteral("netease-music"),
+        QVERIFY(store.savePluginState(QStringLiteral("mini-browser"),
                                       QJsonObject{{QStringLiteral("volume"), 0.8}}));
-        QCOMPARE(store.loadPluginState(QStringLiteral("netease-music")).value(QStringLiteral("volume")).toDouble(), 0.8);
+        QCOMPARE(store.loadPluginState(QStringLiteral("mini-browser")).value(QStringLiteral("volume")).toDouble(), 0.8);
 
-        QVERIFY2(store.setEnabled(QStringLiteral("netease-music"), false, &err), qPrintable(err));
+        QVERIFY2(store.setEnabled(QStringLiteral("mini-browser"), false, &err), qPrintable(err));
 
         AppPluginStore reloaded(root.path());
         reloaded.reload();
-        const auto found = reloaded.findInstalled(QStringLiteral("netease-music"));
+        const auto found = reloaded.findInstalled(QStringLiteral("mini-browser"));
         QVERIFY(found.has_value());
         QCOMPARE(found->enabled, false);
 
-        QVERIFY2(reloaded.uninstall(QStringLiteral("netease-music"), &err), qPrintable(err));
-        QVERIFY(!reloaded.isInstalled(QStringLiteral("netease-music")));
+        QVERIFY2(reloaded.uninstall(QStringLiteral("mini-browser"), &err), qPrintable(err));
+        QVERIFY(!reloaded.isInstalled(QStringLiteral("mini-browser")));
     }
 
     void vxextExportParseImportAndSecurity()

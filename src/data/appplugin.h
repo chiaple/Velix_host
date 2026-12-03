@@ -11,7 +11,7 @@
 #include <optional>
 
 // 侧边栏应用级插件模型（.vxext）：
-// 独立于工作台自定义控件（custom-tiles），专用于软件级扩展（如网易云音乐、QQ、迷你浏览器、番茄钟等）。
+// 独立于工作台自定义控件（custom-tiles），专用于软件级扩展（如资料查询网页、校验计算、进制换算等调试工具）。
 // 属于 velixcore（零 QtWidgets 依赖）。
 struct AppPlugin
 {

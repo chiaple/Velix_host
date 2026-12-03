@@ -12,7 +12,7 @@ class QListWidget;
 class QPushButton;
 
 // VS Code 风格的独立「插件市场与扩展管理」窗口：
-// 展示内置精选推荐（网易云音乐、QQ、迷你浏览器、B站、番茄钟、极客速记、通道监控等）、
+// 展示内置推荐(只放调试相关的：器件资料、正则测试、C/C++ 参考、迷你浏览器、校验计算、进制换算、通道监控)、
 // 远程 registry.json 插件源以及本机已安装的 .vxext 应用扩展；
 // 安装时检查高权限申请并独立隔离沙盒。
 class PluginMarketplaceDialog : public QDialog

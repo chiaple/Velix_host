@@ -825,24 +825,35 @@ QList<AppPlugin> AppPluginStore::builtInCatalog()
         return p;
     };
 
+    // 内置推荐只放调试相关的：查器件资料、调正则、查语法、算校验、进制换算、看通道
     list.append(makeWeb(
-        QStringLiteral("netease-music"),
-        QStringLiteral("网易云音乐"),
-        QStringLiteral("音乐"),
-        QStringLiteral("♫"),
-        QStringLiteral("音乐与娱乐"),
-        QStringLiteral("在侧边栏独立沙盒里听歌与登录账号（独立持久 Cookie，零硬件权限隔离，调试不断节奏）。"),
-        QStringLiteral("https://music.163.com/"),
-        QStringLiteral("mobile")));
+        QStringLiteral("lcsc-datasheet"),
+        QStringLiteral("立创商城 · 元器件与数据手册"),
+        QStringLiteral("器件"),
+        QStringLiteral("🔎"),
+        QStringLiteral("资料查询"),
+        QStringLiteral("按型号查询元器件参数、封装与数据手册(中文)。在独立沙盒中运行，不能访问通道与设备。"),
+        QStringLiteral("https://www.szlcsc.com/"),
+        QStringLiteral("desktop")));
 
     list.append(makeWeb(
-        QStringLiteral("qq-web"),
-        QStringLiteral("QQ / 网页通讯"),
-        QStringLiteral("QQ"),
-        QStringLiteral("💬"),
-        QStringLiteral("社交与协作"),
-        QStringLiteral("在侧边栏独立沙盒打开 QQ 与协同网页，支持独立持久化会话与一键清理 Cookie，与硬件通道完全隔离。"),
-        QStringLiteral("https://im.qq.com/"),
+        QStringLiteral("regex101"),
+        QStringLiteral("正则表达式测试"),
+        QStringLiteral("正则"),
+        QStringLiteral(".*"),
+        QStringLiteral("调试辅助"),
+        QStringLiteral("regex101 在线测试正则表达式：编写流程「等待」步骤和取值规则里的正则时，可粘贴设备输出逐项验证。"),
+        QStringLiteral("https://regex101.com/"),
+        QStringLiteral("desktop")));
+
+    list.append(makeWeb(
+        QStringLiteral("cppreference-zh"),
+        QStringLiteral("C/C++ 参考手册"),
+        QStringLiteral("C++"),
+        QStringLiteral("📘"),
+        QStringLiteral("资料查询"),
+        QStringLiteral("cppreference 中文版：查阅 C/C++ 标准库与语法，编写下位机代码时参考。"),
+        QStringLiteral("https://zh.cppreference.com/"),
         QStringLiteral("desktop")));
 
     list.append(makeWeb(
@@ -850,30 +861,21 @@ QList<AppPlugin> AppPluginStore::builtInCatalog()
         QStringLiteral("迷你浏览器"),
         QStringLiteral("浏览"),
         QStringLiteral("🌐"),
-        QStringLiteral("效率工具"),
-        QStringLiteral("内嵌轻量查芯片手册 / 资料网页工具，自带前进/后退/刷新、网址栏与手机/桌面视图切换。"),
+        QStringLiteral("资料查询"),
+        QStringLiteral("在侧边栏查阅芯片手册、应用笔记等资料，带前进 / 后退 / 刷新、网址栏与手机 / 桌面视图切换。"),
         QStringLiteral("https://www.bing.com/"),
-        QStringLiteral("mobile")));
-
-    list.append(makeWeb(
-        QStringLiteral("bilibili-mini"),
-        QStringLiteral("B 站侧边栏"),
-        QStringLiteral("B站"),
-        QStringLiteral("📺"),
-        QStringLiteral("音乐与娱乐"),
-        QStringLiteral("移动端自适应版哔哩哔哩沙盒，适合挂教程视频或白噪音陪调试。"),
-        QStringLiteral("https://m.bilibili.com/"),
         QStringLiteral("mobile")));
 
     {
         AppPlugin p;
-        p.id = QStringLiteral("pomodoro-focus");
-        p.name = QStringLiteral("番茄专注时钟");
-        p.shortTitle = QStringLiteral("专注");
-        p.iconGlyph = QStringLiteral("⏱");
-        p.category = QStringLiteral("效率工具");
+        p.id = QStringLiteral("checksum-calc");
+        p.name = QStringLiteral("CRC / 校验计算");
+        p.shortTitle = QStringLiteral("校验");
+        p.iconGlyph = QStringLiteral("✓");
+        p.category = QStringLiteral("调试辅助");
         p.author = QStringLiteral("Velix Builtin");
-        p.description = QStringLiteral("离线极简调试番茄钟（25m 调试 / 5m 休息），自动跟随主题与持久化今日专注次数。");
+        p.description = QStringLiteral("输入十六进制字节，同时计算累加和、异或、CRC8、CRC16/MODBUS、CRC16/CCITT、CRC32；"
+                                       "算法与自定义协议的校验一致，离线可用。");
         p.kind = QStringLiteral("local_app");
         p.showNavBar = false;
         p.persistentSession = false;
@@ -889,106 +891,109 @@ QList<AppPlugin> AppPluginStore::builtInCatalog()
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     color: var(--velix-text);
     background: transparent;
-    padding: 16px;
+    padding: 10px;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 14px;
-    user-select: none;
+    gap: 8px;
   }
-  .mode-row { display: flex; gap: 6px; width: 100%; }
-  .tab {
-    flex: 1; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--velix-border);
-    background: var(--velix-surface); color: var(--velix-muted); cursor: pointer; font-size: 12px;
+  .label { font-size: 12px; color: var(--velix-muted); }
+  textarea {
+    width: 100%; min-height: 72px; resize: vertical; padding: 8px; border-radius: 7px;
+    border: 1px solid var(--velix-border); background: var(--velix-surface); color: var(--velix-text);
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; outline: none;
   }
-  .tab.active { border-color: var(--velix-accent); color: var(--velix-accent); font-weight: 600; }
-  .ring {
-    width: 180px; height: 180px; position: relative; display: flex; align-items: center; justify-content: center;
-  }
-  svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-  .time-wrap { position: absolute; text-align: center; }
-  .time { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .sub { font-size: 11px; color: var(--velix-muted); margin-top: 2px; }
-  .actions { display: flex; gap: 8px; width: 100%; }
-  .btn {
-    flex: 1; padding: 8px; border-radius: 7px; border: 1px solid var(--velix-border);
-    background: var(--velix-surface); color: var(--velix-text); cursor: pointer; font-size: 13px;
-  }
-  .btn.primary { background: var(--velix-accent); border-color: var(--velix-accent); color: #fff; font-weight: 600; }
-  .stat {
-    width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--velix-border);
-    background: var(--velix-surface); display: flex; justify-content: space-between; font-size: 12px;
-  }
+  textarea:focus { border-color: var(--velix-accent); }
+  .hint { font-size: 11px; color: var(--velix-muted); }
+  .error { font-size: 12px; color: var(--velix-danger); min-height: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td { padding: 6px 4px; border-bottom: 1px solid var(--velix-border); vertical-align: top; }
+  td.name { color: var(--velix-muted); white-space: nowrap; width: 1%; padding-right: 10px; }
+  td.value { font-family: ui-monospace, Menlo, Consolas, monospace; cursor: pointer; }
+  td.value:hover { color: var(--velix-accent); }
+  .order { color: var(--velix-muted); font-size: 11px; }
 </style>
 </head>
 <body>
-  <div class="mode-row">
-    <button class="tab active" id="mFocus">专注 25m</button>
-    <button class="tab" id="mBreak">休息 5m</button>
-  </div>
-  <div class="ring">
-    <svg viewBox="0 0 120 120">
-      <circle cx="60" cy="60" r="52" fill="none" stroke="var(--velix-border)" stroke-width="7"/>
-      <circle id="prog" cx="60" cy="60" r="52" fill="none" stroke="var(--velix-accent)" stroke-width="7"
-              stroke-linecap="round" stroke-dasharray="326.7" stroke-dashoffset="0"/>
-    </svg>
-    <div class="time-wrap">
-      <div class="time" id="clock">25:00</div>
-      <div class="sub" id="state">准备开始</div>
-    </div>
-  </div>
-  <div class="actions">
-    <button class="btn primary" id="toggleBtn">开始</button>
-    <button class="btn" id="resetBtn">重置</button>
-  </div>
-  <div class="stat">
-    <span>累计完成番茄</span>
-    <strong id="doneCount">0 次</strong>
-  </div>
+  <div class="label">数据(十六进制)</div>
+  <textarea id="input" placeholder="例如 01 03 00 00 00 0A，也可写 0x01,0x03 或连写 0103"></textarea>
+  <div class="hint">单击结果可复制；字节数：<span id="count">0</span></div>
+  <div class="error" id="error"></div>
+  <table id="results"></table>
 <script>
-  const CIRC = 326.7;
-  let totalSec = 25 * 60, leftSec = 25 * 60, running = false, timer = null, isFocus = true;
-  let done = Number(velix.storage.get('done', 0)) || 0;
-  const clockEl = document.getElementById('clock'), progEl = document.getElementById('prog'),
-        stateEl = document.getElementById('state'), toggleEl = document.getElementById('toggleBtn'),
-        doneEl = document.getElementById('doneCount');
-
-  function render() {
-    const m = String(Math.floor(leftSec / 60)).padStart(2, '0');
-    const s = String(leftSec % 60).padStart(2, '0');
-    clockEl.textContent = m + ':' + s;
-    progEl.style.strokeDashoffset = String(CIRC * (1 - leftSec / totalSec));
-    toggleEl.textContent = running ? '暂停' : '开始';
-    doneEl.textContent = done + ' 次';
-  }
-  function switchMode(focus) {
-    running = false; clearInterval(timer); isFocus = focus;
-    totalSec = leftSec = (focus ? 25 : 5) * 60;
-    document.getElementById('mFocus').classList.toggle('active', focus);
-    document.getElementById('mBreak').classList.toggle('active', !focus);
-    stateEl.textContent = focus ? '准备专注调试' : '小憩片刻';
-    render();
-  }
-  document.getElementById('mFocus').onclick = () => switchMode(true);
-  document.getElementById('mBreak').onclick = () => switchMode(false);
-  document.getElementById('resetBtn').onclick = () => switchMode(isFocus);
-  toggleEl.onclick = () => {
-    running = !running;
-    if (running) {
-      stateEl.textContent = isFocus ? '专注进行中…' : '休息倒计时…';
-      timer = setInterval(() => {
-        if (leftSec > 0) { leftSec--; render(); return; }
-        clearInterval(timer); running = false;
-        if (isFocus) { done++; velix.storage.set('done', done); }
-        stateEl.textContent = isFocus ? '完成一轮！休息一下吧' : '休息结束！';
-        render();
-      }, 1000);
-    } else {
-      clearInterval(timer); stateEl.textContent = '已暂停';
+  // 与软件自定义协议的校验算法一致(src/comm/checksum.cpp)
+  function parseHex(text) {
+    const cleaned = text.replace(/0x/gi, ' ').replace(/[\s,;:_-]+/g, ' ').trim();
+    if (!cleaned) return [];
+    const bytes = [];
+    for (const token of cleaned.split(' ')) {
+      if (!/^[0-9a-fA-F]+$/.test(token)) throw new Error('无法识别「' + token + '」：请输入十六进制字节');
+      const digits = token.length % 2 ? '0' + token : token;
+      for (let i = 0; i < digits.length; i += 2) bytes.push(parseInt(digits.substr(i, 2), 16));
     }
-    render();
-  };
-  render();
+    return bytes;
+  }
+  function sum8(b) { let s = 0; for (const x of b) s = (s + x) & 0xFF; return s; }
+  function xor8(b) { let s = 0; for (const x of b) s ^= x; return s; }
+  function crc8(b) {
+    let crc = 0;
+    for (const x of b) { crc ^= x; for (let i = 0; i < 8; i++) crc = (crc & 0x80) ? ((crc << 1) ^ 0x07) & 0xFF : (crc << 1) & 0xFF; }
+    return crc;
+  }
+  function crc16Modbus(b) {
+    let crc = 0xFFFF;
+    for (const x of b) { crc ^= x; for (let i = 0; i < 8; i++) crc = (crc & 1) ? (crc >>> 1) ^ 0xA001 : crc >>> 1; }
+    return crc & 0xFFFF;
+  }
+  function crc16Ccitt(b) {
+    let crc = 0xFFFF;
+    for (const x of b) { crc ^= x << 8; for (let i = 0; i < 8; i++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF; }
+    return crc;
+  }
+  function crc32(b) {
+    let crc = 0xFFFFFFFF;
+    for (const x of b) { crc ^= x; for (let i = 0; i < 8; i++) crc = (crc & 1) ? (crc >>> 1) ^ 0xEDB88320 : crc >>> 1; }
+    return (~crc) >>> 0;
+  }
+  function hex(v, n) { return v.toString(16).toUpperCase().padStart(n * 2, '0'); }
+  function bytesOf(v, n, littleEndian) {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(hex((v >>> (8 * i)) & 0xFF, 1));
+    if (!littleEndian) out.reverse();
+    return out.join(' ');
+  }
+  const input = document.getElementById('input'), table = document.getElementById('results'),
+        errorEl = document.getElementById('error'), countEl = document.getElementById('count');
+  function row(name, value, extra) {
+    const tr = document.createElement('tr');
+    const tdName = document.createElement('td'); tdName.className = 'name'; tdName.textContent = name;
+    const tdValue = document.createElement('td'); tdValue.className = 'value'; tdValue.textContent = value;
+    if (extra) { const span = document.createElement('div'); span.className = 'order'; span.textContent = extra; tdValue.appendChild(span); }
+    tdValue.title = '单击复制';
+    tdValue.onclick = () => { if (navigator.clipboard) navigator.clipboard.writeText(value); };
+    tr.append(tdName, tdValue);
+    table.appendChild(tr);
+  }
+  function update() {
+    table.innerHTML = '';
+    errorEl.textContent = '';
+    velix.storage.set('input', input.value);
+    let bytes;
+    try { bytes = parseHex(input.value); } catch (e) { errorEl.textContent = e.message; countEl.textContent = '0'; return; }
+    countEl.textContent = String(bytes.length);
+    if (!bytes.length) return;
+    row('累加和 (sum8)', hex(sum8(bytes), 1));
+    row('异或 (xor8)', hex(xor8(bytes), 1));
+    row('CRC8', hex(crc8(bytes), 1));
+    const m = crc16Modbus(bytes);
+    row('CRC16/MODBUS', bytesOf(m, 2, true), '低字节在前(Modbus 帧尾顺序)；数值 0x' + hex(m, 2));
+    const c = crc16Ccitt(bytes);
+    row('CRC16/CCITT', bytesOf(c, 2, false), '高字节在前；数值 0x' + hex(c, 2));
+    const k = crc32(bytes);
+    row('CRC32', bytesOf(k, 4, false), '高字节在前；低字节在前为 ' + bytesOf(k, 4, true));
+  }
+  input.addEventListener('input', update);
+  input.value = velix.storage.get('input', '');
+  update();
 </script>
 </body>
 </html>
@@ -999,12 +1004,12 @@ QList<AppPlugin> AppPluginStore::builtInCatalog()
     {
         AppPlugin p;
         p.id = QStringLiteral("dev-scratchpad");
-        p.name = QStringLiteral("极客速记 & 进制换算");
+        p.name = QStringLiteral("进制换算与速记");
         p.shortTitle = QStringLiteral("速记");
         p.iconGlyph = QStringLiteral("📝");
         p.category = QStringLiteral("调试辅助");
         p.author = QStringLiteral("Velix Builtin");
-        p.description = QStringLiteral("嵌入式常用 DEC/HEX/BIN/IEEE754 Float32 即时换算器 + 自动保存便签本。");
+        p.description = QStringLiteral("DEC / HEX / BIN / IEEE 754 单精度浮点即时换算，附自动保存的便签。");
         p.kind = QStringLiteral("local_app");
         p.showNavBar = false;
         p.persistentSession = false;
@@ -1104,7 +1109,7 @@ QList<AppPlugin> AppPluginStore::builtInCatalog()
         p.iconGlyph = QStringLiteral("⚡");
         p.category = QStringLiteral("调试辅助");
         p.author = QStringLiteral("Velix Builtin");
-        p.description = QStringLiteral("侧边栏实时阈值巡检应用（演示应用插件声明 channels:read 权限读取实时通道）。");
+        p.description = QStringLiteral("按设定的阈值实时检查通道数值，超出范围时提示(需要读取通道的权限)。");
         p.kind = QStringLiteral("local_app");
         p.showNavBar = false;
         p.persistentSession = false;
