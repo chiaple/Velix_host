@@ -91,6 +91,18 @@ public:
         overlay->installEventFilter(m_widgetFilter);  // 在覆盖层的绘制里画亮边
     }
 
+    void detachOverlay(QWidget *widget)
+    {
+        for (int i = m_entries.size() - 1; i >= 0; --i) {
+            if (m_entries.at(i).widget != widget || !m_entries.at(i).overlay)
+                continue;
+            QWidget *overlay = m_entries.at(i).overlay;
+            m_entries.removeAt(i);
+            widget->removeEventFilter(m_widgetFilter);
+            delete overlay;
+        }
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
@@ -272,6 +284,12 @@ void attachOverlay(QWidget *widget, qreal radius, qreal cornerRadius)
 {
     if (auto *tracker = RevealTracker::instance())
         tracker->attachOverlay(widget, radius, cornerRadius);
+}
+
+void detachOverlay(QWidget *widget)
+{
+    if (auto *tracker = RevealTracker::instance())
+        tracker->detachOverlay(widget);
 }
 
 void paintBorder(QPainter *painter, const QRectF &rect, const QPointF &cursorLocal,
