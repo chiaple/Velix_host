@@ -111,7 +111,6 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
     , m_header(new QFrame(this))
     , m_titleLabel(new QLabel(this))
     , m_expandMainBtn(new QToolButton(this))
-    , m_collapseBtn(new QToolButton(this))
     , m_stack(new QStackedWidget(this))
     , m_hasAgent(agent != nullptr)
 {
@@ -141,18 +140,10 @@ SideBar::SideBar(ChannelPanel *channels, CommandPanel *commands, FlowPanel *flow
             emit openInMainRequested(id);
     });
 
-    m_collapseBtn->setObjectName(QStringLiteral("sidebarToggle"));
-    m_collapseBtn->setAutoRaise(true);
-    m_collapseBtn->setFocusPolicy(Qt::NoFocus);
-    Theme::setButtonIcon(m_collapseBtn, QStringLiteral("chevrons-right"), QStringLiteral("mutedText"), 14,
-                         QStringLiteral("text"));
-    m_collapseBtn->setToolTip(tr("收起侧边栏，工作台占满整个窗口"));
-    connect(m_collapseBtn, &QToolButton::clicked, this, [this] { setCollapsed(true); });
-
+    // 不放收起按钮：再点一次右侧活动栏里当前标签的图标就收起(MainWindow 里处理)
     headerLayout->addLayout(m_leftCornerSlot);
     headerLayout->addWidget(m_titleLabel, 1);
     headerLayout->addWidget(m_expandMainBtn);
-    headerLayout->addWidget(m_collapseBtn);
 
     m_stack->addWidget(channels);
     m_stack->addWidget(commands);

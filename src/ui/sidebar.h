@@ -95,7 +95,6 @@ private:
     QHBoxLayout *m_leftCornerSlot = nullptr;
     QLabel *m_titleLabel = nullptr;
     QToolButton *m_expandMainBtn = nullptr;
-    QToolButton *m_collapseBtn = nullptr;
     QStackedWidget *m_stack = nullptr;
 
     bool m_collapsed = false;
