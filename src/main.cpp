@@ -14,6 +14,10 @@
 
 int main(int argc, char *argv[])
 {
+    // 网页类控件(视频播放器、浏览器)要用原生视图。Qt 默认会把原生视图的同级部件也变成原生视图，
+    // 那些部件再把外层(控件、工作台、滚动区)一路变成原生视图：macOS 上之后整个工作台每帧都走
+    // 子视图的慢速复制，示波器帧率减半，删掉控件也恢复不了。只让明确设了的部件成为原生视图
+    QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
     // 整个程序只有一个 QApplication，负责事件循环(鼠标、键盘、定时器、串口数据都从这里分发)。
     // 用的是它的子类：主线程处理某个事件太久时记进运行日志，查界面卡顿用
     StallWatchApplication app(argc, argv);

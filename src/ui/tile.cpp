@@ -274,6 +274,9 @@ void Tile::makeChromeNative()
                        static_cast<QWidget *>(m_badge)})
     {
         w->setAttribute(Qt::WA_TranslucentBackground);  // 原生视图默认不透明，不设会是黑方块
+        // 只把这几个小部件变成原生视图，不连带外层(控件、工作台)：外层变成原生视图后
+        // 整个工作台每帧都走子视图的慢速复制，示波器帧率明显下降
+        w->setAttribute(Qt::WA_DontCreateNativeAncestors);
         w->setAttribute(Qt::WA_NativeWindow);
     }
     placeOverlays();

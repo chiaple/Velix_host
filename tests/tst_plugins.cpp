@@ -15,6 +15,10 @@
 #include "data/pluginregistry.h"
 #include "ui/pluginmanager.h"
 #include "ui/plugintile.h"
+#include "ui/tile.h"
+
+#include <QScopeGuard>
+#include <QScrollArea>
 #include "velix/velixplugin.h"
 
 class TestPlugins : public QObject
@@ -26,7 +30,51 @@ private slots:
     void loadExampleAndUse();
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
+    void nativeChromeKeepsAncestorsAlien();
 };
+
+namespace {
+class NativeChromeTile : public Tile
+{
+public:
+    NativeChromeTile() : Tile(QStringLiteral("网页")) {}
+    QString typeName() const override { return QStringLiteral("test"); }
+    QSize defaultGridSize() const override { return {40, 20}; }
+    void makeNative() { makeChromeNative(); }
+    void putContent(QWidget *content) { setContent(content); }
+};
+} // namespace
+
+// 网页类控件把名字、按钮变成原生视图时，外层(控件本身、滚动区、工作台)不能跟着变成原生视图：
+// 变了以后 macOS 上整个工作台每帧都走子视图的慢速复制，示波器帧率减半
+void TestPlugins::nativeChromeKeepsAncestorsAlien()
+{
+    // main() 里设的：原生视图的同级部件不跟着变成原生视图(否则同级部件又把外层带成原生视图)
+    QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);
+    auto restore = qScopeGuard([] { QCoreApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings, false); });
+    QWidget window;
+    window.resize(400, 300);
+    auto *scroll = new QScrollArea(&window);
+    scroll->setGeometry(window.rect());
+    auto *canvas = new QWidget;
+    canvas->resize(380, 280);
+    scroll->setWidget(canvas);
+    auto *tile = new NativeChromeTile;
+    tile->setParent(canvas);
+    tile->setGeometry(10, 10, 200, 150);
+    auto *content = new QWidget;  // 控件内容(网页)：跟名字、按钮同级
+    tile->putContent(content);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    tile->makeNative();
+    QCoreApplication::processEvents();
+    QVERIFY(tile->resizeGrip()->internalWinId());
+    QVERIFY(!tile->internalWinId());
+    QVERIFY(!content->internalWinId());
+    QVERIFY(!canvas->internalWinId());
+    QVERIFY(!scroll->viewport()->internalWinId());
+    QVERIFY(!scroll->internalWinId());
+}
 
 void TestPlugins::loadExampleAndUse()
 {

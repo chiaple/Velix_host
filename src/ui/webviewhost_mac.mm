@@ -528,6 +528,10 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &sandboxPartition, bool 
     QWindow *win = QWindow::fromWinId(reinterpret_cast<WId>(m_impl->webView));
     if (win) {
         m_impl->container = QWidget::createWindowContainer(win, this);
+        // 只有网页自己是原生视图：容器在滚动区里时 Qt 会给它建原生视图，不设这个会把外层
+        // (控件、工作台、滚动区)也都变成原生视图，示波器等每帧都要走子视图的慢速复制，帧率减半
+        m_impl->container->setAttribute(Qt::WA_DontCreateNativeAncestors);
+        setAttribute(Qt::WA_DontCreateNativeAncestors);
         // 原生视图默认不透明，没画东西的地方是黑底：网页透明时要透出控件底色，这两层都设成透明
         m_impl->container->setAttribute(Qt::WA_TranslucentBackground);
         layout->addWidget(m_impl->container);
