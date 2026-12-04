@@ -12,6 +12,8 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGraphicsOpacityEffect>
+#include <QVariantAnimation>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QKeyEvent>
@@ -97,6 +99,12 @@ struct VideoFrameState
     bool mirror = false;
     QImage image;       // 缩放好的画面
     QSize sourceSize;   // 视频本身的大小(转过方向)
+    // 上下的毛玻璃：控制栏显示时才算。高度是从画面区的上 / 下边往里多少(设备像素)
+    bool glass = false;
+    int glassTop = 0;
+    int glassBottom = 0;
+    QImage topGlass;     // 画面最上面 topGlass.height() 行的模糊层(带渐变透明度)
+    QImage bottomGlass;  // 画面最下面几行的
     QPointer<VideoTile> owner;
     std::function<void()> deliver;  // 界面线程上调用
 };
@@ -114,6 +122,11 @@ public:
         setAttribute(Qt::WA_OpaquePaintEvent);
     }
     QImage image;
+    QImage topGlass;
+    QImage bottomGlass;
+    double glassOpacity = 0;  // 0 ~ 1，跟控制栏一起淡入淡出
+    int glassTop = 64;        // 上下毛玻璃的高度(逻辑像素)
+    int glassBottom = 120;
     QString placeholder;
 
 protected:
@@ -122,9 +135,36 @@ protected:
         QPainter painter(this);
         painter.fillRect(rect(), Theme::color(QStringLiteral("videoBackdrop")));
         if (!image.isNull()) {
-            const QSizeF size = QSizeF(image.size()) / image.devicePixelRatio();
+            const qreal dpr = image.devicePixelRatio();
+            const QSizeF size = QSizeF(image.size()) / dpr;
             const QPointF origin((width() - size.width()) / 2.0, (height() - size.height()) / 2.0);
             painter.drawImage(origin, image);
+            if (glassOpacity > 0) {
+                painter.setOpacity(glassOpacity);
+                if (!topGlass.isNull())
+                    painter.drawImage(origin, topGlass);
+                if (!bottomGlass.isNull())
+                    painter.drawImage(QPointF(origin.x(), origin.y() + size.height() - bottomGlass.height() / dpr), bottomGlass);
+                painter.setOpacity(1);
+            }
+        }
+        if (glassOpacity > 0) {
+            // 毛玻璃的底色：控件的底色，越往画面中间越淡(按缓动曲线变，看不出从哪儿开始)
+            QColor tint = Theme::color(QStringLiteral("tileBg"));
+            tint.setAlpha(255);
+            static const double stops[][2] = {{0, 0.58}, {0.19, 0.55}, {0.34, 0.49}, {0.47, 0.41}, {0.58, 0.32},
+                                              {0.68, 0.23}, {0.77, 0.15}, {0.85, 0.08}, {0.93, 0.03}, {1, 0}};
+            auto band = [&](int y0, int y1) {
+                QLinearGradient gradient(0, y0, 0, y1);
+                for (const auto &stop : stops) {
+                    QColor c = tint;
+                    c.setAlphaF(float(stop[1] * glassOpacity));
+                    gradient.setColorAt(stop[0], c);
+                }
+                painter.fillRect(QRect(0, qMin(y0, y1), width(), qAbs(y1 - y0)), gradient);
+            };
+            band(0, glassTop);
+            band(height(), height() - glassBottom);
         }
         else if (!placeholder.isEmpty()) {
             painter.setPen(Theme::color(QStringLiteral("mutedText")));
@@ -133,7 +173,7 @@ protected:
     }
 };
 
-// 底部控制栏：自己画一层往上渐隐的暗色，按钮、进度条放在上面
+// 底部控制栏：本身透明，衬在下面的毛玻璃由画面那层画
 class VideoControlBar : public QWidget
 {
 public:
@@ -141,20 +181,6 @@ public:
     {
         setObjectName(QStringLiteral("videoControlBar"));
         setMouseTracking(true);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter painter(this);
-        QColor shade = Theme::color(QStringLiteral("videoOverlay"));
-        QLinearGradient gradient(0, 0, 0, height());
-        QColor top = shade;
-        top.setAlpha(0);
-        gradient.setColorAt(0, top);
-        gradient.setColorAt(0.45, shade);
-        gradient.setColorAt(1, shade);
-        painter.fillRect(rect(), gradient);
     }
 };
 
@@ -191,6 +217,54 @@ QImage VideoTile::scaleFrame(const QImage &frame, const QSize &target, bool cove
     return scaled;
 }
 
+namespace {
+
+// 近似高斯模糊：缩小再平滑放大，后台线程用，够快
+QImage blurred(const QImage &image, double radius)
+{
+    if (radius < 1 || image.isNull())
+        return image;
+    const QSize small(qMax(1, int(image.width() / radius)), qMax(1, int(image.height() / radius)));
+    return image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+        .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
+
+} // namespace
+
+// 渐进毛玻璃(跟原来网页版一样)：几层模糊程度不同的画面叠起来，每层只在离边缘一段距离内显示，
+// 越靠边越模糊，往中间渐渐清楚。strip 是画面贴着边的那几行；extent 是毛玻璃从画面区边上算起的总高度，
+// skip 是画面区边到画面边之间空出来的(上下留黑边时)，都是设备像素
+QImage VideoTile::glassStrip(const QImage &strip, int extent, int skip, bool fromTop, qreal dpr)
+{
+    if (strip.isNull() || extent <= 0)
+        return {};
+    // 每层：模糊半径(逻辑像素)、在多远之内完全显示、多远处消失(占总高度的比例)
+    static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
+    QImage result(strip.size(), QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    for (const auto &layer : layers) {
+        QImage blur = blurred(strip, layer[0] * dpr).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter mask(&blur);
+            mask.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            // 离画面区边的距离 d = 行号 + skip(从上往下)，或 倒数行号 + skip(从下往上)
+            const double y0 = fromTop ? -skip : strip.height() + skip;
+            const double y1 = fromTop ? extent - skip : strip.height() + skip - extent;
+            QLinearGradient gradient(0, y0, 0, y1);
+            gradient.setColorAt(0, Qt::black);
+            gradient.setColorAt(layer[1], Qt::black);
+            gradient.setColorAt(layer[2], Qt::transparent);
+            gradient.setColorAt(1, Qt::transparent);
+            mask.fillRect(blur.rect(), gradient);
+        }
+        painter.drawImage(0, 0, blur);
+    }
+    painter.end();
+    result.setDevicePixelRatio(dpr);
+    return result;
+}
+
 #ifdef VELIX_HAS_MULTIMEDIA
 namespace {
 
@@ -200,7 +274,8 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
         QVideoFrame frame;
         QSize target;
         qreal dpr;
-        bool cover, mirror;
+        bool cover, mirror, glass;
+        int glassTop, glassBottom;
         {
             QMutexLocker lock(&state->mutex);
             if (!state->pending.isValid()) {
@@ -213,12 +288,28 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
             dpr = state->dpr;
             cover = state->cover;
             mirror = state->mirror;
+            glass = state->glass;
+            glassTop = state->glassTop;
+            glassBottom = state->glassBottom;
         }
         const QImage full = frame.toImage();
         QImage scaled = VideoTile::scaleFrame(full, target, cover, mirror);
+        QImage top, bottom;
+        if (glass && !scaled.isNull()) {
+            const int skip = qMax(0, (target.height() - scaled.height()) / 2);
+            const int topRows = qBound(0, glassTop - skip, scaled.height());
+            const int bottomRows = qBound(0, glassBottom - skip, scaled.height());
+            if (topRows > 0)
+                top = VideoTile::glassStrip(scaled.copy(0, 0, scaled.width(), topRows), glassTop, skip, true, dpr);
+            if (bottomRows > 0)
+                bottom = VideoTile::glassStrip(scaled.copy(0, scaled.height() - bottomRows, scaled.width(), bottomRows),
+                                               glassBottom, skip, false, dpr);
+        }
         scaled.setDevicePixelRatio(dpr);
         QMutexLocker lock(&state->mutex);
         state->image = scaled;
+        state->topGlass = top;
+        state->bottomGlass = bottom;
         if (!full.isNull())
             state->sourceSize = full.size();
         if (!state->posted) {
@@ -269,6 +360,12 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_toastTimer->setSingleShot(true);
     connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
 
+    m_fade = new QVariantAnimation(this);
+    m_fade->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        applyOverlayOpacity(value.toDouble());
+    });
+
     m_hideTimer = new QTimer(this);
     m_hideTimer->setSingleShot(true);
     m_hideTimer->setInterval(2500);
@@ -276,7 +373,7 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
 #ifdef VELIX_HAS_MULTIMEDIA
         if (m_bar && m_player && m_player->playbackState() == QMediaPlayer::PlayingState && !m_seeking
             && !m_bar->underMouse() && !m_picker->isVisible())
-            m_bar->hide();
+            setOverlayShown(false);
 #endif
     });
 
@@ -312,7 +409,9 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
             savePosition();
     });
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-        if (status == QMediaPlayer::LoadedMedia) {
+        // 跳转进度后也会再报一次 LoadedMedia：打开后的处理(接着上次位置、自动播放)每个视频只做一次
+        if (status == QMediaPlayer::LoadedMedia && !m_mediaOpened) {
+            m_mediaOpened = true;
             const qint64 duration = m_player->duration();
             qint64 seekTo = -1;
             if (m_pendingSeekMs > 0 && (duration <= 0 || m_pendingSeekMs < duration))
@@ -378,6 +477,9 @@ VideoTile::~VideoTile()
 void VideoTile::buildControls()
 {
     m_bar = new VideoControlBar(m_surface);
+    m_barOpacity = new QGraphicsOpacityEffect(m_bar);
+    m_barOpacity->setOpacity(0);
+    m_bar->setGraphicsEffect(m_barOpacity);
     auto *layout = new QVBoxLayout(m_bar);
     layout->setContentsMargins(10, 18, 10, 6);
     layout->setSpacing(2);
@@ -486,7 +588,14 @@ void VideoTile::buildControls()
     connect(m_seek, &QSlider::sliderPressed, this, [this] { m_seeking = true; });
     connect(m_seek, &QSlider::sliderMoved, this, [this](int value) {
 #ifdef VELIX_HAS_MULTIMEDIA
-        m_timeLabel->setText(formatTime(m_player->duration() * value / 1000));
+        const qint64 target = m_player->duration() * value / 1000;
+        m_timeLabel->setText(formatTime(target));
+        // 拖动时画面跟着走：最多每 80 毫秒跳一次，免得解码器忙不过来
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (m_player->duration() > 0 && now - m_lastScrub >= 80) {
+            m_lastScrub = now;
+            m_player->setPosition(target);
+        }
 #else
         Q_UNUSED(value);
 #endif
@@ -495,7 +604,9 @@ void VideoTile::buildControls()
         m_seeking = false;
 #ifdef VELIX_HAS_MULTIMEDIA
         if (m_player->duration() > 0) {
-            m_player->setPosition(m_player->duration() * m_seek->value() / 1000);
+            m_seekTargetMs = m_player->duration() * m_seek->value() / 1000;
+            m_seekHoldUntil = QDateTime::currentMSecsSinceEpoch() + 1500;
+            m_player->setPosition(m_seekTargetMs);
             savePosition();
         }
 #endif
@@ -583,6 +694,7 @@ void VideoTile::refreshFileList()
     }
     if (!m_restoreFileId.isEmpty() && !hasSource() && playFileEntry(m_restoreFileId, false))
         m_restoreFileId.clear();
+    m_mediaOpened = false;
     const bool any = m_fileList->count() > 0;
     m_fileList->setVisible(any);
     m_fileHint->setVisible(!any);
@@ -816,6 +928,8 @@ void VideoTile::frameReady()
     {
         QMutexLocker lock(&m_state->mutex);
         m_surface->image = m_state->image;
+        m_surface->topGlass = m_state->topGlass;
+        m_surface->bottomGlass = m_state->bottomGlass;
         source = m_state->sourceSize;
     }
     m_surface->update();
@@ -925,7 +1039,7 @@ void VideoTile::showPicker(bool show)
     m_backButton->setVisible(hasSource());
     if (show) {
         m_picker->raise();
-        m_bar->hide();
+        setOverlayShown(false, true);
     }
     else if (hasSource()) {
         showControls();
@@ -947,14 +1061,68 @@ void VideoTile::showToast(const QString &text, bool error)
 
 void VideoTile::showControls()
 {
-    if (!hasSource() || m_picker->isVisible())
+    // 跟原来网页版一样：只有鼠标在控件上时才显示
+    if (!hasSource() || m_picker->isVisible() || !underMouse())
         return;
-    if (!m_bar->isVisible()) {
+    setOverlayShown(true);
+    scheduleHideControls();
+}
+
+// 控制栏和上下的毛玻璃一起淡入(0.25 秒)淡出(0.8 秒)。毛玻璃只在显示期间由后台线程计算
+void VideoTile::setOverlayShown(bool shown, bool immediately)
+{
+    if (shown == m_overlayShown && !immediately)
+        return;
+    m_overlayShown = shown;
+    if (shown) {
         m_bar->show();
         m_bar->raise();
         layoutOverlays();
+        setGlassActive(true);
     }
-    scheduleHideControls();
+    m_fade->stop();
+    if (immediately) {
+        applyOverlayOpacity(shown ? 1.0 : 0.0);
+        return;
+    }
+    m_fade->setDuration(shown ? 250 : 800);
+    m_fade->setStartValue(m_surface->glassOpacity);
+    m_fade->setEndValue(shown ? 1.0 : 0.0);
+    m_fade->start();
+}
+
+void VideoTile::applyOverlayOpacity(double opacity)
+{
+    m_surface->glassOpacity = opacity;
+    m_barOpacity->setOpacity(opacity);
+    m_barOpacity->setEnabled(opacity < 1.0);  // 完全显示时不走离屏绘制
+    // 淡出到底才藏起来(淡入开始时动画也会先报一次 0)
+    if (opacity <= 0.0 && !m_overlayShown) {
+        m_bar->hide();
+        setGlassActive(false);
+    }
+    m_surface->update();
+}
+
+void VideoTile::setGlassActive(bool active)
+{
+    QMutexLocker lock(&m_state->mutex);
+    if (m_state->glass == active)
+        return;
+    m_state->glass = active;
+    if (!active) {
+        m_state->topGlass = QImage();
+        m_state->bottomGlass = QImage();
+        m_surface->topGlass = QImage();
+        m_surface->bottomGlass = QImage();
+        return;
+    }
+#ifdef VELIX_HAS_MULTIMEDIA
+    // 暂停时也要有毛玻璃：拿最后一帧重新算
+    if (!m_state->pending.isValid() && m_state->last.isValid())
+        m_state->pending = m_state->last;
+    kick(m_state);
+#endif
 }
 
 void VideoTile::scheduleHideControls()
@@ -968,7 +1136,7 @@ void VideoTile::savePosition()
     if (m_sourceKey.isEmpty() || !m_player || m_player->duration() <= 0)
         return;
     m_lastPositionSave = QDateTime::currentMSecsSinceEpoch();
-    const double seconds = m_player->position() / 1000.0;
+    const double seconds = (m_seekHoldUntil > 0 ? m_seekTargetMs : m_player->position()) / 1000.0;
     const double duration = m_player->duration() / 1000.0;
     if (seconds <= 3 || seconds >= duration - 3) {
         m_positions.remove(m_sourceKey);
@@ -1020,6 +1188,12 @@ void VideoTile::updateTimeLabels()
     m_durationLabel->setText(formatTime(duration));
     if (m_seeking)
         return;
+    // 刚松开进度条：播放器还会报几次跳之前的位置，这段时间进度条停在松手的地方，不往回跳
+    if (m_seekHoldUntil > 0) {
+        if (QDateTime::currentMSecsSinceEpoch() < m_seekHoldUntil && qAbs(m_player->position() - m_seekTargetMs) > 400)
+            return;
+        m_seekHoldUntil = 0;
+    }
     m_timeLabel->setText(formatTime(m_player->position()));
     const QSignalBlocker block(m_seek);
     m_seek->setValue(duration > 0 ? int(m_player->position() * 1000 / duration) : 0);
@@ -1049,6 +1223,14 @@ void VideoTile::layoutOverlays()
             widget->setVisible(false);
         }
         const int height = m_bar->sizeHint().height();
+        // 底部毛玻璃比控制栏高一截，往上渐渐消失
+        m_surface->glassBottom = height + 34;
+        const qreal dpr = m_surface->devicePixelRatioF();
+        {
+            QMutexLocker lock(&m_state->mutex);
+            m_state->glassTop = qRound(m_surface->glassTop * dpr);
+            m_state->glassBottom = qRound(m_surface->glassBottom * dpr);
+        }
         m_bar->setGeometry(0, area.height() - height, area.width(), height);
     }
     if (m_picker) {
@@ -1088,8 +1270,8 @@ void VideoTile::leaveEvent(QEvent *event)
 {
     Tile::leaveEvent(event);
 #ifdef VELIX_HAS_MULTIMEDIA
-    if (m_player->playbackState() == QMediaPlayer::PlayingState && !m_seeking)
-        m_bar->hide();
+    if (!m_seeking)
+        setOverlayShown(false);
 #endif
 }
 
@@ -1116,7 +1298,9 @@ bool VideoTile::eventFilter(QObject *watched, QEvent *event)
             break;
         case QEvent::MouseButtonRelease: {
             auto *mouse = static_cast<QMouseEvent *>(event);
-            if (mouse->button() == Qt::LeftButton && hasSource() && !m_picker->isVisible())
+            // 只有直接点在画面上才算：控制栏空白处、卡片上点的会冒泡到这里，不算
+            if (mouse->button() == Qt::LeftButton && hasSource() && !m_picker->isVisible()
+                && !m_surface->childAt(mouse->position().toPoint()))
                 togglePlay();
             break;
         }

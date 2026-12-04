@@ -19,6 +19,8 @@ class QPushButton;
 class QSlider;
 class QTimer;
 class QToolButton;
+class QGraphicsOpacityEffect;
+class QVariantAnimation;
 class QMediaPlayer;
 class QAudioOutput;
 class QVideoSink;
@@ -54,6 +56,8 @@ public:
 
     // 按缩放、镜像转换一帧：后台线程用，测试也用
     static QImage scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror);
+    // 上下的渐进毛玻璃：靠边最模糊、往中间渐渐透明(后台线程用，测试也用)
+    static QImage glassStrip(const QImage &strip, int extent, int skip, bool fromTop, qreal dpr);
 
 protected:
     QJsonObject saveSettings() const override;
@@ -86,6 +90,9 @@ private:
     void showToast(const QString &text, bool error = false);
     void showControls();
     void scheduleHideControls();
+    void setOverlayShown(bool shown, bool immediately = false);
+    void applyOverlayOpacity(double opacity);
+    void setGlassActive(bool active);
     void savePosition();
     void requestRatio();
     void updatePlayButton();
@@ -104,6 +111,9 @@ private:
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;
     QTimer *m_hideTimer = nullptr;
+    QVariantAnimation *m_fade = nullptr;
+    QGraphicsOpacityEffect *m_barOpacity = nullptr;
+    bool m_overlayShown = false;
 
     QToolButton *m_playButton = nullptr;
     QToolButton *m_loopButton = nullptr;
@@ -142,9 +152,13 @@ private:
     bool m_autoplay = false;
     bool m_seeking = false;
     bool m_ratioRequested = false;
-    bool m_ratioOnShow = false;  // 要调比例时控件还没显示：显示后再调
+    bool m_ratioOnShow = false;
+    bool m_mediaOpened = false;  // 这个视频打开后的处理做过了  // 要调比例时控件还没显示：显示后再调
     qint64 m_pendingSeekMs = -1;
     qint64 m_lastPositionSave = 0;
+    qint64 m_lastScrub = 0;      // 拖进度条时上次跳的时间
+    qint64 m_seekTargetMs = 0;   // 刚松开进度条时跳到的位置
+    qint64 m_seekHoldUntil = 0;  // 这之前进度条不跟播放器报的位置走(0 = 不用等)
     bool m_restoredFromSettings = false;
     QString m_restoreFileId;  // 打开布局时要接着放、文件区还没读进来的文件
 };

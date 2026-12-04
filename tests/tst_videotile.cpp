@@ -3,6 +3,10 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QSlider>
+#ifdef VELIX_HAS_MULTIMEDIA
+#include <QMediaPlayer>
+#endif
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -22,6 +26,7 @@ class TestVideoTile : public QObject
     Q_OBJECT
 private slots:
     void scalesFrames();
+    void glassFadesTowardsMiddle();
     void recognisesTypesAndFiles();
     void keepsExtensionSettings();
     void playsFileAreaVideo();
@@ -43,6 +48,25 @@ void TestVideoTile::scalesFrames()
     QVERIFY(qRed(mirrored.pixel(199, 50)) > 200);
     QVERIFY(qRed(mirrored.pixel(0, 50)) < 50);
     QVERIFY(VideoTile::scaleFrame(QImage(), {100, 100}, false, false).isNull());
+}
+
+// 毛玻璃：贴边的地方不透明，往画面中间越来越透明，到总高度处完全透明
+void TestVideoTile::glassFadesTowardsMiddle()
+{
+    QImage strip(80, 64, QImage::Format_RGB32);
+    strip.fill(Qt::red);
+    const QImage top = VideoTile::glassStrip(strip, 64, 0, true, 1.0);
+    QCOMPARE(top.size(), strip.size());
+    QVERIFY(qAlpha(top.pixel(40, 0)) > 240);
+    QVERIFY(qAlpha(top.pixel(40, 54)) < qAlpha(top.pixel(40, 8)));
+    QVERIFY(qAlpha(top.pixel(40, 63)) < 16);
+    const QImage bottom = VideoTile::glassStrip(strip, 64, 0, false, 1.0);
+    QVERIFY(qAlpha(bottom.pixel(40, 63)) > 240);
+    QVERIFY(qAlpha(bottom.pixel(40, 0)) < 16);
+    // 画面上下留了黑边(skip)：画面最上一行离画面区的边已经有一段距离，不再完全不透明
+    const QImage letterboxed = VideoTile::glassStrip(strip.copy(0, 0, 80, 14), 64, 50, true, 1.0);
+    QVERIFY(qAlpha(letterboxed.pixel(40, 0)) < qAlpha(top.pixel(40, 0)));
+    QVERIFY(VideoTile::glassStrip(QImage(), 64, 0, true, 1.0).isNull());
 }
 
 void TestVideoTile::recognisesTypesAndFiles()
@@ -124,6 +148,23 @@ void TestVideoTile::playsFileAreaVideo()
     QTRY_COMPARE_WITH_TIMEOUT(ratio.count(), 1, 5000);
     QCOMPARE(ratio.first().first().toDouble(), 64.0 / 48.0);
     QCOMPARE(tile.aspectLock(), 64.0 / 48.0);
+
+    // 点进度条 3/4 处松开：播放器跳过去，进度条停在松手的地方，不往回跳
+    auto *player = tile.findChild<QMediaPlayer *>();
+    auto *seek = tile.findChild<QSlider *>(QStringLiteral("videoSeek"));
+    QVERIFY(player && seek);
+    QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);  // 请求播放会自动开始
+    player->pause();
+    seek->resize(400, 20);
+    const QPoint at(seek->width() * 3 / 4, seek->height() / 2);
+    QTest::mousePress(seek, Qt::LeftButton, {}, at);
+    QTest::mouseRelease(seek, Qt::LeftButton, {}, at);
+    const int released = seek->value();
+    QVERIFY(qAbs(released - 750) < 60);
+    QTRY_VERIFY_WITH_TIMEOUT(qAbs(player->position() - player->duration() * released / 1000) < 150, 5000);
+    QTest::qWait(300);
+    QVERIFY2(qAbs(seek->value() - released) < 60, qPrintable(QStringLiteral("%1 → %2，播放器 %3 / %4")
+        .arg(released).arg(seek->value()).arg(player->position()).arg(player->duration())));
 
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频
     FileStore later;
