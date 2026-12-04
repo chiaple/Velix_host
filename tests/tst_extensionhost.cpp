@@ -641,7 +641,7 @@ void TestExtensionHost::builtInManifests()
 {
     const QDir root(QStringLiteral(VELIX_SOURCE_DIR "/assets/extensions"));
     const QStringList dirs = root.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-    QVERIFY(dirs.contains(QStringLiteral("video-player")));
+    QVERIFY(dirs.contains(QStringLiteral("nmea-gps")));
     for (const QString &dir : dirs) {
         Extension::Manifest manifest;
         QStringList problems;

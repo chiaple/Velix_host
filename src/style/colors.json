@@ -13,7 +13,10 @@
                 { "key": "surfaceBg", "label": "面板(状态栏、表格、菜单)", "dark": "#16181c", "light": "#ffffff" },
                 { "key": "tileBg", "label": "工作台控件", "dark": "#16181c", "light": "#ffffff" },
                 { "key": "inputBg", "label": "输入框、终端", "dark": "#111316", "light": "#f7f8fa" },
-                { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" }
+                { "key": "inputDisabledBg", "label": "输入框(不能用时)", "dark": "#18191c", "light": "#eceef1" },
+                { "key": "videoBackdrop", "label": "视频播放器画面外的底色", "dark": "#0b0c0e", "light": "#0b0c0e" },
+                { "key": "videoOverlay", "label": "视频播放器控制栏的暗色衬底", "dark": "#b3000000", "light": "#b3000000" },
+                { "key": "videoControlText", "label": "视频播放器控制栏的文字和图标", "dark": "#eef0f3", "light": "#eef0f3" }
             ]
         },
         {

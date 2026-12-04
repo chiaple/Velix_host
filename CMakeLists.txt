@@ -575,6 +575,8 @@ qt_add_executable(appVelixHost
     src/ui/theme.h
     src/ui/nativeclip.cpp
     src/ui/nativeclip.h
+    src/ui/videotile.h
+    src/ui/videotile.cpp
     src/ui/theme.cpp
     src/ui/standardbuttontext.h
     src/ui/standardbuttontext.cpp
@@ -656,6 +658,20 @@ qt_add_resources(appVelixHost "theme"
         src/style/extensions.svg
         src/style/expand-main.svg
         src/style/dock-sidebar.svg
+        src/style/video-play.svg
+        src/style/video-pause.svg
+        src/style/video-prev.svg
+        src/style/video-next.svg
+        src/style/video-loop.svg
+        src/style/video-back.svg
+        src/style/video-go.svg
+        src/style/video-folder.svg
+        src/style/video-mirror.svg
+        src/style/video-fit.svg
+        src/style/video-ratio.svg
+        src/style/video-camera.svg
+        src/style/video-volume.svg
+        src/style/video-muted.svg
 )
 
 # 窗口里用的图标(窗口标题栏、工具栏左上角的标志、启动画面的大 logo)，代码里用 ":/icon/app-icon.png" 这样的路径读取
@@ -720,8 +736,6 @@ qt_add_resources(appVelixHost "extensions"
         assets/extensions/snapshot-diff/panel/style.css
         assets/extensions/snapshot-diff/panel/app.js
         assets/extensions/snapshot-diff/tile/index.html
-        assets/extensions/video-player/manifest.json
-        assets/extensions/video-player/tile/index.html
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
@@ -1273,6 +1287,20 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     qt_add_resources(tst_imagetile "test_image_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_imagetile COMMAND tst_imagetile)
 
+    qt_add_executable(tst_videotile tests/tst_videotile.cpp
+        src/ui/videotile.cpp src/ui/videotile.h
+        src/ui/localmediaserver.cpp src/ui/localmediaserver.h
+        src/ui/tile.cpp src/ui/tile.h
+        src/ui/revealhover.cpp src/ui/revealhover.h
+        src/ui/theme.cpp src/ui/theme.h)
+    target_link_libraries(tst_videotile PRIVATE velixcore Qt6::Widgets Qt6::Test)
+    if(TARGET Qt6::Multimedia)
+        target_link_libraries(tst_videotile PRIVATE Qt6::Multimedia)
+        target_compile_definitions(tst_videotile PRIVATE VELIX_HAS_MULTIMEDIA)
+    endif()
+    qt_add_resources(tst_videotile "test_video_colors" PREFIX "/" BASE src FILES src/style/colors.json)
+    add_test(NAME tst_videotile COMMAND tst_videotile)
+
 qt_add_executable(tst_harmonicdecomposition tests/tst_harmonicdecomposition.cpp)
 target_link_libraries(tst_harmonicdecomposition PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_harmonicdecomposition COMMAND tst_harmonicdecomposition)
@@ -1345,5 +1373,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
                       PROPERTIES WIN32_EXECUTABLE FALSE)

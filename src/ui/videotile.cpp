@@ -1,0 +1,1169 @@
+#include "ui/videotile.h"
+
+#include "data/filestore.h"
+#include "ui/localmediaserver.h"
+#include "ui/theme.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QLocale>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QMimeData>
+#include <QMutex>
+#include <QPainter>
+#include <QPushButton>
+#include <QSlider>
+#include <QStandardPaths>
+#include <QStyle>
+#include <QStyleOptionSlider>
+#include <QThreadPool>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#ifdef VELIX_HAS_MULTIMEDIA
+#include <QAudioOutput>
+#include <QMediaPlayer>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+
+namespace {
+
+constexpr int kPositionLimit = 50;
+constexpr qint64 kFrameStepMs = 33;  // 约 1/30 秒
+
+QString formatTime(qint64 ms)
+{
+    if (ms < 0)
+        ms = 0;
+    const qint64 total = ms / 1000;
+    const qint64 h = total / 3600, m = (total / 60) % 60, s = total % 60;
+    if (h > 0)
+        return QStringLiteral("%1:%2:%3").arg(h).arg(m, 2, 10, QLatin1Char('0')).arg(s, 2, 10, QLatin1Char('0'));
+    return QStringLiteral("%1:%2").arg(m).arg(s, 2, 10, QLatin1Char('0'));
+}
+
+// 进度条：点哪里跳到哪里(默认的 QSlider 点一下只走一页)。先把把手挪到鼠标下，再照常按住拖动
+class SeekSlider : public QSlider
+{
+public:
+    using QSlider::QSlider;
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            QStyleOptionSlider option;
+            initStyleOption(&option);
+            const QRect handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+            if (!handle.contains(event->position().toPoint())) {
+                const int span = qMax(1, width() - handle.width());
+                const int x = qBound(0, int(event->position().x()) - handle.width() / 2, span);
+                setValue(QStyle::sliderValueFromPosition(minimum(), maximum(), x, span));
+            }
+        }
+        QSlider::mousePressEvent(event);
+    }
+};
+
+} // namespace
+
+// 后台转换的共享状态。播放器线程放进最新一帧，后台线程转成缩放好的图，界面线程拿去画。
+// 只留最新一帧：转换跟不上时跳过中间的帧，不积压
+struct VideoFrameState
+{
+    QMutex mutex;
+#ifdef VELIX_HAS_MULTIMEDIA
+    QVideoFrame pending;
+    QVideoFrame last;
+#endif
+    bool busy = false;
+    bool posted = false;
+    QSize target;  // 设备像素
+    qreal dpr = 1.0;
+    bool cover = false;
+    bool mirror = false;
+    QImage image;       // 缩放好的画面
+    QSize sourceSize;   // 视频本身的大小(转过方向)
+    QPointer<VideoTile> owner;
+    std::function<void()> deliver;  // 界面线程上调用
+};
+
+// 画面：底色 + 居中的一张图
+class VideoSurface : public QWidget
+{
+public:
+    explicit VideoSurface(QWidget *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("videoSurface"));
+        setMouseTracking(true);
+        setFocusPolicy(Qt::ClickFocus);
+        setAcceptDrops(true);
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+    QImage image;
+    QString placeholder;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.fillRect(rect(), Theme::color(QStringLiteral("videoBackdrop")));
+        if (!image.isNull()) {
+            const QSizeF size = QSizeF(image.size()) / image.devicePixelRatio();
+            const QPointF origin((width() - size.width()) / 2.0, (height() - size.height()) / 2.0);
+            painter.drawImage(origin, image);
+        }
+        else if (!placeholder.isEmpty()) {
+            painter.setPen(Theme::color(QStringLiteral("mutedText")));
+            painter.drawText(rect(), Qt::AlignCenter, placeholder);
+        }
+    }
+};
+
+// 底部控制栏：自己画一层往上渐隐的暗色，按钮、进度条放在上面
+class VideoControlBar : public QWidget
+{
+public:
+    explicit VideoControlBar(QWidget *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("videoControlBar"));
+        setMouseTracking(true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        QColor shade = Theme::color(QStringLiteral("videoOverlay"));
+        QLinearGradient gradient(0, 0, 0, height());
+        QColor top = shade;
+        top.setAlpha(0);
+        gradient.setColorAt(0, top);
+        gradient.setColorAt(0.45, shade);
+        gradient.setColorAt(1, shade);
+        painter.fillRect(rect(), gradient);
+    }
+};
+
+bool VideoTile::isLegacyType(const QString &type)
+{
+    return type == legacyTypeName() || type == QLatin1String("custom:video-player");
+}
+
+bool VideoTile::isVideoFileName(const QString &name)
+{
+    static const QStringList suffixes = {QStringLiteral("mp4"), QStringLiteral("m4v"), QStringLiteral("mov"),
+                                         QStringLiteral("webm"), QStringLiteral("mkv"), QStringLiteral("avi"),
+                                         QStringLiteral("ogv"), QStringLiteral("m3u8"), QStringLiteral("ts"),
+                                         QStringLiteral("flv"), QStringLiteral("wmv")};
+    return suffixes.contains(QFileInfo(name).suffix().toLower());
+}
+
+QImage VideoTile::scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror)
+{
+    if (frame.isNull() || target.isEmpty())
+        return {};
+    QImage scaled = frame.scaled(target, cover ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio,
+                                 Qt::SmoothTransformation);
+    if (cover && (scaled.width() > target.width() || scaled.height() > target.height())) {
+        // 铺满：多出来的裁掉，只留中间
+        const QRect crop((scaled.width() - target.width()) / 2, (scaled.height() - target.height()) / 2,
+                         qMin(scaled.width(), target.width()), qMin(scaled.height(), target.height()));
+        scaled = scaled.copy(crop);
+    }
+    if (mirror)
+        scaled = scaled.flipped(Qt::Horizontal);
+    if (scaled.format() != QImage::Format_RGB32 && scaled.format() != QImage::Format_ARGB32_Premultiplied)
+        scaled = scaled.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    return scaled;
+}
+
+#ifdef VELIX_HAS_MULTIMEDIA
+namespace {
+
+void convertFrames(const std::shared_ptr<VideoFrameState> &state)
+{
+    for (;;) {
+        QVideoFrame frame;
+        QSize target;
+        qreal dpr;
+        bool cover, mirror;
+        {
+            QMutexLocker lock(&state->mutex);
+            if (!state->pending.isValid()) {
+                state->busy = false;
+                return;
+            }
+            frame = state->pending;
+            state->pending = QVideoFrame();
+            target = state->target;
+            dpr = state->dpr;
+            cover = state->cover;
+            mirror = state->mirror;
+        }
+        const QImage full = frame.toImage();
+        QImage scaled = VideoTile::scaleFrame(full, target, cover, mirror);
+        scaled.setDevicePixelRatio(dpr);
+        QMutexLocker lock(&state->mutex);
+        state->image = scaled;
+        if (!full.isNull())
+            state->sourceSize = full.size();
+        if (!state->posted) {
+            state->posted = true;
+            QMetaObject::invokeMethod(qApp, [state] {
+                std::function<void()> deliver;
+                {
+                    QMutexLocker inner(&state->mutex);
+                    state->posted = false;
+                    deliver = state->deliver;
+                }
+                if (state->owner && deliver)
+                    deliver();
+            }, Qt::QueuedConnection);
+        }
+    }
+}
+
+// 有新帧或者参数变了：没在转就开一个后台任务
+void kick(const std::shared_ptr<VideoFrameState> &state)
+{
+    if (state->busy || !state->pending.isValid())
+        return;
+    state->busy = true;
+    QThreadPool::globalInstance()->start([state] { convertFrames(state); });
+}
+
+} // namespace
+#endif
+
+VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
+    : Tile(title, parent)
+    , m_files(files)
+    , m_surface(new VideoSurface(this))
+    , m_state(std::make_shared<VideoFrameState>())
+{
+    setContent(m_surface);
+    m_surface->installEventFilter(this);
+    m_state->owner = this;
+    m_state->deliver = [this] { frameReady(); };
+
+    m_toast = new QLabel(m_surface);
+    m_toast->setObjectName(QStringLiteral("videoToast"));
+    m_toast->setAlignment(Qt::AlignCenter);
+    m_toast->setWordWrap(true);
+    m_toast->hide();
+    m_toastTimer = new QTimer(this);
+    m_toastTimer->setSingleShot(true);
+    connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
+
+    m_hideTimer = new QTimer(this);
+    m_hideTimer->setSingleShot(true);
+    m_hideTimer->setInterval(2500);
+    connect(m_hideTimer, &QTimer::timeout, this, [this] {
+#ifdef VELIX_HAS_MULTIMEDIA
+        if (m_bar && m_player && m_player->playbackState() == QMediaPlayer::PlayingState && !m_seeking
+            && !m_bar->underMouse() && !m_picker->isVisible())
+            m_bar->hide();
+#endif
+    });
+
+#ifdef VELIX_HAS_MULTIMEDIA
+    m_player = new QMediaPlayer(this);
+    m_audio = new QAudioOutput(this);
+    m_sink = new QVideoSink(this);
+    m_player->setAudioOutput(m_audio);
+    m_player->setVideoSink(m_sink);
+    // 帧在播放器的线程里到：这里只记下最新一帧、叫后台线程去转，界面线程什么都不做
+    const std::shared_ptr<VideoFrameState> state = m_state;
+    connect(m_sink, &QVideoSink::videoFrameChanged, m_sink, [state](const QVideoFrame &frame) {
+        QMutexLocker lock(&state->mutex);
+        state->pending = frame;
+        state->last = frame;
+        kick(state);
+    }, Qt::DirectConnection);
+
+    connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState playback) {
+        updatePlayButton();
+        if (playback == QMediaPlayer::PausedState)
+            savePosition();
+        if (playback == QMediaPlayer::PlayingState)
+            scheduleHideControls();
+        else
+            showControls();
+    });
+    connect(m_player, &QMediaPlayer::durationChanged, this, [this] { updateTimeLabels(); });
+    connect(m_player, &QMediaPlayer::positionChanged, this, [this](qint64) {
+        updateTimeLabels();
+        if (m_player->playbackState() == QMediaPlayer::PlayingState
+            && QDateTime::currentMSecsSinceEpoch() - m_lastPositionSave > 3000)
+            savePosition();
+    });
+    connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::LoadedMedia) {
+            const qint64 duration = m_player->duration();
+            qint64 seekTo = -1;
+            if (m_pendingSeekMs > 0 && (duration <= 0 || m_pendingSeekMs < duration))
+                seekTo = m_pendingSeekMs;
+            else if (!m_sourceKey.isEmpty()) {
+                const double saved = m_positions.value(m_sourceKey).toObject().value("t").toDouble();
+                if (saved > 3 && duration > 0 && saved * 1000 < duration - 3000) {
+                    seekTo = qint64(saved * 1000);
+                    showToast(tr("已从 %1 继续播放").arg(formatTime(seekTo)));
+                }
+            }
+            m_pendingSeekMs = -1;
+            if (seekTo > 0)
+                m_player->setPosition(seekTo);
+            if (m_autoplay)
+                m_player->play();
+            else
+                m_player->pause();  // 停在第一帧，看得到画面
+        }
+        else if (status == QMediaPlayer::EndOfMedia) {
+            // 播完了：记的位置清掉，下次从头开始
+            if (!m_sourceKey.isEmpty() && m_positions.contains(m_sourceKey)) {
+                m_positions.remove(m_sourceKey);
+            }
+            updatePlayButton();
+            showControls();
+        }
+        else if (status == QMediaPlayer::InvalidMedia) {
+            showToast(tr("播放失败（格式或播放源不受支持）"), true);
+        }
+    });
+    connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
+        showToast(message.isEmpty() ? tr("播放失败") : tr("播放失败（%1）").arg(message), true);
+    });
+#else
+    m_surface->placeholder = tr("此版本未包含 Qt Multimedia，无法播放视频");
+#endif
+
+    buildControls();
+    buildPicker();
+    applyPrefs();
+    showPicker(true);
+    if (m_files)
+        connect(m_files, &FileStore::changed, this, &VideoTile::refreshFileList);
+    refreshFileList();
+}
+
+VideoTile::~VideoTile()
+{
+    // 先断开帧的来源，后台线程还在转的那一帧转完发现 owner 没了，就不送了
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->deliver = nullptr;
+    }
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (m_player) {
+        m_player->stop();
+        m_player->setVideoSink(nullptr);
+    }
+#endif
+}
+
+void VideoTile::buildControls()
+{
+    m_bar = new VideoControlBar(m_surface);
+    auto *layout = new QVBoxLayout(m_bar);
+    layout->setContentsMargins(10, 18, 10, 6);
+    layout->setSpacing(2);
+
+    auto *seekRow = new QHBoxLayout;
+    seekRow->setSpacing(8);
+    m_timeLabel = new QLabel(QStringLiteral("0:00"), m_bar);
+    m_durationLabel = new QLabel(QStringLiteral("0:00"), m_bar);
+    for (QLabel *label : {m_timeLabel, m_durationLabel})
+        label->setObjectName(QStringLiteral("videoTime"));
+    m_seek = new SeekSlider(Qt::Horizontal, m_bar);
+    m_seek->setObjectName(QStringLiteral("videoSeek"));
+    m_seek->setRange(0, 1000);
+    m_seek->setToolTip(tr("播放进度"));
+    seekRow->addWidget(m_timeLabel);
+    seekRow->addWidget(m_seek, 1);
+    seekRow->addWidget(m_durationLabel);
+    layout->addLayout(seekRow);
+
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(2);
+    m_buttonRow = buttons;
+    auto makeButton = [this, buttons](const QString &icon, const QString &tip, auto slot) {
+        auto *button = new QToolButton(m_bar);
+        button->setObjectName(QStringLiteral("videoButton"));
+        button->setToolTip(tip);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        Theme::setButtonIcon(button, icon, QStringLiteral("videoControlText"), 16, QStringLiteral("accent"));
+        connect(button, &QToolButton::clicked, this, slot);
+        buttons->addWidget(button);
+        return button;
+    };
+    auto makeStateButton = [this, buttons](const QString &tip, auto slot) {
+        auto *button = new QToolButton(m_bar);
+        button->setObjectName(QStringLiteral("videoButton"));
+        button->setToolTip(tip);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setIconSize(QSize(16, 16));
+        connect(button, &QToolButton::clicked, this, slot);
+        buttons->addWidget(button);
+        return button;
+    };
+    m_playButton = makeStateButton( tr("播放 / 暂停（空格）"), [this] { togglePlay(); });
+    QToolButton *prev = makeButton(QStringLiteral("video-prev"), tr("后退 1 帧（,）"), [this] { stepFrame(-1); });
+    QToolButton *next = makeButton(QStringLiteral("video-next"), tr("前进 1 帧（.）"), [this] { stepFrame(1); });
+
+    m_rate = new QComboBox(m_bar);
+    m_rate->setObjectName(QStringLiteral("videoRate"));
+    m_rate->setFocusPolicy(Qt::NoFocus);
+    m_rate->setToolTip(tr("播放倍速"));
+    m_rate->setFixedWidth(m_rate->fontMetrics().horizontalAdvance(QStringLiteral("0.25×")) + 36);
+    for (const double rate : {0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0})
+        m_rate->addItem(QStringLiteral("%1×").arg(rate), rate);
+    connect(m_rate, &QComboBox::activated, this, [this] {
+        m_playbackRate = m_rate->currentData().toDouble();
+#ifdef VELIX_HAS_MULTIMEDIA
+        m_player->setPlaybackRate(m_playbackRate);
+#endif
+    });
+    buttons->addWidget(m_rate);
+
+    m_loopButton = makeButton(QStringLiteral("video-loop"), tr("循环播放"), [this] {
+        m_loop = !m_loop;
+        applyPrefs();
+    });
+    buttons->addStretch(1);
+    makeButton(QStringLiteral("video-folder"), tr("更换视频"), [this] { showPicker(true); });
+    m_mirrorButton = makeButton(QStringLiteral("video-mirror"), tr("水平镜像"), [this] {
+        m_mirror = !m_mirror;
+        applyPrefs();
+    });
+    m_fitButton = makeButton(QStringLiteral("video-fit"), tr("适应 / 铺满"), [this] {
+        m_cover = !m_cover;
+        applyPrefs();
+    });
+    m_ratioButton = makeButton(QStringLiteral("video-ratio"), tr("锁定视频比例"), [this] {
+        m_lockRatio = !m_lockRatio;
+        applyPrefs();
+        if (m_lockRatio)
+            requestRatio();
+    });
+    QToolButton *snapshot = makeButton(QStringLiteral("video-camera"), tr("截图（将当前帧保存为 PNG）"), [this] { takeSnapshot(); });
+    m_muteButton = makeStateButton(tr("静音"), [this] {
+        m_muted = !m_muted;
+        applyPrefs();
+    });
+    m_volume = new QSlider(Qt::Horizontal, m_bar);
+    m_volume->setObjectName(QStringLiteral("videoVolume"));
+    m_volume->setRange(0, 100);
+    m_volume->setFixedWidth(64);
+    m_volume->setFocusPolicy(Qt::NoFocus);
+    m_volume->setToolTip(tr("音量"));
+    connect(m_volume, &QSlider::valueChanged, this, [this](int value) {
+        m_volumeLevel = value / 100.0;
+        if (value > 0 && m_muted)
+            m_muted = false;
+        applyPrefs();
+    });
+    buttons->addWidget(m_volume);
+    layout->addLayout(buttons);
+    // 控件窄时放不下：先收起不常用的(排在前面的先收)
+    m_collapsible = {m_volume, m_ratioButton, m_fitButton, m_mirrorButton, snapshot, m_rate, m_loopButton, prev, next};
+
+    connect(m_seek, &QSlider::sliderPressed, this, [this] { m_seeking = true; });
+    connect(m_seek, &QSlider::sliderMoved, this, [this](int value) {
+#ifdef VELIX_HAS_MULTIMEDIA
+        m_timeLabel->setText(formatTime(m_player->duration() * value / 1000));
+#else
+        Q_UNUSED(value);
+#endif
+    });
+    connect(m_seek, &QSlider::sliderReleased, this, [this] {
+        m_seeking = false;
+#ifdef VELIX_HAS_MULTIMEDIA
+        if (m_player->duration() > 0) {
+            m_player->setPosition(m_player->duration() * m_seek->value() / 1000);
+            savePosition();
+        }
+#endif
+        scheduleHideControls();
+    });
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &VideoTile::refreshStateIcons);
+    m_bar->hide();
+}
+
+void VideoTile::buildPicker()
+{
+    m_picker = new QFrame(m_surface);
+    m_picker->setObjectName(QStringLiteral("videoPicker"));
+    auto *layout = new QVBoxLayout(m_picker);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(8);
+
+    auto *title = new QLabel(tr("选择视频"), m_picker);
+    title->setProperty("role", "sectionTitle");
+    layout->addWidget(title);
+
+    m_fileList = new QListWidget(m_picker);
+    m_fileList->setObjectName(QStringLiteral("videoFileList"));
+    m_fileList->setToolTip(tr("文件区中的视频，单击播放"));
+    connect(m_fileList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        playFileEntry(item->data(Qt::UserRole).toString());
+    });
+    layout->addWidget(m_fileList, 1);
+    m_fileHint = new QLabel(tr("文件区中暂无视频。可打开本机文件、拖入视频或输入在线地址。"), m_picker);
+    m_fileHint->setProperty("role", "note");
+    m_fileHint->setWordWrap(true);
+    layout->addWidget(m_fileHint);
+
+    auto *openButton = new QPushButton(tr("打开文件…"), m_picker);
+    openButton->setProperty("role", "primary");
+    openButton->setToolTip(tr("选择本机视频（也可直接拖入）"));
+    Theme::attachButtonIcon(openButton, QStringLiteral("video-folder"), QStringLiteral("onAccent"));
+    connect(openButton, &QPushButton::clicked, this, &VideoTile::openLocalFile);
+    layout->addWidget(openButton);
+
+    auto *urlRow = new QHBoxLayout;
+    urlRow->setSpacing(6);
+    m_urlInput = new QLineEdit(m_picker);
+    m_urlInput->setPlaceholderText(tr("视频地址"));
+    m_urlInput->setToolTip(tr("在线视频地址（http / https、rtsp），按回车播放"));
+    connect(m_urlInput, &QLineEdit::returnPressed, this, &VideoTile::playUrlFromInput);
+    auto *go = new QToolButton(m_picker);
+    go->setToolTip(tr("播放"));
+    Theme::setButtonIcon(go, QStringLiteral("video-go"), QStringLiteral("iconText"), 14, QStringLiteral("accent"));
+    connect(go, &QToolButton::clicked, this, &VideoTile::playUrlFromInput);
+    urlRow->addWidget(m_urlInput, 1);
+    urlRow->addWidget(go);
+    layout->addLayout(urlRow);
+
+    m_backButton = new QPushButton(tr("返回画面"), m_picker);
+    Theme::attachButtonIcon(m_backButton, QStringLiteral("video-back"));
+    connect(m_backButton, &QPushButton::clicked, this, [this] { showPicker(false); });
+    layout->addWidget(m_backButton);
+}
+
+void VideoTile::refreshFileList()
+{
+    if (!m_fileList)
+        return;
+    m_fileList->clear();
+    if (m_files) {
+        for (int i = 0; i < m_files->count(); ++i) {
+            const FileEntry &entry = m_files->at(i);
+            if (!isVideoFileName(entry.fileName()) && !isVideoFileName(entry.name))
+                continue;
+            const bool local = QFileInfo::exists(entry.path);
+            QString meta;
+            if (local)
+                meta = QLocale().formattedDataSize(QFileInfo(entry.path).size(), 1, QLocale::DataSizeTraditionalFormat);
+            else if (!entry.remote.isEmpty())
+                meta = tr("在线");
+            else
+                meta = tr("缺失");
+            auto *item = new QListWidgetItem(QStringLiteral("%1    %2").arg(entry.name.isEmpty() ? entry.fileName() : entry.name, meta),
+                                             m_fileList);
+            item->setData(Qt::UserRole, entry.id);
+            if (!local && entry.remote.isEmpty())
+                item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
+        }
+    }
+    if (!m_restoreFileId.isEmpty() && !hasSource() && playFileEntry(m_restoreFileId, false))
+        m_restoreFileId.clear();
+    const bool any = m_fileList->count() > 0;
+    m_fileList->setVisible(any);
+    m_fileHint->setVisible(!any);
+    layoutOverlays();
+}
+
+void VideoTile::applyPrefs()
+{
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->cover = m_cover;
+        m_state->mirror = m_mirror;
+#ifdef VELIX_HAS_MULTIMEDIA
+        // 暂停时参数变了：拿最后一帧重新转
+        if (!m_state->pending.isValid() && m_state->last.isValid())
+            m_state->pending = m_state->last;
+        kick(m_state);
+#endif
+    }
+    auto setChecked = [](QToolButton *button, bool on) {
+        button->setProperty("active", on);
+        button->style()->unpolish(button);
+        button->style()->polish(button);
+    };
+    setChecked(m_loopButton, m_loop);
+    setChecked(m_mirrorButton, m_mirror);
+    setChecked(m_fitButton, m_cover);
+    setChecked(m_ratioButton, m_lockRatio);
+    m_loopButton->setToolTip(m_loop ? tr("循环播放（已开启）") : tr("循环播放"));
+    m_fitButton->setToolTip(m_cover ? tr("铺满（单击切换为适应）") : tr("适应（单击切换为铺满）"));
+    m_ratioButton->setToolTip(m_lockRatio ? tr("已锁定视频比例（单击解除）") : tr("锁定视频比例"));
+    m_muteButton->setToolTip(m_muted ? tr("取消静音") : tr("静音"));
+    refreshStateIcons();
+    {
+        const QSignalBlocker block(m_volume);
+        m_volume->setValue(qRound(m_volumeLevel * 100));
+    }
+    int rateIndex = m_rate->findData(m_playbackRate);
+    if (rateIndex < 0) {
+        m_playbackRate = 1.0;
+        rateIndex = m_rate->findData(1.0);
+    }
+    m_rate->setCurrentIndex(rateIndex);
+    setAspectLock(m_lockRatio && m_state->sourceSize.height() > 0
+                      ? double(m_state->sourceSize.width()) / m_state->sourceSize.height() : 0.0);
+#ifdef VELIX_HAS_MULTIMEDIA
+    m_audio->setVolume(float(m_volumeLevel));
+    m_audio->setMuted(m_muted);
+    m_player->setLoops(m_loop ? QMediaPlayer::Infinite : 1);
+    m_player->setPlaybackRate(m_playbackRate);
+#endif
+}
+
+QJsonObject VideoTile::saveSettings() const
+{
+    QJsonObject prefs{
+        {"volume", m_volumeLevel},
+        {"muted", m_muted},
+        {"loop", m_loop},
+        {"playbackRate", m_playbackRate},
+        {"cover", m_cover},
+        {"mirror", m_mirror},
+        {"lockRatio", m_lockRatio},
+    };
+    if (!m_lastUrl.isEmpty())
+        prefs.insert("lastUrl", m_lastUrl);
+    if (!m_lastFileId.isEmpty())
+        prefs.insert("lastFileId", m_lastFileId);
+    QJsonObject settings{{"prefs", prefs}};
+    if (!m_positions.isEmpty())
+        settings.insert("positions", m_positions);
+    return settings;
+}
+
+void VideoTile::loadSettings(const QJsonObject &settings)
+{
+    if (settings.contains("prefs")) {
+        const QJsonObject prefs = settings.value("prefs").toObject();
+        m_volumeLevel = qBound(0.0, prefs.value("volume").toDouble(m_volumeLevel), 1.0);
+        m_muted = prefs.value("muted").toBool(m_muted);
+        m_loop = prefs.value("loop").toBool(m_loop);
+        m_playbackRate = prefs.value("playbackRate").toDouble(m_playbackRate);
+        m_cover = prefs.value("cover").toBool(m_cover);
+        m_mirror = prefs.value("mirror").toBool(m_mirror);
+        m_lockRatio = prefs.value("lockRatio").toBool(m_lockRatio);
+        m_lastUrl = prefs.value("lastUrl").toString(m_lastUrl);
+        m_lastFileId = prefs.value("lastFileId").toString(m_lastFileId);
+        if (m_urlInput && !m_lastUrl.isEmpty())
+            m_urlInput->setText(m_lastUrl);
+        applyPrefs();
+    }
+    if (settings.contains("positions"))
+        m_positions = settings.value("positions").toObject();
+
+    if (settings.value("play").isObject()) {
+        handlePlayRequest(settings.value("play").toObject());
+    }
+    else if (!m_restoredFromSettings && !hasSource() && !m_lastFileId.isEmpty() && m_files) {
+        // 打开布局：接着放上次的文件区视频(停在上次的位置，不自动播放；文件不在了就不提示)。
+        // 打开布局时文件区比控件晚读进来：现在找不到就等文件区变了再找一次
+        if (!playFileEntry(m_lastFileId, false))
+            m_restoreFileId = m_lastFileId;
+    }
+    m_restoredFromSettings = true;
+}
+
+// 软件(AI 助手等)要求播放：play = {file: 文件区的编号或名字} 或 {url: 在线地址}，可带 time(从第几秒开始)。
+// 不存进设置，同样的请求再来一次也会再播
+void VideoTile::handlePlayRequest(const QJsonObject &request)
+{
+    const double time = request.value("time").toDouble(-1);
+    m_pendingSeekMs = time > 0 ? qint64(time * 1000) : -1;
+    const QString url = request.value("url").toString().trimmed();
+    if (!url.isEmpty()) {
+        m_urlInput->setText(url);
+        playUrlFromInput();
+        return;
+    }
+    const QString key = request.value("file").toString().trimmed();
+    if (key.isEmpty())
+        return;
+    if (!m_files) {
+        showToast(tr("文件区中没有找到「%1」").arg(key), true);
+        return;
+    }
+    int found = -1;
+    for (int i = 0; i < m_files->count() && found < 0; ++i)
+        if (m_files->at(i).id == key)
+            found = i;
+    for (int i = 0; i < m_files->count() && found < 0; ++i) {
+        const FileEntry &entry = m_files->at(i);
+        if (entry.name.compare(key, Qt::CaseInsensitive) == 0 || entry.fileName().compare(key, Qt::CaseInsensitive) == 0)
+            found = i;
+    }
+    for (int i = 0; i < m_files->count() && found < 0; ++i)
+        if (m_files->at(i).name.contains(key, Qt::CaseInsensitive))
+            found = i;
+    if (found >= 0)
+        playFileEntry(m_files->at(found).id);
+    else
+        showToast(tr("文件区中没有找到「%1」").arg(key), true);
+}
+
+bool VideoTile::playFileEntry(const QString &id, bool autoplay)
+{
+    for (int i = 0; m_files && i < m_files->count(); ++i) {
+        const FileEntry &entry = m_files->at(i);
+        if (entry.id != id)
+            continue;
+        const QString label = entry.name.isEmpty() ? entry.fileName() : entry.name;
+        QUrl url;
+        if (QFileInfo::exists(entry.path))
+            url = QUrl::fromLocalFile(entry.path);
+        else if (!entry.remote.isEmpty())
+            url = QUrl(LocalMediaServer::instance()->urlForRemote(entry.remote));  // 没下载的在线文件：在线播放
+        if (url.isEmpty()) {
+            if (autoplay)
+                showToast(tr("文件「%1」不存在，可在文件区中使用「在文件夹中查找…」找回").arg(label), true);
+            return false;
+        }
+        m_lastFileId = entry.id;
+        loadSource(url, QStringLiteral("file:") + entry.id, label, autoplay);
+        return true;
+    }
+    return false;
+}
+
+void VideoTile::openLocalFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("打开视频"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation),
+        tr("视频文件 (*.mp4 *.m4v *.mov *.webm *.mkv *.avi *.ogv *.ts *.flv *.wmv);;所有文件 (*)"));
+    if (path.isEmpty())
+        return;
+    m_lastFileId.clear();
+    loadSource(QUrl::fromLocalFile(path), QStringLiteral("src:") + QFileInfo(path).fileName(), QFileInfo(path).fileName(), true);
+}
+
+void VideoTile::playUrlFromInput()
+{
+    const QString text = m_urlInput->text().trimmed();
+    const QUrl url = QUrl::fromUserInput(text);
+    const QString scheme = url.scheme().toLower();
+    if (text.isEmpty() || !url.isValid()
+        || !(scheme == QLatin1String("http") || scheme == QLatin1String("https") || scheme == QLatin1String("rtsp"))) {
+        showToast(tr("请输入以 http://、https:// 或 rtsp:// 开头的视频地址"), true);
+        return;
+    }
+    m_lastUrl = text;
+    m_lastFileId.clear();
+    const QString name = QFileInfo(url.path()).fileName();
+    loadSource(url, QStringLiteral("src:") + text, name.isEmpty() ? url.host() : name, true);
+}
+
+void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &label, bool autoplay)
+{
+    m_restoreFileId.clear();
+    savePosition();  // 换之前记下旧视频的位置
+    m_source = url;
+    m_sourceKey = key;
+    m_sourceLabel = label;
+    m_autoplay = autoplay;
+    m_ratioRequested = false;
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->image = QImage();
+        m_state->sourceSize = QSize();
+#ifdef VELIX_HAS_MULTIMEDIA
+        m_state->pending = QVideoFrame();
+        m_state->last = QVideoFrame();
+#endif
+    }
+    m_surface->image = QImage();
+    m_surface->update();
+    setTitle(label.isEmpty() ? tr("未命名视频") : label);
+    showPicker(false);
+    showControls();
+#ifdef VELIX_HAS_MULTIMEDIA
+    m_player->setSource(url);
+#endif
+}
+
+QImage VideoTile::currentFrame() const
+{
+    return m_surface->image;
+}
+
+void VideoTile::frameReady()
+{
+    QSize source;
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_surface->image = m_state->image;
+        source = m_state->sourceSize;
+    }
+    m_surface->update();
+    if (!m_ratioRequested && source.isValid()) {
+        m_ratioRequested = true;
+        requestRatio();
+    }
+}
+
+void VideoTile::requestRatio()
+{
+    QSize source;
+    {
+        QMutexLocker lock(&m_state->mutex);
+        source = m_state->sourceSize;
+    }
+    if (!source.isValid() || source.height() <= 0)
+        return;
+    const double ratio = double(source.width()) / source.height();
+    if (!m_lockRatio)
+        return;
+    setAspectLock(ratio);
+    // 工作台还没显示时列宽不是最终的，按那时的大小调出来的比例不对：显示出来稍等一下再调
+    if (!isVisible()) {
+        m_ratioOnShow = true;
+        return;
+    }
+    emit aspectRatioRequested(ratio);
+}
+
+void VideoTile::togglePlay()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (!hasSource()) {
+        openLocalFile();
+        return;
+    }
+    if (m_player->playbackState() == QMediaPlayer::PlayingState)
+        m_player->pause();
+    else
+        m_player->play();
+#endif
+}
+
+void VideoTile::seekBy(qint64 ms)
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (!hasSource())
+        return;
+    qint64 target = qMax<qint64>(0, m_player->position() + ms);
+    if (m_player->duration() > 0)
+        target = qMin(target, m_player->duration());
+    m_player->setPosition(target);
+    savePosition();
+#else
+    Q_UNUSED(ms);
+#endif
+}
+
+void VideoTile::stepFrame(int direction)
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (!hasSource())
+        return;
+    if (m_player->playbackState() == QMediaPlayer::PlayingState)
+        m_player->pause();
+    seekBy(direction * kFrameStepMs);
+#else
+    Q_UNUSED(direction);
+#endif
+}
+
+void VideoTile::takeSnapshot()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    QVideoFrame frame;
+    {
+        QMutexLocker lock(&m_state->mutex);
+        frame = m_state->last;
+    }
+    QImage image = frame.toImage();
+    if (image.isNull()) {
+        showToast(tr("当前没有可截取的画面"), true);
+        return;
+    }
+    if (m_mirror)
+        image = image.flipped(Qt::Horizontal);
+    const QString base = QFileInfo(m_sourceLabel).completeBaseName();
+    const QString suggested = QStringLiteral("%1_%2.png")
+                                  .arg(base.isEmpty() ? QStringLiteral("video") : base,
+                                       formatTime(m_player->position()).replace(QLatin1Char(':'), QLatin1Char('-')));
+    const QString path = QFileDialog::getSaveFileName(
+        this, tr("保存截图"), QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)).filePath(suggested),
+        tr("PNG 图片 (*.png)"));
+    if (path.isEmpty())
+        return;
+    if (image.save(path, "PNG"))
+        showToast(tr("截图已保存"));
+    else
+        showToast(tr("截图保存失败"), true);
+#endif
+}
+
+void VideoTile::showPicker(bool show)
+{
+    m_picker->setVisible(show);
+    m_backButton->setVisible(hasSource());
+    if (show) {
+        m_picker->raise();
+        m_bar->hide();
+    }
+    else if (hasSource()) {
+        showControls();
+    }
+    layoutOverlays();
+}
+
+void VideoTile::showToast(const QString &text, bool error)
+{
+    m_toast->setText(text);
+    m_toast->setProperty("error", error);
+    m_toast->style()->unpolish(m_toast);
+    m_toast->style()->polish(m_toast);
+    m_toast->show();
+    m_toast->raise();
+    layoutOverlays();
+    m_toastTimer->start(error ? 4500 : 2600);
+}
+
+void VideoTile::showControls()
+{
+    if (!hasSource() || m_picker->isVisible())
+        return;
+    if (!m_bar->isVisible()) {
+        m_bar->show();
+        m_bar->raise();
+        layoutOverlays();
+    }
+    scheduleHideControls();
+}
+
+void VideoTile::scheduleHideControls()
+{
+    m_hideTimer->start();
+}
+
+void VideoTile::savePosition()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (m_sourceKey.isEmpty() || !m_player || m_player->duration() <= 0)
+        return;
+    m_lastPositionSave = QDateTime::currentMSecsSinceEpoch();
+    const double seconds = m_player->position() / 1000.0;
+    const double duration = m_player->duration() / 1000.0;
+    if (seconds <= 3 || seconds >= duration - 3) {
+        m_positions.remove(m_sourceKey);
+        return;
+    }
+    m_positions.insert(m_sourceKey, QJsonObject{{"t", seconds}, {"at", double(m_lastPositionSave)}});
+    // 只留最近的 50 个
+    while (m_positions.size() > kPositionLimit) {
+        QString oldest;
+        double oldestAt = 0;
+        for (auto it = m_positions.begin(); it != m_positions.end(); ++it) {
+            const double at = it.value().toObject().value("at").toDouble();
+            if (oldest.isEmpty() || at < oldestAt) {
+                oldest = it.key();
+                oldestAt = at;
+            }
+        }
+        m_positions.remove(oldest);
+    }
+#endif
+}
+
+void VideoTile::updatePlayButton()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    const bool playing = m_player->playbackState() == QMediaPlayer::PlayingState;
+    refreshStateIcons();
+    m_playButton->setToolTip(playing ? tr("暂停（空格）") : tr("播放（空格）"));
+#endif
+}
+
+// 播放 / 暂停、音量 / 静音的图标随状态变：直接换图标(setButtonIcon 每次都会再连一次主题信号)
+void VideoTile::refreshStateIcons()
+{
+    bool playing = false;
+#ifdef VELIX_HAS_MULTIMEDIA
+    playing = m_player->playbackState() == QMediaPlayer::PlayingState;
+#endif
+    const QString text = QStringLiteral("videoControlText"), hover = QStringLiteral("accent");
+    m_playButton->setIcon(Theme::icon(playing ? QStringLiteral("video-pause") : QStringLiteral("video-play"), text, 16, hover));
+    m_muteButton->setIcon(Theme::icon(m_muted || m_volumeLevel <= 0 ? QStringLiteral("video-muted") : QStringLiteral("video-volume"),
+                                      text, 16, hover));
+}
+
+void VideoTile::updateTimeLabels()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    const qint64 duration = m_player->duration();
+    m_durationLabel->setText(formatTime(duration));
+    if (m_seeking)
+        return;
+    m_timeLabel->setText(formatTime(m_player->position()));
+    const QSignalBlocker block(m_seek);
+    m_seek->setValue(duration > 0 ? int(m_player->position() * 1000 / duration) : 0);
+#endif
+}
+
+void VideoTile::layoutOverlays()
+{
+    const QRect area = m_surface->rect();
+    if (m_bar) {
+        // 这一排要多宽：自己按各部件的 sizeHint 加(隐藏子部件时布局的最小尺寸不一定马上更新)
+        auto rowWidth = [this] {
+            const QMargins margins = m_bar->layout()->contentsMargins();
+            int width = margins.left() + margins.right();
+            for (int i = 0; i < m_buttonRow->count(); ++i) {
+                QWidget *widget = m_buttonRow->itemAt(i)->widget();
+                if (widget && !widget->isHidden())
+                    width += widget->sizeHint().width() + m_buttonRow->spacing();
+            }
+            return width;
+        };
+        for (QWidget *widget : std::as_const(m_collapsible))
+            widget->setVisible(true);
+        for (QWidget *widget : std::as_const(m_collapsible)) {
+            if (rowWidth() <= area.width())
+                break;
+            widget->setVisible(false);
+        }
+        const int height = m_bar->sizeHint().height();
+        m_bar->setGeometry(0, area.height() - height, area.width(), height);
+    }
+    if (m_picker) {
+        const int width = qMin(area.width() - 24, 360);
+        const int height = qMin(area.height() - 24, m_picker->sizeHint().height() + (m_fileList->isVisible() ? 120 : 0));
+        m_picker->setGeometry((area.width() - width) / 2, (area.height() - height) / 2, qMax(width, 0), qMax(height, 0));
+    }
+    if (m_toast && m_toast->isVisible()) {
+        const int width = qMin(area.width() - 24, m_toast->fontMetrics().horizontalAdvance(m_toast->text()) + 32);
+        const int height = m_toast->heightForWidth(width) > 0 ? m_toast->heightForWidth(width) + 12 : 30;
+        m_toast->setGeometry((area.width() - width) / 2, 12, qMax(width, 0), height);
+    }
+}
+
+void VideoTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    layoutOverlays();
+}
+
+void VideoTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    if (m_ratioOnShow) {
+        m_ratioOnShow = false;
+        QTimer::singleShot(300, this, [this] { requestRatio(); });
+    }
+}
+
+void VideoTile::enterEvent(QEnterEvent *event)
+{
+    Tile::enterEvent(event);
+    showControls();
+}
+
+void VideoTile::leaveEvent(QEvent *event)
+{
+    Tile::leaveEvent(event);
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (m_player->playbackState() == QMediaPlayer::PlayingState && !m_seeking)
+        m_bar->hide();
+#endif
+}
+
+bool VideoTile::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_surface) {
+        switch (event->type()) {
+        case QEvent::Resize: {
+            const qreal dpr = m_surface->devicePixelRatioF();
+            QMutexLocker lock(&m_state->mutex);
+            m_state->target = m_surface->size() * dpr;
+            m_state->dpr = dpr;
+#ifdef VELIX_HAS_MULTIMEDIA
+            if (!m_state->pending.isValid() && m_state->last.isValid())
+                m_state->pending = m_state->last;
+            kick(m_state);
+#endif
+            lock.unlock();
+            layoutOverlays();
+            break;
+        }
+        case QEvent::MouseMove:
+            showControls();
+            break;
+        case QEvent::MouseButtonRelease: {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton && hasSource() && !m_picker->isVisible())
+                togglePlay();
+            break;
+        }
+        case QEvent::KeyPress: {
+            auto *key = static_cast<QKeyEvent *>(event);
+            switch (key->key()) {
+            case Qt::Key_Space: togglePlay(); return true;
+            case Qt::Key_Left: seekBy(-5000); return true;
+            case Qt::Key_Right: seekBy(5000); return true;
+            case Qt::Key_Comma: stepFrame(-1); return true;
+            case Qt::Key_Period: stepFrame(1); return true;
+            default: break;
+            }
+            break;
+        }
+        case QEvent::DragEnter: {
+            auto *drag = static_cast<QDragEnterEvent *>(event);
+            if (drag->mimeData()->hasUrls() && drag->mimeData()->urls().value(0).isLocalFile()) {
+                drag->acceptProposedAction();
+                return true;
+            }
+            break;
+        }
+        case QEvent::Drop: {
+            auto *drop = static_cast<QDropEvent *>(event);
+            const QUrl url = drop->mimeData()->urls().value(0);
+            if (url.isLocalFile()) {
+                drop->acceptProposedAction();
+                m_lastFileId.clear();
+                const QString name = QFileInfo(url.toLocalFile()).fileName();
+                loadSource(url, QStringLiteral("src:") + name, name, true);
+                return true;
+            }
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    return Tile::eventFilter(watched, event);
+}
+
+void VideoTile::fillContextMenu(QMenu *menu)
+{
+    menu->addAction(tr("选择视频…"), this, [this] { showPicker(true); });
+    menu->addAction(tr("打开文件…"), this, &VideoTile::openLocalFile);
+    QAction *snapshot = menu->addAction(tr("截图…"), this, &VideoTile::takeSnapshot);
+    snapshot->setEnabled(hasSource());
+    menu->addSeparator();
+}

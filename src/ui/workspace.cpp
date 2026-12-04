@@ -88,6 +88,7 @@
 #include "ui/selecttile.h"
 #include "ui/switchtile.h"
 #include "ui/tilecanvas.h"
+#include "ui/videotile.h"
 #include "ui/timelinebar.h"
 #include "ui/valuetile.h"
 #include "ui/waveformtile.h"
@@ -134,6 +135,7 @@ const TileKind kTileKinds[] = {
     {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。如需查看某一段的频谱，可使用示波器右键「频域分析」。")},
     {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并发送调试命令。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
+    {"video", QT_TRANSLATE_NOOP("Workspace", "视频播放器"), QT_TRANSLATE_NOOP("Workspace", "媒体"), QT_TRANSLATE_NOOP("Workspace", "播放文件区、本机或在线视频，对照设备运行录像；支持逐帧、倍速、镜像和截图。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
     {"particles", QT_TRANSLATE_NOOP("Workspace", "粒子流"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "通过粒子流动展现实时通道变化。")},
     {"imagecontour", QT_TRANSLATE_NOOP("Workspace", "图像轮廓曲线"), QT_TRANSLATE_NOOP("Workspace", "实验"), QT_TRANSLATE_NOOP("Workspace", "提取图像轮廓，展示 XY 轮廓及 X/Y 随时间的曲线。")},
@@ -744,8 +746,10 @@ void Workspace::setConnectionState(bool connected, bool connecting, const QStrin
 }
 
 // 工厂：按类型名造控件。调用的人只需要知道类型名，不用 include 每种控件的头文件
-Tile *Workspace::createTile(const QString &type)
+Tile *Workspace::createTile(const QString &typeName)
 {
+    // 网页版视频播放器扩展(及更早的同名自定义控件)换成内置的视频播放器，设置的格式一样
+    const QString type = VideoTile::isLegacyType(typeName) ? QStringLiteral("video") : typeName;
     const int number = ++m_counters[type];
 
     Tile *tile = nullptr;
@@ -774,6 +778,8 @@ Tile *Workspace::createTile(const QString &type)
         auto *bode = new BodeTile(tr("伯德图 %1").arg(number));
         bode->setDataContext(m_store, m_window, m_rateMeter); tile = bode;
     }
+    else if (type == QLatin1String("video"))
+        tile = new VideoTile(tr("视频播放器 %1").arg(number), m_files);
     else if (type == QLatin1String("waveform"))
         tile = new WaveformTile(tr("示波器 %1").arg(number), m_store, m_window, m_rateMeter);
     else if (type == QLatin1String("button")) {

@@ -1518,3 +1518,62 @@ QPushButton#aiSendButton:disabled {
     color: @disabledText;
     background: transparent;
 }
+
+/* 视频播放器：画面上的控制栏(暗色衬底由代码画)、选择视频的卡片、提示 */
+QWidget#videoControlBar QLabel#videoTime {
+    color: @videoControlText;
+    font-size: 11px;
+}
+
+QWidget#videoControlBar QToolButton#videoButton {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 4px;
+}
+
+QWidget#videoControlBar QToolButton#videoButton:hover {
+    background: @accentSoft;
+}
+
+QWidget#videoControlBar QToolButton#videoButton[active="true"] {
+    background: @accentSoft;
+}
+
+QWidget#videoControlBar QComboBox#videoRate {
+    min-height: 22px;
+    padding: 0 6px;
+}
+
+QFrame#videoPicker {
+    background: @popupBg;
+    border: 1px solid @strongBorder;
+    border-radius: 10px;
+}
+
+QListWidget#videoFileList {
+    background: transparent;
+    border: 1px solid @border;
+    border-radius: 6px;
+}
+
+QListWidget#videoFileList::item {
+    padding: 6px 8px;
+    border-radius: 4px;
+}
+
+QListWidget#videoFileList::item:hover {
+    background: @rowHoverBg;
+}
+
+QLabel#videoToast {
+    background: @popupBg;
+    color: @text;
+    border: 1px solid @strongBorder;
+    border-radius: 8px;
+    padding: 4px 12px;
+}
+
+QLabel#videoToast[error="true"] {
+    color: @danger;
+}
