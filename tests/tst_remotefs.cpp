@@ -1,4 +1,5 @@
 // 文件区的在线位置(#10)：连接的保存、WebDAV 列目录 / 下载(用一个假的 WebDAV 服务器)、缓存路径
+#include <QBuffer>
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
@@ -10,6 +11,7 @@
 
 #include "comm/ftpremote.h"
 #include "comm/remotefs.h"
+#include "comm/smbremote.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
 
@@ -85,6 +87,8 @@ private slots:
     void fileEntryKeepsRemote();
     void ftpParsers();
     void joinPaths();
+    void smbHelpers();
+    void localDirRemote();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -255,6 +259,56 @@ void TestRemoteFs::joinPaths()
     QCOMPARE(remoteJoinPath("/home/pi/", "/fw/a.bin"), QStringLiteral("/home/pi/fw/a.bin"));
     QCOMPARE(remoteJoinPath("", "/"), QStringLiteral("/"));
     QCOMPARE(remoteJoinPath("/srv", "/"), QStringLiteral("/srv"));
+}
+
+void TestRemoteFs::smbHelpers()
+{
+    QString host, share, path;
+    QVERIFY(SmbRemote::parseUrl("smb://NAS.local/公共/固件/v1", &host, &share, &path));
+    QCOMPARE(host, QStringLiteral("nas.local"));
+    QCOMPARE(share, QStringLiteral("公共"));
+    QCOMPARE(path, QStringLiteral("/固件/v1"));
+    QVERIFY(SmbRemote::parseUrl("\\\\192.168.1.10\\share", &host, &share, &path));
+    QCOMPARE(host, QStringLiteral("192.168.1.10"));
+    QCOMPARE(share, QStringLiteral("share"));
+    QCOMPARE(path, QStringLiteral("/"));
+    QVERIFY(SmbRemote::parseUrl("192.168.1.10/share/a", &host, &share, &path));
+    QVERIFY(!SmbRemote::parseUrl("smb://192.168.1.10", &host, &share, &path));
+    QVERIFY(!SmbRemote::parseUrl("ftp://h/share", &host, &share, &path));
+
+    QCOMPARE(SmbRemote::gvfsPath("/run/user/1000", "NAS", "Public"),
+             QStringLiteral("/run/user/1000/gvfs/smb-share:server=nas,share=public"));
+    QVERIFY(SmbRemote::deviceMatches("//pi@nas.local/Public", "NAS.local", "public"));
+    QVERIFY(SmbRemote::deviceMatches("//GUEST:@192.168.1.10/%E5%85%AC%E5%85%B1", "192.168.1.10", "公共"));
+    QVERIFY(SmbRemote::deviceMatches("//nas/share", "nas", "share"));
+    QVERIFY(!SmbRemote::deviceMatches("//nas/other", "nas", "share"));
+    QVERIFY(!SmbRemote::deviceMatches("/dev/disk1s1", "nas", "share"));
+    QCOMPARE(SmbRemote::appleScriptQuote("a\"b\\c"), QStringLiteral("\"a\\\"b\\\\c\""));
+}
+
+void TestRemoteFs::localDirRemote()
+{
+    QTemporaryDir dir;
+    QDir(dir.path()).mkpath("固件");
+    QFile f(dir.filePath("app.bin"));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("12345");
+    f.close();
+    LocalDirRemote remote(dir.path());
+    QList<RemoteItem> items;
+    QString error;
+    QVERIFY2(remote.list("/", &items, &error), qPrintable(error));
+    remoteSortItems(&items);
+    QCOMPARE(items.size(), 2);
+    QCOMPARE(items.at(0).path, QStringLiteral("/固件"));
+    QCOMPARE(items.at(1).size, 5);
+    QBuffer out;
+    out.open(QIODevice::WriteOnly);
+    QVERIFY2(remote.download("/app.bin", &out, nullptr, &error), qPrintable(error));
+    QCOMPARE(out.data(), QByteArray("12345"));
+    // ".." 不能跑到文件夹外面
+    QVERIFY(!remote.download("/../app.bin/../../etc/passwd", &out, nullptr, &error));
+    QVERIFY(!remote.list("/没有", &items, &error));
 }
 
 void TestRemoteFs::realServer()

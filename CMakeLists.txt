@@ -316,6 +316,8 @@ qt_add_library(velixcore STATIC
     src/comm/remotefs.cpp
     src/comm/ftpremote.h
     src/comm/ftpremote.cpp
+    src/comm/smbremote.h
+    src/comm/smbremote.cpp
     src/ai/aiclient.h
     src/ai/aiclient.cpp
     src/ai/agenttools.h
@@ -327,7 +329,8 @@ target_include_directories(velixcore PUBLIC src sdk/include)  # sdk/include：�
 target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
 # AI 助手的 API Key 存进系统凭据库(src/ai/secretstore.cpp)：Windows 凭据管理器在 advapi32，macOS 钥匙串在 Security
 if(WIN32)
-    target_link_libraries(velixcore PRIVATE advapi32)
+    # mpr：文件区的 SMB 在线位置用 WNetAddConnection2 登录共享(src/comm/smbremote.cpp)
+    target_link_libraries(velixcore PRIVATE advapi32 mpr)
 elseif(APPLE)
     target_link_libraries(velixcore PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()

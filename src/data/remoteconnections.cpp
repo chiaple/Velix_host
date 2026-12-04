@@ -27,9 +27,9 @@ const QString kConnectionsKey = QStringLiteral("remote/connections");
 QStringList RemoteConnection::supportedKinds()
 {
 #ifdef VELIX_HAS_LIBSSH
-    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("sftp")};
+    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("sftp"), QStringLiteral("smb")};
 #else
-    return {QStringLiteral("webdav"), QStringLiteral("ftp")};
+    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("smb")};
 #endif
 }
 

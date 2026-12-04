@@ -47,14 +47,21 @@ constexpr int kRoleDir = Qt::UserRole + 2;
 QString normalizedUrl(const QString &kind, const QString &text, QString *error)
 {
     QString url = text.trimmed();
+    if (kind == QLatin1String("smb") && (url.startsWith(QLatin1String("\\\\")) || url.startsWith(QLatin1String("//")))) {
+        url.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        url = QStringLiteral("smb:") + url;  // \\服务器\共享 → smb://服务器/共享
+    }
     const QString scheme = kind == QLatin1String("webdav") ? QStringLiteral("https") : kind;
     if (!url.isEmpty() && !url.contains(QLatin1String("://")))
         url.prepend(scheme + QStringLiteral("://"));
     const QUrl parsed(url);
     const QStringList allowed = kind == QLatin1String("webdav") ? QStringList{"http", "https"} : QStringList{kind};
-    if (!parsed.isValid() || parsed.host().isEmpty() || !allowed.contains(parsed.scheme())) {
+    if (!parsed.isValid() || parsed.host().isEmpty() || !allowed.contains(parsed.scheme())
+        || (kind == QLatin1String("smb") && parsed.path(QUrl::FullyDecoded).split(QLatin1Char('/'), Qt::SkipEmptyParts).isEmpty())) {
         *error = kind == QLatin1String("webdav")
                      ? RemoteConnectionDialog::tr("服务器地址应以 http:// 或 https:// 开头")
+                 : kind == QLatin1String("smb")
+                     ? RemoteConnectionDialog::tr("服务器地址格式应为 smb://服务器/共享[/路径]")
                      : RemoteConnectionDialog::tr("服务器地址格式应为 %1://主机[:端口][/路径]").arg(kind);
         return {};
     }
@@ -214,6 +221,10 @@ void RemoteConnectionDialog::showForm(const QString &kind)
         m_url->setPlaceholderText(QStringLiteral("sftp://192.168.1.10/home/pi"));
         m_kindHint->setText(tr("通过 SSH 访问 Linux 开发板、树莓派、服务器或 NAS 上的文件。端口默认 22，可在地址后附加起始路径。"
                                "优先使用 ssh-agent 和 ~/.ssh 中的私钥登录，失败时使用密码。"));
+    } else if (kind == QLatin1String("smb")) {
+        m_url->setPlaceholderText(QStringLiteral("smb://192.168.1.10/共享"));
+        m_kindHint->setText(tr("Windows 共享文件夹、NAS 等。也可填写 \\\\服务器\\共享。"
+                               "通过系统挂载访问：macOS 挂载到「/Volumes」，Windows 使用系统登录的共享。用户名留空表示以访客身份访问。"));
     } else if (kind == QLatin1String("ftp")) {
         m_url->setPlaceholderText(QStringLiteral("ftp://192.168.1.10/"));
         m_kindHint->setText(tr("端口默认 21；用户名留空表示匿名登录。FTP 以明文传输密码，建议仅在局域网中使用。"));

@@ -1,5 +1,6 @@
 #include "comm/remotefs.h"
 #include "comm/ftpremote.h"
+#include "comm/smbremote.h"
 #ifdef VELIX_HAS_LIBSSH
 #include "comm/sftpremote.h"
 #endif
@@ -62,6 +63,10 @@ RemoteFs *RemoteFs::create(const RemoteConnection &connection, const QString &pa
     if (connection.kind == QLatin1String("ftp")) {
         const RemoteConnection c = connection;
         return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new FtpRemote(c.url, c.user, password)); }, parent);
+    }
+    if (connection.kind == QLatin1String("smb")) {
+        const RemoteConnection c = connection;
+        return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new SmbRemote(c.url, c.user, password)); }, parent);
     }
 #ifdef VELIX_HAS_LIBSSH
     if (connection.kind == QLatin1String("sftp")) {
