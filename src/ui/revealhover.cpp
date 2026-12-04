@@ -19,6 +19,14 @@ namespace RevealHover {
 
 namespace {
 
+// 覆盖层只留边上一圈(亮边只画在这里)：里面的内容(示波器每帧)重画时不和覆盖层重叠，不用连带重画它
+void fitOverlay(QWidget *overlay, const QRect &rect)
+{
+    overlay->setGeometry(rect);
+    const QRect local(QPoint(0, 0), rect.size());
+    overlay->setMask(QRegion(local).subtracted(QRegion(local.adjusted(3, 3, -3, -3))));
+}
+
 QColor revealColor()
 {
     const QColor text = Theme::color(QStringLiteral("text"));
@@ -85,7 +93,7 @@ public:
         overlay->setAttribute(Qt::WA_TransparentForMouseEvents);  // 鼠标穿过去，不影响控件操作
         overlay->setAttribute(Qt::WA_NoSystemBackground);
         overlay->setAttribute(Qt::WA_TranslucentBackground);
-        overlay->setGeometry(widget->rect());
+        fitOverlay(overlay, widget->rect());
         overlay->show();
         overlay->raise();
         m_entries.append({widget, radius, cornerRadius, false, overlay});
@@ -166,7 +174,7 @@ private:
             case QEvent::Resize:
                 if (auto *w = qobject_cast<QWidget *>(watched))
                     if (QWidget *overlay = m_owner->overlayOf(w))
-                        overlay->setGeometry(w->rect());
+                        fitOverlay(overlay, w->rect());
                 return false;
 
             case QEvent::ChildAdded:
