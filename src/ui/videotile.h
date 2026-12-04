@@ -63,6 +63,8 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void fillContextMenu(QMenu *menu) override;
+    // 名字跟控制栏一样，鼠标移上来才显示，平时不挡画面
+    bool isTitleAlwaysShown() const override { return false; }
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
