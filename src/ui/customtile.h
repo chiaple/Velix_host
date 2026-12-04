@@ -96,7 +96,7 @@ signals:
     void runtimeLogReceived(const QString &level, const QString &message);
 
 protected:
-    bool isTitleAlwaysShown() const override { return false; }
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Hover; }
     QPoint titlePosition(const QSize &titleSize) const override { Q_UNUSED(titleSize); return {8, 4}; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;

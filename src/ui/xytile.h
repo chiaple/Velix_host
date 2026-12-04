@@ -21,8 +21,7 @@ public:
     QSize minimumGridSize() const override { return {50, 40}; }
 
 protected:
-    bool showsTitle() const override { return false; }
-    bool canRename() const override { return false; }
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void channelRemoved(int index) override;

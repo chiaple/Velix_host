@@ -5,14 +5,18 @@
 #include <QRect>
 #include <QSize>
 
+class QGraphicsOpacityEffect;
 class QLabel;
 class QMenu;
 class QToolButton;
 class QVBoxLayout;
+class QVariantAnimation;
 
 // 工作台里的一块控件：内容占满整块，没有单独的标题栏。
-// 名字是一块小标签，浮在内容的一个角上(在哪个角由子类决定)，按住它拖动、双击改名；
-// ✕ 和右下角的缩放把手鼠标移上来才出现。控件自己的操作(波形的通道、频域，各种设置)都在右键菜单里。
+// 每个控件都有、子类去不掉的三样：左上角的名称标签(按住拖动、双击改名；标签上显示什么由子类定，
+// 示波器显示正在画的通道)、右上角的 ✕、右下角的缩放把手。它们平时显不显示是统一的设置
+// (右键「显示」，每种控件有自己的默认值)，鼠标移上来 / 移开时一起淡入淡出。
+// 控件自己的操作(波形的通道、频域，各种设置)都在右键菜单里。
 // 波形、按钮、数值显示都继承它，以后的滑条、仪表盘也一样。
 // 页面(TileCanvas)只认 Tile，不关心具体是哪一种：用虚函数问它类型名、默认尺寸、怎么存取设置
 class Tile : public QFrame
@@ -21,6 +25,14 @@ class Tile : public QFrame
 
 public:
     explicit Tile(const QString &title, QWidget *parent = nullptr);
+
+    // 名称标签、✕ 和缩放把手平时怎么显示
+    enum class ChromeMode { Always, Hover, Never };
+    ChromeMode titleMode() const { return m_titleModeSet ? m_titleMode : defaultTitleMode(); }
+    ChromeMode controlsMode() const { return m_controlsMode; }  // ✕ 和缩放把手：Always 或 Hover
+    void setTitleMode(ChromeMode mode);
+    void setControlsMode(ChromeMode mode);
+    double chromeOpacity() const { return m_chromeOpacity; }  // 鼠标移上来才显示的那些现在的透明度 0 ~ 1
 
     QString title() const;
     void setTitle(const QString &title);
@@ -81,8 +93,15 @@ protected:
     virtual void titleDoubleClicked();
     void setTitleToolTip(const QString &tip);
 
-    // false：完全不显示名字标签(鼠标移上来也不显示)。按钮上写着字、仪表数字下面写着通道名，名字就多余了
-    virtual bool showsTitle() const { return true; }
+    // 名称标签默认怎么显示：按钮上写着字、仪表数字下面写着通道名，默认不显示；
+    // 开关、下拉框旁边写着字，默认鼠标移上来才显示。用户可以在右键「显示」里改
+    virtual ChromeMode defaultTitleMode() const { return ChromeMode::Always; }
+    // 名称标签能不能设成别的显示方式：3D 轨迹的名称标签是唯一的拖动把手，不能藏
+    virtual bool titleModeConfigurable() const { return true; }
+    // 鼠标移上来才显示的东西淡入淡出时，每一步都会调。子类自己的悬浮层(视频控制栏)跟着一起变
+    virtual void chromeOpacityChanged(double) {}
+    // 鼠标还在控件上，但暂时把「鼠标移上来才显示」的东西都藏起来(视频播放中一会儿没动鼠标)
+    void setChromeIdle(bool idle);
     // true：按住控件哪里都能拖(仪表：表盘本身不响应点击)
     virtual bool isDragAnywhere() const { return false; }
     // 拖动把手：本身要响应点击的子控件(按钮)，按下后移动超过几个像素才算拖动，
@@ -91,8 +110,6 @@ protected:
 
     // 名字标签放在哪：返回标签左上角在控件里的坐标。默认是内容的左上角，子类可以换个不挡东西的地方
     virtual QPoint titlePosition(const QSize &titleSize) const;
-    // false：名字平时不显示，鼠标移上来才出现(按钮上本来就写着字，名字再常驻就重复了)
-    virtual bool isTitleAlwaysShown() const { return true; }
     // 名字标签的大小变了(改名了)。波形图靠它把左上角的提示往右让
     virtual void titleSizeChanged(const QSize &) {}
     QSize titleSize() const;
@@ -133,12 +150,15 @@ protected:
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
-    void setChromeVisible(bool visible);  // ✕ 和缩放把手(名字不常驻时连名字)一起显示 / 隐藏
+    void setChromeVisible(bool visible);  // 鼠标进来 / 出去：鼠标移上来才显示的东西淡入 / 淡出
     // 名字、✕、缩放把手、编号改成原生视图：内容是原生视图(网页)时，它们才能叠在内容上面而不是被盖住
     void makeChromeNative();
 
 private:
     void rename();
+    void startChromeFade();
+    void applyChromeOpacity(double opacity);
+    void addDisplayMenu(QMenu *menu);
 
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
     QLabel *m_title;  // 浮在角上的名字标签
@@ -153,6 +173,15 @@ private:
     bool m_titleSuppressed = false;
     bool m_nativeChrome = false;
     double m_aspectLock = 0.0;
+    ChromeMode m_titleMode = ChromeMode::Always;
+    bool m_titleModeSet = false;  // 用户改过(没改过用 defaultTitleMode)
+    ChromeMode m_controlsMode = ChromeMode::Hover;
+    bool m_chromeIdle = false;
+    double m_chromeOpacity = 0.0;
+    QVariantAnimation *m_chromeFade = nullptr;
+    QGraphicsOpacityEffect *m_titleEffect = nullptr;
+    QGraphicsOpacityEffect *m_closeEffect = nullptr;
+    QGraphicsOpacityEffect *m_gripEffect = nullptr;
     // 拖动把手(setDragHandle)：按下的位置、是不是已经开始拖了
     QWidget *m_dragHandle = nullptr;
     QPoint m_handlePress;  // 屏幕坐标

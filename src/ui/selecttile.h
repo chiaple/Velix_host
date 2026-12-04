@@ -35,7 +35,7 @@ public:
     QSize minimumGridSize() const override { return {36, 12}; }
 
 protected:
-    bool isTitleAlwaysShown() const override { return false; }  // 下拉框旁边本来就写着字，名字移上来才出现
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Hover; }  // 下拉框旁边本来就写着字，名字移上来才出现
 
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;

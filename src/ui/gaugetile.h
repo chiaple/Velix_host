@@ -23,8 +23,7 @@ public:
     QSize minimumGridSize() const override { return {40, 30}; }
 
 protected:
-    bool showsTitle() const override { return false; }    // 数字下面已经写着通道名
-    bool canRename() const override { return false; }
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }  // 数字下面已经写着通道名
     bool isDragAnywhere() const override { return true; }  // 表盘不响应点击，按住哪里都能拖
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;

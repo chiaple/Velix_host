@@ -3,7 +3,6 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QSignalSpy>
-#include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QSlider>
 #ifdef VELIX_HAS_MULTIMEDIA
@@ -146,16 +145,14 @@ void TestVideoTile::playsFileAreaVideo()
     tile.loadSettings({{"play", QJsonObject{{"file", "测试录像"}}}});
     QVERIFY(tile.hasSource());
     QCOMPARE(tile.title(), QStringLiteral("测试录像"));
-    // 名字跟控制栏一起：鼠标不在控件上时完全透明，也按不到(不能按住看不见的名字拖动)
+    // 名称默认鼠标移上来才显示：鼠标不在控件上时藏着，也按不到(不能按住看不见的名称拖动)
     QLabel *name = nullptr;
     for (QLabel *label : tile.findChildren<QLabel *>())
         if (label->property("role").toString() == QLatin1String("tileTitle"))
             name = label;
     QVERIFY(name);
-    auto *nameEffect = qobject_cast<QGraphicsOpacityEffect *>(name->graphicsEffect());
-    QVERIFY(nameEffect);
-    QCOMPARE(nameEffect->opacity(), 0.0);
-    QVERIFY(name->testAttribute(Qt::WA_TransparentForMouseEvents));
+    QCOMPARE(tile.titleMode(), Tile::ChromeMode::Hover);
+    QVERIFY(!name->isVisible());
     QVERIFY(!tile.isInHeader(name->geometry().center()));
     QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 10000);
     QTRY_COMPARE_WITH_TIMEOUT(ratio.count(), 1, 5000);

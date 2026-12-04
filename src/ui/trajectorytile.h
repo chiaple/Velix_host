@@ -27,7 +27,7 @@ public:
     QSize minimumGridSize() const override { return {55, 45}; }
 
 protected:
-    bool showsTitle() const override { return true; }
+    bool titleModeConfigurable() const override { return false; }  // 名称标签是唯一的拖动把手(边上不能拖)
     bool canRename() const override { return false; }
     bool allowsEdgeDrag() const override { return false; }
     QString titleText() const override;

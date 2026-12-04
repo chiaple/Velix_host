@@ -28,8 +28,8 @@ signals:
     void flowRequested(const QString &flowId);
 
 protected:
-    bool showsTitle() const override { return false; }  // 按钮上本来就写着字，名字就不显示了
-    bool canRename() const override { return false; }   // 名字不显示，改了也看不到；按钮上的字在「设置…」里改
+    // 按钮上本来就写着字，名称默认不显示(按钮上的字在「设置…」里改，跟名称是两回事)
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
 
 protected:
     QJsonObject saveSettings() const override;

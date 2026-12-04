@@ -9,6 +9,8 @@
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include <QLabel>
+#include <QJsonObject>
 #include <QLineEdit>
 #include <QTabBar>
 #include <QStackedWidget>
@@ -26,7 +28,8 @@ private slots:
     void closeUndoKeepsStateAndLifetime();
     void resizeCanBeUndone();
     void fitAspectRatioKeepsWidthOrNarrows();  // 内容要求长宽比(视频)：调高度；下面挡住了改宽度；可撤销
-    void fitAspectRatioBeforeShown();          // 窗口还没显示时视频第一帧就到了，也要算对
+    void fitAspectRatioBeforeShown();
+    void chromeDisplayModes();                 // 名称、✕、缩放把手：每种控件有默认值，用户改了存进布局，鼠标进出淡入淡出          // 窗口还没显示时视频第一帧就到了，也要算对
     void pageCloseRestoresInstanceAndHistory();
     void pageCloseOrderAndLifetime();
     void pageCloseKeyboardUndo();
@@ -133,6 +136,62 @@ void TestLayoutLock::resizeCanBeUndone()
     QCOMPARE(tile->gridRect(), before);
     canvas.undoStack()->redo();
     QCOMPARE(tile->gridRect(), after);
+}
+
+void TestLayoutLock::chromeDisplayModes()
+{
+    auto nameLabel = [](Tile *tile) {
+        for (QLabel *label : tile->findChildren<QLabel *>())
+            if (label->property("role").toString() == QLatin1String("tileTitle"))
+                return label;
+        return static_cast<QLabel *>(nullptr);
+    };
+    ButtonTile tile("按钮 1");
+    tile.resize(200, 120);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *close = tile.findChild<QToolButton *>(QStringLiteral("closeButton"));
+    QLabel *name = nameLabel(&tile);
+    QVERIFY(close && name);
+
+    // 按钮默认不显示名称；✕ 鼠标移上来才出现。旧布局(没有 chrome)也是这样
+    QCOMPARE(tile.titleMode(), Tile::ChromeMode::Never);
+    QVERIFY(!name->isVisible());
+    QVERIFY(!close->isVisible());
+    QVERIFY(!tile.toJson().contains("chrome"));
+
+    // 鼠标进来：✕ 马上出现并淡入；出去：淡出完才藏起来
+    QEnterEvent enter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+    QApplication::sendEvent(&tile, &enter);
+    QVERIFY(close->isVisible());
+    QTRY_COMPARE(tile.chromeOpacity(), 1.0);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&tile, &leave);
+    QVERIFY(close->isVisible());  // 还在淡出
+    QTRY_VERIFY(!close->isVisible());
+    QCOMPARE(tile.chromeOpacity(), 0.0);
+
+    // 用户改成名称常驻、按钮常驻：存进布局，读回来一样
+    tile.setTitleMode(Tile::ChromeMode::Always);
+    tile.setControlsMode(Tile::ChromeMode::Always);
+    QVERIFY(name->isVisible());
+    QVERIFY(close->isVisible());
+    const QJsonObject json = tile.toJson();
+    QCOMPARE(json.value("chrome").toObject().value("title").toString(), QStringLiteral("always"));
+    QCOMPARE(json.value("chrome").toObject().value("controls").toString(), QStringLiteral("always"));
+    ButtonTile restored("按钮 2");
+    restored.loadJson(json);
+    QCOMPARE(restored.titleMode(), Tile::ChromeMode::Always);
+    QCOMPARE(restored.controlsMode(), Tile::ChromeMode::Always);
+
+    // ✕ 和缩放把手不能设成不显示
+    tile.setControlsMode(Tile::ChromeMode::Never);
+    QCOMPARE(tile.controlsMode(), Tile::ChromeMode::Hover);
+
+    // 布局锁定：✕ 不显示
+    tile.setControlsMode(Tile::ChromeMode::Always);
+    tile.setLayoutLocked(true);
+    QVERIFY(!close->isVisible());
 }
 
 void TestLayoutLock::fitAspectRatioBeforeShown()

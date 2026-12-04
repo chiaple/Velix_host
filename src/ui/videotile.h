@@ -20,7 +20,6 @@ class QSlider;
 class QTimer;
 class QToolButton;
 class QGraphicsOpacityEffect;
-class QVariantAnimation;
 class QMediaPlayer;
 class QAudioOutput;
 class QVideoSink;
@@ -63,17 +62,12 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void fillContextMenu(QMenu *menu) override;
-    // 名字跟控制栏一起淡入淡出(见 setTitleOpacity)：对基类来说一直显示，透明度由这里管
-    bool isTitleAlwaysShown() const override { return true; }
-
-public:
-    bool isInHeader(const QPoint &pos) const override;
-
-protected:
+    // 名称跟控制栏一样，鼠标移上来才显示(一起淡入淡出)，平时不挡画面
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Hover; }
+    void chromeOpacityChanged(double opacity) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
-    void leaveEvent(QEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
@@ -97,11 +91,7 @@ private:
     void showToast(const QString &text, bool error = false);
     void showControls();
     void scheduleHideControls();
-    void setOverlayShown(bool shown, bool immediately = false);
-    void applyOverlayOpacity(double opacity);
     void setGlassActive(bool active);
-    void setTitleOpacity(double opacity);
-    void syncTitleWithoutOverlay(bool hovered);
     void savePosition();
     void requestRatio();
     void updatePlayButton();
@@ -120,10 +110,7 @@ private:
     QLabel *m_toast = nullptr;
     QTimer *m_toastTimer = nullptr;
     QTimer *m_hideTimer = nullptr;
-    QVariantAnimation *m_fade = nullptr;
     QGraphicsOpacityEffect *m_barOpacity = nullptr;
-    QGraphicsOpacityEffect *m_titleOpacity = nullptr;
-    bool m_overlayShown = false;
 
     QToolButton *m_playButton = nullptr;
     QToolButton *m_loopButton = nullptr;

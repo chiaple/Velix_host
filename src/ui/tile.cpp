@@ -8,6 +8,8 @@
 #include <QContextMenuEvent>
 #include <QEnterEvent>
 #include <QEvent>
+#include <QGraphicsOpacityEffect>
+#include <QJsonValue>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
@@ -16,12 +18,34 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QVariantAnimation>
 
 #include "ui/theme.h"
 
 namespace {
 
 constexpr int kGripSize = 14;
+constexpr int kFadeInMs = 250;   // 鼠标移上来：名称、✕、缩放把手淡入
+constexpr int kFadeOutMs = 800;  // 移开：慢一点淡出
+
+QString chromeModeKey(Tile::ChromeMode mode)
+{
+    switch (mode) {
+    case Tile::ChromeMode::Always: return QStringLiteral("always");
+    case Tile::ChromeMode::Never: return QStringLiteral("never");
+    case Tile::ChromeMode::Hover: break;
+    }
+    return QStringLiteral("hover");
+}
+
+bool chromeModeFromKey(const QString &key, Tile::ChromeMode *mode)
+{
+    if (key == QLatin1String("always")) *mode = Tile::ChromeMode::Always;
+    else if (key == QLatin1String("hover")) *mode = Tile::ChromeMode::Hover;
+    else if (key == QLatin1String("never")) *mode = Tile::ChromeMode::Never;
+    else return false;
+    return true;
+}
 
 // 右下角的缩放把手：画三条斜线，鼠标放上去变成斜向箭头。
 // 只负责画和改鼠标形状，拖动由页面(TileCanvas)处理
@@ -86,7 +110,20 @@ Tile::Tile(const QString &title, QWidget *parent)
     // 布局里只有内容。名字、✕、把手都不在布局里，自己摆位置盖在内容上，所以不占一点高度
     m_layout->setContentsMargins(4, 4, 4, 4);
 
-    setChromeVisible(false);
+    // 名称、✕、缩放把手淡入淡出：各挂一个透明度效果，完全显示时关掉(不走离屏绘制)
+    m_titleEffect = new QGraphicsOpacityEffect(m_title);
+    m_closeEffect = new QGraphicsOpacityEffect(m_close);
+    m_gripEffect = new QGraphicsOpacityEffect(m_grip);
+    m_title->setGraphicsEffect(m_titleEffect);
+    m_close->setGraphicsEffect(m_closeEffect);
+    m_grip->setGraphicsEffect(m_gripEffect);
+    m_chromeFade = new QVariantAnimation(this);
+    m_chromeFade->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_chromeFade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        applyChromeOpacity(value.toDouble());
+    });
+
+    applyChromeOpacity(0.0);
     // 鼠标附近的局部亮边(跟侧边栏一样)：画在最上层的覆盖层上，不会被示波器这类画满整块的内容盖住
     RevealHover::attachOverlay(this);
 }
@@ -137,7 +174,14 @@ void Tile::setTitleSuppressed(bool suppressed)
 
 bool Tile::titleVisible() const
 {
-    return showsTitle() && (m_hovered || isTitleAlwaysShown()) && !m_titleSuppressed;
+    if (m_titleSuppressed)
+        return false;
+    switch (titleMode()) {
+    case ChromeMode::Always: return true;
+    case ChromeMode::Never: return false;
+    case ChromeMode::Hover: break;
+    }
+    return (m_hovered && !m_chromeIdle) || m_chromeOpacity > 0.0;
 }
 
 // 能按住拖动的地方：名字标签，或者控件四周 8 像素的边(内容外面那一圈)。
@@ -208,7 +252,7 @@ void Tile::setContent(QWidget *content)
 
 QJsonObject Tile::toJson() const
 {
-    return {
+    QJsonObject json{
         {"type", typeName()},
         {"title", title()},
         {"x", m_gridRect.x()},
@@ -217,11 +261,26 @@ QJsonObject Tile::toJson() const
         {"h", m_gridRect.height()},
         {"settings", saveSettings()},
     };
+    // 「显示」只存用户改过的；没有这一项(包括旧布局)就用这种控件的默认值
+    QJsonObject chrome;
+    if (m_titleModeSet)
+        chrome.insert("title", chromeModeKey(m_titleMode));
+    if (m_controlsMode != ChromeMode::Hover)
+        chrome.insert("controls", chromeModeKey(m_controlsMode));
+    if (!chrome.isEmpty())
+        json.insert("chrome", chrome);
+    return json;
 }
 
 void Tile::loadJson(const QJsonObject &json)
 {
     setTitle(json.value("title").toString(title()));
+    const QJsonObject chrome = json.value("chrome").toObject();
+    ChromeMode mode;
+    if (chromeModeFromKey(chrome.value("title").toString(), &mode) && titleModeConfigurable())
+        setTitleMode(mode);
+    if (chromeModeFromKey(chrome.value("controls").toString(), &mode))
+        setControlsMode(mode);
     m_gridRect = QRect(json.value("x").toInt(), json.value("y").toInt(),
                        json.value("w").toInt(defaultGridSize().width()),
                        json.value("h").toInt(defaultGridSize().height()));
@@ -248,6 +307,7 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
         menu.addAction(tr("设置…"), this, [this] { openSettings(); });
     if (canRename() && !m_layoutLocked)
         menu.addAction(tr("重命名…"), this, &Tile::rename);
+    addDisplayMenu(&menu);
     menu.addSeparator();
     QAction *close = menu.addAction(tr("关闭"));
     close->setEnabled(!m_layoutLocked);
@@ -259,9 +319,91 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
 void Tile::setChromeVisible(bool visible)
 {
     m_hovered = visible;
-    m_close->setVisible(visible && !m_layoutLocked);
-    m_grip->setVisible(visible && !m_layoutLocked);
+    startChromeFade();
+}
+
+void Tile::setChromeIdle(bool idle)
+{
+    if (m_chromeIdle == idle)
+        return;
+    m_chromeIdle = idle;
+    startChromeFade();
+}
+
+void Tile::setTitleMode(ChromeMode mode)
+{
+    m_titleMode = mode;
+    m_titleModeSet = true;
+    applyChromeOpacity(m_chromeOpacity);
     placeOverlays();
+}
+
+void Tile::setControlsMode(ChromeMode mode)
+{
+    m_controlsMode = mode == ChromeMode::Always ? ChromeMode::Always : ChromeMode::Hover;  // ✕、把手不能不显示
+    applyChromeOpacity(m_chromeOpacity);
+}
+
+// 鼠标移上来才显示的东西：往该有的透明度淡过去(进来快、出去慢)
+void Tile::startChromeFade()
+{
+    const double target = (m_hovered && !m_chromeIdle) ? 1.0 : 0.0;
+    m_chromeFade->stop();
+    // 原生视图(网页控件)上的名字、按钮套不了透明度效果，直接出现 / 消失
+    if (m_nativeChrome || target == m_chromeOpacity) {
+        applyChromeOpacity(target);
+        return;
+    }
+    applyChromeOpacity(m_chromeOpacity);  // 要显示时先让它们出来(淡入从现在的透明度开始)
+    m_chromeFade->setDuration(target > m_chromeOpacity ? kFadeInMs : kFadeOutMs);
+    m_chromeFade->setStartValue(m_chromeOpacity);
+    m_chromeFade->setEndValue(target);
+    m_chromeFade->start();
+}
+
+void Tile::applyChromeOpacity(double opacity)
+{
+    m_chromeOpacity = opacity;
+    const bool showing = m_hovered && !m_chromeIdle;
+    auto apply = [&](QWidget *widget, QGraphicsOpacityEffect *effect, ChromeMode mode, bool visible) {
+        const double value = mode == ChromeMode::Hover ? opacity : 1.0;
+        if (!m_nativeChrome) {
+            effect->setOpacity(value);
+            effect->setEnabled(value < 1.0);
+        }
+        widget->setVisible(visible);
+    };
+    apply(m_title, m_titleEffect, titleMode(), titleVisible());
+    const bool controls = !m_layoutLocked && (m_controlsMode == ChromeMode::Always || showing || opacity > 0.0);
+    apply(m_close, m_closeEffect, m_controlsMode, controls);
+    apply(m_grip, m_gripEffect, m_controlsMode, controls);
+    chromeOpacityChanged(opacity);
+}
+
+// 右键「显示」：名称标签、✕ 和缩放把手平时怎么显示
+void Tile::addDisplayMenu(QMenu *menu)
+{
+    QMenu *display = menu->addMenu(tr("显示"));
+    // 分组标题：不可点的一行(菜单的分节标题在现在的样式下不显示文字)
+    auto addHeader = [display](const QString &text) {
+        if (!display->isEmpty())
+            display->addSeparator();
+        display->addAction(text)->setEnabled(false);
+    };
+    auto addChoice = [this, display](const QString &text, bool checked, auto apply) {
+        QAction *action = display->addAction(text, this, apply);
+        action->setCheckable(true);
+        action->setChecked(checked);
+    };
+    if (titleModeConfigurable()) {
+        addHeader(tr("名称"));
+        addChoice(tr("始终显示"), titleMode() == ChromeMode::Always, [this] { setTitleMode(ChromeMode::Always); });
+        addChoice(tr("鼠标悬停时显示"), titleMode() == ChromeMode::Hover, [this] { setTitleMode(ChromeMode::Hover); });
+        addChoice(tr("不显示"), titleMode() == ChromeMode::Never, [this] { setTitleMode(ChromeMode::Never); });
+    }
+    addHeader(tr("关闭和缩放按钮"));
+    addChoice(tr("始终显示"), m_controlsMode == ChromeMode::Always, [this] { setControlsMode(ChromeMode::Always); });
+    addChoice(tr("鼠标悬停时显示"), m_controlsMode == ChromeMode::Hover, [this] { setControlsMode(ChromeMode::Hover); });
 }
 
 QSize Tile::contentAreaSize() const
@@ -275,6 +417,10 @@ void Tile::makeChromeNative()
     // 只把这几个小部件变成原生视图，不连带外层(控件、工作台)：外层变成原生视图后
     // 整个工作台每帧都走子视图的慢速复制，示波器帧率明显下降；外层的原生视图也不受工作台裁剪
     m_nativeChrome = true;
+    // 原生视图套不了透明度效果：去掉，直接出现 / 消失
+    for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip})
+        w->setGraphicsEffect(nullptr);
+    m_titleEffect = m_closeEffect = m_gripEffect = nullptr;
     for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip,
                        static_cast<QWidget *>(m_badge)})
     {
@@ -291,7 +437,7 @@ void Tile::setLayoutLocked(bool locked)
     m_layoutLocked = locked;
     m_handlePressed = false;
     m_handleDragging = false;
-    setChromeVisible(m_hovered);
+    applyChromeOpacity(m_chromeOpacity);
 }
 
 // 鼠标直接移到里面的子控件(比如波形图)上，外面的 Tile 也会先收到"进来"，所以在这一层管就够了
