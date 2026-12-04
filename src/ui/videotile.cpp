@@ -160,7 +160,7 @@ protected:
                 if (!topGlass.isNull())
                     painter.drawImage(origin, topGlass);
                 if (!bottomGlass.isNull())
-                    painter.drawImage(QPointF(origin.x(), origin.y() + size.height() - bottomGlass.height() / dpr), bottomGlass);
+                    painter.drawImage(QPointF(origin.x(), origin.y() + size.height() - bottomGlass.deviceIndependentSize().height()), bottomGlass);
                 painter.setOpacity(1);
             }
         }
@@ -235,43 +235,64 @@ QImage VideoTile::scaleFrame(const QImage &frame, const QSize &target, bool cove
 
 namespace {
 
-// 一维滑动平均(半径 r，边上按边缘像素延伸)：横着做一遍、竖着做一遍。src、dst 都是 ARGB32 预乘
-void boxBlurPass(const QImage &src, QImage &dst, int r, bool horizontal)
+// 滑动平均(半径 r，边上按边缘像素延伸)，横着一遍、竖着一遍。都按行顺序读写内存，竖的那遍用一排累加器。
+// image 是 ARGB32 预乘，temp 同样大小
+void boxBlur(QImage &image, QImage &temp, int r)
 {
-    const int w = src.width(), h = src.height();
-    const int lines = horizontal ? h : w, length = horizontal ? w : h;
-    const int div = 2 * r + 1;
-    for (int line = 0; line < lines; ++line) {
-        auto at = [&](const QImage &img, int i) -> const QRgb & {
-            i = qBound(0, i, length - 1);
-            return horizontal ? reinterpret_cast<const QRgb *>(img.constScanLine(line))[i]
-                              : reinterpret_cast<const QRgb *>(img.constScanLine(i))[line];
-        };
+    const int w = image.width(), h = image.height();
+    // 除以 2r+1 换成乘一个数再右移(每个像素四次除法太慢)
+    const int mul = qRound(65536.0 / (2 * r + 1));
+    auto avg = [mul](int sum) { return (sum * mul + 32768) >> 16; };
+    // 横：image → temp
+    for (int y = 0; y < h; ++y) {
+        const QRgb *in = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        QRgb *out = reinterpret_cast<QRgb *>(temp.scanLine(y));
         int sa = 0, sr = 0, sg = 0, sb = 0;
         for (int i = -r; i <= r; ++i) {
-            const QRgb c = at(src, i);
+            const QRgb c = in[qBound(0, i, w - 1)];
             sa += qAlpha(c); sr += qRed(c); sg += qGreen(c); sb += qBlue(c);
         }
-        for (int i = 0; i < length; ++i) {
-            QRgb *out = horizontal ? reinterpret_cast<QRgb *>(dst.scanLine(line)) + i
-                                   : reinterpret_cast<QRgb *>(dst.scanLine(i)) + line;
-            *out = qRgba(sr / div, sg / div, sb / div, sa / div);
-            const QRgb add = at(src, i + r + 1), drop = at(src, i - r);
+        for (int x = 0; x < w; ++x) {
+            out[x] = qRgba(avg(sr), avg(sg), avg(sb), avg(sa));
+            const QRgb add = in[qMin(x + r + 1, w - 1)], drop = in[qMax(x - r, 0)];
             sa += qAlpha(add) - qAlpha(drop);
             sr += qRed(add) - qRed(drop);
             sg += qGreen(add) - qGreen(drop);
             sb += qBlue(add) - qBlue(drop);
         }
     }
+    // 竖：temp → image
+    QList<int> sum(4 * w, 0);
+    auto row = [&](int y) { return reinterpret_cast<const QRgb *>(temp.constScanLine(qBound(0, y, h - 1))); };
+    for (int i = -r; i <= r; ++i) {
+        const QRgb *in = row(i);
+        for (int x = 0; x < w; ++x) {
+            sum[4 * x] += qAlpha(in[x]); sum[4 * x + 1] += qRed(in[x]);
+            sum[4 * x + 2] += qGreen(in[x]); sum[4 * x + 3] += qBlue(in[x]);
+        }
+    }
+    int *acc = sum.data();
+    for (int y = 0; y < h; ++y) {
+        QRgb *out = reinterpret_cast<QRgb *>(image.scanLine(y));
+        const QRgb *add = row(y + r + 1), *drop = row(y - r);
+        for (int x = 0; x < w; ++x) {
+            int *s = acc + 4 * x;
+            out[x] = qRgba(avg(s[1]), avg(s[2]), avg(s[3]), avg(s[0]));
+            s[0] += qAlpha(add[x]) - qAlpha(drop[x]);
+            s[1] += qRed(add[x]) - qRed(drop[x]);
+            s[2] += qGreen(add[x]) - qGreen(drop[x]);
+            s[3] += qBlue(add[x]) - qBlue(drop[x]);
+        }
+    }
 }
 
 // 高斯模糊(radius 约等于标准差)：三遍滑动平均近似高斯，看不出一格一格的。
-// 半径大时先缩小到每个模糊半径约 3 像素再做，做完平滑放大：结果本来就很平滑，放大看不出来，又快
+// 先缩小到模糊半径约 1.5 像素再做，做完平滑放大：结果本来就很平滑，放大看不出来，又快
 QImage blurred(const QImage &image, double radius)
 {
     if (radius < 1 || image.isNull())
         return image;
-    const double factor = qMax(1.0, radius / 3.0);
+    const double factor = qMax(1.0, radius / 1.5);
     const QSize small(qMax(1, int(image.width() / factor)), qMax(1, int(image.height() / factor)));
     QImage work = (factor > 1.0 ? image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : image)
                       .convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -279,13 +300,18 @@ QImage blurred(const QImage &image, double radius)
     // 三遍滑动平均的半径：让总方差等于 sigma²(每遍方差 ((2r+1)² - 1) / 12)
     const int r = qMax(1, qRound((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0));
     QImage temp(work.size(), work.format());
-    for (int pass = 0; pass < 3; ++pass) {
-        boxBlurPass(work, temp, r, true);
-        boxBlurPass(temp, work, r, false);
-    }
-    if (factor > 1.0)
-        work = work.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    return work;
+    for (int pass = 0; pass < 3; ++pass)
+        boxBlur(work, temp, r);
+    if (factor <= 1.0)
+        return work;
+    // 放大用画家的双线性插值，比 QImage::scaled 的平滑缩放快得多，模糊过的图看不出区别
+    QImage result(image.size(), QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    painter.setCompositionMode(QPainter::CompositionMode_Source);
+    painter.drawImage(QRect(QPoint(), image.size()), work);
+    return result;
 }
 
 } // namespace
@@ -475,6 +501,13 @@ QImage VideoTile::glassStrip(const QImage &strip, int extent, int skip, bool fro
 {
     if (strip.isNull() || extent <= 0)
         return {};
+    // 按逻辑分辨率算(Retina 上像素少四分之三)：毛玻璃本来就是模糊的，放大画看不出区别，每帧省下大半时间。
+    // 返回的图设备像素比是 1，画的时候按逻辑大小摆
+    if (dpr > 1.0) {
+        const QSize logical(qMax(1, qRound(strip.width() / dpr)), qMax(1, qRound(strip.height() / dpr)));
+        return glassStrip(strip.scaled(logical, Qt::IgnoreAspectRatio, Qt::FastTransformation),
+                          qRound(extent / dpr), qRound(skip / dpr), fromTop, 1.0);
+    }
     // 每层：模糊半径(逻辑像素)、在多远之内完全显示、多远处消失(占总高度的比例)
     static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
     QImage result(strip.size(), QImage::Format_ARGB32_Premultiplied);
