@@ -416,6 +416,7 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
   const _themeListeners = new Set();
   const _extensionListeners = new Set();
   const _fileListeners = new Set();
+  const _storageListeners = new Set();
 
   function post(obj) {
     const raw = JSON.stringify(obj);
@@ -514,6 +515,9 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
       _themeListeners.forEach(fn => { try { fn({ dark: _dark, colors: Object.assign({}, _colors) }); } catch (e) {} });
     } else if (type === 'settings') {
       if (payload && typeof payload === 'object') _settings = payload;
+      // 设置被软件改了(AI 助手、导入布局)：通知页面
+      const snap = Object.assign({}, _settings);
+      _storageListeners.forEach(fn => { try { fn(snap); } catch (e) {} });
     } else if (type === 'files') {
       _files = Array.isArray(payload) ? payload : [];
       _fileListeners.forEach(fn => { try { fn(_files.slice()); } catch (e) {} });
@@ -680,6 +684,12 @@ QString CustomTile::buildBootstrapScript(const TileExtension &ext,
         _settings = (obj && typeof obj === 'object') ? Object.assign({}, obj) : {};
         post({ type: 'storage.setAll', settings: _settings });
         return true;
+      },
+      // 设置被软件改了时回调(页面自己 set 的不回调)
+      onChange(cb) {
+        if (typeof cb !== 'function') return () => {};
+        _storageListeners.add(cb);
+        return () => _storageListeners.delete(cb);
       }
     }),
     tile: Object.freeze({

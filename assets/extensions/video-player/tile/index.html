@@ -1044,6 +1044,44 @@
           }
         }
       }
+      // 软件(AI 助手等)要求播放：设置里写 play = { file: 文件区的编号或名字 } 或 { url: 在线地址 }，
+      // 可带 time(从第几秒开始)。处理完清掉，同样的请求再来一次也会再播
+      var pendingSeek = -1;
+      function handlePlayRequest(settings) {
+        var req = settings && settings.play;
+        if (!req || typeof req !== 'object') return;
+        if (window.velix && window.velix.storage) window.velix.storage.set('play', null);
+        var t = Number(req.time);
+        pendingSeek = isFinite(t) && t > 0 ? t : -1;
+        if (req.url) {
+          loadRemoteUrl(req.url);
+          return;
+        }
+        var key = String(req.file || '').trim();
+        if (!key) return;
+        var list = (window.velix && window.velix.files) ? window.velix.files.list() : [];
+        var lower = key.toLowerCase();
+        var found = null;
+        for (var i = 0; i < list.length && !found; ++i) if (list[i].id === key) found = list[i];
+        for (var j = 0; j < list.length && !found; ++j) {
+          var n = String(list[j].name || '').toLowerCase(), f = String(list[j].fileName || '').toLowerCase();
+          if (n === lower || f === lower) found = list[j];
+        }
+        for (var m = 0; m < list.length && !found; ++m) {
+          if (String(list[m].name || '').toLowerCase().indexOf(lower) >= 0) found = list[m];
+        }
+        if (found) playSidebarFile(found);
+        else showToast('文件区中没有找到「' + key + '」', true);
+      }
+      video.addEventListener('loadedmetadata', function () {
+        if (pendingSeek > 0 && isFinite(video.duration) && pendingSeek < video.duration) video.currentTime = pendingSeek;
+        pendingSeek = -1;
+      });
+      if (window.velix && window.velix.storage) {
+        if (window.velix.storage.onChange) window.velix.storage.onChange(handlePlayRequest);
+        handlePlayRequest(window.velix.storage.getAll());
+      }
+
       // 底部毛玻璃比控制栏高一截，往上渐渐消失
       var overlayBottom = document.querySelector('.overlay-bottom');
       function syncGlassHeight() {
