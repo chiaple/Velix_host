@@ -57,8 +57,6 @@ public:
     static QImage scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror);
     // 上下的渐进毛玻璃：靠边最模糊、往中间渐渐透明(后台线程用，测试也用)
     static QImage glassStrip(const QImage &strip, int extent, int skip, bool fromTop, qreal dpr);
-    // 选择视频时盖在画面上的毛玻璃底图(很小，画的时候放大)：强模糊 + 提高饱和度
-    static QImage frostImage(const QImage &frame);
 
 protected:
     QJsonObject saveSettings() const override;

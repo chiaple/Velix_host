@@ -34,7 +34,6 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <vector>
 
 #ifdef VELIX_HAS_MULTIMEDIA
 #include <QAudioOutput>
@@ -233,8 +232,9 @@ QImage blurred(const QImage &image, double radius)
 
 } // namespace
 
-// 选择视频的遮罩：按钮和列表后面一块毛玻璃(模糊的画面再罩一层主题底色)，往四周渐渐变透明，
-// 边上还看得到画面。还没有画面时整块是控件的底色
+// 选择视频的遮罩：按钮和列表周围一圈渐进毛玻璃，效果跟控制栏上下的那条一样：
+// 几层模糊程度不同的画面叠起来，越靠近按钮越模糊、底色越深，往外渐渐清楚，边上就是原来的画面。
+// 还没有画面时整块是控件的底色
 class VideoPicker : public QWidget
 {
 public:
@@ -245,11 +245,10 @@ public:
 
     QWidget *content = nullptr;  // 按钮和列表那一栏：毛玻璃围着它
 
-    // frame：画面上正在显示的那张图(已经缩放好，跟画面一样居中摆)
+    // frame：画面上正在显示的那张图(已经缩放好、带设备像素比，跟画面一样居中摆)
     void setFrame(const QImage &frame)
     {
-        m_frameSize = frame.isNull() ? QSizeF() : QSizeF(frame.size()) / frame.devicePixelRatio();
-        m_backdrop = VideoTile::frostImage(frame);
+        m_frame = frame;
         m_layer = QImage();
         update();
     }
@@ -260,7 +259,7 @@ protected:
         QPainter painter(this);
         QColor tint = Theme::color(QStringLiteral("tileBg"));
         tint.setAlpha(255);
-        if (m_backdrop.isNull()) {
+        if (m_frame.isNull()) {
             painter.fillRect(rect(), tint);
             return;
         }
@@ -276,52 +275,73 @@ protected:
     }
 
 private:
-    // 毛玻璃在 around 外面再铺 kSolid 像素全不透明，然后用 kFeather 像素渐渐消失。
-    // 横向、纵向各一条渐变相乘，四个角是圆的
-    static constexpr int kSolid = 28;
-    static constexpr int kFeather = 110;
+    // 毛玻璃从按钮和列表往外 kExtent 像素渐渐消失(前 kPad 像素是按钮和毛玻璃边缘之间留的空)
+    static constexpr int kPad = 12;
+    static constexpr int kExtent = 190;
+
+    // 往外的渐变：d 是离按钮那一栏多远(占 kExtent 的比例)，0 ~ full 完全显示，到 gone 消失，中间按缓动曲线过渡。
+    // 横、竖各一条渐变相乘，四个角是圆的
+    static void applyFalloff(QImage &image, const QRect &box, double full, double gone, double strength = 1.0)
+    {
+        auto gradient = [&](double from, double to, bool horizontal, double scale) {
+            const double start = from - kExtent, total = (to - from) + 2.0 * kExtent;
+            QLinearGradient g = horizontal ? QLinearGradient(start, 0, start + total, 0) : QLinearGradient(0, start, 0, start + total);
+            auto set = [&](double d, double alpha) {  // d：离边多远(占 kExtent 的比例)，两边对称
+                QColor c(0, 0, 0);
+                c.setAlphaF(float(qBound(0.0, alpha * scale, 1.0)));
+                const double offset = (1.0 - d) * kExtent / total;
+                g.setColorAt(offset, c);
+                g.setColorAt(1.0 - offset, c);
+            };
+            set(1.0, 0.0);
+            const int steps = 8;
+            for (int i = 0; i <= steps; ++i) {
+                const double t = double(i) / steps;
+                set(gone - (gone - full) * t, t * t * (3 - 2 * t));
+            }
+            set(0.0, 1.0);
+            return g;
+        };
+        QPainter mask(&image);
+        mask.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        mask.fillRect(image.rect(), gradient(box.left(), box.right(), true, strength));  // 深浅在这一条里
+        mask.fillRect(image.rect(), gradient(box.top(), box.bottom(), false, 1.0));
+    }
 
     QImage composeLayer(const QRect &around, QColor tint) const
     {
         const qreal dpr = devicePixelRatioF();
+        const QRect box = around.adjusted(-kPad, -kPad, kPad, kPad);
         QImage layer(size() * dpr, QImage::Format_ARGB32_Premultiplied);
         layer.setDevicePixelRatio(dpr);
         layer.fill(Qt::transparent);
         QPainter painter(&layer);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        // 跟画面摆在同一个地方，边上透出来的画面和毛玻璃对得上
-        const QSizeF frame = m_frameSize.isEmpty() ? QSizeF(size()) : m_frameSize;
-        painter.drawImage(QRectF(QPointF((width() - frame.width()) / 2, (height() - frame.height()) / 2), frame), m_backdrop);
-        tint.setAlphaF(0.45f);
-        painter.fillRect(rect(), tint);
-
-        auto fade = [](QLinearGradient &gradient, double from, double to, double length) {
-            // from ~ to 之间全不透明，两头各用 length 渐渐消失(先慢后快再慢)
-            const double total = qMax(1.0, to - from + 2 * length);
-            const double inner = length / total;
-            const int steps = 8;
-            for (int i = 0; i <= steps; ++i) {
-                const double t = double(i) / steps;
-                const double eased = t * t * (3 - 2 * t);
-                QColor c(0, 0, 0);
-                c.setAlphaF(float(eased));
-                gradient.setColorAt(inner * t, c);
-                gradient.setColorAt(1.0 - inner * t, c);
+        const qreal frameDpr = m_frame.devicePixelRatio();
+        const QSizeF frameSize = QSizeF(m_frame.size()) / frameDpr;
+        const QPointF origin((width() - frameSize.width()) / 2, (height() - frameSize.height()) / 2);
+        // 跟控制栏的毛玻璃同样几层：模糊半径(逻辑像素)、完全显示到哪、到哪消失
+        static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
+        for (const auto &spec : layers) {
+            QImage blur(layer.size(), QImage::Format_ARGB32_Premultiplied);
+            blur.setDevicePixelRatio(dpr);
+            blur.fill(Qt::transparent);
+            {
+                QPainter p(&blur);
+                p.drawImage(origin, blurred(m_frame, spec[0] * frameDpr));
             }
-        };
-        painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-        const QRect solid = around.adjusted(-kSolid, -kSolid, kSolid, kSolid);
-        QLinearGradient horizontal(solid.left() - kFeather, 0, solid.right() + kFeather, 0);
-        fade(horizontal, solid.left(), solid.right(), kFeather);
-        painter.fillRect(rect(), horizontal);
-        QLinearGradient vertical(0, solid.top() - kFeather, 0, solid.bottom() + kFeather);
-        fade(vertical, solid.top(), solid.bottom(), kFeather);
-        painter.fillRect(rect(), vertical);
+            applyFalloff(blur, box, spec[1], spec[2]);
+            painter.drawImage(0, 0, blur);
+        }
+        // 底色：按钮那一栏后面最深(跟控制栏毛玻璃一样 0.58)，往外渐渐变淡
+        QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
+        shade.setDevicePixelRatio(dpr);
+        shade.fill(tint);
+        applyFalloff(shade, box, 0.0, 1.0, 0.58);
+        painter.drawImage(0, 0, shade);
         return layer;
     }
 
-    QImage m_backdrop;
-    QSizeF m_frameSize;
+    QImage m_frame;
     mutable QImage m_layer;
     QSize m_layerSize;
     QRect m_layerAround;
@@ -370,56 +390,6 @@ public:
         painter->restore();
     }
 };
-
-// 毛玻璃底图：缩到 160 像素宽，横竖各做三遍盒式模糊(近似高斯，模糊半径约为画面宽度的 1/10)，
-// 再把饱和度提到 1.4 倍(跟网页的 backdrop-filter: blur saturate 一样，模糊后颜色不发灰)。
-// 结果很小，画的时候平滑放大；内容已经很模糊，放大看不出锯齿
-QImage VideoTile::frostImage(const QImage &frame)
-{
-    if (frame.isNull())
-        return {};
-    const int width = 160;
-    const int height = qBound(4, qRound(160.0 * frame.height() / qMax(1, frame.width())), 400);
-    QImage image = frame.convertToFormat(QImage::Format_RGB32)
-                       .scaled(width, height, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    const int radius = 7;
-    std::vector<QRgb> line(size_t(qMax(width, height)));
-    // 一行(或一列)做一遍盒式模糊：边上的像素往外延伸
-    auto blur = [radius](QRgb *data, int count, int stride, std::vector<QRgb> &buffer) {
-        for (int i = 0; i < count; ++i)
-            buffer[size_t(i)] = data[i * stride];
-        int r = 0, g = 0, b = 0;
-        auto at = [&](int i) { return buffer[size_t(qBound(0, i, count - 1))]; };
-        for (int i = -radius; i <= radius; ++i) {
-            const QRgb c = at(i);
-            r += qRed(c); g += qGreen(c); b += qBlue(c);
-        }
-        const int n = 2 * radius + 1;
-        for (int i = 0; i < count; ++i) {
-            data[i * stride] = qRgb(r / n, g / n, b / n);
-            const QRgb add = at(i + radius + 1), sub = at(i - radius);
-            r += qRed(add) - qRed(sub); g += qGreen(add) - qGreen(sub); b += qBlue(add) - qBlue(sub);
-        }
-    };
-    auto *pixels = reinterpret_cast<QRgb *>(image.bits());
-    const int stride = int(image.bytesPerLine() / 4);
-    for (int pass = 0; pass < 3; ++pass) {
-        for (int y = 0; y < height; ++y)
-            blur(pixels + y * stride, width, 1, line);
-        for (int x = 0; x < width; ++x)
-            blur(pixels + x, height, stride, line);
-    }
-    for (int y = 0; y < height; ++y) {
-        QRgb *row = pixels + y * stride;
-        for (int x = 0; x < width; ++x) {
-            const QRgb c = row[x];
-            const double gray = 0.299 * qRed(c) + 0.587 * qGreen(c) + 0.114 * qBlue(c);
-            auto boost = [gray](int v) { return qBound(0, qRound(gray + (v - gray) * 1.4), 255); };
-            row[x] = qRgb(boost(qRed(c)), boost(qGreen(c)), boost(qBlue(c)));
-        }
-    }
-    return image;
-}
 
 // 渐进毛玻璃(跟原来网页版一样)：几层模糊程度不同的画面叠起来，每层只在离边缘一段距离内显示，
 // 越靠边越模糊，往中间渐渐清楚。strip 是画面贴着边的那几行；extent 是毛玻璃从画面区边上算起的总高度，
