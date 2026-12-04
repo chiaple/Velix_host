@@ -60,6 +60,7 @@ private slots:
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
     void appearanceInterface();
     void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
+    void templatePlugin();         // SDK 的插件模板：能加载，拖来通道后显示它、名称换成通道名、存进设置
     void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
     void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
@@ -465,6 +466,33 @@ void TestPlugins::appearanceInterface()
     oldTile.setTitle(QStringLiteral("改名"));
     QVERIFY(oldMenu.actions().isEmpty());
     QVERIFY(old.widget->titles.isEmpty());
+}
+
+void TestPlugins::templatePlugin()
+{
+    PluginManager manager;
+    manager.load({QStringLiteral(VELIX_TEST_TEMPLATE_PLUGIN_DIR)});
+    QVERIFY2(manager.errors().isEmpty(), qPrintable(manager.errors().join('\n')));
+    VelixTilePlugin *plugin = manager.tilePlugin(QStringLiteral("my-value"));
+    QVERIFY(plugin);
+    QCOMPARE(plugin->apiVersion(), VELIX_PLUGIN_API_VERSION);
+
+    ChannelStore store;
+    store.appendFrames({{1.0f, 2.5f}});
+    CommandStore commands;
+    Automation::AutomationStore automation;
+    FileStore files;
+    QTemporaryDir folder;
+    ExposedPluginTile tile(plugin->name(), plugin, &store);
+    tile.setServices(&commands, &automation, &files, folder.path());
+    QVERIFY(tile.acceptDrops());
+    auto *mime = new QMimeData;
+    mime->setData(ChannelListModel::channelMimeType(), store.channel(1).name.toUtf8());
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    tile.dropEvent(&drop);
+    delete mime;
+    QTRY_COMPARE(tile.title(), store.channel(1).name);
+    QCOMPARE(tile.pluginWidget()->saveSettings().value("channel").toString(), store.channel(1).name);
 }
 
 void TestPlugins::channelDragFromList()

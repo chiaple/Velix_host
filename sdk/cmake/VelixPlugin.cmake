@@ -70,6 +70,8 @@ function(velix_add_plugin target)
         target_link_libraries(${target} PRIVATE Qt6::${component})
     endforeach()
     set_target_properties(${target} PROPERTIES AUTOMOC ON)
+    # MSVC 默认按系统代码页读源文件：中文字符串会乱码
+    target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     if(VX_MANIFEST)
         velix_package_plugin(${target} MANIFEST "${VX_MANIFEST}")
     endif()

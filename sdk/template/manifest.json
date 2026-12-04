@@ -1,0 +1,9 @@
+{
+    "id": "my-velix-plugin",
+    "name": "数值显示(模板)",
+    "version": "1.0.0",
+    "author": "",
+    "description": "大号显示一个通道的最新值。从侧边栏「通道」把通道拖到控件上即可更换",
+    "apiVersion": 3,
+    "permissions": ["readChannels"]
+}

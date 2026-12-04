@@ -936,6 +936,10 @@ foreach(example protocol processor)
     set_target_properties(velix_example_${example} PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins
                           RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins)
 endforeach()
+# 插件模板(sdk/template)：照用户的用法用它自己的 CMakeLists 编，保证模板一直能编、能加载
+add_subdirectory(sdk/template)
+set_target_properties(my_velix_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins-template
+                      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins-template)
 # 插件崩溃检测的测试插件：单独放一个文件夹，别的测试加载 test-plugins 时不会带上它
 add_library(velix_test_crash MODULE tests/plugins/crashplugin.cpp)
 target_include_directories(velix_test_crash PRIVATE sdk/include)
@@ -957,10 +961,11 @@ target_include_directories(tst_plugins PRIVATE sdk/include)
 target_link_libraries(tst_plugins PRIVATE velixcore Qt6::Widgets Qt6::Test)
 target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins"
                                                VELIX_TEST_CRASH_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins-crash"
+                                               VELIX_TEST_TEMPLATE_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins-template"
                                                VELIX_TEST_PACKAGE_DIR="${CMAKE_BINARY_DIR}/test-packages"
                                                VELIX_CMAKE_COMMAND="${CMAKE_COMMAND}"
                                                VELIX_PACK_SCRIPT="${CMAKE_SOURCE_DIR}/sdk/cmake/pack_vxplugin.cmake")
-add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor velix_test_crash)
+add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor velix_test_crash my_velix_plugin)
 add_test(NAME tst_plugins COMMAND tst_plugins)
 
 qt_add_executable(tst_can tests/tst_can.cpp)

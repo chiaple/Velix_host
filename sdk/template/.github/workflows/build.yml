@@ -1,0 +1,104 @@
+# 推一次代码，同时编好 macOS 和 Windows 两个版本，合成一个安装包 .vxplugin(在这次运行的 Artifacts 里下载)。
+# 推 v 开头的标签(比如 v1.0.0)时还会建一个 Release，把安装包附上去。
+#
+# Qt 版本要跟 Velix 发布版一致，不然插件加载不了：Velix 升级 Qt 时改下面的 qt_version，重新编一次
+name: 编译插件
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # 建 Release 要用
+
+jobs:
+  build:
+    name: 编译 (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-15
+            qt_arch: clang_64
+            qt_version: '6.12.0'
+          - name: Windows
+            os: windows-2022
+            qt_arch: win64_msvc2022_64
+            qt_version: '6.10.2'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v5
+
+      - name: 安装 Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt_version }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+
+      - name: 准备 MSVC 编译环境 (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: 编译 (macOS)
+        if: runner.os == 'macOS'
+        # 同时编 Apple 芯片和 Intel 两种架构，安装包里记成 macos-universal
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+          cmake --build build
+
+      - name: 编译 (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: 上传这个系统的安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.name }}
+          path: build/*.vxplugin
+
+  package:
+    name: 合成安装包
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取代码
+        uses: actions/checkout@v5
+
+      - name: 下载各系统的安装包
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+
+      - name: 合成
+        id: merge
+        run: |
+          sdk=velix-sdk
+          [ -f "$sdk/cmake/pack_vxplugin.cmake" ] || sdk=..
+          id=$(jq -r .id manifest.json)
+          version=$(jq -r .version manifest.json)
+          out="$id-$version.vxplugin"
+          parts=$(ls parts/*.vxplugin | paste -sd ';')
+          cmake "-DVX_MERGE=$parts" "-DVX_OUT=$out" -P "$sdk/cmake/pack_vxplugin.cmake"
+          echo "file=$out" >> "$GITHUB_OUTPUT"
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.merge.outputs.file }}
+          path: ${{ steps.merge.outputs.file }}
+
+      - name: 建 Release (推标签时)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "${{ steps.merge.outputs.file }}" --repo "$GITHUB_REPOSITORY" --generate-notes
