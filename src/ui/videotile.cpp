@@ -280,13 +280,14 @@ protected:
     }
 
 private:
-    // 毛玻璃从按钮和列表往外 kExtent 像素渐渐消失(前 kPad 像素是按钮和毛玻璃边缘之间留的空)
-    static constexpr int kPad = 12;
-    static constexpr int kExtent = 190;
+    // 毛玻璃从按钮和列表往外 extent 像素渐渐消失(前 kPad 像素是按钮和毛玻璃边缘之间留的空)。
+    // extent 最多 kMaxExtent，控件小时按控件大小缩短：四周总要留出一圈清楚的画面，不然看着整块都糊了
+    static constexpr int kPad = 16;
+    static constexpr int kMaxExtent = 120;
 
     // 往外的渐变：d 是离按钮那一栏多远(占 kExtent 的比例)，0 ~ full 完全显示，到 gone 消失，中间按缓动曲线过渡。
     // 横、竖各一条渐变相乘，四个角是圆的
-    static void applyFalloff(QImage &image, const QRect &box, double full, double gone, double strength = 1.0)
+    static void applyFalloff(QImage &image, const QRect &box, int kExtent, double full, double gone, double strength = 1.0)
     {
         auto gradient = [&](double from, double to, bool horizontal, double scale) {
             const double start = from - kExtent, total = (to - from) + 2.0 * kExtent;
@@ -317,6 +318,7 @@ private:
     {
         const qreal dpr = devicePixelRatioF();
         const QRect box = around.adjusted(-kPad, -kPad, kPad, kPad);
+        const int extent = qBound(40, int(qMin(width(), height()) * 0.18), kMaxExtent);
         QImage layer(size() * dpr, QImage::Format_ARGB32_Premultiplied);
         layer.setDevicePixelRatio(dpr);
         layer.fill(Qt::transparent);
@@ -334,14 +336,14 @@ private:
                 QPainter p(&blur);
                 p.drawImage(origin, blurred(m_frame, spec[0] * frameDpr));
             }
-            applyFalloff(blur, box, spec[1], spec[2]);
+            applyFalloff(blur, box, extent, spec[1], spec[2]);
             painter.drawImage(0, 0, blur);
         }
-        // 底色：按钮那一栏后面最深(跟控制栏毛玻璃一样 0.58)，往外渐渐变淡
+        // 底色：按钮那一栏后面最深(0.45，比控制栏的淡一点，画面还透得出来)，往外渐渐变淡
         QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
         shade.setDevicePixelRatio(dpr);
         shade.fill(tint);
-        applyFalloff(shade, box, 0.0, 1.0, 0.58);
+        applyFalloff(shade, box, extent, 0.0, 1.0, 0.45);
         painter.drawImage(0, 0, shade);
         return layer;
     }
