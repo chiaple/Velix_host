@@ -161,6 +161,25 @@ bool LocalDirRemote::upload(const QString &path, QIODevice *in, qint64 size,
     return true;
 }
 
+bool LocalDirRemote::read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+                          QString *error)
+{
+    if (!prepare(error))
+        return false;
+    QFile file(localPath(path));
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = file.exists() ? file.errorString() : tr("在线位置中不存在该路径");
+        return false;
+    }
+    *total = file.size();
+    if (!file.seek(qMin(offset, file.size()))) {
+        *error = file.errorString();
+        return false;
+    }
+    *data = file.read(length);
+    return true;
+}
+
 // ───────────────────────── SMB ─────────────────────────
 
 SmbRemote::SmbRemote(const QString &url, const QString &user, const QString &password)

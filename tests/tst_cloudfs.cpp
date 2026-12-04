@@ -111,6 +111,7 @@ private slots:
     void refreshAndListGraph();
     void boxResolvesPathByListing();
     void dropboxDownloadUsesArgHeader();
+    void readRangeFollowsRedirect();
     void uploadGraph();
     void uploadDropbox();
     void uploadGoogle();
@@ -377,6 +378,28 @@ QString runUpload(CloudFs &fs, const QString &local, const QString &remote)
 }
 
 }  // namespace
+
+void TestCloudFs::readRangeFollowsRedirect()
+{
+    FakeHttp http;
+    http.handler = [&](const Request &r) -> Response {
+        if (r.target == "/api/me/drive/root:/v.mp4:/content" && r.header("authorization") == "Bearer T")
+            return {302, {}, "Location: " + http.base().toUtf8() + "/signed/v.mp4\r\n"};
+        if (r.target == "/signed/v.mp4" && r.header("authorization").isEmpty() && r.header("range") == "bytes=2-5")
+            return {206, "2345", "Content-Range: bytes 2-5/10\r\n"};
+        return {404, {}, {}};
+    };
+    CloudFs fs(fakeProvider("onedrive", http), "cid", validToken().toString());
+    QSignalSpy ranges(&fs, &RemoteFs::rangeRead);
+    fs.readRange("/v.mp4", 2, 4, 7);
+    QTRY_COMPARE(ranges.size(), 1);
+    QCOMPARE(ranges.at(0).at(3).toString(), QString());
+    QCOMPARE(ranges.at(0).at(1).toByteArray(), QByteArray("2345"));
+    QCOMPARE(ranges.at(0).at(2).toLongLong(), qint64(10));
+    fs.readRange("/没有.mp4", 0, 4, 8);
+    QTRY_COMPARE(ranges.size(), 2);
+    QCOMPARE(ranges.at(1).at(3).toString(), QStringLiteral("在线位置中不存在该路径"));
+}
 
 void TestCloudFs::uploadGraph()
 {

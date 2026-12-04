@@ -15,6 +15,8 @@ public:
                   const std::function<bool(qint64, qint64)> &progress, QString *error) override;
     bool upload(const QString &path, QIODevice *in, qint64 size,
                 const std::function<bool(qint64, qint64)> &progress, QString *error) override;
+    bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+              QString *error) override;
 
 protected:
     // 子类在这里把共享挂载好、确定 m_root；失败返回 false

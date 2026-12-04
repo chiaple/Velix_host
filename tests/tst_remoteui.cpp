@@ -207,6 +207,18 @@ void TestRemoteUi::uploadFiles()
     // 传完刷新：新文件出现在列表里
     QTRY_VERIFY(itemNamed(items, QStringLiteral("录制 1.csv")));
     QTRY_VERIFY(upload->isEnabled());
+
+    // 添加为在线文件：不下载，文件区里记下来源；不算「本机不存在」的文件
+    items->clearSelection();
+    itemNamed(items, QStringLiteral("boot.bin"))->setSelected(true);
+    auto *addOnline = dialog.findChild<QPushButton *>("remoteAddOnline");
+    QVERIFY(addOnline->isEnabled());
+    addOnline->click();
+    addOnline->click();  // 再点一次不重复
+    QCOMPARE(files.count(), 1);
+    QVERIFY(!files.at(0).remote.isEmpty());
+    QVERIFY(!QFile::exists(files.at(0).path));
+    QCOMPARE(files.missingCount(), 0);
 }
 
 void TestRemoteUi::cloudFormNeedsLogin()

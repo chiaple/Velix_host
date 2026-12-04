@@ -19,6 +19,9 @@ public:
                   const std::function<bool(qint64, qint64)> &progress, QString *error) override;
     bool upload(const QString &path, QIODevice *in, qint64 size,
                 const std::function<bool(qint64, qint64)> &progress, QString *error) override;
+    // 在线播放：同一个文件开着不关，跳到要读的位置读
+    bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+              QString *error) override;
 
 private:
     QString m_host;
@@ -28,6 +31,9 @@ private:
     QString m_password;
     void *m_session = nullptr;  // ssh_session(头文件里不引 libssh)
     void *m_sftp = nullptr;     // sftp_session
+    void *m_streamFile = nullptr;  // sftp_file：在线播放正在读的
+    QString m_streamPath;
+    qint64 m_streamTotal = -1;
 
     bool ensureConnected(QString *error);
     void disconnect();

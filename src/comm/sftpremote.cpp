@@ -43,6 +43,10 @@ SftpRemote::~SftpRemote()
 
 void SftpRemote::disconnect()
 {
+    if (m_streamFile) {
+        sftp_close(static_cast<sftp_file>(m_streamFile));
+        m_streamFile = nullptr;
+    }
     if (m_sftp) {
         sftp_free(static_cast<sftp_session>(m_sftp));
         m_sftp = nullptr;
@@ -314,6 +318,69 @@ bool SftpRemote::upload(const QString &path, QIODevice *in, qint64 size, const s
             ok = false;
         }
         return ok;
+    }
+    return false;
+}
+
+bool SftpRemote::read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+                      QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        data->clear();
+        if (!ensureConnected(error))
+            return false;
+        auto sftp = static_cast<sftp_session>(m_sftp);
+        const QString filePath = fullPath(path);
+        if (!m_streamFile || m_streamPath != path) {
+            if (m_streamFile)
+                sftp_close(static_cast<sftp_file>(m_streamFile));
+            const QByteArray encoded = filePath.toUtf8();
+            m_streamFile = sftp_open(sftp, encoded.constData(), O_RDONLY, 0);
+            if (!m_streamFile) {
+                if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+                    disconnect();
+                    continue;
+                }
+                *error = sftpError(filePath);
+                return false;
+            }
+            m_streamPath = path;
+            m_streamTotal = -1;
+            if (sftp_attributes attr = sftp_fstat(static_cast<sftp_file>(m_streamFile))) {
+                m_streamTotal = qint64(attr->size);
+                sftp_attributes_free(attr);
+            }
+        }
+        auto file = static_cast<sftp_file>(m_streamFile);
+        *total = m_streamTotal;
+        if (sftp_seek64(file, quint64(offset)) < 0) {
+            disconnect();
+            continue;
+        }
+        data->resize(length);
+        qint64 got = 0;
+        bool failed = false;
+        while (got < length) {
+            const auto n = sftp_read(file, data->data() + got, size_t(qMin<qint64>(length - got, 64 * 1024)));
+            if (n == 0)
+                break;
+            if (n < 0) {
+                failed = true;
+                break;
+            }
+            got += n;
+        }
+        if (failed) {
+            if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+                disconnect();
+                continue;
+            }
+            *error = sftpError(filePath);
+            return false;
+        }
+        data->truncate(got);
+        return true;
     }
     return false;
 }

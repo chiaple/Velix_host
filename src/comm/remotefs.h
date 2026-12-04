@@ -5,6 +5,7 @@
 #include <QMetaType>
 #include <QObject>
 #include <QPointer>
+#include <QNetworkRequest>
 #include <QString>
 
 #include <atomic>
@@ -45,6 +46,9 @@ public:
     virtual void download(const QString &path, const QString &localFile) = 0;
     // 把本机文件 localFile 上传到在线路径 path(含文件名)；已有同名文件会被覆盖，所在文件夹要已存在
     virtual void upload(const QString &localFile, const QString &path) = 0;
+    // 读在线文件的一段(视频在线播放用)：从 offset 起最多 length 字节，结果用 rangeRead 返回，tag 原样带回。
+    // 读到文件末尾时 data 比 length 短；total 是文件总大小(不知道是 -1)
+    virtual void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) = 0;
     virtual void cancel() {}
 
 signals:
@@ -53,6 +57,7 @@ signals:
     void downloaded(const QString &path, const QString &localFile, const QString &error);
     void uploadProgress(const QString &path, qint64 sent, qint64 total);
     void uploaded(const QString &path, const QString &error);
+    void rangeRead(quint64 tag, const QByteArray &data, qint64 total, const QString &error);
     // 云存储刷新了令牌：新的凭据(要存回连接，不然下次用旧的刷新令牌会失败)
     void credentialsChanged(const QString &secret);
 };
@@ -68,6 +73,7 @@ public:
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
+    void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
     void cancel() override;
 
     // 解析 PROPFIND 的回复(multistatus XML)。basePath 是服务器地址里的路径部分(比如 /dav)，
@@ -99,6 +105,9 @@ public:
     // 从 in 读 size 字节写到在线路径 path(覆盖)；失败重试前会把 in 移回开头
     virtual bool upload(const QString &path, QIODevice *in, qint64 size,
                         const std::function<bool(qint64 sent, qint64 total)> &progress, QString *error) = 0;
+    // 读一段(见 RemoteFs::readRange)。连续往后读时实现可以接着上次的传输读，不用每次重新打开
+    virtual bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+                      QString *error) = 0;
 };
 
 class ThreadedRemoteWorker;
@@ -117,6 +126,7 @@ public:
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
+    void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
     void cancel() override;
 
 private:
@@ -124,6 +134,21 @@ private:
     ThreadedRemoteWorker *m_worker;
     std::shared_ptr<std::atomic_bool> m_cancel;
 };
+
+// HTTP 按段读(WebDAV、云存储共用)：带 Range 头发请求，跟着重定向走(跟过去不带 Authorization)。
+// 服务器不认 Range 回了整个文件时，自己跳过前面的、够了就停。done 在 context 的线程里调用；
+// status 是最后一个回复的 HTTP 状态码，出错时 body 是回复内容(给各家解析错误说明)
+struct RemoteRangeResult
+{
+    QByteArray data;
+    qint64 total = -1;
+    int status = 0;
+    QByteArray errorBody;
+    QString networkError;  // 连不上之类(status 为 0)
+    bool ok() const { return networkError.isEmpty() && (status == 200 || status == 206 || status == 416); }
+};
+void remoteHttpRange(QNetworkAccessManager *net, QNetworkRequest request, const QByteArray &verb, qint64 offset,
+                     qint64 length, QObject *context, const std::function<void(const RemoteRangeResult &)> &done);
 
 // 在线路径统一成 "/a/b"：开头一个 "/"，结尾不带 "/"(根目录就是 "/")
 QString remoteNormalizePath(const QString &path);

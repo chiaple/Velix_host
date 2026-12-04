@@ -188,16 +188,22 @@ QJsonArray CustomTile::snapshotFiles(const FileStore *files, const QString &host
     for (int i = 0; i < files->count(); ++i) {
         const FileEntry &fe = files->at(i);
         const QFileInfo info(fe.path);
-        const bool exists = !fe.path.isEmpty() && info.exists() && info.isFile();
-        const QString url = exists ? LocalMediaServer::instance()->urlForPath(fe.path) : QString();
+        const bool local = !fe.path.isEmpty() && info.exists() && info.isFile();
+        // 没下载的在线文件(#10)：媒体服务按段从在线位置读，直接在线播放
+        const bool online = !local && !fe.remote.isEmpty();
+        const bool exists = local || online;
+        const QString url = local    ? LocalMediaServer::instance()->urlForPath(fe.path)
+                          : online ? LocalMediaServer::instance()->urlForRemote(fe.remote)
+                                   : QString();
         out.append(QJsonObject{
             {QStringLiteral("id"), fe.id},
             {QStringLiteral("name"), fe.name},
             {QStringLiteral("fileName"), fe.fileName()},
             {QStringLiteral("folder"), fe.folder},
             {QStringLiteral("tags"), QJsonArray::fromStringList(fe.tags)},
-            {QStringLiteral("exists"), exists},
-            {QStringLiteral("size"), exists ? double(info.size()) : 0.0},
+            {QStringLiteral("exists"), exists && !url.isEmpty()},
+            {QStringLiteral("online"), online},
+            {QStringLiteral("size"), local ? double(info.size()) : 0.0},
             {QStringLiteral("url"), url},
         });
     }

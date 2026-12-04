@@ -473,11 +473,11 @@ void CloudFs::list(const QString &path)
 
 // ───────────────────────── 下载 ─────────────────────────
 
-void CloudFs::download(const QString &path, const QString &localFile)
+void CloudFs::contentRequest(const QString &path, const ContentDone &done)
 {
     const QString remote = remoteNormalizePath(path);
     const QString kind = m_provider.kind;
-    auto failed = [this, remote, localFile](const QString &error) { emit downloaded(remote, localFile, error); };
+    auto failed = [done](const QString &error) { done(QNetworkRequest(), QByteArray(), error); };
 
     if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
         graphPrefix([=, this](const QString &prefix, const QString &error) {
@@ -486,7 +486,7 @@ void CloudFs::download(const QString &path, const QString &localFile)
             withToken([=, this](const QString &tokenError) {
                 if (!tokenError.isEmpty())
                     return failed(tokenError);
-                downloadTo(remote, localFile, request(graphItemUrl(prefix, remote, QStringLiteral("content"))), "GET", {});
+                done(request(graphItemUrl(prefix, remote, QStringLiteral("content"))), "GET", QString());
             });
         });
     } else if (kind == QLatin1String("googledrive") || kind == QLatin1String("box")) {
@@ -503,7 +503,7 @@ void CloudFs::download(const QString &path, const QString &localFile)
                 } else {
                     url = join(m_provider.apiBase, QStringLiteral("/files/%1/content").arg(id));
                 }
-                downloadTo(remote, localFile, request(url), "GET", {});
+                done(request(url), "GET", QString());
             });
         });
     } else if (kind == QLatin1String("dropbox")) {
@@ -513,11 +513,52 @@ void CloudFs::download(const QString &path, const QString &localFile)
             QNetworkRequest r = request(join(m_provider.contentBase, QStringLiteral("/files/download")));
             r.setRawHeader("Dropbox-API-Arg", dropboxArg({{"path", remote}}));
             r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/plain; charset=dropbox-cors-hack"));
-            downloadTo(remote, localFile, r, "POST", {});
+            done(r, "POST", QString());
         });
     } else {
         failed(tr("暂不支持此类型的连接"));
     }
+}
+
+void CloudFs::download(const QString &path, const QString &localFile)
+{
+    const QString remote = remoteNormalizePath(path);
+    contentRequest(remote, [=, this](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
+        if (!error.isEmpty())
+            emit downloaded(remote, localFile, error);
+        else
+            downloadTo(remote, localFile, r, verb, {});
+    });
+}
+
+void CloudFs::readRange(const QString &path, qint64 offset, qint64 length, quint64 tag)
+{
+    const QString remote = remoteNormalizePath(path);
+    auto attempt = std::make_shared<std::function<void(bool)>>();
+    *attempt = [=, this](bool retried) {
+        contentRequest(remote, [=, this](const QNetworkRequest &r, const QByteArray &verb, const QString &error) {
+            if (!error.isEmpty()) {
+                auto keep = std::move(*attempt);
+                emit rangeRead(tag, {}, -1, error);
+                return;
+            }
+            remoteHttpRange(m_net, r, verb, offset, length, this, [=, this](const RemoteRangeResult &result) {
+                if (result.status == 401 && !retried) {
+                    m_credentials.expires = QDateTime();  // 令牌被拒：刷新后再读一次
+                    (*attempt)(true);
+                    return;
+                }
+                auto keep = std::move(*attempt);
+                QString e;
+                if (!result.networkError.isEmpty())
+                    e = result.networkError;
+                else if (!result.ok())
+                    e = errorMessage(result.status, result.errorBody);
+                emit rangeRead(tag, e.isEmpty() ? result.data : QByteArray(), result.total, e);
+            });
+        });
+    };
+    (*attempt)(false);
 }
 
 void CloudFs::downloadTo(const QString &path, const QString &localFile, const QNetworkRequest &req, const QByteArray &verb,

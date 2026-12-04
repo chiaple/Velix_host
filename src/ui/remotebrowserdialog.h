@@ -89,6 +89,7 @@ private:
     void editConnection();
     void removeConnection();
     void addSelected();
+    void addOnline();
     void downloadNext();
     void updateButtons();
 
@@ -105,6 +106,7 @@ private:
     QLabel *m_status;
     QPushButton *m_add;
     QPushButton *m_upload;
+    QPushButton *m_addOnline;
     QPointer<RemoteFs> m_fs;
     QPointer<RemoteFs> m_downloader;  // 「添加到文件区」下载中
     QString m_connectionId;

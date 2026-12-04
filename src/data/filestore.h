@@ -111,7 +111,7 @@ public:
         bool stopped = false;              // 翻到上限停下了，可能还有没翻到的
     };
     Relink findMissingIn(const QString &folder, int maxFiles = 200000) const;
-    int missingCount() const;  // 路径在这台电脑上不存在的文件有几个
+    int missingCount() const;  // 路径在这台电脑上不存在的文件有几个(在线文件不算：可以重新下载)
 
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
     void update(int index, const FileEntry &file);

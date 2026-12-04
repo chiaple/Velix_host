@@ -560,7 +560,7 @@ int FileStore::missingCount() const
 {
     int missing = 0;
     for (const FileEntry &file : m_files)
-        missing += QFileInfo::exists(file.path) ? 0 : 1;
+        missing += QFileInfo::exists(file.path) || !file.remote.isEmpty() ? 0 : 1;  // 在线文件可以重新下载
     return missing;
 }
 
@@ -570,8 +570,8 @@ FileStore::Relink FileStore::findMissingIn(const QString &folder, int maxFiles) 
     // 要找的文件名(小写) → 文件区里哪几个文件要它
     QHash<QString, QList<int>> wanted;
     for (int i = 0; i < m_files.size(); ++i) {
-        if (QFileInfo::exists(m_files.at(i).path))
-            continue;
+        if (QFileInfo::exists(m_files.at(i).path) || !m_files.at(i).remote.isEmpty())
+            continue;  // 在线文件没下载不算丢了
         const QStringList parts = pathParts(m_files.at(i).path);
         if (parts.isEmpty())
             result.notFound.append(i);

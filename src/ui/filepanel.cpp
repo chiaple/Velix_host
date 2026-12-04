@@ -43,6 +43,7 @@
 #include "comm/remotefs.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
+#include "ui/localmediaserver.h"
 #include "ui/remotebrowserdialog.h"
 #include "ui/theme.h"
 #include "ui/transferoptionseditor.h"
@@ -76,6 +77,20 @@ FilePanel::FilePanel(FileStore *store, QWidget *parent)
     , m_search(new QLineEdit(this))
     , m_noMatch(new QLabel(this))
 {
+    // 视频播放器在线播放没下载的在线文件：媒体服务向这里要访问在线位置的对象
+    LocalMediaServer::instance()->setRemoteOpener([guard = QPointer<FilePanel>(this)](const QString &id, QObject *parent) -> RemoteFs * {
+        if (!guard)
+            return nullptr;
+        const auto connection = guard->m_remote->find(id);
+        if (!connection)
+            return nullptr;
+        RemoteFs *fs = RemoteFs::create(*connection, guard->m_remote->password(id), parent);
+        if (fs)
+            QObject::connect(fs, &RemoteFs::credentialsChanged, guard, [guard, id](const QString &secret) {
+                guard->m_remote->updatePassword(id, secret);
+            });
+        return fs;
+    });
     m_search->setPlaceholderText(tr("搜索名字、标签、文件夹"));
     m_search->setClearButtonEnabled(true);  // 右边带个 ×，一点就清空
     connect(m_search, &QLineEdit::textChanged, this, &FilePanel::rebuild);
@@ -437,9 +452,14 @@ QWidget *FilePanel::createRow(int index)
     auto *info = new ElidedLabel(updating ? tr("正在从在线位置更新…") : fileInfoText(entry, &missing), row);
     info->setObjectName(QStringLiteral("fileInfo"));
     info->setProperty("filePath", entry.path);
-    info->setProperty("role", missing ? "hintError" : "commandContent");
-    QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     const RemoteRef remote = RemoteRef::parse(entry.remote);
+    const bool onlineOnly = missing && !updating && remote.isValid();
+    if (onlineOnly)
+        info->setFullText(tr("在线文件，尚未下载到本机"));
+    info->setProperty("role", missing && !onlineOnly ? "hintError" : "commandContent");
+    QString infoTip = tr("%1\n修改时间 %2").arg(entry.path, QFileInfo(entry.path).lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+    if (onlineOnly)
+        infoTip = tr("视频播放器可直接在线播放；发送、传输前请先单击「从在线位置更新」下载到本机");
     if (remote.isValid()) {
         const auto connection = m_remote->find(remote.connectionId);
         infoTip += tr("\n来自在线位置：%1%2").arg(connection ? connection->name : tr("(连接已删除)"), remote.path);

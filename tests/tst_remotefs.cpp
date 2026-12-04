@@ -212,6 +212,17 @@ void TestRemoteFs::webDavListAndDownload()
     fs.upload(up.fileName(), "/没有/a.bin");
     QTRY_COMPARE(uploaded.size(), 2);
     QCOMPARE(uploaded.at(1).at(1).toString(), QStringLiteral("在线位置中不存在目标文件夹"));
+
+    // 按段读：这个假服务器不认 Range、回整个文件，要自己截出来
+    QSignalSpy ranges(&fs, &RemoteFs::rangeRead);
+    fs.readRange("/说明 1.txt", 6, 3, 42);
+    QTRY_COMPARE(ranges.size(), 1);
+    QCOMPARE(ranges.at(0).at(0).toULongLong(), quint64(42));
+    QCOMPARE(ranges.at(0).at(1).toByteArray(), QByteArray("wor"));
+    QCOMPARE(ranges.at(0).at(2).toLongLong(), qint64(11));
+    fs.readRange("/没有.bin", 0, 3, 43);
+    QTRY_COMPARE(ranges.size(), 2);
+    QVERIFY(!ranges.at(1).at(3).toString().isEmpty());
 }
 
 void TestRemoteFs::webDavWrongPassword()
@@ -345,6 +356,12 @@ void TestRemoteFs::localDirRemote()
     in.seek(0);
     QVERIFY(!remote.upload("/没有/app.bin", &in, 3, nullptr, &error));
     QCOMPARE(error, QStringLiteral("在线位置中不存在目标文件夹"));
+
+    QByteArray data;
+    qint64 total = -1;
+    QVERIFY2(remote.read("/固件/app.bin", 1, 10, &data, &total, &error), qPrintable(error));
+    QCOMPARE(data, QByteArray("EW"));
+    QCOMPARE(total, qint64(3));
 }
 
 void TestRemoteFs::realServer()
@@ -384,6 +401,25 @@ void TestRemoteFs::realServer()
     QTRY_COMPARE_WITH_TIMEOUT(listed.size(), 2, 20000);
     qInfo() << listed.at(1).at(2).toString();
     QVERIFY(!listed.at(1).at(2).toString().isEmpty());
+
+    // 按段读：接着往后读、往回跳、读过末尾
+    QSignalSpy ranges(fs.get(), &RemoteFs::rangeRead);
+    const QList<QPair<qint64, qint64>> reads{{0, 2}, {2, 2}, {1, 3}, {4, 100}, {50, 10}};
+    for (int i = 0; i < reads.size(); ++i) {
+        fs->readRange("/hello.txt", reads[i].first, reads[i].second, quint64(i));
+        QTRY_COMPARE_WITH_TIMEOUT(ranges.size(), i + 1, 20000);
+        QVERIFY2(ranges.last().at(3).toString().isEmpty(), qPrintable(ranges.last().at(3).toString()));
+        QCOMPARE(ranges.last().at(2).toLongLong(), qint64(6));  // "hello\n"
+    }
+    QCOMPARE(ranges.at(0).at(1).toByteArray(), QByteArray("he"));
+    QCOMPARE(ranges.at(1).at(1).toByteArray(), QByteArray("ll"));
+    QCOMPARE(ranges.at(2).at(1).toByteArray(), QByteArray("ell"));
+    QCOMPARE(ranges.at(3).at(1).toByteArray(), QByteArray("o\n"));
+    QCOMPARE(ranges.at(4).at(1).toByteArray(), QByteArray());
+    // 读完再读一次(FTP：上一次读到末尾收了 226，控制连接还能用)
+    fs->readRange("/hello.txt", 0, 5, 9);
+    QTRY_COMPARE_WITH_TIMEOUT(ranges.size(), reads.size() + 1, 20000);
+    QCOMPARE(ranges.last().at(1).toByteArray(), QByteArray("hello"));
 
     // 上传再下载回来对比(传两次：第二次是覆盖)
     QFile up(dir.filePath("up.txt"));

@@ -477,9 +477,10 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     , m_status(new QLabel(this))
     , m_add(new QPushButton(tr("添加到文件区"), this))
     , m_upload(new QPushButton(tr("上传文件…"), this))
+    , m_addOnline(new QPushButton(tr("添加为在线文件"), this))
 {
     setWindowTitle(tr("在线位置"));
-    resize(760, 480);
+    resize(880, 500);
 
     m_connectionList->setObjectName(QStringLiteral("remoteConnections"));
     m_connectionList->setFixedWidth(200);
@@ -533,6 +534,9 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     m_add->setProperty("role", "primary");
     m_add->setToolTip(tr("下载到本机缓存并添加到文件区；以后可在文件区「从在线位置更新」"));
     connect(m_add, &QPushButton::clicked, this, &RemoteBrowserDialog::addSelected);
+    m_addOnline->setObjectName(QStringLiteral("remoteAddOnline"));
+    m_addOnline->setToolTip(tr("不下载，直接添加到文件区；视频播放器可在线播放，发送、传输前再「从在线位置更新」"));
+    connect(m_addOnline, &QPushButton::clicked, this, &RemoteBrowserDialog::addOnline);
     m_upload->setObjectName(QStringLiteral("remoteUpload"));
     m_upload->setToolTip(tr("把本机文件上传到当前在线文件夹"));
     connect(m_upload, &QPushButton::clicked, this, [this] {
@@ -545,6 +549,7 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(m_status, 1);
     bottom->addWidget(m_upload);
+    bottom->addWidget(m_addOnline);
     bottom->addWidget(m_add);
     bottom->addWidget(close);
 
@@ -776,6 +781,32 @@ void RemoteBrowserDialog::addSelected()
     downloadNext();
 }
 
+void RemoteBrowserDialog::addOnline()
+{
+    int added = 0;
+    for (QListWidgetItem *item : m_items->selectedItems()) {
+        if (item->data(kRoleDir).toBool())
+            continue;
+        const RemoteRef ref{m_connectionId, item->data(kRolePath).toString()};
+        const QString remote = ref.toString();
+        bool exists = false;
+        for (int i = 0; i < m_files->count() && !exists; ++i)
+            exists = m_files->at(i).remote == remote;
+        if (exists)
+            continue;  // 添加过：不重复
+        FileEntry entry;
+        entry.path = RemoteConnectionStore::cachePath(ref);  // 以后「从在线位置更新」下载到这里
+        entry.name = QFileInfo(entry.path).completeBaseName();
+        entry.remote = remote;
+        entry.folder = m_folder;
+        m_files->add(entry);
+        ++added;
+    }
+    m_status->setText(tr("已添加 %n 个在线文件到文件区", nullptr, added));
+    m_status->setProperty("role", "commandContent");
+    Theme::repolish(m_status);
+}
+
 void RemoteBrowserDialog::downloadNext()
 {
     if (!m_downloader || m_queue.isEmpty())
@@ -795,6 +826,7 @@ void RemoteBrowserDialog::updateButtons()
     for (QListWidgetItem *item : m_items->selectedItems())
         anyFile = anyFile || !item->data(kRoleDir).toBool();
     m_add->setEnabled(anyFile && !m_downloader);
+    m_addOnline->setEnabled(anyFile);
     m_upload->setEnabled(m_fs && m_listed && !m_uploader);
 }
 

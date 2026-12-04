@@ -25,6 +25,9 @@ public:
                   const std::function<bool(qint64, qint64)> &progress, QString *error) override;
     bool upload(const QString &path, QIODevice *in, qint64 size,
                 const std::function<bool(qint64, qint64)> &progress, QString *error) override;
+    // 在线播放：RETR 开着不关，接着往后读就从数据连接里继续读；跳到别处用 REST 重新开始
+    bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+              QString *error) override;
 
     // 下面几个解析函数是 static 的，单元测试直接调
     // MLSD 的一行："type=file;size=42;modify=20261202080000; app.bin"
@@ -42,6 +45,12 @@ private:
     QString m_user;
     QString m_password;
     std::unique_ptr<QTcpSocket> m_control;
+    // 在线播放正在读的
+    std::unique_ptr<QTcpSocket> m_stream;
+    QString m_streamPath;
+    qint64 m_streamPos = 0;
+    qint64 m_streamTotal = -1;
+    void closeStream();
 
     bool ensureConnected(QString *error);
     // 发一条命令(空的就只读回复)，返回回复码；reply 是回复全文

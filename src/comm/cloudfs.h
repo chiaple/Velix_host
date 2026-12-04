@@ -31,6 +31,7 @@ public:
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
     void upload(const QString &localFile, const QString &path) override;
+    void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag) override;
     void cancel() override;
 
     // 单元测试用：多大以上分块上传、每块多大(0 是各家的默认值)
@@ -73,6 +74,9 @@ private:
     void listFolder(const QString &path, const ItemsDone &done);
     void graphPrefix(const std::function<void(const QString &prefix, const QString &error)> &done);
     void resolveId(const QString &path, const std::function<void(const QString &id, const QString &error)> &done);
+    // 下载这个文件要发的请求(各家不一样；Google、Box 要先找编号)
+    using ContentDone = std::function<void(const QNetworkRequest &request, const QByteArray &verb, const QString &error)>;
+    void contentRequest(const QString &path, const ContentDone &done);
     void downloadTo(const QString &path, const QString &localFile, const QNetworkRequest &request,
                     const QByteArray &verb, const QByteArray &body);
     QUrl graphItemUrl(const QString &prefix, const QString &path, const QString &suffix) const;

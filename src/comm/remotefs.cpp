@@ -167,12 +167,26 @@ public slots:
         emit uploaded(path, ok ? QString() : error);
     }
 
+    void readRange(const QString &path, qint64 offset, qint64 length, quint64 tag)
+    {
+        QByteArray data;
+        qint64 total = -1;
+        QString error;
+        if (!backend(&error) || !m_backend->read(path, offset, length, &data, &total, &error)) {
+            if (error.isEmpty())
+                error = tr("读取失败");
+            data.clear();
+        }
+        emit rangeRead(tag, data, total, error);
+    }
+
 signals:
     void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
     void downloadProgress(const QString &path, qint64 received, qint64 total);
     void downloaded(const QString &path, const QString &localFile, const QString &error);
     void uploadProgress(const QString &path, qint64 sent, qint64 total);
     void uploaded(const QString &path, const QString &error);
+    void rangeRead(quint64 tag, const QByteArray &data, qint64 total, const QString &error);
 
 private:
     bool backend(QString *error)
@@ -203,6 +217,7 @@ ThreadedRemoteFs::ThreadedRemoteFs(std::function<std::unique_ptr<BlockingRemote>
     connect(m_worker, &ThreadedRemoteWorker::downloaded, this, &RemoteFs::downloaded);
     connect(m_worker, &ThreadedRemoteWorker::uploadProgress, this, &RemoteFs::uploadProgress);
     connect(m_worker, &ThreadedRemoteWorker::uploaded, this, &RemoteFs::uploaded);
+    connect(m_worker, &ThreadedRemoteWorker::rangeRead, this, &RemoteFs::rangeRead);
     // 线程结束时删掉 worker(在它自己的线程里删，连接也在那里断开)和线程本身
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
@@ -234,6 +249,12 @@ void ThreadedRemoteFs::upload(const QString &localFile, const QString &path)
     m_cancel->store(false);
     QMetaObject::invokeMethod(m_worker, "upload", Qt::QueuedConnection, Q_ARG(QString, localFile),
                               Q_ARG(QString, remoteNormalizePath(path)));
+}
+
+void ThreadedRemoteFs::readRange(const QString &path, qint64 offset, qint64 length, quint64 tag)
+{
+    QMetaObject::invokeMethod(m_worker, "readRange", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
+                              Q_ARG(qint64, offset), Q_ARG(qint64, length), Q_ARG(quint64, tag));
 }
 
 void ThreadedRemoteFs::cancel()
@@ -451,12 +472,124 @@ void WebDavFs::upload(const QString &localFile, const QString &path)
     });
 }
 
+void WebDavFs::readRange(const QString &path, qint64 offset, qint64 length, quint64 tag)
+{
+    QNetworkRequest request(urlFor(normalizePath(path), false));
+    if (!m_auth.isEmpty())
+        request.setRawHeader("Authorization", m_auth);
+    remoteHttpRange(m_net, request, "GET", offset, length, this, [this, tag](const RemoteRangeResult &r) {
+        QString error;
+        if (!r.networkError.isEmpty())
+            error = r.networkError;
+        else if (r.status == 404)
+            error = tr("在线位置中不存在该文件");
+        else if (r.status == 401)
+            error = tr("用户名或密码不正确");
+        else if (!r.ok())
+            error = tr("服务器返回 HTTP %1").arg(r.status);
+        emit rangeRead(tag, error.isEmpty() ? r.data : QByteArray(), r.total, error);
+    });
+}
+
 void WebDavFs::cancel()
 {
     const auto replies = m_replies;
     for (const QPointer<QNetworkReply> &reply : replies)
         if (reply)
             reply->abort();
+}
+
+void remoteHttpRange(QNetworkAccessManager *net, QNetworkRequest request, const QByteArray &verb, qint64 offset,
+                     qint64 length, QObject *context, const std::function<void(const RemoteRangeResult &)> &done)
+{
+    request.setRawHeader("Range", "bytes=" + QByteArray::number(offset) + '-' + QByteArray::number(offset + length - 1));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    struct State
+    {
+        RemoteRangeResult result;
+        qint64 skip = 0;  // 服务器回了整个文件(200)：还要跳过多少
+        bool whole = false;
+        bool finished = false;
+    };
+    auto start = std::make_shared<std::function<void(QNetworkRequest, QByteArray, int)>>();
+    *start = [=](const QNetworkRequest &req, const QByteArray &method, int hops) {
+        auto state = std::make_shared<State>();
+        QNetworkReply *reply = net->sendCustomRequest(req, method);
+        auto finish = [=] {
+            if (state->finished)
+                return;
+            state->finished = true;
+            auto keep = std::move(*start);  // 断开自己引用自己
+            done(state->result);
+        };
+        QObject::connect(reply, &QNetworkReply::metaDataChanged, context, [=] {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            state->result.status = status;
+            const QByteArray range = reply->rawHeader("Content-Range");  // bytes 0-99/1234 或 bytes */1234
+            const int slash = range.lastIndexOf('/');
+            if (slash >= 0 && range.mid(slash + 1) != "*")
+                state->result.total = range.mid(slash + 1).toLongLong();
+            if (status == 200) {
+                state->whole = true;
+                state->skip = offset;
+                const QVariant len = reply->header(QNetworkRequest::ContentLengthHeader);
+                if (len.isValid())
+                    state->result.total = len.toLongLong();
+            }
+        });
+        QObject::connect(reply, &QNetworkReply::readyRead, context, [=] {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status != 200 && status != 206)
+                return;  // 错误页面、重定向：留到 finished 里读
+            QByteArray chunk = reply->readAll();
+            if (state->whole && state->skip > 0) {
+                const qint64 drop = qMin<qint64>(state->skip, chunk.size());
+                chunk.remove(0, drop);
+                state->skip -= drop;
+            }
+            state->result.data += chunk;
+            if (state->result.data.size() >= length) {
+                state->result.data.truncate(length);
+                state->result.status = 206;
+                finish();
+                reply->abort();  // 够了：不再要剩下的
+                reply->deleteLater();
+            }
+        });
+        QObject::connect(reply, &QNetworkReply::finished, context, [=] {
+            reply->deleteLater();
+            if (state->finished)
+                return;
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            state->result.status = status;
+            if (status >= 300 && status < 400 && hops < 5) {
+                const QUrl target = req.url().resolved(reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl());
+                QNetworkRequest next(req);
+                next.setUrl(target);
+                next.setRawHeader("Authorization", QByteArray());  // 跳到别的服务器：不带令牌
+                (*start)(next, method == "POST" ? QByteArray("GET") : method, hops + 1);
+                return;
+            }
+            if (status == 200 || status == 206) {
+                QByteArray rest = reply->readAll();
+                if (state->whole && state->skip > 0) {
+                    const qint64 drop = qMin<qint64>(state->skip, rest.size());
+                    rest.remove(0, drop);
+                    state->skip -= drop;
+                }
+                state->result.data += rest;
+                state->result.data.truncate(length);
+            } else if (status == 416) {
+                state->result.data.clear();  // 从文件末尾之后开始读：没有数据
+            } else {
+                state->result.errorBody = reply->readAll();
+                if (status == 0)
+                    state->result.networkError = reply->errorString();
+            }
+            finish();
+        });
+    };
+    (*start)(request, verb, 0);
 }
 
 #include "remotefs.moc"

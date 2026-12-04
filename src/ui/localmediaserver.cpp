@@ -11,11 +11,57 @@
 
 #include <memory>
 
+#include "comm/remotefs.h"
+#include "data/remoteconnections.h"
+
 namespace {
 
 constexpr qint64 kChunkBytes = 128LL * 1024;
 constexpr qint64 kHighWaterBytes = 512LL * 1024;
 constexpr int kMaxHeaderBytes = 64 * 1024;
+// 在线文件：每次向在线位置读 1 MB；发给浏览器还没发出去的超过 2 MB 就先不读
+constexpr qint64 kRemoteBlockBytes = 1024LL * 1024;
+constexpr qint64 kRemoteHighWaterBytes = 2LL * 1024 * 1024;
+
+// 解析 Range 头。返回 false 表示超出范围(416)
+bool parseRange(const QByteArray &rangeHeader, qint64 totalSize, qint64 *start, qint64 *end, bool *hasRange)
+{
+    *hasRange = false;
+    *start = 0;
+    *end = qMax<qint64>(0, totalSize - 1);
+    if (rangeHeader.toLower().startsWith("bytes=")) {
+        const QByteArray spec = rangeHeader.mid(6).split(',').first().trimmed();
+        const int dash = spec.indexOf('-');
+        if (dash >= 0) {
+            const QByteArray left = spec.left(dash).trimmed();
+            const QByteArray right = spec.mid(dash + 1).trimmed();
+            bool okLeft = false;
+            bool okRight = false;
+            if (!left.isEmpty()) {
+                *start = left.toLongLong(&okLeft);
+                *end = right.isEmpty() ? qMax<qint64>(0, totalSize - 1) : right.toLongLong(&okRight);
+                *hasRange = okLeft && (right.isEmpty() || okRight);
+            } else if (!right.isEmpty()) {
+                const qint64 suffix = right.toLongLong(&okRight);
+                if (okRight && suffix > 0) {
+                    *start = qMax<qint64>(0, totalSize - suffix);
+                    *end = qMax<qint64>(0, totalSize - 1);
+                    *hasRange = true;
+                }
+            }
+        }
+    }
+    if (totalSize > 0 && *hasRange && (*start < 0 || *start >= totalSize || *end < *start))
+        return false;
+    if (totalSize == 0) {
+        *start = 0;
+        *end = -1;
+        *hasRange = false;
+    } else {
+        *end = qMin(totalSize - 1, *end);
+    }
+    return true;
+}
 
 QByteArray mimeForPath(const QString &path)
 {
@@ -198,6 +244,20 @@ void LocalMediaServer::processHttpRequest(QTcpSocket *socket, const QByteArray &
         return;
     }
 
+    if (const auto source = m_remoteSources.value(parts.at(1))) {
+        QByteArray range;
+        for (int i = 1; i < lines.size(); ++i) {
+            const QByteArray line = lines.at(i).trimmed();
+            const int colon = line.indexOf(':');
+            if (colon > 0 && line.left(colon).trimmed().toLower() == "range") {
+                range = line.mid(colon + 1).trimmed();
+                break;
+            }
+        }
+        serveRemote(socket, method, range, source);
+        return;
+    }
+
     const QString diskPath = m_tokenToPath.value(parts.at(1));
     if (diskPath.isEmpty()) {
         sendErrorResponse(socket, 404, "Not Found");
@@ -224,43 +284,11 @@ void LocalMediaServer::processHttpRequest(QTcpSocket *socket, const QByteArray &
     const qint64 totalSize = pump->file.size();
     bool hasRange = false;
     qint64 start = 0;
-    qint64 end = qMax<qint64>(0, totalSize - 1);
-
-    if (rangeHeader.toLower().startsWith("bytes=")) {
-        const QByteArray spec = rangeHeader.mid(6).split(',').first().trimmed();
-        const int dash = spec.indexOf('-');
-        if (dash >= 0) {
-            const QByteArray left = spec.left(dash).trimmed();
-            const QByteArray right = spec.mid(dash + 1).trimmed();
-            bool okLeft = false;
-            bool okRight = false;
-            if (!left.isEmpty()) {
-                start = left.toLongLong(&okLeft);
-                end = right.isEmpty() ? qMax<qint64>(0, totalSize - 1) : right.toLongLong(&okRight);
-                hasRange = okLeft && (right.isEmpty() || okRight);
-            } else if (!right.isEmpty()) {
-                const qint64 suffix = right.toLongLong(&okRight);
-                if (okRight && suffix > 0) {
-                    start = qMax<qint64>(0, totalSize - suffix);
-                    end = qMax<qint64>(0, totalSize - 1);
-                    hasRange = true;
-                }
-            }
-        }
-    }
-
-    if (totalSize > 0 && hasRange && (start < 0 || start >= totalSize || end < start)) {
+    qint64 end = 0;
+    if (!parseRange(rangeHeader, totalSize, &start, &end, &hasRange)) {
         sendErrorResponse(socket, 416, "Range Not Satisfiable",
                           "Content-Range: bytes */" + QByteArray::number(totalSize) + "\r\n");
         return;
-    }
-
-    if (totalSize == 0) {
-        start = 0;
-        end = -1;
-        hasRange = false;
-    } else {
-        end = qMin(totalSize - 1, end);
     }
 
     const qint64 contentLen = (totalSize == 0) ? 0 : (end - start + 1);
@@ -311,4 +339,147 @@ void LocalMediaServer::processHttpRequest(QTcpSocket *socket, const QByteArray &
 
     connect(socket, &QTcpSocket::bytesWritten, socket, [writeMore](qint64) { writeMore(); });
     writeMore();
+}
+
+// ───────────────────────── 在线文件 ─────────────────────────
+
+struct LocalMediaServer::RemoteSource
+{
+    QString connectionId;
+    QString path;
+    QPointer<RemoteFs> fs;
+    qint64 total = -1;  // 第一次读到之后记下
+};
+
+QString LocalMediaServer::urlForRemote(const QString &remoteRef)
+{
+    const RemoteRef ref = RemoteRef::parse(remoteRef);
+    if (!ref.isValid())
+        return {};
+    ensureStarted();
+    const quint16 p = port();
+    if (p == 0)
+        return {};
+    QString token = m_remoteToToken.value(remoteRef);
+    if (token.isEmpty()) {
+        token = QUuid::createUuid().toString(QUuid::Id128);
+        auto source = std::make_shared<RemoteSource>();
+        source->connectionId = ref.connectionId;
+        source->path = ref.path;
+        m_remoteSources.insert(token, source);
+        m_remoteToToken.insert(remoteRef, token);
+    }
+    const QString fileName = ref.path.section(QLatin1Char('/'), -1);
+    const QString encodedName = QString::fromLatin1(QUrl::toPercentEncoding(fileName.isEmpty() ? QStringLiteral("media") : fileName));
+    return QStringLiteral("http://127.0.0.1:%1/%2/%3/%4").arg(p).arg(m_sessionToken, token, encodedName);
+}
+
+void LocalMediaServer::serveRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,
+                                   const std::shared_ptr<RemoteSource> &source)
+{
+    if (!source->fs && m_remoteOpener)
+        source->fs = m_remoteOpener(source->connectionId, this);
+    if (!source->fs) {
+        sendErrorResponse(socket, 404, "Not Found");
+        return;
+    }
+    if (source->total >= 0) {
+        streamRemote(socket, method, rangeHeader, source);
+        return;
+    }
+    // 还不知道文件多大：先读 1 字节，回复里带着总大小
+    const quint64 tag = m_nextTag++;
+    QPointer<QTcpSocket> guard(socket);
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = connect(source->fs, &RemoteFs::rangeRead, socket,
+                          [=, this](quint64 got, const QByteArray &, qint64 total, const QString &error) {
+        if (got != tag)
+            return;
+        disconnect(*connection);
+        if (!guard)
+            return;
+        if (!error.isEmpty() || total < 0) {
+            sendErrorResponse(guard, error.isEmpty() ? 502 : 404, error.isEmpty() ? "Bad Gateway" : "Not Found");
+            return;
+        }
+        source->total = total;
+        streamRemote(guard, method, rangeHeader, source);
+    });
+    source->fs->readRange(source->path, 0, 1, tag);
+}
+
+void LocalMediaServer::streamRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,
+                                    const std::shared_ptr<RemoteSource> &source)
+{
+    const qint64 totalSize = source->total;
+    bool hasRange = false;
+    qint64 start = 0;
+    qint64 end = 0;
+    if (!parseRange(rangeHeader, totalSize, &start, &end, &hasRange)) {
+        sendErrorResponse(socket, 416, "Range Not Satisfiable",
+                          "Content-Range: bytes */" + QByteArray::number(totalSize) + "\r\n");
+        return;
+    }
+    const qint64 contentLen = totalSize == 0 ? 0 : end - start + 1;
+    QByteArray header;
+    header += hasRange ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
+    header += "Content-Type: " + mimeForPath(source->path) + "\r\n";
+    header += "Accept-Ranges: bytes\r\n";
+    header += "Content-Length: " + QByteArray::number(contentLen) + "\r\n";
+    if (hasRange)
+        header += "Content-Range: bytes " + QByteArray::number(start) + "-" + QByteArray::number(end) + "/"
+                  + QByteArray::number(totalSize) + "\r\n";
+    header += "Cache-Control: no-store\r\n";
+    header += "Access-Control-Allow-Origin: *\r\n";
+    header += "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\r\n";
+    header += "Connection: close\r\n\r\n";
+    socket->write(header);
+    if (method == "HEAD" || contentLen == 0) {
+        socket->disconnectFromHost();
+        return;
+    }
+
+    // 一块一块地从在线位置读：浏览器那边还没收完的不多了才读下一块
+    struct Pump
+    {
+        qint64 offset = 0;
+        qint64 end = 0;
+        quint64 tag = 0;
+        bool pending = false;
+    };
+    auto pump = std::make_shared<Pump>();
+    pump->offset = start;
+    pump->end = end;
+    QPointer<QTcpSocket> guard(socket);
+    QPointer<RemoteFs> fs = source->fs;
+    const QString path = source->path;
+    auto more = [=, this] {
+        if (!guard || !fs || guard->state() != QAbstractSocket::ConnectedState || pump->pending)
+            return;
+        if (pump->offset > pump->end) {
+            guard->disconnectFromHost();
+            return;
+        }
+        if (guard->bytesToWrite() >= kRemoteHighWaterBytes)
+            return;
+        pump->pending = true;
+        pump->tag = m_nextTag++;
+        fs->readRange(path, pump->offset, qMin(kRemoteBlockBytes, pump->end - pump->offset + 1), pump->tag);
+    };
+    connect(fs, &RemoteFs::rangeRead, socket, [=](quint64 tag, const QByteArray &data, qint64, const QString &error) {
+        if (tag != pump->tag || !pump->pending)
+            return;
+        pump->pending = false;
+        if (!guard)
+            return;
+        if (!error.isEmpty() || data.isEmpty()) {
+            guard->abort();  // 已经发了响应头：只能断开，浏览器会重试或报错
+            return;
+        }
+        guard->write(data);
+        pump->offset += data.size();
+        more();
+    });
+    connect(socket, &QTcpSocket::bytesWritten, socket, [more](qint64) { more(); });
+    more();
 }

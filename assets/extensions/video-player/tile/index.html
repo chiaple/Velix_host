@@ -857,7 +857,7 @@
             }
             var meta = document.createElement('span');
             meta.className = 'file-meta';
-            meta.textContent = f.exists ? (fmtSize(f.size) || '可用') : '文件缺失';
+            meta.textContent = !f.exists ? '文件缺失' : f.online ? '在线播放' : (fmtSize(f.size) || '可用');
             btn.appendChild(main);
             btn.appendChild(meta);
             btn.addEventListener('click', function () { playSidebarFile(f); });

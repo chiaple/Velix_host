@@ -297,6 +297,7 @@ bool FtpRemote::parseListLine(const QString &line, RemoteItem *item)
 
 bool FtpRemote::list(const QString &path, QList<RemoteItem> *items, QString *error)
 {
+    closeStream();
     // 连接可能被服务器闲置断开：失败了重连再试一次
     for (int attempt = 0; attempt < 2; ++attempt) {
         error->clear();
@@ -350,6 +351,7 @@ bool FtpRemote::list(const QString &path, QList<RemoteItem> *items, QString *err
 bool FtpRemote::download(const QString &path, QIODevice *out, const std::function<bool(qint64, qint64)> &progress,
                          QString *error)
 {
+    closeStream();
     for (int attempt = 0; attempt < 2; ++attempt) {
         error->clear();
         if (!ensureConnected(error))
@@ -394,6 +396,7 @@ bool FtpRemote::download(const QString &path, QIODevice *out, const std::functio
 bool FtpRemote::upload(const QString &path, QIODevice *in, qint64 size, const std::function<bool(qint64, qint64)> &progress,
                        QString *error)
 {
+    closeStream();
     for (int attempt = 0; attempt < 2; ++attempt) {
         error->clear();
         if (!in->seek(0)) {
@@ -460,6 +463,98 @@ bool FtpRemote::upload(const QString &path, QIODevice *in, qint64 size, const st
             if (done > 0)
                 *error = reply;
             return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+void FtpRemote::closeStream()
+{
+    if (!m_stream)
+        return;
+    // 传到一半停下：控制连接上还欠着一个回复，状态说不准，断开重连
+    m_stream->abort();
+    m_stream.reset();
+    disconnectControl();
+}
+
+bool FtpRemote::read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total, QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        data->clear();
+        const bool resumed = m_stream && m_streamPath == path && m_streamPos == offset;
+        if (!resumed) {
+            closeStream();
+            if (!ensureConnected(error))
+                return false;
+            const QByteArray encoded = fullPath(path).toUtf8();
+            QString reply;
+            m_streamTotal = -1;
+            if (command("SIZE " + encoded, &reply, error) == 213)
+                m_streamTotal = reply.section(QLatin1Char(' '), 1).trimmed().toLongLong();
+            if (m_streamTotal >= 0 && offset >= m_streamTotal) {
+                *total = m_streamTotal;
+                return true;
+            }
+            auto socket = openData(error);
+            if (!socket) {
+                disconnectControl();
+                continue;
+            }
+            if (offset > 0 && command("REST " + QByteArray::number(offset), &reply, error) != 350) {
+                socket->abort();
+                *error = tr("服务器不支持从指定位置读取，无法在线播放");
+                return false;
+            }
+            const int code = command("RETR " + encoded, &reply, error);
+            if (code != 150 && code != 125) {
+                socket->abort();
+                if (code > 0) {
+                    *error = code == 550 ? tr("在线位置中不存在该文件(%1)").arg(lastSegment(path)) : reply;
+                    return false;
+                }
+                disconnectControl();
+                continue;
+            }
+            m_stream = std::move(socket);
+            m_streamPath = path;
+            m_streamPos = offset;
+        }
+        *total = m_streamTotal;
+        bool timedOut = false;
+        while (data->size() < length) {
+            if (m_stream->bytesAvailable() == 0) {
+                if (m_stream->state() != QAbstractSocket::ConnectedState)
+                    break;  // 对方传完关掉了
+                if (!m_stream->waitForReadyRead(kTimeoutMs) && m_stream->bytesAvailable() == 0
+                    && m_stream->state() == QAbstractSocket::ConnectedState) {
+                    timedOut = true;
+                    break;
+                }
+                continue;
+            }
+            data->append(m_stream->read(length - data->size()));
+        }
+        if (timedOut) {
+            closeStream();
+            *error = tr("传输超时");
+            return false;
+        }
+        // 接着读的连接已经断了(比如闲置太久)：重新开始
+        if (resumed && data->isEmpty() && (m_streamTotal < 0 || offset < m_streamTotal)) {
+            closeStream();
+            continue;
+        }
+        m_streamPos += data->size();
+        if (data->size() < length) {
+            // 读到末尾：收下 226，控制连接还能接着用
+            m_stream.reset();
+            QString reply, ignored;
+            readReply(&reply, &ignored);
+            if (m_streamTotal < 0)
+                *total = m_streamPos;
         }
         return true;
     }
