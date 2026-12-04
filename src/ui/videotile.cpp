@@ -125,7 +125,6 @@ public:
         setMouseTracking(true);
         setFocusPolicy(Qt::ClickFocus);
         setAcceptDrops(true);
-        setAttribute(Qt::WA_OpaquePaintEvent);
     }
     QImage image;
     QImage topGlass;
@@ -139,7 +138,9 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
-        painter.fillRect(rect(), Theme::color(QStringLiteral("videoBackdrop")));
+        // 有视频时画面外(上下或左右留的边)是视频的底色；还没选视频时什么都不画，透出控件本身的背景
+        if (!image.isNull())
+            painter.fillRect(rect(), Theme::color(QStringLiteral("videoBackdrop")));
         if (!image.isNull()) {
             const qreal dpr = image.devicePixelRatio();
             const QSizeF size = QSizeF(image.size()) / dpr;
@@ -239,7 +240,7 @@ QImage blurred(const QImage &image, double radius)
 
 // 选择视频的遮罩：按钮和列表周围一圈渐进毛玻璃，效果跟控制栏上下的那条一样：
 // 几层模糊程度不同的画面叠起来，越靠近按钮越模糊、底色越深，往外渐渐清楚，边上就是原来的画面。
-// 还没有画面时整块是控件的底色
+// 还没有画面时什么都不画，透出控件本身的背景
 class VideoPicker : public QWidget
 {
 public:
@@ -264,10 +265,8 @@ protected:
         QPainter painter(this);
         QColor tint = Theme::color(QStringLiteral("tileBg"));
         tint.setAlpha(255);
-        if (m_frame.isNull()) {
-            painter.fillRect(rect(), tint);
-            return;
-        }
+        if (m_frame.isNull())
+            return;  // 还没有画面：透出控件本身的背景，跟别的控件一样
         // 合成好的一层存着：鼠标在列表上移动时只重画这一层，不重新算
         const QRect around = content ? content->geometry() : rect();
         if (m_layer.isNull() || m_layerSize != size() || m_layerAround != around || m_layerTint != tint) {
