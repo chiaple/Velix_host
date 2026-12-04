@@ -28,6 +28,7 @@ class TestVideoTile : public QObject
 private slots:
     void scalesFrames();
     void glassFadesTowardsMiddle();
+    void frostBlursStrongly();  // 选择视频时的毛玻璃：细节(字幕、水印)看不出来，颜色不发灰
     void recognisesTypesAndFiles();
     void keepsExtensionSettings();
     void playsFileAreaVideo();
@@ -52,6 +53,45 @@ void TestVideoTile::scalesFrames()
 }
 
 // 毛玻璃：贴边的地方不透明，往画面中间越来越透明，到总高度处完全透明
+void TestVideoTile::frostBlursStrongly()
+{
+    // 左黑右白，中间一行细细的白字(模拟水印)
+    QImage frame(1280, 720, QImage::Format_RGB32);
+    frame.fill(Qt::black);
+    for (int y = 0; y < 720; ++y)
+        for (int x = 640; x < 1280; ++x)
+            frame.setPixel(x, y, qRgb(255, 255, 255));
+    for (int x = 40; x < 400; x += 6)
+        for (int y = 650; y < 680; ++y)
+            frame.setPixel(x, y, qRgb(255, 255, 255));
+    const QImage frost = VideoTile::frostImage(frame);
+    QCOMPARE(frost.width(), 160);
+    QCOMPARE(frost.height(), 90);
+    // 相邻像素差得很少：放大后是平滑的过渡，没有块
+    int maxStep = 0;
+    for (int y = 0; y < frost.height(); ++y)
+        for (int x = 1; x < frost.width(); ++x)
+            maxStep = qMax(maxStep, qAbs(qGray(frost.pixel(x, y)) - qGray(frost.pixel(x - 1, y))));
+    QVERIFY2(maxStep <= 16, qPrintable(QString::number(maxStep)));
+    // 黑白交界处糊成一大片过渡：交界两边各 1/20 宽的地方还是灰的
+    QVERIFY(qGray(frost.pixel(72, 45)) > 25);
+    QVERIFY(qGray(frost.pixel(88, 45)) < 230);
+    // 水印那一片几乎是平的
+    int lo = 255, hi = 0;
+    for (int x = 8; x < 48; ++x) {
+        lo = qMin(lo, qGray(frost.pixel(x, 83)));
+        hi = qMax(hi, qGray(frost.pixel(x, 83)));
+    }
+    QVERIFY2(hi - lo <= 6, qPrintable(QStringLiteral("%1 %2").arg(lo).arg(hi)));
+
+    // 饱和度提高：偏红的画面模糊后更红，不发灰
+    QImage red(320, 180, QImage::Format_RGB32);
+    red.fill(qRgb(180, 100, 100));
+    const QRgb c = VideoTile::frostImage(red).pixel(80, 45);
+    QVERIFY(qRed(c) > 185 && qGreen(c) < 100);
+    QVERIFY(VideoTile::frostImage(QImage()).isNull());
+}
+
 void TestVideoTile::glassFadesTowardsMiddle()
 {
     QImage strip(80, 64, QImage::Format_RGB32);
