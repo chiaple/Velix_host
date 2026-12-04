@@ -176,6 +176,20 @@ void TestVideoTile::playsFileAreaVideo()
     QVERIFY2(qAbs(seek->value() - released) < 60, qPrintable(QStringLiteral("%1 → %2，播放器 %3 / %4")
         .arg(released).arg(seek->value()).arg(player->position()).arg(player->duration())));
 
+    // 关掉控件(先藏起来留着撤销)：暂停，听不到声音；外面藏起来(切换页面)不停
+    QWidget page;
+    tile.setParent(&page);
+    page.show();
+    tile.show();
+    player->play();
+    QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
+    page.hide();
+    QCOMPARE(player->playbackState(), QMediaPlayer::PlayingState);
+    page.show();
+    tile.hide();
+    QCOMPARE(player->playbackState(), QMediaPlayer::PausedState);
+    tile.setParent(nullptr);
+
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频
     FileStore later;
     ExposedVideoTile restored(QStringLiteral("视频"), &later);

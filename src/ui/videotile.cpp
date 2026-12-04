@@ -1405,6 +1405,17 @@ void VideoTile::resizeEvent(QResizeEvent *event)
     layoutOverlays();
 }
 
+// 关掉的控件先藏起来留着(可以撤销)，过一会儿才删：藏起来就暂停，不然还听得到声音。
+// 切换页面、收起工作台是外面藏起来，控件自己没藏(isHidden 为 false)，照常播放
+void VideoTile::hideEvent(QHideEvent *event)
+{
+    Tile::hideEvent(event);
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (isHidden() && m_player && m_player->playbackState() == QMediaPlayer::PlayingState)
+        m_player->pause();
+#endif
+}
+
 void VideoTile::showEvent(QShowEvent *event)
 {
     Tile::showEvent(event);
