@@ -18,6 +18,7 @@ struct RemoteConnection
     QString name;  // 列表里显示的名字，比如"坚果云"
     QString url;   // 服务器地址，比如 https://dav.jianguoyun.com/dav/
     QString user;
+    QString clientId;  // 云存储：注册的应用 ID(Client ID)
 
     // 已经能用的种类(界面上其余的显示为暂不支持)
     static QStringList supportedKinds();
@@ -52,6 +53,8 @@ public:
     QString save(RemoteConnection connection, const QString &password, bool keepPassword = false);
     void remove(const QString &id);  // 连同密码一起删
     QString password(const QString &id) const;
+    // 只换密码 / 凭据，不改连接、不发 changed(云存储刷新令牌后存回)
+    void updatePassword(const QString &id, const QString &password);
 
     // 在线文件缓存到本机的位置：缓存目录/<连接编号>/<在线路径>
     static QString cacheRoot();
@@ -67,4 +70,5 @@ private:
     void load();
     void persist() const;
     QString secretName(const QString &id) const;
+    void writePassword(const QString &id, const QString &password);
 };

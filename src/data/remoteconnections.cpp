@@ -26,16 +26,21 @@ const QString kConnectionsKey = QStringLiteral("remote/connections");
 
 QStringList RemoteConnection::supportedKinds()
 {
+    static const QStringList cloud{QStringLiteral("onedrive"), QStringLiteral("sharepoint"), QStringLiteral("googledrive"),
+                                   QStringLiteral("dropbox"), QStringLiteral("box")};
 #ifdef VELIX_HAS_LIBSSH
-    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("sftp"), QStringLiteral("smb")};
+    return QStringList{QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("sftp"), QStringLiteral("smb")} + cloud;
 #else
-    return {QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("smb")};
+    return QStringList{QStringLiteral("webdav"), QStringLiteral("ftp"), QStringLiteral("smb")} + cloud;
 #endif
 }
 
 QJsonObject RemoteConnection::toJson() const
 {
-    return {{"id", id}, {"kind", kind}, {"name", name}, {"url", url}, {"user", user}};
+    QJsonObject json{{"id", id}, {"kind", kind}, {"name", name}, {"url", url}, {"user", user}};
+    if (!clientId.isEmpty())
+        json.insert("clientId", clientId);
+    return json;
 }
 
 RemoteConnection RemoteConnection::fromJson(const QJsonObject &json)
@@ -46,6 +51,7 @@ RemoteConnection RemoteConnection::fromJson(const QJsonObject &json)
     c.name = json.value("name").toString();
     c.url = json.value("url").toString();
     c.user = json.value("user").toString();
+    c.clientId = json.value("clientId").toString();
     return c;
 }
 
@@ -87,23 +93,32 @@ QString RemoteConnectionStore::save(RemoteConnection connection, const QString &
     if (!replaced)
         m_connections.append(connection);
 
-    if (!(keepPassword && password.isEmpty())) {
-        // 跟 AI 的 API Key 一样：Windows 存凭据管理器，其他系统存本机设置文件
-        auto settings = openSettings(m_settingsFile);
-        const QString key = QStringLiteral("remote/secret/") + connection.id;
-        if (m_settingsFile.isEmpty() && Ai::SecretStore::preferred()
-            && (password.isEmpty() ? Ai::SecretStore::remove(secretName(connection.id))
-                                   : Ai::SecretStore::write(secretName(connection.id), password))) {
-            settings->remove(key);
-        } else if (password.isEmpty()) {
-            settings->remove(key);
-        } else {
-            settings->setValue(key, password);
-        }
-    }
+    if (!(keepPassword && password.isEmpty()))
+        writePassword(connection.id, password);
     persist();
     emit changed();
     return connection.id;
+}
+
+void RemoteConnectionStore::updatePassword(const QString &id, const QString &password)
+{
+    if (find(id))
+        writePassword(id, password);
+}
+
+void RemoteConnectionStore::writePassword(const QString &id, const QString &password)
+{
+    // 跟 AI 的 API Key 一样：Windows 存凭据管理器，其他系统存本机设置文件
+    auto settings = openSettings(m_settingsFile);
+    const QString key = QStringLiteral("remote/secret/") + id;
+    if (m_settingsFile.isEmpty() && Ai::SecretStore::preferred()
+        && (password.isEmpty() ? Ai::SecretStore::remove(secretName(id)) : Ai::SecretStore::write(secretName(id), password))) {
+        settings->remove(key);
+    } else if (password.isEmpty()) {
+        settings->remove(key);
+    } else {
+        settings->setValue(key, password);
+    }
 }
 
 void RemoteConnectionStore::remove(const QString &id)

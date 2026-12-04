@@ -87,7 +87,7 @@ void TestRemoteUi::browseAndAdd()
     QTemporaryDir dir;
     RemoteConnectionStore connections(dir.filePath("s.ini"));
     connections.save({QString(), "webdav", "测试服务器",
-                      QStringLiteral("http://127.0.0.1:%1/").arg(dav.server.serverPort()), QString()},
+                      QStringLiteral("http://127.0.0.1:%1/").arg(dav.server.serverPort()), QString(), QString()},
                      QString());
     FileStore files;
     RemoteBrowserDialog dialog(&connections, &files, QStringLiteral("主控"));

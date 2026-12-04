@@ -1,4 +1,5 @@
 #include "comm/remotefs.h"
+#include "comm/cloudfs.h"
 #include "comm/ftpremote.h"
 #include "comm/smbremote.h"
 #ifdef VELIX_HAS_LIBSSH
@@ -64,6 +65,8 @@ RemoteFs *RemoteFs::create(const RemoteConnection &connection, const QString &pa
         const RemoteConnection c = connection;
         return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new FtpRemote(c.url, c.user, password)); }, parent);
     }
+    if (OAuthProvider::isOAuthKind(connection.kind))
+        return new CloudFs(OAuthProvider::forKind(connection.kind), connection.clientId, password, connection.url, parent);
     if (connection.kind == QLatin1String("smb")) {
         const RemoteConnection c = connection;
         return new ThreadedRemoteFs([c, password] { return std::unique_ptr<BlockingRemote>(new SmbRemote(c.url, c.user, password)); }, parent);

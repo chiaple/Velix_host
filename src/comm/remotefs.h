@@ -49,6 +49,8 @@ signals:
     void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
     void downloadProgress(const QString &path, qint64 received, qint64 total);
     void downloaded(const QString &path, const QString &localFile, const QString &error);
+    // 云存储刷新了令牌：新的凭据(要存回连接，不然下次用旧的刷新令牌会失败)
+    void credentialsChanged(const QString &secret);
 };
 
 // WebDAV：坚果云、Nextcloud、群晖等直接支持；百度、阿里等网盘可经 Alist 转成 WebDAV

@@ -137,7 +137,7 @@ void TestRemoteFs::storeKeepsConnectionsAndPasswords()
     {
         RemoteConnectionStore store(ini);
         QSignalSpy changed(&store, &RemoteConnectionStore::changed);
-        id = store.save({QString(), "webdav", "坚果云", "https://dav.jianguoyun.com/dav/", "me"}, "secret");
+        id = store.save({QString(), "webdav", "坚果云", "https://dav.jianguoyun.com/dav/", "me", QString()}, "secret");
         QCOMPARE(changed.size(), 1);
         QVERIFY(!id.isEmpty());
     }
@@ -316,7 +316,7 @@ void TestRemoteFs::realServer()
     const QStringList spec = qEnvironmentVariable("VELIX_TEST_REMOTE").split('|');
     if (spec.size() < 4)
         QSKIP("未设置 VELIX_TEST_REMOTE");
-    std::unique_ptr<RemoteFs> fs(RemoteFs::create({"t", spec[0], "t", spec[1], spec[2]}, spec[3]));
+    std::unique_ptr<RemoteFs> fs(RemoteFs::create({"t", spec[0], "t", spec[1], spec[2], QString()}, spec[3]));
     QVERIFY(fs);
     QSignalSpy listed(fs.get(), &RemoteFs::listed);
     fs->list("/");

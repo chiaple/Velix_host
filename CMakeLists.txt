@@ -318,6 +318,10 @@ qt_add_library(velixcore STATIC
     src/comm/ftpremote.cpp
     src/comm/smbremote.h
     src/comm/smbremote.cpp
+    src/comm/oauth.h
+    src/comm/oauth.cpp
+    src/comm/cloudfs.h
+    src/comm/cloudfs.cpp
     src/ai/aiclient.h
     src/ai/aiclient.cpp
     src/ai/agenttools.h
@@ -1265,6 +1269,10 @@ qt_add_executable(tst_appplugins tests/tst_appplugins.cpp)
 target_link_libraries(tst_appplugins PRIVATE velixcore Qt6::Network Qt6::Test)
 add_test(NAME tst_appplugins COMMAND tst_appplugins)
 
+qt_add_executable(tst_cloudfs tests/tst_cloudfs.cpp)
+target_link_libraries(tst_cloudfs PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_cloudfs COMMAND tst_cloudfs)
+
 qt_add_executable(tst_remotefs tests/tst_remotefs.cpp)
 target_link_libraries(tst_remotefs PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_remotefs COMMAND tst_remotefs)
@@ -1296,5 +1304,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs
                       PROPERTIES WIN32_EXECUTABLE FALSE)
