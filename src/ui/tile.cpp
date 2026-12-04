@@ -266,7 +266,8 @@ void Tile::setChromeVisible(bool visible)
 
 QSize Tile::contentAreaSize() const
 {
-    return m_layout->contentsRect().size();
+    // 按控件现在的大小算，不读布局的位置：窗口还没显示时布局还没排过，读出来是负的
+    return contentsRect().marginsRemoved(m_layout->contentsMargins()).size();
 }
 
 void Tile::makeChromeNative()

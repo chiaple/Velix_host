@@ -26,6 +26,7 @@ private slots:
     void closeUndoKeepsStateAndLifetime();
     void resizeCanBeUndone();
     void fitAspectRatioKeepsWidthOrNarrows();  // 内容要求长宽比(视频)：调高度；下面挡住了改宽度；可撤销
+    void fitAspectRatioBeforeShown();          // 窗口还没显示时视频第一帧就到了，也要算对
     void pageCloseRestoresInstanceAndHistory();
     void pageCloseOrderAndLifetime();
     void pageCloseKeyboardUndo();
@@ -132,6 +133,22 @@ void TestLayoutLock::resizeCanBeUndone()
     QCOMPARE(tile->gridRect(), before);
     canvas.undoStack()->redo();
     QCOMPARE(tile->gridRect(), after);
+}
+
+void TestLayoutLock::fitAspectRatioBeforeShown()
+{
+    TileCanvas canvas;
+    canvas.resize(960, 600);
+    auto *tile = new ButtonTile("video");
+    canvas.addTile(tile, QRect(0, 0, 96, 60));
+    // 没显示过：布局还没排，放内容的那块也要按控件大小算
+    QVERIFY(tile->contentAreaSize().width() > 0 && tile->contentAreaSize().height() > 0);
+    emit tile->aspectRatioRequested(16.0 / 9.0);
+    canvas.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&canvas));
+    QTRY_VERIFY(tile->gridRect().height() < 60);
+    // 滑到新大小有动画，等它停下
+    QTRY_VERIFY(qAbs(double(tile->contentAreaSize().width()) / tile->contentAreaSize().height() - 16.0 / 9.0) < 0.15);
 }
 
 void TestLayoutLock::fitAspectRatioKeepsWidthOrNarrows()
