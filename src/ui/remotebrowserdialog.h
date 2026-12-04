@@ -13,6 +13,8 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 class QStackedWidget;
+class OAuthLogin;
+class QFormLayout;
 class RemoteFs;
 struct RemoteItem;
 
@@ -34,7 +36,11 @@ private:
     void showForm(const QString &kind);
     void testConnection();
     void save();
+    void login();
     RemoteConnection formConnection() const;
+    bool isCloud() const;
+    // 云存储要用的凭据：这次新登录的，或者原来存的(应用 ID、密钥没改时)
+    QString cloudSecret(QString *error) const;
 
     RemoteConnectionStore *m_store;
     RemoteConnection m_connection;
@@ -44,6 +50,12 @@ private:
     QLineEdit *m_url;
     QLineEdit *m_user;
     QLineEdit *m_password;
+    QLineEdit *m_clientId;
+    QLineEdit *m_clientSecret;
+    QPushButton *m_login;
+    QFormLayout *m_form = nullptr;
+    QString m_newCredentials;  // 这次登录拿到的(OAuthCredentials::toString)
+    QPointer<OAuthLogin> m_oauth;
     QLabel *m_kindTitle;
     QLabel *m_kindHint;
     QLabel *m_result;

@@ -79,6 +79,7 @@ private slots:
     void browseAndAdd();
     void kindPickerOffersAllKinds();
     void ftpFormFillsScheme();
+    void cloudFormNeedsLogin();
 };
 
 void TestRemoteUi::browseAndAdd()
@@ -158,6 +159,38 @@ void TestRemoteUi::kindPickerOffersAllKinds()
         QVERIFY2(button, kind);
         QCOMPARE(button->isEnabled(), RemoteConnection::supportedKinds().contains(QLatin1String(kind)));
     }
+}
+
+void TestRemoteUi::cloudFormNeedsLogin()
+{
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    RemoteConnectionDialog dialog(&connections, RemoteConnection{});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    dialog.findChild<QPushButton *>("remoteKind_onedrive")->click();
+    // 云存储：不填地址、账号，填应用 ID 然后登录
+    QVERIFY(!dialog.findChild<QLineEdit *>("remoteUrl")->isVisible());
+    QVERIFY(!dialog.findChild<QLineEdit *>("remoteUser")->isVisible());
+    QVERIFY(!dialog.findChild<QLineEdit *>("remotePassword")->isVisible());
+    QVERIFY(dialog.findChild<QLineEdit *>("remoteClientId")->isVisible());
+    QVERIFY(dialog.findChild<QPushButton *>("remoteLogin")->isVisible());
+    dialog.findChild<QLineEdit *>("remoteClientId")->setText("abc");
+    if (const QByteArray shot = qgetenv("VELIX_SCREENSHOT_CLOUD"); !shot.isEmpty())
+        dialog.grab().save(QString::fromLocal8Bit(shot));
+    // 没登录不能保存
+    for (QPushButton *button : dialog.findChildren<QPushButton *>())
+        if (button->text() == QStringLiteral("保存"))
+            button->click();
+    QVERIFY(dialog.isVisible());
+    QVERIFY(connections.connections().isEmpty());
+
+    // SharePoint 要站点地址
+    RemoteConnectionDialog sp(&connections, RemoteConnection{});
+    sp.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&sp));
+    sp.findChild<QPushButton *>("remoteKind_sharepoint")->click();
+    QVERIFY(sp.findChild<QLineEdit *>("remoteUrl")->isVisible());
 }
 
 int main(int argc, char **argv)

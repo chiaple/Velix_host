@@ -1,5 +1,6 @@
 #include "ui/remotebrowserdialog.h"
 
+#include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -11,9 +12,11 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include "comm/oauth.h"
 #include "comm/remotefs.h"
 #include "data/filestore.h"
 #include "ui/theme.h"
@@ -47,6 +50,17 @@ constexpr int kRoleDir = Qt::UserRole + 2;
 QString normalizedUrl(const QString &kind, const QString &text, QString *error)
 {
     QString url = text.trimmed();
+    if (OAuthProvider::isOAuthKind(kind) && kind != QLatin1String("sharepoint"))
+        return QStringLiteral("-");  // 不用地址；返回非空表示没问题
+    if (kind == QLatin1String("sharepoint")) {
+        if (!url.contains(QLatin1String("://")))
+            url.prepend(QStringLiteral("https://"));
+        if (QUrl(url).host().isEmpty()) {
+            *error = RemoteConnectionDialog::tr("请填写 SharePoint 站点地址，例如 https://contoso.sharepoint.com/sites/team");
+            return {};
+        }
+        return url;
+    }
     if (kind == QLatin1String("smb") && (url.startsWith(QLatin1String("\\\\")) || url.startsWith(QLatin1String("//")))) {
         url.replace(QLatin1Char('\\'), QLatin1Char('/'));
         url = QStringLiteral("smb:") + url;  // \\服务器\共享 → smb://服务器/共享
@@ -105,6 +119,9 @@ RemoteConnectionDialog::RemoteConnectionDialog(RemoteConnectionStore *store, con
     , m_url(new QLineEdit(this))
     , m_user(new QLineEdit(this))
     , m_password(new QLineEdit(this))
+    , m_clientId(new QLineEdit(this))
+    , m_clientSecret(new QLineEdit(this))
+    , m_login(new QPushButton(tr("登录…"), this))
     , m_kindTitle(new QLabel(this))
     , m_kindHint(new QLabel(this))
     , m_result(new QLabel(this))
@@ -162,17 +179,29 @@ RemoteConnectionDialog::RemoteConnectionDialog(RemoteConnectionStore *store, con
     m_password->setEchoMode(QLineEdit::Password);
     if (!connection.id.isEmpty())
         m_password->setPlaceholderText(tr("留空表示不修改"));
+    m_clientId->setObjectName(QStringLiteral("remoteClientId"));
+    m_clientSecret->setObjectName(QStringLiteral("remoteClientSecret"));
+    m_clientSecret->setEchoMode(QLineEdit::Password);
+    m_login->setObjectName(QStringLiteral("remoteLogin"));
+    m_login->setToolTip(tr("在浏览器中登录并授权 Velix 访问"));
+    connect(m_login, &QPushButton::clicked, this, &RemoteConnectionDialog::login);
     m_name->setText(connection.name);
     m_url->setText(connection.url);
     m_user->setText(connection.user);
+    m_clientId->setText(connection.clientId);
+    if (OAuthProvider::isOAuthKind(connection.kind) && !connection.id.isEmpty())
+        m_clientSecret->setText(OAuthCredentials::fromString(store->password(connection.id)).clientSecret);
     m_result->setWordWrap(true);
     m_result->hide();
 
-    auto *form = new QFormLayout;
+    auto *form = m_form = new QFormLayout;
     form->addRow(tr("名称"), m_name);
     form->addRow(tr("服务器地址"), m_url);
     form->addRow(tr("用户名"), m_user);
     form->addRow(tr("密码"), m_password);
+    form->addRow(tr("应用 ID"), m_clientId);
+    form->addRow(tr("应用密钥"), m_clientSecret);
+    form->addRow(QString(), m_login);
 
     auto *buttons = new QDialogButtonBox(formPage);
     auto *saveButton = buttons->addButton(tr("保存"), QDialogButtonBox::AcceptRole);
@@ -228,16 +257,108 @@ void RemoteConnectionDialog::showForm(const QString &kind)
     } else if (kind == QLatin1String("ftp")) {
         m_url->setPlaceholderText(QStringLiteral("ftp://192.168.1.10/"));
         m_kindHint->setText(tr("端口默认 21；用户名留空表示匿名登录。FTP 以明文传输密码，建议仅在局域网中使用。"));
+    } else if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint")) {
+        m_url->setPlaceholderText(QStringLiteral("https://contoso.sharepoint.com/sites/team"));
+        m_kindHint->setText(kind == QLatin1String("sharepoint")
+            ? tr("需要先在 Azure 门户「应用注册」中注册应用：平台选「移动和桌面应用程序」，重定向 URI 填写 %1，"
+                 "API 权限添加 Files.ReadWrite.All 和 Sites.ReadWrite.All。无需应用密钥。站点地址填写 SharePoint 站点的网址。")
+                  .arg(OAuthLogin::redirectUri())
+            : tr("需要先在 Azure 门户「应用注册」中注册应用：平台选「移动和桌面应用程序」，重定向 URI 填写 %1，"
+                 "API 权限添加 Files.ReadWrite.All。无需应用密钥。").arg(OAuthLogin::redirectUri()));
+    } else if (kind == QLatin1String("googledrive")) {
+        m_kindHint->setText(tr("需要先在 Google Cloud 控制台启用 Google Drive API，并创建类型为「桌面应用」的 OAuth 客户端 ID，"
+                               "将客户端 ID 和客户端密钥填入下方。"));
+    } else if (kind == QLatin1String("dropbox")) {
+        m_kindHint->setText(tr("需要先在 Dropbox App Console 创建应用(Scoped access)，权限勾选 files.metadata.read、"
+                               "files.content.read 和 files.content.write，Redirect URI 填写 %1。无需应用密钥。")
+                                .arg(OAuthLogin::redirectUri()));
+    } else if (kind == QLatin1String("box")) {
+        m_kindHint->setText(tr("需要先在 Box 开发者控制台创建 Custom App(用户身份验证 OAuth 2.0)，Redirect URI 填写 %1，"
+                               "将 Client ID 和 Client Secret 填入下方。").arg(OAuthLogin::redirectUri()));
     } else {
         m_url->setPlaceholderText(QString());
         m_kindHint->clear();
     }
     m_kindHint->setVisible(!m_kindHint->text().isEmpty());
+    // 云存储：不填地址和账号(SharePoint 要站点地址)，填应用 ID、密钥，然后在浏览器里登录
+    const bool cloud = OAuthProvider::isOAuthKind(kind);
+    m_form->setRowVisible(m_url, !cloud || kind == QLatin1String("sharepoint"));
+    if (QLabel *label = qobject_cast<QLabel *>(m_form->labelForField(m_url)))
+        label->setText(kind == QLatin1String("sharepoint") ? tr("站点地址") : tr("服务器地址"));
+    m_form->setRowVisible(m_user, !cloud);
+    m_form->setRowVisible(m_password, !cloud);
+    m_form->setRowVisible(m_clientId, cloud);
+    m_form->setRowVisible(m_clientSecret, cloud);
+    m_form->setRowVisible(m_login, cloud);
+    m_clientSecret->setPlaceholderText(OAuthProvider::forKind(kind).secretRequired ? QString() : tr("可不填"));
+    if (cloud)
+        m_login->setText(m_connection.id.isEmpty() ? tr("登录…") : tr("重新登录…"));
     if (m_name->text().isEmpty())
         m_name->setPlaceholderText(kindLabel(kind));
     m_result->hide();
     m_pages->setCurrentIndex(1);
-    m_url->setFocus();
+    if (cloud && kind != QLatin1String("sharepoint"))
+        m_clientId->setFocus();
+    else
+        m_url->setFocus();
+}
+
+bool RemoteConnectionDialog::isCloud() const
+{
+    return OAuthProvider::isOAuthKind(m_connection.kind);
+}
+
+QString RemoteConnectionDialog::cloudSecret(QString *error) const
+{
+    if (!m_newCredentials.isEmpty())
+        return m_newCredentials;
+    if (!m_connection.id.isEmpty()) {
+        OAuthCredentials stored = OAuthCredentials::fromString(m_store->password(m_connection.id));
+        if (stored.hasToken() && m_connection.clientId == m_clientId->text().trimmed()
+            && stored.clientSecret == m_clientSecret->text().trimmed())
+            return stored.toString();
+        if (stored.hasToken()) {
+            *error = tr("修改应用 ID 或应用密钥后需要重新登录");
+            return {};
+        }
+    }
+    *error = tr("请先单击「登录…」，在浏览器中完成授权");
+    return {};
+}
+
+void RemoteConnectionDialog::login()
+{
+    auto showResult = [this](const QString &text, bool ok) {
+        m_result->setText(text);
+        m_result->setProperty("role", ok ? "hint" : "hintError");
+        Theme::repolish(m_result);
+        m_result->show();
+    };
+    delete m_oauth;
+    m_oauth = new OAuthLogin(OAuthProvider::forKind(m_connection.kind), m_clientId->text().trimmed(),
+                             m_clientSecret->text().trimmed(), this);
+    QUrl url;
+    QString error;
+    if (!m_oauth->start(&url, &error)) {
+        showResult(error, false);
+        return;
+    }
+    connect(m_oauth, &OAuthLogin::finished, this, [this, showResult](const OAuthCredentials &credentials, const QString &error) {
+        m_login->setEnabled(true);
+        if (error.isEmpty()) {
+            m_newCredentials = credentials.toString();
+            showResult(tr("已登录。单击「保存」完成添加"), true);
+            raise();
+            activateWindow();
+        } else {
+            showResult(error, false);
+        }
+    });
+    m_login->setEnabled(false);
+    showResult(tr("已在浏览器中打开登录页，请完成授权…"), true);
+    QDesktopServices::openUrl(url);
+    // 浏览器没打开或者用户关了页面：过一会儿可以再点
+    QTimer::singleShot(5000, this, [this] { m_login->setEnabled(true); });
 }
 
 RemoteConnection RemoteConnectionDialog::formConnection() const
@@ -245,6 +366,7 @@ RemoteConnection RemoteConnectionDialog::formConnection() const
     RemoteConnection c = m_connection;
     c.url = m_url->text().trimmed();
     c.user = m_user->text().trimmed();
+    c.clientId = OAuthProvider::isOAuthKind(c.kind) ? m_clientId->text().trimmed() : QString();
     c.name = m_name->text().trimmed();
     if (c.name.isEmpty()) {
         QString ignored;
@@ -269,13 +391,29 @@ void RemoteConnectionDialog::testConnection()
         showResult(urlError, false);
         return;
     }
+    if (c.url == QLatin1String("-"))
+        c.url.clear();
     QString password = m_password->text();
     if (password.isEmpty() && !c.id.isEmpty())
         password = m_store->password(c.id);
+    if (isCloud()) {
+        QString error;
+        password = cloudSecret(&error);
+        if (password.isEmpty()) {
+            showResult(error, false);
+            return;
+        }
+    }
     delete m_testFs;
     m_testFs = RemoteFs::create(c, password, this);
     if (!m_testFs)
         return;
+    connect(m_testFs, &RemoteFs::credentialsChanged, this, [this](const QString &secret) {
+        if (!m_newCredentials.isEmpty())
+            m_newCredentials = secret;
+        else if (!m_connection.id.isEmpty())
+            m_store->updatePassword(m_connection.id, secret);
+    });
     m_test->setEnabled(false);
     showResult(tr("正在连接…"), true);
     connect(m_testFs, &RemoteFs::listed, this, [this, showResult](const QString &, const QList<RemoteItem> &items,
@@ -303,7 +441,20 @@ void RemoteConnectionDialog::save()
         m_url->setFocus();
         return;
     }
-    m_savedId = m_store->save(c, m_password->text(), !c.id.isEmpty());
+    if (c.url == QLatin1String("-"))
+        c.url.clear();
+    QString password = m_password->text();
+    if (isCloud()) {
+        password = cloudSecret(&urlError);
+        if (password.isEmpty()) {
+            m_result->setText(urlError);
+            m_result->setProperty("role", "hintError");
+            Theme::repolish(m_result);
+            m_result->show();
+            return;
+        }
+    }
+    m_savedId = m_store->save(c, password, !isCloud() && !c.id.isEmpty());
     accept();
 }
 
@@ -442,6 +593,8 @@ void RemoteBrowserDialog::openConnection(const QString &id)
         return;
     }
     m_fs = RemoteFs::create(*connection, m_connections->password(id), this);
+    connect(m_fs, &RemoteFs::credentialsChanged, this,
+            [this, id](const QString &secret) { m_connections->updatePassword(id, secret); });
     if (!m_fs) {
         m_path->clear();
         m_status->setText(tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
@@ -548,6 +701,8 @@ void RemoteBrowserDialog::addSelected()
     }
     // 下载用单独一个，浏览时换连接、换文件夹不影响正在下载的
     RemoteFs *fs = RemoteFs::create(*connection, m_connections->password(connection->id), this);
+    connect(fs, &RemoteFs::credentialsChanged, this,
+            [this, id = connection->id](const QString &secret) { m_connections->updatePassword(id, secret); });
     if (!fs) {
         m_queue.clear();
         return;
