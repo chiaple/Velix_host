@@ -5,6 +5,7 @@
 #include <QSignalSpy>
 #include <QLabel>
 #include <QSlider>
+#include <QToolButton>
 #ifdef VELIX_HAS_MULTIMEDIA
 #include <QMediaPlayer>
 #endif
@@ -93,6 +94,14 @@ void TestVideoTile::pickerGlassSurroundsColumn()
     const QImage changed = VideoTile::pickerGlass(blue, {400, 300}, around, Qt::black);
     QVERIFY(qBlue(changed.pixel(middle)) > 60);
     QVERIFY(VideoTile::pickerGlass(QImage(), {400, 300}, around, Qt::black).isNull());
+    QImage big(3800, 2160, QImage::Format_RGB32);
+    big.fill(Qt::green);
+    big.setDevicePixelRatio(2.0);
+    // 大的按一半分辨率算，摆的时候还是逻辑大小
+    QPoint bigOffset;
+    const QImage half = VideoTile::pickerGlass(big, {1900, 1080}, QRect(500, 400, 900, 200), Qt::black, &bigOffset);
+    QCOMPARE(half.devicePixelRatio(), 0.5);
+    QVERIFY(QRect(bigOffset, half.deviceIndependentSize().toSize()).contains(QRect(500, 400, 900, 200)));
 }
 
 void TestVideoTile::recognisesTypesAndFiles()
@@ -200,6 +209,26 @@ void TestVideoTile::playsFileAreaVideo()
     QTest::qWait(300);
     QVERIFY2(qAbs(seek->value() - released) < 60, qPrintable(QStringLiteral("%1 → %2，播放器 %3 / %4")
         .arg(released).arg(seek->value()).arg(player->position()).arg(player->duration())));
+
+    // 放的时候打开「更换视频」：选择视频的毛玻璃跟着画面变
+    {
+        QToolButton *change = nullptr;
+        for (QToolButton *button : tile.findChildren<QToolButton *>())
+            if (button->toolTip() == QStringLiteral("更换视频"))
+                change = button;
+        QVERIFY(change);
+        player->setPosition(0);
+        player->play();
+        change->click();
+        auto *picker = tile.findChild<QWidget *>(QStringLiteral("videoPicker"));
+        QVERIFY(picker && picker->isVisible());
+        QTRY_VERIFY_WITH_TIMEOUT(!picker->grab().toImage().isNull(), 2000);
+        QTest::qWait(200);
+        const QImage first = picker->grab().toImage();
+        QTest::qWait(400);
+        const QImage second = picker->grab().toImage();
+        QVERIFY2(first != second, "毛玻璃没跟着画面变");
+    }
 
     // 关掉控件(先藏起来留着撤销)：暂停，听不到声音；外面藏起来(切换页面)不停
     QWidget page;

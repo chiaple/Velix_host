@@ -1,5 +1,7 @@
 #include "ui/videotile.h"
 
+#include <cmath>
+
 #include "data/filestore.h"
 #include "ui/localmediaserver.h"
 #include "ui/theme.h"
@@ -233,14 +235,57 @@ QImage VideoTile::scaleFrame(const QImage &frame, const QSize &target, bool cove
 
 namespace {
 
-// 近似高斯模糊：缩小再平滑放大，后台线程用，够快
+// 一维滑动平均(半径 r，边上按边缘像素延伸)：横着做一遍、竖着做一遍。src、dst 都是 ARGB32 预乘
+void boxBlurPass(const QImage &src, QImage &dst, int r, bool horizontal)
+{
+    const int w = src.width(), h = src.height();
+    const int lines = horizontal ? h : w, length = horizontal ? w : h;
+    const int div = 2 * r + 1;
+    for (int line = 0; line < lines; ++line) {
+        auto at = [&](const QImage &img, int i) -> const QRgb & {
+            i = qBound(0, i, length - 1);
+            return horizontal ? reinterpret_cast<const QRgb *>(img.constScanLine(line))[i]
+                              : reinterpret_cast<const QRgb *>(img.constScanLine(i))[line];
+        };
+        int sa = 0, sr = 0, sg = 0, sb = 0;
+        for (int i = -r; i <= r; ++i) {
+            const QRgb c = at(src, i);
+            sa += qAlpha(c); sr += qRed(c); sg += qGreen(c); sb += qBlue(c);
+        }
+        for (int i = 0; i < length; ++i) {
+            QRgb *out = horizontal ? reinterpret_cast<QRgb *>(dst.scanLine(line)) + i
+                                   : reinterpret_cast<QRgb *>(dst.scanLine(i)) + line;
+            *out = qRgba(sr / div, sg / div, sb / div, sa / div);
+            const QRgb add = at(src, i + r + 1), drop = at(src, i - r);
+            sa += qAlpha(add) - qAlpha(drop);
+            sr += qRed(add) - qRed(drop);
+            sg += qGreen(add) - qGreen(drop);
+            sb += qBlue(add) - qBlue(drop);
+        }
+    }
+}
+
+// 高斯模糊(radius 约等于标准差)：三遍滑动平均近似高斯，看不出一格一格的。
+// 半径大时先缩小到每个模糊半径约 3 像素再做，做完平滑放大：结果本来就很平滑，放大看不出来，又快
 QImage blurred(const QImage &image, double radius)
 {
     if (radius < 1 || image.isNull())
         return image;
-    const QSize small(qMax(1, int(image.width() / radius)), qMax(1, int(image.height() / radius)));
-    return image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-        .scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const double factor = qMax(1.0, radius / 3.0);
+    const QSize small(qMax(1, int(image.width() / factor)), qMax(1, int(image.height() / factor)));
+    QImage work = (factor > 1.0 ? image.scaled(small, Qt::IgnoreAspectRatio, Qt::SmoothTransformation) : image)
+                      .convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    const double sigma = radius / factor;
+    // 三遍滑动平均的半径：让总方差等于 sigma²(每遍方差 ((2r+1)² - 1) / 12)
+    const int r = qMax(1, qRound((std::sqrt(4.0 * sigma * sigma + 1.0) - 1.0) / 2.0));
+    QImage temp(work.size(), work.format());
+    for (int pass = 0; pass < 3; ++pass) {
+        boxBlurPass(work, temp, r, true);
+        boxBlurPass(temp, work, r, false);
+    }
+    if (factor > 1.0)
+        work = work.scaled(image.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    return work;
 }
 
 } // namespace
@@ -273,11 +318,11 @@ protected:
             return;
         QPainter painter(this);
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(QRect(m_offset, m_layer.size()), m_layer);
+        painter.drawImage(QRect(m_offset, m_layer.deviceIndependentSize().toSize()), m_layer);
     }
 
 private:
-    QImage m_layer;  // 逻辑分辨率
+    QImage m_layer;  // 设备像素比 = 合成时的缩放(逻辑分辨率或一半)
     QPoint m_offset;
 };
 
@@ -332,19 +377,28 @@ QImage VideoTile::pickerGlass(const QImage &frame, const QSize &size, const QRec
         return {};
     if (offset)
         *offset = region.topLeft();
-    const QSize frameSize = (QSizeF(frame.size()) / frame.devicePixelRatio()).toSize();
-    QImage logical = frame.scaled(frameSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-    logical.setDevicePixelRatio(1.0);
+    // 毛玻璃大时按一半分辨率算(本来就是模糊的，看不出区别)，每帧省下四分之三的时间
+    const qreal scale = qint64(region.width()) * region.height() > 250000 ? 0.5 : 1.0;
+    const qreal dpr = frame.devicePixelRatio();
+    const QSize frameSize = (QSizeF(frame.size()) / dpr).toSize();
     // 画面在控件里居中；换到 region 的坐标
     const QPoint origin = QPoint((size.width() - frameSize.width()) / 2, (size.height() - frameSize.height()) / 2)
                           - region.topLeft();
-    const QRectF localBox = QRectF(box).translated(-region.topLeft());
-    // 只模糊 region 附近那一块画面(多留一点，边上模糊不会缺一截)
-    const QRect sourceRect = QRect(-origin, region.size()).adjusted(-32, -32, 32, 32) & logical.rect();
-    const QImage source = logical.copy(sourceRect);
-    const QPoint sourceAt = origin + sourceRect.topLeft();
+    const QRectF localBox(QRectF(box).translated(-region.topLeft()).topLeft() * scale,
+                          QSizeF(box.size()) * scale);
+    // 只取 region 附近那一块画面(多留一点，边上模糊不会缺一截)，先裁再缩：不用每帧缩整幅画面
+    const QRect sourceRect = QRect(-origin, region.size()).adjusted(-32, -32, 32, 32) & QRect(QPoint(), frameSize);
+    if (sourceRect.isEmpty())
+        return {};
+    const QRect deviceRect(QPoint(qRound(sourceRect.x() * dpr), qRound(sourceRect.y() * dpr)),
+                           QSize(qRound(sourceRect.width() * dpr), qRound(sourceRect.height() * dpr)));
+    QImage source = frame.copy(deviceRect & frame.rect())
+                        .scaled((QSizeF(sourceRect.size()) * scale).toSize(), Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    source.setDevicePixelRatio(1.0);
+    const QPoint sourceAt = ((origin + sourceRect.topLeft()) * scale);
+    const int workExtent = qRound(extent * scale);
 
-    QImage layer(region.size(), QImage::Format_ARGB32_Premultiplied);
+    QImage layer((QSizeF(region.size()) * scale).toSize(), QImage::Format_ARGB32_Premultiplied);
     layer.fill(Qt::transparent);
     QPainter painter(&layer);
     // 跟控制栏的毛玻璃同样几层：模糊半径(逻辑像素)、完全显示到哪、到哪消失
@@ -354,9 +408,9 @@ QImage VideoTile::pickerGlass(const QImage &frame, const QSize &size, const QRec
         blur.fill(Qt::transparent);
         {
             QPainter p(&blur);
-            p.drawImage(sourceAt, blurred(source, spec[0]));
+            p.drawImage(sourceAt, blurred(source, qMax(1.0, spec[0] * scale)));
         }
-        applyFalloff(blur, localBox, extent, spec[1], spec[2]);
+        applyFalloff(blur, localBox, workExtent, spec[1], spec[2]);
         painter.drawImage(0, 0, blur);
     }
     // 底色：按钮那一栏后面最深(0.45，比控制栏的淡一点，画面还透得出来)，往外渐渐变淡
@@ -364,8 +418,10 @@ QImage VideoTile::pickerGlass(const QImage &frame, const QSize &size, const QRec
     solid.setAlpha(255);
     QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
     shade.fill(solid);
-    applyFalloff(shade, localBox, extent, 0.0, 1.0, 0.45);
+    applyFalloff(shade, localBox, workExtent, 0.0, 1.0, 0.45);
     painter.drawImage(0, 0, shade);
+    painter.end();
+    layer.setDevicePixelRatio(scale);  // 画的时候按逻辑大小 region.size() 摆
     return layer;
 }
 
