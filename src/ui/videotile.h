@@ -104,7 +104,6 @@ private:
     VideoControlBar *m_bar = nullptr;
     QWidget *m_picker = nullptr;
     QListWidget *m_fileList = nullptr;
-    QLabel *m_fileHint = nullptr;
     QLineEdit *m_urlInput = nullptr;
     QPushButton *m_backButton = nullptr;
     QLabel *m_toast = nullptr;

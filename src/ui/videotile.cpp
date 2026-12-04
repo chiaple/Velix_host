@@ -28,6 +28,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QStyleOptionSlider>
+#include <QStyledItemDelegate>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolButton>
@@ -233,6 +234,95 @@ QImage blurred(const QImage &image, double radius)
 // 渐进毛玻璃(跟原来网页版一样)：几层模糊程度不同的画面叠起来，每层只在离边缘一段距离内显示，
 // 越靠边越模糊，往中间渐渐清楚。strip 是画面贴着边的那几行；extent 是毛玻璃从画面区边上算起的总高度，
 // skip 是画面区边到画面边之间空出来的(上下留黑边时)，都是设备像素
+// 选择视频的遮罩：整块盖住画面，后面是模糊的画面再罩一层主题底色(跟原来网页版一样)，
+// 画面只剩模糊的颜色，不干扰上面的按钮和文字。还没有画面时就是控件的底色
+class VideoPicker : public QWidget
+{
+public:
+    explicit VideoPicker(QWidget *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("videoPicker"));
+        setAttribute(Qt::WA_OpaquePaintEvent);
+    }
+
+    // 用当前画面做底：先缩得很小再平滑放大，相当于一次大半径模糊，界面线程上也很快
+    void setFrame(const QImage &frame)
+    {
+        if (frame.isNull()) {
+            m_backdrop = QImage();
+        } else {
+            const QSize tiny = frame.size().scaled(qMax(4, frame.width() / 24), qMax(4, frame.height() / 24), Qt::KeepAspectRatio);
+            const QImage small = frame.scaled(tiny, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            m_backdrop = small.scaled(small.size() * 6, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        QColor tint = Theme::color(QStringLiteral("tileBg"));
+        tint.setAlpha(255);
+        if (m_backdrop.isNull()) {
+            painter.fillRect(rect(), tint);
+            return;
+        }
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        // 画面按「铺满」摆，模糊以后边缘看不出裁切
+        const QSize size = m_backdrop.size().scaled(this->size(), Qt::KeepAspectRatioByExpanding);
+        painter.drawImage(QRect(QPoint((width() - size.width()) / 2, (height() - size.height()) / 2), size), m_backdrop);
+        tint.setAlphaF(0.55f);
+        painter.fillRect(rect(), tint);
+    }
+
+private:
+    QImage m_backdrop;
+};
+
+// 文件区视频列表的一行：圆角边框的小卡片，左边名字(太长省略)、右边大小 / 在线 / 缺失
+class VideoFileDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    static constexpr int kGap = 4;  // 行与行之间
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
+    {
+        return {0, option.fontMetrics.height() + 12 + kGap};
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        const QRectF card = QRectF(option.rect.adjusted(0, 0, -1, -kGap)).adjusted(0.5, 0.5, 0.5, 0.5);
+        const bool enabled = index.flags() & Qt::ItemIsEnabled;
+        const bool hover = enabled && (option.state & QStyle::State_MouseOver);
+        painter->setOpacity(enabled ? 1.0 : 0.45);
+        painter->setPen(QPen(Theme::color(hover ? QStringLiteral("accent") : QStringLiteral("buttonBorder")), 1));
+        painter->setBrush(Theme::color(QStringLiteral("buttonBg")));
+        painter->drawRoundedRect(card, 7, 7);
+
+        const QRect text = option.rect.adjusted(9, 0, -9, -kGap);
+        const QString meta = index.data(Qt::UserRole + 1).toString();
+        QFont metaFont = option.font;
+        metaFont.setPointSizeF(option.font.pointSizeF() * 0.9);
+        const int metaWidth = QFontMetrics(metaFont).horizontalAdvance(meta);
+        painter->setFont(metaFont);
+        painter->setPen(Theme::color(QStringLiteral("mutedText")));
+        painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, meta);
+        QFont nameFont = option.font;
+        nameFont.setWeight(QFont::Medium);
+        painter->setFont(nameFont);
+        painter->setPen(Theme::color(QStringLiteral("text")));
+        const QRect nameRect = text.adjusted(0, 0, -(metaWidth + 10), 0);
+        painter->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
+                          QFontMetrics(nameFont).elidedText(index.data().toString(), Qt::ElideRight, nameRect.width()));
+        painter->restore();
+    }
+};
+
 QImage VideoTile::glassStrip(const QImage &strip, int extent, int skip, bool fromTop, qreal dpr)
 {
     if (strip.isNull() || extent <= 0)
@@ -611,53 +701,66 @@ void VideoTile::buildControls()
 
 void VideoTile::buildPicker()
 {
-    m_picker = new QFrame(m_surface);
-    m_picker->setObjectName(QStringLiteral("videoPicker"));
-    auto *layout = new QVBoxLayout(m_picker);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(8);
+    // 跟原来网页版一样：整块毛玻璃上一排图标按钮和地址栏，下面是文件区里的视频。用途写在悬停提示里
+    auto *picker = new VideoPicker(m_surface);
+    m_picker = picker;
+    auto *outer = new QVBoxLayout(m_picker);
+    outer->setContentsMargins(26, 26, 26, 26);
+    outer->addStretch(1);
+    auto *column = new QWidget(m_picker);
+    column->setMaximumWidth(480);
+    auto *layout = new QVBoxLayout(column);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(10);
 
-    auto *title = new QLabel(tr("选择视频"), m_picker);
-    title->setProperty("role", "sectionTitle");
-    layout->addWidget(title);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(6);
+    auto *openButton = new QPushButton(column);
+    openButton->setObjectName(QStringLiteral("videoPickerButton"));
+    openButton->setProperty("role", "primary");
+    openButton->setToolTip(tr("选择本机视频（也可直接拖入）"));
+    Theme::setButtonIcon(openButton, QStringLiteral("video-folder"), QStringLiteral("onAccent"), 15);
+    connect(openButton, &QPushButton::clicked, this, &VideoTile::openLocalFile);
+    row->addWidget(openButton);
 
-    m_fileList = new QListWidget(m_picker);
+    m_urlInput = new QLineEdit(column);
+    m_urlInput->setObjectName(QStringLiteral("videoUrlInput"));
+    m_urlInput->setPlaceholderText(tr("视频地址"));
+    m_urlInput->setFixedHeight(28);  // 跟两边的图标按钮一样高
+    m_urlInput->setToolTip(tr("在线视频地址（http / https、rtsp），按回车播放"));
+    connect(m_urlInput, &QLineEdit::returnPressed, this, &VideoTile::playUrlFromInput);
+    // 输入了地址才出现的播放箭头
+    QAction *go = m_urlInput->addAction(Theme::icon(QStringLiteral("video-go"), QStringLiteral("accent"), 15),
+                                        QLineEdit::TrailingPosition);
+    go->setToolTip(tr("播放"));
+    go->setVisible(false);
+    connect(go, &QAction::triggered, this, &VideoTile::playUrlFromInput);
+    connect(m_urlInput, &QLineEdit::textChanged, go, [go](const QString &text) { go->setVisible(!text.trimmed().isEmpty()); });
+    row->addWidget(m_urlInput, 1);
+
+    m_backButton = new QPushButton(column);
+    m_backButton->setObjectName(QStringLiteral("videoPickerButton"));
+    m_backButton->setToolTip(tr("返回画面"));
+    Theme::setButtonIcon(m_backButton, QStringLiteral("video-back"), QStringLiteral("iconText"), 15);
+    connect(m_backButton, &QPushButton::clicked, this, [this] { showPicker(false); });
+    row->addWidget(m_backButton);
+    layout->addLayout(row);
+
+    m_fileList = new QListWidget(column);
     m_fileList->setObjectName(QStringLiteral("videoFileList"));
     m_fileList->setToolTip(tr("文件区中的视频，单击播放"));
+    m_fileList->setItemDelegate(new VideoFileDelegate(m_fileList));
+    m_fileList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_fileList->setMouseTracking(true);
+    m_fileList->viewport()->setAttribute(Qt::WA_Hover);
+    m_fileList->setFrameShape(QFrame::NoFrame);
     connect(m_fileList, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         playFileEntry(item->data(Qt::UserRole).toString());
     });
-    layout->addWidget(m_fileList, 1);
-    m_fileHint = new QLabel(tr("文件区中暂无视频。可打开本机文件、拖入视频或输入在线地址。"), m_picker);
-    m_fileHint->setProperty("role", "note");
-    m_fileHint->setWordWrap(true);
-    layout->addWidget(m_fileHint);
+    layout->addWidget(m_fileList);
 
-    auto *openButton = new QPushButton(tr("打开文件…"), m_picker);
-    openButton->setProperty("role", "primary");
-    openButton->setToolTip(tr("选择本机视频（也可直接拖入）"));
-    Theme::attachButtonIcon(openButton, QStringLiteral("video-folder"), QStringLiteral("onAccent"));
-    connect(openButton, &QPushButton::clicked, this, &VideoTile::openLocalFile);
-    layout->addWidget(openButton);
-
-    auto *urlRow = new QHBoxLayout;
-    urlRow->setSpacing(6);
-    m_urlInput = new QLineEdit(m_picker);
-    m_urlInput->setPlaceholderText(tr("视频地址"));
-    m_urlInput->setToolTip(tr("在线视频地址（http / https、rtsp），按回车播放"));
-    connect(m_urlInput, &QLineEdit::returnPressed, this, &VideoTile::playUrlFromInput);
-    auto *go = new QToolButton(m_picker);
-    go->setToolTip(tr("播放"));
-    Theme::setButtonIcon(go, QStringLiteral("video-go"), QStringLiteral("iconText"), 14, QStringLiteral("accent"));
-    connect(go, &QToolButton::clicked, this, &VideoTile::playUrlFromInput);
-    urlRow->addWidget(m_urlInput, 1);
-    urlRow->addWidget(go);
-    layout->addLayout(urlRow);
-
-    m_backButton = new QPushButton(tr("返回画面"), m_picker);
-    Theme::attachButtonIcon(m_backButton, QStringLiteral("video-back"));
-    connect(m_backButton, &QPushButton::clicked, this, [this] { showPicker(false); });
-    layout->addWidget(m_backButton);
+    outer->addWidget(column, 0, Qt::AlignHCenter);
+    outer->addStretch(1);
 }
 
 void VideoTile::refreshFileList()
@@ -678,9 +781,9 @@ void VideoTile::refreshFileList()
                 meta = tr("在线");
             else
                 meta = tr("缺失");
-            auto *item = new QListWidgetItem(QStringLiteral("%1    %2").arg(entry.name.isEmpty() ? entry.fileName() : entry.name, meta),
-                                             m_fileList);
+            auto *item = new QListWidgetItem(entry.name.isEmpty() ? entry.fileName() : entry.name, m_fileList);
             item->setData(Qt::UserRole, entry.id);
+            item->setData(Qt::UserRole + 1, meta);
             if (!local && entry.remote.isEmpty())
                 item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
         }
@@ -688,9 +791,11 @@ void VideoTile::refreshFileList()
     if (!m_restoreFileId.isEmpty() && !hasSource() && playFileEntry(m_restoreFileId, false))
         m_restoreFileId.clear();
     m_mediaOpened = false;
-    const bool any = m_fileList->count() > 0;
-    m_fileList->setVisible(any);
-    m_fileHint->setVisible(!any);
+    // 文件区里没有视频就不显示列表；最多显示 5 行，多了滚动
+    const int rows = m_fileList->count();
+    m_fileList->setVisible(rows > 0);
+    if (rows > 0)
+        m_fileList->setFixedHeight(qMin(rows, 5) * m_fileList->sizeHintForRow(0));
     layoutOverlays();
 }
 
@@ -1028,6 +1133,8 @@ void VideoTile::takeSnapshot()
 
 void VideoTile::showPicker(bool show)
 {
+    if (show)
+        static_cast<VideoPicker *>(m_picker)->setFrame(hasSource() ? currentFrame() : QImage());
     m_picker->setVisible(show);
     m_backButton->setVisible(hasSource());
     if (show)
@@ -1209,9 +1316,9 @@ void VideoTile::layoutOverlays()
         m_bar->setGeometry(0, area.height() - height, area.width(), height);
     }
     if (m_picker) {
-        const int width = qMin(area.width() - 24, 360);
-        const int height = qMin(area.height() - 24, m_picker->sizeHint().height() + (m_fileList->isVisible() ? 120 : 0));
-        m_picker->setGeometry((area.width() - width) / 2, (area.height() - height) / 2, qMax(width, 0), qMax(height, 0));
+        m_picker->setGeometry(area);
+        if (m_fileList && m_fileList->parentWidget())
+            m_fileList->parentWidget()->setFixedWidth(qMin(480, qMax(0, area.width() - 52)));
     }
     if (m_toast && m_toast->isVisible()) {
         const int width = qMin(area.width() - 24, m_toast->fontMetrics().horizontalAdvance(m_toast->text()) + 32);

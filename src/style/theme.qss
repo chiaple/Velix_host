@@ -1545,25 +1545,32 @@ QWidget#videoControlBar QComboBox#videoRate {
     padding: 0 6px;
 }
 
-QFrame#videoPicker {
-    background: @popupBg;
-    border: 1px solid @strongBorder;
-    border-radius: 10px;
+QPushButton#videoPickerButton {
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0;
+    border-radius: 7px;
+}
+
+QLineEdit#videoUrlInput {
+    padding-top: 0;
+    padding-bottom: 0;
+    border-radius: 7px;
 }
 
 QListWidget#videoFileList {
     background: transparent;
-    border: 1px solid @border;
-    border-radius: 6px;
+    border: none;
 }
 
-QListWidget#videoFileList::item {
-    padding: 6px 8px;
-    border-radius: 4px;
-}
-
-QListWidget#videoFileList::item:hover {
-    background: @rowHoverBg;
+QListWidget#videoFileList::item,
+QListWidget#videoFileList::item:hover,
+QListWidget#videoFileList::item:selected {
+    background: transparent;
+    border: none;
+    padding: 0;
 }
 
 QLabel#videoToast {
