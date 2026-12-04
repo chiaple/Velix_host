@@ -202,6 +202,8 @@ qt_add_library(velixcore STATIC
     src/data/applog.cpp
     src/data/plugincrashguard.h
     src/data/plugincrashguard.cpp
+    src/data/pluginpackage.h
+    src/data/pluginpackage.cpp
     src/data/language.h
     src/data/language.cpp
     src/data/functionscript.h
@@ -434,6 +436,8 @@ qt_add_executable(appVelixHost
     src/ui/shortcuts.cpp
     src/ui/settingsdialog.h
     src/ui/settingsdialog.cpp
+    src/ui/pluginpackagepanel.h
+    src/ui/pluginpackagepanel.cpp
     src/ui/helptext.h
     src/ui/helptext.cpp
     src/ui/waveformview.h
@@ -915,11 +919,15 @@ target_link_libraries(tst_configbundle PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_configbundle COMMAND tst_configbundle)
 
 # 插件例子(examples/plugins/led)：测试里加载它，看插件接口、加载、存取设置都通。不打包进安装包
+include(sdk/cmake/VelixPlugin.cmake)
 add_library(velix_example_led MODULE examples/plugins/led/ledplugin.cpp)
 target_include_directories(velix_example_led PRIVATE sdk/include)
 target_link_libraries(velix_example_led PRIVATE Qt6::Widgets)
 set_target_properties(velix_example_led PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins
                       RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins)
+# 顺便用 SDK 的打包函数生成安装包，测试里拿它安装
+velix_package_plugin(velix_example_led MANIFEST examples/plugins/led/manifest.json
+                     OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-packages)
 # 协议插件、信号处理插件的例子：只用 QtCore
 foreach(example protocol processor)
     add_library(velix_example_${example} MODULE examples/plugins/${example}/${example}plugin.cpp)
@@ -947,7 +955,10 @@ qt_add_executable(tst_plugins tests/tst_plugins.cpp
 target_include_directories(tst_plugins PRIVATE sdk/include)
 target_link_libraries(tst_plugins PRIVATE velixcore Qt6::Widgets Qt6::Test)
 target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins"
-                                               VELIX_TEST_CRASH_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins-crash")
+                                               VELIX_TEST_CRASH_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins-crash"
+                                               VELIX_TEST_PACKAGE_DIR="${CMAKE_BINARY_DIR}/test-packages"
+                                               VELIX_CMAKE_COMMAND="${CMAKE_COMMAND}"
+                                               VELIX_PACK_SCRIPT="${CMAKE_SOURCE_DIR}/sdk/cmake/pack_vxplugin.cmake")
 add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor velix_test_crash)
 add_test(NAME tst_plugins COMMAND tst_plugins)
 

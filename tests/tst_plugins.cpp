@@ -16,6 +16,7 @@
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/plugincrashguard.h"
+#include "data/pluginpackage.h"
 #include "data/pluginregistry.h"
 #include "data/timewindow.h"
 #include "ui/pluginmanager.h"
@@ -55,6 +56,7 @@ private slots:
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
+    void packageInstall();  // .vxplugin：SDK 打包、合并、解析、安装 / 卸载(重启生效)、加载装好的插件
     void crashDetection();  // 加载时、建控件时在插件里崩溃：记下是哪个插件；崩在程序自己的代码里不记；停用的不加载
     void crashChild();      // crashDetection 起的子进程跑这个(有环境变量时才做事)
     void nativeChromeKeepsAncestorsAlien();
@@ -619,6 +621,88 @@ void TestPlugins::protocolAndProcessorPlugins()
     const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
     QVERIFY(missing.isError());
     QVERIFY(missing.toString().contains(QStringLiteral("nope")));
+}
+
+void TestPlugins::packageInstall()
+{
+    const QFileInfoList packages = QDir(QStringLiteral(VELIX_TEST_PACKAGE_DIR)).entryInfoList({QStringLiteral("*.vxplugin")});
+    QCOMPARE(packages.size(), 1);
+    const QString packagePath = packages.first().absoluteFilePath();
+    QVERIFY(packagePath.endsWith(QStringLiteral("velix-example-led-%1.vxplugin").arg(PluginPackage::currentPlatform())));
+
+    PluginPackage::Package package;
+    QString error;
+    QVERIFY2(PluginPackage::parse(packagePath, &package, &error), qPrintable(error));
+    QCOMPARE(package.manifest.id, QStringLiteral("velix-example-led"));
+    QCOMPARE(package.manifest.version, QStringLiteral("1.0.0"));
+    QCOMPARE(package.manifest.permissions, (QStringList{"readChannels", "sendCommands"}));
+    QVERIFY(QLibrary::isLibrary(package.fileName));
+    QVERIFY(package.library.size() > 1000);
+
+    // 另一个平台单独打一个包，再合并：合并后两个平台都在，本机的那份不变
+    QTemporaryDir work;
+    const QString other = work.filePath(QStringLiteral("other.vxplugin"));
+    const QString merged = work.filePath(QStringLiteral("merged.vxplugin"));
+    auto runCMake = [](const QStringList &args) {
+        QProcess cmake;
+        cmake.start(QStringLiteral(VELIX_CMAKE_COMMAND), args + QStringList{"-P", QStringLiteral(VELIX_PACK_SCRIPT)});
+        return cmake.waitForFinished(60000) && cmake.exitCode() == 0;
+    };
+    QVERIFY(!runCMake({"-DVX_OUT=" + other}));  // 缺参数时报错
+    QFile manifest(work.filePath(QStringLiteral("manifest.json")));
+    QVERIFY(manifest.open(QIODevice::WriteOnly));
+    manifest.write(R"({"id": "velix-example-led", "name": "LED"})");
+    manifest.close();
+    QVERIFY(runCMake({"-DVX_MANIFEST=" + manifest.fileName(), "-DVX_LIBRARY=" + manifest.fileName(),
+                      "-DVX_PLATFORM=templeos-x86_64", "-DVX_OUT=" + other}));
+    QVERIFY(runCMake({"-DVX_MERGE=" + packagePath + ";" + other, "-DVX_OUT=" + merged}));
+    PluginPackage::Package both;
+    QVERIFY2(PluginPackage::parse(merged, &both, &error), qPrintable(error));
+    QCOMPARE(both.platforms.size(), 2);
+    QVERIFY(both.platforms.contains(QStringLiteral("templeos-x86_64")));
+    QCOMPARE(both.library, package.library);
+
+    // 安装：先放在 .pending，重启(applyPending)后才换进去、才加载
+    QTemporaryDir root;
+    QVERIFY2(PluginPackage::install(root.path(), package, &error), qPrintable(error));
+    QList<PluginPackage::Installed> list = PluginPackage::installed(root.path());
+    QCOMPARE(list.size(), 1);
+    QVERIFY(list.first().pendingInstall);
+    {
+        PluginManager manager;
+        manager.load({root.path()});
+        QVERIFY(manager.tilePlugins().isEmpty());
+    }
+    PluginPackage::applyPending(root.path());
+    list = PluginPackage::installed(root.path());
+    QCOMPARE(list.size(), 1);
+    QVERIFY(!list.first().pendingInstall);
+    QCOMPARE(list.first().manifest.name, QStringLiteral("LED 指示灯(插件例子)"));
+    {
+        PluginRegistry::clear();
+        PluginManager manager;
+        manager.load({root.path()});
+        QCOMPARE(manager.tilePlugins().size(), 1);
+        QVERIFY2(manager.errors().isEmpty(), qPrintable(manager.errors().join('\n')));
+    }
+
+    // 卸载：重启后删掉
+    PluginPackage::scheduleUninstall(root.path(), package.manifest.id);
+    QVERIFY(PluginPackage::installed(root.path()).first().pendingUninstall);
+    PluginPackage::applyPending(root.path());
+    QVERIFY(PluginPackage::installed(root.path()).isEmpty());
+
+    // 坏的安装包
+    QVERIFY(!PluginPackage::parseData("不是 JSON", &both, &error));
+    QVERIFY(!PluginPackage::parseData(R"({"velixPlugin": 1, "manifest": {"id": "../x"}})", &both, &error));
+    const QByteArray evil = QStringLiteral(R"({"velixPlugin": 1, "manifest": {"id": "ok"}, "binaries": {"%1": {"file": "../evil.so", "data": "AA=="}}})")
+                                .arg(PluginPackage::currentPlatform()).toUtf8();
+    QVERIFY(!PluginPackage::parseData(evil, &both, &error));
+    // 没有本机的版本：能解析(给用户看)，不能安装
+    const QByteArray foreign = R"({"velixPlugin": 1, "manifest": {"id": "ok"}, "binaries": {"templeos-x86_64": {"file": "a", "data": "AA=="}}})";
+    QVERIFY(PluginPackage::parseData(foreign, &both, &error));
+    QVERIFY(both.fileName.isEmpty());
+    QVERIFY(!PluginPackage::install(root.path(), both, &error));
 }
 
 void TestPlugins::crashChild()

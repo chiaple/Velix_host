@@ -14,6 +14,7 @@
 #include "ui/agentpanel.h"
 #include "ui/apppluginhost.h"
 #include "data/plugincrashguard.h"
+#include "data/pluginpackage.h"
 #include "ui/pluginmanager.h"
 #include "ui/pluginmarketplacedialog.h"
 
@@ -981,6 +982,8 @@ void MainWindow::setupCentralArea()
         }
     }
     m_plugins->setDisabled(disabled);
+    // 上次装的、卸载的插件安装包在这时生效(库还没加载，Windows 上也能替换、删除)
+    PluginPackage::applyPending(PluginManager::defaultFolders().value(0));
     if (!safeMode)
         m_plugins->load(PluginManager::defaultFolders());
     m_workspace->setPlugins(m_plugins);

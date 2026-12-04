@@ -54,7 +54,13 @@ void PluginManager::load(const QStringList &folders)
         const QDir dir(folder);
         if (!dir.exists())
             continue;
-        for (const QFileInfo &file : dir.entryInfoList(QDir::Files, QDir::Name)) {
+        // 直接放在文件夹里的库，和安装包装进来的(每个插件一个子文件夹；. 开头的是等待重启的，不加载)
+        QFileInfoList candidates = dir.entryInfoList(QDir::Files, QDir::Name);
+        for (const QString &sub : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (!sub.startsWith(QLatin1Char('.')))
+                candidates += QDir(dir.filePath(sub)).entryInfoList(QDir::Files, QDir::Name);
+        }
+        for (const QFileInfo &file : std::as_const(candidates)) {
             if (!QLibrary::isLibrary(file.fileName()))
                 continue;
             const QString path = QDir::toNativeSeparators(file.absoluteFilePath());

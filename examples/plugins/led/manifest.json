@@ -1,0 +1,9 @@
+{
+    "id": "velix-example-led",
+    "name": "LED 指示灯(插件例子)",
+    "version": "1.0.0",
+    "author": "Velix",
+    "description": "通道数值超过阈值时点亮，点击可发送一条指令。",
+    "apiVersion": 2,
+    "permissions": ["readChannels", "sendCommands"]
+}

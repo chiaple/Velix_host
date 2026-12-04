@@ -1,5 +1,6 @@
 #include "ui/settingsdialog.h"
 #include "ui/pluginmanager.h"
+#include "ui/pluginpackagepanel.h"
 
 #include <algorithm>
 
@@ -591,8 +592,8 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
 QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
 {
     auto *widget = page(tr("插件"),
-                        tr("其他开发者使用插件 SDK 编写的控件，将编译好的动态库(Windows .dll、macOS .dylib)放入插件文件夹，"
-                           "重启后显示在「更多控件…」的「插件」分类中。插件须与上位机使用相同的 Qt 版本和编译器编译。\n"
+                        tr("其他开发者使用插件 SDK 编写的控件、协议和信号处理。点击「安装插件…」选择 .vxplugin 安装包，"
+                           "或将编译好的动态库(Windows .dll、macOS .dylib)放入插件文件夹，重启后控件显示在「更多控件…」的「插件」分类中。\n"
                            "插件可读取通道数据并向设备发送命令：请仅安装可信的插件。"),
                         m_pages);
     auto *layout = qobject_cast<QVBoxLayout *>(widget->layout());
@@ -617,6 +618,7 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         layout->insertWidget(at++, appCard);
     }
     const QString folder = PluginManager::defaultFolders().value(0);
+    layout->insertWidget(at++, new PluginPackagePanel(folder, widget));
     auto *folderRow = new QHBoxLayout;
     auto *folderLabel = new QLabel(tr("插件文件夹：%1").arg(QDir::toNativeSeparators(folder)), widget);
     folderLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
