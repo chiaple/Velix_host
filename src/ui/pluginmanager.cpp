@@ -34,6 +34,38 @@ QStringList PluginManager::defaultFolders()
     return folders;
 }
 
+bool PluginManager::developerMode()
+{
+    return QSettings().value(QStringLiteral("plugins/developerMode"), false).toBool();
+}
+
+void PluginManager::setDeveloperMode(bool on)
+{
+    QSettings().setValue(QStringLiteral("plugins/developerMode"), on);
+}
+
+QStringList PluginManager::developerFolders()
+{
+    return QSettings().value(QStringLiteral("plugins/developerFolders")).toStringList();
+}
+
+void PluginManager::setDeveloperFolders(const QStringList &folders)
+{
+    QSettings settings;
+    if (folders.isEmpty())
+        settings.remove(QStringLiteral("plugins/developerFolders"));
+    else
+        settings.setValue(QStringLiteral("plugins/developerFolders"), folders);
+}
+
+QStringList PluginManager::loadFolders()
+{
+    QStringList folders = developerMode() ? developerFolders() : QStringList();
+    folders += defaultFolders();
+    folders.removeDuplicates();
+    return folders;
+}
+
 QStringList PluginManager::disabledPlugins()
 {
     return QSettings().value(QStringLiteral("plugins/disabled")).toStringList();

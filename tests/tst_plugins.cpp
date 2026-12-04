@@ -61,6 +61,7 @@ private slots:
     void appearanceInterface();
     void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
     void templatePlugin();         // SDK 的插件模板：能加载，拖来通道后显示它、名称换成通道名、存进设置
+    void developerMode();          // 开发者模式：开着时先加载开发文件夹，跟装好的同类型时用开发的版本；关了不加载
     void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
     void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
@@ -493,6 +494,36 @@ void TestPlugins::templatePlugin()
     delete mime;
     QTRY_COMPARE(tile.title(), store.channel(1).name);
     QCOMPARE(tile.pluginWidget()->saveSettings().value("channel").toString(), store.channel(1).name);
+}
+
+void TestPlugins::developerMode()
+{
+    const bool wasOn = PluginManager::developerMode();
+    const QStringList oldFolders = PluginManager::developerFolders();
+    auto restore = qScopeGuard([&] {
+        PluginManager::setDeveloperMode(wasOn);
+        PluginManager::setDeveloperFolders(oldFolders);
+    });
+    const QString dev = QStringLiteral(VELIX_TEST_TEMPLATE_PLUGIN_DIR);
+    PluginManager::setDeveloperFolders({dev});
+    PluginManager::setDeveloperMode(false);
+    QVERIFY(!PluginManager::loadFolders().contains(dev));
+    PluginManager::setDeveloperMode(true);
+    QCOMPARE(PluginManager::loadFolders().value(0), dev);
+    QCOMPARE(PluginManager::loadFolders().mid(1), PluginManager::defaultFolders());
+
+    // 「装好的」同一个插件放在另一个文件夹：开发文件夹先加载，装好的那份报类型名重复、不用
+    QTemporaryDir installed;
+    for (const QFileInfo &file : QDir(dev).entryInfoList(QDir::Files)) {
+        if (QLibrary::isLibrary(file.fileName()))
+            QVERIFY(QFile::copy(file.absoluteFilePath(), installed.filePath(file.fileName())));
+    }
+    PluginManager manager;
+    manager.load({dev, installed.path()});
+    QCOMPARE(manager.loaded().size(), 1);
+    QVERIFY(manager.loaded().constFirst().contains(QDir::toNativeSeparators(dev)));
+    QCOMPARE(manager.errors().size(), 1);
+    QVERIFY(manager.errors().constFirst().contains(QStringLiteral("my-value")));
 }
 
 void TestPlugins::channelDragFromList()

@@ -985,7 +985,7 @@ void MainWindow::setupCentralArea()
     // 上次装的、卸载的插件安装包在这时生效(库还没加载，Windows 上也能替换、删除)
     PluginPackage::applyPending(PluginManager::defaultFolders().value(0));
     if (!safeMode)
-        m_plugins->load(PluginManager::defaultFolders());
+        m_plugins->load(PluginManager::loadFolders());
     m_workspace->setPlugins(m_plugins);
     m_customTiles = new TileExtensionStore(QString(), this);
     m_customTiles->reload();

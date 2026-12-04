@@ -60,9 +60,12 @@ private:
     QWidget *makeLogPage();
     QWidget *makeServerPage(const SettingsActions &actions);
     QWidget *makeAiPage();
+    QWidget *makeDeveloperModeCard(QWidget *parent);
     QWidget *makePluginPage(const SettingsActions &actions);
     std::function<void()> m_applyServer;  // 「应用」「确定」时把服务器页的设置存下来
-    std::function<void()> m_applyAi;      // 「应用」「确定」时把 AI 助手设置存下来
+    std::function<void()> m_applyAi;
+    std::function<void()> m_applyDeveloper;  // 「应用」「确定」时保存开发者模式
+    std::function<bool()> m_applyAll;        // 「应用」做的事：开发者模式的「重新启动」先调它      // 「应用」「确定」时把 AI 助手设置存下来
     int m_aiPageRow = -1;
 
     QListWidget *m_categories = nullptr;

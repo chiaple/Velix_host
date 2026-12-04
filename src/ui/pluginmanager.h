@@ -20,7 +20,15 @@ public:
     explicit PluginManager(QObject *parent = nullptr);
     ~PluginManager() override;
 
-    static QStringList defaultFolders();
+    static QStringList defaultFolders();  // 第一个是安装插件的文件夹
+    // 开发者模式：另外直接加载开发文件夹(插件的编译目录)里的库，不用打包安装。
+    // 开发文件夹先加载：跟装好的插件类型名相同时用正在开发的版本
+    static bool developerMode();
+    static void setDeveloperMode(bool on);
+    static QStringList developerFolders();
+    static void setDeveloperFolders(const QStringList &folders);
+    // 启动时加载哪些文件夹：开发者模式开着时是开发文件夹 + defaultFolders
+    static QStringList loadFolders();
     // 用户停用的插件(本机路径，存在设置里)：插件崩溃后用户选了「停用此插件」的
     static QStringList disabledPlugins();
     static void setDisabledPlugins(const QStringList &paths);

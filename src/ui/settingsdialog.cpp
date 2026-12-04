@@ -64,6 +64,19 @@ QWidget *page(const QString &title, const QString &description, QWidget *parent,
 }
 }
 
+namespace {
+// 重新启动程序(换语言、开发者模式改了插件以后)：先起新的，起来了再退出
+void restartApplication()
+{
+    QTimer::singleShot(0, qApp, [] {
+        QStringList arguments = QCoreApplication::arguments();
+        arguments.removeFirst();
+        if (QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
+            QCoreApplication::quit();
+    });
+}
+} // namespace
+
 SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     : QDialog(parent)
     , m_actions(actions)
@@ -129,6 +142,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
     auto applyAll = [this] {
         if (m_applyServer)
             m_applyServer();
+        if (m_applyDeveloper)
+            m_applyDeveloper();
         if (m_applyAi)
             m_applyAi();
         if (m_timelineSmooth)
@@ -145,14 +160,8 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
                 const auto answer = QMessageBox::question(
                     this, tr("语言"), tr("换语言要重启程序才生效。现在重启吗？"),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-                if (answer == QMessageBox::Yes) {
-                    QTimer::singleShot(0, qApp, [] {
-                        QStringList arguments = QCoreApplication::arguments();
-                        arguments.removeFirst();
-                        if (QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments))
-                            QCoreApplication::quit();
-                    });
-                }
+                if (answer == QMessageBox::Yes)
+                    restartApplication();
             }
         }
         if (m_logFolder) {
@@ -194,6 +203,7 @@ SettingsDialog::SettingsDialog(const SettingsActions &actions, QWidget *parent)
             m_appearance->restore();
     });
     connect(applyButton, &QPushButton::clicked, this, applyAll);
+    m_applyAll = applyAll;
 
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
@@ -663,11 +673,79 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         disabledRow->addWidget(enable, 0, Qt::AlignTop);
         layout->insertLayout(at++, disabledRow);
     }
+    layout->insertWidget(at++, makeDeveloperModeCard(widget));
     auto *safeHint = new QLabel(tr("插件导致程序无法启动时，可在启动时按住 Shift 进入安全模式，本次不加载任何插件。"), widget);
     safeHint->setProperty("role", "note");
     safeHint->setWordWrap(true);
     layout->insertWidget(at++, safeHint);
     return widget;
+}
+
+// 开发者模式：直接加载插件的编译目录，改了代码重新编译、重新启动就能看到(「应用」「确定」时保存，重新启动后生效)
+QWidget *SettingsDialog::makeDeveloperModeCard(QWidget *parent)
+{
+    auto *card = new QFrame(parent);
+    card->setObjectName(QStringLiteral("developerModeCard"));
+    card->setProperty("role", "flowStatus");
+    auto *cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(12, 10, 12, 10);
+    auto *enabled = new QCheckBox(tr("开发者模式"), card);
+    enabled->setChecked(PluginManager::developerMode());
+    auto *note = new QLabel(tr("启动时直接加载下列开发文件夹(插件的编译目录)中的插件库，无需打包安装。"
+                               "重新编译后点击「重新启动」即可看到修改；与已安装插件类型名相同时，优先加载开发文件夹中的版本。"),
+                            card);
+    note->setProperty("role", "note");
+    note->setWordWrap(true);
+    auto *folders = new QListWidget(card);
+    folders->setObjectName(QStringLiteral("developerFolders"));
+    folders->setMaximumHeight(96);
+    for (const QString &folder : PluginManager::developerFolders())
+        folders->addItem(QDir::toNativeSeparators(folder));
+    auto *add = new QPushButton(tr("添加文件夹…"), card);
+    auto *remove = new QPushButton(tr("移除"), card);
+    auto *restart = new QPushButton(tr("重新启动"), card);
+    restart->setProperty("role", "primary");
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    buttons->addWidget(restart);
+    cardLayout->addWidget(enabled);
+    cardLayout->addWidget(note);
+    cardLayout->addWidget(folders);
+    cardLayout->addLayout(buttons);
+
+    m_applyDeveloper = [enabled, folders] {
+        QStringList list;
+        for (int i = 0; i < folders->count(); ++i)
+            list << QDir::fromNativeSeparators(folders->item(i)->text());
+        PluginManager::setDeveloperFolders(list);
+        PluginManager::setDeveloperMode(enabled->isChecked());
+    };
+    auto updateState = [enabled, folders, add, remove] {
+        const bool on = enabled->isChecked();
+        folders->setEnabled(on);
+        add->setEnabled(on);
+        remove->setEnabled(on && folders->currentRow() >= 0);
+    };
+    connect(enabled, &QCheckBox::toggled, this, updateState);
+    connect(folders, &QListWidget::currentRowChanged, this, updateState);
+    connect(add, &QPushButton::clicked, this, [this, folders] {
+        const QString folder = QFileDialog::getExistingDirectory(this, tr("选择插件的编译目录"));
+        if (folder.isEmpty() || !folders->findItems(QDir::toNativeSeparators(folder), Qt::MatchExactly).isEmpty())
+            return;
+        folders->addItem(QDir::toNativeSeparators(folder));
+    });
+    connect(remove, &QPushButton::clicked, this, [folders] { delete folders->takeItem(folders->currentRow()); });
+    // 先保存整个设置窗口(跟「确定」一样)，再重新启动
+    connect(restart, &QPushButton::clicked, this, [this] {
+        if (m_applyAll && m_applyAll()) {
+            accept();
+            restartApplication();
+        }
+    });
+    updateState();
+    return card;
 }
 
 QWidget *SettingsDialog::makeAboutPage()
