@@ -1,6 +1,8 @@
 // 插件：从文件夹加载例子插件(LED)，接口版本对得上；做成控件、读通道、存取设置、发命令都通；
 // 不是插件的文件只记原因、不影响别的
 #include <QDir>
+#include <QLibrary>
+#include <QProcess>
 #include <QFile>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -13,6 +15,7 @@
 #include "comm/pluginprotocol.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/plugincrashguard.h"
 #include "data/pluginregistry.h"
 #include "data/timewindow.h"
 #include "ui/pluginmanager.h"
@@ -52,6 +55,8 @@ private slots:
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
+    void crashDetection();  // 加载时、建控件时在插件里崩溃：记下是哪个插件；崩在程序自己的代码里不记；停用的不加载
+    void crashChild();      // crashDetection 起的子进程跑这个(有环境变量时才做事)
     void nativeChromeKeepsAncestorsAlien();
     void nativeChromeFades();  // 网页控件的名称、✕：原生视图也淡入淡出(平台做不到时直接出现 / 消失)
 };
@@ -614,6 +619,61 @@ void TestPlugins::protocolAndProcessorPlugins()
     const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
     QVERIFY(missing.isError());
     QVERIFY(missing.toString().contains(QStringLiteral("nope")));
+}
+
+void TestPlugins::crashChild()
+{
+    const QString state = qEnvironmentVariable("VELIX_CRASH_STATE");
+    if (state.isEmpty())
+        return;
+    PluginCrashGuard::install(state);
+    PluginManager manager;
+    manager.load({QStringLiteral(VELIX_TEST_CRASH_PLUGIN_DIR)});
+    QCOMPARE(manager.tilePlugins().size(), 1);
+    if (qEnvironmentVariable("VELIX_TEST_CRASH") == QLatin1String("host")) {
+        volatile int *pointer = nullptr;  // 崩在测试程序自己的代码里
+        *pointer = 1;
+    }
+    manager.tilePlugins().first()->createWidget(nullptr, nullptr);
+}
+
+void TestPlugins::crashDetection()
+{
+    QDir folder(QStringLiteral(VELIX_TEST_CRASH_PLUGIN_DIR));
+    const QFileInfoList files = folder.entryInfoList(QDir::Files);
+    QString pluginPath;
+    for (const QFileInfo &file : files)
+        if (QLibrary::isLibrary(file.fileName()))
+            pluginPath = QDir::toNativeSeparators(file.absoluteFilePath());
+    QVERIFY(!pluginPath.isEmpty());
+
+    auto runChild = [](const QString &state, const QString &mode) {
+        QProcess child;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("VELIX_CRASH_STATE"), state);
+        env.insert(QStringLiteral("VELIX_TEST_CRASH"), mode);
+        child.setProcessEnvironment(env);
+        child.start(QCoreApplication::applicationFilePath(), {QStringLiteral("crashChild")});
+        return child.waitForFinished(60000) && (child.exitStatus() == QProcess::CrashExit || child.exitCode() != 0);
+    };
+
+    struct Case { const char *mode; bool recorded; bool duringLoad; };
+    for (const Case &c : {Case{"load", true, true}, Case{"create", true, false}, Case{"host", false, false}}) {
+        QTemporaryDir state;
+        QVERIFY2(runChild(state.path(), QString::fromLatin1(c.mode)), c.mode);
+        PluginCrashGuard::install(state.path());
+        const PluginCrashGuard::Report report = PluginCrashGuard::takeReport();
+        QCOMPARE(report.path, c.recorded ? pluginPath : QString());
+        QCOMPARE(report.duringLoad, c.duringLoad);
+        QVERIFY(PluginCrashGuard::takeReport().path.isEmpty());  // 只报一次
+    }
+
+    // 停用了的不加载
+    PluginManager manager;
+    manager.setDisabled({pluginPath});
+    manager.load({folder.path()});
+    QVERIFY(manager.tilePlugins().isEmpty());
+    QCOMPARE(manager.skipped(), QStringList{pluginPath});
 }
 
 QTEST_MAIN(TestPlugins)

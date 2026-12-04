@@ -644,6 +644,27 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         errorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->insertWidget(at++, errorLabel);
     }
+    // 插件崩溃后停用的：列出来，可以重新启用(下次启动时加载)
+    const QStringList disabled = PluginManager::disabledPlugins();
+    if (!disabled.isEmpty()) {
+        auto *disabledRow = new QHBoxLayout;
+        auto *disabledLabel = new QLabel(tr("已停用：\n%1").arg(disabled.join(QLatin1Char('\n'))), widget);
+        disabledLabel->setWordWrap(true);
+        disabledLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        auto *enable = new QPushButton(tr("全部重新启用"), widget);
+        connect(enable, &QPushButton::clicked, this, [disabledLabel, enable] {
+            PluginManager::setDisabledPlugins({});
+            disabledLabel->setText(tr("已重新启用，下次启动时加载。"));
+            enable->setEnabled(false);
+        });
+        disabledRow->addWidget(disabledLabel, 1);
+        disabledRow->addWidget(enable, 0, Qt::AlignTop);
+        layout->insertLayout(at++, disabledRow);
+    }
+    auto *safeHint = new QLabel(tr("插件导致程序无法启动时，可在启动时按住 Shift 进入安全模式，本次不加载任何插件。"), widget);
+    safeHint->setProperty("role", "note");
+    safeHint->setWordWrap(true);
+    layout->insertWidget(at++, safeHint);
     return widget;
 }
 

@@ -13,6 +13,7 @@
 #include "data/tileextension.h"
 #include "ui/agentpanel.h"
 #include "ui/apppluginhost.h"
+#include "data/plugincrashguard.h"
 #include "ui/pluginmanager.h"
 #include "ui/pluginmarketplacedialog.h"
 
@@ -956,7 +957,32 @@ void MainWindow::setupCentralArea()
     m_workspace->setFileStore(m_files);
     // 插件：启动时扫一遍插件文件夹，读布局之前就要加载好(布局里可能有插件做的控件)
     m_plugins = new PluginManager(this);
-    m_plugins->load(PluginManager::defaultFolders());
+    // 崩溃检测：上次在某个插件里崩溃了，先问用户要不要停用它，再加载。
+    // 启动时按住 Shift 是安全模式：这次一个插件都不加载(插件让程序一启动就崩时用)
+    PluginCrashGuard::install(QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                  .filePath(QStringLiteral("crash")));
+    const PluginCrashGuard::Report crash = PluginCrashGuard::takeReport();
+    const bool safeMode = QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier;
+    QStringList disabled = PluginManager::disabledPlugins();
+    if (!safeMode && !crash.path.isEmpty() && !disabled.contains(crash.path) && QFileInfo::exists(crash.path)) {
+        QMessageBox box;
+        box.setIcon(QMessageBox::Warning);
+        box.setWindowTitle(tr("插件异常"));
+        box.setText(crash.duringLoad ? tr("上次启动时，加载插件「%1」导致程序异常退出。").arg(QFileInfo(crash.path).fileName())
+                                     : tr("上次运行时，插件「%1」发生错误，导致程序异常退出。").arg(QFileInfo(crash.path).fileName()));
+        box.setInformativeText(tr("%1\n\n停用后不再加载此插件，可在「设置」→「插件」中重新启用。").arg(crash.path));
+        QPushButton *disable = box.addButton(tr("停用此插件"), QMessageBox::AcceptRole);
+        box.addButton(tr("继续使用"), QMessageBox::RejectRole);
+        box.setDefaultButton(disable);
+        box.exec();
+        if (box.clickedButton() == disable) {
+            disabled << crash.path;
+            PluginManager::setDisabledPlugins(disabled);
+        }
+    }
+    m_plugins->setDisabled(disabled);
+    if (!safeMode)
+        m_plugins->load(PluginManager::defaultFolders());
     m_workspace->setPlugins(m_plugins);
     m_customTiles = new TileExtensionStore(QString(), this);
     m_customTiles->reload();
@@ -965,8 +991,14 @@ void MainWindow::setupCentralArea()
     m_appPlugins->reload();
     const QStringList retired = m_appPlugins->removeRetiredBuiltIns();
     refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
+    if (safeMode) {
+        qInfo().noquote() << tr("安全模式：启动时按住了 Shift，本次未加载插件");
+        m_console->appendInfo(tr("安全模式：启动时按住了 Shift，本次未加载插件"));
+    }
     for (const QString &line : m_plugins->loaded())
         qInfo().noquote() << tr("已加载插件：%1").arg(line);
+    for (const QString &line : m_plugins->skipped())
+        qInfo().noquote() << tr("已停用的插件，未加载：%1").arg(line);
     for (const QString &line : m_plugins->errors()) {
         qWarning().noquote() << tr("插件加载不了：%1").arg(line);
         m_console->appendInfo(tr("插件加载不了：%1").arg(line));

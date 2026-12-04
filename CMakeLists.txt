@@ -200,6 +200,8 @@ qt_add_library(velixcore STATIC
     src/data/logfile.cpp
     src/data/applog.h
     src/data/applog.cpp
+    src/data/plugincrashguard.h
+    src/data/plugincrashguard.cpp
     src/data/language.h
     src/data/language.cpp
     src/data/functionscript.h
@@ -333,6 +335,7 @@ qt_add_library(velixcore STATIC
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
 target_include_directories(velixcore PUBLIC src sdk/include)  # sdk/include：协议、信号处理插件的公开接口
 target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
+target_link_libraries(velixcore PRIVATE ${CMAKE_DL_LIBS})  # dladdr：插件崩溃检测认出崩在哪个库
 # AI 助手的 API Key 存进系统凭据库(src/ai/secretstore.cpp)：Windows 凭据管理器在 advapi32，macOS 钥匙串在 Security
 if(WIN32)
     # mpr：文件区的 SMB 在线位置用 WNetAddConnection2 登录共享(src/comm/smbremote.cpp)
@@ -925,6 +928,12 @@ foreach(example protocol processor)
     set_target_properties(velix_example_${example} PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins
                           RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins)
 endforeach()
+# 插件崩溃检测的测试插件：单独放一个文件夹，别的测试加载 test-plugins 时不会带上它
+add_library(velix_test_crash MODULE tests/plugins/crashplugin.cpp)
+target_include_directories(velix_test_crash PRIVATE sdk/include)
+target_link_libraries(velix_test_crash PRIVATE Qt6::Widgets)
+set_target_properties(velix_test_crash PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins-crash
+                      RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins-crash)
 qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
@@ -937,8 +946,9 @@ qt_add_executable(tst_plugins tests/tst_plugins.cpp
 )
 target_include_directories(tst_plugins PRIVATE sdk/include)
 target_link_libraries(tst_plugins PRIVATE velixcore Qt6::Widgets Qt6::Test)
-target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins")
-add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor)
+target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins"
+                                               VELIX_TEST_CRASH_PLUGIN_DIR="${CMAKE_BINARY_DIR}/test-plugins-crash")
+add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor velix_test_crash)
 add_test(NAME tst_plugins COMMAND tst_plugins)
 
 qt_add_executable(tst_can tests/tst_can.cpp)

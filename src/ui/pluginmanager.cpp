@@ -5,8 +5,10 @@
 #include <QFileInfo>
 #include <QLibrary>
 #include <QPluginLoader>
+#include <QSettings>
 #include <QStandardPaths>
 
+#include "data/plugincrashguard.h"
 #include "data/pluginregistry.h"
 #include "velix/velixplugin.h"
 
@@ -32,6 +34,20 @@ QStringList PluginManager::defaultFolders()
     return folders;
 }
 
+QStringList PluginManager::disabledPlugins()
+{
+    return QSettings().value(QStringLiteral("plugins/disabled")).toStringList();
+}
+
+void PluginManager::setDisabledPlugins(const QStringList &paths)
+{
+    QSettings settings;
+    if (paths.isEmpty())
+        settings.remove(QStringLiteral("plugins/disabled"));
+    else
+        settings.setValue(QStringLiteral("plugins/disabled"), paths);
+}
+
 void PluginManager::load(const QStringList &folders)
 {
     for (const QString &folder : folders) {
@@ -41,8 +57,16 @@ void PluginManager::load(const QStringList &folders)
         for (const QFileInfo &file : dir.entryInfoList(QDir::Files, QDir::Name)) {
             if (!QLibrary::isLibrary(file.fileName()))
                 continue;
+            const QString path = QDir::toNativeSeparators(file.absoluteFilePath());
+            if (m_disabled.contains(path)) {
+                m_skipped << path;
+                continue;
+            }
             auto *loader = new QPluginLoader(file.absoluteFilePath());
+            // 加载时崩溃(插件的初始化代码出错)：下次启动看到标记还在，就知道是这个插件
+            PluginCrashGuard::beginLoading(path);
             QObject *instance = loader->instance();
+            PluginCrashGuard::endLoading();
             // 一个插件可以同时是控件、协议、信号处理里的一种或几种
             auto *tile = qobject_cast<VelixTilePlugin *>(instance);
             auto *protocol = qobject_cast<VelixProtocolPlugin *>(instance);
@@ -72,6 +96,9 @@ void PluginManager::load(const QStringList &folders)
                 continue;
             }
             m_loaders << loader;
+            // 登记这个库：运行时崩溃在它里面能认出来
+            PluginCrashGuard::registerModule(path, reinterpret_cast<const void *>(
+                                                       QLibrary(file.absoluteFilePath()).resolve("qt_plugin_instance")));
             QStringList kinds;
             if (tile) {
                 m_tiles << tile;
