@@ -1,5 +1,7 @@
 #include "ui/plugintile.h"
 
+#include "ui/channellistmodel.h"
+
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -358,12 +360,11 @@ void PluginTile::hideEvent(QHideEvent *event)
     updateFrameTimer();
 }
 
-// 从侧边栏「通道」拖来的通道(拖的数据是通道名)
-static const char *kChannelMime = "application/x-velix-channel";
+// 从侧边栏「通道」拖来的通道(拖的数据是通道名，见 ChannelListModel::mimeData)
 
 void PluginTile::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (usesVersion3() && m_widget->acceptsChannelDrop() && event->mimeData()->hasFormat(QLatin1String(kChannelMime)))
+    if (usesVersion3() && m_widget->acceptsChannelDrop() && event->mimeData()->hasFormat(ChannelListModel::channelMimeType()))
         event->acceptProposedAction();
     else
         Tile::dragEnterEvent(event);
@@ -371,11 +372,11 @@ void PluginTile::dragEnterEvent(QDragEnterEvent *event)
 
 void PluginTile::dropEvent(QDropEvent *event)
 {
-    if (!usesVersion3() || !m_widget->acceptsChannelDrop() || !event->mimeData()->hasFormat(QLatin1String(kChannelMime))) {
+    if (!usesVersion3() || !m_widget->acceptsChannelDrop() || !event->mimeData()->hasFormat(ChannelListModel::channelMimeType())) {
         Tile::dropEvent(event);
         return;
     }
-    const int channel = m_store->findChannel(QString::fromUtf8(event->mimeData()->data(QLatin1String(kChannelMime))));
+    const int channel = m_store->findChannel(QString::fromUtf8(event->mimeData()->data(ChannelListModel::channelMimeType())));
     if (channel < 0)
         return;
     event->acceptProposedAction();

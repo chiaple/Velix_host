@@ -30,6 +30,10 @@ public:
     // 名字那一列可以改：flags 告诉视图这一格能编辑，改完视图调 setData 把新名字交回来
     Qt::ItemFlags flags(const QModelIndex &index) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
+    // 拖动：通道可以拖到接收通道的控件上(插件控件)，拖的数据是第一个选中通道的名字
+    static QString channelMimeType() { return QStringLiteral("application/x-velix-channel"); }
+    QStringList mimeTypes() const override;
+    QMimeData *mimeData(const QModelIndexList &indexes) const override;
 
     // 刷新数值列。由定时器调用，每秒十来次就够了，人眼也看不过来；无新数据时跳过
     void refreshValues(bool force = false);

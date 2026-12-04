@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QFont>
 #include <QFontDatabase>
+#include <QMimeData>
 
 #include <algorithm>
 #include <cmath>
@@ -307,7 +308,7 @@ Qt::ItemFlags ChannelListModel::flags(const QModelIndex &index) const
         return Qt::ItemIsEnabled;  // 只读，也不能选(不能拖到波形上)
     if (channelIndexAt(index.row()) < 0)
         return Qt::NoItemFlags;
-    Qt::ItemFlags flags = QAbstractTableModel::flags(index);
+    Qt::ItemFlags flags = QAbstractTableModel::flags(index) | Qt::ItemIsDragEnabled;
     if (index.column() == NameColumn || index.column() == UnitColumn)
         flags |= Qt::ItemIsEditable;
     return flags;
@@ -332,6 +333,28 @@ bool ChannelListModel::setData(const QModelIndex &index, const QVariant &value, 
         return true;
     }
     return false;
+}
+
+QStringList ChannelListModel::mimeTypes() const
+{
+    return {channelMimeType()};
+}
+
+QMimeData *ChannelListModel::mimeData(const QModelIndexList &indexes) const
+{
+    // 选中一行时每一列都在里面：取最上面的那个通道
+    int row = -1;
+    for (const QModelIndex &index : indexes) {
+        if (channelIndexAt(index.row()) >= 0 && (row < 0 || index.row() < row))
+            row = index.row();
+    }
+    if (row < 0)
+        return nullptr;
+    auto *mime = new QMimeData;
+    const QString name = m_store->channel(channelIndexAt(row)).name;
+    mime->setData(channelMimeType(), name.toUtf8());
+    mime->setText(name);
+    return mime;
 }
 
 QVariant ChannelListModel::headerData(int section, Qt::Orientation orientation, int role) const

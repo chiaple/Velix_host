@@ -23,6 +23,7 @@
 #include "data/pluginpackage.h"
 #include "data/pluginregistry.h"
 #include "data/timewindow.h"
+#include "ui/channellistmodel.h"
 #include "ui/pluginmanager.h"
 #include "ui/plugintile.h"
 #include "ui/nativeclip.h"
@@ -38,6 +39,8 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTableView>
+#include <QHBoxLayout>
 #include <QMenu>
 
 #include <QScopeGuard>
@@ -57,6 +60,7 @@ private slots:
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
     void appearanceInterface();
     void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
+    void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
     void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
@@ -463,6 +467,55 @@ void TestPlugins::appearanceInterface()
     QVERIFY(old.widget->titles.isEmpty());
 }
 
+void TestPlugins::channelDragFromList()
+{
+    if (QGuiApplication::platformName() != QLatin1String("xcb"))
+        QSKIP("真拖动要在 xcb 平台下跑：xvfb-run tst_plugins -platform xcb channelDragFromList");
+    ChannelStore store;
+    store.appendFrames({{1.0f, 2.0f}});
+    QWidget window;
+    auto *layout = new QHBoxLayout(&window);
+    auto *table = new QTableView;
+    auto *model = new ChannelListModel(&store, table);
+    table->setModel(model);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setDragEnabled(true);
+    table->setDragDropMode(QAbstractItemView::DragOnly);
+    table->setDefaultDropAction(Qt::CopyAction);
+    RecordingPlugin plugin;
+    auto *tile = new PluginTile(QStringLiteral("记录 1"), &plugin, &store);
+    CommandStore commands;
+    Automation::AutomationStore automation;
+    FileStore files;
+    QTemporaryDir folder;
+    tile->setServices(&commands, &automation, &files, folder.path());
+    layout->addWidget(table);
+    layout->addWidget(tile);
+    window.resize(800, 400);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    // 拖第 2 个通道：按下、移动超过拖动距离后 QDrag::exec 开始自己的事件循环，后面的移动、松开用定时器在里面发
+    const QRect rect = table->visualRect(model->index(1, ChannelListModel::NameColumn));
+    QWidget *source = table->viewport();
+    const QPoint start = rect.center();
+    const QPoint target = tile->mapTo(&window, tile->rect().center());
+    QTest::mousePress(source, Qt::LeftButton, {}, start);
+    bool released = false;
+    QTimer::singleShot(100, &window, [&] {
+        for (int step = 1; step <= 5; ++step) {
+            const QPoint pos = source->mapTo(&window, start) + (target - source->mapTo(&window, start)) * step / 5;
+            QTest::mouseMove(&window, pos);
+            QTest::qWait(20);
+        }
+        QTest::mouseRelease(&window, Qt::LeftButton, {}, target);
+        released = true;
+    });
+    QTest::mouseMove(source, start + QPoint(QApplication::startDragDistance() + 5, 0));
+    QTRY_VERIFY(released);
+    QTRY_COMPARE(plugin.widget->dropped, QList<int>{1});
+}
+
 void TestPlugins::settingsForm()
 {
     const QJsonArray form{
@@ -741,7 +794,7 @@ void TestPlugins::version3Interface()
     auto *mime = new QMimeData;
     mime->setData(QStringLiteral("application/x-velix-channel"), store.channel(0).name.toUtf8());
     // 拖放的事件只能在真拖动时经 QApplication 送到(见 docs/dev-notes.md)，这里直接调；真拖动的测试在 tst_channelpanel
-    QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QDragEnterEvent enter(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
     tile.dragEnterEvent(&enter);
     QVERIFY(enter.isAccepted());
     QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);

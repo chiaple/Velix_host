@@ -119,6 +119,10 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setObjectName(QStringLiteral("channelTable"));
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    // 通道可以拖到接收通道的插件控件上
+    table->setDragEnabled(true);
+    table->setDragDropMode(QAbstractItemView::DragOnly);
+    table->setDefaultDropAction(Qt::CopyAction);
     table->setMouseTracking(true);
     table->viewport()->setMouseTracking(true);
     auto *hoverDelegate = new RowHoverDelegate(table);

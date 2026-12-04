@@ -947,6 +947,7 @@ qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/nativeclip.cpp src/ui/nativeclip.h
     src/ui/plugintile.cpp src/ui/plugintile.h
+    src/ui/channellistmodel.cpp src/ui/channellistmodel.h
     src/ui/settingsformdialog.cpp src/ui/settingsformdialog.h
     src/ui/pluginmanager.cpp src/ui/pluginmanager.h
     src/ui/theme.cpp src/ui/theme.h
