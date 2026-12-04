@@ -252,6 +252,7 @@ public:
     QWidget *content = nullptr;  // 按钮和列表那一栏：毛玻璃围着它
 
     // frame：画面上正在显示的那张图(已经缩放好、带设备像素比，跟画面一样居中摆)
+    QSize frameSize() const { return m_frame.size(); }
     void setFrame(const QImage &frame)
     {
         m_frame = frame;
@@ -275,7 +276,8 @@ protected:
             m_layerTint = tint;
             m_layer = composeLayer(around, tint);
         }
-        painter.drawImage(0, 0, m_layer);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.drawImage(rect(), m_layer);
     }
 
 private:
@@ -299,7 +301,7 @@ private:
                 g.setColorAt(1.0 - offset, c);
             };
             set(1.0, 0.0);
-            const int steps = 8;
+            const int steps = 16;  // 段数少了深色底上看得出一圈圈的
             for (int i = 0; i <= steps; ++i) {
                 const double t = double(i) / steps;
                 set(gone - (gone - full) * t, t * t * (3 - 2 * t));
@@ -313,34 +315,33 @@ private:
         mask.fillRect(image.rect(), gradient(box.top(), box.bottom(), false, 1.0));
     }
 
+    // 按逻辑分辨率合成(Retina 上像素少四分之三)：毛玻璃本来就是模糊的，放大画看不出区别，
+    // 拖动缩放控件时每变一次大小都要重算，省下来的时间就是不卡
     QImage composeLayer(const QRect &around, QColor tint) const
     {
-        const qreal dpr = devicePixelRatioF();
         const QRect box = around.adjusted(-kPad, -kPad, kPad, kPad);
         const int extent = qBound(40, int(qMin(width(), height()) * 0.18), kMaxExtent);
-        QImage layer(size() * dpr, QImage::Format_ARGB32_Premultiplied);
-        layer.setDevicePixelRatio(dpr);
+        QImage layer(size(), QImage::Format_ARGB32_Premultiplied);
         layer.fill(Qt::transparent);
         QPainter painter(&layer);
-        const qreal frameDpr = m_frame.devicePixelRatio();
-        const QSizeF frameSize = QSizeF(m_frame.size()) / frameDpr;
-        const QPointF origin((width() - frameSize.width()) / 2, (height() - frameSize.height()) / 2);
+        const QSize frameSize = (QSizeF(m_frame.size()) / m_frame.devicePixelRatio()).toSize();
+        QImage frame = m_frame.scaled(frameSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        frame.setDevicePixelRatio(1.0);
+        const QPoint origin((width() - frameSize.width()) / 2, (height() - frameSize.height()) / 2);
         // 跟控制栏的毛玻璃同样几层：模糊半径(逻辑像素)、完全显示到哪、到哪消失
         static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
         for (const auto &spec : layers) {
             QImage blur(layer.size(), QImage::Format_ARGB32_Premultiplied);
-            blur.setDevicePixelRatio(dpr);
             blur.fill(Qt::transparent);
             {
                 QPainter p(&blur);
-                p.drawImage(origin, blurred(m_frame, spec[0] * frameDpr));
+                p.drawImage(origin, blurred(frame, spec[0]));
             }
             applyFalloff(blur, box, extent, spec[1], spec[2]);
             painter.drawImage(0, 0, blur);
         }
         // 底色：按钮那一栏后面最深(0.45，比控制栏的淡一点，画面还透得出来)，往外渐渐变淡
         QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
-        shade.setDevicePixelRatio(dpr);
         shade.fill(tint);
         applyFalloff(shade, box, extent, 0.0, 1.0, 0.45);
         painter.drawImage(0, 0, shade);
@@ -1128,6 +1129,13 @@ void VideoTile::frameReady()
         source = m_state->sourceSize;
     }
     m_surface->update();
+    // 选视频时控件缩放了：画面按新大小重新缩放过，毛玻璃也换成新的那张，不然对不上。
+    // 大小没变就不换(片子还在放时不用每帧重算毛玻璃)
+    if (m_picker->isVisible()) {
+        auto *picker = static_cast<VideoPicker *>(m_picker);
+        if (picker->frameSize() != m_surface->image.size())
+            picker->setFrame(m_surface->image);
+    }
     if (!m_ratioRequested && source.isValid()) {
         m_ratioRequested = true;
         requestRatio();
