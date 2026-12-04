@@ -271,27 +271,18 @@
       padding: 8px 10px;
       opacity: 0;
       pointer-events: none;
-      background: color-mix(in srgb, var(--glass-tint) 55%, transparent);
-      /* 模糊也跟着渐变：只淡化透明度时，WebKit 会在最后一刻把模糊整块撤掉，看起来是突变 */
-      -webkit-backdrop-filter: blur(0px) saturate(100%);
-      backdrop-filter: blur(0px) saturate(100%);
-      transition: opacity 0.8s ease, -webkit-backdrop-filter 0.8s ease, backdrop-filter 0.8s ease;
+      transition: opacity 0.8s ease;
     }
 
     /* 托着控件的名字(左上)和关闭按钮(右上) */
-    /* 毛玻璃靠视频那一侧逐渐变淡，跟画面之间没有硬边 */
     .overlay-top {
       top: 0;
       height: 46px;
       padding: 0;
-      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0.18) 88%, transparent 100%);
-      mask-image: linear-gradient(to bottom, #000 0%, #000 45%, rgba(0, 0, 0, 0.55) 70%, rgba(0, 0, 0, 0.18) 88%, transparent 100%);
     }
 
     .overlay-bottom {
       padding-top: 22px;
-      -webkit-mask-image: linear-gradient(to top, #000 0%, #000 68%, rgba(0, 0, 0, 0.55) 84%, rgba(0, 0, 0, 0.18) 94%, transparent 100%);
-      mask-image: linear-gradient(to top, #000 0%, #000 68%, rgba(0, 0, 0, 0.55) 84%, rgba(0, 0, 0, 0.18) 94%, transparent 100%);
       padding-right: 22px;
       bottom: 0;
       flex-direction: column;
@@ -303,23 +294,77 @@
     .stage:hover .overlay-bottom {
       opacity: 1;
       pointer-events: auto;
-      -webkit-backdrop-filter: blur(18px) saturate(160%);
-      backdrop-filter: blur(18px) saturate(160%);
       transition-duration: 0.25s;
     }
 
+    /* 毛玻璃(顶部、底部各一块)：渐进模糊，靠近边缘最模糊，往画面中间越来越清楚，没有分界线。
+       做法：叠几层模糊程度不同的玻璃，每层只在自己那一段显示(遮罩)，再盖一层渐变底色。
+       毛玻璃不放在顶栏 / 底栏里面：淡入淡出改的是透明度，透明度不是 1 的元素里的模糊取不到后面的视频；
+       淡入淡出改的是 --glass-on(0~1)，模糊程度和底色一起跟着变，不会在最后一刻突然撤掉 */
+    @property --glass-on {
+      syntax: '<number>';
+      inherits: true;
+      initial-value: 0;
+    }
+    .glass {
+      position: absolute;
+      left: 0;
+      right: 0;
+      z-index: 3;
+      pointer-events: none;
+      --glass-on: 0;
+      visibility: hidden;
+      transition: --glass-on 0.8s ease, visibility 0s linear 0.8s;
+    }
+    .stage:hover .glass {
+      --glass-on: 1;
+      visibility: visible;
+      transition: --glass-on 0.25s ease, visibility 0s linear 0s;
+    }
+    .glass-top { top: 0; height: 64px; }
+    .glass-bottom { bottom: 0; height: var(--glass-bottom-h, 120px); }
+    .glass > i {
+      position: absolute;
+      inset: 0;
+      -webkit-backdrop-filter: blur(calc(var(--k) * var(--glass-on))) saturate(calc(1 + 0.25 * var(--glass-on)));
+      backdrop-filter: blur(calc(var(--k) * var(--glass-on))) saturate(calc(1 + 0.25 * var(--glass-on)));
+      -webkit-mask-image: linear-gradient(var(--dir), #000 0%, #000 var(--a), transparent var(--b));
+      mask-image: linear-gradient(var(--dir), #000 0%, #000 var(--a), transparent var(--b));
+    }
+    .glass > i:nth-child(1) { --k: 2px;  --a: 70%; --b: 100%; }
+    .glass > i:nth-child(2) { --k: 4px;  --a: 52%; --b: 86%; }
+    .glass > i:nth-child(3) { --k: 8px;  --a: 36%; --b: 72%; }
+    .glass > i:nth-child(4) { --k: 14px; --a: 22%; --b: 58%; }
+    .glass-top { --dir: to bottom; }
+    .glass-bottom { --dir: to top; }
+    /* 底色：按缓动曲线变淡(不是直线)，眼睛看不出从哪儿开始变 */
+    .glass > b {
+      position: absolute;
+      inset: 0;
+      opacity: var(--glass-on);
+      background: linear-gradient(var(--dir),
+        color-mix(in srgb, var(--glass-tint) 58%, transparent) 0%,
+        color-mix(in srgb, var(--glass-tint) 55%, transparent) 19%,
+        color-mix(in srgb, var(--glass-tint) 49%, transparent) 34%,
+        color-mix(in srgb, var(--glass-tint) 41%, transparent) 47%,
+        color-mix(in srgb, var(--glass-tint) 32%, transparent) 58%,
+        color-mix(in srgb, var(--glass-tint) 23%, transparent) 68%,
+        color-mix(in srgb, var(--glass-tint) 15%, transparent) 77%,
+        color-mix(in srgb, var(--glass-tint) 8%, transparent) 85%,
+        color-mix(in srgb, var(--glass-tint) 3%, transparent) 93%,
+        transparent 100%);
+    }
+
     /* 控件正在改变大小(适应视频比例的动画、拖动缩放)：模糊每一帧都要重算，最费时间。
-       这期间换成不模糊、底色稍浓的玻璃，停下后模糊再渐渐回来 */
-    body.resizing .overlay-top,
-    body.resizing .overlay-bottom,
-    body.resizing .ctl-btn {
+       这期间只留渐变底色，停下后模糊再渐渐回来 */
+    body.resizing .glass > i {
       -webkit-backdrop-filter: none !important;
       backdrop-filter: none !important;
-      transition: none !important;
     }
+    body.resizing .glass,
     body.resizing .overlay-top,
     body.resizing .overlay-bottom {
-      background: color-mix(in srgb, var(--glass-tint) 78%, transparent);
+      transition: none !important;
     }
 
     .ctl-btn.icon {
@@ -364,7 +409,6 @@
       font-size: 11px;
       cursor: pointer;
       white-space: nowrap;
-      backdrop-filter: blur(6px);
       outline: none;
     }
 
@@ -469,6 +513,9 @@
 <body>
   <div id="stage" class="stage" tabindex="0">
     <video id="video" playsinline preload="metadata"></video>
+
+    <div class="glass glass-top"><i></i><i></i><i></i><i></i><b></b></div>
+    <div class="glass glass-bottom"><i></i><i></i><i></i><i></i><b></b></div>
 
     <!-- 顶部只是一条毛玻璃，托着控件的名字和关闭按钮(名字跟着视频名) -->
     <div class="overlay-top"></div>
@@ -1039,6 +1086,14 @@
           }
         }
       }
+      // 底部毛玻璃比控制栏高一截，往上渐渐消失
+      var overlayBottom = document.querySelector('.overlay-bottom');
+      function syncGlassHeight() {
+        document.querySelector('.glass-bottom').style.setProperty('--glass-bottom-h', (overlayBottom.offsetHeight + 34) + 'px');
+      }
+      if (window.ResizeObserver) new ResizeObserver(syncGlassHeight).observe(overlayBottom);
+      syncGlassHeight();
+
       // 改变大小期间关掉模糊(见 body.resizing)，最后一次改变 160ms 后恢复
       var resizeTimer = 0;
       window.addEventListener('resize', function () {
