@@ -22,6 +22,7 @@
 
 #include <QByteArray>
 #include <QJsonArray>
+#include <QStringList>
 #include <QColor>
 #include <QJsonObject>
 #include <QSize>
@@ -36,7 +37,8 @@
 // 有不兼容的改动时把 VELIX_PLUGIN_API_MIN_VERSION 也提上来
 // 第 2 版：数据接口(历史数据、示波器显示的那一段、Δt、连接状态)和数据通知(新数据、清空、通道变了、收到文字 / 字节……)；
 //         外观(名称默认怎么显示、改名、最小尺寸、长宽比、淡入淡出、主题切换、右键菜单)；标准设置表单
-#define VELIX_PLUGIN_API_VERSION 2
+// 第 3 版：显示刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放
+#define VELIX_PLUGIN_API_VERSION 3
 #define VELIX_PLUGIN_API_MIN_VERSION 1
 
 class QMenu;
@@ -168,6 +170,43 @@ public:
     virtual double chromeOpacity() const = 0;
     // 鼠标停在控件上不动时，可以先把名称这些淡出(视频播放器放着片子时就是这样)；鼠标一动设回 false
     virtual void setChromeIdle(bool idle) = 0;
+
+    // ---- 第 3 版 ----
+    // 显示刷新：on 为 true 时，屏幕每刷新一次调一次 VelixTileWidget::displayFrame(跟示波器同一个节拍，
+    // macOS 上按屏幕实际刷新率)。做动画、平滑滚动用，不用自己开定时器；不用了设回 false 省电。
+    // 控件看不见(切到别的页面)时不调
+    virtual void requestFrames(bool on) = 0;
+
+    // 变量(侧边栏「自动化」里定义的，流程、规则共用)。值都是文字
+    virtual QStringList variableNames() const = 0;
+    virtual QString variable(const QString &name) const = 0;  // 没有这个变量返回空
+    // 改变量的值：只能改已定义的(插件不能新建变量)。改了以后流程、规则、其他控件读到的都是新值，
+    // 重启也在(跟滑条控件绑定变量一样)。没有这个变量、值不合规定(下拉选项、数字范围)返回 false
+    virtual bool setVariable(const QString &name, const QString &value) = 0;
+
+    // 侧边栏「指令」里存的指令：按名字发送(跟点指令一样，十六进制、行尾都按指令的设置)。
+    // 跟手动发送一样遵守「流程运行期间手动发送」的设置。没有这个指令、格式有误返回 false
+    virtual QStringList commandNames() const = 0;
+    virtual bool sendStoredCommand(const QString &name) = 0;
+
+    // 流程：按名字运行、停止正在运行的流程。runningFlow 是正在运行的流程名，没有运行时是空
+    virtual QStringList flowNames() const = 0;
+    virtual bool runFlow(const QString &name) = 0;
+    virtual void stopFlow() = 0;
+    virtual QString runningFlow() const = 0;
+
+    // 文件区(侧边栏「文件」，属于这台电脑)
+    virtual QStringList fileNames() const = 0;
+    // 文件在本机的完整路径；没有这个文件、在线文件还没下载返回空
+    virtual QString filePath(const QString &name) const = 0;
+    // 把数据存成文件放进文件区(存在软件数据文件夹里，文件区里的名字是 fileName)；同名的覆盖。
+    // 返回 false 时 error 写原因
+    virtual bool saveFile(const QString &fileName, const QByteArray &data, QString *error = nullptr) = 0;
+
+    // 提示和日志：showMessage 在窗口底部状态栏显示一会儿(error 为 true 时同时写进终端，红色)；
+    // log 写进终端和运行日志，用来记录插件做了什么、排查问题
+    virtual void showMessage(const QString &text, bool error = false) = 0;
+    virtual void log(const QString &text) = 0;
 };
 
 // 插件做的控件本体：普通的 QWidget，上位机把它放进控件卡片里(标题栏、拖动、关闭由上位机管)。
@@ -182,6 +221,10 @@ public:
 //   按钮：primary(主要操作，蓝底)、dangerButton(危险操作，红色)；size 属性设 "small" 是小号按钮 / 下拉框
 //   文字：sectionTitle(小标题)、note(一项设置下面的灰色说明)、hintError(红色的出错说明)、bigValue + unit(大号数值和单位)
 // 自己用 QPainter 画的部分用 VelixHost::themeColor 取色，主题切换时 themeChanged 里重画。
+// 不要给自己铺底色：控件的卡片(背景、边框、圆角、不透明度、毛玻璃)由上位机画，插件内容透明叠在上面，
+// 用户调低「控件不透明度」时跟别的控件一样透出背景。Qt 的部件默认就是透明的，不自己填背景即可；
+// 确实要实心的区域(画面外的黑边这种)用 themeColor 取主题里的颜色，不写死。
+// 数据本身的颜色(曲线、状态灯的红黄绿、色阶)可以自己定；文字、边框这些界面颜色一律用主题色。
 // 名称、✕、缩放把手由上位机画在控件上面，插件去不掉，也不用留位置
 class VelixTileWidget : public QWidget
 {
@@ -222,6 +265,19 @@ public:
     // 用户点「保存」时检查填的值(saveSettings 的内容加上表单里改的)：不合理就返回一句说明，
     // 窗口不关、把这句话显示在下面(比如「最大值要比最小值大」)；没问题返回空
     virtual QString checkSettings(const QJsonObject &settings) const { Q_UNUSED(settings) return {}; }
+
+    // ---- 第 3 版 ----
+    virtual void displayFrame() {}  // 屏幕刷新了一次(先调 VelixHost::requestFrames(true))
+    // 变量的值变了(流程、其他控件、用户改的都算；自己 setVariable 改的也通知)
+    virtual void variableChanged(const QString &name, const QString &value) { Q_UNUSED(name) Q_UNUSED(value) }
+    // 流程开始 / 结束：running 是正在运行的流程名，结束时是空
+    virtual void flowStateChanged(const QString &running) { Q_UNUSED(running) }
+    virtual void commandsChanged() {}  // 指令列表变了(新增、改名、删除)
+    virtual void filesChanged() {}     // 文件区变了
+
+    // 通道拖放：返回 true 时，用户可以从侧边栏「通道」把通道拖到控件上，放下时调 channelDropped
+    virtual bool acceptsChannelDrop() const { return false; }
+    virtual void channelDropped(int channel) { Q_UNUSED(channel) }
 };
 
 // 控件插件

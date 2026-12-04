@@ -627,6 +627,7 @@ void MainWindow::connectAutomation()
         m_suppressedRules.clear();
         if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
             m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
+        m_workspace->setRunningFlow(running ? m_runningFlowName : QString());  // 插件控件收
         m_flowPanel->setRunState(running, m_runner->currentPath(), m_runner->currentFlowId());
     });
     connect(m_runner, &Automation::FlowRunner::finished, this,
@@ -760,4 +761,18 @@ void MainWindow::connectSending()
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
     connect(m_workspace, &Workspace::flowRequested, this,
             [this](const QString &id) { startFlow(id); });
+    // 插件控件(第 3 版)：停止流程、提示、日志
+    connect(m_workspace, &Workspace::flowStopRequested, this, [this] {
+        if (m_runner->isRunning())
+            m_runner->stop();
+    });
+    connect(m_workspace, &Workspace::pluginMessage, this, [this](const QString &text, bool error) {
+        statusBar()->showMessage(text, error ? 8000 : 4000);
+        if (error)
+            m_console->appendAutomation(text, QStringLiteral("error"));
+    });
+    connect(m_workspace, &Workspace::pluginLog, this, [this](const QString &tile, const QString &text) {
+        qInfo().noquote() << tr("插件控件「%1」：%2").arg(tile, text);
+        m_console->appendInfo(tr("「%1」%2").arg(tile, text));
+    });
 }

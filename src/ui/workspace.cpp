@@ -1,4 +1,6 @@
 #include "ui/workspace.h"
+
+#include <QStandardPaths>
 #include "data/filestore.h"
 #include "ui/tilecatalogdialog.h"
 #include "ui/tileusage.h"
@@ -735,6 +737,14 @@ void Workspace::setConsole(ConsolePanel *console)
     });
 }
 
+void Workspace::setRunningFlow(const QString &name)
+{
+    if (name == m_runningFlow)
+        return;
+    m_runningFlow = name;
+    emit runningFlowChanged(name);
+}
+
 void Workspace::setConnectionState(bool connected, bool connecting, const QString &description)
 {
     m_connectionState = QJsonObject{
@@ -775,6 +785,23 @@ Tile *Workspace::createTile(const QString &typeName)
         {
             auto *pluginTile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store, m_window);
             pluginTile->setConnectionState(m_connectionState);
+            // 第 3 版：指令、变量和流程、文件区。插件存的文件放在数据文件夹的 plugin-files/<插件类型名>/
+            pluginTile->setServices(m_commands, m_automation, m_files,
+                                    QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                                        .filePath(QStringLiteral("plugin-files")));
+            pluginTile->setRunningFlow(m_runningFlow);
+            connect(this, &Workspace::runningFlowChanged, pluginTile, &PluginTile::setRunningFlow);
+            connect(pluginTile, &PluginTile::flowRequested, this, [this, pluginTile](const QString &id) {
+                if (isOpenTile(pluginTile))
+                    emit flowRequested(id);
+            });
+            connect(pluginTile, &PluginTile::flowStopRequested, this, [this, pluginTile] {
+                if (isOpenTile(pluginTile))
+                    emit flowStopRequested();
+            });
+            connect(pluginTile, &PluginTile::messageRequested, this, &Workspace::pluginMessage);
+            connect(pluginTile, &PluginTile::logRequested, this,
+                    [this, pluginTile](const QString &text) { emit pluginLog(pluginTile->title(), text); });
             if (pluginTile->receivesNotifications()) {
                 connect(this, &Workspace::connectionStateChanged, pluginTile, &PluginTile::setConnectionState);
                 connect(this, &Workspace::deviceTextReceived, pluginTile, &PluginTile::deliverText);

@@ -1,6 +1,7 @@
 // 插件：从文件夹加载例子插件(LED)，接口版本对得上；做成控件、读通道、存取设置、发命令都通；
 // 不是插件的文件只记原因、不影响别的
 #include <QDir>
+#include <QMimeData>
 #include <QLibrary>
 #include <QProcess>
 #include <QFile>
@@ -15,6 +16,9 @@
 #include "comm/pluginprotocol.h"
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
+#include "data/filestore.h"
+#include "data/commandstore.h"
+#include "automation/automationstore.h"
 #include "data/plugincrashguard.h"
 #include "data/pluginpackage.h"
 #include "data/pluginregistry.h"
@@ -52,6 +56,7 @@ private slots:
     void notificationsCoalesce();  // 第 2 版：新数据合并着通知；清空、通道、文字、字节、连接
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
     void appearanceInterface();
+    void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
     void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
@@ -88,6 +93,18 @@ public:
     void themeChanged() override { ++themes; }
     void titleChanged(const QString &title) override { titles.append(title); }
     void fillContextMenu(QMenu *menu) override { menu->addAction(QStringLiteral("清零")); }
+    // 第 3 版
+    int frames3 = 0, commandChanges = 0, fileChanges = 0;
+    QStringList variables, flowStates;
+    QList<int> dropped;
+    bool acceptDrop = true;
+    void displayFrame() override { ++frames3; }
+    void variableChanged(const QString &name, const QString &value) override { variables << name + "=" + value; }
+    void flowStateChanged(const QString &running) override { flowStates << running; }
+    void commandsChanged() override { ++commandChanges; }
+    void filesChanged() override { ++fileChanges; }
+    bool acceptsChannelDrop() const override { return acceptDrop; }
+    void channelDropped(int channel) override { dropped << channel; }
 };
 
 class RecordingPlugin : public VelixTilePlugin
@@ -117,6 +134,8 @@ public:
     using PluginTile::PluginTile;
     using PluginTile::chromeOpacityChanged;
     using PluginTile::fillContextMenu;
+    using PluginTile::dragEnterEvent;
+    using PluginTile::dropEvent;
     void openSettingsNow() { openSettings(); }
 };
 
@@ -621,6 +640,125 @@ void TestPlugins::protocolAndProcessorPlugins()
     const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
     QVERIFY(missing.isError());
     QVERIFY(missing.toString().contains(QStringLiteral("nope")));
+}
+
+void TestPlugins::version3Interface()
+{
+    ChannelStore store;
+    store.appendFrames({{1.0f}});
+    CommandStore commands;
+    Command stop;
+    stop.name = QStringLiteral("停止");
+    stop.content = QStringLiteral("STOP");
+    commands.add(stop);
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{
+        {"variables", QJsonObject{{"SPEED", "10"}}},
+        {"flows", QJsonArray{QJsonObject{{"id", "boot"}, {"name", "启动"},
+                                         {"steps", QJsonArray{QJsonObject{{"type", "delay"}, {"ms", 10}}}}}}},
+    };
+    QVERIFY2(automation.load(config, &commands, &errors), qPrintable(errors.join('\n')));
+    FileStore files;
+    QTemporaryDir folder;
+
+    RecordingPlugin plugin;
+    ExposedPluginTile tile(QStringLiteral("记录 1"), &plugin, &store);
+    tile.setServices(&commands, &automation, &files, folder.path());
+    RecordingWidget *widget = plugin.widget;
+    VelixHost *host = plugin.host;
+    QVERIFY(tile.usesVersion3());
+
+    // 指令：按名字发，跟按钮一样走 commandRequested
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QCOMPARE(host->commandNames(), QStringList{QStringLiteral("停止")});
+    QVERIFY(host->sendStoredCommand(QStringLiteral("停止")));
+    QVERIFY(!host->sendStoredCommand(QStringLiteral("没有")));
+    QCOMPARE(sent.count(), 1);
+    QCOMPARE(sent.first().first().toByteArray(), QByteArray("STOP\r\n"));
+    commands.add(Command{});
+    QCOMPARE(widget->commandChanges, 1);
+
+    // 变量：读、改(只能改已定义的)、改了通知
+    QCOMPARE(host->variableNames(), QStringList{QStringLiteral("SPEED")});
+    QCOMPARE(host->variable(QStringLiteral("SPEED")), QStringLiteral("10"));
+    QVERIFY(host->setVariable(QStringLiteral("SPEED"), QStringLiteral("25")));
+    QVERIFY(!host->setVariable(QStringLiteral("NOPE"), QStringLiteral("1")));
+    QCOMPARE(automation.variables().value(QStringLiteral("SPEED")), QStringLiteral("25"));
+    QCOMPARE(widget->variables, QStringList{QStringLiteral("SPEED=25")});
+    automation.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("30"));  // 别处改的也通知
+    QCOMPARE(widget->variables.last(), QStringLiteral("SPEED=30"));
+
+    // 流程：按名字运行(交给 flowRequested，带编号)、停止、状态
+    QSignalSpy run(&tile, &PluginTile::flowRequested);
+    QSignalSpy stopFlow(&tile, &PluginTile::flowStopRequested);
+    QCOMPARE(host->flowNames(), QStringList{QStringLiteral("启动")});
+    QVERIFY(host->runFlow(QStringLiteral("启动")));
+    QVERIFY(!host->runFlow(QStringLiteral("没有")));
+    QCOMPARE(run.count(), 1);
+    QCOMPARE(run.first().first().toString(), QStringLiteral("boot"));
+    host->stopFlow();
+    QCOMPARE(stopFlow.count(), 1);
+    tile.setRunningFlow(QStringLiteral("启动"));
+    QCOMPARE(host->runningFlow(), QStringLiteral("启动"));
+    tile.setRunningFlow(QString());
+    QCOMPARE(widget->flowStates, (QStringList{QStringLiteral("启动"), QString()}));
+
+    // 文件区：存文件、按名字取路径；同名的覆盖，文件名不能带路径
+    QString error;
+    QVERIFY2(host->saveFile(QStringLiteral("log.csv"), "a,b\n", &error), qPrintable(error));
+    QCOMPARE(host->fileNames(), QStringList{QStringLiteral("log.csv")});
+    QCOMPARE(widget->fileChanges, 1);
+    const QString path = host->filePath(QStringLiteral("log.csv"));
+    QVERIFY(path.startsWith(folder.path()));
+    QVERIFY(host->saveFile(QStringLiteral("log.csv"), "c,d\n", &error));
+    QCOMPARE(files.count(), 1);
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QCOMPARE(saved.readAll(), QByteArray("c,d\n"));
+    QVERIFY(!host->saveFile(QStringLiteral("../x"), "x", &error));
+    QVERIFY(host->filePath(QStringLiteral("没有")).isEmpty());
+
+    // 提示和日志
+    QSignalSpy message(&tile, &PluginTile::messageRequested);
+    QSignalSpy log(&tile, &PluginTile::logRequested);
+    host->showMessage(QStringLiteral("已保存"), false);
+    host->log(QStringLiteral("开始记录"));
+    QCOMPARE(message.count(), 1);
+    QCOMPARE(log.first().first().toString(), QStringLiteral("开始记录"));
+
+    // 刷新节拍：要了、看得见才有
+    tile.show();
+    host->requestFrames(true);
+    QTRY_VERIFY(widget->frames3 >= 3);
+    host->requestFrames(false);
+    const int frames = widget->frames3;
+    QTest::qWait(100);
+    QCOMPARE(widget->frames3, frames);
+
+    // 通道拖放：插件要了才接收，放下时按通道名找到编号
+    QVERIFY(tile.acceptDrops());
+    auto *mime = new QMimeData;
+    mime->setData(QStringLiteral("application/x-velix-channel"), store.channel(0).name.toUtf8());
+    // 拖放的事件只能在真拖动时经 QApplication 送到(见 docs/dev-notes.md)，这里直接调；真拖动的测试在 tst_channelpanel
+    QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    tile.dragEnterEvent(&enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    tile.dropEvent(&drop);
+    QTRY_COMPARE(widget->dropped, QList<int>{0});
+    delete mime;
+
+    // 第 2 版的插件：这些通知都不调(它没有这些函数)
+    RecordingPlugin old(2);
+    ExposedPluginTile oldTile(QStringLiteral("记录 2"), &old, &store);
+    oldTile.setServices(&commands, &automation, &files, folder.path());
+    QVERIFY(!oldTile.usesVersion3());
+    QVERIFY(!oldTile.acceptDrops());
+    automation.setSharedValue(QStringLiteral("SPEED"), QStringLiteral("40"));
+    oldTile.setRunningFlow(QStringLiteral("启动"));
+    QVERIFY(old.widget->variables.isEmpty());
+    QVERIFY(old.widget->flowStates.isEmpty());
 }
 
 void TestPlugins::packageInstall()

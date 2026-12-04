@@ -116,6 +116,8 @@ public:
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
+    // 流程开始 / 结束(主窗口调)：name 是正在运行的流程名，结束时为空。插件控件据此通知插件
+    void setRunningFlow(const QString &name);
     void setFileStore(FileStore *files) { m_files = files; }  // 自定义控件按 files:read 权限读取侧栏文件区
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
     void setCustomTiles(TileExtensionStore *customTiles) { m_customTiles = customTiles; }  // 用户开发的自定义工作台控件
@@ -145,6 +147,11 @@ signals:
     // 设备发来的文字行、原始字节：主窗口发，插件控件收(见 PluginTile)
     void deviceTextReceived(const QString &line);
     void deviceBytesReceived(const QByteArray &data);
+    // 插件控件(第 3 版)要停止流程、显示提示、写日志：主窗口去做
+    void flowStopRequested();
+    void pluginMessage(const QString &text, bool error);
+    void pluginLog(const QString &tileTitle, const QString &text);
+    void runningFlowChanged(const QString &name);  // 插件控件收(见 setRunningFlow)
 
 protected:
     // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)
@@ -193,6 +200,7 @@ private:
     Automation::AutomationStore *m_automation = nullptr;
     FrameLog *m_frameLog = nullptr;
     FileStore *m_files = nullptr;
+    QString m_runningFlow;
     PluginManager *m_plugins = nullptr;
     TileExtensionStore *m_customTiles = nullptr;
     TimeWindow *m_window;

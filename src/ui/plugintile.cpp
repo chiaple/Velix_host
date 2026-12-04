@@ -1,13 +1,24 @@
 #include "ui/plugintile.h"
 
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QPointer>
+#include <QSaveFile>
+#include <QScreen>
 #include <QTimer>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 
+#include "automation/automationstore.h"
 #include "data/channelstore.h"
+#include "data/commandstore.h"
+#include "data/filestore.h"
 #include "data/timewindow.h"
 #include "ui/settingsformdialog.h"
 #include "ui/theme.h"
@@ -92,6 +103,136 @@ public:
     double chromeOpacity() const override { return m_tile->chromeOpacity(); }
     void setChromeIdle(bool idle) override { m_tile->setChromeIdle(idle); }
 
+    void requestFrames(bool on) override
+    {
+        m_tile->m_wantsFrames = on;
+        m_tile->updateFrameTimer();
+    }
+
+    QStringList variableNames() const override
+    {
+        return m_tile->m_automation ? m_tile->m_automation->variables().keys() : QStringList();
+    }
+    QString variable(const QString &name) const override
+    {
+        return m_tile->m_automation ? m_tile->m_automation->variables().value(name) : QString();
+    }
+    bool setVariable(const QString &name, const QString &value) override
+    {
+        Automation::AutomationStore *automation = m_tile->m_automation;
+        if (!automation || !automation->variables().contains(name))
+            return false;
+        automation->share(name);  // 跟滑条绑定变量一样：变成共享的，流程读得到、重启也在
+        if (!automation->setSharedValue(name, value))
+            return false;
+        m_tile->notifyVariableChanges();
+        return true;
+    }
+
+    QStringList commandNames() const override
+    {
+        QStringList names;
+        if (CommandStore *commands = m_tile->m_commands)
+            for (int i = 0; i < commands->count(); ++i)
+                names << commands->at(i).name;
+        return names;
+    }
+    bool sendStoredCommand(const QString &name) override
+    {
+        CommandStore *commands = m_tile->m_commands;
+        if (!commands)
+            return false;
+        for (int i = 0; i < commands->count(); ++i) {
+            if (commands->at(i).name != name)
+                continue;
+            bool ok = false;
+            const QByteArray payload = commands->at(i).payload(&ok);
+            if (!ok)
+                return false;
+            emit m_tile->commandRequested(payload);  // 跟按钮控件发指令同一条路：遵守流程运行期间手动发送的设置
+            return true;
+        }
+        return false;
+    }
+
+    QStringList flowNames() const override
+    {
+        QStringList names;
+        if (m_tile->m_automation)
+            for (const Automation::Flow &flow : m_tile->m_automation->flows())
+                names << flow.name;
+        return names;
+    }
+    bool runFlow(const QString &name) override
+    {
+        if (!m_tile->m_automation)
+            return false;
+        for (const Automation::Flow &flow : m_tile->m_automation->flows()) {
+            if (flow.name == name) {
+                emit m_tile->flowRequested(flow.id);
+                return true;
+            }
+        }
+        return false;
+    }
+    void stopFlow() override { emit m_tile->flowStopRequested(); }
+    QString runningFlow() const override { return m_tile->m_runningFlow; }
+
+    QStringList fileNames() const override
+    {
+        QStringList names;
+        if (FileStore *files = m_tile->m_files)
+            for (int i = 0; i < files->count(); ++i)
+                names << files->at(i).name;
+        return names;
+    }
+    QString filePath(const QString &name) const override
+    {
+        FileStore *files = m_tile->m_files;
+        const int index = files ? files->find(name, FileStore::Match::Name) : -1;
+        if (index < 0)
+            return {};
+        const QString path = files->at(index).path;
+        return QFileInfo::exists(path) ? path : QString();
+    }
+    bool saveFile(const QString &fileName, const QByteArray &data, QString *error) override
+    {
+        auto fail = [error](const QString &message) {
+            if (error)
+                *error = message;
+            return false;
+        };
+        FileStore *files = m_tile->m_files;
+        if (!files || m_tile->m_fileFolder.isEmpty())
+            return fail(PluginTile::tr("文件区不可用"));
+        if (fileName.isEmpty() || fileName.contains(QLatin1Char('/')) || fileName.contains(QLatin1Char('\\'))
+            || fileName.startsWith(QLatin1Char('.')))
+            return fail(PluginTile::tr("文件名「%1」无效").arg(fileName));
+        const QDir folder(QDir(m_tile->m_fileFolder).filePath(m_tile->m_plugin->type()));
+        if (!QDir().mkpath(folder.path()))
+            return fail(PluginTile::tr("无法创建文件夹：%1").arg(QDir::toNativeSeparators(folder.path())));
+        const QString path = folder.filePath(fileName);
+        int index = -1;
+        for (int i = 0; i < files->count(); ++i)
+            if (files->at(i).name == fileName)
+                index = i;
+        if (index >= 0 && QFileInfo(files->at(index).path) != QFileInfo(path))
+            return fail(PluginTile::tr("文件区里已有同名的文件「%1」").arg(fileName));
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit())
+            return fail(PluginTile::tr("无法写入 %1：%2").arg(QDir::toNativeSeparators(path), file.errorString()));
+        if (index < 0) {
+            FileEntry entry;
+            entry.name = fileName;
+            entry.path = path;
+            files->add(entry);
+        }
+        return true;
+    }
+
+    void showMessage(const QString &text, bool error) override { emit m_tile->messageRequested(text, error); }
+    void log(const QString &text) override { emit m_tile->logRequested(text); }
+
 private:
     bool valid(int channel) const { return channel >= 0 && channel < m_store->count(); }
     ChannelStore *m_store;
@@ -128,6 +269,122 @@ PluginTile::PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelSto
 bool PluginTile::receivesNotifications() const
 {
     return m_widget && m_plugin->apiVersion() >= 2;
+}
+
+bool PluginTile::usesVersion3() const
+{
+    return m_widget && m_plugin->apiVersion() >= 3;
+}
+
+void PluginTile::setServices(CommandStore *commands, Automation::AutomationStore *automation, FileStore *files,
+                             const QString &fileFolder)
+{
+    m_commands = commands;
+    m_automation = automation;
+    m_files = files;
+    m_fileFolder = fileFolder;
+    if (!usesVersion3())
+        return;  // 第 3 版以前的插件没有这些通知函数
+    if (automation) {
+        m_variableValues = automation->variables();
+        connect(automation, &Automation::AutomationStore::changed, this, &PluginTile::notifyVariableChanges);
+        connect(automation, &Automation::AutomationStore::keptValueChanged, this, &PluginTile::notifyVariableChanges);
+    }
+    if (commands)
+        connect(commands, &CommandStore::changed, this, [this] { m_widget->commandsChanged(); });
+    if (files)
+        connect(files, &FileStore::changed, this, [this] { m_widget->filesChanged(); });
+    setAcceptDrops(m_widget->acceptsChannelDrop());
+}
+
+// 变量的值跟上次通知时比，变了的逐个通知
+void PluginTile::notifyVariableChanges()
+{
+    if (!usesVersion3() || !m_automation)
+        return;
+    const QMap<QString, QString> now = m_automation->variables();
+    const QMap<QString, QString> before = std::exchange(m_variableValues, now);
+    for (auto it = now.constBegin(); it != now.constEnd(); ++it) {
+        if (before.value(it.key()) != it.value() || !before.contains(it.key()))
+            m_widget->variableChanged(it.key(), it.value());
+    }
+}
+
+void PluginTile::setRunningFlow(const QString &name)
+{
+    if (name == m_runningFlow)
+        return;
+    m_runningFlow = name;
+    if (usesVersion3())
+        m_widget->flowStateChanged(name);
+}
+
+// 显示刷新：插件要了、控件看得见时按屏幕刷新率调 displayFrame
+void PluginTile::updateFrameTimer()
+{
+    const bool run = m_wantsFrames && usesVersion3() && isVisible();
+    if (!run) {
+        if (m_displayTimer)
+            m_displayTimer->stop();
+        return;
+    }
+    if (!m_displayTimer) {
+        m_displayTimer = new QTimer(this);
+        m_displayTimer->setTimerType(Qt::PreciseTimer);
+        connect(m_displayTimer, &QTimer::timeout, this, &PluginTile::deliverDisplayFrame);
+    }
+    const QScreen *screen = this->screen() ? this->screen() : QGuiApplication::primaryScreen();
+    const double rate = screen && screen->refreshRate() > 1 ? screen->refreshRate() : 60.0;
+    m_displayTimer->setInterval(qMax(1, int(1000.0 / rate)));
+    if (!m_displayTimer->isActive())
+        m_displayTimer->start();
+}
+
+void PluginTile::deliverDisplayFrame()
+{
+    if (m_wantsFrames && usesVersion3())
+        m_widget->displayFrame();
+}
+
+void PluginTile::showEvent(QShowEvent *event)
+{
+    Tile::showEvent(event);
+    updateFrameTimer();
+}
+
+void PluginTile::hideEvent(QHideEvent *event)
+{
+    Tile::hideEvent(event);
+    updateFrameTimer();
+}
+
+// 从侧边栏「通道」拖来的通道(拖的数据是通道名)
+static const char *kChannelMime = "application/x-velix-channel";
+
+void PluginTile::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (usesVersion3() && m_widget->acceptsChannelDrop() && event->mimeData()->hasFormat(QLatin1String(kChannelMime)))
+        event->acceptProposedAction();
+    else
+        Tile::dragEnterEvent(event);
+}
+
+void PluginTile::dropEvent(QDropEvent *event)
+{
+    if (!usesVersion3() || !m_widget->acceptsChannelDrop() || !event->mimeData()->hasFormat(QLatin1String(kChannelMime))) {
+        Tile::dropEvent(event);
+        return;
+    }
+    const int channel = m_store->findChannel(QString::fromUtf8(event->mimeData()->data(QLatin1String(kChannelMime))));
+    if (channel < 0)
+        return;
+    event->acceptProposedAction();
+    // 放下以后再交给插件：拖放的事件循环结束前别让插件弹窗、重建界面
+    QPointer<VelixTileWidget> widget = m_widget;
+    QTimer::singleShot(0, this, [widget, channel] {
+        if (widget)
+            widget->channelDropped(channel);
+    });
 }
 
 void PluginTile::checkNewFrames()

@@ -3,9 +3,13 @@
 #include "ui/tile.h"
 
 #include <QJsonObject>
+#include <QMap>
 
 class ChannelStore;
+class CommandStore;
+class FileStore;
 class QTimer;
+namespace Automation { class AutomationStore; }
 class TimeWindow;
 class VelixTilePlugin;
 class VelixTileWidget;
@@ -40,6 +44,20 @@ public:
     // 看一眼有没有新数据，有就通知插件。平时由定时器调，测试直接调
     void checkNewFrames();
 
+    // 第 3 版：指令、变量和流程、文件区(工作台建控件时接上)。fileFolder 是 saveFile 存文件的文件夹
+    void setServices(CommandStore *commands, Automation::AutomationStore *automation, FileStore *files,
+                     const QString &fileFolder);
+    void setRunningFlow(const QString &name);  // 流程开始 / 结束(主窗口经工作台转进来)
+    bool usesVersion3() const;
+    bool wantsFrames() const { return m_wantsFrames; }
+    void deliverDisplayFrame();  // 刷新节拍到了(定时器调，测试直接调)
+
+signals:
+    void flowRequested(const QString &flowId);
+    void flowStopRequested();
+    void messageRequested(const QString &text, bool error);
+    void logRequested(const QString &text);
+
 protected:
     ChromeMode defaultTitleMode() const override;
     bool titleModeConfigurable() const override;
@@ -49,6 +67,10 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
 
 private:
     VelixTilePlugin *m_plugin;
@@ -61,4 +83,15 @@ private:
     qint64 m_seenFrames = 0;
     bool m_connected = false;
     QString m_connectionDescription;
+
+    void notifyVariableChanges();
+    void updateFrameTimer();
+    CommandStore *m_commands = nullptr;
+    Automation::AutomationStore *m_automation = nullptr;
+    FileStore *m_files = nullptr;
+    QString m_fileFolder;
+    QString m_runningFlow;
+    QMap<QString, QString> m_variableValues;  // 上次通知时的值：比较出哪些变了
+    bool m_wantsFrames = false;
+    QTimer *m_displayTimer = nullptr;
 };
