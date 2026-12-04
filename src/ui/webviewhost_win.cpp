@@ -868,6 +868,21 @@ bool WebViewHost::isSupported()
     return true;
 }
 
+bool WebViewHost::setNativeViewOpacity(QWidget *widget, double opacity)
+{
+    if (!widget || !widget->testAttribute(Qt::WA_NativeWindow))
+        return false;
+    const HWND hwnd = reinterpret_cast<HWND>(widget->winId());
+    if (!hwnd)
+        return false;
+    // 子窗口也能分层(Windows 8 起)：第一次用时加上 WS_EX_LAYERED，之后只改透明度
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (!(style & WS_EX_LAYERED))
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED);
+    const BYTE alpha = BYTE(qRound(qBound(0.0, opacity, 1.0) * 255));
+    return SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA) != FALSE;
+}
+
 void WebViewHost::setNetworkAllowed(bool allowed)
 {
     m_networkAllowed = allowed;

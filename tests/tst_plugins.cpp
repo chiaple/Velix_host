@@ -6,6 +6,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QToolButton>
 
 #include <QJSEngine>
 
@@ -33,6 +34,7 @@ private slots:
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
     void nativeChromeKeepsAncestorsAlien();
+    void nativeChromeFades();  // 网页控件的名称、✕：原生视图也淡入淡出(平台做不到时直接出现 / 消失)
 };
 
 namespace {
@@ -44,8 +46,49 @@ public:
     QSize defaultGridSize() const override { return {40, 20}; }
     void makeNative() { makeChromeNative(); }
     void putContent(QWidget *content) { setContent(content); }
+    // 平台能不能设原生视图的透明度(网页控件交给网页容器)。记下每次设的值
+    bool canFade = true;
+    QHash<QWidget *, double> opacity;
+    bool setNativeChromeOpacity(QWidget *widget, double value) override
+    {
+        if (!canFade)
+            return false;
+        opacity[widget] = value;
+        return true;
+    }
 };
 } // namespace
+
+void TestPlugins::nativeChromeFades()
+{
+    NativeChromeTile tile;
+    tile.putContent(new QWidget);
+    tile.makeNative();
+    tile.resize(300, 200);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *close = tile.findChild<QToolButton *>(QStringLiteral("closeButton"));
+    QVERIFY(close);
+    QVERIFY(!close->graphicsEffect());  // 原生视图不套 Qt 的透明度效果
+
+    QEnterEvent enter(QPointF(10, 10), QPointF(10, 10), QPointF(10, 10));
+    QApplication::sendEvent(&tile, &enter);
+    QVERIFY(close->isVisible());
+    QTRY_COMPARE(tile.opacity.value(close), 1.0);
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&tile, &leave);
+    QVERIFY(close->isVisible());  // 淡出中
+    QTRY_VERIFY(!close->isVisible());
+    QCOMPARE(tile.opacity.value(close), 0.0);
+
+    // 平台做不到：直接出现 / 消失
+    tile.canFade = false;
+    QApplication::sendEvent(&tile, &enter);
+    QVERIFY(close->isVisible());
+    QCOMPARE(tile.chromeOpacity(), 1.0);
+    QApplication::sendEvent(&tile, &leave);
+    QVERIFY(!close->isVisible());
+}
 
 // 网页类控件把名字、按钮变成原生视图时，外层(控件本身、滚动区、工作台)不能跟着变成原生视图：
 // 变了以后 macOS 上整个工作台每帧都走子视图的慢速复制，示波器帧率减半

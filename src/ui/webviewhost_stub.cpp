@@ -37,6 +37,11 @@ bool WebViewHost::isSupported()
     return false;
 }
 
+bool WebViewHost::setNativeViewOpacity(QWidget *, double)
+{
+    return false;
+}
+
 void WebViewHost::setNetworkAllowed(bool allowed)
 {
     m_networkAllowed = allowed;

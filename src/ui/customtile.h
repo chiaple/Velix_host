@@ -97,6 +97,7 @@ signals:
 
 protected:
     ChromeMode defaultTitleMode() const override { return ChromeMode::Hover; }
+    bool setNativeChromeOpacity(QWidget *widget, double opacity) override;
     QPoint titlePosition(const QSize &titleSize) const override { Q_UNUSED(titleSize); return {8, 4}; }
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;

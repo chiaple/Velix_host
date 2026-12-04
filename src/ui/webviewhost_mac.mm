@@ -656,6 +656,17 @@ bool WebViewHost::isSupported()
     return true;
 }
 
+bool WebViewHost::setNativeViewOpacity(QWidget *widget, double opacity)
+{
+    if (!widget || !widget->testAttribute(Qt::WA_NativeWindow))
+        return false;
+    NSView *view = reinterpret_cast<NSView *>(widget->winId());
+    if (!view)
+        return false;
+    view.alphaValue = CGFloat(qBound(0.0, opacity, 1.0));
+    return true;
+}
+
 void WebViewHost::setNetworkAllowed(bool allowed)
 {
     m_networkAllowed = allowed;

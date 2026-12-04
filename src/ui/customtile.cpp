@@ -1057,6 +1057,12 @@ void CustomTile::leaveEvent(QEvent *event)
     syncHoverChrome();
 }
 
+// 名称、✕、缩放把手是叠在网页上的原生视图：淡入淡出时设系统视图的透明度
+bool CustomTile::setNativeChromeOpacity(QWidget *widget, double opacity)
+{
+    return WebViewHost::setNativeViewOpacity(widget, opacity);
+}
+
 void CustomTile::syncHoverChrome(bool immediateCollapse)
 {
     if (!m_wrapLayout)

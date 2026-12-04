@@ -47,6 +47,10 @@ public:
     QUrl currentUrl() const;
 
     static bool isSupported();
+    // 叠在网页上的原生小部件(控件的名称、✕、缩放把手)的整体透明度 0 ~ 1，淡入淡出用。
+    // Qt 的透明度效果对原生视图不起作用，直接设系统视图的：macOS 是 NSView 的 alphaValue，
+    // Windows 是分层子窗口的透明度。做不到的平台什么都不做，返回 false
+    static bool setNativeViewOpacity(QWidget *widget, double opacity);
 
 signals:
     void bridgeMessageReceived(const QJsonObject &message);

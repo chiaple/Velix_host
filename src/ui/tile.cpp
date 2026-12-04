@@ -349,8 +349,8 @@ void Tile::startChromeFade()
 {
     const double target = (m_hovered && !m_chromeIdle) ? 1.0 : 0.0;
     m_chromeFade->stop();
-    // 原生视图(网页控件)上的名字、按钮套不了透明度效果，直接出现 / 消失
-    if (m_nativeChrome || target == m_chromeOpacity) {
+    // 原生视图(网页控件)的名字、按钮：平台设不了透明度时直接出现 / 消失
+    if ((m_nativeChrome && !setNativeChromeOpacity(m_close, m_chromeOpacity)) || target == m_chromeOpacity) {
         applyChromeOpacity(target);
         return;
     }
@@ -367,10 +367,13 @@ void Tile::applyChromeOpacity(double opacity)
     const bool showing = m_hovered && !m_chromeIdle;
     auto apply = [&](QWidget *widget, QGraphicsOpacityEffect *effect, ChromeMode mode, bool visible) {
         const double value = mode == ChromeMode::Hover ? opacity : 1.0;
-        if (!m_nativeChrome) {
-            effect->setOpacity(value);
-            effect->setEnabled(value < 1.0);
+        if (m_nativeChrome) {
+            widget->setVisible(visible);  // 先显示(创建好系统视图)再设透明度
+            setNativeChromeOpacity(widget, value);
+            return;
         }
+        effect->setOpacity(value);
+        effect->setEnabled(value < 1.0);
         widget->setVisible(visible);
     };
     apply(m_title, m_titleEffect, titleMode(), titleVisible());
@@ -417,7 +420,7 @@ void Tile::makeChromeNative()
     // 只把这几个小部件变成原生视图，不连带外层(控件、工作台)：外层变成原生视图后
     // 整个工作台每帧都走子视图的慢速复制，示波器帧率明显下降；外层的原生视图也不受工作台裁剪
     m_nativeChrome = true;
-    // 原生视图套不了透明度效果：去掉，直接出现 / 消失
+    // 原生视图套不了 Qt 的透明度效果：去掉，改由子类设系统视图的透明度(见 setNativeChromeOpacity)
     for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip})
         w->setGraphicsEffect(nullptr);
     m_titleEffect = m_closeEffect = m_gripEffect = nullptr;
