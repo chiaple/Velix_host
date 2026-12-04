@@ -68,7 +68,7 @@ Velix 相关的东西以后做成配置文件，不进代码。详见 Issue #2�
 
 ## 待办和记录
 
-- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)，#4 串口之外的连接方式和协议，#5 插件 SDK(已定用 C++ 插件、QPluginLoader 加载；控件、协议、信号处理三种)，#6 用户自定义协议(表单 + JavaScript)，#7 function 模块：用户写 JavaScript 处理信号(QJSEngine)，#9 VS Code 式扩展系统(2026-12 定：一个 `.vxext` 扩展包用 `manifest.json` 的 `contributes` 添加命令、侧边栏面板、控件、协议、流程步骤等，JS / HTML 编写；现有侧边栏应用插件和自定义控件并入)。普通用户和第三方用 JavaScript 扩展(#6、#7、#9)，需要最高性能的开发者用 C++ 插件(#5)
+- 路线图和待办放 GitHub Issues：#1 转子 / 姿态 3D 视图，#2 通用上位机总计划，#3 串口自动化流程引擎(需求和设计在 `docs/automation-*.md`)，#4 串口之外的连接方式和协议，#5 插件 SDK(已定用 C++ 插件、QPluginLoader 加载；控件、协议、信号处理三种)，#6 用户自定义协议(表单 + JavaScript)，#7 function 模块：用户写 JavaScript 处理信号(QJSEngine)，#9 VS Code 式扩展系统(2026-12 定：一个 `.vxext` 扩展包用 `manifest.json` 的 `contributes` 添加命令、侧边栏面板、控件、协议、流程步骤等，JS / HTML 编写；现有侧边栏应用插件并入)。**工作台控件只由 C++ 插件提供**(#5，2026-12-04 定)：扩展不提供控件，网页控件、「自定义控件」编辑器、AI 生成控件都去掉。普通用户和第三方用 JavaScript 扩展(#6、#7、#9)，开发者用 C++ 插件写控件、高性能协议和信号处理(#5)
 - 做完 Issue 里的一项就勾一项；关 Issue 要等用户确认，不要在提交信息里写 `fixes` / `closes`
 - 提交跟某个 Issue 有关，提交信息第一行末尾写 `#编号`
 - 发到 Issue 的留言结尾带 Claude Code 署名
