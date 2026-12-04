@@ -13,6 +13,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -270,61 +271,18 @@ QSize Tile::contentAreaSize() const
 
 void Tile::makeChromeNative()
 {
-    // 控件本身也是原生视图(透明)：名字、按钮、网页都是它的子视图，叠放和透明都跟着它，
-    // 不会在窗口上露出黑底。只到这一层为止，不连带外层(工作台、滚动区)：外层变成原生视图后
-    // 整个工作台每帧都走子视图的慢速复制，示波器帧率明显下降
+    // 只把这几个小部件变成原生视图，不连带外层(控件、工作台)：外层变成原生视图后
+    // 整个工作台每帧都走子视图的慢速复制，示波器帧率明显下降；外层的原生视图也不受工作台裁剪
     m_nativeChrome = true;
-#ifdef Q_OS_MACOS
-    setAttribute(Qt::WA_TranslucentBackground);  // 圆角外面透出底下的毛玻璃
-#endif
-    setAttribute(Qt::WA_DontCreateNativeAncestors);
-    setAttribute(Qt::WA_NativeWindow);
     for (QWidget *w : {static_cast<QWidget *>(m_title), static_cast<QWidget *>(m_close), m_grip,
                        static_cast<QWidget *>(m_badge)})
     {
         w->setAttribute(Qt::WA_TranslucentBackground);  // 原生视图默认不透明，不设会是黑方块
+        w->setAttribute(Qt::WA_DontCreateNativeAncestors);
         w->setAttribute(Qt::WA_NativeWindow);
     }
-    installEventFilter(this);
-    watchAncestorsForClip();
+    installEventFilter(this);  // 显示后把名字、按钮提到网页上面，见 eventFilter
     placeOverlays();
-}
-
-void Tile::watchAncestorsForClip()
-{
-    for (const QPointer<QWidget> &w : std::as_const(m_clipWatched))
-        if (w)
-            w->removeEventFilter(this);
-    m_clipWatched.clear();
-    for (QWidget *p = parentWidget(); p; p = p->parentWidget()) {
-        p->installEventFilter(this);
-        m_clipWatched.append(p);
-        if (p->isWindow())
-            break;
-    }
-    updateNativeClip();
-}
-
-// 外层不是原生视图时，系统不会按外层裁剪原生视图：工作台滚动后网页会盖到标签栏、状态栏上。
-// 按各层外层的范围算出自己还能看见的部分，设成遮罩
-void Tile::updateNativeClip()
-{
-    if (!m_nativeChrome)
-        return;
-    QRect visible = rect();
-    for (QWidget *p = parentWidget(); p; p = p->parentWidget()) {
-        visible &= QRect(mapFrom(p, QPoint(0, 0)), p->size());
-        if (p->isWindow())
-            break;
-    }
-    if (visible == rect()) {
-        if (!mask().isEmpty())
-            clearMask();
-    } else if (visible.isEmpty()) {
-        setMask(QRegion(-2, -2, 1, 1));  // 完全看不见(空遮罩等于不遮)
-    } else if (mask() != QRegion(visible)) {
-        setMask(visible);
-    }
 }
 
 void Tile::setLayoutLocked(bool locked)
@@ -365,20 +323,9 @@ void Tile::setDragHandle(QWidget *handle)
 
 bool Tile::eventFilter(QObject *watched, QEvent *event)
 {
-    if (m_nativeChrome) {
-        switch (event->type()) {
-        case QEvent::Move:
-        case QEvent::Resize:
-        case QEvent::Show:
-            updateNativeClip();
-            break;
-        case QEvent::ParentChange:
-            if (watched == this)
-                watchAncestorsForClip();
-            break;
-        default:
-            break;
-        }
+    if (m_nativeChrome && watched == this && event->type() == QEvent::Show) {
+        // 网页的原生视图在显示时才挂上来，会盖住先建好的名字、按钮：等它挂好再把名字、按钮提上来
+        QTimer::singleShot(0, this, [this] { placeOverlays(); });
     }
     if (watched == m_title && event->type() == QEvent::MouseButtonDblClick) {
         if (!m_layoutLocked || !canRename())

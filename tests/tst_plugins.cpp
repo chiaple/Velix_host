@@ -15,6 +15,7 @@
 #include "data/pluginregistry.h"
 #include "ui/pluginmanager.h"
 #include "ui/plugintile.h"
+#include "ui/nativeclip.h"
 #include "ui/tile.h"
 
 #include <QScopeGuard>
@@ -70,25 +71,30 @@ void TestPlugins::nativeChromeKeepsAncestorsAlien()
     tile->makeNative();
     QCoreApplication::processEvents();
     QVERIFY(tile->resizeGrip()->internalWinId());
-    QVERIFY(tile->internalWinId());  // 控件自己是原生视图，名字、按钮在它里面
+    QVERIFY(!tile->internalWinId());
+    QVERIFY(!content->internalWinId());
     QVERIFY(!canvas->internalWinId());
     QVERIFY(!scroll->viewport()->internalWinId());
     QVERIFY(!scroll->internalWinId());
-    QVERIFY(tile->mask().isEmpty());  // 整个都看得见：不加遮罩
 
-    // 外层不裁剪原生视图：滚动后控件按滚动区的可见范围给自己加遮罩
+    // 原生视图不受外层裁剪：按外层的可见范围算出还能看见的部分，滚动时跟着变
+    QRect last;
+    int calls = 0;
+    new NativeClipWatcher(content, [&](const QRect &visible) { last = visible; ++calls; });
+    QCOMPARE(last, content->rect());
     canvas->resize(380, 900);
     tile->setGeometry(10, 200, 200, 150);
     QCoreApplication::processEvents();
-    const QRect viewport(tile->mapFrom(scroll->viewport(), QPoint(0, 0)), scroll->viewport()->size());
-    QVERIFY(!tile->mask().isEmpty());
-    QCOMPARE(tile->mask().boundingRect(), tile->rect() & viewport);
+    const QRect viewport(content->mapFrom(scroll->viewport(), QPoint(0, 0)), scroll->viewport()->size());
+    QCOMPARE(last, content->rect() & viewport);
+    QVERIFY(last != content->rect());
     scroll->verticalScrollBar()->setValue(150);
     QCoreApplication::processEvents();
-    QVERIFY(tile->mask().isEmpty());  // 滚到完整显示
+    QCOMPARE(last, content->rect());  // 滚到完整显示
     scroll->verticalScrollBar()->setValue(600);
     QCoreApplication::processEvents();
-    QVERIFY(!tile->mask().boundingRect().intersects(tile->rect()));  // 滚出去了：完全遮住
+    QVERIFY(last.isEmpty());          // 滚出去了
+    QVERIFY(calls >= 4);
 }
 
 void TestPlugins::loadExampleAndUse()

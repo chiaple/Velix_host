@@ -7,6 +7,7 @@
 // - 沙盒：每个 sandboxPartition 一个 WebView2 配置文件(Profile)，不持久的用无痕模式
 // 不用 WRL(MinGW 没有)：COM 回调对象自己实现；WebView2Loader.dll 运行时加载(exe 旁边)，MSVC、MinGW 一样
 #include "ui/webviewhost.h"
+#include "ui/nativeclip.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -357,6 +358,16 @@ public:
         setAttribute(Qt::WA_PaintOnScreen);
         setAttribute(Qt::WA_NoSystemBackground);
         setFocusPolicy(Qt::StrongFocus);
+        // 外层不是原生窗口，系统不会按外层裁剪这个窗口：工作台滚动后网页会盖到标签栏、状态栏上。
+        // 按外层的可见范围设窗口区域(WebView2 的窗口是它的子窗口，一起被裁)
+        new NativeClipWatcher(this, [this](const QRect &visible) {
+            if (visible == rect())
+                clearMask();
+            else if (visible.isEmpty())
+                setMask(QRegion(-2, -2, 1, 1));  // 完全看不见(空遮罩等于不遮)
+            else
+                setMask(visible);
+        });
     }
     QPaintEngine *paintEngine() const override { return nullptr; }
 

@@ -573,6 +573,8 @@ qt_add_executable(appVelixHost
     src/ui/terminalview.h
     src/ui/terminalview.cpp
     src/ui/theme.h
+    src/ui/nativeclip.cpp
+    src/ui/nativeclip.h
     src/ui/theme.cpp
     src/ui/standardbuttontext.h
     src/ui/standardbuttontext.cpp
@@ -910,6 +912,7 @@ endforeach()
 qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
+    src/ui/nativeclip.cpp src/ui/nativeclip.h
     src/ui/plugintile.cpp src/ui/plugintile.h
     src/ui/pluginmanager.cpp src/ui/pluginmanager.h
     src/ui/theme.cpp src/ui/theme.h

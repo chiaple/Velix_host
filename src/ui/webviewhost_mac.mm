@@ -11,11 +11,51 @@
 #include <QWindow>
 
 #include "data/appplugin.h"
+#include "ui/nativeclip.h"
 #include "data/tileextension.h"
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
+
+// 网页外面包两层自己的视图：外层交给 Qt 摆放(跟控件一样大)，里层只露出看得见的那块，
+// 网页按外层的位置画在里层里。外层不是原生视图时系统不会帮忙裁剪，工作台滚动后网页会盖到标签栏、状态栏上
+@interface VelixFlippedView : NSView
+@end
+
+@implementation VelixFlippedView
+- (BOOL)isFlipped { return YES; }  // 跟 Qt 一样左上角为原点
+- (NSView *)hitTest:(NSPoint)point
+{
+    NSView *hit = [super hitTest:point];
+    return hit == self ? nil : hit;  // 空白处(被裁掉的部分)不接鼠标，让下面的界面收到
+}
+@end
+
+@interface VelixClipRootView : VelixFlippedView {
+@public
+    VelixFlippedView *clip;
+    WKWebView *web;
+    NSRect visiblePart;
+    BOOL limited;
+}
+- (void)relayoutWeb;
+@end
+
+@implementation VelixClipRootView
+- (void)setFrameSize:(NSSize)size
+{
+    [super setFrameSize:size];
+    [self relayoutWeb];
+}
+- (void)relayoutWeb
+{
+    const NSRect bounds = self.bounds;
+    const NSRect shown = limited ? NSIntersectionRect(visiblePart, bounds) : bounds;
+    clip.frame = shown;
+    web.frame = NSMakeRect(-shown.origin.x, -shown.origin.y, bounds.size.width, bounds.size.height);
+}
+@end
 
 @interface VelixWebBridgeDelegate : NSObject <WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate>
 @property (nonatomic, assign) WebViewHost *owner;
@@ -34,6 +74,8 @@ struct WebViewHost::Impl
     VelixWebBridgeDelegate *delegate = nil;
     VelixTileSchemeHandler *schemeHandler = nil;
     QWidget *container = nullptr;
+    VelixClipRootView *root = nil;
+    NativeClipWatcher *clipWatcher = nullptr;
 };
 
 namespace {
@@ -518,14 +560,26 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &sandboxPartition, bool 
 
     m_impl->webView.navigationDelegate = m_impl->delegate;
     m_impl->webView.UIDelegate = m_impl->delegate;
-    m_impl->webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     if ([m_impl->webView respondsToSelector:@selector(setValue:forKey:)])
         [m_impl->webView setValue:@NO forKey:@"drawsBackground"];
     if (@available(macOS 12.0, *))
         m_impl->webView.underPageBackgroundColor = [NSColor clearColor];
 
     setAttribute(Qt::WA_TranslucentBackground);
-    QWindow *win = QWindow::fromWinId(reinterpret_cast<WId>(m_impl->webView));
+    m_impl->root = [[VelixClipRootView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    VelixFlippedView *clip = [[VelixFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+    clip.wantsLayer = YES;
+    clip.layer.masksToBounds = YES;
+    if ([clip respondsToSelector:@selector(setClipsToBounds:)])
+        [clip setValue:@YES forKey:@"clipsToBounds"];
+    [clip addSubview:m_impl->webView];
+    [m_impl->root addSubview:clip];
+    m_impl->root->clip = clip;  // 由 root 的子视图持有
+    [clip release];
+    m_impl->root->web = m_impl->webView;
+    [m_impl->root relayoutWeb];
+
+    QWindow *win = QWindow::fromWinId(reinterpret_cast<WId>(m_impl->root));
     if (win) {
         m_impl->container = QWidget::createWindowContainer(win, this);
         // 只有网页自己是原生视图：容器在滚动区里时 Qt 会给它建原生视图，不设这个会把外层
@@ -535,12 +589,21 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &sandboxPartition, bool 
         // 原生视图默认不透明，没画东西的地方是黑底：网页透明时要透出控件底色，这两层都设成透明
         m_impl->container->setAttribute(Qt::WA_TranslucentBackground);
         layout->addWidget(m_impl->container);
+        VelixClipRootView *root = m_impl->root;
+        QWidget *container = m_impl->container;
+        m_impl->clipWatcher = new NativeClipWatcher(container, [root, container](const QRect &visible) {
+            root->limited = visible != container->rect();
+            root->visiblePart = NSMakeRect(visible.x(), visible.y(), qMax(0, visible.width()), qMax(0, visible.height()));
+            [root relayoutWeb];
+        });
     }
 }
 
 WebViewHost::~WebViewHost()
 {
     if (m_impl) {
+        delete m_impl->clipWatcher;  // 先停掉：回调里用着 root
+        m_impl->clipWatcher = nullptr;
         if (m_impl->delegate) {
             m_impl->delegate.owner = nullptr;
         }
@@ -564,6 +627,12 @@ WebViewHost::~WebViewHost()
             [m_impl->webView removeFromSuperview];
             [m_impl->webView release];
             m_impl->webView = nil;
+        }
+        if (m_impl->root) {
+            m_impl->root->web = nil;
+            m_impl->root->clip = nil;
+            [m_impl->root release];
+            m_impl->root = nil;
         }
         if (m_impl->dataStore) {
             [m_impl->dataStore release];

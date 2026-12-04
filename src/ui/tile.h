@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QFrame>
-#include <QPointer>
 #include <QJsonObject>
 #include <QRect>
 #include <QSize>
@@ -138,8 +137,6 @@ protected:
 
 private:
     void rename();
-    void updateNativeClip();       // 原生视图不受外层裁剪：按外层(滚动区等)的可见范围给自己加遮罩
-    void watchAncestorsForClip();
 
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
     QLabel *m_title;  // 浮在角上的名字标签
@@ -153,7 +150,6 @@ private:
     bool m_hovered = false;
     bool m_titleSuppressed = false;
     bool m_nativeChrome = false;
-    QList<QPointer<QWidget>> m_clipWatched;
     double m_aspectLock = 0.0;
     // 拖动把手(setDragHandle)：按下的位置、是不是已经开始拖了
     QWidget *m_dragHandle = nullptr;
