@@ -12,6 +12,7 @@
 #include "comm/oauth.h"
 #include "comm/remotefs.h"
 
+class QFile;
 class QNetworkAccessManager;
 class QNetworkReply;
 
@@ -29,7 +30,11 @@ public:
 
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
+    void upload(const QString &localFile, const QString &path) override;
     void cancel() override;
+
+    // 单元测试用：多大以上分块上传、每块多大(0 是各家的默认值)
+    static void setUploadLimitsForTesting(qint64 simpleMax, qint64 chunk);
 
     // 各家列目录回复的解析(单元测试直接调)。basePath：列的是哪个文件夹
     static QList<RemoteItem> parseGraph(const QJsonObject &json, const QString &basePath, QString *nextLink);
@@ -71,4 +76,18 @@ private:
     void downloadTo(const QString &path, const QString &localFile, const QNetworkRequest &request,
                     const QByteArray &verb, const QByteArray &body);
     QUrl graphItemUrl(const QString &prefix, const QString &path, const QString &suffix) const;
+
+    // 上传。finish 收尾(发 uploaded)；file 已打开
+    using FilePtr = std::shared_ptr<QFile>;
+    QString failure(QNetworkReply *reply) const;  // 成功返回空
+    void watchProgress(QNetworkReply *reply, const QString &path, qint64 offset, qint64 total);
+    void uploadGraph(const QString &path, const FilePtr &file, const Done &finish);
+    void uploadDropbox(const QString &path, const FilePtr &file, const Done &finish);
+    void uploadById(const QString &path, const FilePtr &file, const Done &finish);  // Google、Box
+    void uploadGoogle(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                      const Done &finish);
+    void uploadBox(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                   const Done &finish);
+    void uploadBoxChunked(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                          const Done &finish);
 };

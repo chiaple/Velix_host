@@ -23,6 +23,8 @@ public:
     bool list(const QString &path, QList<RemoteItem> *items, QString *error) override;
     bool download(const QString &path, QIODevice *out,
                   const std::function<bool(qint64, qint64)> &progress, QString *error) override;
+    bool upload(const QString &path, QIODevice *in, qint64 size,
+                const std::function<bool(qint64, qint64)> &progress, QString *error) override;
 
     // 下面几个解析函数是 static 的，单元测试直接调
     // MLSD 的一行："type=file;size=42;modify=20261202080000; app.bin"

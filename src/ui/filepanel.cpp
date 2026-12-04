@@ -900,13 +900,13 @@ void FilePanel::updateFromRemote(const QString &id)
         return;
     }
     RemoteFs *fs = RemoteFs::create(*connection, m_remote->password(connection->id), this);
-    connect(fs, &RemoteFs::credentialsChanged, this,
-            [this, id = connection->id](const QString &secret) { m_remote->updatePassword(id, secret); });
     if (!fs) {
         QMessageBox::warning(this, tr("无法更新"),
                              tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
         return;
     }
+    connect(fs, &RemoteFs::credentialsChanged, this,
+            [this, id = connection->id](const QString &secret) { m_remote->updatePassword(id, secret); });
     m_updating.insert(id);
     rebuild();
     connect(fs, &RemoteFs::downloaded, this, [this, fs, id](const QString &, const QString &localFile, const QString &error) {

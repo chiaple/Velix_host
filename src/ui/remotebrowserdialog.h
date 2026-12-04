@@ -75,7 +75,12 @@ public:
     RemoteBrowserDialog(RemoteConnectionStore *connections, FileStore *files, const QString &folder,
                         QWidget *parent = nullptr);
 
+    // 把本机文件上传到当前浏览的在线文件夹(「上传文件…」按钮选好文件后调用)
+    void uploadFiles(const QStringList &files);
+
 private:
+    void uploadNext();
+    void finishUpload();
     void reloadConnections(const QString &select = QString());
     void openConnection(const QString &id);
     void navigate(const QString &path);
@@ -99,13 +104,22 @@ private:
     QListWidget *m_items;
     QLabel *m_status;
     QPushButton *m_add;
+    QPushButton *m_upload;
     QPointer<RemoteFs> m_fs;
     QPointer<RemoteFs> m_downloader;  // 「添加到文件区」下载中
     QString m_connectionId;
     QString m_cwd;
+    bool m_listed = false;  // 当前文件夹列出来了(列不出来就不能往里上传)
     // 「添加到文件区」排队下载：一个接一个
     QList<RemoteRef> m_queue;
     int m_queueTotal = 0;
     int m_added = 0;
     QStringList m_failed;
+    // 上传排队
+    QPointer<RemoteFs> m_uploader;
+    QStringList m_uploadQueue;
+    QString m_uploadDir;
+    int m_uploadTotal = 0;
+    int m_uploaded = 0;
+    QStringList m_uploadFailed;
 };

@@ -43,12 +43,16 @@ public:
     virtual void list(const QString &path) = 0;
     // 下载到 localFile(先写到 .part 再改名，下载失败不会留下半个文件)；目录不存在会先建
     virtual void download(const QString &path, const QString &localFile) = 0;
+    // 把本机文件 localFile 上传到在线路径 path(含文件名)；已有同名文件会被覆盖，所在文件夹要已存在
+    virtual void upload(const QString &localFile, const QString &path) = 0;
     virtual void cancel() {}
 
 signals:
     void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
     void downloadProgress(const QString &path, qint64 received, qint64 total);
     void downloaded(const QString &path, const QString &localFile, const QString &error);
+    void uploadProgress(const QString &path, qint64 sent, qint64 total);
+    void uploaded(const QString &path, const QString &error);
     // 云存储刷新了令牌：新的凭据(要存回连接，不然下次用旧的刷新令牌会失败)
     void credentialsChanged(const QString &secret);
 };
@@ -63,6 +67,7 @@ public:
 
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
+    void upload(const QString &localFile, const QString &path) override;
     void cancel() override;
 
     // 解析 PROPFIND 的回复(multistatus XML)。basePath 是服务器地址里的路径部分(比如 /dav)，
@@ -91,6 +96,9 @@ public:
     // 写到 out；progress 返回 false 表示取消
     virtual bool download(const QString &path, QIODevice *out,
                           const std::function<bool(qint64 received, qint64 total)> &progress, QString *error) = 0;
+    // 从 in 读 size 字节写到在线路径 path(覆盖)；失败重试前会把 in 移回开头
+    virtual bool upload(const QString &path, QIODevice *in, qint64 size,
+                        const std::function<bool(qint64 sent, qint64 total)> &progress, QString *error) = 0;
 };
 
 class ThreadedRemoteWorker;
@@ -108,6 +116,7 @@ public:
 
     void list(const QString &path) override;
     void download(const QString &path, const QString &localFile) override;
+    void upload(const QString &localFile, const QString &path) override;
     void cancel() override;
 
 private:

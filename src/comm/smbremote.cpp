@@ -108,6 +108,59 @@ bool LocalDirRemote::download(const QString &path, QIODevice *out, const std::fu
     }
 }
 
+bool LocalDirRemote::upload(const QString &path, QIODevice *in, qint64 size,
+                            const std::function<bool(qint64, qint64)> &progress, QString *error)
+{
+    if (!prepare(error))
+        return false;
+    const QString target = localPath(path);
+    if (!QFileInfo(QFileInfo(target).absolutePath()).isDir()) {
+        *error = tr("在线位置中不存在目标文件夹");
+        return false;
+    }
+    // 先写 .part，写完再换掉原来的：传到一半失败不会把原文件弄坏
+    QFile file(target + QStringLiteral(".part"));
+    if (!file.open(QIODevice::WriteOnly)) {
+        *error = tr("无法写入在线位置：%1").arg(file.errorString());
+        return false;
+    }
+    qint64 sent = 0;
+    QByteArray buffer(1 << 20, Qt::Uninitialized);
+    QString failure;
+    for (;;) {
+        const qint64 n = in->read(buffer.data(), buffer.size());
+        if (n < 0) {
+            failure = tr("无法读取本机文件：%1").arg(in->errorString());
+            break;
+        }
+        if (n == 0)
+            break;
+        if (file.write(buffer.constData(), n) != n) {
+            failure = tr("无法写入在线位置：%1").arg(file.errorString());
+            break;
+        }
+        sent += n;
+        if (progress && !progress(sent, size)) {
+            failure = tr("已取消");
+            break;
+        }
+    }
+    if (failure.isEmpty() && !file.flush())
+        failure = tr("无法写入在线位置：%1").arg(file.errorString());
+    file.close();
+    if (failure.isEmpty()) {
+        QFile::remove(target);
+        if (!QFile::rename(file.fileName(), target))
+            failure = tr("无法写入在线位置：%1").arg(target);
+    }
+    if (!failure.isEmpty()) {
+        QFile::remove(file.fileName());
+        *error = failure;
+        return false;
+    }
+    return true;
+}
+
 // ───────────────────────── SMB ─────────────────────────
 
 SmbRemote::SmbRemote(const QString &url, const QString &user, const QString &password)

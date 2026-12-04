@@ -258,3 +258,62 @@ bool SftpRemote::download(const QString &path, QIODevice *out, const std::functi
     }
     return false;
 }
+
+bool SftpRemote::upload(const QString &path, QIODevice *in, qint64 size, const std::function<bool(qint64, qint64)> &progress,
+                        QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!in->seek(0)) {
+            *error = tr("无法读取本机文件：%1").arg(in->errorString());
+            return false;
+        }
+        if (!ensureConnected(error))
+            return false;
+        auto sftp = static_cast<sftp_session>(m_sftp);
+        const QString filePath = fullPath(path);
+        const QByteArray encoded = filePath.toUtf8();
+        sftp_file file = sftp_open(sftp, encoded.constData(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (!file) {
+            if (!ssh_is_connected(static_cast<ssh_session>(m_session))) {
+                disconnect();
+                continue;
+            }
+            const int code = sftp_get_error(sftp);
+            *error = code == SSH_FX_PERMISSION_DENIED ? tr("没有写入权限")
+                   : code == SSH_FX_NO_SUCH_FILE      ? tr("在线位置中不存在目标文件夹")
+                                                      : QString::fromUtf8(ssh_get_error(static_cast<ssh_session>(m_session)));
+            return false;
+        }
+        qint64 sent = 0;
+        QByteArray buffer(64 * 1024, Qt::Uninitialized);
+        bool ok = true;
+        for (;;) {
+            const qint64 n = in->read(buffer.data(), buffer.size());
+            if (n < 0) {
+                *error = tr("无法读取本机文件：%1").arg(in->errorString());
+                ok = false;
+                break;
+            }
+            if (n == 0)
+                break;
+            if (sftp_write(file, buffer.constData(), size_t(n)) != n) {
+                *error = QString::fromUtf8(ssh_get_error(static_cast<ssh_session>(m_session)));
+                ok = false;
+                break;
+            }
+            sent += n;
+            if (progress && !progress(sent, size)) {
+                *error = tr("已取消");
+                ok = false;
+                break;
+            }
+        }
+        if (sftp_close(file) != SSH_OK && ok) {
+            *error = QString::fromUtf8(ssh_get_error(static_cast<ssh_session>(m_session)));
+            ok = false;
+        }
+        return ok;
+    }
+    return false;
+}

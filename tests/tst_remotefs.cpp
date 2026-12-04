@@ -24,6 +24,7 @@ public:
     QTcpServer server;
     QByteArray lastMethod;
     QByteArray lastPath;
+    QByteArray lastBody;
 
     FakeDav()
     {
@@ -56,6 +57,10 @@ public:
                            "<d:getcontentlength>11</d:getcontentlength><d:getlastmodified>Wed, 02 Dec 2026 08:00:00 GMT</d:getlastmodified></d:prop></d:propstat></d:response>"
                            "<d:response><d:href>http://127.0.0.1/dav/%E5%9B%BA%E4%BB%B6/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>"
                            "</d:multistatus>";
+                } else if (lastMethod == "PUT") {
+                    lastBody = buf->mid(end + 4, bodyLen);
+                    status = QUrl::fromPercentEncoding(lastPath).startsWith(QStringLiteral("/dav/没有/")) ? "409 Conflict"
+                                                                                                         : "201 Created";
                 } else if (lastMethod == "GET" && QUrl::fromPercentEncoding(lastPath) == QStringLiteral("/dav/说明 1.txt")) {
                     status = "200 OK";
                     body = "hello world";
@@ -191,6 +196,22 @@ void TestRemoteFs::webDavListAndDownload()
     QVERIFY(!downloaded.at(1).at(2).toString().isEmpty());
     QVERIFY(!QFile::exists(dir.filePath("none.bin")));
     QVERIFY(!QFile::exists(dir.filePath("none.bin.part")));
+
+    // 上传
+    QFile up(dir.filePath("up.bin"));
+    QVERIFY(up.open(QIODevice::WriteOnly));
+    up.write("UPLOAD");
+    up.close();
+    QSignalSpy uploaded(&fs, &RemoteFs::uploaded);
+    fs.upload(up.fileName(), "/固件/新 文件.bin");
+    QTRY_COMPARE(uploaded.size(), 1);
+    QCOMPARE(uploaded.at(0).at(1).toString(), QString());
+    QCOMPARE(dav.lastMethod, QByteArray("PUT"));
+    QCOMPARE(QUrl::fromPercentEncoding(dav.lastPath), QStringLiteral("/dav/固件/新 文件.bin"));
+    QCOMPARE(dav.lastBody, QByteArray("UPLOAD"));
+    fs.upload(up.fileName(), "/没有/a.bin");
+    QTRY_COMPARE(uploaded.size(), 2);
+    QCOMPARE(uploaded.at(1).at(1).toString(), QStringLiteral("在线位置中不存在目标文件夹"));
 }
 
 void TestRemoteFs::webDavWrongPassword()
@@ -309,6 +330,21 @@ void TestRemoteFs::localDirRemote()
     // ".." 不能跑到文件夹外面
     QVERIFY(!remote.download("/../app.bin/../../etc/passwd", &out, nullptr, &error));
     QVERIFY(!remote.list("/没有", &items, &error));
+
+    // 上传：覆盖原文件，不留 .part；目标文件夹不存在报错
+    QBuffer in;
+    in.setData("NEW");
+    in.open(QIODevice::ReadOnly);
+    QVERIFY2(remote.upload("/固件/app.bin", &in, 3, nullptr, &error), qPrintable(error));
+    in.seek(0);
+    QVERIFY2(remote.upload("/固件/app.bin", &in, 3, nullptr, &error), qPrintable(error));
+    QFile written(dir.filePath("固件/app.bin"));
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QCOMPARE(written.readAll(), QByteArray("NEW"));
+    QVERIFY(!QFile::exists(dir.filePath("固件/app.bin.part")));
+    in.seek(0);
+    QVERIFY(!remote.upload("/没有/app.bin", &in, 3, nullptr, &error));
+    QCOMPARE(error, QStringLiteral("在线位置中不存在目标文件夹"));
 }
 
 void TestRemoteFs::realServer()
@@ -348,6 +384,28 @@ void TestRemoteFs::realServer()
     QTRY_COMPARE_WITH_TIMEOUT(listed.size(), 2, 20000);
     qInfo() << listed.at(1).at(2).toString();
     QVERIFY(!listed.at(1).at(2).toString().isEmpty());
+
+    // 上传再下载回来对比(传两次：第二次是覆盖)
+    QFile up(dir.filePath("up.txt"));
+    QVERIFY(up.open(QIODevice::WriteOnly));
+    up.write(QByteArray(300000, 'x') + "end");
+    up.close();
+    QSignalSpy uploaded(fs.get(), &RemoteFs::uploaded);
+    for (int round = 0; round < 2; ++round) {
+        fs->upload(up.fileName(), "/上传测试.txt");
+        QTRY_COMPARE_WITH_TIMEOUT(uploaded.size(), round + 1, 20000);
+        QVERIFY2(uploaded.last().at(1).toString().isEmpty(), qPrintable(uploaded.last().at(1).toString()));
+    }
+    fs->download("/上传测试.txt", dir.filePath("back.txt"));
+    QTRY_COMPARE_WITH_TIMEOUT(downloaded.size(), 3, 20000);
+    QVERIFY2(downloaded.at(2).at(2).toString().isEmpty(), qPrintable(downloaded.at(2).at(2).toString()));
+    QFile back(dir.filePath("back.txt"));
+    QVERIFY(back.open(QIODevice::ReadOnly));
+    QCOMPARE(back.size(), qint64(300003));
+    fs->upload(up.fileName(), "/没有这个文件夹/a.txt");
+    QTRY_COMPARE_WITH_TIMEOUT(uploaded.size(), 3, 20000);
+    qInfo() << uploaded.last().at(1).toString();
+    QVERIFY(!uploaded.last().at(1).toString().isEmpty());
 }
 
 QTEST_MAIN(TestRemoteFs)

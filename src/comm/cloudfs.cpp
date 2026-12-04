@@ -1,13 +1,16 @@
 #include "comm/cloudfs.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHttpMultiPart>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QTimer>
 #include <QUrlQuery>
 
 #include <memory>
@@ -27,6 +30,19 @@ QString encodedPath(const QString &path)
     for (const QString &part : path.split(QLatin1Char('/'), Qt::SkipEmptyParts))
         out += QLatin1Char('/') + QString::fromLatin1(QUrl::toPercentEncoding(part));
     return out;
+}
+
+qint64 g_testSimpleMax = 0;
+qint64 g_testChunk = 0;
+
+QByteArray jsonBody(const QJsonObject &json)
+{
+    return QJsonDocument(json).toJson(QJsonDocument::Compact);
+}
+
+QByteArray shaDigest(const QByteArray &sha1)
+{
+    return "sha=" + sha1.toBase64();
 }
 
 QUrl join(const QUrl &base, const QString &suffix)
@@ -566,4 +582,371 @@ void CloudFs::cancel()
     for (const QPointer<QNetworkReply> &reply : replies)
         if (reply)
             reply->abort();
+}
+
+// ───────────────────────── 上传 ─────────────────────────
+
+void CloudFs::setUploadLimitsForTesting(qint64 simpleMax, qint64 chunk)
+{
+    g_testSimpleMax = simpleMax;
+    g_testChunk = chunk;
+}
+
+QString CloudFs::failure(QNetworkReply *reply) const
+{
+    if (!reply)
+        return tr("登录已过期，请在「编辑连接」中重新登录");
+    if (reply->error() == QNetworkReply::OperationCanceledError)
+        return tr("已取消");
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (status >= 200 && status < 300)
+        return {};
+    if (status == 0 && reply->error() != QNetworkReply::NoError)
+        return reply->errorString();
+    return errorMessage(status, reply->readAll());
+}
+
+void CloudFs::watchProgress(QNetworkReply *reply, const QString &path, qint64 offset, qint64 total)
+{
+    connect(reply, &QNetworkReply::uploadProgress, this, [this, path, offset, total](qint64 sent, qint64) {
+        emit uploadProgress(path, offset + sent, total);
+    });
+}
+
+void CloudFs::upload(const QString &localFile, const QString &path)
+{
+    const QString remote = remoteNormalizePath(path);
+    auto file = std::make_shared<QFile>(localFile);
+    if (!file->open(QIODevice::ReadOnly)) {
+        emit uploaded(remote, tr("无法读取本机文件：%1").arg(file->errorString()));
+        return;
+    }
+    if (remote == QLatin1String("/")) {
+        emit uploaded(remote, tr("请指定在线位置中的文件名"));
+        return;
+    }
+    const Done finish = [this, remote, file](const QString &error) {
+        file->close();
+        emit uploaded(remote, error);
+    };
+    const QString kind = m_provider.kind;
+    if (kind == QLatin1String("onedrive") || kind == QLatin1String("sharepoint"))
+        uploadGraph(remote, file, finish);
+    else if (kind == QLatin1String("dropbox"))
+        uploadDropbox(remote, file, finish);
+    else if (kind == QLatin1String("googledrive") || kind == QLatin1String("box"))
+        uploadById(remote, file, finish);
+    else
+        finish(tr("暂不支持此类型的连接"));
+}
+
+void CloudFs::uploadGraph(const QString &path, const FilePtr &file, const Done &finish)
+{
+    graphPrefix([=, this](const QString &prefix, const QString &error) {
+        if (!error.isEmpty())
+            return finish(error);
+        const qint64 size = file->size();
+        // 4 MB 以内直接 PUT；更大的要建上传会话分块传(每块须是 320 KB 的整数倍)
+        if (size <= (g_testSimpleMax ? g_testSimpleMax : 4 * 1024 * 1024)) {
+            file->seek(0);
+            const QByteArray body = file->readAll();
+            const QUrl url = graphItemUrl(prefix, path, QStringLiteral("content"));
+            send([=, this] {
+                QNetworkRequest r = request(url);
+                r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+                QNetworkReply *reply = m_net->put(r, body);
+                watchProgress(reply, path, 0, size);
+                return reply;
+            }, [=, this](QNetworkReply *reply) { finish(failure(reply)); });
+            return;
+        }
+        const QUrl url = graphItemUrl(prefix, path, QStringLiteral("createUploadSession"));
+        const QByteArray body = jsonBody({{"item", QJsonObject{{"@microsoft.graph.conflictBehavior", "replace"}}}});
+        send([=, this] {
+            QNetworkRequest r = request(url);
+            r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            return m_net->post(r, body);
+        }, [=, this](QNetworkReply *reply) {
+            if (const QString e = failure(reply); !e.isEmpty())
+                return finish(e);
+            const QUrl uploadUrl(QJsonDocument::fromJson(reply->readAll()).object().value("uploadUrl").toString());
+            if (uploadUrl.isEmpty())
+                return finish(tr("服务器未返回上传地址"));
+            const qint64 chunkSize = g_testChunk ? g_testChunk : 320 * 1024 * 32;  // 10 MB
+            auto next = std::make_shared<std::function<void(qint64)>>();
+            *next = [=, this](qint64 offset) {
+                file->seek(offset);
+                const QByteArray chunk = file->read(qMin(chunkSize, size - offset));
+                // 上传地址自带授权，不能再带令牌
+                QNetworkRequest r = request(uploadUrl, false);
+                r.setRawHeader("Content-Range", QStringLiteral("bytes %1-%2/%3")
+                                                    .arg(offset).arg(offset + chunk.size() - 1).arg(size).toLatin1());
+                QNetworkReply *put = m_net->put(r, chunk);
+                track(put);
+                watchProgress(put, path, offset, size);
+                connect(put, &QNetworkReply::finished, this, [=, this] {
+                    put->deleteLater();
+                    if (const QString e = failure(put); !e.isEmpty()) {
+                        *next = nullptr;
+                        return finish(e);
+                    }
+                    const int status = put->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                    if (status == 202 && offset + chunk.size() < size) {
+                        (*next)(offset + chunk.size());
+                    } else {
+                        auto keep = std::move(*next);  // 断开自己引用自己
+                        finish(QString());
+                    }
+                });
+            };
+            (*next)(0);
+        });
+    });
+}
+
+void CloudFs::uploadDropbox(const QString &path, const FilePtr &file, const Done &finish)
+{
+    const qint64 size = file->size();
+    const QJsonObject commit{{"path", path}, {"mode", "overwrite"}, {"mute", true}};
+    auto post = [this](const QString &endpoint, const QJsonObject &arg, const QByteArray &body) {
+        QNetworkRequest r = request(join(m_provider.contentBase, endpoint));
+        r.setRawHeader("Dropbox-API-Arg", dropboxArg(arg));
+        r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+        return m_net->post(r, body);
+    };
+    // 150 MB 以内一次传完；更大的用上传会话分块
+    if (size <= (g_testSimpleMax ? g_testSimpleMax : 150 * 1024 * 1024)) {
+        send([=, this] {
+            file->seek(0);
+            QNetworkReply *reply = post(QStringLiteral("/files/upload"), commit, file->readAll());
+            watchProgress(reply, path, 0, size);
+            return reply;
+        }, [=, this](QNetworkReply *reply) { finish(failure(reply)); });
+        return;
+    }
+    const qint64 chunkSize = g_testChunk ? g_testChunk : 16 * 1024 * 1024;
+    send([=] { return post(QStringLiteral("/files/upload_session/start"), QJsonObject{{"close", false}}, QByteArray()); },
+         [=, this](QNetworkReply *reply) {
+        if (const QString e = failure(reply); !e.isEmpty())
+            return finish(e);
+        const QString session = QJsonDocument::fromJson(reply->readAll()).object().value("session_id").toString();
+        if (session.isEmpty())
+            return finish(tr("服务器未返回上传会话"));
+        auto next = std::make_shared<std::function<void(qint64)>>();
+        *next = [=, this](qint64 offset) {
+            const QJsonObject cursor{{"session_id", session}, {"offset", double(offset)}};
+            if (offset >= size) {
+                auto keep = std::move(*next);
+                send([=] {
+                    return post(QStringLiteral("/files/upload_session/finish"),
+                                QJsonObject{{"cursor", cursor}, {"commit", commit}}, QByteArray());
+                }, [=, this](QNetworkReply *done) { finish(failure(done)); });
+                return;
+            }
+            file->seek(offset);
+            const QByteArray chunk = file->read(qMin(chunkSize, size - offset));
+            send([=, this] {
+                QNetworkReply *put = post(QStringLiteral("/files/upload_session/append_v2"),
+                                          QJsonObject{{"cursor", cursor}, {"close", false}}, chunk);
+                watchProgress(put, path, offset, size);
+                return put;
+            }, [=, this](QNetworkReply *put) {
+                if (const QString e = failure(put); !e.isEmpty()) {
+                    *next = nullptr;
+                    return finish(e);
+                }
+                (*next)(offset + chunk.size());
+            });
+        };
+        (*next)(0);
+    });
+}
+
+void CloudFs::uploadById(const QString &path, const FilePtr &file, const Done &finish)
+{
+    // 按编号访问：先把目标文件夹列一遍，拿到文件夹的编号，看有没有同名文件(有就传新版本)
+    const QString parent = parentPath(path);
+    m_ids.remove(path);
+    listFolder(parent, [=, this](const QList<RemoteItem> &items, const QString &error) {
+        if (!error.isEmpty())
+            return finish(error == tr("在线位置中不存在该路径") ? tr("在线位置中不存在目标文件夹") : error);
+        for (const RemoteItem &item : items)
+            if (item.path == path && item.isDir)
+                return finish(tr("在线位置中已有同名文件夹"));
+        const QString parentId = m_ids.value(parent);
+        const QString fileId = m_ids.value(path);
+        if (m_provider.kind == QLatin1String("googledrive"))
+            uploadGoogle(path, parentId, fileId, file, finish);
+        else if (file->size() <= (g_testSimpleMax ? g_testSimpleMax : 50 * 1024 * 1024))
+            uploadBox(path, parentId, fileId, file, finish);
+        else
+            uploadBoxChunked(path, parentId, fileId, file, finish);
+    });
+}
+
+void CloudFs::uploadGoogle(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                           const Done &finish)
+{
+    // 可续传上传：先建会话拿到上传地址，再把文件内容一次 PUT 过去
+    const qint64 size = file->size();
+    QUrl url = join(m_provider.contentBase, fileId.isEmpty() ? QStringLiteral("/files") : QStringLiteral("/files/") + fileId);
+    url.setQuery(QStringLiteral("uploadType=resumable&supportsAllDrives=true&fields=id"));
+    const QString name = path.section(QLatin1Char('/'), -1);
+    const QByteArray meta = fileId.isEmpty() ? jsonBody({{"name", name}, {"parents", QJsonArray{parentId}}})
+                                             : jsonBody({});
+    const QByteArray verb = fileId.isEmpty() ? "POST" : "PATCH";
+    send([=, this] {
+        QNetworkRequest r = request(url);
+        r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json; charset=UTF-8"));
+        r.setRawHeader("X-Upload-Content-Length", QByteArray::number(size));
+        return m_net->sendCustomRequest(r, verb, meta);
+    }, [=, this](QNetworkReply *reply) {
+        if (const QString e = failure(reply); !e.isEmpty())
+            return finish(e);
+        const QUrl location(QString::fromUtf8(reply->rawHeader("Location")));
+        if (location.isEmpty())
+            return finish(tr("服务器未返回上传地址"));
+        file->seek(0);
+        QNetworkRequest r = request(location, false);
+        r.setHeader(QNetworkRequest::ContentLengthHeader, size);
+        QNetworkReply *put = m_net->put(r, file.get());
+        track(put);
+        watchProgress(put, path, 0, size);
+        connect(put, &QNetworkReply::finished, this, [=, this] {
+            put->deleteLater();
+            const QString e = failure(put);
+            if (e.isEmpty()) {
+                const QString id = QJsonDocument::fromJson(put->readAll()).object().value("id").toString();
+                if (!id.isEmpty())
+                    m_ids.insert(path, id);
+            }
+            finish(e);
+        });
+    });
+}
+
+void CloudFs::uploadBox(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                        const Done &finish)
+{
+    const qint64 size = file->size();
+    const QString name = path.section(QLatin1Char('/'), -1);
+    const QUrl url = join(m_provider.contentBase, fileId.isEmpty() ? QStringLiteral("/files/content")
+                                                                   : QStringLiteral("/files/%1/content").arg(fileId));
+    const QByteArray attributes = fileId.isEmpty() ? jsonBody({{"name", name}, {"parent", QJsonObject{{"id", parentId}}}})
+                                                   : jsonBody({{"name", name}});
+    send([=, this] {
+        auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+        QHttpPart attr;
+        attr.setHeader(QNetworkRequest::ContentDispositionHeader, QStringLiteral("form-data; name=\"attributes\""));
+        attr.setBody(attributes);
+        multi->append(attr);
+        QHttpPart content;
+        content.setHeader(QNetworkRequest::ContentDispositionHeader,
+                          QStringLiteral("form-data; name=\"file\"; filename=\"file\""));
+        content.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+        file->seek(0);
+        content.setBodyDevice(file.get());
+        multi->append(content);
+        QNetworkReply *reply = m_net->post(request(url), multi);
+        multi->setParent(reply);
+        watchProgress(reply, path, 0, size);
+        return reply;
+    }, [=, this](QNetworkReply *reply) {
+        const QString e = failure(reply);
+        if (e.isEmpty()) {
+            const QJsonArray entries = QJsonDocument::fromJson(reply->readAll()).object().value("entries").toArray();
+            if (!entries.isEmpty())
+                m_ids.insert(path, entries.first().toObject().value("id").toString());
+        }
+        finish(e);
+    });
+}
+
+void CloudFs::uploadBoxChunked(const QString &path, const QString &parentId, const QString &fileId, const FilePtr &file,
+                               const Done &finish)
+{
+    // 大于 50 MB：建上传会话，按服务器给的块大小逐块 PUT(每块带 SHA-1)，最后提交
+    const qint64 size = file->size();
+    const QString name = path.section(QLatin1Char('/'), -1);
+    const QUrl url = join(m_provider.contentBase, fileId.isEmpty() ? QStringLiteral("/files/upload_sessions")
+                                                                   : QStringLiteral("/files/%1/upload_sessions").arg(fileId));
+    QJsonObject create{{"file_size", double(size)}, {"file_name", name}};
+    if (fileId.isEmpty())
+        create.insert("folder_id", parentId);
+    const QByteArray body = jsonBody(create);
+    send([=, this] {
+        QNetworkRequest r = request(url);
+        r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+        return m_net->post(r, body);
+    }, [=, this](QNetworkReply *reply) {
+        if (const QString e = failure(reply); !e.isEmpty())
+            return finish(e);
+        const QJsonObject session = QJsonDocument::fromJson(reply->readAll()).object();
+        const qint64 partSize = qint64(session.value("part_size").toDouble());
+        const QJsonObject endpoints = session.value("session_endpoints").toObject();
+        const QUrl partUrl(endpoints.value("upload_part").toString());
+        const QUrl commitUrl(endpoints.value("commit").toString());
+        if (partSize <= 0 || partUrl.isEmpty() || commitUrl.isEmpty())
+            return finish(tr("服务器未返回上传会话"));
+        auto parts = std::make_shared<QJsonArray>();
+        auto whole = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha1);
+        auto commit = std::make_shared<std::function<void()>>();
+        *commit = [=, this] {
+            const QByteArray commitBody = jsonBody({{"parts", *parts}});
+            const QByteArray digest = shaDigest(whole->result());
+            send([=, this] {
+                QNetworkRequest r = request(commitUrl);
+                r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+                r.setRawHeader("Digest", digest);
+                return m_net->post(r, commitBody);
+            }, [=, this](QNetworkReply *done) {
+                const int status = done ? done->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+                if (status == 202) {  // 服务器还在处理各块：过一会儿再提交
+                    const int wait = qBound(1, done->rawHeader("Retry-After").toInt(), 30);
+                    QTimer::singleShot(wait * 1000, this, [commit] { (*commit)(); });
+                    return;
+                }
+                const QString e = failure(done);
+                if (e.isEmpty()) {
+                    const QJsonArray entries = QJsonDocument::fromJson(done->readAll()).object().value("entries").toArray();
+                    if (!entries.isEmpty())
+                        m_ids.insert(path, entries.first().toObject().value("id").toString());
+                }
+                auto keep = std::move(*commit);
+                finish(e);
+            });
+        };
+        auto next = std::make_shared<std::function<void(qint64)>>();
+        *next = [=, this](qint64 offset) {
+            if (offset >= size) {
+                auto keep = std::move(*next);
+                (*commit)();
+                return;
+            }
+            file->seek(offset);
+            const QByteArray chunk = file->read(qMin(partSize, size - offset));
+            whole->addData(chunk);
+            const QByteArray digest = shaDigest(QCryptographicHash::hash(chunk, QCryptographicHash::Sha1));
+            const QByteArray range = QStringLiteral("bytes %1-%2/%3")
+                                         .arg(offset).arg(offset + chunk.size() - 1).arg(size).toLatin1();
+            send([=, this] {
+                QNetworkRequest r = request(partUrl);
+                r.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+                r.setRawHeader("Content-Range", range);
+                r.setRawHeader("Digest", digest);
+                QNetworkReply *put = m_net->put(r, chunk);
+                watchProgress(put, path, offset, size);
+                return put;
+            }, [=, this](QNetworkReply *put) {
+                if (const QString e = failure(put); !e.isEmpty()) {
+                    *next = nullptr;
+                    *commit = nullptr;
+                    return finish(e);
+                }
+                parts->append(QJsonDocument::fromJson(put->readAll()).object().value("part"));
+                (*next)(offset + chunk.size());
+            });
+        };
+        (*next)(0);
+    });
 }

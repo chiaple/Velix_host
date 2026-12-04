@@ -111,6 +111,11 @@ private slots:
     void refreshAndListGraph();
     void boxResolvesPathByListing();
     void dropboxDownloadUsesArgHeader();
+    void uploadGraph();
+    void uploadDropbox();
+    void uploadGoogle();
+    void uploadBox();
+    void cleanup() { CloudFs::setUploadLimitsForTesting(0, 0); }
 };
 
 void TestCloudFs::parsers()
@@ -340,6 +345,200 @@ void TestCloudFs::dropboxDownloadUsesArgHeader()
     fs.download("/固/a.bin", dir.filePath("a.bin"));
     QTRY_COMPARE(downloaded.size(), 1);
     QCOMPARE(downloaded.at(0).at(2).toString(), QString());
+}
+
+namespace {
+
+OAuthCredentials validToken()
+{
+    OAuthCredentials valid;
+    valid.accessToken = "T";
+    valid.expires = QDateTime::currentDateTimeUtc().addSecs(3600);
+    return valid;
+}
+
+QString writeFile(const QTemporaryDir &dir, const QByteArray &data)
+{
+    QFile f(dir.filePath("up.bin"));
+    if (!f.open(QIODevice::WriteOnly))
+        return {};
+    f.write(data);
+    return f.fileName();
+}
+
+// 上传一次，返回 uploaded 的出错信息
+QString runUpload(CloudFs &fs, const QString &local, const QString &remote)
+{
+    QSignalSpy uploaded(&fs, &RemoteFs::uploaded);
+    fs.upload(local, remote);
+    if (!uploaded.wait(5000) && uploaded.isEmpty())
+        return QStringLiteral("timeout");
+    return uploaded.at(0).at(1).toString();
+}
+
+}  // namespace
+
+void TestCloudFs::uploadGraph()
+{
+    FakeHttp http;
+    QByteArray simple;
+    QByteArray assembled;
+    QList<QByteArray> ranges;
+    http.handler = [&](const Request &r) -> Response {
+        if (r.method == "PUT" && r.target == "/api/me/drive/root:/%E5%9B%BA/a.bin:/content") {
+            simple = r.body;
+            return {201, "{}", {}};
+        }
+        if (r.method == "POST" && r.target == "/api/me/drive/root:/%E5%9B%BA/big.bin:/createUploadSession")
+            return {200, json({{"uploadUrl", http.base() + "/session"}}), {}};
+        if (r.method == "PUT" && r.target == "/session" && r.header("authorization").isEmpty()) {
+            ranges.append(r.header("content-range"));
+            assembled += r.body;
+            return {assembled.size() < 10 ? 202 : 201, "{}", {}};
+        }
+        return {404, {}, {}};
+    };
+    QTemporaryDir dir;
+    const QString local = writeFile(dir, "0123456789");
+    CloudFs fs(fakeProvider("onedrive", http), "cid", validToken().toString());
+    QCOMPARE(runUpload(fs, local, "/固/a.bin"), QString());
+    QCOMPARE(simple, QByteArray("0123456789"));
+
+    CloudFs::setUploadLimitsForTesting(4, 4);  // 大于 4 字节就分块，每块 4 字节
+    QSignalSpy progress(&fs, &RemoteFs::uploadProgress);
+    QCOMPARE(runUpload(fs, local, "/固/big.bin"), QString());
+    QCOMPARE(assembled, QByteArray("0123456789"));
+    QCOMPARE(ranges, (QList<QByteArray>{"bytes 0-3/10", "bytes 4-7/10", "bytes 8-9/10"}));
+    QVERIFY(!progress.isEmpty());
+}
+
+void TestCloudFs::uploadDropbox()
+{
+    FakeHttp http;
+    QList<QJsonObject> args;
+    QByteArray assembled;
+    http.handler = [&](const Request &r) -> Response {
+        const QJsonObject arg = QJsonDocument::fromJson(r.header("dropbox-api-arg")).object();
+        args.append(arg);
+        if (r.target == "/content/files/upload") {
+            assembled = r.body;
+            return {200, "{}", {}};
+        }
+        if (r.target == "/content/files/upload_session/start")
+            return {200, json({{"session_id", "S1"}}), {}};
+        if (r.target == "/content/files/upload_session/append_v2") {
+            if (arg.value("cursor").toObject().value("offset").toInt() != assembled.size())
+                return {409, {}, {}};
+            assembled += r.body;
+            return {200, "null", {}};
+        }
+        if (r.target == "/content/files/upload_session/finish")
+            return {200, "{}", {}};
+        return {404, {}, {}};
+    };
+    QTemporaryDir dir;
+    const QString local = writeFile(dir, "0123456789");
+    CloudFs fs(fakeProvider("dropbox", http), "cid", validToken().toString());
+    QCOMPARE(runUpload(fs, local, "/固/a.bin"), QString());
+    QCOMPARE(assembled, QByteArray("0123456789"));
+    QCOMPARE(args.last().value("path").toString(), QStringLiteral("/固/a.bin"));
+    QCOMPARE(args.last().value("mode").toString(), QStringLiteral("overwrite"));
+
+    assembled.clear();
+    args.clear();
+    CloudFs::setUploadLimitsForTesting(4, 4);
+    QCOMPARE(runUpload(fs, local, "/固/a.bin"), QString());
+    QCOMPARE(assembled, QByteArray("0123456789"));
+    QCOMPARE(args.size(), 5);  // start、3 次 append、finish
+    const QJsonObject finish = args.last();
+    QCOMPARE(finish.value("cursor").toObject().value("offset").toInt(), 10);
+    QCOMPARE(finish.value("commit").toObject().value("path").toString(), QStringLiteral("/固/a.bin"));
+}
+
+void TestCloudFs::uploadGoogle()
+{
+    FakeHttp http;
+    QList<Request> sessions;
+    QByteArray stored;
+    http.handler = [&](const Request &r) -> Response {
+        if (r.method == "GET" && r.target.startsWith("/api/files?"))
+            return {200, R"({"files":[{"id":"G1","name":"a.bin","mimeType":"application/octet-stream","size":"1"}]})", {}};
+        if (r.target.startsWith("/content/files")) {
+            sessions.append(r);
+            return {200, {}, "Location: " + http.base().toUtf8() + "/gsession\r\n"};
+        }
+        if (r.method == "PUT" && r.target == "/gsession") {
+            stored = r.body;
+            return {200, R"({"id":"G2"})", {}};
+        }
+        return {404, {}, {}};
+    };
+    QTemporaryDir dir;
+    const QString local = writeFile(dir, "DATA");
+    CloudFs fs(fakeProvider("googledrive", http), "cid", validToken().toString());
+    // 已有同名文件：传新版本
+    QCOMPARE(runUpload(fs, local, "/a.bin"), QString());
+    QCOMPARE(sessions.last().method, QByteArray("PATCH"));
+    QVERIFY(sessions.last().target.startsWith("/content/files/G1?uploadType=resumable"));
+    QCOMPARE(stored, QByteArray("DATA"));
+    // 新文件：放在父文件夹下
+    QCOMPARE(runUpload(fs, local, "/新.bin"), QString());
+    QCOMPARE(sessions.last().method, QByteArray("POST"));
+    const QJsonObject meta = QJsonDocument::fromJson(sessions.last().body).object();
+    QCOMPARE(meta.value("name").toString(), QStringLiteral("新.bin"));
+    QCOMPARE(meta.value("parents").toArray().first().toString(), QStringLiteral("root"));
+    QCOMPARE(sessions.last().header("x-upload-content-length"), QByteArray("4"));
+}
+
+void TestCloudFs::uploadBox()
+{
+    FakeHttp http;
+    QByteArray multipart;
+    QByteArray assembled;
+    QList<QByteArray> digests;
+    QJsonObject committed;
+    int commits = 0;
+    http.handler = [&](const Request &r) -> Response {
+        if (r.target.startsWith("/api/folders/0/items"))
+            return {200, R"({"total_count":1,"entries":[{"type":"folder","id":"9","name":"Sub"}]})", {}};
+        if (r.method == "POST" && r.target == "/content/files/content") {
+            multipart = r.body;
+            return {201, R"({"entries":[{"id":"100"}]})", {}};
+        }
+        if (r.method == "POST" && r.target == "/content/files/upload_sessions")
+            return {201, json({{"id", "U1"}, {"part_size", 4},
+                               {"session_endpoints", QJsonObject{{"upload_part", http.base() + "/bpart"},
+                                                                 {"commit", http.base() + "/bcommit"}}}}), {}};
+        if (r.method == "PUT" && r.target == "/bpart") {
+            assembled += r.body;
+            digests.append(r.header("digest"));
+            return {200, json({{"part", QJsonObject{{"offset", assembled.size() - r.body.size()}}}}), {}};
+        }
+        if (r.method == "POST" && r.target == "/bcommit") {
+            committed = QJsonDocument::fromJson(r.body).object();
+            if (++commits == 1)
+                return {202, {}, "Retry-After: 1\r\n"};
+            return {201, R"({"entries":[{"id":"101"}]})", {}};
+        }
+        return {404, {}, {}};
+    };
+    QTemporaryDir dir;
+    const QString local = writeFile(dir, "0123456789");
+    CloudFs fs(fakeProvider("box", http), "cid", validToken().toString());
+    QCOMPARE(runUpload(fs, local, "/a.bin"), QString());
+    QVERIFY(multipart.contains("0123456789"));
+    QVERIFY(multipart.contains("\"parent\":{\"id\":\"0\"}"));
+    QCOMPARE(runUpload(fs, local, "/Sub"), QStringLiteral("在线位置中已有同名文件夹"));
+
+    CloudFs::setUploadLimitsForTesting(4, 4);
+    QSignalSpy uploaded(&fs, &RemoteFs::uploaded);
+    fs.upload(local, "/big.bin");
+    QTRY_COMPARE_WITH_TIMEOUT(uploaded.size(), 1, 5000);
+    QCOMPARE(uploaded.at(0).at(1).toString(), QString());
+    QCOMPARE(assembled, QByteArray("0123456789"));
+    QCOMPARE(digests.first(), "sha=" + QCryptographicHash::hash("0123", QCryptographicHash::Sha1).toBase64());
+    QCOMPARE(committed.value("parts").toArray().size(), 3);
+    QCOMPARE(commits, 2);
 }
 
 QTEST_MAIN(TestCloudFs)

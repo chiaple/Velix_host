@@ -390,3 +390,78 @@ bool FtpRemote::download(const QString &path, QIODevice *out, const std::functio
     }
     return false;
 }
+
+bool FtpRemote::upload(const QString &path, QIODevice *in, qint64 size, const std::function<bool(qint64, qint64)> &progress,
+                       QString *error)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        error->clear();
+        if (!in->seek(0)) {
+            *error = tr("无法读取本机文件：%1").arg(in->errorString());
+            return false;
+        }
+        if (!ensureConnected(error))
+            return false;
+        const QByteArray encoded = fullPath(path).toUtf8();
+        auto data = openData(error);
+        if (!data) {
+            disconnectControl();
+            continue;
+        }
+        QString reply;
+        const int code = command("STOR " + encoded, &reply, error);
+        if (code != 150 && code != 125) {
+            data->abort();
+            if (code > 0) {
+                *error = code == 550 || code == 553 ? tr("无法写入在线位置：目标文件夹不存在或没有写入权限")
+                                                    : tr("无法写入在线位置：%1").arg(reply);
+                return false;
+            }
+            disconnectControl();
+            continue;
+        }
+        qint64 sent = 0;
+        QByteArray buffer(256 * 1024, Qt::Uninitialized);
+        bool ok = true;
+        while (ok) {
+            const qint64 n = in->read(buffer.data(), buffer.size());
+            if (n < 0) {
+                *error = tr("无法读取本机文件：%1").arg(in->errorString());
+                ok = false;
+                break;
+            }
+            if (n == 0)
+                break;
+            data->write(buffer.constData(), n);
+            while (data->bytesToWrite() > 0) {
+                if (!data->waitForBytesWritten(kTimeoutMs)) {
+                    *error = tr("传输超时");
+                    ok = false;
+                    break;
+                }
+            }
+            sent += n;
+            if (ok && progress && !progress(sent, size)) {
+                *error = tr("已取消");
+                ok = false;
+            }
+        }
+        if (!ok) {
+            data->abort();
+            disconnectControl();
+            return false;
+        }
+        // 关掉数据连接表示传完了
+        data->disconnectFromHost();
+        if (data->state() != QAbstractSocket::UnconnectedState)
+            data->waitForDisconnected(kTimeoutMs);
+        const int done = readReply(&reply, error);
+        if (done != 226 && done != 250) {
+            if (done > 0)
+                *error = reply;
+            return false;
+        }
+        return true;
+    }
+    return false;
+}

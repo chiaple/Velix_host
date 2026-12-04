@@ -1,6 +1,7 @@
 // 文件区的「在线位置」窗口(#10)：连上一个假的 WebDAV 服务器，列出文件、进文件夹、添加到文件区、再添加一次不重复。
 // VELIX_SCREENSHOT=路径 时把窗口截图存下来
 #include <QApplication>
+#include <QMap>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -11,6 +12,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUrl>
+
+#include <memory>
 
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
@@ -24,13 +27,23 @@ class FakeDav : public QObject
 {
 public:
     QTcpServer server;
+    QMap<QString, QByteArray> uploaded;  // PUT 上来的：路径 → 内容
     FakeDav()
     {
         server.listen(QHostAddress::LocalHost);
         connect(&server, &QTcpServer::newConnection, this, [this] {
             QTcpSocket *s = server.nextPendingConnection();
-            connect(s, &QTcpSocket::readyRead, s, [s] {
-                const QByteArray head = s->readAll();
+            auto buffer = std::make_shared<QByteArray>();
+            connect(s, &QTcpSocket::readyRead, s, [this, s, buffer] {
+                buffer->append(s->readAll());
+                const int end = buffer->indexOf("\r\n\r\n");
+                if (end < 0)
+                    return;
+                const QByteArray head = buffer->left(end);
+                const int lenAt = head.toLower().indexOf("content-length:");
+                const int bodyLen = lenAt < 0 ? 0 : head.mid(lenAt + 15, head.indexOf('\r', lenAt) - lenAt - 15).trimmed().toInt();
+                if (buffer->size() < end + 4 + bodyLen)
+                    return;
                 const QList<QByteArray> first = head.left(head.indexOf('\r')).split(' ');
                 const QString path = QUrl::fromPercentEncoding(first.value(1));
                 QByteArray status = "404 Not Found", body;
@@ -43,11 +56,17 @@ public:
                 if (first.value(0) == "PROPFIND" && path == QStringLiteral("/")) {
                     status = "207 Multi-Status";
                     body = "<d:multistatus xmlns:d=\"DAV:\">" + response("/", true)
-                           + response("/%E5%9B%BA%E4%BB%B6/", true) + response("/boot.bin", false) + "</d:multistatus>";
+                           + response("/%E5%9B%BA%E4%BB%B6/", true) + response("/boot.bin", false);
+                    for (const QString &up : uploaded.keys())
+                        body += response(QUrl::toPercentEncoding(up, "/"), false);
+                    body += "</d:multistatus>";
                 } else if (first.value(0) == "PROPFIND" && path == QStringLiteral("/固件/")) {
                     status = "207 Multi-Status";
                     body = "<d:multistatus xmlns:d=\"DAV:\">" + response("/%E5%9B%BA%E4%BB%B6/", true)
                            + response("/%E5%9B%BA%E4%BB%B6/app.bin", false) + "</d:multistatus>";
+                } else if (first.value(0) == "PUT") {
+                    uploaded.insert(path, buffer->mid(end + 4, bodyLen));
+                    status = "201 Created";
                 } else if (first.value(0) == "GET" && (path == QStringLiteral("/boot.bin") || path == QStringLiteral("/固件/app.bin"))) {
                     status = "200 OK";
                     body = "DATA";
@@ -80,6 +99,7 @@ private slots:
     void kindPickerOffersAllKinds();
     void ftpFormFillsScheme();
     void cloudFormNeedsLogin();
+    void uploadFiles();
 };
 
 void TestRemoteUi::browseAndAdd()
@@ -159,6 +179,34 @@ void TestRemoteUi::kindPickerOffersAllKinds()
         QVERIFY2(button, kind);
         QCOMPARE(button->isEnabled(), RemoteConnection::supportedKinds().contains(QLatin1String(kind)));
     }
+}
+
+void TestRemoteUi::uploadFiles()
+{
+    FakeDav dav;
+    QTemporaryDir dir;
+    RemoteConnectionStore connections(dir.filePath("s.ini"));
+    connections.save({QString(), "webdav", "测试服务器",
+                      QStringLiteral("http://127.0.0.1:%1/").arg(dav.server.serverPort()), QString(), QString()},
+                     QString());
+    FileStore files;
+    RemoteBrowserDialog dialog(&connections, &files, QString());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *items = dialog.findChild<QListWidget *>("remoteItems");
+    auto *upload = dialog.findChild<QPushButton *>("remoteUpload");
+    QTRY_COMPARE(items->count(), 2);
+    QVERIFY(upload->isEnabled());
+
+    QFile local(dir.filePath("录制 1.csv"));
+    QVERIFY(local.open(QIODevice::WriteOnly));
+    local.write("t,v\n0,1\n");
+    local.close();
+    dialog.uploadFiles({local.fileName()});
+    QTRY_COMPARE(dav.uploaded.value(QStringLiteral("/录制 1.csv")), QByteArray("t,v\n0,1\n"));
+    // 传完刷新：新文件出现在列表里
+    QTRY_VERIFY(itemNamed(items, QStringLiteral("录制 1.csv")));
+    QTRY_VERIFY(upload->isEnabled());
 }
 
 void TestRemoteUi::cloudFormNeedsLogin()

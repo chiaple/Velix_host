@@ -17,6 +17,8 @@ public:
     bool list(const QString &path, QList<RemoteItem> *items, QString *error) override;
     bool download(const QString &path, QIODevice *out,
                   const std::function<bool(qint64, qint64)> &progress, QString *error) override;
+    bool upload(const QString &path, QIODevice *in, qint64 size,
+                const std::function<bool(qint64, qint64)> &progress, QString *error) override;
 
 private:
     QString m_host;

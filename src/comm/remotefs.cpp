@@ -143,10 +143,36 @@ public slots:
         emit downloaded(path, localFile, ok ? QString() : error);
     }
 
+    void upload(const QString &localFile, const QString &path)
+    {
+        QFile file(localFile);
+        if (!file.open(QIODevice::ReadOnly)) {
+            emit uploaded(path, tr("无法读取本机文件：%1").arg(file.errorString()));
+            return;
+        }
+        QString error;
+        bool ok = backend(&error);
+        if (ok) {
+            ok = m_backend->upload(path, &file, file.size(), [this, path](qint64 sent, qint64 total) {
+                emit uploadProgress(path, sent, total);
+                return !m_cancel->load();
+            }, &error);
+        }
+        if (m_cancel->load()) {
+            ok = false;
+            error = tr("已取消");
+        }
+        if (!ok && error.isEmpty())
+            error = tr("上传失败");
+        emit uploaded(path, ok ? QString() : error);
+    }
+
 signals:
     void listed(const QString &path, const QList<RemoteItem> &items, const QString &error);
     void downloadProgress(const QString &path, qint64 received, qint64 total);
     void downloaded(const QString &path, const QString &localFile, const QString &error);
+    void uploadProgress(const QString &path, qint64 sent, qint64 total);
+    void uploaded(const QString &path, const QString &error);
 
 private:
     bool backend(QString *error)
@@ -175,6 +201,8 @@ ThreadedRemoteFs::ThreadedRemoteFs(std::function<std::unique_ptr<BlockingRemote>
     connect(m_worker, &ThreadedRemoteWorker::listed, this, &RemoteFs::listed);
     connect(m_worker, &ThreadedRemoteWorker::downloadProgress, this, &RemoteFs::downloadProgress);
     connect(m_worker, &ThreadedRemoteWorker::downloaded, this, &RemoteFs::downloaded);
+    connect(m_worker, &ThreadedRemoteWorker::uploadProgress, this, &RemoteFs::uploadProgress);
+    connect(m_worker, &ThreadedRemoteWorker::uploaded, this, &RemoteFs::uploaded);
     // 线程结束时删掉 worker(在它自己的线程里删，连接也在那里断开)和线程本身
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_thread, &QThread::finished, m_thread, &QObject::deleteLater);
@@ -199,6 +227,13 @@ void ThreadedRemoteFs::download(const QString &path, const QString &localFile)
     m_cancel->store(false);
     QMetaObject::invokeMethod(m_worker, "download", Qt::QueuedConnection, Q_ARG(QString, remoteNormalizePath(path)),
                               Q_ARG(QString, localFile));
+}
+
+void ThreadedRemoteFs::upload(const QString &localFile, const QString &path)
+{
+    m_cancel->store(false);
+    QMetaObject::invokeMethod(m_worker, "upload", Qt::QueuedConnection, Q_ARG(QString, localFile),
+                              Q_ARG(QString, remoteNormalizePath(path)));
 }
 
 void ThreadedRemoteFs::cancel()
@@ -378,6 +413,41 @@ void WebDavFs::download(const QString &path, const QString &localFile)
         if (!error.isEmpty())
             QFile::remove(file->fileName());
         emit downloaded(remote, localFile, error);
+    });
+}
+
+void WebDavFs::upload(const QString &localFile, const QString &path)
+{
+    const QString remote = normalizePath(path);
+    auto *file = new QFile(localFile, this);
+    if (!file->open(QIODevice::ReadOnly)) {
+        emit uploaded(remote, tr("无法读取本机文件：%1").arg(file->errorString()));
+        delete file;
+        return;
+    }
+    QNetworkRequest request(urlFor(remote, false));
+    if (!m_auth.isEmpty())
+        request.setRawHeader("Authorization", m_auth);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+    request.setHeader(QNetworkRequest::ContentLengthHeader, file->size());
+    QNetworkReply *reply = m_net->put(request, file);
+    file->setParent(reply);
+    m_replies.append(reply);
+    connect(reply, &QNetworkReply::uploadProgress, this, [this, remote](qint64 sent, qint64 total) {
+        emit uploadProgress(remote, sent, total);
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, remote] {
+        reply->deleteLater();
+        m_replies.removeAll(reply);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        QString error;
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            error = tr("已取消");
+        else if (status == 409)
+            error = tr("在线位置中不存在目标文件夹");
+        else if (status < 200 || status >= 300 || reply->error() != QNetworkReply::NoError)
+            error = replyError(reply);
+        emit uploaded(remote, error);
     });
 }
 

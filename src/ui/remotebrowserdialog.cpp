@@ -2,6 +2,7 @@
 
 #include <QDesktopServices>
 #include <QDialogButtonBox>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -475,6 +476,7 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     , m_items(new QListWidget(this))
     , m_status(new QLabel(this))
     , m_add(new QPushButton(tr("添加到文件区"), this))
+    , m_upload(new QPushButton(tr("上传文件…"), this))
 {
     setWindowTitle(tr("在线位置"));
     resize(760, 480);
@@ -531,10 +533,18 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     m_add->setProperty("role", "primary");
     m_add->setToolTip(tr("下载到本机缓存并添加到文件区；以后可在文件区「从在线位置更新」"));
     connect(m_add, &QPushButton::clicked, this, &RemoteBrowserDialog::addSelected);
+    m_upload->setObjectName(QStringLiteral("remoteUpload"));
+    m_upload->setToolTip(tr("把本机文件上传到当前在线文件夹"));
+    connect(m_upload, &QPushButton::clicked, this, [this] {
+        const QStringList files = QFileDialog::getOpenFileNames(this, tr("选择要上传的文件"));
+        if (!files.isEmpty())
+            uploadFiles(files);
+    });
     auto *close = new QPushButton(tr("关闭"), this);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(m_status, 1);
+    bottom->addWidget(m_upload);
     bottom->addWidget(m_add);
     bottom->addWidget(close);
 
@@ -581,6 +591,7 @@ void RemoteBrowserDialog::openConnection(const QString &id)
     if (m_fs)
         m_fs->deleteLater();
     m_fs = nullptr;
+    m_listed = false;
     m_connectionId = id;
     m_items->clear();
     const auto connection = m_connections->find(id);
@@ -593,14 +604,14 @@ void RemoteBrowserDialog::openConnection(const QString &id)
         return;
     }
     m_fs = RemoteFs::create(*connection, m_connections->password(id), this);
-    connect(m_fs, &RemoteFs::credentialsChanged, this,
-            [this, id](const QString &secret) { m_connections->updatePassword(id, secret); });
     if (!m_fs) {
         m_path->clear();
         m_status->setText(tr("暂不支持「%1」类型的连接").arg(RemoteConnectionDialog::kindLabel(connection->kind)));
         updateButtons();
         return;
     }
+    connect(m_fs, &RemoteFs::credentialsChanged, this,
+            [this, id](const QString &secret) { m_connections->updatePassword(id, secret); });
     connect(m_fs, &RemoteFs::listed, this, &RemoteBrowserDialog::showItems);
     navigate(QStringLiteral("/"));
 }
@@ -613,6 +624,7 @@ void RemoteBrowserDialog::navigate(const QString &path)
     const auto connection = m_connections->find(m_connectionId);
     m_path->setText((connection ? connection->name : QString()) + (m_cwd == QLatin1String("/") ? QString() : m_cwd));
     m_items->clear();
+    m_listed = false;
     m_status->setText(tr("正在读取…"));
     updateButtons();
     m_fs->list(m_cwd);
@@ -630,6 +642,7 @@ void RemoteBrowserDialog::showItems(const QString &path, const QList<RemoteItem>
         updateButtons();
         return;
     }
+    m_listed = true;
     m_status->setProperty("role", "commandContent");
     Theme::repolish(m_status);
     const QLocale locale;
@@ -701,12 +714,12 @@ void RemoteBrowserDialog::addSelected()
     }
     // 下载用单独一个，浏览时换连接、换文件夹不影响正在下载的
     RemoteFs *fs = RemoteFs::create(*connection, m_connections->password(connection->id), this);
-    connect(fs, &RemoteFs::credentialsChanged, this,
-            [this, id = connection->id](const QString &secret) { m_connections->updatePassword(id, secret); });
     if (!fs) {
         m_queue.clear();
         return;
     }
+    connect(fs, &RemoteFs::credentialsChanged, this,
+            [this, id = connection->id](const QString &secret) { m_connections->updatePassword(id, secret); });
     connect(fs, &RemoteFs::downloadProgress, this, [this](const QString &path, qint64 received, qint64 total) {
         const QString name = path.section(QLatin1Char('/'), -1);
         const int done = m_queueTotal - int(m_queue.size());
@@ -782,4 +795,100 @@ void RemoteBrowserDialog::updateButtons()
     for (QListWidgetItem *item : m_items->selectedItems())
         anyFile = anyFile || !item->data(kRoleDir).toBool();
     m_add->setEnabled(anyFile && !m_downloader);
+    m_upload->setEnabled(m_fs && m_listed && !m_uploader);
+}
+
+void RemoteBrowserDialog::uploadFiles(const QStringList &files)
+{
+    const auto connection = m_connections->find(m_connectionId);
+    if (!connection || !m_fs || m_uploader || files.isEmpty())
+        return;
+    // 当前文件夹里已有的同名项：同名文件夹不能传，同名文件要确认覆盖
+    QStringList existing;
+    QStringList blocked;
+    for (int i = 0; i < m_items->count(); ++i) {
+        const QListWidgetItem *item = m_items->item(i);
+        for (const QString &file : files) {
+            if (item->text() != QFileInfo(file).fileName())
+                continue;
+            (item->data(kRoleDir).toBool() ? blocked : existing).append(item->text());
+        }
+    }
+    if (!existing.isEmpty()) {
+        const auto answer = QMessageBox::question(
+            this, tr("覆盖文件"),
+            tr("当前文件夹中已有以下文件，是否覆盖？\n%1").arg(existing.join(QLatin1Char('\n'))));
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+    m_uploadQueue.clear();
+    m_uploadFailed.clear();
+    for (const QString &file : files) {
+        const QString name = QFileInfo(file).fileName();
+        if (blocked.contains(name))
+            m_uploadFailed.append(tr("%1：当前文件夹中已有同名文件夹").arg(name));
+        else
+            m_uploadQueue.append(file);
+    }
+    m_uploadTotal = int(m_uploadQueue.size());
+    m_uploaded = 0;
+    m_uploadDir = m_cwd;
+    RemoteFs *fs = m_uploadQueue.isEmpty() ? nullptr
+                                           : RemoteFs::create(*connection, m_connections->password(connection->id), this);
+    if (!fs) {
+        finishUpload();
+        return;
+    }
+    connect(fs, &RemoteFs::credentialsChanged, this,
+            [this, id = connection->id](const QString &secret) { m_connections->updatePassword(id, secret); });
+    connect(fs, &RemoteFs::uploadProgress, this, [this](const QString &path, qint64 sent, qint64 total) {
+        const QString name = path.section(QLatin1Char('/'), -1);
+        const int index = m_uploadTotal - int(m_uploadQueue.size());
+        m_status->setText(total > 0 ? tr("正在上传 %1(%2/%3)… %4%")
+                                          .arg(name).arg(index).arg(m_uploadTotal).arg(sent * 100 / total)
+                                    : tr("正在上传 %1(%2/%3)…").arg(name).arg(index).arg(m_uploadTotal));
+    });
+    connect(fs, &RemoteFs::uploaded, this, [this](const QString &path, const QString &error) {
+        if (error.isEmpty())
+            ++m_uploaded;
+        else
+            m_uploadFailed.append(tr("%1：%2").arg(path.section(QLatin1Char('/'), -1), error));
+        if (m_uploadQueue.isEmpty())
+            finishUpload();
+        else
+            uploadNext();
+    });
+    fs->setProperty("connectionId", connection->id);
+    m_uploader = fs;
+    updateButtons();
+    uploadNext();
+}
+
+void RemoteBrowserDialog::uploadNext()
+{
+    if (!m_uploader || m_uploadQueue.isEmpty())
+        return;
+    const QString file = m_uploadQueue.takeFirst();
+    m_uploader->upload(file, remoteJoinPath(m_uploadDir, QFileInfo(file).fileName()));
+}
+
+void RemoteBrowserDialog::finishUpload()
+{
+    const QString connectionId = m_uploader ? m_uploader->property("connectionId").toString() : m_connectionId;
+    if (m_uploader)
+        m_uploader->deleteLater();
+    m_uploader = nullptr;
+    // 还在原来的文件夹：刷新，看到刚传上去的文件
+    if (connectionId == m_connectionId && m_uploadDir == m_cwd && m_uploaded > 0)
+        navigate(m_cwd);
+    if (m_uploadFailed.isEmpty()) {
+        m_status->setText(tr("已上传 %n 个文件", nullptr, m_uploaded));
+        m_status->setProperty("role", "commandContent");
+    } else {
+        m_status->setText(tr("已上传 %1 个，%2 个失败：\n%3").arg(m_uploaded).arg(m_uploadFailed.size())
+                              .arg(m_uploadFailed.join(QLatin1Char('\n'))));
+        m_status->setProperty("role", "hintError");
+    }
+    Theme::repolish(m_status);
+    updateButtons();
 }
