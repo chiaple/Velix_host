@@ -65,4 +65,9 @@ private:
     QString m_entryOverrideHtml;
     std::function<QString(const QString &)> m_streamFileResolver;
     quint64 m_localLoadSeq = 0;
+
+    // Windows(WebView2)版内部用：参数是 COM 对象指针，头文件里不引 WebView2.h
+    void setupWebView(void *controller);
+    void serveVirtualRequest(void *args);
+    void showFailure(const QString &message);
 };

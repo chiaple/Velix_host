@@ -754,8 +754,38 @@ if(APPLE)
     # macOS 原生窗口设置(标题栏不画窗口名)：Objective-C++ 写的(开头打开了 OBJCXX 语言)，要链接 AppKit
     target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm src/ui/webviewhost_mac.mm)
     target_link_libraries(appVelixHost PRIVATE "-framework AppKit" "-framework WebKit")
-else()
-    target_sources(appVelixHost PRIVATE src/ui/webviewhost_stub.cpp)
+elseif(WIN32)
+    # 网页控件(视频播放器、浏览器控件、扩展页面)：用系统自带的 WebView2(Edge 内核)。
+    # 编译只要它 SDK 里的 WebView2.h 和 WebView2Loader.dll(运行时从 exe 旁边加载，MSVC、MinGW 都能用)，
+    # 配置时从 NuGet 下载一次放在 build 目录里，校验 SHA-256
+    set(WEBVIEW2_VERSION 1.0.4370.26)
+    set(WEBVIEW2_DIR "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}")
+    if(NOT EXISTS "${WEBVIEW2_DIR}/build/native/include/WebView2.h")
+        set(WEBVIEW2_PKG "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}.nupkg")
+        file(DOWNLOAD
+            "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg"
+            "${WEBVIEW2_PKG}"
+            EXPECTED_HASH SHA256=1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4
+            TLS_VERIFY ON)
+        file(MAKE_DIRECTORY "${WEBVIEW2_DIR}")
+        execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf "${WEBVIEW2_PKG}" WORKING_DIRECTORY "${WEBVIEW2_DIR}")
+    endif()
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
+        set(WEBVIEW2_ARCH arm64)
+    else()
+        set(WEBVIEW2_ARCH x64)
+    endif()
+    target_sources(appVelixHost PRIVATE src/ui/webviewhost_win.cpp)
+    target_include_directories(appVelixHost SYSTEM PRIVATE "${WEBVIEW2_DIR}/build/native/include")
+    target_link_libraries(appVelixHost PRIVATE ole32)
+    add_custom_command(TARGET appVelixHost POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${WEBVIEW2_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2Loader.dll" "$<TARGET_FILE_DIR:appVelixHost>")
+endif()
+if(NOT APPLE)
+    if(NOT WIN32)
+        target_sources(appVelixHost PRIVATE src/ui/webviewhost_stub.cpp)
+    endif()
     if(WIN32)
         target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
         # Windows 11 的窗口毛玻璃(亚克力)：调 DWM 的接口，要链接 dwmapi(系统自带的库)

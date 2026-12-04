@@ -18,7 +18,7 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &, bool)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 12, 12, 12);
     m_impl->notice = new QLabel(
-        tr("当前平台暂未接入 WebView 容器（macOS 已原生支持 WKWebView，Windows / Linux 后续可接入 WebView2 / WebKit）。"),
+        tr("当前平台暂不支持网页控件(macOS、Windows 已支持)。"),
         this);
     m_impl->notice->setWordWrap(true);
     m_impl->notice->setAlignment(Qt::AlignCenter);
