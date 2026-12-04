@@ -63,8 +63,13 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void fillContextMenu(QMenu *menu) override;
-    // 名字跟控制栏一样，鼠标移上来才显示，平时不挡画面
-    bool isTitleAlwaysShown() const override { return false; }
+    // 名字跟控制栏一起淡入淡出(见 setTitleOpacity)：对基类来说一直显示，透明度由这里管
+    bool isTitleAlwaysShown() const override { return true; }
+
+public:
+    bool isInHeader(const QPoint &pos) const override;
+
+protected:
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
@@ -95,6 +100,8 @@ private:
     void setOverlayShown(bool shown, bool immediately = false);
     void applyOverlayOpacity(double opacity);
     void setGlassActive(bool active);
+    void setTitleOpacity(double opacity);
+    void syncTitleWithoutOverlay(bool hovered);
     void savePosition();
     void requestRatio();
     void updatePlayButton();
@@ -115,6 +122,7 @@ private:
     QTimer *m_hideTimer = nullptr;
     QVariantAnimation *m_fade = nullptr;
     QGraphicsOpacityEffect *m_barOpacity = nullptr;
+    QGraphicsOpacityEffect *m_titleOpacity = nullptr;
     bool m_overlayShown = false;
 
     QToolButton *m_playButton = nullptr;

@@ -360,6 +360,10 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_toastTimer->setSingleShot(true);
     connect(m_toastTimer, &QTimer::timeout, m_toast, &QWidget::hide);
 
+    m_titleOpacity = new QGraphicsOpacityEffect(titleLabel());
+    titleLabel()->setGraphicsEffect(m_titleOpacity);
+    setTitleOpacity(0);
+
     m_fade = new QVariantAnimation(this);
     m_fade->setEasingCurve(QEasingCurve::OutCubic);
     connect(m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
@@ -1044,6 +1048,9 @@ void VideoTile::showPicker(bool show)
     else if (hasSource()) {
         showControls();
     }
+    if (hasSource() && !show)
+        setTitleOpacity(m_surface->glassOpacity);  // 回到画面：名字跟控制栏走
+    syncTitleWithoutOverlay(underMouse());
     layoutOverlays();
 }
 
@@ -1096,12 +1103,35 @@ void VideoTile::applyOverlayOpacity(double opacity)
     m_surface->glassOpacity = opacity;
     m_barOpacity->setOpacity(opacity);
     m_barOpacity->setEnabled(opacity < 1.0);  // 完全显示时不走离屏绘制
+    setTitleOpacity(opacity);
     // 淡出到底才藏起来(淡入开始时动画也会先报一次 0)
     if (opacity <= 0.0 && !m_overlayShown) {
         m_bar->hide();
         setGlassActive(false);
     }
     m_surface->update();
+}
+
+void VideoTile::setTitleOpacity(double opacity)
+{
+    m_titleOpacity->setOpacity(opacity);
+    m_titleOpacity->setEnabled(opacity < 1.0);
+    // 完全透明时点不到它：不能按住看不见的名字拖动、双击改名，点下去算点画面
+    titleLabel()->setAttribute(Qt::WA_TransparentForMouseEvents, opacity <= 0.0);
+}
+
+// 没有控制栏的时候(还没选视频、正在选视频)：名字照常鼠标移上来就显示
+void VideoTile::syncTitleWithoutOverlay(bool hovered)
+{
+    if (!hasSource() || m_picker->isVisible())
+        setTitleOpacity(hovered ? 1.0 : 0.0);
+}
+
+bool VideoTile::isInHeader(const QPoint &pos) const
+{
+    if (m_titleOpacity->opacity() <= 0.0 && titleLabel()->geometry().contains(pos))
+        return false;
+    return Tile::isInHeader(pos);
 }
 
 void VideoTile::setGlassActive(bool active)
@@ -1264,6 +1294,7 @@ void VideoTile::enterEvent(QEnterEvent *event)
 {
     Tile::enterEvent(event);
     showControls();
+    syncTitleWithoutOverlay(true);
 }
 
 void VideoTile::leaveEvent(QEvent *event)
@@ -1273,6 +1304,7 @@ void VideoTile::leaveEvent(QEvent *event)
     if (!m_seeking)
         setOverlayShown(false);
 #endif
+    syncTitleWithoutOverlay(false);
 }
 
 bool VideoTile::eventFilter(QObject *watched, QEvent *event)

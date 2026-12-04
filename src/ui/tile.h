@@ -99,6 +99,8 @@ protected:
     // 暂时藏起名字(波形图：鼠标在图上时藏起来，方便看波形)。藏起来时也不能按住名字拖动
     void setTitleSuppressed(bool suppressed);
     void placeOverlays();  // 摆名字、✕、缩放把手的位置。子类内容区的布局变了也可以调
+    // 名字标签本身：子类要自己控制它的显示效果时用(视频播放器让它跟控制栏一起淡入淡出)
+    QLabel *titleLabel() const { return m_title; }
 
 public:
     // 「添加到波形」选目标时用：控件中间显示一个大编号(text 空 = 不显示)，highlighted 时边框换成强调色
