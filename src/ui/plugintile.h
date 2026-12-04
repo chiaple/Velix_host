@@ -27,6 +27,7 @@ public:
     static QString typePrefix() { return QStringLiteral("plugin:"); }
     QString typeName() const override;
     QSize defaultGridSize() const override;
+    QSize minimumGridSize() const override;
     VelixTileWidget *pluginWidget() const { return m_widget; }
     // 插件是第 2 版以上：会收到通知
     bool receivesNotifications() const;
@@ -39,6 +40,11 @@ public:
     void checkNewFrames();
 
 protected:
+    ChromeMode defaultTitleMode() const override;
+    bool titleModeConfigurable() const override;
+    void chromeOpacityChanged(double opacity) override;
+    void titleChanged(const QString &title) override;
+    void fillContextMenu(QMenu *menu) override;
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;

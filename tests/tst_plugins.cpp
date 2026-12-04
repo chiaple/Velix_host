@@ -19,6 +19,8 @@
 #include "ui/plugintile.h"
 #include "ui/nativeclip.h"
 #include "ui/tile.h"
+#include "ui/theme.h"
+#include <QMenu>
 
 #include <QScopeGuard>
 #include <QScrollArea>
@@ -35,6 +37,7 @@ private slots:
     void dataInterface();          // 第 2 版：读历史、示波器显示的那一段、Δt、连接状态
     void notificationsCoalesce();  // 第 2 版：新数据合并着通知；清空、通道、文字、字节、连接
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
+    void appearanceInterface();    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
     void nativeChromeKeepsAncestorsAlien();
@@ -59,6 +62,13 @@ public:
     void connectionChanged(bool connected) override { connections.append(connected); }
     void textReceived(const QString &line) override { lines.append(line); }
     void bytesReceived(const QByteArray &data) override { bytes += data; }
+    QList<double> opacities;
+    QStringList titles;
+    int themes = 0;
+    void chromeOpacityChanged(double opacity) override { opacities.append(opacity); }
+    void themeChanged() override { ++themes; }
+    void titleChanged(const QString &title) override { titles.append(title); }
+    void fillContextMenu(QMenu *menu) override { menu->addAction(QStringLiteral("清零")); }
 };
 
 class RecordingPlugin : public VelixTilePlugin
@@ -75,9 +85,19 @@ public:
     }
     VelixHost *host = nullptr;
     RecordingWidget *widget = nullptr;
+    QSize minimumGridSize() const override { return {30, 20}; }
+    VelixTitleDisplay defaultTitleDisplay() const override { return VelixTitleDisplay::Never; }
 
 private:
     int m_version;
+};
+
+class ExposedPluginTile : public PluginTile
+{
+public:
+    using PluginTile::PluginTile;
+    using PluginTile::chromeOpacityChanged;
+    using PluginTile::fillContextMenu;
 };
 
 class NativeChromeTile : public Tile
@@ -353,6 +373,55 @@ void TestPlugins::version1GetsNoCalls()
     QVERIFY(plugin.widget->lines.isEmpty());
     QVERIFY(plugin.widget->connections.isEmpty());
     QVERIFY(plugin.host->isConnected());  // 读状态的函数照样能用(第 1 版的插件不会调)
+}
+
+void TestPlugins::appearanceInterface()
+{
+    ChannelStore store;
+    RecordingPlugin plugin;
+    ExposedPluginTile tile(QStringLiteral("记录 1"), &plugin, &store);
+    RecordingWidget *widget = plugin.widget;
+    VelixHost *host = plugin.host;
+    QCOMPARE(tile.titleMode(), Tile::ChromeMode::Never);
+    QCOMPARE(tile.minimumGridSize(), QSize(30, 20));
+    tile.setTitleMode(Tile::ChromeMode::Always);  // 用户改过的优先
+    QCOMPARE(tile.titleMode(), Tile::ChromeMode::Always);
+
+    QCOMPARE(host->title(), QStringLiteral("记录 1"));
+    host->setTitle(QStringLiteral("温度记录"));
+    QCOMPARE(tile.title(), QStringLiteral("温度记录"));
+    tile.setTitle(QStringLiteral("温度记录"));  // 没变不通知
+    tile.loadJson(QJsonObject{{"title", "压力记录"}});
+    QCOMPARE(widget->titles, (QStringList{QStringLiteral("温度记录"), QStringLiteral("压力记录")}));
+
+    QSignalSpy ratio(&tile, &Tile::aspectRatioRequested);
+    host->setAspectRatio(16 / 9.0);
+    QCOMPARE(tile.aspectLock(), 16 / 9.0);
+    QCOMPARE(ratio.count(), 1);
+    host->setAspectRatio(0);
+    QCOMPARE(tile.aspectLock(), 0.0);
+    QCOMPARE(ratio.count(), 1);
+
+    QCOMPARE(host->chromeOpacity(), tile.chromeOpacity());
+    tile.chromeOpacityChanged(0.5);
+    QCOMPARE(widget->opacities.last(), 0.5);
+    emit Theme::notifier()->changed();
+    QCOMPARE(widget->themes, 1);
+    QMenu menu;
+    tile.fillContextMenu(&menu);
+    QCOMPARE(menu.actions().size(), 1);
+    QCOMPARE(menu.actions().first()->text(), QStringLiteral("清零"));
+
+    // 第 1 版：外观照基类的默认值，不调插件
+    RecordingPlugin old(1);
+    ExposedPluginTile oldTile(QStringLiteral("记录 2"), &old, &store);
+    QCOMPARE(oldTile.titleMode(), Tile::ChromeMode::Always);
+    QCOMPARE(oldTile.minimumGridSize(), QSize(20, 10));
+    QMenu oldMenu;
+    oldTile.fillContextMenu(&oldMenu);
+    oldTile.setTitle(QStringLiteral("改名"));
+    QVERIFY(oldMenu.actions().isEmpty());
+    QVERIFY(old.widget->titles.isEmpty());
 }
 
 void TestPlugins::badFilesAreReported()

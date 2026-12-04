@@ -33,9 +33,19 @@
 
 // 接口版本。新版本只在各个类的最后追加函数，旧版本编的插件照样能加载(上位机不会调它没有的函数)；
 // 有不兼容的改动时把 VELIX_PLUGIN_API_MIN_VERSION 也提上来
-// 第 2 版：数据接口(历史数据、示波器显示的那一段、Δt、连接状态)和数据通知(新数据、清空、通道变了、收到文字 / 字节……)
+// 第 2 版：数据接口(历史数据、示波器显示的那一段、Δt、连接状态)和数据通知(新数据、清空、通道变了、收到文字 / 字节……)；
+//         外观(名称默认怎么显示、改名、最小尺寸、长宽比、淡入淡出、主题切换、右键菜单)
 #define VELIX_PLUGIN_API_VERSION 2
 #define VELIX_PLUGIN_API_MIN_VERSION 1
+
+class QMenu;
+
+// 控件的名称(左上角)平时怎么显示。用户在右键「显示」里改过的优先
+enum class VelixTitleDisplay {
+    Always = 0,  // 一直显示
+    Hover = 1,   // 鼠标移到控件上才显示(画面类控件，名称不挡内容)
+    Never = 2,   // 不显示(按钮、仪表这类自己就看得出是什么的)
+};
 
 // 一段帧：从编号 first 起 count 帧。帧编号从连接开始数(清空数据后从 0 重新数)
 struct VelixFrameRange
@@ -85,11 +95,30 @@ public:
     // 连接状态：设备连上没有，以及连接的说明(「COM3 · 115200」这种)
     virtual bool isConnected() const = 0;
     virtual QString connectionDescription() const = 0;
+
+    // ---- 第 2 版：外观 ----
+    // 控件的名称(左上角那个)。用户双击可以改名，改了会通知 VelixTileWidget::titleChanged
+    virtual QString title() const = 0;
+    virtual void setTitle(const QString &title) = 0;
+    // 锁定内容的长宽比(宽 / 高，比如视频 16 / 9.0)：马上把控件调到这个比例，之后拖动缩放也保持。0 = 不锁定
+    virtual void setAspectRatio(double ratio) = 0;
+    // 名称、✕、缩放把手现在的不透明度(0 ~ 1)：鼠标移上来淡入、移开淡出。
+    // 插件自己画在内容上的浮层(控制栏这种)跟着它一起淡入淡出，见 VelixTileWidget::chromeOpacityChanged
+    virtual double chromeOpacity() const = 0;
+    // 鼠标停在控件上不动时，可以先把名称这些淡出(视频播放器放着片子时就是这样)；鼠标一动设回 false
+    virtual void setChromeIdle(bool idle) = 0;
 };
 
 // 插件做的控件本体：普通的 QWidget，上位机把它放进控件卡片里(标题栏、拖动、关闭由上位机管)。
 // 设置要存进布局的话重写 saveSettings / loadSettings；有设置窗口的话重写 openSettings(右键「设置…」)。
-// 第 2 版起上位机会调下面的通知函数(都在界面线程)，要用哪个重写哪个，不用自己开定时器读数据
+// 第 2 版起上位机会调下面的通知函数(都在界面线程)，要用哪个重写哪个，不用自己开定时器读数据。
+//
+// 外观：控件放在上位机的窗口里，按钮、输入框、下拉框这些子控件自动套用软件的样式(夜间 / 白天跟着变)，
+// 不用自己设颜色。要特别的样式时设 role 属性(setProperty("role", "...")，跟软件里一样)：
+//   按钮：primary(主要操作，蓝底)、dangerButton(危险操作，红色)；size 属性设 "small" 是小号按钮 / 下拉框
+//   文字：sectionTitle(小标题)、hint(灰色说明)、note(注释)、bigValue + unit(大号数值和单位)
+// 自己用 QPainter 画的部分用 VelixHost::themeColor 取色，主题切换时 themeChanged 里重画。
+// 名称、✕、缩放把手由上位机画在控件上面，插件去不掉，也不用留位置
 class VelixTileWidget : public QWidget
 {
 public:
@@ -113,6 +142,14 @@ public:
     virtual void textReceived(const QString &line) { Q_UNUSED(line) }
     // 设备发来的原始字节(连接收到多少给多少，不按帧、不按行切)。自己解析二进制应答用
     virtual void bytesReceived(const QByteArray &data) { Q_UNUSED(data) }
+
+    // ---- 第 2 版：外观 ----
+    // 名称这些在淡入淡出(见 VelixHost::chromeOpacity)。自己的浮层设成同样的不透明度就跟着一起
+    virtual void chromeOpacityChanged(double opacity) { Q_UNUSED(opacity) }
+    virtual void themeChanged() {}  // 夜间 / 白天或配色变了：自己画的部分用 themeColor 重新取色
+    virtual void titleChanged(const QString &title) { Q_UNUSED(title) }  // 名称变了(用户改名、读布局)
+    // 右键菜单：往里加自己的项(在「设置…」「显示」这些上面)
+    virtual void fillContextMenu(QMenu *menu) { Q_UNUSED(menu) }
 };
 
 // 控件插件
@@ -132,6 +169,13 @@ public:
 
     // 新建一个控件。host 一直有效，直到控件删掉
     virtual VelixTileWidget *createWidget(VelixHost *host, QWidget *parent) = 0;
+
+    // ---- 第 2 版：外观 ----
+    virtual QSize minimumGridSize() const { return {20, 10}; }  // 最小能缩到多大
+    // 名称平时怎么显示(用户可以在右键「显示」里改)
+    virtual VelixTitleDisplay defaultTitleDisplay() const { return VelixTitleDisplay::Always; }
+    // false：右键「显示」里不给改名称的显示方式(名称就是内容的一部分时)
+    virtual bool titleDisplayConfigurable() const { return true; }
 };
 
 #define VelixTilePlugin_iid "xyz.chiaple.velix.TilePlugin/1"

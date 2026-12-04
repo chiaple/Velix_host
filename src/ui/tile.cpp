@@ -135,8 +135,11 @@ QString Tile::title() const
 
 void Tile::setTitle(const QString &title)
 {
+    if (m_name == title)
+        return;
     m_name = title;
     refreshTitle();
+    titleChanged(title);
 }
 
 void Tile::refreshTitle()

@@ -100,6 +100,7 @@ protected:
     virtual bool titleModeConfigurable() const { return true; }
     // 鼠标移上来才显示的东西淡入淡出时，每一步都会调。子类自己的悬浮层(视频控制栏)跟着一起变
     virtual void chromeOpacityChanged(double) {}
+    virtual void titleChanged(const QString &) {}  // 名称变了(改名、读布局、setTitle)
     // 鼠标还在控件上，但暂时把「鼠标移上来才显示」的东西都藏起来(视频播放中一会儿没动鼠标)
     void setChromeIdle(bool idle);
     // true：按住控件哪里都能拖(仪表：表盘本身不响应点击)

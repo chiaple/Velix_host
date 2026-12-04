@@ -79,6 +79,17 @@ public:
     bool isConnected() const override { return m_tile->m_connected; }
     QString connectionDescription() const override { return m_tile->m_connectionDescription; }
 
+    QString title() const override { return m_tile->title(); }
+    void setTitle(const QString &title) override { m_tile->setTitle(title); }
+    void setAspectRatio(double ratio) override
+    {
+        m_tile->setAspectLock(ratio);
+        if (ratio > 0)
+            emit m_tile->aspectRatioRequested(ratio);
+    }
+    double chromeOpacity() const override { return m_tile->chromeOpacity(); }
+    void setChromeIdle(bool idle) override { m_tile->setChromeIdle(idle); }
+
 private:
     bool valid(int channel) const { return channel >= 0 && channel < m_store->count(); }
     ChannelStore *m_store;
@@ -108,6 +119,8 @@ PluginTile::PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelSto
     connect(store, &ChannelStore::channelsChanged, this, [this] { m_widget->channelsChanged(); });
     if (window)
         connect(window, &TimeWindow::changed, this, [this] { m_widget->timeWindowChanged(); });
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, [this] { m_widget->themeChanged(); });
+    placeOverlays();  // 名称默认怎么显示要问插件(虚函数)：子类建好以后再摆一次
 }
 
 bool PluginTile::receivesNotifications() const
@@ -167,6 +180,47 @@ QString PluginTile::typeName() const
 QSize PluginTile::defaultGridSize() const
 {
     return m_plugin->defaultGridSize();
+}
+
+// 下面这些第 1 版的插件没有：不问它，用基类的
+QSize PluginTile::minimumGridSize() const
+{
+    return m_plugin->apiVersion() >= 2 ? m_plugin->minimumGridSize() : Tile::minimumGridSize();
+}
+
+Tile::ChromeMode PluginTile::defaultTitleMode() const
+{
+    if (m_plugin->apiVersion() < 2)
+        return Tile::defaultTitleMode();
+    switch (m_plugin->defaultTitleDisplay()) {
+    case VelixTitleDisplay::Hover: return ChromeMode::Hover;
+    case VelixTitleDisplay::Never: return ChromeMode::Never;
+    case VelixTitleDisplay::Always: break;
+    }
+    return ChromeMode::Always;
+}
+
+bool PluginTile::titleModeConfigurable() const
+{
+    return m_plugin->apiVersion() < 2 || m_plugin->titleDisplayConfigurable();
+}
+
+void PluginTile::chromeOpacityChanged(double opacity)
+{
+    if (receivesNotifications())
+        m_widget->chromeOpacityChanged(opacity);
+}
+
+void PluginTile::titleChanged(const QString &title)
+{
+    if (receivesNotifications())
+        m_widget->titleChanged(title);
+}
+
+void PluginTile::fillContextMenu(QMenu *menu)
+{
+    if (receivesNotifications())
+        m_widget->fillContextMenu(menu);
 }
 
 QJsonObject PluginTile::saveSettings() const

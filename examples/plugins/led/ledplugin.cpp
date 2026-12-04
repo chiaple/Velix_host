@@ -1,6 +1,7 @@
 // 插件例子：一盏灯，选的通道大于阈值就亮。演示插件接口的每一部分：
 // 读通道(按名字找)、取主题颜色、设置窗口、设置存进布局、发命令(双击灯发一条)、
-// 数据通知(第 2 版：来了新数据、清空、通道变了、连接断开时重画，不用自己开定时器)
+// 数据通知(第 2 版：来了新数据、清空、通道变了、连接断开时重画，不用自己开定时器)、
+// 外观(第 2 版：名称默认不显示、最小尺寸、主题切换时重画)
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -36,6 +37,7 @@ public:
     void dataCleared() override { refresh(); }
     void channelsChanged() override { refresh(); }
     void connectionChanged(bool) override { refresh(); }
+    void themeChanged() override { update(); }
 
     QJsonObject saveSettings() const override
     {
@@ -117,6 +119,9 @@ public:
     QString name() const override { return QStringLiteral("LED(插件例子)"); }
     QString description() const override { return QStringLiteral("选的通道大于阈值就亮；双击可以发一条命令。插件 SDK 的例子"); }
     QSize defaultGridSize() const override { return {30, 30}; }
+    QSize minimumGridSize() const override { return {10, 10}; }
+    // 一盏灯看得出是什么，名称平时不显示(用户可以在右键「显示」里打开)
+    VelixTitleDisplay defaultTitleDisplay() const override { return VelixTitleDisplay::Never; }
     VelixTileWidget *createWidget(VelixHost *host, QWidget *parent) override { return new LedWidget(host, parent); }
 };
 
