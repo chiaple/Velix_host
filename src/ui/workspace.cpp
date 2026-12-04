@@ -772,7 +772,16 @@ Tile *Workspace::createTile(const QString &typeName)
     else if (type.startsWith(PluginTile::typePrefix())) {
         // 插件做的控件：插件没装(或者加载不了)时不认识，跟新版本存的类型拿到旧版本打开一样跳过
         if (VelixTilePlugin *plugin = m_plugins ? m_plugins->tilePlugin(type.mid(PluginTile::typePrefix().size())) : nullptr)
-            tile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store);
+        {
+            auto *pluginTile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store, m_window);
+            pluginTile->setConnectionState(m_connectionState);
+            if (pluginTile->receivesNotifications()) {
+                connect(this, &Workspace::connectionStateChanged, pluginTile, &PluginTile::setConnectionState);
+                connect(this, &Workspace::deviceTextReceived, pluginTile, &PluginTile::deliverText);
+                connect(this, &Workspace::deviceBytesReceived, pluginTile, &PluginTile::deliverBytes);
+            }
+            tile = pluginTile;
+        }
     }
     else if (type == QLatin1String("bode")) {
         auto *bode = new BodeTile(tr("伯德图 %1").arg(number));

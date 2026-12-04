@@ -2273,7 +2273,7 @@
  "插件包不是有效的 JSON 格式：%1": "",
  "插件包包含非法路径：%1": "",
  "插件名称不能为空。": "",
- "插件接口版本 %1，这个版本的上位机要 %2": "Plugin API version %1; this version of Velix requires %2",
+ "插件接口版本 %1，这个版本的上位机支持 %2 ~ %3": "Plugin API version %1; this version of the application supports %2 to %3",
  "插件文件夹：%1": "Plugin folder: %1",
  "插件校验失败（SHA-256 不匹配）：期望 %1，实际 %2": "",
  "插值": "Interpolation",

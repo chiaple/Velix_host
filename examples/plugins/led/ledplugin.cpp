@@ -1,12 +1,12 @@
 // 插件例子：一盏灯，选的通道大于阈值就亮。演示插件接口的每一部分：
-// 读通道(按名字找)、取主题颜色、设置窗口、设置存进布局、发命令(双击灯发一条)
+// 读通道(按名字找)、取主题颜色、设置窗口、设置存进布局、发命令(双击灯发一条)、
+// 数据通知(第 2 版：来了新数据、清空、通道变了、连接断开时重画，不用自己开定时器)
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLineEdit>
 #include <QPainter>
-#include <QTimer>
 
 #include <cmath>
 
@@ -18,9 +18,6 @@ public:
     LedWidget(VelixHost *host, QWidget *parent)
         : VelixTileWidget(parent), m_host(host)
     {
-        auto *timer = new QTimer(this);
-        connect(timer, &QTimer::timeout, this, [this] { update(); });
-        timer->start(50);
     }
 
     QString channel = QStringLiteral("CH0");
@@ -33,6 +30,12 @@ public:
         const double value = index >= 0 ? m_host->latestValue(index) : NAN;
         return std::isfinite(value) && value > threshold;
     }
+
+    // 只在亮灭变了时重画：数据每秒上万帧也不白画
+    void framesAppended(qint64, qint64) override { refresh(); }
+    void dataCleared() override { refresh(); }
+    void channelsChanged() override { refresh(); }
+    void connectionChanged(bool) override { refresh(); }
 
     QJsonObject saveSettings() const override
     {
@@ -68,6 +71,7 @@ public:
         channel = name->text().trimmed();
         threshold = limit->value();
         command = send->text();
+        update();
     }
 
 protected:
@@ -77,7 +81,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
         const double side = std::min(width(), height()) * 0.7;
         const QRectF circle(width() / 2.0 - side / 2, height() / 2.0 - side / 2, side, side);
-        const bool on = lit();
+        const bool on = m_shownLit = lit();
         painter.setPen(QPen(m_host->themeColor(QStringLiteral("strongBorder")), 2));
         painter.setBrush(on ? m_host->themeColor(QStringLiteral("success")) : m_host->themeColor(QStringLiteral("surfaceBg")));
         painter.drawEllipse(circle);
@@ -89,7 +93,17 @@ protected:
     }
 
 private:
+    void refresh()
+    {
+        const bool on = lit();
+        if (on != m_shownLit) {
+            m_shownLit = on;
+            update();
+        }
+    }
+
     VelixHost *m_host;
+    bool m_shownLit = false;
 };
 
 class LedPlugin : public QObject, public VelixTilePlugin

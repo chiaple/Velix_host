@@ -205,6 +205,8 @@ void MainWindow::connectSources()
             if (!replay)
                 m_bridge->deviceBytesReceived(data);  // 开了服务器转发的话原样传上去(没开什么都不做)
             m_console->appendReceivedBytes(data);  // 命令行开着 HEX 时按十六进制显示(没开什么都不做)
+            if (!replay || !replay->isSeeking())
+                emit m_workspace->deviceBytesReceived(data);  // 插件控件收原始字节
             qsizetype used = 0;
             if (m_transfer)
                 used = m_transfer->feed(data);  // 传输可能在这一批中间结束，m_transfer 会被清空
@@ -366,6 +368,9 @@ void MainWindow::connectSources()
 // 解码器 -> 数据中心 / function / 命令行 / 终端；#DT、未读
 void MainWindow::connectDecoder()
 {
+    // 插件控件收设备发来的文字行(数据行也算)
+    connect(m_decoder, &StreamDecoder::textReceived, m_workspace, &Workspace::deviceTextReceived);
+    connect(m_decoder, &StreamDecoder::dataLineReceived, m_workspace, &Workspace::deviceTextReceived);
     // 解码器 -> 数据中心 / 命令行
     connect(m_decoder, &StreamDecoder::framesDecoded, m_store, &ChannelStore::appendFrames);
     // 必须排在上面 appendFrames 后面：先把实际帧写进 ChannelStore，再覆盖 function 输出在当前帧的值

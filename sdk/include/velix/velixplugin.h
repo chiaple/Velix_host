@@ -31,8 +31,18 @@
 #include "velix/velixprocessor.h"
 #include "velix/velixprotocol.h"
 
-// 接口版本：上位机只加载版本一样的插件。接口有不兼容的改动时加一
-#define VELIX_PLUGIN_API_VERSION 1
+// 接口版本。新版本只在各个类的最后追加函数，旧版本编的插件照样能加载(上位机不会调它没有的函数)；
+// 有不兼容的改动时把 VELIX_PLUGIN_API_MIN_VERSION 也提上来
+// 第 2 版：数据接口(历史数据、示波器显示的那一段、Δt、连接状态)和数据通知(新数据、清空、通道变了、收到文字 / 字节……)
+#define VELIX_PLUGIN_API_VERSION 2
+#define VELIX_PLUGIN_API_MIN_VERSION 1
+
+// 一段帧：从编号 first 起 count 帧。帧编号从连接开始数(清空数据后从 0 重新数)
+struct VelixFrameRange
+{
+    qint64 first = 0;
+    qint64 count = 0;
+};
 
 // 上位机给插件用的：读通道、发命令、取主题颜色。由上位机实现，插件只调用
 class VelixHost
@@ -52,10 +62,34 @@ public:
     virtual void sendCommand(const QByteArray &data) = 0;
     // 主题颜色，名字跟上位机的 colors.json 一样("accent"、"text"、"danger"、"plotBg"……)，夜间 / 白天自动换
     virtual QColor themeColor(const QString &name) const = 0;
+
+    // ---- 第 2 版 ----
+    // 数据缓冲区：一帧里每个通道各一个值，这一帧没带到的通道是 NaN(画图时跳过)。
+    // 缓冲区有大小(「设置」→「数据」)，太早的帧会被挤掉
+    virtual qint64 totalFrames() const = 0;         // 一共收到多少帧，也就是下一帧的编号
+    virtual qint64 firstBufferedFrame() const = 0;  // 缓冲区里最早还留着的那一帧的编号
+    // 第 frame 帧这个通道的值；被挤掉了、还没收到、没有这个通道：NaN
+    virtual double valueAt(int channel, qint64 frame) const = 0;
+    // 读一段：第 firstFrame 帧起 count 帧写进 out(要有 count 个位置)，读不到的写 NaN。
+    // 返回其中有几帧还在缓冲区里。画曲线、算统计用它，比一个一个 valueAt 快
+    virtual int readSamples(int channel, qint64 firstFrame, int count, float *out) const = 0;
+
+    // 示波器现在显示的那一段：所有示波器共用显示点数、暂停、往回翻，插件跟着它画就跟示波器对齐
+    virtual VelixFrameRange visibleFrames() const = 0;
+    virtual bool isPaused() const = 0;
+    // 每帧间隔(微秒)，用户在工作台标题栏填的 Δt 或时间戳通道实测的。0 = 没设(横轴只能按帧号)
+    virtual double frameIntervalUs() const = 0;
+    // 第 frame 帧(可以带小数)是第几秒：有时间戳通道按时间戳，否则 frame × Δt；没设 Δt 是 0
+    virtual double timeOfFrame(double frame) const = 0;
+
+    // 连接状态：设备连上没有，以及连接的说明(「COM3 · 115200」这种)
+    virtual bool isConnected() const = 0;
+    virtual QString connectionDescription() const = 0;
 };
 
 // 插件做的控件本体：普通的 QWidget，上位机把它放进控件卡片里(标题栏、拖动、关闭由上位机管)。
-// 设置要存进布局的话重写 saveSettings / loadSettings；有设置窗口的话重写 openSettings(右键「设置…」)
+// 设置要存进布局的话重写 saveSettings / loadSettings；有设置窗口的话重写 openSettings(右键「设置…」)。
+// 第 2 版起上位机会调下面的通知函数(都在界面线程)，要用哪个重写哪个，不用自己开定时器读数据
 class VelixTileWidget : public QWidget
 {
 public:
@@ -66,6 +100,19 @@ public:
     virtual void loadSettings(const QJsonObject &settings) { Q_UNUSED(settings) }
     virtual bool hasSettings() const { return false; }  // true：右键菜单里有「设置…」
     virtual void openSettings() {}
+
+    // ---- 第 2 版：通知 ----
+    // 来了新数据：第 firstFrame 帧起 count 帧(用 VelixHost::readSamples 读)。合并着发，最多每秒约 60 次，
+    // 设备每秒上万帧也不会每帧调一次。一次来得太多、超出缓冲区的部分已经挤掉了，firstFrame 从还留着的算起
+    virtual void framesAppended(qint64 firstFrame, qint64 count) { Q_UNUSED(firstFrame) Q_UNUSED(count) }
+    virtual void dataCleared() {}      // 数据清空了，帧编号从 0 重新数
+    virtual void channelsChanged() {}  // 通道的数量、名字、单位、颜色变了(按名字找的通道要重新找)
+    virtual void timeWindowChanged() {}  // 示波器的显示点数、暂停、往回翻、Δt 变了
+    virtual void connectionChanged(bool connected) { Q_UNUSED(connected) }
+    // 设备发来一行文字(不含换行；数据行也算)
+    virtual void textReceived(const QString &line) { Q_UNUSED(line) }
+    // 设备发来的原始字节(连接收到多少给多少，不按帧、不按行切)。自己解析二进制应答用
+    virtual void bytesReceived(const QByteArray &data) { Q_UNUSED(data) }
 };
 
 // 控件插件

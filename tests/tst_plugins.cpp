@@ -14,6 +14,7 @@
 #include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/pluginregistry.h"
+#include "data/timewindow.h"
 #include "ui/pluginmanager.h"
 #include "ui/plugintile.h"
 #include "ui/nativeclip.h"
@@ -31,6 +32,9 @@ class TestPlugins : public QObject
 private slots:
     void init() { PluginRegistry::clear(); }  // 登记表是全局的：每个测试从头加载
     void loadExampleAndUse();
+    void dataInterface();          // 第 2 版：读历史、示波器显示的那一段、Δt、连接状态
+    void notificationsCoalesce();  // 第 2 版：新数据合并着通知；清空、通道、文字、字节、连接
+    void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
     void nativeChromeKeepsAncestorsAlien();
@@ -38,6 +42,44 @@ private slots:
 };
 
 namespace {
+// 记下收到的每个通知
+class RecordingWidget : public VelixTileWidget
+{
+public:
+    using VelixTileWidget::VelixTileWidget;
+    QList<VelixFrameRange> frames;
+    int cleared = 0, channels = 0, windowChanges = 0;
+    QList<bool> connections;
+    QStringList lines;
+    QByteArray bytes;
+    void framesAppended(qint64 first, qint64 count) override { frames.append({first, count}); }
+    void dataCleared() override { ++cleared; }
+    void channelsChanged() override { ++channels; }
+    void timeWindowChanged() override { ++windowChanges; }
+    void connectionChanged(bool connected) override { connections.append(connected); }
+    void textReceived(const QString &line) override { lines.append(line); }
+    void bytesReceived(const QByteArray &data) override { bytes += data; }
+};
+
+class RecordingPlugin : public VelixTilePlugin
+{
+public:
+    explicit RecordingPlugin(int version = VELIX_PLUGIN_API_VERSION) : m_version(version) {}
+    int apiVersion() const override { return m_version; }
+    QString type() const override { return QStringLiteral("recording"); }
+    QString name() const override { return QStringLiteral("记录"); }
+    VelixTileWidget *createWidget(VelixHost *host, QWidget *parent) override
+    {
+        this->host = host;
+        return widget = new RecordingWidget(parent);
+    }
+    VelixHost *host = nullptr;
+    RecordingWidget *widget = nullptr;
+
+private:
+    int m_version;
+};
+
 class NativeChromeTile : public Tile
 {
 public:
@@ -172,6 +214,145 @@ void TestPlugins::loadExampleAndUse()
     QCOMPARE(commands.at(0).at(0).toByteArray(), QByteArray("BEEP\r\n"));
     store.appendFrames({{35.0f}});
     tile.grab();  // 画一遍(读 host 的通道和主题颜色)不崩
+}
+
+void TestPlugins::dataInterface()
+{
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("温度"), QStringLiteral("°C")}, {QStringLiteral("压力"), QStringLiteral("kPa")}});
+    TimeWindow window(&store);
+    window.setSize(100);
+    RecordingPlugin plugin;
+    PluginTile tile(QStringLiteral("记录 1"), &plugin, &store, &window);
+    VelixHost *host = plugin.host;
+    QVERIFY(host);
+
+    QList<QList<float>> frames;
+    for (int i = 0; i < 1500; ++i)  // 超出缓冲区：最早的 500 帧挤掉
+        frames.append({float(i), float(i * 2)});
+    store.appendFrames(frames);
+    QCOMPARE(host->totalFrames(), 1500);
+    QCOMPARE(host->firstBufferedFrame(), 500);
+    QCOMPARE(host->valueAt(1, 1499), 2998.0);
+    QVERIFY(std::isnan(host->valueAt(0, 499)));  // 挤掉了
+    QVERIFY(std::isnan(host->valueAt(5, 1000)));  // 没有这个通道
+
+    // 读一段：跨过缓冲区两头，读不到的是 NaN
+    std::vector<float> out(10);
+    QCOMPARE(host->readSamples(0, 495, 10, out.data()), 5);
+    QVERIFY(std::isnan(out[4]));
+    QCOMPARE(out[5], 500.0f);
+    QCOMPARE(out[9], 504.0f);
+    QCOMPARE(host->readSamples(1, 1495, 10, out.data()), 5);
+    QCOMPARE(out[4], 2998.0f);
+    QVERIFY(std::isnan(out[5]));
+    QCOMPARE(host->readSamples(-1, 600, 10, out.data()), 0);
+    QVERIFY(std::isnan(out[0]));
+
+    // 示波器显示的那一段：最近 100 帧；暂停跟着走
+    const VelixFrameRange shown = host->visibleFrames();
+    QCOMPARE(shown.count, 100);
+    QCOMPARE(shown.first, 1400);
+    QVERIFY(!host->isPaused());
+    window.setPaused(true);
+    QVERIFY(host->isPaused());
+
+    // Δt：每帧 1 ms，第 1000 帧是第 1 秒
+    QCOMPARE(host->frameIntervalUs(), 0.0);
+    window.setFrameIntervalUs(1000.0);
+    QCOMPARE(host->frameIntervalUs(), 1000.0);
+    QCOMPARE(host->timeOfFrame(1000.0), 1.0);
+
+    QVERIFY(!host->isConnected());
+    tile.setConnectionState(QJsonObject{{"connected", true}, {"description", "COM3 · 115200"}});
+    QVERIFY(host->isConnected());
+    QCOMPARE(host->connectionDescription(), QStringLiteral("COM3 · 115200"));
+}
+
+void TestPlugins::notificationsCoalesce()
+{
+    ChannelStore store(1000);
+    store.applyMeta({{QStringLiteral("温度"), QString()}});
+    store.appendFrames({{1.0f}, {2.0f}});  // 控件建出来之前的不算新来的
+    TimeWindow window(&store);
+    RecordingPlugin plugin;
+    PluginTile tile(QStringLiteral("记录 1"), &plugin, &store, &window);
+    RecordingWidget *widget = plugin.widget;
+    QVERIFY(tile.receivesNotifications());
+
+    tile.checkNewFrames();
+    QVERIFY(widget->frames.isEmpty());
+    // 三批合成一次
+    store.appendFrames({{3.0f}});
+    store.appendFrames({{4.0f}, {5.0f}});
+    store.appendFrames({{6.0f}});
+    tile.checkNewFrames();
+    QCOMPARE(widget->frames.size(), 1);
+    QCOMPARE(widget->frames[0].first, 2);
+    QCOMPARE(widget->frames[0].count, 4);
+    tile.checkNewFrames();
+    QCOMPARE(widget->frames.size(), 1);  // 没有新的不通知
+
+    // 一次来的比缓冲区还多：从还留着的那一帧算起
+    QList<QList<float>> many;
+    for (int i = 0; i < 2500; ++i)
+        many.append(QList<float>{float(i)});
+    store.appendFrames(many);
+    tile.checkNewFrames();
+    QCOMPARE(widget->frames.size(), 2);
+    QCOMPARE(widget->frames[1].first, 6 + 2500 - 1000);
+    QCOMPARE(widget->frames[1].count, 1000);
+
+    // 定时器自己会发
+    store.appendFrames({{7.0f}});
+    QTRY_COMPARE(widget->frames.size(), 3);
+
+    // 清空：通知，之后从 0 开始数
+    store.clear();
+    QCOMPARE(widget->cleared, 1);
+    store.appendFrames({{8.0f}});
+    tile.checkNewFrames();
+    QCOMPARE(widget->frames.last().first, 0);
+    QCOMPARE(widget->frames.last().count, 1);
+
+    const int channels = widget->channels;
+    store.applyMeta({{QStringLiteral("温度"), QString()}, {QStringLiteral("压力"), QString()}});
+    QVERIFY(widget->channels > channels);
+    const int windowChanges = widget->windowChanges;
+    window.setSize(500);
+    QVERIFY(widget->windowChanges > windowChanges);
+
+    // 连接状态只在变了时通知
+    tile.setConnectionState(QJsonObject{{"connected", true}});
+    tile.setConnectionState(QJsonObject{{"connected", true}, {"description", "COM3"}});
+    tile.setConnectionState(QJsonObject{{"connected", false}});
+    QCOMPARE(widget->connections, (QList<bool>{true, false}));
+
+    tile.deliverText(QStringLiteral("OK"));
+    tile.deliverBytes(QByteArray("\x01\x02", 2));
+    QCOMPARE(widget->lines, QStringList{QStringLiteral("OK")});
+    QCOMPARE(widget->bytes, QByteArray("\x01\x02", 2));
+}
+
+void TestPlugins::version1GetsNoCalls()
+{
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("温度"), QString()}});
+    TimeWindow window(&store);
+    RecordingPlugin plugin(1);
+    PluginTile tile(QStringLiteral("记录 1"), &plugin, &store, &window);
+    QVERIFY(!tile.receivesNotifications());
+    store.appendFrames({{1.0f}});
+    tile.checkNewFrames();
+    store.clear();
+    tile.deliverText(QStringLiteral("OK"));
+    tile.deliverBytes("x");
+    tile.setConnectionState(QJsonObject{{"connected", true}});
+    QVERIFY(plugin.widget->frames.isEmpty());
+    QCOMPARE(plugin.widget->cleared, 0);
+    QVERIFY(plugin.widget->lines.isEmpty());
+    QVERIFY(plugin.widget->connections.isEmpty());
+    QVERIFY(plugin.host->isConnected());  // 读状态的函数照样能用(第 1 版的插件不会调)
 }
 
 void TestPlugins::badFilesAreReported()

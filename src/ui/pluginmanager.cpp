@@ -52,8 +52,9 @@ void PluginManager::load(const QStringList &folders)
                 problem = loader->errorString();
             else if (!tile && !protocol && !processor)
                 problem = tr("不是 Velix 插件(控件、协议、信号处理都不是)");
-            else if (tile && tile->apiVersion() != VELIX_PLUGIN_API_VERSION)
-                problem = tr("插件接口版本 %1，这个版本的上位机要 %2").arg(tile->apiVersion()).arg(VELIX_PLUGIN_API_VERSION);
+            else if (tile && (tile->apiVersion() < VELIX_PLUGIN_API_MIN_VERSION || tile->apiVersion() > VELIX_PLUGIN_API_VERSION))
+                problem = tr("插件接口版本 %1，这个版本的上位机支持 %2 ~ %3")
+                              .arg(tile->apiVersion()).arg(VELIX_PLUGIN_API_MIN_VERSION).arg(VELIX_PLUGIN_API_VERSION);
             else if (protocol && protocol->apiVersion() != VELIX_PROTOCOL_API_VERSION)
                 problem = tr("协议插件接口版本 %1，这个版本的上位机要 %2").arg(protocol->apiVersion()).arg(VELIX_PROTOCOL_API_VERSION);
             else if (processor && processor->apiVersion() != VELIX_PROCESSOR_API_VERSION)

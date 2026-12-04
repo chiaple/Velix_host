@@ -142,6 +142,9 @@ signals:
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
     void connectionStateChanged(const QJsonObject &state);
     void terminalLineAdded(const QJsonObject &entry);
+    // 设备发来的文字行、原始字节：主窗口发，插件控件收(见 PluginTile)
+    void deviceTextReceived(const QString &line);
+    void deviceBytesReceived(const QByteArray &data);
 
 protected:
     // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)

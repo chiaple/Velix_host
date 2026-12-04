@@ -1,8 +1,13 @@
 #include "ui/plugintile.h"
 
+#include <QTimer>
+
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "data/channelstore.h"
+#include "data/timewindow.h"
 #include "ui/theme.h"
 #include "velix/velixplugin.h"
 
@@ -36,20 +41,115 @@ public:
     void sendCommand(const QByteArray &data) override { emit m_tile->commandRequested(data); }
     QColor themeColor(const QString &name) const override { return Theme::color(name); }
 
+    qint64 totalFrames() const override { return m_store->totalFrames(); }
+    qint64 firstBufferedFrame() const override { return m_store->totalFrames() - m_store->bufferedFrames(); }
+    double valueAt(int channel, qint64 frame) const override
+    {
+        return valid(channel) ? double(m_store->valueAt(channel, frame)) : std::nan("");
+    }
+    int readSamples(int channel, qint64 firstFrame, int count, float *out) const override
+    {
+        if (!out || count <= 0)
+            return 0;
+        std::fill(out, out + count, std::numeric_limits<float>::quiet_NaN());
+        if (!valid(channel))
+            return 0;
+        // 跟缓冲区的交集一次拷出来，不逐帧查
+        const qint64 total = m_store->totalFrames();
+        const qint64 oldest = total - m_store->bufferedFrames();
+        const qint64 from = std::max(firstFrame, oldest);
+        const qint64 to = std::min(firstFrame + count, total);
+        if (from >= to)
+            return 0;
+        float *write = out + (from - firstFrame);
+        m_store->channel(channel).samples.forEach(qsizetype(from - oldest), qsizetype(to - from),
+                                                   [&write](float value) { *write++ = value; });
+        return int(to - from);
+    }
+    VelixFrameRange visibleFrames() const override
+    {
+        if (!m_tile->m_window)
+            return {};
+        const TimeWindow::Range range = m_tile->m_window->currentRange();
+        return {range.firstFrameNumber, qint64(range.count)};
+    }
+    bool isPaused() const override { return m_tile->m_window && m_tile->m_window->isPaused(); }
+    double frameIntervalUs() const override { return m_tile->m_window ? m_tile->m_window->frameIntervalUs() : 0.0; }
+    double timeOfFrame(double frame) const override { return m_tile->m_window ? m_tile->m_window->timeOfFrame(frame) : 0.0; }
+    bool isConnected() const override { return m_tile->m_connected; }
+    QString connectionDescription() const override { return m_tile->m_connectionDescription; }
+
 private:
     bool valid(int channel) const { return channel >= 0 && channel < m_store->count(); }
     ChannelStore *m_store;
     PluginTile *m_tile;
 };
 
-PluginTile::PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelStore *store, QWidget *parent)
-    : Tile(title, parent), m_plugin(plugin), m_host(new PluginHost(store, this)), m_widget(plugin->createWidget(m_host, this))
+PluginTile::PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelStore *store, TimeWindow *window, QWidget *parent)
+    : Tile(title, parent), m_plugin(plugin), m_host(new PluginHost(store, this)), m_store(store), m_window(window)
 {
+    m_seenFrames = store->totalFrames();  // 控件建出来之前的数据不算「新来的」，要的话自己读
+    m_widget = plugin->createWidget(m_host, this);
     if (m_widget) {
         setContent(m_widget);
         if (m_widget->hasSettings())
             enableSettings();
     }
+    if (!receivesNotifications())
+        return;  // 第 1 版的插件没有这些通知函数，调了会崩
+    m_frameTimer = new QTimer(this);
+    m_frameTimer->setInterval(16);
+    connect(m_frameTimer, &QTimer::timeout, this, &PluginTile::checkNewFrames);
+    m_frameTimer->start();
+    connect(store, &ChannelStore::dataCleared, this, [this] {
+        m_seenFrames = m_store->totalFrames();
+        m_widget->dataCleared();
+    });
+    connect(store, &ChannelStore::channelsChanged, this, [this] { m_widget->channelsChanged(); });
+    if (window)
+        connect(window, &TimeWindow::changed, this, [this] { m_widget->timeWindowChanged(); });
+}
+
+bool PluginTile::receivesNotifications() const
+{
+    return m_widget && m_plugin->apiVersion() >= 2;
+}
+
+void PluginTile::checkNewFrames()
+{
+    if (!receivesNotifications())
+        return;
+    const qint64 total = m_store->totalFrames();
+    if (total < m_seenFrames)  // 清空了(dataCleared 还没到)：从头算
+        m_seenFrames = 0;
+    if (total == m_seenFrames)
+        return;
+    const qint64 first = std::max(m_seenFrames, total - qint64(m_store->bufferedFrames()));
+    m_seenFrames = total;
+    if (first < total)
+        m_widget->framesAppended(first, total - first);
+}
+
+void PluginTile::setConnectionState(const QJsonObject &state)
+{
+    const bool connected = state.value(QStringLiteral("connected")).toBool();
+    const bool changed = connected != m_connected;
+    m_connected = connected;
+    m_connectionDescription = state.value(QStringLiteral("description")).toString();
+    if (changed && receivesNotifications())
+        m_widget->connectionChanged(connected);
+}
+
+void PluginTile::deliverText(const QString &line)
+{
+    if (receivesNotifications())
+        m_widget->textReceived(line);
+}
+
+void PluginTile::deliverBytes(const QByteArray &data)
+{
+    if (receivesNotifications())
+        m_widget->bytesReceived(data);
 }
 
 PluginTile::~PluginTile()

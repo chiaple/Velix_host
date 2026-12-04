@@ -2,25 +2,41 @@
 
 #include "ui/tile.h"
 
+#include <QJsonObject>
+
 class ChannelStore;
+class QTimer;
+class TimeWindow;
 class VelixTilePlugin;
 class VelixTileWidget;
 class PluginHost;
 
 // 插件做的控件：标题栏、拖动、关闭这些跟内置控件一样，里面放插件的 VelixTileWidget。
-// 存进布局的类型是「plugin:插件的类型名」，设置交给插件自己存
+// 存进布局的类型是「plugin:插件的类型名」，设置交给插件自己存。
+// 第 2 版起的插件还会收到数据通知(见 VelixTileWidget)：新数据由这里合并后发(约 60 次 / 秒)，
+// 收到的文字、字节、连接状态由工作台转进来
 class PluginTile : public Tile
 {
     Q_OBJECT
 
 public:
-    PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelStore *store, QWidget *parent = nullptr);
+    PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelStore *store, TimeWindow *window = nullptr,
+               QWidget *parent = nullptr);
     ~PluginTile() override;
 
     static QString typePrefix() { return QStringLiteral("plugin:"); }
     QString typeName() const override;
     QSize defaultGridSize() const override;
     VelixTileWidget *pluginWidget() const { return m_widget; }
+    // 插件是第 2 版以上：会收到通知
+    bool receivesNotifications() const;
+
+    // 工作台转进来的(见 Workspace::createTile)
+    void setConnectionState(const QJsonObject &state);
+    void deliverText(const QString &line);
+    void deliverBytes(const QByteArray &data);
+    // 看一眼有没有新数据，有就通知插件。平时由定时器调，测试直接调
+    void checkNewFrames();
 
 protected:
     QJsonObject saveSettings() const override;
@@ -31,4 +47,11 @@ private:
     VelixTilePlugin *m_plugin;
     PluginHost *m_host;
     VelixTileWidget *m_widget;
+    friend class PluginHost;
+    ChannelStore *m_store;
+    TimeWindow *m_window;
+    QTimer *m_frameTimer = nullptr;
+    qint64 m_seenFrames = 0;
+    bool m_connected = false;
+    QString m_connectionDescription;
 };
