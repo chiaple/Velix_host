@@ -21,6 +21,7 @@
 // 完整例子见 examples/plugins/led
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QColor>
 #include <QJsonObject>
 #include <QSize>
@@ -34,11 +35,71 @@
 // 接口版本。新版本只在各个类的最后追加函数，旧版本编的插件照样能加载(上位机不会调它没有的函数)；
 // 有不兼容的改动时把 VELIX_PLUGIN_API_MIN_VERSION 也提上来
 // 第 2 版：数据接口(历史数据、示波器显示的那一段、Δt、连接状态)和数据通知(新数据、清空、通道变了、收到文字 / 字节……)；
-//         外观(名称默认怎么显示、改名、最小尺寸、长宽比、淡入淡出、主题切换、右键菜单)
+//         外观(名称默认怎么显示、改名、最小尺寸、长宽比、淡入淡出、主题切换、右键菜单)；标准设置表单
 #define VELIX_PLUGIN_API_VERSION 2
 #define VELIX_PLUGIN_API_MIN_VERSION 1
 
 class QMenu;
+
+// 标准设置表单的设置项(见 VelixTileWidget::settingsForm)。每项是一个 JSON 对象：
+//   key      存进 saveSettings / loadSettings 的键
+//   label    表单左边的名字
+//   type     section(小标题，只有 label) / channel(选通道，存通道名) / number(小数) / integer(整数) /
+//            text(一行文字) / toggle(勾选框，存 true / false) / choice(下拉选项) / color(颜色，存 "#rrggbb")
+//   hint     写在这一项下面的灰色说明(可以不写)
+//   default  设置里还没有这个键时用的值
+//   number / integer：min、max、decimals(小数位数，number 默认 2)、unit(单位，显示在数字后面)
+//   text：placeholder(没填时的灰色提示)
+//   choice：options，[{"value": "fast", "label": "快速"}, …]，或者直接 ["快速", "精确"](值就是文字)；存的值是文字
+// 下面的函数拼这些对象，少写几个引号，也可以直接写 JSON
+namespace VelixForm {
+inline QJsonObject withHint(QJsonObject field, const QString &hint)
+{
+    field.insert(QStringLiteral("hint"), hint);
+    return field;
+}
+inline QJsonObject section(const QString &label)
+{
+    return {{QStringLiteral("type"), QStringLiteral("section")}, {QStringLiteral("label"), label}};
+}
+inline QJsonObject field(const QString &type, const QString &key, const QString &label)
+{
+    return {{QStringLiteral("type"), type}, {QStringLiteral("key"), key}, {QStringLiteral("label"), label}};
+}
+inline QJsonObject channel(const QString &key, const QString &label) { return field(QStringLiteral("channel"), key, label); }
+inline QJsonObject number(const QString &key, const QString &label, double min, double max, int decimals = 2,
+                          const QString &unit = QString())
+{
+    QJsonObject f = field(QStringLiteral("number"), key, label);
+    f.insert(QStringLiteral("min"), min);
+    f.insert(QStringLiteral("max"), max);
+    f.insert(QStringLiteral("decimals"), decimals);
+    f.insert(QStringLiteral("unit"), unit);
+    return f;
+}
+inline QJsonObject integer(const QString &key, const QString &label, int min, int max, const QString &unit = QString())
+{
+    QJsonObject f = field(QStringLiteral("integer"), key, label);
+    f.insert(QStringLiteral("min"), min);
+    f.insert(QStringLiteral("max"), max);
+    f.insert(QStringLiteral("unit"), unit);
+    return f;
+}
+inline QJsonObject text(const QString &key, const QString &label, const QString &placeholder = QString())
+{
+    QJsonObject f = field(QStringLiteral("text"), key, label);
+    f.insert(QStringLiteral("placeholder"), placeholder);
+    return f;
+}
+inline QJsonObject toggle(const QString &key, const QString &label) { return field(QStringLiteral("toggle"), key, label); }
+inline QJsonObject choice(const QString &key, const QString &label, const QJsonArray &options)
+{
+    QJsonObject f = field(QStringLiteral("choice"), key, label);
+    f.insert(QStringLiteral("options"), options);
+    return f;
+}
+inline QJsonObject color(const QString &key, const QString &label) { return field(QStringLiteral("color"), key, label); }
+} // namespace VelixForm
 
 // 控件的名称(左上角)平时怎么显示。用户在右键「显示」里改过的优先
 enum class VelixTitleDisplay {
@@ -110,13 +171,16 @@ public:
 };
 
 // 插件做的控件本体：普通的 QWidget，上位机把它放进控件卡片里(标题栏、拖动、关闭由上位机管)。
-// 设置要存进布局的话重写 saveSettings / loadSettings；有设置窗口的话重写 openSettings(右键「设置…」)。
+// 设置要存进布局的话重写 saveSettings / loadSettings。
+// 设置窗口(右键「设置…」)：第 2 版起推荐只重写 settingsForm 列出设置项，窗口由上位机按统一样式生成，
+// 跟内置控件的设置窗口一样；用户点「保存」后上位机调 loadSettings 把新值交回来。
+// 要特别的界面(画图选区域这种)才重写 hasSettings + openSettings 自己写窗口。
 // 第 2 版起上位机会调下面的通知函数(都在界面线程)，要用哪个重写哪个，不用自己开定时器读数据。
 //
 // 外观：控件放在上位机的窗口里，按钮、输入框、下拉框这些子控件自动套用软件的样式(夜间 / 白天跟着变)，
 // 不用自己设颜色。要特别的样式时设 role 属性(setProperty("role", "...")，跟软件里一样)：
 //   按钮：primary(主要操作，蓝底)、dangerButton(危险操作，红色)；size 属性设 "small" 是小号按钮 / 下拉框
-//   文字：sectionTitle(小标题)、hint(灰色说明)、note(注释)、bigValue + unit(大号数值和单位)
+//   文字：sectionTitle(小标题)、note(一项设置下面的灰色说明)、hintError(红色的出错说明)、bigValue + unit(大号数值和单位)
 // 自己用 QPainter 画的部分用 VelixHost::themeColor 取色，主题切换时 themeChanged 里重画。
 // 名称、✕、缩放把手由上位机画在控件上面，插件去不掉，也不用留位置
 class VelixTileWidget : public QWidget
@@ -150,6 +214,14 @@ public:
     virtual void titleChanged(const QString &title) { Q_UNUSED(title) }  // 名称变了(用户改名、读布局)
     // 右键菜单：往里加自己的项(在「设置…」「显示」这些上面)
     virtual void fillContextMenu(QMenu *menu) { Q_UNUSED(menu) }
+
+    // ---- 第 2 版：标准设置表单 ----
+    // 设置项(格式见上面 VelixForm)。不是空的，右键菜单里就有「设置…」，打开上位机生成的设置窗口：
+    // 各项的值从 saveSettings 里按 key 取，保存时改过的值合并进去交给 loadSettings
+    virtual QJsonArray settingsForm() const { return {}; }
+    // 用户点「保存」时检查填的值(saveSettings 的内容加上表单里改的)：不合理就返回一句说明，
+    // 窗口不关、把这句话显示在下面(比如「最大值要比最小值大」)；没问题返回空
+    virtual QString checkSettings(const QJsonObject &settings) const { Q_UNUSED(settings) return {}; }
 };
 
 // 控件插件

@@ -171,6 +171,7 @@
  "%1 秒后重连": "Reconnecting in %1 s",
  "%1 秒后重连(%2)": "Reconnecting in %1 s (%2)",
  "%1 秒没收到文件，退出升级模式": "No file received for %1 s, leaving upgrade mode",
+ "%1 设置": "%1 Settings",
  "%1 路 · %2 格 · %3": "%1 traces · %2 cells · %3",
  "%1 遍": "%1 times",
  "%1 里有 %2 个变量；4 字节变量默认视为 float，整数变量添加后可在表中修改类型": "%1 has %2 variables; 4-byte ones start as float, change integer variables' type in the table after adding",

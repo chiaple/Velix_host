@@ -1,12 +1,8 @@
 // 插件例子：一盏灯，选的通道大于阈值就亮。演示插件接口的每一部分：
-// 读通道(按名字找)、取主题颜色、设置窗口、设置存进布局、发命令(双击灯发一条)、
+// 读通道(按名字找)、取主题颜色、设置存进布局、发命令(双击灯发一条)、
+// 标准设置表单(第 2 版：只列设置项，窗口由上位机生成)、
 // 数据通知(第 2 版：来了新数据、清空、通道变了、连接断开时重画，不用自己开定时器)、
 // 外观(第 2 版：名称默认不显示、最小尺寸、主题切换时重画)
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QDoubleSpinBox>
-#include <QFormLayout>
-#include <QLineEdit>
 #include <QPainter>
 
 #include <cmath>
@@ -48,32 +44,24 @@ public:
         channel = settings.value("channel").toString(channel);
         threshold = settings.value("threshold").toDouble(threshold);
         command = settings.value("command").toString();
-    }
-    bool hasSettings() const override { return true; }
-    void openSettings() override
-    {
-        QDialog dialog(this);
-        dialog.setWindowTitle(QStringLiteral("LED 设置"));
-        auto *name = new QLineEdit(channel, &dialog);
-        auto *limit = new QDoubleSpinBox(&dialog);
-        limit->setRange(-1e9, 1e9);
-        limit->setDecimals(4);
-        limit->setValue(threshold);
-        auto *send = new QLineEdit(command, &dialog);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        auto *form = new QFormLayout(&dialog);
-        form->addRow(QStringLiteral("通道"), name);
-        form->addRow(QStringLiteral("大于这个值亮"), limit);
-        form->addRow(QStringLiteral("双击发送"), send);
-        form->addRow(buttons);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-        channel = name->text().trimmed();
-        threshold = limit->value();
-        command = send->text();
         update();
+    }
+    // 设置窗口：只列设置项，上位机按统一样式生成，保存后调 loadSettings
+    QJsonArray settingsForm() const override
+    {
+        return {
+            VelixForm::channel(QStringLiteral("channel"), QStringLiteral("通道")),
+            VelixForm::withHint(VelixForm::number(QStringLiteral("threshold"), QStringLiteral("阈值"), -1e9, 1e9, 4),
+                                QStringLiteral("通道的值大于阈值时灯亮")),
+            VelixForm::withHint(VelixForm::text(QStringLiteral("command"), QStringLiteral("双击发送"), QStringLiteral("不填则不发送")),
+                                QStringLiteral("双击灯时发给设备的指令，行尾自动加换行")),
+        };
+    }
+    QString checkSettings(const QJsonObject &settings) const override
+    {
+        if (settings.value(QStringLiteral("channel")).toString().trimmed().isEmpty())
+            return QStringLiteral("请选择通道");
+        return {};
     }
 
 protected:

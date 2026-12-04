@@ -1,5 +1,6 @@
 #include "ui/plugintile.h"
 
+#include <QPointer>
 #include <QTimer>
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 
 #include "data/channelstore.h"
 #include "data/timewindow.h"
+#include "ui/settingsformdialog.h"
 #include "ui/theme.h"
 #include "velix/velixplugin.h"
 
@@ -103,7 +105,7 @@ PluginTile::PluginTile(const QString &title, VelixTilePlugin *plugin, ChannelSto
     m_widget = plugin->createWidget(m_host, this);
     if (m_widget) {
         setContent(m_widget);
-        if (m_widget->hasSettings())
+        if (m_widget->hasSettings() || hasSettingsForm())
             enableSettings();
     }
     if (!receivesNotifications())
@@ -234,8 +236,26 @@ void PluginTile::loadSettings(const QJsonObject &settings)
         m_widget->loadSettings(settings);
 }
 
+bool PluginTile::hasSettingsForm() const
+{
+    return receivesNotifications() && !m_widget->settingsForm().isEmpty();
+}
+
+// 插件列了设置项：按清单生成设置窗口(跟内置控件的一样)；没列的话插件自己的窗口
 void PluginTile::openSettings()
 {
-    if (m_widget)
+    if (!m_widget)
+        return;
+    if (!hasSettingsForm()) {
         m_widget->openSettings();
+        return;
+    }
+    QStringList channels;
+    for (int i = 0; i < m_store->count(); ++i)
+        channels.append(m_store->channel(i).name);
+    SettingsFormDialog dialog(tr("%1 设置").arg(title()), m_widget->settingsForm(), m_widget->saveSettings(), channels, this);
+    QPointer<VelixTileWidget> widget = m_widget;
+    dialog.setChecker([widget](const QJsonObject &values) { return widget ? widget->checkSettings(values) : QString(); });
+    if (dialog.exec() == QDialog::Accepted && m_widget)
+        m_widget->loadSettings(dialog.values());
 }

@@ -31,6 +31,7 @@ public:
     VelixTileWidget *pluginWidget() const { return m_widget; }
     // 插件是第 2 版以上：会收到通知
     bool receivesNotifications() const;
+    bool hasSettingsForm() const;  // 插件列了标准设置表单的设置项
 
     // 工作台转进来的(见 Workspace::createTile)
     void setConnectionState(const QJsonObject &state);

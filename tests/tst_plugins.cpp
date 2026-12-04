@@ -20,6 +20,16 @@
 #include "ui/nativeclip.h"
 #include "ui/tile.h"
 #include "ui/theme.h"
+#include "ui/settingsformdialog.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QLabel>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTimer>
 #include <QMenu>
 
 #include <QScopeGuard>
@@ -37,7 +47,9 @@ private slots:
     void dataInterface();          // 第 2 版：读历史、示波器显示的那一段、Δt、连接状态
     void notificationsCoalesce();  // 第 2 版：新数据合并着通知；清空、通道、文字、字节、连接
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
-    void appearanceInterface();    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
+    void appearanceInterface();
+    void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
+    void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
     void protocolAndProcessorPlugins();
     void badFilesAreReported();
     void nativeChromeKeepsAncestorsAlien();
@@ -98,6 +110,7 @@ public:
     using PluginTile::PluginTile;
     using PluginTile::chromeOpacityChanged;
     using PluginTile::fillContextMenu;
+    void openSettingsNow() { openSettings(); }
 };
 
 class NativeChromeTile : public Tile
@@ -422,6 +435,107 @@ void TestPlugins::appearanceInterface()
     oldTile.setTitle(QStringLiteral("改名"));
     QVERIFY(oldMenu.actions().isEmpty());
     QVERIFY(old.widget->titles.isEmpty());
+}
+
+void TestPlugins::settingsForm()
+{
+    const QJsonArray form{
+        VelixForm::section(QStringLiteral("数据")),
+        VelixForm::channel(QStringLiteral("channel"), QStringLiteral("通道")),
+        VelixForm::withHint(VelixForm::number(QStringLiteral("max"), QStringLiteral("最大值"), 0, 100, 1, QStringLiteral("°C")),
+                            QStringLiteral("超过就报警")),
+        VelixForm::integer(QStringLiteral("points"), QStringLiteral("点数"), 1, 1000),
+        VelixForm::text(QStringLiteral("label"), QStringLiteral("标签"), QStringLiteral("可不填")),
+        VelixForm::toggle(QStringLiteral("smooth"), QStringLiteral("平滑")),
+        VelixForm::choice(QStringLiteral("mode"), QStringLiteral("模式"),
+                          QJsonArray{QJsonObject{{"value", "fast"}, {"label", "快速"}}, QJsonObject{{"value", "exact"}, {"label", "精确"}}}),
+        VelixForm::choice(QStringLiteral("unit"), QStringLiteral("单位"), QJsonArray{"mV", "V"}),
+        QJsonObject{{"type", "color"}, {"key", "color"}, {"label", "颜色"}, {"default", "#ff0000"}},
+        QJsonObject{{"type", "future-kind"}, {"key", "future"}, {"label", "以后的类型"}},  // 不认识：跳过
+        QJsonObject{{"type", "text"}, {"label", "没有键"}},                                 // 没有键：跳过
+    };
+    const QJsonObject current{{"channel", "温度"}, {"max", 30.0}, {"points", 50}, {"mode", "exact"},
+                              {"unit", "V"}, {"other", "插件自己的别的设置"}};
+    SettingsFormDialog dialog(QStringLiteral("测试 设置"), form, current, {QStringLiteral("温度"), QStringLiteral("压力")});
+    QVERIFY(!dialog.editor(QStringLiteral("future")));
+    QCOMPARE(dialog.findChildren<QLabel *>().size() >= 2, true);
+
+    // 没改：原样(加上没写过的项的默认值)，插件别的设置不丢
+    QJsonObject values = dialog.values();
+    QCOMPARE(values.value("channel").toString(), QStringLiteral("温度"));
+    QCOMPARE(values.value("max").toDouble(), 30.0);
+    QCOMPARE(values.value("points").toInt(), 50);
+    QCOMPARE(values.value("label").toString(), QString());
+    QCOMPARE(values.value("smooth").toBool(), false);
+    QCOMPARE(values.value("mode").toString(), QStringLiteral("exact"));
+    QCOMPARE(values.value("unit").toString(), QStringLiteral("V"));
+    QCOMPARE(values.value("color").toString(), QStringLiteral("#ff0000"));
+    QCOMPARE(values.value("other").toString(), QStringLiteral("插件自己的别的设置"));
+
+    // 改几项；数字超出范围截到范围内
+    qobject_cast<QComboBox *>(dialog.editor("channel"))->setCurrentText(QStringLiteral("压力"));
+    qobject_cast<QDoubleSpinBox *>(dialog.editor("max"))->setValue(500);
+    qobject_cast<QCheckBox *>(dialog.editor("smooth"))->setChecked(true);
+    qobject_cast<QComboBox *>(dialog.editor("mode"))->setCurrentIndex(0);
+    QCOMPARE(qobject_cast<QDoubleSpinBox *>(dialog.editor("max"))->suffix(), QStringLiteral(" °C"));
+    values = dialog.values();
+    QCOMPARE(values.value("channel").toString(), QStringLiteral("压力"));
+    QCOMPARE(values.value("max").toDouble(), 100.0);
+    QVERIFY(values.value("smooth").toBool());
+    QCOMPARE(values.value("mode").toString(), QStringLiteral("fast"));
+
+    // 检查不过：窗口不关，显示说明；改对了才关
+    dialog.setChecker([](const QJsonObject &v) {
+        return v.value("points").toInt() < 10 ? QStringLiteral("点数至少为 10") : QString();
+    });
+    qobject_cast<QSpinBox *>(dialog.editor("points"))->setValue(5);
+    dialog.show();
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    buttons->button(QDialogButtonBox::Save)->click();
+    QVERIFY(dialog.isVisible());
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    bool shown = false;
+    for (QLabel *label : dialog.findChildren<QLabel *>())
+        shown = shown || (label->isVisible() && label->text() == QStringLiteral("点数至少为 10"));
+    QVERIFY(shown);
+    qobject_cast<QSpinBox *>(dialog.editor("points"))->setValue(20);
+    buttons->button(QDialogButtonBox::Save)->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+}
+
+void TestPlugins::settingsFormFromPlugin()
+{
+    PluginManager manager;
+    manager.load({QStringLiteral(VELIX_TEST_PLUGIN_DIR)});
+    VelixTilePlugin *plugin = manager.tilePlugin(QStringLiteral("example-led"));
+    QVERIFY(plugin);
+    ChannelStore store;
+    store.applyMeta({{QStringLiteral("温度"), QStringLiteral("°C")}});
+    ExposedPluginTile tile(QStringLiteral("LED 1"), plugin, &store);
+    QVERIFY(tile.hasSettingsForm());
+
+    // 弹出来的是标准窗口：改阈值、清空通道(检查不过)，再填上通道保存
+    bool sawError = false;
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<SettingsFormDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QCOMPARE(dialog->windowTitle(), QStringLiteral("LED 1 设置"));
+        qobject_cast<QDoubleSpinBox *>(dialog->editor("threshold"))->setValue(42.5);
+        auto *channel = qobject_cast<QComboBox *>(dialog->editor("channel"));
+        QCOMPARE(channel->count(), 1);
+        channel->setCurrentText(QString());
+        auto *save = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+        save->click();
+        for (QLabel *label : dialog->findChildren<QLabel *>())
+            sawError = sawError || (label->isVisible() && label->text() == QStringLiteral("请选择通道"));
+        channel->setCurrentText(QStringLiteral("温度"));
+        save->click();
+    });
+    tile.openSettingsNow();
+    QVERIFY(sawError);
+    const QJsonObject saved = tile.toJson().value("settings").toObject();
+    QCOMPARE(saved.value("threshold").toDouble(), 42.5);
+    QCOMPARE(saved.value("channel").toString(), QStringLiteral("温度"));
 }
 
 void TestPlugins::badFilesAreReported()

@@ -409,6 +409,8 @@ qt_add_executable(appVelixHost
     src/ui/rotortile.cpp
     src/ui/plugintile.h
     src/ui/plugintile.cpp
+    src/ui/settingsformdialog.h
+    src/ui/settingsformdialog.cpp
     src/ui/webviewhost.h
     src/ui/localmediaserver.h
     src/ui/localmediaserver.cpp
@@ -928,6 +930,7 @@ qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/nativeclip.cpp src/ui/nativeclip.h
     src/ui/plugintile.cpp src/ui/plugintile.h
+    src/ui/settingsformdialog.cpp src/ui/settingsformdialog.h
     src/ui/pluginmanager.cpp src/ui/pluginmanager.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
