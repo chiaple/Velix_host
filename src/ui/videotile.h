@@ -58,6 +58,10 @@ public:
     static QImage scaleFrame(const QImage &frame, const QSize &target, bool cover, bool mirror);
     // 上下的渐进毛玻璃：靠边最模糊、往中间渐渐透明(后台线程用，测试也用)
     static QImage glassStrip(const QImage &strip, int extent, int skip, bool fromTop, qreal dpr);
+    // 选择视频时按钮那一栏(around)周围的渐进毛玻璃：frame 是缩放好的画面(带设备像素比，在 size 里居中)，
+    // 返回逻辑分辨率的一块，offset 是它在控件里的位置(后台线程用，测试也用)
+    static QImage pickerGlass(const QImage &frame, const QSize &size, const QRect &around, const QColor &tint,
+                              QPoint *offset = nullptr);
 
 protected:
     QJsonObject saveSettings() const override;
@@ -94,6 +98,7 @@ private:
     void showControls();
     void scheduleHideControls();
     void setGlassActive(bool active);
+    void updatePickerGlass();
     void savePosition();
     void requestRatio();
     void updatePlayButton();

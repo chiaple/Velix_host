@@ -111,6 +111,13 @@ struct VideoFrameState
     int glassBottom = 0;
     QImage topGlass;     // 画面最上面 topGlass.height() 行的模糊层(带渐变透明度)
     QImage bottomGlass;  // 画面最下面几行的
+    // 选择视频时按钮那一栏周围的毛玻璃：选视频的遮罩显示时才算(逻辑像素)
+    bool picker = false;
+    QSize pickerSize;
+    QRect pickerAround;
+    QColor pickerTint;
+    QImage pickerLayer;
+    QPoint pickerOffset;
     QPointer<VideoTile> owner;
     std::function<void()> deliver;  // 界面线程上调用
 };
@@ -238,9 +245,8 @@ QImage blurred(const QImage &image, double radius)
 
 } // namespace
 
-// 选择视频的遮罩：按钮和列表周围一圈渐进毛玻璃，效果跟控制栏上下的那条一样：
-// 几层模糊程度不同的画面叠起来，越靠近按钮越模糊、底色越深，往外渐渐清楚，边上就是原来的画面。
-// 还没有画面时什么都不画，透出控件本身的背景
+// 选择视频的遮罩：按钮和列表周围一圈渐进毛玻璃(VideoTile::pickerGlass)。跟控制栏上下那条一样由后台线程
+// 每帧重算，片子在放时毛玻璃跟着画面动；这里只画算好的一层。还没有画面时什么都不画，透出控件本身的背景
 class VideoPicker : public QWidget
 {
 public:
@@ -251,109 +257,117 @@ public:
 
     QWidget *content = nullptr;  // 按钮和列表那一栏：毛玻璃围着它
 
-    // frame：画面上正在显示的那张图(已经缩放好、带设备像素比，跟画面一样居中摆)
-    QSize frameSize() const { return m_frame.size(); }
-    void setFrame(const QImage &frame)
+    void setLayer(const QImage &layer, const QPoint &offset)
     {
-        m_frame = frame;
-        m_layer = QImage();
+        if (layer.cacheKey() == m_layer.cacheKey() && offset == m_offset)
+            return;
+        m_layer = layer;
+        m_offset = offset;
         update();
     }
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
+        if (m_layer.isNull())
+            return;
         QPainter painter(this);
-        QColor tint = Theme::color(QStringLiteral("tileBg"));
-        tint.setAlpha(255);
-        if (m_frame.isNull())
-            return;  // 还没有画面：透出控件本身的背景，跟别的控件一样
-        // 合成好的一层存着：鼠标在列表上移动时只重画这一层，不重新算
-        const QRect around = content ? content->geometry() : rect();
-        if (m_layer.isNull() || m_layerSize != size() || m_layerAround != around || m_layerTint != tint) {
-            m_layerSize = size();
-            m_layerAround = around;
-            m_layerTint = tint;
-            m_layer = composeLayer(around, tint);
-        }
         painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(rect(), m_layer);
+        painter.drawImage(QRect(m_offset, m_layer.size()), m_layer);
     }
 
 private:
-    // 毛玻璃从按钮和列表往外 extent 像素渐渐消失(前 kPad 像素是按钮和毛玻璃边缘之间留的空)。
-    // extent 最多 kMaxExtent，控件小时按控件大小缩短：四周总要留出一圈清楚的画面，不然看着整块都糊了
-    static constexpr int kPad = 16;
-    static constexpr int kMaxExtent = 120;
-
-    // 往外的渐变：d 是离按钮那一栏多远(占 kExtent 的比例)，0 ~ full 完全显示，到 gone 消失，中间按缓动曲线过渡。
-    // 横、竖各一条渐变相乘，四个角是圆的
-    static void applyFalloff(QImage &image, const QRect &box, int kExtent, double full, double gone, double strength = 1.0)
-    {
-        auto gradient = [&](double from, double to, bool horizontal, double scale) {
-            const double start = from - kExtent, total = (to - from) + 2.0 * kExtent;
-            QLinearGradient g = horizontal ? QLinearGradient(start, 0, start + total, 0) : QLinearGradient(0, start, 0, start + total);
-            auto set = [&](double d, double alpha) {  // d：离边多远(占 kExtent 的比例)，两边对称
-                QColor c(0, 0, 0);
-                c.setAlphaF(float(qBound(0.0, alpha * scale, 1.0)));
-                const double offset = (1.0 - d) * kExtent / total;
-                g.setColorAt(offset, c);
-                g.setColorAt(1.0 - offset, c);
-            };
-            set(1.0, 0.0);
-            const int steps = 16;  // 段数少了深色底上看得出一圈圈的
-            for (int i = 0; i <= steps; ++i) {
-                const double t = double(i) / steps;
-                set(gone - (gone - full) * t, t * t * (3 - 2 * t));
-            }
-            set(0.0, 1.0);
-            return g;
-        };
-        QPainter mask(&image);
-        mask.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-        mask.fillRect(image.rect(), gradient(box.left(), box.right(), true, strength));  // 深浅在这一条里
-        mask.fillRect(image.rect(), gradient(box.top(), box.bottom(), false, 1.0));
-    }
-
-    // 按逻辑分辨率合成(Retina 上像素少四分之三)：毛玻璃本来就是模糊的，放大画看不出区别，
-    // 拖动缩放控件时每变一次大小都要重算，省下来的时间就是不卡
-    QImage composeLayer(const QRect &around, QColor tint) const
-    {
-        const QRect box = around.adjusted(-kPad, -kPad, kPad, kPad);
-        const int extent = qBound(40, int(qMin(width(), height()) * 0.18), kMaxExtent);
-        QImage layer(size(), QImage::Format_ARGB32_Premultiplied);
-        layer.fill(Qt::transparent);
-        QPainter painter(&layer);
-        const QSize frameSize = (QSizeF(m_frame.size()) / m_frame.devicePixelRatio()).toSize();
-        QImage frame = m_frame.scaled(frameSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        frame.setDevicePixelRatio(1.0);
-        const QPoint origin((width() - frameSize.width()) / 2, (height() - frameSize.height()) / 2);
-        // 跟控制栏的毛玻璃同样几层：模糊半径(逻辑像素)、完全显示到哪、到哪消失
-        static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
-        for (const auto &spec : layers) {
-            QImage blur(layer.size(), QImage::Format_ARGB32_Premultiplied);
-            blur.fill(Qt::transparent);
-            {
-                QPainter p(&blur);
-                p.drawImage(origin, blurred(frame, spec[0]));
-            }
-            applyFalloff(blur, box, extent, spec[1], spec[2]);
-            painter.drawImage(0, 0, blur);
-        }
-        // 底色：按钮那一栏后面最深(0.45，比控制栏的淡一点，画面还透得出来)，往外渐渐变淡
-        QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
-        shade.fill(tint);
-        applyFalloff(shade, box, extent, 0.0, 1.0, 0.45);
-        painter.drawImage(0, 0, shade);
-        return layer;
-    }
-
-    QImage m_frame;
-    mutable QImage m_layer;
-    QSize m_layerSize;
-    QRect m_layerAround;
-    QColor m_layerTint;
+    QImage m_layer;  // 逻辑分辨率
+    QPoint m_offset;
 };
+
+namespace {
+
+// 毛玻璃从按钮和列表往外 extent 像素渐渐消失(前 kPickerPad 像素是按钮和毛玻璃边缘之间留的空)。
+// extent 最多 kPickerMaxExtent，控件小时按控件大小缩短：四周总要留出一圈清楚的画面，不然看着整块都糊了
+constexpr int kPickerPad = 16;
+constexpr int kPickerMaxExtent = 120;
+
+// 往外的渐变：d 是离按钮那一栏多远(占 extent 的比例)，0 ~ full 完全显示，到 gone 消失，中间按缓动曲线过渡。
+// 横、竖各一条渐变相乘，四个角是圆的。box、image 的坐标都以 origin 为原点
+void applyFalloff(QImage &image, QRectF box, int extent, double full, double gone, double strength = 1.0)
+{
+    auto gradient = [&](double from, double to, bool horizontal, double scale) {
+        const double start = from - extent, total = (to - from) + 2.0 * extent;
+        QLinearGradient g = horizontal ? QLinearGradient(start, 0, start + total, 0) : QLinearGradient(0, start, 0, start + total);
+        auto set = [&](double d, double alpha) {  // d：离边多远(占 extent 的比例)，两边对称
+            QColor c(0, 0, 0);
+            c.setAlphaF(float(qBound(0.0, alpha * scale, 1.0)));
+            const double offset = (1.0 - d) * extent / total;
+            g.setColorAt(offset, c);
+            g.setColorAt(1.0 - offset, c);
+        };
+        set(1.0, 0.0);
+        const int steps = 16;  // 段数少了深色底上看得出一圈圈的
+        for (int i = 0; i <= steps; ++i) {
+            const double t = double(i) / steps;
+            set(gone - (gone - full) * t, t * t * (3 - 2 * t));
+        }
+        set(0.0, 1.0);
+        return g;
+    };
+    QPainter mask(&image);
+    mask.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+    mask.fillRect(image.rect(), gradient(box.left(), box.right(), true, strength));  // 深浅在这一条里
+    mask.fillRect(image.rect(), gradient(box.top(), box.bottom(), false, 1.0));
+}
+
+} // namespace
+
+// 按逻辑分辨率合成(Retina 上像素少四分之三)：毛玻璃本来就是模糊的，放大画看不出区别。
+// 只算毛玻璃盖得到的那一块(按钮那一栏往外 extent)，外面本来就完全透明
+QImage VideoTile::pickerGlass(const QImage &frame, const QSize &size, const QRect &around, const QColor &tint, QPoint *offset)
+{
+    if (frame.isNull() || size.isEmpty())
+        return {};
+    const QRect box = around.adjusted(-kPickerPad, -kPickerPad, kPickerPad, kPickerPad);
+    const int extent = qBound(40, int(qMin(size.width(), size.height()) * 0.18), kPickerMaxExtent);
+    const QRect region = box.adjusted(-extent, -extent, extent, extent) & QRect(QPoint(), size);
+    if (region.isEmpty())
+        return {};
+    if (offset)
+        *offset = region.topLeft();
+    const QSize frameSize = (QSizeF(frame.size()) / frame.devicePixelRatio()).toSize();
+    QImage logical = frame.scaled(frameSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    logical.setDevicePixelRatio(1.0);
+    // 画面在控件里居中；换到 region 的坐标
+    const QPoint origin = QPoint((size.width() - frameSize.width()) / 2, (size.height() - frameSize.height()) / 2)
+                          - region.topLeft();
+    const QRectF localBox = QRectF(box).translated(-region.topLeft());
+    // 只模糊 region 附近那一块画面(多留一点，边上模糊不会缺一截)
+    const QRect sourceRect = QRect(-origin, region.size()).adjusted(-32, -32, 32, 32) & logical.rect();
+    const QImage source = logical.copy(sourceRect);
+    const QPoint sourceAt = origin + sourceRect.topLeft();
+
+    QImage layer(region.size(), QImage::Format_ARGB32_Premultiplied);
+    layer.fill(Qt::transparent);
+    QPainter painter(&layer);
+    // 跟控制栏的毛玻璃同样几层：模糊半径(逻辑像素)、完全显示到哪、到哪消失
+    static const double layers[][3] = {{2, 0.70, 1.00}, {4, 0.52, 0.86}, {8, 0.36, 0.72}, {14, 0.22, 0.58}};
+    for (const auto &spec : layers) {
+        QImage blur(layer.size(), QImage::Format_ARGB32_Premultiplied);
+        blur.fill(Qt::transparent);
+        {
+            QPainter p(&blur);
+            p.drawImage(sourceAt, blurred(source, spec[0]));
+        }
+        applyFalloff(blur, localBox, extent, spec[1], spec[2]);
+        painter.drawImage(0, 0, blur);
+    }
+    // 底色：按钮那一栏后面最深(0.45，比控制栏的淡一点，画面还透得出来)，往外渐渐变淡
+    QColor solid = tint;
+    solid.setAlpha(255);
+    QImage shade(layer.size(), QImage::Format_ARGB32_Premultiplied);
+    shade.fill(solid);
+    applyFalloff(shade, localBox, extent, 0.0, 1.0, 0.45);
+    painter.drawImage(0, 0, shade);
+    return layer;
+}
 
 // 文件区视频列表的一行：圆角边框的小卡片，左边名字(太长省略)、右边大小 / 在线 / 缺失
 class VideoFileDelegate : public QStyledItemDelegate
@@ -441,8 +455,11 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
         QVideoFrame frame;
         QSize target;
         qreal dpr;
-        bool cover, mirror, glass;
+        bool cover, mirror, glass, picker;
         int glassTop, glassBottom;
+        QSize pickerSize;
+        QRect pickerAround;
+        QColor pickerTint;
         {
             QMutexLocker lock(&state->mutex);
             if (!state->pending.isValid()) {
@@ -458,6 +475,10 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
             glass = state->glass;
             glassTop = state->glassTop;
             glassBottom = state->glassBottom;
+            picker = state->picker;
+            pickerSize = state->pickerSize;
+            pickerAround = state->pickerAround;
+            pickerTint = state->pickerTint;
         }
         const QImage full = frame.toImage();
         QImage scaled = VideoTile::scaleFrame(full, target, cover, mirror);
@@ -473,10 +494,18 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
                                                glassBottom, skip, false, dpr);
         }
         scaled.setDevicePixelRatio(dpr);
+        QImage pickerLayer;
+        QPoint pickerOffset;
+        if (picker)
+            pickerLayer = VideoTile::pickerGlass(scaled, pickerSize, pickerAround, pickerTint, &pickerOffset);
         QMutexLocker lock(&state->mutex);
         state->image = scaled;
         state->topGlass = top;
         state->bottomGlass = bottom;
+        if (state->picker) {
+            state->pickerLayer = pickerLayer;
+            state->pickerOffset = pickerOffset;
+        }
         if (!full.isNull())
             state->sourceSize = full.size();
         if (!state->posted) {
@@ -859,6 +888,8 @@ void VideoTile::buildPicker()
     outer->addWidget(column, 0, Qt::AlignHCenter);
     outer->addStretch(1);
     picker->content = column;
+    column->installEventFilter(this);  // 按钮那一栏挪了 / 变了大小：毛玻璃跟着重算
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &VideoTile::updatePickerGlass);
 }
 
 void VideoTile::refreshFileList()
@@ -1127,15 +1158,9 @@ void VideoTile::frameReady()
         m_surface->topGlass = m_state->topGlass;
         m_surface->bottomGlass = m_state->bottomGlass;
         source = m_state->sourceSize;
+        static_cast<VideoPicker *>(m_picker)->setLayer(m_state->pickerLayer, m_state->pickerOffset);
     }
     m_surface->update();
-    // 选视频时控件缩放了：画面按新大小重新缩放过，毛玻璃也换成新的那张，不然对不上。
-    // 大小没变就不换(片子还在放时不用每帧重算毛玻璃)
-    if (m_picker->isVisible()) {
-        auto *picker = static_cast<VideoPicker *>(m_picker);
-        if (picker->frameSize() != m_surface->image.size())
-            picker->setFrame(m_surface->image);
-    }
     if (!m_ratioRequested && source.isValid()) {
         m_ratioRequested = true;
         requestRatio();
@@ -1238,9 +1263,8 @@ void VideoTile::takeSnapshot()
 
 void VideoTile::showPicker(bool show)
 {
-    if (show)
-        static_cast<VideoPicker *>(m_picker)->setFrame(hasSource() ? currentFrame() : QImage());
     m_picker->setVisible(show);
+    updatePickerGlass();
     m_backButton->setVisible(hasSource());
     if (show)
         m_picker->raise();
@@ -1306,6 +1330,30 @@ void VideoTile::setGlassActive(bool active)
     }
 #ifdef VELIX_HAS_MULTIMEDIA
     // 暂停时也要有毛玻璃：拿最后一帧重新算
+    if (!m_state->pending.isValid() && m_state->last.isValid())
+        m_state->pending = m_state->last;
+    kick(m_state);
+#endif
+}
+
+// 选视频的遮罩显示着：告诉后台线程按钮那一栏在哪、底色，拿最后一帧马上算一次(暂停时也有毛玻璃)
+void VideoTile::updatePickerGlass()
+{
+    if (!m_picker)
+        return;
+    auto *picker = static_cast<VideoPicker *>(m_picker);
+    const bool active = !m_picker->isHidden() && hasSource();
+    QMutexLocker lock(&m_state->mutex);
+    m_state->picker = active;
+    if (!active) {
+        m_state->pickerLayer = QImage();
+        picker->setLayer({}, {});
+        return;
+    }
+    m_state->pickerSize = m_picker->size();
+    m_state->pickerAround = picker->content ? picker->content->geometry() : m_picker->rect();
+    m_state->pickerTint = Theme::color(QStringLiteral("tileBg"));
+#ifdef VELIX_HAS_MULTIMEDIA
     if (!m_state->pending.isValid() && m_state->last.isValid())
         m_state->pending = m_state->last;
     kick(m_state);
@@ -1424,6 +1472,8 @@ void VideoTile::layoutOverlays()
         m_picker->setGeometry(area);
         if (m_fileList && m_fileList->parentWidget())
             m_fileList->parentWidget()->setFixedWidth(qMin(480, qMax(0, area.width() - 52)));
+        if (!m_picker->isHidden())
+            updatePickerGlass();
     }
     if (m_toast && m_toast->isVisible()) {
         const int width = qMin(area.width() - 24, m_toast->fontMetrics().horizontalAdvance(m_toast->text()) + 32);
@@ -1466,6 +1516,9 @@ void VideoTile::enterEvent(QEnterEvent *event)
 
 bool VideoTile::eventFilter(QObject *watched, QEvent *event)
 {
+    if (m_picker && watched == static_cast<VideoPicker *>(m_picker)->content
+        && (event->type() == QEvent::Move || event->type() == QEvent::Resize))
+        updatePickerGlass();
     if (watched == m_surface) {
         switch (event->type()) {
         case QEvent::Resize: {

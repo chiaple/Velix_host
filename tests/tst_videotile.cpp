@@ -28,6 +28,7 @@ class TestVideoTile : public QObject
 private slots:
     void scalesFrames();
     void glassFadesTowardsMiddle();
+    void pickerGlassSurroundsColumn();
     void recognisesTypesAndFiles();
     void keepsExtensionSettings();
     void playsFileAreaVideo();
@@ -68,6 +69,30 @@ void TestVideoTile::glassFadesTowardsMiddle()
     const QImage letterboxed = VideoTile::glassStrip(strip.copy(0, 0, 80, 14), 64, 50, true, 1.0);
     QVERIFY(qAlpha(letterboxed.pixel(40, 0)) < qAlpha(top.pixel(40, 0)));
     QVERIFY(VideoTile::glassStrip(QImage(), 64, 0, true, 1.0).isNull());
+}
+
+// 选择视频的毛玻璃：按钮那一栏后面不透明，往外渐渐透明；只返回盖得到的那一块，画面变了毛玻璃跟着变
+void TestVideoTile::pickerGlassSurroundsColumn()
+{
+    QImage frame(800, 600, QImage::Format_RGB32);
+    frame.fill(Qt::red);
+    frame.setDevicePixelRatio(2.0);  // 逻辑 400×300
+    const QRect around(150, 120, 100, 60);
+    QPoint offset;
+    const QImage layer = VideoTile::pickerGlass(frame, {400, 300}, around, Qt::black, &offset);
+    QVERIFY(!layer.isNull());
+    QVERIFY(QRect(offset, layer.size()).contains(around));
+    QVERIFY(QRect(offset, layer.size()) != QRect(0, 0, 400, 300));  // 四周留出清楚的画面
+    const QPoint middle = around.center() - offset;
+    QVERIFY(qAlpha(layer.pixel(middle)) > 240);
+    QVERIFY(qRed(layer.pixel(middle)) > 60);  // 透得出画面
+    QVERIFY(qAlpha(layer.pixel(0, 0)) < 16);
+
+    QImage blue = frame;
+    blue.fill(Qt::blue);
+    const QImage changed = VideoTile::pickerGlass(blue, {400, 300}, around, Qt::black);
+    QVERIFY(qBlue(changed.pixel(middle)) > 60);
+    QVERIFY(VideoTile::pickerGlass(QImage(), {400, 300}, around, Qt::black).isNull());
 }
 
 void TestVideoTile::recognisesTypesAndFiles()
