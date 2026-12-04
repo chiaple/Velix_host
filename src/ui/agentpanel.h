@@ -7,9 +7,11 @@
 #include "ai/agenttools.h"
 #include "ai/aiclient.h"
 #include "ai/aiconfig.h"
+#include "ai/conversationstore.h"
 
 class QAction;
 class QFrame;
+class QMenu;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -48,8 +50,17 @@ private:
     void sendUserInput(const QString &overridePrompt = QString());
     void startModelTurn();
     void processNextPendingTool();
-    void finishPendingTool(const Ai::ToolCall &call, const QString &resultText);
-    void clearConversation();
+    void finishPendingTool(const Ai::ToolCall &call, const QString &resultText, bool ok);
+    void clearConversation();       // 清掉界面上的卡片和进行中的状态(不删除记录)
+    void newConversation();
+    void openConversation(const QString &id);
+    void renameConversation();
+    void deleteConversation();
+    void saveConversation();
+    void renderHistory();           // 读回对话后按记录重建卡片
+    void updateConversationTitle();
+    void rebuildConversationMenu();
+    bool retryWithSmallerContext(const QString &error);
     void setBusy(bool busy);
     void updateAutoApproveUi();
     void updateInputHeight();
@@ -78,11 +89,17 @@ private:
     void appendErrorCard(const QString &error);
 
     static constexpr int kMaxAgentSteps = 20;
+    static constexpr int kDefaultContextChars = 80000;  // 发给模型的对话长度上限(字符)，超出时自动压缩
+    static constexpr int kMinContextChars = 12000;
 
     Ai::ToolHost m_host;
     Ai::Config m_config;
     Ai::Client *m_client = nullptr;
     QList<Ai::Message> m_history;
+    Ai::ConversationStore m_store;
+    Ai::Conversation m_conversation;  // 当前对话(messages 存盘时取自 m_history)
+    int m_contextChars = kDefaultContextChars;
+    bool m_contextRetried = false;    // 这一步已经因为上下文过长缩小重试过
     QList<Ai::ToolCall> m_pendingTools;
     int m_stepCount = 0;
     bool m_awaitingApproval = false;  // 有确认卡片还没处理：不能发新消息(对话记录里还缺这次操作的结果)
@@ -117,6 +134,9 @@ private:
     QPlainTextEdit *m_input = nullptr;
     QPushButton *m_configButton = nullptr;
     QToolButton *m_menuButton = nullptr;
+    QPushButton *m_conversationButton = nullptr;
+    QMenu *m_conversationMenu = nullptr;
+    QToolButton *m_newConversationButton = nullptr;
     QAction *m_autoApproveAction = nullptr;
     QAction *m_attachTerminalAction = nullptr;
     QPushButton *m_sendButton = nullptr;

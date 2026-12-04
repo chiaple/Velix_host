@@ -1463,6 +1463,16 @@ QToolButton[role="aiGhost"]::menu-indicator {
     width: 0px;
 }
 
+QPushButton#aiConversationButton {
+    text-align: left;
+    font-weight: 600;
+}
+
+QPushButton#aiConversationButton::menu-indicator {
+    image: none;
+    width: 0px;
+}
+
 QPushButton[role="aiGhost"][unconfigured="true"] {
     color: @warning;
 }

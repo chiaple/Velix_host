@@ -326,6 +326,8 @@ qt_add_library(velixcore STATIC
     src/ai/aiclient.cpp
     src/ai/agenttools.h
     src/ai/agenttools.cpp
+    src/ai/conversationstore.h
+    src/ai/conversationstore.cpp
 )
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
@@ -1287,7 +1289,8 @@ target_link_libraries(tst_bode PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Con
 qt_add_resources(tst_bode "bode_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
 add_test(NAME tst_bode COMMAND tst_bode)
 
-qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpanel.h)
+qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpanel.h
+    src/ui/theme.cpp src/ui/theme.h)
 target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)
 

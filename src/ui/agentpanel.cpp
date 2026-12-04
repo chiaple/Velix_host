@@ -8,9 +8,14 @@
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QInputDialog>
 #include <QKeyEvent>
+#include <QLineEdit>
+#include <QLocale>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
+#include <QRegularExpression>
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -32,6 +37,9 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#include "ui/theme.h"
+
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -408,7 +416,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     auto *welcomeDesc = new QLabel(
         tr("接入你自己的 API Key（DeepSeek / OpenAI / 通义千问 / Claude / 本地 Ollama）。\n"
            "已开放软件内全权操控：连接与协议、工作台页面与控件拖动排列、通道与 JS function、指令、自动化流程与录制导出。\n"
-           "可通过左下角「⋯」切换全权自动执行、附带终端日志或清空对话。"),
+           "可通过左下角「⋯」切换全权自动执行或附带终端日志；上方可切换、新建对话。"),
         m_welcome);
     welcomeDesc->setProperty("role", "note");
     welcomeDesc->setWordWrap(true);
@@ -431,6 +439,34 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     m_chatLayout->addWidget(m_welcome);
     m_chatLayout->addStretch();
     m_scroll->setWidget(m_chatBody);
+
+    // ---- 顶部对话栏：当前对话标题(点开切换、重命名、删除) + 新建对话 ----
+    m_conversationButton = new QPushButton(this);
+    m_conversationButton->setObjectName(QStringLiteral("aiConversationButton"));
+    m_conversationButton->setProperty("role", "aiGhost");
+    m_conversationButton->setFlat(true);
+    m_conversationButton->setCursor(Qt::PointingHandCursor);
+    m_conversationButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // 宽度不随标题变
+    m_conversationButton->setToolTip(tr("对话列表"));
+    m_conversationMenu = new QMenu(m_conversationButton);
+    connect(m_conversationMenu, &QMenu::aboutToShow, this, &AgentPanel::rebuildConversationMenu);
+    m_conversationButton->setMenu(m_conversationMenu);
+    m_conversationButton->installEventFilter(this);  // 宽度变了重新截断标题
+
+    m_newConversationButton = new QToolButton(this);
+    m_newConversationButton->setObjectName(QStringLiteral("aiNewConversationButton"));
+    m_newConversationButton->setProperty("role", "aiGhost");
+    m_newConversationButton->setCursor(Qt::PointingHandCursor);
+    m_newConversationButton->setToolTip(tr("新建对话"));
+    Theme::setButtonIcon(m_newConversationButton, QStringLiteral("plus"), QStringLiteral("mutedText"), 13,
+                         QStringLiteral("text"));
+    connect(m_newConversationButton, &QToolButton::clicked, this, &AgentPanel::newConversation);
+
+    auto *topRow = new QHBoxLayout;
+    topRow->setContentsMargins(0, 0, 0, 0);
+    topRow->setSpacing(4);
+    topRow->addWidget(m_conversationButton, 1);
+    topRow->addWidget(m_newConversationButton);
 
     // ---- 底部一体化极简输入卡片 ----
     m_composer = new QFrame(this);
@@ -481,8 +517,6 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     menu->addSeparator();
     QAction *configAction = menu->addAction(tr("配置 API…"));
     connect(configAction, &QAction::triggered, this, &AgentPanel::configureRequested);
-    QAction *clearAction = menu->addAction(tr("清空对话"));
-    connect(clearAction, &QAction::triggered, this, &AgentPanel::clearConversation);
     m_menuButton->setMenu(menu);
     updateAutoApproveUi();
 
@@ -503,6 +537,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
             m_streamingBody = nullptr;
             setBusy(false);
             appendErrorCard(tr("已停止生成"));
+            saveConversation();
             return;
         }
         sendUserInput();
@@ -522,6 +557,7 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(6, 6, 6, 6);
     layout->setSpacing(6);
+    layout->addLayout(topRow);
     layout->addWidget(m_scroll, 1);
     layout->addWidget(m_composer);
 
@@ -573,21 +609,38 @@ AgentPanel::AgentPanel(const Ai::ToolHost &host, QWidget *parent)
         m_history.append(assistantMsg);
         if (assistantMsg.toolCalls.isEmpty()) {
             setBusy(false);
+            saveConversation();
             return;
         }
         m_pendingTools = assistantMsg.toolCalls;
         processNextPendingTool();
     });
     connect(m_client, &Ai::Client::errorOccurred, this, [this](const QString &err) {
+        if (!m_streamingBody && retryWithSmallerContext(err))
+            return;
         flushReveal();
         finalizeInterruptedReply(false);
         m_streamingBody = nullptr;
         m_pendingTools.clear();
         setBusy(false);
         appendErrorCard(err);
+        saveConversation();
     });
 
     refreshConfig();
+
+    m_contextChars = qMax(int(kMinContextChars),
+                          QSettings().value(QStringLiteral("ai/contextChars"), int(kDefaultContextChars)).toInt());
+    // 打开上次的对话
+    const QString lastId = QSettings().value(QStringLiteral("ai/currentConversation")).toString();
+    if (!lastId.isEmpty() && m_store.load(lastId, &m_conversation)) {
+        m_history = m_conversation.messages;
+        Ai::repairToolResults(m_history);
+        renderHistory();
+    } else {
+        m_conversation = {};
+    }
+    updateConversationTitle();
 }
 
 void AgentPanel::refreshConfig()
@@ -681,6 +734,10 @@ void AgentPanel::showEvent(QShowEvent *event)
 
 bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_conversationButton && event->type() == QEvent::Resize) {
+        updateConversationTitle();
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched == m_scroll->viewport() && event->type() == QEvent::Wheel) {
         auto *wheel = static_cast<QWheelEvent *>(event);
         const int dy = wheel->pixelDelta().y() != 0 ? wheel->pixelDelta().y() : wheel->angleDelta().y();
@@ -752,14 +809,17 @@ void AgentPanel::sendUserInput(const QString &overridePrompt)
         }
     }
 
-    if (m_history.isEmpty()) {
-        QString sys = Ai::defaultSystemPrompt();
-        if (!m_config.extraSystemPrompt.trimmed().isEmpty())
-            sys += QStringLiteral("\n\n## User Custom Instructions\n") + m_config.extraSystemPrompt.trimmed();
-        m_history.append(Ai::Message{QStringLiteral("system"), sys, {}, {}, {}, {}});
-    }
+    // 系统提示词每次用最新的(读回的旧对话里可能是旧版本的)
+    QString sys = Ai::defaultSystemPrompt();
+    if (!m_config.extraSystemPrompt.trimmed().isEmpty())
+        sys += QStringLiteral("\n\n## User Custom Instructions\n") + m_config.extraSystemPrompt.trimmed();
+    if (!m_history.isEmpty() && m_history.first().role == QLatin1String("system"))
+        m_history.first().content = sys;
+    else
+        m_history.prepend(Ai::Message{QStringLiteral("system"), sys, {}, {}, {}, {}});
     m_history.append(Ai::Message{QStringLiteral("user"), contentForModel, {}, {}, {}, {}});
     m_stepCount = 0;
+    saveConversation();
     startModelTurn();
 }
 
@@ -780,9 +840,10 @@ void AgentPanel::startModelTurn()
         }
     }
     ++m_stepCount;
+    m_contextRetried = false;
     setBusy(true);
     m_streamingBody = nullptr;
-    m_client->send(m_config, m_history, Ai::defaultTools());
+    m_client->send(m_config, Ai::compactHistory(m_history, m_contextChars), Ai::defaultTools());
 }
 
 void AgentPanel::processNextPendingTool()
@@ -805,15 +866,19 @@ void AgentPanel::processNextPendingTool()
         if (!guard)
             return;
         appendToolPill(Ai::toolDisplayTitle(call.name), res.ok, res.output.left(240));
-        m_history.append(Ai::Message{QStringLiteral("tool"), res.output, {}, call.id, call.name, {}});
+        Ai::Message result{QStringLiteral("tool"), res.output, {}, call.id, call.name, {}};
+        result.toolOk = res.ok;
+        m_history.append(result);
     }
     startModelTurn();
 }
 
-void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText)
+void AgentPanel::finishPendingTool(const Ai::ToolCall &call, const QString &resultText, bool ok)
 {
     m_awaitingApproval = false;
-    m_history.append(Ai::Message{QStringLiteral("tool"), resultText, {}, call.id, call.name, {}});
+    Ai::Message result{QStringLiteral("tool"), resultText, {}, call.id, call.name, {}};
+    result.toolOk = ok;
+    m_history.append(result);
     processNextPendingTool();
 }
 
@@ -846,6 +911,7 @@ void AgentPanel::clearConversation()
     m_awaitingApproval = false;
     m_history.clear();
     m_streamingBody = nullptr;
+    m_stepCount = 0;
     setBusy(false);
 
     // 删除除欢迎卡和末尾 stretch 外的所有消息卡片
@@ -1088,7 +1154,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
             return;
         status->setText(res.ok ? tr("✓ 已执行：%1").arg(res.output) : tr("✕ 执行失败：%1").arg(res.output));
         status->show();
-        finishPendingTool(call, res.output);
+        finishPendingTool(call, res.output, res.ok);
     });
     connect(rejectBtn, &QPushButton::clicked, this, [this, call, approveBtn, rejectBtn, status] {
         approveBtn->setEnabled(false);
@@ -1097,7 +1163,7 @@ void AgentPanel::appendApprovalCard(const Ai::ToolCall &call)
         rejectBtn->hide();
         status->setText(tr("已拒绝执行"));
         status->show();
-        finishPendingTool(call, QStringLiteral("User declined to execute this action."));
+        finishPendingTool(call, QStringLiteral("User declined to execute this action."), false);
     });
 
     m_chatLayout->insertWidget(m_chatLayout->count() - 1, card);
@@ -1286,4 +1352,185 @@ void AgentPanel::fadeIn(QWidget *widget)
     animation->setEasingCurve(QEasingCurve::OutCubic);
     connect(animation, &QPropertyAnimation::finished, widget, [widget] { widget->setGraphicsEffect(nullptr); });
     animation->start(QAbstractAnimation::DeleteWhenStopped);
+}
+
+// ---- 对话列表 ----
+
+void AgentPanel::saveConversation()
+{
+    const bool hasUser = std::any_of(m_history.cbegin(), m_history.cend(),
+                                     [](const Ai::Message &m) { return m.role == QLatin1String("user"); });
+    if (!hasUser)
+        return;  // 还没说话的空对话不存
+    m_conversation.messages = m_history;
+    if (m_conversation.title.isEmpty())
+        m_conversation.title = Ai::ConversationStore::titleFor(m_history);
+    if (m_store.save(m_conversation))
+        QSettings().setValue(QStringLiteral("ai/currentConversation"), m_conversation.id);
+    updateConversationTitle();
+}
+
+void AgentPanel::newConversation()
+{
+    if (m_executingTool)
+        return;
+    if (m_client->isBusy()) {
+        m_client->abort();
+        flushReveal();
+        finalizeInterruptedReply(true);
+    }
+    saveConversation();
+    clearConversation();
+    m_conversation = {};
+    QSettings().remove(QStringLiteral("ai/currentConversation"));
+    updateConversationTitle();
+    m_input->setFocus();
+}
+
+void AgentPanel::openConversation(const QString &id)
+{
+    if (m_executingTool || id == m_conversation.id)
+        return;
+    Ai::Conversation loaded;
+    if (!m_store.load(id, &loaded)) {
+        appendErrorCard(tr("无法读取该对话记录"));
+        return;
+    }
+    if (m_client->isBusy()) {
+        m_client->abort();
+        flushReveal();
+        finalizeInterruptedReply(true);
+    }
+    saveConversation();
+    clearConversation();
+    m_conversation = loaded;
+    m_history = loaded.messages;
+    Ai::repairToolResults(m_history);
+    QSettings().setValue(QStringLiteral("ai/currentConversation"), id);
+    renderHistory();
+    updateConversationTitle();
+}
+
+void AgentPanel::renameConversation()
+{
+    if (m_conversation.id.isEmpty())
+        return;
+    bool ok = false;
+    const QString title = QInputDialog::getText(this, tr("重命名对话"), tr("对话名称："), QLineEdit::Normal,
+                                                m_conversation.title, &ok)
+                              .trimmed();
+    if (!ok || title.isEmpty())
+        return;
+    m_conversation.title = title;
+    saveConversation();
+}
+
+void AgentPanel::deleteConversation()
+{
+    if (m_conversation.id.isEmpty())
+        return;
+    const auto answer = QMessageBox::question(this, tr("删除对话"),
+                                              tr("确定删除对话「%1」？删除后无法恢复。").arg(m_conversation.title),
+                                              QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (answer != QMessageBox::Yes)
+        return;
+    if (m_client->isBusy())
+        m_client->abort();
+    m_store.remove(m_conversation.id);
+    clearConversation();
+    m_conversation = {};
+    QSettings().remove(QStringLiteral("ai/currentConversation"));
+    updateConversationTitle();
+}
+
+void AgentPanel::updateConversationTitle()
+{
+    if (!m_conversationButton)
+        return;
+    const QString title = m_conversation.id.isEmpty() ? tr("新对话") : m_conversation.title;
+    const int width = qMax(60, m_conversationButton->width() - 30);
+    m_conversationButton->setText(m_conversationButton->fontMetrics().elidedText(title, Qt::ElideRight, width)
+                                  + QStringLiteral(" ▾"));
+}
+
+void AgentPanel::rebuildConversationMenu()
+{
+    m_conversationMenu->clear();
+    const QList<Ai::ConversationInfo> all = m_store.list();
+    constexpr int kMenuItems = 30;
+    if (all.isEmpty()) {
+        m_conversationMenu->addAction(tr("暂无对话记录"))->setEnabled(false);
+    }
+    const QFontMetrics fm(m_conversationMenu->font());
+    for (int i = 0; i < all.size() && i < kMenuItems; ++i) {
+        const Ai::ConversationInfo &info = all.at(i);
+        const QString when = QLocale().toString(info.updated, QLocale::ShortFormat);
+        QAction *action = m_conversationMenu->addAction(
+            fm.elidedText(info.title, Qt::ElideRight, 220) + QStringLiteral("\t") + when);
+        action->setCheckable(true);
+        action->setChecked(info.id == m_conversation.id);
+        const QString id = info.id;
+        connect(action, &QAction::triggered, this, [this, id] { openConversation(id); });
+    }
+    m_conversationMenu->addSeparator();
+    QAction *newAction = m_conversationMenu->addAction(tr("新建对话"));
+    connect(newAction, &QAction::triggered, this, &AgentPanel::newConversation);
+    QAction *renameAction = m_conversationMenu->addAction(tr("重命名对话…"));
+    renameAction->setEnabled(!m_conversation.id.isEmpty());
+    connect(renameAction, &QAction::triggered, this, &AgentPanel::renameConversation);
+    QAction *deleteAction = m_conversationMenu->addAction(tr("删除对话"));
+    deleteAction->setEnabled(!m_conversation.id.isEmpty());
+    connect(deleteAction, &QAction::triggered, this, &AgentPanel::deleteConversation);
+}
+
+void AgentPanel::renderHistory()
+{
+    bool any = false;
+    for (const Ai::Message &m : std::as_const(m_history)) {
+        if (m.role == QLatin1String("user")) {
+            QString text = m.content;
+            const int cut = text.indexOf(QStringLiteral("\n\n[Recent terminal output]\n"));
+            if (cut >= 0)
+                text = text.left(cut);
+            appendMessageCard(tr("你"), text, true);
+            any = true;
+        } else if (m.role == QLatin1String("assistant")) {
+            if (m.content.trimmed().isEmpty())
+                continue;
+            QWidget *body = appendReplyCard();
+            auto *label = new FadeBlockLabel(body);
+            body->layout()->addWidget(label);
+            label->setFadeState(m.content, {});
+            body->setProperty("fullText", m.content);
+            body->setProperty("revealedText", m.content);
+        } else if (m.role == QLatin1String("tool")) {
+            appendToolPill(Ai::toolDisplayTitle(m.toolName), m.toolOk, m.content.left(240));
+        }
+    }
+    m_welcome->setVisible(!any);
+    // 打开时停在最下面
+    m_stickToBottom = true;
+    QTimer::singleShot(0, this, [this] {
+        m_scrollingByAnimation = true;
+        m_scroll->verticalScrollBar()->setValue(m_scroll->verticalScrollBar()->maximum());
+        m_scrollingByAnimation = false;
+    });
+}
+
+bool AgentPanel::retryWithSmallerContext(const QString &error)
+{
+    // 各家接口的「上下文太长」报错说法不同，按常见关键词判断
+    static const QRegularExpression kContextError(
+        QStringLiteral("context.{0,20}(length|window|limit)|maximum context|too many tokens|prompt is too long|"
+                       "input is too long|reduce the length|token limit|tokens? exceed"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (m_contextRetried || !kContextError.match(error).hasMatch() || m_contextChars <= kMinContextChars)
+        return false;
+    m_contextChars = qMax(int(kMinContextChars), m_contextChars / 2);
+    m_contextRetried = true;  // 这一步只缩小重试一次；本次运行期间之后都按缩小后的长度发
+    m_streamingBody = nullptr;
+    QTimer::singleShot(0, this, [this] {
+        m_client->send(m_config, Ai::compactHistory(m_history, m_contextChars), Ai::defaultTools());
+    });
+    return true;
 }

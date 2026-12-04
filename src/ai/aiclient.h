@@ -34,6 +34,7 @@ struct Message
     // Anthropic：assistant 回复的全部内容块(文字、思考、工具调用……)，按收到的顺序原样保存。
     // 下一轮请求原样传回：思考块带签名，删改会让接口报错或丢掉模型的推理
     QJsonArray anthropicContent;
+    bool toolOk = true;  // tool：执行成功(只给界面显示用，不发给模型)
 };
 
 struct ToolSpec

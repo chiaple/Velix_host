@@ -1,4 +1,6 @@
+#include <QDir>
 #include <QFile>
+#include <QToolButton>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -6,6 +8,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -27,6 +30,7 @@
 #include "ai/agenttools.h"
 #include "ai/aiclient.h"
 #include "ai/aiconfig.h"
+#include "ai/conversationstore.h"
 #include "ai/secretstore.h"
 #include "automation/automationstore.h"
 #include "automation/flowvalidator.h"
@@ -106,6 +110,186 @@ class TestAi : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+        // 面板会把对话存进本机数据目录：测试用单独的目录，不碰真实记录
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai"));
+        QDir(Ai::ConversationStore().directory()).removeRecursively();
+    }
+
+    void cleanupTestCase()
+    {
+        QDir(Ai::ConversationStore().directory()).removeRecursively();
+    }
+
+    // 对话记录：存盘、读回、列表、重命名、删除
+    void conversationStoreRoundTrip()
+    {
+        QTemporaryDir dir;
+        Ai::ConversationStore store(dir.path());
+        Ai::Conversation c;
+        Ai::Message assistant{QStringLiteral("assistant"), QStringLiteral("好的"), {}, {}, {}, {}};
+        assistant.toolCalls.append(Ai::ToolCall{QStringLiteral("call_1"), QStringLiteral("get_channels"),
+                                                QJsonObject{{QStringLiteral("limit"), 3}}});
+        assistant.anthropicContent = QJsonArray{QJsonObject{{QStringLiteral("type"), QStringLiteral("text")}}};
+        Ai::Message tool{QStringLiteral("tool"), QStringLiteral("失败"), {}, QStringLiteral("call_1"),
+                         QStringLiteral("get_channels"), {}};
+        tool.toolOk = false;
+        c.messages = {
+            {QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}, {}},
+            {QStringLiteral("user"),
+             QStringLiteral("帮我看看温度通道为什么一直是零，顺便检查一下串口设置\n\n[Recent terminal output]\nabc"),
+             {}, {}, {}, {}},
+            assistant,
+            tool,
+        };
+        QVERIFY(store.save(c));
+        QVERIFY(!c.id.isEmpty());
+        QVERIFY(c.title.startsWith(QStringLiteral("帮我看看温度通道")));
+        QVERIFY(!c.title.contains(QStringLiteral("Recent")));
+
+        Ai::Conversation loaded;
+        QVERIFY(store.load(c.id, &loaded));
+        QCOMPARE(loaded.messages.size(), 4);
+        QCOMPARE(loaded.messages[2].toolCalls.size(), 1);
+        QCOMPARE(loaded.messages[2].toolCalls[0].arguments.value(QStringLiteral("limit")).toInt(), 3);
+        QCOMPARE(loaded.messages[2].anthropicContent.size(), 1);
+        QCOMPARE(loaded.messages[3].toolCallId, QStringLiteral("call_1"));
+        QVERIFY(!loaded.messages[3].toolOk);
+        QVERIFY(loaded.messages[1].toolOk);
+
+        Ai::Conversation second;
+        second.messages = {{QStringLiteral("user"), QStringLiteral("第二个"), {}, {}, {}, {}}};
+        QTest::qWait(5);
+        QVERIFY(store.save(second));
+        const auto list = store.list();
+        QCOMPARE(list.size(), 2);
+        QCOMPARE(list.first().id, second.id);  // 最近更新的在前
+
+        QVERIFY(store.rename(c.id, QStringLiteral("温度排查")));
+        QVERIFY(store.load(c.id, &loaded));
+        QCOMPARE(loaded.title, QStringLiteral("温度排查"));
+        QVERIFY(store.remove(second.id));
+        QCOMPARE(store.list().size(), 1);
+        QVERIFY(!store.load(QStringLiteral("../evil"), &loaded));  // id 不能带路径
+    }
+
+    // 上下文压缩：先省略较早的工具结果，再整轮删除；最近的一轮和工具调用配对保持完整
+    void compactHistoryKeepsRecentTurns()
+    {
+        QList<Ai::Message> history{{QStringLiteral("system"), QStringLiteral("sys"), {}, {}, {}, {}}};
+        for (int turn = 0; turn < 6; ++turn) {
+            history.append({QStringLiteral("user"), QStringLiteral("问题 %1").arg(turn), {}, {}, {}, {}});
+            Ai::Message call{QStringLiteral("assistant"), QString(), {}, {}, {}, {}};
+            const QString id = QStringLiteral("c%1").arg(turn);
+            call.toolCalls.append(Ai::ToolCall{id, QStringLiteral("read_terminal"), {}});
+            history.append(call);
+            history.append({QStringLiteral("tool"), QString(5000, QLatin1Char('x')), {}, id,
+                            QStringLiteral("read_terminal"), {}});
+            history.append({QStringLiteral("assistant"), QStringLiteral("回答 %1").arg(turn), {}, {}, {}, {}});
+        }
+        bool compacted = true;
+        QCOMPARE(Ai::compactHistory(history, 1000000, &compacted).size(), history.size());
+        QVERIFY(!compacted);
+
+        // 只省略工具结果就够了
+        auto out = Ai::compactHistory(history, 12000, &compacted);
+        QVERIFY(compacted);
+        QCOMPARE(out.size(), history.size());
+        QVERIFY(out[3].content.startsWith(QStringLiteral("[Earlier tool output omitted")));
+        QCOMPARE(out.last().content, QStringLiteral("回答 5"));
+        QCOMPARE(out[out.size() - 2].content.size(), 5000);  // 最近一轮的工具结果保留
+
+        // 还要整轮删除
+        out = Ai::compactHistory(history, 6000, &compacted);
+        QCOMPARE(out.first().role, QStringLiteral("system"));
+        QVERIFY(out.first().content.contains(QStringLiteral("removed")));
+        QCOMPARE(out[1].role, QStringLiteral("user"));  // 删的都是整轮
+        QCOMPARE(out.last().content, QStringLiteral("回答 5"));
+        QVERIFY(out.size() < history.size());
+        for (int i = 0; i < out.size(); ++i) {
+            if (out[i].role == QLatin1String("tool")) {
+                QVERIFY(i > 0);
+                QCOMPARE(out[i - 1].toolCalls.value(0).id, out[i].toolCallId);
+            }
+        }
+        // 原记录不变
+        QCOMPARE(history[3].content.size(), 5000);
+    }
+
+    // 读回的对话末尾有没执行的工具调用：补上结果
+    void repairToolResultsFillsMissing()
+    {
+        Ai::Message call{QStringLiteral("assistant"), QString(), {}, {}, {}, {}};
+        call.toolCalls = {Ai::ToolCall{QStringLiteral("a"), QStringLiteral("x"), {}},
+                          Ai::ToolCall{QStringLiteral("b"), QStringLiteral("y"), {}}};
+        QList<Ai::Message> history{{QStringLiteral("user"), QStringLiteral("u"), {}, {}, {}, {}}, call,
+                                   {QStringLiteral("tool"), QStringLiteral("ok"), {}, QStringLiteral("a"),
+                                    QStringLiteral("x"), {}}};
+        Ai::repairToolResults(history);
+        QCOMPARE(history.size(), 4);
+        QCOMPARE(history[3].toolCallId, QStringLiteral("b"));
+        QVERIFY(!history[3].toolOk);
+        Ai::repairToolResults(history);
+        QCOMPARE(history.size(), 4);
+    }
+
+    // 面板：对话自动存盘，重新打开面板时恢复上次的对话；新建对话清空界面
+    void panelRestoresLastConversation()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_conversations"));
+        QSettings().clear();
+        QDir(Ai::ConversationStore().directory()).removeRecursively();
+        FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"收到\"}}]}\n\ndata: [DONE]\n\n")});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        {
+            AgentPanel panel(host);
+            auto *input = panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"));
+            auto *send = panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"));
+            input->setPlainText(QStringLiteral("第一句话"));
+            send->click();
+            QTRY_COMPARE(api.requests, 1);
+            QTRY_VERIFY(send->text() == QStringLiteral("↵"));
+        }
+        const auto list = Ai::ConversationStore().list();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list.first().title, QStringLiteral("第一句话"));
+
+        AgentPanel panel(host);
+        auto labelTexts = [&panel] {
+            QStringList texts;
+            for (auto *label : panel.findChildren<QLabel *>())
+                texts << label->text();
+            return texts;
+        };
+        QVERIFY(labelTexts().contains(QStringLiteral("第一句话")));
+        QVERIFY(labelTexts().contains(QStringLiteral("收到")));
+        auto *title = panel.findChild<QPushButton *>(QStringLiteral("aiConversationButton"));
+        QVERIFY(title && title->text().contains(QStringLiteral("第一句话")));
+
+        auto *newButton = panel.findChild<QToolButton *>(QStringLiteral("aiNewConversationButton"));
+        QVERIFY(newButton);
+        newButton->click();
+        QTRY_VERIFY(!labelTexts().contains(QStringLiteral("第一句话")));
+        QCOMPARE(Ai::ConversationStore().list().size(), 1);  // 空的新对话不存
+
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+        QDir(Ai::ConversationStore().directory()).removeRecursively();
+    }
+
     void configPresetsAndEndpoints()
     {
         const auto presets = Ai::Config::presets();
