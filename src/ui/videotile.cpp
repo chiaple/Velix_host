@@ -5,6 +5,7 @@
 #include "ui/theme.h"
 
 #include <QComboBox>
+#include <algorithm>
 #include <QDateTime>
 #include <QDir>
 #include <QLocale>
@@ -88,6 +89,10 @@ protected:
 struct VideoFrameState
 {
     QMutex mutex;
+    // 这个控件专用的转换线程(一条，不会闲久了退出)。QVideoFrame::toImage 第一次在某条线程上用时要先准备
+    // GPU 转换(macOS 上是 Metal)，要花一点时间；用全局线程池的话线程闲 30 秒就退出、下次换条新线程，
+    // 刚开始播和暂停一会儿再播都会卡一下。控件建好时先拿一张小空白帧转一次，把准备工作做在前面
+    QThreadPool *converter = nullptr;
 #ifdef VELIX_HAS_MULTIMEDIA
     QVideoFrame pending;
     QVideoFrame last;
@@ -493,8 +498,10 @@ void kick(const std::shared_ptr<VideoFrameState> &state)
 {
     if (state->busy || !state->pending.isValid())
         return;
+    if (!state->converter)
+        return;  // 控件正在删
     state->busy = true;
-    QThreadPool::globalInstance()->start([state] { convertFrames(state); });
+    state->converter->start([state] { convertFrames(state); });
 }
 
 } // namespace
@@ -532,6 +539,19 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     });
 
 #ifdef VELIX_HAS_MULTIMEDIA
+    m_converter = new QThreadPool(this);
+    m_converter->setMaxThreadCount(1);
+    m_converter->setExpiryTimeout(-1);
+    m_state->converter = m_converter;
+    m_converter->start([] {
+        QVideoFrame warmup(QVideoFrameFormat(QSize(16, 16), QVideoFrameFormat::Format_NV12));
+        if (warmup.map(QVideoFrame::WriteOnly)) {
+            std::fill_n(warmup.bits(0), warmup.mappedBytes(0), uchar(16));
+            std::fill_n(warmup.bits(1), warmup.mappedBytes(1), uchar(128));
+            warmup.unmap();
+        }
+        (void)warmup.toImage();
+    });
     m_player = new QMediaPlayer(this);
     m_audio = new QAudioOutput(this);
     m_sink = new QVideoSink(this);
@@ -624,6 +644,10 @@ VideoTile::~VideoTile()
     if (m_player) {
         m_player->stop();
         m_player->setVideoSink(nullptr);
+    }
+    {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->converter = nullptr;  // 不再派新的转换；在转的那一帧由线程池析构时等它转完
     }
 #endif
 }

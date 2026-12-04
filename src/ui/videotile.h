@@ -23,6 +23,7 @@ class QGraphicsOpacityEffect;
 class QMediaPlayer;
 class QAudioOutput;
 class QVideoSink;
+class QThreadPool;
 class VideoSurface;
 class VideoControlBar;
 struct VideoFrameState;
@@ -129,6 +130,7 @@ private:
     QMediaPlayer *m_player = nullptr;
     QAudioOutput *m_audio = nullptr;
     QVideoSink *m_sink = nullptr;
+    QThreadPool *m_converter = nullptr;  // 这个控件专用的画面转换线程(见 VideoFrameState::converter)
     std::shared_ptr<VideoFrameState> m_state;
 
     // 偏好：跟网页版同名，旧布局原样读
