@@ -90,41 +90,6 @@
       gap: 10px;
     }
 
-    .picker-head {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .picker-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 8px;
-      background: rgba(59, 130, 246, 0.16);
-      color: var(--accent);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 16px;
-      flex-shrink: 0;
-    }
-
-    .picker-title {
-      font-size: 13.5px;
-      font-weight: 600;
-    }
-
-    .picker-sub {
-      color: var(--muted);
-      font-size: 11px;
-    }
-
-    .picker-actions {
-      display: flex;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-
     .btn {
       height: 28px;
       padding: 0 11px;
@@ -145,6 +110,22 @@
       border-color: var(--accent);
     }
 
+    .btn.icon {
+      width: 28px;
+      padding: 0;
+      flex-shrink: 0;
+    }
+
+    .btn svg, .url-go svg {
+      width: 15px;
+      height: 15px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
     .btn.primary {
       background: var(--accent);
       border-color: var(--accent);
@@ -157,6 +138,34 @@
       gap: 6px;
     }
 
+    .url-box {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+    }
+
+    /* 输入了地址才出现的播放箭头 */
+    .url-go {
+      position: absolute;
+      right: 3px;
+      top: 3px;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: none;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--accent);
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .url-go.visible { display: inline-flex; }
+    .url-go:hover { background: var(--surface); }
+
     .input {
       flex: 1;
       min-width: 0;
@@ -165,7 +174,7 @@
       border: 1px solid var(--border);
       background: var(--surface-alt);
       color: var(--text);
-      padding: 0 9px;
+      padding: 0 28px 0 9px;
       font-size: 11.5px;
       outline: none;
       user-select: text;
@@ -175,24 +184,7 @@
       border-color: var(--accent);
     }
 
-    /* 侧栏文件区列表 */
-    .files-section {
-      border-top: 1px solid var(--border);
-      padding-top: 8px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .files-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 600;
-    }
-
+    /* 侧栏文件区里的视频(没有就不显示) */
     .files-list {
       max-height: 140px;
       overflow-y: auto;
@@ -238,15 +230,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       font-weight: 500;
-    }
-
-    .file-tag {
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: rgba(59, 130, 246, 0.16);
-      color: var(--accent);
-      font-size: 10px;
-      flex-shrink: 0;
     }
 
     .file-meta {
@@ -553,28 +536,16 @@
 
     <div id="picker" class="picker">
       <div class="picker-card">
-        <div class="picker-head">
-          <div class="picker-icon">▶</div>
-          <div>
-            <div class="picker-title">视频播放器</div>
-            <div class="picker-sub">点击选择本地视频、从侧栏「文件」直接播，或拖入 MP4 / MOV / WebM</div>
-          </div>
-        </div>
-        <div class="picker-actions">
-          <button id="btnPickFile" class="btn primary" type="button">选择本地视频…</button>
-          <button id="btnBackToVideo" class="btn" style="display:none" type="button">返回画面</button>
-        </div>
+        <!-- 只留图标和输入框：用途写在悬停提示里 -->
         <div class="url-row">
-          <input id="urlInput" class="input" type="url" placeholder="或输入在线视频流 URL (http/https MP4 / .m3u8)">
-          <button id="btnLoadUrl" class="btn" type="button">加载</button>
-        </div>
-        <div class="files-section">
-          <div class="files-head">
-            <span>侧栏文件区视频</span>
-            <span id="filesCountHint">0 个</span>
+          <button id="btnPickFile" class="btn primary icon" type="button" title="选择本地视频(也可直接拖入)"></button>
+          <div class="url-box">
+            <input id="urlInput" class="input" type="url" placeholder="视频地址" title="在线视频地址(http / https，MP4 或 .m3u8)，按回车播放">
+            <button id="btnLoadUrl" class="url-go" type="button" title="播放"></button>
           </div>
-          <div id="filesList" class="files-list"></div>
+          <button id="btnBackToVideo" class="btn icon" style="display:none" type="button" title="返回画面"></button>
         </div>
+        <div id="filesList" class="files-list"></div>
       </div>
     </div>
 
@@ -595,6 +566,8 @@
         prev: '<polygon class="solid" points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/>',
         next: '<polygon class="solid" points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/>',
         loop: '<path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+        back: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+        go: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
         folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
         mirror: '<line x1="12" y1="3" x2="12" y2="21"/><path d="M8 7L3 12l5 5z"/><path d="M16 7l5 5-5 5z"/>',
         fit: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
@@ -617,7 +590,7 @@
       }
       [['btnPlay', 'play'], ['btnPrevFrame', 'prev'], ['btnNextFrame', 'next'], ['btnLoop', 'loop'],
        ['btnChange', 'folder'], ['btnMirror', 'mirror'], ['btnFit', 'fit'], ['btnRatio', 'ratio'], ['btnSnap', 'camera'],
-       ['btnMute', 'volume']].forEach(function (p) {
+       ['btnMute', 'volume'], ['btnPickFile', 'folder'], ['btnBackToVideo', 'back'], ['btnLoadUrl', 'go']].forEach(function (p) {
         setIcon(document.getElementById(p[0]), p[1]);
       });
 
@@ -625,7 +598,6 @@
       var video = document.getElementById('video');
       var picker = document.getElementById('picker');
       var filesList = document.getElementById('filesList');
-      var filesCountHint = document.getElementById('filesCountHint');
       var fileInput = document.getElementById('fileInput');
       var urlInput = document.getElementById('urlInput');
       var seekBar = document.getElementById('seekBar');
@@ -730,7 +702,10 @@
         btnFit.title = prefs.cover ? '铺满(点击改为适应)' : '适应(点击改为铺满)';
         video.classList.toggle('mirror', !!prefs.mirror);
         btnMirror.classList.toggle('active', !!prefs.mirror);
-        if (prefs.lastUrl && !urlInput.value) urlInput.value = prefs.lastUrl;
+        if (prefs.lastUrl && !urlInput.value) {
+          urlInput.value = prefs.lastUrl;
+          document.getElementById('btnLoadUrl').classList.add('visible');
+        }
       }
 
       function fmtTime(sec) {
@@ -821,25 +796,11 @@
         var videos = sidebarFiles.filter(function (f) {
           return isVideoFileName(f.fileName || f.name);
         });
-        var others = sidebarFiles.filter(function (f) {
-          return !isVideoFileName(f.fileName || f.name);
-        });
-        var ordered = videos.concat(others);
-
-        filesCountHint.textContent = videos.length > 0
-          ? (videos.length + ' 个视频 · 共 ' + ordered.length + ' 项')
-          : (ordered.length + ' 项');
-
+        // 只列视频；固件这类其他文件不显示，没有视频时整块不显示
         filesList.innerHTML = '';
-        if (ordered.length === 0) {
-          var empty = document.createElement('div');
-          empty.style.color = 'var(--muted)';
-          empty.style.fontSize = '11px';
-          empty.style.padding = '6px 2px';
-          empty.textContent = '侧栏「文件」区暂无文件（先在右侧文件栏添加视频即可直接点播）';
-          filesList.appendChild(empty);
-        } else {
-          ordered.forEach(function (f) {
+        filesList.style.display = videos.length > 0 ? '' : 'none';
+        {
+          videos.forEach(function (f) {
             var btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'file-row' + (f.exists ? '' : ' missing');
@@ -849,15 +810,9 @@
             titleSpan.className = 'file-name';
             titleSpan.textContent = f.name || f.fileName || f.id;
             main.appendChild(titleSpan);
-            if (isVideoFileName(f.fileName || f.name)) {
-              var tag = document.createElement('span');
-              tag.className = 'file-tag';
-              tag.textContent = '视频';
-              main.appendChild(tag);
-            }
             var meta = document.createElement('span');
             meta.className = 'file-meta';
-            meta.textContent = !f.exists ? '文件缺失' : f.online ? '在线播放' : (fmtSize(f.size) || '可用');
+            meta.textContent = !f.exists ? '缺失' : f.online ? '在线' : fmtSize(f.size);
             btn.appendChild(main);
             btn.appendChild(meta);
             btn.addEventListener('click', function () { playSidebarFile(f); });
@@ -952,6 +907,9 @@
       document.getElementById('btnLoadUrl').addEventListener('click', function () {
         loadRemoteUrl(urlInput.value);
       });
+      var btnLoadUrl = document.getElementById('btnLoadUrl');
+      function syncUrlGo() { btnLoadUrl.classList.toggle('visible', urlInput.value.trim() !== ''); }
+      urlInput.addEventListener('input', syncUrlGo);
       urlInput.addEventListener('keydown', function (ev) {
         if (ev.key === 'Enter') loadRemoteUrl(urlInput.value);
       });
