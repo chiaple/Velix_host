@@ -35,8 +35,9 @@ public:
     static constexpr int kMaxBlocks = 5000;  // 接收区最多留几行
 
 protected:
-    // 名称默认不显示：左上角是收发计数，标题会挡住它(用户可以在右键「显示」里改)
-    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
+    // 名称常显在左上角，跟按钮一排(按住名称拖动控件)；收发计数在接收区下面
+    QPoint titlePosition(const QSize &titleSize) const override;
+    void resizeEvent(QResizeEvent *event) override;
     // {"hexView": false, "timestamp": false, "hexSend": false, "lineEnding": "\r\n",
     //  "timerMs": 1000, "input": "...", "history": [...]}；老的「发送」控件只有 lineEnding
     QJsonObject saveSettings() const override;
@@ -59,6 +60,7 @@ private:
     void showHistoryMenu();
     void updateCounters();
     void updateSendMode();
+    void arrange();  // 窄的时候「指令」「文件」挪到下一行
 
     ConsolePanel *m_console;
     QPlainTextEdit *m_view;
@@ -72,6 +74,11 @@ private:
     QSpinBox *m_timerMs;
     QTimer *m_sendTimer;
     QTimer *m_flushTimer;
+    QPushButton *m_commandButton;
+    QPushButton *m_fileButton;
+    class QHBoxLayout *m_optionRow;
+    class QHBoxLayout *m_extraRow;
+    bool m_twoRows = false;
 
     struct Piece
     {

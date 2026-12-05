@@ -41,10 +41,14 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     m_timestamp = new QPushButton(tr("时间戳"), content);
     m_timestamp->setCheckable(true);
     m_timestamp->setToolTip(tr("每行前显示接收时间"));
+    m_hexView->setProperty("size", "small");
+    m_timestamp->setProperty("size", "small");
     auto *clear = new QPushButton(tr("清空"), content);
+    clear->setProperty("size", "small");
     clear->setToolTip(tr("清空接收区并将计数归零"));
     m_counters = new QLabel(content);
     m_counters->setProperty("role", "note");
+    m_counters->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // 很窄的时候截掉，不撑宽控件
 
     m_view = new QPlainTextEdit(content);
     m_view->setReadOnly(true);
@@ -54,7 +58,7 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
 
     auto *viewBar = new QHBoxLayout;
     viewBar->setSpacing(6);
-    viewBar->addWidget(m_counters, 1);
+    viewBar->addStretch(1);  // 左边空出来放名称(按住名称拖动控件)
     viewBar->addWidget(m_hexView);
     viewBar->addWidget(m_timestamp);
     viewBar->addWidget(clear);
@@ -92,12 +96,16 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     m_timerMs->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_timerMs->setMinimumWidth(m_timerMs->fontMetrics().horizontalAdvance(QStringLiteral("3600000 ms")) + 40);
 
+    m_hexSend->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_timerOn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     auto *commandButton = new QPushButton(tr("指令"), content);
+    m_commandButton = commandButton;
     commandButton->setToolTip(tr("发送指令台里保存的指令"));
     auto *commandMenu = new QMenu(commandButton);
     connect(commandMenu, &QMenu::aboutToShow, this, [this, commandMenu] { SendMenus::fillCommands(commandMenu, m_console); });
     commandButton->setMenu(commandMenu);
     auto *fileButton = new QPushButton(tr("文件"), content);
+    m_fileButton = fileButton;
     fileButton->setToolTip(tr("发送文件区里的文件(固件、配置……)"));
     auto *fileMenu = new QMenu(fileButton);
     connect(fileMenu, &QMenu::aboutToShow, this, [this, fileMenu] { SendMenus::fillFiles(fileMenu, m_console); });
@@ -109,6 +117,7 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     inputRow->addWidget(m_lineEnding);
     inputRow->addWidget(sendButton);
     auto *optionRow = new QHBoxLayout;
+    m_optionRow = optionRow;
     optionRow->setSpacing(8);
     optionRow->addWidget(m_hexSend);
     optionRow->addWidget(m_timerOn);
@@ -116,15 +125,19 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     optionRow->addStretch();
     optionRow->addWidget(commandButton);
     optionRow->addWidget(fileButton);
+    m_extraRow = new QHBoxLayout;  // 平时是空的，空的布局不占地方
+    m_extraRow->setSpacing(8);
+    m_extraRow->addStretch();
 
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(6);
     layout->addLayout(viewBar);
     layout->addWidget(m_view, 1);
-    layout->addSpacing(2);
+    layout->addWidget(m_counters);
     layout->addLayout(inputRow);
     layout->addLayout(optionRow);
+    layout->addLayout(m_extraRow);
     setContent(content);
 
     m_sendTimer = new QTimer(this);
@@ -316,6 +329,38 @@ void SerialAssistantTile::updateCounters()
 {
     const QLocale locale;
     m_counters->setText(tr("接收 %1 B · 发送 %2 B").arg(locale.toString(m_rxBytes), locale.toString(m_txBytes)));
+    m_counters->setToolTip(m_counters->text());
+}
+
+QPoint SerialAssistantTile::titlePosition(const QSize &titleSize) const
+{
+    // 跟上面那排按钮垂直居中：控件边距 4 + 内容边距 8 是那排按钮的顶
+    return {14, 12 + qMax(0, (m_hexView->sizeHint().height() - titleSize.height()) / 2)};
+}
+
+void SerialAssistantTile::resizeEvent(QResizeEvent *event)
+{
+    Tile::resizeEvent(event);
+    arrange();
+}
+
+void SerialAssistantTile::arrange()
+{
+    const QList<QWidget *> movable = {m_commandButton, m_fileButton};
+    int needed = 16 + 2 * m_optionRow->spacing();
+    const QList<QWidget *> all = {m_hexSend, m_timerOn, m_timerMs, m_commandButton, m_fileButton};
+    for (QWidget *widget : all)
+        needed += widget->sizeHint().width() + m_optionRow->spacing();
+    const bool twoRows = width() < needed;
+    if (twoRows == m_twoRows)
+        return;
+    m_twoRows = twoRows;
+    for (QWidget *widget : movable) {
+        m_optionRow->removeWidget(widget);
+        m_extraRow->removeWidget(widget);
+    }
+    for (QWidget *widget : movable)
+        (twoRows ? m_extraRow : m_optionRow)->addWidget(widget);
 }
 
 void SerialAssistantTile::addHistory(const QString &text)
