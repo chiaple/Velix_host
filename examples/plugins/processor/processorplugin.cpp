@@ -1,8 +1,5 @@
-// 信号处理插件例子：一维卡尔曼滤波。function 脚本里这样用：
-//   function tick(ctx) {
-//       if (!ctx.state.kf) ctx.state.kf = plugins.create("example-kalman", {q: 0.001, r: 0.1});
-//       return ctx.state.kf.process([ctx.value("温度")])[0];
-//   }
+// 信号处理插件例子：一维卡尔曼滤波。function 编辑窗口里选类型「C++ 插件」、插件 example-kalman，
+// 参数填 {"q": 0.001, "r": 0.1}，输入填「温度」，一路输出
 // 输入一路测量值，输出一路滤波后的值；q 是过程噪声，r 是测量噪声(越大越平滑、越慢)
 #include <QObject>
 

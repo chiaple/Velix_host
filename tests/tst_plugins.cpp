@@ -21,6 +21,7 @@
 #include "automation/automationstore.h"
 #include "data/plugincrashguard.h"
 #include "data/pluginpackage.h"
+#include "data/functionscript.h"
 #include "data/pluginregistry.h"
 #include "data/timewindow.h"
 #include "ui/channellistmodel.h"
@@ -737,7 +738,7 @@ void TestPlugins::badFilesAreReported()
     QVERIFY(manager.errors().at(0).contains(name));
 }
 
-// 协议插件进解码器、信号处理插件在 function 脚本里用(plugins.create)
+// 协议插件进解码器、信号处理插件在 function 里用(类型「C++ 插件」)
 void TestPlugins::protocolAndProcessorPlugins()
 {
     PluginManager manager;
@@ -772,22 +773,25 @@ void TestPlugins::protocolAndProcessorPlugins()
     QCOMPARE(texts.first().first().toString(), QStringLiteral("hello"));
 
     // 信号处理：卡尔曼滤波，第一下等于输入，后面往新的测量值慢慢靠
-    QJSEngine engine;
-    PluginRegistry::installScriptBridge(&engine);
-    const QJSValue result = engine.evaluate(QStringLiteral(
-        "const kf = plugins.create('example-kalman', {q: 0.001, r: 1});"
-        "const a = kf.process([10])[0];"
-        "const b = kf.process([20])[0];"
-        "[a, b, plugins.list().length]"));
-    QVERIFY2(!result.isError(), qPrintable(result.toString()));
-    QCOMPARE(result.property(0).toNumber(), 10.0);
-    const double b = result.property(1).toNumber();
-    QVERIFY(b > 10.0 && b < 20.0);
-    QCOMPARE(result.property(2).toInt(), 1);
-    // 没装的插件：抛错，说清楚
-    const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
-    QVERIFY(missing.isError());
-    QVERIFY(missing.toString().contains(QStringLiteral("nope")));
+    FunctionDefinition def;
+    def.name = QStringLiteral("滤波");
+    def.kind = FunctionDefinition::Kind::Plugin;
+    def.pluginType = QStringLiteral("example-kalman");
+    def.pluginParams = QJsonObject{{QStringLiteral("q"), 0.001}, {QStringLiteral("r"), 1}};
+    def.pluginInputs = {QStringLiteral("温度")};
+    def.outputs = {{FunctionDefinition::outputKey(0), QStringLiteral("滤波"), {}, {}}};
+    FunctionScript script;
+    QString error;
+    QVERIFY2(script.compile(def, &error), qPrintable(error));
+    QList<double> out;
+    QVERIFY(script.tryOnce(0, {{QStringLiteral("温度"), 10.0}}, &out));
+    QCOMPARE(out.value(0), 10.0);
+    QVERIFY(script.tryOnce(1, {{QStringLiteral("温度"), 20.0}}, &out));
+    QVERIFY(out.value(0) > 10.0 && out.value(0) < 20.0);
+    // 没装的插件：说清楚
+    def.pluginType = QStringLiteral("nope");
+    QVERIFY(!script.compile(def, &error));
+    QVERIFY(error.contains(QStringLiteral("nope")));
 }
 
 void TestPlugins::version3Interface()

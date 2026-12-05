@@ -18,7 +18,7 @@
 #include <QSignalBlocker>
 
 #include "data/channelstore.h"
-#include "data/functiondefinition.h"
+#include "data/functiongraph.h"
 #include "ui/theme.h"
 
 namespace {
@@ -56,6 +56,7 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_source->addItem(tr("三角波"), QStringLiteral("triangle"));
     m_source->addItem(tr("噪声"), QStringLiteral("noise"));
     m_source->addItem(tr("常数"), QStringLiteral("constant"));
+    m_source->addItem(tr("时间（秒）"), QStringLiteral("time"));
 
     m_channel = new QComboBox(this);
     m_channel->setObjectName(QStringLiteral("virtualInputChannel"));
@@ -82,8 +83,6 @@ VirtualChannelGraphEditor::VirtualChannelGraphEditor(ChannelStore *store, QWidge
     m_sampleRate->setDecimals(0);
     m_sampleRate->setValue(1000);
     m_sampleRate->setSuffix(tr(" Hz"));
-    m_sampleRate->setToolTip(tr("没有实际数据时的采样率；多个 function 共用其中最高的采样率。\n"
-                               "有实际数据时跟随输入，首批数据的 ctx.rate 为 0（尚未测得）。"));
 
     auto *sourceForm = new QFormLayout;
     sourceForm->addRow(tr("信号源"), m_source);
@@ -186,7 +185,7 @@ void VirtualChannelGraphEditor::refreshChannels()
     }
     if (!current.isEmpty()) {
         if (m_channel->findText(current) < 0)
-            m_channel->addItem(current); // 设备暂未连接，仍保留公式引用的名称
+            m_channel->addItem(current); // 设备暂未连接，仍保留图形引用的名称
         m_channel->setCurrentText(current);
     }
     refreshStepValues();
@@ -229,7 +228,7 @@ void VirtualChannelGraphEditor::updateSourceFields()
         m_sourceForm->setRowVisible(field, on);
     };
     show(m_channel, source == QLatin1String("channel"));
-    show(m_amplitude, source != QLatin1String("channel") && source != QLatin1String("constant"));
+    show(m_amplitude, periodic || source == QLatin1String("noise"));
     show(m_frequency, periodic);
     show(m_phase, periodic);
     show(m_constant, source == QLatin1String("constant"));
@@ -305,27 +304,15 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         row->setContentsMargins(6, 4, 6, 4);
 
         auto *op = new QComboBox(card);
-        op->addItem(tr("加"), QStringLiteral("+"));
-        op->addItem(tr("减"), QStringLiteral("-"));
-        op->addItem(tr("乘"), QStringLiteral("*"));
-        op->addItem(tr("除"), QStringLiteral("/"));
-        op->addItem(tr("绝对值"), QStringLiteral("abs"));
-        op->addItem(tr("四舍五入"), QStringLiteral("round"));
-        op->addItem(tr("向下取整"), QStringLiteral("floor"));
-        op->addItem(tr("向上取整"), QStringLiteral("ceil"));
-        op->addItem(tr("平方"), QStringLiteral("square"));
-        op->addItem(tr("开方"), QStringLiteral("sqrt"));
-        op->addItem(tr("限幅"), QStringLiteral("clamp"));
-        op->addItem(tr("滑动平均"), QStringLiteral("movingAverage"));
-        op->addItem(tr("一阶低通"), QStringLiteral("lowPass"));
-        op->addItem(tr("一阶高通"), QStringLiteral("highPass"));
+        for (const FunctionGraph::Operation &operation : FunctionGraph::operations())
+            op->addItem(operation.title, operation.key);
         op->setCurrentIndex(qMax(0, op->findData(m_steps[size_t(i)].op)));
 
         auto *value = new QComboBox(card);
         value->setEditable(true);
         value->addItems(channels);
         value->setCurrentText(m_steps[size_t(i)].value);
-        value->lineEdit()->setPlaceholderText(tr("常数，或选择通道名"));
+        value->lineEdit()->setPlaceholderText(tr("常数、通道名或 ${变量}"));
 
         auto *value2 = new QComboBox(card);
         value2->setEditable(true);
@@ -355,35 +342,37 @@ void VirtualChannelGraphEditor::rebuildStepCards()
         m_stepLayout->addWidget(card);
 
         auto updateFields = [op, value, value2] {
-            const QString key = op->currentData().toString();
-            const bool noArgument = key == QLatin1String("abs") || key == QLatin1String("round")
-                                    || key == QLatin1String("floor") || key == QLatin1String("ceil")
-                                    || key == QLatin1String("square") || key == QLatin1String("sqrt");
-            value->setVisible(!noArgument);
-            if (key == QLatin1String("movingAverage")) {
-                value->lineEdit()->setPlaceholderText(tr("窗口点数：2～1000"));
-                value->setToolTip(tr("对最近 N 个有效采样点求平均；开始时按已有点数计算。"));
-            } else if (key == QLatin1String("lowPass") || key == QLatin1String("highPass")) {
-                value->lineEdit()->setPlaceholderText(tr("平滑系数：0～1"));
-                value->setToolTip(tr("低通：越小越平滑；高通：越接近 1，保留的低频越多。"));
-            } else {
-                value->lineEdit()->setPlaceholderText(
-                    key == QLatin1String("clamp") ? tr("限幅下限") : tr("常数，或选择通道名"));
-                value->setToolTip(QString());
+            const FunctionGraph::Operation *operation = FunctionGraph::operation(op->currentData().toString());
+            const int arguments = operation ? operation->arguments : 0;
+            value->setVisible(arguments >= 1);
+            value2->setVisible(arguments >= 2);
+            if (operation) {
+                value->lineEdit()->setPlaceholderText(operation->hint1);
+                value2->lineEdit()->setPlaceholderText(operation->hint2);
             }
-            value2->setVisible(key == QLatin1String("clamp"));
-            value2->lineEdit()->setPlaceholderText(tr("限幅上限"));
+            const QString key = op->currentData().toString();
+            if (key == QLatin1String("movingAverage"))
+                value->setToolTip(tr("对最近 N 个有效采样点求平均；开始时按已有点数计算。"));
+            else if (key == QLatin1String("lowPass") || key == QLatin1String("highPass"))
+                value->setToolTip(tr("低通：越小越平滑；高通：越接近 1，保留的低频越多。"));
+            else if (key == QLatin1String("kalman"))
+                value->setToolTip(tr("q 越大跟随越快；r 越大越平滑。"));
+            else
+                value->setToolTip(tr("可填写常数、通道名，或 ${变量名} 读取自动化变量。通道名为纯数字时写成 [名称]。"));
         };
         updateFields();
-        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, value, updateFields] {
-            m_steps[size_t(i)].op = op->currentData().toString();
-            if (m_steps[size_t(i)].op == QLatin1String("movingAverage"))
-                m_steps[size_t(i)].value = QStringLiteral("5");
-            else if (m_steps[size_t(i)].op == QLatin1String("lowPass")
-                     || m_steps[size_t(i)].op == QLatin1String("highPass"))
-                m_steps[size_t(i)].value = QStringLiteral("0.2");
+        connect(op, &QComboBox::currentIndexChanged, this, [this, i, op, value, value2, updateFields] {
+            Step &step = m_steps[size_t(i)];
+            step.op = op->currentData().toString();
+            // 换了运算：填上这个运算的默认值
+            if (const FunctionGraph::Operation *operation = FunctionGraph::operation(step.op)) {
+                step.value = operation->default1;
+                step.value2 = operation->default2;
+            }
             QSignalBlocker blocker(value);
-            value->setCurrentText(m_steps[size_t(i)].value);
+            QSignalBlocker blocker2(value2);
+            value->setCurrentText(step.value);
+            value2->setCurrentText(step.value2);
             updateFields();
             if (!m_loading) changed();
         });
@@ -425,10 +414,10 @@ void VirtualChannelGraphEditor::changed()
 {
     if (m_loading)
         return;
-    emit graphChanged(code());
+    emit graphChanged();
 }
 
-QString VirtualChannelGraphEditor::code() const
+QJsonObject VirtualChannelGraphEditor::graph() const
 {
     QJsonObject graph;
     graph.insert(QStringLiteral("source"), m_source->currentData().toString());
@@ -453,15 +442,11 @@ QString VirtualChannelGraphEditor::code() const
                              {QStringLiteral("true"), m_trueValue->currentText()},
                              {QStringLiteral("false"), m_falseValue->currentText()}});
 
-    return FunctionDefinition::graphCode(graph);
+    return graph;
 }
 
-bool VirtualChannelGraphEditor::applyCode(const QString &text)
+void VirtualChannelGraphEditor::setGraph(const QJsonObject &graph)
 {
-    const QJsonObject graph = FunctionDefinition::graphOf(text);
-    if (graph.isEmpty())
-        return false;
-
     m_loading = true;
     const int sourceIndex = m_source->findData(graph.value(QStringLiteral("source")).toString());
     if (sourceIndex >= 0)
@@ -495,5 +480,5 @@ bool VirtualChannelGraphEditor::applyCode(const QString &text)
     m_loading = false;
     updateSourceFields();
     updateConditionFields();
-    return true;
+    emit graphChanged();
 }

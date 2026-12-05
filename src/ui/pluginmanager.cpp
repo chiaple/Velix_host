@@ -148,7 +148,7 @@ void PluginManager::load(const QStringList &folders)
             }
             if (processor) {
                 PluginRegistry::registerProcessor(processor);
-                kinds << tr("信号处理「%1」(plugins.create(\"%2\"))").arg(processor->name(), processor->type());
+                kinds << tr("信号处理「%1」(%2)").arg(processor->name(), processor->type());
             }
             m_loaded << tr("%1  %2").arg(kinds.join(QStringLiteral("、")), QDir::toNativeSeparators(file.absoluteFilePath()));
         }

@@ -52,12 +52,12 @@ void TestPerformance::functionsPerSecondOfData()
     store.applyMeta(meta);
     const auto follow = FunctionDefinition::RunMode::FollowInput;
     QVERIFY(addSingle(functions, "sum", "V", Qt::red,
-                      "CH0 + CH1", nullptr, follow));
+                      channelGraph("CH0", {graphStep("+", "CH1")}), nullptr, follow));
     QVERIFY(addSingle(functions, "filter", "V", Qt::green,
-                      "smooth(CH2, 0.1)",
+                      channelGraph("CH2", {graphStep("lowPass", "0.1")}),
                       nullptr, follow));
     QVERIFY(addSingle(functions, "power", "W", Qt::blue,
-                      "CH3 * CH4", nullptr, follow));
+                      channelGraph("CH3", {graphStep("*", "CH4")}), nullptr, follow));
     functions.setInputTimestamp(0);
 
     // 先跑一小批让 JS 引擎热起来(第一次调用要编译)
@@ -145,8 +145,7 @@ void TestPerformance::slowGenerateFunctionDoesNotFreeze()
     QCOMPARE(FunctionManager::idleBudgetMs(), FunctionManager::kDefaultIdleBudgetMs);
     ChannelStore store(20000);
     FunctionManager functions(&store);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(3, QStringLiteral("1"))));
+    QVERIFY(functions.addFunction(slowFunction("slow", 3, QStringLiteral("1"))));
     const double start = functions.currentTime();
     QElapsedTimer clock;
     clock.start();
@@ -165,7 +164,7 @@ void TestPerformance::busyTimeReported()
     ChannelStore store(2000);
     FunctionManager functions(&store);
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
-    QVERIFY(addSingle(functions, "滤波", "V", Qt::red, "A * 2", nullptr,
+    QVERIFY(addSingle(functions, "滤波", "V", Qt::red, scaledGraph("A", 2), nullptr,
                       FunctionDefinition::RunMode::FollowInput));
     const QList<QList<float>> frames = makeFrames(200, 1);
     store.appendFrames(frames);

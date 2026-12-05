@@ -148,7 +148,7 @@ ChannelPanel::ChannelPanel(ChannelStore *store, FunctionManager *functions, QWid
         }
         return channels;
     };
-    // 点「公式有误」：直接打开所属 function 修改公式
+    // 点「配置有误」：直接打开所属 function 修改
     connect(table, &QTableView::clicked, this, [this, store, model, functions](const QModelIndex &index) {
         const int channel = model->channelIndexAt(index.row());
         const int functionIndex = functions ? functions->functionForOutputChannel(channel) : -1;

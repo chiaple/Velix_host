@@ -2,16 +2,12 @@
 
 // Velix 上位机插件接口：信号处理插件。不依赖界面(QtCore 就够)，上位机的核心库也用这个头文件。
 //
-// 很重的算法(卡尔曼滤波、大点数 FFT、观测器……)用 C++ 写成处理器，在 function 脚本里调用：
+// 内置运算做不到的算法(多路卡尔曼、观测器、姿态解算……)用 C++ 写成处理器。
+// 在 function 编辑窗口选类型「C++ 插件」，选这个插件、填参数(JSON，原样传给 create)、按顺序填输入通道：
+// 每帧把输入按顺序交给 process，返回的第 1、2、3… 个数依次写入各路输出通道。
 //
-//   function tick(ctx) {
-//       if (!ctx.state.kf) ctx.state.kf = plugins.create("acme-kalman", {q: 0.01, r: 0.5});
-//       const out = ctx.state.kf.process([ctx.value("角度"), ctx.value("角速度")]);
-//       return out[0];
-//   }
-//
-// plugins.create 每次新建一个处理器(各自记自己的状态)，放进 ctx.state 里就一直用同一个；
-// plugins.list() 列出装了哪些。function 在后台线程算时处理器也在那个线程里建、在那里用，不用加锁。
+// 每个 function 用 create 建一个自己的处理器(各自记自己的状态)；重新运行时重新建。
+// function 在后台线程算时处理器也在那个线程里建、在那里用，不用加锁。
 //
 //   class Kalman : public VelixProcessor { QList<double> process(const QList<double> &in) override { ... } };
 //   class KalmanPlugin : public QObject, public VelixProcessorPlugin {
@@ -47,7 +43,7 @@ public:
     virtual ~VelixProcessorPlugin() = default;
     virtual int apiVersion() const { return VELIX_PROCESSOR_API_VERSION; }
 
-    virtual QString type() const = 0;  // plugins.create("这个名字")，全局唯一
+    virtual QString type() const = 0;  // 类型名，全局唯一(function 里按它找插件)
     virtual QString name() const = 0;
     virtual QString description() const { return {}; }  // 输入输出是什么、有哪些参数
     // 可能在后台线程里调：只读插件自己的常量，不碰别的全局状态

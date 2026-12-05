@@ -55,10 +55,10 @@ void TestFunctionAsync::sameResultsInOrder()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(1000);
-    QVERIFY(addSingle(functions, "double", "V", Qt::red, "A * 2",
+    QVERIFY(addSingle(functions, "double", "V", Qt::red, scaledGraph("A", 2),
                       nullptr, kFollow));
     QVERIFY(addSingle(functions, "sum", "V", Qt::blue,
-                      "sum(A)",
+                      channelGraph("A", {graphStep("accumulate")}),
                       nullptr, kFollow));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     float expectedSum = 0;
@@ -83,9 +83,7 @@ void TestFunctionAsync::slowScriptDoesNotBlock()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(5000);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(5, QStringLiteral("A")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 5, QStringLiteral("A"), 0, kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     const QList<QList<float>> batch = frames(40, 1);  // 40 × 5 ms = 200 ms 的活
     store.appendFrames(batch);
@@ -105,9 +103,7 @@ void TestFunctionAsync::skipsWhenBehind()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(50);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(2, QStringLiteral("A")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 2, QStringLiteral("A"), 0, kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
     for (int batch = 0; batch < 10; ++batch) {
@@ -137,9 +133,7 @@ void TestFunctionAsync::clearDiscardsPending()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(5000);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(3, QStringLiteral("7")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 3, QStringLiteral("7"), 0, kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     const QList<QList<float>> batch = frames(20, 1);
     store.appendFrames(batch);
@@ -159,7 +153,7 @@ void TestFunctionAsync::idleFramesInBackground()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(1000);
     functions.setInputTimestamp(0);  // 关掉按墙上时间补帧的定时器，时间由测试自己给
-    QVERIFY(addSingle(functions, "gen", "", Qt::red, "5"));
+    QVERIFY(addSingle(functions, "gen", "", Qt::red, constantGraph(5)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
     double time = functions.currentTime();
@@ -190,7 +184,7 @@ void TestFunctionAsync::variablesAndSwitchingBack()
     FunctionManager functions(&store);
     FunctionVariables vars{{QStringLiteral("K"), QStringLiteral("3")}};
     functions.setVariableSource([&vars] { return vars; });
-    QVERIFY(addSingle(functions, "scaled", "", Qt::red, "A * var(\"K\")",
+    QVERIFY(addSingle(functions, "scaled", "", Qt::red, channelGraph("A", {graphStep("*", "${K}")}),
                       nullptr, kFollow));
     functions.setMaxDelayMs(1000);  // 当场算 → 后台算：脚本挪到后台线程重新编译
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
@@ -216,9 +210,7 @@ void TestFunctionAsync::fileTimeWaitsAndNeverSkips()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(50);
     functions.setInputTimestamp(0);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(2, QStringLiteral("A + 1")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 2, QStringLiteral("A"), 1, kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
     for (int batch = 0; batch < 3; ++batch) {  // 每批 50 × 2 ms = 100 ms，比最长延时还长
@@ -247,7 +239,7 @@ void TestFunctionAsync::everyFramesHoldsValue()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(delay);
     FunctionDefinition def = singleFunction("count", "", Qt::red,
-        "sum(1) * 1000 + A", kFollow);
+        counterGraph({graphStep("*", "1000"), graphStep("+", "A")}), kFollow);
     def.everyFrames = 10;
     QVERIFY(functions.addFunction(def));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
@@ -276,7 +268,7 @@ void TestFunctionAsync::everyMsUsesDataTime()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(delay);
     FunctionDefinition def = singleFunction("count", "", Qt::red,
-        "sum(1)", kFollow);
+        counterGraph(), kFollow);
     def.everyMs = 100;
     QVERIFY(functions.addFunction(def));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
@@ -297,7 +289,7 @@ void TestFunctionAsync::everyMsUsesDataTime()
 // 存进布局再读出来不丢；老布局没有这两项就是每帧都算
 void TestFunctionAsync::paceSavedInJson()
 {
-    FunctionDefinition def = singleFunction("x", "", Qt::red, "1", kFollow);
+    FunctionDefinition def = singleFunction("x", "", Qt::red, constantGraph(1), kFollow);
     def.everyMs = 250;
     FunctionDefinition loaded;
     QVERIFY(FunctionDefinition::fromJson(def.toJson(), &loaded));
@@ -325,7 +317,7 @@ void TestFunctionAsync::disableKeepsStateAndSaves()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(delay);
     QVERIFY(functions.addFunction(singleFunction("count", "", Qt::red,
-        "sum(1)", kFollow)));
+        counterGraph(), kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     QSignalSpy changed(&functions, &FunctionManager::definitionsChanged);
     auto feed = [&](qint64 first, int count) {
@@ -356,8 +348,7 @@ void TestFunctionAsync::lateOutputsMarkedForRedrawAndCsv()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(1000);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(2, QStringLiteral("1")), nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 2, QStringLiteral("1"), 0, kFollow)));
     QSignalSpy ready(&functions, &FunctionManager::framesReady);
     const quint64 revision = store.rewriteRevision();
     const QList<QList<float>> batch = frames(20, 0);
@@ -385,9 +376,7 @@ void TestFunctionAsync::finishPendingComputesEverything()
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
     FunctionManager functions(&store);
     functions.setMaxDelayMs(20);
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(2, QStringLiteral("A + 1")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 2, QStringLiteral("A"), 1, kFollow)));
     QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
     for (int batch = 0; batch < 5; ++batch) {  // 5 批 × 20 帧 × 2 ms：后面几批排队远超 20 ms
         const QList<QList<float>> part = frames(20, float(batch * 20));
@@ -419,9 +408,7 @@ void TestFunctionAsync::waitWithEventLoopLikeMainWindow()
     FunctionManager functions(&store);
     functions.setMaxDelayMs(20);
     QVERIFY(functions.computesInBackground());
-    QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      slowFormula(2, QStringLiteral("A + 1")),
-                      nullptr, kFollow));
+    QVERIFY(functions.addFunction(slowFunction("slow", 2, QStringLiteral("A"), 1, kFollow)));
     QSignalSpy skipped(&functions, &FunctionManager::framesSkipped);
     for (int batch = 0; batch < 5; ++batch) {
         const QList<QList<float>> part = frames(20, float(batch * 20));

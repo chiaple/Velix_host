@@ -40,6 +40,7 @@
 #include "data/framelog.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
+#include "data/pluginregistry.h"
 #include "data/timewindow.h"
 
 namespace Ai {
@@ -235,7 +236,7 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("get_functions_and_protocols"),
-            QStringLiteral("Read all signal processing functions (formula definitions, outputs, enabled, errors), custom protocol definitions, and channel send profiles."),
+            QStringLiteral("Read all signal processing functions (definitions, outputs, enabled, errors), installed C++ processor plugins, custom protocol definitions, and channel send profiles."),
             makeSchema({}),
             false,
         },
@@ -385,7 +386,7 @@ QList<ToolSpec> defaultTools()
             true,
         },
 
-        // ---- 通道、function(公式)、自定义协议、通道发送、时间轴与触发 ----
+        // ---- 通道、function、自定义协议、通道发送、时间轴与触发 ----
         {
             QStringLiteral("manage_channels"),
             QStringLiteral("Manage channels, aliases, units, static channels, data clearing, and channel profiles. "
@@ -404,21 +405,25 @@ QList<ToolSpec> defaultTools()
         {
             QStringLiteral("manage_function"),
             QStringLiteral("Create, edit, enable/disable, restart, or remove signal processing functions (FunctionDefinition JSON). "
-                           "action: add | update | remove | set_enabled | restart. "
-                           "code is a FORMULA compiled to native code (NOT JavaScript): one statement per line, 'output_key = expression'; "
-                           "with one output a bare expression is allowed. Channels by name (write [name with spaces]); "
-                           "t = time (s), frame, rate; operators + - * / % ^ < <= > >= == != && || ! ?:; "
-                           "functions: abs sqrt exp ln log10 sin cos tan asin acos atan atan2 pow hypot deg rad round floor ceil min max clamp if, "
-                           "lowpass(x,fc_Hz) highpass(x,fc_Hz) smooth(x,a) kalman(x,q,r) diff(x) integral(x) sum(x) avg(x,N) rms(x,N) wmax(x,N) wmin(x,N) delay(x,N) "
-                           "peakfreq(x,N) fftamp(x,N,f) sine(f,amp,phase_deg) square triangle sawtooth noise(amp) var(\"name\"); "
-                           "C++ processor plugins: a, b = plugin(\"type\", '{json params}', inputs...). N must be a literal integer. "
-                           "Example: Ialpha = (2*A - B - C)/3\\nIbeta = (B - C)/sqrt(3)"),
+                           "action: add | update | remove | set_enabled | restart. Only C++ runs on the data path (no formulas, no JavaScript). Two kinds: "
+                           "kind 'graph' = built-in operations, one output: graph = {source: channel|sine|square|triangle|noise|constant|time, "
+                           "channel, amplitude, frequency (Hz), phase (rad), constant, sampleRate, steps: [{op, value, value2}], "
+                           "condition: {enabled, op: > >= < <= == !=, value, true, false}}. Steps run top to bottom on the current value; ops: "
+                           "+ - * / pow min max (value = operand), abs round floor ceil square sqrt, clamp (value = low, value2 = high), "
+                           "movingAverage (value = N 2..1000), rms windowMax windowMin delay (value = N), lowPass highPass (value = coefficient 0..1), "
+                           "lowPassHz highPassHz (value = cutoff Hz), kalman (value = q, value2 = r), derivative integral accumulate, "
+                           "peakFrequency (value = FFT N), fftAmplitude (value = FFT N, value2 = Hz). value / value2 / condition values may be a number, "
+                           "a channel name or ${variable}. Run mode follows the source (channel = input, others = generate). "
+                           "kind 'plugin' = installed C++ processor plugin (see processorPlugins in get_functions_and_protocols): "
+                           "plugin = {type, params: {...}, inputs: [channel / number / ${variable}]}; the plugin's results go to outputs in order. "
+                           "Example: {name:'Power', kind:'graph', graph:{source:'channel', channel:'U', steps:[{op:'*', value:'I'}]}, "
+                           "outputs:[{key:'value', name:'Power', unit:'W'}]}"),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: add, update, remove, set_enabled, restart"))},
                 {QStringLiteral("index"), intProp(QStringLiteral("Function index (0-based)"))},
                 {QStringLiteral("id"), stringProp(QStringLiteral("Function ID or name"))},
                 {QStringLiteral("enabled"), boolProp(QStringLiteral("For set_enabled"))},
-                {QStringLiteral("definition"), objProp(QStringLiteral("FunctionDefinition JSON: {name, code (formula), outputs:[{key,name,unit,color}], enabled, runMode:'input'|'generate', sampleRate, everyFrames, everyMs}"))},
+                {QStringLiteral("definition"), objProp(QStringLiteral("FunctionDefinition JSON: {name, kind:'graph'|'plugin', graph | plugin, outputs:[{key,name,unit,color}], enabled, runMode:'input'|'generate' (plugin only), sampleRate, everyFrames, everyMs}"))},
             }, {QStringLiteral("action")}),
             true,
         },
@@ -887,6 +892,13 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             }
             out.insert(QStringLiteral("functions"), fnArr);
         }
+        QJsonArray plugins;
+        for (const VelixProcessorPlugin *plugin : PluginRegistry::processors()) {
+            plugins.append(QJsonObject{{QStringLiteral("type"), plugin->type()},
+                                       {QStringLiteral("name"), plugin->name()},
+                                       {QStringLiteral("description"), plugin->description()}});
+        }
+        out.insert(QStringLiteral("processorPlugins"), plugins);
         if (host.protocols)
             out.insert(QStringLiteral("customProtocols"), host.protocols->toJson());
         if (host.listChannelSendProfiles)
@@ -1346,7 +1358,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         return {false, QStringLiteral("Unknown manage_channels action: %1").arg(action)};
     }
 
-    // 21. function(公式)信号处理
+    // 21. function 信号处理(内置运算 / C++ 插件)
     if (name == QLatin1String("manage_function")) {
         if (!host.functions)
             return {false, QStringLiteral("FunctionManager is unavailable.")};
@@ -1362,10 +1374,13 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             }
             return -1;
         };
-        // AI 写的都是公式(没写 language 时不能当成旧版 JavaScript)
+        // 只接受内置运算和插件：没写 kind 的不能当成以前的脚本 / 公式
         auto definitionArg = [&args] {
             QJsonObject object = args.value(QStringLiteral("definition")).toObject();
-            object.insert(QStringLiteral("language"), QStringLiteral("formula"));
+            if (object.value(QStringLiteral("kind")).toString() != QLatin1String("plugin")) {
+                object.insert(QStringLiteral("kind"), QStringLiteral("graph"));
+                object.remove(QStringLiteral("runMode"));  // 内置运算的运行方式按信号源定
+            }
             return object;
         };
         if (action == QLatin1String("add")) {
@@ -1878,7 +1893,7 @@ QString defaultSystemPrompt()
         "connecting/configuring any data source & protocol, dragging/resizing/rearranging/adding/configuring workspace pages and tiles (240 columns x 5px rows), "
         "fetching HTTP/HTTPS APIs and downloading files/images to disk (http_request), reading/writing local files (manage_local_files), "
         "applying downloaded background images (control_ui_and_settings action='set_theme'), "
-        "managing commands & loops, channels/aliases/units/formula functions/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
+        "managing commands & loops, channels/aliases/units/functions (built-in operations or C++ plugins)/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
         "recording/file transfers/CSV export, automation flows/rules/variables/profiles, and UI theme/layout/settings.\n"
         "Best practices:\n"
         "- Call get_workspace_layout before editing or arranging tiles so you know page indices, visibleRows, tile indices, and tile types.\n"

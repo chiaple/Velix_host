@@ -16,7 +16,7 @@ bool ScriptWatchdog::execute(QJSEngine *engine, const std::function<void()> &ope
     Q_UNUSED(engine);
     Q_UNUSED(operation);
     Q_UNUSED(limitMs);
-    error = QObject::tr("网页版暂不支持受保护的 function 脚本，请使用桌面版");
+    error = QObject::tr("网页版暂不支持受保护的脚本，请使用桌面版");
     return false;
 #else
     {

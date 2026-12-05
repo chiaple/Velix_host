@@ -142,7 +142,7 @@ void TestChannelSender::followsEveryReadyFrame()
     store.applyMeta({{"电压", "V"}});
     FunctionManager functions(&store);
     QVERIFY(addSingle(functions, "两倍", "V", Qt::red,
-                      "电压 * 2", nullptr,
+                      scaledGraph("电压", 2), nullptr,
                       FunctionDefinition::RunMode::FollowInput));
     TestSource source;
     ChannelSender sender(&store);
@@ -168,7 +168,7 @@ void TestChannelSender::followsGeneratedFrames()
 {
     ChannelStore store;
     FunctionManager functions(&store);
-    QVERIFY(addSingle(functions, "生成", "V", Qt::blue, "frame", nullptr, FunctionDefinition::RunMode::Generate, 10));
+    QVERIFY(addSingle(functions, "生成", "V", Qt::blue, counterGraph({graphStep("-", "1")}), nullptr, FunctionDefinition::RunMode::Generate, 10));
     TestSource source;
     ChannelSender sender(&store);
     QObject::connect(&functions, &FunctionManager::framesReady, &sender, &ChannelSender::onFramesReady);

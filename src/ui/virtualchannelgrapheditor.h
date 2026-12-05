@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QWidget>
 
 #include <vector>
@@ -15,8 +16,8 @@ class QTableWidget;
 class QToolButton;
 class QVBoxLayout;
 
-// 虚拟通道的线性公式编辑器：信号源 → 若干加减乘除步骤 → 输出。
-// 生成公式(见 FunctionDefinition::graphCode)，带一段 base64 JSON 和哈希；公式没被手改时，可以反解析回图形。
+// function「内置运算」的编辑器：信号源 → 若干处理步骤(加减乘除、滤波、窗口统计、频谱……) → 条件分支 → 输出。
+// 编辑的是图形 JSON(格式见 data/functiongraph.h)，由 FunctionGraph 编译执行
 class VirtualChannelGraphEditor : public QWidget
 {
     Q_OBJECT
@@ -25,11 +26,11 @@ public:
     explicit VirtualChannelGraphEditor(ChannelStore *store, QWidget *parent = nullptr);
 
     void resetToDefault();
-    QString code() const;
-    bool applyCode(const QString &code);
+    QJsonObject graph() const;
+    void setGraph(const QJsonObject &graph);  // 放进来后发一次 graphChanged
 
 signals:
-    void graphChanged(const QString &code);
+    void graphChanged();
 
 private:
     void refreshChannels();

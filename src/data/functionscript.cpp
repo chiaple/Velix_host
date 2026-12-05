@@ -2,6 +2,8 @@
 
 #include <QCoreApplication>
 
+#include "data/pluginregistry.h"
+
 #include <cmath>
 #include <limits>
 
@@ -17,21 +19,64 @@ bool FunctionScript::compile(const FunctionDefinition &definition, QString *erro
 {
     m_definition = definition;
     m_compiled = false;
+    m_processor.reset();
+    m_inputs.clear();
     m_lastOutputs = QList<float>(definition.outputs.size(), std::numeric_limits<float>::quiet_NaN());
     m_values.assign(size_t(definition.outputs.size()), std::numeric_limits<double>::quiet_NaN());
     m_lastRunTime = -1.0;
     m_sampleRate = qBound(kMinRate, definition.sampleRate, kMaxRate);
-    if (definition.legacyJavaScript) {
+    auto fail = [error](const QString &message) {
         if (error)
-            *error = QCoreApplication::translate("FunctionManager",
-                                                 "此 function 由旧版 JavaScript 编写，已停用。请打开编辑窗口改写为公式(原代码保留在注释中)");
+            *error = message;
         return false;
+    };
+    switch (definition.kind) {
+    case FunctionDefinition::Kind::Retired:
+        return fail(QCoreApplication::translate("FunctionManager",
+                                                "此 function 使用已停用的脚本 / 公式编写，无法运行。"
+                                                "请打开编辑窗口改为内置运算或 C++ 插件(原代码已保留)"));
+    case FunctionDefinition::Kind::Graph:
+        if (definition.outputs.isEmpty())
+            return fail(QCoreApplication::translate("FunctionManager", "至少需要一路输出"));
+        m_compiled = m_graph.compile(definition.graph, error);
+        return m_compiled;
+    case FunctionDefinition::Kind::Plugin: {
+        if (definition.pluginType.isEmpty())
+            return fail(QCoreApplication::translate("FunctionManager", "请选择信号处理插件"));
+        const VelixProcessorPlugin *plugin = PluginRegistry::processor(definition.pluginType);
+        if (!plugin)
+            return fail(QCoreApplication::translate("FunctionManager", "信号处理插件「%1」未安装")
+                            .arg(definition.pluginType));
+        if (definition.outputs.isEmpty())
+            return fail(QCoreApplication::translate("FunctionManager", "至少需要一路输出"));
+        m_processor.reset(plugin->create(definition.pluginParams));
+        if (!m_processor)
+            return fail(QCoreApplication::translate("FunctionManager", "信号处理插件「%1」创建失败，请检查参数")
+                            .arg(definition.pluginType));
+        for (const QString &input : definition.pluginInputs)
+            m_inputs.add(input);
+        m_inputValues = QList<double>(definition.pluginInputs.size(), 0.0);
+        m_compiled = true;
+        return true;
     }
-    QStringList keys;
-    for (const FunctionOutput &output : definition.outputs)
-        keys.append(output.key);
-    m_compiled = m_program.compile(definition.code, keys, error);
-    return m_compiled;
+    }
+    return false;
+}
+
+QStringList FunctionScript::referencedChannels(const FunctionDefinition &definition)
+{
+    if (definition.kind == FunctionDefinition::Kind::Plugin) {
+        FunctionOperands inputs;
+        for (const QString &input : definition.pluginInputs)
+            inputs.add(input);
+        return inputs.channels();
+    }
+    if (definition.kind == FunctionDefinition::Kind::Graph) {
+        FunctionGraph graph;
+        graph.compile(definition.graph);
+        return graph.referencedChannels();
+    }
+    return {};
 }
 
 bool FunctionScript::run(qint64 frame, double time, double rate, const QHash<QString, int> *columns,
@@ -48,8 +93,19 @@ bool FunctionScript::run(qint64 frame, double time, double rate, const QHash<QSt
         return true;
     }
     static const QHash<QString, int> noColumns;
-    m_program.evaluate(columns ? *columns : noColumns, row ? row->constData() : nullptr, row ? int(row->size()) : 0,
-                       time, rate, frame, variables, m_values.data());
+    const QHash<QString, int> &cols = columns ? *columns : noColumns;
+    const float *data = row ? row->constData() : nullptr;
+    const int size = row ? int(row->size()) : 0;
+    if (m_processor) {
+        m_inputs.load(cols, data, size, variables);
+        for (int i = 0; i < m_inputValues.size(); ++i)
+            m_inputValues[i] = m_inputs.value(i);
+        const QList<double> results = m_processor->process(m_inputValues);
+        for (size_t oi = 0; oi < m_values.size(); ++oi)
+            m_values[oi] = int(oi) < results.size() ? results.at(int(oi)) : std::numeric_limits<double>::quiet_NaN();
+    } else {
+        m_values[0] = m_graph.evaluate(cols, data, size, time, rate, variables);
+    }
     for (int oi = 0; oi < m_lastOutputs.size(); ++oi) {
         const float number = float(m_values[size_t(oi)]);
         m_lastOutputs[oi] = number;
@@ -74,16 +130,10 @@ bool FunctionScript::due(qint64 frame, double time)
     return m_definition.everyFrames <= 1 || frame % m_definition.everyFrames == 0;
 }
 
-bool FunctionScript::check(const FunctionDefinition &definition, QString *error, int *line)
+bool FunctionScript::check(const FunctionDefinition &definition, QString *error)
 {
     FunctionScript script;
-    QString message;
-    const bool ok = script.compile(definition, &message);
-    if (error)
-        *error = message;
-    if (line)
-        *line = ok ? 0 : errorLine(message);
-    return ok;
+    return script.compile(definition, error);
 }
 
 bool FunctionScript::tryOnce(qint64 frame, const QHash<QString, double> &inputs, QList<double> *outputs)

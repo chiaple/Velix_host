@@ -7,36 +7,39 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonDocument>
-#include <QStyle>
+#include <QJsonParseError>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMenu>
-#include <QTimer>
-#include <QToolButton>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSpinBox>
-#include <QTabWidget>
+#include <QStackedWidget>
+#include <QStyle>
 #include <QTableWidget>
-#include <QTextBlock>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cmath>
 
 #include "data/channelstore.h"
 #include "data/functionmanager.h"
-#include "data/formula.h"
 #include "data/functionscript.h"
-#include "ui/codeeditor.h"
-#include "ui/virtualchannelgrapheditor.h"
+#include "data/pluginregistry.h"
 #include "ui/helptext.h"
+#include "ui/virtualchannelgrapheditor.h"
 
 namespace {
 const QString kDefaultColor = QStringLiteral("#3b82f6");
+
+void setError(QLabel *label, bool error)
+{
+    label->setProperty("error", error);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
 }
+}  // namespace
 
 FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, int index, QWidget *parent)
     : QDialog(parent)
@@ -48,11 +51,24 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     setWindowTitle(m_index < 0 ? tr("新增 function") : tr("编辑 function"));
     resize(780, 860);
 
+    m_checkTimer = new QTimer(this);
+    m_checkTimer->setSingleShot(true);
+    m_checkTimer->setInterval(300);
+    connect(m_checkTimer, &QTimer::timeout, this, [this] {
+        refreshTrialInputs();
+        checkDefinition();
+    });
+
     m_name = new QLineEdit(this);
     m_unit = new QLineEdit(this);
-    m_code = new CodeEditor(this);
-    m_code->setMinimumSize(520, 160);
     m_graph = new VirtualChannelGraphEditor(store, this);
+
+    m_kind = new QComboBox(this);
+    m_kind->setObjectName(QStringLiteral("functionKind"));
+    m_kind->addItem(tr("内置运算"), int(FunctionDefinition::Kind::Graph));
+    m_kind->addItem(tr("C++ 插件"), int(FunctionDefinition::Kind::Plugin));
+    m_kind->setToolTip(tr("内置运算：从信号源开始，依次经过加减乘除、滤波、窗口统计、频谱等处理步骤，得到一路输出。\n"
+                          "C++ 插件：使用已安装的信号处理插件(.vxplugin)，适合内置运算无法实现的算法，可有多路输出。"));
 
     m_runMode = new QComboBox(this);
     m_runMode->setObjectName(QStringLiteral("functionRunMode"));
@@ -61,7 +77,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_runMode->setToolTip(tr("跟随输入：只在收到设备数据时算，设备停发，这个 function 和时间轴都停。\n"
                              "持续生成：没有设备数据时按采样率自己出数。\n"
                              "工作台上只要有一个 function 持续生成，共用的时间轴就会一直往前走。"));
-    // 图形模式下运行方式由信号源定、改不了：不显示下拉框，直接写一行字
+    // 内置运算的运行方式由信号源定、改不了：不显示下拉框，直接写一行字
     m_runModeText = new QLabel(this);
     m_runModeText->setObjectName(QStringLiteral("functionRunModeText"));
     m_runModeHint = new QLabel(this);
@@ -71,6 +87,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     connect(m_runMode, &QComboBox::activated, this, [this](int index) {
         m_manualRunMode = index;
         updateRunMode();
+        changed();
     });
 
     // 计算频率：跟随输入时不一定每来一帧都算，可以每隔几帧，或者每隔一段时间(按数据的时间)算一次。
@@ -112,7 +129,7 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     paceLayout->addWidget(m_paceValue, 1);
     updatePace();
 
-    // 采样率：持续生成时没有设备数据，按这个速度自己出数
+    // 采样率：插件持续生成时没有设备数据，按这个速度自己出数
     m_sampleRate = new QSpinBox(this);
     m_sampleRate->setObjectName(QStringLiteral("functionSampleRate"));
     m_sampleRate->setRange(1, 10000);
@@ -120,47 +137,20 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
     m_sampleRate->setValue(1000);
     m_sampleRate->setToolTip(tr("持续生成时每秒计算的次数"));
 
-    m_multiButton = new QPushButton(tr("＋ 多路输出"), this);
-    m_multiButton->setToolTip(tr("一组公式同时算出几个通道：每路输出在公式里写成「名字 = 公式」"));
-    connect(m_multiButton, &QPushButton::clicked, this, [this] { setMultiOutput(true); });
-
-    // 多路输出表：公式里的名字 → 通道名、单位
-    m_outputsBox = new QWidget(this);
-    m_outputs = new QTableWidget(0, 3, m_outputsBox);
-    m_outputs->setHorizontalHeaderLabels({tr("公式中的名字"), tr("通道名"), tr("单位")});
-    m_outputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_outputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_outputs->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_outputs->verticalHeader()->hide();
-    m_outputs->setMinimumHeight(120);
-    auto *addOutput = new QPushButton(tr("＋ 输出"), m_outputsBox);
-    auto *removeOutput = new QPushButton(tr("－ 删除选中"), m_outputsBox);
-    connect(addOutput, &QPushButton::clicked, this, [this] { addOutputRow(); });
-    connect(removeOutput, &QPushButton::clicked, this, [this] {
-        const int row = m_outputs->currentRow();
-        if (row < 0)
-            return;
-        m_outputs->removeRow(row);
-        if (m_outputs->rowCount() <= 1)
-            setMultiOutput(false); // 只剩一路就回到普通模式
-    });
-    auto *outputButtons = new QHBoxLayout;
-    outputButtons->addWidget(addOutput);
-    outputButtons->addWidget(removeOutput);
-    outputButtons->addStretch();
-    auto *outputsLayout = new QVBoxLayout(m_outputsBox);
-    outputsLayout->setContentsMargins(0, 0, 0, 0);
-    outputsLayout->addWidget(new QLabel(tr("输出通道(公式中写成「名字 = 公式」)"), m_outputsBox));
-    outputsLayout->addWidget(m_outputs, 1);
-    outputsLayout->addLayout(outputButtons);
+    m_pages = new QStackedWidget(this);
+    auto *graphScroll = new QScrollArea(this);
+    graphScroll->setWidgetResizable(true);
+    graphScroll->setFrameShape(QFrame::NoFrame);
+    graphScroll->setWidget(m_graph);
+    m_pages->addWidget(graphScroll);
+    m_pages->addWidget(buildPluginPage());
 
     // 读现有定义
     QString initialError;
-    bool startMulti = false;
+    QString retiredCode;
     if (m_index >= 0) {
         const FunctionDefinition existing = functions->definition(index);
         m_name->setText(existing.name);
-        m_code->setPlainText(existing.code);
         m_sampleRate->setValue(existing.sampleRate);
         m_manualRunMode = qMax(0, m_runMode->findData(int(existing.runMode)));
         const int pace = existing.everyMs > 0 ? 2 : existing.everyFrames > 1 ? 1 : 0;
@@ -171,32 +161,44 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         else if (pace == 2)
             m_paceValue->setValue(existing.everyMs);
         initialError = functions->functionError(index);
-        if (existing.outputs.size() == 1) {
+        if (!existing.outputs.isEmpty()) {
             m_unit->setText(existing.outputs.first().unit);
             m_color = existing.outputs.first().color;
-        } else {
+        }
+        if (existing.kind == FunctionDefinition::Kind::Plugin) {
+            m_kind->setCurrentIndex(m_kind->findData(int(FunctionDefinition::Kind::Plugin)));
+            if (m_plugin->findData(existing.pluginType) < 0)  // 没装的插件也显示出来，不丢配置
+                m_plugin->addItem(tr("%1（未安装）").arg(existing.pluginType), existing.pluginType);
+            m_plugin->setCurrentIndex(m_plugin->findData(existing.pluginType));
+            m_pluginParams->setPlainText(existing.pluginParams.isEmpty()
+                                             ? QString()
+                                             : QString::fromUtf8(QJsonDocument(existing.pluginParams).toJson(QJsonDocument::Indented)).trimmed());
+            for (const QString &input : existing.pluginInputs)
+                addInputRow(input);
             for (const FunctionOutput &output : existing.outputs)
-                addOutputRow(output.key, output.name, output.unit);
-            startMulti = true;
+                addOutputRow(output.name, output.unit);
+            m_graph->resetToDefault();
+        } else if (existing.kind == FunctionDefinition::Kind::Graph) {
+            m_graph->setGraph(existing.graph);
+        } else {
+            retiredCode = existing.code;
+            m_graph->resetToDefault();
+            initialError.clear();  // 下面单独说明
         }
     } else {
         m_name->setText(QStringLiteral("function"));
         m_graph->resetToDefault();
-        m_code->setPlainText(m_graph->code());
     }
+    if (m_inputs->rowCount() == 0)
+        addInputRow();
+    if (m_outputs->rowCount() == 0)
+        addOutputRow(m_name->text().trimmed(), m_unit->text().trimmed());
 
-    m_tabs = new QTabWidget(this);
-    auto *graphScroll = new QScrollArea(this);
-    graphScroll->setWidgetResizable(true);
-    graphScroll->setFrameShape(QFrame::NoFrame);
-    graphScroll->setWidget(m_graph);
-    m_tabs->addTab(graphScroll, tr("图形"));
-    m_tabs->addTab(buildCodePage(), tr("公式"));
-
-    m_syncHint = new QLabel(this);
-    m_syncHint->setProperty("role", "hint");
-    m_syncHint->setWordWrap(true);
-    HelpText::attach(m_syncHint);
+    m_check = new QLabel(this);
+    m_check->setObjectName(QStringLiteral("functionCheck"));
+    m_check->setProperty("role", "hint");
+    m_check->setWordWrap(true);
+    m_check->setTextFormat(Qt::PlainText);
 
     m_error = new QLabel(this);
     m_error->setObjectName(QStringLiteral("scriptError"));
@@ -233,137 +235,192 @@ FunctionDialog::FunctionDialog(ChannelStore *store, FunctionManager *functions, 
         accept();
     });
 
-    // 「＋ 多路输出」放在单位右边：点了以后名称、单位都改到下面的输出表里填
-    m_unitRow = new QWidget(this);
-    auto *unitLayout = new QHBoxLayout(m_unitRow);
-    unitLayout->setContentsMargins(0, 0, 0, 0);
-    unitLayout->addWidget(m_unit, 1);
-    unitLayout->addWidget(m_multiButton);
-    auto *runModeRow = new QWidget(this);
-    auto *runModeLayout = new QHBoxLayout(runModeRow);
+    m_runModeRow = new QWidget(this);
+    auto *runModeLayout = new QHBoxLayout(m_runModeRow);
     runModeLayout->setContentsMargins(0, 0, 0, 0);
     runModeLayout->addWidget(m_runMode, 1);
     runModeLayout->addWidget(m_runModeText, 1);
 
     m_form = new QFormLayout;
     m_form->addRow(tr("名称"), m_name);
-    m_form->addRow(tr("单位"), m_unitRow);
-    m_form->addRow(tr("运行方式"), runModeRow);
+    m_form->addRow(tr("类型"), m_kind);
+    m_form->addRow(tr("单位"), m_unit);
+    m_form->addRow(tr("运行方式"), m_runModeRow);
     m_form->addRow(QString(), m_runModeHint);
     m_form->addRow(tr("计算频率"), m_paceRow);
     m_form->addRow(tr("采样率"), m_sampleRate);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(m_form);
-    layout->addWidget(m_outputsBox, 1);
-    layout->addWidget(m_tabs, 3);
-    layout->addWidget(m_syncHint);
+    if (!retiredCode.isEmpty()) {
+        // 以前用脚本 / 公式写的：原代码只读显示，照着改成内置运算或插件
+        auto *notice = new QLabel(tr("此 function 使用已停用的脚本 / 公式编写，无法运行。请参照下方原代码，"
+                                     "改为内置运算或 C++ 插件后保存。"), this);
+        notice->setObjectName(QStringLiteral("functionRetiredNotice"));
+        notice->setWordWrap(true);
+        notice->setProperty("error", true);
+        auto *old = new QPlainTextEdit(retiredCode, this);
+        old->setObjectName(QStringLiteral("functionRetiredCode"));
+        old->setReadOnly(true);
+        old->setMaximumHeight(140);
+        layout->addWidget(notice);
+        layout->addWidget(old);
+    }
+    layout->addWidget(m_pages, 3);
+    layout->addWidget(m_check);
+    layout->addWidget(buildTrial());
     layout->addWidget(m_error);
     layout->addWidget(buttons);
 
-    // 图形改完生成代码；代码改完尝试反解析回图形。m_syncing 防止两边互相触发死循环
-    connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this](const QString &generated) {
-        if (m_syncing || !graphAvailable())
-            return;
-        m_syncing = true;
-        m_code->setPlainText(generated);
-        m_syncing = false;
-        m_syncHint->setText(tr("图形和代码已同步。"));
+    connect(m_kind, &QComboBox::activated, this, [this](int) {
+        updateKind();
+        changed();
+    });
+    connect(m_graph, &VirtualChannelGraphEditor::graphChanged, this, [this] {
         updateRunMode();
+        changed();
     });
-    connect(m_code, &QPlainTextEdit::textChanged, this, [this] {
-        m_checkTimer->start();
-        refreshTrialInputs();
-        if (!m_syncing)
-            updateRunMode();
-        if (m_syncing || !graphAvailable())
-            return;
-        m_syncing = true;
-        const bool parsed = m_graph->applyCode(m_code->toPlainText());
-        m_syncing = false;
-        m_syncHint->setText(parsed ? tr("图形和代码已同步。")
-                                   : tr("代码已手动修改：图形不会自动改它；再改图形会重新生成代码。"));
-    });
+    connect(m_name, &QLineEdit::textChanged, this, &FunctionDialog::changed);
+    connect(m_unit, &QLineEdit::textChanged, this, &FunctionDialog::changed);
 
-    m_multi = !startMulti; // 让 setMultiOutput 一定刷新一次界面
-    setMultiOutput(startMulti);
-    updateRunMode();
+    updateKind();
     refreshTrialInputs();
     if (!initialError.isEmpty())
         showError(initialError);
-    else
-        checkCode();
+    checkDefinition();
 }
 
 FunctionDialog::~FunctionDialog() = default;
 
-// 公式页：上面一行说明和「函数」「示例」，中间带行号的编辑框，下面检查结果和「测试」
-QWidget *FunctionDialog::buildCodePage()
+// 插件页：插件、参数、输入、输出
+QWidget *FunctionDialog::buildPluginPage()
 {
     auto *page = new QWidget(this);
-    auto *examplesButton = new QToolButton(page);
-    examplesButton->setObjectName(QStringLiteral("functionExamples"));
-    examplesButton->setText(tr("示例"));
-    examplesButton->setToolTip(tr("插入示例公式：单位换算、功率、滑动平均、低通滤波、Clarke / Park 变换"));
-    examplesButton->setPopupMode(QToolButton::InstantPopup);
-    auto *menu = new QMenu(examplesButton);
-    for (const Example &example : examples()) {
-        menu->addAction(example.title, this, [this, example] {
-            if (m_code->document()->isModified() && !m_code->toPlainText().trimmed().isEmpty()
-                && QMessageBox::question(this, tr("示例"), tr("是否用「%1」替换当前公式？").arg(example.title))
-                       != QMessageBox::Yes)
-                return;
-            applyExample(example);
-        });
+    m_plugin = new QComboBox(page);
+    m_plugin->setObjectName(QStringLiteral("functionPlugin"));
+    m_pluginHint = new QLabel(page);
+    m_pluginHint->setProperty("role", "hint");
+    m_pluginHint->setWordWrap(true);
+    m_pluginHint->setTextFormat(Qt::PlainText);
+    HelpText::attach(m_pluginHint);
+    refreshPlugins();
+    connect(m_plugin, &QComboBox::currentIndexChanged, this, [this] {
+        const VelixProcessorPlugin *plugin = PluginRegistry::processor(m_plugin->currentData().toString());
+        m_pluginHint->setText(plugin ? plugin->description() : QString());
+        m_pluginHint->setVisible(plugin && !plugin->description().isEmpty());
+        changed();
+    });
+
+    m_pluginParams = new QPlainTextEdit(page);
+    m_pluginParams->setObjectName(QStringLiteral("functionPluginParams"));
+    m_pluginParams->setPlaceholderText(QStringLiteral("{\"gain\": 2}"));
+    m_pluginParams->setToolTip(tr("创建插件时传入的参数(JSON 对象)，可填写的项见插件说明；无参数时留空"));
+    m_pluginParams->setMaximumHeight(90);
+    connect(m_pluginParams, &QPlainTextEdit::textChanged, this, &FunctionDialog::changed);
+
+    // 输入：每行一项，按顺序交给插件
+    m_inputs = new QTableWidget(0, 1, page);
+    m_inputs->setObjectName(QStringLiteral("functionPluginInputs"));
+    m_inputs->setHorizontalHeaderLabels({tr("输入(通道名、常数或 ${变量})")});
+    m_inputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_inputs->verticalHeader()->hide();
+    m_inputs->setMinimumHeight(100);
+    auto *addInput = new QPushButton(tr("＋ 输入"), page);
+    auto *removeInput = new QPushButton(tr("－ 删除选中"), page);
+    connect(addInput, &QPushButton::clicked, this, [this] {
+        addInputRow();
+        changed();
+    });
+    connect(removeInput, &QPushButton::clicked, this, [this] {
+        if (m_inputs->currentRow() >= 0)
+            m_inputs->removeRow(m_inputs->currentRow());
+        changed();
+    });
+
+    // 输出：插件按顺序返回的每个数各是一个通道
+    m_outputs = new QTableWidget(0, 2, page);
+    m_outputs->setObjectName(QStringLiteral("functionPluginOutputs"));
+    m_outputs->setHorizontalHeaderLabels({tr("通道名"), tr("单位")});
+    m_outputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_outputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_outputs->verticalHeader()->hide();
+    m_outputs->setMinimumHeight(100);
+    connect(m_outputs, &QTableWidget::itemChanged, this, &FunctionDialog::changed);
+    auto *addOutput = new QPushButton(tr("＋ 输出"), page);
+    auto *removeOutput = new QPushButton(tr("－ 删除选中"), page);
+    connect(addOutput, &QPushButton::clicked, this, [this] {
+        addOutputRow(QStringLiteral("%1%2").arg(m_name->text().trimmed()).arg(m_outputs->rowCount() + 1));
+        changed();
+    });
+    connect(removeOutput, &QPushButton::clicked, this, [this] {
+        if (m_outputs->currentRow() >= 0 && m_outputs->rowCount() > 1)
+            m_outputs->removeRow(m_outputs->currentRow());
+        changed();
+    });
+
+    auto buttonRow = [](QPushButton *a, QPushButton *b) {
+        auto *row = new QHBoxLayout;
+        row->addWidget(a);
+        row->addWidget(b);
+        row->addStretch();
+        return row;
+    };
+    auto *columns = new QHBoxLayout;
+    auto *inputColumn = new QVBoxLayout;
+    inputColumn->addWidget(m_inputs, 1);
+    inputColumn->addLayout(buttonRow(addInput, removeInput));
+    auto *outputColumn = new QVBoxLayout;
+    outputColumn->addWidget(m_outputs, 1);
+    outputColumn->addLayout(buttonRow(addOutput, removeOutput));
+    columns->addLayout(inputColumn, 1);
+    columns->addLayout(outputColumn, 1);
+
+    auto *form = new QFormLayout;
+    form->addRow(tr("插件"), m_plugin);
+    form->addRow(QString(), m_pluginHint);
+    form->addRow(tr("参数"), m_pluginParams);
+
+    auto *hint = new QLabel(tr("每帧按顺序把输入交给插件，插件返回的第 1、2、3… 个数依次写入各输出通道。"
+                               "信号处理插件以 .vxplugin 安装，可使用插件模板以 C++ 编写。"), page);
+    hint->setProperty("role", "hint");
+    hint->setWordWrap(true);
+    HelpText::attach(hint);
+
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 6, 0, 0);
+    layout->addLayout(form);
+    layout->addLayout(columns, 1);
+    layout->addWidget(hint);
+    return page;
+}
+
+void FunctionDialog::refreshPlugins()
+{
+    const QSignalBlocker blocker(m_plugin);
+    m_plugin->clear();
+    for (const VelixProcessorPlugin *plugin : PluginRegistry::processors())
+        m_plugin->addItem(QStringLiteral("%1(%2)").arg(plugin->name(), plugin->type()), plugin->type());
+    if (m_plugin->count() == 0) {
+        m_plugin->setPlaceholderText(tr("尚未安装信号处理插件"));
+        m_pluginHint->setText(tr("尚未安装信号处理插件。可在插件管理中安装 .vxplugin，或使用插件模板以 C++ 编写。"));
+    } else {
+        const VelixProcessorPlugin *plugin = PluginRegistry::processor(m_plugin->currentData().toString());
+        m_pluginHint->setText(plugin ? plugin->description() : QString());
     }
-    examplesButton->setMenu(menu);
+    m_pluginHint->setVisible(!m_pluginHint->text().isEmpty());
+}
 
-    // 「函数」：按类别列出内置函数，点一下在光标处插入写法
-    auto *functionsButton = new QToolButton(page);
-    functionsButton->setObjectName(QStringLiteral("functionHelp"));
-    functionsButton->setText(tr("函数"));
-    functionsButton->setToolTip(tr("插入内置函数：数学、滤波、窗口统计、频谱、信号发生"));
-    functionsButton->setPopupMode(QToolButton::InstantPopup);
-    auto *functionsMenu = new QMenu(functionsButton);
-    QHash<QString, QMenu *> categories;
-    for (const FormulaProgram::FunctionInfo &info : FormulaProgram::functionHelp()) {
-        QMenu *&sub = categories[info.category];
-        if (!sub)
-            sub = functionsMenu->addMenu(info.category);
-        QAction *action = sub->addAction(QStringLiteral("%1　%2").arg(info.signature, info.summary));
-        connect(action, &QAction::triggered, this, [this, info] { m_code->insertPlainText(info.signature); });
-    }
-    functionsButton->setMenu(functionsMenu);
-
-    auto *apiHint = new QLabel(tr("每行写「输出名 = 公式」，通道直接写名字(含空格时写成 [通道名])；t 为时间(秒)，var(\"变量\") 读取自动化变量。"
-                                  "公式在软件内编译执行，不支持 JavaScript"), page);
-    apiHint->setProperty("role", "hint");
-    apiHint->setWordWrap(true);
-    HelpText::attach(apiHint);
-    auto *top = new QHBoxLayout;
-    top->addWidget(apiHint, 1);
-    top->addWidget(functionsButton, 0, Qt::AlignTop);
-    top->addWidget(examplesButton, 0, Qt::AlignTop);
-
-    m_check = new QLabel(page);
-    m_check->setObjectName(QStringLiteral("functionCheck"));
-    m_check->setProperty("role", "hint");
-    m_check->setWordWrap(true);
-    m_check->setTextFormat(Qt::PlainText);
-    m_checkTimer = new QTimer(this);
-    m_checkTimer->setSingleShot(true);
-    m_checkTimer->setInterval(400);
-    connect(m_checkTimer, &QTimer::timeout, this, &FunctionDialog::checkCode);
-
-    // 测试：公式里用到的通道各填一个值，点一下算一次；滤波等状态跨次保留(看怎么收敛)，「重置状态」清掉
-    auto *trial = new QWidget(page);
+// 测试：用到的通道各填一个值，点一下算一次；滤波等状态跨次保留(看怎么收敛)，「重置状态」清掉
+QWidget *FunctionDialog::buildTrial()
+{
+    auto *trial = new QWidget(this);
     m_trialInputs = new QTableWidget(0, 2, trial);
     m_trialInputs->setObjectName(QStringLiteral("functionTryInputs"));
     m_trialInputs->setHorizontalHeaderLabels({tr("输入通道"), tr("值")});
     m_trialInputs->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_trialInputs->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_trialInputs->verticalHeader()->hide();
-    m_trialInputs->setMaximumHeight(130);
+    m_trialInputs->setMaximumHeight(110);
     auto *tryButton = new QPushButton(tr("测试"), trial);
     tryButton->setObjectName(QStringLiteral("functionTry"));
     tryButton->setToolTip(tr("用左侧填写的输入值计算一次，查看输出。连续点击时滤波等状态会继续累积"));
@@ -390,43 +447,77 @@ QWidget *FunctionDialog::buildCodePage()
     trialLayout->setContentsMargins(0, 0, 0, 0);
     trialLayout->addLayout(trialRow);
     trialLayout->addWidget(m_trialResult);
-
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 6, 0, 0);
-    layout->addLayout(top);
-    layout->addWidget(m_code, 1);
-    layout->addWidget(m_check);
-    layout->addWidget(trial);
-    return page;
+    return trial;
 }
 
-void FunctionDialog::checkCode()
+void FunctionDialog::addInputRow(const QString &text)
+{
+    const int row = m_inputs->rowCount();
+    m_inputs->insertRow(row);
+    auto *box = new QComboBox(m_inputs);
+    box->setEditable(true);
+    if (m_store) {
+        for (int i = 0; i < m_store->count(); ++i) {
+            if (!m_store->channel(i).virtualChannel)
+                box->addItem(m_store->channel(i).name);
+        }
+    }
+    box->setCurrentText(text);
+    connect(box, &QComboBox::currentTextChanged, this, &FunctionDialog::changed);
+    m_inputs->setCellWidget(row, 0, box);
+}
+
+void FunctionDialog::addOutputRow(const QString &name, const QString &unit)
+{
+    const QSignalBlocker blocker(m_outputs);
+    const int row = m_outputs->rowCount();
+    m_outputs->insertRow(row);
+    m_outputs->setItem(row, 0, new QTableWidgetItem(name));
+    m_outputs->setItem(row, 1, new QTableWidgetItem(unit));
+}
+
+FunctionDefinition::Kind FunctionDialog::currentKind() const
+{
+    return FunctionDefinition::Kind(m_kind->currentData().toInt());
+}
+
+void FunctionDialog::updateKind()
+{
+    const bool plugin = currentKind() == FunctionDefinition::Kind::Plugin;
+    m_pages->setCurrentIndex(plugin ? 1 : 0);
+    m_form->setRowVisible(m_unit, !plugin);  // 插件的单位在输出表里填
+    updateRunMode();
+}
+
+void FunctionDialog::changed()
+{
+    m_checkTimer->start();
+}
+
+void FunctionDialog::checkDefinition()
 {
     FunctionDefinition def;
     QString error;
-    int line = 0;
-    if (buildDefinition(&def, nullptr))
-        FunctionScript::check(def, &error, &line);
-    m_code->setErrorLine(line);
-    m_check->setText(error.isEmpty() ? tr("✓ 公式正确") : error);
-    m_check->setProperty("error", !error.isEmpty());
-    m_check->style()->unpolish(m_check);
-    m_check->style()->polish(m_check);
+    if (buildDefinition(&def, &error))
+        FunctionScript::check(def, &error);
+    m_check->setText(error.isEmpty() ? tr("✓ 配置正确") : error);
+    setError(m_check, !error.isEmpty());
 }
 
 void FunctionDialog::refreshTrialInputs()
 {
-    if (!m_trialInputs)
-        return;
-    const QStringList names = FunctionScript::referencedChannels(m_code->toPlainText());
+    FunctionDefinition def;
+    QStringList names;
+    if (buildDefinition(&def, nullptr))
+        names = FunctionScript::referencedChannels(def);
     QHash<QString, QString> entered;
-    for (int row = 0; row < m_trialInputs->rowCount(); ++row) {
-        if (m_trialInputs->item(row, 0) && m_trialInputs->item(row, 1))
-            entered.insert(m_trialInputs->item(row, 0)->text(), m_trialInputs->item(row, 1)->text());
-    }
     QStringList current;
-    for (int row = 0; row < m_trialInputs->rowCount(); ++row)
-        current << (m_trialInputs->item(row, 0) ? m_trialInputs->item(row, 0)->text() : QString());
+    for (int row = 0; row < m_trialInputs->rowCount(); ++row) {
+        const QString name = m_trialInputs->item(row, 0) ? m_trialInputs->item(row, 0)->text() : QString();
+        current << name;
+        if (m_trialInputs->item(row, 1))
+            entered.insert(name, m_trialInputs->item(row, 1)->text());
+    }
     if (current == names)
         return;
     m_trialInputs->setRowCount(0);
@@ -458,22 +549,19 @@ void FunctionDialog::runTrial()
 {
     auto fail = [this](const QString &message) {
         m_trialResult->setText(message);
-        m_trialResult->setProperty("error", true);
-        m_trialResult->style()->unpolish(m_trialResult);
-        m_trialResult->style()->polish(m_trialResult);
+        setError(m_trialResult, true);
     };
     FunctionDefinition def;
     QString error;
     if (!buildDefinition(&def, &error))
         return fail(error);
-    def.id.clear();  // 新建时 id 按时间生成，每次都不一样；只看代码和输出变没变
+    def.id.clear();  // 新建时 id 按时间生成，每次都不一样；只看运算和输出变没变
     const QString key = QString::fromUtf8(QJsonDocument(def.toJson()).toJson(QJsonDocument::Compact));
     if (!m_trialScript || key != m_trialKey) {
         resetTrial();
         m_trialScript = std::make_unique<FunctionScript>();
         if (!m_trialScript->compile(def, &error)) {
             m_trialScript.reset();
-            m_code->setErrorLine(FunctionScript::errorLine(error));
             return fail(error);
         }
         m_trialKey = key;
@@ -485,7 +573,7 @@ void FunctionDialog::runTrial()
         bool ok = false;
         const double value = text.toDouble(&ok);
         if (!ok)
-            return fail(tr("「%1」的值不是数：%2").arg(name, text));
+            return fail(tr("「%1」的值不是有效数值：%2").arg(name, text));
         inputs.insert(name, value);
     }
     QList<double> outputs;
@@ -495,178 +583,40 @@ void FunctionDialog::runTrial()
     for (int i = 0; i < def.outputs.size(); ++i) {
         const FunctionOutput &output = def.outputs.at(i);
         const double value = outputs.value(i, NAN);
-        const QString number = std::isfinite(value) ? QString::number(value, 'g', 8) : tr("没有值");
+        const QString number = std::isfinite(value) ? QString::number(value, 'g', 8) : tr("无数值");
         parts << QStringLiteral("%1 = %2%3").arg(output.name.isEmpty() ? output.key : output.name, number,
                                                  std::isfinite(value) && !output.unit.isEmpty() ? QStringLiteral(" ") + output.unit
                                                                                                : QString());
     }
     m_trialResult->setText(tr("第 %1 次：%2").arg(m_trialRuns).arg(parts.join(tr("，"))));
-    m_trialResult->setProperty("error", false);
-    m_trialResult->style()->unpolish(m_trialResult);
-    m_trialResult->style()->polish(m_trialResult);
-}
-
-QList<FunctionDialog::Example> FunctionDialog::examples()
-{
-    auto one = [](const QString &key, const QString &name, const QString &unit) {
-        FunctionOutput output;
-        output.key = key;
-        output.name = name;
-        output.unit = unit;
-        return output;
-    };
-    return {
-        {tr("单位换算：转速 rpm → rad/s"),
-         QStringLiteral("# 把转速从 rpm 换成 rad/s(通道名改成自己的)\n"
-                        "Speed * 2 * pi / 60\n"),
-         {one(QStringLiteral("value"), tr("角速度"), QStringLiteral("rad/s"))}},
-        {tr("功率：电压 × 电流"),
-         QStringLiteral("U * I\n"),
-         {one(QStringLiteral("value"), tr("功率"), QStringLiteral("W"))}},
-        {tr("滑动平均(最近 20 帧)"),
-         QStringLiteral("# 最近 N 帧的平均值，N 越大越平滑、越滞后\n"
-                        "avg(CH0, 20)\n"),
-         {one(QStringLiteral("value"), tr("平均"), QString())}},
-        {tr("低通滤波"),
-         QStringLiteral("# 一阶低通，截止频率 10 Hz：越低越平滑\n"
-                        "lowpass(CH0, 10)\n"),
-         {one(QStringLiteral("value"), tr("低通"), QString())}},
-        {tr("卡尔曼滤波"),
-         QStringLiteral("# 一维卡尔曼：q 过程噪声(越大跟得越快)，r 测量噪声(越大越平滑)\n"
-                        "kalman(CH0, 0.001, 0.1)\n"),
-         {one(QStringLiteral("value"), tr("卡尔曼"), QString())}},
-        {tr("主频(FFT)"),
-         QStringLiteral("# 最近 1024 点的主频，单位 Hz\n"
-                        "peakfreq(CH0, 1024)\n"),
-         {one(QStringLiteral("value"), tr("主频"), QStringLiteral("Hz"))}},
-        {tr("Clarke 变换：三相 → α / β"),
-         QStringLiteral("# 等幅值 Clarke 变换。三相通道名改成自己的(测试数据里是 A相 / B相 / C相)\n"
-                        "Ialpha = (2 * A相 - B相 - C相) / 3\n"
-                        "Ibeta = (B相 - C相) / sqrt(3)\n"),
-         {one(QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A")),
-          one(QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"))}},
-        {tr("Park 变换：α / β → d / q"),
-         QStringLiteral("# Park 变换：用电角度 theta(弧度)把 α / β 转到随转子转的 d / q 轴。\n"
-                        "# 角度是度数的话写 rad(theta)\n"
-                        "c = cos(theta)\n"
-                        "s = sin(theta)\n"
-                        "Id = [Iα] * c + [Iβ] * s\n"
-                        "Iq = -[Iα] * s + [Iβ] * c\n"),
-         {one(QStringLiteral("Id"), QStringLiteral("Id"), QStringLiteral("A")),
-          one(QStringLiteral("Iq"), QStringLiteral("Iq"), QStringLiteral("A"))}},
-    };
-}
-
-void FunctionDialog::applyExample(const Example &example)
-{
-    if (example.outputs.size() > 1) {
-        m_outputs->setRowCount(0);
-        for (const FunctionOutput &output : example.outputs)
-            addOutputRow(output.key, output.name, output.unit);
-        setMultiOutput(true);
-    } else {
-        setMultiOutput(false);
-        if (!example.outputs.isEmpty()) {
-            m_name->setText(example.outputs.first().name);
-            m_unit->setText(example.outputs.first().unit);
-        }
-    }
-    m_code->setPlainText(example.code);
-    m_tabs->setCurrentIndex(1);
-    // 示例都是跟着设备数据算的
-    m_manualRunMode = qMax(0, m_runMode->findData(int(FunctionDefinition::RunMode::FollowInput)));
-    updateRunMode();
+    setError(m_trialResult, false);
 }
 
 void FunctionDialog::updateRunMode()
 {
-    const QString source = m_multi ? QString() : FunctionDefinition::graphSource(m_code->toPlainText());
-    const bool fromGraph = !source.isEmpty();
-    if (fromGraph) {
-        const auto mode = source == QLatin1String("channel") ? FunctionDefinition::RunMode::FollowInput
-                                                             : FunctionDefinition::RunMode::Generate;
-        m_runMode->setCurrentIndex(m_runMode->findData(int(mode)));
-    } else {
-        if (m_runModeFromGraph)  // 刚从图形代码改成手写：先沿用图形定的方式(比如正弦还是持续生成)
-            m_manualRunMode = m_runMode->currentIndex();
+    const bool graph = currentKind() == FunctionDefinition::Kind::Graph;
+    if (graph)
+        m_runMode->setCurrentIndex(m_runMode->findData(int(FunctionDefinition::runModeFor(m_graph->graph()))));
+    else
         m_runMode->setCurrentIndex(m_manualRunMode);
-    }
-    m_runModeFromGraph = fromGraph;
-    m_runMode->setEnabled(!fromGraph);
-    m_runMode->setVisible(!fromGraph);
+    m_runMode->setVisible(!graph);
     m_runModeText->setText(tr("%1（由信号源决定）").arg(m_runMode->currentText()));
-    m_runModeText->setVisible(fromGraph);
+    m_runModeText->setVisible(graph);
     const bool generate = m_runMode->currentData().toInt() == int(FunctionDefinition::RunMode::Generate);
     QString hint = generate ? tr("没有设备数据时按采样率自己出数；只要有一个 function 持续生成，时间轴就会一直走。")
                             : tr("只在收到设备数据时算；设备停发，这个 function 和时间轴都停。");
-    if (fromGraph)
-        hint = tr("图形模式按信号源决定：实际通道跟随输入，正弦 / 方波 / 三角 / 噪声 / 常数持续生成。") + hint;
+    if (graph)
+        hint = tr("内置运算按信号源决定：实际通道跟随输入，其他信号源持续生成。") + hint;
     m_runModeHint->setText(hint);
-    // 计算频率只对跟随输入有用；采样率只对持续生成有用(图形模式在图形里设)
-    if (m_form) {
-        m_form->setRowVisible(m_paceRow, !generate);
-        m_form->setRowVisible(m_sampleRate, generate && !fromGraph);
-    }
-}
-
-bool FunctionDialog::graphAvailable() const
-{
-    // 图形编辑只生成一路输出：只有一路输出时能用
-    return !m_multi;
-}
-
-void FunctionDialog::setMultiOutput(bool multi)
-{
-    if (multi == m_multi)
-        return;
-    m_multi = multi;
-    if (multi && m_outputs->rowCount() == 0) {
-        addOutputRow(QStringLiteral("value"), m_name->text().trimmed(), m_unit->text().trimmed());
-        addOutputRow(QStringLiteral("value2"), m_name->text().trimmed() + QStringLiteral("2"), QString());
-    } else if (!multi && m_outputs->rowCount() > 0) {
-        auto *name = m_outputs->item(0, 1);
-        auto *unit = m_outputs->item(0, 2);
-        if (name && !name->text().trimmed().isEmpty())
-            m_name->setText(name->text().trimmed());
-        m_unit->setText(unit ? unit->text().trimmed() : QString());
-        m_outputs->setRowCount(0);
-    }
-
-    m_form->setRowVisible(m_unitRow, !multi);
-    m_multiButton->setVisible(!multi);
-    m_outputsBox->setVisible(multi);
-
-    const bool graph = graphAvailable();
-    m_tabs->setTabEnabled(0, graph);
-    bool recognized = false;
-    if (graph) {
-        m_syncing = true;
-        recognized = m_graph->applyCode(m_code->toPlainText());
-        m_syncing = false;
-    }
-    m_tabs->setCurrentIndex(recognized ? 0 : 1);
-    if (multi)
-        m_syncHint->setText(tr("多路输出：每路输出写一行「名字 = 公式」，名字对应上方输出表，例如 "
-                               "value = x 与 value2 = x * 2"));
-    else if (!graph)
-        m_syncHint->setText(tr("只有一路输出时可以只写一个公式，结果即为该通道的值。"));
-    else
-        m_syncHint->setText(recognized ? tr("修改图形会生成公式；手写的公式保留在公式页。")
-                                       : tr("当前是手写的公式。修改图形会重新生成并替换公式。"));
+    // 计算频率只对跟随输入有用；采样率只对持续生成的插件有用(内置运算在图形里设)
+    m_form->setRowVisible(m_paceRow, !generate);
+    m_form->setRowVisible(m_sampleRate, generate && !graph);
 }
 
 void FunctionDialog::showError(const QString &error)
 {
     m_error->setText(error);
     m_error->setVisible(!error.isEmpty());
-    if (error.isEmpty())
-        return;
-    m_tabs->setCurrentIndex(1); // 图形生成的公式出错时也直接显示出错位置
-    const int line = FunctionScript::errorLine(error);
-    m_code->setErrorLine(line);
-    const auto block = m_code->document()->findBlockByNumber(line - 1);
-    if (line > 0 && block.isValid())
-        m_code->setTextCursor(QTextCursor(block));
 }
 
 bool FunctionDialog::removeTarget(QString *error)
@@ -689,76 +639,84 @@ bool FunctionDialog::save(QString *error)
 
 bool FunctionDialog::buildDefinition(FunctionDefinition *out, QString *error) const
 {
-    const QString name = m_name->text().trimmed();
-    const QString code = m_code->toPlainText();
     QString ignored;
     if (!error)
         error = &ignored;
-    FunctionDefinition def;
+    const QString name = m_name->text().trimmed();
     if (name.isEmpty()) {
         *error = tr("名称不能为空");
         return false;
     }
+    FunctionDefinition def;
     if (m_index >= 0 && m_functions)
-        def = m_functions->definition(m_index); // 沿用 id、颜色、采样率等
+        def = m_functions->definition(m_index);  // 沿用 id、颜色等
     else
         def.id = QStringLiteral("function-%1").arg(QDateTime::currentMSecsSinceEpoch());
     const QList<FunctionOutput> previous = def.outputs;
     auto colorFor = [&](const QString &key, int row) {
         for (const FunctionOutput &output : previous)
-            if (output.key == key)
+            if (output.key == key && output.color.isValid())
                 return output.color;
         return row == 0 ? m_color : QColor(kDefaultColor);
     };
     def.name = name;
-    def.code = code;
-    def.runMode = FunctionDefinition::RunMode(m_runMode->currentData().toInt());
-    def.legacyJavaScript = false;  // 从编辑窗口保存的都是公式
-    const QJsonObject graph = m_multi ? QJsonObject() : FunctionDefinition::graphOf(code);
-    def.sampleRate = graph.contains(QStringLiteral("sampleRate"))
-                         ? qBound(1, graph.value(QStringLiteral("sampleRate")).toInt(), 10000)
-                         : m_sampleRate->value();
+    def.kind = currentKind();
+    def.code.clear();
+    def.graph = {};
+    def.pluginType.clear();
+    def.pluginParams = {};
+    def.pluginInputs.clear();
+    def.outputs.clear();
     const int pace = m_pace->currentData().toInt();
     def.everyFrames = pace == 1 ? m_paceValue->value() : 1;
     def.everyMs = pace == 2 ? m_paceValue->value() : 0;
-    def.outputs.clear();
-    if (m_multi) {
+
+    if (def.kind == FunctionDefinition::Kind::Graph) {
+        def.graph = m_graph->graph();
+        def.runMode = FunctionDefinition::runModeFor(def.graph);
+        def.sampleRate = qBound(1, def.graph.value(QStringLiteral("sampleRate")).toInt(1000), 10000);
+        FunctionOutput output;
+        output.key = FunctionDefinition::outputKey(0);
+        output.name = name;
+        output.unit = m_unit->text().trimmed();
+        output.color = colorFor(output.key, 0);
+        def.outputs.append(output);
+    } else {
+        def.runMode = FunctionDefinition::RunMode(m_runMode->currentData().toInt());
+        def.sampleRate = m_sampleRate->value();
+        def.pluginType = m_plugin->currentData().toString();
+        const QString params = m_pluginParams->toPlainText().trimmed();
+        if (!params.isEmpty()) {
+            QJsonParseError parseError;
+            const QJsonDocument document = QJsonDocument::fromJson(params.toUtf8(), &parseError);
+            if (!document.isObject()) {
+                *error = tr("插件参数不是有效的 JSON 对象");
+                return false;
+            }
+            def.pluginParams = document.object();
+        }
+        for (int row = 0; row < m_inputs->rowCount(); ++row) {
+            const auto *box = qobject_cast<QComboBox *>(m_inputs->cellWidget(row, 0));
+            const QString text = box ? box->currentText().trimmed() : QString();
+            if (!text.isEmpty())
+                def.pluginInputs.append(text);
+        }
         for (int row = 0; row < m_outputs->rowCount(); ++row) {
-            auto *key = m_outputs->item(row, 0);
-            auto *outName = m_outputs->item(row, 1);
-            auto *unit = m_outputs->item(row, 2);
-            if (!key || key->text().trimmed().isEmpty())
-                continue;
+            const QTableWidgetItem *outName = m_outputs->item(row, 0);
+            const QTableWidgetItem *unit = m_outputs->item(row, 1);
             FunctionOutput output;
-            output.key = key->text().trimmed();
+            output.key = FunctionDefinition::outputKey(row);
             output.name = outName && !outName->text().trimmed().isEmpty() ? outName->text().trimmed()
-                                                                         : output.key;
+                                                                         : QStringLiteral("%1%2").arg(name).arg(row + 1);
             output.unit = unit ? unit->text().trimmed() : QString();
             output.color = colorFor(output.key, row);
             def.outputs.append(output);
         }
         if (def.outputs.isEmpty()) {
-            *error = tr("至少需要一路输出(请填写公式中的名字)");
+            *error = tr("至少需要一路输出");
             return false;
         }
-    } else {
-        // 一路输出：通道名就是 function 的名称，只写一个公式即可
-        FunctionOutput output;
-        output.key = previous.isEmpty() ? QStringLiteral("value") : previous.first().key;
-        output.name = name;
-        output.unit = m_unit->text().trimmed();
-        output.color = previous.isEmpty() ? m_color : previous.first().color;
-        def.outputs.append(output);
     }
     *out = def;
     return true;
-}
-
-void FunctionDialog::addOutputRow(const QString &key, const QString &name, const QString &unit)
-{
-    const int row = m_outputs->rowCount();
-    m_outputs->insertRow(row);
-    m_outputs->setItem(row, 0, new QTableWidgetItem(key));
-    m_outputs->setItem(row, 1, new QTableWidgetItem(name));
-    m_outputs->setItem(row, 2, new QTableWidgetItem(unit));
 }

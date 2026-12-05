@@ -19,7 +19,7 @@
 
 class ChannelStore;
 
-// function：一组公式(C++ 字节码，见 data/formula.h)，每帧算一次，每路输出是 ChannelStore 里的一个通道。
+// function：内置运算或 C++ 插件(见 data/functionscript.h)，每帧算一次，每路输出是 ChannelStore 里的一个通道。
 //   - 有设备数据时跟着每一帧算；没有设备数据时每 20 ms 按经过的时间、以采样率(默认 1000 Hz)补帧
 //   - 编译不过的(包括旧版 JavaScript 写的)暂停，配置留着，发 functionStateChanged
 //   - 「最长延时」(setMaxDelayMs)：0 是当场算(界面等它算完)；大于 0 时放到后台线程算，界面不等，

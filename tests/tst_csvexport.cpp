@@ -49,7 +49,7 @@ void TestCsvExport::csvFramesFeedFunctions()
     FunctionManager functions(&store);
     store.applyMeta({{"A", "V"}});
     QVERIFY(addSingle(functions, "double", "V", Qt::red,
-                      "A * 2"));
+                      scaledGraph("A", 2)));
     const QJsonArray saved = functions.functions();
     store.reset();
     functions.clear();
@@ -64,7 +64,7 @@ void TestCsvExport::csvFramesFeedFunctions()
     QCOMPARE(store.valueAt(1, 2), 6.0f);
 
     QVERIFY(addSingle(functions, "triple", "V", Qt::green,
-                      "A * 3"));
+                      scaledGraph("A", 3)));
     functions.setDefinitions(functions.functions());
     functions.processFramesAt({frames.first()}, 0.0, 0);
     functions.processFramesAt(frames.mid(1), 0.002, 1);

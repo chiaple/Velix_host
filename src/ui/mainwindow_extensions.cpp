@@ -423,7 +423,7 @@ void MainWindow::reloadExtensions()
     }
     m_appPlugins->setProvided(views);
 
-    // 扩展提供的协议、function(JavaScript)2026-12-05 起不再使用：数据路径上只跑 C++(表单协议、公式、C++ 插件)
+    // 扩展提供的协议、function(JavaScript)2026-12-05 起不再使用：数据路径上只跑 C++(表单协议、内置运算、C++ 插件)
     // 流程步骤：流程编辑窗口的「添加步骤」、步骤说明、AI 助手从这里查
     QList<Automation::ExtensionSteps::Info> steps;
     for (const Extension::Manifest &manifest : std::as_const(usable)) {
