@@ -12,8 +12,6 @@
 #include <QRegularExpression>
 #include <QJsonArray>
 #include "comm/customprotocol.h"
-#include "comm/scriptprotocol.h"
-#include "scripttimeout.h"
 #include "data/framelog.h"
 #include "comm/customprotocolexamples.h"
 #include "comm/protocolcodegen.h"
@@ -58,7 +56,6 @@ class TestProtocol : public QObject
     Q_OBJECT
 
 private slots:
-    void initTestCase() { relaxScriptTimeout(); }
     void fixedFrame();
     void lengthFieldSum();
     void payloadLengthCrcTail();
@@ -77,13 +74,10 @@ private slots:
     void textTemplateParse();
     void textTemplateJson();
     void textTemplateThroughDecoder();
-    void scriptProtocolParse();
-    void scriptProtocolThroughDecoder();
-    void scriptConsumeIsNotUnknown();  // 返回 {length: n}(心跳、应答)：吃掉但不算「未识别」；{skip: n} 才算
+    void scriptProtocolRetired();
     void frameLogRecords();
     void builtInExamples();
     void generatedCode();
-    void scriptStaticValues();
     void customDescriptorSyntax();
     void textStaticTemplates();
     void binaryStaticFrames();
@@ -717,157 +711,33 @@ void TestProtocol::textTemplateThroughDecoder()
     QCOMPARE(shown.last().at(0).toString(), QStringLiteral("> "));
 }
 
-// 用 JavaScript 写的协议：帧头 AA 55、一字节长度、若干 int16 小端、CRC16(Modbus)。
-// 认不出的字节 skip，没收全不返回，校验不对 skip 1；也能返回文字、按名字给值
-static const char *const kScriptProtocol = R"JS(
-function parse(b) {
-    var start = find(b, [0xAA, 0x55]);
-    if (start < 0) return b.length > 1 ? {skip: b.length - 1} : undefined;
-    if (start > 0) return {skip: start};
-    if (b.length < 3) return;
-    var n = b[2];
-    if (n === 0xFF) return {length: 3, text: "心跳"};
-    var total = 3 + n * 2 + 2;
-    if (b.length < total) return;
-    if (u16le(b, total - 2) !== crc16modbus(b, 0, total - 2)) return {skip: 1};
-    var values = [];
-    for (var i = 0; i < n; i++) values.push(i16le(b, 3 + i * 2) / 10);
-    return {length: total, values: values};
-}
-)JS";
-
-static QByteArray scriptFrame(QList<qint16> values)
+// JavaScript 写的协议(2026-12-05 停用)：定义原样读写(用户的配置不丢)，但不再解析数据，收到的都算「未识别」；
+// 不能再交给示例、代码生成
+void TestProtocol::scriptProtocolRetired()
 {
-    QByteArray frame("\xAA\x55", 2);
-    frame.append(char(values.size()));
-    for (qint16 v : values) {
-        frame.append(char(v & 0xFF));
-        frame.append(char((v >> 8) & 0xFF));
-    }
-    quint16 crc = 0xFFFF;
-    for (char c : frame) {
-        crc ^= quint8(c);
-        for (int k = 0; k < 8; ++k)
-            crc = (crc & 1) ? quint16((crc >> 1) ^ 0xA001) : quint16(crc >> 1);
-    }
-    frame.append(char(crc & 0xFF));
-    frame.append(char(crc >> 8));
-    return frame;
-}
-
-void TestProtocol::scriptProtocolParse()
-{
-    CustomProtocolDefinition definition;
-    definition.name = QStringLiteral("脚本");
-    definition.format = CustomFormat::Script;
-    definition.script = QString::fromUtf8(kScriptProtocol);
-    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}};
+    const QJsonObject json{{"version", 1}, {"name", "旧脚本"}, {"format", "script"},
+                           {"script", "function parse(b) { return {length: 1, values: [b[0]]}; }"},
+                           {"channels", QJsonArray{QJsonObject{{"name", "Speed"}, {"unit", "rpm"}}}}};
     QString error;
-    QVERIFY2(definition.validate(&error), qPrintable(error));
-    QVERIFY(dynamic_cast<ScriptProtocolParser *>(definition.makeParser().get()));
-    ScriptProtocolParser parser(definition);
-    QVERIFY(parser.isReady());
-
-    const QByteArray frame = scriptFrame({15000, -25});
-    auto result = parser.parse(frame);
-    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Frame));
-    QCOMPARE(result.length, frame.size());
-    QCOMPARE(result.values, (QList<float>{1500.0f, -2.5f}));
-    QCOMPARE(int(parser.parse(frame.left(5)).kind), int(ScriptProtocolParser::Result::NeedMore));
-    result = parser.parse(QByteArray("xyz") + frame);
-    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Skip));
-    QCOMPARE(result.length, 3);
-    QByteArray bad = frame;
-    bad[bad.size() - 1] = char(bad.at(bad.size() - 1) ^ 1);
-    QCOMPARE(int(parser.parse(bad).kind), int(ScriptProtocolParser::Result::Skip));
-    result = parser.parse(QByteArray("\xAA\x55\xFF", 3));
-    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Text));
-    QCOMPARE(result.text, QStringLiteral("心跳"));
-    // 一个值的帧：第二个通道补空值
-    result = parser.parse(scriptFrame({7}));
-    QCOMPARE(result.values.size(), 2);
-    QVERIFY(std::isnan(result.values.at(1)));
-
-    // 按名字返回值；长度乱写、抛异常都报出来
-    definition.script = QStringLiteral("function parse(b) { if (b[0] === 1) throw new Error('坏了');\n"
-                                       "  if (b[0] === 2) return {length: 99};\n"
-                                       "  return {length: 1, values: {Iq: 3}}; }");
-    ScriptProtocolParser named(definition);
-    result = named.parse(QByteArray("\x00", 1));
-    QVERIFY(std::isnan(result.values.at(0)));
-    QCOMPARE(result.values.at(1), 3.0f);
-    result = named.parse(QByteArray("\x01", 1));
-    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Error));
-    QVERIFY2(result.error.contains(QStringLiteral("坏了")), qPrintable(result.error));
-    result = named.parse(QByteArray("\x02", 1));
-    QCOMPARE(int(result.kind), int(ScriptProtocolParser::Result::Error));
-    QCOMPARE(named.probe(QByteArray("\x02", 1)).status, Match::NoMatch);
-
-    // 语法错误、没写 parse：保存时就报
-    QVERIFY(!ScriptProtocolParser::check(QStringLiteral("function parse(b) { return {length: }"), &error));
-    QVERIFY(error.contains(QStringLiteral("第 1 行")));
-    QVERIFY(!ScriptProtocolParser::check(QStringLiteral("var x = 1;"), &error));
-    definition.script = QStringLiteral("var x = 1;");
-    QVERIFY(!definition.validate(&error));
-    definition.script = QString::fromUtf8(kScriptProtocol);
-    definition.scriptChannels.clear();
-    QVERIFY(!definition.validate(&error));
-
-    // JSON 往返
-    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}};
-    const CustomProtocolDefinition loaded = CustomProtocolDefinition::fromJson(definition.toJson(), &error);
+    const CustomProtocolDefinition definition = CustomProtocolDefinition::fromJson(json, &error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
-    QCOMPARE(loaded.format, CustomFormat::Script);
-    QCOMPARE(loaded.script, definition.script);
-    QCOMPARE(loaded.channels().size(), 1);
-    QCOMPARE(loaded.channels().at(0).unit, QStringLiteral("rpm"));
-}
+    QCOMPARE(definition.format, CustomFormat::Script);
+    QVERIFY(definition.validate());
+    QCOMPARE(definition.toJson().value("script").toString(), json.value("script").toString());
+    QCOMPARE(definition.channels().size(), 1);
+    CustomProtocolStore store;
+    QVERIFY2(store.fromJson({json}, &error), qPrintable(error));  // 读设置时不丢
+    QCOMPARE(store.count(), 1);
 
-// 走解码器：帧和乱码、半截混在一起，分两次送；通道名、单位自动设好
-void TestProtocol::scriptProtocolThroughDecoder()
-{
-    CustomProtocolDefinition definition;
-    definition.name = QStringLiteral("脚本");
-    definition.format = CustomFormat::Script;
-    definition.script = QString::fromUtf8(kScriptProtocol);
-    definition.scriptChannels = {{QStringLiteral("Speed"), QStringLiteral("rpm")}, {QStringLiteral("Iq"), QStringLiteral("A")}};
     StreamDecoder decoder;
     decoder.setCustomParser(definition.makeParser());
     decoder.setMode(StreamDecoder::Mode::Custom);
     QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
-    QSignalSpy text(&decoder, &StreamDecoder::textReceived);
-    const QByteArray stream = QByteArray("junk") + scriptFrame({100, 20}) + QByteArray("\xAA\x55\xFF", 3)
-                              + scriptFrame({-100, -20});
-    decoder.feed(stream.left(9));
-    decoder.feed(stream.mid(9));
-    QList<QList<float>> got;
-    for (const auto &args : frames)
-        got += args.at(0).value<QList<QList<float>>>();
-    QCOMPARE(got.size(), 2);
-    QCOMPARE(got.at(0), (QList<float>{10.0f, 2.0f}));
-    QCOMPARE(got.at(1), (QList<float>{-10.0f, -2.0f}));
-    QCOMPARE(text.count(), 1);
-}
-
-void TestProtocol::scriptConsumeIsNotUnknown()
-{
-    CustomProtocolDefinition definition;
-    definition.name = QStringLiteral("心跳");
-    definition.format = CustomFormat::Script;
-    const QString code = QStringLiteral(
-        "function parse(b) {\n"
-        "    if (b[0] === 0xCC) return b.length < 3 ? undefined : {length: 3};\n"
-        "    if (b[0] === 0xEE) return {length: 2, static: {}};\n"
-        "    return {skip: 1};\n"
-        "}\n");
-    definition.script = code;
-    StreamDecoder decoder;
-    decoder.setCustomParser(definition.makeParser());
-    decoder.setMode(StreamDecoder::Mode::Custom);
-    decoder.feed(bytesFromHex("CC 01 02 EE 00 CC 03 04"));
-    QCOMPARE(decoder.stats().unknownBytes, 0);
-    decoder.feed(bytesFromHex("01 02"));
-    QCOMPARE(decoder.stats().unknownBytes, 2);
+    decoder.feed(bytesFromHex("01 02 03 04"));
+    QCOMPARE(frames.count(), 0);
+    QCOMPARE(decoder.stats().unknownBytes, 4);
+    for (const CustomProtocolExamples::Example &example : CustomProtocolExamples::all())
+        QVERIFY(example.definition.format != CustomFormat::Script);
 }
 
 void TestProtocol::frameLogRecords()
@@ -987,11 +857,6 @@ void TestProtocol::generatedCode()
     for (const CustomProtocolExamples::Example &example : CustomProtocolExamples::all()) {
         QString code, error;
         const bool ok = ProtocolCodegen::generateC(example.definition, &code, &error);
-        if (example.definition.format == CustomFormat::Script) {
-            QVERIFY(!ok);
-            QVERIFY(!error.isEmpty());
-            continue;
-        }
         QVERIFY2(ok, qPrintable(example.title + QStringLiteral("：") + error));
         QVERIFY(code.contains(QStringLiteral("_values_t")));
         if (compiler.isEmpty())
@@ -1042,43 +907,6 @@ void TestProtocol::generatedCode()
     if (compiler.isEmpty())
         QSKIP("没有 C 编译器(cc)：只检查了能生成");
     QVERIFY(compiled >= 6);
-}
-
-// JavaScript 协议返回 static：静态通道(名字可以带 [单位])，经解码器发 staticValuesReceived
-void TestProtocol::scriptStaticValues()
-{
-    CustomProtocolDefinition definition;
-    definition.name = QStringLiteral("带状态");
-    definition.format = CustomFormat::Script;
-    definition.scriptChannels = {{QStringLiteral("I"), QStringLiteral("A")}};
-    // 0xA1 xx：一帧数据；0xB2 模式 故障：一帧静态
-    definition.script = QStringLiteral(
-        "function parse(b) {\n"
-        "  if (b.length < 2) return;\n"
-        "  if (b[0] === 0xA1) return {length: 2, values: [b[1]]};\n"
-        "  if (b[0] === 0xB2) { if (b.length < 3) return; return {length: 3, static: {模式: b[1], \"温度[°C]\": b[2]}}; }\n"
-        "  return {skip: 1};\n"
-        "}\n");
-    QString error;
-    QVERIFY2(definition.validate(&error), qPrintable(error));
-    StreamDecoder decoder;
-    decoder.setCustomParser(definition.makeParser());
-    decoder.setMode(StreamDecoder::Mode::Custom);
-    QSignalSpy statics(&decoder, &StreamDecoder::staticValuesReceived);
-    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
-    decoder.feed(QByteArray::fromHex("A105B2022AA106") + QByteArray("#VAL 档位=3\n"));
-    QCOMPARE(statics.size(), 2);  // 脚本的 static 和插在中间的 #VAL 行都认
-    const auto names = statics.first().at(0).value<QList<ChannelMeta>>();
-    QCOMPARE(names.size(), 2);
-    QCOMPARE(names.at(0).name, QStringLiteral("模式"));
-    QCOMPARE(names.at(1).name, QStringLiteral("温度"));
-    QCOMPARE(names.at(1).unit, QStringLiteral("°C"));
-    QCOMPARE(statics.first().at(1).value<QList<float>>(), (QList<float>{2, 42}));
-    QCOMPARE(statics.at(1).at(0).value<QList<ChannelMeta>>().first().name, QStringLiteral("档位"));
-    int count = 0;
-    for (const QList<QVariant> &signal : frames)
-        count += int(signal.first().value<QList<QList<float>>>().size());
-    QCOMPARE(count, 2);
 }
 
 // 说明行的前缀、分隔符可以改：设备已经在发 "STAT:mode=2;fault=0x1F" 这种(固件改不了)也能当静态通道；

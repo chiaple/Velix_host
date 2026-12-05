@@ -39,32 +39,6 @@ Example make(const QString &title, const QString &description, QJsonObject json,
 
 } // namespace
 
-QString defaultScript()
-{
-    return QStringLiteral(
-        "// bytes：尚未解析的字节(Uint8Array)。返回：\n"
-        "//   {length: n, values: [...]}  开头 n 个字节是一帧，values 按上面通道的顺序(也可以写 {Speed: 1500})\n"
-        "//   {length: n, text: \"...\"}   开头 n 个字节是一行文字\n"
-        "//   {skip: n}                   开头 n 个字节无法识别，丢掉\n"
-        "//   不返回                      尚未收全\n"
-        "// 能直接用：u16le / i16be / f32le …(取数)、crc16modbus / sum8 / xor8 …(校验)、find(找帧头)\n"
-        "function parse(bytes) {\n"
-        "    const start = find(bytes, [0xAA, 0x55]);\n"
-        "    if (start < 0) return bytes.length > 1 ? {skip: bytes.length - 1} : undefined;\n"
-        "    if (start > 0) return {skip: start};       // 帧头前面的乱码\n"
-        "    if (bytes.length < 3) return;               // 长度尚未到\n"
-        "    const count = bytes[2];                     // 后面有几个 int16\n"
-        "    const total = 3 + count * 2 + 2;\n"
-        "    if (bytes.length < total) return;\n"
-        "    if (u16le(bytes, total - 2) !== crc16modbus(bytes, 0, total - 2))\n"
-        "        return {skip: 1};                       // 校验不对：从下一个字节重新找\n"
-        "    const values = [];\n"
-        "    for (let i = 0; i < count; i++)\n"
-        "        values.push(i16le(bytes, 3 + i * 2));\n"
-        "    return {length: total, values: values};\n"
-        "}\n");
-}
-
 QList<Example> all()
 {
     QList<Example> examples;
@@ -110,24 +84,6 @@ QList<Example> all()
                      QJsonObject{{"format", "text"}, {"templates", QJsonArray{"{CH1},{CH2},{CH3}"}}},
                      QByteArrayLiteral("12.5,3.3,100\n"), {12.5f, 3.3f, 100.0f});
 
-    examples << make(tr("JavaScript：变长帧"), tr("帧头 AA 55，第 3 个字节是后面有几个 int16，最后 CRC16(Modbus)；照着改成自己的格式"),
-                     QJsonObject{{"format", "script"},
-                                 {"script", defaultScript()},
-                                 {"channels", QJsonArray{QJsonObject{{"name", "CH1"}, {"unit", ""}},
-                                                         QJsonObject{{"name", "CH2"}, {"unit", ""}}}}},
-                     QByteArray::fromHex("AA5502E803FEFF"), {1000.0f, -2.0f});
-    // 上面这一帧的 CRC16 在下面补上：示例数据跟算法一起改，不用手算
-    {
-        Example &script = examples.last();
-        quint16 crc = 0xFFFF;
-        for (const char byte : script.sample) {
-            crc ^= quint8(byte);
-            for (int bit = 0; bit < 8; ++bit)
-                crc = (crc & 1) ? quint16((crc >> 1) ^ 0xA001) : quint16(crc >> 1);
-        }
-        script.sample.append(char(crc & 0xFF));
-        script.sample.append(char(crc >> 8));
-    }
     return examples;
 }
 

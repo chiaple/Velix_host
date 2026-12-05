@@ -1,5 +1,4 @@
 #include "comm/customprotocol.h"
-#include "comm/scriptprotocol.h"
 
 #include "comm/justfloatparser.h"
 
@@ -252,16 +251,8 @@ bool CustomProtocolDefinition::validate(QString *error) const
     if (!descriptors.validate(&syntaxError))
         return fail(syntaxError);
 
-    if (format == CustomFormat::Script) {
-        if (scriptChannels.isEmpty())
-            return fail(QCoreApplication::translate("CustomProtocol", "至少要有一个通道"));
-        if (scriptChannels.size() > JustFloatParser::kMaxChannels)
-            return fail(QCoreApplication::translate("CustomProtocol", "通道太多了（最多 %1 个）").arg(JustFloatParser::kMaxChannels));
-        QString scriptError;
-        if (!ScriptProtocolParser::check(script, &scriptError))
-            return fail(scriptError);
-        return true;
-    }
+    if (format == CustomFormat::Script)
+        return true;  // 已停用的脚本协议：只保留定义(用户的配置不丢)，不再检查代码
     if (format == CustomFormat::Text) {
         if (templates.isEmpty() && staticTemplates.isEmpty())
             return fail(QCoreApplication::translate("CustomProtocol", "至少需要一行模板"));
@@ -1016,12 +1007,33 @@ bool CustomProtocolParser::checksumMatches(QByteArrayView frame, QString *why) c
     return false;
 }
 
+namespace {
+// 已停用的 JavaScript 协议：什么都不认，收到的字节都计入「未识别」
+class RetiredScriptParser : public ProtocolParser
+{
+public:
+    explicit RetiredScriptParser(const QString &name) : m_name(name) {}
+    Match probe(QByteArrayView) const override { return {}; }
+    Message take(QByteArrayView, qsizetype) override
+    {
+        Message message;
+        message.kind = Message::Kind::Discarded;
+        return message;
+    }
+    qsizetype skippableBytes(QByteArrayView data) const override { return qMax<qsizetype>(1, data.size()); }
+    QString displayName() const override { return m_name; }
+
+private:
+    QString m_name;
+};
+} // namespace
+
 std::unique_ptr<ProtocolParser> CustomProtocolDefinition::makeParser() const
 {
     if (format == CustomFormat::Text)
         return std::make_unique<TextTemplateParser>(*this);
     if (format == CustomFormat::Script)
-        return std::make_unique<ScriptProtocolParser>(*this);
+        return std::make_unique<RetiredScriptParser>(name);
     return std::make_unique<CustomProtocolParser>(*this);
 }
 

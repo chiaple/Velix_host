@@ -16,9 +16,7 @@
 #include <QStringDecoder>
 #include <QUrl>
 
-#include "comm/customprotocol.h"
 #include "data/appplugin.h"
-#include "data/functiondefinition.h"
 
 namespace Extension {
 
@@ -151,8 +149,8 @@ const QStringList &activationPrefixes()
 
 bool Contributes::isEmpty() const
 {
-    return commands.isEmpty() && sidebarViews.isEmpty() && protocols.isEmpty()
-           && flowSteps.isEmpty() && functions.isEmpty() && configuration.isEmpty() && statusBar.isEmpty()
+    return commands.isEmpty() && sidebarViews.isEmpty()
+           && flowSteps.isEmpty() && configuration.isEmpty() && statusBar.isEmpty()
            && keybindings.isEmpty();
 }
 
@@ -300,7 +298,7 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
 
     // 工作台控件(tiles)从 2026-12 起只由 C++ 插件提供：扩展里写的 tiles 不再读，也不报错
 
-    // protocols / flowSteps / functions：ID、标题、一个 JS 文件，再加各自的附加项
+    // flowSteps：ID、标题、一个 JS 文件，再加附加项(protocols / functions 2026-12-05 起不再支持，写了也忽略)
     auto scripted = [&](const QString &key, const QString &idKey, const QString &fileKey, auto extra) {
         const QJsonArray a = arrayOf(c, key, check, cw);
         for (int i = 0; i < a.size(); ++i) {
@@ -314,49 +312,6 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
             extra(o, w, id, title, file);
         }
     };
-    // "转速[rpm]" 或 {"name": "转速", "unit": "rpm", "key": "speed"}
-    auto channelList = [&](const QJsonObject &o, const QString &key, const QString &w, bool withKey) {
-        QList<ChannelSpec> list;
-        const QJsonArray a = arrayOf(o, key, check, w);
-        static const QRegularExpression unitRe(QStringLiteral("^(.*?)\\s*\\[([^\\]]*)\\]$"));
-        QSet<QString> seen;
-        for (int i = 0; i < a.size(); ++i) {
-            const QString where = QStringLiteral("%1.%2[%3]").arg(w, key).arg(i);
-            ChannelSpec spec;
-            if (a.at(i).isString()) {
-                const QString text = a.at(i).toString().trimmed();
-                const QRegularExpressionMatch match = unitRe.match(text);
-                spec.name = match.hasMatch() ? match.captured(1).trimmed() : text;
-                spec.unit = match.hasMatch() ? match.captured(2).trimmed() : QString();
-            } else if (a.at(i).isObject()) {
-                const QJsonObject item = a.at(i).toObject();
-                spec.name = check.text(item, QStringLiteral("name"), where, true);
-                spec.unit = check.text(item, QStringLiteral("unit"), where, false);
-                if (withKey)
-                    spec.key = check.text(item, QStringLiteral("key"), where, false);
-            } else {
-                check.fail(where, tr("应写成「名称[单位]」或 {\"name\": …, \"unit\": …}"));
-                continue;
-            }
-            if (spec.name.isEmpty()) {
-                check.fail(where, tr("名称不能为空"));
-                continue;
-            }
-            if (spec.key.isEmpty())
-                spec.key = spec.name;
-            if (seen.contains(spec.key))
-                check.fail(where, tr("重复：%1").arg(spec.key));
-            seen.insert(spec.key);
-            list.append(spec);
-        }
-        return list;
-    };
-    scripted(QStringLiteral("protocols"), QStringLiteral("id"), QStringLiteral("parser"),
-             [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
-                 Protocol item{id, title, file, {}};
-                 item.channels = channelList(o, QStringLiteral("channels"), w, false);
-                 m.contributes.protocols.append(item);
-             });
     scripted(QStringLiteral("flowSteps"), QStringLiteral("type"), QStringLiteral("handler"),
              [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
                  FlowStep item;
@@ -394,16 +349,6 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
                      item.params.append(param);
                  }
                  m.contributes.flowSteps.append(item);
-             });
-    scripted(QStringLiteral("functions"), QStringLiteral("id"), QStringLiteral("script"),
-             [&](const QJsonObject &o, const QString &w, const QString &id, const QString &title, const QString &file) {
-                 Function item;
-                 item.id = id;
-                 item.title = title;
-                 item.script = file;
-                 item.description = check.text(o, QStringLiteral("description"), w, false);
-                 item.outputs = channelList(o, QStringLiteral("outputs"), w, true);
-                 m.contributes.functions.append(item);
              });
 
     arr = arrayOf(c, QStringLiteral("configuration"), check, cw);
@@ -564,23 +509,6 @@ QJsonObject Manifest::toJson() const
     }
     if (!a.isEmpty()) c.insert("sidebarViews", a);
     a = {};
-    auto channelsJson = [](const QList<ChannelSpec> &list, bool withKey) {
-        QJsonArray out;
-        for (const ChannelSpec &spec : list) {
-            QJsonObject o{{"name", spec.name}};
-            if (!spec.unit.isEmpty()) o.insert("unit", spec.unit);
-            if (withKey && spec.key != spec.name) o.insert("key", spec.key);
-            out.append(o);
-        }
-        return out;
-    };
-    for (const Protocol &x : contributes.protocols) {
-        QJsonObject o{{"id", x.id}, {"title", x.title}, {"parser", x.parser}};
-        if (!x.channels.isEmpty()) o.insert("channels", channelsJson(x.channels, false));
-        a.append(o);
-    }
-    if (!a.isEmpty()) c.insert("protocols", a);
-    a = {};
     for (const FlowStep &x : contributes.flowSteps) {
         QJsonObject o{{"type", x.type}, {"title", x.title}, {"handler", x.handler}};
         put(o, "description", x.description);
@@ -597,14 +525,6 @@ QJsonObject Manifest::toJson() const
         a.append(o);
     }
     if (!a.isEmpty()) c.insert("flowSteps", a);
-    a = {};
-    for (const Function &x : contributes.functions) {
-        QJsonObject o{{"id", x.id}, {"title", x.title}, {"script", x.script}};
-        put(o, "description", x.description);
-        if (!x.outputs.isEmpty()) o.insert("outputs", channelsJson(x.outputs, true));
-        a.append(o);
-    }
-    if (!a.isEmpty()) c.insert("functions", a);
     a = {};
     for (const Setting &x : contributes.configuration) {
         QJsonObject o{{"key", x.key}, {"type", x.type}, {"title", x.title}};
@@ -737,59 +657,6 @@ AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view)
     return plugin;
 }
 
-namespace {
-bool readScript(const Manifest &manifest, const QString &file, QString *code, QString *error)
-{
-    QFile f(QDir(manifest.dirPath).filePath(file));
-    if (manifest.dirPath.isEmpty() || !f.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = tr("扩展「%1」：无法读取 %2").arg(manifest.name, file);
-        return false;
-    }
-    *code = QString::fromUtf8(f.readAll());
-    return true;
-}
-} // namespace
-
-bool toCustomProtocol(const Manifest &manifest, const Protocol &protocol, CustomProtocolDefinition *out,
-                      QString *error)
-{
-    CustomProtocolDefinition definition;
-    definition.name = protocol.title;
-    definition.format = CustomFormat::Script;
-    definition.notes = manifest.name;
-    for (const ChannelSpec &channel : protocol.channels)
-        definition.scriptChannels.append({channel.name, channel.unit});
-    if (!readScript(manifest, protocol.parser, &definition.script, error))
-        return false;
-    *out = definition;
-    return true;
-}
-
-bool toFunctionDefinition(const Manifest &manifest, const Function &function, FunctionDefinition *out,
-                          QString *error)
-{
-    FunctionDefinition definition;
-    definition.name = function.title;
-    for (const ChannelSpec &spec : function.outputs) {
-        FunctionOutput output;
-        output.key = spec.key;
-        output.name = spec.name;
-        output.unit = spec.unit;
-        definition.outputs.append(output);
-    }
-    if (definition.outputs.isEmpty()) {
-        FunctionOutput output;
-        output.key = QStringLiteral("value");
-        output.name = function.title;
-        definition.outputs.append(output);
-    }
-    if (!readScript(manifest, function.script, &definition.code, error))
-        return false;
-    *out = definition;
-    return true;
-}
-
 // ---------------- Catalog ----------------
 
 namespace {
@@ -799,9 +666,7 @@ QStringList contributionIds(const Manifest &m)
     QStringList ids;
     for (const Command &x : m.contributes.commands) ids.append(x.command);
     for (const SidebarView &x : m.contributes.sidebarViews) ids.append(x.id);
-    for (const Protocol &x : m.contributes.protocols) ids.append(x.id);
     for (const FlowStep &x : m.contributes.flowSteps) ids.append(x.type);
-    for (const Function &x : m.contributes.functions) ids.append(x.id);
     for (const Setting &x : m.contributes.configuration) ids.append(x.key);
     for (const StatusItem &x : m.contributes.statusBar) ids.append(x.id);
     return ids;
@@ -940,17 +805,9 @@ QStringList referencedRelativeFiles(const Manifest &m)
         if (!v.icon.isEmpty() && v.icon.contains(QLatin1Char('.')))
             files.append(v.icon);
     }
-    for (const Protocol &p : m.contributes.protocols) {
-        if (!p.parser.isEmpty())
-            files.append(p.parser);
-    }
     for (const FlowStep &s : m.contributes.flowSteps) {
         if (!s.handler.isEmpty())
             files.append(s.handler);
-    }
-    for (const Function &f : m.contributes.functions) {
-        if (!f.script.isEmpty())
-            files.append(f.script);
     }
     files.removeDuplicates();
     return files;

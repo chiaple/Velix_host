@@ -21,7 +21,5 @@ struct Example
 
 QList<Example> all();
 
-// 新建「JavaScript 函数」协议时放进代码框的例子：帧头 AA 55、个数、若干 int16、CRC16(Modbus)
-QString defaultScript();
 
 } // namespace CustomProtocolExamples

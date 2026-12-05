@@ -54,7 +54,7 @@ QString categoryOfManifest(const Extension::Manifest &m, const QString &explicit
 {
     if (!explicitCategory.isEmpty())
         return explicitCategory;
-    if (!m.contributes.protocols.isEmpty() || !m.contributes.flowSteps.isEmpty() || !m.contributes.functions.isEmpty())
+    if (!m.contributes.flowSteps.isEmpty())
         return QStringLiteral("协议与自动化");
     if (!m.contributes.commands.isEmpty())
         return QStringLiteral("命令工具");
@@ -69,7 +69,7 @@ QString iconOfManifest(const Extension::Manifest &m)
         if (!v.icon.isEmpty() && v.icon.size() <= 2)
             return v.icon;
     }
-    if (!m.contributes.protocols.isEmpty() || !m.contributes.flowSteps.isEmpty())
+    if (!m.contributes.flowSteps.isEmpty())
         return QStringLiteral("🧭");
     if (!m.contributes.commands.isEmpty())
         return QStringLiteral("⚡");
@@ -91,23 +91,11 @@ QString formatContributes(const Extension::Contributes &c)
             items.append(v.title);
         lines.append(QObject::tr("• 侧边栏面板（%1）：%2").arg(c.sidebarViews.size()).arg(items.join(QStringLiteral("、"))));
     }
-    if (!c.protocols.isEmpty()) {
-        QStringList items;
-        for (const auto &p : c.protocols)
-            items.append(p.title);
-        lines.append(QObject::tr("• 脚本协议（%1）：%2").arg(c.protocols.size()).arg(items.join(QStringLiteral("、"))));
-    }
     if (!c.flowSteps.isEmpty()) {
         QStringList items;
         for (const auto &s : c.flowSteps)
             items.append(s.title);
         lines.append(QObject::tr("• 流程步骤（%1）：%2").arg(c.flowSteps.size()).arg(items.join(QStringLiteral("、"))));
-    }
-    if (!c.functions.isEmpty()) {
-        QStringList items;
-        for (const auto &f : c.functions)
-            items.append(f.title);
-        lines.append(QObject::tr("• Function（%1）：%2").arg(c.functions.size()).arg(items.join(QStringLiteral("、"))));
     }
     if (!c.configuration.isEmpty())
         lines.append(QObject::tr("• 配置项：%1 项").arg(c.configuration.size()));

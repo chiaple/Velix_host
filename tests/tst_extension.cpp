@@ -9,7 +9,6 @@
 #include <QTemporaryDir>
 #include <QTest>
 
-#include "comm/customprotocol.h"
 #include "data/appplugin.h"
 #include "data/extension.h"
 #include "data/functiondefinition.h"
@@ -137,7 +136,7 @@ private slots:
 
     }
 
-    // 协议、function、流程步骤的附加项，以及转成自定义协议 / function 定义
+    // 流程步骤的附加项；协议、function(JavaScript)2026-12-05 起不再由扩展提供：清单里写了也忽略，不算错
     void protocolsFunctionsAndSteps()
     {
         QTemporaryDir dir;
@@ -164,11 +163,6 @@ private slots:
         QStringList errors;
         QVERIFY2(Manifest::parse(json, dir.path(), &m, &errors), qPrintable(errors.join('\n')));
 
-        const Protocol &protocol = m.contributes.protocols.first();
-        QCOMPARE(protocol.channels.size(), 2);
-        QCOMPARE(protocol.channels.at(0).name, QStringLiteral("转速"));
-        QCOMPARE(protocol.channels.at(0).unit, QStringLiteral("rpm"));
-        QCOMPARE(protocol.channels.at(1).unit, QStringLiteral("A"));
         const FlowStep &step = m.contributes.flowSteps.first();
         QCOMPARE(step.description, QStringLiteral("读一个寄存器"));
         QCOMPARE(step.params.size(), 2);
@@ -179,43 +173,9 @@ private slots:
         Manifest again;
         QVERIFY(Manifest::parse(m.toJson(), dir.path(), &again, &errors));
         QCOMPARE(again.contributes.flowSteps.first().params.size(), 2);
-        QCOMPARE(again.contributes.functions.first().outputs.first().key, QStringLiteral("x"));
-        QCOMPARE(again.contributes.protocols.first().channels.size(), 2);
-
-        // 协议 → 脚本格式的自定义协议，真的能解析
-        CustomProtocolDefinition definition;
-        QVERIFY(toCustomProtocol(m, protocol, &definition));
-        QCOMPARE(definition.name, QStringLiteral("ACME 帧"));
-        QCOMPARE(definition.format, CustomFormat::Script);
-        QCOMPARE(definition.channels().size(), 2);
-        auto parser = definition.makeParser();
-        const QByteArray bytes("\xAA\x07\x0F", 3);
-        const Match match = parser->probe(bytes);
-        QCOMPARE(match.length, 3);
-        const Message message = parser->take(bytes, match.length);
-        QCOMPARE(message.kind, Message::Kind::Frame);
-        QCOMPARE(message.values, (QList<float>{7.0f, 1.5f}));
-
-        // function → 定义：代码、输出(key 不写跟名字一样)
-        FunctionDefinition function;
-        QVERIFY(toFunctionDefinition(m, m.contributes.functions.first(), &function));
-        QCOMPARE(function.name, QStringLiteral("卡尔曼滤波"));
-        QVERIFY(function.code.contains("function tick"));
-        QCOMPARE(function.outputs.size(), 2);
-        QCOMPARE(function.outputs.at(0).key, QStringLiteral("x"));
-        QCOMPARE(function.outputs.at(1).key, QStringLiteral("协方差"));
-
-        // 没写输出：一个 value
-        Function bare{"acme.bare", "直通", "kalman.js", {}, {}};
-        QVERIFY(toFunctionDefinition(m, bare, &function));
-        QCOMPARE(function.outputs.size(), 1);
-        QCOMPARE(function.outputs.first().key, QStringLiteral("value"));
-
-        // 文件读不了：报出来
-        QString error;
-        Protocol missing{"acme.missing", "缺文件", "nope.js", {}};
-        QVERIFY(!toCustomProtocol(m, missing, &definition, &error));
-        QVERIFY(error.contains("nope.js"));
+        const QJsonObject contributes = m.toJson().value("contributes").toObject();
+        QVERIFY(!contributes.contains("protocols"));
+        QVERIFY(!contributes.contains("functions"));
 
         // 写错的附加项
         QVERIFY(errorsAfter([](QJsonObject &j) {
@@ -226,10 +186,6 @@ private slots:
             setContribution(j, "flowSteps", QJsonArray{QJsonObject{{"type", "acme.s"}, {"title", "x"}, {"handler", "steps.js"},
                 {"params", QJsonArray{QJsonObject{{"name", "m"}, {"type", "enum"}}}}}});
         }).contains("enum"));
-        QVERIFY(errorsAfter([](QJsonObject &j) {
-            setContribution(j, "protocols", QJsonArray{QJsonObject{{"id", "acme.p"}, {"title", "x"}, {"parser", "parser.js"},
-                {"channels", QJsonArray{"a", "a"}}}});
-        }).contains("重复"));
     }
 
     void parsesIssueExample()
@@ -244,9 +200,7 @@ private slots:
         QCOMPARE(m.contributes.commands.size(), 1);
         QCOMPARE(m.contributes.commands.first().category, QStringLiteral("Modbus"));
         QCOMPARE(m.contributes.sidebarViews.first().entry, QStringLiteral("view.html"));
-        QCOMPARE(m.contributes.protocols.first().parser, QStringLiteral("parser.js"));
         QCOMPARE(m.contributes.flowSteps.first().type, QStringLiteral("acme.readReg"));
-        QCOMPARE(m.contributes.functions.first().script, QStringLiteral("kalman.js"));
         QCOMPARE(m.contributes.configuration.size(), 2);
         QCOMPARE(m.contributes.configuration.at(1).enumValues, (QStringList{"RTU", "ASCII"}));
         QCOMPARE(m.contributes.keybindings.first().key, QStringLiteral("Ctrl+Shift+R"));
@@ -295,7 +249,7 @@ private slots:
                     }),
                     QStringLiteral("acme.")));
         QVERIFY(has(errorsAfter([](QJsonObject &j) {
-                        setContribution(j, "functions", QJsonArray{QJsonObject{{"id", "acme.readAll"}, {"title", "x"}, {"script", "kalman.js"}}});
+                        setContribution(j, "flowSteps", QJsonArray{QJsonObject{{"type", "acme.readAll"}, {"title", "x"}, {"handler", "steps.js"}}});
                     }, dir.path()),
                     QStringLiteral("重复")));
         // 文件路径：不能跳出扩展文件夹，文件要存在

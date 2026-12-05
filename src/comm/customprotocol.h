@@ -21,7 +21,7 @@
 //
 // 这一版只做"表单能表达"的常见格式：
 //   帧头 / 固定长度或长度字段 / 若干数值字段（字节序、缩放、单位）/ 校验 / 帧尾
-// 变长、条件字段、位域、特殊加密这些以后用 JavaScript 补（和 Issue #7 共用 QJSEngine）。
+// 变长、条件字段、位域、特殊加密这些用 C++ 协议插件(#5)。
 //
 // 另一种格式是文本模板(format = text)：设备打印的是一行行文字，比如 "speed=1500,iq=2.31"，
 // 写一个模板 "speed={Speed:rpm},iq={Iq:A}"，{名字:单位} 的地方是数，其余照原样对；
@@ -104,7 +104,7 @@ struct CustomStaticFrame
 enum class CustomFormat {
     Binary,  // 帧头、长度、字段、校验(表单)
     Text,    // 文本模板
-    Script,  // JavaScript 解析函数(见 comm/scriptprotocol.h)
+    Script,  // JavaScript 解析函数：2026-12-05 停用(数据路径上只跑 C++)。定义原样保留、不解析，请改用表单 / 模板或 C++ 协议插件
 };
 
 // 一份完整的自定义协议定义

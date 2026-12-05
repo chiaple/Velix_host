@@ -16,12 +16,11 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QTableWidgetItem>
+#include <QStandardItemModel>
 #include <QTimer>
 
 #include "comm/customprotocolexamples.h"
 #include "comm/protocolcodegen.h"
-#include "comm/scriptprotocol.h"
-#include "data/functionscript.h"
 #include "ui/codeeditor.h"
 #include "ui/customprotocoldialog_parts.h"
 #include "ui/helptext.h"
@@ -108,7 +107,10 @@ void CustomProtocolDialog::buildUi()
     m_format = new QComboBox(basic);
     m_format->addItem(tr("二进制帧（帧头、长度、字段、校验）"), QStringLiteral("binary"));
     m_format->addItem(tr("文本模板（按行匹配，如 speed=1500,iq=2.3）"), QStringLiteral("text"));
-    m_format->addItem(tr("JavaScript 函数（适用于变长帧、混合帧等复杂协议）"), QStringLiteral("script"));
+    // 已停用：只用来显示旧配置，不能新选
+    m_format->addItem(tr("JavaScript 函数（已停用）"), QStringLiteral("script"));
+    if (auto *formatModel = qobject_cast<QStandardItemModel *>(m_format->model()))
+        formatModel->item(m_format->count() - 1)->setEnabled(false);
     m_header = new QLineEdit(basic);
     m_header->setPlaceholderText(tr("例如 AA 55；没有帧头就留空"));
     m_tail = new QLineEdit(basic);
@@ -157,48 +159,29 @@ void CustomProtocolDialog::buildUi()
     templateLayout->addWidget(m_templatePreview);
     formLayout->addWidget(m_templateGroup);
 
-    // JavaScript 解析函数：通道一行写好，下面写 parse(bytes)
-    m_scriptGroup = new QGroupBox(tr("解析函数"), m_formPage);
+    // 已停用的 JavaScript 解析函数(2026-12-05)：原代码只读显示，供改写为表单 / 模板或 C++ 协议插件时参考
+    m_scriptGroup = new QGroupBox(tr("解析函数(已停用)"), m_formPage);
     auto *scriptLayout = new QVBoxLayout(m_scriptGroup);
     auto *scriptHint = new QLabel(
-        tr("编写 function parse(bytes)：bytes 为尚未解析的字节，判断开头是否为完整一帧，"
-           "返回 {length, values} / {length, text} / {skip}，数据不完整时不返回。写法见代码中的注释。\n"
-           "通道按顺序填写在下方，以逗号分隔，单位写在方括号中"),
+        tr("此协议由 JavaScript 编写。为保证解析性能，软件不再在数据解析中运行 JavaScript，此协议已停用，不再解析数据。"
+           "请将格式改为二进制帧或文本模板，或安装 C++ 协议插件。原代码保留在下方供参考"),
         m_scriptGroup);
     scriptHint->setProperty("role", "hint");
+    scriptHint->setProperty("error", true);
     scriptHint->setWordWrap(true);
-    HelpText::attach(scriptHint);
     m_scriptChannels = new QLineEdit(m_scriptGroup);
     m_scriptChannels->setObjectName(QStringLiteral("scriptChannels"));
-    m_scriptChannels->setPlaceholderText(tr("Speed[rpm], Iq[A], Temp[°C]"));
+    m_scriptChannels->setReadOnly(true);
     m_script = new CodeEditor(m_scriptGroup);
     m_script->setObjectName(QStringLiteral("protocolScript"));
+    m_script->setReadOnly(true);
     m_script->setMinimumHeight(220);
-    m_scriptCheck = new QLabel(m_scriptGroup);
-    m_scriptCheck->setObjectName(QStringLiteral("protocolScriptCheck"));
-    m_scriptCheck->setProperty("role", "hint");
-    m_scriptCheck->setWordWrap(true);
-    m_scriptCheck->setTextFormat(Qt::PlainText);
     auto *channelRow = new QFormLayout;
     channelRow->addRow(tr("通道"), m_scriptChannels);
     scriptLayout->addWidget(scriptHint);
     scriptLayout->addLayout(channelRow);
     scriptLayout->addWidget(m_script);
-    scriptLayout->addWidget(m_scriptCheck);
     formLayout->addWidget(m_scriptGroup);
-    // 写代码停手一会儿就编译一下，出错的行标红
-    auto *checkTimer = new QTimer(this);
-    checkTimer->setSingleShot(true);
-    checkTimer->setInterval(400);
-    connect(m_script, &QPlainTextEdit::textChanged, checkTimer, qOverload<>(&QTimer::start));
-    connect(checkTimer, &QTimer::timeout, this, [this] {
-        QString error;
-        const bool ok = ScriptProtocolParser::check(m_script->toPlainText(), &error);
-        m_script->setErrorLine(ok ? 0 : FunctionScript::errorLine(error));
-        m_scriptCheck->setText(ok ? tr("✓ 没有语法错误") : error);
-        m_scriptCheck->setProperty("error", !ok);
-        Theme::repolish(m_scriptCheck);
-    });
 
     // 帧长
     auto *lengthGroup = m_lengthGroup = new QGroupBox(tr("帧长"), m_formPage);

@@ -3,8 +3,6 @@
 
 #include <QLabel>
 
-#include "comm/scriptprotocol.h"
-#include "data/functionscript.h"
 #include "ui/codeeditor.h"
 
 namespace {
@@ -119,50 +117,7 @@ void CustomProtocolDialog::parseTest()
     }
 
     if (definition.format == CustomFormat::Script) {
-        ScriptProtocolParser script(definition);
-        const QList<ChannelMeta> channels = definition.channels();
-        QStringList lines;
-        qsizetype offset = 0;
-        int frameNumber = 0;
-        while (offset < data.size()) {
-            const ScriptProtocolParser::Result result = script.parse(QByteArrayView(data).mid(offset));
-            if (result.kind == ScriptProtocolParser::Result::NeedMore) {
-                lines << tr("剩余 %1 字节：parse 未返回(数据尚未接收完整)").arg(data.size() - offset);
-                break;
-            }
-            if (result.kind == ScriptProtocolParser::Result::Error) {
-                lines << tr("第 %1 字节起出错：%2").arg(offset).arg(result.error);
-                m_script->setErrorLine(FunctionScript::errorLine(result.error));
-                break;
-            }
-            if (result.kind == ScriptProtocolParser::Result::Frame) {
-                QStringList values;
-                for (int i = 0; i < result.values.size() && i < channels.size(); ++i) {
-                    QString value = QString::number(result.values.at(i), 'g', 8);
-                    if (!channels.at(i).unit.isEmpty())
-                        value += QLatin1Char(' ') + channels.at(i).unit;
-                    values << QStringLiteral("%1 = %2").arg(channels.at(i).name, value);
-                }
-                lines << tr("第 %1 帧（%2 字节）：%3").arg(++frameNumber).arg(result.length).arg(values.join(QStringLiteral(", ")));
-            } else if (result.kind == ScriptProtocolParser::Result::Text) {
-                lines << tr("文字（%1 字节）：%2").arg(result.length).arg(result.text);
-            } else if (result.kind == ScriptProtocolParser::Result::Skip) {
-                lines << tr("跳过 %1 个字节").arg(result.length);
-            } else if (result.kind == ScriptProtocolParser::Result::Static) {
-                QStringList values;
-                for (int i = 0; i < result.staticNames.size(); ++i)
-                    values << QStringLiteral("%1 = %2%3").arg(result.staticNames.at(i).name)
-                                  .arg(double(result.values.at(i)), 0, 'g', 8)
-                                  .arg(result.staticNames.at(i).unit.isEmpty() ? QString() : QLatin1Char(' ') + result.staticNames.at(i).unit);
-                lines << tr("静态通道（%1 字节）：%2").arg(result.length).arg(values.join(QStringLiteral(", ")));
-            } else {
-                lines << tr("吃掉 %1 个字节(不出数)").arg(result.length);
-            }
-            offset += result.length;
-        }
-        if (lines.isEmpty())
-            lines << tr("先在上面粘一段十六进制字节");
-        m_testOutput->setPlainText(lines.join(QLatin1Char('\n')));
+        m_testOutput->setPlainText(tr("此协议由 JavaScript 编写，已停用，不再解析数据"));
         m_error->hide();
         return;
     }

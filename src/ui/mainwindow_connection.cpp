@@ -168,21 +168,16 @@ void MainWindow::refreshProtocolBox()
         m_protocolBox->addItem(tr("自动识别"), QStringLiteral("auto"));
         m_protocolBox->addItem(tr("仅 JustFloat"), QStringLiteral("justfloat"));
         m_protocolBox->addItem(tr("仅文字 / FireWater"), QStringLiteral("text"));
-        for (const CustomProtocolDefinition &definition : m_customProtocols->definitions())
-            m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
+        for (const CustomProtocolDefinition &definition : m_customProtocols->definitions()) {
+            // JavaScript 写的旧协议已停用(不解析数据)，名字后面注明
+            const QString title = definition.format == CustomFormat::Script ? tr("%1（已停用）").arg(definition.name)
+                                                                            : definition.name;
+            m_protocolBox->addItem(title, QStringLiteral("custom:") + definition.name);
+        }
         for (const VelixProtocolPlugin *plugin : PluginRegistry::protocols())  // 协议插件
             m_protocolBox->addItem(tr("%1(插件)").arg(plugin->name()), QStringLiteral("plugin:") + plugin->type());
-        for (const CustomProtocolStore::Provided &provided : m_customProtocols->provided())  // 扩展提供的
-            m_protocolBox->addItem(tr("%1(扩展)").arg(provided.definition.name), QStringLiteral("extension:") + provided.id);
 
         int index = m_protocolBox->findData(current);
-        if (!m_wantedProtocolKey.isEmpty()) {
-            const int wanted = m_protocolBox->findData(m_wantedProtocolKey);
-            if (wanted >= 0) {
-                index = wanted;
-                m_wantedProtocolKey.clear();
-            }
-        }
         if (index < 0)
             index = 0;
         m_protocolBox->setCurrentIndex(index);
@@ -246,8 +241,6 @@ const CustomProtocolDefinition *MainWindow::protocolDefinition(const QString &ke
         return nullptr;
     if (key.startsWith(QLatin1String("custom:")))
         return m_customProtocols->find(key.mid(int(QLatin1String("custom:").size())));
-    if (key.startsWith(QLatin1String("extension:")))
-        return m_customProtocols->findProvided(key.mid(int(QLatin1String("extension:").size())));
     return nullptr;
 }
 

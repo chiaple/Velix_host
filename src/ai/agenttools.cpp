@@ -424,7 +424,7 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("manage_custom_protocol"),
-            QStringLiteral("Create, update, or remove custom protocol definitions (Binary / Text / Script). action: upsert | remove."),
+            QStringLiteral("Create, update, or remove custom protocol definitions (format binary or text; JavaScript script protocols are retired and cannot be created). action: upsert | remove."),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: upsert, remove"))},
                 {QStringLiteral("name"), stringProp(QStringLiteral("Protocol name (used as key custom:<name>)"))},
@@ -1422,6 +1422,8 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 return {false, err};
             if (def.name.trimmed().isEmpty() && args.contains(QStringLiteral("name")))
                 def.name = args.value(QStringLiteral("name")).toString().trimmed();
+            if (def.format == CustomFormat::Script)
+                return {false, QStringLiteral("JavaScript (script) protocols are retired for performance. Use format binary or text, or a C++ protocol plugin.")};
             if (!def.validate(&err))
                 return {false, err};
             bool replaced = false;

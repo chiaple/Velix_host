@@ -540,8 +540,6 @@ void MainWindow::restoreState()
         protocolKey = protocolKeyFromLegacyMode(settings.value("decoder/mode").toInt());
     const int protocol = m_protocolBox->findData(protocolKey);
     m_protocolBox->setCurrentIndex(protocol >= 0 ? protocol : 0);
-    if (protocol < 0 && protocolKey.startsWith(QLatin1String("extension:")))
-        m_wantedProtocolKey = protocolKey;  // 扩展稍后才加载
 
     // 侧边栏：停在哪个标签、多宽、收没收起来
     m_sidebarWidth = qMax(280, settings.value("sidebar/width", m_sidebarWidth).toInt());

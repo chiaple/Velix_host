@@ -376,7 +376,8 @@ void MainWindow::reloadExtensions()
 
     Extension::Catalog catalog;
     catalog.loadFolder(extensionsFolder());
-    // 内置扩展(编进软件的 :/extensions)：用户文件夹里已有同 ID 的就用用户那份(改着调试、换新版本)
+    // 内置扩展(编进软件的 :/extensions，目前没有：NMEA 示例的协议是 JavaScript，2026-12-05 去掉)：
+    // 用户文件夹里已有同 ID 的就用用户那份(改着调试、换新版本)
     Extension::Catalog builtIn;
     builtIn.loadFolder(QStringLiteral(":/extensions"));
     for (const Extension::Manifest &manifest : builtIn.extensions()) {
@@ -422,20 +423,7 @@ void MainWindow::reloadExtensions()
     }
     m_appPlugins->setProvided(views);
 
-    // 协议进「协议」下拉框。JS 文件读不了的在终端说明。
-    // 扩展提供的 function(JavaScript)2026-12-05 起不再使用：function 只用公式和 C++ 插件
-    QList<CustomProtocolStore::Provided> protocols;
-    for (const Extension::Manifest &manifest : std::as_const(usable)) {
-        QString error;
-        for (const Extension::Protocol &protocol : manifest.contributes.protocols) {
-            CustomProtocolStore::Provided provided{protocol.id, manifest.name, {}};
-            if (Extension::toCustomProtocol(manifest, protocol, &provided.definition, &error))
-                protocols.append(provided);
-            else
-                m_console->appendInfo(error);
-        }
-    }
-    m_customProtocols->setProvided(protocols);
+    // 扩展提供的协议、function(JavaScript)2026-12-05 起不再使用：数据路径上只跑 C++(表单协议、公式、C++ 插件)
     // 流程步骤：流程编辑窗口的「添加步骤」、步骤说明、AI 助手从这里查
     QList<Automation::ExtensionSteps::Info> steps;
     for (const Extension::Manifest &manifest : std::as_const(usable)) {

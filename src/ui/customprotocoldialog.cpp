@@ -143,11 +143,6 @@ void CustomProtocolDialog::updateFormatRows()
     m_checksumGroup->setVisible(binary);
     m_templateGroup->setVisible(text);
     m_scriptGroup->setVisible(script);
-    if (script && m_script->toPlainText().trimmed().isEmpty()) {  // 刚切过来：先放一份例子
-        m_script->setPlainText(CustomProtocolExamples::defaultScript());
-        if (m_scriptChannels->text().trimmed().isEmpty())
-            m_scriptChannels->setText(QStringLiteral("CH0, CH1"));
-    }
     m_testHint->setText(text ? tr("粘设备实际打印的几行文字，按当前的模板解析。")
                              : tr("粘设备实际发来的十六进制字节，按当前表单里的定义解析。"));
     m_testInput->setPlaceholderText(text ? QStringLiteral("speed=1500,iq=2.31\nready")
