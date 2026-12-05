@@ -1,7 +1,7 @@
 // 串口助手：接收区跟着终端本体转发的数据显示(文本 / 十六进制、发出去的)，十六进制发送、定时发送
 #include <QtTest>
 
-#include <QCheckBox>
+#include <QAction>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -21,6 +21,13 @@ private:
                 return b;
         return nullptr;
     }
+    static QAction *action(QWidget *tile, const QString &text)
+    {
+        for (QAction *a : tile->findChildren<QAction *>())
+            if (a->text() == text)
+                return a;
+        return nullptr;
+    }
     static QString shownText(SerialAssistantTile *tile)
     {
         QTest::qWait(60);  // 显示攒 30 ms 一起写
@@ -38,7 +45,7 @@ private slots:
         QCOMPARE(shownText(&tile), QStringLiteral("OK\n→ AT\n"));
 
         // HEX 显示只影响这个控件，终端照旧
-        button(&tile, QStringLiteral("HEX 显示"))->setChecked(true);
+        button(&tile, QStringLiteral("HEX"))->setChecked(true);
         console.appendReceivedBytes(QByteArray::fromHex("AA5501"));
         console.appendReceivedText(QStringLiteral("忽略"), true);
         QVERIFY2(shownText(&tile).endsWith(QStringLiteral("AA 55 01 ")), qPrintable(shownText(&tile)));
@@ -59,7 +66,7 @@ private slots:
         QCOMPARE(sent.at(0).first, QByteArray("AT\x01\r\n"));
 
         // 十六进制发送：不加行尾，终端里显示 "AA 55 01"
-        tile.findChildren<QCheckBox *>().at(0)->setChecked(true);
+        action(&tile, QStringLiteral("十六进制发送"))->setChecked(true);
         input->setText(QStringLiteral("0xAA, 0x55 1"));
         QTest::keyClick(input, Qt::Key_Return);
         QCOMPARE(sent.size(), 2);
@@ -76,7 +83,7 @@ private slots:
         connect(&console, &ConsolePanel::timedSendRequested, this,
                 [&](const QByteArray &, const QString &, bool *ok) { ++timed; *ok = connected; });
         input->setText(QStringLiteral("01"));
-        QCheckBox *timer = tile.findChildren<QCheckBox *>().at(1);
+        QAction *timer = action(&tile, QStringLiteral("定时发送"));
         timer->setChecked(true);
         QCOMPARE(timed, 1);  // 勾上马上发一次
         connected = false;

@@ -5,19 +5,18 @@
 
 #include "ui/tile.h"
 
-class QCheckBox;
 class QComboBox;
-class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
-class QSpinBox;
+class QToolButton;
+class QAction;
 class QTimer;
 class ConsolePanel;
 
-// 串口助手：传统串口调试助手的样子，一个控件里上面接收、下面发送，跟终端互不相干。
-//   接收区：文本 / 十六进制显示、时间戳、清空，收发字节计数。显示方式只管这个控件，不影响终端
-//   发送区：输入框(文本可写转义字符，或按十六进制发送)、行尾、定时发送、指令、文件、发送
+// 串口助手：上面收发记录，下面输入框 + 行尾，再下面一排按钮(⚙、HEX、指令、文件、清空、发送)，
+// 跟终端没拆开之前的样子一样，但跟终端互不相干：HEX 显示等只管这个控件。
+//   ⚙ 里：时间戳、十六进制发送、定时发送(和间隔)、收发字节计数和复位
 // 数据从主窗口里的终端本体(ConsolePanel)拿：它把收到的文字、原始字节、发出去的内容都转发一份过来；
 // 发送也交给它，主窗口按手动发送处理(遵守「流程运行期间手动发送」)，发出去的照样记在终端里
 class SerialAssistantTile : public Tile
@@ -29,13 +28,13 @@ public:
 
     QString typeName() const override { return QStringLiteral("serial"); }
     QSize defaultGridSize() const override { return {120, 80}; }
-    QSize minimumGridSize() const override { return {80, 44}; }
+    QSize minimumGridSize() const override { return {80, 40}; }
 
     static constexpr int kMaxHistory = 50;
     static constexpr int kMaxBlocks = 5000;  // 接收区最多留几行
 
 protected:
-    // 名称常显在左上角，跟按钮一排(按住名称拖动控件)；收发计数在接收区下面
+    // 名称放在收发记录右上角(跟终端控件一样)，按住名称拖动控件
     QPoint titlePosition(const QSize &titleSize) const override;
     void resizeEvent(QResizeEvent *event) override;
     // {"hexView": false, "timestamp": false, "hexSend": false, "lineEnding": "\r\n",
@@ -60,23 +59,26 @@ private:
     void showHistoryMenu();
     void updateCounters();
     void updateSendMode();
-    void arrange();  // 窄的时候「指令」「文件」挪到下一行
+    void arrange();  // 窄的时候 HEX、指令、文件挪到第二行
+    void fillSettingsMenu(QMenu *menu);
 
     ConsolePanel *m_console;
     QPlainTextEdit *m_view;
     QPushButton *m_hexView;
-    QPushButton *m_timestamp;
-    QLabel *m_counters;
+    QAction *m_timestamp;
     QLineEdit *m_input;
-    QCheckBox *m_hexSend;
+    QAction *m_hexSend;
     QComboBox *m_lineEnding;
-    QCheckBox *m_timerOn;
-    QSpinBox *m_timerMs;
+    QAction *m_timerOn;
+    int m_timerMs = 1000;
     QTimer *m_sendTimer;
     QTimer *m_flushTimer;
+    QToolButton *m_settingsButton;
     QPushButton *m_commandButton;
     QPushButton *m_fileButton;
-    class QHBoxLayout *m_optionRow;
+    QPushButton *m_clearButton;
+    QPushButton *m_sendButton;
+    class QHBoxLayout *m_buttonRow;
     class QHBoxLayout *m_extraRow;
     bool m_twoRows = false;
 
