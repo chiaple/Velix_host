@@ -93,6 +93,7 @@ private slots:
 void TestVirtualGraphEditor::commonFilters()
 {
     ChannelStore store;
+    store.applyMeta({{QStringLiteral("A"), QString()}});
     VirtualChannelGraphEditor editor(&store);
     auto *add = [&editor] {
         for (auto *button : editor.findChildren<QToolButton *>())
@@ -115,13 +116,18 @@ void TestVirtualGraphEditor::commonFilters()
         QVERIFY(restored.applyCode(code));
         QCOMPARE(restored.code(), code);
 
-        QJSEngine engine;
-        QVERIFY(!engine.evaluate(code).isError());
-        QVERIFY(!engine.evaluate(QStringLiteral("var ctx = { state: {}, value: function () { return input; } };"
-                                                "var input = 0;")).isError());
-        auto run = [&engine](int sample) {
-            engine.globalObject().setProperty(QStringLiteral("input"), sample);
-            return engine.evaluate(QStringLiteral("tick(ctx)")).toNumber();
+        FunctionDefinition def;
+        def.name = QStringLiteral("f");
+        def.code = code;
+        def.outputs = {{QStringLiteral("value"), QStringLiteral("f"), QString(), Qt::red}};
+        FunctionScript script;
+        QString error;
+        QVERIFY2(script.compile(def, &error), qPrintable(error + "\n" + code));
+        int runs = 0;
+        auto run = [&script, &runs](int sample) {
+            QList<double> out;
+            script.tryOnce(runs++, {{QStringLiteral("A"), double(sample)}}, &out);
+            return out.value(0);
         };
         if (op == QLatin1String("movingAverage")) {
             QCOMPARE(run(10), 10.0);
@@ -170,7 +176,7 @@ void TestVirtualGraphEditor::addressColumnSeparateFromName()
     QCOMPARE(model.data(model.index(1, ChannelListModel::NameColumn), Qt::DisplayRole).toString(), QStringLiteral("电流"));
 }
 
-// function 的 ctx.value()：按地址(Modbus 40001)也能取，侧边栏改了名照样能用
+// function 的公式里按地址(Modbus 40001)也能取通道，侧边栏改了名照样能用
 void TestVirtualGraphEditor::functionReadsByAddress()
 {
     ChannelStore store;
@@ -179,7 +185,7 @@ void TestVirtualGraphEditor::functionReadsByAddress()
     store.applyMeta({{QStringLiteral("40001"), QString()}});
     store.setAlias(0, QStringLiteral("A相"));
     QVERIFY(addSingle(functions, "byAddress", "", Qt::red,
-                      "function tick(ctx) { return ctx.value(\"40001\") * 2 + ctx.value(\"A相\"); }"));
+                      "[40001] * 2 + A相"));
     store.appendFrames({{5.0f}});
     functions.processFramesAt({{5.0f}}, 1.0);
     const int output = store.findChannel(QStringLiteral("byAddress"));
@@ -194,18 +200,20 @@ void TestVirtualGraphEditor::functionErrorIsVisible()
     FunctionDefinition def;
     def.id = "broken-function";
     def.name = "broken";
-    def.code = "function tick(ctx) { throw new Error('function failed'); }";
+    def.code = "value = nofunc(1)";
     def.outputs = {{"value", "output", "V", Qt::red}};
-    QVERIFY(functions.addFunction(def));
+    QVERIFY(!functions.addFunction(def));          // 编译不过：不新建
+    functions.setDefinitions({def.toJson()});       // 读布局时编译不过的照样留着，显示出错
     store.appendFrames({{1}});
     functions.processFramesAt({{1}}, 1.0);
     ChannelListModel model(&store);
     model.setFunctions(&functions);
     for (int row = 0; row < model.rowCount(); ++row) {
-        if (model.channelIndexAt(row) != 0) continue;
+        const int channel = model.channelIndexAt(row);
+        if (channel < 0 || channel >= store.count() || store.channel(channel).name != QStringLiteral("output")) continue;
         const auto value = model.index(row, ChannelListModel::ValueColumn);
-        QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("脚本出错"));
-        QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("function failed"));
+        QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("公式有误"));
+        QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("nofunc"));
         return;
     }
     QFAIL("function output missing");
@@ -215,7 +223,7 @@ void TestVirtualGraphEditor::channelSearchAndBatchBinding()
 {
     ChannelStore store;
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "virtual", "V", Qt::red, "function tick(ctx) { return 1; }"));
+    QVERIFY(addSingle(manager, "virtual", "V", Qt::red, "1"));
     store.applyMeta({{"current", "A"}, {"speed", "rpm"}});
     ChannelPanel panel(&store, &manager);
     auto *table = panel.findChild<QTableView *>("channelTable");
@@ -326,7 +334,7 @@ void TestVirtualGraphEditor::clickingErrorOpensEditor()
 {
     ChannelStore store;
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "broken", "", Qt::red, "function tick(ctx) {\n throw new Error('failed');\n}"));
+    manager.setDefinitions({singleFunction("broken", "", Qt::red, "value = 1\nvalue = nofunc(2)").toJson()});
     manager.advanceIdleTo(manager.currentTime() + 0.1);
     ChannelPanel panel(&store, &manager);
     panel.resize(420, 450);
@@ -352,14 +360,12 @@ void TestVirtualGraphEditor::scriptErrorIsVisible()
     FunctionManager manager(&store);
     ChannelListModel model(&store);
     model.setFunctions(&manager);
-    QVERIFY(addSingle(manager, "bad", "", Qt::red,
-        "function tick(ctx) { throw new Error('broken'); }"));
+    manager.setDefinitions({singleFunction("bad", "", Qt::red, "broken(").toJson()});
     manager.advanceIdleTo(manager.currentTime() + 0.1);
     const auto value = model.index(0, ChannelListModel::ValueColumn);
-    QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("脚本出错"));
-    QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains("broken"));
-    QVERIFY(manager.updateFunction(0, singleFunction("fixed", "", Qt::red,
-        "function tick(ctx) { return 7; }")));
+    QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QStringLiteral("公式有误"));
+    QVERIFY(model.data(value, Qt::ToolTipRole).toString().contains(QStringLiteral("第 1 行")));
+    QVERIFY(manager.updateFunction(0, singleFunction("fixed", "", Qt::red, "7")));
     manager.advanceIdleTo(manager.currentTime() + 0.2);
     QCOMPARE(model.data(value, Qt::DisplayRole).toString(), QString("7"));
 }
@@ -378,15 +384,15 @@ void TestVirtualGraphEditor::codeRoundTrip()
     QVERIFY(other.applyCode(code));
     QCOMPARE(other.code(), code);
 
-    // 手动改代码后哈希对不上，不能再反解析成图形
-    QVERIFY(!other.applyCode(code + QStringLiteral("// manual change\n")));
+    // 手动改公式后哈希对不上，不能再反解析成图形
+    QVERIFY(!other.applyCode(code + QStringLiteral("# manual change\n")));
 
     // 加条件分支也能往返
     auto *enabled = editor.findChild<QCheckBox *>();
     QVERIFY(enabled);
     enabled->setChecked(true);
     const QString conditional = editor.code();
-    QVERIFY(conditional.contains(QStringLiteral("if (value")));
+    QVERIFY(conditional.contains(QStringLiteral("value = value >")));
     VirtualChannelGraphEditor third(&store);
     QVERIFY(third.applyCode(conditional));
     QCOMPARE(third.code(), conditional);
@@ -489,8 +495,8 @@ void TestVirtualGraphEditor::bindingsFollowRemovedChannels()
     ChannelStore store;
     store.applyMeta({{"a", ""}, {"b", ""}});
     FunctionManager functions(&store);
-    QVERIFY(addSingle(functions, "f1", "", Qt::red, "function tick(ctx) { return 1; }"));
-    QVERIFY(addSingle(functions, "f2", "", Qt::red, "function tick(ctx) { return 2; }"));
+    QVERIFY(addSingle(functions, "f1", "", Qt::red, "1"));
+    QVERIFY(addSingle(functions, "f2", "", Qt::red, "2"));
     TimeWindow window(&store);
     WaveformView view(&store, &window);
     view.setShowAllChannels(false);
@@ -542,8 +548,8 @@ void TestVirtualGraphEditor::runModeFollowsGraphSource()
     QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
     QVERIFY(!mode->isEnabled());
 
-    // 手改代码：能选了，先沿用图形定的(跟随输入)
-    code->setPlainText("function tick(ctx) { return Math.sin(ctx.time); }");
+    // 手改公式：能选了，先沿用图形定的(跟随输入)
+    code->setPlainText("sin(t)");
     QVERIFY(mode->isEnabled());
     QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
     mode->setCurrentIndex(1);
@@ -574,7 +580,7 @@ void TestVirtualGraphEditor::paceSavedFromDialog()
     QVERIFY(mode && pace && value && code && source);
     QVERIFY(!pace->isVisible());  // 新建默认图形是正弦：持续生成，不显示
     source->setCurrentIndex(source->findData("channel"));  // 实际通道：跟随输入
-    code->setPlainText("function tick(ctx) { return ctx.value('current'); }");
+    code->setPlainText("current");
     QCOMPARE(mode->currentText(), QStringLiteral("跟随输入"));
     QVERIFY(pace->isVisible());
     QVERIFY(!value->isVisible());  // 每一帧都算：不用填数
@@ -597,8 +603,8 @@ void TestVirtualGraphEditor::paceSavedFromDialog()
     QVERIFY(!edit.findChild<QComboBox *>("functionPace")->isVisible());
 }
 
-// 示例代码都能编译；选 Clarke：变成两路输出，「试一下」按代码列出三相输入，算出 α / β；
-// 低通连点两次 ctx.state 接着累积，「从头开始」重来
+// 示例公式都能编译；选 Clarke：变成两路输出，「测试」按公式列出三相输入，算出 α / β；
+// 低通连点两次状态接着累积，「重置状态」重来
 void TestVirtualGraphEditor::examplesCompileAndTry()
 {
     for (const auto &example : FunctionDialog::examples()) {
@@ -609,15 +615,20 @@ void TestVirtualGraphEditor::examplesCompileAndTry()
         QString error;
         QVERIFY2(FunctionScript::check(def, &error), qPrintable(example.title + error));
     }
-    QCOMPARE(FunctionScript::referencedChannels("ctx.value('a') + ctx.value(\"b c\") + ctx.value(`a`) + ctx.value( 'd' )"),
-             QStringList({"a", "b c", "d"}));
+    QCOMPARE(FunctionScript::referencedChannels("a + [b c] + sqrt(a) + d"), QStringList({"a", "b c", "d"}));
 
     ChannelStore store;
     store.applyMeta({{"A相", "A"}, {"B相", "A"}, {"C相", "A"}});
     FunctionManager functions(&store);
     FunctionDialog dialog(&store, &functions);
     const auto examples = FunctionDialog::examples();
-    dialog.applyExample(examples.at(4));  // Clarke
+    auto exampleNamed = [&examples](const QString &prefix) {
+        for (const auto &example : examples)
+            if (example.title.startsWith(prefix))
+                return example;
+        return FunctionDialog::Example{};
+    };
+    dialog.applyExample(exampleNamed(QStringLiteral("Clarke")));
     auto *inputs = dialog.findChild<QTableWidget *>("functionTryInputs");
     auto *result = dialog.findChild<QLabel *>("functionTryResult");
     QVERIFY(inputs && result);
@@ -634,23 +645,23 @@ void TestVirtualGraphEditor::examplesCompileAndTry()
     QCOMPARE(functions.definition(0).outputs.size(), 2);
 
     FunctionDialog lowPass(&store, &functions);
-    lowPass.applyExample(examples.at(3));
+    lowPass.applyExample(exampleNamed(QStringLiteral("低通")));
     auto *lowInputs = lowPass.findChild<QTableWidget *>("functionTryInputs");
     auto *lowResult = lowPass.findChild<QLabel *>("functionTryResult");
     QCOMPARE(lowInputs->rowCount(), 1);
     lowInputs->item(0, 1)->setText("0");
     lowPass.findChild<QPushButton *>("functionTry")->click();  // 第 1 次：y = 0
     lowInputs->item(0, 1)->setText("10");
-    lowPass.findChild<QPushButton *>("functionTry")->click();  // 第 2 次：y = 0 + 0.1 × 10 = 1
+    lowPass.findChild<QPushButton *>("functionTry")->click();  // 第 2 次：10 Hz 低通、1000 Hz 采样，y ≈ 0.591
     QVERIFY2(lowResult->text().startsWith(QStringLiteral("第 2 次")), qPrintable(lowResult->text()));
-    QVERIFY(lowResult->text().contains(QStringLiteral("= 1")));
+    QVERIFY2(lowResult->text().contains(QStringLiteral("= 0.591")), qPrintable(lowResult->text()));
     lowPass.findChild<QPushButton *>("functionTryReset")->click();
     lowPass.findChild<QPushButton *>("functionTry")->click();  // 从头：y = 10
     QVERIFY2(lowResult->text().startsWith(QStringLiteral("第 1 次")), qPrintable(lowResult->text()));
     QVERIFY(lowResult->text().contains(QStringLiteral("= 10")));
 }
 
-// 写代码时停手一会儿就检查：第 3 行写错，行号标红、下面写出原因；改好了显示没有语法错误
+// 写公式时停手一会儿就检查：第 3 行写错，行号标红、下面写出原因；改好了显示公式正确
 void TestVirtualGraphEditor::syntaxErrorMarkedWhileTyping()
 {
     ChannelStore store;
@@ -659,11 +670,11 @@ void TestVirtualGraphEditor::syntaxErrorMarkedWhileTyping()
     auto *code = dialog.findChild<CodeEditor *>();
     auto *check = dialog.findChild<QLabel *>("functionCheck");
     QVERIFY(code && check);
-    code->setPlainText("function tick(ctx) {\n    const x = 1;\n    return x +;\n}\n");
+    code->setPlainText("# 说明\nx = 1\nvalue = x + )\n");
     QTRY_COMPARE_WITH_TIMEOUT(code->errorLine(), 3, 3000);
     QVERIFY2(check->text().contains(QStringLiteral("第 3 行")), qPrintable(check->text()));
     QVERIFY(check->property("error").toBool());
-    code->setPlainText("function tick(ctx) {\n    return 1;\n}\n");
+    code->setPlainText("# 说明\nx = 1\nvalue = x + 1\n");
     QTRY_COMPARE_WITH_TIMEOUT(code->errorLine(), 0, 3000);
     QVERIFY(!check->property("error").toBool());
 }

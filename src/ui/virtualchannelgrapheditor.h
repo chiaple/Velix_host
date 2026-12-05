@@ -16,7 +16,7 @@ class QToolButton;
 class QVBoxLayout;
 
 // 虚拟通道的线性公式编辑器：信号源 → 若干加减乘除步骤 → 输出。
-// 生成的代码带一段 base64 JSON 和哈希；代码没被手改时，可以反解析回图形。
+// 生成公式(见 FunctionDefinition::graphCode)，带一段 base64 JSON 和哈希；公式没被手改时，可以反解析回图形。
 class VirtualChannelGraphEditor : public QWidget
 {
     Q_OBJECT
@@ -42,8 +42,6 @@ private:
     void refreshConditionValues();
     void updateConditionFields();
     void changed();
-    QString sourceExpression() const;
-    QString stepExpression(const QString &value) const;
 
     ChannelStore *m_store;
     QFormLayout *m_sourceForm = nullptr;

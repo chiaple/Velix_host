@@ -1,6 +1,5 @@
 #include "ui/virtualchannelgrapheditor.h"
 
-#include <QCryptographicHash>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -19,25 +18,10 @@
 #include <QSignalBlocker>
 
 #include "data/channelstore.h"
+#include "data/functiondefinition.h"
 #include "ui/theme.h"
 
 namespace {
-constexpr char kGraphPrefix[] = "// velix-graph: ";
-constexpr char kHashPrefix[] = "// velix-graph-hash: ";
-
-QString escapeJs(const QString &text)
-{
-    QString escaped = text;
-    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
-    escaped.replace(QLatin1Char('"'), QStringLiteral("\\\""));
-    return escaped;
-}
-
-QString number(double value)
-{
-    return QString::number(value, 'g', 12);
-}
-
 // 填数的框：小数位数照常限制，但不补零(显示 1 而不是 1.000000)
 class NumberBox : public QDoubleSpinBox
 {
@@ -444,37 +428,6 @@ void VirtualChannelGraphEditor::changed()
     emit graphChanged(code());
 }
 
-QString VirtualChannelGraphEditor::sourceExpression() const
-{
-    const QString source = m_source->currentData().toString();
-    if (source == QLatin1String("channel"))
-        return QStringLiteral("ctx.value(\"%1\")").arg(escapeJs(m_channel->currentText()));
-    if (source == QLatin1String("sine")) {
-        return QStringLiteral("%1 * Math.sin(2 * Math.PI * %2 * ctx.time + %3)")
-            .arg(number(m_amplitude->value()), number(m_frequency->value()), number(m_phase->value()));
-    }
-    if (source == QLatin1String("square")) {
-        return QStringLiteral("%1 * (Math.sin(2 * Math.PI * %2 * ctx.time + %3) >= 0 ? 1 : -1)")
-            .arg(number(m_amplitude->value()), number(m_frequency->value()), number(m_phase->value()));
-    }
-    if (source == QLatin1String("triangle")) {
-        return QStringLiteral("%1 * (2 / Math.PI) * Math.asin(Math.sin(2 * Math.PI * %2 * ctx.time + %3))")
-            .arg(number(m_amplitude->value()), number(m_frequency->value()), number(m_phase->value()));
-    }
-    if (source == QLatin1String("noise"))
-        return QStringLiteral("%1 * (Math.random() * 2 - 1)").arg(number(m_amplitude->value()));
-    return number(m_constant->value());
-}
-
-QString VirtualChannelGraphEditor::stepExpression(const QString &value) const
-{
-    bool ok = false;
-    const double constant = value.toDouble(&ok);
-    if (ok)
-        return number(constant);
-    return QStringLiteral("ctx.value(\"%1\")").arg(escapeJs(value));
-}
-
 QString VirtualChannelGraphEditor::code() const
 {
     QJsonObject graph;
@@ -500,100 +453,14 @@ QString VirtualChannelGraphEditor::code() const
                              {QStringLiteral("true"), m_trueValue->currentText()},
                              {QStringLiteral("false"), m_falseValue->currentText()}});
 
-    QString body = QStringLiteral("function tick(ctx) {\n    let value = %1;\n").arg(sourceExpression());
-    for (size_t i = 0; i < m_steps.size(); ++i) {
-        const Step &step = m_steps[i];
-        const QString state = QStringLiteral("ctx.state.f%1").arg(i);
-        if (step.op == QLatin1String("clamp")) {
-            body += QStringLiteral("    value = Math.min(%1, Math.max(%2, value));\n")
-                        .arg(stepExpression(step.value2), stepExpression(step.value));
-        } else if (step.op == QLatin1String("abs")) {
-            body += QStringLiteral("    value = Math.abs(value);\n");
-        } else if (step.op == QLatin1String("round")) {
-            body += QStringLiteral("    value = Math.round(value);\n");
-        } else if (step.op == QLatin1String("floor")) {
-            body += QStringLiteral("    value = Math.floor(value);\n");
-        } else if (step.op == QLatin1String("ceil")) {
-            body += QStringLiteral("    value = Math.ceil(value);\n");
-        } else if (step.op == QLatin1String("square")) {
-            body += QStringLiteral("    value = value * value;\n");
-        } else if (step.op == QLatin1String("sqrt")) {
-            body += QStringLiteral("    value = Math.sqrt(value);\n");
-        } else if (step.op == QLatin1String("movingAverage")) {
-            body += QStringLiteral("    { const n = Math.max(2, Math.min(1000, Math.round(Number(%1) || 5)));\n"
-                                   "      if (!%2 || !Array.isArray(%2.samples)) %2 = { samples: [], sum: 0 };\n"
-                                   "      if (Number.isFinite(value)) {\n"
-                                   "        %2.samples.push(value); %2.sum += value;\n"
-                                   "        while (%2.samples.length > n) %2.sum -= %2.samples.shift();\n"
-                                   "        value = %2.sum / %2.samples.length;\n"
-                                   "      }\n    }\n").arg(stepExpression(step.value), state);
-        } else if (step.op == QLatin1String("lowPass")) {
-            body += QStringLiteral("    { const a = Math.max(0, Math.min(1, Number(%1)));\n"
-                                   "      if (Number.isFinite(value) && Number.isFinite(a)) {\n"
-                                   "        %2 = Number.isFinite(%2) ? %2 + a * (value - %2) : value;\n"
-                                   "        value = %2;\n"
-                                   "      }\n    }\n").arg(stepExpression(step.value), state);
-        } else if (step.op == QLatin1String("highPass")) {
-            body += QStringLiteral("    { const a = Math.max(0, Math.min(1, Number(%1)));\n"
-                                   "      if (Number.isFinite(value) && Number.isFinite(a)) {\n"
-                                   "        if (!%2 || !Number.isFinite(%2.x)) %2 = { x: value, y: 0 };\n"
-                                   "        else %2 = { x: value, y: a * (%2.y + value - %2.x) };\n"
-                                   "        value = %2.y;\n"
-                                   "      }\n    }\n").arg(stepExpression(step.value), state);
-        } else {
-            body += QStringLiteral("    value = value %1 %2;\n")
-                        .arg(step.op, stepExpression(step.value));
-        }
-    }
-    if (m_conditionEnabled->isChecked()) {
-        body += QStringLiteral("    if (value %1 %2) {\n")
-                    .arg(m_conditionOp->currentData().toString(),
-                         stepExpression(m_conditionValue->currentText()));
-        body += QStringLiteral("        value = %1;\n")
-                    .arg(stepExpression(m_trueValue->currentText()));
-        body += QStringLiteral("    } else {\n");
-        body += QStringLiteral("        value = %1;\n")
-                    .arg(stepExpression(m_falseValue->currentText()));
-        body += QStringLiteral("    }\n");
-    }
-    body += QStringLiteral("    return value;\n}\n");
-    body += QStringLiteral("tick.sampleRate = %1;\n").arg(int(m_sampleRate->value()));
-
-    const QByteArray graphJson = QJsonDocument(graph).toJson(QJsonDocument::Compact).toBase64();
-    const QByteArray hash = QCryptographicHash::hash(body.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return QStringLiteral("// velix-graph: ") + QString::fromLatin1(graphJson) + QLatin1Char('\n')
-           + QStringLiteral("// velix-graph-hash: ") + QString::fromLatin1(hash) + QLatin1Char('\n')
-           + body;
+    return FunctionDefinition::graphCode(graph);
 }
 
 bool VirtualChannelGraphEditor::applyCode(const QString &text)
 {
-    QStringList bodyLines;
-    QString graphText;
-    QString hashText;
-    const QStringList lines = text.split(QLatin1Char('\n'));
-    for (const QString &line : lines) {
-        if (line.startsWith(QLatin1String(kGraphPrefix)))
-            graphText = line.mid(int(qstrlen(kGraphPrefix)));
-        else if (line.startsWith(QLatin1String(kHashPrefix)))
-            hashText = line.mid(int(qstrlen(kHashPrefix)));
-        else
-            bodyLines.append(line);
-    }
-    if (graphText.isEmpty() || hashText.isEmpty())
+    const QJsonObject graph = FunctionDefinition::graphOf(text);
+    if (graph.isEmpty())
         return false;
-    const QString body = bodyLines.join(QLatin1Char('\n'));
-
-    const QByteArray actualHash =
-        QCryptographicHash::hash(body.toUtf8(), QCryptographicHash::Sha256).toHex();
-    if (actualHash != hashText.toLatin1())
-        return false;
-
-    QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(QByteArray::fromBase64(graphText.toLatin1()), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return false;
-    const QJsonObject graph = document.object();
 
     m_loading = true;
     const int sourceIndex = m_source->findData(graph.value(QStringLiteral("source")).toString());

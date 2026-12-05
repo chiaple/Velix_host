@@ -18,12 +18,10 @@
 #include "data/functionscript.h"
 
 class ChannelStore;
-class ScriptWatchdog;
 
-// function：一段 JavaScript(function tick(ctx))，执行一次，返回一个数(一路输出)或 {key: 值}(多路输出)，
-// 每路输出是 ChannelStore 里的一个通道。
-//   - 有设备数据时跟着每一帧算；没有设备数据时每 20 ms 按经过的时间、以 tick.sampleRate(默认 1000 Hz)补帧
-//   - 脚本放在看门狗(ScriptWatchdog)下执行，超过 100 ms 就打断，这个 function 暂停并发 functionStateChanged
+// function：一组公式(C++ 字节码，见 data/formula.h)，每帧算一次，每路输出是 ChannelStore 里的一个通道。
+//   - 有设备数据时跟着每一帧算；没有设备数据时每 20 ms 按经过的时间、以采样率(默认 1000 Hz)补帧
+//   - 编译不过的(包括旧版 JavaScript 写的)暂停，配置留着，发 functionStateChanged
 //   - 「最长延时」(setMaxDelayMs)：0 是当场算(界面等它算完)；大于 0 时放到后台线程算，界面不等，
 //     输出晚一点写回去再发 framesReady。后台跟不上、排队超过最长延时的帧不算(输出留空，发 framesSkipped)
 //   - 输出通道的编号跟着数据中心调整(virtualChannelRemoved / virtualChannelInserted)：删了别的通道也不会写错地方
@@ -148,7 +146,6 @@ private:
     void rebuildColumnsCache(int staticWidth);
 
     ChannelStore *m_store;
-    std::unique_ptr<ScriptWatchdog> m_watchdog;
     std::vector<std::unique_ptr<Runtime>> m_functions;
     std::function<FunctionVariables()> m_variableSource;
     FunctionVariables m_variables;  // 这一批帧用的变量快照

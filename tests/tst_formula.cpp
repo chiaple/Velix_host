@@ -101,6 +101,8 @@ void TestFormula::arithmetic()
     QCOMPARE(eval1(QStringLiteral("round(deg(pi))")), 180.0);
     QCOMPARE(eval1(QStringLiteral("y = 1 +\n  (2 *\n 3)  # 行尾是运算符、括号里可以换行")), 7.0);
     QVERIFY(!compileError(QStringLiteral("y = 1\n+ 2")).isEmpty());  // 换行后再写运算符不算接着上一行
+    QCOMPARE(eval1(QStringLiteral("y = 2\ny = y * 3\ny")), 6.0);  // 赋过值的，最后一行可以只写名字(图形编辑器生成的格式)
+    QVERIFY(!compileError(QStringLiteral("y = 2\ny * 3")).isEmpty());   // 赋过值又写公式：不清楚要哪个，报错
 }
 
 void TestFormula::channelsAndLocals()
@@ -178,6 +180,20 @@ void TestFormula::filters()
     QVERIFY(out[3] > 0.5 && out[3] <= 1.0);   // 卡尔曼往 1 收敛
     QVERIFY(std::abs(out[4]) < 1e-3);          // 高通：直流衰减掉
 
+    // 按系数平滑 / 高通(图形编辑器的「一阶低通」「一阶高通」)
+    FormulaProgram smooth;
+    QVERIFY(smooth.compile(QStringLiteral("a = smooth(x, 0.5)\nb = smoothhp(x, 0.5)"), {QStringLiteral("a"), QStringLiteral("b")}));
+    double s[2] = {};
+    const float steps[] = {0.0f, 1.0f, 1.0f};
+    QList<double> lows, highs;
+    for (int i = 0; i < 3; ++i) {
+        smooth.evaluate(columns, &steps[i], 1, i / 10.0, 10.0, i, nullptr, s);
+        lows.append(s[0]);
+        highs.append(s[1]);
+    }
+    QCOMPARE(lows, (QList<double>{0.0, 0.5, 0.75}));
+    QCOMPARE(highs, (QList<double>{0.0, 0.5, 0.25}));
+
     // 没有值的帧不进状态，输出沿用
     const float nan = std::nanf("");
     program.evaluate(columns, &nan, 1, 1.0, 1000.0, 1000, nullptr, out);
@@ -210,6 +226,7 @@ void TestFormula::windows()
     QCOMPARE(out[2], 8.0);  // 最近 3 个：8 3 3
     QCOMPARE(out[3], 3.0);
     QCOMPARE(delayed, (QList<double>{1, 1, 1, 5, 2, 8}));  // 前两帧还不够，取最早的值
+    QCOMPARE(eval1(QStringLiteral("sum(2) + sum(3)")), 5.0);  // 两处各有一份状态
 }
 
 void TestFormula::spectrum()

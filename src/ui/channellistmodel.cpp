@@ -220,7 +220,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
     const int functionIndex = m_functions ? m_functions->functionForOutputChannel(channelRow) : -1;
     const QString failure = functionIndex >= 0 ? m_functions->functionError(functionIndex) : QString();
     if (!failure.isEmpty() && role == Qt::ToolTipRole)
-        return tr("脚本已暂停：%1\n点击「脚本出错」直接编辑，右键可重新运行").arg(failure);
+        return tr("function 已暂停：%1\n点击「公式有误」直接编辑，右键可重新运行").arg(failure);
     const bool disabled = functionIndex >= 0 && failure.isEmpty() && !m_functions->functionEnabled(functionIndex);
     if (disabled && role == Qt::ToolTipRole && index.column() == ValueColumn)
         return tr("function「%1」已停用，右键「启用 function」接着算").arg(m_functions->definition(functionIndex).name);
@@ -276,7 +276,7 @@ QVariant ChannelListModel::data(const QModelIndex &index, int role) const
             return Theme::color(QStringLiteral("mutedText"));  // 停用的、静态通道上次的值：灰色
         if (role == Qt::DisplayRole) {
             if (!failure.isEmpty())
-                return tr("脚本出错");
+                return tr("公式有误");
             if (disabled)
                 return tr("已停用");
             const float value = m_store->latestValue(channelRow);

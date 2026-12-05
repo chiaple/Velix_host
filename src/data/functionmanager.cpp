@@ -17,7 +17,6 @@
 
 #include "data/channelstore.h"
 #include "data/functionscript.h"
-#include "data/scriptwatchdog.h"
 
 struct FunctionManager::Runtime
 {
@@ -36,7 +35,6 @@ struct FunctionManager::Runtime
 // state 只在后台线程里碰
 struct FunctionManager::WorkerState
 {
-    std::unique_ptr<ScriptWatchdog> watchdog;
     QHash<quint64, std::shared_ptr<FunctionScript>> scripts;
     QHash<quint64, int> outputCounts;
     QSet<quint64> failed;  // 出过错的：不再跑，等主线程换新的
@@ -98,7 +96,6 @@ constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 FunctionManager::FunctionManager(ChannelStore *store, QObject *parent)
     : QObject(parent)
     , m_store(store)
-    , m_watchdog(std::make_unique<ScriptWatchdog>())
 {
     m_clock.start();
     // 定时器只负责唤醒；按经过的时间补齐样本，10 kHz 也不需要每 0.1 ms 唤醒一次
@@ -163,22 +160,15 @@ void FunctionManager::startWorker()
     m_worker->object->moveToThread(&m_worker->thread);
     m_worker->thread.setObjectName(QStringLiteral("function"));
     m_worker->thread.start();
-    // 看门狗在后台线程里建：它打断的引擎都住在那里
-    const auto state = m_worker->state;
-    QMetaObject::invokeMethod(m_worker->object, [state] { state->watchdog = std::make_unique<ScriptWatchdog>(); },
-                              Qt::BlockingQueuedConnection);
 }
 
 void FunctionManager::stopWorker()
 {
     if (!m_worker)
         return;
-    // 脚本(JS 引擎)要在建它的线程里删
+    // 编译好的 function 在建它的线程里删
     const auto state = m_worker->state;
-    QMetaObject::invokeMethod(m_worker->object, [state] {
-        state->scripts.clear();
-        state->watchdog.reset();
-    }, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(m_worker->object, [state] { state->scripts.clear(); }, Qt::BlockingQueuedConnection);
     m_worker->thread.quit();
     m_worker->thread.wait();
     delete m_worker->object;
@@ -247,7 +237,7 @@ bool FunctionManager::compileScript(const FunctionDefinition &definition, Runtim
     }
     if (!m_worker) {
         runtime.script = std::make_unique<FunctionScript>();
-        const bool ok = runtime.script->compile(definition, *m_watchdog, error);
+        const bool ok = runtime.script->compile(definition, error);
         runtime.sampleRate = runtime.script->sampleRate();
         if (!ok)
             runtime.script.reset();
@@ -260,7 +250,7 @@ bool FunctionManager::compileScript(const FunctionDefinition &definition, Runtim
     const quint64 id = runtime.id;
     QMetaObject::invokeMethod(m_worker->object, [&, state, id] {
         auto script = std::make_shared<FunctionScript>();
-        ok = script->compile(definition, *state->watchdog, &message);
+        ok = script->compile(definition, &message);
         sampleRate = script->sampleRate();
         if (ok) {
             state->scripts.insert(id, script);
@@ -695,16 +685,15 @@ void FunctionManager::run(int functionIndex, qint64 frame, double time, double r
         return;
     QElapsedTimer clock;
     clock.start();
-    QString error;
-    const bool ok = runtime.script->run(*m_watchdog, frame, time, rate, columns, row, &m_variables, &error,
+    const bool ok = runtime.script->run(frame, time, rate, columns, row, &m_variables,
                                         [&runtime, &write](int output, float value) {
         if (output < runtime.outputIndices.size() && runtime.outputIndices.at(output) >= 0)
             write(runtime.outputIndices.at(output), value);
     });
     runtime.busyNs += clock.nsecsElapsed();
     if (!ok) {
-        runtime.error = error;
-        emit functionStateChanged(functionIndex, runtime.error);  // 暂停，等用户改好代码(updateFunction 会恢复)
+        runtime.error = tr("function 未能编译");
+        emit functionStateChanged(functionIndex, runtime.error);  // 暂停，等用户改好(updateFunction 会恢复)
     }
 }
 
@@ -915,16 +904,15 @@ FunctionManager::Result FunctionManager::compute(WorkerState &state, const Job &
                         values = QList<float>(qsizetype(frames) * outputs, kNaN);
                     QElapsedTimer clock;
                     clock.start();
-                    QString error;
-                    const bool ok = script->run(*state.watchdog, job.firstFrame + fi, job.times.at(fi), job.rate,
-                                                job.idle ? nullptr : &job.columns, row, &job.variables, &error,
+                    const bool ok = script->run(job.firstFrame + fi, job.times.at(fi), job.rate,
+                                                job.idle ? nullptr : &job.columns, row, &job.variables,
                                                 [&values, fi, outputs](int output, float value) {
                         values[qsizetype(fi) * outputs + output] = value;
                     });
                     result.busyNs[id] += clock.nsecsElapsed();
                     if (!ok) {
                         state.failed.insert(id);
-                        result.errors.insert(id, error);
+                        result.errors.insert(id, QCoreApplication::translate("FunctionManager", "function 未能编译"));
                     }
                 }
                 done = fi + 1;

@@ -744,22 +744,6 @@ void TestExtensionHost::nmeaExample()
     QVERIFY2(call.error.contains("HDOP"), qPrintable(call.error));
     call = check({{"minSatellites", "4"}, {"maxHdop", "2.5"}, {"quality", "RTK 固定解"}});
     QVERIFY2(call.error.contains("当前为单点定位"), qPrintable(call.error));
-
-    // 「距起点距离」：起点是第一个有效点；纬度差 0.001° ≈ 111.2 m；速度低于 1 km/h 不累计里程
-    FunctionDefinition function;
-    QVERIFY2(Extension::toFunctionDefinition(manifest, manifest.contributes.functions.first(), &function, &error), qPrintable(error));
-    QCOMPARE(function.outputs.size(), 2);
-    ScriptWatchdog watchdog;
-    FunctionScript script;
-    QVERIFY2(script.compile(function, watchdog, &error), qPrintable(error));
-    QList<double> out;
-    QVERIFY2(script.tryOnce(watchdog, 0, {{"纬度", 31.0}, {"经度", 121.0}, {"速度", 5.0}}, &out, &error), qPrintable(error));
-    QCOMPARE(out, (QList<double>{0, 0}));
-    QVERIFY(script.tryOnce(watchdog, 1, {{"纬度", 31.001}, {"经度", 121.0}, {"速度", 5.0}}, &out, &error));
-    QVERIFY2(std::abs(out[0] - 111.19) < 0.1 && std::abs(out[1] - 111.19) < 0.1, qPrintable(QString::number(out[0])));
-    QVERIFY(script.tryOnce(watchdog, 2, {{"纬度", 31.002}, {"经度", 121.0}, {"速度", 0.2}}, &out, &error));
-    QVERIFY(std::abs(out[0] - 222.39) < 0.1);
-    QVERIFY(std::abs(out[1] - 111.19) < 0.1);  // 静止漂移不算里程
 }
 
 void TestExtensionHost::multiFileRequireAndSandbox()

@@ -428,7 +428,7 @@ struct FormulaProgram::Instruction
 
 struct FormulaProgram::State
 {
-    enum Kind { Lowpass, Highpass, Avg, Rms, WindowMax, WindowMin, Delay, Diff, Integral, Kalman, PeakFreq, FftAmp, Noise };
+    enum Kind { Lowpass, Highpass, Smooth, SmoothHigh, Avg, Rms, WindowMax, WindowMin, Delay, Diff, Integral, Sum, Kalman, PeakFreq, FftAmp, Noise };
     Kind kind = Lowpass;
     int n = 0;
     std::vector<double> buffer;
@@ -502,6 +502,27 @@ struct FormulaProgram::State
             prev = x;
             return y;
         }
+        case Smooth: {  // 按系数平滑：y += a(x - y)，a 越小越平滑
+            const double a = qBound(0.0, args[1], 1.0);
+            if (!started) {
+                y = x;
+                started = true;
+            } else if (!std::isnan(a)) {
+                y += a * (x - y);
+            }
+            return y;
+        }
+        case SmoothHigh: {  // 按系数高通：y = a(y + x - 上一个 x)
+            const double a = qBound(0.0, args[1], 1.0);
+            if (!started) {
+                started = true;
+                y = 0.0;
+            } else if (!std::isnan(a)) {
+                y = a * (y + x - prev);
+            }
+            prev = x;
+            return y;
+        }
         case Avg:
         case Rms: {
             const double v = kind == Rms ? x * x : x;
@@ -559,6 +580,10 @@ struct FormulaProgram::State
             prev = x;
             return y;
         }
+        case Sum:
+            started = true;
+            y += x;
+            return y;
         case Kalman: {
             const double q = argc > 1 ? args[1] : 1e-3;
             const double r = argc > 2 ? args[2] : 0.1;
@@ -653,6 +678,8 @@ const QHash<QString, StatefulSpec> &statefulTable()
     static const QHash<QString, StatefulSpec> table = {
         {QStringLiteral("lowpass"), {K::Lowpass, 2, 2, -1}},
         {QStringLiteral("highpass"), {K::Highpass, 2, 2, -1}},
+        {QStringLiteral("smooth"), {K::Smooth, 2, 2, -1}},
+        {QStringLiteral("smoothhp"), {K::SmoothHigh, 2, 2, -1}},
         {QStringLiteral("avg"), {K::Avg, 2, 2, 1}},
         {QStringLiteral("rms"), {K::Rms, 2, 2, 1}},
         {QStringLiteral("wmax"), {K::WindowMax, 2, 2, 1}},
@@ -660,6 +687,7 @@ const QHash<QString, StatefulSpec> &statefulTable()
         {QStringLiteral("delay"), {K::Delay, 2, 2, 1}},
         {QStringLiteral("diff"), {K::Diff, 1, 1, -1}},
         {QStringLiteral("integral"), {K::Integral, 1, 1, -1}},
+        {QStringLiteral("sum"), {K::Sum, 1, 1, -1}},
         {QStringLiteral("kalman"), {K::Kalman, 1, 3, -1}},
         {QStringLiteral("peakfreq"), {K::PeakFreq, 2, 2, 1}},
         {QStringLiteral("fftamp"), {K::FftAmp, 3, 3, 1}},
@@ -1026,6 +1054,7 @@ bool FormulaProgram::compile(const QString &source, const QStringList &outputKey
     {
         size_t codeEnd;
         int line;
+        bool justName;  // 只写了一个名字(比如最后一行写 value)
     };
     std::vector<Bare> bare;  // 没写等号的公式(只有一路输出时当作那一路)
     while (parser.peek().kind != Token::End) {
@@ -1086,17 +1115,19 @@ bool FormulaProgram::compile(const QString &source, const QStringList &outputKey
                 return finish(false);
             }
             if (targets.isEmpty())
-                bare.push_back({compiler.code.size(), statementLine});
+                bare.push_back({compiler.code.size(), statementLine, node->kind == Node::Name});
             else
                 compiler.store(targets.first());
         }
         assigned += targets;
     }
 
-    // 没写等号的公式：只有一路输出、且这一路没赋过值时，最后一个就是它
+    // 没写等号的公式：只有一路输出、且这一路没赋过值时，最后一行就是它。
+    // 赋过值的，最后一行只写一个名字也行(图形编辑器生成的：value = …，最后一行 value)
     if (!bare.empty()) {
-        const bool usable = outputKeys.size() == 1 && !assigned.contains(outputKeys.first()) && bare.size() == 1
-                            && bare.front().codeEnd == compiler.code.size();
+        const bool usable = outputKeys.size() == 1 && bare.size() == 1
+                            && bare.front().codeEnd == compiler.code.size()
+                            && (!assigned.contains(outputKeys.first()) || bare.front().justName);
         if (!usable) {
             message = outputKeys.size() == 1 ? tr("此行没有赋值，请写成「%1 = 公式」").arg(outputKeys.first())
                                              : tr("此行没有赋值，多路输出时每行要写成「输出名 = 公式」");
@@ -1377,9 +1408,12 @@ QList<FormulaProgram::FunctionInfo> FormulaProgram::functionHelp()
         {QStringLiteral("clamp"), QStringLiteral("clamp(x, 下限, 上限)"), tr("限幅"), math},
         {QStringLiteral("lowpass"), QStringLiteral("lowpass(x, 截止频率)"), tr("一阶低通滤波，截止频率单位 Hz"), filter},
         {QStringLiteral("highpass"), QStringLiteral("highpass(x, 截止频率)"), tr("一阶高通滤波，截止频率单位 Hz"), filter},
+        {QStringLiteral("smooth"), QStringLiteral("smooth(x, 系数)"), tr("按系数平滑(一阶低通)：系数 0 ~ 1，越小越平滑"), filter},
+        {QStringLiteral("smoothhp"), QStringLiteral("smoothhp(x, 系数)"), tr("按系数的一阶高通：系数 0 ~ 1，越接近 1 保留的低频越多"), filter},
         {QStringLiteral("kalman"), QStringLiteral("kalman(x, q, r)"), tr("一维卡尔曼滤波：q 过程噪声，r 测量噪声(默认 0.001、0.1)"), filter},
         {QStringLiteral("diff"), QStringLiteral("diff(x)"), tr("变化率(每秒)"), filter},
         {QStringLiteral("integral"), QStringLiteral("integral(x)"), tr("对时间积分(梯形法)"), filter},
+        {QStringLiteral("sum"), QStringLiteral("sum(x)"), tr("从开始到现在的累加和；sum(1) 即已计算的帧数"), window},
         {QStringLiteral("avg"), QStringLiteral("avg(x, 点数)"), tr("最近若干点的平均值"), window},
         {QStringLiteral("rms"), QStringLiteral("rms(x, 点数)"), tr("最近若干点的有效值"), window},
         {QStringLiteral("wmax"), QStringLiteral("wmax(x, 点数)"), tr("最近若干点的最大值；wmin(x, 点数) 最小值"), window},

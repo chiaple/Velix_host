@@ -360,7 +360,7 @@ void TestRecording::replayPreservesVirtualTime()
     for (double speed : {0.0, 2.0}) {
         ChannelStore store(100);
         FunctionManager manager(&store);
-        QVERIFY(addSingle(manager, "time", "s", Qt::red, "function tick(ctx) { return ctx.time; }"));
+        QVERIFY(addSingle(manager, "time", "s", Qt::red, "t"));
         manager.setInputTimestamp(0.0);
         StreamDecoder decoder;
         ReplaySource source;

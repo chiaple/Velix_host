@@ -235,7 +235,7 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("get_functions_and_protocols"),
-            QStringLiteral("Read all JavaScript signal processing functions (definitions, outputs, enabled, errors), custom protocol definitions, and channel send profiles."),
+            QStringLiteral("Read all signal processing functions (formula definitions, outputs, enabled, errors), custom protocol definitions, and channel send profiles."),
             makeSchema({}),
             false,
         },
@@ -385,7 +385,7 @@ QList<ToolSpec> defaultTools()
             true,
         },
 
-        // ---- 通道、JS Function、自定义协议、通道发送、时间轴与触发 ----
+        // ---- 通道、function(公式)、自定义协议、通道发送、时间轴与触发 ----
         {
             QStringLiteral("manage_channels"),
             QStringLiteral("Manage channels, aliases, units, static channels, data clearing, and channel profiles. "
@@ -403,14 +403,22 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("manage_function"),
-            QStringLiteral("Create, edit, enable/disable, restart, or remove JavaScript signal processing functions (FunctionDefinition JSON). "
-                           "action: add | update | remove | set_enabled | restart."),
+            QStringLiteral("Create, edit, enable/disable, restart, or remove signal processing functions (FunctionDefinition JSON). "
+                           "action: add | update | remove | set_enabled | restart. "
+                           "code is a FORMULA compiled to native code (NOT JavaScript): one statement per line, 'output_key = expression'; "
+                           "with one output a bare expression is allowed. Channels by name (write [name with spaces]); "
+                           "t = time (s), frame, rate; operators + - * / % ^ < <= > >= == != && || ! ?:; "
+                           "functions: abs sqrt exp ln log10 sin cos tan asin acos atan atan2 pow hypot deg rad round floor ceil min max clamp if, "
+                           "lowpass(x,fc_Hz) highpass(x,fc_Hz) smooth(x,a) kalman(x,q,r) diff(x) integral(x) sum(x) avg(x,N) rms(x,N) wmax(x,N) wmin(x,N) delay(x,N) "
+                           "peakfreq(x,N) fftamp(x,N,f) sine(f,amp,phase_deg) square triangle sawtooth noise(amp) var(\"name\"); "
+                           "C++ processor plugins: a, b = plugin(\"type\", '{json params}', inputs...). N must be a literal integer. "
+                           "Example: Ialpha = (2*A - B - C)/3\\nIbeta = (B - C)/sqrt(3)"),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: add, update, remove, set_enabled, restart"))},
                 {QStringLiteral("index"), intProp(QStringLiteral("Function index (0-based)"))},
                 {QStringLiteral("id"), stringProp(QStringLiteral("Function ID or name"))},
                 {QStringLiteral("enabled"), boolProp(QStringLiteral("For set_enabled"))},
-                {QStringLiteral("definition"), objProp(QStringLiteral("FunctionDefinition JSON: {name, code, outputs:[{key,name,unit,color}], enabled, runMode:'follow'|'generate', sampleRate, everyFrames, everyMs}"))},
+                {QStringLiteral("definition"), objProp(QStringLiteral("FunctionDefinition JSON: {name, code (formula), outputs:[{key,name,unit,color}], enabled, runMode:'input'|'generate', sampleRate, everyFrames, everyMs}"))},
             }, {QStringLiteral("action")}),
             true,
         },
@@ -1338,7 +1346,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         return {false, QStringLiteral("Unknown manage_channels action: %1").arg(action)};
     }
 
-    // 21. JS function 信号处理
+    // 21. function(公式)信号处理
     if (name == QLatin1String("manage_function")) {
         if (!host.functions)
             return {false, QStringLiteral("FunctionManager is unavailable.")};
@@ -1354,10 +1362,16 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
             }
             return -1;
         };
+        // AI 写的都是公式(没写 language 时不能当成旧版 JavaScript)
+        auto definitionArg = [&args] {
+            QJsonObject object = args.value(QStringLiteral("definition")).toObject();
+            object.insert(QStringLiteral("language"), QStringLiteral("formula"));
+            return object;
+        };
         if (action == QLatin1String("add")) {
             FunctionDefinition def;
             QString err;
-            if (!FunctionDefinition::fromJson(args.value(QStringLiteral("definition")).toObject(), &def, &err))
+            if (!FunctionDefinition::fromJson(definitionArg(), &def, &err))
                 return {false, err};
             if (!host.functions->addFunction(def, &err))
                 return {false, err};
@@ -1369,7 +1383,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         if (action == QLatin1String("update")) {
             FunctionDefinition def;
             QString err;
-            if (!FunctionDefinition::fromJson(args.value(QStringLiteral("definition")).toObject(), &def, &err))
+            if (!FunctionDefinition::fromJson(definitionArg(), &def, &err))
                 return {false, err};
             if (!host.functions->updateFunction(idx, def, &err))
                 return {false, err};
@@ -1862,7 +1876,7 @@ QString defaultSystemPrompt()
         "connecting/configuring any data source & protocol, dragging/resizing/rearranging/adding/configuring workspace pages and tiles (240 columns x 5px rows), "
         "fetching HTTP/HTTPS APIs and downloading files/images to disk (http_request), reading/writing local files (manage_local_files), "
         "applying downloaded background images (control_ui_and_settings action='set_theme'), "
-        "managing commands & loops, channels/aliases/units/JS functions/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
+        "managing commands & loops, channels/aliases/units/formula functions/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "
         "recording/file transfers/CSV export, automation flows/rules/variables/profiles, and UI theme/layout/settings.\n"
         "Best practices:\n"
         "- Call get_workspace_layout before editing or arranging tiles so you know page indices, visibleRows, tile indices, and tile types.\n"

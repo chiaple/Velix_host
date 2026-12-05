@@ -52,12 +52,12 @@ void TestPerformance::functionsPerSecondOfData()
     store.applyMeta(meta);
     const auto follow = FunctionDefinition::RunMode::FollowInput;
     QVERIFY(addSingle(functions, "sum", "V", Qt::red,
-                      "function tick(ctx) { return ctx.value('CH0') + ctx.value('CH1'); }", nullptr, follow));
+                      "CH0 + CH1", nullptr, follow));
     QVERIFY(addSingle(functions, "filter", "V", Qt::green,
-                      "function tick(ctx) { var s = ctx.state; s.y = (s.y || 0) * 0.9 + ctx.value('CH2') * 0.1; return s.y; }",
+                      "smooth(CH2, 0.1)",
                       nullptr, follow));
     QVERIFY(addSingle(functions, "power", "W", Qt::blue,
-                      "function tick(ctx) { return ctx.value('CH3') * ctx.value('CH4'); }", nullptr, follow));
+                      "CH3 * CH4", nullptr, follow));
     functions.setInputTimestamp(0);
 
     // 先跑一小批让 JS 引擎热起来(第一次调用要编译)
@@ -138,7 +138,7 @@ void TestPerformance::channelRulesPerFrame()
     QVERIFY2(ms < 500, qPrintable(QString::number(ms)));
 }
 
-// 「持续生成」的 function 脚本很慢(一次几毫秒)：没有设备数据时补一秒的帧要算好几秒，
+// 「持续生成」的 function 很慢(一次几毫秒，比如调用了很重的信号处理插件)：没有设备数据时补一秒的帧要算好几秒，
 // 这段时间又欠下更多要补的，以前程序就一直卡死在补帧里。现在每次补帧最多花 10 ms，剩下的跳过
 void TestPerformance::slowGenerateFunctionDoesNotFreeze()
 {
@@ -146,13 +146,13 @@ void TestPerformance::slowGenerateFunctionDoesNotFreeze()
     ChannelStore store(20000);
     FunctionManager functions(&store);
     QVERIFY(addSingle(functions, "slow", "", Qt::red,
-                      "function tick(ctx) { var s = 0; for (var i = 0; i < 20000; i++) s += Math.sin(i); return s; }"));
+                      slowFormula(3, QStringLiteral("1"))));
     const double start = functions.currentTime();
     QElapsedTimer clock;
     clock.start();
     functions.advanceIdleTo(start + 1.0);  // 欠了一秒(1000 帧)
     const qint64 ms = clock.elapsed();
-    qInfo().noquote() << QStringLiteral("慢脚本补一秒的帧：用了 %1 ms，补了 %2 帧").arg(ms).arg(store.totalFrames());
+    qInfo().noquote() << QStringLiteral("慢 function 补一秒的帧：用了 %1 ms，补了 %2 帧").arg(ms).arg(store.totalFrames());
     QVERIFY2(ms < 500, qPrintable(QString::number(ms)));
     QVERIFY(store.totalFrames() > 0);
     QVERIFY(store.totalFrames() < 1000);
@@ -165,7 +165,7 @@ void TestPerformance::busyTimeReported()
     ChannelStore store(2000);
     FunctionManager functions(&store);
     store.applyMeta({{QStringLiteral("A"), QStringLiteral("V")}});
-    QVERIFY(addSingle(functions, "滤波", "V", Qt::red, "function tick(ctx) { return ctx.value('A') * 2; }", nullptr,
+    QVERIFY(addSingle(functions, "滤波", "V", Qt::red, "A * 2", nullptr,
                       FunctionDefinition::RunMode::FollowInput));
     const QList<QList<float>> frames = makeFrames(200, 1);
     store.appendFrames(frames);

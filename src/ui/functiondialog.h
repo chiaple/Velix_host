@@ -10,7 +10,6 @@
 class ChannelStore;
 class CodeEditor;
 class FunctionScript;
-class ScriptWatchdog;
 class QTimer;
 class FunctionManager;
 class VirtualChannelGraphEditor;
@@ -26,8 +25,8 @@ class QLabel;
 class QWidget;
 
 // 新建 / 编辑 function：界面上只有这一个入口。
-// 默认一路输出(名称、单位、图形 / 代码，脚本返回一个数)；点「＋ 多路输出」后显示输出表，
-// 脚本返回 {key: 值}，每个 key 一个通道。
+// 默认一路输出(名称、单位、图形 / 公式，只写一个公式)；点「＋ 多路输出」后显示输出表，
+// 每路输出在公式里写成「名字 = 公式」，每个名字一个通道。
 class FunctionDialog : public QDialog
 {
     Q_OBJECT
@@ -37,7 +36,7 @@ public:
     FunctionDialog(ChannelStore *store, FunctionManager *functions, int index = -1, QWidget *parent = nullptr);
     ~FunctionDialog() override;
 
-    // 「示例」菜单里的代码：标题、代码、输出(一路时只有一个)
+    // 「示例」菜单里的公式：标题、公式、输出(一路时只有一个)
     struct Example
     {
         QString title;
@@ -45,9 +44,6 @@ public:
         QList<FunctionOutput> outputs;
     };
     static QList<Example> examples();
-    // 扩展提供的 function(#9)：列在「示例」菜单下面
-    static void setExtensionExamples(const QList<Example> &examples);
-    static QList<Example> extensionExamples();
     void applyExample(const Example &example);
 
 private:
@@ -85,6 +81,7 @@ private:
     QWidget *m_paceRow = nullptr;       // 计算频率(只有跟随输入时显示)
     QComboBox *m_pace = nullptr;        // 每一帧 / 每隔几帧 / 每隔一段时间
     QSpinBox *m_paceValue = nullptr;    // 几帧，或者多少毫秒
+    QSpinBox *m_sampleRate = nullptr;   // 持续生成的采样率(图形模式在图形里设)
     int m_manualRunMode = 0;  // 用户在代码模式下选的(下拉框的下标)，切回图形再切出来时还原
     bool m_runModeFromGraph = false;  // 上一次是不是按图形定的：图形代码被手改时沿用图形定的方式，不跳回默认
     QPushButton *m_multiButton = nullptr;
@@ -97,7 +94,6 @@ private:
     QTimer *m_checkTimer = nullptr;
     QTableWidget *m_trialInputs = nullptr;
     QLabel *m_trialResult = nullptr;
-    std::unique_ptr<ScriptWatchdog> m_trialWatchdog;
     std::unique_ptr<FunctionScript> m_trialScript;
     QString m_trialKey;  // 编好的「试一下」脚本对应的代码 + 输出；变了就重新编
     int m_trialRuns = 0;

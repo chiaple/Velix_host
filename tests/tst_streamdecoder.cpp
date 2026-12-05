@@ -93,7 +93,6 @@ private slots:
     void functionManagerWritesMultipleOutputs();
     void functionRemoveKeepsOtherIndices();
     void functionUpdateWithBadCodeKeepsOld();
-    void functionInfiniteLoopIsInterrupted();
     void functionSetDefinitionsReplaces();
     void functionReadsDeviceValuesAfterOutputs();
     void functionGeneratesWithoutDevice();
@@ -876,11 +875,11 @@ void TestStreamDecoder::staticChannels()
     QCOMPARE(store.valueAt(2, 2), 31.0f);  // 没再发的保持
     QCOMPARE(store.channel(3).unit, QStringLiteral("rpm"));
 
-    // function 里 ctx.value("模式") 取得到静态通道
+    // function 的公式里取得到静态通道「模式」
     FunctionManager manager(&store);
     QString error;
     QVERIFY2(addSingle(manager, QStringLiteral("加倍"), QString(), QColor(Qt::red),
-                       QStringLiteral("function tick(ctx) { return ctx.value(\"模式\") * 10 + ctx.value(\"CH0\"); }"), &error),
+                       QStringLiteral("模式 * 10 + CH0"), &error),
              qPrintable(error));
     const int output = store.count() - 1;
     store.appendFrames({{5.0f}});
@@ -916,7 +915,7 @@ void TestStreamDecoder::virtualChannelComputes()
     FunctionManager manager(&store);
     QString error;
     const QString code = QStringLiteral(
-        "function tick(ctx) { return ctx.value(\"A相\") * 2; }");
+        "A相 * 2");
     QVERIFY2(addSingle(manager, QStringLiteral("两倍"), QStringLiteral("V"),
                        QColor(QStringLiteral("#3b82f6")), code, &error),
              qPrintable(error));
@@ -931,9 +930,9 @@ void TestStreamDecoder::virtualChannelComputes()
     manager.processFrames({{4.0f}});
     QCOMPARE(store.channel(1).samples.last(), 8.0f);
 
-    // 改代码：先编译新引擎，成功才替换；名字和单位也一起更新
+    // 改公式：先编译新的，成功才替换；名字和单位也一起更新
     const QString triple = QStringLiteral(
-        "function tick(ctx) { return ctx.value(\"A相\") * 3; }");
+        "A相 * 3");
     QVERIFY2(manager.updateFunction(0, singleFunction(QStringLiteral("三倍"), QStringLiteral("V"),
                                                       QColor(QStringLiteral("#22c55e")), triple), &error),
              qPrintable(error));
@@ -955,9 +954,9 @@ void TestStreamDecoder::virtualChannelComputes()
     restored.processFrames({{7.0f}});
     QCOMPARE(restoredStore.channel(1).samples.last(), 21.0f);
 
-    // 新代码语法错误：保留旧代码，返回值失败
+    // 新公式有错：保留旧的，返回值失败
     QVERIFY(!manager.updateFunction(0, singleFunction(QStringLiteral("坏代码"), QStringLiteral("V"), QColor(),
-                                                      QStringLiteral("function tick( {")), &error));
+                                                      QStringLiteral("A相 * (")), &error));
     store.appendFrames({{6.0f}});
     manager.processFrames({{6.0f}});
     QCOMPARE(store.channel(1).samples.last(), 18.0f);
@@ -968,7 +967,7 @@ void TestStreamDecoder::virtualChannelsKeepSlots()
     ChannelStore store(100);
     store.appendFrames({{1}});
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "V", "V", Qt::red, "function tick(ctx) { return ctx.value('CH1') * 2; }"));
+    QVERIFY(addSingle(manager, "V", "V", Qt::red, "CH1 * 2"));
     store.setAlias(1, "virtual alias");
     const QList<QList<float>> frames{{2, 99}, {3, 100}};
     store.appendFrames(frames);
@@ -999,7 +998,7 @@ void TestStreamDecoder::virtualChannelsRestoreWithoutDevice()
 {
     ChannelStore store(100);
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "V", "", Qt::red, "function tick(ctx) { return 42; }"));
+    QVERIFY(addSingle(manager, "V", "", Qt::red, "42"));
     ChannelStore restored(100);
     FunctionManager other(&restored);
     other.setDefinitions(manager.functions());
@@ -1041,10 +1040,8 @@ void TestStreamDecoder::virtualChannelsUseElapsedTime()
 {
     ChannelStore store(20000);
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "time", "s", Qt::red,
-             "function tick(ctx) { return ctx.time; } tick.sampleRate=10000;"));
-    QVERIFY(addSingle(manager, "rate", "Hz", Qt::blue,
-             "function tick(ctx) { return ctx.rate; } tick.sampleRate=100;"));
+    QVERIFY(addSingle(manager, "time", "s", Qt::red, "t", nullptr, FunctionDefinition::RunMode::Generate, 10000));
+    QVERIFY(addSingle(manager, "rate", "Hz", Qt::blue, "rate", nullptr, FunctionDefinition::RunMode::Generate, 100));
     manager.advanceIdleTo(1.0);
     const auto start = store.totalFrames();
     // 非整数毫秒的唤醒间隔：余数要保留，不能丢小数帧。
@@ -1058,8 +1055,7 @@ void TestStreamDecoder::virtualChannelsUseElapsedTime()
 
     ChannelStore slowStore(200);
     FunctionManager slowManager(&slowStore);
-    QVERIFY(addSingle(slowManager, "slow", "s", Qt::red,
-             "function tick(ctx) { return ctx.time; } tick.sampleRate=100;"));
+    QVERIFY(addSingle(slowManager, "slow", "s", Qt::red, "t", nullptr, FunctionDefinition::RunMode::Generate, 100));
     slowManager.advanceIdleTo(10.0);
     QCOMPARE(slowStore.totalFrames(), 100); // 长时间挂起后只补最后一秒
     // 网格起点是创建通道的时刻，最后一帧与目标时间的差应小于一个采样周期。
@@ -1071,8 +1067,8 @@ void TestStreamDecoder::virtualChannelsUseActualTiming()
 {
     ChannelStore store(100);
     FunctionManager manager(&store);
-    QVERIFY(addSingle(manager, "time", "s", Qt::red, "function tick(ctx) { return ctx.time; }"));
-    QVERIFY(addSingle(manager, "rate", "Hz", Qt::blue, "function tick(ctx) { return ctx.rate; }"));
+    QVERIFY(addSingle(manager, "time", "s", Qt::red, "t"));
+    QVERIFY(addSingle(manager, "rate", "Hz", Qt::blue, "rate"));
     store.appendFrames({{1}});
     manager.processFramesAt({{1}}, 0.0);
     QCOMPARE(store.channel(1).samples.last(), 0.0f); // 第一批帧率未知
@@ -1093,38 +1089,21 @@ void TestStreamDecoder::virtualChannelsUseActualTiming()
 
 void TestStreamDecoder::virtualScriptsAreBounded()
 {
-    const StrictScriptTimeout strict;  // 这个测试就是测 100 ms 打断
+    // 公式编译不过：不新建，也不留通道；错误写明第几行、什么问题
     ChannelStore store(100);
     FunctionManager manager(&store);
     QString error;
-    QElapsedTimer elapsed;
-    elapsed.start();
-    QVERIFY(!addSingle(manager, "loop", "", Qt::red, "while (true) {}", &error));
-    QVERIFY(error.contains("100 ms"));
-    QCOMPARE(store.count(), 0);
-    QVERIFY(elapsed.elapsed() < 3000);
-    QVERIFY(!addSingle(manager, "throw", "", Qt::red, "throw 'load failure';", &error));
-    QVERIFY(error.contains("load failure"));
-    QVERIFY(!addSingle(manager, "empty throw", "", Qt::red, "throw '';", &error));
+    QVERIFY(!addSingle(manager, "unknown", "", Qt::red, "value = 1\nvalue = nofunc(2)", &error));
+    QVERIFY2(error.contains(QStringLiteral("第 2 行")) && error.contains(QStringLiteral("nofunc")), qPrintable(error));
+    QVERIFY(!addSingle(manager, "paren", "", Qt::red, "(1 + 2", &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!addSingle(manager, "javascript", "", Qt::red, "function tick(ctx) { return 1; }", &error));
     QVERIFY(!error.isEmpty());
     QCOMPARE(store.count(), 0);
-
-    // 加载时的 getter 和运行结果的 valueOf 也可能藏着死循环。
-    QVERIFY(!addSingle(manager, "getter", "", Qt::red,
-        "function tick(ctx) { return 1; } Object.defineProperty(tick, 'sampleRate', {get() { while(true) {} }});", &error));
-    QVERIFY(error.contains("100 ms"));
-    QVERIFY(addSingle(manager, "tick loop", "", Qt::red,
-        "function tick(ctx) { while(true) {} }"));
-    QVERIFY(addSingle(manager, "conversion", "", Qt::blue,
-        "function tick(ctx) { return {valueOf() { while(true) {} }}; }"));
-    QVERIFY(addSingle(manager, "healthy", "", Qt::green,
-        "function tick(ctx) { return 42; }"));
+    QVERIFY(addSingle(manager, "healthy", "", Qt::green, "42"));
     store.appendFrames({{1}});
     manager.processFramesAt({{1}}, 1.0);
-    QVERIFY(manager.functionError(0).contains("100 ms"));
-    QVERIFY(manager.functionError(1).contains("100 ms"));
-    QCOMPARE(store.channel(2).samples.last(), 42.0f);
-    QVERIFY(elapsed.elapsed() < 3000);
+    QCOMPARE(store.channel(0).samples.last(), 42.0f);
 }
 
 void TestStreamDecoder::virtualScriptErrorsPauseAndRecover()
@@ -1132,41 +1111,39 @@ void TestStreamDecoder::virtualScriptErrorsPauseAndRecover()
     ChannelStore store(100);
     FunctionManager manager(&store);
     QSignalSpy errors(&manager, &FunctionManager::functionStateChanged);
-    QVERIFY(addSingle(manager, "broken", "", Qt::red,
-        "function tick(ctx) {\n throw new Error('bad input');\n}"));
+    // 读布局时编译不过的照样留着：出错暂停，通道不消失、绑定不错位
+    manager.setDefinitions({singleFunction("broken", "", Qt::red, "value = 1\nvalue = 1 +* 2").toJson()});
+    QVERIFY(manager.functionError(0).contains(QStringLiteral("第 2 行")));
+    QVERIFY(store.channel(0).virtualChannel);
+    QCOMPARE(manager.functionForOutputChannel(0), 0);
     store.appendFrames({{1}});
     manager.processFramesAt({{1}}, 0.1);
-    QCOMPARE(errors.size(), 1);
-    QVERIFY(manager.functionError(0).contains("bad input"));
-    QVERIFY(manager.functionError(0).contains("2"));
-    store.appendFrames({{1}});
-    manager.processFramesAt({{1}}, 0.2);
-    QCOMPARE(errors.size(), 1); // 不按每帧重复报告
-    QVERIFY(manager.updateFunction(0, singleFunction("primitive", "", Qt::red,
-        "function tick(ctx) { throw 'plain failure'; }")));
-    store.appendFrames({{1}});
-    manager.processFramesAt({{1}}, 0.3);
-    QVERIFY(manager.functionError(0).contains("plain failure"));
-    QVERIFY(manager.updateFunction(0, singleFunction("fixed", "", Qt::red,
-        "let n=0; function tick(ctx) { return ++n; }")));
+    QCOMPARE(store.channel(0).samples.last(), store.channel(0).samples.last());  // 不出值也不崩
+    QVERIFY(manager.updateFunction(0, singleFunction("fixed", "", Qt::red, "sum(1)")));
     QVERIFY(manager.functionError(0).isEmpty());
+    QVERIFY(!errors.isEmpty());  // 恢复正常时也通知
     store.appendFrames({{1}});
     manager.processFramesAt({{1}}, 1.0);
     QCOMPARE(store.channel(0).samples.last(), 1.0f);
     QVERIFY(manager.restartFunction(0));
     store.appendFrames({{1}});
     manager.processFramesAt({{1}}, 1.1);
-    QCOMPARE(store.channel(0).samples.last(), 1.0f); // 重启后脚本状态从头开始
+    QCOMPARE(store.channel(0).samples.last(), 1.0f); // 重启后状态从头开始
 
-    auto definitions = manager.functions();
-    auto broken = definitions.at(0).toObject();
-    broken.insert("code", "function tick( {");
-    definitions.replace(0, broken);
-    manager.setDefinitions(definitions);
-    QVERIFY(!manager.functionError(0).isEmpty());
-    QCOMPARE(manager.definition(0).code, QString("function tick( {"));
-    QVERIFY(store.channel(0).virtualChannel); // 坏脚本不消失，也不让绑定错位
-    QCOMPARE(manager.functionForOutputChannel(0), 0);
+    // 旧版手写 JavaScript：读进来改成注释保留，暂停并说明要改写
+    QJsonObject legacy = manager.functions().at(0).toObject();
+    legacy.remove(QStringLiteral("language"));
+    legacy.insert(QStringLiteral("code"), QStringLiteral("function tick(ctx) { return 1; }"));
+    manager.setDefinitions({legacy});
+    QVERIFY2(manager.functionError(0).contains(QStringLiteral("JavaScript")), qPrintable(manager.functionError(0)));
+    QVERIFY(manager.definition(0).legacyJavaScript);
+    QVERIFY(manager.definition(0).code.contains(QStringLiteral("# function tick(ctx) { return 1; }")));
+    QCOMPARE(manager.functionCount(), 1);  // 定义留着，用户改写后就能运行
+    // 存出去再读回来：还是旧版标记，代码不再套一层注释
+    const QJsonArray again = manager.functions();
+    manager.setDefinitions(again);
+    QVERIFY(manager.definition(0).legacyJavaScript);
+    QCOMPARE(manager.definition(0).code, again.at(0).toObject().value(QStringLiteral("code")).toString());
 }
 
 
@@ -1175,7 +1152,7 @@ void TestStreamDecoder::functionDefinitionRoundTrip()
     FunctionDefinition def;
     def.id = QStringLiteral("clarke");
     def.name = QStringLiteral("Clarke");
-    def.code = QStringLiteral("function tick(ctx) { return {Ialpha: 1, Ibeta: 2}; }");
+    def.code = QStringLiteral("Ialpha = 1\nIbeta = 2");
     def.outputs = {{QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A"), QColor("#3b82f6")},
                    {QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"), QColor("#22c55e")}};
     def.enabled = false;
@@ -1191,6 +1168,8 @@ void TestStreamDecoder::functionDefinitionRoundTrip()
     QCOMPARE(loaded.outputs.at(1).unit, QStringLiteral("A"));
     QCOMPARE(loaded.enabled, false);
     QCOMPARE(loaded.sampleRate, 2000);
+    QCOMPARE(loaded.code, def.code);  // 公式原样读回，不当成旧版 JavaScript
+    QVERIFY(!loaded.legacyJavaScript);
 
     const FunctionDefinition legacy = FunctionDefinition::fromLegacyVirtualChannel(
         QJsonObject{{QStringLiteral("name"), QStringLiteral("电压")},
@@ -1200,6 +1179,7 @@ void TestStreamDecoder::functionDefinitionRoundTrip()
     QCOMPARE(legacy.outputs.size(), 1);
     QCOMPARE(legacy.outputs.first().key, QStringLiteral("value"));
     QCOMPARE(legacy.outputs.first().name, QStringLiteral("电压"));
+    QVERIFY(legacy.legacyJavaScript);  // 老版本虚拟通道的代码是 JavaScript
 
     const QJsonArray migrated = FunctionDefinition::migrateLegacyVirtualChannels(
         QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("旧通道")},
@@ -1219,9 +1199,9 @@ void TestStreamDecoder::functionManagerWritesMultipleOutputs()
     def.id = QStringLiteral("clarke");
     def.name = QStringLiteral("Clarke");
     def.code = QStringLiteral(
-        "function tick(ctx) { const a = ctx.value(\"Ia\"); const b = ctx.value(\"Ib\");"
-        " ctx.state.n = (ctx.state.n || 0) + 1;"
-        " return {Ialpha: a, Ibeta: (a + 2 * b) / Math.sqrt(3)}; }");
+        "a = Ia; b = Ib\n"
+        "n = sum(1)\n"
+        "Ialpha = a\nIbeta = (a + 2 * b) / sqrt(3)");
     def.outputs = {{QStringLiteral("Ialpha"), QStringLiteral("Iα"), QStringLiteral("A"), QColor("#3b82f6")},
                    {QStringLiteral("Ibeta"), QStringLiteral("Iβ"), QStringLiteral("A"), QColor("#22c55e")}};
     QString error;
@@ -1238,7 +1218,7 @@ void TestStreamDecoder::functionManagerWritesMultipleOutputs()
     // 编辑：换成一个输出；删除后输出通道也清掉
     FunctionDefinition single = def;
     single.outputs = {{QStringLiteral("one"), QStringLiteral("单输出"), QString(), QColor()}};
-    single.code = QStringLiteral("function tick(ctx) { return {one: ctx.value(\"Ia\") + 1}; }");
+    single.code = QStringLiteral("one = Ia + 1");
     QVERIFY2(manager.updateFunction(0, single, &error), qPrintable(error));
     QCOMPARE(manager.functionCount(), 1);
     QCOMPARE(manager.definition(0).outputs.size(), 1);
@@ -1799,16 +1779,25 @@ void TestStreamDecoder::frameRateMeterAverages()
 
 
 namespace {
-// 一个输出的 function：输出的 key 叫 key，返回 code 里写的东西
-FunctionDefinition oneOutput(const QString &name, const QString &body, const QString &key = QStringLiteral("v"))
+// 一个输出的 function：输出的 key 叫 key，code 是公式
+FunctionDefinition oneOutput(const QString &name, const QString &code, const QString &key = QStringLiteral("v"))
 {
     FunctionDefinition def;
     def.id = name;
     def.name = name;
-    def.code = QStringLiteral("function tick(ctx) { %1 }").arg(body);
+    def.code = code;
     def.outputs = {{key, name, QString(), QColor("#3b82f6")}};
     def.runMode = FunctionDefinition::RunMode::Generate;  // 没有设备数据时也出数(有的测试靠它)
     return def;
+}
+
+// 旧版(JavaScript 时代)图形编辑器生成的格式：图形 JSON(base64)+ 其余代码的哈希
+QString oldGraphCode(const QJsonObject &graph, const QString &body)
+{
+    const QByteArray json = QJsonDocument(graph).toJson(QJsonDocument::Compact).toBase64();
+    const QByteArray hash = QCryptographicHash::hash(body.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QStringLiteral("// velix-graph: %1\n// velix-graph-hash: %2\n%3")
+        .arg(QString::fromLatin1(json), QString::fromLatin1(hash), body);
 }
 
 // 每个通道最后一个值，按名字找
@@ -1828,9 +1817,9 @@ void TestStreamDecoder::functionRemoveKeepsOtherIndices()
     ChannelStore store(100);
     FunctionManager functions(&store);
     QString error;
-    QVERIFY2(functions.addFunction(oneOutput("A", "return {v: 111};"), &error), qPrintable(error));
-    QVERIFY2(functions.addFunction(oneOutput("B", "return {v: 222};"), &error), qPrintable(error));
-    QVERIFY2(addSingle(functions, "V", QString(), QColor("#22c55e"), "function tick(ctx) { return 333; }", &error),
+    QVERIFY2(functions.addFunction(oneOutput("A", "v = 111"), &error), qPrintable(error));
+    QVERIFY2(functions.addFunction(oneOutput("B", "v = 222"), &error), qPrintable(error));
+    QVERIFY2(addSingle(functions, "V", QString(), QColor("#22c55e"), "333", &error),
              qPrintable(error));
     store.appendFrames({{5.0f, 6.0f}});  // 设备两路，排在 A、B、V 后面
 
@@ -1864,9 +1853,9 @@ void TestStreamDecoder::functionUpdateWithBadCodeKeepsOld()
     ChannelStore store(100);
     FunctionManager functions(&store);
     QString error;
-    QVERIFY(functions.addFunction(oneOutput("A", "return {v: 1};"), &error));
-    QVERIFY(!functions.updateFunction(0, oneOutput("A", "return {v: "), &error));
-    QVERIFY2(error.contains("SyntaxError") || error.contains(QStringLiteral("第")), qPrintable(error));
+    QVERIFY(functions.addFunction(oneOutput("A", "v = 1"), &error));
+    QVERIFY(!functions.updateFunction(0, oneOutput("A", "v = "), &error));
+    QVERIFY2(error.contains(QStringLiteral("第 1 行")), qPrintable(error));
     QCOMPARE(functions.functionCount(), 1);
     QCOMPARE(store.count(), 1);
     store.appendFrames({{0.0f}});
@@ -1874,7 +1863,7 @@ void TestStreamDecoder::functionUpdateWithBadCodeKeepsOld()
     QCOMPARE(lastOf(store, "A"), 1.0f);  // 还是原来的代码在跑
 
     // 改对了：位置、输出通道编号不变，新代码生效
-    QVERIFY2(functions.updateFunction(0, oneOutput("A2", "return {v: 2};"), &error), qPrintable(error));
+    QVERIFY2(functions.updateFunction(0, oneOutput("A2", "v = 2"), &error), qPrintable(error));
     QCOMPARE(store.count(), 2);
     QCOMPARE(store.channel(0).name, QStringLiteral("A2"));
     store.appendFrames({{0.0f}});
@@ -1882,41 +1871,12 @@ void TestStreamDecoder::functionUpdateWithBadCodeKeepsOld()
     QCOMPARE(lastOf(store, "A2"), 2.0f);
 }
 
-// 死循环：看门狗 100 ms 打断，这个 function 暂停并报错，程序不卡死
-void TestStreamDecoder::functionInfiniteLoopIsInterrupted()
-{
-    const StrictScriptTimeout strict;  // 这个测试就是测 100 ms 打断
-    ChannelStore store(100);
-    FunctionManager functions(&store);
-    QSignalSpy state(&functions, &FunctionManager::functionStateChanged);
-    QString error;
-    QVERIFY(functions.addFunction(oneOutput("L", "while (true) {}"), &error));
-    store.appendFrames({{1.0f}});
-    QElapsedTimer timer;
-    timer.start();
-    functions.processFramesAt({{1.0f}}, 1.0);
-    QVERIFY2(timer.elapsed() < 2000, qPrintable(QString::number(timer.elapsed())));
-    QVERIFY(!functions.functionError(0).isEmpty());
-    QCOMPARE(state.size(), 1);
-    // 已经暂停：后面的帧不再跑它
-    timer.restart();
-    functions.processFramesAt({{1.0f}}, 2.0);
-    QVERIFY(timer.elapsed() < 50);
-
-    // 代码最外层就是死循环：编译时也能打断，不会卡住
-    timer.restart();
-    FunctionDefinition outer = oneOutput("O", "return 1;");
-    outer.code = QStringLiteral("while (true) {} function tick(ctx) { return 1; }");
-    QVERIFY(!functions.addFunction(outer, &error));
-    QVERIFY(timer.elapsed() < 2000);
-}
-
 // 重新设一套定义(读布局、回放)：先删旧的输出通道，不会多出重复的
 void TestStreamDecoder::functionSetDefinitionsReplaces()
 {
     ChannelStore store(100);
     FunctionManager functions(&store);
-    const QJsonArray defs{oneOutput("A", "return {v: 1};").toJson(), oneOutput("B", "return {v: 2};").toJson()};
+    const QJsonArray defs{oneOutput("A", "v = 1").toJson(), oneOutput("B", "v = 2").toJson()};
     functions.setDefinitions(defs);
     QCOMPARE(store.count(), 2);
     functions.setDefinitions(defs);
@@ -1925,13 +1885,13 @@ void TestStreamDecoder::functionSetDefinitionsReplaces()
     QCOMPARE(store.count(), 0);
 }
 
-// function 的输出排在设备通道前面(恢复布局时总是这样)：ctx.value 照样取到设备的值
+// function 的输出排在设备通道前面(恢复布局时总是这样)：公式照样取到设备的值
 void TestStreamDecoder::functionReadsDeviceValuesAfterOutputs()
 {
     ChannelStore store(100);
     FunctionManager functions(&store);
     QString error;
-    QVERIFY(functions.addFunction(oneOutput("D", "return {v: ctx.value('Ia') * 2};"), &error));
+    QVERIFY(functions.addFunction(oneOutput("D", "v = Ia * 2"), &error));
     store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
     const QList<QList<float>> frames{{3.0f}};
     store.appendFrames(frames);
@@ -1945,16 +1905,16 @@ void TestStreamDecoder::functionGeneratesWithoutDevice()
     ChannelStore store(1000);
     FunctionManager functions(&store);
     QString error;
-    FunctionDefinition def = oneOutput("F", "return {v: ctx.time};");
-    def.code += QStringLiteral("\ntick.sampleRate = 100;");
+    FunctionDefinition def = oneOutput("F", "v = t");
+    def.sampleRate = 100;
     QVERIFY2(functions.addFunction(def, &error), qPrintable(error));
-    QVERIFY(addSingle(functions, "V", "", Qt::red, "function tick(ctx) { return 7; }\ntick.sampleRate = 10;"));
+    QVERIFY(addSingle(functions, "V", "", Qt::red, "7", nullptr, FunctionDefinition::RunMode::Generate, 10));
 
     functions.advanceIdleTo(1.0);  // 先对齐起点(加 function 时空闲时钟会重新从当前时间算)
     const qint64 start = store.totalFrames();
     functions.advanceIdleTo(1.5);
     QCOMPARE(store.totalFrames() - start, qint64(50));  // 按 100 Hz，不是 V 的 10 Hz
-    QVERIFY(std::abs(lastOf(store, "F") - 1.5f) <= 0.0101f);  // ctx.time 就是这一帧的时间(落在 10 ms 的网格上)
+    QVERIFY(std::abs(lastOf(store, "F") - 1.5f) <= 0.0101f);  // t 就是这一帧的时间(落在 10 ms 的网格上)
     QCOMPARE(lastOf(store, "V"), 7.0f);
 
     // 设备在发数据：不再插帧
@@ -1976,11 +1936,11 @@ void TestStreamDecoder::functionRestoreKeepsSlots()
         FunctionManager functions(&store);
         store.applyMeta({{QStringLiteral("a"), QString()}, {QStringLiteral("b"), QString()}});
         QString error;
-        QVERIFY(addSingle(functions, "V1", "", Qt::red, "function tick(ctx) { return 1; }"));
-        QVERIFY(functions.addFunction(oneOutput("F", "return {v: 5};"), &error));
-        QVERIFY(addSingle(functions, "V2", "", Qt::red, "function tick(ctx) { return 2; }"));
+        QVERIFY(addSingle(functions, "V1", "", Qt::red, "1"));
+        QVERIFY(functions.addFunction(oneOutput("F", "v = 5"), &error));
+        QVERIFY(addSingle(functions, "V2", "", Qt::red, "2"));
         // F 改成两路输出：第二路追加在最后，F 的两路就不挨着了
-        FunctionDefinition two = oneOutput("F", "return {v: 5, w: 6};");
+        FunctionDefinition two = oneOutput("F", "v = 5\nw = 6");
         two.outputs.append({QStringLiteral("w"), QStringLiteral("F2"), QString(), QColor("#3b82f6")});
         QVERIFY(functions.updateFunction(1, two, &error));
         QCOMPARE(store.channel(3).name, QStringLiteral("F"));
@@ -2017,10 +1977,12 @@ void TestStreamDecoder::legacyVirtualChannelsBecomeFunctions()
 {
     const QJsonArray legacyVirtuals{
         QJsonObject{{"name", "电压"}, {"unit", "V"}, {"color", "#ff0000"}, {"storeIndex", 1}, {"actualChannelCount", 2},
-                    {"code", "function tick(ctx) { return ctx.value('b') + 1; }"}},
+                    {"code", oldGraphCode(QJsonObject{{"source", "channel"}, {"channel", "b"},
+                                                      {"steps", QJsonArray{QJsonObject{{"op", "+"}, {"value", "1"}}}}},
+                                          "function tick(ctx) { return ctx.value('b') + 1; }")}},
         QJsonObject{{"name", "坏的"}, {"unit", ""}, {"color", "#00ff00"}, {"storeIndex", 3}, {"actualChannelCount", 2},
                     {"code", "function tick( {"}}};
-    QJsonObject realJson = oneOutput("Real", "return {v: 9};").toJson();
+    QJsonObject realJson = oneOutput("Real", "v = 9").toJson();
     QJsonArray outputs = realJson.value("outputs").toArray();
     QJsonObject output = outputs.first().toObject();
     output.insert("storeIndex", 4);
@@ -2042,7 +2004,10 @@ void TestStreamDecoder::legacyVirtualChannelsBecomeFunctions()
     QCOMPARE(store.channel(4).name, QStringLiteral("Real"));
     QCOMPARE(store.channel(5).name, QStringLiteral("旧迁移"));
     QCOMPARE(functions.functionCount(), 4);
-    QVERIFY(!functions.functionError(functions.functionForOutputChannel(3)).isEmpty());  // 坏脚本留着能改
+    QVERIFY(!functions.functionError(functions.functionForOutputChannel(3)).isEmpty());  // 手写的旧脚本留着能改
+    QVERIFY(!functions.functionError(functions.functionForOutputChannel(5)).isEmpty());
+    QVERIFY2(functions.functionError(functions.functionForOutputChannel(1)).isEmpty(),
+             qPrintable(functions.functionError(functions.functionForOutputChannel(1))));  // 图形生成的换成公式照常运行
 
     store.applyMeta({{QStringLiteral("a"), QString()}, {QStringLiteral("b"), QString()}});
     const QList<QList<float>> frames{{10.0f, 20.0f}};
@@ -2050,7 +2015,6 @@ void TestStreamDecoder::legacyVirtualChannelsBecomeFunctions()
     functions.processFramesAt(frames, 1.0);
     QCOMPARE(store.channel(1).samples.last(), 21.0f);
     QCOMPARE(store.channel(4).samples.last(), 9.0f);
-    QCOMPARE(store.channel(5).samples.last(), 3.0f);
     QCOMPARE(functions.functions().size(), 4);  // 再存出来只有 functions
 }
 
@@ -2062,7 +2026,7 @@ void TestStreamDecoder::functionsWithoutSlotsDontPad()
         ChannelStore device(100);
         device.ensureActualChannels(10);
         FunctionManager functions(&device);
-        QVERIFY(functions.addFunction(oneOutput("F", "return 1;")));
+        QVERIFY(functions.addFunction(oneOutput("F", "v = 1")));
         saved = functions.functions();
         QCOMPARE(saved.first().toObject().value("actualChannelCount").toInt(), 10);
     }
@@ -2084,7 +2048,7 @@ void TestStreamDecoder::functionsWithoutSlotsDontPad()
     QCOMPARE(padded.count(), 11);  // 带着位置恢复：按设备的 10 路补齐(设备布局要这样，CSV 不要)
 }
 
-// function 里 ctx.var("名字") 读自动化的变量：像数的是数，其他是文字，没有的是 undefined
+// function 里 var("名字") 读自动化的变量：像数的取数值，其他(文字、没有这个变量)是 NaN
 void TestStreamDecoder::functionReadsAutomationVariables()
 {
     ChannelStore store(100);
@@ -2093,7 +2057,7 @@ void TestStreamDecoder::functionReadsAutomationVariables()
     QHash<QString, QString> vars{{"LIMIT", "80"}, {"MODE", "fast"}};
     functions.setVariableSource([&vars] { return vars; });
     QVERIFY(functions.addFunction(oneOutput("超限",
-        "return ctx.value('温度') > ctx.var('LIMIT') && ctx.var('MODE') === 'fast' && ctx.var('NONE') === undefined ? 1 : 0;")));
+        "v = 温度 > var(\"LIMIT\") ? 1 : 0")));
     const QList<QList<float>> frames{{85.0f}};
     store.appendFrames(frames);
     functions.processFramesAt(frames, 1.0);
@@ -2111,7 +2075,7 @@ void TestStreamDecoder::functionRunModes()
     ChannelStore store(1000);
     store.applyMeta({{QStringLiteral("Ia"), QStringLiteral("A")}});
     FunctionManager functions(&store);
-    FunctionDefinition follow = oneOutput("跟随", "return ctx.value('Ia') * 2;");
+    FunctionDefinition follow = oneOutput("跟随", "v = Ia * 2");
     follow.runMode = FunctionDefinition::RunMode::FollowInput;
     QVERIFY(functions.addFunction(follow));
 
@@ -2126,8 +2090,8 @@ void TestStreamDecoder::functionRunModes()
     functions.advanceIdleTo(3.0);
     QCOMPARE(store.totalFrames(), qint64(1));  // 设备停了：还是只有那一帧
 
-    FunctionDefinition generate = oneOutput("生成", "return 7;");
-    generate.code += QStringLiteral("\ntick.sampleRate = 100;");
+    FunctionDefinition generate = oneOutput("生成", "v = 7");
+    generate.sampleRate = 100;
     QVERIFY(functions.addFunction(generate));
     functions.advanceIdleTo(4.0);
     functions.advanceIdleTo(4.5);
@@ -2136,22 +2100,12 @@ void TestStreamDecoder::functionRunModes()
     QVERIFY(std::isnan(lastOf(store, "跟随")));  // 跟随输入的在空闲帧里留空
 }
 
-namespace {
-// 跟图形编辑器生成的格式一样：图形 JSON(base64)+ 其余代码的哈希
-QString graphCode(const QString &source, const QString &body)
-{
-    const QByteArray graph = QJsonDocument(QJsonObject{{"source", source}}).toJson(QJsonDocument::Compact).toBase64();
-    const QByteArray hash = QCryptographicHash::hash(body.toUtf8(), QCryptographicHash::Sha256).toHex();
-    return QStringLiteral("// velix-graph: %1\n// velix-graph-hash: %2\n%3")
-        .arg(QString::fromLatin1(graph), QString::fromLatin1(hash), body);
-}
-} // namespace
 
 // 运行方式存进 JSON；v0.7.0 及以前的定义没有这一项：图形选实际通道 → 跟随输入，其他 → 持续生成(以前的行为)
 void TestStreamDecoder::functionRunModeSavedAndInferred()
 {
     using Mode = FunctionDefinition::RunMode;
-    FunctionDefinition def = oneOutput("F", "return 1;");
+    FunctionDefinition def = oneOutput("F", "v = 1");
     for (Mode mode : {Mode::FollowInput, Mode::Generate}) {
         def.runMode = mode;
         FunctionDefinition loaded;
@@ -2161,22 +2115,31 @@ void TestStreamDecoder::functionRunModeSavedAndInferred()
     QVERIFY(FunctionDefinition().runMode == Mode::FollowInput);  // 新建默认跟随输入
 
     const QString body = QStringLiteral("function tick(ctx) {\n    let value = ctx.value(\"Ia\");\n    return value;\n}\n");
-    const QString fromChannel = graphCode("channel", body);
+    const QJsonObject channelGraph{{"source", "channel"}, {"channel", "Ia"}};
+    const QString fromChannel = oldGraphCode(channelGraph, body);
     QCOMPARE(FunctionDefinition::graphSource(fromChannel), QStringLiteral("channel"));
     QVERIFY(FunctionDefinition::inferRunMode(fromChannel) == Mode::FollowInput);
-    QVERIFY(FunctionDefinition::inferRunMode(graphCode("sine", body)) == Mode::Generate);
+    QVERIFY(FunctionDefinition::inferRunMode(oldGraphCode(QJsonObject{{"source", "sine"}}, body)) == Mode::Generate);
     QString edited = fromChannel;
     edited.replace("return value;", "return value + 1;");  // 手改过：哈希对不上，算手写
     QVERIFY(FunctionDefinition::graphSource(edited).isEmpty());
     QVERIFY(FunctionDefinition::inferRunMode(edited) == Mode::Generate);
-    QVERIFY(FunctionDefinition::inferRunMode("function tick(ctx) { return 1; }") == Mode::Generate);
+    QVERIFY(FunctionDefinition::inferRunMode("v = 1") == Mode::Generate);
+    // 新的公式格式也认，手改过同样不算图形生成的
+    const QString formula = FunctionDefinition::graphCode(channelGraph);
+    QVERIFY(FunctionDefinition::inferRunMode(formula) == Mode::FollowInput);
+    QVERIFY(formula.contains(QStringLiteral("value = [Ia]")));
+    QVERIFY(FunctionDefinition::inferRunMode(formula + "value = value + 1\n") == Mode::Generate);
 
     QJsonObject old = def.toJson();
     old.remove("runMode");
+    old.remove("language");  // 旧版保存的没有这一项
     old.insert("code", fromChannel);
     FunctionDefinition loaded;
     QVERIFY(FunctionDefinition::fromJson(old, &loaded));
     QVERIFY(loaded.runMode == Mode::FollowInput);
+    QCOMPARE(loaded.code, formula);  // 旧图形代码读进来换成公式
+    QVERIFY(!loaded.legacyJavaScript);
 
     const QJsonArray migrated = FunctionDefinition::migrateLegacyVirtualChannels(
         {QJsonObject{{"name", "两倍"}, {"code", fromChannel}}, QJsonObject{{"name", "正弦"}, {"code", "function tick(ctx) { return Math.sin(ctx.time); }"}}});

@@ -1197,7 +1197,7 @@ private slots:
              QJsonObject{{QStringLiteral("action"), QStringLiteral("add")},
                          {QStringLiteral("definition"), QJsonObject{
                              {QStringLiteral("name"), QStringLiteral("Double")},
-                             {QStringLiteral("code"), QStringLiteral("function tick(ctx) { return ctx.ch(0) * 2; }")},
+                             {QStringLiteral("code"), QStringLiteral("VBUS * 2")},
                              {QStringLiteral("outputs"), QJsonArray{QJsonObject{{QStringLiteral("key"), QStringLiteral("value")},
                                                                                 {QStringLiteral("name"), QStringLiteral("VBUSx2")}}}}}}}},
             host);
