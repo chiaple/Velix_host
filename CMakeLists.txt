@@ -91,23 +91,6 @@ else()
     target_compile_options(vterm PRIVATE -w)
 endif()
 
-# ---------- 第三方：asmjit(JIT 汇编器，zlib 协议) ----------
-# function 的公式翻译成本机机器码执行(src/data/formulajit.cpp)。源码放在 third_party/asmjit(来源和版本见那里的 README.velix.md)。
-# 网页版(WebAssembly)不能生成机器码，不编 asmjit，公式解释执行
-if(NOT EMSCRIPTEN)
-    set(ASMJIT_STATIC ON CACHE BOOL "" FORCE)
-    set(ASMJIT_NO_FOREIGN ON CACHE BOOL "" FORCE)   # 只要本机的后端(x86-64 或 ARM64)
-    set(ASMJIT_NO_UJIT ON CACHE BOOL "" FORCE)
-    set(ASMJIT_NO_NATVIS ON CACHE BOOL "" FORCE)
-    set(ASMJIT_TEST OFF CACHE BOOL "" FORCE)
-    add_subdirectory(third_party/asmjit EXCLUDE_FROM_ALL)
-    if(MSVC)
-        target_compile_options(asmjit PRIVATE /w)
-    else()
-        target_compile_options(asmjit PRIVATE -w)  # 别人的代码，警告不归我们管
-    endif()
-endif()
-
 qt_add_library(velixcore STATIC
     src/data/safeconfigfile.cpp
     src/data/safeconfigfile.h
@@ -224,8 +207,6 @@ qt_add_library(velixcore STATIC
     src/data/formula.h
     src/data/functionscript.h
     src/data/formula.cpp
-    src/data/formulajit.h
-    src/data/formulajit.cpp
     src/data/functionscript.cpp
     src/data/perfmonitor.h
     src/data/perfmonitor.cpp
@@ -355,17 +336,6 @@ qt_add_library(velixcore STATIC
 
 # PUBLIC：链接 velixcore 的目标也能 #include "comm/xxx.h"，也自动链接这些 Qt 模块
 target_include_directories(velixcore PUBLIC src sdk/include)  # sdk/include：协议、信号处理插件的公开接口
-if(EMSCRIPTEN)
-    target_compile_definitions(velixcore PRIVATE VELIX_NO_JIT)
-else()
-    target_link_libraries(velixcore PRIVATE asmjit::asmjit)
-endif()
-# asmjit 的头文件要 C++20；只有这一个文件用到，别的代码照旧 C++17
-if(MSVC)
-    set_source_files_properties(src/data/formulajit.cpp PROPERTIES COMPILE_OPTIONS "/std:c++20")
-else()
-    set_source_files_properties(src/data/formulajit.cpp PROPERTIES COMPILE_OPTIONS "-std=c++20")
-endif()
 target_link_libraries(velixcore PRIVATE vterm)  # 终端屏幕(TerminalScreen)用；头文件里不露 libvterm，所以 PRIVATE
 target_link_libraries(velixcore PRIVATE ${CMAKE_DL_LIBS})  # dladdr：插件崩溃检测认出崩在哪个库
 # AI 助手的 API Key 存进系统凭据库(src/ai/secretstore.cpp)：Windows 凭据管理器在 advapi32，macOS 钥匙串在 Security

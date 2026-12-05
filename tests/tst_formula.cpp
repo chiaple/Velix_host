@@ -80,7 +80,6 @@ private slots:
     void rebindWhenColumnsChange();
     void referencedChannels();
     void processorPlugin();
-    void jitMatchesInterpreter();
     void speed();
 };
 
@@ -318,109 +317,35 @@ void TestFormula::processorPlugin()
     PluginRegistry::clear();
 }
 
-// JIT 和字节码解释器逐帧对比：结果要一模一样(NaN 对 NaN、-0 对 -0)
-void TestFormula::jitMatchesInterpreter()
-{
-    if (!FormulaJit::Program::available())
-        QSKIP("这台机器不支持 JIT");
-    static SumDiffPlugin plugin;
-    PluginRegistry::registerProcessor(&plugin);
-    const QStringList sources{
-        QStringLiteral("a + b * c - a / c"),
-        QStringLiteral("-a ^ 2 + a % 3 + b ^ 0.5"),
-        QStringLiteral("a < b ? a : b"),
-        QStringLiteral("(a <= b) + (a > c) * 2 + (a >= c) * 4 + (a == b) * 8 + (a != b) * 16"),
-        QStringLiteral("!a + (a && b) * 2 + (a || c) * 4"),
-        QStringLiteral("max(a, b, c) - min(a, c) + max(b, 1)"),
-        QStringLiteral("clamp(a, -1, b)"),
-        QStringLiteral("sqrt(abs(a)) + sin(b) + atan2(a, c) + hypot(a, b) + floor(c) + round(a)"),
-        QStringLiteral("if(a > 0, b, c) + (b ? 1 : 2)"),
-        QStringLiteral("k = 2\nm = a * k\nm + k"),
-        QStringLiteral("lp = lowpass(a, 50)\nlp + diff(b) + integral(c) + kalman(a, 0.01, 1)"),
-        QStringLiteral("avg(a, 5) + rms(b, 4) + wmax(c, 3) + delay(a, 2) + sum(1)"),
-        QStringLiteral("sine(5) + square(2, 3) + triangle(1) + sawtooth(4, 1, 30) + t * 2"),
-        QStringLiteral("y = a > var(\"阈值\") ? var(\"增益\") * a : 0\ny"),
-        QStringLiteral("s, d = plugin(\"sumdiff\", '{\"gain\": 2}', a, b)\ny = s * d + 1"),
-        QStringLiteral("x1 = a + 1\nx2 = x1 * b\nx3 = x2 - c\nx4 = x3 / (a + 2)\nx5 = x4 * x4\n"
-                       "x6 = (x1 + x2) * (x3 + x4) * (x5 + a) * (b + c) * (a + b + c) * (x1 - x5)\ny = x6 + x1"),
-    };
-    const QHash<QString, int> columns{{QStringLiteral("a"), 0}, {QStringLiteral("b"), 1}, {QStringLiteral("c"), 2}};
-    const FunctionVariables vars{{QStringLiteral("阈值"), QStringLiteral("0.5")}, {QStringLiteral("增益"), QStringLiteral("3")}};
-    const float specials[] = {0.0f, -0.0f, 1.0f, -2.5f, std::nanf(""), INFINITY, -INFINITY, 3.0f, 1e-6f};
-    for (const QString &source : sources) {
-        FormulaProgram jit, interp;
-        QString error;
-        FormulaProgram::setJitEnabled(false);
-        QVERIFY2(interp.compile(source, {QStringLiteral("y")}, &error), qPrintable(source + QLatin1Char('\n') + error));
-        FormulaProgram::setJitEnabled(true);
-        QVERIFY2(jit.compile(source, {QStringLiteral("y")}, &error), qPrintable(error));
-        QVERIFY2(jit.usesJit(), qPrintable(source));
-        QVERIFY(!interp.usesJit());
-        for (int i = 0; i < 400; ++i) {
-            float row[3];
-            for (int c = 0; c < 3; ++c)
-                row[c] = (i + c) % 7 == 0 ? specials[(i / 7 + c) % 9] : float(std::sin(i * 0.37 + c) * (c + 1));
-            const double time = i / 1000.0;
-            double x = 0.0, y = 0.0;
-            jit.evaluate(columns, row, 3, time, 1000.0, i, &vars, &x);
-            interp.evaluate(columns, row, 3, time, 1000.0, i, &vars, &y);
-            const bool same = (std::isnan(x) && std::isnan(y)) || (x == y && std::signbit(x) == std::signbit(y));
-            QVERIFY2(same, qPrintable(QStringLiteral("%1\n第 %2 帧：JIT %3，解释器 %4").arg(source).arg(i).arg(x, 0, 'g', 17).arg(y, 0, 'g', 17)));
-        }
-    }
-}
-
 void TestFormula::speed()
 {
-    // 典型负载：3 个公式(两个四则运算 + 一个低通)，一秒 5000 帧 × 8 通道；JIT 和解释器各跑一遍
+    // 典型负载：3 个公式(两个四则运算 + 一个低通)，一秒 5000 帧 × 8 通道
+    FormulaProgram sum, filter, power;
+    QVERIFY(sum.compile(QStringLiteral("CH0 + CH1"), {QStringLiteral("y")}));
+    QVERIFY(filter.compile(QStringLiteral("lowpass(CH2, 50)"), {QStringLiteral("y")}));
+    QVERIFY(power.compile(QStringLiteral("CH3 * CH4"), {QStringLiteral("y")}));
     QHash<QString, int> columns;
     for (int c = 0; c < 8; ++c)
         columns.insert(QStringLiteral("CH%1").arg(c), c);
-    const auto measure = [&](bool useJit) {
-        FormulaProgram::setJitEnabled(useJit);
-        FormulaProgram sum, filter, power, heavy;
-        heavy.compile(QStringLiteral("x1 = CH0 + 1\nx2 = x1 * CH1\nx3 = x2 - CH2\nx4 = x3 / (CH0 + 2)\nx5 = x4 * x4\n"
-                                     "y = (x1 + x2) * (x3 + x4) * (x5 + CH0) * (CH1 + CH2) * max(x1, x5, CH3) + clamp(CH4, 0, 3)"),
-                      {QStringLiteral("y")});
-        sum.compile(QStringLiteral("CH0 + CH1"), {QStringLiteral("y")});
-        filter.compile(QStringLiteral("lowpass(CH2, 50)"), {QStringLiteral("y")});
-        power.compile(QStringLiteral("CH3 * CH4"), {QStringLiteral("y")});
-        float row[8];
-        double out = 0.0, total = 0.0;
-        QElapsedTimer clock;
-        clock.start();
-        const int frames = 500000;  // 100 秒的数据
-        for (int i = 0; i < frames; ++i) {
-            for (int c = 0; c < 8; ++c)
-                row[c] = float(i % (c + 7));
-            const double time = i / 5000.0;
-            sum.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
-            total += out;
-            filter.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
-            total += out;
-            power.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
-            total += out;
-        }
-        const double ns = double(clock.nsecsElapsed()) / (frames * 3.0);
-        clock.restart();
-        for (int i = 0; i < frames; ++i) {
-            for (int c = 0; c < 8; ++c)
-                row[c] = float(i % (c + 7));
-            heavy.evaluate(columns, row, 8, i / 5000.0, 5000.0, i, nullptr, &out);
-            total += out;
-        }
-        const double heavyNs = double(clock.nsecsElapsed()) / frames;
-        qInfo().noquote() << QStringLiteral("公式(%1)：简单公式每次 %2 ns，20 步运算的公式每次 %3 ns(总和 %4)")
-                                 .arg(useJit && sum.usesJit() ? QStringLiteral("JIT") : QStringLiteral("解释器"))
-                                 .arg(ns, 0, 'f', 1).arg(heavyNs, 0, 'f', 1).arg(total, 0, 'g', 6);
-        return std::make_pair(ns, total);
-    };
-    const auto interp = measure(false);
-    const auto jit = measure(true);
-    FormulaProgram::setJitEnabled(true);
-    QCOMPARE(jit.second, interp.second);
-    QVERIFY2(interp.first < 2000, qPrintable(QString::number(interp.first)));
-    QVERIFY2(jit.first < 2000, qPrintable(QString::number(jit.first)));
+    float row[8];
+    double out = 0.0, total = 0.0;
+    QElapsedTimer clock;
+    clock.start();
+    const int frames = 500000;  // 100 秒的数据
+    for (int i = 0; i < frames; ++i) {
+        for (int c = 0; c < 8; ++c)
+            row[c] = float(i % (c + 7));
+        const double time = i / 5000.0;
+        sum.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
+        total += out;
+        filter.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
+        total += out;
+        power.evaluate(columns, row, 8, time, 5000.0, i, nullptr, &out);
+        total += out;
+    }
+    const double ns = double(clock.nsecsElapsed()) / (frames * 3.0);
+    qInfo().noquote() << QStringLiteral("公式：每次 %1 ns(总和 %2)").arg(ns, 0, 'f', 1).arg(total, 0, 'g', 3);
+    QVERIFY2(ns < 2000, qPrintable(QString::number(ns)));
 }
 
 QTEST_GUILESS_MAIN(TestFormula)
