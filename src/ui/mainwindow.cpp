@@ -989,7 +989,6 @@ void MainWindow::setupCentralArea()
     m_appPlugins = new AppPluginStore(QString(), this);
     m_appPlugins->reload();
     const QStringList retired = m_appPlugins->removeRetiredBuiltIns();
-    refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
     if (safeMode) {
         qInfo().noquote() << tr("安全模式：启动时按住了 Shift，本次未加载插件");
         m_console->appendInfo(tr("安全模式：启动时按住了 Shift，本次未加载插件"));

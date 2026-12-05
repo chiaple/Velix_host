@@ -602,7 +602,7 @@ QWidget *SettingsDialog::makeServerPage(const SettingsActions &actions)
 QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
 {
     auto *widget = page(tr("插件"),
-                        tr("其他开发者使用插件 SDK 编写的控件、协议和信号处理。点击「安装插件…」选择 .vxplugin 安装包，"
+                        tr("其他开发者使用插件 SDK 编写的工作台控件。点击「安装插件…」选择 .vxplugin 安装包，"
                            "或将编译好的动态库(Windows .dll、macOS .dylib)放入插件文件夹，重启后控件显示在「更多控件…」的「插件」分类中。\n"
                            "插件可读取通道数据并向设备发送命令：请仅安装可信的插件。"),
                         m_pages);

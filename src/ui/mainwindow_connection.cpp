@@ -9,9 +9,7 @@
 
 #include "comm/customprotocolstore.h"
 #include "comm/datasource.h"
-#include "comm/pluginprotocol.h"
 #include "data/channelstore.h"
-#include "data/pluginregistry.h"
 #include "ui/commandpanel.h"
 #include "ui/connection/connectionpanel.h"
 #include "ui/connectionpopover.h"
@@ -170,8 +168,6 @@ void MainWindow::refreshProtocolBox()
         m_protocolBox->addItem(tr("仅文字 / FireWater"), QStringLiteral("text"));
         for (const CustomProtocolDefinition &definition : m_customProtocols->definitions())
             m_protocolBox->addItem(definition.name, QStringLiteral("custom:") + definition.name);
-        for (const VelixProtocolPlugin *plugin : PluginRegistry::protocols())  // 协议插件
-            m_protocolBox->addItem(tr("%1(插件)").arg(plugin->name()), QStringLiteral("plugin:") + plugin->type());
         for (const CustomProtocolStore::Provided &provided : m_customProtocols->provided())  // 扩展提供的
             m_protocolBox->addItem(tr("%1(扩展)").arg(provided.definition.name), QStringLiteral("extension:") + provided.id);
 
@@ -204,16 +200,6 @@ void MainWindow::applyProtocol()
         return;
     }
 
-    if (key.startsWith(QLatin1String("plugin:"))) {
-        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7))) {
-            m_decoder->setCustomParser(std::make_unique<PluginProtocolParser>(plugin));
-            m_decoder->setDescriptorSyntax({});
-            m_decoder->setMode(StreamDecoder::Mode::Custom);
-            applyCustomChannels();
-            return;
-        }
-    }
-
     // 内置格式（或者选中的自定义协议已经不在了：退回自动识别）
     m_decoder->setDescriptorSyntax({});
     m_decoder->setCustomParser(nullptr);
@@ -231,11 +217,6 @@ void MainWindow::applyCustomChannels()
     if (!m_protocolBox || !m_customProtocols || !m_store)
         return;
     const QString key = m_protocolBox->currentData().toString();
-    if (key.startsWith(QLatin1String("plugin:"))) {
-        if (const VelixProtocolPlugin *plugin = PluginRegistry::protocol(key.mid(7)))
-            m_store->applyMeta(PluginProtocolParser(plugin).channels());
-        return;
-    }
     if (const CustomProtocolDefinition *definition = protocolDefinition(key))
         m_store->applyMeta(definition->channels());
 }
