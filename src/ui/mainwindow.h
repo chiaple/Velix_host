@@ -12,7 +12,6 @@
 
 #include "automation/flowreport.h"
 #include "data/configbundle.h"
-#include "data/extension.h"
 #include "data/logfile.h"
 #include "data/filestore.h"
 #include "data/csvstream.h"
@@ -25,7 +24,6 @@ class QComboBox;
 class AmbientRenderer;
 class QAbstractButton;
 class QFrame;
-class QTabBar;
 class QTimer;
 class GlowFader;
 class QGraphicsDropShadowEffect;
@@ -33,7 +31,6 @@ class QProgressBar;
 class QLabel;
 class ServerBridge;
 class PluginManager;
-class AppPluginStore;
 class QPushButton;
 class QSplitter;
 class QToolButton;
@@ -59,17 +56,14 @@ class ConnectionChip;
 class ConnectionPopover;
 class SideBar;
 class ActivityBar;
-class AppPluginHostWidget;
 class CommandRegistry;
 class CommandPalette;
-namespace Extension { class Host; struct Manifest; }
 class AgentPanel;
 class Workspace;
 namespace Ai {
 struct ToolHost;
 }
 class QAction;
-class QFileSystemWatcher;
 class QToolBar;
 namespace CsvImport { struct Result; }
 
@@ -108,8 +102,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     // 窗口状态变了(进出全屏)：全屏时 macOS 收起红黄绿按钮，工具栏左边不用再让出位置
     void changeEvent(QEvent *event) override;
-    // 第一次显示(启动画面放完)时加载扩展：可能要弹权限确认，得让用户先看到主窗口
-    void showEvent(QShowEvent *event) override;
 
 private:
     void setupToolBar();
@@ -136,13 +128,6 @@ private:
     // 命令面板(mainwindow_commands.cpp)：内置功能登记成命令，Ctrl+Shift+P 打开
     void setupCommands();
     void openCommandPalette();
-    // 扩展(#9)：从扩展文件夹加载，声明的命令进命令面板、快捷键生效、onStartup 的启动
-    void setupExtensions();
-    void reloadExtensions();
-    static QString extensionsFolder();
-    // 扩展申请了发送、自动化、网络这类权限：加载前问用户(同一版本、同样的权限允许过就不再问)
-    bool approveExtension(const Extension::Manifest &extension);
-
     void toggleConnection();
     void addRecordingMarker();
     void maybeRecordEvent(const QString &text);
@@ -198,7 +183,6 @@ private:
     void sendBytes(const QByteArray &data, const QString &shown);
     void showUnreadReply(int count, const QString &line);
     void openSettingsDialog(bool focusAi = false);
-    void openPluginMarketplace();
     Ai::ToolHost makeAgentHost();
     bool startRecordingTo(const QString &path, QString *error);
     bool stopRecordingSession(QString *summary, QString *error);
@@ -318,12 +302,6 @@ private:
     Workspace *m_workspace = nullptr;
     SideBar *m_sidebar = nullptr;
     ActivityBar *m_activityBar = nullptr;
-    QWidget *m_mainStage = nullptr;
-    QFrame *m_stageBar = nullptr;
-    QTabBar *m_stageTabs = nullptr;
-    QToolButton *m_dockToSidebarBtn = nullptr;
-    QStackedWidget *m_stageStack = nullptr;
-    QHash<QString, AppPluginHostWidget *> m_mainPluginHosts;
     QSplitter *m_mainSplitter = nullptr;
     // 工作台收起时，展开工作台的 » 放在侧边栏标题栏最左边
     QWidget *m_expandWorkspace = nullptr;
@@ -343,23 +321,10 @@ private:
     bool m_brandPressed = false;                       // 鼠标是不是按在 VELIX 上(字变深一点的蓝)
     QPushButton *m_recordButton = nullptr;
     QAbstractButton *m_settingsButton = nullptr;
-    void openPluginInMainArea(const QString &pluginId);
-    void closePluginInMainArea(const QString &pluginId, bool dockToSidebar);
     void syncActivityBar();
     QHash<QString, QAction *> m_shortcutActions;  // 功能编号 → 它的 QAction
-    CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部命令(内置 + 扩展)
+    CommandRegistry *m_commandRegistry = nullptr;  // 命令面板里能执行的全部内置命令
     CommandPalette *m_commandPalette = nullptr;
-    Extension::Host *m_extensionHost = nullptr;    // 运行扩展的 JS(mainwindow_extensions.cpp)
-    QList<Extension::Manifest> m_allExtensions;
-    QList<Extension::Catalog::Problem> m_extensionProblems;
-    QList<QAction *> m_extensionKeyActions;        // 扩展 contributes.keybindings 的快捷键，重新加载时换掉
-    QHash<QString, QToolButton *> m_extensionStatusButtons;  // contributes.statusBar 状态栏项
-    QFileSystemWatcher *m_extensionWatcher = nullptr;
-    QTimer *m_extensionWatchTimer = nullptr;
-    void rebuildExtensionStatusBar(const QList<Extension::Manifest> &usable);
-    void syncExtensionWatcher();
-    bool m_runningExtensionStep = false;
-    bool m_extensionsLoaded = false;  // 第一次显示时加载过扩展了  // 正在执行流程里的扩展步骤：扩展发送不受「流程运行期间手动发送」限制
     QLabel *m_stateLabel = nullptr;
     QLabel *m_channelSendLabel = nullptr;
     QElapsedTimer m_lastReceive;
@@ -367,7 +332,6 @@ private:
     QLabel *m_perfLabel = nullptr;     // 卡顿提示：「⚠ 卡顿：function「滤波」」，悬停看原因和办法
     ServerBridge *m_bridge = nullptr;  // 转发到自己的服务器(「设置」→「服务器」)
     PluginManager *m_plugins = nullptr;  // 插件(启动时从插件文件夹加载)
-    AppPluginStore *m_appPlugins = nullptr;       // VS Code 风格侧边栏应用扩展插件仓库
     QLabel *m_bridgeLabel = nullptr;   // 状态栏：「☁ 服务器已连接」，没开不显示
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)
     int m_perfQuietSeconds = 0;        // 连续几秒没问题了，够了就收起提示

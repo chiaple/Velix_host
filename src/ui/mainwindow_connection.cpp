@@ -18,7 +18,6 @@
 #include "ui/consolepanel.h"
 #include "ui/customprotocoldialog.h"
 #include "ui/glowfader.h"
-#include "data/extensionhost.h"
 #include "ui/theme.h"
 #include "ui/workspace.h"
 
@@ -146,11 +145,6 @@ void MainWindow::updateConnectionState()
         const QString desc = source ? source->description()
                                     : (pending ? pending->description() : QString());
         m_workspace->setConnectionState(open, pending != nullptr, desc);
-    }
-    if (m_extensionHost) {
-        const QString desc = source ? source->description()
-                                    : (pending ? pending->description() : QString());
-        m_extensionHost->notifyConnectionChanged(open, desc);
     }
 }
 

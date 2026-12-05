@@ -3872,43 +3872,18 @@ void TestAutomation::sharedValueWhileShadowedByLocal()
 QTEST_GUILESS_MAIN(TestAutomation)
 #include "tst_automation.moc"
 
-// 扩展步骤(#9)：交给接 extensionStepRequested 的执行；参数里的 ${变量} 先换成值，改了的变量、返回值存回来
+// 扩展步骤(#9，扩展系统已移除)：老流程里的配置照常读写不丢，运行时按失败处理(onFail continue 时接着走)
 void TestAutomation::extensionStep()
 {
     FlowRunner runner;
-    runner.setVariables(Variables{{"ADDR", "16"}, {"SN", "007"}});
     runner.setFlows(makeFlows(R"json([
-        {"id": "Ok", "steps": [
-            {"type": "extension", "step": "acme.readReg", "args": {"address": "${ADDR}", "mode": "RTU"}, "saveAs": "REG"},
-            {"type": "log", "message": "${REG} ${COUNT} ${SN}"}]},
-        {"id": "False", "steps": [{"type": "extension", "step": "acme.fail"}]},
-        {"id": "Missing", "steps": [{"type": "extension", "step": "other.none", "onFail": "continue"},
-                                    {"type": "log", "message": "接着走"}]}])json"));
-    QList<Extension::StepCall> calls;
-    connect(&runner, &FlowRunner::extensionStepRequested, &runner, [&calls](Extension::StepCall *call) {
-        calls.append(*call);
-        if (call->step == QLatin1String("acme.readReg")) {
-            call->handled = true;
-            call->ok = true;
-            call->result = QStringLiteral("0x1234");
-            call->changedVars.insert(QStringLiteral("COUNT"), QStringLiteral("1"));
-            call->logs.append(QStringLiteral("读到了"));
-        } else if (call->step == QLatin1String("acme.fail")) {
-            call->handled = true;  // ok 是 false、没写原因：引擎写「返回了 false」
-        }
-    });
+        {"id": "Old", "steps": [{"type": "extension", "step": "acme.readReg", "args": {"address": "1"}, "saveAs": "REG"}]},
+        {"id": "Continue", "steps": [{"type": "extension", "step": "other.none", "onFail": "continue"},
+                                     {"type": "log", "message": "接着走"}]}])json"));
     QStringList log;
-    QCOMPARE(runFlow(runner, "Ok", &log), FlowRunner::Result::Success);
-    QCOMPARE(calls.size(), 1);
-    QCOMPARE(calls.first().args.value("address").toString(), QStringLiteral("16"));
-    QCOMPARE(calls.first().args.value("mode").toString(), QStringLiteral("RTU"));
-    QCOMPARE(calls.first().vars.value("SN"), QStringLiteral("007"));
-    QVERIFY2(log.contains("0x1234 1 007"), qPrintable(log.join('|')));
-    QVERIFY2(log.join('|').contains("acme.readReg：读到了"), qPrintable(log.join('|')));
-    QCOMPARE(runFlow(runner, "False", &log), FlowRunner::Result::Failed);
-    QVERIFY2(log.join('|').contains("返回了 false"), qPrintable(log.join('|')));
-    QCOMPARE(runFlow(runner, "Missing", &log), FlowRunner::Result::Success);
-    QVERIFY2(log.join('|').contains("other.none"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "Old", &log), FlowRunner::Result::Failed);
+    QVERIFY2(log.join('|').contains("acme.readReg") && log.join('|').contains("已不再支持"), qPrintable(log.join('|')));
+    QCOMPARE(runFlow(runner, "Continue", &log), FlowRunner::Result::Success);
     QVERIFY(log.contains("接着走"));
 
     // JSON：参数写数字、true / false 也行(存成文字)；参数名要像变量名；没有 step 不行

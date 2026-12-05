@@ -27,7 +27,6 @@
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
 #include "ui/flowcodehighlighter.h"
-#include "automation/extensionsteps.h"
 #include "ui/stepdialog.h"
 #include "ui/theme.h"
 #include "ui/variablebutton.h"
@@ -608,29 +607,15 @@ QWidget *FlowDialog::createAddButton(std::vector<Step> *steps)
     for (const auto &[type, text] : types) {  // 结构化绑定(C++17)：把 pair 的两个成员直接拆成两个变量
         connect(menu->addAction(text), &QAction::triggered, this, [this, steps, type = type] { addStep(steps, type); });
     }
-    // 扩展提供的步骤(#9)
-    const QList<Automation::ExtensionSteps::Info> extensionSteps = Automation::ExtensionSteps::all();
-    if (!extensionSteps.isEmpty())
-        menu->addSection(tr("扩展提供"));
-    for (const Automation::ExtensionSteps::Info &info : extensionSteps) {
-        const QString text = info.step.description.isEmpty()
-                                 ? tr("%1(%2)").arg(info.step.title, info.extensionName)
-                                 : tr("%1 —— %2").arg(info.step.title, info.step.description);
-        const QString stepType = info.step.type;
-        connect(menu->addAction(text), &QAction::triggered, this, [this, steps, stepType] {
-            addStep(steps, Step::Type::Extension, stepType);
-        });
-    }
     button->setMenu(menu);
     return button;
 }
 
-void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type, const QString &extensionStep)
+void FlowDialog::addStep(std::vector<Step> *steps, Step::Type type)
 {
     // 新步骤的默认值：尽量填成"直接能用"的样子
     Step step;
     step.type = type;
-    step.extensionStep = extensionStep;
     switch (type) {
     case Step::Type::Wait:
         step.condition.op = Automation::Condition::Op::Contains;

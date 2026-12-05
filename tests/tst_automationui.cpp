@@ -16,7 +16,6 @@
 
 #include "automation/automationstore.h"
 #include "automation/describe.h"
-#include "automation/extensionsteps.h"
 #include "comm/filetransfer.h"
 #include "data/filestore.h"
 #include "ui/codeeditor.h"
@@ -673,60 +672,30 @@ void TestAutomationUi::flowCodeHighlight()
 QTEST_MAIN(TestAutomationUi)
 #include "tst_automationui.moc"
 
-// 扩展步骤：按扩展声明的参数生成输入项(数字、开关、选项)，没声明的参数原样保留；扩展没加载也能打开
+// 扩展步骤(扩展系统已移除)：老流程里的配置能打开、能改参数，确定后原样保留，描述里标出已不再支持
 void TestAutomationUi::extensionStepForm()
 {
-    Extension::FlowStep declared;
-    declared.type = QStringLiteral("acme.readReg");
-    declared.title = QStringLiteral("读寄存器");
-    declared.description = QStringLiteral("读取一个 Modbus 保持寄存器");
-    Extension::StepParam address;
-    address.name = QStringLiteral("address");
-    address.title = QStringLiteral("地址");
-    address.type = QStringLiteral("number");
-    address.defaultValue = 1;
-    Extension::StepParam mode;
-    mode.name = QStringLiteral("mode");
-    mode.title = QStringLiteral("模式");
-    mode.type = QStringLiteral("enum");
-    mode.enumValues = {QStringLiteral("RTU"), QStringLiteral("ASCII")};
-    Extension::StepParam verbose;
-    verbose.name = QStringLiteral("verbose");
-    verbose.type = QStringLiteral("boolean");
-    declared.params = {address, mode, verbose};
-    ExtensionSteps::setAll({{declared, QStringLiteral("acme.modbus"), QStringLiteral("Modbus 工具箱")}});
-
     Step step;
     step.type = Step::Type::Extension;
-    step.extensionStep = declared.type;
+    step.extensionStep = QStringLiteral("acme.readReg");
     step.extensionArgs = {{QStringLiteral("mode"), QStringLiteral("ASCII")}, {QStringLiteral("legacy"), QStringLiteral("x")}};
     StepDialog dialog(step, {}, {}, nullptr, nullptr, {});
-    auto *addressEdit = dialog.findChild<QLineEdit *>(QStringLiteral("extensionArg_address"));
-    auto *modeBox = dialog.findChild<QComboBox *>(QStringLiteral("extensionArg_mode"));
-    auto *verboseBox = dialog.findChild<QComboBox *>(QStringLiteral("extensionArg_verbose"));
+    auto *modeEdit = dialog.findChild<QLineEdit *>(QStringLiteral("extensionArg_mode"));
     auto *legacyEdit = dialog.findChild<QLineEdit *>(QStringLiteral("extensionArg_legacy"));
     auto *saveAs = dialog.findChild<QLineEdit *>(QStringLiteral("extensionSaveAs"));
-    QVERIFY(addressEdit && modeBox && verboseBox && legacyEdit && saveAs);
-    QCOMPARE(addressEdit->text(), QStringLiteral("1"));  // 没填过：用默认值
-    QCOMPARE(modeBox->currentText(), QStringLiteral("ASCII"));
-    addressEdit->setText(QStringLiteral("${ADDR}"));
-    verboseBox->setCurrentText(QStringLiteral("true"));
+    QVERIFY(modeEdit && legacyEdit && saveAs);
+    QCOMPARE(modeEdit->text(), QStringLiteral("ASCII"));
+    modeEdit->setText(QStringLiteral("RTU"));
     saveAs->setText(QStringLiteral("REG"));
     QVERIFY(okButton(&dialog)->isEnabled());
     const Step result = dialog.step();
     QCOMPARE(result.extensionStep, QStringLiteral("acme.readReg"));
     QCOMPARE(result.saveAs, QStringLiteral("REG"));
-    QCOMPARE(result.extensionArgs.size(), 4);
-    QVERIFY(result.extensionArgs.contains(qMakePair(QStringLiteral("address"), QStringLiteral("${ADDR}"))));
-    QVERIFY(result.extensionArgs.contains(qMakePair(QStringLiteral("verbose"), QStringLiteral("true"))));
+    QCOMPARE(result.extensionArgs.size(), 2);
+    QVERIFY(result.extensionArgs.contains(qMakePair(QStringLiteral("mode"), QStringLiteral("RTU"))));
     QVERIFY(result.extensionArgs.contains(qMakePair(QStringLiteral("legacy"), QStringLiteral("x"))));
-    QCOMPARE(describeStep(result, nullptr), QStringLiteral("REG = 读寄存器：地址 = ${ADDR}、模式 = ASCII、verbose = true、legacy = x"));
-
-    // 扩展没加载：保留已有参数，说明里写清楚
-    ExtensionSteps::setAll({});
-    StepDialog orphan(step, {}, {}, nullptr, nullptr, {});
-    QVERIFY(orphan.findChild<QLineEdit *>(QStringLiteral("extensionArg_mode")));
-    QVERIFY(okButton(&orphan)->isEnabled());
-    QCOMPARE(orphan.step().extensionArgs.size(), 2);
-    QVERIFY(describeStep(step, nullptr).contains(QStringLiteral("扩展未加载")));
+    const QString text = describeStep(result, nullptr);
+    QVERIFY2(text.startsWith(QStringLiteral("REG = acme.readReg：")) && text.contains(QStringLiteral("mode = RTU"))
+                 && text.endsWith(QStringLiteral("(已不再支持)")),
+             qPrintable(text));
 }

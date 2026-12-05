@@ -27,7 +27,6 @@
 #include <memory>
 
 #include "automation/describe.h"
-#include "automation/extensionsteps.h"
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "ui/loglevel.h"
@@ -546,67 +545,18 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         break;
     }
     case Step::Type::Extension: {
-        // 按扩展声明的参数一项一项填；扩展没加载时只能改已有的参数
-        const std::optional<Automation::ExtensionSteps::Info> info =
-            Automation::ExtensionSteps::find(step.extensionStep);
-        auto *about = new QLabel(this);
+        // 扩展系统已移除(#9)：老流程里的扩展步骤只保留配置，参数原样可改
+        auto *about = new QLabel(tr("扩展功能已移除，此步骤运行时将失败。请改用「执行脚本」或「HTTP 请求」步骤实现相同功能"), this);
         about->setWordWrap(true);
         about->setProperty("role", "hint");
-        if (info) {
-            about->setText(info->step.description.isEmpty()
-                               ? tr("由扩展「%1」提供").arg(info->extensionName)
-                               : tr("%1\n由扩展「%2」提供").arg(info->step.description, info->extensionName));
-        } else {
-            about->setText(tr("未找到提供步骤 %1 的扩展，运行时此步骤将失败。请安装并启用对应的扩展").arg(step.extensionStep));
-        }
-        m_form->addRow(tr("步骤"), new QLabel(info ? info->step.title : step.extensionStep, this));
+        m_form->addRow(tr("步骤"), new QLabel(step.extensionStep, this));
         m_form->addRow(about);
-        auto current = [&step](const QString &name, bool *found) {
-            for (const auto &[argName, value] : step.extensionArgs) {
-                if (argName == name) {
-                    *found = true;
-                    return value;
-                }
-            }
-            *found = false;
-            return QString();
-        };
-        auto addLineEdit = [&](const QString &name, const QString &label, const QString &value, const QString &tip) {
+        for (const auto &[name, value] : step.extensionArgs) {
             auto *edit = new QLineEdit(value, this);
             edit->setObjectName(QStringLiteral("extensionArg_") + name);
-            edit->setToolTip(tip);
-            m_form->addRow(label, withVariableButton(edit, allVariables, this));
+            m_form->addRow(name, withVariableButton(edit, allVariables, this));
             connect(edit, &QLineEdit::textChanged, this, &StepDialog::refresh);
             m_extensionArgs.append({name, edit});
-        };
-        QStringList declared;
-        if (info) {
-            for (const Extension::StepParam &param : info->step.params) {
-                declared.append(param.name);
-                bool found = false;
-                QString value = current(param.name, &found);
-                if (!found && !param.defaultValue.isUndefined() && !param.defaultValue.isNull())
-                    value = param.defaultValue.toVariant().toString();
-                const QString label = param.title.isEmpty() ? param.name : param.title;
-                if (param.type == QLatin1String("boolean") || param.type == QLatin1String("enum")) {
-                    auto *box = new QComboBox(this);
-                    box->setObjectName(QStringLiteral("extensionArg_") + param.name);
-                    box->setEditable(true);  // 也可以写 ${变量}
-                    box->addItems(param.type == QLatin1String("boolean") ? QStringList{QStringLiteral("true"), QStringLiteral("false")}
-                                                                         : param.enumValues);
-                    box->setCurrentText(value);
-                    box->setToolTip(param.description);
-                    m_form->addRow(label, box);
-                    connect(box, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
-                    m_extensionArgs.append({param.name, box});
-                } else {
-                    addLineEdit(param.name, label, value, param.description);
-                }
-            }
-        }
-        for (const auto &[name, value] : step.extensionArgs) {  // 扩展没声明(或没加载)的参数原样保留
-            if (!declared.contains(name))
-                addLineEdit(name, name, value, QString());
         }
         m_saveAs = new QLineEdit(step.saveAs, this);
         m_saveAs->setObjectName(QStringLiteral("extensionSaveAs"));

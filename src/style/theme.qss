@@ -78,19 +78,6 @@ QListWidget#catalogTiles::item:selected {
     border-color: @accent;
 }
 
-/* 扩展管理与市场左侧目录列表：自定义委托绘制卡片 */
-QListWidget#extensionCatalogList {
-    background: @surfaceBg;
-    border: 1px solid @cardBorder;
-    border-radius: 8px;
-    padding: 6px;
-    outline: none;
-}
-QListWidget#extensionCatalogList::item {
-    background: transparent;
-    border: none;
-}
-
 /* 日志查看窗口左边的文件列表：跟设置窗口的分类栏一个样子 */
 QTreeWidget#logFileList {
     background: @surfaceBg;
@@ -232,19 +219,6 @@ QToolButton#updateNotice {
     font-weight: bold;
     border: none;
     padding: 2px 8px;
-}
-
-QToolButton#extensionStatusItem {
-    border: none;
-    background: transparent;
-    color: @mutedText;
-    padding: 2px 8px;
-    border-radius: 4px;
-}
-
-QToolButton#extensionStatusItem:hover {
-    background: @surfaceHover;
-    color: @text;
 }
 
 /* 连上设备：整条状态栏变成绿底白字(像 VS Code)。比强调绿深一点，白字看得清 */
@@ -1005,9 +979,6 @@ QToolButton#activityButton:hover {
     background: @buttonHoverBg;
     color: @text;
 }
-QToolButton#activityButton[inMain="true"] {
-    border-color: @accent;
-}
 QToolButton#activityButton:checked {
     background: @accentSoft;
     border-color: @accent;
@@ -1019,32 +990,6 @@ QFrame[role="activityDivider"] {
     min-height: 1px;
     max-height: 1px;
     margin: 4px 6px;
-}
-
-/* 主工作区宽屏扩展切换条 */
-QFrame#mainStageBar {
-    background: @surfaceBg;
-    border: 1px solid @cardBorder;
-    border-radius: 7px;
-}
-QTabBar#mainStageTabs {
-    background: transparent;
-}
-QTabBar#mainStageTabs::tab {
-    color: @mutedText;
-    border: none;
-    border-bottom: 2px solid transparent;
-    padding: 5px 10px;
-    margin-right: 4px;
-    font-weight: 500;
-}
-QTabBar#mainStageTabs::tab:hover {
-    color: @text;
-}
-QTabBar#mainStageTabs::tab:selected {
-    color: @text;
-    border-bottom-color: @accent;
-    font-weight: 600;
 }
 
 /* 侧边栏收起后，窄边上的未读数 */

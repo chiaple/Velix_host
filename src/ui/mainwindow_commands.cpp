@@ -1,5 +1,4 @@
 // 命令面板(#9 第 2 阶段)：把内置功能登记成命令，Ctrl+Shift+P(macOS ⌘⇧P)打开面板搜索执行。
-// 扩展的命令以后也登记到同一个 CommandRegistry(来源写扩展 ID，卸载时整批移除)
 #include "ui/mainwindow.h"
 
 #include "automation/automationstore.h"
@@ -135,7 +134,6 @@ void MainWindow::setupCommands()
     });
 
     // 设置与配置
-    add(QStringLiteral("plugins.marketplace"), tr("设置"), tr("打开扩展管理与市场"), [this] { openPluginMarketplace(); });
     add(QStringLiteral("protocols.edit"), tr("设置"), tr("编辑自定义协议"), [this] { editCustomProtocols(); });
     add(QStringLiteral("ai.settings"), tr("设置"), tr("配置 AI 助手"), [this] { openSettingsDialog(true); });
     add(QStringLiteral("config.import"), tr("配置"), tr("导入配置"), [this] { importConfig(); });

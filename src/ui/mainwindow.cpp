@@ -9,13 +9,10 @@
 
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
-#include "data/appplugin.h"
 #include "ui/agentpanel.h"
-#include "ui/apppluginhost.h"
 #include "data/plugincrashguard.h"
 #include "data/pluginpackage.h"
 #include "ui/pluginmanager.h"
-#include "ui/pluginmarketplacedialog.h"
 
 #include <QAbstractButton>
 #include <QCoreApplication>
@@ -339,7 +336,6 @@ MainWindow::MainWindow(QWidget *parent)
     connectDataFlow();
     setupShortcuts();
     setupCommands();
-    setupExtensions();
 
     m_ambientRenderer = new AmbientRenderer(this);
     connect(m_ambientRenderer, &AmbientRenderer::frameReady, this, [this](QImage image) {
@@ -645,7 +641,7 @@ void MainWindow::setupToolBar()
     bar->addWidget(m_protocolBox);
     bar->addWidget(m_recordButton);
 
-    // 扩展入口与设置已移至右侧垂直 ActivityBar，顶部工具栏仅保留连接、协议与录制核心控制
+    // 设置在右侧垂直 ActivityBar，顶部工具栏只放连接、协议与录制
     auto *spacer = new QWidget(bar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
@@ -661,95 +657,8 @@ void MainWindow::setupToolBar()
 
 void MainWindow::syncActivityBar()
 {
-    if (!m_activityBar || !m_sidebar)
-        return;
-    QStringList mainIds;
-    QString activeMainId;
-    if (m_stageTabs) {
-        const int curIdx = m_stageTabs->currentIndex();
-        for (int i = 1; i < m_stageTabs->count(); ++i) {
-            const QString id = m_stageTabs->tabData(i).toString();
-            if (!id.isEmpty()) {
-                mainIds.append(id);
-                if (i == curIdx)
-                    activeMainId = id;
-            }
-        }
-    }
-    m_activityBar->syncFromSideBar(m_sidebar, mainIds, activeMainId);
-}
-
-void MainWindow::openPluginInMainArea(const QString &pluginId)
-{
-    if (!m_sidebar || !m_stageTabs || !m_stageStack || pluginId.isEmpty())
-        return;
-    if (m_presenting)
-        setPresenting(false);
-    if (m_workspace && m_workspace->isCollapsed())
-        m_workspace->setCollapsed(false);
-
-    for (int i = 1; i < m_stageTabs->count(); ++i) {
-        if (m_stageTabs->tabData(i).toString() == pluginId) {
-            m_stageTabs->setCurrentIndex(i);
-            syncActivityBar();
-            return;
-        }
-    }
-
-    AppPluginHostWidget *host = m_sidebar->takeAppPluginWidget(pluginId);
-    if (!host)
-        return;
-
-    const std::optional<AppPlugin> plugin = m_appPlugins ? m_appPlugins->find(pluginId) : std::nullopt;
-    const QString title = plugin
-                              ? (plugin->shortTitle.isEmpty() ? plugin->name : plugin->shortTitle)
-                              : pluginId;
-    m_stageStack->addWidget(host);
-    m_mainPluginHosts.insert(pluginId, host);
-
-    const int tabIdx = m_stageTabs->addTab(title);
-    if (plugin && !plugin->iconPath.isEmpty() && QFileInfo::exists(plugin->iconPath))
-        m_stageTabs->setTabIcon(tabIdx, QIcon(plugin->iconPath));
-    m_stageTabs->setTabData(tabIdx, pluginId);
-    if (m_stageBar)
-        m_stageBar->show();
-    m_stageTabs->setCurrentIndex(tabIdx);
-    if (m_dockToSidebarBtn)
-        m_dockToSidebarBtn->show();
-    syncActivityBar();
-}
-
-void MainWindow::closePluginInMainArea(const QString &pluginId, bool dockToSidebar)
-{
-    if (!m_stageTabs || !m_stageStack || pluginId.isEmpty())
-        return;
-
-    AppPluginHostWidget *host = m_mainPluginHosts.take(pluginId);
-    for (int i = m_stageTabs->count() - 1; i >= 1; --i) {
-        if (m_stageTabs->tabData(i).toString() == pluginId) {
-            m_stageTabs->removeTab(i);
-            break;
-        }
-    }
-    if (host) {
-        m_stageStack->removeWidget(host);
-        if (m_sidebar && m_sidebar->appPluginIds().contains(pluginId)) {
-            m_sidebar->returnAppPluginWidget(pluginId, host);
-            if (dockToSidebar)
-                m_sidebar->switchToAppPlugin(pluginId);
-        } else {
-            host->deleteLater();
-        }
-    }
-
-    const bool hasExtraTabs = m_stageTabs->count() > 1;
-    if (!hasExtraTabs)
-        m_stageTabs->setCurrentIndex(0);
-    if (m_stageBar)
-        m_stageBar->setVisible(hasExtraTabs);
-    if (m_dockToSidebarBtn)
-        m_dockToSidebarBtn->setVisible(m_stageTabs->currentIndex() > 0);
-    syncActivityBar();
+    if (m_activityBar && m_sidebar)
+        m_activityBar->syncFromSideBar(m_sidebar);
 }
 
 void MainWindow::openSettingsDialog(bool focusAi)
@@ -779,7 +688,6 @@ void MainWindow::openSettingsDialog(bool focusAi)
     };
     actions.pluginsLoaded = [this] { return m_plugins->loaded(); };
     actions.pluginErrors = [this] { return m_plugins->errors(); };
-    actions.openPluginMarketplace = [this] { openPluginMarketplace(); };
     actions.serverConfig = [this] { return m_bridge->config(); };
     actions.setServerConfig = [this](const ServerBridge::Config &config) {
         config.save();
@@ -803,26 +711,6 @@ void MainWindow::openSettingsDialog(bool focusAi)
     dialog.exec();
     if (m_agentPanel)
         m_agentPanel->refreshConfig();
-}
-
-void MainWindow::openPluginMarketplace()
-{
-    if (!m_appPlugins)
-        return;
-    ExtensionManagerContext ctx;
-    ctx.host = m_extensionHost;
-    ctx.extensionsDir = extensionsFolder();
-    ctx.loadedExtensions = [this] { return m_allExtensions; };
-    ctx.loadProblems = [this] { return m_extensionProblems; };
-    ctx.reloadExtensions = [this] { reloadExtensions(); };
-    PluginMarketplaceDialog dialog(m_appPlugins, ctx, this);
-    connect(&dialog, &PluginMarketplaceDialog::openPluginInSidebarRequested, this, [this](const QString &id) {
-        if (m_mainPluginHosts.contains(id))
-            openPluginInMainArea(id);
-        else if (m_sidebar)
-            m_sidebar->switchToAppPlugin(id);
-    });
-    dialog.exec();
 }
 
 void MainWindow::setupTitleBar(QToolBar *bar)
@@ -986,9 +874,6 @@ void MainWindow::setupCentralArea()
     if (!safeMode)
         m_plugins->load(PluginManager::loadFolders());
     m_workspace->setPlugins(m_plugins);
-    m_appPlugins = new AppPluginStore(QString(), this);
-    m_appPlugins->reload();
-    const QStringList retired = m_appPlugins->removeRetiredBuiltIns();
     refreshProtocolBox();  // 协议插件进「协议」下拉框(工具栏这时可能还没建，没建就等它建时再列)
     if (safeMode) {
         qInfo().noquote() << tr("安全模式：启动时按住了 Shift，本次未加载插件");
@@ -1002,9 +887,6 @@ void MainWindow::setupCentralArea()
         qWarning().noquote() << tr("插件加载不了：%1").arg(line);
         m_console->appendInfo(tr("插件加载不了：%1").arg(line));
     }
-    if (!retired.isEmpty())
-        m_console->appendInfo(tr("已卸载不再提供的插件：%1(插件市场的推荐已改为调试相关的工具)")
-                                  .arg(retired.join(QStringLiteral("、"))));
     m_decoder->setFrameLog(m_frameLog);
     m_commandPanel = new CommandPanel(m_commands, this);
     m_flowPanel = new FlowPanel(m_automation, m_profiles, m_commands, m_files, this);
@@ -1019,89 +901,6 @@ void MainWindow::setupCentralArea()
 
     m_sidebar = new SideBar(channelPanel, m_commandPanel, m_flowPanel,
                             m_filePanel, m_agentPanel, this);
-    m_sidebar->syncAppPlugins(m_appPlugins, m_store);
-    connect(m_appPlugins, &AppPluginStore::changed, this, [this] {
-        if (m_sidebar)
-            m_sidebar->syncAppPlugins(m_appPlugins, m_store);
-    });
-    connect(m_sidebar, &SideBar::openMarketplaceRequested, this, &MainWindow::openPluginMarketplace);
-    connect(m_sidebar, &SideBar::pluginCommandRequested, this, &MainWindow::sendToDevice);
-    connect(m_sidebar, &SideBar::openInMainRequested, this, &MainWindow::openPluginInMainArea);
-    connect(m_sidebar, &SideBar::dockBackRequested, this, [this](const QString &id) {
-        closePluginInMainArea(id, true);
-    });
-    connect(m_sidebar, &SideBar::appPluginRemoved, this, [this](const QString &id) {
-        closePluginInMainArea(id, false);
-    });
-
-    // 主工作区容器：顶部仅在有宽屏扩展页打开时显示一条紧凑切换条（工作台 | 扩展页 × | 停靠回侧栏）
-    m_mainStage = new QWidget(this);
-    auto *stageLayout = new QVBoxLayout(m_mainStage);
-    stageLayout->setContentsMargins(0, 0, 0, 0);
-    stageLayout->setSpacing(6);
-
-    m_stageBar = new QFrame(m_mainStage);
-    m_stageBar->setObjectName(QStringLiteral("mainStageBar"));
-    auto *stageBarLayout = new QHBoxLayout(m_stageBar);
-    stageBarLayout->setContentsMargins(6, 2, 6, 2);
-    stageBarLayout->setSpacing(6);
-
-    m_stageTabs = new QTabBar(m_stageBar);
-    m_stageTabs->setObjectName(QStringLiteral("mainStageTabs"));
-    m_stageTabs->setTabsClosable(true);
-    m_stageTabs->setExpanding(false);
-    m_stageTabs->setDrawBase(false);
-    m_stageTabs->setFocusPolicy(Qt::NoFocus);
-    m_stageTabs->addTab(tr("工作台"));
-    m_stageTabs->setTabButton(0, QTabBar::RightSide, nullptr);
-    m_stageTabs->setTabButton(0, QTabBar::LeftSide, nullptr);
-
-    m_dockToSidebarBtn = new QToolButton(m_stageBar);
-    m_dockToSidebarBtn->setObjectName(QStringLiteral("sidebarAction"));
-    m_dockToSidebarBtn->setAutoRaise(true);
-    m_dockToSidebarBtn->setFocusPolicy(Qt::NoFocus);
-    Theme::setButtonIcon(m_dockToSidebarBtn, QStringLiteral("dock-sidebar"), QStringLiteral("mutedText"), 14,
-                         QStringLiteral("text"));
-    m_dockToSidebarBtn->setToolTip(tr("将当前扩展停靠回侧边栏"));
-    m_dockToSidebarBtn->hide();
-
-    stageBarLayout->addWidget(m_stageTabs);
-    stageBarLayout->addStretch(1);
-    stageBarLayout->addWidget(m_dockToSidebarBtn);
-    m_stageBar->hide();
-
-    m_stageStack = new QStackedWidget(m_mainStage);
-    m_stageStack->addWidget(m_workspace);
-
-    stageLayout->addWidget(m_stageBar);
-    stageLayout->addWidget(m_stageStack, 1);
-
-    connect(m_stageTabs, &QTabBar::currentChanged, this, [this](int index) {
-        if (index == 0) {
-            m_stageStack->setCurrentWidget(m_workspace);
-        } else {
-            const QString id = m_stageTabs->tabData(index).toString();
-            if (AppPluginHostWidget *host = m_mainPluginHosts.value(id))
-                m_stageStack->setCurrentWidget(host);
-        }
-        if (m_dockToSidebarBtn)
-            m_dockToSidebarBtn->setVisible(index > 0);
-        syncActivityBar();
-    });
-    connect(m_stageTabs, &QTabBar::tabCloseRequested, this, [this](int index) {
-        if (index <= 0)
-            return;
-        const QString id = m_stageTabs->tabData(index).toString();
-        closePluginInMainArea(id, false);
-    });
-    connect(m_dockToSidebarBtn, &QToolButton::clicked, this, [this] {
-        const int idx = m_stageTabs->currentIndex();
-        if (idx <= 0)
-            return;
-        const QString id = m_stageTabs->tabData(idx).toString();
-        closePluginInMainArea(id, true);
-    });
-
     // 工作台收起时，侧边栏左上角放展开工作台按钮
     auto *expandWorkspace = new QToolButton(this);
     expandWorkspace->setObjectName(QStringLiteral("sidebarToggle"));
@@ -1126,34 +925,10 @@ void MainWindow::setupCentralArea()
         }
         syncActivityBar();
     });
-    connect(m_activityBar, &ActivityBar::pluginActivated, this, [this](const QString &id) {
-        if (m_presenting)
-            setPresenting(false);
-        if (m_mainPluginHosts.contains(id)) {
-            const int curIdx = m_stageTabs->currentIndex();
-            if (curIdx > 0 && m_stageTabs->tabData(curIdx).toString() == id)
-                m_stageTabs->setCurrentIndex(0);
-            else
-                openPluginInMainArea(id);
-            return;
-        }
-        m_sidebar->toggleAppPlugin(id);
-        syncActivityBar();
-    });
-    connect(m_activityBar, &ActivityBar::openPluginInMainRequested, this, &MainWindow::openPluginInMainArea);
-    connect(m_activityBar, &ActivityBar::openPluginInSidebarRequested, this, [this](const QString &id) {
-        if (m_mainPluginHosts.contains(id))
-            closePluginInMainArea(id, true);
-        else
-            m_sidebar->switchToAppPlugin(id);
-    });
-    connect(m_activityBar, &ActivityBar::marketplaceRequested, this, &MainWindow::openPluginMarketplace);
     connect(m_activityBar, &ActivityBar::settingsRequested, this, [this] { openSettingsDialog(false); });
 
     connect(m_sidebar, &SideBar::collapsedChanged, this, &MainWindow::syncActivityBar);
     connect(m_sidebar, &SideBar::currentTabChanged, this, &MainWindow::syncActivityBar);
-    connect(m_sidebar, &SideBar::appPluginsChanged, this, &MainWindow::syncActivityBar);
-    connect(m_sidebar, &SideBar::currentAppPluginChanged, this, &MainWindow::syncActivityBar);
     connect(m_sidebar, &SideBar::channelCountChanged, this, &MainWindow::syncActivityBar);
     syncActivityBar();
 
@@ -1162,7 +937,7 @@ void MainWindow::setupCentralArea()
     // 改这里的 12 也要改 Workspace::addPage 里 OverlayScrollBar 的 12
     m_mainSplitter->setHandleWidth(12);
     m_mainSplitter->setContentsMargins(12, 12, 12, 12);
-    m_mainSplitter->addWidget(m_mainStage);
+    m_mainSplitter->addWidget(m_workspace);
     m_mainSplitter->addWidget(m_sidebar);
     m_mainSplitter->setSizes({1000 - m_sidebarWidth, m_sidebarWidth});
     m_mainSplitter->setStretchFactor(0, 1);  // 窗口变宽时，多出来的宽度只给工作台
@@ -1187,7 +962,7 @@ void MainWindow::applySidebarWidth()
         m_workspace->setCollapsed(false);
         return;
     }
-    m_mainStage->setVisible(!workspaceCollapsed);
+    m_workspace->setVisible(!workspaceCollapsed);
     m_sidebar->setVisible(!sidebarCollapsed);
     m_expandWorkspace->setVisible(workspaceCollapsed && !sidebarCollapsed);
     syncActivityBar();
@@ -1478,10 +1253,6 @@ void MainWindow::setPresenting(bool on)
     m_workspace->setPresenting(on);
     if (on) {
         m_wasMaximized = isMaximized();
-        if (m_stageTabs)
-            m_stageTabs->setCurrentIndex(0);
-        if (m_stageBar)
-            m_stageBar->hide();
         m_sidebar->hide();
         if (m_activityBar)
             m_activityBar->hide();
@@ -1491,8 +1262,6 @@ void MainWindow::setPresenting(bool on)
     }
     if (m_activityBar)
         m_activityBar->show();
-    if (m_stageBar && m_stageTabs)
-        m_stageBar->setVisible(m_stageTabs->count() > 1);
     m_mainSplitter->setContentsMargins(12, 12, 12, 12);
     applySidebarWidth();  // 侧边栏、主区、活动栏照状态恢复回来
     m_wasMaximized ? showMaximized() : showNormal();

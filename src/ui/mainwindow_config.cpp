@@ -584,9 +584,7 @@ void MainWindow::saveState()
     settings.setValue("connection/panels", QJsonDocument(panelSettings()).toJson(QJsonDocument::Compact));
     settings.setValue("decoder/protocol", m_protocolBox->currentData().toString());
     settings.setValue("sidebar/width", m_sidebarWidth);
-    // 显示着插件 / 扩展面板时记成「通道」：面板的入口在工具栏，下次启动回到内置标签
-    settings.setValue("sidebar/tab", m_sidebar->currentTab() <= SideBar::AiTab ? m_sidebar->currentTab()
-                                                                              : int(SideBar::ChannelsTab));
+    settings.setValue("sidebar/tab", m_sidebar->currentTab());
     settings.setValue("sidebar/tabs4", true);  // 新的编号(四个标签)
     settings.setValue("sidebar/collapsed", m_sidebar->isCollapsed());
     settings.setValue("workspace/collapsed", m_workspace->isCollapsed());

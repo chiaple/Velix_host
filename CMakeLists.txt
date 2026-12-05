@@ -244,18 +244,8 @@ qt_add_library(velixcore STATIC
     src/data/terminalscreen.cpp
     src/data/configbundle.h
     src/data/configbundle.cpp
-    src/data/pagebridge.h
-    src/data/pagebridge.cpp
-    src/data/appplugin.h
-    src/data/appplugin.cpp
-    src/data/extension.h
-    src/data/extension.cpp
     src/data/commandregistry.h
     src/data/commandregistry.cpp
-    src/data/extensionhost.h
-    src/data/extensionhost.cpp
-    src/data/extensionpages.h
-    src/data/extensionpages.cpp
     src/analysis/threephase.h
     src/analysis/threephase.cpp
     src/analysis/rotorangle.h
@@ -310,8 +300,6 @@ qt_add_library(velixcore STATIC
     src/automation/flowreport.cpp
     src/automation/describe.h
     src/automation/describe.cpp
-    src/automation/extensionsteps.h
-    src/automation/extensionsteps.cpp
     src/automation/variables.h
     src/automation/variables.cpp
     src/ai/aiconfig.h
@@ -393,7 +381,6 @@ qt_add_executable(appVelixHost
     src/ui/mainwindow_recording.cpp
     src/ui/mainwindow_agent.cpp
     src/ui/mainwindow_commands.cpp
-    src/ui/mainwindow_extensions.cpp
     src/ui/variableprompt.h
     src/ui/variableprompt.cpp
     src/ui/mainwindow_channelsend.cpp
@@ -420,17 +407,10 @@ qt_add_executable(appVelixHost
     src/ui/plugintile.cpp
     src/ui/settingsformdialog.h
     src/ui/settingsformdialog.cpp
-    src/ui/webviewhost.h
     src/ui/localmediaserver.h
     src/ui/localmediaserver.cpp
-    src/ui/webbridge.h
-    src/ui/webbridge.cpp
     src/ui/unsupportedtile.h
     src/ui/unsupportedtile.cpp
-    src/ui/apppluginhost.h
-    src/ui/apppluginhost.cpp
-    src/ui/pluginmarketplacedialog.h
-    src/ui/pluginmarketplacedialog.cpp
     src/ui/pluginmanager.h
     src/ui/pluginmanager.cpp
     sdk/include/velix/velixplugin.h
@@ -670,9 +650,6 @@ qt_add_resources(appVelixHost "theme"
         src/style/files.svg
         src/style/file.svg
         src/style/cloud.svg
-        src/style/extensions.svg
-        src/style/expand-main.svg
-        src/style/dock-sidebar.svg
         src/style/video-play.svg
         src/style/video-pause.svg
         src/style/video-prev.svg
@@ -765,40 +742,10 @@ if(APPLE)
     set_target_properties(appVelixHost PROPERTIES MACOSX_BUNDLE_ICON_FILE velix.icns)
 
     # macOS 原生窗口设置(标题栏不画窗口名)：Objective-C++ 写的(开头打开了 OBJCXX 语言)，要链接 AppKit
-    target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm src/ui/webviewhost_mac.mm)
-    target_link_libraries(appVelixHost PRIVATE "-framework AppKit" "-framework WebKit")
-elseif(WIN32)
-    # 网页控件(视频播放器、浏览器控件、扩展页面)：用系统自带的 WebView2(Edge 内核)。
-    # 编译只要它 SDK 里的 WebView2.h 和 WebView2Loader.dll(运行时从 exe 旁边加载，MSVC、MinGW 都能用)，
-    # 配置时从 NuGet 下载一次放在 build 目录里，校验 SHA-256
-    set(WEBVIEW2_VERSION 1.0.4370.26)
-    set(WEBVIEW2_DIR "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}")
-    if(NOT EXISTS "${WEBVIEW2_DIR}/build/native/include/WebView2.h")
-        set(WEBVIEW2_PKG "${CMAKE_BINARY_DIR}/webview2-${WEBVIEW2_VERSION}.nupkg")
-        file(DOWNLOAD
-            "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/${WEBVIEW2_VERSION}/microsoft.web.webview2.${WEBVIEW2_VERSION}.nupkg"
-            "${WEBVIEW2_PKG}"
-            EXPECTED_HASH SHA256=1c0dacac84b70109b3fd42f90c53a0ba942abc3a87590d7a4e0ccd86e4a06cf4
-            TLS_VERIFY ON)
-        file(MAKE_DIRECTORY "${WEBVIEW2_DIR}")
-        execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf "${WEBVIEW2_PKG}" WORKING_DIRECTORY "${WEBVIEW2_DIR}")
-    endif()
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "ARM64|aarch64")
-        set(WEBVIEW2_ARCH arm64)
-    else()
-        set(WEBVIEW2_ARCH x64)
-    endif()
-    target_sources(appVelixHost PRIVATE src/ui/webviewhost_win.cpp)
-    target_include_directories(appVelixHost SYSTEM PRIVATE "${WEBVIEW2_DIR}/build/native/include")
-    target_link_libraries(appVelixHost PRIVATE ole32)
-    add_custom_command(TARGET appVelixHost POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${WEBVIEW2_DIR}/build/native/${WEBVIEW2_ARCH}/WebView2Loader.dll" "$<TARGET_FILE_DIR:appVelixHost>")
+    target_sources(appVelixHost PRIVATE src/ui/macwindow.h src/ui/macwindow.mm)
+    target_link_libraries(appVelixHost PRIVATE "-framework AppKit")
 endif()
 if(NOT APPLE)
-    if(NOT WIN32)
-        target_sources(appVelixHost PRIVATE src/ui/webviewhost_stub.cpp)
-    endif()
     if(WIN32)
         target_sources(appVelixHost PRIVATE assets/icon/velix.rc)
         # Windows 11 的窗口毛玻璃(亚克力)：调 DWM 的接口，要链接 dwmapi(系统自带的库)
@@ -1347,14 +1294,6 @@ qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpane
 target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)
 
-qt_add_executable(tst_pagebridge tests/tst_pagebridge.cpp)
-target_link_libraries(tst_pagebridge PRIVATE velixcore Qt6::Test)
-add_test(NAME tst_pagebridge COMMAND tst_pagebridge)
-
-qt_add_executable(tst_appplugins tests/tst_appplugins.cpp)
-target_link_libraries(tst_appplugins PRIVATE velixcore Qt6::Network Qt6::Test)
-add_test(NAME tst_appplugins COMMAND tst_appplugins)
-
 qt_add_executable(tst_cloudfs tests/tst_cloudfs.cpp)
 target_link_libraries(tst_cloudfs PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_cloudfs COMMAND tst_cloudfs)
@@ -1368,18 +1307,9 @@ qt_add_executable(tst_remotefs tests/tst_remotefs.cpp)
 target_link_libraries(tst_remotefs PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_remotefs COMMAND tst_remotefs)
 
-qt_add_executable(tst_extension tests/tst_extension.cpp)
-target_link_libraries(tst_extension PRIVATE velixcore Qt6::Test)
-add_test(NAME tst_extension COMMAND tst_extension)
-
 qt_add_executable(tst_commandregistry tests/tst_commandregistry.cpp)
 target_link_libraries(tst_commandregistry PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_commandregistry COMMAND tst_commandregistry)
-
-qt_add_executable(tst_extensionhost tests/tst_extensionhost.cpp)
-target_link_libraries(tst_extensionhost PRIVATE velixcore Qt6::Test)
-target_compile_definitions(tst_extensionhost PRIVATE VELIX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-add_test(NAME tst_extensionhost COMMAND tst_extensionhost)
 
 qt_add_executable(tst_commandpalette tests/tst_commandpalette.cpp
     src/ui/commandpalette.cpp src/ui/commandpalette.h src/ui/theme.cpp src/ui/theme.h)
@@ -1395,5 +1325,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_pagebridge tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
                       PROPERTIES WIN32_EXECUTABLE FALSE)
