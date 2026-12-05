@@ -15,6 +15,8 @@ constexpr DWORD kUseImmersiveDarkMode = 20;  // DWMWA_USE_IMMERSIVE_DARK_MODE：
 constexpr DWORD kSystemBackdropType = 38;    // DWMWA_SYSTEMBACKDROP_TYPE：窗口底下垫哪种系统效果
 constexpr int kBackdropNone = 1;             // DWMSBT_NONE：不垫
 constexpr int kBackdropAcrylic = 3;          // DWMSBT_TRANSIENTWINDOW：亚克力
+constexpr DWORD kWindowCornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+constexpr int kCornerRound = 2;                // DWMWCP_ROUND：系统默认大小的圆角
 
 } // namespace
 
@@ -44,6 +46,13 @@ void setBackdrop(QWidget *window, bool on, bool dark)
 
     const int type = on ? kBackdropAcrylic : kBackdropNone;
     DwmSetWindowAttribute(hwnd, kSystemBackdropType, &type, sizeof type);
+}
+
+void setRoundedCorners(QWidget *window)
+{
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    const int preference = kCornerRound;
+    DwmSetWindowAttribute(hwnd, kWindowCornerPreference, &preference, sizeof preference);  // Windows 10 上返回失败，忽略
 }
 
 } // namespace WinWindow

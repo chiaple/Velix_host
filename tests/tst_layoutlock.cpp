@@ -486,6 +486,25 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
     QTRY_VERIFY(!canvas.isFloating(tile));
     QCOMPARE(tile->gridRect(), placeholder);
 
+    // 锁定长宽比的内容(视频)：独立窗口拖右下角改大小时高度跟着宽度走，内容要求比例时调窗口高度
+    canvas.floatTile(tile);
+    QVERIFY(canvas.isFloating(tile));
+    tile->setAspectLock(2.0);
+    QWidget *grip = tile->resizeGrip();
+    const QPoint gripPos = grip->rect().center();
+    QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, gripPos);
+    QTest::mouseMove(grip, gripPos + QPoint(200, 10));
+    QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, gripPos + QPoint(200, 10));
+    const auto contentRatio = [tile] {
+        const QSize content = tile->contentAreaSize();
+        return double(content.width()) / content.height();
+    };
+    QTRY_VERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    tile->setAspectLock(0);
+    emit tile->aspectRatioRequested(1.0);
+    QTRY_VERIFY2(qAbs(contentRatio() - 1.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    canvas.dockTile(tile);
+
     // 在独立窗口里关掉，撤销后放回格子
     canvas.floatTile(tile);
     QVERIFY(canvas.isFloating(tile));

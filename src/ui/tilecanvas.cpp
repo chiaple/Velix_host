@@ -5,7 +5,6 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QScreen>
-#include <QWindow>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QMouseEvent>
@@ -21,6 +20,9 @@
 #include <cmath>
 
 #include "ui/theme.h"
+#ifdef Q_OS_WIN
+#include "ui/winwindow.h"
+#endif
 #include "ui/tile.h"
 
 namespace {
@@ -53,7 +55,13 @@ public:
     FloatingTileWindow(Tile *tile, QWidget *owner)
         : QWidget(owner, Qt::Window | Qt::FramelessWindowHint)
     {
-        setAttribute(Qt::WA_TranslucentBackground);  // 圆角外面透明
+#ifdef Q_OS_WIN
+        // Windows：无边框又透明的窗口是分层窗口，每帧 CPU 合成，视频、示波器会卡。不透明，圆角让系统画
+        setAttribute(Qt::WA_OpaquePaintEvent);
+        WinWindow::setRoundedCorners(this);
+#else
+        setAttribute(Qt::WA_TranslucentBackground);  // 圆角外面透明(macOS、Linux 由窗口系统合成，不影响速度)
+#endif
         setWindowTitle(tile->title());
         connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
         auto *layout = new QVBoxLayout(this);
@@ -65,6 +73,12 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
+#ifdef Q_OS_WIN
+        painter.fillRect(rect(), Theme::color(QStringLiteral("windowBg")));  // 圆角由系统裁
+        painter.setPen(Theme::color(QStringLiteral("cardBorder")));
+        painter.drawRect(rect().adjusted(0, 0, -1, -1));
+        return;
+#endif
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setPen(QPen(Theme::color(QStringLiteral("cardBorder")), 1));
         painter.setBrush(Theme::color(QStringLiteral("windowBg")));
@@ -200,6 +214,8 @@ void TileCanvas::removeTile(Tile *tile)
         m_floatingMove = nullptr;
         m_floatingPreview = false;
     }
+    if (m_floatingResize == tile)
+        m_floatingResize = nullptr;
     if (QWidget *window = m_floating.take(tile)) {
         // 在独立窗口里关掉：控件拿回画布(藏着，撤销时照常放回格子)，窗口删掉
         tile->hide();
@@ -446,7 +462,13 @@ void TileCanvas::growToMinimum(Tile *tile)
 // 保持宽度、按长宽比算高度；往下挡住了别的控件就保持高度、改宽度(变窄总放得下)。左上角不动
 void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
 {
-    if (m_layoutLocked || !m_tiles.contains(tile) || !(ratio > 0.05 && ratio < 20.0))
+    if (!m_tiles.contains(tile) || !(ratio > 0.05 && ratio < 20.0))
+        return;
+    if (QWidget *floating = m_floating.value(tile)) {
+        fitFloatingWindow(tile, floating, ratio, true);  // 独立窗口：保持宽度调高度(不进撤销记录)
+        return;
+    }
+    if (m_layoutLocked)
         return;
     const QRect cells = tile->gridRect();
     const QRect pixels = cellsToPixels(cells);
@@ -476,6 +498,34 @@ void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
     }, [this, guarded, cells] {
         if (guarded) { guarded->setGridRect(cells); settle(guarded, kFitMs, QEasingCurve::InOutCubic); layoutTiles(); }
     }));
+}
+
+// 独立窗口按内容比例：保持宽度算高度。animated：滑过去(视频打开时)；拖动缩放时直接改
+QSize TileCanvas::floatingSizeFor(Tile *tile, QSize size, double ratio) const
+{
+    const QSize content = tile->contentAreaSize();
+    const int insetW = qMax(0, tile->width() - content.width());
+    const int insetH = qMax(0, tile->height() - content.height());
+    size.setWidth(qMax(size.width(), insetW + 80));
+    size.setHeight(qMax(60, int(std::round((size.width() - insetW) / ratio)) + insetH));
+    return size;
+}
+
+void TileCanvas::fitFloatingWindow(Tile *tile, QWidget *floating, double ratio, bool animated)
+{
+    const QSize target = floatingSizeFor(tile, floating->size(), ratio);
+    if (target == floating->size())
+        return;
+    if (!animated) {
+        floating->resize(target);
+        return;
+    }
+    auto *animation = new QPropertyAnimation(floating, "size", floating);
+    animation->setDuration(kFitMs);
+    animation->setEasingCurve(QEasingCurve::InOutCubic);
+    animation->setStartValue(floating->size());
+    animation->setEndValue(target);
+    animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
 
 void TileCanvas::resizeEvent(QResizeEvent *event)
@@ -815,8 +865,10 @@ bool TileCanvas::floatingMouse(QObject *watched, QMouseEvent *mouse, const QPoin
         for (auto it = m_floating.cbegin(); it != m_floating.cend(); ++it) {
             Tile *tile = it.key();
             if (watched == tile->resizeGrip()) {
-                if (QWindow *handle = it.value()->windowHandle())
-                    handle->startSystemResize(Qt::BottomEdge | Qt::RightEdge);
+                // 自己算新大小(不用系统缩放)：内容锁定了长宽比(视频)时高度跟着宽度走
+                m_floatingResize = tile;
+                m_grabOffset = global;
+                m_floatingResizeStart = it.value()->size();
                 return true;
             }
             if (watched == tile && tile->isInHeader(mouse->position().toPoint())) {
@@ -825,6 +877,22 @@ bool TileCanvas::floatingMouse(QObject *watched, QMouseEvent *mouse, const QPoin
             }
         }
         return false;
+    }
+    if (m_floatingResize) {
+        QWidget *floating = m_floating.value(m_floatingResize);
+        if (type == QEvent::MouseButtonRelease || !floating) {
+            m_floatingResize = nullptr;
+            return true;
+        }
+        if (type == QEvent::MouseMove) {
+            const QSize minimum(qMax(160, m_floatingResize->minimumSizeHint().width()), 100);
+            QSize size = (m_floatingResizeStart + QSize(global.x() - m_grabOffset.x(), global.y() - m_grabOffset.y()))
+                             .expandedTo(minimum);
+            if (const double ratio = m_floatingResize->aspectLock(); ratio > 0)
+                size = floatingSizeFor(m_floatingResize, size, ratio);
+            floating->resize(size);
+        }
+        return true;
     }
     if (!m_floatingMove)
         return false;
@@ -947,7 +1015,8 @@ void TileCanvas::floatTile(Tile *tile, QRect screenGeometry)
     m_floating.insert(tile, floating);
     tile->setFloating(true);
     tile->show();
-    floating->resize(screenGeometry.size());
+    floating->resize(tile->aspectLock() > 0 ? floatingSizeFor(tile, screenGeometry.size(), tile->aspectLock())
+                                            : screenGeometry.size());
     floating->move(screenGeometry.topLeft());
     floating->show();
     floating->raise();
@@ -965,6 +1034,8 @@ void TileCanvas::dockTile(Tile *tile)
         m_floatingMove = nullptr;
         m_floatingPreview = false;
     }
+    if (m_floatingResize == tile)
+        m_floatingResize = nullptr;
     // 回到原来的格子(占位一直留着；被布局操作挤掉了才另找空位)；那里被别的控件占了就找最近的空位
     QRect cells = tile->gridRect();
     const QList<QRect> occupied = occupiedExcept(tile);

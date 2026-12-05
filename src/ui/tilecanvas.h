@@ -100,6 +100,8 @@ private:
     bool floatingMouse(QObject *watched, class QMouseEvent *mouse, const QPoint &global);
     void startFloatingMove(Tile *tile, const QPoint &global);
     void moveFloating(const QPoint &global);
+    QSize floatingSizeFor(Tile *tile, QSize size, double ratio) const;
+    void fitFloatingWindow(Tile *tile, QWidget *floating, double ratio, bool animated);
     void finishFloatingMove();
     bool outsideWindow(const QPoint &globalPos) const;  // 鼠标在主窗口外面(松手就放进独立窗口)
     void showGhost(const QPoint &globalPos);
@@ -124,7 +126,9 @@ private:
 
     QHash<Tile *, QWidget *> m_floating;  // 放在独立窗口里的控件 → 窗口
     Tile *m_floatingMove = nullptr;       // 正按住名称挪的独立窗口里的控件
-    bool m_floatingPreview = false;       // 它在这一页上面，m_preview 是松手后的落点
+    bool m_floatingPreview = false;
+    Tile *m_floatingResize = nullptr;     // 正按住右下角把手改大小的独立窗口里的控件
+    QSize m_floatingResizeStart;       // 它在这一页上面，m_preview 是松手后的落点
 
     // 正在滑向格子位置的控件和它的动画。QPointer：动画放完自己删掉，指针自动变空
     QHash<Tile *, QPointer<QPropertyAnimation>> m_settling;

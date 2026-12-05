@@ -1004,6 +1004,11 @@ qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
     src/ui/helptext.cpp src/ui/helptext.h
 )
 target_link_libraries(tst_layoutlock PRIVATE velixcore Qt6::Widgets Qt6::Test)
+if(WIN32)
+    # 独立窗口在 Windows 上用系统圆角(见 tilecanvas.cpp)
+    target_sources(tst_layoutlock PRIVATE src/ui/winwindow.h src/ui/winwindow.cpp)
+    target_link_libraries(tst_layoutlock PRIVATE dwmapi)
+endif()
 add_test(NAME tst_layoutlock COMMAND tst_layoutlock)
 qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
     src/ui/lineending.cpp src/ui/lineending.h
