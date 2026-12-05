@@ -37,6 +37,12 @@ bool Rule::fromJson(const QJsonObject &json, Rule &out, QString *error)
             return fail(QObject::tr("规则「%1」的提取方式：%2").arg(rule.name, detail));
         if (!Condition::fromJson(json.value("condition").toObject(), rule.condition, &detail))
             return fail(QObject::tr("规则「%1」的条件：%2").arg(rule.name, detail));
+        if (!readMoreChecks(json, &rule.moreChecks, &rule.anyCheck, false, false, &detail))
+            return fail(QObject::tr("规则「%1」的组合条件：%2").arg(rule.name, detail));
+        for (const Check &check : rule.moreChecks) {
+            if (check.extract.isChannel() != rule.extract.isChannel())
+                return fail(QObject::tr("规则「%1」的组合条件须全部判断文字行，或全部判断通道数值").arg(rule.name));
+        }
     } else if (source == QLatin1String("bytes")) {
         rule.source = Source::Bytes;
         rule.bytes = json.value("bytes").toString().trimmed();
@@ -122,6 +128,7 @@ QJsonObject Rule::toJson() const
     case Source::Line:
         json.insert("extract", extract.toJson());
         json.insert("condition", condition.toJson());
+        writeMoreChecks(json, moreChecks, anyCheck);
         break;
     case Source::Bytes:
         json.insert("source", "bytes");
@@ -164,6 +171,16 @@ void RuleEngine::rebuildSources()
             item.numeric = rule.condition.isNumericComparison();
             if (item.numeric)
                 item.expectedNumber = parseNumber(rule.condition.expected);
+            if (!rule.moreChecks.empty()) {
+                std::vector<Check> all{Check{QString(), rule.extract, rule.condition}};
+                all.insert(all.end(), rule.moreChecks.begin(), rule.moreChecks.end());
+                for (const Check &check : all) {
+                    PreparedCheck prepared{check, check.condition.isNumericComparison(), std::nullopt};
+                    if (prepared.numeric)
+                        prepared.expectedNumber = parseNumber(check.condition.expected);
+                    item.group.push_back(std::move(prepared));
+                }
+            }
             m_channelRules.append(std::move(item));
         } else if (rule.source == Rule::Source::Bytes) {
             BytePattern pattern;
@@ -280,6 +297,10 @@ void RuleEngine::feedLine(const QString &line)
     for (const Rule &rule : rules) {
         if (!rule.enabled || rule.source != Rule::Source::Line || rule.extract.isChannel())  // 通道数值规则按帧检查，见 feedFrames
             continue;
+        if (!rule.moreChecks.empty()) {
+            applyGroup(rule, line);
+            continue;
+        }
         const std::optional<QString> value = extract(rule.extract, line);
         // 提取不到这个字段的行跟这条规则无关：不算满足，也不打断"连续"
         // (只有"字段不存在"这种条件本来就是要看提取不到的行)
@@ -309,6 +330,10 @@ void RuleEngine::feedFrames(qint64 firstFrame, int count)
                 const auto it = m_states.constFind(rule.id);
                 if (it != m_states.cend() && it->fired)
                     continue;
+            }
+            if (!item.group.empty()) {
+                applyChannelGroup(item, frame);
+                continue;
             }
             const std::optional<double> number = m_channelReader(rule.extract.channel, frame);
             if (!number)  // 这一帧这个通道没有有效值：跟这条规则无关
@@ -391,6 +416,66 @@ void RuleEngine::apply(const Rule &rule, const std::optional<QString> &value, co
     if (evaluation.invalid)
         emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，无法比较").arg(rule.name, context(), evaluation.reason));
     fire(rule, evaluation.matched, value.value_or(QString()), context);
+}
+
+void RuleEngine::applyGroup(const Rule &rule, const QString &line)
+{
+    std::vector<Check> all{Check{QString(), rule.extract, rule.condition}};
+    all.insert(all.end(), rule.moreChecks.begin(), rule.moreChecks.end());
+    bool related = false;
+    bool matched = !rule.anyCheck;  // 并且：全部满足；或者：任一满足
+    QString value;
+    bool haveValue = false;
+    for (const Check &check : all) {
+        const std::optional<QString> got = extract(check.extract, line);
+        if (got || check.condition.op == Condition::Op::NotExists)
+            related = true;
+        const Evaluation evaluation = evaluate(check.condition, got);
+        if (evaluation.invalid)
+            emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，无法比较").arg(rule.name, line, evaluation.reason));
+        if (evaluation.matched && !haveValue) {
+            value = got.value_or(QString());  // 交给流程的 ${TRIGGER_VALUE}：第一个满足的条件取到的值
+            haveValue = true;
+        }
+        matched = rule.anyCheck ? (matched || evaluation.matched) : (matched && evaluation.matched);
+    }
+    // 一个条件都没取到值的行跟这条规则无关：不算满足，也不打断"连续"
+    if (!related)
+        return;
+    fire(rule, matched, value, [&line] { return line; });
+}
+
+void RuleEngine::applyChannelGroup(const PreparedChannelRule &item, qint64 frame)
+{
+    const Rule &rule = item.rule;
+    bool related = false;
+    bool matched = !rule.anyCheck;
+    QString value;
+    QString context;
+    for (const PreparedCheck &prepared : item.group) {
+        const std::optional<double> number = m_channelReader(prepared.check.extract.channel, frame);
+        if (number)
+            related = true;
+        Evaluation evaluation;
+        if (number && prepared.numeric)
+            evaluation = evaluateNumber(prepared.check.condition, *number, prepared.expectedNumber);
+        else
+            evaluation = evaluate(prepared.check.condition,
+                                  number ? std::optional<QString>(channelValueText(*number)) : std::nullopt);
+        if (evaluation.invalid && number)
+            emit cannotEvaluate(rule.id, tr("规则「%1」从「%2」%3，无法比较")
+                                             .arg(rule.name,
+                                                  tr("%1 = %2").arg(prepared.check.extract.channel, channelValueText(*number)),
+                                                  evaluation.reason));
+        if (evaluation.matched && context.isEmpty() && number) {
+            value = channelValueText(*number);
+            context = tr("%1 = %2").arg(prepared.check.extract.channel, value);
+        }
+        matched = rule.anyCheck ? (matched || evaluation.matched) : (matched && evaluation.matched);
+    }
+    if (!related)  // 这一帧这些通道都没有有效值：跟这条规则无关
+        return;
+    fire(rule, matched, value, [&context] { return context; });
 }
 
 void RuleEngine::fire(const Rule &rule, bool matched, const QString &value, const ContextText &context)

@@ -340,7 +340,9 @@ QList<ToolSpec> defaultTools()
             QStringLiteral("Manage automation trigger rules. action: upsert | remove | set_enabled."),
             makeSchema({
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: upsert, remove, set_enabled"))},
-                {QStringLiteral("rule"), objProp(QStringLiteral("Complete Rule JSON object for upsert"))},
+                {QStringLiteral("rule"), objProp(QStringLiteral("Complete Rule JSON object for upsert. A line rule may add a condition group: "
+                                                                 "\"and\": [{extract, condition}, ...] (all hold) or \"or\": [...] (any holds); "
+                                                                 "all checks test lines or all test channels"))},
                 {QStringLiteral("rule_id"), stringProp(QStringLiteral("Rule ID for remove/set_enabled"))},
                 {QStringLiteral("enabled"), boolProp(QStringLiteral("For set_enabled"))},
             }, {QStringLiteral("action")}),

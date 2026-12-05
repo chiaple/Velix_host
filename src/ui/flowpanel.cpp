@@ -711,8 +711,8 @@ QWidget *FlowPanel::createRuleRow(int index)
     case Automation::Rule::Source::Disconnect: sourceText = tr("设备断开"); break;
     case Automation::Rule::Source::Line: break;
     }
-    const QString detailText = describe(sourceText.isEmpty() ? Automation::describeCheckPlain(rule.extract, rule.condition) : sourceText);
-    const QString exactText = describe(sourceText.isEmpty() ? Automation::describeCheck(rule.extract, rule.condition) : sourceText);
+    const QString detailText = describe(sourceText.isEmpty() ? Automation::describeRuleChecks(rule, true) : sourceText);
+    const QString exactText = describe(sourceText.isEmpty() ? Automation::describeRuleChecks(rule, false) : sourceText);
     // 条件里的 ${变量} 显示成变量名加现在的值
     auto *detail = new QLabel(variablesRichText(detailText, m_store->variables()), row);
     detail->setTextFormat(Qt::RichText);

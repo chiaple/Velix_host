@@ -288,6 +288,7 @@ private slots:
     void ruleReportsUnevaluableValue();
     void channelExtractConfig();
     void ruleOnChannelValues();
+    void ruleConditionGroups();
     void ruleRisingEdge();
     void triggerValuesReachFlow();
     void onConnectConfig();
@@ -735,6 +736,60 @@ void TestAutomation::ruleOnChannelValues()
     QSignalSpy plainSpy(&plain, &RuleEngine::triggered);
     plain.feedFrames(0, 6);
     QCOMPARE(plainSpy.size(), 0);
+}
+
+// 规则的组合条件：文字行按行判断(一个条件都没取到值的行不打断「连续」)，通道按帧判断；两种不能混用
+void TestAutomation::ruleConditionGroups()
+{
+    RuleEngine engine;
+    engine.setRules({makeRule(R"json({"id": "both", "startFlow": "F", "trigger": {"mode": "consecutive", "n": 2},
+        "extract": {"mode": "regex", "pattern": "T=(\\d+)"}, "condition": {"op": ">", "expected": 80},
+        "and": [{"extract": {"mode": "regex", "pattern": "H=(\\d+)"}, "condition": {"op": "<", "expected": 50}}]})json"),
+                     makeRule(R"json({"id": "any", "startFlow": "G", "condition": {"op": "contains", "expected": "ERR"},
+        "or": [{"condition": {"op": "contains", "expected": "FAULT"}}]})json")});
+    QSignalSpy spy(&engine, &RuleEngine::triggered);
+    engine.feedLine("T=85 H=60");  // 湿度不满足：断开
+    engine.feedLine("T=85 H=10");
+    engine.feedLine("boot");       // 两个条件都没取到：无关，不打断
+    engine.feedLine("T=90 H=20");
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), QString("both"));
+    QCOMPARE(spy.at(0).at(3).toString(), QString("90"));  // ${TRIGGER_VALUE}：第一个满足的条件取到的值
+    engine.feedLine("HardFAULT at 0x0800");
+    QCOMPARE(spy.size(), 2);
+    QCOMPARE(spy.at(1).at(0).toString(), QString("any"));
+
+    // 通道：温度 > 80 并且 湿度 < 50，每帧判断
+    const QMap<qint64, double> temps{{0, 85}, {1, 90}};
+    const QMap<qint64, double> hums{{0, 60}, {1, 40}};
+    RuleEngine channels;
+    channels.setChannelReader([&](const QString &channel, qint64 frame) -> std::optional<double> {
+        const QMap<qint64, double> &values = channel == QStringLiteral("温度") ? temps : hums;
+        if (channel != QStringLiteral("温度") && channel != QStringLiteral("湿度"))
+            return std::nullopt;
+        return values.contains(frame) ? std::optional<double>(values.value(frame)) : std::nullopt;
+    });
+    channels.setRules({makeRule(R"json({"id": "c", "startFlow": "F",
+        "extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">", "expected": 80},
+        "and": [{"extract": {"mode": "channel", "channel": "湿度"}, "condition": {"op": "<", "expected": 50}}]})json")});
+    QSignalSpy channelSpy(&channels, &RuleEngine::triggered);
+    channels.feedFrames(0, 2);
+    QCOMPARE(channelSpy.size(), 1);
+    QCOMPARE(channelSpy.at(0).at(2).toString(), QString("温度 = 90"));
+
+    // 往返；文字行和通道混用、and 和 or 同时写：读不进来
+    const Rule rule = makeRule(R"json({"id": "r", "startFlow": "F", "condition": {"op": "contains", "expected": "A"},
+        "or": [{"condition": {"op": "contains", "expected": "B"}}]})json");
+    Rule again;
+    QString error;
+    QVERIFY(Rule::fromJson(rule.toJson(), again, &error));
+    QCOMPARE(again.toJson(), rule.toJson());
+    QVERIFY(again.anyCheck && again.moreChecks.size() == 1);
+    QVERIFY(!Rule::fromJson(QJsonDocument::fromJson(R"json({"id": "m", "startFlow": "F", "condition": {"op": "exists"},
+        "and": [{"extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": "exists"}}]})json").object(), again, &error));
+    QVERIFY2(error.contains(QStringLiteral("通道")), qPrintable(error));
+    QVERIFY(!Rule::fromJson(QJsonDocument::fromJson(R"json({"id": "m", "startFlow": "F", "condition": {"op": "exists"},
+        "and": [{"condition": {"op": "exists"}}], "or": [{"condition": {"op": "exists"}}]})json").object(), again, &error));
 }
 
 // 变成满足时触发：刚满足触发一次，一直满足不再触发，不满足以后再满足又触发；n 防毛刺；忙时不丢

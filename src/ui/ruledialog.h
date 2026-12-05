@@ -17,6 +17,7 @@ class QFormLayout;
 class QLayout;
 class QPushButton;
 class QSpinBox;
+class CheckGroupEditor;
 class MatchEditor;
 
 // 新建 / 修改一条触发规则：
@@ -47,6 +48,7 @@ private:
     QLineEdit *m_name;
     QComboBox *m_source;      // 看什么：一行 / 字节 / 定时 / 断开
     MatchEditor *m_match;
+    CheckGroupEditor *m_more;  // 组合条件(第一个条件之外的)
     QLineEdit *m_bytes;       // 收到字节：等哪些字节
     QSpinBox *m_interval;     // 定时：间隔(秒)
     QFormLayout *m_form = nullptr;

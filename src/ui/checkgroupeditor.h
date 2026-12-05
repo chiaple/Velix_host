@@ -39,6 +39,7 @@ public:
     // 填得不对返回 false，error 里写是第几个条件、什么原因
     bool value(std::vector<Automation::Check> *checks, bool *any, QString *error) const;
     int count() const { return int(m_rows.size()); }
+    void setVariables(const Automation::Variables &variables);  // 目标值旁边能插入的变量
 
 signals:
     void changed();

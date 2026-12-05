@@ -8,6 +8,7 @@
 #include <QString>
 
 #include "automation/bytepattern.h"
+#include "automation/check.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
 
@@ -44,6 +45,10 @@ struct Rule
     int intervalMs = 0;  // Timer：间隔
     Extract extract;
     Condition condition;
+    // 组合条件(source 为 line)：上面这个之外再加的条件，anyCheck 为 true 时任一满足即可，否则全部满足。
+    // 要么都看文字行，要么都看通道数值(两种的判断时机不同：每来一行 / 每来一帧)
+    std::vector<Check> moreChecks;
+    bool anyCheck = false;
     Trigger trigger = Trigger::Every;
     int n = 1;           // Count / Consecutive 的次数
     bool once = false;   // 触发过一次就不再触发，直到重新连接或手动复位
@@ -52,7 +57,7 @@ struct Rule
 
     // 配置写法：
     // {"id": "upgrade", "name": "...", "enabled": true,
-    //  "extract": {...}, "condition": {...},
+    //  "extract": {...}, "condition": {...}, "and" / "or": [{"extract": {...}, "condition": {...}}, ...](可选),
     //  "trigger": {"mode": "every" | "count" | "consecutive" | "rising" | "once", "n": 3, "once": true, "delayMs": 300},
     //  "startFlow": "DeviceUpgrade"}
     // "mode": "once" 是 every + once 的简写。
@@ -121,17 +126,28 @@ private:
     };
 
     // 预处理过的通道数值规则：启动时解析好数值目标，热路径直接按 double 比较，不反复转字符串
+    struct PreparedCheck
+    {
+        Check check;
+        bool numeric = false;
+        std::optional<double> expectedNumber;
+    };
     struct PreparedChannelRule
     {
         Rule rule;
         bool numeric = false;
         std::optional<double> expectedNumber;
+        std::vector<PreparedCheck> group;  // 组合条件：全部条件(含第一个)；单个条件时为空，走上面的快路径
     };
 
     // 一条规则拿到一个值以后：判断、计数、触发。context 写进 triggered 和日志(那一行，或者「温度 = 85」)
     // context 用到时才拼(通道数值规则每帧都要判断，绝大多数帧不触发，不用每帧拼「温度 = 85」)
     using ContextText = std::function<QString()>;
     void apply(const Rule &rule, const std::optional<QString> &value, const ContextText &context);
+    // 组合条件的文字行规则：每个条件各取各的值，一个都没取到的行跟这条规则无关
+    void applyGroup(const Rule &rule, const QString &line);
+    // 组合条件的通道规则：这一帧所有通道都没有有效值时跟这条规则无关
+    void applyChannelGroup(const PreparedChannelRule &item, qint64 frame);
     // 已经判断好满不满足(按字节、定时、断开)，后面计数、触发跟 apply 一样
     void fire(const Rule &rule, bool matched, const QString &value, const ContextText &context);
     // 通道数值热路径：只有真正触发时才格式化数值字符串

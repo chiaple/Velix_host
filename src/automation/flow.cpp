@@ -38,43 +38,6 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Extension, "extension"},
 };
 
-// 读一个条件：variable(allowVariable 时可写) + match 简写(allowMatch 时可写，意思是整行包含) 或 extract + condition
-bool readOneCheck(const QJsonObject &json, Check &out, bool allowMatch, bool allowVariable, QString *error)
-{
-    out = Check();
-    QString detail;
-    if (allowVariable) {
-        out.variable = json.value("variable").toString().trimmed();
-        if (!out.variable.isEmpty() && !isValidVariableName(out.variable)) {
-            *error = QObject::tr("variable「%1」只能用字母、数字、下划线，不能以数字开头").arg(out.variable);
-            return false;
-        }
-    }
-    if (allowMatch && json.contains("match")) {
-        out.condition.op = Condition::Op::Contains;
-        out.condition.expected = json.value("match").toString();
-        if (out.condition.expected.isEmpty()) {
-            *error = QObject::tr("match 不能是空的");
-            return false;
-        }
-        return true;
-    }
-    if (!json.contains("condition")) {
-        *error = allowMatch ? QObject::tr("缺少等待条件：match、expr 或 extract + condition")
-                            : QObject::tr("缺少判断条件 condition 或 expr");
-        return false;
-    }
-    if (!Extract::fromJson(json.value("extract").toObject(), out.extract, &detail)) {
-        *error = QObject::tr("提取方式：%1").arg(detail);
-        return false;
-    }
-    if (!Condition::fromJson(json.value("condition").toObject(), out.condition, &detail)) {
-        *error = QObject::tr("条件：%1").arg(detail);
-        return false;
-    }
-    return true;
-}
-
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
 bool stepsFromJson(const QJsonArray &array, std::vector<Step> &out, const QString &where, QString *error)
 {
@@ -215,33 +178,14 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
             return true;
         }
         Check first;
-        if (!readOneCheck(json, first, allowMatch, allowVariable, &detail))
+        if (!Check::fromJson(json, first, allowMatch, allowVariable, &detail))
             return fail(detail);
         step.variable = first.variable;
         step.extract = first.extract;
         step.condition = first.condition;
         // 组合条件："and": [...](全部满足) 或 "or": [...](任一满足)，每一项的写法跟上面这个条件一样
-        const bool hasAnd = json.contains("and");
-        const bool hasOr = json.contains("or");
-        if (!hasAnd && !hasOr)
-            return true;
-        if (hasAnd && hasOr)
-            return fail(QObject::tr("and 和 or 只能写一种：同一组条件要么全部满足，要么任一满足"));
-        step.anyCheck = hasOr;
-        const QJsonValue list = json.value(hasOr ? "or" : "and");
-        const QJsonArray items = list.toArray();
-        if (!list.isArray() || items.isEmpty())
-            return fail(QObject::tr("%1 须为非空的条件数组").arg(hasOr ? "or" : "and"));
-        if (items.size() + 1 > Step::kMaxChecks)
-            return fail(QObject::tr("一组条件最多 %1 个").arg(Step::kMaxChecks));
-        for (qsizetype i = 0; i < items.size(); ++i) {
-            if (!items.at(i).isObject())
-                return fail(QObject::tr("%1 的第 %2 项须为条件对象").arg(hasOr ? "or" : "and").arg(i + 1));
-            Check more;
-            if (!readOneCheck(items.at(i).toObject(), more, allowMatch, allowVariable, &detail))
-                return fail(QObject::tr("%1 的第 %2 项：%3").arg(hasOr ? "or" : "and").arg(i + 1).arg(detail));
-            step.moreChecks.push_back(std::move(more));
-        }
+        if (!readMoreChecks(json, &step.moreChecks, &step.anyCheck, allowMatch, allowVariable, &detail))
+            return fail(detail);
         return true;
     };
 
@@ -531,16 +475,6 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     return true;
 }
 
-QJsonObject Check::toJson() const
-{
-    QJsonObject json;
-    if (!variable.isEmpty())
-        json.insert("variable", variable);
-    json.insert("extract", extract.toJson());
-    json.insert("condition", condition.toJson());
-    return json;
-}
-
 std::vector<Check> Step::checks() const
 {
     std::vector<Check> all;
@@ -566,12 +500,7 @@ bool Step::hasChannelCheck() const
 
 void Step::writeMoreChecks(QJsonObject &json) const
 {
-    if (moreChecks.empty())
-        return;
-    QJsonArray items;
-    for (const Check &check : moreChecks)
-        items.append(check.toJson());
-    json.insert(anyCheck ? "or" : "and", items);
+    Automation::writeMoreChecks(json, moreChecks, anyCheck);
 }
 
 QJsonObject Step::toJson() const

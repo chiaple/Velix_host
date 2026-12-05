@@ -15,6 +15,7 @@
 
 #include <utility>
 
+#include "ui/checkgroupeditor.h"
 #include "ui/matcheditor.h"
 
 using Automation::Flow;
@@ -27,6 +28,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     , m_name(new QLineEdit(rule.name, this))
     , m_source(new QComboBox(this))
     , m_match(new MatchEditor(this))
+    , m_more(new CheckGroupEditor(false, {}, {}, this))
     , m_bytes(new QLineEdit(rule.bytes, this))
     , m_interval(new QSpinBox(this))
     , m_trigger(new QComboBox(this))
@@ -42,6 +44,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
 
     m_name->setPlaceholderText(tr("例如 CRC 不一致时升级"));
     m_match->setValue(rule.extract, rule.condition);
+    m_more->setChecks(rule.moreChecks, rule.anyCheck);
     m_source->setObjectName(QStringLiteral("ruleSource"));
     m_source->addItem(tr("设备文本行或通道数值满足条件"), int(Rule::Source::Line));
     m_source->addItem(tr("收到指定字节序列"), int(Rule::Source::Bytes));
@@ -108,6 +111,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     form->addRow(tr("名称"), m_name);
     form->addRow(tr("触发来源"), m_source);
     form->addRow(m_match);  // 取值方式、条件、试一下
+    form->addRow(m_more);   // 组合条件
     form->addRow(tr("字节"), m_bytes);
     form->addRow(tr("触发间隔"), m_interval);
     form->addRow(tr("触发方式"), triggerRow);
@@ -120,6 +124,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
     form->setSizeConstraint(QLayout::SetFixedSize);
 
     connect(m_match, &MatchEditor::changed, this, &RuleDialog::refresh);
+    connect(m_more, &CheckGroupEditor::changed, this, &RuleDialog::refresh);
     connect(m_trigger, &QComboBox::currentIndexChanged, this, &RuleDialog::refresh);
     connect(m_source, &QComboBox::currentIndexChanged, this, &RuleDialog::refresh);
     connect(m_bytes, &QLineEdit::textChanged, this, &RuleDialog::refresh);
@@ -130,6 +135,7 @@ RuleDialog::RuleDialog(const Rule &rule, const QList<Flow> &flows, Apply apply, 
 void RuleDialog::setVariables(const Automation::Variables &variables)
 {
     m_match->setVariables(variables);
+    m_more->setVariables(variables);
 }
 
 void RuleDialog::refresh()
@@ -137,6 +143,7 @@ void RuleDialog::refresh()
     m_count->setVisible(Rule::Trigger(m_trigger->currentData().toInt()) != Rule::Trigger::Every);
     const auto source = Rule::Source(m_source->currentData().toInt());
     m_form->setRowVisible(m_match, source == Rule::Source::Line);
+    m_form->setRowVisible(m_more, source == Rule::Source::Line);
     m_form->setRowVisible(m_bytes, source == Rule::Source::Bytes);
     m_form->setRowVisible(m_interval, source == Rule::Source::Timer);
     // 断开只有一次，没有累计、连续这些说法
@@ -145,8 +152,19 @@ void RuleDialog::refresh()
     QString error;
     if (m_flow->count() == 0)
         error = tr("尚无流程。规则用于启动流程，请先新建流程");
-    else if (source == Rule::Source::Line)
-        m_match->value(nullptr, nullptr, &error);
+    else if (source == Rule::Source::Line) {
+        Automation::Extract extract;
+        Automation::Condition condition;
+        std::vector<Automation::Check> more;
+        if (m_match->value(&extract, &condition, &error) && m_more->value(&more, nullptr, &error)) {
+            for (const Automation::Check &check : more) {
+                if (check.extract.isChannel() != extract.isChannel()) {
+                    error = tr("组合条件须全部判断文字行，或全部判断通道数值");
+                    break;
+                }
+            }
+        }
+    }
     else if (source == Rule::Source::Bytes) {
         if (m_bytes->text().trimmed().isEmpty())
             error = tr("请填写要等待的字节，例如 79");
@@ -164,8 +182,12 @@ void RuleDialog::save()
 {
     Rule rule = m_rule;  // 编号不变
     rule.source = Rule::Source(m_source->currentData().toInt());
-    if (rule.source == Rule::Source::Line && !m_match->value(&rule.extract, &rule.condition, nullptr))
+    if (rule.source == Rule::Source::Line
+        && (!m_match->value(&rule.extract, &rule.condition, nullptr)
+            || !m_more->value(&rule.moreChecks, &rule.anyCheck, nullptr)))
         return;
+    if (rule.source != Rule::Source::Line)
+        rule.moreChecks.clear();
     rule.bytes = rule.source == Rule::Source::Bytes ? m_bytes->text().trimmed() : QString();
     rule.intervalMs = rule.source == Rule::Source::Timer ? m_interval->value() * 1000 : 0;
 

@@ -86,6 +86,7 @@ MatchEditor::MatchEditor(QWidget *parent)
 {
     const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
 
+    m_mode->setObjectName(QStringLiteral("matchMode"));
     m_mode->addItem(tr("整行"), "whole_line");
     m_mode->addItem(tr("关键字之后"), "after_keyword");
     m_mode->addItem(tr("按分隔符分段"), "split");

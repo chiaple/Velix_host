@@ -200,6 +200,17 @@ QString describeChecks(const Step &step, const std::function<QString(const QStri
     return parts.join(step.anyCheck ? QObject::tr(" 或者 ") : QObject::tr(" 并且 "));
 }
 
+QString describeRuleChecks(const Rule &rule, bool plain)
+{
+    auto one = [plain](const Extract &extract, const Condition &condition) {
+        return plain ? describeCheckPlain(extract, condition) : describeCheck(extract, condition);
+    };
+    QStringList parts{one(rule.extract, rule.condition)};
+    for (const Check &check : rule.moreChecks)
+        parts.append(one(check.extract, check.condition));
+    return parts.join(rule.anyCheck ? QObject::tr(" 或者 ") : QObject::tr(" 并且 "));
+}
+
 QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files)
 {
     QStringList problems;

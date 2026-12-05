@@ -70,6 +70,13 @@ void CheckGroupEditor::setChecks(const std::vector<Check> &checks, bool any)
     refresh();
 }
 
+void CheckGroupEditor::setVariables(const Automation::Variables &variables)
+{
+    m_variables = variables;
+    for (const Row &row : m_rows)
+        row.match->setVariables(variables);
+}
+
 void CheckGroupEditor::addRow(const Check &check)
 {
     Row row;

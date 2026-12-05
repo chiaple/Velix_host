@@ -461,6 +461,8 @@
         "intervalMs": {"type": "integer", "minimum": 100, "description": "source timer: interval"},
         "extract": {"$ref": "#/$defs/extract"},
         "condition": {"$ref": "#/$defs/condition"},
+        "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "source line: also require every one of these checks (extract + condition, no variable/match); all checks must test lines, or all must test channels"},
+        "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "source line: the first check or any one of these holds; ${TRIGGER_VALUE} is the value of the first check that holds"},
         "trigger": {
           "type": "object",
           "additionalProperties": false,

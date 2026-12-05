@@ -44,6 +44,7 @@ private slots:
     void flowCodeLiveCheck();
     void flowCodeSaveAndFormat();
     void ruleTimerAndBytes();
+    void ruleConditionGroup();
     void variablePromptFillsValues();
     void variablePromptRejectsInvalid();
     void extensionStepForm();
@@ -202,6 +203,35 @@ void TestAutomationUi::recordColumns()
     QCOMPARE(result.columns.at(0).first, QStringLiteral("序列号"));
     QCOMPARE(result.columns.at(0).second, QStringLiteral("${SN}"));
     QCOMPARE(result.columns.at(1).second, QStringLiteral("通过"));
+}
+
+// 触发规则的组合条件：添加一个条件、选「任一满足」后保存；文字行和通道混用不能保存
+void TestAutomationUi::ruleConditionGroup()
+{
+    Flow flow;
+    flow.id = QStringLiteral("F");
+    Rule rule;
+    rule.id = QStringLiteral("r1");
+    rule.condition.op = Automation::Condition::Op::Contains;
+    rule.condition.expected = QStringLiteral("ERR");
+    Rule saved;
+    RuleDialog dialog(rule, {flow}, [&](const Rule &r) {
+        saved = r;
+        return QStringList();
+    });
+    auto *save = dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+    dialog.findChild<QToolButton *>(QStringLiteral("addCheck"))->click();
+    dialog.findChild<QComboBox *>(QStringLiteral("checkGroupMode"))->setCurrentIndex(1);
+    QVERIFY(save->isEnabled());
+    const QList<QComboBox *> modes = dialog.findChildren<QComboBox *>(QStringLiteral("matchMode"));
+    QCOMPARE(modes.size(), 2);
+    selectData(modes.at(1), QStringLiteral("channel"));
+    QVERIFY(!save->isEnabled());  // 第一个看文字行，第二个看通道
+    selectData(modes.at(1), QStringLiteral("whole_line"));
+    QVERIFY(save->isEnabled());
+    save->click();
+    QCOMPARE(saved.moreChecks.size(), size_t(1));
+    QVERIFY(saved.anyCheck);
 }
 
 // 触发规则：定时(秒 → intervalMs)、收到字节

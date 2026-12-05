@@ -8,6 +8,7 @@
 
 #include <vector>
 
+#include "automation/check.h"
 #include "automation/condition.h"
 #include "automation/extractor.h"
 #include "comm/filetransfer.h"
@@ -21,18 +22,6 @@ namespace Automation {
 // 日志步骤预设的颜色名(level)，界面上的颜色按主题取。不在里面的只能是 "#rrggbb"
 QStringList logLevels();
 bool isValidLogLevel(const QString &level);
-
-// 组合条件里的一个条件：取值(最近一行 / 通道 / 变量) + 判断
-struct Check
-{
-    QString variable;  // 非空：判断这个变量的值(If、Repeat 才能用)
-    Extract extract;
-    Condition condition;
-
-    bool isChannel() const { return variable.isEmpty() && extract.isChannel(); }
-    bool isLine() const { return variable.isEmpty() && !extract.isChannel(); }  // 看设备发来的一行
-    QJsonObject toJson() const;
-};
 
 struct Step
 {
@@ -78,7 +67,7 @@ struct Step
     // anyCheck 为 false：全部满足才算满足(并且)；true：任一满足即可(或者)
     std::vector<Check> moreChecks;
     bool anyCheck = false;
-    static constexpr int kMaxChecks = 16;  // 一个组合里最多几个条件(含第一个)
+    static constexpr int kMaxChecks = Automation::kMaxChecks;  // 一个组合里最多几个条件(含第一个)
     // 全部条件，第一个是 variable / extract / condition
     std::vector<Check> checks() const;
     bool hasLineCheck() const;     // 有看设备一行的条件

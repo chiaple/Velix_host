@@ -5,6 +5,7 @@
 #include <QString>
 
 #include "automation/flow.h"
+#include "automation/rule.h"
 #include "data/filestore.h"
 
 class CommandStore;
@@ -34,6 +35,8 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
 
 // 步骤的全部条件(组合条件用「并且」/「或者」连起来)。valueOf 给出变量现在的值时，判断变量的条件写成「变量 N(3) …」
 QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf = {});
+// 触发规则(按行 / 通道)的全部条件。plain：卡片上的人话(describeCheckPlain)，否则是精确写法(describeCheck)
+QString describeRuleChecks(const Rule &rule, bool plain);
 // 等待步骤等什么：按字节等是「字节 AA 55 ?? 00」，按行等跟 describeCheck 一样
 QString describeWait(const Step &step);
 
