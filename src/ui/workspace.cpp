@@ -1493,6 +1493,15 @@ bool Workspace::hasConsoleTile() const
 
 bool Workspace::isConsoleVisible() const
 {
+    // 在独立窗口里的终端不管工作台收没收起、在哪一页都看得见
+    for (int i = 0; i < m_stack->count(); ++i) {
+        if (const TileCanvas *canvas = canvasAt(i)) {
+            for (const Tile *tile : canvas->tiles()) {
+                if (qobject_cast<const ConsoleTile *>(tile) && canvas->isFloating(tile) && tile->isVisible())
+                    return true;
+            }
+        }
+    }
     if (isCollapsed())
         return false;
     const TileCanvas *canvas = currentCanvas();
@@ -1508,6 +1517,20 @@ bool Workspace::isConsoleVisible() const
 // 状态栏里点设备的回复时调：跳到有命令行控件的那一页；哪页都没有，就在当前页放一个
 void Workspace::revealConsole()
 {
+    // 终端在独立窗口里：把那个窗口提到前面
+    for (int i = 0; i < m_stack->count(); ++i) {
+        if (TileCanvas *canvas = canvasAt(i)) {
+            for (auto *tile : canvas->tiles()) {
+                if (qobject_cast<ConsoleTile *>(tile) && canvas->isFloating(tile)) {
+                    QWidget *floating = tile->window();
+                    floating->showNormal();
+                    floating->raise();
+                    floating->activateWindow();
+                    return;
+                }
+            }
+        }
+    }
     setCollapsed(false);
     for (int i = 0; i < m_stack->count(); ++i) {
         TileCanvas *canvas = canvasAt(i);
