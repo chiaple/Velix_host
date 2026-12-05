@@ -729,7 +729,7 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = new UnsupportedTile(tr("已停用的控件 %1").arg(number), type);
     }
     else if (type.startsWith(PluginTile::typePrefix())) {
-        // 插件做的控件：插件没装(或者加载不了)时不认识，跟新版本存的类型拿到旧版本打开一样跳过
+        // 插件做的控件
         if (VelixTilePlugin *plugin = m_plugins ? m_plugins->tilePlugin(type.mid(PluginTile::typePrefix().size())) : nullptr)
         {
             auto *pluginTile = new PluginTile(tr("%1 %2").arg(plugin->name()).arg(number), plugin, m_store, m_window);
@@ -757,6 +757,12 @@ Tile *Workspace::createTile(const QString &typeName)
                 connect(this, &Workspace::deviceBytesReceived, pluginTile, &PluginTile::deliverBytes);
             }
             tile = pluginTile;
+        }
+        else {
+            // 没装或加载不了(别人导出的布局、插件停用了)：留个占位，类型和设置原样存回，装好插件后重新打开就恢复
+            const QString id = type.mid(PluginTile::typePrefix().size());
+            tile = new UnsupportedTile(tr("未安装的插件控件 %1").arg(number), type,
+                                       tr("此控件需要插件「%1」\n请在「设置 → 插件」中安装或启用该插件，然后重新启动。").arg(id));
         }
     }
     else if (type == QLatin1String("bode")) {
@@ -1668,6 +1674,10 @@ Tile *Workspace::addTileOnPage(int pageIndex, const QString &type, const QString
         return nullptr;
     }
     Tile *tile = createTile(type);
+    if (qobject_cast<UnsupportedTile *>(tile)) {
+        delete tile;  // 占位只给读布局用，不能新建
+        tile = nullptr;
+    }
     if (!tile) {
         if (error) *error = tr("未知控件类型：%1").arg(type);
         return nullptr;

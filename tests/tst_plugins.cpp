@@ -57,6 +57,7 @@ private slots:
     void appearanceInterface();
     void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
     void retiredWebTile();         // 布局里的网页控件(custom:…)换成占位控件，类型、名称、设置原样存回
+    void missingPluginTile();      // 没装的插件控件(别人导出的布局)：占位显示需要哪个插件，类型、名称、设置原样存回
     void templatePlugin();         // SDK 的插件模板：能加载，拖来通道后显示它、名称换成通道名、存进设置
     void developerMode();          // 开发者模式：开着时先加载开发文件夹，跟装好的同类型时用开发的版本；关了不加载
     void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
@@ -477,6 +478,23 @@ void TestPlugins::retiredWebTile()
     QVERIFY(tile.findChild<QLabel *>(QStringLiteral("unsupportedTileNote")));
     const QJsonObject again = tile.toJson();
     QCOMPARE(again.value("type").toString(), QStringLiteral("custom:motor-gauge"));
+    QCOMPARE(again.value("title").toString(), QStringLiteral("电机仪表"));
+    QCOMPARE(again.value("settings").toObject(), saved.value("settings").toObject());
+}
+
+void TestPlugins::missingPluginTile()
+{
+    const QJsonObject saved{{"type", "plugin:motor-gauge"},
+                            {"title", "电机仪表"},
+                            {"settings", QJsonObject{{"channel", "CH2"}}}};
+    UnsupportedTile tile(QStringLiteral("未安装的插件控件 1"), saved.value("type").toString(),
+                         QStringLiteral("此控件需要插件「motor-gauge」"));
+    tile.loadJson(saved);
+    auto *note = tile.findChild<QLabel *>(QStringLiteral("unsupportedTileNote"));
+    QVERIFY(note);
+    QCOMPARE(note->text(), QStringLiteral("此控件需要插件「motor-gauge」"));
+    const QJsonObject again = tile.toJson();
+    QCOMPARE(again.value("type").toString(), QStringLiteral("plugin:motor-gauge"));
     QCOMPARE(again.value("title").toString(), QStringLiteral("电机仪表"));
     QCOMPARE(again.value("settings").toObject(), saved.value("settings").toObject());
 }
