@@ -8,6 +8,8 @@
 #include <memory>
 #include <vector>
 
+#include "data/formulajit.h"
+
 class VelixProcessor;
 
 // 自动化变量的一份快照(名字 → 值)：function 在后台线程算时不能直接去读主线程的流程，
@@ -15,7 +17,8 @@ class VelixProcessor;
 using FunctionVariables = QHash<QString, QString>;
 
 // function 的公式(2026-12-05 起替代 JavaScript，数据路径上只跑 C++)。
-// 编译成字节码，每帧在一个 double 栈上执行，不分配内存、不查字符串。
+// 编译成字节码，再由 JIT(data/formulajit.h)翻译成本机机器码，每帧直接执行，不分配内存、不查字符串；
+// 这台机器用不了 JIT 时在一个 double 栈上解释字节码，结果一样。
 //
 // 写法(每行一条，# 后面是注释；括号里、运算符后面可以换行；也可以用 ; 隔开)：
 //   Ialpha = Ia                         给输出赋值(名字是输出的键)
@@ -47,6 +50,11 @@ public:
     void reset();  // 清掉滤波、窗口的状态，从头开始
 
     int outputCount() const { return int(m_outputs.size()); }
+    bool usesJit() const { return m_jit.isValid(); }  // 正在用机器码执行(否则解释字节码)
+
+    // 测试用：关掉 JIT，之后编译的公式都解释执行(核对两边结果一样、比较速度)
+    static void setJitEnabled(bool enabled);
+    static bool jitEnabled();
     QStringList referencedChannels() const { return m_channelNames; }
 
     // 不编译、只看写了哪些通道(编辑窗口「试一下」列输入用)
@@ -70,6 +78,7 @@ public:
 private:
     void bindChannels(const QHash<QString, int> &columns);
     void bindVariables(const FunctionVariables *variables);
+    void buildJit();
 
     std::vector<Instruction> m_code;
     std::vector<double> m_stack;
@@ -77,6 +86,7 @@ private:
     std::vector<int> m_outputs;          // 每路输出对应的中间量编号
     QStringList m_channelNames;          // 用到的通道
     std::vector<int> m_channelColumns;   // 每个通道在帧里第几个(-1 = 没有)
+    std::vector<double> m_channelValues; // 这一帧各通道的值(没有的取 0)
     QHash<QString, int> m_boundColumns;  // 上次查通道用的表(跟传进来的共享数据就不用重新查)
     bool m_bound = false;
     QStringList m_variableNames;         // var("名字") 用到的变量
@@ -86,4 +96,6 @@ private:
     std::vector<std::unique_ptr<State>> m_states;
     std::vector<std::unique_ptr<Plugin>> m_plugins;
     double m_lastTime = -1.0;
+    FormulaJit::Program m_jit;
+    std::vector<double> m_scratch;       // JIT 调用函数时放参数
 };

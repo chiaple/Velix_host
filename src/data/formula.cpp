@@ -6,6 +6,7 @@
 #include <QRegularExpression>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <deque>
 #include <limits>
@@ -20,6 +21,29 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 constexpr double kPi = 3.14159265358979323846;
 constexpr int kMaxWindow = 1 << 20;   // 窗口点数上限(约一百万点)
 constexpr int kMaxFftWindow = 65536;
+
+std::atomic<bool> g_jitEnabled{true};
+
+// 信号发生：解释器和 JIT 共用
+double waveValue(int kind, const double *args, int count, double time)
+{
+    const double f = args[0];
+    const double amplitude = count > 1 ? args[1] : 1.0;
+    const double phase = count > 2 ? args[2] / 360.0 : 0.0;
+    const double cycles = f * time + phase;
+    const double p = cycles - std::floor(cycles);
+    double value = 0.0;
+    switch (kind) {
+    case 0: value = std::sin(2.0 * kPi * cycles); break;
+    case 1: value = p < 0.5 ? 1.0 : -1.0; break;
+    case 2: value = p < 0.5 ? 4.0 * p - 1.0 : 3.0 - 4.0 * p; break;
+    default: value = 2.0 * p - 1.0; break;
+    }
+    return amplitude * value;
+}
+
+double fmodFn(double a, double b) { return std::fmod(a, b); }
+double powFn(double a, double b) { return std::pow(a, b); }
 
 QString tr(const char *text)
 {
@@ -1013,6 +1037,7 @@ FormulaProgram::~FormulaProgram() = default;
 bool FormulaProgram::compile(const QString &source, const QStringList &outputKeys, QString *error, int *line)
 {
     m_code.clear();
+    m_jit.clear();  // 机器码里记着状态、插件的地址：先扔掉
     m_states.clear();
     m_plugins.clear();
     m_outputs.clear();
@@ -1159,8 +1184,119 @@ bool FormulaProgram::compile(const QString &source, const QStringList &outputKey
     m_stack.assign(size_t(qMax(1, compiler.maxDepth)), 0.0);
     m_locals.assign(size_t(compiler.locals.size()), kNaN);
     m_channelColumns.assign(size_t(m_channelNames.size()), -1);
+    m_channelValues.assign(size_t(m_channelNames.size()), 0.0);
     m_variableValues.assign(size_t(m_variableNames.size()), kNaN);
+    buildJit();
     return finish(true);
+}
+
+namespace {
+// JIT 调用的外部实现(有状态函数、插件、信号发生)。data 指向状态 / 插件
+double jitWave(const FormulaJit::Op *op, const double *args, const FormulaJit::Context *context)
+{
+    return waveValue(op->a, args, op->b, context->time);
+}
+
+double jitStateful(const FormulaJit::Op *op, const double *args, const FormulaJit::Context *context)
+{
+    return static_cast<FormulaProgram::State *>(op->data)->step(args, op->b, context->dt, context->rate);
+}
+
+double jitPluginRun(const FormulaJit::Op *op, const double *args, const FormulaJit::Context *)
+{
+    auto *plugin = static_cast<FormulaProgram::Plugin *>(op->data);
+    for (int i = 0; i < op->b; ++i)
+        plugin->inputs[i] = args[i];
+    plugin->results = plugin->processor->process(plugin->inputs);
+    return 0.0;
+}
+
+double jitPluginResult(const FormulaJit::Op *op, const double *, const FormulaJit::Context *)
+{
+    const auto *plugin = static_cast<const FormulaProgram::Plugin *>(op->data);
+    return op->a < plugin->results.size() ? plugin->results.at(op->a) : kNaN;
+}
+} // namespace
+
+void FormulaProgram::setJitEnabled(bool enabled)
+{
+    g_jitEnabled = enabled;
+}
+
+bool FormulaProgram::jitEnabled()
+{
+    return g_jitEnabled;
+}
+
+void FormulaProgram::buildJit()
+{
+    m_jit.clear();
+    if (!g_jitEnabled || !FormulaJit::Program::available())
+        return;
+    using J = FormulaJit::Op;
+    std::vector<J> ops;
+    ops.reserve(m_code.size());
+    for (const Instruction &in : m_code) {
+        J op;
+        op.a = in.a;
+        op.b = in.b;
+        op.value = in.value;
+        switch (in.op) {
+        case Instruction::Const: op.kind = J::Const; break;
+        case Instruction::Channel: op.kind = J::Channel; break;
+        case Instruction::Local: op.kind = J::Local; break;
+        case Instruction::Store: op.kind = J::Store; break;
+        case Instruction::Time: op.kind = J::Time; break;
+        case Instruction::Frame: op.kind = J::Frame; break;
+        case Instruction::Rate: op.kind = J::Rate; break;
+        case Instruction::Var: op.kind = J::Var; break;
+        case Instruction::Neg: op.kind = J::Neg; break;
+        case Instruction::Not: op.kind = J::Not; break;
+        case Instruction::Add: op.kind = J::Add; break;
+        case Instruction::Sub: op.kind = J::Sub; break;
+        case Instruction::Mul: op.kind = J::Mul; break;
+        case Instruction::Div: op.kind = J::Div; break;
+        case Instruction::Mod: op.kind = J::Call2; op.f2 = fmodFn; break;
+        case Instruction::Pow: op.kind = J::Call2; op.f2 = powFn; break;
+        case Instruction::Lt: op.kind = J::Lt; break;
+        case Instruction::Le: op.kind = J::Le; break;
+        case Instruction::Gt: op.kind = J::Gt; break;
+        case Instruction::Ge: op.kind = J::Ge; break;
+        case Instruction::Eq: op.kind = J::Eq; break;
+        case Instruction::Ne: op.kind = J::Ne; break;
+        case Instruction::And: op.kind = J::And; break;
+        case Instruction::Or: op.kind = J::Or; break;
+        case Instruction::Select: op.kind = J::Select; break;
+        case Instruction::Math1: op.kind = J::Call1; op.f1 = in.f1; break;
+        case Instruction::Math2: op.kind = J::Call2; op.f2 = in.f2; break;
+        case Instruction::Min: op.kind = J::Min; break;
+        case Instruction::Max: op.kind = J::Max; break;
+        case Instruction::Clamp: op.kind = J::Clamp; break;
+        case Instruction::Wave: op.kind = J::Object; op.object = jitWave; break;
+        case Instruction::Stateful:
+            op.kind = J::Object;
+            op.object = jitStateful;
+            op.data = m_states[size_t(in.a)].get();
+            break;
+        case Instruction::PluginRun:
+            op.kind = J::Object;
+            op.object = jitPluginRun;
+            op.data = m_plugins[size_t(in.a)].get();
+            op.pushes = false;
+            break;
+        case Instruction::PluginResult:
+            op.kind = J::Object;
+            op.object = jitPluginResult;
+            op.data = m_plugins[size_t(in.a)].get();
+            op.a = in.b;  // 第几个结果
+            op.b = 0;
+            break;
+        }
+        ops.push_back(op);
+    }
+    if (!m_jit.compile(ops))
+        return;  // 翻译不了：解释执行
+    m_scratch.assign(size_t(m_jit.scratchSize()), 0.0);
 }
 
 void FormulaProgram::bindChannels(const QHash<QString, int> &columns)
@@ -1205,17 +1341,33 @@ void FormulaProgram::evaluate(const QHash<QString, int> &columns, const float *r
         dt = time - m_lastTime;
     m_lastTime = time;
     const double sampleRate = rate > 0 ? rate : (dt > 0 ? 1.0 / dt : 0.0);
+    for (size_t i = 0; i < m_channelValues.size(); ++i) {
+        const int column = m_channelColumns[i];
+        m_channelValues[i] = column >= 0 && column < rowSize ? double(row[column]) : 0.0;
+    }
+
+    if (m_jit.isValid()) {
+        FormulaJit::Context context;
+        context.channels = m_channelValues.data();
+        context.locals = m_locals.data();
+        context.vars = m_variableValues.data();
+        context.scratch = m_scratch.data();
+        context.time = time;
+        context.frame = double(frame);
+        context.rate = sampleRate;
+        context.dt = dt;
+        m_jit.run(&context);
+        for (size_t i = 0; i < m_outputs.size(); ++i)
+            out[i] = m_locals[size_t(m_outputs[i])];
+        return;
+    }
 
     double *stack = m_stack.data();
     int top = 0;  // 下一个空位
     for (const Instruction &in : m_code) {
         switch (in.op) {
         case Instruction::Const: stack[top++] = in.value; break;
-        case Instruction::Channel: {
-            const int column = m_channelColumns[size_t(in.a)];
-            stack[top++] = column >= 0 && column < rowSize ? double(row[column]) : 0.0;
-            break;
-        }
+        case Instruction::Channel: stack[top++] = m_channelValues[size_t(in.a)]; break;
         case Instruction::Local: stack[top++] = m_locals[size_t(in.a)]; break;
         case Instruction::Store: m_locals[size_t(in.a)] = stack[--top]; break;
         case Instruction::Time: stack[top++] = time; break;
@@ -1229,8 +1381,8 @@ void FormulaProgram::evaluate(const QHash<QString, int> &columns, const float *r
         VX_BIN(Sub, a - b)
         VX_BIN(Mul, a * b)
         VX_BIN(Div, a / b)
-        VX_BIN(Mod, std::fmod(a, b))
-        VX_BIN(Pow, std::pow(a, b))
+        VX_BIN(Mod, fmodFn(a, b))
+        VX_BIN(Pow, powFn(a, b))
         VX_BIN(Lt, a < b ? 1.0 : 0.0)
         VX_BIN(Le, a <= b ? 1.0 : 0.0)
         VX_BIN(Gt, a > b ? 1.0 : 0.0)
@@ -1271,19 +1423,8 @@ void FormulaProgram::evaluate(const QHash<QString, int> &columns, const float *r
         }
         case Instruction::Wave: {
             top -= in.b;
-            const double f = stack[top];
-            const double amplitude = in.b > 1 ? stack[top + 1] : 1.0;
-            const double phase = in.b > 2 ? stack[top + 2] / 360.0 : 0.0;
-            const double cycles = f * time + phase;
-            const double p = cycles - std::floor(cycles);
-            double value = 0.0;
-            switch (in.a) {
-            case 0: value = std::sin(2.0 * kPi * cycles); break;
-            case 1: value = p < 0.5 ? 1.0 : -1.0; break;
-            case 2: value = p < 0.5 ? 4.0 * p - 1.0 : 3.0 - 4.0 * p; break;
-            default: value = 2.0 * p - 1.0; break;
-            }
-            stack[top++] = amplitude * value;
+            stack[top] = waveValue(in.a, stack + top, in.b, time);
+            ++top;
             break;
         }
         case Instruction::Stateful: {
