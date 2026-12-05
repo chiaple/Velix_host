@@ -101,7 +101,7 @@ public:
         overlay->installEventFilter(m_widgetFilter);  // 在覆盖层的绘制里画亮边
     }
 
-    // 覆盖层变成了原生视图：控件里放进了原生内容(网页控件的 WKWebView)，Qt 把同级的覆盖层也变成原生视图，
+    // 覆盖层变成了原生视图：控件里放进了原生内容(比如 WKWebView 这类原生视图)，Qt 把同级的覆盖层也变成原生视图，
     // 原生视图上「不接鼠标」不起作用，点击会被覆盖层接走。去掉覆盖层，亮边改画在控件本身的边框上(内容外面那一圈)
     void dropNativeOverlay(QWidget *overlay)
     {

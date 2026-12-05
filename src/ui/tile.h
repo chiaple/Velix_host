@@ -154,7 +154,7 @@ protected:
     void setChromeVisible(bool visible);  // 鼠标进来 / 出去：鼠标移上来才显示的东西淡入 / 淡出
     // 名字、✕、缩放把手、编号改成原生视图：内容是原生视图(网页)时，它们才能叠在内容上面而不是被盖住
     void makeChromeNative();
-    // 原生视图的名称、按钮怎么设透明度(淡入淡出)：基类不知道平台，子类(网页控件)交给网页容器去设。
+    // 原生视图的名称、按钮怎么设透明度(淡入淡出)：基类不知道平台，子类(内容是原生视图的控件)自己去设。
     // 返回 false = 做不到，基类就让它们直接出现 / 消失
     virtual bool setNativeChromeOpacity(QWidget *, double) { return false; }
 

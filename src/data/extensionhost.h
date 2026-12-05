@@ -46,7 +46,7 @@ class Runtime;
 //   velix.window     showInformationMessage / showWarningMessage / showErrorMessage / setStatusBarMessage
 //   velix.storage    get / set / keys                              需要 storage
 //   velix.configuration  get / update(只能是 contributes.configuration 里声明的)
-//   velix.views      postMessage / onDidReceiveMessage：跟自己声明的侧边栏面板、工作台控件的页面互发消息
+//   velix.views      postMessage / onDidReceiveMessage：跟自己声明的侧边栏面板的页面互发消息
 //                    (页面里是 velix.extension.postMessage / onMessage)
 // 流程步骤的 handler 文件也按 CommonJS 写，导出 run(args, ctx)(见 Runtime::runFlowStep)
 //   setTimeout / setInterval / clearTimeout / clearInterval、console.log / warn / error

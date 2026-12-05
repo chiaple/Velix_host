@@ -10,7 +10,6 @@
 #include <memory>
 
 #include "data/channelprofiles.h"
-#include "ui/customtile.h"
 #include <QImage>
 
 #include <functional>
@@ -50,7 +49,6 @@ namespace Automation { class AutomationStore; }
 //   - 左上角 « 收起成一条窄边，侧边栏铺满窗口；窄边上的 » 再展开
 // 所有波形图共用一个 TimeWindow，横轴同步；共用一个 FrameRateMeter，频谱换算 Hz
 class PluginManager;
-class TileExtensionStore;
 
 class Workspace : public QWidget
 {
@@ -118,11 +116,9 @@ public:
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
     // 流程开始 / 结束(主窗口调)：name 是正在运行的流程名，结束时为空。插件控件据此通知插件
     void setRunningFlow(const QString &name);
-    void setFileStore(FileStore *files) { m_files = files; }  // 自定义控件按 files:read 权限读取侧栏文件区
+    void setFileStore(FileStore *files) { m_files = files; }  // 插件控件读取、保存文件区的文件
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
-    void setCustomTiles(TileExtensionStore *customTiles) { m_customTiles = customTiles; }  // 用户开发的自定义工作台控件
     void setConnectionState(bool connected, bool connecting, const QString &description);
-    void openCustomTileStudio(const QString &selectId = QString());
 
     // 收起成左边一条窄边(只剩一个 »)，侧边栏铺满窗口。主窗口收到 collapsedChanged 重新分宽度
     void setCollapsed(bool collapsed);
@@ -143,7 +139,6 @@ signals:
     void pageChanged();  // 切换了页面
     void presentRequested(bool on);  // 右键「全屏显示这一页」/「退出全屏」，主窗口去做
     void connectionStateChanged(const QJsonObject &state);
-    void terminalLineAdded(const QJsonObject &entry);
     // 设备发来的文字行、原始字节：主窗口发，插件控件收(见 PluginTile)
     void deviceTextReceived(const QString &line);
     void deviceBytesReceived(const QByteArray &data);
@@ -159,7 +154,6 @@ protected:
 
 private:
     Tile *createTile(const QString &type);
-    CustomTile::HostContext customTileHostContext() const;
     bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
     TileCanvas *currentCanvas() const;
@@ -189,8 +183,6 @@ private:
     bool m_replacingFunctions = false;  // function 整套换定义时，通道编号不用跟着挪
     void forEachTile(const std::function<void(Tile *)> &visit);
     ConsolePanel *m_console = nullptr;
-    QMetaObject::Connection m_consoleLogConn;
-    QList<QJsonObject> m_recentTerminalLines;
     QJsonObject m_connectionState{
         {QStringLiteral("connected"), false},
         {QStringLiteral("connecting"), false},
@@ -202,7 +194,6 @@ private:
     FileStore *m_files = nullptr;
     QString m_runningFlow;
     PluginManager *m_plugins = nullptr;
-    TileExtensionStore *m_customTiles = nullptr;
     TimeWindow *m_window;
     FrameRateMeter *m_rateMeter;
     QTabBar *m_tabBar;        // 页面标签，在标题栏那一行

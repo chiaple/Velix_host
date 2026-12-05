@@ -1,7 +1,6 @@
 // MainWindow 的配置部分：导出 / 导入 .velix、检查更新、退出时保存和启动时恢复状态、导出 CSV。
 // 从 mainwindow.cpp 分出来，免得一个文件几千行
 #include "ui/mainwindow.h"
-#include "data/tileextension.h"
 #include "ui/ambientrenderer.h"
 #include "ui/connectionpopover.h"
 #include "ui/glowfader.h"
@@ -162,21 +161,7 @@ QJsonObject MainWindow::collectConfig(const QList<ConfigBundle::Part> &parts) co
             break;
         }
         case Part::Workspace: {
-            QJsonObject ws = layoutForSaving();
-            if (m_customTiles) {
-                const QStringList ids = TileExtensionStore::referencedCustomTileIds(ws);
-                if (!ids.isEmpty()) {
-                    QJsonArray bundled;
-                    for (const QString &id : ids) {
-                        const QJsonObject pkg = m_customTiles->exportPackageToJson(id);
-                        if (!pkg.isEmpty())
-                            bundled.append(pkg);
-                    }
-                    if (!bundled.isEmpty())
-                        ws.insert(QStringLiteral("customTiles"), bundled);
-                }
-            }
-            value = ws;
+            value = layoutForSaving();
             break;
         }
         case Part::Commands:
@@ -520,16 +505,6 @@ void MainWindow::applyConfig(const QJsonObject &parts, const QList<ConfigBundle:
         m_commands->loadJson(value(Part::Commands).toArray());
     if (selected.contains(Part::Workspace)) {
         const QJsonObject workspace = value(Part::Workspace).toObject();
-        if (m_customTiles) {
-            const QJsonArray bundled = workspace.value(QStringLiteral("customTiles")).toArray();
-            for (const QJsonValue &v : bundled) {
-                if (!v.isObject())
-                    continue;
-                QString err;
-                if (!m_customTiles->importPackageJson(v.toObject(), nullptr, &err))
-                    m_console->appendInfo(tr("工作台附带自定义控件导入失败：%1").arg(err));
-            }
-        }
         loadChannelSendProfiles(workspace.value("channelSendProfiles").toArray());
         m_workspace->restoreLayout(workspace);
     }

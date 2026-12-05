@@ -15,7 +15,6 @@ class AppPluginStore;
 struct AppPlugin;
 struct CustomProtocolDefinition;
 struct FunctionDefinition;
-struct TileExtension;
 
 // VS Code 式扩展(#9)：一个扩展包 = 文件夹里的 manifest.json + JS / HTML / 图标等文件。
 // manifest.json 用 contributes 声明要往软件里添加什么(命令、侧边栏面板、工作台控件、协议、流程步骤、
@@ -49,20 +48,6 @@ struct SidebarView
     QString html;   // 旧插件转换来的内嵌网页(没有文件)
     QStringList allowedDomains;  // 可选：限制跳转域名白名单（["*"] 表示不限域名，空则仅限 url 所在域名）
     QString userAgent;           // 可选："mobile" | "desktop" | 自定义 UA
-};
-
-struct Tile
-{
-    QString type;        // acme.gauge
-    QString legacyType;  // 旧自定义控件转换来的：原来的 custom:<id>，布局里存的是它
-    QString title;
-    QString category;
-    QString entry;
-    QString html;        // 旧控件转换来的内嵌网页(没有文件)
-    QSize defaultSize{60, 36};  // 格：240 列，一行 5 像素
-    QSize minSize{24, 16};
-    // 取代的旧自定义控件 ID(用户自己导入的同一个控件的旧版)：加载时删掉旧控件，工作台上放着的旧控件改用这个
-    QStringList replaces;
 };
 
 // 通道 / 输出：manifest 里写 "转速[rpm]" 或 {"name": "转速", "unit": "rpm"}；function 的输出还可以写 key
@@ -158,7 +143,6 @@ struct Contributes
 {
     QList<Command> commands;
     QList<SidebarView> sidebarViews;
-    QList<Tile> tiles;
     QList<Protocol> protocols;
     QList<FlowStep> flowSteps;
     QList<Function> functions;
@@ -183,7 +167,7 @@ struct Manifest
     Contributes contributes;
 
     QString dirPath;      // 扩展所在的文件夹；旧格式转换来的为空
-    QString legacySource; // 旧格式转换来的："appPlugin" | "tileExtension"；空 = 正常的扩展包
+    QString legacySource; // 旧格式转换来的："appPlugin"；空 = 正常的扩展包
 
     // 读清单。dirPath 不空时还检查引用的文件都在。有错返回 false，errors 每条一个问题(写明位置)
     static bool parse(const QJsonObject &json, const QString &dirPath, Manifest *out, QStringList *errors);
@@ -194,16 +178,13 @@ struct Manifest
     // 这个扩展能不能在 appVersion(如 "0.11.0"、"v0.11.0")上用
     bool isCompatibleWith(const QString &appVersion) const;
 
-    // 旧格式转换：侧边栏应用插件 → 一个侧边栏面板；自定义控件 → 一个工作台控件
+    // 旧格式转换：侧边栏应用插件 → 一个侧边栏面板
     static Manifest fromAppPlugin(const AppPlugin &plugin);
-    static Manifest fromTileExtension(const TileExtension &tile);
 };
 
-// 反过来：扩展的侧边栏面板 / 工作台控件交给现有的网页宿主显示(AppPluginHostWidget、CustomTile)。
-// 面板 ID、控件类型就是转换后的插件 ID、控件 ID(acme.panel → 控件类型 custom:acme.panel)；
+// 反过来：扩展的侧边栏面板交给现有的网页宿主显示(AppPluginHostWidget)。面板 ID 就是转换后的插件 ID；
 // 页面拿到的权限是扩展申请的权限里该宿主认识的那些。旧格式转换来的扩展(legacySource 不空)不用转回去
 AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view);
-TileExtension toTileExtension(const Manifest &manifest, const Tile &tile);
 // 协议 → 自定义协议的脚本格式(名字是协议标题)；function → 一个新 function 的定义(id 留空，加进去时再给)。
 // 读不了 JS 文件时返回 false
 bool toCustomProtocol(const Manifest &manifest, const Protocol &protocol, CustomProtocolDefinition *out,

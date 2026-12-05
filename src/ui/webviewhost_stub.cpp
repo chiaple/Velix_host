@@ -18,7 +18,7 @@ WebViewHost::WebViewHost(QWidget *parent, const QString &, bool)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 12, 12, 12);
     m_impl->notice = new QLabel(
-        tr("当前平台暂不支持网页控件(macOS、Windows 已支持)。"),
+        tr("当前平台暂不支持网页内容(macOS、Windows 已支持)。"),
         this);
     m_impl->notice->setWordWrap(true);
     m_impl->notice->setAlignment(Qt::AlignCenter);

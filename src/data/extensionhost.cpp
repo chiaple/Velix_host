@@ -3,7 +3,7 @@
 #include "data/channelstore.h"
 #include "data/commandregistry.h"
 #include "data/scriptwatchdog.h"
-#include "data/tileextension.h"
+#include "data/pagebridge.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -904,7 +904,7 @@ QJSValue Runtime::channelRange(const QJSValue &key, const QJSValue &opts)
             targetPoints = tv.toInt();
     }
     const QJsonValue keyJson = QJsonValue::fromVariant(key.toVariant());
-    const QJsonObject res = TileExtension::queryChannelRange(m_host->m_channels, keyJson, fromFrame, count, targetPoints);
+    const QJsonObject res = PageBridge::queryChannelRange(m_host->m_channels, keyJson, fromFrame, count, targetPoints);
     return toScript(res);
 }
 
@@ -1686,10 +1686,6 @@ QString Host::ownerOfView(const QString &viewId) const
     for (const Manifest &manifest : m_extensions) {
         for (const SidebarView &view : manifest.contributes.sidebarViews) {
             if (view.id == viewId)
-                return manifest.id;
-        }
-        for (const Tile &tile : manifest.contributes.tiles) {
-            if (tile.type == viewId)
                 return manifest.id;
         }
     }

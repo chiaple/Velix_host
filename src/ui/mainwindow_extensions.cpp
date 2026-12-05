@@ -14,7 +14,6 @@
 #include "data/extension.h"
 #include "data/extensionhost.h"
 #include "data/extensionpages.h"
-#include "data/tileextension.h"
 #include "data/functiondefinition.h"
 #include "ui/consolepanel.h"
 #include "ui/functiondialog.h"
@@ -413,19 +412,15 @@ void MainWindow::reloadExtensions()
     }
     m_extensionHost->load(usable);
 
-    // 扩展的侧边栏面板、工作台控件交给现有的网页宿主(旧格式转换来的本来就在各自的列表里)
+    // 扩展的侧边栏面板交给现有的网页宿主(旧格式转换来的本来就在各自的列表里)
     QList<AppPlugin> views;
-    QList<TileExtension> tiles;
     for (const Extension::Manifest &manifest : std::as_const(usable)) {
         if (!manifest.legacySource.isEmpty())
             continue;
         for (const Extension::SidebarView &view : manifest.contributes.sidebarViews)
             views.append(Extension::toAppPlugin(manifest, view));
-        for (const Extension::Tile &tile : manifest.contributes.tiles)
-            tiles.append(Extension::toTileExtension(manifest, tile));
     }
     m_appPlugins->setProvided(views);
-    m_customTiles->setProvided(tiles);
 
     // 协议进「协议」下拉框；function 进 function 编辑窗口的「示例」。JS 文件读不了的在终端说明
     QList<CustomProtocolStore::Provided> protocols;

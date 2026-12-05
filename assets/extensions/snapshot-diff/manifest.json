@@ -16,7 +16,6 @@
   "activationEvents": [
     "onStartup",
     "onView:velix.snapshot-diff.panel",
-    "onTile:velix.snapshot-diff.summary-tile",
     "onCommand:velix.snapshot-diff.capture",
     "onCommand:velix.snapshot-diff.quickCapture",
     "onCommand:velix.snapshot-diff.compare",
@@ -31,16 +30,6 @@
         "title": "快照对比",
         "icon": "icon.svg",
         "entry": "panel/index.html"
-      }
-    ],
-    "tiles": [
-      {
-        "type": "velix.snapshot-diff.summary-tile",
-        "title": "快照对比卡",
-        "category": "分析",
-        "entry": "tile/index.html",
-        "minSize": [3, 2],
-        "defaultSize": [4, 3]
       }
     ],
     "commands": [

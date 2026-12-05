@@ -33,7 +33,6 @@ class QProgressBar;
 class QLabel;
 class ServerBridge;
 class PluginManager;
-class TileExtensionStore;
 class AppPluginStore;
 class QPushButton;
 class QSplitter;
@@ -369,7 +368,6 @@ private:
     QLabel *m_perfLabel = nullptr;     // 卡顿提示：「⚠ 卡顿：function「滤波」」，悬停看原因和办法
     ServerBridge *m_bridge = nullptr;  // 转发到自己的服务器(「设置」→「服务器」)
     PluginManager *m_plugins = nullptr;  // 插件(启动时从插件文件夹加载)
-    TileExtensionStore *m_customTiles = nullptr;  // 用户开发的自定义工作台控件(独立于插件体系)
     AppPluginStore *m_appPlugins = nullptr;       // VS Code 风格侧边栏应用扩展插件仓库
     QLabel *m_bridgeLabel = nullptr;   // 状态栏：「☁ 服务器已连接」，没开不显示
     QElapsedTimer m_perfClock;         // 上次取耗时到现在多久(界面卡住时定时器会晚到，按实际时间折算)

@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "data/appplugin.h"
-#include "data/tileextension.h"
+#include "data/pagebridge.h"
 #include "ui/theme.h"
 
 #ifndef NOMINMAX
@@ -966,7 +966,7 @@ bool WebViewHost::resolveLocalAsset(const QUrl &url, QByteArray *body, QString *
         relPath.remove(0, 1);
     if (relPath.isEmpty())
         relPath = QStringLiteral("index.html");
-    if (!TileExtension::isValidRelativePath(relPath)) {
+    if (!PageBridge::isValidRelativePath(relPath)) {
         if (statusCode)
             *statusCode = 403;
         return false;

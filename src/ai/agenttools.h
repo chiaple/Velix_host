@@ -23,7 +23,6 @@ class CustomProtocolStore;
 class FileStore;
 class FrameLog;
 class FunctionManager;
-class TileExtensionStore;
 class TimeWindow;
 
 namespace Ai {
@@ -42,7 +41,6 @@ struct ToolHost
     ChannelProfiles *channelProfiles = nullptr;
     TimeWindow *timeWindow = nullptr;
     FrameLog *frameLog = nullptr;
-    TileExtensionStore *customTiles = nullptr;
 
     // 读与状态采集回调
     std::function<QList<QPair<QString, double>>()> readChannels;

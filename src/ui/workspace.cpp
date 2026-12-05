@@ -54,11 +54,9 @@
 #include "data/framelog.h"
 #include "data/frametime.h"
 #include "data/timewindow.h"
-#include "data/tileextension.h"
 #include "ui/buttontile.h"
 #include "ui/consolepanel.h"
-#include "ui/customtile.h"
-#include "ui/customtilestudio.h"
+#include "ui/unsupportedtile.h"
 #include "ui/imagetile.h"
 #include "ui/contourtile.h"
 #include "ui/bodetile.h"
@@ -216,7 +214,6 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *catalogAction = addMenu->addAction(tr("更多控件…"), this, [this] { showTileCatalog(); });
     catalogAction->setObjectName(QStringLiteral("addTileCatalog"));
     catalogAction->setToolTip(tr("打开控件库，按分类浏览、搜索和预览控件"));
-    addMenu->addAction(tr("自定义控件开发…"), this, [this] { openCustomTileStudio(); });
     connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu, catalogAction] {
         for (auto *action : std::as_const(m_quickActions)) delete action;
         m_quickActions = fillQuickMenu(addMenu, catalogAction);
@@ -696,45 +693,9 @@ void Workspace::removeAllPages()
 
 // ---------- 控件 ----------
 
-CustomTile::HostContext Workspace::customTileHostContext() const
-{
-    CustomTile::HostContext ctx;
-    ctx.timeWindow = m_window;
-    ctx.frameLog = m_frameLog;
-    ctx.files = m_files;
-    ctx.console = m_console;
-    ctx.connectionState = [this] { return m_connectionState; };
-    ctx.recentTerminalLines = [this](int limit) {
-        QJsonArray arr;
-        const int take = qBound(1, limit, 300);
-        const int start = qMax(0, int(m_recentTerminalLines.size()) - take);
-        for (int i = start; i < m_recentTerminalLines.size(); ++i)
-            arr.append(m_recentTerminalLines.at(i));
-        return arr;
-    };
-    return ctx;
-}
-
 void Workspace::setConsole(ConsolePanel *console)
 {
-    if (m_consoleLogConn) {
-        QObject::disconnect(m_consoleLogConn);
-        m_consoleLogConn = {};
-    }
     m_console = console;
-    if (!m_console)
-        return;
-    m_consoleLogConn = connect(m_console, &ConsolePanel::logLine, this, [this](const QString &marker, const QString &text) {
-        const QJsonObject entry{
-            {QStringLiteral("timestampMs"), QDateTime::currentMSecsSinceEpoch()},
-            {QStringLiteral("marker"), marker},
-            {QStringLiteral("text"), text},
-        };
-        m_recentTerminalLines.append(entry);
-        while (m_recentTerminalLines.size() > 300)
-            m_recentTerminalLines.removeFirst();
-        emit terminalLineAdded(entry);
-    });
 }
 
 void Workspace::setRunningFlow(const QString &name)
@@ -763,21 +724,9 @@ Tile *Workspace::createTile(const QString &typeName)
     const int number = ++m_counters[type];
 
     Tile *tile = nullptr;
-    if (type.startsWith(CustomTile::typePrefix())) {
-        const QString extId = m_customTiles ? m_customTiles->resolveId(type.mid(CustomTile::typePrefix().size()))
-                                            : type.mid(CustomTile::typePrefix().size());
-        const auto ext = m_customTiles ? m_customTiles->find(extId) : std::nullopt;
-        const QString title = ext ? QStringLiteral("%1 %2").arg(ext->name).arg(number) : extId;
-        auto *custom = new CustomTile(title, extId, m_customTiles, m_store, m_automation);
-        custom->setHostContext(customTileHostContext());
-        connect(this, &Workspace::connectionStateChanged, custom, &CustomTile::onConnectionStateChanged);
-        connect(this, &Workspace::terminalLineAdded, custom, &CustomTile::onTerminalLineAdded);
-        connect(custom, &CustomTile::editExtensionRequested, this, &Workspace::openCustomTileStudio);
-        connect(custom, &CustomTile::flowRequested, this, [this, custom](const QString &id) {
-            if (isOpenTile(custom))
-                emit flowRequested(id);
-        });
-        tile = custom;
+    if (UnsupportedTile::isRetiredType(type)) {
+        // 网页控件(2026-12 去掉)：留个占位，类型和设置原样存回布局
+        tile = new UnsupportedTile(tr("已停用的控件 %1").arg(number), type);
     }
     else if (type.startsWith(PluginTile::typePrefix())) {
         // 插件做的控件：插件没装(或者加载不了)时不认识，跟新版本存的类型拿到旧版本打开一样跳过
@@ -952,7 +901,7 @@ void Workspace::removeTile(Tile *tile)
 
 QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanvas *canvas, const QPoint &pos)
 {
-    // 能直接添加的全部控件：内置、插件、自定义 / 扩展控件(用过的自定义控件也进「常用控件」)
+    // 能直接添加的全部控件：内置、插件
     QStringList known;
     QHash<QString, QString> labels;
     for (const TileKind &kind : kTileKinds) {
@@ -963,12 +912,6 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
         for (VelixTilePlugin *plugin : m_plugins->tilePlugins()) {
             known.append(PluginTile::typePrefix() + plugin->type());
             labels.insert(known.last(), plugin->name());
-        }
-    }
-    if (m_customTiles) {
-        for (const TileExtension &ext : m_customTiles->allTiles()) {
-            known.append(CustomTile::typePrefix() + ext.id);
-            labels.insert(known.last(), ext.name);
         }
     }
     QList<QAction *> actions;
@@ -1005,26 +948,6 @@ QList<QAction *> Workspace::fillQuickMenu(QMenu *menu, QAction *before, TileCanv
     return actions;
 }
 
-void Workspace::openCustomTileStudio(const QString &selectId)
-{
-    if (!m_customTiles)
-        return;
-    auto *studio = new CustomTileStudioDialog(
-        m_customTiles, m_store, m_automation, customTileHostContext(), selectId, this);
-    studio->setAttribute(Qt::WA_DeleteOnClose);
-    connect(this, &Workspace::connectionStateChanged, studio, &CustomTileStudioDialog::onConnectionStateChanged);
-    connect(this, &Workspace::terminalLineAdded, studio, &CustomTileStudioDialog::onTerminalLineAdded);
-    connect(studio, &CustomTileStudioDialog::addToWorkspaceRequested, this, [this](const QString &tileType) {
-        if (!m_layoutLocked) {
-            addTile(tileType);
-            TileUsage::record(tileType);
-        }
-    });
-    studio->show();
-    studio->raise();
-    studio->activateWindow();
-}
-
 // 右键空白处：常用控件可以直接添加，其他控件从控件库中选择。
 void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
 {
@@ -1039,31 +962,9 @@ void Workspace::showTileCatalog(TileCanvas *canvas, const QPoint &pos)
             for (VelixTilePlugin *plugin : m_plugins->tilePlugins())
                 entries.append({PluginTile::typePrefix() + plugin->type(), plugin->name(), plugin->category(), plugin->description()});
         }
-        if (m_customTiles) {
-            for (const TileExtension &ext : m_customTiles->allTiles()) {
-                entries.append({
-                    CustomTile::typePrefix() + ext.id,
-                    ext.name,
-                    ext.category.isEmpty() ? tr("自定义控件") : ext.category,
-                    ext.description.isEmpty() ? tr("用户自定义工作台控件 (%1)").arg(ext.id) : ext.description,
-                });
-            }
-        }
         return entries;
     };
     TileCatalogDialog dialog(buildEntries(), this);
-    if (m_customTiles) {
-        dialog.setCustomTileActions(
-            [this, &dialog] {
-                dialog.reject();
-                QTimer::singleShot(0, this, [this] { openCustomTileStudio(); });
-            },
-            [this, &dialog, &buildEntries] {
-                const QString id = CustomTileStudioDialog::importWithConfirmation(m_customTiles, &dialog);
-                if (!id.isEmpty())
-                    dialog.setEntries(buildEntries());
-            });
-    }
     if (dialog.exec() != QDialog::Accepted || m_layoutLocked || !target) return;
     if (Tile *tile = createTile(dialog.selectedType())) {
         target->addTile(tile, canvas ? QRect(target->cellAt(pos), tile->defaultGridSize()) : QRect(), true);
@@ -1081,7 +982,6 @@ void Workspace::showContextMenu(TileCanvas *canvas, const QPoint &pos)
     }
     fillQuickMenu(&menu, nullptr, canvas, pos);
     menu.addAction(tr("更多控件…"), this, [this, canvas, pos] { showTileCatalog(canvas, pos); });
-    menu.addAction(tr("自定义控件开发…"), this, [this] { openCustomTileStudio(); });
     menu.addSeparator();
     menu.addAction(m_presenting ? tr("退出全屏") : tr("全屏显示当前页"), this,
                    [this] { emit presentRequested(!m_presenting); });
@@ -1728,15 +1628,6 @@ QJsonObject Workspace::inspectLayout() const
                 {QStringLiteral("type"), PluginTile::typePrefix() + plugin->type()},
                 {QStringLiteral("label"), plugin->name()},
                 {QStringLiteral("category"), plugin->category()},
-            });
-        }
-    }
-    if (m_customTiles) {
-        for (const TileExtension &ext : m_customTiles->allTiles()) {
-            types.append(QJsonObject{
-                {QStringLiteral("type"), CustomTile::typePrefix() + ext.id},
-                {QStringLiteral("label"), ext.name},
-                {QStringLiteral("category"), ext.category.isEmpty() ? tr("自定义控件") : ext.category},
             });
         }
     }

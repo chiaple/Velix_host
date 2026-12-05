@@ -359,7 +359,6 @@ Ai::ToolHost MainWindow::makeAgentHost()
     host.channelProfiles = m_workspace ? m_workspace->channelProfiles() : nullptr;
     host.timeWindow = m_workspace ? m_workspace->timeWindow() : nullptr;
     host.frameLog = m_frameLog;
-    host.customTiles = m_customTiles;
 
     host.readChannels = [this]() {
         QList<QPair<QString, double>> list;

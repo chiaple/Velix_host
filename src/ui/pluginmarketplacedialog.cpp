@@ -56,8 +56,6 @@ QString categoryOfManifest(const Extension::Manifest &m, const QString &explicit
         return explicitCategory;
     if (!m.contributes.protocols.isEmpty() || !m.contributes.flowSteps.isEmpty() || !m.contributes.functions.isEmpty())
         return QStringLiteral("协议与自动化");
-    if (!m.contributes.tiles.isEmpty())
-        return QStringLiteral("工作台控件");
     if (!m.contributes.commands.isEmpty())
         return QStringLiteral("命令工具");
     if (!m.contributes.sidebarViews.isEmpty())
@@ -73,8 +71,6 @@ QString iconOfManifest(const Extension::Manifest &m)
     }
     if (!m.contributes.protocols.isEmpty() || !m.contributes.flowSteps.isEmpty())
         return QStringLiteral("🧭");
-    if (!m.contributes.tiles.isEmpty())
-        return QStringLiteral("🎛");
     if (!m.contributes.commands.isEmpty())
         return QStringLiteral("⚡");
     return QStringLiteral("🧩");
@@ -94,12 +90,6 @@ QString formatContributes(const Extension::Contributes &c)
         for (const auto &v : c.sidebarViews)
             items.append(v.title);
         lines.append(QObject::tr("• 侧边栏面板（%1）：%2").arg(c.sidebarViews.size()).arg(items.join(QStringLiteral("、"))));
-    }
-    if (!c.tiles.isEmpty()) {
-        QStringList items;
-        for (const auto &t : c.tiles)
-            items.append(t.title);
-        lines.append(QObject::tr("• 工作台控件（%1）：%2").arg(c.tiles.size()).arg(items.join(QStringLiteral("、"))));
     }
     if (!c.protocols.isEmpty()) {
         QStringList items;

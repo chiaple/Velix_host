@@ -12,7 +12,7 @@
 
 #include "data/appplugin.h"
 #include "ui/nativeclip.h"
-#include "data/tileextension.h"
+#include "data/pagebridge.h"
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
@@ -751,7 +751,7 @@ bool WebViewHost::resolveLocalAsset(const QUrl &url, QByteArray *body, QString *
     if (relPath.isEmpty())
         relPath = QStringLiteral("index.html");
 
-    if (!TileExtension::isValidRelativePath(relPath)) {
+    if (!PageBridge::isValidRelativePath(relPath)) {
         if (statusCode)
             *statusCode = 403;
         return false;

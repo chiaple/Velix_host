@@ -40,7 +40,6 @@
 #include "data/framelog.h"
 #include "data/functiondefinition.h"
 #include "data/functionmanager.h"
-#include "data/tileextension.h"
 #include "data/timewindow.h"
 
 namespace Ai {
@@ -504,26 +503,6 @@ QList<ToolSpec> defaultTools()
             true,
         },
         {
-            QStringLiteral("manage_custom_tiles"),
-            QStringLiteral("Create, inspect, hot-update, remove, export (.velixtile), or import HTML/CSS/JS custom workspace tiles (usable as type 'custom:<id>'). "
-                           "action: list | get | upsert | remove | export | import."),
-            makeSchema({
-                {QStringLiteral("action"), stringProp(QStringLiteral("One of: list, get, upsert, remove, export, import"))},
-                {QStringLiteral("id"), stringProp(QStringLiteral("Custom tile ID (2-48 lowercase letters, digits, '-' or '_')"))},
-                {QStringLiteral("name"), stringProp(QStringLiteral("Display name in catalog and tile header"))},
-                {QStringLiteral("category"), stringProp(QStringLiteral("Catalog category (default '自定义控件')"))},
-                {QStringLiteral("version"), stringProp(QStringLiteral("Version string"))},
-                {QStringLiteral("author"), stringProp(QStringLiteral("Author name"))},
-                {QStringLiteral("description"), stringProp(QStringLiteral("Description"))},
-                {QStringLiteral("html"), stringProp(QStringLiteral("Complete HTML/CSS/JS source using window.velix SDK & CSS variables --velix-bg, --velix-surface, --velix-surface-alt, --velix-border, --velix-text, --velix-muted, --velix-accent, --velix-success, --velix-warning, --velix-danger. Keep html/body background transparent (the tile already draws the themed background)"))},
-                {QStringLiteral("permissions"), arrProp(QStringLiteral("Permissions array: channels:read, device:send, automation, theme:read, storage, network"))},
-                {QStringLiteral("w"), intProp(QStringLiteral("Default grid width (12-240)"))},
-                {QStringLiteral("h"), intProp(QStringLiteral("Default grid height (10-200)"))},
-                {QStringLiteral("path"), stringProp(QStringLiteral("File path for export or import (.velixtile)"))},
-            }, {QStringLiteral("action")}),
-            true,
-        },
-        {
             QStringLiteral("http_request"),
             QStringLiteral("Send an HTTP/HTTPS request to fetch JSON/text APIs or download binary files/images to disk (follows redirects). Pass save_to to save response bytes to a local file."),
             makeSchema({
@@ -589,7 +568,6 @@ QString toolDisplayTitle(const QString &name)
     if (name == QLatin1String("control_time_window")) return QObject::tr("调整示波器时间轴与触发");
     if (name == QLatin1String("manage_files_and_recording")) return QObject::tr("管理文件、录制与导出");
     if (name == QLatin1String("control_ui_and_settings")) return QObject::tr("修改界面与系统设置");
-    if (name == QLatin1String("manage_custom_tiles")) return QObject::tr("管理自定义工作台控件");
     if (name == QLatin1String("http_request")) return QObject::tr("发起网络请求 / 下载文件");
     if (name == QLatin1String("manage_local_files")) return QObject::tr("读写本地文件");
     return name;
@@ -1626,98 +1604,6 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         return {true, result.isEmpty() ? QStringLiteral("Completed '%1'.").arg(action) : prettyJson(result)};
     }
 
-    if (name == QLatin1String("manage_custom_tiles")) {
-        if (!host.customTiles)
-            return {false, QStringLiteral("Custom tile store unavailable.")};
-        const QString action = args.value(QStringLiteral("action")).toString().trimmed();
-        if (action == QLatin1String("list")) {
-            QJsonArray arr;
-            for (const TileExtension &ext : host.customTiles->extensions()) {
-                QJsonObject obj = ext.toManifestJson();
-                obj.insert(QStringLiteral("tileType"), QStringLiteral("custom:") + ext.id);
-                obj.insert(QStringLiteral("devLinked"), ext.isDevLinked());
-                arr.append(obj);
-            }
-            return {true, prettyJson(QJsonObject{{QStringLiteral("customTiles"), arr}})};
-        }
-        if (action == QLatin1String("get")) {
-            const QString id = args.value(QStringLiteral("id")).toString().trimmed();
-            const auto found = host.customTiles->find(id);
-            if (!found)
-                return {false, QStringLiteral("Custom tile not found: %1").arg(id)};
-            QJsonObject obj = found->toManifestJson();
-            obj.insert(QStringLiteral("tileType"), QStringLiteral("custom:") + found->id);
-            obj.insert(QStringLiteral("devLinked"), found->isDevLinked());
-            obj.insert(QStringLiteral("html"), found->html);
-            return {true, prettyJson(obj)};
-        }
-        if (action == QLatin1String("upsert")) {
-            const QString id = args.value(QStringLiteral("id")).toString().trimmed();
-            TileExtension ext;
-            if (auto existing = host.customTiles->find(id))
-                ext = *existing;
-            else
-                ext.id = id;
-            if (args.contains(QStringLiteral("name")))
-                ext.name = args.value(QStringLiteral("name")).toString();
-            if (ext.name.trimmed().isEmpty())
-                ext.name = id;
-            if (args.contains(QStringLiteral("category")))
-                ext.category = args.value(QStringLiteral("category")).toString();
-            if (args.contains(QStringLiteral("version")))
-                ext.version = args.value(QStringLiteral("version")).toString();
-            if (args.contains(QStringLiteral("author")))
-                ext.author = args.value(QStringLiteral("author")).toString();
-            if (args.contains(QStringLiteral("description")))
-                ext.description = args.value(QStringLiteral("description")).toString();
-            if (args.contains(QStringLiteral("html")))
-                ext.html = args.value(QStringLiteral("html")).toString();
-            if (args.contains(QStringLiteral("permissions"))) {
-                QStringList perms;
-                for (const QJsonValue &v : args.value(QStringLiteral("permissions")).toArray())
-                    perms.append(v.toString());
-                ext.permissions = perms;
-            }
-            if (args.contains(QStringLiteral("w")) || args.contains(QStringLiteral("h"))) {
-                ext.defaultSize = QSize(args.value(QStringLiteral("w")).toInt(ext.defaultSize.width()),
-                                        args.value(QStringLiteral("h")).toInt(ext.defaultSize.height()));
-            }
-            QString err;
-            if (!host.customTiles->installOrUpdate(ext, {}, &err))
-                return {false, err};
-            return {true, prettyJson(QJsonObject{
-                {QStringLiteral("installed"), true},
-                {QStringLiteral("id"), ext.id},
-                {QStringLiteral("tileType"), QStringLiteral("custom:") + ext.id},
-            })};
-        }
-        if (action == QLatin1String("remove")) {
-            QString err;
-            if (!host.customTiles->remove(args.value(QStringLiteral("id")).toString().trimmed(), &err))
-                return {false, err};
-            return {true, QStringLiteral("Removed custom tile.")};
-        }
-        if (action == QLatin1String("export")) {
-            QString err;
-            const QString id = args.value(QStringLiteral("id")).toString().trimmed();
-            const QString path = args.value(QStringLiteral("path")).toString().trimmed();
-            if (!host.customTiles->exportPackage(id, path, &err))
-                return {false, err};
-            return {true, QStringLiteral("Exported .velixtile to %1").arg(path)};
-        }
-        if (action == QLatin1String("import")) {
-            QString id, err;
-            if (!host.customTiles->importPackage(args.value(QStringLiteral("path")).toString().trimmed(), &id, &err))
-                return {false, err};
-            return {true, prettyJson(QJsonObject{
-                {QStringLiteral("imported"), true},
-                {QStringLiteral("id"), id},
-                {QStringLiteral("tileType"), QStringLiteral("custom:") + id},
-            })};
-        }
-        return {false, QStringLiteral("Unknown manage_custom_tiles action: %1").arg(action)};
-    }
-
     if (name == QLatin1String("http_request")) {
         const QString urlText = args.value(QStringLiteral("url")).toString().trimmed();
         const QUrl url(urlText);
@@ -1974,7 +1860,6 @@ QString defaultSystemPrompt()
         "Respond concisely in the user's language (default Chinese).\n"
         "You have full access to everything a user can do in Velix: reading terminal logs/raw frames/channels/app state, "
         "connecting/configuring any data source & protocol, dragging/resizing/rearranging/adding/configuring workspace pages and tiles (240 columns x 5px rows), "
-        "developing/hot-updating/importing/exporting HTML/CSS/JS custom workspace tiles (usable on pages as 'custom:<id>'), "
         "fetching HTTP/HTTPS APIs and downloading files/images to disk (http_request), reading/writing local files (manage_local_files), "
         "applying downloaded background images (control_ui_and_settings action='set_theme'), "
         "managing commands & loops, channels/aliases/units/JS functions/custom protocols/channel-send, oscilloscope TimeWindow & triggers, "

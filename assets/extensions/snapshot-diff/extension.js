@@ -6,7 +6,6 @@
     var report = require('./report.js');
 
     var PANEL_ID = 'velix.snapshot-diff.panel';
-    var TILE_ID = 'velix.snapshot-diff.summary-tile';
     var STATUS_ID = 'velix.snapshot-diff.status';
     var STORAGE_KEY = 'snapshot_diff_state_v1';
 
@@ -106,7 +105,6 @@
                 liveChannels: liveChs.length
             };
             velix.views.postMessage(PANEL_ID, payload);
-            velix.views.postMessage(TILE_ID, payload);
             updateStatusBar();
         }
 
@@ -407,7 +405,6 @@
 
         // ---- View & Host Listeners ----
         context.subscriptions.push(velix.views.onDidReceiveMessage(PANEL_ID, handleViewMessage));
-        context.subscriptions.push(velix.views.onDidReceiveMessage(TILE_ID, handleViewMessage));
         context.subscriptions.push(velix.configuration.onDidChange(function () {
             enforceCap(readConfig().maxSnapshots);
             saveState();

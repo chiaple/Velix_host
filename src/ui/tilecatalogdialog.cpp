@@ -144,7 +144,7 @@ QPixmap preview(const QString &type, qreal ratio)
         p.setPen(QPen(accent, 2));
         p.setBrush(type == "imagecontour" ? QBrush(Qt::NoBrush) : QBrush(accent));
         p.drawPolygon(shape);
-    } else if (type.startsWith(QLatin1String("custom:"))) {
+    } else if (type.startsWith(QLatin1String("plugin:"))) {
         p.setPen(QPen(accent, 1.8));
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(QRectF(44, 24, 152, 84), 8, 8);
@@ -239,15 +239,9 @@ TileCatalogDialog::TileCatalogDialog(const QList<TileCatalogEntry> &entries, QWi
     m_add->setObjectName(QStringLiteral("catalogAdd"));
     m_add->setDefault(true);
     m_add->setProperty("role", "primary");
-    m_studioBtn = new QPushButton(tr("自定义控件开发…"), this);
-    m_studioBtn->hide();
-    m_importBtn = new QPushButton(tr("导入控件…"), this);
-    m_importBtn->hide();
     auto *cancel = new QPushButton(tr("取消"), this);
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(m_count);
-    bottom->addWidget(m_studioBtn);
-    bottom->addWidget(m_importBtn);
     bottom->addStretch();
     bottom->addWidget(cancel);
     bottom->addWidget(m_add);
@@ -320,27 +314,6 @@ void TileCatalogDialog::setEntries(const QList<TileCatalogEntry> &entries)
     filter();
 }
 
-void TileCatalogDialog::setCustomTileActions(std::function<void()> openStudio, std::function<void()> importTile)
-{
-    if (m_studioBtn) {
-        disconnect(m_studioBtn, &QPushButton::clicked, nullptr, nullptr);
-        if (openStudio) {
-            connect(m_studioBtn, &QPushButton::clicked, this, [openStudio] { openStudio(); });
-            m_studioBtn->show();
-        } else {
-            m_studioBtn->hide();
-        }
-    }
-    if (m_importBtn) {
-        disconnect(m_importBtn, &QPushButton::clicked, nullptr, nullptr);
-        if (importTile) {
-            connect(m_importBtn, &QPushButton::clicked, this, [importTile] { importTile(); });
-            m_importBtn->show();
-        } else {
-            m_importBtn->hide();
-        }
-    }
-}
 void TileCatalogDialog::refreshPreviews()
 {
     for (int i = 0; i < m_tiles->count(); ++i)

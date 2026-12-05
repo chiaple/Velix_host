@@ -16,8 +16,7 @@
 #include <cmath>
 
 #include "data/channelstore.h"
-#include "data/tileextension.h"
-#include "ui/customtile.h"
+#include "ui/webbridge.h"
 #include "ui/theme.h"
 #include "ui/webviewhost.h"
 
@@ -136,7 +135,7 @@ AppPluginHostWidget::AppPluginHostWidget(const AppPlugin &plugin,
     connect(ExtensionPages::hub(), &ExtensionPages::Hub::messageToPage, this,
             [this](const QString &id, const QJsonValue &data) {
                 if (id == m_plugin.id && m_pageLoaded)
-                    m_web->evaluateJavaScript(CustomTile::buildDispatchScript(QStringLiteral("extension.message"), data));
+                    m_web->evaluateJavaScript(WebBridge::buildDispatchScript(QStringLiteral("extension.message"), data));
             });
 
     m_channelTimer = new QTimer(this);
@@ -170,17 +169,12 @@ void AppPluginHostWidget::reloadPlugin(const AppPlugin &plugin)
 
 QString AppPluginHostWidget::buildLocalBootstrap() const
 {
-    TileExtension bridgeExt;
-    bridgeExt.id = m_plugin.id;
-    bridgeExt.name = m_plugin.name;
-    bridgeExt.permissions = m_plugin.permissions;
-
-    const QJsonObject colors = CustomTile::snapshotThemeColors();
+    const QJsonObject colors = WebBridge::snapshotThemeColors();
     const QJsonArray channels = hasPermission(QStringLiteral("channels:read"))
-                                    ? CustomTile::snapshotChannels(m_channels)
+                                    ? WebBridge::snapshotChannels(m_channels)
                                     : QJsonArray();
     const QJsonObject state = hasPermission(QStringLiteral("storage")) ? m_state : QJsonObject();
-    return CustomTile::buildBootstrapScript(bridgeExt, colors, Theme::isDark(), state, channels);
+    return WebBridge::buildBootstrapScript(m_plugin.id, m_plugin.permissions, colors, Theme::isDark(), state, channels);
 }
 
 void AppPluginHostWidget::loadCurrentPlugin()
@@ -249,21 +243,21 @@ void AppPluginHostWidget::pushChannelsIfChanged(bool force)
         m_lastValues[i] = double(m_channels->latestValue(i));
 
     m_web->evaluateJavaScript(
-        CustomTile::buildDispatchScript(QStringLiteral("channels"), CustomTile::snapshotChannels(m_channels)));
+        WebBridge::buildDispatchScript(QStringLiteral("channels"), WebBridge::snapshotChannels(m_channels)));
 }
 
 void AppPluginHostWidget::pushTheme()
 {
     if (!m_pageLoaded || m_plugin.isWebApp())
         return;
-    const QJsonObject colors = CustomTile::snapshotThemeColors();
+    const QJsonObject colors = WebBridge::snapshotThemeColors();
     const bool dark = Theme::isDark();
-    m_web->evaluateJavaScript(CustomTile::buildCssVarsScript(colors, dark));
+    m_web->evaluateJavaScript(WebBridge::buildCssVarsScript(colors, dark));
     const QJsonObject payload{
         {QStringLiteral("dark"), dark},
         {QStringLiteral("colors"), hasPermission(QStringLiteral("theme:read")) ? colors : QJsonObject()},
     };
-    m_web->evaluateJavaScript(CustomTile::buildDispatchScript(QStringLiteral("theme"), payload));
+    m_web->evaluateJavaScript(WebBridge::buildDispatchScript(QStringLiteral("theme"), payload));
 }
 
 void AppPluginHostWidget::onBridgeMessage(const QJsonObject &message)
@@ -278,18 +272,18 @@ void AppPluginHostWidget::onBridgeMessage(const QJsonObject &message)
     if (type == QLatin1String("channels.history")) {
         if (!hasPermission(QStringLiteral("channels:read"))) {
             if (!reqId.isEmpty())
-                m_web->evaluateJavaScript(CustomTile::buildResolveScript(reqId, {}, QStringLiteral("missing channels:read")));
+                m_web->evaluateJavaScript(WebBridge::buildResolveScript(reqId, {}, QStringLiteral("missing channels:read")));
             return;
         }
         int idx = -1;
         QString chName, chUnit;
-        const QJsonArray vals = CustomTile::snapshotChannelHistory(
+        const QJsonArray vals = WebBridge::snapshotChannelHistory(
             m_channels,
             message.value(QStringLiteral("channel")),
             message.value(QStringLiteral("maxPoints")).toInt(200),
             &idx, &chName, &chUnit);
         if (!reqId.isEmpty()) {
-            m_web->evaluateJavaScript(CustomTile::buildResolveScript(reqId, QJsonObject{
+            m_web->evaluateJavaScript(WebBridge::buildResolveScript(reqId, QJsonObject{
                 {QStringLiteral("index"), idx},
                 {QStringLiteral("name"), chName},
                 {QStringLiteral("unit"), chUnit},

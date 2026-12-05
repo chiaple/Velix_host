@@ -481,7 +481,7 @@ void TestExtensionHost::crossExtensionCommandsAndBuiltIns()
     QCOMPARE(builtinRuns, 1);
 }
 
-// 第 4 阶段：扩展跟自己的面板 / 控件页面互发消息；页面打开时启动扩展
+// 第 4 阶段：扩展跟自己的面板页面互发消息(一个面板的消息可以回给另一个面板)；页面打开时启动扩展
 void TestExtensionHost::viewMessaging()
 {
     const QString script = QStringLiteral(
@@ -496,9 +496,9 @@ void TestExtensionHost::viewMessaging()
         "};\n");
     QJsonObject extra = commands({"acme.steal"},
                                  {{"sidebarViews", QJsonArray{QJsonObject{{"id", "acme.panel"}, {"title", "面板"},
-                                                                          {"entry", "extension.js"}}}},
-                                  {"tiles", QJsonArray{QJsonObject{{"type", "acme.meter"}, {"title", "表"},
-                                                                   {"entry", "extension.js"}}}}});
+                                                                          {"entry", "extension.js"}},
+                                                              QJsonObject{{"id", "acme.meter"}, {"title", "表"},
+                                                                          {"entry", "extension.js"}}}}});
     Host *host = newHost();
     QSignalSpy toPage(host, &Host::viewMessage);
     host->load({make("views", script, extra)});
@@ -1012,7 +1012,6 @@ void TestExtensionHost::snapshotDiffExample()
              qPrintable(problems.join(QStringLiteral("; "))));
     QCOMPARE(manifest.id, QStringLiteral("velix.snapshot-diff"));
     QCOMPARE(manifest.contributes.sidebarViews.size(), 1);
-    QCOMPARE(manifest.contributes.tiles.size(), 1);
     QCOMPARE(manifest.contributes.commands.size(), 6);
     QCOMPARE(manifest.contributes.statusBar.size(), 1);
     QCOMPARE(manifest.contributes.configuration.size(), 4);
@@ -1024,7 +1023,7 @@ void TestExtensionHost::snapshotDiffExample()
     Extension::Manifest parsed;
     QMap<QString, QByteArray> files;
     QVERIFY2(Extension::parsePackageJson(pkg, &parsed, &files, &pkgErr), qPrintable(pkgErr));
-    QCOMPARE(files.size(), 8);
+    QCOMPARE(files.size(), 7);
     QVERIFY(files.contains(QStringLiteral("icon.svg")));
     QVERIFY(files.contains(QStringLiteral("analyzer.js")));
     QVERIFY(files.contains(QStringLiteral("report.js")));
@@ -1032,7 +1031,6 @@ void TestExtensionHost::snapshotDiffExample()
     QVERIFY(files.contains(QStringLiteral("panel/index.html")));
     QVERIFY(files.contains(QStringLiteral("panel/style.css")));
     QVERIFY(files.contains(QStringLiteral("panel/app.js")));
-    QVERIFY(files.contains(QStringLiteral("tile/index.html")));
 
     m_channels->applyMeta({
         {QStringLiteral("转速"), QStringLiteral("rpm")},
@@ -1109,7 +1107,6 @@ void TestExtensionHost::snapshotDiffExample()
     QVERIFY(host->deliverViewMessage(QStringLiteral("velix.snapshot-diff.panel"),
                                      QJsonObject{{QStringLiteral("type"), QStringLiteral("loadDemo")}}));
     bool sawPanel = false;
-    bool sawTile = false;
     for (const QList<QVariant> &args : std::as_const(viewSpy)) {
         const QString vid = args.at(0).toString();
         const QJsonObject payload = args.at(1).toJsonValue().toObject();
@@ -1119,10 +1116,7 @@ void TestExtensionHost::snapshotDiffExample()
         QVERIFY(diffRows.size() >= 3);
         if (vid == QLatin1String("velix.snapshot-diff.panel"))
             sawPanel = true;
-        else if (vid == QLatin1String("velix.snapshot-diff.summary-tile"))
-            sawTile = true;
     }
     QVERIFY(sawPanel);
-    QVERIFY(sawTile);
     QVERIFY2(errors().isEmpty(), qPrintable(errors().join(QStringLiteral("; "))));
 }

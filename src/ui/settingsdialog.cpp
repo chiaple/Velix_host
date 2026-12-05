@@ -614,7 +614,7 @@ QWidget *SettingsDialog::makePluginPage(const SettingsActions &actions)
         auto *appLayout = new QHBoxLayout(appCard);
         appLayout->setContentsMargins(12, 10, 12, 10);
         auto *appDesc = new QLabel(
-            tr("Velix 扩展管理与市场（统一管理 #9 扩展包的命令、协议、自动化步骤、Function、工作台控件与侧边栏调试面板，与 C++ 原生动态库插件互相独立）"),
+            tr("Velix 扩展管理与市场：管理扩展包提供的命令、协议、自动化步骤、Function 和侧边栏面板，与 C++ 插件相互独立。"),
             appCard);
         appDesc->setWordWrap(true);
         auto *openMarket = new QPushButton(tr("打开扩展管理与市场…"), appCard);

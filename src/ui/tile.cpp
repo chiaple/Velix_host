@@ -352,7 +352,7 @@ void Tile::startChromeFade()
 {
     const double target = (m_hovered && !m_chromeIdle) ? 1.0 : 0.0;
     m_chromeFade->stop();
-    // 原生视图(网页控件)的名字、按钮：平台设不了透明度时直接出现 / 消失
+    // 原生视图(内容是原生视图的控件)的名字、按钮：平台设不了透明度时直接出现 / 消失
     if ((m_nativeChrome && !setNativeChromeOpacity(m_close, m_chromeOpacity)) || target == m_chromeOpacity) {
         applyChromeOpacity(target);
         return;

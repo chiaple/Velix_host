@@ -13,7 +13,6 @@
 #include "data/appplugin.h"
 #include "data/extension.h"
 #include "data/functiondefinition.h"
-#include "data/tileextension.h"
 
 using namespace Extension;
 
@@ -89,8 +88,8 @@ class TestExtension : public QObject
     Q_OBJECT
 
 private slots:
-    // 第 4 阶段：扩展的面板 / 控件转成现有网页宿主用的格式，放进两个仓库的「扩展提供」列表
-    void viewsAndTilesForWebHosts()
+    // 第 4 阶段：扩展的面板转成现有网页宿主用的格式，放进「扩展提供」列表
+    void viewsForWebHosts()
     {
         QTemporaryDir dir;
         writeExampleFiles(dir.path());
@@ -120,15 +119,6 @@ private slots:
         QCOMPARE(webView.allowedDomains, QStringList{"docs.example.com"});
         QCOMPARE(webView.iconGlyph, QStringLiteral("📘"));
 
-        const TileExtension tile = toTileExtension(m, m.contributes.tiles.first());
-        QCOMPARE(tile.id, QStringLiteral("acme.gauge"));
-        QCOMPARE(tile.name, QStringLiteral("仪表(扩展)"));
-        QCOMPARE(tile.category, QStringLiteral("Modbus 工具箱"));  // 没写分类：用扩展名
-        QCOMPARE(tile.entry, QStringLiteral("tile.html"));
-        QCOMPARE(tile.dirPath, dir.path());
-        QCOMPARE(tile.defaultSize, QSize(60, 40));
-        QCOMPARE(tile.permissions, (QStringList{"channels:read", "device:send", "frames:read", "network"}));
-
         // 仓库：扩展提供的只在内存里，find 找得到，不算「装上的」，不进控件目录
         QTemporaryDir root;
         AppPluginStore plugins(root.filePath("plugins"));
@@ -145,30 +135,6 @@ private slots:
         plugins.reload();
         QVERIFY(plugins.installed().isEmpty());
 
-        TileExtensionStore tiles(root.filePath("tiles"));
-        QSignalSpy upserted(&tiles, &TileExtensionStore::extensionUpserted);
-        tiles.setProvided({tile});
-        QCOMPARE(upserted.size(), 1);
-        QVERIFY(tiles.find("acme.gauge").has_value());
-        QVERIFY(tiles.extensions().isEmpty());  // 开发工作室里不出现
-        QCOMPARE(tiles.allTiles().size(), 1);
-        tiles.setProvided({});
-        QCOMPARE(upserted.size(), 2);  // 去掉的也通知一次(工作台上的控件显示「找不到」)
-        QVERIFY(!tiles.find("acme.gauge").has_value());
-
-        // replaces：取代用户自己导入的旧控件。加载时删掉旧控件，布局里的旧 ID 改用扩展控件
-        TileExtension old = TileExtensionStore::createStarterTemplate(QStringLiteral("old-gauge"), QStringLiteral("旧仪表"), QStringLiteral("blank"));
-        QVERIFY(tiles.installOrUpdate(old));
-        QCOMPARE(tiles.resolveId("old-gauge"), QStringLiteral("old-gauge"));
-        QSignalSpy removed(&tiles, &TileExtensionStore::extensionRemoved);
-        TileExtension replacing = tile;
-        replacing.replaces = {QStringLiteral("old-gauge")};
-        tiles.setProvided({replacing});
-        QCOMPARE(removed.size(), 1);
-        QVERIFY(tiles.extensions().isEmpty());
-        QVERIFY(!QFileInfo::exists(root.filePath("tiles/old-gauge")));
-        QCOMPARE(tiles.resolveId("old-gauge"), QStringLiteral("acme.gauge"));
-        QCOMPARE(tiles.resolveId("other"), QStringLiteral("other"));
     }
 
     // 协议、function、流程步骤的附加项，以及转成自定义协议 / function 定义
@@ -278,8 +244,6 @@ private slots:
         QCOMPARE(m.contributes.commands.size(), 1);
         QCOMPARE(m.contributes.commands.first().category, QStringLiteral("Modbus"));
         QCOMPARE(m.contributes.sidebarViews.first().entry, QStringLiteral("view.html"));
-        QCOMPARE(m.contributes.tiles.first().defaultSize, QSize(60, 40));
-        QCOMPARE(m.contributes.tiles.first().minSize, QSize(24, 16));  // 默认
         QCOMPARE(m.contributes.protocols.first().parser, QStringLiteral("parser.js"));
         QCOMPARE(m.contributes.flowSteps.first().type, QStringLiteral("acme.readReg"));
         QCOMPARE(m.contributes.functions.first().script, QStringLiteral("kalman.js"));
@@ -375,13 +339,14 @@ private slots:
                     QStringLiteral("acme.gone")));
         QVERIFY(has(errorsAfter([](QJsonObject &j) { j["activationEvents"] = QJsonArray{"onBoot"}; }),
                     QStringLiteral("onBoot")));
-        // 控件默认尺寸不能小于最小尺寸
-        QVERIFY(has(errorsAfter([](QJsonObject &j) {
-                        setContribution(j, "tiles", QJsonArray{QJsonObject{
-                            {"type", "acme.t"}, {"title", "t"}, {"entry", "tile.html"},
-                            {"defaultSize", QJsonArray{10, 10}}, {"minSize", QJsonArray{20, 20}}}});
-                    }),
-                    QStringLiteral("minSize")));
+        // 工作台控件(tiles、onTile:)已去掉：旧扩展里写了也不报错，照样能装
+        const QString tileErrors = errorsAfter([](QJsonObject &j) {
+            setContribution(j, "tiles", QJsonArray{QJsonObject{
+                {"type", "acme.t"}, {"title", "t"}, {"entry", "missing.html"},
+                {"defaultSize", QJsonArray{10, 10}}, {"minSize", QJsonArray{20, 20}}}});
+            j["activationEvents"] = QJsonArray{"onStartup", "onTile:acme.t"};
+        });
+        QVERIFY2(tileErrors.isEmpty(), qPrintable(tileErrors));
     }
 
     void engineCompatibility()
@@ -407,7 +372,7 @@ private slots:
         QCOMPARE(compareVersions("v1.0.0-beta", "1.0.0"), 0);
     }
 
-    // 旧的侧边栏应用插件、自定义控件读的时候转换成扩展：面板 / 控件都在，控件保留 custom:<id> 类型名
+    // 旧的侧边栏应用插件读的时候转换成扩展：面板都在
     void convertsLegacyPlugins()
     {
         Catalog catalog;
@@ -426,18 +391,6 @@ private slots:
             QVERIFY2(catalog.add(m), qPrintable(m.id));
         }
 
-        TileExtension tile;
-        tile.id = QStringLiteral("my_gauge");
-        tile.name = QStringLiteral("我的仪表");
-        tile.html = QStringLiteral("<html></html>");
-        tile.defaultSize = QSize(50, 30);
-        const Manifest m = Manifest::fromTileExtension(tile);
-        QCOMPARE(m.id, QStringLiteral("local.my_gauge"));
-        QCOMPARE(m.contributes.tiles.size(), 1);
-        QCOMPARE(m.contributes.tiles.first().legacyType, QStringLiteral("custom:my_gauge"));
-        QCOMPARE(m.contributes.tiles.first().defaultSize, QSize(50, 30));
-        QVERIFY(catalog.add(m));
-        QCOMPARE(catalog.ownerOf(QStringLiteral("custom:my_gauge"))->id, m.id);
     }
 
     // 扫描扩展文件夹：读不了的记下原因、不影响别的；不同扩展的贡献项 ID 撞了，后来的不收

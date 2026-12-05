@@ -242,8 +242,8 @@ qt_add_library(velixcore STATIC
     src/data/terminalscreen.cpp
     src/data/configbundle.h
     src/data/configbundle.cpp
-    src/data/tileextension.h
-    src/data/tileextension.cpp
+    src/data/pagebridge.h
+    src/data/pagebridge.cpp
     src/data/appplugin.h
     src/data/appplugin.cpp
     src/data/extension.h
@@ -419,10 +419,10 @@ qt_add_executable(appVelixHost
     src/ui/webviewhost.h
     src/ui/localmediaserver.h
     src/ui/localmediaserver.cpp
-    src/ui/customtile.h
-    src/ui/customtile.cpp
-    src/ui/customtilestudio.h
-    src/ui/customtilestudio.cpp
+    src/ui/webbridge.h
+    src/ui/webbridge.cpp
+    src/ui/unsupportedtile.h
+    src/ui/unsupportedtile.cpp
     src/ui/apppluginhost.h
     src/ui/apppluginhost.cpp
     src/ui/pluginmarketplacedialog.h
@@ -744,7 +744,6 @@ qt_add_resources(appVelixHost "extensions"
         assets/extensions/snapshot-diff/panel/index.html
         assets/extensions/snapshot-diff/panel/style.css
         assets/extensions/snapshot-diff/panel/app.js
-        assets/extensions/snapshot-diff/tile/index.html
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
@@ -952,6 +951,7 @@ qt_add_executable(tst_plugins tests/tst_plugins.cpp
     src/ui/nativeclip.cpp src/ui/nativeclip.h
     src/ui/plugintile.cpp src/ui/plugintile.h
     src/ui/channellistmodel.cpp src/ui/channellistmodel.h
+    src/ui/unsupportedtile.cpp src/ui/unsupportedtile.h
     src/ui/settingsformdialog.cpp src/ui/settingsformdialog.h
     src/ui/pluginmanager.cpp src/ui/pluginmanager.h
     src/ui/theme.cpp src/ui/theme.h
@@ -1355,9 +1355,9 @@ qt_add_executable(tst_ai tests/tst_ai.cpp src/ui/agentpanel.cpp src/ui/agentpane
 target_link_libraries(tst_ai PRIVATE velixcore Qt6::Widgets Qt6::Network Qt6::Test)
 add_test(NAME tst_ai COMMAND tst_ai)
 
-qt_add_executable(tst_tileextension tests/tst_tileextension.cpp)
-target_link_libraries(tst_tileextension PRIVATE velixcore Qt6::Test)
-add_test(NAME tst_tileextension COMMAND tst_tileextension)
+qt_add_executable(tst_pagebridge tests/tst_pagebridge.cpp)
+target_link_libraries(tst_pagebridge PRIVATE velixcore Qt6::Test)
+add_test(NAME tst_pagebridge COMMAND tst_pagebridge)
 
 qt_add_executable(tst_appplugins tests/tst_appplugins.cpp)
 target_link_libraries(tst_appplugins PRIVATE velixcore Qt6::Network Qt6::Test)
@@ -1403,5 +1403,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_tileextension tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_rotor tst_can tst_plugins tst_ai tst_pagebridge tst_appplugins tst_extension tst_commandregistry tst_commandpalette tst_extensionhost tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
                       PROPERTIES WIN32_EXECUTABLE FALSE)

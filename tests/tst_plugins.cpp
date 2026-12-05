@@ -25,6 +25,7 @@
 #include "data/timewindow.h"
 #include "ui/channellistmodel.h"
 #include "ui/pluginmanager.h"
+#include "ui/unsupportedtile.h"
 #include "ui/plugintile.h"
 #include "ui/nativeclip.h"
 #include "ui/tile.h"
@@ -60,6 +61,7 @@ private slots:
     void version1GetsNoCalls();    // 第 1 版的插件没有通知函数：不调
     void appearanceInterface();
     void version3Interface();  // 第 3 版：刷新节拍、变量、指令、流程、文件区、提示和日志、通道拖放；第 2 版的不调
+    void retiredWebTile();         // 布局里的网页控件(custom:…)换成占位控件，类型、名称、设置原样存回
     void templatePlugin();         // SDK 的插件模板：能加载，拖来通道后显示它、名称换成通道名、存进设置
     void developerMode();          // 开发者模式：开着时先加载开发文件夹，跟装好的同类型时用开发的版本；关了不加载
     void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
@@ -467,6 +469,22 @@ void TestPlugins::appearanceInterface()
     oldTile.setTitle(QStringLiteral("改名"));
     QVERIFY(oldMenu.actions().isEmpty());
     QVERIFY(old.widget->titles.isEmpty());
+}
+
+void TestPlugins::retiredWebTile()
+{
+    QVERIFY(UnsupportedTile::isRetiredType(QStringLiteral("custom:motor-gauge")));
+    QVERIFY(!UnsupportedTile::isRetiredType(QStringLiteral("plugin:my-value")));
+    const QJsonObject saved{{"type", "custom:motor-gauge"},
+                            {"title", "电机仪表"},
+                            {"settings", QJsonObject{{"channel", "CH1"}, {"max", 3000}}}};
+    UnsupportedTile tile(QStringLiteral("已停用的控件 1"), saved.value("type").toString());
+    tile.loadJson(saved);
+    QVERIFY(tile.findChild<QLabel *>(QStringLiteral("unsupportedTileNote")));
+    const QJsonObject again = tile.toJson();
+    QCOMPARE(again.value("type").toString(), QStringLiteral("custom:motor-gauge"));
+    QCOMPARE(again.value("title").toString(), QStringLiteral("电机仪表"));
+    QCOMPARE(again.value("settings").toObject(), saved.value("settings").toObject());
 }
 
 void TestPlugins::templatePlugin()

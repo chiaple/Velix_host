@@ -19,7 +19,6 @@
 #include "comm/customprotocol.h"
 #include "data/appplugin.h"
 #include "data/functiondefinition.h"
-#include "data/tileextension.h"
 
 namespace Extension {
 
@@ -30,7 +29,6 @@ QString tr(const char *text)
     return QCoreApplication::translate("Extension", text);
 }
 
-constexpr int kGridColumns = 240;  // 工作台网格的列数
 
 // 一条一条收集问题，带上出错的位置
 class Checker
@@ -112,21 +110,6 @@ QJsonArray arrayOf(const QJsonObject &obj, const QString &key, Checker &check, c
     return v.toArray();
 }
 
-QSize sizeOf(const QJsonValue &v, QSize fallback, Checker &check, const QString &where)
-{
-    if (v.isUndefined())
-        return fallback;
-    const QJsonArray a = v.toArray();
-    if (!v.isArray() || a.size() != 2 || !a.at(0).isDouble() || !a.at(1).isDouble()) {
-        check.fail(where, tr("应写成 [宽, 高](单位：格)"));
-        return fallback;
-    }
-    const QSize size(a.at(0).toInt(), a.at(1).toInt());
-    if (size.width() < 1 || size.height() < 1 || size.width() > kGridColumns)
-        check.fail(where, tr("宽应在 1～%1 格之间，高至少 1 格").arg(kGridColumns));
-    return size;
-}
-
 // "1.2.3" → {1, 2, 3}；忽略 v 前缀和 -后缀(1.2.3-beta)
 QList<int> versionParts(QString v)
 {
@@ -158,7 +141,7 @@ bool isValidEngine(const QString &e)
 const QStringList &activationPrefixes()
 {
     static const QStringList prefixes = {
-        QStringLiteral("onCommand:"),  QStringLiteral("onView:"),     QStringLiteral("onTile:"),
+        QStringLiteral("onCommand:"),  QStringLiteral("onView:"),
         QStringLiteral("onProtocol:"), QStringLiteral("onFlowStep:"), QStringLiteral("onFunction:"),
     };
     return prefixes;
@@ -168,7 +151,7 @@ const QStringList &activationPrefixes()
 
 bool Contributes::isEmpty() const
 {
-    return commands.isEmpty() && sidebarViews.isEmpty() && tiles.isEmpty() && protocols.isEmpty()
+    return commands.isEmpty() && sidebarViews.isEmpty() && protocols.isEmpty()
            && flowSteps.isEmpty() && functions.isEmpty() && configuration.isEmpty() && statusBar.isEmpty()
            && keybindings.isEmpty();
 }
@@ -315,30 +298,7 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
         m.contributes.sidebarViews.append(item);
     }
 
-    arr = arrayOf(c, QStringLiteral("tiles"), check, cw);
-    for (int i = 0; i < arr.size(); ++i) {
-        const QJsonObject o = arr.at(i).toObject();
-        const QString w = at(QStringLiteral("tiles"), i);
-        Tile item;
-        item.type = check.text(o, QStringLiteral("type"), w, true);
-        item.title = check.text(o, QStringLiteral("title"), w, true);
-        item.category = check.text(o, QStringLiteral("category"), w, false);
-        item.entry = check.text(o, QStringLiteral("entry"), w, true);
-        check.contributionId(item.type, m.publisher, w + QStringLiteral(".type"), &ids);
-        check.file(item.entry, w + QStringLiteral(".entry"));
-        item.minSize = sizeOf(o.value(QStringLiteral("minSize")), item.minSize, check, w + QStringLiteral(".minSize"));
-        item.defaultSize = sizeOf(o.value(QStringLiteral("defaultSize")), item.defaultSize, check, w + QStringLiteral(".defaultSize"));
-        for (const QJsonValue &rv : arrayOf(o, QStringLiteral("replaces"), check, w)) {
-            const QString id = rv.toString().trimmed();
-            if (!TileExtension::isValidId(id))
-                check.fail(w + QStringLiteral(".replaces"), tr("自定义控件 ID 无效：%1").arg(rv.toString()));
-            else if (!item.replaces.contains(id))
-                item.replaces.append(id);
-        }
-        if (item.defaultSize.width() < item.minSize.width() || item.defaultSize.height() < item.minSize.height())
-            check.fail(w + QStringLiteral(".defaultSize"), tr("不能小于 minSize"));
-        m.contributes.tiles.append(item);
-    }
+    // 工作台控件(tiles)从 2026-12 起只由 C++ 插件提供：扩展里写的 tiles 不再读，也不报错
 
     // protocols / flowSteps / functions：ID、标题、一个 JS 文件，再加各自的附加项
     auto scripted = [&](const QString &key, const QString &idKey, const QString &fileKey, auto extra) {
@@ -526,6 +486,9 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
             m.activationEvents.append(e);
             continue;
         }
+        // 旧扩展的 onTile:(扩展提供的工作台控件已去掉)：不再报错，忽略
+        if (e.startsWith(QLatin1String("onTile:")))
+            continue;
         bool known = false;
         for (const QString &prefix : activationPrefixes()) {
             if (!e.startsWith(prefix))
@@ -537,7 +500,7 @@ bool Manifest::parse(const QJsonObject &json, const QString &dirPath, Manifest *
         }
         if (!known)
             check.fail(QStringLiteral("activationEvents"),
-                       tr("不认识的启动时机：%1(可用 onStartup、onCommand:、onView:、onTile:、onProtocol:、onFlowStep:、onFunction:)").arg(e));
+                       tr("不认识的启动时机：%1(可用 onStartup、onCommand:、onView:、onProtocol:、onFlowStep:、onFunction:)").arg(e));
         m.activationEvents.append(e);
     }
 
@@ -580,7 +543,6 @@ QJsonObject Manifest::toJson() const
         if (!value.isEmpty())
             o.insert(QLatin1String(key), value);
     };
-    auto size = [](QSize s) { return QJsonArray{s.width(), s.height()}; };
     QJsonObject c;
     QJsonArray a;
     for (const Command &x : contributes.commands) {
@@ -601,16 +563,6 @@ QJsonObject Manifest::toJson() const
         a.append(o);
     }
     if (!a.isEmpty()) c.insert("sidebarViews", a);
-    a = {};
-    for (const Tile &x : contributes.tiles) {
-        QJsonObject o{{"type", x.type}, {"title", x.title}, {"defaultSize", size(x.defaultSize)}, {"minSize", size(x.minSize)}};
-        put(o, "category", x.category);
-        put(o, "entry", x.entry);
-        if (!x.replaces.isEmpty())
-            o.insert("replaces", QJsonArray::fromStringList(x.replaces));
-        a.append(o);
-    }
-    if (!a.isEmpty()) c.insert("tiles", a);
     a = {};
     auto channelsJson = [](const QList<ChannelSpec> &list, bool withKey) {
         QJsonArray out;
@@ -785,30 +737,6 @@ AppPlugin toAppPlugin(const Manifest &manifest, const SidebarView &view)
     return plugin;
 }
 
-TileExtension toTileExtension(const Manifest &manifest, const Tile &tile)
-{
-    TileExtension ext;
-    ext.id = tile.type;
-    ext.name = tile.title;
-    ext.version = manifest.version;
-    ext.author = manifest.publisher;
-    ext.category = tile.category.isEmpty() ? manifest.name : tile.category;
-    ext.description = manifest.description;
-    ext.entry = tile.entry.isEmpty() ? QStringLiteral("index.html") : tile.entry;
-    ext.html = tile.html;
-    ext.dirPath = tile.html.isEmpty() ? manifest.dirPath : QString();
-    ext.defaultSize = tile.defaultSize;
-    ext.minSize = tile.minSize;
-    ext.replaces = tile.replaces;
-    ext.permissions.clear();
-    for (const QString &permission : manifest.permissions) {
-        if (TileExtension::allPermissions().contains(permission))
-            ext.permissions.append(permission);
-    }
-    ext.permissions.removeDuplicates();
-    return ext;
-}
-
 namespace {
 bool readScript(const Manifest &manifest, const QString &file, QString *code, QString *error)
 {
@@ -862,33 +790,6 @@ bool toFunctionDefinition(const Manifest &manifest, const Function &function, Fu
     return true;
 }
 
-Manifest Manifest::fromTileExtension(const TileExtension &tile)
-{
-    Manifest m;
-    m.publisher = QStringLiteral("local");
-    m.id = m.publisher + QLatin1Char('.') + tile.id;
-    m.name = tile.name;
-    m.version = isValidVersion(tile.version) ? tile.version : QStringLiteral("1.0.0");
-    m.description = tile.description;
-    m.permissions = tile.permissions;
-    m.dirPath = tile.dirPath;
-    m.legacySource = QStringLiteral("tileExtension");
-    Tile t;
-    t.type = m.id;
-    t.legacyType = QStringLiteral("custom:") + tile.id;  // 布局里存的还是它，用户的布局照样能打开
-    t.title = tile.name;
-    t.category = tile.category;
-    if (!tile.html.isEmpty())
-        t.html = tile.html;
-    else
-        t.entry = tile.entry;
-    t.defaultSize = tile.defaultSize;
-    t.minSize = tile.minSize;
-    m.contributes.tiles.append(t);
-    m.activationEvents.append(QStringLiteral("onTile:") + t.type);
-    return m;
-}
-
 // ---------------- Catalog ----------------
 
 namespace {
@@ -898,10 +799,6 @@ QStringList contributionIds(const Manifest &m)
     QStringList ids;
     for (const Command &x : m.contributes.commands) ids.append(x.command);
     for (const SidebarView &x : m.contributes.sidebarViews) ids.append(x.id);
-    for (const Tile &x : m.contributes.tiles) {
-        ids.append(x.type);
-        if (!x.legacyType.isEmpty()) ids.append(x.legacyType);
-    }
     for (const Protocol &x : m.contributes.protocols) ids.append(x.id);
     for (const FlowStep &x : m.contributes.flowSteps) ids.append(x.type);
     for (const Function &x : m.contributes.functions) ids.append(x.id);
@@ -1042,10 +939,6 @@ QStringList referencedRelativeFiles(const Manifest &m)
             files.append(v.entry);
         if (!v.icon.isEmpty() && v.icon.contains(QLatin1Char('.')))
             files.append(v.icon);
-    }
-    for (const Tile &t : m.contributes.tiles) {
-        if (!t.entry.isEmpty())
-            files.append(t.entry);
     }
     for (const Protocol &p : m.contributes.protocols) {
         if (!p.parser.isEmpty())

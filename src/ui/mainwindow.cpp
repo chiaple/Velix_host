@@ -10,7 +10,6 @@
 #include "comm/replaysource.h"
 #include "comm/serverbridge.h"
 #include "data/appplugin.h"
-#include "data/tileextension.h"
 #include "ui/agentpanel.h"
 #include "ui/apppluginhost.h"
 #include "data/plugincrashguard.h"
@@ -987,9 +986,6 @@ void MainWindow::setupCentralArea()
     if (!safeMode)
         m_plugins->load(PluginManager::loadFolders());
     m_workspace->setPlugins(m_plugins);
-    m_customTiles = new TileExtensionStore(QString(), this);
-    m_customTiles->reload();
-    m_workspace->setCustomTiles(m_customTiles);
     m_appPlugins = new AppPluginStore(QString(), this);
     m_appPlugins->reload();
     const QStringList retired = m_appPlugins->removeRetiredBuiltIns();
