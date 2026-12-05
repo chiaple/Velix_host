@@ -1,6 +1,14 @@
 #include "ui/tilecanvas.h"
 
+#include <QCloseEvent>
+#include <QCursor>
 #include <QEasingCurve>
+#include <QGuiApplication>
+#include <QLabel>
+#include <QScreen>
+#include <QWindow>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QLayout>
 #include <QPainter>
@@ -38,6 +46,37 @@ private:
     bool m_skipFirst;
 };
 
+// 放控件的独立窗口：没有系统标题栏，画成跟工作台上一样的圆角卡片。
+// 按住控件名称挪窗口、右下角把手改大小都由页面(TileCanvas::eventFilter)处理
+class FloatingTileWindow : public QWidget
+{
+public:
+    FloatingTileWindow(Tile *tile, QWidget *owner)
+        : QWidget(owner, Qt::Window | Qt::FramelessWindowHint)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);  // 圆角外面透明
+        setWindowTitle(tile->title());
+        connect(Theme::notifier(), &Theme::Notifier::changed, this, qOverload<>(&QWidget::update));
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(tile);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Theme::color(QStringLiteral("cardBorder")), 1));
+        painter.setBrush(Theme::color(QStringLiteral("windowBg")));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+    }
+    void closeEvent(QCloseEvent *event) override
+    {
+        event->ignore();  // 系统要关(比如 Alt+F4)：不删控件，跟着主窗口走
+    }
+};
+
 constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
 constexpr int kSettleMs = 200;      // 松手后滑到位的时间
 // 适应内容比例(视频打开时)：变化幅度大，慢一点、两头缓，看得出是在平滑变形而不是跳过去
@@ -55,6 +94,15 @@ TileCanvas::TileCanvas(QWidget *parent, QUndoStack *history)
 {
     if (!history) m_undoStack->setUndoLimit(100);
     setMinimumWidth(300);
+}
+
+TileCanvas::~TileCanvas()
+{
+    hideGhost();
+    // 独立窗口挂在主窗口下面，不随画布删：页面关了，里面的控件连同窗口一起删掉
+    const auto windows = m_floating.values();
+    m_floating.clear();
+    qDeleteAll(windows);
 }
 
 double TileCanvas::columnWidth() const
@@ -80,8 +128,8 @@ QPoint TileCanvas::cellAt(const QPoint &pos) const
 QList<QRect> TileCanvas::occupiedExcept(const Tile *tile) const
 {
     QList<QRect> occupied;
-    for (const Tile *other : m_tiles) {
-        if (other != tile)
+    for (Tile *other : m_tiles) {
+        if (other != tile && !m_floating.contains(other))
             occupied.append(other->gridRect());
     }
     return occupied;
@@ -116,15 +164,33 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
     connect(tile, &Tile::aspectRatioRequested, this, [this, tile](double ratio) { fitAspectRatio(tile, ratio); });
     // 按住按钮这种拖动把手移动：鼠标事件被按钮接住了，上面的事件过滤器收不到，由控件转告这里
     connect(tile, &Tile::handleDragStarted, this, [this](Tile *dragged, const QPoint &start) {
-        beginDrag(dragged, DragMode::Move, start);
+        if (m_floating.contains(dragged))
+            startFloatingMove(dragged, start);
+        else
+            beginDrag(dragged, DragMode::Move, start);
     });
     connect(tile, &Tile::handleDragMoved, this, [this](const QPoint &pos) {
-        if (m_dragMode != DragMode::None)
+        if (m_floatingMove) {
+            if (QWidget *floating = m_floating.value(m_floatingMove))
+                floating->move(pos - m_grabOffset);
+        } else if (m_dragMode != DragMode::None) {
             updateDrag(pos);
+        }
     });
     connect(tile, &Tile::handleDragFinished, this, [this] {
-        if (m_dragMode != DragMode::None)
+        if (m_floatingMove) {
+            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(), QPointF(QCursor::pos()), Qt::LeftButton,
+                                Qt::NoButton, Qt::NoModifier);
+            floatingMouse(m_floatingMove, &release, QCursor::pos());
+        } else if (m_dragMode != DragMode::None) {
             endDrag();
+        }
+    });
+    connect(tile, &Tile::floatToggleRequested, this, [this](Tile *target) {
+        if (isFloating(target))
+            dockTile(target);
+        else
+            floatTile(target);
     });
     m_tiles.append(tile);
 
@@ -134,6 +200,15 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
 
 void TileCanvas::removeTile(Tile *tile)
 {
+    if (m_floatingMove == tile)
+        m_floatingMove = nullptr;
+    if (QWidget *window = m_floating.take(tile)) {
+        // 在独立窗口里关掉：控件拿回画布(藏着，撤销时照常放回格子)，窗口删掉
+        tile->hide();
+        tile->setParent(this);
+        tile->setFloating(false);
+        window->deleteLater();
+    }
     tile->removeEventFilter(this);
     tile->resizeGrip()->removeEventFilter(this);
     disconnect(tile, nullptr, this, nullptr);
@@ -207,7 +282,8 @@ bool TileCanvas::moveTile(Tile *tile, QRect cells, bool record)
     if (QPropertyAnimation *animation = m_settling.take(tile))
         animation->stop();
     tile->setGridRect(target);
-    settle(tile);
+    if (!m_floating.contains(tile))
+        settle(tile);  // 独立窗口里的只改放回时的格子
     layoutTiles();
     update();
 
@@ -233,8 +309,8 @@ bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, boo
             targeted.insert(item.first);
     }
     QList<QRect> occupied;
-    for (const Tile *other : m_tiles) {
-        if (!targeted.contains(other))
+    for (Tile *other : m_tiles) {
+        if (!targeted.contains(other) && !m_floating.contains(other))
             occupied.append(other->gridRect());
     }
 
@@ -269,7 +345,8 @@ bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, boo
         if (QPropertyAnimation *animation = m_settling.take(c.tile))
             animation->stop();
         c.tile->setGridRect(c.after);
-        settle(c.tile);
+        if (!m_floating.contains(c.tile))
+            settle(c.tile);
     }
     layoutTiles();
     update();
@@ -312,8 +389,8 @@ bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, boo
 void TileCanvas::layoutTiles()
 {
     for (Tile *tile : m_tiles) {
-        if (tile == m_dragTile)
-            continue;  // 正在拖的那个跟着鼠标走，不归这里摆
+        if (tile == m_dragTile || m_floating.contains(tile))
+            continue;  // 正在拖的那个跟着鼠标走，独立窗口里的不在画布上
         const QRect target = cellsToPixels(tile->gridRect());
         if (QPropertyAnimation *animation = m_settling.value(tile))
             animation->setEndValue(target);  // 正在滑：改终点(比如画布宽度变了)，接着滑
@@ -475,8 +552,8 @@ QRect TileCanvas::guideToPixels(const GridPlacement::Guide &guide) const
 
 bool TileCanvas::previewShown() const
 {
-    if (!m_dragTile)
-        return false;
+    if (!m_dragTile || m_ghost)
+        return false;  // 拖到主窗口外面时不画落点框(松手是开独立窗口)
     // 差不到 16 像素(吸附、取整造成的)：控件自己就快在那儿了，不用画框
     const QRect target = cellsToPixels(m_preview);
     const QRect now = m_dragTile->geometry();
@@ -498,17 +575,20 @@ QRect TileCanvas::dragOverlayRect() const
 // 控件和它的缩放把手收到的鼠标事件都先到这里
 bool TileCanvas::eventFilter(QObject *watched, QEvent *event)
 {
-    if (m_layoutLocked)
-        return QWidget::eventFilter(watched, event);
     const QEvent::Type type = event->type();
     if (type != QEvent::MouseButtonPress && type != QEvent::MouseMove && type != QEvent::MouseButtonRelease)
         return QWidget::eventFilter(watched, event);
-
     auto *mouse = static_cast<QMouseEvent *>(event);
     const QPoint global = mouse->globalPosition().toPoint();
+    if (floatingMouse(watched, mouse, global))
+        return true;
+    if (m_layoutLocked)
+        return QWidget::eventFilter(watched, event);
 
     if (type == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
         for (Tile *tile : m_tiles) {
+            if (m_floating.contains(tile))
+                continue;  // 独立窗口里的控件用窗口自己的标题栏挪
             if (watched == tile->resizeGrip()) {
                 beginDrag(tile, DragMode::Resize, global);
                 return true;
@@ -530,9 +610,10 @@ bool TileCanvas::eventFilter(QObject *watched, QEvent *event)
 
 void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
 {
-    if (m_layoutLocked)
+    if (m_layoutLocked || m_floating.contains(tile))
         return;
     m_dragMode = mode;
+    m_grabOffset = tile->mapFromGlobal(globalPos);
     m_dragTile = tile;
     m_dragStartMouse = globalPos;
     m_dragStartGeometry = tile->geometry();
@@ -554,8 +635,11 @@ void TileCanvas::beginDrag(Tile *tile, DragMode mode, const QPoint &globalPos)
 
 void TileCanvas::setLayoutLocked(bool locked)
 {
-    if (locked && m_dragMode != DragMode::None)
+    if (locked && m_dragMode != DragMode::None) {
+        hideGhost();
+        m_dragTile->show();
         endDrag();
+    }
     m_layoutLocked = locked;
     if (m_emptyWidget)
         m_emptyWidget->setEnabled(!locked);
@@ -572,6 +656,19 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
     const QRect start = m_dragTile->gridRect();
     const QList<QRect> occupied = occupiedExcept(m_dragTile);
     const QRect oldOverlay = dragOverlayRect();
+
+    if (m_dragMode == DragMode::Move && outsideWindow(globalPos)) {
+        // 拖到主窗口外面：控件先藏起来，换成跟着鼠标的半透明截图；不画落点框
+        showGhost(globalPos);
+        m_guides.clear();
+        m_preview = start;
+        update(oldOverlay);
+        return;
+    }
+    if (m_ghost && m_ghost->isVisible()) {
+        hideGhost();
+        m_dragTile->show();
+    }
 
     if (m_dragMode == DragMode::Move) {
         // 控件跟着鼠标走(不取整，所以是顺滑的)；落点 = 先跟邻居吸附对齐，再找最近的空位
@@ -626,6 +723,25 @@ void TileCanvas::updateDrag(const QPoint &globalPos)
 void TileCanvas::endDrag()
 {
     Tile *tile = m_dragTile;
+    if (m_dragMode == DragMode::Move && m_ghost && m_ghost->isVisible()) {
+        // 在主窗口外面松手：控件放进独立窗口，窗口左上角在截图的位置
+        const QRect target(m_ghost->geometry().topLeft(), tile->size());
+        hideGhost();
+        m_dragMode = DragMode::None;
+        m_dragTile = nullptr;
+        m_guides.clear();
+        unsetCursor();
+        layoutTiles();
+        update();
+        // 还在这个控件的松手事件里：换窗口放到事件处理完之后
+        QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(tile), target] {
+            if (guarded && m_tiles.contains(guarded)) {
+                guarded->show();
+                floatTile(guarded, target);
+            }
+        });
+        return;
+    }
     const QRect before = tile->gridRect();
     const QString operation = m_dragMode == DragMode::Move ? tr("移动控件") : tr("缩放控件");
     // 落点总是空位，直接放下。唯一的例外：控件的最小尺寸比现在大又没地方长(见 growToMinimum)，那就不改
@@ -670,4 +786,168 @@ void TileCanvas::settle(Tile *tile, int durationMs, QEasingCurve::Type easing)
     });
     m_settling.insert(tile, animation);
     animation->start(QAbstractAnimation::DeleteWhenStopped);  // 放完自己删掉
+}
+
+// 独立窗口里的控件：按住名称(或四周的边)挪窗口，按住右下角把手改窗口大小；
+// 挪到这一页上面松手就放回工作台，落在松手的位置(被占了就找最近的空位)
+bool TileCanvas::floatingMouse(QObject *watched, QMouseEvent *mouse, const QPoint &global)
+{
+    const QEvent::Type type = mouse->type();
+    if (type == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
+        for (auto it = m_floating.cbegin(); it != m_floating.cend(); ++it) {
+            Tile *tile = it.key();
+            if (watched == tile->resizeGrip()) {
+                if (QWindow *handle = it.value()->windowHandle())
+                    handle->startSystemResize(Qt::BottomEdge | Qt::RightEdge);
+                return true;
+            }
+            if (watched == tile && tile->isInHeader(mouse->position().toPoint())) {
+                startFloatingMove(tile, global);
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!m_floatingMove)
+        return false;
+    QWidget *floating = m_floating.value(m_floatingMove);
+    if (!floating) {
+        m_floatingMove = nullptr;
+        return false;
+    }
+    if (type == QEvent::MouseMove) {
+        floating->move(global - m_grabOffset);
+        return true;
+    }
+    if (type == QEvent::MouseButtonRelease) {
+        Tile *tile = m_floatingMove;
+        m_floatingMove = nullptr;
+        floating->unsetCursor();
+        const QPoint local = mapFromGlobal(global);
+        const bool overPage = isVisible() && !m_layoutLocked && window()->frameGeometry().contains(global)
+            && visibleRegion().contains(local);
+        if (overPage) {
+            // 落点：窗口左上角对应的格子
+            const QPoint topLeft = mapFromGlobal(global - m_grabOffset);
+            const QPoint cell = cellAt(QPoint(qMax(0, topLeft.x() - kGap / 2), qMax(0, topLeft.y() - kGap / 2)));
+            QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(tile), cell] {
+                if (!guarded || !m_floating.contains(guarded))
+                    return;
+                guarded->setGridRect(QRect(cell, guarded->gridRect().size()));
+                dockTile(guarded);
+            });
+        }
+        return true;
+    }
+    return false;
+}
+
+void TileCanvas::startFloatingMove(Tile *tile, const QPoint &global)
+{
+    QWidget *floating = m_floating.value(tile);
+    if (!floating)
+        return;
+    m_floatingMove = tile;
+    m_grabOffset = global - floating->pos();
+    floating->setCursor(Qt::ClosedHandCursor);
+    floating->raise();
+}
+
+bool TileCanvas::outsideWindow(const QPoint &globalPos) const
+{
+    return !window()->frameGeometry().contains(globalPos);
+}
+
+void TileCanvas::showGhost(const QPoint &globalPos)
+{
+    if (!m_ghost) {
+        m_ghost = new QLabel(nullptr, Qt::ToolTip | Qt::FramelessWindowHint);
+        m_ghost->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_ghost->setAttribute(Qt::WA_ShowWithoutActivating);
+        m_ghost->setWindowOpacity(0.8);
+    }
+    if (!m_ghost->isVisible()) {
+        m_ghost->setPixmap(m_dragTile->grab());
+        m_ghost->resize(m_dragTile->size());
+        m_dragTile->hide();
+        m_ghost->show();
+    }
+    m_ghost->move(globalPos - m_grabOffset);
+}
+
+void TileCanvas::hideGhost()
+{
+    if (!m_ghost)
+        return;
+    delete m_ghost;
+    m_ghost = nullptr;
+}
+
+void TileCanvas::floatTile(Tile *tile, QRect screenGeometry)
+{
+    if (!tile || !m_tiles.contains(tile) || m_floating.contains(tile))
+        return;
+    if (screenGeometry.isEmpty()) {
+        // 右键打开：在控件现在的位置稍微错开一点
+        screenGeometry = QRect(tile->mapToGlobal(QPoint(24, 24)), tile->size());
+    }
+    // 存的位置不在任何一块屏幕上(拔了显示器)：放到主窗口所在的屏幕中间
+    QScreen *screen = QGuiApplication::screenAt(screenGeometry.center());
+    if (!screen) {
+        screen = window()->screen();
+        screenGeometry.moveCenter(screen->availableGeometry().center());
+    }
+    if (QPropertyAnimation *animation = m_settling.take(tile))
+        animation->stop();
+
+    auto *floating = new FloatingTileWindow(tile, window());
+    m_floating.insert(tile, floating);
+    tile->setFloating(true);
+    tile->show();
+    floating->resize(screenGeometry.size());
+    floating->move(screenGeometry.topLeft());
+    floating->show();
+    floating->raise();
+    floating->activateWindow();
+    layoutTiles();
+    update();
+}
+
+void TileCanvas::dockTile(Tile *tile)
+{
+    QWidget *floating = m_floating.take(tile);
+    if (!floating)
+        return;
+    if (m_floatingMove == tile)
+        m_floatingMove = nullptr;
+    // 回到原来的格子；那里被别的控件占了就找最近的空位
+    QRect cells = tile->gridRect();
+    const QList<QRect> occupied = occupiedExcept(tile);
+    if (!GridPlacement::isFree(cells, occupied, kColumns)) {
+        const QSizeF weight(columnWidth() > 0 ? columnWidth() : 4.0, double(kRowHeight));
+        cells = GridPlacement::nearestFree(cells, occupied, kColumns, weight);
+    }
+    tile->setParent(this);
+    tile->setFloating(false);
+    tile->setGridRect(cells);
+    tile->setGeometry(cellsToPixels(cells));
+    tile->show();
+    floating->deleteLater();
+    layoutTiles();
+    update();
+}
+
+void TileCanvas::dockAll()
+{
+    const QList<Tile *> floating = m_floating.keys();
+    for (Tile *tile : floating)
+        dockTile(tile);
+}
+
+QRect TileCanvas::floatingGeometry(const Tile *tile) const
+{
+    const QWidget *floating = m_floating.value(const_cast<Tile *>(tile));
+    if (!floating)
+        return {};
+    return floating->geometry();
 }

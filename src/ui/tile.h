@@ -49,6 +49,9 @@ public:
     void setGridRect(const QRect &cells) { m_gridRect = cells; }
     void setLayoutLocked(bool locked);
     bool isLayoutLocked() const { return m_layoutLocked; }
+    // 在独立窗口里(拖出了主窗口)：右键是「放回工作台」。由页面设
+    void setFloating(bool floating);
+    bool isFloating() const { return m_floating; }
 
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
@@ -65,6 +68,7 @@ public:
 
 signals:
     void closeRequested(Tile *tile);
+    void floatToggleRequested(Tile *tile);  // 右键「在独立窗口中打开」/「放回工作台」
     void minimumGridSizeChanged();                  // 最小尺寸变了(比如波形打开了频谱)，页面会试着把控件拉大
     // 内容想要这个长宽比(宽 / 高，比如视频画面)：页面按网格调整控件大小，挡住了就改宽度；可以撤销
     void aspectRatioRequested(double ratio);
@@ -173,6 +177,7 @@ private:
     QRect m_gridRect;
     bool m_hasSettings = false;
     bool m_layoutLocked = false;
+    bool m_floating = false;
     bool m_hovered = false;
     bool m_titleSuppressed = false;
     bool m_nativeChrome = false;

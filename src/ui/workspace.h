@@ -156,6 +156,7 @@ private:
     Tile *createTile(const QString &type);
     bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
+    TileCanvas *canvasOf(const Tile *tile) const;  // 控件属于哪一页(在独立窗口里的也算)；已关闭的返回空
     TileCanvas *currentCanvas() const;
 
     void removeTile(Tile *tile);

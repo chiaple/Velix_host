@@ -11,6 +11,7 @@
 
 #include "data/gridplacement.h"
 
+class QLabel;
 class QPropertyAnimation;
 class Tile;
 class QUndoStack;
@@ -21,6 +22,9 @@ class QUndoStack;
 //     松手后控件滑到蓝框(最近的空位)，控件之间不会重叠
 //   - 按住控件右下角把手拖动：改大小，碰到邻居就停住
 //   - 移动和缩放时，边靠近邻居的边会吸过去对齐(左对左、紧挨着……)，对齐的边画一条参考线
+//   - 拖到主窗口外面松手：控件放进一个独立窗口(没有系统标题栏，可以挪到别的显示器)。它仍属于这一页
+//     (tiles() 里有它，存布局、通知通道变化都照旧)，只是不占格子。按住名称挪窗口，拖回这一页上松手
+//     (或右键「放回工作台」)就放回工作台，落点被占了就找最近的空位
 // 画布本身不知道有哪些控件类型，添加控件由工作台(Workspace)负责
 class TileCanvas : public QWidget
 {
@@ -35,6 +39,7 @@ public:
     static constexpr int kGap = 10;       // 控件之间的间距，像素
 
     explicit TileCanvas(QWidget *parent = nullptr, QUndoStack *history = nullptr);
+    ~TileCanvas() override;
 
     // 放一个控件进来。cells 能放就放在那里，放不下(或者没给)就找第一个空位
     void addTile(Tile *tile, QRect cells = {}, bool record = false);
@@ -42,6 +47,12 @@ public:
     bool arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, bool record = true);
     void removeTile(Tile *tile);
     void closeTile(Tile *tile);
+    // 独立窗口：screenGeometry 是窗口内容区在屏幕上的位置(空 = 在控件现在的位置旁边)
+    void floatTile(Tile *tile, QRect screenGeometry = {});
+    void dockTile(Tile *tile);
+    void dockAll();  // 所有独立窗口里的控件都放回来(关页面前)
+    bool isFloating(const Tile *tile) const { return m_floating.contains(const_cast<Tile *>(tile)); }
+    QRect floatingGeometry(const Tile *tile) const;  // 独立窗口内容区在屏幕上的位置(存布局用)
     QUndoStack *undoStack() const { return m_undoStack; }
     const QList<Tile *> &tiles() const { return m_tiles; }
     void setLayoutLocked(bool locked);
@@ -85,6 +96,11 @@ private:
     void endDrag();
     void restoreGeometry(Tile *tile, const QRect &cells);
     std::shared_ptr<Tile> retainTile(Tile *tile);
+    bool floatingMouse(QObject *watched, class QMouseEvent *mouse, const QPoint &global);
+    void startFloatingMove(Tile *tile, const QPoint &global);
+    bool outsideWindow(const QPoint &globalPos) const;  // 鼠标在主窗口外面(松手就放进独立窗口)
+    void showGhost(const QPoint &globalPos);
+    void hideGhost();
 
     QList<Tile *> m_tiles;
     QUndoStack *m_undoStack;
@@ -100,6 +116,11 @@ private:
     QRect m_preview;             // 松手后会落到哪些格子(总是空着的)
     int m_dragBottom = 0;        // 拖动中的控件和落点框最低到哪(像素)，画布至少要这么高
     QList<GridPlacement::Guide> m_guides;  // 落点跟邻居对齐的边
+    QPoint m_grabOffset;         // 按下时鼠标在控件里的位置(拖出窗口时窗口跟着这个点)
+    QLabel *m_ghost = nullptr;   // 拖到主窗口外面时跟着鼠标的半透明截图
+
+    QHash<Tile *, QWidget *> m_floating;  // 放在独立窗口里的控件 → 窗口
+    Tile *m_floatingMove = nullptr;       // 正按住名称挪的独立窗口里的控件
 
     // 正在滑向格子位置的控件和它的动画。QPointer：动画放完自己删掉，指针自动变空
     QHash<Tile *, QPointer<QPropertyAnimation>> m_settling;

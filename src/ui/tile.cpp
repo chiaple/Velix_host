@@ -312,11 +312,22 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
         menu.addAction(tr("重命名…"), this, &Tile::rename);
     addDisplayMenu(&menu);
     menu.addSeparator();
+    QAction *floatAction = menu.addAction(m_floating ? tr("放回工作台") : tr("在独立窗口中打开"));
+    floatAction->setEnabled(!m_layoutLocked);
+    connect(floatAction, &QAction::triggered, this, [this] {
+        // 菜单关掉之后再换窗口：现在还在这个控件的右键事件里
+        QMetaObject::invokeMethod(this, [this] { emit floatToggleRequested(this); }, Qt::QueuedConnection);
+    });
     QAction *close = menu.addAction(tr("关闭"));
     close->setEnabled(!m_layoutLocked);
     // exec：弹出菜单，等用户选完(或点别处取消)才返回，返回选中的那一项
     if (menu.exec(event->globalPos()) == close && !m_layoutLocked)
         emit closeRequested(this);  // 菜单关掉之后再发：页面收到信号会删掉这个控件
+}
+
+void Tile::setFloating(bool floating)
+{
+    m_floating = floating;
 }
 
 void Tile::setChromeVisible(bool visible)

@@ -648,6 +648,8 @@ void Workspace::closePage(int index)
     }
     index = m_stack->indexOf(page);
     if (index < 0 || m_tabBar->count() <= 1 || m_layoutLocked) return;
+    if (TileCanvas *closing = canvasAt(index))
+        closing->dockAll();  // 页面关掉后它的独立窗口不能还留在屏幕上：先放回这一页(撤销时跟页面一起回来)
     m_layoutHistory->push(new PageCloseCommand(m_tabBar, m_stack, index, [this] {
         updateCloseButtons();
         emit pageChanged();
@@ -863,11 +865,17 @@ Tile *Workspace::createTile(const QString &typeName)
 
 bool Workspace::isOpenTile(const Tile *tile) const
 {
+    return canvasOf(tile) != nullptr;
+}
+
+TileCanvas *Workspace::canvasOf(const Tile *tile) const
+{
     for (int i = 0; i < m_stack->count(); ++i) {
-        const auto *canvas = canvasAt(i);
-        if (canvas && tile->parentWidget() == canvas) return true;
+        TileCanvas *canvas = canvasAt(i);
+        if (canvas && canvas->tiles().contains(const_cast<Tile *>(tile)))
+            return canvas;
     }
-    return false;
+    return nullptr;
 }
 
 Tile *Workspace::addTile(const QString &type, QRect cells)
@@ -902,7 +910,7 @@ void Workspace::removeTile(Tile *tile)
 {
     if (m_layoutLocked)
         return;
-    if (auto *canvas = qobject_cast<TileCanvas *>(tile->parentWidget())) {
+    if (TileCanvas *canvas = canvasOf(tile)) {
         canvas->closeTile(tile);
         m_closeNotice->setText(tr("已关闭控件 · 撤销"));
         m_closeNotice->show();
@@ -1034,8 +1042,14 @@ QJsonObject Workspace::saveLayout() const
     for (int i = 0; i < m_tabBar->count(); ++i) {
         QJsonArray tiles;
         if (TileCanvas *canvas = canvasAt(i)) {
-            for (const Tile *tile : canvas->tiles())
-                tiles.append(tile->toJson());
+            for (const Tile *tile : canvas->tiles()) {
+                QJsonObject json = tile->toJson();
+                // 在独立窗口里：记下窗口在屏幕上的位置，x / y / w / h 仍是放回工作台时的格子
+                if (const QRect floating = canvas->floatingGeometry(tile); floating.isValid())
+                    json.insert("floating", QJsonObject{{"x", floating.x()}, {"y", floating.y()},
+                                                        {"w", floating.width()}, {"h", floating.height()}});
+                tiles.append(json);
+            }
         }
         QJsonObject page{{"name", m_tabBar->tabText(i)}, {"tiles", tiles}};
         if (TileCanvas *canvas = canvasAt(i); canvas && canvas->isScreen())
@@ -1386,6 +1400,15 @@ void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bo
         const QRect cells = tile->gridRect();
         currentCanvas()->addTile(tile, QRect(cells.x() * scale.width(), cells.y() * scale.height(),
                                              cells.width() * scale.width(), cells.height() * scale.height()));
+        if (const QJsonObject floating = json.value("floating").toObject(); !floating.isEmpty()) {
+            const QRect geometry(floating.value("x").toInt(), floating.value("y").toInt(),
+                                 qMax(120, floating.value("w").toInt()), qMax(80, floating.value("h").toInt()));
+            // 等主窗口显示出来再开独立窗口(启动时布局在主窗口显示之前读)
+            QTimer::singleShot(0, this, [canvas = QPointer<TileCanvas>(currentCanvas()), guarded = QPointer<Tile>(tile), geometry] {
+                if (canvas && guarded)
+                    canvas->floatTile(guarded, geometry);
+            });
+        }
     }
 }
 
@@ -1561,6 +1584,8 @@ bool Workspace::closePageAt(int index, QString *error)
         if (error) *error = tr("页面序号无效");
         return false;
     }
+    if (TileCanvas *closing = canvasAt(index))
+        closing->dockAll();  // 页面关掉后它的独立窗口不能还留在屏幕上：先放回这一页(撤销时跟页面一起回来)
     m_layoutHistory->push(new PageCloseCommand(m_tabBar, m_stack, index, [this] {
         updateCloseButtons();
         emit pageChanged();
