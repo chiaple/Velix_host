@@ -4,6 +4,7 @@
     "tiles": [
         {"type": "waveform", "x": 0, "y": 0, "w": 240, "h": 40, "settings": {"showAll": true, "yAuto": true}},
         {"type": "frames", "x": 0, "y": 42, "w": 240, "h": 70, "settings": {"filter": 0}},
-        {"type": "console", "x": 0, "y": 114, "w": 240, "h": 40}
+        {"type": "console", "x": 0, "y": 114, "w": 240, "h": 22},
+        {"type": "send", "x": 0, "y": 136, "w": 240, "h": 18}
     ]
 }

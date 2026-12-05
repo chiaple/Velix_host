@@ -28,5 +28,5 @@ QPoint ConsoleTile::titlePosition(const QSize &titleSize) const
 {
     constexpr int kScrollBar = 14;  // 文字区右边的滚动条
     constexpr int kCloseButton = 28;  // 鼠标移上来时右上角出现的 ✕
-    return {width() - 8 - kScrollBar - kCloseButton - titleSize.width(), 14};
+    return {width() - 8 - kScrollBar - kCloseButton - titleSize.width(), 12};
 }

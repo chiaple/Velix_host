@@ -5,11 +5,9 @@
 #include <QJsonObject>
 #include <QWidget>
 
-class QAction;
-class QComboBox;
-class QHBoxLayout;
+class QFrame;
+class QMenu;
 class QVBoxLayout;
-class QPushButton;
 class QLineEdit;
 class QPlainTextEdit;
 class TerminalScreen;
@@ -18,8 +16,8 @@ class QTimer;
 class CommandStore;
 class FileStore;
 
-// 命令行：上面是收发记录(设备的文字回复、发出的命令、连接状态)，
-// 下面输入命令发给设备。输入框单独一行，行尾、⚙ 设置、终端、HEX、指令、文件、清空、发送放在它下面。
+// 终端：上面是收发记录(设备的文字回复、发出的命令、连接状态)，最下面一行提示行跟正常终端一样直接打字、回车发送。
+// 十六进制显示、逐键模式、行尾、发送记录、清空、终端设置都在右键菜单里；指令、文件放在单独的「发送」控件(SendTile)。
 // 只负责显示和输入，真正发送由主窗口接 sendRequested 信号去做。
 //
 // 设备正在连续打印时(一段启动信息、一个菜单)，上位机自己的提示(• 和 ⚙ 流程日志)先攒着，
@@ -30,7 +28,7 @@ class FileStore;
 // 工作台上的「命令行」控件(ConsoleTile)里也是一个 ConsolePanel，调用 followConsole 变成"镜子"：
 // 照着本体显示一模一样的内容，在它上面发的东西交给本体发出去，清空、改设置也是对本体做
 //
-// 「⚙」按钮打开命令行设置，两个时间都能改(不同设备打印快慢不一样)，存进布局文件：
+// 右键「终端设置…」打开设置，两个时间都能改(不同设备打印快慢不一样)，存进布局文件：
 //   quietMs      上面说的"设备停了多久算打完"，0 = 不攒，提示马上显示
 //   idleFlushMs  没换行的文字停了多久先显示(StreamDecoder 用的)，0 = 一直等换行。
 //                解析器不归命令行管，这里只负责设置和保存，改了发 idleFlushMsChanged，主窗口转给解析器
@@ -72,9 +70,20 @@ public:
     // 变成 source 的镜子(见上面的说明)。镜子上的 ⚙ 改的是本体的设置
     void followConsole(ConsolePanel *source);
 
-    // 行尾下拉框选的是哪个(工作台的命令行控件存进布局用)
-    QByteArray lineEnding() const;
+    // 提示行回车发送时加的行尾(每个终端控件各自存进布局)
+    QByteArray lineEnding() const { return m_lineEnding; }
     void setLineEnding(const QByteArray &ending);
+
+    // 给「发送」控件用：发一行(转义、加行尾)并记进发送记录；发送记录在本体里，所有终端、发送控件共用
+    void sendLine(const QString &text, const QByteArray &lineEnding);
+    QStringList history() const;
+    void clearHistory();
+    void fillHistoryMenu(QMenu *menu);  // 发送记录菜单：点一条用这个终端的行尾再发一次
+    void requestSendFile(const QString &fileId);
+    void requestSendCommand(const QString &commandId);
+    void requestAddFile();
+    const FileStore *fileStore() const { return m_files; }
+    const CommandStore *commandStore() const { return m_commands; }
 
     void clearLog();  // 清空记录(镜子也跟着清)
 
@@ -125,7 +134,6 @@ signals:
     void logCleared();
 
 protected:
-    void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;  // 输入框里 ↑ / ↓ 翻历史
 
 private:
@@ -134,13 +142,11 @@ private:
     void sendText(const QString &text);  // 发一条(转义、加行尾)，记进历史
     void addHistory(const QString &text);
     void showHistoryMenu();              // 输入框右边小时钟点开的菜单
-    void showTerminalMenu(const QPoint &globalPos);  // 终端模式下右键的菜单
+    void showContextMenu(const QPoint &globalPos);  // 右键菜单(收发记录和逐键模式的终端屏幕上一样)
     ConsolePanel *owner();               // 历史记录在本体里：镜子返回本体，本体返回自己
-    void openSettings(QWidget *anchor = nullptr);  // 「⚙」：设置窗口。anchor：在哪个控件上弹出来(镜子传自己)
+    void openSettings(QWidget *anchor = nullptr);  // 「终端设置…」窗口。anchor：在哪个控件上弹出来(镜子传自己)
     void appendToLastLine(const QString &text);
     QString timeText() const;  // 现在的时间，按设置的格式；不显示时是空的
-    // 底下那排按钮：放得下就一行，太窄就把「指令」「文件」挪到第二行
-    void arrangeButtons();
     // 上位机自己的一行：设备正在打印就先攒着，否则马上显示
     // textColor：这一行文字的颜色，无效色就是普通文字色(设备发来的、发出去的)；自动化日志整行换个颜色好区分
     void appendLine(const QString &marker, const QColor &markerColor, const QString &text,
@@ -158,35 +164,27 @@ private:
     static QHash<QString, QRgb> currentLogColors();
     void recolorLog();
     QLineEdit *m_input;
-    QComboBox *m_lineEnding;
+    QWidget *m_promptRow = nullptr;  // 提示行：› + 输入框
+    QFrame *m_box = nullptr;         // 收发记录和提示行的框，逐键模式时整个藏起来
+    QByteArray m_lineEnding = "\r\n";
     bool m_lineOpen = false;  // 最后一行是设备的半截文字，还没换行
     QString m_logPartial;     // 记日志用：设备还没换行的半截文字，换行了(或者中间插进别的记录)再整行发 logLine
     void logReceived(const QString &text, bool lineEnded);
     void logOther(const QString &marker, const QString &text);
     const FileStore *m_files = nullptr;
     const CommandStore *m_commands = nullptr;
-    QWidget *m_settingsButton = nullptr;
-    QPushButton *m_commandButton = nullptr;
-    QPushButton *m_fileButton = nullptr;
-    QHBoxLayout *m_buttonRow = nullptr;  // 行尾、⚙、(指令、文件)、清空、发送
-    QHBoxLayout *m_extraRow = nullptr;   // 窄的时候「指令」「文件」挪到这一行
-    QList<QWidget *> m_rowWidgets;       // 排成一行时的所有按钮，算一行要多宽用
-    bool m_twoRows = false;
     ConsolePanel *m_source = nullptr;  // 是镜子的话，照着哪个显示
 
     // 终端模式
     TerminalScreen *m_terminal;        // 侧边栏这个自己的；镜子显示的是侧边栏那个的
     TerminalView *m_terminalView;
-    QAction *m_terminalAction = nullptr;  // ⚙ 菜单里的「终端模式」(可以打勾)
     QStringList m_history;                // 发送过的命令，最新的在最前面(只有本体的有用)
     int m_historyIndex = -1;              // ↑ / ↓ 翻到第几条，-1 = 没在翻
-    QPushButton *m_hexButton;          // 「HEX」开关
     bool m_hexMode = false;
     // 显示限速：这一秒显示了几行、有几行没显示
     int m_shownThisSecond = 0;
     int m_droppedThisSecond = 0;
     QTimer *m_rateTimer = nullptr;
-    QPushButton *m_sendButton = nullptr;
     QVBoxLayout *m_mainLayout = nullptr;
     bool m_terminalMode = false;
 

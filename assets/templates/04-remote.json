@@ -10,6 +10,7 @@
         {"type": "button", "title": "启动", "x": 108, "y": 0, "w": 40, "h": 18, "settings": {"label": "启动", "command": "START"}},
         {"type": "button", "title": "停止", "x": 108, "y": 20, "w": 40, "h": 18, "settings": {"label": "停止", "command": "STOP"}},
         {"type": "value", "title": "CH0", "x": 108, "y": 40, "w": 40, "h": 16, "settings": {"channel": 0, "decimals": 2}},
-        {"type": "console", "x": 150, "y": 0, "w": 90, "h": 56}
+        {"type": "console", "x": 150, "y": 0, "w": 90, "h": 38},
+        {"type": "send", "x": 150, "y": 38, "w": 90, "h": 18}
     ]
 }

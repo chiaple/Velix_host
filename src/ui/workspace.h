@@ -162,7 +162,8 @@ private:
     void fillPage(TileCanvas *canvas, const QString &type);
     // 在当前页面按 JSON 摆控件(恢复布局、模板都用)。scale：老版本布局的格子换算成现在的
     // renameDefaults：版本 6 之前的布局，还是默认名字的「命令行 1」「波形 1」改成「终端 1」「示波器 1」
-    void addTilesFromJson(const QJsonArray &tiles, const QSize &scale = QSize(1, 1), bool renameDefaults = false);
+    void addTilesFromJson(const QJsonArray &tiles, const QSize &scale = QSize(1, 1), bool renameDefaults = false,
+                          bool addSendTiles = false);
     QMenu *templateMenu();  // 「从模板新建页面」子菜单(工作台菜单、空白页面上的按钮共用)
     QMenu *m_templateMenu = nullptr;  // 空页面上的快捷按钮：放一个占满页面的控件
     void removeAllPages();

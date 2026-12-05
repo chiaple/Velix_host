@@ -61,6 +61,7 @@
 #include "ui/contourtile.h"
 #include "ui/bodetile.h"
 #include "ui/consoletile.h"
+#include "ui/sendtile.h"
 #include "ui/enumtile.h"
 #include "ui/indicatortile.h"
 #include "ui/statictile.h"
@@ -133,7 +134,8 @@ const TileKind kTileKinds[] = {
     {"enum", QT_TRANSLATE_NOOP("Workspace", "枚举显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "把数值映射为可读的状态名称。")},
     {"params", QT_TRANSLATE_NOOP("Workspace", "参数表"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "以表格查看和编辑多路参数。")},
     {"waterfall", QT_TRANSLATE_NOOP("Workspace", "频谱瀑布图"), QT_TRANSLATE_NOOP("Workspace", "信号与分析"), QT_TRANSLATE_NOOP("Workspace", "查看频谱随时间的变化，定位谐波和频率漂移。如需查看某一段的频谱，可使用示波器右键「频域分析」。")},
-    {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并发送调试命令。")},
+    {"console", QT_TRANSLATE_NOOP("Workspace", "终端"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "查看设备收发文本，并像普通终端一样直接输入命令；右键可切换十六进制显示、逐键模式。")},
+    {"send", QT_TRANSLATE_NOOP("Workspace", "发送"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "输入内容发送给设备，可选行尾，并可发送指令台中的指令和文件区中的文件。")},
     {"frames", QT_TRANSLATE_NOOP("Workspace", "协议帧"), QT_TRANSLATE_NOOP("Workspace", "日志与协议"), QT_TRANSLATE_NOOP("Workspace", "检查协议帧、原始十六进制、解析值和异常原因。")},
     {"video", QT_TRANSLATE_NOOP("Workspace", "视频播放器"), QT_TRANSLATE_NOOP("Workspace", "媒体"), QT_TRANSLATE_NOOP("Workspace", "播放文件区、本机或在线视频，对照设备运行录像；支持逐帧、倍速、镜像和截图。")},
     // 「实验」：展示、演示性质的控件，调试时一般用不上，放在控件库最后一类，不跟常用的混在一起
@@ -146,7 +148,8 @@ const TileKind kTileKinds[] = {
 // 4：命令行从侧边栏拿掉，只有工作台上的命令行控件。读 3 及以前的布局时，一个命令行控件都没有就补一个
 // 5：虚拟通道并进 function，只写 "functions"。读 4 及以前的布局时 "virtualChannels" 转成一路输出的 function
 // 6：命令行改叫「终端」、波形改叫「示波器」。读 5 及以前的布局时，还是默认名字的控件标题跟着改
-constexpr int kLayoutVersion = 6;
+// 7：终端底下的按钮(指令、文件、发送)拆成单独的「发送」控件。读 6 及以前的布局时，每个终端下面补一个发送控件
+constexpr int kLayoutVersion = 7;
 constexpr int kStripWidth = 32;  // 收起后窄边的宽度，跟侧边栏的一样
 
 // "显示 N 点"下拉框里的预设值：超过缓冲区大小的不列(默认存 20 万帧，「设置」→「数据」里能改大)
@@ -843,6 +846,8 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = new FrameInspectorTile(tr("协议帧 %1").arg(number), m_frameLog, m_store);
     else if (type == QLatin1String("console") && m_console)
         tile = new ConsoleTile(tr("终端 %1").arg(number), m_console);
+    else if (type == QLatin1String("send") && m_console)
+        tile = new SendTile(tr("发送 %1").arg(number), m_console);
     else if (type == QLatin1String("feed") && m_console)
         tile = new FeedTile(tr("事件流 %1").arg(number), m_console);
 
@@ -1147,7 +1152,7 @@ void Workspace::restoreLayout(const QJsonObject &layout)
         if (TileCanvas *canvas = currentCanvas())
             canvas->setScreen(page.value("screen").toBool());
 
-        addTilesFromJson(page.value("tiles").toArray(), scale, version < 6);
+        addTilesFromJson(page.value("tiles").toArray(), scale, version < 6, version < 7);
     }
 
     m_tabBar->setCurrentIndex(qBound(0, layout.value("currentPage").toInt(), m_tabBar->count() - 1));
@@ -1360,7 +1365,7 @@ void Workspace::editFrameInterval()
     m_window->setTimestampChannel(stampChannel->currentData().toString(), stampUnit->currentData().toDouble());
 }
 
-void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bool renameDefaults)
+void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bool renameDefaults, bool addSendTiles)
 {
     // 以前的默认名字(中文、英文界面各一套)：「命令行 2」→「终端 2」，「波形 1」「波形图」→「示波器 1」「示波器」
     static const QRegularExpression oldConsole(QStringLiteral("^(命令行|Console)( \\d+)?$"));
@@ -1379,8 +1384,27 @@ void Workspace::addTilesFromJson(const QJsonArray &tiles, const QSize &scale, bo
             continue;
         tile->loadJson(json);
         const QRect cells = tile->gridRect();
-        currentCanvas()->addTile(tile, QRect(cells.x() * scale.width(), cells.y() * scale.height(),
-                                             cells.width() * scale.width(), cells.height() * scale.height()));
+        QRect rect(cells.x() * scale.width(), cells.y() * scale.height(),
+                   cells.width() * scale.width(), cells.height() * scale.height());
+        // 老布局的终端底下带着指令、文件、发送按钮：拆出来的发送控件补在它下面(终端够高就从它底部让出地方，
+        // 不够高就自动找空位)，行尾沿用终端原来选的
+        SendTile *send = nullptr;
+        QRect sendRect;
+        if (addSendTiles && type == QLatin1String("console")) {
+            send = qobject_cast<SendTile *>(createTile(QStringLiteral("send")));
+            if (send) {
+                if (json.value("settings").toObject().contains("lineEnding"))
+                    send->setLineEnding(json.value("settings").toObject().value("lineEnding").toString().toLatin1());
+                const int sendRows = send->defaultGridSize().height();
+                if (rect.height() >= sendRows + tile->minimumGridSize().height()) {
+                    sendRect = QRect(rect.x(), rect.bottom() + 1 - sendRows, rect.width(), sendRows);
+                    rect.setHeight(rect.height() - sendRows);
+                }
+            }
+        }
+        currentCanvas()->addTile(tile, rect);
+        if (send)
+            currentCanvas()->addTile(send, sendRect);  // 空的区域 = 自动找空位
     }
 }
 
@@ -1446,9 +1470,10 @@ void Workspace::resetToDefault()
     auto *waveform = qobject_cast<WaveformTile *>(addTile(QStringLiteral("waveform")));
     if (waveform)
         waveform->view()->setShowAllChannels(true);
-    // 命令行只在工作台上，默认放一个：在波形下面，跟波形一样宽，高度 50 行(250 像素)
+    // 终端只在工作台上，默认放一个：在示波器下面，跟示波器一样宽，高度 34 行；再下面是发送控件
     const int below = waveform ? waveform->gridRect().bottom() + 1 : 0;
-    addTile(QStringLiteral("console"), QRect(0, below, TileCanvas::kColumns, 50));
+    addTile(QStringLiteral("console"), QRect(0, below, TileCanvas::kColumns, 34));
+    addTile(QStringLiteral("send"), QRect(0, below + 34, TileCanvas::kColumns, 18));
     if (currentCanvas()) currentCanvas()->undoStack()->clear();
 }
 

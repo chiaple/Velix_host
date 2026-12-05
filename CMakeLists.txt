@@ -488,6 +488,8 @@ qt_add_executable(appVelixHost
     src/ui/channelprofilesdialog.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
+    src/ui/sendtile.h
+    src/ui/sendtile.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
     src/ui/gaugetile.h
