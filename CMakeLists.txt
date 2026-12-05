@@ -736,14 +736,6 @@ qt_add_resources(appVelixHost "extensions"
         assets/extensions/nmea-gps/protocol.js
         assets/extensions/nmea-gps/steps.js
         assets/extensions/nmea-gps/distance.js
-        assets/extensions/snapshot-diff/manifest.json
-        assets/extensions/snapshot-diff/icon.svg
-        assets/extensions/snapshot-diff/analyzer.js
-        assets/extensions/snapshot-diff/report.js
-        assets/extensions/snapshot-diff/extension.js
-        assets/extensions/snapshot-diff/panel/index.html
-        assets/extensions/snapshot-diff/panel/style.css
-        assets/extensions/snapshot-diff/panel/app.js
 )
 
 # 内置提示音(assets/sounds/gen_sounds.py 生成)，代码里用 ":/sounds/done.wav" 这样读取
