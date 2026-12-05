@@ -488,8 +488,10 @@ qt_add_executable(appVelixHost
     src/ui/channelprofilesdialog.cpp
     src/ui/consoletile.h
     src/ui/consoletile.cpp
-    src/ui/sendtile.h
-    src/ui/sendtile.cpp
+    src/ui/serialassistanttile.h
+    src/ui/serialassistanttile.cpp
+    src/ui/sendmenus.h
+    src/ui/sendmenus.cpp
     src/ui/valuetile.h
     src/ui/valuetile.cpp
     src/ui/gaugetile.h
@@ -1272,6 +1274,21 @@ add_test(NAME tst_channelsender COMMAND tst_channelsender)
     qt_add_resources(tst_videotile "test_video_colors" PREFIX "/" BASE src FILES src/style/colors.json)
     add_test(NAME tst_videotile COMMAND tst_videotile)
 
+qt_add_executable(tst_serialassistant tests/tst_serialassistant.cpp
+    src/ui/serialassistanttile.cpp src/ui/serialassistanttile.h
+    src/ui/sendmenus.cpp src/ui/sendmenus.h
+    src/ui/consolepanel.cpp src/ui/consolepanel.h
+    src/ui/terminalview.cpp src/ui/terminalview.h
+    src/ui/loglevel.cpp src/ui/loglevel.h
+    src/ui/lineending.cpp src/ui/lineending.h
+    src/ui/helptext.cpp src/ui/helptext.h
+    src/ui/tile.cpp src/ui/tile.h
+    src/ui/revealhover.cpp src/ui/revealhover.h
+    src/ui/theme.cpp src/ui/theme.h)
+target_link_libraries(tst_serialassistant PRIVATE velixcore Qt6::Widgets Qt6::Test)
+qt_add_resources(tst_serialassistant "test_serial_colors" PREFIX "/" BASE src FILES src/style/colors.json)
+add_test(NAME tst_serialassistant COMMAND tst_serialassistant)
+
 qt_add_executable(tst_harmonicdecomposition tests/tst_harmonicdecomposition.cpp)
 target_link_libraries(tst_harmonicdecomposition PRIVATE velixcore Qt6::Test)
 add_test(NAME tst_harmonicdecomposition COMMAND tst_harmonicdecomposition)
@@ -1327,5 +1344,5 @@ set_target_properties(tst_streamdecoder tst_protocol tst_automation tst_filetran
                       tst_configbundle tst_network tst_recording tst_recordingui tst_computation tst_plotexport tst_mqtt tst_terminal tst_axissmoother
                       tst_attitude tst_modelmesh tst_virtualgrapheditor tst_layoutlock tst_csvexport
                       tst_harmonicdecomposition tst_bode tst_measuredresponse tst_imagetile tst_buttontile tst_selecttile tst_knobtile tst_frameinspector tst_waterfall tst_joystick tst_templates tst_parametertile tst_reference tst_numbertile tst_commands tst_commandpanel tst_automationui tst_frametime tst_trigger tst_threephase tst_binning tst_arraygrid tst_imageframe tst_theme tst_logging tst_channelsender tst_modbus tst_rtt
-                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile
+                      tst_stallwatch tst_language tst_performance tst_functionasync tst_functiongraph tst_rotor tst_can tst_plugins tst_ai tst_commandregistry tst_commandpalette tst_revealhover tst_remotefs tst_remoteui tst_cloudfs tst_mediastream tst_videotile tst_serialassistant
                       PROPERTIES WIN32_EXECUTABLE FALSE)

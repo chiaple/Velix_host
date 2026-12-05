@@ -1,0 +1,398 @@
+#include "ui/serialassistanttile.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFontDatabase>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSpinBox>
+#include <QTextCharFormat>
+#include <QTextCursor>
+#include <QTime>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include "data/commandstore.h"
+#include "ui/consolepanel.h"
+#include "ui/lineending.h"
+#include "ui/sendmenus.h"
+#include "ui/theme.h"
+
+SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *console, QWidget *parent)
+    : Tile(title, parent)
+    , m_console(console)
+{
+    auto *content = new QWidget(this);
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+
+    // ---- 接收区 ----
+    m_hexView = new QPushButton(tr("HEX 显示"), content);
+    m_hexView->setCheckable(true);
+    m_hexView->setToolTip(tr("接收区按十六进制显示收到的字节(只影响此控件，不影响终端)"));
+    m_timestamp = new QPushButton(tr("时间戳"), content);
+    m_timestamp->setCheckable(true);
+    m_timestamp->setToolTip(tr("每行前显示接收时间"));
+    auto *clear = new QPushButton(tr("清空"), content);
+    clear->setToolTip(tr("清空接收区并将计数归零"));
+    m_counters = new QLabel(content);
+    m_counters->setProperty("role", "note");
+
+    m_view = new QPlainTextEdit(content);
+    m_view->setReadOnly(true);
+    m_view->setFont(mono);
+    m_view->setMaximumBlockCount(kMaxBlocks);
+    m_view->setPlaceholderText(tr("接收区：设备发来的数据显示在这里"));
+
+    auto *viewBar = new QHBoxLayout;
+    viewBar->setSpacing(6);
+    viewBar->addWidget(m_counters, 1);
+    viewBar->addWidget(m_hexView);
+    viewBar->addWidget(m_timestamp);
+    viewBar->addWidget(clear);
+
+    // ---- 发送区 ----
+    m_input = new QLineEdit(content);
+    m_input->setFont(mono);
+    m_input->setClearButtonEnabled(true);
+    m_input->installEventFilter(this);
+    QAction *historyAction = m_input->addAction(
+        Theme::icon(QStringLiteral("history"), QStringLiteral("mutedText"), 14, QStringLiteral("text")),
+        QLineEdit::TrailingPosition);
+    connect(Theme::notifier(), &Theme::Notifier::changed, historyAction, [historyAction] {
+        historyAction->setIcon(Theme::icon(QStringLiteral("history"), QStringLiteral("mutedText"), 14, QStringLiteral("text")));
+    });
+    historyAction->setToolTip(tr("发送记录，点击一条填入输入框"));
+    connect(historyAction, &QAction::triggered, this, &SerialAssistantTile::showHistoryMenu);
+    connect(m_input, &QLineEdit::returnPressed, this, &SerialAssistantTile::send);
+
+    m_lineEnding = new QComboBox(content);
+    LineEnding::populate(m_lineEnding);
+    m_lineEnding->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    auto *sendButton = new QPushButton(tr("发送"), content);
+    sendButton->setProperty("role", "primary");
+    connect(sendButton, &QPushButton::clicked, this, &SerialAssistantTile::send);
+
+    m_hexSend = new QCheckBox(tr("HEX 发送"), content);
+    m_hexSend->setToolTip(tr("按十六进制解析输入内容，例如 AA 55 01 或 0xAA,0x55；不追加行尾"));
+    m_timerOn = new QCheckBox(tr("定时发送"), content);
+    m_timerOn->setToolTip(tr("按设定的间隔重复发送输入框中的内容；未连接时自动停止"));
+    m_timerMs = new QSpinBox(content);
+    m_timerMs->setRange(10, 3600000);
+    m_timerMs->setValue(1000);
+    m_timerMs->setSuffix(QStringLiteral(" ms"));
+    m_timerMs->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    m_timerMs->setMinimumWidth(m_timerMs->fontMetrics().horizontalAdvance(QStringLiteral("3600000 ms")) + 40);
+
+    auto *commandButton = new QPushButton(tr("指令"), content);
+    commandButton->setToolTip(tr("发送指令台里保存的指令"));
+    auto *commandMenu = new QMenu(commandButton);
+    connect(commandMenu, &QMenu::aboutToShow, this, [this, commandMenu] { SendMenus::fillCommands(commandMenu, m_console); });
+    commandButton->setMenu(commandMenu);
+    auto *fileButton = new QPushButton(tr("文件"), content);
+    fileButton->setToolTip(tr("发送文件区里的文件(固件、配置……)"));
+    auto *fileMenu = new QMenu(fileButton);
+    connect(fileMenu, &QMenu::aboutToShow, this, [this, fileMenu] { SendMenus::fillFiles(fileMenu, m_console); });
+    fileButton->setMenu(fileMenu);
+
+    auto *inputRow = new QHBoxLayout;
+    inputRow->setSpacing(6);
+    inputRow->addWidget(m_input, 1);
+    inputRow->addWidget(m_lineEnding);
+    inputRow->addWidget(sendButton);
+    auto *optionRow = new QHBoxLayout;
+    optionRow->setSpacing(8);
+    optionRow->addWidget(m_hexSend);
+    optionRow->addWidget(m_timerOn);
+    optionRow->addWidget(m_timerMs);
+    optionRow->addStretch();
+    optionRow->addWidget(commandButton);
+    optionRow->addWidget(fileButton);
+
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(8, 8, 8, 8);
+    layout->setSpacing(6);
+    layout->addLayout(viewBar);
+    layout->addWidget(m_view, 1);
+    layout->addSpacing(2);
+    layout->addLayout(inputRow);
+    layout->addLayout(optionRow);
+    setContent(content);
+
+    m_sendTimer = new QTimer(this);
+    connect(m_sendTimer, &QTimer::timeout, this, &SerialAssistantTile::sendTimed);
+    connect(m_timerOn, &QCheckBox::toggled, this, &SerialAssistantTile::setTimerOn);
+    connect(m_timerMs, &QSpinBox::valueChanged, this, [this](int ms) { m_sendTimer->setInterval(ms); });
+    connect(m_hexSend, &QCheckBox::toggled, this, &SerialAssistantTile::updateSendMode);
+    // 切换显示方式：已显示的不动，之后的按新方式显示，先换一行
+    auto newLine = [this] {
+        flush();
+        if (!m_atLineStart)
+            queue(Kind::Info, QString(), true);
+    };
+    connect(m_hexView, &QPushButton::toggled, this, newLine);
+    connect(m_timestamp, &QPushButton::toggled, this, newLine);
+    connect(clear, &QPushButton::clicked, this, [this] {
+        m_pending.clear();
+        m_view->clear();
+        m_atLineStart = true;
+        m_rxBytes = 0;
+        m_txBytes = 0;
+        updateCounters();
+    });
+
+    m_flushTimer = new QTimer(this);
+    m_flushTimer->setSingleShot(true);
+    m_flushTimer->setInterval(30);
+    connect(m_flushTimer, &QTimer::timeout, this, &SerialAssistantTile::flush);
+
+    connect(console, &ConsolePanel::receivedTextShown, this, &SerialAssistantTile::onReceivedText);
+    connect(console, &ConsolePanel::receivedBytesShown, this, &SerialAssistantTile::onReceivedBytes);
+    connect(console, &ConsolePanel::sentShown, this, &SerialAssistantTile::onSent);
+    connect(console, &ConsolePanel::sentBytesCounted, this, [this](qsizetype bytes) {
+        m_txBytes += bytes;
+        updateCounters();
+    });
+
+    updateSendMode();
+    updateCounters();
+}
+
+void SerialAssistantTile::onReceivedText(const QString &text, bool lineEnded)
+{
+    if (!m_hexView->isChecked())
+        queue(Kind::Received, text, lineEnded);
+}
+
+void SerialAssistantTile::onReceivedBytes(const QByteArray &data)
+{
+    m_rxBytes += data.size();
+    updateCounters();
+    if (m_hexView->isChecked())
+        queue(Kind::Received, QString::fromLatin1(data.toHex(' ').toUpper()) + QLatin1Char(' '), false);
+}
+
+void SerialAssistantTile::onSent(const QString &line)
+{
+    queue(Kind::Sent, line, true);
+}
+
+void SerialAssistantTile::queue(Kind kind, const QString &text, bool lineEnded)
+{
+    m_pending.append({kind, text, lineEnded});
+    if (m_pending.size() > 2000)
+        m_pending.remove(0, m_pending.size() - 2000);  // 显示不过来的丢掉最早的(数据本身照常收)
+    if (!m_flushTimer->isActive())
+        m_flushTimer->start();
+}
+
+void SerialAssistantTile::flush()
+{
+    if (m_pending.isEmpty())
+        return;
+    QScrollBar *bar = m_view->verticalScrollBar();
+    const bool atBottom = bar->value() >= bar->maximum() - 4;  // 用户往上翻着看时不跟着滚
+
+    QTextCharFormat plain;
+    plain.setForeground(Theme::color(QStringLiteral("text")));
+    QTextCharFormat time;
+    time.setForeground(Theme::color(QStringLiteral("consoleTime")));
+    QTextCharFormat sent;
+    sent.setForeground(Theme::color(QStringLiteral("consoleSent")));
+    QTextCharFormat info;
+    info.setForeground(Theme::color(QStringLiteral("infoLog")));
+
+    QTextCursor cursor(m_view->document());
+    cursor.movePosition(QTextCursor::End);
+    cursor.beginEditBlock();
+    const bool stamp = m_timestamp->isChecked();
+    for (const Piece &piece : std::as_const(m_pending)) {
+        // 发出去的单独一行：上一行没结束先换行
+        if (piece.kind != Kind::Received && !m_atLineStart) {
+            cursor.insertText(QStringLiteral("\n"), plain);
+            m_atLineStart = true;
+        }
+        if (piece.kind == Kind::Info && piece.text.isEmpty())
+            continue;
+        if (m_atLineStart && stamp && !piece.text.isEmpty())
+            cursor.insertText(QTime::currentTime().toString(QStringLiteral("[HH:mm:ss.zzz] ")), time);
+        if (piece.kind == Kind::Sent)
+            cursor.insertText(QStringLiteral("→ ") + piece.text, sent);
+        else
+            cursor.insertText(piece.text, piece.kind == Kind::Info ? info : plain);
+        m_atLineStart = false;
+        if (piece.lineEnded) {
+            cursor.insertText(QStringLiteral("\n"), plain);
+            m_atLineStart = true;
+        }
+    }
+    cursor.endEditBlock();
+    m_pending.clear();
+    if (atBottom)
+        bar->setValue(bar->maximum());
+}
+
+// 输入框的内容 → 要发的字节和终端里显示的文字
+bool SerialAssistantTile::buildData(QByteArray *data, QString *shown, QString *error) const
+{
+    const QString text = m_input->text();
+    if (text.trimmed().isEmpty())
+        return false;
+    if (m_hexSend->isChecked()) {
+        bool ok = false;
+        *data = Command::parseHex(text, &ok);
+        if (!ok || data->isEmpty()) {
+            *error = tr("十六进制内容无效：%1").arg(text);
+            return false;
+        }
+        *shown = QString::fromLatin1(data->toHex(' ').toUpper());
+        return true;
+    }
+    QByteArray body = Command::unescape(text);
+    *shown = Command::escapeForDisplay(body);
+    *data = body + m_lineEnding->currentData().toByteArray();
+    return true;
+}
+
+void SerialAssistantTile::send()
+{
+    QByteArray data;
+    QString shown;
+    QString error;
+    if (!buildData(&data, &shown, &error)) {
+        if (!error.isEmpty())
+            queue(Kind::Info, error, true);
+        return;
+    }
+    addHistory(m_input->text());
+    m_console->sendBytes(data, shown);
+}
+
+void SerialAssistantTile::sendTimed()
+{
+    QByteArray data;
+    QString shown;
+    QString error;
+    if (!buildData(&data, &shown, &error)) {
+        m_timerOn->setChecked(false);
+        queue(Kind::Info, error.isEmpty() ? tr("输入框为空，定时发送已停止") : error, true);
+        return;
+    }
+    if (!m_console->sendTimed(data, shown)) {
+        m_timerOn->setChecked(false);
+        queue(Kind::Info, tr("未连接，定时发送已停止"), true);
+    }
+}
+
+void SerialAssistantTile::setTimerOn(bool on)
+{
+    if (on) {
+        m_sendTimer->start(m_timerMs->value());
+        sendTimed();  // 勾上马上发第一次
+    } else {
+        m_sendTimer->stop();
+    }
+}
+
+void SerialAssistantTile::updateSendMode()
+{
+    const bool hex = m_hexSend->isChecked();
+    m_lineEnding->setEnabled(!hex);
+    m_input->setPlaceholderText(hex ? tr("输入十六进制，例如 AA 55 01，回车发送") : tr("输入要发送的内容，回车发送"));
+    m_input->setToolTip(hex ? tr("字节之间可用空格或逗号分隔，可带 0x")
+                            : tr("可以写转义字符：\\r 回车、\\n 换行、\\t Tab、\\0、\\xHH 任意一个字节(例如 \\x1B)、\\\\ 反斜杠本身。\n"
+                                 "末尾的行尾在右边选。↑ / ↓ 翻发送过的内容"));
+}
+
+void SerialAssistantTile::updateCounters()
+{
+    const QLocale locale;
+    m_counters->setText(tr("接收 %1 B · 发送 %2 B").arg(locale.toString(m_rxBytes), locale.toString(m_txBytes)));
+}
+
+void SerialAssistantTile::addHistory(const QString &text)
+{
+    m_history.removeAll(text);
+    m_history.prepend(text);
+    while (m_history.size() > kMaxHistory)
+        m_history.removeLast();
+    m_historyIndex = -1;
+}
+
+void SerialAssistantTile::showHistoryMenu()
+{
+    QMenu menu(this);
+    if (m_history.isEmpty())
+        menu.addAction(tr("暂无发送记录"))->setEnabled(false);
+    for (const QString &text : std::as_const(m_history)) {
+        QString shown = fontMetrics().elidedText(text, Qt::ElideRight, 360);
+        shown.replace(QLatin1Char('&'), QStringLiteral("&&"));  // 菜单里 & 是快捷键标记
+        QAction *action = menu.addAction(shown);
+        action->setToolTip(text);
+        connect(action, &QAction::triggered, this, [this, text] { m_input->setText(text); });
+    }
+    if (!m_history.isEmpty()) {
+        menu.addSeparator();
+        menu.addAction(tr("清空发送记录"), this, [this] { m_history.clear(); });
+    }
+    menu.setToolTipsVisible(true);
+    menu.exec(m_input->mapToGlobal(QPoint(m_input->width(), m_input->height())) - QPoint(menu.sizeHint().width(), 0));
+}
+
+bool SerialAssistantTile::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_input && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if ((key == Qt::Key_Up || key == Qt::Key_Down) && !m_history.isEmpty()) {
+            if (key == Qt::Key_Up)
+                m_historyIndex = qMin(m_historyIndex + 1, int(m_history.size()) - 1);
+            else
+                m_historyIndex = qMax(m_historyIndex - 1, -1);
+            m_input->setText(m_historyIndex >= 0 ? m_history.at(m_historyIndex) : QString());
+            return true;
+        }
+    }
+    return Tile::eventFilter(watched, event);
+}
+
+QJsonObject SerialAssistantTile::saveSettings() const
+{
+    return {{"hexView", m_hexView->isChecked()},
+            {"timestamp", m_timestamp->isChecked()},
+            {"hexSend", m_hexSend->isChecked()},
+            {"lineEnding", QString::fromLatin1(m_lineEnding->currentData().toByteArray())},
+            {"timerMs", m_timerMs->value()},
+            {"input", m_input->text()},
+            {"history", QJsonArray::fromStringList(m_history)}};
+}
+
+void SerialAssistantTile::loadSettings(const QJsonObject &settings)
+{
+    m_hexView->setChecked(settings.value("hexView").toBool(false));
+    m_timestamp->setChecked(settings.value("timestamp").toBool(false));
+    m_hexSend->setChecked(settings.value("hexSend").toBool(false));
+    if (settings.contains("lineEnding")) {
+        const int index = m_lineEnding->findData(settings.value("lineEnding").toString().toLatin1());
+        if (index >= 0)
+            m_lineEnding->setCurrentIndex(index);
+    }
+    m_timerMs->setValue(settings.value("timerMs").toInt(1000));
+    m_input->setText(settings.value("input").toString());
+    m_history.clear();
+    for (const QJsonValue &value : settings.value("history").toArray()) {
+        if (m_history.size() < kMaxHistory && !value.toString().isEmpty())
+            m_history.append(value.toString());
+    }
+    m_pending.clear();
+    m_view->clear();  // 切换显示方式时插的换行不留
+    m_atLineStart = true;
+}
+

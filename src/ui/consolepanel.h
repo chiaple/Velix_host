@@ -17,7 +17,7 @@ class CommandStore;
 class FileStore;
 
 // 终端：上面是收发记录(设备的文字回复、发出的命令、连接状态)，最下面一行提示行跟正常终端一样直接打字、回车发送。
-// 十六进制显示、逐键模式、行尾、发送记录、清空、终端设置都在右键菜单里；指令、文件放在单独的「发送」控件(SendTile)。
+// 十六进制显示、逐键模式、行尾、发送记录、发送指令 / 文件、清空、终端设置都在右键菜单里。
 // 只负责显示和输入，真正发送由主窗口接 sendRequested 信号去做。
 //
 // 设备正在连续打印时(一段启动信息、一个菜单)，上位机自己的提示(• 和 ⚙ 流程日志)先攒着，
@@ -74,8 +74,14 @@ public:
     QByteArray lineEnding() const { return m_lineEnding; }
     void setLineEnding(const QByteArray &ending);
 
-    // 给「发送」控件用：发一行(转义、加行尾)并记进发送记录；发送记录在本体里，所有终端、发送控件共用
+    // 发一行(转义、加行尾)并记进发送记录；发送记录在本体里，所有终端共用
     void sendLine(const QString &text, const QByteArray &lineEnding);
+    // 串口助手用：直接发字节，shown 是终端里显示成什么(十六进制写成 "AA 55 01")
+    void sendBytes(const QByteArray &data, const QString &shown);
+    // 串口助手的定时发送：不弹「流程运行期间手动发送」确认；没连接时 ok 置 false，定时发送停下
+    bool sendTimed(const QByteArray &data, const QString &shown);
+    // 主窗口每往设备写一次就调，给串口助手的发送字节计数
+    void countSent(qsizetype bytes) { emit sentBytesCounted(bytes); }
     QStringList history() const;
     void clearHistory();
     void fillHistoryMenu(QMenu *menu);  // 发送记录菜单：点一条用这个终端的行尾再发一次
@@ -114,6 +120,13 @@ public:
 
 signals:
     void sendRequested(const QByteArray &data);
+    void manualSendRequested(const QByteArray &data, const QString &shown);  // 串口助手发的，主窗口按手动发送处理
+    void timedSendRequested(const QByteArray &data, const QString &shown, bool *ok);  // 同线程直接连接
+    // 给串口助手的原始数据(只有本体发)：收到的文字(已滤掉波形帧)、收到的原始字节、发出去的(显示文字)、发了几个字节
+    void receivedTextShown(const QString &text, bool lineEnded);
+    void receivedBytesShown(const QByteArray &data);
+    void sentShown(const QString &line);
+    void sentBytesCounted(qsizetype bytes);
     void sendFileRequested(const QString &fileId);  // 从「文件」菜单里选了一个
     void sendCommandRequested(const QString &commandId);  // 从「指令」菜单里选了一条
     void addFileRequested();                       // 菜单里点了「添加文件…」

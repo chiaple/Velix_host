@@ -740,6 +740,13 @@ void MainWindow::connectSending()
 
     // 命令行、指令列表、工作台里的按钮 -> 数据源
     connect(m_console, &ConsolePanel::sendRequested, this, &MainWindow::sendToDevice);
+    // 串口助手：普通发送跟手动发送一样；定时发送跟循环发送一样不弹确认，没连接就让它停下
+    connect(m_console, &ConsolePanel::manualSendRequested, this, &MainWindow::sendManual);
+    connect(m_console, &ConsolePanel::timedSendRequested, this, [this](const QByteArray &data, const QString &shown, bool *ok) {
+        *ok = activeSource() != nullptr;
+        if (*ok)
+            sendBytes(data, shown);
+    });
     connect(m_commandPanel, &CommandPanel::sendRequested, this, &MainWindow::sendManual);
     // 循环发送不走 sendManual：流程运行时每次都弹窗确认没法用。没连接就把循环全停掉
     connect(m_commandPanel, &CommandPanel::loopSendRequested, this, [this](const QByteArray &data, const QString &shown) {
@@ -755,8 +762,10 @@ void MainWindow::connectSending()
     connect(m_console, &ConsolePanel::sendCommandRequested, m_commandPanel, &CommandPanel::send);
     // 终端里敲的键：已经是要发的原始字节(方向键是 ESC [ A 这种)，直接写给设备，不记「发送」日志
     connect(m_console, &ConsolePanel::terminalInput, this, [this](const QByteArray &bytes) {
-        if (DataSource *source = activeSource())
+        if (DataSource *source = activeSource()) {
             source->write(bytes);
+            m_console->countSent(bytes.size());
+        }
     });
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
     connect(m_workspace, &Workspace::flowRequested, this,

@@ -1326,6 +1326,7 @@ void MainWindow::sendBytes(const QByteArray &data, const QString &shown)
         return;
     }
     source->write(data);
+    m_console->countSent(data.size());
     m_console->appendSent(shown);
 }
 

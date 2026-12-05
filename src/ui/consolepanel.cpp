@@ -37,6 +37,7 @@
 #include "ui/terminalview.h"
 #include "ui/theme.h"
 #include "ui/helptext.h"
+#include "ui/sendmenus.h"
 
 ConsolePanel::ConsolePanel(QWidget *parent)
     : QWidget(parent)
@@ -168,6 +169,9 @@ void ConsolePanel::showContextMenu(const QPoint &globalPos)
         fillHistoryMenu(history);
     }
     menu->addSeparator();
+    SendMenus::fillCommands(menu->addMenu(tr("发送指令")), this);
+    SendMenus::fillFiles(menu->addMenu(tr("发送文件")), this);
+    menu->addSeparator();
     menu->addAction(tr("清空"), this, [main] {
         if (main->m_terminalMode)
             main->m_terminal->reset();  // 逐键模式：清屏(镜子显示的是同一块，一起清了)
@@ -186,6 +190,8 @@ void ConsolePanel::appendReceived(const QString &line)
 
 void ConsolePanel::appendReceivedText(const QString &text, bool lineEnded)
 {
+    if (!m_source)
+        emit receivedTextShown(text, lineEnded);
     logReceived(text, lineEnded);  // 记日志在显示之前：HEX 模式、显示不过来时也照记
     if (m_hexMode)
         return;  // HEX 模式：收到的东西由 appendReceivedBytes 按字节显示，文字不再另外显示一遍
@@ -233,6 +239,8 @@ void ConsolePanel::logOther(const QString &marker, const QString &text)
 
 void ConsolePanel::appendReceivedBytes(const QByteArray &data)
 {
+    if (!m_source && !data.isEmpty())
+        emit receivedBytesShown(data);
     if (!m_hexMode || data.isEmpty())
         return;
     // 一批字节一行(太长就每 32 个字节折一行)，跟收到的先后一致
@@ -284,6 +292,8 @@ void ConsolePanel::appendSent(const QString &line)
 {
     // 发送是"因"，设备接下来的回复是"果"：先把攒着的显示出来，发送马上显示，不排队
     flushPending();
+    if (!m_source)
+        emit sentShown(line);
     logOther(QStringLiteral("→"), line);
     writeLine(timeText(), QStringLiteral("→"),
               Theme::color(QStringLiteral("consoleSent")), line);
@@ -403,6 +413,18 @@ QStringList ConsolePanel::history() const
 void ConsolePanel::clearHistory()
 {
     owner()->m_history.clear();
+}
+
+void ConsolePanel::sendBytes(const QByteArray &data, const QString &shown)
+{
+    emit owner()->manualSendRequested(data, shown);
+}
+
+bool ConsolePanel::sendTimed(const QByteArray &data, const QString &shown)
+{
+    bool ok = false;
+    emit owner()->timedSendRequested(data, shown, &ok);
+    return ok;
 }
 
 void ConsolePanel::requestSendFile(const QString &fileId)

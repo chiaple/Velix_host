@@ -1,0 +1,88 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QStringList>
+
+#include "ui/tile.h"
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QSpinBox;
+class QTimer;
+class ConsolePanel;
+
+// 串口助手：传统串口调试助手的样子，一个控件里上面接收、下面发送，跟终端互不相干。
+//   接收区：文本 / 十六进制显示、时间戳、清空，收发字节计数。显示方式只管这个控件，不影响终端
+//   发送区：输入框(文本可写转义字符，或按十六进制发送)、行尾、定时发送、指令、文件、发送
+// 数据从主窗口里的终端本体(ConsolePanel)拿：它把收到的文字、原始字节、发出去的内容都转发一份过来；
+// 发送也交给它，主窗口按手动发送处理(遵守「流程运行期间手动发送」)，发出去的照样记在终端里
+class SerialAssistantTile : public Tile
+{
+    Q_OBJECT
+
+public:
+    SerialAssistantTile(const QString &title, ConsolePanel *console, QWidget *parent = nullptr);
+
+    QString typeName() const override { return QStringLiteral("serial"); }
+    QSize defaultGridSize() const override { return {120, 80}; }
+    QSize minimumGridSize() const override { return {80, 44}; }
+
+    static constexpr int kMaxHistory = 50;
+    static constexpr int kMaxBlocks = 5000;  // 接收区最多留几行
+
+protected:
+    // 名称默认不显示：左上角是收发计数，标题会挡住它(用户可以在右键「显示」里改)
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
+    // {"hexView": false, "timestamp": false, "hexSend": false, "lineEnding": "\r\n",
+    //  "timerMs": 1000, "input": "...", "history": [...]}；老的「发送」控件只有 lineEnding
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;  // 输入框里 ↑ / ↓ 翻发送记录
+
+private:
+    // 要显示的一段：收到的、发出去的、提示
+    enum class Kind { Received, Sent, Info };
+    void queue(Kind kind, const QString &text, bool lineEnded);
+    void flush();  // 攒了一会儿(30 ms)一起写进文字框，数据很快时不至于每来一段就重排一次
+    void onReceivedText(const QString &text, bool lineEnded);
+    void onReceivedBytes(const QByteArray &data);
+    void onSent(const QString &line);
+    bool buildData(QByteArray *data, QString *shown, QString *error) const;
+    void send();
+    void sendTimed();
+    void setTimerOn(bool on);
+    void addHistory(const QString &text);
+    void showHistoryMenu();
+    void updateCounters();
+    void updateSendMode();
+
+    ConsolePanel *m_console;
+    QPlainTextEdit *m_view;
+    QPushButton *m_hexView;
+    QPushButton *m_timestamp;
+    QLabel *m_counters;
+    QLineEdit *m_input;
+    QCheckBox *m_hexSend;
+    QComboBox *m_lineEnding;
+    QCheckBox *m_timerOn;
+    QSpinBox *m_timerMs;
+    QTimer *m_sendTimer;
+    QTimer *m_flushTimer;
+
+    struct Piece
+    {
+        Kind kind;
+        QString text;
+        bool lineEnded;
+    };
+    QList<Piece> m_pending;
+    bool m_atLineStart = true;  // 文字框最后一行是空的(下一段要先写时间戳)
+    qint64 m_rxBytes = 0;
+    qint64 m_txBytes = 0;
+    QStringList m_history;
+    int m_historyIndex = -1;
+};
