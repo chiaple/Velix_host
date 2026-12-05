@@ -468,7 +468,7 @@
  "Velix 扩展包 (*.vxext)": "",
  "Velix 扩展包 (*.vxext);;所有文件 (*)": "",
  "Velix 扩展管理与市场": "",
- "Velix 扩展管理与市场：管理扩展包提供的命令、协议、自动化步骤、Function 和侧边栏面板，与 C++ 插件相互独立。": "Velix extension manager and marketplace: manages the commands, protocols, automation steps, functions and sidebar panels provided by extension packages. Independent of C++ plugins.",
+ "Velix 扩展管理与市场：管理扩展包提供的命令、侧边栏面板、自动化步骤和状态栏项。控件、协议和信号处理(function)仅由下方的 C++ 插件提供。": "Velix extension manager and marketplace: manages commands, sidebar panels, automation steps and status bar items provided by extension packages. Widgets, protocols and signal processing (functions) come only from the C++ plugins below.",
  "Velix 插件 (*.vxplugin)": "Velix Plugin (*.vxplugin)",
  "Velix 测量报告": "Velix measurement report",
  "Velix 配置 (*.velix)": "Velix configuration (*.velix)",
