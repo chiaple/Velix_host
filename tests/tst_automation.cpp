@@ -298,6 +298,7 @@ private slots:
     void flowSendAndWait();
     void flowControlsChannelSend();
     void flowWaitsForChannelValue();
+    void flowConditionGroups();
     void flowSoundStep();
     void flowRetryAndResend();
     void flowMonitorAndResume();
@@ -1096,6 +1097,127 @@ void TestAutomation::flowWaitsForChannelValue()
     QStringList missingLog;
     QCOMPARE(runFlow(missing, "Check", &missingLog), FlowRunner::Result::Success);
     QVERIFY(missingLog.contains("没有温度"));
+}
+
+// 组合条件：判断 / 等待 / 循环里多个条件「全部满足」(and)或「任一满足」(or)，不用写 JavaScript
+void TestAutomation::flowConditionGroups()
+{
+    // 判断：两个变量都满足才走 then；任一满足就走 then
+    FlowRunner runner;
+    runner.setVariables({{"V", "3.5"}, {"MODE", "auto"}});
+    runner.setFlows(makeFlows(R"json([{"id": "All", "steps": [
+        {"type": "if", "variable": "V", "condition": {"op": ">", "expected": "3.2"},
+         "and": [{"variable": "MODE", "condition": {"op": "==", "expected": "manual"}}],
+         "then": [{"type": "log", "message": "全部满足"}], "else": [{"type": "log", "message": "并非全部满足"}]},
+        {"type": "if", "variable": "V", "condition": {"op": ">", "expected": "3.2"},
+         "or": [{"variable": "MODE", "condition": {"op": "==", "expected": "manual"}}],
+         "then": [{"type": "log", "message": "任一满足"}], "else": [{"type": "log", "message": "都不满足"}]}]}])json"));
+    QStringList log;
+    QCOMPARE(runFlow(runner, "All", &log), FlowRunner::Result::Success);
+    QVERIFY2(log.contains("并非全部满足") && log.contains("任一满足"), qPrintable(log.join('\n')));
+    QVERIFY2(log.join('\n').contains(QStringLiteral("变量 V(3.5) > \"3.2\" 并且 变量 MODE(auto) == \"manual\"")),
+             qPrintable(log.join('\n')));
+
+    // 等待：等 OK 或者 ERROR，存下的是满足的那一行，后面再判断
+    FlowRunner waiter;
+    waiter.setFlows(makeFlows(R"json([{"id": "Ask", "steps": [
+        {"type": "send", "data": "run"},
+        {"type": "wait", "match": "OK", "or": [{"match": "ERROR"}], "timeoutMs": 500, "saveAs": "R"},
+        {"type": "if", "variable": "R", "condition": {"op": "contains", "expected": "ERROR"},
+         "then": [{"type": "return", "result": "fail", "message": "设备报错"}]}]}])json"));
+    FakeDevice device(waiter);
+    device.replies.insert("run\r\n", {"busy", "ERROR 3"});
+    QCOMPARE(runFlow(waiter, "Ask"), FlowRunner::Result::Failed);
+    device.replies.insert("run\r\n", {"OK"});
+    QCOMPARE(runFlow(waiter, "Ask"), FlowRunner::Result::Success);
+
+    // 等待里混用通道和文字行(或者)：来一帧满足的通道值也算等到；并且：一行满足、通道最新值也满足才算
+    QMap<qint64, double> temps{{0, 70}};
+    FlowRunner mixed;
+    mixed.setChannelReader([&temps](const QString &channel, qint64 frame) -> std::optional<double> {
+        return fakeChannel("温度", temps)(channel, frame);
+    });
+    mixed.setFlows(makeFlows(R"json([
+        {"id": "Any", "steps": [{"type": "wait", "match": "DONE", "timeoutMs": 2000, "saveAs": "W",
+            "or": [{"extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">", "expected": 80}}]},
+            {"type": "log", "message": "W=${W}"}]},
+        {"id": "Both", "steps": [{"type": "wait", "match": "READY", "timeoutMs": 2000,
+            "and": [{"extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": "<", "expected": 50}}]}]}])json"));
+    QSignalSpy logs(&mixed, &FlowRunner::logMessage);
+    QSignalSpy finished(&mixed, &FlowRunner::finished);
+    QVERIFY(mixed.start("Any"));
+    mixed.feedFrames(0, 1);
+    mixed.feedLine("busy");
+    QVERIFY(mixed.isRunning());
+    temps.insert(1, 85);
+    mixed.feedFrames(1, 1);
+    QCOMPARE(finished.size(), 1);
+    QStringList mixedLog;
+    for (const auto &args : logs)
+        mixedLog << args.at(0).toString();
+    QVERIFY2(mixedLog.contains("W=85"), qPrintable(mixedLog.join('\n')));
+
+    QVERIFY(mixed.start("Both"));
+    mixed.feedLine("READY");  // 温度最新 85：不满足
+    temps.insert(2, 40);
+    mixed.feedFrames(2, 1);   // 按帧时看一行的条件不满足：还在等
+    QVERIFY(mixed.isRunning());
+    mixed.feedLine("READY");
+    QCOMPARE(finished.size(), 2);
+    QCOMPARE(finished.last().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Success);
+
+    // 循环：until 用组合条件
+    FlowRunner loop;
+    loop.setVariables({{"N", "0"}, {"STOP", ""}});
+    loop.setFlows(makeFlows(R"json([{"id": "L", "steps": [
+        {"type": "repeat", "times": 10, "until": {"variable": "N", "condition": {"op": ">=", "expected": "3"},
+            "or": [{"variable": "STOP", "condition": {"op": "==", "expected": "1"}}]},
+         "steps": [{"type": "set", "name": "N", "value": "N + 1", "calc": true}]},
+        {"type": "log", "message": "N=${N}"}]}])json"));
+    QStringList loopLog;
+    QCOMPARE(runFlow(loop, "L", &loopLog), FlowRunner::Result::Success);
+    QVERIFY2(loopLog.contains("N=3"), qPrintable(loopLog.join('\n')));
+
+    // JSON 往返、代码视图往返
+    const QList<Flow> flows = makeFlows(R"json([{"id": "R", "steps": [
+        {"type": "wait", "match": "OK", "or": [{"match": "ERROR"},
+            {"extract": {"mode": "channel", "channel": "温度"}, "condition": {"op": ">", "expected": "80"}}], "timeoutMs": 500},
+        {"type": "if", "variable": "V", "condition": {"op": ">", "expected": "3.2", "compare": "number"},
+         "and": [{"extract": {"mode": "after_keyword", "keyword": "CRC"}, "condition": {"op": "!=", "expected": "${T}"}}],
+         "then": [{"type": "log", "message": "a"}]},
+        {"type": "repeat", "while": {"variable": "N", "condition": {"op": "<", "expected": "5"},
+            "and": [{"variable": "M", "condition": {"op": "exists"}}]}, "steps": [{"type": "break"}]}]}])json");
+    Flow again;
+    QString error;
+    QVERIFY2(Flow::fromJson(flows.first().toJson(), again, &error), qPrintable(error));
+    QCOMPARE(again.toJson(), flows.first().toJson());
+    QCOMPARE(again.steps[0].moreChecks.size(), size_t(2));
+    QVERIFY(again.steps[0].anyCheck && !again.steps[1].anyCheck);
+    const QString code = FlowCode::format(flows.first());
+    QVERIFY2(code.contains(QStringLiteral("wait contains \"OK\" or contains \"ERROR\" or channel(\"温度\") > \"80\"")), qPrintable(code));
+    QVERIFY2(code.contains(QStringLiteral("if var V > \"3.2\" number and after(\"CRC\", 0) != \"${T}\" {")), qPrintable(code));
+    Flow parsed;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(code, &parsed, &error, &line), qPrintable(error + "\n" + code));
+    QCOMPARE(parsed.toJson(), flows.first().toJson());
+    QVERIFY(!FlowCode::parse(QStringLiteral("flow X {\n    if var A == \"1\" and var B == \"2\" or var C == \"3\" {\n    }\n}\n"),
+                             &parsed, &error, &line));
+    QVERIFY2(error.contains("and") && error.contains("or") && line == 2, qPrintable(error));
+
+    // 写错了：and、or 同时写；跟 expr / bytes 一起写；空数组；项不是条件
+    auto stepError = [](const char *json) {
+        Step step;
+        QString why;
+        if (Step::fromJson(QJsonDocument::fromJson(json).object(), step, "第 1 步", &why))
+            return QString();
+        return why;
+    };
+    QVERIFY(stepError(R"({"type": "if", "variable": "A", "condition": {"op": "exists"}, "and": [{"variable": "B", "condition": {"op": "exists"}}],
+        "or": [{"variable": "C", "condition": {"op": "exists"}}]})").contains(QStringLiteral("只能写一种")));
+    QVERIFY(stepError(R"({"type": "if", "expr": "true", "or": [{"variable": "C", "condition": {"op": "exists"}}]})").contains("expr"));
+    QVERIFY(stepError(R"({"type": "wait", "bytes": "79", "or": [{"match": "x"}]})").contains("bytes"));
+    QVERIFY(stepError(R"({"type": "wait", "match": "OK", "or": []})").contains("or"));
+    QVERIFY(stepError(R"({"type": "wait", "match": "OK", "and": [{"op": "=="}]})").contains(QStringLiteral("第 1 项")));
 }
 
 // 提示音：引擎发出放哪个、放多久，不等声音放完，接着走下一步

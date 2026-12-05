@@ -75,9 +75,9 @@ QString FlowRunner::expand(const QString &text) const
     return expandVariables(text, m_vars, &missing);
 }
 
-Extract FlowRunner::resolvedExtract(const Step &step) const
+Extract FlowRunner::resolvedExtract(const Extract &extract) const
 {
-    Extract ext = step.extract;
+    Extract ext = extract;
     if (hasVariable(ext.keyword)) ext.keyword = expand(ext.keyword);
     if (hasVariable(ext.delimiter)) ext.delimiter = expand(ext.delimiter);
     if (hasVariable(ext.pattern)) ext.pattern = expand(ext.pattern);
@@ -86,20 +86,59 @@ Extract FlowRunner::resolvedExtract(const Step &step) const
     return ext;
 }
 
-Evaluation FlowRunner::check(const Step &step, const QString &line, qint64 frame) const
+Evaluation FlowRunner::check(const Check &check, const QString *line, qint64 frame) const
 {
     // 目标值与提取规则里都可以写 ${变量}(含子流程参数、局部变量、上一步 saveAs 存下来的值)
-    Condition condition = step.condition;
+    Condition condition = check.condition;
     condition.expected = expand(condition.expected);
-    const Extract ext = resolvedExtract(step);
-    if (ext.isChannel()) {
+    const Extract ext = resolvedExtract(check.extract);
+    if (check.isChannel()) {
         // 通道数值：通道没有、或者这一帧没有有效值，就是"字段不存在"
         const std::optional<double> number =
             m_channelReader ? m_channelReader(ext.channel, frame) : std::nullopt;
+        if (!number && !line)
+            return {};  // 按帧判断时，这一帧没有这个通道的值跟这个条件无关
         return evaluate(condition, number ? std::optional<QString>(channelValueText(*number)) : std::nullopt);
     }
-    const QString input = step.variable.isEmpty() ? line : m_vars.value(step.variable);
+    if (check.variable.isEmpty() && !line)
+        return {};
+    const QString input = check.variable.isEmpty() ? *line : m_vars.value(check.variable);
     return evaluate(condition, extract(ext, input));
+}
+
+bool FlowRunner::checkAll(const Step &step, const QString *line, qint64 frame, int *matchedIndex) const
+{
+    // 不用 step.checks()：按帧判断时每帧都走这里，免得每次拷一份
+    const Check primary{step.variable, step.extract, step.condition};
+    const size_t count = step.moreChecks.size() + 1;
+    int first = -1;
+    for (size_t i = 0; i < count; ++i) {
+        const bool matched = check(i == 0 ? primary : step.moreChecks[i - 1], line, frame).matched;
+        if (matched && first < 0)
+            first = int(i);
+        if (step.anyCheck && matched)
+            break;
+        if (!step.anyCheck && !matched)
+            return false;
+    }
+    if (first < 0)
+        return false;
+    if (matchedIndex)
+        *matchedIndex = first;
+    return true;
+}
+
+QString FlowRunner::waitValue(const Step &step, const QString &line, int index) const
+{
+    // 存的是按 extract 取出来的那部分(没设提取方式就是整行)；通道条件存通道最新值
+    const std::vector<Check> all = step.checks();
+    const Check &which = all[size_t(qBound(0, index, int(all.size()) - 1))];
+    const Extract ext = resolvedExtract(which.extract);
+    if (which.isChannel()) {
+        const std::optional<double> number = m_channelReader ? m_channelReader(ext.channel, -1) : std::nullopt;
+        return number ? channelValueText(*number) : QString();
+    }
+    return extract(ext, line).value_or(QString());
 }
 
 bool FlowRunner::evaluateCondition(const Step &step, const QString &line, bool *matched, QString *error, qint64 frame)
@@ -107,7 +146,16 @@ bool FlowRunner::evaluateCondition(const Step &step, const QString &line, bool *
     if (!step.expression.isEmpty())
         return evaluateBoolExpression(step.expression, line, matched, error);
     if (matched)
-        *matched = check(step, line, frame).matched;
+        *matched = checkAll(step, &line, frame);
+    return true;
+}
+
+bool FlowRunner::evaluateWait(const Step &step, const QString &line, bool *matched, int *index, QString *error)
+{
+    *index = 0;
+    if (!step.expression.isEmpty())
+        return evaluateBoolExpression(step.expression, line, matched, error);
+    *matched = checkAll(step, &line, -1, index);
     return true;
 }
 
@@ -332,10 +380,7 @@ void FlowRunner::advance()
                             }
                             const QString subject = !repeat.expression.isEmpty()
                                                         ? tr("表达式(%1)").arg(repeat.expression)
-                                                        : (repeat.variable.isEmpty()
-                                                               ? describeCheck(repeat.extract, repeat.condition)
-                                                               : describeVariableCheck(repeat.variable, repeat.extract, repeat.condition,
-                                                                                       expand(QStringLiteral("${%1}").arg(repeat.variable))));
+                                                        : describeChecks(repeat, [this](const QString &name) { return expand(QStringLiteral("${%1}").arg(name)); });
                             emit logMessage(tr("循环结束条件 %1：%2")
                                                 .arg(subject,
                                                      matched ? tr("满足，结束循环") : tr("不满足")));
@@ -362,12 +407,13 @@ void FlowRunner::advance()
 
         // 执行过程中排队的行/字节：如果正好停在对应的等待步骤上，就在这里循环消费掉，避免递归深挖调用栈
         bool matchedPending = false;
-        while (m_waiting == Waiting::Line && m_waitStep && !m_waitStep->extract.isChannel()
+        while (m_waiting == Waiting::Line && m_waitStep && m_waitStep->hasLineCheck()
                && m_waitStep->bytes.isEmpty() && !m_pendingLines.isEmpty()) {
             const QString line = m_pendingLines.takeFirst();
             bool matched = false;
+            int index = 0;
             QString exprError;
-            if (!evaluateCondition(*m_waitStep, line, &matched, &exprError)) {
+            if (!evaluateWait(*m_waitStep, line, &matched, &index, &exprError)) {
                 m_timer->stop();
                 m_waiting = Waiting::None;
                 finishFrame(Result::Failed, tr("等待条件表达式出错：%1").arg(exprError));
@@ -377,7 +423,7 @@ void FlowRunner::advance()
             if (!matched)
                 continue;
             m_lastLine = line;
-            const QString value = extract(resolvedExtract(*m_waitStep), line).value_or(QString());
+            const QString value = waitValue(*m_waitStep, line, index);
             m_timer->stop();
             m_waiting = Waiting::None;
             emit logMessage(tr("等到：%1").arg(line));
@@ -486,10 +532,7 @@ void FlowRunner::execute(const Step &step)
         // 判断变量时写出变量名和它现在的值，不写成「整行」(会误会成在判断设备那一行)
         const QString subject = !step.expression.isEmpty()
                                     ? tr("表达式(%1)").arg(step.expression)
-                                    : (step.variable.isEmpty()
-                                           ? describeCheck(step.extract, step.condition)
-                                           : describeVariableCheck(step.variable, step.extract, step.condition,
-                                                                   expand(QStringLiteral("${%1}").arg(step.variable))));
+                                    : describeChecks(step, [this](const QString &name) { return expand(QStringLiteral("${%1}").arg(name)); });
         emit logMessage(tr("判断 %1：%2").arg(subject,
                                                matched ? tr("满足") : tr("不满足")));
         const std::vector<Step> &branch = matched ? step.thenSteps : step.elseSteps;
@@ -717,12 +760,13 @@ void FlowRunner::feedLine(const QString &line)
         m_pendingLines.append(line);
         return;
     }
-    if (m_waiting != Waiting::Line || m_waitStep->extract.isChannel() || !m_waitStep->bytes.isEmpty())
-        return;  // 没在等，或者等的是通道数值(按帧判断，见 feedFrames)、字节(见 feedBytes)：这一行跟流程无关
+    if (m_waiting != Waiting::Line || !m_waitStep->hasLineCheck() || !m_waitStep->bytes.isEmpty())
+        return;  // 没在等，或者等的只是通道数值(按帧判断，见 feedFrames)、字节(见 feedBytes)：这一行跟流程无关
 
     bool matched = false;
+    int index = 0;
     QString exprError;
-    if (!evaluateCondition(*m_waitStep, line, &matched, &exprError)) {
+    if (!evaluateWait(*m_waitStep, line, &matched, &index, &exprError)) {
         m_timer->stop();
         m_waiting = Waiting::None;
         finishFrame(Result::Failed, tr("等待条件表达式出错：%1").arg(exprError));
@@ -733,14 +777,13 @@ void FlowRunner::feedLine(const QString &line)
         return;
 
     m_lastLine = line;
-    // 存的是按 extract 取出来的那部分(没设提取方式就是整行)
-    waitMatched(line, extract(resolvedExtract(*m_waitStep), line).value_or(QString()));
+    waitMatched(line, waitValue(*m_waitStep, line, index));
 }
 
 void FlowRunner::feedFrames(qint64 firstFrame, int count)
 {
-    if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->bytes.isEmpty() || !m_waitStep->extract.isChannel()
-        || !m_channelReader)
+    if (m_advancing || m_waiting != Waiting::Line || !m_waitStep->bytes.isEmpty() || !m_waitStep->expression.isEmpty()
+        || !m_waitStep->hasChannelCheck() || !m_channelReader)
         return;
     QElapsedTimer clock;
     clock.start();
@@ -748,12 +791,15 @@ void FlowRunner::feedFrames(qint64 firstFrame, int count)
         PerfMonitor::add(PerfMonitor::Kind::Flow, m_stack.isEmpty() ? QString() : m_stack.first().flow->name,
                          clock.nsecsElapsed());
     });
-    const QString channel = expand(m_waitStep->extract.channel);
     for (qint64 frame = firstFrame; frame < firstFrame + count; ++frame) {
-        const std::optional<double> number = m_channelReader(channel, frame);
-        if (!number || !check(*m_waitStep, QString(), frame).matched)
+        int index = 0;
+        if (!checkAll(*m_waitStep, nullptr, frame, &index))
             continue;
-        const QString value = channelValueText(*number);
+        // 按帧满足的一定是通道条件(看一行的条件这时都不满足)
+        const Check which = m_waitStep->checks()[size_t(index)];
+        const QString channel = expand(which.extract.channel);
+        const std::optional<double> number = m_channelReader(channel, frame);
+        const QString value = number ? channelValueText(*number) : QString();
         waitMatched(tr("%1 = %2").arg(channel, value), value);
         return;  // 已经往下走了：后面的帧不归这个等待步骤管
     }

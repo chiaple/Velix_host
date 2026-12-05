@@ -577,6 +577,8 @@ qt_add_executable(appVelixHost
     src/ui/stepdialog.cpp
     src/ui/matcheditor.h
     src/ui/matcheditor.cpp
+    src/ui/checkgroupeditor.h
+    src/ui/checkgroupeditor.cpp
     src/ui/variablebutton.h
     src/ui/variablebutton.cpp
     src/ui/soundplayer.h
@@ -1218,6 +1220,7 @@ qt_add_executable(tst_automationui tests/tst_automationui.cpp
     src/ui/variableprompt.cpp src/ui/variableprompt.h
     src/ui/flowcodehighlighter.cpp src/ui/flowcodehighlighter.h
     src/ui/matcheditor.cpp src/ui/matcheditor.h
+    src/ui/checkgroupeditor.cpp src/ui/checkgroupeditor.h
     src/ui/transferoptionseditor.cpp src/ui/transferoptionseditor.h
     src/ui/variablebutton.cpp src/ui/variablebutton.h
     src/ui/soundplayer.cpp src/ui/soundplayer.h

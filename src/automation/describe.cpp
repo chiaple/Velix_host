@@ -187,6 +187,19 @@ QString describeVariableCheck(const QString &variable, const Extract &extract, c
     return QObject::tr("%1：%2").arg(name, describeCheck(extract, condition));
 }
 
+QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf)
+{
+    const std::vector<Check> all = step.checks();
+    QStringList parts;
+    for (const Check &check : all) {
+        const QString value = check.variable.isEmpty() || !valueOf ? QString() : valueOf(check.variable);
+        parts.append(describeVariableCheck(check.variable, check.extract, check.condition, value));
+    }
+    if (parts.size() == 1)
+        return parts.first();
+    return parts.join(step.anyCheck ? QObject::tr(" 或者 ") : QObject::tr(" 并且 "));
+}
+
 QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files)
 {
     QStringList problems;
@@ -231,7 +244,7 @@ QString describeWait(const Step &step)
         return QObject::tr("字节 %1").arg(step.bytes);
     if (!step.expression.isEmpty())
         return QObject::tr("表达式 %1").arg(step.expression);
-    return describeCheck(step.extract, step.condition);
+    return describeChecks(step);
 }
 
 QString describeCheckPlain(const Extract &extract, const Condition &condition)
@@ -309,9 +322,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (!step.expression.isEmpty())
             return QObject::tr("表达式 %1").arg(step.expression);
         // 判断变量时主语是变量：「变量 COUNT >= "3"」
-        return step.variable.isEmpty()
-                   ? describeCheck(step.extract, step.condition)
-                   : describeVariableCheck(step.variable, step.extract, step.condition);
+        return describeChecks(step);
     case Step::Type::Log:
         return step.message;
     case Step::Type::Repeat: {
@@ -319,9 +330,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
         if (step.whileMode) {
             const QString cond = !step.expression.isEmpty()
                                      ? QObject::tr("表达式 %1").arg(step.expression)
-                                     : (step.variable.isEmpty()
-                                            ? describeCheck(step.extract, step.condition)
-                                            : describeVariableCheck(step.variable, step.extract, step.condition));
+                                     : describeChecks(step);
             parts.append(QObject::tr("当 %1 满足时循环").arg(cond));
             if (step.times > 0)
                 parts.append(QObject::tr("最多 %1 遍").arg(step.times));
@@ -333,9 +342,7 @@ QString describeStep(const Step &step, const CommandStore *commands, const QList
             if (!step.expression.isEmpty()) {
                 parts.append(QObject::tr("直到表达式 %1").arg(step.expression));
             } else {
-                const QString check = describeCheck(step.extract, step.condition);
-                parts.append(step.variable.isEmpty() ? QObject::tr("直到 %1").arg(check)
-                                                     : QObject::tr("直到%1").arg(describeVariableCheck(step.variable, step.extract, step.condition)));
+                parts.append(QObject::tr("直到 %1").arg(describeChecks(step)));
             }
         }
         return parts.join(QStringLiteral(" · "));

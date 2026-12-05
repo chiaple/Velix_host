@@ -192,6 +192,8 @@
         "bytes": {"type": "string", "minLength": 1, "description": "wait for raw bytes instead of a line (binary replies): hex bytes, ?? = any byte, | separates alternatives, ${var:type} (same types as send hex) decodes a number into a runtime variable. The matched bytes, written \"AA 55 01 00\", become the last waited line for if/saveAs. Not together with match/condition/expr"},
         "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression evaluated per incoming line (has line, variables, ch(\"name\")); cannot be combined with a channel extract"},
         "extract": {"$ref": "#/$defs/extract"},
+        "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "condition group: the line must also satisfy every one of these (all hold); cannot be combined with or / expr / bytes"},
+        "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "condition group: the first check or any one of these holds (e.g. wait for OK or ERROR, then test the saved value); at most 16 checks in total"},
         "condition": {"$ref": "#/$defs/condition"},
         "timeoutMs": {"type": "integer", "exclusiveMinimum": 0, "default": 1000},
         "retries": {"type": "integer", "minimum": 0, "default": 0},
@@ -222,6 +224,8 @@
         "expr": {"type": "string", "minLength": 1, "description": "JavaScript boolean expression (supports &&, ||, !, variables, line, ch(\"name\")); cannot be combined with a channel extract"},
         "variable": {"$ref": "#/$defs/variableName", "description": "test this variable's current value instead of the last waited line"},
         "extract": {"$ref": "#/$defs/extract"},
+        "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "condition group: also every one of these (all hold); cannot be combined with or / expr / bytes"},
+        "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "condition group: the first check or any one of these holds (e.g. wait for OK or ERROR, then test the saved value); at most 16 checks in total"},
         "condition": {"$ref": "#/$defs/condition"},
         "then": {"$ref": "#/$defs/steps"},
         "else": {"$ref": "#/$defs/steps"}
@@ -269,6 +273,8 @@
             "expr": {"type": "string", "minLength": 1},
             "variable": {"$ref": "#/$defs/variableName", "description": "test this variable instead of the last waited line"},
             "extract": {"$ref": "#/$defs/extract"},
+            "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "all checks hold"},
+            "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "any check holds"},
             "condition": {"$ref": "#/$defs/condition"}
           }
         },
@@ -281,6 +287,8 @@
             "expr": {"type": "string", "minLength": 1},
             "variable": {"$ref": "#/$defs/variableName", "description": "test this variable instead of the last waited line"},
             "extract": {"$ref": "#/$defs/extract"},
+            "and": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "all checks hold"},
+            "or": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/check"}, "description": "any check holds"},
             "condition": {"$ref": "#/$defs/condition"}
           }
         },
@@ -339,6 +347,18 @@
       }
     },
     "variableName": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "check": {
+      "type": "object",
+      "description": "one check of an and / or group, written like the step's own condition: extract + condition, or match (wait only: whole line contains), variable (if / until / while only)",
+      "anyOf": [{"required": ["condition"]}, {"required": ["match"]}],
+      "additionalProperties": false,
+      "properties": {
+        "match": {"type": "string", "minLength": 1},
+        "variable": {"$ref": "#/$defs/variableName"},
+        "extract": {"$ref": "#/$defs/extract"},
+        "condition": {"$ref": "#/$defs/condition"}
+      }
+    },
     "return": {
       "type": "object",
       "required": ["type"],

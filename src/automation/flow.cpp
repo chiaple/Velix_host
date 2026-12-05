@@ -38,6 +38,43 @@ constexpr TypeName kTypeNames[] = {
     {Step::Type::Extension, "extension"},
 };
 
+// 读一个条件：variable(allowVariable 时可写) + match 简写(allowMatch 时可写，意思是整行包含) 或 extract + condition
+bool readOneCheck(const QJsonObject &json, Check &out, bool allowMatch, bool allowVariable, QString *error)
+{
+    out = Check();
+    QString detail;
+    if (allowVariable) {
+        out.variable = json.value("variable").toString().trimmed();
+        if (!out.variable.isEmpty() && !isValidVariableName(out.variable)) {
+            *error = QObject::tr("variable「%1」只能用字母、数字、下划线，不能以数字开头").arg(out.variable);
+            return false;
+        }
+    }
+    if (allowMatch && json.contains("match")) {
+        out.condition.op = Condition::Op::Contains;
+        out.condition.expected = json.value("match").toString();
+        if (out.condition.expected.isEmpty()) {
+            *error = QObject::tr("match 不能是空的");
+            return false;
+        }
+        return true;
+    }
+    if (!json.contains("condition")) {
+        *error = allowMatch ? QObject::tr("缺少等待条件：match、expr 或 extract + condition")
+                            : QObject::tr("缺少判断条件 condition 或 expr");
+        return false;
+    }
+    if (!Extract::fromJson(json.value("extract").toObject(), out.extract, &detail)) {
+        *error = QObject::tr("提取方式：%1").arg(detail);
+        return false;
+    }
+    if (!Condition::fromJson(json.value("condition").toObject(), out.condition, &detail)) {
+        *error = QObject::tr("条件：%1").arg(detail);
+        return false;
+    }
+    return true;
+}
+
 // 读一串步骤(流程的 steps，或者 if 的 then / else)
 bool stepsFromJson(const QJsonArray &array, std::vector<Step> &out, const QString &where, QString *error)
 {
@@ -173,28 +210,38 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
                 if (step.extract.isChannel())
                     return fail(QObject::tr("表达式 expr 不能与「通道数值」取值同时使用；判断通道请在表达式中使用 ch(\"通道名\")"));
             }
+            if (json.contains("and") || json.contains("or"))
+                return fail(QObject::tr("expr 不能与 and / or 同时使用"));
             return true;
         }
-        if (allowVariable) {
-            step.variable = json.value("variable").toString().trimmed();
-            if (!step.variable.isEmpty() && !isValidVariableName(step.variable))
-                return fail(QObject::tr("variable「%1」只能用字母、数字、下划线，不能以数字开头").arg(step.variable));
-        }
-        if (allowMatch && json.contains("match")) {
-            step.extract = Extract();  // 整行
-            step.condition.op = Condition::Op::Contains;
-            step.condition.expected = json.value("match").toString();
-            if (step.condition.expected.isEmpty())
-                return fail(QObject::tr("match 不能是空的"));
+        Check first;
+        if (!readOneCheck(json, first, allowMatch, allowVariable, &detail))
+            return fail(detail);
+        step.variable = first.variable;
+        step.extract = first.extract;
+        step.condition = first.condition;
+        // 组合条件："and": [...](全部满足) 或 "or": [...](任一满足)，每一项的写法跟上面这个条件一样
+        const bool hasAnd = json.contains("and");
+        const bool hasOr = json.contains("or");
+        if (!hasAnd && !hasOr)
             return true;
+        if (hasAnd && hasOr)
+            return fail(QObject::tr("and 和 or 只能写一种：同一组条件要么全部满足，要么任一满足"));
+        step.anyCheck = hasOr;
+        const QJsonValue list = json.value(hasOr ? "or" : "and");
+        const QJsonArray items = list.toArray();
+        if (!list.isArray() || items.isEmpty())
+            return fail(QObject::tr("%1 须为非空的条件数组").arg(hasOr ? "or" : "and"));
+        if (items.size() + 1 > Step::kMaxChecks)
+            return fail(QObject::tr("一组条件最多 %1 个").arg(Step::kMaxChecks));
+        for (qsizetype i = 0; i < items.size(); ++i) {
+            if (!items.at(i).isObject())
+                return fail(QObject::tr("%1 的第 %2 项须为条件对象").arg(hasOr ? "or" : "and").arg(i + 1));
+            Check more;
+            if (!readOneCheck(items.at(i).toObject(), more, allowMatch, allowVariable, &detail))
+                return fail(QObject::tr("%1 的第 %2 项：%3").arg(hasOr ? "or" : "and").arg(i + 1).arg(detail));
+            step.moreChecks.push_back(std::move(more));
         }
-        if (!json.contains("condition"))
-            return fail(allowMatch ? QObject::tr("缺少等待条件：match、expr 或 extract + condition")
-                                   : QObject::tr("缺少判断条件 condition 或 expr"));
-        if (!Extract::fromJson(json.value("extract").toObject(), step.extract, &detail))
-            return fail(QObject::tr("提取方式：%1").arg(detail));
-        if (!Condition::fromJson(json.value("condition").toObject(), step.condition, &detail))
-            return fail(QObject::tr("条件：%1").arg(detail));
         return true;
     };
 
@@ -227,8 +274,9 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     }
     case Type::Wait: {
         if (json.contains("bytes")) {  // 按字节等：不看 match、extract、condition、expr
-            if (json.contains("match") || json.contains("condition") || json.contains("expr"))
-                return fail(QObject::tr("bytes(按字节等)和 match / condition / expr(按行等)只能写一种"));
+            if (json.contains("match") || json.contains("condition") || json.contains("expr") || json.contains("and")
+                || json.contains("or"))
+                return fail(QObject::tr("bytes(按字节等)和 match / condition / expr / and / or(按行等)只能写一种"));
             step.bytes = json.value("bytes").toString().trimmed();
             // 有不带类型的 ${变量}(按文字换的)：运行到这一步换完再查
             if (!BytePattern::hasUntypedVariable(step.bytes) && !BytePattern::parse(step.bytes, nullptr, &detail))
@@ -483,6 +531,49 @@ bool Step::fromJson(const QJsonObject &json, Step &out, const QString &where, QS
     return true;
 }
 
+QJsonObject Check::toJson() const
+{
+    QJsonObject json;
+    if (!variable.isEmpty())
+        json.insert("variable", variable);
+    json.insert("extract", extract.toJson());
+    json.insert("condition", condition.toJson());
+    return json;
+}
+
+std::vector<Check> Step::checks() const
+{
+    std::vector<Check> all;
+    all.reserve(moreChecks.size() + 1);
+    all.push_back(Check{variable, extract, condition});
+    all.insert(all.end(), moreChecks.begin(), moreChecks.end());
+    return all;
+}
+
+bool Step::hasLineCheck() const
+{
+    if (variable.isEmpty() && !extract.isChannel())
+        return true;
+    return std::any_of(moreChecks.begin(), moreChecks.end(), [](const Check &c) { return c.isLine(); });
+}
+
+bool Step::hasChannelCheck() const
+{
+    if (variable.isEmpty() && extract.isChannel())
+        return true;
+    return std::any_of(moreChecks.begin(), moreChecks.end(), [](const Check &c) { return c.isChannel(); });
+}
+
+void Step::writeMoreChecks(QJsonObject &json) const
+{
+    if (moreChecks.empty())
+        return;
+    QJsonArray items;
+    for (const Check &check : moreChecks)
+        items.append(check.toJson());
+    json.insert(anyCheck ? "or" : "and", items);
+}
+
 QJsonObject Step::toJson() const
 {
     QJsonObject json{{"type", stepTypeName(type)}};
@@ -515,6 +606,7 @@ QJsonObject Step::toJson() const
         } else {
             json.insert("extract", extract.toJson());
             json.insert("condition", condition.toJson());
+            writeMoreChecks(json);
         }
         json.insert("timeoutMs", timeoutMs);
         if (retries > 0)
@@ -541,6 +633,7 @@ QJsonObject Step::toJson() const
                 json.insert("variable", variable);
             json.insert("extract", extract.toJson());
             json.insert("condition", condition.toJson());
+            writeMoreChecks(json);
         }
         json.insert("then", stepsToJson(thenSteps));
         json.insert("else", stepsToJson(elseSteps));
@@ -562,6 +655,7 @@ QJsonObject Step::toJson() const
                 cond.insert("condition", condition.toJson());
                 if (!variable.isEmpty())
                     cond.insert("variable", variable);
+                writeMoreChecks(cond);
             }
             json.insert(whileMode ? "while" : "until", cond);
         }

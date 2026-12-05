@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QSpinBox;
+class CheckGroupEditor;
 class CommandStore;
 class FileStore;
 class MatchEditor;
@@ -76,6 +77,7 @@ private:
     Automation::Variables m_variables;  // 发送预览时把变量换成现在的值
     QLabel *m_preview = nullptr;     // 发送：实际发哪些字节
     MatchEditor *m_match = nullptr;  // 等待、判断
+    CheckGroupEditor *m_more = nullptr;  // 等待、判断、循环：组合条件(第一个条件之外的)
     QLineEdit *m_expr = nullptr;     // 等待、判断、循环：JS 布尔表达式
     QLabel *m_exprNote = nullptr;
     QComboBox *m_waitKind = nullptr;  // 等待：等一行文字 / 等字节(二进制应答) / 表达式条件

@@ -106,6 +106,17 @@ QString formatCheck(const Extract &ext, const Condition &cond)
     return parts.join(QLatin1Char(' '));
 }
 
+// 一组条件：条件 and 条件 …(全部满足)或 条件 or 条件 …(任一满足)；判断变量的条件前面写 var 变量名
+QString formatChecks(const Step &step)
+{
+    QStringList parts;
+    for (const Check &check : step.checks()) {
+        const QString prefix = check.variable.isEmpty() ? QString() : QStringLiteral("var %1 ").arg(check.variable);
+        parts.append(prefix + formatCheck(check.extract, check.condition));
+    }
+    return parts.join(step.anyCheck ? QStringLiteral(" or ") : QStringLiteral(" and "));
+}
+
 QString formatTransferOptions(const TransferOptions &opt)
 {
     const QJsonObject json = opt.toJson();
@@ -180,7 +191,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                 if (!ext.isEmpty())
                     line += QStringLiteral(" extract %1").arg(ext);
             } else {
-                line += formatCheck(step.extract, step.condition);
+                line += formatChecks(step);
             }
             line += QStringLiteral(" timeout %1").arg(formatDuration(step.timeoutMs));
             if (step.retries > 0) {
@@ -200,11 +211,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
             auto formatIfCond = [](const Step &s) {
                 if (!s.expression.isEmpty())
                     return QStringLiteral("expr(%1)").arg(s.expression);
-                QString cond;
-                if (!s.variable.isEmpty())
-                    cond += QStringLiteral("var %1 ").arg(s.variable);
-                cond += formatCheck(s.extract, s.condition);
-                return cond;
+                return formatChecks(s);
             };
             lines.append(QStringLiteral("%1if %2 {").arg(prefix, formatIfCond(step)));
             formatSteps(step.thenSteps, indent + 1, lines);
@@ -232,9 +239,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                 if (!step.expression.isEmpty()) {
                     head += QStringLiteral("expr(%1)").arg(step.expression);
                 } else {
-                    if (!step.variable.isEmpty())
-                        head += QStringLiteral("var %1 ").arg(step.variable);
-                    head += formatCheck(step.extract, step.condition);
+                    head += formatChecks(step);
                 }
                 if (step.times > 0)
                     head += QStringLiteral(" max %1").arg(step.times);
@@ -247,9 +252,7 @@ void formatSteps(const std::vector<Step> &steps, int indent, QStringList &lines)
                     if (!step.expression.isEmpty()) {
                         head += QStringLiteral("expr(%1)").arg(step.expression);
                     } else {
-                        if (!step.variable.isEmpty())
-                            head += QStringLiteral("var %1 ").arg(step.variable);
-                        head += formatCheck(step.extract, step.condition);
+                        head += formatChecks(step);
                     }
                 }
             }

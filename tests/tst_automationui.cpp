@@ -2,6 +2,7 @@
 // 引擎的检查在 tst_automation 里测；这里只测界面有没有把填的内容正确地拼成配置
 #include <QApplication>
 #include <QComboBox>
+#include <QToolButton>
 #include <QDialogButtonBox>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -35,6 +36,7 @@ private slots:
     void transferByTagVariable();
     void transferLegacyOptions();
     void waitForBytes();
+    void conditionGroupForm();
     void recordColumns();
     void callStepParameters();
     void exprWhileAndReturnUi();
@@ -134,6 +136,52 @@ void TestAutomationUi::waitForBytes()
     bytes->setText(QStringLiteral("7"));
     bytes->setText(QStringLiteral("XYZ"));
     QVERIFY(!okButton(&dialog)->isEnabled());
+}
+
+// 组合条件：「＋ 添加条件」加一个判断变量的条件，选「任一满足」；带组合条件的步骤打开后原样保留
+void TestAutomationUi::conditionGroupForm()
+{
+    Step step;
+    step.type = Step::Type::If;
+    step.variable = QStringLiteral("V");
+    step.condition.op = Automation::Condition::Op::Greater;
+    step.condition.expected = QStringLiteral("3");
+    StepDialog dialog(step, {}, {}, nullptr, nullptr, {{"V", "1"}, {"MODE", "auto"}});
+    auto *add = dialog.findChild<QToolButton *>(QStringLiteral("addCheck"));
+    auto *mode = dialog.findChild<QComboBox *>(QStringLiteral("checkGroupMode"));
+    QVERIFY(add && mode);
+    add->click();
+    auto *source = dialog.findChild<QComboBox *>(QStringLiteral("checkGroupSource"));
+    auto *variable = dialog.findChild<QComboBox *>(QStringLiteral("checkGroupVariable"));
+    QVERIFY(source && variable);
+    source->setCurrentIndex(1);
+    variable->setCurrentText(QString());
+    QVERIFY(!okButton(&dialog)->isEnabled());  // 判断变量却没选变量
+    variable->setCurrentText(QStringLiteral("MODE"));
+    mode->setCurrentIndex(1);
+    QVERIFY(okButton(&dialog)->isEnabled());
+    Step result = dialog.step();
+    QCOMPARE(result.moreChecks.size(), size_t(1));
+    QCOMPARE(result.moreChecks[0].variable, QStringLiteral("MODE"));
+    QVERIFY(result.anyCheck);
+
+    // 再打开：条件和组合方式都在；删掉它就回到单个条件
+    StepDialog again(result, {}, {}, nullptr, nullptr, {});
+    QCOMPARE(again.findChild<QComboBox *>(QStringLiteral("checkGroupMode"))->currentIndex(), 1);
+    QCOMPARE(again.step().moreChecks.size(), size_t(1));
+    auto *remove = again.findChild<QToolButton *>(QStringLiteral("closeButton"));
+    QVERIFY(remove);
+    remove->click();
+    QVERIFY(okButton(&again)->isEnabled());
+    QVERIFY(again.step().moreChecks.empty());
+
+    // 等待：没有「判断对象」(只看设备一行或通道)
+    Step wait;
+    wait.type = Step::Type::Wait;
+    StepDialog waitDialog(wait, {}, {}, nullptr, nullptr, {});
+    waitDialog.findChild<QToolButton *>(QStringLiteral("addCheck"))->click();
+    QVERIFY(!waitDialog.findChild<QComboBox *>(QStringLiteral("checkGroupSource")));
+    QCOMPARE(waitDialog.step().moreChecks.size(), size_t(1));
 }
 
 // 记录到表格：每行一列「列名 = 值」

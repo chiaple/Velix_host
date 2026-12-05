@@ -519,6 +519,44 @@ private:
         return true;
     }
 
+    // 一组条件：条件 [and 条件 ...] 或 条件 [or 条件 ...]。allowVariable：每个条件前可写 var 变量名
+    bool parseChecks(Step *step, bool allowVariable)
+    {
+        QString joiner;
+        int count = 0;
+        for (;;) {
+            Check check;
+            if (allowVariable && consumeIdent(QStringLiteral("var"))) {
+                if (!readIdent(&check.variable, QObject::tr("变量名")))
+                    return false;
+            }
+            if (!parseCheck(&check.extract, &check.condition))
+                return false;
+            if (++count > Step::kMaxChecks)
+                return fail(peek().line, QObject::tr("一组条件最多 %1 个").arg(Step::kMaxChecks));
+            if (count == 1) {
+                step->variable = check.variable;
+                step->extract = check.extract;
+                step->condition = check.condition;
+            } else {
+                step->moreChecks.push_back(std::move(check));
+            }
+            QString word;
+            if (peekIdent(QStringLiteral("and")))
+                word = QStringLiteral("and");
+            else if (peekIdent(QStringLiteral("or")))
+                word = QStringLiteral("or");
+            else
+                break;
+            if (!joiner.isEmpty() && word != joiner)
+                return fail(peek().line, QObject::tr("同一组条件里 and 和 or 不能混用，请改用嵌套的判断"));
+            next();
+            joiner = word;
+        }
+        step->anyCheck = joiner == QLatin1String("or");
+        return true;
+    }
+
     bool parseOnFail(bool *continueOnFail)
     {
         if (!consumeIdent(QStringLiteral("on_fail")))
@@ -592,7 +630,7 @@ private:
                     return false;
             }
         } else {
-            if (!parseCheck(&step->extract, &step->condition))
+            if (!parseChecks(step, false))
                 return false;
         }
         for (;;) {
@@ -774,11 +812,7 @@ private:
         if (peek().kind == Token::Kind::Expr) {
             step->expression = next().text;
         } else {
-            if (consumeIdent(QStringLiteral("var"))) {
-                if (!readIdent(&step->variable, QObject::tr("变量名")))
-                    return false;
-            }
-            if (!parseCheck(&step->extract, &step->condition))
+            if (!parseChecks(step, true))
                 return false;
         }
         if (!expectSymbol(QStringLiteral("{")))
@@ -916,11 +950,7 @@ private:
             if (peek().kind == Token::Kind::Expr) {
                 step->expression = next().text;
             } else {
-                if (consumeIdent(QStringLiteral("var"))) {
-                    if (!readIdent(&step->variable, QObject::tr("变量名")))
-                        return false;
-                }
-                if (!parseCheck(&step->extract, &step->condition))
+                if (!parseChecks(step, true))
                     return false;
             }
             if (consumeIdent(QStringLiteral("max"))) {
@@ -943,11 +973,7 @@ private:
                 if (peek().kind == Token::Kind::Expr) {
                     step->expression = next().text;
                 } else {
-                    if (consumeIdent(QStringLiteral("var"))) {
-                        if (!readIdent(&step->variable, QObject::tr("变量名")))
-                            return false;
-                    }
-                    if (!parseCheck(&step->extract, &step->condition))
+                    if (!parseChecks(step, true))
                         return false;
                 }
             }

@@ -22,6 +22,18 @@ namespace Automation {
 QStringList logLevels();
 bool isValidLogLevel(const QString &level);
 
+// 组合条件里的一个条件：取值(最近一行 / 通道 / 变量) + 判断
+struct Check
+{
+    QString variable;  // 非空：判断这个变量的值(If、Repeat 才能用)
+    Extract extract;
+    Condition condition;
+
+    bool isChannel() const { return variable.isEmpty() && extract.isChannel(); }
+    bool isLine() const { return variable.isEmpty() && !extract.isChannel(); }  // 看设备发来的一行
+    QJsonObject toJson() const;
+};
+
 struct Step
 {
     enum class Type {
@@ -62,6 +74,16 @@ struct Step
     // Wait、If、Repeat 的 until / while
     Extract extract;
     Condition condition;
+    // 组合条件(Wait、If、Repeat 的 until / while)：上面这一个之外再加的条件。
+    // anyCheck 为 false：全部满足才算满足(并且)；true：任一满足即可(或者)
+    std::vector<Check> moreChecks;
+    bool anyCheck = false;
+    static constexpr int kMaxChecks = 16;  // 一个组合里最多几个条件(含第一个)
+    // 全部条件，第一个是 variable / extract / condition
+    std::vector<Check> checks() const;
+    bool hasLineCheck() const;     // 有看设备一行的条件
+    bool hasChannelCheck() const;  // 有看通道数值的条件
+    void writeMoreChecks(QJsonObject &json) const;  // 有组合条件时写 "and" / "or"
     // Wait、If、Repeat：JavaScript 布尔表达式（非空时优先按表达式求值，支持 &&、||、!、line、变量名、ch("通道")）
     QString expression;
     // If、Repeat 的 until / while：判断这个变量的值，而不是"最近等到的那一行"。空 = 判断那一行

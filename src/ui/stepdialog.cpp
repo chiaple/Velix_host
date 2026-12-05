@@ -32,6 +32,7 @@
 #include "data/filestore.h"
 #include "ui/loglevel.h"
 #include "ui/lineending.h"
+#include "ui/checkgroupeditor.h"
 #include "ui/matcheditor.h"
 #include "ui/soundplayer.h"
 #include "ui/theme.h"
@@ -138,6 +139,13 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         connect(m_checkSource, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
         connect(m_checkVariable, &QComboBox::currentTextChanged, this, &StepDialog::refresh);
     };
+    // 组合条件：第一个条件之外再加的(等待只看设备一行 / 通道，判断、循环还可以判断变量)
+    auto addMoreChecks = [&](bool allowVariable) {
+        m_more = new CheckGroupEditor(allowVariable, variableNames, allVariables, this);
+        m_more->setChecks(step.moreChecks, step.anyCheck);
+        m_form->addRow(m_more);
+        connect(m_more, &CheckGroupEditor::changed, this, &StepDialog::refresh);
+    };
     // 跳到哪一步：列出流程里写了备注名的步骤，也可以手打
     auto makeGotoBox = [&] {
         m_gotoTarget = new QComboBox(this);
@@ -239,6 +247,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
             HelpText::attach(note);
             addCheckSource();
             m_form->addRow(m_match);
+            addMoreChecks(true);
             break;
         }
         m_timeout = msSpin(step.timeoutMs, 1, this);
@@ -278,6 +287,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
 
         m_form->addRow(tr("等待内容"), m_waitKind);
         m_form->addRow(m_match);
+        addMoreChecks(false);
         m_form->addRow(tr("字节"), m_bytes);
         m_form->addRow(QString(), m_bytesNote);
         m_form->addRow(tr("表达式"), m_expr);
@@ -322,6 +332,7 @@ StepDialog::StepDialog(const Step &step, const QList<Flow> &flows, const QString
         m_form->addRow(tr("最大次数"), m_times);
         addCheckSource();
         m_form->addRow(m_match);
+        addMoreChecks(true);
         m_form->addRow(note);
         connect(m_times, &QSpinBox::valueChanged, this, &StepDialog::refresh);
         connect(m_repeatMode, &QComboBox::currentIndexChanged, this, &StepDialog::refresh);
@@ -883,6 +894,17 @@ QJsonObject StepDialog::buildJson() const
 {
     // 从原来那一步的配置开始改：判断步骤的 then / else 分支就原样带上了
     QJsonObject json = m_step.toJson();
+    // 组合条件：填好的条件写成 "and" / "or"(填得不对的不写，refresh 里先报错)
+    auto insertMoreChecks = [this](QJsonObject &target) {
+        std::vector<Automation::Check> more;
+        bool any = false;
+        if (!m_more || !m_more->value(&more, &any, nullptr) || more.empty())
+            return;
+        QJsonArray items;
+        for (const Automation::Check &check : more)
+            items.append(check.toJson());
+        target.insert(any ? "or" : "and", items);
+    };
     const QString id = m_id->text().trimmed();
     if (id.isEmpty())
         json.remove("id");
@@ -919,6 +941,8 @@ QJsonObject StepDialog::buildJson() const
         json.remove("extract");
         json.remove("condition");
         json.remove("variable");
+        json.remove("and");
+        json.remove("or");
         if (m_step.type == Step::Type::Wait && m_waitKind && m_waitKind->currentIndex() == 1) {  // 按字节等
             json.insert("bytes", m_bytes->text().trimmed());
         } else if ((m_step.type == Step::Type::Wait && m_waitKind && m_waitKind->currentIndex() == 2)
@@ -931,6 +955,7 @@ QJsonObject StepDialog::buildJson() const
             }
             if (m_step.type == Step::Type::If && m_checkSource->currentIndex() == 1)
                 json.insert("variable", m_checkVariable->currentText().trimmed());
+            insertMoreChecks(json);
         }
         if (m_step.type == Step::Type::If)
             break;
@@ -968,6 +993,7 @@ QJsonObject StepDialog::buildJson() const
                 }
                 if (m_checkSource->currentIndex() == 1)
                     cond.insert("variable", m_checkVariable->currentText().trimmed());
+                insertMoreChecks(cond);
             }
             json.insert(mode == 2 ? "while" : "until", cond);
         }
@@ -1192,6 +1218,8 @@ void StepDialog::refresh()
         m_form->setRowVisible(m_expr, checkingRepeat && checkExpr);
         m_form->setRowVisible(m_exprNote, checkingRepeat && checkExpr && HelpText::shown());
         m_form->setRowVisible(m_match, checkingRepeat && !checkExpr);
+        if (m_more)
+            m_form->setRowVisible(m_more, checkingRepeat && !checkExpr);
         if (m_repeatMode && m_repeatMode->currentIndex() == 0 && m_times->value() == 0)
             error = tr("选择「不限次数」时须设置循环条件（until 或 while），否则无法终止");
         if (checkingRepeat && checkExpr && m_expr->text().trimmed().isEmpty() && error.isEmpty())
@@ -1207,6 +1235,7 @@ void StepDialog::refresh()
     const bool waitExpr = m_waitKind && m_waitKind->currentIndex() == 2;
     if (m_waitKind) {
         m_form->setRowVisible(m_match, !waitBytes && !waitExpr);
+        m_form->setRowVisible(m_more, !waitBytes && !waitExpr);
         m_form->setRowVisible(m_bytes, waitBytes);
         m_form->setRowVisible(m_bytesNote, waitBytes && HelpText::shown());
         m_form->setRowVisible(m_expr, waitExpr);
@@ -1221,6 +1250,8 @@ void StepDialog::refresh()
     }
     if (m_match && !waitBytes && !waitExpr && !checkExpr && error.isEmpty() && checkingRepeat)
         m_match->value(nullptr, nullptr, &error);
+    if (m_more && !waitBytes && !waitExpr && !checkExpr && error.isEmpty() && checkingRepeat)
+        m_more->value(nullptr, nullptr, &error);
 
     // 上面那些常见的先用好懂的话说；其余交给引擎自己的检查
     Step parsed;

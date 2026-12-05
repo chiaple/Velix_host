@@ -60,11 +60,13 @@ void collectStructuralInSteps(const std::vector<Step> &steps, QSet<QString> &nam
         if (step.type == Step::Type::Goto || (step.type == Step::Type::Wait && !step.gotoTarget.isEmpty()))
             record(step.gotoTarget);
         if (step.type == Step::Type::Wait || step.type == Step::Type::If || step.type == Step::Type::Repeat) {
-            record(step.extract.keyword);
-            record(step.extract.delimiter);
-            record(step.extract.pattern);
-            record(step.extract.path);
-            record(step.extract.channel);
+            for (const Check &check : step.checks()) {
+                record(check.extract.keyword);
+                record(check.extract.delimiter);
+                record(check.extract.pattern);
+                record(check.extract.path);
+                record(check.extract.channel);
+            }
         }
         collectStructuralInSteps(step.thenSteps, names);
         collectStructuralInSteps(step.elseSteps, names);

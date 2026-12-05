@@ -179,7 +179,7 @@ private:
 
     void enterScope(Frame &frame, const Flow &flow, const QHash<QString, QString> &args);
     bool isScoped(const QString &name) const;
-    Extract resolvedExtract(const Step &step) const;
+    Extract resolvedExtract(const Extract &extract) const;  // 提取方式里的 ${变量} 换成值
     void advance();
     void execute(const Step &step);
     void startWaitAttempt();
@@ -190,9 +190,16 @@ private:
     QString expand(const QString &text) const;  // 把 ${名字} 换成运行中变量现在的值
     // if / until / while / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
     // 取值方式是 channel 时不看 line，读通道 frame 那一帧的值(负数 = 最新)
-    Evaluation check(const Step &step, const QString &line, qint64 frame = -1) const;
+    // line 为 nullptr：来的是一帧数据、没有新的一行，看设备一行的条件算不满足，这一帧没有有效值的通道条件也不满足
+    Evaluation check(const Check &check, const QString *line, qint64 frame = -1) const;
+    // 组合条件(全部满足 / 任一满足)。满足时 matchedIndex 是第一个满足的条件在 step.checks() 里的序号(等待存值用)
+    bool checkAll(const Step &step, const QString *line, qint64 frame = -1, int *matchedIndex = nullptr) const;
+    // 等待按行等到了：存进 saveAs 的值(第 index 个条件取到的那部分)
+    QString waitValue(const Step &step, const QString &line, int index) const;
     // 统一判断入口：若 step.expression 非空则按 JS 布尔表达式求值，否则走 check()；返回 false 表示表达式出错
     bool evaluateCondition(const Step &step, const QString &line, bool *matched, QString *error, qint64 frame = -1);
+    // 等待步骤收到一行时的判断：跟 evaluateCondition 一样，另外给出第一个满足的条件的序号
+    bool evaluateWait(const Step &step, const QString &line, bool *matched, int *index, QString *error);
     // 等待步骤等到了：shown 写进日志，value 是取到的值(存进 saveAs 的变量)
     void waitMatched(const QString &shown, const QString &value);
     bool tryConsumeBytes(const QByteArray &data);

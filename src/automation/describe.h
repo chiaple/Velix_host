@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QString>
 
 #include "automation/flow.h"
@@ -30,6 +32,8 @@ QString describeCheck(const Extract &extract, const Condition &condition);
 // 运行中才有值的(${…} 还在)跳过。每条写成「传 Flash 固件：这台电脑上找不到「PINE…」」，没问题返回空
 QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files);
 
+// 步骤的全部条件(组合条件用「并且」/「或者」连起来)。valueOf 给出变量现在的值时，判断变量的条件写成「变量 N(3) …」
+QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf = {});
 // 等待步骤等什么：按字节等是「字节 AA 55 ?? 00」，按行等跟 describeCheck 一样
 QString describeWait(const Step &step);
 

@@ -33,7 +33,8 @@ const QSet<QString> &keywords()
         QStringLiteral("contains"),  QStringLiteral("not_contains"), QStringLiteral("matches"),
         QStringLiteral("after"),     QStringLiteral("split"),       QStringLiteral("fixed"),
         QStringLiteral("regex"),     QStringLiteral("json"),        QStringLiteral("channel"),
-        QStringLiteral("delim"),     QStringLiteral("extract"),
+        QStringLiteral("delim"),     QStringLiteral("extract"),     QStringLiteral("and"),
+        QStringLiteral("or"),
     };
     return words;
 }
