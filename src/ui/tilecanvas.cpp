@@ -1,7 +1,6 @@
 #include "ui/tilecanvas.h"
 
 #include <QCloseEvent>
-#include <QCursor>
 #include <QEasingCurve>
 #include <QGuiApplication>
 #include <QLabel>
@@ -129,8 +128,8 @@ QList<QRect> TileCanvas::occupiedExcept(const Tile *tile) const
 {
     QList<QRect> occupied;
     for (Tile *other : m_tiles) {
-        if (other != tile && !m_floating.contains(other))
-            occupied.append(other->gridRect());
+        if (other != tile)
+            occupied.append(other->gridRect());  // 独立窗口里的控件在原处留着占位
     }
     return occupied;
 }
@@ -171,17 +170,14 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
     });
     connect(tile, &Tile::handleDragMoved, this, [this](const QPoint &pos) {
         if (m_floatingMove) {
-            if (QWidget *floating = m_floating.value(m_floatingMove))
-                floating->move(pos - m_grabOffset);
+            moveFloating(pos);
         } else if (m_dragMode != DragMode::None) {
             updateDrag(pos);
         }
     });
     connect(tile, &Tile::handleDragFinished, this, [this] {
         if (m_floatingMove) {
-            QMouseEvent release(QEvent::MouseButtonRelease, QPointF(), QPointF(QCursor::pos()), Qt::LeftButton,
-                                Qt::NoButton, Qt::NoModifier);
-            floatingMouse(m_floatingMove, &release, QCursor::pos());
+            finishFloatingMove();
         } else if (m_dragMode != DragMode::None) {
             endDrag();
         }
@@ -200,8 +196,10 @@ void TileCanvas::addTile(Tile *tile, QRect cells, bool record)
 
 void TileCanvas::removeTile(Tile *tile)
 {
-    if (m_floatingMove == tile)
+    if (m_floatingMove == tile) {
         m_floatingMove = nullptr;
+        m_floatingPreview = false;
+    }
     if (QWidget *window = m_floating.take(tile)) {
         // 在独立窗口里关掉：控件拿回画布(藏着，撤销时照常放回格子)，窗口删掉
         tile->hide();
@@ -310,7 +308,7 @@ bool TileCanvas::arrangeTiles(const QList<QPair<Tile *, QRect>> &placements, boo
     }
     QList<QRect> occupied;
     for (Tile *other : m_tiles) {
-        if (!targeted.contains(other) && !m_floating.contains(other))
+        if (!targeted.contains(other))
             occupied.append(other->gridRect());
     }
 
@@ -514,6 +512,26 @@ void TileCanvas::paintEvent(QPaintEvent *)
         painter.setPen(hintColor());
         painter.drawText(rect(), Qt::AlignCenter, tr("空白页面\n右键空白处，或者点上面的「工作台」菜单放控件"));
         return;
+    }
+
+    // 独立窗口里的控件在原处的占位：虚线框 + 名称
+    for (auto it = m_floating.cbegin(); it != m_floating.cend(); ++it) {
+        const QRectF box = QRectF(cellsToPixels(it.key()->gridRect())).adjusted(1, 1, -1, -1);
+        painter.setPen(QPen(hintColor(), 1.2, Qt::DashLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(box, 10, 10);
+        painter.drawText(box.adjusted(8, 8, -8, -8), Qt::AlignCenter | Qt::TextWordWrap,
+                         tr("「%1」已在独立窗口中\n双击放回工作台").arg(it.key()->title()));
+    }
+
+    if (m_floatingMove && m_floatingPreview) {
+        // 独立窗口拖到页面上：松手会落到哪
+        const QColor color = previewOkColor();
+        QColor fill = color;
+        fill.setAlpha(40);
+        painter.setPen(QPen(color, 1.5, Qt::DashLine));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(cellsToPixels(m_preview)).adjusted(1, 1, -1, -1), 8, 8);
     }
 
     if (m_dragMode == DragMode::None)
@@ -810,36 +828,61 @@ bool TileCanvas::floatingMouse(QObject *watched, QMouseEvent *mouse, const QPoin
     }
     if (!m_floatingMove)
         return false;
-    QWidget *floating = m_floating.value(m_floatingMove);
-    if (!floating) {
-        m_floatingMove = nullptr;
-        return false;
-    }
     if (type == QEvent::MouseMove) {
-        floating->move(global - m_grabOffset);
+        moveFloating(global);
         return true;
     }
     if (type == QEvent::MouseButtonRelease) {
-        Tile *tile = m_floatingMove;
-        m_floatingMove = nullptr;
-        floating->unsetCursor();
-        const QPoint local = mapFromGlobal(global);
-        const bool overPage = isVisible() && !m_layoutLocked && window()->frameGeometry().contains(global)
-            && visibleRegion().contains(local);
-        if (overPage) {
-            // 落点：窗口左上角对应的格子
-            const QPoint topLeft = mapFromGlobal(global - m_grabOffset);
-            const QPoint cell = cellAt(QPoint(qMax(0, topLeft.x() - kGap / 2), qMax(0, topLeft.y() - kGap / 2)));
-            QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(tile), cell] {
-                if (!guarded || !m_floating.contains(guarded))
-                    return;
-                guarded->setGridRect(QRect(cell, guarded->gridRect().size()));
-                dockTile(guarded);
-            });
-        }
+        finishFloatingMove();
         return true;
     }
     return false;
+}
+
+// 挪独立窗口；在这一页上面时算出落点(先跟邻居吸附对齐，再找最近的空位，它自己的占位也能落)
+void TileCanvas::moveFloating(const QPoint &global)
+{
+    QWidget *floating = m_floating.value(m_floatingMove);
+    if (!floating)
+        return;
+    floating->move(global - m_grabOffset);
+    const QRect oldPreview = m_floatingPreview ? cellsToPixels(m_preview).adjusted(-2, -2, 2, 2) : QRect();
+    const QPoint local = mapFromGlobal(global);
+    m_floatingPreview = isVisible() && !m_layoutLocked && window()->frameGeometry().contains(global)
+        && visibleRegion().contains(local);
+    if (m_floatingPreview) {
+        const double column = columnWidth();
+        const QSize size = m_floatingMove->gridRect().size();
+        const QList<QRect> occupied = occupiedExcept(m_floatingMove);
+        const QPoint topLeft = mapFromGlobal(floating->pos());
+        const QPointF desired((topLeft.x() - kGap / 2) / column, double(topLeft.y() - kGap / 2) / kRowHeight);
+        const QSizeF threshold(kSnapPixels / column, kSnapPixels / kRowHeight);
+        const QPoint snapped = GridPlacement::snapMove(desired, size, occupied, kColumns, threshold);
+        m_preview = GridPlacement::nearestFree(QRect(snapped, size), occupied, kColumns, QSizeF(column, kRowHeight));
+    }
+    update(oldPreview | (m_floatingPreview ? cellsToPixels(m_preview).adjusted(-2, -2, 2, 2) : QRect()));
+}
+
+// 松手：在这一页上面就放回工作台，落在落点框的位置；不然窗口留在松手的地方
+void TileCanvas::finishFloatingMove()
+{
+    Tile *tile = m_floatingMove;
+    const bool dock = m_floatingPreview;
+    const QRect cells = m_preview;
+    m_floatingMove = nullptr;
+    m_floatingPreview = false;
+    if (QWidget *floating = m_floating.value(tile))
+        floating->unsetCursor();
+    update();
+    if (!dock)
+        return;
+    // 还在独立窗口里控件的松手事件里：换窗口放到事件处理完之后
+    QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(tile), cells] {
+        if (!guarded || !m_floating.contains(guarded))
+            return;
+        guarded->setGridRect(cells);
+        dockTile(guarded);
+    });
 }
 
 void TileCanvas::startFloatingMove(Tile *tile, const QPoint &global)
@@ -918,9 +961,11 @@ void TileCanvas::dockTile(Tile *tile)
     QWidget *floating = m_floating.take(tile);
     if (!floating)
         return;
-    if (m_floatingMove == tile)
+    if (m_floatingMove == tile) {
         m_floatingMove = nullptr;
-    // 回到原来的格子；那里被别的控件占了就找最近的空位
+        m_floatingPreview = false;
+    }
+    // 回到原来的格子(占位一直留着；被布局操作挤掉了才另找空位)；那里被别的控件占了就找最近的空位
     QRect cells = tile->gridRect();
     const QList<QRect> occupied = occupiedExcept(tile);
     if (!GridPlacement::isFree(cells, occupied, kColumns)) {
@@ -935,6 +980,21 @@ void TileCanvas::dockTile(Tile *tile)
     floating->deleteLater();
     layoutTiles();
     update();
+}
+
+void TileCanvas::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    // 双击占位：放回工作台
+    for (auto it = m_floating.cbegin(); it != m_floating.cend(); ++it) {
+        if (!m_layoutLocked && cellsToPixels(it.key()->gridRect()).contains(event->position().toPoint())) {
+            QTimer::singleShot(0, this, [this, guarded = QPointer<Tile>(it.key())] {
+                if (guarded)
+                    dockTile(guarded);
+            });
+            return;
+        }
+    }
+    QWidget::mouseDoubleClickEvent(event);
 }
 
 void TileCanvas::dockAll()

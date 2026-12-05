@@ -612,6 +612,7 @@
  "「%1」少了右括号 }": "\"%1\" is missing the closing }",
  "「%1」尚未传输完成": "\"%1\" hasn't finished transferring",
  "「%1」尚未填写新值": "No new value entered for \"%1\"",
+ "「%1」已在独立窗口中\n双击放回工作台": "\"%1\" is open in a separate window\nDouble-click to return it to the workspace",
  "「%1」已经打在「%2」上了": "\"%1\" is already on \"%2\"",
  "「%1」既是波形通道又是静态通道，换个名字": "\"%1\" is both a waveform channel and a static channel; rename one",
  "「%1」是 0%，这个颜色现在看不见：把上面的「%1」往右拉": "\"%1\" is 0%, so this color is invisible now: drag \"%1\" above to the right",

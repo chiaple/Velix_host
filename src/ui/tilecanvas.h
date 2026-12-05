@@ -23,8 +23,8 @@ class QUndoStack;
 //   - 按住控件右下角把手拖动：改大小，碰到邻居就停住
 //   - 移动和缩放时，边靠近邻居的边会吸过去对齐(左对左、紧挨着……)，对齐的边画一条参考线
 //   - 拖到主窗口外面松手：控件放进一个独立窗口(没有系统标题栏，可以挪到别的显示器)。它仍属于这一页
-//     (tiles() 里有它，存布局、通知通道变化都照旧)，只是不占格子。按住名称挪窗口，拖回这一页上松手
-//     (或右键「放回工作台」)就放回工作台，落点被占了就找最近的空位
+//     (tiles() 里有它，存布局、通知通道变化都照旧)，原处留一个虚线占位(别的控件放不进去)。
+//     按住名称挪窗口，拖到这一页上显示落点框，松手放回；双击占位或右键「放回工作台」放回原处
 // 画布本身不知道有哪些控件类型，添加控件由工作台(Workspace)负责
 class TileCanvas : public QWidget
 {
@@ -74,6 +74,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;  // 双击独立窗口控件的占位：放回工作台
 
 private:
     enum class DragMode { None, Move, Resize };
@@ -98,6 +99,8 @@ private:
     std::shared_ptr<Tile> retainTile(Tile *tile);
     bool floatingMouse(QObject *watched, class QMouseEvent *mouse, const QPoint &global);
     void startFloatingMove(Tile *tile, const QPoint &global);
+    void moveFloating(const QPoint &global);
+    void finishFloatingMove();
     bool outsideWindow(const QPoint &globalPos) const;  // 鼠标在主窗口外面(松手就放进独立窗口)
     void showGhost(const QPoint &globalPos);
     void hideGhost();
@@ -121,6 +124,7 @@ private:
 
     QHash<Tile *, QWidget *> m_floating;  // 放在独立窗口里的控件 → 窗口
     Tile *m_floatingMove = nullptr;       // 正按住名称挪的独立窗口里的控件
+    bool m_floatingPreview = false;       // 它在这一页上面，m_preview 是松手后的落点
 
     // 正在滑向格子位置的控件和它的动画。QPointer：动画放完自己删掉，指针自动变空
     QHash<Tile *, QPointer<QPropertyAnimation>> m_settling;

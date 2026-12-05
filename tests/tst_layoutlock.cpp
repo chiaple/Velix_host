@@ -460,11 +460,11 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
     QCOMPARE(tile->gridRect(), cells);
     QVERIFY(canvas.floatingGeometry(tile).isValid());
 
-    // 不占格子：别的控件能挪到它原来的地方
+    // 原处留着占位：别的控件挪不进去
     QVERIFY(canvas.moveTile(other, QRect(0, 0, 60, 30), false));
-    QCOMPARE(other->gridRect().topLeft(), QPoint(0, 0));
+    QVERIFY(!other->gridRect().intersects(cells));
 
-    // 按住名称把窗口拖回页面上松手：放回工作台，原来的地方被占了就找最近的空位
+    // 按住名称把窗口拖回页面上：显示落点，松手放回(落在占位那里)
     QPointer<QWidget> floating = tile->window();
     QTest::mousePress(tile, Qt::LeftButton, Qt::NoModifier, edge);
     const QPoint overPage = tile->mapFromGlobal(canvas.mapToGlobal(QPoint(20, 20)));
@@ -474,8 +474,17 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
     QTest::mouseRelease(tile, Qt::LeftButton, Qt::NoModifier, released);
     QTRY_VERIFY(!canvas.isFloating(tile));
     QCOMPARE(tile->parentWidget(), &canvas);
+    QVERIFY(tile->gridRect().intersects(cells));
     QVERIFY(!tile->gridRect().intersects(other->gridRect()));
     QTRY_VERIFY(floating.isNull());  // 窗口删掉了
+
+    // 双击占位放回原处
+    canvas.floatTile(tile);
+    QVERIFY(canvas.isFloating(tile));
+    const QRect placeholder = tile->gridRect();
+    QTest::mouseDClick(&canvas, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QTRY_VERIFY(!canvas.isFloating(tile));
+    QCOMPARE(tile->gridRect(), placeholder);
 
     // 在独立窗口里关掉，撤销后放回格子
     canvas.floatTile(tile);
