@@ -726,8 +726,13 @@ void WaveformView::paintEvent(QPaintEvent *)
     m_countFramePending = false; // 背景、遮挡恢复及鼠标重绘不冒充新的波形帧。
     countFrameRate();
 
+    // 背景完全透明(开着毛玻璃、控件不透明度 0%)：不用填，大窗口上整块填一遍要好几毫秒。
+    // 完全不透明：告诉 Qt 自己会盖满整块，它就不用每帧先把底下的控件、窗口背景在这块重画一遍
+    const QColor fill = background(this);
+    setAttribute(Qt::WA_OpaquePaintEvent, fill.alpha() == 255);
     QPainter painter(this);
-    painter.fillRect(rect(), background(this));
+    if (fill.alpha() > 0)
+        painter.fillRect(rect(), fill);
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
