@@ -4,7 +4,9 @@
 #include <QJsonArray>
 
 #include "comm/customprotocol.h"
+#include "comm/pluginprotocol.h"
 #include "comm/recording.h"
+#include "data/pluginregistry.h"
 #include "comm/streamdecoder.h"
 
 namespace RecordingFrames {
@@ -41,6 +43,11 @@ bool decode(const QString &path, Result *result, QString *error)
             decoder.setMode(StreamDecoder::Mode::Custom);
             result->channels = definition.channels();
         }
+    } else if (protocol.startsWith(QLatin1String("plugin:")) && PluginRegistry::protocol(protocol.mid(7))) {
+        auto parser = std::make_unique<PluginProtocolParser>(PluginRegistry::protocol(protocol.mid(7)));
+        result->channels = parser->channels();
+        decoder.setCustomParser(std::move(parser));
+        decoder.setMode(StreamDecoder::Mode::Custom);
     } else if (protocol == QLatin1String("justfloat")) {
         decoder.setMode(StreamDecoder::Mode::JustFloatOnly);
     } else if (protocol == QLatin1String("text")) {

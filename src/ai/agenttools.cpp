@@ -283,7 +283,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("action"), stringProp(QStringLiteral("One of: connect, disconnect, configure, set_protocol"))},
                 {QStringLiteral("kind"), stringProp(QStringLiteral("Connection kind (e.g. serial, simulated, tcpClient, tcpServer, udp, websocket, mqtt, modbus, rtt, memory, can, canbus, ssh, csv, replay)"))},
                 {QStringLiteral("settings"), objProp(QStringLiteral("Connection panel settings JSON patch (merged into target panel)"))},
-                {QStringLiteral("protocol"), stringProp(QStringLiteral("Protocol key: auto | justfloat | text | custom:<name> | extension:<id>"))},
+                {QStringLiteral("protocol"), stringProp(QStringLiteral("Protocol key: auto | justfloat | text | custom:<name> | plugin:<type>"))},
             }, {QStringLiteral("action")}),
             true,
         },

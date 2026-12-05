@@ -137,6 +137,12 @@ qt_add_library(velixcore STATIC
     src/comm/canprotocols.cpp
     src/comm/elfsymbols.h
     src/comm/elfsymbols.cpp
+    src/comm/pluginprotocol.h
+    src/comm/pluginprotocol.cpp
+    src/data/pluginregistry.h
+    src/data/pluginregistry.cpp
+    sdk/include/velix/velixprotocol.h
+    sdk/include/velix/velixprocessor.h
     src/comm/dbc.h
     src/comm/dbc.cpp
     src/comm/candecoder.h
@@ -913,6 +919,14 @@ set_target_properties(velix_example_led PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIR
 # 顺便用 SDK 的打包函数生成安装包，测试里拿它安装
 velix_package_plugin(velix_example_led MANIFEST examples/plugins/led/manifest.json
                      OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-packages)
+# 协议插件、信号处理插件的例子：只用 QtCore
+foreach(example protocol processor)
+    add_library(velix_example_${example} MODULE examples/plugins/${example}/${example}plugin.cpp)
+    target_include_directories(velix_example_${example} PRIVATE sdk/include)
+    target_link_libraries(velix_example_${example} PRIVATE Qt6::Core)
+    set_target_properties(velix_example_${example} PROPERTIES AUTOMOC ON LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins
+                          RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins)
+endforeach()
 # 插件模板(sdk/template)：照用户的用法用它自己的 CMakeLists 编，保证模板一直能编、能加载
 add_subdirectory(sdk/template)
 set_target_properties(my_velix_plugin PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/test-plugins-template
@@ -943,7 +957,7 @@ target_compile_definitions(tst_plugins PRIVATE VELIX_TEST_PLUGIN_DIR="${CMAKE_BI
                                                VELIX_TEST_PACKAGE_DIR="${CMAKE_BINARY_DIR}/test-packages"
                                                VELIX_CMAKE_COMMAND="${CMAKE_COMMAND}"
                                                VELIX_PACK_SCRIPT="${CMAKE_SOURCE_DIR}/sdk/cmake/pack_vxplugin.cmake")
-add_dependencies(tst_plugins velix_example_led velix_test_crash my_velix_plugin)
+add_dependencies(tst_plugins velix_example_led velix_example_protocol velix_example_processor velix_test_crash my_velix_plugin)
 add_test(NAME tst_plugins COMMAND tst_plugins)
 
 qt_add_executable(tst_can tests/tst_can.cpp)

@@ -11,13 +11,17 @@
 #include <QtTest>
 #include <QToolButton>
 
+#include <QJSEngine>
 
+#include "comm/pluginprotocol.h"
+#include "comm/streamdecoder.h"
 #include "data/channelstore.h"
 #include "data/filestore.h"
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
 #include "data/plugincrashguard.h"
 #include "data/pluginpackage.h"
+#include "data/pluginregistry.h"
 #include "data/timewindow.h"
 #include "ui/channellistmodel.h"
 #include "ui/pluginmanager.h"
@@ -50,6 +54,7 @@ class TestPlugins : public QObject
     Q_OBJECT
 
 private slots:
+    void init() { PluginRegistry::clear(); }  // 登记表是全局的：每个测试从头加载
     void loadExampleAndUse();
     void dataInterface();          // 第 2 版：读历史、示波器显示的那一段、Δt、连接状态
     void notificationsCoalesce();  // 第 2 版：新数据合并着通知；清空、通道、文字、字节、连接
@@ -63,6 +68,7 @@ private slots:
     void channelDragFromList();    // 从通道列表真拖一个通道到插件控件上(xcb 平台才跑，见 docs/dev-notes.md)
     void settingsForm();           // 标准设置表单：按清单生成、取值合并、检查不过不关窗口
     void settingsFormFromPlugin(); // LED 例子列了设置项：右键「设置…」打开标准窗口，保存后交回插件    // 第 2 版：名称默认显示方式、最小尺寸、改名、长宽比、淡入淡出、主题、右键菜单
+    void protocolAndProcessorPlugins();
     void badFilesAreReported();
     void packageInstall();  // .vxplugin：SDK 打包、合并、解析、安装 / 卸载(重启生效)、加载装好的插件
     void crashDetection();  // 加载时、建控件时在插件里崩溃：记下是哪个插件；崩在程序自己的代码里不记；停用的不加载
@@ -726,9 +732,62 @@ void TestPlugins::badFilesAreReported()
     readme.close();
     PluginManager manager;
     manager.load({dir.path(), QStringLiteral(VELIX_TEST_PLUGIN_DIR), QStringLiteral(VELIX_TEST_PLUGIN_DIR)});
-    QCOMPARE(manager.tilePlugins().size(), 1);  // 同一个文件夹出现两次：LED 例子第二次报重复
-    QCOMPARE(manager.errors().size(), 2);
+    QCOMPARE(manager.tilePlugins().size(), 1);  // 同一个文件夹出现两次：三个例子插件第二次都报重复
+    QCOMPARE(manager.errors().size(), 4);
     QVERIFY(manager.errors().at(0).contains(name));
+}
+
+// 协议插件进解码器、信号处理插件在 function 脚本里用(plugins.create)
+void TestPlugins::protocolAndProcessorPlugins()
+{
+    PluginManager manager;
+    manager.load({QStringLiteral(VELIX_TEST_PLUGIN_DIR)});
+    QVERIFY2(manager.errors().isEmpty(), qPrintable(manager.errors().join('\n')));
+    QCOMPARE(manager.loaded().size(), 3);
+    const VelixProtocolPlugin *protocol = PluginRegistry::protocol(QStringLiteral("example-frame"));
+    QVERIFY(protocol);
+    QVERIFY(PluginRegistry::processor(QStringLiteral("example-kalman")));
+
+    // A5 02 E8 03 FE FF + 异或；中间一行 # 文字；前面一个乱码字节
+    QByteArray frame = QByteArray::fromHex("A502E803FEFF");
+    quint8 check = 0;
+    for (const char c : frame)
+        check ^= quint8(c);
+    frame.append(char(check));
+    StreamDecoder decoder;
+    auto parser = std::make_unique<PluginProtocolParser>(protocol);
+    QCOMPARE(parser->channels().size(), 2);
+    QCOMPARE(parser->channels().at(0).unit, QStringLiteral("mV"));
+    decoder.setCustomParser(std::move(parser));
+    decoder.setMode(StreamDecoder::Mode::Custom);
+    QSignalSpy frames(&decoder, &StreamDecoder::framesDecoded);
+    QSignalSpy texts(&decoder, &StreamDecoder::textReceived);
+    decoder.feed(QByteArray("\x11", 1) + frame + "#hello\n" + frame.left(3));  // 最后半帧：等着
+    decoder.feed(frame.mid(3));
+    QList<QList<float>> all;
+    for (const QList<QVariant> &signal : frames)
+        all += signal.first().value<QList<QList<float>>>();
+    QCOMPARE(all, (QList<QList<float>>{{1000.0f, -2.0f}, {1000.0f, -2.0f}}));
+    QCOMPARE(texts.size(), 1);
+    QCOMPARE(texts.first().first().toString(), QStringLiteral("hello"));
+
+    // 信号处理：卡尔曼滤波，第一下等于输入，后面往新的测量值慢慢靠
+    QJSEngine engine;
+    PluginRegistry::installScriptBridge(&engine);
+    const QJSValue result = engine.evaluate(QStringLiteral(
+        "const kf = plugins.create('example-kalman', {q: 0.001, r: 1});"
+        "const a = kf.process([10])[0];"
+        "const b = kf.process([20])[0];"
+        "[a, b, plugins.list().length]"));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QCOMPARE(result.property(0).toNumber(), 10.0);
+    const double b = result.property(1).toNumber();
+    QVERIFY(b > 10.0 && b < 20.0);
+    QCOMPARE(result.property(2).toInt(), 1);
+    // 没装的插件：抛错，说清楚
+    const QJSValue missing = engine.evaluate(QStringLiteral("plugins.create('nope')"));
+    QVERIFY(missing.isError());
+    QVERIFY(missing.toString().contains(QStringLiteral("nope")));
 }
 
 void TestPlugins::version3Interface()
@@ -906,6 +965,7 @@ void TestPlugins::packageInstall()
     QVERIFY(!list.first().pendingInstall);
     QCOMPARE(list.first().manifest.name, QStringLiteral("LED 指示灯(插件例子)"));
     {
+        PluginRegistry::clear();
         PluginManager manager;
         manager.load({root.path()});
         QCOMPARE(manager.tilePlugins().size(), 1);

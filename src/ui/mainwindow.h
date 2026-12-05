@@ -178,7 +178,7 @@ private:
     void updateConnectionChip();  // 工具栏连接按钮上的文字、卡片里连接按钮的状态
     // 「协议」下拉框：内置的自动识别 / JustFloat / 文字，加上用户保存的自定义协议
     void refreshProtocolBox();
-    // 「协议」下拉框的键(custom:<名字>、extension:<id>)对应的定义；内置格式返回空
+    // 「协议」下拉框的键(custom:<名字>、extension:<id>)对应的定义；内置格式、协议插件返回空
     const CustomProtocolDefinition *protocolDefinition(const QString &key) const;
     QString m_wantedProtocolKey;  // 设置里选的是扩展协议、扩展还没加载：加载后再选上
     void applyProtocol();         // 按下拉框的选择设置 StreamDecoder

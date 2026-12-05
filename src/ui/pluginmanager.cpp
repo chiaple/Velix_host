@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 
 #include "data/plugincrashguard.h"
+#include "data/pluginregistry.h"
 #include "velix/velixplugin.h"
 
 PluginManager::PluginManager(QObject *parent)
@@ -104,18 +105,28 @@ void PluginManager::load(const QStringList &folders)
             PluginCrashGuard::beginLoading(path);
             QObject *instance = loader->instance();
             PluginCrashGuard::endLoading();
-            // 插件只提供工作台控件(协议、信号处理在软件里用自定义协议、function 写)
+            // 一个插件可以同时是控件、协议、信号处理里的一种或几种
             auto *tile = qobject_cast<VelixTilePlugin *>(instance);
+            auto *protocol = qobject_cast<VelixProtocolPlugin *>(instance);
+            auto *processor = qobject_cast<VelixProcessorPlugin *>(instance);
             QString problem;
             if (!instance)
                 problem = loader->errorString();
-            else if (!tile)
-                problem = tr("不是 Velix 控件插件");
-            else if ((tile->apiVersion() < VELIX_PLUGIN_API_MIN_VERSION || tile->apiVersion() > VELIX_PLUGIN_API_VERSION))
+            else if (!tile && !protocol && !processor)
+                problem = tr("不是 Velix 插件(控件、协议、信号处理都不是)");
+            else if (tile && (tile->apiVersion() < VELIX_PLUGIN_API_MIN_VERSION || tile->apiVersion() > VELIX_PLUGIN_API_VERSION))
                 problem = tr("插件接口版本 %1，这个版本的上位机支持 %2 ~ %3")
                               .arg(tile->apiVersion()).arg(VELIX_PLUGIN_API_MIN_VERSION).arg(VELIX_PLUGIN_API_VERSION);
-            else if (tilePlugin(tile->type()))
+            else if (protocol && protocol->apiVersion() != VELIX_PROTOCOL_API_VERSION)
+                problem = tr("协议插件接口版本 %1，这个版本的上位机要 %2").arg(protocol->apiVersion()).arg(VELIX_PROTOCOL_API_VERSION);
+            else if (processor && processor->apiVersion() != VELIX_PROCESSOR_API_VERSION)
+                problem = tr("信号处理插件接口版本 %1，这个版本的上位机要 %2").arg(processor->apiVersion()).arg(VELIX_PROCESSOR_API_VERSION);
+            else if (tile && tilePlugin(tile->type()))
                 problem = tr("类型名 %1 跟已经加载的插件重复").arg(tile->type());
+            else if (protocol && PluginRegistry::protocol(protocol->type()))
+                problem = tr("类型名 %1 跟已经加载的插件重复").arg(protocol->type());
+            else if (processor && PluginRegistry::processor(processor->type()))
+                problem = tr("类型名 %1 跟已经加载的插件重复").arg(processor->type());
             if (!problem.isEmpty()) {
                 m_errors << tr("%1：%2").arg(QDir::toNativeSeparators(file.absoluteFilePath()), problem);
                 loader->unload();
@@ -126,8 +137,20 @@ void PluginManager::load(const QStringList &folders)
             // 登记这个库：运行时崩溃在它里面能认出来
             PluginCrashGuard::registerModule(path, reinterpret_cast<const void *>(
                                                        QLibrary(file.absoluteFilePath()).resolve("qt_plugin_instance")));
-            m_tiles << tile;
-            m_loaded << tr("%1  %2").arg(tr("控件「%1」").arg(tile->name()), QDir::toNativeSeparators(file.absoluteFilePath()));
+            QStringList kinds;
+            if (tile) {
+                m_tiles << tile;
+                kinds << tr("控件「%1」").arg(tile->name());
+            }
+            if (protocol) {
+                PluginRegistry::registerProtocol(protocol);
+                kinds << tr("协议「%1」").arg(protocol->name());
+            }
+            if (processor) {
+                PluginRegistry::registerProcessor(processor);
+                kinds << tr("信号处理「%1」(plugins.create(\"%2\"))").arg(processor->name(), processor->type());
+            }
+            m_loaded << tr("%1  %2").arg(kinds.join(QStringLiteral("、")), QDir::toNativeSeparators(file.absoluteFilePath()));
         }
     }
 }

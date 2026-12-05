@@ -1,4 +1,5 @@
 #include "data/functionscript.h"
+#include "data/pluginregistry.h"
 
 #include <QCoreApplication>
 #include <QJSEngine>
@@ -40,6 +41,7 @@ bool FunctionScript::compile(const FunctionDefinition &definition, ScriptWatchdo
     m_context->setState(m_engine->newObject());  // ctx.state：跨帧保存的东西
     m_contextObject = m_engine->newQObject(m_context);
     m_engine->globalObject().setProperty(QStringLiteral("ctx"), m_contextObject);
+    PluginRegistry::installScriptBridge(m_engine.get());  // plugins.create(…)：信号处理插件
 
     QString message;
     watchdog.execute(m_engine.get(), [&] {
