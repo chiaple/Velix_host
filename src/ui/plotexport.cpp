@@ -13,6 +13,7 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QRhiWidget>
 #include <QJsonArray>
 
 namespace PlotExport {
@@ -20,11 +21,23 @@ Image capture(QWidget *widget, bool vector)
 {
     Image result;
     result.size = widget->size();
+    // 示波器的显卡绘制层截不进矢量图：导出时让控件自己用 QPainter 画(velixExporting)，显卡层先藏起来
+    widget->setProperty("velixExporting", true);
+    QList<QWidget *> hidden;
+    for (QRhiWidget *layer : widget->findChildren<QRhiWidget *>()) {
+        if (layer->isVisible()) {
+            layer->hide();
+            hidden.append(layer);
+        }
+    }
     if (vector) {
         QPainter painter(&result.picture);
         widget->render(&painter);
     } else
         result.pixels = widget->grab().toImage();
+    for (QWidget *layer : hidden)
+        layer->show();
+    widget->setProperty("velixExporting", QVariant());
     return result;
 }
 bool saveImage(const Image &image, const QString &path, QString *error)

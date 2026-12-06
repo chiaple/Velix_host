@@ -20,6 +20,11 @@ void setWaveformMaxFps(int fps);
 // 按屏幕刷新率和上限算：每几次屏幕刷新画一次(至少 1)
 int frameDivisor(double screenRate, int maxFps);
 
+// 示波器用显卡绘制(见 WaveformGpuLayer)。默认只在 macOS 上开；改了重启程序后生效
+// (要在主窗口建好之前决定窗口用不用显卡合成，见 main.cpp)
+bool waveformGpu();
+void setWaveformGpu(bool on);
+
 // 开关改了发 changed：已经建好的波形图、频谱图接上它跟着改
 class Notifier : public QObject
 {

@@ -57,6 +57,7 @@ class TestReference : public QObject
     Q_OBJECT
 private slots:
     void denseWaveformAntiAliased();
+    void gpuLayersMatchCpu();
     void columnRasterCoverage();
     void columnRasterBreaksAndClips();
     void columnRasterScrollWraps();
@@ -1226,6 +1227,72 @@ void TestReference::autoRangeGrowthKeepsScrolling()
     const int skip = int(std::ceil(2 * full.devicePixelRatio()));
     QVERIFY(scrolled.copy(skip, 0, scrolled.width() - skip, scrolled.height())
             == full.copy(skip, 0, full.width() - skip, full.height()));
+}
+
+// 显卡绘制模式(WaveformGpuLayer)：底层图 + 曲线画布 + 上层图叠起来，要跟 CPU 一次画出来的一样。
+// 单元测试没有显卡(offscreen)，这里用 QPainter 按显卡层的叠法合成来比
+void TestReference::gpuLayersMatchCpu()
+{
+    ChannelStore store(20000);
+    QList<QList<float>> samples;
+    for (int i = 0; i < 12000; ++i)
+        samples.append(QList<float>{float(std::sin(i * 0.01) + 0.2 * std::sin(i * 0.37)), float(std::cos(i * 0.003))});
+    store.appendFrames(samples);
+    TimeWindow window(&store);
+    window.setSize(samples.size()); window.setPaused(true);
+    WaveformView view(&store, &window);
+    view.setShowAllChannels(true); view.setManualYRange(-1.3, 1.3); view.setInfoVisible(false);
+    view.resize(700, 360); view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    const QImage cpu = view.grab().toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+
+    const qreal dpr = view.devicePixelRatioF();
+    const QSize pixels = cpu.size();
+    for (QImage *image : {&view.m_gpuUnder, &view.m_gpuOver}) {
+        *image = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+        image->setDevicePixelRatio(dpr);
+        image->fill(Qt::transparent);
+    }
+    view.m_gpuTraces = {};
+    {
+        QPainter painter(&view.m_gpuUnder);
+        view.paintScene(painter, true);
+    }
+    QVERIFY2(view.m_gpuTraces.valid, "点多时曲线应交给显卡贴");
+    // 底层里不该有曲线：曲线只在画布里(上层可能有通道颜色的小标记，不查)
+    const QColor blue = store.channel(0).color;
+    auto curvePixels = [&](const QImage &image) {
+        int n = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (QColor::fromRgba(qUnpremultiply(image.pixel(x, y))).rgb() == blue.rgb()) ++n;
+        return n;
+    };
+    QCOMPARE(curvePixels(view.m_gpuUnder), 0);
+
+    QImage composed(pixels, QImage::Format_ARGB32_Premultiplied);
+    composed.setDevicePixelRatio(dpr);
+    composed.fill(PlotStyle::background(&view));
+    {
+        QPainter painter(&composed);
+        painter.drawImage(QPointF(0, 0), view.m_gpuUnder);
+        painter.setClipRect(view.m_gpuTraces.clip);
+        painter.setOpacity(view.m_gpuTraces.opacity);
+        painter.drawImage(view.m_gpuTraces.rect, view.m_columnRaster.image());
+        painter.setOpacity(1.0);
+        painter.setClipping(false);
+        painter.drawImage(QPointF(0, 0), view.m_gpuOver);
+    }
+    int different = 0;
+    for (int y = 0; y < pixels.height(); ++y) {
+        for (int x = 0; x < pixels.width(); ++x) {
+            const QRgb a = cpu.pixel(x, y), b = composed.pixel(x, y);
+            if (std::abs(qRed(a) - qRed(b)) > 8 || std::abs(qGreen(a) - qGreen(b)) > 8 || std::abs(qBlue(a) - qBlue(b)) > 8)
+                ++different;
+        }
+    }
+    QVERIFY2(different < pixels.width() * pixels.height() / 1000,
+             qPrintable(QStringLiteral("分层合成跟 CPU 绘制差 %1 个像素").arg(different)));
 }
 
 void TestReference::denseWaveformAntiAliased()

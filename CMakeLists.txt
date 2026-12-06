@@ -11,10 +11,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # EMSCRIPTEN：用 Qt for WebAssembly 编译成网页版(在浏览器里打开)。
 # Qt 网页版没有 SerialPort 模块，串口换成什么都不做的替身(见 src/comm/wasm/ 和 serialsource_wasm.cpp)；单元测试也不编
+# GuiPrivate：示波器显卡绘制用的 QRhi 在 Gui 的半公开部分，不用每次配置都提示「私有模块」
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
 if(EMSCRIPTEN)
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Widgets Svg)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Network Qml Widgets Svg)
 else()
-    find_package(Qt6 REQUIRED COMPONENTS Core Concurrent Gui Network Qml Widgets SerialPort Svg Test)
+    find_package(Qt6 REQUIRED COMPONENTS Core Concurrent Gui GuiPrivate Network Qml Widgets SerialPort Svg Test)
 endif()
 
 # 可选的 Qt 模块：连接方式缺模块时不显示，加速和提示音缺模块时使用原有回退路径
@@ -428,6 +430,7 @@ qt_add_executable(appVelixHost
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp
+    src/ui/waveformgpulayer.cpp src/ui/waveformgpulayer.h
     src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/plotstyle.h
     src/ui/plotvalue.h
@@ -689,6 +692,16 @@ qt_add_resources(appVelixHost "i18n"
 
 # 第一次打开时的默认配置(跟「配置 → 导出」的 .velix 同一个格式)，代码里用 ":/defaults/default.velix" 读取。
 # 现在只用其中的外观部分：用户还没改过外观时用它
+# 示波器显卡绘制的着色器(tools/build-shaders.sh 生成，代码里用 ":/shaders/xxx.qsb" 读取)
+qt_add_resources(appVelixHost "shaders"
+    PREFIX "/"
+    BASE assets
+    FILES
+        assets/shaders/waveformquad.vert.qsb
+        assets/shaders/waveformquad.frag.qsb
+        assets/shaders/waveformresolve.frag.qsb
+)
+
 qt_add_resources(appVelixHost "defaults"
     PREFIX "/"
     BASE assets
@@ -771,6 +784,7 @@ set_target_properties(appVelixHost PROPERTIES
 
 target_link_libraries(appVelixHost
     PRIVATE velixcore Qt6::Widgets Qt6::Svg
+    Qt6::GuiPrivate  # 示波器显卡绘制用的 QRhi(Qt 的跨平台图形接口：macOS 上是 Metal)，头文件在 Gui 的半公开部分
 )
 if(TARGET Qt6::Concurrent)
     target_link_libraries(appVelixHost PRIVATE Qt6::Concurrent)
@@ -982,6 +996,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp
+    src/ui/waveformgpulayer.cpp src/ui/waveformgpulayer.h
     src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/waveformview.h
     src/ui/shortcuts.cpp
@@ -990,7 +1005,7 @@ qt_add_executable(tst_virtualgrapheditor tests/tst_virtualgrapheditor.cpp
     src/ui/shortcutdialog.h
     src/ui/helptext.cpp src/ui/helptext.h
 )
-target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent)
+target_link_libraries(tst_virtualgrapheditor PRIVATE velixcore Qt6::Widgets Qt6::GuiPrivate Qt6::Test Qt6::Concurrent)
 add_test(NAME tst_virtualgrapheditor COMMAND tst_virtualgrapheditor)
 
 qt_add_executable(tst_layoutlock tests/tst_layoutlock.cpp
@@ -1130,6 +1145,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/displayframeclock.cpp src/ui/displayframeclock.h
     src/ui/columnraster.cpp src/ui/columnraster.h
     src/ui/waveformview.cpp src/ui/waveformview.h
+    src/ui/waveformgpulayer.cpp src/ui/waveformgpulayer.h
     src/ui/waveformview_overlays.cpp src/ui/waveformview_p.h
     src/ui/spectrumview.cpp src/ui/spectrumview.h
     src/ui/triggerdialog.cpp src/ui/triggerdialog.h
@@ -1138,7 +1154,7 @@ qt_add_executable(tst_reference tests/tst_reference.cpp
     src/ui/helptext.cpp src/ui/helptext.h
 )
 qt_add_resources(tst_reference "harmonic_test_colors" PREFIX "/" BASE src FILES src/style/colors.json)
-target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
+target_link_libraries(tst_reference PRIVATE velixcore Qt6::Widgets Qt6::GuiPrivate Qt6::Test Qt6::Concurrent Qt6::Svg)
 add_test(NAME tst_reference COMMAND tst_reference)
 qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h

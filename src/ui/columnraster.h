@@ -38,6 +38,13 @@ public:
     std::vector<QRect> paintedRects() const;
     QRect paintedBounds() const;  // 上面几块合起来的范围(测试用)
 
+    // 显卡绘制用(见 WaveformGpuLayer)：整张画布、看得见的那段从第几列开始，
+    // 以及上次取过之后改过的列(画布坐标，整列高)。贴图只上传改过的这几列
+    const QImage &storage() const { return m_storage; }
+    int offset() const { return m_offset; }
+    int width() const { return m_width; }
+    QRect takeDirty();
+
     static constexpr int kStripWidth = 32;
     // 一个像素列分成几个子列分别算，再按子列盖住的比例混合：陡的线段(数据突变)左右边缘也是平滑的，
     // 不会因为每列画成一根竖条而出现台阶
@@ -56,6 +63,9 @@ private:
     std::vector<int> m_colTop;
     std::vector<int> m_colBottom;
     int m_writeFrom = 0;  // 这一帧从第几列开始写(整个重画是 0)
+    void markDirty(int from, int to);  // 画布上这几列改过
+    int m_dirtyFrom = 0;
+    int m_dirtyTo = -1;
     // 一条折线在每个子列扫过的最低、最高纵坐标(画一条线时用，画完清掉)
     std::vector<double> m_low;
     std::vector<double> m_high;

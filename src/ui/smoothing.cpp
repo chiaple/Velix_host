@@ -10,6 +10,7 @@ namespace {
 const char kTimelineKey[] = "smoothing/timeline";
 const char kAxisKey[] = "smoothing/axis";
 const char kMaxFpsKey[] = "display/waveformMaxFps";
+const char kGpuKey[] = "display/waveformGpu";
 
 void set(const char *key, bool on)
 {
@@ -53,6 +54,21 @@ void setWaveformMaxFps(int fps)
         return;
     QSettings().setValue(QLatin1String(kMaxFpsKey), fps);
     emit notifier()->changed();
+}
+
+bool waveformGpu()
+{
+#ifdef Q_OS_MACOS
+    const bool fallback = true;
+#else
+    const bool fallback = false;
+#endif
+    return QSettings().value(QLatin1String(kGpuKey), fallback).toBool();
+}
+
+void setWaveformGpu(bool on)
+{
+    QSettings().setValue(QLatin1String(kGpuKey), on);  // 重启后生效，不用通知已经建好的示波器
 }
 
 int frameDivisor(double screenRate, int maxFps)

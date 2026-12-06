@@ -75,6 +75,7 @@ private:
     QCheckBox *m_timelineSmooth = nullptr;  // 「常规」：时间轴平滑
     QCheckBox *m_axisSmooth = nullptr;      // 「常规」：纵轴平滑
     QComboBox *m_waveformFps = nullptr;     // 「常规」：波形最高刷新率
+    QCheckBox *m_waveformGpu = nullptr;     // 「常规」：示波器使用显卡绘制
     QComboBox *m_language = nullptr;        // 「常规」：界面语言
     QLineEdit *m_logFolder = nullptr;       // 「日志」：日志文件夹
     QCheckBox *m_saveTraffic = nullptr;     // 「日志」：收发记录存成文件

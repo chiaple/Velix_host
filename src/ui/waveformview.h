@@ -20,6 +20,7 @@
 #include "ui/columnraster.h"
 
 class QTimer;
+class WaveformGpuLayer;
 class DisplayFrameClock;
 class ChannelStore;
 template <typename Result> class LatestComputation;
@@ -149,6 +150,7 @@ protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
@@ -162,6 +164,22 @@ private:
     friend class TestReference;
     void onTick();
     void requestVisualFrame();
+    // 预约重画：有显卡绘制层时叫它画(见 WaveformGpuLayer)，没有就是普通的 update()
+    void scheduleRepaint();
+    // 画一帧的全部内容。gpu：画到 m_gpuUnder / m_gpuOver 两张图上，曲线不画、只记下贴在哪里(m_gpuTraces)
+    void paintScene(QPainter &painter, bool gpu);
+    void enableGpu();
+    void disableGpu();
+    WaveformGpuLayer *m_gpu = nullptr;
+    QImage m_gpuUnder;  // 曲线下面的：网格、横轴刻度、参考波形
+    QImage m_gpuOver;   // 曲线上面的：纵轴数字、提示、游标、测量表、鼠标十字线
+    struct GpuTraces
+    {
+        bool valid = false;
+        QRectF rect;  // 曲线画布看得见的那段贴到哪里(纵轴滑动时已拉伸)
+        QRectF clip;  // 绘图区
+        double opacity = 1.0;
+    } m_gpuTraces;
     bool needsFrame() const;
     bool displayFrame(quint64 serial);
     TimeWindow::Range displayedRange() const;

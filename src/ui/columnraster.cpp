@@ -65,11 +65,13 @@ void ColumnRaster::begin(const QSize &size, qreal dpr)
         m_high.assign(m_low.size(), -kInf);
         m_colTop.assign(size_t(storage), size.height());
         m_colBottom.assign(m_colTop.size(), -1);
+        markDirty(0, storage - 1);
     } else {
         clearColumns(0, m_width - 1);  // 上次画过的地方清掉
     }
     m_storage.setDevicePixelRatio(dpr);
     m_writeFrom = 0;
+    markDirty(m_offset, m_offset + m_width - 1);
     m_firstSub = int(m_low.size());
     m_lastSub = -1;
 }
@@ -122,6 +124,7 @@ bool ColumnRaster::beginScrolled(const QSize &size, qreal dpr, int shift, int re
     }
     clearColumns(redrawFrom, width - 1);
     m_writeFrom = redrawFrom;
+    markDirty(m_offset + redrawFrom, m_offset + width - 1);
     m_firstSub = int(m_low.size());
     m_lastSub = -1;
     return true;
@@ -137,6 +140,7 @@ void ColumnRaster::clearPhysical(int from, int to)
 {
     from = std::max(0, from);
     to = std::min(m_storage.width() - 1, to);
+    markDirty(from, to);
     // 按竖条清：竖条里取画过的最上、最下一行，一行一行清掉竖条那一段(连着的内存)
     for (int x0 = from; x0 <= to; x0 = (x0 / kStripWidth + 1) * kStripWidth) {
         const int x1 = std::min(to, (x0 / kStripWidth + 1) * kStripWidth - 1);
@@ -151,6 +155,30 @@ void ColumnRaster::clearPhysical(int from, int to)
         for (int y = top; y <= bottom; ++y)
             std::memset(m_storage.scanLine(y) + size_t(x0) * sizeof(QRgb), 0, bytes);
     }
+}
+
+void ColumnRaster::markDirty(int from, int to)
+{
+    if (from > to)
+        return;
+    if (m_dirtyFrom > m_dirtyTo) {
+        m_dirtyFrom = from;
+        m_dirtyTo = to;
+    } else {
+        m_dirtyFrom = std::min(m_dirtyFrom, from);
+        m_dirtyTo = std::max(m_dirtyTo, to);
+    }
+}
+
+QRect ColumnRaster::takeDirty()
+{
+    const int from = std::max(0, m_dirtyFrom);
+    const int to = std::min(m_storage.width() - 1, m_dirtyTo);
+    m_dirtyFrom = 0;
+    m_dirtyTo = -1;
+    if (from > to || m_storage.isNull())
+        return {};
+    return QRect(from, 0, to - from + 1, m_storage.height());
 }
 
 void ColumnRaster::markSub(int sub, double low, double high)

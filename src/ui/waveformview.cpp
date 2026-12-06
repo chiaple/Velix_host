@@ -1,5 +1,6 @@
 #include "ui/smoothing.h"
 #include "ui/waveformview.h"
+#include "ui/waveformgpulayer.h"
 #include "data/perfmonitor.h"
 #include "ui/waveformview_p.h"
 #include "ui/displayframeclock.h"
@@ -86,6 +87,8 @@ WaveformView::WaveformView(ChannelStore *store, TimeWindow *window, QWidget *par
     connect(m_window, &TimeWindow::transitionStep, this, &WaveformView::requestVisualFrame);
 
     m_fpsClock.start();
+    if (WaveformGpuLayer::wanted())
+        enableGpu();
 }
 
 WaveformView::~WaveformView()
@@ -263,7 +266,7 @@ void WaveformView::requestVisualFrame()
 {
     m_frameDirty = true;
     if (m_displayClock) m_displayClock->requestFrame();
-    else QWidget::update();
+    else scheduleRepaint();
 }
 
 bool WaveformView::needsFrame() const
@@ -291,7 +294,7 @@ bool WaveformView::displayFrame(quint64 serial)
     m_displayRange = m_window->currentRange();
     m_frameDirty = false;
     m_countFramePending = true;
-    QWidget::update();
+    scheduleRepaint();
     return true;
 }
 
@@ -304,7 +307,7 @@ void WaveformView::onTick()
         // 定时器不再推进画面；活动期间下一帧由 display-link 连续预约。
         if (!m_displayClock->isPending() && needsFrame()) m_displayClock->requestFrame();
     } else {
-        if (needsFrame()) QWidget::update();
+        if (needsFrame()) scheduleRepaint();
         m_lastRefreshTotal = m_store->totalFrames();
         m_lastRewriteRevision = m_store->rewriteRevision();
         m_frameDirty = false;
@@ -694,7 +697,88 @@ bool WaveformView::event(QEvent *event)
 
 // ---------- 绘制 ----------
 
+void WaveformView::scheduleRepaint()
+{
+    if (m_gpu)
+        m_gpu->update();
+    else
+        QWidget::update();
+}
+
+void WaveformView::enableGpu()
+{
+    m_gpu = new WaveformGpuLayer(this, [this](QSize pixels) {
+        // 两张图跟显卡绘制层的画面一样大(物理像素)，按逻辑像素画
+        const qreal dpr = devicePixelRatioF();
+        for (QImage *image : {&m_gpuUnder, &m_gpuOver}) {
+            if (image->size() != pixels)
+                *image = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+            image->setDevicePixelRatio(dpr);
+            image->fill(Qt::transparent);
+        }
+        m_gpuTraces = GpuTraces();
+        {
+            QPainter painter(&m_gpuUnder);
+            paintScene(painter, true);
+        }
+        WaveformGpuLayer::Frame frame;
+        frame.under = &m_gpuUnder;
+        frame.over = &m_gpuOver;
+        frame.background = background(this);
+        if (m_gpuTraces.valid) {
+            frame.traces = &m_columnRaster;
+            frame.traceRect = m_gpuTraces.rect;
+            frame.traceClip = m_gpuTraces.clip;
+            frame.traceOpacity = m_gpuTraces.opacity;
+        }
+        return frame;
+    });
+    m_gpu->setGeometry(rect());
+    // 显卡用不了(驱动、图形接口出错)：退回 CPU 画
+    connect(m_gpu, &QRhiWidget::renderFailed, this, [this] {
+        qWarning().noquote() << tr("示波器显卡绘制初始化失败，改用 CPU 绘制");
+        QMetaObject::invokeMethod(this, [this] { disableGpu(); }, Qt::QueuedConnection);
+    });
+}
+
+void WaveformView::disableGpu()
+{
+    if (!m_gpu)
+        return;
+    m_gpu->hide();
+    m_gpu->deleteLater();
+    m_gpu = nullptr;
+    m_gpuUnder = QImage();
+    m_gpuOver = QImage();
+    m_scrollState.valid = false;
+    QWidget::update();
+}
+
+void WaveformView::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_gpu)
+        m_gpu->setGeometry(rect());
+}
+
 void WaveformView::paintEvent(QPaintEvent *)
+{
+    // 显卡绘制层盖着整块，这里不用画；导出图片(PlotExport 设了 velixExporting)时照常用 QPainter 画
+    if (m_gpu && !property("velixExporting").toBool()) {
+        setAttribute(Qt::WA_OpaquePaintEvent, false);
+        return;
+    }
+    // 背景完全透明(开着毛玻璃、控件不透明度 0%)：不用填，大窗口上整块填一遍要好几毫秒。
+    // 完全不透明：告诉 Qt 自己会盖满整块，它就不用每帧先把底下的控件、窗口背景在这块重画一遍
+    const QColor fill = background(this);
+    setAttribute(Qt::WA_OpaquePaintEvent, fill.alpha() == 255);
+    QPainter painter(this);
+    if (fill.alpha() > 0)
+        painter.fillRect(rect(), fill);
+    paintScene(painter, false);
+}
+
+void WaveformView::paintScene(QPainter &painter, bool gpu)
 {
     QElapsedTimer paintClock; paintClock.start();
     m_lastFillMs = 0;
@@ -726,13 +810,6 @@ void WaveformView::paintEvent(QPaintEvent *)
     m_countFramePending = false; // 背景、遮挡恢复及鼠标重绘不冒充新的波形帧。
     countFrameRate();
 
-    // 背景完全透明(开着毛玻璃、控件不透明度 0%)：不用填，大窗口上整块填一遍要好几毫秒。
-    // 完全不透明：告诉 Qt 自己会盖满整块，它就不用每帧先把底下的控件、窗口背景在这块重画一遍
-    const QColor fill = background(this);
-    setAttribute(Qt::WA_OpaquePaintEvent, fill.alpha() == 255);
-    QPainter painter(this);
-    if (fill.alpha() > 0)
-        painter.fillRect(rect(), fill);
     painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
     const QRectF plot = plotRect();
@@ -1132,7 +1209,15 @@ void WaveformView::paintEvent(QPaintEvent *)
         // 只贴画了曲线的几块，不贴整张透明画布。纵轴还在往目标滑：竖着拉伸到现在的范围
         // (画布第 r 行是数值 v，现在 v 该画在 top + (yHigh - v) / (yHigh - yLow) × 高 那里，对 r 是线性的)
         const bool stretched = rasterLow != yLow || rasterHigh != yHigh;
-        if (stretched) {
+        if (gpu) {
+            // 显卡绘制：画布由显卡贴上去(只上传新画的几列)，这里只记下贴在哪里。拉伸跟下面 QPainter 的变换一样
+            const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
+            const double top = stretched ? plot.top() + (yHigh - rasterHigh) / (yHigh - yLow) * plot.height() : plot.top();
+            m_gpuTraces.valid = true;
+            m_gpuTraces.rect = QRectF(plot.left(), top, canvas.width() / dpr, canvas.height() / dpr * (stretched ? scale : 1.0));
+            m_gpuTraces.clip = plot;
+            m_gpuTraces.opacity = m_window->transitionOpacity();
+        } else if (stretched) {
             painter.save();
             painter.setRenderHint(QPainter::SmoothPixmapTransform);
             const double scale = (rasterHigh - rasterLow) / (yHigh - yLow);
@@ -1140,10 +1225,12 @@ void WaveformView::paintEvent(QPaintEvent *)
             painter.scale(1.0, scale);
             painter.translate(0.0, -plot.top());
         }
-        for (const QRect &part : m_columnRaster.paintedRects())
-            painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
-                              m_columnRaster.image(), part);
-        if (stretched)
+        if (!gpu) {
+            for (const QRect &part : m_columnRaster.paintedRects())
+                painter.drawImage(QPointF(plot.left() + part.left() / dpr, plot.top() + part.top() / dpr),
+                                  m_columnRaster.image(), part);
+        }
+        if (stretched && !gpu)
             painter.restore();
         m_lastFillMs = fillClock.nsecsElapsed() / 1e6;
         m_scrollState.valid = true;
@@ -1222,6 +1309,12 @@ void WaveformView::paintEvent(QPaintEvent *)
         }
     }
     painter.restore();
+    if (gpu) {
+        // 下面的都压在曲线上面：换到上层那张图上画
+        painter.end();
+        painter.begin(&m_gpuOver);
+        painter.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    }
 
     const QFontMetrics metrics = painter.fontMetrics();
     const double tagHeight = metrics.height() + 4;
