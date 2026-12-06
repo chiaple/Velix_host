@@ -5,6 +5,8 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QScreen>
+
+#include <algorithm>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QMouseEvent>
@@ -500,15 +502,25 @@ void TileCanvas::fitAspectRatio(Tile *tile, double ratio)
     }));
 }
 
-// 独立窗口按内容比例：保持宽度算高度。animated：滑过去(视频打开时)；拖动缩放时直接改
-QSize TileCanvas::floatingSizeFor(Tile *tile, QSize size, double ratio) const
+// 独立窗口按内容比例算大小。默认保持宽度算高度(打开视频、点锁定比例时)；
+// byHeight：保持高度算宽度(拖右下角时主要是上下拖的)。
+// 都不超出所在屏幕的可用区域：超出就按比例缩小(不然系统会把窗口截短，比例就不对了)
+QSize TileCanvas::floatingSizeFor(Tile *tile, QSize size, double ratio, bool byHeight) const
 {
     const QSize content = tile->contentAreaSize();
     const int insetW = qMax(0, tile->width() - content.width());
     const int insetH = qMax(0, tile->height() - content.height());
-    size.setWidth(qMax(size.width(), insetW + 80));
-    size.setHeight(qMax(60, int(std::round((size.width() - insetW) / ratio)) + insetH));
-    return size;
+    double contentW = byHeight ? qMax(40, size.height() - insetH) * ratio : qMax(80, size.width() - insetW);
+    double contentH = contentW / ratio;
+    if (QScreen *screen = tile->screen()) {
+        const QSize available = screen->availableGeometry().size();
+        const double scale = std::min({1.0, (available.width() - insetW) / contentW, (available.height() - insetH) / contentH});
+        if (scale > 0) {
+            contentW *= scale;
+            contentH *= scale;
+        }
+    }
+    return {int(std::round(contentW)) + insetW, qMax(60, int(std::round(contentH)) + insetH)};
 }
 
 void TileCanvas::fitFloatingWindow(Tile *tile, QWidget *floating, double ratio, bool animated)
@@ -888,8 +900,12 @@ bool TileCanvas::floatingMouse(QObject *watched, QMouseEvent *mouse, const QPoin
             const QSize minimum(qMax(160, m_floatingResize->minimumSizeHint().width()), 100);
             QSize size = (m_floatingResizeStart + QSize(global.x() - m_grabOffset.x(), global.y() - m_grabOffset.y()))
                              .expandedTo(minimum);
-            if (const double ratio = m_floatingResize->aspectLock(); ratio > 0)
-                size = floatingSizeFor(m_floatingResize, size, ratio);
+            if (const double ratio = m_floatingResize->aspectLock(); ratio > 0) {
+                // 宽、高哪个拉得多跟哪个(按比例折算)：只往下拖也能放大、只往左拖也能缩小
+                const int dx = global.x() - m_grabOffset.x();
+                const int dy = global.y() - m_grabOffset.y();
+                size = floatingSizeFor(m_floatingResize, size, ratio, std::abs(dy) * ratio > std::abs(dx));
+            }
             floating->resize(size);
         }
         return true;

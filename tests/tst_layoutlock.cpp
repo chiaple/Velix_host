@@ -1,6 +1,7 @@
 #include <cmath>
 #include <QPointer>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QTest>
 #include <QToolButton>
@@ -500,6 +501,18 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
         return double(content.width()) / content.height();
     };
     QTRY_VERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    // 只往下拖：宽度跟着高度变大，比例不变
+    const QSize before = tile->window()->size();
+    QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, gripPos);
+    QTest::mouseMove(grip, gripPos + QPoint(0, 80));
+    QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, gripPos + QPoint(0, 80));
+    QTRY_VERIFY(tile->window()->height() > before.height() + 40);
+    QVERIFY(tile->window()->width() > before.width() + 100);
+    QVERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    // 窗口不超出屏幕的可用区域(超出系统会截短，比例就不对了)
+    emit tile->aspectRatioRequested(0.2);
+    tile->setAspectLock(0.2);
+    QTRY_VERIFY(tile->window()->height() <= tile->screen()->availableGeometry().height());
     tile->setAspectLock(0);
     emit tile->aspectRatioRequested(1.0);
     QTRY_VERIFY2(qAbs(contentRatio() - 1.0) < 0.05, qPrintable(QString::number(contentRatio())));

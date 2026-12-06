@@ -100,7 +100,7 @@ private:
     bool floatingMouse(QObject *watched, class QMouseEvent *mouse, const QPoint &global);
     void startFloatingMove(Tile *tile, const QPoint &global);
     void moveFloating(const QPoint &global);
-    QSize floatingSizeFor(Tile *tile, QSize size, double ratio) const;
+    QSize floatingSizeFor(Tile *tile, QSize size, double ratio, bool byHeight = false) const;
     void fitFloatingWindow(Tile *tile, QWidget *floating, double ratio, bool animated);
     void finishFloatingMove();
     bool outsideWindow(const QPoint &globalPos) const;  // 鼠标在主窗口外面(松手就放进独立窗口)
