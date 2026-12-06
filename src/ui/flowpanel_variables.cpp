@@ -86,8 +86,10 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
         edit->setProperty("variableName", name);  // 保留的变量被流程改了：按名字找到这一格更新(见构造函数)
         valueWidget = edit;
     }
-    valueWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    valueWidget->setMinimumWidth(80);
+    // 值一般很短(数字、模式名)：值框窄一点，宽度留给变量名，名字不至于被挤成「…」
+    valueWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    valueWidget->setMinimumWidth(64);
+    valueWidget->setMaximumWidth(120);
 
     auto *settings = new QToolButton(row);
     settings->setObjectName(QStringLiteral("variableSettings"));
@@ -105,8 +107,8 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(8, 5, 4, 5);
     layout->setSpacing(6);
-    layout->addWidget(label, 2);
-    layout->addWidget(valueWidget, 3);
+    layout->addWidget(label, 1);
+    layout->addWidget(valueWidget);
     layout->addWidget(settings);
     layout->addWidget(remove);
     return row;
