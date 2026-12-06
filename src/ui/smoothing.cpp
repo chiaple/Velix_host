@@ -58,12 +58,8 @@ void setWaveformMaxFps(int fps)
 
 bool waveformGpu()
 {
-#ifdef Q_OS_MACOS
-    const bool fallback = true;
-#else
-    const bool fallback = false;
-#endif
-    return QSettings().value(QLatin1String(kGpuKey), fallback).toBool();
+    // 默认关：第一版在 Mac 上实测比 CPU 画还慢(两张整窗口大小的图每帧都清空、上传，整个窗口每帧都由显卡重新合成)
+    return QSettings().value(QLatin1String(kGpuKey), false).toBool();
 }
 
 void setWaveformGpu(bool on)

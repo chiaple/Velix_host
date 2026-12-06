@@ -48,7 +48,7 @@ public:
     ~WaveformGpuLayer() override;
 
     // 这次启动要不要用：环境变量 VELIX_WAVEFORM_GPU=1 / 0 强制开 / 关，不然按「设置」里的开关
-    // (Smoothing::waveformGpu，默认只在 macOS 上开)。没有窗口系统(单元测试用的 offscreen)时不开。
+    // (Smoothing::waveformGpu，默认关)。没有窗口系统(单元测试用的 offscreen)时不开。
     // 第一次调时定下来，这次运行中途改设置不变(窗口用不用显卡合成在启动时就定了)
     static bool wanted();
 
