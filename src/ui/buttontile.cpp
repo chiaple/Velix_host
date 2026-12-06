@@ -1,5 +1,6 @@
 #include "ui/buttontile.h"
 
+#include <QColorDialog>
 #include <QComboBox>
 #include <QApplication>
 #include <QMouseEvent>
@@ -10,6 +11,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QPainter>
+#include <QPixmap>
 #include <QToolTip>
 
 #include "data/commandstore.h"
@@ -178,13 +181,47 @@ bool ButtonTile::eventFilter(QObject *watched, QEvent *event)
     return Tile::eventFilter(watched, event);
 }
 
+// 自定义颜色：跟 theme.qss 里几种预设样式同样的写法(浅底 + 同色边框，按下时实色)，颜色换成用户选的。
+// 只设颜色，圆角、字号、运行中加粗边框这些仍由 theme.qss 管
+static QString customToneStyle(const QColor &color)
+{
+    auto rgba = [&color](double alpha) {
+        return QStringLiteral("rgba(%1, %2, %3, %4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(alpha);
+    };
+    // 按下时实色底：按亮度选深色或浅色字
+    const double luminance = (0.299 * color.red() + 0.587 * color.green() + 0.114 * color.blue()) / 255.0;
+    const QString pressedText = luminance > 0.6 ? QStringLiteral("rgba(0, 0, 0, 0.87)") : QStringLiteral("rgb(255, 255, 255)");
+    return QStringLiteral("QPushButton#commandButton { background: %1; border-color: %2; }"
+                          "QPushButton#commandButton:hover { background: %3; }"
+                          "QPushButton#commandButton:pressed { background: %2; color: %4; }")
+        .arg(rgba(0.22), color.name(), rgba(0.34), pressedText);
+}
+
+static void showSwatch(QPushButton *button, const QColor &color)
+{
+    QPixmap swatch(28, 14);
+    swatch.fill(Qt::transparent);
+    QPainter painter(&swatch);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawRoundedRect(QRectF(0, 0, 28, 14), 3, 3);
+    painter.end();
+    button->setIcon(swatch);
+    button->setIconSize(swatch.size());
+    button->setText(color.name());
+    button->setProperty("color", color.name());
+}
+
 void ButtonTile::refreshButton()
 {
     // 按下即发的按钮不再兼作拖动把手，避免移动控件时误发送按下指令。
     setDragHandle(m_trigger == QLatin1String("release") ? m_button : nullptr);
     m_button->installEventFilter(this);
     m_button->setText(displayLabel());
-    m_button->setProperty("tone", m_tone == QLatin1String("default") ? QVariant() : QVariant(m_tone));
+    const bool custom = m_tone == QLatin1String("custom") && m_color.isValid();
+    m_button->setProperty("tone", m_tone == QLatin1String("default") || custom ? QVariant() : QVariant(m_tone));
+    m_button->setStyleSheet(custom ? customToneStyle(m_color) : QString());
     m_button->setProperty("flowRunning", flowRunning());
     Theme::repolish(m_button);
     QString tip;
@@ -219,7 +256,15 @@ void ButtonTile::openSettings()
     tone->addItem(tr("成功（绿色）"), QStringLiteral("success"));
     tone->addItem(tr("警示（琥珀）"), QStringLiteral("warning"));
     tone->addItem(tr("危险（红色）"), QStringLiteral("danger"));
+    tone->addItem(tr("自定义颜色"), QStringLiteral("custom"));
     tone->setCurrentIndex(qMax(0, tone->findData(m_tone)));
+    auto *color = new QPushButton(&dialog);
+    color->setObjectName(QStringLiteral("buttonColor"));
+    showSwatch(color, m_color.isValid() ? m_color : Theme::color(QStringLiteral("accent")));
+    connect(color, &QPushButton::clicked, &dialog, [&dialog, color] {
+        const QColor picked = QColorDialog::getColor(QColor(color->property("color").toString()), &dialog, tr("按钮颜色"));
+        if (picked.isValid()) showSwatch(color, picked);
+    });
     auto *action = new QComboBox(&dialog);
     action->addItem(tr("发送指令"));
     action->addItem(tr("运行自动化流程"));
@@ -301,6 +346,7 @@ void ButtonTile::openSettings()
     auto *form = new QFormLayout(&dialog);
 
     auto refresh = [&] {
+        form->setRowVisible(color, tone->currentData().toString() == QLatin1String("custom"));
         const bool both = trigger->currentData().toString() == QLatin1String("both");
         form->setRowVisible(releaseSource, both);
         form->setRowVisible(releaseCommand, both && releaseSource->currentData().toString().isEmpty());
@@ -359,6 +405,7 @@ void ButtonTile::openSettings()
         Theme::repolish(preview);
         ok->setEnabled(error.isEmpty());
     };
+    connect(tone, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(trigger, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(releaseSource, &QComboBox::currentIndexChanged, &dialog, refresh);
     connect(source, &QComboBox::currentIndexChanged, &dialog, refresh);
@@ -368,6 +415,7 @@ void ButtonTile::openSettings()
 
     form->addRow(tr("按钮文字"), label);
     form->addRow(tr("按钮样式"), tone);
+    form->addRow(tr("按钮颜色"), color);
     form->addRow(tr("触发时机"), trigger);
     form->addRow(tr("执行动作"), action);
     form->addRow(tr("流程"), flow);
@@ -394,6 +442,7 @@ void ButtonTile::openSettings()
     m_flowId = action->currentIndex() == 1 ? flow->currentData().toString() : QString();
     m_whileRunning = whileRunning->currentData().toString();
     m_tone = tone->currentData().toString();
+    if (m_tone == QLatin1String("custom")) m_color = QColor(color->property("color").toString());
     m_label = label->text().trimmed();
     if (!m_flowId.isEmpty() && m_label == tr("按钮")) m_label.clear();
     if (m_label.isEmpty() && m_commandId.isEmpty() && m_flowId.isEmpty())
@@ -411,6 +460,7 @@ QJsonObject ButtonTile::saveSettings() const
     return {
         {"label", m_label},
         {"tone", m_tone},
+        {"color", m_color.isValid() ? m_color.name() : QString()},
         {"command", m_command},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
@@ -432,9 +482,13 @@ void ButtonTile::loadSettings(const QJsonObject &settings)
     m_releaseCommand = settings.value("releaseCommand").toString();
     m_releaseEnding = settings.value("releaseEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_label = settings.value("label").toString(m_label);
-    m_tone = settings.value("tone").toString(QStringLiteral("default"));
+    m_color = QColor(settings.value("color").toString());
+    if (!m_color.isValid()) m_color = QColor();
+    // 只给了颜色没给样式：就是自定义颜色
+    m_tone = settings.value("tone").toString(m_color.isValid() ? QStringLiteral("custom") : QStringLiteral("default"));
+    if (m_tone == QLatin1String("custom") && !m_color.isValid()) m_tone = QStringLiteral("default");
     if (m_tone != QLatin1String("success") && m_tone != QLatin1String("warning")
-        && m_tone != QLatin1String("danger"))
+        && m_tone != QLatin1String("danger") && m_tone != QLatin1String("custom"))
         m_tone = QStringLiteral("default");
     m_command = settings.value("command").toString();
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();

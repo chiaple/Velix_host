@@ -1929,6 +1929,7 @@ QString defaultSystemPrompt()
         "- To set a value on the device that a workspace control already sends (slider, knob, button, switch, select), use manage_workspace_tile(action='operate', tile=..., value=...): "
         "it sends exactly the bytes the user's own operation would (bound command, hex encoding, line ending). Do not hand-write the command text with send_command and then only update the tile's display; "
         "the device may expect a different format and will silently ignore it. Use send_command only for saved commands (command_id, with value for ${value} placeholders) or when the user gives the exact text.\n"
+        "- Button colors: settings tone = 'default'|'success'|'warning'|'danger', or {tone:'custom', color:'#rrggbb'} for any color.\n"
         "- Controls that start/stop flows: a button bound to a flow uses settings {flowId, whileRunning: 'stop'|'ignore'} (clicking again while that flow runs stops it, running its cleanup). "
         "A switch configures each side independently: onAction/offAction = 'command'|'flow'|'stopFlow'|'none' with onCommand/offCommand and onFlowId/offFlowId "
         "(stopFlow with an empty flowId stops whatever flow is running); followFlow=true makes the switch show on while the started flow runs and flip off when it ends. "

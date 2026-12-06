@@ -34,6 +34,7 @@ private slots:
     void clickWhileFlowRunsStops();
     void switchSidesRunAndStopFlows();
     void switchOldLayoutKeepsCommands();
+    void customColorPersistsAndStyles();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -370,6 +371,31 @@ void TestButtonTile::switchOldLayoutKeepsCommands()
     const QJsonObject saved = tile.toJson().value("settings").toObject();
     QCOMPARE(saved.value("onAction").toString(), QStringLiteral("command"));
     QCOMPARE(saved.value("offAction").toString(), QStringLiteral("command"));
+}
+
+// 自定义颜色：存回去、按钮带上颜色样式；只给 color 也算自定义；颜色写错退回默认
+void TestButtonTile::customColorPersistsAndStyles()
+{
+    CommandStore commands;
+    ButtonTile tile(QStringLiteral("t"), &commands);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"command", "GO"}, {"tone", "custom"}, {"color", "#ff8800"}}}});
+    QVERIFY(buttonOf(tile)->styleSheet().contains(QStringLiteral("#ff8800")));
+    QVERIFY(!buttonOf(tile)->property("tone").isValid());
+    QJsonObject saved = tile.toJson().value("settings").toObject();
+    QCOMPARE(saved.value("tone").toString(), QStringLiteral("custom"));
+    QCOMPARE(saved.value("color").toString(), QStringLiteral("#ff8800"));
+
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"command", "GO"}, {"color", "#123456"}}}});
+    QCOMPARE(tile.toJson().value("settings").toObject().value("tone").toString(), QStringLiteral("custom"));
+    QVERIFY(buttonOf(tile)->styleSheet().contains(QStringLiteral("#123456")));
+
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"command", "GO"}, {"tone", "custom"}, {"color", "not a color"}}}});
+    QCOMPARE(tile.toJson().value("settings").toObject().value("tone").toString(), QStringLiteral("default"));
+    QVERIFY(buttonOf(tile)->styleSheet().isEmpty());
+
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"command", "GO"}, {"tone", "danger"}, {"color", "#ff8800"}}}});
+    QCOMPARE(buttonOf(tile)->property("tone").toString(), QStringLiteral("danger"));
+    QVERIFY(buttonOf(tile)->styleSheet().isEmpty());
 }
 
 QTEST_MAIN(TestButtonTile)

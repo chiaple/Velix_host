@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QColor>
+
 #include "ui/tile.h"
 
 class QPushButton;
@@ -59,7 +61,8 @@ private:
     QString m_runningFlowId;
     QString m_whileRunning = QStringLiteral("stop");  // 流程运行中再次点击："stop" 停止流程，"ignore" 不响应
     QString m_label;      // 空 = 绑定了指令时显示指令的名字，没绑定时显示「按钮」
-    QString m_tone = QStringLiteral("default");
+    QString m_tone = QStringLiteral("default");  // default | success | warning | danger | custom
+    QColor m_color;  // tone 为 custom 时用户选的颜色
     QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令
     QString m_command;
     QByteArray m_lineEnding = "\r\n";
