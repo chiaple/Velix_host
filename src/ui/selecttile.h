@@ -5,6 +5,7 @@
 #include "ui/tile.h"
 
 class ChannelStore;
+namespace Automation { class AutomationStore; }
 class QComboBox;
 class QLabel;
 class QTimer;
@@ -16,6 +17,9 @@ class QTimer;
 //   - 默认：选了就停在那一项(上位机自己记着，重启后还在，但不会重新发命令)
 //   - 跟着通道走：设备把当前模式当一路通道发回来，下拉框显示数值对得上的那一项；
 //     选了只发命令，等设备回报了才变
+//
+// 还可以绑定一个变量(跟滑条一样，绑定了就是共享的)：选中时把这一项的文字或数值写进变量，流程读得到；
+// 流程改了变量，下拉框也跟着显示对得上的那一项。这样下拉框可以当流程的参数(比如启动模式)
 class SelectTile : public Tile
 {
     Q_OBJECT
@@ -30,6 +34,7 @@ public:
     };
 
     SelectTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
+    void setAutomationStore(Automation::AutomationStore *store);
 
     QString typeName() const override { return QStringLiteral("select"); }
     QSize defaultGridSize() const override { return {60, 16}; }
@@ -52,6 +57,8 @@ private:
     void show(int index);       // 下拉框显示第 index 项，不发命令
     void activated(int index);  // 用户选了第 index 项
     void refreshFromChannel();
+    void refreshFromVariable();                       // 绑定的变量被流程改了：显示对得上的那一项
+    QString variableValue(const Option &option) const;  // 选中这一项时写进变量的值
 
     ChannelStore *m_store;
     QComboBox *m_box;
@@ -63,4 +70,7 @@ private:
     QByteArray m_lineEnding = "\r\n";
     int m_feedbackChannel = -1;  // 显示哪一项跟着哪个通道走；-1 = 不跟，选了就停在那
     int m_current = -1;          // 现在显示第几项；-1 = 还没选过
+    Automation::AutomationStore *m_automation = nullptr;
+    QString m_variableName;                          // 绑定的变量；空 = 不绑定
+    QString m_variableSource = QStringLiteral("text");  // 写进变量的是选项的 "text"(文字)还是 "value"(数值)
 };

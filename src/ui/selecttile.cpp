@@ -22,6 +22,7 @@
 
 #include <cmath>
 
+#include "automation/automationstore.h"
 #include "data/channelstore.h"
 #include "ui/helptext.h"
 #include "ui/lineending.h"
@@ -126,6 +127,38 @@ bool SelectTile::operate(const QJsonValue &value, QString *error)
     return true;
 }
 
+void SelectTile::setAutomationStore(Automation::AutomationStore *store)
+{
+    m_automation = store;
+    if (!store) return;
+    connect(store, &Automation::AutomationStore::keptValueChanged, this, [this](const QString &name, const QString &) {
+        if (name == m_variableName) refreshFromVariable();
+    });
+    connect(store, &Automation::AutomationStore::changed, this, &SelectTile::refreshFromVariable);
+    refreshFromVariable();
+}
+
+QString SelectTile::variableValue(const Option &option) const
+{
+    return m_variableSource == QLatin1String("value") ? QString::number(option.value) : option.text;
+}
+
+void SelectTile::refreshFromVariable()
+{
+    // 跟着通道走时以设备回报为准；下拉列表正开着时先不动
+    if (!m_automation || m_variableName.isEmpty() || m_feedbackChannel >= 0 || m_box->view()->isVisible())
+        return;
+    if (!m_automation->variables().contains(m_variableName))
+        return;
+    const QString current = m_automation->variables().value(m_variableName);
+    for (int i = 0; i < m_options.size(); ++i) {
+        if (variableValue(m_options.at(i)) == current) {
+            if (i != m_current) show(i);
+            return;
+        }
+    }
+}
+
 void SelectTile::activated(int index)
 {
     if (index < 0 || index >= m_options.size())
@@ -133,6 +166,9 @@ void SelectTile::activated(int index)
     const Option &option = m_options.at(index);
     if (!option.command.isEmpty())
         emit commandRequested(option.command.toUtf8() + m_lineEnding);
+    // 绑定了变量：写进去(绑定了就是共享的，流程读得到)
+    if (m_automation && !m_variableName.isEmpty() && m_automation->share(m_variableName))
+        m_automation->setSharedValue(m_variableName, variableValue(option));
     // 跟着通道走：只发命令，显示的还是设备回报的那一项，等它回报了才变
     if (m_feedbackChannel >= 0)
         show(m_current);
@@ -278,6 +314,22 @@ void SelectTile::openSettings()
     feedback->setCurrentIndex(feedback->findData(m_feedbackChannel));
     feedback->setToolTip(tr("设备把当前模式当一路通道发回来时选它：显示数值对得上的那一项，\n选了只发命令，等设备回报了才变"));
 
+    auto *variable = new QComboBox(&dialog);
+    variable->setObjectName(QStringLiteral("selectVariable"));
+    variable->addItem(tr("不绑定变量"), QString());
+    if (m_automation)
+        for (auto it = m_automation->variables().cbegin(); it != m_automation->variables().cend(); ++it)
+            variable->addItem(it.key(), it.key());
+    if (!m_variableName.isEmpty() && variable->findData(m_variableName) < 0)
+        variable->addItem(tr("原变量已删除：%1").arg(m_variableName), m_variableName);
+    variable->setCurrentIndex(qMax(0, variable->findData(m_variableName)));
+    variable->setToolTip(tr("选中时把这一项写进变量，流程中用 ${变量名} 读取；流程修改变量后，下拉框显示对应的项"));
+    auto *variableSource = new QComboBox(&dialog);
+    variableSource->setObjectName(QStringLiteral("selectVariableSource"));
+    variableSource->addItem(tr("选项文字"), QStringLiteral("text"));
+    variableSource->addItem(tr("选项数值"), QStringLiteral("value"));
+    variableSource->setCurrentIndex(qMax(0, variableSource->findData(m_variableSource)));
+
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
     buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
@@ -303,6 +355,11 @@ void SelectTile::openSettings()
     form->addRow(add);
     form->addRow(tr("行尾"), ending);
     form->addRow(tr("状态绑定通道"), feedback);
+    form->addRow(tr("绑定变量"), variable);
+    form->addRow(tr("写入变量的值"), variableSource);
+    auto refreshVariableRow = [&] { form->setRowVisible(variableSource, !variable->currentData().toString().isEmpty()); };
+    connect(variable, &QComboBox::currentIndexChanged, &dialog, refreshVariableRow);
+    refreshVariableRow();
     form->addRow(error);
     form->addRow(buttons);
     dialog.resize(520, dialog.sizeHint().height());
@@ -319,6 +376,10 @@ void SelectTile::openSettings()
         m_options.append({row.value->value(), row.text->text().trimmed(), row.command->text().trimmed()});
     m_lineEnding = ending->currentData().toByteArray();
     m_feedbackChannel = feedback->currentData().toInt();
+    m_variableName = variable->currentData().toString();
+    m_variableSource = variableSource->currentData().toString();
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->share(m_variableName);  // 绑定了就是共享的：选的值流程读得到，流程改的下拉框跟着变
     m_current = -1;
     for (int i = 0; hadCurrent && i < m_options.size(); ++i) {
         if (m_options.at(i).value == currentValue)
@@ -326,10 +387,12 @@ void SelectTile::openSettings()
     }
     rebuild();
     refreshFromChannel();
+    refreshFromVariable();
 }
 
 // 保存：{"text": "控制模式", "options": [{"value": 0, "text": "停机", "command": "MODE 0"}, ...],
-//        "lineEnding": "\r\n", "feedbackChannel": -1, "current": 1}
+//        "lineEnding": "\r\n", "feedbackChannel": -1, "current": 1, "variable": "START_MODE", "variableSource": "text"}
+// variable：绑定的变量(空 = 不绑定)；variableSource：写进变量的是选项的 text(文字)还是 value(数值)
 // current：现在显示第几项(-1 = 没选)。重启后还显示它，但不重新发命令
 QJsonObject SelectTile::saveSettings() const
 {
@@ -342,6 +405,8 @@ QJsonObject SelectTile::saveSettings() const
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"feedbackChannel", m_feedbackChannel},
         {"current", m_current},
+        {"variable", m_variableName},
+        {"variableSource", m_variableSource},
     };
 }
 
@@ -358,8 +423,12 @@ void SelectTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_feedbackChannel = qMax(-1, settings.value("feedbackChannel").toInt(-1));
     m_current = settings.value("current").toInt(-1);
+    m_variableName = settings.value("variable").toString();
+    m_variableSource = settings.value("variableSource").toString() == QLatin1String("value") ? QStringLiteral("value")
+                                                                                             : QStringLiteral("text");
     rebuild();
     refreshFromChannel();
+    refreshFromVariable();
 }
 
 // 删了 / 插了一个 function 通道：跟着的通道编号跟着挪；跟着的正好是被删的那个，就改成不跟(-1)

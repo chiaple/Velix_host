@@ -817,7 +817,11 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = toggle;
     }
     else if (type == QLatin1String("select"))
-        tile = new SelectTile(tr("模式选择 %1").arg(number), m_store);
+    {
+        auto *select = new SelectTile(tr("模式选择 %1").arg(number), m_store);
+        select->setAutomationStore(m_automation);
+        tile = select;
+    }
     else if (type == QLatin1String("slider")) {
         auto *slider = new SliderTile(tr("滑条 %1").arg(number), m_commands);
         slider->setAutomationStore(m_automation);
