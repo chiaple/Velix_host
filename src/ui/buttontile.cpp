@@ -18,6 +18,9 @@
 #include <QToolTip>
 #include <QVariantAnimation>
 
+#include <cmath>
+#include <QtMath>
+
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
 #include "ui/lineending.h"
@@ -79,27 +82,38 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF frame = QRectF(rect()).adjusted(1.25, 1.25, -1.25, -1.25);
+        const QRectF frame = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
         QPainterPath path;
         path.addRoundedRect(frame, 6, 6);
+        auto withAlpha = [](QColor color, qreal alpha) { color.setAlphaF(alpha); return color; };
 
-        // 底下一圈淡色光晕，上面一段亮光绕圈
-        QColor glow = m_color;
-        glow.setAlphaF(0.35);
-        painter.setPen(QPen(glow, 2.5));
+        // 1. 底色呼吸：一转两次明暗，字始终看得清
+        const qreal breath = 0.5 + 0.5 * std::sin(qDegreesToRadians(m_angle * 2));
+        painter.fillPath(path, withAlpha(m_color, 0.08 + 0.14 * breath));
+
+        // 2. 整圈淡色描边
+        painter.setPen(QPen(withAlpha(m_color, 0.45), 2));
         painter.drawPath(path);
 
-        QConicalGradient sweep(frame.center(), -m_angle);
-        QColor clear = m_color;
-        clear.setAlphaF(0.0);
-        const QColor bright = m_color.lighter(135);
-        sweep.setColorAt(0.0, bright);
-        sweep.setColorAt(0.18, m_color);
-        sweep.setColorAt(0.38, clear);
-        sweep.setColorAt(0.62, clear);
-        sweep.setColorAt(0.82, m_color);
-        sweep.setColorAt(1.0, bright);
-        painter.setPen(QPen(QBrush(sweep), 2.5));
+        // 3. 绕圈的光带：先画宽而淡的光晕，再画细而亮的光带，头部接近白色、拖尾渐隐
+        const QColor head = m_color.lighter(175);
+        auto sweep = [&](qreal alpha) {
+            QConicalGradient gradient(frame.center(), -m_angle);
+            gradient.setColorAt(0.0, withAlpha(head, alpha));
+            gradient.setColorAt(0.06, withAlpha(m_color, alpha));
+            gradient.setColorAt(0.32, withAlpha(m_color, 0.0));
+            gradient.setColorAt(0.5, withAlpha(m_color, 0.0));  // 对面再来一段，两段光对称绕圈
+            gradient.setColorAt(0.5001, withAlpha(head, alpha));
+            gradient.setColorAt(0.56, withAlpha(m_color, alpha));
+            gradient.setColorAt(0.82, withAlpha(m_color, 0.0));
+            gradient.setColorAt(1.0, withAlpha(m_color, 0.0));
+            return QBrush(gradient);
+        };
+        painter.setClipPath(path);  // 光晕只往按钮里面散
+        painter.setPen(QPen(sweep(0.35), 9));
+        painter.drawPath(path);
+        painter.setClipping(false);
+        painter.setPen(QPen(sweep(1.0), 3));
         painter.drawPath(path);
     }
 
