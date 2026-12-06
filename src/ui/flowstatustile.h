@@ -23,6 +23,8 @@ public:
     QSize minimumGridSize() const override { return {40, 16}; }
     // 名称(方案名)写在第一行里，跟状态并排，不再压一个名称标签在左上角
     ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
+    // 没有名称标签可按：文字部分按住哪里都能拖(运行 / 停止按钮自己接点击，不受影响)
+    bool isDragAnywhere() const override { return true; }
 
     // 主窗口经工作台转来：正在运行的流程(没在运行是空的)、当前位置、运行结束的结果
     void setRunningFlow(const QString &flowId);
