@@ -294,7 +294,7 @@ void TestButtonTile::clickWhileFlowRunsStops()
     // 别的流程在跑：不算自己在运行，照常请求运行(主窗口那边会因为已有流程在跑而不启动)
     tile.setRunningFlowId(QStringLiteral("slow_stop"));
     QVERIFY(!buttonOf(tile)->property("flowRunning").toBool());
-    QVERIFY(ring->isHidden());
+    QTRY_VERIFY(ring->isHidden());  // 渐变回去后才藏起来
     buttonOf(tile)->click();
     QCOMPARE(start.size(), 2);
 

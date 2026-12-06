@@ -17,17 +17,15 @@
 #include <QToolTip>
 #include <QVariantAnimation>
 
-#include <cmath>
-#include <QtMath>
 
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
-// 绑定的流程运行中：边框呼吸——边框和沿边框往里散的一圈柔光缓慢地明暗变化，按钮里面不变。
-// 盖在按钮上、不挡鼠标。
-// 颜色跟按钮一致：预设样式取主题色，自定义颜色取用户选的
+// 绑定的流程运行中：边框高亮，沿边框往里散一圈柔光，按钮里面不变。
+// 开始运行时约 0.4 秒渐变亮起，结束时渐变回去(不闪、不突然消失)；运行期间保持高亮不动。
+// 盖在按钮上、不挡鼠标。颜色跟按钮一致：预设样式取主题色，自定义颜色取用户选的
 class FlowRunningRing : public QWidget
 {
 public:
@@ -37,13 +35,14 @@ public:
     {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_NoSystemBackground);
-        m_animation.setStartValue(0.0);
-        m_animation.setEndValue(1.0);
-        m_animation.setDuration(3200);
-        m_animation.setLoopCount(-1);
-        QObject::connect(&m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &phase) {
-            m_phase = phase.toReal();
+        m_fade.setDuration(400);
+        m_fade.setEasingCurve(QEasingCurve::InOutCubic);
+        QObject::connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &level) {
+            m_level = level.toReal();
             update();
+        });
+        QObject::connect(&m_fade, &QVariantAnimation::finished, this, [this] {
+            if (!m_running) hide();  // 渐变回去了才藏起来
         });
         button->installEventFilter(this);
         hide();
@@ -51,30 +50,30 @@ public:
 
     void setRunning(bool running, const QColor &color)
     {
-        m_color = color;
+        if (color != m_color) {
+            m_color = color;
+            update();
+        }
+        if (running == m_running)
+            return;  // 按钮刷新时会反复调用：状态没变就不重新渐变
         m_running = running;
         if (running) {
             setGeometry(m_button->rect());
             raise();
             show();
-            if (m_animation.state() != QAbstractAnimation::Running) m_animation.start();
-        } else {
-            m_animation.stop();
-            hide();
         }
-        update();
+        // 从当前亮度接着渐变(亮起一半又停了，就从那一半退回去)
+        m_fade.stop();
+        m_fade.setStartValue(m_level);
+        m_fade.setEndValue(running ? 1.0 : 0.0);
+        if (isVisible() || !running) m_fade.start();
+        else m_level = 1.0;  // 看不见时直接到位
     }
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
         if (watched == m_button && event->type() == QEvent::Resize) setGeometry(m_button->rect());
-        // 不在当前页(看不见)时停下动画，省得白白重绘
-        if (watched == m_button && event->type() == QEvent::Hide && m_animation.state() == QAbstractAnimation::Running)
-            m_animation.pause();
-        if (watched == m_button && event->type() == QEvent::Show && m_running
-            && m_animation.state() == QAbstractAnimation::Paused)
-            m_animation.resume();
         return QWidget::eventFilter(watched, event);
     }
 
@@ -85,8 +84,7 @@ protected:
         const QRectF frame = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
         QPainterPath path;
         path.addRoundedRect(frame, 6, 6);
-        // 余弦缓动：亮、暗两端停留得久一点，像呼吸
-        const qreal breath = 0.5 - 0.5 * std::cos(qDegreesToRadians(360.0 * m_phase));
+        const qreal breath = m_level;  // 0 = 没有高亮，1 = 运行中的高亮
         auto withAlpha = [](QColor color, qreal alpha) { color.setAlphaF(qBound(0.0, alpha, 1.0)); return color; };
 
         // 柔光：几层由宽到窄的淡色描边叠出渐隐效果，只往按钮里面散
@@ -102,9 +100,9 @@ protected:
 
 private:
     QPushButton *m_button;
-    QVariantAnimation m_animation;
+    QVariantAnimation m_fade;
     QColor m_color;
-    qreal m_phase = 0;
+    qreal m_level = 0;
     bool m_running = false;
 };
 
