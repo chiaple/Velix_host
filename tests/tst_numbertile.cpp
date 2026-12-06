@@ -1,4 +1,3 @@
-#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -55,27 +54,44 @@ void TestNumberTile::sharesValueAndSendsPreset()
     command.lineEnding = "\n";
     const QString id = commands.add(command);
     NumberTile tile(QStringLiteral("目标"), &automation, &commands);
+    // 老布局里数字模式的 min / max / decimals 读到也不管
     tile.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "TARGET"}, {"commandId", id},
         {"min", 0}, {"max", 100}, {"decimals", 1}}}});
-    auto *box = tile.findChild<QDoubleSpinBox *>();
-    QVERIFY(box);
-    QCOMPARE(box->value(), 10.0);
+    auto *edit = tile.findChild<QLineEdit *>();
+    QVERIFY(edit);
+    QCOMPARE(edit->text(), QStringLiteral("10"));
     QSignalSpy sent(&tile, &Tile::commandRequested);
-    box->setValue(12.5);
+    edit->setText(QStringLiteral("12.5"));
+    emit edit->editingFinished();
     QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("12.5"));
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.first().first().toByteArray(), QByteArray("SET,12.5\n"));
     automation.setSharedValue(QStringLiteral("TARGET"), QStringLiteral("20"));
-    QCOMPARE(box->value(), 20.0);
+    QCOMPARE(edit->text(), QStringLiteral("20"));
     QCOMPARE(sent.size(), 1); // 流程改变量只更新显示，不向下位机重复发送
 
-    // 十六进制指令：${value:u16be} 按类型编成字节
+    // ↑ / ↓ 按最后一位微调，马上生效
+    edit->setText(QStringLiteral("0.5"));
+    QTest::keyClick(edit, Qt::Key_Up);
+    QCOMPARE(edit->text(), QStringLiteral("0.6"));
+    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("0.6"));
+    QTest::keyClick(edit, Qt::Key_Down);
+    QTest::keyClick(edit, Qt::Key_Down);
+    QCOMPARE(edit->text(), QStringLiteral("0.4"));
+
+    // 十六进制指令：${value:u16be} 按类型编成字节；不是数字就不发
     command.format = Command::Format::Hex;
     command.content = QStringLiteral("01 06 00 10 ${value:u16be*10}");
     commands.update(0, command);
-    box->setValue(30.5);
-    QCOMPARE(sent.size(), 2);
+    const qsizetype before = sent.size();
+    edit->setText(QStringLiteral("30.5"));
+    emit edit->editingFinished();
+    QCOMPARE(sent.size(), before + 1);
     QCOMPARE(sent.last().first().toByteArray().toHex(' '), QByteArray("01 06 00 10 01 31"));  // 305
+    edit->setText(QStringLiteral("abc"));
+    emit edit->editingFinished();
+    QCOMPARE(sent.size(), before + 1);
+    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("abc"));
 }
 
 void TestNumberTile::indicatorTracksChannel()
@@ -127,9 +143,10 @@ void TestNumberTile::loadingDoesNotOverwriteVariable()
 
     QSignalSpy changed(&automation, &Automation::AutomationStore::changed);
     QSignalSpy kept(&automation, &Automation::AutomationStore::keptValueChanged);
-    auto *box = tile.findChild<QDoubleSpinBox *>();
-    box->setValue(70);
-    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("70.000"));
+    auto *edit = tile.findChild<QLineEdit *>();
+    edit->setText(QStringLiteral("70"));
+    emit edit->editingFinished();
+    QCOMPARE(automation.variables().value(QStringLiteral("TARGET")), QStringLiteral("70"));
     QCOMPARE(kept.size(), 1);
     QCOMPARE(changed.size(), 0);
 }
@@ -176,11 +193,9 @@ void TestNumberTile::textModeSharesString()
     command.lineEnding = "\n";
     const QString id = commands.add(command);
     NumberTile tile(QStringLiteral("固件"), &automation, &commands);
-    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}, {"commandId", id}}}});
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "FLASH_TARGET"}, {"commandId", id}}}});
     auto *edit = tile.findChild<QLineEdit *>();
     QVERIFY(edit);
-    QVERIFY(!edit->isHidden());
-    QVERIFY(tile.findChild<QDoubleSpinBox *>()->isHidden());
     QCOMPARE(edit->text(), QStringLiteral("7583"));
     QSignalSpy sent(&tile, &Tile::commandRequested);
     edit->setText(QStringLiteral(" b76a "));
@@ -192,18 +207,12 @@ void TestNumberTile::textModeSharesString()
     QCOMPARE(sent.size(), 1);
     automation.setSharedValue(QStringLiteral("FLASH_TARGET"), QStringLiteral("de14"));  // 流程改了：框里跟着变
     QCOMPARE(edit->text(), QStringLiteral("de14"));
-    QCOMPARE(tile.toJson().value("settings").toObject().value("mode").toString(), QStringLiteral("text"));
     // 名称标签：默认名显示变量名，用户改过名就显示用户起的
     NumberTile named(QStringLiteral("输入框 3"), &automation, &commands);
-    QVERIFY(!named.findChild<QLineEdit *>()->isHidden());  // 新建的默认是文字
-    named.loadJson(QJsonObject{{"title", "输入框 3"}, {"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}}}});
+    named.loadJson(QJsonObject{{"title", "输入框 3"}, {"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
     QCOMPARE(shownTitle(named), QStringLiteral("FLASH_TARGET"));
     named.setTitle(QStringLiteral("主程序"));
     QCOMPARE(shownTitle(named), QStringLiteral("主程序"));
-    // 老布局没有 mode：仍是数字
-    NumberTile old(QStringLiteral("旧"), &automation, &commands);
-    old.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
-    QVERIFY(old.findChild<QLineEdit *>()->isHidden());
 }
 
 void TestNumberTile::flowStatusFollowsRunner()
@@ -290,7 +299,7 @@ void TestNumberTile::showsOwningProfile()
 
     NumberTile tile(QStringLiteral("输入框 1"), &automation, &commands);
     tile.setProfileStore(&profiles);
-    tile.loadJson(QJsonObject{{"title", "输入框 1"}, {"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}}}});
+    tile.loadJson(QJsonObject{{"title", "输入框 1"}, {"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
     auto *edit = tile.findChild<QLineEdit *>();
     QVERIFY(!edit->isEnabled());
     QCOMPARE(edit->placeholderText(), QStringLiteral("属于方案「ac2」"));
