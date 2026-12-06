@@ -1583,7 +1583,7 @@ void VideoTile::hideEvent(QHideEvent *event)
 {
     Tile::hideEvent(event);
 #ifdef VELIX_HAS_MULTIMEDIA
-    if (isHidden() && m_player && m_player->playbackState() == QMediaPlayer::PlayingState)
+    if (isHidden() && !isRelocating() && m_player && m_player->playbackState() == QMediaPlayer::PlayingState)
         m_player->pause();
 #endif
 }

@@ -52,6 +52,10 @@ public:
     // 在独立窗口里(拖出了主窗口)：右键是「放回工作台」。由页面设
     void setFloating(bool floating);
     bool isFloating() const { return m_floating; }
+    // 正在换地方(拖出主窗口、放进 / 拿出独立窗口)：这期间的藏起来是暂时的，视频这类不要因此暂停。
+    // 由页面设，控件重新显示时自动清掉
+    void setRelocating(bool relocating) { m_relocating = relocating; }
+    bool isRelocating() const { return m_relocating; }
 
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
     // 仪表这种整块都不响应点击的，子类让 isDragAnywhere 返回 true，按住哪里都能拖
@@ -150,6 +154,7 @@ protected:
     virtual void openSettings() {}
 
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
     // 鼠标进来显示 ✕ 和缩放把手，出去藏起来。子类重写时记得调用 Tile 的版本
     void enterEvent(QEnterEvent *event) override;
@@ -178,6 +183,7 @@ private:
     bool m_hasSettings = false;
     bool m_layoutLocked = false;
     bool m_floating = false;
+    bool m_relocating = false;
     bool m_hovered = false;
     bool m_titleSuppressed = false;
     bool m_nativeChrome = false;

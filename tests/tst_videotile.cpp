@@ -242,6 +242,18 @@ void TestVideoTile::playsFileAreaVideo()
     page.show();
     tile.hide();
     QCOMPARE(player->playbackState(), QMediaPlayer::PausedState);
+    // 拖出主窗口、放进独立窗口：换地方时的藏起来不暂停，重新显示后标记自动清掉
+    tile.show();
+    player->play();
+    QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
+    tile.setRelocating(true);
+    tile.hide();
+    QWidget floating;
+    tile.setParent(&floating);
+    floating.show();
+    tile.show();
+    QCOMPARE(player->playbackState(), QMediaPlayer::PlayingState);
+    QVERIFY(!tile.isRelocating());
     tile.setParent(nullptr);
 
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频

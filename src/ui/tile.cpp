@@ -325,6 +325,12 @@ void Tile::contextMenuEvent(QContextMenuEvent *event)
         emit closeRequested(this);  // 菜单关掉之后再发：页面收到信号会删掉这个控件
 }
 
+void Tile::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    m_relocating = false;
+}
+
 void Tile::setFloating(bool floating)
 {
     m_floating = floating;

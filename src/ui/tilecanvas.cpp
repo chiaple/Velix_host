@@ -980,6 +980,7 @@ void TileCanvas::showGhost(const QPoint &globalPos)
     if (!m_ghost->isVisible()) {
         m_ghost->setPixmap(m_dragTile->grab());
         m_ghost->resize(m_dragTile->size());
+        m_dragTile->setRelocating(true);
         m_dragTile->hide();
         m_ghost->show();
     }
@@ -1011,6 +1012,7 @@ void TileCanvas::floatTile(Tile *tile, QRect screenGeometry)
     if (QPropertyAnimation *animation = m_settling.take(tile))
         animation->stop();
 
+    tile->setRelocating(true);  // 换父窗口会先藏一下
     auto *floating = new FloatingTileWindow(tile, window());
     m_floating.insert(tile, floating);
     tile->setFloating(true);
@@ -1043,6 +1045,7 @@ void TileCanvas::dockTile(Tile *tile)
         const QSizeF weight(columnWidth() > 0 ? columnWidth() : 4.0, double(kRowHeight));
         cells = GridPlacement::nearestFree(cells, occupied, kColumns, weight);
     }
+    tile->setRelocating(true);
     tile->setParent(this);
     tile->setFloating(false);
     tile->setGridRect(cells);
