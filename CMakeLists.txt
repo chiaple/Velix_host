@@ -521,6 +521,7 @@ qt_add_executable(appVelixHost
     src/ui/lineending.cpp
     src/ui/workspace.h
     src/ui/workspace.cpp
+    src/ui/undoshortcuts.h
     src/ui/pageclosecommand.cpp src/ui/pageclosecommand.h
     src/ui/tilecatalogdialog.cpp src/ui/tilecatalogdialog.h
     src/ui/tileusage.cpp src/ui/tileusage.h

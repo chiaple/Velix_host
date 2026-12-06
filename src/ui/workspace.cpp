@@ -1,4 +1,5 @@
 #include "ui/workspace.h"
+#include "ui/undoshortcuts.h"
 
 #include <QStandardPaths>
 #include "data/filestore.h"
@@ -194,7 +195,7 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     auto *undo = m_undoGroup->createUndoAction(this, tr("撤销"));
     auto *redo = m_undoGroup->createRedoAction(this, tr("重做"));
     undo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Undo));
-    redo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Redo));
+    redo->setShortcuts(redoShortcuts());  // Ctrl+Y 和 Ctrl+Shift+Z 都能重做
     for (auto *action : {undo, redo}) {
         action->setShortcutContext(Qt::WindowShortcut);
         addAction(action);

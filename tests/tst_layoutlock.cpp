@@ -17,6 +17,7 @@
 #include <QTabBar>
 #include <QStackedWidget>
 #include <QScrollArea>
+#include "ui/undoshortcuts.h"
 #include "ui/pageclosecommand.h"
 
 #include "ui/buttontile.h"
@@ -372,7 +373,7 @@ void TestLayoutLock::pageCloseKeyboardUndo()
     auto *undo = history.createUndoAction(workspace);
     auto *redo = history.createRedoAction(workspace);
     undo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Undo));
-    redo->setShortcuts(QKeySequence::keyBindings(QKeySequence::Redo));
+    redo->setShortcuts(redoShortcuts());
     for (auto *action : {undo, redo}) { action->setShortcutContext(Qt::WindowShortcut); workspace->addAction(action); }
     window.resize(700, 400); window.show(); window.activateWindow();
     QVERIFY(QTest::qWaitForWindowActive(&window));
@@ -386,6 +387,13 @@ void TestLayoutLock::pageCloseKeyboardUndo()
     QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("B"));
     QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Redo));
     QCOMPARE(pages->count(), 1);
+    // Ctrl+Y、Ctrl+Shift+Z 两种重做写法都认(macOS 默认只有 ⌘⇧Z，用户按 ⌘Y 没反应过)
+    for (const QKeySequence &redoKey : {QKeySequence(Qt::CTRL | Qt::Key_Y), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)}) {
+        QTest::keySequence(QApplication::focusWidget(), QKeySequence(QKeySequence::Undo));
+        QCOMPARE(pages->count(), 2);
+        QTest::keySequence(QApplication::focusWidget(), redoKey);
+        QCOMPARE(pages->count(), 1);
+    }
     sideButton->setFocus();
     QTest::keySequence(sideButton, QKeySequence(QKeySequence::Undo));
     QCOMPARE(pages->count(), 2); // 焦点移到工作台外也能撤销。
