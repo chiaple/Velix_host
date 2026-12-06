@@ -62,4 +62,21 @@ void setBehindWindowBlur(QWidget *window, bool on)
     glass.hidden = !on;
 }
 
+void setAspectRatio(QWidget *window, QSize size)
+{
+    NSWindow *nsWindow = reinterpret_cast<NSView *>(window->winId()).window;
+    if (!nsWindow)
+        return;
+    if (size.width() > 0 && size.height() > 0)
+        nsWindow.contentAspectRatio = NSMakeSize(size.width(), size.height());
+    else
+        nsWindow.contentResizeIncrements = NSMakeSize(1, 1);  // 设回缩放步长就解除了长宽比锁定(两者互斥，系统文档的写法)
+}
+
+bool inLiveResize(QWidget *window)
+{
+    NSWindow *nsWindow = reinterpret_cast<NSView *>(window->winId()).window;
+    return nsWindow && nsWindow.inLiveResize;
+}
+
 } // namespace MacWindow

@@ -26,6 +26,9 @@
 #ifdef Q_OS_WIN
 #include "ui/winwindow.h"
 #endif
+#ifdef Q_OS_MACOS
+#include "ui/macwindow.h"
+#endif
 #include "ui/tile.h"
 
 namespace {
@@ -74,6 +77,27 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(tile);
+#ifdef Q_OS_MACOS
+        // macOS：拖边缘缩放由系统按比例算(见 syncNativeRatio)，松手后再精确校正一次
+        m_liveResizeEnd.setInterval(120);
+        m_liveResizeEnd.setSingleShot(true);
+        connect(&m_liveResizeEnd, &QTimer::timeout, this, [this] {
+            if (MacWindow::inLiveResize(this))
+                m_liveResizeEnd.start();
+            else
+                correctRatio(m_lastByHeight);
+        });
+        // 内容的比例锁定变了(视频点了解除锁定)、按比例滑动的动画放完了：系统那边也跟着变
+        m_ratioWatch.setInterval(300);
+        connect(&m_ratioWatch, &QTimer::timeout, this, [this] {
+            if (!m_tile || MacWindow::inLiveResize(this) || animating())
+                return;
+            const double ratio = m_tile->aspectLock();
+            if (ratio != m_nativeRatio || (ratio > 0 && size() != m_nativeSize))
+                syncNativeRatio();
+        });
+        m_ratioWatch.start();
+#endif
     }
 
 protected:
@@ -102,20 +126,59 @@ protected:
         QWidget::resizeEvent(event);
         if (m_correcting || !m_tile || !(m_tile->aspectLock() > 0) || !event->oldSize().isValid())
             return;
-        for (const QPropertyAnimation *animation : findChildren<QPropertyAnimation *>(Qt::FindDirectChildrenOnly)) {
-            if (animation->state() == QAbstractAnimation::Running)
-                return;
-        }
-        const QSize delta = event->size() - event->oldSize();
-        const QSize want = m_fitSize(event->size(), std::abs(delta.height()) * m_tile->aspectLock() > std::abs(delta.width()));
-        if (std::abs(want.width() - width()) <= 1 && std::abs(want.height() - height()) <= 1)
+        if (animating())
             return;
-        m_correcting = true;
-        resize(want);
-        m_correcting = false;
+        const QSize delta = event->size() - event->oldSize();
+        const bool byHeight = std::abs(delta.height()) * m_tile->aspectLock() > std::abs(delta.width());
+#ifdef Q_OS_MACOS
+        if (MacWindow::inLiveResize(this)) {
+            // 正在拖边缘：系统已经按比例在算，这里再改大小会跟系统抢，窗口就抖。松手后再校正
+            m_lastByHeight = byHeight;
+            m_liveResizeEnd.start();
+            return;
+        }
+#endif
+        correctRatio(byHeight);
     }
 
 private:
+    bool animating() const
+    {
+        for (const QPropertyAnimation *animation : findChildren<QPropertyAnimation *>(Qt::FindDirectChildrenOnly)) {
+            if (animation->state() == QAbstractAnimation::Running)
+                return true;
+        }
+        return false;
+    }
+    void correctRatio(bool byHeight)
+    {
+        if (m_tile && m_tile->aspectLock() > 0) {
+            const QSize want = m_fitSize(size(), byHeight);
+            if (std::abs(want.width() - width()) > 1 || std::abs(want.height() - height()) > 1) {
+                m_correcting = true;
+                resize(want);
+                m_correcting = false;
+            }
+        }
+#ifdef Q_OS_MACOS
+        syncNativeRatio();
+#endif
+    }
+#ifdef Q_OS_MACOS
+    // 系统按整个窗口的宽高比锁定，内容外面那圈边框不随比例变，所以按现在的大小(已经校正过)设：
+    // 拖动途中差一两个像素，松手后 correctRatio 补上
+    void syncNativeRatio()
+    {
+        m_nativeRatio = m_tile ? m_tile->aspectLock() : 0.0;
+        m_nativeSize = size();
+        MacWindow::setAspectRatio(this, m_nativeRatio > 0 ? size() : QSize());
+    }
+    QTimer m_liveResizeEnd;
+    QTimer m_ratioWatch;
+    bool m_lastByHeight = false;
+    double m_nativeRatio = -1;
+    QSize m_nativeSize;
+#endif
     QPointer<Tile> m_tile;
     FitSize m_fitSize;
     bool m_correcting = false;

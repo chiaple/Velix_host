@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QSize>
+
 class QWidget;
 
 // macOS 专用的窗口小设置(标题栏、毛玻璃)，Qt 没有直接的接口，要调 macOS 自己的 AppKit。
@@ -16,5 +18,12 @@ void adjustTitleBar(QWidget *window);
 // 透出后面被模糊过的桌面。on 为 false 时藏起来。
 // 要看得到，窗口得在创建前设了 Qt::WA_TranslucentBackground，而且主窗口底色是透明的
 void setBehindWindowBlur(QWidget *window, bool on);
+
+// 拖窗口边缘缩放时由系统锁定长宽比(NSWindow.contentAspectRatio)：拖动过程中系统自己按比例算，不抖。
+// size 是要保持的宽高(按它的比例)；空的就解除锁定
+void setAspectRatio(QWidget *window, QSize size);
+
+// 用户正在拖窗口边缘缩放(还没松手)
+bool inLiveResize(QWidget *window);
 
 } // namespace MacWindow
