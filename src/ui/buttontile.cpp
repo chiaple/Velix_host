@@ -25,8 +25,8 @@
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
-// 绑定的流程运行中：整个按钮高亮呼吸——底色在平时的浅色和接近实色之间柔和地明暗变化，边框同步。
-// 盖在按钮上、不挡鼠标；底色盖住了原来的字，所以把按钮文字重画在最上面。
+// 绑定的流程运行中：边框呼吸——边框和沿边框往里散的一圈柔光缓慢地明暗变化，按钮里面不变。
+// 盖在按钮上、不挡鼠标。
 // 颜色跟按钮一致：预设样式取主题色，自定义颜色取用户选的
 class FlowRunningRing : public QWidget
 {
@@ -39,7 +39,7 @@ public:
         setAttribute(Qt::WA_NoSystemBackground);
         m_animation.setStartValue(0.0);
         m_animation.setEndValue(1.0);
-        m_animation.setDuration(2000);
+        m_animation.setDuration(3200);
         m_animation.setLoopCount(-1);
         QObject::connect(&m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &phase) {
             m_phase = phase.toReal();
@@ -82,26 +82,22 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        const QRectF frame = QRectF(rect()).adjusted(0.75, 0.75, -0.75, -0.75);
         QPainterPath path;
         path.addRoundedRect(frame, 6, 6);
         // 余弦缓动：亮、暗两端停留得久一点，像呼吸
         const qreal breath = 0.5 - 0.5 * std::cos(qDegreesToRadians(360.0 * m_phase));
+        auto withAlpha = [](QColor color, qreal alpha) { color.setAlphaF(qBound(0.0, alpha, 1.0)); return color; };
 
-        QColor fill = m_color;
-        fill.setAlphaF(0.62 * breath);
-        painter.fillPath(path, fill);
-        QColor border = m_color.lighter(100 + int(25 * breath));
-        painter.setPen(QPen(border, 1));
-        painter.drawPath(path);
+        // 柔光：几层由宽到窄的淡色描边叠出渐隐效果，只往按钮里面散
+        painter.setClipPath(path);
+        const QColor glow = m_color.lighter(120);
+        for (const auto &[width, alpha] : {std::pair{14.0, 0.06}, std::pair{9.0, 0.08}, std::pair{5.0, 0.12}})
+            painter.strokePath(path, QPen(withAlpha(glow, alpha * breath * 1.6), width));
+        painter.setClipping(false);
 
-        // 文字重画在最上面：底色越亮越需要按亮度选字色，跟自定义颜色按下时的规则一样
-        const double luminance = (0.299 * m_color.red() + 0.587 * m_color.green() + 0.114 * m_color.blue()) / 255.0;
-        QColor text = m_button->palette().color(QPalette::ButtonText);
-        if (luminance > 0.75 && breath > 0.5) text = QColor(0, 0, 0, 222);
-        painter.setPen(text);
-        painter.setFont(m_button->font());
-        painter.drawText(rect(), Qt::AlignCenter, m_button->text());
+        // 边框：平时的颜色到更亮之间呼吸
+        painter.strokePath(path, QPen(withAlpha(m_color.lighter(100 + int(30 * breath)), 0.55 + 0.45 * breath), 1.5));
     }
 
 private:
