@@ -16,6 +16,7 @@
 #include <QNetworkReply>
 #include <QNetworkAccessManager>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -55,12 +56,12 @@ void FlowRunner::setFlows(const QList<Flow> &flows)
 {
     // 运行中的步骤指向 m_flows 里的数据，换之前必须先停
     if (isRunning())
-        stop();
+        hardStop();  // 收尾也指向旧数据，不能再执行
     m_flows.clear();
     m_runtimeNames.clear();
     for (const Flow &flow : flows) {
         m_flows.insert(flow.id, flow);
-        for (const QString &name : runtimeVariableNames(flow.steps)) {
+        for (const QString &name : stepVariableNames(flow)) {
             if (!m_runtimeNames.contains(name))
                 m_runtimeNames.append(name);
         }
@@ -184,8 +185,48 @@ void FlowRunner::noteFailure(const Frame &outermost)
     m_failedStep = outermost.blocks.isEmpty() ? -1 : int(outermost.blocks.first().index) - 1;
 }
 
+bool FlowRunner::isCleaningUp() const
+{
+    return std::any_of(m_stack.cbegin(), m_stack.cend(), [](const Frame &frame) { return frame.inCleanup; });
+}
+
+bool FlowRunner::cleanupPending() const
+{
+    return std::any_of(m_stack.cbegin(), m_stack.cend(),
+                       [](const Frame &frame) { return !frame.cleanupStarted && !frame.flow->cleanup.empty(); });
+}
+
+void FlowRunner::beginCleanup(Frame &frame, Result result, const QString &message)
+{
+    // 不管停在什么等待上，都不等了，从收尾的第一步开始
+    m_timer->stop();
+    m_waiting = Waiting::None;
+    m_waitStep = nullptr;
+    m_externalStep = nullptr;
+    m_pendingLines.clear();
+    m_pendingBytes.clear();
+    m_byteBuffer.clear();
+    m_currentStep = nullptr;
+    if (&frame == &m_stack.first() && (result == Result::Failed || result == Result::Timeout))
+        noteFailure(frame);  // 记的是正常步骤停在哪(「从失败的那一步重跑」用)，不是收尾的
+    frame.inCleanup = true;
+    frame.cleanupStarted = true;
+    frame.cleanupResult = result;
+    frame.cleanupMessage = message;
+    frame.blocks = {Block{&frame.flow->cleanup, 0}};
+    emit logMessage(message.isEmpty() ? tr("流程「%1」%2，执行收尾步骤").arg(frame.flow->name, resultText(result))
+                                      : tr("流程「%1」%2(%3)，执行收尾步骤").arg(frame.flow->name, resultText(result), message),
+                    QStringLiteral("warning"));
+}
+
 void FlowRunner::abort(const QString &message)
 {
+    if (!isCleaningUp() && cleanupPending()) {
+        // 各层的收尾照常执行(比如死循环保护停下来，也要给设备发停止)
+        m_aborting = true;
+        finishFrame(Result::Failed, message);
+        return;
+    }
     if (!m_stack.isEmpty())
         noteFailure(m_stack.first());
     m_timer->stop();
@@ -212,6 +253,8 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
         return false;
     m_failedStep = -1;
     m_failedFlow.clear();
+    m_aborting = false;
+    m_stepExecuted = false;
     m_runClock.start();
 
     m_waiting = Waiting::None;
@@ -233,7 +276,9 @@ bool FlowRunner::start(const QString &flowId, int delayMs, const QString &trigge
     m_vars.insert(kTriggerValue, triggerValue);
 
     const Flow &flow = m_flows[flowId];
-    Frame root{&flow, nullptr, {Block{&flow.steps, size_t(fromStep)}}, {}, {}};
+    Frame root;
+    root.flow = &flow;
+    root.blocks = {Block{&flow.steps, size_t(fromStep)}};
     enterScope(root, flow, {});
     m_stack.append(std::move(root));
     emit runningChanged(true);
@@ -259,6 +304,22 @@ void FlowRunner::stop()
 {
     if (!isRunning())
         return;
+    if (isCleaningUp() || !m_stepExecuted || !cleanupPending()) {
+        hardStop();
+        return;
+    }
+    m_timer->stop();
+    cancelExternal();
+    emit logMessage(tr("正在停止：先执行收尾步骤(再次点击「停止」将立即结束)"), QStringLiteral("warning"));
+    finishFrame(Result::Cancelled, tr("手动停止"));
+    advance();
+}
+
+void FlowRunner::hardStop()
+{
+    if (!isRunning())
+        return;
+    m_aborting = false;
     m_timer->stop();
     m_stack.clear();
     m_waiting = Waiting::None;
@@ -278,7 +339,7 @@ QString FlowRunner::currentPath() const
 {
     QStringList parts;
     for (const Frame &frame : m_stack)
-        parts.append(frame.flow->name);
+        parts.append(frame.inCleanup ? tr("%1(收尾)").arg(frame.flow->name) : frame.flow->name);
     if (m_currentStep)
         parts.append(stepLabel(*m_currentStep));
     return parts.join(QStringLiteral(" › "));
@@ -344,7 +405,8 @@ void FlowRunner::advance()
             if (++executed > kMaxStepsWithoutWait) {
                 abort(tr("连续执行 %1 步均无等待或延时，可能存在死循环(如 goto 跳回、循环中无等待)。"
                          "请在循环中添加等待或延时步骤").arg(kMaxStepsWithoutWait));
-                break;
+                executed = 0;  // 有收尾时接着执行收尾；没有的话栈已经清空，循环自然结束
+                continue;
             }
             Frame &frame = m_stack.last();
             if (frame.blocks.isEmpty()) {  // 这个流程的步骤都走完了：成功返回
@@ -452,6 +514,7 @@ void FlowRunner::advance()
 void FlowRunner::execute(const Step &step)
 {
     m_currentStep = &step;
+    m_stepExecuted = true;
     emit stepChanged(currentPath());
 
     switch (step.type) {
@@ -688,7 +751,10 @@ void FlowRunner::execute(const Step &step)
         emit logMessage(argLog.isEmpty()
                             ? tr("调用子流程「%1」").arg(found->name)
                             : tr("调用子流程「%1」(%2)").arg(found->name, argLog.join(QStringLiteral(", "))));
-        Frame child{&*found, &step, {Block{&found->steps, 0}}, {}, {}};
+        Frame child;
+        child.flow = &*found;
+        child.callStep = &step;
+        child.blocks = {Block{&found->steps, 0}};
         enterScope(child, *found, resolvedArgs);
         m_stack.append(std::move(child));
         return;
@@ -1022,8 +1088,28 @@ void FlowRunner::onTimer()
 
 // 当前这一层流程结束。最外层结束就是整个运行结束；
 // 子流程结束就回到调用它的地方，失败的话看 call 步骤要不要一起失败
-void FlowRunner::finishFrame(Result result, const QString &message, const QString &returnValue)
+void FlowRunner::finishFrame(Result resultIn, const QString &messageIn, const QString &returnValueIn)
 {
+    Result result = resultIn;
+    QString message = messageIn;
+    QString returnValue = returnValueIn;
+    Frame &current = m_stack.last();
+    if (current.inCleanup) {
+        // 收尾结束(走完、return、或者收尾里出错)：这一层按进入收尾时的结果结束
+        if (result == Result::Success)
+            emit logMessage(tr("流程「%1」的收尾步骤执行完毕").arg(current.flow->name));
+        else
+            emit logMessage(tr("流程「%1」的收尾步骤未能完成：%2")
+                                .arg(current.flow->name, message.isEmpty() ? resultText(result) : message),
+                            QStringLiteral("error"));
+        result = current.cleanupResult;
+        message = current.cleanupMessage;
+        returnValue.clear();
+        current.inCleanup = false;
+    } else if (result != Result::Success && !current.cleanupStarted && !current.flow->cleanup.empty()) {
+        beginCleanup(current, result, message);
+        return;  // 收尾走完再来这里结束这一层
+    }
     const Frame done = m_stack.takeLast();
     // 恢复被当前流程参数 / 局部变量覆盖的外层变量
     for (qsizetype i = done.savedVars.size() - 1; i >= 0; --i) {
@@ -1047,8 +1133,9 @@ void FlowRunner::finishFrame(Result result, const QString &message, const QStrin
         m_byteBuffer.clear();
         cancelExternal();
         m_externalStep = nullptr;
-        if (result == Result::Failed || result == Result::Timeout)
-            noteFailure(done);
+        if ((result == Result::Failed || result == Result::Timeout) && !done.cleanupStarted)
+            noteFailure(done);  // 执行过收尾的在进入收尾时记过了
+        m_aborting = false;
         emit finished(result, message);
         emit runningChanged(false);
         return;
@@ -1063,7 +1150,7 @@ void FlowRunner::finishFrame(Result result, const QString &message, const QStrin
         }
         return;  // 回到上一层，接着执行 call 后面的步骤
     }
-    if (result != Result::Cancelled && done.callStep && done.callStep->continueOnFail) {
+    if (result != Result::Cancelled && !m_aborting && done.callStep && done.callStep->continueOnFail) {
         emit logMessage(tr("子流程没成功，按配置继续往下"));
         return;
     }

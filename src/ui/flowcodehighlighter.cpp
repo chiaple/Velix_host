@@ -10,7 +10,7 @@ namespace {
 const QSet<QString> &keywords()
 {
     static const QSet<QString> words = {
-        QStringLiteral("flow"),      QStringLiteral("local"),       QStringLiteral("if"),
+        QStringLiteral("flow"),      QStringLiteral("local"),       QStringLiteral("cleanup"),       QStringLiteral("if"),
         QStringLiteral("else"),      QStringLiteral("while"),       QStringLiteral("repeat"),
         QStringLiteral("until"),     QStringLiteral("max"),         QStringLiteral("break"),
         QStringLiteral("continue"),  QStringLiteral("return"),      QStringLiteral("call"),

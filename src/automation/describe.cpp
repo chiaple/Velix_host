@@ -244,6 +244,7 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
             }
         };
         check(flow->steps);
+        check(flow->cleanup);
     }
     return problems;
 }

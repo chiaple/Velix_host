@@ -70,8 +70,11 @@ QStringList validateFlows(const QList<Flow> &flows, const CommandStore *commandS
         QList<const Step *> callSteps;
         QStringList commands;
         collect(flow.steps, callSteps, commands);
+        collect(flow.cleanup, callSteps, commands);
         QList<const std::vector<Step> *> ancestors;
         checkGotos(flow.steps, ancestors, flow.id, 0, problems);
+        // 收尾单独查：收尾里只能跳到收尾里的步骤，正常步骤也跳不进收尾
+        checkGotos(flow.cleanup, ancestors, flow.id, 0, problems);
 
         QStringList callIds;
         for (const Step *callStep : std::as_const(callSteps)) {

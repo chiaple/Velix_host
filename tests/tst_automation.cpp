@@ -351,6 +351,8 @@ private slots:
     void transferProblemsBeforeRun();
     void flowNotify();
     void flowEndlessLoopStops();
+    void flowCleanupRunsOnFailureAndStop();
+    void flowCleanupCodeAndValidation();
     void flowNewStepErrors();
     void stopAndSetFlowsDoNotDangleCurrentStep();
     void calculateDoesNotPolluteGlobalEngine();
@@ -3342,6 +3344,111 @@ void TestAutomation::flowEndlessLoopStops()
     QVERIFY(runner.start("Empty"));
     QCOMPARE(finished.size(), 2);
     QCOMPARE(finished.at(1).at(0).value<FlowRunner::Result>(), FlowRunner::Result::Failed);
+}
+
+// 收尾：失败、超时、被停止、死循环保护停下时执行，成功时不执行；子流程从里往外各自执行；
+// 收尾本身失败不改变结果；收尾执行中再停止就立即结束
+void TestAutomation::flowCleanupRunsOnFailureAndStop()
+{
+    FlowRunner runner;
+    runner.setFlows(makeFlows(R"json([
+        {"id": "Fail", "steps": [{"type": "send", "data": "RUN"}, {"type": "return", "result": "fail", "message": "电流过大"}],
+         "cleanup": [{"type": "send", "data": "STOP"}]},
+        {"id": "Ok", "steps": [{"type": "send", "data": "RUN"}], "cleanup": [{"type": "send", "data": "STOP"}]},
+        {"id": "Hang", "steps": [{"type": "send", "data": "RUN"}, {"type": "wait", "match": "never", "timeoutMs": 60000}],
+         "cleanup": [{"type": "send", "data": "STOP"}]},
+        {"id": "SlowCleanup", "steps": [{"type": "wait", "match": "never", "timeoutMs": 60000}],
+         "cleanup": [{"type": "delay", "ms": 60000}, {"type": "send", "data": "STOP"}]},
+        {"id": "Child", "steps": [{"type": "return", "result": "fail", "message": "子流程出错"}],
+         "cleanup": [{"type": "send", "data": "CHILD_STOP"}]},
+        {"id": "Parent", "steps": [{"type": "call", "flow": "Child"}, {"type": "send", "data": "NEVER"}],
+         "cleanup": [{"type": "send", "data": "PARENT_STOP"}]},
+        {"id": "BadCleanup", "steps": [{"type": "return", "result": "fail", "message": "原因"}],
+         "cleanup": [{"type": "return", "result": "fail", "message": "收尾也出错"}]},
+        {"id": "Spin", "steps": [{"type": "log", "id": "top", "message": "转"}, {"type": "goto", "target": "top"}],
+         "cleanup": [{"type": "send", "data": "STOP"}]}])json"));
+    FakeDevice device(runner);
+    auto sentText = [&device] {
+        QStringList out;
+        for (const QByteArray &data : std::as_const(device.received))
+            out.append(QString::fromUtf8(data).trimmed());
+        return out;
+    };
+
+    QStringList log;
+    QSignalSpy finished(&runner, &FlowRunner::finished);
+    QCOMPARE(runFlow(runner, "Fail", &log), FlowRunner::Result::Failed);
+    QCOMPARE(sentText(), QStringList({"RUN", "STOP"}));
+    QCOMPARE(finished.last().at(1).toString(), QStringLiteral("电流过大"));  // 结果和原因不变
+    QCOMPARE(runner.lastFailedStep(), 1);  // 停在正常步骤的第 2 步，不是收尾里的
+    QVERIFY(log.join('\n').contains(QStringLiteral("执行收尾步骤")));
+
+    device.received.clear();
+    QCOMPARE(runFlow(runner, "Ok"), FlowRunner::Result::Success);
+    QCOMPARE(sentText(), QStringList({"RUN"}));  // 成功时不执行
+
+    // 停止：先执行收尾再结束
+    device.received.clear();
+    QVERIFY(runner.start("Hang"));
+    QTRY_COMPARE(sentText(), QStringList({"RUN"}));
+    runner.stop();
+    QVERIFY(!runner.isRunning());
+    QCOMPARE(sentText(), QStringList({"RUN", "STOP"}));
+    QCOMPARE(finished.last().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+
+    // 收尾执行中再停止：立即结束，不等收尾
+    device.received.clear();
+    QVERIFY(runner.start("SlowCleanup"));
+    runner.stop();
+    QVERIFY(runner.isRunning());
+    QVERIFY(runner.isCleaningUp());
+    QVERIFY(runner.currentPath().contains(QStringLiteral("收尾")));
+    runner.stop();
+    QVERIFY(!runner.isRunning());
+    QVERIFY(sentText().isEmpty());
+    QCOMPARE(finished.last().at(0).value<FlowRunner::Result>(), FlowRunner::Result::Cancelled);
+
+    // 子流程失败：子流程的收尾先执行，再执行调用它的流程的收尾
+    device.received.clear();
+    QCOMPARE(runFlow(runner, "Parent"), FlowRunner::Result::Failed);
+    QCOMPARE(sentText(), QStringList({"CHILD_STOP", "PARENT_STOP"}));
+
+    // 收尾本身失败：记日志，结果仍是原来的
+    log.clear();
+    QCOMPARE(runFlow(runner, "BadCleanup", &log), FlowRunner::Result::Failed);
+    QCOMPARE(finished.last().at(1).toString(), QStringLiteral("原因"));
+    QVERIFY(log.join('\n').contains(QStringLiteral("收尾也出错")));
+
+    // 死循环保护停下时也执行收尾
+    device.received.clear();
+    QCOMPARE(runFlow(runner, "Spin"), FlowRunner::Result::Failed);
+    QCOMPARE(sentText(), QStringList({"STOP"}));
+    QVERIFY(finished.last().at(1).toString().contains(QStringLiteral("死循环")));
+}
+
+void TestAutomation::flowCleanupCodeAndValidation()
+{
+    const QList<Flow> flows = makeFlows(R"json([{"id": "M", "steps": [{"type": "send", "data": "RUN"}],
+        "cleanup": [{"type": "send", "data": "STOP"}, {"type": "log", "message": "已停机"}]}])json");
+    const QString code = FlowCode::format(flows.first());
+    QVERIFY2(code.contains(QStringLiteral("cleanup {")), qPrintable(code));
+    Flow parsed;
+    QString error;
+    int line = 0;
+    QVERIFY2(FlowCode::parse(code, &parsed, &error, &line), qPrintable(error + "\n" + code));
+    QCOMPARE(parsed.toJson(), flows.first().toJson());
+
+    const QString twice = QStringLiteral("flow X {\n    log \"a\"\n    cleanup {\n        log \"b\"\n    }\n    cleanup {\n        log \"c\"\n    }\n}\n");
+    QVERIFY(!FlowCode::parse(twice, &parsed, &error, &line));
+    const QString notLast = QStringLiteral("flow X {\n    cleanup {\n        log \"b\"\n    }\n    log \"a\"\n}\n");
+    QVERIFY(!FlowCode::parse(notLast, &parsed, &error, &line));
+    QVERIFY(error.contains(QStringLiteral("最后")));
+
+    // 收尾里的 goto 只能跳到收尾里的步骤
+    const QStringList problems = validateFlows(makeFlows(R"json([{"id": "G",
+        "steps": [{"type": "log", "id": "main", "message": "x"}],
+        "cleanup": [{"type": "goto", "target": "main"}]}])json"), nullptr);
+    QVERIFY2(problems.join('\n').contains(QStringLiteral("main")), qPrintable(problems.join('\n')));
 }
 
 void TestAutomation::flowNewStepErrors()

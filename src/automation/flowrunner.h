@@ -89,8 +89,11 @@ public:
     // fromStep：从流程的第几步(最外层，从 0 数)开始，前面的跳过。失败后「从失败的那一步重跑」用
     bool start(const QString &flowId, int delayMs = 0, const QString &triggerLine = QString(),
                const QString &triggerValue = QString(), int fromStep = 0);
-    // 停止：取消正在进行的等待，整个流程按"取消"结束
+    // 停止：取消正在进行的等待，整个流程按"取消"结束。
+    // 流程设了收尾步骤时先执行收尾(从最里层的子流程往外，各层的收尾依次执行)再结束；
+    // 收尾执行中再调一次 stop() 就立即结束，不再等收尾
     void stop();
+    bool isCleaningUp() const;  // 正在执行收尾步骤
 
     // 设备发来的每一行都交给它
     void feedLine(const QString &line);
@@ -167,6 +170,11 @@ private:
         QList<Block> blocks;
         QList<SavedVar> savedVars;       // 本层参数 / 局部变量覆盖的外层变量快照，返回时恢复
         QSet<QString> scopedNames;       // 本层声明的参数与局部变量名（不穿透修改全局共享变量）
+        // 收尾：开始执行收尾步骤后 inCleanup 为 true，收尾结束时按进入收尾时的结果结束这一层
+        bool inCleanup = false;
+        bool cleanupStarted = false;
+        Result cleanupResult = Result::Failed;
+        QString cleanupMessage;
     };
     enum class Waiting { None, Line, Delay, Transfer, User, External };  // External：等程序跑完 / HTTP 回来
 
@@ -178,7 +186,10 @@ private:
     void startWaitAttempt();
     void onTimer();
     void finishFrame(Result result, const QString &message, const QString &returnValue = QString());
-    void abort(const QString &message);  // 整个运行按失败结束，不管有没有 call 的 onFail continue
+    void abort(const QString &message);  // 整个运行按失败结束，不管有没有 call 的 onFail continue(各层的收尾照常执行)
+    void hardStop();                     // 立即结束，不执行收尾(换流程时、收尾中再次停止)
+    bool cleanupPending() const;         // 栈里还有没执行过的收尾
+    void beginCleanup(Frame &frame, Result result, const QString &message);
     bool jumpTo(const QString &target);  // goto：在当前流程里从里往外找这个 id 的步骤，找到就从那一步接着执行
     QString expand(const QString &text) const;  // 把 ${名字} 换成运行中变量现在的值
     // if / until / while / wait 的判断：取值再比。step.variable 不空就判断那个变量，否则判断 line
@@ -225,6 +236,8 @@ private:
     QElapsedTimer m_runClock;   // 这次运行开始到现在
     QElapsedTimer m_waitClock;  // 这一次等待(等回复、延时、传输、等用户)开始到现在
     int m_waitLimitMs = 0;      // 这一次最多等多久(0 = 不限，比如等用户点)
+    bool m_aborting = false;       // abort 引起的逐层结束：忽略 call 的 onFail continue
+    bool m_stepExecuted = false;   // 这次运行执行过步骤(还在「触发后延时」里停止时不执行收尾)
     int m_failedStep = -1;
     QString m_failedFlow;
     void noteFailure(const Frame &outermost);  // 记下失败停在最外层的第几步

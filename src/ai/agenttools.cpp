@@ -1905,6 +1905,10 @@ QString exampleFlowCode()
         "        delay 500ms\n"
         "    }\n"
         "    return fail \"CRC mismatch\"\n"
+        "\n"
+        "    cleanup {\n"
+        "        log \"CRC read aborted\" level \"warning\"\n"
+        "    }\n"
         "}\n");
 }
 
@@ -1954,7 +1958,10 @@ QString defaultSystemPrompt()
         "    channel_send start|stop|once [profile \"p1\"]\n"
         "    @StepName log \"...\"   then   goto \"StepName\"\n"
         "    return ok|fail [\"msg\"] [value \"${RET}\"]\n"
+        "    cleanup { send cmd \"stopCmdId\" ... }  // optional, last in the flow: runs when the flow fails, times out or is stopped (not on success)\n"
         "}\n"
+        "Flows that start motors, heaters or other outputs must end with a cleanup block that puts the device in a safe state (e.g. send STOP), "
+        "so a failure or the user pressing Stop never leaves it running. Cleanup's own failure does not change the flow result; goto in cleanup can only target cleanup steps.\n"
         "Text in quotes is a string; bare numbers and durations (1000ms) are numbers. In expr(...) variables that look like\n"
         "numbers are numbers: use String(VAR) before string methods.\n\n"
         "## Example\n"

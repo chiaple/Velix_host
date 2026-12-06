@@ -176,6 +176,9 @@ struct Flow
     // 局部变量：(变量名, 初值，支持 ${变量})。每次进入流程初始化，作用域限于本流程（不污染外层同名变量）
     QList<QPair<QString, QString>> locals;
     std::vector<Step> steps;
+    // 收尾：流程失败、超时或被停止时，结束前执行这些步骤(比如给电机发 STOP)。成功结束时不执行。
+    // 收尾里的 goto 只能跳到收尾里的步骤；收尾本身失败只记日志，流程仍按原来的结果结束
+    std::vector<Step> cleanup;
 
     QStringList paramNames() const;
     QStringList localNames() const;
@@ -196,5 +199,7 @@ inline const QString kTriggerValue = QStringLiteral("TRIGGER_VALUE");
 QStringList runtimeVariableNames(const std::vector<Step> &steps);
 // 同上，并包含流程自身声明的参数与局部变量
 QStringList runtimeVariableNames(const Flow &flow);
+// 流程的步骤和收尾步骤里 set、saveAs 用到的变量名(不含参数、局部变量)
+QStringList stepVariableNames(const Flow &flow);
 
 } // namespace Automation

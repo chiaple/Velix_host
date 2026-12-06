@@ -725,9 +725,19 @@ QStringList Flow::localNames() const
     return names;
 }
 
-QStringList runtimeVariableNames(const Flow &flow)
+QStringList stepVariableNames(const Flow &flow)
 {
     QStringList names = runtimeVariableNames(flow.steps);
+    for (const QString &name : runtimeVariableNames(flow.cleanup)) {
+        if (!names.contains(name))
+            names.append(name);
+    }
+    return names;
+}
+
+QStringList runtimeVariableNames(const Flow &flow)
+{
+    QStringList names = stepVariableNames(flow);
     for (const auto &[pName, def] : flow.params) {
         Q_UNUSED(def);
         if (!names.contains(pName))
@@ -892,6 +902,15 @@ bool Flow::fromJson(const QJsonObject &json, Flow &out, QString *error)
 
     if (!stepsFromJson(json.value("steps").toArray(), flow.steps, where, error))
         return false;
+    if (json.contains("cleanup")) {
+        if (!json.value("cleanup").isArray()) {
+            if (error)
+                *error = QObject::tr("%1：cleanup 应为步骤数组").arg(where);
+            return false;
+        }
+        if (!stepsFromJson(json.value("cleanup").toArray(), flow.cleanup, QObject::tr("%1的收尾步骤").arg(where), error))
+            return false;
+    }
     out = std::move(flow);
     return true;
 }
@@ -921,6 +940,8 @@ QJsonObject Flow::toJson() const
         json.insert("locals", list);
     }
     json.insert("steps", stepsToJson(steps));
+    if (!cleanup.empty())
+        json.insert("cleanup", stepsToJson(cleanup));
     return json;
 }
 

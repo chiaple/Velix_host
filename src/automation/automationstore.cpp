@@ -77,8 +77,10 @@ void collectStructuralInSteps(const std::vector<Step> &steps, QSet<QString> &nam
 QSet<QString> structuralVariableNames(const QList<Flow> &flows)
 {
     QSet<QString> names;
-    for (const Flow &flow : flows)
+    for (const Flow &flow : flows) {
         collectStructuralInSteps(flow.steps, names);
+        collectStructuralInSteps(flow.cleanup, names);
+    }
     return names;
 }
 
@@ -113,7 +115,7 @@ void AutomationStore::updateLoadTimeNames()
     // 拿空变量表代入一遍，「没定义」的就是写到的全部名字
     QSet<QString> globalDefer;
     for (const Flow &flow : std::as_const(m_flows))
-        for (const QString &name : runtimeVariableNames(flow.steps))
+        for (const QString &name : stepVariableNames(flow))
             globalDefer.insert(name);
     const QSet<QString> structural = structuralVariableNames(m_flows);
     for (const QString &kept : std::as_const(m_keptVariables))
@@ -140,7 +142,7 @@ void AutomationStore::refreshRuntimeValues()
     QString error;
     QStringList globalDefer;
     for (const Flow &flow : std::as_const(m_flows)) {
-        for (const QString &name : runtimeVariableNames(flow.steps))
+        for (const QString &name : stepVariableNames(flow))
             if (!globalDefer.contains(name)) globalDefer.append(name);
     }
     const QSet<QString> structural = structuralVariableNames(m_flows);
@@ -252,6 +254,7 @@ QStringList AutomationStore::askVariables(const QString &flowId) const
             }
         };
         collect(json.value("steps").toArray());
+        collect(json.value("cleanup").toArray());
     }
     QStringList asked;
     for (const QString &name : std::as_const(referenced))
@@ -409,9 +412,13 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     for (const QJsonValue &value : json.value("flows").toArray()) {
         QJsonObject object = value.toObject();
         if (!variableFileBy.isEmpty()) {  // 老配置：变量上的 fileBy 挪到传输步骤上
-            QJsonArray steps = object.value("steps").toArray();
-            applyFileBy(steps, variableFileBy);
-            object.insert("steps", steps);
+            for (const char *key : {"steps", "cleanup"}) {
+                if (!object.contains(QLatin1String(key)))
+                    continue;
+                QJsonArray steps = object.value(QLatin1String(key)).toArray();
+                applyFileBy(steps, variableFileBy);
+                object.insert(QLatin1String(key), steps);
+            }
         }
         Flow flow;
         if (Flow::fromJson(object, flow, &error))
@@ -440,7 +447,7 @@ bool AutomationStore::load(const QJsonObject &json, const CommandStore *commands
     // 它们在全局变量里有同名的，全局的值就是每次运行开始时的初值
     QStringList globalDefer;
     for (const Flow &flow : std::as_const(flows)) {
-        for (const QString &name : runtimeVariableNames(flow.steps)) {
+        for (const QString &name : stepVariableNames(flow)) {
             if (!globalDefer.contains(name))
                 globalDefer.append(name);
         }

@@ -91,8 +91,29 @@ public:
             flow.locals.append({lName, init});
         }
 
-        if (!parseBlock(flow.steps))
-            return false;
+        // 正常步骤，最后可以跟一个 cleanup { ... }：失败、超时或被停止时执行的收尾步骤
+        while (!peekSymbol(QStringLiteral("}"))) {
+            if (peek().kind == Token::Kind::Eof)
+                return fail(peek().line, QObject::tr("缺少结束括号「}」"));
+            if (peekIdent(QStringLiteral("cleanup")) && peekSymbol(QStringLiteral("{"), 1)) {
+                const int line = next().line;
+                next();  // '{'
+                if (!flow.cleanup.empty())
+                    return fail(line, QObject::tr("一个流程只能有一个 cleanup 收尾块"));
+                if (!parseBlock(flow.cleanup))
+                    return false;
+                if (flow.cleanup.empty())
+                    return fail(line, QObject::tr("cleanup 收尾块里没有步骤"));
+                if (!peekSymbol(QStringLiteral("}")))
+                    return fail(peek().line, QObject::tr("cleanup 收尾块要写在流程的最后"));
+                continue;
+            }
+            Step step;
+            if (!parseStep(&step))
+                return false;
+            flow.steps.push_back(std::move(step));
+        }
+        next();  // '}'
         if (peek().kind != Token::Kind::Eof)
             return fail(peek().line, QObject::tr("流程结束括号后存在多余内容「%1」").arg(peek().text));
 

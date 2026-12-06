@@ -57,7 +57,8 @@
         "name": {"type": "string"},
         "params": {"type": ["array", "object"], "description": "Flow parameters received by call.args; optional default values"},
         "locals": {"type": ["object", "array"], "description": "Flow-scoped local variables initialized on entry (in order; an initial value may use ${an earlier local}) and restored on exit. Written as an array of names or {\"name\", \"value\"}; an object is also read, but its key order is not kept"},
-        "steps": {"$ref": "#/$defs/steps"}
+        "steps": {"$ref": "#/$defs/steps"},
+        "cleanup": {"$ref": "#/$defs/steps", "description": "run when the flow fails, times out or is stopped, before it ends (e.g. send STOP); not run on success. Its result does not change the flow's result; goto inside cleanup can only target cleanup steps; stopping again while it runs ends at once. In nested calls each failing level runs its own cleanup, innermost first"}
       }
     },
     "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}},

@@ -465,6 +465,13 @@ QString format(const Flow &flow)
     if (!flow.locals.isEmpty() && !flow.steps.empty())
         lines.append(QString());
     formatSteps(flow.steps, 1, lines);
+    if (!flow.cleanup.empty()) {
+        if (!flow.steps.empty() || !flow.locals.isEmpty())
+            lines.append(QString());
+        lines.append(QStringLiteral("    cleanup {"));
+        formatSteps(flow.cleanup, 2, lines);
+        lines.append(QStringLiteral("    }"));
+    }
     lines.append(QStringLiteral("}"));
     return lines.join(QLatin1Char('\n'));
 }

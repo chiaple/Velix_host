@@ -224,6 +224,19 @@ void FlowDialog::rebuild()
     layout->setSpacing(6);
     layout->addWidget(createVariablesPanel());
     addStepList(&m_flow.steps, QString(), layout);
+
+    // 收尾：失败、超时或被停止时执行。编号前面加「收尾」，跟正常步骤区分开
+    auto *cleanupTitle = branchTitle(tr("失败或停止时执行（收尾）"));
+    cleanupTitle->setObjectName(QStringLiteral("cleanupTitle"));
+    layout->addSpacing(6);
+    layout->addWidget(cleanupTitle);
+    auto *cleanupNote = new QLabel(tr("流程失败、超时或被停止时，结束前依次执行这里的步骤，例如向设备发送停止指令。"
+                                      "流程正常成功结束时不执行。"), m_list);
+    cleanupNote->setProperty("role", "note");
+    cleanupNote->setWordWrap(true);
+    layout->addWidget(cleanupNote);
+    addStepList(&m_flow.cleanup, tr("收尾 "), layout);
+    layout->addWidget(createAddButton(&m_flow.cleanup), 0, Qt::AlignLeft);
     m_listLayout->addWidget(m_list);
 }
 
@@ -322,6 +335,7 @@ QWidget *FlowDialog::createVariablesPanel()
     // 扫描步骤内写入的变量（等待存结果、设变量等），标出写入步骤编号，方便一眼找到变量来源
     QMap<QString, QStringList> written;
     collectWrittenVariables(m_flow.steps, QString(), &written);
+    collectWrittenVariables(m_flow.cleanup, tr("收尾 "), &written);
     QStringList implicit;
     for (auto it = written.cbegin(); it != written.cend(); ++it) {
         if (!declared.contains(it.key()))
@@ -674,6 +688,7 @@ bool FlowDialog::editStep(Step &step)
         }
     };
     collect(m_flow.steps);
+    collect(m_flow.cleanup);  // 收尾里只能跳到收尾里的步骤，跳错了保存时会提示
     StepDialog dialog(step, m_allFlows, m_flow.id, m_commands, m_files, effectiveVariables(), this, ids,
                       Automation::runtimeVariableNames(m_flow));
     if (dialog.exec() != QDialog::Accepted)
