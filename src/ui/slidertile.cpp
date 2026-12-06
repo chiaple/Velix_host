@@ -17,6 +17,7 @@
 #include <QSpinBox>
 #include <QBoxLayout>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QToolTip>
 
 #include <cmath>
@@ -118,6 +119,13 @@ SliderTile::SliderTile(const QString &title, CommandStore *commands, QAbstractSl
     m_slider->setParent(this);
     connect(m_slider, &QAbstractSlider::valueChanged, this, &SliderTile::sliderMoved);
     // 松手：马上把最后的值发出去(攒着没发的那条不用再等了)
+    connect(m_slider, &QAbstractSlider::sliderPressed, this, [this] {
+        // 过渡动画途中按住滑条：停在手下的位置，交给用户
+        if (m_valueAnimation && m_valueAnimation->state() == QAbstractAnimation::Running) {
+            stopValueAnimation();
+            showValue(m_value);
+        }
+    });
     connect(m_slider, &QAbstractSlider::sliderReleased, this, [this] {
         m_sendTimer->stop();
         if (hasTarget() && m_sendOnRelease) sendValue(m_explicitTrigger);
@@ -170,7 +178,7 @@ void SliderTile::refreshShared()
     if (!ok || !std::isfinite(value) || value == m_value) return;
     m_sendTimer->stop();
     m_lastSent.clear();
-    setValue(qBound(m_minimum, value, m_maximum));
+    setValue(qBound(m_minimum, value, m_maximum), true);  // 流程改的：平滑滑过去
 }
 
 int SliderTile::positionOf(double value) const
@@ -263,18 +271,49 @@ void SliderTile::applyRange()
     setValue(qBound(m_minimum, m_value, m_maximum));
 }
 
-void SliderTile::setValue(double value)
+void SliderTile::setValue(double value, bool animate)
 {
     m_value = value;
+    if (!animate || !isVisible() || qFuzzyCompare(m_shownValue + 1.0, value + 1.0)) {
+        stopValueAnimation();
+        showValue(value);
+        return;
+    }
+    if (!m_valueAnimation) {
+        m_valueAnimation = new QVariantAnimation(this);
+        m_valueAnimation->setDuration(300);
+        m_valueAnimation->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_valueAnimation, &QVariantAnimation::valueChanged, this,
+                [this](const QVariant &shown) { showValue(shown.toDouble()); });
+        connect(m_valueAnimation, &QVariantAnimation::finished, this, [this] { showValue(m_value); });
+    }
+    // 从现在显示的位置接着滑(上一段还没滑完又改了值，不会先跳回去)
+    m_valueAnimation->stop();
+    m_valueAnimation->setStartValue(m_shownValue);
+    m_valueAnimation->setEndValue(value);
+    m_valueAnimation->start();
+}
+
+void SliderTile::showValue(double value)
+{
+    m_shownValue = value;
     const QSignalBlocker blockSlider(m_slider);
     const QSignalBlocker blockBox(m_box);
     m_slider->setValue(positionOf(value));
     m_box->setValue(value);
 }
 
+void SliderTile::stopValueAnimation()
+{
+    if (m_valueAnimation && m_valueAnimation->state() == QAbstractAnimation::Running)
+        m_valueAnimation->stop();
+}
+
 void SliderTile::sliderMoved(int position)
 {
+    stopValueAnimation();  // 用户接手了
     m_value = valueAt(position);
+    m_shownValue = m_value;
     {
         const QSignalBlocker block(m_box);
         m_box->setValue(m_value);
@@ -290,7 +329,9 @@ void SliderTile::sliderMoved(int position)
 void SliderTile::valueEdited(double value)
 {
     // 框里输入的数可以不在步长的格子上(步长 10 也能填 1234)，原样发；滑条挪到最近的一档
+    stopValueAnimation();
     m_value = value;
+    m_shownValue = value;
     {
         const QSignalBlocker block(m_slider);
         m_slider->setValue(positionOf(value));
@@ -319,8 +360,8 @@ bool SliderTile::operate(const QJsonValue &value, QString *error)
         if (error) *error = tr("「%1」还没有设置要发送的命令").arg(title());
         return false;
     }
-    // 跟在数值框里输入一样：滑条挪到最近的一档、同步绑定的变量，再按设置的命令立即发送
-    setValue(number);
+    // 跟在数值框里输入一样：滑条挪到最近的一档、同步绑定的变量，再按设置的命令立即发送；显示平滑滑过去
+    setValue(number, true);
     if (m_automation && !m_variableName.isEmpty())
         m_automation->setSharedValue(m_variableName, valueText());
     m_sendTimer->stop();

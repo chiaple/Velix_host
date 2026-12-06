@@ -27,6 +27,7 @@ private slots:
     void operateSendsLikeUser();
     void triggerModes();
     void triggerSettingsRoundtrip();
+    void operateAnimatesDisplayOnly();
 };
 
 static QJsonObject settings()
@@ -245,6 +246,39 @@ void TestKnobTile::triggerSettingsRoundtrip()
     });
     tile.openSettings();
     QCOMPARE(tile.toJson().value("settings").toObject().value("sendTrigger").toString(), QStringLiteral("both"));
+}
+
+// 显示着的滑条被外部改值：命令马上按新值发，滑条和数值框平滑滑过去；途中按住滑条就停下
+void TestKnobTile::operateAnimatesDisplayOnly()
+{
+    SliderTile tile(QStringLiteral("t"), nullptr);
+    QJsonObject json = settings();
+    json.insert("max", 1000);
+    tile.loadJson(QJsonObject{{"settings", json}});
+    tile.resize(300, 80);
+    tile.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tile));
+    auto *box = tile.findChild<QDoubleSpinBox *>();
+    auto *slider = tile.findChild<QSlider *>();
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QString error;
+    QVERIFY(tile.operate(QJsonValue(900), &error));
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("SPEED 900\n"));
+    QVERIFY(box->value() < 900.0);  // 还在滑
+    QTest::qWait(60);
+    QVERIFY(box->value() > 0.0 && box->value() < 900.0);
+    QTRY_COMPARE(box->value(), 900.0);
+    QCOMPARE(slider->value(), 900);
+    QCOMPARE(sent.size(), 1);  // 动画不发命令
+
+    // 途中按住滑条：停在当前值
+    QVERIFY(tile.operate(QJsonValue(100), &error));
+    QTest::qWait(30);
+    emit slider->sliderPressed();
+    QCOMPARE(box->value(), 100.0);
+    QTest::qWait(350);
+    QCOMPARE(box->value(), 100.0);
 }
 
 QTEST_MAIN(TestKnobTile)
