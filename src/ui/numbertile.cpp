@@ -6,10 +6,11 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
+#include <QVBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
-#include <QVBoxLayout>
 
 #include <cmath>
 
@@ -79,8 +80,18 @@ bool NumberTile::eventFilter(QObject *watched, QEvent *event)
     return Tile::eventFilter(watched, event);
 }
 
+// 名称标签显示绑定的变量名；用户自己改过名字(不是默认的「输入框 N」)就显示用户起的名字
+QString NumberTile::titleText() const
+{
+    const QRegularExpression defaultName(QStringLiteral("^%1 \\d+$").arg(QRegularExpression::escape(tr("输入框"))));
+    if (!m_variable.isEmpty() && defaultName.match(title()).hasMatch())
+        return m_variable.toHtmlEscaped();
+    return Tile::titleText();
+}
+
 void NumberTile::refresh()
 {
+    refreshTitle();
     m_box->setVisible(!isText());
     m_edit->setVisible(isText());
     // 改范围 / 小数位数时数值框会把值夹进范围、四舍五入，并发 valueChanged：

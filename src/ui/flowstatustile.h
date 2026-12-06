@@ -26,6 +26,8 @@ public:
     void setPath(const QString &path);
     void setResult(const QString &flowId, const QString &text, bool success);
     // 「等「OK」· 已等 1.2 s / 5 s」这一行从哪取(运行中每 0.2 秒取一次)
+    // 当前自动化方案的名字：名称标签默认显示它
+    void setProfileName(const QString &name);
     void setMonitorSource(std::function<QString()> source) { m_monitorSource = std::move(source); }
 
 signals:
@@ -36,6 +38,7 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    QString titleText() const override;
 
 private:
     bool watching() const;  // 正在运行的是这个控件要看的流程
@@ -47,6 +50,7 @@ private:
     QString m_flowId;         // 只看这个流程；空 = 所有流程
     QString m_runningFlowId;
     QString m_path;
+    QString m_profileName;
     QString m_resultText;
     bool m_resultSuccess = false;
     std::function<QString()> m_monitorSource;

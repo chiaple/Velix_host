@@ -732,6 +732,14 @@ void Workspace::setFlowPath(const QString &path)
     emit flowPathChanged(path);
 }
 
+void Workspace::setProfileName(const QString &name)
+{
+    if (name == m_profileName)
+        return;
+    m_profileName = name;
+    emit profileNameChanged(name);
+}
+
 void Workspace::setFlowResult(const QString &flowId, const QString &text, bool success)
 {
     m_flowResultId = flowId;
@@ -838,6 +846,8 @@ Tile *Workspace::createTile(const QString &typeName)
         status->setMonitorSource([this] { return m_flowMonitor ? m_flowMonitor() : QString(); });
         status->setRunningFlow(m_runningFlowId);
         status->setPath(m_flowPath);
+        status->setProfileName(m_profileName);
+        connect(this, &Workspace::profileNameChanged, status, &FlowStatusTile::setProfileName);
         if (!m_flowResultText.isEmpty())
             status->setResult(m_flowResultId, m_flowResultText, m_flowResultSuccess);
         connect(this, &Workspace::runningFlowIdChanged, status, &FlowStatusTile::setRunningFlow);

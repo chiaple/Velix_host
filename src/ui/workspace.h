@@ -129,6 +129,7 @@ public:
     // 「流程状态」控件收：当前位置、运行结束的结果、「在等什么」从哪取
     void setFlowPath(const QString &path);
     void setFlowResult(const QString &flowId, const QString &text, bool success);
+    void setProfileName(const QString &name);  // 当前自动化方案名(「流程状态」的名称标签)
     void setFlowMonitorSource(std::function<QString()> source) { m_flowMonitor = std::move(source); }
     void setFileStore(FileStore *files) { m_files = files; }  // 插件控件读取、保存文件区的文件
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
@@ -163,6 +164,7 @@ signals:
     void runningFlowChanged(const QString &name);  // 插件控件收(见 setRunningFlow)
     void runningFlowIdChanged(const QString &id);
     void flowPathChanged(const QString &path);
+    void profileNameChanged(const QString &name);
     void flowResultChanged(const QString &flowId, const QString &text, bool success);
     // 按钮「运行中再次点击」、开关「关闭时停止流程」：停止编号为 flowId 的流程(空 = 正在运行的任意流程)
     void flowStopByIdRequested(const QString &flowId);
@@ -177,6 +179,7 @@ private:
     TileCanvas *canvasAt(int index) const;
     QString m_runningFlowId;
     QString m_flowPath;
+    QString m_profileName;
     QString m_flowResultId, m_flowResultText;
     bool m_flowResultSuccess = false;
     std::function<QString()> m_flowMonitor;

@@ -706,7 +706,9 @@ void MainWindow::connectAutomation()
             m_console->appendAutomation(tr("切换到方案「%1」").arg(m_profiles->currentName()));
         }
         m_currentProfileId = id;
+        m_workspace->setProfileName(m_profiles->currentName());
     });
+    m_workspace->setProfileName(m_profiles->currentName());
     // 手动点「运行」不延时。这里用 lambda：信号只带一个参数，startFlow 的第二个参数用默认值
     connect(m_flowPanel, &FlowPanel::runRequested, this, [this](const QString &flowId) { startFlow(flowId); });
     connect(m_flowPanel, &FlowPanel::resumeRequested, this, [this](const QString &flowId, int step) {

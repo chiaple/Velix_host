@@ -24,6 +24,7 @@ protected:
     QJsonObject saveSettings() const override;
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
+    QString titleText() const override;
 
 private:
     void refresh();
@@ -33,7 +34,8 @@ private:
     CommandStore *m_commands;
     QDoubleSpinBox *m_box;
     QLineEdit *m_edit;
-    QString m_mode = QStringLiteral("number");  // "number" / "text"
+    // "number" / "text"。新建的默认文字(什么都能输)；老布局没写 mode 的按数字读
+    QString m_mode = QStringLiteral("text");
     QString m_variable;
     QString m_commandId;
     double m_minimum = -1000000;

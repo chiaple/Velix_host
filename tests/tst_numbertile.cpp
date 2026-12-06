@@ -19,6 +19,14 @@
 #include "ui/flowstatustile.h"
 #include "ui/helptext.h"
 
+// 名称标签上显示的字
+static QString shownTitle(const QWidget &tile)
+{
+    for (QLabel *label : tile.findChildren<QLabel *>())
+        if (label->property("role").toString() == QLatin1String("tileTitle")) return label->text();
+    return QString();
+}
+
 class TestNumberTile : public QObject
 {
     Q_OBJECT
@@ -182,6 +190,13 @@ void TestNumberTile::textModeSharesString()
     automation.setSharedValue(QStringLiteral("FLASH_TARGET"), QStringLiteral("de14"));  // 流程改了：框里跟着变
     QCOMPARE(edit->text(), QStringLiteral("de14"));
     QCOMPARE(tile.toJson().value("settings").toObject().value("mode").toString(), QStringLiteral("text"));
+    // 名称标签：默认名显示变量名，用户改过名就显示用户起的
+    NumberTile named(QStringLiteral("输入框 3"), &automation, &commands);
+    QVERIFY(!named.findChild<QLineEdit *>()->isHidden());  // 新建的默认是文字
+    named.loadJson(QJsonObject{{"title", "输入框 3"}, {"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}}}});
+    QCOMPARE(shownTitle(named), QStringLiteral("FLASH_TARGET"));
+    named.setTitle(QStringLiteral("主程序"));
+    QCOMPARE(shownTitle(named), QStringLiteral("主程序"));
     // 老布局没有 mode：仍是数字
     NumberTile old(QStringLiteral("旧"), &automation, &commands);
     old.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
@@ -196,7 +211,9 @@ void TestNumberTile::flowStatusFollowsRunner()
         QJsonObject{{"id", "Boot"}, {"name", "固件更新"}, {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "x"}}}}},
         QJsonObject{{"id", "Other"}, {"name", "其他"}, {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "y"}}}}}}}};
     QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
-    FlowStatusTile tile(QStringLiteral("状态"), &automation);
+    FlowStatusTile tile(QStringLiteral("流程状态 1"), &automation);
+    tile.setProfileName(QStringLiteral("ac2"));
+    QCOMPARE(shownTitle(tile), QStringLiteral("ac2"));
     tile.setMonitorSource([] { return QStringLiteral("等「OK」· 已等 1.0 s / 5 s"); });
     tile.show();
     QLabel *state = nullptr, *path = nullptr, *result = nullptr;

@@ -7,6 +7,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTimer>
 
 #include "automation/automationstore.h"
@@ -65,6 +66,21 @@ void FlowStatusTile::setRunningFlow(const QString &flowId)
     if (flowId.isEmpty())
         m_path.clear();
     refresh();
+}
+
+void FlowStatusTile::setProfileName(const QString &name)
+{
+    m_profileName = name;
+    refreshTitle();
+}
+
+// 名称标签显示当前方案名；用户自己改过名字(不是默认的「流程状态 N」)就显示用户起的名字
+QString FlowStatusTile::titleText() const
+{
+    const QRegularExpression defaultName(QStringLiteral("^%1 \\d+$").arg(QRegularExpression::escape(tr("流程状态"))));
+    if (!m_profileName.isEmpty() && defaultName.match(title()).hasMatch())
+        return m_profileName.toHtmlEscaped();
+    return Tile::titleText();
 }
 
 void FlowStatusTile::setPath(const QString &path)
