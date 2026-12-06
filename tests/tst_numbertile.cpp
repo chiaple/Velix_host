@@ -12,6 +12,8 @@
 #include <limits>
 
 #include "automation/automationstore.h"
+#include "automation/profilestore.h"
+#include "data/filestore.h"
 #include "data/commandstore.h"
 #include "data/channelstore.h"
 #include "ui/indicatortile.h"
@@ -37,6 +39,7 @@ private slots:
     void helpTextToggle();
     void textModeSharesString();
     void flowStatusFollowsRunner();
+    void showsOwningProfile();
 };
 
 void TestNumberTile::sharesValueAndSendsPreset()
@@ -267,6 +270,34 @@ void TestNumberTile::flowStatusFollowsRunner()
     tile.setResult(QStringLiteral("Boot"), QStringLiteral("「固件更新」成功"), true);
     QCOMPARE(result->text(), QStringLiteral("上次：「固件更新」成功"));
     QCOMPARE(tile.toJson().value("settings").toObject().value("flowId").toString(), QStringLiteral("Boot"));
+}
+
+// 绑定的变量在别的方案里：输入框写明属于哪个方案，换过去就能改
+void TestNumberTile::showsOwningProfile()
+{
+    Automation::AutomationStore automation;
+    FileStore files;
+    CommandStore commands;
+    Automation::ProfileStore profiles(&automation, &files, &commands);
+    QString error;
+    const int other = profiles.create(QStringLiteral("ac2"), &error);
+    QVERIFY2(other >= 0, qPrintable(error));
+    profiles.switchTo(other);
+    QStringList errors;
+    QVERIFY(automation.load(QJsonObject{{"variables", QJsonObject{{"FLASH_TARGET", "7583"}}}}, nullptr, &errors));
+    automation.share(QStringLiteral("FLASH_TARGET"));
+    profiles.switchTo(other == 0 ? 1 : 0);
+
+    NumberTile tile(QStringLiteral("输入框 1"), &automation, &commands);
+    tile.setProfileStore(&profiles);
+    tile.loadJson(QJsonObject{{"title", "输入框 1"}, {"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}}}});
+    auto *edit = tile.findChild<QLineEdit *>();
+    QVERIFY(!edit->isEnabled());
+    QCOMPARE(edit->placeholderText(), QStringLiteral("属于方案「ac2」"));
+    QVERIFY(edit->text().isEmpty());
+    profiles.switchTo(other);
+    QVERIFY(edit->isEnabled());
+    QCOMPARE(edit->text(), QStringLiteral("7583"));
 }
 
 QTEST_MAIN(TestNumberTile)

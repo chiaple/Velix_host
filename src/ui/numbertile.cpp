@@ -6,6 +6,7 @@
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFormLayout>
+#include <QJsonObject>
 #include <QVBoxLayout>
 #include <QLineEdit>
 #include <QPushButton>
@@ -15,6 +16,7 @@
 #include <cmath>
 
 #include "automation/automationstore.h"
+#include "automation/profilestore.h"
 #include "data/commandstore.h"
 #include "data/hexvalue.h"
 
@@ -89,6 +91,42 @@ QString NumberTile::titleText() const
     return Tile::titleText();
 }
 
+void NumberTile::setProfileStore(const Automation::ProfileStore *profiles)
+{
+    m_profiles = profiles;
+    if (profiles)  // 换方案、方案改名
+        connect(profiles, &Automation::ProfileStore::changed, this, &NumberTile::refresh);
+    refresh();
+}
+
+// 改不了的原因：没绑定、变量在别的方案里、变量删了
+QString NumberTile::unavailableReason(QString *tip) const
+{
+    if (m_variable.isEmpty() || !m_store) {
+        *tip = tr("右键「设置…」绑定自动化里的一个变量");
+        return tr("未绑定变量");
+    }
+    if (!m_store->variables().contains(m_variable) && m_profiles) {
+        QStringList owners;
+        for (int i = 0; i < m_profiles->count(); ++i) {
+            if (i == m_profiles->currentIndex()) continue;
+            const Automation::ProfileStore::Profile &profile = m_profiles->at(i);
+            if (profile.automation.value(QStringLiteral("variables")).toObject().contains(m_variable))
+                owners.append(profile.name);
+        }
+        if (!owners.isEmpty()) {
+            *tip = tr("变量「%1」属于自动化方案「%2」，切换到该方案后可修改").arg(m_variable, owners.join(QStringLiteral("、")));
+            return tr("属于方案「%1」").arg(owners.join(QStringLiteral("、")));
+        }
+    }
+    if (!m_store->variables().contains(m_variable)) {
+        *tip = tr("当前自动化方案里没有变量「%1」，右键「设置…」重新绑定").arg(m_variable);
+        return tr("变量不存在");
+    }
+    *tip = tr("右键「设置…」重新绑定变量「%1」").arg(m_variable);
+    return tr("变量未共享");
+}
+
 void NumberTile::refresh()
 {
     refreshTitle();
@@ -104,9 +142,13 @@ void NumberTile::refresh()
     m_box->setEnabled(available);
     m_edit->setEnabled(available);
     if (!available) {
-        m_box->setToolTip(tr("右键「设置…」绑定自动化里的一个变量"));
-        m_edit->setToolTip(m_box->toolTip());
-        m_edit->setPlaceholderText(tr("未绑定变量"));
+        QString tip;
+        const QString reason = unavailableReason(&tip);
+        m_box->setToolTip(tip);
+        m_edit->setToolTip(tip);
+        const QSignalBlocker editBlock(m_edit);
+        m_edit->clear();  // 留着别的方案的旧值会让人以为还能改
+        m_edit->setPlaceholderText(reason);
         return;
     }
     const QString current = m_store->variables().value(m_variable);

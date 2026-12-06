@@ -882,7 +882,11 @@ Tile *Workspace::createTile(const QString &typeName)
     else if (type == QLatin1String("joystick"))
         tile = new JoystickTile(tr("摇杆 %1").arg(number));
     else if (type == QLatin1String("number"))
-        tile = new NumberTile(tr("输入框 %1").arg(number), m_automation, m_commands);
+    {
+        auto *input = new NumberTile(tr("输入框 %1").arg(number), m_automation, m_commands);
+        input->setProfileStore(m_automationProfiles);
+        tile = input;
+    }
     else if (type == QLatin1String("static"))
         tile = new StaticTile(tr("静态通道 %1").arg(number), m_store);
     else if (type == QLatin1String("indicator"))

@@ -841,6 +841,7 @@ void MainWindow::setupCentralArea()
     m_workspace->setConsole(m_console);  // 工作台的「命令行」控件都照着它显示
     m_workspace->setCommandStore(m_commands);  // 滑条可以绑定侧边栏「指令」里的指令
     m_workspace->setAutomationStore(m_automation);
+    m_workspace->setProfileStore(m_profiles);
     m_workspace->setFrameLog(m_frameLog);
     m_workspace->setFileStore(m_files);
     // 插件：启动时扫一遍插件文件夹，读布局之前就要加载好(布局里可能有插件做的控件)

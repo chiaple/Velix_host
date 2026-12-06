@@ -38,7 +38,7 @@ class GlowButton;
 class Tile;
 class TileCanvas;
 class TimeWindow;
-namespace Automation { class AutomationStore; }
+namespace Automation { class AutomationStore; class ProfileStore; }
 
 // 工作台：多个页面(标签页)，每个页面是一张网格画布，上面自由摆放控件。
 //   - 标题栏：「工作台」菜单(添加控件、新建页面、清空数据、锁定布局)、显示多少点(对所有波形图生效)
@@ -122,6 +122,7 @@ public:
     // 侧边栏「指令」里的指令：滑条可以绑定其中一条，把值填进去发
     void setCommandStore(CommandStore *commands) { m_commands = commands; }
     void setAutomationStore(Automation::AutomationStore *automation) { m_automation = automation; }
+    void setProfileStore(const Automation::ProfileStore *profiles) { m_automationProfiles = profiles; }  // 输入框提示变量属于哪个方案
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
     // 流程开始 / 结束(主窗口调)：name 是正在运行的流程名，结束时为空。插件控件据此通知插件
     void setRunningFlow(const QString &name);
@@ -180,6 +181,7 @@ private:
     QString m_runningFlowId;
     QString m_flowPath;
     QString m_profileName;
+    const Automation::ProfileStore *m_automationProfiles = nullptr;
     QString m_flowResultId, m_flowResultText;
     bool m_flowResultSuccess = false;
     std::function<QString()> m_flowMonitor;
