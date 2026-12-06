@@ -485,6 +485,8 @@ qt_add_executable(appVelixHost
     src/ui/slidertile.cpp
     src/ui/numbertile.h
     src/ui/numbertile.cpp
+    src/ui/flowstatustile.h
+    src/ui/flowstatustile.cpp
     src/ui/indicatortile.h
     src/ui/indicatortile.cpp
     src/ui/statictile.h
@@ -1165,6 +1167,7 @@ qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/numbertile.cpp src/ui/numbertile.h
+    src/ui/flowstatustile.cpp src/ui/flowstatustile.h
     src/ui/indicatortile.cpp src/ui/indicatortile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h

@@ -266,6 +266,7 @@ private:
     Automation::RuleEngine *m_ruleEngine = nullptr;
     Automation::FlowRunner *m_runner = nullptr;
     QString m_runningFlowName;          // 正在跑的流程叫什么，结束时显示"握手测试 成功"用
+    QString m_lastStartedFlowId;        // 同上，流程的编号(「流程状态」控件只看一个流程时按它对结果)
     // 日志(「设置」→「日志」)：收发记录写文件(开着才写)、每次流程跑完存一份报告
     LogFile m_trafficLog{QStringLiteral("收发记录"), 0};
     QTimer *m_logFlushTimer = nullptr;  // 收发记录量大，不每行写盘，每秒写一次

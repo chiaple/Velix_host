@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
@@ -15,6 +16,7 @@
 #include "data/channelstore.h"
 #include "ui/indicatortile.h"
 #include "ui/numbertile.h"
+#include "ui/flowstatustile.h"
 #include "ui/helptext.h"
 
 class TestNumberTile : public QObject
@@ -26,6 +28,7 @@ private slots:
     void loadingDoesNotOverwriteVariable();
     void helpTextToggle();
     void textModeSharesString();
+    void flowStatusFollowsRunner();
 };
 
 void TestNumberTile::sharesValueAndSendsPreset()
@@ -183,6 +186,70 @@ void TestNumberTile::textModeSharesString()
     NumberTile old(QStringLiteral("旧"), &automation, &commands);
     old.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
     QVERIFY(old.findChild<QLineEdit *>()->isHidden());
+}
+
+void TestNumberTile::flowStatusFollowsRunner()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{{"flows", QJsonArray{
+        QJsonObject{{"id", "Boot"}, {"name", "固件更新"}, {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "x"}}}}},
+        QJsonObject{{"id", "Other"}, {"name", "其他"}, {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "y"}}}}}}}};
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    FlowStatusTile tile(QStringLiteral("状态"), &automation);
+    tile.setMonitorSource([] { return QStringLiteral("等「OK」· 已等 1.0 s / 5 s"); });
+    tile.show();
+    QLabel *state = nullptr, *path = nullptr, *result = nullptr;
+    for (QLabel *label : tile.findChildren<QLabel *>()) {
+        const QString role = label->property("role").toString();
+        if (role == QLatin1String("flowState")) state = label;
+        if (role == QLatin1String("commandContent")) path = label;
+        if (role == QLatin1String("flowResult")) result = label;
+    }
+    QVERIFY(state && path && result);
+    QPushButton *run = nullptr, *stop = nullptr;
+    for (QPushButton *button : tile.findChildren<QPushButton *>())
+        (button->objectName() == QLatin1String("stopFlowButton") ? stop : run) = button;
+    QVERIFY(run && stop);
+
+    // 所有流程：空闲时没有「运行」，运行中显示位置和停止
+    QCOMPARE(state->text(), QStringLiteral("● 空闲"));
+    QVERIFY(!run->isVisible());
+    tile.setRunningFlow(QStringLiteral("Other"));
+    tile.setPath(QStringLiteral("其他 › 等待"));
+    QCOMPARE(state->text(), QStringLiteral("● 运行中"));
+    QCOMPARE(path->text(), QStringLiteral("其他 › 等待"));
+    QVERIFY(stop->isVisible());
+    QSignalSpy stopped(&tile, &FlowStatusTile::flowStopRequested);
+    stop->click();
+    QCOMPARE(stopped.size(), 1);
+    QCOMPARE(stopped.first().first().toString(), QString());
+    tile.setRunningFlow(QString());
+    tile.setResult(QStringLiteral("Other"), QStringLiteral("「其他」成功"), true);
+    QVERIFY(result->isVisible());
+    QVERIFY(!stop->isVisible());
+
+    // 只看「固件更新」：别的流程在跑时仍是空闲、「运行」不可点；结果只收它自己的
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"flowId", "Boot"}}}});
+    QVERIFY(run->isVisible());
+    QSignalSpy started(&tile, &FlowStatusTile::flowRequested);
+    run->click();
+    QCOMPARE(started.size(), 1);
+    QCOMPARE(started.first().first().toString(), QStringLiteral("Boot"));
+    tile.setRunningFlow(QStringLiteral("Other"));
+    QCOMPARE(state->text(), QStringLiteral("● 空闲"));
+    QVERIFY(!run->isEnabled());
+    QVERIFY(!stop->isVisible());
+    tile.setResult(QStringLiteral("Other"), QStringLiteral("「其他」失败"), false);
+    tile.setRunningFlow(QStringLiteral("Boot"));
+    QCOMPARE(state->text(), QStringLiteral("● 运行中"));
+    QVERIFY(stop->isVisible() && !run->isVisible());
+    stop->click();
+    QCOMPARE(stopped.last().first().toString(), QStringLiteral("Boot"));
+    tile.setRunningFlow(QString());
+    tile.setResult(QStringLiteral("Boot"), QStringLiteral("「固件更新」成功"), true);
+    QCOMPARE(result->text(), QStringLiteral("上次：「固件更新」成功"));
+    QCOMPARE(tile.toJson().value("settings").toObject().value("flowId").toString(), QStringLiteral("Boot"));
 }
 
 QTEST_MAIN(TestNumberTile)

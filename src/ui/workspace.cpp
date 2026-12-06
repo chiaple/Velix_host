@@ -68,6 +68,7 @@
 #include "ui/indicatortile.h"
 #include "ui/statictile.h"
 #include "ui/numbertile.h"
+#include "ui/flowstatustile.h"
 #include "ui/arraytile.h"
 #include "ui/barstile.h"
 #include "ui/feedtile.h"
@@ -121,6 +122,7 @@ const TileKind kTileKinds[] = {
     {"knob", QT_TRANSLATE_NOOP("Workspace", "旋钮"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "用旋钮调节参数，支持连续变化和松开触发。")},
     {"joystick", QT_TRANSLATE_NOOP("Workspace", "摇杆"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "通过二维摇杆发送 X/Y 指令，支持死区和回中。")},
     {"number", QT_TRANSLATE_NOOP("Workspace", "输入框"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "输入数字或文字(如固件标签)，修改共享变量，也可以同时发送参数。")},
+    {"flowstatus", QT_TRANSLATE_NOOP("Workspace", "流程状态"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "显示自动化流程的运行状态、当前步骤和上次结果，可运行或停止流程。")},
     {"static", QT_TRANSLATE_NOOP("Workspace", "静态通道"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "列出设备通过 #VAL 发送的静态通道：模式、故障码等仅在变化时发送的值，可映射为文本，变化时闪烁提示。")},
     {"indicator", QT_TRANSLATE_NOOP("Workspace", "状态灯"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "根据通道或变量状态显示指示灯。")},
     {"value", QT_TRANSLATE_NOOP("Workspace", "数值显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "醒目显示实时通道数值和单位。")},
@@ -724,6 +726,20 @@ void Workspace::setRunningFlowId(const QString &id)
     emit runningFlowIdChanged(id);
 }
 
+void Workspace::setFlowPath(const QString &path)
+{
+    m_flowPath = path;
+    emit flowPathChanged(path);
+}
+
+void Workspace::setFlowResult(const QString &flowId, const QString &text, bool success)
+{
+    m_flowResultId = flowId;
+    m_flowResultText = text;
+    m_flowResultSuccess = success;
+    emit flowResultChanged(flowId, text, success);
+}
+
 void Workspace::setConnectionState(bool connected, bool connecting, const QString &description)
 {
     m_connectionState = QJsonObject{
@@ -816,6 +832,24 @@ Tile *Workspace::createTile(const QString &typeName)
             if (isOpenTile(toggle)) emit flowStopByIdRequested(id);
         });
         tile = toggle;
+    }
+    else if (type == QLatin1String("flowstatus")) {
+        auto *status = new FlowStatusTile(tr("流程状态 %1").arg(number), m_automation);
+        status->setMonitorSource([this] { return m_flowMonitor ? m_flowMonitor() : QString(); });
+        status->setRunningFlow(m_runningFlowId);
+        status->setPath(m_flowPath);
+        if (!m_flowResultText.isEmpty())
+            status->setResult(m_flowResultId, m_flowResultText, m_flowResultSuccess);
+        connect(this, &Workspace::runningFlowIdChanged, status, &FlowStatusTile::setRunningFlow);
+        connect(this, &Workspace::flowPathChanged, status, &FlowStatusTile::setPath);
+        connect(this, &Workspace::flowResultChanged, status, &FlowStatusTile::setResult);
+        connect(status, &FlowStatusTile::flowRequested, this, [this, status](const QString &id) {
+            if (isOpenTile(status)) emit flowRequested(id);
+        });
+        connect(status, &FlowStatusTile::flowStopRequested, this, [this, status](const QString &id) {
+            if (isOpenTile(status)) emit flowStopByIdRequested(id);
+        });
+        tile = status;
     }
     else if (type == QLatin1String("select"))
     {

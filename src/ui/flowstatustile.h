@@ -1,0 +1,61 @@
+#pragma once
+
+#include "ui/tile.h"
+
+#include <functional>
+
+class QLabel;
+class QPushButton;
+class QTimer;
+namespace Automation { class AutomationStore; }
+
+// 工作台上的流程状态：跟侧边栏「自动化」上面那张状态卡片一样，显示运行中 / 空闲、当前步骤、
+// 在等什么、上次结果，运行中可以停止。
+// 设置里可以只看某一个流程：这时空闲时有「运行」按钮，结果和停止也只管这个流程
+class FlowStatusTile : public Tile
+{
+    Q_OBJECT
+public:
+    FlowStatusTile(const QString &title, Automation::AutomationStore *store, QWidget *parent = nullptr);
+    QString typeName() const override { return QStringLiteral("flowstatus"); }
+    QSize defaultGridSize() const override { return {60, 24}; }
+    QSize minimumGridSize() const override { return {40, 16}; }
+
+    // 主窗口经工作台转来：正在运行的流程(没在运行是空的)、当前位置、运行结束的结果
+    void setRunningFlow(const QString &flowId);
+    void setPath(const QString &path);
+    void setResult(const QString &flowId, const QString &text, bool success);
+    // 「等「OK」· 已等 1.2 s / 5 s」这一行从哪取(运行中每 0.2 秒取一次)
+    void setMonitorSource(std::function<QString()> source) { m_monitorSource = std::move(source); }
+
+signals:
+    void flowRequested(const QString &flowId);
+    void flowStopRequested(const QString &flowId);  // 空 = 正在运行的任意流程
+
+protected:
+    QJsonObject saveSettings() const override;
+    void loadSettings(const QJsonObject &settings) override;
+    void openSettings() override;
+
+private:
+    bool watching() const;  // 正在运行的是这个控件要看的流程
+    QString flowName(const QString &id) const;
+    void refresh();
+    void updateMonitor();
+
+    Automation::AutomationStore *m_store;
+    QString m_flowId;         // 只看这个流程；空 = 所有流程
+    QString m_runningFlowId;
+    QString m_path;
+    QString m_resultText;
+    bool m_resultSuccess = false;
+    std::function<QString()> m_monitorSource;
+
+    QLabel *m_state;
+    QLabel *m_pathLabel;
+    QLabel *m_monitor;
+    QLabel *m_result;
+    QPushButton *m_run;
+    QPushButton *m_stop;
+    QTimer *m_timer;
+};

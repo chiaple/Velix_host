@@ -618,6 +618,7 @@ void MainWindow::connectAutomation()
     });
     connect(m_runner, &Automation::FlowRunner::stepChanged, this, [this](const QString &path) {
         m_flowPanel->setRunState(true, path, m_runner->currentFlowId());
+        m_workspace->setFlowPath(path);
     });
     connect(m_runner, &Automation::FlowRunner::transferRequested, this, &MainWindow::startFlowTransfer);
     connect(m_runner, &Automation::FlowRunner::runningChanged, this, [this](bool running) {
@@ -625,8 +626,10 @@ void MainWindow::connectAutomation()
             m_transfer->cancel();  // 流程停了(手动停止、断开)：它发起的传输也取消
         m_ruleEngine->setBusy(running);  // 有流程在跑，规则先不启动新的
         m_suppressedRules.clear();
-        if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
+        if (running) {  // 刚开始时当前位置就是「流程名」，记下来结束时用
             m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
+            m_lastStartedFlowId = m_runner->currentFlowId();
+        }
         m_workspace->setRunningFlow(running ? m_runningFlowName : QString());  // 插件控件收
         m_workspace->setRunningFlowId(running ? m_runner->currentFlowId() : QString());  // 按钮、开关控件收
         m_flowPanel->setRunState(running, m_runner->currentPath(), m_runner->currentFlowId());
@@ -638,6 +641,7 @@ void MainWindow::connectAutomation()
                 if (!message.isEmpty() && !ok)
                     text += tr("：%1").arg(message);
                 m_flowPanel->setLastResult(text, ok);
+                m_workspace->setFlowResult(m_lastStartedFlowId, text, ok);
                 m_flowPanel->setFailedStep(m_runner->lastFailedFlow(), m_runner->lastFailedStep());
                 statusBar()->showMessage(tr("流程%1").arg(text), 5000);
             });
@@ -709,6 +713,7 @@ void MainWindow::connectAutomation()
         startFlow(flowId, 0, QString(), QString(), step);
     });
     m_flowPanel->setMonitorSource([this] { return m_runner->monitorText(); });
+    m_workspace->setFlowMonitorSource([this] { return m_runner->monitorText(); });
     connect(m_flowPanel, &FlowPanel::stopRequested, m_runner, &Automation::FlowRunner::stop);
 }
 

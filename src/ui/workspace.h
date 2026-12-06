@@ -126,6 +126,10 @@ public:
     // 流程开始 / 结束(主窗口调)：name 是正在运行的流程名，结束时为空。插件控件据此通知插件
     void setRunningFlow(const QString &name);
     void setRunningFlowId(const QString &id);  // 按钮、开关控件收：绑定的流程是否正在运行
+    // 「流程状态」控件收：当前位置、运行结束的结果、「在等什么」从哪取
+    void setFlowPath(const QString &path);
+    void setFlowResult(const QString &flowId, const QString &text, bool success);
+    void setFlowMonitorSource(std::function<QString()> source) { m_flowMonitor = std::move(source); }
     void setFileStore(FileStore *files) { m_files = files; }  // 插件控件读取、保存文件区的文件
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
     void setConnectionState(bool connected, bool connecting, const QString &description);
@@ -158,6 +162,8 @@ signals:
     void pluginLog(const QString &tileTitle, const QString &text);
     void runningFlowChanged(const QString &name);  // 插件控件收(见 setRunningFlow)
     void runningFlowIdChanged(const QString &id);
+    void flowPathChanged(const QString &path);
+    void flowResultChanged(const QString &flowId, const QString &text, bool success);
     // 按钮「运行中再次点击」、开关「关闭时停止流程」：停止编号为 flowId 的流程(空 = 正在运行的任意流程)
     void flowStopByIdRequested(const QString &flowId);
 
@@ -170,6 +176,10 @@ private:
     bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
     QString m_runningFlowId;
+    QString m_flowPath;
+    QString m_flowResultId, m_flowResultText;
+    bool m_flowResultSuccess = false;
+    std::function<QString()> m_flowMonitor;
     TileCanvas *canvasOf(const Tile *tile) const;  // 控件属于哪一页(在独立窗口里的也算)；已关闭的返回空
     TileCanvas *currentCanvas() const;
 
