@@ -13,12 +13,103 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QPixmap>
+#include <QConicalGradient>
+#include <QPainterPath>
 #include <QToolTip>
+#include <QVariantAnimation>
 
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
 #include "ui/lineending.h"
 #include "ui/theme.h"
+
+// 绑定的流程运行中：一段亮光沿按钮边框绕圈流动(锥形渐变描边)，盖在按钮上，不挡鼠标。
+// 颜色跟按钮一致：预设样式取主题色，自定义颜色取用户选的
+class FlowRunningRing : public QWidget
+{
+public:
+    explicit FlowRunningRing(QPushButton *button)
+        : QWidget(button)
+        , m_button(button)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        m_animation.setStartValue(0.0);
+        m_animation.setEndValue(360.0);
+        m_animation.setDuration(1800);
+        m_animation.setLoopCount(-1);
+        QObject::connect(&m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &angle) {
+            m_angle = angle.toReal();
+            update();
+        });
+        button->installEventFilter(this);
+        hide();
+    }
+
+    void setRunning(bool running, const QColor &color)
+    {
+        m_color = color;
+        m_running = running;
+        if (running) {
+            setGeometry(m_button->rect());
+            raise();
+            show();
+            if (m_animation.state() != QAbstractAnimation::Running) m_animation.start();
+        } else {
+            m_animation.stop();
+            hide();
+        }
+        update();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_button && event->type() == QEvent::Resize) setGeometry(m_button->rect());
+        // 不在当前页(看不见)时停下动画，省得白白重绘
+        if (watched == m_button && event->type() == QEvent::Hide && m_animation.state() == QAbstractAnimation::Running)
+            m_animation.pause();
+        if (watched == m_button && event->type() == QEvent::Show && m_running
+            && m_animation.state() == QAbstractAnimation::Paused)
+            m_animation.resume();
+        return QWidget::eventFilter(watched, event);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF frame = QRectF(rect()).adjusted(1.25, 1.25, -1.25, -1.25);
+        QPainterPath path;
+        path.addRoundedRect(frame, 6, 6);
+
+        // 底下一圈淡色光晕，上面一段亮光绕圈
+        QColor glow = m_color;
+        glow.setAlphaF(0.35);
+        painter.setPen(QPen(glow, 2.5));
+        painter.drawPath(path);
+
+        QConicalGradient sweep(frame.center(), -m_angle);
+        QColor clear = m_color;
+        clear.setAlphaF(0.0);
+        const QColor bright = m_color.lighter(135);
+        sweep.setColorAt(0.0, bright);
+        sweep.setColorAt(0.18, m_color);
+        sweep.setColorAt(0.38, clear);
+        sweep.setColorAt(0.62, clear);
+        sweep.setColorAt(0.82, m_color);
+        sweep.setColorAt(1.0, bright);
+        painter.setPen(QPen(QBrush(sweep), 2.5));
+        painter.drawPath(path);
+    }
+
+private:
+    QPushButton *m_button;
+    QVariantAnimation m_animation;
+    QColor m_color;
+    qreal m_angle = 0;
+    bool m_running = false;
+};
 
 ButtonTile::ButtonTile(const QString &title, CommandStore *commands, QWidget *parent)
     : Tile(title, parent)
@@ -222,6 +313,11 @@ void ButtonTile::refreshButton()
     const bool custom = m_tone == QLatin1String("custom") && m_color.isValid();
     m_button->setProperty("tone", m_tone == QLatin1String("default") || custom ? QVariant() : QVariant(m_tone));
     m_button->setStyleSheet(custom ? customToneStyle(m_color) : QString());
+    if (!m_ring && flowRunning()) m_ring = new FlowRunningRing(m_button);
+    if (m_ring) {
+        const QString key = m_tone == QLatin1String("default") || custom ? QStringLiteral("accent") : m_tone;
+        m_ring->setRunning(flowRunning(), custom ? m_color : Theme::color(key));
+    }
     m_button->setProperty("flowRunning", flowRunning());
     Theme::repolish(m_button);
     QString tip;

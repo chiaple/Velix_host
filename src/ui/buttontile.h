@@ -5,6 +5,7 @@
 #include "ui/tile.h"
 
 class QPushButton;
+class FlowRunningRing;
 struct Command;
 class CommandStore;
 namespace Automation { class AutomationStore; }
@@ -55,6 +56,7 @@ private:
     QString displayLabel() const;         // 按钮上显示的字
 
     QPushButton *m_button;
+    FlowRunningRing *m_ring = nullptr;  // 绑定的流程运行中：沿边框流动的光带
     CommandStore *m_commands;
     Automation::AutomationStore *m_automation = nullptr;
     QString m_flowId;
