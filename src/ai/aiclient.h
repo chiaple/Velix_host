@@ -82,7 +82,11 @@ private:
     QString m_fullText;
     QString m_error;
     QHash<int, PendingTool> m_pendingTools;
-    QMap<int, QJsonObject> m_anthropicBlocks;  // 内容块序号 → 块(流式增量拼完整)
+    QMap<int, QJsonObject> m_anthropicBlocks;  // 内容块序号 → 块开头收到的样子
+    // 内容块序号 → 字段(text / thinking / signature) → 增量拼起来的文字。
+    // 不直接拼进 QJsonObject：改写 JSON 里的长字符串每次都要整段复制，回复越长越慢(实测卡到 500 ms 以上)，
+    // 先拼成普通字符串，要用时(anthropicContent)再放回块里
+    QMap<int, QHash<QString, QString>> m_anthropicText;
     QList<int> m_toolOrder;
 };
 

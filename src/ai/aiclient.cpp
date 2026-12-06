@@ -43,16 +43,20 @@ QString SseParser::feed(const QByteArray &chunk)
     m_rawAll.append(chunk);
     m_buffer.append(chunk);
     QString delta;
+    // 一批里可能有几百行：按位置往后找，最后一次性去掉处理过的部分(每行都 remove 开头是平方级的)
+    qsizetype start = 0;
     for (;;) {
-        const qsizetype nl = m_buffer.indexOf('\n');
+        const qsizetype nl = m_buffer.indexOf('\n', start);
         if (nl < 0)
             break;
-        QByteArray line = m_buffer.left(nl);
-        m_buffer.remove(0, nl + 1);
+        QByteArray line = m_buffer.mid(start, nl - start);
+        start = nl + 1;
         if (line.endsWith('\r'))
             line.chop(1);
         processLine(line, &delta);
     }
+    if (start > 0)
+        m_buffer.remove(0, start);
     return delta;
 }
 
@@ -197,11 +201,11 @@ void SseParser::processAnthropicJson(const QJsonObject &obj, QString *deltaOut)
         const int idx = obj.value(QStringLiteral("index")).toInt(0);
         const QJsonObject delta = obj.value(QStringLiteral("delta")).toObject();
         const QString deltaType = delta.value(QStringLiteral("type")).toString();
-        QJsonObject &blk = m_anthropicBlocks[idx];
-        // 把增量拼回内容块：传回接口时要跟收到的完全一样
-        auto appendField = [&blk](const QString &field, const QString &piece) {
-            blk.insert(field, blk.value(field).toString() + piece);
-        };
+        // 把增量拼回内容块(传回接口时要跟收到的完全一样)：先攒成字符串，见 m_anthropicText
+        if (!m_anthropicBlocks.contains(idx))
+            m_anthropicBlocks.insert(idx, QJsonObject());  // 没收到块开头也照样留下这一块
+        QHash<QString, QString> &fields = m_anthropicText[idx];
+        auto appendField = [&fields](const QString &field, const QString &piece) { fields[field] += piece; };
         if (deltaType == QLatin1String("text_delta")) {
             const QString text = delta.value(QStringLiteral("text")).toString();
             appendField(QStringLiteral("text"), text);
@@ -230,6 +234,9 @@ QJsonArray SseParser::anthropicContent() const
     QJsonArray content;
     for (auto it = m_anthropicBlocks.cbegin(); it != m_anthropicBlocks.cend(); ++it) {
         QJsonObject blk = it.value();
+        const QHash<QString, QString> fields = m_anthropicText.value(it.key());
+        for (auto field = fields.cbegin(); field != fields.cend(); ++field)
+            blk.insert(field.key(), blk.value(field.key()).toString() + field.value());
         if (blk.value(QStringLiteral("type")).toString() == QLatin1String("tool_use")) {
             // 工具参数是一段段 JSON 文本拼起来的：解析成对象放回 input
             const QJsonDocument doc = QJsonDocument::fromJson(m_pendingTools.value(it.key()).argsJson.toUtf8());

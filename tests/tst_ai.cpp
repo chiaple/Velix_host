@@ -419,6 +419,42 @@ private slots:
         QVERIFY(payload.value(QStringLiteral("tools")).toArray().size() >= 6);
     }
 
+    // 长回复的流式解析不能越来越慢：以前每个增量都改写 JSON 里的长字符串，回复越长每批越慢，
+    // 用户那边一批卡到 500 ms 以上。这里喂 2 万个增量(思考 + 文字，分 40 批)，总共要在 1 秒内解析完，内容一字不差
+    void longAnthropicStreamParsesInLinearTime()
+    {
+        Ai::SseParser parser(Ai::ApiFormat::Anthropic);
+        parser.feed("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"
+                    "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n");
+        QElapsedTimer timer;
+        timer.start();
+        QString shown;
+        double firstBatchMs = 0, lastBatchMs = 0;
+        constexpr int kBatches = 40, kPerBatch = 500;
+        for (int b = 0; b < kBatches; ++b) {
+            QByteArray batch;
+            for (int i = 0; i < kPerBatch; ++i) {
+                batch += "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"想想看看\"}}\n\n";
+                batch += "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"电机转速\"}}\n\n";
+            }
+            QElapsedTimer one;
+            one.start();
+            shown += parser.feed(batch);
+            if (b == 0) firstBatchMs = one.nsecsElapsed() / 1e6;
+            if (b == kBatches - 1) lastBatchMs = one.nsecsElapsed() / 1e6;
+        }
+        parser.finish();
+        const QJsonArray content = parser.anthropicContent();
+        QVERIFY2(timer.elapsed() < 1000, qPrintable(QStringLiteral("解析用了 %1 ms").arg(timer.elapsed())));
+        // 最后一批跟第一批一样多：耗时不能随已收到的内容变长(给 3 倍余量，外加 5 ms 防计时抖动)
+        QVERIFY2(lastBatchMs < firstBatchMs * 3 + 5,
+                 qPrintable(QStringLiteral("第一批 %1 ms，最后一批 %2 ms").arg(firstBatchMs).arg(lastBatchMs)));
+        QCOMPARE(shown.size(), qsizetype(4 * kBatches * kPerBatch));
+        QCOMPARE(parser.fullText(), shown);
+        QCOMPARE(content.at(0).toObject().value("thinking").toString().size(), qsizetype(4 * kBatches * kPerBatch));
+        QCOMPARE(content.at(1).toObject().value("text").toString(), shown);
+    }
+
     // Anthropic：思考块(带签名)、文字、工具调用按收到的顺序完整保存，下一轮原样传回；
     // 请求里不带 temperature(新接口版本和新模型都不接受)，max_tokens 给足思考的余量；拒绝回答时给出提示
     void anthropicThinkingBlocksEchoedVerbatim()
