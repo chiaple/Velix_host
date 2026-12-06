@@ -1168,6 +1168,7 @@ qt_add_executable(tst_numbertile tests/tst_numbertile.cpp
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/numbertile.cpp src/ui/numbertile.h
     src/ui/flowstatustile.cpp src/ui/flowstatustile.h
+    src/ui/elidedlabel.cpp src/ui/elidedlabel.h
     src/ui/indicatortile.cpp src/ui/indicatortile.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h

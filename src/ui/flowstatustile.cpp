@@ -11,14 +11,16 @@
 #include <QTimer>
 
 #include "automation/automationstore.h"
+#include "ui/elidedlabel.h"
 #include "ui/theme.h"
 
 FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore *store, QWidget *parent)
-    : Tile(title, parent), m_store(store), m_state(new QLabel(this)), m_pathLabel(new QLabel(this)),
+    : Tile(title, parent), m_store(store), m_header(new ElidedLabel(QString(), this)), m_state(new QLabel(this)), m_pathLabel(new QLabel(this)),
       m_monitor(new QLabel(this)), m_result(new QLabel(this)), m_run(new QPushButton(tr("运行"), this)),
       m_stop(new QPushButton(tr("停止"), this)), m_timer(new QTimer(this))
 {
     // 外观跟侧边栏的状态卡片一样(theme.qss 里 flowState / flowResult / stopFlowButton)
+    m_header->setProperty("role", "commandName");
     m_state->setProperty("role", "flowState");
     m_pathLabel->setProperty("role", "commandContent");
     m_pathLabel->setWordWrap(true);
@@ -38,14 +40,17 @@ FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore
 
     auto *content = new QWidget(this);
     auto *layout = new QGridLayout(content);
-    layout->setContentsMargins(10, 22, 8, 6);
-    layout->setVerticalSpacing(4);
-    layout->addWidget(m_state, 0, 0);
-    layout->addWidget(m_run, 0, 1, Qt::AlignRight);
-    layout->addWidget(m_stop, 0, 2, Qt::AlignRight);
-    layout->addWidget(m_pathLabel, 1, 0, 1, 3);
-    layout->addWidget(m_monitor, 2, 0, 1, 3);
-    layout->addWidget(m_result, 3, 0, 1, 3);
+    layout->setContentsMargins(12, 10, 10, 8);
+    layout->setHorizontalSpacing(10);
+    layout->setVerticalSpacing(6);
+    layout->addWidget(m_header, 0, 0);
+    layout->addWidget(m_state, 0, 1);
+    layout->addWidget(m_run, 0, 2, Qt::AlignRight);
+    layout->addWidget(m_stop, 0, 3, Qt::AlignRight);
+    layout->setColumnMinimumWidth(4, 14);  // 第一行右边让出鼠标移上来才出现的 ✕
+    layout->addWidget(m_pathLabel, 1, 0, 1, 5);
+    layout->addWidget(m_monitor, 2, 0, 1, 5);
+    layout->addWidget(m_result, 3, 0, 1, 5);
     layout->setRowStretch(4, 1);
     layout->setColumnStretch(0, 1);
     enableSettings();
@@ -56,6 +61,7 @@ FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore
     if (m_store)  // 流程改名、删除：名字和「运行」按钮跟着变
         connect(m_store, &Automation::AutomationStore::changed, this, &FlowStatusTile::refresh);
     refresh();
+    updateHeader();
 }
 
 void FlowStatusTile::setRunningFlow(const QString &flowId)
@@ -72,15 +78,26 @@ void FlowStatusTile::setProfileName(const QString &name)
 {
     m_profileName = name;
     refreshTitle();
+    updateHeader();
+}
+
+QString FlowStatusTile::headerText() const
+{
+    const QRegularExpression defaultName(QStringLiteral("^%1 \\d+$").arg(QRegularExpression::escape(tr("流程状态"))));
+    return !m_profileName.isEmpty() && defaultName.match(title()).hasMatch() ? m_profileName : title();
+}
+
+void FlowStatusTile::updateHeader()
+{
+    const QString text = headerText();
+    m_header->setFullText(text);
+    m_header->setToolTip(text);
 }
 
 // 名称标签显示当前方案名；用户自己改过名字(不是默认的「流程状态 N」)就显示用户起的名字
 QString FlowStatusTile::titleText() const
 {
-    const QRegularExpression defaultName(QStringLiteral("^%1 \\d+$").arg(QRegularExpression::escape(tr("流程状态"))));
-    if (!m_profileName.isEmpty() && defaultName.match(title()).hasMatch())
-        return m_profileName.toHtmlEscaped();
-    return Tile::titleText();
+    return headerText().toHtmlEscaped();
 }
 
 void FlowStatusTile::setPath(const QString &path)

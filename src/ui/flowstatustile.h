@@ -4,6 +4,7 @@
 
 #include <functional>
 
+class ElidedLabel;
 class QLabel;
 class QPushButton;
 class QTimer;
@@ -20,6 +21,8 @@ public:
     QString typeName() const override { return QStringLiteral("flowstatus"); }
     QSize defaultGridSize() const override { return {60, 24}; }
     QSize minimumGridSize() const override { return {40, 16}; }
+    // 名称(方案名)写在第一行里，跟状态并排，不再压一个名称标签在左上角
+    ChromeMode defaultTitleMode() const override { return ChromeMode::Never; }
 
     // 主窗口经工作台转来：正在运行的流程(没在运行是空的)、当前位置、运行结束的结果
     void setRunningFlow(const QString &flowId);
@@ -39,12 +42,15 @@ protected:
     void loadSettings(const QJsonObject &settings) override;
     void openSettings() override;
     QString titleText() const override;
+    void titleChanged(const QString &) override { updateHeader(); }
 
 private:
     bool watching() const;  // 正在运行的是这个控件要看的流程
     QString flowName(const QString &id) const;
     void refresh();
     void updateMonitor();
+    void updateHeader();
+    QString headerText() const;
 
     Automation::AutomationStore *m_store;
     QString m_flowId;         // 只看这个流程；空 = 所有流程
@@ -55,6 +61,7 @@ private:
     bool m_resultSuccess = false;
     std::function<QString()> m_monitorSource;
 
+    ElidedLabel *m_header;
     QLabel *m_state;
     QLabel *m_pathLabel;
     QLabel *m_monitor;
