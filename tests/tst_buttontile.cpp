@@ -27,6 +27,7 @@ private slots:
     void triggerPhasesAndReleaseOutside();
     void separateReleaseBindingAndSettings();
     void semanticTonePersistsAndAppliesProperty();
+    void operatePressesWithoutDialogs();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -229,6 +230,24 @@ void TestButtonTile::semanticTonePersistsAndAppliesProperty()
 
     copy.loadJson(QJsonObject{{"settings", QJsonObject{{"tone", "invalid"}}}});
     QVERIFY(!buttonOf(copy)->property("tone").isValid());
+}
+
+// AI 代替用户按按钮：发跟点一下一样的命令；没设置命令时报错，不弹设置窗口
+void TestButtonTile::operatePressesWithoutDialogs()
+{
+    CommandStore commands;
+    ButtonTile tile(QStringLiteral("t"), &commands);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"command", "STOP"}, {"lineEnding", "\n"}}}});
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QString error;
+    QVERIFY2(tile.operate(QJsonValue(), &error), qPrintable(error));
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent.at(0).at(0).toByteArray(), QByteArray("STOP\n"));
+
+    ButtonTile empty(QStringLiteral("e"), &commands);
+    QVERIFY(!empty.operate(QJsonValue(), &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!empty.findChild<QDialog *>());
 }
 
 QTEST_MAIN(TestButtonTile)

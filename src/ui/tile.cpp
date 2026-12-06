@@ -175,6 +175,12 @@ void Tile::setTitleSuppressed(bool suppressed)
     m_title->setVisible(titleVisible());
 }
 
+bool Tile::operate(const QJsonValue &, QString *error)
+{
+    if (error) *error = tr("控件「%1」不支持直接操作").arg(title());
+    return false;
+}
+
 bool Tile::titleVisible() const
 {
     if (m_titleSuppressed)

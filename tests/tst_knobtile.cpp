@@ -24,6 +24,7 @@ private slots:
     void saveAndLoad();
     void sliderStillWorks();
     void sliderFillsHexCommand();
+    void operateSendsLikeUser();
     void triggerModes();
     void triggerSettingsRoundtrip();
 };
@@ -155,6 +156,41 @@ void TestKnobTile::sliderFillsHexCommand()
     box->setValue(3);
     QTRY_COMPARE(sent.size(), 2);
     QCOMPARE(sent.at(1).at(0).toByteArray().toHex(' '), QByteArray("aa 55 01 fe"));
+}
+
+// AI 代替用户操作：设成那个值、马上按绑定的指令发(跟手动发的字节一样)；超出范围、不是数值时不发
+void TestKnobTile::operateSendsLikeUser()
+{
+    CommandStore commands;
+    Command command;
+    command.name = QStringLiteral("转速");
+    command.format = Command::Format::Hex;
+    command.content = QStringLiteral("AA 55 ${value:i16le}");
+    command.checksum = Checksum::Type::Xor8;
+    const QString id = commands.add(command);
+    SliderTile tile(QStringLiteral("SET_SPEED"), &commands);
+    QJsonObject json = settings();
+    json.insert("commandId", id);
+    json.insert("max", 3000);
+    tile.loadJson(QJsonObject{{"settings", json}});
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QString error;
+    QVERIFY2(tile.operate(QJsonValue(900), &error), qPrintable(error));
+    QCOMPARE(sent.size(), 1);  // 立即发，不等 100 ms
+    QCOMPARE(sent.at(0).at(0).toByteArray().toHex(' '), QByteArray("aa 55 84 03 78"));  // 900 = 0x0384，XOR8 = 78
+    QCOMPARE(tile.findChild<QDoubleSpinBox *>()->value(), 900.0);
+    QVERIFY(tile.operate(QJsonValue(QStringLiteral("12")), &error));  // 模型常把数字写成字符串
+    QCOMPARE(sent.size(), 2);
+    QVERIFY(!tile.operate(QJsonValue(5000), &error));
+    QVERIFY(error.contains(QStringLiteral("范围")));
+    QVERIFY(!tile.operate(QJsonValue(QStringLiteral("fast")), &error));
+    QCOMPARE(sent.size(), 2);
+    QTest::qWait(200);
+    QCOMPARE(sent.size(), 2);  // 不会再由定时器补发一次
+
+    SliderTile empty(QStringLiteral("x"), &commands);
+    QVERIFY(!empty.operate(QJsonValue(1), &error));
+    QVERIFY(!error.isEmpty());
 }
 
 void TestKnobTile::triggerModes()

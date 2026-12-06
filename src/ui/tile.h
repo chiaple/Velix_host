@@ -2,6 +2,7 @@
 
 #include <QFrame>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QRect>
 #include <QSize>
 
@@ -136,6 +137,12 @@ public:
     // 记着通道编号的控件要跟着改，不然会显示别的通道。工作台统一通知所有页面的控件
     virtual void channelRemoved(int) {}
     virtual void channelInserted(int) {}
+
+    // 代替用户操作控件(AI 助手用)：效果跟用户在界面上操作完全一样，按控件自己的设置发命令。
+    //   滑条 / 旋钮：value 是数值，设成它并发送；按钮：按一下(value 不用)；
+    //   开关：value 是 true / false；下拉选择：value 是选项文字或序号(从 0 开始)。
+    // 不支持操作、还没设置命令、值不对时返回 false，error 写原因(不弹设置窗口)
+    virtual bool operate(const QJsonValue &value, QString *error);
 
     // 编号跟着挪的小工具：删了 removed 号后 channel 变成几；channel 正好是被删的那个时返回 ifRemoved
     static int afterRemoval(int channel, int removed, int ifRemoved)

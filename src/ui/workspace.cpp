@@ -1916,6 +1916,21 @@ bool Workspace::updateTileAt(int pageIndex, int tileIndex, const QString &newTit
     return true;
 }
 
+bool Workspace::operateTileAt(int pageIndex, int tileIndex, const QJsonValue &value, QString *error)
+{
+    TileCanvas *canvas = canvasAt(pageIndex < 0 ? currentPageIndex() : pageIndex);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    const auto &tiles = canvas->tiles();
+    if (tileIndex < 0 || tileIndex >= tiles.size()) {
+        if (error) *error = tr("控件序号无效");
+        return false;
+    }
+    return tiles.at(tileIndex)->operate(value, error);
+}
+
 bool Workspace::removeTileAt(int pageIndex, int tileIndex, QString *error)
 {
     if (m_layoutLocked) {

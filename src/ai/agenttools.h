@@ -19,6 +19,7 @@ class ChannelProfiles;
 class ChannelStore;
 class CommandLoop;
 class CommandStore;
+struct Command;
 class CustomProtocolStore;
 class FileStore;
 class FrameLog;
@@ -49,7 +50,8 @@ struct ToolHost
     std::function<QJsonObject()> readWorkspaceLayout;
 
     // 设备、连接与自动化执行回调
-    std::function<bool(const QString &data, bool isHex, const QByteArray &lineEnding, QString *error)> sendToDevice;
+    // 发一条指令(已保存的指令或临时拼的文本 / 十六进制)，校验、行尾都按 Command 的设置
+    std::function<bool(const Command &command, QString *error)> sendToDevice;
     std::function<bool(const QString &flowId, QString *error)> startFlow;
     std::function<bool(const QString &flowId, int fromStep, QString *error)> startFlowFromStep;
     std::function<void()> stopFlow;

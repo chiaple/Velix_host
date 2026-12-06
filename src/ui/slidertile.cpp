@@ -300,6 +300,41 @@ void SliderTile::valueEdited(double value)
     if (hasTarget()) scheduleSend();
 }
 
+bool SliderTile::operate(const QJsonValue &value, QString *error)
+{
+    bool isNumber = value.isDouble();
+    double number = value.toDouble();
+    if (!isNumber && value.isString())
+        number = value.toString().trimmed().toDouble(&isNumber);
+    if (!isNumber) {
+        if (error) *error = tr("「%1」需要一个数值").arg(title());
+        return false;
+    }
+    if (number < m_minimum || number > m_maximum) {
+        if (error) *error = tr("%1 超出「%2」的范围(%3 ~ %4)").arg(value.toVariant().toString(), title())
+                                .arg(m_minimum).arg(m_maximum);
+        return false;
+    }
+    if (!hasTarget()) {
+        if (error) *error = tr("「%1」还没有设置要发送的命令").arg(title());
+        return false;
+    }
+    // 跟在数值框里输入一样：滑条挪到最近的一档、同步绑定的变量，再按设置的命令立即发送
+    setValue(number);
+    if (m_automation && !m_variableName.isEmpty())
+        m_automation->setSharedValue(m_variableName, valueText());
+    m_sendTimer->stop();
+    QString problem;
+    const QByteArray payload = payloadFor(valueText(), &problem);
+    if (!problem.isEmpty()) {
+        if (error) *error = problem;
+        return false;
+    }
+    m_lastSent = valueText();
+    emit commandRequested(payload);
+    return true;
+}
+
 void SliderTile::scheduleSend()
 {
     // 已经在等了就不重新计时：一直在变的话每 100 ms 发一次，而不是一直推迟到不变了才发

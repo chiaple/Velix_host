@@ -81,6 +81,9 @@ public:
     bool updateTileAt(int pageIndex, int tileIndex, const QString &newTitle, const QJsonObject &settingsPatch,
                       bool mergeSettings, QString *error = nullptr);
     bool removeTileAt(int pageIndex, int tileIndex, QString *error = nullptr);
+    // 代替用户操作控件(滑条设值、按按钮、拨开关、选下拉项)，发的命令跟手动操作一样(见 Tile::operate)。
+    // 布局锁定时也能操作：锁定只限制改布局
+    bool operateTileAt(int pageIndex, int tileIndex, const QJsonValue &value, QString *error = nullptr);
     bool undoLayout();
     bool redoLayout();
     // 示例页面(assets/templates/*.json，编进程序资源)：{"name": "示波器", "description": "...", "tiles": [...]}，

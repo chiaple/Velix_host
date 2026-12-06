@@ -65,6 +65,34 @@ void SwitchTile::press()
         m_switch->setOn(turnOn);  // 不跟通道：点了马上切换。跟通道的话等设备回报(refreshFromChannel)
 }
 
+bool SwitchTile::operate(const QJsonValue &value, QString *error)
+{
+    bool on = false;
+    if (value.isBool()) {
+        on = value.toBool();
+    } else if (value.isDouble()) {
+        on = value.toDouble() != 0;
+    } else {
+        const QString text = value.toString().trimmed().toLower();
+        if (text == QLatin1String("on") || text == QLatin1String("true") || text == QLatin1String("1") || text == QStringLiteral("开"))
+            on = true;
+        else if (!(text == QLatin1String("off") || text == QLatin1String("false") || text == QLatin1String("0") || text == QStringLiteral("关"))) {
+            if (error) *error = tr("「%1」需要 true(开)或 false(关)").arg(title());
+            return false;
+        }
+    }
+    const QString &command = on ? m_onCommand : m_offCommand;
+    if (command.isEmpty()) {
+        if (error) *error = on ? tr("「%1」没有设置「开」的命令").arg(title()) : tr("「%1」没有设置「关」的命令").arg(title());
+        return false;
+    }
+    // 跟点一下一样发对应的命令；不跟通道时开关马上切换，跟通道时等设备回报
+    emit commandRequested(command.toUtf8() + m_lineEnding);
+    if (m_feedbackChannel < 0)
+        m_switch->setOn(on);
+    return true;
+}
+
 void SwitchTile::refreshFromChannel()
 {
     if (m_feedbackChannel < 0 || m_feedbackChannel >= m_store->count())

@@ -17,6 +17,7 @@ private slots:
     void followsFeedbackChannel();
     void wheelDoesNotChange();
     void saveAndLoad();
+    void operateByTextOrIndex();
 };
 
 static QJsonObject settings(int feedbackChannel = -1)
@@ -127,6 +128,23 @@ void TestSelectTile::saveAndLoad()
     SelectTile empty(QStringLiteral("e"), &store);
     empty.loadJson(QJsonObject());
     QCOMPARE(boxOf(empty)->count(), 0);
+}
+
+void TestSelectTile::operateByTextOrIndex()
+{
+    ChannelStore store;
+    SelectTile tile(QStringLiteral("t"), &store);
+    tile.loadJson(QJsonObject{{"settings", settings()}});
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    QString error;
+    QVERIFY(tile.operate(QJsonValue(QStringLiteral("速度环")), &error));
+    QVERIFY(tile.operate(QJsonValue(0), &error));
+    QCOMPARE(sent.size(), 2);
+    QVERIFY(sent.at(0).at(0).toByteArray().startsWith("MODE 1"));
+    QVERIFY(sent.at(1).at(0).toByteArray().startsWith("MODE 0"));
+    QVERIFY(!tile.operate(QJsonValue(QStringLiteral("没有这项")), &error));
+    QVERIFY(error.contains(QStringLiteral("速度环")));
+    QCOMPARE(sent.size(), 2);
 }
 
 QTEST_MAIN(TestSelectTile)

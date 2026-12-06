@@ -159,6 +159,14 @@ QString describeAction(const ToolCall &call)
         return isHex ? QObject::tr("向设备发送 HEX：%1").arg(data)
                      : QObject::tr("向设备发送文本：%1").arg(data);
     }
+    if (call.name == QLatin1String("manage_workspace_tile")
+        && call.arguments.value(QStringLiteral("action")).toString() == QLatin1String("operate")) {
+        const QJsonValue value = call.arguments.value(QStringLiteral("value"));
+        const QString tile = call.arguments.value(QStringLiteral("tile")).toVariant().toString();
+        return value.isUndefined() || value.isNull()
+                   ? QObject::tr("操作控件「%1」(向设备发送它设置的命令)").arg(tile)
+                   : QObject::tr("操作控件「%1」：%2(向设备发送它设置的命令)").arg(tile, value.toVariant().toString());
+    }
     if (call.name == QLatin1String("run_flow")) {
         return QObject::tr("启动自动化流程「%1」").arg(call.arguments.value(QStringLiteral("flow_id")).toString());
     }
@@ -255,10 +263,15 @@ QList<ToolSpec> defaultTools()
         },
         {
             QStringLiteral("manage_workspace_tile"),
-            QStringLiteral("Add, move, resize, configure, remove, or arrange tiles on a workspace page (grid is 240 columns x 5px rows; tiles smoothly animate & auto-avoid overlap). "
-                           "action: add | move | update | remove | arrange."),
+            QStringLiteral("Add, move, resize, configure, remove, arrange, or operate tiles on a workspace page (grid is 240 columns x 5px rows; tiles smoothly animate & auto-avoid overlap). "
+                           "action: add | move | update | remove | arrange | operate. "
+                           "operate = act on a control exactly like the user does, sending the tile's own configured command: "
+                           "slider/knob value=number, button (value unused), switch value=true/false, select value=option text or index. "
+                           "To change a device setpoint that a control already sends (e.g. a speed slider), ALWAYS use operate instead of send_command or updating the tile's settings: "
+                           "the device protocol may differ from what you would guess, and update only changes what is displayed."),
             makeSchema({
-                {QStringLiteral("action"), stringProp(QStringLiteral("One of: add, move, update, remove, arrange"))},
+                {QStringLiteral("action"), stringProp(QStringLiteral("One of: add, move, update, remove, arrange, operate"))},
+                {QStringLiteral("value"), stringProp(QStringLiteral("For operate: number for slider/knob (e.g. '900'), 'true'/'false' for switch, option text or index for select"))},
                 {QStringLiteral("page"), intProp(QStringLiteral("Target page index (0-based, omit or -1 for current page)"))},
                 {QStringLiteral("tile"), stringProp(QStringLiteral("Target tile index (0-based) or title substring for move/update/remove"))},
                 {QStringLiteral("type"), stringProp(QStringLiteral("Tile type for add (e.g. waveform, console, value, button, switch, slider, knob, number, gauge, indicator, static, bars, heatmap, array, xy, trajectory, rotor, attitude, bode, waterfall, frames, params, enum, joystick, image, feed, or plugin:...)"))},
@@ -294,7 +307,8 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("command_id"), stringProp(QStringLiteral("Optional saved Command ID to send directly"))},
                 {QStringLiteral("data"), stringProp(QStringLiteral("Text or hex bytes (e.g. 'AT' or 'AA 55 01')"))},
                 {QStringLiteral("hex"), boolProp(QStringLiteral("True to send hex bytes, false for text (default false)"))},
-                {QStringLiteral("line_ending"), stringProp(QStringLiteral("Line ending for text mode: '\\r\\n', '\\n', '\\r', or '' (default '\\r\\n')"))},
+                {QStringLiteral("line_ending"), stringProp(QStringLiteral("Line ending for text mode: CRLF, LF, CR or NONE (default CRLF)"))},
+                {QStringLiteral("value"), stringProp(QStringLiteral("Number filled into ${value} of a saved command (command_id)"))},
             }),
             true,
         },
@@ -920,27 +934,45 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
     if (name == QLatin1String("send_command")) {
         if (!host.sendToDevice)
             return {false, QStringLiteral("Device sender is unavailable.")};
-        QString data = args.value(QStringLiteral("data")).toString();
-        bool isHex = args.value(QStringLiteral("hex")).toBool(false);
-        QByteArray ending = args.contains(QStringLiteral("line_ending"))
-                                ? args.value(QStringLiteral("line_ending")).toString().toLatin1()
-                                : QByteArray("\r\n");
+        Command cmd;
         const QString cmdId = args.value(QStringLiteral("command_id")).toString().trimmed();
         if (!cmdId.isEmpty()) {
+            // 已保存的指令：整条照用(校验、行尾都按指令自己的设置)，${value} 用 value 填
             if (!host.commands)
                 return {false, QStringLiteral("CommandStore is unavailable.")};
             const int idx = host.commands->indexOf(cmdId);
             if (idx < 0)
                 return {false, QStringLiteral("Command '%1' not found.").arg(cmdId)};
-            const Command &cmd = host.commands->at(idx);
-            data = cmd.content;
-            isHex = (cmd.format == Command::Format::Hex);
-            ending = cmd.lineEnding;
+            cmd = host.commands->at(idx);
+            if (cmd.hasPlaceholder(QStringLiteral("value"))) {
+                const QJsonValue raw = args.value(QStringLiteral("value"));
+                bool ok = raw.isDouble();
+                const double number = ok ? raw.toDouble() : raw.toVariant().toString().trimmed().toDouble(&ok);
+                if (!ok)
+                    return {false, QStringLiteral("Command '%1' contains ${value}; pass the number in 'value'.").arg(cmd.name)};
+                QString problem;
+                if (!cmd.fill(QStringLiteral("value"), number, raw.toVariant().toString().trimmed(), &problem))
+                    return {false, problem};
+            }
+        } else {
+            cmd.format = args.value(QStringLiteral("hex")).toBool(false) ? Command::Format::Hex : Command::Format::Text;
+            cmd.content = args.value(QStringLiteral("data")).toString();
+            cmd.lineEnding = "\r\n";
+            if (args.contains(QStringLiteral("line_ending"))) {
+                // 模型常把行尾写成字面的 "\\r\\n"(反斜杠加字母)：按转义换成真正的回车换行
+                const QString ending = args.value(QStringLiteral("line_ending")).toString();
+                const QString upper = ending.trimmed().toUpper();
+                if (upper == QLatin1String("CRLF")) cmd.lineEnding = "\r\n";
+                else if (upper == QLatin1String("LF")) cmd.lineEnding = "\n";
+                else if (upper == QLatin1String("CR")) cmd.lineEnding = "\r";
+                else if (upper == QLatin1String("NONE")) cmd.lineEnding.clear();
+                else cmd.lineEnding = Command::unescape(ending);
+            }
         }
         QString error;
-        if (!host.sendToDevice(data, isHex, ending, &error))
+        if (!host.sendToDevice(cmd, &error))
             return {false, error.isEmpty() ? QStringLiteral("Send failed.") : error};
-        return {true, QStringLiteral("Sent command: %1").arg(cmdId.isEmpty() ? data : cmdId)};
+        return {true, QStringLiteral("Sent command: %1").arg(cmdId.isEmpty() ? cmd.content : cmdId)};
     }
 
     // 13. 管理自定义指令与循环发送
@@ -1879,6 +1911,9 @@ QString defaultSystemPrompt()
         "Best practices:\n"
         "- Call get_workspace_layout before editing or arranging tiles so you know page indices, visibleRows, tile indices, and tile types.\n"
         "- Call get_app_state or get_channels / get_automation_overview before changing connections, channels, or automation configs.\n"
+        "- To set a value on the device that a workspace control already sends (slider, knob, button, switch, select), use manage_workspace_tile(action='operate', tile=..., value=...): "
+        "it sends exactly the bytes the user's own operation would (bound command, hex encoding, line ending). Do not hand-write the command text with send_command and then only update the tile's display; "
+        "the device may expect a different format and will silently ignore it. Use send_command only for saved commands (command_id, with value for ${value} placeholders) or when the user gives the exact text.\n"
         "- To set an online image (such as Bing Daily Wallpaper) as Velix background: fetch the metadata JSON via http_request, download the image via http_request(save_to='wallpaper.jpg'), then call control_ui_and_settings(action='set_theme', settings={'background': {'image': '<savedPath>', 'ambient': false}}).\n"
         "- To play a video: find a tile of type 'video' (视频播放器) in get_workspace_layout (if none, add one with type='video'), "
         "then manage_workspace_tile(action='update' or 'add', settings={'play': {'file': '<file area id or name>'}}). "

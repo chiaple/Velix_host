@@ -107,6 +107,27 @@ void ButtonTile::press()
     emit commandRequested(payload);
 }
 
+bool ButtonTile::operate(const QJsonValue &, QString *error)
+{
+    if (!hasAction()) {
+        if (error) *error = tr("「%1」还没有设置命令或流程").arg(title());
+        return false;
+    }
+    if (const Command *bound = m_flowId.isEmpty() && !m_commandId.isEmpty() ? boundCommand() : nullptr) {
+        bool ok = false;
+        bound->payload(&ok);
+        if (!ok) {
+            if (error) *error = tr("指令「%1」的十六进制格式有误").arg(bound->name);
+            return false;
+        }
+    }
+    // 跟点一下一样：按下发的命令，设了松开时的命令也接着发
+    press();
+    if (m_flowId.isEmpty() && m_trigger == QLatin1String("both"))
+        sendReleaseCommand();
+    return true;
+}
+
 bool ButtonTile::hasAction() const
 {
     if (!m_flowId.isEmpty()) return m_automation && m_automation->findFlow(m_flowId);

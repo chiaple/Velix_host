@@ -37,6 +37,7 @@
 #include "automation/flowcode.h"
 #include "automation/profilestore.h"
 #include "comm/customprotocolstore.h"
+#include "data/commandstore.h"
 #include "data/channelprofiles.h"
 #include "data/channelstore.h"
 #include "data/commandloop.h"
@@ -488,6 +489,43 @@ private slots:
         QVERIFY(Ai::describeApproval(variable, host).contains(QStringLiteral("停止")));
         QVERIFY(!Ai::describeApproval(send, host).contains(QStringLiteral("停止")));  // 发指令另有手动发送确认
         QVERIFY(!Ai::describeApproval(upsert).contains(QStringLiteral("停止")));       // 不知道运行状态时不提醒
+    }
+
+    // send_command：已保存的指令整条照用(校验、${value} 填值)；行尾写成字面的 "\\r\\n" 或 CRLF 也认得
+    void sendCommandUsesSavedCommandFully()
+    {
+        CommandStore commands;
+        Command speed;
+        speed.name = QStringLiteral("转速");
+        speed.format = Command::Format::Hex;
+        speed.content = QStringLiteral("AA 55 ${value:i16le}");
+        speed.checksum = Checksum::Type::Xor8;
+        const QString id = commands.add(speed);
+        QList<QByteArray> sent;
+        Ai::ToolHost host;
+        host.commands = &commands;
+        host.sendToDevice = [&sent](const Command &cmd, QString *) {
+            sent.append(cmd.payload());
+            return true;
+        };
+        auto run = [&host](const QJsonObject &args) {
+            return Ai::executeTool({QStringLiteral("c"), QStringLiteral("send_command"), args}, host);
+        };
+        QVERIFY(run({{QStringLiteral("command_id"), id}, {QStringLiteral("value"), QStringLiteral("900")}}).ok);
+        QCOMPARE(sent.last().toHex(' '), QByteArray("aa 55 84 03 78"));
+        QVERIFY(!run({{QStringLiteral("command_id"), id}}).ok);  // 缺值：不发半截
+        QCOMPARE(sent.size(), 1);
+        QVERIFY(run({{QStringLiteral("data"), QStringLiteral("SET_SPEED 900")}, {QStringLiteral("line_ending"), QStringLiteral("\\r\\n")}}).ok);
+        QCOMPARE(sent.last(), QByteArray("SET_SPEED 900\r\n"));
+        QVERIFY(run({{QStringLiteral("data"), QStringLiteral("A")}, {QStringLiteral("line_ending"), QStringLiteral("LF")}}).ok);
+        QCOMPARE(sent.last(), QByteArray("A\n"));
+        QVERIFY(run({{QStringLiteral("data"), QStringLiteral("B")}}).ok);
+        QCOMPARE(sent.last(), QByteArray("B\r\n"));
+        const QString preview = Ai::describeApproval({QStringLiteral("c"), QStringLiteral("manage_workspace_tile"),
+                                                      QJsonObject{{QStringLiteral("action"), QStringLiteral("operate")},
+                                                                  {QStringLiteral("tile"), QStringLiteral("SET_SPEED")},
+                                                                  {QStringLiteral("value"), 900}}});
+        QVERIFY2(preview.contains(QStringLiteral("SET_SPEED")) && preview.contains(QStringLiteral("900")), qPrintable(preview));
     }
 
     // AI 请求一个需要确认的操作时，在确认卡片上做出选择之前不能发新消息(对话记录里还缺这次操作的结果)

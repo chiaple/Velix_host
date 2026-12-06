@@ -24,6 +24,7 @@ class SliderTile : public Tile
     Q_OBJECT
 
 public:
+    bool operate(const QJsonValue &value, QString *error) override;
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit SliderTile(const QString &title, CommandStore *commands, QWidget *parent = nullptr);
     void setAutomationStore(Automation::AutomationStore *store);

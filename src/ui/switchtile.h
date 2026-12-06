@@ -18,6 +18,7 @@ class SwitchTile : public Tile
     Q_OBJECT
 
 public:
+    bool operate(const QJsonValue &value, QString *error) override;
     SwitchTile(const QString &title, ChannelStore *store, QWidget *parent = nullptr);
 
     QString typeName() const override { return QStringLiteral("switch"); }

@@ -16,6 +16,7 @@ class ButtonTile : public Tile
     Q_OBJECT
 
 public:
+    bool operate(const QJsonValue &value, QString *error) override;
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit ButtonTile(const QString &title, CommandStore *commands = nullptr, QWidget *parent = nullptr);
     void setAutomationStore(Automation::AutomationStore *store);

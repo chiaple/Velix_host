@@ -458,22 +458,22 @@ Ai::ToolHost MainWindow::makeAgentHost()
         return m_workspace ? m_workspace->inspectLayout() : QJsonObject{};
     };
 
-    host.sendToDevice = [this](const QString &data, bool isHex, const QByteArray &lineEnding, QString *error) {
+    host.sendToDevice = [this](const Command &cmd, QString *error) {
         if (!activeSource()) {
             if (error) *error = tr("未连接设备，无法发送指令");
             return false;
         }
-        Command cmd;
-        cmd.format = isHex ? Command::Format::Hex : Command::Format::Text;
-        cmd.content = data;
-        cmd.lineEnding = lineEnding;
+        const bool isHex = cmd.format == Command::Format::Hex;
         bool ok = false;
         const QByteArray bytes = cmd.payload(&ok);
         if (!ok || bytes.isEmpty()) {
             if (error) *error = isHex ? tr("十六进制格式无效") : tr("指令内容为空");
             return false;
         }
-        const QString shown = isHex ? QString::fromLatin1(bytes.toHex(' ').toUpper()) : data;
+        QByteArray body = bytes;
+        while (!isHex && (body.endsWith('\n') || body.endsWith('\r')))
+            body.chop(1);
+        const QString shown = isHex ? QString::fromLatin1(bytes.toHex(' ').toUpper()) : Command::escapeForDisplay(body);
         if (!confirmManualSend(shown)) {
             if (error) *error = tr("流程正在运行，用户取消了发送");
             return false;
@@ -702,6 +702,17 @@ Ai::ToolHost MainWindow::makeAgentHost()
             if (!m_workspace->updateTileAt(page, tileIdx, args.value(QStringLiteral("title")).toString(),
                                            args.value(QStringLiteral("settings")).toObject(),
                                            args.value(QStringLiteral("merge")).toBool(true), error))
+                return false;
+        } else if (action == QLatin1String("tile.operate")) {
+            const QJsonObject layout = m_workspace->inspectLayout();
+            const int tileIdx = resolveTileIndex(layout, page, args.value(QStringLiteral("tile")), error);
+            if (tileIdx < 0)
+                return false;
+            if (!activeSource()) {
+                if (error) *error = tr("未连接设备，无法发送指令");
+                return false;
+            }
+            if (!m_workspace->operateTileAt(page, tileIdx, args.value(QStringLiteral("value")), error))
                 return false;
         } else if (action == QLatin1String("tile.remove")) {
             const QJsonObject layout = m_workspace->inspectLayout();

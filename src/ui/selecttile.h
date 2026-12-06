@@ -21,6 +21,7 @@ class SelectTile : public Tile
     Q_OBJECT
 
 public:
+    bool operate(const QJsonValue &value, QString *error) override;
     struct Option
     {
         qint64 value = 0;  // 跟着通道走时：通道的值四舍五入后等于它，就显示这一项

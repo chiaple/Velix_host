@@ -101,6 +101,31 @@ void SelectTile::show(int index)
     }
 }
 
+bool SelectTile::operate(const QJsonValue &value, QString *error)
+{
+    int index = -1;
+    const QString text = value.isString() ? value.toString().trimmed() : QString();
+    for (int i = 0; i < m_options.size() && !text.isEmpty(); ++i) {
+        if (m_options.at(i).text.compare(text, Qt::CaseInsensitive) == 0)
+            index = i;
+    }
+    if (index < 0) {
+        bool isNumber = value.isDouble();
+        const int number = isNumber ? value.toInt(-1) : text.toInt(&isNumber);
+        if (isNumber)
+            index = number;
+    }
+    if (index < 0 || index >= m_options.size()) {
+        QStringList names;
+        for (const Option &option : std::as_const(m_options))
+            names.append(option.text);
+        if (error) *error = tr("「%1」没有这一项，可选：%2").arg(title(), names.join(QStringLiteral("、")));
+        return false;
+    }
+    activated(index);
+    return true;
+}
+
 void SelectTile::activated(int index)
 {
     if (index < 0 || index >= m_options.size())
