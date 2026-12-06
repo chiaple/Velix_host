@@ -2,6 +2,7 @@
 
 #include <QStandardPaths>
 #include "data/filestore.h"
+#include "data/pagetemplatestore.h"
 #include "ui/tilecatalogdialog.h"
 #include "ui/tileusage.h"
 #include "ui/pageclosecommand.h"
@@ -225,6 +226,8 @@ Workspace::Workspace(ChannelStore *store, FunctionManager *functions, QWidget *p
     addMenu->addSeparator();
     addMenu->addAction(tr("新建页面"), this, [this] { addPage(); });
     addMenu->addMenu(templateMenu());
+    m_saveTemplateAction = addMenu->addAction(tr("将当前页面保存为模板…"), this, &Workspace::showSaveTemplateDialog);
+    m_saveTemplateAction->setToolTip(tr("把这一页的控件和设置保存为模板，以后可以用它新建同样的页面"));
     // 撤销 / 重做工作台布局编辑(添加、关闭、移动、缩放控件及关闭页面)。能不能点由 QUndoGroup 自己管
     addMenu->addSeparator();
     addMenu->addAction(m_undoAction);
@@ -452,7 +455,8 @@ void Workspace::setLayoutLocked(bool locked)
     // 「工作台」菜单：除了最后的「锁定布局」，其余各项锁定时都变灰
     for (QAction *action : m_addButton->menu()->actions()) {
         // 撤销 / 重做能不能点由 QUndoGroup 管(锁定时没有活动的撤销记录，自然是灰的)，这里不碰
-        if (action != m_lockAction && action != m_clearAction && action != m_undoAction && action != m_redoAction)
+        if (action != m_lockAction && action != m_clearAction && action != m_undoAction && action != m_redoAction
+            && action != m_saveTemplateAction)  // 保存模板不改布局，锁定时也能用
             action->setEnabled(!locked);
     }
     m_addButton->setToolTip(locked ? tr("布局已锁定：在这个菜单最下面取消「锁定布局」就能解锁")
@@ -1428,6 +1432,100 @@ QList<QJsonObject> Workspace::pageTemplates()
     return result;
 }
 
+QList<QJsonObject> Workspace::allPageTemplates()
+{
+    QList<QJsonObject> result;
+    for (QJsonObject custom : PageTemplateStore::list()) {
+        custom.insert(QStringLiteral("custom"), true);
+        result.append(custom);
+    }
+    result.append(pageTemplates());
+    return result;
+}
+
+bool Workspace::savePageAsTemplate(int pageIndex, const QString &name, const QString &description, QString *error)
+{
+    const int index = pageIndex < 0 ? currentPageIndex() : pageIndex;
+    TileCanvas *canvas = canvasAt(index);
+    if (!canvas) {
+        if (error) *error = tr("页面序号无效");
+        return false;
+    }
+    QJsonArray tiles;
+    for (const Tile *tile : canvas->tiles())
+        tiles.append(tile->toJson());  // 位置是放在工作台上的格子；独立窗口的屏幕位置换台电脑就不对了，不存
+    QJsonObject pageTemplate{
+        {QStringLiteral("name"), name.trimmed()},
+        {QStringLiteral("description"), description.trimmed()},
+        {QStringLiteral("version"), kLayoutVersion},
+        {QStringLiteral("tiles"), tiles},
+    };
+    if (canvas->isScreen())
+        pageTemplate.insert(QStringLiteral("screen"), true);
+    return PageTemplateStore::save(pageTemplate, error);
+}
+
+bool Workspace::removeCustomTemplate(const QString &name, QString *error)
+{
+    for (const QJsonObject &custom : PageTemplateStore::list()) {
+        if (custom.value(QStringLiteral("name")).toString().compare(name.trimmed(), Qt::CaseInsensitive) != 0)
+            continue;
+        if (PageTemplateStore::remove(custom.value(QStringLiteral("file")).toString()))
+            return true;
+        if (error) *error = tr("无法删除模板文件：%1").arg(QDir::toNativeSeparators(custom.value(QStringLiteral("file")).toString()));
+        return false;
+    }
+    if (error) *error = tr("找不到名为「%1」的自定义模板(程序自带的模板不能删除)").arg(name);
+    return false;
+}
+
+void Workspace::showSaveTemplateDialog()
+{
+    TileCanvas *canvas = currentCanvas();
+    if (!canvas || canvas->tiles().isEmpty()) {
+        QMessageBox::information(this, tr("保存为模板"), tr("当前页面没有控件，无法保存为模板。"));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("将当前页面保存为模板"));
+    auto *nameEdit = new QLineEdit(m_tabBar->tabText(m_tabBar->currentIndex()), &dialog);
+    nameEdit->selectAll();
+    auto *descriptionEdit = new QLineEdit(&dialog);
+    descriptionEdit->setPlaceholderText(tr("可选，在模板菜单中作为提示显示"));
+    auto *note = new QLabel(tr("保存页面上所有控件的位置和设置。模板保存在本机，"
+                               "以后可通过「工作台」→「从模板新建页面」使用。"), &dialog);
+    note->setProperty("role", "hint");
+    note->setWordWrap(true);
+    auto *form = new QFormLayout;
+    form->addRow(tr("模板名称："), nameEdit);
+    form->addRow(tr("说明："), descriptionEdit);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        const QString name = nameEdit->text().trimmed();
+        if (name.isEmpty()) {
+            nameEdit->setFocus();
+            return;
+        }
+        if (PageTemplateStore::contains(name)
+            && QMessageBox::question(&dialog, tr("覆盖模板"), tr("已存在名为「%1」的模板，是否覆盖？").arg(name),
+                                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        QString error;
+        if (!savePageAsTemplate(-1, name, descriptionEdit->text(), &error)) {
+            QMessageBox::warning(&dialog, tr("保存模板失败"), error);
+            return;
+        }
+        dialog.accept();
+    });
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addLayout(form);
+    layout->addWidget(note);
+    layout->addWidget(buttons);
+    dialog.resize(420, dialog.sizeHint().height());
+    dialog.exec();
+}
+
 void Workspace::addPageFromTemplate(const QJsonObject &pageTemplate)
 {
     if (m_layoutLocked)
@@ -1444,6 +1542,47 @@ QMenu *Workspace::templateMenu()
         return m_templateMenu;
     m_templateMenu = new QMenu(tr("从模板新建页面"), this);
     m_templateMenu->setToolTipsVisible(true);
+    connect(m_templateMenu, &QMenu::aboutToShow, this, &Workspace::fillTemplateMenu);
+    fillTemplateMenu();
+    return m_templateMenu;
+}
+
+void Workspace::fillTemplateMenu()
+{
+    // 每次打开重新列出：刚保存、删除的自定义模板马上反映出来
+    for (QAction *action : m_templateMenu->actions()) {
+        if (QMenu *sub = action->menu())
+            sub->deleteLater();
+    }
+    m_templateMenu->clear();
+
+    // 自定义模板在最上面，下面再列程序自带的
+    const QList<QJsonObject> custom = PageTemplateStore::list();
+    if (!custom.isEmpty()) {
+        // 小标题用点不了的菜单项(带文字的分隔线在各平台都不画文字，见 fillQuickMenu)
+        m_templateMenu->addAction(tr("我的模板"))->setEnabled(false);
+        for (const QJsonObject &pageTemplate : custom) {
+            QAction *action = m_templateMenu->addAction(pageTemplate.value("name").toString(), this,
+                                                        [this, pageTemplate] { addPageFromTemplate(pageTemplate); });
+            action->setToolTip(pageTemplate.value("description").toString());
+        }
+        auto *remove = new QMenu(tr("删除模板"), m_templateMenu);
+        for (const QJsonObject &pageTemplate : custom) {
+            const QString name = pageTemplate.value("name").toString();
+            remove->addAction(name, this, [this, name] {
+                if (QMessageBox::question(this, tr("删除模板"), tr("确定删除模板「%1」吗？此操作无法撤销。").arg(name),
+                                          QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+                    return;
+                QString error;
+                if (!removeCustomTemplate(name, &error))
+                    QMessageBox::warning(this, tr("删除模板失败"), error);
+            });
+        }
+        m_templateMenu->addMenu(remove);
+        m_templateMenu->addSeparator();
+        m_templateMenu->addAction(tr("示例页面"))->setEnabled(false);
+    }
+
     // 模板里写了 "experimental": true 的(展示、演示性质)放进最后的「实验」子菜单
     QMenu *experimental = nullptr;
     for (const QJsonObject &pageTemplate : pageTemplates()) {
@@ -1463,7 +1602,6 @@ QMenu *Workspace::templateMenu()
         m_templateMenu->addSeparator();
         m_templateMenu->addMenu(experimental);
     }
-    return m_templateMenu;
 }
 
 void Workspace::resetToDefault()
@@ -1634,7 +1772,7 @@ bool Workspace::addPageFromTemplateName(const QString &templateName, QString *er
         return false;
     }
     const QString key = templateName.trimmed();
-    for (const QJsonObject &tpl : pageTemplates()) {
+    for (const QJsonObject &tpl : allPageTemplates()) {
         if (tpl.value(QStringLiteral("name")).toString().compare(key, Qt::CaseInsensitive) == 0) {
             addPageFromTemplate(tpl);
             return true;
@@ -1692,10 +1830,11 @@ QJsonObject Workspace::inspectLayout() const
     }
 
     QJsonArray templates;
-    for (const QJsonObject &tpl : pageTemplates()) {
+    for (const QJsonObject &tpl : allPageTemplates()) {
         templates.append(QJsonObject{
             {QStringLiteral("name"), tpl.value(QStringLiteral("name")).toString()},
             {QStringLiteral("description"), tpl.value(QStringLiteral("description")).toString()},
+            {QStringLiteral("custom"), tpl.value(QStringLiteral("custom")).toBool()},
         });
     }
 

@@ -8,13 +8,17 @@
 #include <QRect>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTemporaryDir>
 #include <QTest>
+
+#include "data/pagetemplatestore.h"
 
 class TestTemplates : public QObject
 {
     Q_OBJECT
 private slots:
     void templatesAreValid();
+    void userTemplatesSaveListRemove();
 };
 
 static QString readText(const QString &path)
@@ -71,6 +75,41 @@ void TestTemplates::templatesAreValid()
             placed.append(rect);
         }
     }
+}
+
+// 用户保存的模板：存、按名称排好列出、同名覆盖(不分大小写)、名字里有文件名不允许的字符也能存、删除
+void TestTemplates::userTemplatesSaveListRemove()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString folder = dir.filePath(QStringLiteral("page-templates"));  // 还不存在：存的时候建
+    const QJsonArray tiles{QJsonObject{{"type", "waveform"}, {"x", 0}, {"y", 0}, {"w", 120}, {"h", 60}}};
+    QString error;
+    QVERIFY(!PageTemplateStore::save(QJsonObject{{"name", "  "}, {"tiles", tiles}}, &error, folder));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!PageTemplateStore::save(QJsonObject{{"name", "空"}, {"tiles", QJsonArray()}}, &error, folder));
+
+    QVERIFY2(PageTemplateStore::save(QJsonObject{{"name", "电机调参"}, {"description", "三环"}, {"tiles", tiles}}, &error, folder),
+             qPrintable(error));
+    QVERIFY(PageTemplateStore::save(QJsonObject{{"name", "A/B: <速度>?"}, {"tiles", tiles}}, &error, folder));
+    QList<QJsonObject> all = PageTemplateStore::list(folder);
+    QCOMPARE(all.size(), 2);
+    QVERIFY(PageTemplateStore::contains(QStringLiteral("电机调参"), folder));
+    QCOMPARE(all.at(0).value("name").toString(), QStringLiteral("A/B: <速度>?"));
+    QVERIFY(QFile::exists(all.at(0).value("file").toString()));
+
+    // 同名覆盖：还是两个文件，内容换成新的
+    QJsonArray two = tiles;
+    two.append(QJsonObject{{"type", "console"}, {"x", 122}, {"y", 0}, {"w", 118}, {"h", 60}});
+    QVERIFY(PageTemplateStore::save(QJsonObject{{"name", "电机调参"}, {"tiles", two}}, &error, folder));
+    all = PageTemplateStore::list(folder);
+    QCOMPARE(all.size(), 2);
+    QCOMPARE(all.at(1).value("tiles").toArray().size(), 2);
+    QVERIFY(!all.at(1).contains("description"));
+
+    QVERIFY(PageTemplateStore::remove(all.at(1).value("file").toString()));
+    QCOMPARE(PageTemplateStore::list(folder).size(), 1);
+    QVERIFY(!PageTemplateStore::contains(QStringLiteral("电机调参"), folder));
 }
 
 QTEST_GUILESS_MAIN(TestTemplates)

@@ -242,6 +242,8 @@ qt_add_library(velixcore STATIC
     src/data/hexvalue.cpp
     src/data/filestore.h
     src/data/filestore.cpp
+    src/data/pagetemplatestore.cpp
+    src/data/pagetemplatestore.h
     src/data/terminalscreen.h
     src/data/terminalscreen.cpp
     src/data/configbundle.h
@@ -1121,7 +1123,7 @@ qt_add_resources(tst_theme "theme_settings_test" PREFIX "/" BASE src FILES src/s
 target_link_libraries(tst_theme PRIVATE velixcore Qt6::Widgets Qt6::Test Qt6::Concurrent Qt6::Svg)
 add_test(NAME tst_theme COMMAND tst_theme)
 qt_add_executable(tst_templates tests/tst_templates.cpp)
-target_link_libraries(tst_templates PRIVATE Qt6::Core Qt6::Test)
+target_link_libraries(tst_templates PRIVATE velixcore Qt6::Test)
 target_compile_definitions(tst_templates PRIVATE VELIX_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_test(NAME tst_templates COMMAND tst_templates)
 qt_add_executable(tst_parametertile tests/tst_parametertile.cpp

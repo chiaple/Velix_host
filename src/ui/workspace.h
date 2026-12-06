@@ -89,6 +89,12 @@ public:
     // 示例页面(assets/templates/*.json，编进程序资源)：{"name": "示波器", "description": "...", "tiles": [...]}，
     // tiles 跟布局文件里一页的写法一样。按文件名排好
     static QList<QJsonObject> pageTemplates();
+    // 用户自己保存的模板(带 "custom": true 和 "file")在前，程序自带的在后
+    static QList<QJsonObject> allPageTemplates();
+    // 把一页(-1 = 当前页)存成模板：控件、位置、设置都存，独立窗口的屏幕位置不存。
+    // 已有同名的自定义模板就覆盖。控件的设置原样保存，布局锁定时也能存
+    bool savePageAsTemplate(int pageIndex, const QString &name, const QString &description, QString *error = nullptr);
+    bool removeCustomTemplate(const QString &name, QString *error = nullptr);
     // 按模板新建一页，摆好控件。布局锁着时不做
     void addPageFromTemplate(const QJsonObject &pageTemplate);
 
@@ -167,7 +173,9 @@ private:
     // 在当前页面按 JSON 摆控件(恢复布局、模板都用)。scale：老版本布局的格子换算成现在的
     // renameDefaults：版本 6 之前的布局，还是默认名字的「命令行 1」「波形 1」改成「终端 1」「示波器 1」
     void addTilesFromJson(const QJsonArray &tiles, const QSize &scale = QSize(1, 1), bool renameDefaults = false);
-    QMenu *templateMenu();  // 「从模板新建页面」子菜单(工作台菜单、空白页面上的按钮共用)
+    QMenu *templateMenu();  // 「从模板新建页面」子菜单(工作台菜单、空白页面上的按钮共用)，每次打开时重新列出
+    void fillTemplateMenu();
+    void showSaveTemplateDialog();  // 「将当前页面保存为模板…」
     QMenu *m_templateMenu = nullptr;  // 空页面上的快捷按钮：放一个占满页面的控件
     void removeAllPages();
     void closePage(int index);
@@ -218,6 +226,7 @@ private:
     QPushButton *m_addButton = nullptr;  // 「工作台 ▾」
     QAction *m_lockAction = nullptr;     // 它菜单最下面的「锁定布局」(可以打勾)
     QAction *m_clearAction = nullptr;
+    QAction *m_saveTemplateAction = nullptr;
     QAction *m_undoAction = nullptr;     // 「工作台」菜单里的撤销 / 重做(也有快捷键)
     QAction *m_redoAction = nullptr;    // 它菜单里的「清空数据」(锁定时也能用)
     QList<QWidget *> m_addButtons;

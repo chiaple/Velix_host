@@ -639,6 +639,13 @@ Ai::ToolHost MainWindow::makeAgentHost()
         } else if (action == QLatin1String("page.add_template")) {
             if (!m_workspace->addPageFromTemplateName(args.value(QStringLiteral("name")).toString(), error))
                 return false;
+        } else if (action == QLatin1String("page.save_template")) {
+            if (!m_workspace->savePageAsTemplate(rawPage, args.value(QStringLiteral("name")).toString(),
+                                                 args.value(QStringLiteral("description")).toString(), error))
+                return false;
+        } else if (action == QLatin1String("page.remove_template")) {
+            if (!m_workspace->removeCustomTemplate(args.value(QStringLiteral("name")).toString(), error))
+                return false;
         } else if (action == QLatin1String("page.switch")) {
             if (!m_workspace->switchToPage(page)) {
                 if (error) *error = tr("页面序号无效");
