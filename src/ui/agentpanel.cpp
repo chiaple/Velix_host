@@ -28,6 +28,7 @@
 #include <QSettings>
 #include <QShowEvent>
 #include <QStyle>
+#include <QtMath>
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTextOption>
@@ -36,6 +37,9 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QWindow>
+
+#include <memory>
+#include <vector>
 
 #include "ui/theme.h"
 
@@ -164,6 +168,15 @@ public:
         }
 
         const bool textChanged = !m_fadingActive || (m_fadeText != plain);
+        // 只重画从「正在淡入的第一个字」所在行到底部这一段：前面已经定型的字不变。
+        // 上一帧还在淡入、这一帧刚定型的字也要补画一次，所以取两帧里靠前的那个位置
+        int firstFading = int(plain.size());
+        if (!formats.isEmpty())
+            firstFading = qMin(firstFading, formats.first().start);
+        if (!mosaicGlyphs.isEmpty())
+            firstFading = qMin(firstFading, mosaicGlyphs.first().start);
+        const int repaintFrom = m_fadingActive ? qMin(m_fadeFrom, firstFading) : 0;
+        m_fadeFrom = firstFading;
         m_fadingActive = true;
         setProperty("fading", true);
         m_fadeText = plain;
@@ -180,7 +193,8 @@ public:
             m_lastSentHeight = newH;
             updateGeometry();
         } else {
-            update();
+            const int top = qMax(0, lineTopForPosition(repaintFrom));
+            update(QRect(0, top, width(), height() - top));
         }
         return heightChanged;
     }
@@ -220,7 +234,9 @@ protected:
         const QColor textColor = palette().color(QPalette::WindowText);
         painter.setPen(textColor);
         // 先绘制已完成或正在渐显的真实字形
-        m_layout.draw(&painter, QPointF(cr.topLeft()), m_fadeFormats);
+        const QRectF clipRect = event->rect();
+        const QPointF origin = cr.topLeft();
+        drawParagraphs(&painter, origin, clipRect);
 
         if (m_mosaicGlyphs.isEmpty())
             return;
@@ -232,8 +248,6 @@ protected:
         if (!accentColor.isValid())
             accentColor = QColor(56, 189, 248);
 
-        const QRectF clipRect = event->rect();
-        const QPointF origin = cr.topLeft();
         const quint32 step = quint32(qMax<qint64>(0, m_animTimeMs) / 42);
 
         for (const MosaicGlyph &g : std::as_const(m_mosaicGlyphs)) {
@@ -242,17 +256,20 @@ protected:
             if (m_fadeText.at(g.start).isSpace())
                 continue;
 
-            QTextLine line = m_layout.lineForTextPosition(g.start);
+            const Paragraph *para = paragraphAt(g.start);
+            if (!para)
+                continue;
+            QTextLine line = para->layout->lineForTextPosition(g.start - para->start);
             if (!line.isValid())
                 continue;
 
-            const qreal lineTop = origin.y() + line.y();
+            const qreal lineTop = origin.y() + para->y + line.y();
             const qreal lineBottom = lineTop + line.height();
             if (lineBottom < clipRect.top() || lineTop > clipRect.bottom())
                 continue;
 
-            const qreal x1 = line.cursorToX(g.start);
-            const qreal x2 = line.cursorToX(g.start + g.length);
+            const qreal x1 = line.cursorToX(g.start - para->start);
+            const qreal x2 = line.cursorToX(g.start - para->start + g.length);
             const qreal gx = origin.x() + qMin(x1, x2);
             const qreal gw = qMax(qAbs(x2 - x1), 3.0);
             const qreal gy = lineTop + line.height() * 0.14;
@@ -333,36 +350,114 @@ protected:
     }
 
 private:
-    void ensureLayout(int width) const
+    // 每个自然段一个 QTextLayout。回复只会在末尾追加，所以文字变了只重排最后一段和新加的段，
+    // 前面的段落不动：每帧的排版开销跟新增的字数有关，跟整段回复多长无关
+    struct Paragraph
     {
-        const int w = qMax(1, width);
-        if (!m_layoutDirty && m_layoutWidth == w && m_layoutText == m_fadeText)
-            return;
+        int start = 0;   // 在 m_fadeText 中的起点
+        int length = 0;  // 不含换行符
+        qreal y = 0;
+        qreal height = 0;
+        std::unique_ptr<QTextLayout> layout;
+    };
 
-        m_layout.clearLayout();
-        m_layout.setFont(font());
-        QString layoutStr = m_fadeText;
-        layoutStr.replace(QLatin1Char('\n'), QChar::LineSeparator);
-        m_layout.setText(layoutStr);
+    void layoutParagraph(Paragraph &para, int width) const
+    {
+        para.layout = std::make_unique<QTextLayout>(m_fadeText.mid(para.start, para.length), font());
         QTextOption opt;
         opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-        m_layout.setTextOption(opt);
-
-        m_layout.beginLayout();
+        para.layout->setTextOption(opt);
+        para.layout->beginLayout();
         qreal y = 0;
         for (;;) {
-            QTextLine line = m_layout.createLine();
+            QTextLine line = para.layout->createLine();
             if (!line.isValid())
                 break;
-            line.setLineWidth(w);
+            line.setLineWidth(width);
             line.setPosition(QPointF(0, y));
             y += line.height();
         }
-        m_layout.endLayout();
+        para.layout->endLayout();
+        para.height = y;
+    }
 
+    void ensureLayout(int width) const
+    {
+        const int w = qMax(1, width);
+        if (!m_layoutDirty && m_layoutWidth == w && m_layoutText.size() == m_fadeText.size()
+            && m_layoutText == m_fadeText)
+            return;
+
+        // 宽度、字体没变，新文字只是在后面追加：保留最后一段之前的段落
+        size_t keep = 0;
+        if (!m_layoutDirty && m_layoutWidth == w && !m_paragraphs.empty() && m_fadeText.startsWith(m_layoutText))
+            keep = m_paragraphs.size() - 1;
+        m_paragraphs.resize(keep);
+
+        int start = keep > 0 ? m_paragraphs.back().start + m_paragraphs.back().length + 1 : 0;
+        qreal y = keep > 0 ? m_paragraphs.back().y + m_paragraphs.back().height : 0;
+        for (;;) {
+            const int newline = int(m_fadeText.indexOf(QLatin1Char('\n'), start));
+            Paragraph para;
+            para.start = start;
+            para.length = (newline < 0 ? int(m_fadeText.size()) : newline) - start;
+            para.y = y;
+            layoutParagraph(para, w);
+            y += para.height;
+            m_paragraphs.push_back(std::move(para));
+            if (newline < 0)
+                break;
+            start = newline + 1;
+        }
+
+        m_layoutHeight = y;
         m_layoutWidth = w;
         m_layoutText = m_fadeText;
         m_layoutDirty = false;
+    }
+
+    const Paragraph *paragraphAt(int pos) const
+    {
+        // 淡入的字都在末尾，从后往前找
+        for (auto it = m_paragraphs.rbegin(); it != m_paragraphs.rend(); ++it) {
+            if (pos >= it->start)
+                return pos <= it->start + it->length ? &*it : nullptr;
+        }
+        return nullptr;
+    }
+
+    int lineTopForPosition(int pos) const
+    {
+        const Paragraph *para = paragraphAt(qMin(pos, int(m_fadeText.size())));
+        if (!para)
+            return 0;
+        const QTextLine line = para->layout->lineForTextPosition(pos - para->start);
+        return contentsRect().top() + qFloor(para->y + (line.isValid() ? line.y() : 0));
+    }
+
+    void drawParagraphs(QPainter *painter, const QPointF &origin, const QRectF &clip) const
+    {
+        QList<QTextLayout::FormatRange> local;
+        for (const Paragraph &para : m_paragraphs) {
+            const qreal top = origin.y() + para.y;
+            if (top > clip.bottom())
+                break;
+            if (top + para.height < clip.top())
+                continue;
+            local.clear();
+            for (const QTextLayout::FormatRange &range : m_fadeFormats) {
+                const int from = qMax(range.start, para.start);
+                const int to = qMin(range.start + range.length, para.start + para.length);
+                if (from >= to)
+                    continue;
+                QTextLayout::FormatRange r = range;
+                r.start = from - para.start;
+                r.length = to - from;
+                local.append(r);
+            }
+            const QPointF pos(origin.x(), top);
+            para.layout->draw(painter, pos, local, clip.translated(-pos));
+        }
     }
 
     int layoutHeightForWidth(int width) const
@@ -370,9 +465,7 @@ private:
         const QMargins cm = contentsMargins();
         const int innerW = qMax(1, width - cm.left() - cm.right() - 2 * margin());
         ensureLayout(innerW);
-        const int flags = int(alignment()) | Qt::TextWordWrap | Qt::TextExpandTabs;
-        const QRect bounds = fontMetrics().boundingRect(QRect(0, 0, innerW, 16777215), flags, m_fadeText);
-        return qMax(fontMetrics().height(), bounds.height()) + cm.top() + cm.bottom() + 2 * margin();
+        return qMax(fontMetrics().height(), qCeil(m_layoutHeight)) + cm.top() + cm.bottom() + 2 * margin();
     }
 
     bool m_fadingActive = false;
@@ -380,7 +473,9 @@ private:
     QList<QTextLayout::FormatRange> m_fadeFormats;
     QList<MosaicGlyph> m_mosaicGlyphs;
     qint64 m_animTimeMs = 0;
-    mutable QTextLayout m_layout;
+    int m_fadeFrom = 0;
+    mutable std::vector<Paragraph> m_paragraphs;
+    mutable qreal m_layoutHeight = 0;
     mutable int m_layoutWidth = -1;
     mutable QString m_layoutText;
     mutable bool m_layoutDirty = true;

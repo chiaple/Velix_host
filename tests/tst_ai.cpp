@@ -622,6 +622,65 @@ private slots:
         Ai::SecretStore::remove(Ai::Config::apiKeySecretName());  // Windows / macOS 上存进了系统凭据库
     }
 
+    // 多段回复逐字显示：正文高度只增不减(不回弹)，显示完换成普通标签时高度不跳
+    void panelRevealKeepsHeightStable()
+    {
+        QCoreApplication::setOrganizationName(QStringLiteral("VelixTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_ai_panel"));
+        QSettings().clear();
+        QString full;
+        for (int i = 0; i < 12; ++i)
+            full += QString(37 + i * 5, QChar(0x7532)) + QStringLiteral(" word wrap %1\n").arg(i) + (i % 3 == 0 ? QStringLiteral("\n") : QString());
+        full += QStringLiteral("end");
+        QString escaped = full;
+        escaped.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
+        FakeApi api({QStringLiteral("data: {\"choices\":[{\"delta\":{\"content\":\"%1\"}}]}\n\ndata: [DONE]\n\n").arg(escaped)});
+        Ai::Config config;
+        config.providerId = QStringLiteral("custom");
+        config.baseUrl = api.baseUrl();
+        config.model = QStringLiteral("fake");
+        config.apiKey = QStringLiteral("sk-test");
+        config.save();
+
+        Automation::AutomationStore store;
+        Ai::ToolHost host;
+        host.automation = &store;
+        AgentPanel panel(host);
+        panel.resize(300, 500);
+        panel.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&panel));
+        panel.findChild<QPlainTextEdit *>(QStringLiteral("aiPromptInput"))->setPlainText(QStringLiteral("你好"));
+        panel.findChild<QPushButton *>(QStringLiteral("aiSendButton"))->click();
+
+        QWidget *body = nullptr;
+        QTRY_VERIFY((body = [&]() -> QWidget * {
+            const auto bodies = panel.findChildren<QWidget *>(QStringLiteral("aiReplyBody"));
+            return bodies.isEmpty() ? nullptr : bodies.last();
+        }()));
+        int lastHeight = 0;
+        bool shrank = false;
+        QElapsedTimer timeout;
+        timeout.start();
+        while (body->property("revealedText").toString() != full && timeout.elapsed() < 10000) {
+            QTest::qWait(5);
+            const int h = body->height();
+            shrank = shrank || h < lastHeight;
+            lastHeight = qMax(lastHeight, h);
+        }
+        QCOMPARE(body->property("revealedText").toString(), full);
+        QVERIFY(!shrank);
+        QTRY_VERIFY([&] {
+            for (QLabel *label : body->findChildren<QLabel *>())
+                if (label->property("fading").toBool())
+                    return false;
+            return true;
+        }());
+        QTest::qWait(50);
+        QCOMPARE(body->height(), lastHeight);
+        QSettings().clear();
+        Ai::SecretStore::remove(Ai::Config::apiKeySecretName());
+    }
+
     // HTTP 出错：中文说明可能的原因，附上服务商的原文；网页不贴源码；连不上时说明网络问题
     void httpErrorDescriptions()
     {
