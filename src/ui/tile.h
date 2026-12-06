@@ -12,6 +12,7 @@ class QMenu;
 class QToolButton;
 class QVBoxLayout;
 class QVariantAnimation;
+class TimeWindow;
 
 // 工作台里的一块控件：内容占满整块，没有单独的标题栏。
 // 每个控件都有、子类去不掉的三样：左上角的名称标签(按住拖动、双击改名；标签上显示什么由子类定，
@@ -56,6 +57,8 @@ public:
     // 正在换地方(拖出主窗口、放进 / 拿出独立窗口)：这期间的藏起来是暂时的，视频这类不要因此暂停。
     // 由页面设，控件重新显示时自动清掉
     void setRelocating(bool relocating) { m_relocating = relocating; }
+    // 所有示波器共用的时间窗口，由页面设。数值类控件靠它在暂停时也停在同一刻(见 displayLag)
+    void setTimeWindow(const TimeWindow *window) { m_timeWindow = window; }
     bool isRelocating() const { return m_relocating; }
 
     // 鼠标位置(控件自己的坐标)是不是在名字标签上或者四周的边上：页面靠它判断"按住这里可以拖动"。
@@ -152,6 +155,10 @@ public:
     static int afterInsertion(int channel, int at) { return channel >= at ? channel + 1 : channel; }
 
 protected:
+    // 读数值时最新的多少帧不算：实时是 0；暂停、往回翻看时跟示波器停在同一刻(TimeWindow::displayLag)。
+    // 读最新值的控件用 ChannelStore::valueBefore(通道, displayLag()) 代替 latestValue
+    qsizetype displayLag() const;
+    bool isTimeFrozen() const;  // 示波器暂停了(或正滑回最新)：动画类控件(粒子)跟着停
 
     // 右键菜单最上面放子类自己的操作(比如波形的「通道」「频域」)，下面基类再接「设置… / 改名… / 关闭」
     virtual void fillContextMenu(QMenu *) {}
@@ -180,6 +187,7 @@ private:
     void applyChromeOpacity(double opacity);
     void addDisplayMenu(QMenu *menu);
 
+    const TimeWindow *m_timeWindow = nullptr;
     QString m_name;   // 控件名，存进布局；标签上显示的不一定是它(见 titleText)
     QLabel *m_title;  // 浮在角上的名字标签
     QToolButton *m_close;

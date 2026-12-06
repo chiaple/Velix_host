@@ -371,7 +371,8 @@ void RotorTile::refresh()
 {
     if (!isVisible())
         return;
-    const qint64 frames = m_store->totalFrames();
+    // 画面那一刻的帧编号：暂停时新数据进来不变就不重画，往回翻看时跟着变
+    const qint64 frames = m_store->totalFrames() - displayLag();
     const quint64 rewrite = m_store->rewriteRevision();
     if (frames == m_lastFrames && rewrite == m_lastRewrite)
         return;
@@ -384,7 +385,7 @@ double RotorTile::electricalAngle(int channel) const
 {
     if (channel < 0 || channel >= m_store->count())
         return std::nan("");
-    const float value = m_store->latestValue(channel);
+    const float value = m_store->valueBefore(channel, displayLag());
     if (!std::isfinite(value))
         return std::nan("");
     const double degrees = RotorAngle::toDegrees(double(value), m_settings.unit, m_settings.fullScale);
@@ -395,7 +396,7 @@ double RotorTile::displayedAngle(int channel) const
 {
     if (channel < 0 || channel >= m_store->count())
         return std::nan("");
-    const float value = m_store->latestValue(channel);
+    const float value = m_store->valueBefore(channel, displayLag());
     if (!std::isfinite(value))
         return std::nan("");
     const double degrees = RotorAngle::toDegrees(double(value), m_settings.unit, m_settings.fullScale);

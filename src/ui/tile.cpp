@@ -1,4 +1,6 @@
 #include "ui/tile.h"
+
+#include "data/timewindow.h"
 #include "ui/revealhover.h"
 
 #include <QStyle>
@@ -551,4 +553,14 @@ bool Tile::eventFilter(QObject *watched, QEvent *event)
         }
     }
     return QFrame::eventFilter(watched, event);
+}
+
+qsizetype Tile::displayLag() const
+{
+    return m_timeWindow ? m_timeWindow->displayLag() : 0;
+}
+
+bool Tile::isTimeFrozen() const
+{
+    return m_timeWindow && m_timeWindow->isFrozen();
 }

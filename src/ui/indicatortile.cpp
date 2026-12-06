@@ -60,6 +60,11 @@ void IndicatorTile::refresh()
         for (int i = 0; i < m_channels->count(); ++i) {
             const auto &channel = m_channels->channel(i);
             if (channel.name != m_channel) continue;
+            if (isTimeFrozen()) {  // 示波器暂停：停在同一刻(扫描缓存留着，继续后接着用)
+                value = m_channels->valueBefore(i, displayLag());
+                valid = std::isfinite(value);
+                break;
+            }
             const qint64 total = m_channels->totalFrames();
             const qint64 oldest = total - m_channels->bufferedFrames();
             if (i != m_scannedIndex || total < m_scannedTotal) {

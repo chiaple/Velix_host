@@ -254,7 +254,7 @@ void GaugeTile::refresh()
     const int channel = m_view->channel;
     if (channel < m_store->count() && !m_store->channel(channel).samples.isEmpty()) {
         const ChannelStore::Channel &data = m_store->channel(channel);
-        const double value = data.samples.last();
+        const double value = m_store->valueBefore(channel, displayLag(), 1);
         const bool finite = std::isfinite(value);
         const QColor color = data.color.isValid() ? data.color : m_view->color;
         // 数据没变(断开、暂停或持续 NaN)就不重画，避免每秒 60 次空刷

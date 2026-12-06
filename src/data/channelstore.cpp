@@ -420,14 +420,14 @@ int ChannelStore::findChannel(const QString &key) const
     return m_nameIndex.value(key, -1);
 }
 
-float ChannelStore::latestValue(int index, qsizetype lookback) const
+float ChannelStore::valueBefore(int index, qsizetype skipNewest, qsizetype lookback) const
 {
     if (index < 0 || index >= count())
         return std::numeric_limits<float>::quiet_NaN();
     if (m_channels[size_t(index)].staticChannel)  // 静态通道：记住的值(设备没发波形、缓冲区是空的也有)
         return m_channels[size_t(index)].heldValue;
     const RingBuffer<float> &samples = m_channels[size_t(index)].samples;
-    const qsizetype size = samples.size();
+    const qsizetype size = samples.size() - qMax<qsizetype>(0, skipNewest);
     for (qsizetype i = size - 1; i >= 0 && i >= size - lookback; --i) {
         const float value = samples.at(i);
         if (std::isfinite(value))

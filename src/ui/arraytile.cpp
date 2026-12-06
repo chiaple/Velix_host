@@ -22,6 +22,8 @@
 #include <limits>
 
 #include "analysis/arraygrid.h"
+#include <functional>
+
 #include "data/channelstore.h"
 #include "ui/screenstyle.h"
 
@@ -51,7 +53,8 @@ public:
         connect(m_timer, &QTimer::timeout, this, [this] {
             if (!isVisible())
                 return;
-            const qint64 frames = m_store->totalFrames();
+            // 画面那一刻的帧编号：暂停时新数据进来不变就不重画，往回翻看时跟着变
+            const qint64 frames = m_store->totalFrames() - (lag ? lag() : 0);
             const quint64 rewrite = m_store->rewriteRevision();
             if (frames == m_lastFrames && rewrite == m_lastRewrite && !m_rangeSettling)
                 return;
@@ -75,6 +78,7 @@ public:
     int thresholdPercent = 10;  // 偏差超过量程的百分之几算「不一样」
     int interpolation = 1;      // 插值细分：每格分成 n × n 小格显示(1 = 不插值，最多 4)
     QList<double> reference;    // 空 = 没有参考
+    std::function<qsizetype()> lag;  // 最新的多少帧不算(暂停时跟示波器停在同一刻)，控件设
 
     int cellCount() const { return rows * columns; }
 
@@ -84,7 +88,7 @@ public:
         for (int i = 0; i < cellCount(); ++i) {
             const int channel = first + i;
             if (channel < m_store->count()) {
-                const float v = m_store->latestValue(channel);
+                const float v = m_store->valueBefore(channel, lag ? lag() : 0);
                 values[i] = std::isfinite(v) ? double(v) : kNaN;
             }
         }
@@ -324,6 +328,7 @@ ArrayTile::ArrayTile(const QString &title, ChannelStore *store, QWidget *parent)
     , m_store(store)
     , m_view(new ArrayView(store, this))
 {
+    m_view->lag = [this] { return displayLag(); };
     enableSettings();
     setContent(m_view);
     // 刚放上来还没设置过：通道出来 / 换了时按名字认一次

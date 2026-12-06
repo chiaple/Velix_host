@@ -15,6 +15,8 @@
 #include <random>
 #include <vector>
 
+#include <functional>
+
 #include "data/channelstore.h"
 #include "ui/screenstyle.h"
 
@@ -25,6 +27,7 @@ constexpr double kPi = 3.14159265358979323846;
 class ParticleView : public QWidget
 {
 public:
+    std::function<bool()> frozen;  // 示波器暂停时粒子也停，控件设
     ParticleView(ChannelStore *store, QWidget *parent)
         : QWidget(parent)
         , m_store(store)
@@ -98,6 +101,8 @@ void ParticleView::step()
 {
     if (width() < 4 || height() < 4)
         return;
+    if (frozen && frozen())
+        return;  // 暂停：粒子停在那一刻，跟示波器一起停
     const ScreenStyle::Palette pal = ScreenStyle::palette(this);
     if (m_image.size() != size() * devicePixelRatioF()) {
         m_image = QImage(size() * devicePixelRatioF(), QImage::Format_ARGB32_Premultiplied);
@@ -235,6 +240,7 @@ ParticleTile::ParticleTile(const QString &title, ChannelStore *store, QWidget *p
     , m_store(store)
     , m_view(new ParticleView(store, this))
 {
+    m_view->frozen = [this] { return isTimeFrozen(); };
     enableSettings();
     setContent(m_view);
     m_view->setToolTip(tr("粒子顺着 (X, Y) 矢量流动：方向是流向，大小是流速和亮度。可右键「设置…」选择通道"));

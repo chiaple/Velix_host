@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "analysis/axissmoother.h"
+#include <functional>
+
 #include "data/channelstore.h"
 #include "ui/plotstyle.h"
 #include "ui/smoothing.h"
@@ -38,6 +40,8 @@ constexpr double kNotch = 120.0;
 class XYView : public QWidget
 {
 public:
+    std::function<qsizetype()> lag;  // 最新的多少帧不算(暂停时跟示波器停在同一刻)，控件设
+
     explicit XYView(ChannelStore *store, QWidget *parent = nullptr)
         : QWidget(parent)
         , m_store(store)
@@ -95,11 +99,12 @@ protected:
         double yMax = std::numeric_limits<double>::lowest();
 
         if (xChannelInfo && yChannelInfo) {
-            const qsizetype count = std::min({xChannelInfo->samples.size(),
-                                              yChannelInfo->samples.size(),
-                                              qsizetype(sampleCount)});
-            const qsizetype xStart = xChannelInfo->samples.size() - count;
-            const qsizetype yStart = yChannelInfo->samples.size() - count;
+            const qsizetype skip = lag ? lag() : 0;
+            const qsizetype xEnd = qMax<qsizetype>(0, xChannelInfo->samples.size() - skip);
+            const qsizetype yEnd = qMax<qsizetype>(0, yChannelInfo->samples.size() - skip);
+            const qsizetype count = std::min({xEnd, yEnd, qsizetype(sampleCount)});
+            const qsizetype xStart = xEnd - count;
+            const qsizetype yStart = yEnd - count;
             points.reserve(size_t(count));
             for (qsizetype i = 0; i < count; ++i) {
                 const float x = xChannelInfo->samples.at(xStart + i);
@@ -484,6 +489,7 @@ XYTile::XYTile(const QString &title, ChannelStore *store, QWidget *parent)
     , m_store(store)
     , m_view(new XYView(store, this))
 {
+    m_view->lag = [this] { return displayLag(); };
     enableSettings();
     setContent(m_view);
 
@@ -492,7 +498,8 @@ XYTile::XYTile(const QString &title, ChannelStore *store, QWidget *parent)
     connect(m_timer, &QTimer::timeout, this, [this] {
         if (!isVisible())
             return;
-        const qint64 frames = m_store->totalFrames();
+        // 画面最后一帧的编号：暂停时停在那一刻，新数据进来不变就不重画；往回翻看时跟着变
+        const qint64 frames = m_store->totalFrames() - displayLag();
         const quint64 rewrite = m_store->rewriteRevision();
         if (frames == m_lastFrames && rewrite == m_lastRewrite && !m_view->needsContinuousUpdate())
             return;

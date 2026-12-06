@@ -125,7 +125,7 @@ void ValueTile::refresh()
     }
 
     const ChannelStore::Channel &channel = m_store->channel(m_channel);
-    const float value = channel.samples.last();
+    const float value = m_store->valueBefore(m_channel, displayLag(), 1);
     m_value->setText(std::isfinite(value) ? QString::number(value, 'f', m_decimals) : QStringLiteral("—"));
     m_unit->setText(channel.unit);
     m_unit->setVisible(!channel.unit.isEmpty());

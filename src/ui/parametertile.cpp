@@ -229,7 +229,7 @@ void ParameterTile::refresh()
     refreshOtherRow();
     for (int row = 0; row < m_listed.size() && row < m_table->rowCount(); ++row) {
         const ChannelStore::Channel &channel = m_store->channel(m_listed.at(row));
-        const float value = m_store->latestValue(m_listed.at(row));
+        const float value = m_store->valueBefore(m_listed.at(row), displayLag());  // 暂停时跟示波器停在同一刻
         QTableWidgetItem *item = m_table->item(row, ValueColumn);
         const QString text = formatValue(double(value), m_format, m_decimals);
         if (item && item->text() != text)

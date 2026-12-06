@@ -90,6 +90,10 @@ public:
     double scrollTarget() const { return m_scrollTarget; }  // 平滑滚动的目标(往回第几帧)
 
     Range currentRange() const;
+    // 数值类控件(数值、仪表、柱状图……)该显示哪一刻：最新的多少帧不算。
+    // 实时显示是 0；暂停、往回翻看、继续后滑回最新的途中，是示波器画面最右边之后的帧数，跟示波器停在同一刻
+    qsizetype displayLag() const;
+    bool isFrozen() const { return m_paused || isTransitioning(); }  // 数值类控件不看最新数据(暂停或正滑回最新)
     // 定时回放专用；最快回放、实时设备和触发仍使用原来的接收位置。
     void setPlaybackScrollEnabled(bool enabled);
     void notePlaybackFrames(double recordedMs, double speed);

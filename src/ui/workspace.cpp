@@ -884,6 +884,7 @@ Tile *Workspace::createTile(const QString &typeName)
     if (!tile)
         return nullptr;  // 不认识的类型(比如新版本存的布局拿到旧版本打开)
 
+    tile->setTimeWindow(m_window);  // 数值类控件暂停时跟示波器停在同一刻
     connect(tile, &Tile::closeRequested, this, &Workspace::removeTile);
     connect(tile, &Tile::commandRequested, this, [this, tile](const QByteArray &payload) {
         if (isOpenTile(tile)) emit commandRequested(payload);

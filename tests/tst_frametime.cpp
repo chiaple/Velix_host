@@ -21,6 +21,7 @@ class TestFrameTime : public QObject
 {
     Q_OBJECT
 private slots:
+    void pausedDisplayLag();
     void formatPicksUnit();
     void timestampChannel();
     void deviceIdProfiles();
@@ -189,6 +190,35 @@ void TestFrameTime::playbackPauseAndResume()
     const auto bounded = window.currentRange();
     QCOMPARE(bounded.count, qsizetype(10));
     QVERIFY(bounded.first >= 0 && bounded.first + bounded.count <= store.bufferedFrames());
+}
+
+// 数值类控件跟示波器停在同一刻：实时 lag 是 0；暂停后新数据进来 lag 跟着涨，读到的还是暂停那一刻；往回翻看时跟着变
+void TestFrameTime::pausedDisplayLag()
+{
+    ChannelStore store(20000);
+    TimeWindow window(&store);
+    window.setSize(20);
+    QList<QList<float>> frames;
+    for (int i = 0; i < 100; ++i) frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    QCOMPARE(window.displayLag(), qsizetype(0));
+    QVERIFY(!window.isFrozen());
+    QCOMPARE(store.valueBefore(0, window.displayLag()), 99.0f);
+
+    window.setPaused(true);
+    QVERIFY(window.isFrozen());
+    frames.clear();
+    for (int i = 100; i < 150; ++i) frames.append(QList<float>{float(i)});
+    store.appendFrames(frames);
+    QCOMPARE(window.displayLag(), qsizetype(50));
+    QCOMPARE(store.valueBefore(0, window.displayLag()), 99.0f);
+    window.scrollBy(10);
+    QCOMPARE(store.valueBefore(0, window.displayLag()), 89.0f);
+
+    // 最新一帧是 NaN：往前找有效值取 149；lookback = 1 只看那一帧(NaN)
+    store.appendFrames({{std::numeric_limits<float>::quiet_NaN()}});
+    QCOMPARE(store.valueBefore(0, 0), 149.0f);
+    QVERIFY(std::isnan(store.valueBefore(0, 0, 1)));
 }
 
 void TestFrameTime::formatPicksUnit()

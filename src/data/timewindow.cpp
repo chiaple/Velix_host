@@ -522,6 +522,14 @@ double TimeWindow::playbackPresentationEnd() const
         : std::numeric_limits<double>::quiet_NaN();
 }
 
+qsizetype TimeWindow::displayLag() const
+{
+    if (!isFrozen())
+        return 0;
+    const Range range = currentRange();
+    return qMax<qsizetype>(0, m_store->bufferedFrames() - (range.first + range.count));
+}
+
 TimeWindow::Range TimeWindow::currentRange() const
 {
     const qint64 total = m_store->totalFrames();

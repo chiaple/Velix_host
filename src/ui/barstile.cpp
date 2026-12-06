@@ -39,6 +39,9 @@ public:
                 return;
             const qint64 frames = m_store->totalFrames();
             const quint64 rewrite = m_store->rewriteRevision();
+            // 暂停时画面停在那一刻，新数据进来不用重画(翻看历史走 TimeWindow::changed)
+            if (m_lastFrames >= 0 && m_window->isPaused() && rewrite == m_lastRewrite && !m_rangeSettling)
+                return;
             if (frames == m_lastFrames && rewrite == m_lastRewrite && !m_rangeSettling)
                 return;
             m_lastFrames = frames;
@@ -184,7 +187,7 @@ void BarsView::paintEvent(QPaintEvent *)
         const ChannelStore::Channel &ch = m_store->channel(shown[i]);
         const double cx = left + column * (i + 0.5);
         const QRectF track(cx - barWidth / 2, top, barWidth, bottom - top);
-        const float value = m_store->latestValue(shown[i]);
+        const float value = m_store->valueBefore(shown[i], m_window->displayLag());
         const bool valid = std::isfinite(value);
         QColor color = ch.color.isValid() ? ch.color : pal.accent;
 
@@ -246,7 +249,7 @@ void BarsView::mouseMoveEvent(QMouseEvent *event)
     const auto &channel = m_store->channel(shown[index]);
     QToolTip::showText(event->globalPosition().toPoint(),
         QStringLiteral("%1 · CH%2\n%3 %4").arg(channel.name).arg(shown[index])
-            .arg(m_store->latestValue(shown[index]), 0, 'g', 6).arg(channel.unit), this);
+            .arg(m_store->valueBefore(shown[index], m_window->displayLag()), 0, 'g', 6).arg(channel.unit), this);
 }
 
 // ---------- 控件 ----------
