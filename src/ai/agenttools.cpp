@@ -1930,6 +1930,7 @@ QString defaultSystemPrompt()
         "it sends exactly the bytes the user's own operation would (bound command, hex encoding, line ending). Do not hand-write the command text with send_command and then only update the tile's display; "
         "the device may expect a different format and will silently ignore it. Use send_command only for saved commands (command_id, with value for ${value} placeholders) or when the user gives the exact text.\n"
         "- To use a select (dropdown) as a flow parameter, bind it to a variable: settings {variable:'START_MODE', variableSource:'text'|'value'} — choosing an option (or operate) writes that option's text or numeric value into the variable (it becomes shared, so flows read ${START_MODE}); when a flow changes the variable the dropdown follows. Sliders/knobs bind with {variable:'NAME'} too.\n"
+        "- Input box (type 'number'): settings {mode:'number'|'text', variable:'NAME', commandId?}; use mode 'text' for non-numeric values such as firmware tags/CRCs (the value is written when the user presses Enter).\n"
         "- Button colors: settings tone = 'default'|'success'|'warning'|'danger', or {tone:'custom', color:'#rrggbb'} for any color.\n"
         "- Controls that start/stop flows: a button bound to a flow uses settings {flowId, whileRunning: 'stop'|'ignore'} (clicking again while that flow runs stops it, running its cleanup). "
         "A switch configures each side independently: onAction/offAction = 'command'|'flow'|'stopFlow'|'none' with onCommand/offCommand and onFlowId/offFlowId "

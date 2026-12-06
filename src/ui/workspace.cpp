@@ -120,7 +120,7 @@ const TileKind kTileKinds[] = {
     {"slider", QT_TRANSLATE_NOOP("Workspace", "滑条"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "拖动调节数值，选择拖动发送、松开发送或两者都发送。")},
     {"knob", QT_TRANSLATE_NOOP("Workspace", "旋钮"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "用旋钮调节参数，支持连续变化和松开触发。")},
     {"joystick", QT_TRANSLATE_NOOP("Workspace", "摇杆"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "通过二维摇杆发送 X/Y 指令，支持死区和回中。")},
-    {"number", QT_TRANSLATE_NOOP("Workspace", "数值输入"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "精确输入数值，发送参数或修改共享变量。")},
+    {"number", QT_TRANSLATE_NOOP("Workspace", "输入框"), QT_TRANSLATE_NOOP("Workspace", "控制与输入"), QT_TRANSLATE_NOOP("Workspace", "输入数字或文字(如固件标签)，修改共享变量，也可以同时发送参数。")},
     {"static", QT_TRANSLATE_NOOP("Workspace", "静态通道"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "列出设备通过 #VAL 发送的静态通道：模式、故障码等仅在变化时发送的值，可映射为文本，变化时闪烁提示。")},
     {"indicator", QT_TRANSLATE_NOOP("Workspace", "状态灯"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "根据通道或变量状态显示指示灯。")},
     {"value", QT_TRANSLATE_NOOP("Workspace", "数值显示"), QT_TRANSLATE_NOOP("Workspace", "数值与状态"), QT_TRANSLATE_NOOP("Workspace", "醒目显示实时通道数值和单位。")},
@@ -838,7 +838,7 @@ Tile *Workspace::createTile(const QString &typeName)
     else if (type == QLatin1String("joystick"))
         tile = new JoystickTile(tr("摇杆 %1").arg(number));
     else if (type == QLatin1String("number"))
-        tile = new NumberTile(tr("数值输入 %1").arg(number), m_automation, m_commands);
+        tile = new NumberTile(tr("输入框 %1").arg(number), m_automation, m_commands);
     else if (type == QLatin1String("static"))
         tile = new StaticTile(tr("静态通道 %1").arg(number), m_store);
     else if (type == QLatin1String("indicator"))

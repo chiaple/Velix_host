@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTest>
@@ -24,6 +25,7 @@ private slots:
     void indicatorTracksChannel();
     void loadingDoesNotOverwriteVariable();
     void helpTextToggle();
+    void textModeSharesString();
 };
 
 void TestNumberTile::sharesValueAndSendsPreset()
@@ -143,6 +145,44 @@ void TestNumberTile::helpTextToggle()
     QCoreApplication::processEvents();
     QVERIFY(!note->isVisible());
     QSettings().remove(QStringLiteral("ui/showHelp"));
+}
+
+// 文字模式：固件标签这类不是数字的值，回车后写进共享变量；文本指令照样填 ${value}
+void TestNumberTile::textModeSharesString()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{{"variables", QJsonObject{{"FLASH_TARGET", "7583"}}}};
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+    automation.share(QStringLiteral("FLASH_TARGET"));
+    CommandStore commands;
+    Command command;
+    command.name = QStringLiteral("选择固件");
+    command.content = QStringLiteral("FW,${value}");
+    command.lineEnding = "\n";
+    const QString id = commands.add(command);
+    NumberTile tile(QStringLiteral("固件"), &automation, &commands);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"mode", "text"}, {"variable", "FLASH_TARGET"}, {"commandId", id}}}});
+    auto *edit = tile.findChild<QLineEdit *>();
+    QVERIFY(edit);
+    QVERIFY(!edit->isHidden());
+    QVERIFY(tile.findChild<QDoubleSpinBox *>()->isHidden());
+    QCOMPARE(edit->text(), QStringLiteral("7583"));
+    QSignalSpy sent(&tile, &Tile::commandRequested);
+    edit->setText(QStringLiteral(" b76a "));
+    emit edit->editingFinished();
+    QCOMPARE(automation.variables().value(QStringLiteral("FLASH_TARGET")), QStringLiteral("b76a"));
+    QCOMPARE(sent.size(), 1);
+    QCOMPARE(sent.first().first().toByteArray(), QByteArray("FW,b76a\n"));
+    emit edit->editingFinished();  // 没改：不重复发送
+    QCOMPARE(sent.size(), 1);
+    automation.setSharedValue(QStringLiteral("FLASH_TARGET"), QStringLiteral("de14"));  // 流程改了：框里跟着变
+    QCOMPARE(edit->text(), QStringLiteral("de14"));
+    QCOMPARE(tile.toJson().value("settings").toObject().value("mode").toString(), QStringLiteral("text"));
+    // 老布局没有 mode：仍是数字
+    NumberTile old(QStringLiteral("旧"), &automation, &commands);
+    old.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "FLASH_TARGET"}}}});
+    QVERIFY(old.findChild<QLineEdit *>()->isHidden());
 }
 
 QTEST_MAIN(TestNumberTile)
