@@ -13,7 +13,6 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QPixmap>
-#include <QConicalGradient>
 #include <QPainterPath>
 #include <QToolTip>
 #include <QVariantAnimation>
@@ -26,7 +25,8 @@
 #include "ui/lineending.h"
 #include "ui/theme.h"
 
-// 绑定的流程运行中：一段亮光沿按钮边框绕圈流动(锥形渐变描边)，盖在按钮上，不挡鼠标。
+// 绑定的流程运行中：整个按钮高亮呼吸——底色在平时的浅色和接近实色之间柔和地明暗变化，边框同步。
+// 盖在按钮上、不挡鼠标；底色盖住了原来的字，所以把按钮文字重画在最上面。
 // 颜色跟按钮一致：预设样式取主题色，自定义颜色取用户选的
 class FlowRunningRing : public QWidget
 {
@@ -38,11 +38,11 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_NoSystemBackground);
         m_animation.setStartValue(0.0);
-        m_animation.setEndValue(360.0);
-        m_animation.setDuration(1800);
+        m_animation.setEndValue(1.0);
+        m_animation.setDuration(2000);
         m_animation.setLoopCount(-1);
-        QObject::connect(&m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &angle) {
-            m_angle = angle.toReal();
+        QObject::connect(&m_animation, &QVariantAnimation::valueChanged, this, [this](const QVariant &phase) {
+            m_phase = phase.toReal();
             update();
         });
         button->installEventFilter(this);
@@ -82,46 +82,33 @@ protected:
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QRectF frame = QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5);
+        const QRectF frame = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath path;
         path.addRoundedRect(frame, 6, 6);
-        auto withAlpha = [](QColor color, qreal alpha) { color.setAlphaF(alpha); return color; };
+        // 余弦缓动：亮、暗两端停留得久一点，像呼吸
+        const qreal breath = 0.5 - 0.5 * std::cos(qDegreesToRadians(360.0 * m_phase));
 
-        // 1. 底色呼吸：一转两次明暗，字始终看得清
-        const qreal breath = 0.5 + 0.5 * std::sin(qDegreesToRadians(m_angle * 2));
-        painter.fillPath(path, withAlpha(m_color, 0.08 + 0.14 * breath));
-
-        // 2. 整圈淡色描边
-        painter.setPen(QPen(withAlpha(m_color, 0.45), 2));
+        QColor fill = m_color;
+        fill.setAlphaF(0.62 * breath);
+        painter.fillPath(path, fill);
+        QColor border = m_color.lighter(100 + int(25 * breath));
+        painter.setPen(QPen(border, 1));
         painter.drawPath(path);
 
-        // 3. 绕圈的光带：先画宽而淡的光晕，再画细而亮的光带，头部接近白色、拖尾渐隐
-        const QColor head = m_color.lighter(175);
-        auto sweep = [&](qreal alpha) {
-            QConicalGradient gradient(frame.center(), -m_angle);
-            gradient.setColorAt(0.0, withAlpha(head, alpha));
-            gradient.setColorAt(0.06, withAlpha(m_color, alpha));
-            gradient.setColorAt(0.32, withAlpha(m_color, 0.0));
-            gradient.setColorAt(0.5, withAlpha(m_color, 0.0));  // 对面再来一段，两段光对称绕圈
-            gradient.setColorAt(0.5001, withAlpha(head, alpha));
-            gradient.setColorAt(0.56, withAlpha(m_color, alpha));
-            gradient.setColorAt(0.82, withAlpha(m_color, 0.0));
-            gradient.setColorAt(1.0, withAlpha(m_color, 0.0));
-            return QBrush(gradient);
-        };
-        painter.setClipPath(path);  // 光晕只往按钮里面散
-        painter.setPen(QPen(sweep(0.35), 9));
-        painter.drawPath(path);
-        painter.setClipping(false);
-        painter.setPen(QPen(sweep(1.0), 3));
-        painter.drawPath(path);
+        // 文字重画在最上面：底色越亮越需要按亮度选字色，跟自定义颜色按下时的规则一样
+        const double luminance = (0.299 * m_color.red() + 0.587 * m_color.green() + 0.114 * m_color.blue()) / 255.0;
+        QColor text = m_button->palette().color(QPalette::ButtonText);
+        if (luminance > 0.75 && breath > 0.5) text = QColor(0, 0, 0, 222);
+        painter.setPen(text);
+        painter.setFont(m_button->font());
+        painter.drawText(rect(), Qt::AlignCenter, m_button->text());
     }
 
 private:
     QPushButton *m_button;
     QVariantAnimation m_animation;
     QColor m_color;
-    qreal m_angle = 0;
+    qreal m_phase = 0;
     bool m_running = false;
 };
 
