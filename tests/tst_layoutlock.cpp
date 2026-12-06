@@ -509,6 +509,13 @@ void TestLayoutLock::dragOutFloatsAndDragBackDocks()
     QTRY_VERIFY(tile->window()->height() > before.height() + 40);
     QVERIFY(tile->window()->width() > before.width() + 100);
     QVERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    // 系统缩放(macOS 上拖无边框窗口的边缘)：不经过把手，窗口自己校正回内容比例
+    const QSize sized = tile->window()->size();
+    tile->window()->resize(sized.width(), sized.height() + 150);
+    QTRY_VERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
+    QVERIFY(tile->window()->width() > sized.width() + 200);
+    tile->window()->resize(sized.width() - 100, tile->window()->height());
+    QTRY_VERIFY2(qAbs(contentRatio() - 2.0) < 0.05, qPrintable(QString::number(contentRatio())));
     // 窗口不超出屏幕的可用区域(超出系统会截短，比例就不对了)
     emit tile->aspectRatioRequested(0.2);
     tile->setAspectLock(0.2);

@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QLayout>
 #include <QPainter>
 #include <QPropertyAnimation>
@@ -54,8 +55,12 @@ private:
 class FloatingTileWindow : public QWidget
 {
 public:
-    FloatingTileWindow(Tile *tile, QWidget *owner)
+    // fitSize：锁定了长宽比时按比例算窗口大小(byHeight：保持高度算宽度)
+    using FitSize = std::function<QSize(QSize size, bool byHeight)>;
+    FloatingTileWindow(Tile *tile, QWidget *owner, FitSize fitSize)
         : QWidget(owner, Qt::Window | Qt::FramelessWindowHint)
+        , m_tile(tile)
+        , m_fitSize(std::move(fitSize))
     {
 #ifdef Q_OS_WIN
         // Windows：无边框又透明的窗口是分层窗口，每帧 CPU 合成，视频、示波器会卡。不透明，圆角让系统画
@@ -90,6 +95,30 @@ protected:
     {
         event->ignore();  // 系统要关(比如 Alt+F4)：不删控件，跟着主窗口走
     }
+    // 窗口大小不管怎么变的(macOS 上无边框窗口也能拖边缘缩放，走的是系统缩放，不经过右下角把手)，
+    // 内容锁定了长宽比(视频)就校正回去：宽、高哪个变得多跟哪个。按比例滑过去的动画途中不管
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (m_correcting || !m_tile || !(m_tile->aspectLock() > 0) || !event->oldSize().isValid())
+            return;
+        for (const QPropertyAnimation *animation : findChildren<QPropertyAnimation *>(Qt::FindDirectChildrenOnly)) {
+            if (animation->state() == QAbstractAnimation::Running)
+                return;
+        }
+        const QSize delta = event->size() - event->oldSize();
+        const QSize want = m_fitSize(event->size(), std::abs(delta.height()) * m_tile->aspectLock() > std::abs(delta.width()));
+        if (std::abs(want.width() - width()) <= 1 && std::abs(want.height() - height()) <= 1)
+            return;
+        m_correcting = true;
+        resize(want);
+        m_correcting = false;
+    }
+
+private:
+    QPointer<Tile> m_tile;
+    FitSize m_fitSize;
+    bool m_correcting = false;
 };
 
 constexpr double kSnapPixels = 12;  // 边离邻居的边不到这么多像素就吸过去对齐
@@ -1029,7 +1058,9 @@ void TileCanvas::floatTile(Tile *tile, QRect screenGeometry)
         animation->stop();
 
     tile->setRelocating(true);  // 换父窗口会先藏一下
-    auto *floating = new FloatingTileWindow(tile, window());
+    auto *floating = new FloatingTileWindow(tile, window(), [this, guarded = QPointer<Tile>(tile)](QSize size, bool byHeight) {
+        return guarded ? floatingSizeFor(guarded, size, guarded->aspectLock(), byHeight) : size;
+    });
     m_floating.insert(tile, floating);
     tile->setFloating(true);
     tile->show();
