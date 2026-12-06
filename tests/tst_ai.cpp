@@ -699,12 +699,34 @@ private slots:
         bool shrank = false;
         QElapsedTimer timeout;
         timeout.start();
+        bool checkedInk = false;
         while (body->property("revealedText").toString() != full && timeout.elapsed() < 10000) {
             QTest::qWait(5);
             const int h = body->height();
             shrank = shrank || h < lastHeight;
             lastHeight = qMax(lastHeight, h);
+            // 显示到后面几段时整块截图：中下部已经显示出来的段落要真的画出文字(曾经后面的段落被当成看不见跳过)
+            if (!checkedInk && body->property("revealedText").toString().size() > full.size() * 4 / 5) {
+                for (QLabel *label : body->findChildren<QLabel *>()) {
+                    if (!label->property("fading").toBool() || label->height() < 200)
+                        continue;
+                    const QImage image = label->grab().toImage();
+                    const QRgb background = image.pixel(image.width() - 1, 0);
+                    int inkRows = 0;
+                    for (int y = image.height() / 2; y < image.height() * 3 / 4; ++y) {
+                        for (int x = 0; x < image.width(); ++x) {
+                            if (image.pixel(x, y) != background) {
+                                ++inkRows;
+                                break;
+                            }
+                        }
+                    }
+                    QVERIFY2(inkRows > image.height() / 16, qPrintable(QString::number(inkRows)));
+                    checkedInk = true;
+                }
+            }
         }
+        QVERIFY(checkedInk);
         QCOMPARE(body->property("revealedText").toString(), full);
         QVERIFY(!shrank);
         QTRY_VERIFY([&] {

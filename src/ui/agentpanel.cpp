@@ -456,7 +456,7 @@ private:
                 local.append(r);
             }
             const QPointF pos(origin.x(), top);
-            para.layout->draw(painter, pos, local, clip.translated(-pos));
+            para.layout->draw(painter, pos, local, clip);  // clip 用绘制坐标，draw 自己减去 pos
         }
     }
 
