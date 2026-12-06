@@ -715,6 +715,14 @@ void Workspace::setRunningFlow(const QString &name)
     emit runningFlowChanged(name);
 }
 
+void Workspace::setRunningFlowId(const QString &id)
+{
+    if (id == m_runningFlowId)
+        return;
+    m_runningFlowId = id;
+    emit runningFlowIdChanged(id);
+}
+
 void Workspace::setConnectionState(bool connected, bool connecting, const QString &description)
 {
     m_connectionState = QJsonObject{
@@ -788,10 +796,26 @@ Tile *Workspace::createTile(const QString &typeName)
         connect(button, &ButtonTile::flowRequested, this, [this, button](const QString &id) {
             if (isOpenTile(button)) emit flowRequested(id);
         });
+        connect(button, &ButtonTile::flowStopRequested, this, [this, button](const QString &id) {
+            if (isOpenTile(button)) emit flowStopByIdRequested(id);
+        });
+        button->setRunningFlowId(m_runningFlowId);
+        connect(this, &Workspace::runningFlowIdChanged, button, &ButtonTile::setRunningFlowId);
         tile = button;
     }
-    else if (type == QLatin1String("switch"))
-        tile = new SwitchTile(tr("开关 %1").arg(number), m_store);
+    else if (type == QLatin1String("switch")) {
+        auto *toggle = new SwitchTile(tr("开关 %1").arg(number), m_store);
+        toggle->setAutomationStore(m_automation);
+        toggle->setRunningFlowId(m_runningFlowId);
+        connect(this, &Workspace::runningFlowIdChanged, toggle, &SwitchTile::setRunningFlowId);
+        connect(toggle, &SwitchTile::flowRequested, this, [this, toggle](const QString &id) {
+            if (isOpenTile(toggle)) emit flowRequested(id);
+        });
+        connect(toggle, &SwitchTile::flowStopRequested, this, [this, toggle](const QString &id) {
+            if (isOpenTile(toggle)) emit flowStopByIdRequested(id);
+        });
+        tile = toggle;
+    }
     else if (type == QLatin1String("select"))
         tile = new SelectTile(tr("模式选择 %1").arg(number), m_store);
     else if (type == QLatin1String("slider")) {

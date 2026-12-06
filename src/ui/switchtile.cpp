@@ -10,10 +10,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QStandardItemModel>
 #include <QTimer>
 
 #include <cmath>
 
+#include "automation/automationstore.h"
 #include "data/channelstore.h"
 #include "ui/lineending.h"
 #include "ui/switchview.h"
@@ -50,19 +52,78 @@ SwitchTile::SwitchTile(const QString &title, ChannelStore *store, QWidget *paren
     refreshText();
 }
 
+void SwitchTile::setAutomationStore(Automation::AutomationStore *store)
+{
+    m_automation = store;
+    if (store) connect(store, &Automation::AutomationStore::flowsChanged, this, &SwitchTile::refreshText);
+    refreshText();
+}
+
+void SwitchTile::setRunningFlowId(const QString &id)
+{
+    if (id == m_runningFlowId) return;
+    m_runningFlowId = id;
+    refreshFromFlow();
+}
+
+QString SwitchTile::followedFlow() const
+{
+    if (m_on.kind == QLatin1String("flow")) return m_on.flowId;
+    if (m_off.kind == QLatin1String("stopFlow")) return m_off.flowId;
+    return QString();
+}
+
+void SwitchTile::refreshFromFlow()
+{
+    if (!m_followFlow || m_feedbackChannel >= 0) return;
+    const QString flow = followedFlow();
+    // 「关」停止的是任意流程(没指定)：有流程在跑就算开
+    m_switch->setOn(flow.isEmpty() ? !m_runningFlowId.isEmpty() : m_runningFlowId == flow);
+}
+
+static bool actionConfigured(const SwitchTile::Action &action)
+{
+    if (action.kind == QLatin1String("command")) return !action.command.isEmpty();
+    if (action.kind == QLatin1String("flow")) return !action.flowId.isEmpty();
+    return action.kind == QLatin1String("stopFlow");
+}
+
+bool SwitchTile::perform(bool on, QString *error)
+{
+    const Action &action = on ? m_on : m_off;
+    const QString side = on ? tr("开") : tr("关");
+    if (action.kind == QLatin1String("command")) {
+        if (action.command.isEmpty()) {
+            if (error) *error = tr("「%1」没有设置「%2」的命令").arg(title(), side);
+            return false;
+        }
+        emit commandRequested(action.command.toUtf8() + m_lineEnding);
+    } else if (action.kind == QLatin1String("flow")) {
+        if (!m_automation || !m_automation->findFlow(action.flowId)) {
+            if (error) *error = tr("「%1」「%2」时运行的流程不存在").arg(title(), side);
+            return false;
+        }
+        if (m_runningFlowId != action.flowId) emit flowRequested(action.flowId);
+    } else if (action.kind == QLatin1String("stopFlow")) {
+        if (!m_runningFlowId.isEmpty() && (action.flowId.isEmpty() || action.flowId == m_runningFlowId))
+            emit flowStopRequested(action.flowId);
+    }
+    // 不跟通道、不跟流程时点了马上切换；跟着走的等回报
+    if (m_feedbackChannel < 0 && !m_followFlow)
+        m_switch->setOn(on);
+    return true;
+}
+
 void SwitchTile::press()
 {
-    if (m_onCommand.isEmpty() && m_offCommand.isEmpty()) {
-        openSettings();  // 还没设置命令，先去设置
+    if (!actionConfigured(m_on) && !actionConfigured(m_off)) {
+        openSettings();  // 还没设置动作，先去设置
         return;
     }
-
-    const bool turnOn = !m_switch->isOn();
-    const QString &command = turnOn ? m_onCommand : m_offCommand;
-    if (!command.isEmpty())  // 只设了一条也行(比如只有「开」的命令)，另一边就只切换不发
-        emit commandRequested(command.toUtf8() + m_lineEnding);
-    if (m_feedbackChannel < 0)
-        m_switch->setOn(turnOn);  // 不跟通道：点了马上切换。跟通道的话等设备回报(refreshFromChannel)
+    // 只设了一边也行(比如只有「开」的命令)，另一边就只切换不动作
+    QString error;
+    if (!perform(!m_switch->isOn(), &error) && !error.isEmpty())
+        m_switch->setToolTip(error);
 }
 
 bool SwitchTile::operate(const QJsonValue &value, QString *error)
@@ -81,16 +142,13 @@ bool SwitchTile::operate(const QJsonValue &value, QString *error)
             return false;
         }
     }
-    const QString &command = on ? m_onCommand : m_offCommand;
-    if (command.isEmpty()) {
-        if (error) *error = on ? tr("「%1」没有设置「开」的命令").arg(title()) : tr("「%1」没有设置「关」的命令").arg(title());
+    const Action &action = on ? m_on : m_off;
+    if (action.kind == QLatin1String("none")) {
+        if (error) *error = on ? tr("「%1」没有设置「开」的动作").arg(title()) : tr("「%1」没有设置「关」的动作").arg(title());
         return false;
     }
-    // 跟点一下一样发对应的命令；不跟通道时开关马上切换，跟通道时等设备回报
-    emit commandRequested(command.toUtf8() + m_lineEnding);
-    if (m_feedbackChannel < 0)
-        m_switch->setOn(on);
-    return true;
+    // 跟点一下一样执行对应的动作
+    return perform(on, error);
 }
 
 void SwitchTile::refreshFromChannel()
@@ -109,14 +167,29 @@ void SwitchTile::refreshText()
 {
     m_label->setText(m_text);
     m_label->setVisible(!m_text.isEmpty());
+    auto flowName = [this](const QString &id) {
+        const Automation::Flow *flow = m_automation && !id.isEmpty() ? m_automation->findFlow(id) : nullptr;
+        return flow ? flow->name : (id.isEmpty() ? QString() : tr("(已删除的流程)"));
+    };
+    auto describe = [&](const Action &action) -> QString {
+        if (action.kind == QLatin1String("command"))
+            return action.command.isEmpty() ? QString() : tr("发送 %1").arg(action.command);
+        if (action.kind == QLatin1String("flow"))
+            return tr("运行流程「%1」").arg(flowName(action.flowId));
+        if (action.kind == QLatin1String("stopFlow"))
+            return action.flowId.isEmpty() ? tr("停止正在运行的流程") : tr("停止流程「%1」").arg(flowName(action.flowId));
+        return QString();
+    };
     QStringList tips;
-    if (!m_onCommand.isEmpty())
-        tips << tr("开：发送 %1").arg(m_onCommand);
-    if (!m_offCommand.isEmpty())
-        tips << tr("关：发送 %1").arg(m_offCommand);
+    if (const QString on = describe(m_on); !on.isEmpty())
+        tips << tr("开：%1").arg(on);
+    if (const QString off = describe(m_off); !off.isEmpty())
+        tips << tr("关：%1").arg(off);
     if (m_feedbackChannel >= 0)
         tips << tr("开关的状态跟着通道 CH%1(0 = 关，1 = 开)").arg(m_feedbackChannel);
-    m_switch->setToolTip(tips.isEmpty() ? tr("尚未设置命令，单击进行设置") : tips.join(QLatin1Char('\n')));
+    else if (m_followFlow)
+        tips << tr("开关的状态跟着流程是否在运行");
+    m_switch->setToolTip(tips.isEmpty() ? tr("尚未设置动作，单击进行设置") : tips.join(QLatin1Char('\n')));
 }
 
 void SwitchTile::openSettings()
@@ -127,32 +200,46 @@ void SwitchTile::openSettings()
     auto *text = new QLineEdit(m_text, &dialog);
     text->setPlaceholderText(tr("开关旁显示的文字，例如 电机使能"));
 
-    // 两条命令用等宽字体，看清空格和大小写
-    auto commandEdit = [&dialog](const QString &value, const QString &placeholder) {
-        auto *edit = new QLineEdit(value, &dialog);
-        edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        edit->setPlaceholderText(placeholder);
-        edit->setMinimumWidth(240);
-        return edit;
+    // 每一边：动作下拉框 + 命令输入框(等宽字体，看清空格和大小写) + 流程下拉框
+    struct SideEditors { QComboBox *kind; QLineEdit *command; QComboBox *flow; };
+    auto sideEditors = [&](const Action &action, const QString &placeholder) {
+        SideEditors e;
+        e.kind = new QComboBox(&dialog);
+        e.kind->addItem(tr("发送命令"), QStringLiteral("command"));
+        e.kind->addItem(tr("运行流程"), QStringLiteral("flow"));
+        e.kind->addItem(tr("停止流程"), QStringLiteral("stopFlow"));
+        e.kind->addItem(tr("不执行动作"), QStringLiteral("none"));
+        e.kind->setCurrentIndex(qMax(0, e.kind->findData(action.kind)));
+        e.command = new QLineEdit(action.command, &dialog);
+        e.command->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        e.command->setPlaceholderText(placeholder);
+        e.command->setMinimumWidth(240);
+        e.flow = new QComboBox(&dialog);
+        e.flow->addItem(tr("正在运行的任意流程"), QString());  // 只在「停止流程」时可选
+        if (m_automation)
+            for (const Automation::Flow &flow : m_automation->flows()) e.flow->addItem(flow.name, flow.id);
+        if (!action.flowId.isEmpty() && e.flow->findData(action.flowId) < 0)
+            e.flow->addItem(tr("(已删除的流程)"), action.flowId);
+        e.flow->setCurrentIndex(qMax(0, e.flow->findData(action.flowId)));
+        return e;
     };
-    auto *onCommand = commandEdit(m_onCommand, tr("例如 MOTOR ON"));
-    auto *offCommand = commandEdit(m_offCommand, tr("例如 MOTOR OFF"));
+    const SideEditors on = sideEditors(m_on, tr("例如 MOTOR ON"));
+    const SideEditors off = sideEditors(m_off, tr("例如 MOTOR OFF"));
 
     auto *ending = new QComboBox(&dialog);
     LineEnding::populate(ending, m_lineEnding);
 
-    // 「状态跟着」：第一项是不跟，后面列出现有通道；还没有数据时也能先按编号选好
+    // 「状态」：点击即切换 / 跟着流程走 / 跟着某个通道(后面列出现有通道；还没有数据时也能先按编号选好)
     auto *feedback = new QComboBox(&dialog);
-    feedback->addItem(tr("不绑定(点击即切换)"), -1);
+    feedback->addItem(tr("点击即切换"), -1);
+    feedback->addItem(tr("跟随流程运行状态"), -2);
     const int count = qMax(m_store->count(), m_feedbackChannel + 1);
     for (int i = 0; i < count; ++i) {
         const QString name = i < m_store->count() ? m_store->channel(i).name : QStringLiteral("CH%1").arg(i);
-        feedback->addItem(QStringLiteral("%1  (CH%2)").arg(name).arg(i), i);
+        feedback->addItem(tr("跟随通道 %1  (CH%2)").arg(name).arg(i), i);
     }
-    feedback->setCurrentIndex(feedback->findData(m_feedbackChannel));
-    auto *feedbackHint = new QLabel(tr("设备把开关的真实状态当一路通道发回来时选它：0 是关，1 是开(四舍五入后不是 0 都算开)。\n"
-                                       "开关只显示设备说的状态，点了只发命令，等设备回报了才变"),
-                                    &dialog);
+    feedback->setCurrentIndex(feedback->findData(m_feedbackChannel >= 0 ? m_feedbackChannel : (m_followFlow ? -2 : -1)));
+    auto *feedbackHint = new QLabel(&dialog);
     feedbackHint->setProperty("role", "note");
     feedbackHint->setWordWrap(true);
     HelpText::attach(feedbackHint);
@@ -165,47 +252,107 @@ void SwitchTile::openSettings()
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("文字"), text);
-    form->addRow(tr("开启时发送"), onCommand);
-    form->addRow(tr("关闭时发送"), offCommand);
+    form->addRow(tr("开启时"), on.kind);
+    form->addRow(tr("开启命令"), on.command);
+    form->addRow(tr("开启流程"), on.flow);
+    form->addRow(tr("关闭时"), off.kind);
+    form->addRow(tr("关闭命令"), off.command);
+    form->addRow(tr("关闭流程"), off.flow);
     form->addRow(tr("行尾"), ending);
-    form->addRow(tr("状态绑定通道"), feedback);
+    form->addRow(tr("开关状态"), feedback);
     form->addRow(feedbackHint);
     form->addRow(buttons);
+
+    auto refresh = [&] {
+        bool anyCommand = false;
+        for (const SideEditors *e : {&on, &off}) {
+            const QString kind = e->kind->currentData().toString();
+            form->setRowVisible(e->command, kind == QLatin1String("command"));
+            form->setRowVisible(e->flow, kind == QLatin1String("flow") || kind == QLatin1String("stopFlow"));
+            // 「正在运行的任意流程」只对停止有意义
+            auto *model = qobject_cast<QStandardItemModel *>(e->flow->model());
+            if (QStandardItem *any = model ? model->item(0) : nullptr)
+                any->setEnabled(kind == QLatin1String("stopFlow"));
+            if (kind == QLatin1String("flow") && e->flow->currentIndex() == 0 && e->flow->count() > 1)
+                e->flow->setCurrentIndex(1);
+            anyCommand = anyCommand || kind == QLatin1String("command");
+        }
+        form->setRowVisible(ending, anyCommand);
+        const int mode = feedback->currentData().toInt();
+        feedbackHint->setText(mode == -2 ? tr("「开启时」运行的流程(未设置则为「关闭时」停止的流程)正在运行时显示为开，流程结束后自动回到关。")
+                              : mode >= 0 ? tr("设备把开关的真实状态当一路通道发回来时选它：0 是关，1 是开(四舍五入后不是 0 都算开)。\n"
+                                               "开关只显示设备说的状态，点了只执行动作，等设备回报了才变")
+                                          : tr("点一下就切换，上位机自己记录当前是开还是关。"));
+    };
+    for (const SideEditors *e : {&on, &off}) {
+        connect(e->kind, &QComboBox::currentIndexChanged, &dialog, refresh);
+        connect(e->flow, &QComboBox::currentIndexChanged, &dialog, refresh);
+    }
+    connect(feedback, &QComboBox::currentIndexChanged, &dialog, refresh);
+    refresh();
 
     if (dialog.exec() != QDialog::Accepted)
         return;
 
     m_text = text->text().trimmed();
-    m_onCommand = onCommand->text().trimmed();
-    m_offCommand = offCommand->text().trimmed();
+    auto apply = [](Action &action, const SideEditors &e) {
+        action.kind = e.kind->currentData().toString();
+        action.command = e.command->text().trimmed();  // 换成别的动作也留着，切回来时还在
+        action.flowId = e.flow->currentData().toString();
+    };
+    apply(m_on, on);
+    apply(m_off, off);
     m_lineEnding = ending->currentData().toByteArray();
-    m_feedbackChannel = feedback->currentData().toInt();
+    const int mode = feedback->currentData().toInt();
+    m_feedbackChannel = qMax(-1, mode);
+    m_followFlow = mode == -2;
     refreshText();
     refreshFromChannel();
+    refreshFromFlow();
 }
 
-// 保存：{"text": "电机使能", "onCommand": "MOTOR ON", "offCommand": "MOTOR OFF", "lineEnding": "\r\n", "feedbackChannel": -1}
-// 开 / 关的状态不存：重启以后设备不一定还是那个状态，从「关」开始(跟着通道走的话马上按设备回报的来)
+// 保存：{"text": "电机使能", "onAction": "command", "onCommand": "MOTOR ON", "onFlowId": "",
+//        "offAction": "stopFlow", "offCommand": "", "offFlowId": "", "lineEnding": "\r\n",
+//        "feedbackChannel": -1, "followFlow": false}
+// onAction / offAction：command | flow | stopFlow | none。老布局没有这两项：按命令处理
+// 开 / 关的状态不存：重启以后设备不一定还是那个状态，从「关」开始(跟着通道、流程走的话马上按回报的来)
 QJsonObject SwitchTile::saveSettings() const
 {
     return {
         {"text", m_text},
-        {"onCommand", m_onCommand},
-        {"offCommand", m_offCommand},
+        {"onAction", m_on.kind},
+        {"onCommand", m_on.command},
+        {"onFlowId", m_on.flowId},
+        {"offAction", m_off.kind},
+        {"offCommand", m_off.command},
+        {"offFlowId", m_off.flowId},
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"feedbackChannel", m_feedbackChannel},
+        {"followFlow", m_followFlow},
     };
 }
 
 void SwitchTile::loadSettings(const QJsonObject &settings)
 {
     m_text = settings.value("text").toString(m_text);
-    m_onCommand = settings.value("onCommand").toString();
-    m_offCommand = settings.value("offCommand").toString();
+    auto load = [&settings](Action &action, const QString &prefix) {
+        action.command = settings.value(prefix + QStringLiteral("Command")).toString();
+        action.flowId = settings.value(prefix + QStringLiteral("FlowId")).toString();
+        // 没写动作：设了流程就是运行流程，否则发命令(老布局)
+        QString kind = settings.value(prefix + QStringLiteral("Action")).toString();
+        if (kind.isEmpty()) kind = action.flowId.isEmpty() ? QStringLiteral("command") : QStringLiteral("flow");
+        if (kind != QLatin1String("flow") && kind != QLatin1String("stopFlow") && kind != QLatin1String("none"))
+            kind = QStringLiteral("command");
+        action.kind = kind;
+    };
+    load(m_on, QStringLiteral("on"));
+    load(m_off, QStringLiteral("off"));
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_feedbackChannel = qMax(-1, settings.value("feedbackChannel").toInt(-1));
+    m_followFlow = settings.value("followFlow").toBool();
     refreshText();
     refreshFromChannel();
+    refreshFromFlow();
 }
 
 // 删了 / 插了一个 function 通道：跟着的通道编号跟着挪；跟着的正好是被删的那个，就改成不跟(-1)

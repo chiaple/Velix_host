@@ -125,6 +125,7 @@ public:
     void setFrameLog(FrameLog *log) { m_frameLog = log; }  // 「协议帧」控件看的
     // 流程开始 / 结束(主窗口调)：name 是正在运行的流程名，结束时为空。插件控件据此通知插件
     void setRunningFlow(const QString &name);
+    void setRunningFlowId(const QString &id);  // 按钮、开关控件收：绑定的流程是否正在运行
     void setFileStore(FileStore *files) { m_files = files; }  // 插件控件读取、保存文件区的文件
     void setPlugins(PluginManager *plugins) { m_plugins = plugins; }  // 插件做的控件(控件库「插件」分类)
     void setConnectionState(bool connected, bool connecting, const QString &description);
@@ -156,6 +157,9 @@ signals:
     void pluginMessage(const QString &text, bool error);
     void pluginLog(const QString &tileTitle, const QString &text);
     void runningFlowChanged(const QString &name);  // 插件控件收(见 setRunningFlow)
+    void runningFlowIdChanged(const QString &id);
+    // 按钮「运行中再次点击」、开关「关闭时停止流程」：停止编号为 flowId 的流程(空 = 正在运行的任意流程)
+    void flowStopByIdRequested(const QString &flowId);
 
 protected:
     // Shift + 滚轮：不管鼠标在哪个控件上，都是上下滚动页面(控件自己的滚轮是缩放时间轴、纵轴这些)
@@ -165,6 +169,7 @@ private:
     Tile *createTile(const QString &type);
     bool isOpenTile(const Tile *tile) const;  // 工厂：按类型名造出对应的控件
     TileCanvas *canvasAt(int index) const;
+    QString m_runningFlowId;
     TileCanvas *canvasOf(const Tile *tile) const;  // 控件属于哪一页(在独立窗口里的也算)；已关闭的返回空
     TileCanvas *currentCanvas() const;
 

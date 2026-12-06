@@ -14,6 +14,9 @@
 #include "data/commandstore.h"
 #include "automation/automationstore.h"
 #include "ui/buttontile.h"
+#include "data/channelstore.h"
+#include "ui/switchtile.h"
+#include "ui/switchview.h"
 
 class TestButtonTile : public QObject
 {
@@ -28,6 +31,9 @@ private slots:
     void separateReleaseBindingAndSettings();
     void semanticTonePersistsAndAppliesProperty();
     void operatePressesWithoutDialogs();
+    void clickWhileFlowRunsStops();
+    void switchSidesRunAndStopFlows();
+    void switchOldLayoutKeepsCommands();
 };
 
 static QPushButton *buttonOf(ButtonTile &tile)
@@ -248,6 +254,122 @@ void TestButtonTile::operatePressesWithoutDialogs()
     QVERIFY(!empty.operate(QJsonValue(), &error));
     QVERIFY(!error.isEmpty());
     QVERIFY(!empty.findChild<QDialog *>());
+}
+
+
+static Automation::AutomationStore *makeFlows(QObject *parent)
+{
+    auto *automation = new Automation::AutomationStore(parent);
+    QStringList errors;
+    const QJsonObject log{{"type", "log"}, {"message", "x"}};
+    const QJsonObject config{{"flows", QJsonArray{
+        QJsonObject{{"id", "sine"}, {"name", "正弦"}, {"steps", QJsonArray{log}}},
+        QJsonObject{{"id", "slow_stop"}, {"name", "减速停机"}, {"steps", QJsonArray{log}}}}}};
+    if (!automation->load(config, nullptr, &errors)) qWarning() << errors;
+    return automation;
+}
+
+// 绑定的流程正在运行：默认(新按钮)再点一下请求停止；设成 ignore 不响应；老布局没有这一项保持不响应
+void TestButtonTile::clickWhileFlowRunsStops()
+{
+    QObject owner;
+    Automation::AutomationStore *automation = makeFlows(&owner);
+    CommandStore commands;
+    ButtonTile tile(QStringLiteral("t"), &commands);
+    tile.setAutomationStore(automation);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"flowId", "sine"}, {"whileRunning", "stop"}}}});
+    QSignalSpy start(&tile, &ButtonTile::flowRequested);
+    QSignalSpy stop(&tile, &ButtonTile::flowStopRequested);
+    buttonOf(tile)->click();
+    QCOMPARE(start.size(), 1);
+    tile.setRunningFlowId(QStringLiteral("sine"));
+    QVERIFY(buttonOf(tile)->property("flowRunning").toBool());
+    buttonOf(tile)->click();
+    QCOMPARE(start.size(), 1);
+    QCOMPARE(stop.size(), 1);
+    QCOMPARE(stop.first().first().toString(), QStringLiteral("sine"));
+    // 别的流程在跑：不算自己在运行，照常请求运行(主窗口那边会因为已有流程在跑而不启动)
+    tile.setRunningFlowId(QStringLiteral("slow_stop"));
+    QVERIFY(!buttonOf(tile)->property("flowRunning").toBool());
+    buttonOf(tile)->click();
+    QCOMPARE(start.size(), 2);
+
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"flowId", "sine"}}}});
+    QCOMPARE(tile.toJson().value("settings").toObject().value("whileRunning").toString(), QStringLiteral("ignore"));
+    tile.setRunningFlowId(QStringLiteral("sine"));
+    buttonOf(tile)->click();
+    QCOMPARE(stop.size(), 1);
+    QCOMPARE(start.size(), 2);
+    // 新建的按钮默认停止
+    ButtonTile fresh(QStringLiteral("f"), &commands);
+    QCOMPARE(fresh.toJson().value("settings").toObject().value("whileRunning").toString(), QStringLiteral("stop"));
+}
+
+// 开关两边各自的动作：开 = 运行流程，关 = 停止它；状态跟着流程走(流程自己结束了开关回到关)
+void TestButtonTile::switchSidesRunAndStopFlows()
+{
+    QObject owner;
+    Automation::AutomationStore *automation = makeFlows(&owner);
+    ChannelStore store;
+    SwitchTile tile(QStringLiteral("s"), &store);
+    tile.setAutomationStore(automation);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"onAction", "flow"}, {"onFlowId", "sine"},
+                                                       {"offAction", "stopFlow"}, {"offFlowId", "sine"}, {"followFlow", true}}}});
+    auto *view = tile.findChild<SwitchView *>();
+    QVERIFY(view);
+    QSignalSpy start(&tile, &SwitchTile::flowRequested);
+    QSignalSpy stop(&tile, &SwitchTile::flowStopRequested);
+    QSignalSpy command(&tile, &Tile::commandRequested);
+    view->click();
+    QCOMPARE(start.size(), 1);
+    QCOMPARE(start.first().first().toString(), QStringLiteral("sine"));
+    QVERIFY(!view->isOn());  // 跟着流程走：流程真的开始了才变成开
+    tile.setRunningFlowId(QStringLiteral("sine"));
+    QVERIFY(view->isOn());
+    view->click();
+    QCOMPARE(stop.size(), 1);
+    QCOMPARE(stop.first().first().toString(), QStringLiteral("sine"));
+    tile.setRunningFlowId(QString());
+    QVERIFY(!view->isOn());
+    QVERIFY(command.isEmpty());
+
+    // 混搭：开 = 发命令，关 = 运行减速停机流程；点击即切换
+    QString error;
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"onCommand", "MOTOR ON"}, {"offFlowId", "slow_stop"}}}});
+    QVERIFY(tile.operate(true, &error));
+    QCOMPARE(command.size(), 1);
+    QCOMPARE(command.last().first().toByteArray(), QByteArray("MOTOR ON\r\n"));
+    QVERIFY(view->isOn());
+    QVERIFY(tile.operate(false, &error));
+    QCOMPARE(start.last().first().toString(), QStringLiteral("slow_stop"));
+    QVERIFY(!view->isOn());
+
+    // 关 = 停止正在运行的任意流程
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"onAction", "none"}, {"offAction", "stopFlow"}}}});
+    tile.setRunningFlowId(QStringLiteral("slow_stop"));
+    QVERIFY(tile.operate(false, &error));
+    QCOMPARE(stop.size(), 2);
+    QVERIFY(stop.last().first().toString().isEmpty());
+    QVERIFY(!tile.operate(true, &error));
+    QVERIFY(!error.isEmpty());
+}
+
+// 老布局只有 onCommand / offCommand：照旧发命令，存回去带上动作
+void TestButtonTile::switchOldLayoutKeepsCommands()
+{
+    ChannelStore store;
+    SwitchTile tile(QStringLiteral("s"), &store);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"onCommand", "A"}, {"offCommand", "B"}, {"lineEnding", "\n"}}}});
+    QSignalSpy command(&tile, &Tile::commandRequested);
+    auto *view = tile.findChild<SwitchView *>();
+    view->click();
+    view->click();
+    QCOMPARE(command.size(), 2);
+    QCOMPARE(command.at(0).first().toByteArray(), QByteArray("A\n"));
+    QCOMPARE(command.at(1).first().toByteArray(), QByteArray("B\n"));
+    const QJsonObject saved = tile.toJson().value("settings").toObject();
+    QCOMPARE(saved.value("onAction").toString(), QStringLiteral("command"));
+    QCOMPARE(saved.value("offAction").toString(), QStringLiteral("command"));
 }
 
 QTEST_MAIN(TestButtonTile)

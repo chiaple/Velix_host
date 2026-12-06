@@ -1036,6 +1036,8 @@ qt_add_executable(tst_buttontile tests/tst_buttontile.cpp
     src/ui/tile.cpp src/ui/tile.h
     src/ui/revealhover.cpp src/ui/revealhover.h
     src/ui/buttontile.cpp src/ui/buttontile.h
+    src/ui/switchtile.cpp src/ui/switchtile.h
+    src/ui/switchview.cpp src/ui/switchview.h
     src/ui/theme.cpp src/ui/theme.h
     src/ui/helptext.cpp src/ui/helptext.h
 )

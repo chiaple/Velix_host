@@ -628,6 +628,7 @@ void MainWindow::connectAutomation()
         if (running)  // 刚开始时当前位置就是「流程名」，记下来结束时用
             m_runningFlowName = m_runner->currentPath().section(QStringLiteral(" › "), 0, 0);
         m_workspace->setRunningFlow(running ? m_runningFlowName : QString());  // 插件控件收
+        m_workspace->setRunningFlowId(running ? m_runner->currentFlowId() : QString());  // 按钮、开关控件收
         m_flowPanel->setRunState(running, m_runner->currentPath(), m_runner->currentFlowId());
     });
     connect(m_runner, &Automation::FlowRunner::finished, this,
@@ -770,6 +771,10 @@ void MainWindow::connectSending()
     connect(m_workspace, &Workspace::commandRequested, this, &MainWindow::sendToDevice);
     connect(m_workspace, &Workspace::flowRequested, this,
             [this](const QString &id) { startFlow(id); });
+    connect(m_workspace, &Workspace::flowStopByIdRequested, this, [this](const QString &id) {
+        if (m_runner->isRunning() && (id.isEmpty() || m_runner->currentFlowId() == id))
+            m_runner->stop();
+    });
     // 插件控件(第 3 版)：停止流程、提示、日志
     connect(m_workspace, &Workspace::flowStopRequested, this, [this] {
         if (m_runner->isRunning())

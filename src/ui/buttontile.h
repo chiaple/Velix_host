@@ -20,6 +20,9 @@ public:
     // commands：侧边栏的指令，可以是空指针(那就只能自己填命令)
     explicit ButtonTile(const QString &title, CommandStore *commands = nullptr, QWidget *parent = nullptr);
     void setAutomationStore(Automation::AutomationStore *store);
+    // 正在运行的最外层流程编号(空 = 没有流程在运行)，主窗口经工作台转进来：
+    // 绑定的流程正在运行时按钮加粗边框，「运行中再次点击」设为停止时点一下停止它
+    void setRunningFlowId(const QString &id);
 
     QString typeName() const override { return QStringLiteral("button"); }
     QSize defaultGridSize() const override { return {60, 20}; }
@@ -27,6 +30,7 @@ public:
 
 signals:
     void flowRequested(const QString &flowId);
+    void flowStopRequested(const QString &flowId);
 
 protected:
     // 按钮上本来就写着字，名称默认不显示(按钮上的字在「设置…」里改，跟名称是两回事)
@@ -41,6 +45,7 @@ protected:
 private:
     void press();
     bool hasAction() const;
+    bool flowRunning() const { return !m_flowId.isEmpty() && m_flowId == m_runningFlowId; }
     void finishPress();
     void sendReleaseCommand();
     void refreshButton();
@@ -51,6 +56,8 @@ private:
     CommandStore *m_commands;
     Automation::AutomationStore *m_automation = nullptr;
     QString m_flowId;
+    QString m_runningFlowId;
+    QString m_whileRunning = QStringLiteral("stop");  // 流程运行中再次点击："stop" 停止流程，"ignore" 不响应
     QString m_label;      // 空 = 绑定了指令时显示指令的名字，没绑定时显示「按钮」
     QString m_tone = QStringLiteral("default");
     QString m_commandId;  // 绑定的指令编号(Command::id)；空 = 用下面自己填的命令

@@ -356,6 +356,11 @@ QPushButton#commandButton {
     font-weight: 600;
 }
 
+/* 绑定的流程正在运行：边框加粗 */
+QPushButton#commandButton[flowRunning="true"] {
+    border-width: 3px;
+}
+
 QPushButton#commandButton:hover {
     background: @accentSoftHover;
 }

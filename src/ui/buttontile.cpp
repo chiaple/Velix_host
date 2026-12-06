@@ -55,6 +55,13 @@ void ButtonTile::setAutomationStore(Automation::AutomationStore *store)
     refreshButton();
 }
 
+void ButtonTile::setRunningFlowId(const QString &id)
+{
+    if (id == m_runningFlowId) return;
+    m_runningFlowId = id;
+    refreshButton();
+}
+
 const Command *ButtonTile::boundCommand() const
 {
     if (m_commandId.isEmpty() || !m_commands)
@@ -78,6 +85,10 @@ QString ButtonTile::displayLabel() const
 void ButtonTile::press()
 {
     if (!m_flowId.isEmpty()) {
+        if (flowRunning()) {
+            if (m_whileRunning == QLatin1String("stop")) emit flowStopRequested(m_flowId);
+            return;
+        }
         if (m_automation && m_automation->findFlow(m_flowId)) emit flowRequested(m_flowId);
         else openSettings();
         return;
@@ -174,11 +185,15 @@ void ButtonTile::refreshButton()
     m_button->installEventFilter(this);
     m_button->setText(displayLabel());
     m_button->setProperty("tone", m_tone == QLatin1String("default") ? QVariant() : QVariant(m_tone));
+    m_button->setProperty("flowRunning", flowRunning());
     Theme::repolish(m_button);
     QString tip;
     if (!m_flowId.isEmpty())
         tip = m_automation && m_automation->findFlow(m_flowId)
-                  ? tr("运行流程「%1」").arg(m_automation->findFlow(m_flowId)->name)
+                  ? (flowRunning() ? (m_whileRunning == QLatin1String("stop")
+                                          ? tr("流程「%1」正在运行，单击停止").arg(m_automation->findFlow(m_flowId)->name)
+                                          : tr("流程「%1」正在运行").arg(m_automation->findFlow(m_flowId)->name))
+                                   : tr("运行流程「%1」").arg(m_automation->findFlow(m_flowId)->name))
                   : tr("绑定的流程已删除，单击重新选择");
     else if (m_commandId.isEmpty())
         tip = m_command.isEmpty() ? tr("尚未设置命令，单击进行设置") : tr("发送：%1").arg(m_command);
@@ -217,6 +232,12 @@ void ButtonTile::openSettings()
     if (!m_flowId.isEmpty() && flow->findData(m_flowId) < 0)
         flow->addItem(tr("原流程已删除"), m_flowId);
     flow->setCurrentIndex(flow->findData(m_flowId));
+    auto *whileRunning = new QComboBox(&dialog);
+    whileRunning->setObjectName(QStringLiteral("buttonWhileRunning"));
+    whileRunning->addItem(tr("停止流程"), QStringLiteral("stop"));
+    whileRunning->addItem(tr("不响应"), QStringLiteral("ignore"));
+    whileRunning->setCurrentIndex(qMax(0, whileRunning->findData(m_whileRunning)));
+    whileRunning->setToolTip(tr("流程运行期间再次点击按钮时的动作。停止时先执行流程的收尾步骤"));
 
     // 发什么：自己填一条命令，或者用侧边栏「指令」里的一条。下拉框每项带着指令编号(itemData)，空 = 自己填
     auto *source = new QComboBox(&dialog);
@@ -297,6 +318,7 @@ void ButtonTile::openSettings()
         }
         const bool runFlow = action->currentIndex() == 1;
         form->setRowVisible(flow, runFlow);
+        form->setRowVisible(whileRunning, runFlow);
         form->setRowVisible(source, !runFlow);
         form->setRowVisible(command, !runFlow && source->currentData().toString().isEmpty());
         form->setRowVisible(ending, !runFlow && source->currentData().toString().isEmpty());
@@ -349,6 +371,7 @@ void ButtonTile::openSettings()
     form->addRow(tr("触发时机"), trigger);
     form->addRow(tr("执行动作"), action);
     form->addRow(tr("流程"), flow);
+    form->addRow(tr("运行中再次点击"), whileRunning);
     form->addRow(tr("发送"), source);
     form->addRow(tr("命令"), command);
     form->addRow(tr("行尾"), ending);
@@ -369,6 +392,7 @@ void ButtonTile::openSettings()
     m_releaseEnding = releaseEnding->currentData().toByteArray();
     m_commandId = source->currentData().toString();
     m_flowId = action->currentIndex() == 1 ? flow->currentData().toString() : QString();
+    m_whileRunning = whileRunning->currentData().toString();
     m_tone = tone->currentData().toString();
     m_label = label->text().trimmed();
     if (!m_flowId.isEmpty() && m_label == tr("按钮")) m_label.clear();
@@ -391,6 +415,7 @@ QJsonObject ButtonTile::saveSettings() const
         {"lineEnding", QString::fromLatin1(m_lineEnding)},
         {"commandId", m_commandId},
         {"flowId", m_flowId},
+        {"whileRunning", m_whileRunning},
         {"trigger", m_trigger},
         {"releaseCommandId", m_releaseCommandId},
         {"releaseCommand", m_releaseCommand},
@@ -415,5 +440,8 @@ void ButtonTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_commandId = settings.value("commandId").toString();
     m_flowId = settings.value("flowId").toString();
+    // 老布局没有这一项：保持原来的行为(运行中再点不响应)；新加的按钮默认停止
+    m_whileRunning = settings.value("whileRunning").toString(QStringLiteral("ignore")) == QLatin1String("stop")
+                         ? QStringLiteral("stop") : QStringLiteral("ignore");
     refreshButton();
 }
