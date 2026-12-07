@@ -381,6 +381,15 @@ void FileStore::rebaseFolderRemote(const QString &from, const QString &to)
     m_folderRemote = next;
 }
 
+void FileStore::setFavorite(const QString &fileId, bool favorite)
+{
+    const int index = indexOf(fileId);
+    if (index < 0 || m_files.at(index).favorite == favorite)
+        return;
+    m_files[index].favorite = favorite;
+    emit changed();
+}
+
 void FileStore::moveToFolder(const QString &fileId, const QString &folder)
 {
     const int index = indexOf(fileId);
@@ -489,6 +498,8 @@ QJsonArray FileStore::toJson() const
         QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}};
         if (!file.remote.isEmpty())
             json.insert("remote", file.remote);
+        if (file.favorite)
+            json.insert("favorite", true);
         if (file.hasLegacyOptions)  // 老版本设的传输方式原样留着(老流程还要用)
             json.insert("transfer", file.legacyOptions.toJson());
         if (!file.tags.isEmpty())
@@ -519,6 +530,7 @@ void FileStore::loadJson(const QJsonArray &array)
         file.name = json.value("name").toString();
         file.path = json.value("path").toString();
         file.remote = json.value("remote").toString();
+        file.favorite = json.value("favorite").toBool();
         file.folder = json.value("folder").toString().trimmed();
         for (const QJsonValue &tag : json.value("tags").toArray()) {
             const QString text = tag.toString().trimmed();

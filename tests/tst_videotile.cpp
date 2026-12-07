@@ -4,6 +4,7 @@
 #include <QProcess>
 #include <QSignalSpy>
 #include <QLabel>
+#include <QListWidget>
 #include <QSlider>
 #include <QToolButton>
 #ifdef VELIX_HAS_MULTIMEDIA
@@ -294,6 +295,34 @@ void TestVideoTile::playsFileAreaVideo()
         next->click();
         QCOMPARE(tile.title(), QStringLiteral("第二段录像"));
         QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 5000);
+    }
+
+    // 收藏：存进文件区 JSON；选择视频的列表里收藏的排前面，正在播放的标出来
+    {
+        files.setFavorite(QStringLiteral("f2"), true);
+        FileStore copy;
+        copy.loadJson(files.toJson());
+        QVERIFY(copy.at(copy.indexOf(QStringLiteral("f2"))).favorite);
+        QVERIFY(!copy.at(copy.indexOf(QStringLiteral("f1"))).favorite);
+        QToolButton *change = nullptr;
+        for (QToolButton *button : tile.findChildren<QToolButton *>())
+            if (button->toolTip() == QStringLiteral("更换视频"))
+                change = button;
+        QVERIFY(change);
+        change->click();
+        auto *list = tile.findChild<QListWidget *>(QStringLiteral("videoFileList"));
+        QVERIFY(list);
+        QCOMPARE(list->count(), 2);
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), QStringLiteral("f2"));
+        QVERIFY(list->item(0)->data(Qt::UserRole + 3).toBool());  // 收藏
+        QVERIFY(list->item(0)->data(Qt::UserRole + 2).toBool());  // 正在播放
+        QVERIFY(!list->item(1)->data(Qt::UserRole + 2).toBool());
+        // 列表开着换视频：标记跟着换
+        emit list->itemClicked(list->item(1));
+        QCOMPARE(tile.title(), QStringLiteral("测试录像"));
+        QVERIFY(list->item(1)->data(Qt::UserRole + 2).toBool());
+        QVERIFY(!list->item(0)->data(Qt::UserRole + 2).toBool());
+        files.setFavorite(QStringLiteral("f2"), false);
     }
 
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频

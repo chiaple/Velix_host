@@ -666,6 +666,8 @@ qt_add_resources(appVelixHost "theme"
         src/style/files.svg
         src/style/file.svg
         src/style/cloud.svg
+        src/style/star.svg
+        src/style/star-filled.svg
         src/style/video-play.svg
         src/style/video-pause.svg
         src/style/video-prev.svg

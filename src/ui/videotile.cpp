@@ -8,6 +8,7 @@
 
 #include <QCollator>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDebug>
 #include <algorithm>
 #include <QDateTime>
@@ -469,9 +470,12 @@ QImage VideoTile::pickerGlass(const QImage &frame, const QSize &size, const QRec
 // 文件区视频列表的一行：圆角边框的小卡片，左边名字(太长省略)、右边大小 / 在线 / 缺失
 class VideoFileDelegate : public QStyledItemDelegate
 {
+    Q_DECLARE_TR_FUNCTIONS(VideoTile)
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
     static constexpr int kGap = 4;  // 行与行之间
+    static constexpr int kPlayingRole = Qt::UserRole + 2;
+    static constexpr int kFavoriteRole = Qt::UserRole + 3;
 
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &) const override
     {
@@ -485,23 +489,32 @@ public:
         const QRectF card = QRectF(option.rect.adjusted(0, 0, -1, -kGap)).adjusted(0.5, 0.5, 0.5, 0.5);
         const bool enabled = index.flags() & Qt::ItemIsEnabled;
         const bool hover = enabled && (option.state & QStyle::State_MouseOver);
+        const bool playing = index.data(kPlayingRole).toBool();  // 正在播放的：强调色边框、选中底色
         painter->setOpacity(enabled ? 1.0 : 0.45);
-        painter->setPen(QPen(Theme::color(hover ? QStringLiteral("accent") : QStringLiteral("buttonBorder")), 1));
-        painter->setBrush(Theme::color(QStringLiteral("buttonBg")));
+        painter->setPen(QPen(Theme::color(hover || playing ? QStringLiteral("accent") : QStringLiteral("buttonBorder")), 1));
+        painter->setBrush(Theme::color(playing ? QStringLiteral("accentSoft") : QStringLiteral("buttonBg")));
         painter->drawRoundedRect(card, 7, 7);
 
-        const QRect text = option.rect.adjusted(9, 0, -9, -kGap);
-        const QString meta = index.data(Qt::UserRole + 1).toString();
+        QRect text = option.rect.adjusted(9, 0, -9, -kGap);
+        const QString meta = playing ? tr("正在播放 · %1").arg(index.data(Qt::UserRole + 1).toString())
+                                     : index.data(Qt::UserRole + 1).toString();
         QFont metaFont = option.font;
         metaFont.setPointSizeF(option.font.pointSizeF() * 0.9);
         const int metaWidth = QFontMetrics(metaFont).horizontalAdvance(meta);
         painter->setFont(metaFont);
-        painter->setPen(Theme::color(QStringLiteral("mutedText")));
+        painter->setPen(Theme::color(playing ? QStringLiteral("accent") : QStringLiteral("mutedText")));
         painter->drawText(text, Qt::AlignRight | Qt::AlignVCenter, meta);
+        if (index.data(kFavoriteRole).toBool()) {  // 收藏了的：名字前面一颗星
+            constexpr int star = 12;
+            const QPixmap pixmap = Theme::icon(QStringLiteral("star-filled"), QStringLiteral("warning"), star)
+                                       .pixmap(QSize(star, star), painter->device()->devicePixelRatioF());
+            painter->drawPixmap(QPoint(text.left(), text.center().y() - star / 2 + 1), pixmap);
+            text.setLeft(text.left() + star + 5);
+        }
         QFont nameFont = option.font;
-        nameFont.setWeight(QFont::Medium);
+        nameFont.setWeight(playing ? QFont::DemiBold : QFont::Medium);
         painter->setFont(nameFont);
-        painter->setPen(Theme::color(QStringLiteral("text")));
+        painter->setPen(Theme::color(playing ? QStringLiteral("accent") : QStringLiteral("text")));
         const QRect nameRect = text.adjusted(0, 0, -(metaWidth + 10), 0);
         painter->drawText(nameRect, Qt::AlignLeft | Qt::AlignVCenter,
                           QFontMetrics(nameFont).elidedText(index.data().toString(), Qt::ElideRight, nameRect.width()));
@@ -1091,11 +1104,18 @@ void VideoTile::refreshFileList()
     if (!m_fileList)
         return;
     m_fileList->clear();
+    QListWidgetItem *current = nullptr;
     if (m_files) {
+        // 收藏的排在前面，其余按文件区的顺序
+        QList<const FileEntry *> videos;
         for (int i = 0; i < m_files->count(); ++i) {
             const FileEntry &entry = m_files->at(i);
-            if (!isVideoFileName(entry.fileName()) && !isVideoFileName(entry.name))
-                continue;
+            if (isVideoFileName(entry.fileName()) || isVideoFileName(entry.name))
+                videos.append(&entry);
+        }
+        std::stable_partition(videos.begin(), videos.end(), [](const FileEntry *entry) { return entry->favorite; });
+        for (const FileEntry *video : std::as_const(videos)) {
+            const FileEntry &entry = *video;
             const bool local = QFileInfo::exists(entry.path);
             QString meta;
             if (local)
@@ -1107,6 +1127,11 @@ void VideoTile::refreshFileList()
             auto *item = new QListWidgetItem(entry.name.isEmpty() ? entry.fileName() : entry.name, m_fileList);
             item->setData(Qt::UserRole, entry.id);
             item->setData(Qt::UserRole + 1, meta);
+            item->setData(VideoFileDelegate::kFavoriteRole, entry.favorite);
+            if (hasSource() && m_sourceKey == QStringLiteral("file:") + entry.id) {
+                item->setData(VideoFileDelegate::kPlayingRole, true);
+                current = item;
+            }
             if (!local && entry.remote.isEmpty())
                 item->setFlags(item->flags() & ~Qt::ItemIsEnabled);
         }
@@ -1118,6 +1143,8 @@ void VideoTile::refreshFileList()
     m_fileList->setVisible(rows > 0);
     if (rows > 0)
         m_fileList->setFixedHeight(qMin(rows, 5) * m_fileList->sizeHintForRow(0));
+    if (current)
+        m_fileList->scrollToItem(current, QAbstractItemView::PositionAtCenter);  // 正在播放的滚到看得见
     layoutOverlays();
 }
 
@@ -1315,6 +1342,8 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     m_sourceKey = key;
     m_sourceLabel = label;
     m_autoplay = autoplay;
+    if (m_picker && !m_picker->isHidden())
+        refreshFileList();  // 列表开着：标记跟着换
     m_ratioRequested = false;
     m_mediaOpened = false;
     m_guiNullFrameLogged = false;
@@ -1579,6 +1608,8 @@ void VideoTile::takeSnapshot()
 
 void VideoTile::showPicker(bool show)
 {
+    if (show)
+        refreshFileList();  // 标出正在播放的那个
     m_picker->setVisible(show);
     updatePickerGlass();
     m_backButton->setVisible(hasSource());

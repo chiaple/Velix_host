@@ -30,6 +30,7 @@ struct FileEntry
     QString path;  // 电脑上的完整路径
     // 从在线位置添加的文件(#10)：来源 "<连接编号>:<在线路径>"，path 是缓存到本机的位置。可以重新从在线位置更新
     QString remote;
+    bool favorite = false;  // 收藏：文件区和视频控件的列表里带星标，视频控件里排在前面
     // 老版本在文件上设的传输方式(界面上不再显示，原样存回去)：老流程里没设传输方式的「传输文件」步骤用它，
     // 编辑这种步骤时先填上它；手动发第一次也先填上它。新加的文件没有
     TransferOptions legacyOptions;
@@ -96,6 +97,8 @@ public:
     // 「与在线文件夹同步」从那里补上新增的文件。改名、挪动跟着走；删除文件夹时关联一起去掉。没关联返回空
     QString folderRemote(const QString &folder) const { return m_folderRemote.value(folder); }
     void setFolderRemote(const QString &folder, const QString &remote);
+    // 收藏 / 取消收藏(找不到这个编号不动)
+    void setFavorite(const QString &fileId, bool favorite);
     // 把文件挪到另一个文件夹(空字符串是未分类)
     void moveToFolder(const QString &fileId, const QString &folder);
 

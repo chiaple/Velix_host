@@ -492,6 +492,20 @@ QWidget *FilePanel::createRow(int index)
         connect(updateButton, &QToolButton::clicked, this, [this, id] { updateFromRemote(id); });
     }
 
+    // 收藏：收藏了是实心的星(警告色，跟蓝色强调区分开)，没收藏是灰色空心的
+    auto *favoriteButton = new QToolButton(row);
+    favoriteButton->setObjectName(QStringLiteral("fileFavorite"));
+    favoriteButton->setAutoRaise(true);
+    if (entry.favorite)
+        Theme::setButtonIcon(favoriteButton, QStringLiteral("star-filled"), QStringLiteral("warning"), 13,
+                             QStringLiteral("warning"));
+    else
+        Theme::setButtonIcon(favoriteButton, QStringLiteral("star"), QStringLiteral("mutedText"), 13,
+                             QStringLiteral("warning"));
+    favoriteButton->setToolTip(entry.favorite ? tr("取消收藏") : tr("收藏"));
+    const bool favorite = entry.favorite;
+    connect(favoriteButton, &QToolButton::clicked, this, [this, id, favorite] { m_store->setFavorite(id, !favorite); });
+
     auto *editButton = new QToolButton(row);
     editButton->setAutoRaise(true);
     Theme::setButtonIcon(editButton, QStringLiteral("settings"), QStringLiteral("mutedText"), 13, QStringLiteral("text"));
@@ -518,6 +532,9 @@ QWidget *FilePanel::createRow(int index)
         connect(check, &QCheckBox::clicked, this, [this, id] { toggleSelected(id); });
         grid->addWidget(check, 0, 0);
         send->hide();
+        if (!entry.favorite)
+            favoriteButton->hide();  // 多选时只留收藏了的星标，不能点
+        favoriteButton->setEnabled(false);
         if (updateButton)
             updateButton->hide();
         editButton->hide();
@@ -525,6 +542,7 @@ QWidget *FilePanel::createRow(int index)
     }
     grid->addWidget(name, 0, first);
     grid->setColumnStretch(first, 1);  // 名字那一列占剩下的宽度(名字长了在这一列里折行)
+    grid->addWidget(favoriteButton, 0, first + 1);
     if (!m_selecting) {
         grid->addWidget(send, 0, 2);
         if (updateButton)
