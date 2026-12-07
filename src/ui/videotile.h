@@ -94,6 +94,9 @@ private:
     void togglePlay();
     void seekBy(qint64 ms);
     void stepFrame(int direction);
+    // 文件区同一文件夹里的上一个 / 下一个视频(按文件名)；没有返回空
+    QString adjacentVideo(int direction) const;
+    void playAdjacent(int direction);
     void takeSnapshot();
     void showPicker(bool show);
     void showToast(const QString &text, bool error = false);

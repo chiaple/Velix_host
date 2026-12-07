@@ -277,6 +277,25 @@ void TestVideoTile::playsFileAreaVideo()
     QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 5000);
 
+    // 上一个 / 下一个视频：文件区同一文件夹，按文件名(clip.mp4 在 clip2.mp4 前)；到头了不动
+    {
+        QToolButton *prev = nullptr, *next = nullptr;
+        for (QToolButton *button : tile.findChildren<QToolButton *>()) {
+            if (button->toolTip().startsWith(QStringLiteral("上一个视频")))
+                prev = button;
+            if (button->toolTip().startsWith(QStringLiteral("下一个视频")))
+                next = button;
+        }
+        QVERIFY(prev && next);
+        prev->click();
+        QCOMPARE(tile.title(), QStringLiteral("测试录像"));
+        prev->click();
+        QCOMPARE(tile.title(), QStringLiteral("测试录像"));
+        next->click();
+        QCOMPARE(tile.title(), QStringLiteral("第二段录像"));
+        QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 5000);
+    }
+
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频
     FileStore later;
     ExposedVideoTile restored(QStringLiteral("视频"), &later);

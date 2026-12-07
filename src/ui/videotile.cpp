@@ -6,6 +6,7 @@
 #include "ui/localmediaserver.h"
 #include "ui/theme.h"
 
+#include <QCollator>
 #include <QComboBox>
 #include <QDebug>
 #include <algorithm>
@@ -926,8 +927,9 @@ void VideoTile::buildControls()
         return button;
     };
     m_playButton = makeStateButton( tr("播放 / 暂停（空格）"), [this] { togglePlay(); });
-    QToolButton *prev = makeButton(QStringLiteral("video-prev"), tr("后退 1 帧（,）"), [this] { stepFrame(-1); });
-    QToolButton *next = makeButton(QStringLiteral("video-next"), tr("前进 1 帧（.）"), [this] { stepFrame(1); });
+    // 上一帧 / 下一帧用键盘的 ← →
+    QToolButton *prev = makeButton(QStringLiteral("video-prev"), tr("上一个视频（文件区同一文件夹）"), [this] { playAdjacent(-1); });
+    QToolButton *next = makeButton(QStringLiteral("video-next"), tr("下一个视频（文件区同一文件夹）"), [this] { playAdjacent(1); });
 
     m_rate = new QComboBox(m_bar);
     m_rate->setObjectName(QStringLiteral("videoRate"));
@@ -1487,6 +1489,46 @@ void VideoTile::seekBy(qint64 ms)
 #endif
 }
 
+QString VideoTile::adjacentVideo(int direction) const
+{
+    if (!m_files || m_lastFileId.isEmpty() || m_sourceKey != QStringLiteral("file:") + m_lastFileId)
+        return {};
+    const FileEntry *current = nullptr;
+    for (int i = 0; i < m_files->count() && !current; ++i)
+        if (m_files->at(i).id == m_lastFileId)
+            current = &m_files->at(i);
+    if (!current)
+        return {};
+    // 同一文件夹里能播放的视频，按文件名排(数字按大小：第2集在第10集前面)
+    QList<const FileEntry *> videos;
+    for (int i = 0; i < m_files->count(); ++i) {
+        const FileEntry &entry = m_files->at(i);
+        if (entry.folder != current->folder
+            || (!isVideoFileName(entry.fileName()) && !isVideoFileName(entry.name)))
+            continue;
+        if (&entry == current || QFileInfo::exists(entry.path) || !entry.remote.isEmpty())
+            videos.append(&entry);
+    }
+    QCollator collator;
+    collator.setNumericMode(true);
+    std::stable_sort(videos.begin(), videos.end(), [&collator](const FileEntry *a, const FileEntry *b) {
+        return collator.compare(a->fileName(), b->fileName()) < 0;
+    });
+    const qsizetype index = videos.indexOf(current) + direction;
+    return index >= 0 && index < videos.size() ? videos.at(index)->id : QString();
+}
+
+void VideoTile::playAdjacent(int direction)
+{
+    const QString id = adjacentVideo(direction);
+    if (!id.isEmpty())
+        playFileEntry(id, true);
+    else if (!hasSource() || m_sourceKey != QStringLiteral("file:") + m_lastFileId)
+        showToast(tr("当前视频不在文件区中，无法切换上一个 / 下一个"));
+    else
+        showToast(direction < 0 ? tr("已是文件夹中的第一个视频") : tr("已是文件夹中的最后一个视频"));
+}
+
 void VideoTile::stepFrame(int direction)
 {
 #ifdef VELIX_HAS_MULTIMEDIA
@@ -1818,8 +1860,13 @@ bool VideoTile::eventFilter(QObject *watched, QEvent *event)
             auto *key = static_cast<QKeyEvent *>(event);
             switch (key->key()) {
             case Qt::Key_Space: togglePlay(); return true;
-            case Qt::Key_Left: seekBy(-5000); return true;
-            case Qt::Key_Right: seekBy(5000); return true;
+            // ← → 逐帧；按住 Shift 快退 / 快进 5 秒
+            case Qt::Key_Left:
+                key->modifiers() & Qt::ShiftModifier ? seekBy(-5000) : stepFrame(-1);
+                return true;
+            case Qt::Key_Right:
+                key->modifiers() & Qt::ShiftModifier ? seekBy(5000) : stepFrame(1);
+                return true;
             case Qt::Key_Comma: stepFrame(-1); return true;
             case Qt::Key_Period: stepFrame(1); return true;
             default: break;
