@@ -2,6 +2,7 @@
 #include "ui/flowpanel.h"
 #include "ui/revealhover.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -19,6 +20,9 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
+#include <QScreen>
+#include <QStringListModel>
+#include <QStyle>
 #include <QToolButton>
 
 #include <utility>
@@ -29,6 +33,21 @@
 #include "ui/elidedlabel.h"
 #include "ui/helptext.h"
 #include "ui/theme.h"
+
+namespace {
+class TooltipStringListModel : public QStringListModel
+{
+public:
+    using QStringListModel::QStringListModel;
+
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override
+    {
+        if (role == Qt::ToolTipRole)
+            return QStringListModel::data(index, Qt::DisplayRole);
+        return QStringListModel::data(index, role);
+    }
+};
+}  // namespace
 
 // 一行：
 //   FLASH_TARGET · 保留   [7583              ]  ⚙ ✕
@@ -72,14 +91,46 @@ QWidget *FlowPanel::createVariableRow(const QString &name, const QString &value)
             edit->setPlaceholderText(range.join(QStringLiteral("，")));
             edit->setToolTip(tr("数字，%1").arg(range.join(QStringLiteral("，"))));
         }
-        // 打字时提示文件区里的标签和文件名(不分大小写，中间几个字也行)
+        // 打字时提示文件区里的标签和文件名(不分大小写，中间几个字也行)；下拉自动加宽以显示长文件名
         if (m_files && m_files->count() > 0) {
             QStringList candidates = m_files->allTags();
             for (int i = 0; i < m_files->count(); ++i)
                 if (!candidates.contains(m_files->at(i).name)) candidates.append(m_files->at(i).name);
-            auto *completer = new QCompleter(candidates, edit);
+            auto *completer = new QCompleter(edit);
+            completer->setModel(new TooltipStringListModel(candidates, completer));
             completer->setCaseSensitivity(Qt::CaseInsensitive);
             completer->setFilterMode(Qt::MatchContains);
+            if (QAbstractItemView *popup = completer->popup())
+                popup->setTextElideMode(Qt::ElideMiddle);
+            auto updatePopupWidth = [edit, completer] {
+                QAbstractItemView *popup = completer->popup();
+                QAbstractItemModel *model = completer->completionModel();
+                if (!popup || !model)
+                    return;
+                const QFontMetrics fm(popup->font());
+                int maxW = 0;
+                const int rows = qMin(model->rowCount(), 50);
+                for (int r = 0; r < rows; ++r)
+                    maxW = qMax(maxW, fm.horizontalAdvance(model->index(r, 0).data(Qt::DisplayRole).toString()));
+                const int scrollW = popup->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, popup);
+                const int width = qMax(edit->width(), qMin(maxW + scrollW + 28, 480));
+                popup->setMinimumWidth(width);
+                if (popup->isVisible() && popup->width() != width) {
+                    popup->resize(width, popup->height());
+                    if (QScreen *screen = popup->screen()) {
+                        const QRect avail = screen->availableGeometry();
+                        if (popup->geometry().right() > avail.right())
+                            popup->move(qMax(avail.left(), avail.right() - width + 1), popup->y());
+                    }
+                }
+            };
+            if (QAbstractItemModel *cm = completer->completionModel()) {
+                connect(cm, &QAbstractItemModel::modelReset, completer, updatePopupWidth);
+                connect(cm, &QAbstractItemModel::rowsInserted, completer, updatePopupWidth);
+                connect(cm, &QAbstractItemModel::rowsRemoved, completer, updatePopupWidth);
+                connect(cm, &QAbstractItemModel::layoutChanged, completer, updatePopupWidth);
+            }
+            updatePopupWidth();
             edit->setCompleter(completer);
         }
         connect(edit, &QLineEdit::editingFinished, this, [this, name, edit] { setVariable(name, edit->text(), m_store->isKept(name)); });

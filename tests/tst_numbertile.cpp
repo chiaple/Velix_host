@@ -1,3 +1,4 @@
+#include <QAbstractItemView>
 #include <QCompleter>
 #include <QFormLayout>
 #include <QJsonArray>
@@ -266,17 +267,22 @@ void TestNumberTile::completesFileTagsAndChoices()
     emit completer->activated(QStringLiteral("039c"));
     QCOMPARE(automation.variables().value(QStringLiteral("EEPROM_TARGET")), QStringLiteral("039c"));
 
-    // 文件区新增文件后，候选列表自动刷新
+    // 文件区新增很长名字的文件后，候选列表自动刷新，且下拉框加宽以完整显示并带悬停全文提示
     FileEntry flash;
-    flash.name = QStringLiteral("flash_7583.bin");
+    flash.name = QStringLiteral("28A测试用风机有感FOC_EEPROM_v2.3.1_CRC_7583.bin");
     flash.tags = {QStringLiteral("7583")};
     files.add(flash);
+    edit->resize(100, 24);
     completer = edit->completer();
     QVERIFY(completer);
     model = qobject_cast<QStringListModel *>(completer->model());
     QVERIFY(model);
     QVERIFY(model->stringList().contains(QStringLiteral("7583")));
-    QVERIFY(model->stringList().contains(QStringLiteral("flash_7583.bin")));
+    QVERIFY(model->stringList().contains(flash.name));
+    completer->setCompletionPrefix(QStringLiteral("28A测试"));
+    QVERIFY(completer->popup());
+    QVERIFY(completer->popup()->minimumWidth() > edit->width());
+    QCOMPARE(completer->completionModel()->index(0, 0).data(Qt::ToolTipRole).toString(), flash.name);
 }
 
 void TestNumberTile::flowStatusFollowsRunner()

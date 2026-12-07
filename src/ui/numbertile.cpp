@@ -14,7 +14,10 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QSignalBlocker>
+#include <QStringListModel>
+#include <QStyle>
 
 #include <cmath>
 
@@ -23,6 +26,21 @@
 #include "data/commandstore.h"
 #include "data/filestore.h"
 #include "data/hexvalue.h"
+
+namespace {
+class TooltipStringListModel : public QStringListModel
+{
+public:
+    using QStringListModel::QStringListModel;
+
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override
+    {
+        if (role == Qt::ToolTipRole)
+            return QStringListModel::data(index, Qt::DisplayRole);
+        return QStringListModel::data(index, role);
+    }
+};
+}  // namespace
 
 NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store, CommandStore *commands,
                        QWidget *parent)
@@ -158,9 +176,41 @@ void NumberTile::refreshCompleter()
         m_edit->setCompleter(nullptr);
         return;
     }
-    auto *completer = new QCompleter(candidates, m_edit);
+    auto *completer = new QCompleter(m_edit);
+    completer->setModel(new TooltipStringListModel(candidates, completer));
     completer->setCaseSensitivity(Qt::CaseInsensitive);
     completer->setFilterMode(Qt::MatchContains);
+    if (QAbstractItemView *popup = completer->popup())
+        popup->setTextElideMode(Qt::ElideMiddle);
+    auto updatePopupWidth = [edit = m_edit, completer] {
+        QAbstractItemView *popup = completer->popup();
+        QAbstractItemModel *model = completer->completionModel();
+        if (!popup || !model)
+            return;
+        const QFontMetrics fm(popup->font());
+        int maxW = 0;
+        const int rows = qMin(model->rowCount(), 50);
+        for (int r = 0; r < rows; ++r)
+            maxW = qMax(maxW, fm.horizontalAdvance(model->index(r, 0).data(Qt::DisplayRole).toString()));
+        const int scrollW = popup->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, popup);
+        const int width = qMax(edit->width(), qMin(maxW + scrollW + 28, 480));
+        popup->setMinimumWidth(width);
+        if (popup->isVisible() && popup->width() != width) {
+            popup->resize(width, popup->height());
+            if (QScreen *screen = popup->screen()) {
+                const QRect avail = screen->availableGeometry();
+                if (popup->geometry().right() > avail.right())
+                    popup->move(qMax(avail.left(), avail.right() - width + 1), popup->y());
+            }
+        }
+    };
+    if (QAbstractItemModel *cm = completer->completionModel()) {
+        connect(cm, &QAbstractItemModel::modelReset, completer, updatePopupWidth);
+        connect(cm, &QAbstractItemModel::rowsInserted, completer, updatePopupWidth);
+        connect(cm, &QAbstractItemModel::rowsRemoved, completer, updatePopupWidth);
+        connect(cm, &QAbstractItemModel::layoutChanged, completer, updatePopupWidth);
+    }
+    updatePopupWidth();
     connect(completer, qOverload<const QString &>(&QCompleter::activated), this,
             [this](const QString &text) { commit(text.trimmed()); });
     m_edit->setCompleter(completer);
