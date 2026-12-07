@@ -318,6 +318,7 @@ void ConsolePanel::appendAutomation(const QString &line, const QString &level)
     const QColor marker = Theme::color(QStringLiteral("automationLog"));
     appendLine(QStringLiteral("⚙"), marker, line, LogLevel::color(level));
     noticeInTerminal(QStringLiteral("⚙ ") + line);
+    emit automationShown(line, level);
 }
 
 QHash<QString, QRgb> ConsolePanel::currentLogColors()

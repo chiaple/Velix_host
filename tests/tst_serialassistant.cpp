@@ -90,6 +90,37 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!timer->isChecked(), 3000);
         QVERIFY(shownText(&tile).contains(QStringLiteral("定时发送已停止")));
     }
+
+    void automationLogsAndToggle()
+    {
+        ConsolePanel console;
+        SerialAssistantTile tile(QStringLiteral("串口助手"), &console);
+
+        // 默认开启显示流程日志：带 ⚙ 标记显示
+        QAction *showAuto = action(&tile, QStringLiteral("显示流程日志"));
+        QVERIFY(showAuto);
+        QVERIFY(showAuto->isChecked());
+        console.appendAutomation(QStringLiteral("开始流程「固件更新」"));
+        console.appendAutomation(QStringLiteral("Flash 升级完成"), QStringLiteral("success"));
+        const QString first = shownText(&tile);
+        QVERIFY2(first.contains(QStringLiteral("⚙ 开始流程「固件更新」")), qPrintable(first));
+        QVERIFY2(first.contains(QStringLiteral("⚙ Flash 升级完成")), qPrintable(first));
+
+        // 关掉开关后不再追加流程日志，收发照常
+        showAuto->setChecked(false);
+        console.appendAutomation(QStringLiteral("这条不显示"));
+        console.appendSent(QStringLiteral("AT"));
+        const QString second = shownText(&tile);
+        QVERIFY(!second.contains(QStringLiteral("这条不显示")));
+        QVERIFY(second.contains(QStringLiteral("→ AT")));
+
+        // 保存与恢复配置
+        const QJsonObject saved = tile.toJson();
+        QCOMPARE(saved.value("settings").toObject().value("showAutomation").toBool(true), false);
+        SerialAssistantTile restored(QStringLiteral("串口助手"), &console);
+        restored.loadJson(saved);
+        QVERIFY(!action(&restored, QStringLiteral("显示流程日志"))->isChecked());
+    }
 };
 
 QTEST_MAIN(TestSerialAssistant)

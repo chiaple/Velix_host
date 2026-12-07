@@ -44,13 +44,14 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;  // 输入框里 ↑ / ↓ 翻发送记录
 
 private:
-    // 要显示的一段：收到的、发出去的、提示
-    enum class Kind { Received, Sent, Info };
-    void queue(Kind kind, const QString &text, bool lineEnded);
+    // 要显示的一段：收到的、发出去的、自动化日志、提示
+    enum class Kind { Received, Sent, Automation, Info };
+    void queue(Kind kind, const QString &text, bool lineEnded, const QString &level = QString());
     void flush();  // 攒了一会儿(30 ms)一起写进文字框，数据很快时不至于每来一段就重排一次
     void onReceivedText(const QString &text, bool lineEnded);
     void onReceivedBytes(const QByteArray &data);
     void onSent(const QString &line);
+    void onAutomation(const QString &line, const QString &level);
     bool buildData(QByteArray *data, QString *shown, QString *error) const;
     void send();
     void sendTimed();
@@ -66,6 +67,7 @@ private:
     QPlainTextEdit *m_view;
     QPushButton *m_hexView;
     QAction *m_timestamp;
+    QAction *m_showAutomation;
     QLineEdit *m_input;
     QAction *m_hexSend;
     QComboBox *m_lineEnding;
@@ -87,6 +89,7 @@ private:
         Kind kind;
         QString text;
         bool lineEnded;
+        QString level;
     };
     QList<Piece> m_pending;
     bool m_atLineStart = true;  // 文字框最后一行是空的(下一段要先写时间戳)

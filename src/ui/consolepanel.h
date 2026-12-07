@@ -126,6 +126,7 @@ signals:
     void receivedTextShown(const QString &text, bool lineEnded);
     void receivedBytesShown(const QByteArray &data);
     void sentShown(const QString &line);
+    void automationShown(const QString &line, const QString &level);
     void sentBytesCounted(qsizetype bytes);
     void sendFileRequested(const QString &fileId);  // 从「文件」菜单里选了一个
     void sendCommandRequested(const QString &commandId);  // 从「指令」菜单里选了一条

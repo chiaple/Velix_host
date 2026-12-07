@@ -23,6 +23,7 @@
 #include "data/commandstore.h"
 #include "ui/consolepanel.h"
 #include "ui/lineending.h"
+#include "ui/loglevel.h"
 #include "ui/sendmenus.h"
 #include "ui/theme.h"
 
@@ -70,6 +71,10 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     m_timestamp = new QAction(tr("显示时间戳"), this);
     m_timestamp->setCheckable(true);
     m_timestamp->setToolTip(tr("每行前显示接收时间"));
+    m_showAutomation = new QAction(tr("显示流程日志"), this);
+    m_showAutomation->setCheckable(true);
+    m_showAutomation->setChecked(true);
+    m_showAutomation->setToolTip(tr("在收发记录中同步显示自动化流程日志(⚙)"));
     m_hexSend = new QAction(tr("十六进制发送"), this);
     m_hexSend->setCheckable(true);
     m_hexSend->setToolTip(tr("按十六进制解析输入内容，例如 AA 55 01 或 0xAA,0x55；不追加行尾"));
@@ -149,6 +154,7 @@ SerialAssistantTile::SerialAssistantTile(const QString &title, ConsolePanel *con
     connect(console, &ConsolePanel::receivedTextShown, this, &SerialAssistantTile::onReceivedText);
     connect(console, &ConsolePanel::receivedBytesShown, this, &SerialAssistantTile::onReceivedBytes);
     connect(console, &ConsolePanel::sentShown, this, &SerialAssistantTile::onSent);
+    connect(console, &ConsolePanel::automationShown, this, &SerialAssistantTile::onAutomation);
     connect(console, &ConsolePanel::sentBytesCounted, this, [this](qsizetype bytes) {
         m_txBytes += bytes;
         updateCounters();
@@ -162,6 +168,7 @@ void SerialAssistantTile::fillSettingsMenu(QMenu *menu)
 {
     menu->clear();
     menu->addAction(m_timestamp);
+    menu->addAction(m_showAutomation);
     menu->addAction(m_hexSend);
     menu->addSeparator();
     menu->addAction(m_timerOn);
@@ -202,9 +209,15 @@ void SerialAssistantTile::onSent(const QString &line)
     queue(Kind::Sent, line, true);
 }
 
-void SerialAssistantTile::queue(Kind kind, const QString &text, bool lineEnded)
+void SerialAssistantTile::onAutomation(const QString &line, const QString &level)
 {
-    m_pending.append({kind, text, lineEnded});
+    if (m_showAutomation->isChecked())
+        queue(Kind::Automation, line, true, level);
+}
+
+void SerialAssistantTile::queue(Kind kind, const QString &text, bool lineEnded, const QString &level)
+{
+    m_pending.append({kind, text, lineEnded, level});
     if (m_pending.size() > 2000)
         m_pending.remove(0, m_pending.size() - 2000);  // 显示不过来的丢掉最早的(数据本身照常收)
     if (!m_flushTimer->isActive())
@@ -224,6 +237,8 @@ void SerialAssistantTile::flush()
     time.setForeground(Theme::color(QStringLiteral("consoleTime")));
     QTextCharFormat sent;
     sent.setForeground(Theme::color(QStringLiteral("consoleSent")));
+    QTextCharFormat autoMarker;
+    autoMarker.setForeground(Theme::color(QStringLiteral("automationLog")));
     QTextCharFormat info;
     info.setForeground(Theme::color(QStringLiteral("infoLog")));
 
@@ -232,7 +247,7 @@ void SerialAssistantTile::flush()
     cursor.beginEditBlock();
     const bool stamp = m_timestamp->isChecked();
     for (const Piece &piece : std::as_const(m_pending)) {
-        // 发出去的单独一行：上一行没结束先换行
+        // 发出去的、自动化日志单独一行：上一行没结束先换行
         if (piece.kind != Kind::Received && !m_atLineStart) {
             cursor.insertText(QStringLiteral("\n"), plain);
             m_atLineStart = true;
@@ -241,10 +256,16 @@ void SerialAssistantTile::flush()
             continue;
         if (m_atLineStart && stamp && !piece.text.isEmpty())
             cursor.insertText(QTime::currentTime().toString(QStringLiteral("[HH:mm:ss.zzz] ")), time);
-        if (piece.kind == Kind::Sent)
+        if (piece.kind == Kind::Sent) {
             cursor.insertText(QStringLiteral("→ ") + piece.text, sent);
-        else
+        } else if (piece.kind == Kind::Automation) {
+            cursor.insertText(QStringLiteral("⚙ "), autoMarker);
+            QTextCharFormat body;
+            body.setForeground(LogLevel::color(piece.level));
+            cursor.insertText(piece.text, body);
+        } else {
             cursor.insertText(piece.text, piece.kind == Kind::Info ? info : plain);
+        }
         m_atLineStart = false;
         if (piece.lineEnded) {
             cursor.insertText(QStringLiteral("\n"), plain);
@@ -425,6 +446,7 @@ QJsonObject SerialAssistantTile::saveSettings() const
 {
     return {{"hexView", m_hexView->isChecked()},
             {"timestamp", m_timestamp->isChecked()},
+            {"showAutomation", m_showAutomation->isChecked()},
             {"hexSend", m_hexSend->isChecked()},
             {"lineEnding", QString::fromLatin1(m_lineEnding->currentData().toByteArray())},
             {"timerMs", m_timerMs},
@@ -436,6 +458,7 @@ void SerialAssistantTile::loadSettings(const QJsonObject &settings)
 {
     m_hexView->setChecked(settings.value("hexView").toBool(false));
     m_timestamp->setChecked(settings.value("timestamp").toBool(false));
+    m_showAutomation->setChecked(settings.value("showAutomation").toBool(true));
     m_hexSend->setChecked(settings.value("hexSend").toBool(false));
     if (settings.contains("lineEnding")) {
         const int index = m_lineEnding->findData(settings.value("lineEnding").toString().toLatin1());
