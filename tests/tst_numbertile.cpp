@@ -21,6 +21,7 @@
 #include "data/channelstore.h"
 #include "ui/indicatortile.h"
 #include "ui/numbertile.h"
+#include "ui/variablecompleter.h"
 #include "ui/flowstatustile.h"
 #include "ui/helptext.h"
 
@@ -255,13 +256,30 @@ void TestNumberTile::completesFileTagsAndChoices()
     QCOMPARE(completer->caseSensitivity(), Qt::CaseInsensitive);
     QCOMPARE(completer->filterMode(), Qt::MatchContains);
 
-    auto *model = qobject_cast<QStringListModel *>(completer->model());
+    QAbstractItemModel *model = completer->model();
     QVERIFY(model);
-    const QStringList list = model->stringList();
-    QVERIFY(list.contains(QStringLiteral("AUTO")));
-    QVERIFY(list.contains(QStringLiteral("SAFE")));
-    QVERIFY(list.contains(QStringLiteral("039c")));
-    QVERIFY(list.contains(QStringLiteral("28A_eeprom.bin")));
+    auto findEntry = [&](const QString &value, const QString &kind) -> QModelIndex {
+        for (int r = 0; r < model->rowCount(); ++r) {
+            const QModelIndex idx = model->index(r, 0);
+            if (idx.data(Qt::DisplayRole).toString() == value
+                && idx.data(VariableCompleter::KindRole).toString() == kind)
+                return idx;
+        }
+        return {};
+    };
+    QVERIFY(findEntry(QStringLiteral("AUTO"), QStringLiteral("choice")).isValid());
+    QVERIFY(findEntry(QStringLiteral("SAFE"), QStringLiteral("choice")).isValid());
+
+    const QModelIndex tagIdx = findEntry(QStringLiteral("039c"), QStringLiteral("tag"));
+    QVERIFY(tagIdx.isValid());
+    QCOMPARE(tagIdx.data(Qt::EditRole).toString(), QStringLiteral("039c"));  // 填入的仍是纯值
+    QCOMPARE(tagIdx.data(VariableCompleter::DetailRole).toString(), QStringLiteral("28A_eeprom.bin"));
+    QVERIFY(tagIdx.data(Qt::ToolTipRole).toString().contains(QStringLiteral("标签：039c")));
+    QVERIFY(tagIdx.data(Qt::ToolTipRole).toString().contains(QStringLiteral("28A_eeprom.bin")));
+
+    const QModelIndex fileIdx = findEntry(QStringLiteral("28A_eeprom.bin"), QStringLiteral("file"));
+    QVERIFY(fileIdx.isValid());
+    QCOMPARE(fileIdx.data(VariableCompleter::DetailRole).toString(), QStringLiteral("039c"));
 
     // 选中联想项立即更新共享变量
     emit completer->activated(QStringLiteral("039c"));
@@ -275,14 +293,16 @@ void TestNumberTile::completesFileTagsAndChoices()
     edit->resize(100, 24);
     completer = edit->completer();
     QVERIFY(completer);
-    model = qobject_cast<QStringListModel *>(completer->model());
+    model = completer->model();
     QVERIFY(model);
-    QVERIFY(model->stringList().contains(QStringLiteral("7583")));
-    QVERIFY(model->stringList().contains(flash.name));
+    QVERIFY(findEntry(QStringLiteral("7583"), QStringLiteral("tag")).isValid());
+    QVERIFY(findEntry(flash.name, QStringLiteral("file")).isValid());
     completer->setCompletionPrefix(QStringLiteral("28A测试"));
     QVERIFY(completer->popup());
     QVERIFY(completer->popup()->minimumWidth() > edit->width());
-    QCOMPARE(completer->completionModel()->index(0, 0).data(Qt::ToolTipRole).toString(), flash.name);
+    const QString tip = completer->completionModel()->index(0, 0).data(Qt::ToolTipRole).toString();
+    QVERIFY(tip.contains(flash.name));
+    QVERIFY(tip.contains(QStringLiteral("7583")));
 }
 
 void TestNumberTile::flowStatusFollowsRunner()
