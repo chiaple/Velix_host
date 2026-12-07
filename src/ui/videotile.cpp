@@ -1354,7 +1354,7 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     updateFavoriteButton();
     if (m_picker && !m_picker->isHidden())
         refreshFileList();  // 列表开着：标记跟着换
-    m_ratioRequested = false;
+    m_ratioSize = QSize();
     m_mediaOpened = false;
     m_guiNullFrameLogged = false;
     {
@@ -1472,8 +1472,10 @@ void VideoTile::frameReady()
         static_cast<VideoPicker *>(m_picker)->setLayer(m_state->pickerLayer, m_state->pickerOffset);
     }
     m_surface->update();
-    if (!m_ratioRequested && source.isValid()) {
-        m_ratioRequested = true;
+    // 画面大小变了就按新的比例调一次。不能只调一次：换视频时上一个视频的最后一帧可能还在后台转换，
+    // 换完才送到，按它调了比例，新视频的画面来了就不会再调(有时自适应、有时不会)
+    if (source.isValid() && source != m_ratioSize) {
+        m_ratioSize = source;
         requestRatio();
     }
 }

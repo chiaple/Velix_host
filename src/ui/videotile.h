@@ -164,7 +164,7 @@ private:
     QString m_sourceLabel;  // 显示的名字
     bool m_autoplay = false;
     bool m_seeking = false;
-    bool m_ratioRequested = false;
+    QSize m_ratioSize;  // 按哪个画面大小调过比例(换视频时清空)
     bool m_ratioOnShow = false;
     bool m_mediaOpened = false;  // 这个视频打开后的处理做过了  // 要调比例时控件还没显示：显示后再调
     bool m_guiNullFrameLogged = false;

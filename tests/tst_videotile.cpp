@@ -337,6 +337,31 @@ void TestVideoTile::playsFileAreaVideo()
         files.setFavorite(QStringLiteral("f2"), false);
     }
 
+    // 换成大小不一样的视频(竖的 48×64)：比例跟着新视频调，不会停在上一个视频的比例上
+    {
+        const QString portrait = dir.filePath(QStringLiteral("portrait.mp4"));
+        QProcess make;
+        make.start(ffmpeg, {"-v", "error", "-f", "lavfi", "-i", "testsrc=size=48x64:rate=30:duration=1",
+                            "-pix_fmt", "yuv420p", portrait});
+        QVERIFY(make.waitForFinished(30000));
+        QCOMPARE(make.exitCode(), 0);
+        FileEntry entry3;
+        entry3.id = QStringLiteral("f3");
+        entry3.name = QStringLiteral("竖屏录像");
+        entry3.path = portrait;
+        files.add(entry3);
+        tile.show();  // 藏着时比例等显示出来再调
+        player->play();
+        QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
+        tile.loadSettings({{"play", QJsonObject{{"file", "竖屏录像"}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(tile.aspectLock(), 48.0 / 64.0, 5000);
+        QCOMPARE(ratio.last().first().toDouble(), 48.0 / 64.0);
+        // 再换回横的
+        tile.loadSettings({{"play", QJsonObject{{"file", "测试录像"}}}});
+        QTRY_COMPARE_WITH_TIMEOUT(tile.aspectLock(), 64.0 / 48.0, 5000);
+        files.remove(files.indexOf(QStringLiteral("f3")));
+    }
+
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频
     FileStore later;
     ExposedVideoTile restored(QStringLiteral("视频"), &later);
