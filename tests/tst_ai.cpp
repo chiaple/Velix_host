@@ -1114,6 +1114,25 @@ private slots:
         QVERIFY(overview.ok);
         QVERIFY(overview.output.contains(QStringLiteral("握手测试")));
         QVERIFY(overview.output.contains(QStringLiteral("TARGET_V")));
+        // 收藏的文件 AI 看得到，也能用 update_file 收藏 / 取消
+        {
+            FileEntry clip;
+            clip.id = QStringLiteral("clip1");
+            clip.name = QStringLiteral("录像");
+            clip.path = QStringLiteral("/tmp/clip.mp4");
+            clip.favorite = true;
+            files.add(clip);
+            const auto listed = Ai::executeTool({QStringLiteral("c6b"), QStringLiteral("get_automation_overview"), {}}, host);
+            QVERIFY2(listed.output.contains(QStringLiteral("[clip1] ★ 录像")), qPrintable(listed.output));
+            QVERIFY(listed.output.contains(QStringLiteral(", favorite")));
+            QVERIFY(Ai::executeTool({QStringLiteral("c6c"), QStringLiteral("manage_files_and_recording"),
+                                     QJsonObject{{QStringLiteral("action"), QStringLiteral("update_file")},
+                                                 {QStringLiteral("id"), QStringLiteral("clip1")},
+                                                 {QStringLiteral("favorite"), false}}},
+                                    host).ok);
+            QVERIFY(!files.at(files.indexOf(QStringLiteral("clip1"))).favorite);
+            files.remove(files.indexOf(QStringLiteral("clip1")));
+        }
 
         const auto ch = Ai::executeTool({QStringLiteral("c7"), QStringLiteral("get_channels"), {}}, host);
         QVERIFY(ch.ok);

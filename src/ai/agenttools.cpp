@@ -509,6 +509,7 @@ QList<ToolSpec> defaultTools()
                 {QStringLiteral("folder"), stringProp(QStringLiteral("File area folder path"))},
                 {QStringLiteral("parent_folder"), stringProp(QStringLiteral("Parent folder path"))},
                 {QStringLiteral("tags"), arrProp(QStringLiteral("String tags array"))},
+                {QStringLiteral("favorite"), boolProp(QStringLiteral("For update_file: mark / unmark the file as a favorite (shown with a star; favorites come first in the video tile's list)"))},
                 {QStringLiteral("protocol"), stringProp(QStringLiteral("Transfer protocol: raw | xmodem | ymodem | stm32isp | programmer"))},
                 {QStringLiteral("channels"), arrProp(QStringLiteral("For export_csv: optional array of channel indices or names (omit = all)"))},
                 {QStringLiteral("first_frame"), intProp(QStringLiteral("For export_csv: optional start frame"))},
@@ -852,9 +853,15 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
         } else {
             for (int i = 0; i < host.files->count(); ++i) {
                 const FileEntry &fe = host.files->at(i);
-                out.append(QStringLiteral("- [%1] %2 (folder:%3, tags:%4, path:%5)")
-                               .arg(fe.id, fe.name, fe.folder.isEmpty() ? QStringLiteral("-") : fe.folder,
-                                    fe.tags.join(QStringLiteral(", ")), fe.path));
+                QString extra;
+                if (fe.favorite)
+                    extra += QStringLiteral(", favorite");
+                if (!fe.remote.isEmpty())
+                    extra += QStringLiteral(", online:%1").arg(fe.remote);
+                out.append(QStringLiteral("- [%1] %2%3 (folder:%4, tags:%5, path:%6%7)")
+                               .arg(fe.id, fe.favorite ? QStringLiteral("★ ") : QString(), fe.name,
+                                    fe.folder.isEmpty() ? QStringLiteral("-") : fe.folder,
+                                    fe.tags.join(QStringLiteral(", ")), fe.path, extra));
             }
         }
         return {true, out.join(QLatin1Char('\n'))};
@@ -1588,6 +1595,7 @@ ToolResult executeTool(const ToolCall &call, const ToolHost &host)
                 if (args.contains(QStringLiteral("name"))) fe.name = args.value(QStringLiteral("name")).toString();
                 if (args.contains(QStringLiteral("path"))) fe.path = args.value(QStringLiteral("path")).toString();
                 if (args.contains(QStringLiteral("folder"))) fe.folder = args.value(QStringLiteral("folder")).toString();
+                if (args.contains(QStringLiteral("favorite"))) fe.favorite = args.value(QStringLiteral("favorite")).toBool();
                 if (args.contains(QStringLiteral("tags"))) {
                     fe.tags.clear();
                     for (const QJsonValue &v : args.value(QStringLiteral("tags")).toArray())
