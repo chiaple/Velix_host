@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QUuid>
 
+#include <limits>
 #include <memory>
 
 #include "comm/remotefs.h"
@@ -19,9 +20,12 @@ namespace {
 constexpr qint64 kChunkBytes = 128LL * 1024;
 constexpr qint64 kHighWaterBytes = 512LL * 1024;
 constexpr int kMaxHeaderBytes = 64 * 1024;
-// 在线文件：每次向在线位置读 1 MB；发给浏览器还没发出去的超过 2 MB 就先不读
+// 在线文件：按 1 MB 对齐分块缓存并向前预读，最多同时在途 2 块、向前预读 8 块(8 MB)，每文件最多缓存 24 块(24 MB)
 constexpr qint64 kRemoteBlockBytes = 1024LL * 1024;
-constexpr qint64 kRemoteHighWaterBytes = 2LL * 1024 * 1024;
+constexpr qint64 kRemoteHighWaterBytes = 4LL * 1024 * 1024;
+constexpr int kRemotePrefetchBlocks = 8;
+constexpr int kRemoteMaxInFlight = 2;
+constexpr int kRemoteCacheBlocks = 24;
 
 // 解析 Range 头。返回 false 表示超出范围(416)
 bool parseRange(const QByteArray &rangeHeader, qint64 totalSize, qint64 *start, qint64 *end, bool *hasRange)
@@ -345,10 +349,70 @@ void LocalMediaServer::processHttpRequest(QTcpSocket *socket, const QByteArray &
 
 struct LocalMediaServer::RemoteSource
 {
+    struct CachedBlock
+    {
+        QByteArray data;
+        quint64 lastUse = 0;
+    };
+
     QString connectionId;
     QString path;
     QPointer<RemoteFs> fs;
+    QMetaObject::Connection fsConn;
     qint64 total = -1;  // 第一次读到之后记下
+    bool probing = false;
+    quint64 probeTag = 0;
+
+    // 按块号(offset / kRemoteBlockBytes)缓存已读的完整块，LRU 淘汰
+    QHash<qint64, CachedBlock> cache;
+    quint64 useTick = 0;
+    // 正在读取的块：blockIndex -> tag，以及 tag -> blockIndex
+    QHash<qint64, quint64> inFlight;
+    QHash<quint64, qint64> tagToBlock;
+    // 等着拿到 total 后才能发 HTTP 头的连接
+    QList<std::function<void(const QString &)>> probeWaiters;
+    // 正在向 socket 写数据的活跃流(块到齐或出错时通知它们继续)
+    using PumpCallback = std::function<void(qint64, const QString &)>;
+    QList<std::weak_ptr<PumpCallback>> activePumps;
+
+    void touch(qint64 block)
+    {
+        auto it = cache.find(block);
+        if (it != cache.end())
+            it->lastUse = ++useTick;
+    }
+
+    void put(qint64 block, const QByteArray &data)
+    {
+        cache.insert(block, CachedBlock{data, ++useTick});
+        while (cache.size() > kRemoteCacheBlocks) {
+            qint64 oldestKey = -1;
+            quint64 oldestTick = std::numeric_limits<quint64>::max();
+            for (auto it = cache.cbegin(); it != cache.cend(); ++it) {
+                if (it->lastUse < oldestTick) {
+                    oldestTick = it->lastUse;
+                    oldestKey = it.key();
+                }
+            }
+            if (oldestKey < 0)
+                break;
+            cache.remove(oldestKey);
+        }
+    }
+
+    void notifyPumps(qint64 block, const QString &error)
+    {
+        QList<std::shared_ptr<PumpCallback>> live;
+        live.reserve(activePumps.size());
+        for (int i = activePumps.size() - 1; i >= 0; --i) {
+            if (auto cb = activePumps.at(i).lock())
+                live.append(std::move(cb));
+            else
+                activePumps.removeAt(i);
+        }
+        for (const auto &cb : live)
+            (*cb)(block, error);
+    }
 };
 
 QString LocalMediaServer::urlForRemote(const QString &remoteRef)
@@ -374,12 +438,75 @@ QString LocalMediaServer::urlForRemote(const QString &remoteRef)
     return QStringLiteral("http://127.0.0.1:%1/%2/%3/%4").arg(p).arg(m_sessionToken, token, encodedName);
 }
 
+bool LocalMediaServer::ensureRemoteFs(const std::shared_ptr<RemoteSource> &source)
+{
+    if (!source->fs) {
+        if (!m_remoteOpener)
+            return false;
+        source->fs = m_remoteOpener(source->connectionId, this);
+        if (!source->fs)
+            return false;
+        source->inFlight.clear();
+        source->tagToBlock.clear();
+        source->probing = false;
+        source->fsConn = connect(source->fs, &RemoteFs::rangeRead, this,
+                                 [source](quint64 tag, const QByteArray &data, qint64 total, const QString &error) {
+            if (source->probing && tag == source->probeTag) {
+                source->probing = false;
+                if (error.isEmpty() && total >= 0) {
+                    source->total = total;
+                    if (total > 0) {
+                        const qint64 expected0 = qMin(kRemoteBlockBytes, total);
+                        if (data.size() == expected0)
+                            source->put(0, data);
+                    }
+                }
+                const auto waiters = std::move(source->probeWaiters);
+                source->probeWaiters.clear();
+                for (const auto &w : waiters)
+                    w(error);
+                return;
+            }
+            const auto it = source->tagToBlock.find(tag);
+            if (it == source->tagToBlock.end())
+                return;
+            const qint64 block = it.value();
+            source->tagToBlock.erase(it);
+            source->inFlight.remove(block);
+            if (!error.isEmpty() || data.isEmpty()) {
+                source->notifyPumps(block, error.isEmpty() ? QStringLiteral("empty") : error);
+                return;
+            }
+            source->put(block, data);
+            source->notifyPumps(block, QString());
+        });
+    }
+    return true;
+}
+
+bool LocalMediaServer::requestRemoteBlock(const std::shared_ptr<RemoteSource> &source, qint64 block, bool demand)
+{
+    if (!source->fs || source->total <= 0 || block < 0)
+        return false;
+    const qint64 offset = block * kRemoteBlockBytes;
+    if (offset >= source->total)
+        return false;
+    if (source->cache.contains(block) || source->inFlight.contains(block))
+        return false;
+    if (!demand && source->inFlight.size() >= kRemoteMaxInFlight)
+        return false;
+    const qint64 len = qMin(kRemoteBlockBytes, source->total - offset);
+    const quint64 tag = m_nextTag++;
+    source->inFlight.insert(block, tag);
+    source->tagToBlock.insert(tag, block);
+    source->fs->readRange(source->path, offset, len, tag);
+    return true;
+}
+
 void LocalMediaServer::serveRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,
                                    const std::shared_ptr<RemoteSource> &source)
 {
-    if (!source->fs && m_remoteOpener)
-        source->fs = m_remoteOpener(source->connectionId, this);
-    if (!source->fs) {
+    if (!ensureRemoteFs(source)) {
         sendErrorResponse(socket, 404, "Not Found");
         return;
     }
@@ -387,25 +514,22 @@ void LocalMediaServer::serveRemote(QTcpSocket *socket, const QByteArray &method,
         streamRemote(socket, method, rangeHeader, source);
         return;
     }
-    // 还不知道文件多大：先读 1 字节，回复里带着总大小
-    const quint64 tag = m_nextTag++;
+    // 还不知道文件多大：直接顺手读第 0 块(1 MB)，同时拿到总大小并缓存开头，省掉一次往返
     QPointer<QTcpSocket> guard(socket);
-    auto connection = std::make_shared<QMetaObject::Connection>();
-    *connection = connect(source->fs, &RemoteFs::rangeRead, socket,
-                          [=, this](quint64 got, const QByteArray &, qint64 total, const QString &error) {
-        if (got != tag)
-            return;
-        disconnect(*connection);
+    source->probeWaiters.append([=, this](const QString &error) {
         if (!guard)
             return;
-        if (!error.isEmpty() || total < 0) {
+        if (!error.isEmpty() || source->total < 0) {
             sendErrorResponse(guard, error.isEmpty() ? 502 : 404, error.isEmpty() ? "Bad Gateway" : "Not Found");
             return;
         }
-        source->total = total;
         streamRemote(guard, method, rangeHeader, source);
     });
-    source->fs->readRange(source->path, 0, 1, tag);
+    if (!source->probing) {
+        source->probing = true;
+        source->probeTag = m_nextTag++;
+        source->fs->readRange(source->path, 0, kRemoteBlockBytes, source->probeTag);
+    }
 }
 
 void LocalMediaServer::streamRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,
@@ -439,47 +563,63 @@ void LocalMediaServer::streamRemote(QTcpSocket *socket, const QByteArray &method
         return;
     }
 
-    // 一块一块地从在线位置读：浏览器那边还没收完的不多了才读下一块
+    // 从块缓存往 socket 写，同时在后台预读后面的块，避免每 1 MB 都停下来等网络往返
     struct Pump
     {
         qint64 offset = 0;
         qint64 end = 0;
-        quint64 tag = 0;
-        bool pending = false;
+        qint64 waitingBlock = -1;
     };
     auto pump = std::make_shared<Pump>();
     pump->offset = start;
     pump->end = end;
     QPointer<QTcpSocket> guard(socket);
-    QPointer<RemoteFs> fs = source->fs;
-    const QString path = source->path;
-    auto more = [=, this] {
-        if (!guard || !fs || guard->state() != QAbstractSocket::ConnectedState || pump->pending)
+
+    auto step = std::make_shared<RemoteSource::PumpCallback>();
+    *step = [guard, pump, source, this](qint64 eventBlock, const QString &error) {
+        if (!guard || guard->state() != QAbstractSocket::ConnectedState)
             return;
+        if (!error.isEmpty()) {
+            if (eventBlock == pump->waitingBlock)
+                guard->abort();  // 已经发了响应头：只能断开，播放器会重试或报错
+            return;
+        }
+        while (guard && guard->state() == QAbstractSocket::ConnectedState
+               && pump->offset <= pump->end && guard->bytesToWrite() < kRemoteHighWaterBytes) {
+            const qint64 block = pump->offset / kRemoteBlockBytes;
+            const auto it = source->cache.constFind(block);
+            if (it == source->cache.constEnd()) {
+                pump->waitingBlock = block;
+                requestRemoteBlock(source, block, true);
+                break;
+            }
+            source->touch(block);
+            const QByteArray &blk = it->data;
+            const qint64 inBlockOffset = pump->offset - block * kRemoteBlockBytes;
+            const qint64 avail = blk.size() - inBlockOffset;
+            if (avail <= 0) {
+                guard->abort();
+                return;
+            }
+            const qint64 take = qMin(avail, pump->end - pump->offset + 1);
+            guard->write(blk.constData() + inBlockOffset, take);
+            pump->offset += take;
+            pump->waitingBlock = -1;
+        }
         if (pump->offset > pump->end) {
             guard->disconnectFromHost();
             return;
         }
-        if (guard->bytesToWrite() >= kRemoteHighWaterBytes)
-            return;
-        pump->pending = true;
-        pump->tag = m_nextTag++;
-        fs->readRange(path, pump->offset, qMin(kRemoteBlockBytes, pump->end - pump->offset + 1), pump->tag);
-    };
-    connect(fs, &RemoteFs::rangeRead, socket, [=](quint64 tag, const QByteArray &data, qint64, const QString &error) {
-        if (tag != pump->tag || !pump->pending)
-            return;
-        pump->pending = false;
-        if (!guard)
-            return;
-        if (!error.isEmpty() || data.isEmpty()) {
-            guard->abort();  // 已经发了响应头：只能断开，浏览器会重试或报错
-            return;
+        // 向前预读：趁播放器还在消费前面的数据，提前把后面几块拉进缓存
+        if (source->total > 0) {
+            const qint64 baseBlock = pump->offset / kRemoteBlockBytes;
+            const qint64 maxBlock = qMin((source->total - 1) / kRemoteBlockBytes, pump->end / kRemoteBlockBytes);
+            const qint64 limit = qMin(maxBlock, baseBlock + kRemotePrefetchBlocks);
+            for (qint64 b = baseBlock; b <= limit && source->inFlight.size() < kRemoteMaxInFlight; ++b)
+                requestRemoteBlock(source, b, false);
         }
-        guard->write(data);
-        pump->offset += data.size();
-        more();
-    });
-    connect(socket, &QTcpSocket::bytesWritten, socket, [more](qint64) { more(); });
-    more();
+    };
+    source->activePumps.append(step);
+    connect(socket, &QTcpSocket::bytesWritten, socket, [step](qint64) { (*step)(-1, QString()); });
+    (*step)(-1, QString());
 }

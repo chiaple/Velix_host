@@ -145,6 +145,7 @@ struct RemoteRangeResult
     int status = 0;
     QByteArray errorBody;
     QString networkError;  // 连不上之类(status 为 0)
+    QUrl finalUrl;         // 跟过重定向后的最终地址(没重定向时为空)
     bool ok() const { return networkError.isEmpty() && (status == 200 || status == 206 || status == 416); }
 };
 void remoteHttpRange(QNetworkAccessManager *net, QNetworkRequest request, const QByteArray &verb, qint64 offset,

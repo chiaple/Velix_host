@@ -41,6 +41,8 @@ private:
     void handleConnection();
     void processHttpRequest(QTcpSocket *socket, const QByteArray &rawHeaders);
     struct RemoteSource;
+    bool ensureRemoteFs(const std::shared_ptr<RemoteSource> &source);
+    bool requestRemoteBlock(const std::shared_ptr<RemoteSource> &source, qint64 block, bool demand);
     void serveRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,
                      const std::shared_ptr<RemoteSource> &source);
     void streamRemote(QTcpSocket *socket, const QByteArray &method, const QByteArray &rangeHeader,

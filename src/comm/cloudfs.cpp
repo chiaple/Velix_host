@@ -549,6 +549,8 @@ void CloudFs::readRange(const QString &path, qint64 offset, qint64 length, quint
                     return;
                 }
                 auto keep = std::move(*attempt);
+                if (result.ok() && result.finalUrl.isValid())
+                    m_rangeUrls.insert(remote, CachedRangeUrl{result.finalUrl, QDateTime::currentDateTimeUtc().addSecs(180)});
                 QString e;
                 if (!result.networkError.isEmpty())
                     e = result.networkError;
@@ -558,6 +560,28 @@ void CloudFs::readRange(const QString &path, qint64 offset, qint64 length, quint
             });
         });
     };
+
+    const auto cached = m_rangeUrls.constFind(remote);
+    if (cached != m_rangeUrls.constEnd() && cached->expires > QDateTime::currentDateTimeUtc()) {
+        remoteHttpRange(m_net, request(cached->url, false), "GET", offset, length, this, [=, this](const RemoteRangeResult &result) {
+            if (result.status == 401 || result.status == 403 || result.status == 404 || result.status == 410) {
+                // 临时签名链接过期或失效：清缓存后走原路径重新获取
+                m_rangeUrls.remove(remote);
+                (*attempt)(false);
+                return;
+            }
+            auto keep = std::move(*attempt);
+            if (result.ok() && result.finalUrl.isValid())
+                m_rangeUrls.insert(remote, CachedRangeUrl{result.finalUrl, QDateTime::currentDateTimeUtc().addSecs(180)});
+            QString e;
+            if (!result.networkError.isEmpty())
+                e = result.networkError;
+            else if (!result.ok())
+                e = errorMessage(result.status, result.errorBody);
+            emit rangeRead(tag, e.isEmpty() ? result.data : QByteArray(), result.total, e);
+        });
+        return;
+    }
     (*attempt)(false);
 }
 

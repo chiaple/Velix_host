@@ -382,11 +382,23 @@ QString runUpload(CloudFs &fs, const QString &local, const QString &remote)
 void TestCloudFs::readRangeFollowsRedirect()
 {
     FakeHttp http;
+    int redirectHits = 0;
+    bool expireSigned = false;
     http.handler = [&](const Request &r) -> Response {
-        if (r.target == "/api/me/drive/root:/v.mp4:/content" && r.header("authorization") == "Bearer T")
+        if (r.target == "/api/me/drive/root:/v.mp4:/content" && r.header("authorization") == "Bearer T") {
+            ++redirectHits;
             return {302, {}, "Location: " + http.base().toUtf8() + "/signed/v.mp4\r\n"};
-        if (r.target == "/signed/v.mp4" && r.header("authorization").isEmpty() && r.header("range") == "bytes=2-5")
-            return {206, "2345", "Content-Range: bytes 2-5/10\r\n"};
+        }
+        if (r.target == "/signed/v.mp4" && r.header("authorization").isEmpty()) {
+            if (expireSigned) {
+                expireSigned = false;
+                return {403, "expired", {}};
+            }
+            if (r.header("range") == "bytes=2-5")
+                return {206, "2345", "Content-Range: bytes 2-5/10\r\n"};
+            if (r.header("range") == "bytes=6-9")
+                return {206, "6789", "Content-Range: bytes 6-9/10\r\n"};
+        }
         return {404, {}, {}};
     };
     CloudFs fs(fakeProvider("onedrive", http), "cid", validToken().toString());
@@ -396,9 +408,26 @@ void TestCloudFs::readRangeFollowsRedirect()
     QCOMPARE(ranges.at(0).at(3).toString(), QString());
     QCOMPARE(ranges.at(0).at(1).toByteArray(), QByteArray("2345"));
     QCOMPARE(ranges.at(0).at(2).toLongLong(), qint64(10));
-    fs.readRange("/没有.mp4", 0, 4, 8);
+    QCOMPARE(redirectHits, 1);
+
+    // 紧接着读下一段：复用缓存的签名地址，不再多打一次 /content
+    fs.readRange("/v.mp4", 6, 4, 9);
     QTRY_COMPARE(ranges.size(), 2);
-    QCOMPARE(ranges.at(1).at(3).toString(), QStringLiteral("在线位置中不存在该路径"));
+    QCOMPARE(ranges.at(1).at(3).toString(), QString());
+    QCOMPARE(ranges.at(1).at(1).toByteArray(), QByteArray("6789"));
+    QCOMPARE(redirectHits, 1);
+
+    // 签名链接过期返回 403：自动清缓存并重新向 /content 拿新地址
+    expireSigned = true;
+    fs.readRange("/v.mp4", 2, 4, 10);
+    QTRY_COMPARE(ranges.size(), 3);
+    QCOMPARE(ranges.at(2).at(3).toString(), QString());
+    QCOMPARE(ranges.at(2).at(1).toByteArray(), QByteArray("2345"));
+    QCOMPARE(redirectHits, 2);
+
+    fs.readRange("/没有.mp4", 0, 4, 8);
+    QTRY_COMPARE(ranges.size(), 4);
+    QCOMPARE(ranges.at(3).at(3).toString(), QStringLiteral("在线位置中不存在该路径"));
 }
 
 void TestCloudFs::uploadGraph()

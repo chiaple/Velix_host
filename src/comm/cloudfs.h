@@ -59,7 +59,13 @@ private:
     QString m_siteUrl;
     QString m_drivePrefix;  // Graph：…/me/drive 或 …/sites/<id>/drive
     QNetworkAccessManager *m_net;
+    struct CachedRangeUrl
+    {
+        QUrl url;
+        QDateTime expires;
+    };
     QHash<QString, QString> m_ids;  // Google、Box：在线路径 → 编号
+    QHash<QString, CachedRangeUrl> m_rangeUrls;  // 重定向后的临时下载地址缓存，避免每块都多走一次 API
     QList<QPointer<QNetworkReply>> m_replies;
     QList<Done> m_waitingToken;
     bool m_refreshing = false;

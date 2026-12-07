@@ -547,10 +547,16 @@ void remoteHttpRange(QNetworkAccessManager *net, QNetworkRequest request, const 
                 chunk.remove(0, drop);
                 state->skip -= drop;
             }
+            if (state->result.data.isEmpty() && length > 0 && length <= 8 * 1024 * 1024)
+                state->result.data.reserve(int(length));
             state->result.data += chunk;
-            if (state->result.data.size() >= length) {
+            // 仅在服务器忽略 Range 返回整个文件(200)或超出请求长度时才提前中止；
+            // 正常的 206 让 reply 自然完成，保留 HTTP Keep-Alive 连接复用，避免每块重新握手 TCP / TLS
+            if ((state->whole && state->result.data.size() >= length) || state->result.data.size() > length) {
                 state->result.data.truncate(length);
                 state->result.status = 206;
+                if (hops > 0)
+                    state->result.finalUrl = req.url();
                 finish();
                 reply->abort();  // 够了：不再要剩下的
                 reply->deleteLater();
@@ -579,6 +585,8 @@ void remoteHttpRange(QNetworkAccessManager *net, QNetworkRequest request, const 
                 }
                 state->result.data += rest;
                 state->result.data.truncate(length);
+                if (hops > 0)
+                    state->result.finalUrl = req.url();
             } else if (status == 416) {
                 state->result.data.clear();  // 从文件末尾之后开始读：没有数据
             } else {

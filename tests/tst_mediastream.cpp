@@ -19,6 +19,7 @@ private slots:
     void initTestCase();
     void rangeRequests();
     void unknownConnection();
+    void cachesRemoteBlocks();
 
 private:
     QTemporaryDir m_dir;
@@ -96,6 +97,44 @@ void TestMediaStream::unknownConnection()
     std::unique_ptr<QNetworkReply> noFile(get(LocalMediaServer::instance()->urlForRemote(QStringLiteral("c1:/没有.mp4"))));
     QCOMPARE(noFile->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 404);
     QVERIFY(LocalMediaServer::instance()->urlForRemote(QStringLiteral("不合法")).isEmpty());
+}
+
+void TestMediaStream::cachesRemoteBlocks()
+{
+    auto reads = std::make_shared<std::atomic_int>(0);
+    class CountingRemote : public LocalDirRemote
+    {
+    public:
+        CountingRemote(const QString &root, std::shared_ptr<std::atomic_int> counter)
+            : LocalDirRemote(root), m_counter(std::move(counter)) {}
+        bool read(const QString &path, qint64 offset, qint64 length, QByteArray *data, qint64 *total,
+                  QString *error) override
+        {
+            m_counter->fetch_add(1);
+            return LocalDirRemote::read(path, offset, length, data, total, error);
+        }
+    private:
+        std::shared_ptr<std::atomic_int> m_counter;
+    };
+
+    const QString root = m_dir.path();
+    LocalMediaServer::instance()->setRemoteOpener([root, reads](const QString &id, QObject *parent) -> RemoteFs * {
+        if (id != QLatin1String("c_cache"))
+            return nullptr;
+        return new ThreadedRemoteFs([root, reads] {
+            return std::unique_ptr<BlockingRemote>(new CountingRemote(root, reads));
+        }, parent);
+    });
+    const QString url = LocalMediaServer::instance()->urlForRemote(QStringLiteral("c_cache:/视频.mp4"));
+    std::unique_ptr<QNetworkReply> first(get(url));
+    QCOMPARE(first->readAll(), m_content);
+    const int readsAfterFirst = reads->load();
+    QVERIFY(readsAfterFirst > 0);
+
+    // 3.5 MB 全部在 24 MB 缓存内：再次读取整文件或任意片段不该再发远端读取
+    std::unique_ptr<QNetworkReply> second(get(url, "bytes=500000-2200000"));
+    QCOMPARE(second->readAll(), m_content.mid(500000, 1700001));
+    QCOMPARE(reads->load(), readsAfterFirst);
 }
 
 QTEST_MAIN(TestMediaStream)
