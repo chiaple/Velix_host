@@ -1,6 +1,8 @@
 #include "ui/numbertile.h"
 
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QCompleter>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
@@ -19,6 +21,7 @@
 #include "automation/automationstore.h"
 #include "automation/profilestore.h"
 #include "data/commandstore.h"
+#include "data/filestore.h"
 #include "data/hexvalue.h"
 
 NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store, CommandStore *commands,
@@ -37,8 +40,12 @@ NumberTile::NumberTile(const QString &title, Automation::AutomationStore *store,
     if (store) {
         connect(store, &Automation::AutomationStore::keptValueChanged, this,
                 [this](const QString &name, const QString &) { if (name == m_variable) refresh(); });
-        connect(store, &Automation::AutomationStore::changed, this, &NumberTile::refresh);
+        connect(store, &Automation::AutomationStore::changed, this, [this] {
+            refreshCompleter();
+            refresh();
+        });
     }
+    refreshCompleter();
     refresh();
 }
 
@@ -72,6 +79,11 @@ bool NumberTile::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_edit && m_edit->isEnabled()
         && (event->type() == QEvent::KeyPress || (event->type() == QEvent::Wheel && m_edit->hasFocus()))) {
+        // 联想下拉正展开时，↑ / ↓ 留给下拉列表选候选项
+        if (event->type() == QEvent::KeyPress) {
+            if (QCompleter *c = m_edit->completer(); c && c->popup() && c->popup()->isVisible())
+                return Tile::eventFilter(watched, event);
+        }
         int direction = 0;
         if (event->type() == QEvent::KeyPress) {
             const int key = static_cast<QKeyEvent *>(event)->key();
@@ -112,6 +124,46 @@ void NumberTile::setProfileStore(const Automation::ProfileStore *profiles)
     if (profiles)  // 换方案、方案改名
         connect(profiles, &Automation::ProfileStore::changed, this, &NumberTile::refresh);
     refresh();
+}
+
+void NumberTile::setFileStore(const FileStore *files)
+{
+    m_files = files;
+    if (files)
+        connect(files, &FileStore::changed, this, &NumberTile::refreshCompleter);
+    refreshCompleter();
+}
+
+void NumberTile::refreshCompleter()
+{
+    QStringList candidates;
+    if (m_store && !m_variable.isEmpty()) {
+        for (const QString &choice : m_store->variableInput(m_variable).choices) {
+            if (!choice.isEmpty() && !candidates.contains(choice))
+                candidates.append(choice);
+        }
+    }
+    if (m_files && m_files->count() > 0) {
+        for (const QString &tag : m_files->allTags()) {
+            if (!tag.isEmpty() && !candidates.contains(tag))
+                candidates.append(tag);
+        }
+        for (int i = 0; i < m_files->count(); ++i) {
+            const QString &name = m_files->at(i).name;
+            if (!name.isEmpty() && !candidates.contains(name))
+                candidates.append(name);
+        }
+    }
+    if (candidates.isEmpty()) {
+        m_edit->setCompleter(nullptr);
+        return;
+    }
+    auto *completer = new QCompleter(candidates, m_edit);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->setFilterMode(Qt::MatchContains);
+    connect(completer, qOverload<const QString &>(&QCompleter::activated), this,
+            [this](const QString &text) { commit(text.trimmed()); });
+    m_edit->setCompleter(completer);
 }
 
 // 改不了的原因：没绑定、变量在别的方案里、变量删了
@@ -216,6 +268,7 @@ void NumberTile::openSettings()
     if (m_store && !m_variable.isEmpty())
         m_store->share(m_variable);  // 绑定了就是共享的
     m_commandId = command->currentData().toString();
+    refreshCompleter();
     refresh();
 }
 
@@ -229,5 +282,6 @@ void NumberTile::loadSettings(const QJsonObject &settings)
 {
     m_variable = settings.value("variable").toString();
     m_commandId = settings.value("commandId").toString();
+    refreshCompleter();
     refresh();
 }

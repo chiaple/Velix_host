@@ -885,6 +885,7 @@ Tile *Workspace::createTile(const QString &typeName)
     {
         auto *input = new NumberTile(tr("输入框 %1").arg(number), m_automation, m_commands);
         input->setProfileStore(m_automationProfiles);
+        input->setFileStore(m_files);
         tile = input;
     }
     else if (type == QLatin1String("static"))

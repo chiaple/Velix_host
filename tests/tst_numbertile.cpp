@@ -1,3 +1,4 @@
+#include <QCompleter>
 #include <QFormLayout>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -6,6 +7,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStringListModel>
 #include <QTemporaryFile>
 #include <QTest>
 
@@ -38,6 +40,7 @@ private slots:
     void loadingDoesNotOverwriteVariable();
     void helpTextToggle();
     void textModeSharesString();
+    void completesFileTagsAndChoices();
     void flowStatusFollowsRunner();
     void flowStatusShowsFileProblems();
     void showsOwningProfile();
@@ -215,6 +218,65 @@ void TestNumberTile::textModeSharesString()
     QCOMPARE(shownTitle(named), QStringLiteral("FLASH_TARGET"));
     named.setTitle(QStringLiteral("主程序"));
     QCOMPARE(shownTitle(named), QStringLiteral("主程序"));
+}
+
+// 输入框控件跟侧边栏一样，联想变量可选值与文件区的标签 / 文件名，选中联想项立即生效
+void TestNumberTile::completesFileTagsAndChoices()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{
+        {"variables", QJsonObject{
+            {"EEPROM_TARGET", QJsonObject{
+                {"value", "AUTO"},
+                {"static", true},
+                {"choices", QJsonArray{"AUTO", "SAFE"}},
+            }},
+        }},
+    };
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FileStore files;
+    FileEntry eeprom;
+    eeprom.name = QStringLiteral("28A_eeprom.bin");
+    eeprom.tags = {QStringLiteral("039c")};
+    files.add(eeprom);
+
+    CommandStore commands;
+    NumberTile tile(QStringLiteral("输入框 1"), &automation, &commands);
+    tile.setFileStore(&files);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"variable", "EEPROM_TARGET"}}}});
+
+    auto *edit = tile.findChild<QLineEdit *>();
+    QVERIFY(edit);
+    QCompleter *completer = edit->completer();
+    QVERIFY(completer);
+    QCOMPARE(completer->caseSensitivity(), Qt::CaseInsensitive);
+    QCOMPARE(completer->filterMode(), Qt::MatchContains);
+
+    auto *model = qobject_cast<QStringListModel *>(completer->model());
+    QVERIFY(model);
+    const QStringList list = model->stringList();
+    QVERIFY(list.contains(QStringLiteral("AUTO")));
+    QVERIFY(list.contains(QStringLiteral("SAFE")));
+    QVERIFY(list.contains(QStringLiteral("039c")));
+    QVERIFY(list.contains(QStringLiteral("28A_eeprom.bin")));
+
+    // 选中联想项立即更新共享变量
+    emit completer->activated(QStringLiteral("039c"));
+    QCOMPARE(automation.variables().value(QStringLiteral("EEPROM_TARGET")), QStringLiteral("039c"));
+
+    // 文件区新增文件后，候选列表自动刷新
+    FileEntry flash;
+    flash.name = QStringLiteral("flash_7583.bin");
+    flash.tags = {QStringLiteral("7583")};
+    files.add(flash);
+    completer = edit->completer();
+    QVERIFY(completer);
+    model = qobject_cast<QStringListModel *>(completer->model());
+    QVERIFY(model);
+    QVERIFY(model->stringList().contains(QStringLiteral("7583")));
+    QVERIFY(model->stringList().contains(QStringLiteral("flash_7583.bin")));
 }
 
 void TestNumberTile::flowStatusFollowsRunner()
