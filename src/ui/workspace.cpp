@@ -842,7 +842,7 @@ Tile *Workspace::createTile(const QString &typeName)
         tile = toggle;
     }
     else if (type == QLatin1String("flowstatus")) {
-        auto *status = new FlowStatusTile(tr("流程状态 %1").arg(number), m_automation);
+        auto *status = new FlowStatusTile(tr("流程状态 %1").arg(number), m_automation, m_files);
         status->setMonitorSource([this] { return m_flowMonitor ? m_flowMonitor() : QString(); });
         status->setRunningFlow(m_runningFlowId);
         status->setPath(m_flowPath);

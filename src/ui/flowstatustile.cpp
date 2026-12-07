@@ -11,15 +11,20 @@
 #include <QTimer>
 
 #include "automation/automationstore.h"
+#include "automation/describe.h"
+#include "automation/variables.h"
+#include "data/filestore.h"
 #include "ui/elidedlabel.h"
 #include "ui/theme.h"
 
-FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore *store, QWidget *parent)
-    : Tile(title, parent), m_store(store), m_header(new ElidedLabel(QString(), this)), m_state(new QLabel(this)), m_pathLabel(new QLabel(this)),
-      m_monitor(new QLabel(this)), m_result(new QLabel(this)), m_run(new QPushButton(tr("运行"), this)),
+FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore *store,
+                               const FileStore *files, QWidget *parent)
+    : Tile(title, parent), m_store(store), m_files(files), m_header(new ElidedLabel(QString(), this)),
+      m_state(new QLabel(this)), m_pathLabel(new QLabel(this)), m_monitor(new QLabel(this)),
+      m_result(new QLabel(this)), m_problem(new QLabel(this)), m_run(new QPushButton(tr("运行"), this)),
       m_stop(new QPushButton(tr("停止"), this)), m_timer(new QTimer(this))
 {
-    // 外观跟侧边栏的状态卡片一样(theme.qss 里 flowState / flowResult / stopFlowButton)
+    // 外观跟侧边栏的状态卡片一样(theme.qss 里 flowState / flowResult / stopFlowButton / hintError)
     m_header->setProperty("role", "commandName");
     m_state->setProperty("role", "flowState");
     m_pathLabel->setProperty("role", "commandContent");
@@ -28,6 +33,10 @@ FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore
     m_monitor->setWordWrap(true);
     m_result->setProperty("role", "flowResult");
     m_result->setWordWrap(true);
+    m_problem->setObjectName(QStringLiteral("flowFileProblem"));
+    m_problem->setProperty("role", "hintError");
+    m_problem->setWordWrap(true);
+    m_problem->hide();
     m_run->setProperty("size", "small");
     m_run->setProperty("role", "primary");
     m_stop->setObjectName(QStringLiteral("stopFlowButton"));  // 红色边框：危险操作
@@ -51,15 +60,27 @@ FlowStatusTile::FlowStatusTile(const QString &title, Automation::AutomationStore
     layout->addWidget(m_pathLabel, 1, 0, 1, 5);
     layout->addWidget(m_monitor, 2, 0, 1, 5);
     layout->addWidget(m_result, 3, 0, 1, 5);
-    layout->setRowStretch(4, 1);
+    layout->addWidget(m_problem, 4, 0, 1, 5);
+    layout->setRowStretch(5, 1);
     layout->setColumnStretch(0, 1);
     enableSettings();
     setContent(content);
 
     m_timer->setInterval(200);
     connect(m_timer, &QTimer::timeout, this, &FlowStatusTile::updateMonitor);
-    if (m_store)  // 流程改名、删除：名字和「运行」按钮跟着变
-        connect(m_store, &Automation::AutomationStore::changed, this, &FlowStatusTile::refresh);
+    if (m_store) {  // 流程改名、删除、改变量：名字、「运行」按钮和文件缺失警告跟着变
+        connect(m_store, &Automation::AutomationStore::changed, this, [this] {
+            rebuildTransferVars();
+            refresh();
+        });
+        connect(m_store, &Automation::AutomationStore::keptValueChanged, this, [this](const QString &name) {
+            if (m_transferVars.contains(name))
+                updateFileProblems();
+        });
+    }
+    if (m_files)
+        connect(m_files, &FileStore::changed, this, &FlowStatusTile::updateFileProblems);
+    rebuildTransferVars();
     refresh();
     updateHeader();
 }
@@ -159,6 +180,67 @@ void FlowStatusTile::refresh()
         m_timer->stop();
         m_monitor->hide();
     }
+    updateFileProblems();
+}
+
+void FlowStatusTile::rebuildTransferVars()
+{
+    m_transferVars.clear();
+    if (!m_store)
+        return;
+    std::function<void(const std::vector<Automation::Step> &)> collect =
+        [&](const std::vector<Automation::Step> &steps) {
+            for (const Automation::Step &step : steps) {
+                if (step.type == Automation::Step::Type::Transfer && Automation::hasVariable(step.file)) {
+                    QStringList refs;
+                    Automation::expandVariables(step.file, {}, &refs);
+                    for (const QString &name : std::as_const(refs))
+                        m_transferVars.insert(name);
+                }
+                collect(step.thenSteps);
+                collect(step.elseSteps);
+                collect(step.repeatSteps);
+            }
+        };
+    for (const Automation::Flow &flow : m_store->flows()) {
+        collect(flow.steps);
+        collect(flow.cleanup);
+    }
+}
+
+void FlowStatusTile::updateFileProblems()
+{
+    if (!m_store || !m_files) {
+        m_problem->hide();
+        return;
+    }
+    const QList<Automation::Flow> &runtime = m_store->runtimeFlows();
+    const Automation::Variables &vars = m_store->variables();
+    QStringList problems;
+    if (!m_flowId.isEmpty()) {
+        problems = Automation::transferProblems(runtime, m_flowId, *m_files, vars);
+    } else {
+        const QList<Automation::Flow> &flows = m_store->flows();
+        const bool multiFlow = flows.size() > 1;
+        for (const Automation::Flow &flow : flows) {
+            const QStringList flowProblems = Automation::transferProblems(runtime, flow.id, *m_files, vars);
+            for (const QString &line : flowProblems) {
+                const QString entry = multiFlow ? QStringLiteral("%1 · %2").arg(flow.name, line) : line;
+                if (!problems.contains(entry))
+                    problems.append(entry);
+            }
+        }
+    }
+    if (problems.isEmpty()) {
+        m_problem->hide();
+        return;
+    }
+    m_problem->setText(problems.size() == 1
+                           ? tr("⚠ %1").arg(problems.first())
+                           : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1));
+    m_problem->setToolTip(problems.join(QLatin1Char('\n'))
+                          + tr("\n\n请在「文件」标签中添加文件，或点击「在文件夹中查找…」重新关联"));
+    m_problem->show();
 }
 
 void FlowStatusTile::updateMonitor()

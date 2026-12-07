@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QTemporaryFile>
 #include <QTest>
 
 #include <limits>
@@ -38,6 +39,7 @@ private slots:
     void helpTextToggle();
     void textModeSharesString();
     void flowStatusFollowsRunner();
+    void flowStatusShowsFileProblems();
     void showsOwningProfile();
 };
 
@@ -279,6 +281,66 @@ void TestNumberTile::flowStatusFollowsRunner()
     tile.setResult(QStringLiteral("Boot"), QStringLiteral("「固件更新」成功"), true);
     QCOMPARE(result->text(), QStringLiteral("上次：「固件更新」成功"));
     QCOMPARE(tile.toJson().value("settings").toObject().value("flowId").toString(), QStringLiteral("Boot"));
+}
+
+// 流程状态控件同步显示传输文件缺失红字，共享变量或文件区变化时实时刷新
+void TestNumberTile::flowStatusShowsFileProblems()
+{
+    QTemporaryFile existing;
+    QVERIFY(existing.open());
+
+    FileStore files;
+    FileEntry entry;
+    entry.name = QStringLiteral("flash_7583.bin");
+    entry.path = existing.fileName();
+    entry.tags = {QStringLiteral("7583")};
+    files.add(entry);
+
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{
+        {"variables", QJsonObject{
+            {"FLASH_TARGET", QJsonObject{{"value", "7583"}, {"static", true}}},
+            {"EEPROM_TARGET", QJsonObject{{"value", "761"}, {"static", true}}},
+        }},
+        {"flows", QJsonArray{
+            QJsonObject{
+                {"id", "BootCheck"},
+                {"name", "固件更新"},
+                {"steps", QJsonArray{
+                    QJsonObject{{"id", "传 Flash 固件"}, {"type", "transfer"}, {"file", "${FLASH_TARGET}"}, {"fileBy", "tag"}},
+                    QJsonObject{{"id", "传 EEPROM 数据"}, {"type", "transfer"}, {"file", "${EEPROM_TARGET}"}, {"fileBy", "tag"}},
+                }},
+            },
+        }},
+    };
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    FlowStatusTile tile(QStringLiteral("流程状态 1"), &automation, &files);
+    tile.show();
+    auto *problem = tile.findChild<QLabel *>(QStringLiteral("flowFileProblem"));
+    QVERIFY(problem);
+    QCOMPARE(problem->property("role").toString(), QStringLiteral("hintError"));
+    QVERIFY(problem->isVisible());
+    QVERIFY(problem->text().contains(QStringLiteral("传 EEPROM 数据")));
+    QVERIFY(problem->text().contains(QStringLiteral("761")));
+
+    // 共享变量改成存在的标签：红字自动消失
+    QVERIFY(automation.setSharedValue(QStringLiteral("EEPROM_TARGET"), QStringLiteral("7583")));
+    QVERIFY(!problem->isVisible());
+
+    // 再改成缺失的标签：红字重新出现
+    QVERIFY(automation.setSharedValue(QStringLiteral("EEPROM_TARGET"), QStringLiteral("999")));
+    QVERIFY(problem->isVisible());
+    QVERIFY(problem->text().contains(QStringLiteral("999")));
+
+    // 文件区补上对应标签的文件：红字消失
+    FileEntry eeprom;
+    eeprom.name = QStringLiteral("eeprom_999.bin");
+    eeprom.path = existing.fileName();
+    eeprom.tags = {QStringLiteral("999")};
+    files.add(eeprom);
+    QVERIFY(!problem->isVisible());
 }
 
 // 绑定的变量在别的方案里：输入框写明属于哪个方案，换过去就能改
