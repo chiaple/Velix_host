@@ -55,8 +55,37 @@ SwitchTile::SwitchTile(const QString &title, ChannelStore *store, QWidget *paren
 void SwitchTile::setAutomationStore(Automation::AutomationStore *store)
 {
     m_automation = store;
-    if (store) connect(store, &Automation::AutomationStore::flowsChanged, this, &SwitchTile::refreshText);
+    if (store) {
+        connect(store, &Automation::AutomationStore::flowsChanged, this, &SwitchTile::refreshText);
+        connect(store, &Automation::AutomationStore::rulesChanged, this, [this] {
+            refreshFromRule();
+            refreshText();
+        });
+    }
+    refreshFromRule();
     refreshText();
+}
+
+const Automation::Rule *SwitchTile::boundRule() const
+{
+    if (!m_automation || m_ruleId.isEmpty())
+        return nullptr;
+    for (const Automation::Rule &rule : m_automation->rules()) {
+        if (rule.id == m_ruleId)
+            return &rule;
+    }
+    return nullptr;
+}
+
+void SwitchTile::refreshFromRule()
+{
+    if (m_ruleId.isEmpty()) {
+        m_switch->setEnabled(true);
+        return;
+    }
+    const Automation::Rule *rule = boundRule();
+    m_switch->setEnabled(rule != nullptr);
+    m_switch->setOn(rule && rule->enabled);
 }
 
 void SwitchTile::setRunningFlowId(const QString &id)
@@ -75,7 +104,7 @@ QString SwitchTile::followedFlow() const
 
 void SwitchTile::refreshFromFlow()
 {
-    if (!m_followFlow || m_feedbackChannel >= 0) return;
+    if (!m_ruleId.isEmpty() || !m_followFlow || m_feedbackChannel >= 0) return;
     const QString flow = followedFlow();
     // 「关」停止的是任意流程(没指定)：有流程在跑就算开
     m_switch->setOn(flow.isEmpty() ? !m_runningFlowId.isEmpty() : m_runningFlowId == flow);
@@ -90,6 +119,15 @@ static bool actionConfigured(const SwitchTile::Action &action)
 
 bool SwitchTile::perform(bool on, QString *error)
 {
+    if (!m_ruleId.isEmpty()) {
+        const Automation::Rule *rule = boundRule();
+        if (!rule) {
+            if (error) *error = tr("「%1」绑定的触发规则「%2」不存在或不在当前方案中").arg(title(), m_ruleId);
+            return false;
+        }
+        m_automation->setRuleEnabled(m_ruleId, on);
+        return true;
+    }
     const Action &action = on ? m_on : m_off;
     const QString side = on ? tr("开") : tr("关");
     if (action.kind == QLatin1String("command")) {
@@ -116,7 +154,7 @@ bool SwitchTile::perform(bool on, QString *error)
 
 void SwitchTile::press()
 {
-    if (!actionConfigured(m_on) && !actionConfigured(m_off)) {
+    if (m_ruleId.isEmpty() && !actionConfigured(m_on) && !actionConfigured(m_off)) {
         openSettings();  // 还没设置动作，先去设置
         return;
     }
@@ -142,6 +180,8 @@ bool SwitchTile::operate(const QJsonValue &value, QString *error)
             return false;
         }
     }
+    if (!m_ruleId.isEmpty())
+        return perform(on, error);
     const Action &action = on ? m_on : m_off;
     if (action.kind == QLatin1String("none")) {
         if (error) *error = on ? tr("「%1」没有设置「开」的动作").arg(title()) : tr("「%1」没有设置「关」的动作").arg(title());
@@ -153,7 +193,7 @@ bool SwitchTile::operate(const QJsonValue &value, QString *error)
 
 void SwitchTile::refreshFromChannel()
 {
-    if (m_feedbackChannel < 0 || m_feedbackChannel >= m_store->count())
+    if (!m_ruleId.isEmpty() || m_feedbackChannel < 0 || m_feedbackChannel >= m_store->count())
         return;
     const ChannelStore::Channel &channel = m_store->channel(m_feedbackChannel);
     if (channel.samples.isEmpty())
@@ -165,6 +205,15 @@ void SwitchTile::refreshFromChannel()
 
 void SwitchTile::refreshText()
 {
+    if (!m_ruleId.isEmpty()) {
+        const Automation::Rule *rule = boundRule();
+        const QString shown = m_text.isEmpty() ? (rule ? rule->name : m_ruleId) : m_text;
+        m_label->setText(shown);
+        m_label->setVisible(!shown.isEmpty());
+        m_switch->setToolTip(rule ? tr("控制触发规则「%1」的启用与停用（与侧边栏同步）").arg(rule->name)
+                                  : tr("触发规则「%1」不在当前方案中或已删除").arg(m_ruleId));
+        return;
+    }
     m_label->setText(m_text);
     m_label->setVisible(!m_text.isEmpty());
     auto flowName = [this](const QString &id) {
@@ -199,6 +248,29 @@ void SwitchTile::openSettings()
 
     auto *text = new QLineEdit(m_text, &dialog);
     text->setPlaceholderText(tr("开关旁显示的文字，例如 电机使能"));
+
+    auto *target = new QComboBox(&dialog);
+    target->addItem(tr("自定义动作（命令 / 流程）"), QStringLiteral("actions"));
+    target->addItem(tr("控制触发规则"), QStringLiteral("rule"));
+    target->setCurrentIndex(m_ruleId.isEmpty() ? 0 : 1);
+
+    auto *ruleBox = new QComboBox(&dialog);
+    if (m_automation) {
+        for (const Automation::Rule &rule : m_automation->rules())
+            ruleBox->addItem(rule.name, rule.id);
+    }
+    if (!m_ruleId.isEmpty() && ruleBox->findData(m_ruleId) < 0)
+        ruleBox->addItem(tr("原规则已删除或不在当前方案：%1").arg(m_ruleId), m_ruleId);
+    if (ruleBox->count() == 0) {
+        ruleBox->addItem(tr("当前方案暂无触发规则"), QString());
+        ruleBox->setEnabled(false);
+    } else {
+        ruleBox->setCurrentIndex(qMax(0, ruleBox->findData(m_ruleId)));
+    }
+    auto *ruleHint = new QLabel(tr("拨动开关直接启用或停用该触发规则，开关状态与侧边栏「自动化」实时同步。"), &dialog);
+    ruleHint->setProperty("role", "note");
+    ruleHint->setWordWrap(true);
+    HelpText::attach(ruleHint);
 
     // 每一边：动作下拉框 + 命令输入框(等宽字体，看清空格和大小写) + 流程下拉框
     struct SideEditors { QComboBox *kind; QLineEdit *command; QComboBox *flow; };
@@ -245,13 +317,17 @@ void SwitchTile::openSettings()
     HelpText::attach(feedbackHint);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Save)->setText(tr("保存"));
+    auto *saveButton = buttons->button(QDialogButtonBox::Save);
+    saveButton->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 
     auto *form = new QFormLayout(&dialog);
     form->addRow(tr("文字"), text);
+    form->addRow(tr("用途"), target);
+    form->addRow(tr("触发规则"), ruleBox);
+    form->addRow(ruleHint);
     form->addRow(tr("开启时"), on.kind);
     form->addRow(tr("开启命令"), on.command);
     form->addRow(tr("开启流程"), on.flow);
@@ -263,12 +339,30 @@ void SwitchTile::openSettings()
     form->addRow(feedbackHint);
     form->addRow(buttons);
 
+    QString lastAutoText;
+    auto maybeFillRuleName = [&] {
+        if (target->currentData().toString() != QLatin1String("rule"))
+            return;
+        const QString ruleId = ruleBox->currentData().toString();
+        if (ruleId.isEmpty())
+            return;
+        const QString current = text->text().trimmed();
+        if (current.isEmpty() || current == tr("开关") || current == lastAutoText) {
+            text->setText(ruleBox->currentText());
+            lastAutoText = ruleBox->currentText();
+        }
+    };
+
     auto refresh = [&] {
+        const bool isRule = target->currentData().toString() == QLatin1String("rule");
+        form->setRowVisible(ruleBox, isRule);
+        form->setRowVisible(ruleHint, isRule);
         bool anyCommand = false;
         for (const SideEditors *e : {&on, &off}) {
             const QString kind = e->kind->currentData().toString();
-            form->setRowVisible(e->command, kind == QLatin1String("command"));
-            form->setRowVisible(e->flow, kind == QLatin1String("flow") || kind == QLatin1String("stopFlow"));
+            form->setRowVisible(e->kind, !isRule);
+            form->setRowVisible(e->command, !isRule && kind == QLatin1String("command"));
+            form->setRowVisible(e->flow, !isRule && (kind == QLatin1String("flow") || kind == QLatin1String("stopFlow")));
             // 「正在运行的任意流程」只对停止有意义
             auto *model = qobject_cast<QStandardItemModel *>(e->flow->model());
             if (QStandardItem *any = model ? model->item(0) : nullptr)
@@ -277,13 +371,19 @@ void SwitchTile::openSettings()
                 e->flow->setCurrentIndex(1);
             anyCommand = anyCommand || kind == QLatin1String("command");
         }
-        form->setRowVisible(ending, anyCommand);
+        form->setRowVisible(ending, !isRule && anyCommand);
+        form->setRowVisible(feedback, !isRule);
+        form->setRowVisible(feedbackHint, !isRule);
         const int mode = feedback->currentData().toInt();
         feedbackHint->setText(mode == -2 ? tr("「开启时」运行的流程(未设置则为「关闭时」停止的流程)正在运行时显示为开，流程结束后自动回到关。")
                               : mode >= 0 ? tr("设备把开关的真实状态当一路通道发回来时选它：0 是关，1 是开(四舍五入后不是 0 都算开)。\n"
                                                "开关只显示设备说的状态，点了只执行动作，等设备回报了才变")
                                           : tr("点一下就切换，上位机自己记录当前是开还是关。"));
+        saveButton->setEnabled(!isRule || !ruleBox->currentData().toString().isEmpty());
+        maybeFillRuleName();
     };
+    connect(target, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(ruleBox, &QComboBox::currentIndexChanged, &dialog, refresh);
     for (const SideEditors *e : {&on, &off}) {
         connect(e->kind, &QComboBox::currentIndexChanged, &dialog, refresh);
         connect(e->flow, &QComboBox::currentIndexChanged, &dialog, refresh);
@@ -295,17 +395,23 @@ void SwitchTile::openSettings()
         return;
 
     m_text = text->text().trimmed();
-    auto apply = [](Action &action, const SideEditors &e) {
-        action.kind = e.kind->currentData().toString();
-        action.command = e.command->text().trimmed();  // 换成别的动作也留着，切回来时还在
-        action.flowId = e.flow->currentData().toString();
-    };
-    apply(m_on, on);
-    apply(m_off, off);
-    m_lineEnding = ending->currentData().toByteArray();
-    const int mode = feedback->currentData().toInt();
-    m_feedbackChannel = qMax(-1, mode);
-    m_followFlow = mode == -2;
+    if (target->currentData().toString() == QLatin1String("rule")) {
+        m_ruleId = ruleBox->currentData().toString();
+    } else {
+        m_ruleId.clear();
+        auto apply = [](Action &action, const SideEditors &e) {
+            action.kind = e.kind->currentData().toString();
+            action.command = e.command->text().trimmed();  // 换成别的动作也留着，切回来时还在
+            action.flowId = e.flow->currentData().toString();
+        };
+        apply(m_on, on);
+        apply(m_off, off);
+        m_lineEnding = ending->currentData().toByteArray();
+        const int mode = feedback->currentData().toInt();
+        m_feedbackChannel = qMax(-1, mode);
+        m_followFlow = mode == -2;
+    }
+    refreshFromRule();
     refreshText();
     refreshFromChannel();
     refreshFromFlow();
@@ -314,11 +420,12 @@ void SwitchTile::openSettings()
 // 保存：{"text": "电机使能", "onAction": "command", "onCommand": "MOTOR ON", "onFlowId": "",
 //        "offAction": "stopFlow", "offCommand": "", "offFlowId": "", "lineEnding": "\r\n",
 //        "feedbackChannel": -1, "followFlow": false}
+// 绑定触发规则时额外保存 "ruleId": "OnBoot"
 // onAction / offAction：command | flow | stopFlow | none。老布局没有这两项：按命令处理
-// 开 / 关的状态不存：重启以后设备不一定还是那个状态，从「关」开始(跟着通道、流程走的话马上按回报的来)
+// 开 / 关的状态不存：重启以后设备不一定还是那个状态，从「关」开始(跟着通道、流程、规则走的话马上按实际状态来)
 QJsonObject SwitchTile::saveSettings() const
 {
-    return {
+    QJsonObject json{
         {"text", m_text},
         {"onAction", m_on.kind},
         {"onCommand", m_on.command},
@@ -330,11 +437,15 @@ QJsonObject SwitchTile::saveSettings() const
         {"feedbackChannel", m_feedbackChannel},
         {"followFlow", m_followFlow},
     };
+    if (!m_ruleId.isEmpty())
+        json.insert(QStringLiteral("ruleId"), m_ruleId);
+    return json;
 }
 
 void SwitchTile::loadSettings(const QJsonObject &settings)
 {
     m_text = settings.value("text").toString(m_text);
+    m_ruleId = settings.value("ruleId").toString();
     auto load = [&settings](Action &action, const QString &prefix) {
         action.command = settings.value(prefix + QStringLiteral("Command")).toString();
         action.flowId = settings.value(prefix + QStringLiteral("FlowId")).toString();
@@ -350,6 +461,7 @@ void SwitchTile::loadSettings(const QJsonObject &settings)
     m_lineEnding = settings.value("lineEnding").toString(QStringLiteral("\r\n")).toLatin1();
     m_feedbackChannel = qMax(-1, settings.value("feedbackChannel").toInt(-1));
     m_followFlow = settings.value("followFlow").toBool();
+    refreshFromRule();
     refreshText();
     refreshFromChannel();
     refreshFromFlow();

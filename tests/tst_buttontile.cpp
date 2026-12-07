@@ -34,6 +34,7 @@ private slots:
     void clickWhileFlowRunsStops();
     void switchSidesRunAndStopFlows();
     void switchOldLayoutKeepsCommands();
+    void switchBindsToTriggerRule();
     void customColorPersistsAndStyles();
 };
 
@@ -374,6 +375,73 @@ void TestButtonTile::switchOldLayoutKeepsCommands()
     const QJsonObject saved = tile.toJson().value("settings").toObject();
     QCOMPARE(saved.value("onAction").toString(), QStringLiteral("command"));
     QCOMPARE(saved.value("offAction").toString(), QStringLiteral("command"));
+}
+
+// 开关绑定触发规则：双向实时同步启用/停用状态，规则不在当前方案时禁用
+void TestButtonTile::switchBindsToTriggerRule()
+{
+    Automation::AutomationStore automation;
+    QStringList errors;
+    const QJsonObject config{
+        {"flows", QJsonArray{
+            QJsonObject{{"id", "BootCheck"}, {"name", "固件更新"},
+                        {"steps", QJsonArray{QJsonObject{{"type", "log"}, {"message", "ok"}}}}},
+        }},
+        {"rules", QJsonArray{
+            QJsonObject{
+                {"id", "OnBoot"},
+                {"name", "设备连接"},
+                {"enabled", true},
+                {"extract", QJsonObject{{"mode", "whole_line"}}},
+                {"condition", QJsonObject{{"op", "contains"}, {"expected", "Inverter Driver"}}},
+                {"trigger", QJsonObject{{"mode", "every"}}},
+                {"startFlow", "BootCheck"},
+            },
+        }},
+    };
+    QVERIFY2(automation.load(config, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    ChannelStore store;
+    SwitchTile tile(QStringLiteral("开关 1"), &store);
+    tile.setAutomationStore(&automation);
+    tile.loadJson(QJsonObject{{"settings", QJsonObject{{"text", "设备连接"}, {"ruleId", "OnBoot"}}}});
+
+    auto *view = tile.findChild<SwitchView *>();
+    QVERIFY(view);
+    QVERIFY(view->isEnabled());
+    QVERIFY(view->isOn());  // 初始与规则启用状态同步
+
+    // 点击开关关闭规则
+    view->click();
+    QVERIFY(!view->isOn());
+    QVERIFY(!automation.rules().first().enabled);
+
+    // 侧边栏（外部）重新启用规则：开关自动同步回开
+    automation.setRuleEnabled(QStringLiteral("OnBoot"), true);
+    QVERIFY(view->isOn());
+
+    // operate() 同样可直接切换规则
+    QString error;
+    QVERIFY(tile.operate(false, &error));
+    QVERIFY(!automation.rules().first().enabled);
+    QVERIFY(!view->isOn());
+    QVERIFY(tile.operate(true, &error));
+    QVERIFY(automation.rules().first().enabled);
+    QVERIFY(view->isOn());
+
+    // 保存后保留 ruleId
+    QCOMPARE(tile.toJson().value("settings").toObject().value("ruleId").toString(), QStringLiteral("OnBoot"));
+
+    // 切换到没有该规则的方案：开关自动禁用，再切回来重新启用并同步状态
+    QVERIFY(automation.load(QJsonObject{{"flows", QJsonArray{}}}, nullptr, &errors));
+    QVERIFY(!view->isEnabled());
+    QVERIFY(!view->isOn());
+    QVERIFY(!tile.operate(true, &error));
+    QVERIFY(!error.isEmpty());
+
+    QVERIFY(automation.load(config, nullptr, &errors));
+    QVERIFY(view->isEnabled());
+    QVERIFY(view->isOn());
 }
 
 // 自定义颜色：存回去、按钮带上颜色样式；只给 color 也算自定义；颜色写错退回默认

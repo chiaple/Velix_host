@@ -3,14 +3,19 @@
 #include "ui/tile.h"
 
 class ChannelStore;
-namespace Automation { class AutomationStore; }
+namespace Automation {
+class AutomationStore;
+struct Rule;
+}
 class QLabel;
 class SwitchView;
 
 // 开关控件：像手机设置里的拨动开关，拨到「开」发一条命令，拨到「关」发另一条(比如 "MOTOR ON" / "MOTOR OFF")。
 // 文字、两条命令、行尾在右键「设置…」里改；两条命令都没设置时，点开关会直接打开设置。
 //
-// 开关显示的状态有两种来源：
+// 也可以直接绑定一条自动化「触发规则」：拨动开关启用 / 停用该规则，并与侧边栏「自动化」里的规则开关双向实时同步。
+//
+// 开关显示的状态有三种来源(自定义动作模式)：
 //   - 默认：点一下就切换(跟墙上的开关一样，上位机自己记着现在是开还是关)
 //   - 跟着通道走：设备把真实状态当一路通道发回来(0 = 关，1 = 开)，开关只显示设备说的状态。
 //     点一下只发命令，等设备回报了才变，设备没收到命令时开关不会骗人地翻过去
@@ -56,7 +61,9 @@ protected:
 private:
     void press();
     bool perform(bool on, QString *error);  // 执行开或关那一边的动作
+    const Automation::Rule *boundRule() const;
     QString followedFlow() const;            // 跟着流程走时看的流程编号
+    void refreshFromRule();
     void refreshFromFlow();
     void refreshText();
     void refreshFromChannel();  // 跟着通道走时：按通道最新值设置开关
@@ -67,6 +74,7 @@ private:
 
     QString m_text;
     Automation::AutomationStore *m_automation = nullptr;
+    QString m_ruleId;           // 非空：直接控制该触发规则的启用 / 停用，并与侧边栏双向同步
     Action m_on;
     Action m_off;
     QString m_runningFlowId;
