@@ -8,12 +8,14 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimeZone>
+#include <QTimer>
 
 #include "comm/ftpremote.h"
 #include "comm/remotefs.h"
 #include "comm/smbremote.h"
 #include "data/filestore.h"
 #include "data/remoteconnections.h"
+#include "data/remotefoldersync.h"
 
 namespace {
 
@@ -80,6 +82,36 @@ public:
 
 }  // namespace
 
+// 内存里的在线位置：按路径给出文件夹内容，异步返回(跟真的一样)
+class FakeTree : public RemoteFs
+{
+public:
+    QMap<QString, QList<RemoteItem>> tree;
+    QStringList listedPaths;
+    void list(const QString &path) override
+    {
+        listedPaths.append(path);
+        QTimer::singleShot(0, this, [this, path] {
+            if (!tree.contains(path))
+                emit listed(path, {}, QStringLiteral("not found"));
+            else
+                emit listed(path, tree.value(path), QString());
+        });
+    }
+    void download(const QString &, const QString &) override {}
+    void upload(const QString &, const QString &) override {}
+    void readRange(const QString &, qint64, qint64, quint64) override {}
+};
+
+static RemoteItem fakeItem(const QString &path, bool dir)
+{
+    RemoteItem item;
+    item.path = path;
+    item.name = path.section(QLatin1Char('/'), -1);
+    item.isDir = dir;
+    return item;
+}
+
 class TestRemoteFs : public QObject
 {
     Q_OBJECT
@@ -94,6 +126,8 @@ private slots:
     void joinPaths();
     void smbHelpers();
     void localDirRemote();
+    void remoteFolderScanAndApply();
+    void folderRemoteFollowsFolder();
     // 连真的服务器：设了环境变量才跑(容器里手动验证用)，
     // 例如 VELIX_TEST_REMOTE="ftp|ftp://127.0.0.1:2121/|user|pass"，服务器根目录要有文件 hello.txt(内容 hello)
     void realServer();
@@ -442,6 +476,76 @@ void TestRemoteFs::realServer()
     QTRY_COMPARE_WITH_TIMEOUT(uploaded.size(), 3, 20000);
     qInfo() << uploaded.last().at(1).toString();
     QVERIFY(!uploaded.last().at(1).toString().isEmpty());
+}
+
+// 在线文件夹：一层层列出(跳过 .DS_Store、._xxx)，子文件夹对应文件区的子文件夹，再同步不重复
+void TestRemoteFs::remoteFolderScanAndApply()
+{
+    FakeTree fs;
+    fs.tree.insert(QStringLiteral("/Data/视频"), {fakeItem(QStringLiteral("/Data/视频/a.mp4"), false),
+                                               fakeItem(QStringLiteral("/Data/视频/.DS_Store"), false),
+                                               fakeItem(QStringLiteral("/Data/视频/2024"), true),
+                                               fakeItem(QStringLiteral("/Data/视频/.隐藏"), true)});
+    fs.tree.insert(QStringLiteral("/Data/视频/2024"), {fakeItem(QStringLiteral("/Data/视频/2024/b.mov"), false),
+                                                    fakeItem(QStringLiteral("/Data/视频/2024/._b.mov"), false)});
+    RemoteFolderSync sync(&fs, QStringLiteral("/Data/视频/"));
+    QSignalSpy finished(&sync, &RemoteFolderSync::finished);
+    sync.start();
+    QVERIFY(finished.wait(2000));
+    QVERIFY(!fs.listedPaths.contains(QStringLiteral("/Data/视频/.隐藏")));
+    const auto files = finished.first().at(0).value<QList<RemoteItem>>();
+    QCOMPARE(files.size(), 2);
+    QVERIFY(finished.first().at(1).toString().isEmpty());
+
+    FileStore store;
+    QSignalSpy changed(&store, &FileStore::changed);
+    QCOMPARE(RemoteFolderSync::apply(&store, QStringLiteral("时间胶囊/视频"), QStringLiteral("c1"),
+                                     QStringLiteral("/Data/视频"), files), 2);
+    QCOMPARE(changed.size(), 1);  // 几千个文件也只刷新一次
+    QCOMPARE(store.count(), 2);
+    QCOMPARE(store.at(0).folder, QStringLiteral("时间胶囊/视频"));
+    QCOMPARE(store.at(0).name, QStringLiteral("a"));
+    QCOMPARE(store.at(0).remote, QStringLiteral("c1:/Data/视频/a.mp4"));
+    QCOMPARE(store.at(1).folder, QStringLiteral("时间胶囊/视频/2024"));
+    QVERIFY(store.folders().contains(QStringLiteral("时间胶囊/视频/2024")));
+    // 再同步：已有的不重复；新增的补上
+    QList<RemoteItem> more = files;
+    more.append(fakeItem(QStringLiteral("/Data/视频/c.mp4"), false));
+    QCOMPARE(RemoteFolderSync::apply(&store, QStringLiteral("时间胶囊/视频"), QStringLiteral("c1"),
+                                     QStringLiteral("/Data/视频"), more), 1);
+    QCOMPARE(store.count(), 3);
+
+    // 列某个文件夹失败：报错，已列出的照样给
+    fs.tree.remove(QStringLiteral("/Data/视频/2024"));
+    sync.start();
+    QVERIFY(finished.wait(2000));
+    QVERIFY(!finished.last().at(1).toString().isEmpty());
+    QCOMPARE(finished.last().at(0).value<QList<RemoteItem>>().size(), 1);
+}
+
+void TestRemoteFs::folderRemoteFollowsFolder()
+{
+    FileStore store;
+    const QString folder = store.addFolder(QStringLiteral("视频"));
+    store.addFolder(QStringLiteral("2024"), folder);
+    store.setFolderRemote(folder, QStringLiteral("c1:/Data/视频"));
+    store.setFolderRemote(QStringLiteral("视频/2024"), QStringLiteral("c1:/Data/视频/2024"));
+    // 存进布局再读出来还在
+    FileStore copy;
+    copy.loadJson(store.toJson());
+    QCOMPARE(copy.folderRemote(QStringLiteral("视频")), QStringLiteral("c1:/Data/视频"));
+    // 改名、挪动跟着走
+    QVERIFY(store.renameFolder(folder, QStringLiteral("录像")));
+    QCOMPARE(store.folderRemote(QStringLiteral("录像")), QStringLiteral("c1:/Data/视频"));
+    QCOMPARE(store.folderRemote(QStringLiteral("录像/2024")), QStringLiteral("c1:/Data/视频/2024"));
+    QVERIFY(store.folderRemote(QStringLiteral("视频")).isEmpty());
+    store.addFolder(QStringLiteral("设备"));
+    QVERIFY(store.moveFolder(QStringLiteral("录像"), QStringLiteral("设备")));
+    QCOMPARE(store.folderRemote(QStringLiteral("设备/录像")), QStringLiteral("c1:/Data/视频"));
+    // 删除文件夹：它自己的关联去掉，子文件夹挪上去，关联跟着走
+    store.removeFolder(QStringLiteral("设备/录像"));
+    QVERIFY(store.folderRemote(QStringLiteral("设备/录像")).isEmpty());
+    QCOMPARE(store.folderRemote(QStringLiteral("设备/2024")), QStringLiteral("c1:/Data/视频/2024"));
 }
 
 QTEST_MAIN(TestRemoteFs)

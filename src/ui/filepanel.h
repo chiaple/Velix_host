@@ -50,6 +50,7 @@ public:
     void addFile(const QString &folder = QString());
     // 「在线位置」窗口(#10)：浏览 WebDAV 等，选中的文件下载到本机缓存后加进 folder
     void openRemote(const QString &folder = QString());
+    void syncRemoteFolder(const QString &folder);  // 在线文件夹：补上在线位置里新增的文件
 
 signals:
     void sendRequested(const QString &fileId);
@@ -90,6 +91,7 @@ private:
     FileStore *m_store;
     RemoteConnectionStore *m_remote;
     QSet<QString> m_updating;
+    QSet<QString> m_syncingFolders;  // 正在「与在线文件夹同步」的文件夹
     // CRC 缓存(见 fileInfoText)：路径 → 算的时候的大小、修改时间、结果
     struct CrcCache
     {

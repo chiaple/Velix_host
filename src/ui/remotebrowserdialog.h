@@ -8,6 +8,7 @@
 #include "data/remoteconnections.h"
 
 class FileStore;
+class RemoteFolderSync;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -90,6 +91,7 @@ private:
     void removeConnection();
     void addSelected();
     void addOnline();
+    void addFolder();
     void downloadNext();
     void updateButtons();
 
@@ -107,6 +109,8 @@ private:
     QPushButton *m_add;
     QPushButton *m_upload;
     QPushButton *m_addOnline;
+    QPushButton *m_addFolder = nullptr;
+    QPointer<RemoteFolderSync> m_folderSync;  // 「添加文件夹」读取中
     QPointer<RemoteFs> m_fs;
     QPointer<RemoteFs> m_downloader;  // 「添加到文件区」下载中
     QString m_connectionId;

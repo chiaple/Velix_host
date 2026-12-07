@@ -1,0 +1,61 @@
+#pragma once
+
+#include <QList>
+#include <QObject>
+#include <QStringList>
+
+#include "comm/remotefs.h"
+
+class FileStore;
+class RemoteConnectionStore;
+struct RemoteRef;
+
+// 在线文件夹(#10)：把在线位置里的一个文件夹(连同子文件夹)整个添加到文件区，都是在线文件(不下载)。
+// 文件区里建一个同名文件夹跟它关联(FileStore::folderRemote)，以后「与在线文件夹同步」把新增的文件补上。
+//
+// 先 start() 一层层列出所有文件(一次只列一个文件夹，列完一个再列下一个)，finished 给出全部文件；
+// 再 apply() 放进文件区：在线的子文件夹对应文件区的子文件夹，已经添加过的(同一个在线文件)不重复
+class RemoteFolderSync : public QObject
+{
+    Q_OBJECT
+
+public:
+    static constexpr int kMaxFiles = 5000;  // 太多了停下(finished 里说明)，免得误选整个硬盘卡很久
+    static constexpr int kMaxDepth = 8;
+
+    // fs 由调用方管(可以跟别的操作共用)；rootPath 是在线路径，从 "/" 开始
+    RemoteFolderSync(RemoteFs *fs, const QString &rootPath, QObject *parent = nullptr);
+    void start();
+    void cancel();
+
+    // 隐藏文件(名字以 . 开头：.DS_Store、._xxx 这类)不添加
+    static bool isHidden(const QString &name);
+    // files 里的文件放进 store 的 folder 文件夹；返回新添加的个数。
+    // 文件夹不存在会建；在线路径不在 rootPath 下的跳过
+    static int apply(FileStore *store, const QString &folder, const QString &connectionId,
+                     const QString &rootPath, const QList<RemoteItem> &files);
+
+    // 一步到位：按 ref 的连接造一个 RemoteFs，列完放进 store 的 folder，发 done(之后自己释放)。
+    // 连接删了、暂不支持返回 nullptr，error 里写原因。接好 done 再调 start()
+    static RemoteFolderSync *create(RemoteConnectionStore *connections, const RemoteRef &ref, FileStore *store,
+                                    const QString &folder, QObject *parent, QString *error);
+
+signals:
+    void progress(int folders, int files);
+    // error 不空：列某个文件夹失败了(已列出的照样在 files 里)；truncated：文件太多，没列完
+    void finished(const QList<RemoteItem> &files, const QString &error, bool truncated);
+    // create 造的：已放进文件区，added 是新添加的个数
+    void done(int added, const QString &error, bool truncated);
+
+private:
+    void listNext();
+    void onListed(const QString &path, const QList<RemoteItem> &items, const QString &error);
+
+    RemoteFs *m_fs;
+    QString m_root;
+    QStringList m_pending;  // 还没列的文件夹
+    QString m_current;
+    QList<RemoteItem> m_files;
+    int m_folders = 0;
+    bool m_running = false;
+};

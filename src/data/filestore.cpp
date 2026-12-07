@@ -278,6 +278,7 @@ bool FileStore::renameFolder(const QString &path, const QString &newName)
         if (inside(file.folder, path))
             file.folder = rebase(file.folder, path, target);
     }
+    rebaseFolderRemote(path, target);
     emit changed();
     return true;
 }
@@ -309,6 +310,8 @@ void FileStore::removeFolder(const QString &path)
         if (inside(file.folder, path))
             file.folder = file.folder == path ? parent : rebase(file.folder, path, parent);
     }
+    m_folderRemote.remove(path);  // 关联的是这个文件夹本身；里面的子文件夹挪上去，关联跟着走
+    rebaseFolderRemote(path, parent);
     emit changed();
 }
 
@@ -351,8 +354,31 @@ bool FileStore::moveFolder(const QString &path, const QString &newParent, const 
         if (inside(file.folder, path))
             file.folder = rebase(file.folder, path, target);
     }
+    rebaseFolderRemote(path, target);
     emit changed();
     return true;
+}
+
+void FileStore::setFolderRemote(const QString &folder, const QString &remote)
+{
+    if (folder.isEmpty() || m_folderRemote.value(folder) == remote)
+        return;
+    if (remote.isEmpty())
+        m_folderRemote.remove(folder);
+    else
+        m_folderRemote.insert(folder, remote);
+    emit changed();
+}
+
+void FileStore::rebaseFolderRemote(const QString &from, const QString &to)
+{
+    QHash<QString, QString> next;
+    for (auto it = m_folderRemote.cbegin(); it != m_folderRemote.cend(); ++it) {
+        const QString key = inside(it.key(), from) ? rebase(it.key(), from, to) : it.key();
+        if (!key.isEmpty())
+            next.insert(key, it.value());
+    }
+    m_folderRemote = next;
 }
 
 void FileStore::moveToFolder(const QString &fileId, const QString &folder)
@@ -396,6 +422,19 @@ QString FileStore::add(FileEntry file)
     return file.id;
 }
 
+void FileStore::addMany(QList<FileEntry> files)
+{
+    if (files.isEmpty())
+        return;
+    for (FileEntry &file : files) {
+        if (file.id.isEmpty() || indexOf(file.id) >= 0)
+            file.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        rememberFolder(file.folder);
+        m_files.append(file);
+    }
+    emit changed();
+}
+
 void FileStore::update(int index, const FileEntry &file)
 {
     if (index < 0 || index >= count())
@@ -426,6 +465,7 @@ void FileStore::clear()
 {
     m_files.clear();
     m_folders.clear();
+    m_folderRemote.clear();
     emit changed();
 }
 
@@ -438,8 +478,12 @@ QJsonArray FileStore::toJson() const
 {
     QJsonArray array;
     for (const QString &folder : folders()) {
-        if (!folder.isEmpty())
-            array.append(QJsonObject{{"type", "folder"}, {"name", folder}});
+        if (folder.isEmpty())
+            continue;
+        QJsonObject json{{"type", "folder"}, {"name", folder}};
+        if (m_folderRemote.contains(folder))
+            json.insert("remote", m_folderRemote.value(folder));  // 在线文件夹
+        array.append(json);
     }
     for (const FileEntry &file : m_files) {
         QJsonObject json{{"id", file.id}, {"name", file.name}, {"path", file.path}};
@@ -460,10 +504,14 @@ void FileStore::loadJson(const QJsonArray &array)
 {
     m_files.clear();
     m_folders.clear();
+    m_folderRemote.clear();
     for (const QJsonValue &value : array) {
         const QJsonObject json = value.toObject();
         if (json.value("type").toString() == QLatin1String("folder")) {
-            rememberFolder(json.value("name").toString().trimmed());
+            const QString name = json.value("name").toString().trimmed();
+            rememberFolder(name);
+            if (!name.isEmpty() && !json.value("remote").toString().isEmpty())
+                m_folderRemote.insert(name, json.value("remote").toString());
             continue;
         }
         FileEntry file;

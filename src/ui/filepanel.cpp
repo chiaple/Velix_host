@@ -42,6 +42,7 @@
 
 #include "comm/remotefs.h"
 #include "data/filestore.h"
+#include "data/remotefoldersync.h"
 #include "data/remoteconnections.h"
 #include "ui/localmediaserver.h"
 #include "ui/remotebrowserdialog.h"
@@ -381,8 +382,10 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     const QString title = folder.isEmpty() ? tr("未分类")
                           : searching      ? QString(folder).replace(QLatin1Char('/'), QStringLiteral(" / "))
                                            : FileStore::folderName(folder);
+    const bool online = !folder.isEmpty() && !m_store->folderRemote(folder).isEmpty();
     header->setText(QStringLiteral("%1  %2  %3")
-                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"), title)
+                        .arg(collapsed ? QStringLiteral("▸") : QStringLiteral("▾"),
+                             online ? tr("%1 · 在线").arg(title) : title)
                         .arg(count));
     header->setToolTip(folder.isEmpty() ? (collapsed ? tr("展开") : tr("折叠"))
                                         : tr("单击%1。\n按住拖动到其他文件夹标题上：拖到上沿 / 下沿排在其前 / 后，"
@@ -413,6 +416,12 @@ QWidget *FilePanel::createFolderHeader(const QString &folder, int count)
     auto *menu = new QMenu(more);
     connect(menu->addAction(tr("在此添加文件…")), &QAction::triggered, this, [this, folder] { addFile(folder); });
     connect(menu->addAction(tr("从在线位置添加…")), &QAction::triggered, this, [this, folder] { openRemote(folder); });
+    if (!folder.isEmpty() && !m_store->folderRemote(folder).isEmpty()) {
+        QAction *sync = menu->addAction(m_syncingFolders.contains(folder) ? tr("正在同步…") : tr("与在线文件夹同步"));
+        sync->setEnabled(!m_syncingFolders.contains(folder));
+        sync->setToolTip(tr("把在线文件夹里新增的文件添加进来(已添加的不重复，在线删除的不会自动移除)"));
+        connect(sync, &QAction::triggered, this, [this, folder] { syncRemoteFolder(folder); });
+    }
     if (!folder.isEmpty()) {
         connect(menu->addAction(tr("新建子文件夹…")), &QAction::triggered, this, [this, folder] { newFolder(folder); });
         connect(menu->addAction(tr("重命名…")), &QAction::triggered, this, [this, folder] { renameFolder(folder); });
@@ -906,6 +915,37 @@ void FilePanel::openRemote(const QString &folder)
 {
     RemoteBrowserDialog dialog(m_remote, m_store, folder, this);
     dialog.exec();
+}
+
+void FilePanel::syncRemoteFolder(const QString &folder)
+{
+    const RemoteRef ref = RemoteRef::parse(m_store->folderRemote(folder));
+    if (!ref.isValid() || m_syncingFolders.contains(folder))
+        return;
+    QString error;
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_remote, ref, m_store, folder, this, &error);
+    if (!sync) {
+        QMessageBox::warning(this, tr("无法同步"), error);
+        return;
+    }
+    m_syncingFolders.insert(folder);
+    connect(sync, &RemoteFolderSync::done, this, [this, folder](int added, const QString &error, bool truncated) {
+        m_syncingFolders.remove(folder);
+        const QString name = FileStore::folderName(folder);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(this, tr("同步未完成"),
+                                 tr("文件夹「%1」新增 %2 个文件，部分文件夹读取失败：\n%3").arg(name).arg(added).arg(error));
+        } else if (truncated) {
+            QMessageBox::information(this, tr("同步完成"),
+                                     tr("文件夹「%1」新增 %2 个文件(在线文件超过 %3 个，其余未添加)")
+                                         .arg(name).arg(added).arg(RemoteFolderSync::kMaxFiles));
+        } else {
+            QMessageBox::information(this, tr("同步完成"),
+                                     added > 0 ? tr("文件夹「%1」新增 %2 个文件").arg(name).arg(added)
+                                               : tr("文件夹「%1」没有新增的文件").arg(name));
+        }
+    });
+    sync->start();
 }
 
 void FilePanel::updateFromRemote(const QString &id)

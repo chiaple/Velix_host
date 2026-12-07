@@ -20,6 +20,7 @@
 #include "comm/oauth.h"
 #include "comm/remotefs.h"
 #include "data/filestore.h"
+#include "data/remotefoldersync.h"
 #include "ui/theme.h"
 
 namespace {
@@ -537,6 +538,11 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     m_addOnline->setObjectName(QStringLiteral("remoteAddOnline"));
     m_addOnline->setToolTip(tr("不下载，直接添加到文件区；视频播放器可在线播放，发送、传输前再「从在线位置更新」"));
     connect(m_addOnline, &QPushButton::clicked, this, &RemoteBrowserDialog::addOnline);
+    m_addFolder = new QPushButton(tr("添加文件夹"), this);
+    m_addFolder->setObjectName(QStringLiteral("remoteAddFolder"));
+    m_addFolder->setToolTip(tr("把选中的文件夹(未选中文件夹时为当前文件夹)连同子文件夹里的文件添加为在线文件，"
+                               "文件区里建同名文件夹；以后可在文件夹菜单里「与在线文件夹同步」"));
+    connect(m_addFolder, &QPushButton::clicked, this, &RemoteBrowserDialog::addFolder);
     m_upload->setObjectName(QStringLiteral("remoteUpload"));
     m_upload->setToolTip(tr("把本机文件上传到当前在线文件夹"));
     connect(m_upload, &QPushButton::clicked, this, [this] {
@@ -549,6 +555,7 @@ RemoteBrowserDialog::RemoteBrowserDialog(RemoteConnectionStore *connections, Fil
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(m_status, 1);
     bottom->addWidget(m_upload);
+    bottom->addWidget(m_addFolder);
     bottom->addWidget(m_addOnline);
     bottom->addWidget(m_add);
     bottom->addWidget(close);
@@ -807,6 +814,68 @@ void RemoteBrowserDialog::addOnline()
     Theme::repolish(m_status);
 }
 
+void RemoteBrowserDialog::addFolder()
+{
+    const auto connection = m_connections->find(m_connectionId);
+    if (m_folderSync || !connection || !m_fs)
+        return;
+    // 选中的文件夹(选了几个只取第一个)；没选文件夹就是当前文件夹
+    QString remotePath = m_cwd.isEmpty() ? QStringLiteral("/") : m_cwd;
+    for (QListWidgetItem *item : m_items->selectedItems()) {
+        if (item->data(kRoleDir).toBool()) {
+            remotePath = item->data(kRolePath).toString();
+            break;
+        }
+    }
+    const RemoteRef ref{connection->id, remotePath};
+    // 已经关联过这个在线文件夹：直接同步那个文件夹；没有就在当前文件区文件夹下建同名的(重名加序号)
+    QString target;
+    for (const QString &folder : m_files->folders())
+        if (!folder.isEmpty() && m_files->folderRemote(folder) == ref.toString())
+            target = folder;
+    if (target.isEmpty()) {
+        QString name = remotePath == QLatin1String("/") ? connection->name : remotePath.section(QLatin1Char('/'), -1);
+        if (name.trimmed().isEmpty())
+            name = tr("在线文件夹");
+        QString candidate = name;
+        for (int n = 2; (target = m_files->addFolder(candidate, m_folder)).isEmpty() && n < 100; ++n)
+            candidate = QStringLiteral("%1 (%2)").arg(name).arg(n);
+        if (target.isEmpty())
+            return;
+        m_files->setFolderRemote(target, ref.toString());
+    }
+    QString error;
+    RemoteFolderSync *sync = RemoteFolderSync::create(m_connections, ref, m_files, target, this, &error);
+    if (!sync) {
+        m_status->setText(error);
+        m_status->setProperty("role", "hintError");
+        Theme::repolish(m_status);
+        return;
+    }
+    m_folderSync = sync;
+    const QString folderName = FileStore::folderName(target);
+    connect(sync, &RemoteFolderSync::progress, this, [this](int folders, int files) {
+        m_status->setText(tr("正在读取在线文件夹… 已找到 %1 个文件(%2 个文件夹)").arg(files).arg(folders));
+    });
+    connect(sync, &RemoteFolderSync::done, this, [this, folderName](int added, const QString &error, bool truncated) {
+        QString text = tr("已添加 %1 个在线文件到文件夹「%2」").arg(added).arg(folderName);
+        if (truncated)
+            text += tr("(文件超过 %1 个，其余未添加)").arg(RemoteFolderSync::kMaxFiles);
+        if (!error.isEmpty())
+            text += QLatin1Char('\n') + tr("部分文件夹读取失败：%1").arg(error);
+        m_status->setText(text);
+        m_status->setProperty("role", error.isEmpty() ? "commandContent" : "hintError");
+        Theme::repolish(m_status);
+        m_folderSync = nullptr;  // 它随后跟着 RemoteFs 释放
+        updateButtons();
+    });
+    m_status->setText(tr("正在读取在线文件夹…"));
+    m_status->setProperty("role", "commandContent");
+    Theme::repolish(m_status);
+    sync->start();
+    updateButtons();
+}
+
 void RemoteBrowserDialog::downloadNext()
 {
     if (!m_downloader || m_queue.isEmpty())
@@ -827,6 +896,7 @@ void RemoteBrowserDialog::updateButtons()
         anyFile = anyFile || !item->data(kRoleDir).toBool();
     m_add->setEnabled(anyFile && !m_downloader);
     m_addOnline->setEnabled(anyFile);
+    m_addFolder->setEnabled(m_fs && !m_folderSync);
     m_upload->setEnabled(m_fs && m_listed && !m_uploader);
 }
 

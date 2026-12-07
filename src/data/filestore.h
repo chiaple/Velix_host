@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPair>
 #include <QString>
+#include <QHash>
 #include <QStringList>
 
 #include "comm/filetransfer.h"
@@ -91,6 +92,10 @@ public:
     // 挪文件夹(连同里面的东西)：放进 newParent，排在 anchor 前面(after 为 true 是后面)；anchor 为空就排最后。
     // 挪进自己里面、那一层已经有同名的，返回 false
     bool moveFolder(const QString &path, const QString &newParent, const QString &anchor = QString(), bool after = false);
+    // 在线文件夹(#10)：文件区的文件夹关联在线位置里的一个文件夹(RemoteRef 的文字)，
+    // 「与在线文件夹同步」从那里补上新增的文件。改名、挪动跟着走；删除文件夹时关联一起去掉。没关联返回空
+    QString folderRemote(const QString &folder) const { return m_folderRemote.value(folder); }
+    void setFolderRemote(const QString &folder, const QString &remote);
     // 把文件挪到另一个文件夹(空字符串是未分类)
     void moveToFolder(const QString &fileId, const QString &folder);
 
@@ -114,6 +119,8 @@ public:
     int missingCount() const;  // 路径在这台电脑上不存在的文件有几个(在线文件不算：可以重新下载)
 
     QString add(FileEntry file);  // 没有编号就分配一个，返回编号
+    // 一次添加好几个(添加在线文件夹时可能几千个)，只发一次 changed
+    void addMany(QList<FileEntry> files);
     void update(int index, const FileEntry &file);
     void remove(int index);
     // 一次移除好几个(多选删除)，只发一次 changed
@@ -136,5 +143,7 @@ private:
     // 所有文件夹(空的也留着，直到删除文件夹)，同一层里的先后就是显示的顺序。
     // 文件放进一个新名字的文件夹时也记进来(连同上面几层)，不然把最后一个文件拖走，文件夹就跟着没了
     QStringList m_folders;
+    QHash<QString, QString> m_folderRemote;  // 文件夹 → 关联的在线文件夹
     void rememberFolder(const QString &folder);
+    void rebaseFolderRemote(const QString &from, const QString &to);
 };
