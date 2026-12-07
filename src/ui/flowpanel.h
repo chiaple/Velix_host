@@ -65,6 +65,8 @@ signals:
 
 private:
     void rebuild();
+    void updateFlowFileProblem(QFrame *card, const QString &flowId);
+    void updateFlowFileProblems();
     // 正在运行的流程那张卡片：边框变成强调色、慢慢呼吸(GlowFader)，停了慢慢熄灭
     void updateRunningCard();
     void paintRunningCard();

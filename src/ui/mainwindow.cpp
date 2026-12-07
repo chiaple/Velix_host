@@ -1441,7 +1441,8 @@ void MainWindow::startFlow(const QString &flowId, int delayMs, const QString &tr
         return;
 
     // 要传的文件先查一遍(变量已经换成刚填的值)：文件区里没有、电脑上找不到的，跑到一半才失败(可能已经擦了一半)
-    const QStringList problems = Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files);
+    const QStringList problems =
+        Automation::transferProblems(m_automation->runtimeFlows(), flowId, *m_files, m_automation->variables());
     if (!problems.isEmpty()) {
         m_console->appendAutomation(tr("流程「%1」要传的文件对不上：%2").arg(flowName, problems.join(QStringLiteral("；"))));
         QMessageBox box(QMessageBox::Warning, tr("要传的文件对不上"),

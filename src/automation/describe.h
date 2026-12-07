@@ -6,6 +6,7 @@
 
 #include "automation/flow.h"
 #include "automation/rule.h"
+#include "automation/variables.h"
 #include "data/filestore.h"
 
 class CommandStore;
@@ -30,8 +31,10 @@ QString describeCheck(const Extract &extract, const Condition &condition);
 
 // 流程(连同它调用的子流程)里「传输文件」要的文件，这台电脑上对不上的：文件区里没有这个文件名 / 标签(或者好几个对得上)，
 // 或者有但电脑上找不到这个文件。flows 用变量换成值以后的那份(AutomationStore::runtimeFlows)；
-// 运行中才有值的(${…} 还在)跳过。每条写成「传 Flash 固件：这台电脑上找不到「PINE…」」，没问题返回空
-QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files);
+// 传入 variables 时，未被流程内 set/saveAs/codeAs 及参数/局部变量覆盖的 ${…}(例如共享变量)也按当前值代入检查；
+// 真正运行中才有值的(${…} 还在)跳过。每条写成「传 Flash 固件：这台电脑上找不到「PINE…」」，没问题返回空
+QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files,
+                             const Variables &variables = {});
 
 // 步骤的全部条件(组合条件用「并且」/「或者」连起来)。valueOf 给出变量现在的值时，判断变量的条件写成「变量 N(3) …」
 QString describeChecks(const Step &step, const std::function<QString(const QString &)> &valueOf = {});

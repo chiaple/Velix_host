@@ -210,8 +210,20 @@ QString describeRuleChecks(const Rule &rule, bool plain)
     return parts.join(rule.anyCheck ? QObject::tr(" 或者 ") : QObject::tr(" 并且 "));
 }
 
-QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files)
+QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, const FileStore &files,
+                             const Variables &variables)
 {
+    // 共享变量("static": true)在加载期延迟代入，这里结合全局变量现值补齐检查；
+    // 被任意流程 set/saveAs/codeAs 写入的变量以及当前流程的参数/局部变量仍在运行期才定值，跳过不查。
+    QSet<QString> runtimeWritten;
+    if (!variables.isEmpty()) {
+        for (const Flow &f : flows) {
+            const QStringList names = stepVariableNames(f);
+            for (const QString &name : names)
+                runtimeWritten.insert(name);
+        }
+    }
+
     QStringList problems;
     QStringList pending{flowId};
     QSet<QString> visited;
@@ -223,19 +235,42 @@ QStringList transferProblems(const QList<Flow> &flows, const QString &flowId, co
         const auto flow = std::find_if(flows.cbegin(), flows.cend(), [&id](const Flow &f) { return f.id == id; });
         if (flow == flows.cend())
             continue;
+
+        Variables resolvable;
+        if (!variables.isEmpty()) {
+            const QStringList params = flow->paramNames();
+            const QStringList locals = flow->localNames();
+            for (auto it = variables.cbegin(); it != variables.cend(); ++it) {
+                if (!runtimeWritten.contains(it.key()) && !params.contains(it.key()) && !locals.contains(it.key()))
+                    resolvable.insert(it.key(), it.value());
+            }
+        }
+
         std::function<void(const std::vector<Step> &)> check = [&](const std::vector<Step> &steps) {
             for (const Step &step : steps) {
                 if (step.type == Step::Type::Call)
                     pending.append(step.flow);
-                if (step.type == Step::Type::Transfer && !step.file.isEmpty() && !hasVariable(step.file)) {
-                    QString reason;
-                    const int found = files.find(step.file, step.fileBy, &reason);
-                    if (found >= 0 && !QFileInfo::exists(files.at(found).path))
-                        reason = QObject::tr("本机不存在文件「%1」").arg(files.at(found).name);
-                    if (!reason.isEmpty()) {
-                        const QString what = step.id.isEmpty() ? QObject::tr("传「%1」").arg(step.file) : step.id;
-                        const QString line = QObject::tr("%1：%2").arg(what, reason);
-                        if (!problems.contains(line)) problems.append(line);
+                if (step.type == Step::Type::Transfer && !step.file.isEmpty()) {
+                    QString target = step.file;
+                    if (!resolvable.isEmpty() && hasVariable(target))
+                        target = expandVariables(target, resolvable, nullptr).trimmed();
+                    if (!hasVariable(target)) {
+                        QString reason;
+                        if (target.isEmpty()) {
+                            reason = QObject::tr("文件名为空");
+                        } else {
+                            const int found = files.find(target, step.fileBy, &reason);
+                            if (found >= 0 && !QFileInfo::exists(files.at(found).path))
+                                reason = QObject::tr("本机不存在文件「%1」").arg(files.at(found).name);
+                        }
+                        if (!reason.isEmpty()) {
+                            const QString what = step.id.isEmpty()
+                                                     ? QObject::tr("传「%1」").arg(target.isEmpty() ? step.file : target)
+                                                     : step.id;
+                            const QString line = QObject::tr("%1：%2").arg(what, reason);
+                            if (!problems.contains(line))
+                                problems.append(line);
+                        }
                     }
                 }
                 check(step.thenSteps);

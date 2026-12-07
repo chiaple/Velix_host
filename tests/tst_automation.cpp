@@ -3264,6 +3264,35 @@ void TestAutomation::transferProblemsBeforeRun()
     // 变量的值写错了：也查得出来
     QVERIFY(store.setVariableValues({{"FLASH", "7584"}}));
     QCOMPARE(transferProblems(store.runtimeFlows(), "Main", files).size(), 1);
+
+    // 共享变量("static": true)在 runtimeFlows 中保留 ${...}，传入当前变量表后同样查得出来；
+    // 既是 "static": true 又被 set/saveAs 写入的变量仍在运行期定值，不误报。
+    AutomationStore sharedStore;
+    const QJsonObject sharedConfig = QJsonDocument::fromJson(R"json({
+        "variables": {
+            "SHARED_FLASH": {"static": true, "value": "missing_tag"},
+            "SHARED_PICK": {"static": true, "value": "missing_pick"}
+        },
+        "flows": [
+            {"id": "Main", "steps": [
+                {"type": "transfer", "id": "传共享 Flash", "file": "${SHARED_FLASH}", "fileBy": "tag"},
+                {"type": "set", "name": "SHARED_PICK", "value": "x"},
+                {"type": "transfer", "file": "${SHARED_PICK}", "fileBy": "tag"}]}]})json").object();
+    QVERIFY2(sharedStore.load(sharedConfig, nullptr, &errors), qPrintable(errors.join('\n')));
+
+    QCOMPARE(transferProblems(sharedStore.runtimeFlows(), "Main", files, sharedStore.variables()).size(), 1);
+    QVERIFY(transferProblems(sharedStore.runtimeFlows(), "Main", files, sharedStore.variables())
+                .first()
+                .startsWith(QStringLiteral("传共享 Flash：")));
+
+    QVERIFY(sharedStore.setSharedValue(QStringLiteral("SHARED_FLASH"), QStringLiteral("7583")));
+    QVERIFY(transferProblems(sharedStore.runtimeFlows(), "Main", files, sharedStore.variables()).isEmpty());
+
+    QVERIFY(sharedStore.setSharedValue(QStringLiteral("SHARED_FLASH"), QString()));
+    const QStringList emptyProblems =
+        transferProblems(sharedStore.runtimeFlows(), "Main", files, sharedStore.variables());
+    QCOMPARE(emptyProblems.size(), 1);
+    QVERIFY(emptyProblems.first().contains(QStringLiteral("文件名为空")));
 }
 
 void TestAutomation::storeRuntimeVariables()

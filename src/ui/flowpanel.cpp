@@ -361,6 +361,7 @@ FlowPanel::FlowPanel(AutomationStore *store, ProfileStore *profiles, const Comma
                 edit->setText(value);
             }
         }
+        updateFlowFileProblems();
     });
     if (m_files)  // 文件区加了、改名了文件：变量的下拉框跟着更新
         connect(m_files, &FileStore::changed, this, &FlowPanel::rebuild);
@@ -665,18 +666,41 @@ QWidget *FlowPanel::createFlowRow(int index)
     grid->addWidget(detail, 1, 0, 1, 4);
 
     // 「传输文件」要的文件这台电脑上有没有(连同调用的子流程)：文件区是每台电脑自己的，换了电脑多半要重新加 / 找回。
-    // 看变量换成值以后的那份(${FLASH_TARGET} → 7583)；运行中才有值的跳过
-    const QStringList problems = Automation::transferProblems(m_store->runtimeFlows(), id, *m_files);
-    if (!problems.isEmpty()) {
-        auto *problem = new ElidedLabel(problems.size() == 1 ? tr("⚠ %1").arg(problems.first())
-                                                             : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1),
-                                        row);
+    // 看变量换成值以后的那份(${FLASH_TARGET} → 7583)，共享变量按当前值代入；运行中才有值的跳过
+    updateFlowFileProblem(row, id);
+    return row;
+}
+
+void FlowPanel::updateFlowFileProblem(QFrame *card, const QString &flowId)
+{
+    if (!card || !m_files)
+        return;
+    const QStringList problems =
+        Automation::transferProblems(m_store->runtimeFlows(), flowId, *m_files, m_store->variables());
+    auto *problem = static_cast<ElidedLabel *>(card->findChild<QLabel *>(QStringLiteral("flowFileProblem")));
+    if (problems.isEmpty()) {
+        if (problem)
+            problem->hide();
+        return;
+    }
+    if (!problem) {
+        problem = new ElidedLabel(QString(), card);
         problem->setObjectName(QStringLiteral("flowFileProblem"));
         problem->setProperty("role", "hintError");
-        problem->setToolTip(problems.join('\n') + tr("\n\n请在「文件」标签中添加文件，或点击「在文件夹中查找…」重新关联"));
-        grid->addWidget(problem, 2, 0, 1, 4);
+        if (auto *grid = qobject_cast<QGridLayout *>(card->layout()))
+            grid->addWidget(problem, 2, 0, 1, 4);
     }
-    return row;
+    problem->setFullText(problems.size() == 1
+                             ? tr("⚠ %1").arg(problems.first())
+                             : tr("⚠ %1(还有 %2 处)").arg(problems.first()).arg(problems.size() - 1));
+    problem->setToolTip(problems.join('\n') + tr("\n\n请在「文件」标签中添加文件，或点击「在文件夹中查找…」重新关联"));
+    problem->show();
+}
+
+void FlowPanel::updateFlowFileProblems()
+{
+    for (auto it = m_flowCards.cbegin(); it != m_flowCards.cend(); ++it)
+        updateFlowFileProblem(it.value(), it.key());
 }
 
 // 一行：
