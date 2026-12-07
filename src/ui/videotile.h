@@ -22,6 +22,7 @@ class QToolButton;
 class QGraphicsOpacityEffect;
 class QMediaPlayer;
 class QAudioOutput;
+class QVideoFrame;
 class QVideoSink;
 class QThreadPool;
 class VideoSurface;
@@ -87,6 +88,7 @@ private:
     void openLocalFile();
     void playUrlFromInput();
     void loadSource(const QUrl &url, const QString &key, const QString &label, bool autoplay);
+    void handleMediaOpened();
     void handlePlayRequest(const QJsonObject &request);
 
     void togglePlay();
@@ -104,6 +106,7 @@ private:
     void updatePlayButton();
     void refreshStateIcons();
     void updateTimeLabels();
+    void convertFrameOnGuiThread(const QVideoFrame &frame);
     void frameReady();
 
     FileStore *m_files;
@@ -158,6 +161,7 @@ private:
     bool m_ratioRequested = false;
     bool m_ratioOnShow = false;
     bool m_mediaOpened = false;  // 这个视频打开后的处理做过了  // 要调比例时控件还没显示：显示后再调
+    bool m_guiNullFrameLogged = false;
     qint64 m_pendingSeekMs = -1;
     qint64 m_lastPositionSave = 0;
     qint64 m_lastScrub = 0;      // 拖进度条时上次跳的时间

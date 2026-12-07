@@ -256,6 +256,27 @@ void TestVideoTile::playsFileAreaVideo()
     QVERIFY(!tile.isRelocating());
     tile.setParent(nullptr);
 
+    // 切到第二个视频、以及重新打开同一个视频，都要重新触发自动播放并出画面
+    const QString path2 = dir.filePath(QStringLiteral("clip2.mp4"));
+    QVERIFY(QFile::copy(path, path2));
+    FileEntry entry2;
+    entry2.id = QStringLiteral("f2");
+    entry2.name = QStringLiteral("第二段录像");
+    entry2.path = path2;
+    files.add(entry2);
+    player->pause();
+    QCOMPARE(player->playbackState(), QMediaPlayer::PausedState);
+    tile.loadSettings({{"play", QJsonObject{{"file", "第二段录像"}}}});
+    QCOMPARE(tile.title(), QStringLiteral("第二段录像"));
+    QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 5000);
+
+    player->pause();
+    QCOMPARE(player->playbackState(), QMediaPlayer::PausedState);
+    tile.loadSettings({{"play", QJsonObject{{"file", "第二段录像"}}}});
+    QTRY_VERIFY_WITH_TIMEOUT(player->playbackState() == QMediaPlayer::PlayingState, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!tile.currentFrame().isNull(), 5000);
+
     // 打开布局：控件先读设置、文件区后读进来，也要接着放上次的视频
     FileStore later;
     ExposedVideoTile restored(QStringLiteral("视频"), &later);

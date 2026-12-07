@@ -7,6 +7,7 @@
 #include "ui/theme.h"
 
 #include <QComboBox>
+#include <QDebug>
 #include <algorithm>
 #include <QDateTime>
 #include <QDir>
@@ -37,6 +38,12 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <objbase.h>
+#endif
 
 #ifdef VELIX_HAS_MULTIMEDIA
 #include <QAudioOutput>
@@ -98,9 +105,16 @@ struct VideoFrameState
 #ifdef VELIX_HAS_MULTIMEDIA
     QVideoFrame pending;
     QVideoFrame last;
+    QVideoFrame guiPending;
+    std::function<void(const QVideoFrame &)> guiConvert;  // 界面线程上调用：后台转帧失败时回退
 #endif
+    QImage pendingImage;
+    QImage lastImage;
     bool busy = false;
     bool posted = false;
+    bool guiPosted = false;
+    bool convertOnGuiThread = false;
+    bool loggedNullFrame = false;
     QSize target;  // 设备像素
     qreal dpr = 1.0;
     bool cover = false;
@@ -538,10 +552,49 @@ QImage VideoTile::glassStrip(const QImage &strip, int extent, int skip, bool fro
 #ifdef VELIX_HAS_MULTIMEDIA
 namespace {
 
+void ensureWorkerComInitialized()
+{
+#ifdef Q_OS_WIN
+    // Qt Multimedia 在 Windows 上转帧可能触发 D3D11 / DXGI / Media Foundation 的 COM 接口；
+    // QThreadPool 工作线程默认未初始化 COM，在这里按线程初始化一次，退出时自动释放
+    struct ComInit {
+        bool ok = false;
+        ComInit() { ok = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)); }
+        ~ComInit() { if (ok) CoUninitialize(); }
+    };
+    thread_local ComInit comInit;
+    Q_UNUSED(comInit);
+#endif
+}
+
+// 后台线程无法转帧时回退到界面线程调用 QVideoFrame::toImage()；只留最新一帧，不积压。调用方已持 state->mutex
+void scheduleGuiConvert(const std::shared_ptr<VideoFrameState> &state, const QVideoFrame &frame)
+{
+    state->guiPending = frame;
+    if (state->guiPosted || !state->guiConvert)
+        return;
+    state->guiPosted = true;
+    QMetaObject::invokeMethod(qApp, [state] {
+        QVideoFrame pending;
+        std::function<void(const QVideoFrame &)> convert;
+        {
+            QMutexLocker lock(&state->mutex);
+            state->guiPosted = false;
+            pending = state->guiPending;
+            state->guiPending = QVideoFrame();
+            convert = state->guiConvert;
+        }
+        if (state->owner && convert && pending.isValid())
+            convert(pending);
+    }, Qt::QueuedConnection);
+}
+
 void convertFrames(const std::shared_ptr<VideoFrameState> &state)
 {
+    ensureWorkerComInitialized();
     for (;;) {
         QVideoFrame frame;
+        QImage full;
         QSize target;
         qreal dpr;
         bool cover, mirror, glass, picker;
@@ -551,10 +604,12 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
         QColor pickerTint;
         {
             QMutexLocker lock(&state->mutex);
-            if (!state->pending.isValid()) {
+            if (state->pendingImage.isNull() && !state->pending.isValid()) {
                 state->busy = false;
                 return;
             }
+            full = state->pendingImage;
+            state->pendingImage = QImage();
             frame = state->pending;
             state->pending = QVideoFrame();
             target = state->target;
@@ -569,7 +624,34 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
             pickerAround = state->pickerAround;
             pickerTint = state->pickerTint;
         }
-        const QImage full = frame.toImage();
+        if (full.isNull() && frame.isValid()) {
+            full = frame.toImage();
+            if (full.isNull()) {
+                // 部分 Windows 显卡 / 驱动下后台线程调用 QVideoFrame::toImage() 会返回空图
+                // （例如硬件纹理或 OpenGL 离屏上下文限制），自动切回主线程转图，缩放和毛玻璃仍在后台做
+                bool shouldLog = false;
+                {
+                    QMutexLocker lock(&state->mutex);
+                    state->convertOnGuiThread = true;
+                    if (!state->loggedNullFrame) {
+                        state->loggedNullFrame = true;
+                        shouldLog = true;
+                    }
+                    scheduleGuiConvert(state, frame);
+                }
+                if (shouldLog) {
+                    qWarning().noquote()
+                        << QStringLiteral("视频播放器：后台线程转换画面失败（pixelFormat=%1, handleType=%2, size=%3x%4），自动切回主线程转换")
+                               .arg(int(frame.pixelFormat()))
+                               .arg(int(frame.handleType()))
+                               .arg(frame.width())
+                               .arg(frame.height());
+                }
+                continue;
+            }
+        }
+        if (full.isNull())
+            continue;
         QImage scaled = VideoTile::scaleFrame(full, target, cover, mirror);
         QImage top, bottom;
         if (glass && !scaled.isNull()) {
@@ -595,8 +677,7 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
             state->pickerLayer = pickerLayer;
             state->pickerOffset = pickerOffset;
         }
-        if (!full.isNull())
-            state->sourceSize = full.size();
+        state->sourceSize = full.size();
         if (!state->posted) {
             state->posted = true;
             QMetaObject::invokeMethod(qApp, [state] {
@@ -616,12 +697,26 @@ void convertFrames(const std::shared_ptr<VideoFrameState> &state)
 // 有新帧或者参数变了：没在转就开一个后台任务
 void kick(const std::shared_ptr<VideoFrameState> &state)
 {
-    if (state->busy || !state->pending.isValid())
+    if (state->busy || (state->pendingImage.isNull() && !state->pending.isValid()))
         return;
     if (!state->converter)
         return;  // 控件正在删
     state->busy = true;
     state->converter->start([state] { convertFrames(state); });
+}
+
+// 暂停时尺寸 / 镜像 / 毛玻璃参数变了：拿最后一帧重新算。调用方已持 state->mutex
+void reconvertLastFrame(const std::shared_ptr<VideoFrameState> &state)
+{
+    if (state->convertOnGuiThread) {
+        if (state->pendingImage.isNull() && !state->lastImage.isNull())
+            state->pendingImage = state->lastImage;
+        else if (state->pendingImage.isNull() && state->last.isValid())
+            scheduleGuiConvert(state, state->last);
+    } else if (!state->pending.isValid() && state->last.isValid()) {
+        state->pending = state->last;
+    }
+    kick(state);
 }
 
 } // namespace
@@ -637,6 +732,9 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_surface->installEventFilter(this);
     m_state->owner = this;
     m_state->deliver = [this] { frameReady(); };
+#ifdef VELIX_HAS_MULTIMEDIA
+    m_state->guiConvert = [this](const QVideoFrame &frame) { convertFrameOnGuiThread(frame); };
+#endif
 
     m_toast = new QLabel(m_surface);
     m_toast->setObjectName(QStringLiteral("videoToast"));
@@ -663,27 +761,41 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     m_converter->setMaxThreadCount(1);
     m_converter->setExpiryTimeout(-1);
     m_state->converter = m_converter;
-    m_converter->start([] {
+    const std::shared_ptr<VideoFrameState> state = m_state;
+    m_converter->start([state] {
+        ensureWorkerComInitialized();
         QVideoFrame warmup(QVideoFrameFormat(QSize(16, 16), QVideoFrameFormat::Format_NV12));
         if (warmup.map(QVideoFrame::WriteOnly)) {
             std::fill_n(warmup.bits(0), warmup.mappedBytes(0), uchar(16));
             std::fill_n(warmup.bits(1), warmup.mappedBytes(1), uchar(128));
             warmup.unmap();
         }
-        (void)warmup.toImage();
+        if (warmup.toImage().isNull()) {
+            QMutexLocker lock(&state->mutex);
+            state->convertOnGuiThread = true;
+        }
     });
     m_player = new QMediaPlayer(this);
     m_audio = new QAudioOutput(this);
     m_sink = new QVideoSink(this);
     m_player->setAudioOutput(m_audio);
     m_player->setVideoSink(m_sink);
+    if (!m_player->isAvailable()) {
+        qWarning().noquote() << QStringLiteral("视频播放器：QMediaPlayer 不可用，未找到 Qt Multimedia 解码后端插件");
+        m_surface->placeholder = tr("未找到视频解码后端，请检查 Qt Multimedia / FFmpeg 插件");
+    }
     // 帧在播放器的线程里到：这里只记下最新一帧、叫后台线程去转，界面线程什么都不做
-    const std::shared_ptr<VideoFrameState> state = m_state;
     connect(m_sink, &QVideoSink::videoFrameChanged, m_sink, [state](const QVideoFrame &frame) {
+        if (!frame.isValid())
+            return;
         QMutexLocker lock(&state->mutex);
-        state->pending = frame;
         state->last = frame;
-        kick(state);
+        if (state->convertOnGuiThread) {
+            scheduleGuiConvert(state, frame);
+        } else {
+            state->pending = frame;
+            kick(state);
+        }
     }, Qt::DirectConnection);
 
     connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState playback) {
@@ -704,26 +816,8 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     });
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
         // 跳转进度后也会再报一次 LoadedMedia：打开后的处理(接着上次位置、自动播放)每个视频只做一次
-        if (status == QMediaPlayer::LoadedMedia && !m_mediaOpened) {
-            m_mediaOpened = true;
-            const qint64 duration = m_player->duration();
-            qint64 seekTo = -1;
-            if (m_pendingSeekMs > 0 && (duration <= 0 || m_pendingSeekMs < duration))
-                seekTo = m_pendingSeekMs;
-            else if (!m_sourceKey.isEmpty()) {
-                const double saved = m_positions.value(m_sourceKey).toObject().value("t").toDouble();
-                if (saved > 3 && duration > 0 && saved * 1000 < duration - 3000) {
-                    seekTo = qint64(saved * 1000);
-                    showToast(tr("已从 %1 继续播放").arg(formatTime(seekTo)));
-                }
-            }
-            m_pendingSeekMs = -1;
-            if (seekTo > 0)
-                m_player->setPosition(seekTo);
-            if (m_autoplay)
-                m_player->play();
-            else
-                m_player->pause();  // 停在第一帧，看得到画面
+        if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) && !m_mediaOpened) {
+            handleMediaOpened();
         }
         else if (status == QMediaPlayer::EndOfMedia) {
             // 播完了：记的位置清掉，下次从头开始
@@ -734,10 +828,15 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
             showControls();
         }
         else if (status == QMediaPlayer::InvalidMedia) {
+            qWarning().noquote() << QStringLiteral("视频播放器：InvalidMedia（%1）%2")
+                                        .arg(m_source.toString(), m_player->errorString());
             showToast(tr("播放失败（格式或播放源不受支持）"), true);
         }
     });
-    connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &message) {
+    connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error error, const QString &message) {
+        qWarning().noquote() << QStringLiteral("视频播放器：播放错误 %1（%2）：%3")
+                                    .arg(int(error))
+                                    .arg(m_source.toString(), message);
         showToast(message.isEmpty() ? tr("播放失败") : tr("播放失败（%1）").arg(message), true);
     });
 #else
@@ -759,6 +858,10 @@ VideoTile::~VideoTile()
     {
         QMutexLocker lock(&m_state->mutex);
         m_state->deliver = nullptr;
+#ifdef VELIX_HAS_MULTIMEDIA
+        m_state->guiConvert = nullptr;
+        m_state->guiPending = QVideoFrame();
+#endif
     }
 #ifdef VELIX_HAS_MULTIMEDIA
     if (m_player) {
@@ -1008,7 +1111,6 @@ void VideoTile::refreshFileList()
     }
     if (!m_restoreFileId.isEmpty() && !hasSource() && playFileEntry(m_restoreFileId, false))
         m_restoreFileId.clear();
-    m_mediaOpened = false;
     // 文件区里没有视频就不显示列表；最多显示 5 行，多了滚动
     const int rows = m_fileList->count();
     m_fileList->setVisible(rows > 0);
@@ -1025,9 +1127,7 @@ void VideoTile::applyPrefs()
         m_state->mirror = m_mirror;
 #ifdef VELIX_HAS_MULTIMEDIA
         // 暂停时参数变了：拿最后一帧重新转
-        if (!m_state->pending.isValid() && m_state->last.isValid())
-            m_state->pending = m_state->last;
-        kick(m_state);
+        reconvertLastFrame(m_state);
 #endif
     }
     auto setChecked = [](QToolButton *button, bool on) {
@@ -1214,13 +1314,23 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     m_sourceLabel = label;
     m_autoplay = autoplay;
     m_ratioRequested = false;
+    m_mediaOpened = false;
+    m_guiNullFrameLogged = false;
     {
         QMutexLocker lock(&m_state->mutex);
         m_state->image = QImage();
         m_state->sourceSize = QSize();
+        m_state->pendingImage = QImage();
+        m_state->lastImage = QImage();
+        if (m_state->target.isEmpty() && !m_surface->size().isEmpty()) {
+            const qreal dpr = m_surface->devicePixelRatioF();
+            m_state->target = m_surface->size() * dpr;
+            m_state->dpr = dpr;
+        }
 #ifdef VELIX_HAS_MULTIMEDIA
         m_state->pending = QVideoFrame();
         m_state->last = QVideoFrame();
+        m_state->guiPending = QVideoFrame();
 #endif
     }
     m_surface->image = QImage();
@@ -1229,7 +1339,78 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     showPicker(false);
     showControls();
 #ifdef VELIX_HAS_MULTIMEDIA
+    if (!m_player->isAvailable()) {
+        qWarning().noquote() << QStringLiteral("视频播放器：QMediaPlayer 不可用，无法播放 %1").arg(url.toString());
+        showToast(tr("播放失败（未找到视频解码后端，请检查 Qt Multimedia / FFmpeg 插件）"), true);
+        return;
+    }
+    m_player->stop();
+    // 同一个地址重新打开时，QMediaPlayer::setSource 会因为地址没变而忽略，先清空再设
+    if (m_player->source() == url)
+        m_player->setSource(QUrl());
     m_player->setSource(url);
+    const auto status = m_player->mediaStatus();
+    if (!m_mediaOpened && (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia))
+        handleMediaOpened();
+    else if (m_autoplay)
+        m_player->play();
+#else
+    showToast(tr("此版本未包含 Qt Multimedia，无法播放视频"), true);
+#endif
+}
+
+void VideoTile::handleMediaOpened()
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (m_mediaOpened)
+        return;
+    m_mediaOpened = true;
+    const qint64 duration = m_player->duration();
+    qint64 seekTo = -1;
+    if (m_pendingSeekMs > 0 && (duration <= 0 || m_pendingSeekMs < duration))
+        seekTo = m_pendingSeekMs;
+    else if (!m_sourceKey.isEmpty()) {
+        const double saved = m_positions.value(m_sourceKey).toObject().value("t").toDouble();
+        if (saved > 3 && duration > 0 && saved * 1000 < duration - 3000) {
+            seekTo = qint64(saved * 1000);
+            showToast(tr("已从 %1 继续播放").arg(formatTime(seekTo)));
+        }
+    }
+    m_pendingSeekMs = -1;
+    if (seekTo > 0)
+        m_player->setPosition(seekTo);
+    if (m_autoplay)
+        m_player->play();
+    else
+        m_player->pause();  // 停在第一帧，看得到画面
+#endif
+}
+
+void VideoTile::convertFrameOnGuiThread(const QVideoFrame &frame)
+{
+#ifdef VELIX_HAS_MULTIMEDIA
+    if (!frame.isValid())
+        return;
+    const QImage full = frame.toImage();
+    if (full.isNull()) {
+        if (!m_guiNullFrameLogged) {
+            m_guiNullFrameLogged = true;
+            qWarning().noquote()
+                << QStringLiteral("视频播放器：主线程转换画面也失败（pixelFormat=%1, handleType=%2, size=%3x%4）")
+                       .arg(int(frame.pixelFormat()))
+                       .arg(int(frame.handleType()))
+                       .arg(frame.width())
+                       .arg(frame.height());
+            showToast(tr("视频画面解码失败（当前显卡或格式不受支持）"), true);
+        }
+        return;
+    }
+    QMutexLocker lock(&m_state->mutex);
+    m_state->pendingImage = full;
+    m_state->lastImage = full;
+    kick(m_state);
+#else
+    Q_UNUSED(frame);
 #endif
 }
 
@@ -1323,11 +1504,15 @@ void VideoTile::takeSnapshot()
 {
 #ifdef VELIX_HAS_MULTIMEDIA
     QVideoFrame frame;
+    QImage cached;
     {
         QMutexLocker lock(&m_state->mutex);
         frame = m_state->last;
+        cached = m_state->lastImage;
     }
     QImage image = frame.toImage();
+    if (image.isNull())
+        image = cached;
     if (image.isNull()) {
         showToast(tr("当前没有可截取的画面"), true);
         return;
@@ -1419,9 +1604,7 @@ void VideoTile::setGlassActive(bool active)
     }
 #ifdef VELIX_HAS_MULTIMEDIA
     // 暂停时也要有毛玻璃：拿最后一帧重新算
-    if (!m_state->pending.isValid() && m_state->last.isValid())
-        m_state->pending = m_state->last;
-    kick(m_state);
+    reconvertLastFrame(m_state);
 #endif
 }
 
@@ -1443,9 +1626,7 @@ void VideoTile::updatePickerGlass()
     m_state->pickerAround = picker->content ? picker->content->geometry() : m_picker->rect();
     m_state->pickerTint = Theme::color(QStringLiteral("tileBg"));
 #ifdef VELIX_HAS_MULTIMEDIA
-    if (!m_state->pending.isValid() && m_state->last.isValid())
-        m_state->pending = m_state->last;
-    kick(m_state);
+    reconvertLastFrame(m_state);
 #endif
 }
 
@@ -1616,9 +1797,7 @@ bool VideoTile::eventFilter(QObject *watched, QEvent *event)
             m_state->target = m_surface->size() * dpr;
             m_state->dpr = dpr;
 #ifdef VELIX_HAS_MULTIMEDIA
-            if (!m_state->pending.isValid() && m_state->last.isValid())
-                m_state->pending = m_state->last;
-            kick(m_state);
+            reconvertLastFrame(m_state);
 #endif
             lock.unlock();
             layoutOverlays();
