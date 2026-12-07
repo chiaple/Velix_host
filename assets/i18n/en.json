@@ -1353,6 +1353,7 @@
  "只复制给 AI 的英文精简说明": "Only the concise English guide for AI",
  "只复制说明": "Copy guide only",
  "只暂停图表显示，数据仍继续接收和录制": "Pauses only the chart display; data keeps being received and recorded",
+ "只有文件区中的视频可以收藏": "Only videos in the file area can be added to favorites",
  "只画点(不连线)": "Points only (no lines)",
  "只能写，不能读": "Write-only object, cannot read",
  "只能跳到同一层或者外面几层的步骤；往回跳时中间要有「等待」或「延时」": "Can only jump to steps on the same level or outer levels; jumping back needs a \"Wait\" or \"Delay\" in between",

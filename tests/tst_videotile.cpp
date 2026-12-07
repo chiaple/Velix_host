@@ -299,7 +299,19 @@ void TestVideoTile::playsFileAreaVideo()
 
     // 收藏：存进文件区 JSON；选择视频的列表里收藏的排前面，正在播放的标出来
     {
+        // 控制栏的收藏按钮：收藏的是正在放的视频(f2)，再点取消；文件区里改了按钮跟着变
+        QToolButton *star = nullptr;
+        for (QToolButton *button : tile.findChildren<QToolButton *>())
+            if (button->toolTip() == QStringLiteral("收藏"))
+                star = button;
+        QVERIFY(star && star->isEnabled());
+        star->click();
+        QVERIFY(files.at(files.indexOf(QStringLiteral("f2"))).favorite);
+        QCOMPARE(star->toolTip(), QStringLiteral("取消收藏"));
+        star->click();
+        QVERIFY(!files.at(files.indexOf(QStringLiteral("f2"))).favorite);
         files.setFavorite(QStringLiteral("f2"), true);
+        QCOMPARE(star->toolTip(), QStringLiteral("取消收藏"));
         FileStore copy;
         copy.loadJson(files.toJson());
         QVERIFY(copy.at(copy.indexOf(QStringLiteral("f2"))).favorite);

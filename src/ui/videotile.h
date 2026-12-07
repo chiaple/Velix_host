@@ -97,6 +97,8 @@ private:
     // 文件区同一文件夹里的上一个 / 下一个视频(按文件名)；没有返回空
     QString adjacentVideo(int direction) const;
     void playAdjacent(int direction);
+    bool sourceIsFileEntry() const;  // 正在放的是文件区里的视频(不是拖进来的、网址)
+    void updateFavoriteButton();
     void takeSnapshot();
     void showPicker(bool show);
     void showToast(const QString &text, bool error = false);
@@ -126,6 +128,7 @@ private:
 
     QToolButton *m_playButton = nullptr;
     QToolButton *m_loopButton = nullptr;
+    QToolButton *m_favoriteButton = nullptr;
     QToolButton *m_mirrorButton = nullptr;
     QToolButton *m_fitButton = nullptr;
     QToolButton *m_ratioButton = nullptr;

@@ -863,6 +863,7 @@ VideoTile::VideoTile(const QString &title, FileStore *files, QWidget *parent)
     showPicker(true);
     if (m_files)
         connect(m_files, &FileStore::changed, this, &VideoTile::refreshFileList);
+        connect(m_files, &FileStore::changed, this, &VideoTile::updateFavoriteButton);
     refreshFileList();
 }
 
@@ -943,6 +944,12 @@ void VideoTile::buildControls()
     // 上一帧 / 下一帧用键盘的 ← →
     QToolButton *prev = makeButton(QStringLiteral("video-prev"), tr("上一个视频（文件区同一文件夹）"), [this] { playAdjacent(-1); });
     QToolButton *next = makeButton(QStringLiteral("video-next"), tr("下一个视频（文件区同一文件夹）"), [this] { playAdjacent(1); });
+    // 收藏当前视频(跟文件区的星标是同一个)：图标随收藏状态变，见 updateFavoriteButton
+    m_favoriteButton = makeStateButton(tr("收藏"), [this] {
+        const int index = m_files && sourceIsFileEntry() ? m_files->indexOf(m_lastFileId) : -1;
+        if (index >= 0)
+            m_files->setFavorite(m_lastFileId, !m_files->at(index).favorite);
+    });
 
     m_rate = new QComboBox(m_bar);
     m_rate->setObjectName(QStringLiteral("videoRate"));
@@ -999,7 +1006,9 @@ void VideoTile::buildControls()
     buttons->addWidget(m_volume);
     layout->addLayout(buttons);
     // 控件窄时放不下：先收起不常用的(排在前面的先收)
-    m_collapsible = {m_volume, m_ratioButton, m_fitButton, m_mirrorButton, snapshot, m_rate, m_loopButton, prev, next};
+    m_collapsible = {m_volume, m_ratioButton, m_fitButton, m_mirrorButton, snapshot, m_rate, m_loopButton, m_favoriteButton, prev, next};
+    connect(Theme::notifier(), &Theme::Notifier::changed, this, &VideoTile::updateFavoriteButton);
+    updateFavoriteButton();
 
     connect(m_seek, &QSlider::sliderPressed, this, [this] { m_seeking = true; });
     connect(m_seek, &QSlider::sliderMoved, this, [this](int value) {
@@ -1342,6 +1351,7 @@ void VideoTile::loadSource(const QUrl &url, const QString &key, const QString &l
     m_sourceKey = key;
     m_sourceLabel = label;
     m_autoplay = autoplay;
+    updateFavoriteButton();
     if (m_picker && !m_picker->isHidden())
         refreshFileList();  // 列表开着：标记跟着换
     m_ratioRequested = false;
@@ -1518,9 +1528,28 @@ void VideoTile::seekBy(qint64 ms)
 #endif
 }
 
+bool VideoTile::sourceIsFileEntry() const
+{
+    return hasSource() && !m_lastFileId.isEmpty() && m_sourceKey == QStringLiteral("file:") + m_lastFileId;
+}
+
+void VideoTile::updateFavoriteButton()
+{
+    if (!m_favoriteButton)
+        return;
+    const int index = m_files && sourceIsFileEntry() ? m_files->indexOf(m_lastFileId) : -1;
+    const bool favorite = index >= 0 && m_files->at(index).favorite;
+    m_favoriteButton->setEnabled(index >= 0);
+    m_favoriteButton->setIcon(Theme::icon(favorite ? QStringLiteral("star-filled") : QStringLiteral("star"),
+                                          favorite ? QStringLiteral("warning") : QStringLiteral("videoControlText"),
+                                          16, QStringLiteral("warning")));
+    m_favoriteButton->setToolTip(index < 0 ? tr("只有文件区中的视频可以收藏")
+                                           : favorite ? tr("取消收藏") : tr("收藏"));
+}
+
 QString VideoTile::adjacentVideo(int direction) const
 {
-    if (!m_files || m_lastFileId.isEmpty() || m_sourceKey != QStringLiteral("file:") + m_lastFileId)
+    if (!m_files || !sourceIsFileEntry())
         return {};
     const FileEntry *current = nullptr;
     for (int i = 0; i < m_files->count() && !current; ++i)
@@ -1552,7 +1581,7 @@ void VideoTile::playAdjacent(int direction)
     const QString id = adjacentVideo(direction);
     if (!id.isEmpty())
         playFileEntry(id, true);
-    else if (!hasSource() || m_sourceKey != QStringLiteral("file:") + m_lastFileId)
+    else if (!sourceIsFileEntry())
         showToast(tr("当前视频不在文件区中，无法切换上一个 / 下一个"));
     else
         showToast(direction < 0 ? tr("已是文件夹中的第一个视频") : tr("已是文件夹中的最后一个视频"));
